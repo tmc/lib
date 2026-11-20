@@ -193,3 +193,46 @@ func (r *cudaFoundation) encodeMatvecQ2KSelectedQ81Aligned(t cudaModelTensor, do
 		return nil
 	})
 }
+
+// encodeMatvecIQ2SelectedSwiGLUQ81Aligned fuses aligned decode MoE gate/up
+// projection, clamped weighted SwiGLU, and Q8_1 quantization into one launch,
+// writing quantized expert activations directly into q81Out.
+func (r *cudaFoundation) encodeMatvecIQ2SelectedSwiGLUQ81Aligned(
+	gate, up cudaModelTensor, a *cudaMoEArtifact,
+	ids cuda.Slice[int32], weights cuda.Slice[float32],
+	in, q81Out cuda.Slice[byte],
+) error {
+	if err := cudaExpertShape(gate, 16, 66); err != nil {
+		return err
+	}
+	if err := cudaExpertShape(up, 16, 66); err != nil {
+		return err
+	}
+	for i := range gate.dimensions {
+		if gate.dimensions[i] != up.dimensions[i] {
+			return fmt.Errorf("cuda: IQ2 Q8_1 selected aligned fused swiglu: mismatched dimensions")
+		}
+	}
+	cols, rows, experts := gate.dimensions[0], gate.dimensions[1], gate.dimensions[2]
+	nblk := experts * rows * (cols / 256)
+	dqBytes := (nblk*2 + 63) &^ 63
+	slots := uint64(ids.Len())
+	if rows%32 != 0 || slots == 0 || slots > math.MaxInt32/rows || uint64(weights.Len()) != slots ||
+		uint64(in.Len()) != cols/32*36 || uint64(q81Out.Len()) != (slots*rows/32)*36 ||
+		uint64(a.gate.Len()) < dqBytes+nblk*64 || a.up.Len() != a.gate.Len() {
+		return fmt.Errorf("cuda: IQ2 Q8_1 selected aligned fused swiglu: invalid shape")
+	}
+	return r.withContext(func() error {
+		if err := r.loadMathKernels(); err != nil {
+			return err
+		}
+		blocks := slots * (rows / 32)
+		r.countWeightBytes("ds4_iq2_xxs_pair_swiglu_q8_1_aligned", (gate.bytes+up.bytes)/experts*slots)
+		if err := cuda.RawKernel(r.iq2SelectedSwiGLUQ81AlignedFn).Grid(uint32(blocks), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+			a.gate.Ptr(), a.gate.Ptr()+driver.DevicePtr(dqBytes), a.up.Ptr(), a.up.Ptr()+driver.DevicePtr(dqBytes),
+			ids, weights, in, q81Out, uint32(cols), uint32(rows), uint32(slots), uint32(experts)); err != nil {
+			return fmt.Errorf("cuda: launch IQ2 Q8_1 selected aligned fused swiglu: %w", err)
+		}
+		return nil
+	})
+}

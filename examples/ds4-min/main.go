@@ -477,6 +477,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 		fmt.Fprintf(stderr, "ds4-min: seed %d\n", rng.State)
 	}
 	var logprobSteps []logprobStep
+	_, canGreedy := s.backend.(greedyEvaluator)
+	greedyFast := canGreedy && cfg.sampling.Temperature == 0 &&
+		cfg.decodeLogitsDir == "" && cfg.dumpLogprobs == "" && cfg.sampledTraceDir == ""
+	nextGreedyID := 0
+	if greedyFast {
+		nextGreedyID = sampler.Argmax(s.logits)
+	}
 	decodeStart := time.Now()
 	if err := cfg.beginProfilerRange(profilerPhaseGeneration); err != nil {
 		return err
@@ -490,7 +497,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 			}
 			before := rng.State
 			id := 0
-			if cfg.dumpLogprobs != "" {
+			if greedyFast {
+				id = nextGreedyID
+			} else if cfg.dumpLogprobs != "" {
 				// Upstream --dump-logprobs is an observation mode: it uses
 				// argmax and does not consume the sampling RNG, regardless of
 				// the generation flags supplied to the command.
@@ -526,8 +535,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 			if _, err := io.WriteString(stdout, out); err != nil {
 				return fmt.Errorf("write output: %w", err)
 			}
-			if _, err := s.Accept(id); err != nil {
-				return err
+			if greedyFast {
+				nextGreedyID, _, err = s.AcceptGreedy(id)
+				if err != nil {
+					return err
+				}
+			} else {
+				if _, err := s.Accept(id); err != nil {
+					return err
+				}
 			}
 			generated++
 			generatedIDs = append(generatedIDs, id)
@@ -545,6 +561,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	// Same definition as ds4_cli.c:679-686: prompt tokens over the prefill
 	// wall time, generated tokens over the decode wall time.
 	decode := time.Since(decodeStart)
+	if greedyFast && generated > 0 && (cfg.expectFinalLogits != "" || cfg.dumpLogits != "" || cfg.dumpFrontierLogitsDir != "") {
+		s.SyncLogits()
+	}
 	if err := cfg.checkFinalLogits(s.logits, generated, len(tok.tokens), stderr); err != nil {
 		if cfg.expectFailureDump != "" {
 			history := append(append([]int(nil), prompt...), generatedIDs...)

@@ -203,8 +203,10 @@ type cudaFoundation struct {
 	quantQ81BatchFn                driver.Function
 	q81MatvecFn                    driver.Function
 	q81MatvecAlignedFn             driver.Function
-	q80QuantizedAlignedFn          driver.Function
-	q80QuantizedBlockDiagAlignedFn driver.Function
+	q80QuantizedAlignedFn               driver.Function
+	q80QuantizedAlignedHCExpandFn       driver.Function
+	q80QuantizedAlignedRoutedHCExpandFn driver.Function
+	q80QuantizedBlockDiagAlignedFn      driver.Function
 	q81MatvecBatchFn               driver.Function
 	q80QuantizedFn                 driver.Function
 	q80QuantizedBatchFn            driver.Function
@@ -221,9 +223,10 @@ type cudaFoundation struct {
 	f32ToF16Fn                     driver.Function
 	hcPreFn                        driver.Function
 	hcHalfFn                       driver.Function
-	hcSplitFn                      driver.Function
-	hcCollapseFn                   driver.Function
-	hcExpandFn                     driver.Function
+	hcSplitFn               driver.Function
+	hcCollapseFn            driver.Function
+	hcExpandFn              driver.Function
+	hcSplitCollapseRMSQ81Fn driver.Function
 
 	hcPostFn                        driver.Function
 	rowFn                           driver.Function
@@ -241,8 +244,10 @@ type cudaFoundation struct {
 	swigluQuantQ81Fn                driver.Function
 	sumVectorsFn                    driver.Function
 	sumRoutedSharedFn               driver.Function
-	sumRoutedSharedBatchFn          driver.Function
-	iq2SelectedFn                   driver.Function
+	sumRoutedSharedBatchFn        driver.Function
+	argmaxStage1Fn                driver.Function
+	argmaxStage2Fn                driver.Function
+	iq2SelectedFn                 driver.Function
 	q2KSelectedFn                   driver.Function
 	quantQ8KFn                      driver.Function
 	iq2SelectedQ8KFn                driver.Function
@@ -250,8 +255,9 @@ type cudaFoundation struct {
 	q4KSelectedQ8KFn                driver.Function
 	iq2SelectedQ81Fn                driver.Function
 	iq2SelectedQ81ScalarFn          driver.Function
-	iq2SelectedQ81AlignedFn         driver.Function
-	q2KSelectedQ81Fn                driver.Function
+	iq2SelectedQ81AlignedFn       driver.Function
+	iq2SelectedSwiGLUQ81AlignedFn driver.Function
+	q2KSelectedQ81Fn              driver.Function
 	q2KSelectedQ81ScalarFn          driver.Function
 	q2KSelectedQ81AlignedFn         driver.Function
 	moeGroupCountFn                 driver.Function
@@ -1314,6 +1320,32 @@ func (r *cudaFoundation) encodeSumRoutedSharedBatch(experts, shared, out cuda.Sl
 	})
 }
 
+const cudaArgmaxBlocks = 256
+
+// encodeArgmaxF32 reduces in to a 2-int32 result in out: out[0] is the winning
+// token ID (matching sampler.Argmax), and out[1] is 1 if any element in in is
+// non-finite and 0 otherwise.
+func (r *cudaFoundation) encodeArgmaxF32(in, blockVal cuda.Slice[float32], blockIdx, out cuda.Slice[int32]) error {
+	if in.Len() == 0 || blockVal.Len() < cudaArgmaxBlocks || blockIdx.Len() < 2*cudaArgmaxBlocks || out.Len() < 2 {
+		return fmt.Errorf("cuda: argmax f32: invalid shape")
+	}
+	return r.withContext(func() error {
+		if err := r.loadMathKernels(); err != nil {
+			return err
+		}
+		stream := r.stream()
+		if err := cuda.RawKernel(r.argmaxStage1Fn).Grid(cudaArgmaxBlocks, 1, 1).Block(256, 1, 1).On(stream).Launch(
+			in, uint32(in.Len()), blockVal, blockIdx); err != nil {
+			return fmt.Errorf("cuda: launch argmax stage1: %w", err)
+		}
+		if err := cuda.RawKernel(r.argmaxStage2Fn).Grid(1, 1, 1).Block(256, 1, 1).On(stream).Launch(
+			blockVal, blockIdx, uint32(cudaArgmaxBlocks), out); err != nil {
+			return fmt.Errorf("cuda: launch argmax stage2: %w", err)
+		}
+		return nil
+	})
+}
+
 func (r *cudaFoundation) cudaKernels() []struct {
 	name string
 	dst  *driver.Function
@@ -1330,6 +1362,8 @@ func (r *cudaFoundation) cudaKernels() []struct {
 		{"ds4_q8_0_matvec_q8_1_batch", &r.q81MatvecBatchFn},
 		{"ds4_q8_0_matvec_quantized", &r.q80QuantizedFn},
 		{"ds4_q8_0_matvec_quantized_aligned", &r.q80QuantizedAlignedFn},
+		{"ds4_q8_0_matvec_quantized_aligned_hc_expand", &r.q80QuantizedAlignedHCExpandFn},
+		{"ds4_q8_0_matvec_quantized_aligned_routed_hc_expand", &r.q80QuantizedAlignedRoutedHCExpandFn},
 		{"ds4_q8_0_matvec_quantized_blockdiag_aligned", &r.q80QuantizedBlockDiagAlignedFn},
 		{"ds4_q8_0_matvec_quantized_batch", &r.q80QuantizedBatchFn},
 		{"ds4_q8_0_matvec_quantized_small", &r.q80QuantizedSmallFn},
@@ -1348,6 +1382,7 @@ func (r *cudaFoundation) cudaKernels() []struct {
 		{"ds4_hc_cached_split", &r.hcSplitFn},
 		{"ds4_hc_cached_collapse", &r.hcCollapseFn},
 		{"ds4_hc_cached_expand", &r.hcExpandFn},
+		{"ds4_hc_split_collapse_rms_q8_1", &r.hcSplitCollapseRMSQ81Fn},
 		{"ds4_hc_post", &r.hcPostFn},
 		{"ds4_get_row_f16", &r.rowFn},
 		{"ds4_get_rows_f16", &r.rowBatchFn},
@@ -1364,6 +1399,8 @@ func (r *cudaFoundation) cudaKernels() []struct {
 		{"ds4_sum_vectors", &r.sumVectorsFn},
 		{"ds4_sum_routed_shared", &r.sumRoutedSharedFn},
 		{"ds4_sum_routed_shared_batch", &r.sumRoutedSharedBatchFn},
+		{"ds4_argmax_f32_stage1", &r.argmaxStage1Fn},
+		{"ds4_argmax_f32_stage2", &r.argmaxStage2Fn},
 		{"ds4_iq2_xxs_pair_selected_f32", &r.iq2SelectedFn},
 		{"ds4_q2_k_selected_f32", &r.q2KSelectedFn},
 		{"ds4_quant_q8_k", &r.quantQ8KFn},
@@ -1377,6 +1414,7 @@ func (r *cudaFoundation) cudaKernels() []struct {
 		{"ds4_q2_k_selected_q8_1", &r.q2KSelectedQ81Fn},
 		{"ds4_q2_k_selected_q8_1_scalar", &r.q2KSelectedQ81ScalarFn},
 		{"ds4_iq2_xxs_pair_selected_q8_1_aligned", &r.iq2SelectedQ81AlignedFn},
+		{"ds4_iq2_xxs_pair_swiglu_q8_1_aligned", &r.iq2SelectedSwiGLUQ81AlignedFn},
 		{"ds4_q2_k_selected_q8_1_aligned", &r.q2KSelectedQ81AlignedFn},
 		{"ds4_moe_group_count", &r.moeGroupCountFn},
 		{"ds4_moe_group_prefix", &r.moeGroupPrefixFn},

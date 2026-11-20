@@ -53,6 +53,7 @@ type cudaRuntime struct {
 	ctx, pos                int
 	prefillChunk            int
 	logits                  []float32
+	logitsHostValid         bool
 	failed                  error
 	batchProgress           func(int) error
 	collectors              *profileCollectors
@@ -93,7 +94,10 @@ func (r *cudaRuntime) captureGraph(fn func()) (*graph.Graph, error) {
 
 type cudaSessionState struct {
 	cudaTokenState
-	layers [cudaLayers]cudaSessionLayer
+	layers         [cudaLayers]cudaSessionLayer
+	argmaxBlockVal cuda.Slice[float32]
+	argmaxBlockIdx cuda.Slice[int32]
+	argmaxOut      cuda.Slice[int32]
 }
 
 // cudaTokenState holds one token row's transient layer activations. Layer
@@ -242,8 +246,9 @@ func chunkRows(n, width int, fn func(lo, hi int) error) error {
 }
 
 var (
-	_ sessionBackend = (*cudaRuntime)(nil)
-	_ batchEvaluator = (*cudaRuntime)(nil)
+	_ sessionBackend  = (*cudaRuntime)(nil)
+	_ batchEvaluator  = (*cudaRuntime)(nil)
+	_ greedyEvaluator = (*cudaRuntime)(nil)
 )
 
 // Shipped defaults for the three features that do not ship on yet:
@@ -365,6 +370,9 @@ func (r *cudaRuntime) allocState() {
 	a, s := r.arena, &r.state
 	r.allocTokenState(a, &s.cudaTokenState, "")
 	r.allocLayerState(a, s)
+	s.argmaxBlockVal = cuda.AllocIn[float32](a, "argmax-block-val", cudaArgmaxBlocks)
+	s.argmaxBlockIdx = cuda.AllocIn[int32](a, "argmax-block-idx", 2*cudaArgmaxBlocks)
+	s.argmaxOut = cuda.AllocIn[int32](a, "argmax-out", 2)
 	if a.Err() != nil {
 		return
 	}
@@ -462,6 +470,7 @@ func (r *cudaRuntime) Reset() error {
 		return errors.New("cuda runtime: closed")
 	}
 	r.headObserver.invalidate()
+	r.logitsHostValid = false
 	r.failed = errors.New("cuda runtime: reset incomplete")
 	if err := r.streamingRequest.reset(); err != nil {
 		return fmt.Errorf("cuda runtime: streaming reset: %w", err)
@@ -695,11 +704,27 @@ func (r *cudaRuntime) Logits() []float32 {
 	if r == nil || r.arena == nil || r.pos == 0 || r.failed != nil {
 		return nil
 	}
+	if !r.logitsHostValid {
+		if err := r.state.logits.CopyToHost(r.logits); err != nil {
+			r.failed = err
+			return nil
+		}
+		if err := checkFiniteLogits("cuda runtime", r.logits); err != nil {
+			r.failed = err
+			return nil
+		}
+		r.logitsHostValid = true
+	}
 	return r.logits
 }
 
 func (r *cudaRuntime) Eval(token, position int) error {
-	return r.evalPosition(token, position, true, indexerRouteDecode)
+	_, err := r.evalPositionMode(token, position, true, false, indexerRouteDecode)
+	return err
+}
+
+func (r *cudaRuntime) EvalGreedy(token, position int) (int, error) {
+	return r.evalPositionMode(token, position, true, true, indexerRouteDecode)
 }
 
 // SetPrefillChunk sets the most tokens one prefill batch evaluates. The batch
@@ -1039,6 +1064,7 @@ func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, 
 		if err := checkFiniteLogits("cuda runtime", r.logits); err != nil {
 			return err
 		}
+		r.logitsHostValid = true
 	}
 	r.pos += len(tokens)
 	return nil
@@ -1737,7 +1763,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 			}
 		} else {
 			for i := range rows {
-				if err := r.evalLayerFFNPre(hc[i], &rows[i], index, tokens[i], position+i, heads[i], projected); err != nil {
+				if err := r.evalLayerFFNPre(hc[i], &rows[i], index, tokens[i], position+i, heads[i], projected, cuda.Slice[byte]{}); err != nil {
 					return fmt.Errorf("token %d: %w", i, err)
 				}
 			}
@@ -2338,27 +2364,32 @@ func (r *cudaRuntime) evalBatchSharedDown(rows []cudaTokenState, index, position
 
 // evalPosition evaluates one token. route is the indexer rule of the
 // operation the token belongs to.
-func (r *cudaRuntime) evalPosition(token, position int, logits bool, route indexerRoute) (err error) {
+func (r *cudaRuntime) evalPosition(token, position int, logits bool, route indexerRoute) error {
+	_, err := r.evalPositionMode(token, position, logits, false, route)
+	return err
+}
+
+func (r *cudaRuntime) evalPositionMode(token, position int, logits, greedy bool, route indexerRoute) (argmaxID int, err error) {
 	defer beginTraced(levelToken, "token", nil).end()
 	// The last phase in the group has no following mark to close it.
 	defer closePhaseSpan()
 	if r == nil || r.arena == nil {
-		return errors.New("cuda runtime: closed")
+		return 0, errors.New("cuda runtime: closed")
 	}
 	if r.failed != nil {
-		return fmt.Errorf("cuda runtime: reset required: %w", r.failed)
+		return 0, fmt.Errorf("cuda runtime: reset required: %w", r.failed)
 	}
 	if position != r.pos || position < 0 || position >= r.ctx {
-		return fmt.Errorf("cuda runtime: position %d does not follow %d", position, r.pos)
+		return 0, fmt.Errorf("cuda runtime: position %d does not follow %d", position, r.pos)
 	}
 	if token < 0 || uint64(token) >= r.model.output.embedding.dimensions[1] {
-		return fmt.Errorf("cuda runtime: token %d out of range", token)
+		return 0, fmt.Errorf("cuda runtime: token %d out of range", token)
 	}
 	started := r.power.start()
 	if os.Getenv("DS4_HEAD_OBSERVER_PREFIX") != "" {
 		done, beginErr := r.headObserver.begin(position, []int{token})
 		if beginErr != nil {
-			return beginErr
+			return 0, beginErr
 		}
 		defer func() { done(err == nil) }()
 	}
@@ -2369,42 +2400,64 @@ func (r *cudaRuntime) evalPosition(token, position int, logits bool, route index
 	}()
 	for stream := range 4 {
 		if err := r.encodeEmbeddingRow(r.model.output.embedding, uint32(token), r.state.hc[0].Slice(stream*cudaWidth, (stream+1)*cudaWidth)); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	for layer := range r.model.layers {
 		layerStarted := r.power.start()
 		if err := r.evalLayerState(&r.state.cudaTokenState, &r.state.layers[layer], layer, token, position, route); err != nil {
-			return fmt.Errorf("cuda runtime: layer %d: %w", layer, err)
+			return 0, fmt.Errorf("cuda runtime: layer %d: %w", layer, err)
 		}
 		if err := r.power.finishLayer(layer, layerStarted, func() error { return syncStream(r.stream()) }); err != nil {
-			return fmt.Errorf("cuda runtime: power layer %d: %w", layer, err)
+			return 0, fmt.Errorf("cuda runtime: power layer %d: %w", layer, err)
 		}
 	}
 	if logits {
 		if err := r.hcMath.pre(r.state.hc[0], r.model.output.hcFn, r.model.output.hcScale, r.model.output.hcBase, r.model.output.norm, r.state.outputMixed, true); err != nil {
-			return err
+			return 0, err
 		}
-	}
-	if logits {
 		if err := r.encodeObservedOutputHead(r.state.outputMixed, r.state.logits, position); err != nil {
-			return err
+			return 0, err
+		}
+		if greedy {
+			if err := r.encodeArgmaxF32(r.state.logits, r.state.argmaxBlockVal, r.state.argmaxBlockIdx, r.state.argmaxOut); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if err := syncStream(r.stream()); err != nil {
-		return err
+		return 0, err
 	}
 	if logits {
-		if err := r.state.logits.CopyToHost(r.logits); err != nil {
-			return err
-		}
-		if err := checkFiniteLogits("cuda runtime", r.logits); err != nil {
-			return err
+		if greedy {
+			var res [2]int32
+			if err := r.state.argmaxOut.CopyToHost(res[:]); err != nil {
+				return 0, err
+			}
+			r.logitsHostValid = false
+			if res[1] != 0 {
+				if err := r.state.logits.CopyToHost(r.logits); err != nil {
+					return 0, err
+				}
+				r.logitsHostValid = true
+				if err := checkFiniteLogits("cuda runtime", r.logits); err != nil {
+					return 0, err
+				}
+			}
+			argmaxID = int(res[0])
+		} else {
+			if err := r.state.logits.CopyToHost(r.logits); err != nil {
+				return 0, err
+			}
+			if err := checkFiniteLogits("cuda runtime", r.logits); err != nil {
+				return 0, err
+			}
+			r.logitsHostValid = true
 		}
 	}
 	r.pos++
 	r.power.finishToken(started)
-	return nil
+	return argmaxID, nil
 }
 
 // denseArtifactMatvecEnabled reports whether decode projects its Q8_0 matvecs
@@ -2437,11 +2490,8 @@ func (r *cudaRuntime) decodeQ81(t cudaModelTensor, aligned cuda.Slice[byte], in 
 
 func (r *cudaRuntime) evalLayerQKV(s *cudaTokenState, index int) error {
 	l := &r.model.layers[index]
-	if err := r.hcMath.pre(s.hc[0], l.hcAttnFn, l.hcAttnScale, l.hcAttnBase, l.attnNorm, s.attnPre, false); err != nil {
-		return err
-	}
 	qAttn := r.state.q80Input.Slice(0, s.attnNorm.Len()/32*36)
-	if err := r.encodeQuantQ81(s.attnNorm, qAttn, s.attnNorm.Len()); err != nil {
+	if err := r.hcMath.preQ81(s.hc[0], l.hcAttnFn, l.hcAttnScale, l.hcAttnBase, l.attnNorm, s.attnPre, qAttn, false); err != nil {
 		return err
 	}
 	a := &r.denseArtifacts[index]
@@ -2527,7 +2577,11 @@ func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer,
 // projections in evalLayerFFNShared read only this token's ffnNorm, so a caller
 // holding several tokens may hoist them into one batched launch instead.
 func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cuda.Slice[float32]) error {
-	if err := r.evalLayerFFNPre(hc, s, index, token, position, heads, false); err != nil {
+	var fusedFFNQ81 cuda.Slice[byte]
+	if r.phaseMark == nil {
+		fusedFFNQ81 = s.q81Input
+	}
+	if err := r.evalLayerFFNPre(hc, s, index, token, position, heads, false, fusedFFNQ81); err != nil {
 		return err
 	}
 	l := &r.model.layers[index]
@@ -2546,8 +2600,10 @@ func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, 
 	if err := r.markCUDAPhase("shared-ffn", position, index); err != nil {
 		return err
 	}
-	if err := r.encodeQuantQ81(s.ffnNorm, s.q81Input, cudaWidth); err != nil {
-		return err
+	if fusedFFNQ81.Len() == 0 {
+		if err := r.encodeQuantQ81(s.ffnNorm, s.q81Input, cudaWidth); err != nil {
+			return err
+		}
 	}
 	if err := r.evalLayerFFNShared(s, index); err != nil {
 		return err
@@ -2557,8 +2613,9 @@ func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, 
 
 // evalLayerFFNPre encodes the attention output projection, the residual add and
 // the FFN RMSNorm expand.
-func (r *cudaRuntime) evalLayerFFNPre(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cuda.Slice[float32], projected bool) error {
+func (r *cudaRuntime) evalLayerFFNPre(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cuda.Slice[float32], projected bool, q81Out cuda.Slice[byte]) error {
 	l, a := &r.model.layers[index], &r.denseArtifacts[index]
+	expanded := false
 	if !projected {
 		if err := r.markCUDAPhase("attention-output", position, index); err != nil {
 			return err
@@ -2578,23 +2635,32 @@ func (r *cudaRuntime) evalLayerFFNPre(hc *cudaHC, s *cudaTokenState, index, toke
 				}
 			}
 		}
-		// The pinned attention-output/HC fusion uses native float32 Q8_0 scales.
-		if err := r.encodeQ80Native(l.attnOutB, a.attnOutB, s.attnLow, s.attnOut); err != nil {
-			return err
+		if r.steering == nil && a.attnOutB.Len() > 0 && r.denseArtifactMatvecEnabled() && len(l.attnOutB.dimensions) == 2 {
+			if err := r.encodeQ80NativeHCExpand(hc, l.attnOutB, a.attnOutB, s.attnLow, s.hc[0], s.hc[1]); err != nil {
+				return err
+			}
+			expanded = true
+		} else {
+			// The pinned attention-output/HC fusion uses native float32 Q8_0 scales.
+			if err := r.encodeQ80Native(l.attnOutB, a.attnOutB, s.attnLow, s.attnOut); err != nil {
+				return err
+			}
 		}
 	}
-	if r.steering != nil {
-		if err := r.steering.project(s.attnOut, index, r.steering.attention); err != nil {
+	if !expanded {
+		if r.steering != nil {
+			if err := r.steering.project(s.attnOut, index, r.steering.attention); err != nil {
+				return err
+			}
+		}
+		if err := hc.post(s.hc[0], s.attnOut, s.hc[1]); err != nil {
 			return err
 		}
-	}
-	if err := hc.post(s.hc[0], s.attnOut, s.hc[1]); err != nil {
-		return err
 	}
 	if err := r.markCUDAPhase("ffn-pre", position, index); err != nil {
 		return err
 	}
-	return hc.pre(s.hc[1], l.hcFFNFn, l.hcFFNScale, l.hcFFNBase, l.ffnNorm, s.ffnPre, false)
+	return hc.preQ81(s.hc[1], l.hcFFNFn, l.hcFFNScale, l.hcFFNBase, l.ffnNorm, s.ffnPre, q81Out, false)
 }
 
 // evalLayerFFNShared projects one token through the shared expert. Each launch
@@ -2615,6 +2681,10 @@ func (r *cudaRuntime) evalLayerFFNShared(s *cudaTokenState, index int) error {
 // batched front end hoists into one launch for the group.
 func (r *cudaRuntime) evalLayerFFNPost(hc *cudaHC, s *cudaTokenState, index, position int, projected bool) error {
 	l, a := &r.model.layers[index], &r.denseArtifacts[index]
+	fuseSharedDownExpand := !projected && r.phaseMark == nil && r.steering == nil &&
+		r.streamingExperts == nil && l.expertGate.typeID != typeQ4K &&
+		a.down.Len() > 0 && r.denseArtifactMatvecEnabled() && len(l.sharedDown.dimensions) == 2
+	var sharedQ cuda.Slice[byte]
 	if !projected {
 		// The mark opens this token's second half. It precedes the shared-down
 		// projection so that no interval spans two tokens once a batched caller
@@ -2623,12 +2693,14 @@ func (r *cudaRuntime) evalLayerFFNPost(hc *cudaHC, s *cudaTokenState, index, pos
 			return err
 		}
 		// Fused SwiGLU activation + Q8_0 quantization into q80Input for shared-down projection.
-		q := r.state.q80Input.Slice(0, s.sharedGate.Len()/32*36)
-		if err := r.encodeSwiGLUQuantQ80(s.sharedGate, s.sharedUp, q, s.sharedGate.Len(), 1); err != nil {
+		sharedQ = r.state.q80Input.Slice(0, s.sharedGate.Len()/32*36)
+		if err := r.encodeSwiGLUQuantQ80(s.sharedGate, s.sharedUp, sharedQ, s.sharedGate.Len(), 1); err != nil {
 			return err
 		}
-		if err := r.decodeQ80Quantized(l.sharedDown, a.down, q, s.sharedOut); err != nil {
-			return err
+		if !fuseSharedDownExpand {
+			if err := r.decodeQ80Quantized(l.sharedDown, a.down, sharedQ, s.sharedOut); err != nil {
+				return err
+			}
 		}
 	}
 	if r.streamingExperts != nil {
@@ -2644,24 +2716,35 @@ func (r *cudaRuntime) evalLayerFFNPost(hc *cudaHC, s *cudaTokenState, index, pos
 		return r.evalLayerFFNResidual(hc, s, index, position)
 	}
 	moe := &r.moeArtifacts[index]
+	needExpertMid := r.collectors != nil && r.collectors.imatrix != nil
 	switch {
+	case moe.built() && !r.disableSIMDExperts && !needExpertMid:
+		if err := r.encodeMatvecIQ2SelectedSwiGLUQ81Aligned(l.expertGate, l.expertUp, moe, s.expertIDs, s.expertW, s.q81Input, s.q81Experts); err != nil {
+			return err
+		}
 	case moe.built() && !r.disableSIMDExperts:
 		if err := r.encodeMatvecIQ2SelectedQ81Aligned(l.expertGate, l.expertUp, moe, s.expertIDs, s.q81Input, s.expertGate, s.expertUp); err != nil {
+			return err
+		}
+		if err := r.encodeSwiGLUQuantQ81(s.expertGate, s.expertUp, s.expertW, s.q81Experts, 2048, 6); err != nil {
 			return err
 		}
 	case !r.disableSIMDExperts:
 		if err := r.encodeMatvecIQ2SelectedQ81(l.expertGate, l.expertUp, s.expertIDs, s.q81Input, s.expertGate, s.expertUp); err != nil {
 			return err
 		}
+		if err := r.encodeSwiGLUQuantQ81(s.expertGate, s.expertUp, s.expertW, s.q81Experts, 2048, 6); err != nil {
+			return err
+		}
 	default:
 		if err := r.encodeMatvecIQ2SelectedQ81Scalar(l.expertGate, l.expertUp, s.expertIDs, s.q81Input, s.expertGate, s.expertUp); err != nil {
 			return err
 		}
+		if err := r.encodeSwiGLUQuantQ81(s.expertGate, s.expertUp, s.expertW, s.q81Experts, 2048, 6); err != nil {
+			return err
+		}
 	}
-	if err := r.encodeSwiGLUQuantQ81(s.expertGate, s.expertUp, s.expertW, s.q81Experts, 2048, 6); err != nil {
-		return err
-	}
-	if r.collectors != nil && r.collectors.imatrix != nil {
+	if needExpertMid {
 		if err := r.encodeSwiGLUSlots(s.expertGate, s.expertUp, s.expertW, s.expertMid, 6, 1); err != nil {
 			return err
 		}
@@ -2679,6 +2762,13 @@ func (r *cudaRuntime) evalLayerFFNPost(hc *cudaHC, s *cudaTokenState, index, pos
 		if err := r.encodeMatvecQ2KSelectedQ81Scalar(l.expertDown, s.expertIDs, s.q81Experts, s.expertDown); err != nil {
 			return err
 		}
+	}
+	if fuseSharedDownExpand {
+		split, err := hc.consumeSplit(s.hc[1])
+		if err != nil {
+			return err
+		}
+		return r.encodeQ80MatvecQuantizedAlignedRoutedHCExpand(a.down, l.sharedDown.dimensions[0], l.sharedDown.dimensions[1], sharedQ, s.expertDown, s.hc[1], split, s.hc[0])
 	}
 	return r.evalLayerFFNResidual(hc, s, index, position)
 }
@@ -2971,6 +3061,23 @@ func (r *cudaRuntime) encodeQ80Native(t cudaModelTensor, aligned cuda.Slice[byte
 		return r.encodeQ80MatvecQuantizedAligned(aligned, t.dimensions[0], t.dimensions[1], q, out)
 	}
 	return r.encodeQ80MatvecQuantized(t, q, out)
+}
+
+// encodeQ80NativeHCExpand quantizes in to Q8_0 and fuses the aligned matvec
+// with the 4-stream HC expand directly into out.
+func (r *cudaRuntime) encodeQ80NativeHCExpand(hc *cudaHC, t cudaModelTensor, aligned cuda.Slice[byte], in, state, out cuda.Slice[float32]) error {
+	if in.Len() == 0 || in.Len()%32 != 0 || in.Len()/32*36 > r.state.q80Input.Len() {
+		return errors.New("cuda runtime: invalid q8_0 input length")
+	}
+	q := r.state.q80Input.Slice(0, in.Len()/32*36)
+	if err := r.encodeQuantQ80(in, q, in.Len()); err != nil {
+		return err
+	}
+	split, err := hc.consumeSplit(state)
+	if err != nil {
+		return err
+	}
+	return r.encodeQ80MatvecQuantizedAlignedHCExpand(aligned, t.dimensions[0], t.dimensions[1], q, state, split, out)
 }
 
 // encodeQ80NativeBlockDiag uses the pinned CUDA block-diagonal fallback quantization.

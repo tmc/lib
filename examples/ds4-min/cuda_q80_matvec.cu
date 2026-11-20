@@ -326,3 +326,95 @@ extern "C" __global__ void ds4_swiglu_quant_q8_0(
   q->qs[lane] = (signed char)qval;
   if (lane == 0) q->d = d;
 }
+
+// ds4_q8_0_matvec_quantized_aligned_hc_expand fuses the aligned Q8_0 matvec
+// (attnOutB) directly with the 4-stream HC expand, eliminating the intermediate
+// 4096-float DRAM round-trip and separate expand launch. The matvec loop and
+// warp reduction are identical to ds4_q8_0_matvec_quantized_aligned, and the
+// expand formula matches ds4_hc_cached_expand bit for bit.
+extern "C" __global__ void ds4_q8_0_matvec_quantized_aligned_hc_expand(
+    const unsigned short *dq, const unsigned char *qs,
+    const ds4_q8_activation *x, const float *state, const float *split,
+    float *out, unsigned blocks, unsigned rows) {
+  const unsigned warp_id = threadIdx.x / 32, lane = threadIdx.x % 32;
+  const unsigned row = blockIdx.x * 8 + warp_id;
+  if (row >= rows) return;
+  float sum = 0.0f;
+  for (unsigned b = lane; b < blocks; b += 32) {
+    const unsigned long long blk = (unsigned long long)row * blocks + b;
+    const int4 *qv = reinterpret_cast<const int4 *>(qs + blk * 32ull);
+    const int4 q0 = qv[0], q1 = qv[1];
+    const int w16[8] = {q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w};
+    const int *x4 = reinterpret_cast<const int *>(x[b].qs);
+    int dot = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+      int w4 = w16[i];
+      dot = __dp4a(w4, x4[i], dot);
+    }
+    const float d = ds4_half_to_float(dq[blk]);
+    sum += d * x[b].d * float(dot);
+  }
+  for (unsigned stride = 16; stride; stride >>= 1)
+    sum += __shfl_down_sync(0xffffffff, sum, stride);
+  const float bval = __shfl_sync(0xffffffff, sum, 0);
+  if (lane < 4) {
+    const unsigned dst = lane;
+    float v = bval * split[4 + dst];
+    #pragma unroll
+    for (unsigned src = 0; src < 4; src++) {
+      v += split[8 + dst + src * 4] * state[(unsigned long long)src * rows + row];
+    }
+    out[(unsigned long long)dst * rows + row] = v;
+  }
+}
+
+// ds4_q8_0_matvec_quantized_aligned_routed_hc_expand fuses the aligned Q8_0
+// shared-down matvec, the 6-slot routed expert sum (ds4_sum_routed_shared),
+// and the 4-stream HC expand (ds4_hc_cached_expand) into one launch.
+extern "C" __global__ void ds4_q8_0_matvec_quantized_aligned_routed_hc_expand(
+    const unsigned short *dq, const unsigned char *qs,
+    const ds4_q8_activation *x, const float *experts,
+    const float *state, const float *split,
+    float *out, unsigned blocks, unsigned rows) {
+  const unsigned warp_id = threadIdx.x / 32, lane = threadIdx.x % 32;
+  const unsigned row = blockIdx.x * 8 + warp_id;
+  if (row >= rows) return;
+  float sum = 0.0f;
+  for (unsigned b = lane; b < blocks; b += 32) {
+    const unsigned long long blk = (unsigned long long)row * blocks + b;
+    const int4 *qv = reinterpret_cast<const int4 *>(qs + blk * 32ull);
+    const int4 q0 = qv[0], q1 = qv[1];
+    const int w16[8] = {q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w};
+    const int *x4 = reinterpret_cast<const int *>(x[b].qs);
+    int dot = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+      int w4 = w16[i];
+      dot = __dp4a(w4, x4[i], dot);
+    }
+    const float d = ds4_half_to_float(dq[blk]);
+    sum += d * x[b].d * float(dot);
+  }
+  for (unsigned stride = 16; stride; stride >>= 1)
+    sum += __shfl_down_sync(0xffffffff, sum, stride);
+  float bval = 0.0f;
+  if (lane == 0) {
+    float routed = 0.0f;
+    #pragma unroll
+    for (unsigned slot = 0; slot < 6; slot++) {
+      routed += experts[(unsigned long long)slot * rows + row];
+    }
+    bval = routed + sum;
+  }
+  bval = __shfl_sync(0xffffffff, bval, 0);
+  if (lane < 4) {
+    const unsigned dst = lane;
+    float v = bval * split[4 + dst];
+    #pragma unroll
+    for (unsigned src = 0; src < 4; src++) {
+      v += split[8 + dst + src * 4] * state[(unsigned long long)src * rows + row];
+    }
+    out[(unsigned long long)dst * rows + row] = v;
+  }
+}

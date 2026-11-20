@@ -375,3 +375,98 @@ extern "C" __global__ void ds4_q2_k_selected_q8_1_aligned(
     sum += __shfl_xor_sync(0xffffffff, sum, stride);
   if (lane == 0) out[output] = sum;
 }
+
+// ds4_iq2_part_q8_1_ro evaluates one 32-weight IQ2_XXS part directly from
+// read-only LUTs and a 64-bit aligned uint2 code load, avoiding shared-memory
+// LUT copies. Arithmetic matches ds4_iq2_part_q8_1_split bit for bit.
+__device__ float ds4_iq2_part_q8_1_ro(
+    uint2 q, unsigned short dbits, const ds4_q8_1_activation *x) {
+  const unsigned codes = q.x;
+  const unsigned aux = q.y;
+  const int *u = reinterpret_cast<const int *>(x->qs);
+  int sum = 0;
+  #pragma unroll
+  for (unsigned group = 0; group < 4; group++) {
+    unsigned signs = ds4_cuda_ksigns_iq2xs[(aux >> (group * 7)) & 127] * 0x01010101u;
+    unsigned long long grid = ds4_cuda_iq2xxs_grid[(codes >> (group * 8)) & 255];
+    unsigned grid_lo = unsigned(grid);
+    int signs0 = __vcmpne4(signs & 0x08040201u, 0);
+    int grid0 = __vsub4(grid_lo ^ signs0, signs0);
+    sum = __dp4a(grid0, u[group * 2 + 0], sum);
+    unsigned grid_hi = unsigned(grid >> 32);
+    int signs1 = __vcmpne4(signs & 0x80402010u, 0);
+    int grid1 = __vsub4(grid_hi ^ signs1, signs1);
+    sum = __dp4a(grid1, u[group * 2 + 1], sum);
+  }
+  int ls = int(aux >> 27) | 1;
+  float d = ds4_half_to_float(dbits);
+  return d * ds4_half_to_float(x->d) * float(sum * ls / 8);
+}
+
+// ds4_iq2_xxs_pair_swiglu_q8_1_aligned fuses aligned decode MoE gate/up
+// projection, clamped weighted SwiGLU, and Q8_1 quantization into one launch,
+// eliminating the 96 KiB/layer FP32 gate/up intermediate DRAM round-trip.
+// Each 256-thread block owns one 32-row Q8_1 output block for one slot.
+extern "C" __global__ void ds4_iq2_xxs_pair_swiglu_q8_1_aligned(
+    const unsigned short *gate_dq, const uint2 *gate_qs,
+    const unsigned short *up_dq, const uint2 *up_qs,
+    const int *ids, const float *weights, const ds4_q8_1_activation *x,
+    ds4_q8_1_activation *q81_out,
+    unsigned cols, unsigned rows, unsigned slots, unsigned experts) {
+  const unsigned blk = blockIdx.x;
+  const unsigned blocks_per_slot = rows / 32;
+  if (blk >= slots * blocks_per_slot) return;
+  const unsigned slot = blk / blocks_per_slot;
+  const unsigned row_base = (blk % blocks_per_slot) * 32;
+  const unsigned warp_id = threadIdx.x >> 5;
+  const unsigned lane = threadIdx.x & 31;
+  const int expert = ids[slot];
+  const float w = weights[slot];
+
+  __shared__ float s_val[32];
+  if (expert < 0 || unsigned(expert) >= experts) {
+    if (threadIdx.x < 32) s_val[threadIdx.x] = __int_as_float(0x7fffffff);
+  } else {
+    const unsigned kblocks = cols / 256;
+    const unsigned parts = cols / 32;
+    for (unsigned r = warp_id; r < 32; r += 8) {
+      const unsigned row = row_base + r;
+      const unsigned long long first = ((unsigned long long)expert * rows + row) * kblocks;
+      float g = 0.0f, u = 0.0f;
+      for (unsigned part = lane; part < parts; part += 32) {
+        const unsigned b = part >> 3, sub = part & 7;
+        const unsigned long long wblk = first + b;
+        g += ds4_iq2_part_q8_1_ro(gate_qs[wblk * 8 + sub], gate_dq[wblk], x + part);
+        u += ds4_iq2_part_q8_1_ro(up_qs[wblk * 8 + sub], up_dq[wblk], x + part);
+      }
+      #pragma unroll
+      for (unsigned stride = 16; stride; stride >>= 1) {
+        g += __shfl_down_sync(0xffffffff, g, stride);
+        u += __shfl_down_sync(0xffffffff, u, stride);
+      }
+      if (lane == 0) {
+        const float gx = fminf(g, 10.0f);
+        const float uy = fminf(fmaxf(u, -10.0f), 10.0f);
+        s_val[r] = (gx / (1.0f + expf(-gx))) * uy * w;
+      }
+    }
+  }
+  __syncthreads();
+
+  if (threadIdx.x < 32) {
+    const unsigned tid = threadIdx.x;
+    const float value = s_val[tid];
+    float magnitude = fabsf(value), sum = value;
+    #pragma unroll
+    for (unsigned stride = 16; stride; stride >>= 1) {
+      magnitude = fmaxf(magnitude, __shfl_xor_sync(0xffffffff, magnitude, stride));
+      sum += __shfl_xor_sync(0xffffffff, sum, stride);
+    }
+    const float d = magnitude / 127.0f;
+    q81_out[blk].qs[tid] = magnitude == 0.0f ? 0 : (signed char)roundf(__fdiv_rn(value, d));
+    if (tid == 0) {
+      q81_out[blk].d = ds4_q81_half_bits(d);
+      q81_out[blk].sum = ds4_q81_half_bits(sum);
+    }
+  }
+}

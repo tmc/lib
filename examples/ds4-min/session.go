@@ -74,6 +74,13 @@ type batchEvaluator interface {
 	EvalBatch(tokens []int, position int) error
 }
 
+// A greedyEvaluator evaluates one token and returns the argmax token ID
+// directly, avoiding a full-vocabulary host copy on intermediate greedy decode
+// steps. Calling Logits afterwards still materializes the full logits slice.
+type greedyEvaluator interface {
+	EvalGreedy(token, position int) (int, error)
+}
+
 type session struct {
 	backend sessionBackend
 	context int
@@ -270,6 +277,32 @@ func (s *session) Accept(token int) (stop bool, err error) {
 	s.tokens = append(s.tokens, token)
 	s.logits = append(s.logits[:0], s.backend.Logits()...)
 	return false, nil
+}
+
+// AcceptGreedy advances the session using a backend's device-side greedy
+// argmax path without copying the full vocabulary logits to the host.
+func (s *session) AcceptGreedy(token int) (next int, stop bool, err error) {
+	if s.stop.Contains(token) {
+		return 0, true, nil
+	}
+	if len(s.tokens) >= s.context {
+		return 0, false, fmt.Errorf("%w: generation has no free token", errContextOverflow)
+	}
+	g, ok := s.backend.(greedyEvaluator)
+	if !ok {
+		return 0, false, dsv4.ErrUnimplemented
+	}
+	next, err = g.EvalGreedy(token, len(s.tokens))
+	if err != nil {
+		return 0, false, fmt.Errorf("evaluate generated token: %w", err)
+	}
+	s.tokens = append(s.tokens, token)
+	return next, false, nil
+}
+
+// SyncLogits materializes the backend's current logits into s.logits.
+func (s *session) SyncLogits() {
+	s.logits = append(s.logits[:0], s.backend.Logits()...)
 }
 
 // evalRun evaluates tokens starting at position, preferring the backend's

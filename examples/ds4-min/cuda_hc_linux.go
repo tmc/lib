@@ -139,6 +139,12 @@ func (h *cudaHC) project(state cuda.Slice[float32], fn cudaModelTensor, rows int
 }
 
 func (h *cudaHC) pre(state cuda.Slice[float32], fn, scale, base, norm cudaModelTensor, out cuda.Slice[float32], head bool) error {
+	return h.preQ81(state, fn, scale, base, norm, out, cuda.Slice[byte]{}, head)
+}
+
+// preQ81 fuses split, 4-stream collapse, weighted width-4096 RMSNorm, and
+// optional Q8_1 quantization into one launch after cuBLAS projection.
+func (h *cudaHC) preQ81(state cuda.Slice[float32], fn, scale, base, norm cudaModelTensor, out cuda.Slice[float32], q81Out cuda.Slice[byte], head bool) error {
 	if h != nil && h.closing {
 		return dsv4.ErrClosed
 	}
@@ -146,7 +152,8 @@ func (h *cudaHC) pre(state cuda.Slice[float32], fn, scale, base, norm cudaModelT
 	if head {
 		rows, nscale = 4, 1
 	}
-	if out.Len() != 8192 || scale.typeID != 0 || len(scale.dimensions) != 1 || scale.dimensions[0] != uint64(nscale) || scale.bytes < uint64(nscale)*4 ||
+	if out.Len() != 8192 || (q81Out.Len() != 0 && q81Out.Len() != 4096/32*36) ||
+		scale.typeID != 0 || len(scale.dimensions) != 1 || scale.dimensions[0] != uint64(nscale) || scale.bytes < uint64(nscale)*4 ||
 		base.typeID != 0 || len(base.dimensions) != 1 || base.dimensions[0] != uint64(rows) || base.bytes < uint64(rows)*4 ||
 		norm.typeID != 0 || len(norm.dimensions) != 1 || norm.dimensions[0] != 4096 || norm.bytes < 4096*4 {
 		if h != nil {
@@ -161,20 +168,34 @@ func (h *cudaHC) pre(state cuda.Slice[float32], fn, scale, base, norm cudaModelT
 	if head {
 		headArg = 1
 	}
-	if err := h.r.withContext(func() error {
-		stream := h.r.stream()
-		if err := cuda.RawKernel(h.r.hcSplitFn).Grid(1, 1, 1).Block(32, 1, 1).On(stream).Launch(h.mix, scale.device, base.device, h.split, headArg); err != nil {
-			return fmt.Errorf("cuda hc: split: %w", err)
-		}
-		return cuda.RawKernel(h.r.hcCollapseFn).Grid(16, 1, 1).Block(256, 1, 1).On(stream).Launch(state, h.split, out)
-	}); err != nil {
-		return err
+	var q81Ptr driver.DevicePtr
+	if q81Out.Len() != 0 {
+		q81Ptr = q81Out.Ptr()
 	}
-	if err := h.r.encodeRMS(out.Slice(0, 4096), norm, out.Slice(4096, 8192), 1, true); err != nil {
-		return err
+	if err := h.r.withContext(func() error {
+		return cuda.RawKernel(h.r.hcSplitCollapseRMSQ81Fn).Grid(1, 1, 1).Block(1024, 1, 1).On(h.r.stream()).Launch(
+			h.mix, scale.device, base.device, state, norm.device, h.split, out, q81Ptr, headArg)
+	}); err != nil {
+		return fmt.Errorf("cuda hc: split collapse rms: %w", err)
 	}
 	h.ready, h.residual = !head, state.Ptr()
 	return nil
+}
+
+// consumeSplit validates and consumes the cached split for a fused HC expand
+// kernel that replaces post.
+func (h *cudaHC) consumeSplit(state cuda.Slice[float32]) (cuda.Slice[float32], error) {
+	if h != nil && h.closing {
+		return cuda.Slice[float32]{}, dsv4.ErrClosed
+	}
+	if h == nil || h.blas == 0 || !h.ready {
+		return cuda.Slice[float32]{}, errors.New("cuda hc: missing cached layer projection")
+	}
+	h.ready = false
+	if state.Len() != 16384 || state.Ptr() != h.residual {
+		return cuda.Slice[float32]{}, errors.New("cuda hc: invalid residual or output")
+	}
+	return h.split, nil
 }
 
 func (h *cudaHC) post(state, block, out cuda.Slice[float32]) error {

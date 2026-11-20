@@ -210,3 +210,105 @@ extern "C" __global__ void ds4_hc_norm_batch(
   normg[tid + 2048] = o2;
   normg[tid + 3072] = o3;
 }
+
+// ds4_hc_split_collapse_rms_q8_1 fuses single-token HC split, 4-stream
+// collapse, weighted width-4096 RMSNorm, and optional Q8_1 quantization into
+// one 1024-thread launch. Each step repeats the exact reduction order of
+// ds4_hc_cached_split, ds4_hc_cached_collapse, ds4_rms (width 4096), and
+// ds4_quant_q8_1 so every output bit matches the unfused sequence.
+// Pass q81_out == nullptr to skip Q8_1 quantization (e.g. output head).
+extern "C" __global__ void ds4_hc_split_collapse_rms_q8_1(
+    const float *mix, const float *scale, const float *base,
+    const float *state, const float *weight,
+    float *split_out, float *out, ds4_q8_1_activation *q81_out,
+    unsigned int head) {
+  const unsigned int tid = threadIdx.x;
+  const unsigned int warp_id = tid >> 5;
+  const unsigned int lane = tid & 31;
+
+  __shared__ float s_split[24];
+  if (tid < 32) {
+    if (tid < 4) {
+      s_split[tid] = 1.0f / (1.0f + expf(-(mix[tid] * scale[0] + base[tid]))) + 1.0e-6f;
+    }
+    if (!head) {
+      ds4_hc_split4_warp(mix, scale, base, s_split + 4, s_split + 8);
+    }
+  }
+  __syncthreads();
+
+  if (tid < (head ? 4u : 24u)) {
+    split_out[tid] = s_split[tid];
+  }
+
+  float v0 = 0.0f, v1 = 0.0f, v2 = 0.0f, v3 = 0.0f;
+  #pragma unroll
+  for (unsigned int h = 0; h < 4; h++) {
+    const float w = s_split[h];
+    const float *row = state + h * 4096u;
+    v0 += row[tid] * w;
+    v1 += row[tid + 1024u] * w;
+    v2 += row[tid + 2048u] * w;
+    v3 += row[tid + 3072u] * w;
+  }
+  out[tid] = v0;
+  out[tid + 1024u] = v1;
+  out[tid + 2048u] = v2;
+  out[tid + 3072u] = v3;
+
+  float sum = v0 * v0 + v1 * v1 + v2 * v2 + v3 * v3;
+  #pragma unroll
+  for (unsigned int stride = 16; stride != 0; stride >>= 1) {
+    sum += __shfl_down_sync(0xffffffff, sum, stride);
+  }
+
+  __shared__ float s_warp[32];
+  if (lane == 0) s_warp[warp_id] = sum;
+  __syncthreads();
+
+  float block_sum = 0.0f;
+  if (warp_id == 0) {
+    block_sum = s_warp[lane];
+    #pragma unroll
+    for (unsigned int stride = 16; stride != 0; stride >>= 1) {
+      block_sum += __shfl_down_sync(0xffffffff, block_sum, stride);
+    }
+  }
+
+  __shared__ float s_inv;
+  if (tid == 0) {
+    s_inv = rsqrtf(block_sum * 0.000244140625f + 1.0e-6f);
+  }
+  __syncthreads();
+
+  const float inv = s_inv;
+  const float o0 = v0 * inv * weight[tid];
+  const float o1 = v1 * inv * weight[tid + 1024u];
+  const float o2 = v2 * inv * weight[tid + 2048u];
+  const float o3 = v3 * inv * weight[tid + 3072u];
+  out[4096u + tid] = o0;
+  out[4096u + tid + 1024u] = o1;
+  out[4096u + tid + 2048u] = o2;
+  out[4096u + tid + 3072u] = o3;
+
+  if (q81_out != nullptr) {
+    const float vals[4] = {o0, o1, o2, o3};
+    #pragma unroll
+    for (unsigned int k = 0; k < 4; k++) {
+      const float value = vals[k];
+      float magnitude = fabsf(value), qsum = value;
+      #pragma unroll
+      for (unsigned int stride = 16; stride; stride >>= 1) {
+        magnitude = fmaxf(magnitude, __shfl_xor_sync(0xffffffff, magnitude, stride));
+        qsum += __shfl_xor_sync(0xffffffff, qsum, stride);
+      }
+      const float d = magnitude / 127.0f;
+      const unsigned int blk = k * 32u + warp_id;
+      q81_out[blk].qs[lane] = magnitude == 0.0f ? 0 : (signed char)roundf(__fdiv_rn(value, d));
+      if (lane == 0) {
+        q81_out[blk].d = ds4_q81_half_bits(d);
+        q81_out[blk].sum = ds4_q81_half_bits(qsum);
+      }
+    }
+  }
+}

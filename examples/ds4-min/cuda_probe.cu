@@ -1127,3 +1127,136 @@ extern "C" __global__ void ds4_sum_routed_shared_batch(
     v += token_experts[(unsigned long long)row * width + c];
   out[i] = v + shared[i];
 }
+
+// ds4_argmax_f32_stage1 and ds4_argmax_f32_stage2 compute the exact same
+// winning index as sampler.Argmax (lowest index of the maximum value strictly
+// above -1.0e30f, or 0 if none qualify) while recording whether any element in
+// [0, n) is non-finite so the caller can preserve checkFiniteLogits.
+// block_idx has length 2*gridDim.x: [0..gridDim.x) holds per-block winner
+// indices (-1 if no candidate in that block) and [gridDim.x..2*gridDim.x)
+// holds per-block non-finite flags (0 or 1).
+extern "C" __global__ void ds4_argmax_f32_stage1(
+    const float *in, unsigned int n,
+    float *block_val, int *block_idx) {
+  const unsigned int tid = threadIdx.x;
+  const unsigned int warp_id = tid >> 5;
+  const unsigned int lane = tid & 31;
+  float best_v = -1.0e30f;
+  int best_i = -1;
+  int bad = 0;
+
+  for (unsigned int i = blockIdx.x * blockDim.x + tid; i < n; i += gridDim.x * blockDim.x) {
+    const float v = in[i];
+    if (!isfinite(v)) bad = 1;
+    if (!isnan(v) && v > -1.0e30f) {
+      if (best_i < 0 || v > best_v || (v == best_v && int(i) < best_i)) {
+        best_v = v;
+        best_i = int(i);
+      }
+    }
+  }
+
+  #pragma unroll
+  for (unsigned int stride = 16; stride != 0; stride >>= 1) {
+    const float ov = __shfl_down_sync(0xffffffff, best_v, stride);
+    const int oi = __shfl_down_sync(0xffffffff, best_i, stride);
+    const int ob = __shfl_down_sync(0xffffffff, bad, stride);
+    bad |= ob;
+    if (oi >= 0 && (best_i < 0 || ov > best_v || (ov == best_v && oi < best_i))) {
+      best_v = ov;
+      best_i = oi;
+    }
+  }
+
+  __shared__ float s_val[8];
+  __shared__ int s_idx[8];
+  __shared__ int s_bad[8];
+  if (lane == 0) {
+    s_val[warp_id] = best_v;
+    s_idx[warp_id] = best_i;
+    s_bad[warp_id] = bad;
+  }
+  __syncthreads();
+
+  if (warp_id == 0) {
+    best_v = (lane < 8) ? s_val[lane] : -1.0e30f;
+    best_i = (lane < 8) ? s_idx[lane] : -1;
+    bad = (lane < 8) ? s_bad[lane] : 0;
+    #pragma unroll
+    for (unsigned int stride = 4; stride != 0; stride >>= 1) {
+      const float ov = __shfl_down_sync(0xffffffff, best_v, stride);
+      const int oi = __shfl_down_sync(0xffffffff, best_i, stride);
+      const int ob = __shfl_down_sync(0xffffffff, bad, stride);
+      bad |= ob;
+      if (oi >= 0 && (best_i < 0 || ov > best_v || (ov == best_v && oi < best_i))) {
+        best_v = ov;
+        best_i = oi;
+      }
+    }
+    if (lane == 0) {
+      block_val[blockIdx.x] = best_v;
+      block_idx[blockIdx.x] = best_i;
+      block_idx[gridDim.x + blockIdx.x] = bad;
+    }
+  }
+}
+
+extern "C" __global__ void ds4_argmax_f32_stage2(
+    const float *block_val, const int *block_idx, unsigned int num_blocks,
+    int *out) {
+  const unsigned int tid = threadIdx.x;
+  const unsigned int warp_id = tid >> 5;
+  const unsigned int lane = tid & 31;
+  float best_v = -1.0e30f;
+  int best_i = -1;
+  int bad = 0;
+
+  if (tid < num_blocks) {
+    best_v = block_val[tid];
+    best_i = block_idx[tid];
+    bad = block_idx[num_blocks + tid];
+  }
+
+  #pragma unroll
+  for (unsigned int stride = 16; stride != 0; stride >>= 1) {
+    const float ov = __shfl_down_sync(0xffffffff, best_v, stride);
+    const int oi = __shfl_down_sync(0xffffffff, best_i, stride);
+    const int ob = __shfl_down_sync(0xffffffff, bad, stride);
+    bad |= ob;
+    if (oi >= 0 && (best_i < 0 || ov > best_v || (ov == best_v && oi < best_i))) {
+      best_v = ov;
+      best_i = oi;
+    }
+  }
+
+  __shared__ float s_val[8];
+  __shared__ int s_idx[8];
+  __shared__ int s_bad[8];
+  if (lane == 0) {
+    s_val[warp_id] = best_v;
+    s_idx[warp_id] = best_i;
+    s_bad[warp_id] = bad;
+  }
+  __syncthreads();
+
+  if (warp_id == 0) {
+    best_v = (lane < 8) ? s_val[lane] : -1.0e30f;
+    best_i = (lane < 8) ? s_idx[lane] : -1;
+    bad = (lane < 8) ? s_bad[lane] : 0;
+    #pragma unroll
+    for (unsigned int stride = 4; stride != 0; stride >>= 1) {
+      const float ov = __shfl_down_sync(0xffffffff, best_v, stride);
+      const int oi = __shfl_down_sync(0xffffffff, best_i, stride);
+      const int ob = __shfl_down_sync(0xffffffff, bad, stride);
+      bad |= ob;
+      if (oi >= 0 && (best_i < 0 || ov > best_v || (ov == best_v && oi < best_i))) {
+        best_v = ov;
+        best_i = oi;
+      }
+    }
+    if (lane == 0) {
+      out[0] = (best_i >= 0) ? best_i : 0;
+      out[1] = bad;
+    }
+  }
+}

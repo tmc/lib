@@ -103,6 +103,72 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedAligned(aligned cuda.Slice[byte
 	})
 }
 
+// encodeQ80MatvecQuantizedAlignedHCExpand fuses the aligned Q8_0 matvec with
+// the 4-stream HC expand, eliminating the intermediate 4096-float DRAM round-trip.
+func (r *cudaFoundation) encodeQ80MatvecQuantizedAlignedHCExpand(
+	aligned cuda.Slice[byte], cols, rows uint64,
+	in cuda.Slice[byte], state, split, out cuda.Slice[float32],
+) error {
+	if cols == 0 || cols%32 != 0 || cols > math.MaxUint32 || rows == 0 || rows > math.MaxInt32 {
+		return fmt.Errorf("cuda: aligned quantized Q8_0 matvec HC expand: invalid shape %dx%d", cols, rows)
+	}
+	if uint64(in.Len()) != cols/32*36 || uint64(state.Len()) != 4*rows || split.Len() != 24 || uint64(out.Len()) != 4*rows {
+		return fmt.Errorf("cuda: aligned quantized Q8_0 matvec HC expand: invalid extent")
+	}
+	want := denseQ8AlignedBytes(int(rows), int(cols))
+	if want == 0 || aligned.Len() != want {
+		return fmt.Errorf("cuda: aligned quantized Q8_0 matvec HC expand: artifact is %d bytes, want %d", aligned.Len(), want)
+	}
+	nblk := rows * (cols / 32)
+	dqBytes := int((nblk*2 + 63) &^ 63)
+	return r.withContext(func() error {
+		if err := r.loadMathKernels(); err != nil {
+			return err
+		}
+		gridRows := (uint32(rows) + 7) / 8
+		r.countWeightBytes("ds4_q8_0_matvec_quantized_aligned_hc_expand", rows*cols/32*34)
+		if err := cuda.RawKernel(r.q80QuantizedAlignedHCExpandFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+			aligned.Slice(0, dqBytes), aligned.Slice(dqBytes, aligned.Len()), in, state, split, out,
+			uint32(cols/32), uint32(rows)); err != nil {
+			return fmt.Errorf("cuda: launch aligned quantized Q8_0 matvec HC expand: %w", err)
+		}
+		return nil
+	})
+}
+
+// encodeQ80MatvecQuantizedAlignedRoutedHCExpand fuses the aligned Q8_0
+// shared-down matvec, the 6-slot routed expert sum, and the 4-stream HC expand.
+func (r *cudaFoundation) encodeQ80MatvecQuantizedAlignedRoutedHCExpand(
+	aligned cuda.Slice[byte], cols, rows uint64,
+	in cuda.Slice[byte], experts, state, split, out cuda.Slice[float32],
+) error {
+	if cols == 0 || cols%32 != 0 || cols > math.MaxUint32 || rows == 0 || rows > math.MaxInt32 {
+		return fmt.Errorf("cuda: aligned quantized Q8_0 matvec routed HC expand: invalid shape %dx%d", cols, rows)
+	}
+	if uint64(in.Len()) != cols/32*36 || uint64(experts.Len()) != 6*rows || uint64(state.Len()) != 4*rows || split.Len() != 24 || uint64(out.Len()) != 4*rows {
+		return fmt.Errorf("cuda: aligned quantized Q8_0 matvec routed HC expand: invalid extent")
+	}
+	want := denseQ8AlignedBytes(int(rows), int(cols))
+	if want == 0 || aligned.Len() != want {
+		return fmt.Errorf("cuda: aligned quantized Q8_0 matvec routed HC expand: artifact is %d bytes, want %d", aligned.Len(), want)
+	}
+	nblk := rows * (cols / 32)
+	dqBytes := int((nblk*2 + 63) &^ 63)
+	return r.withContext(func() error {
+		if err := r.loadMathKernels(); err != nil {
+			return err
+		}
+		gridRows := (uint32(rows) + 7) / 8
+		r.countWeightBytes("ds4_q8_0_matvec_quantized_aligned_routed_hc_expand", rows*cols/32*34)
+		if err := cuda.RawKernel(r.q80QuantizedAlignedRoutedHCExpandFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+			aligned.Slice(0, dqBytes), aligned.Slice(dqBytes, aligned.Len()), in, experts, state, split, out,
+			uint32(cols/32), uint32(rows)); err != nil {
+			return fmt.Errorf("cuda: launch aligned quantized Q8_0 matvec routed HC expand: %w", err)
+		}
+		return nil
+	})
+}
+
 // encodeQ80MatvecQuantizedBlockDiagAligned is the same fetch change for the
 // block-diagonal projection. buildDenseArtifact repacks each diagonal block
 // into its own aligned plane laid end to end, so the kernel takes the plane
