@@ -1510,7 +1510,9 @@ func TestReleaseErrorOwner(t *testing.T) {
 // TestGenReleasesCompileError counts and checks: gen.go builds alone and
 // cannot call releaseErrorOwner.
 var loadCalls = map[string]callCount{
-	"main.go":                         {5, 5},
+	"main.go":                         {4, 4},
+	"logits_mutant.go":                {2, 1},
+	"logits_mutant_bf16scores.go":     {2, 1},
 	"fused_parity_cuda_test.go":       {4, 4},
 	"bf16_parity_cuda_test.go":        {4, 4},
 	"context_experiment_cuda_test.go": {2, 2},

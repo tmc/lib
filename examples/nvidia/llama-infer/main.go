@@ -30,7 +30,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/host/grammar"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
-	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
 	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
@@ -407,7 +406,7 @@ func runGPUInference(
 		return fmt.Errorf("compile gpu modules: %w", err)
 	}
 
-	attnModCompiled, err := cudaattn.Compile(major, minor)
+	attnModCompiled, err := compileAttention(major, minor)
 	if err != nil {
 		return fmt.Errorf("compile attn: %w", releaseErrorOwner(err))
 	}
