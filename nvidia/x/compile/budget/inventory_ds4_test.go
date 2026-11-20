@@ -258,6 +258,8 @@ func ds4ProbeKernels() []kernel {
 		{entry: "ds4_sum_vectors", block: 256, launcher: rt("cudaFoundation.encodeSumVectors")},
 		{entry: "ds4_sum_routed_shared", block: 256, launcher: rt("cudaFoundation.encodeSumRoutedShared")},
 		{entry: "ds4_sum_routed_shared_batch", block: 256, launcher: rt("cudaFoundation.encodeSumRoutedSharedBatch")},
+		{entry: "ds4_argmax_f32_stage1", block: 256, launcher: rt("cudaFoundation.encodeArgmaxF32")},
+		{entry: "ds4_argmax_f32_stage2", block: 256, launcher: rt("cudaFoundation.encodeArgmaxF32")},
 	}
 }
 
@@ -365,6 +367,8 @@ func ds4MathKernels() []kernel {
 
 		{entry: "ds4_q8_0_matvec_quantized", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantized")},
 		{entry: "ds4_q8_0_matvec_quantized_aligned", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantizedAligned")},
+		{entry: "ds4_q8_0_matvec_quantized_aligned_hc_expand", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantizedAlignedHCExpand")},
+		{entry: "ds4_q8_0_matvec_quantized_aligned_routed_hc_expand", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantizedAlignedRoutedHCExpand")},
 		{entry: "ds4_q8_0_matvec_quantized_blockdiag_aligned", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantizedBlockDiagAligned")},
 		{entry: "ds4_q8_0_matvec_quantized_batch", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantizedBatch")},
 		{entry: "ds4_q8_0_matvec_quantized_small", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantizedBatch")},
@@ -390,11 +394,13 @@ func ds4MathKernels() []kernel {
 		{entry: "ds4_q2_k_selected_q8_1", block: 32 * c("cudaExpertWarps"), launcher: xq81("cudaFoundation.encodeMatvecQ2KSelectedQ81")},
 		{entry: "ds4_q2_k_selected_q8_1_scalar", block: 32 * c("cudaExpertWarps"), launcher: xq81("cudaFoundation.encodeMatvecQ2KSelectedQ81Scalar")},
 		{entry: "ds4_iq2_xxs_pair_selected_q8_1_aligned", block: 32 * c("cudaExpertWarps"), launcher: xq81("cudaFoundation.encodeMatvecIQ2SelectedQ81Aligned")},
+		{entry: "ds4_iq2_xxs_pair_swiglu_q8_1_aligned", block: 256, launcher: xq81("cudaFoundation.encodeMatvecIQ2SelectedSwiGLUQ81Aligned")},
 		{entry: "ds4_q2_k_selected_q8_1_aligned", block: 32 * c("cudaExpertWarps"), launcher: xq81("cudaFoundation.encodeMatvecQ2KSelectedQ81Aligned")},
 
 		{entry: "ds4_hc_half_input", block: 256, launcher: hc("cudaHC.project")},
 		{entry: "ds4_hc_cached_split", block: 32, launcher: hc("cudaHC.pre")},
 		{entry: "ds4_hc_cached_collapse", block: 256, launcher: hc("cudaHC.pre")},
+		{entry: "ds4_hc_split_collapse_rms_q8_1", block: 1024, launcher: hc("cudaHC.preQ81")},
 		{entry: "ds4_hc_cached_expand", block: 256, launcher: hc("cudaHC.post")},
 		{entry: "ds4_hc_rms_half_batch", block: 1024, launcher: hc("cudaHCBatch.pre")},
 		{entry: "ds4_hc_cached_split_batch", block: 32, launcher: hc("cudaHCBatch.pre")},
@@ -487,18 +493,18 @@ func ds4MathExceptions() map[string]exception {
 		return exception{frame: frame, stores: stores, loads: loads, why: why}
 	}
 	return mergeExceptions(
-		exceptionsOn([]string{"sm_90"}, e(312, 316, 328, gateup), d2rGateUp, d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r", "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
+		exceptionsOn([]string{"sm_90"}, e(32, 72, 64, gateup), d2rGateUp, d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r", "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
 		exceptionsOn([]string{"sm_90"}, e(272, 276, 364, pair), d2rPair),
 		exceptionsOn([]string{"sm_90"}, e(64, 244, 192, down), d2rDown),
 
-		exceptionsOn([]string{"sm_100"}, e(224, 224, 224, gateup), d2rGateUp, "ds4_gateup_iq2_swiglu_q8_d2r"),
-		exceptionsOn([]string{"sm_100"}, e(208, 208, 208, gateup), d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
+		exceptionsOn([]string{"sm_100"}, e(192, 240, 260, gateup), d2rGateUp, "ds4_gateup_iq2_swiglu_q8_d2r"),
+		exceptionsOn([]string{"sm_100"}, e(160, 204, 204, gateup), d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
 		exceptionsOn([]string{"sm_100"}, e(232, 234, 292, pair), d2rPair),
 		exceptionsOn([]string{"sm_100"}, e(48, 48, 48, down), d2rDown),
 		exceptionsOn([]string{"sm_100"}, e(16, 16, 12, hmma), "ds4_attention_tokentile_hmma"),
 
-		exceptionsOn([]string{"sm_121"}, e(240, 236, 236, gateup), d2rGateUp, "ds4_gateup_iq2_swiglu_q8_d2r"),
-		exceptionsOn([]string{"sm_121"}, e(216, 212, 212, gateup), d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
+		exceptionsOn([]string{"sm_121"}, e(216, 280, 280, gateup), d2rGateUp, "ds4_gateup_iq2_swiglu_q8_d2r"),
+		exceptionsOn([]string{"sm_121"}, e(192, 272, 272, gateup), d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
 		exceptionsOn([]string{"sm_121"}, e(128, 128, 128, pair), d2rPair),
 		exceptionsOn([]string{"sm_121"}, e(8, 8, 8, hmma), "ds4_attention_tokentile_hmma"),
 	)
@@ -630,13 +636,13 @@ var ds4Sites = map[string]site{
 	ds4 + "/cuda_experts_mxfp4.cu":            {n: 1, skip: ds4Dead("compileCUDAMXFP4Selected", "cuda_experts_mxfp4_linux.go:39")},
 	ds4 + "/cuda_experts_q4.cu":               {n: 1, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_experts_q4_batch.cu":         {n: 2, units: []string{"ds4-min/math"}},
-	ds4 + "/cuda_experts_q81.cu":              {n: 6, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_experts_q81.cu":              {n: 7, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_f16_default.cu":              {n: 5, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_flashvision.cu":              {n: 11, skip: ds4Dead("newFlashVisionEncoder", "cuda_flashvision_owner_linux.go:68")},
-	ds4 + "/cuda_hc.cu":                       {n: 10, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_hc.cu":                       {n: 11, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_moe_d2r.cu":                  {n: 14, units: []string{"ds4-min/math"}},
-	ds4 + "/cuda_probe.cu":                    {n: 22, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math"}},
-	ds4 + "/cuda_q80_matvec.cu":               {n: 8, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_probe.cu":                    {n: 24, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math"}},
+	ds4 + "/cuda_q80_matvec.cu":               {n: 10, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_q80_quant.cu":                {n: 2, units: []string{"ds4-min/quant-q8-0"}},
 	ds4 + "/cuda_q81.cu":                      {n: 6, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_shape_attention.cu":          {n: 1, skip: "test-only: cudaShapeAttentionSource is passed to a compiler only by cuda_shape_attention_value_linux_test.go; no non-test file in examples/ds4-min names it outside its declaration (grep)"},
