@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"debug/elf"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -266,5 +268,46 @@ func TestCubinChecksRealKernels(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCubinChecksDecodeFallback corrupts one instruction word of smem_ok
+// so that the native decoder has no class for it, and wants nvdisasm tried
+// and, when both fail, one sass unknown instead of an error.
+func TestCubinChecksDecodeFallback(t *testing.T) {
+	raw, err := readCubinBytes(plantHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := elf.NewFile(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := f.Section(".text.smem_ok")
+	if sec == nil {
+		t.Fatal("no .text.smem_ok")
+	}
+	for i := range 16 {
+		raw[sec.Offset+uint64(i)] = 0xff
+	}
+	path := filepath.Join(t.TempDir(), "corrupt.cubin")
+	if err := os.WriteFile(path, raw, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := vetCubinFile(path, cubinOptions{Checks: checkSet{"smembounds": true}, DynSmem: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sass []Finding
+	for _, f := range rep.Findings {
+		if f.Severity == SeverityError {
+			t.Errorf("error finding: %s", f)
+		}
+		if f.Check == "sass" && f.Kernel == "smem_ok" {
+			sass = append(sass, f)
+		}
+	}
+	if len(sass) != 1 || !strings.Contains(sass[0].Message, "nvdisasm") {
+		t.Fatalf("sass findings for smem_ok %v, want one that names nvdisasm", sass)
 	}
 }
