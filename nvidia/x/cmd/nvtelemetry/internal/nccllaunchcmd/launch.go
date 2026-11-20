@@ -144,12 +144,24 @@ type exit struct {
 func supervise(ctx context.Context, procs []*proc, grace time.Duration) int {
 	exits := make(chan exit, len(procs))
 	running := 0
+	status := 0
+	stopping := false
+	// SIGKILL is sent from this loop, not a timer callback, so that it
+	// reaches only groups whose exit has not been reported, and none after
+	// return.
+	var kill <-chan time.Time
+	stop := func() {
+		stopping = true
+		if stopAll(procs) {
+			kill = time.After(grace)
+		}
+	}
 	for _, p := range procs {
 		if err := p.start(grace); err != nil {
 			fmt.Fprintf(os.Stderr, "nccllaunch: %s: %v\n", p.name, err)
-			stopAll(procs, grace)
-			waitN(exits, running)
-			return 127
+			status = 127
+			stop()
+			break
 		}
 		running++
 		go func() {
@@ -157,46 +169,53 @@ func supervise(ctx context.Context, procs []*proc, grace time.Duration) int {
 			exits <- exit{p, exitCode(err), err}
 		}()
 	}
-	status := 0
-	stopping := false
+	reaped := func(e exit) {
+		running--
+		e.p.done = true
+		if e.p.in != nil {
+			e.p.in.Close()
+		}
+		flush(e.p)
+		if e.code == 0 || stopping {
+			return
+		}
+		status = e.code
+		fmt.Fprintf(os.Stderr, "nccllaunch: %s: %v; stopping %d others\n", e.p.name, describe(e.err), running)
+		stop()
+	}
 	for running > 0 {
 		select {
 		case e := <-exits:
-			running--
-			e.p.done = true
-			if e.p.in != nil {
-				e.p.in.Close()
+			reaped(e)
+		case <-kill:
+			kill = nil
+			// Take the exits already reported, so as not to signal their
+			// groups. A leader reaped but not yet reported is still
+			// signaled: its Wait goroutine sends right after reaping.
+			for drained := false; !drained; {
+				select {
+				case e := <-exits:
+					reaped(e)
+				default:
+					drained = true
+				}
 			}
-			flush(e.p)
-			if e.code == 0 || stopping {
-				continue
-			}
-			status = e.code
-			stopping = true
-			fmt.Fprintf(os.Stderr, "nccllaunch: %s: %v; stopping %d others\n", e.p.name, describe(e.err), running)
-			stopAll(procs, grace)
+			killAll(procs)
 		case <-ctx.Done():
+			cause := context.Cause(ctx)
+			ctx = context.Background()
 			if stopping {
-				ctx = context.Background()
 				continue
 			}
-			stopping = true
 			status = 130
-			if errors.Is(context.Cause(ctx), errTimeout) {
+			if errors.Is(cause, errTimeout) {
 				status = 124
 			}
-			fmt.Fprintf(os.Stderr, "nccllaunch: %v; stopping %d processes\n", context.Cause(ctx), running)
-			stopAll(procs, grace)
-			ctx = context.Background()
+			fmt.Fprintf(os.Stderr, "nccllaunch: %v; stopping %d processes\n", cause, running)
+			stop()
 		}
 	}
 	return status
-}
-
-func waitN(exits <-chan exit, n int) {
-	for range n {
-		<-exits
-	}
 }
 
 func (p *proc) start(grace time.Duration) error {
@@ -217,27 +236,39 @@ func (p *proc) start(grace time.Duration) error {
 	return p.cmd.Start()
 }
 
-// stopAll sends SIGTERM to every process group still running, then SIGKILL
-// to those that outlive grace.
-func stopAll(procs []*proc, grace time.Duration) {
-	var live []*proc
+// signalGroup sends sig to the process group led by pid.
+var signalGroup = func(pid int, sig syscall.Signal) { syscall.Kill(-pid, sig) }
+
+// running reports whether p started and supervise has not seen it exit.
+// A reaped leader's process group may be gone and its ID reused, so
+// only a running p may be signaled.
+func (p *proc) running() bool {
+	return p.cmd != nil && p.cmd.Process != nil && !p.done
+}
+
+// stopAll sends SIGTERM to every process group still running and
+// reports whether there were any.
+func stopAll(procs []*proc) bool {
+	live := false
 	for _, p := range procs {
-		if p.cmd != nil && p.cmd.Process != nil && !p.done {
+		if p.running() {
 			if p.in != nil {
 				p.in.Close()
 			}
-			syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
-			live = append(live, p)
+			signalGroup(p.cmd.Process.Pid, syscall.SIGTERM)
+			live = true
 		}
 	}
-	if len(live) == 0 {
-		return
-	}
-	time.AfterFunc(grace, func() {
-		for _, p := range live {
-			syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	return live
+}
+
+// killAll sends SIGKILL to every process group still running.
+func killAll(procs []*proc) {
+	for _, p := range procs {
+		if p.running() {
+			signalGroup(p.cmd.Process.Pid, syscall.SIGKILL)
 		}
-	})
+	}
 }
 
 func flush(p *proc) {
