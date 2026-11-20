@@ -911,3 +911,231 @@ __global__ void fake_clock_probe(uint64_t* out, unsigned* flag, int n, int mode)
 		}
 	}
 }
+
+// TestDetSchedSpinUntilDeadlockAndLive verifies S2 semantics:
+//   - (a) eg_det_spin_until waiting on an unreachable count returns DetDeadlock
+//     with identical Steps at MaxSteps=200_000 and MaxSteps=10_000_000,
+//   - (b) long-but-live 50,000-step producer + eg_det_spin_until consumer
+//     completes DetOK (while unannotated spin hits DetHang),
+//   - (c) per-block slot refill launches block 2 when block 0 exits while
+//     block 1 is parked, waking block 1 with 0 races and exact data handoff,
+//   - (d) clock rule (b) quiescence jump wakes eg_det_spin_until waiting on
+//     eg_det_globaltimer() >= 1_000_000 when !FrozenClock, and returns
+//     DetDeadlock when FrozenClock is true.
+func TestDetSchedSpinUntilDeadlockAndLive(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void s2_probe(unsigned* flag, unsigned* data, uint64_t* out, int mode, int target) {
+    if (mode == 0) {
+        // (a) K4-like spin waiting on unreachable arrived count via eg_det_spin_until.
+        if (threadIdx.x != 0) return;
+        atomicAdd(flag, 1u);
+        if (blockIdx.x == 0) {
+            eg_det_spin_until([&] { return atomicAdd(flag, 0u) >= (unsigned)target; });
+            out[0] = atomicAdd(flag, 0u);
+        }
+    } else if (mode == 1 || mode == 2) {
+        // (b) K6-like long-but-live: block 1 performs target yielding increments;
+        // block 0 waits either via unannotated spin (mode=1) or eg_det_spin_until (mode=2).
+        if (threadIdx.x != 0) return;
+        if (blockIdx.x == 1) {
+            for (int i = 0; i < target; ++i) {
+                atomicAdd(flag, 1u);
+            }
+        } else if (blockIdx.x == 0) {
+            if (mode == 1) {
+                while (atomicAdd(flag, 0u) < (unsigned)target) {
+                    __nanosleep(1);
+                }
+            } else {
+                eg_det_spin_until([&] { return atomicAdd(flag, 0u) >= (unsigned)target; });
+            }
+            out[0] = atomicAdd(flag, 0u);
+        }
+    } else if (mode == 3) {
+        // (c) Slot refill: grid=4, sm=2, blocks_per_sm=1.
+        // Block 0 exits immediately; block 1 parks waiting for block 2;
+        // slot refill launches block 2 into slot 0, which writes data and
+        // release-stores flag, waking block 1 cleanly across slot refills.
+        if (threadIdx.x != 0) return;
+        cuda::atomic_ref<unsigned, cuda::thread_scope_device> ready(*flag);
+        if (blockIdx.x == 0) {
+            return;
+        } else if (blockIdx.x == 1) {
+            eg_det_spin_until([&] { return ready.load(cuda::memory_order_acquire) != 0u; });
+            out[0] = eg_det_load(data);
+        } else if (blockIdx.x == 2) {
+            eg_det_store(data, 0xcafebabeu);
+            ready.store(1u, cuda::memory_order_release);
+        }
+    } else if (mode == 4) {
+        // (d) Clock rule (b): quiescence clock jump wakes spin_until on globaltimer.
+        if (blockIdx.x == 0 && threadIdx.x == 0) {
+            eg_det_spin_until([&] { return eg_det_globaltimer() >= (uint64_t)target; });
+            out[0] = eg_det_globaltimer();
+        }
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "s2_probe",
+		Buffers: []DetBufferSpec{
+			{Name: "flag", CType: "unsigned"},
+			{Name: "data", CType: "unsigned"},
+			{Name: "out", CType: "uint64_t"},
+		},
+		Scalars: []DetScalarSpec{
+			{Name: "mode", CType: "int"},
+			{Name: "target", CType: "int"},
+		},
+	})
+
+	ctx := context.Background()
+
+	// (a) K4-like unreachable count: DetDeadlock with identical Steps at 200k vs 10M.
+	t.Run("unreachable_spin_deadlock_steps_invariant", func(t *testing.T) {
+		runBudget := func(maxSteps int) *DetResult {
+			r, err := w.Run(ctx, DetLaunch{
+				Grid:     Dim3{X: 48, Y: 1, Z: 1},
+				Block:    Dim3{X: 1, Y: 1, Z: 1},
+				SMCount:  48,
+				MaxSteps: maxSteps,
+				Scalars:  []uint64{0, 64},
+				Buffers:  [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 8)},
+			})
+			if err != nil {
+				t.Fatalf("Run(maxSteps=%d): %v", maxSteps, err)
+			}
+			if r.Status != DetDeadlock {
+				t.Fatalf("maxSteps=%d status = %v, want %v", maxSteps, r.Status, DetDeadlock)
+			}
+			return r
+		}
+		r200k := runBudget(200_000)
+		r10m := runBudget(10_000_000)
+		if r200k.Steps != r10m.Steps {
+			t.Fatalf("Steps varied with MaxSteps: 200k=%d vs 10M=%d", r200k.Steps, r10m.Steps)
+		}
+		if r200k.Steps == 0 || r200k.Steps >= 200_000 {
+			t.Fatalf("unexpected deadlock step count %d", r200k.Steps)
+		}
+		foundSpinDeadlock := false
+		for _, h := range r200k.Hazards {
+			if h.Kind == HazardDeadlock && strings.Contains(h.Detail, "spin=1") {
+				foundSpinDeadlock = true
+			}
+		}
+		if !foundSpinDeadlock {
+			t.Fatalf("expected HazardDeadlock with spin=1 detail, got %+v", r200k.Hazards)
+		}
+	})
+
+	// (b) K6-like long-but-live: 50,000 producer increments (~50k steps) within
+	// MaxSteps=80_000; unannotated FIFO polling doubles steps to ~100k -> DetHang,
+	// while eg_det_spin_until predicate re-checks cost 0 steps -> DetOK (~50k steps).
+	t.Run("long_but_live_spin_until_vs_unannotated", func(t *testing.T) {
+		const target = 50_000
+		const budget = 80_000
+
+		unann, err := w.Run(ctx, DetLaunch{
+			Grid:     Dim3{X: 2, Y: 1, Z: 1},
+			Block:    Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:  48,
+			MaxSteps: budget,
+			Scalars:  []uint64{1, target},
+			Buffers:  [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 8)},
+		})
+		if err != nil {
+			t.Fatalf("unannotated Run: %v", err)
+		}
+		if unann.Status != DetHang {
+			t.Fatalf("unannotated status = %v (steps=%d), want %v", unann.Status, unann.Steps, DetHang)
+		}
+
+		ann, err := w.Run(ctx, DetLaunch{
+			Grid:     Dim3{X: 2, Y: 1, Z: 1},
+			Block:    Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:  48,
+			MaxSteps: budget,
+			Scalars:  []uint64{2, target},
+			Buffers:  [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 8)},
+		})
+		if err != nil {
+			t.Fatalf("annotated Run: %v", err)
+		}
+		if ann.Status != DetOK {
+			t.Fatalf("annotated status = %v (steps=%d hazards=%+v), want %v", ann.Status, ann.Steps, ann.Hazards, DetOK)
+		}
+		if ann.Steps > 55_000 {
+			t.Fatalf("annotated spin burned too many steps: %d (predicate re-checks must cost 0 steps)", ann.Steps)
+		}
+		if got := bytesToU64(ann.Buffers[2])[0]; got != target {
+			t.Fatalf("annotated out[0] = %d, want %d", got, target)
+		}
+		if len(ann.Hazards) != 0 {
+			t.Fatalf("annotated run reported unexpected hazards: %+v", ann.Hazards)
+		}
+	})
+
+	// (c) Per-block slot refill: grid=4, sm=2, blocks_per_sm=1.
+	t.Run("per_block_slot_refill_wakes_parked_block", func(t *testing.T) {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:        Dim3{X: 4, Y: 1, Z: 1},
+			Block:       Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:     2,
+			BlocksPerSM: 1,
+			Scalars:     []uint64{3, 0},
+			Buffers:     [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 8)},
+		})
+		if err != nil {
+			t.Fatalf("slot refill Run: %v", err)
+		}
+		if r.Status != DetOK {
+			t.Fatalf("slot refill status = %v (hazards=%+v), want %v", r.Status, r.Hazards, DetOK)
+		}
+		if got := bytesToU64(r.Buffers[2])[0]; got != 0xcafebabe {
+			t.Fatalf("slot refill out[0] = %#x, want 0xcafebabe", got)
+		}
+		if len(r.Hazards) != 0 {
+			t.Fatalf("slot refill reported false-positive hazards: %+v", r.Hazards)
+		}
+	})
+
+	// (d) Clock rule (b): quiescence jump wakes fake clock, deadlocks frozen clock.
+	t.Run("clock_rule_b_quiescence_jump", func(t *testing.T) {
+		const targetNs = 1_000_000
+		okRes, err := w.Run(ctx, DetLaunch{
+			Grid:        Dim3{X: 1, Y: 1, Z: 1},
+			Block:       Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:     48,
+			FrozenClock: false,
+			Scalars:     []uint64{4, targetNs},
+			Buffers:     [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 8)},
+		})
+		if err != nil {
+			t.Fatalf("quiescence fake-clock Run: %v", err)
+		}
+		if okRes.Status != DetOK {
+			t.Fatalf("quiescence fake-clock status = %v (hazards=%+v), want %v", okRes.Status, okRes.Hazards, DetOK)
+		}
+		if got := bytesToU64(okRes.Buffers[2])[0]; got < targetNs {
+			t.Fatalf("quiescence fake-clock out[0] = %d, want >= %d", got, targetNs)
+		}
+
+		dlRes, err := w.Run(ctx, DetLaunch{
+			Grid:        Dim3{X: 1, Y: 1, Z: 1},
+			Block:       Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:     48,
+			FrozenClock: true,
+			Scalars:     []uint64{4, targetNs},
+			Buffers:     [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 8)},
+		})
+		if err != nil {
+			t.Fatalf("quiescence frozen-clock Run: %v", err)
+		}
+		if dlRes.Status != DetDeadlock {
+			t.Fatalf("quiescence frozen-clock status = %v, want %v", dlRes.Status, DetDeadlock)
+		}
+	})
+}

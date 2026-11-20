@@ -186,6 +186,7 @@ void* eg_det_keyed_smem_impl(const char* key, size_t bytes);
 unsigned eg_det_sm_count_impl();
 unsigned eg_det_smid_impl();
 uint64_t eg_det_globaltimer_impl(uint32_t site);
+bool eg_det_spin_until_impl(bool (*pred_fn)(void*), void* pred_ctx, uint32_t site);
 
 // --- CUDA-like memory-order constants, scopes & atomics --------------------
 
@@ -359,6 +360,23 @@ inline uint64_t eg_det_globaltimer(const char* file = __builtin_FILE(),
 inline unsigned long long clock64(const char* file = __builtin_FILE(),
                                   unsigned line = __builtin_LINE()) {
     return static_cast<unsigned long long>(eg_det_globaltimer_impl(eg_det_site_id(file, line)));
+}
+
+// Tier-1 annotated spin wait: yields once, then parks the fiber in
+// EG_DET_BLOCK_SPIN until pred() holds (re-checked without bumping steps or
+// consuming tape). Supports quiescence clock jumps (clock rule b) and exact
+// deadlock detection when no runnable fiber can satisfy pred().
+template <typename Pred>
+inline bool eg_det_spin_until(Pred&& pred,
+                              const char* file = __builtin_FILE(),
+                              unsigned line = __builtin_LINE()) {
+    using P = std::remove_reference_t<Pred>;
+    auto thunk = [](void* ctx) -> bool {
+        return (*static_cast<P*>(ctx))();
+    };
+    return eg_det_spin_until_impl(
+        thunk, const_cast<void*>(static_cast<const void*>(&pred)),
+        eg_det_site_id(file, line));
 }
 
 inline unsigned eg_det_sm_count() { return eg_det_sm_count_impl(); }
@@ -669,6 +687,13 @@ enum eg_det_conflict_kind : uint32_t {
     EG_DET_CONFLICT_WAW = 3,
 };
 
+enum eg_det_block_reason : uint32_t {
+    EG_DET_BLOCK_NONE = 0,
+    EG_DET_BLOCK_SYNC = 1,
+    EG_DET_BLOCK_GRID = 2,
+    EG_DET_BLOCK_SPIN = 3,
+};
+
 struct eg_det_hazard {
     uint32_t kind = 0;
     uint32_t block_a = 0;
@@ -748,12 +773,14 @@ struct eg_det_shadow_word {
 };
 
 struct eg_det_block_state {
+    bool active = false;
     int linear_id = 0;
     dim3 bidx;
     int nthreads = 0;
     int live_threads = 0;
     int sync_arrived = 0;
     std::vector<int> sync_waiters;
+    std::vector<int> fids;
     std::vector<uint8_t> smem;
     size_t smem_req = 0;
     std::unordered_map<std::string, std::vector<uint8_t>> keyed_smem;
@@ -761,7 +788,7 @@ struct eg_det_block_state {
 
 struct eg_det_fiber {
     int id = 0;
-    int block_idx = 0;  // index in wave blocks
+    int block_idx = 0;  // resident slot index in rt->blocks
     int linear_block = 0;
     int tid_in_block = 0;
     dim3 bidx;
@@ -769,6 +796,9 @@ struct eg_det_fiber {
     bool started = false;
     bool done = false;
     bool blocked = false;
+    eg_det_block_reason block_reason = EG_DET_BLOCK_NONE;
+    bool (*spin_pred_fn)(void*) = nullptr;
+    void* spin_pred_ctx = nullptr;
     eg_det_ctx ctx;
     eg_det_fiber_stack stack;
     void* fake_stack = nullptr;
@@ -811,11 +841,16 @@ struct eg_det_runtime {
     dim3 cur_blockDim;
 
     int cur_fiber = -1;
-    int wave_fiber_count = 0;
-    int wave_live_fibers = 0;
-    int non_resident_fibers = 0;  // grid fibers outside current wave (>0 => grid.sync deadlocks)
+    int total_grid_fibers = 0;
+    int grid_live_fibers = 0;
+    bool grid_sync_oversubscribed = false;
     int grid_sync_arrived = 0;
     std::vector<int> grid_sync_waiters;
+    std::vector<int> spin_waiters;
+    int finished_block_slot = -1;
+    bool spin_dirty = false;
+    bool in_pred_check = false;
+    bool in_pred_commit = false;
 
     eg_det_ctx sched_ctx;
     void* sched_fake_stack = nullptr;
@@ -1011,6 +1046,7 @@ inline void eg_det_bump_l2(eg_det_runtime* rt, uint32_t site_a, uint32_t site_b,
 inline bool eg_det_is_smem_ptr(const eg_det_runtime* rt, const void* ptr) {
     const auto* p = static_cast<const uint8_t*>(ptr);
     for (const auto& b : rt->blocks) {
+        if (!b.active) continue;
         if (!b.smem.empty() && p >= b.smem.data() && p < b.smem.data() + b.smem.size()) {
             return true;
         }
@@ -1041,7 +1077,7 @@ inline void eg_det_record_hazard(eg_det_runtime* rt, uint32_t kind,
 }
 
 inline void eg_det_release_barrier(eg_det_runtime* rt, std::vector<int>& waiters, int skip_id) {
-    std::vector<uint32_t> joined(static_cast<size_t>(rt->wave_fiber_count), 0);
+    std::vector<uint32_t> joined(static_cast<size_t>(rt->total_grid_fibers), 0);
     for (int wid : waiters) eg_det_vc_join(joined, rt->fibers[static_cast<size_t>(wid)]->vc);
     for (int wid : waiters) {
         eg_det_fiber* wf = rt->fibers[static_cast<size_t>(wid)].get();
@@ -1049,10 +1085,61 @@ inline void eg_det_release_barrier(eg_det_runtime* rt, std::vector<int>& waiters
         wf->vc[static_cast<size_t>(wid)]++;
         if (wid != skip_id) {
             wf->blocked = false;
+            wf->block_reason = EG_DET_BLOCK_NONE;
             rt->runnable.push_back(wid);
         }
     }
     waiters.clear();
+}
+
+inline bool eg_det_eval_pred_peek(eg_det_runtime* rt, eg_det_fiber* f,
+                                  bool (*pred_fn)(void*), void* pred_ctx) {
+    const int saved_fiber = rt->cur_fiber;
+    const dim3 saved_bidx = blockIdx;
+    const dim3 saved_tidx = threadIdx;
+    const bool saved_check = rt->in_pred_check;
+
+    rt->cur_fiber = f->id;
+    blockIdx = f->bidx;
+    threadIdx = f->tidx;
+    rt->in_pred_check = true;
+    const bool ok = pred_fn(pred_ctx);
+    rt->in_pred_check = saved_check;
+    rt->cur_fiber = saved_fiber;
+    blockIdx = saved_bidx;
+    threadIdx = saved_tidx;
+    return ok;
+}
+
+inline void eg_det_eval_pred_commit(eg_det_runtime* rt, bool (*pred_fn)(void*), void* pred_ctx) {
+    const bool saved_commit = rt->in_pred_commit;
+    rt->in_pred_commit = true;
+    (void)pred_fn(pred_ctx);
+    rt->in_pred_commit = saved_commit;
+}
+
+inline int eg_det_check_spin_waiters(eg_det_runtime* rt) {
+    int woke = 0;
+    size_t keep = 0;
+    for (size_t i = 0; i < rt->spin_waiters.size(); ++i) {
+        const int wid = rt->spin_waiters[i];
+        eg_det_fiber* wf = rt->fibers[static_cast<size_t>(wid)].get();
+        if (!wf || wf->done || !wf->blocked || wf->block_reason != EG_DET_BLOCK_SPIN || !wf->spin_pred_fn) {
+            continue;
+        }
+        if (eg_det_eval_pred_peek(rt, wf, wf->spin_pred_fn, wf->spin_pred_ctx)) {
+            wf->blocked = false;
+            wf->block_reason = EG_DET_BLOCK_NONE;
+            wf->spin_pred_fn = nullptr;
+            wf->spin_pred_ctx = nullptr;
+            rt->runnable.push_back(wid);
+            woke++;
+        } else {
+            rt->spin_waiters[keep++] = wid;
+        }
+    }
+    rt->spin_waiters.resize(keep);
+    return woke;
 }
 
 // --- ASan-safe fiber context switches --------------------------------------
@@ -1101,21 +1188,25 @@ __noinline__ static void eg_det_fiber_run(eg_det_runtime* rt) {
         rt->body();
     }
 
-    // Fiber exit: release any block/grid barriers if live count drops.
+    // Fiber exit: release any block/grid barriers if live count drops, and signal
+    // slot retirement back to the scheduler once the block's last thread exits.
     eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
     eg_det_block_state& blk = rt->blocks[static_cast<size_t>(f->block_idx)];
     blk.live_threads--;
-    rt->wave_live_fibers--;
+    rt->grid_live_fibers--;
     f->done = true;
 
     if (blk.sync_arrived > 0 && blk.sync_arrived >= blk.live_threads) {
         eg_det_release_barrier(rt, blk.sync_waiters, -1);
         blk.sync_arrived = 0;
     }
-    if (rt->grid_sync_arrived > 0 &&
-        rt->grid_sync_arrived >= rt->wave_live_fibers + rt->non_resident_fibers) {
+    if (!rt->grid_sync_oversubscribed && rt->grid_sync_arrived > 0 &&
+        rt->grid_sync_arrived >= rt->grid_live_fibers) {
         eg_det_release_barrier(rt, rt->grid_sync_waiters, -1);
         rt->grid_sync_arrived = 0;
+    }
+    if (blk.live_threads == 0) {
+        rt->finished_block_slot = f->block_idx;
     }
 }
 
@@ -1158,6 +1249,7 @@ inline void eg_det_init_fiber_ctx(eg_det_fiber* f, eg_det_runtime* rt) {
 void eg_det_sched_point_impl(uint32_t site) {
     eg_det_runtime* rt = eg_det_rt;
     if (!rt || rt->cur_fiber < 0) return;
+    if (rt->in_pred_check || rt->in_pred_commit) return;
     if (rt->abort_wave) {
         eg_det_switch_to_scheduler(rt);
         return;
@@ -1193,6 +1285,7 @@ void eg_det_syncthreads_impl(uint32_t site) {
         return;
     }
     f->blocked = true;
+    f->block_reason = EG_DET_BLOCK_SYNC;
     eg_det_switch_to_scheduler(rt);
 }
 
@@ -1205,13 +1298,37 @@ void eg_det_grid_sync_impl(uint32_t site) {
     eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
     rt->grid_sync_arrived++;
     rt->grid_sync_waiters.push_back(f->id);
-    if (rt->grid_sync_arrived >= rt->wave_live_fibers + rt->non_resident_fibers) {
+    if (!rt->grid_sync_oversubscribed && rt->grid_sync_arrived >= rt->grid_live_fibers) {
         eg_det_release_barrier(rt, rt->grid_sync_waiters, f->id);
         rt->grid_sync_arrived = 0;
         return;
     }
     f->blocked = true;
+    f->block_reason = EG_DET_BLOCK_GRID;
     eg_det_switch_to_scheduler(rt);
+}
+
+bool eg_det_spin_until_impl(bool (*pred_fn)(void*), void* pred_ctx, uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return pred_fn(pred_ctx);
+    eg_det_sched_point_impl(site);
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    for (;;) {
+        if (rt->abort_wave) return false;
+        if (eg_det_eval_pred_peek(rt, f, pred_fn, pred_ctx)) {
+            // Perform one tracked commit evaluation (without yielding, advancing
+            // steps, or consuming tape) so acquire/pending_acq VCs and shadow/L2
+            // state reflect the satisfying read.
+            eg_det_eval_pred_commit(rt, pred_fn, pred_ctx);
+            return true;
+        }
+        f->blocked = true;
+        f->block_reason = EG_DET_BLOCK_SPIN;
+        f->spin_pred_fn = pred_fn;
+        f->spin_pred_ctx = pred_ctx;
+        rt->spin_waiters.push_back(f->id);
+        eg_det_switch_to_scheduler(rt);
+    }
 }
 
 void eg_det_fence_impl(int mem_order, int scope, uint32_t site) {
@@ -1251,6 +1368,10 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
                               bool is_atomic, int mem_order, int scope, uint32_t site) {
     eg_det_runtime* rt = eg_det_rt;
     if (!rt || rt->cur_fiber < 0 || !ptr || bytes == 0) return;
+    if (rt->in_pred_check) return;
+    if (is_write) {
+        rt->spin_dirty = true;
+    }
     eg_det_fiber* cur = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
 
     const bool is_smem = eg_det_is_smem_ptr(rt, ptr);
@@ -1445,6 +1566,7 @@ unsigned eg_det_smid_impl() {
 uint64_t eg_det_globaltimer_impl(uint32_t site) {
     eg_det_runtime* rt = eg_det_rt;
     if (!rt || rt->cur_fiber < 0) return 0;
+    if (rt->in_pred_check || rt->in_pred_commit) return rt->now_ns;
     eg_det_sched_point_impl(site);
     if (rt->abort_wave) return rt->now_ns;
     if (rt->frozen_clock) {
@@ -1458,7 +1580,123 @@ uint64_t eg_det_globaltimer_impl(uint32_t site) {
     return rt->now_ns;
 }
 
-// --- Deterministic single-OS-thread launch runner --------------------------
+// --- Per-block slot management & deterministic launch runner ---------------
+
+inline void eg_det_retire_block(eg_det_runtime& rt, int slot) {
+    eg_det_block_state& bs = rt.blocks[static_cast<size_t>(slot)];
+    if (!bs.active) return;
+
+    // Check dynamic shared-memory guard tail before reusing this resident slot.
+    if (rt.status == EG_DET_STATUS_OK && rt.shared_bytes > 0) {
+        for (size_t i = bs.smem_req; i < bs.smem.size(); ++i) {
+            if (bs.smem[i] != 0xffu) {
+                rt.status = EG_DET_STATUS_TRAP;
+                rt.abort_wave = true;
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), "block %d wrote dynamic smem byte %zu past size %zu",
+                              bs.linear_id, i, bs.smem_req);
+                eg_det_record_hazard(&rt, EG_DET_HAZARD_SHARED_RACE,
+                                     static_cast<uint32_t>(bs.linear_id), 0, 0, 0, 0, 0, 0, buf);
+                break;
+            }
+        }
+    }
+
+    // Purge this block's block-local shared-memory shadow entries before heap reuse,
+    // leaving all global-memory shadow entries intact across slot refills.
+    if (!rt.shadow.empty()) {
+        const uintptr_t s_beg = bs.smem.empty() ? 0 : reinterpret_cast<uintptr_t>(bs.smem.data());
+        const uintptr_t s_end = s_beg + bs.smem.size();
+        for (auto it = rt.shadow.begin(); it != rt.shadow.end();) {
+            const uintptr_t a = it->first;
+            bool drop = (s_beg != s_end && a >= s_beg && a < s_end);
+            if (!drop) {
+                for (const auto& [k, v] : bs.keyed_smem) {
+                    (void)k;
+                    if (!v.empty()) {
+                        const uintptr_t kb = reinterpret_cast<uintptr_t>(v.data());
+                        if (a >= kb && a < kb + v.size()) {
+                            drop = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            it = drop ? rt.shadow.erase(it) : std::next(it);
+        }
+    }
+
+    // Return finished fibers' stacks to stack_pool and release their VC storage.
+    for (int fid : bs.fids) {
+        eg_det_fiber* f = rt.fibers[static_cast<size_t>(fid)].get();
+        if (f && f->stack && (!f->started || f->done)) {
+            f->stack.unpoison();
+            rt.stack_pool.push_back(std::move(f->stack));
+        }
+        if (f) {
+            std::vector<uint32_t>().swap(f->vc);
+            std::vector<uint32_t>().swap(f->pending_acq_vc_cta);
+            std::vector<uint32_t>().swap(f->pending_acq_vc_gpu);
+            std::vector<uint32_t>().swap(f->pending_rel_vc_cta);
+            std::vector<uint32_t>().swap(f->pending_rel_vc_gpu);
+        }
+    }
+    bs.active = false;
+    bs.fids.clear();
+    bs.sync_waiters.clear();
+    bs.sync_arrived = 0;
+    bs.keyed_smem.clear();
+    bs.smem.clear();
+}
+
+inline void eg_det_launch_block_into_slot(eg_det_runtime& rt, int slot, long linear_b,
+                                          dim3 grid, dim3 block, long nthreads,
+                                          int total_grid_fibers, size_t smem_alloc) {
+    const unsigned bx = static_cast<unsigned>(linear_b % grid.x);
+    const unsigned by = static_cast<unsigned>((linear_b / grid.x) % grid.y);
+    const unsigned bz = static_cast<unsigned>(linear_b / (grid.x * grid.y));
+    eg_det_block_state& bs = rt.blocks[static_cast<size_t>(slot)];
+    bs.active = true;
+    bs.linear_id = static_cast<int>(linear_b);
+    bs.bidx = dim3(bx, by, bz);
+    bs.nthreads = static_cast<int>(nthreads);
+    bs.live_threads = static_cast<int>(nthreads);
+    bs.sync_arrived = 0;
+    bs.sync_waiters.clear();
+    bs.fids.clear();
+    bs.fids.reserve(static_cast<size_t>(nthreads));
+    bs.smem_req = rt.shared_bytes;
+    bs.smem.assign(smem_alloc, 0xffu);
+    bs.keyed_smem.clear();
+
+    for (long ti = 0; ti < nthreads; ++ti) {
+        const int fid = static_cast<int>(linear_b * nthreads + ti);
+        const unsigned tx = static_cast<unsigned>(ti % block.x);
+        const unsigned ty = static_cast<unsigned>((ti / block.x) % block.y);
+        const unsigned tz = static_cast<unsigned>(ti / (block.x * block.y));
+        auto f = std::make_unique<eg_det_fiber>();
+        f->id = fid;
+        f->block_idx = slot;
+        f->linear_block = static_cast<int>(linear_b);
+        f->tid_in_block = static_cast<int>(ti);
+        f->bidx = bs.bidx;
+        f->tidx = dim3(tx, ty, tz);
+        if (!rt.stack_pool.empty()) {
+            f->stack = std::move(rt.stack_pool.back());
+            rt.stack_pool.pop_back();
+        } else {
+            f->stack.allocate(EG_DET_FIBER_STACK_BYTES);
+        }
+        f->vc.assign(static_cast<size_t>(total_grid_fibers), 0);
+        f->vc[static_cast<size_t>(fid)] = 1;
+        f->pending_acq_vc_cta.assign(static_cast<size_t>(total_grid_fibers), 0);
+        f->pending_acq_vc_gpu.assign(static_cast<size_t>(total_grid_fibers), 0);
+        eg_det_init_fiber_ctx(f.get(), &rt);
+        bs.fids.push_back(fid);
+        rt.runnable.push_back(fid);
+        rt.fibers[static_cast<size_t>(fid)] = std::move(f);
+    }
+}
 
 template <typename F>
 inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block, F&& body) {
@@ -1468,6 +1706,11 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
         rt.status = EG_DET_STATUS_INVALID;
         return rt.status;
     }
+
+    const int total_grid_fibers = static_cast<int>(nblocks * nthreads);
+    const long resident_cap = std::max<long>(1, static_cast<long>(rt.sm_count) *
+                                                std::max<unsigned>(1u, rt.blocks_per_sm));
+    const long initial_blocks = std::min<long>(resident_cap, nblocks);
 
     rt.grid = grid;
     rt.block = block;
@@ -1479,6 +1722,16 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
     rt.steps = 0;
     rt.now_ns = 0;
     rt.schedule_hash = 0xcbf29ce484222325ull;
+    rt.total_grid_fibers = total_grid_fibers;
+    rt.grid_live_fibers = total_grid_fibers;
+    rt.grid_sync_oversubscribed = (nblocks > resident_cap);
+    rt.grid_sync_arrived = 0;
+    rt.grid_sync_waiters.clear();
+    rt.spin_waiters.clear();
+    rt.finished_block_slot = -1;
+    rt.spin_dirty = false;
+    rt.in_pred_check = false;
+    rt.in_pred_commit = false;
     rt.shadow.clear();
     rt.hazards.clear();
     rt.hazard_dedup.clear();
@@ -1486,151 +1739,125 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
     rt.abort_wave = false;
     rt.body = std::forward<F>(body);
 
+    rt.runnable.clear();
+    rt.blocks.clear();
+    rt.blocks.resize(static_cast<size_t>(initial_blocks));
+    rt.fibers.clear();
+    rt.fibers.resize(static_cast<size_t>(total_grid_fibers));
+
     eg_det_reset_l1();
     eg_det_rt = &rt;
 
-    // Resident wave capacity: sm_count * blocks_per_sm blocks run concurrently.
-    const long resident_cap = std::max<long>(1, static_cast<long>(rt.sm_count) *
-                                                std::max<unsigned>(1u, rt.blocks_per_sm));
+    const size_t smem_alloc = std::max<size_t>(rt.shared_bytes, 4096) + 256;
+    long next_block = 0;
+    for (long slot = 0; slot < initial_blocks; ++slot) {
+        eg_det_launch_block_into_slot(rt, static_cast<int>(slot), next_block++,
+                                      grid, block, nthreads, total_grid_fibers, smem_alloc);
+    }
 
-    for (long wave_start = 0; wave_start < nblocks && rt.status == EG_DET_STATUS_OK;
-         wave_start += resident_cap) {
-        const long wave_blocks = std::min<long>(resident_cap, nblocks - wave_start);
-        const int wave_fibers = static_cast<int>(wave_blocks * nthreads);
-
-        rt.shadow.clear();
-        rt.wave_fiber_count = wave_fibers;
-        rt.wave_live_fibers = wave_fibers;
-        rt.non_resident_fibers = static_cast<int>((nblocks - wave_blocks) * nthreads);
-        rt.grid_sync_arrived = 0;
-        rt.grid_sync_waiters.clear();
-        rt.runnable.clear();
-        rt.blocks.clear();
-        rt.blocks.resize(static_cast<size_t>(wave_blocks));
-        rt.fibers.clear();
-        rt.fibers.reserve(static_cast<size_t>(wave_fibers));
-
-        if (static_cast<int>(rt.stack_pool.size()) < wave_fibers) {
-            rt.stack_pool.resize(static_cast<size_t>(wave_fibers));
+    // Main cooperative scheduler loop (single OS thread) with per-block slot refill,
+    // tier-1 spin-predicate re-checks, and quiescence clock rule (b).
+    int last_ran = -1;
+    while (!rt.abort_wave) {
+        if (!rt.spin_waiters.empty() && (rt.spin_dirty || rt.runnable.empty())) {
+            rt.spin_dirty = false;
+            eg_det_check_spin_waiters(&rt);
         }
-
-        const size_t smem_alloc = std::max<size_t>(rt.shared_bytes, 4096) + 256;
-        int fid = 0;
-        for (long bi = 0; bi < wave_blocks; ++bi) {
-            const long linear_b = wave_start + bi;
-            const unsigned bx = static_cast<unsigned>(linear_b % grid.x);
-            const unsigned by = static_cast<unsigned>((linear_b / grid.x) % grid.y);
-            const unsigned bz = static_cast<unsigned>(linear_b / (grid.x * grid.y));
-            eg_det_block_state& bs = rt.blocks[static_cast<size_t>(bi)];
-            bs.linear_id = static_cast<int>(linear_b);
-            bs.bidx = dim3(bx, by, bz);
-            bs.nthreads = static_cast<int>(nthreads);
-            bs.live_threads = static_cast<int>(nthreads);
-            bs.smem_req = rt.shared_bytes;
-            bs.smem.assign(smem_alloc, 0xffu);
-
-            for (long ti = 0; ti < nthreads; ++ti) {
-                const unsigned tx = static_cast<unsigned>(ti % block.x);
-                const unsigned ty = static_cast<unsigned>((ti / block.x) % block.y);
-                const unsigned tz = static_cast<unsigned>(ti / (block.x * block.y));
-                auto f = std::make_unique<eg_det_fiber>();
-                f->id = fid;
-                f->block_idx = static_cast<int>(bi);
-                f->linear_block = static_cast<int>(linear_b);
-                f->tid_in_block = static_cast<int>(ti);
-                f->bidx = bs.bidx;
-                f->tidx = dim3(tx, ty, tz);
-                if (!rt.stack_pool[static_cast<size_t>(fid)]) {
-                    rt.stack_pool[static_cast<size_t>(fid)].allocate(EG_DET_FIBER_STACK_BYTES);
-                }
-                f->stack = std::move(rt.stack_pool[static_cast<size_t>(fid)]);
-                f->vc.assign(static_cast<size_t>(wave_fibers), 0);
-                f->vc[static_cast<size_t>(fid)] = 1;
-                f->pending_acq_vc_cta.assign(static_cast<size_t>(wave_fibers), 0);
-                f->pending_acq_vc_gpu.assign(static_cast<size_t>(wave_fibers), 0);
-                eg_det_init_fiber_ctx(f.get(), &rt);
-                rt.runnable.push_back(fid);
-                rt.fibers.push_back(std::move(f));
-                fid++;
-            }
-        }
-
-        // Main cooperative scheduler loop (single OS thread).
-        int last_ran = -1;
-        while (!rt.abort_wave) {
-            if (rt.runnable.empty()) {
-                if (rt.wave_live_fibers > 0) {
-                    rt.status = EG_DET_STATUS_DEADLOCK;
-                    char buf[160];
-                    std::snprintf(buf, sizeof(buf),
-                                  "deadlock: %d live fibers blocked (grid_sync=%d/%d)",
-                                  rt.wave_live_fibers, rt.grid_sync_arrived,
-                                  rt.wave_live_fibers + rt.non_resident_fibers);
-                    eg_det_record_hazard(&rt, EG_DET_HAZARD_DEADLOCK, 0, 0, 0, 0, 0, 0, 0, buf);
-                }
-                break;
-            }
-
-            size_t pick = 0;
-            uint8_t b = 0;
-            const size_t r = rt.runnable.size();
-            if (r > 1) {
-                b = rt.tape.next_byte();
-                if (b == 0) {
-                    pick = 0;  // Canonical FIFO round-robin.
-                } else if (b == 1 && last_ran >= 0 && rt.runnable.back() == last_ran) {
-                    pick = r - 1;  // Fast-forward: stay on the fiber that just yielded.
-                } else {
-                    pick = static_cast<size_t>(b - 1) % r;  // Explicit runnable selection.
-                }
-            }
-
-            const int next_id = rt.runnable[pick];
-            rt.runnable.erase(rt.runnable.begin() + static_cast<std::ptrdiff_t>(pick));
-            rt.schedule_hash = eg_det_mix64(
-                rt.schedule_hash, static_cast<uint64_t>(next_id) | (static_cast<uint64_t>(b) << 32));
-            last_ran = next_id;
-
-            eg_det_fiber* nf = rt.fibers[static_cast<size_t>(next_id)].get();
-            rt.cur_fiber = next_id;
-            blockIdx = nf->bidx;
-            threadIdx = nf->tidx;
-            gridDim = grid;
-            blockDim = block;
-            nf->started = true;
-
-            eg_det_switch_to_fiber(&rt, nf);
-            rt.cur_fiber = -1;
-        }
-
-        // Check dynamic shared-memory guard tail on clean completion.
-        if (rt.status == EG_DET_STATUS_OK && rt.shared_bytes > 0) {
-            for (const auto& bs : rt.blocks) {
-                for (size_t i = bs.smem_req; i < bs.smem.size(); ++i) {
-                    if (bs.smem[i] != 0xffu) {
-                        rt.status = EG_DET_STATUS_TRAP;
-                        char buf[128];
-                        std::snprintf(buf, sizeof(buf), "block %d wrote dynamic smem byte %zu past size %zu",
-                                      bs.linear_id, i, bs.smem_req);
-                        eg_det_record_hazard(&rt, EG_DET_HAZARD_SHARED_RACE,
-                                             static_cast<uint32_t>(bs.linear_id), 0, 0, 0, 0, 0, 0, buf);
+        if (rt.runnable.empty()) {
+            // Clock rule (b): quiescence clock jump when all live fibers are blocked
+            // and at least one is parked in EG_DET_BLOCK_SPIN.
+            if (rt.grid_live_fibers > 0 && !rt.spin_waiters.empty() && !rt.frozen_clock) {
+                constexpr uint64_t kMaxQuiescenceNs = 1ull << 40;
+                uint64_t jump = 0;
+                while (rt.runnable.empty() && !rt.spin_waiters.empty() && rt.now_ns < kMaxQuiescenceNs) {
+                    jump = jump ? (jump * 2) : 1ull;
+                    rt.now_ns += jump;
+                    if (eg_det_check_spin_waiters(&rt) > 0) {
+                        rt.schedule_hash = eg_det_mix64(rt.schedule_hash,
+                                                        rt.now_ns ^ 0x51a1c10c00000000ull);
                         break;
                     }
                 }
             }
         }
+        if (rt.runnable.empty()) {
+            if (rt.grid_live_fibers > 0) {
+                rt.status = EG_DET_STATUS_DEADLOCK;
+                int n_sync = 0, n_grid = 0, n_spin = 0;
+                const int n_unlaunched = static_cast<int>((nblocks - next_block) * nthreads);
+                for (const auto& f : rt.fibers) {
+                    if (!f || f->done || !f->blocked) continue;
+                    switch (f->block_reason) {
+                        case EG_DET_BLOCK_SYNC: n_sync++; break;
+                        case EG_DET_BLOCK_GRID: n_grid++; break;
+                        case EG_DET_BLOCK_SPIN: n_spin++; break;
+                        default: break;
+                    }
+                }
+                char buf[192];
+                std::snprintf(buf, sizeof(buf),
+                              "deadlock: %d live fibers (sync=%d grid=%d spin=%d unlaunched=%d)",
+                              rt.grid_live_fibers, n_sync, n_grid, n_spin, n_unlaunched);
+                eg_det_record_hazard(&rt, EG_DET_HAZARD_DEADLOCK, 0, 0, 0, 0, 0, 0, 0, buf);
+            }
+            break;
+        }
 
-        // Return cleanly exited/unused stacks to pool; discard stacks of abandoned fibers
-        // (hang/deadlock) so no stale frames or ASan shadow poison survive into the next launch.
-        for (int i = 0; i < wave_fibers; ++i) {
-            eg_det_fiber* f = rt.fibers[static_cast<size_t>(i)].get();
-            if (!f->started || f->done) {
-                f->stack.unpoison();
-                rt.stack_pool[static_cast<size_t>(i)] = std::move(f->stack);
+        size_t pick = 0;
+        uint8_t b = 0;
+        const size_t r = rt.runnable.size();
+        if (r > 1) {
+            b = rt.tape.next_byte();
+            if (b == 0) {
+                pick = 0;  // Canonical FIFO round-robin.
+            } else if (b == 1 && last_ran >= 0 && rt.runnable.back() == last_ran) {
+                pick = r - 1;  // Fast-forward: stay on the fiber that just yielded.
+            } else {
+                pick = static_cast<size_t>(b - 1) % r;  // Explicit runnable selection.
             }
         }
-        rt.fibers.clear();
+
+        const int next_id = rt.runnable[pick];
+        rt.runnable.erase(rt.runnable.begin() + static_cast<std::ptrdiff_t>(pick));
+        rt.schedule_hash = eg_det_mix64(
+            rt.schedule_hash, static_cast<uint64_t>(next_id) | (static_cast<uint64_t>(b) << 32));
+        last_ran = next_id;
+
+        eg_det_fiber* nf = rt.fibers[static_cast<size_t>(next_id)].get();
+        rt.cur_fiber = next_id;
+        blockIdx = nf->bidx;
+        threadIdx = nf->tidx;
+        gridDim = grid;
+        blockDim = block;
+        nf->started = true;
+
+        eg_det_switch_to_fiber(&rt, nf);
+        rt.cur_fiber = -1;
+
+        // Per-block slot refill: immediately retire a completed block on the scheduler
+        // stack and launch the next unlaunched block into its resident slot.
+        if (rt.finished_block_slot >= 0) {
+            const int slot = rt.finished_block_slot;
+            rt.finished_block_slot = -1;
+            eg_det_retire_block(rt, slot);
+            if (!rt.abort_wave && next_block < nblocks) {
+                eg_det_launch_block_into_slot(rt, slot, next_block++,
+                                              grid, block, nthreads, total_grid_fibers, smem_alloc);
+            }
+        }
     }
+
+    // Retire any remaining active blocks (clean completion or abort) and return only
+    // cleanly exited/unused stacks to stack_pool (abandoned fibers release via munmap).
+    for (size_t slot = 0; slot < rt.blocks.size(); ++slot) {
+        if (rt.blocks[slot].active) {
+            eg_det_retire_block(rt, static_cast<int>(slot));
+        }
+    }
+    rt.fibers.clear();
+    rt.blocks.clear();
+    rt.spin_waiters.clear();
+    rt.grid_sync_waiters.clear();
 
 #if defined(EG_DET_LIBFUZZER)
     eg_det_sync_l2_to_libfuzzer(rt.l2);
