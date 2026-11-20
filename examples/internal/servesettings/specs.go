@@ -110,6 +110,7 @@ var settingSpecs = []Spec{
 	restart("model.mmap_weights", "model", "MMapWeights", "mmap-weights", "bool", false, "false|true", "maps checkpoint weights into the device address space at startup"),
 	restart("kv.fp8_enabled", "model", "FP8KV", "", "bool", false, "false|true", "allocates FP8 KV cache", "LLAMA_INFER_FP8_KV"),
 	restart("kv.fp8_scale", "model", "FP8KVScale", "", "float64", float64(1), ">0", "sets KV cache quantization scale", "LLAMA_INFER_FP8_KV_SCALE"),
+	restart("kv.nvfp4_enabled", "model", "NVFP4KV", "serve-nvfp4-kv", "bool", false, "false|true", "allocates NVFP4 KV cache and binds NVFP4 attention kernels", "LLAMA_INFER_NVFP4_KV"),
 	restart("kv.paged_enabled", "model", "PagedKV", "", "bool", false, "false|true", "allocates paged KV pool", "LLAMA_INFER_PAGED_KV"),
 	restart("kv.paged_max_seqs", "model", "PagedMaxSeqs", "", "int", 4, "1..256", "sizes paged KV pool", "LLAMA_INFER_PAGED_KV_SEQS"),
 	restart("kv.paged_prefix_cache", "model", "PagedPrefix", "", "bool", false, "false|true", "initializes prefix cache block table", "LLAMA_INFER_PAGED_PREFIX"),

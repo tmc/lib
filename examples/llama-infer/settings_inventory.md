@@ -81,6 +81,7 @@ Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode 
 | `model.mmap_weights` | `model.MMapWeights` | `-mmap-weights` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Opt-in; reads checkpoint weights in place through a registered read-only mapping; refused without coherent unified memory. Faster load, slower decode (see below) |
 | `kv.fp8_enabled` | `model.FP8KV` | — | `LLAMA_INFER_FP8_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI FP8 KV cache |
 | `kv.fp8_scale` | `model.FP8KVScale` | — | `LLAMA_INFER_FP8_KV_SCALE` | `float64` | `1` | `>0` | `restart_only` | `startup` | CLI FP8 KV scale |
+| `kv.nvfp4_enabled` | `model.NVFP4KV` | `-serve-nvfp4-kv` | `LLAMA_INFER_NVFP4_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Serving NVFP4 KV cache (GB10 `sm_121a` block-scaled MMA; refuses `serve.prefix_cache`) |
 | `kv.paged_enabled` | `model.PagedKV` | — | `LLAMA_INFER_PAGED_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI paged KV cache |
 | `kv.paged_max_seqs` | `model.PagedMaxSeqs` | — | `LLAMA_INFER_PAGED_KV_SEQS` | `int` | `4` | `1..256` | `restart_only` | `startup` | CLI paged KV sequence count |
 | `model.memory_plan` | `model.MemoryPlan` | — | `LLAMA_INFER_MEMPLAN` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | refuse a serving start whose memory plan does not fit |

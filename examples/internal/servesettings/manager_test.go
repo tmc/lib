@@ -561,6 +561,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"model.mmap_weights", false},
 		{"kv.fp8_enabled", false},
 		{"kv.fp8_scale", float64(1)},
+		{"kv.nvfp4_enabled", false},
 		{"kv.paged_enabled", false},
 		{"model.memory_plan", false},
 		{"kv.paged_max_seqs", 4},

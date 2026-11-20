@@ -218,6 +218,7 @@ type Model struct {
 	MaxAllocRows   int     `json:"max_alloc_rows"`
 	FP8KV          bool    `json:"fp8_kv"`
 	FP8KVScale     float64 `json:"fp8_kv_scale"`
+	NVFP4KV        bool    `json:"nvfp4_kv"`
 	PagedKV        bool    `json:"paged_kv"`
 	MemoryPlan     bool    `json:"memory_plan"`
 	PagedMaxSeqs   int     `json:"paged_max_seqs"`
@@ -478,6 +479,9 @@ func (s Snapshot) Validate() error {
 	if err := s.validateGreen(); err != nil {
 		return err
 	}
+	if err := s.validateNVFP4KV(); err != nil {
+		return err
+	}
 	for _, err := range []error{s.Scheduler.Validate(), s.Prefill.Validate(), s.Admission.Validate(), s.Tracing.Validate(), s.Sampling.Validate(), s.Model.Validate(), s.Server.Validate(), s.Compiler.Validate()} {
 		if err != nil {
 			return err
@@ -513,6 +517,33 @@ func (s Snapshot) validateGreen() error {
 		if c.bad {
 			return fmt.Errorf("serve.green_decode_sms cannot be combined with %s", c.with)
 		}
+	}
+	return nil
+}
+
+// validateNVFP4KV refuses combinations that the NVFP4 KV cache does not support.
+// Prefix caching is refused until a shared-page NVFP4 cache design is proved.
+func (s Snapshot) validateNVFP4KV() error {
+	if !s.Model.NVFP4KV {
+		return nil
+	}
+	for _, c := range []struct {
+		bad  bool
+		with string
+	}{
+		{s.Prefill.PrefixCache, "serve.prefix_cache: shared-page NVFP4 prefix cache is unsupported"},
+		{s.Model.TensorParallel > 1, "serve.tensor_parallel 2"},
+		{s.Model.SpecNgram > 0, "serve.spec_ngram"},
+		{s.Compiler.Megakernel, "serve.megakernel"},
+		{s.Compiler.PDL, "serve.pdl"},
+	} {
+		if c.bad {
+			return fmt.Errorf("kv.nvfp4_enabled cannot be combined with %s", c.with)
+		}
+	}
+	split, err := ParseGreenSplit(s.Scheduler.GreenDecodeSMs)
+	if err == nil && !split.Off() {
+		return fmt.Errorf("kv.nvfp4_enabled cannot be combined with serve.green_decode_sms")
 	}
 	return nil
 }
