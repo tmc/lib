@@ -314,3 +314,76 @@ func TestViewKindErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestPartitionAndStridedViewPadZeroFloat8E8M0 checks that out-of-bounds
+// lanes of f8E8M0FNU partition and strided views with padding_value = zero
+// fill raw byte 0x00 and decode through ftof to 2^-127 (0x1p-127), matching
+// NVIDIA GB10 hardware.
+func TestPartitionAndStridedViewPadZeroFloat8E8M0(t *testing.T) {
+	const partIR = `cuda_tile.module @m {
+  cuda_tile.entry @k(%z: !cuda_tile.tile<!cuda_tile.ptr<f32>>, %z_dim0: !cuda_tile.tile<i64>, %z_dim1: !cuda_tile.tile<i64>, %s: !cuda_tile.tile<!cuda_tile.ptr<f8E8M0FNU>>, %s_dim0: !cuda_tile.tile<i64>, %s_dim1: !cuda_tile.tile<i64>) {
+    %tok_0 = cuda_tile.make_token : !cuda_tile.token
+    %bx_1, %by_2, %bz_3 = cuda_tile.get_tile_block_id : () -> (!cuda_tile.tile<i32>, !cuda_tile.tile<i32>, !cuda_tile.tile<i32>)
+    %exti_4 = cuda_tile.exti %bx_1, {signedness = unsigned} : !cuda_tile.tile<i64>
+    %exti_5 = cuda_tile.exti %by_2, {signedness = unsigned} : !cuda_tile.tile<i64>
+    %tview_6 = cuda_tile.make_tensor_view %s, %s_dim0, %s_dim1, %s_dim1 : !cuda_tile.tensor_view<?x?xf8E8M0FNU, strides=[?,1]>
+    %pview_7 = cuda_tile.make_partition_view %tview_6 : !cuda_tile.partition_view<tile=(4x4), padding_value = zero, tensor_view<?x?xf8E8M0FNU, strides=[?,1]>>
+    %ld_8, %tok_9 = cuda_tile.load_view_tko %pview_7, %exti_4, %exti_5, %tok_0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<4x4xf8E8M0FNU>, !cuda_tile.token)
+    %perm_10 = cuda_tile.permute %ld_8, {permutation = [1, 0]} : !cuda_tile.tile<4x4xf8E8M0FNU>
+    %ftof_11 = cuda_tile.ftof %perm_10, {rounding_mode = nearest_even} : !cuda_tile.tile<4x4xf32>
+    %tview_12 = cuda_tile.make_tensor_view %z, %z_dim0, %z_dim1, %z_dim1 : !cuda_tile.tensor_view<?x?xf32, strides=[?,1]>
+    %pview_13 = cuda_tile.make_partition_view %tview_12 : !cuda_tile.partition_view<tile=(4x4), tensor_view<?x?xf32, strides=[?,1]>>
+    %tok_14 = cuda_tile.store_view_tko %ftof_11, %pview_13, %exti_4, %exti_5, %tok_9, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}
+`
+	const stridedIR = `cuda_tile.module @m {
+  cuda_tile.entry @k(%z: !cuda_tile.tile<!cuda_tile.ptr<f32>>, %z_dim0: !cuda_tile.tile<i64>, %z_dim1: !cuda_tile.tile<i64>, %s: !cuda_tile.tile<!cuda_tile.ptr<f8E8M0FNU>>, %s_dim0: !cuda_tile.tile<i64>, %s_dim1: !cuda_tile.tile<i64>) {
+    %tok_0 = cuda_tile.make_token : !cuda_tile.token
+    %bx_1, %by_2, %bz_3 = cuda_tile.get_tile_block_id : () -> (!cuda_tile.tile<i32>, !cuda_tile.tile<i32>, !cuda_tile.tile<i32>)
+    %exti_4 = cuda_tile.exti %bx_1, {signedness = unsigned} : !cuda_tile.tile<i64>
+    %exti_5 = cuda_tile.exti %by_2, {signedness = unsigned} : !cuda_tile.tile<i64>
+    %tview_6 = cuda_tile.make_tensor_view %s, %s_dim0, %s_dim1, %s_dim1 : !cuda_tile.tensor_view<?x?xf8E8M0FNU, strides=[?,1]>
+    %sview_7 = cuda_tile.make_strided_view %tview_6 : !cuda_tile.strided_view<tile=(4x4), traversal_strides=[4,4], padding_value = zero, tensor_view<?x?xf8E8M0FNU, strides=[?,1]>>
+    %ld_8, %tok_9 = cuda_tile.load_view_tko %sview_7, %exti_4, %exti_5, %tok_0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<4x4xf8E8M0FNU>, !cuda_tile.token)
+    %perm_10 = cuda_tile.permute %ld_8, {permutation = [1, 0]} : !cuda_tile.tile<4x4xf8E8M0FNU>
+    %ftof_11 = cuda_tile.ftof %perm_10, {rounding_mode = nearest_even} : !cuda_tile.tile<4x4xf32>
+    %tview_12 = cuda_tile.make_tensor_view %z, %z_dim0, %z_dim1, %z_dim1 : !cuda_tile.tensor_view<?x?xf32, strides=[?,1]>
+    %pview_13 = cuda_tile.make_partition_view %tview_12 : !cuda_tile.partition_view<tile=(4x4), tensor_view<?x?xf32, strides=[?,1]>>
+    %tok_14 = cuda_tile.store_view_tko %ftof_11, %pview_13, %exti_4, %exti_5, %tok_9, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}
+`
+	s := []uint8{127, 128, 129, 126, 130, 131} // 2x3: [1, 2, 4; 0.5, 8, 16]
+	want := []float32{
+		1, 0.5, 0x1p-127, 0x1p-127,
+		2, 8, 0x1p-127, 0x1p-127,
+		4, 16, 0x1p-127, 0x1p-127,
+		0x1p-127, 0x1p-127, 0x1p-127, 0x1p-127,
+	}
+	for _, tc := range []struct {
+		name string
+		ir   string
+	}{
+		{"partition", partIR},
+		{"strided", stridedIR},
+	} {
+		mod, err := tileir.ParseString(tc.ir)
+		if err != nil {
+			t.Fatalf("%s: ParseString: %v", tc.name, err)
+		}
+		got := make([]float32, 16)
+		bufs := map[string]any{
+			"z": got, "z_dim0": []int64{4}, "z_dim1": []int64{4},
+			"s": s, "s_dim0": []int64{2}, "s_dim1": []int64{3},
+		}
+		if err := EvalBuffers(mod, [3]int{1, 1, 1}, bufs); err != nil {
+			t.Fatalf("%s: EvalBuffers: %v", tc.name, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, want)
+		}
+	}
+}
