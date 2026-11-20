@@ -223,6 +223,47 @@ type pTolerance struct {
 	MaxULP *uint64 `json:"max_ulp"`
 	ATol   *uint64 `json:"atol"`
 	RTol   *uint64 `json:"rtol"`
+	Bound  *pBound `json:"bound"`
+}
+
+type pBoundPrecision struct {
+	Name       string `json:"name"`
+	Input      string `json:"input"`
+	Operand    string `json:"operand"`
+	Compute    string `json:"compute"`
+	Accumulate string `json:"accumulate"`
+	Output     string `json:"output"`
+	MathUnits  uint64 `json:"math_units"`
+	FTZ        bool   `json:"ftz"`
+}
+
+type pBound struct {
+	Source       string          `json:"source"`
+	Algorithm    string          `json:"algorithm"`
+	Precision    pBoundPrecision `json:"precision"`
+	RefSHA256    string          `json:"ref_sha256"`
+	ErrSHA256    string          `json:"err_sha256"`
+	Certified    int64           `json:"certified"`
+	Uncertified  int64           `json:"uncertified"`
+	Looseness    uint64          `json:"looseness"`
+	MaxLooseness uint64          `json:"max_looseness"`
+}
+
+func projectBound(b *receipt.BoundRef) *pBound {
+	if b == nil {
+		return nil
+	}
+	pr := b.Precision
+	return &pBound{
+		Source: b.Source, Algorithm: b.Algorithm,
+		Precision: pBoundPrecision{
+			Name: pr.Name, Input: pr.Input, Operand: pr.Operand, Compute: pr.Compute,
+			Accumulate: pr.Accumulate, Output: pr.Output, MathUnits: bits(pr.MathUnits), FTZ: pr.FTZ,
+		},
+		RefSHA256: b.RefSHA256, ErrSHA256: b.ErrSHA256,
+		Certified: b.Certified, Uncertified: b.Uncertified,
+		Looseness: bits(b.Looseness), MaxLooseness: bits(b.MaxLooseness),
+	}
 }
 
 type pCorrectness struct {
@@ -449,6 +490,7 @@ func project(c *tieCase) pCase {
 			Tolerance: pTolerance{
 				Mode: string(cr.Tolerance.Mode), MaxULP: cr.Tolerance.MaxULP,
 				ATol: bitsPtr(cr.Tolerance.ATol), RTol: bitsPtr(cr.Tolerance.RTol),
+				Bound: projectBound(cr.Tolerance.Bound),
 			},
 			MaxAbsDiff: bits(cr.MaxAbsDiff), MaxULP: cr.MaxULP, Mismatches: cr.Mismatches,
 			Verdict: string(cr.Verdict), Detail: cr.Detail,
@@ -646,6 +688,68 @@ var tieMutations = []func(*rand.Rand, *tieCase){
 			cr.Verdict = receipt.Verdict(pick(rng, "FAIL", "PASS", ""))
 		case 9:
 			cr.Detail = "/home/u"
+		}
+	},
+	// Correctness with a bound tolerance: an honest one, then one rule
+	// broken at a time.
+	func(rng *rand.Rand, c *tieCase) {
+		cr := c.r.Correctness
+		if cr == nil {
+			return
+		}
+		b := &receipt.BoundRef{
+			Source: "errbound", Algorithm: "errbound/v1",
+			Precision: receipt.BoundPrecision{Name: "f32", Input: "f32", Operand: "f32", Compute: "f32",
+				Accumulate: "f32", Output: "f32", MathUnits: 8},
+			RefSHA256: receipt.DigestBytes([]byte("ref")), ErrSHA256: receipt.DigestBytes([]byte("err")),
+			Certified: cr.Input.N, Looseness: 0.003, MaxLooseness: 0.25,
+		}
+		cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBound, Bound: b}
+		cr.MaxULP = 0
+		switch rng.IntN(16) {
+		case 0: // honest
+		case 1:
+			cr.Tolerance.Bound = nil
+		case 2:
+			u := uint64(pick(rng, 0, 1))
+			cr.Tolerance.MaxULP = &u
+		case 3:
+			a := pickF(rng, 0, 1e-6)
+			cr.Tolerance.ATol = &a
+		case 4:
+			b.ErrSHA256 = pick(rng, "sha256:zz", "", b.RefSHA256[:70])
+		case 5:
+			b.Source = pick(rng, "", " ", "\t")
+		case 6:
+			b.Algorithm = pick(rng, "", "\n")
+		case 7:
+			b.Precision.Compute = pick(rng, "fp32", "e4m3", "F32", "tf32", "bf16", "bool")
+		case 8:
+			b.Precision.MathUnits = pickF(rng, 0, -1, math.NaN(), math.Inf(1), 5e-324)
+		case 9:
+			b.Certified, b.Uncertified = pick(rng, [2]int64{0, cr.Input.N}, [2]int64{cr.Input.N - 1, 0},
+				[2]int64{cr.Input.N - 1, 1}, [2]int64{cr.Input.N + 2, -2})[0], 0
+			if rng.IntN(2) == 0 {
+				b.Uncertified = cr.Input.N - b.Certified
+			}
+		case 10:
+			b.MaxLooseness = pickF(rng, 0, 1, 1.5, math.NaN(), math.Nextafter(1, 2))
+		case 11:
+			b.Looseness = pickF(rng, -1, 0.25, 0.26, math.NaN(), math.Copysign(0, -1))
+		case 12:
+			cr.Mismatches = pick(rng, int64(1), b.Certified, b.Certified+1)
+			b.Certified, b.Uncertified = cr.Input.N-1, 1
+		case 13:
+			a, r := 1e-6, 0.0
+			cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceAbsRel, ATol: &a, RTol: &r, Bound: b}
+		case 14:
+			cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBitExact, Bound: b}
+		case 15:
+			cr.Mismatches = pick[int64](rng, 0, 1)
+		}
+		cr.Verdict = receipt.Pass
+		if cr.Mismatches > 0 && rng.IntN(4) != 0 {
+			cr.Verdict = receipt.Fail
 		}
 	},
 	// Timing.

@@ -35,6 +35,10 @@ Inputs the model takes as given, not modelled:
 - SHA-256 of the supplied binaries (`DigestBytes`);
 - the canonical gate-definition digests (JSON encoding plus SHA-256);
 - whether `created_at` parses as RFC 3339 with a zero offset (`time.Parse`);
+- for a `bound` tolerance, the per-element comparison: the model checks the
+  bound's fields and that the verdict follows from `mismatches`, and trusts
+  `mismatches` as it does for `abs_rel`. The f64 compare and its
+  `(1 + 2⁻⁴⁰)` slack are in the Go checker, tied by test, not proved;
 - the runner: for each check, an observation, a skip, or an error. The
   static-contract observation is abstracted to its verdict plus one bit for
   "every vendor-extension fact compared equal".
@@ -69,7 +73,7 @@ Checker rows covered (lean-code-verification): accept-spec (all AGREE ⇒ …
 rows), reject (the `inconsistent_*` rows, and the Go tamper tests),
 totality (above). Completeness (an honest receipt with agreeing
 observations AGREEs) is not proved; it is TESTED by the Go tests and the
-differential corpus, which contains 209 agreeing cases.
+differential corpus, which contains 201 agreeing cases.
 
 `agree_valid` states the rules as `valid i.r i.createdAtOK = true`, where
 `valid` mirrors the Go code; the readable predicates (`TimingSpec`,
