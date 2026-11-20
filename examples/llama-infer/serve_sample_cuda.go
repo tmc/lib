@@ -77,7 +77,7 @@ func (s *serveStep) sampleOps(mo int, outTokens cuda.Slice[int32]) []serveOp {
 			}
 			return s.launcher(s.sampler.k.Sample).
 				Grid(uint32(cudasample.SampleBlocks(vocab)), uint32(mo), 1).Block(cudasample.SampleThreads, 1, 1).
-				Launch(s.logits, xScale, wScale, s.sampler.params, s.sampler.scratch, outTokens, int32(vocab), int32(pass), driver.DevicePtr(0))
+				Launch(s.logits, xScale, wScale, s.sampler.params, s.sampler.scratch, outTokens, int32(vocab), int32(pass), s.logprobs.statsPtr())
 		}}
 	}
 	return ops

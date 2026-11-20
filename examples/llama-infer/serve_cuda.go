@@ -255,6 +255,11 @@ type serveStep struct {
 	// output rows' sampling parameters.
 	sampler    *serveSampler
 	sampleHost []cudasample.SampleRowParams
+	// logprobs records each output row's log-probability when
+	// -serve-logprobs is set; the first step creates it.
+	logprobs     *serveLogprobs
+	logprobsInit bool
+	logprobsErr  error
 
 	// iketKernels reports whether the loaded serve kernels have IKET
 	// compiled in.
@@ -1209,6 +1214,9 @@ func (s *serveStep) runSampled(ctx context.Context, rows []serveRow, outputs []i
 // when ctl is not nil and from s otherwise.
 func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int, sample []cudasample.SampleRowParams, plan *serveStepTrace, ctl *serveStepControl) ([]int32, error) {
 	if s.tp != nil {
+		if *serveLogprobMode != "" {
+			return nil, errors.New("serve step: -serve-logprobs: tensor-parallel serving is not supported")
+		}
 		return s.tp.run(ctx, rows, outputs, sample)
 	}
 	n := len(rows)
@@ -1217,6 +1225,16 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.logprobsInit {
+		s.logprobsInit = true
+		s.logprobsErr = s.dev.WithContext(func() (err error) {
+			s.logprobs, err = newServeLogprobs(s)
+			return err
+		})
+	}
+	if s.logprobsErr != nil {
+		return nil, fmt.Errorf("serve step: %w", s.logprobsErr)
+	}
 	eager := s.eager
 	if ctl != nil {
 		eager = ctl.eager
@@ -1528,6 +1546,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	s.traceFailed = err != nil
 	if s.repro != nil {
 		s.repro.afterStep(s, rows, outputs, sh, stepNum, err)
+	}
+	if err == nil && s.logprobs != nil {
+		err = s.dev.WithContext(func() error { return s.logprobs.afterStep(s, stepNum, rows, outputs, sample, out) })
 	}
 	if err != nil {
 		s.abortPrefixStep()
