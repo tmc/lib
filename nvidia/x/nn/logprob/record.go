@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // Schema is the schema name of the records this package writes.
@@ -17,17 +18,34 @@ const Schema = "logprob-evidence/v0"
 
 // A Record is the evidence for one scored sequence.
 type Record struct {
-	Schema   string     `json:"schema"`
-	Engine   Engine     `json:"engine"`
-	Model    Model      `json:"model"`
-	Sequence Sequence   `json:"sequence"`
-	Sampling Sampling   `json:"sampling"`
-	Mode     Mode       `json:"mode"`
-	DType    DType      `json:"dtype"`
-	Config   Config     `json:"config"`
-	Kernels  *Kernels   `json:"kernels,omitempty"`
-	Events   []Event    `json:"events,omitempty"`
-	Pos      []Position `json:"positions"`
+	Schema   string   `json:"schema"`
+	Engine   Engine   `json:"engine"`
+	Model    Model    `json:"model"`
+	Sequence Sequence `json:"sequence"`
+	Sampling Sampling `json:"sampling"`
+	Mode     Mode     `json:"mode"`
+	DType    DType    `json:"dtype"`
+	Config   Config   `json:"config"`
+	// Env is every environment variable the producer reads, name to
+	// value; it is written as {} when empty, never omitted.
+	Env Env `json:"env"`
+	// Runtime holds the versions of the runtime pieces, such as "go",
+	// "cuda_driver" and "cuda_toolkit".
+	Runtime map[string]string `json:"runtime,omitempty"`
+	Kernels Kernels           `json:"kernels,omitempty"`
+	Events  []Event           `json:"events,omitempty"`
+	Pos     []Position        `json:"positions"`
+}
+
+// Env is a record's environment, name to value.
+type Env map[string]string
+
+// MarshalJSON encodes a nil Env as {}.
+func (e Env) MarshalJSON() ([]byte, error) {
+	if e == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(map[string]string(e))
 }
 
 // Engine names what produced a record.
@@ -62,14 +80,17 @@ type Sampling struct {
 	TopK        int     `json:"top_k"`
 	TopP        float32 `json:"top_p"`
 	MinP        float32 `json:"min_p"`
-	Seed        uint64  `json:"seed"`
+	// Seed is written as a decimal string: JSON numbers are doubles.
+	Seed uint64 `json:"seed,string"`
 }
 
 // A Mode is "raw" or "processed"; see [sample.LogProbRaw] and
 // [sample.LogProbProcessed].
 type Mode string
 
-// DType states the precision of the values a record was computed from.
+// DType states the precision of the values a record was computed from,
+// in the shared lowercase names: f64 f32 f16 bf16 f8e4m3 f8e5m2 f4e2m1
+// i64 ... u8 bool.
 type DType struct {
 	Logits    string `json:"logits"`
 	LogSumExp string `json:"logsumexp"`
@@ -84,26 +105,29 @@ type Config struct {
 	WeightDType  string `json:"weight_dtype,omitempty"`
 	// SettingsGeneration is the serving settings' generation when the
 	// request started; Events mark tokens produced under another.
-	SettingsGeneration uint64 `json:"settings_generation,omitempty"`
+	SettingsGeneration uint64 `json:"settings_generation,omitempty,string"`
 }
 
-// Kernels lists the kernels that ran in each phase.
-type Kernels struct {
-	Prefill []Kernel `json:"prefill,omitempty"`
-	Decode  []Kernel `json:"decode,omitempty"`
-}
+// Kernels lists the kernels that ran in each phase, such as "prefill"
+// and "decode".
+type Kernels map[string][]Kernel
 
-// A Kernel identifies one kernel by name and the digest of its module.
+// A Kernel identifies one kernel by name and the digest of its module,
+// "sha256:<hex>". Vendor detail goes in Extensions, keyed by vendor.
 type Kernel struct {
-	Name        string `json:"name"`
-	CubinSHA256 string `json:"cubin_sha256,omitempty"`
+	Name         string                     `json:"name"`
+	ModuleSHA256 string                     `json:"module_sha256"`
+	Extensions   map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
-// An Event is a pause, resume or preemption of the sequence at Pos.
+// An Event marks something that happened to the sequence at Pos. Kind
+// is "pause", "resume" or "preempt", the names receipts share, or
+// "settings": a token produced under another serving-settings
+// generation than the request started under.
 type Event struct {
 	Pos    int    `json:"pos"`
 	Kind   string `json:"kind"`
-	StepID uint64 `json:"step_id,omitempty"`
+	StepID uint64 `json:"step_id,omitempty,string"`
 }
 
 // A Position is the log-probability of one token.
@@ -115,7 +139,7 @@ type Position struct {
 	LogProb float64 `json:"logprob"`
 	Bits    Bits    `json:"logprob_bits"`
 	Phase   string  `json:"phase,omitempty"`
-	StepID  uint64  `json:"step_id,omitempty"`
+	StepID  uint64  `json:"step_id,omitempty,string"`
 	Row     int     `json:"row,omitempty"`
 	// Kept is the size of the support the token was scored in.
 	Kept  int      `json:"kept,omitempty"`
@@ -201,6 +225,25 @@ func (r *Record) Validate() error {
 	if r.Sequence.PromptLen < 0 || r.Sequence.PromptLen > n {
 		return fmt.Errorf("prompt_len %d out of [0, %d]", r.Sequence.PromptLen, n)
 	}
+	strs := []string{r.Engine.Name, r.Engine.Commit, r.Engine.Path, r.Model.ID, r.Sequence.ID}
+	for _, v := range r.Env {
+		strs = append(strs, v)
+	}
+	for _, v := range r.Runtime {
+		strs = append(strs, v)
+	}
+	for _, s := range strs {
+		if IsHostPath(s) {
+			return fmt.Errorf("host path %q in record: records name no host paths", s)
+		}
+	}
+	for _, e := range r.Events {
+		switch e.Kind {
+		case "pause", "resume", "preempt", "settings":
+		default:
+			return fmt.Errorf("event kind %q, want pause, resume, preempt or settings", e.Kind)
+		}
+	}
 	last := 0
 	for i, p := range r.Pos {
 		if p.Pos < 1 || p.Pos >= n {
@@ -218,6 +261,13 @@ func (r *Record) Validate() error {
 		}
 	}
 	return nil
+}
+
+// IsHostPath reports whether s looks like a path on some host: absolute,
+// home-relative, or a Windows drive path.
+func IsHostPath(s string) bool {
+	return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~/") ||
+		len(s) > 2 && s[1] == ':' && (s[2] == '\\' || s[2] == '/')
 }
 
 // ReadRecords reads a JSONL stream of records and validates each.

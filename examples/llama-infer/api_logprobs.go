@@ -125,8 +125,10 @@ func (c *logprobCollector) record(id, model string, prompt []int32, sampler any,
 		Model:    logprob.Model{ID: model, Weights: serveLogprobWeights},
 		Sequence: logprob.Sequence{ID: id, TokenIDs: append([]int32(nil), prompt...), PromptLen: len(prompt)},
 		Mode:     logprob.Mode(*serveLogprobMode),
-		DType:    logprob.DType{Logits: "float32", LogSumExp: "float64"},
+		DType:    logprob.DType{Logits: "f32", LogSumExp: "f64"},
 		Sampling: logprob.Sampling{Method: "argmax"},
+		Env:      logprobEnv(),
+		Runtime:  logprobRuntime(),
 	}
 	if c, ok := sampler.(SamplerConfig); ok && !c.Greedy() {
 		rec.Sampling = logprob.Sampling{Method: "sample", Temperature: c.Temperature, TopK: c.TopK, TopP: c.TopP, MinP: c.MinP, Seed: c.Seed}

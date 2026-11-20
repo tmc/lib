@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/host/safetensors"
@@ -18,6 +20,30 @@ var (
 	logprobRescoreWorkers = flag.Int("logprob-rescore-workers", 1, "with -logprob-rescore, the number of records to score at once")
 	logprobPlant          = flag.String("logprob-plant", "", "with -logprob-rescore, plant a known error in the reference to measure a gate's detection power: row_scale:LAYER:ROW:E multiplies row ROW of layer LAYER's down projection by 1+E")
 )
+
+// logprobEnv returns the environment variables llama-infer reads that
+// are set (LLAMA_*, CUDA_*, NVRTC_*, GPU_LOCK_*), with any value that is
+// a host path replaced by "<host path>".
+func logprobEnv() logprob.Env {
+	env := logprob.Env{}
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		for _, p := range []string{"LLAMA_", "CUDA_", "NVRTC_", "GPU_LOCK_"} {
+			if strings.HasPrefix(k, p) {
+				if logprob.IsHostPath(v) {
+					v = "<host path>"
+				}
+				env[k] = v
+			}
+		}
+	}
+	return env
+}
+
+// logprobRuntime returns the runtime versions a record names.
+func logprobRuntime() map[string]string {
+	return map[string]string{"go": runtime.Version()}
+}
 
 // plantRowScale applies a -logprob-plant spec to w and returns its
 // description.
@@ -101,6 +127,7 @@ func runLogprobRescore(modelPath string) error {
 			return fmt.Errorf("record %d: %w", i, errs[i])
 		}
 		ref.Model = logprob.Model{ID: filepath.Base(filepath.Clean(modelPath)), Weights: digest}
+		ref.Env, ref.Runtime = logprobEnv(), logprobRuntime()
 		if planted != "" {
 			ref.Engine.Path += "+plant(" + planted + ")"
 		}
@@ -157,7 +184,7 @@ func rescoreRef64(w *ModelWeights, cfg *ModelConfig, rec *logprob.Record) (*logp
 		Sequence: rec.Sequence,
 		Sampling: rec.Sampling,
 		Mode:     rec.Mode,
-		DType:    logprob.DType{Logits: "float32(float64)", LogSumExp: "float64"},
+		DType:    logprob.DType{Logits: "f32", LogSumExp: "f64"},
 		Pos:      pos,
 	}, nil
 }

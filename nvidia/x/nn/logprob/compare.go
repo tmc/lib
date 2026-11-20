@@ -101,7 +101,10 @@ func (a *Aligned) AbsDeltas() (values []float64, pos []int) {
 
 // A ZeroResult is the outcome of [ZeroDiff].
 type ZeroResult struct {
-	N       int   `json:"n"`
+	N int `json:"n"`
+	// Exact counts the bit-identical positions; it is never merged with
+	// a tolerance pass.
+	Exact   int   `json:"exact"`
 	Unequal int   `json:"unequal"`
 	First   int   `json:"first"` // first unequal position, -1 if none
 	Missing []int `json:"missing,omitempty"`
@@ -121,6 +124,7 @@ func ZeroDiff(a *Aligned) ZeroResult {
 			r.Unequal++
 		}
 	}
+	r.Exact = r.N - r.Unequal
 	r.Pass = r.Unequal == 0 && len(r.Missing) == 0 && r.N > 0
 	return r
 }
@@ -263,6 +267,22 @@ func (g Gate) Check(a *Aligned) (Result, error) {
 	v, pos := a.AbsDeltas()
 	s := Summarize(v, pos, g.Threshold)
 	return Result{Summary: s, Missing: a.Missing, Pass: len(a.Missing) == 0 && s.Over <= g.AllowedOver}, nil
+}
+
+// Counts splits a gated comparison's positions three ways, never merged:
+// bit-identical, different but within the gate, and failing (over the
+// threshold, or missing).
+type Counts struct {
+	Exact         int `json:"exact"`
+	PassTolerance int `json:"pass_tolerance"`
+	Fail          int `json:"fail"`
+}
+
+// CountsOf returns the counts of a comparison checked as r with exact
+// result z.
+func CountsOf(z ZeroResult, r Result) Counts {
+	fail := r.Summary.Over + len(r.Missing)
+	return Counts{Exact: z.Exact, PassTolerance: z.N - z.Exact - r.Summary.Over, Fail: fail}
 }
 
 // Power is the outcome of checking a gate against a planted error.

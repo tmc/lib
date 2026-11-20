@@ -76,11 +76,17 @@ func TestRun(t *testing.T) {
 		{name: "calibrate", args: []string{"calibrate", "-o", gate, ref, shifted}, pass: true},
 		{name: "rescore-gated-shift", args: []string{"rescore", "-gate", gate, ref, shifted}, pass: true,
 			check: func(t *testing.T, out []byte) {
-				var v struct{ ZeroDiff logprob.ZeroResult }
+				var v struct {
+					Exact  logprob.ZeroResult
+					Counts logprob.Counts
+				}
 				if err := json.Unmarshal(out, &v); err != nil {
 					t.Fatal(err)
 				}
-				if v.ZeroDiff.Pass {
+				if v.Counts != (logprob.Counts{Exact: 0, PassTolerance: 5, Fail: 0}) {
+					t.Errorf("counts %+v, want 0 exact, 5 within tolerance, 0 failing", v.Counts)
+				}
+				if v.Exact.Pass {
 					t.Error("zero-difference passes a shifted record; it must be reported apart from the tolerance")
 				}
 			}},

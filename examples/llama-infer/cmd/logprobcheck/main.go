@@ -99,13 +99,14 @@ func run(args []string, stdout io.Writer) (bool, error) {
 		z := logprob.ZeroDiff(a)
 		return report(struct {
 			Tolerance logprob.Result     `json:"tolerance"`
-			ZeroDiff  logprob.ZeroResult `json:"zerodiff"`
+			Exact     logprob.ZeroResult `json:"exact"`
+			Counts    logprob.Counts     `json:"counts"`
 			Gate      logprob.Gate       `json:"gate"`
 			// WeightsUnverified counts record pairs without both digests.
 			WeightsUnverified int `json:"weights_unverified"`
 			// Reading is what a PASS means at the gate's detection power.
 			Reading string `json:"reading"`
-		}{res, z, gate, a.Unverified, gate.Reading()}, res.Pass)
+		}{res, z, logprob.CountsOf(z, res), gate, a.Unverified, gate.Reading()}, res.Pass)
 	case "zerodiff":
 		if len(files) != 2 {
 			return false, errUsage

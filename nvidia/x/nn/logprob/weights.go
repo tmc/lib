@@ -27,13 +27,36 @@ type TensorDigest struct {
 	SHA256 string `json:"sha256"`
 }
 
-// DigestAlgo is the algorithm [DigestTensors] implements.
+// DigestAlgo is the algorithm [DigestTensors] implements. It is interim:
+// the shared evidence core's root is DigestJCS of the sorted tensor
+// list, which replaces it once the JCS encoder lands.
 const DigestAlgo = "sha256-logical-v0"
 
-// DigestTensor returns the digest of one tensor's bytes.
+// DigestTensor returns the digest of one tensor's bytes as stored, its
+// dtype in the shared lowercase name (see [NormalizeDType]).
 func DigestTensor(name, dtype string, shape []int, data []byte) TensorDigest {
 	sum := sha256.Sum256(data)
-	return TensorDigest{Name: name, DType: dtype, Shape: slices.Clone(shape), SHA256: hex.EncodeToString(sum[:])}
+	return TensorDigest{Name: name, DType: NormalizeDType(dtype), Shape: slices.Clone(shape), SHA256: "sha256:" + hex.EncodeToString(sum[:])}
+}
+
+// NormalizeDType returns the shared lowercase name of a dtype spelled
+// as safetensors or NumPy spell it ("BF16", "F8_E4M3", "float32"), or
+// the lowercased input if it is not one it knows.
+func NormalizeDType(s string) string {
+	switch k := strings.ToLower(strings.ReplaceAll(s, "_", "")); k {
+	case "float64", "double":
+		return "f64"
+	case "float32", "float":
+		return "f32"
+	case "float16", "half":
+		return "f16"
+	case "bfloat16":
+		return "bf16"
+	case "int64", "int32", "int16", "int8", "uint64", "uint32", "uint16", "uint8":
+		return string(k[0]) + strings.TrimPrefix(strings.TrimPrefix(k, "u"), "int")
+	default:
+		return k
+	}
 }
 
 // DigestTensors returns the digest of a model's tensors. Root is the
@@ -53,5 +76,5 @@ func DigestTensors(tensors []TensorDigest) (*WeightsDigest, error) {
 		}
 		fmt.Fprintf(h, "%s %s %s %s\n", t.Name, t.DType, strings.Join(dims, ","), t.SHA256)
 	}
-	return &WeightsDigest{Algo: DigestAlgo, Root: hex.EncodeToString(h.Sum(nil)), Tensors: ts}, nil
+	return &WeightsDigest{Algo: DigestAlgo, Root: "sha256:" + hex.EncodeToString(h.Sum(nil)), Tensors: ts}, nil
 }

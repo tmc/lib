@@ -106,7 +106,7 @@ func toyRecord(t *testing.T, path string, tokens []int32, rows [][]float32, voca
 		Sequence: Sequence{TokenIDs: tokens, PromptLen: 4},
 		Sampling: s,
 		Mode:     mode,
-		DType:    DType{Logits: "float32", LogSumExp: "float64"},
+		DType:    DType{Logits: "f32", LogSumExp: "f64"},
 		Pos:      pos,
 	}
 }
@@ -461,5 +461,53 @@ func TestGateMeasureFloor(t *testing.T) {
 	}
 	if g.Detection = none; none.Floor != nil || !strings.Contains(g.Reading(), "no detection power") {
 		t.Errorf("no power: %+v, reading %q", none, g.Reading())
+	}
+}
+
+// TestRecordSharedCore checks the encodings shared with receipts: big
+// integers as decimal strings, an env that is {} rather than absent,
+// "sha256:" digests in lowercase dtypes, and no host paths.
+func TestRecordSharedCore(t *testing.T) {
+	d := DigestTensor("w", "BF16", []int{2}, []byte{1, 2, 3, 4})
+	if d.DType != "bf16" || !strings.HasPrefix(d.SHA256, "sha256:") || len(d.SHA256) != 7+64 {
+		t.Fatalf("tensor digest %+v", d)
+	}
+	wd, err := DigestTensors([]TensorDigest{d})
+	if err != nil || !strings.HasPrefix(wd.Root, "sha256:") {
+		t.Fatalf("root %+v, %v", wd, err)
+	}
+	for in, want := range map[string]string{"F32": "f32", "F8_E4M3": "f8e4m3", "uint8": "u8", "I64": "i64", "float64": "f64", "BOOL": "bool"} {
+		if got := NormalizeDType(in); got != want {
+			t.Errorf("NormalizeDType(%q) = %q, want %q", in, got, want)
+		}
+	}
+	r := &Record{Schema: Schema, Mode: "raw", Sequence: Sequence{TokenIDs: []int32{1, 2}}, Sampling: Sampling{Seed: 1<<64 - 1}}
+	p := Position{Pos: 1, Token: 2, StepID: 1 << 60}
+	p.SetLogProb(-1)
+	r.Pos = []Position{p}
+	var buf bytes.Buffer
+	if err := WriteRecord(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	s := buf.String()
+	for _, want := range []string{`"seed":"18446744073709551615"`, `"env":{}`, `"step_id":"1152921504606846976"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("record lacks %s:\n%s", want, s)
+		}
+	}
+	back, err := ReadRecords(&buf)
+	if err != nil || back[0].Sampling.Seed != 1<<64-1 || back[0].Pos[0].StepID != 1<<60 {
+		t.Fatalf("round trip: %+v, %v", back, err)
+	}
+	for _, bad := range []func(*Record){
+		func(r *Record) { r.Model.ID = "/home/u/models/x" },
+		func(r *Record) { r.Env = Env{"LLAMA_MODEL_PATH": "~/models"} },
+		func(r *Record) { r.Events = []Event{{Pos: 1, Kind: "plant"}} },
+	} {
+		c := *r
+		bad(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("record %+v validates", c)
+		}
 	}
 }
