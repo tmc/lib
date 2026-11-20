@@ -45,6 +45,9 @@ func TestProcessStartTime(t *testing.T) {
 	}
 }
 func TestResolveImage(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skipf("ELF shared library build requires linux (got %s)", runtime.GOOS)
+	}
 	cc, e := exec.LookPath("cc")
 	if e != nil {
 		t.Skip(e)
@@ -52,10 +55,12 @@ func TestResolveImage(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "probe.c")
 	bin := filepath.Join(dir, "probe.so")
-	os.WriteFile(src, []byte("int known(void) { return 42; }"), 0600)
+	if e := os.WriteFile(src, []byte("int known(void) { return 42; }"), 0600); e != nil {
+		t.Fatal(e)
+	}
 	cmd := exec.Command(cc, "-shared", "-fPIC", "-Wl,--build-id", "-o", bin, src)
 	if out, e := cmd.CombinedOutput(); e != nil {
-		t.Skipf("ELF compiler unavailable: %s: %v", out, e)
+		t.Fatalf("compile ELF probe library: %v\n%s", e, out)
 	}
 	image, e := ResolveImage(bin, "known")
 	if e != nil {
