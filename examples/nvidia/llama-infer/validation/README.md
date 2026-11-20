@@ -76,6 +76,11 @@ suite has no float32-to-BF16 calibration, so BF16 engines require an
 explicit prospectively chosen LLAMA_HF_PARITY_ATOL override; the script
 does not derive a passing tolerance for it.
 
+ids_reference.py makes the same float32 reference for one prompt given as
+token IDs, generating a fixed number of tokens with EOS ignored. It reads
+the report Luminal's llm_chat benchmark writes, so an engine's logits can
+be gated against Luminal's own prompt with llmbench gate.
+
 The fixed conversations cover arithmetic, a remembered name, translation,
 follow-up turns, replay after reset, and a passage summary. The passage is
 intended to exercise the tile GEMM path as well as narrow prefill; actual
