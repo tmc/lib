@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/graph"
 )
@@ -200,4 +201,23 @@ func ownerDeclarations() []ownerKernelDesc {
 			HasWait: true,
 		},
 	}
+}
+
+const sameBad = `extern "C" __global__ void same() {}`
+const sameGood = `extern "C" __global__ void same() { cudaGridDependencySynchronize(); }`
+
+func resolvedNVRTC(dev *cuda.Device, unknown driver.Module) {
+	a, _ := nvrtc.Compile(sameBad)
+	b, _ := nvrtc.Compile(sameGood)
+	ma, _ := a.Load(dev)
+	mb, _ := b.Load(dev)
+	fa, _ := ma.Function("same")
+	fb, _ := mb.Function("same")
+	fu, _ := unknown.Function("same")
+	run := func() {
+		_ = cuda.RawKernel(fa).WithProgrammaticStreamSerialization(true).Launch() // want `kernel same is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize`
+		_ = cuda.RawKernel(fb).WithProgrammaticStreamSerialization(true).Launch()
+		_ = cuda.RawKernel(fu).WithProgrammaticStreamSerialization(true).Launch()
+	}
+	run()
 }

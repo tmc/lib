@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudacallgraph/launchgo"
 	"golang.org/x/tools/go/analysis"
 )
 
@@ -62,9 +64,7 @@ type pdlKernel struct {
 
 func runPDL(pass *analysis.Pass) (any, error) {
 	kernels := collectPackageKernels(pass)
-	if len(kernels) == 0 {
-		return nil, nil
-	}
+	resolved := launchgo.NewResolver(pass.Fset, pass.Files, pass.TypesInfo)
 
 	// Report kernel-internal hazards on kernels declared in Go source or //go:embed.
 	reportedKernel := make(map[string]bool)
@@ -95,12 +95,16 @@ func runPDL(pass *analysis.Pass) (any, error) {
 		kernel string
 	}
 	reported := make(map[launchSite]bool)
-	reportMissingWait := func(pos token.Pos, name string, dependencyDestination bool) {
+	reportMissingWait := func(pos token.Pos, target launchgo.Target, dependencyDestination bool) {
+		name := target.Symbol
+		if name == "" || target.Kind == "cubin" {
+			return
+		}
 		site := launchSite{pos, name}
 		if reported[site] {
 			return
 		}
-		k, ok := kernels[name]
+		k, ok := pdlTargetKernel(kernels, target)
 		if !ok {
 			return
 		}
@@ -117,7 +121,7 @@ func runPDL(pass *analysis.Pass) (any, error) {
 	eachOuterFunc(pass, func(body *ast.BlockStmt) {
 		localNames := collectLocalKernelNames(info, body, fieldNames)
 		launcherKernels := collectLauncherKernels(info, body, localNames, fieldNames)
-		nodeKernels := collectGraphNodeKernels(info, body, localNames, fieldNames, launcherKernels)
+		nodeKernels := collectGraphNodeKernels(info, body, localNames, fieldNames, launcherKernels, resolved)
 		pdlAttrVars := collectPDLAttrVars(info, body)
 
 		ast.Inspect(body, func(n ast.Node) bool {
@@ -134,9 +138,11 @@ func runPDL(pass *analysis.Pass) (any, error) {
 				// Spelling 1 & 2: Fluent Launcher/Kernel.WithProgrammaticStreamSerialization(true)
 				// or Launcher.WithAttrs(ProgrammaticStreamSerializationAttr(true))
 				if isPDLEnableCall(info, n, fn, pdlAttrVars) {
-					if name := resolveChainKernel(info, n, localNames, fieldNames, launcherKernels); name != "" {
-						reportMissingWait(n.Pos(), name, false)
+					target, _ := resolved.Resolve(n, n.Pos())
+					if target.Symbol == "" {
+						target.Symbol = resolveChainKernel(info, n, localNames, fieldNames, launcherKernels)
 					}
+					reportMissingWait(n.Pos(), target, false)
 					return true
 				}
 
@@ -144,9 +150,11 @@ func runPDL(pass *analysis.Pass) (any, error) {
 				if isLaunchExCall(fn) && len(n.Args) >= 1 {
 					if configHasPDL(info, body, n.Args[0], pdlAttrVars) {
 						if recv := receiverExpr(n); recv != nil {
-							if name := resolveKernelExpr(info, recv, localNames, fieldNames); name != "" {
-								reportMissingWait(n.Pos(), name, false)
+							target, _ := resolved.Resolve(recv, n.Pos())
+							if target.Symbol == "" {
+								target.Symbol = resolveKernelExpr(info, recv, localNames, fieldNames)
 							}
+							reportMissingWait(n.Pos(), target, false)
 						}
 					}
 					return true
@@ -156,15 +164,13 @@ func runPDL(pass *analysis.Pass) (any, error) {
 				//   g.AddProgrammaticDependency(from, to)
 				//   g.AddDependencies(from, to, graph.ProgrammaticEdgeData())
 				if methodOf(fn, "x/cuda/graph", "Graph", "AddProgrammaticDependency") && len(n.Args) >= 2 {
-					if name := resolveGraphNodeKernel(info, n.Args[1], nodeKernels); name != "" {
-						reportMissingWait(n.Pos(), name, true)
-					}
+					reportMissingWait(n.Pos(), resolveGraphNodeKernel(info, n.Args[1], nodeKernels), true)
 					return true
 				}
 				if methodOf(fn, "x/cuda/graph", "Graph", "AddDependencies") && len(n.Args) >= 3 {
 					if hasProgrammaticEdgeArg(info, n.Args[2:]) {
-						for _, name := range resolveGraphNodeSliceKernels(info, n.Args[1], nodeKernels) {
-							reportMissingWait(n.Pos(), name, true)
+						for _, target := range resolveGraphNodeSliceKernels(info, n.Args[1], nodeKernels) {
+							reportMissingWait(n.Pos(), target, true)
 						}
 					}
 					return true
@@ -197,11 +203,18 @@ func runPDL(pass *analysis.Pass) (any, error) {
 // Go string literals/constants, //go:embed .cu/.ptx files, and sibling .cu/.ptx files.
 func collectPackageKernels(pass *analysis.Pass) map[string]pdlKernel {
 	out := make(map[string]pdlKernel)
+	digests := make(map[string][32]byte)
+	ambiguous := make(map[string]bool)
 	addKernels := func(src string, pos token.Pos, fromSibling bool) {
 		if !strings.Contains(src, "__global__") && !strings.Contains(src, ".entry") {
 			return
 		}
+		sum := sha256.Sum256([]byte(src))
 		for _, k := range extractPDLKernels(src) {
+			if prior, ok := digests[k.name]; ok && prior != sum {
+				ambiguous[k.name] = true
+			}
+			digests[k.name] = sum
 			k.pos = pos
 			k.fromSibling = fromSibling
 			if existing, exists := out[k.name]; !exists || (existing.fromSibling && !fromSibling) {
@@ -308,6 +321,9 @@ func collectPackageKernels(pass *analysis.Pass) map[string]pdlKernel {
 		}
 	}
 
+	for name := range ambiguous {
+		delete(out, name)
+	}
 	return out
 }
 
@@ -465,8 +481,8 @@ func collectLauncherKernels(info *types.Info, body *ast.BlockStmt, localNames, f
 
 // collectGraphNodeKernels maps local *graph.Node variables created via
 // g.AddLauncher(l, ...) to their resolved kernel names.
-func collectGraphNodeKernels(info *types.Info, body *ast.BlockStmt, localNames, fieldNames, launcherKernels map[*types.Var]string) map[*types.Var]string {
-	nodes := make(map[*types.Var]string)
+func collectGraphNodeKernels(info *types.Info, body *ast.BlockStmt, localNames, fieldNames, launcherKernels map[*types.Var]string, resolved *launchgo.Resolver) map[*types.Var]launchgo.Target {
+	nodes := make(map[*types.Var]launchgo.Target)
 	ast.Inspect(body, func(n ast.Node) bool {
 		as, ok := n.(*ast.AssignStmt)
 		if !ok || len(as.Rhs) != 1 || len(as.Lhs) < 1 {
@@ -480,32 +496,34 @@ func collectGraphNodeKernels(info *types.Info, body *ast.BlockStmt, localNames, 
 		if !methodOf(fn, "x/cuda/graph", "Graph", "AddLauncher") {
 			return true
 		}
-		if kname := resolveChainKernel(info, call.Args[0], localNames, fieldNames, launcherKernels); kname != "" {
-			if v := objOf(info, as.Lhs[0]); v != nil {
-				nodes[v] = kname
-			}
+		target, _ := resolved.Resolve(call.Args[0], call.Pos())
+		if target.Symbol == "" {
+			target.Symbol = resolveChainKernel(info, call.Args[0], localNames, fieldNames, launcherKernels)
+		}
+		if v := objOf(info, as.Lhs[0]); v != nil && target.Symbol != "" {
+			nodes[v] = target
 		}
 		return true
 	})
 	return nodes
 }
 
-func resolveGraphNodeKernel(info *types.Info, e ast.Expr, nodeKernels map[*types.Var]string) string {
+func resolveGraphNodeKernel(info *types.Info, e ast.Expr, nodeKernels map[*types.Var]launchgo.Target) launchgo.Target {
 	if v := objOf(info, e); v != nil {
 		return nodeKernels[v]
 	}
-	return ""
+	return launchgo.Target{}
 }
 
-func resolveGraphNodeSliceKernels(info *types.Info, e ast.Expr, nodeKernels map[*types.Var]string) []string {
+func resolveGraphNodeSliceKernels(info *types.Info, e ast.Expr, nodeKernels map[*types.Var]launchgo.Target) []launchgo.Target {
 	cl, ok := ast.Unparen(e).(*ast.CompositeLit)
 	if !ok {
 		return nil
 	}
-	var out []string
+	var out []launchgo.Target
 	for _, elt := range cl.Elts {
-		if name := resolveGraphNodeKernel(info, elt, nodeKernels); name != "" {
-			out = append(out, name)
+		if target := resolveGraphNodeKernel(info, elt, nodeKernels); target.Symbol != "" {
+			out = append(out, target)
 		}
 	}
 	return out
@@ -907,8 +925,9 @@ func lookupKernelCallName(info *types.Info, call *ast.CallExpr) (string, bool) {
 	if fn == nil || len(call.Args) != 1 {
 		return "", false
 	}
-	switch fn.Name() {
-	case "Function", "Kernel", "GetFunction", "ModuleGetFunction":
+	if methodOf(fn, "driver", "Module", "Function") ||
+		methodOf(fn, "x/cuda", "Module", "Function") ||
+		methodOf(fn, "driver", "Library", "Kernel") {
 		return constString(info, call.Args[0])
 	}
 	return "", false
@@ -1361,4 +1380,22 @@ func isIdentChar(c byte) bool {
 
 func isPTXIdentChar(c byte) bool {
 	return isIdentChar(c) || c == '$' || c == '%'
+}
+
+// pdlTargetKernel selects an exact constant NVRTC source when the launcher
+// establishes one. The older package-source policy remains useful for
+// tagged bindings and module values supplied by a caller.
+func pdlTargetKernel(kernels map[string]pdlKernel, target launchgo.Target) (pdlKernel, bool) {
+	if target.Kind != "cuda" {
+		k, ok := kernels[target.Symbol]
+		return k, ok
+	}
+	var found pdlKernel
+	count := 0
+	for _, k := range extractPDLKernels(target.Source) {
+		if k.name == target.Symbol {
+			found, count = k, count+1
+		}
+	}
+	return found, count == 1
 }
