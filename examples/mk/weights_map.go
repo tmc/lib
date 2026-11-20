@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"text/tabwriter"
 )
@@ -241,6 +242,9 @@ func ResolveCanonicalBindings(topo *Topology, headers []RawTensorHeader, epRank,
 	byName := make(map[string]RawTensorHeader, len(headers))
 	for _, h := range headers {
 		byName[h.Name] = h
+	}
+	if name, ok := mlxPackedTensor(byName); ok {
+		return nil, fmt.Errorf("%s: the MLX packed quantized layout (uint32-packed weights with .scales) is unsupported; mk reads e4m3 weights with _scale tensors, as mk quantize writes them", name)
 	}
 
 	isMXFP8 := topo.DType == DTypeMXFP8 || (topo.Quant != nil && strings.EqualFold(topo.Quant.Method, "mxfp8")) || layout.HasBlockScales
@@ -1174,4 +1178,22 @@ func runResolveCmd(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	return tw.Flush()
+}
+
+// mlxPackedTensor returns a weight stored in MLX's packed quantized
+// layout, a PREFIX.weight beside a PREFIX.scales, if byName has one.
+func mlxPackedTensor(byName map[string]RawTensorHeader) (string, bool) {
+	names := make([]string, 0, len(byName))
+	for name := range byName {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if prefix, ok := strings.CutSuffix(name, ".scales"); ok {
+			if _, ok := byName[prefix+".weight"]; ok {
+				return prefix + ".weight", true
+			}
+		}
+	}
+	return "", false
 }

@@ -118,3 +118,18 @@ func TestTopologyComputeDTypeRoundTrip(t *testing.T) {
 		t.Errorf("bf16-default topology marshals compute_dtype: %s", b)
 	}
 }
+
+func TestMLXPackedLayoutRefused(t *testing.T) {
+	topo, err := ParseTopologyJSON(strings.NewReader(`{` + configHead + `,"head_dim":32,"quantization_config":{"group_size":32,"bits":8,"mode":"mxfp8"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := []RawTensorHeader{
+		{Name: "model.layers.0.self_attn.q_proj.weight", Shape: []int{128, 16}, DType: "u32"},
+		{Name: "model.layers.0.self_attn.q_proj.scales", Shape: []int{128, 2}, DType: "u8"},
+	}
+	_, err = ResolveCanonicalBindings(topo, headers, 0, 1)
+	if err == nil || !strings.Contains(err.Error(), "MLX packed quantized layout") {
+		t.Errorf("MLX packed checkpoint: err = %v, want a refusal naming the MLX packed layout", err)
+	}
+}
