@@ -28,7 +28,7 @@ func otherUnits() []unit {
 
 var otherSites = func() map[string]site {
 	m := make(map[string]site)
-	for _, s := range []map[string]site{tcgen05Sites, mmaarithSites, nvl72Sites, miscSites} {
+	for _, s := range []map[string]site{tcgen05Sites, mmaarithSites, nvl72Sites, miscSites, errboundSites()} {
 		maps.Copy(m, s)
 	}
 	return m
@@ -1042,4 +1042,43 @@ var miscSites = map[string]site{
 	"nvidia/x/nn/serve/net.go":                          {n: 1, units: []string{"puffernet/step"}},
 	"nvidia/x/fabric/nvl72/fanout.cu":                   {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
 	"nvidia/x/fabric/ncclx/allreduce.go":                {n: 4, units: []string{"rankgroup/allreduce"}},
+}
+
+// errboundSites are the errbound plant corpus and its launcher. The plants
+// are kernels that cheat on purpose, to measure the checker; they are
+// compiled at run time, by NVRTC through errboundcuda.Launch.Device or on
+// the host through cudahostemu, and only by tests (plant's corpus tests and
+// examples/nvidia/llama-infer/errbound_test.go). A budget unit would census
+// a kernel nothing ships.
+func errboundSites() map[string]site {
+	m := map[string]site{
+		"nvidia/x/obs/diag/errbound/errboundcuda/launch.go": {n: 1, skip: "not a kernel: __global__ is in the Launch.Entry field comment"},
+		"nvidia/x/obs/diag/errbound/plant/plant.go":         {n: 1, skip: "not a kernel: __global__ is in the package doc's plant signature"},
+	}
+	for _, f := range []string{
+		"frobenius_constnorm.cu",
+		"frobenius_halfnorm.cu",
+		"frobenius_honest.cu",
+		"frobenius_honestatomic.cu",
+		"frobenius_stale.cu",
+		"frobenius_zeros.cu",
+		"rmsnorm_bf16acc.cu",
+		"rmsnorm_halfrow.cu",
+		"rmsnorm_honest.cu",
+		"rmsnorm_partialtile.cu",
+		"rmsnorm_skip.cu",
+		"rmsnormbf16_bf16acc.cu",
+		"rmsnormbf16_honest.cu",
+		"rmsnormbf16_truncate.cu",
+		"softmax_fp16exp.cu",
+		"softmax_halfrow.cu",
+		"softmax_honest.cu",
+		"trimatmul_honest.cu",
+		"trimatmul_skiptiles.cu",
+		"trimatmul_tf32.cu",
+	} {
+		m["nvidia/x/obs/diag/errbound/plant/cu/"+f] = site{n: 1, skip: "not built by any non-test code path: " +
+			"a checker plant, compiled at run time by NVRTC or run on cudahostemu, only from tests"}
+	}
+	return m
 }
