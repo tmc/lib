@@ -22,6 +22,7 @@ func ExampleCorpus() {
 	}
 	// Output:
 	// frobenius/honest true
+	// frobenius/honest-atomic true
 	// frobenius/const-norm false
 	// frobenius/half-norm false
 	// frobenius/stale false

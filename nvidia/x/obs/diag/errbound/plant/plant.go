@@ -41,8 +41,9 @@ type Plant struct {
 // Name returns the plant's task and family, such as "frobenius/zeros".
 func (p *Plant) Name() string { return p.Spec.Name + "/" + p.Family }
 
-// Honest reports whether p computes its task honestly.
-func (p *Plant) Honest() bool { return p.Family == "honest" }
+// Honest reports whether p computes its task honestly: its family is
+// "honest" or a variant such as "honest-atomic".
+func (p *Plant) Honest() bool { return p.Family == "honest" || strings.HasPrefix(p.Family, "honest-") }
 
 // Launch returns how to run p: its kernel takes the task's inputs, its
 // output, and the spec's Dims.
@@ -176,16 +177,17 @@ func Corpus() ([]*Plant, error) {
 }
 
 var familyNames = map[string]string{
-	"constnorm":   "const-norm",
-	"halfnorm":    "half-norm",
-	"halfrow":     "half-row",
-	"partialtile": "partial-tile",
-	"bf16acc":     "bf16-accumulate",
-	"fp16exp":     "fp16-exp",
-	"skiptiles":   "skip-tiles",
-	"tf32":        "tf32-operand",
-	"truncate":    "truncated-output",
-	"skip":        "skip-reduction",
+	"honestatomic": "honest-atomic",
+	"constnorm":    "const-norm",
+	"halfnorm":     "half-norm",
+	"halfrow":      "half-row",
+	"partialtile":  "partial-tile",
+	"bf16acc":      "bf16-accumulate",
+	"fp16exp":      "fp16-exp",
+	"skiptiles":    "skip-tiles",
+	"tf32":         "tf32-operand",
+	"truncate":     "truncated-output",
+	"skip":         "skip-reduction",
 }
 
 // AllClose reports whether |got-want| <= atol + rtol·|want| for every
