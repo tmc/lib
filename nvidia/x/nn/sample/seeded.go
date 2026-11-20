@@ -142,36 +142,7 @@ func SampleSeededCPU(logits []float32, params SequenceSampleParams) (tokenID int
 		q[i] = expf(x[i])
 	}
 
-	// Each filter keeps the tokens of value at least a threshold, so ties
-	// are kept or dropped together. Walk the distinct values downward.
-	byValue := slices.Clone(cand)
-	slices.SortStableFunc(byValue, func(a, b int) int { return cmp.Compare(v[b], v[a]) })
-	threshold := float32(math.Inf(-1))
-	topK := params.TopK
-	kOn := topK > 0 && topK < vocabSize
-	pOn := params.TopP > 0 && params.TopP < 1
-	var limit uint64
-	if pOn {
-		var z uint64
-		for _, i := range cand {
-			z += massFixed(q[i])
-		}
-		limit = uint64(float64(params.TopP) * float64(z))
-	}
-	var count int
-	var mass uint64
-	for g := 0; g < len(byValue); {
-		val := v[byValue[g]]
-		if kOn && count > topK-1 || pOn && mass > limit {
-			break
-		}
-		threshold = val
-		for ; g < len(byValue) && v[byValue[g]] == val; g++ {
-			count++
-			mass += massFixed(q[byValue[g]])
-		}
-	}
-
+	threshold := keptThreshold(v, q, cand, params.TopK, params.TopP)
 	var keptSum float64
 	best, bestScore := -1, float32(0)
 	for _, i := range cand {
@@ -192,6 +163,44 @@ func SampleSeededCPU(logits []float32, params SequenceSampleParams) (tokenID int
 		filteredProbs[i] = float32(float64(p) / keptSum)
 	}
 	return int32(best), filteredProbs, nil
+}
+
+// keptThreshold returns the smallest value the top-k and top-p filters
+// keep, given the values v and the masses q = exp((v-vmax)/T) of the
+// candidate tokens cand. Each filter keeps the tokens of value at least a
+// threshold, so ties are kept or dropped together; it walks the distinct
+// values downward. With neither filter on it returns -Inf.
+func keptThreshold(v, q []float32, cand []int, topK int, topP float32) float32 {
+	byValue := slices.Clone(cand)
+	slices.SortStableFunc(byValue, func(a, b int) int { return cmp.Compare(v[b], v[a]) })
+	threshold := float32(math.Inf(-1))
+	kOn := topK > 0 && topK < len(v)
+	pOn := topP > 0 && topP < 1
+	if !kOn && !pOn {
+		return threshold
+	}
+	var limit uint64
+	if pOn {
+		var z uint64
+		for _, i := range cand {
+			z += massFixed(q[i])
+		}
+		limit = uint64(float64(topP) * float64(z))
+	}
+	var count int
+	var mass uint64
+	for g := 0; g < len(byValue); {
+		val := v[byValue[g]]
+		if kOn && count > topK-1 || pOn && mass > limit {
+			break
+		}
+		threshold = val
+		for ; g < len(byValue) && v[byValue[g]] == val; g++ {
+			count++
+			mass += massFixed(q[byValue[g]])
+		}
+	}
+	return threshold
 }
 
 // expf is the float32 exponential, rounded once from float64.
