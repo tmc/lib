@@ -116,15 +116,18 @@ func (in *interp) getGlobal(op *tileir.Operation, t *tileir.TileType) ([]*tileVa
 // allocaSlices holds the type of slice that holds the elements of each
 // type alloca makes memory for, as newBuffer takes them.
 var allocaSlices = map[tileir.TypeKind]reflect.Type{
-	tileir.KindInt1:     reflect.TypeFor[[]bool](),
-	tileir.KindInt8:     reflect.TypeFor[[]int8](),
-	tileir.KindInt16:    reflect.TypeFor[[]int16](),
-	tileir.KindInt32:    reflect.TypeFor[[]int32](),
-	tileir.KindInt64:    reflect.TypeFor[[]int64](),
-	tileir.KindFloat16:  reflect.TypeFor[[]uint16](),
-	tileir.KindBFloat16: reflect.TypeFor[[]uint16](),
-	tileir.KindFloat32:  reflect.TypeFor[[]float32](),
-	tileir.KindFloat64:  reflect.TypeFor[[]float64](),
+	tileir.KindInt1:       reflect.TypeFor[[]bool](),
+	tileir.KindInt8:       reflect.TypeFor[[]int8](),
+	tileir.KindInt16:      reflect.TypeFor[[]int16](),
+	tileir.KindInt32:      reflect.TypeFor[[]int32](),
+	tileir.KindInt64:      reflect.TypeFor[[]int64](),
+	tileir.KindFloat8E4M3: reflect.TypeFor[[]uint8](),
+	tileir.KindFloat8E5M2: reflect.TypeFor[[]uint8](),
+	tileir.KindFloat8E8M0: reflect.TypeFor[[]uint8](),
+	tileir.KindFloat16:    reflect.TypeFor[[]uint16](),
+	tileir.KindBFloat16:   reflect.TypeFor[[]uint16](),
+	tileir.KindFloat32:    reflect.TypeFor[[]float32](),
+	tileir.KindFloat64:    reflect.TypeFor[[]float64](),
 }
 
 // load reads the pointer tile args[0]. Optional operands follow in table

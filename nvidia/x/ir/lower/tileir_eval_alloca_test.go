@@ -49,6 +49,15 @@ func TestAlloca(t *testing.T) {
 	if want := []float64{1e300, 7, -2, 0.5}; !slices.Equal(fout, want) {
 		t.Errorf("float64: out = %v, want %v", fout, want)
 	}
+	for _, elem := range []tileir.Type{tileir.Float8E4M3, tileir.Float8E5M2, tileir.Float8E8M0} {
+		f8in, f8out := []uint8{0x38, 0xc0, 0x7e, 0x01}, make([]uint8, 4)
+		if err := EvalBuffers(allocaReverse(elem), [3]int{1, 1, 1}, map[string]any{"x": f8in, "out": f8out}); err != nil {
+			t.Fatalf("%s: %v", elem, err)
+		}
+		if want := []uint8{0x01, 0x7e, 0xc0, 0x38}; !slices.Equal(f8out, want) {
+			t.Errorf("%s: out = %#x, want %#x", elem, f8out, want)
+		}
+	}
 }
 
 // TestAllocaBounds checks that a load past the end of the memory of an
