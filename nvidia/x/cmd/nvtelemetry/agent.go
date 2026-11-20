@@ -116,8 +116,9 @@ type Agent struct {
 	stderr io.Writer
 
 	// Test hooks
-	ownedDelivery  *serveDeliveryOwnership
-	samplerFactory func(cfg *ParsedConfig) (telemetry.Sampler, func(), error)
+	ownedDelivery   *serveDeliveryOwnership
+	samplerFactory  func(cfg *ParsedConfig) (telemetry.Sampler, func(), error)
+	deliveryFactory func(path string, logs bool) (*telemetry.Delivery, func(), error)
 }
 
 // NewAgent initializes an Agent from a validated ParsedConfig.
@@ -315,10 +316,14 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		samplerCleanup = func() { _ = nvml.Shutdown() }
 	}
 
+	newDelivery := newEndpointDelivery
+	if a.deliveryFactory != nil {
+		newDelivery = a.deliveryFactory
+	}
 	var metricsDelivery, logsDelivery *telemetry.Delivery
 	var metricsCleanup, logsCleanup func()
 	if cfg.OTLPMetricsConfig != "" {
-		metricsDelivery, metricsCleanup, err = newEndpointDelivery(cfg.OTLPMetricsConfig, false)
+		metricsDelivery, metricsCleanup, err = newDelivery(cfg.OTLPMetricsConfig, false)
 		if err != nil {
 			if samplerCleanup != nil {
 				samplerCleanup()
@@ -327,7 +332,7 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		}
 	}
 	if cfg.OTLPLogsConfig != "" {
-		logsDelivery, logsCleanup, err = newEndpointDelivery(cfg.OTLPLogsConfig, true)
+		logsDelivery, logsCleanup, err = newDelivery(cfg.OTLPLogsConfig, true)
 		if err != nil {
 			if metricsCleanup != nil {
 				metricsCleanup()
