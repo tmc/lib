@@ -65,6 +65,9 @@ gpu_package_timeout() {
 	nvidia/x/obs/diag/icacheprobe|./x/obs/diag/icacheprobe)
 		echo "4m"
 		;;
+	nvidia/x/obs/diag/errbound/plant|./x/obs/diag/errbound/plant)
+		echo "10m"
+		;;
 	nvidia/x/tile/mega|./x/tile/mega)
 		echo "6m"
 		;;
