@@ -13,10 +13,14 @@
 // SPEC names the two arms:
 //
 //	{
-//	  "blocks": 4,
+//	  "blocks": 6,
 //	  "a": {"name": "luminal", "argv": ["inferbenchluminal", "-out", "{out}", "--", "..."]},
 //	  "b": {"name": "mk", "argv": ["...", "{out}"]}
 //	}
+//
+// blocks may be omitted, meaning llmbench.MinBlocks (6). Fewer blocks are
+// refused: their bootstrap interval cannot reach the 95% coverage the
+// verdict declares.
 //
 // Every "{out}" in argv becomes the process's output directory, where the
 // command must write llmbench.json (an llmbench.Process). A slot whose
@@ -109,8 +113,12 @@ func readSpec(name string) (*Spec, error) {
 	if err := dec.Decode(&s); err != nil {
 		return nil, fmt.Errorf("parse spec %s: %w", name, err)
 	}
-	if s.Blocks < 1 {
-		return nil, fmt.Errorf("spec %s: blocks %d < 1", name, s.Blocks)
+	if s.Blocks == 0 {
+		s.Blocks = llmbench.MinBlocks
+	}
+	if s.Blocks < llmbench.MinBlocks {
+		return nil, fmt.Errorf("spec %s: %d blocks can cover at most %.1f%%, below the %.0f%% interval; need at least %d",
+			name, s.Blocks, 100*llmbench.AttainableCoverage(s.Blocks), 100*llmbench.Level, llmbench.MinBlocks)
 	}
 	for _, a := range []Arm{s.A, s.B} {
 		if a.Name == "" || len(a.Argv) == 0 || strings.ContainsAny(a.Name, "/ ") {
@@ -263,7 +271,8 @@ func compare(dir string, floor float64) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("baseline %s, candidate %s, %d blocks\n", s.A, s.B, s.TPOT.Blocks)
+	fmt.Printf("baseline %s, candidate %s, %d blocks (at least %d for a %.0f%% interval)\n",
+		s.A, s.B, s.TPOT.Blocks, llmbench.MinBlocks, 100*llmbench.Level)
 	for _, m := range []struct {
 		name string
 		r    llmbench.Result

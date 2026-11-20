@@ -29,10 +29,29 @@ type Result struct {
 	// Ratio is the median over blocks of the geometric block ratio A/B.
 	// Above 1 means the candidate is faster.
 	Ratio    float64
-	Interval timing.Interval // 95% bootstrap interval of Ratio
+	Interval timing.Interval // Level bootstrap interval of Ratio
 	Blocks   int
 	Wins     int // blocks in which the candidate was faster
 	Losses   int // blocks in which the baseline was faster
+}
+
+// Level is the coverage Compare's interval declares.
+const Level = 0.95
+
+// MinBlocks is the fewest ABBA blocks Compare accepts: the fewest at
+// which its interval can reach Level. A percentile bootstrap over n block
+// ratios is never wider than their minimum and maximum, which bracket the
+// true median with probability 1-2^(1-n) at most: 50% at 2 blocks, 87.5%
+// at 4, 96.9% at 6.
+const MinBlocks = 6
+
+// AttainableCoverage returns 1-2^(1-n), the largest coverage a percentile
+// bootstrap over n blocks can have.
+func AttainableCoverage(blocks int) float64 {
+	if blocks < 1 {
+		return 0
+	}
+	return 1 - math.Pow(2, float64(1-blocks))
 }
 
 // bootstrapDraws and bootstrapSeed fix the resampling so that the same
@@ -44,10 +63,15 @@ const (
 
 // Compare pairs the processes of baseline a and candidate b, which were
 // started in the order [Schedule] returns: a[2i] and a[2i+1] are the A1
-// and A2 of block i, and b[2i] and b[2i+1] its B1 and B2.
+// and A2 of block i, and b[2i] and b[2i+1] its B1 and B2. It refuses
+// fewer than MinBlocks blocks.
 func Compare(a, b []*Process, m Metric) (Result, error) {
 	if len(a) != len(b) || len(a) == 0 || len(a)%2 != 0 {
 		return Result{}, fmt.Errorf("compare: %d baseline and %d candidate processes, want equal nonzero even counts", len(a), len(b))
+	}
+	if n := len(a) / 2; n < MinBlocks {
+		return Result{}, fmt.Errorf("compare: %d blocks can cover at most %.1f%%, below the %.0f%% interval; need at least %d",
+			n, 100*AttainableCoverage(n), 100*Level, MinBlocks)
 	}
 	blocks := make([]timing.Block, len(a)/2)
 	for i := range blocks {

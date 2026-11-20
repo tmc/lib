@@ -2,6 +2,7 @@ package llmbench
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -173,6 +174,23 @@ func procs(tpots ...float64) []*Process {
 	return ps
 }
 
+func TestMinBlocks(t *testing.T) {
+	// MinBlocks is the smallest block count whose attainable coverage
+	// reaches Level.
+	if AttainableCoverage(MinBlocks) < Level || AttainableCoverage(MinBlocks-1) >= Level {
+		t.Errorf("coverage at %d blocks %v, at %d %v; Level %v", MinBlocks, AttainableCoverage(MinBlocks),
+			MinBlocks-1, AttainableCoverage(MinBlocks-1), Level)
+	}
+	for _, tt := range []struct {
+		n    int
+		want float64
+	}{{0, 0}, {1, 0}, {2, 0.5}, {3, 0.75}, {4, 0.875}, {6, 0.96875}} {
+		if got := AttainableCoverage(tt.n); got != tt.want {
+			t.Errorf("AttainableCoverage(%d) = %v, want %v", tt.n, got, tt.want)
+		}
+	}
+}
+
 func TestSchedule(t *testing.T) {
 	if got, want := Schedule(2), "ABBAABBA"; got != want {
 		t.Errorf("Schedule(2) = %q, want %q", got, want)
@@ -182,8 +200,8 @@ func TestSchedule(t *testing.T) {
 func TestCompare(t *testing.T) {
 	tpot := (*Process).TPOT
 	// The A/A pair differs by under 1%; the candidate is 20% faster.
-	aaA := procs(200, 201, 199, 200, 200, 202, 201, 199)
-	aaB := procs(201, 199, 200, 201, 199, 200, 200, 201)
+	aaA := procs(200, 201, 199, 200, 200, 202, 201, 199, 200, 201, 199, 200)
+	aaB := procs(201, 199, 200, 201, 199, 200, 200, 201, 201, 200, 199, 200)
 	aa, err := Compare(aaA, aaB, tpot)
 	if err != nil {
 		t.Fatal(err)
@@ -199,18 +217,18 @@ func TestCompare(t *testing.T) {
 		t.Errorf("A/A comparison %+v beats its own floor %v", aa, floor)
 	}
 
-	fast, err := Compare(aaA, procs(167, 166, 168, 167, 166, 167, 168, 167), tpot)
+	fast, err := Compare(aaA, procs(167, 166, 168, 167, 166, 167, 168, 167, 167, 166, 168, 167), tpot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fast.Beats(floor) || fast.Wins != 4 || fast.Blocks != 4 {
-		t.Errorf("faster candidate: %+v, floor %v; want Beats, 4 wins of 4 blocks", fast, floor)
+	if !fast.Beats(floor) || fast.Wins != 6 || fast.Blocks != 6 {
+		t.Errorf("faster candidate: %+v, floor %v; want Beats, 6 wins of 6 blocks", fast, floor)
 	}
 	if math.Abs(fast.Ratio-1.2) > 0.01 {
 		t.Errorf("faster candidate ratio = %v, want about 1.2", fast.Ratio)
 	}
 
-	slow, err := Compare(aaA, procs(220, 221, 219, 220, 220, 222, 221, 219), tpot)
+	slow, err := Compare(aaA, procs(220, 221, 219, 220, 220, 222, 221, 219, 220, 221, 219, 220), tpot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,10 +245,21 @@ func TestCompareErrors(t *testing.T) {
 	if _, err := Compare(procs(1), procs(1), tpot); err == nil {
 		t.Error("Compare with odd counts = nil, want error")
 	}
-	bad := procs(1, 2)
+	six := func() []*Process { return procs(1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2) }
+	bad := six()
 	bad[1].Warm = nil
-	if _, err := Compare(procs(1, 2), bad, tpot); err == nil {
+	if _, err := Compare(six(), bad, tpot); err == nil {
 		t.Error("Compare with an invalid process = nil, want error")
+	}
+	for n := 1; n < MinBlocks; n++ {
+		a := six()[:2*n]
+		_, err := Compare(a, six()[:2*n], tpot)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("need at least %d", MinBlocks)) {
+			t.Errorf("Compare with %d blocks: err = %v, want a refusal naming the minimum", n, err)
+		}
+	}
+	if _, err := Compare(six(), six(), tpot); err != nil {
+		t.Errorf("Compare with %d blocks: %v", MinBlocks, err)
 	}
 	if _, err := Floor(); err == nil {
 		t.Error("Floor() = nil, want error")

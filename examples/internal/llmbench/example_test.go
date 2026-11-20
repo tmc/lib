@@ -25,9 +25,15 @@ func process(tpot float64) *llmbench.Process {
 }
 
 func Example() {
-	// Processes were started in the order llmbench.Schedule(2) = "ABBAABBA".
-	baseline := []*llmbench.Process{process(230), process(229), process(231), process(230)}
-	candidate := []*llmbench.Process{process(150), process(151), process(149), process(150)}
+	// Processes were started in the order llmbench.Schedule(6), "ABBA" six
+	// times: llmbench.MinBlocks blocks, the fewest whose interval can
+	// reach 95% coverage.
+	var baseline, candidate []*llmbench.Process
+	for i := range 2 * llmbench.MinBlocks {
+		d := float64(i%3) - 1
+		baseline = append(baseline, process(230+d))
+		candidate = append(candidate, process(150-d))
+	}
 	r, err := llmbench.Compare(baseline, candidate, (*llmbench.Process).TPOT)
 	if err != nil {
 		fmt.Println(err)
@@ -36,7 +42,7 @@ func Example() {
 	floor := 0.02 // from an A/A comparison, via llmbench.Floor
 	fmt.Printf("TPOT speedup %.2f, %d of %d blocks won, beats floor: %v\n", r.Ratio, r.Wins, r.Blocks, r.Beats(floor))
 	// Output:
-	// TPOT speedup 1.53, 2 of 2 blocks won, beats floor: true
+	// TPOT speedup 1.53, 6 of 6 blocks won, beats floor: true
 }
 
 func ExampleCompareLogits() {

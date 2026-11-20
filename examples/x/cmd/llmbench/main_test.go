@@ -48,7 +48,7 @@ func TestABBA(t *testing.T) {
 	dir := t.TempDir()
 	counter := filepath.Join(dir, "starts")
 	spec := writeSpec(t, dir, Spec{
-		Blocks: 2,
+		Blocks: 6,
 		A:      fakeArm("slow", 230, "[4,5,6]", counter),
 		B:      fakeArm("fast", 150, "[4,5,6]", counter),
 	})
@@ -56,8 +56,8 @@ func TestABBA(t *testing.T) {
 	if err := abbaCmd([]string{"-spec", spec, "-out", out}); err != nil {
 		t.Fatal(err)
 	}
-	if n := lines(t, counter); n != 8 {
-		t.Fatalf("%d processes started, want 8", n)
+	if n := lines(t, counter); n != 24 {
+		t.Fatalf("%d processes started, want 24", n)
 	}
 	for i, want := range []string{"00-slow", "01-fast", "02-fast", "03-slow"} {
 		if _, err := os.Stat(filepath.Join(out, want, llmbench.ProcessFile)); err != nil {
@@ -75,8 +75,8 @@ func TestABBA(t *testing.T) {
 	if err := abbaCmd([]string{"-spec", spec, "-out", out}); err != nil {
 		t.Fatal(err)
 	}
-	if n := lines(t, counter); n != 8 {
-		t.Errorf("resume started %d more processes, want 0", n-8)
+	if n := lines(t, counter); n != 24 {
+		t.Errorf("resume started %d more processes, want 0", n-24)
 	}
 }
 
@@ -84,9 +84,8 @@ func TestABBATokenMismatch(t *testing.T) {
 	dir := t.TempDir()
 	counter := filepath.Join(dir, "starts")
 	spec := writeSpec(t, dir, Spec{
-		Blocks: 1,
-		A:      fakeArm("a", 200, "[4,5,6]", counter),
-		B:      fakeArm("b", 100, "[4,5,7]", counter),
+		A: fakeArm("a", 200, "[4,5,6]", counter),
+		B: fakeArm("b", 100, "[4,5,7]", counter),
 	})
 	err := abbaCmd([]string{"-spec", spec, "-out", filepath.Join(dir, "out")})
 	if err == nil || !strings.Contains(err.Error(), "differ") {
@@ -98,9 +97,8 @@ func TestABBAFailedArm(t *testing.T) {
 	dir := t.TempDir()
 	counter := filepath.Join(dir, "starts")
 	spec := writeSpec(t, dir, Spec{
-		Blocks: 1,
-		A:      fakeArm("a", 200, "[4,5,6]", counter),
-		B:      Arm{Name: "b", Argv: []string{"sh", "-c", "exit 3"}},
+		A: fakeArm("a", 200, "[4,5,6]", counter),
+		B: Arm{Name: "b", Argv: []string{"sh", "-c", "exit 3"}},
 	})
 	if err := abbaCmd([]string{"-spec", spec, "-out", filepath.Join(dir, "out")}); err == nil {
 		t.Fatal("abba with a failing arm = nil error")
@@ -113,11 +111,11 @@ func TestReadSpecErrors(t *testing.T) {
 		name string
 		spec string
 	}{
-		{"zero blocks", `{"blocks":0,"a":{"name":"a","argv":["x"]},"b":{"name":"b","argv":["x"]}}`},
-		{"same names", `{"blocks":1,"a":{"name":"a","argv":["x"]},"b":{"name":"a","argv":["x"]}}`},
-		{"slash in name", `{"blocks":1,"a":{"name":"a/b","argv":["x"]},"b":{"name":"b","argv":["x"]}}`},
-		{"no argv", `{"blocks":1,"a":{"name":"a"},"b":{"name":"b","argv":["x"]}}`},
-		{"unknown field", `{"blocks":1,"c":1,"a":{"name":"a","argv":["x"]},"b":{"name":"b","argv":["x"]}}`},
+		{"five blocks", `{"blocks":5,"a":{"name":"a","argv":["x"]},"b":{"name":"b","argv":["x"]}}`},
+		{"same names", `{"blocks":6,"a":{"name":"a","argv":["x"]},"b":{"name":"a","argv":["x"]}}`},
+		{"slash in name", `{"blocks":6,"a":{"name":"a/b","argv":["x"]},"b":{"name":"b","argv":["x"]}}`},
+		{"no argv", `{"blocks":6,"a":{"name":"a"},"b":{"name":"b","argv":["x"]}}`},
+		{"unknown field", `{"blocks":6,"c":1,"a":{"name":"a","argv":["x"]},"b":{"name":"b","argv":["x"]}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -191,5 +189,22 @@ func TestGate(t *testing.T) {
 	}
 	if err := gateCmd([]string{"-ref", ref, "-logits", write("short.f32", rows[:1])}); err == nil {
 		t.Error("gate with a missing row = nil error")
+	}
+}
+
+func TestReadSpecBlocks(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "spec.json")
+	arms := `"a":{"name":"a","argv":["x"]},"b":{"name":"b","argv":["x"]}`
+	os.WriteFile(name, []byte(`{`+arms+`}`), 0o644)
+	s, err := readSpec(name)
+	if err != nil || s.Blocks != llmbench.MinBlocks {
+		t.Fatalf("spec without blocks = %+v, %v; want %d blocks", s, err, llmbench.MinBlocks)
+	}
+	for _, n := range []int{1, 2, 4, 5} {
+		os.WriteFile(name, []byte(fmt.Sprintf(`{"blocks":%d,%s}`, n, arms)), 0o644)
+		if _, err := readSpec(name); err == nil || !strings.Contains(err.Error(), "need at least 6") {
+			t.Errorf("spec with %d blocks: err = %v, want a refusal naming the minimum", n, err)
+		}
 	}
 }
