@@ -1,6 +1,7 @@
 package receipt
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -122,7 +123,7 @@ func (f *fixture) build() {
 	}
 	tr := true
 	subj := func(src string) runSubject {
-		return runSubject{sha256: DigestBytes([]byte(src)), RunFields: RunFields{Kind: SubjectProgram, Entry: "Model",
+		return runSubject{sha256: DigestBytes([]byte(src)), RunFields: RunFields{Kind: SubjectProgram, Entry: "Model", Init: InitArgs{json.RawMessage(`{"dim":"B"}`)},
 			Runtime: Runtime{"python": "3.12"}, DriverSHA256: DigestBytes([]byte("driver")), Env: Env{},
 			Process: &Process{Mode: ProcessFreshPerCase, Calls: 2, RecordedCall: 1}, Replay: ReplayRun}}
 	}
@@ -283,5 +284,47 @@ func TestParityMissingBlob(t *testing.T) {
 	_, err := gradeParity(f.ev, &bundleSource{ev: f.ev, b: f.b})
 	if err == nil || !strings.Contains(err.Error(), d) {
 		t.Errorf("err = %v, want missing blob %s", err, d)
+	}
+}
+
+// TestParityCandidateOnlyDisagreement: only the candidate's verdict differs
+// under the author oracle (a FAIL under the checker oracle, a PASS under
+// the author's), which is enough for WITHHELD.
+func TestParityCandidateOnlyDisagreement(t *testing.T) {
+	f := newFixture(t)
+	f.cand["s0/nominal"][0] = 0.15 // o[0] = 0: fails 0.1 + 0.1·0.15
+	f.cand2["s0/nominal"][0] = 0.15
+	f.author["s0/nominal"][0] = 0.075 // within tolerance of both subjects
+	f.build()
+	nom := f.ev.parity.caseByID("s0/nominal")
+	if nom.Verdict != Fail || nom.Controls["carbon"] != Pass || nom.Oracles["upstream_reference"] != Pass {
+		t.Fatalf("setup: verdict %s control %s author %s", nom.Verdict, nom.Controls["carbon"], nom.Oracles["upstream_reference"])
+	}
+	if p := f.ev.parity; p.Verdict != ParityWithheld || p.Reason != WithheldOracleDisagreement {
+		t.Errorf("verdict %s %s, want WITHHELD oracle_disagreement", p.Verdict, p.Reason)
+	}
+}
+
+// TestParityM2NonDiscriminatingFail is M2: a case that fails the
+// candidate and the control alike, listed in refutes.
+func TestParityM2NonDiscriminatingFail(t *testing.T) {
+	f := newFixture(t)
+	for _, m := range []map[string][]float64{f.cand, f.cand2, f.ctl} {
+		for i := range m["s0/nominal"] {
+			m["s0/nominal"][i] += 0.9
+		}
+	}
+	f.build()
+	p := f.ev.parity
+	nom := p.caseByID("s0/nominal")
+	if p.Verdict != ParityFail || nom.Verdict != Fail || nom.Discriminating {
+		t.Fatalf("setup: verdict %s nominal %s discriminating %v", p.Verdict, nom.Verdict, nom.Discriminating)
+	}
+	if err := f.ev.validate(fxScope(), nil); err != nil {
+		t.Fatalf("honest: %v", err)
+	}
+	p.Refutes = append(p.Refutes, "s0/nominal")
+	if err := f.ev.validate(fxScope(), nil); err == nil || !strings.Contains(err.Error(), "not a discriminating FAIL") {
+		t.Errorf("err = %v, want not a discriminating FAIL", err)
 	}
 }

@@ -172,3 +172,72 @@ func CheckPort(id, sha256 string, a RunFields, original []byte) []FieldResult {
 	}
 	return []FieldResult{{Field: field, Agree: got == sha256, Recorded: sha256, Observed: got, Detail: detail}}
 }
+
+// isRun reports whether the run fields describe a run-only subject.
+func (a RunFields) isRun() bool { return a.Replay == ReplayRun }
+
+// validateRun checks the run fields of the subject named field with digest
+// sha256. A subject with no kind has no run fields.
+func (a RunFields) validateRun(field, sha256 string) error {
+	if a.Kind == "" {
+		if a.Original != nil || a.Port != nil || a.Runtime != nil || a.DriverSHA256 != "" || a.Entry != "" ||
+			a.Init != nil || a.Env != nil || a.Process != nil || a.Replay != "" {
+			return fmt.Errorf("%s: run-subject fields without kind", field)
+		}
+		return nil
+	}
+	if a.Kind != SubjectProgram {
+		return fmt.Errorf("%s: unknown kind %q", field, a.Kind)
+	}
+	if !ValidDigest(sha256) {
+		return fmt.Errorf("%s: invalid sha256 %q", field, sha256)
+	}
+	if a.Replay != ReplayRun {
+		return fmt.Errorf("%s: replay %q, want %q", field, a.Replay, ReplayRun)
+	}
+	if a.Env == nil {
+		return fmt.Errorf("%s: env is required, even when empty", field)
+	}
+	if a.Runtime == nil {
+		return fmt.Errorf("%s: runtime is required", field)
+	}
+	if !ValidDigest(a.DriverSHA256) {
+		return fmt.Errorf("%s: invalid driver_sha256 %q", field, a.DriverSHA256)
+	}
+	if strings.TrimSpace(a.Entry) == "" {
+		return fmt.Errorf("%s: entry is empty", field)
+	}
+	if a.Init == nil {
+		return fmt.Errorf("%s: init is required, even when empty", field)
+	}
+	for i, raw := range a.Init {
+		if !json.Valid(raw) {
+			return fmt.Errorf("%s: init[%d] is not JSON", field, i)
+		}
+	}
+	p := a.Process
+	if p == nil || p.Mode != ProcessFreshPerCase || p.Calls < 1 || p.RecordedCall < 1 || p.RecordedCall > p.Calls {
+		return fmt.Errorf("%s: process %+v, want mode %s with 1 <= recorded_call <= calls", field, p, ProcessFreshPerCase)
+	}
+	if a.Port != nil && a.Original == nil {
+		return fmt.Errorf("%s: port without original", field)
+	}
+	if o := a.Original; o != nil {
+		if !ValidDigest(o.SHA256) || (o.Source != SourceBundle && o.Source != SourceEnvironment) {
+			return fmt.Errorf("%s.original: invalid %+v", field, *o)
+		}
+	}
+	if a.Port != nil {
+		if len(a.Port.Edits) == 0 || strings.TrimSpace(a.Port.Reason) == "" {
+			return fmt.Errorf("%s.port: needs a reason and at least one edit", field)
+		}
+		prev := 0
+		for i, e := range a.Port.Edits {
+			if e.Line <= prev || strings.ContainsAny(e.New, "\n") || strings.ContainsAny(e.Old, "\n") {
+				return fmt.Errorf("%s.port.edits[%d]: invalid edit", field, i)
+			}
+			prev = e.Line
+		}
+	}
+	return nil
+}

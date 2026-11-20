@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // A ParityRunner re-executes the subjects and oracles of a parity section.
@@ -900,4 +902,569 @@ func fmtPtr(p *float64) string {
 		return "null"
 	}
 	return strconv.FormatFloat(*p, 'g', -1, 64)
+}
+
+// validate checks the slice-1 sections against SLICE1 §9: oracles, run
+// subjects, the tolerance spec, and the recorded results, whose verdicts,
+// flags and counts must follow from the recorded numbers.
+func (ev *parityEvidence) validate(scope *ClaimScope, claim *Claim) error {
+	if ev.inputs == nil {
+		return errors.New("parity requires an inputs section")
+	}
+	if err := ev.inputs.validate(); err != nil {
+		return err
+	}
+	p := ev.parity
+	if strings.TrimSpace(p.Device.Name) == "" {
+		return errors.New("parity.device.name is empty")
+	}
+	if err := ev.validateSubjects(scope); err != nil {
+		return err
+	}
+	if err := ev.validateOracles(); err != nil {
+		return err
+	}
+	if err := ev.validateSpec(); err != nil {
+		return err
+	}
+	if err := ev.validateRecorded(); err != nil {
+		return err
+	}
+	if claim != nil {
+		if err := ev.validateClaim(claim); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (ev *parityEvidence) validateSubjects(scope *ClaimScope) error {
+	if err := ev.candidate.validateRun("candidate", ev.candidate.sha256); err != nil {
+		return err
+	}
+	anyRun, anyPort := ev.candidate.isRun(), ev.candidate.Port != nil
+	ids := map[string]bool{SubjectCandidate: true}
+	for i, c := range ev.controls {
+		if strings.TrimSpace(c.ID) == "" || ids[c.ID] {
+			return fmt.Errorf("controls[%d]: empty or duplicate id %q", i, c.ID)
+		}
+		ids[c.ID] = true
+		if err := c.Subject.validateRun("controls."+c.ID, c.Subject.sha256); err != nil {
+			return err
+		}
+		anyRun = anyRun || c.Subject.isRun()
+		anyPort = anyPort || c.Subject.Port != nil
+	}
+	if anyRun {
+		if scope == nil {
+			return errors.New("claim_scope is required for run subjects")
+		}
+		if strings.TrimSpace(scope.Statement) == "" {
+			return errors.New("claim_scope.statement is empty")
+		}
+		if scope.Ported != anyPort {
+			return fmt.Errorf("claim_scope.ported=%v, but a subject port is %v", scope.Ported, anyPort)
+		}
+		if scope.ProcessModel != ev.candidate.Process.Mode {
+			return fmt.Errorf("claim_scope.process_model %q, candidate process %q", scope.ProcessModel, ev.candidate.Process.Mode)
+		}
+	}
+	if ev.candidate.isRun() && ev.parity.Verdict == ParityPass {
+		return errors.New("parity.verdict PASS is forbidden for a run-only candidate")
+	}
+	return nil
+}
+
+func (ev *parityEvidence) validateOracles() error {
+	p := ev.parity
+	primaries, authors := 0, 0
+	for _, o := range ev.oracles {
+		if o.Role == OracleRolePrimary {
+			primaries++
+		}
+	}
+	if primaries != 1 {
+		return fmt.Errorf("%d primary oracles, want exactly 1", primaries)
+	}
+	ids := make(map[string]bool)
+	output := p.gradedOutput()
+	for i, o := range ev.oracles {
+		if strings.TrimSpace(o.ID) == "" || ids[o.ID] {
+			return fmt.Errorf("oracles[%d]: empty or duplicate id %q", i, o.ID)
+		}
+		ids[o.ID] = true
+		switch o.Role {
+		case OracleRolePrimary, OracleRoleCrossCheck:
+		default:
+			return fmt.Errorf("oracle %s: unknown role %q", o.ID, o.Role)
+		}
+		switch o.Origin {
+		case OriginAuthor:
+			authors++
+		case OriginChecker:
+		default:
+			return fmt.Errorf("oracle %s: unknown origin %q", o.ID, o.Origin)
+		}
+		if !ValidDigest(o.Program.SHA256) || (o.Program.Source != SourceBundle && o.Program.Source != SourceEnvironment) || strings.TrimSpace(o.Program.Entry) == "" {
+			return fmt.Errorf("oracle %s: invalid program %+v", o.ID, o.Program)
+		}
+		if !o.Precision.Valid() {
+			return fmt.Errorf("oracle %s: unknown precision %q", o.ID, o.Precision)
+		}
+		need := []string{output}
+		if o.Role == OracleRolePrimary {
+			for _, m := range p.Masks {
+				need = append(need, m.From)
+			}
+		}
+		switch o.Device {
+		case "cpu":
+		case "gpu":
+			for _, n := range need {
+				if b, ok := o.RerunBound[n]; !ok || !isFiniteNonNegative(b.MaxAbs) {
+					return fmt.Errorf("oracle %s: device gpu requires a finite rerun_bound for %q", o.ID, n)
+				}
+			}
+		default:
+			return fmt.Errorf("oracle %s: unknown device %q", o.ID, o.Device)
+		}
+		if o.RerunMaskRows < 0 {
+			return fmt.Errorf("oracle %s: negative rerun_mask_rows", o.ID)
+		}
+		for _, c := range ev.inputs.Cases {
+			recs, ok := o.Outputs[c.ID]
+			if !ok {
+				return fmt.Errorf("oracle %s: no outputs for case %s", o.ID, c.ID)
+			}
+			for _, n := range need {
+				if !slices.ContainsFunc(recs, func(r TensorRecord) bool { return r.Name == n && ValidDigest(r.SHA256) }) {
+					return fmt.Errorf("oracle %s case %s: no output %q", o.ID, c.ID, n)
+				}
+			}
+		}
+		if len(o.Outputs) != len(ev.inputs.Cases) {
+			return fmt.Errorf("oracle %s: outputs for %d cases, want %d", o.ID, len(o.Outputs), len(ev.inputs.Cases))
+		}
+	}
+	if len(p.Refutes) > 0 {
+		if authors == 0 {
+			return errors.New("refutes requires an oracle with origin author")
+		}
+		if ev.agreement != OracleAgreementAllVerdicts {
+			return fmt.Errorf("refutes requires oracle_agreement %q", OracleAgreementAllVerdicts)
+		}
+	}
+	if ev.agreement != "" && ev.agreement != OracleAgreementAllVerdicts {
+		return fmt.Errorf("unknown oracle_agreement %q", ev.agreement)
+	}
+	return nil
+}
+
+func (ev *parityEvidence) validateSpec() error {
+	p := ev.parity
+	c := p.Compare
+	switch c.Formula {
+	case FormulaBitExact:
+		if c.Mode != ToleranceBitExact || c.ATol != nil || c.RTol != nil {
+			return errors.New("parity.compare: bit_exact takes mode bit_exact and no atol or rtol")
+		}
+	case FormulaAllcloseRtolCand, FormulaAllcloseRtolRef:
+		if c.Mode != ToleranceAbsRel || c.ATol == nil || c.RTol == nil || !isFiniteNonNegative(*c.ATol) || !isFiniteNonNegative(*c.RTol) {
+			return errors.New("parity.compare: allclose formulas take mode abs_rel and finite atol, rtol >= 0")
+		}
+	default:
+		return fmt.Errorf("parity.compare: unknown formula %q", c.Formula)
+	}
+	if c.NonfiniteCandidate != NonfiniteBad {
+		return fmt.Errorf("parity.compare: nonfinite_candidate %q, want %q", c.NonfiniteCandidate, NonfiniteBad)
+	}
+	if err := validSource("parity.compare", c.Source); err != nil {
+		return err
+	}
+	outputs := make(map[string]TensorDecl)
+	for _, d := range ev.inputs.Outputs {
+		outputs[d.Name] = d
+	}
+	checkAgainst := func(field, s string) error {
+		name, d := splitAgainst(s)
+		if _, ok := outputs[name]; !ok {
+			return fmt.Errorf("%s: against %q names no declared output", field, s)
+		}
+		if d != "" {
+			if _, err := RoundTo(d, 0); err != nil {
+				return fmt.Errorf("%s: against %q: %w", field, s, err)
+			}
+		}
+		return nil
+	}
+	if err := checkAgainst("parity.compare", c.Against); err != nil {
+		return err
+	}
+	graded := outputs[p.gradedOutput()]
+	masks := make(map[string]bool)
+	for _, m := range p.Masks {
+		if m.Name == "" || masks[m.Name] || m.Criterion != CriterionLT || math.IsNaN(m.Threshold) || math.IsInf(m.Threshold, 0) || m.From == "" {
+			return fmt.Errorf("parity.masks: invalid mask %+v", m)
+		}
+		for _, b := range m.Broadcast {
+			if !slices.Contains(graded.Dims, b) {
+				return fmt.Errorf("parity.masks.%s: broadcast %q is not a dim of %s", m.Name, b, graded.Name)
+			}
+		}
+		masks[m.Name] = true
+	}
+	regions := make(map[string]Region)
+	for _, rg := range p.Regions {
+		if rg.Name == "" {
+			return errors.New("parity.regions: empty name")
+		}
+		if _, dup := regions[rg.Name]; dup {
+			return fmt.Errorf("parity.regions: duplicate %q", rg.Name)
+		}
+		s := rg.Select
+		if !s.All && s.Mask == "" && s.Axis == "" {
+			return fmt.Errorf("parity.regions.%s: select sets none of all, mask, axis", rg.Name)
+		}
+		for _, m := range append(slices.Clone(s.Exclude), s.Mask) {
+			if m != "" && !masks[m] {
+				return fmt.Errorf("parity.regions.%s: unknown mask %q", rg.Name, m)
+			}
+		}
+		if s.Axis != "" && !slices.Contains(graded.Dims, s.Axis) {
+			return fmt.Errorf("parity.regions.%s: unknown axis %q", rg.Name, s.Axis)
+		}
+		if s.Axis == "" && len(s.ExcludeIndex) > 0 {
+			return fmt.Errorf("parity.regions.%s: exclude_index without axis", rg.Name)
+		}
+		if rg.Excluded {
+			if rg.CarriesVerdict {
+				return fmt.Errorf("parity.regions.%s: an excluded region cannot carry the verdict", rg.Name)
+			}
+			if rg.MaxFraction == nil || !(*rg.MaxFraction > 0 && *rg.MaxFraction < 1) {
+				return fmt.Errorf("parity.regions.%s: excluded region needs max_fraction in (0, 1)", rg.Name)
+			}
+		} else if rg.MaxFraction != nil {
+			return fmt.Errorf("parity.regions.%s: max_fraction on a region that is not excluded", rg.Name)
+		}
+		if rg.Against != "" {
+			if err := checkAgainst("parity.regions."+rg.Name, rg.Against); err != nil {
+				return err
+			}
+		}
+		regions[rg.Name] = rg
+	}
+	verdictRegions := func(field string, names []string) error {
+		if len(names) == 0 {
+			return fmt.Errorf("%s: no region carries the verdict", field)
+		}
+		for _, n := range names {
+			rg, ok := regions[n]
+			if !ok || rg.Excluded {
+				return fmt.Errorf("%s: verdict region %q is not a graded region", field, n)
+			}
+			if rg.Against != "" {
+				return fmt.Errorf("%s: verdict region %q sets against", field, n)
+			}
+		}
+		return nil
+	}
+	if err := verdictRegions("parity.regions", p.carriesVerdict("")); err != nil {
+		return err
+	}
+	for i, pc := range p.PerCase {
+		f := fmt.Sprintf("parity.per_case[%d]", i)
+		if len(pc.Cases) == 0 {
+			return fmt.Errorf("%s: no case globs", f)
+		}
+		for _, g := range pc.Cases {
+			if _, err := path.Match(g, ""); err != nil {
+				return fmt.Errorf("%s: bad glob %q", f, g)
+			}
+		}
+		if err := validSource(f, pc.Source); err != nil {
+			return err
+		}
+		if (pc.ATol != nil && !isFiniteNonNegative(*pc.ATol)) || (pc.RTol != nil && !isFiniteNonNegative(*pc.RTol)) {
+			return fmt.Errorf("%s: atol and rtol must be finite and >= 0", f)
+		}
+		if pc.ATol == nil && pc.RTol == nil && len(pc.CarriesVerdict) == 0 {
+			return fmt.Errorf("%s: overrides nothing", f)
+		}
+		if len(pc.CarriesVerdict) > 0 {
+			if pc.Source != OriginChecker {
+				return fmt.Errorf("%s: a carries_verdict override is a checker choice and needs source checker", f)
+			}
+			if err := verdictRegions(f, pc.CarriesVerdict); err != nil {
+				return err
+			}
+		}
+	}
+	if ev.parity.Discrimination != "" && ev.parity.Discrimination != DiscriminationAll {
+		return fmt.Errorf("parity.discrimination: unknown %q", ev.parity.Discrimination)
+	}
+	if len(ev.controls) > 0 && ev.parity.Discrimination == "" {
+		return errors.New("parity.discrimination is required with controls")
+	}
+	if len(p.Refutes) > 0 && len(ev.controls) == 0 {
+		return errors.New("refutes requires at least one control")
+	}
+	if cmp := p.Comparative; cmp != nil {
+		if _, ok := regions[cmp.Region]; !ok || cmp.Of != ComparativeWorst || !isFinitePositive(cmp.MinFactor) || len(cmp.Cases) == 0 {
+			return fmt.Errorf("parity.comparative: invalid %+v", *cmp)
+		}
+		if _, err := metricValue(RegionMetrics{MaxTolRatio: new(float64)}, cmp.Metric); err != nil {
+			return fmt.Errorf("parity.comparative: %w", err)
+		}
+		for _, ctl := range ev.controls {
+			if ctl.MustPass == nil || !*ctl.MustPass {
+				return fmt.Errorf("parity.comparative requires must_pass true on control %s", ctl.ID)
+			}
+		}
+		for _, c := range ev.inputs.Cases {
+			if matchCase(cmp.Cases, c.ID) && !slices.Contains(p.Refutes, c.ID) {
+				return fmt.Errorf("parity.comparative case %s is not in refutes", c.ID)
+			}
+		}
+	}
+	// No control may be the compare's reference: neither an oracle's
+	// program nor an oracle's recorded output.
+	for _, ctl := range ev.controls {
+		for _, o := range ev.oracles {
+			if ctl.Subject.sha256 == o.Program.SHA256 {
+				return fmt.Errorf("control %s is oracle %s's program", ctl.ID, o.ID)
+			}
+			for caseID, recs := range p.ControlOutputs[ctl.ID] {
+				for _, cr := range recs {
+					for _, or := range o.Outputs[caseID] {
+						if cr.SHA256 == or.SHA256 {
+							return fmt.Errorf("control %s case %s output is oracle %s's %s", ctl.ID, caseID, o.ID, or.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+	if det := p.Detection; det != nil {
+		if det.Plant != PlantUniformRel || det.Search != SearchBisectF64 || !isFinitePositive(det.MaxE) || len(det.Cases) == 0 {
+			return fmt.Errorf("parity.detection: invalid %+v", *det)
+		}
+		if !slices.ContainsFunc(ev.controls, func(c evControl) bool { return c.ID == det.On }) {
+			return fmt.Errorf("parity.detection.on %q is not a control", det.On)
+		}
+		for _, id := range det.Cases {
+			if c, _ := ev.inputs.caseByID(id); c == nil {
+				return fmt.Errorf("parity.detection: unknown case %q", id)
+			}
+			if _, ok := det.EMin[id]; !ok {
+				return fmt.Errorf("parity.detection.e_min: no entry for %s", id)
+			}
+		}
+		if len(det.EMin) != len(det.Cases) {
+			return errors.New("parity.detection.e_min: entries for cases not listed")
+		}
+		for id, e := range det.EMin {
+			if e != nil && !(isFiniteNonNegative(*e) && *e <= det.MaxE) {
+				return fmt.Errorf("parity.detection.e_min.%s: %v out of [0, max_e]", id, *e)
+			}
+		}
+	}
+	return nil
+}
+
+func validSource(field, s string) error {
+	if s != OriginAuthor && s != OriginChecker {
+		return fmt.Errorf("%s: source %q, want author or checker", field, s)
+	}
+	return nil
+}
+
+// validateRecorded checks that the recorded per-case results and the
+// section verdict follow from the recorded numbers, without reading blobs.
+func (ev *parityEvidence) validateRecorded() error {
+	p := ev.parity
+	if len(p.Cases) != len(ev.inputs.Cases) {
+		return fmt.Errorf("parity.cases: %d cases, want one per input case (%d)", len(p.Cases), len(ev.inputs.Cases))
+	}
+	output := p.gradedOutput()
+	var counts ParityCounts
+	var cases []*gradedCase
+	for i, pc := range p.Cases {
+		f := "parity.cases." + pc.ID
+		if ev.inputs.Cases[i].ID != pc.ID {
+			return fmt.Errorf("parity.cases[%d]: id %q, want %q (input order)", i, pc.ID, ev.inputs.Cases[i].ID)
+		}
+		if !pc.Verdict.Valid() {
+			return fmt.Errorf("%s: invalid verdict %q", f, pc.Verdict)
+		}
+		recs, ok := p.CandidateOutputs[pc.ID]
+		if !ok || !slices.ContainsFunc(recs, func(r TensorRecord) bool { return r.Name == output && ValidDigest(r.SHA256) }) {
+			return fmt.Errorf("parity.candidate_outputs: case %s has no %q", pc.ID, output)
+		}
+		for _, rg := range p.Regions {
+			m, ok := pc.Metrics[rg.Name]
+			if rg.Excluded {
+				if ok {
+					return fmt.Errorf("%s.metrics: excluded region %s has metrics", f, rg.Name)
+				}
+				fr, ok := pc.Excluded[rg.Name]
+				if !ok || !(fr >= 0 && fr <= 1) {
+					return fmt.Errorf("%s.excluded: no fraction in [0, 1] for %s", f, rg.Name)
+				}
+				continue
+			}
+			if !ok {
+				return fmt.Errorf("%s.metrics: no metrics for region %s", f, rg.Name)
+			}
+			if m.N < 0 || m.N > maxExactInt || m.Bad < 0 || m.Bad > m.N || m.Nonfinite < 0 || m.Nonfinite > m.Bad ||
+				!isFiniteNonNegative(m.MaxAbs) || !isFiniteNonNegative(m.MeanAbs) || m.MeanAbs > m.MaxAbs {
+				return fmt.Errorf("%s.metrics.%s: inconsistent %+v", f, rg.Name, m)
+			}
+			if (m.MaxTolRatio == nil) != (p.Compare.Formula == FormulaBitExact) || (m.MaxTolRatio != nil && !isFiniteNonNegative(*m.MaxTolRatio)) {
+				return fmt.Errorf("%s.metrics.%s: max_tol_ratio must be present and finite unless bit_exact", f, rg.Name)
+			}
+			if m.MaxTolRatio != nil && m.Bad == m.Nonfinite && *m.MaxTolRatio > 1 {
+				return fmt.Errorf("%s.metrics.%s: max_tol_ratio %v > 1 with no finite bad element", f, rg.Name, *m.MaxTolRatio)
+			}
+		}
+		if len(pc.Metrics)+len(pc.Excluded) != len(p.Regions) {
+			return fmt.Errorf("%s: metrics or excluded name an unknown region", f)
+		}
+		// The verdict follows from the verdict-carrying regions and the calls.
+		want := Pass
+		for _, name := range p.carriesVerdict(pc.ID) {
+			if pc.Metrics[name].Bad > 0 {
+				want = Fail
+			}
+		}
+		calls := map[int]Verdict{}
+		for _, cr := range pc.Calls {
+			if cr.Call < 1 || cr.Call == recordedCall(ev.candidate) || (ev.candidate.Process != nil && cr.Call > ev.candidate.Process.Calls) {
+				return fmt.Errorf("%s.calls: invalid call %d", f, cr.Call)
+			}
+			if _, dup := calls[cr.Call]; dup || !cr.Verdict.Valid() {
+				return fmt.Errorf("%s.calls: duplicate or invalid call %d", f, cr.Call)
+			}
+			if d, ok := cr.Outputs[output]; !ok || !ValidDigest(d) {
+				return fmt.Errorf("%s.calls[%d]: no output digest for %q", f, cr.Call, output)
+			}
+			calls[cr.Call] = cr.Verdict
+			if cr.Verdict == Fail {
+				want = Fail
+			}
+		}
+		if pc.Verdict != want {
+			return fmt.Errorf("%s: verdict %s does not follow from its metrics and calls (%s)", f, pc.Verdict, want)
+		}
+		if pc.Exact {
+			for _, name := range p.carriesVerdict(pc.ID) {
+				if m := pc.Metrics[name]; m.Bad != 0 || m.MaxAbs != 0 {
+					return fmt.Errorf("%s: exact with bad=%d max_abs=%v in %s", f, m.Bad, m.MaxAbs, name)
+				}
+			}
+		}
+		// Every control and every cross-check oracle has a verdict.
+		disc := pc.Verdict == Fail
+		for _, ctl := range ev.controls {
+			v, ok := pc.Controls[ctl.ID]
+			if !ok || !v.Valid() {
+				return fmt.Errorf("%s.controls: no verdict for %s", f, ctl.ID)
+			}
+			if v != Pass {
+				disc = false
+			}
+			if _, ok := p.ControlOutputs[ctl.ID][pc.ID]; !ok {
+				return fmt.Errorf("parity.control_outputs: no outputs for %s case %s", ctl.ID, pc.ID)
+			}
+		}
+		if len(pc.Controls) != len(ev.controls) {
+			return fmt.Errorf("%s.controls: verdicts for unknown controls", f)
+		}
+		if pc.Discriminating != disc {
+			return fmt.Errorf("%s: discriminating=%v does not follow from the verdict and control verdicts", f, pc.Discriminating)
+		}
+		gc := &gradedCase{id: pc.ID, verdict: pc.Verdict, discriminating: disc, excluded: pc.Excluded}
+		ncross := 0
+		for _, o := range ev.oracles {
+			if o.Role != OracleRoleCrossCheck {
+				continue
+			}
+			ncross++
+			v, ok := pc.Oracles[o.ID]
+			if !ok || !v.Valid() {
+				return fmt.Errorf("%s.oracles: no verdict for cross-check oracle %s", f, o.ID)
+			}
+			if v != pc.Verdict {
+				gc.disagree = append(gc.disagree, o.ID)
+			}
+		}
+		if len(pc.Oracles) != ncross {
+			return fmt.Errorf("%s.oracles: verdicts for unknown oracles", f)
+		}
+		if cmp := p.Comparative; cmp != nil && matchCase(cmp.Cases, pc.ID) {
+			if pc.Comparative == nil || !isFiniteNonNegative(pc.Comparative.Candidate) || !isFiniteNonNegative(pc.Comparative.WorstControl) {
+				return fmt.Errorf("%s: comparative result missing or invalid", f)
+			}
+			if (pc.Comparative.WorstControl == 0) != (pc.Comparative.Factor == nil) {
+				return fmt.Errorf("%s.comparative: factor must be present iff worst_control > 0", f)
+			}
+		} else if pc.Comparative != nil {
+			return fmt.Errorf("%s: comparative result on a case comparative does not cover", f)
+		}
+		switch {
+		case pc.Verdict == Fail:
+			counts.Fail++
+		case pc.Exact:
+			counts.Exact++
+		default:
+			counts.PassTolerance++
+		}
+		cases = append(cases, gc)
+	}
+	if p.Counts != counts {
+		return fmt.Errorf("parity.counts %+v does not match the cases %+v", p.Counts, counts)
+	}
+	v, reason := decideParity(p, cases)
+	if p.Verdict != v || p.Reason != reason {
+		return fmt.Errorf("parity.verdict %s %s does not follow from the cases (%s %s)", p.Verdict, p.Reason, v, reason)
+	}
+	// refutes: non-empty iff FAIL, and each is a discriminating FAIL.
+	if (len(p.Refutes) > 0) != (p.Verdict == ParityFail) {
+		return fmt.Errorf("parity.refutes has %d cases with verdict %s; it must be non-empty exactly when FAIL", len(p.Refutes), p.Verdict)
+	}
+	for i, id := range p.Refutes {
+		pc := p.caseByID(id)
+		if pc == nil || pc.Verdict != Fail || !pc.Discriminating {
+			return fmt.Errorf("parity.refutes[%d]: %s is not a discriminating FAIL", i, id)
+		}
+		if slices.Index(p.Refutes, id) != i {
+			return fmt.Errorf("parity.refutes: duplicate %s", id)
+		}
+		if cmp := p.Comparative; cmp != nil && matchCase(cmp.Cases, id) && !comparativeHolds(cmp, pc.Comparative) {
+			return fmt.Errorf("parity.refutes: comparative does not hold on %s", id)
+		}
+	}
+	return nil
+}
+
+// validateClaim checks the claim's relation against the cases and the
+// tolerance sources.
+func (ev *parityEvidence) validateClaim(c *Claim) error {
+	switch c.Relation {
+	case RelationAuthorContract:
+		for _, cs := range ev.inputs.Cases {
+			if cs.Role == RoleAdversarial {
+				return fmt.Errorf("claim.relation author_contract with adversarial case %s", cs.ID)
+			}
+		}
+		if ev.parity.Compare.Source == OriginChecker || slices.ContainsFunc(ev.parity.PerCase, func(pc PerCase) bool { return pc.Source == OriginChecker }) {
+			return errors.New("claim.relation author_contract with a checker tolerance")
+		}
+	case RelationAuthorContractPlusAdversarial:
+	default:
+		return fmt.Errorf("claim.relation: unknown %q", c.Relation)
+	}
+	if math.IsNaN(c.Value) || math.IsInf(c.Value, 0) {
+		return errors.New("claim.value is not finite")
+	}
+	return nil
 }

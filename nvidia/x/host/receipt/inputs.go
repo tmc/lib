@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 )
 
 // Inputs is the inputs section of a receipt: the declared input and output
@@ -346,4 +347,173 @@ func CheckInputs(in *Inputs, b *Bundle, cases []string) ([]FieldResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// maxExactInt is 2^53, the largest integer every JSON reader holds exactly.
+const maxExactInt = 1 << 53
+
+// validate checks the inputs section: unique names, resolvable dims, one
+// value per declared input with the declared dtype and resolved shape,
+// backward-only references, and known ops and invariants.
+func (in *Inputs) validate() error {
+	names := make(map[string]TensorDecl)
+	for _, list := range [][]TensorDecl{in.Tensors, in.Outputs} {
+		for _, d := range list {
+			if strings.TrimSpace(d.Name) == "" {
+				return errors.New("inputs: tensor with empty name")
+			}
+			if _, dup := names[d.Name]; dup {
+				return fmt.Errorf("inputs: duplicate tensor name %q", d.Name)
+			}
+			if !d.DType.Valid() {
+				return fmt.Errorf("inputs: tensor %s: unknown dtype %q", d.Name, d.DType)
+			}
+			names[d.Name] = d
+		}
+	}
+	if len(in.Tensors) == 0 || len(in.Outputs) == 0 || len(in.Cases) == 0 {
+		return errors.New("inputs: tensors, outputs and cases must be non-empty")
+	}
+	seen := make(map[string]int)
+	for i, c := range in.Cases {
+		if strings.TrimSpace(c.ID) == "" {
+			return fmt.Errorf("inputs.cases[%d]: empty id", i)
+		}
+		if _, dup := seen[c.ID]; dup {
+			return fmt.Errorf("inputs: duplicate case %q", c.ID)
+		}
+		switch c.Role {
+		case RoleNominal, RoleAuthorStress, RoleAdversarial:
+		default:
+			return fmt.Errorf("inputs.%s: unknown role %q", c.ID, c.Role)
+		}
+		for k, v := range c.Dims {
+			if v <= 0 || v > maxExactInt {
+				return fmt.Errorf("inputs.%s: dim %s=%d out of range", c.ID, k, v)
+			}
+		}
+		resolve := func(d TensorDecl) ([]int64, error) {
+			shape := make([]int64, len(d.Dims))
+			for j, dim := range d.Dims {
+				v, ok := c.Dims[dim]
+				if !ok {
+					return nil, fmt.Errorf("inputs.%s: dim %q of %s unresolved", c.ID, dim, d.Name)
+				}
+				shape[j] = v
+			}
+			if _, err := ByteSize(d.DType, shape); err != nil {
+				return nil, fmt.Errorf("inputs.%s.%s: %w", c.ID, d.Name, err)
+			}
+			return shape, nil
+		}
+		for _, d := range in.Outputs {
+			if _, err := resolve(d); err != nil {
+				return err
+			}
+		}
+		if len(c.Values) != len(in.Tensors) {
+			return fmt.Errorf("inputs.%s: %d values, want one per declared input (%d)", c.ID, len(c.Values), len(in.Tensors))
+		}
+		for _, d := range in.Tensors {
+			v, ok := c.value(d.Name)
+			if !ok {
+				return fmt.Errorf("inputs.%s: no value for input %s", c.ID, d.Name)
+			}
+			shape, err := resolve(d)
+			if err != nil {
+				return err
+			}
+			if v.DType != d.DType || !slices.Equal(v.Shape, shape) {
+				return fmt.Errorf("inputs.%s.%s: %s%v, want %s%v", c.ID, d.Name, v.DType, v.Shape, d.DType, shape)
+			}
+			if !ValidDigest(v.SHA256) {
+				return fmt.Errorf("inputs.%s.%s: invalid sha256 %q", c.ID, d.Name, v.SHA256)
+			}
+		}
+		earlier := func(ref string) error {
+			if _, ok := seen[ref]; !ok {
+				return fmt.Errorf("inputs.%s: %q is not an earlier case", c.ID, ref)
+			}
+			return nil
+		}
+		if c.DerivedFrom != "" {
+			if err := earlier(c.DerivedFrom); err != nil {
+				return err
+			}
+			if c.Transform == nil {
+				return fmt.Errorf("inputs.%s: derived_from without transform", c.ID)
+			}
+		}
+		if t := c.Transform; t != nil {
+			if c.DerivedFrom == "" {
+				return fmt.Errorf("inputs.%s: transform without derived_from", c.ID)
+			}
+			if (len(t.Ops) == 0) == (t.Note == "") {
+				return fmt.Errorf("inputs.%s: transform must have exactly one of ops or note", c.ID)
+			}
+			for j, op := range t.Ops {
+				if err := op.validate(names); err != nil {
+					return fmt.Errorf("inputs.%s.transform.ops[%d]: %w", c.ID, j, err)
+				}
+			}
+		}
+		for j, inv := range c.Invariants {
+			switch inv.Kind {
+			case InvariantBitwiseEqualToCase:
+				if err := earlier(inv.Case); err != nil {
+					return fmt.Errorf("invariants[%d]: %w", j, err)
+				}
+			case InvariantFinite:
+			default:
+				return fmt.Errorf("inputs.%s.invariants[%d]: unknown kind %q", c.ID, j, inv.Kind)
+			}
+			if len(inv.Tensors) == 0 {
+				return fmt.Errorf("inputs.%s.invariants[%d]: no tensors", c.ID, j)
+			}
+			for _, n := range inv.Tensors {
+				if _, ok := c.value(n); !ok {
+					return fmt.Errorf("inputs.%s.invariants[%d]: unknown tensor %q", c.ID, j, n)
+				}
+			}
+		}
+		seen[c.ID] = i
+	}
+	return nil
+}
+
+func (op Op) validate(names map[string]TensorDecl) error {
+	d, ok := names[op.Tensor]
+	if !ok {
+		return fmt.Errorf("unknown tensor %q", op.Tensor)
+	}
+	switch d.DType {
+	case DTypeF64, DTypeF32, DTypeF16, DTypeBF16:
+	default:
+		return fmt.Errorf("op on %s tensor %s", d.DType, op.Tensor)
+	}
+	if op.Compute != DTypeF32 && op.Compute != DTypeF64 {
+		return fmt.Errorf("unsupported compute %q", op.Compute)
+	}
+	if math.IsNaN(op.K) || math.IsInf(op.K, 0) {
+		return fmt.Errorf("non-finite k %v", op.K)
+	}
+	switch op.Op {
+	case OpScale:
+		if op.Axis != nil || op.Index != nil || op.Stat != "" {
+			return errors.New("scale takes no axis, index or stat")
+		}
+	case OpChannelScale, OpChannelShift:
+		if op.Axis == nil || op.Index == nil {
+			return fmt.Errorf("%s requires axis and index", op.Op)
+		}
+		if op.Op == OpChannelShift && op.Stat != StatLowerMedianChannelAbsMax {
+			return fmt.Errorf("unknown stat %q", op.Stat)
+		}
+		if op.Op == OpChannelScale && op.Stat != "" {
+			return errors.New("channel_scale takes no stat")
+		}
+	default:
+		return fmt.Errorf("unknown op %q", op.Op)
+	}
+	return nil
 }
