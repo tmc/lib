@@ -154,6 +154,30 @@ type ChatCompletionResponse struct {
 	CandidateLabel      string                 `json:"candidate_label,omitempty"`
 }
 
+// A CompletionResponse is a whole /v1/completions response. It carries
+// the same extensions as ChatCompletionResponse.
+type CompletionResponse struct {
+	ID                  string             `json:"id"`
+	Object              string             `json:"object"` // "text_completion"
+	Created             int64              `json:"created"`
+	Model               string             `json:"model"`
+	Choices             []CompletionChoice `json:"choices"`
+	Usage               Usage              `json:"usage"`
+	Execution           *ExecutionTarget   `json:"execution_target,omitempty"`
+	TokenIDs            []int32            `json:"token_ids,omitempty"`
+	CandidateGeneration uint64             `json:"candidate_generation"`
+	CandidateLabel      string             `json:"candidate_label,omitempty"`
+}
+
+// A CompletionChoice is one choice of a CompletionResponse. Logprobs is
+// null: the server does not report them yet.
+type CompletionChoice struct {
+	Text         string          `json:"text"`
+	Index        int             `json:"index"`
+	Logprobs     json.RawMessage `json:"logprobs"`
+	FinishReason string          `json:"finish_reason"`
+}
+
 // ChatCompletionChunkChoice represents a delta chunk in SSE streaming.
 // A /v1/completions stream carries Text instead of Delta.
 type ChatCompletionChunkChoice struct {
@@ -628,6 +652,22 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	}
 
 	candGen, candLabel := s.CandidateStamp()
+	w.Header().Set("Content-Type", "application/json")
+	if completions {
+		_ = json.NewEncoder(w).Encode(CompletionResponse{
+			ID:                  reqID,
+			Object:              "text_completion",
+			Created:             created,
+			Model:               s.cfg.Name,
+			Execution:           &target,
+			TokenIDs:            tokenIDs,
+			CandidateGeneration: candGen,
+			CandidateLabel:      candLabel,
+			Choices:             []CompletionChoice{{Text: fullText.String(), FinishReason: finishReason(stopped, tokenCount, maxTokens)}},
+			Usage:               Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount},
+		})
+		return
+	}
 	resp := ChatCompletionResponse{
 		ID:                  reqID,
 		Object:              "chat.completion",
@@ -649,8 +689,6 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		},
 		Usage: Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount},
 	}
-
-	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }
 

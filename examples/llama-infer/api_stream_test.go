@@ -273,6 +273,55 @@ func (r *firstWriteRecorder) Write(b []byte) (int, error) {
 	return r.ResponseRecorder.Write(b)
 }
 
+// TestCompletionsWhole checks the shape of whole responses: /v1/completions
+// answers with a text_completion whose choices carry text, as OpenAI
+// clients read it, and /v1/chat/completions with a message. Both carry
+// the generated token IDs, which servepair hashes.
+func TestCompletionsWhole(t *testing.T) {
+	tests := []struct {
+		name, path, body string
+		want             string // the response's object, choices and token_ids, as JSON
+	}{
+		{"completions stop", "/v1/completions", `{"prompt":"p","max_tokens":8,"stop":["c"]}`,
+			`{"object":"text_completion","choices":[{"text":"ab","index":0,"logprobs":null,"finish_reason":"stop"}],"token_ids":[1,2,3]}`},
+		{"completions length", "/v1/completions", `{"prompt":"p","max_tokens":3}`,
+			`{"object":"text_completion","choices":[{"text":"abc","index":0,"logprobs":null,"finish_reason":"length"}],"token_ids":[1,2,3]}`},
+		{"chat", "/v1/chat/completions", `{"messages":[{"role":"user","content":"p"}],"max_tokens":3}`,
+			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"abc"},"finish_reason":"length"}],"token_ids":[1,2,3]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := NewTelemetryServer(&ModelEngine{}, Config{Name: "test"})
+			sched, err := continuousbatch.New(&scriptBackend{text: "abcdefgh"}, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sched.Close() })
+			srv.continuous = sched
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body)))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			var resp struct {
+				Object   string            `json:"object"`
+				Choices  []json.RawMessage `json:"choices"`
+				TokenIDs []int32           `json:"token_ids"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCompletionsRejectBeforeStream(t *testing.T) {
 	// The byte tokenizer makes "abcd" four prompt tokens, and the context
 	// is ten positions, so six completion tokens fit and seven do not.
