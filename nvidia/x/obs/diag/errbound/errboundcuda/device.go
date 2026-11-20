@@ -119,7 +119,7 @@ func (l *Launch) Device(dev *cuda.Device, g *errbound.Graph) (errbound.Kernel, f
 			}
 		}
 		err := dev.WithContext(func() error {
-			ln := cuda.RawKernel(fn).Grid(uint32(gr[0]), uint32(gr[1]), uint32(gr[2])).Block(uint32(bl[0]), uint32(bl[1]), uint32(bl[2]))
+			ln := cuda.RawKernel(fn).Grid(uint32(gr[0]), uint32(gr[1]), uint32(gr[2])).Block(uint32(bl[0]), uint32(bl[1]), uint32(bl[2])).SharedMem(uint32(l.Shared))
 			if err := ln.Launch(args...); err != nil {
 				return err
 			}
