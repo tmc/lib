@@ -24,6 +24,15 @@ publication, not sensor freshness or device health. Both routes support GET and
 HEAD. Before publication, after invalid publication, or beyond `-max-age`, they
 return 503. Events and bitmasks use diagnostic logs rather than numeric metrics.
 
+`/healthz` reports whether a collector is running. A reload that cannot drain
+the old target, for example because a delivery endpoint stalls past
+`shutdown_timeout`, keeps or retires that target and starts no replacement, and
+nothing retries on its own. Until a later reload succeeds, `/healthz` returns
+503 with a body naming the failure, such as `no collector: last reload failed:
+...`; a liveness probe then restarts the process, and a durable spool is
+recovered on start. While a reload is in progress, and once one succeeds, it
+returns 200 `ok`.
+
 The default listener is loopback. Other listeners require `-allow-remote`,
 `-tls-cert`, `-tls-key`, and `-auth-token-file`. Both routes require the configured
 bearer token. The token file is bounded to 4096 bytes; errors omit its contents.

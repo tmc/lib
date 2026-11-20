@@ -103,6 +103,11 @@ type Agent struct {
 	target         *runningTarget
 	targetFatalErr chan error
 
+	// noCollector, when set, says why the last target transition ended
+	// with no running target. /healthz reports it until a transition
+	// starts again.
+	noCollector atomic.Pointer[string]
+
 	metrics *agentMetrics
 
 	ctx          context.Context
@@ -150,6 +155,13 @@ func NewAgent(cfg *ParsedConfig, configPath string, stdout, stderr io.Writer) (*
 	}
 	a.bearerToken.Store(&cfg.BearerToken)
 	return a, nil
+}
+
+// targetRunning reports whether a target is installed and not stopping.
+func (a *Agent) targetRunning() bool {
+	a.viewMu.Lock()
+	defer a.viewMu.Unlock()
+	return a.target != nil && !a.target.stopping.Load()
 }
 
 // setTarget makes t the current target. The caller holds targetMu.
@@ -493,9 +505,17 @@ func closeDelivery(ctx context.Context, d *telemetry.Delivery) (bool, error) {
 	}
 }
 
-func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) error {
+func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) (err error) {
 	a.targetMu.Lock()
 	defer a.targetMu.Unlock()
+	a.noCollector.Store(nil)
+	defer func() {
+		// Every path that returns nil leaves a running target.
+		if !a.targetRunning() {
+			msg := fmt.Sprintf("no collector: last reload failed: %v", err)
+			a.noCollector.Store(&msg)
+		}
+	}()
 
 	if a.shuttingDown.Load() {
 		return errors.New("agent is shutting down")
@@ -901,6 +921,12 @@ func (a *Agent) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.shuttingDown.Load() {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	// A failed reload can leave no collector running, and nothing
+	// retries it: report that rather than ok until a reload succeeds.
+	if msg := a.noCollector.Load(); msg != nil {
+		http.Error(w, *msg, http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

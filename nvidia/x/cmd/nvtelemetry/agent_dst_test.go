@@ -289,9 +289,29 @@ func (s *agentSim) shutdown() {
 }
 
 func (s *agentSim) status(path string) int {
+	code, _ := s.get(path)
+	return code
+}
+
+func (s *agentSim) get(path string) (int, string) {
 	w := httptest.NewRecorder()
 	s.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-	return w.Code
+	return w.Code, w.Body.String()
+}
+
+// checkHealthz asserts that /healthz reports a missing collector, and only
+// that: 503 naming the failure while no target runs, 200 while one does.
+func (s *agentSim) checkHealthz(t *fuzztape.T) {
+	code, body := s.get("/healthz")
+	if s.a.targetRunning() {
+		if code != http.StatusOK {
+			t.Fatalf("GET /healthz = %d %q with a running target, want 200", code, body)
+		}
+		return
+	}
+	if code != http.StatusServiceUnavailable || !strings.HasPrefix(body, "no collector: ") {
+		t.Fatalf("GET /healthz = %d %q with the target %s after %v, want 503 no collector", code, body, describeTarget(s.a.target), s.lastErr)
+	}
 }
 
 func (s *agentSim) live() bool { return !s.down && s.fatal == nil }
@@ -306,7 +326,8 @@ func (s *agentSim) live() bool { return !s.down && s.fatal == nil }
 //     and is running, or the failure was raised as fatal.
 //
 // A running target whose collector has exited without raising a fatal
-// error is never allowed: nothing would ever restart it.
+// error is never allowed: nothing would ever restart it. In every state,
+// /healthz must say whether a collector runs.
 func (s *agentSim) check(t *fuzztape.T) {
 	synctest.Wait()
 	s.pollFatal()
@@ -319,6 +340,7 @@ func (s *agentSim) check(t *fuzztape.T) {
 	s.mu.Lock()
 	buildFails := s.buildFails
 	s.mu.Unlock()
+	s.checkHealthz(t)
 	switch {
 	case tgt != nil && !tgt.stopping.Load():
 		select {
@@ -331,12 +353,6 @@ func (s *agentSim) check(t *fuzztape.T) {
 	case buildFails > 0:
 		t.Fatalf("reload failed to build a target (%v) and left it %s without raising a fatal error", s.lastErr, describeTarget(tgt))
 	}
-}
-
-func (s *agentSim) targetRunning() bool {
-	s.a.viewMu.Lock()
-	defer s.a.viewMu.Unlock()
-	return s.a.target != nil && !s.a.target.stopping.Load()
 }
 
 func describeTarget(tgt *runningTarget) string {
@@ -376,9 +392,10 @@ func (s *agentSim) finish(t *fuzztape.T) {
 				break
 			}
 			if err == nil {
-				if !s.targetRunning() {
+				if !s.a.targetRunning() {
 					t.Errorf("reload after faults cleared returned nil and left the target %s", describeTarget(s.a.target))
 				}
+				s.checkHealthz(t)
 				break
 			}
 		}

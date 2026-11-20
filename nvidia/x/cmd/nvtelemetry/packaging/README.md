@@ -52,7 +52,9 @@ from `auth_token_file` in the mounted config, require the explicitly mounted CA
 file and certificate name, and connect to the configured numeric listener using
 loopback for wildcard binds. They use verified HTTPS, do not follow redirects,
 and have fixed request and dial deadlines. The bearer token never appears in
-the Pod spec or command arguments. Liveness checks `/healthz`; readiness checks
+the Pod spec or command arguments. Liveness checks `/healthz`, which fails
+while a failed reload has left no collector running, so that the kubelet
+restarts the container. Readiness checks
 the existing `/readyz` snapshot-freshness predicate.
 
 ## ConfigMap, UUID selection, and node mapping
