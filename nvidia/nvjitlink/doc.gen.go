@@ -4,6 +4,21 @@
 //
 // Link LTOIR, PTX, or cubin inputs and retrieve the resulting cubin or PTX.
 //
+// # Library search
+//
+// [Load] opens the path it is given. With an empty path it opens the path
+// in NVJITLINK_LIB_PATH, if that is set. A path named either way is the only one
+// tried: if it does not load, Load returns the error.
+//
+// Otherwise Load, or the first call that needs the library, tries in order:
+//
+//  1. the copy in the toolkit that CUDA_HOME names, then the one that CUDA_PATH names
+//  2. the system library names, which the dynamic loader resolves
+//  3. the copy in each installed /usr/local/cuda-N.M toolkit, newest first, then /usr/local/cuda
+//  4. the system library names in the directories pkg-config reports for nvJitLink
+//
+// A library whose version these bindings do not accept is skipped.
+//
 // # Other
 //
 //   - [Version]: [Version] returns the current version of nvJitLink.

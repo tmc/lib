@@ -3793,7 +3793,7 @@
           },
           {
             "path": "nvidia/cupti/doc.gen.go",
-            "sha256": "859c13ef444677b009cd906a6040603402b528d2a962f3c154156fcb9efd1907"
+            "sha256": "15e7e95299b64760806752d997c56015306be400c59403ca0c2dc88f976f3f27"
           },
           {
             "path": "nvidia/cupti/enums.gen.go",
@@ -3817,7 +3817,7 @@
           },
           {
             "path": "nvidia/cupti/init.gen.go",
-            "sha256": "842bd1bcc4db5266bcb73eaa9ef77b89c07f5ba904ac6af0fcf86a3ac75158b0"
+            "sha256": "a6f712b26d1d4198c5c8564cfe5c4c465b5c2d5fc94158698cbc62075e2afadf"
           },
           {
             "path": "nvidia/cupti/layout.gen_test.go",
@@ -3871,8 +3871,8 @@
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "source_state": "Generator identity restamped to clean tracked libgen sources at ba416f3d47e2398e2a4a1b2924bf27a0a2209a21.",
-        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate."
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c.",
+        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate. init.gen.go and doc.gen.go regenerated 2026-11-20 at libgen 7a301781 for the library search order; nvgen -diff clean for the package after."
       },
       "header": {
         "path": "cupti/cupti.h",
@@ -4004,8 +4004,8 @@
       "package": "github.com/tmc/lib/nvidia/cupti",
       "repositories": {
         "codegen": {
-          "commit": "ba416f3d47e2398e2a4a1b2924bf27a0a2209a21",
-          "tree": "7f8a7369608f56141224d51668d1d3a48b5e1b13",
+          "commit": "7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c",
+          "tree": "f97b79f3a36a3c17fcc9f655e63c27429cedfc4c",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
@@ -15704,7 +15704,7 @@
           "${OUTPUT_DIR}",
           "-allow-api-removal"
         ],
-        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate.",
+        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate. init.gen.go and doc.gen.go regenerated 2026-11-20 at libgen 7a301781 for the library search order; nvgen -diff clean for the package after.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -15740,7 +15740,7 @@
           },
           {
             "path": "nvidia/nvjitlink/doc.gen.go",
-            "sha256": "1493d474c469203ce6bad2f62751244b8aa4927de4a60593e673f9f80db66383"
+            "sha256": "8dc1323454732de55f5ba94188b4bab44b2a84086e69c77e8652f4325cd676f3"
           },
           {
             "path": "nvidia/nvjitlink/enums.gen.go",
@@ -15768,7 +15768,7 @@
           },
           {
             "path": "nvidia/nvjitlink/init.gen.go",
-            "sha256": "3ebd973c6290c6d0ccdbd9e19825a2c7cf1cefa8c453137d3bb7919c9c20d511"
+            "sha256": "959adb4c5af4476414d954111261ae7d23aa3f67bc6f17f3202e6c99f0ec2d50"
           },
           {
             "path": "nvidia/nvjitlink/loader.gen_test.go",
@@ -15795,7 +15795,7 @@
             "sha256": "835add22880b843a2e8d3913465264a9915bbf66f966ed5d65ec7d9eeea5f265"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at ba416f3d47e2398e2a4a1b2924bf27a0a2209a21.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c.",
         "supplemental_runs": [
           {
             "argv": [
@@ -15839,8 +15839,8 @@
       "package": "github.com/tmc/lib/nvidia/nvjitlink",
       "repositories": {
         "codegen": {
-          "commit": "ba416f3d47e2398e2a4a1b2924bf27a0a2209a21",
-          "tree": "7f8a7369608f56141224d51668d1d3a48b5e1b13",
+          "commit": "7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c",
+          "tree": "f97b79f3a36a3c17fcc9f655e63c27429cedfc4c",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
@@ -16362,7 +16362,7 @@
           },
           {
             "path": "nvidia/nvrtc/doc.gen.go",
-            "sha256": "07f2334cce664162b58de76719eace859cee156336cd2b03af4047dd587e17bc"
+            "sha256": "ecbec3d3017ad68c02245e38965c3880f910f332b5f11e0e909be099d82fd1d8"
           },
           {
             "path": "nvidia/nvrtc/enums.gen.go",
@@ -16386,7 +16386,7 @@
           },
           {
             "path": "nvidia/nvrtc/init.gen.go",
-            "sha256": "39bb3600d63364cfd727cd91627e74646f7eb8bfa21172d64fc129663a9ddefa"
+            "sha256": "2c2396afa7637a5562d60b7a4862fd3b6d30b6fd7a6dde373e5859b8e84d3eea"
           },
           {
             "path": "nvidia/nvrtc/layout.gen_test.go",
@@ -16425,8 +16425,8 @@
             "sha256": "b0c4be6d4825c3bf64b5b3699a257477e4f89bf0895d6477e069f0b8d29118fb"
           }
         ],
-        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate.",
-        "source_state": "Generator identity restamped to clean tracked libgen sources at ba416f3d47e2398e2a4a1b2924bf27a0a2209a21.",
+        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate. init.gen.go and doc.gen.go regenerated 2026-11-20 at libgen 7a301781 for the library search order; nvgen -diff clean for the package after.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c.",
         "note": "Reproduced from a clean libgen worktree; nvjitlink outputs also regenerate byte-identically at the same ffigen source commit.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
@@ -16471,8 +16471,8 @@
       "package": "github.com/tmc/lib/nvidia/nvrtc",
       "repositories": {
         "codegen": {
-          "commit": "ba416f3d47e2398e2a4a1b2924bf27a0a2209a21",
-          "tree": "7f8a7369608f56141224d51668d1d3a48b5e1b13",
+          "commit": "7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c",
+          "tree": "f97b79f3a36a3c17fcc9f655e63c27429cedfc4c",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
@@ -16927,7 +16927,7 @@
           "${OUTPUT_DIR}",
           "-allow-api-removal"
         ],
-        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate.",
+        "comparison": "Regenerated 2026-11-13 by nvgen on darwin-arm64 at libgen ba416f3d from cuda-headers 12ba7fe (both local, unpublished at recording), with -allow-api-removal; the API breaks it permits are listed in the lib commit that records this. GPU qualification is separate. init.gen.go and doc.gen.go regenerated 2026-11-20 at libgen 7a301781 for the library search order; nvgen -diff clean for the package after.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -16966,7 +16966,7 @@
           },
           {
             "path": "nvidia/nvvm/doc.gen.go",
-            "sha256": "a293bfdf820a9044a33b6865172cf597396f6ff91617ed18601f812c4aaa25e2"
+            "sha256": "63644beaf4b39c1b226fa5cefde283ec11f2ffe96a38be64730e18488991a1f8"
           },
           {
             "path": "nvidia/nvvm/enums.gen.go",
@@ -16990,7 +16990,7 @@
           },
           {
             "path": "nvidia/nvvm/init.gen.go",
-            "sha256": "ce6798e5d00014a031937bce4fbfd808cd4cb777e79a37d001df7fdf77deca3a"
+            "sha256": "dfcf8063c254471a6563182740a24be3cae985bb39852930b65ed43495a05485"
           },
           {
             "path": "nvidia/nvvm/loader.gen_test.go",
@@ -17021,7 +17021,7 @@
             "sha256": "cebaa763ebefd329a4d559684c4c63e1297a4a4b3ece1a6a0f4758cde317f39b"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at ba416f3d47e2398e2a4a1b2924bf27a0a2209a21.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c.",
         "supplemental_runs": [
           {
             "argv": [
@@ -17065,8 +17065,8 @@
       "package": "github.com/tmc/lib/nvidia/nvvm",
       "repositories": {
         "codegen": {
-          "commit": "ba416f3d47e2398e2a4a1b2924bf27a0a2209a21",
-          "tree": "7f8a7369608f56141224d51668d1d3a48b5e1b13",
+          "commit": "7a3017816ee7adf1b6b0f9e7ef0e51db06adf69c",
+          "tree": "f97b79f3a36a3c17fcc9f655e63c27429cedfc4c",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {

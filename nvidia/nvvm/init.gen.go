@@ -512,8 +512,9 @@ func toolkitRootsIn(base string) []string {
 			roots = append(roots, dir)
 		}
 	}
-	add(os.Getenv("CUDA_HOME"))
-	add(os.Getenv("CUDA_PATH"))
+	for _, dir := range envToolkitRoots() {
+		add(dir)
+	}
 	dirs, _ := filepath.Glob(filepath.Join(base, "cuda-*"))
 	var versioned []string
 	for _, dir := range dirs {
@@ -551,10 +552,38 @@ func toolkitVersion(dir string) []int {
 	return version
 }
 
-// libraryCandidates returns the system library names, then any copies
-// found under a toolkit root.
+// envToolkitRoots returns the toolkit roots the environment names:
+// CUDA_HOME, then CUDA_PATH.
+func envToolkitRoots() []string {
+	var roots []string
+	for _, dir := range []string{os.Getenv("CUDA_HOME"), os.Getenv("CUDA_PATH")} {
+		if dir != "" {
+			roots = append(roots, dir)
+		}
+	}
+	return roots
+}
+
+// libraryCandidates returns the libraries to try, in order: copies under a
+// toolkit root that CUDA_HOME or CUDA_PATH names, then the system library
+// names, then copies under an installed toolkit. Naming a root asks for
+// that toolkit, so its copy precedes the one the dynamic linker would find
+// for a system name, which may be from another release.
 func libraryCandidates() []string {
-	return append(libraryNames(), toolkitLibraryPaths()...)
+	var names []string
+	seen := make(map[string]bool)
+	add := func(list []string) {
+		for _, name := range list {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	add(toolkitLibraryPathsIn(envToolkitRoots()))
+	add(libraryNames())
+	add(toolkitLibraryPaths())
+	return names
 }
 
 func toolkitLibDirs() []string {
@@ -562,10 +591,14 @@ func toolkitLibDirs() []string {
 }
 
 // toolkitLibraryPaths returns existing files in toolkit library directories.
-func toolkitLibraryPaths() []string {
+func toolkitLibraryPaths() []string { return toolkitLibraryPathsIn(toolkitRoots()) }
+
+// toolkitLibraryPathsIn returns existing files in the library directories
+// of roots.
+func toolkitLibraryPathsIn(roots []string) []string {
 	names := libraryNames()
 	var paths []string
-	for _, root := range toolkitRoots() {
+	for _, root := range roots {
 		for _, sub := range toolkitLibDirs() {
 			for _, name := range names {
 				path := filepath.Join(root, sub, name)
