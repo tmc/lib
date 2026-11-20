@@ -490,17 +490,28 @@ func (a *Agent) startTarget(t *runningTarget) {
 	}()
 }
 
+// deliveryExitGrace bounds how long closeDelivery waits for a worker that
+// Close has given up on and canceled.
+const deliveryExitGrace = 100 * time.Millisecond
+
 // closeDelivery distinguishes a completed delivery with a failed outcome from
 // an incomplete close while its worker is still running.
+//
+// A Close that gives up cancels the worker, which then usually exits at
+// once. Sampling Done the moment Close returns made the outcome, and so
+// whether a reload retires or retains the old target, depend on which
+// goroutine ran first; closeDelivery waits up to deliveryExitGrace instead.
 func closeDelivery(ctx context.Context, d *telemetry.Delivery) (bool, error) {
 	if d == nil {
 		return true, nil
 	}
 	err := d.Close(ctx)
+	grace := time.NewTimer(deliveryExitGrace)
+	defer grace.Stop()
 	select {
 	case <-d.Done():
 		return true, err
-	default:
+	case <-grace.C:
 		return false, err
 	}
 }
