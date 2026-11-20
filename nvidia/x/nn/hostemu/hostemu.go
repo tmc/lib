@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Header names, as written by WriteHeaders.
@@ -154,11 +153,22 @@ func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) 
 	args = append(args, p.Flags...)
 	args = append(args, strings.Fields(os.Getenv("CUDAHOSTEMU_FLAGS"))...)
 	args = append(args, cc)
+	// The compiler's output goes to a file, not a pipe, so that the
+	// compile ends when the driver does. With a pipe, Wait also waits
+	// for the output to reach end of file, which the driver's children
+	// (cc1plus, as, ld) delay while they hold it open, and a WaitDelay
+	// that bounds that wait fails a compile that exited 0 with
+	// [exec.ErrWaitDelay] when end of file comes later than the delay.
+	log, err := os.Create(filepath.Join(dir, "compile.log"))
+	if err != nil {
+		return nil, err
+	}
 	compile := exec.CommandContext(ctx, cxx, args...)
-	// The compiler driver's children (cc1plus, as, ld) hold its output
-	// open after it is killed; stop waiting for them soon after.
-	compile.WaitDelay = time.Second
-	if out, err := compile.CombinedOutput(); err != nil {
+	compile.Stdout, compile.Stderr = log, log
+	err = compile.Run()
+	log.Close()
+	if err != nil {
+		out, _ := os.ReadFile(log.Name())
 		return nil, fmt.Errorf("compile: %v\n%s", err, out)
 	}
 	var out bytes.Buffer
