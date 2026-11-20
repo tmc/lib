@@ -58,6 +58,12 @@ func TestPointMetrics(t *testing.T) {
 	if p.TTFT() != 100*time.Millisecond || p.TPOT() != 10*time.Millisecond {
 		t.Errorf("TTFT %v TPOT %v, want medians 100ms 10ms", p.TTFT(), p.TPOT())
 	}
+	// An unvalidated point with no requests has no median; the metrics
+	// say 0 rather than panic.
+	empty := &Point{Concurrency: 1}
+	if empty.TTFT() != 0 || empty.TPOT() != 0 {
+		t.Errorf("empty point: TTFT %v TPOT %v, want 0 0", empty.TTFT(), empty.TPOT())
+	}
 }
 
 // arms returns blocks ABBA blocks of baseline and candidate points, the

@@ -89,17 +89,20 @@ func (p *Point) PromptSet() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// TTFT returns the median TTFT over p's requests.
+// TTFT returns the median TTFT over p's requests, or 0 if p has none.
 func (p *Point) TTFT() time.Duration {
 	return p.median(func(r *Request) time.Duration { return r.TTFT() })
 }
 
-// TPOT returns the median TPOT over p's requests.
+// TPOT returns the median TPOT over p's requests, or 0 if p has none.
 func (p *Point) TPOT() time.Duration {
 	return p.median(func(r *Request) time.Duration { return r.TPOT() })
 }
 
 func (p *Point) median(f func(*Request) time.Duration) time.Duration {
+	if len(p.Requests) == 0 {
+		return 0
+	}
 	xs := make([]time.Duration, len(p.Requests))
 	for i := range p.Requests {
 		xs[i] = f(&p.Requests[i])
@@ -119,7 +122,7 @@ type PointMetric func(*Point) time.Duration
 // ComparePoints pairs the points of baseline a and candidate b, measured
 // in processes started in the order [Schedule] returns, exactly as
 // [Compare] pairs processes, and returns the same [Result]. It refuses
-// fewer than 5 blocks, any invalid point, and points that differ in
+// fewer than [MinBlocks] blocks, any invalid point, and points that differ in
 // concurrency or prompt set, since those did not measure the same work.
 func ComparePoints(a, b []*Point, m PointMetric) (Result, error) {
 	if len(a) != len(b) || len(a) == 0 || len(a)%2 != 0 {
