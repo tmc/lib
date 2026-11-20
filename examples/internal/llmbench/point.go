@@ -116,19 +116,18 @@ func (p *Point) median(f func(*Request) time.Duration) time.Duration {
 // (*Point).TPOT or (*Point).TTFT.
 type PointMetric func(*Point) time.Duration
 
-// minPointBlocks is the fewest ABBA blocks [ComparePoints] accepts. With
-// n blocks the attainable two-sided coverage is 1-2^(1-n): 93.75% at 5
-// blocks, 96.9% at 6, so 6 is the fewest that can state a 95% interval.
-const minPointBlocks = 6
-
 // ComparePoints pairs the points of baseline a and candidate b, measured
 // in processes started in the order [Schedule] returns, exactly as
 // [Compare] pairs processes, and returns the same [Result]. It refuses
 // fewer than 5 blocks, any invalid point, and points that differ in
 // concurrency or prompt set, since those did not measure the same work.
 func ComparePoints(a, b []*Point, m PointMetric) (Result, error) {
-	if len(a) != len(b) || len(a)%2 != 0 || len(a)/2 < minPointBlocks {
-		return Result{}, fmt.Errorf("compare points: %d baseline and %d candidate points, want equal even counts of at least %d", len(a), len(b), 2*minPointBlocks)
+	if len(a) != len(b) || len(a) == 0 || len(a)%2 != 0 {
+		return Result{}, fmt.Errorf("compare points: %d baseline and %d candidate points, want equal nonzero even counts", len(a), len(b))
+	}
+	if n := len(a) / 2; n < MinBlocks {
+		return Result{}, fmt.Errorf("compare points: %d blocks can cover at most %.1f%%, below the %.0f%% interval; need at least %d",
+			n, 100*AttainableCoverage(n), 100*Level, MinBlocks)
 	}
 	ref := a[0]
 	for i, p := range slices.Concat(a, b) {

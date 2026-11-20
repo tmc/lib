@@ -77,13 +77,15 @@ func arms(blocks int, speed float64, edit func(i int, p *Point)) (a, b []*Point)
 }
 
 func TestComparePoints(t *testing.T) {
-	a, b := arms(6, 1.25, nil)
+	// MinBlocks is the boundary: it is accepted, one fewer is refused
+	// (TestComparePointsRefuses).
+	a, b := arms(MinBlocks, 1.25, nil)
 	r, err := ComparePoints(a, b, (*Point).TPOT)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Blocks != 6 || r.Wins != 6 || r.Ratio < 1.24 || r.Ratio > 1.26 || !r.Beats(0.05) {
-		t.Errorf("result %+v, want 6 wins at ratio 1.25 beating a 5%% floor", r)
+	if r.Blocks != MinBlocks || r.Wins != MinBlocks || r.Ratio < 1.24 || r.Ratio > 1.26 || !r.Beats(0.05) {
+		t.Errorf("result %+v, want %d wins at ratio 1.25 beating a 5%% floor", r, MinBlocks)
 	}
 	a, b = arms(6, 1, nil)
 	aa, err := ComparePoints(a, b, (*Point).TPOT)
@@ -104,9 +106,9 @@ func TestComparePointsRefuses(t *testing.T) {
 		trim   bool // drop one candidate point
 		err    string
 	}{
-		{"five blocks", 5, nil, false, "at least 12"},
-		{"one block", 1, nil, false, "at least 12"},
-		{"unequal counts", 6, nil, true, "12 baseline and 11 candidate"},
+		{"MinBlocks-1 blocks", MinBlocks - 1, nil, false, fmt.Sprintf("need at least %d", MinBlocks)},
+		{"one block", 1, nil, false, fmt.Sprintf("need at least %d", MinBlocks)},
+		{"unequal counts", MinBlocks, nil, true, fmt.Sprintf("%d baseline and %d candidate", 2*MinBlocks, 2*MinBlocks-1)},
 		{"different prompt set", 6, func(i int, p *Point) {
 			if i == 3 {
 				*p = *testPoint("b", 4, 8, 10*time.Millisecond, 1)
