@@ -1,0 +1,284 @@
+// Logprobcheck compares per-token log-probability records.
+//
+// Usage:
+//
+//	logprobcheck rescore [-gate gate.json] ref.jsonl got.jsonl
+//	logprobcheck zerodiff a.jsonl b.jsonl
+//	logprobcheck firstdiv [-threshold t] ref.jsonl got.jsonl
+//	logprobcheck split3 [-prefill-threshold t] [-decode-threshold t] ref.jsonl prefill.jsonl decode.jsonl
+//	logprobcheck calibrate -o gate.json aa-ref.jsonl aa-got.jsonl [null-ref.jsonl null-got.jsonl ...]
+//	logprobcheck localize [-tol t] ref-trace.json got-trace.json
+//
+// Records are JSONL files of logprob-evidence/v0 records (package
+// github.com/tmc/lib/nvidia/x/nn/logprob); the records of two files are
+// paired in order and must be of the same token sequences. llama-infer
+// writes them: -logprob-rescore teacher-forces recorded sequences
+// through the float64 reference. All records of a file are pooled into
+// one comparison, so statistics are over every scored position; a pooled
+// position is record<<32 | pos.
+//
+// Rescore reports the |Δ log p| summary (N, mean, p99, max, count over
+// the threshold) and, separately, the zero-difference result. A position
+// missing from either record fails. Without -gate the threshold is 0.
+//
+// Calibrate builds a gate from an A/A pair and null replicates of the
+// same N; see logprob.Calibrate.
+//
+// Each mode prints a JSON report on standard output. The exit status is
+// 0 when the comparison passes, 1 when it fails, and 2 on bad input.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/tmc/lib/nvidia/x/nn/logprob"
+)
+
+func main() {
+	pass, err := run(os.Args[1:], os.Stdout)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "logprobcheck: %v\n", err)
+		os.Exit(2)
+	}
+	if !pass {
+		os.Exit(1)
+	}
+}
+
+var errUsage = errors.New("usage: logprobcheck rescore|zerodiff|firstdiv|split3|calibrate|localize [flags] files...")
+
+func run(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 0 {
+		return false, errUsage
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var (
+		gatePath  = fs.String("gate", "", "gate JSON from calibrate")
+		threshold = fs.Float64("threshold", 0, "|Δ log p| threshold")
+		preThr    = fs.Float64("prefill-threshold", 0, "split3: |prefill - ref| threshold")
+		decThr    = fs.Float64("decode-threshold", 0, "split3: |decode - prefill| threshold")
+		tol       = fs.Float64("tol", 0, "localize: activation tolerance")
+		out       = fs.String("o", "", "calibrate: gate JSON to write")
+	)
+	if err := fs.Parse(args[1:]); err != nil {
+		return false, err
+	}
+	files := fs.Args()
+	report := func(v any, pass bool) (bool, error) {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return pass, enc.Encode(v)
+	}
+	switch args[0] {
+	case "rescore":
+		if len(files) != 2 {
+			return false, errUsage
+		}
+		a, err := alignFiles(files[0], files[1])
+		if err != nil {
+			return false, err
+		}
+		gate := logprob.Gate{Threshold: 0, N: len(a.Pairs) + len(a.Missing)}
+		if *gatePath != "" {
+			if gate, err = readGate(*gatePath); err != nil {
+				return false, err
+			}
+		}
+		res, err := gate.Check(a)
+		if err != nil {
+			return false, err
+		}
+		z := logprob.ZeroDiff(a)
+		return report(struct {
+			Tolerance logprob.Result     `json:"tolerance"`
+			ZeroDiff  logprob.ZeroResult `json:"zerodiff"`
+			Gate      logprob.Gate       `json:"gate"`
+		}{res, z, gate}, res.Pass)
+	case "zerodiff":
+		if len(files) != 2 {
+			return false, errUsage
+		}
+		a, err := alignFiles(files[0], files[1])
+		if err != nil {
+			return false, err
+		}
+		z := logprob.ZeroDiff(a)
+		return report(z, z.Pass)
+	case "firstdiv":
+		if len(files) != 2 {
+			return false, errUsage
+		}
+		refs, gots, err := readPair(files[0], files[1])
+		if err != nil {
+			return false, err
+		}
+		type entry struct {
+			Record   int    `json:"record"`
+			Sequence string `json:"sequence,omitempty"`
+			logprob.FirstDivResult
+		}
+		var out []entry
+		pass := true
+		for i := range refs {
+			a, err := logprob.Align(refs[i], gots[i])
+			if err != nil {
+				return false, fmt.Errorf("record %d: %w", i, err)
+			}
+			fd := logprob.FirstDiv(a, *threshold)
+			pass = pass && fd.Pattern == "none"
+			out = append(out, entry{i, refs[i].Sequence.ID, fd})
+		}
+		return report(out, pass)
+	case "split3":
+		if len(files) != 3 {
+			return false, errUsage
+		}
+		recs := make([][]*logprob.Record, 3)
+		for i, f := range files {
+			var err error
+			if recs[i], err = readFile(f); err != nil {
+				return false, err
+			}
+		}
+		if len(recs[1]) != len(recs[0]) || len(recs[2]) != len(recs[0]) {
+			return false, fmt.Errorf("split3: %d, %d and %d records", len(recs[0]), len(recs[1]), len(recs[2]))
+		}
+		var results []*logprob.Split3Result
+		pass := true
+		for i := range recs[0] {
+			r, err := logprob.Split3(recs[0][i], recs[1][i], recs[2][i], *preThr, *decThr)
+			if err != nil {
+				return false, fmt.Errorf("record %d: %w", i, err)
+			}
+			pass = pass && len(r.Missing) == 0 && r.Classes["agree"] == len(r.Rows)
+			results = append(results, r)
+		}
+		return report(results, pass)
+	case "calibrate":
+		if *out == "" || len(files) < 2 || len(files)%2 != 0 {
+			return false, errUsage
+		}
+		var pairs []*logprob.Aligned
+		for i := 0; i < len(files); i += 2 {
+			a, err := alignFiles(files[i], files[i+1])
+			if err != nil {
+				return false, err
+			}
+			pairs = append(pairs, a)
+		}
+		g, err := logprob.Calibrate(pairs[0], pairs[1:]...)
+		if err != nil {
+			return false, err
+		}
+		b, err := json.MarshalIndent(g, "", "  ")
+		if err != nil {
+			return false, err
+		}
+		if err := os.WriteFile(*out, append(b, '\n'), 0o644); err != nil {
+			return false, err
+		}
+		return report(g, true)
+	case "localize":
+		if len(files) != 2 {
+			return false, errUsage
+		}
+		var tr [2][]logprob.Trace
+		for i, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return false, err
+			}
+			if err := json.Unmarshal(b, &tr[i]); err != nil {
+				return false, fmt.Errorf("%s: %w", f, err)
+			}
+		}
+		if len(tr[0]) != len(tr[1]) {
+			return false, fmt.Errorf("localize: %d and %d positions", len(tr[0]), len(tr[1]))
+		}
+		// The earliest position with a divergence, and its blame.
+		for i := range tr[0] {
+			b, err := logprob.Localize(tr[0][i], tr[1][i], *tol)
+			if err != nil {
+				return false, fmt.Errorf("position %d: %w", tr[0][i].Pos, err)
+			}
+			if b.Verdict != "none" {
+				return report(b, false)
+			}
+		}
+		return report(logprob.Blame{Pos: -1, Verdict: "none"}, true)
+	}
+	return false, errUsage
+}
+
+func readFile(name string) ([]*logprob.Record, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	recs, err := logprob.ReadRecords(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if len(recs) == 0 {
+		return nil, fmt.Errorf("%s: no records", name)
+	}
+	return recs, nil
+}
+
+// alignFiles pairs the records of two files in order and pools them into
+// one comparison. Positions of record i are offset by i<<32 so they stay
+// distinct and ordered.
+func alignFiles(refName, gotName string) (*logprob.Aligned, error) {
+	refs, gots, err := readPair(refName, gotName)
+	if err != nil {
+		return nil, err
+	}
+	all := new(logprob.Aligned)
+	for i := range refs {
+		a, err := logprob.Align(refs[i], gots[i])
+		if err != nil {
+			return nil, fmt.Errorf("record %d: %w", i, err)
+		}
+		off := i << 32
+		for _, p := range a.Pairs {
+			p.Pos += off
+			all.Pairs = append(all.Pairs, p)
+		}
+		for _, m := range a.Missing {
+			all.Missing = append(all.Missing, m+off)
+		}
+	}
+	return all, nil
+}
+
+func readPair(refName, gotName string) (refs, gots []*logprob.Record, err error) {
+	if refs, err = readFile(refName); err != nil {
+		return nil, nil, err
+	}
+	if gots, err = readFile(gotName); err != nil {
+		return nil, nil, err
+	}
+	if len(refs) != len(gots) {
+		return nil, nil, fmt.Errorf("%s has %d records, %s has %d", refName, len(refs), gotName, len(gots))
+	}
+	return refs, gots, nil
+}
+
+func readGate(name string) (logprob.Gate, error) {
+	var g logprob.Gate
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return g, err
+	}
+	if err := json.Unmarshal(b, &g); err != nil {
+		return g, fmt.Errorf("%s: %w", name, err)
+	}
+	return g, nil
+}
