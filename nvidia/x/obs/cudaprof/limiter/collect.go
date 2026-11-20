@@ -52,6 +52,10 @@ type Kernel struct {
 	// Run enqueues exactly one kernel launch in the current context.
 	Run func() error
 
+	// Stream is the stream Run launches on, which Collect times with
+	// events recorded on it. Zero is the default stream.
+	Stream driver.Stream
+
 	// Prepare, if set, restores the kernel's inputs before each counter
 	// replay pass, for a kernel that is not idempotent.
 	Prepare func() error
@@ -117,7 +121,7 @@ func Collect(dev *cuda.Device, k Kernel, opt Options) (*Input, error) {
 				return err
 			}
 		}
-		ns, err := timeLaunches(k.Run, opt.Timed)
+		ns, err := timeLaunches(k.Run, k.Stream, opt.Timed)
 		in.Cost.KernelNs = median(ns)
 		return err
 	})
@@ -156,8 +160,9 @@ func describe(dev *cuda.Device, in *Input) error {
 	return nil
 }
 
-// timeLaunches times n launches of run with CUDA events, one at a time.
-func timeLaunches(run func() error, n int) (ns []float64, err error) {
+// timeLaunches times n launches of run on stream with CUDA events, one at a
+// time.
+func timeLaunches(run func() error, stream driver.Stream, n int) (ns []float64, err error) {
 	start, err := driver.NewEvent(driver.EventDefault)
 	if err != nil {
 		return nil, err
@@ -169,13 +174,13 @@ func timeLaunches(run func() error, n int) (ns []float64, err error) {
 	}
 	defer func() { err = errors.Join(err, end.Close()) }()
 	for range n {
-		if err := start.Record(0); err != nil {
+		if err := start.Record(stream); err != nil {
 			return nil, err
 		}
 		if err := run(); err != nil {
 			return nil, err
 		}
-		if err := end.Record(0); err != nil {
+		if err := end.Record(stream); err != nil {
 			return nil, err
 		}
 		if err := end.Synchronize(); err != nil {
@@ -324,7 +329,7 @@ func sample(k Kernel, opt Options, in *Input) (err error) {
 			err = errors.Join(err, session.Close())
 		}
 	}()
-	ns, err := timeLaunches(k.Run, opt.Sampled)
+	ns, err := timeLaunches(k.Run, k.Stream, opt.Sampled)
 	if err != nil {
 		return err
 	}
