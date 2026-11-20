@@ -341,8 +341,13 @@ type StreamConvertOptions struct {
 	InputDir     string
 	OutputDir    string
 	TargetFormat string // "mxfp8" or "bf16"
-	MaxShardMB   int
-	Ring         *StagingRing
+	// Topology is the checkpoint's topology. For mxfp8 it is required:
+	// exactly the tensors its mxfp8 ExpectedTensors marks as block-scaled
+	// are quantized, and the rest (embeddings, output head, norms, MoE
+	// router) are written as bf16.
+	Topology   *Topology
+	MaxShardMB int
+	Ring       *StagingRing
 }
 
 // StreamConvertCheckpoint streams a safetensors directory and writes quantized shards + index.
@@ -354,6 +359,13 @@ func StreamConvertCheckpoint(opts StreamConvertOptions) (ConvertStats, error) {
 	}
 	if opts.MaxShardMB <= 0 {
 		opts.MaxShardMB = 512
+	}
+	var quantize map[string]bool
+	if format == "mxfp8" {
+		var err error
+		if quantize, err = mxfp8TensorNames(opts.Topology); err != nil {
+			return stats, fmt.Errorf("stream convert: %w", err)
+		}
 	}
 	ring := opts.Ring
 	if ring == nil {
@@ -396,7 +408,7 @@ func StreamConvertCheckpoint(opts StreamConvertOptions) (ConvertStats, error) {
 	}
 
 	for _, inPath := range inFiles {
-		if err := convertShard(inPath, format, ring, &stats, appendOutTensor); err != nil {
+		if err := convertShard(inPath, quantize, ring, &stats, appendOutTensor); err != nil {
 			return stats, err
 		}
 	}
@@ -436,9 +448,32 @@ func StreamConvertCheckpoint(opts StreamConvertOptions) (ConvertStats, error) {
 	return stats, nil
 }
 
+// mxfp8TensorNames returns the names of the tensors that t, stored as
+// mxfp8, holds block-scaled.
+func mxfp8TensorNames(t *Topology) (map[string]bool, error) {
+	if t == nil {
+		return nil, errors.New("mxfp8 needs the checkpoint topology")
+	}
+	q := *t
+	q.DType = DTypeMXFP8
+	q.Quant = &QuantSpec{Method: "mxfp8", BlockSize: 32, DataFormat: "e4m3", ScaleFormat: "ue8m0"}
+	specs, err := q.ExpectedTensors(0, 1)
+	if err != nil {
+		return nil, fmt.Errorf("mxfp8 tensors: %w", err)
+	}
+	names := make(map[string]bool)
+	for _, s := range specs {
+		if s.DType == DTypeMXFP8 && !s.IsScale {
+			names[s.Name] = true
+		}
+	}
+	return names, nil
+}
+
 // convertShard converts every tensor of the safetensors file inPath, in name
-// order, passing each output tensor to emit.
-func convertShard(inPath, format string, ring *StagingRing, stats *ConvertStats, emit func(safetensors.Tensor)) error {
+// order, passing each output tensor to emit. Tensors named in quantize
+// become mxfp8 data and scale tensors; the rest become bf16.
+func convertShard(inPath string, quantize map[string]bool, ring *StagingRing, stats *ConvertStats, emit func(safetensors.Tensor)) error {
 	f, err := safetensors.Open(inPath)
 	if err != nil {
 		return fmt.Errorf("stream convert: %w", err)
@@ -461,14 +496,16 @@ func convertShard(inPath, format string, ring *StagingRing, stats *ConvertStats,
 		}
 
 		elems := numElements(info.Shape)
-		is2DWeight := len(info.Shape) >= 2 && elems >= 32 && (info.Shape[len(info.Shape)-1]%32 == 0)
 
 		f32Vals, err := decodeTensorToF32(rawBytes, string(info.Dtype), elems)
 		if err != nil {
 			return fmt.Errorf("stream convert decode %s: %w", name, err)
 		}
 
-		if format == "mxfp8" && is2DWeight {
+		if quantize[name] {
+			if len(info.Shape) != 2 || info.Shape[1]%32 != 0 {
+				return fmt.Errorf("stream convert %s: shape %v is not a matrix with rows of 32-element blocks", name, info.Shape)
+			}
 			qData, qScales, err := QuantizeBlock32MXFP8(f32Vals)
 			if err != nil {
 				return err
@@ -794,6 +831,7 @@ func runQuantizeCmd(args []string, stdout, stderr io.Writer) error {
 	outDir := fs.String("out", "", "output safetensors checkpoint directory")
 	format := fs.String("format", "mxfp8", "target format: mxfp8 or bf16")
 	shardMB := fs.Int("shard-mb", 512, "maximum output shard size in MiB")
+	configPath := fs.String("config", "", "topology or config.json for the checkpoint (default: -in/config.json)")
 	syntheticDemo := fs.Bool("synthetic-demo", false, "run self-contained synthetic MXFP8 quantization & SNR demo")
 
 	if err := fs.Parse(args); err != nil {
@@ -849,10 +887,15 @@ func runQuantizeCmd(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("quantize: both -in and -out are required unless -synthetic-demo is set")
 	}
 
+	topo, err := LoadCheckpointTopology(*inDir, *configPath)
+	if err != nil {
+		return fmt.Errorf("quantize: %w", err)
+	}
 	stats, err := StreamConvertCheckpoint(StreamConvertOptions{
 		InputDir:     *inDir,
 		OutputDir:    *outDir,
 		TargetFormat: *format,
+		Topology:     topo,
 		MaxShardMB:   *shardMB,
 	})
 	if err != nil {

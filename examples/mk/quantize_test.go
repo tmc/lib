@@ -188,10 +188,18 @@ func TestStreamConvertAndParallelRankLoad(t *testing.T) {
 		t.Fatalf("NewStagingRing: %v", err)
 	}
 
+	topo := &Topology{
+		HiddenSize: 128, IntermediateSize: 64, NumLayers: 1,
+		NumAttentionHeads: 4, NumKeyValueHeads: 4, HeadDim: 32, VocabSize: 256,
+		DType: DTypeBF16, Activation: ActSiLU,
+		Layers: []LayerSpec{{Index: 0, Attn: AttnFull, FFN: FFNMoE}},
+		MoE:    &MoESpec{NumExperts: 8, TopK: 2, ExpertInterSize: 64, Score: ScoreSoftmax, RouteScale: 1},
+	}
 	cStats, err := StreamConvertCheckpoint(StreamConvertOptions{
 		InputDir:     inDir,
 		OutputDir:    outDir,
 		TargetFormat: "mxfp8",
+		Topology:     topo,
 		MaxShardMB:   1,
 		Ring:         ring,
 	})
@@ -292,5 +300,76 @@ func TestCheckpointRawHeaders(t *testing.T) {
 	}
 	if _, err := checkpointRawHeaders(dir); err == nil {
 		t.Fatal("checkpointRawHeaders accepted overlapping tensors")
+	}
+}
+
+// TestQuantizeKeepsEmbeddingsBF16 checks that mxfp8 conversion quantizes
+// exactly the tensors ExpectedTensors holds block-scaled: the embedding,
+// output head and norms stay bf16 with no scale tensors, and the result
+// matches the mxfp8 topology's expected tensors.
+func TestQuantizeKeepsEmbeddingsBF16(t *testing.T) {
+	topo, err := PresetTopology("small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	topo.TieWordEmbeddings = false
+	topo.DType, topo.Quant = DTypeBF16, nil
+	in, out := filepath.Join(t.TempDir(), "in"), filepath.Join(t.TempDir(), "out")
+	if err := WriteSyntheticCheckpointDir(in, topo, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StreamConvertCheckpoint(StreamConvertOptions{InputDir: in, OutputDir: out, TargetFormat: "mxfp8", Topology: topo}); err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]safetensors.Dtype)
+	files, err := discoverSafetensorsFiles(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		f, err := safetensors.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ti := range f.Tensors {
+			got[ti.Name] = ti.Dtype
+		}
+		f.Close()
+	}
+	for _, name := range []string{"model.embed_tokens.weight", "lm_head.weight", "model.norm.weight"} {
+		if got[name] != safetensors.BF16 {
+			t.Errorf("%s: dtype %q, want BF16", name, got[name])
+		}
+		if _, ok := got[name+"_scale"]; ok {
+			t.Errorf("%s has a scale tensor", name)
+		}
+	}
+	q := *topo
+	q.DType = DTypeMXFP8
+	q.Quant = &QuantSpec{Method: "mxfp8"}
+	want, err := q.ExpectedTensors(0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range want {
+		d, ok := got[s.Name]
+		switch {
+		case !ok:
+			t.Errorf("expected tensor %s missing", s.Name)
+		case s.DType == DTypeMXFP8 && !s.IsScale && d != safetensors.F8E4M3:
+			t.Errorf("%s: dtype %q, want F8_E4M3", s.Name, d)
+		case s.DType == DTypeBF16 && d != safetensors.BF16:
+			t.Errorf("%s: dtype %q, want BF16", s.Name, d)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("%d tensors written, %d expected", len(got), len(want))
+	}
+}
+
+func TestQuantizeNeedsTopology(t *testing.T) {
+	_, err := StreamConvertCheckpoint(StreamConvertOptions{InputDir: t.TempDir(), OutputDir: t.TempDir(), TargetFormat: "mxfp8"})
+	if err == nil || !strings.Contains(err.Error(), "topology") {
+		t.Errorf("mxfp8 without a topology: err = %v", err)
 	}
 }
