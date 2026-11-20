@@ -62,3 +62,48 @@ G17-failed-post-parity-accepted	x/host/receipt/validate.go	\tcase p.Passed != p.
 G18-retiming-post-parity-ignored	x/host/receipt/verify.go	ppOK := pp != nil && pp.Checked >= 1 && pp.Passed == pp.Checked	ppOK := true
 G19-digest-drops-post-parity	x/host/receipt/receipt.go	\t\t"post_parity":         "random_timed_candidate_launches",\n\t}	\t}
 G20-reset-not-required	x/host/receipt/validate.go	\tif !t.PersistenceReset {\n\t\treturn errors.New("timing.persistence_reset is not set")	\tif false {\n\t\treturn errors.New("timing.persistence_reset is not set")
+A-M17-naive-sum	x/host/receipt/grade.go	sum.add(d)	sum.partials = []float64{sum.sum() + d}
+A-M18-double-rounding	x/host/receipt/tensor.go	return roundBinary(x, 8, 7), nil	return roundBinary(float64(float32(x)), 8, 7), nil
+A-M19-nan-margin-not-tie	x/host/receipt/grade.go	return nil, fmt.Errorf("case %s: mask %s: NaN %s at element %d", id, m.Name, m.From, j)	_ = j
+A-fused-tolerance	x/host/receipt/grade.go	tol := float64(g.rtol*scale) + g.atol	tol := math.FMA(g.rtol, scale, g.atol)
+A-rtol-ref-under-cand	x/host/receipt/grade.go	refScale := g.p.Compare.Formula == FormulaAllcloseRtolRef	refScale := true
+A-inf-margin-is-tie	x/host/receipt/grade.go	el[i] = src.v[k] < m.Threshold	el[i] = src.v[k] < m.Threshold || math.IsInf(src.v[k], 1)
+A-nonfinite-not-bad	x/host/receipt/grade.go	m.Bad++\n\t\t\tm.Nonfinite++	m.Nonfinite++
+A-jcs-codepoint-sort	x/host/receipt/jcs.go	return slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b)))	_ = utf16.Encode; return strings.Compare(a, b)
+A-upper-median	x/host/receipt/inputs.go	shift := round(k * absmax[(len(absmax)-1)/2])	shift := round(k * absmax[len(absmax)/2])
+A-ops-ignore-compute	x/host/receipt/inputs.go	round = func(v float64) float64 { return float64(float32(v)) }	round = func(v float64) float64 { return v }
+A-M5-skip-invariant	x/host/receipt/inputs.go	add(field, a.SHA256 == o.SHA256, o.SHA256	add(field, true, o.SHA256
+A-M4-skip-transform	x/host/receipt/inputs.go	add("inputs."+id+"."+v.Name, obs == v.SHA256,	add("inputs."+id+"."+v.Name, true,
+A-M16-skip-port-digest	x/host/receipt/subject.go	Agree: got == sha256, Recorded: sha256,	Agree: true, Recorded: sha256,
+A-M16-skip-original	x/host/receipt/subject.go	if got := DigestBytes(original); got != a.Original.SHA256 {	if got := DigestBytes(original); false {
+A-skip-max-fraction	x/host/receipt/parity.go	if rg.Excluded && rg.MaxFraction != nil && gc.excluded[rg.Name] > *rg.MaxFraction {	if rg.Excluded && rg.MaxFraction != nil && gc.excluded[rg.Name] > 2 {
+A-count-non-discriminating	x/host/receipt/parity.go	if gc.discriminating {	if gc.discriminating || true {
+A-accept-control-reference	x/host/receipt/parity.go	return fmt.Errorf("control %s case %s output is oracle %s's %s", ctl.ID, caseID, o.ID, or.Name)	_ = or
+A-M2-refutes-any-fail	x/host/receipt/parity.go	if pc == nil || pc.Verdict != Fail || !pc.Discriminating {	if pc == nil || pc.Verdict != Fail {
+A-M8-cross-check-optional	x/host/receipt/parity.go	return fmt.Errorf("%s.oracles: no verdict for cross-check oracle %s", f, o.ID)	continue
+A-M9-must-pass-ignored	x/host/receipt/parity.go	if ctl.MustPass == nil || !*ctl.MustPass {	if false {
+A-M12-exact-unchecked	x/host/receipt/parity.go	if m := pc.Metrics[name]; m.Bad != 0 || m.MaxAbs != 0 {	if m := pc.Metrics[name]; false && m.Bad != 0 {
+A-M13-pass-allowed	x/host/receipt/parity.go	if ev.candidate.isRun() && ev.parity.Verdict == ParityPass {	if false {
+A-oracle-disagreement-ignored	x/host/receipt/parity.go	gc.disagree = append(gc.disagree, SubjectCandidate+" under "+o.ID)	_ = o
+A-detection-skip-plant	x/host/receipt/parity.go	r, err := RoundTo(dt, x*f)	r, err := RoundTo(dt, x+0*f)
+A-rerun-skip-bound	x/host/receipt/parity.go	return worst <= b.MaxAbs, fmt.Sprintf("max |diff| %g (bound %g)", worst, b.MaxAbs), nil	return true, fmt.Sprintf("max |diff| %g (bound %g)", worst, b.MaxAbs), nil
+A-rerun-skip-mask-rows	x/host/receipt/parity.go	add(fmt.Sprintf("parity.masks.%s.%s", m.Name, id), n <= o.RerunMaskRows,	add(fmt.Sprintf("parity.masks.%s.%s", m.Name, id), n >= 0,
+A-rerun-control-unchecked	x/host/receipt/parity.go	add("parity.controls."+ctl.ID+"."+gc.id, v == Pass && otherOracle(gc.disagree, ctl.ID) == "",	add("parity.controls."+ctl.ID+"."+gc.id, v != "",
+A-rerun-refutes-primary-only	x/host/receipt/parity.go	failsAll = failsAll && v == Fail	failsAll = failsAll || v == Fail
+A-rerun-driver-unchecked	x/host/receipt/parity.go	add("subjects."+s.id+".driver", run.Driver == s.s.DriverSHA256,	add("subjects."+s.id+".driver", true,
+A-gate-drops-spec	x/host/receipt/parity.go	"spec": spec,	"spec": nil,
+A-recomputed-as-refuted	x/host/receipt/verifyparity.go	case pv.ran && p.Verdict == ParityFail && len(p.Refutes) > 0:	case (pv.ran || pv.recomputed) && p.Verdict == ParityFail && len(p.Refutes) > 0:
+A-refuted-without-fail	x/host/receipt/verifyparity.go	case pv.ran && p.Verdict == ParityFail && len(p.Refutes) > 0:	case pv.ran && p != nil:
+A-rerun-regrades-all	x/host/receipt/parity.go	if len(p.Refutes) == 0 {\n\t\t// gradeCases	if false {\n\t\t// gradeCases
+A-missing-blob-recomputes	x/host/receipt/verifyparity.go	pv.recomputed = len(pv.missing) == 0	pv.recomputed = true
+A-static-ignores-missing-outputs	x/host/receipt/verifyparity.go	if !complete {\n\t\treturn nil\n\t}	if !complete && false {\n\t\treturn nil\n\t}
+A-driver-unchecked	x/host/receipt/verifyparity.go	driver == a.DriverSHA256, a.DriverSHA256, driver,	true, a.DriverSHA256, driver,
+A-env-digest-unchecked	x/host/receipt/verifyparity.go	if err == nil && DigestBytes(data) != d {	if false {
+A-withheld-check-passes	x/host/receipt/validate.go	if v == ParityPass {\n\t\treturn Pass	if v != ParityFail {\n\t\treturn Pass
+A-sections-unscanned	x/host/receipt/validate.go	if err := scanSection(sec.name, sec.v); err != nil {	if err := scanSection(sec.name, sec.v); false && err != nil {
+A-parity-and-correctness	x/host/receipt/validate.go	case r.Correctness != nil && r.Parity != nil:	case false:
+A-timing-without-baseline	x/host/receipt/validate.go	} else if r.Timing != nil || r.EndToEnd != nil {	} else if false {
+A-timing-on-run-candidate	x/host/receipt/validate.go	if r.Candidate.isRun() && r.Timing != nil {	if false && r.Candidate.isRun() && r.Timing != nil {
+A-v0-digest-for-parity	x/host/receipt/receipt.go	if r.Parity != nil {\n\t\t\td, err := ParityGateDigest(r)	if false {\n\t\t\td, err := ParityGateDigest(r)
+A-step3b-skipped	x/host/receipt/verifyparity.go	res, err := CheckInputs(pv.ev.inputs, pv.b, cases)	res, err := CheckInputs(pv.ev.inputs, pv.b, nil)
+A-port-unchecked	x/host/receipt/verifyparity.go	for _, f := range CheckPort(s.ID, a.SHA256, a.RunFields, orig) {	for _, f := range CheckPort(s.ID, a.SHA256, a.RunFields, orig)[:0] {

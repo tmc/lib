@@ -556,3 +556,54 @@ over $n = 2^{26} = 67{,}108{,}864$ `float32` elements (`warmup=20`,
 | Run 2 (`gpu-lock cudabin verify`, clean dir on `linux/arm64` GB10) | Exit `0` (`verify: AGREE`): 37/37 fields agree; independent paired-timing run measured `3644.93 us` vs `3493.26 us`, median speedup `1.0435x`, 95% CI `[1.0423, 1.0441]` $\ge 1.02$ |
 | Run 3 (`cudabin verify -static`, `darwin/arm64` CPU-only host, no GPU, no `nvdisasm`, no `.sass` files) | Exit `0` (`verify: AGREE`): 30/30 static/schema/digest/ELF/SASS fields agree (`skipped: device-parity, paired-timing (mode=static)`); running without `-static` exits `2`; swapped cubins, flipped `verdict`, widened `ci95`, and tampered ELF register counts exit `1` (`DISAGREE`). Run with the v0 verifier; v1 prints `timing unverified (static)` for this run, because static mode did not re-time |
 
+
+---
+
+## 8. Refutation Receipts (Parity Sections)
+
+A refutation receipt records that a published kernel fails its own
+correctness contract on named inputs. It replaces `correctness` with a
+`parity` section graded from tensor bytes, and adds `inputs`, `oracles`,
+`oracle_agreement`, `controls`, `claim_scope` and, optionally, `claim`. The
+full contract is the slice-1 spec (SLICE1); this section lists what the Go
+package implements.
+
+- **Subjects.** A candidate or control with `"kind": "program"` and
+  `"replay": "run"` is a program the verifier runs through its own embedded
+  driver. It carries `runtime`, `driver_sha256`, `entry`, `init`, `env`
+  (required, even when empty) and `process`. A ported subject also carries
+  `original` and `port`. A program subject carries no `kernel` or `launch`.
+  The `baseline` is optional. Without one, there may be no `timing` and no
+  `end_to_end`.
+- **Bundle.** Inputs, oracle outputs and subject outputs are blobs named by
+  digest in a content-addressed directory (`blobs/sha256/<hex>`, next to the
+  receipt by default). Files with `"source": "environment"` (authors'
+  originals and reference oracles) are supplied by the verifier.
+- **Grading** is normative f64 arithmetic: an unfused tolerance
+  `float64(rtol*|c|) + atol`, exactly rounded sums (Shewchuk), and a single
+  RNE rounding for `@dtype`. Its id, `f64_unfused_fsum_v1`, is in the gate
+  digest.
+- **Gate digest.** With `parity`, the `device-parity` definition digest is
+  gate version 2: `GateDefinitionDigest("device-parity", params)` with
+  `gate_version="2"`, `grading`, and JCS (RFC 8785) digests of `inputs`,
+  `oracles` with `oracle_agreement`, the verdict-deciding spec (everything
+  in `parity` but the recorded results and `detection.e_min`), the subjects
+  (`candidate`, `controls`) and `claim_scope`. Each JCS digest covers the
+  parsed Go section re-encoded, not the producer's bytes. `claim` is
+  informational and not under the digest. Without `parity` the v0 map is
+  unchanged.
+- **Verdict.** `parity.verdict` is `PASS`, `FAIL` or `WITHHELD`
+  (`oracle_disagreement`, `exclusion_bound` or `non_discriminating`). The
+  `device-parity` check is `PASS` iff it is `PASS`. `PASS` is forbidden for a
+  run-only candidate. `refutes` lists the discriminating failing cases and
+  is non-empty exactly when the verdict is `FAIL`.
+
+`RecordParity` fills a section's recorded results from a bundle, and
+`ParityGateDigest` gives its definition digest. A producer runs both after
+writing the evidence.
+
+```bash
+# Recompute every recorded result from the bundle on any machine, no GPU:
+cudabin verify -static -env site-checkout/ nsa.receipt.json
+# -> verify: AGREE (receipt=FAIL, parity recomputed from stored outputs (not re-run)) scope: ...
+```

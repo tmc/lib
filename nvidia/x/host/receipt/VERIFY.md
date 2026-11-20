@@ -244,6 +244,57 @@ rewritten together) passes steps 1–3. With the score files it is caught,
 because the statistics are recomputed from them. Without them the claim is
 `unverified`.
 
+## Parity
+
+A receipt with a `parity` section (README §8) is a refutation receipt. Its
+correctness claim has two statuses besides `unverified` and `not_claimed`:
+
+| Status | What this verify did |
+|---|---|
+| `unverified` | no bundle, or the bundle lacks blobs a full recompute needs (listed under `missing`), or the verifier has no embedded driver to check `driver_sha256` against |
+| `recomputed` | recomputed every recorded metric, mask, discrimination flag, `exact`, comparative and `detection` value from the bundle's stored outputs, with no GPU, and every one agreed exactly. Nothing was re-run |
+| `refuted` | also re-ran every oracle, the candidate and every control through its own driver, on the cases in `refutes`: every refuted case failed in some call under every oracle, every control passed it in every call, `comparative` held, every re-run oracle output was within `rerun_bound` and every fresh mask within `rerun_mask_rows`, and every port re-applied |
+
+Only a re-run of a `FAIL` section with refuted cases gives `refuted`. A
+re-run of a `WITHHELD` section gives at most `recomputed`.
+
+Steps, in VERIFY order (SLICE1 §10):
+
+- Step 1: the program, original, oracle-program and driver digests. A
+  ported subject's `sha256` is checked by re-applying its port to the
+  original (`subjects.<id>.port`); an unported one must be in the bundle.
+  The driver must equal the verifier's embedded driver
+  (`subjects.<id>.driver`).
+- Step 2: `Validate` (SLICE1 §9). Step 3: the gate digest, version 2.
+- Step 3b: every case whose input blobs are present is re-derived:
+  normative transforms (`inputs.<case>.<tensor>`) and invariants
+  (`inputs.<case>.invariants[i]`).
+- Recompute: when every stored output is present, the recorded results are
+  recomputed (`parity.cases.<id>...`, `parity.verdict`, `parity.counts`,
+  `parity.detection.e_min.<case>`).
+- Step 4: with a `ParityRunner` (plain verify), the re-run checks above:
+  `parity.refutes.<case>`, `parity.controls.<id>.<case>`,
+  `oracles.<id>.<case>.<output>` (`rerun_bound`), `parity.masks.<mask>.<case>`,
+  `parity.comparative.<case>`, `parity.cases.<id>.excluded.<region>`.
+
+Errors (exit 2), never a FAIL: a crash, timeout, missing output or runtime
+mismatch on re-run, a NaN tie margin (named by case and element), a present
+blob or environment file whose bytes do not match its digest, and a re-run
+without the input blobs of a refuted case.
+
+The AGREE line of a `FAIL` receipt states the status, not a speedup:
+`refuted on <device>: N cases` or `parity recomputed from stored outputs
+(not re-run)`, followed by `scope: <claim_scope.statement>`. The report
+derives the claim assessment, always qualified by the parity device:
+`contract_failed_here (on NVIDIA GB10)`. A receipt never adjudicates a claim
+on another device class. `detection:` lines give each detection case's
+`e_min`, or `no detection power` when no planted error up to `max_e` is
+seen.
+
+`-static` on a minimal bundle (no oracle outputs) gives `unverified` and
+names the missing blobs. Plain verify on the same bundle can still give
+`refuted`, because the fresh outputs decide.
+
 ## Consistency predicates
 
 `timing` is consistent iff all of:
@@ -340,6 +391,15 @@ For the Lean model of the decision:
 - SHA-256, the canonical gate-digest encoding, and RFC 3339 parsing are inputs
   to the model, not modelled.
 
+- For parity receipts (SLICE1 §0): which kernels a program ran per case
+  (`code_path_recorded: false`), the leaderboard's process model (slice 1
+  runs one process per case), and that `-static`'s pinned outputs came from
+  the programs: a forged tie margin or relabelled outputs recompute
+  consistently, which is why `-static` gives only `recomputed`. The runtime
+  (Python, torch, the CUDA toolkit) is the verifier's; the receipt pins its
+  versions. A `PASS` parity verdict on a program is not claimable in slice 1,
+  because a program can hide a call to a reference.
+
 - Whether quality scores are true. Score files are tied to the receipt by
   digest and the statistics are recomputed from them, but the scores
   themselves are re-checked only by re-running the evaluation.
@@ -406,3 +466,8 @@ follows.
     launches; a candidate that fails one gets a FAIL receipt at
     `device-parity` with no timing section. A re-timing `verify` reports a
     `timing.post_parity` field.
+14. Optional slice-1 sections (`inputs`, `oracles`, `oracle_agreement`,
+    `controls`, `claim_scope`, `claim`, `parity`), program subjects
+    (`kind: "program"`), an optional `baseline`, and correctness statuses
+    `recomputed` and `refuted`. Receipts without them serialize, verify and
+    print as before. `cudabin verify` gains `-blobs` and `-env`.
