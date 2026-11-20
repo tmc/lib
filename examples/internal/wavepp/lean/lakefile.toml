@@ -1,0 +1,11 @@
+name = "wavepp"
+version = "0.1.0"
+defaultTargets = ["WavePP", "wavepptrace"]
+
+[[lean_lib]]
+name = "WavePP"
+leanOptions = { autoImplicit = false }
+
+[[lean_exe]]
+name = "wavepptrace"
+root = "WavePPTrace"

@@ -1,0 +1,434 @@
+maxreuse 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 2
+suffix 3
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+maxreuse 7
+suffix 8
+suffix 7
+suffix 6
+suffix 5
+suffix 2
+maxreuse 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 2
+suffix 3
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+maxreuse 6
+suffix 7
+suffix 6
+suffix 5
+suffix 4
+suffix 1
+maxreuse 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 2
+suffix 3
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+maxreuse 5
+suffix 6
+suffix 5
+suffix 4
+suffix 3
+suffix 0
+maxreuse 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 2
+suffix 3
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+maxreuse 5
+suffix 6
+suffix 5
+suffix 4
+suffix 3
+suffix 0
+maxreuse 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 0
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 1
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+suffix 0
+maxreuse 2
+suffix 3
+suffix 2
+suffix 1
+suffix 0
+suffix 0
+maxreuse 5
+suffix 6
+suffix 5
+suffix 4
+suffix 3
+suffix 0
+reconcile_step 0 1
+reconcile_step 4 1
+reconcile_step 3 0
+reconcile_step 2 0
+reconcile_step 2 0
+reconcile_step 1 0
+reconcile_step 3 1
+reconcile 4 1
+reconcile 3 2
+reconcile 0 4
+reconcile 0 6
+reconcile 0 9
+reconcile 6 1
+reconcile 4 3
+reconcile 0 6
+reconcile 0 1
+reconcile 0 2
+reconcile 0 1
+reconcile 0 4
+reconcile 4 1
+reconcile 0 2
+reconcile 0 7
+reconcile 2 1
+reconcile 3 1
+reconcile 0 2
+reconcile 1 2
+reconcile 0 1
+reconcile 3 2
+reconcile 2 1
+reconcile 0 2
+reconcile 3 1
+reconcile 2 2
+reconcile 1 1
+reconcile 0 1
+reconcile 0 1
+reconcile 6 1
+reconcile 0 2
+reconcile 0 2
+reconcile 0 1
+reconcile 0 2
+reconcile 6 2
+reconcile 0 2
+reconcile 0 9
+reconcile 0 1
+reconcile 0 6
+reconcile 0 3
+reconcile 0 3
+reconcile 8 2
+reconcile 0 5
+reconcile 0 1
+reconcile 0 3
+reconcile 0 2
+reconcile 0 2
+reconcile 4 1
+reconcile 0 4
+reconcile 0 3
+reconcile 0 2
+reconcile 0 4
+reconcile 0 2
+reconcile 4 3
+reconcile 0 1
+reconcile 0 6
+reconcile 0 3
+reconcile 9 2
+reconcile 0 1
+reconcile 0 2
+reconcile 0 2
+init s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=4/fesc=0/vesc=0/cached=0/cov=4/adm=0
+admit 1 reject s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=4/fesc=0/vesc=0/cached=0/cov=4/adm=0
+admit 2 ok e=0 suf=3 r=1 s0:free=6/fesc=3/vesc=0/cached=0/cov=6/adm=3 s1:free=4/fesc=3/vesc=0/cached=0/cov=4/adm=3
+materialize 2 0 ok s0:free=3/fesc=0/vesc=0/cached=0/cov=3/adm=0 s1:free=4/fesc=3/vesc=0/cached=0/cov=4/adm=3
+materialize 2 1 ok s0:free=3/fesc=0/vesc=0/cached=0/cov=3/adm=0 s1:free=1/fesc=0/vesc=0/cached=0/cov=1/adm=0
+finish 2 ok s0:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s1:free=2/fesc=0/vesc=0/cached=2/cov=2/adm=0
+admit 3 ok e=2 suf=1 r=1 s0:free=4/fesc=1/vesc=0/cached=2/cov=4/adm=1 s1:free=2/fesc=1/vesc=0/cached=2/cov=2/adm=1
+materialize 3 0 ok s0:free=3/fesc=0/vesc=0/cached=2/cov=3/adm=0 s1:free=2/fesc=1/vesc=0/cached=2/cov=2/adm=1
+cancel 3 ok s0:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s1:free=2/fesc=0/vesc=0/cached=2/cov=2/adm=0
+admit 4 ok e=2 suf=1 r=1 s0:free=4/fesc=1/vesc=0/cached=2/cov=4/adm=1 s1:free=2/fesc=1/vesc=0/cached=2/cov=2/adm=1
+materialize 4 0 ok s0:free=3/fesc=0/vesc=0/cached=2/cov=3/adm=0 s1:free=2/fesc=1/vesc=0/cached=2/cov=2/adm=1
+materialize 4 1 ok s0:free=3/fesc=0/vesc=0/cached=2/cov=3/adm=0 s1:free=1/fesc=0/vesc=0/cached=2/cov=1/adm=0
+finish 4 ok s0:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s1:free=2/fesc=0/vesc=0/cached=2/cov=2/adm=0
+evict_tree 2 ok s0:free=5/fesc=0/vesc=0/cached=1/cov=5/adm=0 s1:free=3/fesc=0/vesc=0/cached=1/cov=3/adm=0
+evict_tree 1 ok s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=4/fesc=0/vesc=0/cached=0/cov=4/adm=0
+init s0:free=8/fesc=0/vesc=0/cached=0/cov=8/adm=0 s1:free=4/fesc=0/vesc=0/cached=0/cov=4/adm=0
+admit 1 ok e=0 suf=3 r=1 s0:free=8/fesc=3/vesc=0/cached=0/cov=8/adm=3 s1:free=4/fesc=3/vesc=0/cached=0/cov=4/adm=3
+materialize 1 0 ok s0:free=5/fesc=0/vesc=0/cached=0/cov=5/adm=0 s1:free=4/fesc=3/vesc=0/cached=0/cov=4/adm=3
+materialize 1 1 ok s0:free=5/fesc=0/vesc=0/cached=0/cov=5/adm=0 s1:free=1/fesc=0/vesc=0/cached=0/cov=1/adm=0
+finish 1 ok s0:free=6/fesc=0/vesc=0/cached=2/cov=6/adm=0 s1:free=2/fesc=0/vesc=0/cached=2/cov=2/adm=0
+evict_stage 1 2 ok s0:free=6/fesc=0/vesc=0/cached=2/cov=6/adm=0 s1:free=3/fesc=0/vesc=0/cached=1/cov=3/adm=0
+admit 2 ok e=1 suf=2 r=2 s0:free=6/fesc=2/vesc=0/cached=2/cov=6/adm=2 s1:free=3/fesc=2/vesc=0/cached=1/cov=3/adm=2
+materialize 2 0 ok s0:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s1:free=3/fesc=2/vesc=0/cached=1/cov=3/adm=2
+materialize 2 1 ok s0:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s1:free=1/fesc=0/vesc=0/cached=1/cov=1/adm=0
+finish 2 ok s0:free=6/fesc=0/vesc=0/cached=2/cov=6/adm=0 s1:free=2/fesc=0/vesc=0/cached=2/cov=2/adm=0
+evict_tree 2 ok s0:free=7/fesc=0/vesc=0/cached=1/cov=7/adm=0 s1:free=3/fesc=0/vesc=0/cached=1/cov=3/adm=0
+evict_tree 1 ok s0:free=8/fesc=0/vesc=0/cached=0/cov=8/adm=0 s1:free=4/fesc=0/vesc=0/cached=0/cov=4/adm=0
+init s0:free=8/fesc=0/vesc=0/cached=0/cov=8/adm=0 s1:free=5/fesc=0/vesc=0/cached=0/cov=5/adm=0
+admit 1 ok e=0 suf=2 r=1 s0:free=8/fesc=2/vesc=0/cached=0/cov=8/adm=2 s1:free=5/fesc=2/vesc=0/cached=0/cov=5/adm=2
+materialize 1 0 ok s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=5/fesc=2/vesc=0/cached=0/cov=5/adm=2
+materialize 1 1 ok s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=3/fesc=0/vesc=0/cached=0/cov=3/adm=0
+finish 1 ok s0:free=7/fesc=0/vesc=0/cached=1/cov=7/adm=0 s1:free=4/fesc=0/vesc=0/cached=1/cov=4/adm=0
+admit 2 ok e=0 suf=2 r=1 s0:free=7/fesc=2/vesc=0/cached=1/cov=7/adm=2 s1:free=4/fesc=2/vesc=0/cached=1/cov=4/adm=2
+materialize 2 0 ok s0:free=5/fesc=0/vesc=0/cached=1/cov=5/adm=0 s1:free=4/fesc=2/vesc=0/cached=1/cov=4/adm=2
+materialize 2 1 ok s0:free=5/fesc=0/vesc=0/cached=1/cov=5/adm=0 s1:free=2/fesc=0/vesc=0/cached=1/cov=2/adm=0
+finish 2 ok s0:free=6/fesc=0/vesc=0/cached=2/cov=6/adm=0 s1:free=3/fesc=0/vesc=0/cached=2/cov=3/adm=0
+admit 3 ok e=0 suf=2 r=1 s0:free=6/fesc=2/vesc=0/cached=2/cov=6/adm=2 s1:free=3/fesc=2/vesc=0/cached=2/cov=3/adm=2
+materialize 3 0 ok s0:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s1:free=3/fesc=2/vesc=0/cached=2/cov=3/adm=2
+materialize 3 1 ok s0:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s1:free=1/fesc=0/vesc=0/cached=2/cov=1/adm=0
+finish 3 ok s0:free=5/fesc=0/vesc=0/cached=3/cov=5/adm=0 s1:free=2/fesc=0/vesc=0/cached=3/cov=2/adm=0
+admit 4 ok e=0 suf=3 r=1 s0:free=5/fesc=3/vesc=0/cached=3/cov=5/adm=3 s1:free=2/fesc=2/vesc=1/cached=3/cov=3/adm=3
+admit 5 ok e=1 suf=1 r=1 s0:free=5/fesc=4/vesc=0/cached=3/cov=5/adm=4 s1:free=2/fesc=2/vesc=2/cached=3/cov=4/adm=4
+materialize 5 1 ok s0:free=5/fesc=4/vesc=0/cached=3/cov=5/adm=4 s1:free=2/fesc=2/vesc=1/cached=2/cov=3/adm=3
+materialize 4 0 ok s0:free=2/fesc=1/vesc=0/cached=3/cov=2/adm=1 s1:free=2/fesc=2/vesc=1/cached=2/cov=3/adm=3
+materialize 5 0 ok s0:free=1/fesc=0/vesc=0/cached=3/cov=1/adm=0 s1:free=2/fesc=2/vesc=1/cached=2/cov=3/adm=3
+materialize 4 1 ok s0:free=1/fesc=0/vesc=0/cached=3/cov=1/adm=0 s1:free=0/fesc=0/vesc=0/cached=1/cov=0/adm=0
+finish 4 ok s0:free=2/fesc=0/vesc=0/cached=5/cov=2/adm=0 s1:free=1/fesc=0/vesc=0/cached=3/cov=1/adm=0
+finish 5 ok s0:free=3/fesc=0/vesc=0/cached=5/cov=3/adm=0 s1:free=2/fesc=0/vesc=0/cached=3/cov=2/adm=0
+evict_tree 2 ok s0:free=4/fesc=0/vesc=0/cached=4/cov=4/adm=0 s1:free=2/fesc=0/vesc=0/cached=3/cov=2/adm=0
+evict_tree 3 ok s0:free=5/fesc=0/vesc=0/cached=3/cov=5/adm=0 s1:free=2/fesc=0/vesc=0/cached=3/cov=2/adm=0
+evict_tree 1 ok s0:free=6/fesc=0/vesc=0/cached=2/cov=6/adm=0 s1:free=3/fesc=0/vesc=0/cached=2/cov=3/adm=0
+evict_tree 5 ok s0:free=7/fesc=0/vesc=0/cached=1/cov=7/adm=0 s1:free=4/fesc=0/vesc=0/cached=1/cov=4/adm=0
+evict_tree 4 ok s0:free=8/fesc=0/vesc=0/cached=0/cov=8/adm=0 s1:free=5/fesc=0/vesc=0/cached=0/cov=5/adm=0
+init s0:free=8/fesc=0/vesc=0/cached=0/cov=8/adm=0 s1:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s2:free=3/fesc=0/vesc=0/cached=0/cov=3/adm=0
+admit 1 ok e=0 suf=2 r=1 s0:free=8/fesc=2/vesc=0/cached=0/cov=8/adm=2 s1:free=6/fesc=2/vesc=0/cached=0/cov=6/adm=2 s2:free=3/fesc=2/vesc=0/cached=0/cov=3/adm=2
+materialize 1 0 ok s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=6/fesc=2/vesc=0/cached=0/cov=6/adm=2 s2:free=3/fesc=2/vesc=0/cached=0/cov=3/adm=2
+materialize 1 1 ok s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=4/fesc=0/vesc=0/cached=0/cov=4/adm=0 s2:free=3/fesc=2/vesc=0/cached=0/cov=3/adm=2
+materialize 1 2 ok s0:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s1:free=4/fesc=0/vesc=0/cached=0/cov=4/adm=0 s2:free=1/fesc=0/vesc=0/cached=0/cov=1/adm=0
+finish 1 ok s0:free=7/fesc=0/vesc=0/cached=1/cov=7/adm=0 s1:free=5/fesc=0/vesc=0/cached=1/cov=5/adm=0 s2:free=2/fesc=0/vesc=0/cached=1/cov=2/adm=0
+admit 2 ok e=0 suf=3 r=1 s0:free=7/fesc=3/vesc=0/cached=1/cov=7/adm=3 s1:free=5/fesc=3/vesc=0/cached=1/cov=5/adm=3 s2:free=2/fesc=2/vesc=1/cached=1/cov=3/adm=3
+evict_tree 1 ok s0:free=8/fesc=3/vesc=0/cached=0/cov=8/adm=3 s1:free=6/fesc=3/vesc=0/cached=0/cov=6/adm=3 s2:free=3/fesc=3/vesc=0/cached=0/cov=3/adm=3
+materialize 2 0 ok s0:free=5/fesc=0/vesc=0/cached=0/cov=5/adm=0 s1:free=6/fesc=3/vesc=0/cached=0/cov=6/adm=3 s2:free=3/fesc=3/vesc=0/cached=0/cov=3/adm=3
+materialize 2 1 ok s0:free=5/fesc=0/vesc=0/cached=0/cov=5/adm=0 s1:free=3/fesc=0/vesc=0/cached=0/cov=3/adm=0 s2:free=3/fesc=3/vesc=0/cached=0/cov=3/adm=3
+materialize 2 2 ok s0:free=5/fesc=0/vesc=0/cached=0/cov=5/adm=0 s1:free=3/fesc=0/vesc=0/cached=0/cov=3/adm=0 s2:free=0/fesc=0/vesc=0/cached=0/cov=0/adm=0
+finish 2 ok s0:free=6/fesc=0/vesc=0/cached=2/cov=6/adm=0 s1:free=4/fesc=0/vesc=0/cached=2/cov=4/adm=0 s2:free=1/fesc=0/vesc=0/cached=2/cov=1/adm=0
+evict_tree 4 ok s0:free=7/fesc=0/vesc=0/cached=1/cov=7/adm=0 s1:free=5/fesc=0/vesc=0/cached=1/cov=5/adm=0 s2:free=2/fesc=0/vesc=0/cached=1/cov=2/adm=0
+evict_tree 3 ok s0:free=8/fesc=0/vesc=0/cached=0/cov=8/adm=0 s1:free=6/fesc=0/vesc=0/cached=0/cov=6/adm=0 s2:free=3/fesc=0/vesc=0/cached=0/cov=3/adm=0

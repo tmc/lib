@@ -1,0 +1,8 @@
+# Lean model mutations for examples/internal/wavepp/lean.
+# Columns: name, file, old, new. Each mutation must break a proof in WavePP.Escrow / WavePP.Reconcile or a witness in WavePP.Witness.
+L1-no-reconcile-min	WavePP/Reconcile.lean	  | acc, x :: xs => minList (Nat.min acc x) xs	  | acc, x :: xs => minList (Nat.max acc x) xs
+L2-sub-skip-floor-recheck	WavePP/Model.lean	      if st1.floor + sumFreeEscrow st1.escrows ≤ st1.freeBlocks then	      if true then
+L3-admit-no-escrow	WavePP/Model.lean	    let need := suffixBlocks numTokens eStar σ.blockSize	    let need := 0
+L4-evict-tree-no-convert	WavePP/Model.lean	        let escrows' := if decide (lid ∈ allVictims st.escrows) then\n            convertVictimToFree lid st.escrows\n          else\n            st.escrows	        let escrows' := st.escrows
+L5-cancel-leaks-lease	WavePP/Model.lean	          let st1 := { st with escrows := st.escrows.filter (·.reqId != reqId) }\n          { st1 with leases := st1.leases.filter (·.reqId != reqId) }	          { st with escrows := st.escrows.filter (·.reqId != reqId) }
+L6-evict-stage-ignores-lease	WavePP/Model.lean	       !decide (lid ∈ allLeased st.leases) &&	       true &&
