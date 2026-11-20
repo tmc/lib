@@ -38,7 +38,9 @@ Inputs the model takes as given, not modelled:
 - for a `bound` tolerance, the per-element comparison: the model checks the
   bound's fields and that the verdict follows from `mismatches`, and trusts
   `mismatches` as it does for `abs_rel`. The f64 compare and its
-  `(1 + 2⁻⁴⁰)` slack are in the Go checker, tied by test, not proved;
+  `(1 + 2⁻⁴⁰)` slack are in Go, tested at the boundary (errbound's
+  `TestCertifyBoundary`) and tied element by element between kernelcheck
+  and `errbound.Certify` (`TestCheckOutputsMatchesCertify`), not proved;
 - the runner: for each check, an observation, a skip, or an error. The
   static-contract observation is abstracted to its verdict plus one bit for
   "every vendor-extension fact compared equal".
@@ -73,7 +75,7 @@ Checker rows covered (lean-code-verification): accept-spec (all AGREE ⇒ …
 rows), reject (the `inconsistent_*` rows, and the Go tamper tests),
 totality (above). Completeness (an honest receipt with agreeing
 observations AGREEs) is not proved; it is TESTED by the Go tests and the
-differential corpus, which contains 202 agreeing cases.
+differential corpus, which contains 208 agreeing cases.
 
 `agree_valid` states the rules as `valid i.r i.createdAtOK = true`, where
 `valid` mirrors the Go code; the readable predicates (`TimingSpec`,
@@ -111,7 +113,7 @@ differential test trusts that compilation, the proofs do not.
 
 | Tie | Mutation shown to fail it |
 |---|---|
-| `TestLeanGolden` (`../lean_tie_test.go`): regenerates 1000 cases from a fixed seed (honest receipts, adversarial mutations at boundaries: NaN, ±Inf, ±0, subnormals, Unicode spaces, host paths, swapped binaries, dropped/duplicated/renamed checks, consistent timing forgery, shape assumptions; runners that agree, disagree, skip, error or return nil), checks their digest, and compares `Verify`'s decision (outcome, statuses, every field's agreement, note, assumptions) to `testdata/cases.golden`. Runs without Lean. | every row of `go-mutants.tsv` |
+| `TestLeanGolden` (`../lean_tie_test.go`): regenerates 1000 cases from a fixed seed (honest receipts, adversarial mutations at boundaries: NaN, ±Inf, ±0, subnormals, Unicode spaces, host paths, swapped binaries, dropped/duplicated/renamed checks, consistent timing forgery, shape assumptions; runners that agree, disagree, skip, error or return nil; bound tolerances, ending with 36 receipts whose only change is a bound tolerance, two honest and two per broken bound rule), checks their digest, and compares `Verify`'s decision (outcome, statuses, every field's agreement, note, assumptions) to `testdata/cases.golden`. Runs without Lean. | every row of `go-mutants.tsv` |
 | `TestLeanLive`, opt-in with `RECEIPT_LEAN_LIVE=1`: builds the model with `lake`, runs 20000 fresh random cases through `receiptmodel`, compares. | every row of `go-mutants.tsv`; and the model mutation "drop the `..` check on source_hint" (no proof covers it), caught on the first run |
 | Proof mutations, `mutations.tsv` | all 10 rows break a proof |
 | Pins | adding a hypothesis to `static_blind_to_consistent_timing`, and an axiom to `speedup_note_needs_reproduced`, each fail `Pins.lean` |
@@ -131,7 +133,7 @@ differential test trusts that compilation, the proofs do not.
 | G9 skip the baseline digest check | TestLeanGolden, TestLeanLive, TestVerifyTamperMatrix |
 | G10 report claim statuses after a DISAGREE | TestLeanGolden, TestLeanLive, TestVerifyTamperMatrix |
 
-Bound-mode mutants (receipt-contract's M37–M41 and three of the receipt
+Bound-mode mutants (receipt-contract's M37–M41 and four of the receipt
 rules), all killed; the kernelcheck rows are outside the model, so only Go
 tests catch them:
 
@@ -139,13 +141,14 @@ tests catch them:
 |---|---|
 | M37 compare against `float32(ref)` | TestCheckOutputsBound (kernelcheck) |
 | M38 PASS with nothing certified, in kernelcheck | TestCheckOutputsBoundErrors (kernelcheck) |
-| M38 accept `certified == 0` in Validate | TestToleranceBound, TestLeanLive (the golden misses it: its three such cases break other rules too) |
+| M38 accept `certified == 0` in Validate | TestToleranceBound, TestLeanGolden, TestLeanLive |
 | M39 drop the `(1 + 2⁻⁴⁰)` slack | TestCheckOutputsBound (kernelcheck) |
 | M40 accept a forged `err_sha256` | TestCheckOutputsBoundErrors (kernelcheck) |
 | M41 count a NaN result as a pass | TestCheckOutputsBound (kernelcheck) |
 | B1 skip `certified + uncertified == n` | TestToleranceBound, TestLeanGolden, TestLeanLive |
 | B2 allow `mismatches > certified` | TestToleranceBound, TestLeanGolden, TestLeanLive |
 | B3 bound mode always passes | TestToleranceBound, TestLeanGolden, TestLeanLive |
+| B4 accept a negative `uncertified` | TestToleranceBound, TestLeanGolden, TestLeanLive |
 
 ## Not covered
 

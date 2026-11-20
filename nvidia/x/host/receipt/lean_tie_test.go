@@ -690,80 +690,14 @@ var tieMutations = []func(*rand.Rand, *tieCase){
 			cr.Detail = "/home/u"
 		}
 	},
-	// Correctness with a bound tolerance: an honest one, then one rule
-	// broken at a time.
+	// Correctness with a bound tolerance: half honest, half with one rule
+	// broken.
 	func(rng *rand.Rand, c *tieCase) {
-		cr := c.r.Correctness
-		if cr == nil {
-			return
+		k := 0
+		if rng.IntN(2) == 0 {
+			k = 1 + rng.IntN(boundRules)
 		}
-		b := &receipt.BoundRef{
-			Source: "errbound", Algorithm: "errbound/v1",
-			Precision: receipt.BoundPrecision{Name: "f32", Input: "f32", Operand: "f32", Compute: "f32",
-				Accumulate: "f32", Output: "f32", MathUnits: 8},
-			RefSHA256: receipt.DigestBytes([]byte("ref")), ErrSHA256: receipt.DigestBytes([]byte("err")),
-			Certified: cr.Input.N, Looseness: 0.003, MaxLooseness: 0.25,
-		}
-		cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBound, Bound: b}
-		cr.MaxULP = 0
-		switch rng.IntN(17) {
-		case 0: // honest
-		case 1:
-			cr.Tolerance.Bound = nil
-		case 2:
-			u := uint64(pick(rng, 0, 1))
-			cr.Tolerance.MaxULP = &u
-		case 3:
-			a := pickF(rng, 0, 1e-6)
-			cr.Tolerance.ATol = &a
-		case 4:
-			b.ErrSHA256 = pick(rng, "sha256:zz", "", b.RefSHA256[:70])
-		case 5:
-			b.Source = pick(rng, "", " ", "\t")
-		case 6:
-			b.Algorithm = pick(rng, "", "\n")
-		case 7:
-			b.Precision.Compute = pick(rng, "fp32", "e4m3", "F32", "tf32", "bf16", "bool")
-		case 8:
-			b.Precision.MathUnits = pickF(rng, 0, -1, math.NaN(), math.Inf(1), 5e-324)
-		case 9:
-			b.Certified, b.Uncertified = pick(rng, [2]int64{0, cr.Input.N}, [2]int64{cr.Input.N - 1, 0},
-				[2]int64{cr.Input.N - 1, 1}, [2]int64{cr.Input.N + 2, -2})[0], 0
-			if rng.IntN(2) == 0 {
-				b.Uncertified = cr.Input.N - b.Certified
-			}
-		case 10:
-			b.MaxLooseness = pickF(rng, 0, 1, 1.5, math.NaN(), math.Nextafter(1, 2))
-		case 11:
-			b.Looseness = pickF(rng, -1, 0.25, 0.26, math.NaN(), math.Copysign(0, -1))
-		case 12:
-			b.Certified, b.Uncertified = cr.Input.N-1, 1
-			cr.Mismatches = pick(rng, int64(1), b.Certified, b.Certified+1)
-		case 13:
-			a, r := 1e-6, 0.0
-			cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceAbsRel, ATol: &a, RTol: &r, Bound: b}
-		case 14:
-			cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBitExact, Bound: b}
-		case 15:
-			cr.Mismatches = pick[int64](rng, 0, 1)
-		case 16:
-			b.Certified, b.Uncertified = 0, cr.Input.N
-		}
-		cr.Verdict = receipt.Pass
-		if cr.Mismatches > 0 && rng.IntN(4) != 0 {
-			cr.Verdict = receipt.Fail
-		}
-		// Keep the device-parity check and the top-level verdict in step,
-		// so a bound rule is not masked by a cross-section one.
-		c.r.Checks = slices.Clone(c.r.Checks)
-		for i := range c.r.Checks {
-			if c.r.Checks[i].Name == receipt.CheckDeviceParity {
-				c.r.Checks[i].Verdict = cr.Verdict
-			}
-		}
-		if cr.Verdict == receipt.Fail {
-			c.r.Verdict = receipt.Fail
-		}
+		boundCase(rng, c, k)
 	},
 	// Timing.
 	func(_ *rand.Rand, c *tieCase) { c.r.Timing = nil },
@@ -939,14 +873,121 @@ func genCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte) *tieCas
 	return c
 }
 
+// boundCase makes c's correctness a bound tolerance: honest for k == 0,
+// otherwise with rule k broken. It keeps the verdicts and the device-parity
+// gate digest in step, so the broken rule is not masked by another.
+func boundCase(rng *rand.Rand, c *tieCase, k int) {
+	cr := c.r.Correctness
+	if cr == nil {
+		return
+	}
+	b := &receipt.BoundRef{
+		Source: "errbound", Algorithm: "errbound/v1",
+		Precision: receipt.BoundPrecision{Name: "f32", Input: "f32", Operand: "f32", Compute: "f32",
+			Accumulate: "f32", Output: "f32", MathUnits: 8},
+		RefSHA256: receipt.DigestBytes([]byte("ref")), ErrSHA256: receipt.DigestBytes([]byte("err")),
+		Certified: cr.Input.N, Looseness: 0.003, MaxLooseness: 0.25,
+	}
+	cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBound, Bound: b}
+	cr.MaxULP = 0
+	switch k {
+	case 0: // honest
+	case 1:
+		cr.Tolerance.Bound = nil
+	case 2:
+		u := uint64(pick(rng, 0, 1))
+		cr.Tolerance.MaxULP = &u
+	case 3:
+		a := pickF(rng, 0, 1e-6)
+		cr.Tolerance.ATol = &a
+	case 4:
+		b.ErrSHA256 = pick(rng, "sha256:zz", "", b.RefSHA256[:70])
+	case 5:
+		b.Source = pick(rng, "", " ", "\t")
+	case 6:
+		b.Algorithm = pick(rng, "", "\n")
+	case 7:
+		b.Precision.Compute = pick(rng, "fp32", "e4m3", "F32", "tf32", "bf16", "bool")
+	case 8:
+		b.Precision.MathUnits = pickF(rng, 0, -1, math.NaN(), math.Inf(1), 5e-324)
+	case 9: // counts that do not add up to n
+		b.Certified, b.Uncertified = pick(rng, [2]int64{cr.Input.N - 1, 0}, [2]int64{cr.Input.N, 1})[0], 0
+		if b.Certified == cr.Input.N {
+			b.Uncertified = 1
+		}
+	case 10:
+		b.MaxLooseness = pickF(rng, 0, 1, 1.5, math.NaN(), math.Nextafter(1, 2))
+	case 11:
+		b.Looseness = pickF(rng, -1, 0.25, 0.26, math.NaN(), math.Copysign(0, -1))
+	case 12:
+		b.Certified, b.Uncertified = cr.Input.N-1, 1
+		cr.Mismatches = b.Certified + 1
+	case 13:
+		a, r := 1e-6, 0.0
+		cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceAbsRel, ATol: &a, RTol: &r, Bound: b}
+	case 14:
+		cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBitExact, Bound: b}
+	case 15:
+		cr.Mismatches = pick[int64](rng, 0, 1)
+	case 16:
+		b.Certified, b.Uncertified = 0, cr.Input.N
+	case 17:
+		b.Certified, b.Uncertified = cr.Input.N+2, -2
+	}
+	cr.Verdict = receipt.Pass
+	if cr.Mismatches > 0 && rng.IntN(4) != 0 {
+		cr.Verdict = receipt.Fail
+	}
+	// Keep the device-parity check and the top-level verdict in step,
+	// so a bound rule is not masked by a cross-section one.
+	c.r.Checks = slices.Clone(c.r.Checks)
+	for i := range c.r.Checks {
+		if c.r.Checks[i].Name == receipt.CheckDeviceParity {
+			c.r.Checks[i].Verdict = cr.Verdict
+		}
+	}
+	if cr.Verdict == receipt.Fail {
+		c.r.Verdict = receipt.Fail
+	}
+	if d, ok := receipt.ExpectedCheckDigest(c.r, receipt.CheckDeviceParity); ok {
+		for i := range c.r.Checks {
+			if c.r.Checks[i].Name == receipt.CheckDeviceParity {
+				c.r.Checks[i].DefinitionDigest = d
+			}
+		}
+	}
+}
+
 func genCases(seed uint64, n int) []*tieCase {
 	sample, base, cand := sampleValidReceipt()
 	rng := rand.New(rand.NewPCG(seed, 0x7265636569707473))
 	cases := make([]*tieCase, n)
-	for i := range cases {
+	fixed := min(n, 2*(boundRules+1))
+	for i := range n - fixed {
 		cases[i] = genCase(rng, sample, base, cand)
 	}
+	// End with bound receipts and nothing else, twice honest and twice
+	// per broken rule, so each bound rule's acceptance and rejection is in
+	// the corpus by construction, not masked by another mutation.
+	for i := range fixed {
+		cases[n-fixed+i] = genBoundCase(rng, sample, base, cand, i%(boundRules+1))
+	}
 	return cases
+}
+
+// boundRules is the number of rules boundCase can break.
+const boundRules = 17
+
+// genBoundCase is a receipt whose only change is a bound tolerance made by
+// boundCase(k), checked by runners that observe it exactly.
+func genBoundCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte, k int) *tieCase {
+	c := &tieCase{r: cloneReceipt(sample), base: base, cand: cand}
+	boundCase(rng, c, k)
+	cr := c.r.Correctness
+	c.static = tieRun{kind: "obs", staticVerdict: receipt.Pass, factsAgree: true}
+	c.parity = tieRun{kind: "obs", corr: receipt.Correctness{Verdict: cr.Verdict, Mismatches: cr.Mismatches, MaxULP: cr.MaxULP, MaxAbsDiff: cr.MaxAbsDiff}}
+	c.timing = tieRun{kind: "obs", ci0: 1.03}
+	return c
 }
 
 func encodeCases(t *testing.T, cases []*tieCase) []byte {

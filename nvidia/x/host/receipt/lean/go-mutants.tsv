@@ -51,3 +51,4 @@ M41-nan-passes	x/obs/diag/kernelcheck/outputs.go	if d <= e*boundSlack {	if d <= 
 B1-bound-counts-unchecked	x/host/receipt/validate.go	if b.Certified+b.Uncertified != c.Input.N {	if false {
 B2-bound-mismatches-unbounded	x/host/receipt/validate.go	if c.Mismatches > b.Certified {	if false {
 B3-bound-always-passes	x/host/receipt/validate.go	case ToleranceAbsRel, ToleranceBound:\n\t\twantPass = c.Mismatches == 0	case ToleranceAbsRel:\n\t\twantPass = c.Mismatches == 0\n\tcase ToleranceBound:\n\t\twantPass = true
+B4-uncertified-negative	x/host/receipt/validate.go	if b.Uncertified < 0 {	if false {
