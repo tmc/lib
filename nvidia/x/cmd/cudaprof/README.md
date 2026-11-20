@@ -1448,6 +1448,8 @@ check which processes contributed kernel samples. When the capture includes
 process completeness receipts, the report includes each generation's recorded
 selection and finalization disposition. CUDA Graph nodes count as kernel
 samples. Replay envelopes do not contribute to the count.
+For a capture with oversized embedded files, pass the read-side bounds
+`--capture-file-bytes=N` and `--capture-total-bytes=N` as indicated by the read error.
 
 Use `-scopes scopes.json` to count kernel samples by process and exact NVTX
 range name. A scope file is a JSON array with entries such as

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/pprof/profile"
@@ -46,6 +47,16 @@ func TestCoverageCommandSGLang(t *testing.T) {
 	}
 	if !foundKernel || !foundMissing {
 		t.Fatalf("workers: %+v", report.Workers)
+	}
+}
+
+func TestCoverageReadLimits(t *testing.T) {
+	path := materializeTrimmedFixtures(t, t.TempDir())["sglang-c1"]
+	for _, flag := range []string{"--capture-file-bytes=1", "--capture-total-bytes=1"} {
+		var limitErr *cudaprof.LimitError
+		if err := runCoverageCommand([]string{flag, path}, &bytes.Buffer{}); !errors.As(err, &limitErr) {
+			t.Errorf("%s: got %v, want capture limit error", flag, err)
+		}
 	}
 }
 

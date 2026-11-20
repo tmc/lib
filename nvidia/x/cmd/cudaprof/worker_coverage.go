@@ -14,7 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-const coverageUsage = "coverage [-expect-process pid] [-scopes file.json] [-sglang-spans file.jsonl] capture"
+const coverageUsage = "coverage [--capture-file-bytes=N] [--capture-total-bytes=N] [-expect-process pid] [-scopes file.json] [-sglang-spans file.jsonl] capture"
 
 type stepScope struct {
 	cudacallgraph.Scope
@@ -43,6 +43,10 @@ type workerCoverageReport struct {
 }
 
 func runCoverageCommand(args []string, out io.Writer) error {
+	args, limits, err := parseReadLimits(args)
+	if err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("coverage", flag.ContinueOnError)
 	scopes := fs.String("scopes", "", "JSON array mapping step scopes to exact process and NVTX range names")
 	sglang := fs.String("sglang-spans", "", "SGLang request, step, and token span JSONL")
@@ -64,7 +68,7 @@ func runCoverageCommand(args []string, out io.Writer) error {
 	if fs.NArg() != 1 {
 		return errors.New(coverageUsage)
 	}
-	cap, err := readCapturePath(fs.Arg(0))
+	cap, err := readCapturePathLimits(fs.Arg(0), limits)
 	if err != nil {
 		return err
 	}
