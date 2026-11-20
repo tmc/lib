@@ -31,6 +31,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	extDir := fs.String("torch-ext", "", "torch extension cache `dir` (default under -work)")
 	timeout := fs.Duration("run-timeout", parityrun.DefaultRunTimeout, "limit for each driver process")
 	cpuPar := fs.Int("cpu-parallel", 4, "concurrent CPU oracle processes")
+	minimal := fs.String("minimal", "", "also write a minimal bundle to `dir`")
+	minimalOracle := fs.String("minimal-oracle", "", "also write a minimal+oracle bundle to `dir`")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: cudabin receipt -parity spec.json -out dir [flags]")
 		fs.PrintDefaults()
@@ -95,10 +97,27 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s phase complete in %s\n", *phase, *out)
 		return 0
 	}
-	if err := p.WriteSkeleton(); err != nil {
+	r, err := p.WriteReceipt()
+	if err != nil {
 		fmt.Fprintf(stderr, "cudabin receipt: %v\n", err)
 		return 2
 	}
-	fmt.Fprintf(stdout, "evidence complete; wrote %s\n", filepath.Join(*out, "receipt.skeleton.json"))
+	pr := r.Parity
+	fmt.Fprintf(stdout, "wrote %s: parity %s", filepath.Join(*out, "receipt.json"), pr.Verdict)
+	if pr.Reason != "" {
+		fmt.Fprintf(stdout, " (%s)", pr.Reason)
+	}
+	fmt.Fprintf(stdout, ", %d cases refuted, counts exact %d pass_tolerance %d fail %d\n",
+		len(pr.Refutes), pr.Counts.Exact, pr.Counts.PassTolerance, pr.Counts.Fail)
+	for _, b := range []struct{ dir, kind string }{{*minimal, BundleMinimal}, {*minimalOracle, BundleMinimalOracle}} {
+		if b.dir == "" {
+			continue
+		}
+		if _, err := WriteBundle(*out, b.dir, b.kind); err != nil {
+			fmt.Fprintf(stderr, "cudabin receipt: %v\n", err)
+			return 2
+		}
+		fmt.Fprintf(stdout, "wrote %s bundle %s\n", b.kind, b.dir)
+	}
 	return 0
 }

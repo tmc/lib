@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/paritydriver"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/parityrun"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
 // evidence loads the cached evidence for every selected (job, case) from
@@ -114,6 +115,9 @@ func (p *Producer) Skeleton() (map[string]any, error) {
 			m["original"] = map[string]string{"sha256": j.subject.Original, "source": "environment"}
 			m["port"] = s.Port
 		}
+		if obs := envObserved(es.runs[j.id()]); obs != nil {
+			m["env_observed"] = obs
+		}
 		return m
 	}
 	jobs := make(map[string]*job)
@@ -192,37 +196,58 @@ func (p *Producer) Skeleton() (map[string]any, error) {
 		co[c.ID] = recorded(&c.Subject, c.ID)
 	}
 	parity["control_outputs"] = co
-	parity["calls"] = p.callDigests(es)
+	parity["cases"] = p.parityCases(es)
 	r["parity"] = parity
 	return r, nil
 }
 
-// callDigests lists, per subject and case, every call's output digests,
-// for the case records' "calls" entries.
-func (p *Producer) callDigests(es *evidenceSet) map[string]map[string][]map[string]any {
-	out := make(map[string]map[string][]map[string]any)
-	for id, byCase := range es.runs {
-		j := p.job(id)
-		if j == nil || j.kind != "subject" {
+// parityCases returns the parity.cases skeleton: per case, the digests
+// of each candidate call other than the recorded one. RecordParity fills
+// in the rest.
+func (p *Producer) parityCases(es *evidenceSet) []map[string]any {
+	var out []map[string]any
+	for _, c := range p.cases {
+		if !p.wantCase(c.ID) {
 			continue
 		}
-		out[id] = make(map[string][]map[string]any)
-		for cid, ev := range byCase {
-			calls := make([]int, 0, len(ev.Outputs))
-			for call := range ev.Outputs {
+		ev := es.runs["candidate"][c.ID]
+		calls := make([]int, 0, len(ev.Outputs))
+		for call := range ev.Outputs {
+			if call != p.spec.Candidate.RecordedCall {
 				calls = append(calls, call)
 			}
-			sort.Ints(calls)
-			for _, call := range calls {
-				m := map[string]any{"call": call}
-				for _, t := range ev.Outputs[call] {
-					m[t.Name] = t.SHA256
-				}
-				out[id][cid] = append(out[id][cid], m)
-			}
 		}
+		sort.Ints(calls)
+		var cr []map[string]any
+		for _, call := range calls {
+			outs := map[string]string{}
+			for _, t := range ev.Outputs[call] {
+				outs[t.Name] = t.SHA256
+			}
+			cr = append(cr, map[string]any{"call": call, "outputs": outs})
+		}
+		m := map[string]any{"id": c.ID}
+		if cr != nil {
+			m["calls"] = cr
+		}
+		out = append(out, m)
 	}
 	return out
+}
+
+// envObserved returns a subject's env_observed, which is the same on
+// every case, or nil if its evidence has none.
+func envObserved(byCase map[string]*Evidence) *receipt.EnvObserved {
+	var obs *receipt.EnvObserved
+	for _, ev := range byCase {
+		if obs == nil || ev.EnvObserved == nil {
+			obs = ev.EnvObserved
+		}
+		if obs == nil {
+			return nil
+		}
+	}
+	return obs
 }
 
 func (p *Producer) job(id string) *job {
@@ -237,10 +262,23 @@ func (p *Producer) job(id string) *job {
 // WriteSkeleton writes the skeleton to Out/receipt.skeleton.json and
 // ships every oracle program whose source is "bundle" as a blob.
 func (p *Producer) WriteSkeleton() error {
+	if err := p.shipPrograms(); err != nil {
+		return err
+	}
 	r, err := p.Skeleton()
 	if err != nil {
 		return err
 	}
+	data, err := json.MarshalIndent(r, "", " ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(p.opts.Out, "receipt.skeleton.json"), append(data, '\n'), 0o644)
+}
+
+// shipPrograms writes every oracle program whose source is "bundle" to
+// the bundle's blobs.
+func (p *Producer) shipPrograms() error {
 	bs := blobStore(filepath.Join(p.opts.Out, "blobs"))
 	for _, o := range p.spec.Oracles {
 		if o.Source == "bundle" {
@@ -249,9 +287,5 @@ func (p *Producer) WriteSkeleton() error {
 			}
 		}
 	}
-	data, err := json.MarshalIndent(r, "", " ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(p.opts.Out, "receipt.skeleton.json"), append(data, '\n'), 0o644)
+	return nil
 }

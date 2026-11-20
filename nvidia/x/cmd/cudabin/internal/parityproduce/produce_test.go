@@ -243,7 +243,7 @@ func TestWriteBundle(t *testing.T) {
 		notWant []string
 	}{
 		{BundleMinimal,
-			[]string{in("s0/nominal"), in("s0/big"), out("candidate", "s0/big", 1), out("candidate", "s0/big", 2), out("ctl", "s0/big", 2), oracleProg},
+			[]string{in("s0/nominal"), in("s0/big"), out("candidate", "s0/big", 1), out("candidate", "s0/big", 2), out("ctl", "s0/big", 1), oracleProg},
 			[]string{out("candidate", "s0/nominal", 1), out("fp64", "s0/big", 1), out("author", "s0/big", 1)}},
 		{BundleMinimalOracle,
 			[]string{out("fp64", "s0/big", 1), out("author", "s0/big", 1), out("ctl", "s0/big", 1)},

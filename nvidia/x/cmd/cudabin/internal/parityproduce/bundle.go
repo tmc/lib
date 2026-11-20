@@ -197,11 +197,10 @@ func blobDigests(r map[string]any, kind string) ([]string, error) {
 		}
 		for _, c := range asList(parity["cases"]) {
 			if cm := asMap(c); cm["id"] == id {
-				keep = append(keep, cm["calls"])
+				for _, call := range asList(cm["calls"]) {
+					keep = append(keep, asMap(call)["outputs"])
+				}
 			}
-		}
-		for _, byCase := range asMap(parity["calls"]) {
-			keep = append(keep, asMap(byCase)[id])
 		}
 		if withOracle {
 			for _, o := range asList(r["oracles"]) {

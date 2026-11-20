@@ -1,7 +1,9 @@
 package parityrun
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -35,7 +37,9 @@ func HostIdentity() (receipt.Identity, error) {
 		return id, fmt.Errorf("host identity: %w", err)
 	}
 	real, err := filepath.EvalSymlinks(home)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		real = home
+	} else if err != nil {
 		return id, fmt.Errorf("host identity: %w", err)
 	}
 	u, err := user.Current()

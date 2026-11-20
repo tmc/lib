@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/parityrun"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
 // Options configures a producer run.
@@ -49,6 +50,8 @@ type Evidence struct {
 	// Info is the run's run.json with outputs moved to Outputs.
 	Info    parityrun.Info             `json:"info"`
 	Outputs map[int][]parityrun.Tensor `json:"outputs"`
+	// EnvObserved is a subject run's env_observed (SLICE1 §20.6).
+	EnvObserved *receipt.EnvObserved `json:"env_observed,omitempty"`
 }
 
 // A prepared subject or oracle with its program bytes.
@@ -278,6 +281,10 @@ func (p *Producer) Collect(ctx context.Context) error {
 	}
 	fmt.Fprintf(p.opts.Log, "parityproduce: %d gpu runs, %d cpu runs to do\n", len(gpu), len(cpu))
 
+	id, err := parityrun.HostIdentity()
+	if err != nil {
+		return err
+	}
 	runOne := func(t task) error {
 		ev := &Evidence{Key: t.key, Kind: t.j.kind, ID: t.j.id(), Case: t.c.ID, Driver: driver}
 		var info *parityrun.Info
@@ -294,6 +301,11 @@ func (p *Producer) Collect(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if t.j.kind == "subject" {
+			if ev.EnvObserved, err = parityrun.ObserveEnv(info, t.j.subject.Env); err != nil {
+				return fmt.Errorf("subject %s on %s: %w", ev.ID, ev.Case, err)
+			}
+		}
 		for _, ts := range ev.Outputs {
 			for _, t := range ts {
 				if err := bs.put(t.Data); err != nil {
@@ -303,6 +315,9 @@ func (p *Producer) Collect(ctx context.Context) error {
 		}
 		ev.Info = *info
 		ev.Info.Outputs = nil
+		if err := receipt.ResidualCheck(ev, id); err != nil {
+			return fmt.Errorf("%s %s on %s: evidence: %w", ev.Kind, ev.ID, ev.Case, err)
+		}
 		return p.writeEvidence(ev)
 	}
 
