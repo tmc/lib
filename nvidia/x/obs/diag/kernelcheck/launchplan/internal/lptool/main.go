@@ -168,6 +168,12 @@ func check(args []string) error {
 		out.Dependent = append(out.Dependent, res.Dependent...)
 	}
 	out.Pass = pass
+	for _, r := range launchplan.GradedRegions(bd.Plan) {
+		out.Graded = append(out.Graded, gradedRegion{Tensor: r.Tensor, GradedBytes: r.Graded, BufferBytes: r.Bytes})
+		if r.Graded < r.Bytes {
+			fmt.Printf("graded %s: bytes [0,%d) of %d; the tail is poisoned workspace and never graded\n", r.Tensor, r.Graded, r.Bytes)
+		}
+	}
 	fmt.Printf("%s: %d/%d rounds agree with the recorded outputs (each replays seeds %s)\n", fs.Arg(0), pass, *n, *seedList)
 	if *jsonOut != "" {
 		if d, err := driver.DeviceGet(0); err == nil {
@@ -217,13 +223,20 @@ func mutate(args []string) error {
 // the device by model, and nothing about the machine, its user or its
 // paths, so it can leave the machine it ran on.
 type checkOutcome struct {
-	Plan      string   `json:"plan_sha256"`
-	Device    string   `json:"device"`
-	Seeds     string   `json:"seeds"`
-	Rounds    int      `json:"rounds"`
-	Pass      int      `json:"pass"`
-	Mismatch  []string `json:"mismatch"`
-	Dependent []string `json:"seed_dependent"`
+	Plan      string         `json:"plan_sha256"`
+	Device    string         `json:"device"`
+	Seeds     string         `json:"seeds"`
+	Rounds    int            `json:"rounds"`
+	Pass      int            `json:"pass"`
+	Mismatch  []string       `json:"mismatch"`
+	Dependent []string       `json:"seed_dependent"`
+	Graded    []gradedRegion `json:"graded"`
+}
+
+type gradedRegion struct {
+	Tensor      string `json:"tensor"`
+	GradedBytes int64  `json:"graded_bytes"`
+	BufferBytes int64  `json:"buffer_bytes"`
 }
 
 // lockRun runs a command holding the GPU lock and exits with its status.

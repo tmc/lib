@@ -14,8 +14,25 @@ import (
 //	swap-binding  swap the buffers of a launch's first two pointer fields
 //	              that name different buffers
 //	reorder       swap the first two adjacent launches that share a buffer
+//	tensor-bytes  shrink the first input's tensor_bytes by 4
+//	no-reason     mark the plan unreplayable with no reason
+//	bad-reason    mark the plan unreplayable for a reason SPEC §6.8 lacks
 func Mutate(p *Plan, name string) (string, error) {
 	switch name {
+	case "tensor-bytes":
+		for i, b := range p.Buffers {
+			if b.Role == RoleInput {
+				p.Buffers[i].TensorBytes -= 4
+				return fmt.Sprintf("buffer %s: tensor_bytes %d", b.Name, p.Buffers[i].TensorBytes), nil
+			}
+		}
+	case "no-reason":
+		p.Replayable, p.Unreplayable = false, nil
+		return "replayable false, no reason", nil
+	case "bad-reason":
+		p.Replayable, p.Unreplayable = false, []string{"cosmic_ray"}
+		return "replayable false for cosmic_ray", nil
+
 	case "zero-byte":
 		for i, s := range p.Steps {
 			if s.Params == nil {

@@ -43,7 +43,8 @@ type Line struct {
 	Hex         string    `json:"hex"`
 	Host        string    `json:"host"`
 	Width       int       `json:"width"`
-	Value       uint32    `json:"value"`
+	Value       int64     `json:"value"`
+	Attr        int       `json:"attr"`
 	Count       uint64    `json:"count"`
 	Function    uint64    `json:"function"`
 	Grid        [3]uint32 `json:"grid"`

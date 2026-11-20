@@ -67,6 +67,27 @@ func firstDifference(a, b *Plan) string {
 	return "replayability or step fields differ"
 }
 
+// A Region is the part of an output buffer a check grades: bytes [0,
+// Graded) of a buffer of Bytes bytes. The tail [Graded, Bytes) is poisoned
+// workspace and never graded.
+type Region struct {
+	Tensor string
+	Graded int64
+	Bytes  int64
+}
+
+// GradedRegions returns the region of each output buffer that Check
+// compares, in plan order.
+func GradedRegions(p *Plan) []Region {
+	var rs []Region
+	for _, b := range p.Buffers {
+		if b.Role == RoleOutput {
+			rs = append(rs, Region{Tensor: b.Tensor, Graded: b.TensorBytes, Bytes: b.Bytes})
+		}
+	}
+	return rs
+}
+
 // A CheckResult is the outcome of replaying a bundle against its recorded
 // outputs.
 type CheckResult struct {

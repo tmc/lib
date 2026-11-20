@@ -113,6 +113,20 @@ func Build(c *Capture, sc *Sidecar, id string) (*Built, error) {
 			b.live = append(b.live, alloc{seq: l.Seq, base: l.Ptr, bytes: l.Bytes, kind: l.Kind})
 		case "free":
 			b.free(l.Ptr)
+		case "attr":
+			// Replay derives the attributes a launch needs from its
+			// configuration (SPEC §6.2); any other one the program set, in
+			// the range or before it, can change the kernel's occupancy or
+			// timing, and the plan cannot carry it.
+			if l.Seq < stop && !derivedAttr[l.Attr] {
+				b.why[fmt.Sprintf("func_attr_%d", l.Attr)] = true
+			}
+		case "cache":
+			// A cache preference is not a function attribute and has no
+			// reason of its own in SPEC §6.8, so it fails the capture.
+			if l.Seq < stop {
+				return nil, fmt.Errorf("line %d: a cache configuration was set; the plan cannot carry it", l.Seq)
+			}
 		}
 		if !in {
 			continue
@@ -155,6 +169,11 @@ func Build(c *Capture, sc *Sidecar, id string) (*Built, error) {
 	}
 	return &Built{Plan: b.plan, Bases: b.bases, Modules: b.modules, Notes: b.notes}, nil
 }
+
+// derivedAttr holds the CUfunction_attribute ids replay sets from a
+// launch's configuration: MaxDynamicSharedSizeBytes (8) and
+// NonPortableClusterSizeAllowed (15).
+var derivedAttr = map[int]bool{8: true, 15: true}
 
 type builder struct {
 	c          *Capture
@@ -339,7 +358,7 @@ func (b *builder) fill(l Line) error {
 	}
 	pat := make([]byte, l.Width)
 	for i := range pat {
-		pat[i] = byte(l.Value >> (8 * i))
+		pat[i] = byte(uint64(l.Value) >> (8 * i))
 	}
 	name, err := b.buffer(a)
 	if err != nil {
@@ -376,7 +395,7 @@ func (b *builder) copy(l Line) (readback bool, err error) {
 			b.why["unresolved_copy"] = true
 			return false, nil
 		}
-		if l.Hex == "" || l.Host == "absent" {
+		if l.Hex == "" || l.Host == "absent" || l.Bytes > MaxWriteBytes {
 			b.why["h2d_bytes"] = true
 			return false, nil
 		}

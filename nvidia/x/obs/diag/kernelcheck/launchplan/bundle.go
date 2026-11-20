@@ -160,9 +160,19 @@ func ReadBundle(dir string) (*Bundle, error) {
 	if bd.Manifest.Format != BundleFormat {
 		return nil, fmt.Errorf("bundle format %q, want %q", bd.Manifest.Format, BundleFormat)
 	}
+	raw, err := os.ReadFile(filepath.Join(dir, "plan.json"))
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateEncoding(raw); err != nil {
+		return nil, fmt.Errorf("plan.json: %w", err)
+	}
 	bd.Plan = new(Plan)
 	if err := readJSONStrict(filepath.Join(dir, "plan.json"), bd.Plan); err != nil {
 		return nil, err
+	}
+	if err := bd.Plan.Validate(); err != nil {
+		return nil, fmt.Errorf("plan.json: %w", err)
 	}
 	if got := bd.Plan.Digest(); got != bd.Manifest.Plan {
 		return nil, fmt.Errorf("plan digest %s, manifest says %s", got, bd.Manifest.Plan)
@@ -192,6 +202,25 @@ func ReadBundle(dir string) (*Bundle, error) {
 			bd.Outputs[t.Name] = data
 		default:
 			return nil, fmt.Errorf("tensor %s: role %q", t.Name, t.Role)
+		}
+	}
+	// Every input and output buffer's tensor_bytes is its tensor's size.
+	for _, b := range bd.Plan.Buffers {
+		var data []byte
+		var ok bool
+		switch b.Role {
+		case RoleInput:
+			data, ok = bd.Inputs[b.Tensor]
+		case RoleOutput:
+			data, ok = bd.Outputs[b.Tensor]
+		default:
+			continue
+		}
+		if !ok {
+			return nil, fmt.Errorf("buffer %s: no %s tensor %s in the bundle", b.Name, b.Role, b.Tensor)
+		}
+		if int64(len(data)) != b.TensorBytes {
+			return nil, fmt.Errorf("buffer %s: tensor_bytes %d, tensor %s has %d", b.Name, b.TensorBytes, b.Tensor, len(data))
 		}
 	}
 	return bd, nil

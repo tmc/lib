@@ -1,11 +1,13 @@
 package launchplan
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -24,6 +26,9 @@ const (
 	OpWrite  = "write"
 	OpLaunch = "launch"
 )
+
+// MaxWriteBytes is the largest write step a plan carries inline.
+const MaxWriteBytes = 1 << 20
 
 // Field kinds of a parameter image.
 const (
@@ -142,6 +147,9 @@ func (p *Plan) Validate() error {
 				errs = append(errs, fmt.Errorf("buffer %s: %s without a tensor that fits", b.Name, b.Role))
 			}
 		case RoleWorkspace:
+			if b.Tensor != "" || b.TensorBytes != 0 {
+				errs = append(errs, fmt.Errorf("buffer %s: workspace names a tensor", b.Name))
+			}
 		default:
 			errs = append(errs, fmt.Errorf("buffer %s: unknown role %q", b.Name, b.Role))
 		}
@@ -161,14 +169,22 @@ func (p *Plan) Validate() error {
 		switch s.Op {
 		case OpFill:
 			pat, err := hex.DecodeString(s.Pattern)
-			if err != nil || len(pat) == 0 || s.Bytes%int64(len(pat)) != 0 {
+			switch n := int64(len(pat)); {
+			case err != nil || (n != 1 && n != 2 && n != 4):
+				errs = append(errs, fmt.Errorf("step %d: fill pattern %q is not 1, 2 or 4 bytes", i, s.Pattern))
+			case s.Bytes <= 0 || s.Bytes%n != 0:
 				errs = append(errs, fmt.Errorf("step %d: fill pattern %q does not tile %d bytes", i, s.Pattern, s.Bytes))
+			case s.Offset%n != 0:
+				errs = append(errs, fmt.Errorf("step %d: fill offset %d is not %d-byte aligned", i, s.Offset, n))
 			}
 			span(i, s.Buffer, s.Offset, s.Bytes)
 		case OpWrite:
 			b, err := hex.DecodeString(s.Hex)
-			if err != nil {
+			if err != nil || len(b) == 0 {
 				errs = append(errs, fmt.Errorf("step %d: write hex: %v", i, err))
+			}
+			if len(b) > MaxWriteBytes {
+				errs = append(errs, fmt.Errorf("step %d: write of %d bytes exceeds %d", i, len(b), MaxWriteBytes))
 			}
 			span(i, s.Buffer, s.Offset, int64(len(b)))
 		case OpCopy:
@@ -197,8 +213,13 @@ func (p *Plan) Validate() error {
 	if !p.Replayable && len(p.Unreplayable) == 0 {
 		errs = append(errs, errors.New("unreplayable plan gives no reason"))
 	}
-	if !sort.StringsAreSorted(p.Unreplayable) {
-		errs = append(errs, errors.New("unreplayable reasons are not sorted"))
+	for i, r := range p.Unreplayable {
+		if !knownReason(r) {
+			errs = append(errs, fmt.Errorf("unknown unreplayable reason %q", r))
+		}
+		if i > 0 && p.Unreplayable[i-1] >= r {
+			errs = append(errs, errors.New("unreplayable reasons are not sorted and unique"))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -335,4 +356,73 @@ func summarize(p *Plan) string {
 		fmt.Fprintf(&b, " (%s)", strings.Join(p.Unreplayable, ", "))
 	}
 	return b.String()
+}
+
+// reasonVocabulary is the closed list of NVIDIA unreplayable reasons
+// (SPEC §6.8); launch_attr_N and func_attr_N are matched by knownReason.
+var reasonVocabulary = map[string]bool{
+	"readback": true, "multi_stream": true, "graph_launch": true, "host_func": true,
+	"event_record": true, "wait_event": true, "vmm_map": true, "vmm_reserve": true,
+	"managed": true, "host_mapped": true, "copy_2d": true, "fill_2d": true,
+	"h2d_bytes": true, "unresolved_copy": true, "unresolved_fill": true,
+	"arg_loss": true, "failed_call": true, "pre_window_state": true,
+}
+
+var numberedReason = regexp.MustCompile(`^(launch|func)_attr_(0|[1-9][0-9]*)$`)
+
+func knownReason(r string) bool {
+	return reasonVocabulary[r] || numberedReason.MatchString(r)
+}
+
+// optionalFields are the plan keys that are omitted when zero or false
+// (SPEC §6.2). Present with a zero value they would be a second encoding of
+// the same plan.
+var optionalFields = map[string]bool{
+	"offset": true, "buffer_offset": true, "src_offset": true, "dst_offset": true,
+	"shared_mem_bytes": true, "cooperative": true, "cluster": true, "unreplayable": true,
+}
+
+// ValidateEncoding checks a plan's JSON text for a second encoding: an
+// optional field present with its zero value. A field's offset inside
+// params is not optional and is exempt.
+func ValidateEncoding(raw []byte) error {
+	var v any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(&v); err != nil {
+		return err
+	}
+	var errs []error
+	var walk func(path string, v any, inFields bool)
+	walk = func(path string, v any, inFields bool) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				if optionalFields[k] && !(inFields && k == "offset") && zeroJSON(x) {
+					errs = append(errs, fmt.Errorf("%s.%s is present with its zero value", path, k))
+				}
+				walk(path+"."+k, x, k == "fields")
+			}
+		case []any:
+			for i, x := range v {
+				walk(fmt.Sprintf("%s[%d]", path, i), x, inFields)
+			}
+		}
+	}
+	walk("plan", v, false)
+	return errors.Join(errs...)
+}
+
+func zeroJSON(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !v
+	case json.Number:
+		return v.String() == "0"
+	case []any:
+		return len(v) == 0
+	}
+	return false
 }
