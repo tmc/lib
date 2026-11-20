@@ -90,6 +90,16 @@ func RefSMPartitionFP64(x []float32, partitions int) []float64 {
 	return out
 }
 
+// RefSumFP64 computes the exact FP64 sum of xs as a 1-element slice (preserving
+// NaN/Inf propagation, used by K8 FP8 E4M3FN boundary calibration).
+func RefSumFP64(xs []float64) []float64 {
+	var sum float64
+	for _, v := range xs {
+		sum += v
+	}
+	return []float64{sum}
+}
+
 // RefSumSqFP64 computes the exact FP64 reference sum(x^2) as a 1-element slice
 // (used by S1 timeout_fallback calibration).
 func RefSumSqFP64(x []float32) []float64 {

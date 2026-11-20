@@ -542,6 +542,57 @@ func EvalK7CounterBoundedRetry(ctx context.Context, w *hostemu.DetWorker, cfg K7
 	return out, nil
 }
 
+// EvalK8FP8E4M3 runs one tape against a compiled K8 FP8 E4M3FN worker,
+// decoding inputs via DecodeTensor(DTypeFP8E4M3) and comparing the kernel sum
+// against RefSumFP64.
+func EvalK8FP8E4M3(ctx context.Context, w *hostemu.DetWorker, raw []byte) (*EvalOutcome, error) {
+	const n = 32
+	t := fuzztape.New(raw)
+	packed, f64, _ := DecodeTensor(t, DTypeFP8E4M3, n, 8, true)
+	sched := remainingSubTape(t, raw)
+
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	res, err := w.Run(rctx, hostemu.DetLaunch{
+		Grid:     hostemu.Dim3{X: 1, Y: 1, Z: 1},
+		Block:    hostemu.Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:  48,
+		MaxSteps: 50000,
+		Tape:     sched,
+		Scalars:  []uint64{n},
+		Buffers: [][]byte{
+			packed,
+			hostemu.Poison(4), // *out
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	advanceSubTape(t, res.TapeUsed, res.TapeOverrun)
+
+	out := &EvalOutcome{
+		Status:       res.Status,
+		Diagnostic:   res.Diagnostic,
+		Hazards:      res.Hazards,
+		ScheduleHash: res.ScheduleHash,
+		Steps:        res.Steps,
+		TapeUsed:     res.TapeUsed,
+		TapeOverrun:  res.TapeOverrun,
+		L1:           res.L1,
+		L2:           res.L2,
+		SMCount:      48,
+		GridX:        1,
+	}
+	if res.Status != hostemu.DetOK {
+		out.FP64Err = fmt.Errorf("launch status %v", res.Status)
+		return out, nil
+	}
+	got := BytesToFloat32s(res.Buffers[1])
+	want := RefSumFP64(f64)
+	out.FP64Err = CompareFP64(got, want, Tolerance{Atol: 1e-4, Rtol: 1e-4})
+	return out, nil
+}
+
 // StatefulSUT and StatefulRef demonstrate fuzztape/model differential checking
 // across sequences of kernel launches (e.g. persistent accumulator reuse across
 // back-to-back launches, where a missing reset or race corrupts the next step).

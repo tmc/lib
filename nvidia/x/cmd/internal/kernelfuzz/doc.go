@@ -4,15 +4,18 @@
 //
 // Each fuzz input is decoded front-to-back by a [fuzztape.Tape] into:
 //   - ragged problem shapes (biased toward non-multiples of the tile size),
-//   - float32 inputs with special IEEE values (NaN, ±Inf, -0, denormals) and
-//     median-absmax-scaled outlier channels,
+//   - dtype-aware tensors ([DTypeF32], [DTypeF16], [DTypeBF16], [DTypeFP8E4M3],
+//     [DTypeFP8E5M2]) with dtype-specific boundary/special values (NaN, ±Inf,
+//     -0, subnormals, ±MinNormal, ±MaxFinite) and outlier channels,
 //   - launch configuration (grid, block, SM count 48 vs 188), and
-//   - a deterministic fiber schedule sub-tape consumed by [hostemu.DetWorker].
+//   - a deterministic fiber schedule and fake-clock sub-tape consumed by
+//     [hostemu.DetWorker].
 //
 // Oracles check outputs against an FP64 reference (including stateful
-// differential checks via fuzztape/model), vector-clock race reports from
-// detsched.h, a two-layer hang watchdog, and AddressSanitizer/UBSan under
-// Route C (see the libfuzzer subpackage).
+// differential checks via fuzztape/model), scope-aware vector-clock race
+// reports, structural deadlock ([hostemu.DetDeadlock]), proved spin-stuck
+// ([hostemu.DetSpinStuck]), a two-layer hang watchdog, and AddressSanitizer /
+// UBSan under Route C (see the libfuzzer subpackage).
 //
 // Two engines share the same tape layout so crashes replay across engines:
 //   - Route E (primary): native go test -fuzz feeding L1+L2 counters via

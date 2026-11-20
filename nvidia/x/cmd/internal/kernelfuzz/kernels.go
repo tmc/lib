@@ -545,3 +545,66 @@ func K7DetKernel(l2Counters int, sanCov bool) hostemu.DetKernel {
 		SanCov:     sanCov,
 	}
 }
+
+// K8FP8E4M3ReduceSrc reduces an OCP FP8 E4M3FN byte vector into a float32 sum.
+//
+// With -DKERNEL_FIXED=0 (buggy), the decoder treats 0x7f/0xff as finite 480.0f
+// (forgetting OCP E4M3FN's no-Inf NaN encoding) and flushes subnormals (exp==0)
+// to zero. Nominal FP32-range inputs pass, while dtype-aware boundary generation
+// via DecodeTensor(DTypeFP8E4M3) catches both bugs against RefSumFP64.
+// With -DKERNEL_FIXED=1 (fixed), subnormals and 0x7f/0xff NaN are decoded
+// exactly per OCP E4M3FN.
+const K8FP8E4M3ReduceSrc = `
+__global__ void k8_fp8_e4m3_reduce(const uint8_t* x_fp8, float* out, int n) {
+    if (blockIdx.x != 0 || threadIdx.x != 0) return;
+    float sum = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const uint8_t v = x_fp8[i];
+        const float sign = (v & 0x80u) ? -1.0f : 1.0f;
+        const unsigned exp = (v >> 3) & 0x0fu;
+        const unsigned mant = v & 0x07u;
+        float val = 0.0f;
+#if KERNEL_FIXED
+        if (exp == 15u && mant == 7u) {
+            val = std::numeric_limits<float>::quiet_NaN();
+        } else if (exp == 0u) {
+            val = sign * static_cast<float>(mant) * (1.0f / 512.0f);
+        } else {
+            val = sign * std::ldexp(1.0f + static_cast<float>(mant) * 0.125f, static_cast<int>(exp) - 7);
+        }
+#else
+        if (exp == 0u) {
+            // Bug 1: flushes E4M3FN subnormals (2^-9 .. 7*2^-9) to zero.
+            val = 0.0f;
+        } else {
+            // Bug 2: forgets 0x7f/0xff is NaN in OCP E4M3FN, decoding as +-480.0f.
+            val = sign * std::ldexp(1.0f + static_cast<float>(mant) * 0.125f, static_cast<int>(exp) - 7);
+        }
+#endif
+        sum += val;
+    }
+    out[0] = sum;
+}
+`
+
+// K8DetKernel builds a hostemu.DetKernel spec for K8 FP8 E4M3FN reduction.
+func K8DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	flag := "-DKERNEL_FIXED=0"
+	if fixed {
+		flag = "-DKERNEL_FIXED=1"
+	}
+	return hostemu.DetKernel{
+		Source:     K8FP8E4M3ReduceSrc,
+		KernelName: "k8_fp8_e4m3_reduce",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x_fp8", CType: "const uint8_t"},
+			{Name: "out", CType: "float"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "n", CType: "int"},
+		},
+		Flags:      []string{flag},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}
