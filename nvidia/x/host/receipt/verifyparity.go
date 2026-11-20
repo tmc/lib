@@ -26,6 +26,25 @@ type ParityStore interface {
 	DriverSHA256() string
 }
 
+// RecordParity grades r's parity section from the outputs stored in b and
+// writes every recorded result: each case's metrics, verdict, flags and
+// per-oracle and per-control verdicts, detection.e_min, the counts, and the
+// section's verdict and reason. It does not choose refutes. A producer runs
+// it after writing the evidence and before [ParityGateDigest]; [Verify]
+// recomputes the same results and requires them to agree exactly.
+func RecordParity(r *Receipt, b *Bundle) error {
+	ev := r.evidence()
+	if ev == nil {
+		return errors.New("record parity: no parity section")
+	}
+	gp, err := gradeParity(ev, &bundleSource{ev: ev, b: b})
+	if err != nil {
+		return fmt.Errorf("record parity: %w", err)
+	}
+	ev.parity.record(gp)
+	return nil
+}
+
 // A parityVerify carries the parity part of one [Verify] call.
 type parityVerify struct {
 	r       *Receipt

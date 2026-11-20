@@ -163,3 +163,45 @@ func TestParityGateDigestV2(t *testing.T) {
 		t.Errorf("unencodable spec: digest %q, %v", d, ok)
 	}
 }
+
+// TestRecordParity fills a skeleton's results the way the fixture's honest
+// producer did, so a static verify of the result recomputes it.
+func TestRecordParity(t *testing.T) {
+	f := newFixture(t)
+	r := f.receipt()
+	want, err := r.MarshalIndent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := r.Parity
+	for i := range p.Cases {
+		calls := p.Cases[i].Calls
+		for j := range calls {
+			calls[j].Verdict = ""
+		}
+		p.Cases[i] = ParityCase{ID: p.Cases[i].ID, Calls: calls}
+	}
+	p.Counts, p.Verdict, p.Reason, p.Detection.EMin = ParityCounts{}, "", "", nil
+	if err := RecordParity(r, f.b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.MarshalIndent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("RecordParity:\n%s\nwant:\n%s", got, want)
+	}
+	if err := RecordParity(&Receipt{}, f.b); err == nil {
+		t.Error("RecordParity without parity: no error")
+	}
+}
+
+func TestOracleInitUnderDigest(t *testing.T) {
+	r := newFixture(t).receipt()
+	before, _ := ExpectedCheckDigest(r, CheckDeviceParity)
+	r.Oracles[1].Program.Init = InitArgs{[]byte(`{"dim":"B"}`)}
+	if after, _ := ExpectedCheckDigest(r, CheckDeviceParity); after == before {
+		t.Error("oracle program init did not move the digest")
+	}
+}

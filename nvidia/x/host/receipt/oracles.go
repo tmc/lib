@@ -33,12 +33,14 @@ type Oracle struct {
 
 // A Program identifies a program file by digest. Source "bundle" means the
 // bytes ship in the bundle; "environment" means the verifier supplies them
-// and their digest must match.
+// and their digest must match. Init holds the constructor arguments of a
+// class entry, resolved like a subject's.
 type Program struct {
-	SHA256 string `json:"sha256"`
-	Hint   string `json:"hint,omitempty"`
-	Source string `json:"source"`
-	Entry  string `json:"entry"`
+	SHA256 string   `json:"sha256"`
+	Hint   string   `json:"hint,omitempty"`
+	Source string   `json:"source"`
+	Entry  string   `json:"entry"`
+	Init   InitArgs `json:"init,omitzero"`
 }
 
 // A RerunBound bounds how far a re-run oracle output may be from the pinned
