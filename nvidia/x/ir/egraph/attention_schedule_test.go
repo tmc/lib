@@ -219,7 +219,9 @@ func runAttentionSource(t *testing.T, source string, packed []float32, d int) []
 		t.Fatal(err)
 	}
 	binary := filepath.Join(dir, "attention-host")
-	if output, err := attentionHostOutput(25*time.Second, compiler, "-std=c++20", "-pthread", "-ffp-contract=off", "-I", dir, path, "-o", binary); err != nil {
+	// Cold C++20 compilation of <barrier>/<thread> can exceed 25s under heavy
+	// multi-package host test load; allow 90s while keeping execution bounded.
+	if output, err := attentionHostOutput(90*time.Second, compiler, "-std=c++20", "-pthread", "-ffp-contract=off", "-I", dir, path, "-o", binary); err != nil {
 		t.Fatalf("system C++ host compilation: %v\n%s", err, output)
 	}
 	output, err := attentionHostOutput(10*time.Second, binary)

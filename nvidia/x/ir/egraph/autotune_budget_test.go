@@ -18,10 +18,15 @@ func TestMeasureExpressionOutlivesBudget(t *testing.T) {
 	dev := cudatest.Require(t)
 	defer dev.Close()
 	expr := &Expr{Op: "fused_rmsnorm_gemv", Children: []*Expr{{Op: "x"}, {Op: "w"}}}
-	const budget = 5 * time.Millisecond
+	// Use a 25ms budget computed after NewTuner(dev) so GC or scheduling
+	// latency before the first loop iteration cannot expire the budget before
+	// candidate 0 starts, while still remaining far shorter than one ~100-150ms
+	// NVRTC compile (verified by the time.Now().Before(deadline) check below).
+	const budget = 25 * time.Millisecond
+	tuner := NewTuner(dev)
 	ctx := &compileWatchContext{Context: context.Background()}
 	deadline := time.Now().Add(budget)
-	cand, latency, err := NewTuner(dev).measureExpression(ctx, expr, deadline)
+	cand, latency, err := tuner.measureExpression(ctx, expr, deadline)
 	if err != nil {
 		t.Fatalf("measureExpression: %v", err)
 	}
