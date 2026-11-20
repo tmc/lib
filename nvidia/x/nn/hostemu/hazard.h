@@ -1058,6 +1058,31 @@ inline void eg_emu_hazard_mbar_arrive_expect_tx_cluster(uint64_t* bar, uint32_t 
 inline void eg_emu_hazard_mbar_arrive_drop_cluster(uint64_t* bar, uint32_t count = 1) {
     eg_emu_hb_arrive_at(bar, count, 0, true, false, true, "eg_emu_mbar_arrive_drop_cluster", EG_EMU_SCOPE_CLUSTER);
 }
+// eg_emu_hazard_umma_read and eg_emu_hazard_umma_commit are the race
+// checker's view of tcgen05.mma and tcgen05.commit, for umma.h to call
+// under EG_EMU_HAZARD_CHECK. An MMA's operand read of n bytes at p counts
+// as a read by the issuing thread when it issues, as umma.h computes the
+// product then; a commit releases the issuing thread's clock on the
+// phase of bar it arrives on, as an arrive does, so a thread whose wait
+// observes that phase is ordered after the MMAs it covers.
+//
+// The hardware reads the operands asynchronously, until the commit's
+// phase completes. A stage the producer refills after the issuer's MMA
+// but before the commit is a race the issue-time read cannot show; a
+// reader agent ordered by the commit would.
+inline void eg_emu_hazard_umma_read(const void* p, size_t n) { eg_emu_smem_read(p, n); }
+
+// eg_emu_hazard_umma_commit must precede the commit's arrival on bar.
+inline void eg_emu_hazard_umma_commit(uint64_t* bar) {
+    const char* op = "tcgen05.commit";
+    eg_emu_vc* c = eg_emu_cur_vc();
+    if (!c) return;
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::lock_guard<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar_check_live(b, bar, op);
+    eg_emu_hb_arrive_release(b, bar, 0, 0, op);
+}
+
 // eg_emu_hazard_mbar_arrive_multicast_sem arrives on the mbarrier at bar's
 // offset in each CTA of cta_mask, a release at sem's scope in each.
 inline void eg_emu_hazard_mbar_arrive_multicast_sem(uint64_t* bar, uint32_t count, uint32_t cta_mask, unsigned sem) {
