@@ -24,6 +24,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "bundle `dir`ectory; evidence is cached there")
 	phase := fs.String("phase", "all", "runs to do: gpu, cpu or all")
 	cases := fs.String("cases", "", "comma-separated case id `patterns` to run (default all)")
+	only := fs.String("only", "", "comma-separated subject and oracle `ids` to run (default all)")
 	python := fs.String("python", "python3", "runtime `interpreter` with torch")
 	cudaHome := fs.String("cuda-home", os.Getenv("CUDA_HOME"), "CUDA toolkit `dir` for load_inline")
 	workDir := fs.String("work", "", "scratch `dir` for case directories (default private temp dir)")
@@ -68,6 +69,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		},
 		CPUParallel: *cpuPar,
 		Log:         stderr,
+	}
+	if *only != "" {
+		opts.Only = strings.Split(*only, ",")
+		if *phase == "all" {
+			fmt.Fprintln(stderr, "cudabin receipt: -only needs -phase gpu or cpu")
+			return 2
+		}
 	}
 	if *cases != "" {
 		opts.Cases = strings.Split(*cases, ",")

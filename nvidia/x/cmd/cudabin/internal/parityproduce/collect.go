@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -29,6 +30,9 @@ type Options struct {
 	// Cases, if non-empty, limits the runs to case ids matching one of
 	// these path.Match patterns.
 	Cases []string
+	// Only, if non-empty, limits the runs to these subject and oracle
+	// ids.
+	Only []string
 	// CPUParallel bounds concurrent CPU oracle processes; zero means 1.
 	CPUParallel int
 	Log         io.Writer
@@ -252,6 +256,9 @@ func (p *Producer) Collect(ctx context.Context) error {
 	var gpu, cpu []task
 	for _, j := range p.jobs {
 		if p.opts.Phase == "gpu" && !j.gpu || p.opts.Phase == "cpu" && j.gpu {
+			continue
+		}
+		if len(p.opts.Only) > 0 && !slices.Contains(p.opts.Only, j.id()) {
 			continue
 		}
 		for _, c := range p.cases {

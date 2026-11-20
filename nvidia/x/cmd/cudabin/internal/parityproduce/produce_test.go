@@ -195,3 +195,90 @@ func TestProduceRunError(t *testing.T) {
 		t.Fatalf("WriteSkeleton after failed runs: %v", err)
 	}
 }
+
+func TestWriteBundle(t *testing.T) {
+	spec, err := ReadSpec(writeTestSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := t.TempDir()
+	p, err := New(spec, testOptions(t, full))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.WriteSkeleton(); err != nil {
+		t.Fatal(err)
+	}
+	sk, err := p.Skeleton()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk["parity"].(map[string]any)["refutes"] = []string{"s0/big"}
+	data, _ := json.Marshal(sk)
+	if err := os.WriteFile(filepath.Join(full, "receipt.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	es, err := p.evidence()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := func(id, c string, call int) string { return es.runs[id][c].Outputs[call][0].SHA256 }
+	in := func(c string) string {
+		for _, pc := range p.cases {
+			if pc.ID == c {
+				return pc.Inputs[0].SHA256
+			}
+		}
+		t.Fatalf("no case %s", c)
+		return ""
+	}
+	oracleProg := p.job("fp64").oracle.SHA256
+
+	tests := []struct {
+		kind    string
+		want    []string
+		notWant []string
+	}{
+		{BundleMinimal,
+			[]string{in("s0/nominal"), in("s0/big"), out("candidate", "s0/big", 1), out("candidate", "s0/big", 2), out("ctl", "s0/big", 2), oracleProg},
+			[]string{out("candidate", "s0/nominal", 1), out("fp64", "s0/big", 1), out("author", "s0/big", 1)}},
+		{BundleMinimalOracle,
+			[]string{out("fp64", "s0/big", 1), out("author", "s0/big", 1), out("ctl", "s0/big", 1)},
+			[]string{out("fp64", "s0/nominal", 1), out("ctl", "s0/nominal", 1)}},
+		{BundleFull,
+			[]string{out("fp64", "s0/nominal", 1), out("candidate", "s0/nominal", 2), in("s0/big")},
+			[]string{p.job("author").oracle.SHA256, p.job("candidate").subject.SHA256}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kind, func(t *testing.T) {
+			dst := t.TempDir()
+			if _, err := WriteBundle(full, dst, tt.kind); err != nil {
+				t.Fatal(err)
+			}
+			has := func(d string) bool {
+				_, err := parityrun.BlobDir(filepath.Join(dst, "blobs")).Open(d)
+				return err == nil
+			}
+			for _, d := range tt.want {
+				if !has(d) {
+					t.Errorf("missing %s", d)
+				}
+			}
+			for _, d := range tt.notWant {
+				if has(d) {
+					t.Errorf("has %s", d)
+				}
+			}
+		})
+	}
+
+	// A blob the bundle needs but the source lacks is an error naming it.
+	gone := out("candidate", "s0/big", 2)
+	os.Remove(filepath.Join(full, "blobs", "sha256", strings.TrimPrefix(gone, "sha256:")))
+	if _, err := WriteBundle(full, t.TempDir(), BundleMinimal); err == nil || !strings.Contains(err.Error(), gone) {
+		t.Fatalf("missing blob: err = %v", err)
+	}
+}

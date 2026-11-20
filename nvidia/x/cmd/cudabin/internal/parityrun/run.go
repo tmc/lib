@@ -204,12 +204,13 @@ func (r *Runner) run(ctx context.Context, mode, id, hint string, src []byte, env
 	if len(outputs) == 0 {
 		return nil, nil, fmt.Errorf("%s: no outputs declared", what)
 	}
-	dir := filepath.Join(r.opts.WorkDir, "runs", fmt.Sprintf("%04d-%s-%s-%s", r.seq.Add(1),
-		mode, unsafeName.ReplaceAllString(id, "_"), unsafeName.ReplaceAllString(c.ID, "_")))
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+	runs := filepath.Join(r.opts.WorkDir, "runs")
+	if err := os.MkdirAll(runs, 0o755); err != nil {
 		return nil, nil, err
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	dir, err := os.MkdirTemp(runs, fmt.Sprintf("%04d-%s-%s-%s-", r.seq.Add(1),
+		mode, unsafeName.ReplaceAllString(id, "_"), unsafeName.ReplaceAllString(c.ID, "_")))
+	if err != nil {
 		return nil, nil, fmt.Errorf("%s: fresh case dir: %w", what, err)
 	}
 	name := filepath.Base(hint)

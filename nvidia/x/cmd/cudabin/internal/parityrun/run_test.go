@@ -74,7 +74,7 @@ func TestRunSubject(t *testing.T) {
 	if len(outs) != 2 || len(outs[1]) != 1 || len(outs[2]) != 1 {
 		t.Fatalf("outputs = %v, want 2 calls of 1 output", outs)
 	}
-	if got, want := outs[2][0].SHA256, testCase().Inputs[0].SHA256; got != want {
+	if got, want := outs[2][0].SHA256, Digest([]byte{3, 2, 4, 2, 5, 2, 6, 2}); got != want {
 		t.Errorf("call 2 output digest = %s, want %s", got, want)
 	}
 	if info.DeviceName != "Fake GPU" {

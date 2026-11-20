@@ -1,6 +1,7 @@
 // Package paritydrivertest provides a fake parity driver, written in Go,
-// for testing runners without Python or a GPU. Its output is the case's
-// first input, copied to every declared output.
+// for testing runners without Python or a GPU. Every declared output is
+// the case's first input with the call number added to each byte (plus
+// 100 in oracle mode).
 package paritydrivertest
 
 import (
@@ -98,7 +99,15 @@ func Main(args []string) int {
 		os.MkdirAll(d, 0o755)
 		var recs []map[string]any
 		for _, o := range cf.Outputs {
-			b := in
+			// Distinct bytes per mode and call: each input byte plus the
+			// call number, plus 100 in oracle mode.
+			b := make([]byte, len(in))
+			for i, x := range in {
+				b[i] = x + byte(call)
+				if mode == "oracle" {
+					b[i] += 100
+				}
+			}
 			if behavior == "short" {
 				b = in[:len(in)-1]
 			}
