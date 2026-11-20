@@ -32,12 +32,14 @@ struct eg_emu_hazard_record {
     int peer_tid;
     int offset;
     std::string detail;
+    std::string tags; // for a race: its conflict, and "copy" if a copy's write is one access
 };
 
 inline std::mutex eg_emu_hazard_mu;
 inline std::vector<eg_emu_hazard_record> eg_emu_hazard_list;
 
-inline void eg_emu_record_hazard(const char* kind, int cta, int thread, int peer_tid, int offset, const std::string& detail) {
+inline void eg_emu_record_hazard(const char* kind, int cta, int thread, int peer_tid, int offset, const std::string& detail,
+                                 const std::string& tags = "") {
     std::lock_guard<std::mutex> lock(eg_emu_hazard_mu);
     for (const auto& h : eg_emu_hazard_list) {
         if (h.kind == kind && h.cta == cta && h.thread == thread && h.peer_tid == peer_tid && h.offset == offset) {
@@ -50,13 +52,13 @@ inline void eg_emu_record_hazard(const char* kind, int cta, int thread, int peer
             return;
         }
     }
-    eg_emu_hazard_list.push_back({kind, cta, thread, peer_tid, offset, detail});
+    eg_emu_hazard_list.push_back({kind, cta, thread, peer_tid, offset, detail, tags});
 #ifdef EG_EMU_HAZARD_FILE
     // Append at once, so a run that the emulator fails later (std::_Exit)
     // still reports the hazards found before; eg_emu_flush_hazards rewrites
     // the file sorted at the end of a launch.
     if (FILE* f = std::fopen(EG_EMU_HAZARD_FILE, "ab")) {
-        std::fprintf(f, "%s\t%d\t%d\t%d\t%d\t%s\n", kind, cta, thread, peer_tid, offset, detail.c_str());
+        std::fprintf(f, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n", kind, cta, thread, peer_tid, offset, tags.c_str(), detail.c_str());
         std::fclose(f);
     }
 #endif
@@ -111,8 +113,8 @@ inline void eg_emu_flush_hazards() {
     FILE* f = std::fopen(EG_EMU_HAZARD_FILE, "wb");
     if (!f) return;
     for (const auto& h : eg_emu_hazard_list) {
-        std::fprintf(f, "%s\t%d\t%d\t%d\t%d\t%s\n",
-                     h.kind.c_str(), h.cta, h.thread, h.peer_tid, h.offset, h.detail.c_str());
+        std::fprintf(f, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n",
+                     h.kind.c_str(), h.cta, h.thread, h.peer_tid, h.offset, h.tags.c_str(), h.detail.c_str());
     }
     std::fclose(f);
 #endif
@@ -483,7 +485,9 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
                     oss << "; an mbarrier edge would order them, but " << it->second;
                     break;
                 }
-        eg_emu_record_hazard("shared_memory_race", hb->cta_id, me.tid, e.tid, off, oss.str());
+        std::string tags = eg_emu_hb_kind(earlier_write, write);
+        if ((me.agent | e.agent) & eg_emu_agent_async) tags += ",copy";
+        eg_emu_record_hazard("shared_memory_race", hb->cta_id, me.tid, e.tid, off, oss.str(), tags);
     };
     bool reported = false;
     for (size_t i = 0; i < bytes; ++i) {

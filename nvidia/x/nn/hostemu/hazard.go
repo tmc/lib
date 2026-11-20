@@ -35,6 +35,8 @@ type Hazard struct {
 	PeerTID int
 	Offset  int
 	Detail  string
+
+	tags string // the checker's tags: a race's conflict, and "copy"
 }
 
 // HazardReport summarizes hazards observed during an emulated kernel launch.
@@ -105,14 +107,14 @@ func (r *HazardReport) Races() []Race {
 		if h.Kind != HazardSharedRace {
 			continue
 		}
-		conflict, _, _ := strings.Cut(h.Detail, " ")
+		conflict, rest, _ := strings.Cut(h.tags, ",")
 		out = append(out, Race{
 			Conflict: conflict,
 			CTA:      h.CTA,
 			Offset:   h.Offset,
 			Thread:   h.Thread,
 			Peer:     h.PeerTID,
-			Copy:     strings.Contains(h.Detail, "copy issued by"),
+			Copy:     rest == "copy",
 			Detail:   h.Detail,
 		})
 	}
@@ -456,8 +458,8 @@ func readHazardFile(path string) ([]Hazard, error) {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 6)
-		if len(parts) < 6 {
+		parts := strings.SplitN(line, "\t", 7)
+		if len(parts) < 7 {
 			continue
 		}
 		cta, _ := strconv.Atoi(parts[1])
@@ -470,7 +472,8 @@ func readHazardFile(path string) ([]Hazard, error) {
 			Thread:  tid,
 			PeerTID: peer,
 			Offset:  off,
-			Detail:  parts[5],
+			Detail:  parts[6],
+			tags:    parts[5],
 		})
 	}
 	return hazards, nil

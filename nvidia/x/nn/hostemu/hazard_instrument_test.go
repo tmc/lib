@@ -30,10 +30,12 @@ func TestInstrumentSharedMemory(t *testing.T) {
 func TestHazardReportRaces(t *testing.T) {
 	rep := &HazardReport{Hazards: []Hazard{
 		{Kind: HazardSharedRace, CTA: 1, Thread: 64, PeerTID: 32, Offset: 8,
-			Detail: "read-after-write shared memory race at byte offset 8 between reader thread 64 (warp 2) and writer thread 32 (warp 1): no happens-before edge"},
+			Detail: "read-after-write shared memory race at byte offset 8 between reader thread 64 (warp 2) and writer thread 32 (warp 1): no happens-before edge",
+			tags:   "read-after-write"},
 		{Kind: HazardDSMEMBeforeWait, CTA: 1, Detail: "mapped peer CTA rank 0 shared memory before cluster_wait"},
 		{Kind: HazardSharedRace, Thread: 0, PeerTID: 0, Offset: 128,
-			Detail: "write-after-write shared memory race at byte offset 128 between writer bulk copy issued by thread 0 and writer bulk copy issued by thread 0: no happens-before edge"},
+			Detail: "write-after-write shared memory race at byte offset 128 between writer bulk copy issued by thread 0 and writer bulk copy issued by thread 0: no happens-before edge",
+			tags:   "write-after-write,copy"},
 	}}
 	want := []Race{
 		{Conflict: "read-after-write", CTA: 1, Offset: 8, Thread: 64, Peer: 32, Detail: rep.Hazards[0].Detail},
