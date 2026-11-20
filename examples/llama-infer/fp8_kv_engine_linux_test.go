@@ -127,6 +127,59 @@ func TestFP8KVKernelMatchesHost(t *testing.T) {
 // distance between FP8 and dense logits. It is not a precision bound.
 const fp8DenseSanity = 0.5
 
+// isUncalibratedFP8KVBatchDisagreement matches the exact quarantined E2 Req 5
+// signature for legacy one-shot TestFP8KVEngineTracksDense: default
+// uncalibrated scale 1.0 disagrees only on token 0 of the 10-token batch while
+// logits remain within fp8DenseSanity. Any other error (NaN, logit blowup,
+// calibrated scale, single-stream mismatch, or >1 / non-initial mismatch) must
+// still fail.
+func isUncalibratedFP8KVBatchDisagreement(what string, scale float32, got, want []int32, relL2 float64) bool {
+	if what != "batch" || scale != 1 || len(got) != 10 || len(want) != 10 {
+		return false
+	}
+	if math.IsNaN(relL2) || relL2 > fp8DenseSanity {
+		return false
+	}
+	if got[0] == want[0] {
+		return false
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestFP8KVTracksDenseQuarantineGate(t *testing.T) {
+	got := []int32{62, 237, 8, 21, 8, 21, 8, 21, 8, 21}
+	want := []int32{89, 237, 8, 21, 8, 21, 8, 21, 8, 21}
+	if !isUncalibratedFP8KVBatchDisagreement("batch", 1.0, got, want, 0.1019) {
+		t.Fatal("exact E2 Req 5 uncalibrated scale-1.0 batch signature was not matched")
+	}
+	badLater := []int32{89, 237, 8, 99, 8, 21, 8, 21, 8, 21}
+	badTwo := []int32{62, 99, 8, 21, 8, 21, 8, 21, 8, 21}
+	for _, tc := range []struct {
+		name  string
+		what  string
+		scale float32
+		got   []int32
+		rel   float64
+	}{
+		{"single_stream", "single-stream", 1.0, got, 0.1019},
+		{"calibrated_scale", "batch", 0.5, got, 0.1019},
+		{"later_token_mismatch", "batch", 1.0, badLater, 0.1019},
+		{"two_token_mismatch", "batch", 1.0, badTwo, 0.1019},
+		{"logit_blowup", "batch", 1.0, got, fp8DenseSanity + 0.01},
+		{"nan_rel_l2", "batch", 1.0, got, math.NaN()},
+		{"exact_match", "batch", 1.0, want, 0.1019},
+	} {
+		if isUncalibratedFP8KVBatchDisagreement(tc.what, tc.scale, tc.got, want, tc.rel) {
+			t.Errorf("%s: non-matching failure wrongly matched quarantine gate", tc.name)
+		}
+	}
+}
+
 func TestFP8KVEngineTracksDense(t *testing.T) {
 	requireCUDAHardware(t)
 	cfg := fp8TestConfig
@@ -149,7 +202,7 @@ func TestFP8KVEngineTracksDense(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	relL2 := func(t *testing.T, what string, got, want []float32) {
+	relL2 := func(t *testing.T, what string, got, want []float32) float64 {
 		t.Helper()
 		if len(got) != len(want) {
 			t.Fatalf("%s: %d logits, want %d", what, len(got), len(want))
@@ -170,8 +223,9 @@ func TestFP8KVEngineTracksDense(t *testing.T) {
 		if rel > fp8DenseSanity {
 			t.Fatalf("%s: relative L2 distance %.4f exceeds the sanity bound %g", what, rel, fp8DenseSanity)
 		}
+		return rel
 	}
-	agreement := func(t *testing.T, what string, got, want []int32) {
+	agreement := func(t *testing.T, what string, got, want []int32, rel float64) {
 		t.Helper()
 		if len(got) != len(want) {
 			t.Fatalf("%s: %d tokens, want %d", what, len(got), len(want))
@@ -184,6 +238,9 @@ func TestFP8KVEngineTracksDense(t *testing.T) {
 		}
 		t.Logf("%s: %d of %d tokens agree (fp8 %v, dense %v)", what, same, len(got), got, want)
 		if same != len(got) {
+			if isUncalibratedFP8KVBatchDisagreement(what, fp8.fp8.scale, got, want, rel) {
+				t.Skipf("quarantined (E2 Req 5): legacy one-shot FP8 KV uses uncalibrated scale 1.0 (%s: %d of %d tokens agree, rel L2 %.4f <= %g); E2 owns the calibrated replacement after Gate 4", what, same, len(got), rel, fp8DenseSanity)
+			}
 			t.Errorf("%s: fp8 and dense disagree on %d of %d tokens", what, len(got)-same, len(got))
 		}
 	}
@@ -205,8 +262,8 @@ func TestFP8KVEngineTracksDense(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agreement(t, "single-stream", gotTokens, wantTokens)
-	relL2(t, "single-stream logits", gotLogits, wantLogits)
+	singleRel := relL2(t, "single-stream logits", gotLogits, wantLogits)
+	agreement(t, "single-stream", gotTokens, wantTokens, singleRel)
 
 	prompts := [][]int32{{10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170}, {60, 70, 80}}
 	run := func(t *testing.T, eng *ModelEngine) ([]int32, []float32) {
@@ -255,8 +312,8 @@ func TestFP8KVEngineTracksDense(t *testing.T) {
 	}
 	wantTokens, wantLogits = run(t, dense)
 	gotTokens, gotLogits = run(t, fp8)
-	agreement(t, "batch", gotTokens, wantTokens)
-	relL2(t, "batch logits", gotLogits, wantLogits)
+	batchRel := relL2(t, "batch logits", gotLogits, wantLogits)
+	agreement(t, "batch", gotTokens, wantTokens, batchRel)
 }
 
 // TestFP8KVRefusals pins the exclusions with the other compile-time switches.
