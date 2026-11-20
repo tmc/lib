@@ -43,10 +43,10 @@ func TestParityValidateMutants(t *testing.T) {
 			f.ev.controls[0].MustPass = nil
 			return fxScope()
 		}, "must_pass true"},
-		{"M9-comparative-case-not-refuted", func(f *fixture) *ClaimScope {
-			f.ev.parity.Comparative.Cases = []string{"*/stress", "*/nominal"}
+		{"M9-comparative-matches-no-case", func(f *fixture) *ClaimScope {
+			f.ev.parity.Comparative.Cases = []string{"*/absent"}
 			return fxScope()
-		}, "is not in refutes"},
+		}, "match no case"},
 		{"M12-exact-with-bad", func(f *fixture) *ClaimScope {
 			f.ev.parity.Cases[1].Exact = true
 			return fxScope()

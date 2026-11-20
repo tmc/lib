@@ -167,7 +167,9 @@ type RegionSelect struct {
 }
 
 // Comparative is the statement "the candidate's Metric on Region is at least
-// MinFactor times the worst control's", on the cases matching Cases.
+// MinFactor times the worst control's", on the cases matching Cases. It
+// is computed and reported on every matching case and is a condition of
+// refuted only on the matching cases in refutes.
 type Comparative struct {
 	Metric    string   `json:"metric"`
 	Region    string   `json:"region"`
@@ -1238,10 +1240,10 @@ func (ev *parityEvidence) validateSpec() error {
 				return fmt.Errorf("parity.comparative requires must_pass true on control %s", ctl.ID)
 			}
 		}
-		for _, c := range ev.inputs.Cases {
-			if matchCase(cmp.Cases, c.ID) && !slices.Contains(p.Refutes, c.ID) {
-				return fmt.Errorf("parity.comparative case %s is not in refutes", c.ID)
-			}
+		// comparative conditions refuted only on the matching cases in
+		// refutes (SLICE1 §5.4); other matching cases are reported.
+		if !slices.ContainsFunc(ev.inputs.Cases, func(c Case) bool { return matchCase(cmp.Cases, c.ID) }) {
+			return fmt.Errorf("parity.comparative.cases %q match no case", cmp.Cases)
 		}
 	}
 	// No control may be the compare's reference: neither an oracle's

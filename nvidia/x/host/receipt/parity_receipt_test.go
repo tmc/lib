@@ -3,6 +3,7 @@ package receipt
 import (
 	"bytes"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -203,5 +204,62 @@ func TestOracleInitUnderDigest(t *testing.T) {
 	r.Oracles[1].Program.Init = InitArgs{[]byte(`{"dim":"B"}`)}
 	if after, _ := ExpectedCheckDigest(r, CheckDeviceParity); after == before {
 		t.Error("oracle program init did not move the digest")
+	}
+}
+
+// TestComparativeOnUnrefutedCase checks SLICE1 §5.4: a comparative case
+// outside refutes gets its comparative computed and reported, and
+// conditions nothing, even when its factor is below min_factor; a refuted
+// case below min_factor fails.
+func TestComparativeOnUnrefutedCase(t *testing.T) {
+	f := newFixture(t)
+	r := f.receipt()
+	p := r.Parity
+	cmp := *p.Comparative
+	p.Comparative = &cmp
+	cmp.Cases = append(slices.Clone(cmp.Cases), "*/nominal")
+	record := func() {
+		t.Helper()
+		for i := range p.Cases {
+			calls := p.Cases[i].Calls
+			for j := range calls {
+				calls[j].Verdict = ""
+			}
+			p.Cases[i] = ParityCase{ID: p.Cases[i].ID, Calls: calls}
+		}
+		p.Counts, p.Verdict, p.Reason, p.Detection.EMin = ParityCounts{}, "", "", nil
+		if err := RecordParity(r, f.b); err != nil {
+			t.Fatal(err)
+		}
+		r.Checks[0].DefinitionDigest, _ = ExpectedCheckDigest(r, CheckDeviceParity)
+	}
+	record()
+	// Put min_factor between the unrefuted and the refuted factors.
+	unrefuted, refuted := 0.0, math.Inf(1)
+	for _, pc := range p.Cases {
+		if pc.Comparative == nil || pc.Comparative.Factor == nil {
+			continue
+		}
+		if slices.Contains(p.Refutes, pc.ID) {
+			refuted = min(refuted, *pc.Comparative.Factor)
+		} else {
+			unrefuted = max(unrefuted, *pc.Comparative.Factor)
+		}
+	}
+	if !(unrefuted > 0 && unrefuted < refuted) {
+		t.Fatalf("fixture factors: unrefuted %v, refuted %v", unrefuted, refuted)
+	}
+	cmp.MinFactor = (unrefuted + refuted) / 2
+	record()
+	if err := r.Validate(); err != nil {
+		t.Fatalf("unrefuted case below min_factor conditioned refuted: %v", err)
+	}
+	if rep := verifyParity(t, r, f.store()); !rep.Agree {
+		t.Errorf("verify: %v", failedFields(rep))
+	}
+	cmp.MinFactor = refuted * 2
+	record()
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "comparative does not hold") {
+		t.Errorf("refuted case below min_factor: %v", err)
 	}
 }

@@ -128,3 +128,6 @@ A-number-exactness-unchecked	x/host/receipt/canonical.go	\t\tif err := checkNumb
 A-utf8-unchecked	x/host/receipt/canonical.go	\tif !utf8.Valid(data) {	\tif !utf8.Valid(data) && false {
 A-surrogate-unchecked	x/host/receipt/canonical.go	\t\t\t\t\tif lo < 0xDC00 || lo > 0xDFFF {	\t\t\t\t\tif lo < 0xDC00 && false {
 A-safe-int-bound-2p53	x/host/receipt/canonical.go	const maxSafeInt = 1<<53 - 1	const maxSafeInt = 1 << 53
+A-M9-comparative-no-case-unchecked	x/host/receipt/parity.go	if !slices.ContainsFunc(ev.inputs.Cases, func(c Case) bool { return matchCase(cmp.Cases, c.ID) }) {	if !slices.ContainsFunc(ev.inputs.Cases, func(c Case) bool { return matchCase(cmp.Cases, c.ID) }) && false {
+A-M9-comparative-conditions-unrefuted	x/host/receipt/parity.go	if !slices.ContainsFunc(ev.inputs.Cases, func(c Case) bool { return matchCase(cmp.Cases, c.ID) }) {	if slices.ContainsFunc(ev.inputs.Cases, func(c Case) bool { return matchCase(cmp.Cases, c.ID) && !slices.Contains(p.Refutes, c.ID) }) {
+A-comparative-refuted-unchecked	x/host/receipt/parity.go	matchCase(cmp.Cases, id) && !comparativeHolds(cmp, pc.Comparative) {	matchCase(cmp.Cases, id) && !comparativeHolds(cmp, pc.Comparative) && false {
