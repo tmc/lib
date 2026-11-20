@@ -19,6 +19,7 @@ type serveStepF32Kernels struct {
 	Attention *cuda.Kernel `cuda:"ServeAttentionF32"`
 	SwiGLU    *cuda.Kernel `cuda:"ServeSwiGLUF32"`
 	MatmulW16 *cuda.Kernel `cuda:"ServeMatmulW16"`
+	GemmW16   *cuda.Kernel `cuda:"ServeGemmW16"`
 }
 
 // serveMatmulWarps is the warps per block ServeMatmulW16 launches with,
@@ -29,8 +30,20 @@ const (
 	serveMatmulRows  = 8
 )
 
+// serveGemmBM and serveGemmBN are the rows and columns of y one
+// ServeGemmW16 block computes, and serveGemmThreads its block size: the
+// GEMM_BM, GEMM_BN and GEMM_THREADS of serve_step_f32.cu.
+const (
+	serveGemmBM      = 64
+	serveGemmBN      = 64
+	serveGemmThreads = 256
+)
+
 // matmulF32 launches y[r] (+)= x[r] · wᵀ for rows rows of k-value float32
-// x and n-by-k bfloat16 weights w.
+// x and n-by-k bfloat16 weights w. Up to serveMatmulRows rows it uses
+// ServeMatmulW16, which reads the weights once; past that it uses
+// ServeGemmW16, which reads them once per serveGemmBM rows rather than
+// once per serveMatmulRows.
 func (s *CheckpointServeStep) matmulF32(x driver.DevicePtr, w driver.DevicePtr, y driver.DevicePtr, rows, n, k int, accumulate bool) error {
 	if k%8 != 0 {
 		return fmt.Errorf("matmul f32: k %d is not a multiple of 8", k)
@@ -38,6 +51,11 @@ func (s *CheckpointServeStep) matmulF32(x driver.DevicePtr, w driver.DevicePtr, 
 	acc := int32(0)
 	if accumulate {
 		acc = 1
+	}
+	if rows > serveMatmulRows {
+		return cuda.OwnedKernel(s.kf.GemmW16).On(s.stream).
+			Grid(uint32((n+serveGemmBN-1)/serveGemmBN), uint32((rows+serveGemmBM-1)/serveGemmBM), 1).Block(serveGemmThreads, 1, 1).
+			Launch(x, w, y, int32(rows), int32(n), int32(k), acc)
 	}
 	grid := uint32((n + serveMatmulWarps - 1) / serveMatmulWarps)
 	tiles := uint32((rows + serveMatmulRows - 1) / serveMatmulRows)

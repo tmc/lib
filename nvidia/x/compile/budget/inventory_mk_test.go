@@ -170,6 +170,7 @@ func mkUnits() []unit {
 					smem: mkPackage.request("serve_step_f32.go", "CheckpointServeStep.launchGraphBodyF32", "s.kf.Attention", "attnShared", attnSmem)},
 				{entry: "ServeSwiGLUF32", block: 256, launcher: f32("launchGraphBodyF32")},
 				{entry: "ServeMatmulW16", block: mkInt("serveMatmulWarps") * 32, launcher: f32("matmulF32")},
+				{entry: "ServeGemmW16", block: mkInt("serveGemmThreads"), launcher: f32("matmulF32")},
 			},
 		}
 	}
@@ -288,7 +289,7 @@ var mkSites = map[string]site{
 	mk + "/paged_kv.cu":       {n: 3, skip: mkUncompiled("paged_kv.cu", "pagedKVCUSource", "PagedKVCUSource", "paged_kv_test.go")},
 	mk + "/sampling.cu":       {n: 3, skip: mkUncompiled("sampling.cu", "samplingCUSource", "SamplingCUSource", "infer_test.go")},
 	mk + "/serve_step.cu":     {n: 7, units: []string{"mk/serve-step"}},
-	mk + "/serve_step_f32.cu": {n: 5, units: []string{"mk/serve-step"}},
+	mk + "/serve_step_f32.cu": {n: 6, units: []string{"mk/serve-step"}},
 	mk + "/ssm_ops.cu":        {n: 3, skip: mkUncompiled("ssm_ops.cu", "ssmOpsCUSource", "SSMOpsCUSource", "ssm_ops_test.go")},
 	mk + "/verify_kernels.cu": {n: 9, skip: mkTestOnly("verify_kernels.cu", "verifyKernelsCUSource", "VerifyKernelsCUSource", "native_test.go")},
 }

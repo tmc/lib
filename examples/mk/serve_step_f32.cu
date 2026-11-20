@@ -245,3 +245,77 @@ extern "C" __global__ void ServeMatmulW16(const float* __restrict__ x, const bf1
         }
     }
 }
+
+// GEMM_BM and GEMM_BN are the rows and columns of y one ServeGemmW16
+// block computes, GEMM_BK the k values it stages per step, and
+// GEMM_THREADS its block size: each thread computes a 4-by-4 sub-tile.
+#define GEMM_BM 64
+#define GEMM_BN 64
+#define GEMM_BK 16
+#define GEMM_THREADS 256
+
+// ServeGemmW16 computes what ServeMatmulW16 does, for many rows: it
+// stages a GEMM_BM-row tile of x and a GEMM_BN-column tile of w in
+// shared memory, widening w to float32 there, so each weight is read
+// once per GEMM_BM rows rather than once per MATMUL_ROWS. Each output is
+// a float32 sum over k in increasing order.
+// k must be a multiple of 8, and x and w 16-byte aligned.
+// Grid: (ceil(n / GEMM_BN), ceil(rows / GEMM_BM)). Block: GEMM_THREADS.
+extern "C" __global__ void __launch_bounds__(GEMM_THREADS) ServeGemmW16(const float* __restrict__ x,
+    const bf16* __restrict__ w, float* __restrict__ y, int rows, int n, int k, int accumulate) {
+    __align__(16) __shared__ float xs[GEMM_BK][GEMM_BM];
+    __align__(16) __shared__ float ws[GEMM_BK][GEMM_BN];
+    int tid = threadIdx.x;
+    int r0 = blockIdx.y * GEMM_BM, j0 = blockIdx.x * GEMM_BN;
+    // Each thread loads four consecutive k values of one row of x and one
+    // column of w per step.
+    int lr = tid / (GEMM_BK / 4), lk = tid % (GEMM_BK / 4) * 4;
+    // Each thread computes rows ty*4.. and columns tx*4.. of the tile.
+    int tx = tid % (GEMM_BN / 4), ty = tid / (GEMM_BN / 4);
+    float acc[4][4];
+    #pragma unroll
+    for (int i = 0; i < 4; i++)
+        #pragma unroll
+        for (int jj = 0; jj < 4; jj++) acc[i][jj] = 0.0f;
+    for (int k0 = 0; k0 < k; k0 += GEMM_BK) {
+        int kk = k0 + lk;
+        float4 a = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (r0 + lr < rows && kk < k)
+            a = *reinterpret_cast<const float4*>(x + (long long)(r0 + lr) * k + kk);
+        xs[lk][lr] = a.x;
+        xs[lk + 1][lr] = a.y;
+        xs[lk + 2][lr] = a.z;
+        xs[lk + 3][lr] = a.w;
+        uint2 u = make_uint2(0, 0);
+        if (j0 + lr < n && kk < k)
+            u = *reinterpret_cast<const uint2*>(w + (long long)(j0 + lr) * k + kk);
+        ws[lk][lr] = __uint_as_float(u.x << 16);
+        ws[lk + 1][lr] = __uint_as_float(u.x & 0xffff0000u);
+        ws[lk + 2][lr] = __uint_as_float(u.y << 16);
+        ws[lk + 3][lr] = __uint_as_float(u.y & 0xffff0000u);
+        __syncthreads();
+        #pragma unroll
+        for (int s = 0; s < GEMM_BK; s++) {
+            float4 xv = *reinterpret_cast<const float4*>(&xs[s][ty * 4]);
+            float4 wv = *reinterpret_cast<const float4*>(&ws[s][tx * 4]);
+            float xa[4] = {xv.x, xv.y, xv.z, xv.w}, wa[4] = {wv.x, wv.y, wv.z, wv.w};
+            #pragma unroll
+            for (int i = 0; i < 4; i++)
+                #pragma unroll
+                for (int jj = 0; jj < 4; jj++) acc[i][jj] = fmaf(xa[i], wa[jj], acc[i][jj]);
+        }
+        __syncthreads();
+    }
+    #pragma unroll
+    for (int i = 0; i < 4; i++) {
+        int r = r0 + ty * 4 + i;
+        if (r >= rows) continue;
+        #pragma unroll
+        for (int jj = 0; jj < 4; jj++) {
+            int j = j0 + tx * 4 + jj;
+            if (j >= n) continue;
+            float* yp = y + (long long)r * n + j;
+            *yp = accumulate ? *yp + acc[i][jj] : acc[i][jj];
+        }
+    }
+}
