@@ -45,6 +45,30 @@ func (s NvdisasmSource) DisassembleCUBIN(cubin []byte) (*Disassembly, error) {
 	return Parse(bytes.NewReader(r.Stdout))
 }
 
+// DisassembleFunction is [NvdisasmSource.DisassembleCUBIN] restricted to the
+// function name: nvdisasm lists only the section of its function symbol
+// ([CubinImage.FunctionIndex]). The listing of one function is the same
+// whether or not the others are listed, and its size does not grow with them.
+func (s NvdisasmSource) DisassembleFunction(cubin []byte, name string) (*Disassembly, error) {
+	im, err := OpenCubin(cubin)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := im.FunctionIndex(name)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.Disassembler.Disassemble(context.Background(), cubin, Options{
+		Functions: []int{idx},
+		PrintCode: true,
+		PrintHex:  true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return Parse(bytes.NewReader(r.Stdout))
+}
+
 // Native is the default pure-Go [Source].
 var Native Source = NativeSource{}
 
@@ -162,6 +186,29 @@ func readIndirectBranchTargets(ef *elf.File, kernel string) map[uint64][]uint64 
 // Go without invoking nvdisasm. It wraps [ErrNoISATables] when local ISA tables
 // have not been generated via "go generate -run gensasstables ./x/isa/sass".
 func DecodeCUBIN(cubin []byte) (*Disassembly, error) {
+	return decodeCUBIN(cubin, "")
+}
+
+// DecodeCUBINFunction is [DecodeCUBIN] restricted to the section .text.<name>:
+// other sections are not decoded, so an instruction outside name that the
+// tables cannot decode does not fail it.
+func DecodeCUBINFunction(cubin []byte, name string) (*Disassembly, error) {
+	if name == "" {
+		return nil, errors.New("decode cubin: empty function name")
+	}
+	dis, err := decodeCUBIN(cubin, name)
+	if err != nil {
+		return nil, err
+	}
+	if dis.Function(name) == nil {
+		return nil, fmt.Errorf("decode cubin: no section .text.%s", name)
+	}
+	return dis, nil
+}
+
+// decodeCUBIN decodes the .text.<kernel> sections of cubin, or only
+// .text.<only> when only is not empty.
+func decodeCUBIN(cubin []byte, only string) (*Disassembly, error) {
 	if err := checkCUBIN(cubin); err != nil {
 		return nil, fmt.Errorf("read cubin: %w", err)
 	}
@@ -210,7 +257,7 @@ func DecodeCUBIN(cubin []byte) (*Disassembly, error) {
 			continue
 		}
 		kname, ok := strings.CutPrefix(sec.Name, ".text.")
-		if !ok || kname == "" {
+		if !ok || kname == "" || only != "" && kname != only {
 			continue
 		}
 		code, err := sec.Data()

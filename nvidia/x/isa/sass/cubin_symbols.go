@@ -136,3 +136,36 @@ func (im *CubinImage) Symbols(name string) ([]CubinSymbol, error) {
 	}
 	return out, nil
 }
+
+// FunctionIndex returns the symbol-table index of the function symbol name
+// whose section is .text.<name>: the index nvdisasm's --cuda-function-index
+// selects (see [Options.Functions]). It is an error if there is no such
+// symbol or more than one.
+func (im *CubinImage) FunctionIndex(name string) (int, error) {
+	// Symbols validates the table and string table; it bounds the scan below.
+	if _, err := im.Symbols(name); err != nil {
+		return 0, err
+	}
+	symbols, err := im.file.Symbols()
+	if err != nil {
+		return 0, fmt.Errorf("cubin symbols: %w", err)
+	}
+	idx := -1
+	for i, s := range symbols {
+		if s.Name != name || elf.ST_TYPE(s.Info) != elf.STT_FUNC {
+			continue
+		}
+		if s.Section == elf.SHN_UNDEF || s.Section >= elf.SHN_LORESERVE || int(s.Section) >= len(im.file.Sections) || im.file.Sections[s.Section].Name != ".text."+name {
+			continue
+		}
+		if idx >= 0 {
+			return 0, fmt.Errorf("function %s: more than one function symbol", name)
+		}
+		// debug/elf omits the null symbol at index 0.
+		idx = i + 1
+	}
+	if idx < 0 {
+		return 0, fmt.Errorf("function %s: no function symbol for .text.%s", name, name)
+	}
+	return idx, nil
+}

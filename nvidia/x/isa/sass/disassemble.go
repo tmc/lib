@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudatool"
 )
@@ -51,7 +52,19 @@ type Options struct {
 // Disassembler invokes nvdisasm. The zero value searches PATH and uses the
 // operating system's temporary directory. TempDir selects a scratch parent.
 // Methods do not load code onto a GPU. Tool option support is version dependent.
-type Disassembler struct{ Path, TempDir string }
+//
+// MaxOutputBytes and Timeout bound one [Disassembler.Disassemble] run; zero
+// selects the defaults of 256 MiB of output and one minute. Output over the
+// budget fails with an error wrapping [ErrOutputLimit].
+type Disassembler struct {
+	Path, TempDir  string
+	MaxOutputBytes int64
+	Timeout        time.Duration
+}
+
+// ErrOutputLimit means nvdisasm wrote more than the output budget. The
+// truncated listing is not parsed.
+var ErrOutputLimit = cudatool.ErrOutputLimit
 
 func (d Disassembler) path() string {
 	if d.Path != "" {
@@ -235,7 +248,8 @@ func (d Disassembler) Disassemble(ctx context.Context, cubin []byte, opts Option
 	if err := os.WriteFile(path, cubin, 0600); err != nil {
 		return Output{}, err
 	}
-	return cudatool.Run(ctx, d.path(), "", nil, append(cudatool.Args(flags...), path)...)
+	limits := cudatool.Limits{MaxOutputBytes: d.MaxOutputBytes, Timeout: d.Timeout}
+	return cudatool.RunWithLimits(ctx, limits, d.path(), "", nil, append(cudatool.Args(flags...), path)...)
 }
 
 // Demangler selects cu++filt. Its zero value searches PATH.
