@@ -89,7 +89,7 @@ var emuSem = map[string]mbarOrder{
 }
 
 var (
-	rePositiveEmu = regexp.MustCompile(`(^|[^!])defined\s*\(?\s*EG_HOST_EMU\b`)
+	rePositiveEmu = regexp.MustCompile(`(^|[^!])defined\s*\(?\s*EG_HOST_EMU\b|^#\s*ifdef\s+EG_HOST_EMU\b`)
 	reEmuCall     = regexp.MustCompile(`\b(eg_emu_mbar_\w+)\s*\(([^;]*)\)\s*;`)
 	rePTXMBar     = regexp.MustCompile(`mbarrier\.(?:arrive|arrive_drop|try_wait|test_wait)\b`)
 	reCString     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
@@ -310,6 +310,9 @@ func TestMBarrierPTXOrder(t *testing.T) {
 		// is .release.cta by the letter, which the plain cluster call does
 		// not model.
 		{"eg_emu_mbar_arrive_cluster(bar);", `asm volatile("mbarrier.arrive.shared::cluster.b64 _, [%0];" :: "r"(a));`, false},
+		{"eg_emu_mbar_arrive_multicast(bar, 1, m);", `asm volatile("mbarrier.arrive.release.cta.shared::cluster.multicast::cluster::32b.b64 _, [%0], 1, %1;" :: "r"(a), "r"(m));`, true},
+		{"eg_emu_mbar_arrive_multicast(bar, 1, m);", `asm volatile("mbarrier.arrive.release.cluster.shared::cluster.multicast::cluster::32b.b64 _, [%0], 1, %1;" :: "r"(a), "r"(m));`, false},
+		{"eg_emu_mbar_arrive_multicast_sem(bar, 1, m, EG_EMU_SCOPE_CLUSTER);", `asm volatile("mbarrier.arrive.release.cluster.shared::cluster.multicast::cluster::32b.b64 _, [%0], 1, %1;" :: "r"(a), "r"(m));`, true},
 		{"eg_emu_mbar_wait(bar, p);", `asm volatile("{\n.reg .pred p;\nW_%=:\nmbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n@!p bra W_%=;\n}\n" :: "r"(a), "r"(p) : "memory");`, true},
 		{"eg_emu_mbar_wait(bar, p);", `asm volatile("{\n.reg .pred p;\nW_%=:\nmbarrier.try_wait.parity.relaxed.cluster.shared::cta.b64 p, [%0], %1;\n@!p bra W_%=;\n}\n" :: "r"(a), "r"(p) : "memory");`, false},
 		{"eg_emu_mbar_wait_sem(bar, p, EG_EMU_RELAXED | EG_EMU_SCOPE_CLUSTER);", `asm volatile("{\n.reg .pred p;\nW_%=:\nmbarrier.try_wait.parity.relaxed.cluster.shared::cta.b64 p, [%0], %1;\n@!p bra W_%=;\n}\n" :: "r"(a), "r"(p) : "memory");`, true},
@@ -377,6 +380,23 @@ func TestMBarrierEmuSemTable(t *testing.T) {
 		}
 		if len(want) != 1 || want[0] != o {
 			t.Errorf("MBarrierForms: %s is %v; %s models %v", f.PTX, want, f.Func, o)
+		}
+	}
+}
+
+// TestEmuConditionalPolarity checks which branch of a conditional on
+// EG_HOST_EMU the tie tests take as the emulator's.
+func TestEmuConditionalPolarity(t *testing.T) {
+	for cond, emuFirst := range map[string]bool{
+		"#if defined(EG_HOST_EMU)":                            true,
+		"#if defined(EG_HOST_EMU) || defined(EG_EMU)":         true,
+		"#ifdef EG_HOST_EMU":                                  true,
+		"#ifndef EG_HOST_EMU":                                 false,
+		"#if !defined(EG_HOST_EMU)":                           false,
+		"#if defined(__CUDA_ARCH__) && !defined(EG_HOST_EMU)": false,
+	} {
+		if got := rePositiveEmu.MatchString(cond); got != emuFirst {
+			t.Errorf("%s: emulator branch first = %v, want %v", cond, got, emuFirst)
 		}
 	}
 }
