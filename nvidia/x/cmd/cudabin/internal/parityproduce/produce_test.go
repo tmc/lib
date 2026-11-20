@@ -282,3 +282,51 @@ func TestWriteBundle(t *testing.T) {
 		t.Fatalf("missing blob: err = %v", err)
 	}
 }
+
+// TestRedaction runs the SLICE1 §20.5 vector through the producer: no
+// username, home path or IP from the producer's environment reaches the
+// evidence, the skeleton or the bundle. (The env_observed half of §20.5
+// waits for the receipt package's env_norm_v1.)
+func TestRedaction(t *testing.T) {
+	t.Setenv("HOME", "/home/someone")
+	t.Setenv("USER", "someone")
+	t.Setenv("LLAMA_MODEL", "/home/someone/models/x.gguf")
+	t.Setenv("CUDA_HOME", "/home/someone/cuda-13.5")
+	t.Setenv("GPU_LOCK_LABEL", "someone@dgx-someone")
+	t.Setenv("LLAMA_URL", "http://someone:pw@10.1.2.3:8080/v1")
+	t.Setenv("NSA_DIRECT_MAX_BLOCKS", "16")
+
+	spec, err := ReadSpec(writeTestSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	p, err := New(spec, testOptions(t, out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.WriteSkeleton(); err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(out, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, bad := range []string{"someone", "10.1.2.3", "/home/", "/Users/"} {
+			if bytes.Contains(data, []byte(bad)) {
+				t.Errorf("%s contains %q", strings.TrimPrefix(path, out), bad)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
