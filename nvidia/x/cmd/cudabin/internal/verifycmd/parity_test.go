@@ -113,14 +113,16 @@ func TestVerifyCLIParity(t *testing.T) {
 		return code, stdout.String(), stderr.String()
 	}
 
-	// Without an embedded driver, -static cannot check driver_sha256.
+	// Without an embedded driver, -static cannot check driver_sha256. The
+	// test sets driverDigest itself, so it holds whatever cudabin embeds.
+	defer func(d string) { driverDigest = d }(driverDigest)
+	driverDigest = ""
 	code, out, _ := verify("-static", "-env", env)
 	if code != 0 || !strings.Contains(out, "correctness=unverified") || !strings.Contains(out, "missing: 1 blobs: "+receipt.DigestBytes([]byte("driver.py"))) {
 		t.Fatalf("no driver: exit %d\n%s", code, out)
 	}
 
 	driverDigest = receipt.DigestBytes([]byte("driver.py"))
-	defer func() { driverDigest = "" }()
 	code, out, _ = verify("-static", "-env", env)
 	t.Logf("cudabin verify -static -env:\n%s", out)
 	for _, want := range []string{
