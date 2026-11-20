@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package logprob
+
+import (
+	"bytes"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// oracleLogProb is an independent log-probability: a sort-based top-k and
+// top-p (ties at the boundary kept), min-p, and a float64 log-softmax. It
+// shares no code with sample.LogProbsCPU.
+func oracleLogProb(row []float32, tok int32, mode Mode, s Sampling) float64 {
+	vmax := math.Inf(-1)
+	for _, v := range row {
+		vmax = max(vmax, float64(v))
+	}
+	var z float64
+	for _, v := range row {
+		z += math.Exp(float64(v) - vmax)
+	}
+	if mode == "raw" {
+		return float64(row[tok]) - vmax - math.Log(z)
+	}
+	t := float64(s.Temperature)
+	sorted := slices.Clone(row)
+	slices.Sort(sorted)
+	slices.Reverse(sorted)
+	thr := float32(math.Inf(-1))
+	if s.TopK > 0 && s.TopK < len(row) {
+		thr = sorted[s.TopK-1]
+	}
+	if s.TopP > 0 && s.TopP < 1 {
+		var total float64
+		for _, v := range sorted {
+			total += math.Exp((float64(v) - vmax) / t)
+		}
+		var above float64
+		for _, v := range sorted {
+			if above > float64(s.TopP)*total {
+				break
+			}
+			thr = max(thr, v)
+			if v < thr {
+				break
+			}
+			above += math.Exp((float64(v) - vmax) / t)
+			thr = v
+		}
+	}
+	kept := func(v float32) bool {
+		return v >= thr && !(s.MinP > 0 && math.Exp((float64(v)-vmax)/t) < float64(s.MinP))
+	}
+	var zp float64
+	for _, v := range row {
+		if kept(v) {
+			zp += math.Exp((float64(v) - vmax) / t)
+		}
+	}
+	if !kept(row[tok]) {
+		return math.Inf(-1)
+	}
+	return (float64(row[tok])-vmax)/t - math.Log(zp)
+}
+
+// toyModel returns logits rows for tokens: row j depends on tokens[:j+1],
+// with vocab logical columns followed by pad columns of zeros.
+func toyModel(tokens []int32, vocab, pad int) [][]float32 {
+	rows := make([][]float32, len(tokens))
+	h := uint64(1469598103934665603)
+	for j, t := range tokens {
+		h = (h ^ uint64(t)) * 1099511628211
+		rng := rand.New(rand.NewPCG(h, uint64(j)))
+		row := make([]float32, vocab+pad)
+		for i := range vocab {
+			row[i] = float32(rng.NormFloat64() * 2)
+		}
+		rows[j] = row
+	}
+	return rows
+}
+
+func toySequence(n, vocab int, seed uint64) []int32 {
+	rng := rand.New(rand.NewPCG(seed, 7))
+	toks := make([]int32, n)
+	for i := range toks {
+		toks[i] = int32(rng.IntN(vocab))
+	}
+	return toks
+}
+
+func toyRecord(t *testing.T, path string, tokens []int32, rows [][]float32, vocab int, mode Mode, s Sampling) *Record {
+	t.Helper()
+	sc := Scorer{Vocab: vocab, Mode: mode, Sampling: s}
+	pos, err := sc.TeacherForce(rows, tokens, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Record{
+		Schema:   Schema,
+		Engine:   Engine{Name: "toy", Path: path},
+		Sequence: Sequence{TokenIDs: tokens, PromptLen: 4},
+		Sampling: s,
+		Mode:     mode,
+		DType:    DType{Logits: "float32", LogSumExp: "float64"},
+		Pos:      pos,
+	}
+}
+
+// oracleRecord scores tokens with oracleLogProb, reading logical columns
+// only and row p-1 for position p.
+func oracleRecord(tokens []int32, rows [][]float32, vocab int, mode Mode, s Sampling) *Record {
+	r := &Record{Schema: Schema, Sequence: Sequence{TokenIDs: tokens, PromptLen: 4}, Sampling: s, Mode: mode}
+	for p := 1; p < len(tokens); p++ {
+		pos := Position{Pos: p, Token: tokens[p]}
+		pos.SetLogProb(oracleLogProb(rows[p-1][:vocab], tokens[p], mode, s))
+		r.Pos = append(r.Pos, pos)
+	}
+	return r
+}
+
+// The oracle and the scorer sum in different orders, so they agree to
+// rounding, not to the bit.
+const oracleTol = 1e-9
+
+func TestScorerMatchesOracle(t *testing.T) {
+	const vocab = 97
+	tokens := toySequence(40, vocab, 1)
+	rows := toyModel(tokens, vocab, 31)
+	for _, tt := range []struct {
+		mode Mode
+		s    Sampling
+	}{
+		{"raw", Sampling{}},
+		{"raw", Sampling{Temperature: 0.7, TopK: 5}},
+		{"processed", Sampling{Temperature: 0.7, TopK: 50}},
+		{"processed", Sampling{Temperature: 1.2, TopK: 60, MinP: 0.001}},
+	} {
+		got := toyRecord(t, "toy", tokens, rows, vocab, tt.mode, tt.s)
+		want := oracleRecord(tokens, rows, vocab, tt.mode, tt.s)
+		a, err := Align(want, got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, pos := a.AbsDeltas()
+		if s := Summarize(v, pos, oracleTol); s.Over > 0 {
+			t.Errorf("%s %+v: %d of %d positions differ from the oracle by more than %g (max %g at %d)",
+				tt.mode, tt.s, s.Over, s.N, oracleTol, s.Max, s.MaxPos)
+		}
+	}
+}
+
+// TestMutantsKilled is the calibration of the scorer: each planted mutant
+// must make the oracle comparison fail.
+func TestMutantsKilled(t *testing.T) {
+	const vocab = 97
+	tokens := toySequence(40, vocab, 2)
+	rows := toyModel(tokens, vocab, 31)
+	// The swap is only visible with T != 1 and an active filter.
+	s := Sampling{Method: "sample", Temperature: 0.7, TopK: 40}
+	for _, tt := range []struct {
+		name   string
+		mutant *bool
+	}{
+		{"mode-swap", &mutantModeSwap},
+		{"off-by-one", &mutantOffByOne},
+		{"padded-vocab", &mutantPaddedVocab},
+	} {
+		for _, mode := range []Mode{"raw", "processed"} {
+			*tt.mutant = true
+			got := toyRecord(t, "toy", tokens, rows, vocab, mode, s)
+			*tt.mutant = false
+			a, err := Align(oracleRecord(tokens, rows, vocab, mode, s), got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, pos := a.AbsDeltas()
+			sum := Summarize(v, pos, oracleTol)
+			t.Logf("%s/%s: %d/%d over %g, max %.3g", tt.name, mode, sum.Over, sum.N, oracleTol, sum.Max)
+			if sum.Over == 0 {
+				t.Errorf("mutant %s survives in %s mode", tt.name, mode)
+			}
+		}
+	}
+}
+
+func TestAlignMissingFails(t *testing.T) {
+	const vocab = 50
+	tokens := toySequence(20, vocab, 3)
+	rows := toyModel(tokens, vocab, 0)
+	ref := toyRecord(t, "ref", tokens, rows, vocab, "raw", Sampling{})
+	got := toyRecord(t, "got", tokens, rows, vocab, "raw", Sampling{})
+	got.Pos = slices.Delete(got.Pos, 7, 8) // drop one logprob
+	a, err := Align(ref, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Missing) != 1 || a.Missing[0] != ref.Pos[7].Pos {
+		t.Fatalf("Missing = %v, want [%d]", a.Missing, ref.Pos[7].Pos)
+	}
+	if z := ZeroDiff(a); z.Pass {
+		t.Error("ZeroDiff passes with a dropped position")
+	}
+	aa, _ := Align(ref, ref)
+	g, err := Calibrate(aa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := g.Check(a); err != nil || r.Pass {
+		t.Errorf("gate on a dropped position: pass=%v err=%v, want a failure", r.Pass, err)
+	}
+	got.Pos = nil
+	if a, err := Align(ref, got); err != nil || len(a.Missing) != len(ref.Pos) {
+		t.Errorf("empty record: err %v, %d missing, want all %d", err, len(a.Missing), len(ref.Pos))
+	} else if r, _ := g.Check(a); r.Pass {
+		t.Error("gate passes an empty record")
+	}
+	other := slices.Clone(tokens)
+	other[5]++
+	if _, err := Align(ref, toyRecord(t, "regen", other, toyModel(other, vocab, 0), vocab, "raw", Sampling{})); err == nil {
+		t.Error("Align accepts records of different tokens")
+	}
+}
+
+func TestFirstDivPatterns(t *testing.T) {
+	const vocab = 64
+	tokens := toySequence(60, vocab, 4)
+	rows := toyModel(tokens, vocab, 0)
+	ref := toyRecord(t, "ref", tokens, rows, vocab, "raw", Sampling{})
+
+	// A small shift of every row: shared numerics.
+	shifted := make([][]float32, len(rows))
+	for j, r := range rows {
+		shifted[j] = slices.Clone(r)
+		for i := range shifted[j] {
+			shifted[j][i] *= 1.001
+		}
+	}
+	a, _ := Align(ref, toyRecord(t, "shift", tokens, shifted, vocab, "raw", Sampling{}))
+	if fd := FirstDiv(a, 1e-6); fd.Pattern != "from-start" || fd.Persistent < 0.9 {
+		t.Errorf("shift: %+v, want from-start and persistent", fd)
+	}
+
+	// A jump from position 30: state differs from there on.
+	jumped := slices.Clone(rows)
+	for j := 29; j < len(rows); j++ {
+		jumped[j] = slices.Clone(rows[j])
+		jumped[j][0] += 3
+	}
+	a, _ = Align(ref, toyRecord(t, "jump", tokens, jumped, vocab, "raw", Sampling{}))
+	if fd := FirstDiv(a, 1e-6); fd.Pattern != "jump" || fd.Pos != 30 || fd.Before.N != 29 || fd.Before.Over != 0 {
+		t.Errorf("jump: %+v, want a jump at 30", fd)
+	}
+
+	a, _ = Align(ref, ref)
+	if fd := FirstDiv(a, 0); fd.Pattern != "none" || fd.Pos != -1 {
+		t.Errorf("identical: %+v, want none", fd)
+	}
+}
+
+func TestSplit3(t *testing.T) {
+	const vocab = 64
+	tokens := toySequence(50, vocab, 5)
+	rows := toyModel(tokens, vocab, 0)
+	ref := toyRecord(t, "ref", tokens, rows, vocab, "raw", Sampling{})
+	// The prefill differs slightly everywhere; the decode adds a large
+	// error at positions 20 and on, as a stale cache would.
+	pre := make([][]float32, len(rows))
+	dec := make([][]float32, len(rows))
+	pre[len(rows)-1], dec[len(rows)-1] = rows[len(rows)-1], rows[len(rows)-1]
+	for j, r := range rows[:len(rows)-1] {
+		pre[j] = slices.Clone(r)
+		pre[j][1] += 1e-4
+		dec[j] = slices.Clone(pre[j])
+		if j >= 19 {
+			dec[j][tokens[j+1]] += 1
+		}
+	}
+	res, err := Split3(ref,
+		toyRecord(t, "prefill", tokens, pre, vocab, "raw", Sampling{}),
+		toyRecord(t, "decode", tokens, dec, vocab, "raw", Sampling{}),
+		1e-3, 1e-3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Classes["cache"] != 30 || res.Classes["agree"] != 19 || res.Classes["prefill"] != 0 {
+		t.Errorf("classes = %v, want 30 cache and 19 agree", res.Classes)
+	}
+	// k3 is not additive; a split that summed it would report this.
+	var sumParts, whole float64
+	for _, r := range res.Rows {
+		sumParts += r.K3RefPrefill + r.K3PrefillDecode
+		whole += r.K3RefDecode
+	}
+	if sumParts == whole {
+		t.Errorf("k3 parts sum to the whole (%v); the test does not exercise non-additivity", whole)
+	}
+}
+
+func TestLocalize(t *testing.T) {
+	mk := func(vals ...float32) []float32 { return vals }
+	ref := Trace{Pos: 3, Blocks: []Block{
+		{"embed", mk(0), mk(1, 2)},
+		{"layer.0", mk(1, 2), mk(3, 4)},
+		{"layer.1", mk(3, 4), mk(5, 6)},
+	}}
+	op := Trace{Pos: 3, Blocks: []Block{
+		{"embed", mk(0), mk(1, 2)},
+		{"layer.0", mk(1, 2), mk(3, 4.5)},
+		{"layer.1", mk(3, 4.5), mk(5, 7)},
+	}}
+	b, err := Localize(ref, op, 1e-3)
+	if err != nil || b.Verdict != "operator" || b.Block != "layer.0" {
+		t.Errorf("operator: %+v, %v", b, err)
+	}
+	// The outputs of layer.0 agree but layer.1 reads something else: a
+	// mask or cache between the blocks.
+	in := Trace{Pos: 3, Blocks: []Block{
+		{"embed", mk(0), mk(1, 2)},
+		{"layer.0", mk(1, 2), mk(3, 4)},
+		{"layer.1", mk(3, 9), mk(5, 8)},
+	}}
+	b, err = Localize(ref, in, 1e-3)
+	if err != nil || b.Verdict != "input" || b.Block != "layer.1" {
+		t.Errorf("input: %+v, %v", b, err)
+	}
+	if b, _ := Localize(ref, ref, 0); b.Verdict != "none" {
+		t.Errorf("identical: %+v", b)
+	}
+}
+
+func TestSummary(t *testing.T) {
+	v := make([]float64, 1000)
+	pos := make([]int, 1000)
+	for i := range v {
+		v[i] = float64(i)
+		pos[i] = i + 1
+	}
+	s := Summarize(v, pos, 989.5)
+	if s.N != 1000 || s.Max != 999 || s.MaxPos != 1000 || s.P99 != 989 || s.Over != 10 || s.Mean != 499.5 {
+		t.Errorf("summary = %+v", s)
+	}
+	s = Summarize([]float64{math.NaN(), 1}, []int{1, 2}, 2)
+	if s.NaN != 1 || s.Over != 1 {
+		t.Errorf("NaN summary = %+v", s)
+	}
+	if _, err := CompareMax(Summarize(v[:10], pos[:10], 0), Summarize(v, pos, 0)); err == nil {
+		t.Error("CompareMax compares maxima at different N")
+	}
+}
+
+func TestRecordRoundTrip(t *testing.T) {
+	const vocab = 30
+	tokens := toySequence(12, vocab, 6)
+	rec := toyRecord(t, "rt", tokens, toyModel(tokens, vocab, 0), vocab, "processed", Sampling{Temperature: 0.5, TopK: 3})
+	var buf bytes.Buffer
+	if err := WriteRecord(&buf, rec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `"logprob":null`) {
+		t.Error("no -Inf position in the processed record; the test does not exercise null")
+	}
+	got, err := ReadRecords(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Align(rec, got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z := ZeroDiff(a); !z.Pass {
+		t.Errorf("round trip changes bits: %+v", z)
+	}
+}
+
+func TestDigestTensors(t *testing.T) {
+	a := DigestTensor("a", "BF16", []int{2, 2}, []byte{1, 2, 3, 4, 5, 6, 7, 8})
+	b := DigestTensor("b", "F32", []int{1}, []byte{0, 0, 128, 63})
+	d1, err := DigestTensors([]TensorDigest{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, _ := DigestTensors([]TensorDigest{b, a})
+	if d1.Root != d2.Root {
+		t.Error("digest depends on tensor order")
+	}
+	b2 := DigestTensor("b", "F32", []int{1}, []byte{0, 0, 128, 64})
+	d3, _ := DigestTensors([]TensorDigest{a, b2})
+	if d3.Root == d1.Root {
+		t.Error("digest ignores a changed tensor")
+	}
+	if _, err := DigestTensors([]TensorDigest{a, a}); err == nil {
+		t.Error("duplicate tensor accepted")
+	}
+}

@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package logprob
+
+import (
+	"errors"
+	"fmt"
+	"math"
+)
+
+// A Pair is one position scored in two records.
+type Pair struct {
+	Pos   int
+	Token int32
+	Ref   Position
+	Got   Position
+}
+
+// Delta returns Got - Ref, 0 when their bits are equal (so two -Inf
+// values agree) and NaN when either is NaN.
+func (p Pair) Delta() float64 {
+	if p.Ref.Bits == p.Got.Bits {
+		return 0
+	}
+	return p.Got.LogProb - p.Ref.LogProb
+}
+
+// Aligned is two records of the same tokens, paired by position.
+type Aligned struct {
+	Pairs []Pair
+	// Missing lists the positions scored in one record and not the
+	// other. Every comparison fails while it is non-empty.
+	Missing []int
+}
+
+// Align pairs ref and got. A record with no positions leaves every
+// position of the other missing. They must score the same tokens in the same
+// mode and, for processed records, under the same sampler settings: a
+// record of different tokens was regenerated, not teacher-forced, and
+// comparing it would measure nothing.
+func Align(ref, got *Record) (*Aligned, error) {
+	if ref.Mode != got.Mode {
+		return nil, fmt.Errorf("mode %s vs %s", ref.Mode, got.Mode)
+	}
+	if ref.Mode == "processed" && !sameSampling(ref.Sampling, got.Sampling) {
+		return nil, fmt.Errorf("processed records under different sampling: %+v vs %+v", ref.Sampling, got.Sampling)
+	}
+	rt, gt := ref.Sequence.TokenIDs, got.Sequence.TokenIDs
+	for i := range min(len(rt), len(gt)) {
+		if rt[i] != gt[i] {
+			return nil, fmt.Errorf("token %d: %d vs %d: the records are of different sequences", i, rt[i], gt[i])
+		}
+	}
+	if len(ref.Pos) == 0 && len(got.Pos) == 0 {
+		return nil, errors.New("neither record has scored positions")
+	}
+	a := new(Aligned)
+	i, j := 0, 0
+	for i < len(ref.Pos) || j < len(got.Pos) {
+		switch {
+		case j == len(got.Pos) || i < len(ref.Pos) && ref.Pos[i].Pos < got.Pos[j].Pos:
+			a.Missing = append(a.Missing, ref.Pos[i].Pos)
+			i++
+		case i == len(ref.Pos) || got.Pos[j].Pos < ref.Pos[i].Pos:
+			a.Missing = append(a.Missing, got.Pos[j].Pos)
+			j++
+		default:
+			r, g := ref.Pos[i], got.Pos[j]
+			a.Pairs = append(a.Pairs, Pair{Pos: r.Pos, Token: r.Token, Ref: r, Got: g})
+			i++
+			j++
+		}
+	}
+	return a, nil
+}
+
+func sameSampling(a, b Sampling) bool {
+	return a.Temperature == b.Temperature && a.TopK == b.TopK && a.TopP == b.TopP && a.MinP == b.MinP
+}
+
+// AbsDeltas returns |Delta| of each pair and its position.
+func (a *Aligned) AbsDeltas() (values []float64, pos []int) {
+	for _, p := range a.Pairs {
+		values = append(values, math.Abs(p.Delta()))
+		pos = append(pos, p.Pos)
+	}
+	return values, pos
+}
+
+// A ZeroResult is the outcome of [ZeroDiff].
+type ZeroResult struct {
+	N       int   `json:"n"`
+	Unequal int   `json:"unequal"`
+	First   int   `json:"first"` // first unequal position, -1 if none
+	Missing []int `json:"missing,omitempty"`
+	Pass    bool  `json:"pass"`
+}
+
+// ZeroDiff checks that every position's log-probability has the same
+// bits in both records. It is a diagnostic for paths that should be
+// identical, never a tolerance.
+func ZeroDiff(a *Aligned) ZeroResult {
+	r := ZeroResult{N: len(a.Pairs), First: -1, Missing: a.Missing}
+	for _, p := range a.Pairs {
+		if p.Ref.Bits != p.Got.Bits {
+			if r.First < 0 {
+				r.First = p.Pos
+			}
+			r.Unequal++
+		}
+	}
+	r.Pass = r.Unequal == 0 && len(r.Missing) == 0 && r.N > 0
+	return r
+}
+
+// A Gate is a tolerance on per-token |Δ log p| calibrated from A/A
+// baselines: comparisons of a configuration with itself or with its
+// reference on inputs where nothing is wrong.
+//
+// The threshold is the largest difference of the first baseline. Since a
+// maximum grows with N and a fresh sample exceeds an old maximum about
+// half the time, the gate does not fail on one position over it: the
+// allowed count over the threshold is the largest count any further
+// baseline (a null replicate of the same N) reached.
+type Gate struct {
+	Threshold float64 `json:"threshold"`
+	// AllowedOver is the number of positions over Threshold a passing
+	// comparison may have.
+	AllowedOver int `json:"allowed_over"`
+	// N is the number of positions of every baseline; the gate checks
+	// only comparisons of the same N.
+	N     int       `json:"n"`
+	AA    Summary   `json:"aa"`
+	Nulls []Summary `json:"nulls,omitempty"`
+}
+
+// Calibrate returns the gate of the A/A comparison aa and the null
+// replicates nulls, which must all have aa's N. With no nulls the gate
+// allows no position over the threshold, which is right only for
+// comparisons expected to be bit-exact or exactly repeatable.
+func Calibrate(aa *Aligned, nulls ...*Aligned) (Gate, error) {
+	s, err := baseline(aa, 0)
+	if err != nil {
+		return Gate{}, fmt.Errorf("A/A baseline: %w", err)
+	}
+	g := Gate{Threshold: s.Max, N: s.N}
+	g.AA, _ = baseline(aa, g.Threshold)
+	for i, n := range nulls {
+		ns, err := baseline(n, g.Threshold)
+		if err != nil {
+			return Gate{}, fmt.Errorf("null %d: %w", i, err)
+		}
+		if ns.N != g.N {
+			return Gate{}, fmt.Errorf("null %d has N=%d, A/A has N=%d", i, ns.N, g.N)
+		}
+		g.Nulls = append(g.Nulls, ns)
+		g.AllowedOver = max(g.AllowedOver, ns.Over)
+	}
+	return g, nil
+}
+
+func baseline(a *Aligned, threshold float64) (Summary, error) {
+	if len(a.Missing) > 0 {
+		return Summary{}, fmt.Errorf("missing positions %v", a.Missing)
+	}
+	if len(a.Pairs) == 0 {
+		return Summary{}, errors.New("no positions")
+	}
+	v, pos := a.AbsDeltas()
+	s := Summarize(v, pos, threshold)
+	if s.NaN > 0 {
+		return Summary{}, fmt.Errorf("%d NaN differences", s.NaN)
+	}
+	return s, nil
+}
+
+// A Result is a gate's verdict on one comparison.
+type Result struct {
+	Summary Summary `json:"summary"`
+	Missing []int   `json:"missing,omitempty"`
+	Pass    bool    `json:"pass"`
+}
+
+// Check applies g to a. It fails when a position is missing or more
+// than AllowedOver differences are over the threshold.
+func (g Gate) Check(a *Aligned) (Result, error) {
+	if len(a.Pairs)+len(a.Missing) != g.N {
+		return Result{}, fmt.Errorf("gate calibrated at N=%d, comparison has N=%d", g.N, len(a.Pairs)+len(a.Missing))
+	}
+	v, pos := a.AbsDeltas()
+	s := Summarize(v, pos, g.Threshold)
+	return Result{Summary: s, Missing: a.Missing, Pass: len(a.Missing) == 0 && s.Over <= g.AllowedOver}, nil
+}
+
+// Power is the outcome of checking a gate against a planted error.
+type Power struct {
+	Planted  string `json:"planted"`
+	Detected bool   `json:"detected"`
+	Result   Result `json:"result"`
+}
+
+// Power checks g against a comparison with a known planted error. A gate
+// that passes it has no power to detect that error.
+func (g Gate) Power(planted string, a *Aligned) (Power, error) {
+	r, err := g.Check(a)
+	if err != nil {
+		return Power{}, err
+	}
+	return Power{Planted: planted, Detected: !r.Pass, Result: r}, nil
+}
+
+// A FirstDivResult locates the first divergence of two records.
+type FirstDivResult struct {
+	// Pos is the first position whose |Δ| is over the threshold or that
+	// is missing; -1 if none.
+	Pos   int     `json:"pos"`
+	Delta float64 `json:"delta"`
+	// Pattern is "none", "missing", "from-start" (the first scored
+	// position already diverges) or "jump" (earlier positions agree).
+	Pattern string `json:"pattern"`
+	// Persistent is the fraction of positions from Pos on that are over
+	// the threshold.
+	Persistent float64 `json:"persistent"`
+	Before     Summary `json:"before"`
+	After      Summary `json:"after"`
+	// Reading is the interpretation of the pattern.
+	Reading string `json:"reading"`
+}
+
+// FirstDiv finds the first position of a whose |Δ| exceeds threshold.
+// A shift from the first position on means the two paths' shared
+// numerics differ (kernels, rounding, accumulation order); a jump after
+// agreeing positions means the inputs, cache or state differ there.
+func FirstDiv(a *Aligned, threshold float64) FirstDivResult {
+	r := FirstDivResult{Pos: -1, Pattern: "none", Reading: "no divergence"}
+	first := -1
+	for i, p := range a.Pairs {
+		if !(math.Abs(p.Delta()) <= threshold) {
+			first = i
+			break
+		}
+	}
+	if len(a.Missing) > 0 && (first < 0 || a.Missing[0] < a.Pairs[first].Pos) {
+		r.Pos = a.Missing[0]
+		r.Pattern = "missing"
+		r.Reading = fmt.Sprintf("position %d is scored in only one record", r.Pos)
+		return r
+	}
+	if first < 0 {
+		return r
+	}
+	v, pos := a.AbsDeltas()
+	r.Pos = a.Pairs[first].Pos
+	r.Delta = a.Pairs[first].Delta()
+	r.Before = Summarize(v[:first], pos[:first], threshold)
+	r.After = Summarize(v[first:], pos[first:], threshold)
+	r.Persistent = float64(r.After.Over) / float64(r.After.N)
+	if first == 0 {
+		r.Pattern = "from-start"
+		r.Reading = "the first scored position already differs: shared numerics (kernels, rounding, accumulation order)"
+	} else {
+		r.Pattern = "jump"
+		r.Reading = fmt.Sprintf("positions before %d agree: inputs, cache or state differ at position %d", r.Pos, r.Pos)
+	}
+	return r
+}
