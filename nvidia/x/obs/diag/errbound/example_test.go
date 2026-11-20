@@ -3,6 +3,7 @@ package errbound_test
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"math/rand/v2"
 
@@ -125,4 +126,78 @@ func ExampleCheck() {
 	// normal-0 accept
 	// normal-1 accept
 	// reject by probe: true
+}
+
+func ExampleNewGraph() {
+	// y = softmax(W·x + b) over the 4 rows of W.
+	g := errbound.NewGraph()
+	w, x, b := g.Input("w", 4, 3), g.Input("x", 3, 1), g.Input("b", 4, 1)
+	g.Output(w.MatMul(x).Add(b).Softmax(0))
+	bs, err := g.Bound(errbound.FP32, [][]float64{
+		{1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1},
+		{1, 2, 3},
+		{0, 0, 0, 0},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for i, v := range bs.Ref[0] {
+		fmt.Printf("%.4f ± %.1e\n", v, bs.Err[0][i])
+	}
+	// Output:
+	// 0.0063 ± 3.0e-08
+	// 0.0170 ± 8.3e-08
+	// 0.0463 ± 2.3e-07
+	// 0.9304 ± 5.0e-06
+}
+
+func ExampleNormal() {
+	r := rand.New(rand.NewPCG(1, 2))
+	xs := errbound.Normal(1)(r, errbound.BFloat16, 4)
+	for _, x := range xs {
+		fmt.Println(x == errbound.BFloat16.Round(x))
+	}
+	// Output:
+	// true
+	// true
+	// true
+	// true
+}
+
+func ExampleUniform() {
+	r := rand.New(rand.NewPCG(1, 2))
+	for _, x := range errbound.Uniform(0, 1)(r, errbound.Binary32, 3) {
+		fmt.Println(0 <= x && x < 1)
+	}
+	// Output:
+	// true
+	// true
+	// true
+}
+
+func ExamplePow2() {
+	r := rand.New(rand.NewPCG(1, 2))
+	fmt.Println(errbound.Pow2(-2, 2)(r, errbound.Binary32, 6))
+	// Output: [2 2 2 2 0.5 0.25]
+}
+
+func ExampleBounds_Resolution() {
+	// A dot product's bound grows with its length, and with it the
+	// smallest relative error the bound can detect.
+	for _, k := range []int{256, 16384} {
+		g := errbound.NewGraph()
+		a, b := g.Input("a", 1, k), g.Input("b", k, 1)
+		g.Output(a.MatMul(b))
+		r := rand.New(rand.NewPCG(1, 2))
+		in := [][]float64{errbound.Coherent(1)(r, errbound.Binary32, k), errbound.Coherent(1)(r, errbound.Binary32, k)}
+		bs, err := g.Bound(errbound.FP32, in)
+		if err != nil {
+			log.Fatal(err)
+		}
+		res := bs.Resolution()
+		fmt.Printf("K=%d: resolution %.1e, tf32 detectable %v\n", k, res, errbound.TensorFloat32.Unit() > res)
+	}
+	// Output:
+	// K=256: resolution 1.5e-05, tf32 detectable true
+	// K=16384: resolution 9.8e-04, tf32 detectable false
 }

@@ -288,7 +288,7 @@ func probe(rep *Report, g *Graph, p Precision, r *rand.Rand, base [][]float64, b
 
 // shift returns base with group gr's elements moved up by twice the
 // input's RMS, so dependent outputs move well beyond honest rounding.
-func shift(f Format, base [][]float64, gr Group) [][]float64 {
+func shift(f Format, base [][]float64, gr probeGroup) [][]float64 {
 	in := make([][]float64, len(base))
 	copy(in, base)
 	x := append([]float64(nil), base[gr.Input]...)

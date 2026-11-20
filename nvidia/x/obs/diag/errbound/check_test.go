@@ -159,7 +159,7 @@ func TestDepends(t *testing.T) {
 	g := NewGraph()
 	a, b := g.Input("a", 2, 3), g.Input("b", 3, 2)
 	g.Output(a.MatMul(b), a.Softmax(1))
-	gs := []Group{
+	gs := []probeGroup{
 		slab(0, "a", []int{2, 3}, 0, 0, 1), // row 0 of a
 		slab(1, "b", []int{3, 2}, 1, 1, 2), // column 1 of b
 	}

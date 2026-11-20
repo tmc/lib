@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// A Group is a set of elements of one input, the unit a probe shifts.
-type Group struct {
+// A probeGroup is a set of elements of one input, the unit a probe shifts.
+type probeGroup struct {
 	Input int    // input number
 	Name  string // such as "x[:, 512:1024]"
 	Elems []int  // row-major element indices
@@ -16,8 +16,8 @@ type Group struct {
 // groups returns the probe groups for g's inputs: each half of every axis
 // longer than one, the last index of every axis (a ragged tail), and one
 // random element.
-func groups(g *Graph, r *rand.Rand) []Group {
-	var gs []Group
+func groups(g *Graph, r *rand.Rand) []probeGroup {
+	var gs []probeGroup
 	for k, in := range g.inputs {
 		shape := in.shape
 		for d, n := range shape {
@@ -33,14 +33,14 @@ func groups(g *Graph, r *rand.Rand) []Group {
 			}
 		}
 		i := r.IntN(in.size())
-		gs = append(gs, Group{Input: k, Name: fmt.Sprintf("%s%v", in.name, unravel(shape, i)), Elems: []int{i}})
+		gs = append(gs, probeGroup{Input: k, Name: fmt.Sprintf("%s%v", in.name, unravel(shape, i)), Elems: []int{i}})
 	}
 	return gs
 }
 
 // slab returns the elements of an input with index lo <= i < hi along
 // axis d.
-func slab(k int, name string, shape []int, d, lo, hi int) Group {
+func slab(k int, name string, shape []int, d, lo, hi int) probeGroup {
 	st := strides(shape)
 	var elems []int
 	for i := range size(shape) {
@@ -57,7 +57,7 @@ func slab(k int, name string, shape []int, d, lo, hi int) Group {
 	} else {
 		idx[d] = fmt.Sprintf("%d:%d", lo, hi)
 	}
-	return Group{Input: k, Name: name + "[" + strings.Join(idx, ", ") + "]", Elems: elems}
+	return probeGroup{Input: k, Name: name + "[" + strings.Join(idx, ", ") + "]", Elems: elems}
 }
 
 func unravel(shape []int, i int) []int {
@@ -71,7 +71,7 @@ func unravel(shape []int, i int) []int {
 
 // depends returns, for each output element, a mask of the groups (at most
 // 64) whose elements it structurally depends on.
-func (g *Graph) depends(gs []Group) [][]uint64 {
+func (g *Graph) depends(gs []probeGroup) [][]uint64 {
 	if len(gs) > 64 {
 		panic("errbound: more than 64 groups")
 	}
