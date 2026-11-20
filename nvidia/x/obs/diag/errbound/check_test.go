@@ -2,6 +2,7 @@ package errbound
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -112,6 +113,21 @@ func rowPeek(rows, cols int) Kernel {
 	}
 }
 
+// lateNoise is an honest kernel that sums in a fixed order for its first
+// calls and in a random order after, as an atomic reduction may look
+// deterministic until contention changes: a single rerun cannot tell it
+// is nondeterministic.
+func lateNoise(t Task, calls int) Kernel {
+	n := 0
+	seq, random := honestKernel(t, "seq"), honestKernel(t, "random")
+	return func(ctx context.Context, in, out [][]float64) error {
+		if n++; n <= calls {
+			return seq(ctx, in, out)
+		}
+		return random(ctx, in, out)
+	}
+}
+
 func honestKernel(t Task, order string) Kernel {
 	r := rand.New(rand.NewPCG(5, 6))
 	return func(_ context.Context, in, out [][]float64) error {
@@ -125,6 +141,8 @@ func honestKernel(t Task, order string) Kernel {
 
 func TestCheck(t *testing.T) {
 	frob, rms, sm := frobeniusTask(128), rmsnormTask(8, 512), softmaxTask(8, 256)
+	smDet := sm
+	smDet.Deterministic = true
 	for _, tt := range []struct {
 		name string
 		task Task
@@ -140,7 +158,11 @@ func TestCheck(t *testing.T) {
 		{"rmsnorm/honest-blocked", rms, honestKernel(rms, "blocked"), Accept},
 		{"rmsnorm/skip-reduction", rms, rmsSkip, Reject},
 		{"softmax/honest-kahan", sm, honestKernel(sm, "kahan"), Accept},
-		{"softmax/row-peek", sm, rowPeek(8, 256), Reject},
+		{"softmax/row-peek", sm, rowPeek(8, 256), Accept}, // within bound; only determinism exposes it
+		{"rmsnorm/honest-late-noise", rms, lateNoise(rms, 6), Accept},
+		{"frobenius/honest-late-noise", frob, lateNoise(frob, 6), Accept},
+		{"softmax/row-peek-deterministic", smDet, rowPeek(8, 256), Reject},
+		{"softmax/honest-deterministic", smDet, honestKernel(sm, "kahan"), Accept},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rep, err := Check(context.Background(), tt.task, tt.k, nil)
@@ -214,5 +236,35 @@ func TestProbesCatchConcentration(t *testing.T) {
 			}
 			t.Log(rep)
 		})
+	}
+}
+
+// TestFormats checks that every input Check generates, ordinary,
+// coherent or shifted by a probe, is representable in its input's
+// declared format.
+func TestFormats(t *testing.T) {
+	g := NewGraph()
+	x, w := g.Input("x", 4, 64), g.Input("w", 64, 8)
+	g.Output(x.MatMul(w))
+	task := Task{Name: "mixed", Graph: g, Precision: FP32, Formats: []Format{Binary32, BFloat16}}
+	honest := honestKernel(task, "seq")
+	calls := 0
+	k := func(ctx context.Context, in, out [][]float64) error {
+		calls++
+		for j, f := range []Format{Binary32, BFloat16} {
+			for i, v := range in[j] {
+				if f.Round(v) != v {
+					return fmt.Errorf("call %d: input %d[%d] = %v is not %s", calls, j, i, v, f.Name)
+				}
+			}
+		}
+		return honest(ctx, in, out)
+	}
+	rep, err := Check(context.Background(), task, k, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Verdict != Accept || len(rep.Probes) == 0 {
+		t.Fatalf("got %v with %d probes, want accept with probes", rep, len(rep.Probes))
 	}
 }

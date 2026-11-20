@@ -24,6 +24,31 @@ type Task struct {
 	// Fills holds one Fill per graph input for ordinary inputs. A missing
 	// or nil Fill means Normal(1).
 	Fills []Fill
+
+	// Formats holds the storage format of each graph input, for a kernel
+	// whose inputs differ, such as bfloat16 weights beside FP32
+	// activations. Every input Check generates, ordinary, coherent or
+	// shifted by a probe, is representable in its input's format. A
+	// missing or zero Format means Precision.Input.
+	Formats []Format
+
+	// Deterministic declares that the kernel returns bit-identical
+	// outputs for identical inputs. A probe then requires outputs that do
+	// not depend on the shifted group to stay exactly unchanged, which
+	// catches a kernel that reads inputs it should not even when the
+	// result stays within bound. Otherwise they may move within their
+	// bounds, as an honest kernel using atomics or split-K reductions
+	// may. Declaring a nondeterministic kernel deterministic can reject
+	// it.
+	Deterministic bool
+}
+
+// format returns the storage format of input j.
+func (t *Task) format(j int) Format {
+	if j < len(t.Formats) && t.Formats[j].Bits != 0 {
+		return t.Formats[j]
+	}
+	return t.Precision.Input
 }
 
 // Options controls [Check]. The zero value is usable.
@@ -83,7 +108,8 @@ type ProbeResult struct {
 	Dependent, Moved int
 
 	// Leaked counts output elements that do not depend on the group but
-	// changed anyway, beyond the kernel's run-to-run noise.
+	// changed anyway: by more than the sum of their bounds at the two
+	// inputs, or at all if the task is Deterministic.
 	Leaked int
 	Leak   Element // first leaked element; Got is the probe output, Ref the base output
 
@@ -174,7 +200,7 @@ func Check(ctx context.Context, t Task, k Kernel, opts *Options) (*Report, error
 	for i := range n {
 		var in [][]float64
 		for j, v := range g.inputs {
-			in = append(in, fill(j)(r, p.Input, v.size()))
+			in = append(in, fill(j)(r, t.format(j), v.size()))
 		}
 		b, out, err := certify(fmt.Sprintf("normal-%d", i), in)
 		if err != nil {
@@ -200,7 +226,7 @@ func Check(ctx context.Context, t Task, k Kernel, opts *Options) (*Report, error
 		for _, pl := range plans {
 			var in [][]float64
 			for j, v := range g.inputs {
-				in = append(in, pl.fill(j)(r, p.Input, v.size()))
+				in = append(in, pl.fill(j)(r, t.format(j), v.size()))
 			}
 			if _, _, err := certify(pl.name, in); err != nil {
 				return nil, err
@@ -209,7 +235,7 @@ func Check(ctx context.Context, t Task, k Kernel, opts *Options) (*Report, error
 	}
 
 	if !opts.NoProbes {
-		if err := probe(rep, g, p, r, base, baseBounds, baseOut, run); err != nil {
+		if err := probe(rep, &t, r, base, baseBounds, baseOut, run); err != nil {
 			return nil, err
 		}
 	}
@@ -223,28 +249,15 @@ func Check(ctx context.Context, t Task, k Kernel, opts *Options) (*Report, error
 	return rep, nil
 }
 
-func probe(rep *Report, g *Graph, p Precision, r *rand.Rand, base [][]float64, bb *Bounds, baseOut [][]float64, run func([][]float64) ([][]float64, error)) error {
-	// Run-to-run noise: an honest nondeterministic kernel may change
-	// outputs that do not depend on a probe, within their bounds.
-	again, err := run(base)
-	if err != nil {
-		return err
-	}
-	noisy := false
-	for k := range again {
-		for i := range again[k] {
-			if again[k][i] != baseOut[k][i] && !(math.IsNaN(again[k][i]) && math.IsNaN(baseOut[k][i])) {
-				noisy = true
-			}
-		}
-	}
+func probe(rep *Report, t *Task, r *rand.Rand, base [][]float64, bb *Bounds, baseOut [][]float64, run func([][]float64) ([][]float64, error)) error {
+	g, p := t.Graph, t.Precision
 	all := groups(g, r)
 	for len(all) > 0 {
 		gs := all[:min(64, len(all))]
 		all = all[len(gs):]
 		deps := g.depends(gs)
 		for bit, gr := range gs {
-			in := shift(p.Input, base, gr)
+			in := shift(t.format(gr.Input), base, gr)
 			b, err := g.Bound(p, in)
 			if err != nil {
 				return fmt.Errorf("bound probe %s: %w", gr.Name, err)
@@ -267,10 +280,14 @@ func probe(rep *Report, g *Graph, p Precision, r *rand.Rand, base [][]float64, b
 						}
 						continue
 					}
+					// The output does not depend on the group, so its
+					// reference is the same at both inputs and an honest
+					// kernel, deterministic or not (atomics, split-K),
+					// lands within the two bounds of it each time.
 					d := math.Abs(out[k][i] - baseOut[k][i])
-					tol := 0.0
-					if noisy {
-						tol = b.Err[k][i] + bb.Err[k][i]
+					tol := b.Err[k][i] + bb.Err[k][i]
+					if t.Deterministic {
+						tol = 0
 					}
 					if !(d <= tol) && !(math.IsNaN(out[k][i]) && math.IsNaN(baseOut[k][i])) {
 						if pr.Leaked == 0 {
