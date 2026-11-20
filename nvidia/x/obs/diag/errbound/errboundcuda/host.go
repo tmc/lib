@@ -36,13 +36,15 @@ func (l *Launch) Host(ctx context.Context, dir string, g *errbound.Graph) (errbo
 	var args []string
 	for k, a := range l.Args {
 		switch a.kind {
-		case argInput, argInputBF16, argOutput:
+		case argInput, argInputBF16, argOutput, argOutputBF16:
 			name, ctype := fmt.Sprintf("in%d", a.index), "float"
 			switch a.kind {
 			case argInputBF16:
 				name, ctype = fmt.Sprintf("in%d_bf16", a.index), "unsigned short"
 			case argOutput:
 				name = fmt.Sprintf("out%d", a.index)
+			case argOutputBF16:
+				name, ctype = fmt.Sprintf("out%d", a.index), "unsigned short"
 			}
 			fmt.Fprintf(&main, "    auto b%d = eg_emu_read((d + \"/%s.bin\").c_str());\n    auto* a%d = reinterpret_cast<%s*>(b%d.data());\n", k, name, k, ctype, k)
 			args = append(args, fmt.Sprintf("a%d", k))
@@ -58,8 +60,11 @@ func (l *Launch) Host(ctx context.Context, dir string, g *errbound.Graph) (errbo
 	fmt.Fprintf(&main, "    eg_emu_launch(dim3(%d, %d, %d), dim3(%d, %d, %d), %d, %s, %s);\n",
 		gr[0], gr[1], gr[2], bl[0], bl[1], bl[2], l.Shared, l.Entry, strings.Join(args, ", "))
 	for k, a := range l.Args {
-		if a.kind == argOutput {
+		switch a.kind {
+		case argOutput:
 			fmt.Fprintf(&main, "    eg_emu_write((d + \"/out%d.out\").c_str(), a%d, %d);\n", a.index, k, 4*size(outs[a.index].Shape()))
+		case argOutputBF16:
+			fmt.Fprintf(&main, "    eg_emu_write((d + \"/out%d.out\").c_str(), a%d, %d);\n", a.index, k, 2*size(outs[a.index].Shape()))
 		}
 	}
 	main.WriteString("    return 0;\n}\n")
@@ -94,6 +99,8 @@ func (l *Launch) Host(ctx context.Context, dir string, g *errbound.Graph) (errbo
 				}
 			case argOutput:
 				err = write(fmt.Sprintf("out%d.bin", a.index), encodeF32(out[a.index]))
+			case argOutputBF16:
+				err = write(fmt.Sprintf("out%d.bin", a.index), encodeBF16Fill(out[a.index]))
 			}
 			if err != nil {
 				return err
@@ -103,14 +110,18 @@ func (l *Launch) Host(ctx context.Context, dir string, g *errbound.Graph) (errbo
 			return fmt.Errorf("run %s: %v\n%s", l.Entry, err, b)
 		}
 		for _, a := range l.Args {
-			if a.kind != argOutput {
+			if a.kind != argOutput && a.kind != argOutputBF16 {
 				continue
 			}
 			b, err := os.ReadFile(filepath.Join(call, fmt.Sprintf("out%d.out", a.index)))
 			if err != nil {
 				return err
 			}
-			if err := decodeF32(out[a.index], b); err != nil {
+			decode := decodeF32
+			if a.kind == argOutputBF16 {
+				decode = decodeBF16
+			}
+			if err := decode(out[a.index], b); err != nil {
 				return err
 			}
 		}

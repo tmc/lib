@@ -49,3 +49,8 @@ __device__ float round_frac(float x, int keep) {
     u &= ~((1u << drop) - 1u);
     return __uint_as_float(u);
 }
+
+// bf16_load and bf16_store convert between float and bfloat16 bits;
+// bf16_store rounds to nearest even.
+__device__ float bf16_load(unsigned short h) { return __uint_as_float((unsigned)h << 16); }
+__device__ unsigned short bf16_store(float x) { return (unsigned short)(__float_as_uint(round_frac(x, 7)) >> 16); }

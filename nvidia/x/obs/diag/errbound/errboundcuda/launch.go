@@ -33,6 +33,7 @@ const (
 	argInput argKind = iota
 	argInputBF16
 	argOutput
+	argOutputBF16
 	argInt
 	argFloat
 	argNull
@@ -47,6 +48,10 @@ func InputBF16(i int) Arg { return Arg{kind: argInputBF16, index: i} }
 
 // Output passes graph output i as a float32 buffer.
 func Output(i int) Arg { return Arg{kind: argOutput, index: i} }
+
+// OutputBF16 passes graph output i as a buffer of bfloat16 bit patterns
+// (unsigned short), for a kernel declared to write bfloat16.
+func OutputBF16(i int) Arg { return Arg{kind: argOutputBF16, index: i} }
 
 // Int passes an int scalar.
 func Int(v int) Arg { return Arg{kind: argInt, i: int32(v)} }
@@ -76,7 +81,7 @@ func (l *Launch) check(nin, nout int) error {
 			if a.index < 0 || a.index >= nin {
 				return fmt.Errorf("launch %s: input %d out of range", l.Entry, a.index)
 			}
-		case argOutput:
+		case argOutput, argOutputBF16:
 			if a.index < 0 || a.index >= nout {
 				return fmt.Errorf("launch %s: output %d out of range", l.Entry, a.index)
 			}
@@ -110,6 +115,34 @@ func bf16(x float64) (uint16, error) {
 		return 0, fmt.Errorf("%v is not a bfloat16 value", x)
 	}
 	return uint16(b >> 16), nil
+}
+
+// bf16Fill returns the bfloat16 bits of x rounded to nearest even, for
+// the initial contents of an output buffer.
+func bf16Fill(x float64) uint16 {
+	if math.IsNaN(x) {
+		return 0x7fc0
+	}
+	b := math.Float32bits(float32(x))
+	return uint16((b + 0x7fff + (b>>16)&1) >> 16)
+}
+
+func decodeBF16(xs []float64, b []byte) error {
+	if len(b) < 2*len(xs) {
+		return fmt.Errorf("output has %d bytes, want %d", len(b), 2*len(xs))
+	}
+	for i := range xs {
+		xs[i] = float64(math.Float32frombits(uint32(binary.LittleEndian.Uint16(b[2*i:])) << 16))
+	}
+	return nil
+}
+
+func encodeBF16Fill(xs []float64) []byte {
+	b := make([]byte, 2*len(xs))
+	for i, x := range xs {
+		binary.LittleEndian.PutUint16(b[2*i:], bf16Fill(x))
+	}
+	return b
 }
 
 func encodeBF16(xs []float64) ([]byte, error) {

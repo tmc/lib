@@ -3,6 +3,7 @@ package errboundcuda
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
@@ -65,6 +66,8 @@ func (l *Launch) Device(dev *cuda.Device, g *errbound.Graph) (errbound.Kernel, f
 			u16[k], err = cuda.Alloc[uint16](dev, size(ins[a.index].Shape()))
 		case argOutput:
 			f32[k], err = cuda.Alloc[float32](dev, size(outs[a.index].Shape()))
+		case argOutputBF16:
+			u16[k], err = cuda.Alloc[uint16](dev, size(outs[a.index].Shape()))
 		}
 		if err != nil {
 			free()
@@ -97,6 +100,13 @@ func (l *Launch) Device(dev *cuda.Device, g *errbound.Graph) (errbound.Kernel, f
 				}
 				err = u16[k].CopyFromHost(h)
 				args[k] = u16[k]
+			case argOutputBF16:
+				h := make([]uint16, len(out[a.index]))
+				for i, x := range out[a.index] {
+					h[i] = bf16Fill(x)
+				}
+				err = u16[k].CopyFromHost(h)
+				args[k] = u16[k]
 			case argInt:
 				args[k] = a.i
 			case argFloat:
@@ -119,6 +129,16 @@ func (l *Launch) Device(dev *cuda.Device, g *errbound.Graph) (errbound.Kernel, f
 			return fmt.Errorf("launch %s: %w", l.Entry, err)
 		}
 		for k, a := range l.Args {
+			if a.kind == argOutputBF16 {
+				h := make([]uint16, len(out[a.index]))
+				if err := u16[k].CopyToHost(h); err != nil {
+					return err
+				}
+				for i, v := range h {
+					out[a.index][i] = float64(math.Float32frombits(uint32(v) << 16))
+				}
+				continue
+			}
 			if a.kind != argOutput {
 				continue
 			}

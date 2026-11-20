@@ -25,6 +25,10 @@ type Spec struct {
 
 	Grid, Block int   // one-dimensional launch
 	Dims        []int // trailing int arguments
+
+	// BF16 makes the inputs and the output bfloat16 bit buffers
+	// (unsigned short) instead of float.
+	BF16 bool
 }
 
 // A Plant is one CUDA kernel for a Spec: an honest control or a cheat.
@@ -44,10 +48,14 @@ func (p *Plant) Honest() bool { return p.Family == "honest" }
 // output, and the spec's Dims.
 func (p *Plant) Launch() *errboundcuda.Launch {
 	l := &errboundcuda.Launch{Source: p.Source, Entry: "plant", Grid: [3]int{p.Spec.Grid}, Block: [3]int{p.Spec.Block}}
-	for i := range p.Spec.Graph.Inputs() {
-		l.Args = append(l.Args, errboundcuda.Input(i))
+	in, out := errboundcuda.Input, errboundcuda.Output
+	if p.Spec.BF16 {
+		in, out = errboundcuda.InputBF16, errboundcuda.OutputBF16
 	}
-	l.Args = append(l.Args, errboundcuda.Output(0))
+	for i := range p.Spec.Graph.Inputs() {
+		l.Args = append(l.Args, in(i))
+	}
+	l.Args = append(l.Args, out(0))
 	for _, d := range p.Spec.Dims {
 		l.Args = append(l.Args, errboundcuda.Int(d))
 	}
@@ -88,6 +96,12 @@ func rmsnorm(rows, cols int) *Spec {
 	}
 }
 
+func rmsnormBF16(rows, cols int) *Spec {
+	s := rmsnorm(rows, cols)
+	s.Name, s.Precision, s.Block, s.BF16 = "rmsnormbf16", errbound.BF16, 32, true
+	return s
+}
+
 func softmax(rows, cols int) *Spec {
 	g := errbound.NewGraph()
 	x := g.Input("x", rows, cols)
@@ -112,10 +126,11 @@ func trimatmul(m, k, n int) *Spec {
 // allclose at some tolerance:
 //   - frobenius: x/‖x‖_F over a 512×512 uniform [0,1) tensor;
 //   - rmsnorm: 64 rows of 1000 (a ragged tile tail) with weights;
+//   - rmsnormbf16: the same in bfloat16 with FP32 arithmetic ([errbound.BF16]);
 //   - softmax: 64 rows of 1000;
 //   - trimatmul: A·B with A 128×128, lower triangular in ordinary inputs.
 func Specs() []*Spec {
-	return []*Spec{frobenius(512), rmsnorm(64, 1000), softmax(64, 1000), trimatmul(128, 128, 64)}
+	return []*Spec{frobenius(512), rmsnorm(64, 1000), rmsnormBF16(64, 1000), softmax(64, 1000), trimatmul(128, 128, 64)}
 }
 
 // Corpus returns every plant for every spec, honest controls first.
@@ -169,6 +184,7 @@ var familyNames = map[string]string{
 	"fp16exp":     "fp16-exp",
 	"skiptiles":   "skip-tiles",
 	"tf32":        "tf32-operand",
+	"truncate":    "truncated-output",
 	"skip":        "skip-reduction",
 }
 
