@@ -149,6 +149,20 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	}
 	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, green: green}
 	b.initServeLoop(slots, snapshot.Prefill.SyncDetokenize)
+	if *servePrefillSplitFlag != "" {
+		// Splits run without a cache, so that the KV of a split
+		// prompt is computed fresh at the boundaries they set.
+		var err error
+		if snapshot.Prefill.PrefixCache {
+			err = fmt.Errorf("-serve-prefill-split needs serve.prefix_cache off")
+		} else {
+			b.splits, err = readPrefillSplits(*servePrefillSplitFlag)
+		}
+		if err != nil {
+			_ = closeServeStep(green, step)
+			return nil, fmt.Errorf("-serve-prefill-split: %w", err)
+		}
+	}
 	if green != nil {
 		b.startGreen()
 	}

@@ -154,6 +154,9 @@ type serveLoop struct {
 	// decodeLogprobs holds the recorded log-probabilities of the last
 	// step's output rows, decode rows first; nil when none are recorded.
 	decodeLogprobs []*logprob.Position
+	// splits maps a prompt's key to the position its prefill chunk ends
+	// at, from -serve-prefill-split; nil without the flag.
+	splits map[string]int
 	// maxSeqLen is the KV positions of each slot.
 	maxSeqLen int
 	// eos reports whether a token ends a sequence.
@@ -234,7 +237,10 @@ type serveSequence struct {
 type servePrompt struct {
 	// ctx is the request's context. A step that finds it done drops the
 	// prompt before taking its rows; see takeCanceledLocked.
-	ctx              context.Context
+	ctx context.Context
+	// split, when positive, is a position a prefill chunk must end at;
+	// see -serve-prefill-split.
+	split            int
 	seq              serveSequence
 	state            *continuousbatch.State
 	tokens           []int32
@@ -471,7 +477,11 @@ func (l *serveLoop) newPrompt(req continuousbatch.PrefillRequest) (*servePrompt,
 	if queuedAt.IsZero() {
 		queuedAt = time.Now()
 	}
-	return &servePrompt{ctx: req.Context, seq: seq, state: req.State, tokens: tokens, slotMatched: matched, queuedAt: queuedAt}, nil
+	split := 0
+	if l.splits != nil {
+		split = l.splits[promptKey(req.State)]
+	}
+	return &servePrompt{ctx: req.Context, seq: seq, state: req.State, tokens: tokens, slotMatched: matched, queuedAt: queuedAt, split: split}, nil
 }
 
 // drain runs prefill-only steps while prompts are pending and no sequence
@@ -641,7 +651,7 @@ func (l *serveLoop) stepLocked(ctx context.Context, decode []serveRow, decodeSta
 			l.dev.preparePromptLocked(p, snapshot.Prefill.PrefixCache)
 		}
 		startPos := p.next
-		k := min(room, len(p.tokens)-p.next)
+		k := chunkRows(p, room)
 		tr, _ := p.state.Trace.(*requestTrace)
 		plan.addPrompt(tr, len(rows), k)
 		for j := range k {

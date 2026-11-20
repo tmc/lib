@@ -471,3 +471,38 @@ func TestServeLoopPolicy(t *testing.T) {
 		t.Errorf("policy steps = %v, want %v", got, want)
 	}
 }
+
+// TestServeLoopPrefillSplit checks that a prompt with a split has a
+// prefill chunk that ends there, and that a prompt without one does not.
+func TestServeLoopPrefillSplit(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		split int
+		want  []int
+	}{
+		{"none", 0, []int{10}},
+		{"at 3", 3, []int{3, 7}},
+		{"past the prompt", 40, []int{10}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dev := newFakeStepDevice()
+			l := newFakeServeLoop(t, 3, dev)
+			st := &continuousbatch.State{ID: "p", PromptTokenIDs: promptOf(40, 10)}
+			if tt.split > 0 {
+				l.splits = map[string]int{promptKey(st): tt.split}
+			}
+			done := make(chan continuousbatch.Result, 1)
+			l.StartPrefill([]continuousbatch.PrefillRequest{{Context: context.Background(), State: st}}, func(_ int, r continuousbatch.Result) { done <- r })
+			if r := waitResult(t, done, "p"); r.Err != nil {
+				t.Fatal(r.Err)
+			}
+			var got []int
+			for _, s := range dev.stepRows() {
+				got = append(got, len(s))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("prefill steps of %v rows, want %v", got, tt.want)
+			}
+		})
+	}
+}

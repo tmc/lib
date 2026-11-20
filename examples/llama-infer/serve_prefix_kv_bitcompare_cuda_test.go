@@ -74,6 +74,8 @@ func kvDiff(a, b []uint16) (n int, maxAbs float64) {
 //     request, which differ from the stored ones when S was sent alone,
 //     any difference is reported, as the numerics of a different step
 //     shape, and so is any difference in the suffix the hit computed;
+//   - a cache-off prefill whose chunk ends where the hit ended must give
+//     KV bit identical to the hit's at every position, suffix included;
 //   - a corrupted pool block must make the restored KV differ, or the
 //     comparison has no power.
 //
@@ -211,6 +213,23 @@ func TestServePrefixRestoredKVBitIdentical(t *testing.T) {
 			tk, tv := suffix(bv, n, len(bp)-1, on), suffix(hv, n, len(bp)-1, on)
 			nv, mv = kvDiff(tk, tv)
 			t.Logf("B's suffix [%d,%d) after a hit vs fresh: K %d of %d differ (max %g), V %d differ (max %g)", n, len(bp)-1, nk, len(sk), mk, nv, mv)
+
+			// The split reference: no cache, B's prefill chunk ending
+			// where the hit ended, so its suffix runs in steps of the
+			// hit's shape. Every position must be bit identical.
+			ref := backend(t, false)
+			defer ref.Close()
+			ref.splits = map[string]int{promptKey(&continuousbatch.State{PromptTokenIDs: bp}): n}
+			xk, xv, err := readSlotKV(ref, prefill(t, ref, "B-split", bp), len(bp)-1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nk, mk = kvDiff(bk, xk)
+			nv, mv = kvDiff(bv, xv)
+			t.Logf("B [0,%d) after a hit vs the split reference: K %d of %d differ (max %g), V %d differ (max %g)", len(bp)-1, nk, len(bk), mk, nv, mv)
+			if nk != 0 || nv != 0 {
+				t.Errorf("KV after a prefix hit is not bit identical to a cache-off prefill split at the hit's end")
+			}
 
 			// Positive control: corrupt every pool block A stored.
 			bad := backend(t, true)

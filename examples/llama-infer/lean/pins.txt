@@ -3,7 +3,7 @@
 serve_loop.go serveLoop.acquireForPrompt f1d01f77a7a9c0b9
 serve_loop.go serveLoop.release 9212f528808350c1
 serve_loop.go serveLoop.finishPrompt bd8c207aa0f05dd5
-serve_loop.go serveLoop.stepLocked 4773bbfae8e12bd3
+serve_loop.go serveLoop.stepLocked 374e3be752cfeb25
 serve_prefix_cache_cuda.go serveBackend.preparePromptPrefixLocked 98c3db635cf175dc
 serve_prefix_cache_cuda.go serveBackend.queuePromptPrefixStores aad1249497633517
 serve_prefix_cache_cuda.go serveStep.abortPrefixStep b50a81236eae67ec
