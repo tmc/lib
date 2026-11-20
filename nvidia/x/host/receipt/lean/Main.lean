@@ -56,10 +56,23 @@ def check (j : Json) : P Check :=
            tool := ← jstr j "tool", toolSHA256 := ← jstr j "tool_sha256",
            verdict := ← jstr j "verdict", detail := ← jstr j "detail" }
 
+def boundPrecision (j : Json) : P BoundPrecision :=
+  return { name := ← jstr j "name", input := ← jstr j "input", operand := ← jstr j "operand",
+           compute := ← jstr j "compute", accumulate := ← jstr j "accumulate",
+           output := ← jstr j "output", mathUnits := ← jf64 j "math_units", ftz := ← jbool j "ftz" }
+
+def boundRef (j : Json) : P BoundRef :=
+  return { source := ← jstr j "source", algorithm := ← jstr j "algorithm",
+           precision := ← boundPrecision (← j.getObjVal? "precision"),
+           refSHA256 := ← jstr j "ref_sha256", errSHA256 := ← jstr j "err_sha256",
+           certified := ← jint j "certified", uncertified := ← jint j "uncertified",
+           looseness := ← jf64 j "looseness", maxLooseness := ← jf64 j "max_looseness" }
+
 def tolerance (j : Json) : P Tolerance :=
   return { mode := ← jstr j "mode", maxULP := ← jopt j "max_ulp" (·.getInt?),
            atol := ← jopt j "atol" (fun v => return F64.ofBits (← v.getNat?)),
-           rtol := ← jopt j "rtol" (fun v => return F64.ofBits (← v.getNat?)) }
+           rtol := ← jopt j "rtol" (fun v => return F64.ofBits (← v.getNat?)),
+           bound := ← jopt j "bound" boundRef }
 
 def correctness (j : Json) : P Correctness :=
   return { workload := ← jstr j "workload", reference := ← jstr j "reference",

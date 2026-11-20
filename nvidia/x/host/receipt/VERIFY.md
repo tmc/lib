@@ -169,7 +169,10 @@ it cannot detect a consistent forgery.
 `correctness` is consistent iff the field rules hold and `verdict == PASS`
 iff the metrics meet the tolerance (`bit_exact`: `mismatches == 0`,
 `max_ulp == 0`, `max_abs_diff == 0`; `ulp`: `mismatches == 0` and
-`max_ulp <= tolerance.max_ulp`; `abs_rel`: `mismatches == 0`).
+`max_ulp <= tolerance.max_ulp`; `abs_rel` and `bound`: `mismatches == 0`).
+A `bound` tolerance also requires its `bound` object to be well formed and
+`bound.certified + bound.uncertified == input.n`, with
+`mismatches <= bound.certified`; the other modes require `bound` to be absent.
 
 Cross-section rules: a `paired-timing` check is listed iff there is a timing
 section, and its verdict equals `timing.verdict`; likewise `device-parity`

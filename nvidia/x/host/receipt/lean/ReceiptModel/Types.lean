@@ -53,11 +53,35 @@ structure Check where
   detail : String
   deriving Repr, Inhabited
 
+structure BoundPrecision where
+  name : String
+  input : String
+  operand : String
+  compute : String
+  accumulate : String
+  output : String
+  mathUnits : F64
+  ftz : Bool
+  deriving Repr, Inhabited
+
+structure BoundRef where
+  source : String
+  algorithm : String
+  precision : BoundPrecision
+  refSHA256 : String
+  errSHA256 : String
+  certified : Int
+  uncertified : Int
+  looseness : F64
+  maxLooseness : F64
+  deriving Repr, Inhabited
+
 structure Tolerance where
   mode : String
   maxULP : Option Int
   atol : Option F64
   rtol : Option F64
+  bound : Option BoundRef
   deriving Repr, Inhabited
 
 structure Correctness where

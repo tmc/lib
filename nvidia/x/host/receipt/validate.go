@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -132,7 +133,51 @@ func (ka KernelArtifact) validate(role string) error {
 	return nil
 }
 
+// boundFormats are the format names a [BoundPrecision] may use: the dtype
+// vocabulary, plus tf32.
+var boundFormats = []string{
+	"f64", "f32", "f16", "bf16", "f8e4m3", "f8e5m2", "f6e3m2", "f6e2m3", "f4e2m1",
+	"i64", "i32", "i16", "i8", "u64", "u32", "u16", "u8", "bool", "tf32",
+}
+
+func (b *BoundRef) validate() error {
+	if !ValidDigest(b.RefSHA256) {
+		return fmt.Errorf("bound.ref_sha256 %q is not a valid digest", b.RefSHA256)
+	}
+	if !ValidDigest(b.ErrSHA256) {
+		return fmt.Errorf("bound.err_sha256 %q is not a valid digest", b.ErrSHA256)
+	}
+	if strings.TrimSpace(b.Source) == "" {
+		return errors.New("bound.source is empty")
+	}
+	if strings.TrimSpace(b.Algorithm) == "" {
+		return errors.New("bound.algorithm is empty")
+	}
+	p := b.Precision
+	for _, f := range []string{p.Input, p.Operand, p.Compute, p.Accumulate, p.Output} {
+		if !slices.Contains(boundFormats, f) {
+			return fmt.Errorf("bound.precision format %q is not a dtype", f)
+		}
+	}
+	if !isFinitePositive(p.MathUnits) {
+		return fmt.Errorf("bound.precision.math_units=%v must be finite and positive", p.MathUnits)
+	}
+	if b.Certified <= 0 {
+		return fmt.Errorf("bound.certified=%d must be positive", b.Certified)
+	}
+	if !(isFinitePositive(b.MaxLooseness) && b.MaxLooseness <= 1) {
+		return fmt.Errorf("bound.max_looseness=%v must be in (0, 1]", b.MaxLooseness)
+	}
+	if !(isFiniteNonNegative(b.Looseness) && b.Looseness <= b.MaxLooseness) {
+		return fmt.Errorf("bound.looseness=%v must be in [0, max_looseness]", b.Looseness)
+	}
+	return nil
+}
+
 func (tol Tolerance) validate() error {
+	if tol.Mode != ToleranceBound && tol.Bound != nil {
+		return fmt.Errorf("%s tolerance cannot set bound", tol.Mode)
+	}
 	switch tol.Mode {
 	case ToleranceBitExact:
 		if tol.MaxULP != nil && *tol.MaxULP != 0 {
@@ -157,6 +202,16 @@ func (tol Tolerance) validate() error {
 		}
 		if tol.MaxULP != nil {
 			return errors.New("abs_rel tolerance cannot set max_ulp")
+		}
+	case ToleranceBound:
+		if tol.MaxULP != nil || tol.ATol != nil || tol.RTol != nil {
+			return errors.New("bound tolerance cannot set max_ulp, atol or rtol")
+		}
+		if tol.Bound == nil {
+			return errors.New("bound tolerance requires bound")
+		}
+		if err := tol.Bound.validate(); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("unknown tolerance mode %q", tol.Mode)
@@ -194,6 +249,14 @@ func (c *Correctness) validate() error {
 	if c.Mismatches < 0 || c.Mismatches > c.Input.N {
 		return fmt.Errorf("correctness.mismatches=%d out of range [0, %d]", c.Mismatches, c.Input.N)
 	}
+	if b := c.Tolerance.Bound; b != nil {
+		if b.Certified+b.Uncertified != c.Input.N {
+			return fmt.Errorf("correctness.tolerance.bound: certified %d + uncertified %d != input.n %d", b.Certified, b.Uncertified, c.Input.N)
+		}
+		if c.Mismatches > b.Certified {
+			return fmt.Errorf("correctness.mismatches=%d exceeds bound.certified=%d", c.Mismatches, b.Certified)
+		}
+	}
 	if !c.Verdict.Valid() {
 		return fmt.Errorf("correctness.verdict: invalid verdict %q", c.Verdict)
 	}
@@ -207,7 +270,7 @@ func (c *Correctness) validate() error {
 		wantPass = c.Mismatches == 0 && c.MaxULP == 0 && c.MaxAbsDiff == 0
 	case ToleranceULP:
 		wantPass = c.Mismatches == 0 && c.MaxULP <= *c.Tolerance.MaxULP
-	case ToleranceAbsRel:
+	case ToleranceAbsRel, ToleranceBound:
 		wantPass = c.Mismatches == 0
 	}
 	wantVerdict := Fail

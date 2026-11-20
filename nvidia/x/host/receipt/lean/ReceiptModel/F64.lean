@@ -71,6 +71,8 @@ def isInf : F64 → Bool
 
 def zero : F64 := fin 0 0
 
+def one : F64 := fin 1 0
+
 /-- `isFinitePositive` in validate.go. -/
 def finitePos (x : F64) : Bool := !x.isNaN && !x.isInf && lt zero x
 

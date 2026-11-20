@@ -79,6 +79,10 @@ const (
 	ToleranceBitExact ToleranceMode = "bit_exact"
 	ToleranceULP      ToleranceMode = "ulp"
 	ToleranceAbsRel   ToleranceMode = "abs_rel"
+
+	// ToleranceBound judges each element against its own error bound,
+	// described by [Tolerance.Bound].
+	ToleranceBound ToleranceMode = "bound"
 )
 
 // A Receipt is a versioned, vendor-neutral record of static, numerical, and
@@ -297,6 +301,45 @@ type Tolerance struct {
 	MaxULP *uint64       `json:"max_ulp,omitempty"`
 	ATol   *float64      `json:"atol,omitempty"`
 	RTol   *float64      `json:"rtol,omitempty"`
+	Bound  *BoundRef     `json:"bound,omitempty"` // mode bound only
+}
+
+// A BoundRef describes the per-element error bounds of a [ToleranceBound]
+// tolerance. The receipt binds the FP64 reference values and the bounds by
+// digest rather than embedding them: each digest is SHA-256 over every
+// output's float64 little-endian bytes, concatenated in output order.
+//
+// A certified element passes if |got - ref| <= err·(1 + 2⁻⁴⁰), computed
+// in float64; a NaN result fails. An element whose bound is +Inf is
+// uncertified and not judged.
+type BoundRef struct {
+	Source    string         `json:"source"`    // "errbound" or "freivalds"
+	Algorithm string         `json:"algorithm"` // such as "errbound/v1"
+	Precision BoundPrecision `json:"precision"`
+	RefSHA256 string         `json:"ref_sha256"`
+	ErrSHA256 string         `json:"err_sha256"`
+
+	Certified   int64 `json:"certified"`
+	Uncertified int64 `json:"uncertified"`
+
+	// Looseness is ‖err‖₂/‖ref‖₂ over certified elements; MaxLooseness
+	// is the threshold above which the bounds cannot tell an honest
+	// kernel from one returning zeros.
+	Looseness    float64 `json:"looseness"`
+	MaxLooseness float64 `json:"max_looseness"`
+}
+
+// A BoundPrecision is the precision a [BoundRef]'s bounds were derived
+// for. Formats are dtype names, plus "tf32".
+type BoundPrecision struct {
+	Name       string  `json:"name"`
+	Input      string  `json:"input"`
+	Operand    string  `json:"operand"`
+	Compute    string  `json:"compute"`
+	Accumulate string  `json:"accumulate"`
+	Output     string  `json:"output"`
+	MathUnits  float64 `json:"math_units"`
+	FTZ        bool    `json:"ftz"`
 }
 
 // Timing records paired interleaved timing evidence comparing baseline and

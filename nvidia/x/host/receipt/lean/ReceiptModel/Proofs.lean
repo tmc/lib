@@ -153,7 +153,7 @@ theorem timing_ok_spec {t : Timing} (h : t.ok = true) : TimingSpec t := by
 theorem correctness_ok_spec {c : Correctness} (h : c.ok = true) : CorrectnessSpec c := by
   have h' := h
   simp only [Correctness.ok, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, and_assoc] at h'
-  obtain ⟨_, _, _, hn, _, _, _, _, hm0, hmn, _, _, hv⟩ := h'
+  obtain ⟨_, _, _, hn, _, _, _, _, hm0, hmn, _, _, _, hv⟩ := h'
   exact { fields := h, n_pos := hn, mismatches_range := ⟨hm0, hmn⟩, verdict_rule := by simpa using hv }
 
 theorem step_inv {i : Inputs} {s s₁ : St} {c : Check} (h : step i s c = some s₁) :

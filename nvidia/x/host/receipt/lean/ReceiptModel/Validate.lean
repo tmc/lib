@@ -54,17 +54,36 @@ def KernelArtifact.ok (ka : KernelArtifact) : Bool :=
   !(blank ka.kernel || containsAny ka.kernel [' ', '\t', '\r', '\n']) &&
   ka.launch.ok
 
+/-- `boundFormats`: the dtype vocabulary, plus tf32. -/
+def boundFormats : List String :=
+  ["f64", "f32", "f16", "bf16", "f8e4m3", "f8e5m2", "f6e3m2", "f6e2m3", "f4e2m1",
+   "i64", "i32", "i16", "i8", "u64", "u32", "u16", "u8", "bool", "tf32"]
+
+/-- `BoundRef.validate`. -/
+def BoundRef.ok (b : BoundRef) : Bool :=
+  let p := b.precision
+  validDigest b.refSHA256 && validDigest b.errSHA256 &&
+  !blank b.source && !blank b.algorithm &&
+  [p.input, p.operand, p.compute, p.accumulate, p.output].all (boundFormats.contains ·) &&
+  p.mathUnits.finitePos &&
+  0 < b.certified &&
+  b.maxLooseness.finitePos && F64.le b.maxLooseness F64.one &&
+  b.looseness.finiteNonNeg && F64.le b.looseness b.maxLooseness
+
 def Tolerance.ok (t : Tolerance) : Bool :=
   if t.mode == "bit_exact" then
     (match t.maxULP with | some u => u == 0 | none => true) &&
-    t.atol.isNone && t.rtol.isNone
+    t.atol.isNone && t.rtol.isNone && t.bound.isNone
   else if t.mode == "ulp" then
-    t.maxULP.isSome && t.atol.isNone && t.rtol.isNone
+    t.maxULP.isSome && t.atol.isNone && t.rtol.isNone && t.bound.isNone
   else if t.mode == "abs_rel" then
     (match t.atol, t.rtol with
      | some a, some r => a.finiteNonNeg && r.finiteNonNeg
      | _, _ => false) &&
-    t.maxULP.isNone
+    t.maxULP.isNone && t.bound.isNone
+  else if t.mode == "bound" then
+    t.maxULP.isNone && t.atol.isNone && t.rtol.isNone &&
+    (match t.bound with | some b => b.ok | none => false)
   else false
 
 /-- The verdict the correctness metrics imply (the `wantPass` switch). -/
@@ -76,6 +95,8 @@ def Correctness.wantPass (c : Correctness) : Bool :=
       | some m => decide (c.maxULP ≤ m) | none => false)
   else if c.tolerance.mode == "abs_rel" then
     c.mismatches == 0
+  else if c.tolerance.mode == "bound" then
+    c.mismatches == 0
   else false
 
 def Correctness.ok (c : Correctness) : Bool :=
@@ -83,6 +104,9 @@ def Correctness.ok (c : Correctness) : Bool :=
   0 < c.n && !blank c.dtype && allPos c.dims &&
   c.tolerance.ok && c.maxAbsDiff.finiteNonNeg &&
   0 ≤ c.mismatches && c.mismatches ≤ c.n &&
+  (match c.tolerance.bound with
+   | some b => b.certified + b.uncertified == c.n && c.mismatches ≤ b.certified
+   | none => true) &&
   verdictValid c.verdict && !hasHostPath c.detail &&
   (c.verdict == (if c.wantPass then pass else fail))
 

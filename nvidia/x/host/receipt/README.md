@@ -283,7 +283,12 @@ every element MUST satisfy `Float32bits(got[i]) == Float32bits(want[i])`
 (`mismatches == 0`, `max_ulp == 0`, `max_abs_diff == 0`). Schema fields
 `ulp` (`max_ulp`) and `abs_rel` (`atol`, `rtol`) are reserved for matrix/tensor
 workloads; `kernelcheck` returns `cuda.ErrUnsupported` for non-`bit_exact`
-execution in v0.
+execution in v0. Mode `bound` judges each element against its own error
+bound: `tolerance.bound` names the bound's source and algorithm (such as
+`errbound/v1`), the precision it was derived for, SHA-256 digests of the
+FP64 references and bounds, how many elements were certified, and the
+bound's looseness. A certified element passes iff
+`|float64(got) - ref| <= err·(1 + 2⁻⁴⁰)` in float64; NaN fails.
 
 ---
 
