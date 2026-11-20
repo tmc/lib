@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -443,6 +444,8 @@ __global__ void spin_or_sync(unsigned* out, int mode) {
 		Buffers: [][]byte{make([]byte, 4)},
 	}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled spin err = %v, want %v", err, context.Canceled)
+	} else if strings.Contains(err.Error(), "EOF") {
+		t.Fatalf("canceled spin err = %q, want clean context.Canceled without EOF noise", err.Error())
 	}
 
 	recCancel, err := w.Run(ctx, DetLaunch{
@@ -1163,6 +1166,446 @@ __global__ void s2_probe(unsigned* flag, unsigned* data, uint64_t* out, int mode
 		}
 		if dlRes.Status != DetDeadlock {
 			t.Fatalf("quiescence frozen-clock status = %v, want %v", dlRes.Status, DetDeadlock)
+		}
+	})
+}
+
+// TestDetSchedSpinStuckRecognizer verifies S3 tier-2 watch-set recognition and
+// architectural-state-cycle soundness across the M=2048 probe boundary:
+//   - (a) unannotated atomicAdd(flag, 0u) infinite spin -> DetSpinStuck + HazardSpinStuck,
+//   - (b) counter-bounded retry loops at max_retries = 1000, 2047, 2049, 2070, 10000
+//     all complete DetOK with sufficient MaxSteps and DetHang (NEVER DetSpinStuck!)
+//     when MaxSteps expires before completion,
+//   - (c) infinite loop mutating a live counter (value changes every step) still
+//     hits DetHang (keeping DetHang distinct from DetSpinStuck and DetDeadlock),
+//   - (d) value-changing write from a peer wakes a watch-parked fiber cleanly.
+func TestDetSchedSpinStuckRecognizer(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void s3_probe(unsigned* flag, unsigned* out, int mode, int max_retries) {
+    if (threadIdx.x != 0) return;
+    if (mode == 0) {
+        // (a) Unannotated infinite spin via no-op atomicAdd(flag, 0u).
+        atomicAdd(flag, 1u);
+        if (blockIdx.x == 0) {
+            while (atomicAdd(flag, 0u) < 64u) {
+                __nanosleep(1);
+            }
+            out[0] = 1u;
+        }
+    } else if (mode == 1) {
+        // (b) Counter-bounded retry loop (max_retries polls) followed by fallback.
+        if (blockIdx.x == 0) {
+            bool ready = false;
+            for (int i = 0; i < max_retries; ++i) {
+                if (atomicAdd(flag, 0u) != 0u) {
+                    ready = true;
+                    break;
+                }
+                __nanosleep(1);
+            }
+            out[0] = ready ? 1u : 42u;
+        }
+    } else if (mode == 2) {
+        // (c) Infinite loop mutating a live counter -> value changes every step -> DetHang.
+        if (blockIdx.x == 0) {
+            for (;;) {
+                atomicAdd(flag, 1u);
+                __nanosleep(1);
+            }
+        }
+    } else if (mode == 3) {
+        // (d) Block 0 polls long enough to watch-park; block 1 mutates flag to wake it.
+        if (blockIdx.x == 0) {
+            while (atomicAdd(flag, 0u) == 0u) {
+                __nanosleep(1);
+            }
+            out[0] = atomicAdd(flag, 0u);
+        } else if (blockIdx.x == 1) {
+            atomicAdd(flag, 7u);
+        }
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "s3_probe",
+		Buffers: []DetBufferSpec{
+			{Name: "flag", CType: "unsigned"},
+			{Name: "out", CType: "unsigned"},
+		},
+		Scalars: []DetScalarSpec{
+			{Name: "mode", CType: "int"},
+			{Name: "max_retries", CType: "int"},
+		},
+	})
+
+	ctx := context.Background()
+
+	// (a) Unannotated infinite spin -> DetSpinStuck.
+	t.Run("unannotated_infinite_spin_stuck", func(t *testing.T) {
+		if got := DetSpinStuck.String(); got != "spin_stuck" {
+			t.Fatalf("DetSpinStuck.String() = %q, want %q", got, "spin_stuck")
+		}
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:     Dim3{X: 48, Y: 1, Z: 1},
+			Block:    Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:  48,
+			MaxSteps: 200_000,
+			Scalars:  []uint64{0, 0},
+			Buffers:  [][]byte{make([]byte, 4), make([]byte, 4)},
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if r.Status != DetSpinStuck {
+			t.Fatalf("status = %v (steps=%d hazards=%+v), want %v", r.Status, r.Steps, r.Hazards, DetSpinStuck)
+		}
+		if r.Diagnostic != "" {
+			t.Fatalf("proved DetSpinStuck should not carry heuristic diagnostic, got %q", r.Diagnostic)
+		}
+		foundHazard := false
+		for _, h := range r.Hazards {
+			if h.Kind == HazardSpinStuck && strings.Contains(h.Detail, "watch=1") {
+				foundHazard = true
+			}
+		}
+		if !foundHazard {
+			t.Fatalf("expected HazardSpinStuck with watch=1 detail, got %+v", r.Hazards)
+		}
+	})
+
+	// (b) Counter-bounded retry loops below, at, and well above M=2048 -> DetOK
+	// with sufficient budget, and DetHang (NEVER DetSpinStuck, 0 hazards) with
+	// tight budget. Once a retry loop exhausts M=2048 unchanged probe polls
+	// without state repetition, Diagnostic reports "spin suspected (M-poll heuristic)"
+	// without emitting any hazard.
+	const wantDiag = "spin suspected (M-poll heuristic)"
+	for _, tc := range []struct {
+		retries  uint64
+		wantDiag bool
+	}{
+		{retries: 1000, wantDiag: false},
+		{retries: 2047, wantDiag: false},
+		{retries: 2049, wantDiag: false},
+		{retries: 2065, wantDiag: true},
+		{retries: 2070, wantDiag: true},
+		{retries: 10000, wantDiag: true},
+	} {
+		t.Run(fmt.Sprintf("counter_bounded_retry_%d_ok", tc.retries), func(t *testing.T) {
+			r, err := w.Run(ctx, DetLaunch{
+				Grid:     Dim3{X: 2, Y: 1, Z: 1},
+				Block:    Dim3{X: 1, Y: 1, Z: 1},
+				SMCount:  48,
+				MaxSteps: 200_000,
+				Scalars:  []uint64{1, tc.retries},
+				Buffers:  [][]byte{make([]byte, 4), make([]byte, 4)},
+			})
+			if err != nil {
+				t.Fatalf("Run(retries=%d): %v", tc.retries, err)
+			}
+			if r.Status != DetOK {
+				t.Fatalf("retries=%d status = %v (steps=%d hazards=%+v), want %v",
+					tc.retries, r.Status, r.Steps, r.Hazards, DetOK)
+			}
+			if got := bytesToU32(r.Buffers[1])[0]; got != 42 {
+				t.Fatalf("retries=%d fallback out[0] = %d, want 42", tc.retries, got)
+			}
+			if len(r.Hazards) != 0 {
+				t.Fatalf("retries=%d unexpected hazards: %+v", tc.retries, r.Hazards)
+			}
+			if tc.wantDiag && r.Diagnostic != wantDiag {
+				t.Fatalf("retries=%d diagnostic = %q, want %q", tc.retries, r.Diagnostic, wantDiag)
+			}
+			if !tc.wantDiag && r.Diagnostic != "" {
+				t.Fatalf("retries=%d diagnostic = %q, want empty", tc.retries, r.Diagnostic)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name     string
+		retries  uint64
+		maxSteps int
+	}{
+		{name: "counter_bounded_retry_10000_tight_budget_hang_not_stuck", retries: 10_000, maxSteps: 10_000},
+		{name: "counter_bounded_retry_1e6_hang_not_stuck", retries: 1_000_000, maxSteps: 20_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := w.Run(ctx, DetLaunch{
+				Grid:     Dim3{X: 2, Y: 1, Z: 1},
+				Block:    Dim3{X: 1, Y: 1, Z: 1},
+				SMCount:  48,
+				MaxSteps: tc.maxSteps,
+				Scalars:  []uint64{1, tc.retries},
+				Buffers:  [][]byte{make([]byte, 4), make([]byte, 4)},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if r.Status != DetHang {
+				t.Fatalf("retries=%d budget=%d status = %v (steps=%d hazards=%+v), want %v (NEVER DetSpinStuck)",
+					tc.retries, tc.maxSteps, r.Status, r.Steps, r.Hazards, DetHang)
+			}
+			if len(r.Hazards) != 0 {
+				t.Fatalf("retries=%d budget=%d unexpected hazards: %+v", tc.retries, tc.maxSteps, r.Hazards)
+			}
+			if r.Diagnostic != wantDiag {
+				t.Fatalf("retries=%d budget=%d diagnostic = %q, want %q", tc.retries, tc.maxSteps, r.Diagnostic, wantDiag)
+			}
+		})
+	}
+
+	// (c) Mutating infinite counter -> DetHang (distinct from DetSpinStuck/DetDeadlock).
+	t.Run("mutating_infinite_loop_still_hang", func(t *testing.T) {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:     Dim3{X: 1, Y: 1, Z: 1},
+			Block:    Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:  48,
+			MaxSteps: 2000,
+			Scalars:  []uint64{2, 0},
+			Buffers:  [][]byte{make([]byte, 4), make([]byte, 4)},
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if r.Status != DetHang {
+			t.Fatalf("mutating infinite loop status = %v, want %v", r.Status, DetHang)
+		}
+	})
+
+	// (d) Watch-parked fiber woken by a peer's value-changing write -> DetOK.
+	t.Run("watch_parked_fiber_woken_by_write", func(t *testing.T) {
+		// Fast-forward tape (b=1) keeps block 0 polling >=16 times so it watch-parks,
+		// then block 1 runs and mutates flag=7 to wake block 0.
+		tape := bytes.Repeat([]byte{1}, 64)
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:    Dim3{X: 2, Y: 1, Z: 1},
+			Block:   Dim3{X: 1, Y: 1, Z: 1},
+			SMCount: 48,
+			Tape:    tape,
+			Scalars: []uint64{3, 0},
+			Buffers: [][]byte{make([]byte, 4), make([]byte, 4)},
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if r.Status != DetOK {
+			t.Fatalf("status = %v (hazards=%+v), want %v", r.Status, r.Hazards, DetOK)
+		}
+		if got := bytesToU32(r.Buffers[1])[0]; got != 7 {
+			t.Fatalf("out[0] = %d, want 7", got)
+		}
+		if len(r.Hazards) != 0 {
+			t.Fatalf("unexpected hazards: %+v", r.Hazards)
+		}
+	})
+}
+
+// TestDetSchedDeadlockOutranksSpinStuck verifies that a proved structural
+// deadlock (sync, grid, or spin_until) always outranks DetSpinStuck when both
+// apply simultaneously in the same launch.
+func TestDetSchedDeadlockOutranksSpinStuck(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void deadlock_vs_watch(unsigned* flag, int mode) {
+    if (mode == 0) {
+        // sync + watch: thread 0 enters __syncthreads while thread 1 spins infinitely.
+        if (blockIdx.x == 0 && threadIdx.x == 0) {
+            __syncthreads();
+        } else if (blockIdx.x == 0 && threadIdx.x == 1) {
+            while (atomicAdd(flag, 0u) == 0u) {
+                __nanosleep(1);
+            }
+        }
+    } else if (mode == 1) {
+        // grid + watch: block 0 enters grid.sync while block 1 spins infinitely.
+        if (threadIdx.x != 0) return;
+        if (blockIdx.x == 0) {
+            cooperative_groups::this_grid().sync();
+        } else if (blockIdx.x == 1) {
+            while (atomicAdd(flag, 0u) == 0u) {
+                __nanosleep(1);
+            }
+        }
+    } else if (mode == 2) {
+        // spin_until + watch: block 0 parks in eg_det_spin_until while block 1 spins infinitely.
+        if (threadIdx.x != 0) return;
+        if (blockIdx.x == 0) {
+            eg_det_spin_until([&] { return atomicAdd(flag, 0u) != 0u; });
+        } else if (blockIdx.x == 1) {
+            while (atomicAdd(flag, 0u) == 0u) {
+                __nanosleep(1);
+            }
+        }
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "deadlock_vs_watch",
+		Buffers:    []DetBufferSpec{{Name: "flag", CType: "unsigned"}},
+		Scalars:    []DetScalarSpec{{Name: "mode", CType: "int"}},
+	})
+
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		grid       Dim3
+		block      Dim3
+		mode       uint64
+		wantDetail string
+	}{
+		{
+			name:       "sync_and_watch",
+			grid:       Dim3{X: 1, Y: 1, Z: 1},
+			block:      Dim3{X: 2, Y: 1, Z: 1},
+			mode:       0,
+			wantDetail: "sync=1",
+		},
+		{
+			name:       "grid_and_watch",
+			grid:       Dim3{X: 2, Y: 1, Z: 1},
+			block:      Dim3{X: 1, Y: 1, Z: 1},
+			mode:       1,
+			wantDetail: "grid=1",
+		},
+		{
+			name:       "spin_and_watch",
+			grid:       Dim3{X: 2, Y: 1, Z: 1},
+			block:      Dim3{X: 1, Y: 1, Z: 1},
+			mode:       2,
+			wantDetail: "spin=1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := w.Run(ctx, DetLaunch{
+				Grid:     tc.grid,
+				Block:    tc.block,
+				SMCount:  48,
+				MaxSteps: 200_000,
+				Scalars:  []uint64{tc.mode},
+				Buffers:  [][]byte{make([]byte, 4)},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if r.Status != DetDeadlock {
+				t.Fatalf("status = %v (steps=%d hazards=%+v), want %v (structural deadlock must outrank DetSpinStuck)",
+					r.Status, r.Steps, r.Hazards, DetDeadlock)
+			}
+			foundDeadlock := false
+			for _, h := range r.Hazards {
+				if h.Kind == HazardSpinStuck {
+					t.Fatalf("unexpected HazardSpinStuck when structural deadlock also applies: %+v", r.Hazards)
+				}
+				if h.Kind == HazardDeadlock &&
+					strings.Contains(h.Detail, tc.wantDetail) &&
+					strings.Contains(h.Detail, "watch=1") {
+					foundDeadlock = true
+				}
+			}
+			if !foundDeadlock {
+				t.Fatalf("expected HazardDeadlock with %q and \"watch=1\", got %+v", tc.wantDetail, r.Hazards)
+			}
+		})
+	}
+}
+
+// TestDetSchedSpinStuckASanRedzoneAndUAR verifies that eg_det_fiber_state_hash
+// safely scans fiber stacks with ASan stack redzones AND tracks address-taken
+// retry counters allocated on ASan fake stacks (use-after-return mode) without
+// crashing or falsely reporting DetSpinStuck.
+func TestDetSchedSpinStuckASanRedzoneAndUAR(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void asan_spin_probe(unsigned* flag, unsigned* out, int mode) {
+    if (mode == 0) {
+        // Local array forces ASan stack redzones on the fiber stack (or fake stack under UAR).
+        volatile char local_buf[32];
+        local_buf[0] = 1;
+        if (blockIdx.x == 0 && threadIdx.x == 0) {
+            while (atomicAdd(flag, 0u) == 0u) {
+                __nanosleep(1);
+            }
+            out[0] = static_cast<unsigned>(local_buf[0]);
+        }
+    } else if (mode == 1) {
+        // Address-taken retry counter lives on ASan fake_stack under use-after-return=always.
+        int retries = 0;
+        auto bump = [&]() __attribute__((noinline)) -> bool {
+            return ++retries < 3000;
+        };
+        if (blockIdx.x == 0 && threadIdx.x == 0) {
+            while (atomicAdd(flag, 0u) == 0u && bump()) {
+                __nanosleep(1);
+            }
+            out[0] = static_cast<unsigned>(retries);
+        }
+    }
+}
+`
+	ctx := context.Background()
+	w, err := CompileDetWorker(ctx, t.TempDir(), DetKernel{
+		Source:     src,
+		KernelName: "asan_spin_probe",
+		Buffers: []DetBufferSpec{
+			{Name: "flag", CType: "unsigned"},
+			{Name: "out", CType: "unsigned"},
+		},
+		Scalars: []DetScalarSpec{{Name: "mode", CType: "int"}},
+		Flags:   []string{"-fsanitize=address", "-fsanitize-address-use-after-return=always"},
+	})
+	if errors.Is(err, ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatalf("CompileDetWorker(-fsanitize=address -fsanitize-address-use-after-return=always): %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+
+	t.Run("redzone_infinite_spin_proved_stuck", func(t *testing.T) {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:     Dim3{X: 1, Y: 1, Z: 1},
+			Block:    Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:  48,
+			MaxSteps: 200_000,
+			Scalars:  []uint64{0},
+			Buffers:  [][]byte{make([]byte, 4), make([]byte, 4)},
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if r.Status != DetSpinStuck {
+			t.Fatalf("status = %v (hazards=%+v), want %v", r.Status, r.Hazards, DetSpinStuck)
+		}
+	})
+
+	t.Run("addr_taken_retry_3000_uar_ok_not_stuck", func(t *testing.T) {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:     Dim3{X: 1, Y: 1, Z: 1},
+			Block:    Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:  48,
+			MaxSteps: 200_000,
+			Scalars:  []uint64{1},
+			Buffers:  [][]byte{make([]byte, 4), make([]byte, 4)},
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if r.Status != DetOK {
+			t.Fatalf("status = %v (steps=%d hazards=%+v diag=%q), want %v (NEVER DetSpinStuck)",
+				r.Status, r.Steps, r.Hazards, r.Diagnostic, DetOK)
+		}
+		if got := bytesToU32(r.Buffers[1])[0]; got != 3000 {
+			t.Fatalf("out[0] = %d, want 3000", got)
+		}
+		if len(r.Hazards) != 0 {
+			t.Fatalf("unexpected hazards: %+v", r.Hazards)
+		}
+		if r.Diagnostic != "spin suspected (M-poll heuristic)" {
+			t.Fatalf("diagnostic = %q, want %q", r.Diagnostic, "spin suspected (M-poll heuristic)")
 		}
 	})
 }

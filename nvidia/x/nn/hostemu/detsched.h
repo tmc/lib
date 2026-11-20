@@ -32,6 +32,33 @@
 //     no_sanitize_address wrappers.
 //   - Worker buffers use exact-size std::malloc allocations (eg_det_buf) per
 //     request so std::vector capacity slack never hides 1-byte OOB accesses.
+//
+// Status proof hierarchy (proved vs budget-exhaustion / heuristic):
+//   - Proved: EG_DET_STATUS_DEADLOCK (tier-1 structural) when runnable is
+//     empty while live fibers remain blocked in __syncthreads (sync),
+//     grid.sync (grid), or eg_det_spin_until (spin). Structural deadlock
+//     ALWAYS outranks EG_DET_STATUS_SPIN_STUCK whenever sync+grid+spin > 0.
+//   - Proved: EG_DET_STATUS_SPIN_STUCK (tier-2 watch-set) strictly when
+//     n_watch > 0 && n_sync == 0 && n_grid == 0 && n_spin == 0, every watched
+//     address is unchanged across the probe, no other fiber can still write it
+//     (runnable is empty; all other fibers finished or unlaunched waiting on
+//     slots owned by the spinner), and every watch-parked fiber confirms a
+//     closed architectural state cycle: callee-saved registers (eg_det_ctx) +
+//     active stack [sp, stack_top), read under no_sanitize("address"), repeat
+//     identically across consecutive watched polls with zero memory writes and
+//     zero clock progress, within the M = 2048 poll probe window and 64-entry
+//     state ring.
+//   - Budget-exhaustion / heuristic: EG_DET_STATUS_HANG (steps > max_steps).
+//     Any live counter-bounded retry loop (for ANY bound, below or above
+//     M = 2048) mutates its register/stack loop counter on each poll, never
+//     confirms a cycle, and NEVER returns EG_DET_STATUS_SPIN_STUCK or emits
+//     EG_DET_HAZARD_SPIN_STUCK; if it completes M = 2048 unchanged watched
+//     polls without a confirmed cycle, rt.spin_suspected is set (surfaced as
+//     the non-hazard diagnostic note "spin suspected (M-poll heuristic)") and
+//     the fiber resumes in runnable until EG_DET_STATUS_OK or EG_DET_STATUS_HANG.
+//   - Scope limit: assumes no untracked mutable C++ globals outside the fiber
+//     stack and tracked memory; cycles of period > 64 or with changing local
+//     counters escape back to runnable and resolve via DetOK or MaxSteps.
 #pragma once
 
 #include <algorithm>
@@ -187,6 +214,8 @@ unsigned eg_det_sm_count_impl();
 unsigned eg_det_smid_impl();
 uint64_t eg_det_globaltimer_impl(uint32_t site);
 bool eg_det_spin_until_impl(bool (*pred_fn)(void*), void* pred_ctx, uint32_t site);
+void eg_det_watch_observe_impl(const void* ptr, size_t bytes, bool is_read,
+                               bool value_changed, uint32_t site);
 
 // --- CUDA-like memory-order constants, scopes & atomics --------------------
 
@@ -228,7 +257,9 @@ public:
         eg_det_sched_point_impl(site);
         eg_det_track_access_impl(ptr_, sizeof(T), true, false, true,
                                  static_cast<int>(order), static_cast<int>(Scope), site);
-        return *ptr_;
+        T val = *ptr_;
+        eg_det_watch_observe_impl(ptr_, sizeof(T), true, false, site);
+        return val;
     }
 
     void store(T v, memory_order order = memory_order_seq_cst,
@@ -238,7 +269,9 @@ public:
         eg_det_sched_point_impl(site);
         eg_det_track_access_impl(ptr_, sizeof(T), false, true, true,
                                  static_cast<int>(order), static_cast<int>(Scope), site);
+        const bool changed = (std::memcmp(ptr_, &v, sizeof(T)) != 0);
         *ptr_ = v;
+        eg_det_watch_observe_impl(ptr_, sizeof(T), false, changed, site);
     }
 
     T fetch_add(T v, memory_order order = memory_order_seq_cst,
@@ -249,7 +282,10 @@ public:
         eg_det_track_access_impl(ptr_, sizeof(T), true, true, true,
                                  static_cast<int>(order), static_cast<int>(Scope), site);
         T old = *ptr_;
-        *ptr_ = old + v;
+        T next = old + v;
+        *ptr_ = next;
+        const bool changed = (std::memcmp(&old, &next, sizeof(T)) != 0);
+        eg_det_watch_observe_impl(ptr_, sizeof(T), true, changed, site);
         return old;
     }
 
@@ -261,7 +297,10 @@ public:
         eg_det_track_access_impl(ptr_, sizeof(T), true, true, true,
                                  static_cast<int>(order), static_cast<int>(Scope), site);
         T old = *ptr_;
-        *ptr_ = old - v;
+        T next = old - v;
+        *ptr_ = next;
+        const bool changed = (std::memcmp(&old, &next, sizeof(T)) != 0);
+        eg_det_watch_observe_impl(ptr_, sizeof(T), true, changed, site);
         return old;
     }
 
@@ -274,6 +313,8 @@ public:
                                  static_cast<int>(order), static_cast<int>(Scope), site);
         T old = *ptr_;
         *ptr_ = v;
+        const bool changed = (std::memcmp(&old, &v, sizeof(T)) != 0);
+        eg_det_watch_observe_impl(ptr_, sizeof(T), true, changed, site);
         return old;
     }
 
@@ -284,15 +325,19 @@ public:
                                  unsigned line = __builtin_LINE()) const {
         const uint32_t site = eg_det_site_id(file, line);
         eg_det_sched_point_impl(site);
-        const bool matched = (*ptr_ == expected);
+        T old = *ptr_;
+        const bool matched = (old == expected);
         eg_det_track_access_impl(ptr_, sizeof(T), true, matched, true,
                                  static_cast<int>(matched ? success : failure),
                                  static_cast<int>(Scope), site);
         if (matched) {
             *ptr_ = desired;
+            const bool changed = (std::memcmp(&old, &desired, sizeof(T)) != 0);
+            eg_det_watch_observe_impl(ptr_, sizeof(T), true, changed, site);
             return true;
         }
-        expected = *ptr_;
+        expected = old;
+        eg_det_watch_observe_impl(ptr_, sizeof(T), true, false, site);
         return false;
     }
 };
@@ -399,7 +444,9 @@ inline T eg_det_load(const T* p,
     eg_det_sched_point_impl(site);
     eg_det_track_access_impl(p, sizeof(T), true, false, false, 0,
                              static_cast<int>(cuda::thread_scope_thread), site);
-    return *p;
+    T val = *p;
+    eg_det_watch_observe_impl(p, sizeof(T), true, false, site);
+    return val;
 }
 
 template <typename T>
@@ -410,7 +457,9 @@ inline void eg_det_store(T* p, T v,
     eg_det_sched_point_impl(site);
     eg_det_track_access_impl(p, sizeof(T), false, true, false, 0,
                              static_cast<int>(cuda::thread_scope_thread), site);
+    const bool changed = (std::memcmp(p, &v, sizeof(T)) != 0);
     *p = v;
+    eg_det_watch_observe_impl(p, sizeof(T), false, changed, site);
 }
 
 template <typename T> inline T __ldcg(const T* p, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_load(p, f, l); }
@@ -430,7 +479,10 @@ inline T eg_det_atomic_rmw(T* p, Fn&& fn, const char* file, unsigned line) {
                              static_cast<int>(cuda::memory_order_relaxed),
                              static_cast<int>(Scope), site);
     T old = *p;
-    *p = fn(old);
+    T next = fn(old);
+    *p = next;
+    const bool changed = (std::memcmp(&old, &next, sizeof(T)) != 0);
+    eg_det_watch_observe_impl(p, sizeof(T), true, changed, site);
     return old;
 }
 
@@ -443,7 +495,12 @@ inline T eg_det_atomic_cas(T* p, T compare, T val, const char* file, unsigned li
     eg_det_track_access_impl(p, sizeof(T), true, matched, true,
                              static_cast<int>(cuda::memory_order_relaxed),
                              static_cast<int>(Scope), site);
-    if (matched) *p = val;
+    bool changed = false;
+    if (matched) {
+        *p = val;
+        changed = (std::memcmp(&old, &val, sizeof(T)) != 0);
+    }
+    eg_det_watch_observe_impl(p, sizeof(T), true, changed, site);
     return old;
 }
 
@@ -673,12 +730,14 @@ enum eg_det_status : uint32_t {
     EG_DET_STATUS_HANG = 2,
     EG_DET_STATUS_TRAP = 3,
     EG_DET_STATUS_INVALID = 4,
+    EG_DET_STATUS_SPIN_STUCK = 5,
 };
 
 enum eg_det_hazard_kind : uint32_t {
     EG_DET_HAZARD_GLOBAL_RACE = 1,
     EG_DET_HAZARD_SHARED_RACE = 2,
     EG_DET_HAZARD_DEADLOCK = 3,
+    EG_DET_HAZARD_SPIN_STUCK = 4,
 };
 
 enum eg_det_conflict_kind : uint32_t {
@@ -692,7 +751,12 @@ enum eg_det_block_reason : uint32_t {
     EG_DET_BLOCK_SYNC = 1,
     EG_DET_BLOCK_GRID = 2,
     EG_DET_BLOCK_SPIN = 3,
+    EG_DET_BLOCK_WATCH = 4,
 };
+
+static constexpr uint32_t EG_DET_WATCH_THRESHOLD = 16;
+static constexpr uint32_t EG_DET_WATCH_PROBE_POLLS = 2048;
+static constexpr size_t EG_DET_WATCH_STATE_RING = 64;
 
 struct eg_det_hazard {
     uint32_t kind = 0;
@@ -799,6 +863,11 @@ struct eg_det_fiber {
     eg_det_block_reason block_reason = EG_DET_BLOCK_NONE;
     bool (*spin_pred_fn)(void*) = nullptr;
     void* spin_pred_ctx = nullptr;
+    uintptr_t watch_addr = 0;
+    size_t watch_bytes = 0;
+    uint32_t watch_site = 0;
+    uint64_t watch_val = 0;
+    uint32_t watch_streak = 0;
     eg_det_ctx ctx;
     eg_det_fiber_stack stack;
     void* fake_stack = nullptr;
@@ -847,10 +916,29 @@ struct eg_det_runtime {
     int grid_sync_arrived = 0;
     std::vector<int> grid_sync_waiters;
     std::vector<int> spin_waiters;
+    std::vector<int> watch_waiters;
     int finished_block_slot = -1;
     bool spin_dirty = false;
+    bool watch_dirty = false;
     bool in_pred_check = false;
     bool in_pred_commit = false;
+    bool watch_probing = false;
+    int watch_probe_fiber = -1;
+    uintptr_t watch_probe_addr = 0;
+    size_t watch_probe_bytes = 0;
+    uint32_t watch_probe_site = 0;
+    uint64_t watch_probe_val = 0;
+    uint32_t watch_probe_polls = 0;
+    bool watch_probe_escaped = false;
+    uint32_t last_sched_site = 0;
+    bool spin_suspected = false;
+
+    const char* diagnostic() const {
+        if (spin_suspected && status != EG_DET_STATUS_SPIN_STUCK) {
+            return "spin suspected (M-poll heuristic)";
+        }
+        return "";
+    }
 
     eg_det_ctx sched_ctx;
     void* sched_fake_stack = nullptr;
@@ -1142,13 +1230,226 @@ inline int eg_det_check_spin_waiters(eg_det_runtime* rt) {
     return woke;
 }
 
+inline uint64_t eg_det_read_watch_val(const void* ptr, size_t bytes) {
+    uint64_t v = 0;
+    const size_t n = std::min<size_t>(bytes, sizeof(v));
+    std::memcpy(&v, ptr, n);
+    return v;
+}
+
+inline int eg_det_wake_watchers_for_write(eg_det_runtime* rt, uintptr_t w_beg, size_t w_bytes) {
+    if (rt->watch_waiters.empty()) return 0;
+    const uintptr_t w_end = w_beg + w_bytes;
+    int woke = 0;
+    size_t keep = 0;
+    for (size_t i = 0; i < rt->watch_waiters.size(); ++i) {
+        const int wid = rt->watch_waiters[i];
+        eg_det_fiber* wf = rt->fibers[static_cast<size_t>(wid)].get();
+        if (!wf || wf->done || !wf->blocked || wf->block_reason != EG_DET_BLOCK_WATCH) {
+            continue;
+        }
+        const bool overlaps = (w_beg < wf->watch_addr + wf->watch_bytes) && (wf->watch_addr < w_end);
+        if (overlaps &&
+            eg_det_read_watch_val(reinterpret_cast<const void*>(wf->watch_addr), wf->watch_bytes) != wf->watch_val) {
+            wf->blocked = false;
+            wf->block_reason = EG_DET_BLOCK_NONE;
+            wf->watch_streak = 0;
+            rt->runnable.push_back(wid);
+            woke++;
+        } else {
+            rt->watch_waiters[keep++] = wid;
+        }
+    }
+    rt->watch_waiters.resize(keep);
+    return woke;
+}
+
+inline int eg_det_check_watch_waiters(eg_det_runtime* rt) {
+    if (rt->watch_waiters.empty()) return 0;
+    int woke = 0;
+    size_t keep = 0;
+    for (size_t i = 0; i < rt->watch_waiters.size(); ++i) {
+        const int wid = rt->watch_waiters[i];
+        eg_det_fiber* wf = rt->fibers[static_cast<size_t>(wid)].get();
+        if (!wf || wf->done || !wf->blocked || wf->block_reason != EG_DET_BLOCK_WATCH) {
+            continue;
+        }
+        if (eg_det_read_watch_val(reinterpret_cast<const void*>(wf->watch_addr), wf->watch_bytes) != wf->watch_val) {
+            wf->blocked = false;
+            wf->block_reason = EG_DET_BLOCK_NONE;
+            wf->watch_streak = 0;
+            rt->runnable.push_back(wid);
+            woke++;
+        } else {
+            rt->watch_waiters[keep++] = wid;
+        }
+    }
+    rt->watch_waiters.resize(keep);
+    return woke;
+}
+
 // --- ASan-safe fiber context switches --------------------------------------
 
 #ifdef EG_DET_ASAN
-#define EG_DET_NO_ASAN __attribute__((noinline, no_sanitize_address))
+#define EG_DET_NO_ASAN __attribute__((noinline, no_sanitize("address")))
 #else
 #define EG_DET_NO_ASAN __noinline__
 #endif
+
+struct eg_det_state_hash {
+    uint64_t h1 = 0;
+    uint64_t h2 = 0;
+    bool valid = true;
+    bool operator==(const eg_det_state_hash& o) const {
+        return valid && o.valid && h1 == o.h1 && h2 == o.h2;
+    }
+};
+
+// Hash raw bytes directly without lambdas or std::memcpy: a nested lambda does
+// not inherit no_sanitize("address"), and std::memcpy can invoke __asan_memcpy
+// (which checks ASan shadow bytes even inside a no_sanitize("address") caller).
+EG_DET_NO_ASAN static void eg_det_hash_raw_bytes(uint64_t& h1, uint64_t& h2,
+                                                 const uint8_t* p, size_t n) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        const uint64_t w = static_cast<uint64_t>(p[i]) |
+                           (static_cast<uint64_t>(p[i + 1]) << 8) |
+                           (static_cast<uint64_t>(p[i + 2]) << 16) |
+                           (static_cast<uint64_t>(p[i + 3]) << 24) |
+                           (static_cast<uint64_t>(p[i + 4]) << 32) |
+                           (static_cast<uint64_t>(p[i + 5]) << 40) |
+                           (static_cast<uint64_t>(p[i + 6]) << 48) |
+                           (static_cast<uint64_t>(p[i + 7]) << 56);
+        h1 = (h1 ^ w) * 0x100000001b3ull;
+        h2 = eg_det_mix64(h2, w ^ (static_cast<uint64_t>(i) * 0x517cc1b727220a95ull));
+    }
+    for (; i < n; ++i) {
+        const uint64_t b = p[i];
+        h1 = (h1 ^ b) * 0x100000001b3ull;
+        h2 = eg_det_mix64(h2, b | (static_cast<uint64_t>(i) << 8));
+    }
+}
+
+#ifdef EG_DET_ASAN
+struct eg_det_addr_range {
+    uintptr_t beg = 0;
+    uintptr_t end = 0;
+};
+
+// Scan aligned pointer-sized words in [p, p + n) for pointers into ASan's
+// fiber fake_stack (used by detect_stack_use_after_return=1). Returns false
+// if more than cap unique fake-stack frames are discovered so the caller can
+// conservatively decline cycle confirmation.
+EG_DET_NO_ASAN static bool eg_det_scan_fake_frames(void* fake_stack, const uint8_t* p, size_t n,
+                                                   eg_det_addr_range* frames, size_t& nframes,
+                                                   size_t cap) {
+    const uintptr_t addr_beg = reinterpret_cast<uintptr_t>(p);
+    const uintptr_t addr_end = addr_beg + n;
+    const uintptr_t aligned_beg = (addr_beg + 7u) & ~uintptr_t(7u);
+    for (uintptr_t cur = aligned_beg; cur + sizeof(uintptr_t) <= addr_end; cur += sizeof(uintptr_t)) {
+        const auto* bp = reinterpret_cast<const uint8_t*>(cur);
+        const uint64_t w = static_cast<uint64_t>(bp[0]) |
+                           (static_cast<uint64_t>(bp[1]) << 8) |
+                           (static_cast<uint64_t>(bp[2]) << 16) |
+                           (static_cast<uint64_t>(bp[3]) << 24) |
+                           (static_cast<uint64_t>(bp[4]) << 32) |
+                           (static_cast<uint64_t>(bp[5]) << 40) |
+                           (static_cast<uint64_t>(bp[6]) << 48) |
+                           (static_cast<uint64_t>(bp[7]) << 56);
+        if (w < 4096u) continue;
+        void* beg = nullptr;
+        void* end = nullptr;
+        if (__asan_addr_is_in_fake_stack(fake_stack,
+                                         reinterpret_cast<void*>(static_cast<uintptr_t>(w)),
+                                         &beg, &end) &&
+            beg && end > beg) {
+            const uintptr_t rb = reinterpret_cast<uintptr_t>(beg);
+            const uintptr_t re = reinterpret_cast<uintptr_t>(end);
+            bool dup = false;
+            for (size_t k = 0; k < nframes; ++k) {
+                if (frames[k].beg == rb && frames[k].end == re) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                if (nframes >= cap) return false;
+                frames[nframes++] = eg_det_addr_range{rb, re};
+            }
+        }
+    }
+    return true;
+}
+#endif
+
+// Hash the suspended fiber's architectural state: saved callee-saved registers
+// (f->ctx), active stack bytes [sp, stack_top), and under ASan any reachable
+// fake-stack frames (detect_stack_use_after_return=1). Uses no_sanitize("address")
+// raw byte reads so scanning across ASan stack redzones is safe at all -O levels.
+EG_DET_NO_ASAN static eg_det_state_hash eg_det_fiber_state_hash(const eg_det_fiber* f) {
+    uint64_t h1 = 0xcbf29ce484222325ull;
+    uint64_t h2 = 0x9e3779b97f4a7c15ull;
+
+    const auto* regs_bytes = reinterpret_cast<const uint8_t*>(f->ctx.regs);
+    eg_det_hash_raw_bytes(h1, h2, regs_bytes, sizeof(f->ctx.regs));
+
+#if defined(__aarch64__)
+    const uintptr_t sp = static_cast<uintptr_t>(f->ctx.regs[12]);
+#elif defined(__x86_64__)
+    const uintptr_t sp = static_cast<uintptr_t>(f->ctx.regs[6]);
+#else
+    const uintptr_t sp = 0;
+#endif
+    const uintptr_t bot = reinterpret_cast<uintptr_t>(f->stack.bottom());
+    const uintptr_t top = reinterpret_cast<uintptr_t>(f->stack.top());
+    if (!f->stack || sp < bot || sp > top) {
+        return eg_det_state_hash{0, 0, false};
+    }
+    const auto* stack_bytes = reinterpret_cast<const uint8_t*>(sp);
+    const size_t stack_len = static_cast<size_t>(top - sp);
+    eg_det_hash_raw_bytes(h1, h2, stack_bytes, stack_len);
+
+#ifdef EG_DET_ASAN
+    if (f->fake_stack != nullptr) {
+        constexpr size_t kMaxFakeFrames = 64;
+        eg_det_addr_range frames[kMaxFakeFrames];
+        size_t nframes = 0;
+        if (!eg_det_scan_fake_frames(f->fake_stack, regs_bytes, sizeof(f->ctx.regs),
+                                     frames, nframes, kMaxFakeFrames) ||
+            !eg_det_scan_fake_frames(f->fake_stack, stack_bytes, stack_len,
+                                     frames, nframes, kMaxFakeFrames)) {
+            return eg_det_state_hash{0, 0, false};
+        }
+        // Transitive walk for fake-stack frames reachable from other fake-stack frames.
+        for (size_t idx = 0; idx < nframes; ++idx) {
+            const auto* fp = reinterpret_cast<const uint8_t*>(frames[idx].beg);
+            const size_t flen = static_cast<size_t>(frames[idx].end - frames[idx].beg);
+            if (!eg_det_scan_fake_frames(f->fake_stack, fp, flen,
+                                         frames, nframes, kMaxFakeFrames)) {
+                return eg_det_state_hash{0, 0, false};
+            }
+        }
+        // Canonical insertion sort by start address before hashing.
+        for (size_t i = 1; i < nframes; ++i) {
+            eg_det_addr_range key = frames[i];
+            size_t j = i;
+            while (j > 0 && frames[j - 1].beg > key.beg) {
+                frames[j] = frames[j - 1];
+                --j;
+            }
+            frames[j] = key;
+        }
+        for (size_t i = 0; i < nframes; ++i) {
+            const size_t flen = static_cast<size_t>(frames[i].end - frames[i].beg);
+            h1 = (h1 ^ static_cast<uint64_t>(frames[i].beg)) * 0x100000001b3ull;
+            h2 = eg_det_mix64(h2, static_cast<uint64_t>(flen));
+            eg_det_hash_raw_bytes(h1, h2, reinterpret_cast<const uint8_t*>(frames[i].beg), flen);
+        }
+    }
+#endif
+
+    return eg_det_state_hash{h1, h2, true};
+}
 
 EG_DET_NO_ASAN static void eg_det_switch_to_fiber(eg_det_runtime* rt, eg_det_fiber* nf) {
 #ifdef EG_DET_ASAN
@@ -1246,26 +1547,30 @@ inline void eg_det_init_fiber_ctx(eg_det_fiber* f, eg_det_runtime* rt) {
 
 // --- Scheduler, barrier, fence, and memory-access runtime hooks ------------
 
-void eg_det_sched_point_impl(uint32_t site) {
-    eg_det_runtime* rt = eg_det_rt;
-    if (!rt || rt->cur_fiber < 0) return;
-    if (rt->in_pred_check || rt->in_pred_commit) return;
-    if (rt->abort_wave) {
-        eg_det_switch_to_scheduler(rt);
-        return;
-    }
+// Prepare a fiber yield in its own noinline frame so sanitizer basic-block
+// splits around rt->steps++ never leave a changing spill of rt->steps on the
+// fiber stack when eg_det_switch_to_scheduler saves sp (even at -O0).
+__noinline__ static bool eg_det_sched_prepare(eg_det_runtime* rt, uint32_t site) {
+    if (rt->in_pred_check || rt->in_pred_commit) return false;
+    if (rt->abort_wave) return true;
     rt->steps++;
     if (rt->steps > rt->max_steps) {
         rt->status = EG_DET_STATUS_HANG;
         rt->abort_wave = true;
-        eg_det_switch_to_scheduler(rt);
-        return;
+        return true;
     }
     eg_det_fiber* cur = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
     if (!cur->blocked && !cur->done) {
         rt->runnable.push_back(cur->id);
     }
-    (void)site;
+    rt->last_sched_site = site;
+    return true;
+}
+
+void eg_det_sched_point_impl(uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return;
+    if (!eg_det_sched_prepare(rt, site)) return;
     eg_det_switch_to_scheduler(rt);
 }
 
@@ -1577,7 +1882,82 @@ uint64_t eg_det_globaltimer_impl(uint32_t site) {
     rt->now_ns += delta;
     rt->schedule_hash = eg_det_mix64(rt->schedule_hash,
                                      rt->now_ns ^ (static_cast<uint64_t>(b) << 56));
+    // Non-frozen clock progress means a timeout-bounded spin loop is advancing,
+    // not stuck on unchanging state.
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    f->watch_streak = 0;
+    if (rt->watch_probing && f->id == rt->watch_probe_fiber) {
+        rt->watch_probe_escaped = true;
+    }
     return rt->now_ns;
+}
+
+void eg_det_watch_observe_impl(const void* ptr, size_t bytes, bool is_read,
+                               bool value_changed, uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0 || !ptr || bytes == 0) return;
+    if (rt->in_pred_check || rt->in_pred_commit || rt->abort_wave) return;
+
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+
+    // Value-changing writes reset streak, wake matching watch-parked fibers,
+    // and mark an active probe as escaped.
+    if (value_changed) {
+        f->watch_streak = 0;
+        rt->watch_dirty = true;
+        if (rt->watch_probing && f->id == rt->watch_probe_fiber) {
+            rt->watch_probe_escaped = true;
+        }
+        eg_det_wake_watchers_for_write(rt, reinterpret_cast<uintptr_t>(ptr), bytes);
+        return;
+    }
+
+    // Pure stores that wrote the same value do not trigger read-poll parking.
+    if (!is_read) {
+        if (rt->watch_probing && f->id == rt->watch_probe_fiber) {
+            rt->watch_probe_escaped = true;
+        }
+        return;
+    }
+
+    if (bytes > sizeof(uint64_t)) {
+        if (rt->watch_probing && f->id == rt->watch_probe_fiber) {
+            rt->watch_probe_escaped = true;
+        }
+        return;
+    }
+
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+    const uint64_t val = eg_det_read_watch_val(ptr, bytes);
+
+    if (rt->watch_probing && f->id == rt->watch_probe_fiber) {
+        if (addr == rt->watch_probe_addr && bytes == rt->watch_probe_bytes &&
+            site == rt->watch_probe_site && val == rt->watch_probe_val) {
+            rt->watch_probe_polls++;
+        } else {
+            rt->watch_probe_escaped = true;
+        }
+        return;
+    }
+
+    if (addr == f->watch_addr && bytes == f->watch_bytes &&
+        site == f->watch_site && val == f->watch_val) {
+        f->watch_streak++;
+    } else {
+        f->watch_addr = addr;
+        f->watch_bytes = bytes;
+        f->watch_site = site;
+        f->watch_val = val;
+        f->watch_streak = 1;
+    }
+
+    if (f->watch_streak >= EG_DET_WATCH_THRESHOLD) {
+        f->blocked = true;
+        f->block_reason = EG_DET_BLOCK_WATCH;
+        rt->watch_waiters.push_back(f->id);
+        rt->last_sched_site = 0;
+        eg_det_switch_to_scheduler(rt);
+    }
 }
 
 // --- Per-block slot management & deterministic launch runner ---------------
@@ -1728,10 +2108,17 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
     rt.grid_sync_arrived = 0;
     rt.grid_sync_waiters.clear();
     rt.spin_waiters.clear();
+    rt.watch_waiters.clear();
     rt.finished_block_slot = -1;
     rt.spin_dirty = false;
+    rt.watch_dirty = false;
     rt.in_pred_check = false;
     rt.in_pred_commit = false;
+    rt.watch_probing = false;
+    rt.watch_probe_fiber = -1;
+    rt.watch_probe_escaped = false;
+    rt.last_sched_site = 0;
+    rt.spin_suspected = false;
     rt.shadow.clear();
     rt.hazards.clear();
     rt.hazard_dedup.clear();
@@ -1756,12 +2143,17 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
     }
 
     // Main cooperative scheduler loop (single OS thread) with per-block slot refill,
-    // tier-1 spin-predicate re-checks, and quiescence clock rule (b).
+    // tier-1 spin-predicate re-checks, quiescence clock rule (b), and tier-2
+    // watch-set spin-stuck recognition with counter-bounded M=2048 probe.
     int last_ran = -1;
     while (!rt.abort_wave) {
         if (!rt.spin_waiters.empty() && (rt.spin_dirty || rt.runnable.empty())) {
             rt.spin_dirty = false;
             eg_det_check_spin_waiters(&rt);
+        }
+        if (!rt.watch_waiters.empty() && (rt.watch_dirty || rt.runnable.empty())) {
+            rt.watch_dirty = false;
+            eg_det_check_watch_waiters(&rt);
         }
         if (rt.runnable.empty()) {
             // Clock rule (b): quiescence clock jump when all live fibers are blocked
@@ -1780,25 +2172,192 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
                 }
             }
         }
+        // Tier-2 watch-set probe: before declaring spin_stuck, free-run each
+        // watch-parked fiber for up to M=2048 additional watched polls while
+        // checking whether its architectural state (f->ctx + [sp, stack_top))
+        // forms a closed cycle. Any bounded retry loop (even for bounds >> M)
+        // mutates its loop counter in regs/stack on every poll, so it never
+        // confirms a cycle and resumes normally as DetOK (or DetHang on MaxSteps).
+        if (rt.runnable.empty() && rt.grid_live_fibers > 0 && !rt.watch_waiters.empty()) {
+            std::vector<int> candidates = rt.watch_waiters;
+            bool any_escaped = false;
+            for (int wid : candidates) {
+                eg_det_fiber* wf = rt.fibers[static_cast<size_t>(wid)].get();
+                if (!wf || wf->done || !wf->blocked || wf->block_reason != EG_DET_BLOCK_WATCH) {
+                    continue;
+                }
+                // Remove wid from watch_waiters during probe.
+                rt.watch_waiters.erase(
+                    std::remove(rt.watch_waiters.begin(), rt.watch_waiters.end(), wid),
+                    rt.watch_waiters.end());
+
+                wf->blocked = false;
+                wf->block_reason = EG_DET_BLOCK_NONE;
+                wf->watch_streak = 0;
+
+                rt.watch_probing = true;
+                rt.watch_probe_fiber = wid;
+                rt.watch_probe_addr = wf->watch_addr;
+                rt.watch_probe_bytes = wf->watch_bytes;
+                rt.watch_probe_site = wf->watch_site;
+                rt.watch_probe_val = wf->watch_val;
+                rt.watch_probe_polls = 0;
+                rt.watch_probe_escaped = false;
+
+                std::array<eg_det_state_hash, EG_DET_WATCH_STATE_RING> seen_states{};
+                size_t seen_count = 0;
+                size_t seen_idx = 0;
+                uint32_t repeat_hits = 0;
+                bool cycle_confirmed = false;
+
+                uint32_t probe_steps = 0;
+                constexpr uint32_t kMaxProbeSteps = 4u * EG_DET_WATCH_PROBE_POLLS;
+                while (!rt.abort_wave && !rt.watch_probe_escaped && !cycle_confirmed &&
+                       rt.watch_probe_polls < EG_DET_WATCH_PROBE_POLLS) {
+                    rt.cur_fiber = wid;
+                    rt.last_sched_site = 0;
+                    blockIdx = wf->bidx;
+                    threadIdx = wf->tidx;
+                    gridDim = grid;
+                    blockDim = block;
+                    eg_det_switch_to_fiber(&rt, wf);
+                    rt.cur_fiber = -1;
+                    probe_steps++;
+
+                    if (rt.finished_block_slot >= 0) {
+                        const int slot = rt.finished_block_slot;
+                        rt.finished_block_slot = -1;
+                        eg_det_retire_block(rt, slot);
+                        if (!rt.abort_wave && next_block < nblocks) {
+                            eg_det_launch_block_into_slot(rt, slot, next_block++,
+                                                          grid, block, nthreads, total_grid_fibers, smem_alloc);
+                        }
+                    }
+                    if (!rt.spin_waiters.empty() && rt.spin_dirty) {
+                        rt.spin_dirty = false;
+                        eg_det_check_spin_waiters(&rt);
+                    }
+                    if (wf->done || wf->blocked) {
+                        rt.watch_probe_escaped = true;
+                        break;
+                    }
+                    // Check if any OTHER fiber became runnable (e.g. barrier wake, slot refill, watcher wake).
+                    bool other_runnable = false;
+                    for (int rid : rt.runnable) {
+                        if (rid != wid) {
+                            other_runnable = true;
+                            break;
+                        }
+                    }
+                    if (other_runnable || probe_steps >= kMaxProbeSteps) {
+                        rt.watch_probe_escaped = true;
+                        break;
+                    }
+                    // At the watched poll's sched point, hash (ctx + active stack [+ ASan fake frames])
+                    // to distinguish a closed state cycle (true spin_stuck) from a live bounded loop.
+                    if (!rt.abort_wave && !rt.watch_probe_escaped &&
+                        rt.last_sched_site == rt.watch_probe_site) {
+                        const eg_det_state_hash sh = eg_det_fiber_state_hash(wf);
+                        if (!sh.valid) {
+                            repeat_hits = 0;
+                        } else {
+                            bool matched = false;
+                            if (rt.watch_probe_polls >= 1) {
+                                for (size_t si = 0; si < seen_count; ++si) {
+                                    if (seen_states[si] == sh) {
+                                        matched = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (matched) {
+                                repeat_hits++;
+                                if (repeat_hits >= 2) {
+                                    cycle_confirmed = true;
+                                    break;
+                                }
+                            } else {
+                                seen_states[seen_idx] = sh;
+                                seen_idx = (seen_idx + 1) % EG_DET_WATCH_STATE_RING;
+                                if (seen_count < EG_DET_WATCH_STATE_RING) seen_count++;
+                                repeat_hits = 0;
+                            }
+                        }
+                    }
+                    if (!rt.watch_probe_escaped && !cycle_confirmed &&
+                        rt.watch_probe_polls < EG_DET_WATCH_PROBE_POLLS) {
+                        rt.runnable.erase(
+                            std::remove(rt.runnable.begin(), rt.runnable.end(), wid),
+                            rt.runnable.end());
+                    }
+                }
+
+                rt.watch_probing = false;
+                rt.watch_probe_fiber = -1;
+
+                if (rt.abort_wave) {
+                    any_escaped = true;
+                    break;
+                }
+                // Only re-park as stuck if a closed architectural state cycle was
+                // confirmed. If state kept changing across all M=2048 polls (e.g. a
+                // bounded retry counter with max_retries > M), record a non-hazard
+                // diagnostic note and release back to runnable.
+                if (!cycle_confirmed) {
+                    if (!rt.watch_probe_escaped && rt.watch_probe_polls >= EG_DET_WATCH_PROBE_POLLS) {
+                        rt.spin_suspected = true;
+                    }
+                    wf->watch_streak = 0;
+                    if (!wf->done && !wf->blocked &&
+                        std::find(rt.runnable.begin(), rt.runnable.end(), wid) == rt.runnable.end()) {
+                        rt.runnable.push_back(wid);
+                    }
+                    any_escaped = true;
+                    break;
+                }
+                // Confirmed closed architectural state cycle: re-park in EG_DET_BLOCK_WATCH.
+                rt.runnable.erase(
+                    std::remove(rt.runnable.begin(), rt.runnable.end(), wid),
+                    rt.runnable.end());
+                wf->blocked = true;
+                wf->block_reason = EG_DET_BLOCK_WATCH;
+                wf->watch_streak = EG_DET_WATCH_THRESHOLD;
+                rt.watch_waiters.push_back(wid);
+            }
+            if (any_escaped) {
+                continue;
+            }
+        }
         if (rt.runnable.empty()) {
             if (rt.grid_live_fibers > 0) {
-                rt.status = EG_DET_STATUS_DEADLOCK;
-                int n_sync = 0, n_grid = 0, n_spin = 0;
+                int n_sync = 0, n_grid = 0, n_spin = 0, n_watch = 0;
                 const int n_unlaunched = static_cast<int>((nblocks - next_block) * nthreads);
                 for (const auto& f : rt.fibers) {
                     if (!f || f->done || !f->blocked) continue;
                     switch (f->block_reason) {
-                        case EG_DET_BLOCK_SYNC: n_sync++; break;
-                        case EG_DET_BLOCK_GRID: n_grid++; break;
-                        case EG_DET_BLOCK_SPIN: n_spin++; break;
+                        case EG_DET_BLOCK_SYNC:  n_sync++; break;
+                        case EG_DET_BLOCK_GRID:  n_grid++; break;
+                        case EG_DET_BLOCK_SPIN:  n_spin++; break;
+                        case EG_DET_BLOCK_WATCH: n_watch++; break;
                         default: break;
                     }
                 }
-                char buf[192];
-                std::snprintf(buf, sizeof(buf),
-                              "deadlock: %d live fibers (sync=%d grid=%d spin=%d unlaunched=%d)",
-                              rt.grid_live_fibers, n_sync, n_grid, n_spin, n_unlaunched);
-                eg_det_record_hazard(&rt, EG_DET_HAZARD_DEADLOCK, 0, 0, 0, 0, 0, 0, 0, buf);
+                char buf[224];
+                // Structural deadlock (sync/grid/spin) ALWAYS outranks spin_stuck.
+                // Reserve EG_DET_STATUS_SPIN_STUCK strictly for proved watch-only spins.
+                if (n_watch > 0 && n_sync == 0 && n_grid == 0 && n_spin == 0) {
+                    rt.status = EG_DET_STATUS_SPIN_STUCK;
+                    std::snprintf(buf, sizeof(buf),
+                                  "spin_stuck: %d live fibers (sync=%d grid=%d spin=%d watch=%d unlaunched=%d)",
+                                  rt.grid_live_fibers, n_sync, n_grid, n_spin, n_watch, n_unlaunched);
+                    eg_det_record_hazard(&rt, EG_DET_HAZARD_SPIN_STUCK, 0, 0, 0, 0, 0, 0, 0, buf);
+                } else {
+                    rt.status = EG_DET_STATUS_DEADLOCK;
+                    std::snprintf(buf, sizeof(buf),
+                                  "deadlock: %d live fibers (sync=%d grid=%d spin=%d watch=%d unlaunched=%d)",
+                                  rt.grid_live_fibers, n_sync, n_grid, n_spin, n_watch, n_unlaunched);
+                    eg_det_record_hazard(&rt, EG_DET_HAZARD_DEADLOCK, 0, 0, 0, 0, 0, 0, 0, buf);
+                }
             }
             break;
         }
@@ -1857,6 +2416,7 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
     rt.fibers.clear();
     rt.blocks.clear();
     rt.spin_waiters.clear();
+    rt.watch_waiters.clear();
     rt.grid_sync_waiters.clear();
 
 #if defined(EG_DET_LIBFUZZER)
@@ -1961,10 +2521,13 @@ inline int eg_det_worker_main(uint32_t num_buffers, DispatchFn dispatch) {
         eg_det_copy_l1(l1_out);
 
         const char rsp[4] = {'R', 'S', 'P', '1'};
+        const uint32_t rsp_flags =
+            (rt.tape.overrun ? 1u : 0u) |
+            ((rt.spin_suspected && st != EG_DET_STATUS_SPIN_STUCK) ? 2u : 0u);
         if (!eg_det_write_exact(stdout, rsp, 4) ||
             !eg_det_write_u32(stdout, static_cast<uint32_t>(st)) ||
             !eg_det_write_u32(stdout, static_cast<uint32_t>(rt.tape.pos)) ||
-            !eg_det_write_u32(stdout, rt.tape.overrun ? 1u : 0u) ||
+            !eg_det_write_u32(stdout, rsp_flags) ||
             !eg_det_write_u64(stdout, rt.schedule_hash) ||
             !eg_det_write_u64(stdout, rt.steps) ||
             !eg_det_write_u32(stdout, static_cast<uint32_t>(rt.hazards.size()))) {

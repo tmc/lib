@@ -26,21 +26,47 @@ const detSchedHeader = "detsched.h"
 //go:embed detsched.h
 var detSchedHeaderBytes []byte
 
-// HazardGlobalRace and HazardDeadlock extend [HazardKind] for detsched reports.
+// HazardGlobalRace, HazardDeadlock, and HazardSpinStuck extend [HazardKind]
+// for detsched reports.
 const (
 	HazardGlobalRace HazardKind = "global_memory_race"
 	HazardDeadlock   HazardKind = "deadlock"
+	HazardSpinStuck  HazardKind = "spin_stuck"
 )
 
 // DetStatus classifies the outcome of one deterministic fiber launch.
+//
+// Proved statuses (never trigger on step budget alone):
+//   - [DetDeadlock]: tier-1 structural deadlock where runnable is empty while
+//     live fibers remain blocked in __syncthreads, grid.sync, or
+//     eg_det_spin_until (always outranks [DetSpinStuck] when both apply).
+//   - [DetSpinStuck]: tier-2 proved unannotated spin-stuck, strictly when
+//     runnable is empty, zero fibers are blocked in sync/grid/spin, every
+//     watched address is unchanged across the probe, no other fiber can still
+//     write it, and every watch-parked fiber confirms a closed architectural
+//     state cycle (callee-saved registers and active fiber stack repeating
+//     identically across consecutive watched polls with zero writes and zero
+//     clock advance, within the M = 2048 poll probe window and 64-entry state
+//     ring). Assumes no untracked mutable C++ globals outside the fiber stack
+//     and tracked memory.
+//
+// Heuristic / budget-exhaustion status:
+//   - [DetHang]: deterministic MaxSteps budget expired before completion (not
+//     a proof of deadlock or spin-stuck). A live counter-bounded retry loop
+//     mutates its counter in registers/stack on every poll and therefore never
+//     returns [DetSpinStuck] or emits [HazardSpinStuck]; if it completes
+//     M = 2048 unchanged watched polls without a confirmed cycle, it continues
+//     until [DetOK] or [DetHang] and sets [DetResult.Diagnostic] to
+//     "spin suspected (M-poll heuristic)".
 type DetStatus uint32
 
 const (
-	DetOK       DetStatus = 0
-	DetDeadlock DetStatus = 1
-	DetHang     DetStatus = 2
-	DetTrap     DetStatus = 3
-	DetInvalid  DetStatus = 4
+	DetOK        DetStatus = 0
+	DetDeadlock  DetStatus = 1
+	DetHang      DetStatus = 2
+	DetTrap      DetStatus = 3
+	DetInvalid   DetStatus = 4
+	DetSpinStuck DetStatus = 5
 )
 
 func (s DetStatus) String() string {
@@ -55,6 +81,8 @@ func (s DetStatus) String() string {
 		return "trap"
 	case DetInvalid:
 		return "invalid"
+	case DetSpinStuck:
+		return "spin_stuck"
 	default:
 		return fmt.Sprintf("DetStatus(%d)", uint32(s))
 	}
@@ -188,6 +216,12 @@ type DetResult struct {
 	Hazards      []DetHazard
 	L1           []byte
 	L2           []byte
+
+	// Diagnostic carries an optional non-hazard runtime note (for example,
+	// "spin suspected (M-poll heuristic)" when a fiber polled an unchanged
+	// address for M = 2048 probes without confirming a closed state cycle).
+	// Diagnostic notes never indicate a proved hazard.
+	Diagnostic string
 }
 
 // ErrWorkerTimeout is returned when a launch exceeds its Go-side context deadline
@@ -539,7 +573,7 @@ func (w *DetWorker) Run(ctx context.Context, l DetLaunch) (*DetResult, error) {
 			return nil, fmt.Errorf("%w: %v", ErrWorkerTimeout, err)
 		}
 		if errors.Is(cerr, context.Canceled) {
-			return nil, fmt.Errorf("%w: %v", context.Canceled, err)
+			return nil, cerr
 		}
 		if stderrOut != "" {
 			return nil, fmt.Errorf("%w (stderr: %s)", err, stderrOut)
@@ -636,12 +670,16 @@ func (w *DetWorker) roundTripLocked(l DetLaunch) (*DetResult, error) {
 	if string(rspHdr[0:4]) != "RSP1" {
 		return nil, fmt.Errorf("detsched bad response magic %q", rspHdr[0:4])
 	}
+	rspFlags := binary.LittleEndian.Uint32(rspHdr[12:16])
 	res := &DetResult{
 		Status:       DetStatus(binary.LittleEndian.Uint32(rspHdr[4:8])),
 		TapeUsed:     int(binary.LittleEndian.Uint32(rspHdr[8:12])),
-		TapeOverrun:  binary.LittleEndian.Uint32(rspHdr[12:16]) != 0,
+		TapeOverrun:  (rspFlags & 1) != 0,
 		ScheduleHash: binary.LittleEndian.Uint64(rspHdr[16:24]),
 		Steps:        binary.LittleEndian.Uint64(rspHdr[24:32]),
+	}
+	if (rspFlags & 2) != 0 {
+		res.Diagnostic = "spin suspected (M-poll heuristic)"
 	}
 	nhaz := int(binary.LittleEndian.Uint32(rspHdr[32:36]))
 	if nhaz > 0 {
@@ -664,6 +702,8 @@ func (w *DetWorker) roundTripLocked(l DetLaunch) (*DetResult, error) {
 				kind = HazardSharedRace
 			case 3:
 				kind = HazardDeadlock
+			case 4:
+				kind = HazardSpinStuck
 			}
 			res.Hazards[i] = DetHazard{
 				Kind:         kind,
