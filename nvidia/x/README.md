@@ -92,6 +92,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/cudaprof/advise/advisecheck](obs/cudaprof/advise/advisecheck/) | Package advisecheck validates advise rule citations, emission sites, and corpus scorecards. |
 | [obs/cudaprof/iteration](obs/cudaprof/iteration/) | Package iteration segments CUDA timeline streams into deterministic training and serving step iterations. |
 | [obs/cudaprof/limiter](obs/cudaprof/limiter/) | Package limiter says why a kernel launch is slow and what to change. |
+| [obs/cudaprof/stallmap](obs/cudaprof/stallmap/) | Package stallmap attributes a kernel's PC sampling stalls to its SASS instructions and source lines. |
 | [obs/cudaprof/timeline](obs/cudaprof/timeline/) | Package timeline reconstructs ordered host and device execution timelines from CUDA capture journals. |
 | [obs/cudaprof/tracecontract](obs/cudaprof/tracecontract/) | Package tracecontract defines portable trace binding and artifact contracts shared across CUDA profiling and telemetry pipelines. |
 | [obs/cudas2r](obs/cudas2r/) | Package cudas2r provides a telemetry oracle for NVIDIA SASS special registers (SR 0..255) accessible via S2R, CS2R, and S2UR instructions on sm_121a (GB10). |
