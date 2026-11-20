@@ -317,7 +317,13 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 				return nil, fmt.Errorf("SASS listing has no function %s", k.Name)
 			}
 		case needSASS || mustSASS:
-			u.fn, u.sassErr = decodeKernel(data, k.Name)
+			var native error
+			u.fn, native, u.sassErr = decodeKernel(data, k.Name)
+			if native != nil && u.sassErr == nil {
+				// A word the native decoder should know: say so, though
+				// the checks run on nvdisasm's listing.
+				u.unknownf("sass", -1, "native decode failed (%v); fell back to nvdisasm", native)
+			}
 			if u.sassErr != nil && mustSASS {
 				return nil, fmt.Errorf("disassemble %s: %w (or supply -sass)", base, u.sassErr)
 			}
@@ -384,26 +390,25 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 }
 
 // decodeKernel decodes one kernel of cubin natively, or else with
-// nvdisasm.
-func decodeKernel(cubin []byte, name string) (*cudasass.Function, error) {
-	// The native decoder fails on targets it has no tables for and on
-	// words its tables do not cover; nvdisasm may know either.
+// nvdisasm. When the native decoder fails for another reason than a
+// target it has no tables for, such as a word its tables do not cover,
+// and nvdisasm succeeds, native is that failure.
+func decodeKernel(cubin []byte, name string) (fn *cudasass.Function, native, err error) {
 	d, err := cudasass.DecodeCUBINFunction(cubin, name)
 	if err != nil {
-		var nerr error
-		if d, nerr = (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, name); nerr != nil {
-			return nil, fmt.Errorf("decode %s: %v; %v", name, err, nerr)
+		nd, nerr := (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, name)
+		if nerr != nil {
+			return nil, nil, fmt.Errorf("decode %s: %v; %v", name, err, nerr)
 		}
-		err = nil
+		if !errors.Is(err, cuda.ErrUnsupported) {
+			native = err
+		}
+		d = nd
 	}
-	if err != nil {
-		return nil, err
+	if fn = d.Function(name); fn == nil {
+		return nil, nil, fmt.Errorf("disassembly has no function %s", name)
 	}
-	fn := d.Function(name)
-	if fn == nil {
-		return nil, fmt.Errorf("disassembly has no function %s", name)
-	}
-	return fn, nil
+	return fn, native, nil
 }
 
 func fileExists(path string) bool {

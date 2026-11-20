@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -175,7 +176,7 @@ func TestParseCubinChecksSidecar(t *testing.T) {
 	if _, err := parse(path); err != nil {
 		t.Fatalf("parse(matching sidecar): %v", err)
 	}
-	ef, err := elf.NewFile(bytes.NewReader(raw))
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
-	"debug/elf"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
@@ -279,7 +282,7 @@ func TestCubinChecksDecodeFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := elf.NewFile(bytes.NewReader(raw))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,5 +312,78 @@ func TestCubinChecksDecodeFallback(t *testing.T) {
 	}
 	if len(sass) != 1 || !strings.Contains(sass[0].Message, "nvdisasm") {
 		t.Fatalf("sass findings for smem_ok %v, want one that names nvdisasm", sass)
+	}
+}
+
+// TestCubinChecksNativeDecodeNote corrupts the first word of smem_ok and
+// stands up an nvdisasm that lists it, and wants the checks run on that
+// listing with one sass unknown naming the native decoder's failure.
+func TestCubinChecksNativeDecodeNote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake nvdisasm is a shell script")
+	}
+	raw, err := readCubinBytes(plantHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := elfinspect.OpenCubin(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := f.Section(".text.smem_ok")
+	if sec == nil {
+		t.Fatal("no .text.smem_ok")
+	}
+	for i := range 16 {
+		raw[sec.Offset+uint64(i)] = 0xff
+	}
+	if _, err := cudasass.DecodeCUBINFunction(raw, "smem_ok"); err == nil || errors.Is(err, cuda.ErrUnsupported) {
+		t.Skipf("native decoder does not reject the word: %v", err)
+	}
+	// The listing nvdisasm would print, with the corrupted word.
+	text, err := os.ReadFile(strings.TrimSuffix(plantHex, ".cubin.hex") + ".sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, tail, ok := strings.Cut(string(text), ".text.smem_ok:\n")
+	if !ok {
+		t.Fatal("no smem_ok in the listing")
+	}
+	enc := regexp.MustCompile(`/\* 0x[0-9a-f]{16} \*/`)
+	n := 0
+	tail = enc.ReplaceAllStringFunc(tail, func(m string) string {
+		if n++; n > 2 {
+			return m
+		}
+		return "/* 0xffffffffffffffff */"
+	})
+	dir := t.TempDir()
+	listing := filepath.Join(dir, "listing.sass")
+	if err := os.WriteFile(listing, []byte(head+".text.smem_ok:\n"+tail), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nexec /bin/cat '" + listing + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "nvdisasm"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("CUDA_HOME", dir)
+	t.Setenv("CUDA_PATH", dir)
+	path := filepath.Join(dir, "corrupt.cubin")
+	if err := os.WriteFile(path, raw, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := vetCubinFile(path, cubinOptions{Checks: checkSet{"smembounds": true}, DynSmem: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []Finding
+	for _, f := range rep.Findings {
+		if f.Kernel == "smem_ok" && f.Check == "sass" {
+			notes = append(notes, f)
+		}
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0].Message, "fell back to nvdisasm") || !strings.Contains(notes[0].Message, "ffffffffffffffffffffffffffffffff") {
+		t.Fatalf("sass findings for smem_ok %v, want one naming the word and the fallback", notes)
 	}
 }
