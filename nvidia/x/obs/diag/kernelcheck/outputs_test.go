@@ -83,3 +83,85 @@ func TestCheckOutputsErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckOutputsAnyNaN(t *testing.T) {
+	gpuNaN := math.Float32frombits(0x7fffffff)
+	goNaN := float32(math.NaN())
+	one := uint64(0)
+	ulp := receipt.Tolerance{Mode: receipt.ToleranceULP, MaxULP: &one}
+	atol, rtol := 1e-6, 0.0
+	absRel := receipt.Tolerance{Mode: receipt.ToleranceAbsRel, ATol: &atol, RTol: &rtol}
+	inf := float32(math.Inf(1))
+	tests := []struct {
+		name       string
+		tol        receipt.Tolerance
+		anyNaN     bool
+		got, want  float32
+		mismatches int64
+	}{
+		{"payloads differ, exact", ulp, false, gpuNaN, goNaN, 1},
+		{"payloads differ, any", ulp, true, gpuNaN, goNaN, 0},
+		{"payloads differ, any abs_rel", absRel, true, gpuNaN, goNaN, 0},
+		{"nan for a number", ulp, true, gpuNaN, 1, 1},
+		{"number for a nan", ulp, true, 1, goNaN, 1},
+		{"inf matches inf", ulp, true, inf, inf, 0},
+		{"inf sign differs", ulp, true, -inf, inf, 1},
+		{"nan for inf", absRel, true, gpuNaN, inf, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _, err := CheckOutputs(&OutputCheck{Tolerance: tt.tol, AnyNaN: tt.anyNaN,
+				Outputs: []Output{{Name: "out", Got: []float32{tt.got}, Want: []float32{tt.want}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Mismatches != tt.mismatches {
+				t.Errorf("mismatches %d, want %d", c.Mismatches, tt.mismatches)
+			}
+			if got := strings.Contains(c.Detail, "any NaN matches"); got != tt.anyNaN {
+				t.Errorf("detail %q", c.Detail)
+			}
+		})
+	}
+	for _, tol := range []receipt.Tolerance{{Mode: receipt.ToleranceBitExact}, {Mode: receipt.ToleranceBound}} {
+		if _, _, err := CheckOutputs(&OutputCheck{Tolerance: tol, AnyNaN: true}); err == nil {
+			t.Errorf("AnyNaN accepted with %s", tol.Mode)
+		}
+	}
+}
+
+func TestCheckOutputsMaxViolations(t *testing.T) {
+	const n = 1000
+	got, want := make([]float32, n), make([]float32, n)
+	for i := range got {
+		want[i] = 1
+		got[i] = 1 + float32(i%97)/64 // many ties
+	}
+	atol, rtol := 0.001, 0.0
+	check := func(k int) (*receipt.Correctness, []OutputViolation) {
+		c, vs, err := CheckOutputs(&OutputCheck{MaxViolations: k,
+			Tolerance: receipt.Tolerance{Mode: receipt.ToleranceAbsRel, ATol: &atol, RTol: &rtol},
+			Outputs:   []Output{{Name: "out", Got: got, Want: want}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, vs
+	}
+	all, allVs := check(-1)
+	for _, tt := range []struct{ k, want int }{{0, 8}, {3, 3}, {-1, len(allVs)}, {5000, len(allVs)}} {
+		c, vs := check(tt.k)
+		if len(vs) != tt.want || c.Mismatches != all.Mismatches || c.Detail != all.Detail {
+			t.Errorf("MaxViolations %d: %d violations, mismatches %d, detail %q; want %d, %d, %q",
+				tt.k, len(vs), c.Mismatches, c.Detail, tt.want, all.Mismatches, all.Detail)
+		}
+		for i := range vs {
+			if vs[i] != allVs[i] {
+				t.Errorf("MaxViolations %d: violation %d is %v, want %v", tt.k, i, vs[i], allVs[i])
+				break
+			}
+		}
+	}
+	if all.Mismatches != int64(n-n/97-1) {
+		t.Errorf("mismatches %d", all.Mismatches)
+	}
+}

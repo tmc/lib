@@ -48,6 +48,17 @@ type OutputCheck struct {
 	// Bound, and rejects digests that were set and do not match.
 	Tolerance receipt.Tolerance
 
+	// AnyNaN makes a NaN result match a NaN reference whatever their
+	// payloads, which differ between GPUs (0x7fffffff) and Go
+	// (0x7fc00000). It needs an ulp or abs_rel tolerance: bit_exact
+	// means equal bits. Detail records it.
+	AnyNaN bool
+
+	// MaxViolations is how many violations CheckOutputs returns, the
+	// worst ones; 0 means 8 and a negative value means all of them.
+	// Correctness.Mismatches counts every one.
+	MaxViolations int
+
 	Outputs []Output
 }
 
@@ -66,7 +77,8 @@ type OutputViolation struct {
 	// Excess is how far outside the tolerance the element is: the
 	// measured difference over the allowed one, in ULPs for an ulp
 	// tolerance and absolute otherwise. It is +Inf where nothing was
-	// allowed.
+	// allowed, as under bit_exact, or abs_rel with atol = rtol = 0 at a
+	// zero reference.
 	Excess float64
 }
 
@@ -95,9 +107,15 @@ func CheckOutputs(c *OutputCheck) (*receipt.Correctness, []OutputViolation, erro
 			return nil, nil, errors.New("check outputs: abs_rel tolerance requires atol and rtol")
 		}
 	case receipt.ToleranceBound:
+		if c.AnyNaN {
+			return nil, nil, errors.New("check outputs: AnyNaN needs an ulp or abs_rel tolerance; a NaN never passes a bound")
+		}
 		return checkBound(c)
 	default:
 		return nil, nil, fmt.Errorf("check outputs: tolerance mode %q: %w", tol.Mode, errors.ErrUnsupported)
+	}
+	if c.AnyNaN && tol.Mode == receipt.ToleranceBitExact {
+		return nil, nil, errors.New("check outputs: AnyNaN needs an ulp or abs_rel tolerance; bit_exact means equal bits")
 	}
 	var n int64
 	for _, o := range c.Outputs {
@@ -123,6 +141,9 @@ func CheckOutputs(c *OutputCheck) (*receipt.Correctness, []OutputViolation, erro
 	for _, o := range c.Outputs {
 		for i, got := range o.Got {
 			want := o.Want[i]
+			if c.AnyNaN && got != got && want != want {
+				continue
+			}
 			bad, ulp, diff := float32ErrorMetrics(got, want)
 			if !bad {
 				continue
@@ -146,20 +167,23 @@ func CheckOutputs(c *OutputCheck) (*receipt.Correctness, []OutputViolation, erro
 				v.Excess = diff / allowed
 			}
 			corr.Mismatches++
-			vs = append(vs, v)
+			vs = keep(c, vs, v)
 		}
 	}
-	finish(c, corr, vs, n)
+	vs = finish(c, corr, vs, n)
 	return corr, vs, nil
 }
 
 // finish sorts vs worst first and sets corr's verdict and detail.
-func finish(c *OutputCheck, corr *receipt.Correctness, vs []OutputViolation, n int64) {
-	slices.SortStableFunc(vs, func(a, b OutputViolation) int { return cmp.Compare(b.Excess, a.Excess) })
+func finish(c *OutputCheck, corr *receipt.Correctness, vs []OutputViolation, n int64) []OutputViolation {
+	vs = worst(vs, c.maxViolations())
 	corr.Verdict = receipt.Pass
 	var detail []string
 	if c.Probe != "" {
 		detail = append(detail, "probe "+c.Probe)
+	}
+	if c.AnyNaN {
+		detail = append(detail, "any NaN matches")
 	}
 	if b := corr.Tolerance.Bound; b != nil && b.Uncertified > 0 {
 		detail = append(detail, fmt.Sprintf("%d uncertified", b.Uncertified))
@@ -170,9 +194,36 @@ func finish(c *OutputCheck, corr *receipt.Correctness, vs []OutputViolation, n i
 		for _, v := range vs[:min(3, len(vs))] {
 			worst = append(worst, v.String())
 		}
-		detail = append(detail, fmt.Sprintf("%d of %d elements outside %s tolerance; worst %s", len(vs), n, corr.Tolerance.Mode, strings.Join(worst, ", ")))
+		detail = append(detail, fmt.Sprintf("%d of %d elements outside %s tolerance; worst %s", corr.Mismatches, n, corr.Tolerance.Mode, strings.Join(worst, ", ")))
 	}
 	corr.Detail = strings.Join(detail, ": ")
+	return vs
+}
+
+func (c *OutputCheck) maxViolations() int {
+	if c.MaxViolations == 0 {
+		return 8
+	}
+	return c.MaxViolations
+}
+
+// keep appends v to vs, trimming vs to the worst c.maxViolations() once it
+// holds twice that many, so an all-wrong output costs O(k) memory.
+func keep(c *OutputCheck, vs []OutputViolation, v OutputViolation) []OutputViolation {
+	vs = append(vs, v)
+	if k := c.maxViolations(); k >= 0 && len(vs) >= 2*k+1 {
+		vs = worst(vs, k)
+	}
+	return vs
+}
+
+// worst sorts vs worst first, stably, and keeps the first k; k < 0 keeps all.
+func worst(vs []OutputViolation, k int) []OutputViolation {
+	slices.SortStableFunc(vs, func(a, b OutputViolation) int { return cmp.Compare(b.Excess, a.Excess) })
+	if k >= 0 && len(vs) > k {
+		vs = vs[:k:k]
+	}
+	return vs
 }
 
 // boundSlack absorbs rounding in the FP64 arithmetic that computes the
@@ -239,7 +290,7 @@ func checkBound(c *OutputCheck) (*receipt.Correctness, []OutputViolation, error)
 			corr.MaxAbsDiff = max(corr.MaxAbsDiff, d)
 			corr.Mismatches++
 			v := OutputViolation{Output: o.Name, Index: i, Got: got, Want: float32(ref), Ref: ref, Diff: d, Excess: d / e}
-			vs = append(vs, v)
+			vs = keep(c, vs, v)
 		}
 	}
 	if b.Certified == 0 {
@@ -255,7 +306,7 @@ func checkBound(c *OutputCheck) (*receipt.Correctness, []OutputViolation, error)
 	if !(b.Looseness <= b.MaxLooseness) {
 		return nil, nil, fmt.Errorf("check outputs: bounds too loose to discriminate (looseness %.3g > %.3g)", b.Looseness, b.MaxLooseness)
 	}
-	finish(c, corr, vs, n)
+	vs = finish(c, corr, vs, n)
 	return corr, vs, nil
 }
 
