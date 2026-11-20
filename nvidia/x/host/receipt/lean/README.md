@@ -131,6 +131,22 @@ differential test trusts that compilation, the proofs do not.
 | G9 skip the baseline digest check | TestLeanGolden, TestLeanLive, TestVerifyTamperMatrix |
 | G10 report claim statuses after a DISAGREE | TestLeanGolden, TestLeanLive, TestVerifyTamperMatrix |
 
+Bound-mode mutants (receipt-contract's M37–M41 and three of the receipt
+rules), all killed; the kernelcheck rows are outside the model, so only Go
+tests catch them:
+
+| Mutant | Caught by |
+|---|---|
+| M37 compare against `float32(ref)` | TestCheckOutputsBound (kernelcheck) |
+| M38 PASS with nothing certified, in kernelcheck | TestCheckOutputsBoundErrors (kernelcheck) |
+| M38 accept `certified == 0` in Validate | TestToleranceBound, TestLeanLive (the golden misses it: its three such cases break other rules too) |
+| M39 drop the `(1 + 2⁻⁴⁰)` slack | TestCheckOutputsBound (kernelcheck) |
+| M40 accept a forged `err_sha256` | TestCheckOutputsBoundErrors (kernelcheck) |
+| M41 count a NaN result as a pass | TestCheckOutputsBound (kernelcheck) |
+| B1 skip `certified + uncertified == n` | TestToleranceBound, TestLeanGolden, TestLeanLive |
+| B2 allow `mismatches > certified` | TestToleranceBound, TestLeanGolden, TestLeanLive |
+| B3 bound mode always passes | TestToleranceBound, TestLeanGolden, TestLeanLive |
+
 ## Not covered
 
 - **Hardware timing truth.** A re-timing verify reproduces a verdict on the

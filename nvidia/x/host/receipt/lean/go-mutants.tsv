@@ -1,4 +1,4 @@
-# Go planted mutants. Columns: name, file (relative to nvidia/), old, new; \n and \t are escapes. Each row must make go test ./x/host/receipt or the cudabin verifycmd/receiptcmd tests fail.
+# Go planted mutants. Columns: name, file (relative to nvidia/), old, new; \n and \t are escapes. Each row must make go test ./x/host/receipt, ./x/obs/diag/kernelcheck or the cudabin verifycmd/receiptcmd tests fail.
 G1-skip-candidate-digest	x/host/receipt/verify.go	candHash == r.Candidate.SHA256, r.Candidate.SHA256	true, r.Candidate.SHA256
 G2-ci-not-bracketing-median	x/host/receipt/validate.go	if t.CI95[0] > t.MedianSpeedup || t.MedianSpeedup > t.CI95[1] {	if false {
 G3-static-prints-speedup	x/host/receipt/verify.go	case rep.Timing == ClaimReproduced:	case rep.Timing != ClaimNotClaimed:
@@ -42,3 +42,12 @@ Q31-item-kind-unchecked	x/host/receipt/quality.go	if was, ok := numeric[id]; ok 
 Q32-worst-ties-unordered	x/host/receipt/quality.go	return strings.Compare(items[i], items[j])\n\t})	return 0\n\t})
 Q33-worst-tie-order-unchecked	x/host/receipt/quality.go	w == prev && it.Item <= prevItem {	w == prev && it.Item < prevItem && false {
 Q34-ntokens-unchecked	x/host/receipt/quality.go	if x.NTokens != nil && *x.NTokens <= 0 {	if false {
+M37-compare-float32-ref	x/obs/diag/kernelcheck/outputs.go	d := math.Abs(float64(got) - ref)	d := math.Abs(float64(got) - float64(float32(ref)))
+M38-pass-nothing-certified	x/obs/diag/kernelcheck/outputs.go	if b.Certified == 0 {	if false {
+M38-validate-nothing-certified	x/host/receipt/validate.go	if b.Certified <= 0 {	if false {
+M39-bound-no-slack	x/obs/diag/kernelcheck/outputs.go	if d <= e*boundSlack {	if d <= e {
+M40-err-digest-unchecked	x/obs/diag/kernelcheck/outputs.go	if d.set != "" && d.set != d.got {	if false {
+M41-nan-passes	x/obs/diag/kernelcheck/outputs.go	if d <= e*boundSlack {	if d <= e*boundSlack || math.IsNaN(d) {
+B1-bound-counts-unchecked	x/host/receipt/validate.go	if b.Certified+b.Uncertified != c.Input.N {	if false {
+B2-bound-mismatches-unbounded	x/host/receipt/validate.go	if c.Mismatches > b.Certified {	if false {
+B3-bound-always-passes	x/host/receipt/validate.go	case ToleranceAbsRel, ToleranceBound:\n\t\twantPass = c.Mismatches == 0	case ToleranceAbsRel:\n\t\twantPass = c.Mismatches == 0\n\tcase ToleranceBound:\n\t\twantPass = true
