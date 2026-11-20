@@ -36,7 +36,11 @@ forward pass. Nothing is regenerated.
     logprobcheck localize ref-trace.json got-trace.json
 
 The exit status is 0 on pass, 1 on fail, and 2 on bad input. Records of
-different token sequences count as bad input.
+different token sequences or different weights digests count as bad
+input. Without -gate (or -threshold), rescore passes only bit-equal
+records: any difference at all fails, which is the zero-diff reading,
+not a tolerance. weights_unverified counts record pairs that do not
+both carry a weights digest.
 
 ## Checklist
 

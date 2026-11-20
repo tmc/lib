@@ -31,14 +31,22 @@ type Aligned struct {
 	// Missing lists the positions scored in one record and not the
 	// other. Every comparison fails while it is non-empty.
 	Missing []int
+	// Unverified counts the record pairs not both carrying a weights
+	// digest: nothing shows they ran the same weights.
+	Unverified int
 }
 
 // Align pairs ref and got. A record with no positions leaves every
 // position of the other missing. They must score the same tokens in the same
 // mode and, for processed records, under the same sampler settings: a
 // record of different tokens was regenerated, not teacher-forced, and
-// comparing it would measure nothing.
+// comparing it would measure nothing. Records whose weights digests
+// differ are an error too.
 func Align(ref, got *Record) (*Aligned, error) {
+	rw, gw := ref.Model.Weights, got.Model.Weights
+	if rw != nil && gw != nil && (rw.Algo != gw.Algo || rw.Root != gw.Root) {
+		return nil, fmt.Errorf("weights %s %s vs %s %s: the records ran different weights", rw.Algo, rw.Root, gw.Algo, gw.Root)
+	}
 	if ref.Mode != got.Mode {
 		return nil, fmt.Errorf("mode %s vs %s", ref.Mode, got.Mode)
 	}
@@ -55,6 +63,9 @@ func Align(ref, got *Record) (*Aligned, error) {
 		return nil, errors.New("neither record has scored positions")
 	}
 	a := new(Aligned)
+	if rw == nil || gw == nil {
+		a.Unverified = 1
+	}
 	i, j := 0, 0
 	for i < len(ref.Pos) || j < len(got.Pos) {
 		switch {

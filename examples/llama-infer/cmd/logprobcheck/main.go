@@ -99,7 +99,9 @@ func run(args []string, stdout io.Writer) (bool, error) {
 			Tolerance logprob.Result     `json:"tolerance"`
 			ZeroDiff  logprob.ZeroResult `json:"zerodiff"`
 			Gate      logprob.Gate       `json:"gate"`
-		}{res, z, gate}, res.Pass)
+			// WeightsUnverified counts record pairs without both digests.
+			WeightsUnverified int `json:"weights_unverified"`
+		}{res, z, gate, a.Unverified}, res.Pass)
 	case "zerodiff":
 		if len(files) != 2 {
 			return false, errUsage
@@ -254,6 +256,7 @@ func alignFiles(refName, gotName string) (*logprob.Aligned, error) {
 		for _, m := range a.Missing {
 			all.Missing = append(all.Missing, m+off)
 		}
+		all.Unverified += a.Unverified
 	}
 	return all, nil
 }

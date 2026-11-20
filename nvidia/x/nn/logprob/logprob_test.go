@@ -397,3 +397,35 @@ func TestDigestTensors(t *testing.T) {
 		t.Error("duplicate tensor accepted")
 	}
 }
+
+func TestAlignWeights(t *testing.T) {
+	d := func(root string) *WeightsDigest { return &WeightsDigest{Algo: "sha256-logical-v0", Root: root} }
+	rec := func(w *WeightsDigest) *Record {
+		r := &Record{Schema: Schema, Model: Model{Weights: w}, Sequence: Sequence{TokenIDs: []int32{1, 2}}, Mode: "raw"}
+		p := Position{Pos: 1, Token: 2}
+		p.SetLogProb(-1)
+		r.Pos = []Position{p}
+		return r
+	}
+	tests := []struct {
+		name           string
+		ref, got       *WeightsDigest
+		wantErr        bool
+		wantUnverified int
+	}{
+		{"same", d("a"), d("a"), false, 0},
+		{"different", d("a"), d("b"), true, 0},
+		{"ref only", d("a"), nil, false, 1},
+		{"neither", nil, nil, false, 1},
+	}
+	for _, tt := range tests {
+		a, err := Align(rec(tt.ref), rec(tt.got))
+		if (err != nil) != tt.wantErr {
+			t.Errorf("%s: err %v, want error %v", tt.name, err, tt.wantErr)
+			continue
+		}
+		if err == nil && a.Unverified != tt.wantUnverified {
+			t.Errorf("%s: unverified %d, want %d", tt.name, a.Unverified, tt.wantUnverified)
+		}
+	}
+}
