@@ -187,10 +187,11 @@ func TestArgsQueueBadSize(t *testing.T) {
 // that did the work, and kernels with and without arguments must account
 // for every kernel.
 func TestArgsQueueNeverWaits(t *testing.T) {
-	// A generous admission deadline keeps concurrent host I/O stalls from
-	// turning the flood's intentional ring backpressure into capacity drops;
-	// checkRetention in control_test.go covers the 100 ms default deadline.
-	bin := controlBinary(t, "-DADMIT_WAIT_NANOS=2000000000L")
+	// A 10s admission deadline keeps concurrent host I/O stalls (where a 2s
+	// deadline still expired under heavy multi-package host load and dropped
+	// diag records) from turning the flood's intentional ring backpressure into
+	// capacity drops; checkRetention in control_test.go covers the 100 ms default.
+	bin := controlBinary(t, "-DADMIT_WAIT_NANOS=10000000000L")
 	result, status, captures := runBuilt(t, bin, diagEnv, "args-flood", "6", "3000", "1500")
 	if status.ExitStatus() != 0 {
 		t.Fatalf("harness exited %v", status)
