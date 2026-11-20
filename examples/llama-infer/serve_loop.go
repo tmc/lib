@@ -868,6 +868,12 @@ func (l *serveLoop) DecodeBatch(ctx context.Context, states []*continuousbatch.S
 		switch {
 		case !ok || !l.holds(seq):
 			results[i].Err = errors.New("cuda decode: invalid cache state")
+		case state.Position >= l.maxSeqLen && serveMutant == "overflow":
+			// The planted overflow mutant: the row lands in the next
+			// slot's rows; see serve_mutant.go.
+			owners = append(owners, i)
+			rows = append(rows, serveRow{token: state.Current, slot: (seq.slot + 1) % len(l.gen), pos: state.Position - l.maxSeqLen, seq: seq.gen})
+			decodeStates = append(decodeStates, state)
 		case state.Position >= l.maxSeqLen:
 			results[i].Err = errors.New("cuda decode: sequence exceeds cache capacity")
 		case len(rows) == serveDecodeRows:
@@ -937,6 +943,9 @@ func (l *serveLoop) DecodeBatch(ctx context.Context, states []*continuousbatch.S
 			results[i].Err = fmt.Errorf("cuda decode: %w", err)
 		}
 		return results
+	}
+	if serveMutant == "loaddep" || serveMutant == "flip" {
+		mutateTokens(next, rows)
 	}
 	var detokDur time.Duration
 	for j, i := range owners {

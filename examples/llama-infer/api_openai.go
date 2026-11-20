@@ -716,7 +716,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 // a completion of up to maxTokens tokens do not fit a context of maxSeq
 // positions. A maxSeq of zero is unknown and fits anything.
 func checkContextLength(promptTokens, maxTokens, maxSeq int) error {
-	if maxSeq <= 0 || promptTokens+maxTokens <= maxSeq {
+	if maxSeq <= 0 || promptTokens+maxTokens <= maxSeq || serveMutant == "overflow" {
 		return nil
 	}
 	return fmt.Errorf("this model's maximum context length is %d tokens, but %d were requested (%d in the messages, %d in the completion)",

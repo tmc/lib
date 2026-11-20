@@ -33,7 +33,11 @@ func newServeSlotKV(numSlots int) *serveSlotKV {
 // least one suffix token always runs through prefill to produce next-token
 // logits.
 func (s *serveSlotKV) matchedPrefix(slot int, prompt []int32) int {
-	return s.prefix(slot, prompt, servePrefixReuseMutant)
+	trust := servePrefixReuseMutant
+	if serveMutant == "firstblock" {
+		trust = s.prefix(slot, prompt, false) >= servePrefixBlockTokens
+	}
+	return s.prefix(slot, prompt, trust)
 }
 
 // prefix returns matchedPrefix's match. With trust, the planted reuse
