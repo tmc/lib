@@ -5,14 +5,16 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/tmc/lib/nvidia/x/host/safetensors"
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 )
 
 var (
-	logprobRescoreIn  = flag.String("logprob-rescore", "", "teacher-force the token sequences of the logprob records in this JSONL file through the float64 reference forward pass (-path checkpoint), write reference records to -logprob-out, then exit")
-	logprobRescoreOut = flag.String("logprob-out", "", "with -logprob-rescore, the JSONL file to write reference records to")
+	logprobRescoreIn      = flag.String("logprob-rescore", "", "teacher-force the token sequences of the logprob records in this JSONL file through the float64 reference forward pass (-path checkpoint), write reference records to -logprob-out, then exit")
+	logprobRescoreOut     = flag.String("logprob-out", "", "with -logprob-rescore, the JSONL file to write reference records to")
+	logprobRescoreWorkers = flag.Int("logprob-rescore-workers", 1, "with -logprob-rescore, the number of records to score at once")
 )
 
 // runLogprobRescore is the -logprob-rescore mode.
@@ -47,11 +49,24 @@ func runLogprobRescore(modelPath string) error {
 	if err != nil {
 		return err
 	}
+	// Records are independent; score up to -logprob-rescore-workers at
+	// once and write them in input order.
+	refs := make([]*logprob.Record, len(recs))
+	errs := make([]error, len(recs))
+	sem := make(chan struct{}, max(1, *logprobRescoreWorkers))
+	var wg sync.WaitGroup
 	for i, rec := range recs {
-		ref, err := rescoreRef64(w, cfg, rec)
-		if err != nil {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			refs[i], errs[i] = rescoreRef64(w, cfg, rec)
+		})
+	}
+	wg.Wait()
+	for i, ref := range refs {
+		if errs[i] != nil {
 			out.Close()
-			return fmt.Errorf("record %d: %w", i, err)
+			return fmt.Errorf("record %d: %w", i, errs[i])
 		}
 		ref.Model = logprob.Model{ID: modelPath, Weights: digest}
 		if err := logprob.WriteRecord(out, ref); err != nil {
