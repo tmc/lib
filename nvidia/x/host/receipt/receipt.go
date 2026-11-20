@@ -549,6 +549,22 @@ func DeviceParityGateDigest(c Correctness) string {
 	})
 }
 
+// ParityGateDigest returns the device-parity gate version 2 digest of a
+// receipt with a parity section (SLICE1 §8): JCS digests of its inputs,
+// oracles, verdict-deciding spec, subjects and claim scope, and the grading
+// rule. A receipt without parity uses [DeviceParityGateDigest].
+func ParityGateDigest(r *Receipt) (string, error) {
+	ev := r.evidence()
+	if ev == nil {
+		return "", errors.New("device-parity gate: no parity section")
+	}
+	params, err := ev.gateParams(r.ClaimScope)
+	if err != nil {
+		return "", err
+	}
+	return GateDefinitionDigest(CheckDeviceParity, params), nil
+}
+
 // PairedTimingGateDigest returns the canonical definition digest for the
 // standard [CheckPairedTiming] gate parameterized by t.
 //
@@ -588,6 +604,14 @@ func ExpectedCheckDigest(r *Receipt, checkName string) (string, bool) {
 	case CheckStaticContract:
 		return StaticContractGateDigest(), true
 	case CheckDeviceParity:
+		if r.Parity != nil {
+			d, err := ParityGateDigest(r)
+			if err != nil {
+				// Not a digest, so it never matches the recorded one.
+				return "invalid: " + err.Error(), true
+			}
+			return d, true
+		}
 		if r.Correctness == nil {
 			return "", false
 		}
