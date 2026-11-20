@@ -29,6 +29,7 @@ var (
 	recordOut   = flag.String("record-out", census, "with -record, write the census to `file`")
 	recordJobs  = flag.Int("record-jobs", 2, "with -record, run `n` compilations at once")
 	sassDir     = flag.String("sass-dir", "", "with -record, write each unit's SASS, and an NVRTC unit's cubin, to `dir`")
+	ptxDir      = flag.String("ptx-dir", "", "with -record, write each unit's PTX to `dir`, as ptxast's corpus (see ptxast/testdata/gencorpus.sh)")
 )
 
 // census is the recorded compiler output for the inventory, one JSON
@@ -796,6 +797,12 @@ func TestRecordKernelCensus(t *testing.T) {
 					t.Error(err)
 				}
 			}
+			if *ptxDir != "" && r.ptx != "" {
+				path := filepath.Join(*ptxDir, strings.ReplaceAll(j.u.name, "/", "_")+"."+j.arch+".ptx")
+				if err := os.WriteFile(path, []byte(r.ptx), 0o644); err != nil {
+					t.Error(err)
+				}
+			}
 			if *sassDir != "" && r.cubin != nil {
 				path := filepath.Join(*sassDir, strings.ReplaceAll(j.u.name, "/", "_")+"."+j.arch+".cubin")
 				if err := os.WriteFile(path, r.cubin, 0o644); err != nil {
@@ -846,6 +853,7 @@ type compiled struct {
 	record
 	toolkit string
 	sass    []byte
+	ptx     string
 	cubin   []byte // an NVRTC unit's, for nvdisasm -g
 }
 
@@ -887,6 +895,7 @@ func compileUnit(ctx context.Context, tc *Toolchain, u unit, arch string) compil
 		c.Error = refusal(err)
 		return c
 	}
+	c.ptx = ptx
 	if c.Extern, err = ptxDynamicShared(ptx); err != nil {
 		c.Error = err.Error()
 	}

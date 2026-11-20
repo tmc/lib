@@ -250,6 +250,7 @@ func compileNVRTC(ctx context.Context, u unit, arch string) compiled {
 	c.SASS = sha256Hex(sass)
 	c.sass = sass
 	c.cubin = cubin
+	c.ptx = ptx
 	return c
 }
 
