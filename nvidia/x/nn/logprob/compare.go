@@ -148,6 +148,11 @@ type Gate struct {
 	N     int       `json:"n"`
 	AA    Summary   `json:"aa"`
 	Nulls []Summary `json:"nulls,omitempty"`
+	// FalseFailBound bounds the chance the gate fails a fresh clean
+	// comparison of the same config: it fails only one whose over-count
+	// exceeds every null replicate's, which for exchangeable replicates
+	// has probability at most 1/(len(Nulls)+1). It is 1 with no nulls.
+	FalseFailBound float64 `json:"false_fail_bound"`
 	// Detection is the gate's measured power; nil if never measured.
 	Detection *Detection `json:"detection,omitempty"`
 }
@@ -233,6 +238,7 @@ func Calibrate(aa *Aligned, nulls ...*Aligned) (Gate, error) {
 		g.Nulls = append(g.Nulls, ns)
 		g.AllowedOver = max(g.AllowedOver, ns.Over)
 	}
+	g.FalseFailBound = 1 / float64(len(g.Nulls)+1)
 	return g, nil
 }
 

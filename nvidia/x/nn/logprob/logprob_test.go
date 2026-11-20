@@ -4,6 +4,7 @@ package logprob
 
 import (
 	"bytes"
+	"encoding/json"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -345,8 +346,17 @@ func TestSummary(t *testing.T) {
 		t.Errorf("summary = %+v", s)
 	}
 	s = Summarize([]float64{math.NaN(), 1}, []int{1, 2}, 2)
-	if s.NaN != 1 || s.Over != 1 {
+	if s.NaN != 1 || s.Over != 1 || s.Max != 1 {
 		t.Errorf("NaN summary = %+v", s)
+	}
+	// A token kept on one side only: |delta| is +Inf. It counts over,
+	// stays out of the finite statistics, and the summary still encodes.
+	s = Summarize([]float64{math.Inf(1), 0.5, 0.25}, []int{1, 2, 3}, 1)
+	if s.Inf != 1 || s.Over != 1 || s.Max != 0.5 || s.Mean != 0.375 {
+		t.Errorf("Inf summary = %+v", s)
+	}
+	if _, err := json.Marshal(s); err != nil {
+		t.Errorf("Inf summary does not encode: %v", err)
 	}
 	if _, err := CompareMax(Summarize(v[:10], pos[:10], 0), Summarize(v, pos, 0)); err == nil {
 		t.Error("CompareMax compares maxima at different N")

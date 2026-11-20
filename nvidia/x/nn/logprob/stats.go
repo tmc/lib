@@ -21,9 +21,12 @@ type Summary struct {
 	// Over counts the values greater than Threshold.
 	Threshold float64 `json:"threshold"`
 	Over      int     `json:"over"`
-	// NaN counts values that are NaN, such as the difference of two -Inf
-	// log-probabilities; they count as over the threshold.
+	// NaN counts values that are NaN, and Inf the infinite ones, such as
+	// a processed-mode token one side kept and the other did not (-Inf).
+	// Both count as over the threshold and are left out of Mean, P99
+	// and Max, which summarize the finite values.
 	NaN int `json:"nan,omitempty"`
+	Inf int `json:"inf,omitempty"`
 }
 
 // Summarize returns the summary of values at positions pos, counting the
@@ -36,9 +39,15 @@ func Summarize(values []float64, pos []int, threshold float64) Summary {
 	sorted := make([]float64, 0, len(values))
 	var sum float64
 	for i, v := range values {
-		if math.IsNaN(v) {
+		switch {
+		case math.IsNaN(v):
 			s.NaN++
-			v = math.Inf(1)
+			s.Over++
+			continue
+		case math.IsInf(v, 0):
+			s.Inf++
+			s.Over++
+			continue
 		}
 		if v > threshold {
 			s.Over++
@@ -50,7 +59,10 @@ func Summarize(values []float64, pos []int, threshold float64) Summary {
 		sum += v
 		sorted = append(sorted, v)
 	}
-	s.Mean = sum / float64(len(values))
+	if len(sorted) == 0 {
+		return s
+	}
+	s.Mean = sum / float64(len(sorted))
 	slices.Sort(sorted)
 	rank := int(math.Ceil(0.99*float64(len(sorted)))) - 1
 	s.P99 = sorted[max(rank, 0)]
