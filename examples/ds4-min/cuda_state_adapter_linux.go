@@ -80,15 +80,22 @@ func (a *cudaStateAdapter) EvalBatch(state dsv4.State, tokens []int, position in
 	if !ok || s == nil || s.owner != a || s.closed || s.runtime == nil {
 		return dsv4.ErrUnimplemented
 	}
-	// The request-state contract requires a batch to be observationally
-	// equivalent to ordered Eval calls. The runtime's optimized prefill path
-	// has a separate reduction and route schedule and is not yet qualified for
-	// that contract (see the State split receipt). Keep this adapter correct
-	// until that path has its own split-invariance gate.
+	if errors.Is(s.runtime.failed, dsv4.ErrClosed) {
+		return s.runtime.failed
+	}
 	if s.runtime.power != nil {
 		previous := s.runtime.power.prefill
 		s.runtime.power.prefill = true
 		defer func() { s.runtime.power.prefill = previous }()
+	}
+	// Use the runtime's batched prefill path (dense/MoE D2R + tokentile HMMA)
+	// when DSpark per-token capture is inactive.
+	if s.dspark == nil && len(tokens) > 1 {
+		if err := s.runtime.EvalBatch(tokens, position); err != nil {
+			_ = s.advanceSpeculativeEpoch()
+			return err
+		}
+		return nil
 	}
 	for i, token := range tokens {
 		if err := s.eval(token, position+i); err != nil {

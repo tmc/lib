@@ -252,6 +252,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	if len(args) > 0 && args[0] == "-server" {
 		return runServer(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "-logprob-evidence" {
+		return runLogprobEvidence(args[1:], stdout, stderr)
+	}
 	cfg, err := parseConfig(args, stdin, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
