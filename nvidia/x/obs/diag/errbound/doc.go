@@ -30,7 +30,14 @@
 // dimension of 16384 cannot rule out tf32 operands. [Report.Unexcluded]
 // names the formats [Check] could not rule out.
 //
-// The bounds are worst-case, so they grow with reduction length; when a
+// The bounds are worst-case: an honest kernel typically lands at a few
+// thousandths of its bound, and a defect whose error is below the bound,
+// roughly n·u relative for a reduction of length n in a format with unit
+// roundoff u, is accepted. errbound catches gross and structural cheats,
+// not subtle numeric ones; [Coherent] inputs and probes cover part of
+// that gap.
+//
+// Because the bounds grow with reduction length, when a
 // bound cannot tell an honest kernel from one returning zeros, or cannot be
 // established at all, [Bounds.Certify] abstains rather than accepting. A
 // bound on one input says nothing about the next, and a kernel that ignores
