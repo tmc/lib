@@ -43,4 +43,18 @@
 //	mk verify -preset small -draft-tokens 3
 //	mk serve -preset small -addr 127.0.0.1:8080
 //	mk qualify -preset small
+//
+// # Benchmarking decode
+//
+// mk infer -device decodes greedily on the device serving step alone. The
+// weights load once, straight to the device. A device error fails the
+// command; nothing falls back to the host. It writes per-token emission
+// times in the llmbench format, for pairing against another engine:
+//
+//	mk infer -device -model /path/to/checkpoint -config topology.json \
+//		-prompt-ids prompt.json -max-tokens 128 -ignore-eos -runs 3 -out run1
+//
+// -config replaces the checkpoint's config.json with a topology produced
+// elsewhere. The device step refuses, naming the field, any topology its
+// fixed decoder body cannot run.
 package main

@@ -2039,9 +2039,33 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 	epRank := fs.Int("ep-rank", 0, "expert parallel rank")
 	syntheticDir := fs.Bool("synthetic-dir", false, "synthesize a multi-shard safetensors checkpoint on the fly")
 	jsonOut := fs.Bool("json", false, "emit structured JSON inference report")
+	device := fs.Bool("device", false, "decode greedily on the device step only, loading weights once; a device error fails (benchmark mode)")
+	promptIDs := fs.String("prompt-ids", "", "with -device, JSON file of prompt token ids (an array, or {\"prompt_tokens\": [...]}) used instead of -prompt")
+	warmup := fs.Int("warmup", 1, "with -device, discarded requests before the measured ones")
+	runs := fs.Int("runs", 1, "with -device, measured requests")
+	ignoreEOS := fs.Bool("ignore-eos", false, "with -device, generate -max-tokens tokens even past EOS")
+	outDir := fs.String("out", "", "with -device, directory to write llmbench.json into")
 
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *device {
+		return runDeviceInfer(fs, deviceInferFlags{
+			model:     strings.TrimSpace(*modelDir),
+			config:    *configPath,
+			prompt:    *prompt,
+			promptIDs: *promptIDs,
+			out:       *outDir,
+			maxTokens: *maxTokens,
+			warmup:    *warmup,
+			runs:      *runs,
+			ignoreEOS: *ignoreEOS,
+		}, stdout)
+	}
+	for _, name := range []string{"prompt-ids", "warmup", "runs", "ignore-eos", "out"} {
+		if hasFlag(args, "-"+name) || hasFlag(args, "--"+name) {
+			return fmt.Errorf("infer: -%s requires -device", name)
+		}
 	}
 
 	targetDir := strings.TrimSpace(*modelDir)
