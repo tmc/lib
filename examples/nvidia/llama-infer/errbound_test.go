@@ -39,17 +39,6 @@ var mutants = []struct {
 		"        float v = x[i];"},
 }
 
-// bf16Fill rounds f's values to bfloat16, for weights stored as bf16.
-func bf16Fill(f errbound.Fill) errbound.Fill {
-	return func(r *rand.Rand, fm errbound.Format, n int) []float64 {
-		xs := f(r, fm, n)
-		for i, x := range xs {
-			xs[i] = errbound.BFloat16.Round(x)
-		}
-		return xs
-	}
-}
-
 func errboundCases() []errboundCase {
 	const eps = 1e-5
 	src := ForwardKernelsCUDA
@@ -97,14 +86,18 @@ func errboundCases() []errboundCase {
 		wfill := errbound.Normal(1 / math.Sqrt(in))
 		entry, win := "FusedRMSNormQKV", errboundcuda.Input
 		s := src
+		// FP32 arithmetic throughout; the BF16 kernel stores its weights
+		// in bfloat16, so every input Check makes for them must be one.
+		var formats []errbound.Format
 		if bf16 {
-			wfill = bf16Fill(wfill)
 			entry, win = "FusedRMSNormQKVBF16", errboundcuda.InputBF16
 			s = src + "\n" + forwardBF16CUDA
+			f32, b16 := errbound.Binary32, errbound.BFloat16
+			formats = []errbound.Format{f32, f32, b16, b16, b16, f32, f32, f32}
 		}
 		cs = append(cs, errboundCase{
 			name: entry,
-			task: errbound.Task{Name: "qkv", Graph: g, Precision: errbound.FP32,
+			task: errbound.Task{Name: "qkv", Graph: g, Precision: errbound.FP32, Formats: formats,
 				Fills: []errbound.Fill{errbound.Normal(1), errbound.Normal(1), wfill, wfill, wfill, errbound.Normal(0.1), errbound.Normal(0.1), errbound.Normal(0.1)}},
 			launch: &errboundcuda.Launch{Source: s, Entry: entry, Grid: [3]int{q + 2*kv}, Block: [3]int{128},
 				Args: []errboundcuda.Arg{
@@ -153,7 +146,11 @@ func checkErrboundCase(t *testing.T, c errboundCase, k errbound.Kernel) {
 		if i < len(c.task.Fills) {
 			f = c.task.Fills[i]
 		}
-		in = append(in, f(r, errbound.Binary32, numel(v.Shape())))
+		fm := errbound.Binary32
+		if i < len(c.task.Formats) {
+			fm = c.task.Formats[i]
+		}
+		in = append(in, f(r, fm, numel(v.Shape())))
 	}
 	b, err := g.Bound(c.task.Precision, in)
 	if err != nil {
