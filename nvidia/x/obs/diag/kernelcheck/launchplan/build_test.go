@@ -638,3 +638,28 @@ func TestRedactionVector(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestResidualScope checks what the residual check scans (SLICE1 §20.4):
+// a digest is skipped, so a user named in hex letters is not found inside
+// one by chance, and a hex payload is decoded, so a path it holds is.
+func TestResidualScope(t *testing.T) {
+	id := Identity{Home: "/home/fade", User: "fade", Host: "box.example"}
+	d := "sha256:00fade" + strings.Repeat("0", 58)
+	ok := `{"plan_sha256":"` + d + `","modules":[{"sha256":"` + d + `","file":"modules/` + d[7:] + `.cubin"}],"hex":"0f0a0d0e"}`
+	if err := CheckStrings([]byte(ok), id); err != nil {
+		t.Errorf("digests holding the user name: %v", err)
+	}
+	payload := hex.EncodeToString([]byte("/home/someone/x"))
+	for _, raw := range []string{
+		`{"steps":[{"op":"write","hex":"` + payload + `"}]}`,
+		`{"steps":[{"params":{"fields":[{"kind":"bytes_hex","hex":"` + payload + `"}]}}]}`,
+	} {
+		err := CheckStrings([]byte(raw), Identity{Home: "/home/someone", User: "someone", Host: "dgx-someone.example"})
+		if err == nil || !strings.Contains(err.Error(), "names") {
+			t.Errorf("%s: err = %v, want a refusal", raw, err)
+		}
+	}
+	if err := CheckStrings([]byte(`{"note":"built by fade"}`), id); err == nil {
+		t.Error("a note naming a hex-letter user was accepted")
+	}
+}

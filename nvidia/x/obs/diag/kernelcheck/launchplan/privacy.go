@@ -1,12 +1,14 @@
 package launchplan
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/user"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -47,20 +49,43 @@ func (id Identity) residual(s string) string {
 	return ""
 }
 
+// hexPayload names the keys whose values are hex-encoded bytes (a write's
+// payload, a fill's pattern, a literal parameter field). Their decoded bytes
+// are scanned, since a host-built table can hold an ASCII path.
+var hexPayload = map[string]bool{"hex": true, "pattern_hex": true}
+
+// digest matches a sha256 digest, prefixed or bare. Digests are skipped:
+// a user name made of hex letters would otherwise match inside a random
+// digest now and then (SLICE1 §20.4).
+var digest = regexp.MustCompile(`(sha256:)?[0-9a-f]{64}`)
+
 // CheckStrings walks a JSON document and fails if any string in it, key or
-// value, names id. A bundle is never written with such a string: there is no
-// normalization to fall back on, so the check fails closed.
+// value, names id. Digests are skipped and hex payloads are decoded and
+// scanned as bytes (SLICE1 §20.4, what the residual check scans). A bundle
+// is never written with such a string: there is no normalization to fall
+// back on, so the check fails closed.
 func CheckStrings(raw []byte, id Identity) error {
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
 	}
 	var errs []error
-	var walk func(where string, v any)
-	walk = func(where string, v any) {
+	var walk func(where, key string, v any)
+	walk = func(where, key string, v any) {
 		switch v := v.(type) {
 		case string:
-			if n := id.residual(v); n != "" {
+			text := v
+			if hexPayload[key] {
+				b, err := hex.DecodeString(v)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("%s: %v", where, err))
+					return
+				}
+				text = string(b)
+			} else {
+				text = digest.ReplaceAllString(v, "")
+			}
+			if n := id.residual(text); n != "" {
 				errs = append(errs, fmt.Errorf("%s names %q", where, n))
 			}
 		case map[string]any:
@@ -68,15 +93,15 @@ func CheckStrings(raw []byte, id Identity) error {
 				if n := id.residual(k); n != "" {
 					errs = append(errs, fmt.Errorf("%s: key names %q", where, n))
 				}
-				walk(where+"."+k, x)
+				walk(where+"."+k, k, x)
 			}
 		case []any:
 			for i, x := range v {
-				walk(fmt.Sprintf("%s[%d]", where, i), x)
+				walk(fmt.Sprintf("%s[%d]", where, i), key, x)
 			}
 		}
 	}
-	walk("$", v)
+	walk("$", "", v)
 	return errors.Join(errs...)
 }
 
