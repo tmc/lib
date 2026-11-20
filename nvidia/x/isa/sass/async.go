@@ -679,8 +679,10 @@ const (
 // compare decides whether a read of width wr at r can touch a copy of
 // width wq at q, for threadIdx.x below threads.
 //
-// The ranges are disjoint if, for every pair of threads t and u,
-// r(t) - q(u) is at least wr or at most -wq. The CTA-uniform atoms are
+// The read touches [r, r+wr) and the copy [q, q+wq), so they share a
+// byte exactly when -wr < r - q < wq. The ranges are disjoint if, for
+// every pair of threads t and u, r(t) - q(u) is at least wq or at most
+// -wr. The CTA-uniform atoms are
 // shared by the two threads and cancel; tid and per-thread masks
 // contribute their ranges. Any other per-thread atom leaves the question
 // open.
@@ -712,7 +714,7 @@ func compare(r, q sym, wr, wq int, guarded bool, threads int, others bool) verdi
 		guarded = true
 	}
 	if len(d.terms) == 0 && !guarded {
-		if -int64(wq) < d.c && d.c < int64(wr) {
+		if -int64(wr) < d.c && d.c < int64(wq) {
 			return overlap
 		}
 	}
@@ -769,7 +771,9 @@ func compare(r, q sym, wr, wq int, guarded bool, threads int, others bool) verdi
 }
 
 // apartAll reports whether c plus any subset sum of bits plus any value
-// in [lo, hi] lies outside the window (-wq, wr) and well inside 32 bits.
+// in [lo, hi] lies outside the window (-wr, wq), where a read of wr bytes
+// at r and a copy of wq bytes at q = r - v share a byte, and well inside
+// 32 bits.
 func apartAll(c int64, bits []int64, lo, hi int64, wr, wq int) bool {
 	for set := 0; set < 1<<len(bits); set++ {
 		v := c
@@ -779,7 +783,7 @@ func apartAll(c int64, bits []int64, lo, hi int64, wr, wq int) bool {
 			}
 		}
 		l, h := v+lo, v+hi
-		if l <= math.MinInt32 || h >= math.MaxInt32 || h > -int64(wq) && l < int64(wr) {
+		if l <= math.MinInt32 || h >= math.MaxInt32 || h > -int64(wr) && l < int64(wq) {
 			return false
 		}
 	}
@@ -909,13 +913,14 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 				if final {
 					e.Waits++
 				}
-			case (op == "LDS" || op == "LDSM") && final && blind[b] != 0:
-				// Another thread may be on a different side of a
-				// divergent branch, issuing a copy this path never sees.
-				if open == nil {
+			case (op == "LDS" || op == "LDSM") && final:
+				if blind[b] != 0 && open == nil {
+					// Another thread may be on a different side of a
+					// divergent branch, issuing a copy this path never
+					// sees. The copies this path does see are still
+					// compared below: one may be a proven race.
 					open = &UnprovedWaitError{Function: g.Function, Copy: blind[b] - 1, Use: inst.Address}
 				}
-			case (op == "LDS" || op == "LDSM") && final && len(st.flights) > 0:
 				ops := splitOperands(inst.Operands)
 				r := symUnknown
 				if len(ops) > 1 {

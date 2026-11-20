@@ -2,6 +2,7 @@ package sass_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -176,6 +177,22 @@ func TestAsyncAddresses(t *testing.T) {
 .L_x_1:
         /*00c0*/                   EXIT ;
 `, "unproved"},
+		// The same, but the reading side also issues its own copy of the
+		// bytes it reads: that is a proven race, whatever the other side
+		// does.
+		{"own race beside a copy on the other side", head + `
+        /*0060*/                   ISETP.GE.AND P0, PT, R0, 0x40, PT ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5+0x4000], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+        /*00a0*/                   BRA ` + "`" + `(.L_x_1) ;
+.L_x_0:
+        /*00b0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00c0*/                   LDGDEPBAR ;
+        /*00d0*/                   LDS R8, [R5+0x8] ;
+.L_x_1:
+        /*00e0*/                   EXIT ;
+`, "missing"},
 		// A per-thread value from memory picks the tile.
 		{"loaded tile", head + `
         /*0060*/                   LDG.E R7, desc[UR6][R2.64] ;
@@ -225,5 +242,46 @@ func TestAsyncAddresses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAsyncWidths checks a copy and a read of different widths at a range
+// of offsets from one uniform base, in both orders: a read narrower than
+// the copy and one wider. They race exactly when their bytes meet.
+func TestAsyncWidths(t *testing.T) {
+	l := sass.ParamLayout{Base: 0x210, Size: 8, Params: ptrs(1)}
+	copies := []struct {
+		op    string
+		width int
+	}{{"LDGSTS.E", 4}, {"LDGSTS.E.64", 8}, {"LDGSTS.E.BYPASS.128", 16}}
+	reads := []struct {
+		op    string
+		width int
+	}{{"LDS.U8", 1}, {"LDS.U16", 2}, {"LDS", 4}, {"LDS.64", 8}, {"LDS.128", 16}}
+	for _, cp := range copies {
+		for _, rd := range reads {
+			for off := -20; off <= 20; off += 2 {
+				body := fmt.Sprintf(`
+        /*0000*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*0010*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR4, 0x400 ;
+        /*0030*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0040*/                   MOV R6, UR4 ;
+        /*0050*/                   %s [R6+0x40], desc[UR6][R2.64] ;
+        /*0060*/                   LDGDEPBAR ;
+        /*0070*/                   %s R8, [R6+%#x] ;
+        /*0080*/                   EXIT ;
+`, cp.op, rd.op, 0x40+off)
+				meet := off < cp.width && -off < rd.width
+				_, err := sass.ExtractEffects(parseListing(t, "k", body), l)
+				var mw *sass.MissingWaitError
+				switch {
+				case meet && !errors.As(err, &mw):
+					t.Errorf("%s at +0x40, %s at %+d: err = %v, want a missing wait", cp.op, rd.op, off, err)
+				case !meet && err != nil:
+					t.Errorf("%s at +0x40, %s at %+d: err = %v, want none", cp.op, rd.op, off, err)
+				}
+			}
+		}
 	}
 }
