@@ -41,3 +41,4 @@ Q30-verify-floor-from-runner	x/host/receipt/verify.go	o.MinBaseMean = q.Metric, 
 Q31-item-kind-unchecked	x/host/receipt/quality.go	if was, ok := numeric[id]; ok && was != isNum {	if false {
 Q32-worst-ties-unordered	x/host/receipt/quality.go	return strings.Compare(items[i], items[j])\n\t})	return 0\n\t})
 Q33-worst-tie-order-unchecked	x/host/receipt/quality.go	w == prev && it.Item <= prevItem {	w == prev && it.Item < prevItem && false {
+Q34-ntokens-unchecked	x/host/receipt/quality.go	if x.NTokens != nil && *x.NTokens <= 0 {	if false {

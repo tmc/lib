@@ -379,7 +379,10 @@ statistic is the mean over items of the change, candidate minus baseline.
    `exact_match` and `recall_at_k` are *bounded*: every score lies in
    `[0, 1]`.
 2. **Score files.** One JSON object per line, `{"item": ID, "score": X}`,
-   where ID is a string or a number. An item listed more than once (several
+   where ID is a string or a number. A line may also carry `"n_tokens": N`,
+   the positive number of tokens a per-token mean such as `mean_logprob`
+   averages; it is checked but does not yet enter the section. Any other
+   key is an error. An item listed more than once (several
    runs) is averaged. Both files must score the same items. `n` is the
    number of items. `base_scores_sha256` and `cand_scores_sha256` are the
    digests of the two files' bytes.

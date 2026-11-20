@@ -488,7 +488,9 @@ func SummarizePairedQuality(items []string, base, cand []float64, q *Quality) er
 }
 
 // readScores parses a score file: one JSON object per line,
-// {"item": ID, "score": X}, for one scored attempt at one item. ID is a
+// {"item": ID, "score": X}, for one scored attempt at one item, with an
+// optional "n_tokens": N, the positive count of tokens a per-token mean
+// such as mean_logprob was taken over; it is checked and not yet used. ID is a
 // string or a number, named by the number's JSON text; a file may not
 // use both the string "7" and the number 7. Blank lines are skipped. An
 // item may appear more than once (several runs); readScores returns each
@@ -507,11 +509,15 @@ func readScores(data []byte) (map[string][]float64, error) {
 		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
 		dec.DisallowUnknownFields()
 		var x struct {
-			Item  json.RawMessage `json:"item"`
-			Score *float64        `json:"score"`
+			Item    json.RawMessage `json:"item"`
+			Score   *float64        `json:"score"`
+			NTokens *int64          `json:"n_tokens"`
 		}
 		if err := dec.Decode(&x); err != nil {
 			return nil, fmt.Errorf("scores line %d: %w", line, err)
+		}
+		if x.NTokens != nil && *x.NTokens <= 0 {
+			return nil, fmt.Errorf("scores line %d: n_tokens=%d must be positive", line, *x.NTokens)
 		}
 		if x.Score == nil || math.IsNaN(*x.Score) || math.IsInf(*x.Score, 0) {
 			return nil, fmt.Errorf("scores line %d: need a finite score", line)

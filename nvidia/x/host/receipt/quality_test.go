@@ -457,6 +457,30 @@ func TestScoreFileItems(t *testing.T) {
 	}
 }
 
+// TestScoreFileTokens checks that a score file may give each attempt's
+// token count, which must be positive, and that other keys are refused.
+func TestScoreFileTokens(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name, line, err string
+	}{
+		{"n_tokens", `{"item":"a","score":-1.5,"n_tokens":12}`, ""},
+		{"zero n_tokens", `{"item":"a","score":-1.5,"n_tokens":0}`, "n_tokens=0 must be positive"},
+		{"fractional n_tokens", `{"item":"a","score":-1.5,"n_tokens":1.5}`, "n_tokens"},
+		{"unknown key", `{"item":"a","score":-1.5,"tokens":12}`, "unknown field"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := []byte(tt.line + "\n")
+			q := newQuality(receipt.MetricMeanLogprob, 0, 100, 0.01, f, f)
+			_, err := (receipt.ScoreFiles{Base: f, Cand: f}).RunQuality(ctx, &receipt.Receipt{Quality: q})
+			if tt.err == "" && err != nil || tt.err != "" && (err == nil || !strings.Contains(err.Error(), tt.err)) {
+				t.Fatalf("RunQuality = %v, want error %q", err, tt.err)
+			}
+		})
+	}
+}
+
 // qualityRunner is matchingRunner plus a QualityRunner.
 type qualityRunner struct {
 	fakeRunner
