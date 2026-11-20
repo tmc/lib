@@ -403,14 +403,15 @@ func TestCalibK4SMCountMapping(t *testing.T) {
 		}
 	}
 
-	// Spin-hang variant: passes at SM=188, hits DetHang watchdog at SM=48.
+	// Unannotated spin variant (SM_SPIN_HANG=1): passes at SM=188, recognized as
+	// DetSpinStuck (tier-2 watch-set recognizer) at SM=48.
 	hang188, err := EvalK4(ctx, wHang, tape188)
 	if err != nil || hang188.Status != hostemu.DetOK || hang188.FP64Err != nil {
-		t.Fatalf("hang K4 at SM=188: err=%v status=%v fp64=%v", err, hang188.Status, hang188.FP64Err)
+		t.Fatalf("spin K4 at SM=188: err=%v status=%v fp64=%v", err, hang188.Status, hang188.FP64Err)
 	}
 	hang48, err := EvalK4(ctx, wHang, tape48)
-	if err != nil || hang48.Status != hostemu.DetHang {
-		t.Fatalf("hang K4 at SM=48: err=%v status=%v, want DetHang", err, hang48.Status)
+	if err != nil || hang48.Status != hostemu.DetSpinStuck {
+		t.Fatalf("spin K4 at SM=48: err=%v status=%v, want spin_stuck", err, hang48.Status)
 	}
 
 	// Fixed K4 passes at BOTH SM=188 and SM=48 with 0 hazards.
@@ -630,5 +631,121 @@ func TestCalibS2SpinUntilAndK6(t *testing.T) {
 			t.Fatalf("K6 annotated replay %d diverged: err=%v status=%v out=%d steps=%d hash=%#x hazards=%d",
 				i, err, rep.Status, v, rep.Steps, rep.ScheduleHash, len(rep.Hazards))
 		}
+	}
+}
+
+// TestCalibS3SpinStuckAndK7 verifies S3 tier-2 watch-set recognition:
+//   - Unannotated K4-spin (SM_SPIN_HANG=1) reports DetSpinStuck + HazardSpinStuck
+//     at SMCount=48 (replaying 100/100 identically) and DetOK + FP64 at SMCount=188,
+//     while annotated K4-spin-until (SM_SPIN_UNTIL=1) stays exact DetDeadlock.
+//   - K7 counter-bounded retry loop (1,000 unreachable polls + correct fallback)
+//     finishes cleanly as DetOK (never DetSpinStuck or DetDeadlock), matches FP64,
+//     reports 0 hazards, and replays 100/100 identically.
+func TestCalibS3SpinStuckAndK7(t *testing.T) {
+	t.Parallel()
+	wK4SpinHang := compileOrSkip(t, K4DetKernel(false, true, 4096, true))
+	wK4SpinUntil := compileOrSkip(t, K4SpinUntilDetKernel(false, 4096, true))
+	wK7 := compileOrSkip(t, K7DetKernel(4096, true))
+	ctx := context.Background()
+
+	tape188 := []byte{0, 0, 0}
+	tape48 := []byte{0, 0, 1}
+
+	// 1. Unannotated K4-spin (SM_SPIN_HANG=1) at SM=188 passes, at SM=48 -> DetSpinStuck.
+	ok188, err := EvalK4WithConfig(ctx, wK4SpinHang, K4Config{MaxSteps: 200000}, tape188)
+	if err != nil || ok188.Status != hostemu.DetOK || ok188.FP64Err != nil || len(ok188.Hazards) != 0 {
+		t.Fatalf("K4 unannotated spin at SM=188: err=%v status=%v fp64=%v hazards=%d",
+			err, ok188.Status, ok188.FP64Err, len(ok188.Hazards))
+	}
+	stuck48, err := EvalK4WithConfig(ctx, wK4SpinHang, K4Config{MaxSteps: 200000}, tape48)
+	if err != nil {
+		t.Fatalf("K4 unannotated spin at SM=48: %v", err)
+	}
+	if stuck48.Status != hostemu.DetSpinStuck {
+		t.Fatalf("K4 unannotated spin at SM=48: status=%v, want spin_stuck", stuck48.Status)
+	}
+	var hasSpinStuckHazard bool
+	for _, h := range stuck48.Hazards {
+		if h.Kind == hostemu.HazardSpinStuck {
+			hasSpinStuckHazard = true
+		}
+	}
+	if !hasSpinStuckHazard {
+		t.Fatalf("K4 unannotated spin at SM=48 reported no HazardSpinStuck: %+v", stuck48.Hazards)
+	}
+	for i := range 100 {
+		rep, err := EvalK4WithConfig(ctx, wK4SpinHang, K4Config{MaxSteps: 200000}, tape48)
+		if err != nil || rep.Status != hostemu.DetSpinStuck || rep.Steps != stuck48.Steps || rep.ScheduleHash != stuck48.ScheduleHash {
+			t.Fatalf("K4-spin-stuck replay %d diverged: err=%v status=%v steps=%d hash=%#x",
+				i, err, rep.Status, rep.Steps, rep.ScheduleHash)
+		}
+	}
+
+	// Confirm annotated K4-spin-until remains exact DetDeadlock with invariant Steps.
+	dead200k, err := EvalK4WithConfig(ctx, wK4SpinUntil, K4Config{MaxSteps: 200000}, tape48)
+	if err != nil || dead200k.Status != hostemu.DetDeadlock {
+		t.Fatalf("K4-spin-until(200k): err=%v status=%v, want deadlock", err, dead200k.Status)
+	}
+	dead10m, err := EvalK4WithConfig(ctx, wK4SpinUntil, K4Config{MaxSteps: 10000000}, tape48)
+	if err != nil || dead10m.Status != hostemu.DetDeadlock || dead10m.Steps != dead200k.Steps {
+		t.Fatalf("K4-spin-until(10M): err=%v status=%v steps=%d want %d", err, dead10m.Status, dead10m.Steps, dead200k.Steps)
+	}
+	t.Logf("S3_K4_SPIN_STUCK sm188=%v unann_sm48=%v unann_steps=%d unann_hash=%#x detail=%q ann_sm48=%v ann_steps_200k=%d ann_steps_10m=%d",
+		ok188.Status, stuck48.Status, stuck48.Steps, stuck48.ScheduleHash, stuck48.Hazards[0].Detail,
+		dead200k.Status, dead200k.Steps, dead10m.Steps)
+
+	// 2. K7 counter-bounded retry negative controls (across and well beyond M=2048):
+	//   - max_retries in {1000, 2047, 2049, 2065, 10000} with sufficient MaxSteps -> DetOK + exact FP64 + 0 hazards + 100/100 replay.
+	//   - max_retries=10000 (tight MaxSteps=10000) and max_retries=1_000_000 (MaxSteps=200000) -> DetHang + 0 hazards (NEVER DetSpinStuck).
+	for _, tc := range []struct {
+		name       string
+		gridX      int
+		maxRetries int
+		maxSteps   int
+		wantStatus hostemu.DetStatus
+	}{
+		{"r1000_g1", 1, 1000, 200000, hostemu.DetOK},
+		{"r1000_g2", 2, 1000, 200000, hostemu.DetOK},
+		{"r2047_g2", 2, 2047, 200000, hostemu.DetOK},
+		{"r2049_g2", 2, 2049, 200000, hostemu.DetOK},
+		{"r2065_g2", 2, 2065, 200000, hostemu.DetOK},
+		{"r10000_g2", 2, 10000, 200000, hostemu.DetOK},
+		{"r10000_tight", 2, 10000, 10000, hostemu.DetHang},
+		{"r1000000_hang", 2, 1000000, 200000, hostemu.DetHang},
+	} {
+		cfg := K7Config{N: 32, MaxRetries: tc.maxRetries, GridX: tc.gridX, MaxSteps: tc.maxSteps, Timeout: 15 * time.Second}
+		first, err := EvalK7CounterBoundedRetry(ctx, wK7, cfg, nil)
+		if err != nil {
+			t.Fatalf("EvalK7(%s): %v", tc.name, err)
+		}
+		if first.Status == hostemu.DetSpinStuck || first.Status == hostemu.DetDeadlock {
+			t.Fatalf("K7(%s) soundness violation: got %v (must NEVER be spin_stuck/deadlock)", tc.name, first.Status)
+		}
+		if first.Status != tc.wantStatus {
+			t.Fatalf("K7(%s): status=%v want %v (steps=%d diag=%q)", tc.name, first.Status, tc.wantStatus, first.Steps, first.Diagnostic)
+		}
+		if len(first.Hazards) != 0 {
+			t.Fatalf("K7(%s): unexpected hazards=%+v, want 0", tc.name, first.Hazards)
+		}
+		if tc.wantStatus == hostemu.DetOK && first.FP64Err != nil {
+			t.Fatalf("K7(%s): FP64 mismatch: %v", tc.name, first.FP64Err)
+		}
+		// 100/100 deterministic replay for all DetOK cases and tight DetHang; 10x for 200k-step 1e6 case to stay fast.
+		reps := 100
+		if tc.maxRetries >= 1000000 {
+			reps = 10
+		}
+		for i := range reps {
+			rep, err := EvalK7CounterBoundedRetry(ctx, wK7, cfg, nil)
+			if err != nil || rep.Status != first.Status || rep.Steps != first.Steps || rep.ScheduleHash != first.ScheduleHash || len(rep.Hazards) != 0 {
+				t.Fatalf("K7(%s) replay %d diverged: err=%v status=%v steps=%d hash=%#x hazards=%d",
+					tc.name, i, err, rep.Status, rep.Steps, rep.ScheduleHash, len(rep.Hazards))
+			}
+			if tc.wantStatus == hostemu.DetOK && rep.FP64Err != nil {
+				t.Fatalf("K7(%s) replay %d FP64 mismatch: %v", tc.name, i, rep.FP64Err)
+			}
+		}
+		t.Logf("S3_K7_RETRY case=%s grid=%d retries=%d max_steps=%d status=%v steps=%d hash=%#x hazards=%d diag=%q replay=%d/%d",
+			tc.name, tc.gridX, tc.maxRetries, tc.maxSteps, first.Status, first.Steps, first.ScheduleHash, len(first.Hazards), first.Diagnostic, reps, reps)
 	}
 }

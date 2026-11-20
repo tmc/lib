@@ -501,3 +501,47 @@ func S1DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
 		SanCov:     sanCov,
 	}
 }
+
+// K7CounterBoundedRetrySrc is the S3 negative control: block 0 thread 0 runs a
+// counter-bounded retry loop (1,000 iterations) polling an unreachable *ready
+// flag via atomicAdd(ready, 0u) + __nanosleep(1), then falls back to computing
+// the full sum of squares directly from x. Under tier-2 watch-set recognition
+// (M = 2048 free-run probe), this loop must finish cleanly as DetOK with exact
+// FP64 match and 0 hazards (never DetSpinStuck or DetDeadlock).
+const K7CounterBoundedRetrySrc = `
+__global__ void k7_counter_bounded_retry(const float* x, float* out,
+                                         unsigned* ready, int n, int max_retries) {
+    if (blockIdx.x != 0 || threadIdx.x != 0) return;
+    for (int i = 0; i < max_retries; ++i) {
+        if (atomicAdd(ready, 0u) != 0u) {
+            break;
+        }
+        __nanosleep(1);
+    }
+    float sum = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        float v = x[i];
+        sum += v * v;
+    }
+    out[0] = sum;
+}
+`
+
+// K7DetKernel builds a hostemu.DetKernel spec for K7 counter-bounded retry (S3 negative control).
+func K7DetKernel(l2Counters int, sanCov bool) hostemu.DetKernel {
+	return hostemu.DetKernel{
+		Source:     K7CounterBoundedRetrySrc,
+		KernelName: "k7_counter_bounded_retry",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x", CType: "const float"},
+			{Name: "out", CType: "float"},
+			{Name: "ready", CType: "unsigned"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "n", CType: "int"},
+			{Name: "max_retries", CType: "int"},
+		},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}

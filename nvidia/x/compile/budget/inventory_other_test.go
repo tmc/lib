@@ -957,7 +957,7 @@ var miscSites = map[string]site{
 	"nvidia/x/nn/hostemu/cudahostemu.h":           {n: 1, skip: "not a kernel: the header #defines __global__ away for host emulation"},
 	"nvidia/x/nn/hostemu/detsched.h":              {n: 2, skip: "not a kernel: the header #ifndef/#define's __global__ away for host fiber emulation"},
 	"nvidia/x/nn/hostemu/detsched.go":             {n: 1, skip: "not a kernel: doc comment on DetKernel.KernelName, not compiled"},
-	"nvidia/x/cmd/internal/kernelfuzz/kernels.go": {n: 7, skip: "host-only: emulator: calibration kernels compiled only by hostemu/detsched on CPU, never for a device"},
+	"nvidia/x/cmd/internal/kernelfuzz/kernels.go": {n: 8, skip: "host-only: emulator: calibration kernels compiled only by hostemu/detsched on CPU, never for a device"},
 	"examples/nvidia/kernelharness/tasks.go":      {n: 4, units: []string{"kernelharness/axpby", "kernelharness/relu_axpby", "kernelharness/rsqrt_scale"}}, // the fourth, KernelABI, is a signature printed for users, never compiled
 
 	"nvidia/x/cmd/cudabind/doc.go":                         {n: 3, skip: "not a kernel: in doc comments, not compiled"},

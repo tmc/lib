@@ -17,6 +17,7 @@ import (
 type EvalOutcome struct {
 	FP64Err      error
 	Status       hostemu.DetStatus
+	Diagnostic   string
 	Hazards      []hostemu.DetHazard
 	ScheduleHash uint64
 	Steps        uint64
@@ -460,6 +461,85 @@ func EvalK6LongButLive(ctx context.Context, w *hostemu.DetWorker, cfg K6Config, 
 		out.FP64Err = fmt.Errorf("k6 output mismatch: got %d want %d", got, cfg.TargetIters)
 	}
 	return out, got, nil
+}
+
+// K7Config configures evaluation of the K7 counter-bounded retry kernel (S3
+// negative control).
+type K7Config struct {
+	N          int
+	MaxRetries int
+	GridX      int
+	MaxSteps   int
+	Timeout    time.Duration
+}
+
+// EvalK7CounterBoundedRetry runs one tape against a compiled K7 worker and
+// compares its fallback sum-of-squares output against RefSumSqFP64.
+func EvalK7CounterBoundedRetry(ctx context.Context, w *hostemu.DetWorker, cfg K7Config, raw []byte) (*EvalOutcome, error) {
+	if cfg.N <= 0 {
+		cfg.N = 32
+	}
+	if cfg.MaxRetries <= 0 {
+		cfg.MaxRetries = 1000
+	}
+	if cfg.GridX <= 0 {
+		cfg.GridX = 2
+	}
+	if cfg.MaxSteps <= 0 {
+		cfg.MaxSteps = 200000
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 10 * time.Second
+	}
+
+	t := fuzztape.New(raw)
+	x := make([]float32, cfg.N)
+	for i := range x {
+		x[i] = float32((i%7)+1) * 0.5
+	}
+	sched := remainingSubTape(t, raw)
+
+	rctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	res, err := w.Run(rctx, hostemu.DetLaunch{
+		Grid:     hostemu.Dim3{X: cfg.GridX, Y: 1, Z: 1},
+		Block:    hostemu.Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:  48,
+		MaxSteps: cfg.MaxSteps,
+		Tape:     sched,
+		Scalars:  []uint64{uint64(cfg.N), uint64(cfg.MaxRetries)},
+		Buffers: [][]byte{
+			Float32sToBytes(x),
+			hostemu.Poison(4), // *out
+			make([]byte, 4),   // *ready = 0 (never set)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	advanceSubTape(t, res.TapeUsed, res.TapeOverrun)
+
+	out := &EvalOutcome{
+		Status:       res.Status,
+		Diagnostic:   res.Diagnostic,
+		Hazards:      res.Hazards,
+		ScheduleHash: res.ScheduleHash,
+		Steps:        res.Steps,
+		TapeUsed:     res.TapeUsed,
+		TapeOverrun:  res.TapeOverrun,
+		L1:           res.L1,
+		L2:           res.L2,
+		SMCount:      48,
+		GridX:        cfg.GridX,
+	}
+	if res.Status != hostemu.DetOK {
+		out.FP64Err = fmt.Errorf("launch status %v", res.Status)
+		return out, nil
+	}
+	got := BytesToFloat32s(res.Buffers[1])
+	want := RefSumSqFP64(x)
+	out.FP64Err = CompareFP64(got, want, Tolerance{Atol: 1e-3, Rtol: 1e-4})
+	return out, nil
 }
 
 // StatefulSUT and StatefulRef demonstrate fuzztape/model differential checking
