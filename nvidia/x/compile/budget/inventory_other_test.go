@@ -978,7 +978,7 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/cudaprof/probe.go":                               {n: 1, units: []string{"cudaprof/probe"}},
 	"nvidia/x/cmd/cudaprof/view.go":                                {n: 3, skip: "not a kernel: in comments, strings and a regexp that classify user source, not compiled"},
 	"nvidia/x/cmd/internal/emuconf/family1_run.go":                 {n: 10, skip: "test-only: Family 1 per-instruction emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
-	"nvidia/x/cmd/internal/emuconf/family2_litmus.go":              {n: 19, skip: "test-only: Family 2 memory-model litmus emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
+	"nvidia/x/cmd/internal/emuconf/family2_litmus.go":              {n: 20, skip: "test-only: Family 2 memory-model litmus emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
 	"nvidia/x/cmd/internal/emuconf/family3_kernels.go":             {n: 16, skip: "test-only: Family 3 whole-kernel emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
 
 	"nvidia/x/cuda/cudatest/litmus.cu":           {n: 2, units: []string{"cudalitmus/litmus"}},

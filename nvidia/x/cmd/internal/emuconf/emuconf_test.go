@@ -143,7 +143,7 @@ func TestFamily2HostAndPlants(t *testing.T) {
 
 	detPath, hasDet := DetschedPath()
 	dir := t.TempDir()
-	const trials = 48
+	const trials = 64
 
 	baseThreads, err := RunFamily2Host(ctx, filepath.Join(dir, "threads"), RuntimeHostemuThreads, detPath, trials, nil)
 	if err != nil {
@@ -210,12 +210,24 @@ func TestFamily2HostAndPlants(t *testing.T) {
 	}
 	// Strong detection-power assertions for plants that MUST be caught deterministically.
 	mustCatch := []string{
-		"L20|" + RuntimeHostemuThreads,
-		"L20|" + RuntimeHostemuFibers,
-		"L24|" + RuntimeHostemuThreads,
-		"L24|" + RuntimeHostemuFibers,
-		"L24|" + RuntimeHostemuHazard, // P-HAZARD-BARRIER-EPOCH
-		"L25|" + RuntimeHostemuHazard, // P-HAZARD-SMEM-SUPPRESS
+		"L01|" + RuntimeHostemuThreads, // P-SERIAL-BLOCKS-HOSTEMU
+		"L01|" + RuntimeHostemuFibers,  // P-SERIAL-BLOCKS-HOSTEMU
+		"L02|" + RuntimeHostemuThreads, // P-SERIAL-BLOCKS-HOSTEMU
+		"L02|" + RuntimeHostemuFibers,  // P-SERIAL-BLOCKS-HOSTEMU
+		"L05|" + RuntimeHostemuThreads, // P-SERIAL-BLOCKS-HOSTEMU
+		"L05|" + RuntimeHostemuFibers,  // P-SERIAL-BLOCKS-HOSTEMU
+		"L20|" + RuntimeHostemuThreads, // P-ATOMIC-LOST
+		"L20|" + RuntimeHostemuFibers,  // P-ATOMIC-LOST
+		"L21|" + RuntimeHostemuThreads, // P-ATOMIC-LOST (NormReset)
+		"L21|" + RuntimeHostemuFibers,  // P-ATOMIC-LOST (NormReset)
+		"L22|" + RuntimeHostemuThreads, // P-ATOMIC-LOST (NormReset)
+		"L22|" + RuntimeHostemuFibers,  // P-ATOMIC-LOST (NormReset)
+		"L24|" + RuntimeHostemuThreads, // P-BARRIER-REORDER-HOSTEMU
+		"L24|" + RuntimeHostemuFibers,  // P-BARRIER-REORDER-HOSTEMU
+		"L24|" + RuntimeHostemuHazard,  // P-HAZARD-BARRIER-EPOCH
+		"L25|" + RuntimeHostemuThreads, // P-SMEM-PER-WARP-HOSTEMU
+		"L25|" + RuntimeHostemuFibers,  // P-SMEM-PER-WARP-HOSTEMU
+		"L25|" + RuntimeHostemuHazard,  // P-HAZARD-SMEM-SUPPRESS
 	}
 	if hasDet {
 		mustCatch = append(mustCatch,
@@ -227,6 +239,10 @@ func TestFamily2HostAndPlants(t *testing.T) {
 			"L06|"+RuntimeDetsched, // P-ACQREL-DROP-DETSCHED
 			"L07|"+RuntimeDetsched, // P-VC-SCOPE-BLIND-DETSCHED
 			"L08|"+RuntimeDetsched, // P-ACQREL-DROP-DETSCHED
+			"L09|"+RuntimeDetsched, // P-MORALLY-STRONG-DROP-DETSCHED
+			"L10|"+RuntimeDetsched, // P-MORALLY-STRONG-DROP-DETSCHED
+			"L12|"+RuntimeDetsched, // P-MORALLY-STRONG-DROP-DETSCHED
+			"L14|"+RuntimeDetsched, // P-MORALLY-STRONG-DROP-DETSCHED
 			"L16|"+RuntimeDetsched, // P-COH-READ-DETSCHED (CoRR)
 			"L17|"+RuntimeDetsched, // P-COH-READ-DETSCHED (CoRW)
 			"L18|"+RuntimeDetsched, // P-COH-READ-DETSCHED (CoWR)

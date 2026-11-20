@@ -14,12 +14,13 @@ import (
 // PlantSpec describes one planted emulator bug applied strictly to a scratch
 // copy of an emulator header. Owned headers in the repository are never edited.
 type PlantSpec struct {
-	ID      string
-	RowIDs  []string
-	Runtime string // RuntimeHostemuThreads, RuntimeHostemuFibers, RuntimeDetsched, or "cudahostemu" (both)
-	Header  string // "cudahostemu.h" or "detsched.h"
-	Desc    string
-	Patches []HeaderPatch
+	ID                   string
+	RowIDs               []string
+	Runtime              string // RuntimeHostemuThreads, RuntimeHostemuFibers, RuntimeDetsched, or "cudahostemu" (both)
+	Header               string // "cudahostemu.h" or "detsched.h"
+	Desc                 string
+	CheckContainmentDrop bool // true only when a dominant baseline outcome vanishing is a genuine catch (never for fence-drop plants)
+	Patches              []HeaderPatch
 }
 
 // HeaderPatch is an exact single-site text replacement in a scratch header copy.
@@ -335,11 +336,12 @@ var PlantCatalog = []PlantSpec{
 		},
 	},
 	{
-		ID:      "P-ATOMIC-LOST",
-		RowIDs:  []string{"F1-ATOMICS", "L20", "F3-ATOMIC"},
-		Runtime: "cudahostemu",
-		Header:  "cudahostemu.h",
-		Desc:    "drop mutex and split read-modify-write in atomicAdd so concurrent updates are lost",
+		ID:                   "P-ATOMIC-LOST",
+		RowIDs:               []string{"F1-ATOMICS", "L20", "L21", "L22", "F3-ATOMIC"},
+		Runtime:              "cudahostemu",
+		Header:               "cudahostemu.h",
+		Desc:                 "drop mutex and split read-modify-write in atomicAdd so concurrent updates are lost",
+		CheckContainmentDrop: true,
 		Patches: []HeaderPatch{{
 			Target: "template <typename T> T atomicAdd(T* p, T v) {\n" +
 				"    eg_emu_sched_point();\n" +
@@ -385,7 +387,7 @@ var PlantCatalog = []PlantSpec{
 	},
 	{
 		ID:      "P-FENCE-DROP-HOSTEMU",
-		RowIDs:  []string{"L04", "L11"},
+		RowIDs:  []string{"L04", "L11", "L15"},
 		Runtime: "cudahostemu",
 		Header:  "cudahostemu.h",
 		Desc:    "drop __threadfence() (replace seq_cst fence with no-op)",
@@ -403,6 +405,34 @@ var PlantCatalog = []PlantSpec{
 		Patches: []HeaderPatch{{
 			Target:      "inline void __syncthreads() {\n    eg_emu_sched_point();",
 			Replacement: "inline void __syncthreads() {\n    eg_emu_sched_point();\n    if (threadIdx.x == 0) std::this_thread::sleep_for(std::chrono::microseconds(2000));\n    return; // planted: premature barrier release",
+		}},
+	},
+	{
+		ID:                   "P-SMEM-PER-WARP-HOSTEMU",
+		RowIDs:               []string{"L25"},
+		Runtime:              "cudahostemu",
+		Header:               "cudahostemu.h",
+		Desc:                 "isolate keyed __shared__ storage per warp instead of per CTA so cross-warp smem writes are invisible",
+		CheckContainmentDrop: true,
+		Patches: []HeaderPatch{{
+			Target: "template <class A> A* eg_emu_keyed_shared(const char* key, unsigned char fill = 0) {\n" +
+				"    return (A*)eg_emu_cur_block->get(key, sizeof(A), fill);\n" +
+				"}",
+			Replacement: "template <class A> A* eg_emu_keyed_shared(const char* key, unsigned char fill = 0) {\n" +
+				"    return (A*)eg_emu_cur_block->get(std::string(key) + \":w\" + std::to_string(threadIdx.x / 32), sizeof(A), fill); // planted: per-warp smem\n" +
+				"}",
+		}},
+	},
+	{
+		ID:                   "P-SERIAL-BLOCKS-HOSTEMU",
+		RowIDs:               []string{"L01", "L02", "L05"},
+		Runtime:              "cudahostemu",
+		Header:               "cudahostemu.h",
+		Desc:                 "disable EG_EMU_CONCURRENT in eg_emu_run so blocks execute serially in grid order instead of concurrently",
+		CheckContainmentDrop: true,
+		Patches: []HeaderPatch{{
+			Target:      "    if (EG_EMU_CONCURRENT && cluster == 1) {",
+			Replacement: "    if (false && EG_EMU_CONCURRENT && cluster == 1) { // planted: serialize blocks",
 		}},
 	},
 
@@ -540,6 +570,27 @@ var PlantCatalog = []PlantSpec{
 			Target: "    uint64_t key = eg_det_mix64(kind, site_a);",
 			Replacement: "    if (kind == EG_DET_HAZARD_GLOBAL_RACE || kind == EG_DET_HAZARD_SHARED_RACE) return; // planted: suppressed race detector\n" +
 				"    uint64_t key = eg_det_mix64(kind, site_a);",
+		}},
+	},
+	{
+		ID:      "P-MORALLY-STRONG-DROP-DETSCHED",
+		RowIDs:  []string{"L09", "L10", "L12", "L14"},
+		Runtime: RuntimeDetsched,
+		Header:  "detsched.h",
+		Desc:    "drop PTX morally-strong classification in eg_det_morally_strong so race-free relaxed.gpu atomics falsely flag data races",
+		Patches: []HeaderPatch{{
+			Target: "inline bool eg_det_morally_strong(bool atomic_a, int scope_a, int block_a, int fiber_a,\n" +
+				"                                  bool atomic_b, int scope_b, int block_b, int fiber_b) {\n" +
+				"    if (!atomic_a || !atomic_b) return false;\n" +
+				"    return eg_det_scope_covers(scope_a, block_a, fiber_a, block_b, fiber_b) &&\n" +
+				"           eg_det_scope_covers(scope_b, block_b, fiber_b, block_a, fiber_a);\n" +
+				"}",
+			Replacement: "inline bool eg_det_morally_strong(bool atomic_a, int scope_a, int block_a, int fiber_a,\n" +
+				"                                  bool atomic_b, int scope_b, int block_b, int fiber_b) {\n" +
+				"    (void)atomic_a; (void)scope_a; (void)block_a; (void)fiber_a;\n" +
+				"    (void)atomic_b; (void)scope_b; (void)block_b; (void)fiber_b;\n" +
+				"    return false; // planted: drop morally-strong atomic exemption\n" +
+				"}",
 		}},
 	},
 	// --- hazard.h plants (cudahostemu-hazard sanitizer) ---

@@ -299,39 +299,127 @@ func RunFamily2Host(ctx context.Context, dir, runtimeName, detschedPath string, 
 	}
 	binPath := filepath.Join(dir, "f2_host")
 
-	args := []string{"-std=c++20", "-O1", "-w", "-I", dir}
+	baseArgs := []string{"-std=c++20", "-O1", "-w", "-I", dir}
 	switch runtimeName {
 	case RuntimeHostemuThreads:
-		args = append(args, "-pthread", "-DEG_EMU_CONCURRENT=1", "-DEG_EMU_SCHED_POINTS=1")
+		baseArgs = append(baseArgs, "-pthread", "-DEG_EMU_CONCURRENT=1", "-DEG_EMU_SCHED_POINTS=1")
 	case RuntimeHostemuFibers:
-		args = append(args, "-pthread", "-DEG_EMU_CONCURRENT=1", "-DEG_EMU_SCHED_POINTS=1", "-DEG_EMU_FIBERS=1")
+		baseArgs = append(baseArgs, "-pthread", "-DEG_EMU_CONCURRENT=1", "-DEG_EMU_SCHED_POINTS=1", "-DEG_EMU_FIBERS=1")
 	case RuntimeDetsched:
 		if detschedPath == "" {
 			return nil, fmt.Errorf("detsched.h path required for runtime %s", runtimeName)
 		}
-		args = append(args, "-DEMUCONF_DETSCHED=1")
+		baseArgs = append(baseArgs, "-DEMUCONF_DETSCHED=1")
 	default:
 		return nil, fmt.Errorf("unsupported Family 2 runtime %q", runtimeName)
 	}
-	args = append(args, "-o", binPath, ccPath)
-
-	compile := exec.CommandContext(ctx, cxx, args...)
-	compile.WaitDelay = time.Second
-	if out, err := compile.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("compile f2 %s: %v\n%s", runtimeName, err, out)
+	compileOne := func(outBin string, extra ...string) error {
+		args := append(slices.Clone(baseArgs), extra...)
+		args = append(args, "-o", outBin, ccPath)
+		compile := exec.CommandContext(ctx, cxx, args...)
+		compile.WaitDelay = time.Second
+		if out, err := compile.CombinedOutput(); err != nil {
+			return fmt.Errorf("compile f2 %s: %v\n%s", runtimeName, err, out)
+		}
+		return nil
+	}
+	runOne := func(bin string, n int, ids []string) (map[string]LitmusRunResult, error) {
+		runArgs := []string{strconv.Itoa(n)}
+		if len(ids) > 0 {
+			runArgs = append(runArgs, ","+strings.Join(ids, ",")+",")
+		}
+		cmd := exec.CommandContext(ctx, bin, runArgs...)
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("run f2 %s: %v\n%s", runtimeName, err, out)
+		}
+		return parseLitmusOutput(string(out), runtimeName == RuntimeDetsched)
 	}
 
-	runArgs := []string{strconv.Itoa(trials)}
-	if len(filterIDs) > 0 {
-		runArgs = append(runArgs, ","+strings.Join(filterIDs, ",")+",")
+	if err := compileOne(binPath); err != nil {
+		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, binPath, runArgs...)
-	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("run f2 %s: %v\n%s", runtimeName, err, out)
+	if runtimeName == RuntimeDetsched || trials < 16 {
+		return runOne(binPath, trials, filterIDs)
 	}
-	return parseLitmusOutput(string(out), runtimeName == RuntimeDetsched)
+
+	// For cudahostemu runtimes, exercise both hostemu.Schedule arms on
+	// cross-CTA ordering tests (L01..L19): Concurrent+Points (half) and
+	// Concurrent+Points+StallBlock=0 (half). Keep full concurrent contention on
+	// L20..L25 (RMW atomicity, NormReset, intra-CTA smem).
+	wantIDs := filterIDs
+	if len(wantIDs) == 0 {
+		wantIDs = make([]string, 0, len(LitmusCatalog))
+		for _, s := range LitmusCatalog {
+			wantIDs = append(wantIDs, s.ID)
+		}
+	}
+	var orderIDs, otherIDs []string
+	for _, id := range wantIDs {
+		if isMultiCTAOrderLitmus(id) {
+			orderIDs = append(orderIDs, id)
+		} else {
+			otherIDs = append(otherIDs, id)
+		}
+	}
+	merged := make(map[string]LitmusRunResult)
+	if len(otherIDs) > 0 {
+		r, err := runOne(binPath, trials, otherIDs)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range r {
+			merged[k] = v
+		}
+	}
+	if len(orderIDs) > 0 {
+		half := trials / 2
+		rA, err := runOne(binPath, half, orderIDs)
+		if err != nil {
+			return nil, err
+		}
+		stallBin := filepath.Join(dir, "f2_host_stall0")
+		if err := compileOne(stallBin, "-DEG_EMU_STALL_BLOCK=0"); err != nil {
+			return nil, err
+		}
+		rB, err := runOne(stallBin, trials-half, orderIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range orderIDs {
+			a, okA := rA[id]
+			b, okB := rB[id]
+			if !okA && !okB {
+				continue
+			}
+			if a.Unsupported != "" {
+				merged[id] = a
+				continue
+			}
+			m := LitmusRunResult{
+				ID:        id,
+				Trials:    a.Trials + b.Trials,
+				Histogram: make(map[string]int64),
+			}
+			for k, v := range a.Histogram {
+				m.Histogram[k] += v
+			}
+			for k, v := range b.Histogram {
+				m.Histogram[k] += v
+			}
+			merged[id] = m
+		}
+	}
+	return merged, nil
+}
+
+func isMultiCTAOrderLitmus(id string) bool {
+	if !strings.HasPrefix(id, "L") {
+		return false
+	}
+	n, err := strconv.Atoi(id[1:])
+	return err == nil && n >= 1 && n <= 19
 }
 
 func parseLitmusOutput(out string, hasVC bool) (map[string]LitmusRunResult, error) {
@@ -715,7 +803,7 @@ func RunFamily2Plants(ctx context.Context, dir, detschedPath string, trials int,
 					}
 					br := base[rid]
 					gr := got[rid]
-					caught, detail := isLitmusPlantCaught(spec, br, gr)
+					caught, detail := isLitmusPlantCaught(spec, pl, br, gr)
 					dp := DetectionPower{
 						PlantID:       pl.ID,
 						PlantCompiled: true,
@@ -746,7 +834,7 @@ func lookupLitmusSpec(id string) (LitmusSpec, bool) {
 	return LitmusSpec{}, false
 }
 
-func isLitmusPlantCaught(spec LitmusSpec, base, planted LitmusRunResult) (bool, string) {
+func isLitmusPlantCaught(spec LitmusSpec, plant *PlantSpec, base, planted LitmusRunResult) (bool, string) {
 	// 1. Forbidden outcome newly observed under the planted bug.
 	for _, f := range spec.ForbiddenOutcome {
 		if planted.Histogram[f] > 0 && base.Histogram[f] == 0 {
@@ -769,6 +857,29 @@ func isLitmusPlantCaught(spec LitmusSpec, base, planted LitmusRunResult) (bool, 
 	for k, cnt := range planted.Histogram {
 		if cnt > 0 && base.Histogram[k] == 0 && !slices.Contains(spec.PTXAllowed, k) {
 			return true, fmt.Sprintf("planted bug produced invalid outcome %q (%d trials)", k, cnt)
+		}
+	}
+	// 5. Dominant baseline outcome vanished or collapsed under a
+	// containment-regression plant (explicitly gated by
+	// plant.CheckContainmentDrop so fence-drop plants can only be caught by
+	// PTX-forbidden outcomes or VC flips). Require >= 32 trials on both runs:
+	//   - baseline >= 20% vanished to 0% (P <= 0.8^64 = 6.3e-7), or
+	//   - baseline >= 50% collapsed to <= 5% (P(Bin(64,0.5)<=3) = 2.4e-15).
+	if plant != nil && plant.CheckContainmentDrop && base.Trials >= 32 && planted.Trials >= 32 {
+		keys := make([]string, 0, len(base.Histogram))
+		for k := range base.Histogram {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			bcnt := base.Histogram[k]
+			pcnt := planted.Histogram[k]
+			vanished := bcnt*5 >= base.Trials && pcnt == 0
+			collapsed := bcnt*2 >= base.Trials && pcnt*20 <= planted.Trials
+			if vanished || collapsed {
+				return true, fmt.Sprintf("dominant baseline outcome %q (%d/%d = %.1f%%) collapsed under planted bug (%d/%d = %.1f%%; containment regression)",
+					k, bcnt, base.Trials, 100*float64(bcnt)/float64(base.Trials), pcnt, planted.Trials, 100*float64(pcnt)/float64(planted.Trials))
+			}
 		}
 	}
 	return false, fmt.Sprintf("MISSED: planted histogram %v matched allowed baseline %v (vc=%v, hazards=%d)", planted.Histogram, base.Histogram, planted.VCRace, planted.HazardCount)
@@ -870,6 +981,18 @@ __global__ void k_mp_fence_gpu(volatile int* x, int* y, int* r0, int* r1) {
         int a = atomicAdd(y, 0);
         int b = 0;
         if (a) { __threadfence(); b = *x; } else { b = *x; }
+        *r0 = a; *r1 = b;
+    }
+}
+__global__ void k_mp_weakflag(volatile int* x, int* y, int* r0, int* r1) {
+    if (blockIdx.x == 0) {
+        *x = 1;
+        __threadfence();
+        __stcg(y, 1);
+    } else {
+        int a = __ldcg(y);
+        int b = 0;
+        if (a) { __threadfence(); b = *x; }
         *r0 = a; *r1 = b;
     }
 }
@@ -1374,8 +1497,8 @@ int main(int argc, char** argv) {
         return std::to_string(r0) + std::to_string(r1);
     });
     run_litmus_emu("L05", trials, [](int) {
-        volatile int x = 0, y = 0; int r0 = 0, r1 = 0;
-        eg_emu_launch(dim3(2), dim3(1), 0, k_mp_plain, &x, &y, &r0, &r1);
+        volatile int x = 0; int y = 0, r0 = 0, r1 = 0;
+        eg_emu_launch(dim3(2), dim3(1), 0, k_mp_weakflag, &x, &y, &r0, &r1);
         return std::to_string(r0) + std::to_string(r1);
     });
     run_litmus_emu("L06", trials, [](int) {
