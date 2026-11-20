@@ -281,3 +281,12 @@ func TestCheckBarriers(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckNilFunction(t *testing.T) {
+	if _, err := sass.CheckBarriers(nil, [3]int{}, 0); err == nil || !strings.Contains(err.Error(), "nil function") {
+		t.Errorf("CheckBarriers(nil) err = %v, want nil function", err)
+	}
+	if _, err := sass.CheckSharedBounds(nil, sass.SharedLimit{}); err == nil || !strings.Contains(err.Error(), "nil function") {
+		t.Errorf("CheckSharedBounds(nil) err = %v, want nil function", err)
+	}
+}

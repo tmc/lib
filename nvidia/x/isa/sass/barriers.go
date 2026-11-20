@@ -341,15 +341,15 @@ func (f *symFlow) guardedBarriers(b, blockX int) []BarrierIssue {
 // A zero block means the shape is not known; otherwise a zero dimension
 // counts as 1, so [3]int{256} is a block of 256 threads.
 func CheckBarriers(fn *Function, block [3]int, maxThreads int) ([]BarrierIssue, error) {
+	if fn == nil {
+		return nil, fmt.Errorf("check barriers: nil function")
+	}
 	g, err := NewCFG(fn)
 	if err != nil {
 		return nil, err
 	}
 	if g.IsDegenerate {
 		return nil, ErrDegenerate
-	}
-	if fn == nil {
-		return nil, fmt.Errorf("check barriers: nil function")
 	}
 	if block[0] > 0 {
 		block = [3]int{block[0], max(block[1], 1), max(block[2], 1)}
