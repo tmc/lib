@@ -24,9 +24,27 @@ type StaticResult struct {
 	Diagnostics []string
 }
 
-// CheckStaticFiles reads cubinPath (and an optional or sidecar .sass file) and
-// runs [CheckStatic].
+// A Checker runs the static check. Its zero value runs nvdisasm from PATH with
+// the default output budget; [CheckStatic] and [CheckStaticFiles] use it.
+type Checker struct {
+	// Disassembler runs nvdisasm when the cubin cannot be decoded natively,
+	// as on a checkout without generated ISA tables.
+	Disassembler sass.Disassembler
+}
+
+// CheckStaticFiles runs [Checker.CheckStaticFiles] with the zero [Checker].
 func CheckStaticFiles(cubinPath, sassPath, kernel string, launch receipt.LaunchContract) ([]byte, *StaticResult, error) {
+	return Checker{}.CheckStaticFiles(cubinPath, sassPath, kernel, launch)
+}
+
+// CheckStatic runs [Checker.CheckStatic] with the zero [Checker].
+func CheckStatic(cubin []byte, sassText string, kernel string, launch receipt.LaunchContract) (*StaticResult, error) {
+	return Checker{}.CheckStatic(cubin, sassText, kernel, launch)
+}
+
+// CheckStaticFiles reads cubinPath (and an optional or sidecar .sass file) and
+// runs [Checker.CheckStatic].
+func (c Checker) CheckStaticFiles(cubinPath, sassPath, kernel string, launch receipt.LaunchContract) ([]byte, *StaticResult, error) {
 	cubin, err := ReadCubin(cubinPath)
 	if err != nil {
 		return nil, nil, err
@@ -40,7 +58,7 @@ func CheckStaticFiles(cubinPath, sassPath, kernel string, launch receipt.LaunchC
 		}
 		sassText = string(raw)
 	}
-	res, err := CheckStatic(cubin, sassText, kernel, launch)
+	res, err := c.CheckStatic(cubin, sassText, kernel, launch)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -51,7 +69,11 @@ func CheckStaticFiles(cubinPath, sassPath, kernel string, launch receipt.LaunchC
 // encodings, 6-clause SASS effect contract, EIATTR_REQNTID block shape, pointer
 // alignment at launch.ParamOffset, planted 4-byte misalignment control, and
 // bounded SASS equivalence.
-func CheckStatic(cubin []byte, sassText string, kernel string, launch receipt.LaunchContract) (*StaticResult, error) {
+//
+// Only the checked kernel is disassembled: natively from its .text section,
+// or else by nvdisasm restricted to its function symbol, so the cost does not
+// grow with the other kernels in cubin.
+func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launch receipt.LaunchContract) (*StaticResult, error) {
 	if err := launch.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid launch contract: %w", err)
 	}
@@ -99,12 +121,15 @@ func CheckStatic(cubin []byte, sassText string, kernel string, launch receipt.La
 			return nil, fmt.Errorf("parse sass listing: %w", err)
 		}
 	} else {
-		dis, err = sass.DecodeCUBIN(cubin)
+		dis, err = sass.DecodeCUBINFunction(cubin, k.Name)
 		if errors.Is(err, cuda.ErrUnsupported) {
-			dis, err = (sass.NvdisasmSource{}).DisassembleCUBIN(cubin)
+			dis, err = sass.NvdisasmSource{Disassembler: c.Disassembler}.DisassembleFunction(cubin, k.Name)
+		}
+		if errors.Is(err, sass.ErrOutputLimit) {
+			return nil, fmt.Errorf("disassemble %s: %w (raise the tool output budget)", k.Name, err)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("disassemble cubin: %w (supply .sass sidecar, install nvdisasm, or run go generate -run gensasstables ./x/isa/sass)", err)
+			return nil, fmt.Errorf("disassemble %s: %w (supply .sass sidecar, install nvdisasm, or run go generate -run gensasstables ./x/isa/sass)", k.Name, err)
 		}
 	}
 
@@ -232,7 +257,7 @@ func CheckStatic(cubin []byte, sassText string, kernel string, launch receipt.La
 
 	otherFn := fn
 	if sassText != "" {
-		if nativeDis, nErr := sass.DecodeCUBIN(cubin); nErr == nil {
+		if nativeDis, nErr := sass.DecodeCUBINFunction(cubin, k.Name); nErr == nil {
 			if nf := nativeDis.Function(k.Name); nf != nil {
 				otherFn = nf
 			}
