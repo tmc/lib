@@ -10,13 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 // textSections returns the kernel names of cubin's .text.<name> sections.
 func textSections(t *testing.T, cubin []byte) []string {
 	t.Helper()
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestFunctionIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		t.Fatal(err)
 	}
