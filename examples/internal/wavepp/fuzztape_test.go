@@ -5,6 +5,8 @@ package wavepp_test
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -480,6 +482,24 @@ func waveppSchedMachine() fuzztape.Machine[*schedState] {
 				nextID:    1,
 				active:    make(map[int64]*schedReq),
 			}
+			// Optionally warm the prefix cache deterministically from the tape
+			// so concurrent admits, evictions, victim substitutions, and
+			// cross-stage reconciliations fire even on short inputs.
+			if t.Bool() {
+				seedID := st.nextID
+				st.nextID++
+				seedToks := append(slices.Clone(st.roots[0]), int32(77))
+				if _, err := c.Admit(seedID, seedToks); err == nil {
+					for stage := range st.p {
+						if _, err := c.MaterializeStage(seedID, stage); err != nil {
+							t.Fatalf("warm MaterializeStage(%d, %d): %v", seedID, stage, err)
+						}
+					}
+					if err := c.Finish(seedID); err != nil {
+						t.Fatalf("warm Finish(%d): %v", seedID, err)
+					}
+				}
+			}
 			// LIFO cleanup order:
 			//  1. sc.Settle() runs FIRST (registered last by sched.New)
 			//  2. st.drain(t) runs SECOND (after all goroutines settled)
@@ -568,7 +588,7 @@ func waveppSchedMachine() fuzztape.Machine[*schedState] {
 			},
 			{
 				Name:   "wave-advance",
-				Weight: 4,
+				Weight: 5,
 				When: func(s *schedState) bool {
 					return len(s.snapshotIDs(func(r *schedReq) bool { return r.committed && !r.waveSpawn })) > 0
 				},
@@ -637,7 +657,7 @@ func waveppSchedMachine() fuzztape.Machine[*schedState] {
 			},
 			{
 				Name:   "finish",
-				Weight: 4,
+				Weight: 6,
 				When: func(s *schedState) bool {
 					return len(s.snapshotIDs(func(r *schedReq) bool {
 						for st := range s.p {
@@ -669,12 +689,21 @@ func waveppSchedMachine() fuzztape.Machine[*schedState] {
 			},
 			{
 				Name:   "evict",
-				Weight: 2,
+				Weight: 4,
 				When:   func(s *schedState) bool { return hasCachedBlocks(s.coord) },
 				Apply: func(t *fuzztape.T, s *schedState) {
 					n := 1 + t.IntN(3)
 					if t.Bool() {
-						stage := t.IntN(s.p)
+						var cachedStages []int
+						for _, sn := range s.coord.Snapshot() {
+							if sn.CachedBlocks > 0 {
+								cachedStages = append(cachedStages, sn.Stage)
+							}
+						}
+						if len(cachedStages) == 0 {
+							t.Reject("no stage has cached blocks")
+						}
+						stage := fuzztape.Pick(t.Tape, cachedStages)
 						ev, err := s.coord.EvictStage(stage, n)
 						if err != nil {
 							t.Fatalf("EvictStage(%d, %d): %v", stage, n, err)
@@ -707,11 +736,194 @@ func TestWavePPSchedInterleaving(t *testing.T) {
 	m := waveppSchedMachine()
 	wrapped, rep := stats.Wrap(m.Ops)
 	m.Ops = wrapped
-	m.Run(t, 120)
+	m.Run(t, 200)
 	rep.Log(t)
 	if missing := rep.Missing(); len(missing) > 0 {
 		t.Fatalf("sched machine never applied ops: %v", missing)
 	}
+}
+
+// TestWavePPSchedReplayDeterministic verifies that under fuzztape v0.3.0,
+// replaying the same input in 100 fresh synctest bubbles yields the exact same
+// goroutine schedule and post-settle coordinator state 100/100 times (covering
+// the v0.2.0 spawn-order nondeterminism fix when multiple goroutines park in
+// the same quiescent interval).
+func TestWavePPSchedReplayDeterministic(t *testing.T) {
+	const runs = 100
+
+	t.Run("machine-replay", func(t *testing.T) {
+		input := []byte{
+			1, 1, 0, 1, // P=3, blockSize=4, floor=0, warm=true
+			0, 1, 0, 1, 4, 2, 0, // admit-2
+			0, 1, 1, 1, 3, 1, 0, // admit-3 (both parked concurrently before stepping)
+			0, 2, 0, 1, 5, 3, 1, // admit-4
+			18, 1, 18, 0, 18, 2, 18, 1, 18, 0, 18, 1, 18, 0, 18, 0,
+			5, 0, 18, 1, 18, 0, 18, 1, 18, 0,
+			12, 1, 1, 1, 18, 0, 18, 0, 18, 0, 18, 0,
+			8, 0, 10, 0, 18, 0, 18, 0, 18, 0, 18, 0,
+			18, 0, 18, 0, 18, 0, 18, 0, 18, 0, 18, 0,
+		}
+		seenSched := make(map[string]int)
+		seenState := make(map[string]int)
+		var firstOrder []string
+		for range runs {
+			var gotOrder []string
+			var gotState string
+			m := waveppSchedMachine()
+			origInit := m.Init
+			m.Init = func(ft *fuzztape.T) *schedState {
+				// Register capture cleanup BEFORE origInit; wait — origInit registers
+				// drain then Settle. So register capture INSIDE a wrapper right after
+				// drain is registered by capturing post-drain Stats + Schedule!
+				var st *schedState
+				ft.Cleanup(func() {
+					gotOrder = st.sc.Order()
+					gotState = fmt.Sprintf("%+v|%v", st.coord.Stats(), st.coord.Snapshot())
+				})
+				st = origInit(ft)
+				return st
+			}
+			if !m.Replay(t, input) {
+				t.Fatalf("replay failed")
+			}
+			if firstOrder == nil {
+				firstOrder = gotOrder
+			}
+			seenSched[strings.Join(gotOrder, " ")]++
+			seenState[gotState]++
+		}
+		if len(firstOrder) < 6 {
+			t.Fatalf("schedule too short (%d steps: %v); test must exercise multi-goroutine interleaving", len(firstOrder), firstOrder)
+		}
+		if len(seenSched) != 1 {
+			t.Fatalf("1 input produced %d distinct schedules in %d bubbles, want 1: %v", len(seenSched), runs, seenSched)
+		}
+		if len(seenState) != 1 {
+			t.Fatalf("1 input produced %d distinct final states in %d bubbles, want 1: %v", len(seenState), runs, seenState)
+		}
+		t.Logf("100/100 identical schedules (%d steps): %s", len(firstOrder), strings.Join(firstOrder, " "))
+	})
+
+	t.Run("simultaneous-admit-burst", func(t *testing.T) {
+		// Spawn 6 concurrent admission goroutines in Init before any Step runs,
+		// directly testing fuzztape v0.3.0's spawn-order tie-breaking when all 6
+		// goroutines race to park in the same quiescent interval.
+		input := []byte{0, 5, 0, 2, 0, 4, 0, 1, 0, 3, 0, 0, 0, 4, 0, 2, 0, 1, 0, 3, 0, 0, 0, 2, 0, 1, 0, 0}
+		seenSched := make(map[string]int)
+		seenEvents := make(map[string]int)
+		var sample string
+		for range runs {
+			var events []string
+			var gotSched string
+			m := fuzztape.Machine[*sched.Scheduler]{
+				Bubble: true,
+				Init: func(ft *fuzztape.T) *sched.Scheduler {
+					ledger := new(budget.Ledger)
+					c, err := wavepp.NewCoordinator(wavepp.Config{
+						BlockSize: 4,
+						Ledger:    ledger,
+						Stages: []wavepp.StageConfig{
+							{Layers: 6, TotalBlocks: 16, CapacityFloor: 1},
+							{Layers: 10, TotalBlocks: 12, CapacityFloor: 1},
+							{Layers: 16, TotalBlocks: 10, CapacityFloor: 1},
+						},
+					})
+					if err != nil {
+						ft.Fatalf("NewCoordinator: %v", err)
+					}
+					// Seed shared prefix so all 6 burst admissions compete for reuse + escrow.
+					seedToks := makeTokens(1, 9)
+					if _, err := c.Admit(1, seedToks); err != nil {
+						ft.Fatalf("seed Admit: %v", err)
+					}
+					for s := range 3 {
+						if _, err := c.MaterializeStage(1, s); err != nil {
+							ft.Fatalf("seed MaterializeStage: %v", err)
+						}
+					}
+					if err := c.Finish(1); err != nil {
+						ft.Fatalf("seed Finish: %v", err)
+					}
+
+					var sc *sched.Scheduler
+					ledger.Balanced(ft)
+					ft.Cleanup(func() {
+						gotSched = sc.String()
+						for id := int64(2); id <= 7; id++ {
+							_ = c.Cancel(id)
+						}
+						_, _ = c.EvictTree(c.Tree().Len() + 16)
+						for s := range 3 {
+							_, _ = c.EvictStage(s, c.Allocator(s).TotalBlocks())
+						}
+						if err := c.CheckInvariants(); err != nil {
+							ft.Errorf("drain CheckInvariants: %v", err)
+						}
+					})
+					sc = sched.New(ft)
+
+					for i := range 6 {
+						id := int64(2 + i)
+						toks := append(makeTokens(1, 8), int32(50+i), int32(60+i))
+						if _, err := c.BeginAdmit(id, toks); err != nil {
+							ft.Fatalf("BeginAdmit(%d): %v", id, err)
+						}
+						sc.Go(fmt.Sprintf("admit-%d", id), func() {
+							events = append(events, fmt.Sprintf("start-%d", id))
+							for s := range 3 {
+								if _, err := c.LeaseStage(id, s); err != nil {
+									_ = c.AbortAdmit(id)
+									events = append(events, fmt.Sprintf("abort-lease-%d", id))
+									return
+								}
+								if s == 0 {
+									sc.Yield()
+								}
+							}
+							if _, done, err := c.ReconcileRound(id); err != nil || !done {
+								_ = c.AbortAdmit(id)
+								events = append(events, fmt.Sprintf("abort-rec-%d", id))
+								return
+							}
+							sc.Yield()
+							for s := range 3 {
+								if err := c.EscrowStage(id, s); err != nil {
+									_ = c.AbortAdmit(id)
+									events = append(events, fmt.Sprintf("abort-esc-%d", id))
+									return
+								}
+							}
+							if _, err := c.CommitAdmit(id); err != nil {
+								events = append(events, fmt.Sprintf("abort-commit-%d", id))
+								return
+							}
+							events = append(events, fmt.Sprintf("commit-%d", id))
+						})
+					}
+					return sc
+				},
+				Ops: []fuzztape.Op[*sched.Scheduler]{
+					sched.StepOp("step", func(s *sched.Scheduler) *sched.Scheduler { return s }),
+				},
+			}
+			if !m.Replay(t, input) {
+				t.Fatalf("burst replay failed")
+			}
+			evKey := strings.Join(events, " ")
+			if sample == "" {
+				sample = gotSched
+			}
+			seenSched[gotSched]++
+			seenEvents[evKey]++
+		}
+		if len(seenSched) != 1 {
+			t.Fatalf("burst input produced %d distinct schedules in %d bubbles, want 1: %v", len(seenSched), runs, seenSched)
+		}
+		if len(seenEvents) != 1 {
+			t.Fatalf("burst input produced %d distinct event traces in %d bubbles, want 1: %v", len(seenEvents), runs, seenEvents)
+		}
+		t.Logf("100/100 identical burst schedules: %s", sample)
+	})
 }
 
 func FuzzWavePPSched(f *testing.F) {
