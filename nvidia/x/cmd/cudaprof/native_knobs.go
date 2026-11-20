@@ -163,6 +163,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_HW_TRACE_BUFFER_MB", Kind: "budget", Default: "0"},
 	{Name: "CUDAPROF_MODULE_FILE_BYTES", Kind: "budget", Default: "16777216", Capability: "module_file_bytes"},
 	{Name: "CUDAPROF_MODULE_TOTAL_BYTES", Kind: "budget", Default: "134217728", Capability: "module_total_bytes"},
+	{Name: "CUDAPROF_PLAN_COPY_BYTES", Kind: "budget", Default: "1048576"},
 	{Name: "CUDAPROF_PCSAMPLING_PERIOD", Kind: "budget", Default: "14", Capability: "pc_sampling_period"},
 	{Name: "CUDAPROF_PCSAMPLING_HARDWARE_BYTES", Kind: "budget", Default: "536870912"},
 	{Name: "CUDAPROF_PCSAMPLING_SCRATCH_BYTES", Kind: "budget", Default: "134217728"},
@@ -225,6 +226,10 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_PCSAMPLING_NO_FLUSH", Kind: "switch", Policy: "refuse", Default: "0"},
 	{Name: "CUDAPROF_PM_METRICS", Kind: "switch", Policy: "refuse", Default: "default"},
 	{Name: "CUDAPROF_PM_SAMPLING", Kind: "switch", Policy: "refuse", Default: "0", Capability: "pm_sampling", Off: "off", on: onUnless("CUDAPROF_PM_SAMPLING", "", "0", "off", "false")},
+	// A launch plan is written on the target's calling thread and the skew
+	// moves its allocations, so neither may reach a timed capture.
+	{Name: "CUDAPROF_PLAN", Kind: "switch", Policy: "refuse", Default: "0", on: onIf("CUDAPROF_PLAN", "1")},
+	{Name: "CUDAPROF_PLAN_SKEW", Kind: "switch", Policy: "refuse", Default: "0", on: onIfPositive("CUDAPROF_PLAN_SKEW")},
 	{Name: "CUDAPROF_SIGTERM_RECHAIN", Kind: "switch", Policy: "pin", Default: "0"},
 	{Name: "CUDAPROF_UNIFIED_MEMORY", Kind: "switch", Policy: "pin", Default: "0", Capability: "unified_memory.requested", on: onIf("CUDAPROF_UNIFIED_MEMORY", "1")},
 }

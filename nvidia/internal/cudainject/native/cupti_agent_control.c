@@ -1495,6 +1495,66 @@ int main(int argc, char **argv) {
 		fflush(stdout);
 		return 0;
 	}
+	if (strcmp(scenario, "plan") == 0) {
+		/* One profiler range of a plan: allocations before it, then a
+		   fill, a write, two launches, an attribute, a hazard and a
+		   failed copy, and a free after it. */
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API };
+		int fired = 0;
+		CUdeviceptr a = 0x10000, b = 0x20000;
+		cuMemAlloc_v2_params ma = {&a, 4096}, mb = {&b, 64};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemAlloc_v2, CUPTI_API_ENTER, &ma, 501);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemAlloc_v2, CUPTI_API_EXIT, &ma, 501);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemAlloc_v2, CUPTI_API_ENTER, &mb, 502);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemAlloc_v2, CUPTI_API_EXIT, &mb, 502);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_ENTER, NULL, 503);
+		cuMemsetD8Async_params fill = {b, 0xab, 64, (CUstream)(uintptr_t)0x5100};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemsetD8Async, CUPTI_API_ENTER, &fill, 504);
+		static const unsigned char host[4] = {1, 2, 3, 4};
+		cuMemcpyHtoDAsync_v2_params w = {a + 16, host, sizeof host, (CUstream)(uintptr_t)0x5100};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemcpyHtoDAsync_v2, CUPTI_API_ENTER, &w, 505);
+		CUfunction f = (CUfunction)(uintptr_t)0x4100;
+		static const size_t offsets[2] = {0, 8}, sizes[2] = {8, 4};
+		cudaprof_test_map_params(f, 2, offsets, sizes);
+		int32_t n = 7;
+		void *args[2] = {&a, &n};
+		cuLaunchKernel_params launch = {0};
+		launch.f = f;
+		launch.gridDimX = 3, launch.gridDimY = 1, launch.gridDimZ = 1;
+		launch.blockDimX = 128, launch.blockDimY = 1, launch.blockDimZ = 1;
+		launch.sharedMemBytes = 4096;
+		launch.hStream = (CUstream)(uintptr_t)0x5100;
+		launch.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 506);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 506);
+		CUlaunchAttribute attr = {0};
+		attr.id = (CUlaunchAttributeID)4;
+		unsigned dims[3] = {2, 1, 1};
+		memcpy(&attr.value, dims, sizeof dims);
+		CUlaunchConfig config = {0};
+		config.gridDimX = 4, config.gridDimY = 1, config.gridDimZ = 1;
+		config.blockDimX = 64, config.blockDimY = 1, config.blockDimZ = 1;
+		config.hStream = (CUstream)(uintptr_t)0x5100;
+		config.attrs = &attr;
+		config.numAttrs = 1;
+		cuLaunchKernelEx_params ex = {&config, f, args, NULL};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, 507);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, 507);
+		cuKernelSetAttribute_params ka = {8, 65536, (CUkernel)(uintptr_t)0x4200, 0};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuKernelSetAttribute, CUPTI_API_ENTER, &ka, 508);
+		cuStreamWaitEvent_params we = {(CUstream)(uintptr_t)0x5100, (CUevent)(uintptr_t)0x6100, 0};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuStreamWaitEvent, CUPTI_API_ENTER, &we, 509);
+		unsigned char back[4];
+		cuMemcpyDtoH_v2_params rb = {back, a, sizeof back};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemcpyDtoH_v2, CUPTI_API_ENTER, &rb, 510);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuMemcpyDtoH_v2, CUPTI_API_EXIT, &rb, 510, 1);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER, NULL, 511);
+		cuMemFree_v2_params fr = {a};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuMemFree_v2, CUPTI_API_ENTER, &fr, 512);
+		printf("{\"scenario\":\"plan\",\"fired\":%d}\n", fired);
+		fflush(stdout);
+		return 0;
+	}
 	if (strcmp(scenario, "args-capture") == 0) {
 		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API };
 		static const char stubs[2] = {0};

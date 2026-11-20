@@ -3,6 +3,7 @@
 
 #include "cupti_activity.h"
 #include "cupti_callbacks.h"
+#include "cupti_plan_driver.h"
 #include "cupti_pcsampling.h"
 #include "cupti_range_profiler.h"
 #include "cupti_version.h"

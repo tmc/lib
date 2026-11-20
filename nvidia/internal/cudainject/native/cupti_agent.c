@@ -9694,6 +9694,7 @@ static void format_api_callbacks(char *buf, size_t size) {
 }
 
 #include "cupti_metrics.h"
+#include "cupti_plan.h"
 
 /* Global capture-range coordination (--capture-range=cudaProfilerApi:global).
    When any selected process calls cudaProfilerStart / cuProfilerStart (or Stop),
@@ -9969,6 +9970,7 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 	/* Resolving arguments can load a module whose id the launch exit needs. */
 	int tracked = modules_enabled && track_module_callback(domain, cbid, data);
 	if (args_enabled) args_callback(domain, cbid, data);
+	if (plan_enabled) plan_callback(domain, cbid, data);
 	if (tracked) goto done;
 check_range_trigger:;
 	int start;
@@ -10725,9 +10727,10 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	arg_launch_bytes = env_bytes("CUDAPROF_ARGS_LAUNCH_BYTES", arg_launch_bytes);
 	if (arg_launch_bytes > ARG_LAUNCH_BYTES_MAX) arg_launch_bytes = ARG_LAUNCH_BYTES_MAX;
 	arg_total_bytes = env_bytes("CUDAPROF_ARGS_TOTAL_BYTES", arg_total_bytes);
+	plan_configure();
 	metrics_init();
 	int metrics_callbacks = metrics_requested && metrics_reason[0] == '\0';
-	if (metrics_callbacks || range_requested || stop_requested || modules_enabled || pcsampling_requested || pmsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || api_callbacks_requested) {
+	if (metrics_callbacks || range_requested || stop_requested || modules_enabled || pcsampling_requested || pmsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || plan_requested || api_callbacks_requested) {
 		CUptiResult sub = CUPTI_SUCCESS;
 		if (!ablated[ABLATE_SUBSCRIBE] && !range_subscribed)
 			sub = cuptiSubscribe(&range_subscriber, range_callback, NULL);
@@ -11093,6 +11096,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			   window in which the runtime's own driver launch is ignored. A
 			   launch call that cannot be armed would be missing from every
 			   capture without a trace, so capture runs only with all of them. */
+			if (!args_requested) plan_enabled = plan_arm(range_subscriber, 0);
 			if (args_requested) {
 				static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } arg_trace[] = {
 					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
@@ -11114,6 +11118,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 					if (r != CUPTI_SUCCESS) { record_cupti_failure("cuptiEnableCallback(kernel arguments)", r); armed = 0; }
 				}
 				args_enabled = armed;
+				plan_enabled = plan_arm(range_subscriber, args_enabled);
 				/* A graph's kernel nodes, under the same switch. Without
 				   all of these a replayed kernel could take a snapshot an
 				   update had replaced, so the agent then records none, and
@@ -11353,6 +11358,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	   filled the ring: on GB10 one api_calls record of 294,931 offered, in
 	   one capture of 24, turned an otherwise complete run into a failure. */
 	finalize_writer = 1;
+	plan_close();
 	stop_host_sampler();
 	/* After every callback has left: this stops the range profiler and
 	   writes the counter images beside the journal. */

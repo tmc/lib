@@ -659,6 +659,20 @@ sees driver launch calls. The test harness emulates the range profiler
 (`testcupti/cupti_range_profiler.h`), and its `metrics` scenario launches
 kernels by symbol.
 
+`CUDAPROF_PLAN=1` writes `plan.jsonl` into the worker's transport
+directory, beside the journal: one JSON line per driver call a launch plan
+is built from (allocations, frees, copies, fills, launches, function
+attributes, synchronization, profiler start and stop, and calls a plan
+cannot replay), in call order. It needs `CUDAPROF_ARGS`, whose records carry
+the parameter bytes, and refuses with a failure record without it. The lines
+are written on the calling thread, so a run with the plan on is never timed.
+`CUDAPROF_PLAN_COPY_BYTES` (default 1 MiB) bounds the host bytes kept for a
+host-to-device copy inside the profiler range. `CUDAPROF_PLAN_SKEW=N` makes
+the agent allocate 1 to 15 seeded 2 MiB pads before each `cuMemAlloc`, so a
+second capture places the target's buffers at other distances; see the
+comment at the top of `cupti_plan.h` for the line format and
+`../../../x/obs/diag/kernelcheck/launchplan` for the reader.
+
 ## Building the CUPTI Producer Shared Library (.so)
 
 `build_agent.sh` is this recipe as a script, and `go generate
