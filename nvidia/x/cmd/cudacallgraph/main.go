@@ -25,6 +25,7 @@ func run(args []string, out, stderr io.Writer) error {
 	fs := flag.NewFlagSet("cudacallgraph", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	format := fs.String("format", "text", "output format: text, json, dot, or digraph")
+	goPackages := fs.Bool("go", false, "treat positional arguments as Go package patterns")
 	profile := fs.String("profile", "", "read a cudaprof capture")
 	var profileLimits cudaprof.Limits
 	fs.Func("capture-file-bytes", "maximum embedded file size in bytes", captureLimit(&profileLimits.FileBytes))
@@ -40,10 +41,19 @@ func run(args []string, out, stderr io.Writer) error {
 		return err
 	}
 	if *profile == "" && fs.NArg() == 0 {
-		return fmt.Errorf("specify an artifact or -profile")
+		return fmt.Errorf("specify an artifact, -profile, or -go with a package")
 	}
 	g := new(cudacallgraph.Graph)
-	for _, name := range fs.Args() {
+	files := fs.Args()
+	if *goPackages {
+		var err error
+		g, err = readGoPackages(files)
+		if err != nil {
+			return err
+		}
+		files = nil
+	}
+	for _, name := range files {
 		child, err := cudacallgraph.ReadFile(name)
 		if err != nil {
 			return err
