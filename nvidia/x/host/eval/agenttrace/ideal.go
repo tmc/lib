@@ -128,7 +128,7 @@ func BlockPrompter(tokens int, pool []int) Prompter {
 		if err != nil {
 			return nil, nil, err
 		}
-		p, err := b.Tokens(e.PromptRuns, -1)
+		p, err := b.Tokens(e.PromptRuns, e.promptLen(a.Block.Size, spec.Size))
 		if err != nil {
 			return nil, nil, err
 		}

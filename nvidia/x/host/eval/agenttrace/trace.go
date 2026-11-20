@@ -68,6 +68,10 @@ type Event struct {
 	PromptTokens  []int
 	OutputTokens  []int
 	PromptRuns    []Run
+	// PromptLen, when positive, cuts PromptRuns' expansion to that many
+	// tokens of the trace's block size, and to the same fraction of the
+	// last block when the replay expands blocks to fewer tokens.
+	PromptLen int
 	OutputRuns    []Run
 	SourceT       float64 // recorded start, seconds; valid if HasSourceT
 	SourceAPITime float64 // recorded duration, seconds

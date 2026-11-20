@@ -377,7 +377,7 @@ func (rp *replay) prompt(a *Agent, e *Event, cycle uint64, prefix []int) (prompt
 		if err != nil {
 			return nil, nil, err
 		}
-		if prompt, err = b.Tokens(e.PromptRuns, -1); err != nil {
+		if prompt, err = b.Tokens(e.PromptRuns, e.promptLen(a.Block.Size, spec.Size)); err != nil {
 			return nil, nil, err
 		}
 		if e.OutputRuns != nil {
