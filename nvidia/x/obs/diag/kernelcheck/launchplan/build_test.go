@@ -552,3 +552,89 @@ func repin(t *testing.T, dir string) {
 	}
 	editJSON(t, filepath.Join(dir, "manifest.json"), func(m map[string]any) { m["plan_sha256"] = p.Digest() })
 }
+
+// TestRedactionVector runs SLICE1 §20.5's shared vector against a bundle.
+// A bundle records no environment, so the env assertions (values, hashes)
+// have nothing to check here; what it must show is that no byte names the
+// user, home, host or address, and that a string naming one fails the
+// write instead of being written.
+func TestRedactionVector(t *testing.T) {
+	t.Setenv("HOME", "/home/someone")
+	t.Setenv("USER", "someone")
+	t.Setenv("LLAMA_MODEL", "/home/someone/models/x.gguf")
+	t.Setenv("CUDA_HOME", "/home/someone/cuda-13.5")
+	t.Setenv("GPU_LOCK_LABEL", "someone@dgx-someone")
+	t.Setenv("LLAMA_URL", "http://someone:pw@10.1.2.3:8080/v1")
+	t.Setenv("NSA_DIRECT_MAX_BLOCKS", "16")
+	id := Identity{Home: "/home/someone", User: "someone", Host: "dgx-someone.example"}
+
+	bundle := func(note string) (*Bundle, string) {
+		c, sc := fakeCapture(1<<32, 0), fakeSidecar(1<<32, 0)
+		src := t.TempDir()
+		for i := range sc.Tensors {
+			sc.Tensors[i].File = sc.Tensors[i].Name + ".bin"
+			if err := os.WriteFile(filepath.Join(src, sc.Tensors[i].File), make([]byte, sc.Tensors[i].Bytes), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mod := c.Modules["sha256:00"]
+		mod.Bytes = []byte("module image")
+		mod.SHA256 = sha256hex(mod.Bytes)
+		c.Modules = map[string]*Module{mod.SHA256: mod}
+		c.Dir = "/home/someone/capture"
+		b, err := Build(c, sc, "p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if note != "" {
+			b.Notes = append(b.Notes, note)
+		}
+		bd, err := NewBundle(b, c, sc, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bd, filepath.Join(t.TempDir(), "bundle")
+	}
+
+	bd, dir := bundle("")
+	if err := bd.write(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, bad := range []string{"someone", "10.1.2.3"} {
+			if strings.Contains(string(raw), bad) {
+				t.Errorf("%s contains %q", p, bad)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, note := range []string{"x-someone-x", "built on DGX-SOMEONE", "from /home/someone/cap"} {
+		bd, dir := bundle(note)
+		if err := bd.write(dir, id); err == nil || !strings.Contains(err.Error(), "names") {
+			t.Errorf("note %q: err = %v, want a refusal", note, err)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("note %q: the refused bundle was left at %s", note, dir)
+		}
+	}
+
+	for _, f := range []string{"/abs/x.bin", "../x.bin", "tensors/../../x", "~/x.bin", "tensors/./x.bin"} {
+		if err := checkFile(f); err == nil {
+			t.Errorf("file %q accepted", f)
+		}
+	}
+	if err := checkFile("tensors/x.bin"); err != nil {
+		t.Error(err)
+	}
+}

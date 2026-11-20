@@ -107,8 +107,29 @@ func NewBundle(b *Built, c *Capture, sc *Sidecar, sidecarDir string) (*Bundle, e
 	return bd, nil
 }
 
-// Write writes the bundle to dir, which must not exist.
+// Write writes the bundle to dir, which must not exist. It refuses to write
+// a manifest or plan that names the current user, home directory or host
+// (SLICE1 §20.4); the capture journal, which holds driver-reported paths,
+// is never part of a bundle.
 func (bd *Bundle) Write(dir string) error {
+	return bd.write(dir, CurrentIdentity())
+}
+
+func (bd *Bundle) write(dir string, id Identity) error {
+	plan, err := json.MarshalIndent(bd.Plan, "", "\t")
+	if err != nil {
+		return err
+	}
+	if err := CheckStrings(plan, id); err != nil {
+		return fmt.Errorf("plan: %w", err)
+	}
+	for _, b := range bd.Plan.Buffers {
+		if b.Tensor != "" {
+			if err := checkName(b.Tensor); err != nil {
+				return err
+			}
+		}
+	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
@@ -144,10 +165,18 @@ func (bd *Bundle) Write(dir string) error {
 		}
 	}
 	sortModules(m.Modules)
-	if err := writeJSON(filepath.Join(dir, "plan.json"), bd.Plan); err != nil {
+	manifest, err := json.MarshalIndent(m, "", "\t")
+	if err != nil {
 		return err
 	}
-	return writeJSON(filepath.Join(dir, "manifest.json"), m)
+	if err := CheckStrings(manifest, id); err != nil {
+		os.RemoveAll(dir)
+		return fmt.Errorf("manifest: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plan.json"), append(plan, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "manifest.json"), append(manifest, '\n'), 0o644)
 }
 
 // ReadBundle reads a bundle and checks every digest in its manifest before
@@ -178,6 +207,9 @@ func ReadBundle(dir string) (*Bundle, error) {
 		return nil, fmt.Errorf("plan digest %s, manifest says %s", got, bd.Manifest.Plan)
 	}
 	for _, mm := range bd.Manifest.Modules {
+		if err := checkFile(mm.File); err != nil {
+			return nil, err
+		}
 		img, err := os.ReadFile(filepath.Join(dir, mm.File))
 		if err != nil {
 			return nil, err
@@ -188,6 +220,9 @@ func ReadBundle(dir string) (*Bundle, error) {
 		bd.Modules[mm.SHA256] = img
 	}
 	for _, t := range bd.Manifest.Tensors {
+		if err := checkFile(t.File); err != nil {
+			return nil, err
+		}
 		data, err := os.ReadFile(filepath.Join(dir, t.File))
 		if err != nil {
 			return nil, err
@@ -228,14 +263,6 @@ func ReadBundle(dir string) (*Bundle, error) {
 
 func sortModules(ms []ManifestModule) {
 	sort.Slice(ms, func(i, j int) bool { return ms[i].SHA256 < ms[j].SHA256 })
-}
-
-func writeJSON(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "\t")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
 
 func readJSON(path string, v any) error {
