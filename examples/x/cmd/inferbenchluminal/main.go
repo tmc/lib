@@ -12,7 +12,8 @@
 // --plan-report pointing into DIR. It then writes DIR/process.json: the
 // binary's SHA-256, the exact arguments and pinned environment, the
 // configuration Luminal reports, and the warm runs' median TTFT and TPOT.
-// Luminal's own report stays in DIR next to it.
+// It also writes DIR/llmbench.json, the warm runs as an llmbench.Process
+// for comparison with other engines. Luminal's own report stays in DIR.
 //
 // -cuda pins the CUDA libraries the subprocess loads, through
 // LD_LIBRARY_PATH and CUDARC_CUDA_VERSION. Without the pin, Luminal's
@@ -134,8 +135,19 @@ func run(bin, out, cuda string, luminalArgs []string) (*Record, error) {
 		return nil, err
 	}
 	defer f.Close()
-	rec, err := record(f)
+	rec, proc, err := record(f)
 	if err != nil {
+		return nil, err
+	}
+	pf, err := os.Create(filepath.Join(out, llmbench.ProcessFile))
+	if err != nil {
+		return nil, err
+	}
+	if err := llmbench.WriteProcess(pf, proc); err != nil {
+		pf.Close()
+		return nil, err
+	}
+	if err := pf.Close(); err != nil {
 		return nil, err
 	}
 	rec.BinarySHA256 = sum
@@ -148,10 +160,10 @@ func run(bin, out, cuda string, luminalArgs []string) (*Record, error) {
 	return rec, nil
 }
 
-func record(r io.Reader) (*Record, error) {
+func record(r io.Reader) (*Record, *llmbench.Process, error) {
 	p, cfg, err := llmbench.ParseLuminal(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return &Record{
 		Arm:          p.Arm,
@@ -161,7 +173,7 @@ func record(r io.Reader) (*Record, error) {
 		WarmRuns:     len(p.Warm),
 		TTFTMillis:   float64(p.TTFT().Microseconds()) / 1e3,
 		TPOTMillis:   float64(p.TPOT().Microseconds()) / 1e3,
-	}, nil
+	}, p, nil
 }
 
 func summarizeFile(name string) (string, error) {
@@ -170,7 +182,7 @@ func summarizeFile(name string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	rec, err := record(f)
+	rec, _, err := record(f)
 	if err != nil {
 		return "", err
 	}

@@ -328,3 +328,24 @@ func TestFloorBothSides(t *testing.T) {
 		t.Errorf("Floor = %v, want 0.03 (the low side of the second interval)", f)
 	}
 }
+
+func TestProcessRoundTrip(t *testing.T) {
+	p := &Process{Arm: "mk", Prompt: []int{1, 2}, Warm: []Run{{Emissions: ms(10, 20.5), Tokens: []int{3, 4}}}}
+	var buf bytes.Buffer
+	if err := WriteProcess(&buf, p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadProcess(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Arm != "mk" || got.TPOT() != p.TPOT() || len(got.Prompt) != 2 {
+		t.Errorf("round trip = %+v, want %+v", got, p)
+	}
+	if _, err := ReadProcess(strings.NewReader(`{"arm":"mk","warm":[]}`)); err == nil {
+		t.Error("ReadProcess with no warm runs = nil error")
+	}
+	if _, err := ReadProcess(strings.NewReader(`{"arm":"mk","extra":1}`)); err == nil {
+		t.Error("ReadProcess with an unknown field = nil error")
+	}
+}

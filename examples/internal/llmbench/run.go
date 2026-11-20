@@ -1,8 +1,10 @@
 package llmbench
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 )
@@ -11,9 +13,9 @@ import (
 type Run struct {
 	// Emissions holds the time each output token was emitted, measured
 	// from the start of the request. It is nondecreasing.
-	Emissions []time.Duration
+	Emissions []time.Duration `json:"emissions_ns"`
 	// Tokens holds the emitted token IDs, one per emission.
-	Tokens []int
+	Tokens []int `json:"tokens"`
 }
 
 // Validate reports whether r has at least two emissions, one token per
@@ -47,9 +49,37 @@ func (r *Run) TPOT() time.Duration {
 
 // A Process is the result of one fresh engine process.
 type Process struct {
-	Arm    string // engine name, such as "luminal" or "mk"
-	Prompt []int  // prompt token IDs as the engine received them
-	Warm   []Run  // measured requests after warmup
+	Arm    string `json:"arm"`    // engine name, such as "luminal" or "mk"
+	Prompt []int  `json:"prompt"` // prompt token IDs as the engine received them
+	Warm   []Run  `json:"warm"`   // measured requests after warmup
+}
+
+// ProcessFile is the name under which an arm writes its [Process] as JSON
+// in its output directory.
+const ProcessFile = "llmbench.json"
+
+// ReadProcess reads a [Process] written as JSON and validates it.
+func ReadProcess(r io.Reader) (*Process, error) {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	var p Process
+	if err := dec.Decode(&p); err != nil {
+		return nil, fmt.Errorf("read process: %w", err)
+	}
+	if err := p.Validate(); err != nil {
+		return nil, fmt.Errorf("read process: %w", err)
+	}
+	return &p, nil
+}
+
+// WriteProcess writes p as JSON.
+func WriteProcess(w io.Writer, p *Process) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(p); err != nil {
+		return fmt.Errorf("write process: %w", err)
+	}
+	return nil
 }
 
 // Validate reports whether p has at least one warm run, every run is

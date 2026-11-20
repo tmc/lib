@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tmc/lib/examples/internal/llmbench"
 )
 
 // fakeReport has the shape of a Luminal llm_chat report with synthetic
@@ -85,6 +88,18 @@ func TestRun(t *testing.T) {
 	}
 	if got.Config.DType != "F32" || !slices.Contains(got.Env, "CUDARC_CUDA_VERSION=13000") {
 		t.Errorf("process.json = %+v", got)
+	}
+	pf, err := os.Open(filepath.Join(out, llmbench.ProcessFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pf.Close()
+	p, err := llmbench.ReadProcess(pf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Arm != "luminal" || len(p.Warm) != 1 || p.TPOT() != 10*time.Millisecond {
+		t.Errorf("llmbench.json = %+v", p)
 	}
 }
 
