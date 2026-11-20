@@ -3,9 +3,11 @@ package kernelcheck
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"time"
 
@@ -258,7 +260,7 @@ func CheckDeviceParity(ctx context.Context, cubin []byte, kernel string, launch 
 	if err != nil {
 		return nil, devInfo, err
 	}
-	scratch, err := cuda.Alloc[uint8](dev, 64)
+	scratch, err := allocScratch(dev)
 	defer func() { _ = scratch.Close() }()
 	if err != nil {
 		return nil, devInfo, err
@@ -347,6 +349,9 @@ func CheckDeviceParity(ctx context.Context, cubin []byte, kernel string, launch 
 }
 
 // PairedTimingConfig configures [MeasurePaired].
+//
+// L2 selects the cache mode, [receipt.L2Warm] (the default when empty) or
+// [receipt.L2Flushed].
 type PairedTimingConfig struct {
 	Kernel     string
 	BaseKernel string
@@ -357,6 +362,13 @@ type PairedTimingConfig struct {
 	MinSpeedup float64
 	BaseLaunch receipt.LaunchContract
 	CandLaunch receipt.LaunchContract
+	L2         string
+
+	// Test hooks. plantPersistingL2 raises the persisting L2 limit to the
+	// device maximum before warmup, as a host harness with a persisting pool
+	// would; keepPersistence skips the persistence reset.
+	plantPersistingL2 bool
+	keepPersistence   bool
 }
 
 // PairedTimingResult holds the parity and paired-timing evidence returned by
@@ -365,19 +377,36 @@ type PairedTimingResult struct {
 	Correctness receipt.Correctness
 	Timing      receipt.Timing
 	Device      DeviceInfo
-	BaseGBps    float64
-	CandGBps    float64
-	Reason      string
+	// PostParity is set once timing ran, including when a post-timing
+	// parity check failed and Timing is empty.
+	PostParity *receipt.PostParity
+	BaseGBps   float64
+	CandGBps   float64
+	Reason     string
 }
 
 // MeasurePaired checks bit-exact float32 parity of both baseCubin and candCubin
 // over cfg.N elements (pre-filling output with NaN before each kernel), and,
 // when both are bit-exact, executes cfg.Warmup untimed launches and cfg.Rounds
 // randomly interleaved CUDA-event timed pairs using [receipt.NewPCG].
+//
+// Before every timed launch, of either side, MeasurePaired resets persisting
+// L2 lines (cuCtxResetPersistingL2Cache) and holds the persisting L2 limit at
+// 0, so no launch inherits lines another marked persisting. In flushed mode
+// it then writes a buffer of four times the L2 size, outside the timed
+// interval. The kernelcheck stream carries no access-policy window, and
+// launches carry no launch attributes.
 func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedTimingConfig) (*PairedTimingResult, error) {
 	if cfg.N <= 0 || cfg.Rounds < 10 || cfg.Warmup < 0 || cfg.MinSpeedup <= 0 {
 		return nil, fmt.Errorf("invalid paired timing config (n=%d, rounds=%d, warmup=%d, min_speedup=%v)",
 			cfg.N, cfg.Rounds, cfg.Warmup, cfg.MinSpeedup)
+	}
+	l2Mode := cfg.L2
+	if l2Mode == "" {
+		l2Mode = receipt.L2Warm
+	}
+	if l2Mode != receipt.L2Warm && l2Mode != receipt.L2Flushed {
+		return nil, fmt.Errorf("invalid paired timing L2 mode %q, want %q or %q", cfg.L2, receipt.L2Warm, receipt.L2Flushed)
 	}
 	if err := cfg.BaseLaunch.Validate(); err != nil {
 		return nil, fmt.Errorf("baseline launch: %w", err)
@@ -439,8 +468,15 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 	if err != nil {
 		return nil, err
 	}
-	scratch, err := cuda.Alloc[uint8](dev, 64)
-	defer func() { _ = scratch.Close() }()
+	// Each side gets its own scratch, zeroed before every launch, so no
+	// launch can see state an earlier launch left there.
+	baseScratch, err := allocScratch(dev)
+	defer func() { _ = baseScratch.Close() }()
+	if err != nil {
+		return nil, err
+	}
+	candScratch, err := allocScratch(dev)
+	defer func() { _ = candScratch.Close() }()
 	if err != nil {
 		return nil, err
 	}
@@ -497,11 +533,11 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		}
 	}
 
-	baseArgs, err := buildVectorAddArgs(baseParams, baseAPtr, b, out, cfg.N, scratch)
+	baseArgs, err := buildVectorAddArgs(baseParams, baseAPtr, b, out, cfg.N, baseScratch)
 	if err != nil {
 		return nil, fmt.Errorf("baseline args: %w", err)
 	}
-	candArgs, err := buildVectorAddArgs(candParams, candAPtr, b, out, cfg.N, scratch)
+	candArgs, err := buildVectorAddArgs(candParams, candAPtr, b, out, cfg.N, candScratch)
 	if err != nil {
 		return nil, fmt.Errorf("candidate args: %w", err)
 	}
@@ -582,6 +618,18 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		}, nil
 	}
 
+	if cfg.plantPersistingL2 {
+		maxPersist, err := dev.Attribute(driver.DevAttrMaxPersistingL2CacheSize)
+		if err != nil {
+			return nil, err
+		}
+		if err := dev.WithContext(func() error {
+			return driver.CtxSetLimit(driver.LimitPersistingL2CacheSize, uint(maxPersist))
+		}); err != nil {
+			return nil, fmt.Errorf("plant persisting L2 limit: %w", err)
+		}
+	}
+
 	// 2. Warmup launches.
 	for range cfg.Warmup {
 		if err := launchSide(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs); err != nil {
@@ -595,7 +643,43 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		return nil, err
 	}
 
-	// 3. Interleaved CUDA-event paired timing rounds.
+	// 3. Interleaved CUDA-event paired timing rounds, each launch prepared
+	// by prepareLaunch outside the timed interval.
+	l2Size, err := dev.Attribute(driver.DevAttrL2CacheSize)
+	if err != nil {
+		return nil, err
+	}
+	l2Bytes := int64(l2Size)
+	var scrubBytes int64
+	var scrub cuda.Slice[uint8]
+	if l2Mode == receipt.L2Flushed {
+		if l2Bytes <= 0 {
+			return nil, fmt.Errorf("flushed L2 timing: device reports L2 size %d", l2Bytes)
+		}
+		scrubBytes = 4 * l2Bytes
+		scrub, err = cuda.Alloc[uint8](dev, int(scrubBytes))
+		defer func() { _ = scrub.Close() }()
+		if err != nil {
+			return nil, fmt.Errorf("flushed L2 timing: allocate scrub buffer: %w", err)
+		}
+	}
+	scrubs := 0
+	prepareLaunch := func(scratch cuda.Slice[uint8]) error {
+		if err := scratch.MemsetAsync(0, stream); err != nil {
+			return err
+		}
+		if !cfg.keepPersistence {
+			if err := resetL2Persistence(dev); err != nil {
+				return err
+			}
+		}
+		if l2Mode != receipt.L2Flushed {
+			return nil
+		}
+		scrubs++
+		return scrub.MemsetAsync(byte(scrubs), stream)
+	}
+
 	startEv, err := dev.NewEvent()
 	if err != nil {
 		return nil, err
@@ -607,7 +691,10 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 	}
 	defer func() { _ = endEv.Close() }()
 
-	timeOne := func(fn driver.Function, grid [3]uint32, lc receipt.LaunchContract, args []any) (time.Duration, error) {
+	timeOne := func(fn driver.Function, grid [3]uint32, lc receipt.LaunchContract, args []any, scratch cuda.Slice[uint8]) (time.Duration, error) {
+		if err := prepareLaunch(scratch); err != nil {
+			return 0, err
+		}
 		if err := startEv.Record(stream); err != nil {
 			return 0, err
 		}
@@ -623,18 +710,58 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		return endEv.ElapsedSince(startEv)
 	}
 
+	// Post-timing parity: randomly chosen timed candidate launches have
+	// out NaN-filled before the launch and compared after it. The choice is
+	// drawn from crypto/rand, not from the seed, so a kernel cannot know
+	// which launches are checked; a candidate that computes correctly only
+	// on some launches is caught on each checked launch it skips.
+	checkAt, err := postParityLaunches(cfg.Rounds)
+	if err != nil {
+		return nil, err
+	}
+	var post receipt.PostParity
+	for _, c := range checkAt {
+		if c {
+			post.Checked++
+		}
+	}
+	var postFail parityFailure
+	timeCand := func(i int) (time.Duration, error) {
+		if !checkAt[i] {
+			return timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs, candScratch)
+		}
+		if err := out.CopyFromHost(nanFill); err != nil {
+			return 0, err
+		}
+		d, err := timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs, candScratch)
+		if err != nil {
+			return 0, err
+		}
+		if err := out.CopyToHost(got); err != nil {
+			return 0, err
+		}
+		m, ulp, abs, detail := compareFloat32Sums(got, hostA, hostB)
+		if m == 0 {
+			post.Passed++
+		} else if postFail.mismatches == 0 {
+			postFail = parityFailure{mismatches: m, maxULP: ulp, maxAbsDiff: abs,
+				detail: fmt.Sprintf("timed candidate launch %d of %d: %s", i+1, cfg.Rounds, detail)}
+		}
+		return d, nil
+	}
+
 	rng := receipt.NewPCG(cfg.Seed)
 	tb := make([]float64, cfg.Rounds)
 	tc := make([]float64, cfg.Rounds)
 	for i := range cfg.Rounds {
 		var db, dc time.Duration
 		if rng.IntN(2) == 0 {
-			if db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs); err == nil {
-				dc, err = timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs)
+			if db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs, baseScratch); err == nil {
+				dc, err = timeCand(i)
 			}
 		} else {
-			if dc, err = timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs); err == nil {
-				db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs)
+			if dc, err = timeCand(i); err == nil {
+				db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs, baseScratch)
 			}
 		}
 		if err != nil {
@@ -645,6 +772,22 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		}
 		tb[i] = float64(db) / 1e3
 		tc[i] = float64(dc) / 1e3
+	}
+
+	if post.Passed != post.Checked {
+		// The candidate computed a wrong result on a timed launch after
+		// passing the first parity check: a correctness failure, reported
+		// with no timing section.
+		corr.Verdict = receipt.Fail
+		corr.Mismatches, corr.MaxULP, corr.MaxAbsDiff = postFail.mismatches, postFail.maxULP, postFail.maxAbsDiff
+		corr.Detail = fmt.Sprintf("post-timing parity: %d of %d checked timed launches failed; first: %s",
+			post.Checked-post.Passed, post.Checked, postFail.detail)
+		return &PairedTimingResult{
+			Correctness: corr,
+			Device:      devInfo,
+			PostParity:  &post,
+			Reason:      "cand: " + corr.Detail,
+		}, nil
 	}
 
 	baseMed, candMed, medSpeedup, ci95, timVerdict, err := receipt.SummarizePairedTiming(
@@ -676,8 +819,13 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		Threshold:          cfg.MinSpeedup,
 		DeviceName:         devInfo.Name,
 		DriverVersion:      devInfo.DriverVersion,
+		PersistenceReset:   !cfg.keepPersistence,
+		PostParity:         &post,
 		Verdict:            timVerdict,
 		Detail:             reason,
+	}
+	if l2Mode == receipt.L2Flushed {
+		tim.L2, tim.L2Bytes, tim.L2ScrubBytes = receipt.L2Flushed, l2Bytes, scrubBytes
 	}
 
 	return &PairedTimingResult{
@@ -688,6 +836,64 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		CandGBps:    candGBps,
 		Reason:      reason,
 	}, nil
+}
+
+// allocScratch allocates the 64-byte scratch buffer passed to trailing
+// kernel parameters, zeroed.
+func allocScratch(dev *cuda.Device) (cuda.Slice[uint8], error) {
+	s, err := cuda.Alloc[uint8](dev, 64)
+	if err != nil {
+		return s, err
+	}
+	return s, s.CopyFromHost(make([]uint8, 64))
+}
+
+// postParityLaunches chooses which of rounds timed candidate launches are
+// parity-checked: max(4, rounds/8) of them, capped at rounds, uniformly at
+// random from a crypto/rand seed.
+func postParityLaunches(rounds int) ([]bool, error) {
+	var seed [32]byte
+	if _, err := cryptorand.Read(seed[:]); err != nil {
+		return nil, fmt.Errorf("post-timing parity: %w", err)
+	}
+	rng := rand.New(rand.NewChaCha8(seed))
+	k := min(max(4, rounds/8), rounds)
+	at := make([]bool, rounds)
+	for _, i := range rng.Perm(rounds)[:k] {
+		at[i] = true
+	}
+	return at, nil
+}
+
+// parityFailure holds the metrics of the first failed post-timing parity
+// check.
+type parityFailure struct {
+	mismatches int64
+	maxULP     uint64
+	maxAbsDiff float64
+	detail     string
+}
+
+// resetL2Persistence returns every persisting L2 line to normal and holds
+// the persisting L2 limit at 0. Lowering the limit alone does not demote
+// lines already marked persisting; on a GB10 they stay resident across a
+// write of ten times the L2 size until the reset.
+func resetL2Persistence(dev *cuda.Device) error {
+	return dev.WithContext(func() error {
+		if err := driver.CtxResetPersistingL2Cache(); err != nil {
+			return fmt.Errorf("reset persisting L2 lines: %w", err)
+		}
+		limit, err := driver.CtxGetLimit(driver.LimitPersistingL2CacheSize)
+		if err != nil {
+			return fmt.Errorf("get persisting L2 limit: %w", err)
+		}
+		if limit != 0 {
+			if err := driver.CtxSetLimit(driver.LimitPersistingL2CacheSize, 0); err != nil {
+				return fmt.Errorf("set persisting L2 limit to 0: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // ReceiptConfig configures [BuildReceipt].
@@ -710,6 +916,8 @@ type ReceiptConfig struct {
 	// Static runs the static checks; its zero value uses the default
 	// tool output budget.
 	Static Checker
+	// L2 is the paired-timing L2 mode, [receipt.L2Warm] when empty.
+	L2 string
 }
 
 func resolveToolIdentity(toolName, toolPath string) (string, string, error) {
@@ -833,6 +1041,7 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 		MinSpeedup: cfg.MinSpeedup,
 		BaseLaunch: baseLC,
 		CandLaunch: candLC,
+		L2:         cfg.L2,
 	})
 	if err != nil {
 		return nil, err
@@ -990,14 +1199,18 @@ func (vr VerifierRunner) RunTiming(ctx context.Context, r *receipt.Receipt, base
 		MinSpeedup: r.Timing.Threshold,
 		BaseLaunch: r.Baseline.Launch,
 		CandLaunch: r.Candidate.Launch,
+		L2:         r.Timing.L2Mode(),
 	})
 	if err != nil {
 		return nil, err
 	}
 	if pt.Correctness.Verdict != receipt.Pass {
 		return &receipt.Timing{
-			Verdict: receipt.Fail,
-			Detail:  pt.Reason,
+			L2:               r.Timing.L2,
+			PersistenceReset: true,
+			PostParity:       pt.PostParity,
+			Verdict:          receipt.Fail,
+			Detail:           pt.Reason,
 		}, nil
 	}
 	return &pt.Timing, nil

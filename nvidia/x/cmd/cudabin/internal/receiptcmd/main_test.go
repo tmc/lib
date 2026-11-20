@@ -43,6 +43,13 @@ func TestReceiptCLIFlagsAndStaticFail(t *testing.T) {
 		t.Fatalf("-n 20 -assume-n-multiple 16 exit = %d, want 2", code)
 	}
 
+	// 3c. An unknown -l2 mode exits 2 before any check runs.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"-base", baseCubin, "-cand", candCubin, "-l2", "cold"}, &out, &errBuf); code != 2 {
+		t.Fatalf("-l2 cold exit = %d, want 2", code)
+	}
+
 	// 4. Candidate failing static contract (4-byte misaligned offset via .launch file,
 	//    overridden/confirmed by CLI) exits 1 and writes a valid FAIL receipt!
 	dir := t.TempDir()
