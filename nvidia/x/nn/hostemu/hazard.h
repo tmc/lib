@@ -542,7 +542,7 @@ inline void eg_emu_smem_read(const void* ptr, size_t bytes) {
 }
 
 #ifdef EG_EMU_TRACK_RAW
-// With CheckHazards' TrackRawPointers, the kernel source is compiled with
+// When CheckHazards checks raw pointers, the kernel source is compiled with
 // the address sanitizer's instrumentation and no runtime: every load,
 // store and memory intrinsic in it calls the functions below, which check
 // the accesses that fall in a CTA's shared memory and ignore the rest.
