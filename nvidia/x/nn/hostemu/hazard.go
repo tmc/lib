@@ -145,6 +145,41 @@ type Launch struct {
 	// reports the accesses it would order; some cluster pipelines rely on
 	// it all the same.
 	PermissiveScopes bool
+
+	// TrackRawPointers checks every shared memory access the kernel
+	// source makes, through raw pointers too, not only the accesses to
+	// the arrays the checker can rewrite. It compiles src with clang's
+	// address sanitizer instrumentation, which calls the checker on each
+	// load and store, and leaves out every function defined in the
+	// emulator's headers or in an include directory (the C++ library's),
+	// so the emulator's own bookkeeping is not checked. Device functions
+	// src includes from its own headers are checked, unless they live
+	// under a directory named include. The emulator's headers must be
+	// included as files, not pasted into src. It needs clang.
+	TrackRawPointers bool
+}
+
+// rawPointerFlags instrument every load, store and memory intrinsic with
+// a call into hazard.h, with no sanitizer runtime and no shadow memory.
+// CheckHazards adds an ignore list from rawPointerIgnore.
+var rawPointerFlags = []string{
+	"-DEG_EMU_TRACK_RAW",
+	"-fsanitize=address",
+	"-fno-sanitize-link-runtime",
+	"-mllvm", "-asan-instrumentation-with-call-threshold=0",
+	"-mllvm", "-asan-globals=0",
+	"-mllvm", "-asan-stack=0",
+	"-mllvm", "-asan-use-after-return=never",
+	"-mllvm", "-asan-constructor-kind=none",
+}
+
+// rawPointerIgnore returns the ignore list that leaves out of the
+// instrumentation every function defined in a header in dir, where
+// CheckHazards writes the emulator's headers and nothing else, or in an
+// include directory, as the C++ library's and the compiler's are on Linux
+// and macOS. The list matches a file's real path, not a #line name.
+func rawPointerIgnore(dir string) string {
+	return "src:" + filepath.Join(dir, "*.h") + "\nsrc:*/include/*\n"
 }
 
 // Arg describes a kernel argument passed to CheckHazards.
@@ -213,6 +248,23 @@ func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (
 	flags := append([]string{"-DEG_EMU_HAZARD_CHECK"}, launch.Flags...)
 	if launch.PermissiveScopes {
 		flags = append(flags, "-DEG_EMU_PERMISSIVE_SCOPES")
+	}
+	if launch.TrackRawPointers {
+		cxx, err := Compiler()
+		if err != nil {
+			return nil, err
+		}
+		if fam, err := CompilerFamily(cxx); err != nil {
+			return nil, err
+		} else if fam != "clang" {
+			return nil, fmt.Errorf("check hazards: TrackRawPointers needs clang; %s is not clang (set CXX)", cxx)
+		}
+		ignore := filepath.Join(dir, "rawignore.txt")
+		if err := os.WriteFile(ignore, []byte(rawPointerIgnore(dir)), 0o644); err != nil {
+			return nil, fmt.Errorf("write raw pointer ignore list: %w", err)
+		}
+		flags = append(flags, rawPointerFlags...)
+		flags = append(flags, "-fsanitize-ignorelist="+ignore)
 	}
 	_, runErr := Run(ctx, dir, Program{
 		Source:  fullSrc.String(),

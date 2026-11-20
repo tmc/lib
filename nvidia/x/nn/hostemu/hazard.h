@@ -541,6 +541,57 @@ inline void eg_emu_smem_read(const void* ptr, size_t bytes) {
     eg_emu_hb_access(ptr, bytes, false, *c, eg_emu_hb_self());
 }
 
+#ifdef EG_EMU_TRACK_RAW
+// With CheckHazards' TrackRawPointers, the kernel source is compiled with
+// the address sanitizer's instrumentation and no runtime: every load,
+// store and memory intrinsic in it calls the functions below, which check
+// the accesses that fall in a CTA's shared memory and ignore the rest.
+// Functions defined in the emulator's headers or the C++ library are not
+// instrumented (see rawPointerIgnore in hazard.go), so the emulator's own accesses, to mbarriers and by
+// copies, never arrive here, and the hooks never run inside one of the
+// emulator's critical sections; nor do the accesses the rewritten arrays
+// check already, which happen inside this header.
+inline void eg_emu_raw_access(uintptr_t a, size_t n, bool write) {
+    if (n == 0 || !eg_emu_cur_vc() || !eg_emu_owner_hb(reinterpret_cast<const void*>(a))) return;
+    if (write) eg_emu_smem_write(reinterpret_cast<const void*>(a), n);
+    else eg_emu_smem_read(reinterpret_cast<const void*>(a), n);
+}
+
+extern "C" {
+#define EG_EMU_RAW_HOOKS(n)                                                        \
+    void __asan_load##n(uintptr_t a) { eg_emu_raw_access(a, n, false); }           \
+    void __asan_store##n(uintptr_t a) { eg_emu_raw_access(a, n, true); }
+EG_EMU_RAW_HOOKS(1)
+EG_EMU_RAW_HOOKS(2)
+EG_EMU_RAW_HOOKS(4)
+EG_EMU_RAW_HOOKS(8)
+EG_EMU_RAW_HOOKS(16)
+#undef EG_EMU_RAW_HOOKS
+void __asan_loadN(uintptr_t a, size_t n) { eg_emu_raw_access(a, n, false); }
+void __asan_storeN(uintptr_t a, size_t n) { eg_emu_raw_access(a, n, true); }
+void* __asan_memcpy(void* d, const void* s, size_t n) {
+    eg_emu_raw_access(reinterpret_cast<uintptr_t>(s), n, false);
+    eg_emu_raw_access(reinterpret_cast<uintptr_t>(d), n, true);
+    return std::memcpy(d, s, n);
+}
+void* __asan_memmove(void* d, const void* s, size_t n) {
+    eg_emu_raw_access(reinterpret_cast<uintptr_t>(s), n, false);
+    eg_emu_raw_access(reinterpret_cast<uintptr_t>(d), n, true);
+    return std::memmove(d, s, n);
+}
+void* __asan_memset(void* d, int c, size_t n) {
+    eg_emu_raw_access(reinterpret_cast<uintptr_t>(d), n, true);
+    return std::memset(d, c, n);
+}
+void __asan_handle_no_return() {}
+// libc++ annotates its containers under the sanitizer; there is no shadow
+// memory to annotate.
+void __sanitizer_annotate_contiguous_container(const void*, const void*, const void*, const void*) {}
+void __sanitizer_annotate_double_ended_contiguous_container(const void*, const void*, const void*, const void*,
+                                                            const void*, const void*) {}
+}
+#endif
+
 template <typename T>
 inline void eg_emu_smem_write(const T* ptr) {
     eg_emu_smem_write(static_cast<const void*>(ptr), sizeof(T));
