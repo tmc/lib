@@ -9,6 +9,7 @@ require (
 	github.com/tmc/fuzztape v0.3.0
 	github.com/tmc/go-iroh v0.2.0
 	github.com/tmc/lib/apple v0.0.0
+	github.com/tmc/lib/egraphcore v0.1.0
 	github.com/tmc/lib/gguf v0.1.0
 	github.com/tmc/lib/hf/hfsync v0.0.0
 	github.com/tmc/lib/hf/hftokenizer v0.0.0
@@ -28,9 +29,7 @@ require (
 	github.com/quic-go/quic-go v0.62.0 // indirect
 	github.com/tmc/ffi v0.0.0-20260906092449-1be2d95a8044 // indirect
 	github.com/tmc/lib/ebpfhost v0.1.0 // indirect
-	github.com/tmc/lib/egraphcore v0.1.0 // indirect
 	golang.org/x/crypto v0.56.0 // indirect
-	golang.org/x/mod v0.41.0 // indirect
 	golang.org/x/net v0.58.0 // indirect
 	lukechampine.com/blake3 v1.4.1 // indirect
 )
