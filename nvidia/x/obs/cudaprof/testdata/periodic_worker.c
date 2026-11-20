@@ -23,9 +23,13 @@ int main(void) {
 	printf("driver=%d uuid=",version);
 	for (unsigned i=0;i<sizeof(uuid.bytes);i++) printf("%02x",(unsigned char)uuid.bytes[i]);
 	printf(" pid=%ld\n",(long)getpid());
-	if (check(cuCtxCreate_v2(&context,0,device))) return 1;
+#if CUDA_VERSION >= 13000
+	if (check(cuCtxCreate(&context,NULL,0,device))) return 1;
+#else
+	if (check(cuCtxCreate(&context,0,device))) return 1;
+#endif
 	const char *ptx=".version 6.0\n.target sm_52\n.address_size 64\n.visible .entry lane87_periodic() { ret; }\n";
-	if (check(cuModuleLoadData(&module,ptx))) { cuCtxDestroy_v2(context);return 1; }
+	if (check(cuModuleLoadData(&module,ptx))) { cuCtxDestroy(context);return 1; }
 	if (check(cuModuleGetFunction(&function,module,"lane87_periodic"))) goto failed;
 	for (unsigned i=0;i<32;i++) if (check(cuLaunchKernel(function,1,1,1,1,1,1,0,0,0,0))) goto failed;
 	if (check(cuCtxSynchronize())) goto failed;
@@ -35,8 +39,8 @@ int main(void) {
 	char release;
 	if (read(STDIN_FILENO,&release,1)!=1 || release!='x') goto failed;
 	puts("released");fflush(stdout);
-	if (check(cuModuleUnload(module)) || check(cuCtxDestroy_v2(context))) return 1;
+	if (check(cuModuleUnload(module)) || check(cuCtxDestroy(context))) return 1;
 	return 0;
 failed:
-	cuModuleUnload(module);cuCtxDestroy_v2(context);return 1;
+	cuModuleUnload(module);cuCtxDestroy(context);return 1;
 }
