@@ -10,8 +10,16 @@ import "fmt"
 // extrapolates two-one per layer, and it adds the prefix-cache pool, which
 // the step allocates lazily and so neither measurement holds.
 func serveStepBytes(cfg ModelConfig, one, two int64) int64 {
+	return serveStepBytesFor(cfg, one, two, false)
+}
+
+func serveStepBytesFor(cfg ModelConfig, one, two int64, nvfp4 bool) int64 {
 	perLayer := max(0, two-one)
 	step := max(0, one+int64(cfg.NumHiddenLayers-1)*perLayer)
+	if nvfp4 {
+		// NVFP4 KV refuses prefix caching, so the BF16 prefix pool is never allocated.
+		return step
+	}
 	// The pool holds servePrefixPoolBlocks blocks of every layer's keys
 	// and values.
 	block := cfg
@@ -22,6 +30,13 @@ func serveStepBytes(cfg ModelConfig, one, two int64) int64 {
 // serveKVBytes returns the bytes of keys and values a serve step of cfg
 // allocates for slots sequences.
 func serveKVBytes(cfg ModelConfig, slots int) int64 {
+	return serveKVBytesFor(cfg, slots, false)
+}
+
+func serveKVBytesFor(cfg ModelConfig, slots int, nvfp4 bool) int64 {
+	if nvfp4 {
+		return nvfp4KVTotalBytes(slots, cfg.NumHiddenLayers, cfg.NumKeyValueHeads, cfg.HeadDim(), cfg.MaxSeqLen)
+	}
 	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()
 	// Keys and values, two bytes each.
 	return 2 * int64(slots) * int64(cfg.NumHiddenLayers) * int64(cfg.MaxSeqLen) * int64(kvDim) * 2

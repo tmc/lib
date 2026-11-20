@@ -34,6 +34,8 @@ func checkGenericServing(dtype WeightDType, s *servesettings.Snapshot) error {
 		return fmt.Errorf("serve.step_log_path requires bfloat16 serving weights, not %s", dtype)
 	case s.Prefill.PrefixCache:
 		return fmt.Errorf("serve.prefix_cache requires bfloat16 serving weights, not %s", dtype)
+	case s.Model.NVFP4KV:
+		return fmt.Errorf("kv.nvfp4_enabled requires bfloat16 serving weights, not %s", dtype)
 	}
 	return nil
 }

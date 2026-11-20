@@ -59,6 +59,9 @@ func (s *serveStep) enableReproducers(dir, source, modelHash string, threshold t
 	if s.tp != nil {
 		return errors.New("serve reproducers: tensor-parallel steps are unsupported")
 	}
+	if s.nvfp4KV {
+		return errors.New("serve reproducers: nvfp4 kv steps are unsupported")
+	}
 	if source != iket.KVPrefill && source != iket.KVPages {
 		return fmt.Errorf("serve reproducers: unknown kv source %q", source)
 	}

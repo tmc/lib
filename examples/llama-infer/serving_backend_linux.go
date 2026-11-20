@@ -125,7 +125,7 @@ func servingDeviceMemory(engine *ModelEngine, cfg Config, snapshot *servesetting
 	if engine == nil || engine.dev == nil {
 		return nil, release, nil
 	}
-	perSlot := kvBytesPerSlot(cfg)
+	perSlot := kvBytesPerSlotFor(cfg, snapshot.Model.NVFP4KV)
 	w := engine.weights
 	if w == nil || w.DType() != WeightBF16 {
 		// The fp8 batch backend does not use the serve step.
@@ -236,10 +236,10 @@ func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, sna
 			return 0, err
 		}
 		if i > 0 {
-			bytes[i-1] = before - after - serveKVBytes(pc, 1)
+			bytes[i-1] = before - after - serveKVBytesFor(pc, 1, snapshot.Model.NVFP4KV)
 		}
 	}
-	return serveStepBytes(cfg, bytes[0], bytes[1]), nil
+	return serveStepBytesFor(cfg, bytes[0], bytes[1], snapshot.Model.NVFP4KV), nil
 }
 
 // shardProbeWeights returns a view of w shaped like one rank of a

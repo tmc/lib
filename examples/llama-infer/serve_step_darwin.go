@@ -31,8 +31,9 @@ type serveLayer struct{}
 // serveShared on darwin holds the fields of the CUDA build's serveShared
 // that the shared code reads.
 type serveShared struct {
-	cfg    ModelConfig
-	layers []serveLayer
+	cfg     ModelConfig
+	layers  []serveLayer
+	nvfp4KV bool
 }
 
 // serveStep on darwin holds only the fields that the IKET, request trace

@@ -30,9 +30,15 @@ const maxDefaultKVBytes = 16 << 30
 // building it: CUDA graphs, cuBLASLt workspaces and request-trace rings.
 const servingMemoryReserve = 1 << 30
 
-// kvBytesPerSlot returns the bytes of bfloat16 keys and values one serving
-// slot of cfg.MaxSeqLen positions holds, or 0 if cfg has no model shape.
+// kvBytesPerSlot returns the bytes of keys and values one serving slot of
+// cfg.MaxSeqLen positions holds, or 0 if cfg has no model shape. When NVFP4 KV
+// is enabled in cfg.Settings, it returns the NVFP4 page + recent/sink footprint.
 func kvBytesPerSlot(cfg Config) int64 {
+	nvfp4 := cfg.Settings != nil && cfg.Settings.Snapshot().Model.NVFP4KV
+	return kvBytesPerSlotFor(cfg, nvfp4)
+}
+
+func kvBytesPerSlotFor(cfg Config, nvfp4 bool) int64 {
 	hd := cfg.HeadDim
 	if hd <= 0 && cfg.NumHeads > 0 {
 		hd = cfg.Dim / cfg.NumHeads
@@ -40,6 +46,9 @@ func kvBytesPerSlot(cfg Config) int64 {
 	maxSeq := cfg.MaxSeqLen
 	if maxSeq <= 0 {
 		maxSeq = 2048
+	}
+	if nvfp4 && hd > 0 && cfg.NumLayers > 0 && cfg.NumKVHeads > 0 {
+		return nvfp4KVTotalBytes(1, cfg.NumLayers, cfg.NumKVHeads, hd, maxSeq)
 	}
 	// Keys and values, two bytes each.
 	return 2 * int64(cfg.NumLayers) * int64(maxSeq) * int64(cfg.NumKVHeads*hd) * 2
@@ -58,6 +67,11 @@ func servingSlotOverride(cfg Config) int {
 // default as many slots as fit maxDefaultKVBytes, from 1 to
 // servingSequences.
 func effectiveServingSequences(cfg Config) (int, error) {
+	nvfp4 := cfg.Settings != nil && cfg.Settings.Snapshot().Model.NVFP4KV
+	return effectiveServingSequencesFor(cfg, nvfp4)
+}
+
+func effectiveServingSequencesFor(cfg Config, nvfp4 bool) (int, error) {
 	if override := servingSlotOverride(cfg); override != 0 {
 		if override < 1 || override > servingSequences {
 			return 0, fmt.Errorf("serve slots %d out of range [1, %d]", override, servingSequences)
@@ -65,7 +79,7 @@ func effectiveServingSequences(cfg Config) (int, error) {
 		return override, nil
 	}
 	slots := servingSequences
-	if per := kvBytesPerSlot(cfg); per > 0 {
+	if per := kvBytesPerSlotFor(cfg, nvfp4); per > 0 {
 		slots = max(1, min(slots, int(maxDefaultKVBytes/per)))
 	}
 	return slots, nil
@@ -74,7 +88,12 @@ func effectiveServingSequences(cfg Config) (int, error) {
 // servingSlots returns the serving slot count for cfg: the configured
 // count, or the default fitted to cfg.deviceMemory.
 func servingSlots(cfg Config) (int, error) {
-	slots, err := effectiveServingSequences(cfg)
+	nvfp4 := cfg.Settings != nil && cfg.Settings.Snapshot().Model.NVFP4KV
+	return servingSlotsFor(cfg, nvfp4)
+}
+
+func servingSlotsFor(cfg Config, nvfp4 bool) (int, error) {
+	slots, err := effectiveServingSequencesFor(cfg, nvfp4)
 	if err != nil {
 		return 0, err
 	}

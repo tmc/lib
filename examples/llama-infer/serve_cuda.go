@@ -111,9 +111,14 @@ type serveShared struct {
 	invFreq             cuda.Slice[float32]
 	kCache, vCache      cuda.Slice[uint16]
 	kvLayout            cudakv.Layout // of kCache and of vCache, as serve.cu addresses them
-
 	// logprobSink receives the step's -serve-logprobs rows, or is nil.
 	logprobSink *serveLogprobSink
+
+	nvfp4KV       bool
+	nvfp4MaxPages int
+	nvfp4Pages    cuda.Slice[byte]
+	nvfp4Recent   cuda.Slice[uint16]
+	nvfp4Sink     cuda.Slice[uint16]
 }
 
 // A serveStep runs the bfloat16 forward pass for a batch of rows drawn from
@@ -140,8 +145,16 @@ type serveStep struct {
 	mod     *cuda.Module
 	k       serveKernels
 	// attention is the attention kernel for the model's group size.
-	attention *cuda.Kernel
-	arena     *cuda.Arena
+	attention            *cuda.Kernel
+	nvfp4Mod             *cuda.Module
+	nvfp4K               serveNVFP4KVKernels
+	nvfp4Attention       *cuda.Kernel
+	nvfp4SinkTokens      int32
+	nvfp4RecentTokens    int32
+	nvfp4MutantMask      int32
+	nvfp4MutantOnlyLayer int32 // 0 = all layers; >0 = apply nvfp4MutantMask only to layer (nvfp4MutantOnlyLayer-1)
+	nvfp4SlotMaxPos      cuda.Slice[int32]
+	arena                *cuda.Arena
 
 	x, qkv, gu, logits cuda.Slice[float32]
 	partial            cuda.Slice[float32] // split attention results
@@ -464,6 +477,19 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	if err := checkServeShape(cfg, false); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
+	nvfp4KV := snapshot.Model.NVFP4KV
+	if nvfp4KV {
+		if err := checkServeNVFP4Shape(cfg); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+		major, minor, err := dev.ComputeCapability()
+		if err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+		if err := checkServeNVFP4ComputeCapability(major, minor); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+	}
 	layerRange, err := resolveServeLayerRange(stepCfg.layerRange, stepCfg.hasLayerRange, cfg.NumHiddenLayers)
 	if err != nil {
 		return nil, err
@@ -500,8 +526,13 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		return nil, fmt.Errorf("serve step: kv cache: %w", err)
 	}
 	s := &serveStep{dev: dev,
-		serveShared:         serveShared{cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, layerRange: layerRange, kvLayout: kvLayout},
-		runtimeSnapshot:     snapshot, graphs: map[serveCaptureKey]*graph.Exec{},
+		serveShared: serveShared{
+			cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, layerRange: layerRange, kvLayout: kvLayout,
+			nvfp4KV: nvfp4KV, nvfp4MaxPages: nvfp4KVPagesPerHead(cfg.MaxSeqLen),
+		},
+		nvfp4SinkTokens:   nvfp4KVDefaultSinkTokens,
+		nvfp4RecentTokens: nvfp4KVPageTokens,
+		runtimeSnapshot:   snapshot, graphs: map[serveCaptureKey]*graph.Exec{},
 		eager:               snapshot.Prefill.Eager,
 		tiled:               hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
 		fp8:                 w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
@@ -558,7 +589,19 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	if group <= 4 {
 		s.attention = s.k.Attention4
 	}
-	if !s.isPartialLayers() {
+	if s.nvfp4KV {
+		s.nvfp4Mod, err = loadServeNVFP4KVKernels(dev)
+		if err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+		if err := cuda.Bind(s.nvfp4Mod, &s.nvfp4K); err != nil {
+			return nil, fmt.Errorf("serve step: nvfp4 kv bind: %w", err)
+		}
+		if s.nvfp4Attention, err = s.nvfp4K.decodeAttentionFor(group, hd); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+	}
+	if !s.isPartialLayers() && !s.nvfp4KV {
 		if err := s.initPrefixCache(tracker, snapshot.Model.PrefixEviction); err != nil {
 			return nil, fmt.Errorf("serve step: %w", err)
 		}
@@ -569,8 +612,15 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	a := cuda.NewTrackedArena(dev, tracker)
 	s.arena = a
 	s.invFreq = cuda.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
-	s.kCache = cuda.AllocIn[uint16](a, "serve-k-cache", cacheLen)
-	s.vCache = cuda.AllocIn[uint16](a, "serve-v-cache", cacheLen)
+	if s.nvfp4KV {
+		s.nvfp4Pages = cuda.AllocIn[byte](a, "serve-nvfp4-pages", int(nvfp4KVPoolBytes(slots, numLayers, cfg.NumKeyValueHeads, hd, cfg.MaxSeqLen)))
+		s.nvfp4Recent = cuda.AllocIn[uint16](a, "serve-nvfp4-recent", int(nvfp4KVRecentElems(slots, numLayers, cfg.NumKeyValueHeads, hd)))
+		s.nvfp4Sink = cuda.AllocIn[uint16](a, "serve-nvfp4-sink", int(nvfp4KVSinkElems(slots, numLayers, cfg.NumKeyValueHeads, hd)))
+		s.nvfp4SlotMaxPos = cuda.AllocIn[int32](a, "serve-nvfp4-slot-max-pos", slots)
+	} else {
+		s.kCache = cuda.AllocIn[uint16](a, "serve-k-cache", cacheLen)
+		s.vCache = cuda.AllocIn[uint16](a, "serve-v-cache", cacheLen)
+	}
 	s.allocActivations(a)
 	var (
 		qkvW, guW           cuda.Slice[uint16]
@@ -1114,6 +1164,10 @@ func (s *serveStep) close() error {
 	err = errors.Join(err, s.closePrefixCache())
 	err = errors.Join(err, s.sampler.close())
 	s.sampler = nil
+	if s.nvfp4Mod != nil {
+		err = errors.Join(err, s.nvfp4Mod.Close())
+		s.nvfp4Mod = nil
+	}
 	if s.mod != nil {
 		err = errors.Join(err, s.mod.Close())
 		s.mod = nil
@@ -1798,7 +1852,7 @@ func (s *serveStep) launcher(fn *cuda.Kernel) *cuda.Launcher {
 
 // megaShape reports whether a step of shape sh runs as the megakernel.
 func (s *serveStep) megaShape(sh serveShape) bool {
-	return s.mega != nil && !s.fp8 && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
+	return s.mega != nil && !s.fp8 && !s.nvfp4KV && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
 }
 
 // gemmRows returns the row count a bf16 projection multiply of a step of
@@ -1874,12 +1928,18 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if s.fp8 {
 					xScale, wScale = s.xScales.Ptr(), l.qkvScale
 				}
+				if s.nvfp4KV {
+					return s.launchNVFP4RoPEAndCommitV(k, m, slots, pos, xScale, wScale, qH, kvH, hd, i, layers)
+				}
 				return k(s.k.RoPEStore).Grid(uint32(m), 1, 1).Block(256, 1, 1).
 					Launch(s.qkv, s.invFreq, slots, pos, xScale, wScale, s.kCache, s.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers)
 			}},
 		)
 		if ms > 0 {
 			ops = append(ops, serveOp{"attention", func() error {
+				if s.nvfp4KV {
+					return s.launchNVFP4DecodeAttention(k, kvH, ms, splits, single, slots, pos, qH, i, layers, scale)
+				}
 				return k(s.attention).Grid(uint32(kvH), uint32(ms), uint32(splits)).Block(serveAttentionThreads, 1, 1).
 					Launch(s.qkv, s.kCache, s.vCache, single, slots, pos, s.attn, s.partial, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale)
 			}})
@@ -1896,6 +1956,9 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 		}
 		if sh.tiles {
 			ops = append(ops, serveOp{"tile-attention", func() error {
+				if s.nvfp4KV {
+					return s.launchNVFP4PrefillAttention(k, kvH, m, slots, pos, tiles, ntiles, qH, i, layers, scale)
+				}
 				return k(s.k.PrefillAttention).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
 					Launch(s.qkv, s.kCache, s.vCache, slots, pos, tiles, ntiles, s.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale)
 			}})

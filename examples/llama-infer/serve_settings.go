@@ -56,7 +56,10 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 	}
 	if override, ok := values["serve.slots"].(int); ok {
 		cfg.ServeSlots = override
-		slots, err = servingSlots(cfg)
+	}
+	nvfp4KV, _ := values["kv.nvfp4_enabled"].(bool)
+	if cfg.ServeSlots != 0 || nvfp4KV {
+		slots, err = servingSlotsFor(cfg, nvfp4KV)
 		if err != nil {
 			return nil, fmt.Errorf("configure serving slots: %w", err)
 		}

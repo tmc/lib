@@ -97,7 +97,7 @@ func (c *serveStepControl) checkShape(sh serveShape) error {
 func (s *serveStep) descSettings() serveDescSettings {
 	return serveDescSettings{
 		Slots: s.slots, MaxRows: s.maxRows, PrefillRows: s.prefillRows,
-		Eager: s.eager, Tiled: s.tiled, FP8: s.fp8, Trace: s.iket != nil,
+		Eager: s.eager, Tiled: s.tiled, FP8: s.fp8, NVFP4KV: s.nvfp4KV, Trace: s.iket != nil,
 		MaxSeqLen: s.cfg.MaxSeqLen,
 	}
 }

@@ -25,6 +25,9 @@ func (b *serveBackend) setSettings(m *servesettings.Manager) error {
 	if next.Admission.MaxActive > len(b.gen) {
 		return fmt.Errorf("serve.max_active exceeds physical KV capacity %d", len(b.gen))
 	}
+	if b.step != nil && b.step.nvfp4KV && next.Prefill.PrefixCache {
+		return fmt.Errorf("kv.nvfp4_enabled cannot be combined with serve.prefix_cache: shared-page NVFP4 prefix cache is unsupported")
+	}
 	if err := validateSamplingSettings(next); err != nil {
 		return err
 	}
@@ -71,6 +74,9 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 	}
 	if next.Admission.MaxActive > len(b.gen) {
 		return fmt.Errorf("serve.max_active exceeds physical KV capacity %d", len(b.gen))
+	}
+	if b.step != nil && b.step.nvfp4KV && next.Prefill.PrefixCache {
+		return fmt.Errorf("kv.nvfp4_enabled cannot be combined with serve.prefix_cache: shared-page NVFP4 prefix cache is unsupported")
 	}
 	if err := validateSamplingSettings(next); err != nil {
 		return err

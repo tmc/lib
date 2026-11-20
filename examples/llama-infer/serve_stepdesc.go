@@ -193,6 +193,7 @@ type serveDescSettings struct {
 	Eager       bool              `json:"eager"`
 	Tiled       bool              `json:"tiled"`
 	FP8         bool              `json:"fp8"`
+	NVFP4KV     bool              `json:"nvfp4_kv,omitempty"`
 	Trace       bool              `json:"trace"`
 	MaxSeqLen   int               `json:"max_seq_len"`
 	Env         map[string]string `json:"env,omitempty"`
@@ -224,6 +225,7 @@ func (s serveDescSettings) compatible(t serveDescSettings) error {
 		{"max_rows", s.MaxRows, t.MaxRows},
 		{"tiled", s.Tiled, t.Tiled},
 		{"fp8", s.FP8, t.FP8},
+		{"nvfp4_kv", s.NVFP4KV, t.NVFP4KV},
 		{"trace", s.Trace, t.Trace},
 		{"max_seq_len", s.MaxSeqLen, t.MaxSeqLen},
 	} {

@@ -334,6 +334,23 @@ func exampleSmallUnits() []unit {
 		exServeUnit("ex-llama-infer/serve-iket-nosub", "LLAMA_SERVE_IKET=1", "SERVE_IKET_NO_SUBSTAGES=1"),
 		exServeUnit("ex-llama-infer/serve-pdl", "CUDAPROFILE_DISABLE=1", "SERVE_ENABLE_PDL=1"),
 		{
+			// loadServeNVFP4KVKernels (serve_nvfp4_kv_cuda.go): NVFP4 KV cache
+			// kernels using sm_120a/sm_121a warp-level block-scaled mma.sync.
+			name:   "ex-llama-infer/serve-nvfp4-kv",
+			archs:  []string{sm121a},
+			flags:  std17,
+			source: readFile(exLlama + "/serve_nvfp4_kv.cu"),
+			kernels: []kernel{
+				{entry: "ServeNVFP4RoPEStore", block: 256, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4RoPEAndCommitV")},
+				{entry: "ServeNVFP4CommitV", block: 64, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4RoPEAndCommitV")},
+				{entry: "ServeNVFP4DecodeAttention4_64", block: 128, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4DecodeAttention")},
+				{entry: "ServeNVFP4DecodeAttention8_64", block: 128, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4DecodeAttention")},
+				{entry: "ServeNVFP4DecodeAttention4_128", block: 128, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4DecodeAttention")},
+				{entry: "ServeNVFP4DecodeAttention8_128", block: 128, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4DecodeAttention")},
+				{entry: "ServeNVFP4PrefillAttention64", block: 128, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4PrefillAttention")},
+			},
+		},
+		{
 			// newServeMegakernel, megakernel_decode_cuda.go:74, behind
 			// LLAMA_SERVE_MEGAKERNEL=1: nvrtcx.Compile with a name and
 			// the target, then one cooperative launch of
@@ -484,6 +501,7 @@ var exampleSmallSites = map[string]site{
 	exLlama + "/fp8_kv.go":                               {n: 2, units: []string{"ex-llama-infer/fp8-kv"}},
 	exLlama + "/megakernel_decode_source.go":             {n: 1, units: []string{"ex-llama-infer/serve-megakernel"}},
 	exLlama + "/serve.cu":                                {n: 13, units: []string{"ex-llama-infer/serve", "ex-llama-infer/serve-iket", "ex-llama-infer/serve-iket-nosub", "ex-llama-infer/serve-pdl"}},
+	exLlama + "/serve_nvfp4_kv.cu":                       {n: 7, units: []string{"ex-llama-infer/serve-nvfp4-kv"}},
 	exLlama + "/serve_fault.go":                          {n: 1, skip: "not a kernel: the one __global__ is in the signature pattern serveFaultSource searches serve.cu for (serve_fault.go:74), not a definition"},
 	exLlama + "/serve_flight_delay.go":                   {n: 1, units: []string{"ex-llama-infer/flight-delay"}},
 	exLlama + "/serve_iket.go":                           {n: 3, units: []string{"ex-llama-infer/serve-gemm-ts", "ex-llama-infer/serve-ts-stamp"}},

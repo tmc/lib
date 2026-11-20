@@ -152,7 +152,7 @@ func (s *serveStep) rebindStream(st *cuda.Stream) error {
 // the step. newLane takes ownership of stream. The step traces nothing and
 // has no prefix cache. s must be a single-rank bfloat16 step.
 func (s *serveStep) newLane(stream *cuda.Stream, tracker *cuda.Tracker) (*serveStep, *cudalane.Lane, error) {
-	if s.fp8 || s.tp != nil {
+	if s.fp8 || s.nvfp4KV || s.tp != nil {
 		return nil, nil, errors.Join(errors.New("serve lane: needs a single-rank bfloat16 step"), stream.Close())
 	}
 	l := s.laneStep()
