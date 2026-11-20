@@ -56,8 +56,8 @@ func loadedNVRTC(major, minor int) string {
 
 // nvrtcSelection names the rule of the loader's lookup that chose the
 // library opened as name, given the environment. The lookup tries, in
-// order, NVRTC_LIB_PATH, the system library names, and the copies under
-// CUDA_HOME, CUDA_PATH and the installed toolkits.
+// order, NVRTC_LIB_PATH, the copies under CUDA_HOME and CUDA_PATH, the
+// system library names, and the copies under the installed toolkits.
 func nvrtcSelection(name string, getenv func(string) string) string {
 	if path := getenv("NVRTC_LIB_PATH"); path != "" && name == path {
 		return "the NVRTC_LIB_PATH override"
