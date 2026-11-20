@@ -2,7 +2,6 @@ package obsdst_test
 
 import (
 	"encoding/binary"
-	"math/rand/v2"
 	"slices"
 	"strconv"
 	"testing"
@@ -25,30 +24,15 @@ type ringSim struct {
 	hist  []iket.FlightRecord // hist[s] is the record appended with Seq s
 	torn  []bool              // torn[i]: slot i's bytes were scribbled after its last append
 	clock uint64
-
-	// skip names invariants the checks must not assert. Tests that
-	// calibrate the machine set it to show each invariant catches its bug.
-	skip map[string]bool
 }
 
-const (
-	invPlacement    = "placement"    // records sit at their own slot, unique and in the window
-	invConservation = "conservation" // RecordsForRecorder accounts for every decoded record
-)
-
-// ringKnownBugs lists invariants the decoder does not yet satisfy.
-var ringKnownBugs = map[string]bool{
-	invConservation: true,
-}
-
-func newRingSim(t *fuzztape.T, skip map[string]bool) *ringSim {
+func newRingSim(t *fuzztape.T) *ringSim {
 	capacity := uint32(1 + t.IntN(8))
 	h := iket.NewFlightRingHeader(capacity, iket.FlightConfig{Mode: iket.FlightModeEntryExit})
 	s := &ringSim{
 		cap:  capacity,
 		buf:  make([]byte, iket.FlightRingHeaderSize+int(capacity)*iket.FlightRecordSize),
 		torn: make([]bool, capacity),
-		skip: skip,
 	}
 	if err := iket.EncodeFlightRingHeader(s.buf, h); err != nil {
 		t.Fatalf("EncodeFlightRingHeader: %v", err)
@@ -154,18 +138,16 @@ func (s *ringSim) check(t *fuzztape.T, data []byte, w uint64) {
 			t.Fatalf("record %d: seq %d is an empty slot", k, r.Seq)
 		}
 	}
-	if !s.skip[invPlacement] {
-		for k, r := range snap.Records {
-			if k > 0 && r.Seq <= snap.Records[k-1].Seq {
-				t.Fatalf("record %d: seq %d after seq %d", k, r.Seq, snap.Records[k-1].Seq)
-			}
-			at, err := iket.DecodeFlightRecord(s.slot(int(r.Seq % uint64(s.cap))))
-			if err != nil {
-				t.Fatalf("DecodeFlightRecord: %v", err)
-			}
-			if at.Seq != r.Seq || at.Clock != r.Clock || at.Flags != r.Flags || at.KernelID != r.KernelID {
-				t.Fatalf("record %d: seq %d is not the record at slot %d (%+v)", k, r.Seq, r.Seq%uint64(s.cap), at)
-			}
+	for k, r := range snap.Records {
+		if k > 0 && r.Seq <= snap.Records[k-1].Seq {
+			t.Fatalf("record %d: seq %d after seq %d", k, r.Seq, snap.Records[k-1].Seq)
+		}
+		at, err := iket.DecodeFlightRecord(s.slot(int(r.Seq % uint64(s.cap))))
+		if err != nil {
+			t.Fatalf("DecodeFlightRecord: %v", err)
+		}
+		if at.Seq != r.Seq || at.Clock != r.Clock || at.Flags != r.Flags || at.KernelID != r.KernelID {
+			t.Fatalf("record %d: seq %d is not the record at slot %d (%+v)", k, r.Seq, r.Seq%uint64(s.cap), at)
 		}
 	}
 
@@ -195,9 +177,7 @@ func (s *ringSim) check(t *fuzztape.T, data []byte, w uint64) {
 	}
 
 	checkSpans(t, snap)
-	if !s.skip[invConservation] {
-		checkConservation(t, snap)
-	}
+	checkConservation(t, snap)
 }
 
 // checkSpans asserts that each span pairs an entry with a later exit of the
@@ -309,10 +289,10 @@ func checkConservation(t *fuzztape.T, snap *cudaflightrecorder.FlightRingSnapsho
 	}
 }
 
-func ringMachine(skip map[string]bool) fuzztape.Machine[*ringSim] {
+func ringMachine() fuzztape.Machine[*ringSim] {
 	return fuzztape.Machine[*ringSim]{
 		Name: "FuzzFlightRingMachine",
-		Init: func(t *fuzztape.T) *ringSim { return newRingSim(t, skip) },
+		Init: newRingSim,
 		Ops: []fuzztape.Op[*ringSim]{
 			{Name: "append", Weight: 6, Apply: func(t *fuzztape.T, s *ringSim) { s.append(t) }},
 			{Name: "scribble", Apply: func(t *fuzztape.T, s *ringSim) { s.scribble(t) }},
@@ -331,42 +311,5 @@ func ringMachine(skip map[string]bool) fuzztape.Machine[*ringSim] {
 	}
 }
 
-func FuzzFlightRingMachine(f *testing.F) { ringMachine(ringKnownBugs).Fuzz(f) }
-func TestFlightRingMachine(t *testing.T) { ringMachine(ringKnownBugs).Run(t, 2000) }
-
-// TestFlightRingMachineCalibration shows that each invariant the decoder
-// does not yet satisfy is one the machine catches: with it enabled, a
-// bounded search of fixed-seed inputs fails.
-func TestFlightRingMachineCalibration(t *testing.T) {
-	for inv := range ringKnownBugs {
-		t.Run(inv, func(t *testing.T) {
-			skip := map[string]bool{}
-			for k := range ringKnownBugs {
-				skip[k] = k != inv
-			}
-			m := ringMachine(skip)
-			m.Name = ""
-			if f := firstFailure(m, 20000); f == nil {
-				t.Fatalf("machine with %s enabled passed 20000 inputs; it no longer catches the bug", inv)
-			} else {
-				t.Logf("%s caught: %s", inv, f.Message)
-			}
-		})
-	}
-}
-
-// firstFailure execs up to n inputs from a fixed seed and returns the
-// first failure.
-func firstFailure[S any](m fuzztape.Machine[S], n int) *fuzztape.Failure {
-	r := rand.New(rand.NewPCG(1, 2))
-	for range n {
-		data := make([]byte, 16+r.IntN(240))
-		for i := range data {
-			data[i] = byte(r.Uint32())
-		}
-		if res := m.Exec(data); res.Failure != nil {
-			return res.Failure
-		}
-	}
-	return nil
-}
+func FuzzFlightRingMachine(f *testing.F) { ringMachine().Fuzz(f) }
+func TestFlightRingMachine(t *testing.T) { ringMachine().Run(t, 2000) }

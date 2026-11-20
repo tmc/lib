@@ -2,6 +2,7 @@ package iket_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	cudaflightrecorder "github.com/tmc/lib/nvidia/x/obs/iket"
@@ -130,5 +131,40 @@ func TestFlightRingDecodeErrors(t *testing.T) {
 	}
 	if _, err := cudaflightrecorder.DecodeFlightRing(nil, cudaflightrecorder.FlightRingDecodeOptions{}); err == nil {
 		t.Fatal("DecodeFlightRing(nil) succeeded, want error")
+	}
+}
+
+// A kernel that hangs or crashes leaves an entry with no exit. The recorder
+// must still see it, and the markers, beside the kernels that completed.
+func TestFlightRingRecordsForRecorderKeepsUnpaired(t *testing.T) {
+	ring, err := iket.NewFlightRing(8, iket.FlightConfig{Mode: iket.FlightModeFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring.Append(iket.FlightRecord{Clock: 10, KernelID: 1, Flags: iket.FlightFlagEntry})
+	ring.Append(iket.FlightRecord{Clock: 20, KernelID: 2, Flags: iket.FlightFlagEntry, CTAID: 3})
+	ring.Append(iket.FlightRecord{Clock: 30, KernelID: 1, Flags: iket.FlightFlagExit})
+	ring.Append(iket.FlightRecord{Clock: 40, KernelID: 1, Flags: iket.FlightFlagMark})
+	snap, err := cudaflightrecorder.DecodeFlightRing(ring, cudaflightrecorder.FlightRingDecodeOptions{
+		KernelNames: map[uint32]string{1: "gemm", 2: "hung"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type rec struct {
+		name, kind, seq string
+		dur             uint64
+	}
+	var got []rec
+	for _, r := range snap.RecordsForRecorder() {
+		got = append(got, rec{r.KernelName, r.Labels["kind"], r.Labels["seq"], r.DurationNs})
+	}
+	want := []rec{
+		{"gemm", "", "", 20},
+		{"hung", "entry", "1", 0},
+		{"gemm", "mark", "3", 0},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("RecordsForRecorder = %+v, want %+v", got, want)
 	}
 }

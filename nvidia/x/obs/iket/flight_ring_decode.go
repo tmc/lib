@@ -261,34 +261,38 @@ func decodeCaveV0(data []byte, opts FlightRingDecodeOptions) (*FlightRingSnapsho
 	}, nil
 }
 
-// RecordsForRecorder converts paired spans in s into [Record] entries suitable
-// for pushing into a [Recorder]. Unpaired entry or marker records are emitted
-// with zero duration.
+// RecordsForRecorder converts s into [Record] entries suitable for pushing
+// into a [Recorder]: one per paired span, in span order, followed by one
+// zero-duration entry for each record no span consumes, in Seq order. Those
+// are the entries of kernels that never exited, which a hung or crashed
+// kernel leaves, exits whose entry was overwritten, and markers.
 func (s *FlightRingSnapshot) RecordsForRecorder() []Record {
 	if s == nil {
 		return nil
 	}
-	if len(s.Spans) > 0 {
-		out := make([]Record, 0, len(s.Spans))
-		for _, sp := range s.Spans {
-			out = append(out, Record{
-				TimestampNs: sp.EntryNs,
-				KernelName:  sp.KernelName,
-				DurationNs:  sp.DurationNs,
-				Labels: map[string]string{
-					"source":    "iket_flight_ring",
-					"kernel_id": strconv.FormatUint(uint64(sp.KernelID), 10),
-					"smid":      strconv.FormatUint(uint64(sp.SMID), 10),
-					"ctaid":     strconv.FormatUint(uint64(sp.CTAID), 10),
-					"entry_seq": strconv.FormatUint(sp.EntrySeq, 10),
-					"exit_seq":  strconv.FormatUint(sp.ExitSeq, 10),
-				},
-			})
-		}
-		return out
-	}
+	paired := make(map[uint64]bool, 2*len(s.Spans))
 	out := make([]Record, 0, len(s.Records))
+	for _, sp := range s.Spans {
+		paired[sp.EntrySeq] = true
+		paired[sp.ExitSeq] = true
+		out = append(out, Record{
+			TimestampNs: sp.EntryNs,
+			KernelName:  sp.KernelName,
+			DurationNs:  sp.DurationNs,
+			Labels: map[string]string{
+				"source":    "iket_flight_ring",
+				"kernel_id": strconv.FormatUint(uint64(sp.KernelID), 10),
+				"smid":      strconv.FormatUint(uint64(sp.SMID), 10),
+				"ctaid":     strconv.FormatUint(uint64(sp.CTAID), 10),
+				"entry_seq": strconv.FormatUint(sp.EntrySeq, 10),
+				"exit_seq":  strconv.FormatUint(sp.ExitSeq, 10),
+			},
+		})
+	}
 	for _, r := range s.Records {
+		if paired[r.Seq] {
+			continue
+		}
 		labels := map[string]string{
 			"source": "iket_flight_ring",
 			"ctaid":  strconv.FormatUint(uint64(r.CTAID), 10),
