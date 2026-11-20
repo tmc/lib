@@ -71,7 +71,8 @@
 // without Go source files: launch parameter sizes, register and
 // shared-memory budgets, block shape, pointer byte offsets, the target, the
 // hardware limits, and the kernel's SASS (asynchronous copies read before
-// they complete, registers past EIATTR_REGCOUNT), and, with -base, bounded
+// they complete, registers past EIATTR_REGCOUNT, shared memory accesses
+// out of bounds, barriers some threads skip), and, with -base, bounded
 // SASS equivalence with another compilation. Each finding has a position
 // (file:kernel+0xPC), a check name, a severity and a message; -json writes
 // them as the "findings" array. A finding is an error only when the check
@@ -79,8 +80,9 @@
 // not fail the run. Run "cudavet cubin -h" for the list of checks.
 //
 // cubinkernel runs the cubin checks that need no launch facts (headroom,
-// resources, asyncwait) on each cubin a //cuda:cubin directive names, so
-// "cudavet ./..." reaches them too; -checks with those names selects them.
+// resources, asyncwait, smembounds, barrier) on each cubin a //cuda:cubin
+// directive names, so "cudavet ./..." reaches them too; -checks with those
+// names selects them.
 //
 // cargalign computes no offsets of its own. Every offset it reports comes
 // from [cudakernel.NewSchema], so that kernel parameter alignment has one

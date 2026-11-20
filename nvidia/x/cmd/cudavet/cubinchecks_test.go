@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +12,10 @@ import (
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
-const asyncbufHex = "../../isa/sass/testdata/asyncbuf.sm121a.cubin.hex"
+const (
+	asyncbufHex = "../../isa/sass/testdata/asyncbuf.sm121a.cubin.hex"
+	plantHex    = "testdata/kernels/plant.sm_121a.cubin.hex"
+)
 
 // TestCubinChecks runs "cudavet cubin" with each check that has a planted
 // defect, and with the same check on a kernel without one.
@@ -73,6 +77,58 @@ func TestCubinChecks(t *testing.T) {
 			args:     []string{"-checks", "equiv", "-base", scalar, vec4},
 			wantCode: 0,
 			want:     []string{"equiv@triton_add_vec4.cubin.hex:add_kernel:unknown"},
+		},
+		{
+			name:     "smembounds",
+			args:     []string{"-checks", "smembounds", "-block", "256", "-dyn-smem", "0", plantHex},
+			wantCode: 1,
+			want:     []string{"smembounds@plant.sm_121a.cubin.hex:smem_off_by_one+0xa0:error"},
+		},
+		{
+			// Without -block only thread 0 surely exists.
+			name:     "smembounds-block-unknown",
+			args:     []string{"-checks", "smembounds", "-dyn-smem", "0", "-kernel", "smem_off_by_one", plantHex},
+			wantCode: 0,
+			want:     []string{"smembounds@plant.sm_121a.cubin.hex:smem_off_by_one+0xa0:unknown"},
+		},
+		{
+			// Dynamic shared memory may follow the static.
+			name:     "smembounds-dynamic-unknown",
+			args:     []string{"-checks", "smembounds", "-block", "256", "-kernel", "smem_off_by_one", plantHex},
+			wantCode: 0,
+		},
+		{
+			name:     "smembounds-clean",
+			args:     []string{"-checks", "smembounds", "-block", "256", "-dyn-smem", "0", "-kernel", "smem_ok", plantHex},
+			wantCode: 0,
+		},
+		{
+			name:     "barrier",
+			args:     []string{"-checks", "barrier", "-block", "256", plantHex},
+			wantCode: 1,
+			want: []string{
+				"barrier@plant.sm_121a.cubin.hex:bar_count+0xb0:error",
+				"barrier@plant.sm_121a.cubin.hex:bar_in_if+0xd0:error",
+			},
+		},
+		{
+			name:     "barrier-every-thread",
+			args:     []string{"-checks", "barrier", "-block", "64", "-kernel", "bar_in_if", plantHex},
+			wantCode: 0,
+		},
+		{
+			name:     "barrier-clean",
+			args:     []string{"-checks", "barrier", "-block", "256", "-kernel", "bar_ok", plantHex},
+			wantCode: 0,
+		},
+		{
+			name:     "asyncbuf-barrier-smem-clean",
+			args:     []string{"-checks", "barrier,smembounds", "-block", "128", "-dyn-smem", "0", asyncbufHex},
+			wantCode: 0,
+			want: []string{
+				"smembounds@asyncbuf.sm121a.cubin.hex:warp_stage+0x300:unknown",
+				"smembounds@asyncbuf.sm121a.cubin.hex:indirect_buffer+0x2d0:unknown",
+			},
 		},
 		{
 			name:     "unknown-check",
@@ -194,5 +250,33 @@ func TestSelectChecks(t *testing.T) {
 	kernelChecks = nil
 	if _, _, err := selectChecks(analyzers, []string{"-checks", "nosuch"}); err == nil {
 		t.Error("selectChecks accepted an unknown check")
+	}
+}
+
+// TestCubinChecksRealKernels runs every cubin check over kernels of our
+// own that have no planted defect, the ds4 kernels among them, and wants
+// no error.
+func TestCubinChecksRealKernels(t *testing.T) {
+	for _, path := range []string{
+		"../../isa/sass/testdata/kernels.cubin.hex",
+		"../../isa/sass/testdata/hierarchy/control.sm_121a.cubin.hex",
+		"../../isa/sass/testdata/waits/bounded.sm_121a.cubin.hex",
+		"../../obs/diag/hotcold/testdata/hotcold.sm_121a.cubin.hex",
+		"../testdata/thirdparty/triton_add_vec4.cubin.hex",
+	} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			rep, err := vetCubinFile(path, cubinOptions{DynSmem: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range rep.Findings {
+				switch {
+				case f.Check == "sass":
+					t.Skipf("%s", f)
+				case f.Severity == SeverityError:
+					t.Errorf("%s", f)
+				}
+			}
+		})
 	}
 }

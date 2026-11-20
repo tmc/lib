@@ -10,3 +10,8 @@ type clean struct{}
 
 //cuda:cubin missing.cubin.hex // want `cubinkernel: open .*missing.cubin.hex: no such file`
 type missing struct{}
+
+// bar_count waits for more threads than its launch bounds allow.
+//
+//cuda:cubin ../../kernels/plant.sm_121a.cubin.hex // want `barrier: plant.sm_121a.cubin.hex:bar_count\+0xb0: BAR.SYNC.DEFER_BLOCKING waits for 512 threads`
+type plant struct{}

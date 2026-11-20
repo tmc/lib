@@ -28,12 +28,14 @@ var cubinChecks = []*cubinCheck{
 	{name: "headroom", doc: "shared memory, registers and threads against the target's hardware limits", run: checkHeadroom},
 	{name: "resources", doc: "registers the instructions name against EIATTR_REGCOUNT", sass: true, run: checkResources},
 	{name: "asyncwait", doc: "a shared read that can run before the asynchronous copy it reads completes", sass: true, run: checkAsyncWait},
+	{name: "smembounds", doc: "a shared memory access past the kernel's static and -dyn-smem shared memory", sass: true, run: checkSharedBounds},
+	{name: "barrier", doc: "a CTA barrier some threads of the block reach and others skip, or one that waits for more threads than the block has", sass: true, run: checkBarriers},
 	{name: "equiv", doc: "bounded SASS equivalence against the -base listing or cubin"},
 }
 
 // kernelSide lists the cubin checks that need no host launch facts, which
 // the package checks run on cubins named by //cuda:cubin directives.
-var kernelSide = []string{"headroom", "resources", "asyncwait"}
+var kernelSide = []string{"headroom", "resources", "asyncwait", "smembounds", "barrier"}
 
 func cubinCheckNames() []string {
 	var names []string
@@ -273,5 +275,99 @@ func checkAsyncWait(u *kernelUnit) {
 		u.unknownf("asyncwait", int64(uw.Use), "%s", uw.Error())
 	case c.Err != nil:
 		u.unknownf("asyncwait", -1, "effects not extracted: %v", c.Err)
+	}
+}
+
+// sharedLimit returns the size of the kernel's shared memory window, from
+// its start, past which every access is out of bounds.
+//
+// On sm_90 and later the window starts with the 1 KB the system reserves,
+// .nv.shared.<kernel> includes it when the kernel has static shared
+// memory, and dynamic shared memory follows the static at an alignment of
+// at most 1 KB. Earlier targets get 1 KB more, since their layout is not
+// confirmed. Without -dyn-smem the dynamic part can be as large as the
+// target's opt-in limit.
+func (u *kernelUnit) sharedLimit() (int64, bool) {
+	end := int64(u.k.SharedBytes)
+	switch {
+	case u.sm < 90:
+		end += reservedShared
+	case end == 0:
+		end = reservedShared
+	}
+	dyn := u.opts.DynSmem
+	if dyn == 0 {
+		return end, true
+	}
+	if dyn < 0 {
+		dev, ok := u.device()
+		if !ok || dev.MaxSharedMemoryOptin <= 0 {
+			return 0, false
+		}
+		dyn = int64(dev.MaxSharedMemoryOptin)
+	}
+	const align = 1024
+	return (end+align-1)/align*align + dyn, true
+}
+
+// blockX returns blockDim.x when the launch fixes it, or 0, and a bound
+// on it otherwise.
+func (u *kernelUnit) blockX() (exact, bound int) {
+	switch {
+	case u.k.ReqNTID[0] > 0:
+		return u.k.ReqNTID[0], u.k.ReqNTID[0]
+	case u.opts.Spec.BlockDim[0] > 0:
+		return u.opts.Spec.BlockDim[0], u.opts.Spec.BlockDim[0]
+	case u.k.MaxNTID != [3]int{}:
+		return 0, u.k.MaxNTID[0] * max(u.k.MaxNTID[1], 1) * max(u.k.MaxNTID[2], 1)
+	}
+	return 0, 0
+}
+
+func checkSharedBounds(u *kernelUnit) {
+	limit, ok := u.sharedLimit()
+	if !ok {
+		u.unknownf("smembounds", -1, "no shared memory limit for target sm_%d", u.sm)
+		return
+	}
+	exact, bound := u.blockX()
+	acc, err := cudasass.CheckSharedBounds(u.fn, cudasass.SharedLimit{Bytes: limit, BlockX: exact, MaxBlockX: bound})
+	if err != nil {
+		u.unknownf("smembounds", -1, "%v", err)
+		return
+	}
+	var undecided []cudasass.SharedAccess
+	for _, a := range acc {
+		switch a.Verdict {
+		case cudasass.SharedOutOfBounds:
+			u.errorf("smembounds", int64(a.Address), "%s by threadIdx.x=%d touches %d bytes at shared offset %#x or above, past the %#x bytes the launch has",
+				a.Opcode, a.Thread, a.Width, a.Offset, limit)
+		case cudasass.SharedUnknown:
+			undecided = append(undecided, a)
+		}
+	}
+	if len(undecided) > 0 {
+		a := undecided[0]
+		u.unknownf("smembounds", int64(a.Address), "%d of %d shared accesses not decided; the first, %s: %s", len(undecided), len(acc), a.Opcode, a.Reason)
+	}
+}
+
+func checkBarriers(u *kernelUnit) {
+	block := u.k.ReqNTID
+	if block == [3]int{} {
+		block = u.opts.Spec.BlockDim
+	}
+	m := u.k.MaxNTID
+	issues, err := cudasass.CheckBarriers(u.fn, block, m[0]*m[1]*m[2])
+	if err != nil {
+		u.unknownf("barrier", -1, "%v", err)
+		return
+	}
+	for _, is := range issues {
+		if is.Proved {
+			u.errorf("barrier", int64(is.Address), "%s %s", is.Opcode, is.Reason)
+		} else {
+			u.unknownf("barrier", int64(is.Address), "%s %s", is.Opcode, is.Reason)
+		}
 	}
 }

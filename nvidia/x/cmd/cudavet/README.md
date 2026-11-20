@@ -21,6 +21,8 @@ launch facts and their own SASS.
 | headroom | static plus `-dyn-smem` shared memory over the target's opt-in limit, or registers per block over the register file |
 | resources | instructions that name a register past `EIATTR_REGCOUNT` |
 | asyncwait | a shared read that can run before the asynchronous copy (`cp.async`) it reads completes |
+| smembounds | a shared memory access past the kernel's static plus `-dyn-smem` shared memory |
+| barrier | a `__syncthreads()` some threads of the block run and others skip, or a named barrier that waits for more threads than the block can have |
 | equiv | a kernel that bounded SASS equivalence proves different from the `-base` listing or cubin |
 
 Each finding has a position (`file:kernel+0xPC`, `file:kernel` or
@@ -41,8 +43,22 @@ so it compares against the target's datasheet or probed limits
 (`sass.LookupDevice`) rather than a loaded function's attributes, and it
 counts the dynamic shared memory only when `-dyn-smem` gives it.
 
+`smembounds` and `barrier` decide what they can from the SASS alone and
+need the launch for the rest. `smembounds` reports an access out of
+bounds only for a thread every launch has: threadIdx.x = 0, or all of
+blockDim.x when `EIATTR_REQNTID` or `-block` fixes it. Without
+`-dyn-smem` the limit includes the target's whole opt-in dynamic shared
+memory, so only a wild access is reported. `barrier` needs the block
+shape to show that two threads take different sides of a branch:
+
+	cudavet cubin -checks smembounds,barrier -block 256 -dyn-smem 0 plant.sm_121a.cubin.hex
+
+reports the three planted defects in
+[testdata/kernels/plant.cu](testdata/kernels/plant.cu) and nothing in the
+correct versions beside them.
+
 In package mode the `cubinkernel` pass runs the checks that need no launch
-facts (`headroom`, `resources`, `asyncwait`) on every cubin a
+facts (`headroom`, `resources`, `asyncwait`, `smembounds`, `barrier`) on every cubin a
 `//cuda:cubin` directive names, and reports each error at the directive,
 with the check name as the diagnostic category. `-checks` accepts those
 names too: `cudavet -checks asyncwait ./...` runs only that.
