@@ -462,3 +462,65 @@ func TestCalibK5SpecialAndOutliers(t *testing.T) {
 		t.Fatalf("fixed K5 failed on caught outlier tape: err=%v fp64=%v", err, fixOut.FP64Err)
 	}
 }
+
+// TestCalibS1TimeoutFallback verifies S1 fake-clock calibration:
+//   - zero tape (minimal 1ns steps) passes on buggy under both fake and frozen clocks,
+//   - a tape drawing a 2^30 ns clock jump triggers FP64 mismatch on buggy under
+//     fake clock, passes on buggy under frozen clock, and replays 100/100 identically,
+//   - fixed variant passes on the timeout tape under both fake and frozen clocks
+//     with 0 race hazards.
+func TestCalibS1TimeoutFallback(t *testing.T) {
+	t.Parallel()
+	wBug := compileOrSkip(t, S1DetKernel(false, 4096, true))
+	wFix := compileOrSkip(t, S1DetKernel(true, 4096, true))
+	ctx := context.Background()
+
+	cfgFake := S1Config{HalfN: 16, BudgetNS: 1_000_000_000, FrozenClock: false}
+	cfgFrozen := S1Config{HalfN: 16, BudgetNS: 1_000_000_000, FrozenClock: true}
+
+	// 1. Benign zero tape passes buggy under both fake clock (1ns steps) and frozen clock.
+	for name, cfg := range map[string]S1Config{"fake": cfgFake, "frozen": cfgFrozen} {
+		out, err := EvalTimeoutFallback(ctx, wBug, cfg, nil)
+		if err != nil || out.FP64Err != nil || len(out.Hazards) != 0 {
+			t.Fatalf("buggy S1 zero tape (%s): err=%v fp64=%v hazards=%d", name, err, out.FP64Err, len(out.Hazards))
+		}
+	}
+
+	// 2. Timeout-inducing tape: FIFO until block 0 enters now = eg_det_globaltimer()
+	// while ready==0, then byte 1 stays on block 0 and byte 30 jumps clock by 2^30 ns > 1s.
+	trigger := []byte{0, 0, 0, 0, 0, 0, 0, 0, 1, 30}
+	bugFake, err := EvalTimeoutFallback(ctx, wBug, cfgFake, trigger)
+	if err != nil {
+		t.Fatalf("EvalTimeoutFallback(bug, fake, trigger): %v", err)
+	}
+	if bugFake.FP64Err == nil {
+		t.Fatal("buggy S1 did not fail FP64 under fake clock on timeout trigger tape")
+	}
+	if len(bugFake.Hazards) != 0 {
+		t.Fatalf("buggy S1 reported unexpected race hazards on timeout path: %+v", bugFake.Hazards)
+	}
+
+	// 100/100 deterministic replay of the failing timeout tape.
+	for i := range 100 {
+		rep, err := EvalTimeoutFallback(ctx, wBug, cfgFake, trigger)
+		if err != nil || rep.FP64Err == nil || rep.FP64Err.Error() != bugFake.FP64Err.Error() || rep.ScheduleHash != bugFake.ScheduleHash {
+			t.Fatalf("S1 replay %d diverged: err=%v fp64=%v hash=%#x", i, err, rep.FP64Err, rep.ScheduleHash)
+		}
+	}
+
+	// 3. Frozen-clock control on the exact same trigger tape: never times out -> passes!
+	bugFrozen, err := EvalTimeoutFallback(ctx, wBug, cfgFrozen, trigger)
+	if err != nil || bugFrozen.FP64Err != nil {
+		t.Fatalf("buggy S1 frozen-clock control failed on trigger tape: err=%v fp64=%v", err, bugFrozen.FP64Err)
+	}
+
+	// 4. Fixed S1 passes on both zero and timeout trigger tapes under both fake and frozen clocks.
+	for name, cfg := range map[string]S1Config{"fake": cfgFake, "frozen": cfgFrozen} {
+		for tname, tp := range map[string][]byte{"zero": nil, "trigger": trigger} {
+			out, err := EvalTimeoutFallback(ctx, wFix, cfg, tp)
+			if err != nil || out.FP64Err != nil || len(out.Hazards) != 0 {
+				t.Fatalf("fixed S1 (%s, %s): err=%v fp64=%v hazards=%d", name, tname, err, out.FP64Err, len(out.Hazards))
+			}
+		}
+	}
+}

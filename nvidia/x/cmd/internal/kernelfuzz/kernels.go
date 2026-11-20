@@ -299,6 +299,69 @@ func K4DetKernel(fixed, spinHang bool, l2Counters int, sanCov bool) hostemu.DetK
 	}
 }
 
+// S1TimeoutFallbackSrc models a two-block cooperative reduction where block 0
+// thread 0 polls block 1's atomic ready flag bounded by
+// eg_det_globaltimer() - t0 > budget_ns (S1 fake-clock calibration).
+//
+// With -DKERNEL_FIXED=0 (buggy), the timeout fallback drops block 1's partial
+// sum and writes only block 0's partial sum, producing an FP64 mismatch.
+// With -DKERNEL_FIXED=1 (fixed), the timeout fallback recomputes block 1's
+// partial sum so the output matches the FP64 reference whether or not the wait
+// times out.
+const S1TimeoutFallbackSrc = `
+__global__ void k5_timeout_fallback(const float* x, float* out,
+                                    float* peer_sum, unsigned* ready,
+                                    int half_n, unsigned long long budget_ns) {
+    cuda::atomic_ref<unsigned, cuda::thread_scope_device> flag(*ready);
+    const int b = (int)blockIdx.x;
+    const int t = (int)threadIdx.x;
+    if (t != 0) return;
+
+    if (b == 1) {
+        float s1 = 0.0f;
+        for (int i = 0; i < half_n; ++i) {
+            float v = x[half_n + i];
+            s1 += v * v;
+        }
+        eg_det_store(peer_sum, s1);
+        flag.store(1u, cuda::memory_order_release);
+        return;
+    }
+
+    if (b == 0) {
+        float s0 = 0.0f;
+        for (int i = 0; i < half_n; ++i) {
+            float v = x[i];
+            s0 += v * v;
+        }
+        const unsigned long long t0 = eg_det_globaltimer();
+        bool timed_out = false;
+        while (flag.load(cuda::memory_order_acquire) == 0u) {
+            const unsigned long long now = eg_det_globaltimer();
+            if (now - t0 > budget_ns) {
+                timed_out = true;
+                break;
+            }
+            __nanosleep(1);
+        }
+        float total = s0;
+        if (!timed_out) {
+            total += eg_det_load(peer_sum);
+        } else {
+#if KERNEL_FIXED
+            float s1 = 0.0f;
+            for (int i = 0; i < half_n; ++i) {
+                float v = x[half_n + i];
+                s1 += v * v;
+            }
+            total += s1;
+#endif
+        }
+        out[0] = total;
+    }
+}
+`
+
 // K5DetKernel builds a hostemu.DetKernel spec for K5 (buggy or fixed).
 func K5DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
 	flag := "-DKERNEL_FIXED=0"
@@ -315,6 +378,31 @@ func K5DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
 		Scalars: []hostemu.DetScalarSpec{
 			{Name: "rows", CType: "int"},
 			{Name: "cols", CType: "int"},
+		},
+		Flags:      []string{flag},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}
+
+// S1DetKernel builds a hostemu.DetKernel spec for S1 timeout_fallback (buggy or fixed).
+func S1DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	flag := "-DKERNEL_FIXED=0"
+	if fixed {
+		flag = "-DKERNEL_FIXED=1"
+	}
+	return hostemu.DetKernel{
+		Source:     S1TimeoutFallbackSrc,
+		KernelName: "k5_timeout_fallback",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x", CType: "const float"},
+			{Name: "out", CType: "float"},
+			{Name: "peer_sum", CType: "float"},
+			{Name: "ready", CType: "unsigned"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "half_n", CType: "int"},
+			{Name: "budget_ns", CType: "unsigned long long"},
 		},
 		Flags:      []string{flag},
 		L2Counters: l2Counters,

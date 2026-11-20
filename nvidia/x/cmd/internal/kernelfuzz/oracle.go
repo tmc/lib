@@ -90,6 +90,17 @@ func RefSMPartitionFP64(x []float32, partitions int) []float64 {
 	return out
 }
 
+// RefSumSqFP64 computes the exact FP64 reference sum(x^2) as a 1-element slice
+// (used by S1 timeout_fallback calibration).
+func RefSumSqFP64(x []float32) []float64 {
+	var sum float64
+	for _, v := range x {
+		d := float64(v)
+		sum += d * d
+	}
+	return []float64{sum}
+}
+
 // RefRowQuantFP64 computes the exact FP64 reference for the per-row symmetric
 // int8 quantize-dequantize kernel (used to catch narrow-scale outlier shortcuts).
 func RefRowQuantFP64(x []float32, rows, cols int) []float64 {

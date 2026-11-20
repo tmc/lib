@@ -378,6 +378,51 @@ func FuzzK4SMCount(f *testing.F) {
 	})
 }
 
+// FuzzS1TimeoutFallback fuzzes S1 (k5_timeout_fallback) under Route E using the
+// same compiled binary for both fake-clock and frozen-clock control arms.
+// Env controls:
+//   - KERNELFUZZ_FIXED=0|1 (default 0: buggy)
+//   - KERNELFUZZ_FROZEN_CLOCK=0|1 (default 0: fake clock; 1: frozen-clock control)
+//   - KERNELFUZZ_ARM=l1+l2|l1-only|l2-only|zeros (default l1+l2)
+func FuzzS1TimeoutFallback(f *testing.F) {
+	fixed := envBool("KERNELFUZZ_FIXED")
+	frozenClock := envBool("KERNELFUZZ_FROZEN_CLOCK")
+	mode := envArmMode(f)
+	w := compileOrSkipExt(f, S1DetKernel(fixed, DefaultL2Slots, true))
+	tab, err := NewWorkerTable(w.Layout())
+	if err != nil {
+		f.Fatal(err)
+	}
+	prov, err := NewWorkerProviderForLayout(w.Layout(), mode)
+	if err != nil {
+		f.Fatal(err)
+	}
+	cfg := S1Config{HalfN: 16, BudgetNS: 1_000_000_000, FrozenClock: frozenClock}
+
+	// Benign all-zero seed (1ns minimal steps, no timeout) passes both buggy and fixed.
+	f.Add(make([]byte, 32))
+
+	var execs atomic.Int64
+	f.Fuzz(func(t *testing.T, data []byte) {
+		n := execs.Add(1)
+		out, err := EvalTimeoutFallback(context.Background(), w, cfg, data)
+		if err != nil {
+			t.Fatalf("EvalTimeoutFallback: %v", err)
+		}
+		if err := prov.Update(out.L1, out.L2); err != nil {
+			t.Fatalf("WorkerProvider.Update: %v", err)
+		}
+		// Feed directly inside the fuzz callback body (NEVER in testing.T.Cleanup).
+		if err := tab.Feed(prov); err != nil {
+			t.Fatalf("Table.Feed: %v", err)
+		}
+		if out.FP64Err != nil {
+			t.Fatalf("S1 FP64 mismatch (exec_n=%d fixed=%v frozen=%v arm=%s hazards=%d l1=%d l2=%d hash=%#x): %v",
+				n, fixed, frozenClock, mode, len(out.Hazards), countNonZeroBytes(out.L1), countNonZeroBytes(out.L2), out.ScheduleHash, out.FP64Err)
+		}
+	})
+}
+
 func parseGoFuzzCorpusBytes(data []byte) ([]byte, bool) {
 	_, rest, ok := strings.Cut(string(data), "[]byte(")
 	if !ok {
@@ -403,7 +448,7 @@ func parseGoFuzzCorpusBytes(data []byte) ([]byte, bool) {
 // unset, runs an offline sanity check over three canonical K2 tapes.
 func TestCorpusL2LadderHeight(t *testing.T) {
 	t.Parallel()
-	corpusDir := strings.TrimSpace(os.Getenv("KERNELFUZZ_CORPUS_DIR"))
+	corpusSpec := strings.TrimSpace(os.Getenv("KERNELFUZZ_CORPUS_DIR"))
 	kernelKind := strings.ToLower(strings.TrimSpace(os.Getenv("KERNELFUZZ_CORPUS_KERNEL")))
 	if kernelKind == "" {
 		kernelKind = "k2"
@@ -413,52 +458,6 @@ func TestCorpusL2LadderHeight(t *testing.T) {
 	orderedK := envInt("KERNELFUZZ_K2_ORDEREDK", gridX-2)
 	if orderedK >= gridX {
 		orderedK = gridX - 1
-	}
-
-	var tapes [][]byte
-	cachedCount := 0
-	if corpusDir != "" {
-		// Always include the baseline zero seed so empty caches still reflect baseline coverage.
-		if kernelKind == "k1" {
-			tapes = append(tapes, make([]byte, 112))
-		} else {
-			tapes = append(tapes, make([]byte, 160))
-		}
-		entries, err := os.ReadDir(corpusDir)
-		if err != nil && !os.IsNotExist(err) {
-			t.Fatalf("ReadDir(%s): %v", corpusDir, err)
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(corpusDir, e.Name()))
-			if err != nil {
-				t.Fatalf("ReadFile(%s): %v", e.Name(), err)
-			}
-			b, ok := parseGoFuzzCorpusBytes(raw)
-			if !ok {
-				continue
-			}
-			tapes = append(tapes, b)
-			cachedCount++
-		}
-		// Include any failing input file if KERNELFUZZ_CRASH_FILE is provided.
-		if crashFile := strings.TrimSpace(os.Getenv("KERNELFUZZ_CRASH_FILE")); crashFile != "" {
-			if raw, err := os.ReadFile(crashFile); err == nil {
-				if b, ok := parseGoFuzzCorpusBytes(raw); ok {
-					tapes = append(tapes, b)
-				}
-			}
-		}
-	} else {
-		// Built-in offline sanity check when no external corpus dir is passed.
-		tapes = [][]byte{
-			make([]byte, 160),
-			{2, 3, 1, 4, 2, 5, 1, 1, 2, 3, 4, 5, 6, 7},
-			k2CoordinatedTriggerTape(gridX, orderedK),
-		}
-		cachedCount = len(tapes)
 	}
 
 	var w *hostemu.DetWorker
@@ -474,77 +473,131 @@ func TestCorpusL2LadderHeight(t *testing.T) {
 	k1Cfg := K1Config{GridX: 8, BlockX: 1, PerBlock: 4, Eps: 1e-6}
 	k2Cfg := K2Config{GridX: gridX, BlockX: 1, OrderedK: orderedK, PerBlock: 4, Eps: 1e-6}
 
-	unionL1 := make([]bool, DefaultL1Slots)
-	unionL2 := make([]bool, DefaultL2Slots)
-	maxEntryL2 := 0
-	maxHazards := 0
-	fp64Fails := 0
+	var dirs []string
+	if corpusSpec == "" {
+		dirs = []string{""}
+	} else {
+		dirs = filepath.SplitList(corpusSpec)
+	}
+	crashFiles := filepath.SplitList(strings.TrimSpace(os.Getenv("KERNELFUZZ_CRASH_FILE")))
+
 	ctx := context.Background()
-
-	for i, tape := range tapes {
-		var (
-			out *EvalOutcome
-			err error
-		)
-		if kernelKind == "k1" {
-			out, err = EvalK1(ctx, w, k1Cfg, tape)
+	for di, corpusDir := range dirs {
+		var tapes [][]byte
+		cachedCount := 0
+		if corpusDir != "" {
+			if kernelKind == "k1" {
+				tapes = append(tapes, make([]byte, 112))
+			} else {
+				tapes = append(tapes, make([]byte, 160))
+			}
+			entries, err := os.ReadDir(corpusDir)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatalf("ReadDir(%s): %v", corpusDir, err)
+			}
+			for _, e := range entries {
+				if e.IsDir() {
+					continue
+				}
+				raw, err := os.ReadFile(filepath.Join(corpusDir, e.Name()))
+				if err != nil {
+					t.Fatalf("ReadFile(%s): %v", e.Name(), err)
+				}
+				b, ok := parseGoFuzzCorpusBytes(raw)
+				if !ok {
+					continue
+				}
+				tapes = append(tapes, b)
+				cachedCount++
+			}
+			if di < len(crashFiles) && crashFiles[di] != "" && crashFiles[di] != "-" {
+				if raw, err := os.ReadFile(crashFiles[di]); err == nil {
+					if b, ok := parseGoFuzzCorpusBytes(raw); ok {
+						tapes = append(tapes, b)
+					}
+				}
+			}
 		} else {
-			out, err = EvalK2(ctx, w, k2Cfg, tape)
+			tapes = [][]byte{
+				make([]byte, 160),
+				{2, 3, 1, 4, 2, 5, 1, 1, 2, 3, 4, 5, 6, 7},
+				k2CoordinatedTriggerTape(gridX, orderedK),
+			}
+			cachedCount = len(tapes)
 		}
-		if err != nil {
-			t.Fatalf("replay[%d]: %v", i, err)
-		}
-		for idx, c := range out.L1 {
-			if c != 0 && idx < len(unionL1) {
-				unionL1[idx] = true
+
+		unionL1 := make([]bool, DefaultL1Slots)
+		unionL2 := make([]bool, DefaultL2Slots)
+		maxEntryL2 := 0
+		maxHazards := 0
+		fp64Fails := 0
+
+		for i, tape := range tapes {
+			var (
+				out *EvalOutcome
+				err error
+			)
+			if kernelKind == "k1" {
+				out, err = EvalK1(ctx, w, k1Cfg, tape)
+			} else {
+				out, err = EvalK2(ctx, w, k2Cfg, tape)
+			}
+			if err != nil {
+				t.Fatalf("replay[%d] (%s): %v", i, corpusDir, err)
+			}
+			for idx, c := range out.L1 {
+				if c != 0 && idx < len(unionL1) {
+					unionL1[idx] = true
+				}
+			}
+			entryL2 := 0
+			for idx, c := range out.L2 {
+				if c != 0 && idx < len(unionL2) {
+					unionL2[idx] = true
+					entryL2++
+				}
+			}
+			if entryL2 > maxEntryL2 {
+				maxEntryL2 = entryL2
+			}
+			if len(out.Hazards) > maxHazards {
+				maxHazards = len(out.Hazards)
+			}
+			if out.FP64Err != nil {
+				fp64Fails++
 			}
 		}
-		entryL2 := 0
-		for idx, c := range out.L2 {
-			if c != 0 && idx < len(unionL2) {
-				unionL2[idx] = true
-				entryL2++
+
+		l1Distinct := 0
+		for _, hit := range unionL1 {
+			if hit {
+				l1Distinct++
 			}
 		}
-		if entryL2 > maxEntryL2 {
-			maxEntryL2 = entryL2
+		l2Distinct := 0
+		for _, hit := range unionL2 {
+			if hit {
+				l2Distinct++
+			}
 		}
-		if len(out.Hazards) > maxHazards {
-			maxHazards = len(out.Hazards)
-		}
-		if out.FP64Err != nil {
-			fp64Fails++
-		}
-	}
+		t.Logf("CORPUS_LADDER kernel=%s fixed=%v grid=%d k=%d cached=%d replayed=%d union_l1=%d union_l2=%d max_entry_l2=%d max_hazards=%d fp64_fails=%d dir=%q",
+			kernelKind, fixed, gridX, orderedK, cachedCount, len(tapes), l1Distinct, l2Distinct, maxEntryL2, maxHazards, fp64Fails, corpusDir)
 
-	l1Distinct := 0
-	for _, hit := range unionL1 {
-		if hit {
-			l1Distinct++
+		if corpusDir == "" && l2Distinct == 0 {
+			t.Fatal("built-in offline replay produced 0 distinct L2 counters")
 		}
-	}
-	l2Distinct := 0
-	for _, hit := range unionL2 {
-		if hit {
-			l2Distinct++
-		}
-	}
-	t.Logf("CORPUS_LADDER kernel=%s fixed=%v grid=%d k=%d cached=%d replayed=%d union_l1=%d union_l2=%d max_entry_l2=%d max_hazards=%d fp64_fails=%d dir=%q",
-		kernelKind, fixed, gridX, orderedK, cachedCount, len(tapes), l1Distinct, l2Distinct, maxEntryL2, maxHazards, fp64Fails, corpusDir)
-
-	if corpusDir == "" && l2Distinct == 0 {
-		t.Fatal("built-in offline replay produced 0 distinct L2 counters")
 	}
 }
 
-// TestReplayFailingTape100 verifies 100/100 deterministic replay of a failing
-// Go fuzz corpus file specified via KERNELFUZZ_REPLAY_FILE (with optional
-// KERNELFUZZ_CORPUS_KERNEL=k1|k2|k4, KERNELFUZZ_K2_GRIDX, KERNELFUZZ_K2_ORDEREDK).
+// TestReplayFailingTape100 verifies 100/100 deterministic replay of one or more
+// failing Go fuzz corpus files (filepath.ListSeparator-delimited) specified via
+// KERNELFUZZ_REPLAY_FILE (with optional KERNELFUZZ_CORPUS_KERNEL=k1|k2|k4|s1,
+// KERNELFUZZ_K2_GRIDX, KERNELFUZZ_K2_ORDEREDK, KERNELFUZZ_FROZEN_CLOCK).
 // When KERNELFUZZ_REPLAY_FILE is unset, verifies 100/100 replay of the built-in
 // K2 trigger tape.
 func TestReplayFailingTape100(t *testing.T) {
 	t.Parallel()
-	replayFile := strings.TrimSpace(os.Getenv("KERNELFUZZ_REPLAY_FILE"))
+	replaySpec := strings.TrimSpace(os.Getenv("KERNELFUZZ_REPLAY_FILE"))
 	kernelKind := strings.ToLower(strings.TrimSpace(os.Getenv("KERNELFUZZ_CORPUS_KERNEL")))
 	if kernelKind == "" {
 		kernelKind = "k2"
@@ -553,21 +606,6 @@ func TestReplayFailingTape100(t *testing.T) {
 	orderedK := envInt("KERNELFUZZ_K2_ORDEREDK", gridX-2)
 	if orderedK >= gridX {
 		orderedK = gridX - 1
-	}
-
-	var tape []byte
-	if replayFile != "" {
-		raw, err := os.ReadFile(replayFile)
-		if err != nil {
-			t.Fatalf("ReadFile(%s): %v", replayFile, err)
-		}
-		b, ok := parseGoFuzzCorpusBytes(raw)
-		if !ok {
-			t.Fatalf("%s: not a go fuzz []byte corpus file", replayFile)
-		}
-		tape = b
-	} else {
-		tape = k2CoordinatedTriggerTape(gridX, orderedK)
 	}
 
 	var (
@@ -586,28 +624,56 @@ func TestReplayFailingTape100(t *testing.T) {
 	case "k4":
 		w = compileOrSkipExt(t, K4DetKernel(false, false, DefaultL2Slots, true))
 		eval = func(ctx context.Context, b []byte) (*EvalOutcome, error) { return EvalK4(ctx, w, b) }
+	case "s1":
+		w = compileOrSkipExt(t, S1DetKernel(false, DefaultL2Slots, true))
+		cfg := S1Config{HalfN: 16, BudgetNS: 1_000_000_000, FrozenClock: envBool("KERNELFUZZ_FROZEN_CLOCK")}
+		eval = func(ctx context.Context, b []byte) (*EvalOutcome, error) { return EvalTimeoutFallback(ctx, w, cfg, b) }
 	default:
 		t.Fatalf("unknown KERNELFUZZ_CORPUS_KERNEL %q", kernelKind)
 	}
 
+	var files []string
+	if replaySpec == "" {
+		files = []string{""}
+	} else {
+		files = filepath.SplitList(replaySpec)
+	}
+
 	ctx := context.Background()
-	first, err := eval(ctx, tape)
-	if err != nil {
-		t.Fatalf("first eval: %v", err)
-	}
-	if first.FP64Err == nil {
-		t.Fatalf("expected FP64 failure on %q (kernel=%s), got nil", replayFile, kernelKind)
-	}
-	for i := 1; i < 100; i++ {
-		rep, err := eval(ctx, tape)
+	for _, replayFile := range files {
+		var tape []byte
+		if replayFile != "" {
+			raw, err := os.ReadFile(replayFile)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", replayFile, err)
+			}
+			b, ok := parseGoFuzzCorpusBytes(raw)
+			if !ok {
+				t.Fatalf("%s: not a go fuzz []byte corpus file", replayFile)
+			}
+			tape = b
+		} else {
+			tape = k2CoordinatedTriggerTape(gridX, orderedK)
+		}
+
+		first, err := eval(ctx, tape)
 		if err != nil {
-			t.Fatalf("replay %d: %v", i, err)
+			t.Fatalf("first eval (%s): %v", replayFile, err)
 		}
-		if rep.FP64Err == nil || rep.FP64Err.Error() != first.FP64Err.Error() || rep.ScheduleHash != first.ScheduleHash {
-			t.Fatalf("replay %d diverged: err=%v hash=%#x, want err=%v hash=%#x",
-				i, rep.FP64Err, rep.ScheduleHash, first.FP64Err, first.ScheduleHash)
+		if first.FP64Err == nil {
+			t.Fatalf("expected FP64 failure on %q (kernel=%s), got nil", replayFile, kernelKind)
 		}
+		for i := 1; i < 100; i++ {
+			rep, err := eval(ctx, tape)
+			if err != nil {
+				t.Fatalf("replay %d (%s): %v", i, replayFile, err)
+			}
+			if rep.FP64Err == nil || rep.FP64Err.Error() != first.FP64Err.Error() || rep.ScheduleHash != first.ScheduleHash {
+				t.Fatalf("replay %d (%s) diverged: err=%v hash=%#x, want err=%v hash=%#x",
+					i, replayFile, rep.FP64Err, rep.ScheduleHash, first.FP64Err, first.ScheduleHash)
+			}
+		}
+		t.Logf("REPLAY_100_OK kernel=%s file=%q tape_len=%d hash=%#x hazards=%d err=%q",
+			kernelKind, replayFile, len(tape), first.ScheduleHash, len(first.Hazards), first.FP64Err.Error())
 	}
-	t.Logf("REPLAY_100_OK kernel=%s file=%q tape_len=%d hash=%#x hazards=%d err=%q",
-		kernelKind, replayFile, len(tape), first.ScheduleHash, len(first.Hazards), first.FP64Err.Error())
 }

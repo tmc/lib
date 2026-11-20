@@ -295,6 +295,87 @@ func EvalK5(ctx context.Context, w *hostemu.DetWorker, raw []byte) (*EvalOutcome
 	return out, nil
 }
 
+// S1Config configures evaluation of the S1 timeout_fallback kernel.
+type S1Config struct {
+	HalfN       int
+	BudgetNS    uint64
+	FrozenClock bool
+	MaxSteps    int
+	Timeout     time.Duration
+}
+
+// EvalTimeoutFallback runs one tape against a compiled S1 timeout_fallback
+// worker and compares its scalar sum-of-squares output against RefSumSqFP64.
+func EvalTimeoutFallback(ctx context.Context, w *hostemu.DetWorker, cfg S1Config, raw []byte) (*EvalOutcome, error) {
+	if cfg.HalfN <= 0 {
+		cfg.HalfN = 16
+	}
+	if cfg.BudgetNS == 0 {
+		cfg.BudgetNS = 1_000_000_000 // 1s in ns; minimal 1ns steps never trip it
+	}
+	if cfg.MaxSteps <= 0 {
+		cfg.MaxSteps = 200000
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 5 * time.Second
+	}
+
+	t := fuzztape.New(raw)
+	totalN := 2 * cfg.HalfN
+	x := make([]float32, totalN)
+	for i := range x {
+		x[i] = float32((i%7)+1) * 0.5
+	}
+	sched := remainingSubTape(t, raw)
+	// Bound schedule sub-tape length so a frozen-clock spin tape cannot exhaust
+	// MaxSteps before falling back to FIFO and completing block 1.
+	if len(sched) > 4096 {
+		sched = sched[:4096]
+	}
+
+	rctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	res, err := w.Run(rctx, hostemu.DetLaunch{
+		Grid:        hostemu.Dim3{X: 2, Y: 1, Z: 1},
+		Block:       hostemu.Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:     48,
+		MaxSteps:    cfg.MaxSteps,
+		Tape:        sched,
+		FrozenClock: cfg.FrozenClock,
+		Scalars:     []uint64{uint64(cfg.HalfN), cfg.BudgetNS},
+		Buffers: [][]byte{
+			Float32sToBytes(x),
+			hostemu.Poison(4), // *out
+			make([]byte, 4),   // *peer_sum
+			make([]byte, 4),   // *ready = 0
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	advanceSubTape(t, res.TapeUsed, res.TapeOverrun)
+
+	out := &EvalOutcome{
+		Status:       res.Status,
+		Hazards:      res.Hazards,
+		ScheduleHash: res.ScheduleHash,
+		TapeUsed:     res.TapeUsed,
+		TapeOverrun:  res.TapeOverrun,
+		L1:           res.L1,
+		L2:           res.L2,
+		SMCount:      48,
+		GridX:        2,
+	}
+	if res.Status != hostemu.DetOK {
+		out.FP64Err = fmt.Errorf("launch status %v", res.Status)
+		return out, nil
+	}
+	got := BytesToFloat32s(res.Buffers[1])
+	want := RefSumSqFP64(x)
+	out.FP64Err = CompareFP64(got, want, Tolerance{Atol: 1e-3, Rtol: 1e-4})
+	return out, nil
+}
+
 // StatefulSUT and StatefulRef demonstrate fuzztape/model differential checking
 // across sequences of kernel launches (e.g. persistent accumulator reuse across
 // back-to-back launches, where a missing reset or race corrupts the next step).
