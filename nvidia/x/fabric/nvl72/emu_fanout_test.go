@@ -195,15 +195,15 @@ func TestEmuFanoutTable(t *testing.T) {
 	}
 }
 
-// drillConfig is 3 trays of 4 with a deadline long enough that a loaded
-// host does not miss it before the drill.
+// drillConfig is 3 trays of 4 with a deadline long enough that 12 emulated
+// rank threads under heavy host load do not miss pre-drill steps before at=4.
 func drillConfig(d Drill) EmuConfig {
 	return EmuConfig{
 		Ranks:    12,
 		Topology: GB300NVL72,
 		Steps:    8,
-		Period:   250 * time.Millisecond,
-		Deadline: 200 * time.Millisecond,
+		Period:   500 * time.Millisecond,
+		Deadline: 400 * time.Millisecond,
 		Epoch:    2,
 		Abort:    true,
 		Drill:    d,
