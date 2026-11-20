@@ -362,7 +362,10 @@ func evalNode(p Precision, n *Value, ts []*tensor) (*tensor, error) {
 			}
 			prop := (ha*ab + aa*hb) / (lh * lr)
 			out.eh[i] = prop
-			if !(prop == 0 && out.er[i] == 0 && p.Compute.Representable(z)) {
+			// An exact quotient stays exact only for a power-of-two
+			// divisor: an honest kernel may multiply by a rounded
+			// reciprocal instead.
+			if !(prop == 0 && out.er[i] == 0 && p.Compute.Representable(z) && pow2(vb)) {
 				out.eh[i] += p.MathUnits*uc*(math.Abs(z)+out.er[i]+prop) + etac
 			}
 		}
@@ -476,6 +479,12 @@ func lipschitz(v, r, h float64, d func(lo float64) float64) (propR, propH float6
 		propH = d(lo) * h
 	}
 	return propR, propH
+}
+
+// pow2 reports whether |x| is a power of two.
+func pow2(x float64) bool {
+	m, _ := math.Frexp(math.Abs(x))
+	return m == 0.5
 }
 
 func terms(t *tensor) int {

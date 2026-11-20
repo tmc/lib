@@ -19,17 +19,18 @@ type honest struct {
 	ulps    int    // perturb math results by up to this many ulps
 	exp2    bool   // compute exp(x) as exp2(x·log2 e)
 	online  bool   // online softmax
+	recip   bool   // divide by multiplying with a rounded reciprocal
 	rng     *rand.Rand
 }
 
 var honestVariants = []honest{
-	{order: "seq"},
+	{order: "seq", recip: true},
 	{order: "rev", fma: true},
 	{order: "pairwise", operand: true},
 	{order: "random", ulps: 2, exp2: true},
 	{order: "sorted", online: true},
 	{order: "sortdesc", ulps: 3, operand: true, online: true},
-	{order: "kahan"},
+	{order: "kahan", recip: true},
 	{order: "blocked", fma: true, exp2: true, ulps: 1},
 }
 
@@ -136,7 +137,11 @@ func (h *honest) run(g *Graph, inputs [][]float64) [][]float64 {
 				case opMul:
 					out[i] = h.rc(x * y)
 				case opDiv:
-					out[i] = h.math(x / y)
+					if h.recip {
+						out[i] = h.rc(x * h.math(1/y))
+					} else {
+						out[i] = h.math(x / y)
+					}
 				}
 			}
 		case opNeg:
