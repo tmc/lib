@@ -201,3 +201,18 @@ func ExampleBounds_Resolution() {
 	// K=256: resolution 1.5e-05, tf32 detectable true
 	// K=16384: resolution 9.8e-04, tf32 detectable false
 }
+
+func ExampleBounds_ErrSHA256() {
+	g := errbound.NewGraph()
+	g.Output(g.Input("x", 2).Exp())
+	b, err := g.Bound(errbound.FP32, [][]float64{{0, 1}})
+	if err != nil {
+		log.Fatal(err)
+	}
+	// A receipt records the rules and the digests of what they produced.
+	fmt.Println(errbound.Algorithm)
+	fmt.Println(len(b.RefSHA256()), b.ErrSHA256() == b.ErrSHA256())
+	// Output:
+	// errbound/v1
+	// 71 true
+}
