@@ -10,7 +10,8 @@ language can check itself against the conformance vectors:
 Canonical form is the producer's responsibility: Parse rejects receipts
 whose slice-1 members are not canonical (unknown or misspelled members,
 optional members written at their default, absent required members,
-repeated member names). This reference checks only the last of those.
+repeated member names, numbers beyond 2^53-1, invalid UTF-8). This
+reference checks only repeated names and UTF-8.
 """
 import decimal
 import hashlib
@@ -104,9 +105,7 @@ def gate_params(r):
 
 
 def definition_digest(params):
-    # GateDefinitionDigest: compact JSON, params sorted by key bytes.
-    b = json.dumps({"name": "device-parity", "params": params}, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
-    return "sha256:" + hashlib.sha256(b.encode("utf-8")).hexdigest()
+    return digest_jcs({"name": "device-parity", "params": params})
 
 
 def load(path):

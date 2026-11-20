@@ -57,6 +57,36 @@
     "error": "parity.compare.nonfinite_candidate: required member is absent"
   },
   {
+    "name": "explicit-zero",
+    "file": "explicit-zero.json",
+    "error": "nonfinite: member not in canonical form"
+  },
+  {
+    "name": "explicit-null",
+    "file": "explicit-null.json",
+    "error": "nonfinite: member not in canonical form"
+  },
+  {
+    "name": "inexact-integer",
+    "file": "inexact-integer.json",
+    "error": "number 9007199254740993 is not exact"
+  },
+  {
+    "name": "number-overflow",
+    "file": "number-overflow.json",
+    "error": "number 1e400"
+  },
+  {
+    "name": "invalid-utf8",
+    "file": "invalid-utf8.json",
+    "error": "invalid UTF-8"
+  },
+  {
+    "name": "unpaired-surrogate",
+    "file": "unpaired-surrogate.json",
+    "error": "unpaired surrogate"
+  },
+  {
     "name": "duplicate-member",
     "file": "duplicate-member.json",
     "error": "duplicate member \"source\""

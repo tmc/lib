@@ -29,7 +29,7 @@ const vectorsDir = "testdata/parity/vectors"
 
 // gateVectorTexts derives the vector receipts from the fixture's honest
 // receipt: the canonical bytes, an equivalent respelling, the same with
-// an observed env (outside the digest), and five
+// an observed env (outside the digest), and eleven
 // non-canonical edits Parse must reject.
 func gateVectorTexts(t *testing.T) []struct {
 	v    gateVector
@@ -70,6 +70,18 @@ func gateVectorTexts(t *testing.T) []struct {
 			edit("explicit-default", `{"name":"all","select":{"all":true}}`, `{"name":"all","select":{"all":true},"carries_verdict":false}`)},
 		{gateVector{Name: "missing-required", File: "missing-required.json", Error: "parity.compare.nonfinite_candidate: required member is absent"},
 			edit("missing-required", `"nonfinite_candidate":"bad",`, ``)},
+		{gateVector{Name: "explicit-zero", File: "explicit-zero.json", Error: "nonfinite: member not in canonical form"},
+			edit("explicit-zero", `"bad":0,"max_abs"`, `"bad":0,"nonfinite":0,"max_abs"`)},
+		{gateVector{Name: "explicit-null", File: "explicit-null.json", Error: "nonfinite: member not in canonical form"},
+			edit("explicit-null", `"bad":0,"max_abs"`, `"bad":0,"nonfinite":null,"max_abs"`)},
+		{gateVector{Name: "inexact-integer", File: "inexact-integer.json", Error: "number 9007199254740993 is not exact"},
+			edit("inexact-integer", `"n":64,`, `"n":9007199254740993,`)},
+		{gateVector{Name: "number-overflow", File: "number-overflow.json", Error: "number 1e400"},
+			edit("number-overflow", `"max_abs":0.00390625`, `"max_abs":1e400`)},
+		{gateVector{Name: "invalid-utf8", File: "invalid-utf8.json", Error: "invalid UTF-8"},
+			edit("invalid-utf8", `"name":"all"`, "\"name\":\"all\xff\"")},
+		{gateVector{Name: "unpaired-surrogate", File: "unpaired-surrogate.json", Error: "unpaired surrogate"},
+			edit("unpaired-surrogate", `"name":"all"`, `"name":"all\ud800"`)},
 		{gateVector{Name: "duplicate-member", File: "duplicate-member.json", Error: `duplicate member "source"`},
 			edit("duplicate-member", `"compare":{`, `"compare":{"source":"checker",`)},
 		{gateVector{Name: "wrong-case", File: "wrong-case.json", Error: "parity.compare.Formula: member not in canonical form"},
@@ -126,6 +138,15 @@ func TestGateVectors(t *testing.T) {
 			}
 			if d, _ := ParityGateDigest(r); d != v.DefinitionDigest {
 				t.Errorf("definition digest %s, want %s", d, v.DefinitionDigest)
+			}
+			// SLICE1 §8.1: the definition digest is DigestJCS of
+			// {"name", "params"}; GateDefinitionDigest gives the same bytes
+			// for these ASCII params.
+			if j, err := DigestJCS(struct {
+				Name   string            `json:"name"`
+				Params map[string]string `json:"params"`
+			}{CheckDeviceParity, params}); err != nil || j != v.DefinitionDigest {
+				t.Errorf("DigestJCS definition %s (%v), want %s", j, err, v.DefinitionDigest)
 			}
 			if raw := rawGateParams(t, text); !maps.Equal(raw, params) {
 				t.Errorf("params over the parsed receipt %v, over the producer's bytes %v", params, raw)

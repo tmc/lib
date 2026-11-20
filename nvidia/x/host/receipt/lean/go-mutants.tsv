@@ -124,3 +124,7 @@ A-env-both-values-hashed	x/host/receipt/env.go	\t\tif _, ok := o.Hashed[k]; ok {
 A-env-observed-also-pinned	x/host/receipt/env.go	\t\tif _, ok := pinned[k]; ok {\n\t\t\treturn fmt.Errorf("%s.env_observed: %s is also pinned in env", field, k)	\t\tif false {\n\t\t\treturn fmt.Errorf("%s.env_observed: %s is also pinned in env", field, k)
 A-init-dim-undeclared	x/host/receipt/subject.go	json.Unmarshal(d, &name) != nil || !dims[name] {	json.Unmarshal(d, &name) != nil {
 A-oracle-init-unchecked	x/host/receipt/parity.go	if err := validateInit("oracles."+o.ID+".program", o.Program.Init, ev.inputs.dims()); err != nil {	if err := validateInit("oracles."+o.ID+".program", o.Program.Init, ev.inputs.dims()); err != nil && false {
+A-number-exactness-unchecked	x/host/receipt/canonical.go	\t\tif err := checkNumbers(k, va); err != nil {	\t\tif err := checkNumbers(k, va); err != nil && false {
+A-utf8-unchecked	x/host/receipt/canonical.go	\tif !utf8.Valid(data) {	\tif !utf8.Valid(data) && false {
+A-surrogate-unchecked	x/host/receipt/canonical.go	\t\t\t\t\tif lo < 0xDC00 || lo > 0xDFFF {	\t\t\t\t\tif lo < 0xDC00 && false {
+A-safe-int-bound-2p53	x/host/receipt/canonical.go	const maxSafeInt = 1<<53 - 1	const maxSafeInt = 1 << 53
