@@ -1,6 +1,8 @@
 package receipt_test
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/host/receipt"
@@ -163,4 +165,49 @@ func ExampleSummarizePairedQuality() {
 	// Output:
 	// n=400 mean_delta=-0.100 verdict=FAIL
 	// worst item q001, 40 items worse by more than max_drop
+}
+
+// A lossy candidate, such as FP8 weights, is judged by scoring the same
+// evaluation items with the baseline and the candidate and comparing the
+// two score files.
+func ExampleScoreFiles_RunQuality() {
+	var base, cand bytes.Buffer
+	for i := range 400 {
+		b := 1 // the baseline answers three items in four
+		if i%4 == 0 {
+			b = 0
+		}
+		c := b
+		if i == 1 {
+			c = 0 // the candidate loses one answer the baseline got
+		}
+		fmt.Fprintf(&base, "{\"item\":\"q%03d\",\"score\":%d}\n", i, b)
+		fmt.Fprintf(&cand, "{\"item\":\"q%03d\",\"score\":%d}\n", i, c)
+	}
+	files := receipt.ScoreFiles{Base: base.Bytes(), Cand: cand.Bytes()}
+	q := &receipt.Quality{
+		Metric:             receipt.MetricExactMatch,
+		MinN:               150,
+		Seed:               1,
+		BootstrapResamples: receipt.DefaultBootstrapResamples,
+		BaseScoresSHA256:   receipt.DigestBytes(files.Base),
+		CandScoresSHA256:   receipt.DigestBytes(files.Cand),
+		MaxDrop:            0.02, // accept losing up to 2 points of accuracy
+	}
+	for _, floor := range []float64{0, 0.8} {
+		q.MinBaseMean = floor // the accuracy the baseline itself must reach
+		got, err := files.RunQuality(context.Background(), &receipt.Receipt{Quality: q})
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Printf("floor %.1f: ci95 [%.4f, %.4f], %s", floor, got.CI95[0], got.CI95[1], got.Verdict)
+		if got.Detail != "" {
+			fmt.Printf(" (%s)", got.Detail)
+		}
+		fmt.Println()
+	}
+	// Output:
+	// floor 0.0: ci95 [-0.0075, 0.0000], PASS
+	// floor 0.8: ci95 [-0.0075, 0.0000], WITHHELD (reference below floor)
 }
