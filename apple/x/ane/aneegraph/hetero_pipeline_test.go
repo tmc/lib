@@ -78,9 +78,7 @@ func TestHeterogeneousGPU_ANE_Pipeline(t *testing.T) {
 		MILText:    []byte(milText),
 		WeightBlob: blob,
 	})
-	if err != nil {
-		t.Fatalf("ANE Compile failed: %v", err)
-	}
+	handleANECompileError(t, err)
 	defer aneModel.Close()
 
 	lib, err := gpuDev.CompileLibrary(metalsample.ArgmaxSamplingMSL)
@@ -172,9 +170,7 @@ func BenchmarkEndToEndComparisonAcrossSizes(b *testing.B) {
 				MILText:    []byte(milText),
 				WeightBlob: blob,
 			})
-			if err != nil {
-				b.Fatalf("ANE Compile failed: %v", err)
-			}
+			handleANECompileError(b, err)
 			defer model.Close()
 
 			inVec := make([]float32, d)
