@@ -240,3 +240,38 @@ func TestPreparedFlightFollowerRevalidation(t *testing.T) {
 		})
 	}
 }
+
+// TestPrepareToolkitCCCL checks that a discovered toolkit's include/cccl,
+// where CUDA 13 keeps libcu++ for cooperative_groups, is searched too.
+func TestPrepareToolkitCCCL(t *testing.T) {
+	for _, cccl := range []bool{true, false} {
+		root := t.TempDir()
+		inc := filepath.Join(root, "include")
+		if err := os.MkdirAll(inc, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(inc, "cuda.h"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if cccl {
+			if err := os.Mkdir(filepath.Join(inc, "cccl"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("CUDA_HOME", root)
+		t.Setenv("CUDA_PATH", "")
+		saved := toolkitSearchRoots
+		toolkitSearchRoots = nil
+		p, err := prepare("#include <cuda.h>\n", hostCompiler)
+		toolkitSearchRoots = saved
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasFlag(p.cfg.flags, "--include-path="+inc) {
+			t.Errorf("cccl=%v: flags %q lack the toolkit include directory", cccl, p.cfg.flags)
+		}
+		if got := hasFlag(p.cfg.flags, "--include-path="+filepath.Join(inc, "cccl")); got != cccl {
+			t.Errorf("cccl=%v: cccl include path present = %v; flags %q", cccl, got, p.cfg.flags)
+		}
+	}
+}

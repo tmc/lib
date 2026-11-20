@@ -648,9 +648,15 @@ func prepare(src string, compiler func() (CompilerIdentity, error), opts ...Opti
 		if needHeaders {
 			dir := ToolkitIncludeDir()
 			if dir != "" && !cfg.bundledHeaders {
-				flag := "--include-path=" + dir
-				if !hasFlag(cfg.flags, flag) {
-					cfg.flags = append(cfg.flags, flag)
+				// CUDA 13 keeps libcu++ (cuda/std/...), which
+				// cooperative_groups includes, under include/cccl.
+				for _, d := range []string{dir, filepath.Join(dir, "cccl")} {
+					if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+						continue
+					}
+					if flag := "--include-path=" + d; !hasFlag(cfg.flags, flag) {
+						cfg.flags = append(cfg.flags, flag)
+					}
 				}
 			} else if cfg.bundledHeaders || rawnvrtc.HasInstallBundledHeaders() {
 				targetDir := cfg.bundledHeadersDir
