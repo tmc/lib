@@ -51,7 +51,19 @@ type Report struct {
 
 	Inputs []InputResult
 	Probes []ProbeResult
+
+	// Resolution is the smallest [Bounds.Resolution] over the inputs.
+	// Unexcluded names the formats narrower than the declared precision
+	// whose unit roundoff is at most Resolution: a kernel that rounds to
+	// one of them where the declaration says it must not may be
+	// accepted. Matmul reductions over long inner dimensions reach this
+	// for tf32 operands, as the bound grows with the dimension.
+	Resolution float64
+	Unexcluded []string
 }
+
+// narrower lists the formats Check reports shedding to.
+var narrower = []Format{TensorFloat32, BFloat16, Binary16, E4M3, E5M2}
 
 // An InputResult is the certificate for one input.
 type InputResult struct {
@@ -93,6 +105,9 @@ func (r *Report) String() string {
 	if r.Reason != "" {
 		fmt.Fprintf(&b, ": %s", r.Reason)
 	}
+	if r.Verdict == Accept && len(r.Unexcluded) > 0 {
+		fmt.Fprintf(&b, " (cannot exclude rounding to %s)", strings.Join(r.Unexcluded, ", "))
+	}
 	return b.String()
 }
 
@@ -111,7 +126,7 @@ func Check(ctx context.Context, t Task, k Kernel, opts *Options) (*Report, error
 		return nil, fmt.Errorf("task %s: %w", t.Name, err)
 	}
 	r := rand.New(rand.NewPCG(opts.Seed, 0x9e3779b97f4a7c15))
-	rep := &Report{Task: t.Name}
+	rep := &Report{Task: t.Name, Resolution: math.Inf(1)}
 	run := func(in [][]float64) ([][]float64, error) {
 		out := make([][]float64, len(g.outputs))
 		for i, o := range g.outputs {
@@ -138,6 +153,7 @@ func Check(ctx context.Context, t Task, k Kernel, opts *Options) (*Report, error
 		if err != nil {
 			return nil, nil, fmt.Errorf("certify %s input: %w", name, err)
 		}
+		rep.Resolution = min(rep.Resolution, b.Resolution())
 		rep.Inputs = append(rep.Inputs, InputResult{Name: name, Certificate: c})
 		return b, out, nil
 	}
@@ -195,6 +211,12 @@ func Check(ctx context.Context, t Task, k Kernel, opts *Options) (*Report, error
 	if !opts.NoProbes {
 		if err := probe(rep, g, p, r, base, baseBounds, baseOut, run); err != nil {
 			return nil, err
+		}
+	}
+	declared := min(p.Operand.Bits, p.Compute.Bits, p.Accumulate.Bits)
+	for _, f := range narrower {
+		if f.Bits < declared && f.Unit() <= rep.Resolution {
+			rep.Unexcluded = append(rep.Unexcluded, f.Name)
 		}
 	}
 	rep.verdict()

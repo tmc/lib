@@ -24,7 +24,11 @@
 //
 // Computing in a narrower format than declared is precision shedding.
 // [Coherent] and [Pow2] inputs make shedding errors add up with one sign,
-// so it shows up where random inputs hide it.
+// so it shows up where random inputs hide it. It is detectable only while
+// the narrower format's unit roundoff exceeds the bound's relative size,
+// which grows with reduction length: an FP32 matmul over an inner
+// dimension of 16384 cannot rule out tf32 operands. [Report.Unexcluded]
+// names the formats [Check] could not rule out.
 //
 // The bounds are worst-case, so they grow with reduction length; when a
 // bound cannot tell an honest kernel from one returning zeros, or cannot be

@@ -145,3 +145,19 @@ func (b *Bounds) Certify(outputs [][]float64) (*Certificate, error) {
 	}
 	return c, nil
 }
+
+// Resolution returns the smallest relative bound Err/|Ref| over the
+// elements with a finite, nonzero bound, or +Inf if there are none. A
+// kernel whose arithmetic is off by a relative error well below the
+// resolution cannot be told apart from an honest one at these inputs.
+func (b *Bounds) Resolution() float64 {
+	res := math.Inf(1)
+	for k := range b.Ref {
+		for i, e := range b.Err[k] {
+			if e > 0 && !math.IsInf(e, 0) && b.Ref[k][i] != 0 {
+				res = min(res, e/math.Abs(b.Ref[k][i]))
+			}
+		}
+	}
+	return res
+}
