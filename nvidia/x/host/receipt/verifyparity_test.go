@@ -324,3 +324,37 @@ func TestVerifyParityPort(t *testing.T) {
 		t.Errorf("M16: agree %v, failed %v", rep.Agree, failedFields(rep))
 	}
 }
+
+// TestVerifyParityRerunDisagrees drives disagreeing re-runs through
+// Verify: each is DISAGREE on the named field, with no status.
+func TestVerifyParityRerunDisagrees(t *testing.T) {
+	tests := []struct {
+		name  string
+		edit  func(f *fixture, run *ParityRun)
+		field string
+	}{
+		{"candidate-passes", func(f *fixture, run *ParityRun) {
+			for _, call := range []int{1, 2} {
+				run.Subjects["candidate"]["s0/stress"][call] = run.Subjects["carbon"]["s0/stress"][call]
+			}
+		}, "parity.refutes.s0/stress"},
+		{"control-fails", func(f *fixture, run *ParityRun) {
+			run.Subjects["carbon"]["s0/stress"][2] = run.Subjects["candidate"]["s0/stress"][1]
+		}, "parity.controls.carbon.s0/stress"},
+		{"driver", func(f *fixture, run *ParityRun) { run.Driver = DigestBytes([]byte("other driver")) }, "subjects.candidate.driver"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			run := f.honestRun()
+			tt.edit(f, run)
+			rep := verifyParity(t, f.receipt(), rerunRunner{storeRunner: f.store(), run: run})
+			if rep.Agree || !slices.ContainsFunc(failedFields(rep), func(s string) bool { return strings.HasPrefix(s, tt.field+" ") }) {
+				t.Fatalf("agree %v, failed %v, want %s", rep.Agree, failedFields(rep), tt.field)
+			}
+			if rep.Correctness != "" || rep.StatusNote != "" {
+				t.Errorf("disagreeing re-run carries status %q, note %q", rep.Correctness, rep.StatusNote)
+			}
+		})
+	}
+}

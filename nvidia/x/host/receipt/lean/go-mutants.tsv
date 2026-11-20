@@ -107,3 +107,4 @@ A-timing-on-run-candidate	x/host/receipt/validate.go	if r.Candidate.isRun() && r
 A-v0-digest-for-parity	x/host/receipt/receipt.go	if r.Parity != nil {\n\t\t\td, err := ParityGateDigest(r)	if false {\n\t\t\td, err := ParityGateDigest(r)
 A-step3b-skipped	x/host/receipt/verifyparity.go	res, err := CheckInputs(pv.ev.inputs, pv.b, cases)	res, err := CheckInputs(pv.ev.inputs, pv.b, nil)
 A-port-unchecked	x/host/receipt/verifyparity.go	for _, f := range CheckPort(s.ID, a.SHA256, a.RunFields, orig) {	for _, f := range CheckPort(s.ID, a.SHA256, a.RunFields, orig)[:0] {
+A-rerun-fields-dropped	x/host/receipt/verifyparity.go	for _, f := range res {\n\t\trep.add(f.Field, f.Agree, f.Recorded, f.Observed, f.Detail)\n\t}\n\tpv.ran	for _, f := range res[:0] {\n\t\trep.add(f.Field, f.Agree, f.Recorded, f.Observed, f.Detail)\n\t}\n\tpv.ran
