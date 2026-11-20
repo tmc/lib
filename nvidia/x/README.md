@@ -111,6 +111,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/iket](obs/iket/) | Package iket provides intra-kernel execution tracing (IKET), device ring buffers, CUDA phase markers, and GPU flight-recorder bundles. |
 | [obs/iket/ikettrace](obs/iket/ikettrace/) | Package obsiket implements the core in-kernel event trace and phase analysis layer. |
 | [obs/iket/ring](obs/iket/ring/) | Package ring decodes device-side in-kernel %globaltimer event ring buffers. |
+| [obs/sanpatch](obs/sanpatch/) | Package sanpatch provides an in-process CUDA Compute Sanitizer device-patching oracle built on the Compute Sanitizer public API. |
 | [obs/telemetry](obs/telemetry/) | Package telemetry provides GPU fleet telemetry, NVML/DCGM/nvidia-smi readers, XID error catalogs and log parsers, and Nsight Compute/Systems importers. |
 | [tile/layout](tile/layout/) | Package layout provides checked physical tile layouts, CuTe layout algebra, Tensor Memory Accelerator (TMA) transfer and multicast planning, Blackwell Tensor Memory (TMEM) allocation protocols, thread-block-cluster distributed shared-memory emitters, per-block shared-memory planning, cooperative block primitives, and static/dynamic mbarrier pipeline verification. |
 | [tile/mega](tile/mega/) | Package mega schedules persistent CUDA megakernels, device-driven step loops, programmatic dependent launches (PDL), register redistribution protocols, bounded device waits, and step-descriptor replay logs. |
