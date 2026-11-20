@@ -62,7 +62,7 @@ func Scan(fset *token.FileSet, files []*ast.File, info *types.Info) []Site {
 
 // NewResolver indexes declarations for resolving launches in one package.
 func NewResolver(fset *token.FileSet, files []*ast.File, info *types.Info) *Resolver {
-	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target), embeds: make(map[*types.Var]string)}
+	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target), embeds: make(map[*types.Var]string), hints: make(map[*types.Var]fieldHint)}
 	for _, f := range files {
 		if ast.IsGenerated(f) {
 			continue
@@ -128,6 +128,7 @@ type Resolver struct {
 	bindings map[*types.Var]binding
 	fields   map[*types.Var]Target
 	embeds   map[*types.Var]string
+	hints    map[*types.Var]fieldHint
 }
 
 func (r *Resolver) index(file *ast.File) {
@@ -142,6 +143,19 @@ func (r *Resolver) index(file *ast.File) {
 					value = x.Rhs[i]
 				case i == 0 && len(x.Rhs) == 1:
 					value = x.Rhs[0]
+				}
+				if x.Tok != token.DEFINE {
+					var rhs ast.Expr
+					if len(x.Rhs) == len(x.Lhs) {
+						rhs = x.Rhs[i]
+					}
+					if len(x.Rhs) == 1 && i == 0 {
+						rhs = x.Rhs[0]
+					}
+					if x.Tok == token.ASSIGN && r.sameLauncher(lhs, rhs) {
+						continue
+					}
+					r.indexFieldWrite(lhs, rhs)
 				}
 				if x.Tok != token.DEFINE || r.newVar(lhs) {
 					r.write(lhs, value)
@@ -237,9 +251,6 @@ func (r *Resolver) indexFields(doc *ast.CommentGroup, ts *ast.TypeSpec) {
 			}
 		}
 	}
-	if path == "" {
-		return
-	}
 	for _, f := range st.Fields.List {
 		if f.Tag == nil {
 			continue
@@ -258,7 +269,10 @@ func (r *Resolver) indexFields(doc *ast.CommentGroup, ts *ast.TypeSpec) {
 		for _, id := range f.Names {
 			v, ok := r.info.Defs[id].(*types.Var)
 			if ok && (namedType(v.Type(), "driver", "Function") || namedType(v.Type(), "x/cuda", "Kernel")) {
-				r.fields[v] = Target{Symbol: symbol, Kind: "cubin", Path: path, Provenance: "cuda:cubin directive"}
+				r.recordFieldHint(v, symbol)
+				if path != "" {
+					r.fields[v] = Target{Symbol: symbol, Kind: "cubin", Path: path, Provenance: "cuda:cubin directive"}
+				}
 			}
 		}
 	}
@@ -392,8 +406,15 @@ func (r *Resolver) target(e ast.Expr, before token.Pos, depth int) (Target, stri
 	case *ast.SelectorExpr:
 		if sel := r.info.Selections[x]; sel != nil {
 			if field, ok := sel.Obj().(*types.Var); ok {
+				hint := r.hints[field]
+				if hint.conflict {
+					return Target{}, "kernel field has conflicting bindings"
+				}
 				if t, ok := r.fields[field]; ok {
 					return t, ""
+				}
+				if hint.symbol != "" {
+					return Target{Symbol: hint.symbol}, "kernel field does not identify a module artifact"
 				}
 			}
 		}

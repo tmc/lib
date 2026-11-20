@@ -8,7 +8,6 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -85,9 +84,6 @@ func runPDL(pass *analysis.Pass) (any, error) {
 		}
 	}
 
-	// Build package-wide kernel name bindings from struct tags and field assignments.
-	fieldNames := collectKernelFieldNames(pass)
-
 	// Inspect each function for PDL-enabled launches.
 	info := pass.TypesInfo
 	type launchSite struct {
@@ -119,9 +115,7 @@ func runPDL(pass *analysis.Pass) (any, error) {
 	}
 
 	eachOuterFunc(pass, func(body *ast.BlockStmt) {
-		localNames := collectLocalKernelNames(info, body, fieldNames)
-		launcherKernels := collectLauncherKernels(info, body, localNames, fieldNames)
-		nodeKernels := collectGraphNodeKernels(info, body, localNames, fieldNames, launcherKernels, resolved)
+		nodeKernels := collectGraphNodeKernels(info, body, resolved)
 		pdlAttrVars := collectPDLAttrVars(info, body)
 
 		ast.Inspect(body, func(n ast.Node) bool {
@@ -139,9 +133,6 @@ func runPDL(pass *analysis.Pass) (any, error) {
 				// or Launcher.WithAttrs(ProgrammaticStreamSerializationAttr(true))
 				if isPDLEnableCall(info, n, fn, pdlAttrVars) {
 					target, _ := resolved.Resolve(n, n.Pos())
-					if target.Symbol == "" {
-						target.Symbol = resolveChainKernel(info, n, localNames, fieldNames, launcherKernels)
-					}
 					reportMissingWait(n.Pos(), target, false)
 					return true
 				}
@@ -151,9 +142,6 @@ func runPDL(pass *analysis.Pass) (any, error) {
 					if configHasPDL(info, body, n.Args[0], pdlAttrVars) {
 						if recv := receiverExpr(n); recv != nil {
 							target, _ := resolved.Resolve(recv, n.Pos())
-							if target.Symbol == "" {
-								target.Symbol = resolveKernelExpr(info, recv, localNames, fieldNames)
-							}
 							reportMissingWait(n.Pos(), target, false)
 						}
 					}
@@ -351,137 +339,9 @@ func embedPatterns(docs ...*ast.CommentGroup) []string {
 	return patterns
 }
 
-// collectKernelFieldNames maps struct fields to kernel names from `cuda:"name"`
-// tags and single constant mod.Function("name") assignments across the package.
-func collectKernelFieldNames(pass *analysis.Pass) map[*types.Var]string {
-	fields := make(map[*types.Var]string)
-	ambiguous := make(map[*types.Var]bool)
-
-	for _, f := range srcFiles(pass) {
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.StructType:
-				for _, fld := range n.Fields.List {
-					if fld.Tag == nil {
-						continue
-					}
-					tag := reflect.StructTag(strings.Trim(fld.Tag.Value, "`")).Get("cuda")
-					if tag == "" {
-						continue
-					}
-					for _, name := range fld.Names {
-						if v, ok := pass.TypesInfo.Defs[name].(*types.Var); ok {
-							fields[v] = tag
-						}
-					}
-				}
-			case *ast.AssignStmt:
-				if len(n.Rhs) == 1 {
-					if call, ok := n.Rhs[0].(*ast.CallExpr); ok {
-						if kname, ok := lookupKernelCallName(pass.TypesInfo, call); ok && len(n.Lhs) >= 1 {
-							if fv := fieldVarOf(pass.TypesInfo, n.Lhs[0]); fv != nil {
-								if prev, exists := fields[fv]; exists && prev != kname {
-									ambiguous[fv] = true
-								} else {
-									fields[fv] = kname
-								}
-							}
-						}
-					}
-				}
-			}
-			return true
-		})
-	}
-	for fv := range ambiguous {
-		delete(fields, fv)
-	}
-	return fields
-}
-
-// collectLocalKernelNames maps local kernel handle variables inside body to
-// their statically known CUDA/PTX kernel names.
-func collectLocalKernelNames(info *types.Info, body *ast.BlockStmt, fieldNames map[*types.Var]string) map[*types.Var]string {
-	locals := make(map[*types.Var]string)
-	ambiguous := make(map[*types.Var]bool)
-	record := func(v *types.Var, name string) {
-		if v == nil || name == "" {
-			return
-		}
-		if prev, exists := locals[v]; exists && prev != name {
-			ambiguous[v] = true
-			return
-		}
-		locals[v] = name
-	}
-
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.AssignStmt:
-			if len(n.Rhs) == 1 {
-				if call, ok := n.Rhs[0].(*ast.CallExpr); ok {
-					if kname, ok := lookupKernelCallName(info, call); ok && len(n.Lhs) >= 1 {
-						record(objOf(info, n.Lhs[0]), kname)
-						return true
-					}
-				}
-			}
-			if len(n.Lhs) == len(n.Rhs) {
-				for i, lhs := range n.Lhs {
-					v := objOf(info, lhs)
-					if v == nil {
-						continue
-					}
-					if name := resolveKernelExpr(info, n.Rhs[i], locals, fieldNames); name != "" {
-						record(v, name)
-					}
-				}
-			}
-		case *ast.ValueSpec:
-			if len(n.Names) == len(n.Values) {
-				for i, name := range n.Names {
-					v, _ := info.Defs[name].(*types.Var)
-					if kname := resolveKernelExpr(info, n.Values[i], locals, fieldNames); kname != "" {
-						record(v, kname)
-					}
-				}
-			}
-		}
-		return true
-	})
-
-	for v := range ambiguous {
-		delete(locals, v)
-	}
-	return locals
-}
-
-// collectLauncherKernels tracks which kernel each local *cuda.Launcher
-// variable in body targets.
-func collectLauncherKernels(info *types.Info, body *ast.BlockStmt, localNames, fieldNames map[*types.Var]string) map[*types.Var]string {
-	kernels := make(map[*types.Var]string)
-	ast.Inspect(body, func(n ast.Node) bool {
-		as, ok := n.(*ast.AssignStmt)
-		if !ok || len(as.Lhs) != len(as.Rhs) {
-			return true
-		}
-		for i, lhs := range as.Lhs {
-			v := objOf(info, lhs)
-			if v == nil {
-				continue
-			}
-			if kname := resolveChainKernel(info, as.Rhs[i], localNames, fieldNames, kernels); kname != "" {
-				kernels[v] = kname
-			}
-		}
-		return true
-	})
-	return kernels
-}
-
 // collectGraphNodeKernels maps local *graph.Node variables created via
 // g.AddLauncher(l, ...) to their resolved kernel names.
-func collectGraphNodeKernels(info *types.Info, body *ast.BlockStmt, localNames, fieldNames, launcherKernels map[*types.Var]string, resolved *launchgo.Resolver) map[*types.Var]launchgo.Target {
+func collectGraphNodeKernels(info *types.Info, body *ast.BlockStmt, resolved *launchgo.Resolver) map[*types.Var]launchgo.Target {
 	nodes := make(map[*types.Var]launchgo.Target)
 	ast.Inspect(body, func(n ast.Node) bool {
 		as, ok := n.(*ast.AssignStmt)
@@ -497,9 +357,6 @@ func collectGraphNodeKernels(info *types.Info, body *ast.BlockStmt, localNames, 
 			return true
 		}
 		target, _ := resolved.Resolve(call.Args[0], call.Pos())
-		if target.Symbol == "" {
-			target.Symbol = resolveChainKernel(info, call.Args[0], localNames, fieldNames, launcherKernels)
-		}
 		if v := objOf(info, as.Lhs[0]); v != nil && target.Symbol != "" {
 			nodes[v] = target
 		}
@@ -852,85 +709,6 @@ func stripAddr(e ast.Expr) ast.Expr {
 		return ast.Unparen(u.X)
 	}
 	return e
-}
-
-func resolveChainKernel(info *types.Info, e ast.Expr, localNames, fieldNames, launcherKernels map[*types.Var]string) string {
-	for e != nil {
-		e = ast.Unparen(e)
-		switch x := e.(type) {
-		case *ast.CallExpr:
-			fn := callee(info, x)
-			if fn != nil {
-				if (inPkg(fn.Pkg(), "x/cuda") && (fn.Name() == "RawKernel" || fn.Name() == "OwnedKernel")) && len(x.Args) == 1 {
-					return resolveKernelExpr(info, x.Args[0], localNames, fieldNames)
-				}
-				if methodOf(fn, "x/cuda", "Kernel", "WithProgrammaticStreamSerialization") {
-					if recv := receiverExpr(x); recv != nil {
-						return resolveKernelExpr(info, recv, localNames, fieldNames)
-					}
-				}
-			}
-			e = receiverExpr(x)
-		case *ast.Ident:
-			if v, ok := info.ObjectOf(x).(*types.Var); ok {
-				if name := launcherKernels[v]; name != "" {
-					return name
-				}
-				return localNames[v]
-			}
-			return ""
-		default:
-			return ""
-		}
-	}
-	return ""
-}
-
-func resolveKernelExpr(info *types.Info, e ast.Expr, localNames, fieldNames map[*types.Var]string) string {
-	e = ast.Unparen(e)
-	switch x := e.(type) {
-	case *ast.Ident:
-		if v, ok := info.ObjectOf(x).(*types.Var); ok {
-			return localNames[v]
-		}
-	case *ast.SelectorExpr:
-		if fv := fieldVarOf(info, x); fv != nil {
-			return fieldNames[fv]
-		}
-	case *ast.CallExpr:
-		if name, ok := lookupKernelCallName(info, x); ok {
-			return name
-		}
-	}
-	return ""
-}
-
-func fieldVarOf(info *types.Info, e ast.Expr) *types.Var {
-	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	s, ok := info.Selections[sel]
-	if !ok || s.Kind() != types.FieldVal {
-		return nil
-	}
-	v, _ := s.Obj().(*types.Var)
-	return v
-}
-
-// lookupKernelCallName extracts the constant kernel name from a module lookup
-// call such as mod.Function("name"), mod.Kernel("name"), or GetFunction("name").
-func lookupKernelCallName(info *types.Info, call *ast.CallExpr) (string, bool) {
-	fn := callee(info, call)
-	if fn == nil || len(call.Args) != 1 {
-		return "", false
-	}
-	if methodOf(fn, "driver", "Module", "Function") ||
-		methodOf(fn, "x/cuda", "Module", "Function") ||
-		methodOf(fn, "driver", "Library", "Kernel") {
-		return constString(info, call.Args[0])
-	}
-	return "", false
 }
 
 // --- CUDA C++ and PTX kernel parser ---
