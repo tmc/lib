@@ -115,6 +115,13 @@ type AttentionConfig struct {
 	KeyScaleSearch bool            // use Four-Over-Six (NVFP4) or adjacent-exponent (MXFP4) on K
 	DualQuery      bool            // use dual-residual query quantization
 	ProbScale      ProbScaleConfig // NVFP4 underflow-aware probability scaling
+	// SinkTokens retains leading positions [0, min(n, SinkTokens)) in BF16
+	// instead of FP4, modeling attention-sink retention. 0 disables it.
+	SinkTokens int
+	// RecentTokens retains trailing positions [max(SinkTokens, n-RecentTokens), n)
+	// in BF16 instead of FP4, modeling an unpromoted recent tail window.
+	// 0 disables it (all non-sink positions are quantized in FP4).
+	RecentTokens int
 }
 
 // DefaultAttentionConfig returns the full BitDecoding-FP4 recipe for format.
@@ -177,11 +184,23 @@ func AttentionFP64(q, k, v []float32, n, d int) ([]float64, error) {
 	return out, nil
 }
 
+// roundBF16 rounds f to bfloat16 (round-to-nearest-even) and returns its
+// float32 value, matching BF16 sink/recent storage on device.
+func roundBF16(f float32) float32 {
+	u := math.Float32bits(f)
+	if u&0x7f800000 == 0x7f800000 {
+		return f
+	}
+	u += 0x7fff + ((u >> 16) & 1)
+	return math.Float32frombits(u & 0xffff0000)
+}
+
 // DecodeAttention runs quantized single-query decode attention on CPU using cfg.
 //
-// q has length d; k and v are row-major [n, d] slices of length n*d. Both n and
-// d must be positive multiples of cfg.Format.BlockSize(). When cfg.Hadamard is
-// true, d must also be a power of two.
+// q has length d; k and v are row-major [n, d] slices of length n*d. d must be
+// a positive multiple of cfg.Format.BlockSize(); when cfg.Hadamard is true, d
+// must also be a power of two. The quantized prefix length qEnd = n - RecentTokens
+// (when larger than SinkTokens) must be a multiple of cfg.Format.BlockSize().
 func DecodeAttention(q, k, v []float32, n, d int, cfg AttentionConfig) ([]float32, error) {
 	if err := validateAttentionInputs(q, k, v, n, d); err != nil {
 		return nil, err
@@ -190,11 +209,25 @@ func DecodeAttention(q, k, v []float32, n, d int, cfg AttentionConfig) ([]float3
 	if bs == 0 {
 		return nil, fmt.Errorf("kvquant: unknown format %v", cfg.Format)
 	}
-	if n%bs != 0 || d%bs != 0 {
-		return nil, fmt.Errorf("kvquant: n=%d and d=%d must be multiples of %s block size %d", n, d, cfg.Format, bs)
+	if cfg.SinkTokens < 0 {
+		return nil, fmt.Errorf("kvquant: SinkTokens %d must be non-negative", cfg.SinkTokens)
+	}
+	if cfg.RecentTokens < 0 {
+		return nil, fmt.Errorf("kvquant: RecentTokens %d must be non-negative", cfg.RecentTokens)
+	}
+	if d%bs != 0 {
+		return nil, fmt.Errorf("kvquant: d=%d must be a multiple of %s block size %d", d, cfg.Format, bs)
 	}
 	if len(cfg.KeyMean) != 0 && len(cfg.KeyMean) != d {
 		return nil, fmt.Errorf("kvquant: KeyMean length %d, want %d", len(cfg.KeyMean), d)
+	}
+	sinkEnd := min(n, cfg.SinkTokens)
+	qEnd := max(0, n-cfg.RecentTokens)
+	if qEnd <= sinkEnd {
+		qEnd = 0
+	}
+	if qEnd > 0 && qEnd%bs != 0 {
+		return nil, fmt.Errorf("kvquant: quantized prefix length %d (n=%d, recent=%d) must be a multiple of %s block size %d", qEnd, n, cfg.RecentTokens, cfg.Format, bs)
 	}
 	tileSize := cfg.TileSize
 	if tileSize <= 0 {
@@ -203,143 +236,194 @@ func DecodeAttention(q, k, v []float32, n, d int, cfg AttentionConfig) ([]float3
 	if tileSize%bs != 0 {
 		return nil, fmt.Errorf("kvquant: TileSize %d must be a multiple of block size %d", tileSize, bs)
 	}
-	if tileSize > n {
-		tileSize = n
-	}
 
-	// 1. Preprocess Q and K (static key smoothing + optional Hadamard rotation).
-	qProc := make([]float32, d)
-	copy(qProc, q)
-	if cfg.Hadamard {
-		var err error
-		qProc, err = Hadamard(qProc)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	kQuant := make([]Block, n)
-	kRowBuf := make([]float32, d)
-	for i := 0; i < n; i++ {
-		copy(kRowBuf, k[i*d:(i+1)*d])
-		if len(cfg.KeyMean) > 0 {
-			for j := 0; j < d; j++ {
-				kRowBuf[j] -= cfg.KeyMean[j]
-			}
-		}
-		src := kRowBuf
-		if cfg.Hadamard {
-			var err error
-			src, err = Hadamard(kRowBuf)
-			if err != nil {
-				return nil, err
-			}
-		}
-		var err error
-		kQuant[i], err = quantizeKeyRow(src, cfg.Format, cfg.KeyScaleSearch)
-		if err != nil {
-			return nil, fmt.Errorf("kvquant: quantize key[%d]: %w", i, err)
-		}
-	}
-
-	// 2. Quantize Q (dual-residual or single-term).
-	var qFirst, qSecond Block
-	if cfg.DualQuery {
-		dq, err := QuantizeDualQuery(qProc, cfg.Format)
-		if err != nil {
-			return nil, err
-		}
-		qFirst, qSecond = dq.First, dq.Second
-	} else {
-		var err error
-		qFirst, err = quantizeDefault(qProc, cfg.Format)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// 3. Quantize V along the sequence dimension (per channel, matching P @ V
-	// block-scaled FP4 MMA reduction along tokens).
-	vQuantCols := make([]Block, d)
-	vColBuf := make([]float32, n)
-	for c := 0; c < d; c++ {
-		for i := 0; i < n; i++ {
-			vColBuf[i] = v[i*d+c]
-		}
-		var err error
-		vQuantCols[c], err = quantizeDefault(vColBuf, cfg.Format)
-		if err != nil {
-			return nil, fmt.Errorf("kvquant: quantize value col %d: %w", c, err)
-		}
-	}
-
-	// 4. Online softmax over key tiles with FP4 P quantization and P @ V.
 	gamma := math.Log2E / math.Sqrt(float64(d))
 	scaleC, tau, adaptiveKappa := cfg.ProbScale.resolved()
 	log2C := 0.0
+	cDiv := 1.0
 	if cfg.Format == NVFP4 {
 		log2C = math.Log2(float64(scaleC))
+		cDiv = float64(scaleC)
 	}
 
 	m := math.Inf(-1)
 	l := 0.0
 	o := make([]float64, d)
 
-	for start := 0; start < n; start += tileSize {
-		end := start + tileSize
-		if end > n {
-			end = n
+	// 1. Quantized FP4 pages over [0, qEnd), masking positions < sinkEnd.
+	if qEnd > sinkEnd {
+		qTile := tileSize
+		if qTile > qEnd {
+			qTile = qEnd
 		}
-		tLen := end - start
 
-		scores := make([]float64, tLen)
-		tileMax := math.Inf(-1)
-		for t := 0; t < tLen; t++ {
-			dot := fp4BlockDot(qFirst, kQuant[start+t])
-			if cfg.DualQuery {
-				dot += fp4BlockDot(qSecond, kQuant[start+t])
-			}
-			s := gamma * dot
-			scores[t] = s
-			if s > tileMax {
-				tileMax = s
+		qProc := make([]float32, d)
+		copy(qProc, q)
+		if cfg.Hadamard {
+			var err error
+			qProc, err = Hadamard(qProc)
+			if err != nil {
+				return nil, err
 			}
 		}
 
-		mNew := math.Max(m, tileMax)
-		var alpha float64
-		if !math.IsInf(m, -1) {
-			alpha = math.Exp2(m - mNew)
-		}
-		l *= alpha
-		for c := 0; c < d; c++ {
-			o[c] *= alpha
+		kQuant := make([]Block, qEnd)
+		kRowBuf := make([]float32, d)
+		for i := sinkEnd; i < qEnd; i++ {
+			copy(kRowBuf, k[i*d:(i+1)*d])
+			if len(cfg.KeyMean) > 0 {
+				for j := 0; j < d; j++ {
+					kRowBuf[j] -= cfg.KeyMean[j]
+				}
+			}
+			src := kRowBuf
+			if cfg.Hadamard {
+				var err error
+				src, err = Hadamard(kRowBuf)
+				if err != nil {
+					return nil, err
+				}
+			}
+			var err error
+			kQuant[i], err = quantizeKeyRow(src, cfg.Format, cfg.KeyScaleSearch)
+			if err != nil {
+				return nil, fmt.Errorf("kvquant: quantize key[%d]: %w", i, err)
+			}
 		}
 
-		pTile := make([]float32, tLen)
-		for t := 0; t < tLen; t++ {
-			pVal := math.Exp2(scores[t] - mNew + log2C)
-			pTile[t] = float32(pVal)
-			l += pVal
-		}
-
-		var pQuant Block
-		if cfg.Format == NVFP4 {
-			pQuant = quantizeScaledProbsNVFP4(pTile, tau, adaptiveKappa)
+		var qFirst, qSecond Block
+		if cfg.DualQuery {
+			dq, err := QuantizeDualQuery(qProc, cfg.Format)
+			if err != nil {
+				return nil, err
+			}
+			qFirst, qSecond = dq.First, dq.Second
 		} else {
 			var err error
-			pQuant, err = QuantizeMXFP4(pTile)
+			qFirst, err = quantizeDefault(qProc, cfg.Format)
 			if err != nil {
-				return nil, fmt.Errorf("kvquant: quantize probabilities tile [%d:%d]: %w", start, end, err)
+				return nil, err
 			}
 		}
 
+		// Quantize V along the sequence dimension over [0, qEnd) in block-size
+		// chunks, matching page-aligned V^T quantization on device.
+		vQuantCols := make([]Block, d)
+		vColBuf := make([]float32, qEnd)
 		for c := 0; c < d; c++ {
-			vSlice := sliceBlock(vQuantCols[c], start, end)
-			o[c] += fp4BlockDot(pQuant, vSlice)
+			for i := 0; i < qEnd; i++ {
+				vColBuf[i] = v[i*d+c]
+			}
+			var err error
+			vQuantCols[c], err = quantizeDefault(vColBuf, cfg.Format)
+			if err != nil {
+				return nil, fmt.Errorf("kvquant: quantize value col %d: %w", c, err)
+			}
 		}
 
-		m = mNew
+		for start := 0; start < qEnd; start += qTile {
+			end := start + qTile
+			if end > qEnd {
+				end = qEnd
+			}
+			if end <= sinkEnd {
+				continue
+			}
+			tLen := end - start
+
+			scores := make([]float64, tLen)
+			tileMax := math.Inf(-1)
+			for t := 0; t < tLen; t++ {
+				pos := start + t
+				if pos < sinkEnd {
+					scores[t] = math.Inf(-1)
+					continue
+				}
+				dot := fp4BlockDot(qFirst, kQuant[pos])
+				if cfg.DualQuery {
+					dot += fp4BlockDot(qSecond, kQuant[pos])
+				}
+				s := gamma * dot
+				scores[t] = s
+				if s > tileMax {
+					tileMax = s
+				}
+			}
+
+			mNew := math.Max(m, tileMax)
+			var alpha float64
+			if !math.IsInf(m, -1) && !math.IsInf(mNew, -1) {
+				alpha = math.Exp2(m - mNew)
+			}
+			l *= alpha
+			for c := 0; c < d; c++ {
+				o[c] *= alpha
+			}
+
+			pTile := make([]float32, tLen)
+			for t := 0; t < tLen; t++ {
+				if math.IsInf(scores[t], -1) || math.IsInf(mNew, -1) {
+					continue
+				}
+				pVal := math.Exp2(scores[t] - mNew + log2C)
+				pTile[t] = float32(pVal)
+				l += pVal
+			}
+
+			var pQuant Block
+			if cfg.Format == NVFP4 {
+				pQuant = quantizeScaledProbsNVFP4(pTile, tau, adaptiveKappa)
+			} else {
+				var err error
+				pQuant, err = QuantizeMXFP4(pTile)
+				if err != nil {
+					return nil, fmt.Errorf("kvquant: quantize probabilities tile [%d:%d]: %w", start, end, err)
+				}
+			}
+
+			for c := 0; c < d; c++ {
+				vSlice := sliceBlock(vQuantCols[c], start, end)
+				o[c] += fp4BlockDot(pQuant, vSlice)
+			}
+
+			m = mNew
+		}
+	}
+
+	// 2. Fold BF16 attention-sink [0, sinkEnd) and BF16 recent tail [recStart, n).
+	recStart := max(sinkEnd, qEnd)
+	if sinkEnd > 0 || recStart < n {
+		if cDiv != 1.0 && l > 0 {
+			invC := 1.0 / cDiv
+			l *= invC
+			for c := 0; c < d; c++ {
+				o[c] *= invC
+			}
+		}
+		foldBF16 := func(lo, hi int) {
+			for pos := lo; pos < hi; pos++ {
+				var dot float64
+				kRow := k[pos*d : (pos+1)*d]
+				vRow := v[pos*d : (pos+1)*d]
+				for j := 0; j < d; j++ {
+					dot += float64(q[j]) * float64(roundBF16(kRow[j]))
+				}
+				s := gamma * dot
+				mNew := math.Max(m, s)
+				var alpha float64
+				if !math.IsInf(m, -1) {
+					alpha = math.Exp2(m - mNew)
+				}
+				e := math.Exp2(s - mNew)
+				l = l*alpha + e
+				for c := 0; c < d; c++ {
+					o[c] = o[c]*alpha + e*float64(roundBF16(vRow[c]))
+				}
+				m = mNew
+			}
+		}
+		foldBF16(0, sinkEnd)
+		foldBF16(recStart, n)
 	}
 
 	out := make([]float32, d)

@@ -665,6 +665,59 @@ func TestValidationErrors(t *testing.T) {
 	if _, err := kvquant.DecodeAttention(make([]float32, 16), make([]float32, 16*16), make([]float32, 16*16), 16, 16, kvquant.AttentionConfig{Format: kvquant.Format(99)}); err == nil {
 		t.Error("DecodeAttention(unknown format) succeeded, want error")
 	}
+	if _, err := kvquant.DecodeAttention(make([]float32, 16), make([]float32, 16*16), make([]float32, 16*16), 16, 16, kvquant.AttentionConfig{Format: kvquant.NVFP4, SinkTokens: -1}); err == nil {
+		t.Error("DecodeAttention(negative SinkTokens) succeeded, want error")
+	}
+	if _, err := kvquant.DecodeAttention(make([]float32, 16), make([]float32, 16*16), make([]float32, 16*16), 16, 16, kvquant.AttentionConfig{Format: kvquant.NVFP4, RecentTokens: -1}); err == nil {
+		t.Error("DecodeAttention(negative RecentTokens) succeeded, want error")
+	}
+}
+
+func TestDecodeAttentionHybridWindows(t *testing.T) {
+	rng := rand.New(rand.NewSource(2026))
+	const d = 64
+
+	// 1. Full hybrid: 16 BF16 sink + 112 NVFP4 (pages [16..128)) + 22 BF16 recent (n=150).
+	for _, tc := range []struct {
+		name    string
+		n       int
+		sink    int
+		recent  int
+		maxRMSE float64
+	}{
+		{name: "sink_only_short", n: 12, sink: 16, recent: 12, maxRMSE: 0.005},
+		{name: "sink_and_recent_only", n: 35, sink: 16, recent: 35, maxRMSE: 0.005},
+		{name: "hybrid_150", n: 150, sink: 16, recent: 22, maxRMSE: 0.045},
+		{name: "hybrid_page_aligned_128", n: 128, sink: 16, recent: 0, maxRMSE: 0.045},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := make([]float32, d)
+			k := make([]float32, tc.n*d)
+			v := make([]float32, tc.n*d)
+			for i := range q {
+				q[i] = float32(rng.NormFloat64()) * 0.6
+			}
+			for i := range k {
+				k[i] = float32(rng.NormFloat64()) * 0.6
+				v[i] = float32(rng.NormFloat64()) * 0.8
+			}
+			ref, err := kvquant.AttentionFP64(q, k, v, tc.n, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := kvquant.DefaultAttentionConfig(kvquant.NVFP4)
+			cfg.SinkTokens = tc.sink
+			cfg.RecentTokens = tc.recent
+			got, err := kvquant.DecodeAttention(q, k, v, tc.n, d, cfg)
+			if err != nil {
+				t.Fatalf("DecodeAttention: %v", err)
+			}
+			rmse := sliceRMSE(got, ref)
+			if rmse > tc.maxRMSE {
+				t.Errorf("%s: RMSE vs FP64 = %.5f, want <= %.5f", tc.name, rmse, tc.maxRMSE)
+			}
+		})
+	}
 }
 
 func sliceRMSE(got []float32, want []float64) float64 {
