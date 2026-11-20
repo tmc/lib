@@ -36,7 +36,7 @@ func ExampleLinkRelocatable() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(f.Header.Type, f.Symbols[f.Symbol("_Z6helperf")].Size)
+	fmt.Println(f.Header.Type, f.Symbol("_Z6helperf").Size)
 	// Output:
 	// linked by cubin.Link
 	// ET_EXEC 256

@@ -54,7 +54,7 @@ func ExampleParse() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	sym := f.Symbols[f.Symbol("capped")]
+	sym := f.Symbol("capped")
 	fmt.Println(sym.Type(), sym.Bind(), f.Sections[sym.Shndx].Name, sym.Size)
 	for _, r := range f.Section(".nv.info.capped").Attrs {
 		if r.Attr == 0x1b { // EIATTR_MAXREG_COUNT
@@ -82,7 +82,7 @@ func ExampleFile_ReplaceText() {
 	if err := f.ReplaceText("capped", t); err != nil {
 		log.Fatal(err)
 	}
-	sym := f.Symbols[f.Symbol("capped")]
+	sym := f.Symbol("capped")
 	fmt.Printf("capped: %d bytes, symbol size %d\n", len(f.Sections[sym.Shndx].Data), sym.Size)
 	// Output:
 	// bounded: 512 bytes, EXIT at 70 00 00 00 00 01 00 00
@@ -165,7 +165,7 @@ func ExampleFile_AddSection() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	sym := g.Symbols[g.Symbol("config")]
+	sym := g.Symbol("config")
 	fmt.Println(g.Sections[sym.Shndx].Name, sym.Size, len(g.Progs))
 	// Output:
 	// .nv.global.init 16 6
@@ -179,9 +179,9 @@ func ExampleFile_RenameKernel() {
 	if err := f.RenameKernel("capped", "capped_v2"); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(f.Section(".text.capped_v2") != nil, f.Section(".nv.info.capped_v2") != nil, f.Symbol("capped"))
+	fmt.Println(f.Section(".text.capped_v2") != nil, f.Section(".nv.info.capped_v2") != nil, f.Symbol("capped") != nil)
 	// Output:
-	// true true -1
+	// true true false
 }
 
 func ExampleFile_RemoveSymbol() {
@@ -193,10 +193,10 @@ func ExampleFile_RemoveSymbol() {
 	if _, err := f.AddSymbol(cubin.Symbol{Name: "scratch", Info: elf.ST_INFO(elf.STB_GLOBAL, elf.STT_NOTYPE), Shndx: elf.SHN_ABS}); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(f.RemoveSymbol("scratch"), f.Symbol("scratch"))
+	fmt.Println(f.RemoveSymbol("scratch"), f.Symbol("scratch") != nil)
 	// Output:
 	// cubin: symbol capped is referenced
-	// <nil> -1
+	// <nil> false
 }
 
 func ExampleFile_StripCapmerc() {
@@ -233,7 +233,7 @@ func ExampleLink() {
 		log.Fatal(err)
 	}
 	for _, name := range []string{"k", "_Z6helperf", "hits", "bias", "scale"} {
-		s := f.Symbols[f.Symbol(name)]
+		s := f.Symbol(name)
 		fmt.Println(name, f.Sections[s.Shndx].Name, s.Value)
 	}
 	// Output:
@@ -242,4 +242,18 @@ func ExampleLink() {
 	// hits .nv.global 0
 	// bias .nv.constant3 0
 	// scale .nv.constant3 4
+}
+
+func ExampleFile_Symbol() {
+	f, err := cubin.Parse(readCubin("kernels_sm121a.cubin.hex"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if s := f.Symbol("capped"); s != nil {
+		fmt.Println(s.Type(), f.Symbols[f.SymbolIndex("capped")].Name)
+	}
+	fmt.Println(f.Symbol("missing") == nil, f.SymbolIndex("missing"))
+	// Output:
+	// STT_FUNC capped
+	// true -1
 }

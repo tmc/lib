@@ -184,7 +184,6 @@ var ErrFormat = errors.New("cubin: malformed image")
 // and keeps a legacy e_version as it is. The returned File does not
 // alias data.
 func Parse(data []byte) (*File, error) {
-	data = bytes.Clone(data)
 	if len(data) < ehdrSize || string(data[:4]) != elf.ELFMAG {
 		return nil, fmt.Errorf("%w: not an ELF image", ErrFormat)
 	}
@@ -478,7 +477,7 @@ func (f *File) decodeSymbols() error {
 		return nil
 	}
 	s := f.Sections[idx]
-	if s.Entsize != symSize || len(s.Data)%symSize != 0 || int(s.Link) >= len(f.Sections) {
+	if s.Entsize != symSize || len(s.Data)%symSize != 0 || int(s.Link) >= len(f.Sections) || f.Sections[s.Link].Type != elf.SHT_STRTAB {
 		return fmt.Errorf("%w: .symtab entry size %d, link %d", ErrFormat, s.Entsize, s.Link)
 	}
 	if slices.ContainsFunc(f.Sections[idx+1:], func(s *Section) bool { return s.Type == elf.SHT_SYMTAB }) {
@@ -561,8 +560,16 @@ func (f *File) SectionIndex(name string) int {
 	return slices.IndexFunc(f.Sections, func(s *Section) bool { return s.Name == name })
 }
 
-// Symbol returns the index of the first symbol named name, or -1.
-func (f *File) Symbol(name string) int {
+// Symbol returns the first symbol named name, or nil.
+func (f *File) Symbol(name string) *Symbol {
+	if i := f.SymbolIndex(name); i >= 0 {
+		return &f.Symbols[i]
+	}
+	return nil
+}
+
+// SymbolIndex returns the index of the first symbol named name, or -1.
+func (f *File) SymbolIndex(name string) int {
 	if name == "" {
 		return -1
 	}

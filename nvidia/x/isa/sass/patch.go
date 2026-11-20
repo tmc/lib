@@ -249,7 +249,7 @@ func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchCon
 	if len(textSec.Data)%instructionSize != 0 {
 		return nil, fmt.Errorf("%w: %s size %d is not a multiple of instruction size", ErrPatchUnaligned, textName, len(textSec.Data))
 	}
-	if f.Symbol(kernelName) < 0 {
+	if f.SymbolIndex(kernelName) < 0 {
 		return nil, fmt.Errorf("%w: %s", ErrKernelSymbolAbsent, kernelName)
 	}
 	const caveDescConstEnd = 0x360
@@ -342,7 +342,7 @@ func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchCon
 		return nil, err
 	}
 	for _, r := range cave.Relocs {
-		sym := f.Symbol(r.Symbol)
+		sym := f.SymbolIndex(r.Symbol)
 		if sym < 0 {
 			return nil, fmt.Errorf("cudasass: relocation symbol %q not found in .symtab", r.Symbol)
 		}
@@ -361,7 +361,7 @@ func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchCon
 
 // regCount returns kernel's EIATTR_REGCOUNT, or 0.
 func regCount(f *cubin.File, kernel string) uint32 {
-	info, sym := f.Section(".nv.info"), f.Symbol(kernel)
+	info, sym := f.Section(".nv.info"), f.SymbolIndex(kernel)
 	if info == nil || sym < 0 {
 		return 0
 	}
@@ -427,7 +427,7 @@ func locateExits(textName string, code, attr []byte) ([]exitSite, error) {
 // lacks them.
 func ensureFlightConfig(f *cubin.File, cfg PatchConfig) error {
 	b := cfg.Bytes()
-	if sym := f.Symbol(FlightCfgSymbol); sym >= 0 {
+	if sym := f.SymbolIndex(FlightCfgSymbol); sym >= 0 {
 		return writeFlightConfig(f, sym, cfg)
 	}
 	sec := f.SectionIndex(GlobalSection)
@@ -496,7 +496,7 @@ func ReadFlightConfig(image []byte) (PatchConfig, error) {
 	if err != nil {
 		return PatchConfig{}, fmt.Errorf("cudasass: parse cubin: %w", err)
 	}
-	sym := f.Symbol(FlightCfgSymbol)
+	sym := f.SymbolIndex(FlightCfgSymbol)
 	if sym < 0 {
 		return PatchConfig{}, fmt.Errorf("cudasass: symbol %s not found", FlightCfgSymbol)
 	}
@@ -514,7 +514,7 @@ func WriteFlightConfig(image []byte, cfg PatchConfig) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cudasass: parse cubin: %w", err)
 	}
-	sym := f.Symbol(FlightCfgSymbol)
+	sym := f.SymbolIndex(FlightCfgSymbol)
 	if sym < 0 {
 		return nil, fmt.Errorf("cudasass: symbol %s not found", FlightCfgSymbol)
 	}

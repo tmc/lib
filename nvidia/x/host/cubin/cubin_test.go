@@ -36,8 +36,8 @@ func TestWriteFromModel(t *testing.T) {
 		edit func(*File)
 		read func(*testing.T, *File)
 	}{
-		{"symbol value", func(f *File) { f.Symbols[f.Symbol("capped")].Value = 0x40 }, func(t *testing.T, f *File) {
-			if v := f.Symbols[f.Symbol("capped")].Value; v != 0x40 {
+		{"symbol value", func(f *File) { f.Symbol("capped").Value = 0x40 }, func(t *testing.T, f *File) {
+			if v := f.Symbol("capped").Value; v != 0x40 {
 				t.Errorf("value = %#x, want 0x40", v)
 			}
 		}},

@@ -233,7 +233,7 @@ func checkLinked(t *testing.T, objs []*File, want *File) string {
 	checkConstRelocs(t, got, objs)
 	checkShared(t, "Link", got, objs)
 	for _, s := range got.Symbols {
-		if j := want.Symbol(s.Name); s.Type() == elf.STT_FUNC && j >= 0 && want.Symbols[j].Size != s.Size {
+		if j := want.SymbolIndex(s.Name); s.Type() == elf.STT_FUNC && j >= 0 && want.Symbols[j].Size != s.Size {
 			t.Logf("nvJitLink rewrote %s: %d bytes of code, Link keeps %d", s.Name, want.Symbols[j].Size, s.Size)
 			return linkRewritten
 		}
@@ -290,7 +290,7 @@ func checkConstRelocs(t *testing.T, f *File, objs []*File) {
 					continue
 				}
 				sym := o.Symbols[r.Sym]
-				j := f.Symbol(sym.Name)
+				j := f.SymbolIndex(sym.Name)
 				if sym.Type() == elf.STT_SECTION || j < 0 {
 					t.Errorf("%s+%#x: relocation against %s", s.Name, r.Offset, sym.Name)
 					continue
@@ -336,7 +336,7 @@ func TestLinkFixture(t *testing.T) {
 		name string
 		want float32
 	}{{"bias", 0.5}, {"scale", 3}} {
-		s := f.Symbols[f.Symbol(v.name)]
+		s := f.Symbol(v.name)
 		if got := binary.LittleEndian.Uint32(c3.Data[s.Value:]); got != math.Float32bits(v.want) {
 			t.Errorf("%s = %#x, want %v", v.name, got, v.want)
 		}

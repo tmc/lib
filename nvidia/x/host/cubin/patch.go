@@ -99,7 +99,7 @@ type Text struct {
 
 // kernelText returns the function symbol and text section of kernel.
 func (f *File) kernelText(kernel string) (sym, sec int, err error) {
-	sym = f.Symbol(kernel)
+	sym = f.SymbolIndex(kernel)
 	if sym < 0 {
 		return 0, 0, fmt.Errorf("cubin: kernel %s: no such symbol", kernel)
 	}
@@ -506,7 +506,7 @@ func (f *File) AddSymbol(sym Symbol) (int, error) {
 	if st < 0 {
 		return 0, errors.New("cubin: no symbol table")
 	}
-	if sym.Name != "" && f.Symbol(sym.Name) >= 0 {
+	if sym.Name != "" && f.SymbolIndex(sym.Name) >= 0 {
 		return 0, fmt.Errorf("cubin: symbol %s already defined", sym.Name)
 	}
 	if sym.Bind() != elf.STB_LOCAL {
@@ -529,11 +529,11 @@ func (f *File) AddSymbol(sym Symbol) (int, error) {
 
 // RenameSymbol renames the symbol old to new.
 func (f *File) RenameSymbol(old, new string) error {
-	i := f.Symbol(old)
+	i := f.SymbolIndex(old)
 	if i < 0 {
 		return fmt.Errorf("cubin: no symbol %s", old)
 	}
-	if new == "" || f.Symbol(new) >= 0 {
+	if new == "" || f.SymbolIndex(new) >= 0 {
 		return fmt.Errorf("cubin: cannot rename %s to %q", old, new)
 	}
 	f.Symbols[i].Name = new
@@ -568,7 +568,7 @@ func (f *File) RenameKernel(kernel, new string) error {
 // references to the symbols after it. It refuses a symbol that a
 // relocation, an attribute, the call graph or a section refers to.
 func (f *File) RemoveSymbol(name string) error {
-	idx := f.Symbol(name)
+	idx := f.SymbolIndex(name)
 	if idx < 0 {
 		return fmt.Errorf("cubin: no symbol %s", name)
 	}

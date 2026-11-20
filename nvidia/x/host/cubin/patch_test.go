@@ -174,7 +174,7 @@ func TestReplaceTextTransplant(t *testing.T) {
 			if !slices.Equal(symbolRefs(t, g), before) {
 				t.Error("symbol references changed")
 			}
-			sym := g.Symbols[g.Symbol(tt.dst)]
+			sym := g.Symbol(tt.dst)
 			text := g.Sections[sym.Shndx]
 			if !bytes.Equal(text.Data, src.Code) || sym.Size != uint64(len(src.Code)) {
 				t.Errorf("text %d bytes, symbol size %d; want %d", len(text.Data), sym.Size, len(src.Code))
@@ -257,7 +257,7 @@ func TestReplaceTextRelocs(t *testing.T) {
 	if len(tx.Relocs) != 0 {
 		t.Fatalf("capped has %d relocations", len(tx.Relocs))
 	}
-	tx.Relocs = []Reloc{{Offset: 0x10, Sym: uint32(f.Symbol("bounded")), Type: 1, Addend: 4}}
+	tx.Relocs = []Reloc{{Offset: 0x10, Sym: uint32(f.SymbolIndex("bounded")), Type: 1, Addend: 4}}
 	if err := f.ReplaceText("capped", tx); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestAddSection(t *testing.T) {
 	c.Data = append(c.Data, make([]byte, 64)...)
 	g := reparse(t, f)
 	s := g.Section(".nv.global.init")
-	if s == nil || !bytes.Equal(s.Data, cfg) || g.Symbols[g.Symbol("cfg")].Shndx != elf.SectionIndex(g.SectionIndex(".nv.global.init")) {
+	if s == nil || !bytes.Equal(s.Data, cfg) || g.Symbol("cfg").Shndx != elf.SectionIndex(g.SectionIndex(".nv.global.init")) {
 		t.Fatalf("added section = %+v", s)
 	}
 	if n := len(g.Section(".nv.constant0.capped").Data); n != 0x398+64 {
@@ -433,7 +433,7 @@ func TestTransplantCorpus(t *testing.T) {
 		// A kernel whose section also holds its subroutines cannot
 		// take another's code; ReplaceText refuses it.
 		ks = slices.DeleteFunc(ks, func(k string) bool {
-			sec := f.Symbols[f.Symbol(k)].Shndx
+			sec := f.Symbol(k).Shndx
 			return slices.ContainsFunc(f.Symbols, func(s Symbol) bool {
 				return s.Shndx == sec && s.Type() == elf.STT_FUNC && s.Name != k
 			})
