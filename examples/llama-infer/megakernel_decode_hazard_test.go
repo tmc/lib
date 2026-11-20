@@ -15,6 +15,11 @@ import (
 // orders the kernel's shared-memory accesses by __syncthreads and reports
 // any pair that no barrier orders. The kernel's grid barriers go through
 // global atomics, which the detector does not track.
+//
+// A clean run covers s_stop only. The detector tracks the shared arrays
+// it can instrument where they are declared; the kernel passes its other
+// shared buffers to device functions as raw pointers, which it does not
+// track, so their accesses are not checked.
 func TestServeMegakernelHazards(t *testing.T) {
 	if testing.Short() {
 		t.Skip("compiles the megakernel under the race detector")
@@ -39,7 +44,7 @@ func TestServeMegakernelHazards(t *testing.T) {
 		t.Errorf("hazard: %+v", h)
 	}
 	c := rep.Coverage
-	t.Logf("tracked: %d shared bytes read, %d written; syncs %v", c.SharedReadBytes, c.SharedWriteBytes, c.Syncs)
+	t.Logf("tracked (s_stop only; shared buffers passed to device functions as raw pointers are not checked): %d shared bytes read, %d written; syncs %v", c.SharedReadBytes, c.SharedWriteBytes, c.Syncs)
 	if c.SharedReadBytes == 0 || c.SharedWriteBytes == 0 || c.Syncs["__syncthreads"] == 0 {
 		t.Errorf("checker tracked no shared memory or barriers: %+v", c)
 	}
