@@ -371,15 +371,31 @@ func emuRunTimeout() (time.Duration, error) {
 }
 
 // runEmuBinary runs bin in dir with env (nil for the test's environment)
-// and returns its combined output. It kills bin after timeout, and stops
-// waiting for its output a second later, should a child of bin hold it open.
+// and returns its combined output. It kills bin after timeout.
+//
+// The output goes to a file in dir, not a pipe, so that the run ends when
+// bin does. With a pipe, Wait also waits for a goroutine to copy the
+// output, which ends only once every holder of the pipe has closed it, and
+// a WaitDelay that bounds that wait turns a run that exited 0 into
+// [exec.ErrWaitDelay] whenever the copy ends later than the delay, as it
+// does while a child of bin holds the pipe. Loaded gate runs have failed
+// that way with no such child; why the copy ended late there is not known.
 func runEmuBinary(ctx context.Context, bin, dir string, env []string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	f, err := os.CreateTemp(dir, "output-*.txt")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Dir, cmd.Env = dir, env
-	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
+	cmd.Stdout, cmd.Stderr = f, f
+	err = cmd.Run()
+	out, readErr := os.ReadFile(f.Name())
+	if err == nil {
+		err = readErr
+	}
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return out, fmt.Errorf("killed after %v (set EG_EMU_TIMEOUT to change): %w", timeout, err)
 	}
@@ -413,6 +429,23 @@ func TestRunEmuBinaryTimeout(t *testing.T) {
 	}
 	if out, err := runEmuBinary(t.Context(), quick, dir, nil, time.Minute); err != nil || string(out) != "finished\n" {
 		t.Errorf("quick stub: %v, %q", err, out)
+	}
+}
+
+// TestRunEmuBinaryOutputHeldOpen runs a stub that exits 0 while a child of
+// it still holds its output open, and requires runEmuBinary to report the
+// run as the success it was. Through a pipe with a WaitDelay the run fails
+// with [exec.ErrWaitDelay], the error that loaded gate runs have reported
+// for kernels that exited 0.
+func TestRunEmuBinaryOutputHeldOpen(t *testing.T) {
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "held")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nsleep 3 &\necho finished\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runEmuBinary(t.Context(), stub, dir, nil, time.Minute)
+	if err != nil || string(out) != "finished\n" {
+		t.Errorf("runEmuBinary = %v, %q; want nil, %q", err, out, "finished\n")
 	}
 }
 
