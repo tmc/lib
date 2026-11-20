@@ -61,18 +61,17 @@ func TestQKNormRoPEKVAppendVariants(t *testing.T) {
 	qkv := randVals(r, m*qkvStride, 1)
 	cacheElems := m * pageSize * kvHeads * headDim
 
-	run := func(t *testing.T, v AttentionVariant, interleaved bool) (q, k []float64, src string) {
-		t.Helper()
-		kern := QKNormRoPEKVAppend{Name: "qk_rope_var", NumHeads: numHeads, KVHeads: kvHeads, HeadDim: headDim,
+	kernel := func(v AttentionVariant, interleaved bool) QKNormRoPEKVAppend {
+		return QKNormRoPEKVAppend{Name: "qk_rope_var", NumHeads: numHeads, KVHeads: kvHeads, HeadDim: headDim,
 			RotaryDim: v.RotaryDim, PageSize: pageSize, MaxPages: 1, InterleavedRoPE: interleaved, DType: F32}
+	}
+	run := func(t *testing.T, v AttentionVariant, interleaved bool) (q, k []float64) {
+		t.Helper()
+		kern := kernel(v, interleaved)
 		if err := kern.CheckVariant(v); err != nil {
 			t.Fatal(err)
 		}
 		tab, err := v.RoPETable(1024+1, headDim, interleaved)
-		if err != nil {
-			t.Fatal(err)
-		}
-		src, err = kern.Source()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +86,7 @@ func TestQKNormRoPEKVAppendVariants(t *testing.T) {
 			VCache:      make([]float64, cacheElems),
 		}
 		q, k, _ = runQKNormRoPEKVAppendEmu(t, kern, m, in)
-		return q, k, src
+		return q, k
 	}
 	// want returns the float64 rotation of every query head and of each
 	// key head at its cache slot, the only entries the kernel writes.
@@ -112,24 +111,17 @@ func TestQKNormRoPEKVAppendVariants(t *testing.T) {
 		return q, k
 	}
 
-	var localSrc, globalSrc string
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			wq, wk := want(tt.v, tt.interleaved)
-			q, k, src := run(t, tt.v, tt.interleaved)
-			switch tt.name {
-			case "gemma3_local":
-				localSrc = src
-			case "gemma3_global":
-				globalSrc = src
-			}
+			q, k := run(t, tt.v, tt.interleaved)
 			eq, ek := maxAbsErr(q, wq), maxAbsErr(k, wk)
 			if !(eq <= ropeTol && ek <= ropeTol) {
 				t.Errorf("max |q - reference| = %g, max |k - reference| = %g, want <= %g", eq, ek, ropeTol)
 			}
 			t.Logf("max abs error q %.2e k %.2e", eq, ek)
 			mv := tt.mutant(tt.v)
-			q, k, _ = run(t, mv, tt.interleaved)
+			q, k = run(t, mv, tt.interleaved)
 			if e := max(maxAbsErr(q, wq), maxAbsErr(k, wk)); e <= ropeTol {
 				t.Errorf("mutant %+v survived: max abs error %g", mv, e)
 			} else {
@@ -137,11 +129,21 @@ func TestQKNormRoPEKVAppendVariants(t *testing.T) {
 			}
 		})
 	}
-	// The local and global layers of one model share one kernel.
-	if localSrc == "" || globalSrc == "" {
-		t.Fatal("gemma3 local or global source not built")
+	// The local and global layers of one model share one kernel. The
+	// sources are built here, not taken from the subtests, so that the
+	// check runs whichever subtests -run selects.
+	var srcs [2]string
+	for i, tt := range tests[:2] {
+		src, err := kernel(tt.v, tt.interleaved).Source()
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if src == "" {
+			t.Fatalf("%s: empty kernel source", tt.name)
+		}
+		srcs[i] = src
 	}
-	if localSrc != globalSrc {
+	if srcs[0] != srcs[1] {
 		t.Error("gemma3 local and global layers compile different kernels, want one")
 	}
 }
