@@ -1,6 +1,9 @@
 package ptxast
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 type tokKind uint8
 
@@ -91,6 +94,18 @@ func lex(src string) ([]token, error) {
 				break
 			}
 			toks = append(toks, token{tIdent, src[start:i], line, start, i})
+			if src[start:i] == ".source_begin" {
+				// The intermediate source between .source_begin and
+				// .source_end "may contain arbitrary text including
+				// newlines" (PTX ISA, .nv_intermediate_source_section):
+				// it is not PTX and is not tokenized. The enclosing
+				// section is kept verbatim.
+				j, n, ok := skipSource(src, i)
+				if !ok {
+					return nil, fmt.Errorf("line %d: .source_begin without .source_end", line)
+				}
+				i, line = j, line+n
+			}
 		case isDigit(c):
 			start := i
 			i = scanNumber(src, i)
@@ -102,6 +117,28 @@ func lex(src string) ([]token, error) {
 	}
 	toks = append(toks, token{kind: tEOF, line: line, off: len(src), end: len(src)})
 	return toks, nil
+}
+
+// skipSource returns the offset of the line at or after i whose text is
+// .source_end, and the number of newlines skipped.
+func skipSource(src string, i int) (int, int, bool) {
+	n := 0
+	for i < len(src) {
+		nl := strings.IndexByte(src[i:], '\n')
+		if nl < 0 {
+			return 0, 0, false
+		}
+		i += nl + 1
+		n++
+		end := strings.IndexByte(src[i:], '\n')
+		if end < 0 {
+			end = len(src) - i
+		}
+		if strings.TrimSpace(src[i:i+end]) == ".source_end" {
+			return i, n, true
+		}
+	}
+	return 0, 0, false
 }
 
 // scanNumber returns the end of the numeric literal at src[i]: an integer

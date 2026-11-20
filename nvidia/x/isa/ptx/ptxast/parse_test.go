@@ -185,3 +185,33 @@ func TestParseErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestIntermediateSource(t *testing.T) {
+	const src = `.version 9.4
+.target sm_121
+.address_size 64
+.nv_intermediate_source_section {
+    .code_block {
+        .source_begin
+            // a brace that never closes: {
+            fn tile(x) { if x > 0 /* and a block comment opener "quote
+        .source_end
+    }
+}
+.visible .entry after()
+{
+	ret;
+}
+`
+	m, err := ParseString(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Func("after") == nil {
+		t.Fatal("kernel after the section is missing")
+	}
+	if raw, ok := m.Decls[3].(*Raw); !ok || !strings.Contains(raw.Text, "fn tile(x)") {
+		t.Fatalf("section not kept verbatim: %#v", m.Decls[3])
+	}
+	checkRoundTrip(t, src)
+}

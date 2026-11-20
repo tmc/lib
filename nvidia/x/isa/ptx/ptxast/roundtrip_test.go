@@ -246,3 +246,35 @@ func clearLines(x any) {
 	}
 	walk(reflect.ValueOf(x))
 }
+
+// TestCorpusQualifiers checks that package ptx's tables know every
+// mnemonic and qualifier the corpus uses, which ptxbuild relies on to
+// reject unknown ones.
+func TestCorpusQualifiers(t *testing.T) {
+	n := 0
+	for _, path := range corpus(t) {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := Parse(src)
+		if err != nil {
+			continue
+		}
+		for _, f := range m.Funcs() {
+			for _, in := range Instrs(f.Body) {
+				n++
+				if !ptx.IsInstructionKeyword(in.Mnemonic) {
+					t.Errorf("%s: unknown instruction %s", path, in)
+					continue
+				}
+				for _, q := range in.Mods {
+					if !ptx.IsInstructionQualifier(in.Mnemonic, q) {
+						t.Errorf("%s: %s: unknown qualifier .%s", path, in, q)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d instructions", n)
+}
