@@ -1,6 +1,8 @@
 package sassequivcmd
 
 import (
+	"bytes"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -141,5 +143,57 @@ func TestRunNativeCubinToolkitFree(t *testing.T) {
 		if code := Run([]string{standalonePath, rtSassPath}); code != 0 {
 			t.Fatalf("Run(standalone.cubin, .sass) = %d, want 0", code)
 		}
+	}
+}
+
+// TestParseCubinChecksSidecar flips one bit of a cubin's text and wants
+// the sidecar listing beside it rejected, with or without ISA tables: with
+// tables the cubin decodes natively, but a listing that does not describe
+// it is still an error the caller has to see.
+func TestParseCubinChecksSidecar(t *testing.T) {
+	dir := t.TempDir()
+	rt := filepath.Join("..", "..", "..", "..", "isa", "sass", "testdata", "roundtrip")
+	hexBytes, err := os.ReadFile(filepath.Join(rt, "sm121a-roundtrip.cubin.hex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := hex.DecodeString(strings.Join(strings.Fields(string(hexBytes)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing, err := os.ReadFile(filepath.Join(rt, "sm121a-roundtrip.sass"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "k.cubin")
+	if err := os.WriteFile(filepath.Join(dir, "k.sass"), listing, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse(path); err != nil {
+		t.Fatalf("parse(matching sidecar): %v", err)
+	}
+	ef, err := elf.NewFile(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text *elf.Section
+	for _, s := range ef.Sections {
+		if strings.HasPrefix(s.Name, ".text.") {
+			text = s
+			break
+		}
+	}
+	if text == nil {
+		t.Fatal("no .text section")
+	}
+	raw[text.Offset+text.Size-16] ^= 1 // the last instruction: padding, which no verdict reads
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse(path); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("parse(corrupt cubin) err = %v, want sidecar mismatch", err)
 	}
 }

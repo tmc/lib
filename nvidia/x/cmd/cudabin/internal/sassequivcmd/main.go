@@ -110,6 +110,19 @@ func parse(path string) (*sass.Disassembly, error) {
 }
 
 func parseCubin(path string, data []byte) (*sass.Disassembly, error) {
+	// A sidecar listing beside the cubin must describe it, whether or not
+	// it is the listing used: a caller that passes one expects it checked.
+	sidecar := cubinSidecarPath(path)
+	var sd *sass.Disassembly
+	if text, sErr := os.ReadFile(sidecar); sErr == nil {
+		var pErr error
+		if sd, pErr = sass.ParseString(string(text)); pErr != nil {
+			return nil, fmt.Errorf("parse %s: %w", filepath.Base(sidecar), pErr)
+		}
+		if vErr := verifyCubinSidecar(data, sd); vErr != nil {
+			return nil, fmt.Errorf("%s does not match %s: %w", filepath.Base(sidecar), filepath.Base(path), vErr)
+		}
+	}
 	d, err := sass.DecodeCUBIN(data)
 	if err == nil {
 		return d, nil
@@ -117,15 +130,7 @@ func parseCubin(path string, data []byte) (*sass.Disassembly, error) {
 	if !errors.Is(err, cuda.ErrUnsupported) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	sidecar := cubinSidecarPath(path)
-	if text, sErr := os.ReadFile(sidecar); sErr == nil {
-		sd, pErr := sass.ParseString(string(text))
-		if pErr != nil {
-			return nil, fmt.Errorf("parse %s: %w", filepath.Base(sidecar), pErr)
-		}
-		if vErr := verifyCubinSidecar(data, sd); vErr != nil {
-			return nil, fmt.Errorf("%s does not match %s: %w", filepath.Base(sidecar), filepath.Base(path), vErr)
-		}
+	if sd != nil {
 		return sd, nil
 	}
 	res, disErr := (sass.Disassembler{}).Disassemble(context.Background(), data, sass.Options{PrintCode: true, PrintHex: true})
