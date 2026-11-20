@@ -330,20 +330,66 @@ func TestCheckExternalCubinPath(t *testing.T) {
 		t.Fatalf("symlink: %v", err)
 	}
 
+	gitRepoDir := filepath.Join(root, "gitrepo")
+	gitRepoSub := filepath.Join(gitRepoDir, "pkg", "sub")
+	if err := os.MkdirAll(filepath.Join(gitRepoDir, ".git"), 0o755); err != nil {
+		t.Fatalf("mkdir gitrepo/.git: %v", err)
+	}
+	if err := os.MkdirAll(gitRepoSub, 0o755); err != nil {
+		t.Fatalf("mkdir gitrepo/pkg/sub: %v", err)
+	}
+	inGitRepoFile := filepath.Join(gitRepoSub, "bad.cubin")
+	if err := os.WriteFile(inGitRepoFile, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write in-gitrepo file: %v", err)
+	}
+
 	cases := []struct {
-		name    string
-		path    string
-		wantErr string
+		name     string
+		path     string
+		repoRoot string
+		getwd    func() (string, error)
+		wantErr  string
 	}{
-		{name: "external_ok", path: extFile},
-		{name: "inside_repo_rejected", path: inRepoFile, wantErr: "lies inside repository root"},
-		{name: "repo_root_itself_rejected", path: repoDir, wantErr: "lies inside repository root"},
-		{name: "symlink_into_repo_rejected", path: symlinkIntoRepo, wantErr: "resolves inside repository root"},
-		{name: "empty_path_rejected", path: "", wantErr: "empty path"},
+		{name: "external_ok", path: extFile, repoRoot: repoDir},
+		{name: "inside_repo_rejected", path: inRepoFile, repoRoot: repoDir, wantErr: "lies inside repository root"},
+		{name: "repo_root_itself_rejected", path: repoDir, repoRoot: repoDir, wantErr: "lies inside repository root"},
+		{name: "symlink_into_repo_rejected", path: symlinkIntoRepo, repoRoot: repoDir, wantErr: "resolves inside repository root"},
+		{name: "empty_path_rejected", path: "", repoRoot: repoDir, wantErr: "empty path"},
+		{
+			name:    "no_git_root_fails_closed",
+			path:    extFile,
+			getwd:   func() (string, error) { return extDir, nil },
+			wantErr: "cannot determine repository root",
+		},
+		{
+			name:    "getwd_error_fails_closed",
+			path:    extFile,
+			getwd:   func() (string, error) { return "", os.ErrPermission },
+			wantErr: "cannot determine repository root",
+		},
+		{
+			name:  "discovered_git_root_external_ok",
+			path:  extFile,
+			getwd: func() (string, error) { return gitRepoSub, nil },
+		},
+		{
+			name:    "discovered_git_root_in_repo_rejected",
+			path:    inGitRepoFile,
+			getwd:   func() (string, error) { return gitRepoSub, nil },
+			wantErr: "lies inside repository root",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := CheckExternalCubinPath(tc.path, repoDir)
+			var (
+				got string
+				err error
+			)
+			if tc.getwd != nil {
+				got, err = checkExternalCubinPathFrom(tc.path, tc.repoRoot, tc.getwd)
+			} else {
+				got, err = CheckExternalCubinPath(tc.path, tc.repoRoot)
+			}
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("CheckExternalCubinPath(%q) err = %v, want substring %q", tc.path, err, tc.wantErr)

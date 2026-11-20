@@ -123,8 +123,12 @@ func InspectCubin(path string) (*CubinInfo, error) {
 // CheckExternalCubinPath resolves path and verifies it lies outside repoRoot so
 // third-party cubin binaries are never stored inside or loaded from the
 // repository tree. If repoRoot is empty, it walks upward from the working
-// directory to locate the enclosing .git root (if any).
+// directory to locate the enclosing .git root and fails closed if none is found.
 func CheckExternalCubinPath(path, repoRoot string) (string, error) {
+	return checkExternalCubinPathFrom(path, repoRoot, os.Getwd)
+}
+
+func checkExternalCubinPathFrom(path, repoRoot string, getwd func() (string, error)) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("check external cubin path: empty path")
 	}
@@ -132,12 +136,12 @@ func CheckExternalCubinPath(path, repoRoot string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("check external cubin path: resolve %q: %w", path, err)
 	}
-	root := repoRoot
+	root := strings.TrimSpace(repoRoot)
 	if root == "" {
-		root = findGitRoot()
+		root = findGitRootFrom(getwd)
 	}
 	if root == "" {
-		return absPath, nil
+		return "", fmt.Errorf("check external cubin path: cannot determine repository root (pass explicit repoRoot)")
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -179,9 +183,9 @@ func resolvePathWithParentSymlinks(p string) string {
 	return p
 }
 
-func findGitRoot() string {
-	dir, err := os.Getwd()
-	if err != nil {
+func findGitRootFrom(getwd func() (string, error)) string {
+	dir, err := getwd()
+	if err != nil || dir == "" {
 		return ""
 	}
 	for {
