@@ -335,6 +335,9 @@ func (w *writer) shares(i int) bool {
 func (w *writer) segment(p *Prog) (off, filesz, memsz uint64) {
 	nprog := uint64(len(w.f.Progs))
 	if len(p.files) == 0 && len(p.nobits) == 0 && !p.phdrs {
+		if i, ok := w.index[p.anchor]; ok {
+			return w.offs[i], p.Filesz, p.Memsz
+		}
 		return p.Off, p.Filesz, p.Memsz
 	}
 	start, end := ^uint64(0), uint64(0)

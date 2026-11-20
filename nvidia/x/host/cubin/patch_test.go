@@ -375,3 +375,128 @@ func TestAddSection(t *testing.T) {
 		t.Errorf("added segment covers %v", last.files)
 	}
 }
+
+// TestSymbolRefsCorpus checks the facts renumbering relies on across the
+// corpus: every reference names a symbol, and a code section's sh_info
+// names a function defined in it.
+func TestSymbolRefsCorpus(t *testing.T) {
+	refused := map[string]int{}
+	n := 0
+	for path, data := range corpus(t) {
+		f, err := Parse(data)
+		if err != nil || f.symtab() < 0 {
+			continue
+		}
+		bad := 0
+		err = f.visitSymbolRefs(func(i int) int {
+			if i <= 0 || i >= len(f.Symbols) {
+				bad++
+			}
+			return -1
+		})
+		if err != nil {
+			refused[strings.SplitN(err.Error(), ": ", 3)[len(strings.SplitN(err.Error(), ": ", 3))-1]]++
+			continue
+		}
+		if bad > 0 {
+			t.Errorf("%s: %d references outside the symbol table", path, bad)
+		}
+		for i, s := range f.Sections {
+			if s.Flags&elf.SHF_EXECINSTR == 0 {
+				continue
+			}
+			sym := int(s.Info & codeInfoSym)
+			if sym >= len(f.Symbols) || f.Symbols[sym].Type() != elf.STT_FUNC || int(f.Symbols[sym].Shndx) != i {
+				t.Errorf("%s: %s: sh_info %#x does not name its function", path, s.Name, s.Info)
+			}
+		}
+		n++
+	}
+	t.Logf("%d cubins checked; refused: %v", n, refused)
+}
+
+// TestTransplantCorpus gives the first kernel of each multi-kernel cubin
+// in the corpus the code of its last, and checks the layout that results.
+func TestTransplantCorpus(t *testing.T) {
+	n := 0
+	for path, data := range corpus(t) {
+		f, err := Parse(data)
+		if err != nil || f.Header.Type != elf.ET_EXEC {
+			continue
+		}
+		var ks []string
+		for _, s := range f.Symbols {
+			if s.Type() == elf.STT_FUNC && int(s.Shndx) < len(f.Sections) && s.Shndx != elf.SHN_UNDEF && f.Sections[s.Shndx].Name == ".text."+s.Name && f.Section(".nv.info."+s.Name) != nil {
+				ks = append(ks, s.Name)
+			}
+		}
+		// A kernel whose section also holds its subroutines cannot
+		// take another's code; ReplaceText refuses it.
+		ks = slices.DeleteFunc(ks, func(k string) bool {
+			sec := f.Symbols[f.Symbol(k)].Shndx
+			return slices.ContainsFunc(f.Symbols, func(s Symbol) bool {
+				return s.Shndx == sec && s.Type() == elf.STT_FUNC && s.Name != k
+			})
+		})
+		if len(ks) < 2 {
+			continue
+		}
+		dst, src := ks[0], ks[len(ks)-1]
+		f.StripCapmerc()
+		tx, err := f.Text(src)
+		if err != nil {
+			t.Errorf("%s: Text(%s): %v", path, src, err)
+			continue
+		}
+		old, err := f.Text(dst)
+		if err != nil {
+			t.Errorf("%s: Text(%s): %v", path, dst, err)
+			continue
+		}
+		for a := range old.CodeAttrs {
+			if _, ok := tx.CodeAttrs[a]; !ok {
+				tx.CodeAttrs[a] = nil
+			}
+		}
+		if err := f.ReplaceText(dst, tx); err != nil {
+			t.Errorf("%s: ReplaceText(%s <- %s): %v", path, dst, src, err)
+			continue
+		}
+		b, err := f.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := Parse(b)
+		if err != nil {
+			t.Errorf("%s: re-parse: %v", path, err)
+			continue
+		}
+		if _, err := g.Kernels(); err != nil {
+			t.Errorf("%s: Kernels: %v", path, err)
+		}
+		checkLayout(t, g)
+		checkSegmentStarts(t, path, b)
+		n++
+	}
+	t.Logf("%d cubins transplanted", n)
+}
+
+// checkSegmentStarts checks that each segment of image starts at a
+// section or at the program header table.
+func checkSegmentStarts(t *testing.T, path string, image []byte) {
+	t.Helper()
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(image))
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoff := binary.LittleEndian.Uint64(image[32:])
+	for i, p := range ef.Progs {
+		ok := p.Off == phoff
+		for _, s := range ef.Sections {
+			ok = ok || s.Type != elf.SHT_NULL && s.Offset == p.Off
+		}
+		if !ok {
+			t.Errorf("%s: segment %d at %#x starts at no section", path, i, p.Off)
+		}
+	}
+}

@@ -152,11 +152,15 @@ func TestNative(t *testing.T) {
 		}
 		return out
 	}
-	vet := func(t *testing.T, image []byte) {
+	// vet runs cudavet's cubin checks on image. A patched image must
+	// pass them and have its encodings verified exactly when the
+	// unpatched one does, so that a skipped check cannot pass.
+	baseVerified := false
+	vet := func(t *testing.T, image []byte) bool {
 		t.Helper()
 		bin := os.Getenv("CUBIN_CUDAVET")
 		if bin == "" {
-			return
+			return false
 		}
 		p := filepath.Join(t.TempDir(), "patched.cubin")
 		if err := os.WriteFile(p, image, 0o644); err != nil {
@@ -164,8 +168,9 @@ func TestNative(t *testing.T) {
 		}
 		out, err := exec.Command(bin, "cubin", "-json", p).Output()
 		var rep struct {
-			OK      bool `json:"ok"`
-			Kernels []struct {
+			EncodingsVerified bool `json:"encodings_verified"`
+			OK                bool `json:"ok"`
+			Kernels           []struct {
 				Name        string   `json:"name"`
 				OK          bool     `json:"ok"`
 				Diagnostics []string `json:"diagnostics"`
@@ -177,6 +182,7 @@ func TestNative(t *testing.T) {
 		if !rep.OK {
 			t.Errorf("cudavet cubin: %+v", rep.Kernels)
 		}
+		return rep.EncodingsVerified
 	}
 	patch := func(t *testing.T, base []byte, edit func(*cubin.File) error) []byte {
 		t.Helper()
@@ -195,7 +201,9 @@ func TestNative(t *testing.T) {
 		if _, err := cubin.Parse(b); err != nil {
 			t.Fatalf("re-parse: %v", err)
 		}
-		vet(t, b)
+		if vet(t, b) != baseVerified {
+			t.Errorf("cudavet encodings_verified = %v, unpatched %v", !baseVerified, baseVerified)
+		}
 		return b
 	}
 	transplant := func(dst, src string) func(*cubin.File) error {
@@ -213,7 +221,8 @@ func TestNative(t *testing.T) {
 		flags []string
 	}{{"O3", nil}, {"lineinfo", []string{"-lineinfo"}}} {
 		base := build(variant.name+".cubin", variant.flags...)
-		vet(t, base)
+		baseVerified = vet(t, base)
+		t.Logf("%s: cudavet encodings_verified=%v", variant.name, baseVerified)
 		t.Run(variant.name, func(t *testing.T) {
 			for _, k := range []string{"add_one", "add_seven", "collatz"} {
 				got, err := run(base, k, 32, nil)

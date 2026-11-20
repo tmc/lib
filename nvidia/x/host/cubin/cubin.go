@@ -174,6 +174,7 @@ type Prog struct {
 	files  []*Section // sections whose file bytes the segment covers
 	nobits []*Section // sections without file bytes counted in Memsz
 	phdrs  bool       // the segment covers the program header table
+	anchor *Section   // for a segment covering nothing, the section at its offset
 }
 
 // ErrFormat reports a malformed or unsupported image.
@@ -456,6 +457,16 @@ func (f *File) cover(p *Prog, phnum uint64) {
 		case s.Type != elf.SHT_NULL:
 			if p.Filesz < p.Memsz && s.Size > 0 && s.off >= p.Off && s.off <= p.Off+p.Filesz {
 				p.nobits = append(p.nobits, s)
+			}
+		}
+	}
+	// nvcc writes empty segments at the offset of an empty section,
+	// such as .nv.shared.reserved.0; such a segment moves with it.
+	if len(p.files) == 0 && len(p.nobits) == 0 && !p.phdrs {
+		for _, s := range f.Sections[min(1, len(f.Sections)):] {
+			if s.Type != elf.SHT_NULL && s.off == p.Off {
+				p.anchor = s
+				break
 			}
 		}
 	}

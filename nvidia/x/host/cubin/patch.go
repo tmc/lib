@@ -31,6 +31,8 @@ const (
 	AttrBranchTargets = 0x34 // EIATTR_INDIRECT_BRANCH_TARGETS
 	AttrMbarOffsets   = 0x39 // EIATTR_MBARRIER_INSTR_OFFSETS
 	AttrLoadOffsets   = 0x44 // EIATTR_UNUSED_LOAD_BYTE_OFFSET
+	AttrAnnotations   = 0x55 // EIATTR_ANNOTATIONS: records holding code offsets
+	AttrExterns       = 0x0f // EIATTR_EXTERNS: symbol indices of external functions
 )
 
 // moduleSymAttrs are the module-wide .nv.info attributes whose payload
@@ -57,12 +59,22 @@ var (
 		0x4a: true, 0x4c: true, 0x50: true, 0x51: true, 0x54: true, 0x5f: true, 0x66: true,
 		0x6b: true, 0x6d: true,
 	}
-	kernelSymAttrs = map[byte]bool{AttrParamCBank: true}
+	kernelSymAttrs = map[byte]bool{AttrParamCBank: true, AttrExterns: true}
 )
+
+// codeNoSymAttrs are per-kernel attributes that refer to code offsets
+// in ways other than a plain offset list, and hold no symbol indices.
+var codeNoSymAttrs = map[byte]bool{
+	AttrCoopMasks: true, AttrBranchTargets: true, AttrMbarOffsets: true,
+	AttrLoadOffsets: true, AttrAnnotations: true,
+}
 
 // offsetListAttrs hold a list of 32-bit code offsets, each the offset of
 // an instruction.
 var offsetListAttrs = map[byte]bool{AttrExitOffsets: true, AttrCoopOffsets: true, AttrWarpOffsets: true}
+
+// codeInfoSym masks the symbol index in a code section's sh_info.
+const codeInfoSym = 1<<24 - 1
 
 // Section types and names the patch API knows.
 const (
@@ -633,9 +645,17 @@ func (f *File) visitSymbolRefs(visit func(int) int) error {
 			for i, r := range s.Attrs {
 				known, sym := moduleOtherAttrs[r.Attr], moduleSymAttrs[r.Attr]
 				if !module {
-					known, sym = codeFreeAttrs[r.Attr] || offsetListAttrs[r.Attr] || r.Attr == AttrCoopMasks, kernelSymAttrs[r.Attr]
+					known, sym = codeFreeAttrs[r.Attr] || offsetListAttrs[r.Attr] || codeNoSymAttrs[r.Attr], kernelSymAttrs[r.Attr]
 				}
 				switch {
+				case sym && r.Attr == AttrExterns && r.Format == elfinspect.FormatSVal && len(r.Value)%4 == 0:
+					v := bytes.Clone(r.Value)
+					for j := 0; j < len(v); j += 4 {
+						x := binary.LittleEndian.Uint32(v[j:])
+						set(&x)
+						binary.LittleEndian.PutUint32(v[j:], x)
+					}
+					s.Attrs[i].Value = v
 				case sym && r.Format == elfinspect.FormatSVal && len(r.Value) >= 4:
 					v := binary.LittleEndian.Uint32(r.Value)
 					set(&v)
@@ -657,8 +677,12 @@ func (f *File) visitSymbolRefs(visit func(int) int) error {
 				}
 			}
 		case s.Flags&elf.SHF_EXECINSTR != 0:
-			// A code section's sh_info is its function's symbol index.
-			set(&s.Info)
+			// The low 24 bits of a code section's sh_info are its
+			// function's symbol index; older toolkits keep the
+			// register count in the top 8.
+			v := s.Info & codeInfoSym
+			set(&v)
+			s.Info = s.Info&^codeInfoSym | v&codeInfoSym
 		case s.Type == elf.SHT_SYMTAB_SHNDX:
 		default:
 			return fmt.Errorf("cubin: section %s (type %#x) links to the symbol table", s.Name, uint32(s.Type))
