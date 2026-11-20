@@ -65,3 +65,37 @@ func TestWriteReceipt(t *testing.T) {
 	}
 	t.Logf("parity verdict %s %s, refutes %v, counts %+v", r.Parity.Verdict, r.Parity.Reason, r.Parity.Refutes, r.Parity.Counts)
 }
+
+// M10 (SLICE1 §12): a receipt whose pinned env differs from the env the
+// subject ran under has a different subjects gate digest, so the
+// recorded device-parity check no longer matches the expected one.
+func TestEnvUnderGateDigest(t *testing.T) {
+	spec, err := ReadSpec(finalSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(spec, testOptions(t, t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r, err := p.WriteReceipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := r.Checks[0].DefinitionDigest
+	r.Candidate.Env = receipt.Env{"NSA_CHUNK_Q": "0", "NSA_DIRECT_MAX_BLOCKS": "64"}
+	got, err := receipt.ParityGateDigest(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == want {
+		t.Fatal("changing the candidate's pinned env left the gate digest unchanged")
+	}
+	// Verify compares the recorded digest with the expected one.
+	if d, ok := receipt.ExpectedCheckDigest(r, receipt.CheckDeviceParity); !ok || d != got || d == r.Checks[0].DefinitionDigest {
+		t.Fatalf("ExpectedCheckDigest = %s, %v; recorded %s", d, ok, r.Checks[0].DefinitionDigest)
+	}
+}
