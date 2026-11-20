@@ -971,7 +971,7 @@ func (ev *parityEvidence) validateSubjects(scope *ClaimScope) error {
 		if scope.Ported != anyPort {
 			return fmt.Errorf("claim_scope.ported=%v, but a subject port is %v", scope.Ported, anyPort)
 		}
-		if scope.ProcessModel != ev.candidate.Process.Mode {
+		if ev.candidate.Process != nil && scope.ProcessModel != ev.candidate.Process.Mode {
 			return fmt.Errorf("claim_scope.process_model %q, candidate process %q", scope.ProcessModel, ev.candidate.Process.Mode)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -123,6 +124,17 @@ func (ka KernelArtifact) validate(role string) error {
 		if strings.ContainsAny(ka.SourceHint, `/\`) || ka.SourceHint == "." || ka.SourceHint == ".." || strings.Contains(ka.SourceHint, "..") {
 			return fmt.Errorf("%s.source_hint %q must be a plain basename without path separators", role, ka.SourceHint)
 		}
+	}
+	if ka.Kind != "" {
+		// A program subject is run through the driver; nothing checks a
+		// kernel symbol or launch contract for it.
+		if ka.Kernel != "" || !reflect.ValueOf(ka.Launch).IsZero() {
+			return fmt.Errorf("%s: kind %q with kernel or launch", role, ka.Kind)
+		}
+		return ka.validateRun(role, ka.SHA256)
+	}
+	if err := ka.RunFields.validateRun(role, ka.SHA256); err != nil {
+		return err
 	}
 	if strings.TrimSpace(ka.Kernel) == "" || strings.ContainsAny(ka.Kernel, " \t\r\n") {
 		return fmt.Errorf("%s.kernel %q must be a non-empty symbol name", role, ka.Kernel)
@@ -498,10 +510,24 @@ func (r *Receipt) Validate() error {
 	if !r.Scope.Valid() {
 		return fmt.Errorf("scope: invalid scope %q", r.Scope)
 	}
-	if err := r.Baseline.validate("baseline"); err != nil {
-		return err
+	hasBaseline := !reflect.ValueOf(r.Baseline).IsZero()
+	if hasBaseline {
+		if err := r.Baseline.validate("baseline"); err != nil {
+			return err
+		}
+		if r.Baseline.Kind != "" {
+			return fmt.Errorf("baseline: kind %q, want a cubin", r.Baseline.Kind)
+		}
+	} else if r.Timing != nil || r.EndToEnd != nil {
+		return errors.New("timing or end_to_end without a baseline")
 	}
 	if err := r.Candidate.validate("candidate"); err != nil {
+		return err
+	}
+	if r.Candidate.isRun() && r.Timing != nil {
+		return errors.New("timing is forbidden for a run-only candidate")
+	}
+	if err := r.validateParitySections(); err != nil {
 		return err
 	}
 	if len(r.Checks) == 0 {
@@ -538,7 +564,14 @@ func (r *Receipt) Validate() error {
 		}
 	}
 
-	if r.Correctness != nil {
+	if _, ok := seenChecks[CheckStaticContract]; ok && (!hasBaseline || r.Candidate.Kind != "") {
+		return fmt.Errorf("check %q needs a baseline and a candidate cubin", CheckStaticContract)
+	}
+
+	switch {
+	case r.Correctness != nil && r.Parity != nil:
+		return errors.New("correctness and parity sections are exclusive")
+	case r.Correctness != nil:
 		if err := r.Correctness.validate(); err != nil {
 			return err
 		}
@@ -550,8 +583,19 @@ func (r *Receipt) Validate() error {
 			return fmt.Errorf("check %q verdict=%s disagrees with correctness.verdict=%s",
 				CheckDeviceParity, v, r.Correctness.Verdict)
 		}
-	} else if _, ok := seenChecks[CheckDeviceParity]; ok {
-		return fmt.Errorf("check %q present without correctness section", CheckDeviceParity)
+	case r.Parity != nil:
+		v, ok := seenChecks[CheckDeviceParity]
+		if !ok {
+			return fmt.Errorf("parity section present without %q check", CheckDeviceParity)
+		}
+		if want := parityCheckVerdict(r.Parity.Verdict); v != want {
+			return fmt.Errorf("check %q verdict=%s disagrees with parity.verdict=%s (want %s)",
+				CheckDeviceParity, v, r.Parity.Verdict, want)
+		}
+	default:
+		if _, ok := seenChecks[CheckDeviceParity]; ok {
+			return fmt.Errorf("check %q present without correctness or parity section", CheckDeviceParity)
+		}
 	}
 
 	if r.Timing != nil {
@@ -614,7 +658,7 @@ func (r *Receipt) Validate() error {
 
 	// Enforce exact biconditional between top-level Verdict and gate/evidence verdicts.
 	hasCompletePass := allChecksPass &&
-		r.Correctness != nil && r.Correctness.Verdict == Pass &&
+		((r.Correctness != nil && r.Correctness.Verdict == Pass) || (r.Parity != nil && r.Parity.Verdict == ParityPass)) &&
 		r.Timing != nil && r.Timing.Verdict == Pass && r.Timing.CI95[0] >= r.Timing.Threshold &&
 		(r.Scope != ScopeEndToEnd || (r.EndToEnd != nil && r.EndToEnd.Verdict == Pass)) &&
 		(r.Quality == nil || r.Quality.Verdict == QualityPass)
@@ -626,6 +670,49 @@ func (r *Receipt) Validate() error {
 		return errors.New("verdict is FAIL, but all checks, correctness, paired-timing, and quality evidence passed")
 	}
 	return nil
+}
+
+// parityCheckVerdict returns the [CheckDeviceParity] check verdict that
+// records parity verdict v: PASS only for [ParityPass]. WITHHELD goes in
+// the check's detail.
+func parityCheckVerdict(v ParityVerdict) Verdict {
+	if v == ParityPass {
+		return Pass
+	}
+	return Fail
+}
+
+// validateParitySections checks the slice-1 sections: they appear only
+// with a parity section, which is then checked against SLICE1 §9, and every
+// string in them is free of host paths and every integer within 2^53.
+func (r *Receipt) validateParitySections() error {
+	ev := r.evidence()
+	if ev == nil {
+		if r.Controls != nil || r.ClaimScope != nil || r.Claim != nil || r.Inputs != nil || r.Oracles != nil || r.OracleAgreement != "" {
+			return errors.New("controls, claim_scope, claim, inputs, oracles and oracle_agreement need a parity section")
+		}
+		if r.Candidate.Kind != "" {
+			return fmt.Errorf("candidate: kind %q needs a parity section", r.Candidate.Kind)
+		}
+		return nil
+	}
+	for _, sec := range []struct {
+		name string
+		v    any
+	}{
+		{"candidate", r.Candidate}, {"controls", r.Controls}, {"claim_scope", r.ClaimScope}, {"claim", r.Claim},
+		{"inputs", r.Inputs}, {"oracles", r.Oracles}, {"parity", r.Parity},
+	} {
+		if err := scanSection(sec.name, sec.v); err != nil {
+			return err
+		}
+	}
+	for _, c := range r.Controls {
+		if err := c.Subject.validate("controls." + c.ID); err != nil {
+			return err
+		}
+	}
+	return ev.validate(r.ClaimScope, r.Claim)
 }
 
 // qualityCheckVerdict returns the [CheckPairedQuality] check verdict that
