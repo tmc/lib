@@ -305,14 +305,15 @@ func (s *dstSchedSystem) checkObserved(t *fuzztape.T) {
 	}
 }
 
-// dstSchedMachine returns the scheduler machine. With knownBugs, its ops
-// include a failing detokenizer, which reaches a known, unfixed bug: on a
-// detokenizer error the scheduler's detokenization goroutine finishes the
-// request and Releases its state (scheduler.go finish) while the decode
-// loop is packing a DecodeBatch that holds it, so serveLoop runs the
-// sequence's row on a slot it no longer holds, and Release's write of
-// State.KV races with DecodeBatch's read.
-func dstSchedMachine(name string, knownBugs bool) fuzztape.Machine[*dstSchedSystem] {
+// dstSchedMachine returns the scheduler machine.
+//
+// Its saved corpus keeps two inputs with a failing detokenizer that found
+// a bug: the scheduler's detokenization goroutine ended the request and
+// Released its state while the decode loop packed a DecodeBatch that held
+// it, so serveLoop ran the sequence's row on a slot it no longer held,
+// and the request then ended reporting the capacity error, not the
+// detokenization failure that dropped its last tokens.
+func dstSchedMachine(name string) fuzztape.Machine[*dstSchedSystem] {
 	ops := []fuzztape.Op[*dstSchedSystem]{
 		{Name: "submit", Weight: 3, Apply: func(t *fuzztape.T, s *dstSchedSystem) { s.submit(t) }},
 		{Name: "cancel", Apply: func(t *fuzztape.T, s *dstSchedSystem) {
@@ -342,7 +343,12 @@ func dstSchedMachine(name string, knownBugs bool) fuzztape.Machine[*dstSchedSyst
 			s.faulted = true
 			s.dev.arm(f)
 		}},
-		{Name: "cancel-inflight", Weight: 2, Apply: func(t *fuzztape.T, s *dstSchedSystem) { s.cancelInflight(t) }},
+		{Name: "cancel-inflight", Apply: func(t *fuzztape.T, s *dstSchedSystem) { s.cancelInflight(t) }},
+		{Name: "detok-fail", Apply: func(t *fuzztape.T, s *dstSchedSystem) {
+			s.detokMu.Lock()
+			s.fail = true
+			s.detokMu.Unlock()
+		}},
 		{Name: "policy", Apply: func(t *fuzztape.T, s *dstSchedSystem) {
 			switch pick(t, 3) {
 			case 0:
@@ -353,13 +359,6 @@ func dstSchedMachine(name string, knownBugs bool) fuzztape.Machine[*dstSchedSyst
 				s.loop.policy.Set("separate16", promptRowsPolicy{rows: 16, separate: true})
 			}
 		}},
-	}
-	if knownBugs {
-		ops = append(ops, fuzztape.Op[*dstSchedSystem]{Name: "detok-fail", Apply: func(t *fuzztape.T, s *dstSchedSystem) {
-			s.detokMu.Lock()
-			s.fail = true
-			s.detokMu.Unlock()
-		}})
 	}
 	return fuzztape.Machine[*dstSchedSystem]{
 		Init:   newDSTSchedSystem,
@@ -375,7 +374,7 @@ func dstSchedMachine(name string, knownBugs bool) fuzztape.Machine[*dstSchedSyst
 // also the unscheduled race check of serveLoop and the scheduler.
 func TestServeDSTScheduler(t *testing.T) {
 	dstCovered()
-	dstSchedMachine("FuzzServeDSTScheduler", false).Run(t, 200)
+	dstSchedMachine("FuzzServeDSTScheduler").Run(t, 200)
 	cov := dstCovered()
 	t.Logf("coverage: %v", cov)
 	for _, line := range dstOutcomeTable() {
@@ -388,7 +387,7 @@ func TestServeDSTScheduler(t *testing.T) {
 	}
 }
 
-func FuzzServeDSTScheduler(f *testing.F) { dstSchedMachine("FuzzServeDSTScheduler", false).Fuzz(f) }
+func FuzzServeDSTScheduler(f *testing.F) { dstSchedMachine("FuzzServeDSTScheduler").Fuzz(f) }
 
 // TestServeDSTSchedulerCalibration checks that the scheduler machine
 // catches the prefix reuse mutant, which serves one request from
@@ -397,46 +396,16 @@ func TestServeDSTSchedulerCalibration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("calibration runs many inputs")
 	}
-	for _, c := range []struct {
-		name, label string
-		knownBugs   bool
-		plant       func() func()
-		want        string
-	}{
-		{"prefixmutant_reuse", "TESTED", false, setFlag(&servePrefixReuseMutant), "KV other than"},
-		// A known bug; see dstSchedMachine. The machine does not fix the
-		// order of the scheduler's goroutines, so the killing input
-		// reproduces the failure in most runs, not all.
-		{"detok-error-release-race", "TESTED", true, func() func() { return func() {} }, "held by sequence"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			defer c.plant()()
-			m := dstSchedMachine("", c.knownBugs)
-			m.Bubble = false
-			exec := func(in []byte) fuzztape.Result {
-				var res fuzztape.Result
-				synctest.Test(t, func(*testing.T) { res = m.Exec(in) })
-				return res
-			}
-			for i, in := range dstInputs(500) {
-				res := exec(in)
-				if res.Failure == nil || !strings.Contains(res.Failure.Message, c.want) {
-					continue
-				}
-				again := 0
-				for range 20 {
-					if f := exec(in).Failure; f != nil && strings.Contains(f.Message, c.want) {
-						again++
-					}
-				}
-				t.Logf("%s (%s): killed by input %d, reproduced in %d of 20 replays: %.200s", c.name, c.label, i, again, res.Failure.Message)
-				return
-			}
-			if c.knownBugs {
-				t.Errorf("%s survived 500 inputs: if the bug is fixed, move its op into the default machine (dstSchedMachine) and delete this row", c.name)
-				return
-			}
-			t.Errorf("%s survived 500 inputs", c.name)
-		})
+	defer setFlag(&servePrefixReuseMutant)()()
+	m := dstSchedMachine("")
+	m.Bubble = false
+	for i, in := range dstInputs(500) {
+		var res fuzztape.Result
+		synctest.Test(t, func(*testing.T) { res = m.Exec(in) })
+		if res.Failure != nil && strings.Contains(res.Failure.Message, "KV other than") {
+			t.Logf("prefixmutant_reuse (TESTED): killed by input %d: %.200s", i, res.Failure.Message)
+			return
+		}
 	}
+	t.Error("prefixmutant_reuse survived 500 inputs")
 }

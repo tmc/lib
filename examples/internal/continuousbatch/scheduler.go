@@ -279,6 +279,20 @@ type sequence struct {
 	detokErr    error
 }
 
+// endErr returns why the run goroutine must end an active sequence before
+// its next step: a failed detokenization, or the end of its context. Only
+// the goroutine that owns a sequence ends it, so that Release never frees
+// a state a DecodeBatch holds.
+func (seq *sequence) endErr() error {
+	seq.detokMu.Lock()
+	err := seq.detokErr
+	seq.detokMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return seq.ctx.Err()
+}
+
 type detokItem struct {
 	seq    *sequence
 	tok    Token
@@ -758,7 +772,7 @@ func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*se
 		batchLimit := s.cfg.MaxBatch
 		batch = make([]*sequence, 0, batchLimit)
 		for _, seq := range active {
-			if seq.ctx.Err() != nil {
+			if seq.endErr() != nil {
 				canceled = append(canceled, seq)
 			} else if len(batch) < batchLimit {
 				batch = append(batch, seq)
@@ -791,7 +805,7 @@ func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*se
 	// Release may take the same device lock as WithSettingsStep. Process all
 	// completions, including cancellation, after leaving the step boundary.
 	for _, seq := range canceled {
-		s.finish(seq, seq.ctx.Err())
+		s.finish(seq, seq.endErr())
 	}
 	if len(batch) == 0 {
 		return rest
@@ -810,7 +824,7 @@ func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*se
 	}
 	for i, result := range results {
 		seq := batch[i]
-		if err := seq.ctx.Err(); err != nil {
+		if err := seq.endErr(); err != nil {
 			s.finish(seq, err)
 			continue
 		}
@@ -836,7 +850,7 @@ func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*se
 		finished := false
 		complete := false
 		for j, tok := range tokens {
-			if err := seq.ctx.Err(); err != nil {
+			if err := seq.endErr(); err != nil {
 				s.finish(seq, err)
 				finished = true
 				break
@@ -935,9 +949,13 @@ func (s *Scheduler) detokLoop() {
 		for _, item := range batch {
 			seq := item.seq
 			if item.finish {
+				// A failed detokenization ends the request with its
+				// error, whatever else ended it: the tokens after the
+				// failure were dropped, and the request must not report
+				// an ending that implies they were delivered.
 				err := item.err
 				seq.detokMu.Lock()
-				if err == nil && seq.detokErr != nil {
+				if seq.detokErr != nil {
 					err = seq.detokErr
 				}
 				seq.detokMu.Unlock()
@@ -964,7 +982,11 @@ func (s *Scheduler) detokLoop() {
 						seq.detokErr = detokErr
 					}
 					seq.detokMu.Unlock()
-					s.finish(seq, detokErr)
+					// The sequence may be in a decode step. The run
+					// goroutine, which owns it, ends it at its next step
+					// boundary (endErr), so that its state is not
+					// released while a DecodeBatch holds it.
+					s.signal()
 					continue
 				}
 				tok.Text = text
