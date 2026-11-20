@@ -1,11 +1,14 @@
 package receipt
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1781,4 +1784,114 @@ func parityGateParams(inputs *Inputs, oracles []Oracle, agreement string, p *Par
 		params[name] = d
 	}
 	return params, nil
+}
+
+// scanSection walks a section's Go value and reports the first string
+// that contains a host path, or integer that exceeds 2^53, naming it by its
+// JSON path under name. Raw JSON values (init arguments) are scanned as
+// JSON, where an integer is a number token with no fraction or exponent.
+func scanSection(name string, v any) error {
+	return scanReflect(name, reflect.ValueOf(v))
+}
+
+var rawMessageType = reflect.TypeFor[json.RawMessage]()
+
+func scanReflect(at string, v reflect.Value) error {
+	if v.Type() == rawMessageType {
+		dec := json.NewDecoder(bytes.NewReader(v.Bytes()))
+		dec.UseNumber()
+		var x any
+		if err := dec.Decode(&x); err != nil {
+			return fmt.Errorf("%s: %w", at, err)
+		}
+		return scanJSON(at, x)
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return nil
+		}
+		return scanReflect(at, v.Elem())
+	case reflect.String:
+		if m, bad := containsHostPath(v.String()); bad {
+			return fmt.Errorf("%s contains host path %q", at, m)
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if n := v.Int(); n > maxExactInt || n < -maxExactInt {
+			return fmt.Errorf("%s: integer %d exceeds 2^53; write it as a decimal string", at, n)
+		}
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if v.Uint() > maxExactInt {
+			return fmt.Errorf("%s: integer %d exceeds 2^53; write it as a decimal string", at, v.Uint())
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if err := scanReflect(fmt.Sprintf("%s[%d]", at, i), v.Index(i)); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		keys := v.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
+		for _, k := range keys {
+			if m, bad := containsHostPath(k.String()); bad {
+				return fmt.Errorf("%s key contains host path %q", at, m)
+			}
+			if err := scanReflect(at+"."+k.String(), v.MapIndex(k)); err != nil {
+				return err
+			}
+		}
+	case reflect.Struct:
+		t := v.Type()
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if !f.IsExported() {
+				continue
+			}
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "" || f.Anonymous {
+				name = ""
+			}
+			sub := at
+			if name != "" {
+				sub = at + "." + name
+			}
+			if err := scanReflect(sub, v.Field(i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func scanJSON(at string, x any) error {
+	switch x := x.(type) {
+	case string:
+		if m, bad := containsHostPath(x); bad {
+			return fmt.Errorf("%s contains host path %q", at, m)
+		}
+	case json.Number:
+		s := string(x)
+		if !strings.ContainsAny(s, ".eE") {
+			if n, err := strconv.ParseInt(strings.TrimPrefix(s, "-"), 10, 64); err != nil || n > maxExactInt {
+				return fmt.Errorf("%s: integer %s exceeds 2^53; write it as a decimal string", at, s)
+			}
+		}
+	case []any:
+		for i, e := range x {
+			if err := scanJSON(fmt.Sprintf("%s[%d]", at, i), e); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, k := range sortedKeys(x) {
+			if m, bad := containsHostPath(k); bad {
+				return fmt.Errorf("%s key contains host path %q", at, m)
+			}
+			if err := scanJSON(at+"."+k, x[k]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

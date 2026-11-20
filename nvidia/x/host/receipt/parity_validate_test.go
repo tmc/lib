@@ -1,6 +1,7 @@
 package receipt
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -237,4 +238,30 @@ func TestParityGateDigestCoverage(t *testing.T) {
 	if digest() != base {
 		t.Error("recorded results moved the gate digest")
 	}
+}
+
+func TestScanSection(t *testing.T) {
+	tests := []struct {
+		v    any
+		want string
+	}{
+		{map[string]any{"a": []any{"ok", "/home/me/x.py"}}, "s.a[1] contains host path"},
+		{map[string]any{"seed": int64(1) << 54}, "exceeds 2^53"},
+		{map[string]any{"seed": "18014398509481984", "n": 1 << 53, "x": 1e20}, ""},
+		{Provenance(), ""},
+		{RunFields{Init: InitArgs{json.RawMessage(`18014398509481985`)}}, "s.init[0]: integer"},
+		{RunFields{Init: InitArgs{json.RawMessage(`{"dim":"B"}`), json.RawMessage(`1e20`)}}, ""},
+		{RegionMetrics{N: 1 << 54}, "s.n: integer"},
+		{&Claim{Statement: "see /Users/x"}, "s.statement contains host path"},
+	}
+	for _, tt := range tests {
+		err := scanSection("s", tt.v)
+		if (err == nil) != (tt.want == "") || (err != nil && !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("scanSection(%v) = %v, want %q", tt.v, err, tt.want)
+		}
+	}
+}
+
+func Provenance() map[string]string {
+	return map[string]string{"generator": "torch.randn", "seed": "42"}
 }
