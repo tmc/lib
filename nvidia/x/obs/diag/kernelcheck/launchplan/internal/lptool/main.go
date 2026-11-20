@@ -6,11 +6,13 @@
 //	lptool compare BUNDLE BUNDLE
 //	lptool check [-seeds 1,2] [-n 1] [-json FILE] BUNDLE
 //	lptool mutate -m NAME BUNDLE OUT
+//	lptool lock COMMAND [ARG...]
 //
 // CAPTUREDIR is the agent's transport directory; it must hold exactly one
 // process directory with a plan.jsonl. check replays the bundle once per
 // seed, n times, and compares each replay with the recorded outputs; it
-// must run under gpu-lock. With -json it also writes the outcome to FILE,
+// must run under gpu-lock; on a machine without one, lock runs a command
+// under the same lock protocol, so check can run as lptool lock lptool check. With -json it also writes the outcome to FILE,
 // for a run on a machine where only the result comes back; the file names
 // no host, user or path.
 package main
@@ -25,8 +27,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck/launchplan"
 )
 
@@ -46,6 +50,8 @@ func main() {
 		err = check(os.Args[2:])
 	case "mutate":
 		err = mutate(os.Args[2:])
+	case "lock":
+		err = lockRun(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -218,4 +224,17 @@ type checkOutcome struct {
 	Pass      int      `json:"pass"`
 	Mismatch  []string `json:"mismatch"`
 	Dependent []string `json:"seed_dependent"`
+}
+
+// lockRun runs a command holding the GPU lock and exits with its status.
+func lockRun(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: lptool lock COMMAND [ARG...]")
+	}
+	code, err := cudalock.Run(context.Background(), args, cudalock.WithLabel("launchplan-kit"), cudalock.WithMaxHold(20*time.Minute))
+	if err != nil {
+		return err
+	}
+	os.Exit(code)
+	return nil
 }
