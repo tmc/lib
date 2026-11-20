@@ -528,3 +528,51 @@ func TestNoDescriptorTextCommitted(t *testing.T) {
 		t.Errorf("found %d .gen.go files while %d ISA architecture tables are linked", genCount, linkedCount)
 	}
 }
+
+// TestDecodePrimaryInvalidBeatsAlternate checks that primary (!ALTERNATE)
+// classes whose visible modifier enum resolves to an "INVALID*" symbol (such as
+// FMUL.INVALID0 and HMUL2.INVALID1 on single-bit-flipped sm_121a words) rank
+// ahead of competing ALTERNATE classes (FMUL32I, HMUL2_32I), matching nvdisasm
+// 13.5.
+func TestDecodePrimaryInvalidBeatsAlternate(t *testing.T) {
+	if _, err := sass.Decode("sm_121a", [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
+		t.Skipf("skipping without local ISA tables: %v", err)
+	}
+	for _, tc := range []struct {
+		name       string
+		lo, hi     uint64
+		wantMnem   string
+		wantOpcode string
+	}{
+		{
+			name:       "FMUL.INVALID0_beats_FMUL32I",
+			lo:         0x00000003020f7820,
+			hi:         0x000fc600078e02ff,
+			wantMnem:   "FMUL",
+			wantOpcode: "FMUL.INVALID0",
+		},
+		{
+			name:       "HMUL2.INVALID1_beats_HMUL2_32I",
+			lo:         0x00000003000a7832,
+			hi:         0x000fd600078ec0ff,
+			wantMnem:   "HMUL2",
+			wantOpcode: "HMUL2.INVALID1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var w [16]byte
+			binary.LittleEndian.PutUint64(w[0:8], tc.lo)
+			binary.LittleEndian.PutUint64(w[8:16], tc.hi)
+			d, err := sass.Decode("sm_121a", w)
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			if d.Alternate {
+				t.Errorf("Decode selected ALTERNATE class %s (%s), want primary %s", d.Class, d.Mnemonic, tc.wantMnem)
+			}
+			if d.Mnemonic != tc.wantMnem || d.Opcode != tc.wantOpcode {
+				t.Errorf("Decode = (%s, %s), want (%s, %s)", d.Mnemonic, d.Opcode, tc.wantMnem, tc.wantOpcode)
+			}
+		})
+	}
+}

@@ -259,6 +259,7 @@ type matchedCand struct {
 	mnemID   uint16
 	fixed    int
 	unnamed  int
+	invalid  int
 }
 
 func matchTableCands(tab *isaArchTable, lo, hi uint64) (op13 uint16, cands []matchedCand) {
@@ -270,7 +271,7 @@ func matchTableCands(tab *isaArchTable, lo, hi uint64) (op13 uint16, cands []mat
 	for _, dc := range disp {
 		cls := tab.classes[dc.classIdx]
 		flds := tab.fields[cls.fieldOff : cls.fieldOff+uint32(cls.fieldLen)]
-		fixed, unnamed := 0, 0
+		fixed, unnamed, invalid := 0, 0, 0
 		ok := true
 		for i := range flds {
 			f := &flds[i]
@@ -302,11 +303,17 @@ func matchTableCands(tab *isaArchTable, lo, hi uint64) (op13 uint16, cands []mat
 			case isaFKSlot, isaFKIdentical:
 				if f.enumID != 0 && tab.enums[f.enumID].n > 0 {
 					symID := tab.enumSymbol(f.enumID, raw)
-					if symID == 0 || strings.HasPrefix(tab.str(symID), "INVALID") {
+					if symID == 0 {
 						if f.flags&isaFlagHidden != 0 {
 							ok = false
 						} else {
 							unnamed++
+						}
+					} else if strings.HasPrefix(tab.str(symID), "INVALID") {
+						if f.flags&isaFlagHidden != 0 {
+							ok = false
+						} else {
+							invalid++
 						}
 					}
 				}
@@ -321,6 +328,7 @@ func matchTableCands(tab *isaArchTable, lo, hi uint64) (op13 uint16, cands []mat
 				mnemID:   dc.mnem,
 				fixed:    fixed,
 				unnamed:  unnamed,
+				invalid:  invalid,
 			})
 		}
 	}
@@ -334,6 +342,9 @@ func matchTableCands(tab *isaArchTable, lo, hi uint64) (op13 uint16, cands []mat
 			cb := tab.classes[b.classIdx].flags&isaClsAlternate != 0
 			if ca != cb {
 				return !ca
+			}
+			if a.invalid != b.invalid {
+				return a.invalid < b.invalid
 			}
 			return a.fixed > b.fixed
 		})
