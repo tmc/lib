@@ -166,11 +166,24 @@ type LaunchConfig struct {
 
 type LaunchAttributeID int32
 
-type LaunchAttribute struct{ Id LaunchAttributeID }
+const LaunchAttributeProgrammaticStreamSerialization LaunchAttributeID = 6
+
+type LaunchAttributeValue struct {
+	Data [8]uint64
+}
+
+func (l *LaunchAttributeValue) ProgrammaticStreamSerializationAllowed() *int32 { return nil }
+
+type LaunchAttribute struct {
+	Id    LaunchAttributeID
+	Value LaunchAttributeValue
+}
 
 type Graph uintptr
 
 type GraphNode uintptr
+
+type GraphEdgeData struct{}
 
 type KernelNodeParams struct {
 	KernelParams uintptr
@@ -208,7 +221,8 @@ type Module uintptr
 func ModuleLoadDataEx(image []byte, numOptions uint32, options *JITOption, optionValues *uintptr) (Module, error) {
 	return 0, nil
 }
-func (m *Module) Close() error { return nil }
+func (m Module) Function(name string) (Function, error) { return 0, nil }
+func (m *Module) Close() error                          { return nil }
 
 type LinkState uintptr
 

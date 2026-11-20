@@ -22,6 +22,7 @@ type HostLaunchSpec struct {
 	SharedMemLimit int    // host-declared shared memory budget in bytes, if > 0
 	MaxRegs        int    // host-declared register ceiling per thread, if > 0
 	BlockDim       [3]int // host block shape, if non-zero
+	PDL            bool   // check SASS CFG.LoadsBeforeWait for PDL safety
 }
 
 // CheckLaunchABI compares host-side launch expectations against the ELF metadata

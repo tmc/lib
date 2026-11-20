@@ -35,7 +35,7 @@ func thirdPartyHardwareVerdict(target string, getenv func(string) string) error 
 	return nil
 }
 
-const cubinVetUsage = "usage: cudavet cubin [-json] [-checks LIST] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-dyn-smem N] [-regs N] [-block X[,Y,Z]] [-device CC] [-base FILE] <file.cubin|file.fatbin>"
+const cubinVetUsage = "usage: cudavet cubin [-json] [-checks LIST] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-dyn-smem N] [-regs N] [-block X[,Y,Z]] [-device CC] [-base FILE] [-pdl] <file.cubin|file.fatbin>"
 
 // CubinVetReport is the JSON output of "cudavet cubin -json".
 type CubinVetReport struct {
@@ -106,6 +106,7 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	blockFlag := fs.String("block", "", "expected block dimensions X or X,Y,Z")
 	device := fs.String("device", "", "compute capability the cubin must run on (e.g. 12.1)")
 	base := fs.String("base", "", "listing or cubin to check SASS equivalence against")
+	pdlFlag := fs.Bool("pdl", false, "check that global loads are dominated by griddepcontrol.wait in SASS")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, cubinVetUsage)
 		fs.PrintDefaults()
@@ -164,6 +165,7 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	spec.ParamBytes = *paramBytes
 	spec.SharedMemLimit = *smemLimit
 	spec.MaxRegs = *maxRegs
+	spec.PDL = *pdlFlag
 	if *paramsFlag != "" {
 		sizes, err := parsePositiveInts(*paramsFlag)
 		if err != nil {
@@ -273,7 +275,8 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 	for _, c := range cubinChecks {
 		needSASS = needSASS || c.sass && opts.Checks.has(c.name) && c.name != "align"
 	}
-	mustSASS := opts.Offsets != "" || opts.SASSPath != ""
+	needSASS = needSASS || opts.Spec.PDL
+	mustSASS := opts.Spec.PDL || opts.Offsets != "" || opts.SASSPath != ""
 
 	sum := sha256.Sum256(data)
 	rep := &CubinVetReport{
@@ -335,6 +338,11 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 			}
 			encVerified = encVerified && verified
 			after.Functions = append(after.Functions, u.fn)
+			if opts.Spec.PDL {
+				for _, message := range checkSASSGridWait(u.fn, rep.Target, sm) {
+					u.errorf("pdl", -1, "%s", message)
+				}
+			}
 		} else {
 			encVerified = false
 		}
@@ -921,4 +929,56 @@ func printCubinVetText(w io.Writer, rep *CubinVetReport) {
 	for _, f := range rep.Findings {
 		fmt.Fprintln(w, f)
 	}
+}
+
+// checkSASSGridWait uses [cudasass.CFG.LoadsBeforeWait] to verify that every
+// global memory load in fn is dominated by the architecture's grid-dependency
+// wait instruction (e.g. ACQBULK on sm_90/sm_100a/sm_120a/sm_121a).
+func checkSASSGridWait(fn *cudasass.Function, target string, sm int) []string {
+	m, ok := mnemonicsForTarget(target, sm)
+	if !ok {
+		return []string{fmt.Sprintf("kernel %s: pdl check: no recorded mnemonic control for target %q (sm_%d)", fn.Name, target, sm)}
+	}
+	cfg, err := cudasass.NewCFG(fn)
+	if err != nil {
+		return []string{fmt.Sprintf("kernel %s: pdl check: build CFG: %v", fn.Name, err)}
+	}
+	loads, err := cfg.LoadsBeforeWait(m)
+	if err != nil {
+		return []string{fmt.Sprintf("kernel %s: pdl check: %v", fn.Name, err)}
+	}
+	if len(loads) > 0 {
+		return []string{fmt.Sprintf("kernel %s: %d global load(s) can execute before %s (griddepcontrol.wait): %s at %s+%#x",
+			fn.Name, len(loads), m.Wait, loads[0].Opcode, fn.Name, loads[0].Address)}
+	}
+	hasWait, hasTrigger := false, false
+	for _, inst := range fn.Instructions {
+		if cudasass.Matches(inst.Opcode, m.Wait) {
+			hasWait = true
+		}
+		if cudasass.Matches(inst.Opcode, m.Trigger) {
+			hasTrigger = true
+		}
+	}
+	if !hasWait && !hasTrigger {
+		return []string{fmt.Sprintf("kernel %s: launched with -pdl but SASS has no %s (griddepcontrol.wait)", fn.Name, m.Wait)}
+	}
+	return nil
+}
+
+func mnemonicsForTarget(target string, sm int) (cudasass.Mnemonics, bool) {
+	candidates := []cudasass.Arch{
+		cudasass.Arch(target),
+		cudasass.Arch(fmt.Sprintf("sm_%d", sm)),
+		cudasass.Arch(fmt.Sprintf("sm_%da", sm)),
+	}
+	for _, arch := range candidates {
+		if arch == "" {
+			continue
+		}
+		if m, err := cudasass.MnemonicsFor(arch); err == nil {
+			return m, true
+		}
+	}
+	return cudasass.Mnemonics{}, false
 }

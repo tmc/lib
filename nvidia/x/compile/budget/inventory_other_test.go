@@ -976,6 +976,7 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/cudahotswap/sidecar_session.go":                  {n: 1, skip: "not a kernel: in a string: a token the sidecar matches in user source, not compiled"},
 	"nvidia/x/cmd/cudaprof/counter_gemv.go":                        {n: 1, units: []string{"cudaprof/counter_gemv", "cudaprof/counter_gemv_unroll"}},
 	"nvidia/x/cmd/cudaprof/probe.go":                               {n: 1, units: []string{"cudaprof/probe"}},
+	"nvidia/x/cmd/cudavet/pdl.go":                                  {n: 11, skip: "not a kernel: CUDA declaration tokens in the PDL analyzer's parser and comments, not compiled"},
 	"nvidia/x/cmd/cudaprof/view.go":                                {n: 3, skip: "not a kernel: in comments, strings and a regexp that classify user source, not compiled"},
 	"nvidia/x/cmd/internal/emuconf/family1_run.go":                 {n: 10, skip: "test-only: Family 1 per-instruction emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
 	"nvidia/x/cmd/internal/emuconf/family2_litmus.go":              {n: 20, skip: "test-only: Family 2 memory-model litmus emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},

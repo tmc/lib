@@ -4,6 +4,7 @@ package cuda
 
 import (
 	"context"
+	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
 )
@@ -54,10 +55,27 @@ func (s Slice[T]) CopyToHostAsync(dst []T, stream *Stream) error   { return nil 
 func (s Slice[T]) Slice(low, high int) Slice[T] { return s }
 func (s Slice[T]) Len() int                     { return 0 }
 
+type Module struct{}
+
+func (m *Module) Function(name string) (*Kernel, error) { return nil, nil }
+
+type Kernel struct{}
+
+func (k *Kernel) LaunchEx(config *driver.LaunchConfig, args []unsafe.Pointer) error { return nil }
+func (k *Kernel) WithProgrammaticStreamSerialization(enable bool) *Launcher         { return nil }
+
 type Launcher struct{}
 
-func RawKernel(fn driver.Function) *Launcher         { return nil }
-func (l *Launcher) Grid(x, y, z uint32) *Launcher    { return l }
-func (l *Launcher) Block(x, y, z uint32) *Launcher   { return l }
-func (l *Launcher) SharedMem(bytes uint32) *Launcher { return l }
-func (l *Launcher) Launch(args ...any) error         { return nil }
+func RawKernel(fn driver.Function) *Launcher                                  { return nil }
+func OwnedKernel(fn *Kernel) *Launcher                                        { return nil }
+func (l *Launcher) Grid(x, y, z uint32) *Launcher                             { return l }
+func (l *Launcher) Block(x, y, z uint32) *Launcher                            { return l }
+func (l *Launcher) SharedMem(bytes uint32) *Launcher                          { return l }
+func (l *Launcher) On(s *Stream) *Launcher                                    { return l }
+func (l *Launcher) WithAttrs(attrs ...driver.LaunchAttribute) *Launcher       { return l }
+func (l *Launcher) WithProgrammaticStreamSerialization(enable bool) *Launcher { return l }
+func (l *Launcher) Launch(args ...any) error                                  { return nil }
+
+func ProgrammaticStreamSerializationAttr(enable bool) driver.LaunchAttribute {
+	return driver.LaunchAttribute{}
+}

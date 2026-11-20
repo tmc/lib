@@ -116,3 +116,23 @@ the kernel's SASS alignment contract, exiting `0` when clean, `1` when a
 mismatch or misalignment is detected, and `2` when an input or flag is invalid.
 See [../README.md](../README.md) for the end-to-end third-party Triton and
 CuTeDSL workflow.
+
+## Programmatic Dependent Launch Safety (`pdl` and `cudavet cubin -pdl`)
+
+`pdl` checks all four launch-side PDL spellings in Go packages:
+`WithProgrammaticStreamSerialization(true)`, `WithAttrs(ProgrammaticStreamSerializationAttr(true))`,
+raw `driver.LaunchAttributeProgrammaticStreamSerialization` attributes, and
+graph programmatic edges (`AddProgrammaticDependency`, `AddDependencies(..., ProgrammaticEdgeData())`)
+plus owner-declared `HasWait`/`HasLaunchDependents` struct literals. When the
+target CUDA/PTX kernel source is statically resolvable in the package (Go string
+constants/variables, `//go:embed` `.cu`/`.ptx` files, or sibling `.cu`/`.ptx`
+files), it verifies that dependent kernels contain `griddepcontrol.wait` or
+`cudaGridDependencySynchronize` (primary kernels emitting
+`griddepcontrol.launch_dependents` are exempt). It also checks resolved kernels
+for inline `asm` `griddepcontrol.wait` missing a `"memory"` clobber and PTX
+`st.global` before `griddepcontrol.wait`.
+
+In standalone mode, `cudavet cubin -pdl` wires `cudasass.CFG.LoadsBeforeWait`
+to verify on real SASS CFGs that every global memory read is dominated by the
+architecture's `griddepcontrol.wait` instruction (`ACQBULK`), catching
+branch-reordered reads before the wait.

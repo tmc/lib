@@ -53,6 +53,7 @@
 //	arch               a GPU architecture fixed in compile options
 //	gridtrunc          a grid size that rounds down
 //	blocklimit         a constant block or shared memory size over the hardware limit
+//	pdl                a PDL-enabled launch whose kernel lacks griddepcontrol.wait or has PDL ordering hazards
 //
 //	groupbalance       an nccl.GroupStart not closed on every path
 //	collectivediverge  a collective called on only some ranks
@@ -151,6 +152,7 @@ var analyzers = []*analysis.Analyzer{
 	archAnalyzer,
 	gridTruncAnalyzer,
 	blockLimitAnalyzer,
+	pdlAnalyzer,
 
 	groupBalanceAnalyzer,
 	collectiveDivergeAnalyzer,

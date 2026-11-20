@@ -284,7 +284,21 @@ func TestBucketManagerDeduplicatesConcurrentBuild(t *testing.T) {
 
 func TestGraphCaptureWithPDL(t *testing.T) {
 	dev := cudatest.Require(t)
-	compiled, err := nvrtc.Compile(incrementKernel, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
+	major, _, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if major < 9 {
+		t.Skip("PDL requires compute capability 9.0 or newer")
+	}
+	const incrementPDLKernel = `
+extern "C" __global__ void increment_pdl(unsigned int *p, int n) {
+    asm volatile("griddepcontrol.wait;" ::: "memory");
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) p[i]++;
+}
+`
+	compiled, err := nvrtc.Compile(incrementPDLKernel, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +307,7 @@ func TestGraphCaptureWithPDL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dev.WithContext(mod.Close)
-	fn, err := mod.Function("increment")
+	fn, err := mod.Function("increment_pdl")
 	if err != nil {
 		t.Fatal(err)
 	}
