@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unsafe"
@@ -36,6 +38,61 @@ extern "C" __tile_global__ void tile_matmul(float* A, float* B, float* C) {
 }
 `
 
+// loadedNVRTC describes the NVRTC library this process loaded, for a skip
+// to name: its version, the lookup rule that chose it, the name it was
+// opened as, the file mapped for that name, and the variables the lookup
+// reads. A skip that says only that NVRTC is too old does not say which of
+// the installed ones was asked for, or why.
+func loadedNVRTC(major, minor int) string {
+	name := rawnvrtc.Path()
+	file, err := nvrtc.LoadedLibraryPath(name)
+	if err != nil {
+		file = err.Error()
+	}
+	return fmt.Sprintf("NVRTC %d.%d, chosen by %s: opened as %s, mapped from %s (NVRTC_LIB_PATH=%q LD_LIBRARY_PATH=%q CUDA_HOME=%q CUDA_PATH=%q)",
+		major, minor, nvrtcSelection(name, os.Getenv), name, file,
+		os.Getenv("NVRTC_LIB_PATH"), os.Getenv("LD_LIBRARY_PATH"), os.Getenv("CUDA_HOME"), os.Getenv("CUDA_PATH"))
+}
+
+// nvrtcSelection names the rule of the loader's lookup that chose the
+// library opened as name, given the environment. The lookup tries, in
+// order, NVRTC_LIB_PATH, the system library names, and the copies under
+// CUDA_HOME, CUDA_PATH and the installed toolkits.
+func nvrtcSelection(name string, getenv func(string) string) string {
+	if path := getenv("NVRTC_LIB_PATH"); path != "" && name == path {
+		return "the NVRTC_LIB_PATH override"
+	}
+	if !filepath.IsAbs(name) {
+		return "the system library name (LD_LIBRARY_PATH, then the linker cache)"
+	}
+	for _, key := range []string{"CUDA_HOME", "CUDA_PATH"} {
+		if root := getenv(key); root != "" && strings.HasPrefix(name, filepath.Clean(root)+string(filepath.Separator)) {
+			return "the " + key + " toolkit"
+		}
+	}
+	return "an installed toolkit"
+}
+
+func TestNVRTCSelection(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"libnvrtc.so.13", nil, "the system library name (LD_LIBRARY_PATH, then the linker cache)"},
+		{"libnvrtc.so.13", map[string]string{"CUDA_HOME": "/opt/cuda"}, "the system library name (LD_LIBRARY_PATH, then the linker cache)"},
+		{"/pin/libnvrtc.so", map[string]string{"NVRTC_LIB_PATH": "/pin/libnvrtc.so", "CUDA_HOME": "/pin"}, "the NVRTC_LIB_PATH override"},
+		{"/opt/cuda/lib64/libnvrtc.so.13", map[string]string{"NVRTC_LIB_PATH": "", "CUDA_HOME": "/opt/cuda/"}, "the CUDA_HOME toolkit"},
+		{"/opt/cuda/lib64/libnvrtc.so.13", map[string]string{"CUDA_HOME": "/opt/cud", "CUDA_PATH": "/opt/cuda"}, "the CUDA_PATH toolkit"},
+		{"/usr/local/cuda-13.5/lib64/libnvrtc.so.13", map[string]string{"CUDA_HOME": "/opt/cuda"}, "an installed toolkit"},
+	}
+	for _, tt := range tests {
+		if got := nvrtcSelection(tt.name, func(key string) string { return tt.env[key] }); got != tt.want {
+			t.Errorf("nvrtcSelection(%q, %v) = %q, want %q", tt.name, tt.env, got, tt.want)
+		}
+	}
+}
+
 // TestNVRTCCompileTileIR verifies that NVRTC compiles declarative Tile IR
 // sources into device CUBINs when CUDA 13.3 or later is available.
 func TestNVRTCCompileTileIR(t *testing.T) {
@@ -46,9 +103,11 @@ func TestNVRTCCompileTileIR(t *testing.T) {
 	if err != nil {
 		t.Skipf("cuda_tile.h needs CUDA 13.3 or later (NVRTC unavailable: %v)", err)
 	}
+	loaded := loadedNVRTC(int(major), int(minor))
 	if err := tileir.CheckTileCompiler(int(major), int(minor)); err != nil {
-		t.Skipf("cuda_tile.h needs CUDA 13.3 or later: %v", err)
+		t.Skipf("cuda_tile.h needs CUDA 13.3 or later: %v; loaded %s", err, loaded)
 	}
+	t.Logf("loaded %s", loaded)
 
 	// Determine compilation target architecture.
 	var dev *cuda.Device
@@ -80,7 +139,7 @@ func TestNVRTCCompileTileIR(t *testing.T) {
 		if strings.Contains(errStr, "cuda_tile.h") ||
 			strings.Contains(errStr, "--enable-tile") ||
 			strings.Contains(errStr, "cannot open source file") {
-			t.Skipf("cuda_tile.h unavailable: %v", err)
+			t.Skipf("cuda_tile.h unavailable: %v; loaded %s", err, loaded)
 		}
 		t.Fatalf("nvrtcx.Compile with --enable-tile failed: %v", err)
 	}
