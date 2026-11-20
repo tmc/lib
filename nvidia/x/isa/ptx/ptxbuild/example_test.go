@@ -22,7 +22,7 @@ func vectorAdd() *ptxbuild.Module {
 	done := f.Label("done")
 	p := f.Reg(ptxbuild.Pred)
 	f.Inst("setp.ge.u32", p, i, n)
-	f.If(p).Inst("bra.uni", done)
+	f.If(p).Inst("bra", done)
 
 	off := f.Reg(ptxbuild.U64)
 	f.Inst("mul.wide.u32", off, i, ptxbuild.Imm(4))
@@ -74,7 +74,7 @@ func Example() {
 	// 	mov.u32 %r4, %tid.x;
 	// 	mad.lo.s32 %r5, %r2, %r3, %r4;
 	// 	setp.ge.u32 %p1, %r5, %r1;
-	// 	@%p1 bra.uni done;
+	// 	@%p1 bra done;
 	// 	mul.wide.u32 %rd7, %r5, 4;
 	// 	add.s64 %rd8, %rd2, %rd7;
 	// 	add.s64 %rd9, %rd4, %rd7;
