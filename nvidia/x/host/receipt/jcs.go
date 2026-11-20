@@ -39,7 +39,12 @@ func DigestJCS(v any) (string, error) {
 
 // CanonicalizeJSON returns the RFC 8785 canonical form of the single JSON
 // value in data.
+//
+// Repeated member names are an error: RFC 8785 inputs are I-JSON.
 func CanonicalizeJSON(data []byte) ([]byte, error) {
+	if err := checkDuplicateKeys(data); err != nil {
+		return nil, fmt.Errorf("jcs: %w", err)
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var v any

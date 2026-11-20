@@ -740,8 +740,12 @@ func SummarizePairedTiming(baseUs, candUs []float64, resamples int, threshold fl
 }
 
 // Parse decodes a JSON receipt strictly, rejecting unknown fields and trailing
-// tokens. Call [Receipt.Validate] (or [Verify]) to enforce semantic and
-// mathematical self-consistency rules.
+// tokens. A receipt with a parity section must also be in canonical form
+// (SLICE1 §8): no repeated member names, and every slice-1 member exactly
+// as its re-encoding writes it, so that gate digests over the parsed
+// receipt equal digests over the producer's bytes. Call [Receipt.Validate]
+// (or [Verify]) to enforce semantic and mathematical self-consistency
+// rules.
 func Parse(data []byte) (*Receipt, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -755,6 +759,14 @@ func Parse(data []byte) (*Receipt, error) {
 			return nil, errors.New("parse receipt: trailing JSON value after receipt object")
 		}
 		return nil, fmt.Errorf("parse receipt: trailing bytes: %w", err)
+	}
+	if r.Parity != nil {
+		if err := checkDuplicateKeys(data); err != nil {
+			return nil, fmt.Errorf("parse receipt: %w", err)
+		}
+		if err := checkCanonical(data, &r); err != nil {
+			return nil, fmt.Errorf("parse receipt: not in canonical form: %w", err)
+		}
 	}
 	return &r, nil
 }

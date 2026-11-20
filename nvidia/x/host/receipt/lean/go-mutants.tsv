@@ -108,3 +108,19 @@ A-v0-digest-for-parity	x/host/receipt/receipt.go	if r.Parity != nil {\n\t\t\td, 
 A-step3b-skipped	x/host/receipt/verifyparity.go	res, err := CheckInputs(pv.ev.inputs, pv.b, cases)	res, err := CheckInputs(pv.ev.inputs, pv.b, nil)
 A-port-unchecked	x/host/receipt/verifyparity.go	for _, f := range CheckPort(s.ID, a.SHA256, a.RunFields, orig) {	for _, f := range CheckPort(s.ID, a.SHA256, a.RunFields, orig)[:0] {
 A-rerun-fields-dropped	x/host/receipt/verifyparity.go	for _, f := range res {\n\t\trep.add(f.Field, f.Agree, f.Recorded, f.Observed, f.Detail)\n\t}\n\tpv.ran	for _, f := range res[:0] {\n\t\trep.add(f.Field, f.Agree, f.Recorded, f.Observed, f.Detail)\n\t}\n\tpv.ran
+A-JCS-field-added	x/host/receipt/parity.go	\tSource             string        `json:"source"`\n}	\tSource             string        `json:"source"`\n\tNote               string        `json:"note"`\n}
+A-JCS-field-added-omitempty	x/host/receipt/parity.go	\tSource             string        `json:"source"`\n}	\tSource             string        `json:"source"`\n\tNote               string        `json:"note,omitempty"`\n}
+A-canonical-check-removed	x/host/receipt/receipt.go	if err := checkCanonical(data, &r); err != nil {	if err := checkCanonical(data, &r); err != nil && false {
+A-duplicate-check-removed	x/host/receipt/canonical.go	if top.seen[k] {	if top.seen[k] && false {
+A-canonical-number-strict	x/host/receipt/canonical.go	if err1 == nil && err2 == nil && x == y {	if err1 == nil && err2 == nil && x == y && string(a) == string(bn) {
+A-env-observed-in-digest	x/host/receipt/parity.go	}{withoutObserved(ev.candidate), controlsWithoutObserved(ev.controls)},	}{ev.candidate, ev.controls},
+A-M29-residual-check-removed	x/host/receipt/env.go	\t\tif err := residual(x, id); err != nil {	\t\tif err := residual(x, id); err != nil && false {
+A-residual-keys-skipped	x/host/receipt/env.go	\t\t\tif err := residual(k, id); err != nil {	\t\t\tif err := residual(k, id); err != nil && false {
+A-residual-hex-not-decoded	x/host/receipt/env.go	\t\t\tx = string(b)	\t\t\t_ = b
+A-M30-values-not-allowlisted	x/host/receipt/env.go	\t\tif EnvAllowed(k, v) {	\t\tif true {
+A-M30-validate-values-unchecked	x/host/receipt/env.go	\t\tif !EnvAllowed(k, o.Values[k]) {	\t\tif false {
+A-M31-pinned-off-allowlist	x/host/receipt/env.go	\t\tif !EnvAllowed(k, e[k]) {	\t\tif false {
+A-env-both-values-hashed	x/host/receipt/env.go	\t\tif _, ok := o.Hashed[k]; ok {	\t\tif false {
+A-env-observed-also-pinned	x/host/receipt/env.go	\t\tif _, ok := pinned[k]; ok {\n\t\t\treturn fmt.Errorf("%s.env_observed: %s is also pinned in env", field, k)	\t\tif false {\n\t\t\treturn fmt.Errorf("%s.env_observed: %s is also pinned in env", field, k)
+A-init-dim-undeclared	x/host/receipt/subject.go	json.Unmarshal(d, &name) != nil || !dims[name] {	json.Unmarshal(d, &name) != nil {
+A-oracle-init-unchecked	x/host/receipt/parity.go	if err := validateInit("oracles."+o.ID+".program", o.Program.Init, ev.inputs.dims()); err != nil {	if err := validateInit("oracles."+o.ID+".program", o.Program.Init, ev.inputs.dims()); err != nil && false {

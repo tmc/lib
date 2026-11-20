@@ -198,7 +198,7 @@ type ParityCase struct {
 	Comparative    *ComparativeResult       `json:"comparative,omitempty"`
 	Calls          []CallResult             `json:"calls,omitempty"`
 	Controls       map[string]Verdict       `json:"controls,omitempty"`
-	Oracles        map[string]Verdict       `json:"oracles"`
+	Oracles        map[string]Verdict       `json:"oracles,omitempty"`
 }
 
 // RegionMetrics are the metrics of one (case, region). Non-finite element
@@ -1782,13 +1782,13 @@ func (ev *parityEvidence) gateParams(scope *ClaimScope) (map[string]string, erro
 	for name, v := range map[string]any{
 		"inputs": ev.inputs,
 		"oracles": struct {
-			Oracles   []Oracle `json:"oracles"`
-			Agreement string   `json:"oracle_agreement"`
+			Oracles   []Oracle `json:"oracles,omitempty"`
+			Agreement string   `json:"oracle_agreement,omitempty"`
 		}{ev.oracles, ev.agreement},
 		"spec": spec,
 		"subjects": struct {
 			Candidate KernelArtifact `json:"candidate"`
-			Controls  []Control      `json:"controls"`
+			Controls  []Control      `json:"controls,omitempty"`
 		}{withoutObserved(ev.candidate), controlsWithoutObserved(ev.controls)},
 		"claim_scope": scope,
 	} {

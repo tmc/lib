@@ -1,0 +1,69 @@
+[
+  {
+    "name": "canonical",
+    "file": "canonical.json",
+    "params": {
+      "claim_scope": "sha256:98be98cbf56bb9d8d793affcb8ae051322388acbc6ddc8a40b7e30ede702152f",
+      "gate_version": "2",
+      "grading": "f64_unfused_fsum_v1",
+      "inputs": "sha256:7b5f7a6a966cf3f54ec4edb6464dd7dd9a3ea91bc13b23a5161b2ef8e53fc863",
+      "oracles": "sha256:eea316fbed4e524d4e2380f4856ec1f6f4b665553089a2f9e9ff23a3cf039496",
+      "spec": "sha256:48b7a44bd14b7d45c5362d2856df431daea12846a1c86f0306893a6b54579157",
+      "subjects": "sha256:360f1956baf04acb142dc54b36f9e5f34f394fdde53c8e1e8315de596ade00ab"
+    },
+    "definition_digest": "sha256:42fe764f826cb8651239a87e8776cc074cbdaad5b1dbc9413890fd3eed3ef2b7"
+  },
+  {
+    "name": "respelled",
+    "file": "respelled.json",
+    "params": {
+      "claim_scope": "sha256:98be98cbf56bb9d8d793affcb8ae051322388acbc6ddc8a40b7e30ede702152f",
+      "gate_version": "2",
+      "grading": "f64_unfused_fsum_v1",
+      "inputs": "sha256:7b5f7a6a966cf3f54ec4edb6464dd7dd9a3ea91bc13b23a5161b2ef8e53fc863",
+      "oracles": "sha256:eea316fbed4e524d4e2380f4856ec1f6f4b665553089a2f9e9ff23a3cf039496",
+      "spec": "sha256:48b7a44bd14b7d45c5362d2856df431daea12846a1c86f0306893a6b54579157",
+      "subjects": "sha256:360f1956baf04acb142dc54b36f9e5f34f394fdde53c8e1e8315de596ade00ab"
+    },
+    "definition_digest": "sha256:42fe764f826cb8651239a87e8776cc074cbdaad5b1dbc9413890fd3eed3ef2b7"
+  },
+  {
+    "name": "env-observed",
+    "file": "env-observed.json",
+    "params": {
+      "claim_scope": "sha256:98be98cbf56bb9d8d793affcb8ae051322388acbc6ddc8a40b7e30ede702152f",
+      "gate_version": "2",
+      "grading": "f64_unfused_fsum_v1",
+      "inputs": "sha256:7b5f7a6a966cf3f54ec4edb6464dd7dd9a3ea91bc13b23a5161b2ef8e53fc863",
+      "oracles": "sha256:eea316fbed4e524d4e2380f4856ec1f6f4b665553089a2f9e9ff23a3cf039496",
+      "spec": "sha256:48b7a44bd14b7d45c5362d2856df431daea12846a1c86f0306893a6b54579157",
+      "subjects": "sha256:360f1956baf04acb142dc54b36f9e5f34f394fdde53c8e1e8315de596ade00ab"
+    },
+    "definition_digest": "sha256:42fe764f826cb8651239a87e8776cc074cbdaad5b1dbc9413890fd3eed3ef2b7"
+  },
+  {
+    "name": "unknown-member",
+    "file": "unknown-member.json",
+    "error": "unknown field \"note\""
+  },
+  {
+    "name": "explicit-default",
+    "file": "explicit-default.json",
+    "error": "parity.regions[2].carries_verdict: member not in canonical form"
+  },
+  {
+    "name": "missing-required",
+    "file": "missing-required.json",
+    "error": "parity.compare.nonfinite_candidate: required member is absent"
+  },
+  {
+    "name": "duplicate-member",
+    "file": "duplicate-member.json",
+    "error": "duplicate member \"source\""
+  },
+  {
+    "name": "wrong-case",
+    "file": "wrong-case.json",
+    "error": "parity.compare.Formula: member not in canonical form"
+  }
+]
