@@ -165,7 +165,11 @@ func (idx *ShardedHintIndex) shardFor(window HintWindow, key HintKey) *hintShard
 }
 
 // Add increments the presence count for (window, key).
+// It is a no-op on a nil or uninitialized index.
 func (idx *ShardedHintIndex) Add(window HintWindow, key HintKey) {
+	if idx == nil || len(idx.shards) == 0 {
+		return
+	}
 	sh := idx.shardFor(window, key)
 	k := hintShardKey{window: window, hash: key}
 	sh.mu.Lock()
@@ -174,8 +178,11 @@ func (idx *ShardedHintIndex) Add(window HintWindow, key HintKey) {
 }
 
 // Remove decrements the presence count for (window, key), deleting the entry
-// once its count reaches zero.
+// once its count reaches zero. It is a no-op on a nil or uninitialized index.
 func (idx *ShardedHintIndex) Remove(window HintWindow, key HintKey) {
+	if idx == nil || len(idx.shards) == 0 {
+		return
+	}
 	sh := idx.shardFor(window, key)
 	k := hintShardKey{window: window, hash: key}
 	sh.mu.Lock()
@@ -188,7 +195,11 @@ func (idx *ShardedHintIndex) Remove(window HintWindow, key HintKey) {
 }
 
 // Has reports whether (window, key) currently has a positive count in its shard.
+// It returns false on a nil or uninitialized index.
 func (idx *ShardedHintIndex) Has(window HintWindow, key HintKey) bool {
+	if idx == nil || len(idx.shards) == 0 {
+		return false
+	}
 	sh := idx.shardFor(window, key)
 	k := hintShardKey{window: window, hash: key}
 	sh.mu.RLock()
@@ -236,7 +247,7 @@ func (idx *ShardedHintIndex) TotalCount(window HintWindow) int {
 // It returns (endpoint, shardProbes).
 func (idx *ShardedHintIndex) ProbeAttention(hashes []HintKey) (endpoint int, probes int) {
 	n := len(hashes)
-	if idx == nil || n == 0 {
+	if idx == nil || len(idx.shards) == 0 || n == 0 {
 		return 0, 0
 	}
 	probes = 1
@@ -278,7 +289,7 @@ func (idx *ShardedHintIndex) ProbeAttention(hashes []HintKey) (endpoint int, pro
 // highest sparse recurrent-state checkpoint <= maxEndpoint (WavePP §4.3).
 // It returns (endpoint, shardProbes).
 func (idx *ShardedHintIndex) ProbeRecurrent(hashes []HintKey, maxEndpoint int) (endpoint int, probes int) {
-	if idx == nil || maxEndpoint <= 0 || len(hashes) == 0 {
+	if idx == nil || len(idx.shards) == 0 || maxEndpoint <= 0 || len(hashes) == 0 {
 		return 0, 0
 	}
 	e := min(maxEndpoint, len(hashes))
@@ -391,68 +402,7 @@ func (c *Coordinator) AdmitWithHint(reqID int64, tokens []int32, hintEndpoint in
 	if err := c.checkInitLocked(); err != nil {
 		return nil, err
 	}
-	maxBlocks := MaxReuseBlocks(len(tokens), c.blockSize)
-	bounded := false
-	if hintEndpoint >= 0 {
-		bounded = true
-		if hintEndpoint < maxBlocks {
-			maxBlocks = hintEndpoint
-		}
-	}
-	if err := c.beginAdmitBoundedLocked(reqID, tokens, maxBlocks); err != nil {
-		c.stats.AdmissionRejects++
-		return nil, err
-	}
-	req := c.reqs[reqID]
-
-	// Authoritative per-stage lease and monotone reconciliation loop.
-	// Never trust hintEndpoint without verifying residency and pinning on every stage.
-	limit := maxBlocks + 1
-	converged := false
-	for r := 1; r <= limit; r++ {
-		for s := range c.stages {
-			if _, err := c.leaseStageLocked(req, s); err != nil {
-				c.abortAdmitLocked(reqID)
-				c.stats.AdmissionRejects++
-				return nil, err
-			}
-		}
-		_, done, err := c.reconcileRoundLocked(req)
-		if err != nil {
-			c.abortAdmitLocked(reqID)
-			c.stats.AdmissionRejects++
-			return nil, err
-		}
-		if done {
-			converged = true
-			break
-		}
-	}
-	if !converged {
-		c.abortAdmitLocked(reqID)
-		c.stats.AdmissionRejects++
-		return nil, fmt.Errorf("wavepp: request %d failed to reconcile within %d rounds", reqID, limit)
-	}
-	for s := range c.stages {
-		if err := c.escrowStageLocked(req, s); err != nil {
-			c.abortAdmitLocked(reqID)
-			c.stats.AdmissionRejects++
-			return nil, err
-		}
-	}
-	adm, err := c.commitAdmitLocked(req)
-	if err != nil {
-		c.abortAdmitLocked(reqID)
-		c.stats.AdmissionRejects++
-		return nil, err
-	}
-	if bounded {
-		c.stats.HintBoundedAdmits++
-		if hintEndpoint > adm.Endpoint {
-			c.stats.HintStaleOver++
-		}
-	}
-	return adm, nil
+	return c.admitLocked(reqID, tokens, hintEndpoint)
 }
 
 // beginAdmitBoundedLocked is the shared implementation of beginAdmitLocked with

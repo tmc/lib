@@ -10,7 +10,8 @@ escrow.go Coordinator.releaseOriginalVictimsLocked 2f1c3a66111736f3
 escrow.go Coordinator.reserveEscrowLocked 8f17e3ae34a8a0f8
 escrow.go Coordinator.releaseEscrowLocked 586e583125eaa21b
 escrow.go Coordinator.evictVictimsForMaterializeLocked 82372d59f2181967
-wavepp.go Coordinator.Admit eaa16d2cfc15d22a
+wavepp.go Coordinator.Admit 785a8ea0f144e250
+wavepp.go Coordinator.admitLocked 23df7128a7d524bc
 wavepp.go Coordinator.reconcileRoundLocked 7103aaa499c3d350
 wavepp.go Coordinator.MaterializeStage c31b7172252ef124
 wavepp.go Coordinator.Cancel bf3a801f04f40765

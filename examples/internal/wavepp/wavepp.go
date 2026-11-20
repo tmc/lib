@@ -500,13 +500,27 @@ func (c *Coordinator) Admit(reqID int64, tokens []int32) (*Admission, error) {
 	if err := c.checkInitLocked(); err != nil {
 		return nil, err
 	}
-	if err := c.beginAdmitLocked(reqID, tokens); err != nil {
+	return c.admitLocked(reqID, tokens, -1)
+}
+
+func (c *Coordinator) admitLocked(reqID int64, tokens []int32, hintEndpoint int) (*Admission, error) {
+	maxBlocks := MaxReuseBlocks(len(tokens), c.blockSize)
+	bounded := false
+	if hintEndpoint >= 0 {
+		bounded = true
+		if hintEndpoint < maxBlocks {
+			maxBlocks = hintEndpoint
+		}
+	}
+	if err := c.beginAdmitBoundedLocked(reqID, tokens, maxBlocks); err != nil {
 		c.stats.AdmissionRejects++
 		return nil, err
 	}
 	req := c.reqs[reqID]
-	bMax := MaxReuseBlocks(len(tokens), c.blockSize)
-	limit := bMax + 1
+
+	// Authoritative per-stage lease and monotone reconciliation loop.
+	// Never trust hintEndpoint without verifying residency and pinning on every stage.
+	limit := maxBlocks + 1
 	converged := false
 	for r := 1; r <= limit; r++ {
 		for s := range c.stages {
@@ -544,6 +558,12 @@ func (c *Coordinator) Admit(reqID int64, tokens []int32) (*Admission, error) {
 		c.abortAdmitLocked(reqID)
 		c.stats.AdmissionRejects++
 		return nil, err
+	}
+	if bounded {
+		c.stats.HintBoundedAdmits++
+		if hintEndpoint > adm.Endpoint {
+			c.stats.HintStaleOver++
+		}
 	}
 	return adm, nil
 }

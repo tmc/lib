@@ -156,6 +156,43 @@ func TestShardedHintIndexRecurrentScanAndRefcounts(t *testing.T) {
 	}
 }
 
+func TestShardedHintIndexNilAndZeroSafe(t *testing.T) {
+	hashes := wavepp.ChainPrefixHashes(makeTokens(1, 17), 4, 0, 0)
+	for _, tc := range []struct {
+		name string
+		idx  *wavepp.ShardedHintIndex
+	}{
+		{"nil", nil},
+		{"zero", &wavepp.ShardedHintIndex{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.idx.Add(wavepp.HintWindowAttention, hashes[0])
+			tc.idx.Remove(wavepp.HintWindowAttention, hashes[0])
+			if tc.idx.Has(wavepp.HintWindowAttention, hashes[0]) {
+				t.Fatal("Has returned true")
+			}
+			if got := tc.idx.NumShards(); got != 0 {
+				t.Fatalf("NumShards=%d, want 0", got)
+			}
+			if got := tc.idx.Len(); got != 0 {
+				t.Fatalf("Len=%d, want 0", got)
+			}
+			if got := tc.idx.TotalCount(wavepp.HintWindowAttention); got != 0 {
+				t.Fatalf("TotalCount=%d, want 0", got)
+			}
+			if ep, p := tc.idx.ProbeAttention(hashes); ep != 0 || p != 0 {
+				t.Fatalf("ProbeAttention=(%d,%d), want (0,0)", ep, p)
+			}
+			if ep, p := tc.idx.ProbeRecurrent(hashes, len(hashes)); ep != 0 || p != 0 {
+				t.Fatalf("ProbeRecurrent=(%d,%d), want (0,0)", ep, p)
+			}
+			if ep, p := tc.idx.ProbeStage(hashes, true); ep != 0 || p != 0 {
+				t.Fatalf("ProbeStage=(%d,%d), want (0,0)", ep, p)
+			}
+		})
+	}
+}
+
 func TestCoordinatorHintEndpointAndMultiStageCap(t *testing.T) {
 	for _, multi := range []bool{false, true} {
 		name := "single-block"

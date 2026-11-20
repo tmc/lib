@@ -1059,6 +1059,21 @@ func TestWavePPMachineHintIndex(t *testing.T) {
 						roots:     sharedPromptRoots(blockSize),
 						nextID:    1,
 					}
+					if t.Bool() {
+						seedID := st.nextID
+						st.nextID++
+						seedToks := append(slices.Clone(st.roots[0]), int32(77))
+						if _, err := c.Admit(seedID, seedToks); err == nil {
+							for stage := range st.p {
+								if _, err := c.MaterializeStage(seedID, stage); err != nil {
+									t.Fatalf("warm MaterializeStage(%d, %d): %v", seedID, stage, err)
+								}
+							}
+							if err := c.Finish(seedID); err != nil {
+								t.Fatalf("warm Finish(%d): %v", seedID, err)
+							}
+						}
+					}
 					led.Balanced(t)
 					t.Cleanup(func() {
 						st.drain(t)
@@ -1073,7 +1088,7 @@ func TestWavePPMachineHintIndex(t *testing.T) {
 				Ops: []fuzztape.Op[*machineState]{
 					{
 						Name:   "admit-hint",
-						Weight: 4,
+						Weight: 3,
 						Apply: func(t *fuzztape.T, s *machineState) {
 							toks := drawPrompt(t.Tape, s.blockSize, s.roots)
 							id := s.nextID
@@ -1090,10 +1105,10 @@ func TestWavePPMachineHintIndex(t *testing.T) {
 							}
 							adm, err := s.coord.AdmitWithHint(id, toks, hint)
 							if err != nil {
-								if !errors.Is(err, wavepp.ErrInsufficientCapacity) && !errors.Is(err, wavepp.ErrNoVictimReplacement) && !errors.Is(err, wavepp.ErrCapacityFloor) && !errors.Is(err, wavepp.ErrAdmissionCap) {
-									t.Fatalf("AdmitWithHint(%d, hint=%d) unexpected err: %v", id, hint, err)
+								if errors.Is(err, wavepp.ErrInsufficientCapacity) || errors.Is(err, wavepp.ErrNoVictimReplacement) || errors.Is(err, wavepp.ErrCapacityFloor) || errors.Is(err, wavepp.ErrAdmissionCap) {
+									t.Reject("admit-hint rejected: %v", err)
 								}
-								return
+								t.Fatalf("AdmitWithHint(%d, hint=%d) unexpected err: %v", id, hint, err)
 							}
 							if adm.Endpoint > hint {
 								t.Fatalf("AdmitWithHint(%d) endpoint=%d exceeded hint bound %d", id, adm.Endpoint, hint)
@@ -1108,30 +1123,44 @@ func TestWavePPMachineHintIndex(t *testing.T) {
 					},
 					{
 						Name:   "wave-advance",
-						Weight: 4,
+						Weight: 6,
 						When:   func(s *machineState) bool { return len(s.live) > 0 },
 						Apply: func(t *fuzztape.T, s *machineState) {
-							idx := t.Tape.IntN(len(s.live))
-							r := s.live[idx]
-							stage := t.Tape.IntN(s.p)
-							if !r.mat[stage] {
+							r := fuzztape.Pick(t.Tape, s.live)
+							var unmat []int
+							for stage := range s.p {
+								if !r.mat[stage] {
+									unmat = append(unmat, stage)
+								}
+							}
+							var waveElig []int
+							for stage := range s.p {
+								if r.mat[stage] && r.waves[stage] < r.maxWav && (stage == 0 || r.waves[stage-1] > r.waves[stage]) {
+									waveElig = append(waveElig, stage)
+								}
+							}
+							if len(unmat) == 0 && len(waveElig) == 0 {
+								t.Reject("request %d completed all waves", r.id)
+							}
+							if len(unmat) > 0 && (len(waveElig) == 0 || t.Bool()) {
+								stage := fuzztape.Pick(t.Tape, unmat)
 								if _, err := s.coord.MaterializeStage(r.id, stage); err != nil {
 									t.Fatalf("MaterializeStage(%d,%d): %v", r.id, stage, err)
 								}
 								r.mat[stage] = true
 								return
 							}
-							if stage == 0 || r.waves[stage-1] > r.waves[stage] {
-								if _, err := s.coord.AdvanceWave(r.id, stage); err != nil {
-									t.Fatalf("AdvanceWave(%d,%d): %v", r.id, stage, err)
-								}
-								r.waves[stage]++
+							stage := fuzztape.Pick(t.Tape, waveElig)
+							w, err := s.coord.AdvanceWave(r.id, stage)
+							if err != nil {
+								t.Fatalf("AdvanceWave(%d,%d): %v", r.id, stage, err)
 							}
+							r.waves[stage] = w
 						},
 					},
 					{
 						Name:   "finish",
-						Weight: 2,
+						Weight: 3,
 						When: func(s *machineState) bool {
 							for _, r := range s.live {
 								if s.allMaterialized(r) {

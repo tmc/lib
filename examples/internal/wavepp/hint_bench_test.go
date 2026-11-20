@@ -227,7 +227,14 @@ func (f *hintBenchFixture) runRadixMutexRound(concurrency, opsPerWorker int) (pr
 				f.radixMu.Lock()
 				minEp := f.totalBlocks
 				for s := range f.numStages {
-					matched, _, _ := f.trees[s].MatchPrefix(query)
+					if minEp == 0 {
+						break
+					}
+					q := query
+					if limit := minEp * f.blockSize; limit < len(q) {
+						q = q[:limit]
+					}
+					matched, _, _ := f.trees[s].MatchPrefix(q)
 					ep := matched / f.blockSize
 					if ep < minEp {
 						minEp = ep
@@ -513,7 +520,14 @@ func BenchmarkRadixMutexProbe200K(b *testing.B) {
 			fx.radixMu.Lock()
 			minEp := fx.totalBlocks
 			for s := range fx.numStages {
-				matched, _, _ := fx.trees[s].MatchPrefix(query)
+				if minEp == 0 {
+					break
+				}
+				q := query
+				if limit := minEp * fx.blockSize; limit < len(q) {
+					q = q[:limit]
+				}
+				matched, _, _ := fx.trees[s].MatchPrefix(q)
 				ep := matched / fx.blockSize
 				if ep < minEp {
 					minEp = ep

@@ -7,7 +7,7 @@ Mathlib). Toolchain: `leanprover/lean4:v4.35.0`.
 
 Claims about the Lean model are **PROVED** in Lean; claims tying the model to
 the Go implementation are **MODELED + TESTED** via 434 differential vectors
-(`TestWavePPLeanGolden`, `TestWavePPLeanLive`) and 18 AST function source pins
+(`TestWavePPLeanGolden`, `TestWavePPLeanLive`) and 19 AST function source pins
 (`TestWavePPLeanPins`).
 
 ## Files
@@ -20,7 +20,7 @@ the Go implementation are **MODELED + TESTED** via 434 differential vectors
 | `WavePP/Witness.lean` | `decide`-checked witnesses (multi-round reconciliation, worst-case `B_max + 1`, substitution + reuse, `evictTree` victim conversion, mid-wave cancel) |
 | `WavePP/Pins.lean` | `#guard_msgs` locks on theorem statements and transitive axioms |
 | `WavePPTrace.lean` | `wavepptrace` executable for differential testing against Go |
-| `pins.txt` | AST SHA-256[:8] pins of the 18 mirrored Go functions |
+| `pins.txt` | AST SHA-256[:8] pins of the 19 mirrored Go functions |
 | `mutations.tsv` | 6 Lean model mutations (all 6 break proofs/witnesses) |
 | `testdata/vectors.golden` | Checked-in Lean outputs for the 434-vector corpus |
 | `testdata/vectors.sha256` | SHA-256 of the deterministic vector corpus |
