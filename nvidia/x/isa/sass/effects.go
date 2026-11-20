@@ -809,6 +809,7 @@ const (
 // reaches each of them.
 func alignChecks(fn *Function, l ParamLayout) map[int]int {
 	checks := make(map[int]int)
+	var du []sliceRegs // of fn.Instructions, once one LOP3 needs them
 	for i, inst := range fn.Instructions {
 		op, _, _ := strings.Cut(inst.Opcode, ".")
 		if op != "LOP3" || guardNever(inst.Predicate) {
@@ -835,17 +836,27 @@ func alignChecks(fn *Function, l ParamLayout) map[int]int {
 		if mask < 0 || len(srcs) == 0 {
 			continue
 		}
-		for _, off := range sliceParams(fn.Instructions[:i], srcs, l) {
+		if du == nil {
+			du = make([]sliceRegs, len(fn.Instructions))
+			for j, inst := range fn.Instructions {
+				du[j].defs, du[j].uses = sliceDefsUses(inst)
+			}
+		}
+		for _, off := range sliceParams(fn.Instructions[:i], du[:i], srcs, l) {
 			checks[off] = max(checks[off], int(mask+1))
 		}
 	}
 	return checks
 }
 
+// sliceRegs are the registers one instruction defines and uses, as
+// [sliceDefsUses] reads them.
+type sliceRegs struct{ defs, uses []Register }
+
 // sliceParams returns the offsets of the 8-byte parameters whose low
 // words reach regs at the end of insts, following each register back to
-// its last definition.
-func sliceParams(insts []Instruction, regs []Register, l ParamLayout) []int {
+// its last definition. du[i] is sliceDefsUses(insts[i]).
+func sliceParams(insts []Instruction, du []sliceRegs, regs []Register, l ParamLayout) []int {
 	var offs []int
 	seen := make(map[int]bool)
 	type item struct {
@@ -857,14 +868,28 @@ func sliceParams(insts []Instruction, regs []Register, l ParamLayout) []int {
 	for _, r := range regs {
 		work = append(work, item{r, len(insts), 0})
 	}
+	// An item searched once at depth d reaches every parameter it can
+	// reach at a depth of d or more, and has added them already: searching
+	// it again finds nothing new. Without this the search is exponential
+	// in the depth on long arithmetic chains.
+	type key struct {
+		r   Register
+		end int
+	}
+	depth := make(map[key]int)
 	for len(work) > 0 {
 		it := work[len(work)-1]
 		work = work[:len(work)-1]
 		if it.d > 16 {
 			continue
 		}
+		k := key{it.r, it.end}
+		if d, ok := depth[k]; ok && d <= it.d {
+			continue
+		}
+		depth[k] = it.d
 		for j := it.end - 1; j >= 0; j-- {
-			defs, uses := sliceDefsUses(insts[j])
+			defs, uses := du[j].defs, du[j].uses
 			if !slices.Contains(defs, it.r) {
 				continue
 			}
