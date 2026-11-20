@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -18,8 +17,9 @@ type samplingBackend interface {
 
 // unsupported reports an error if the request sets a parameter the server
 // would otherwise ignore: a penalty, logit_bias, more than one choice, or
-// logprobs. Values that change nothing, such as presence_penalty 0,
-// repetition_penalty 1, n 1 or logprobs false, are accepted.
+// top_logprobs. Values that change nothing, such as presence_penalty 0,
+// repetition_penalty 1 or n 1, are accepted. logprobs is checked by
+// checkLogprobs.
 func (r *ChatCompletionRequest) unsupported() error {
 	var bad string
 	switch {
@@ -35,12 +35,6 @@ func (r *ChatCompletionRequest) unsupported() error {
 		bad = "n"
 	case r.TopLogprobs != nil && *r.TopLogprobs != 0:
 		bad = "top_logprobs"
-	default:
-		switch string(bytes.TrimSpace(r.Logprobs)) {
-		case "", "null", "false", "0":
-		default:
-			bad = "logprobs"
-		}
 	}
 	if bad != "" {
 		return fmt.Errorf("%s is not supported by this server; omit it", bad)

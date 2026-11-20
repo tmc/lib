@@ -185,8 +185,9 @@ func TestRequestUnsupported(t *testing.T) {
 		{`{"logit_bias":{"42":5}}`, "logit_bias"},
 		{`{"n":2}`, "n"},
 		{`{"n":0}`, "n"},
-		{`{"logprobs":true}`, "logprobs"},
-		{`{"logprobs":5}`, "logprobs"},
+		// logprobs itself is checked by checkLogprobs; see TestCompletionLogprobs.
+		{`{"logprobs":true}`, ""},
+		{`{"logprobs":5}`, ""},
 		{`{"top_logprobs":2}`, "top_logprobs"},
 	}
 	for _, tt := range tests {

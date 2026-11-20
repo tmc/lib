@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"sync"
@@ -16,11 +15,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
-)
-
-var (
-	serveLogprobMode = flag.String("serve-logprobs", "", "record the log-probability of every token the serving step draws, in mode raw (softmax at T=1) or processed (the distribution the sampler drew from); the plain bf16 and f16 serving step only")
-	serveLogprobLog  = flag.String("serve-logprob-log", "", "with -serve-logprobs, write one JSON line per output row of each step to this file")
 )
 
 // mutantLogprobRow, set only by tests, scores output row i of a step from

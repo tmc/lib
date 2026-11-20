@@ -50,7 +50,10 @@ type ChatCompletionRequest struct {
 	// Logprobs is a bool for chat completions and an int for completions.
 	Logprobs    json.RawMessage `json:"logprobs,omitempty"`
 	TopLogprobs *int            `json:"top_logprobs,omitempty"`
-	Stream      bool            `json:"stream,omitempty"`
+	// LogprobsMode is "raw" or "processed" (see -serve-logprobs); empty
+	// takes the server's mode.
+	LogprobsMode string `json:"logprobs_mode,omitempty"`
+	Stream       bool   `json:"stream,omitempty"`
 	// StreamOptions.IncludeUsage adds a final chunk carrying usage.
 	StreamOptions *StreamOptions `json:"stream_options,omitempty"`
 	// Stop ends generation at the first occurrence of any of its strings,
@@ -100,9 +103,10 @@ type Usage struct {
 
 // ChatCompletionChoice is a single generation candidate.
 type ChatCompletionChoice struct {
-	Index        int         `json:"index"`
-	Message      ChatMessage `json:"message"`
-	FinishReason string      `json:"finish_reason"`
+	Index        int             `json:"index"`
+	Message      ChatMessage     `json:"message"`
+	Logprobs     *ChoiceLogprobs `json:"logprobs,omitempty"`
+	FinishReason string          `json:"finish_reason"`
 }
 
 // NodeRouting is a legacy advisory prefill/decode role plan. It does not
@@ -170,11 +174,11 @@ type CompletionResponse struct {
 }
 
 // A CompletionChoice is one choice of a CompletionResponse. Logprobs is
-// null: the server does not report them yet.
+// null unless the request asked for logprobs.
 type CompletionChoice struct {
 	Text         string          `json:"text"`
 	Index        int             `json:"index"`
-	Logprobs     json.RawMessage `json:"logprobs"`
+	Logprobs     *ChoiceLogprobs `json:"logprobs"`
 	FinishReason string          `json:"finish_reason"`
 }
 
@@ -485,6 +489,16 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	if err == nil {
 		err = s.checkSampler(sampler, target)
 	}
+	var lpc *logprobCollector
+	if err == nil {
+		var want bool
+		if want, err = req.wantLogprobs(); err == nil && want {
+			if err = s.checkLogprobs(&req, target); err == nil && promptTokenIDs == nil {
+				err = errors.New("logprobs need the server's tokenizer to record prompt token IDs")
+			}
+			lpc = new(logprobCollector)
+		}
+	}
 	if err != nil {
 		writeInvalidRequest(w, "", err)
 		return
@@ -623,6 +637,9 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	if target.Local {
 		stop := newStopFilter(req.Stop)
 		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, phase, func(tok continuousbatch.Token) bool {
+			if lpc != nil && !lpc.add(tok) {
+				return false
+			}
 			tokenCount++
 			now := time.Now()
 			phase.token(now, false)
@@ -632,6 +649,9 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			fullText.WriteString(out)
 			return !done
 		})
+		if err == nil && lpc != nil {
+			err = lpc.err
+		}
 		phase.fail(err)
 		if err != nil {
 			writeGenerationError(w, err)
@@ -651,6 +671,15 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		tokenCount = len(result.Tokens)
 	}
 
+	var logprobs *ChoiceLogprobs
+	if lpc != nil {
+		logprobs = lpc.choice(s.tokenText, completions)
+		if err := writeLogprobRecord(lpc.record(reqID, s.cfg.Name, promptTokenIDs, sampler)); err != nil {
+			writeGenerationError(w, err)
+			return
+		}
+	}
+
 	candGen, candLabel := s.CandidateStamp()
 	w.Header().Set("Content-Type", "application/json")
 	if completions {
@@ -663,7 +692,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			TokenIDs:            tokenIDs,
 			CandidateGeneration: candGen,
 			CandidateLabel:      candLabel,
-			Choices:             []CompletionChoice{{Text: fullText.String(), FinishReason: finishReason(stopped, tokenCount, maxTokens)}},
+			Choices:             []CompletionChoice{{Text: fullText.String(), Logprobs: logprobs, FinishReason: finishReason(stopped, tokenCount, maxTokens)}},
 			Usage:               Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount},
 		})
 		return
@@ -684,6 +713,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 					Role:    "assistant",
 					Content: fullText.String(),
 				},
+				Logprobs:     logprobs,
 				FinishReason: finishReason(stopped, tokenCount, maxTokens),
 			},
 		},
