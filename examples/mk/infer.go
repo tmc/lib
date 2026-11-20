@@ -971,22 +971,30 @@ func (m *CheckpointModel) Close() error {
 // slice bindings, streams rank-owned weights via StagingRing, and initializes
 // a CheckpointModel.
 func LoadCheckpointDirectory(dir string) (*CheckpointModel, error) {
-	return LoadCheckpointDirectorySharded(dir, 0, 1)
+	return LoadCheckpointDirectorySharded(dir, nil, 0, 1)
 }
 
 // LoadCheckpointDirectorySharded loads a model directory for a specific Expert Parallel
-// rank epRank out of epDegree.
-func LoadCheckpointDirectorySharded(dir string, epRank, epDegree int) (*CheckpointModel, error) {
+// rank epRank out of epDegree. The model executes topology t, or
+// dir/config.json when t is nil; t is not modified.
+func LoadCheckpointDirectorySharded(dir string, t *Topology, epRank, epDegree int) (*CheckpointModel, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("load checkpoint directory: empty path")
 	}
-	cfgPath := filepath.Join(dir, "config.json")
-	topo, err := LoadTopologyFile(cfgPath)
-	if err != nil {
-		return nil, fmt.Errorf("load checkpoint config: %w", err)
+	if t == nil {
+		var err error
+		if t, err = LoadCheckpointTopology(dir, ""); err != nil {
+			return nil, err
+		}
 	}
-	if err := topo.Validate(); err != nil {
+	if err := t.Validate(); err != nil {
 		return nil, fmt.Errorf("validate checkpoint topology: %w", err)
+	}
+	topo := new(Topology)
+	*topo = *t
+	if t.Quant != nil {
+		q := *t.Quant
+		topo.Quant = &q
 	}
 
 	rawHeaders, err := checkpointRawHeaders(dir)
@@ -1371,7 +1379,7 @@ func (m *CheckpointModel) Infer(req InferRequest) (*InferResult, error) {
 		if maxSeq < 2048 {
 			maxSeq = 2048
 		}
-		if step, stepErr := NewCheckpointServeStep(m.Dir, 1, maxSeq); stepErr == nil {
+		if step, stepErr := NewCheckpointServeStep(m.Dir, m.Topology, 1, maxSeq); stepErr == nil {
 			defer func() {
 				if closeErr := step.Close(); closeErr != nil {
 					return
@@ -2014,6 +2022,7 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 
 	modelDir := fs.String("model", "", "path to safetensors checkpoint directory")
+	configPath := fs.String("config", "", "path to topology JSON or model config.json that replaces the checkpoint's config.json")
 	preset := fs.String("preset", "small", "topology preset when synthesizing checkpoint directory")
 	prompt := fs.String("prompt", "Hello world", "input text prompt to tokenize and complete")
 	maxTokens := fs.Int("max-tokens", 16, "number of new tokens to generate")
@@ -2076,7 +2085,14 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	ckpt, err := LoadCheckpointDirectorySharded(targetDir, *epRank, *epDegree)
+	var topo *Topology
+	if strings.TrimSpace(*configPath) != "" {
+		var err error
+		if topo, err = LoadCheckpointTopology(targetDir, *configPath); err != nil {
+			return err
+		}
+	}
+	ckpt, err := LoadCheckpointDirectorySharded(targetDir, topo, *epRank, *epDegree)
 	if err != nil {
 		return err
 	}

@@ -138,7 +138,7 @@ func testNativeServeAttention(t *testing.T, maxSeq int, plans []int) {
 	const qHeads, kvHeads, hd = 8, 1, 128
 	dir := t.TempDir()
 	writeAttentionCheckpoint(t, dir, qHeads, kvHeads, hd, maxSeq)
-	s, err := NewCheckpointServeStep(dir, 1, maxSeq)
+	s, err := NewCheckpointServeStep(dir, mustCheckpointTopology(t, dir), 1, maxSeq)
 	if err != nil {
 		t.Fatalf("NewCheckpointServeStep: %v", err)
 	}

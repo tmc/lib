@@ -288,21 +288,27 @@ type CheckpointServeStep struct {
 	canaryFault     bool
 }
 
-// NewCheckpointServeStep loads a real checkpoint directory onto CUDA device 0
-// in bfloat16 and initializes the cuBLASLt + NVRTC serving step for up to slots
-// concurrent sequences and maxSeqLen positions.
-func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServeStep, err error) {
+// NewCheckpointServeStep loads the weights of checkpoint directory dir
+// onto CUDA device 0 in bfloat16 and initializes the cuBLASLt + NVRTC
+// serving step for up to slots concurrent sequences and maxSeqLen
+// positions. The step executes topology t, not dir/config.json; see
+// [LoadCheckpointTopology]. It refuses a topology its fixed device body
+// cannot run, naming the field, and t is not modified.
+func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *CheckpointServeStep, err error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("checkpoint serve step: empty checkpoint directory")
 	}
-	cfgPath := filepath.Join(dir, "config.json")
-	topo, err := LoadTopologyFile(cfgPath)
-	if err != nil {
-		return nil, fmt.Errorf("checkpoint serve step load config: %w", err)
+	if t == nil {
+		return nil, errors.New("checkpoint serve step: nil topology")
 	}
-	if err := topo.Validate(); err != nil {
+	if err := t.Validate(); err != nil {
 		return nil, fmt.Errorf("checkpoint serve step validate topology: %w", err)
 	}
+	if err := checkServeStepTopology(t); err != nil {
+		return nil, fmt.Errorf("checkpoint serve step: unsupported topology: %w", err)
+	}
+	topo := new(Topology)
+	*topo = *t
 	if maxSeqLen <= 0 {
 		maxSeqLen = topo.MaxSeqLen
 		if maxSeqLen <= 0 || maxSeqLen > defaultServeMaxSeqLen {
@@ -317,14 +323,6 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 	}
 
 	hd := topo.HeadDim
-	group := 0
-	if topo.NumKeyValueHeads > 0 {
-		group = topo.NumAttentionHeads / topo.NumKeyValueHeads
-	}
-	if hd <= 0 || hd > 128 || hd%8 != 0 || group < 1 || group > 8 || group*topo.NumKeyValueHeads != topo.NumAttentionHeads {
-		return nil, fmt.Errorf("checkpoint serve step: unsupported attention shape: %d heads, %d kv heads, head dim %d",
-			topo.NumAttentionHeads, topo.NumKeyValueHeads, hd)
-	}
 
 	invFreq, err := topo.RopeInvFreq()
 	if err != nil {

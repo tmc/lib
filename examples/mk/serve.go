@@ -681,18 +681,22 @@ type GenerateResponse struct {
 
 // BatchEngineConfig configures the continuous-batching scheduler and prefix cache.
 type BatchEngineConfig struct {
-	Topology          *Topology
-	CheckpointDir     string
-	MaxSeqLen         int
-	MaxBatchSize      int
-	PrefillChunkSize  int
-	PageTokens        int
-	MaxCachePages     int
-	DefaultSpecDraftK int
-	CoalesceWindow    time.Duration
-	StepDelay         time.Duration
-	ExecutionMode     ExecutionMode
-	RequireNative     bool
+	Topology      *Topology
+	CheckpointDir string
+	// CheckpointTopology is the topology the CheckpointDir weights execute
+	// under. Nil means CheckpointDir/config.json. Once the checkpoint is
+	// bound, Topology is replaced by it.
+	CheckpointTopology *Topology
+	MaxSeqLen          int
+	MaxBatchSize       int
+	PrefillChunkSize   int
+	PageTokens         int
+	MaxCachePages      int
+	DefaultSpecDraftK  int
+	CoalesceWindow     time.Duration
+	StepDelay          time.Duration
+	ExecutionMode      ExecutionMode
+	RequireNative      bool
 }
 
 // DefaultBatchEngineConfig returns a standard continuous-batching engine configuration.
@@ -857,9 +861,10 @@ func (e *BatchEngine) BindSelectedPolicy(pol *SelectedExecutionPolicy) error {
 	return nil
 }
 
-// BindCheckpointDirectory loads a real checkpoint directory into a bfloat16
-// GPU CheckpointServeStep and binds it to the BatchEngine.
-func (e *BatchEngine) BindCheckpointDirectory(dir string, maxSeqLen int) error {
+// BindCheckpointDirectory loads the weights of checkpoint directory dir
+// into a bfloat16 GPU CheckpointServeStep that executes topology t, and
+// binds it to the BatchEngine.
+func (e *BatchEngine) BindCheckpointDirectory(dir string, t *Topology, maxSeqLen int) error {
 	if e == nil {
 		return errors.New("batch engine: nil engine")
 	}
@@ -867,7 +872,7 @@ func (e *BatchEngine) BindCheckpointDirectory(dir string, maxSeqLen int) error {
 	if slots < 16 {
 		slots = 16
 	}
-	step, err := NewCheckpointServeStep(dir, slots, maxSeqLen)
+	step, err := NewCheckpointServeStep(dir, t, slots, maxSeqLen)
 	if err != nil {
 		return err
 	}
@@ -1049,7 +1054,14 @@ func NewBatchEngine(cfg BatchEngineConfig) (*BatchEngine, error) {
 		hostWeightsDigest: computeHostTopologyWeightsDigest(cfg.Topology),
 	}
 	if strings.TrimSpace(cfg.CheckpointDir) != "" {
-		if err := eng.BindCheckpointDirectory(cfg.CheckpointDir, cfg.MaxSeqLen); err != nil {
+		t := cfg.CheckpointTopology
+		if t == nil {
+			var err error
+			if t, err = LoadCheckpointTopology(cfg.CheckpointDir, ""); err != nil {
+				return nil, err
+			}
+		}
+		if err := eng.BindCheckpointDirectory(cfg.CheckpointDir, t, cfg.MaxSeqLen); err != nil {
 			return nil, err
 		}
 	}
@@ -2586,7 +2598,7 @@ func runServeCmd(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 
 	preset := fs.String("preset", "small", "structural topology preset (small, medium, extended)")
-	configPath := fs.String("config", "", "optional path to topology config.json")
+	configPath := fs.String("config", "", "path to topology JSON or model config.json; with -checkpoint it replaces the checkpoint's config.json")
 	checkpointDir := fs.String("checkpoint", "", "path to real model checkpoint directory for GPU serving")
 	modelDir := fs.String("model", "", "alias for -checkpoint")
 	maxSeqLen := fs.Int("max-seq-len", 2048, "maximum sequence length for GPU KV cache slots")
@@ -2611,8 +2623,8 @@ func runServeCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	var topo *Topology
 	var err error
-	if ckptDir != "" && *configPath == "" {
-		topo, err = ResolveTopology(ckptDir+"/config.json", *preset)
+	if ckptDir != "" {
+		topo, err = LoadCheckpointTopology(ckptDir, *configPath)
 	} else {
 		topo, err = ResolveTopology(*configPath, *preset)
 	}
@@ -2659,6 +2671,9 @@ func runServeCmd(args []string, stdout, stderr io.Writer) error {
 
 	engCfg := DefaultBatchEngineConfig(topo)
 	engCfg.CheckpointDir = ckptDir
+	if ckptDir != "" {
+		engCfg.CheckpointTopology = topo
+	}
 	engCfg.MaxSeqLen = *maxSeqLen
 	engCfg.MaxBatchSize = *maxBatch
 	if ckptDir != "" && !hasFlag(args, "-max-batch") && !hasFlag(args, "--max-batch") {

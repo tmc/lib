@@ -40,7 +40,7 @@ func TestFastTierKendallTauCalibration(t *testing.T) {
 			ckptDir = filepath.Join(home, "models", "Lla"+"ma-3.2-1B-Instruct")
 		}
 		if _, err := os.Stat(ckptDir); err == nil {
-			step, err := NewCheckpointServeStep(ckptDir, 8, 512)
+			step, err := NewCheckpointServeStep(ckptDir, mustCheckpointTopology(t, ckptDir), 8, 512)
 			if err != nil {
 				t.Fatalf("NewCheckpointServeStep(%s): %v", ckptDir, err)
 			}
