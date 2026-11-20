@@ -85,3 +85,32 @@ func ExampleMeasuredLatencies() {
 	// Output:
 	// LDG=37 sm_90a_pending=true
 }
+
+func ExampleDecodeCUBINFunction() {
+	raw, err := os.ReadFile("testdata/effects-sm90.cubin.hex")
+	if err != nil {
+		panic(err)
+	}
+	cubin, err := hex.DecodeString(strings.Join(strings.Fields(string(raw)), ""))
+	if err != nil {
+		panic(err)
+	}
+	// Only fill is decoded, however many kernels the cubin holds.
+	// Without native tables, NvdisasmSource.DisassembleFunction lists the
+	// one kernel through nvdisasm; this example reads a listing instead.
+	dis, err := sass.DecodeCUBINFunction(cubin, "fill")
+	if errors.Is(err, sass.ErrNoISATables) {
+		sidecar, sErr := os.ReadFile("testdata/effects-sm90.sass")
+		if sErr != nil {
+			panic(sErr)
+		}
+		dis, err = sass.Parse(bytes.NewReader(sidecar))
+	}
+	if err != nil {
+		panic(err)
+	}
+	fn := dis.Function("fill")
+	fmt.Printf("kernel=%s first=%s\n", fn.Name, fn.Instructions[0].Opcode)
+	// Output:
+	// kernel=fill first=LDC
+}

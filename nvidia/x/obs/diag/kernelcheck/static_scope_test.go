@@ -82,9 +82,7 @@ func TestCheckStaticOutputBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sass.DecodeCUBIN(cubin); err == nil {
-		t.Skip("native tables present: nvdisasm is not run")
-	}
+	kernelcheck.WithoutNativeDecode(t)
 	c := kernelcheck.Checker{Disassembler: sass.Disassembler{MaxOutputBytes: 1}}
 	_, err = c.CheckStatic(cubin, "", "scale4", kernelcheck.DefaultLaunchParams().LaunchContract())
 	if !errors.Is(err, sass.ErrOutputLimit) || !strings.Contains(err.Error(), "output budget") {

@@ -2,7 +2,9 @@ package kernelcheck_test
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
@@ -29,4 +31,18 @@ func ExampleCheckStaticFiles() {
 	fmt.Println(res.Kernel, res.Target, res.Facts.EncodingsVerified, res.Facts.ContractComplete, res.Facts.LaunchOK)
 	// Output:
 	// addk sm_121a true true true
+}
+
+func ExampleChecker() {
+	const cubinPath = "../../../isa/sass/testdata/roundtrip/sm121a-roundtrip.cubin.hex"
+	// A Checker bounds the disassembler it may run; the zero Checker uses
+	// the default budget.
+	c := kernelcheck.Checker{Disassembler: sass.Disassembler{MaxOutputBytes: 64 << 20, Timeout: time.Minute}}
+	_, res, err := c.CheckStaticFiles(cubinPath, "", "addk", kernelcheck.DefaultLaunchParams().LaunchContract())
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(res.Kernel, res.Facts.ContractComplete)
+	// Output:
+	// addk true
 }

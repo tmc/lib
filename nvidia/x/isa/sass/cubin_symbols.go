@@ -33,6 +33,31 @@ func (im *CubinImage) Symbols(name string) ([]CubinSymbol, error) {
 	if name == "" || len(name) > 4096 || !utf8.ValidString(name) {
 		return nil, fmt.Errorf("invalid symbol name")
 	}
+	symbols, err := im.symbols()
+	if err != nil {
+		return nil, err
+	}
+	var out []CubinSymbol
+	for _, s := range symbols {
+		if s.Name != name {
+			continue
+		}
+		if len(out) == 1024 {
+			return nil, fmt.Errorf("excessive matching symbols")
+		}
+		section := ""
+		if s.Section != elf.SHN_UNDEF && s.Section < elf.SHN_LORESERVE {
+			section = im.file.Sections[s.Section].Name
+		}
+		out = append(out, CubinSymbol{s.Name, elf.ST_TYPE(s.Info), elf.ST_BIND(s.Info), s.Section, section, s.Value, s.Size})
+	}
+	return out, nil
+}
+
+// symbols returns the entries of im's symbol table after the checks
+// [CubinImage.Symbols] documents, in table order, without the null entry.
+// Every section index below SHN_LORESERVE names a section of im.
+func (im *CubinImage) symbols() ([]elf.Symbol, error) {
 	if im == nil || im.file == nil {
 		return nil, fmt.Errorf("nil cubin image")
 	}
@@ -108,7 +133,6 @@ func (im *CubinImage) Symbols(name string) ([]CubinSymbol, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cubin symbols: %w", err)
 	}
-	var out []CubinSymbol
 	for _, s := range symbols {
 		if len(s.Name) > 4096 {
 			return nil, fmt.Errorf("excessive symbol name")
@@ -116,25 +140,16 @@ func (im *CubinImage) Symbols(name string) ([]CubinSymbol, error) {
 		if s.Section == elf.SHN_XINDEX {
 			return nil, fmt.Errorf("unsupported extended symbol section")
 		}
-		section := ""
 		if s.Section != elf.SHN_UNDEF && s.Section < elf.SHN_LORESERVE {
 			if int(s.Section) >= len(im.file.Sections) {
 				return nil, fmt.Errorf("invalid symbol section")
 			}
-			section = im.file.Sections[s.Section].Name
-			if len(section) > 4096 {
+			if len(im.file.Sections[s.Section].Name) > 4096 {
 				return nil, fmt.Errorf("excessive section name")
 			}
 		}
-		if s.Name != name {
-			continue
-		}
-		if len(out) == 1024 {
-			return nil, fmt.Errorf("excessive matching symbols")
-		}
-		out = append(out, CubinSymbol{s.Name, elf.ST_TYPE(s.Info), elf.ST_BIND(s.Info), s.Section, section, s.Value, s.Size})
 	}
-	return out, nil
+	return symbols, nil
 }
 
 // FunctionIndex returns the symbol-table index of the function symbol name
@@ -142,20 +157,19 @@ func (im *CubinImage) Symbols(name string) ([]CubinSymbol, error) {
 // selects (see [Options.Functions]). It is an error if there is no such
 // symbol or more than one.
 func (im *CubinImage) FunctionIndex(name string) (int, error) {
-	// Symbols validates the table and string table; it bounds the scan below.
-	if _, err := im.Symbols(name); err != nil {
-		return 0, err
+	if name == "" || len(name) > 4096 || !utf8.ValidString(name) {
+		return 0, fmt.Errorf("invalid symbol name")
 	}
-	symbols, err := im.file.Symbols()
+	symbols, err := im.symbols()
 	if err != nil {
-		return 0, fmt.Errorf("cubin symbols: %w", err)
+		return 0, err
 	}
 	idx := -1
 	for i, s := range symbols {
 		if s.Name != name || elf.ST_TYPE(s.Info) != elf.STT_FUNC {
 			continue
 		}
-		if s.Section == elf.SHN_UNDEF || s.Section >= elf.SHN_LORESERVE || int(s.Section) >= len(im.file.Sections) || im.file.Sections[s.Section].Name != ".text."+name {
+		if s.Section == elf.SHN_UNDEF || s.Section >= elf.SHN_LORESERVE || im.file.Sections[s.Section].Name != ".text."+name {
 			continue
 		}
 		if idx >= 0 {

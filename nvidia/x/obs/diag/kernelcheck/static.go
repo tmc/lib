@@ -65,6 +65,10 @@ func (c Checker) CheckStaticFiles(cubinPath, sassPath, kernel string, launch rec
 	return cubin, res, nil
 }
 
+// decodeFunction decodes one kernel natively. Tests replace it to reach
+// the nvdisasm path on a host with native ISA tables.
+var decodeFunction = sass.DecodeCUBINFunction
+
 // CheckStatic verifies cubin's ELF .nv.info kernel entry, 16-byte instruction
 // encodings, 6-clause SASS effect contract, EIATTR_REQNTID block shape, pointer
 // alignment at launch.ParamOffset, planted 4-byte misalignment control, and
@@ -121,7 +125,7 @@ func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launc
 			return nil, fmt.Errorf("parse sass listing: %w", err)
 		}
 	} else {
-		dis, err = sass.DecodeCUBINFunction(cubin, k.Name)
+		dis, err = decodeFunction(cubin, k.Name)
 		if errors.Is(err, cuda.ErrUnsupported) {
 			dis, err = sass.NvdisasmSource{Disassembler: c.Disassembler}.DisassembleFunction(cubin, k.Name)
 		}
