@@ -706,6 +706,10 @@ type ReceiptConfig struct {
 	Seed       uint64
 	ToolName   string
 	ToolPath   string
+
+	// Static runs the static checks; its zero value uses the default
+	// tool output budget.
+	Static Checker
 }
 
 func resolveToolIdentity(toolName, toolPath string) (string, string, error) {
@@ -747,7 +751,7 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 	baseLC := cfg.BaseLaunch.LaunchContract()
 	candLC := cfg.CandLaunch.LaunchContract()
 
-	baseCubin, baseStatic, err := CheckStaticFiles(cfg.BasePath, cfg.BaseSASS, cfg.Kernel, baseLC)
+	baseCubin, baseStatic, err := cfg.Static.CheckStaticFiles(cfg.BasePath, cfg.BaseSASS, cfg.Kernel, baseLC)
 	if err != nil {
 		return nil, fmt.Errorf("baseline static check: %w", err)
 	}
@@ -756,7 +760,7 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 	}
 	baseLC.Args = baseStatic.Args
 
-	candCubin, candStatic, err := CheckStaticFiles(cfg.CandPath, cfg.CandSASS, cfg.Kernel, candLC)
+	candCubin, candStatic, err := cfg.Static.CheckStaticFiles(cfg.CandPath, cfg.CandSASS, cfg.Kernel, candLC)
 	if err != nil {
 		return nil, fmt.Errorf("candidate static check: %w", err)
 	}
@@ -887,6 +891,10 @@ type VerifierRunner struct {
 	StaticOnly bool
 	BaseSASS   string
 	CandSASS   string
+
+	// Static runs the static checks; its zero value uses the default
+	// tool output budget.
+	Static Checker
 }
 
 // RunStatic re-evaluates static ELF/SASS contracts on baseCubin and candCubin.
@@ -907,11 +915,11 @@ func (vr VerifierRunner) RunStatic(_ context.Context, r *receipt.Receipt, baseCu
 		candText = string(raw)
 	}
 
-	baseRes, err := CheckStatic(baseCubin, baseText, r.Baseline.Kernel, r.Baseline.Launch)
+	baseRes, err := vr.Static.CheckStatic(baseCubin, baseText, r.Baseline.Kernel, r.Baseline.Launch)
 	if err != nil {
 		return nil, fmt.Errorf("baseline static check: %w", err)
 	}
-	candRes, err := CheckStatic(candCubin, candText, r.Candidate.Kernel, r.Candidate.Launch)
+	candRes, err := vr.Static.CheckStatic(candCubin, candText, r.Candidate.Kernel, r.Candidate.Launch)
 	if err != nil {
 		return nil, fmt.Errorf("candidate static check: %w", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
@@ -33,6 +34,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "emit verification report as JSON")
 	baseScores := fs.String("base-scores", "", "baseline per-item score `file` (JSONL) named by the receipt's quality section")
 	candScores := fs.String("cand-scores", "", "candidate per-item score `file` (JSONL) named by the receipt's quality section")
+	toolOutputBytes := fs.Int64("tool-output-bytes", 0, "most `bytes` nvdisasm may write in one static check (0: 256 MiB)")
+	toolTimeout := fs.Duration("tool-timeout", 0, "longest one nvdisasm run may take (0: 1m)")
 
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-json] [-base-scores file -cand-scores file] <receipt.json>")
@@ -50,6 +53,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if *toolOutputBytes < 0 || *toolTimeout < 0 {
+		fmt.Fprintln(stderr, "cudabin verify: -tool-output-bytes and -tool-timeout must not be negative")
+		return 2
+	}
 	receiptPath := fs.Arg(0)
 	rawReceipt, err := os.ReadFile(receiptPath)
 	if err != nil {
@@ -78,6 +85,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		StaticOnly: *staticOnly,
 		BaseSASS:   kernelcheck.ResolveSASSSidecar(basePath, *baseSASS),
 		CandSASS:   kernelcheck.ResolveSASSSidecar(candPath, *candSASS),
+		Static: kernelcheck.Checker{Disassembler: sass.Disassembler{
+			MaxOutputBytes: *toolOutputBytes,
+			Timeout:        *toolTimeout,
+		}},
 	}
 	if (*baseScores == "") != (*candScores == "") {
 		fmt.Fprintln(stderr, "cudabin verify: -base-scores and -cand-scores go together")
@@ -111,6 +122,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	} else {
 		printText(stdout, rep)
+		if *toolOutputBytes != 0 || *toolTimeout != 0 {
+			// Zero means the default (256 MiB, 1m), as in cudatool.Limits.
+			fmt.Fprintf(stdout, "tool limits: output_bytes=%d timeout=%v (0 = default)\n", *toolOutputBytes, *toolTimeout)
+		}
 	}
 
 	if !rep.Agree {

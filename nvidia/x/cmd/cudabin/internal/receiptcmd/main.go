@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
@@ -44,6 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	minSpeedup := fs.Float64("min-speedup", 1.02, "required lower bound of 95% speedup interval")
 	seed := fs.Uint64("seed", 1, "seed for inputs, trial order, and bootstrap")
 	outPath := fs.String("out", "", "write receipt JSON to `file` (default: stdout)")
+	toolOutputBytes := fs.Int64("tool-output-bytes", 0, "most `bytes` nvdisasm may write in one static check (0: 256 MiB)")
+	toolTimeout := fs.Duration("tool-timeout", 0, "longest one nvdisasm run may take (0: 1m)")
 
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: cudabin receipt -base base.cubin.hex -cand cand.cubin.hex [flags]")
@@ -62,6 +65,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if *base == "" || *cand == "" {
 		fmt.Fprintln(stderr, "cudabin receipt: -base and -cand are required")
+		return 2
+	}
+	if *toolOutputBytes < 0 || *toolTimeout < 0 {
+		fmt.Fprintln(stderr, "cudabin receipt: -tool-output-bytes and -tool-timeout must not be negative")
 		return 2
 	}
 
@@ -136,6 +143,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		MinSpeedup: *minSpeedup,
 		Seed:       *seed,
 		ToolName:   "cudabin",
+		Static: kernelcheck.Checker{Disassembler: sass.Disassembler{
+			MaxOutputBytes: *toolOutputBytes,
+			Timeout:        *toolTimeout,
+		}},
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "cudabin receipt: %v\n", err)
