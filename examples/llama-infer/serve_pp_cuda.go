@@ -93,6 +93,11 @@ type servePPHandoff struct {
 	// skipWaitMutant, set only by tests, omits dst.stream.WaitEvent(event)
 	// so a delay-injected producer stream races with the consumer's copy.
 	skipWaitMutant bool
+	// handoffBF16Trunc and handoffScale, set only by tests, perturb the
+	// transferred float32 hidden state on a synchronized host staging path to
+	// measure logits-fidelity gate detection power.
+	handoffBF16Trunc bool
+	handoffScale     float64
 }
 
 func newServePPHandoff(src, dst *serveStep) (*servePPHandoff, error) {
@@ -148,6 +153,34 @@ func (h *servePPHandoff) enqueue(rows int) error {
 		return h.event.Record(h.src.stream)
 	}); err != nil {
 		return fmt.Errorf("serve pp handoff: record event: %w", err)
+	}
+	if h.handoffBF16Trunc || h.handoffScale != 0 {
+		buf := make([]float32, n)
+		if err := h.src.dev.WithContext(func() error {
+			if err := h.src.stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			return h.src.x.Slice(0, n).CopyToHost(buf)
+		}); err != nil {
+			return fmt.Errorf("serve pp handoff: fault copy to host: %w", err)
+		}
+		if h.handoffBF16Trunc {
+			bf16TruncFloat32Slice(buf)
+		}
+		if h.handoffScale != 0 {
+			scaleFloat32Slice(buf, 1+h.handoffScale)
+		}
+		return h.dst.dev.WithContext(func() error {
+			if !h.skipWaitMutant {
+				if err := h.dst.stream.WaitEvent(h.event); err != nil {
+					return fmt.Errorf("serve pp handoff: wait event: %w", err)
+				}
+			}
+			if err := h.dst.stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			return h.dst.x.Slice(0, n).CopyFromHost(buf)
+		})
 	}
 	return h.dst.dev.WithContext(func() error {
 		if !h.skipWaitMutant {
@@ -312,6 +345,22 @@ func (pp *servePPStep) setStageDelay(stage int, d time.Duration) error {
 func (pp *servePPStep) setSkipWaitMutant(skip bool) {
 	for _, ho := range pp.handoffs {
 		ho.skipWaitMutant = skip
+	}
+}
+
+// setHandoffBF16Trunc toggles bfloat16 residual-stream truncation on all
+// hand-offs, for logits-fidelity fault testing.
+func (pp *servePPStep) setHandoffBF16Trunc(on bool) {
+	for _, ho := range pp.handoffs {
+		ho.handoffBF16Trunc = on
+	}
+}
+
+// setHandoffScale sets a multiplicative perturbation (1+e) on all hand-offs,
+// for logits-fidelity detection-power measurement. Zero disables it.
+func (pp *servePPStep) setHandoffScale(e float64) {
+	for _, ho := range pp.handoffs {
+		ho.handoffScale = e
 	}
 }
 

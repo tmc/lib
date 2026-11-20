@@ -48,9 +48,10 @@ type servePPWavePP struct {
 	numStages  int
 	debugCheck bool
 
-	mu           sync.Mutex
-	reqs         map[int64]*servePPWavePPReq
-	invariantErr error
+	mu                  sync.Mutex
+	reqs                map[int64]*servePPWavePPReq
+	invariantErr        error
+	restoreOffsetMutant int // set only by tests: shifts last stage's restored pool block indices
 
 	hitsTokens     atomic.Uint64
 	totalTokens    atomic.Uint64
@@ -153,9 +154,18 @@ func (w *servePPWavePP) preparePrompt(reqID int64, slot int, tokens []int32) (ca
 			return 0, nil, err
 		}
 		if adm.Endpoint > 0 {
+			totalBlocks := w.coord.Allocator(s).TotalBlocks()
+			offset := 0
+			if s == w.numStages-1 && w.restoreOffsetMutant != 0 && totalBlocks > 0 {
+				offset = w.restoreOffsetMutant
+			}
 			pairs := make([]int32, 0, 2*adm.Endpoint)
 			for b := range adm.Endpoint {
-				pairs = append(pairs, int32(b), int32(tbl[b]))
+				poolBlk := tbl[b]
+				if offset != 0 {
+					poolBlk = shiftPoolBlock(poolBlk, offset, totalBlocks)
+				}
+				pairs = append(pairs, int32(b), int32(poolBlk))
 			}
 			restorePairs[s] = pairs
 		}
