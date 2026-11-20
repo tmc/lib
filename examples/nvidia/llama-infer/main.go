@@ -291,6 +291,18 @@ func run() (rerr error) {
 		}
 	}
 
+	if *logitsOutFlag == "" && *logitsRefFlag {
+		return errors.New("-logits-ref needs -logits-out")
+	}
+	if *logitsRefFlag {
+		if weights == nil {
+			if weights, _, err = loadWeights(effectivePath); err != nil {
+				return err
+			}
+		}
+		return writeRefLogits(weights, cfg, promptTokens)
+	}
+
 	fmt.Printf("\n=== Tensor LLM Inference Engine ===\n")
 	fmt.Printf("Tokenizer : %s\n", tokType)
 	fmt.Printf("Prompt    : %q\n", *promptFlag)
@@ -757,6 +769,9 @@ func runGPUInference(
 	if tpd != nil {
 		forward = func(tok int32, pos int) (int32, error) { return tpd.step(tok, pos, cfg.MaxSeqLen) }
 		prefill = forward
+	}
+	if *logitsOutFlag != "" {
+		return writeGPULogits(promptTokens, cfg.VocabSize, scratch, dg, forward)
 	}
 	if gm.eg != nil && gm.eg.pf != nil {
 		// The batched prefill runs the whole prompt when its last token
