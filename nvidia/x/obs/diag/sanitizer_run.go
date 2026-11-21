@@ -107,9 +107,10 @@ type Result struct {
 	// compute-sanitizer executable.
 	Args []string
 
-	// ExitCode is the process exit status, or -1 if the process never ran
-	// or was killed by a signal. It is retained for diagnosis; it is not
-	// the verdict.
+	// ExitCode is the process exit status, or -1 if it is unknown: the
+	// process never ran, was killed by a signal, or was abandoned before
+	// waiting on it finished. It is retained for diagnosis; it is not the
+	// verdict.
 	ExitCode int
 
 	// ErrorExitCode is the --error-exitcode value that was passed. It is
@@ -250,7 +251,9 @@ func RunSanitizer(ctx context.Context, cfg Config, prog string, args ...string) 
 		}
 	}
 
-	if cmd.ProcessState != nil {
+	// An abandoned process is still being waited on, and Wait sets
+	// ProcessState if it ever returns, so its exit status stays unknown.
+	if !errors.Is(runErr, errAbandoned) && cmd.ProcessState != nil {
 		res.ExitCode = cmd.ProcessState.ExitCode()
 	}
 
@@ -269,6 +272,11 @@ type processCleanup interface {
 
 // runContext bounds cmd with ctx and cleans up its process group when the
 // run ends. WaitDelay also bounds pipes kept open after the leader exits.
+//
+// If the error wraps errAbandoned, cmd.Wait is still running in another
+// goroutine: it may yet set cmd.ProcessState and write to cmd.Stdout and
+// cmd.Stderr. The caller must not read ProcessState, and must read the
+// output only through writers that synchronize with those writes.
 func runContext(ctx context.Context, cmd *exec.Cmd) error {
 	return runContextWithStart(ctx, cmd, func(cmd *exec.Cmd) (processCleanup, error) {
 		return startGroup(cmd)

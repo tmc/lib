@@ -126,6 +126,9 @@ func testExpiredContextKillsDescendant(t *testing.T) {
 	if res.Outcome != OutcomeToolFailure || !errors.Is(res.Err, ErrTimeout) {
 		t.Errorf("timeout result = %v, %v", res.Outcome, res.Err)
 	}
+	if errors.Is(err, errAbandoned) {
+		t.Fatal("parent was abandoned; its state is still being written")
+	}
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 0 {
 		t.Errorf("parent state = %v, want clean exit", cmd.ProcessState)
 	}

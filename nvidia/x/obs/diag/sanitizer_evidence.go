@@ -45,6 +45,11 @@ func (e *outputEvidence) write(p []byte) {
 }
 
 func (r *Result) checkEvidence(stdout, stderr *capBuffer) {
+	// An abandoned run's copying goroutines may still be writing.
+	stdout.mu.Lock()
+	defer stdout.mu.Unlock()
+	stderr.mu.Lock()
+	defer stderr.mu.Unlock()
 	boundary := stdout.evidence.tail + "\n" + stderr.evidence.head
 	found := func(s string) bool {
 		return stdout.evidence.found[s] || stderr.evidence.found[s] || strings.Contains(boundary, s)

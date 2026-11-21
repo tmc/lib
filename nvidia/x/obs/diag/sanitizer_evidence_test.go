@@ -3,6 +3,7 @@ package diag
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOutputEvidenceChunks(t *testing.T) {
@@ -54,4 +55,33 @@ func TestOutputEvidenceChunks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCheckEvidenceConcurrentWrite checks evidence while output is still
+// being copied, as after an abandoned run whose Wait has not returned.
+// Under -race it fails if checkEvidence reads without the buffers' locks.
+func TestCheckEvidenceConcurrentWrite(t *testing.T) {
+	cfg := Config{RequireOutput: []string{"needle"}, ForbidOutput: []string{"bad"}}
+	stdout := &capBuffer{limit: 16, evidence: newOutputEvidence(cfg)}
+	stderr := &capBuffer{limit: 16, evidence: newOutputEvidence(cfg)}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			stdout.Write([]byte("needle and more"))
+			stderr.Write([]byte("bad and more"))
+		}
+	}()
+	for end := time.Now().Add(50 * time.Millisecond); time.Now().Before(end); {
+		r := &Result{Config: cfg}
+		r.checkEvidence(stdout, stderr)
+	}
+	close(done)
+	<-stopped
 }

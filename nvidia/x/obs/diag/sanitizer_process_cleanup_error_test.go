@@ -78,7 +78,7 @@ func TestProcessKillFailure(t *testing.T) {
 	if !errors.Is(err, fault) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v, want kill failure and cancellation", err)
 	}
-	if cmd.ProcessState == nil {
+	if errors.Is(err, errAbandoned) || cmd.ProcessState == nil {
 		t.Fatal("process was not reaped")
 	}
 }

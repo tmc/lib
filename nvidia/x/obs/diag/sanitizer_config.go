@@ -220,7 +220,8 @@ type Config struct {
 
 	// Stdout and Stderr, when non-nil, receive a copy of the application's
 	// output as it is produced. A bounded copy is retained on the [Result]
-	// regardless.
+	// regardless. If a killed process is abandoned unreaped, they may still
+	// be written after [RunSanitizer] returns.
 	Stdout, Stderr io.Writer
 
 	// RequireOutput lists substrings that must appear in the application's
