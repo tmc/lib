@@ -224,6 +224,10 @@ type buildError struct {
 func (e *buildError) Error() string { return e.err.Error() + ": " + e.out }
 
 func TestMain(m *testing.M) {
+	if mode := os.Getenv(quarantineFakeEnv); mode != "" {
+		fakeQuarantineChild(mode)
+	}
+	ServeQuarantine()
 	if os.Getenv(selfTestEnv) != "" {
 		// This process stands in for a package that runs its own tests
 		// under compute-sanitizer. TestSelfLaunchTerminates starts it.
