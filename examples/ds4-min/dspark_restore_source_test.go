@@ -62,7 +62,7 @@ func(*cudaRuntime)steeringStateIdentity()int{return 0}
 type cudaRequestState struct{runtime *cudaRuntime;closed bool;dspark *cudaDSparkFeatures;generation,epoch uint64;backup *cudaStateSnapshot}
 type cudaStateSnapshot struct{owner *cudaRuntime;closed,closing bool;state fakeState;logits []float32;pos,steering int;dspark *cudaDSparkFeatureSnapshot;generation uint64;closes int}
 func(v *cudaStateSnapshot)Close()error{v.closes++;if failBackup&&v.closes==1{return closeError};v.closed=true;return nil}
-func(s *cudaRequestState)Snapshot()(io.Closer,error){f:=s.dspark;v:=&cudaStateSnapshot{owner:s.runtime,state:s.runtime.state,logits:append([]float32(nil),s.runtime.logits...),pos:s.runtime.pos,generation:s.generation,dspark:&cudaDSparkFeatureSnapshot{features:f.features.clone(),status:f.status.clone(),history:f.history.values.clone(),journal:f.history.journal.clone(),captured:append([]bool(nil),f.captured...),position:f.position,token:f.token,generation:f.generation,published:f.published}};s.backup=v;return v,nil}
+func(s *cudaRequestState)snapshotForRestore()(io.Closer,error){f:=s.dspark;v:=&cudaStateSnapshot{owner:s.runtime,state:s.runtime.state,logits:append([]float32(nil),s.runtime.logits...),pos:s.runtime.pos,generation:s.generation,dspark:&cudaDSparkFeatureSnapshot{features:f.features.clone(),status:f.status.clone(),history:f.history.values.clone(),journal:f.history.journal.clone(),captured:append([]bool(nil),f.captured...),position:f.position,token:f.token,generation:f.generation,published:f.published}};s.backup=v;return v,nil}
 func(s *cudaRequestState)completeObservedCacheReplacement(err error)error{if err==nil{s.epoch++;s.runtime.headObserver.invalidate()};return err}
 ` + source + `
 func fixture()(*cudaRequestState,*cudaStateSnapshot){
