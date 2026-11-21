@@ -34,12 +34,14 @@ type Confirmed struct {
 }
 
 // Measure evaluates up to limit distinct, executable, lossless choices
-// from a Search run with strict hardware, in their existing order. It returns the best measured
-// choice only if that choice passes the confirmation trial. It returns
-// nil if no candidate qualifies or the winner fails confirmation.
+// from a Search run with strict hardware, in their existing order. It
+// returns the best measured choice only if that choice passes the
+// confirmation trial. Confirmation validates the winner against
+// baseline only, not pairwise superiority over runner-up ties. It
+// returns nil when no candidate qualifies or confirmation fails.
 func Measure(ctx context.Context, baseline Strategy, ranked []Choice, hw Hardware, limit int, search, confirmation Trial, eval Evaluator) (*Confirmed, error) {
-	if !hw.Strict || baseline.Precision != "bf16" || len(Check(baseline, hw)) != 0 {
-		return nil, fmt.Errorf("servestrategy: measurement requires a legal bf16 baseline on strict hardware")
+	if !hw.Strict || baseline.Precision != "bf16" || baseline.WeightDType != "bf16" || baseline.KV != "dense" || len(Check(baseline, hw)) != 0 {
+		return nil, fmt.Errorf("servestrategy: measurement requires a legal dense bf16 baseline on strict hardware")
 	}
 	if limit < 1 || eval == nil {
 		return nil, fmt.Errorf("servestrategy: need a positive trial limit and an evaluator")
@@ -61,11 +63,21 @@ func Measure(ctx context.Context, baseline Strategy, ranked []Choice, hw Hardwar
 		if seen[key] || c.Strategy.Precision != "bf16" || c.Tol.Approx() != 0 || len(Check(c.Strategy, hw)) != 0 {
 			continue
 		}
+		if c.Term != nil {
+			s, err := Flatten(c.Term)
+			if err != nil {
+				return nil, fmt.Errorf("servestrategy: choice %s term disagrees with strategy: %w", key, err)
+			}
+			if s.Key() != key {
+				return nil, fmt.Errorf("servestrategy: choice %s term disagrees with strategy: term flattens to %s", key, s.Key())
+			}
+		}
 		c.Gates = c.Tol.Gates()
 		c.Flags, err = c.Strategy.Flags()
 		if err != nil {
 			return nil, err
 		}
+		c.diff = Diff(baseline, c.Strategy)
 		seen[key] = true
 		got, err := measureTrial(ctx, eval, c, search)
 		if err != nil {
