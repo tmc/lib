@@ -9,9 +9,7 @@ import (
 
 // encoderOnly lists the operations the bytecode encoder writes that the
 // interpreter does not run yet.
-var encoderOnly = map[string]bool{
-	"cuda_tile.mmaf_scaled": true,
-}
+var encoderOnly = map[string]bool{}
 
 // TestInterpretsEncodableOps checks that the interpreter and the bytecode
 // encoder admit the same operations: an operation listed in a category

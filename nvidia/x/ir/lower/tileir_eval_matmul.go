@@ -2,6 +2,8 @@ package lower
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
@@ -10,6 +12,7 @@ import (
 func matmulSteps() []stepOp {
 	return []stepOp{
 		{name: "mmaf", step: func(c *call) ([]*tileValue, error) { return one(mmaf(c.args[0], c.args[1], c.args[2], c.rt)) }},
+		{name: "mmaf_scaled", step: mmafScaled},
 		{name: "mmai", step: mmai},
 	}
 }
@@ -98,4 +101,83 @@ func mmai(c *call) ([]*tileValue, error) {
 		}
 	}
 	return []*tileValue{v}, nil
+}
+
+// mmafScaled multiplies the block-scaled matrices a and b and adds the
+// f32 matrix acc (Ops.td:1641-1720; CudaTile.cpp:2919-3066). The
+// operands in Tile IR order are lhs, rhs, acc, lhs_scale and rhs_scale.
+// Each element (i, k) of lhs is scaled by lhs_scale[i, k/V] and each
+// element (k, j) of rhs by rhs_scale[k/V, j], where V = K / Ks; each
+// product is rounded to f32 and added to the accumulator in k order,
+// rounding each sum. Negative f8E4M3FN scales are undefined in Tile IR
+// (Ops.td:1674) and return an error.
+func mmafScaled(c *call) ([]*tileValue, error) {
+	if len(c.args) != 5 {
+		return nil, fmt.Errorf("mmaf_scaled needs 5 operands, got %d", len(c.args))
+	}
+	a, b, acc, sa, sb := c.args[0], c.args[1], c.args[2], c.args[3], c.args[4]
+	if c.rt.ElementType.Kind() != tileir.KindFloat32 || acc.kind() != tileir.KindFloat32 || !slices.Equal(acc.typ.Shape, c.rt.Shape) {
+		return nil, errors.New("mmaf_scaled accumulator and result must be matching f32 tiles")
+	}
+	batch, m, k, n, err := dims("mmaf_scaled", a, b, c.rt)
+	if err != nil {
+		return nil, err
+	}
+	_, _, ks, _, err := dims("mmaf_scaled scale", sa, sb, c.rt)
+	if err != nil {
+		return nil, err
+	}
+	if ks <= 0 || k%ks != 0 {
+		return nil, fmt.Errorf("mmaf_scaled K dimension %d is not a multiple of scale K dimension %d", k, ks)
+	}
+	blk := k / ks
+	inKind, scaleKind := a.kind(), sa.kind()
+	if b.kind() != inKind || sb.kind() != scaleKind {
+		return nil, errors.New("mmaf_scaled operand or scale element types differ")
+	}
+	var ok bool
+	switch inKind {
+	case tileir.KindFloat8E4M3, tileir.KindFloat8E5M2:
+		ok = scaleKind == tileir.KindFloat8E8M0 && blk == 32
+	case tileir.KindFloat4E2M1:
+		switch scaleKind {
+		case tileir.KindFloat8E4M3:
+			ok = blk == 16
+		case tileir.KindFloat8E8M0:
+			ok = blk == 16 || blk == 32
+		}
+	}
+	if !ok {
+		return nil, fmt.Errorf("mmaf_scaled unsupported combination of input %s, scale %s, and block size %d", a.typ.ElementType, sa.typ.ElementType, blk)
+	}
+	if scaleKind == tileir.KindFloat8E4M3 {
+		for _, x := range sa.f {
+			if x < 0 {
+				return nil, errors.New("mmaf_scaled f8E4M3FN lhs_scale value must be non-negative")
+			}
+		}
+		for _, x := range sb.f {
+			if x < 0 {
+				return nil, errors.New("mmaf_scaled f8E4M3FN rhs_scale value must be non-negative")
+			}
+		}
+	}
+	out := newValue(c.rt)
+	for p := range batch {
+		ao, bo, co := p*m*k, p*k*n, p*m*n
+		sao, sbo := p*m*ks, p*ks*n
+		for i := range m {
+			for j := range n {
+				s := acc.f[co+i*n+j]
+				for l := range k {
+					av := a.f[ao+i*k+l] * sa.f[sao+i*ks+l/blk]
+					bv := b.f[bo+l*n+j] * sb.f[sbo+(l/blk)*n+j]
+					prod := round(tileir.KindFloat32, av*bv)
+					s = round(tileir.KindFloat32, s+prod)
+				}
+				out.setFloat(int(co+i*n+j), s)
+			}
+		}
+	}
+	return []*tileValue{out}, nil
 }
