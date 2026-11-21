@@ -56,8 +56,44 @@ func (l *ReproLaunch) Replay(dev *cuda.Device, before func(*ReproLaunch) error) 
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
+	data := make([][]byte, len(l.Allocations))
+	for i, b := range l.Allocations {
+		data[i] = b.Data
+	}
+	after, err := l.launch(dev, data, before)
+	if err != nil {
+		return nil, err
+	}
+	result = make(map[string][]byte)
+	for _, a := range l.Arguments {
+		if !a.Buffer {
+			continue
+		}
+		out := make([]byte, int(a.Size))
+		if a.Size != 0 {
+			j := l.allocation(a.Address, a.Size)
+			offset := int(a.Address - l.Allocations[j].Address)
+			copy(out, after[j][offset:])
+		}
+		result[a.Name] = out
+	}
+	return result, nil
+}
+
+// launch runs l once on fresh allocations initialized from data, which holds
+// one slice per allocation with that allocation's length, and returns every
+// allocation's contents after the launch completes. l must be valid.
+func (l *ReproLaunch) launch(dev *cuda.Device, data [][]byte, before func(*ReproLaunch) error) (after [][]byte, err error) {
 	if dev == nil {
 		return nil, fmt.Errorf("cudarepro: nil device")
+	}
+	if len(data) != len(l.Allocations) {
+		return nil, fmt.Errorf("cudarepro: %d initial allocations, want %d", len(data), len(l.Allocations))
+	}
+	for i, b := range l.Allocations {
+		if len(data[i]) != len(b.Data) {
+			return nil, fmt.Errorf("cudarepro: initial allocation %d has %d bytes, want %d", i, len(data[i]), len(b.Data))
+		}
 	}
 	// Supported hosts and CUDA scalar argument ABI are little-endian, 64-bit.
 	if unsafe.Sizeof(uintptr(0)) != 8 {
@@ -120,12 +156,12 @@ func (l *ReproLaunch) Replay(dev *cuda.Device, before func(*ReproLaunch) error) 
 	relocated.Arguments = append([]Argument(nil), l.Arguments...)
 	relocated.Allocations = append([]ReproAllocation(nil), l.Allocations...)
 	relocated.Stream = uint64(stream.Raw())
-	for i, b := range l.Allocations {
-		buffers[i], err = cuda.Alloc[byte](dev, len(b.Data))
+	for i := range l.Allocations {
+		buffers[i], err = cuda.Alloc[byte](dev, len(data[i]))
 		if err != nil {
 			return nil, err
 		}
-		if err = buffers[i].CopyFromHost(b.Data); err != nil {
+		if err = buffers[i].CopyFromHost(data[i]); err != nil {
 			return nil, err
 		}
 		relocated.Allocations[i].Address = uint64(buffers[i].Ptr())
@@ -158,20 +194,12 @@ func (l *ReproLaunch) Replay(dev *cuda.Device, before func(*ReproLaunch) error) 
 	if err = stream.Synchronize(context.Background()); err != nil {
 		return nil, err
 	}
-	result = make(map[string][]byte)
-	for _, a := range l.Arguments {
-		if !a.Buffer {
-			continue
+	after = make([][]byte, len(buffers))
+	for i, b := range buffers {
+		after[i] = make([]byte, len(data[i]))
+		if err = b.CopyToHost(after[i]); err != nil {
+			return nil, err
 		}
-		data := make([]byte, int(a.Size))
-		if a.Size != 0 {
-			j := l.allocation(a.Address, a.Size)
-			offset := int(a.Address - l.Allocations[j].Address)
-			if err = buffers[j].Slice(offset, offset+len(data)).CopyToHost(data); err != nil {
-				return nil, err
-			}
-		}
-		result[a.Name] = data
 	}
-	return result, nil
+	return after, nil
 }
