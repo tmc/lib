@@ -15,3 +15,13 @@ operands. The wait controls both use DEPBAR.LE. The unrestricted wait
 also emits CCTL.IVALL in these kernels. Since the generic load rereads
 the source of the bulk copy, these controls do not establish ordering
 for a generic read of an async destination.
+
+The destination controls are in read.cu. Run the same commands with that
+source and write the listings to `$sm.read.sass`. All four controls load the
+global copy destination. On both targets, a direct constant slot supplies
+the copy's uniform address and the generic load's 64-bit address.
+
+The unrestricted wait adds CCTL.IVALL before the load. The restricted wait
+with a global proxy fence adds FENCE.VIEW.ASYNC.G there. The restricted
+control and the shared-fence control have neither instruction before the
+load. The shared fence is scheduled after the load.

@@ -234,6 +234,7 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		seeded = append(seeded, cudatest.SortedPaths(cudatest.ReadSeeds(t, pats...))...)
 	}
 	excluded := map[string]string{
+		"testdata/proxywait/read.cu":                             "CUDA source for the proxywait destination listing seeds",
 		"testdata/proxywait/README.md":                           "provenance for the proxywait listing seeds",
 		"testdata/proxywait/proxywait.cu":                        "CUDA source for the proxywait listing seeds",
 		"testdata/effects-sm90.cu":                               "CUDA source of the effects fixtures, not a disassembly",
