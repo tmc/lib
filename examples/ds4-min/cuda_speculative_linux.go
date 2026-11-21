@@ -340,6 +340,12 @@ func (v *cudaSpeculativeVerifier) CommitPrefix(n int) error {
 	if err := v.validateRowFrontier(); err != nil {
 		return err
 	}
+	// Scalar verification already evaluated the drafts in commit order,
+	// including the DSpark feature update for every accepted token. Grouped
+	// verification has a different device schedule and still needs replay.
+	if n == len(v.drafts) && (!v.batched || n == 1) {
+		return v.closeFrontier(nil)
+	}
 	v.rows = nil
 	if err := v.state.Restore(v.frontier); err != nil {
 		return v.abort(fmt.Errorf("cuda speculative verifier restore frontier: %w", err))

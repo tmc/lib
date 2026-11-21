@@ -65,6 +65,74 @@ func TestCUDASpeculativeGroupedAdmission(t *testing.T) {
 	}
 }
 
+func TestCUDASpeculativeFullScalarCommit(t *testing.T) {
+	model := os.Getenv("DS4_MODEL")
+	if model == "" || os.Getenv("GPU_LOCK_HELD") == "" {
+		t.Skip("requires DS4_MODEL and gpu-lock")
+	}
+	r, err := newCUDARuntime(model, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	a := &cudaStateAdapter{runtime: r}
+	state, err := a.NewState(512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	s := state.(*cudaRequestState)
+	if err := a.Eval(s, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	frontier, err := s.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer frontier.Close()
+
+	tokens := []int{1, 2, 3}
+	for i, token := range tokens {
+		if err := a.Eval(s, token, i+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := append([]float32(nil), a.Logits(s)...)
+	if len(want) == 0 {
+		t.Fatal("missing ordered decode logits")
+	}
+	if err := s.Restore(frontier); err != nil {
+		t.Fatal(err)
+	}
+	v := &cudaSpeculativeVerifier{adapter: a, state: s}
+	defer v.Close()
+	if _, err := v.VerifyBatch(0, tokens[:2], 1); err != nil {
+		t.Fatal(err)
+	}
+	epoch, err := s.speculativeEpoch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.CommitPrefix(2); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.speculativeEpoch(); err != nil || got != epoch {
+		t.Fatalf("scalar commit changed verified state epoch from %d to %d: %v", epoch, got, err)
+	}
+	if err := a.Eval(s, tokens[2], 3); err != nil {
+		t.Fatal(err)
+	}
+	got := a.Logits(s)
+	if len(got) != len(want) {
+		t.Fatalf("continuation vocabulary = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+			t.Fatalf("continuation logit %d = %g, want %g", i, got[i], want[i])
+		}
+	}
+}
+
 // TestCUDASpeculativeGroupedGate is separate from the scalar rollback gate:
 // it actually runs the multi-row transformer and compares every predicted
 // token with ordered decode, then checks each accepted-prefix replay.

@@ -35,7 +35,7 @@ func TestCUDASpeculativeCleanupSource(t *testing.T) {
 	}
 	body += dsparkSourceFunction(t, string(power), "func admitGroupedPower(")
 	body = strings.ReplaceAll(body, "dsv4.Snapshot", "*snap")
-	for _, mutation := range []string{"", "retain", "restore", "commit-admission", "prior-close", "explicit-close", "logits-failure", "snapshot-failure", "restore-failure"} {
+	for _, mutation := range []string{"", "retain", "restore", "commit-admission", "prior-close", "explicit-close", "full-scalar-replay", "full-grouped-skip", "logits-failure", "snapshot-failure", "restore-failure"} {
 		source := body
 		switch mutation {
 		case "retain":
@@ -48,6 +48,10 @@ func TestCUDASpeculativeCleanupSource(t *testing.T) {
 			source = strings.Replace(source, "if err := v.closeFrontier(nil); err != nil {", "if err := error(nil); err != nil {", 1)
 		case "explicit-close":
 			source = strings.Replace(source, "v.closed = true", "v.closed = false", 1)
+		case "full-scalar-replay":
+			source = strings.Replace(source, "n == len(v.drafts) && (!v.batched || n == 1)", "false", 1)
+		case "full-grouped-skip":
+			source = strings.Replace(source, "n == len(v.drafts) && (!v.batched || n == 1)", "n == len(v.drafts)", 1)
 		case "logits-failure":
 			source = strings.Replace(source, "v.closed || v.failed != nil ||", "v.closed ||", 1)
 		case "snapshot-failure", "restore-failure":
@@ -102,11 +106,18 @@ func TestCleanup(t *testing.T){
  f=&snap{};v=&cudaSpeculativeVerifier{frontier:f,state:&state{restoreErr:restore},adapter:&adapter{},drafts:[]int{4}}
  err=v.abort(cause)
  if !errors.Is(err,cause)||!errors.Is(err,restore)||!errors.Is(err,dsv4.ErrDesynchronized)||v.failed==nil{t.Fatal("restore cause or poison lost")}
- f=&snap{fail:free};v=&cudaSpeculativeVerifier{frontier:f,state:&state{},adapter:&adapter{},drafts:[]int{4}}
+ f=&snap{fail:free};v=&cudaSpeculativeVerifier{frontier:f,state:&state{},adapter:&adapter{},drafts:[]int{4,5}}
  err=v.CommitPrefix(1)
  if !errors.Is(err,free)||v.adapter.evals!=1||v.frontier!=f||v.failed==nil{t.Fatal("commit lost cleanup owner")}
  if err:=v.CommitPrefix(1);!errors.Is(err,dsv4.ErrClosed)||v.adapter.evals!=1{t.Fatal("failed verifier replayed")}
  f.fail=nil;if err:=v.Close();err!=nil{t.Fatal(err)}
+ for _, tc := range []struct{count int; batched bool; wantReplay bool}{{1,false,false},{2,false,false},{1,true,false},{2,true,true}} {
+  f=&snap{};v=&cudaSpeculativeVerifier{frontier:f,state:&state{},adapter:&adapter{},drafts:make([]int,tc.count),batched:tc.batched}
+  if err:=v.CommitPrefix(tc.count);err!=nil{t.Fatal(err)}
+  wantRestores,wantEvals:=0,0
+  if tc.wantReplay{wantRestores,wantEvals=1,tc.count}
+  if v.state.restores!=wantRestores||v.adapter.evals!=wantEvals||f.calls!=1||v.frontier!=nil{t.Fatalf("commit count=%d batched=%v restores=%d evals=%d closes=%d",tc.count,tc.batched,v.state.restores,v.adapter.evals,f.calls)}
+ }
  v=&cudaSpeculativeVerifier{state:&state{},adapter:&adapter{}}
  if err:=v.Close();err!=nil{t.Fatal(err)}
  if v.CurrentLogits()!=nil{t.Fatal("explicit close exposed logits")}
