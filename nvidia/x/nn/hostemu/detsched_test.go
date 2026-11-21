@@ -69,6 +69,31 @@ func compileDetOrSkip(t *testing.T, k DetKernel) *DetWorker {
 	return w
 }
 
+func detUsesClang(t *testing.T) bool {
+	t.Helper()
+	cxx, err := Compiler()
+	if errors.Is(err, ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	family, err := CompilerFamily(cxx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return family == "clang"
+}
+
+func detSanCov(t *testing.T) bool {
+	t.Helper()
+	if !detUsesClang(t) {
+		t.Log("L1 sanitizer coverage skipped: requires Clang")
+		return false
+	}
+	return true
+}
+
 // TestDetSchedReplayDeterministic verifies that both tape mode and seed mode
 // replay identically 100/100 times, and that changing one byte changes the
 // schedule hash.
@@ -88,7 +113,7 @@ __global__ void order_ticket(unsigned* next, unsigned* ticket) {
 			{Name: "next", CType: "unsigned"},
 			{Name: "ticket", CType: "unsigned"},
 		},
-		SanCov: true,
+		SanCov: detSanCov(t),
 	})
 
 	ctx := context.Background()
@@ -181,14 +206,14 @@ __global__ void branchy(unsigned* out, unsigned* shared_flag, int mode) {
 		Scalars: []DetScalarSpec{
 			{Name: "mode", CType: "int"},
 		},
-		SanCov:     true,
+		SanCov:     detSanCov(t),
 		L2Counters: 1024,
 	}
 	w1 := compileDetOrSkip(t, k)
 	w2 := compileDetOrSkip(t, k)
 
 	l1, l2 := w1.Layout(), w2.Layout()
-	if l1.L1Counters == 0 {
+	if k.SanCov && l1.L1Counters == 0 {
 		t.Fatalf("SanCov enabled but L1Counters = 0")
 	}
 	if l1 != l2 {
@@ -222,7 +247,7 @@ __global__ void branchy(unsigned* out, unsigned* shared_flag, int mode) {
 
 	r1 := runMode(1)
 	r0 := runMode(0)
-	if countNonZero(r1.L1) <= countNonZero(r0.L1) {
+	if k.SanCov && countNonZero(r1.L1) <= countNonZero(r0.L1) {
 		t.Fatalf("L1 did not reset or distinguish paths: mode1=%d mode0=%d", countNonZero(r1.L1), countNonZero(r0.L1))
 	}
 	if countNonZero(r1.L2) == 0 || countNonZero(r0.L2) != 0 {
@@ -272,7 +297,7 @@ __global__ void partial_reset(unsigned* acc, unsigned* reads, unsigned* seen, in
 			{Name: "k", CType: "int"},
 			{Name: "with_fence", CType: "int"},
 		},
-		SanCov: true,
+		SanCov: detSanCov(t),
 	})
 
 	ctx := context.Background()
@@ -1519,6 +1544,9 @@ __global__ void deadlock_vs_watch(unsigned* flag, int mode) {
 // crashing or falsely reporting DetSpinStuck.
 func TestDetSchedSpinStuckASanRedzoneAndUAR(t *testing.T) {
 	t.Parallel()
+	if !detUsesClang(t) {
+		t.Skip("requires Clang's -fsanitize-address-use-after-return=always")
+	}
 	const src = `
 __global__ void asan_spin_probe(unsigned* flag, unsigned* out, int mode) {
     if (mode == 0) {
@@ -1953,8 +1981,10 @@ __global__ void subword_probe(uint8_t* gbuf, uint8_t* out, int mode) {
 func TestDetSchedMixedSizeAtomicRace(t *testing.T) {
 	t.Parallel()
 	const src = `
-__global__ void mixed_atomic_probe(uint64_t* gflag, uint32_t* gdata, uint32_t* gout, int mode) {
-    CUDAHOSTEMU_SHARED(uint64_t, sflag, [2]);
+// CUDA atomicAdd's 64-bit unsigned overload takes unsigned long long*
+// even on platforms where uint64_t is unsigned long.
+__global__ void mixed_atomic_probe(unsigned long long* gflag, uint32_t* gdata, uint32_t* gout, int mode) {
+    CUDAHOSTEMU_SHARED(unsigned long long, sflag, [2]);
     CUDAHOSTEMU_SHARED(uint32_t, sdata, [2]);
     const bool is_global = (mode >= 100);
     const int sub = is_global ? (mode - 100) : mode;
@@ -1970,7 +2000,7 @@ __global__ void mixed_atomic_probe(uint64_t* gflag, uint32_t* gdata, uint32_t* g
         __syncthreads();
     }
 
-    uint64_t* p64 = is_global ? gflag : sflag;
+    unsigned long long* p64 = is_global ? gflag : sflag;
     uint32_t* p32 = reinterpret_cast<uint32_t*>(p64);
     uint32_t* data = is_global ? gdata : sdata;
 
@@ -1995,7 +2025,7 @@ __global__ void mixed_atomic_probe(uint64_t* gflag, uint32_t* gdata, uint32_t* g
             break;
         case 2: {
             // Positive control: u64 release at p vs u32 acquire at p (low half) MUST NOT sync data.
-            cuda::atomic_ref<uint64_t, cuda::thread_scope_device> rel64(p64[0]);
+            cuda::atomic_ref<unsigned long long, cuda::thread_scope_device> rel64(p64[0]);
             cuda::atomic_ref<uint32_t, cuda::thread_scope_device> acq32(p32[0]);
             if (is_a) {
                 eg_det_store(&data[0], 0x12345678u);
@@ -2008,7 +2038,7 @@ __global__ void mixed_atomic_probe(uint64_t* gflag, uint32_t* gdata, uint32_t* g
         }
         case 3: {
             // Positive control: u64 release at p vs u32 acquire at p+4 (high half) MUST NOT sync data.
-            cuda::atomic_ref<uint64_t, cuda::thread_scope_device> rel64(p64[0]);
+            cuda::atomic_ref<unsigned long long, cuda::thread_scope_device> rel64(p64[0]);
             cuda::atomic_ref<uint32_t, cuda::thread_scope_device> acq32(p32[1]);
             if (is_a) {
                 eg_det_store(&data[0], 0x87654321u);
@@ -2036,7 +2066,7 @@ __global__ void mixed_atomic_probe(uint64_t* gflag, uint32_t* gdata, uint32_t* g
             break;
         case 7: {
             // Negative control: same-base, same-size u64 release -> u64 acquire syncs data.
-            cuda::atomic_ref<uint64_t, cuda::thread_scope_device> f64(p64[0]);
+            cuda::atomic_ref<unsigned long long, cuda::thread_scope_device> f64(p64[0]);
             if (is_a) {
                 eg_det_store(&data[0], 0xabcdef01u);
                 f64.store(1ull, cuda::memory_order_release);
@@ -2053,7 +2083,7 @@ __global__ void mixed_atomic_probe(uint64_t* gflag, uint32_t* gdata, uint32_t* g
 		Source:     src,
 		KernelName: "mixed_atomic_probe",
 		Buffers: []DetBufferSpec{
-			{Name: "gflag", CType: "uint64_t"},
+			{Name: "gflag", CType: "unsigned long long"},
 			{Name: "gdata", CType: "uint32_t"},
 			{Name: "gout", CType: "uint32_t"},
 		},
