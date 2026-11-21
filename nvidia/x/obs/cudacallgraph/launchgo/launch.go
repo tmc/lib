@@ -62,13 +62,14 @@ func Scan(fset *token.FileSet, files []*ast.File, info *types.Info) []Site {
 
 // NewResolver indexes declarations for resolving launches in one package.
 func NewResolver(fset *token.FileSet, files []*ast.File, info *types.Info) *Resolver {
-	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target), embeds: make(map[*types.Var]string), hints: make(map[*types.Var]fieldHint), funcs: make(map[*types.Func]*ast.FuncDecl)}
+	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target), embeds: make(map[*types.Var]string), hints: make(map[*types.Var]fieldHint), funcs: make(map[*types.Func]*ast.FuncDecl), constructed: make(map[*types.Var]Target)}
 	for _, f := range files {
 		if ast.IsGenerated(f) {
 			continue
 		}
 		r.index(f)
 	}
+	r.constructorTargets(files)
 	return r
 }
 
@@ -123,13 +124,14 @@ type binding struct {
 
 // Resolver indexes type-checked declarations from a Go package.
 type Resolver struct {
-	fset     *token.FileSet
-	info     *types.Info
-	bindings map[*types.Var]binding
-	fields   map[*types.Var]Target
-	embeds   map[*types.Var]string
-	hints    map[*types.Var]fieldHint
-	funcs    map[*types.Func]*ast.FuncDecl
+	fset        *token.FileSet
+	info        *types.Info
+	bindings    map[*types.Var]binding
+	fields      map[*types.Var]Target
+	embeds      map[*types.Var]string
+	hints       map[*types.Var]fieldHint
+	funcs       map[*types.Func]*ast.FuncDecl
+	constructed map[*types.Var]Target
 }
 
 func (r *Resolver) index(file *ast.File) {
@@ -412,11 +414,14 @@ func (r *Resolver) target(e ast.Expr, before token.Pos, depth int) (Target, stri
 		if sel := r.info.Selections[x]; sel != nil {
 			if field, ok := sel.Obj().(*types.Var); ok {
 				hint := r.hints[field]
+				if t, ok := r.fields[field]; ok && !hint.conflict {
+					return t, ""
+				}
+				if t, ok := r.constructed[field]; ok {
+					return t, ""
+				}
 				if hint.conflict {
 					return Target{}, "kernel field has conflicting bindings"
-				}
-				if t, ok := r.fields[field]; ok {
-					return t, ""
 				}
 				if hint.symbol != "" {
 					return Target{Symbol: hint.symbol}, "kernel field does not identify a module artifact"

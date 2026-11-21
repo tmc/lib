@@ -76,6 +76,36 @@ func TestScan(t *testing.T) {
   source = "different"
   return nvrtc.Compile(source)
  }
+ type owner struct {
+  module driver.Module
+  kernel, ambiguous, address, literal, ranged driver.Function
+ }
+ func makeOwner() *owner {
+  s := &owner{}
+  s.module, _ = load("/owner.cubin")
+  func() {
+   s.kernel, _ = s.module.Function("run")
+   s.ambiguous, _ = s.module.Function("run")
+   s.address, _ = s.module.Function("run")
+   s.literal, _ = s.module.Function("run")
+   s.ranged, _ = s.module.Function("run")
+  }()
+  return s
+ }
+ func (s *owner) clear() { s.module = 0; s.kernel = 0 }
+ func mutate(s *owner, alt driver.Function) {
+  s.ambiguous = alt
+  _ = &s.address
+  _ = owner{literal: alt}
+  for _, s.ranged = range [1]driver.Function{alt} {}
+ }
+ func (s *owner) run() {
+  _ = cuda.RawKernel(s.kernel).Launch()
+  _ = cuda.RawKernel(s.ambiguous).Launch()
+  _ = cuda.RawKernel(s.address).Launch()
+  _ = cuda.RawKernel(s.literal).Launch()
+  _ = cuda.RawKernel(s.ranged).Launch()
+ }
  func test(k tagged, fallback driver.Module, dynamic string) {
   _ = cuda.RawKernel(k.F).Grid(1,1,1).Launch()
   a,_:=load("/one.cubin")
@@ -113,6 +143,11 @@ func TestScan(t *testing.T) {
 		symbol, path, kind string
 		unresolved         bool
 	}{
+		{Launcher, "run", "/owner.cubin", "cubin", false},
+		{Launcher, "", "", "", true},
+		{Launcher, "run", "", "", true},
+		{Launcher, "run", "", "", true},
+		{Launcher, "run", "", "", true},
 		{Launcher, "same", filepath.Join(dir, "fixture.cubin"), "cubin", false},
 		{DriverKernel, "same", "/one.cubin", "cubin", false},
 		{DriverKernel, "same", "/two.cubin", "cubin", false},
@@ -132,7 +167,7 @@ func TestScan(t *testing.T) {
 			t.Errorf("site %d = %+v, want %+v", i, s, w)
 		}
 	}
-	if sites[5].Target.Source != "prefix kernel source" || sites[5].Target.Digest == "" {
-		t.Errorf("source provenance = %+v", sites[5].Target)
+	if sites[10].Target.Source != "prefix kernel source" || sites[10].Target.Digest == "" {
+		t.Errorf("source provenance = %+v", sites[10].Target)
 	}
 }
