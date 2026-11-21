@@ -474,6 +474,11 @@ func (r *Resolver) module(e ast.Expr, before token.Pos, depth int) Target {
 			return Target{Kind: "cubin", Path: filepath.Clean(path), Provenance: "driver.ModuleLoad"}
 		}
 	}
+	if function(f, "driver", "ModuleLoadData") && len(c.Args) == 1 {
+		if src := r.directPTX(c.Args[0]); src != "" {
+			return Target{Kind: "ptx", Source: src, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(src))), Provenance: "driver.ModuleLoadData fixed PTX"}
+		}
+	}
 	for _, name := range []string{"Load", "LoadModule", "LoadOutput", "LoadOutputModule", "LoadOwnedOutput", "LoadOutputWithLog"} {
 		if method(f, "x/compile/nvrtc", "CompiledModule", name) {
 			return r.compile(receiver(c), before, 0)
@@ -489,6 +494,33 @@ func (r *Resolver) module(e ast.Expr, before token.Pos, depth int) Target {
 		}
 	}
 	return Target{}
+}
+
+// directPTX accepts only an inline NUL-terminated string conversion. A
+// byte slice from a variable or a call can be modified before loading.
+func (r *Resolver) directPTX(e ast.Expr) string {
+	app, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(app.Args) != 2 || app.Ellipsis.IsValid() {
+		return ""
+	}
+	id, ok := ast.Unparen(app.Fun).(*ast.Ident)
+	if !ok || r.info.ObjectOf(id) != types.Universe.Lookup("append") {
+		return ""
+	}
+	zero := r.info.Types[app.Args[1]].Value
+	if zero == nil || zero.Kind() != constant.Int || constant.Sign(zero) != 0 {
+		return ""
+	}
+	conv, ok := ast.Unparen(app.Args[0]).(*ast.CallExpr)
+	if !ok || len(conv.Args) != 1 || !r.info.Types[conv.Fun].IsType() ||
+		!types.Identical(r.info.TypeOf(conv), types.NewSlice(types.Typ[types.Byte])) {
+		return ""
+	}
+	src := r.stringValue(conv.Args[0])
+	if !strings.HasPrefix(strings.TrimSpace(src), ".version ") || strings.ContainsRune(src, 0) {
+		return ""
+	}
+	return src
 }
 
 func (r *Resolver) compile(e ast.Expr, before token.Pos, depth int) Target {

@@ -28,13 +28,18 @@ func ReadGo(fset *token.FileSet, files []*ast.File, info *types.Info) (*Graph, e
 		if reason == "" {
 			t := site.Target
 			name := t.Path
-			if t.Kind == "cuda" && name == "" {
-				name = "nvrtc-" + t.Digest + ".cu"
+			if name == "" {
+				switch t.Kind {
+				case "cuda":
+					name = "nvrtc-" + t.Digest + ".cu"
+				case "ptx":
+					name = "module-" + t.Digest + ".ptx"
+				}
 			}
 			a, ok := seen[name]
 			if !ok {
 				switch t.Kind {
-				case "cuda":
+				case "cuda", "ptx":
 					a.graph, a.err = Read(name, strings.NewReader(t.Source))
 				case "cubin":
 					a.graph, a.err = ReadFile(name)

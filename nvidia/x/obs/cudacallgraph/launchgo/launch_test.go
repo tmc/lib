@@ -40,6 +40,7 @@ func TestScan(t *testing.T) {
  func (m Module) Function(string)(Function,error){return 0,nil}
  func (f Function) LaunchKernel(int,int,int,int,[]int)error{return nil}
  func ModuleLoad(string)(Module,error){return 0,nil}
+ func ModuleLoadData([]byte)(Module,error){return 0,nil}
  `)
 	check(nvidia+"x/cuda", "cuda.go", `package cuda
  import "github.com/tmc/lib/nvidia/driver"
@@ -124,6 +125,15 @@ func TestScan(t *testing.T) {
   run:=func(){_ = cuda.RawKernel(fn).Launch()}
   run()
   _=local{}.LaunchKernel(0,0,0,0,nil)
+  const ptx = ".version 8.0"
+  p,_:=driver.ModuleLoadData(append([]byte(ptx), 0))
+  pf,_:=p.Function("fixed")
+  _=pf.LaunchKernel(0,0,0,0,nil)
+  data:=append([]byte(ptx), 0)
+  data[0]=0
+  q,_:=driver.ModuleLoadData(data)
+  qf,_:=q.Function("fixed")
+  _=qf.LaunchKernel(0,0,0,0,nil)
   z:=fa
   z=fb
   _=z.LaunchKernel(0,0,0,0,nil)
@@ -154,6 +164,8 @@ func TestScan(t *testing.T) {
 		{DriverKernel, "same", "", "", true},
 		{DriverKernel, "", "", "", true},
 		{Launcher, "source", "", "cuda", false},
+		{DriverKernel, "fixed", "", "ptx", false},
+		{DriverKernel, "fixed", "", "", true},
 		{DriverKernel, "", "", "", true},
 		{Launcher, "source", "", "", true},
 		{Launcher, "source", "", "", true},
