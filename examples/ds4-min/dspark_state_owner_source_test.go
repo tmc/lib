@@ -39,27 +39,37 @@ func TestCUDAClosedAdapterBatchAdmission(t *testing.T) {
 import("errors";"fmt";"testing")
 var dsv4=struct{ErrClosed,ErrUnimplemented error}{errors.New("closed"),errors.New("unimplemented")}
 type powerControl struct{prefill bool}
-type cudaRuntime struct{power *powerControl}
+type cudaRuntime struct{power *powerControl;failed, batchErr error;batches int}
+func(r *cudaRuntime)EvalBatch([]int,int)error{r.batches++;if r.power!=nil&&!r.power.prefill{return errors.New("batch missing prefill power")};return r.batchErr}
 type cudaStateAdapter struct{closed bool;runtime *cudaRuntime}
-type cudaRequestState struct{owner *cudaStateAdapter;closed bool;runtime *cudaRuntime;evals int;evalErr error}
+type cudaRequestState struct{owner *cudaStateAdapter;closed bool;runtime *cudaRuntime;evals, epochs int;evalErr error;dspark *struct{}}
+func(s *cudaRequestState)advanceSpeculativeEpoch()error{s.epochs++;return nil}
 func(s *cudaRequestState)eval(int,int)error{s.evals++;if s.runtime.power!=nil&&!s.runtime.power.prefill{return errors.New("batch eval missing prefill power")};return s.evalErr}
 func TestAdmission(t *testing.T){
  for _,powered:=range []bool{false,true}{for _,previous:=range []bool{false,true}{
- for _,tokens:=range [][]int{nil,{1,2}}{
+ for _,tokens:=range [][]int{nil,{1},{1,2}}{for _,capture:=range []bool{false,true}{
   a:=&cudaStateAdapter{closed:true,runtime:&cudaRuntime{}};s:=&cudaRequestState{owner:a,runtime:a.runtime}
+  if capture{s.dspark=&struct{}{}}
   if powered{a.runtime.power=&powerControl{prefill:previous}}
-  if err:=a.EvalBatch(s,tokens,0);!errors.Is(err,dsv4.ErrClosed)||s.evals!=0{t.Fatal("closed adapter reached batch",tokens,err)}
+  if err:=a.EvalBatch(s,tokens,0);!errors.Is(err,dsv4.ErrClosed)||s.evals!=0||a.runtime.batches!=0{t.Fatal("closed adapter reached batch",tokens,err)}
   if powered&&a.runtime.power.prefill!=previous{t.Fatal("closed adapter changed power")}
-  a.closed=false;if err:=a.EvalBatch(s,tokens,0);err!=nil||s.evals!=len(tokens){t.Fatal("open batch refused",tokens,err)}
+  a.closed=false
+  evals,batches:=len(tokens),0
+  if !capture&&len(tokens)>1{evals,batches=0,1}
+  if err:=a.EvalBatch(s,tokens,0);err!=nil||s.evals!=evals||a.runtime.batches!=batches{t.Fatal("open batch refused",tokens,err)}
   if powered&&a.runtime.power.prefill!=previous{t.Fatal("batch power not restored")}
- }}}
+ }}}}
 }
 func TestPowerFailure(t *testing.T){
  failure:=errors.New("eval failure")
  for _,previous:=range []bool{false,true}{
-  a:=&cudaStateAdapter{runtime:&cudaRuntime{power:&powerControl{prefill:previous}}};s:=&cudaRequestState{owner:a,runtime:a.runtime,evalErr:failure}
+  a:=&cudaStateAdapter{runtime:&cudaRuntime{power:&powerControl{prefill:previous}}};s:=&cudaRequestState{owner:a,runtime:a.runtime,evalErr:failure,dspark:&struct{}{}}
   if err:=a.EvalBatch(s,[]int{1,2},0);!errors.Is(err,failure)||s.evals!=1{t.Fatal("eval failure lost or batch continued",err)}
   if a.runtime.power.prefill!=previous{t.Fatal("batch power not restored after failure")}
+  s.dspark=nil
+  a.runtime.batchErr=failure
+  if err:=a.EvalBatch(s,[]int{1,2},0);!errors.Is(err,failure)||s.evals!=1||a.runtime.batches!=1||s.epochs!=1{t.Fatal("native batch failure lost",err)}
+  if a.runtime.power.prefill!=previous{t.Fatal("native batch power not restored after failure")}
  }
 }
 `
