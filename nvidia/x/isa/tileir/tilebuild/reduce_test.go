@@ -44,6 +44,19 @@ func TestAggregateOpTable(t *testing.T) {
 			m := b.Reshape(x, sq)
 			return b.Reshape(b.MmaF(m, m, m, sq), f32x4)
 		}},
+		{"MmaFScaled", "cuda_tile.mmaf_scaled %", func(b *tilebuild.Builder, x string) string {
+			one := tileir.NewTile([]int64{1, 1}, tileir.Float32)
+			m0 := b.Broadcast(b.Reshape(b.ConstF32("z", 0, nil), one), tileir.NewTile([]int64{4, 32}, tileir.Float32))
+			lhs := b.FToF(m0, tileir.NewTile([]int64{4, 32}, tileir.Float8E4M3))
+			rhs := b.FToF(b.Broadcast(b.Reshape(b.ConstF32("z", 0, nil), one), tileir.NewTile([]int64{32, 4}, tileir.Float32)), tileir.NewTile([]int64{32, 4}, tileir.Float8E4M3))
+			acc := b.Broadcast(b.Reshape(x, tileir.NewTile([]int64{4, 1}, tileir.Float32)), tileir.NewTile([]int64{4, 4}, tileir.Float32))
+			u1 := b.Const("u", tileir.Int8, 127, nil)
+			sa := b.Bitcast(b.Broadcast(b.Reshape(u1, tileir.NewTile([]int64{1, 1}, tileir.Int8)), tileir.NewTile([]int64{4, 1}, tileir.Int8)), tileir.NewTile([]int64{4, 1}, tileir.Float8E8M0))
+			sb := b.Bitcast(b.Broadcast(b.Reshape(u1, tileir.NewTile([]int64{1, 1}, tileir.Int8)), tileir.NewTile([]int64{1, 4}, tileir.Int8)), tileir.NewTile([]int64{1, 4}, tileir.Float8E8M0))
+			out := b.MmaFScaled(lhs, rhs, acc, sa, sb, tileir.NewTile([]int64{4, 4}, tileir.Float32))
+			sub := b.Extract(out, []string{b.ConstI32("c0", 0, nil), b.ConstI32("c0", 0, nil)}, tileir.NewTile([]int64{1, 4}, tileir.Float32))
+			return b.Reshape(sub, f32x4)
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

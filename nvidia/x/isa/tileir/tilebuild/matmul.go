@@ -26,3 +26,15 @@ func (b *Builder) MmaI(lhs, rhs, acc string, signedLHS, signedRHS bool, ty tilei
 	b.Emit([]string{res}, "mmai", []string{lhs, rhs, acc}, attr, ty)
 	return res
 }
+
+// MmaFScaled emits cuda_tile.mmaf_scaled: the block-scaled matrix
+// product of lhs (scaled by lhsScale) and rhs (scaled by rhsScale) plus
+// the f32 acc, of type ty. Each element of lhsScale scales V contiguous
+// elements of lhs along K, and each element of rhsScale scales V of rhs,
+// where V is K divided by the K dimension of the scales. The tiles have
+// rank two, or rank three for a batch of matrices.
+func (b *Builder) MmaFScaled(lhs, rhs, acc, lhsScale, rhsScale string, ty tileir.Type) string {
+	res := b.Name("mmaf_scaled")
+	b.Emit([]string{res}, "mmaf_scaled", []string{lhs, rhs, acc, lhsScale, rhsScale}, "", ty)
+	return res
+}
