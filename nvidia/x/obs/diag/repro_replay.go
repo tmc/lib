@@ -60,7 +60,7 @@ func (l *ReproLaunch) Replay(dev *cuda.Device, before func(*ReproLaunch) error) 
 	for i, b := range l.Allocations {
 		data[i] = b.Data
 	}
-	after, err := l.launch(dev, data, before)
+	after, err := l.launch(dev, data, 0, before)
 	if err != nil {
 		return nil, err
 	}
@@ -80,19 +80,24 @@ func (l *ReproLaunch) Replay(dev *cuda.Device, before func(*ReproLaunch) error) 
 	return result, nil
 }
 
-// launch runs l once on fresh allocations initialized from data, which holds
-// one slice per allocation with that allocation's length, and returns every
-// allocation's contents after the launch completes. l must be valid.
-func (l *ReproLaunch) launch(dev *cuda.Device, data [][]byte, before func(*ReproLaunch) error) (after [][]byte, err error) {
+// launch runs l once on fresh allocations initialized from data and returns
+// every allocation's contents after the launch completes. data holds one
+// slice per allocation: guard bytes, the allocation's own bytes, and guard
+// more bytes, so a store just outside an allocation lands in memory that
+// is compared rather than in allocator padding. l must be valid.
+func (l *ReproLaunch) launch(dev *cuda.Device, data [][]byte, guard int, before func(*ReproLaunch) error) (after [][]byte, err error) {
 	if dev == nil {
 		return nil, fmt.Errorf("cudarepro: nil device")
 	}
 	if len(data) != len(l.Allocations) {
 		return nil, fmt.Errorf("cudarepro: %d initial allocations, want %d", len(data), len(l.Allocations))
 	}
+	if guard < 0 {
+		return nil, fmt.Errorf("cudarepro: negative guard")
+	}
 	for i, b := range l.Allocations {
-		if len(data[i]) != len(b.Data) {
-			return nil, fmt.Errorf("cudarepro: initial allocation %d has %d bytes, want %d", i, len(data[i]), len(b.Data))
+		if len(data[i]) != len(b.Data)+2*guard {
+			return nil, fmt.Errorf("cudarepro: initial allocation %d has %d bytes, want %d", i, len(data[i]), len(b.Data)+2*guard)
 		}
 	}
 	// Supported hosts and CUDA scalar argument ABI are little-endian, 64-bit.
@@ -164,7 +169,7 @@ func (l *ReproLaunch) launch(dev *cuda.Device, data [][]byte, before func(*Repro
 		if err = buffers[i].CopyFromHost(data[i]); err != nil {
 			return nil, err
 		}
-		relocated.Allocations[i].Address = uint64(buffers[i].Ptr())
+		relocated.Allocations[i].Address = uint64(buffers[i].Ptr()) + uint64(guard)
 	}
 	values := make([][]byte, len(l.Arguments))
 	ptrs := make([]unsafe.Pointer, len(values))
@@ -173,7 +178,7 @@ func (l *ReproLaunch) launch(dev *cuda.Device, data [][]byte, before func(*Repro
 			address := uint64(0)
 			if a.Address != 0 {
 				j := l.allocation(a.Address, a.Size)
-				address = uint64(buffers[j].Ptr()) + (a.Address - l.Allocations[j].Address)
+				address = uint64(buffers[j].Ptr()) + uint64(guard) + (a.Address - l.Allocations[j].Address)
 			}
 			relocated.Arguments[i].Address = address
 			values[i] = make([]byte, 8)

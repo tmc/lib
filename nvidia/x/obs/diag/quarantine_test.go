@@ -1,11 +1,17 @@
 package diag
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +23,9 @@ import (
 // out one behavior instead of touching a GPU.
 const quarantineFakeEnv = "DIAG_QUARANTINE_FAKE"
 
-// quarantineFixture is a launch of kernel(in, out, n) over one 32-byte
-// allocation: in at [0,8), out at [8,24), and 8 bytes of slack after out.
+// quarantineFixture is a launch of kernel(in, out, n) over two
+// allocations: in, 8 bytes, alone in allocation 0; out, 16 bytes, at the
+// start of allocation 1, followed by 8 bytes of slack.
 func quarantineFixture(t testing.TB) QuarantineSpec {
 	t.Helper()
 	s, err := newQuarantineFixture()
@@ -48,9 +55,9 @@ func newQuarantineFixture() (QuarantineSpec, error) {
 	if err != nil {
 		return QuarantineSpec{}, err
 	}
-	data := make([]byte, 32)
-	binary.LittleEndian.PutUint32(data[0:], math.Float32bits(1))
-	binary.LittleEndian.PutUint32(data[4:], math.Float32bits(2))
+	in := make([]byte, 8)
+	binary.LittleEndian.PutUint32(in[0:], math.Float32bits(1))
+	binary.LittleEndian.PutUint32(in[4:], math.Float32bits(2))
 	ref := make([]byte, 16)
 	for i := range 4 {
 		binary.LittleEndian.PutUint32(ref[4*i:], math.Float32bits(float32(i+1)))
@@ -61,10 +68,13 @@ func newQuarantineFixture() (QuarantineSpec, error) {
 			Grid: [3]uint32{1, 1, 1}, Block: [3]uint32{4, 1, 1},
 			Arguments: []Argument{
 				{Name: "in", Buffer: true, Address: 0x1000, Size: 8},
-				{Name: "out", Buffer: true, Address: 0x1008, Size: 16},
+				{Name: "out", Buffer: true, Address: 0x2000, Size: 16},
 				{Name: "n", Value: []byte{4, 0, 0, 0}},
 			},
-			Allocations: []ReproAllocation{{Address: 0x1000, Data: data}},
+			Allocations: []ReproAllocation{
+				{Address: 0x1000, Data: in},
+				{Address: 0x2000, Data: make([]byte, 24)},
+			},
 		},
 		Outputs:   []string{"out"},
 		Reference: map[string][]byte{"out": ref},
@@ -72,58 +82,81 @@ func newQuarantineFixture() (QuarantineSpec, error) {
 	}, nil
 }
 
-// written returns the allocations a kernel that writes ref into out
-// would leave, starting from the prefilled contents.
+const (
+	testFill  = 0x7fc12345
+	testGuard = 8
+)
+
+// written returns the guarded allocations before a launch and those a
+// kernel that writes the reference into out would leave.
 func written(s QuarantineSpec) (before, after [][]byte) {
-	before = s.prefill()
-	after = [][]byte{append([]byte(nil), before[0]...)}
-	copy(after[0][8:24], s.Reference["out"])
+	guard := bytes.Repeat([]byte{0xa5}, testGuard)
+	before = guarded(s.prefill(testFill), guard)
+	after = [][]byte{bytes.Clone(before[0]), bytes.Clone(before[1])}
+	copy(after[1][testGuard:], s.Reference["out"])
 	return before, after
 }
 
 func TestQuarantineClassify(t *testing.T) {
+	const g = testGuard
 	for _, tt := range []struct {
 		name   string
-		change func(after []byte)
+		change func(after [][]byte)
 		want   string
 		check  func(*testing.T, *QuarantineVerdict)
 	}{
-		{"pass", func([]byte) {}, QuarantinePass, nil},
-		{"unwritten", func(a []byte) {
-			binary.LittleEndian.PutUint32(a[16:], QuarantineFill)
-			binary.LittleEndian.PutUint32(a[20:], QuarantineFill)
+		{"pass", func([][]byte) {}, QuarantinePass, nil},
+		{"unwritten", func(a [][]byte) {
+			binary.LittleEndian.PutUint32(a[1][g+8:], testFill)
+			binary.LittleEndian.PutUint32(a[1][g+12:], testFill)
 		}, QuarantineUnwritten, func(t *testing.T, v *QuarantineVerdict) {
 			if v.UnwrittenElements != 2 || len(v.Unwritten) != 1 || v.Unwritten[0] != (QuarantineRange{"out", 2, 4}) {
 				t.Errorf("unwritten = %d %+v, want 2 [out 2 4]", v.UnwrittenElements, v.Unwritten)
 			}
 		}},
-		{"mismatch", func(a []byte) { a[12] ^= 1 }, QuarantineMismatch, func(t *testing.T, v *QuarantineVerdict) {
+		{"mismatch", func(a [][]byte) { a[1][g+4] ^= 1 }, QuarantineMismatch, func(t *testing.T, v *QuarantineVerdict) {
 			if v.MismatchElements != 1 || v.Mismatches[0].Index != 1 {
 				t.Errorf("mismatches = %d %+v, want one at 1", v.MismatchElements, v.Mismatches)
 			}
 		}},
-		{"canonical NaN is written", func(a []byte) { binary.LittleEndian.PutUint32(a[8:], 0x7fffffff) }, QuarantineMismatch, nil},
-		{"slack", func(a []byte) { a[24] = 9 }, QuarantineOutOfBounds, func(t *testing.T, v *QuarantineVerdict) {
-			if v.OutOfBoundsBytes != 1 || v.OutOfBounds[0] != (QuarantineSpan{0, 24, 1}) {
-				t.Errorf("out of bounds = %d %+v, want [0 24 1]", v.OutOfBoundsBytes, v.OutOfBounds)
+		{"mismatch in last element", func(a [][]byte) { a[1][g+12] ^= 1 }, QuarantineMismatch, nil},
+		{"canonical NaN is written", func(a [][]byte) { binary.LittleEndian.PutUint32(a[1][g:], 0x7fffffff) }, QuarantineMismatch, nil},
+		{"slack", func(a [][]byte) { a[1][g+16] = 9 }, QuarantineOutOfBounds, func(t *testing.T, v *QuarantineVerdict) {
+			if v.OutOfBoundsBytes != 1 || v.OutOfBounds[0] != (QuarantineSpan{1, 16, 1}) {
+				t.Errorf("out of bounds = %d %+v, want [1 16 1]", v.OutOfBoundsBytes, v.OutOfBounds)
 			}
 		}},
-		{"input", func(a []byte) { a[0] = 9 }, QuarantineOutOfBounds, nil},
-		{"out of bounds outranks unwritten", func(a []byte) {
-			a[31] = 1
-			binary.LittleEndian.PutUint32(a[8:], QuarantineFill)
+		{"guard after the second allocation", func(a [][]byte) { a[1][g+24] ^= 1 }, QuarantineOutOfBounds, func(t *testing.T, v *QuarantineVerdict) {
+			if v.OutOfBounds[0] != (QuarantineSpan{1, 24, 1}) {
+				t.Errorf("out of bounds = %+v, want [1 24 1]", v.OutOfBounds)
+			}
+		}},
+		{"guard before the second allocation", func(a [][]byte) { a[1][g-1] ^= 1 }, QuarantineOutOfBounds, func(t *testing.T, v *QuarantineVerdict) {
+			if v.OutOfBounds[0] != (QuarantineSpan{1, -1, 1}) {
+				t.Errorf("out of bounds = %+v, want [1 -1 1]", v.OutOfBounds)
+			}
+		}},
+		{"input", func(a [][]byte) { a[0][g] = 9 }, QuarantineOutOfBounds, func(t *testing.T, v *QuarantineVerdict) {
+			if v.OutOfBounds[0] != (QuarantineSpan{0, 0, 1}) {
+				t.Errorf("out of bounds = %+v, want [0 0 1]", v.OutOfBounds)
+			}
+		}},
+		{"guard before the first allocation", func(a [][]byte) { a[0][0] ^= 1 }, QuarantineOutOfBounds, nil},
+		{"out of bounds outranks unwritten", func(a [][]byte) {
+			a[1][g+23] = 1
+			binary.LittleEndian.PutUint32(a[1][g:], testFill)
 		}, QuarantineOutOfBounds, nil},
-		{"unwritten outranks mismatch", func(a []byte) {
-			a[12] ^= 1
-			binary.LittleEndian.PutUint32(a[8:], QuarantineFill)
+		{"unwritten outranks mismatch", func(a [][]byte) {
+			a[1][g+4] ^= 1
+			binary.LittleEndian.PutUint32(a[1][g:], testFill)
 		}, QuarantineUnwritten, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := quarantineFixture(t)
 			before, after := written(s)
-			tt.change(after[0])
+			tt.change(after)
 			var v QuarantineVerdict
-			s.classify(before, after, &v)
+			s.classify(before, after, g, testFill, &v)
 			if v.Verdict != tt.want {
 				t.Fatalf("verdict = %q (%s), want %q", v.Verdict, v.Reason, tt.want)
 			}
@@ -136,20 +169,44 @@ func TestQuarantineClassify(t *testing.T) {
 
 func TestQuarantinePrefill(t *testing.T) {
 	s := quarantineFixture(t)
-	data := s.prefill()[0]
-	for i := 8; i < 24; i += 4 {
-		if got := binary.LittleEndian.Uint32(data[i:]); got != QuarantineFill {
-			t.Errorf("byte %d = %#x, want fill", i, got)
+	data := s.prefill(testFill)
+	for i := 0; i < 16; i += 4 {
+		if got := binary.LittleEndian.Uint32(data[1][i:]); got != testFill {
+			t.Errorf("out byte %d = %#x, want fill", i, got)
 		}
 	}
-	if !math.IsNaN(float64(math.Float32frombits(QuarantineFill))) {
-		t.Error("QuarantineFill is not a NaN")
-	}
-	if got := math.Float32frombits(binary.LittleEndian.Uint32(data[4:])); got != 2 {
+	if got := math.Float32frombits(binary.LittleEndian.Uint32(data[0][4:])); got != 2 {
 		t.Errorf("input element 1 = %v, want 2", got)
 	}
-	if s.Launch.Allocations[0].Data[8] != 0 {
+	if s.Launch.Allocations[1].Data[0] != 0 {
 		t.Error("prefill wrote into the launch's own allocation")
+	}
+}
+
+func TestQuarantineChooseFill(t *testing.T) {
+	s := quarantineFixture(t)
+	seen := make(map[uint32]bool)
+	for range 32 {
+		f, err := s.chooseFill()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !math.IsNaN(float64(math.Float32frombits(f))) || f == 0x7fffffff {
+			t.Fatalf("fill %#x is not a noncanonical NaN", f)
+		}
+		seen[f] = true
+	}
+	if len(seen) < 16 {
+		t.Errorf("%d distinct fills in 32 draws; want a per-run random fill", len(seen))
+	}
+	// A reference that holds every candidate fill leaves none to choose.
+	all := make([]byte, 4<<22)
+	for i := range 1 << 22 {
+		binary.LittleEndian.PutUint32(all[4*i:], 0x7fc00000|uint32(i))
+	}
+	s.Reference["out"] = all
+	if _, err := s.chooseFill(); err == nil {
+		t.Error("chose a fill the reference contains")
 	}
 }
 
@@ -166,18 +223,16 @@ func TestQuarantineSpecRefusals(t *testing.T) {
 			s.Reference = map[string][]byte{"n": make([]byte, 4)}
 		}, "not a buffer"},
 		{"missing reference", func(s *QuarantineSpec) { s.Reference = map[string][]byte{"in": nil} }, "reference for out"},
+		{"extra reference", func(s *QuarantineSpec) { s.Reference["in"] = make([]byte, 8) }, "exactly the outputs"},
 		{"short reference", func(s *QuarantineSpec) { s.Reference["out"] = s.Reference["out"][:12] }, "reference for out"},
-		{"fill in reference", func(s *QuarantineSpec) {
-			binary.LittleEndian.PutUint32(s.Reference["out"][4:], QuarantineFill)
-		}, "fill pattern at element 1"},
 		{"ragged output", func(s *QuarantineSpec) {
 			s.Launch.Arguments[1].Size = 14
 			s.Reference["out"] = make([]byte, 14)
 		}, "multiple of 4"},
 		{"overlapping outputs", func(s *QuarantineSpec) {
+			s.Launch.Arguments[0] = Argument{Name: "in", Buffer: true, Address: 0x2004, Size: 8}
 			s.Outputs = []string{"in", "out"}
-			s.Launch.Arguments[0].Size = 12
-			s.Reference["in"] = make([]byte, 12)
+			s.Reference["in"] = make([]byte, 8)
 		}, "overlaps"},
 		{"invalid launch", func(s *QuarantineSpec) { s.Launch.Block[0] = 0 }, "zero launch dimension"},
 	} {
@@ -192,48 +247,117 @@ func TestQuarantineSpecRefusals(t *testing.T) {
 	}
 }
 
-// fakeQuarantineChild acts out the behavior named by quarantineFakeEnv.
+// fakeQuarantineChild acts out the behavior named by quarantineFakeEnv. It
+// rebuilds the fixture to know where out is and what it should hold, since
+// the request carries neither.
 func fakeQuarantineChild(mode string) {
-	path := os.Getenv(quarantineVerdictEnv)
-	req, err := readRequest(os.Getenv(quarantineRequestEnv))
+	reportPath, outputPath := os.Getenv(quarantineReportEnv), os.Getenv(quarantineOutputEnv)
+	request := os.Getenv(quarantineRequestEnv)
+	req, err := readRequest(request)
 	if err != nil {
 		os.Exit(4)
 	}
-	s := req.Spec
-	v := &QuarantineVerdict{Version: 1, LaunchID: s.Launch.ID, Nonce: req.Nonce, PID: os.Getpid()}
-	before, after := written(s)
+	s, err := newQuarantineFixture()
+	if err != nil {
+		os.Exit(4)
+	}
+	g := len(req.Guard)
+	var before, after [][]byte
+	for _, a := range req.Launch.Allocations {
+		before = append(before, guarded([][]byte{a.Data}, req.Guard)[0])
+		after = append(after, guarded([][]byte{a.Data}, req.Guard)[0])
+	}
+	copy(after[1][g:], s.Reference["out"])
+	rep := &quarantineReport{Version: 1, Nonce: req.Nonce, LaunchID: req.Launch.ID, PID: os.Getpid(), Status: childCompleted}
+	finish := func() {
+		h := sha256.New()
+		for _, b := range after {
+			h.Write(b)
+			rep.OutputBytes += len(b)
+		}
+		rep.OutputSHA256 = hex.EncodeToString(h.Sum(nil))
+		writeOutput(outputPath, after)
+		writeReport(reportPath, rep)
+		os.Exit(0)
+	}
+	raw := func(b string) {
+		os.WriteFile(reportPath, []byte(b), 0o600)
+		os.Exit(0)
+	}
+	sanitized := strings.Contains(request, "sanitizer-")
 	switch mode {
 	case "pass":
 	case "skip-half":
-		copy(after[0][16:24], before[0][16:24])
+		copy(after[1][g+8:g+16], before[1][g+8:g+16])
+	case "oob-guard":
+		after[1][len(after[1])-1] ^= 1
 	case "hang":
+		select {}
+	case "grandchild-hang":
+		os.WriteFile(os.Getenv("QUARANTINE_TEST_PIDFILE"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 		select {}
 	case "crash":
 		os.Exit(3)
 	case "garbage":
-		os.WriteFile(path, []byte("{"), 0o600)
-		os.Exit(0)
+		raw("{")
 	case "nonce":
-		v.Nonce = "0123"
-	case "unknown":
-		s.classify(before, after, v)
-		v.Verdict = "great"
-		writeVerdict(path, v)
-		os.Exit(0)
-	case "killed-claim":
-		v.Killed = true
+		rep.Nonce = "0123"
+	case "launch-id":
+		rep.LaunchID = "other"
+	case "trailing":
+		b, _ := json.Marshal(rep)
+		raw(string(b) + " {}")
+	case "unknown-field":
+		b, _ := json.Marshal(rep)
+		raw(strings.Replace(string(b), "{", `{"Verdict":"pass",`, 1))
+	case "unknown-status":
+		rep.Status = "great"
 	case "late-crash":
-		s.classify(before, after, v)
-		writeVerdict(path, v)
+		writeOutput(outputPath, after)
+		writeReport(reportPath, rep)
 		os.Exit(1)
 	case "child-deadline":
-		v.Verdict = QuarantineDeadline
-		writeVerdict(path, v)
+		rep.Status = childDeadline
+		writeReport(reportPath, rep)
 		os.Exit(0)
+	case "short-output":
+		after[1] = after[1][:len(after[1])-1]
+	case "bad-digest":
+		h := sha256.New()
+		for _, b := range after {
+			h.Write(b)
+			rep.OutputBytes += len(b)
+		}
+		rep.OutputSHA256 = hex.EncodeToString(h.Sum(nil))
+		after[1][g] ^= 1
+		writeOutput(outputPath, after)
+		writeReport(reportPath, rep)
+		os.Exit(0)
+	case "no-output":
+		writeReport(reportPath, rep)
+		os.Exit(0)
+	case "sanitize-mismatch":
+		if sanitized {
+			after[1][g] ^= 1
+		}
+	case "sanitize-deadline":
+		if sanitized {
+			rep.Status = childDeadline
+			writeReport(reportPath, rep)
+			os.Exit(0)
+		}
+	case "sanitize-hang":
+		if sanitized {
+			select {}
+		}
+	case "sanitize-nolease":
+		if sanitized {
+			rep.Status = childNoLease
+			writeReport(reportPath, rep)
+			os.Exit(0)
+		}
 	}
-	s.classify(before, after, v)
-	writeVerdict(path, v)
-	os.Exit(0)
+	finish()
 }
 
 func runFake(t *testing.T, mode string, cfg QuarantineConfig) *QuarantineVerdict {
@@ -244,7 +368,9 @@ func runFake(t *testing.T, mode string, cfg QuarantineConfig) *QuarantineVerdict
 	}
 	cfg.Command = []string{exe}
 	cfg.Env = append(cfg.Env, quarantineFakeEnv+"="+mode)
-	cfg.Dir = t.TempDir()
+	if cfg.Dir == "" {
+		cfg.Dir = t.TempDir()
+	}
 	v, err := Quarantine(context.Background(), quarantineFixture(t), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -259,13 +385,19 @@ func TestQuarantineChildVerdicts(t *testing.T) {
 	}{
 		{"pass", QuarantinePass, ""},
 		{"skip-half", QuarantineUnwritten, "2 output elements"},
-		{"crash", QuarantineFault, "without a valid verdict"},
-		{"garbage", QuarantineFault, "decode verdict"},
+		{"oob-guard", QuarantineOutOfBounds, "1 bytes outside"},
+		{"crash", QuarantineFault, "without a valid report"},
+		{"garbage", QuarantineFault, "decode report"},
 		{"nonce", QuarantineFault, "another request"},
-		{"unknown", QuarantineFault, "unknown verdict"},
-		{"killed-claim", QuarantineFault, "parent-only"},
+		{"launch-id", QuarantineFault, "another request"},
+		{"trailing", QuarantineFault, "trailing data"},
+		{"unknown-field", QuarantineFault, "unknown field"},
+		{"unknown-status", QuarantineFault, "unknown status"},
 		{"late-crash", QuarantineFault, "then exited"},
 		{"child-deadline", QuarantineDeadline, ""},
+		{"short-output", QuarantineFault, "child output"},
+		{"bad-digest", QuarantineFault, "digest"},
+		{"no-output", QuarantineFault, "child output"},
 	} {
 		t.Run(tt.mode, func(t *testing.T) {
 			v := runFake(t, tt.mode, QuarantineConfig{})
@@ -276,6 +408,35 @@ func TestQuarantineChildVerdicts(t *testing.T) {
 				t.Errorf("OK() = %v", v.OK())
 			}
 		})
+	}
+}
+
+// TestQuarantineRequestHoldsNoReference checks that the child cannot learn
+// what its output should be: the request carries the launch, prefilled,
+// and nothing about outputs or reference bytes.
+func TestQuarantineRequestHoldsNoReference(t *testing.T) {
+	dir := t.TempDir()
+	runFake(t, "pass", QuarantineConfig{Dir: dir})
+	b, err := os.ReadFile(filepath.Join(dir, "launch.request.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := quarantineFixture(t).Reference["out"]
+	for _, needle := range []string{base64.StdEncoding.EncodeToString(ref), `"Reference"`, `"Outputs"`} {
+		if strings.Contains(string(b), needle) {
+			t.Errorf("request contains %s", needle)
+		}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for k := range fields {
+		switch k {
+		case "Version", "Nonce", "Launch", "Guard", "Deadline":
+		default:
+			t.Errorf("request has field %q", k)
+		}
 	}
 }
 
@@ -301,8 +462,8 @@ func TestQuarantineMissingSanitizer(t *testing.T) {
 		Sanitizers:    []Tool{Memcheck},
 		SanitizerPath: filepath.Join(t.TempDir(), "compute-sanitizer"),
 	})
-	if v.Verdict != QuarantinePass {
-		t.Fatalf("verdict = %q (%s), want pass", v.Verdict, v.Reason)
+	if v.Verdict != QuarantinePass || v.OK() {
+		t.Fatalf("verdict = %q OK=%v (%s), want pass but not OK", v.Verdict, v.OK(), v.Reason)
 	}
 	if len(v.Sanitizers) != 1 || v.Sanitizers[0].Ran || v.Sanitizers[0].Reason == "" {
 		t.Fatalf("sanitizers = %+v, want one that did not run, with a reason", v.Sanitizers)
@@ -333,30 +494,39 @@ func TestQuarantineNoLease(t *testing.T) {
 }
 
 // TestQuarantineSanitizerPasses runs the fake child under the
-// compute-sanitizer fixture, which runs it and leaves a given report.
+// compute-sanitizer fixture, which runs it and leaves a given report. The
+// launch under the tool is judged like the first one: a child that
+// misbehaves only there must not leave the verdict a pass.
 func TestQuarantineSanitizerPasses(t *testing.T) {
 	tool := fixtureTool(t)
 	for _, tt := range []struct {
-		name    string
-		report  string
-		verdict string
-		ran     bool
-		defect  bool
+		name, mode, report string
+		verdict            string
+		ran, defect, ok    bool
 	}{
-		{"clean", cleanReport, QuarantinePass, true, false},
-		{"errors", errorReport, QuarantineSanitizer, true, true},
-		{"no report", "", QuarantinePass, false, false},
+		{"clean", "pass", cleanReport, QuarantinePass, true, false, true},
+		{"errors", "pass", errorReport, QuarantineSanitizer, true, true, false},
+		{"no report", "pass", "", QuarantinePass, false, false, false},
+		{"mismatch under the tool", "sanitize-mismatch", cleanReport, QuarantineMismatch, false, false, false},
+		{"deadline under the tool", "sanitize-deadline", cleanReport, QuarantineDeadline, false, false, false},
+		{"no lease under the tool", "sanitize-nolease", cleanReport, QuarantineNoLease, false, false, false},
+		{"hang under the tool", "sanitize-hang", cleanReport, QuarantineDeadline, false, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			v := runFake(t, "pass", QuarantineConfig{
-				Env:           []string{fakeExecApp + "=1", fakeReport + "=" + tt.report},
-				Sanitizers:    []Tool{Memcheck},
-				SanitizerPath: tool,
+			v := runFake(t, tt.mode, QuarantineConfig{
+				Env:               []string{fakeExecApp + "=1", fakeReport + "=" + tt.report},
+				Sanitizers:        []Tool{Memcheck},
+				SanitizerPath:     tool,
+				SanitizerDeadline: 200 * time.Millisecond,
+				Startup:           2 * time.Second,
 			})
-			if v.Verdict != tt.verdict {
-				t.Fatalf("verdict = %q (%s), want %q", v.Verdict, v.Reason, tt.verdict)
-			}
 			s := v.Sanitizers[0]
+			if v.Verdict != tt.verdict || v.OK() != tt.ok {
+				t.Fatalf("verdict = %q OK=%v (%s), want %q OK=%v; sanitizer %+v", v.Verdict, v.OK(), v.Reason, tt.verdict, tt.ok, s)
+			}
+			if tt.verdict == QuarantineDeadline && !v.Killed && tt.mode == "sanitize-hang" {
+				t.Error("hung child under the tool not reported killed")
+			}
 			if s.Ran != tt.ran || s.Defect != tt.defect {
 				t.Fatalf("sanitizer = %+v, want ran=%v defect=%v", s, tt.ran, tt.defect)
 			}

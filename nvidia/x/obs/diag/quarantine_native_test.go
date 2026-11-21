@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -55,7 +56,8 @@ extern "C" __global__ void spin(const float *in, float *out, unsigned n) {
 const quarantineN = 1024
 
 // quarantineLaunch builds a launch of entry from cm over an input of
-// quarantineN floats and an output with 256 bytes of slack after it.
+// quarantineN floats and an output that fills its allocation exactly, so
+// a store past it lands only in the child's guard band.
 func quarantineLaunch(t *testing.T, cm *nvrtc.CompiledModule, entry, target string) QuarantineSpec {
 	t.Helper()
 	schema, err := kernel.NewSchema(
@@ -92,7 +94,7 @@ func quarantineLaunch(t *testing.T, cm *nvrtc.CompiledModule, entry, target stri
 			},
 			Allocations: []ReproAllocation{
 				{Address: 0x10000, Data: in},
-				{Address: 0x20000, Data: make([]byte, len(ref)+256)},
+				{Address: 0x20000, Data: make([]byte, len(ref))},
 			},
 		},
 		Outputs:   []string{"out"},
@@ -121,6 +123,16 @@ func TestQuarantineNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := fmt.Sprintf("sm_%d%d", major, minor)
+	for _, a := range []struct {
+		name string
+		attr driver.DeviceAttribute
+	}{
+		{"pageable memory access", driver.DevAttrPageableMemoryAccess},
+		{"pageable memory access uses host page tables", driver.DevAttrPageableMemoryAccessUsesHostPageTables},
+	} {
+		n, err := dev.Attribute(a.attr)
+		t.Logf("device attribute %s = %d (err %v)", a.name, n, err)
+	}
 	cm, err := nvrtc.Compile(quarantineKernels, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
 	if err != nil {
 		t.Fatal(err)
@@ -149,8 +161,9 @@ func TestQuarantineNative(t *testing.T) {
 			}
 		}},
 		{"oob_near", QuarantineOutOfBounds, func(t *testing.T, v *QuarantineVerdict) {
-			// out[n] = 1.0f changes only the bytes of 0x3f800000 that
-			// differ from the zeroed slack: some of [4n, 4n+4).
+			// out[n] = 1.0f lands in the guard band after out. Only the
+			// bytes that differ from the random guard count: some of
+			// [4n, 4n+4).
 			s := v.OutOfBounds
 			if v.OutOfBoundsBytes == 0 || len(s) != 1 || s[0].Allocation != 1 ||
 				s[0].Offset < 4*quarantineN || s[0].Offset+s[0].Length > 4*quarantineN+4 {
@@ -158,7 +171,13 @@ func TestQuarantineNative(t *testing.T) {
 			}
 		}},
 		{"oob_far", QuarantineFault, nil},
-		{"spin", QuarantineDeadline, nil},
+		{"spin", QuarantineDeadline, func(t *testing.T, v *QuarantineVerdict) {
+			// The child's own timer must fire; the parent's kill at
+			// Deadline+Startup would also give a deadline verdict.
+			if v.Killed {
+				t.Error("the parent killed the child: its deadline timer did not fire")
+			}
+		}},
 	} {
 		t.Run(tt.entry, func(t *testing.T) {
 			spec := quarantineLaunch(t, cm, tt.entry, target)
