@@ -55,9 +55,6 @@ func defaultKernelValidity(in KernelReportInput, totalPCSamples uint64) Validity
 			Status:  "uncontended",
 			Summary: "uncontended (host_cpu=clean)",
 		},
-		ClockThrottle: ValidityClockThrottle{
-			Status: "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)",
-		},
 	}
 	return v.Normalized()
 }

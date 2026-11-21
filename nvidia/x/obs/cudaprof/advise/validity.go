@@ -80,9 +80,6 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 			Status:  "uncontended",
 			Summary: "uncontended (host_cpu=clean)",
 		},
-		ClockThrottle: ValidityClockThrottle{
-			Status: "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)",
-		},
 	}
 
 	var passedNames, failedNames []string
@@ -265,10 +262,6 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 
 	swPowerCap := (throttleMask & throttleReasonSwPowerCap) != 0
 	hwThermal := (throttleMask & (throttleReasonHwThermalSlowdown | throttleReasonSwThermalSlowdown)) != 0
-	throttleState := "unthrottled"
-	if swPowerCap || hwThermal || throttleMask != 0 {
-		throttleState = fmt.Sprintf("throttled mask=0x%x", throttleMask)
-	}
 	v.ClockThrottle = ValidityClockThrottle{
 		StartSMClockMHz:        startClock,
 		EndSMClockMHz:          endClock,
@@ -276,7 +269,6 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 		ThrottleReasonsBitmask: throttleMask,
 		SwPowerCap:             swPowerCap,
 		HwThermalSlowdown:      hwThermal,
-		Status:                 fmt.Sprintf("start=%dMHz end=%dMHz SwPowerCap=%v HwThermalSlowdown=%v (%s)", startClock, endClock, swPowerCap, hwThermal, throttleState),
 	}
 
 	slices.Sort(unfinalizedPIDs)
@@ -301,7 +293,7 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 	if len(captureErrors) > 0 {
 		v.CaptureError = strings.Join(captureErrors, "; ")
 	}
-	return v
+	return v.Normalized()
 }
 
 // Ensure normalized defaults on a Validity value so zero-valued structs still
@@ -338,7 +330,10 @@ func (v Validity) Normalized() Validity {
 		}
 	}
 	if out.ClockThrottle.Status == "" {
-		throttleState := "unthrottled"
+		throttleState := "no throttle reasons recorded"
+		if out.ClockThrottle.StartSMClockMHz == 0 && out.ClockThrottle.EndSMClockMHz == 0 && out.ClockThrottle.MaxSMClockMHz == 0 {
+			throttleState = "telemetry unavailable"
+		}
 		if out.ClockThrottle.SwPowerCap || out.ClockThrottle.HwThermalSlowdown || out.ClockThrottle.ThrottleReasonsBitmask != 0 {
 			throttleState = fmt.Sprintf("throttled mask=0x%x", out.ClockThrottle.ThrottleReasonsBitmask)
 		}
