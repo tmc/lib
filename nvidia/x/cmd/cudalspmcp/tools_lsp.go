@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"path"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -261,8 +260,17 @@ func (h *harness) handleLSPProfileAdvise(_ context.Context, _ *mcp.CallToolReque
 }
 
 func profileItemMatchesDoc(p *cudalsp.AttachedProfile, item advise.Item, doc *cudalsp.Document) bool {
+	if p == nil || doc == nil {
+		return false
+	}
 	if p.Provenance.ArtifactDigest != "" {
-		return strings.EqualFold(p.Provenance.ArtifactDigest, doc.SHA256)
+		if !strings.EqualFold(p.Provenance.ArtifactDigest, doc.SHA256) {
+			return false
+		}
+		if p.Provenance.TargetURI != "" && p.Provenance.TargetURI != doc.URI {
+			return false
+		}
+		return true
 	}
 	if item.ClassifiedShare != nil {
 		if d := item.ClassifiedShare.Record().Source.Identity.ArtifactDigest; d != "" {
@@ -271,9 +279,6 @@ func profileItemMatchesDoc(p *cudalsp.AttachedProfile, item advise.Item, doc *cu
 	}
 	if p.Provenance.TargetURI != "" {
 		return p.Provenance.TargetURI == doc.URI
-	}
-	if item.Location.File != "" {
-		return path.Base(doc.Path) == path.Base(item.Location.File)
 	}
 	return false
 }

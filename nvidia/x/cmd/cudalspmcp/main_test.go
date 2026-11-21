@@ -458,6 +458,26 @@ func TestRootDirLSPProfileAndExport(t *testing.T) {
 	if isErr || !adv.Attached || len(adv.Items) != 1 || adv.Items[0].EvidenceClass != "derived" {
 		t.Fatalf("lsp_profile_advise failed (isErr=%v): %s", isErr, raw)
 	}
+	// Provenance filter by path: matches kernel/saxpy.cu (digest matches) and never matches unlinked doc or bare filename.
+	advPath, isErr, raw := callToolJSON[lspProfileAdviseOutput](t, cs, "lsp_profile_advise", map[string]any{"path": "kernel/saxpy.cu"})
+	if isErr || len(advPath.Items) != 1 {
+		t.Fatalf("lsp_profile_advise(path=kernel/saxpy.cu) failed (isErr=%v): %s", isErr, raw)
+	}
+	advOther, isErr, raw := callToolJSON[lspProfileAdviseOutput](t, cs, "lsp_profile_advise", map[string]any{"path": "compiled/saxpy.ptx"})
+	if isErr || len(advOther.Items) != 0 {
+		t.Fatalf("lsp_profile_advise(path=compiled/saxpy.ptx) leaked unverified items (isErr=%v): %s", isErr, raw)
+	}
+	// Bare filename without ArtifactDigest or TargetURI must never match a document.
+	unverified := &cudalsp.AttachedProfile{
+		ID: "unverified",
+		Report: &advise.Report{Items: []advise.Item{{
+			Rule:     "memory.uncoalesced",
+			Location: advise.Location{Kernel: "saxpy", File: "saxpy.cu", Line: 3},
+		}}},
+	}
+	if profileItemMatchesDoc(unverified, unverified.Report.Items[0], h.engine.Snapshot().Document(vfsURI("kernel/saxpy.cu"))) {
+		t.Fatal("profileItemMatchesDoc matched by bare filename without digest or TargetURI provenance")
+	}
 
 	// export_txtar rejects traversal filename and writes clean bundle.
 	_, isErr, _ = callToolJSON[exportTxtarOutput](t, cs, "export_txtar", map[string]any{"filename": "../escape.txtar"})
