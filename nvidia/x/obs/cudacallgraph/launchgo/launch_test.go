@@ -51,7 +51,9 @@ func TestScan(t *testing.T) {
 	check(nvidia+"x/compile/nvrtc", "nvrtc.go", `package nvrtc
  import "github.com/tmc/lib/nvidia/driver"
  type CompiledModule struct{}
- func Compile(string)(*CompiledModule,error){return nil,nil}
+ type Option int
+ func WithHeader(string,string)Option{return 0}
+ func Compile(string,...Option)(*CompiledModule,error){return nil,nil}
  func (c *CompiledModule) Load(int)(driver.Module,error){return 0,nil}
  `)
 	dir := filepath.Join(string(filepath.Separator), "fixtures")
@@ -65,10 +67,19 @@ func TestScan(t *testing.T) {
  type tagged struct{ F driver.Function `+"\x60"+`cuda:"same"`+"\x60"+` }
  type local struct{}
  func (local) LaunchKernel(int,int,int,int,[]int)error{return nil}
+ func load(path string) (driver.Module,error) { return driver.ModuleLoad(path) }
+ func build(source string, options ...nvrtc.Option) (*nvrtc.CompiledModule,error) {
+  options = append(options, nvrtc.WithHeader("stdint.h", "header"))
+  return nvrtc.Compile("prefix "+source, options...)
+ }
+ func overwrite(source string) (*nvrtc.CompiledModule,error) {
+  source = "different"
+  return nvrtc.Compile(source)
+ }
  func test(k tagged, fallback driver.Module, dynamic string) {
   _ = cuda.RawKernel(k.F).Grid(1,1,1).Launch()
-  a,_:=driver.ModuleLoad("/one.cubin")
-  b,_:=driver.ModuleLoad("/two.cubin")
+  a,_:=load("/one.cubin")
+  b,_:=load("/two.cubin")
   fa,_:=a.Function("same")
   fb,_:=b.Function("same")
   _=fa.LaunchKernel(0,0,0,0,nil)
@@ -77,7 +88,7 @@ func TestScan(t *testing.T) {
   _=u.LaunchKernel(0,0,0,0,nil)
   d,_:=a.Function(dynamic)
   _=d.LaunchKernel(0,0,0,0,nil)
-  c,_:=nvrtc.Compile("kernel source")
+  c,_:=build("kernel source")
   m,_:=c.Load(0)
   fn,_:=m.Function("source")
   run:=func(){_ = cuda.RawKernel(fn).Launch()}
@@ -86,6 +97,14 @@ func TestScan(t *testing.T) {
   z:=fa
   z=fb
   _=z.LaunchKernel(0,0,0,0,nil)
+  p,_:=build(dynamic)
+  pm,_:=p.Load(0)
+  pf,_:=pm.Function("source")
+  _ = cuda.RawKernel(pf).Launch()
+  q,_:=overwrite("kernel source")
+  qm,_:=q.Load(0)
+  qf,_:=qm.Function("source")
+  _ = cuda.RawKernel(qf).Launch()
  }
  `)
 	sites := Scan(fs, []*ast.File{f}, info)
@@ -101,6 +120,8 @@ func TestScan(t *testing.T) {
 		{DriverKernel, "", "", "", true},
 		{Launcher, "source", "", "cuda", false},
 		{DriverKernel, "", "", "", true},
+		{Launcher, "source", "", "", true},
+		{Launcher, "source", "", "", true},
 	}
 	if len(sites) != len(want) {
 		t.Fatalf("got %d sites, want %d: %+v", len(sites), len(want), sites)
@@ -111,7 +132,7 @@ func TestScan(t *testing.T) {
 			t.Errorf("site %d = %+v, want %+v", i, s, w)
 		}
 	}
-	if sites[5].Target.Source != "kernel source" || sites[5].Target.Digest == "" {
+	if sites[5].Target.Source != "prefix kernel source" || sites[5].Target.Digest == "" {
 		t.Errorf("source provenance = %+v", sites[5].Target)
 	}
 }

@@ -62,7 +62,7 @@ func Scan(fset *token.FileSet, files []*ast.File, info *types.Info) []Site {
 
 // NewResolver indexes declarations for resolving launches in one package.
 func NewResolver(fset *token.FileSet, files []*ast.File, info *types.Info) *Resolver {
-	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target), embeds: make(map[*types.Var]string), hints: make(map[*types.Var]fieldHint)}
+	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target), embeds: make(map[*types.Var]string), hints: make(map[*types.Var]fieldHint), funcs: make(map[*types.Func]*ast.FuncDecl)}
 	for _, f := range files {
 		if ast.IsGenerated(f) {
 			continue
@@ -129,11 +129,16 @@ type Resolver struct {
 	fields   map[*types.Var]Target
 	embeds   map[*types.Var]string
 	hints    map[*types.Var]fieldHint
+	funcs    map[*types.Func]*ast.FuncDecl
 }
 
 func (r *Resolver) index(file *ast.File) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch x := n.(type) {
+		case *ast.FuncDecl:
+			if fn, ok := r.info.Defs[x.Name].(*types.Func); ok && x.Recv == nil && x.Body != nil {
+				r.funcs[fn] = x
+			}
 		case *ast.AssignStmt:
 			for i, lhs := range x.Lhs {
 				var value ast.Expr
@@ -464,9 +469,18 @@ func (r *Resolver) module(e ast.Expr, before token.Pos, depth int) Target {
 			return Target{Kind: "cubin", Path: filepath.Clean(path), Provenance: "driver.ModuleLoad"}
 		}
 	}
-	for _, name := range []string{"Load", "LoadModule", "LoadOutput", "LoadOutputModule", "LoadOwnedOutput"} {
+	for _, name := range []string{"Load", "LoadModule", "LoadOutput", "LoadOutputModule", "LoadOwnedOutput", "LoadOutputWithLog"} {
 		if method(f, "x/compile/nvrtc", "CompiledModule", name) {
 			return r.compile(receiver(c), before, 0)
+		}
+	}
+	if inner, params := r.wrapperCall(c); inner != nil {
+		f := r.callee(inner)
+		if function(f, "driver", "ModuleLoad") && len(inner.Args) == 1 {
+			path, _ := r.wrapperString(inner.Args[0], c.Pos(), params, 0)
+			if filepath.IsAbs(path) && strings.HasSuffix(strings.ToLower(path), ".cubin") {
+				return Target{Kind: "cubin", Path: filepath.Clean(path), Provenance: "driver.ModuleLoad via same-package wrapper"}
+			}
 		}
 	}
 	return Target{}
@@ -484,22 +498,31 @@ func (r *Resolver) compile(e ast.Expr, before token.Pos, depth int) Target {
 	if !ok {
 		return Target{}
 	}
-	f := r.callee(c)
-	idx := -1
-	switch {
-	case function(f, "x/compile/nvrtc", "Compile"):
-		idx = 0
-	case function(f, "x/compile/nvrtc", "CompileContext"):
-		idx = 1
+	inner := c
+	idx := compileInput(r.callee(c))
+	provenance := "NVRTC compile input"
+	var params map[types.Object]ast.Expr
+	if idx < 0 {
+		inner, params = r.wrapperCall(c)
+		if inner == nil {
+			return Target{}
+		}
+		idx = compileInput(r.callee(inner))
+		provenance += " via same-package wrapper"
 	}
-	if idx < 0 || len(c.Args) <= idx {
+	if idx < 0 || len(inner.Args) <= idx {
 		return Target{}
 	}
-	src, path := r.compileSource(c.Args[idx], c.Pos(), 0)
+	var src, path string
+	if params == nil {
+		src, path = r.compileSource(inner.Args[idx], c.Pos(), 0)
+	} else {
+		src, path = r.wrapperString(inner.Args[idx], c.Pos(), params, 0)
+	}
 	if src == "" {
 		return Target{}
 	}
-	return Target{Kind: "cuda", Path: path, Source: src, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(src))), Provenance: "NVRTC compile input"}
+	return Target{Kind: "cuda", Path: path, Source: src, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(src))), Provenance: provenance}
 }
 
 func (r *Resolver) stringValue(e ast.Expr) string {
