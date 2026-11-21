@@ -311,12 +311,35 @@ func runContextWithStart(ctx context.Context, cmd *exec.Cmd, start func(*exec.Cm
 			if cmd.Process != nil {
 				_ = cmd.Process.Kill()
 			}
-			<-done
+			if !awaitExit(done, cmd.WaitDelay) {
+				return errors.Join(ctx.Err(), errAbandoned)
+			}
 		}
 		if killErr != nil {
 			return errors.Join(ctx.Err(), &cleanupError{killErr})
 		}
 		return ctx.Err()
+	}
+}
+
+// errAbandoned reports a killed process that did not exit: one blocked in
+// the kernel, such as a CUDA driver call waiting on a resident grid, is
+// not reaped until that call returns. It may still hold its GPU context.
+var errAbandoned = errors.New("killed process did not exit; abandoned unreaped")
+
+// awaitExit waits up to d for done and reports whether it arrived. After
+// a SIGKILL a process exits unless it is blocked in the kernel, so the
+// wait is bounded rather than trusted; the sender's goroutine reaps the
+// process whenever it does exit.
+func awaitExit(done <-chan error, d time.Duration) bool {
+	if d <= 0 {
+		d = time.Second
+	}
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
 	}
 }
 
