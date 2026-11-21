@@ -161,11 +161,18 @@ coverage at the function level.
 `launchsmem` checks constant requests at inline launches with one
 unambiguous inventoried kernel and a recorded dynamic shared memory
 declaration. `launchargs` checks counts and packed widths when a typed launch
-resolves to a cubin with a usable parameter table. Its ABI coverage counts all
-recognized launch sites and distinguishes matched, mismatched, partially
-checked, and unvalidated sites. Dynamic targets, variadic forwarding, and
-value-dependent partition expansion stay unvalidated. Raw launches expose
-widths only for explicit addresses of Go storage in a literal argument slice.
+resolves to a cubin with a usable parameter table or exact fixed PTX with a
+recorded, validated schema. The NVL72 peer reduction is checked against its
+versioned schema and the SHA-256 of its loaded PTX. This validates the
+arguments against the PTX declaration. Driver JIT output is outside that
+check.
+
+ABI coverage counts all recognized launch sites and distinguishes matched,
+mismatched, partially checked, and unvalidated sites. Dynamic targets, stale
+schema identities, variadic forwarding, and value-dependent partition
+expansion stay unvalidated. Raw launches expose widths for explicit addresses
+of Go storage in a literal argument slice. A local slice bound once to that
+literal is supported when the launch and `runtime.KeepAlive` are its only uses.
 
 A separate tally counts inline launcher chains without `WithSignature` or
 `WithCheck`. That tally excludes indirect chains and variadic forwarding.

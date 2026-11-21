@@ -1,6 +1,7 @@
 package launchargs
 
 import (
+	"runtime"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -39,4 +40,15 @@ func check(k kernels, o other, in, out driver.DevicePtr, args []any, pick bool) 
 		unsafe.Pointer(&in), unsafe.Pointer(&out), unsafe.Pointer(&factor), unsafe.Pointer(&wide),
 	})
 	k.scale.LaunchKernel(dim, dim, 0, 0, []unsafe.Pointer{unsafe.Pointer(&in)}) // want "launchargs: kernel scale4 has 1 launch arguments, cubin expects 4"
+}
+
+func localArgs(k kernels, in, out driver.DevicePtr, factor float32, wide int64) {
+	dim := driver.Dim3{X: 1, Y: 1, Z: 1}
+	args := []unsafe.Pointer{unsafe.Pointer(&in), unsafe.Pointer(&out), unsafe.Pointer(&factor), unsafe.Pointer(&wide)}
+	k.scale.LaunchKernel(dim, dim, 0, 0, args) // want "launchargs: kernel scale4 argument 4 packs 8 bytes, cubin expects 4"
+	runtime.KeepAlive(args)
+
+	mutable := []unsafe.Pointer{unsafe.Pointer(&in)}
+	mutable = append(mutable, unsafe.Pointer(&out))
+	k.scale.LaunchKernel(dim, dim, 0, 0, mutable)
 }

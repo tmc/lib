@@ -9,7 +9,7 @@
 //	cuptifinalize      deferred CUPTI activity finalization bypassed by process exit
 //	eventtiming        elapsed time read from events created without timing
 //	graphexecupdate    discarded graph executable update results
-//	launchargs         check launch arguments against resolved cubin parameter layouts
+//	launchargs         check launch arguments against resolved kernel layouts
 //	launchsmem         constant launch shared memory against recorded kernel declarations
 //	kernellink         functions linked to recorded kernel census entries
 //
