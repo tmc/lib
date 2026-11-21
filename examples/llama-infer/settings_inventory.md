@@ -115,6 +115,7 @@ Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode 
 | `serve.descriptor_log_path` | `server.ServeDescriptorLog` | `-serve-descriptor-log` | — | `string` | `""` | `path` | `restart_only` | `startup` | Rotating step descriptor log, with `-serve-descriptors` |
 | `serve.descriptor_log_max_bytes` | `server.ServeDescriptorLogMaxBytes` | `-serve-descriptor-log-max-bytes` | — | `int` | `268435456` | `>=1` | `restart_only` | `startup` | Descriptor log file size before rotation |
 | `serve.descriptor_log_keep` | `server.ServeDescriptorLogKeep` | `-serve-descriptor-log-keep` | — | `int` | `4` | `>=0` | `restart_only` | `startup` | Rotated descriptor log files kept |
+| `serve.prefill_split_path` | `server.ServePrefillSplit` | `-serve-prefill-split` | — | `string` | `""` | `path` | `restart_only` | `startup` | Prompts whose prefill chunk ends at a fixed position |
 | `sys.home_dir` | `server.HomeDir` | — | `HOME` | `string` | `""` | `path` | `restart_only` | `startup` | Default checkpoint lookup root |
 | `compiler.fuse_egraph` | `compiler.FuseEGraph` | `-fuse-egraph` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | E-graph fusion toggle |
 | `compiler.search_graphs` | `compiler.SearchGraphs` | `-search-graphs` | — | `int` | `100` | `0..10000` | `restart_only` | `startup` | E-graph search breadth |

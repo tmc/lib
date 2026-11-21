@@ -590,6 +590,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.descriptor_log_path", ""},
 		{"serve.descriptor_log_max_bytes", 256 << 20},
 		{"serve.descriptor_log_keep", 4},
+		{"serve.prefill_split_path", ""},
 		{"sys.home_dir", ""},
 		{"compiler.fuse_egraph", false},
 		{"compiler.search_graphs", 100},

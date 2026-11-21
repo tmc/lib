@@ -317,6 +317,9 @@ type Server struct {
 	ServeDescriptorLog         string `json:"serve_descriptor_log"`
 	ServeDescriptorLogMaxBytes int    `json:"serve_descriptor_log_max_bytes"`
 	ServeDescriptorLogKeep     int    `json:"serve_descriptor_log_keep"`
+	// ServePrefillSplit is llama-infer's -serve-prefill-split; see its
+	// serve_prefill_split.go.
+	ServePrefillSplit string `json:"serve_prefill_split"`
 	// ReplayReproducer and the Replay fields are the step reproducer
 	// replay flags of llama-infer; see its serve_repro_linux.go.
 	ReplayReproducer  string `json:"replay_reproducer"`

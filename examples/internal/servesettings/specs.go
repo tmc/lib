@@ -142,6 +142,7 @@ var settingSpecs = []Spec{
 	restart("serve.descriptor_log_path", "server", "ServeDescriptorLog", "serve-descriptor-log", "string", "", "path", "opens the rotating descriptor log at startup"),
 	restart("serve.descriptor_log_max_bytes", "server", "ServeDescriptorLogMaxBytes", "serve-descriptor-log-max-bytes", "int", 256<<20, ">=1", "sizes descriptor log rotation at startup"),
 	restart("serve.descriptor_log_keep", "server", "ServeDescriptorLogKeep", "serve-descriptor-log-keep", "int", 4, ">=0", "sizes descriptor log rotation at startup"),
+	restart("serve.prefill_split_path", "server", "ServePrefillSplit", "serve-prefill-split", "string", "", "path", "ends named prompts' prefill chunks at fixed positions for the process lifetime"),
 	restart("sys.home_dir", "server", "HomeDir", "", "string", "", "path", "expands default checkpoint search paths", "HOME"),
 	restart("compiler.fuse_egraph", "compiler", "FuseEGraph", "fuse-egraph", "bool", false, "false|true", "selects compiled kernel module"),
 	restart("compiler.search_graphs", "compiler", "SearchGraphs", "search-graphs", "int", 100, "0..10000", "sets compiler search breadth"),
