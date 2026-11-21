@@ -1,0 +1,653 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tmc/lib/nvidia/x/compile/cudakorrect"
+	"github.com/tmc/lib/nvidia/x/compile/cudalsp"
+	"github.com/tmc/lib/nvidia/x/host/txtar"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/treesitter/astedit"
+)
+
+// harnessConfig holds CLI/programmatic configuration for a cudalspmcp server.
+type harnessConfig struct {
+	SeedPath      string
+	RootDir       string
+	WritablePaths []string
+	LockedEntries []string
+	FixturePath   string
+	ProfilePath   string
+	OutDir        string
+	RunID         string
+	Editor        *astedit.Editor // optional override for testing
+	Now           func() time.Time
+}
+
+// harness owns the in-memory txtar VFS, AST editor, cudalsp Engine, and
+// cudakorrect Session. Composite mutations serialize on mu.
+type harness struct {
+	mu              sync.Mutex
+	vfs             *txtar.VFS
+	ast             *astHelper
+	engine          *cudalsp.Engine
+	session         *cudakorrect.Session
+	fixture         *cudakorrect.HostEmuSpec
+	fixtureCfg      *FixtureConfig
+	lockedEntries   []string
+	lockedByFile    map[string][]string
+	outDir          string
+	runID           string
+	kernelPath      string
+	kernelName      string
+	baselineSource  string
+	profileAttached bool
+	now             func() time.Time
+}
+
+func newHarness(cfg harnessConfig) (*harness, error) {
+	if cfg.SeedPath != "" && cfg.RootDir != "" {
+		return nil, errors.New("cudalspmcp: -seed and -root are mutually exclusive")
+	}
+
+	var seed *txtar.Archive
+	switch {
+	case cfg.SeedPath != "":
+		raw, err := os.ReadFile(cfg.SeedPath)
+		if err != nil {
+			return nil, fmt.Errorf("cudalspmcp: read seed %q: %w", cfg.SeedPath, err)
+		}
+		seed = txtar.Parse(raw)
+	case cfg.RootDir != "":
+		var err error
+		seed, err = snapshotRootDir(cfg.RootDir)
+		if err != nil {
+			return nil, fmt.Errorf("cudalspmcp: snapshot root %q: %w", cfg.RootDir, err)
+		}
+	default:
+		seed = &txtar.Archive{}
+	}
+
+	var fixtureCfg *FixtureConfig
+	var hostEmuSpec *cudakorrect.HostEmuSpec
+	if cfg.FixturePath != "" {
+		fc, spec, err := loadFixtureFile(cfg.FixturePath)
+		if err != nil {
+			return nil, fmt.Errorf("cudalspmcp: load fixture %q: %w", cfg.FixturePath, err)
+		}
+		fixtureCfg = fc
+		hostEmuSpec = spec
+	}
+
+	ed := cfg.Editor
+	if ed == nil {
+		ed = astedit.New(nil)
+	}
+	helper := newASTHelper(ed)
+
+	// Build VFS policy table: writable paths explicit, derived paths for harness
+	// artifacts, and everything else defaults to ModeReadOnly.
+	policies := map[string]txtar.Policy{
+		"diagnostics/":          {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"correctness/":          {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"compiled/":             {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"profile/":              {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"receipt/":              {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"kernel/*.baseline.cu":  {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"kernel/*.candidate.cu": {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"kernel/*.diff":         {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+	}
+	writableSet := make(map[string]bool)
+	for _, wp := range cfg.WritablePaths {
+		wp = strings.TrimSpace(wp)
+		if wp == "" {
+			continue
+		}
+		clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(wp), "./"))
+		policies[clean] = txtar.Policy{
+			Mode:       txtar.ModeWritable,
+			SyntaxGate: txtar.GateStrict,
+		}
+		writableSet[clean] = true
+	}
+
+	locked := cleanCSVList(cfg.LockedEntries)
+
+	h := &harness{
+		ast:           helper,
+		fixture:       hostEmuSpec,
+		fixtureCfg:    fixtureCfg,
+		lockedEntries: locked,
+		lockedByFile:  make(map[string][]string),
+		outDir:        cfg.OutDir,
+		runID:         cfg.RunID,
+		now:           cfg.Now,
+	}
+	if h.now == nil {
+		h.now = func() time.Time { return time.Now().UTC() }
+	}
+
+	// Determine which seed CUDA files own which locked entries so edits to
+	// unrelated headers do not falsely fail while every file defining a locked
+	// entry enforces CheckCUDASignatureLock unconditionally.
+	if len(locked) > 0 && seed != nil {
+		matchedEntry := make(map[string]bool, len(locked))
+		for _, f := range seed.Files {
+			clean := path.Clean(filepath.ToSlash(f.Name))
+			if !isCUDALikePath(clean) {
+				continue
+			}
+			for _, entry := range locked {
+				if ed.CheckCUDASignatureLock(f.Data, f.Data, []string{entry}) == nil {
+					h.lockedByFile[clean] = append(h.lockedByFile[clean], entry)
+					matchedEntry[entry] = true
+				}
+			}
+		}
+		// Any locked entry not discovered in seed fails closed on all CUDA files.
+		var unmatched []string
+		for _, entry := range locked {
+			if !matchedEntry[entry] {
+				unmatched = append(unmatched, entry)
+			}
+		}
+		if len(unmatched) > 0 {
+			for _, f := range seed.Files {
+				clean := path.Clean(filepath.ToSlash(f.Name))
+				if isCUDALikePath(clean) {
+					h.lockedByFile[clean] = append(h.lockedByFile[clean], unmatched...)
+				}
+			}
+		}
+	}
+
+	syntaxChecker := func(p string, oldSrc, newSrc []byte) (txtar.CheckReport, error) {
+		return helper.CheckSyntax(p, "", oldSrc, newSrc)
+	}
+	sigGuard := func(p string, oldSrc, newSrc []byte) (txtar.CheckReport, error) {
+		entries := h.lockedEntriesForPath(p)
+		if len(entries) == 0 {
+			return txtar.CheckReport{}, nil
+		}
+		if err := ed.CheckCUDASignatureLock(oldSrc, newSrc, entries); err != nil {
+			return txtar.CheckReport{
+				Errors: []txtar.CheckFinding{{
+					Severity: txtar.SeverityError,
+					Code:     "cuda.signature_lock",
+					Message:  err.Error(),
+				}},
+			}, nil
+		}
+		return txtar.CheckReport{}, nil
+	}
+
+	vfs, err := txtar.NewVFS(seed, policies,
+		txtar.WithSyntaxChecker(syntaxChecker),
+		txtar.WithGuard(sigGuard),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("cudalspmcp: init vfs: %w", err)
+	}
+	h.vfs = vfs
+
+	// Initialize cudalsp Engine with tree-sitter CUDA frontend.
+	h.engine = cudalsp.NewEngine(cudalsp.EngineOptions{
+		CUDAFrontend: newTSCUDAFrontend(ed),
+	})
+	h.syncAllDocsLocked()
+
+	// Select primary kernel path & name for correctness harness.
+	h.selectPrimaryKernel(writableSet)
+	if h.runID == "" {
+		h.runID = "run-" + sha256Hex([]byte(h.kernelName + "\n" + h.baselineSource))[:12]
+	}
+
+	// Attach optional -profile JSON with provenance validation.
+	if cfg.ProfilePath != "" {
+		if err := h.attachProfileFile(cfg.ProfilePath); err != nil {
+			return nil, fmt.Errorf("cudalspmcp: attach profile %q: %w", cfg.ProfilePath, err)
+		}
+	}
+
+	// Initialize correctness session when a kernel path exists.
+	if err := h.initSession(); err != nil {
+		return nil, err
+	}
+
+	if h.outDir != "" {
+		if err := os.MkdirAll(h.outDir, 0o755); err != nil {
+			return nil, fmt.Errorf("cudalspmcp: create out-dir %q: %w", h.outDir, err)
+		}
+	}
+
+	return h, nil
+}
+
+func (h *harness) lockedEntriesForPath(p string) []string {
+	if len(h.lockedEntries) == 0 || !isCUDALikePath(p) {
+		return nil
+	}
+	if entries, ok := h.lockedByFile[p]; ok {
+		return entries
+	}
+	return nil
+}
+
+func (h *harness) selectPrimaryKernel(writableSet map[string]bool) {
+	files := h.vfs.List()
+	if h.fixtureCfg != nil && h.fixtureCfg.KernelPath != "" {
+		h.kernelPath = path.Clean(filepath.ToSlash(h.fixtureCfg.KernelPath))
+	}
+	if h.kernelPath == "" {
+		// Prefer first writable CUDA file.
+		for _, f := range files {
+			if writableSet[f.Path] && isCUDALikePath(f.Path) {
+				h.kernelPath = f.Path
+				break
+			}
+		}
+	}
+	if h.kernelPath == "" {
+		// Fallback to any CUDA file, then any writable file.
+		for _, f := range files {
+			if isCUDALikePath(f.Path) {
+				h.kernelPath = f.Path
+				break
+			}
+		}
+	}
+	if h.kernelPath == "" {
+		for _, f := range files {
+			if f.Mode == txtar.ModeWritable {
+				h.kernelPath = f.Path
+				break
+			}
+		}
+	}
+
+	if h.kernelPath != "" {
+		if rr, err := h.vfs.Read(h.kernelPath, 0, 0); err == nil {
+			h.baselineSource = rr.Text
+		}
+	}
+
+	if h.fixtureCfg != nil && h.fixtureCfg.Entry != "" {
+		h.kernelName = sanitizeKernelName(h.fixtureCfg.Entry)
+	}
+	if h.kernelName == "" && len(h.lockedEntries) > 0 {
+		h.kernelName = sanitizeKernelName(h.lockedEntries[0])
+	}
+	if h.kernelName == "" && h.kernelPath != "" {
+		base := path.Base(h.kernelPath)
+		h.kernelName = sanitizeKernelName(strings.TrimSuffix(base, path.Ext(base)))
+	}
+	if h.kernelName == "" {
+		h.kernelName = "kernel"
+	}
+}
+
+func (h *harness) initSession() error {
+	var baseFiles []cudakorrect.BundleFile
+	for _, info := range h.vfs.List() {
+		if info.Mode == txtar.ModeDerived {
+			continue
+		}
+		rr, err := h.vfs.Read(info.Path, 0, 0)
+		if err != nil {
+			continue
+		}
+		baseFiles = append(baseFiles, cudakorrect.BundleFile{
+			Name: info.Path,
+			Data: []byte(rr.Text),
+		})
+	}
+
+	runner := &cudakorrect.Runner{
+		Static: cudakorrect.StaticConfig{
+			Entry: h.kernelName,
+			ExtraChecks: []cudakorrect.StaticCheck{
+				h.lspStaticCheck,
+			},
+		},
+		HostEmu: h.fixture,
+	}
+
+	sess, err := cudakorrect.NewSession(cudakorrect.SessionConfig{
+		RunID:          h.runID,
+		KernelName:     h.kernelName,
+		BaselineSource: h.baselineSource,
+		BaselineFiles:  baseFiles,
+		Runner:         runner,
+		Now:            h.now,
+	})
+	if err != nil {
+		return fmt.Errorf("cudalspmcp: init correctness session: %w", err)
+	}
+	h.session = sess
+	return nil
+}
+
+func (h *harness) lspStaticCheck(_ context.Context, cand cudakorrect.Candidate) ([]cudakorrect.StaticFinding, error) {
+	snap := h.engine.Snapshot()
+	var findings []cudakorrect.StaticFinding
+	for _, uri := range snap.URIs() {
+		vp := uriToVFSPath(uri)
+		for _, d := range snap.Diagnostics(uri) {
+			var sev cudakorrect.FindingSeverity
+			switch d.Severity {
+			case cudalsp.SeverityError:
+				sev = cudakorrect.SeverityError
+			case cudalsp.SeverityWarning:
+				sev = cudakorrect.SeverityWarning
+			default:
+				sev = cudakorrect.SeverityHint
+			}
+			findings = append(findings, cudakorrect.StaticFinding{
+				Checker:  d.Source,
+				Severity: sev,
+				Code:     d.Code,
+				Message:  d.Message,
+				Location: fmt.Sprintf("%s:%d:%d", vp, d.Range.Start.Line+1, d.Range.Start.Character+1),
+				Proved:   d.Severity == cudalsp.SeverityError,
+			})
+		}
+	}
+	// Also ensure signature lock holds against baseline for candidate source.
+	if h.kernelPath != "" && len(h.lockedEntriesForPath(h.kernelPath)) > 0 {
+		if err := h.ast.editor.CheckCUDASignatureLock([]byte(h.baselineSource), []byte(cand.Source), h.lockedEntriesForPath(h.kernelPath)); err != nil {
+			findings = append(findings, cudakorrect.StaticFinding{
+				Checker:  "astedit.signature_lock",
+				Severity: cudakorrect.SeverityError,
+				Code:     "abi_mismatch",
+				Message:  err.Error(),
+				Location: h.kernelPath,
+				Proved:   true,
+			})
+		}
+	}
+	return findings, nil
+}
+
+type profileEnvelope struct {
+	Name           string          `json:"name,omitempty"`
+	ArtifactDigest string          `json:"artifact_digest,omitempty"`
+	TargetPath     string          `json:"target_path,omitempty"`
+	TargetURI      string          `json:"target_uri,omitempty"`
+	Provenance     string          `json:"provenance,omitempty"`
+	Report         json.RawMessage `json:"report,omitempty"`
+}
+
+func (h *harness) attachProfileFile(profilePath string) error {
+	raw, err := os.ReadFile(profilePath)
+	if err != nil {
+		return err
+	}
+	reportBytes := raw
+	name := filepath.Base(profilePath)
+	var prov cudalsp.ProfileProvenance
+
+	var env profileEnvelope
+	if json.Unmarshal(raw, &env) == nil && len(env.Report) > 0 {
+		reportBytes = env.Report
+		if env.Name != "" {
+			name = env.Name
+		}
+		prov.ArtifactDigest = env.ArtifactDigest
+		prov.TargetURI = env.TargetURI
+		if prov.TargetURI == "" && env.TargetPath != "" {
+			prov.TargetURI = vfsURI(path.Clean(filepath.ToSlash(env.TargetPath)))
+		}
+		prov.Provenance = env.Provenance
+	} else {
+		// Extract explicit ArtifactDigest from report items if present; never fabricate.
+		var rep advise.Report
+		if err := json.Unmarshal(raw, &rep); err == nil {
+			for _, item := range rep.Items {
+				if item.ClassifiedShare != nil {
+					if d := item.ClassifiedShare.Record().Source.Identity.ArtifactDigest; d != "" {
+						prov.ArtifactDigest = d
+						break
+					}
+				}
+			}
+		}
+	}
+	if prov.Provenance == "" {
+		prov.Provenance = "file:" + filepath.Base(profilePath)
+	}
+
+	if _, _, err := h.engine.AttachProfile(name, reportBytes, prov); err != nil {
+		return err
+	}
+	h.profileAttached = true
+	_ = h.vfs.SetDerived("profile/cudaprof_advise.json", reportBytes)
+	return nil
+}
+
+func (h *harness) syncAllDocsLocked() {
+	rev := int(h.vfs.Rev()) + 1
+	files := h.vfs.List()
+	present := make(map[string]bool, len(files))
+	for _, info := range files {
+		if info.Mode == txtar.ModeDerived && !isDerivedLSPArtifact(info.Path) {
+			continue
+		}
+		rr, err := h.vfs.Read(info.Path, 0, 0)
+		if err != nil {
+			continue
+		}
+		uri := vfsURI(info.Path)
+		present[uri] = true
+		h.engine.OpenDocument(uri, info.Lang, rev, rr.Text)
+	}
+	for _, uri := range h.engine.Snapshot().URIs() {
+		if strings.HasPrefix(uri, "cudalsp://") {
+			continue
+		}
+		if !present[uri] {
+			h.engine.CloseDocument(uri)
+		}
+	}
+}
+
+func isDerivedLSPArtifact(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".ptx", ".sass", ".tileir", ".mlir":
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *harness) syncDocLocked(p string) {
+	rr, err := h.vfs.Read(p, 0, 0)
+	if err != nil {
+		return
+	}
+	h.engine.OpenDocument(vfsURI(p), rr.Lang, int(rr.Rev)+1, rr.Text)
+}
+
+func snapshotRootDir(root string) (*txtar.Archive, error) {
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%q is not a directory", root)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	arc := &txtar.Archive{
+		Comment: []byte(fmt.Sprintf("# Seeded read-only from %s\n", filepath.Base(absRoot))),
+	}
+	err = filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == ".git" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(absRoot, p)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		arc.Files = append(arc.Files, txtar.File{
+			Name: filepath.ToSlash(rel),
+			Data: data,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	arc.Sort()
+	return arc, nil
+}
+
+func newServer(h *harness) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "cudalspmcp", Version: "0.1.0"}, nil)
+	h.registerVFSTools(s)
+	h.registerLSPTools(s)
+	h.registerCorrectnessTools(s)
+	return s
+}
+
+func toolJSON(value any, failed bool, err error) (*mcp.CallToolResult, any, error) {
+	if err != nil {
+		payload := map[string]any{"error": err.Error()}
+		if value != nil {
+			payload["detail"] = value
+		}
+		value = payload
+		failed = true
+	}
+	b, merr := json.Marshal(value)
+	if merr != nil {
+		return nil, nil, merr
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: string(b)}},
+		IsError: failed,
+	}, nil, nil
+}
+
+func vfsURI(p string) string {
+	if strings.HasPrefix(p, "cudalsp://") || strings.HasPrefix(p, "file://") {
+		return p
+	}
+	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(p), "/"))
+	return "file:///" + clean
+}
+
+func uriToVFSPath(uri string) string {
+	if strings.HasPrefix(uri, "file:///") {
+		return strings.TrimPrefix(uri, "file:///")
+	}
+	return uri
+}
+
+func isCUDALikePath(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".cu", ".cuh":
+		return true
+	default:
+		return false
+	}
+}
+
+func sanitizeKernelName(name string) string {
+	name = strings.TrimSpace(name)
+	name = strings.ReplaceAll(name, "/", "_")
+	name = strings.ReplaceAll(name, "\\", "_")
+	name = strings.ReplaceAll(name, "..", "_")
+	return name
+}
+
+func cleanCSVList(in []string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, raw := range in {
+		for _, part := range strings.Split(raw, ",") {
+			s := strings.TrimSpace(part)
+			if s == "" || seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func main() {
+	var (
+		seedPath    = flag.String("seed", "", "path to seed .txtar virtual workspace archive")
+		rootDir     = flag.String("root", "", "directory to snapshot read-only into VFS (alternative to -seed)")
+		writable    = flag.String("writable", "", "comma-separated virtual paths agents are allowed to edit")
+		lockEntries = flag.String("lock-entries", "", "comma-separated CUDA __global__ entry names with locked signatures")
+		fixturePath = flag.String("fixture", "", "optional JSON fixture spec for HostEmu correctness checks")
+		profilePath = flag.String("profile", "", "optional cudaprof/advise JSON report attached with provenance")
+		outDir      = flag.String("out-dir", "", "server-owned output directory for iter-NNN.txtar and latest.txtar")
+	)
+	flag.Parse()
+
+	cfg := harnessConfig{
+		SeedPath:      *seedPath,
+		RootDir:       *rootDir,
+		WritablePaths: cleanCSVList([]string{*writable}),
+		LockedEntries: cleanCSVList([]string{*lockEntries}),
+		FixturePath:   *fixturePath,
+		ProfilePath:   *profilePath,
+		OutDir:        *outDir,
+	}
+
+	h, err := newHarness(cfg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	if err := newServer(h).Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "cudalspmcp:", err)
+		os.Exit(1)
+	}
+}
