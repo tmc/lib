@@ -21,6 +21,17 @@ const (
 
 type servingPrometheusPrefixMetrics interface {
 	servePrefixTokenCounters() (hitsTokens, totalTokens uint64, hitRate float64)
+	servePrefixTierCounters() (slotTokens, poolTokens uint64)
+}
+
+// tierCounters returns the prompt tokens each tier served: L1 slot
+// reuse and the L2 block pool. Unlike hitsTokens, they count what was
+// served even under servePrefixCounterMutant.
+func (s *servePrefixCacheState) tierCounters() (slot, pool uint64) {
+	if s == nil {
+		return 0, 0
+	}
+	return s.slotTokens.Load(), s.poolTokens.Load()
 }
 
 type servingPrometheusZeroCopyMetrics interface {
@@ -38,6 +49,8 @@ type servePrefixCacheState struct {
 	missPrompts          atomic.Uint64
 	zerocopyBlocksShared atomic.Uint64
 	copyBytesAvoided     atomic.Uint64
+	slotTokens           atomic.Uint64 // hitsTokens served by L1 slot reuse
+	poolTokens           atomic.Uint64 // hitsTokens served by the L2 block pool
 }
 
 func newServePrefixCacheState(capacity int, bytesPerBlock int64) *servePrefixCacheState {
@@ -91,6 +104,12 @@ func (s *servePrefixCacheState) observePromptSlot(tokens []int32, slotCachedToke
 	hits := cachedTokens
 	if servePrefixCounterMutant {
 		hits = len(tokens) - 1
+	}
+	switch {
+	case usePool:
+		s.poolTokens.Add(uint64(cachedTokens))
+	case cachedTokens > 0:
+		s.slotTokens.Add(uint64(cachedTokens))
 	}
 	if hits > 0 {
 		s.hitsTokens.Add(uint64(hits))
@@ -169,6 +188,8 @@ func (s *servePrefixCacheState) reset() {
 	}
 	s.cache.Reset()
 	s.hitsTokens.Store(0)
+	s.slotTokens.Store(0)
+	s.poolTokens.Store(0)
 	s.totalTokens.Store(0)
 	s.hitsPrompts.Store(0)
 	s.missPrompts.Store(0)
@@ -230,6 +251,15 @@ func (s *TelemetryServer) handlePrometheusMetrics(w http.ResponseWriter, r *http
 	fmt.Fprintf(w, "# HELP prefix_cache_total_tokens Total prompt tokens evaluated by the serving prefill path.\n")
 	fmt.Fprintf(w, "# TYPE prefix_cache_total_tokens counter\n")
 	fmt.Fprintf(w, "prefix_cache_total_tokens %d\n", total)
+	if src, ok := s.continuousEngine.(servingPrometheusPrefixMetrics); ok {
+		slot, pool := src.servePrefixTierCounters()
+		fmt.Fprintf(w, "# HELP prefix_cache_slot_hits_tokens Prompt tokens served by in-place slot KV reuse (L1).\n")
+		fmt.Fprintf(w, "# TYPE prefix_cache_slot_hits_tokens counter\n")
+		fmt.Fprintf(w, "prefix_cache_slot_hits_tokens %d\n", slot)
+		fmt.Fprintf(w, "# HELP prefix_cache_pool_hits_tokens Prompt tokens served from the 16-token block pool (L2).\n")
+		fmt.Fprintf(w, "# TYPE prefix_cache_pool_hits_tokens counter\n")
+		fmt.Fprintf(w, "prefix_cache_pool_hits_tokens %d\n", pool)
+	}
 	fmt.Fprintf(w, "# HELP prefix_cache_hit_rate Ratio of prompt tokens served from the prefix cache.\n")
 	fmt.Fprintf(w, "# TYPE prefix_cache_hit_rate gauge\n")
 	fmt.Fprintf(w, "prefix_cache_hit_rate %.6f\n", rate)

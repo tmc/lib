@@ -96,9 +96,38 @@ func (l *StopList) UnmarshalJSON(b []byte) error {
 
 // Usage counts the tokens of a completion.
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens        int                  `json:"prompt_tokens"`
+	CompletionTokens    int                  `json:"completion_tokens"`
+	TotalTokens         int                  `json:"total_tokens"`
+	PromptTokensDetails *PromptTokensDetails `json:"prompt_tokens_details,omitempty"`
+}
+
+// PromptTokensDetails is OpenAI's usage.prompt_tokens_details.
+type PromptTokensDetails struct {
+	// CachedTokens is how many prompt tokens the prefix cache served.
+	CachedTokens int `json:"cached_tokens"`
+}
+
+// newUsage returns the usage of a request. Cached is the number of prompt
+// tokens a prefix cache served, or nil when the serving path did not look
+// one up; then prompt_tokens_details is omitted, since 0 would claim no
+// reuse.
+func newUsage(prompt, completion int, cached *int) Usage {
+	u := Usage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: prompt + completion}
+	if cached != nil {
+		u.PromptTokensDetails = &PromptTokensDetails{CachedTokens: *cached}
+	}
+	return u
+}
+
+// firstTokenCached returns the cached prompt tokens tok reports, or nil
+// if its backend did not measure them.
+func firstTokenCached(tok continuousbatch.Token) *int {
+	if !tok.CachedPromptKnown {
+		return nil
+	}
+	n := tok.CachedPromptTokens
+	return &n
 }
 
 // ChatCompletionChoice is a single generation candidate.
@@ -576,7 +605,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		}
 		stop := newStopFilter(req.Stop)
 		tokenCount := 0
+		var cached *int
 		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, phase, func(tok continuousbatch.Token) bool {
+			if tokenCount == 0 {
+				cached = firstTokenCached(tok)
+			}
 			phase.token(time.Now(), true)
 			if tok.StepID != 0 {
 				generationByStep[tok.StepID] = tok.SettingsGeneration
@@ -607,7 +640,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		finish := finishReason(stop.stopped, tokenCount, maxTokens)
 		send(chunk("", &finish, nil, 0))
 		if req.StreamOptions != nil && req.StreamOptions.IncludeUsage {
-			usage := Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount}
+			usage := newUsage(promptTokens, tokenCount, cached)
 			candGen, candLabel := s.CandidateStamp()
 			send(ChatCompletionChunk{ID: reqID, Object: object, Created: created, Model: s.cfg.Name, CandidateGeneration: candGen, CandidateLabel: candLabel, Choices: []ChatCompletionChunkChoice{}, Usage: &usage})
 		}
@@ -620,12 +653,16 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	var fullText strings.Builder
 	var tokenIDs []int32
 	tokenCount := 0
+	var cached *int // nil on the engine and remote paths, which do not measure it
 	stopped := false
 	if target.Local {
 		stop := newStopFilter(req.Stop)
 		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, phase, func(tok continuousbatch.Token) bool {
 			if lpc != nil && !lpc.add(tok) {
 				return false
+			}
+			if tokenCount == 0 {
+				cached = firstTokenCached(tok)
 			}
 			tokenCount++
 			now := time.Now()
@@ -704,7 +741,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 				FinishReason: finishReason(stopped, tokenCount, maxTokens),
 			},
 		},
-		Usage: Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount},
+		Usage: newUsage(promptTokens, tokenCount, cached),
 	}
 	_ = json.NewEncoder(w).Encode(resp)
 }

@@ -240,21 +240,23 @@ type servePrompt struct {
 	ctx context.Context
 	// split, when positive, is a position a prefill chunk must end at;
 	// see -serve-prefill-split.
-	split            int
-	seq              serveSequence
-	state            *continuousbatch.State
-	tokens           []int32
-	next             int               // first position not yet computed
-	first            int32             // the token after the prompt, once done
-	firstLogprob     *logprob.Position // first's recorded log-probability, if any
+	split              int
+	seq                serveSequence
+	state              *continuousbatch.State
+	tokens             []int32
+	next               int               // first position not yet computed
+	first              int32             // the token after the prompt, once done
+	firstLogprob       *logprob.Position // first's recorded log-probability, if any
 	slotMatched        int
-	usedZeroCopyPrefix bool
+	cachedTokens       int  // prompt tokens a prefix-cache tier served
+	cachedKnown        bool // a prefix-cache lookup set cachedTokens
 	prepareGen         uint64
 	prefixChecked      bool
-	queuedAt         time.Time
-	admissionStepID  uint64
-	firstTokenStepID uint64
-	report           func(continuousbatch.Result)
+	usedZeroCopyPrefix bool
+	queuedAt           time.Time
+	admissionStepID    uint64
+	firstTokenStepID   uint64
+	report             func(continuousbatch.Result)
 }
 
 // A serveSettingsStep marks a context whose loop's stepMu is held by
@@ -417,6 +419,7 @@ func (l *serveLoop) finishPrompt(p *servePrompt, snapshot *servesettings.Snapsho
 	tok.StepID = p.firstTokenStepID
 	tok.AdmissionStepID = p.admissionStepID
 	tok.SettingsGeneration = snapshot.Generation
+	tok.CachedPromptTokens, tok.CachedPromptKnown = p.cachedTokens, p.cachedKnown
 	p.report(continuousbatch.Result{Token: tok, Done: l.eos(p.first)})
 	return detokDur
 }

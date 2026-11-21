@@ -360,6 +360,7 @@ func (b *serveBackend) preparePromptPrefixLocked(p *servePrompt, enabled bool) {
 	pg.state.attachBranch(p.ctx, p.tokens)
 	slotCached := min(p.slotMatched, b.slotKV.matchedPrefix(p.seq.slot, p.tokens))
 	cachedTokens, usePool, match := pg.state.observePromptZeroCopyWithSlot(p.tokens, slotCached, true)
+	p.cachedTokens, p.cachedKnown = max(cachedTokens, 0), true
 	if cachedTokens <= 0 {
 		p.slotMatched = 0
 		b.slotKV.invalidateSlot(p.seq.slot)
@@ -452,6 +453,13 @@ func (b *serveBackend) servePrefixZeroCopyCounters() (blocksShared, copyBytesAvo
 		return 0, 0
 	}
 	return b.step.prefixGPU.state.zeroCopyCounters()
+}
+
+func (b *serveBackend) servePrefixTierCounters() (slotTokens, poolTokens uint64) {
+	if b == nil || b.step == nil || b.step.prefixGPU == nil {
+		return 0, 0
+	}
+	return b.step.prefixGPU.state.tierCounters()
 }
 
 // corruptPrefixPoolSlotKV overwrites the GPU KV data stored in poolSlot with

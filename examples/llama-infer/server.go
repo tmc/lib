@@ -217,6 +217,8 @@ type CapabilityTelemetry struct {
 	Misses      int64   `json:"misses,omitempty"`
 	SavedTokens int64   `json:"saved_tokens,omitempty"`
 	HitsTokens  uint64  `json:"prefix_cache_hits_tokens,omitempty"`
+	SlotTokens  uint64  `json:"prefix_cache_slot_hits_tokens,omitempty"`
+	PoolTokens  uint64  `json:"prefix_cache_pool_hits_tokens,omitempty"`
 	TotalTokens uint64  `json:"prefix_cache_total_tokens,omitempty"`
 	HitRate     float64 `json:"prefix_cache_hit_rate,omitempty"`
 }
@@ -1422,6 +1424,10 @@ func (s *TelemetryServer) memoryTelemetry() MemoryTelemetryResponse {
 	}
 	if prefixAvailable {
 		hitsToks, totalToks, hitRate := s.prefixTokenCounters()
+		var slotToks, poolToks uint64
+		if src, ok := s.continuousEngine.(servingPrometheusPrefixMetrics); ok && s.prefixCacheEnabled() {
+			slotToks, poolToks = src.servePrefixTierCounters()
+		}
 		response.PrefixCache = CapabilityTelemetry{
 			State:       "observed",
 			Reason:      s.prefixCacheTelemetryReason(),
@@ -1431,6 +1437,8 @@ func (s *TelemetryServer) memoryTelemetry() MemoryTelemetryResponse {
 			Misses:      prefix.Misses,
 			SavedTokens: prefix.SavedTokens,
 			HitsTokens:  hitsToks,
+			SlotTokens:  slotToks,
+			PoolTokens:  poolToks,
 			TotalTokens: totalToks,
 			HitRate:     hitRate,
 		}

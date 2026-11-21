@@ -2,9 +2,9 @@
 # isoServer mirror rather than call; see TestPrefixIsolationPins.
 serve_loop.go serveLoop.acquireForPrompt f1d01f77a7a9c0b9
 serve_loop.go serveLoop.release 9212f528808350c1
-serve_loop.go serveLoop.finishPrompt bd8c207aa0f05dd5
+serve_loop.go serveLoop.finishPrompt 4599c863110515c2
 serve_loop.go serveLoop.stepLocked 374e3be752cfeb25
-serve_prefix_cache_cuda.go serveBackend.preparePromptPrefixLocked 98c3db635cf175dc
+serve_prefix_cache_cuda.go serveBackend.preparePromptPrefixLocked 7a3a13e0d64f9ebd
 serve_prefix_cache_cuda.go serveBackend.queuePromptPrefixStores aad1249497633517
 serve_prefix_cache_cuda.go serveStep.abortPrefixStep b50a81236eae67ec
 serve_prefix_cache_cuda.go serveStep.flushPrefixRestoresAsync ab5adb0a4057e329

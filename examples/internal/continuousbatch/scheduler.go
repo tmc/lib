@@ -57,6 +57,12 @@ type Token struct {
 	// LogProb is the token's log-probability as the step that drew it
 	// recorded it, or nil when the backend records none.
 	LogProb *logprob.Position
+	// CachedPromptTokens, on a request's first token, is how many prompt
+	// tokens the backend's prefix cache served instead of prefilling.
+	// It is valid only when CachedPromptKnown is set: a backend that
+	// does not look up a prefix cache leaves both zero.
+	CachedPromptTokens int
+	CachedPromptKnown  bool
 }
 
 // State is the per-request state owned by the scheduler and passed to Backend.
