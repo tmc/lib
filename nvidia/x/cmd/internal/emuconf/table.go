@@ -38,18 +38,18 @@ const (
 
 // Row verdicts across the three conformance families.
 const (
-	VerdictBitExact             = "BIT_EXACT"
-	VerdictBitExactFiniteNaNDif = "BIT_EXACT_FINITE_NAN_DIFF"
-	VerdictULPDiff              = "ULP_DIFF"
-	VerdictSemanticMismatch     = "SEMANTIC_MISMATCH"
-	VerdictKnownGapUndeclared   = "KNOWN_GAP_UNDECLARED"
-	VerdictKnownGapUnsound      = "KNOWN_GAP_UNSOUND"
-	VerdictKnownGapImprecise    = "KNOWN_GAP_IMPRECISE"
-	VerdictContainedExact       = "CONTAINED_EXACT"
-	VerdictContainedImprecise   = "CONTAINED_IMPRECISE"
-	VerdictToleratedDiff        = "TOLERATED_DIFF"
-	VerdictMismatch             = "MISMATCH"
-	VerdictDeferredTCGen05      = "DEFERRED_TCGEN05"
+	VerdictBitExact              = "BIT_EXACT"
+	VerdictBitExactFiniteNaNDiff = "BIT_EXACT_FINITE_NAN_DIFF"
+	VerdictULPDiff               = "ULP_DIFF"
+	VerdictSemanticMismatch      = "SEMANTIC_MISMATCH"
+	VerdictKnownGapUndeclared    = "KNOWN_GAP_UNDECLARED"
+	VerdictKnownGapUnsound       = "KNOWN_GAP_UNSOUND"
+	VerdictKnownGapImprecise     = "KNOWN_GAP_IMPRECISE"
+	VerdictContainedExact        = "CONTAINED_EXACT"
+	VerdictContainedImprecise    = "CONTAINED_IMPRECISE"
+	VerdictToleratedDiff         = "TOLERATED_DIFF"
+	VerdictMismatch              = "MISMATCH"
+	VerdictDeferredTCGen05       = "DEFERRED_TCGEN05"
 )
 
 // GPUProvenance captures the five-part native qualification identity.

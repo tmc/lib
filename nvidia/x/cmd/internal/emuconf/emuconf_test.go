@@ -12,7 +12,15 @@ import (
 	"time"
 
 	"github.com/tmc/fuzztape"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
+
+func requireHostCompiler(t testing.TB) {
+	t.Helper()
+	if _, err := hostemu.Compiler(); err != nil {
+		t.Skipf("no C++20 host compiler available: %v", err)
+	}
+}
 
 func TestCorpusNotExhausted(t *testing.T) {
 	c := BuildFamily1Corpus(0x20261120)
@@ -52,6 +60,11 @@ func TestPlantCatalogApplies(t *testing.T) {
 }
 
 func TestFamily1HostAndPlants(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping C++20 host emulator and plant suite in -short mode")
+	}
+	requireHostCompiler(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 
@@ -98,7 +111,7 @@ func TestFamily1HostAndPlants(t *testing.T) {
 		rowsDT := CompareFamily1(outThreads, outDet, corpus, RuntimeDetsched, "host-detsched-vs-threads", LabelTested)
 		for _, r := range rowsDT {
 			t.Logf("detsched vs threads %-16s: %-26s %s", r.RowID, r.Verdict, r.Notes)
-			if r.Verdict != VerdictBitExact && r.Verdict != VerdictBitExactFiniteNaNDif && r.Verdict != VerdictKnownGapUndeclared {
+			if r.Verdict != VerdictBitExact && r.Verdict != VerdictBitExactFiniteNaNDiff && r.Verdict != VerdictKnownGapUndeclared {
 				t.Errorf("unexpected detsched vs threads divergence on %s: %s (%s)", r.RowID, r.Verdict, r.Notes)
 			}
 		}
@@ -138,6 +151,11 @@ func TestFamily1HostAndPlants(t *testing.T) {
 }
 
 func TestFamily2HostAndPlants(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping C++20 host emulator and plant suite in -short mode")
+	}
+	requireHostCompiler(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 
@@ -264,6 +282,11 @@ func TestFamily2HostAndPlants(t *testing.T) {
 }
 
 func TestFamily3HostAndPlants(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping C++20 host emulator and plant suite in -short mode")
+	}
+	requireHostCompiler(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 
@@ -378,9 +401,37 @@ func TestTableSchemaValidation(t *testing.T) {
 	}
 }
 
+func TestCompareFamily2HostemuScopeNote(t *testing.T) {
+	emuRes := map[string]LitmusRunResult{
+		"L03": {ID: "L03", Trials: 64, Histogram: map[string]int64{"00": 32, "11": 32}},
+		"L06": {ID: "L06", Trials: 64, Histogram: map[string]int64{"00": 32, "11": 32}},
+		"L07": {ID: "L07", Trials: 64, Histogram: map[string]int64{"00": 32, "11": 32}},
+	}
+	for _, rt := range []string{RuntimeHostemuThreads, RuntimeHostemuFibers} {
+		rows := CompareFamily2(nil, emuRes, rt, "host-only", LabelTested)
+		for _, r := range rows {
+			hasNote := strings.Contains(r.Notes, "substitutes unscoped std::atomic_ref")
+			wantNote := r.RowID == "L03" || r.RowID == "L07"
+			if hasNote != wantNote {
+				t.Errorf("%s|%s scope note = %v, want %v (notes=%q)", r.RowID, rt, hasNote, wantNote, r.Notes)
+			}
+		}
+	}
+	for _, r := range CompareFamily2(nil, emuRes, RuntimeDetsched, "host-only", LabelTested) {
+		if strings.Contains(r.Notes, "substitutes unscoped std::atomic_ref") {
+			t.Errorf("%s|detsched unexpectedly carried cudahostemu scope note: %q", r.RowID, r.Notes)
+		}
+	}
+}
+
 // FuzzFamily1Operands exercises fuzztape-drawn operands across cudahostemu
 // threads and fibers (pre-compiled once per fuzz invocation).
 func FuzzFamily1Operands(f *testing.F) {
+	if testing.Short() {
+		f.Skip("skipping C++20 host emulator fuzz target in -short mode")
+	}
+	requireHostCompiler(f)
+
 	seed := make([]byte, 256)
 	rng := rand.New(rand.NewPCG(1, 2))
 	for i := 0; i < len(seed); i += 8 {
@@ -470,6 +521,7 @@ func TestAssembleConformanceV1(t *testing.T) {
 	if inDir == "" {
 		t.Skip("set EMUCONF_ASSEMBLE_DIR to assemble unified conformance_v1 table from saved GB10 outputs")
 	}
+	requireHostCompiler(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 

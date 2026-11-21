@@ -580,15 +580,20 @@ var PlantCatalog = []PlantSpec{
 		Desc:    "drop PTX morally-strong classification in eg_det_morally_strong so race-free relaxed.gpu atomics falsely flag data races",
 		Patches: []HeaderPatch{{
 			Target: "inline bool eg_det_morally_strong(bool atomic_a, int scope_a, int block_a, int fiber_a,\n" +
-				"                                  bool atomic_b, int scope_b, int block_b, int fiber_b) {\n" +
+				"                                  uintptr_t base_a, size_t size_a,\n" +
+				"                                  bool atomic_b, int scope_b, int block_b, int fiber_b,\n" +
+				"                                  uintptr_t base_b, size_t size_b) {\n" +
 				"    if (!atomic_a || !atomic_b) return false;\n" +
+				"    if (base_a != base_b || size_a != size_b) return false;\n" +
 				"    return eg_det_scope_covers(scope_a, block_a, fiber_a, block_b, fiber_b) &&\n" +
 				"           eg_det_scope_covers(scope_b, block_b, fiber_b, block_a, fiber_a);\n" +
 				"}",
 			Replacement: "inline bool eg_det_morally_strong(bool atomic_a, int scope_a, int block_a, int fiber_a,\n" +
-				"                                  bool atomic_b, int scope_b, int block_b, int fiber_b) {\n" +
-				"    (void)atomic_a; (void)scope_a; (void)block_a; (void)fiber_a;\n" +
-				"    (void)atomic_b; (void)scope_b; (void)block_b; (void)fiber_b;\n" +
+				"                                  uintptr_t base_a, size_t size_a,\n" +
+				"                                  bool atomic_b, int scope_b, int block_b, int fiber_b,\n" +
+				"                                  uintptr_t base_b, size_t size_b) {\n" +
+				"    (void)atomic_a; (void)scope_a; (void)block_a; (void)fiber_a; (void)base_a; (void)size_a;\n" +
+				"    (void)atomic_b; (void)scope_b; (void)block_b; (void)fiber_b; (void)base_b; (void)size_b;\n" +
 				"    return false; // planted: drop morally-strong atomic exemption\n" +
 				"}",
 		}},
@@ -618,9 +623,11 @@ var PlantCatalog = []PlantSpec{
 		Header:  "hazard.h",
 		Desc:    "suppress shared_memory_race recording in hazard.h eg_emu_record_hazard",
 		Patches: []HeaderPatch{{
-			Target: "inline void eg_emu_record_hazard(const char* kind, int cta, int thread, int peer_tid, int offset, const std::string& detail) {\n" +
+			Target: "inline void eg_emu_record_hazard(const char* kind, int cta, int thread, int peer_tid, int offset, const std::string& detail,\n" +
+				"                                 const std::string& tags = \"\") {\n" +
 				"    std::lock_guard<std::mutex> lock(eg_emu_hazard_mu);",
-			Replacement: "inline void eg_emu_record_hazard(const char* kind, int cta, int thread, int peer_tid, int offset, const std::string& detail) {\n" +
+			Replacement: "inline void eg_emu_record_hazard(const char* kind, int cta, int thread, int peer_tid, int offset, const std::string& detail,\n" +
+				"                                 const std::string& tags = \"\") {\n" +
 				"    if (std::strcmp(kind, \"shared_memory_race\") == 0) return; // planted: suppressed smem race\n" +
 				"    std::lock_guard<std::mutex> lock(eg_emu_hazard_mu);",
 		}},
@@ -633,12 +640,12 @@ var PlantCatalog = []PlantSpec{
 		Desc:    "yield between load and store in eg_det_atomic_rmw and atomic_ref::fetch_add so updates are lost",
 		Patches: []HeaderPatch{
 			{
-				Target:      "    T old = *p;\n    *p = fn(old);\n    return old;",
-				Replacement: "    T old = *p;\n    eg_det_sched_point_impl(site); // planted: split atomic RMW\n    *p = fn(old);\n    return old;",
+				Target:      "    T old = *p;\n    T next = fn(old);\n    *p = next;",
+				Replacement: "    T old = *p;\n    eg_det_sched_point_impl(site); // planted: split atomic RMW\n    T next = fn(old);\n    *p = next;",
 			},
 			{
-				Target:      "        T old = *ptr_;\n        *ptr_ = old + v;\n        return old;",
-				Replacement: "        T old = *ptr_;\n        eg_det_sched_point_impl(site); // planted: split atomic_ref fetch_add RMW\n        *ptr_ = old + v;\n        return old;",
+				Target:      "        T old = *ptr_;\n        T next = old + v;\n        *ptr_ = next;",
+				Replacement: "        T old = *ptr_;\n        eg_det_sched_point_impl(site); // planted: split atomic_ref fetch_add RMW\n        T next = old + v;\n        *ptr_ = next;",
 			},
 		},
 	},
@@ -649,8 +656,17 @@ var PlantCatalog = []PlantSpec{
 		Header:  "detsched.h",
 		Desc:    "inject alternating stale coherence read (val -> val-1) in detsched.h atomic_ref::load",
 		Patches: []HeaderPatch{{
-			Target:      "                                 static_cast<int>(order), static_cast<int>(Scope), site);\n        return *ptr_;",
-			Replacement: "                                 static_cast<int>(order), static_cast<int>(Scope), site);\n        T val = *ptr_;\n        if constexpr (std::is_integral_v<T>) { static int stale_n = 0; if (val > static_cast<T>(0) && ((++stale_n) & 1)) return static_cast<T>(val - 1); } // planted: stale coherence read\n        return val;",
+			Target: "        eg_det_track_access_impl(ptr_, sizeof(T), true, false, true,\n" +
+				"                                 static_cast<int>(order), static_cast<int>(Scope), site);\n" +
+				"        T val = *ptr_;\n" +
+				"        eg_det_watch_observe_impl(ptr_, sizeof(T), true, false, site);\n" +
+				"        return val;",
+			Replacement: "        eg_det_track_access_impl(ptr_, sizeof(T), true, false, true,\n" +
+				"                                 static_cast<int>(order), static_cast<int>(Scope), site);\n" +
+				"        T val = *ptr_;\n" +
+				"        eg_det_watch_observe_impl(ptr_, sizeof(T), true, false, site);\n" +
+				"        if constexpr (std::is_integral_v<T>) { static int stale_n = 0; if (val > static_cast<T>(0) && ((++stale_n) & 1)) return static_cast<T>(val - 1); } // planted: stale coherence read\n" +
+				"        return val;",
 		}},
 	},
 	{
@@ -660,8 +676,15 @@ var PlantCatalog = []PlantSpec{
 		Header:  "detsched.h",
 		Desc:    "drop CoWW overwrite (store 2 over 1) in detsched.h atomic_ref::store",
 		Patches: []HeaderPatch{{
-			Target:      "                                 static_cast<int>(order), static_cast<int>(Scope), site);\n        *ptr_ = v;",
-			Replacement: "                                 static_cast<int>(order), static_cast<int>(Scope), site);\n        if constexpr (std::is_integral_v<T>) { if (v == static_cast<T>(2) && *ptr_ == static_cast<T>(1)) return; } // planted: dropped CoWW overwrite\n        *ptr_ = v;",
+			Target: "        eg_det_track_access_impl(ptr_, sizeof(T), false, true, true,\n" +
+				"                                 static_cast<int>(order), static_cast<int>(Scope), site);\n" +
+				"        const bool changed = (std::memcmp(ptr_, &v, sizeof(T)) != 0);\n" +
+				"        *ptr_ = v;",
+			Replacement: "        eg_det_track_access_impl(ptr_, sizeof(T), false, true, true,\n" +
+				"                                 static_cast<int>(order), static_cast<int>(Scope), site);\n" +
+				"        if constexpr (std::is_integral_v<T>) { if (v == static_cast<T>(2) && *ptr_ == static_cast<T>(1)) return; } // planted: dropped CoWW overwrite\n" +
+				"        const bool changed = (std::memcmp(ptr_, &v, sizeof(T)) != 0);\n" +
+				"        *ptr_ = v;",
 		}},
 	},
 	{

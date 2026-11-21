@@ -713,6 +713,9 @@ func CompareFamily2(gpuRes, emuRes map[string]LitmusRunResult, runtimeName, gpuF
 				notes = append(notes, fmt.Sprintf("vc_race=%v (hazards=%d, ptx_racy=%v)", *er.VCRace, er.HazardCount, spec.ExpectVCRace))
 			}
 		}
+		if (runtimeName == RuntimeHostemuThreads || runtimeName == RuntimeHostemuFibers) && (spec.ID == "L03" || spec.ID == "L07") {
+			notes = append(notes, "cudahostemu lacks CTA-scoped cuda::atomic_ref (thread_scope_block); harness substitutes unscoped std::atomic_ref (not CTA-scope conformance evidence)")
+		}
 
 		rows = append(rows, Row{
 			RowID:           spec.ID,
@@ -1486,6 +1489,8 @@ int main(int argc, char** argv) {
         eg_emu_launch(dim3(2), dim3(1), 0, k_mp_fence_cta, &x, &y, &r0, &r1);
         return std::to_string(r0) + std::to_string(r1);
     });
+    // L03: cudahostemu.h lacks cuda::atomic_ref and thread_scope_block (.cta);
+    // substitutes unscoped std::atomic_ref (row stays NONE, not CTA-scope evidence).
     run_litmus_emu("L03", trials, [](int) {
         volatile int x = 0; int y = 0, r0 = 0, r1 = 0;
         eg_emu_launch(dim3(2), dim3(1), 0, k_mp_acqrel_gpu, &x, &y, &r0, &r1);
@@ -1506,6 +1511,8 @@ int main(int argc, char** argv) {
         eg_emu_launch(dim3(2), dim3(1), 0, k_mp_acqrel_gpu, &x, &y, &r0, &r1);
         return std::to_string(r0) + std::to_string(r1);
     });
+    // L07: cudahostemu.h lacks CTA/GPU scopes on atomic_ref; substitutes
+    // unscoped std::atomic_ref (row stays NONE, not CTA-scope evidence).
     run_litmus_emu("L07", trials, [](int) {
         volatile int x = 0; int y = 0, r0 = 0, r1 = 0;
         eg_emu_launch(dim3(2), dim3(1), 0, k_mp_acqrel_gpu, &x, &y, &r0, &r1);

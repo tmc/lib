@@ -526,7 +526,7 @@ func compareMultiF32Row(rowID, op string, series []f32Series) Row {
 		verdict = VerdictBitExact
 		notes = append(notes, fmt.Sprintf("%d/%d bit-exact", exact, total))
 	case nonNaNMismatch == 0 && nanOnlyDiff > 0:
-		verdict = VerdictBitExactFiniteNaNDif
+		verdict = VerdictBitExactFiniteNaNDiff
 		notes = append(notes, fmt.Sprintf("%d/%d bit-exact; %d NaN payload/canonicalization-only diffs", exact, total, nanOnlyDiff))
 	case worstOther == "" && maxFiniteULP > 0 && signZeroDiff == 0:
 		verdict = VerdictULPDiff
@@ -599,7 +599,7 @@ func compareBF16Row(ref, emu *Family1Output, corpus *Family1Corpus) Row {
 	if diff > 0 {
 		v = VerdictSemanticMismatch
 	} else if nanOnly > 0 {
-		v = VerdictBitExactFiniteNaNDif
+		v = VerdictBitExactFiniteNaNDiff
 	}
 	notes := fmt.Sprintf("%d/%d bit-exact (%d NaN-only, %d non-NaN)", exact, total, nanOnly, diff)
 	if worst != "" {
@@ -653,7 +653,7 @@ func compareF16Row(ref, emu *Family1Output, corpus *Family1Corpus) Row {
 	if diff > 0 {
 		v = VerdictSemanticMismatch
 	} else if nanOnly > 0 {
-		v = VerdictBitExactFiniteNaNDif
+		v = VerdictBitExactFiniteNaNDiff
 	}
 	notes := fmt.Sprintf("%d/%d bit-exact (%d NaN-only, %d non-NaN)", exact, total, nanOnly, diff)
 	if worst != "" {
@@ -707,7 +707,7 @@ func compareE4M3Row(ref, emu *Family1Output, corpus *Family1Corpus) Row {
 	if diff > 0 {
 		v = VerdictSemanticMismatch
 	} else if nanOnly > 0 {
-		v = VerdictBitExactFiniteNaNDif
+		v = VerdictBitExactFiniteNaNDiff
 	}
 	notes := fmt.Sprintf("%d/%d bit-exact (%d NaN-only, %d non-NaN)", exact, total, nanOnly, diff)
 	if worst != "" {
@@ -944,7 +944,7 @@ func compareAtomicsRow(ref, emu *Family1Output, corpus *Family1Corpus) Row {
 	if diff > 0 {
 		v = VerdictSemanticMismatch
 	} else if nanOnly > 0 {
-		v = VerdictBitExactFiniteNaNDif
+		v = VerdictBitExactFiniteNaNDiff
 	}
 	notes := fmt.Sprintf("%d/%d bit-exact (contended %d/%d; NaN-only=%d)",
 		exact, total, emu.AtomContendFinal, emu.AtomContendExpected, nanOnly)
