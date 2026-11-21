@@ -128,7 +128,7 @@ func TestCUDASpeculativeFullScalarCommit(t *testing.T) {
 	}
 	for i := range want {
 		if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
-			t.Fatalf("continuation logit %d = %g, want %g", i, got[i], want[i])
+			t.Fatalf("continuation mismatch at vocabulary index %d: got %g, want %g", i, got[i], want[i])
 		}
 	}
 }

@@ -48,7 +48,7 @@ func powerSleepSupported()error{return nil}
 type cudaRuntime struct{power *powerControl}
 type snapshot struct{}
 type cudaRequestState struct{closed bool;runtime *cudaRuntime;snapshots,evals int}
-func(s *cudaRequestState)Snapshot()(*snapshot,error){s.snapshots++;return &snapshot{},nil}
+func(s *cudaRequestState)snapshotForRestore()(*snapshot,error){s.snapshots++;return &snapshot{},nil}
 type cudaStateAdapter struct{}
 func(a *cudaStateAdapter)Eval(s *cudaRequestState,t,p int)error{s.evals++;return nil}
 type cudaSpeculativeVerifier struct{closed,batched bool;adapter *cudaStateAdapter;state *cudaRequestState;failed error;frontier *snapshot;seed,pos,groups int;drafts []int}
