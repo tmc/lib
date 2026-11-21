@@ -27,6 +27,9 @@ type windowRequest struct {
 	// supplied are windows read from -window-file.
 	supplied     cudaprof.Set
 	suppliedPath string
+	// warmup, when present, clips every selected window at one cutoff
+	// determined from the capture's device activity.
+	warmup *gapOptions
 }
 
 // windowFlags are the flags that build a windowRequest.
@@ -111,6 +114,29 @@ func (s *CompareSide) selectNamedWindow(status captureResult, records timeline.R
 			err = fmt.Errorf("%w; %d NVTX marker(s) found no partner, so a range left open when the capture ended is not a window", err, records.UnpairedMarkers)
 		}
 		return err
+	}
+	if req.warmup != nil {
+		var capture CompareSide
+		if err := capture.selectWindow(nil, -1, records); err != nil {
+			return err
+		}
+		if err := capture.cutWarmup(records, *req.warmup); err != nil {
+			return err
+		}
+		var remaining []cudaprof.LaunchWindow
+		for _, w := range sel.Windows {
+			if w.End > capture.StartTimestamp {
+				w.Start = max(w.Start, capture.StartTimestamp)
+				remaining = append(remaining, w)
+			}
+		}
+		if len(remaining) == 0 {
+			return fmt.Errorf("-window %s: no occurrence remains after capture warmup", req.spec)
+		}
+		s.Warmup = capture.Warmup
+		before := sel.Nanos()
+		sel = cudaprof.Of(req.spec, remaining...)
+		s.WarmupNanos = before - sel.Nanos()
 	}
 	s.Selection = &sel
 	s.Window = "window " + req.spec

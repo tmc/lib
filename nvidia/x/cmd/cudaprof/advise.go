@@ -173,7 +173,7 @@ func printAdvice(report *advise.Report, opts adviseOptions) error {
 	return nil
 }
 
-const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE] | -warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
+const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
 
 type adviseOptions struct {
 	codeSizeBytes uint64
@@ -342,8 +342,11 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if opts.align != advise.AlignCollective && opts.align != advise.AlignClock {
 		return opts, fmt.Errorf("invalid -align %q: want collective or clock", opts.align)
 	}
-	if warmupMS && warmupUntil || opts.window.spec != "" && (opts.warmup != nil || opts.phase >= 0) {
-		return opts, errors.New("-window is exclusive with -phase and warmup flags; -warmup-ms and -warmup-until are exclusive")
+	if warmupMS && warmupUntil {
+		return opts, errors.New("-warmup-ms and -warmup-until are exclusive")
+	}
+	if opts.window.spec != "" && opts.phase >= 0 {
+		return opts, errors.New("-window and -phase are exclusive")
 	}
 	if opts.window.spec == "" && (opts.window.names != "" || opts.window.file != "") {
 		return opts, errors.New("-name-windows and -window-file require -window")

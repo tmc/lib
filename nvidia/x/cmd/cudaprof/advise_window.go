@@ -16,7 +16,12 @@ func analyzeAdviseWindow(cap *cudaprof.Capture, opts adviseOptions) (*advise.Rep
 	if err != nil {
 		return nil, err
 	}
-	k, err := kernelReport(cap, regexp.MustCompile(""), compareOptions{phase: opts.phase, window: w, warmup: opts.warmup}, kernelOptions{})
+	warmup := opts.warmup
+	if w != nil {
+		w.warmup = warmup
+		warmup = nil
+	}
+	k, err := kernelReport(cap, regexp.MustCompile(""), compareOptions{phase: opts.phase, window: w, warmup: warmup}, kernelOptions{})
 	if err != nil {
 		return nil, err
 	}
