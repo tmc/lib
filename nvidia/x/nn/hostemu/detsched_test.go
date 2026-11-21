@@ -2076,6 +2076,41 @@ __global__ void mixed_atomic_probe(unsigned long long* gflag, uint32_t* gdata, u
             }
             break;
         }
+        case 8: {
+            // Negative control: two independent u16 release/acquire handoffs packed
+            // in the same 4-byte word (exercises lazy subword_rel without clobbering).
+            auto* p16 = reinterpret_cast<uint16_t*>(p64);
+            cuda::atomic_ref<uint16_t, cuda::thread_scope_device> f_lo(p16[0]);
+            cuda::atomic_ref<uint16_t, cuda::thread_scope_device> f_hi(p16[1]);
+            if (is_a) {
+                eg_det_store(&data[0], 0x11112222u);
+                f_lo.store(1u, cuda::memory_order_release);
+                while (f_hi.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                gout[1] = eg_det_load(&data[1]);
+            } else {
+                eg_det_store(&data[1], 0x33334444u);
+                f_hi.store(1u, cuda::memory_order_release);
+                while (f_lo.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                gout[0] = eg_det_load(&data[0]);
+            }
+            break;
+        }
+        case 9: {
+            // Positive control: u64 release at p followed by partial plain u8 overwrite
+            // at p+7 breaks the u64 release sequence so a subsequent u64 acquire MUST
+            // NOT establish happens-before on data[0].
+            auto* p8 = reinterpret_cast<uint8_t*>(p64);
+            cuda::atomic_ref<unsigned long long, cuda::thread_scope_device> f64(p64[0]);
+            if (is_a) {
+                eg_det_store(&data[0], 0x55667788u);
+                f64.store(1ull, cuda::memory_order_release);
+                eg_det_store(&p8[7], static_cast<uint8_t>(1u));
+            } else {
+                while (f64.load(cuda::memory_order_acquire) != ((1ull << 56) | 1ull)) __nanosleep(1);
+                gout[0] = eg_det_load(&data[0]);
+            }
+            break;
+        }
     }
 }
 `
@@ -2226,6 +2261,38 @@ __global__ void mixed_atomic_probe(unsigned long long* gflag, uint32_t* gdata, u
 			mode:      107,
 			wantOut0:  0xabcdef01,
 			checkOut0: true,
+		},
+		{
+			name:      "shared_packed_u16_subword_rel_acq_sync_ok",
+			dims:      sameCTA,
+			mode:      8,
+			wantOut0:  0x11112222,
+			checkOut0: true,
+		},
+		{
+			name:      "global_packed_u16_subword_rel_acq_sync_ok",
+			dims:      crossCTA,
+			mode:      108,
+			wantOut0:  0x11112222,
+			checkOut0: true,
+		},
+		{
+			name:          "shared_u64_rel_partial_u8_clobber_breaks_sync",
+			dims:          sameCTA,
+			mode:          9,
+			wantKind:      HazardSharedRace,
+			wantPlainData: true,
+			wantOut0:      0x55667788,
+			checkOut0:     true,
+		},
+		{
+			name:          "global_u64_rel_partial_u8_clobber_breaks_sync",
+			dims:          crossCTA,
+			mode:          109,
+			wantKind:      HazardGlobalRace,
+			wantPlainData: true,
+			wantOut0:      0x55667788,
+			checkOut0:     true,
 		},
 	}
 

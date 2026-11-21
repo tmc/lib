@@ -826,49 +826,119 @@ struct eg_det_access {
     size_t size = 0;
 };
 
-struct eg_det_shadow_byte {
-    bool has_write = false;
-    eg_det_access last_write;
-    std::vector<eg_det_access> reads;
-    // Scope-separated release clocks bound to the exact atomic (rel_base, rel_size)
-    // that established the current release sequence on this byte. Under PTX,
-    // acquire/release synchronization requires complete overlap (same base and size).
-    // - rel_vc_gpu: releases at .gpu/.sys scope (visible to .gpu/.sys acquires in any block).
-    // - rel_vc_cta: per-CTA release clocks keyed by origin linear_block (visible only to
+struct eg_det_rel_clock {
+    // Release clocks bound to the exact atomic (base, size) that established
+    // the current release sequence. Under PTX, acquire/release synchronization
+    // requires complete overlap (same base and byte size).
+    // - gpu: releases at .gpu/.sys scope (visible to .gpu/.sys acquires in any block).
+    // - cta: per-CTA release clocks keyed by origin linear_block (visible only to
     //   acquires executing in the same block; populated by both .cta and .gpu/.sys releases).
-    uintptr_t rel_base = 0;
-    size_t rel_size = 0;
-    std::vector<uint32_t> rel_vc_gpu;
-    std::vector<std::pair<int, std::vector<uint32_t>>> rel_vc_cta;
+    uintptr_t base = 0;
+    size_t size = 0;
+    std::vector<uint32_t> gpu;
+    std::vector<std::pair<int, std::vector<uint32_t>>> cta;
 
-    void clear_rel() {
-        rel_base = 0;
-        rel_size = 0;
-        rel_vc_gpu.clear();
-        rel_vc_cta.clear();
+    void clear() {
+        base = 0;
+        size = 0;
+        gpu.clear();
+        cta.clear();
     }
 
-    const std::vector<uint32_t>* find_rel_cta(int blk) const {
-        for (const auto& kv : rel_vc_cta) {
+    const std::vector<uint32_t>* find_cta(int blk) const {
+        for (const auto& kv : cta) {
             if (kv.first == blk) return &kv.second;
         }
         return nullptr;
     }
 
-    std::vector<uint32_t>& rel_cta_for(int blk) {
-        for (auto& kv : rel_vc_cta) {
+    std::vector<uint32_t>& cta_for(int blk) {
+        for (auto& kv : cta) {
             if (kv.first == blk) return kv.second;
         }
-        rel_vc_cta.emplace_back(blk, std::vector<uint32_t>{});
-        return rel_vc_cta.back().second;
+        cta.emplace_back(blk, std::vector<uint32_t>{});
+        return cta.back().second;
     }
 };
 
-// 4-byte aligned shadow bucket with 4 independent per-byte lanes so aligned
-// 1-, 2-, and 4-byte accesses perform a single hash lookup while tracking
-// races, happens-before clocks, and L2 conflicts at exact byte granularity.
+struct eg_det_shadow_byte {
+    bool has_write = false;
+    eg_det_access last_write;
+    std::vector<eg_det_access> reads;
+};
+
+// 4-byte aligned shadow bucket with 4 independent per-byte race lanes plus a
+// word-level release clock for aligned >=4B atomics. Partial-word (<4B or
+// unaligned) atomic releases or partial overwrites lazily demote only that
+// word to 4 per-byte release clocks so subword and mixed-size semantics stay
+// exact without 4x/8x VC duplication on 32-bit/64-bit atomics.
 struct eg_det_shadow_word {
     eg_det_shadow_byte lanes[4];
+    eg_det_rel_clock rel;
+    std::unique_ptr<std::array<eg_det_rel_clock, 4>> subword_rel;
+
+    void demote_rel_to_subword() {
+        if (subword_rel) return;
+        subword_rel = std::make_unique<std::array<eg_det_rel_clock, 4>>();
+        if (rel.base != 0) {
+            (*subword_rel)[0] = std::move(rel);
+            for (size_t i = 1; i < 4; ++i) {
+                (*subword_rel)[i].base = (*subword_rel)[0].base;
+                (*subword_rel)[i].size = (*subword_rel)[0].size;
+            }
+            rel.clear();
+        }
+    }
+
+    bool rel_slice_matches(size_t lane_beg, size_t lane_end, uintptr_t base, size_t sz) const {
+        if (!subword_rel) {
+            return rel.base == base && rel.size == sz;
+        }
+        for (size_t lane = lane_beg; lane < lane_end; ++lane) {
+            const eg_det_rel_clock& rc = (*subword_rel)[lane];
+            if (rc.base != base || rc.size != sz) return false;
+        }
+        return true;
+    }
+
+    void clear_rel_slice(size_t lane_beg, size_t lane_end) {
+        if (lane_beg == 0 && lane_end == 4) {
+            rel.clear();
+            subword_rel.reset();
+            return;
+        }
+        if (!subword_rel && rel.base == 0) return;
+        demote_rel_to_subword();
+        for (size_t lane = lane_beg; lane < lane_end; ++lane) {
+            (*subword_rel)[lane].clear();
+        }
+    }
+
+    void stamp_rel_tag(size_t lane_beg, size_t lane_end, uintptr_t base, size_t sz) {
+        if (lane_beg == 0 && lane_end == 4 && !subword_rel) {
+            rel.base = base;
+            rel.size = sz;
+            return;
+        }
+        demote_rel_to_subword();
+        for (size_t lane = lane_beg; lane < lane_end; ++lane) {
+            (*subword_rel)[lane].base = base;
+            (*subword_rel)[lane].size = sz;
+        }
+    }
+
+    eg_det_rel_clock& primary_rel_for(size_t lane_beg, size_t lane_end) {
+        if (lane_beg == 0 && lane_end == 4 && !subword_rel) {
+            return rel;
+        }
+        demote_rel_to_subword();
+        return (*subword_rel)[lane_beg];
+    }
+
+    const eg_det_rel_clock& primary_rel_const(size_t lane_beg) const {
+        if (!subword_rel) return rel;
+        return (*subword_rel)[lane_beg];
+    }
 };
 
 struct eg_det_block_state {
@@ -1863,56 +1933,91 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
         }
     }
 
-    // Phase 2: Scope-aware atomic acquire / relaxed-read clocks across touched byte lanes.
+    // Phase 2: Scope-aware atomic acquire / relaxed-read clocks across touched slices.
     // Under PTX, release/acquire synchronization requires complete overlap (every
     // touched byte must belong to a release sequence with the exact same base and size).
     bool bump_vc = false;
-    if (is_atomic && is_read && scope_cta) {
-        bool all_lanes_match_rel = true;
-        for (size_t si = 0; si < num_slices && all_lanes_match_rel; ++si) {
-            const eg_det_shadow_word& sw = *slices[si].word;
-            for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
-                const eg_det_shadow_byte& sb = sw.lanes[lane];
-                if (sb.rel_base != raw_beg || sb.rel_size != bytes) {
-                    all_lanes_match_rel = false;
-                    break;
-                }
+    bool all_lanes_match_rel = false;
+    if (is_atomic && num_slices > 0) {
+        all_lanes_match_rel = true;
+        for (size_t si = 0; si < num_slices; ++si) {
+            if (!slices[si].word->rel_slice_matches(slices[si].lane_beg, slices[si].lane_end, raw_beg, bytes)) {
+                all_lanes_match_rel = false;
+                break;
             }
         }
-        if (all_lanes_match_rel) {
-            const bool is_acq = eg_det_is_acquire(mem_order);
-            for (size_t si = 0; si < num_slices; ++si) {
-                const eg_det_shadow_word& sw = *slices[si].word;
-                for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
-                    const eg_det_shadow_byte& sb = sw.lanes[lane];
-                    const std::vector<uint32_t>* cta_vc = sb.find_rel_cta(cur->linear_block);
-                    const bool has_cta = (cta_vc != nullptr && !cta_vc->empty());
-                    const bool has_gpu = (scope_gpu && !sb.rel_vc_gpu.empty());
-                    if (is_acq) {
-                        if (has_cta) {
-                            eg_det_vc_join(cur->vc, *cta_vc);
-                            bump_vc = true;
-                        }
-                        if (has_gpu) {
-                            eg_det_vc_join(cur->vc, sb.rel_vc_gpu);
-                            bump_vc = true;
-                        }
-                    } else {
-                        if (has_cta) {
-                            eg_det_vc_join(cur->pending_acq_vc_cta, *cta_vc);
-                            cur->has_pending_acq_cta = true;
-                        }
-                        if (has_gpu) {
-                            eg_det_vc_join(cur->pending_acq_vc_gpu, sb.rel_vc_gpu);
-                            cur->has_pending_acq_gpu = true;
-                        }
-                    }
-                }
+    }
+    if (is_atomic && is_read && scope_cta && all_lanes_match_rel) {
+        const eg_det_rel_clock& rc = slices[0].word->primary_rel_const(slices[0].lane_beg);
+        const std::vector<uint32_t>* cta_vc = rc.find_cta(cur->linear_block);
+        const bool has_cta = (cta_vc != nullptr && !cta_vc->empty());
+        const bool has_gpu = (scope_gpu && !rc.gpu.empty());
+        if (eg_det_is_acquire(mem_order)) {
+            if (has_cta) {
+                eg_det_vc_join(cur->vc, *cta_vc);
+                bump_vc = true;
+            }
+            if (has_gpu) {
+                eg_det_vc_join(cur->vc, rc.gpu);
+                bump_vc = true;
+            }
+        } else {
+            if (has_cta) {
+                eg_det_vc_join(cur->pending_acq_vc_cta, *cta_vc);
+                cur->has_pending_acq_cta = true;
+            }
+            if (has_gpu) {
+                eg_det_vc_join(cur->pending_acq_vc_gpu, rc.gpu);
+                cur->has_pending_acq_gpu = true;
             }
         }
     }
 
-    // Phase 3: Atomic release clocks and shadow state update per touched byte lane.
+    // Phase 3: Atomic release clocks (stored once on the primary word/lane with
+    // exact (base, size) tags across all touched slices) and per-byte shadow updates.
+    if (is_atomic && is_write) {
+        // A pure store or a mismatched/partially-overwritten RMW starts a fresh
+        // release sequence; only a same-base, same-size RMW extends an existing one.
+        if (!is_read || !all_lanes_match_rel) {
+            for (size_t si = 0; si < num_slices; ++si) {
+                slices[si].word->clear_rel_slice(slices[si].lane_beg, slices[si].lane_end);
+            }
+        }
+        if (scope_cta) {
+            bool wrote_rel = false;
+            if (eg_det_is_release(mem_order)) {
+                eg_det_rel_clock& primary = slices[0].word->primary_rel_for(slices[0].lane_beg, slices[0].lane_end);
+                eg_det_vc_join(primary.cta_for(cur->linear_block), cur->vc);
+                if (scope_gpu) {
+                    eg_det_vc_join(primary.gpu, cur->vc);
+                }
+                bump_vc = true;
+                wrote_rel = true;
+            } else {
+                if (cur->has_pending_rel_cta) {
+                    eg_det_rel_clock& primary = slices[0].word->primary_rel_for(slices[0].lane_beg, slices[0].lane_end);
+                    eg_det_vc_join(primary.cta_for(cur->linear_block), cur->pending_rel_vc_cta);
+                    wrote_rel = true;
+                }
+                if (scope_gpu && cur->has_pending_rel_gpu) {
+                    eg_det_rel_clock& primary = slices[0].word->primary_rel_for(slices[0].lane_beg, slices[0].lane_end);
+                    eg_det_vc_join(primary.gpu, cur->pending_rel_vc_gpu);
+                    wrote_rel = true;
+                }
+            }
+            if (wrote_rel) {
+                for (size_t si = 0; si < num_slices; ++si) {
+                    slices[si].word->stamp_rel_tag(slices[si].lane_beg, slices[si].lane_end, raw_beg, bytes);
+                }
+            }
+        }
+    } else if (!is_atomic && is_write) {
+        // Plain write overwrites any prior atomic release clock on touched bytes.
+        for (size_t si = 0; si < num_slices; ++si) {
+            slices[si].word->clear_rel_slice(slices[si].lane_beg, slices[si].lane_end);
+        }
+    }
+
     const eg_det_access acc{cur->id, cur->linear_block, site,
                             cur->vc[static_cast<size_t>(cur->id)], is_atomic, scope,
                             raw_beg, bytes};
@@ -1920,40 +2025,6 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
         eg_det_shadow_word& sw = *slices[si].word;
         for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
             eg_det_shadow_byte& sb = sw.lanes[lane];
-
-            if (is_atomic && is_write) {
-                // A pure store or a mismatched-location/size RMW starts a fresh release
-                // sequence; only a same-base, same-size RMW extends an existing one.
-                const bool same_rel_loc = (sb.rel_base == raw_beg && sb.rel_size == bytes);
-                if (!is_read || !same_rel_loc) {
-                    sb.clear_rel();
-                }
-                if (scope_cta) {
-                    if (eg_det_is_release(mem_order)) {
-                        sb.rel_base = raw_beg;
-                        sb.rel_size = bytes;
-                        eg_det_vc_join(sb.rel_cta_for(cur->linear_block), cur->vc);
-                        if (scope_gpu) {
-                            eg_det_vc_join(sb.rel_vc_gpu, cur->vc);
-                        }
-                        bump_vc = true;
-                    } else {
-                        if (cur->has_pending_rel_cta) {
-                            sb.rel_base = raw_beg;
-                            sb.rel_size = bytes;
-                            eg_det_vc_join(sb.rel_cta_for(cur->linear_block), cur->pending_rel_vc_cta);
-                        }
-                        if (scope_gpu && cur->has_pending_rel_gpu) {
-                            sb.rel_base = raw_beg;
-                            sb.rel_size = bytes;
-                            eg_det_vc_join(sb.rel_vc_gpu, cur->pending_rel_vc_gpu);
-                        }
-                    }
-                }
-            } else if (!is_atomic && is_write) {
-                // Plain write overwrites any prior atomic release clock on this byte.
-                sb.clear_rel();
-            }
 
             if (is_write) {
                 sb.has_write = true;
