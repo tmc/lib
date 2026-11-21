@@ -128,12 +128,21 @@ func TestServePrefixCachePrometheusMetricsAndLiveSetting(t *testing.T) {
 	if offRec.Code != http.StatusNotFound {
 		t.Fatalf("GET /metrics with serve.prefix_cache=false status = %d, want 404", offRec.Code)
 	}
-	res := srv.settings.Apply(context.Background(), servesettings.Update{
+	enable := servesettings.Update{
 		Layer:   "admin",
 		Version: "enable-prefix-cache",
 		Values:  map[string]any{"serve.prefix_cache": true},
+	}
+	// Generic serving has no prefix cache, so it refuses to turn one on.
+	if res := srv.settings.Apply(context.Background(), enable); res.ACK || srv.settings.Snapshot().Prefill.PrefixCache {
+		t.Fatalf("generic serving enabled serve.prefix_cache: %+v", res)
+	}
+	// The bfloat16 backend accepts it; stand in for its transition.
+	srv.settings.SetTransition(func(_ context.Context, _, _ *servesettings.Snapshot, activate func()) error {
+		activate()
+		return nil
 	})
-	if !res.ACK || !srv.settings.Snapshot().Prefill.PrefixCache {
+	if res := srv.settings.Apply(context.Background(), enable); !res.ACK || !srv.settings.Snapshot().Prefill.PrefixCache {
 		t.Fatalf("enable serve.prefix_cache failed: %+v", res)
 	}
 

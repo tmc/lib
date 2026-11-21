@@ -537,11 +537,18 @@ func TestZeroCopyPrefixGreedyParityAndMetrics(t *testing.T) {
 	// Verify /metrics exposes prefix_cache_zerocopy_blocks_shared and prefix_cache_copy_bytes_avoided.
 	srv := NewTelemetryServer(nil, Config{AdminToken: "secret", MaxSeqLen: 2048})
 	defer srv.Close()
-	srv.settings.Apply(context.Background(), servesettings.Update{
+	// The zero-copy backend accepts the prefix-cache transition.
+	srv.settings.SetTransition(func(_ context.Context, _, _ *servesettings.Snapshot, activate func()) error {
+		activate()
+		return nil
+	})
+	if res := srv.settings.Apply(context.Background(), servesettings.Update{
 		Layer:   "admin",
 		Version: "enable-prefix-cache",
 		Values:  map[string]any{"serve.prefix_cache": true},
-	})
+	}); !res.ACK {
+		t.Fatalf("enable serve.prefix_cache: %+v", res)
+	}
 	srv.prefixState.recordZeroCopyHit(int(zcBlocks), int64(zcBytes))
 
 	rec := httptest.NewRecorder()
