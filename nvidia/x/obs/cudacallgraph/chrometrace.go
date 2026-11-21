@@ -1,9 +1,11 @@
 package cudacallgraph
 
 import (
-	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -11,88 +13,100 @@ import (
 	"strings"
 )
 
-type traceEvent struct {
-	Name string
-	Cat  string
-	Ph   string
-	PID  json.Number
-	TID  json.Number
-	TS   float64
-	Dur  float64
-	Args map[string]json.RawMessage
+// Keep string and numeric IDs distinct when joining host event intervals.
+type traceID struct {
+	value    string
+	stringID bool
 }
 
-func (e traceEvent) arg(key string) string {
-	raw := e.Args[key]
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+func (id *traceID) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		id.stringID = true
+		return json.Unmarshal(data, &id.value)
 	}
 	var n json.Number
-	if json.Unmarshal(raw, &n) == nil {
-		return n.String()
+	if err := json.Unmarshal(data, &n); err != nil {
+		return err
 	}
-	return ""
+	id.value = n.String()
+	return nil
 }
 
+type traceEvent struct {
+	Name     string
+	category string
+	PID, TID traceID
+	TS, Dur  float64
+	Args     struct {
+		Correlation traceID `json:"correlation"`
+		External    traceID `json:"External id"`
+		Stream      traceID `json:"stream"`
+	}
+}
+
+type traceKernel struct {
+	index       int
+	name        string
+	stream      string
+	correlation traceID
+}
+
+const chromeTraceLimit = 1 << 30
+
 // ReadChromeTrace reads a PyTorch/Kineto Chrome trace, optionally gzip
-// compressed. CUDA runtime or driver events are joined to kernels using
-// recorded correlation IDs. Ambiguous IDs leave the host unresolved.
+// compressed. Up to 1 GiB of decoded JSON is accepted. CUDA runtime or
+// driver events are joined to kernels using recorded correlation IDs.
+// Ambiguous IDs leave the host unresolved.
 func ReadChromeTrace(name string, r io.Reader) (*Graph, error) {
-	const limit = 256 << 20
-	var err error
+	return readChromeTrace(name, r, chromeTraceLimit)
+}
+
+func readChromeTrace(name string, r io.Reader, limit int64) (*Graph, error) {
 	if strings.HasSuffix(name, ".gz") {
-		z, e := gzip.NewReader(r)
-		if e != nil {
-			return nil, e
+		z, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, err
 		}
 		defer z.Close()
 		r = z
 	}
-	data, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > limit {
-		return nil, fmt.Errorf("Chrome trace exceeds %d bytes", limit)
-	}
-	var input struct {
-		Events []traceEvent `json:"traceEvents"`
-	}
-	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&input); err != nil {
-		return nil, err
-	}
-	in := Input{File: name, Format: "chrome-trace", SHA256: digest(data)}
-	g := &Graph{Inputs: []Input{in}}
-	runtime := make(map[string][]traceEvent)
-	operators := make(map[string][]traceEvent)
-	for _, e := range input.Events {
-		if e.Ph != "X" {
-			continue
-		}
-		switch e.Cat {
+	bounded := &io.LimitedReader{R: r, N: limit + 1}
+	hash := sha256.New()
+	dec := json.NewDecoder(io.TeeReader(bounded, hash))
+	runtime := make(map[traceID][]traceEvent)
+	operators := make(map[traceID][]traceEvent)
+	var kernels []traceKernel
+	err := walkChromeTrace(dec, func(i int, category string, e traceEvent) {
+		switch category {
+		case "kernel":
+			kernels = append(kernels, traceKernel{i, e.Name, e.Args.Stream.value, e.Args.Correlation})
 		case "cuda_runtime", "cuda_driver":
-			if id := e.arg("correlation"); id != "" && id != "0" {
+			if id := e.Args.Correlation; id.value != "" && id.value != "0" {
 				runtime[id] = append(runtime[id], e)
 			}
-		case "cpu_op", "python_function", "user_annotation":
-			if id := e.arg("External id"); id != "" && id != "0" {
+		default:
+			if id := e.Args.External; id.value != "" && id.value != "0" {
 				operators[id] = append(operators[id], e)
 			}
 		}
+	})
+	if bounded.N == 0 {
+		return nil, fmt.Errorf("Chrome trace exceeds %d bytes", limit)
 	}
-	for i, e := range input.Events {
-		if e.Ph != "X" || e.Cat != "kernel" {
-			continue
-		}
-		l := &LaunchSite{ID: in.SHA256 + ":" + strconv.Itoa(i), Language: "profile", Kind: "observed", KernelName: e.Name, Stream: e.arg("stream")}
-		calls := runtime[e.arg("correlation")]
+	if err != nil {
+		return nil, fmt.Errorf("read Chrome trace %s: %w", name, err)
+	}
+	in := Input{File: name, Format: "chrome-trace", SHA256: hex.EncodeToString(hash.Sum(nil))}
+	g := &Graph{Inputs: []Input{in}}
+	for _, e := range kernels {
+		l := &LaunchSite{ID: in.SHA256 + ":" + strconv.Itoa(e.index), Language: "profile", Kind: "observed", KernelName: e.name, Stream: e.stream}
+		calls := runtime[e.correlation]
 		if len(calls) == 1 {
 			call := calls[0]
-			l.Process = call.PID.String()
+			l.Process = call.PID.value
 			l.Caller, l.Attribution = call.Name, "CUDA correlation ID"
 			var best *traceEvent
-			for _, op := range operators[call.arg("External id")] {
+			for _, op := range operators[call.Args.External] {
 				if op.PID != call.PID || op.TID != call.TID || op.TS > call.TS || op.TS+op.Dur < call.TS+call.Dur {
 					continue
 				}
@@ -103,7 +117,7 @@ func ReadChromeTrace(name string, r io.Reader) (*Graph, error) {
 			if best != nil {
 				l.Caller, l.Attribution = best.Name, "CUDA correlation ID and host external ID"
 				lang := ""
-				if best.Cat == "python_function" {
+				if best.category == "python_function" {
 					lang = "python"
 				}
 				l.HostFrames = []HostFrame{{Name: best.Name, Symbol: best.Name, Language: lang}}
@@ -121,4 +135,83 @@ func ReadChromeTrace(name string, r io.Reader) (*Graph, error) {
 		return nil, fmt.Errorf("%s: no kernel events", filepath.Base(name))
 	}
 	return g, nil
+}
+
+// Walk one event at a time so neither decoded input bytes nor irrelevant
+// profiler metadata survive the walk.
+func walkChromeTrace(dec *json.Decoder, visit func(int, string, traceEvent)) error {
+	if err := traceDelim(dec, '{'); err != nil {
+		return err
+	}
+	found := false
+	var raw json.RawMessage
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if key != "traceEvents" {
+			if err := dec.Decode(&raw); err != nil {
+				return err
+			}
+			continue
+		}
+		if found {
+			return errors.New("duplicate traceEvents")
+		}
+		found = true
+		if err := traceDelim(dec, '['); err != nil {
+			return err
+		}
+		for i := 0; dec.More(); i++ {
+			if err := dec.Decode(&raw); err != nil {
+				return err
+			}
+			var kind struct{ Ph, Cat string }
+			if err := json.Unmarshal(raw, &kind); err != nil {
+				return fmt.Errorf("event %d: %w", i, err)
+			}
+			if kind.Ph != "X" {
+				continue
+			}
+			switch kind.Cat {
+			case "kernel", "cuda_runtime", "cuda_driver", "cpu_op", "python_function", "user_annotation":
+			default:
+				continue
+			}
+			var e traceEvent
+			if err := json.Unmarshal(raw, &e); err != nil {
+				return fmt.Errorf("event %d: %w", i, err)
+			}
+			e.category = kind.Cat
+			visit(i, kind.Cat, e)
+		}
+		if err := traceDelim(dec, ']'); err != nil {
+			return err
+		}
+	}
+	if err := traceDelim(dec, '}'); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return errors.New("trailing JSON after trace object")
+		}
+		return err
+	}
+	if !found {
+		return errors.New("missing traceEvents")
+	}
+	return nil
+}
+
+func traceDelim(dec *json.Decoder, want json.Delim) error {
+	got, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("expected %q, got %v", want, got)
+	}
+	return nil
 }

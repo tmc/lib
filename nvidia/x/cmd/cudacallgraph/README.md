@@ -5,6 +5,12 @@ Read a PyTorch or Kineto Chrome trace, including SGLang’s compressed
 
     cudacallgraph -format=json worker.trace.json.gz
 
+Original Kineto traces can be read directly. The importer streams events and
+limits the decoded JSON to 1 GiB. It uses the SHA-256 of the decoded bytes for
+artifact identity and preserves each launch's original event index. Numeric
+and string process, thread, and correlation IDs are distinct during matching.
+
+
 The importer uses recorded CUDA correlation IDs and host external IDs.
 A CUDA correlation ID with multiple candidate API calls leaves the host
 unresolved.
