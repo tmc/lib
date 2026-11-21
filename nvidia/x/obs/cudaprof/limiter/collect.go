@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -74,7 +75,8 @@ type Options struct {
 	Sampled int
 
 	// Period is the PC sampling period exponent: one sample per 2^Period
-	// cycles per SM. Default 12.
+	// cycles per SM. Zero picks one from the kernel's measured duration
+	// that takes about 2000 samples per launch, between 5 and 20.
 	Period uint32
 
 	// KeepPCs keeps the per-instruction samples in Input.PCs.
@@ -98,9 +100,6 @@ func Collect(dev *cuda.Device, k Kernel, opt Options) (*Input, error) {
 	}
 	if opt.Sampled == 0 {
 		opt.Sampled = 10
-	}
-	if opt.Period == 0 {
-		opt.Period = 12
 	}
 	metrics := opt.Metrics
 	if metrics == nil {
@@ -128,15 +127,30 @@ func Collect(dev *cuda.Device, k Kernel, opt Options) (*Input, error) {
 	if err != nil {
 		return nil, fmt.Errorf("collect %s: time: %w", in.Kernel, err)
 	}
-	if err := collectCounters(dev, k, metrics, in); err != nil {
-		return nil, fmt.Errorf("collect %s: counters: %w", in.Kernel, err)
-	}
+	// PC sampling runs before the range profiler: CUPTI counts as non-user
+	// the samples of a module launched under a callback subscription, as
+	// range profiling makes, before sampling was enabled.
 	if opt.Sampled > 0 {
+		if opt.Period == 0 {
+			opt.Period = period(in.Cost.KernelNs, in.Launch.SMs)
+		}
 		if err := dev.WithContext(func() error { return sample(k, opt, in) }); err != nil {
 			return nil, fmt.Errorf("collect %s: pc sampling: %w", in.Kernel, err)
 		}
 	}
+	if err := collectCounters(dev, k, metrics, in); err != nil {
+		return nil, fmt.Errorf("collect %s: counters: %w", in.Kernel, err)
+	}
 	return in, nil
+}
+
+// period returns the sampling period exponent that takes about 2000
+// samples in a launch of ns nanoseconds on sms SMs at a 2.5 GHz clock.
+func period(ns float64, sms int) uint32 {
+	const target, ghz = 2000, 2.5
+	cycles := ns * ghz * float64(max(sms, 1))
+	p := math.Round(math.Log2(cycles / target))
+	return uint32(max(5, min(20, p)))
 }
 
 func describe(dev *cuda.Device, in *Input) error {
@@ -308,8 +322,8 @@ func sample(k Kernel, opt Options, in *Input) (err error) {
 	cfg := cuptix.PCSamplingConfig{
 		Period: opt.Period, WorkerSleepMS: 10,
 		MaxReasons:   len(inv.Reasons),
-		ScratchBytes: 8 << 20, HardwareBytes: 8 << 20, MaxNativeBytes: 64 << 20,
-		PCsPerBuffer: pcs, MaxOutputBytes: 8 << 20, MaxReads: 256,
+		ScratchBytes: 16 << 20, HardwareBytes: 32 << 20, MaxNativeBytes: 64 << 20,
+		PCsPerBuffer: pcs, MaxOutputBytes: 8 << 20, MaxReads: 4096,
 		MaxNames: 2*pcs + 64, MaxNameBytes: 512, MaxTotalNameBytes: (2*pcs + 64) * 512,
 	}
 	for _, r := range inv.Reasons {
@@ -329,16 +343,6 @@ func sample(k Kernel, opt Options, in *Input) (err error) {
 			err = errors.Join(err, session.Close())
 		}
 	}()
-	ns, err := timeLaunches(k.Run, k.Stream, opt.Sampled)
-	if err != nil {
-		return err
-	}
-	if err := driver.CtxSynchronize(); err != nil {
-		return err
-	}
-	if err := session.Stop(); err != nil {
-		return fmt.Errorf("stop: %w", err)
-	}
 	in.Stalls = map[string]uint64{}
 	byPC := map[pcKey]map[string]uint64{}
 	add := func(b cuptix.Batch) {
@@ -368,16 +372,40 @@ func sample(k Kernel, opt Options, in *Input) (err error) {
 			}
 		}
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		b, err := session.Read()
+	// Drain after every launch, so a long kernel does not overflow the
+	// hardware buffer across launches.
+	drain := func() error {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			b, err := session.Read()
+			if err != nil {
+				return fmt.Errorf("read: %w", err)
+			}
+			add(b)
+			if b.RemainingPCs == 0 || time.Now().After(deadline) {
+				return nil
+			}
+		}
+	}
+	var ns []float64
+	for range opt.Sampled {
+		t, err := timeLaunches(k.Run, k.Stream, 1)
 		if err != nil {
-			return fmt.Errorf("read: %w", err)
+			return err
 		}
-		add(b)
-		if b.RemainingPCs == 0 || time.Now().After(deadline) {
-			break
+		ns = append(ns, t...)
+		if err := drain(); err != nil {
+			return err
 		}
+	}
+	if err := driver.CtxSynchronize(); err != nil {
+		return err
+	}
+	if err := session.Stop(); err != nil {
+		return fmt.Errorf("stop: %w", err)
+	}
+	if err := drain(); err != nil {
+		return err
 	}
 	closed = true
 	if err := session.Close(); err != nil {
