@@ -69,6 +69,10 @@ type exportOptions struct {
 	journalBytes         int64
 	limits               cudaprof.Limits
 	goTrace              goTraceOptions
+	openPerfetto         bool
+	noBrowser            bool
+	httpAddr             string
+	perfettoOrigin       string
 }
 
 var errExportHelp = errors.New("export: help requested")
@@ -90,6 +94,14 @@ func runExport(ctx context.Context, args []string) error {
 			return nil
 		}
 		return err
+	}
+	if opts.openPerfetto && isPerfettoTracePath(opts.capturePath) {
+		return servePerfettoTrace(ctx, perfettoServeOptions{
+			tracePath:      opts.capturePath,
+			httpAddr:       opts.httpAddr,
+			perfettoOrigin: opts.perfettoOrigin,
+			noBrowser:      opts.noBrowser,
+		})
 	}
 	restore := exportMemoryBudget(opts.memoryBytes)
 	defer restore()
@@ -263,6 +275,14 @@ func runExport(ctx context.Context, args []string) error {
 	if omitted > 0 {
 		fmt.Println(goTraceOmittedLine(omitted))
 	}
+	if opts.openPerfetto {
+		return servePerfettoTrace(ctx, perfettoServeOptions{
+			tracePath:      opts.outPath,
+			httpAddr:       opts.httpAddr,
+			perfettoOrigin: opts.perfettoOrigin,
+			noBrowser:      opts.noBrowser,
+		})
+	}
 	return nil
 }
 
@@ -271,9 +291,19 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 	if err != nil {
 		return exportOptions{}, err
 	}
-	opts := exportOptions{limits: limits, summaryDomain: "driver", outputBytes: defaultExportBytes, memoryBytes: defaultExportMemory, maxTracks: defaultExportTracks, maxSummaryReferences: 2000000}
+	opts := exportOptions{
+		limits:               limits,
+		summaryDomain:        "driver",
+		outputBytes:          defaultExportBytes,
+		memoryBytes:          defaultExportMemory,
+		maxTracks:            defaultExportTracks,
+		maxSummaryReferences: 2000000,
+		httpAddr:             defaultPerfettoHTTPAddr,
+		perfettoOrigin:       defaultPerfettoOrigin,
+	}
 	var domainSet bool
 	var legacyDomain, operationDomain bool
+	var originSet bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if (arg == "-max-tracks" || arg == "-max-summary-references" || arg == "-memory-bytes" || arg == "-output-bytes") && i+1 < len(args) {
@@ -421,6 +451,22 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 			}
 			opts.hasTimeRange = true
 			opts.timeRangeStart, opts.timeRangeEnd = s, e
+		case arg == "-open" || arg == "--open":
+			opts.openPerfetto = true
+		case arg == "-no-browser" || arg == "--no-browser" || arg == "-no_browser" || arg == "--no_browser":
+			opts.noBrowser = true
+		case (arg == "-http" || arg == "--http") && i+1 < len(args):
+			i++
+			opts.httpAddr = args[i]
+		case strings.HasPrefix(arg, "-http="), strings.HasPrefix(arg, "--http="):
+			opts.httpAddr = arg[strings.Index(arg, "=")+1:]
+		case (arg == "-perfetto-origin" || arg == "--perfetto-origin") && i+1 < len(args):
+			i++
+			opts.perfettoOrigin = args[i]
+			originSet = true
+		case strings.HasPrefix(arg, "-perfetto-origin="), strings.HasPrefix(arg, "--perfetto-origin="):
+			opts.perfettoOrigin = arg[strings.Index(arg, "=")+1:]
+			originSet = true
 		case strings.HasPrefix(arg, "-"):
 			return exportOptions{}, fmt.Errorf("unknown flag: %s", arg)
 		case opts.capturePath == "":
@@ -443,11 +489,21 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 		return exportOptions{}, err
 	}
 	opts.summary = opts.detail != "raw"
+	if opts.openPerfetto || originSet {
+		opts.perfettoOrigin, err = normalizePerfettoOrigin(opts.perfettoOrigin)
+		if err != nil {
+			return exportOptions{}, err
+		}
+	}
 	if opts.capturePath == "" {
-		return exportOptions{}, errors.New("usage: cudaprof export [-o out.pftrace] [--max-records=N] [--journal-bytes=N] capture.pprof")
+		return exportOptions{}, errors.New("usage: cudaprof export [-o out.pftrace] [-open] [--max-records=N] [--journal-bytes=N] capture.pprof")
 	}
 	if opts.outPath == "" {
-		opts.outPath = strings.TrimSuffix(opts.capturePath, ".pprof") + ".pftrace"
+		if opts.openPerfetto && isPerfettoTracePath(opts.capturePath) {
+			opts.outPath = opts.capturePath
+		} else {
+			opts.outPath = strings.TrimSuffix(opts.capturePath, ".pprof") + ".pftrace"
+		}
 	}
 	return opts, nil
 }
@@ -489,6 +545,10 @@ Options:
   -demangle         display demangled kernel names; retain raw_symbol args
   `+goTraceOptionsHelp+`
   -o <path>          output file (default: the capture path with .pftrace)
+  -open              serve the trace locally with CORS and open in Perfetto UI
+  -no-browser        with -open, print the Perfetto URL without launching a browser
+  -http=ADDR         with -open, local listen address (default 127.0.0.1:0)
+  -perfetto-origin=URL  with -open, Perfetto UI origin (default https://ui.perfetto.dev)
   --max-records=N    maximum journal records to decode (default: the larger of
                      1048576 and what the capture records)
   --journal-bytes=N  maximum decompressed bytes per journal (default: the

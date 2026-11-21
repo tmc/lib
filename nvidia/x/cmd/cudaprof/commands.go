@@ -103,8 +103,9 @@ To analyze GPU idle gaps and duty cycle from the capture journal:
 To diff the GPU idle gaps of two captures (the axis summed kernel time cannot see):
   cudaprof gaps --diff_base=base.pprof [--json] target.pprof
 
-To write the device timeline as a Perfetto trace:
-  cudaprof export [-o out.pftrace] capture.pprof
+To write the device timeline as a Perfetto trace, or open it directly in Perfetto UI:
+  cudaprof export [-o out.pftrace] [-open [-no-browser] [-http=127.0.0.1:0]] capture.pprof
+  cudaprof perfetto [-no-browser] [-http=127.0.0.1:0] <capture.pprof|trace.pftrace>
   cudaprof export-compare -iteration-marker RE [-iteration-count N] -o comparison.tar base.pprof target.pprof
 
 To compare explicitly instrumented workload shapes:
@@ -320,6 +321,7 @@ func commands() []command {
 		{name: "inspect", usage: inspectUsage, run: func(args []string) error { return runInspectCommand(args[1:]) }},
 		{name: "export-compare", run: func(args []string) error { return runTraceAlias("compare", args) }},
 		{name: "export", run: func(args []string) error { return runTraceAlias("export", args) }},
+		{name: "perfetto", aliases: []string{"timeline"}, run: func(args []string) error { return runPerfettoCommand(args[1:]) }},
 		{name: "explain", usage: explainUsage, run: func(args []string) error { return runExplainCommand(args[1:]) }},
 		{name: "diff", usage: diffUsage, run: func(args []string) error { return runDiffCommand(args[1:]) }},
 		{name: "cfg", usage: cfgUsage, run: runCFGCommand},

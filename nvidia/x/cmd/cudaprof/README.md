@@ -1336,11 +1336,20 @@ verdict is `REFUSED` or could not be computed.
 
 ```sh
 cudaprof export -o run.pftrace run.pprof
+cudaprof export -open run.pprof                # export, serve on 127.0.0.1, and open ui.perfetto.dev
+cudaprof perfetto run.pftrace                  # serve an existing .pftrace directly
 ```
 
 Writes the device timeline as a Perfetto trace for https://ui.perfetto.dev:
 one track per device and stream for kernels and memcpys, one per thread for
 API calls. A capture whose journal dropped records is refused.
+
+With `-open` (or `cudaprof perfetto` / `cudaprof timeline`), cudaprof starts a
+loopback HTTP server (`-http=127.0.0.1:0` by default) serving `/trace.pftrace`
+with the CORS and Range headers `ui.perfetto.dev` needs (`-perfetto-origin`
+overrides the origin), serves a landing page at `/`, prints the deep-link URL,
+and opens it in the default browser unless `-no-browser` is set. Passing an
+existing `.pftrace` file serves it directly without re-exporting.
 
 ## Viewing
 
