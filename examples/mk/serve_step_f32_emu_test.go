@@ -139,10 +139,7 @@ func TestServeMatmulW16HostMutants(t *testing.T) {
 	}
 	for _, mu := range mutants {
 		t.Run(mu.name, func(t *testing.T) {
-			if c := strings.Count(serveStepF32CUDA, mu.old); c != 1 {
-				t.Fatalf("%q occurs %d times in serve_step_f32.cu, want 1", mu.old, c)
-			}
-			src := serveStepCUDA + strings.Replace(serveStepF32CUDA, mu.old, mu.new, 1)
+			src := serveStepCUDA + mutateKernel(t, serveStepF32CUDA, "ServeMatmulW16", mu.old, mu.new)
 			got := emuMatmulW16(t, src, x, w, y0, rows, n, k, true)
 			if _, bad := compareF32(want, got); bad == 0 {
 				t.Errorf("mutant %q passes the comparison", mu.name)

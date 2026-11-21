@@ -319,3 +319,134 @@ extern "C" __global__ void __launch_bounds__(GEMM_THREADS) ServeGemmW16(const fl
         }
     }
 }
+
+// Online fp8 linears: e4m3 values with one float32 scale per row, amax/448.
+// Weights carry one scale per output channel, quantized at load
+// (QuantizeWeightRowsE4M3, fp8_rows.go); activations one per token,
+// quantized here exactly as QuantizeActivationRowsE4M3 does.
+
+// to_e4m3 converts v to float8_e4m3fn, rounding to nearest even and
+// saturating finite values and infinities to ±448, as EncodeFP8E4M3
+// (quantize.go) does; NaN becomes 0x7f.
+__device__ __forceinline__ unsigned to_e4m3(float v) {
+    unsigned u = __float_as_uint(v), sign = (u >> 24) & 0x80u, a = u & 0x7fffffffu;
+    if (a > 0x7f800000u) return sign | 0x7fu;
+    if (a >= 0x43e00000u) return sign | 0x7eu;   // >= 448: saturate
+    if (a < 0x3c800000u) {                      // below 2^-6: subnormal step 2^-9
+        return sign | (unsigned)__float2int_rn(__uint_as_float(a) * 512.0f);
+    }
+    unsigned e = (a >> 23) - 120, m = (a >> 20) & 7u, rem = a & 0xfffffu;
+    if (rem > 0x80000u || (rem == 0x80000u && (m & 1u))) {
+        if (++m == 8) { m = 0; ++e; }
+    }
+    if (e > 15 || (e == 15 && m == 7)) return sign | 0x7eu;
+    return sign | (e << 3) | m;
+}
+
+// from_e4m3 returns the value of the e4m3 byte b. The bits (b & 0x7f) << 20
+// are a float32 whose exponent field is b's and whose top mantissa bits are
+// b's, normal or subnormal alike; multiplying by 2^120 rebiases it. Byte
+// 0x7f, NaN, decodes as 480: neither quantizer here produces it from
+// finite input.
+__device__ __forceinline__ float from_e4m3(unsigned b) {
+    float v = __uint_as_float((b & 0x7fu) << 20) * 0x1p120f;
+    return (b & 0x80u) ? -v : v;
+}
+
+// amax_nan is fmaxf that keeps NaN, so a NaN input reaches the scale and
+// the output rather than being dropped.
+__device__ __forceinline__ float amax_nan(float a, float b) {
+    return (a != a || b != b) ? __uint_as_float(0x7fc00000u) : fmaxf(a, b);
+}
+
+__device__ __forceinline__ float block_amax(float v, float* red) {
+    int lane = threadIdx.x % WARP, wid = threadIdx.x / WARP, nw = blockDim.x / WARP;
+    #pragma unroll
+    for (int o = WARP / 2; o > 0; o >>= 1) v = amax_nan(v, __shfl_xor_sync(FULL, v, o));
+    __syncthreads();
+    if (lane == 0) red[wid] = v;
+    __syncthreads();
+    v = lane < nw ? red[lane] : 0.0f;
+    #pragma unroll
+    for (int o = WARP / 2; o > 0; o >>= 1) v = amax_nan(v, __shfl_xor_sync(FULL, v, o));
+    return v;
+}
+
+// act_scale returns the e4m3 scale of an activation row whose largest
+// magnitude is amax, amax/448, and act_mul the multiplier that quantizes
+// it, 1/scale, or 0 for an all-zero row, whose scale is 0.
+__device__ __forceinline__ float act_scale(float amax) { return amax / 448.0f; }
+__device__ __forceinline__ float act_mul(float s) { return s == 0.0f ? 0.0f : 1.0f / s; }
+
+// quant_act quantizes an activation v with multiplier mul. A product that
+// is NaN, 0 times an infinite multiplier in a row whose scale is a tiny
+// subnormal, stores 0 where SGLang's clamp would store -448.
+__device__ __forceinline__ unsigned quant_act(float v, float mul) {
+    float p = v * mul;
+    return p != p ? 0u : to_e4m3(fminf(fmaxf(p, -448.0f), 448.0f));
+}
+
+// ServeQuantRowsFP8 quantizes each row r of k float32 values in x to e4m3
+// in q, with its scale in scale[r]. Grid: rows. Block: a multiple of 32.
+extern "C" __global__ void ServeQuantRowsFP8(const float* __restrict__ x, unsigned char* __restrict__ q,
+    float* __restrict__ scale, int k) {
+    __shared__ float red[WARP];
+    const float* xr = x + (long long)blockIdx.x * k;
+    unsigned char* qr = q + (long long)blockIdx.x * k;
+    float m = 0.0f;
+    for (int i = threadIdx.x; i < k; i += blockDim.x) m = amax_nan(m, fabsf(xr[i]));
+    float s = act_scale(block_amax(m, red)), mul = act_mul(s);
+    for (int i = threadIdx.x; i < k; i += blockDim.x) qr[i] = (unsigned char)quant_act(xr[i], mul);
+    if (threadIdx.x == 0) scale[blockIdx.x] = s;
+}
+
+// ServeGemvFP8 computes y[r][j] = xs[r] * ws[j] * sum_i e4m3(xq[r][i]) *
+// e4m3(w[j][i]) for up to MATMUL_ROWS rows r of quantized activations and
+// n rows of k quantized weights, adding to y when accumulate is nonzero.
+// Each product of two e4m3 values is exact in float32, so the sum differs
+// from the exact one only by rounding in the order each lane adds and the
+// warp reduces. One warp computes one output column, reading each weight
+// once per row tile. k must be a multiple of 16, and xq and w 16-byte
+// aligned. Grid and block as for ServeMatmulW16.
+extern "C" __global__ void ServeGemvFP8(const unsigned char* __restrict__ xq, const float* __restrict__ xs,
+    const unsigned char* __restrict__ w, const float* __restrict__ ws,
+    float* __restrict__ y, int rows, int n, int k, int accumulate) {
+    int lane = threadIdx.x % WARP;
+    int j = blockIdx.x * (blockDim.x / WARP) + threadIdx.x / WARP;
+    int r0 = blockIdx.y * MATMUL_ROWS;
+    if (j >= n) return;
+    int nr = min(MATMUL_ROWS, rows - r0);
+    const uint4* wr = reinterpret_cast<const uint4*>(w + (long long)j * k);
+    float acc[MATMUL_ROWS];
+    #pragma unroll
+    for (int t = 0; t < MATMUL_ROWS; t++) acc[t] = 0.0f;
+    for (int c = lane; c < k / 16; c += WARP) {
+        uint4 u = wr[c];
+        unsigned wb[4] = {u.x, u.y, u.z, u.w};
+        float wv[16];
+        #pragma unroll
+        for (int b = 0; b < 16; b++) wv[b] = from_e4m3((wb[b / 4] >> (8 * (b % 4))) & 0xffu);
+        #pragma unroll
+        for (int t = 0; t < MATMUL_ROWS; t++) {
+            if (t < nr) {
+                uint4 v = reinterpret_cast<const uint4*>(xq + (long long)(r0 + t) * k)[c];
+                unsigned xb[4] = {v.x, v.y, v.z, v.w};
+                float a = acc[t];
+                #pragma unroll
+                for (int b = 0; b < 16; b++) a = fmaf(from_e4m3((xb[b / 4] >> (8 * (b % 4))) & 0xffu), wv[b], a);
+                acc[t] = a;
+            }
+        }
+    }
+    float sw = ws[j];
+    #pragma unroll
+    for (int t = 0; t < MATMUL_ROWS; t++) {
+        if (t < nr) {
+            float v = warp_sum(acc[t]) * xs[r0 + t] * sw;
+            if (lane == 0) {
+                float* yp = y + (long long)(r0 + t) * n + j;
+                *yp = accumulate ? *yp + v : v;
+            }
+        }
+    }
+}

@@ -111,6 +111,11 @@ func mkServeAttentionTile(arch string, group, headDim, maxSeq, threads int) int 
 	return n &^ 31
 }
 
+// mkFP8Unwired is where the online fp8 kernels of serve_step_f32.cu are
+// launched: nowhere outside tests until the step runs fp8 linears. The
+// rows record the blocks their tests launch with.
+const mkFP8Unwired = "none: online fp8 kernels, launched only by serve_fp8_emu_test.go and serve_fp8_native_test.go until the step runs fp8 linears"
+
 // mkKernelsLaunch is where kernels.cu's kernels without a Go launcher are
 // launched: nowhere outside tests. The shipped path, mk compile -native
 // (compile.go:1058), emits their PTX and launches nothing; the rows record
@@ -171,6 +176,10 @@ func mkUnits() []unit {
 				{entry: "ServeSwiGLUF32", block: 256, launcher: f32("launchGraphBodyF32")},
 				{entry: "ServeMatmulW16", block: mkInt("serveMatmulWarps") * 32, launcher: f32("matmulF32")},
 				{entry: "ServeGemmW16", block: mkInt("serveGemmThreads"), launcher: f32("matmulF32")},
+				// The online fp8 linears' decode kernels, tested on the
+				// host and the GB10 but not yet launched by the step.
+				{entry: "ServeQuantRowsFP8", block: 256, launcher: mkFP8Unwired},
+				{entry: "ServeGemvFP8", block: mkInt("serveMatmulWarps") * 32, launcher: mkFP8Unwired},
 			},
 		}
 	}
@@ -289,7 +298,7 @@ var mkSites = map[string]site{
 	mk + "/paged_kv.cu":       {n: 3, skip: mkUncompiled("paged_kv.cu", "pagedKVCUSource", "PagedKVCUSource", "paged_kv_test.go")},
 	mk + "/sampling.cu":       {n: 3, skip: mkUncompiled("sampling.cu", "samplingCUSource", "SamplingCUSource", "infer_test.go")},
 	mk + "/serve_step.cu":     {n: 7, units: []string{"mk/serve-step"}},
-	mk + "/serve_step_f32.cu": {n: 6, units: []string{"mk/serve-step"}},
+	mk + "/serve_step_f32.cu": {n: 8, units: []string{"mk/serve-step"}},
 	mk + "/ssm_ops.cu":        {n: 3, skip: mkUncompiled("ssm_ops.cu", "ssmOpsCUSource", "SSMOpsCUSource", "ssm_ops_test.go")},
 	mk + "/verify_kernels.cu": {n: 9, skip: mkTestOnly("verify_kernels.cu", "verifyKernelsCUSource", "VerifyKernelsCUSource", "native_test.go")},
 }
