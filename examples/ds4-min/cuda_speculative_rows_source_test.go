@@ -47,7 +47,7 @@ type state struct{closed bool;owner *adapter;runtime *runtime;dspark *features;g
 func(s *state)speculativeEpoch()(uint64,error){return s.epoch,nil}
 func(s *state)advanceSpeculativeEpoch()error{s.generation++;return nil}
 func(s *state)Restore(*snapshot)error{s.restores++;s.runtime.pos=7;return nil}
-func(s *state)Snapshot()(*snapshot,error){s.snapshots++;return &snapshot{},nil}
+func(s *state)snapshotForRestore()(*snapshot,error){s.snapshots++;return &snapshot{},nil}
 type adapter struct{closed bool;values []float32;evals int}
 func(a *adapter)Logits(*state)[]float32{return a.values}
 func(a *adapter)Eval(s *state,_ int,p int)error{a.evals++;s.runtime.pos=p+1;return nil}
@@ -105,7 +105,10 @@ func TestCommitVerifiedFrontiers(t *testing.T){
   rows:=[][]float32{{3,4},{5,6}}
   v.batched=grouped;v.state.runtime.rows=rows
   if _,err:=v.VerifyBatch(0,[]int{1,2},7);err!=nil{t.Fatal(err)}
-  if err:=v.CommitPrefix(accepted);err!=nil||v.state.runtime.pos!=7+accepted||v.state.restores!=1||v.frontier!=nil{t.Fatal("valid verified prefix refused",grouped,accepted,err)}
+  wantRestores:=1
+  if !grouped&&accepted==2{wantRestores=0}
+  before:=v.adapter.evals
+  if err:=v.CommitPrefix(accepted);err!=nil||v.state.runtime.pos!=7+accepted||v.state.restores!=wantRestores||v.adapter.evals-before!=accepted*wantRestores||v.frontier!=nil{t.Fatal("valid verified prefix refused",grouped,accepted,err)}
  }}
  v:=verifier();v.retainRows([][]float32{{3,4},{5,6}});v.state.epoch++
  if err:=v.CommitPrefix(0);err==nil{t.Fatal("stale epoch admitted")}
@@ -120,7 +123,7 @@ func TestCommitVerifiedFrontiers(t *testing.T){
 			case "grouped-power":
 				needle, replacement = "if err := admitGroupedPower(v.state.runtime.power); err != nil {", "if err := error(nil); err != nil {"
 			case "commit-preflight":
-				needle, replacement = "if err := v.validateRowFrontier(); err != nil {\n\t\treturn err\n\t}\n\tv.rows = nil", "v.rows = nil"
+				needle, replacement = "if err := v.validateRowFrontier(); err != nil {\n\t\treturn err\n\t}\n\t// Scalar verification", "// Scalar verification"
 			case "retained-alias":
 				needle, replacement = "v.rows[i] = append([]float32(nil), row...)", "v.rows[i] = row"
 			case "returned-alias":
