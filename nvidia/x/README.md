@@ -100,7 +100,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/cuptix](obs/cuptix/) | Package cuptix provides CUPTI activity, callback, checkpoint, PC sampling, PM sampling, range profiling, SASS counter, and benchmark collection on NVIDIA GPUs. |
 | [obs/cuptix/benchfmt](obs/cuptix/benchfmt/) | Package benchfmt reads and formats GPU benchmark records in Go benchmark and JSON interchange layouts. |
 | [obs/cuptix/dutycycle](obs/cuptix/dutycycle/) | Package dutycycle computes active and idle GPU duty-cycle intervals from PM sampling streams. |
-| [obs/diag](obs/diag/) | Package diag provides GPU roofline models, kernel census, evidence records, microbenchmark probes, reproducer reduction, sanitizer runners, and workload diagnostics. |
+| [obs/diag](obs/diag/) | Package diag provides GPU roofline models, kernel census, evidence records, microbenchmark probes, reproducer reduction, sanitizer runners, quarantined candidate launches, and workload diagnostics. |
 | [obs/diag/bwprobe](obs/diag/bwprobe/) | Package bwprobe measures device memory and cache bandwidth ceilings, block shapes, stream/owned mixes, and read/write mixes using calibrated GPU microbenchmarks. |
 | [obs/diag/gemmrate](obs/diag/gemmrate/) | Package gemmrate measures the dense tensor-core GEMM rate a device achieves on one shape. |
 | [obs/diag/hotcold](obs/diag/hotcold/) | Package hotcold measures what one SASS instruction costs by timing a kernel against a copy of itself with that instruction replaced by a NOP. |
