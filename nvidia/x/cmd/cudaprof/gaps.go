@@ -129,7 +129,7 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 			}
 		case strings.HasPrefix(arg, "--api-domain=") || strings.HasPrefix(arg, "-api-domain="):
 			opts.apiDomain = arg[strings.IndexByte(arg, '=')+1:]
-			if opts.apiDomain != "driver" && opts.apiDomain != "runtime" {
+			if opts.apiDomain != "driver" && opts.apiDomain != "runtime" && opts.apiDomain != "auto" {
 				return gapOptions{}, fmt.Errorf("invalid API domain: %s", arg)
 			}
 		case strings.HasPrefix(arg, "--max-records=") || strings.HasPrefix(arg, "-max-records="):
@@ -168,7 +168,9 @@ and reports recorded occupancy, inter-activity gaps, and host API timing.
 Gaps are device-wide absence of recorded activity, with unknown causes.
 Synchronization is an overlapping host interval, not device occupancy.
 API timing joins use unique process-generation identities in --api-domain
-(driver by default, or runtime). Graph timing does not establish provenance.
+(driver by default; runtime or auto can be requested). Auto tries runtime
+when driver coverage is below 5% and uses it if more records match.
+Graph timing does not establish provenance.
 correlation_match_pct uses the strict correlate command rules.
 The window excludes capture edges outside the first and last device activity.
 

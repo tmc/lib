@@ -49,4 +49,7 @@ A graph timing association does not identify graph construction or replay
 provenance. Reused IDs within a journal and domain remain unmatched. API record
 counts include both domains and repeated calls; they are not unique ID counts.
 Use `--api-domain=driver` (the default) or `--api-domain=runtime` explicitly when
-comparing host timing. Neither percentage establishes a cause for a gap.
+comparing host timing in a fixed domain. With `--api-domain=auto`, coverage
+below 5% in the driver domain triggers a runtime comparison. The report uses
+runtime timing if more activities match and includes the selection counts.
+Neither percentage establishes a cause for a gap.
