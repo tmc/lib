@@ -56,7 +56,14 @@ type fakeArena struct { frees int; released bool }
 func(a *fakeArena)Close()error{a.frees++;if a.frees==1{return freeFailure};a.released=true;return nil}
 type fakeFFN struct{}
 func(*fakeFFN)close()error{return nil}
-type cudaDSparkForward struct { target *fakeRequest; arena *fakeArena; ffn *fakeFFN; closed bool }
+type cudaDSparkForward struct {
+ target *fakeRequest
+ arena *fakeArena
+ ffn *fakeFFN
+ closed bool
+ capacity int
+ trustedPositions []int
+}
 ` + closeSource + `
 func failedConstructor(s *cudaDSparkForward)(err error){
 ` + body + `
@@ -65,7 +72,7 @@ func failedConstructor(s *cudaDSparkForward)(err error){
 func TestRetainedConstructor(t *testing.T){
  for _, failSync:=range []bool{false,true}{
   r:=&fakeRuntime{failSync:failSync};a:=&fakeArena{}
-  s:=&cudaDSparkForward{target:&fakeRequest{r},arena:a}; err:=failedConstructor(s)
+  s:=&cudaDSparkForward{target:&fakeRequest{r},arena:a,capacity:8}; err:=failedConstructor(s)
   if !errors.Is(err,primary){t.Fatal("primary missing")}
   var owner io.Closer
   if !errors.As(err,&owner){t.Fatal("cleanup owner missing")}
