@@ -346,6 +346,10 @@ func fakeQuarantineChild(mode string) {
 			writeReport(reportPath, rep)
 			os.Exit(0)
 		}
+	case "sanitize-crash":
+		if sanitized {
+			os.Exit(3)
+		}
 	case "sanitize-hang":
 		if sanitized {
 			select {}
@@ -510,6 +514,7 @@ func TestQuarantineSanitizerPasses(t *testing.T) {
 		{"mismatch under the tool", "sanitize-mismatch", cleanReport, QuarantineMismatch, false, false, false},
 		{"deadline under the tool", "sanitize-deadline", cleanReport, QuarantineDeadline, false, false, false},
 		{"no lease under the tool", "sanitize-nolease", cleanReport, QuarantineNoLease, false, false, false},
+		{"crash under the tool", "sanitize-crash", cleanReport, QuarantineFault, false, false, false},
 		{"hang under the tool", "sanitize-hang", cleanReport, QuarantineDeadline, false, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
