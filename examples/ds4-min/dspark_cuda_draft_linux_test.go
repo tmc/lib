@@ -100,3 +100,41 @@ func TestDSparkNativeCommitLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestDSparkNativeCommitFullScalarLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		batched bool
+		steps   uint64
+		wantErr bool
+	}{
+		{"retained scalar", false, 2, false},
+		{"unexpected scalar replay", false, 5, true},
+		{"grouped replay", true, 4, false},
+		{"missing grouped replay", true, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := dsparkDraftGuardFixture(t)
+			d.verifier.batched = tc.batched
+			d.pending, d.drafted = []int{10, 20}, true
+			s := d.forward.target
+			for i, token := range d.pending {
+				if err := s.dspark.history.journal.append(len(d.history)+i, token, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.runtime.pos = len(d.history) + len(d.pending)
+			s.lifecycleEpoch = d.epoch + tc.steps
+			s.dspark.token = 20
+			s.dspark.position = s.runtime.pos - 1
+			err := d.CommitDrafts(2)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "foreign target lifecycle") {
+					t.Fatalf("commit = %v, want foreign target lifecycle", err)
+				}
+			} else if err != nil || d.prepared || d.drafted {
+				t.Fatalf("commit did not clear temporary proposal: %v", err)
+			}
+		})
+	}
+}

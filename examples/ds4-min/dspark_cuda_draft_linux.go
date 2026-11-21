@@ -152,12 +152,15 @@ func (d *cudaDSparkDrafter) CommitDrafts(n int) error {
 	if err != nil {
 		return err
 	}
-	// The bound verifier evaluates lookahead, restores its frontier, then
-	// replays exactly n accepted target rows. No unrelated State transition
-	// may be hidden by restoring the same position/history.
-	steps := len(d.pending) + 1 + n
-	if d.verifier.batched && len(d.pending) > 1 {
+	// Grouped verification advances once before restoring and replaying.
+	// Scalar verification advances once per draft and keeps the verified
+	// state when every draft is accepted.
+	count := len(d.pending)
+	steps := count + 1 + n
+	if d.verifier.batched && count > 1 {
 		steps = 2 + n
+	} else if n == count {
+		steps = count
 	}
 	if uint64(steps) > ^uint64(0)-d.epoch || epoch != d.epoch+uint64(steps) || s.runtime.pos != len(d.history)+n {
 		return fmt.Errorf("cuda dspark commit: foreign target lifecycle")
