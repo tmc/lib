@@ -66,6 +66,7 @@ func TestMmafScaled(t *testing.T) {
 		{"wrong bytecode version 13.2", BytecodeVersion{Major: 13, Minor: 2}, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), nil, "requires bytecode version 13.3"},
 		{"arity 3 rejected", v133, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), []string{"%a", "%b", "%c"}, "want 5 to 5"},
 		{"arity 4 rejected", v133, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), []string{"%a", "%b", "%c", "%sa"}, "want 5 to 5"},
+		{"arity 6 rejected", v133, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), []string{"%a", "%b", "%c", "%sa", "%sb", "%sa"}, "want 5 to 5"},
 		{"non-f32 acc", v133, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float16, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float16, 16, 8), nil, "must be f32"},
 		{"mixed input types", v133, tile(Float8E4M3, 16, 32), tile(Float8E5M2, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), nil, "mmaf_scaled"},
 		{"mixed scale types", v133, tile(Float4E2M1, 16, 32), tile(Float4E2M1, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 2), tile(Float8E4M3, 2, 8), tile(Float32, 16, 8), nil, "mmaf_scaled"},
@@ -96,5 +97,27 @@ func TestMmafScaled(t *testing.T) {
 				t.Fatalf("error %q does not mention %q", err, tc.want)
 			}
 		})
+	}
+
+	// Direct checkMmafScaled arity guard: < 3, 3, 4, and > 5 operands must
+	// return ErrUnsupportedASTEncoding without panicking on slice bounds.
+	aTy := tile(Float8E4M3, 16, 32)
+	bTy := tile(Float8E4M3, 32, 8)
+	cTy := tile(Float32, 16, 8)
+	saTy := tile(Float8E8M0, 16, 1)
+	sbTy := tile(Float8E8M0, 1, 8)
+	all5 := []Type{aTy, bTy, cTy, saTy, sbTy}
+	if err := checkMmafScaled("mmaf_scaled", cTy, all5, nil); err != nil {
+		t.Fatalf("direct checkMmafScaled valid 5 operands: %v", err)
+	}
+	for _, n := range []int{0, 1, 2, 3, 4, 6} {
+		var ops []Type
+		for i := range n {
+			ops = append(ops, all5[i%len(all5)])
+		}
+		err := checkMmafScaled("mmaf_scaled", cTy, ops, nil)
+		if !errors.Is(err, ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "mmaf_scaled arity") {
+			t.Fatalf("checkMmafScaled(%d operands) = %v, want ErrUnsupportedASTEncoding mentioning arity", n, err)
+		}
 	}
 }

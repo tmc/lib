@@ -169,6 +169,76 @@ func TestVerifyShapes(t *testing.T) {
 }`,
 			wantReason: "MMA operand tile type mismatch: f16 != f32",
 		},
+		{
+			name: "mmaf_scaled scale shape mismatch",
+			code: `cuda_tile.module @m {
+  cuda_tile.entry @bad_scale_shape(%A: !cuda_tile.tile<16x32xf8E4M3FN>, %B: !cuda_tile.tile<32x8xf8E4M3FN>, %C: !cuda_tile.tile<16x8xf32>, %SA: !cuda_tile.tile<8x1xf8E8M0FNU>, %SB: !cuda_tile.tile<1x8xf8E8M0FNU>) {
+    %acc = cuda_tile.mmaf_scaled %A, %B, %C, %SA, %SB : !cuda_tile.tile<16x8xf32>
+    cuda_tile.return
+  }
+}`,
+			wantReason: "mmaf_scaled scale shape mismatch",
+		},
+		{
+			name: "mmaf_scaled unsupported block size",
+			code: `cuda_tile.module @m {
+  cuda_tile.entry @bad_scale_v(%A: !cuda_tile.tile<16x32xf8E4M3FN>, %B: !cuda_tile.tile<32x8xf8E4M3FN>, %C: !cuda_tile.tile<16x8xf32>, %SA: !cuda_tile.tile<16x2xf8E8M0FNU>, %SB: !cuda_tile.tile<2x8xf8E8M0FNU>) {
+    %acc = cuda_tile.mmaf_scaled %A, %B, %C, %SA, %SB : !cuda_tile.tile<16x8xf32>
+    cuda_tile.return
+  }
+}`,
+			wantReason: "mmaf_scaled unsupported combination of input f8E4M3FN, scale f8E8M0FNU, and scale factor 16",
+		},
+		{
+			name: "mmaf_scaled arity mismatch",
+			code: `cuda_tile.module @m {
+  cuda_tile.entry @bad_arity(%A: !cuda_tile.tile<16x32xf8E4M3FN>, %B: !cuda_tile.tile<32x8xf8E4M3FN>, %C: !cuda_tile.tile<16x8xf32>, %SA: !cuda_tile.tile<16x1xf8E8M0FNU>) {
+    %acc = cuda_tile.mmaf_scaled %A, %B, %C, %SA : !cuda_tile.tile<16x8xf32>
+    cuda_tile.return
+  }
+}`,
+			wantReason: "mmaf_scaled arity mismatch: got 4 operands, want 5",
+		},
+		{
+			name: "mmaf_scaled scale rank mismatch",
+			code: `cuda_tile.module @m {
+  cuda_tile.entry @bad_scale_rank(%A: !cuda_tile.tile<16x32xf8E4M3FN>, %B: !cuda_tile.tile<32x8xf8E4M3FN>, %C: !cuda_tile.tile<16x8xf32>, %SA: !cuda_tile.tile<1x16x1xf8E8M0FNU>, %SB: !cuda_tile.tile<1x8xf8E8M0FNU>) {
+    %acc = cuda_tile.mmaf_scaled %A, %B, %C, %SA, %SB : !cuda_tile.tile<16x8xf32>
+    cuda_tile.return
+  }
+}`,
+			wantReason: "mmaf_scaled scale rank mismatch: lhs_scale rank 3, rhs_scale rank 2, want 2",
+		},
+		{
+			name: "mmaf_scaled scale batch mismatch",
+			code: `cuda_tile.module @m {
+  cuda_tile.entry @bad_scale_batch(%A: !cuda_tile.tile<2x16x32xf8E4M3FN>, %B: !cuda_tile.tile<2x32x8xf8E4M3FN>, %C: !cuda_tile.tile<2x16x8xf32>, %SA: !cuda_tile.tile<4x16x1xf8E8M0FNU>, %SB: !cuda_tile.tile<2x1x8xf8E8M0FNU>) {
+    %acc = cuda_tile.mmaf_scaled %A, %B, %C, %SA, %SB : !cuda_tile.tile<2x16x8xf32>
+    cuda_tile.return
+  }
+}`,
+			wantReason: "mmaf_scaled scale batch mismatch",
+		},
+		{
+			name: "mmaf_scaled K not multiple of scale K",
+			code: `cuda_tile.module @m {
+  cuda_tile.entry @bad_scale_k_mult(%A: !cuda_tile.tile<16x32xf8E4M3FN>, %B: !cuda_tile.tile<32x8xf8E4M3FN>, %C: !cuda_tile.tile<16x8xf32>, %SA: !cuda_tile.tile<16x3xf8E8M0FNU>, %SB: !cuda_tile.tile<3x8xf8E8M0FNU>) {
+    %acc = cuda_tile.mmaf_scaled %A, %B, %C, %SA, %SB : !cuda_tile.tile<16x8xf32>
+    cuda_tile.return
+  }
+}`,
+			wantReason: "mmaf_scaled K dimension 32 is not a multiple of scale K dimension 3",
+		},
+		{
+			name: "mmaf_scaled scale type mismatch",
+			code: `cuda_tile.module @m {
+  cuda_tile.entry @bad_scale_type(%A: !cuda_tile.tile<16x32xf4E2M1FN>, %B: !cuda_tile.tile<32x8xf4E2M1FN>, %C: !cuda_tile.tile<16x8xf32>, %SA: !cuda_tile.tile<16x2xf8E8M0FNU>, %SB: !cuda_tile.tile<2x8xf8E4M3FN>) {
+    %acc = cuda_tile.mmaf_scaled %A, %B, %C, %SA, %SB : !cuda_tile.tile<16x8xf32>
+    cuda_tile.return
+  }
+}`,
+			wantReason: "mmaf_scaled scale type mismatch: f8E8M0FNU != f8E4M3FN",
+		},
 	}
 
 	for _, tt := range tests {

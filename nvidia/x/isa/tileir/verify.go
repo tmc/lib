@@ -496,13 +496,17 @@ func (f *Function) VerifyShapes() []ShapeError {
 
 		// Verify Tensor Core MMA operations
 		if op.IsMMA() || cleanOp == "mmaf" || cleanOp == "mmai" || cleanOp == "mmaf_scaled" {
-			var typeA, typeB, typeC Type
+			var typeA, typeB, typeC, typeSA, typeSB Type
 
 			if fnType, ok := op.TypeVal.(*FunctionType); ok && len(fnType.Inputs) >= 2 {
 				typeA = fnType.Inputs[0]
 				typeB = fnType.Inputs[1]
 				if len(fnType.Inputs) >= 3 {
 					typeC = fnType.Inputs[2]
+				}
+				if len(fnType.Inputs) >= 5 {
+					typeSA = fnType.Inputs[3]
+					typeSB = fnType.Inputs[4]
 				}
 			} else {
 				// Lookup via operands
@@ -512,7 +516,20 @@ func (f *Function) VerifyShapes() []ShapeError {
 					if len(op.Operands) >= 3 {
 						typeC = ssaTypes[op.Operands[2]]
 					}
+					if len(op.Operands) >= 5 {
+						typeSA = ssaTypes[op.Operands[3]]
+						typeSB = ssaTypes[op.Operands[4]]
+					}
 				}
+			}
+
+			if cleanOp == "mmaf_scaled" && len(op.Operands) != 5 {
+				errors = append(errors, ShapeError{
+					Op:       op,
+					Expected: "5 operands (lhs, rhs, acc, lhs_scale, rhs_scale)",
+					Actual:   fmt.Sprintf("%d operands", len(op.Operands)),
+					Reason:   fmt.Sprintf("mmaf_scaled arity mismatch: got %d operands, want 5", len(op.Operands)),
+				})
 			}
 
 			tileA, okA := typeA.(*TileType)
@@ -565,6 +582,62 @@ func (f *Function) VerifyShapes() []ShapeError {
 								Actual:   fmt.Sprintf("[%d, %d]", mC, nC),
 								Reason:   fmt.Sprintf("MMA accumulator shape [%d, %d] does not match result dimensions [%d, %d]", mC, nC, mA, nB),
 							})
+						}
+					}
+
+					// Verify scale shapes and element/block-size rules for mmaf_scaled (CudaTile.cpp:2929-3063).
+					tileSA, okSA := typeSA.(*TileType)
+					tileSB, okSB := typeSB.(*TileType)
+					if cleanOp == "mmaf_scaled" && okSA && okSB {
+						rank := tileA.Rank()
+						if tileSA.Rank() != rank || tileSB.Rank() != rank {
+							errors = append(errors, ShapeError{
+								Op:       op,
+								Expected: fmt.Sprintf("scale rank %d", rank),
+								Actual:   fmt.Sprintf("lhs_scale rank %d, rhs_scale rank %d", tileSA.Rank(), tileSB.Rank()),
+								Reason:   fmt.Sprintf("mmaf_scaled scale rank mismatch: lhs_scale rank %d, rhs_scale rank %d, want %d", tileSA.Rank(), tileSB.Rank(), rank),
+							})
+						} else {
+							if rank == 3 && (tileSA.Shape[0] != tileA.Shape[0] || tileSB.Shape[0] != tileB.Shape[0]) {
+								errors = append(errors, ShapeError{
+									Op:       op,
+									Expected: fmt.Sprintf("batch extent %d", tileA.Shape[0]),
+									Actual:   fmt.Sprintf("lhs_scale %v, rhs_scale %v", tileSA.Shape, tileSB.Shape),
+									Reason:   fmt.Sprintf("mmaf_scaled scale batch mismatch: lhs_scale %v, rhs_scale %v", tileSA.Shape, tileSB.Shape),
+								})
+							}
+							sa, sb := tileSA.Shape[rank-2:], tileSB.Shape[rank-2:]
+							if sa[0] != mA || sb[1] != nB || sa[1] != sb[0] {
+								errors = append(errors, ShapeError{
+									Op:       op,
+									Expected: fmt.Sprintf("lhs_scale [%d, Ks] and rhs_scale [Ks, %d]", mA, nB),
+									Actual:   fmt.Sprintf("lhs_scale %v, rhs_scale %v", sa, sb),
+									Reason:   fmt.Sprintf("mmaf_scaled scale shape mismatch: lhs_scale %v, rhs_scale %v for [%d, %d]x[%d, %d]", sa, sb, mA, kA, kB, nB),
+								})
+							} else if ks := sa[1]; ks <= 0 || kA%ks != 0 {
+								errors = append(errors, ShapeError{
+									Op:       op,
+									Expected: fmt.Sprintf("scale K to divide %d", kA),
+									Actual:   fmt.Sprintf("scale K=%d", ks),
+									Reason:   fmt.Sprintf("mmaf_scaled K dimension %d is not a multiple of scale K dimension %d", kA, ks),
+								})
+							} else if tileSA.ElementType != nil && tileSB.ElementType != nil {
+								if tileSA.ElementType.Kind() != tileSB.ElementType.Kind() {
+									errors = append(errors, ShapeError{
+										Op:       op,
+										Expected: fmt.Sprintf("scale element types to match (%s)", tileSA.ElementType),
+										Actual:   fmt.Sprintf("lhs_scale is %s, rhs_scale is %s", tileSA.ElementType, tileSB.ElementType),
+										Reason:   fmt.Sprintf("mmaf_scaled scale type mismatch: %s != %s", tileSA.ElementType, tileSB.ElementType),
+									})
+								} else if tileA.ElementType != nil && !validMmaFScaledTypes(tileA.ElementType.Kind(), tileSA.ElementType.Kind(), kA/ks) {
+									errors = append(errors, ShapeError{
+										Op:       op,
+										Expected: "supported (input, scale, V) combination",
+										Actual:   fmt.Sprintf("input %s, scale %s, V=%d", tileA.ElementType, tileSA.ElementType, kA/ks),
+										Reason:   fmt.Sprintf("mmaf_scaled unsupported combination of input %s, scale %s, and scale factor %d", tileA.ElementType, tileSA.ElementType, kA/ks),
+									})
+								}
+							}
 						}
 					}
 				}

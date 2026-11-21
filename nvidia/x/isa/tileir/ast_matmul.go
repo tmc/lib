@@ -82,7 +82,7 @@ func checkMmai(name string, result Type, operands, returns []Type) error {
 	return nil
 }
 
-// checkMmafScaled checks mmaf_scaled (CudaTile.cpp:2521-2668):
+// checkMmafScaled checks mmaf_scaled (Ops.td:1622-1720; CudaTile.cpp:2919-3066):
 // operands (lhs, rhs, acc, lhs_scale, rhs_scale), rank 2 or 3 with matching
 // batch extent, f32 accumulator/result, matching input and scale element
 // types, and vendor K/Ks ratio V (keeping nonpublic f8E5M3FNU refused).
@@ -93,6 +93,9 @@ func checkMmafScaled(name string, result Type, operands, returns []Type) error {
 	}
 	if tile.ElementType.Kind() != KindFloat32 {
 		return astUnsupported("mmaf_scaled accumulator/result must be f32")
+	}
+	if len(operands) != 5 {
+		return astUnsupported("mmaf_scaled arity")
 	}
 	a, _, err := matrixShapes("mmaf_scaled", tile, operands[:3])
 	if err != nil {
@@ -107,21 +110,26 @@ func checkMmafScaled(name string, result Type, operands, returns []Type) error {
 		return astUnsupported("mmaf_scaled K dimension %d must be a multiple of scale K dimension %d", k, ks)
 	}
 	v := k / ks
-	in, scale := a.ElementType.Kind(), sa.ElementType.Kind()
-	var ok bool
-	switch in {
-	case KindFloat8E4M3, KindFloat8E5M2:
-		ok = scale == KindFloat8E8M0 && v == 32
-	case KindFloat4E2M1:
-		switch scale {
-		case KindFloat8E4M3:
-			ok = v == 16
-		case KindFloat8E8M0:
-			ok = v == 16 || v == 32
-		}
-	}
-	if !ok {
+	if !validMmaFScaledTypes(a.ElementType.Kind(), sa.ElementType.Kind(), v) {
 		return astUnsupported("mmaf_scaled unsupported combination of input %s, scale %s, and scale factor %d", a.ElementType, sa.ElementType, v)
 	}
 	return nil
+}
+
+// validMmaFScaledTypes reports whether mmaf_scaled admits input element kind
+// in, scale element kind scale, and K/Ks block size v (CudaTile.cpp:2977-3063),
+// keeping nonpublic f8E5M3FNU refused.
+func validMmaFScaledTypes(in, scale TypeKind, v int64) bool {
+	switch in {
+	case KindFloat8E4M3, KindFloat8E5M2:
+		return scale == KindFloat8E8M0 && v == 32
+	case KindFloat4E2M1:
+		switch scale {
+		case KindFloat8E4M3:
+			return v == 16
+		case KindFloat8E8M0:
+			return v == 16 || v == 32
+		}
+	}
+	return false
 }
