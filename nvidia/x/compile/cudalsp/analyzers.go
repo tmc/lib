@@ -1135,18 +1135,18 @@ func profileMatchesDoc(p *AttachedProfile, doc *Document, snap *Snapshot) bool {
 	if p == nil || doc == nil {
 		return false
 	}
-	if p.Provenance.TargetURI != "" && p.Provenance.TargetURI == doc.URI {
+	if p.Provenance.ArtifactDigest != "" {
+		digestOK := strings.EqualFold(p.Provenance.ArtifactDigest, doc.SHA256) ||
+			digestsLinked(snap, doc.SHA256, p.Provenance.ArtifactDigest)
+		if !digestOK {
+			return false
+		}
+		if p.Provenance.TargetURI != "" && p.Provenance.TargetURI != doc.URI {
+			return digestsLinked(snap, doc.SHA256, p.Provenance.ArtifactDigest)
+		}
 		return true
 	}
-	if p.Provenance.ArtifactDigest != "" {
-		if strings.EqualFold(p.Provenance.ArtifactDigest, doc.SHA256) {
-			return true
-		}
-		if digestsLinked(snap, doc.SHA256, p.Provenance.ArtifactDigest) {
-			return true
-		}
-	}
-	return false
+	return p.Provenance.TargetURI != "" && p.Provenance.TargetURI == doc.URI
 }
 
 func itemMatchesDoc(p *AttachedProfile, item advise.Item, doc *Document, snap *Snapshot) bool {

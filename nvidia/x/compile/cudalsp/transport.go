@@ -233,9 +233,14 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 		return fmt.Errorf("cudalsp: nil listener")
 	}
 	defer ln.Close()
+	lnDone := make(chan struct{})
+	defer close(lnDone)
 	go func() {
-		<-ctx.Done()
-		_ = ln.Close()
+		select {
+		case <-ctx.Done():
+			_ = ln.Close()
+		case <-lnDone:
+		}
 	}()
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -251,9 +256,14 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 		go func(c net.Conn) {
 			defer wg.Done()
 			defer c.Close()
+			connDone := make(chan struct{})
+			defer close(connDone)
 			go func() {
-				<-ctx.Done()
-				_ = c.Close()
+				select {
+				case <-ctx.Done():
+					_ = c.Close()
+				case <-connDone:
+				}
 			}()
 			_ = s.ServeStream(ctx, c, c)
 		}(nc)

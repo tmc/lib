@@ -596,4 +596,23 @@ func TestAttachProfileValidationAndProvenance(t *testing.T) {
 			t.Errorf("PROVENANCE VIOLATION: profile leaked onto unlinked doc with same symbol name: %+v", d)
 		}
 	}
+
+	// Negative stale-digest control: attaching with BOTH TargetURI and ArtifactDigest
+	// must stop projecting findings as soon as the document is edited (changing SHA-256).
+	if _, snap, err = eng.AttachProfile("run-both.cudaprof.json", validJSON, ProfileProvenance{
+		TargetURI:      cuURI,
+		ArtifactDigest: cuDigest,
+		Provenance:     "cupti:run-both",
+	}); err != nil {
+		t.Fatalf("AttachProfile with TargetURI+ArtifactDigest: %v", err)
+	}
+	snap, err = eng.ChangeDocument(cuURI, 2, []TextDocumentContentChangeEvent{{Text: "// edited\n" + sampleCUDA}})
+	if err != nil {
+		t.Fatalf("ChangeDocument: %v", err)
+	}
+	for _, d := range snap.Diagnostics(cuURI) {
+		if d.Source == "cudalsp/cudaprof" {
+			t.Errorf("PROVENANCE VIOLATION: stale profile continued projecting onto edited doc despite digest mismatch: %+v", d)
+		}
+	}
 }
