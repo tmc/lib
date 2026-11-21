@@ -5,12 +5,18 @@ cudaprof overview -html overview.html marked.pprof
 cudaprof overview -iteration-marker arg_reduce -html legacy.html legacy.pprof
 ```
 
-JSON and standalone HTML use the same versioned summary. The HTML hierarchy is
-expandable: phase, token, layer, operation, then recorded activity. Missing or
-ambiguous submission context stays unattributed. A source link opens its raw
-record row, retaining journal identity, decoded index and journal sequence for
-lookup in the raw Perfetto annotations. Paired ranges are derived records and
-have no single journal sequence.
+JSON and standalone HTML use the same versioned summary. The standalone HTML
+begins with an offline, self-contained HTML5 Canvas timeline strip showing
+stacked NVTX/phase/batch/token scopes, GPU stream kernel bands color-coded by
+kernel family, and significant GPU idle gaps (>= 1 ms). The viewer supports
+wheel zoom, drag pan, hover tooltips, jump-to-gap and jump-to-token controls,
+and bidirectional linking with the raw records table below. Dense traces are
+deterministically coalesced to keep the standalone HTML bounded and responsive.
+The HTML hierarchy is expandable: phase, token, layer, operation, then recorded
+activity. Missing or ambiguous submission context stays unattributed. A source
+link opens its raw record row, retaining journal identity, decoded index and
+journal sequence for lookup in the raw Perfetto annotations. Paired ranges are
+derived records and have no single journal sequence.
 
 Host scope unions, recorded device activity unions, single-device/journal GPU
 span and summed kernel work are separate quantities. Parents deduplicate their

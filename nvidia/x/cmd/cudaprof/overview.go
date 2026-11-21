@@ -41,6 +41,7 @@ type overviewResult struct {
 	Overview         cudaprof.OverviewReport `json:"overview"`
 	Submission       []timeline.Correlation  `json:"submission_context"`
 	Raw              []overviewRawRecord     `json:"referenced_raw_records"`
+	timeline         *overviewTimeline
 }
 
 func runOverviewCommand(args []string) error { return runOverview(args, os.Stdout) }
@@ -53,10 +54,11 @@ func runOverview(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("overview", flag.ContinueOnError)
 	fs.SetOutput(os.Stdout)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: cudaprof overview [-html overview.html] [-iteration-marker RE] capture.pprof")
+		fmt.Fprintln(fs.Output(), "Usage: cudaprof overview [-html overview.html] [-src DIR] [-iteration-marker RE] capture.pprof")
 		fs.PrintDefaults()
 	}
 	htmlPath := fs.String("html", "", "write standalone token and hierarchy HTML")
+	srcDir := fs.String("src", "", "optional Go source directory for static launch-site snippets in HTML")
 	domain := fs.String("domain", "driver", "submission API domain: driver or runtime")
 	pattern := fs.String("iteration-marker", "", "raw kernel regex for separately labeled inferred intervals")
 	maxRecords := fs.Int64("max-records", 0, "journal record limit")
@@ -113,6 +115,12 @@ func runOverview(args []string, out io.Writer) error {
 	}
 	result.Submission = timeline.Correlations(records, *domain)
 	result.Raw = overviewRaw(records, result.Overview)
+	var hostData *overviewHostData
+	if analysisErr == nil {
+		hostData = resolveOverviewHost(cap, records, *srcDir)
+	}
+	tl := buildOverviewTimelineWithHost(records, result.Overview, result.Submission, hostData)
+	result.timeline = &tl
 	if *htmlPath != "" {
 		f, e := os.Create(*htmlPath)
 		if e != nil {
@@ -202,23 +210,873 @@ func overviewRefID(r cudaprof.Reference) string {
 	return "raw-" + hex.EncodeToString(sum[:12])
 }
 
-var overviewHTML = template.Must(template.New("overview").Funcs(template.FuncMap{"refID": overviewRefID}).Parse(`<!doctype html>
+type overviewHTMLData struct {
+	overviewResult
+	Timeline       overviewTimeline
+	TimelineJSON   template.JS
+	BoundHierarchy *htmlOverviewNode
+	BoundTokens    []htmlOverviewToken
+	BoundInferred  []htmlOverviewToken
+	BoundRaw       []overviewRawRecord
+	OmittedRaw     int
+}
+
+type relSpan struct {
+	OK    bool
+	Start int64
+	End   int64
+}
+
+func metricsRelSpan(origin int64, m cudaprof.Metrics) relSpan {
+	s, e, ok := metricsBounds(m)
+	if !ok || e <= s {
+		return relSpan{}
+	}
+	return relSpan{OK: true, Start: s - origin, End: e - origin}
+}
+
+var overviewHTML = template.Must(template.New("overview").Funcs(template.FuncMap{
+	"refID":          overviewRefID,
+	"relNS":          func(origin, ts int64) int64 { return ts - origin },
+	"pct":            func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
+	"metricsRelSpan": metricsRelSpan,
+}).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Token and operation overview</title>
-<style>body{font:15px system-ui;margin:2rem auto;max-width:1400px;padding:0 1rem}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border:1px solid #ccc;padding:.4rem;text-align:left;overflow-wrap:anywhere}details{margin:.5rem;padding:.4rem;border-left:2px solid #ccc}code{overflow-wrap:anywhere}.gates{background:#fff2cc;padding:1rem}</style>
+<style>
+body{font:15px system-ui,-apple-system,sans-serif;margin:2rem auto;max-width:1440px;padding:0 1rem;color:#111827;background:#fff}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{border:1px solid #d1d5db;padding:.4rem;text-align:left;overflow-wrap:anywhere}
+details{margin:.5rem;padding:.4rem;border-left:2px solid #d1d5db}
+code{overflow-wrap:anywhere}
+.gates{background:#fff2cc;padding:.75rem 1rem;border-radius:6px;margin:.6rem 0}
+.limits-box{margin:.5rem 0;padding:.35rem .75rem;border:1px solid #e5e7eb;border-left:3px solid #9ca3af;border-radius:6px;background:#f9fafb;font-size:13px}
+.limits-box summary{cursor:pointer;color:#374151;font-weight:500}
+.limits-box ul{margin:.4rem 0 .2rem;padding-left:1.25rem}
+.tl-status{font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:5px;padding:.35rem .6rem;margin-top:.5rem;display:none}
+.tl-pill-go{background:#ecfeff;border-color:#67e8f9;color:#155e75}
+.tl-src-drawer{margin-top:.75rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;display:none;overflow:hidden}
+.tl-src-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;padding:.5rem .75rem;background:#f1f5f9;border-bottom:1px solid #cbd5e1;font-size:12px}
+.tl-src-loc{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;color:#0f172a}
+.tl-src-badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:11px;font-weight:600}
+.tl-src-badge-dyn{background:#dcfce7;color:#166534;border:1px solid #86efac}
+.tl-src-badge-stat{background:#dbeafe;color:#1e40af;border:1px solid #93c5fd}
+.tl-src-badge-amb{background:#fef3c7;color:#92400e;border:1px solid #fcd34d}
+.tl-src-stack{padding:.35rem .75rem;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:#475569;background:#f8fafc;border-bottom:1px solid #e2e8f0;white-space:pre-wrap;display:none}
+.tl-src-code{margin:0;padding:.4rem 0;overflow-x:auto;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:#fff;color:#1e293b}
+.tl-src-line{display:flex;padding:0 .75rem}
+.tl-src-line-focus{background:#fef3c7;border-left:3px solid #d97706;padding-left:calc(.75rem - 3px)}
+.tl-src-lno{min-width:42px;color:#94a3b8;user-select:none;text-align:right;padding-right:.75rem}
+.tl-src-txt{white-space:pre}
+.tl-section{margin:1.25rem 0 1.75rem;padding:1rem;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb}
+.tl-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}
+.tl-pills{display:flex;flex-wrap:wrap;gap:.45rem}
+.tl-pill{display:inline-flex;align-items:center;gap:.35rem;padding:.25rem .6rem;border-radius:999px;font-size:12px;background:#fff;border:1px solid #d1d5db;color:#1f2937}
+.tl-pill strong{font-weight:600}
+.tl-pill-warn{background:#fef2f2;border-color:#fca5a5;color:#991b1b}
+.tl-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
+.tl-btn,.tl-select{font:12px system-ui,sans-serif;padding:.3rem .6rem;border:1px solid #cbd5e1;border-radius:5px;background:#fff;color:#1f2937;cursor:pointer}
+.tl-btn:hover:not(:disabled){background:#f1f5f9}
+.tl-btn:disabled{opacity:.45;cursor:default}
+.tl-wrap{position:relative;border:1px solid #cbd5e1;border-radius:6px;background:#fff;overflow:hidden}
+#tl-canvas{display:block;width:100%;cursor:grab}
+#tl-canvas.dragging{cursor:grabbing}
+.tl-legend{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:.6rem;font-size:12px;color:#374151}
+.tl-leg-item{display:inline-flex;align-items:center;gap:.3rem}
+.tl-swatch{display:inline-block;width:11px;height:11px;border-radius:2px}
+.tl-swatch-gap{background:rgba(220,38,38,.2);border:1px dashed #dc2626}
+.tl-note{font-size:12px;color:#4b5563;margin:.4rem 0 0}
+.tl-tooltip{position:fixed;z-index:1000;pointer-events:none;display:none;max-width:420px;padding:.55rem .7rem;border-radius:6px;background:#111827;color:#f9fafb;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.22)}
+.tl-tooltip-title{font-weight:600;word-break:break-word;margin-bottom:.2rem}
+.tl-tooltip-meta{color:#d1d5db;white-space:pre-line}
+tr.raw-row{cursor:pointer}
+tr.raw-row:hover{background:#f3f4f6}
+tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px solid #d97706}
+.tl-zoom-link{margin-left:.5rem;font:11px system-ui,sans-serif;padding:.1rem .4rem;border:1px solid #cbd5e1;border-radius:4px;background:#fff;color:#1d4ed8;cursor:pointer}
+.tl-zoom-link:hover{background:#eff6ff}
+</style>
 <h1>Token and operation overview</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Timestamp domain: {{.Overview.TimestampDomain}}</p>
 <p class="gates">GPU isolation: <strong>{{.Isolation.State}}</strong>; {{.Isolation.Limits}}<br>Collector completeness: <strong>{{.Completeness}}</strong>; stationarity: {{.Stationarity}}; correctness: {{.Correctness}}. Summary generation establishes no causal attribution or workload qualification.</p>
 {{with .CollectorReceipt}}<p>Target outcome: {{.Outcome}}; exit code: {{.TargetExitCode}}; signal: {{.TargetSignal}}; collector finalized: {{.CollectorFinalized}}; dropped records: {{.DroppedRecords}}.</p>{{else}}<p>No retained collector receipt.</p>{{end}}
-<ul>{{range .Overview.Limits}}<li>{{.}}</li>{{end}}</ul><p>Unmatched activity records: {{len .Overview.Unmatched}}; unpaired markers: {{.Overview.UnpairedMarkers}}.</p>
-<h2>Observed tokens</h2>{{template "tokens" .Overview.Tokens}}
-<h2>Inferred kernel-marker intervals</h2><p>These are separate diagnostic intervals, with no observed delivery or materialization.</p>{{template "tokens" .Overview.Inferred}}
-<h2>Phase → token → layer → operation → activity</h2><p>Each parent computes unique contributing records; do not sum parents and children. Activity union intervals remain separate by device and journal.</p>{{template "node" .Overview.Hierarchy}}
-<h2>Referenced raw records</h2><table><tr><th>Journal / kind / index</th><th>Raw record sequence</th><th>Name / original metadata</th><th>Start ns</th><th>End ns</th><th>Process / thread</th></tr>{{range .Raw}}<tr id="{{refID .Reference}}"><td>{{.Reference.Journal}} / {{.Reference.Kind}} / {{.Reference.Index}}</td><td>{{if .Sequence}}{{.Sequence}}{{else}}unavailable for derived range{{end}}</td><td>{{.Name}}</td><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Process}} / {{.Thread}}</td></tr>{{end}}</table>
+<details class="limits-box"><summary>Diagnostic scope &amp; limits ({{len .Overview.Limits}} notes; unmatched activity records: {{len .Overview.Unmatched}}; unpaired markers: {{.Overview.UnpairedMarkers}})</summary><ul>{{range .Overview.Limits}}<li>{{.}}</li>{{end}}</ul></details>
+<section class="tl-section" id="overview-timeline">
+<h2>Interactive timeline</h2>
+{{if .Timeline.Empty}}
+<p class="tl-note">No timeline intervals recorded (empty or refused capture).</p>
+{{else}}
+<div class="tl-head">
+  <div class="tl-pills">
+    <span class="tl-pill">Span <strong>{{.Timeline.Summary.SpanText}}</strong></span>
+    {{if .Timeline.Summary.HasGPUUtilization}}
+    <span class="tl-pill">GPU active <strong>{{pct .Timeline.Summary.GPUActivePct}}</strong></span>
+    <span class="tl-pill">GPU idle <strong>{{pct .Timeline.Summary.GPUIdlePct}}</strong></span>
+    {{else if .Timeline.MultiDevice}}
+    <span class="tl-pill">Multi-device <strong>per-device lanes</strong></span>
+    {{end}}
+    <span class="tl-pill{{if gt .Timeline.Summary.SignificantGaps 0}} tl-pill-warn{{end}}">Largest gap <strong>{{.Timeline.Summary.LargestGapText}}</strong>{{if gt .Timeline.Summary.SignificantGaps 0}} ({{.Timeline.Summary.SignificantGaps}} &ge;1 ms){{end}}</span>
+    <span class="tl-pill">Tokens <strong>{{.Timeline.Summary.TokenCount}}</strong></span>
+    <span class="tl-pill">Batches <strong>{{.Timeline.Summary.BatchCount}}</strong></span>
+    <span class="tl-pill">Kernels <strong>{{.Timeline.Summary.KernelCount}}</strong></span>
+    {{with .Timeline.GoBuild}}<span class="tl-pill tl-pill-go">Go <strong>{{.GoVersion}}</strong>{{if .MainModule}} &middot; {{.MainModule}}{{end}}</span>{{end}}
+  </div>
+  <div class="tl-controls">
+    <button type="button" class="tl-btn" id="tl-reset">Reset zoom</button>
+    <button type="button" class="tl-btn" id="tl-largest-gap"{{if eq (len .Timeline.Gaps) 0}} disabled{{end}}>Zoom to largest gap</button>
+    <button type="button" class="tl-btn" id="tl-prev-gap"{{if eq (len .Timeline.Gaps) 0}} disabled{{end}}>&lsaquo; Gap</button>
+    <button type="button" class="tl-btn" id="tl-next-gap"{{if eq (len .Timeline.Gaps) 0}} disabled{{end}}>Gap &rsaquo;</button>
+    <select class="tl-select" id="tl-token-select" aria-label="Zoom to token"{{if eq (len .Timeline.Tokens) 0}} disabled{{end}}>
+      <option value="">Zoom to token&hellip;</option>
+      {{range $i, $t := .Timeline.Tokens}}<option value="{{$i}}">{{$t.Label}}</option>{{end}}
+    </select>
+  </div>
+</div>
+<div class="tl-wrap"><canvas id="tl-canvas" height="220"></canvas></div>
+<div class="tl-legend">
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#c2410c"></i>NVTX batch</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#0284c7"></i>NVTX token</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#0f766e"></i>NVTX phase</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#6b7280"></i>NVTX other</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#2563eb"></i>GEMM / MatMul</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#7c3aed"></i>Attention</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#16a34a"></i>Norm / Act</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#65a30d"></i>Elementwise / Reduce</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>Collective</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#475569"></i>Memory</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#38bdf8"></i>Other kernel</span>
+  <span class="tl-leg-item"><i class="tl-swatch tl-swatch-gap"></i>GPU idle gap (&ge;1 ms)</span>
+  {{if .Timeline.HostLabel}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Host &middot; Go call site</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{end}}
+</div>
+<p class="tl-note">Wheel to zoom, drag to pan, double-click to reset. Click any bar to highlight its raw record below{{if gt (len .Timeline.Sources) 0}} and inspect its Go source{{end}}; click any table row to zoom the timeline.{{if .Timeline.Downsampled}} Dense intervals coalesced for responsiveness ({{.Timeline.Summary.RenderedKernels}}/{{.Timeline.Summary.KernelCount}} kernel bands, {{.Timeline.Summary.RenderedScopes}}/{{.Timeline.Summary.ScopeCount}} scopes).{{end}}</p>
+<div class="tl-status" id="tl-status"></div>
+{{if gt (len .Timeline.Sources) 0}}
+<div class="tl-src-drawer" id="tl-src-drawer">
+  <div class="tl-src-head">
+    <div><span class="tl-src-loc" id="tl-src-loc"></span> <span id="tl-src-func"></span> <span class="tl-src-badge" id="tl-src-badge"></span></div>
+    <button type="button" class="tl-btn" id="tl-src-close">Close</button>
+  </div>
+  <div class="tl-src-stack" id="tl-src-stack"></div>
+  <div class="tl-src-code" id="tl-src-code"></div>
+</div>
+{{end}}
+<div class="tl-tooltip" id="tl-tooltip"><div class="tl-tooltip-title" id="tl-tt-title"></div><div class="tl-tooltip-meta" id="tl-tt-meta"></div></div>
+{{end}}
+</section>
+<h2>Observed tokens</h2>{{$origin := .Timeline.OriginNanos}}{{range .BoundTokens}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
+<h2>Inferred kernel-marker intervals</h2><p>These are separate diagnostic intervals, with no observed delivery or materialization.</p>{{range .BoundInferred}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
+<h2>Phase → token → layer → operation → activity</h2><p>Each parent computes unique contributing records; do not sum parents and children. Activity union intervals remain separate by device and journal.</p>{{template "node" .BoundHierarchy}}
+<h2>Referenced raw records</h2>{{if gt .OmittedRaw 0}}<p class="tl-note">Showing {{len .BoundRaw}} of {{len .Raw}} referenced raw records (all ranges plus longest activities; {{.OmittedRaw}} omitted from HTML, full set retained in JSON output).</p>{{end}}<table><tr><th>Journal / kind / index</th><th>Raw record sequence</th><th>Name / original metadata</th><th>Start ns</th><th>End ns</th><th>Process / thread</th></tr>{{range .BoundRaw}}<tr id="{{refID .Reference}}" class="raw-row" data-ref-id="{{refID .Reference}}" data-rel-start="{{relNS $origin .Start}}" data-rel-end="{{relNS $origin .End}}"><td>{{.Reference.Journal}} / {{.Reference.Kind}} / {{.Reference.Index}}</td><td>{{if .Sequence}}{{.Sequence}}{{else}}unavailable for derived range{{end}}</td><td>{{.Name}}</td><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Process}} / {{.Thread}}</td></tr>{{end}}</table>
 {{define "refs"}}{{range .}}<a href="#{{refID .}}">{{.Journal}}:{{.Kind}}:{{.Index}}</a> {{end}}{{end}}
-{{define "metrics"}}<p>Summed kernel work: {{.KernelSumNanos}} ns / {{.KernelCount}} kernels; sum of per-journal host unions: {{.HostUnionNanos}} ns. {{with .GPUSpan}}Single-device/journal GPU span: {{.Start}}–{{.End}} ns.{{else}}Single-device/journal GPU span unavailable.{{end}}</p><details><summary>Recorded activity unions and host intervals</summary>{{range $device,$spans:=.GPUUnion}}<p>Device {{$device}}: {{range $spans}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p>{{end}}<p>Host scopes: {{range .HostRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p></details>{{end}}
-{{define "node"}}<details><summary>{{.Kind}}: {{.Label}} [{{.Provenance}}]</summary>{{template "metrics" .Metrics}}<p>Sources: {{template "refs" .References}}</p>{{range .Children}}{{template "node" .}}{{end}}</details>{{end}}
-{{define "tokens"}}{{range .}}<details><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]</summary>{{template "metrics" .Metrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .References}}</p><p>Work crossing host/inferred boundary: {{template "refs" .Crossing}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .Materialization}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}{{end}}
+{{define "metrics"}}<p>Summed kernel work: {{.KernelSumNanos}} ns / {{.KernelCount}} kernels; sum of per-journal host unions: {{.HostUnionNanos}} ns. {{with .GPUSpan}}Single-device/journal GPU span: {{.Start}}–{{.End}} ns.{{else}}Single-device/journal GPU span unavailable.{{end}}</p><details><summary>Recorded activity unions and host intervals</summary>{{range $device,$spans:=.GPUUnion}}<p>Device {{$device}}: {{range $spans}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p>{{end}}{{if gt .OmittedUnions 0}}<p class="tl-note">+{{.OmittedUnions}} additional activity union spans omitted from HTML (retained in JSON).</p>{{end}}<p>Host scopes: {{range .HostRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p>{{if gt .OmittedHost 0}}<p class="tl-note">+{{.OmittedHost}} additional host intervals omitted from HTML (retained in JSON).</p>{{end}}</details>{{end}}
+{{define "node"}}<details><summary>{{.Kind}}: {{.Label}} [{{.Provenance}}]</summary>{{template "metrics" .Metrics}}<p>Sources: {{template "refs" .References}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p>{{if gt .OmittedChildren 0}}<p class="tl-note">Showing top {{len .Children}} children by duration ({{.OmittedChildren}} omitted from HTML, full hierarchy retained in JSON).</p>{{end}}{{range .Children}}{{template "node" .}}{{end}}</details>{{end}}
+{{if not .Timeline.Empty}}
+<script type="text/javascript">
+(function(){
+  "use strict";
+  var DATA = {{.TimelineJSON}};
+  var canvas = document.getElementById("tl-canvas");
+  if (!canvas || !DATA || DATA.empty) return;
+  var ctx = canvas.getContext("2d");
+  var tooltip = document.getElementById("tl-tooltip");
+  var ttTitle = document.getElementById("tl-tt-title");
+  var ttMeta = document.getElementById("tl-tt-meta");
+  var statusBox = document.getElementById("tl-status");
+  var srcDrawer = document.getElementById("tl-src-drawer");
+  var srcLoc = document.getElementById("tl-src-loc");
+  var srcFunc = document.getElementById("tl-src-func");
+  var srcBadge = document.getElementById("tl-src-badge");
+  var srcStack = document.getElementById("tl-src-stack");
+  var srcCode = document.getElementById("tl-src-code");
+  var srcClose = document.getElementById("tl-src-close");
+
+  var LABEL_W = 152;
+  var AXIS_H = 26;
+  var ROW_H = 22;
+  var ROW_GAP = 4;
+  var SECTION_GAP = 8;
+
+  var SCOPE_COLORS = {batch:"#c2410c",token:"#0284c7",phase:"#0f766e",nvtx:"#6b7280"};
+  var HOST_COLORS = {go_launch:"#0d9488",api_stall:"#ea580c"};
+  var KERNEL_COLORS = {gemm:"#2563eb",attn:"#7c3aed",norm:"#16a34a",elem:"#65a30d",comm:"#d97706",mem:"#475569",other:"#38bdf8"};
+
+  var totalSpan = Math.max(1, DATA.span_ns || 1);
+  var viewStart = 0;
+  var viewEnd = totalSpan;
+  var selectedRef = "";
+  var selectedRange = null;
+  var gapIdx = -1;
+  var hoverX = -1;
+  var hoverItem = null;
+  var hitBoxes = [];
+
+  var scopeRows = DATA.max_depth || 0;
+  var hostSpans = DATA.host_spans || [];
+  var hostRows = DATA.host_max_depth || 0;
+  var sources = DATA.sources || {};
+  var kernelToSite = {};
+  Object.keys(sources).forEach(function(sid) {
+    var s = sources[sid];
+    if (s && s.kernel && !kernelToSite[s.kernel]) kernelToSite[s.kernel] = sid;
+  });
+  var streams = DATA.streams || [];
+  var gaps = DATA.gaps || [];
+  var scopes = DATA.scopes || [];
+  var tokens = DATA.tokens || [];
+
+  var totalH = AXIS_H + 10;
+  if (scopeRows > 0) totalH += scopeRows * (ROW_H + ROW_GAP) + SECTION_GAP;
+  if (hostRows > 0) totalH += hostRows * (ROW_H + ROW_GAP) + SECTION_GAP;
+  if (streams.length > 0) totalH += streams.length * (ROW_H + ROW_GAP) + SECTION_GAP;
+  if (totalH < 90) totalH = 90;
+
+  function fmtDur(ns) {
+    if (ns <= 0) return "0 ns";
+    if (ns < 1e3) return Math.round(ns) + " ns";
+    if (ns < 1e6) return (ns / 1e3).toFixed(1) + " \u00b5s";
+    if (ns < 1e9) return (ns / 1e6).toFixed(2) + " ms";
+    return (ns / 1e9).toFixed(2) + " s";
+  }
+
+  function fmtTick(ns, span) {
+    if (span < 2e3) return Math.round(ns) + " ns";
+    if (span < 2e6) return (ns / 1e3).toFixed(1) + " \u00b5s";
+    if (span < 2e9) return (ns / 1e6).toFixed(2) + " ms";
+    return (ns / 1e9).toFixed(2) + " s";
+  }
+
+  function clampView(s, e) {
+    var minW = Math.min(totalSpan, 100);
+    var w = Math.max(minW, Math.min(totalSpan, e - s));
+    if (s < 0) { s = 0; e = w; }
+    if (e > totalSpan) { e = totalSpan; s = Math.max(0, totalSpan - w); }
+    viewStart = s;
+    viewEnd = e;
+  }
+
+  function zoomTo(s, e, refID) {
+    var dur = Math.max(1, e - s);
+    var pad = Math.max(dur * 0.15, 50);
+    clampView(s - pad, e + pad);
+    selectedRange = {start: s, end: e};
+    if (refID !== undefined) selectedRef = refID;
+    draw();
+  }
+
+  function firstVisibleIndex(arr, startNs) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (arr[mid].end_ns < startNs) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function draw() {
+    var dpr = window.devicePixelRatio || 1;
+    var cssW = canvas.parentElement.clientWidth || 900;
+    canvas.style.height = totalH + "px";
+    canvas.width = Math.floor(cssW * dpr);
+    canvas.height = Math.floor(totalH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var plotW = Math.max(100, cssW - LABEL_W - 12);
+    var span = Math.max(1, viewEnd - viewStart);
+    var toX = function(ns) { return LABEL_W + ((ns - viewStart) / span) * plotW; };
+    hitBoxes = [];
+
+    // Background
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, cssW, totalH);
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(0, 0, LABEL_W, totalH);
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.beginPath();
+    ctx.moveTo(LABEL_W, 0);
+    ctx.lineTo(LABEL_W, totalH);
+    ctx.stroke();
+
+    // Time axis ticks
+    ctx.fillStyle = "#f1f5f9";
+    ctx.fillRect(0, 0, cssW, AXIS_H);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.beginPath();
+    ctx.moveTo(0, AXIS_H);
+    ctx.lineTo(cssW, AXIS_H);
+    ctx.stroke();
+
+    var tickCount = Math.max(4, Math.min(10, Math.floor(plotW / 110)));
+    ctx.font = "11px system-ui,sans-serif";
+    ctx.textBaseline = "middle";
+    for (var ti = 0; ti <= tickCount; ti++) {
+      var t = viewStart + (span * ti) / tickCount;
+      var tx = Math.round(toX(t)) + 0.5;
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.beginPath();
+      ctx.moveTo(tx, AXIS_H);
+      ctx.lineTo(tx, totalH);
+      ctx.stroke();
+      ctx.fillStyle = "#475569";
+      var lbl = fmtTick(t, span);
+      var lx = Math.min(cssW - 60, Math.max(LABEL_W + 2, tx + 3));
+      ctx.fillText(lbl, lx, AXIS_H / 2);
+    }
+
+    // Selected interval highlight band
+    if (selectedRange) {
+      var sx1 = Math.max(LABEL_W, toX(selectedRange.start));
+      var sx2 = Math.min(LABEL_W + plotW, toX(selectedRange.end));
+      if (sx2 > sx1) {
+        ctx.fillStyle = "rgba(217, 119, 6, 0.12)";
+        ctx.fillRect(sx1, AXIS_H, Math.max(2, sx2 - sx1), totalH - AXIS_H);
+      }
+    }
+
+    var y = AXIS_H + 6;
+    var gpuTopY = y;
+
+    // NVTX / Scope lanes
+    if (scopeRows > 0) {
+      for (var d = 0; d < scopeRows; d++) {
+        var ry = y + d * (ROW_H + ROW_GAP);
+        ctx.fillStyle = "#334155";
+        ctx.font = "11px system-ui,sans-serif";
+        ctx.fillText(d === 0 ? "NVTX / Scopes" : "  depth " + d, 8, ry + ROW_H / 2);
+      }
+      for (var si = 0; si < scopes.length; si++) {
+        var sc = scopes[si];
+        if (sc.end_ns < viewStart || sc.start_ns > viewEnd) continue;
+        var x1 = Math.max(LABEL_W, toX(sc.start_ns));
+        var x2 = Math.min(LABEL_W + plotW, toX(sc.end_ns));
+        var w = Math.max(1.5, x2 - x1);
+        var sy = y + sc.depth * (ROW_H + ROW_GAP);
+        ctx.fillStyle = SCOPE_COLORS[sc.kind] || SCOPE_COLORS.nvtx;
+        ctx.fillRect(x1, sy, w, ROW_H);
+        if (selectedRef && sc.ref_id === selectedRef) {
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x1 + 0.5, sy + 0.5, Math.max(1, w - 1), ROW_H - 1);
+          ctx.lineWidth = 1;
+        }
+        if (w >= 34) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x1 + 3, sy, w - 6, ROW_H);
+          ctx.clip();
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "11px system-ui,sans-serif";
+          ctx.fillText(sc.label || sc.name, x1 + 4, sy + ROW_H / 2);
+          ctx.restore();
+        }
+        hitBoxes.push({x: x1, y: sy, w: w, h: ROW_H, type: "scope", item: sc});
+      }
+      y += scopeRows * (ROW_H + ROW_GAP) + SECTION_GAP;
+      gpuTopY = y;
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.beginPath();
+      ctx.moveTo(0, y - SECTION_GAP / 2);
+      ctx.lineTo(cssW, y - SECTION_GAP / 2);
+      ctx.stroke();
+    }
+
+    // Conditional Host · Go track aligned directly above GPU Idle Canyons
+    if (hostRows > 0) {
+      for (var hd = 0; hd < hostRows; hd++) {
+        var hry = y + hd * (ROW_H + ROW_GAP);
+        ctx.fillStyle = "#0f766e";
+        ctx.font = hd === 0 ? "600 11px system-ui,sans-serif" : "11px system-ui,sans-serif";
+        ctx.fillText(hd === 0 ? (DATA.host_label || "Host \u00b7 Go") : "  lane " + hd, 8, hry + ROW_H / 2);
+      }
+      for (var hi = 0; hi < hostSpans.length; hi++) {
+        var hs = hostSpans[hi];
+        if (hs.end_ns < viewStart || hs.start_ns > viewEnd) continue;
+        var hx1 = Math.max(LABEL_W, toX(hs.start_ns));
+        var hx2 = Math.min(LABEL_W + plotW, toX(hs.end_ns));
+        var hw = Math.max(2, hx2 - hx1);
+        var hsy = y + (hs.depth || 0) * (ROW_H + ROW_GAP);
+        ctx.fillStyle = HOST_COLORS[hs.kind] || "#0d9488";
+        ctx.fillRect(hx1, hsy, hw, ROW_H);
+        if (hw >= 36) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(hx1 + 3, hsy, hw - 6, ROW_H);
+          ctx.clip();
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "11px system-ui,sans-serif";
+          ctx.fillText(hs.label, hx1 + 4, hsy + ROW_H / 2);
+          ctx.restore();
+        }
+        hitBoxes.push({x: hx1, y: hsy, w: hw, h: ROW_H, type: "host", item: hs});
+      }
+      y += hostRows * (ROW_H + ROW_GAP) + SECTION_GAP;
+      gpuTopY = y;
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.beginPath();
+      ctx.moveTo(0, y - SECTION_GAP / 2);
+      ctx.lineTo(cssW, y - SECTION_GAP / 2);
+      ctx.stroke();
+    }
+
+    // GPU idle gap canyons (drawn behind/across GPU lanes)
+    var gpuBotY = gpuTopY + streams.length * (ROW_H + ROW_GAP);
+    if (streams.length > 0 && gaps.length > 0) {
+      for (var gi = 0; gi < gaps.length; gi++) {
+        var g = gaps[gi];
+        if (g.end_ns < viewStart || g.start_ns > viewEnd) continue;
+        var gx1 = Math.max(LABEL_W, toX(g.start_ns));
+        var gx2 = Math.min(LABEL_W + plotW, toX(g.end_ns));
+        var gw = Math.max(2, gx2 - gx1);
+        ctx.fillStyle = gw >= 6 ? "rgba(220, 38, 38, 0.14)" : "rgba(220, 38, 38, 0.10)";
+        ctx.fillRect(gx1, gpuTopY - 2, gw, (gpuBotY - gpuTopY) + 2);
+        if (gw >= 6) {
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = "rgba(220, 38, 38, 0.65)";
+          ctx.beginPath();
+          ctx.moveTo(gx1 + 0.5, gpuTopY - 2);
+          ctx.lineTo(gx1 + 0.5, gpuBotY);
+          ctx.moveTo(gx1 + gw - 0.5, gpuTopY - 2);
+          ctx.lineTo(gx1 + gw - 0.5, gpuBotY);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (gw >= 44) {
+          ctx.fillStyle = "#991b1b";
+          ctx.font = "600 11px system-ui,sans-serif";
+          var gText = fmtDur(g.duration_ns);
+          ctx.fillText(gText, gx1 + 4, gpuTopY + ROW_H / 2);
+        }
+        hitBoxes.push({x: gx1, y: gpuTopY, w: gw, h: Math.max(ROW_H, gpuBotY - gpuTopY), type: "gap", item: g});
+      }
+    }
+
+    // GPU stream kernel lanes with client-side sub-pixel coalescing
+    for (var sti = 0; sti < streams.length; sti++) {
+      var st = streams[sti];
+      var ky = y + sti * (ROW_H + ROW_GAP);
+      ctx.fillStyle = "#1e293b";
+      ctx.font = "11px system-ui,sans-serif";
+      ctx.fillText(st.label, 8, ky + ROW_H / 2);
+
+      var ks = st.kernels || [];
+      var idx = firstVisibleIndex(ks, viewStart);
+      var bin = null;
+      var flushBin = function() {
+        if (!bin) return;
+        var bw = Math.max(1.5, bin.x2 - bin.x1);
+        ctx.fillStyle = KERNEL_COLORS[bin.family] || KERNEL_COLORS.other;
+        ctx.fillRect(bin.x1, ky, bw, ROW_H);
+        hitBoxes.push({
+          x: bin.x1, y: ky, w: bw, h: ROW_H, type: "kernel",
+          streamLabel: st.label,
+          item: {
+            name: bin.count > 1 ? (bin.count + " kernels (" + bin.family + ")") : bin.first.name,
+            family: bin.family,
+            start_ns: bin.start_ns,
+            end_ns: bin.end_ns,
+            count: bin.count,
+            parent: bin.first.parent,
+            ref_id: bin.first.ref_id,
+            site_id: bin.site_id || bin.first.site_id
+          }
+        });
+        bin = null;
+      };
+
+      for (var ki = idx; ki < ks.length; ki++) {
+        var k = ks[ki];
+        if (k.start_ns > viewEnd) break;
+        var kx1 = Math.max(LABEL_W, toX(k.start_ns));
+        var kx2 = Math.min(LABEL_W + plotW, toX(k.end_ns));
+        var kw = kx2 - kx1;
+        if (kw < 1.5) {
+          if (bin && kx1 - bin.x2 <= 1.0) {
+            bin.x2 = Math.max(bin.x2, kx2);
+            bin.end_ns = Math.max(bin.end_ns, k.end_ns);
+            bin.count += (k.count || 1);
+            if (bin.family !== k.family) bin.family = "other";
+            if (!bin.site_id && k.site_id) bin.site_id = k.site_id;
+          } else {
+            flushBin();
+            bin = {x1: kx1, x2: Math.max(kx1 + 1.5, kx2), start_ns: k.start_ns, end_ns: k.end_ns, count: k.count || 1, family: k.family, first: k, site_id: k.site_id || ""};
+          }
+          continue;
+        }
+        flushBin();
+        ctx.fillStyle = KERNEL_COLORS[k.family] || KERNEL_COLORS.other;
+        ctx.fillRect(kx1, ky, kw, ROW_H);
+        if (k.site_id) {
+          ctx.fillStyle = "#14b8a6";
+          ctx.fillRect(kx1, ky, kw, 2.5);
+        }
+        if (selectedRef && k.ref_id === selectedRef) {
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(kx1 + 0.5, ky + 0.5, Math.max(1, kw - 1), ROW_H - 1);
+          ctx.lineWidth = 1;
+        } else if (kw >= 4) {
+          ctx.strokeStyle = "rgba(255,255,255,0.45)";
+          ctx.strokeRect(kx1 + 0.5, ky + 0.5, kw - 1, ROW_H - 1);
+        }
+        if (kw >= 36) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(kx1 + 3, ky, kw - 6, ROW_H);
+          ctx.clip();
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "11px system-ui,sans-serif";
+          ctx.fillText(k.name, kx1 + 4, ky + ROW_H / 2);
+          ctx.restore();
+        }
+        hitBoxes.push({x: kx1, y: ky, w: kw, h: ROW_H, type: "kernel", streamLabel: st.label, item: k});
+      }
+      flushBin();
+    }
+
+    // Hover crosshair
+    if (hoverX >= LABEL_W && hoverX <= LABEL_W + plotW) {
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.35)";
+      ctx.beginPath();
+      ctx.moveTo(hoverX + 0.5, AXIS_H);
+      ctx.lineTo(hoverX + 0.5, totalH);
+      ctx.stroke();
+    }
+  }
+
+  function findHit(mx, my) {
+    // Search reverse so foreground items (kernels/scopes) win over background gaps.
+    for (var i = hitBoxes.length - 1; i >= 0; i--) {
+      var b = hitBoxes[i];
+      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  function showTooltip(hit, clientX, clientY) {
+    if (!hit) {
+      tooltip.style.display = "none";
+      return;
+    }
+    var it = hit.item;
+    var lines = [];
+    if (hit.type === "scope") {
+      ttTitle.textContent = it.name || it.label;
+      lines.push("Scope: " + it.kind + " (depth " + it.depth + ")");
+      lines.push("Start: +" + fmtDur(it.start_ns) + "  |  Duration: " + fmtDur(it.end_ns - it.start_ns));
+      if (it.process || it.thread) lines.push("Process / thread: " + (it.process || 0) + " / " + (it.thread || 0));
+      if (it.parent) lines.push("Parent: " + it.parent);
+      if (it.ref_id) lines.push("Click to jump to raw record");
+    } else if (hit.type === "host") {
+      ttTitle.textContent = it.label;
+      lines.push("Host track: " + (it.kind === "api_stall" ? "Blocking CUDA API" : "Go call site") + (it.provenance ? " [" + it.provenance + "]" : ""));
+      lines.push("Start: +" + fmtDur(it.start_ns) + "  |  Duration: " + fmtDur(it.end_ns - it.start_ns));
+      if (it.site_id && sources[it.site_id]) {
+        var hs = sources[it.site_id];
+        lines.push("Go source: " + hs.file + ":" + hs.line + " (" + hs.func + ")");
+        lines.push("Click to inspect Go source");
+      }
+    } else if (hit.type === "kernel") {
+      ttTitle.textContent = it.name;
+      lines.push("Family: " + it.family + "  |  " + hit.streamLabel);
+      lines.push("Start: +" + fmtDur(it.start_ns) + "  |  Duration: " + fmtDur(it.end_ns - it.start_ns));
+      if (it.count && it.count > 1) lines.push("Coalesced kernels: " + it.count);
+      if (it.parent) lines.push("Parent scope: " + it.parent);
+      if (it.site_id && sources[it.site_id]) {
+        var ks = sources[it.site_id];
+        lines.push("Go site: " + ks.func + " (" + ks.file + ":" + ks.line + ") [" + ks.provenance + "]");
+      }
+      if (it.ref_id) lines.push("Click to inspect" + (it.site_id ? " Go source & raw record" : " raw record"));
+    } else if (hit.type === "gap") {
+      ttTitle.textContent = it.label || ("GPU idle " + fmtDur(it.duration_ns));
+      lines.push("Device " + it.device + " idle canyon");
+      lines.push("Start: +" + fmtDur(it.start_ns) + "  |  Duration: " + fmtDur(it.duration_ns));
+      lines.push("Click to zoom to gap");
+    }
+    ttMeta.textContent = lines.join("\n");
+    tooltip.style.display = "block";
+    var tw = tooltip.offsetWidth || 260;
+    var th = tooltip.offsetHeight || 80;
+    var left = Math.min(window.innerWidth - tw - 12, clientX + 14);
+    var top = Math.min(window.innerHeight - th - 12, clientY + 14);
+    tooltip.style.left = Math.max(8, left) + "px";
+    tooltip.style.top = Math.max(8, top) + "px";
+  }
+
+  function setStatus(msg) {
+    if (!statusBox) return;
+    if (!msg) {
+      statusBox.style.display = "none";
+      statusBox.textContent = "";
+      return;
+    }
+    statusBox.textContent = msg;
+    statusBox.style.display = "block";
+  }
+
+  function openSourceDrawer(siteID) {
+    if (!srcDrawer || !siteID || !sources[siteID]) return false;
+    var s = sources[siteID];
+    srcLoc.textContent = s.file + ":" + s.line;
+    srcFunc.textContent = s.func ? (" \u2014 " + s.func) : "";
+    srcBadge.textContent = s.provenance || "static_source";
+    srcBadge.className = "tl-src-badge " + (s.provenance === "dynamic_stack" ? "tl-src-badge-dyn" : (s.provenance === "static_source_ambiguous" ? "tl-src-badge-amb" : "tl-src-badge-stat"));
+    var metaLines = [];
+    if (s.kernel) metaLines.push("Matched symbol: " + s.kernel);
+    if (s.stack && s.stack.length) metaLines.push("Stack: " + s.stack.join(" \u2192 "));
+    if (s.ambiguous && s.ambiguous.length) metaLines.push("Other candidate sites: " + s.ambiguous.join(", "));
+    if (metaLines.length) {
+      srcStack.textContent = metaLines.join("\n");
+      srcStack.style.display = "block";
+    } else {
+      srcStack.textContent = "";
+      srcStack.style.display = "none";
+    }
+    while (srcCode.firstChild) srcCode.removeChild(srcCode.firstChild);
+    if (s.snippet && s.snippet.lines && s.snippet.lines.length) {
+      for (var i = 0; i < s.snippet.lines.length; i++) {
+        var lno = s.snippet.start_line + i;
+        var row = document.createElement("div");
+        row.className = "tl-src-line" + (lno === s.snippet.focus_line ? " tl-src-line-focus" : "");
+        var num = document.createElement("span");
+        num.className = "tl-src-lno";
+        num.textContent = String(lno);
+        var txt = document.createElement("span");
+        txt.className = "tl-src-txt";
+        txt.textContent = s.snippet.lines[i];
+        row.appendChild(num);
+        row.appendChild(txt);
+        srcCode.appendChild(row);
+      }
+    } else {
+      var emptyRow = document.createElement("div");
+      emptyRow.className = "tl-src-line";
+      emptyRow.textContent = "(source snippet unavailable)";
+      srcCode.appendChild(emptyRow);
+    }
+    srcDrawer.style.display = "block";
+    return true;
+  }
+
+  if (srcClose) {
+    srcClose.addEventListener("click", function() {
+      if (srcDrawer) srcDrawer.style.display = "none";
+    });
+  }
+
+  function highlightRow(refID, item) {
+    if (!refID) return;
+    var prev = document.querySelectorAll(".tl-highlight");
+    for (var i = 0; i < prev.length; i++) prev[i].classList.remove("tl-highlight");
+    var el = document.getElementById(refID);
+    if (!el) {
+      if (item) {
+        setStatus("Selected: " + (item.name || item.label || refID) + " (+" + fmtDur(item.start_ns) + ", " + fmtDur(item.end_ns - item.start_ns) + ") — raw row omitted from capped HTML table (retained in JSON output).");
+      }
+      return;
+    }
+    setStatus("");
+    var p = el.parentElement;
+    while (p) {
+      if (p.tagName === "DETAILS") p.open = true;
+      p = p.parentElement;
+    }
+    el.classList.add("tl-highlight");
+    el.scrollIntoView({behavior: "smooth", block: "center"});
+  }
+
+  // Mouse interactions: wheel zoom, drag pan, hover tooltip, click highlight
+  var dragging = false, moved = false, dragStartX = 0, dragViewStart = 0, dragViewEnd = 0;
+
+  canvas.addEventListener("wheel", function(ev) {
+    ev.preventDefault();
+    var rect = canvas.getBoundingClientRect();
+    var mx = ev.clientX - rect.left;
+    var plotW = Math.max(100, rect.width - LABEL_W - 12);
+    var frac = Math.max(0, Math.min(1, (mx - LABEL_W) / plotW));
+    var anchor = viewStart + frac * (viewEnd - viewStart);
+    var factor = ev.deltaY < 0 ? 0.78 : 1.28;
+    var newSpan = Math.max(Math.min(totalSpan, 100), Math.min(totalSpan, (viewEnd - viewStart) * factor));
+    clampView(anchor - frac * newSpan, anchor + (1 - frac) * newSpan);
+    draw();
+  }, {passive: false});
+
+  canvas.addEventListener("mousedown", function(ev) {
+    if (ev.button !== 0) return;
+    dragging = true;
+    moved = false;
+    dragStartX = ev.clientX;
+    dragViewStart = viewStart;
+    dragViewEnd = viewEnd;
+    canvas.classList.add("dragging");
+  });
+
+  window.addEventListener("mousemove", function(ev) {
+    var rect = canvas.getBoundingClientRect();
+    if (dragging) {
+      var dx = ev.clientX - dragStartX;
+      if (Math.abs(dx) > 4) moved = true;
+      var plotW = Math.max(100, rect.width - LABEL_W - 12);
+      var dt = -(dx / plotW) * (dragViewEnd - dragViewStart);
+      clampView(dragViewStart + dt, dragViewEnd + dt);
+      tooltip.style.display = "none";
+      draw();
+      return;
+    }
+    if (ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+      var mx = ev.clientX - rect.left;
+      var my = ev.clientY - rect.top;
+      hoverX = mx;
+      hoverItem = findHit(mx, my);
+      showTooltip(hoverItem, ev.clientX, ev.clientY);
+      draw();
+    } else if (hoverX >= 0) {
+      hoverX = -1;
+      hoverItem = null;
+      tooltip.style.display = "none";
+      draw();
+    }
+  });
+
+  window.addEventListener("mouseup", function(ev) {
+    if (!dragging) return;
+    dragging = false;
+    canvas.classList.remove("dragging");
+    if (!moved) {
+      var rect = canvas.getBoundingClientRect();
+      var hit = findHit(ev.clientX - rect.left, ev.clientY - rect.top);
+      if (hit) {
+        if (hit.type === "gap") {
+          zoomTo(hit.item.start_ns, hit.item.end_ns, "");
+        } else if (hit.type === "host") {
+          selectedRange = {start: hit.item.start_ns, end: hit.item.end_ns};
+          draw();
+          if (hit.item.site_id) openSourceDrawer(hit.item.site_id);
+          if (hit.item.ref_id) highlightRow(hit.item.ref_id, hit.item);
+        } else if (hit.item) {
+          if (hit.item.site_id) openSourceDrawer(hit.item.site_id);
+          if (hit.item.ref_id) {
+            selectedRef = hit.item.ref_id;
+            selectedRange = {start: hit.item.start_ns, end: hit.item.end_ns};
+            draw();
+            highlightRow(hit.item.ref_id, hit.item);
+          }
+        }
+      }
+    }
+  });
+
+  canvas.addEventListener("dblclick", function() {
+    selectedRange = null;
+    clampView(0, totalSpan);
+    draw();
+  });
+
+  // Buttons & dropdown controls
+  document.getElementById("tl-reset").addEventListener("click", function() {
+    selectedRange = null;
+    selectedRef = "";
+    gapIdx = -1;
+    clampView(0, totalSpan);
+    draw();
+  });
+
+  document.getElementById("tl-largest-gap").addEventListener("click", function() {
+    if (!gaps.length) return;
+    var best = 0;
+    for (var i = 1; i < gaps.length; i++) {
+      if (gaps[i].duration_ns > gaps[best].duration_ns) best = i;
+    }
+    gapIdx = best;
+    zoomTo(gaps[best].start_ns, gaps[best].end_ns, "");
+  });
+
+  document.getElementById("tl-prev-gap").addEventListener("click", function() {
+    if (!gaps.length) return;
+    gapIdx = gapIdx <= 0 ? gaps.length - 1 : gapIdx - 1;
+    zoomTo(gaps[gapIdx].start_ns, gaps[gapIdx].end_ns, "");
+  });
+
+  document.getElementById("tl-next-gap").addEventListener("click", function() {
+    if (!gaps.length) return;
+    gapIdx = (gapIdx + 1) % gaps.length;
+    zoomTo(gaps[gapIdx].start_ns, gaps[gapIdx].end_ns, "");
+  });
+
+  document.getElementById("tl-token-select").addEventListener("change", function(ev) {
+    var v = ev.target.value;
+    if (v === "") return;
+    var tok = tokens[Number(v)];
+    if (tok) zoomTo(tok.start_ns, tok.end_ns, tok.ref_id || "");
+  });
+
+  // Clicking a table row or token zoom button zooms the timeline to that interval
+  var rows = document.querySelectorAll("tr.raw-row");
+  for (var ri = 0; ri < rows.length; ri++) {
+    rows[ri].addEventListener("click", function() {
+      var s = Number(this.getAttribute("data-rel-start"));
+      var e = Number(this.getAttribute("data-rel-end"));
+      var id = this.getAttribute("data-ref-id") || "";
+      if (isFinite(s) && isFinite(e) && e >= s) {
+        var prev = document.querySelectorAll(".tl-highlight");
+        for (var j = 0; j < prev.length; j++) prev[j].classList.remove("tl-highlight");
+        this.classList.add("tl-highlight");
+        zoomTo(s, Math.max(e, s + 1), id);
+        var sec = document.getElementById("overview-timeline");
+        if (sec) sec.scrollIntoView({behavior: "smooth", block: "nearest"});
+        var nameCell = this.cells && this.cells[2] ? this.cells[2].textContent : "";
+        if (nameCell && kernelToSite[nameCell]) {
+          openSourceDrawer(kernelToSite[nameCell]);
+        }
+      }
+    });
+  }
+
+  var zbtns = document.querySelectorAll(".tl-zoom-link");
+  for (var zi = 0; zi < zbtns.length; zi++) {
+    zbtns[zi].addEventListener("click", function(ev) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      var s = Number(this.getAttribute("data-rel-start"));
+      var e = Number(this.getAttribute("data-rel-end"));
+      if (isFinite(s) && isFinite(e) && e > s) {
+        zoomTo(s, e, "");
+        var sec = document.getElementById("overview-timeline");
+        if (sec) sec.scrollIntoView({behavior: "smooth", block: "nearest"});
+        var nameCell = this.cells && this.cells[2] ? this.cells[2].textContent : "";
+        if (nameCell && kernelToSite[nameCell]) {
+          openSourceDrawer(kernelToSite[nameCell]);
+        }
+      }
+    });
+  }
+
+  window.addEventListener("resize", draw);
+  draw();
+})();
+</script>
+{{end}}
 </html>`))
 
 func writeOverviewHTML(w io.Writer, result overviewResult) error {
-	return overviewHTML.Execute(w, result)
+	var tl overviewTimeline
+	if result.timeline != nil {
+		tl = *result.timeline
+	} else {
+		tl = buildOverviewTimelineFromResult(result)
+	}
+	tlJSON, err := marshalTimelineJSON(tl)
+	if err != nil {
+		return err
+	}
+	boundRaw, omittedRaw := boundRawForHTML(result.Raw)
+	return overviewHTML.Execute(w, overviewHTMLData{
+		overviewResult: result,
+		Timeline:       tl,
+		TimelineJSON:   tlJSON,
+		BoundHierarchy: boundNodeForHTML(result.Overview.Hierarchy),
+		BoundTokens:    boundTokensForHTML(tl.OriginNanos, result.Overview.Tokens),
+		BoundInferred:  boundTokensForHTML(tl.OriginNanos, result.Overview.Inferred),
+		BoundRaw:       boundRaw,
+		OmittedRaw:     omittedRaw,
+	})
 }
