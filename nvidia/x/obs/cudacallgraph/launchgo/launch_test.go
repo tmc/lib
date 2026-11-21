@@ -126,14 +126,14 @@ func TestScan(t *testing.T) {
   run()
   _=local{}.LaunchKernel(0,0,0,0,nil)
   const ptx = ".version 8.0"
-  p,_:=driver.ModuleLoadData(append([]byte(ptx), 0))
-  pf,_:=p.Function("fixed")
-  _=pf.LaunchKernel(0,0,0,0,nil)
+  fixedModule,_:=driver.ModuleLoadData(append([]byte(ptx), 0))
+  fixedFn,_:=fixedModule.Function("fixed")
+  _=fixedFn.LaunchKernel(0,0,0,0,nil)
   data:=append([]byte(ptx), 0)
   data[0]=0
-  q,_:=driver.ModuleLoadData(data)
-  qf,_:=q.Function("fixed")
-  _=qf.LaunchKernel(0,0,0,0,nil)
+  mutableModule,_:=driver.ModuleLoadData(data)
+  mutableFn,_:=mutableModule.Function("fixed")
+  _=mutableFn.LaunchKernel(0,0,0,0,nil)
   z:=fa
   z=fb
   _=z.LaunchKernel(0,0,0,0,nil)
