@@ -67,7 +67,7 @@ type powerControl struct{}
 type runtime struct{power *powerControl}
 type state struct{restoreErr error;restores,snapshots int;closed bool;generation uint64;runtime *runtime}
 func(s *state)Restore(*snap)error{s.restores++;return s.restoreErr}
-func(s *state)Snapshot()(*snap,error){s.snapshots++;return &snap{},nil}
+func(s *state)snapshotForRestore()(*snap,error){s.snapshots++;return &snap{},nil}
 type adapter struct{err error;evals int;closed bool}
 func(a *adapter)Eval(*state,int,int)error{a.evals++;return a.err}
 func(a *adapter)Logits(*state)[]float32{return []float32{1,0}}

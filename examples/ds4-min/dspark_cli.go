@@ -1,0 +1,428 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/tmc/lib/examples/ds4-min/dsv4"
+	"github.com/tmc/lib/examples/ds4-min/sampler"
+)
+
+const (
+	defaultDSparkDraftTokens = 5
+	defaultDSparkConfidence  = float32(0.7)
+)
+
+// dsparkRunStats tracks speculative decoding counters for one CLI generation.
+type dsparkRunStats struct {
+	Cycles   int
+	Drafted  int
+	Accepted int
+	Declined int
+}
+
+// AcceptRate returns the fraction of drafted tokens accepted by the target.
+func (s dsparkRunStats) AcceptRate() float64 {
+	if s.Drafted <= 0 {
+		return 0
+	}
+	return float64(s.Accepted) / float64(s.Drafted)
+}
+
+// AvgAccepted returns the mean number of accepted draft tokens per cycle.
+func (s dsparkRunStats) AvgAccepted() float64 {
+	if s.Cycles <= 0 {
+		return 0
+	}
+	return float64(s.Accepted) / float64(s.Cycles)
+}
+
+// dsparkPreparedDrafter is the minimal drafter contract required by the CLI
+// speculative loop. Both the native CUDA DSpark drafter and host test doubles
+// satisfy it.
+type dsparkPreparedDrafter interface {
+	dsv4.Drafter
+	dsv4.DraftLifecycle
+	PrepareHistory(history []int) error
+}
+
+// dsparkCLIController owns the speculative verifier, drafter, and any support
+// model resources bound to one request session.
+type dsparkCLIController struct {
+	verifier   dsv4.SampledVerifier
+	drafter    dsparkPreparedDrafter
+	maxDrafts  int
+	closeOwner func() error
+	closed     bool
+}
+
+func (c *dsparkCLIController) Close() error {
+	if c == nil || c.closed {
+		return nil
+	}
+	c.closed = true
+	if c.closeOwner != nil {
+		return c.closeOwner()
+	}
+	return nil
+}
+
+// dsparkStopFilteredDrafter truncates any proposed suffix before the first stop
+// token so that stop tokens are never evaluated by the target verifier. The
+// next cycle's boundary check then observes the stop token directly, keeping
+// the final KV state and logits identical to non-speculative decode.
+type dsparkStopFilteredDrafter struct {
+	inner dsparkPreparedDrafter
+	stop  func(int) bool
+}
+
+func (d *dsparkStopFilteredDrafter) Draft(token, pos, max int) ([]int, error) {
+	drafts, err := d.inner.Draft(token, pos, max)
+	if err != nil {
+		return nil, err
+	}
+	for i, id := range drafts {
+		if d.stop(id) {
+			return append([]int(nil), drafts[:i]...), nil
+		}
+	}
+	return drafts, nil
+}
+
+func (d *dsparkStopFilteredDrafter) PreparedSeed() (int, int, error) {
+	return d.inner.PreparedSeed()
+}
+
+func (d *dsparkStopFilteredDrafter) CommitDrafts(n int) error {
+	return d.inner.CommitDrafts(n)
+}
+
+func (d *dsparkStopFilteredDrafter) DiscardDrafts() error {
+	return d.inner.DiscardDrafts()
+}
+
+type dsparkPointMassRNG struct{ rng *sampler.RNG }
+
+func (r dsparkPointMassRNG) Float32() float32 { return r.rng.Float32() }
+
+// runSpeculativeDecode executes speculative generation on s using ctrl.
+// When cfg.sampling.Temperature == 0 it uses dsv4.Speculator.VerifyPrepared
+// (exact greedy verification). When Temperature > 0 it uses dsv4.PointMassVerify
+// (exact q(x*)=1 point-mass verification) with verified KV/compressor rollback
+// on reject or discard.
+func runSpeculativeDecode(
+	s *session,
+	ctrl *dsparkCLIController,
+	cfg config,
+	tok *tokenizer,
+	smp *sampler.Sampler,
+	rng *sampler.RNG,
+	transcript *sampleTranscript,
+	text *textAssembler,
+	stdout, stderr io.Writer,
+) (generated int, generatedIDs []int, stats dsparkRunStats, err error) {
+	if s == nil || ctrl == nil || ctrl.closed || ctrl.verifier == nil || ctrl.drafter == nil {
+		return 0, nil, dsparkRunStats{}, dsv4.ErrClosed
+	}
+	stopFn := func(id int) bool { return tok.IsStopForMode(id, cfg.thinkMode) }
+	filtered := &dsparkStopFilteredDrafter{inner: ctrl.drafter, stop: stopFn}
+
+	var spec *dsv4.Speculator
+	if cfg.sampling.Temperature == 0 {
+		spec, err = dsv4.NewSpeculatorWithLimits(ctrl.verifier, filtered, dsv4.SpeculativeLimits{
+			MaxDrafts: dsv4.DefaultSpeculativeLimits.MaxDrafts,
+			VocabSize: len(tok.tokens),
+		})
+		if err != nil {
+			return 0, nil, stats, fmt.Errorf("dspark speculator: %w", err)
+		}
+		defer func() { err = errors.Join(err, spec.Close()) }()
+	}
+
+	generatedIDs = make([]int, 0, cfg.tokens)
+	emitToken := func(id int, beforeRNG, afterRNG uint64) (stopped bool, emitErr error) {
+		isStop := stopFn(id)
+		if transcript != nil {
+			if err := transcript.Decision(generated, id, beforeRNG, afterRNG, isStop); err != nil {
+				return false, err
+			}
+		}
+		if isStop {
+			return true, nil
+		}
+		fragment, err := tok.Decode([]int{id})
+		if err != nil {
+			return false, err
+		}
+		out, err := text.Add(fragment)
+		if err != nil {
+			return false, err
+		}
+		if _, err := io.WriteString(stdout, out); err != nil {
+			return false, fmt.Errorf("write output: %w", err)
+		}
+		generated++
+		generatedIDs = append(generatedIDs, id)
+		if cfg.checkingLogits() {
+			fmt.Fprintf(stderr, "ds4-min: accepted token %d=%d\n", generated, id)
+		}
+		return false, nil
+	}
+
+	for generated < cfg.tokens {
+		// Step 1: emit and commit one ordinary boundary token from current logits.
+		before := rng.State
+		first := smp.Sample(s.logits, cfg.sampling, rng)
+		stopped, emitErr := emitToken(first, before, rng.State)
+		if emitErr != nil {
+			return generated, generatedIDs, stats, emitErr
+		}
+		if stopped {
+			return generated, generatedIDs, stats, nil
+		}
+		if _, err := s.Accept(first); err != nil {
+			return generated, generatedIDs, stats, err
+		}
+		if generated >= cfg.tokens {
+			return generated, generatedIDs, stats, nil
+		}
+
+		// Step 2: bound draft width by remaining token budget, context, and model cap.
+		rem := min(cfg.tokens-generated, s.context-len(s.tokens))
+		maxDrafts := min(ctrl.maxDrafts, rem)
+		if maxDrafts <= 0 {
+			continue
+		}
+
+		if err := ctrl.drafter.PrepareHistory(s.tokens); err != nil {
+			return generated, generatedIDs, stats, fmt.Errorf("dspark prepare: %w", err)
+		}
+
+		if cfg.sampling.Temperature == 0 {
+			res, err := spec.VerifyPrepared(first, len(s.tokens), maxDrafts)
+			if err != nil {
+				return generated, generatedIDs, stats, fmt.Errorf("dspark verify: %w", err)
+			}
+			stats.Cycles++
+			if res.Declined {
+				stats.Declined++
+				continue
+			}
+			stats.Drafted += len(res.Drafts)
+			stats.Accepted += res.Accepted
+			if res.Committed > 0 {
+				accepted := res.Drafts[:res.Committed]
+				s.tokens = append(s.tokens, accepted...)
+				s.logits = append(s.logits[:0], ctrl.verifier.CurrentLogits()...)
+				for _, id := range accepted {
+					stopped, emitErr := emitToken(id, rng.State, rng.State)
+					if emitErr != nil {
+						return generated, generatedIDs, stats, emitErr
+					}
+					if stopped {
+						return generated, generatedIDs, stats, nil
+					}
+				}
+			}
+			continue
+		}
+
+		// Sampled mode (Temperature > 0): exact PointMassVerify (q(x*)=1).
+		cycle, stopped, err := runPointMassCycle(s, ctrl.verifier, filtered, smp, cfg.sampling, rng, first, maxDrafts, emitToken)
+		if err != nil {
+			return generated, generatedIDs, stats, err
+		}
+		stats.Cycles++
+		if cycle.declined {
+			stats.Declined++
+		} else {
+			stats.Drafted += cycle.drafted
+			stats.Accepted += cycle.accepted
+		}
+		if stopped {
+			return generated, generatedIDs, stats, nil
+		}
+	}
+	return generated, generatedIDs, stats, nil
+}
+
+type pointMassCycleStats struct {
+	drafted  int
+	accepted int
+	declined bool
+}
+
+func runPointMassCycle(
+	s *session,
+	verifier dsv4.SampledVerifier,
+	drafter *dsparkStopFilteredDrafter,
+	smp *sampler.Sampler,
+	params sampler.Params,
+	rng *sampler.RNG,
+	seed int,
+	maxDrafts int,
+	emitToken func(id int, beforeRNG, afterRNG uint64) (bool, error),
+) (stats pointMassCycleStats, stopped bool, err error) {
+	pos := len(s.tokens)
+	drafts, err := drafter.Draft(seed, pos, maxDrafts)
+	if err != nil {
+		return stats, false, errors.Join(fmt.Errorf("dspark draft: %w", err), drafter.DiscardDrafts())
+	}
+	if len(drafts) == 0 {
+		stats.declined = true
+		return stats, false, drafter.DiscardDrafts()
+	}
+	stats.drafted = len(drafts)
+
+	p0, err := smp.Probabilities(s.logits, params)
+	if err != nil {
+		return stats, false, errors.Join(fmt.Errorf("dspark probabilities: %w", err), drafter.DiscardDrafts())
+	}
+	rngCopy := *rng
+	before0 := rngCopy.State
+	corr0, ok0, err := dsv4.PointMassVerify(p0, drafts[0], dsparkPointMassRNG{&rngCopy})
+	if err != nil {
+		return stats, false, errors.Join(fmt.Errorf("dspark point-mass verify draft 0: %w", err), drafter.DiscardDrafts())
+	}
+	if !ok0 {
+		if err := drafter.DiscardDrafts(); err != nil {
+			return stats, false, fmt.Errorf("dspark discard drafts: %w", err)
+		}
+		*rng = rngCopy
+		stopped, err := emitToken(corr0, before0, rng.State)
+		if err != nil || stopped {
+			return stats, stopped, err
+		}
+		if _, err := s.Accept(corr0); err != nil {
+			return stats, false, err
+		}
+		return stats, false, nil
+	}
+
+	frontier, err := verifier.Snapshot()
+	if err != nil {
+		return stats, false, errors.Join(fmt.Errorf("dspark snapshot: %w", err), drafter.DiscardDrafts())
+	}
+	if frontier == nil {
+		return stats, false, errors.Join(errors.New("dspark snapshot: nil frontier"), drafter.DiscardDrafts())
+	}
+	defer func() {
+		if closeErr := frontier.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("dspark close frontier: %w", closeErr))
+		}
+	}()
+
+	rollback := func(cause error) error {
+		if restoreErr := verifier.Restore(frontier); restoreErr != nil {
+			cause = errors.Join(cause, dsv4.ErrDesynchronized, restoreErr)
+		}
+		if discardErr := drafter.DiscardDrafts(); discardErr != nil {
+			cause = errors.Join(cause, dsv4.ErrDesynchronized, discardErr)
+		}
+		return cause
+	}
+
+	tops, err := verifier.VerifyBatch(seed, drafts, pos)
+	if err != nil {
+		return stats, false, rollback(fmt.Errorf("dspark verify batch: %w", err))
+	}
+	if len(tops) != len(drafts) {
+		return stats, false, rollback(fmt.Errorf("dspark verify batch: got %d rows, want %d", len(tops), len(drafts)))
+	}
+
+	type rngSpan struct{ before, after uint64 }
+	spans := make([]rngSpan, 0, len(drafts)+1)
+	spans = append(spans, rngSpan{before: before0, after: rngCopy.State})
+
+	accepted := 1
+	correction := -1
+	var corrSpan rngSpan
+	for i := 1; i < len(drafts); i++ {
+		rowLogits, err := verifier.RowLogits(i - 1)
+		if err != nil {
+			return stats, false, rollback(fmt.Errorf("dspark row logits %d: %w", i-1, err))
+		}
+		pi, err := smp.Probabilities(rowLogits, params)
+		if err != nil {
+			return stats, false, rollback(fmt.Errorf("dspark row %d probabilities: %w", i, err))
+		}
+		beforeI := rngCopy.State
+		corr, ok, err := dsv4.PointMassVerify(pi, drafts[i], dsparkPointMassRNG{&rngCopy})
+		if err != nil {
+			return stats, false, rollback(fmt.Errorf("dspark point-mass verify draft %d: %w", i, err))
+		}
+		if !ok {
+			correction = corr
+			corrSpan = rngSpan{before: beforeI, after: rngCopy.State}
+			break
+		}
+		spans = append(spans, rngSpan{before: beforeI, after: rngCopy.State})
+		accepted++
+	}
+
+	if err := verifier.CommitPrefix(accepted); err != nil {
+		return stats, false, rollback(fmt.Errorf("dspark commit prefix %d: %w", accepted, err))
+	}
+	if err := drafter.CommitDrafts(accepted); err != nil {
+		return stats, false, rollback(fmt.Errorf("dspark commit drafts %d: %w", accepted, err))
+	}
+
+	*rng = rngCopy
+	stats.accepted = accepted
+	s.tokens = append(s.tokens, drafts[:accepted]...)
+	s.logits = append(s.logits[:0], verifier.CurrentLogits()...)
+
+	for i := 0; i < accepted; i++ {
+		stopped, err := emitToken(drafts[i], spans[i].before, spans[i].after)
+		if err != nil || stopped {
+			return stats, stopped, err
+		}
+	}
+	if correction >= 0 {
+		stopped, err := emitToken(correction, corrSpan.before, corrSpan.after)
+		if err != nil || stopped {
+			return stats, stopped, err
+		}
+		if _, err := s.Accept(correction); err != nil {
+			return stats, false, err
+		}
+	}
+	return stats, false, nil
+}
+
+func validateDSparkCLIConfig(cfg config, draftTokensSet bool) error {
+	if cfg.dsparkModel == "" {
+		if draftTokensSet {
+			return errors.New("dspark-draft-tokens requires dspark-model")
+		}
+		return nil
+	}
+	if cfg.dsparkDraftTokens < 1 || cfg.dsparkDraftTokens > dsv4.DefaultSpeculativeLimits.MaxDrafts {
+		return fmt.Errorf("dspark-draft-tokens must be in [1,%d]", dsv4.DefaultSpeculativeLimits.MaxDrafts)
+	}
+	if cfg.backend != "cuda" {
+		return errors.New("dspark-model requires -backend cuda")
+	}
+	if cfg.family == "v41" {
+		return errors.New("dspark-model is unsupported for v41")
+	}
+	if cfg.streaming.enabled || cfg.streaming.cold || cfg.streaming.autoCache || cfg.streaming.budget != "" || cfg.streaming.preload != 0 {
+		return errors.New("dspark-model does not support ssd streaming or its modifiers")
+	}
+	if cfg.interactive || cfg.perplexityFile != "" || cfg.decodeConsistency != 0 || cfg.evalSuite != "" || cfg.collectors.dataset != "" || cfg.collectors.imatrix != "" || cfg.kvLoad != "" || cfg.kvSave != "" || cfg.dumpLogprobs != "" || cfg.decodeLogitsDir != "" || cfg.sampledTraceDir != "" {
+		return errors.New("dspark-model does not support the selected persistence, evaluation or per-token observation mode")
+	}
+	return nil
+}
+
+func sha256File(r io.Reader) (string, error) {
+	h := sha256.New()
+	buf := make([]byte, 1<<20)
+	if _, err := io.CopyBuffer(h, r, buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

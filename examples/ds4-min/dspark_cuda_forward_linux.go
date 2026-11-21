@@ -24,6 +24,8 @@ type cudaDSparkForward struct {
 	head                                  cudaDSparkHeadWork
 	capacity                              int
 	closed, failed                        bool
+	trustedJournal                        *dsparkFeatureJournal
+	trustedPositions                      []int
 }
 
 func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) (_ *cudaDSparkForward, err error) {
@@ -39,6 +41,7 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 			err = finishBackendCleanup(err, s)
 		}
 	}()
+	s.trustedPositions = make([]int, s.capacity)
 	s.arena = cuda.NewArena(weights.device)
 	take := func(name string, n int) cuda.Slice[float32] {
 		return cuda.AllocIn[float32](s.arena, "dspark-"+name, n)
@@ -79,16 +82,21 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 	return s, nil
 }
 
-// encodeTrusted rebuilds only real target feature rows. Temporary support
-// predictions never enter the journal. This deliberately favors correctness
-// over incremental-cache speed until the lifecycle/value gates qualify it.
+// encodeTrusted projects committed target features into the support KV ring.
+// Appends preserve earlier rows of a journal. Restoring or resetting replaces
+// the journal, so its old projections must be rebuilt even at the same position.
 func (s *cudaDSparkForward) encodeTrusted(position int) (start, count int, err error) {
 	f, r, w := s.target.dspark, s.target.runtime, s.weights
 	if f == nil || f.history == nil || f.history.journal == nil || !f.bound() || !f.published || f.position != position || f.modelSHA != w.model.sha256 {
 		return 0, 0, fmt.Errorf("cuda dspark forward: missing trusted feature history")
 	}
-	if err := f.history.journal.validate(position + 1); err != nil {
+	journal := f.history.journal
+	if err := journal.validate(position + 1); err != nil {
 		return 0, 0, err
+	}
+	if journal != s.trustedJournal {
+		clear(s.trustedPositions)
+		s.trustedJournal = journal
 	}
 	start = max(0, position-Flash.SlidingWindow)
 	count = position - start
@@ -97,6 +105,10 @@ func (s *cudaDSparkForward) encodeTrusted(position int) (start, count int, err e
 		return 0, 0, err
 	}
 	for row := start; row < position; row++ {
+		slot := row % s.capacity
+		if s.trustedPositions[slot] == row+1 {
+			continue
+		}
 		features, err := f.history.row(row)
 		if err != nil {
 			return 0, 0, err
@@ -122,10 +134,11 @@ func (s *cudaDSparkForward) encodeTrusted(position int) (start, count int, err e
 			if err := w.encodeRope(r, s.trustedKV, 1, 1, row, false); err != nil {
 				return 0, 0, err
 			}
-			if err := w.encodeStoreRaw(r, s.trustedKV, s.cache[stage], s.capacity, row%s.capacity, 1); err != nil {
+			if err := w.encodeStoreRaw(r, s.trustedKV, s.cache[stage], s.capacity, slot, 1); err != nil {
 				return 0, 0, err
 			}
 		}
+		s.trustedPositions[slot] = row + 1
 	}
 	return start, count, nil
 }
@@ -152,6 +165,10 @@ func (s *cudaDSparkForward) proposal(seed, count int, threshold float32) (tokens
 	}
 	if err := w.encodeInput(f, seed, s.input); err != nil {
 		return nil, nil, err
+	}
+	// The draft overwrites these ring slots, including on a wrapped window.
+	for row := position; row <= position+w.model.block; row++ {
+		s.trustedPositions[row%s.capacity] = 0
 	}
 	for stage := range s.cache {
 		if err := w.encodeStageQKV(r, stage, position, s.input, s.hcWork, s.qLow, s.query, s.kv); err != nil {

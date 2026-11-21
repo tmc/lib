@@ -1,4 +1,3 @@
-#include <math.h>
 #include <cuda_fp16.h>
 
 // Actual admitted W1 row, selected by the previous proposal (sequential
@@ -26,7 +25,7 @@ extern "C" __global__ void ds4_dspark_markov_argmax(
     __shared__ float values[256];
     __shared__ unsigned int ids[256];
     unsigned int tid = threadIdx.x;
-    float best = -INFINITY;
+    float best = __int_as_float(0xff800000);
     unsigned int token = 0;
     for (unsigned int i = tid; i < vocab; i += 256) {
         float value = logits[i] + bias[i];

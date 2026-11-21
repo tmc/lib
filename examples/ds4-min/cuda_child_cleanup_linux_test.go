@@ -284,6 +284,24 @@ func TestCUDASnapshotCleanupRetry(t *testing.T) {
 	}
 }
 
+func TestCUDARequestSnapshotPortableIdentity(t *testing.T) {
+	stop := errors.New("stop after identity admission")
+	state := &cudaRequestState{
+		runtime: &cudaRuntime{cudaFoundation: new(cudaFoundation)},
+		dspark:  new(cudaDSparkFeatures),
+	}
+	ops := cudaSnapshotOperations{
+		synchronize: func(*cudaRuntime) error { return nil },
+		arena:       func(*cudaRuntime) (*cuda.Arena, error) { return nil, stop },
+	}
+	if _, err := state.snapshotWithOperations(ops, false); !errors.Is(err, stop) {
+		t.Fatalf("same-owner snapshot = %v, want arena admission", err)
+	}
+	if _, err := state.snapshotWithOperations(ops, true); err == nil || errors.Is(err, stop) {
+		t.Fatalf("portable snapshot = %v, want missing model identity", err)
+	}
+}
+
 func TestCUDASnapshotCloneFailureOwner(t *testing.T) {
 	t.Run("failed-admission", func(t *testing.T) {
 		cause := errors.New("request fault")
@@ -292,7 +310,7 @@ func TestCUDASnapshotCloneFailureOwner(t *testing.T) {
 			synchronize: func(*cudaRuntime) error { t.Fatal("synchronized failed request"); return nil },
 			arena:       func(*cudaRuntime) (*cuda.Arena, error) { t.Fatal("allocated for failed request"); return nil, nil },
 		}
-		got, err := state.snapshotWithOperations(ops)
+		got, err := state.snapshotWithOperations(ops, true)
 		if got != nil || !errors.Is(err, dsv4.ErrDesynchronized) || !errors.Is(err, cause) {
 			t.Fatalf("failed admission: snapshot=%v error=%v", got, err)
 		}
@@ -325,7 +343,7 @@ func TestCUDASnapshotCloneFailureOwner(t *testing.T) {
 				},
 			}
 			state := &cudaRequestState{runtime: &cudaRuntime{cudaFoundation: new(cudaFoundation)}}
-			_, err := state.snapshotWithOperations(ops)
+			_, err := state.snapshotWithOperations(ops, true)
 			var owner io.Closer
 			if !errors.Is(err, cause) || !errors.Is(err, cleanupCause) || !errors.As(err, &owner) {
 				t.Fatalf("owner lost: %v", err)

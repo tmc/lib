@@ -282,10 +282,16 @@ func (s *cudaStateSnapshot) Close() error {
 }
 
 func (s *cudaRequestState) Snapshot() (dsv4.Snapshot, error) {
-	return s.snapshotWithOperations(defaultCUDASnapshotOperations())
+	return s.snapshotWithOperations(defaultCUDASnapshotOperations(), true)
 }
 
-func (s *cudaRequestState) snapshotWithOperations(ops cudaSnapshotOperations) (_ dsv4.Snapshot, err error) {
+// snapshotForRestore takes a same-owner rollback image. Restore checks the
+// runtime owner directly, so this image needs no portable model identity.
+func (s *cudaRequestState) snapshotForRestore() (dsv4.Snapshot, error) {
+	return s.snapshotWithOperations(defaultCUDASnapshotOperations(), false)
+}
+
+func (s *cudaRequestState) snapshotWithOperations(ops cudaSnapshotOperations, portableIdentity bool) (_ dsv4.Snapshot, err error) {
 	if s == nil || s.closed || s.runtime == nil {
 		return nil, dsv4.ErrClosed
 	}
@@ -301,7 +307,7 @@ func (s *cudaRequestState) snapshotWithOperations(ops cudaSnapshotOperations) (_
 			err = finishBackendCleanup(err, v)
 		}
 	}()
-	if s.dspark != nil {
+	if portableIdentity && s.dspark != nil {
 		v.supportModel, v.supportQuant, err = s.runtime.cudaFoundation.nativeStateIdentity()
 		if err != nil {
 			return nil, fmt.Errorf("cuda support snapshot identity: %w", err)
@@ -350,7 +356,7 @@ func (s *cudaRequestState) Restore(snapshot dsv4.Snapshot) (err error) {
 	if err := s.dspark.validateSnapshot(v.dspark, v.pos, v.generation); err != nil {
 		return err
 	}
-	backup, err := s.Snapshot()
+	backup, err := s.snapshotForRestore()
 	if err != nil {
 		return err
 	}

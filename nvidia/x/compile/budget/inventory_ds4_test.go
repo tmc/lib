@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // ds4 is the ds4-min example, package main of the examples module. Its
@@ -512,7 +514,7 @@ func ds4MathExceptions() map[string]exception {
 
 func ds4Units() []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; WithDeviceArch adds only the target
-	return []unit{
+	return append([]unit{
 		{
 			// loadMathKernels, cuda_runtime_linux.go:1442: nvrtcx.Compile
 			// of cudaMathCompilationSource with cudaMathCompileOptions
@@ -579,6 +581,93 @@ func ds4Units() []unit {
 				{entry: "ds4_directional_project", block: 256, launcher: ds4Launch("steering_cuda_linux.go", "cudaSteering.projectRows")},
 			},
 		},
+	}, ds4DSparkUnits()...)
+}
+
+func ds4DSparkUnits() []unit {
+	const mathGo = "dspark_cuda_dense_linux.go"
+	const headGo = "dspark_cuda_head_linux.go"
+	const attnGo = "dspark_cuda_attention_linux.go"
+	const ffnGo = "dspark_cuda_ffn_linux.go"
+	noHeaders := func() (map[string]string, error) { return nil, nil }
+	program := func(name string, headers func() (map[string]string, error), toolkitHeaders bool) *nvrtcProgram {
+		return &nvrtcProgram{name: name, headers: headers, options: func(arch string) ([]nvrtc.Option, error) {
+			opts := []nvrtc.Option{nvrtc.WithPhysicalArchTarget(arch)}
+			if toolkitHeaders {
+				// The native GB10 census uses CUDA_HOME=/usr/local/cuda-13.5.
+				// Its headers are distinct from the host's default toolkit.
+				opts = append(opts, nvrtc.WithIncludePaths("/usr/local/cuda-13.5/targets/sbsa-linux/include"))
+			}
+			return opts, nil
+		}}
+	}
+	ffnTables := func() (string, error) {
+		source, err := ds4File("cuda_experts.cu")()
+		if err != nil {
+			return "", err
+		}
+		tables, _, ok := strings.Cut(source, ds4Package.str("cudaDSparkIQ2TableEnd"))
+		if !ok {
+			return "", fmt.Errorf("missing DSpark IQ2 table boundary")
+		}
+		return tables, nil
+	}
+	return []unit{
+		{
+			name:  "ds4-min/dspark-math",
+			archs: ds4PlainArchs,
+			source: func() (string, error) {
+				var parts []string
+				for _, name := range []string{"cuda_dspark_dense.cu", "cuda_dspark_attention.cu", "cuda_dspark_input.cu", "cuda_dspark_head.cu"} {
+					text, err := ds4File(name)()
+					if err != nil {
+						return "", err
+					}
+					parts = append(parts, text)
+				}
+				return strings.Join(parts, "\n"), nil
+			},
+			nvrtc: program("cuda_dspark_math.cu", noHeaders, true),
+			kernels: []kernel{
+				{entry: "ds4_dspark_matvec_f32", block: 256, launcher: ds4Launch(mathGo, "cudaDSparkWeights.encodeDenseRange")},
+				{entry: "ds4_dspark_store_raw", block: 64, launcher: ds4Launch(attnGo, "cudaDSparkWeights.encodeStoreRaw")},
+				{entry: "ds4_dspark_attention_noncausal", block: 256, launcher: ds4Launch(attnGo, "cudaDSparkWeights.encodeNoncausal")},
+				{entry: "ds4_dspark_rope_tail", block: 32, launcher: ds4Launch(attnGo, "cudaDSparkWeights.encodeRope")},
+				{entry: "ds4_dspark_repeat_hc", block: 256, launcher: ds4Launch("dspark_cuda_input_linux.go", "cudaDSparkWeights.encodeInput")},
+				{entry: "ds4_dspark_markov_row", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
+				{entry: "ds4_dspark_markov_argmax", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
+				{entry: "ds4_dspark_confidence_input", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
+				{entry: "ds4_dspark_confidence_prefix", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
+			},
+		},
+		{
+			name:   "ds4-min/dspark-features",
+			archs:  ds4PlainArchs,
+			source: ds4File("cuda_dspark_features.cu"),
+			nvrtc:  program("cuda_dspark_features.cu", noHeaders, false),
+			kernels: []kernel{
+				{entry: "ds4_dspark_capture_feature", block: 256, launcher: ds4Launch("dspark_cuda_features_linux.go", "cudaDSparkFeatures.capture")},
+			},
+		},
+		{
+			name:   "ds4-min/dspark-ffn",
+			archs:  ds4PlainArchs,
+			source: ds4Join(ffnTables, ds4File("cuda_dspark_ffn.cu")),
+			nvrtc:  program("cuda_dspark_ffn.cu", noHeaders, true),
+			kernels: []kernel{
+				{entry: "ds4_dspark_ffn_quant_d2s6", block: 32, launcher: ds4Launch(ffnGo, "cudaDSparkFFN.encodeRows")},
+				{entry: "ds4_dspark_ffn_iq2_mmq", block: 32, launcher: ds4Launch(ffnGo, "cudaDSparkFFN.encodeRows")},
+				{entry: "ds4_dspark_ffn_weighted_mid", block: 256, launcher: ds4Launch(ffnGo, "cudaDSparkFFN.encodeRows")},
+				{entry: "ds4_dspark_ffn_q2_mmq", block: 32, launcher: ds4Launch(ffnGo, "cudaDSparkFFN.encodeRows")},
+				{entry: "ds4_dspark_ffn_copy", block: 256, launcher: ds4Launch(ffnGo, "cudaDSparkFFN.encodeRows")},
+				{entry: "ds4_dspark_ffn_q8_mmq", block: 32, launcher: ds4Launch(ffnGo, "cudaDSparkFFN.encodeRows")},
+				{entry: "ds4_dspark_ffn_sum", block: 256, launcher: ds4Launch(ffnGo, "cudaDSparkFFN.encodeRows")},
+			},
+			exceptions: exceptionsOn([]string{"sm_90"}, exception{
+				frame: 32,
+				why:   "CUDA 13.5 allocates a local frame for the Hopper IQ2 path with zero register spills",
+			}, "ds4_dspark_ffn_iq2_mmq"),
+		},
 	}
 }
 
@@ -624,12 +713,12 @@ var ds4Sites = map[string]site{
 	ds4 + "/cuda_attention_hmma.cu":           {n: 5, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_compressed.cu":               {n: 25, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_dense_d2r.cu":                {n: 3, units: []string{"ds4-min/math"}},
-	ds4 + "/cuda_dspark_attention.cu":         {n: 3, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
-	ds4 + "/cuda_dspark_dense.cu":             {n: 1, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
-	ds4 + "/cuda_dspark_features.cu":          {n: 1, skip: ds4Dead("newCUDADSparkFeatures", "dspark_cuda_features_linux.go:70")},
-	ds4 + "/cuda_dspark_ffn.cu":               {n: 7, skip: ds4Dead("newCUDADSparkFFN", "dspark_cuda_ffn_linux.go:91")},
-	ds4 + "/cuda_dspark_head.cu":              {n: 4, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
-	ds4 + "/cuda_dspark_input.cu":             {n: 1, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
+	ds4 + "/cuda_dspark_attention.cu":         {n: 3, units: []string{"ds4-min/dspark-math"}},
+	ds4 + "/cuda_dspark_dense.cu":             {n: 1, units: []string{"ds4-min/dspark-math"}},
+	ds4 + "/cuda_dspark_features.cu":          {n: 1, units: []string{"ds4-min/dspark-features"}},
+	ds4 + "/cuda_dspark_ffn.cu":               {n: 7, units: []string{"ds4-min/dspark-ffn"}},
+	ds4 + "/cuda_dspark_head.cu":              {n: 4, units: []string{"ds4-min/dspark-math"}},
+	ds4 + "/cuda_dspark_input.cu":             {n: 1, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_experts.cu":                  {n: 5, units: []string{"ds4-min/streaming-experts", "ds4-min/math"}},
 	ds4 + "/cuda_experts_address.cu":          {n: 2, units: []string{"ds4-min/streaming-experts"}},
 	ds4 + "/cuda_experts_gather.cu":           {n: 6, units: []string{"ds4-min/math"}},

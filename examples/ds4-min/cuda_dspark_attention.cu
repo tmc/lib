@@ -1,4 +1,3 @@
-#include <math.h>
 #include <cuda_fp16.h>
 
 // E4M3FN nearest-even round trip, including the finite exponent-15 values.

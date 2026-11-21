@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
@@ -14,6 +15,9 @@ import (
 
 //go:embed cuda_dspark_ffn.cu
 var cudaDSparkFFNSource string
+
+// The two IQ2 lookup tables precede the first helper in cuda_experts.cu.
+const cudaDSparkIQ2TableEnd = "__device__ float ds4_iq2_block_f32("
 
 // cudaDSparkFFN is request-private, single-stream scratch. Its owner must
 // synchronize before close and must keep resident support weights alive.
@@ -48,7 +52,11 @@ func newCUDADSparkFFN(device *cuda.Device) (_ *cudaDSparkFFN, err error) {
 			err = s.finishConstruction(err)
 		}
 	}()
-	const floatCount = 8192 + 5*256 + 256 + 30 + 3*30*2048 + 30*4096 + 2*5*2048 + 5*4096 + 4096 + 5*4096 + 5*2048
+	// Every sub-slice in s.floats must start on a 16-byte (4-float) boundary so
+	// float4 loads in ds4_dspark_ffn_quant_d2s6 (s.mid) and encodeQuantMMQ
+	// (s.norms, s.sharedMid) never fault with CUDA_ERROR_MISALIGNED_ADDRESS.
+	// weights is 30 floats; pad to 32 floats (128 bytes) before subsequent slices.
+	const floatCount = 8192 + 5*256 + 256 + 32 + 3*30*2048 + 30*4096 + 2*5*2048 + 5*4096 + 4096 + 5*4096 + 5*2048
 	err = s.acquire(func() (func() error, error) {
 		var e error
 		s.floats, e = cuda.Alloc[float32](device, floatCount)
@@ -58,7 +66,11 @@ func newCUDADSparkFFN(device *cuda.Device) (_ *cudaDSparkFFN, err error) {
 		return nil, err
 	}
 	at := 0
-	take := func(n int) cuda.Slice[float32] { v := s.floats.Slice(at, at+n); at += n; return v }
+	take := func(n int) cuda.Slice[float32] {
+		v := s.floats.Slice(at, at+n)
+		at = (at + n + 3) &^ 3
+		return v
+	}
 	s.pre, s.logits, s.scores, s.weights = take(8192), take(5*256), take(256), take(30)
 	s.gate, s.up, s.down, s.mid = take(30*2048), take(30*2048), take(30*4096), take(30*2048)
 	s.sharedGate, s.sharedUp, s.sharedOut, s.sum = take(5*2048), take(5*2048), take(5*4096), take(4096)
@@ -85,8 +97,11 @@ func newCUDADSparkFFN(device *cuda.Device) (_ *cudaDSparkFFN, err error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := append(cudaMathHeaderOptions(), nvrtc.WithName("cuda_dspark_ffn.cu"), nvrtc.WithDeviceArch(device))
-	program, err := nvrtc.Compile(cudaMathCompilationSource()+cudaDSparkFFNSource, opts...)
+	tables, _, ok := strings.Cut(cudaExpertSource, cudaDSparkIQ2TableEnd)
+	if !ok {
+		return nil, errors.New("dspark ffn: missing IQ2 table boundary")
+	}
+	program, err := nvrtc.Compile(tables+cudaDSparkFFNSource, nvrtc.WithName("cuda_dspark_ffn.cu"), nvrtc.WithDeviceArch(device))
 	if err != nil {
 		return nil, err
 	}

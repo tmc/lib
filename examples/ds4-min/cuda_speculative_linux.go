@@ -92,7 +92,7 @@ func (v *cudaSpeculativeVerifier) Snapshot() (dsv4.Snapshot, error) {
 	if v.closed {
 		return nil, dsv4.ErrClosed
 	}
-	return v.state.Snapshot()
+	return v.state.snapshotForRestore()
 }
 
 func (v *cudaSpeculativeVerifier) Restore(snapshot dsv4.Snapshot) error {
@@ -136,7 +136,7 @@ func (v *cudaSpeculativeVerifier) VerifyBatch(seed int, drafts []int, pos int) (
 			return nil, err
 		}
 	}
-	frontier, err := v.state.Snapshot()
+	frontier, err := v.state.snapshotForRestore()
 	if err != nil {
 		return nil, fmt.Errorf("cuda speculative verifier snapshot: %w", err)
 	}

@@ -36,6 +36,10 @@ with explicit -backend cpu; GPU execution is not implemented for that family.
         GPU duty cycle percentage, 1..100 (default 100)
   -model string
         path to the pinned GGUF model (required)
+  -dspark-model string
+        path to the DSpark speculative decoding support GGUF (CUDA backend)
+  -dspark-draft-tokens int
+        maximum DSpark draft tokens per verification cycle, 1..8 (default 5)
   -inspect
         print a backend-free GGUF summary and exit
   -interactive
@@ -164,6 +168,8 @@ type config struct {
 	evalArtifactsDir  string
 	evalOutput        *os.File
 	model             string
+	dsparkModel       string
+	dsparkDraftTokens int
 	inspect           bool
 	interactive       bool
 	backend           string
@@ -344,6 +350,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	var dsparkCtrl *dsparkCLIController
+	if cfg.dsparkModel != "" {
+		dsparkCtrl, err = openDSparkCLIController(b, cfg, stderr)
+		if err != nil {
+			return err
+		}
+		defer func() { err = finishBackendCleanup(err, dsparkCtrl) }()
+	}
 	if err := configurePrefillChunk(s.backend, cfg.prefillChunk); err != nil {
 		return err
 	}
@@ -484,11 +498,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	if greedyFast {
 		nextGreedyID = sampler.Argmax(s.logits)
 	}
+	var dsparkStats dsparkRunStats
 	decodeStart := time.Now()
 	if err := cfg.beginProfilerRange(profilerPhaseGeneration); err != nil {
 		return err
 	}
 	if err := tracePhase(levelPhase, "generation", func() error {
+		if dsparkCtrl != nil {
+			var specErr error
+			generated, generatedIDs, dsparkStats, specErr = runSpeculativeDecode(
+				s, dsparkCtrl, cfg, tok, smp, &rng, transcript, &text, stdout, stderr,
+			)
+			return specErr
+		}
 		for step := range cfg.tokens {
 			if cfg.decodeLogitsDir != "" {
 				if err := dumpDecodeLogits(cfg.decodeLogitsDir, step, s.logits); err != nil {
@@ -622,6 +644,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	}
 	fmt.Fprintf(stderr, "ds4-min: prefill: %.2f t/s, generation: %.2f t/s\n",
 		rate(len(prompt), prefill), rate(generated, decode))
+	if dsparkCtrl != nil {
+		fmt.Fprintf(stderr, "ds4-min: dspark: cycles=%d drafted=%d accepted=%d declined=%d accept_rate=%.1f%% avg_accepted=%.2f effective=%.2f t/s\n",
+			dsparkStats.Cycles, dsparkStats.Drafted, dsparkStats.Accepted, dsparkStats.Declined,
+			dsparkStats.AcceptRate()*100, dsparkStats.AvgAccepted(), rate(generated, decode))
+	}
 	// Last thing before the process unwinds: the context is still alive, all
 	// device work is done, and every NVTX range is closed, so a flush here
 	// costs nothing and loses nothing.
@@ -647,6 +674,8 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 	fs.IntVar(&cfg.context, "ctx", 4096, "session context length")
 	fs.IntVar(&cfg.power, "power", 100, "GPU duty cycle percentage, 1..100")
 	fs.StringVar(&cfg.model, "model", "", "path to model")
+	fs.StringVar(&cfg.dsparkModel, "dspark-model", "", "path to DSpark speculative decoding support GGUF")
+	fs.IntVar(&cfg.dsparkDraftTokens, "dspark-draft-tokens", defaultDSparkDraftTokens, "maximum DSpark draft tokens per verification cycle")
 	fs.BoolVar(&cfg.inspect, "inspect", false, "print a backend-free GGUF summary and exit")
 	fs.BoolVar(&cfg.interactive, "interactive", false, "read one chat message per line")
 	fs.StringVar(&cfg.perplexityFile, "perplexity-file", "", "score raw text token perplexity and exit")
@@ -915,6 +944,9 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 		return config{}, err
 	}
 	if err := cfg.streaming.validate(backend); err != nil {
+		return config{}, err
+	}
+	if err := validateDSparkCLIConfig(cfg, set["dspark-draft-tokens"]); err != nil {
 		return config{}, err
 	}
 	switch {
