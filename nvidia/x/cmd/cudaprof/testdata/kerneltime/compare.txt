@@ -18,7 +18,7 @@ Validity:
   LivenessControls: 1 passed, 0 failed (zero_record_drops)
   Overhead:         external-posthoc
   Contention:       uncontended (host_cpu=clean)
-  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)
 
                            ns  base  target  delta
                        window  8000    8000     +0

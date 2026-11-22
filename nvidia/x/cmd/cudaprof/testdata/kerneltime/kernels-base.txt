@@ -4,7 +4,7 @@ Validity:
   LivenessControls: 1 passed, 0 failed (zero_record_drops)
   Overhead:         external-posthoc
   Contention:       uncontended (host_cpu=clean)
-  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)
 note: the most launched kernel, saxpy (5 launches), ranks 2 of 3 by summed time; -sort launches ranks by launch count.
 ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.
 mean, median, p90, min, max: duration of one launch. For a fast kernel read the median.

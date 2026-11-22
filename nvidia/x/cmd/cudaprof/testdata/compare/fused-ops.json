@@ -22,7 +22,7 @@
 			"throttle_reasons_bitmask": 0,
 			"sw_power_cap": false,
 			"hw_thermal_slowdown": false,
-			"status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+			"status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)"
 		}
 	},
 	"base": {

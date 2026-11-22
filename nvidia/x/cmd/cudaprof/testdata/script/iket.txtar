@@ -500,7 +500,7 @@ Validity:
   LivenessControls: 2 passed, 0 failed (iket_launches_present, iket_dag_validated)
   Overhead:         external-posthoc
   Contention:       uncontended (host_cpu=clean)
-  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)
 REGION     RANGES  MARKERS  MIN_NS  P50_NS  MAX_NS  TOTAL_NS
 load_gmem  1       0        500     500     500     500
 mma_main   1       0        600     600     600     600
@@ -522,7 +522,7 @@ Validity:
   LivenessControls: 2 passed, 0 failed (iket_launches_present, iket_dag_validated)
   Overhead:         external-posthoc
   Contention:       uncontended (host_cpu=clean)
-  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)
 REGION     RANGES  MARKERS  MIN_NS  P50_NS  MAX_NS  TOTAL_NS
 load_gmem  1       0        500     500     500     500
 mma_main   1       0        600     600     600     600

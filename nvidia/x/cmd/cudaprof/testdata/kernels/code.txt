@@ -4,7 +4,7 @@ Validity:
   LivenessControls: 1 passed, 0 failed (zero_record_drops)
   Overhead:         external-posthoc
   Contention:       uncontended (host_cpu=clean)
-  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)
 note: blk/SM is computed for sm_121, the architecture the module images were built for; the capture does not record its device, and a later device of the family runs the same images. Name the device with -arch.
 note: the most launched kernel, gemv (4 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count.
 ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.

@@ -5,7 +5,7 @@ Validity:
   LivenessControls: 0 passed, 0 failed
   Overhead:         external-posthoc
   Contention:       uncontended (host_cpu=clean)
-  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)
 note: graph node overlap is given per replay only, not per edge: graph node kernels do not identify their node: record 15 of capture.journal, graph 5, has no node id
 note: 6 device record(s) lie outside the selected window and are not counted.
 note: 1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps: they did not run the same number of times in every step.
