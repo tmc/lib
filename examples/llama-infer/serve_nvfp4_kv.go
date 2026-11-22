@@ -106,6 +106,11 @@ func checkServeNVFP4Shape(cfg ModelConfig) error {
 	if group < 1 || group > 8 {
 		return fmt.Errorf("nvfp4 kv requires query group in 1..8, got %d", group)
 	}
+	// The NVFP4 RoPE-and-commit kernel ropes and quantizes raw key heads;
+	// it has no QK-norm, so a qk_norm model would run without it.
+	if cfg.QKNorm {
+		return fmt.Errorf("nvfp4 kv: qk_norm is not implemented; serve qk_norm models with the bfloat16 kv cache")
+	}
 	return nil
 }
 

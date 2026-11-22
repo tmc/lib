@@ -189,6 +189,15 @@ func TestNVFP4KVRefusals(t *testing.T) {
 		if err := checkServeNVFP4Shape(badGroup); err == nil {
 			t.Error("group=16 accepted, want error")
 		}
+		// Qwen3-4B's geometry is supported; its QK-norm is not.
+		qkNorm := ModelConfig{NumAttentionHeads: 32, NumKeyValueHeads: 8, HiddenSize: 2560, ExplicitHeadDim: 128}
+		if err := checkServeNVFP4Shape(qkNorm); err != nil {
+			t.Errorf("qwen3-4b geometry rejected: %v", err)
+		}
+		qkNorm.QKNorm = true
+		if err := checkServeNVFP4Shape(qkNorm); err == nil || !strings.Contains(err.Error(), "qk_norm") {
+			t.Errorf("qk_norm with nvfp4 kv: err = %v, want a qk_norm error", err)
+		}
 		if err := checkServeNVFP4ComputeCapability(12, 1); err != nil {
 			t.Errorf("sm_121 rejected: %v", err)
 		}
