@@ -86,7 +86,6 @@ func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
 		return
 	}
 	apis := timeline.APIRecords(cap)
-	graphReplays := capturedGraphReplays(cap)
 	seenDutyUnmeasured := make(map[uint32]bool)
 
 	streams := make([]uint32, 0, len(streamEvents))
@@ -101,13 +100,25 @@ func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
 			continue
 		}
 
-		// Stream-wide micro-kernel telemetry (< 10 µs)
+		// Graph nodes share a host launch. Older journals may only
+		// identify those nodes by their shared launch correlation.
+		correlations := make(map[uint32]int)
+		for _, ev := range events {
+			if ev.Correlation != 0 && (ev.Subtype == "" || strings.EqualFold(ev.Subtype, "kernel")) {
+				correlations[ev.Correlation]++
+			}
+		}
+		directKernel := func(ev timeline.Event) bool {
+			return ev.GraphID == 0 && correlations[ev.Correlation] <= 1 &&
+				(ev.Subtype == "" || strings.EqualFold(ev.Subtype, "kernel"))
+		}
+
+		// Stream-wide direct micro-kernel telemetry (< 10 µs)
 		var streamMicroCount int
 		var streamMicroTotalNs uint64
 		streamMicroKernelCounts := make(map[string]int)
 		for _, ev := range events {
-			sub := strings.ToLower(ev.Subtype)
-			if (sub == "kernel" || sub == "") && ev.DurationNs < microKernelMedianNs && ev.DurationNs > 0 {
+			if directKernel(ev) && ev.DurationNs < microKernelMedianNs && ev.DurationNs > 0 {
 				streamMicroCount++
 				streamMicroTotalNs += ev.DurationNs
 				streamMicroKernelCounts[cleanKernelName(ev.Name)]++
@@ -189,9 +200,6 @@ func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
 							evLevel = EvidenceObserved
 							finding = fmt.Sprintf("Driver submission overhead dominates short kernel execution: %s, its kernels occupy only %.1f%% of the sequence device span (< %.0f%%), and %d of %d measured launches (%.1f%%) began only after the preceding kernel had already finished", detail, duty, lowDutyCyclePct, behind, measured, float64(behind)*100.0/float64(measured))
 							rec = "Capture sequence into a CUDA Graph (cudaGraphLaunch) to eliminate host submission latency."
-							if graphReplays > 0 {
-								rec = "This sequence already runs as a CUDA graph replay, so submission latency is not removable by graph capture; look for host work between replays."
-							}
 						} else if measured > 0 {
 							finding = fmt.Sprintf("Low GPU duty cycle across a short-kernel sequence: %s and its kernels occupy only %.1f%% of the sequence device span (< %.0f%%), but only %d of %d measured launches began after the preceding kernel had finished, so the host was not behind the device for most of the sequence", detail, duty, lowDutyCyclePct, behind, measured)
 							rec = "Idle device time here is not explained by host launch submission; look for stream dependencies, synchronization, or concurrent work on other streams."
@@ -218,11 +226,12 @@ func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
 			sub := strings.ToLower(ev.Subtype)
 			nameLower := strings.ToLower(ev.Name)
 			if sub == "memcpy" || strings.Contains(nameLower, "memcpy") ||
-				sub == "synchronization" || sub == "sync" || strings.Contains(nameLower, "synchroniz") {
+				sub == "synchronization" || sub == "sync" || strings.Contains(nameLower, "synchroniz") ||
+				ev.GraphID != 0 || sub == "graph_trace" || correlations[ev.Correlation] > 1 {
 				checkGraphCandidate()
 				continue
 			}
-			if sub == "kernel" || sub == "" {
+			if directKernel(ev) {
 				kernelSeq = append(kernelSeq, ev)
 			}
 		}
@@ -235,8 +244,7 @@ func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
 		var curRun int
 		var curK string
 		for _, ev := range events {
-			sub := strings.ToLower(ev.Subtype)
-			if sub == "kernel" || sub == "" {
+			if directKernel(ev) {
 				kClean := cleanKernelName(ev.Name)
 				if kClean == curK {
 					curRun++

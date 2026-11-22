@@ -1018,3 +1018,65 @@ func TestUncorrelatedLaunchesAreNotAbsentOnes(t *testing.T) {
 		t.Errorf("no records and no recommendation to capture them: %q", rec)
 	}
 }
+
+func TestAdviceGraphReplayIsNotHostLoop(t *testing.T) {
+	for _, mode := range []string{"identified", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			var samples []*profile.Sample
+			apiStarts := make(map[int]uint64)
+			for i := range 64 {
+				start := uint64(100_000 + i*5_000)
+				corr := i/4 + 1
+				s := microKernelSample("replayed_gemv", 1, start, start+2_000, corr)
+				if mode == "identified" {
+					s.NumLabel["graph_id"] = []int64{7}
+				}
+				if i%4 == 0 {
+					apiStarts[corr] = start - 300
+				}
+				samples = append(samples, s)
+			}
+			cap := &obsprofcore.Capture{
+				Profile: &profile.Profile{Sample: samples},
+				Files:   map[string][]byte{"capture-status.json": apiRecordsFile(t, apiStarts)},
+			}
+			var report Report
+			auditStreamKernelSequences(cap, &report)
+			for _, item := range report.Items {
+				switch item.Rule {
+				case "host-loop", "short-sequence", "unmeasured-sequence":
+					t.Errorf("graph nodes reported as direct dispatch: %s", item.Finding)
+				}
+			}
+		})
+	}
+}
+
+func TestAdviceMixedCaptureKeepsDirectGraphCandidate(t *testing.T) {
+	var samples []*profile.Sample
+	apiStarts := make(map[int]uint64)
+	for i := range 6 {
+		start := uint64(100_000 + i*10_000)
+		samples = append(samples, microKernelSample("direct", 1, start, start+2_000, i+1))
+		apiStarts[i+1] = start - 200
+	}
+	node := microKernelSample("replayed", 2, 200_000, 202_000, 7)
+	node.NumLabel["graph_id"] = []int64{9}
+	samples = append(samples, node)
+	cap := &obsprofcore.Capture{
+		Profile: &profile.Profile{Sample: samples},
+		Files:   map[string][]byte{"capture-status.json": apiRecordsFile(t, apiStarts)},
+	}
+	var report Report
+	auditStreamKernelSequences(cap, &report)
+	for _, item := range report.Items {
+		if item.Rule != "short-sequence" {
+			continue
+		}
+		if item.Severity != SeverityCost || !strings.Contains(item.ActionableRecommendation, "Capture sequence into a CUDA Graph") {
+			t.Fatalf("direct sequence got inappropriate advice: %+v", item)
+		}
+		return
+	}
+	t.Fatal("no graph candidate for known direct launches")
+}
