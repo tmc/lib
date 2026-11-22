@@ -16,6 +16,10 @@
 // baseline and candidate identities are supplied; HostEmu-only runs never
 // fabricate one.
 //
+// Set -receipt-nvcc to compile both device artifacts offline for the
+// structured launch in -fixture. The resulting receipt records the static
+// contract check and leaves device parity and timing unmeasured.
+//
 // # Flags
 //
 //	-seed <path.txtar>       seed virtual workspace archive
@@ -23,6 +27,8 @@
 //	-writable <comma-list>   virtual paths agents are allowed to edit
 //	-lock-entries <list>     comma-separated CUDA __global__ entry names with locked signatures
 //	-fixture <path.json>     JSON fixture spec for HostEmu correctness checks
+//	-receipt-nvcc <path>     offline nvcc command for device receipt emission
+//	-receipt-arch <sm>       offline device receipt cubin target (default sm_90)
 //	-profile <path.json>     validated cudaprof/advise report JSON attached with provenance
 //	-lsp-addr <addr>         optional loopback tcp or unix cudalsp daemon socket for LSP tools
 //	-out-dir <dir>           server-owned output directory for iter-NNN.txtar and latest.txtar

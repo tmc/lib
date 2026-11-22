@@ -61,6 +61,41 @@ func TestFixtureDeviceLaunch(t *testing.T) {
 	}
 }
 
+func TestFixtureDeviceGridBounds(t *testing.T) {
+	tests := []struct {
+		name      string
+		grid      [3]int64
+		wantValid bool
+	}{
+		{"maximum grid", [3]int64{1<<31 - 1, 65535, 65535}, true},
+		{"x exceeds maximum", [3]int64{1 << 31, 1, 1}, false},
+		{"y exceeds maximum", [3]int64{1, 65536, 1}, false},
+		{"z exceeds maximum", [3]int64{1, 1, 65536}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := &FixtureConfig{Entry: "add"}
+			for i, dim := range tt.grid {
+				if int64(int(dim)) != dim {
+					t.Skip("grid dimension cannot be represented by fixture int")
+				}
+				fixture.Grid[i] = int(dim)
+			}
+			launch, err := fixtureDeviceLaunch(fixture, fixture.Entry)
+			if !tt.wantValid {
+				if err == nil || err.Error() != "fixture grid exceeds the CUDA launch bounds" {
+					t.Fatalf("fixtureDeviceLaunch accepted invalid grid %v or returned an unrelated error: %v", tt.grid, err)
+				}
+				return
+			}
+			want := [3]uint32{uint32(tt.grid[0]), uint32(tt.grid[1]), uint32(tt.grid[2])}
+			if err != nil || launch.Grid.Dims != want {
+				t.Fatalf("grid = %v, err = %v, want %v", launch.Grid.Dims, err, want)
+			}
+		})
+	}
+}
+
 func TestDeviceReceiptSnapshotLifecycle(t *testing.T) {
 	seed := &txtar.Archive{Files: []txtar.File{
 		{Name: "kernel.cu", Data: []byte("old\n")},

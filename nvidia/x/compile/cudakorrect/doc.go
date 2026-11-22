@@ -13,7 +13,7 @@
 //     [hostemu.Run] against frozen inputs and reference outputs. Every output
 //     buffer is prefilled with NaN/sentinel bytes ([hostemu.Poison]) before
 //     launch so unwritten elements fail explicitly.
-//  3. Equiv ([RunEquiv]): optional bounded SASS bisimulation via
+//  3. Equiv ([StageEquiv]): optional bounded SASS bisimulation via
 //     [sass.CompareEquiv], abstaining as unknown on unmodeled side effects.
 //  4. Oracle ([OracleFunc]): an optional external or native GPU oracle hook
 //     such as a [hotswap] fixture runner.

@@ -182,10 +182,8 @@ func fixtureDeviceLaunch(fixture *FixtureConfig, entry string) (receipt.LaunchCo
 	}
 	gx, gy, gz := normDim(fixture.Grid, [3]int{1, 1, 1})
 	bx, by, bz := normDim(fixture.Block, [3]int{32, 1, 1})
-	for _, dim := range []int{gx, gy, gz, bx, by, bz} {
-		if dim <= 0 || uint64(dim) > uint64(^uint32(0)) {
-			return launch, errors.New("fixture launch dimension exceeds the device ABI range")
-		}
+	if gx > 1<<31-1 || gy > 65535 || gz > 65535 {
+		return launch, errors.New("fixture grid exceeds the CUDA launch bounds")
 	}
 	if bx > 1024 || by > 1024 || bz > 64 || bx*by*bz > 1024 {
 		return launch, errors.New("fixture block exceeds the CUDA launch bounds")
