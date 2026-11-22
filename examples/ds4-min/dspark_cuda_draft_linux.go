@@ -37,9 +37,11 @@ func newCUDADSparkSpeculator(backend *cudaStateAdapter, target *cudaRequestState
 	}
 	createdFeatures := false
 	if target.dspark == nil {
-		if _, err := newCUDADSparkFeatures(target, weights.model); err != nil {
+		features, err := newCUDADSparkFeatures(target, weights.model)
+		if err != nil {
 			return nil, nil, err
 		}
+		features.history.captureIdentity = os.Getenv("DS4_CUDA_DSPARK_TRUSTED_KV_REUSE") == "1"
 		createdFeatures = true
 	} else if !target.dspark.bound() || target.dspark.modelSHA != weights.model.sha256 {
 		return nil, nil, fmt.Errorf("cuda dspark scheduler: foreign support capture")

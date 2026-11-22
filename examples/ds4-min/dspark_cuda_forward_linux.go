@@ -26,6 +26,7 @@ type cudaDSparkForward struct {
 	closed, failed                        bool
 	trustedJournal                        *dsparkFeatureJournal
 	trustedPositions                      []int
+	trustedCaptures                       []*dsparkFeatureCapture
 }
 
 func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) (_ *cudaDSparkForward, err error) {
@@ -43,6 +44,9 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 	}()
 	s.trustedPositions = make([]int, s.capacity)
 	s.arena = cuda.NewArena(weights.device)
+	if f := target.dspark; f != nil && f.history != nil && f.history.captureIdentity {
+		s.trustedCaptures = make([]*dsparkFeatureCapture, s.capacity)
+	}
 	take := func(name string, n int) cuda.Slice[float32] {
 		return cuda.AllocIn[float32](s.arena, "dspark-"+name, n)
 	}
@@ -83,8 +87,8 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 }
 
 // encodeTrusted projects committed target features into the support KV ring.
-// Appends preserve earlier rows of a journal. Restoring or resetting replaces
-// the journal, so its old projections must be rebuilt even at the same position.
+// Appends preserve earlier rows of a journal. Reuse across a restored
+// journal requires the identity of the captured feature bytes in every slot.
 func (s *cudaDSparkForward) encodeTrusted(position int) (start, count int, err error) {
 	f, r, w := s.target.dspark, s.target.runtime, s.weights
 	if f == nil || f.history == nil || f.history.journal == nil || !f.bound() || !f.published || f.position != position || f.modelSHA != w.model.sha256 {
@@ -106,7 +110,19 @@ func (s *cudaDSparkForward) encodeTrusted(position int) (start, count int, err e
 	}
 	for row := start; row < position; row++ {
 		slot := row % s.capacity
-		if s.trustedPositions[slot] == row+1 {
+		var capture *dsparkFeatureCapture
+		if s.trustedCaptures != nil {
+			trusted, err := journal.row(row, journal.epoch)
+			if err != nil {
+				return 0, 0, err
+			}
+			capture = trusted.capture
+			if capture != nil && capture == s.trustedCaptures[slot] {
+				s.trustedPositions[slot] = row + 1
+				continue
+			}
+		}
+		if capture == nil && s.trustedPositions[slot] == row+1 {
 			continue
 		}
 		features, err := f.history.row(row)
@@ -139,6 +155,9 @@ func (s *cudaDSparkForward) encodeTrusted(position int) (start, count int, err e
 			}
 		}
 		s.trustedPositions[slot] = row + 1
+		if s.trustedCaptures != nil {
+			s.trustedCaptures[slot] = capture
+		}
 	}
 	return start, count, nil
 }
@@ -168,7 +187,11 @@ func (s *cudaDSparkForward) proposal(seed, count int, threshold float32) (tokens
 	}
 	// The draft overwrites these ring slots, including on a wrapped window.
 	for row := position; row <= position+w.model.block; row++ {
-		s.trustedPositions[row%s.capacity] = 0
+		slot := row % s.capacity
+		s.trustedPositions[slot] = 0
+		if s.trustedCaptures != nil {
+			s.trustedCaptures[slot] = nil
+		}
 	}
 	for stage := range s.cache {
 		if err := w.encodeStageQKV(r, stage, position, s.input, s.hcWork, s.qLow, s.query, s.kv); err != nil {

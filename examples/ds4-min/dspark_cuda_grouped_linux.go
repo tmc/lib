@@ -102,9 +102,9 @@ func (f *cudaDSparkFeatures) sealGrouped() error {
 	if status[0] != 0 {
 		return fmt.Errorf("cuda dspark grouped: nonfinite selected feature")
 	}
-	g := f.grouped
+	g, h := f.grouped, f.history
 	for row, token := range g.tokens {
-		if err := f.history.journal.append(g.start+row, token, f.history.journal.epoch); err != nil {
+		if err := h.journal.appendCapture(g.start+row, token, h.journal.epoch, h.captureIdentity); err != nil {
 			return err
 		}
 	}

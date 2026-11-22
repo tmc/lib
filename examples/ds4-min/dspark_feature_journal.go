@@ -22,7 +22,11 @@ type dsparkFeatureRow struct {
 	token    int
 	prefix   [32]byte
 	epoch    uint64
+	capture  *dsparkFeatureCapture
 }
+
+// A capture identifies bytes in process. A portable snapshot never carries it.
+type dsparkFeatureCapture struct{ _ byte }
 
 func dsparkFeatureJournalShape(context, block, layers, width int) (rows, values int, err error) {
 	if context < 1 || block < 1 || layers < 1 || width < 1 || block > context {
@@ -68,6 +72,18 @@ func (j *dsparkFeatureJournal) append(position, token int, epoch uint64) error {
 	}
 	j.rows[position%len(j.rows)] = dsparkFeatureRow{position: position, token: token, prefix: prefix, epoch: epoch}
 	j.prefix, j.frontier = prefix, position+1
+	return nil
+}
+
+// appendCapture follows completed CUDA writes. Equal token history is not
+// evidence of equal feature bytes, so each capture gets a separate identity.
+func (j *dsparkFeatureJournal) appendCapture(position, token int, epoch uint64, identify bool) error {
+	if err := j.append(position, token, epoch); err != nil {
+		return err
+	}
+	if identify {
+		j.rows[position%len(j.rows)].capture = new(dsparkFeatureCapture)
+	}
 	return nil
 }
 

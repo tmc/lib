@@ -16,6 +16,10 @@ type cudaDSparkHistory struct {
 	values  cuda.Slice[float32]
 	journal *dsparkFeatureJournal
 	width   int
+
+	// This is fixed when the feature history binds to its request. Reset and
+	// restore replace the journal while the history retains the request option.
+	captureIdentity bool
 }
 
 func newCUDADSparkHistory(f *cudaDSparkFeatures, block int) (*cudaDSparkHistory, error) {
@@ -55,7 +59,7 @@ func (h *cudaDSparkHistory) record(f *cudaDSparkFeatures) error {
 	if err := syncStream(f.r.stream()); err != nil {
 		return err
 	}
-	return h.journal.append(f.position, f.token, h.journal.epoch)
+	return h.journal.appendCapture(f.position, f.token, h.journal.epoch, h.captureIdentity)
 }
 
 func (h *cudaDSparkHistory) row(position int) (cuda.Slice[float32], error) {
