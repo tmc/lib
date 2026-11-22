@@ -872,6 +872,24 @@ func TestVerifyTamperMatrix(t *testing.T) {
 		}
 	})
 
+	// A flushed re-timing that failed post-timing parity disagrees on the
+	// parity check alone: its L2 evidence is real and agrees.
+	t.Run("FlushedRetimedPostParityFailed", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		flushed(r.Timing)
+		r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*r.Timing)
+		run := matchingRunner(r, false)
+		run.timObs.PostParity = &receipt.PostParity{Checked: 25, Passed: 24}
+		rep, err := receipt.Verify(ctx, r, base, cand, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "timing.post_parity") || hasFailedField(rep, "timing.l2") ||
+			hasFailedField(rep, "timing.persistence_reset") {
+			t.Fatalf("want disagreement on timing.post_parity only, got %+v", rep.Fields)
+		}
+	})
+
 	t.Run("RetimedWithoutPostParity", func(t *testing.T) {
 		r, base, cand := sampleValidReceipt()
 		run := matchingRunner(r, false)

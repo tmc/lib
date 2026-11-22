@@ -378,7 +378,9 @@ type PairedTimingResult struct {
 	Timing      receipt.Timing
 	Device      DeviceInfo
 	// PostParity is set once timing ran, including when a post-timing
-	// parity check failed and Timing is empty.
+	// parity check failed. Timing then records only what ran: the
+	// configuration, the L2 mode and its evidence, the persistence reset
+	// and PostParity, with no statistics and a FAIL verdict.
 	PostParity *receipt.PostParity
 	BaseGBps   float64
 	CandGBps   float64
@@ -664,9 +666,21 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		}
 	}
 	scrubs := 0
-	prepareLaunch := func(scratch cuda.Slice[uint8]) error {
+	// prepareLaunch readies one timed launch outside the timed interval:
+	// it zeroes that side's scratch and, when fill is set, NaN-fills out.
+	// Every launch of both sides fills out, so a kernel cannot tell a
+	// parity-checked launch from any other by looking at out, and both
+	// sides see the same memory traffic.
+	prepareLaunch := func(scratch cuda.Slice[uint8], fill bool) error {
 		if err := scratch.MemsetAsync(0, stream); err != nil {
 			return err
+		}
+		if fill {
+			if err := dev.WithContext(func() error {
+				return out.Ptr().MemsetD32Async(0x7fc00000, uint(n), stream.Raw())
+			}); err != nil {
+				return fmt.Errorf("NaN-fill out: %w", err)
+			}
 		}
 		if !cfg.keepPersistence {
 			if err := resetL2Persistence(dev); err != nil {
@@ -691,8 +705,8 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 	}
 	defer func() { _ = endEv.Close() }()
 
-	timeOne := func(fn driver.Function, grid [3]uint32, lc receipt.LaunchContract, args []any, scratch cuda.Slice[uint8]) (time.Duration, error) {
-		if err := prepareLaunch(scratch); err != nil {
+	timeOne := func(fn driver.Function, grid [3]uint32, lc receipt.LaunchContract, args []any, scratch cuda.Slice[uint8], fill bool) (time.Duration, error) {
+		if err := prepareLaunch(scratch, fill); err != nil {
 			return 0, err
 		}
 		if err := startEv.Record(stream); err != nil {
@@ -710,11 +724,13 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		return endEv.ElapsedSince(startEv)
 	}
 
-	// Post-timing parity: randomly chosen timed candidate launches have
-	// out NaN-filled before the launch and compared after it. The choice is
-	// drawn from crypto/rand, not from the seed, so a kernel cannot know
-	// which launches are checked; a candidate that computes correctly only
-	// on some launches is caught on each checked launch it skips.
+	// Post-timing parity: out is NaN-filled before every timed launch, and
+	// after randomly chosen timed candidate launches it is compared with the
+	// reference. The choice is drawn from crypto/rand, not from the seed,
+	// and checked launches are prepared exactly as the others, so a kernel
+	// cannot know which launches are checked; a candidate that computes
+	// correctly only on some launches is caught on each checked launch it
+	// skips.
 	checkAt, err := postParityLaunches(cfg.Rounds)
 	if err != nil {
 		return nil, err
@@ -727,15 +743,9 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 	}
 	var postFail parityFailure
 	timeCand := func(i int) (time.Duration, error) {
-		if !checkAt[i] {
-			return timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs, candScratch)
-		}
-		if err := out.CopyFromHost(nanFill); err != nil {
-			return 0, err
-		}
-		d, err := timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs, candScratch)
-		if err != nil {
-			return 0, err
+		d, err := timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs, candScratch, true)
+		if err != nil || !checkAt[i] {
+			return d, err
 		}
 		if err := out.CopyToHost(got); err != nil {
 			return 0, err
@@ -756,12 +766,12 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 	for i := range cfg.Rounds {
 		var db, dc time.Duration
 		if rng.IntN(2) == 0 {
-			if db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs, baseScratch); err == nil {
+			if db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs, baseScratch, true); err == nil {
 				dc, err = timeCand(i)
 			}
 		} else {
 			if dc, err = timeCand(i); err == nil {
-				db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs, baseScratch)
+				db, err = timeOne(baseFn.Raw(), baseGrid, cfg.BaseLaunch, baseArgs, baseScratch, true)
 			}
 		}
 		if err != nil {
@@ -782,8 +792,25 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		corr.Mismatches, corr.MaxULP, corr.MaxAbsDiff = postFail.mismatches, postFail.maxULP, postFail.maxAbsDiff
 		corr.Detail = fmt.Sprintf("post-timing parity: %d of %d checked timed launches failed; first: %s",
 			post.Checked-post.Passed, post.Checked, postFail.detail)
+		tim := receipt.Timing{
+			N:                cfg.N,
+			Warmup:           cfg.Warmup,
+			Rounds:           cfg.Rounds,
+			Seed:             cfg.Seed,
+			Threshold:        cfg.MinSpeedup,
+			DeviceName:       devInfo.Name,
+			DriverVersion:    devInfo.DriverVersion,
+			PersistenceReset: !cfg.keepPersistence,
+			PostParity:       &post,
+			Verdict:          receipt.Fail,
+			Detail:           corr.Detail,
+		}
+		if l2Mode == receipt.L2Flushed {
+			tim.L2, tim.L2Bytes, tim.L2ScrubBytes = receipt.L2Flushed, l2Bytes, scrubBytes
+		}
 		return &PairedTimingResult{
 			Correctness: corr,
+			Timing:      tim,
 			Device:      devInfo,
 			PostParity:  &post,
 			Reason:      "cand: " + corr.Detail,
@@ -832,6 +859,7 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		Correctness: corr,
 		Timing:      tim,
 		Device:      devInfo,
+		PostParity:  &post,
 		BaseGBps:    baseGBps,
 		CandGBps:    candGBps,
 		Reason:      reason,
@@ -1204,14 +1232,25 @@ func (vr VerifierRunner) RunTiming(ctx context.Context, r *receipt.Receipt, base
 	if err != nil {
 		return nil, err
 	}
-	if pt.Correctness.Verdict != receipt.Pass {
-		return &receipt.Timing{
-			L2:               r.Timing.L2,
-			PersistenceReset: true,
-			PostParity:       pt.PostParity,
-			Verdict:          receipt.Fail,
-			Detail:           pt.Reason,
-		}, nil
+	return timingObservation(pt)
+}
+
+// errNotTimed reports a re-timing that never started because the candidate
+// failed parity before timing.
+var errNotTimed = errors.New("re-timing not run: candidate failed parity before timing")
+
+// timingObservation returns the timing evidence of pt for [receipt.Verify].
+// A candidate that failed parity before timing has no timing evidence, so
+// it returns an error wrapping errNotTimed; one that failed post-timing
+// parity returns what ran, whose failed PostParity makes Verify disagree.
+// It never returns a zero Timing.
+func timingObservation(pt *PairedTimingResult) (*receipt.Timing, error) {
+	if pt.PostParity == nil {
+		if pt.Correctness.Verdict != receipt.Pass {
+			return nil, fmt.Errorf("%w: %s", errNotTimed, pt.Reason)
+		}
+		return nil, errors.New("re-timing returned no post-timing parity")
 	}
-	return &pt.Timing, nil
+	t := pt.Timing
+	return &t, nil
 }

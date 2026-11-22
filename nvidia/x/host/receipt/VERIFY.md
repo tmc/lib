@@ -111,9 +111,11 @@ The timer now:
   launch, outside the timed interval;
 - parity-checks `max(4, rounds/8)` timed candidate launches, chosen
   uniformly at random from a `crypto/rand` seed (not from the receipt's
-  `seed`, which the candidate's author knows): `out` is NaN-filled before
-  the launch, outside the timed interval, and compared bit for bit with the
-  reference after it;
+  `seed`, which the candidate's author knows), and compares `out` bit for
+  bit with the reference after each of them. `out` is NaN-filled before
+  every timed launch of both sides, outside the timed interval, so a checked
+  launch looks to the kernel like any other and both sides see the same
+  memory traffic;
 - records `timing.post_parity: {checked, passed}`. If any checked launch
   fails, the candidate is wrong: the receipt is FAIL at `device-parity`,
   with the failed launch's metrics, and has no timing section.
@@ -380,7 +382,9 @@ For the Lean model of the decision:
   effects outside `out` and scratch (a candidate that writes the input
   buffers or other memory).
 - That a timer recording `flushed` really scrubbed, or recording
-  `post_parity` really checked: the evidence fields are the timer's word. Re-timing checks the verdict in flushed mode on the
+  `post_parity` really checked: the evidence fields are the timer's word.
+  (kernelcheck's own timer is tested on a GB10: see
+  [L2 mode](#l2-mode).) Re-timing checks the verdict in flushed mode on the
   verifying machine; static mode checks only that the evidence is present.
 - Caches and state other than L2: L1, TLBs, instruction caches and clocks
   are not reset between launches.
@@ -410,7 +414,7 @@ For the Lean model of the decision:
 
 Receipts keep `format: "kernelreceipt/v0"`; a receipt without `assumes`,
 `l2` or `post_parity` serializes byte for byte as before. A receipt with a
-timing section written before gate version 2 (item 11) no longer
+timing section written before gate version 2 (item 12) no longer
 verifies. What `cudabin verify` and `receipt.Verify` users see changes as
 follows.
 

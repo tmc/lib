@@ -186,7 +186,9 @@ anywhere in string fields.
   `persistence_reset: true` and `post_parity: {"checked": c, "passed": p}`
   with `1 <= c <= rounds` and `p == c`: `c` randomly chosen timed candidate
   launches were parity-checked after timing began. See
-  [VERIFY.md](VERIFY.md#post-timing-parity-and-scratch).
+  [VERIFY.md](VERIFY.md#post-timing-parity-and-scratch). A timing section
+  written before these rules lacks both fields and fails validation; such a
+  receipt must be reissued (VERIFY.md, v0 → v1 item 12).
   - `checks`: a `timing` section MUST be backed by a `paired-timing` check,
     a `correctness` section by a `device-parity` check, and a `quality`
     section by a `paired-quality` check, and vice versa.
@@ -326,10 +328,11 @@ bound's looseness. A certified element passes iff
      side's own scratch buffer, resets L2 persistence
      (`cuCtxResetPersistingL2Cache`, then the persisting limit held at 0)
      and, in flushed mode, writes `4 * l2_bytes` bytes.
-   - `max(4, rounds/8)` timed candidate launches, chosen at random from a
-     `crypto/rand` seed, have `out` NaN-filled before the launch and
-     compared bit for bit with the reference after it (`post_parity`). Any
-     mismatch makes the receipt FAIL at `device-parity`.
+   - `out` is NaN-filled before every timed launch of both sides, outside
+     the events. After `max(4, rounds/8)` timed candidate launches, chosen
+     at random from a `crypto/rand` seed, `out` is compared bit for bit
+     with the reference (`post_parity`). Any mismatch makes the receipt
+     FAIL at `device-parity`.
    - Per-round speedup ratio is `ratio[r] = base_time[r] / cand_time[r]`.
 2. **Bootstrap 95% interval:** Continuing on the same `rng` state after the
    `rounds` coin flips, draw `B = 2000` bootstrap resamples of length `rounds`

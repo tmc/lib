@@ -107,10 +107,10 @@ func Example() {
 }
 
 func ExampleReceipt_StatusNote() {
-	r := &receipt.Receipt{Verdict: receipt.Pass}
+	r := &receipt.Receipt{Verdict: receipt.Pass, Timing: &receipt.Timing{L2: receipt.L2Flushed}}
 	fmt.Println(r.StatusNote())
 	// Output:
-	// faster in isolation (warm L2), not verified end to end
+	// faster in isolation (flushed L2), not verified end to end
 }
 
 func ExampleGridRule_GridDims() {

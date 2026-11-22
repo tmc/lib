@@ -122,7 +122,8 @@ type Receipt struct {
 // StatusNote returns a concise qualification of the receipt's verdict scope.
 // When Verdict is [Pass] and EndToEnd is nil, it returns
 // "faster in isolation (warm L2), not verified end to end", naming the
-// timing section's L2 mode.
+// timing section's L2 mode. It assumes r is valid: a PASS receipt has a
+// timing section, and a nil one reads as warm.
 func (r *Receipt) StatusNote() string {
 	if r == nil || r.Verdict != Pass {
 		return "rejected"
@@ -367,7 +368,9 @@ type BoundPrecision struct {
 // candidate launches on a target device.
 //
 // L2 is the cache mode the timer ran in, [L2Warm] or [L2Flushed]; empty
-// means warm, as in receipts written before the field existed. L2Bytes,
+// means warm, as in receipts written before the field existed (those fail
+// Validate anyway if they have a timing section: they lack post_parity and
+// persistence_reset; see VERIFY.md, v0 → v1 item 12). L2Bytes,
 // L2ScrubBytes, PersistenceReset and PostParity are set by the timer, never
 // by the receipt producer: the device's L2 size, the bytes written before
 // each timed launch in flushed mode, whether persisting L2 lines were reset

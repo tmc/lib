@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
@@ -95,16 +96,24 @@ func TestPairedTimingL2Native(t *testing.T) {
 	}
 
 	// The warm/flushed gap for an ordinary memory-bound kernel: 12n bytes
-	// that fit in L2, and 12n far larger than it.
+	// that fit in L2, and 12n far larger than it. For working sets that fit,
+	// flushed timing must be as slow as cold DRAM, measured independently
+	// by rotating through buffers far larger than L2 with no scrub (K3, a
+	// no-op scrub, fails this).
 	const small, large = 1 << 20, 1 << 25 // 12 MiB, 384 MiB
-	for _, n := range []int64{small, large} {
+	const half = 1 << 19                  // 6 MiB
+	for _, n := range []int64{half, small, large} {
 		warm := measure("plain warm", plain, n, PairedTimingConfig{L2: receipt.L2Warm})
 		fl := measure("plain flushed", plain, n, PairedTimingConfig{L2: receipt.L2Flushed})
 		t.Logf("n=%d flushed/warm baseline median = %.3f", n, fl.Timing.BaselineMedianUs/warm.Timing.BaselineMedianUs)
-		if n == small && fl.Timing.BaselineMedianUs < 1.5*warm.Timing.BaselineMedianUs {
-			t.Errorf("n=%d: flushed baseline %.2fus is not slower than warm %.2fus; the scrub did not evict",
-				n, fl.Timing.BaselineMedianUs, warm.Timing.BaselineMedianUs)
+		if n == large {
+			continue
 		}
+		cold, err := measureColdRotating(ctx, plain, n, 60)
+		if err != nil {
+			t.Fatalf("cold-DRAM reference n=%d: %v", n, err)
+		}
+		checkFlushIsCold(t, n, warm, fl, cold)
 	}
 
 	// A persisting pool plus an evict_last candidate. With the reset, flushed
@@ -113,6 +122,14 @@ func TestPairedTimingL2Native(t *testing.T) {
 	// sides read the same buffers, so persisting lines speed up the baseline
 	// as much as the candidate: the medians move, the speedup barely does.
 	// Repeated cold runs agree within about 1%, so 0.95 separates them.
+	// The control runs at n = 2^20: at 2^19 the reset-less run was only
+	// 10% below cold, at 2^20 18%.
+	if dev, _, err := openLockedDevice(); err == nil {
+		l2, _ := dev.Attribute(driver.DevAttrL2CacheSize)
+		pool, _ := dev.Attribute(driver.DevAttrMaxPersistingL2CacheSize)
+		t.Logf("L2 %d bytes, max persisting %d bytes", l2, pool)
+		_ = dev.Close()
+	}
 	clean := measure("plain flushed", plain, small, PairedTimingConfig{L2: receipt.L2Flushed})
 	guarded := measure("evict_last+pool flushed", evict, small,
 		PairedTimingConfig{L2: receipt.L2Flushed, plantPersistingL2: true})
@@ -124,6 +141,9 @@ func TestPairedTimingL2Native(t *testing.T) {
 			t.Errorf("with the reset, the %s under a persisting pool and an evict_last candidate ran warm: %.2fus vs cold %.2fus", side, g, cold)
 		}
 	}
+	t.Logf("persisting pool n=%d: guarded base %.3f cand %.3f, no reset cand %.3f of cold %.2fus",
+		small, guarded.Timing.BaselineMedianUs/cold, guarded.Timing.CandidateMedianUs/cold,
+		mutant.Timing.CandidateMedianUs/cold, cold)
 	if m := mutant.Timing.CandidateMedianUs; m >= 0.95*cold {
 		t.Errorf("control: without the reset the evict_last candidate should run warm, got %.2fus vs cold %.2fus", m, cold)
 	}

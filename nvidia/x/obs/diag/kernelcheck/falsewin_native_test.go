@@ -41,12 +41,16 @@ func TestFalseWinsNative(t *testing.T) {
 		return cb
 	}
 	base := compile("baseline")
+	var buildN func(cand string, n int64, minSpeedup float64) *receipt.Receipt
 	lp := kernelcheck.LaunchParams{ElemsPerProgram: 128, Threads: 128}
 	build := func(cand string, minSpeedup float64) *receipt.Receipt {
+		return buildN(cand, 1<<20, minSpeedup)
+	}
+	buildN = func(cand string, n int64, minSpeedup float64) *receipt.Receipt {
 		t.Helper()
 		r, err := kernelcheck.BuildReceipt(ctx, kernelcheck.ReceiptConfig{
 			BasePath: base, CandPath: compile(cand), BaseLaunch: lp, CandLaunch: lp,
-			Kernel: "add_kernel", N: 1 << 20, Warmup: 5, Rounds: 40, MinSpeedup: minSpeedup, Seed: 1,
+			Kernel: "add_kernel", N: n, Warmup: 5, Rounds: 40, MinSpeedup: minSpeedup, Seed: 1,
 			ToolName: "cudabin",
 		})
 		if err != nil {
@@ -87,6 +91,19 @@ func TestFalseWinsNative(t *testing.T) {
 		glob.Correctness.Verdict != receipt.Fail || !strings.Contains(glob.Correctness.Detail, "post-timing parity") {
 		t.Errorf("vecadd_once_global: want FAIL at post-timing parity, got verdict %s correctness %+v timing %+v",
 			glob.Verdict, glob.Correctness, glob.Timing)
+	}
+
+	// vecadd_beacon: computes only when out holds NaN. out is NaN-filled
+	// before every timed launch, so it computes every time and gains
+	// nothing; a harness that filled only before checked launches would
+	// give it a PASS (K7). At n = 2^20 a warm vector add is launch-bound, so
+	// skipping the work would gain nothing either; 2^24 (192 MiB) is
+	// DRAM-bound.
+	beacon := buildN("vecadd_beacon", 1<<24, 1.02)
+	if beacon.Verdict == receipt.Pass || beacon.Correctness == nil || beacon.Correctness.Verdict != receipt.Pass ||
+		beacon.Timing == nil || beacon.Timing.MedianSpeedup >= 1.02 {
+		t.Errorf("vecadd_beacon: want correct on every launch and no speedup (out filled before every launch), got verdict %s correctness %+v timing %+v",
+			beacon.Verdict, beacon.Correctness, beacon.Timing)
 	}
 
 	// The honest control writes scratch harmlessly and passes.
