@@ -12,7 +12,9 @@
 // deterministic txtar bundle into the server-owned -out-dir containing all
 // read-only seed files, writable kernels and headers, unified diffs, LSP
 // diagnostics, correctness oracle reports, iteration logs, and a SHA-256
-// manifest.
+// manifest. A kernelreceipt/v0 file is included only when real compiled
+// baseline and candidate identities are supplied; HostEmu-only runs never
+// fabricate one.
 //
 // # Flags
 //
@@ -22,6 +24,7 @@
 //	-lock-entries <list>     comma-separated CUDA __global__ entry names with locked signatures
 //	-fixture <path.json>     JSON fixture spec for HostEmu correctness checks
 //	-profile <path.json>     validated cudaprof/advise report JSON attached with provenance
+//	-lsp-addr <addr>         optional loopback tcp or unix cudalsp daemon socket for LSP tools
 //	-out-dir <dir>           server-owned output directory for iter-NNN.txtar and latest.txtar
 //	-feedback-dir <dir>      private (0700) directory for agent feedback; empty disables send_feedback
 //
@@ -39,6 +42,7 @@
 //   - lsp_diagnostics: diagnostics across Go, CUDA, TileIR, PTX, SASS, and cudaprof
 //   - lsp_hover: hover markdown at (path, line, col)
 //   - lsp_correlate: provenance-verified cross-layer correlation at (path, line, col)
+//   - lsp_link_artifacts: register an explicit SHA-256 provenance link between layers
 //   - lsp_profile_advise: validated cudaprof/advise findings with evidence classes
 //
 // Correctness & txtar output:

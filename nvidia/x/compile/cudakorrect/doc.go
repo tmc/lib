@@ -2,7 +2,7 @@
 // deterministic txtar iteration bundle emitter for CUDA C, PTX, Tile IR,
 // and SASS candidates.
 //
-// Candidates pass through up to three stages, cheapest signal first:
+// Candidates pass through up to four stages, cheapest signal first:
 //
 //  1. Static ([RunStatic]): parameter ABI checks via [hotswap.CheckABI],
 //     PTX syntax and derived memory contracts via [ptxast.Parse] and
@@ -13,11 +13,16 @@
 //     [hostemu.Run] against frozen inputs and reference outputs. Every output
 //     buffer is prefilled with NaN/sentinel bytes ([hostemu.Poison]) before
 //     launch so unwritten elements fail explicitly.
-//  3. Oracle ([OracleFunc]): an optional external or native GPU oracle hook
+//  3. Equiv ([RunEquiv]): optional bounded SASS bisimulation via
+//     [sass.CompareEquiv], abstaining as unknown on unmodeled side effects.
+//  4. Oracle ([OracleFunc]): an optional external or native GPU oracle hook
 //     such as a [hotswap] fixture runner.
 //
 // This package measures correctness only. Device timing and throughput are
-// never measured here and are always listed in [Verdict.Unmeasured].
+// never measured here and are always listed in [Verdict.Unmeasured]. A
+// kernelreceipt/v0 file (receipt/kernelreceipt.json) is bundled only when a
+// caller supplies a validated [receipt.Receipt] backed by real compiled
+// baseline and candidate identities; HostEmu-only runs never fabricate one.
 //
 // Basic usage:
 //
