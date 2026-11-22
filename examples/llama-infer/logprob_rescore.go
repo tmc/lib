@@ -27,11 +27,11 @@ func logprobRuntime() map[string]string {
 }
 
 // writeIdentity returns the user and host names the residual check
-// looks for: $USER (or the current user) and the hostname. Tests replace
-// it to inject an identity.
+// looks for, so that no record carries them: the current user and the
+// hostname. It reads no environment. Tests replace it to inject an
+// identity.
 var writeIdentity = func() (user, host string) {
-	user = os.Getenv("USER")
-	if u, err := osuser.Current(); err == nil && user == "" {
+	if u, err := osuser.Current(); err == nil {
 		user = u.Username
 	}
 	host, _ = os.Hostname()
