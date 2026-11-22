@@ -21,16 +21,19 @@ import (
 )
 
 // A GoTraceDecoder decodes Go execution traces by running a prebuilt cmd/trace
-// executable selected by the caller, after admitting the exact decoder bytes,
-// trace header and producer against reviewed records. It never searches PATH,
-// probes versions, builds, downloads, or selects a toolchain. Decoding is
-// format evidence only; it establishes no timing, clock or attribution.
+// executable selected by the caller, after admitting the decoder binary,
+// trace header and producer against reviewed records or the supported Go 1.27
+// header-26 cmd/trace policy. It never searches PATH, probes versions, builds,
+// downloads, or selects a toolchain. Decoding is format evidence only; it
+// establishes no timing, clock or attribution.
 //
-// One tuple is admitted: the reviewed cmd/trace built by go1.27.2 for
-// darwin/arm64, decoding header-26 traces whose producer is asserted to be
-// go1.27.2 on darwin/arm64. Any other header or producer is refused before
-// any file system access, any other decoder buildinfo before the decoder is
-// copied, and any other decoder digest before it is started.
+// Pinned tuples in goTraceAdmissions (such as C6D1: go1.27.2 darwin/arm64) are
+// matched first by exact buildinfo and SHA-256 digest. For other supported
+// Go 1.27.x header-26 traces (linux or darwin, arm64 or amd64), any caller-
+// selected cmd/trace binary built by Go 1.27.x for linux/darwin arm64/amd64 is
+// admitted under the same private-copy custody and re-hash checks. Any other
+// header or producer is refused before any file system access, and any other
+// decoder buildinfo before the decoder is copied.
 //
 // A successful decode establishes neither completeness nor absence of loss:
 // the admitted decoder accepts a trace cut at a generation boundary, so
@@ -471,7 +474,8 @@ func (d *GoTraceDecoder) decode(ctx context.Context, data []byte, p GoProducer, 
 			candidates = append(candidates, r)
 		}
 	}
-	if len(candidates) == 0 {
+	allowGo127 := len(table) > 0 && len(goTraceAdmissions) > 0 && &table[0] == &goTraceAdmissions[0] && isSupportedGo127Producer(header, p)
+	if len(candidates) == 0 && !allowGo127 {
 		return nil, nil, ErrGoTraceUnadmitted
 	}
 
@@ -487,7 +491,7 @@ func (d *GoTraceDecoder) decode(ctx context.Context, data []byte, p GoProducer, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrGoTraceCustody, err)
 	}
-	r, out, err := d.decodeIn(ctx, dir, data, header, p, candidates, l, keep, h)
+	r, out, err := d.decodeIn(ctx, dir, data, header, p, candidates, allowGo127, l, keep, h)
 	removeAll := os.RemoveAll
 	if h != nil && h.removeAll != nil {
 		removeAll = h.removeAll
@@ -506,7 +510,7 @@ func (d *GoTraceDecoder) decode(ctx context.Context, data []byte, p GoProducer, 
 }
 
 // decodeIn runs P8 onward inside the private per-call directory dir.
-func (d *GoTraceDecoder) decodeIn(ctx context.Context, dir string, data []byte, header int, p GoProducer, candidates []goTraceAdmission, l GoTraceLimits, keep bool, h *goTraceHooks) (*GoTraceDecode, []byte, error) {
+func (d *GoTraceDecoder) decodeIn(ctx context.Context, dir string, data []byte, header int, p GoProducer, candidates []goTraceAdmission, allowGo127 bool, l GoTraceLimits, keep bool, h *goTraceHooks) (*GoTraceDecode, []byte, error) {
 	if h == nil {
 		h = new(goTraceHooks)
 	}
@@ -515,7 +519,7 @@ func (d *GoTraceDecoder) decodeIn(ctx context.Context, dir string, data []byte, 
 		return nil, nil, fmt.Errorf("%w: private directory %s", ErrGoTraceCustody, dir)
 	}
 	exe := filepath.Join(dir, "trace")
-	rec, bi, err := copyGoTraceTool(ctx, d.Tool, exe, candidates, l, h)
+	rec, bi, err := copyGoTraceToolWithPolicy(ctx, d.Tool, exe, candidates, allowGo127, header, p, l, h)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -569,7 +573,34 @@ func buildSetting(bi *buildinfo.BuildInfo, key string) string {
 	return ""
 }
 
-// copyGoTraceTool opens Tool once, admits it by buildinfo and digest, and
+func isSupportedGoPlatform(goos, goarch string) bool {
+	switch goos {
+	case "linux", "darwin":
+	default:
+		return false
+	}
+	switch goarch {
+	case "arm64", "amd64":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSupportedGo127Producer(header int, p GoProducer) bool {
+	return header == 26 && isSupportedGo127Version(p.GoVersion) && isSupportedGoPlatform(p.GOOS, p.GOARCH)
+}
+
+func isSupportedGo127CmdTrace(bi *buildinfo.BuildInfo, goos, goarch string) bool {
+	return bi != nil && bi.Path == "cmd/trace" && isSupportedGo127Version(bi.GoVersion) && isSupportedGoPlatform(goos, goarch)
+}
+
+func copyGoTraceTool(ctx context.Context, tool, exe string, candidates []goTraceAdmission, l GoTraceLimits, h *goTraceHooks) (goTraceAdmission, *buildinfo.BuildInfo, error) {
+	return copyGoTraceToolWithPolicy(ctx, tool, exe, candidates, false, 0, GoProducer{}, l, h)
+}
+
+// copyGoTraceToolWithPolicy opens Tool once, admits it by buildinfo and digest
+// (or the supported Go 1.27 cmd/trace policy when allowGo127 is true), and
 // copies those same bytes into exe. It returns the one selected record.
 // After the copy, the descriptor must still report the same file, size,
 // mtime and mode, and Tool must still name that file.
@@ -577,7 +608,7 @@ func buildSetting(bi *buildinfo.BuildInfo, key string) string {
 // The tool descriptor is closed exactly once, on return. A close error is
 // joined after any primary error, and on success it turns the result into
 // a custody failure with a zero record and nil buildinfo.
-func copyGoTraceTool(ctx context.Context, tool, exe string, candidates []goTraceAdmission, l GoTraceLimits, h *goTraceHooks) (rec goTraceAdmission, bi *buildinfo.BuildInfo, err error) {
+func copyGoTraceToolWithPolicy(ctx context.Context, tool, exe string, candidates []goTraceAdmission, allowGo127 bool, header int, p GoProducer, l GoTraceLimits, h *goTraceHooks) (rec goTraceAdmission, bi *buildinfo.BuildInfo, err error) {
 	var none goTraceAdmission
 	lst, err := os.Lstat(tool)
 	if err != nil {
@@ -621,7 +652,8 @@ func copyGoTraceTool(ctx context.Context, tool, exe string, candidates []goTrace
 			matched = append(matched, r)
 		}
 	}
-	if len(matched) == 0 {
+	go127Fallback := allowGo127 && isSupportedGo127CmdTrace(bi, goos, goarch)
+	if len(matched) == 0 && !go127Fallback {
 		return none, nil, fmt.Errorf("%w: decoder build %s %s %s/%s", ErrGoTraceUnadmitted, bi.Path, bi.GoVersion, goos, goarch)
 	}
 	if h.afterBuildinfo != nil {
@@ -661,6 +693,19 @@ func copyGoTraceTool(ctx context.Context, tool, exe string, candidates []goTrace
 		if r.ToolSHA256 == sum && r.ToolBytes == size {
 			return r, bi, nil
 		}
+	}
+	if go127Fallback {
+		return goTraceAdmission{
+			ID:            "go1.27-cmd-trace",
+			ToolSHA256:    sum,
+			ToolBytes:     size,
+			ToolPath:      bi.Path,
+			ToolGoVersion: bi.GoVersion,
+			ToolGOOS:      goos,
+			ToolGOARCH:    goarch,
+			Header:        header,
+			Producer:      p,
+		}, bi, nil
 	}
 	return none, nil, fmt.Errorf("%w: decoder sha256 %s", ErrGoTraceUnadmitted, sum)
 }

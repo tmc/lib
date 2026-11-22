@@ -55,7 +55,7 @@ const goTraceExportReceiptFields = `"version":1,"pid":12,"process":"p","session"
 
 // goTraceExportProducer is not the admitted producer, so no decoder may run
 // on goTraceExportCapture.
-var goTraceExportProducer = cudaprof.GoProducer{GoVersion: "go1.27.1", GOOS: "darwin", GOARCH: "arm64"}
+var goTraceExportProducer = cudaprof.GoProducer{GoVersion: "go1.26.1", GOOS: "darwin", GOARCH: "arm64"}
 
 // Q3 and Q4: the host receipt is read strictly before any decode.
 func TestExportGoTraceReceipt(t *testing.T) {
@@ -99,7 +99,7 @@ func TestExportGoTraceReceipt(t *testing.T) {
 // goTraceExportProducer, is not admitted, so no decoder may run.
 func goTraceExportCapture(t *testing.T) string {
 	t.Helper()
-	return goTraceExportCaptureReceipt(t, `{`+goTraceExportReceiptFields+`,"goarch":"arm64","go_version":"go1.27.1"}`)
+	return goTraceExportCaptureReceipt(t, `{`+goTraceExportReceiptFields+`,"goarch":"arm64","go_version":"go1.26.1"}`)
 }
 
 func goTraceExportCaptureReceipt(t *testing.T, receipt string) string {

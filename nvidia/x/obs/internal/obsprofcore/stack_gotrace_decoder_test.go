@@ -27,10 +27,10 @@ import (
 var (
 	goTraceTestHeader = []byte("go 1.26 trace\x00\x00\x00")
 
-	// goTraceTestProducer is not the admitted producer, so the synthetic
-	// header-26 input is refused by the production table and admitted only
+	// goTraceTestProducer is not an admitted producer, so the synthetic
+	// header-26 input is refused by the production policy and admitted only
 	// by in-test tables.
-	goTraceTestProducer = GoProducer{GoVersion: "go1.27.1", GOOS: "darwin", GOARCH: "arm64"}
+	goTraceTestProducer = GoProducer{GoVersion: "go1.26.1", GOOS: "darwin", GOARCH: "arm64"}
 )
 
 // Absolute, clean, nonexistent paths: any file system step would turn them
@@ -361,10 +361,13 @@ func TestGoTracePrecheck(t *testing.T) {
 	}{
 		{"A1 unadmitted producer", sel(), false, goTraceTestInput(64), goTraceTestProducer, ErrGoTraceUnadmitted},
 		{"A1 admitted tuple reaches scratch", sel(), false, goTraceTestInput(64), admitted, ErrGoTraceScratch},
+		{"A1 admitted linux arm64 go1.27.4 reaches scratch", sel(), false, goTraceTestInput(64), GoProducer{GoVersion: "go1.27.4", GOOS: "linux", GOARCH: "arm64"}, ErrGoTraceScratch},
+		{"A1 admitted linux amd64 go1.27.2 reaches scratch", sel(), false, goTraceTestInput(64), GoProducer{GoVersion: "go1.27.2", GOOS: "linux", GOARCH: "amd64"}, ErrGoTraceScratch},
 		{"A1 admitted producer, header 27", sel(), false, header27, admitted, ErrGoTraceUnadmitted},
 		{"A1 admitted producer, header 25", sel(), false, header25, admitted, ErrGoTraceUnadmitted},
-		{"A1 producer goos", sel(), false, goTraceTestInput(64), GoProducer{GoVersion: "go1.27.2", GOOS: "linux", GOARCH: "arm64"}, ErrGoTraceUnadmitted},
-		{"A1 producer goarch", sel(), false, goTraceTestInput(64), GoProducer{GoVersion: "go1.27.2", GOOS: "darwin", GOARCH: "amd64"}, ErrGoTraceUnadmitted},
+		{"A1 unsupported producer goos", sel(), false, goTraceTestInput(64), GoProducer{GoVersion: "go1.27.4", GOOS: "windows", GOARCH: "amd64"}, ErrGoTraceUnadmitted},
+		{"A1 unsupported producer goarch", sel(), false, goTraceTestInput(64), GoProducer{GoVersion: "go1.27.4", GOOS: "linux", GOARCH: "386"}, ErrGoTraceUnadmitted},
+		{"A1 unsupported producer version", sel(), false, goTraceTestInput(64), GoProducer{GoVersion: "go1.28.0", GOOS: "linux", GOARCH: "arm64"}, ErrGoTraceUnadmitted},
 		{"A7 header 25", sel(), false, header25, goTraceTestProducer, ErrGoTraceUnadmitted},
 		{"C7a empty tool", with(func(d *GoTraceDecoder) { d.Tool = "" }), false, goTraceTestInput(64), goTraceTestProducer, ErrGoTraceDecoderUnselected},
 		{"C7a empty scratch", with(func(d *GoTraceDecoder) { d.Scratch = "" }), false, goTraceTestInput(64), goTraceTestProducer, ErrGoTraceDecoderUnselected},
