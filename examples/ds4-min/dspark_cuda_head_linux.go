@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
@@ -46,6 +47,8 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 		return err
 	}
 	out := cudaOutput{hcFn: values[0], hcScale: values[1], hcBase: values[2], norm: values[3], weight: r.model.output.weight}
+	quantizedHead := os.Getenv("DS4_CUDA_DSPARK_HEAD_Q81") == "1" &&
+		r.denseOutput.Len() != 0 && r.denseArtifactMatvecEnabled()
 	for row := 0; row < count; row++ {
 		hidden := a.hidden.Slice(row*Flash.Embed, (row+1)*Flash.Embed)
 		logits := a.logits.Slice(row*Flash.Vocab, (row+1)*Flash.Vocab)
@@ -55,7 +58,17 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 		if err := hidden.CopyDeviceToDeviceAsync(a.mixed.Slice(Flash.Embed, 2*Flash.Embed), r.stream()); err != nil {
 			return err
 		}
-		if err := r.cudaFoundation.encodeQ80Matvec(out.weight, hidden, logits); err != nil {
+		if quantizedHead {
+			// The target and draft share the request stream. Each use of the
+			// single-row activation scratch encodes its own quantization first.
+			q := r.state.q81Input
+			if err := r.encodeQuantQ81(hidden, q, Flash.Embed); err != nil {
+				return err
+			}
+			if err := r.decodeQ81(out.weight, r.denseOutput, q, logits); err != nil {
+				return err
+			}
+		} else if err := r.cudaFoundation.encodeQ80Matvec(out.weight, hidden, logits); err != nil {
 			return err
 		}
 		if err := w.launchHead(r, "ds4_dspark_markov_row", uint32((w.model.rank+255)/256), w1.device, a.markov, a.proposal, uint32(previous), uint32(row), uint32(w.model.rank), w1.typeID); err != nil {
