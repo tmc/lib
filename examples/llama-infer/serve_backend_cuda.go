@@ -83,6 +83,7 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if err != nil {
 		return nil, err
 	}
+	step.logprobSink = cfg.Logprobs
 	green, err := openServeGreen(engine.dev, engine.memory, step, snapshot)
 	if err != nil {
 		return nil, err

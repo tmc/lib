@@ -74,8 +74,9 @@ func (s *TelemetryServer) checkLogprobs(r *ChatCompletionRequest, target Executi
 // completion's tokens. A token without one fails the completion: the
 // backend did not record it, and a missing value is never filled in.
 type logprobCollector struct {
-	tokens []continuousbatch.Token
-	err    error
+	tokens  []continuousbatch.Token
+	err     error
+	weights *logprob.WeightsDigest // of the served checkpoint, or nil
 }
 
 // add records tok and reports whether generation may go on.
@@ -122,7 +123,7 @@ func (c *logprobCollector) record(id, model string, prompt []int32, sampler any,
 	rec := &logprob.Record{
 		Schema:   logprob.Schema,
 		Engine:   logprob.Engine{Name: "llama-infer", Path: "cuda-serve"},
-		Model:    logprob.Model{ID: model, Weights: serveLogprobWeights},
+		Model:    logprob.Model{ID: model, Weights: c.weights},
 		Sequence: logprob.Sequence{ID: id, TokenIDs: append([]int32(nil), prompt...), PromptLen: len(prompt)},
 		Mode:     logprob.Mode(*serveLogprobMode),
 		DType:    logprob.DType{Logits: "f32", LogSumExp: "f64"},

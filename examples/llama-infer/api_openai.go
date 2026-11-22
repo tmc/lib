@@ -496,7 +496,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			if err = s.checkLogprobs(&req, target); err == nil && promptTokenIDs == nil {
 				err = errors.New("logprobs need the server's tokenizer to record prompt token IDs")
 			}
-			lpc = new(logprobCollector)
+			lpc = &logprobCollector{weights: s.cfg.Logprobs.weightsDigest()}
 		}
 	}
 	if err != nil {

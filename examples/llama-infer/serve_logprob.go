@@ -3,8 +3,11 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
+	"os"
+	"sync"
 
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 )
@@ -49,20 +52,43 @@ func logprobAt(lps []*logprob.Position, i int) *logprob.Position {
 	return lps[i]
 }
 
-// serveLogprobWeights is the digest of the served checkpoint's logical
-// tensors, root only, set by initServeLogprobs; evidence records carry it.
-var serveLogprobWeights *logprob.WeightsDigest
+// A serveLogprobSink is where a process's logprob recording goes: the
+// digest of the served checkpoint's logical tensors, root only, that
+// evidence records name, and the -serve-logprob-log file every serving
+// step of the process appends to (a green split has two). A nil sink
+// records neither.
+type serveLogprobSink struct {
+	weights *logprob.WeightsDigest
+	mu      sync.Mutex
+	w       *bufio.Writer
+}
 
-// initServeLogprobs digests the checkpoint in dir if -serve-logprobs is
-// set, so every record names the weights that produced it.
-func initServeLogprobs(dir string) error {
+// initServeLogprobs returns the sink of the checkpoint in dir if
+// -serve-logprobs is set, so every record names the weights that produced
+// it, or nil.
+func initServeLogprobs(dir string) (*serveLogprobSink, error) {
 	if *serveLogprobMode == "" {
-		return nil
+		return nil, nil
 	}
 	d, err := checkpointDigest(dir)
 	if err != nil {
-		return fmt.Errorf("weights digest: %w", err)
+		return nil, fmt.Errorf("weights digest: %w", err)
 	}
-	serveLogprobWeights = &logprob.WeightsDigest{Algo: d.Algo, Root: d.Root}
-	return nil
+	sink := &serveLogprobSink{weights: &logprob.WeightsDigest{Algo: d.Algo, Root: d.Root}}
+	if *serveLogprobLog != "" {
+		f, err := os.Create(*serveLogprobLog)
+		if err != nil {
+			return nil, err
+		}
+		sink.w = bufio.NewWriter(f)
+	}
+	return sink, nil
+}
+
+// weightsDigest returns the digest records name, or nil.
+func (k *serveLogprobSink) weightsDigest() *logprob.WeightsDigest {
+	if k == nil {
+		return nil
+	}
+	return k.weights
 }

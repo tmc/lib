@@ -3,13 +3,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"sync"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -37,6 +34,7 @@ type serveLogprobs struct {
 	words  []uint32
 	// last holds the rows of the last step.
 	last []serveRowLogprob
+	sink *serveLogprobSink
 }
 
 // A serveRowLogprob is the log-probability of one output row's token.
@@ -74,58 +72,30 @@ func newServeLogprobs(s *serveStep) (*serveLogprobs, error) {
 	case s.mega != nil:
 		return nil, errors.New("-serve-logprobs: megakernel serving is not supported")
 	}
-	lp := &serveLogprobs{mode: mode, vocab: s.cfg.VocabSize}
+	lp := &serveLogprobs{mode: mode, vocab: s.cfg.VocabSize, sink: s.logprobSink}
 	lp.stats = cuda.AllocIn[uint32](s.arena, "serve-logprob-stats", serveOutputRows*cudasample.SampleStatWords)
 	if err := s.arena.Err(); err != nil {
-		return nil, fmt.Errorf("-serve-logprobs: %w", err)
-	}
-	if err := openServeLogprobLog(); err != nil {
 		return nil, fmt.Errorf("-serve-logprobs: %w", err)
 	}
 	return lp, nil
 }
 
-// The -serve-logprob-log file is shared by every serving step of the
-// process (a green split has two).
-var serveLogprobOut struct {
-	once sync.Once
-	err  error
-	mu   sync.Mutex
-	w    *bufio.Writer
-}
-
-func openServeLogprobLog() error {
-	o := &serveLogprobOut
-	o.once.Do(func() {
-		if *serveLogprobLog == "" {
-			return
-		}
-		f, err := os.Create(*serveLogprobLog)
-		if err != nil {
-			o.err = err
-			return
-		}
-		o.w = bufio.NewWriter(f)
-	})
-	return o.err
-}
-
-// writeServeLogprobs appends rows to the -serve-logprob-log file, if any.
-func writeServeLogprobs(rows []serveRowLogprob) error {
-	o := &serveLogprobOut
-	if o.w == nil {
+// writeRows appends one JSON line per row to the -serve-logprob-log file,
+// if any.
+func (k *serveLogprobSink) writeRows(rows []serveRowLogprob) error {
+	if k == nil || k.w == nil {
 		return nil
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	for _, r := range rows {
 		b, err := json.Marshal(r)
 		if err != nil {
 			return err
 		}
-		o.w.Write(append(b, '\n'))
+		k.w.Write(append(b, '\n'))
 	}
-	return o.w.Flush()
+	return k.w.Flush()
 }
 
 // statsPtr is the stats argument of SampleRows: lp's buffer, or null.
@@ -202,7 +172,7 @@ func (lp *serveLogprobs) afterStep(s *serveStep, stepID uint64, rows []serveRow,
 		rec.Position = pos
 		lp.last = append(lp.last, rec)
 	}
-	return writeServeLogprobs(lp.last)
+	return lp.sink.writeRows(lp.last)
 }
 
 // keptOf is the size of the support samp draws from in row.

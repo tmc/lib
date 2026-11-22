@@ -67,6 +67,9 @@ type Config struct {
 	deviceMemory []deviceMemory
 	// ServeStepLogPath writes per-step JSONL telemetry records when non-empty.
 	ServeStepLogPath string
+	// Logprobs, set when -serve-logprobs is on, names the served weights in
+	// evidence records and holds the -serve-logprob-log file.
+	Logprobs *serveLogprobSink
 	// ServeBurstPrefillTokens overrides the initial prefill-only budget.
 	ServeBurstPrefillTokens int
 	// BOSTokenID is prepended to the prompt when nonzero. LLaMA 3 conditions
@@ -358,7 +361,8 @@ func main() {
 	mmapPack := flag.String("mmap-pack", "", "rewrite the -path checkpoint into this directory with its tensors aligned for -mmap-weights, then exit")
 	registerServingSettingsFlags(flag.CommandLine)
 	flag.Parse()
-	if err := initServeLogprobs(*modelPath); err != nil {
+	logprobs, err := initServeLogprobs(*modelPath)
+	if err != nil {
 		log.Fatalf("-serve-logprobs: %v", err)
 	}
 	if *logprobRescoreIn != "" {
@@ -466,6 +470,7 @@ func main() {
 		log.Fatalf("llama-infer: %v", err)
 	}
 	cfg.MMapWeights = mmapWeights
+	cfg.Logprobs = logprobs
 	cfg.GenTokens = *genTokens
 	cfg.FuseEGraph = *fuseEGraph
 	cfg.Prompt = *prompt

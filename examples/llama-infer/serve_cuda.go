@@ -111,6 +111,9 @@ type serveShared struct {
 	invFreq             cuda.Slice[float32]
 	kCache, vCache      cuda.Slice[uint16]
 	kvLayout            cudakv.Layout // of kCache and of vCache, as serve.cu addresses them
+
+	// logprobSink receives the step's -serve-logprobs rows, or is nil.
+	logprobSink *serveLogprobSink
 }
 
 // A serveStep runs the bfloat16 forward pass for a batch of rows drawn from
