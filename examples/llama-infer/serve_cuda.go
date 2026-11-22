@@ -319,6 +319,9 @@ type serveStep struct {
 	stepDelay *serveFlightDelay
 	// faults are the planted faults of a faultbench build; nil otherwise.
 	faults *serveFaults
+	// tap, if set, copies chosen layers' normalized inputs; see
+	// setFeatureTap.
+	tap *serveFeatureTap
 }
 
 type serveLayer struct {
@@ -1238,6 +1241,10 @@ func (s *serveStep) close() error {
 	for _, e := range s.graphs {
 		err = errors.Join(err, e.Close())
 	}
+	if s.tap != nil {
+		err = errors.Join(err, s.tap.buf.Close())
+		s.tap = nil
+	}
 	if s.mega != nil {
 		err = errors.Join(err, s.mega.close())
 		s.mega = nil
@@ -2017,7 +2024,7 @@ func (s *serveStep) launcher(fn *cuda.Kernel) *cuda.Launcher {
 
 // megaShape reports whether a step of shape sh runs as the megakernel.
 func (s *serveStep) megaShape(sh serveShape) bool {
-	return s.mega != nil && !s.nvfp4KV && s.tp == nil && s.verifyRows == 0 && !sh.tiles && sh.rows <= serveMegaMaxRows
+	return s.mega != nil && !s.nvfp4KV && s.tp == nil && s.verifyRows == 0 && s.tap == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
 }
 
 // gemmRows returns the row count a bf16 projection multiply of a step of
@@ -2081,8 +2088,11 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			postRes = s.qkv.Ptr()
 			postResW = l.oScale
 		}
+		ops = append(ops, normOp("norm", m, noRows, inRes, inResW, l.inNorm, l.inMinW, s.xScales))
+		if op, ok := s.tapOp(i, m); ok {
+			ops = append(ops, op)
+		}
 		ops = append(ops,
-			normOp("norm", m, noRows, inRes, inResW, l.inNorm, l.inMinW, s.xScales),
 			serveOp{"qkv", func() error {
 				if s.fp8 {
 					return s.gemmAt(i*4+0, s.qkvP[m], s.normXFP8.Ptr(), l.qkv, s.qkv.Ptr())
