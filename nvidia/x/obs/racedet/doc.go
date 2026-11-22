@@ -29,6 +29,19 @@
 // before every shared memory load and store and after every bar.sync 0:
 // the off runtime does nothing, the trace runtime records a Trace.
 //
+// [Run] is the device engine: it instruments a module with the trace
+// runtime, links it with nvJitLink, launches it, reads the trace back and
+// replays it. Trace mode is for small launches; a trace that dropped
+// events voids the result ([ErrVoid]). Its checks stop at the PTX: no
+// census yet maps the SASS memory instructions back to hooked PTX sites
+// through lineinfo, so an access ptxas adds or moves is not caught. The
+// trace lives in a racedet-owned buffer, not the IKFR flight ring, whose
+// new record version would need a schema number.
+//
+// The device tests need -tags racedet_physical and a GPU:
+//
+//	go test -tags racedet_physical -run Physical -count=1 ./x/obs/racedet
+//
 // The shared Race type lives here, not in hostemu, until the
 // integrator's ruling on where a cross-engine race type belongs (design
 // §3.3, decided with w1-cudavet). hostemu's hazard.go and detsched.go are

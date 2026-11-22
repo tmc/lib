@@ -1,0 +1,340 @@
+//go:build racedet_physical
+
+package racedet
+
+// The device tests: trace the litmus kernels on the GPU, replay the
+// traces, and check the races. Run under the host's GPU lease:
+//
+//	go test -tags racedet_physical -run Physical -count=1 ./x/obs/racedet
+//
+// RACEDET_ARCH sets the target (default sm_121a, the GB10). Without a
+// device the tests skip.
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+)
+
+func physicalArch() string {
+	if a := os.Getenv("RACEDET_ARCH"); a != "" {
+		return a
+	}
+	return "sm_121a"
+}
+
+// withDevice makes the primary context of device 0 current for the
+// test, or skips it. It returns a function that makes the context current
+// for a subtest, which runs on another goroutine.
+func withDevice(t *testing.T) func(*testing.T) {
+	t.Helper()
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	if err := driver.Init(0); err != nil {
+		t.Skipf("no CUDA driver: %v", err)
+	}
+	dev, err := driver.DeviceGet(0)
+	if err != nil {
+		t.Skipf("no CUDA device: %v", err)
+	}
+	ctx, err := dev.PrimaryCtxRetain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dev.PrimaryCtxRelease() })
+	if err := ctx.SetCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	name, _ := dev.Name()
+	drv, _ := driver.DriverGetVersion()
+	t.Logf("device %q, driver API %d, arch %s", name, drv, physicalArch())
+	return func(t *testing.T) {
+		runtime.LockOSThread()
+		t.Cleanup(runtime.UnlockOSThread)
+		if err := ctx.SetCurrent(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// litmusPTX returns the litmus module and, for each kernel, the PTX lines
+// of its shared memory accesses in order.
+func litmusPTX(t *testing.T) (string, map[string][]int) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "litmus.sm_121a.ptx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make(map[string][]int)
+	fn := ""
+	sc := bufio.NewScanner(strings.NewReader(string(b)))
+	for n := 1; sc.Scan(); n++ {
+		f := strings.Fields(sc.Text())
+		if len(f) >= 2 && f[0] == ".visible" && f[1] == ".entry" {
+			fn = strings.TrimSuffix(f[2], "(")
+		}
+		if len(f) > 0 && (strings.HasPrefix(f[0], "ld.") || strings.HasPrefix(f[0], "st.")) && strings.Contains(f[0], ".shared") {
+			lines[fn] = append(lines[fn], n)
+		}
+	}
+	return string(b), lines
+}
+
+// deviceBuf allocates n zeroed bytes on the device.
+func deviceBuf(t *testing.T, n int) driver.DevicePtr {
+	t.Helper()
+	p, err := driver.MemAllocBytes(uint(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Free() })
+	zero := make([]byte, n)
+	if err := p.CopyFromHostPtr(unsafe.Pointer(&zero[0]), uint(n)); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+type litmusKernel struct {
+	name  string
+	grid  int
+	pairs [][2]int // unordered pairs of access indices that race; nil for a fixed twin
+	ctas  []int    // the CTAs the races are in
+}
+
+var litmusKernels = []litmusKernel{
+	{name: "waw", grid: 1, pairs: [][2]int{{0, 1}}, ctas: []int{0}},
+	{name: "waw_fixed", grid: 1},
+	{name: "raw", grid: 1, pairs: [][2]int{{0, 1}}, ctas: []int{0}},
+	{name: "raw_fixed", grid: 1},
+	{name: "neighbour", grid: 1, pairs: [][2]int{{0, 1}}, ctas: []int{0}},
+	{name: "neighbour_fixed", grid: 1},
+	{name: "vec4", grid: 1, pairs: [][2]int{{0, 1}}, ctas: []int{0}},
+	{name: "vec4_fixed", grid: 1},
+	{name: "waw_cta1", grid: 2, pairs: [][2]int{{0, 1}}, ctas: []int{1}},
+	{name: "waw_cta1_fixed", grid: 2},
+	{name: "warp", grid: 1, pairs: [][2]int{{0, 0}}, ctas: []int{0}},
+	{name: "warp_fixed", grid: 1},
+}
+
+func (k litmusKernel) launch(t *testing.T) (Launch, driver.DevicePtr) {
+	out := deviceBuf(t, 4*64*k.grid)
+	return Launch{
+		Kernel: k.name,
+		Grid:   Dim3{k.grid, 1, 1},
+		Block:  Dim3{64, 1, 1},
+		Args:   []unsafe.Pointer{unsafe.Pointer(&out)},
+		Arch:   physicalArch(),
+	}, out
+}
+
+func TestPhysicalLitmus(t *testing.T) {
+	current := withDevice(t)
+	src, lines := litmusPTX(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	r, err := NewReplayer(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	replay := func(t *testing.T, tr *Trace) []Race {
+		t.Helper()
+		var first []Race
+		for seed := uint64(1); seed <= 3; seed++ {
+			got, err := r.Replay(ctx, tr, seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sortRaces(got)
+			if seed == 1 {
+				first = got
+			} else if !slices.EqualFunc(got, first, func(a, b Race) bool { return a.String() == b.String() }) {
+				t.Fatalf("seed %d gives %d races, seed 1 %d", seed, len(got), len(first))
+			}
+		}
+		return first
+	}
+
+	for _, k := range litmusKernels {
+		t.Run(k.name, func(t *testing.T) {
+			current(t)
+			l, _ := k.launch(t)
+			tr, err := traceLaunch(ctx, src, l, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tr.Dropped != 0 {
+				t.Fatalf("dropped %d events", tr.Dropped)
+			}
+			bars := 0
+			for _, e := range tr.Events {
+				if e.Kind == Bar {
+					bars++
+				}
+			}
+			races := replay(t, tr)
+			t.Logf("%d events (%d bar), %d races", len(tr.Events), bars, len(races))
+			if k.pairs == nil {
+				if bars != 64*k.grid {
+					t.Errorf("traced %d barrier returns, want %d", bars, 64*k.grid)
+				}
+				for _, rc := range races {
+					t.Errorf("fixed twin races:\n%s", rc)
+				}
+				return
+			}
+			if len(races) == 0 {
+				t.Fatal("seeded race not found")
+			}
+			acc := lines[k.name]
+			base := -1
+			for _, rc := range races {
+				ia, ib := slices.Index(acc, rc.SiteA.PTXLine), slices.Index(acc, rc.SiteB.PTXLine)
+				if ia < 0 || ib < 0 || !slices.Contains(k.pairs, [2]int{min(ia, ib), max(ia, ib)}) {
+					t.Errorf("race at PTX lines %d and %d; want a pair of %v from lines %v:\n%s",
+						rc.SiteA.PTXLine, rc.SiteB.PTXLine, k.pairs, acc, rc)
+				}
+				if !slices.Contains(k.ctas, rc.CTA) {
+					t.Errorf("race in CTA %d, want %v", rc.CTA, k.ctas)
+				}
+				if k.name == "neighbour" {
+					// Thread w writes word w; a race's offset is the
+					// writer's word, so offset - 4*writer is the array's
+					// shared address in every race.
+					w := rc.Thread
+					if rc.Conflict == RAW {
+						w = rc.Peer
+					}
+					if b := rc.Offset - 4*w; base < 0 {
+						base = b
+					} else if b != base {
+						t.Errorf("race offset %d, writer %d: base %d, other races give %d", rc.Offset, w, b, base)
+					}
+				}
+			}
+			t.Logf("first race:\n%s", races[0])
+			if k.name == "neighbour" {
+				t.Logf("shared array base %d over %d races", base, len(races))
+			}
+		})
+	}
+}
+
+// TestPhysicalOffRuntime checks that the off runtime's hooks change
+// nothing: each kernel whose output no race decides gives bit-identical
+// output instrumented and not.
+func TestPhysicalOffRuntime(t *testing.T) {
+	withDevice(t)
+	src, _ := litmusPTX(t)
+	m, err := ptxast.ParseString(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Instrument{Runtime: RuntimeOff}).Run(m); err != nil {
+		t.Fatal(err)
+	}
+	off := m.String()
+	for _, k := range litmusKernels {
+		if k.pairs != nil && k.name != "waw" && k.name != "waw_cta1" && k.name != "warp" {
+			continue // the race decides the output
+		}
+		out := func(src string) []byte {
+			l, p := k.launch(t)
+			mod, err := load(src, l.Arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mod.Close()
+			if err := launch(mod, l); err != nil {
+				t.Fatal(err)
+			}
+			b := make([]byte, 4*64*k.grid)
+			if err := p.CopyToHostPtr(unsafe.Pointer(&b[0]), uint(len(b))); err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		if a, b := out(src), out(off); !slices.Equal(a, b) {
+			t.Errorf("%s: off-runtime output differs", k.name)
+		}
+	}
+}
+
+// TestPhysicalMutants checks the device path's self-mutation: a trace
+// runtime that records no barriers must turn every fixed twin racy; and
+// a buffer too small for the trace must make Run refuse.
+func TestPhysicalMutants(t *testing.T) {
+	withDevice(t)
+	src, _ := litmusPTX(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	r, err := NewReplayer(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, k := range litmusKernels {
+		if k.pairs != nil {
+			continue
+		}
+		l, _ := k.launch(t)
+		tr, err := traceLaunch(ctx, src, l, mutateRuntimeNoBar)
+		if err != nil {
+			t.Fatal(err)
+		}
+		races, err := r.Replay(ctx, tr, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(races) == 0 {
+			t.Errorf("%s: still clean when the runtime drops Bar events", k.name)
+		}
+	}
+
+	l, _ := litmusKernels[4].launch(t) // neighbour: 128 events
+	l.Capacity = 16
+	res, err := Run(ctx, src, l)
+	if !errors.Is(err, ErrVoid) {
+		t.Fatalf("Run with a 16-event buffer: %v, want ErrVoid", err)
+	}
+	if res.Trace == nil || res.Trace.Dropped != 128-16 {
+		t.Errorf("trace %+v, want %d dropped", res.Trace, 128-16)
+	}
+}
+
+// TestPhysicalRun runs the public entry point end to end on one seeded
+// race and its twin.
+func TestPhysicalRun(t *testing.T) {
+	withDevice(t)
+	src, _ := litmusPTX(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	for _, k := range []litmusKernel{litmusKernels[0], litmusKernels[1]} {
+		l, _ := k.launch(t)
+		res, err := Run(ctx, src, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (len(res.Races) > 0) != (k.pairs != nil) {
+			t.Errorf("%s: %d races", k.name, len(res.Races))
+		}
+		for _, rc := range res.Races {
+			if rc.Engine != EngineDevice {
+				t.Errorf("%s: engine %q", k.name, rc.Engine)
+			}
+		}
+	}
+}

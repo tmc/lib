@@ -1,9 +1,13 @@
 package racedet_test
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"strings"
+	"unsafe"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxpass"
 	"github.com/tmc/lib/nvidia/x/obs/racedet"
@@ -102,4 +106,26 @@ func ExampleInstrument() {
 	// call __racedet_access, (racedet_p0, racedet_p1, racedet_p2, racedet_p3);
 	// call __racedet_bar, (racedet_p0, racedet_p1);
 	// call __racedet_access, (racedet_p0, racedet_p1, racedet_p2, racedet_p3);
+}
+
+// ExampleRun traces one launch of a kernel on the current CUDA context and
+// prints its races. It needs a GPU, so it has no checked output.
+func ExampleRun() {
+	src, err := os.ReadFile("testdata/litmus.sm_121a.ptx")
+	if err != nil {
+		panic(err)
+	}
+	var out driver.DevicePtr // a 256-byte device buffer, allocated by the caller
+	res, err := racedet.Run(context.Background(), string(src), racedet.Launch{
+		Kernel: "waw",
+		Grid:   racedet.Dim3{X: 1, Y: 1, Z: 1},
+		Block:  racedet.Dim3{X: 64, Y: 1, Z: 1},
+		Args:   []unsafe.Pointer{unsafe.Pointer(&out)},
+	})
+	if err != nil {
+		panic(err)
+	}
+	for _, r := range res.Races {
+		fmt.Print(r)
+	}
 }
