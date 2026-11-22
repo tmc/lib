@@ -3,9 +3,9 @@ package racedet
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,11 +120,30 @@ __global__ void k(int* flag, int c) {
 }
 `
 
-func compileReplayer(t *testing.T, mutate int) *Replayer {
+// Mutants of the replay kernel, which TestReplayLitmus must catch: each
+// edits one statement of replay.cu.inc.
+var replayMutants = []struct {
+	name, old, new string
+}{
+	{"no __syncthreads", "__syncthreads();", ";"},
+	{"no stores", `eg_det_store(p, v, "racedet", site);`, "(void)v;"},
+}
+
+// mutate returns src with its one occurrence of old replaced by new.
+func mutate(t *testing.T, src, old, new string) string {
+	t.Helper()
+	if n := strings.Count(src, old); n != 1 {
+		t.Fatalf("mutant: %q appears %d times, want once", old, n)
+	}
+	return strings.Replace(src, old, new, 1)
+}
+
+// compileReplayer compiles src as the replay kernel.
+func compileReplayer(t *testing.T, src string) *Replayer {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	r, err := newReplayer(ctx, t.TempDir(), mutate)
+	r, err := newReplayer(ctx, t.TempDir(), src)
 	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip(err)
 	}
@@ -159,7 +178,7 @@ func sortRaces(rs []Race) {
 // seeded race is left.
 func TestReplayLitmus(t *testing.T) {
 	cases := litmusCases()
-	r := compileReplayer(t, 0)
+	r := compileReplayer(t, replaySrc)
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			got := replay(t, r, tt.tr)
@@ -171,15 +190,15 @@ func TestReplayLitmus(t *testing.T) {
 			}
 		})
 	}
-	for _, mutate := range []int{1, 2} {
-		t.Run(fmt.Sprintf("RACEDET_REPLAY_MUTATE=%d", mutate), func(t *testing.T) {
-			m := compileReplayer(t, mutate)
+	for _, mut := range replayMutants {
+		t.Run(mut.name, func(t *testing.T) {
+			m := compileReplayer(t, mutate(t, replaySrc, mut.old, mut.new))
 			for _, tt := range cases {
 				got := replay(t, m, tt.tr)
 				switch {
-				case mutate == 1 && tt.twin && len(got) == 0:
+				case mut.name == "no __syncthreads" && tt.twin && len(got) == 0:
 					t.Errorf("%s: fixed twin is still clean without __syncthreads", tt.name)
-				case mutate == 2 && len(tt.want) > 0 && len(got) != 0:
+				case mut.name == "no stores" && len(tt.want) > 0 && len(got) != 0:
 					t.Errorf("%s: races %v without stores", tt.name, got)
 				}
 			}
@@ -191,7 +210,7 @@ func TestReplayLitmus(t *testing.T) {
 // under CheckHazards and requires FromHazard's races to equal Replay's,
 // in the fields both report.
 func TestReplayMatchesHazard(t *testing.T) {
-	r := compileReplayer(t, 0)
+	r := compileReplayer(t, replaySrc)
 	type key struct {
 		raceKey
 		off int
@@ -216,7 +235,7 @@ func TestReplayMatchesHazard(t *testing.T) {
 }
 
 func TestReplayRefuses(t *testing.T) {
-	r := compileReplayer(t, 0)
+	r := compileReplayer(t, replaySrc)
 	tests := []struct {
 		name string
 		tr   *Trace

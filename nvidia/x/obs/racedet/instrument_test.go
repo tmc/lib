@@ -212,7 +212,11 @@ func TestInstrumentCensus(t *testing.T) {
 			continue
 		}
 		checked++
-		hooked += p.Accesses + p.Barriers
+		hookedAcc, hookedBars := hookCalls(m)
+		if hookedAcc != p.Accesses || hookedBars != p.Barriers {
+			t.Errorf("%s: module has %d access and %d barrier hooks; Run counted %d and %d", path, hookedAcc, hookedBars, p.Accesses, p.Barriers)
+		}
+		hooked += hookedAcc + hookedBars
 		other += oth
 		ordered, uncovered := 0, 0
 		for op, n := range p.Uncovered {
@@ -226,9 +230,9 @@ func TestInstrumentCensus(t *testing.T) {
 			}
 			uncovered += n
 		}
-		if p.Accesses+ordered != acc || p.Barriers != bars {
+		if hookedAcc+ordered != acc || hookedBars != bars {
 			t.Errorf("%s: hooked %d accesses (+%d ordered, unhooked) and %d barriers; census %d and %d",
-				path, p.Accesses, ordered, p.Barriers, acc, bars)
+				path, hookedAcc, ordered, hookedBars, acc, bars)
 		}
 		if uncovered != oth {
 			t.Errorf("%s: %d other shared instructions uncovered (%s); census %d", path, uncovered, formatCounts(p.Uncovered), oth)
@@ -292,9 +296,53 @@ func TestInstrumentAssembles(t *testing.T) {
 	}
 }
 
-// TestInstrumentMutants checks that the census and the ordering check
-// catch a pass that skips .v4 stores or hooks a barrier before it
-// completes.
+// hookCalls counts the calls to __racedet_access and __racedet_bar in
+// m's functions, apart from the runtime's own.
+func hookCalls(m *ptxast.Module) (accesses, bars int) {
+	for _, f := range m.Funcs() {
+		if f.Body == nil || strings.HasPrefix(f.Name, racedetName) {
+			continue
+		}
+		ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
+			in, ok := s.(*ptxast.Instr)
+			if !ok || in.Mnemonic != "call" {
+				return true
+			}
+			switch sym, _ := in.Args[0].(*ptxast.Sym); {
+			case sym == nil:
+			case sym.Name == hookAccess:
+				accesses++
+			case sym.Name == hookBar:
+				bars++
+			}
+			return true
+		})
+	}
+	return accesses, bars
+}
+
+// editBlocks applies edit to the statements of every block in m's
+// functions.
+func editBlocks(m *ptxast.Module, edit func([]ptxast.Stmt) []ptxast.Stmt) {
+	var visit func(b *ptxast.Block)
+	visit = func(b *ptxast.Block) {
+		for _, s := range b.Stmts {
+			if nb, ok := s.(*ptxast.Block); ok {
+				visit(nb)
+			}
+		}
+		b.Stmts = edit(b.Stmts)
+	}
+	for _, f := range m.Funcs() {
+		if f.Body != nil && !strings.HasPrefix(f.Name, racedetName) {
+			visit(f.Body)
+		}
+	}
+}
+
+// TestInstrumentMutants edits Instrument's output on the litmus module
+// and checks that the census and the ordering check catch each edit: a
+// .v4 store left unhooked, and a barrier hooked before it completes.
 func TestInstrumentMutants(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("testdata", "litmus.sm_121a.ptx"))
 	if err != nil {
@@ -304,18 +352,52 @@ func TestInstrumentMutants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mut := range []int{mutateSkipV4Store, mutateBarBefore} {
+	isInstr := func(s ptxast.Stmt, pred func(*ptxast.Instr) bool) bool {
+		in, ok := s.(*ptxast.Instr)
+		return ok && pred(in)
+	}
+	mutants := []struct {
+		name string
+		edit func([]ptxast.Stmt) []ptxast.Stmt
+	}{
+		{"none", func(ss []ptxast.Stmt) []ptxast.Stmt { return ss }},
+		{"skip v4 store", func(ss []ptxast.Stmt) []ptxast.Stmt {
+			var out []ptxast.Stmt
+			for i, s := range ss {
+				if i+1 < len(ss) && isInstr(ss[i+1], func(in *ptxast.Instr) bool { return in.Mnemonic == "st" && in.HasMod("v4") }) {
+					if _, ok := s.(*ptxast.Block); ok {
+						continue // the store's hook
+					}
+				}
+				out = append(out, s)
+			}
+			return out
+		}},
+		{"bar hook before barrier", func(ss []ptxast.Stmt) []ptxast.Stmt {
+			for i := 0; i+1 < len(ss); i++ {
+				if isInstr(ss[i], func(in *ptxast.Instr) bool { return in.Mnemonic == "bar" }) {
+					if _, ok := ss[i+1].(*ptxast.Block); ok {
+						ss[i], ss[i+1] = ss[i+1], ss[i]
+						i++
+					}
+				}
+			}
+			return ss
+		}},
+	}
+	for _, mut := range mutants {
 		m, err := ptxast.Parse(b)
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := &Instrument{mutate: mut}
-		if _, err := p.Run(m); err != nil {
+		if _, err := (&Instrument{}).Run(m); err != nil {
 			t.Fatal(err)
 		}
-		caught := p.Accesses != acc || checkOrder(m) != nil
-		if !caught {
-			t.Errorf("mutation %d: census and ordering check both pass", mut)
+		editBlocks(m, mut.edit)
+		hooked, _ := hookCalls(m)
+		caught := hooked != acc || checkOrder(m) != nil
+		if caught != (mut.name != "none") {
+			t.Errorf("%s: census %d accesses, %d hooked, ordering check %v", mut.name, acc, hooked, checkOrder(m))
 		}
 	}
 }

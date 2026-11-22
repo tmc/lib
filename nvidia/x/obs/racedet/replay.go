@@ -34,22 +34,18 @@ type Replayer struct {
 // compiler. It returns an error wrapping [hostemu.ErrNoCompiler] when the
 // host has none.
 func NewReplayer(ctx context.Context, dir string) (*Replayer, error) {
-	return newReplayer(ctx, dir, 0)
+	return newReplayer(ctx, dir, replaySrc)
 }
 
-// newReplayer builds the replay kernel with RACEDET_REPLAY_MUTATE set to
-// mutate, the detector self-mutation check.
-func newReplayer(ctx context.Context, dir string, mutate int) (*Replayer, error) {
+// newReplayer compiles src as the replay kernel.
+func newReplayer(ctx context.Context, dir, src string) (*Replayer, error) {
 	k := hostemu.DetKernel{
-		Source:     replaySrc,
+		Source:     src,
 		KernelName: "racedet_replay",
 		Buffers: []hostemu.DetBufferSpec{
 			{Name: "prog", CType: "unsigned"},
 			{Name: "gate", CType: "unsigned"},
 		},
-	}
-	if mutate != 0 {
-		k.Flags = []string{fmt.Sprintf("-DRACEDET_REPLAY_MUTATE=%d", mutate)}
 	}
 	w, err := hostemu.CompileDetWorker(ctx, dir, k)
 	if err != nil {

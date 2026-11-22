@@ -166,7 +166,7 @@ func TestPhysicalLitmus(t *testing.T) {
 		t.Run(k.name, func(t *testing.T) {
 			current(t)
 			l, _ := k.launch(t)
-			tr, err := traceLaunch(ctx, src, l, 0)
+			tr, err := traceLaunch(ctx, src, l)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -267,9 +267,10 @@ func TestPhysicalOffRuntime(t *testing.T) {
 	}
 }
 
-// TestPhysicalMutants checks the device path's self-mutation: a trace
-// runtime that records no barriers must turn every fixed twin racy; and
-// a buffer too small for the trace must make Run refuse.
+// TestPhysicalMutants checks the device path against mutants: a trace
+// runtime whose __racedet_bar records nothing (the off runtime's body)
+// must turn every fixed twin racy; and a buffer too small for the trace
+// must make Run refuse.
 func TestPhysicalMutants(t *testing.T) {
 	withDevice(t)
 	src, _ := litmusPTX(t)
@@ -280,12 +281,24 @@ func TestPhysicalMutants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
+	off, err := ptxast.ParseString(runtimeOffSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, k := range litmusKernels {
 		if k.pairs != nil {
 			continue
 		}
+		m, err := ptxast.ParseString(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&Instrument{Runtime: RuntimeTrace}).Run(m); err != nil {
+			t.Fatal(err)
+		}
+		m.Func(hookBar).Body = off.Func(hookBar).Body
 		l, _ := k.launch(t)
-		tr, err := traceLaunch(ctx, src, l, mutateRuntimeNoBar)
+		tr, err := traceModule(m.String(), l)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -377,7 +390,7 @@ func TestPhysicalCorpus(t *testing.T) {
 			host := corpusSrc(t, c.name, "")
 			var seeded *Trace
 			for _, fixed := range []int32{0, 1} {
-				tr, err := traceLaunch(ctx, src, corpusLaunch(t, c, &fixed), 0)
+				tr, err := traceLaunch(ctx, src, corpusLaunch(t, c, &fixed))
 				if err != nil {
 					t.Fatal(err)
 				}

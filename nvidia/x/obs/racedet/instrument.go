@@ -78,16 +78,7 @@ type Instrument struct {
 	Accesses  int            // hooks inserted before loads and stores
 	Barriers  int            // hooks inserted after barriers
 	Uncovered map[string]int // unhooked constructs by opcode, under Partial
-
-	mutate int // self-mutation for tests; see instrument_test.go
 }
-
-// Self-mutations of Instrument, which its tests must catch.
-const (
-	mutateSkipV4Store  = 1 // leave .v4 stores unhooked
-	mutateBarBefore    = 2 // hook barriers before they complete
-	mutateRuntimeNoBar = 3 // the trace runtime records no Bar events
-)
 
 func (*Instrument) Name() string { return "racedet" }
 
@@ -157,9 +148,6 @@ func (p *Instrument) block(f *ptxast.Func, b *ptxast.Block, regs map[string]stri
 			}
 			switch c.kind {
 			case opAccess:
-				if p.mutate == mutateSkipV4Store && c.store && s.HasMod("v4") {
-					break
-				}
 				hook, err := accessHook(s, c, regs)
 				if err != nil {
 					return fmt.Errorf("line %d: %s: %w", s.Line, s.Opcode(), err)
@@ -167,13 +155,8 @@ func (p *Instrument) block(f *ptxast.Func, b *ptxast.Block, regs map[string]stri
 				out = append(out, hook)
 				p.Accesses++
 			case opBar:
-				hook := barHook(s)
 				p.Barriers++
-				if p.mutate == mutateBarBefore {
-					out = append(out, hook, s)
-					continue
-				}
-				out = append(out, s, hook)
+				out = append(out, s, barHook(s))
 				continue
 			case opUncovered:
 				p.Uncovered[s.Opcode()]++
@@ -423,13 +406,6 @@ func (p *Instrument) addRuntime(m *ptxast.Module) error {
 	rt, err := ptxast.ParseString(src)
 	if err != nil {
 		return fmt.Errorf("parse runtime: %w", err)
-	}
-	if p.Runtime == RuntimeTrace && p.mutate == mutateRuntimeNoBar {
-		off, err := ptxast.ParseString(runtimeOffSrc)
-		if err != nil {
-			return fmt.Errorf("parse runtime: %w", err)
-		}
-		rt.Func(hookBar).Body = off.Func(hookBar).Body
 	}
 	at := len(m.Decls)
 	for i, d := range m.Decls {

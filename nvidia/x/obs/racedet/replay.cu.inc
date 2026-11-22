@@ -12,13 +12,6 @@
 //
 // Each access passes file "racedet" and the event's index plus one as its
 // line, so the site ids detsched reports name the events.
-//
-// RACEDET_REPLAY_MUTATE is the self-mutation check: 1 drops the
-// __syncthreads call, 2 drops the stores.
-
-#ifndef RACEDET_REPLAY_MUTATE
-#define RACEDET_REPLAY_MUTATE 0
-#endif
 
 struct racedet_u128 {
     unsigned long long lo, hi;
@@ -28,10 +21,8 @@ template <typename T>
 static void racedet_access(unsigned char* s, unsigned off, bool store, unsigned site) {
     T* p = reinterpret_cast<T*>(s + off);
     if (store) {
-#if RACEDET_REPLAY_MUTATE != 2
         T v{};
         eg_det_store(p, v, "racedet", site);
-#endif
         return;
     }
     (void)eg_det_load(p, "racedet", site);
@@ -50,9 +41,7 @@ __global__ void racedet_replay(const unsigned* prog, unsigned* gate) {
         const unsigned* e = prog + beg + 5 * i;
         const unsigned kind = e[0], size = e[1], off = e[2], seq = e[3], site = e[4];
         if (kind == 3) {
-#if RACEDET_REPLAY_MUTATE != 1
             __syncthreads();
-#endif
             continue;
         }
         eg_det_spin_until([&] { return *g == seq; });

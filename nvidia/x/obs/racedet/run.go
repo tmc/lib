@@ -47,7 +47,7 @@ var ErrVoid = errors.New("trace dropped events: race comparison is void")
 //
 // Run needs a CUDA device and a host C++ compiler for the replay.
 func Run(ctx context.Context, src string, l Launch) (*Result, error) {
-	tr, err := traceLaunch(ctx, src, l, 0)
+	tr, err := traceLaunch(ctx, src, l)
 	if err != nil {
 		return &Result{Trace: tr}, err
 	}
@@ -55,9 +55,9 @@ func Run(ctx context.Context, src string, l Launch) (*Result, error) {
 	return &Result{Trace: tr, Races: races}, err
 }
 
-// traceLaunch runs src instrumented with the trace runtime, with
-// Instrument's self-mutation mutate, and returns its trace.
-func traceLaunch(ctx context.Context, src string, l Launch, mutate int) (*Trace, error) {
+// traceLaunch runs src instrumented with the trace runtime and returns
+// its trace.
+func traceLaunch(ctx context.Context, src string, l Launch) (*Trace, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -65,15 +65,20 @@ func traceLaunch(ctx context.Context, src string, l Launch, mutate int) (*Trace,
 	if err != nil {
 		return nil, fmt.Errorf("racedet run: parse: %w", err)
 	}
-	p := &Instrument{Runtime: RuntimeTrace, mutate: mutate}
-	if _, err := p.Run(m); err != nil {
+	if _, err := (&Instrument{Runtime: RuntimeTrace}).Run(m); err != nil {
 		return nil, fmt.Errorf("racedet run: instrument: %w", err)
 	}
+	return traceModule(m.String(), l)
+}
+
+// traceModule launches the instrumented module src and returns its
+// trace.
+func traceModule(src string, l Launch) (*Trace, error) {
 	capacity := l.Capacity
 	if capacity <= 0 {
 		capacity = 1 << 16
 	}
-	mod, err := load(m.String(), l.Arch)
+	mod, err := load(src, l.Arch)
 	if err != nil {
 		return nil, err
 	}
