@@ -165,7 +165,8 @@ func (o InstantiateOptions) flags() (uint64, error) {
 	return flags, nil
 }
 
-// InstantiateWithOptions validates options and instantiates the graph. Upload
+// InstantiateWithOptions validates options and instantiates the graph. It
+// includes the driver's detailed failure result when available. Upload
 // is separate because the native upload-on-instantiation flag requires the
 // parameter-based API and an upload stream, not cuGraphInstantiateWithFlags.
 // A non-nil executable must be destroyed even when an error is returned.
@@ -193,6 +194,16 @@ func (g *Graph) InstantiateWithOptions(options InstantiateOptions) (*Exec, error
 		if err != nil {
 			return nil, fmt.Errorf("cudagraph: retain kernel order: %w", err)
 		}
+	}
+	if driver.HasGraphInstantiateWithParams() {
+		return g.instantiate(order, g.withContext, func() (driver.GraphExec, error) {
+			params := driver.GraphInstantiateParams{Flags: flags}
+			exec, err := g.raw.InstantiateWithParams(&params)
+			if err != nil && (params.ResultOut != driver.GraphInstantiateSuccess || params.HErrNodeOut != 0) {
+				err = fmt.Errorf("%s (node %#x): %w", params.ResultOut, uintptr(params.HErrNodeOut), err)
+			}
+			return exec, err
+		})
 	}
 	return g.instantiate(order, g.withContext, func() (driver.GraphExec, error) { return g.raw.Instantiate(driver.GraphinstantiateFlags(flags)) })
 }
