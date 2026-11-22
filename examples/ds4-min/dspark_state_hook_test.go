@@ -34,7 +34,7 @@ func TestDSparkStateTransitionSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	var source string
-	for _, name := range []string{"func (s *cudaRequestState) eval(", "func (s *cudaRequestState) Reset(", "func (s *cudaRequestState) Load("} {
+	for _, name := range []string{"func (s *cudaRequestState) eval(", "func (s *cudaRequestState) evalWithLogits(", "func (s *cudaRequestState) Reset(", "func (s *cudaRequestState) Load("} {
 		source += dsparkSourceFunction(t, string(adapter), name) + "\n"
 	}
 	for _, name := range []string{"func (s *cudaRequestState) invalidateDSpark(", "func (s *cudaRequestState) finishDSparkEval("} {
@@ -70,6 +70,11 @@ func(f *cudaDSparkFeatures)seal()error{f.sealed++;return f.sealError}
 func(f *cudaDSparkFeatures)invalidate(){f.published=false}
 type cudaRuntime struct{pos int;failed error;dspark *cudaDSparkFeatures;resetError error}
 func(r *cudaRuntime)Eval(int,int)error{if r.failed!=nil{return r.failed};r.pos++;return nil}
+const indexerRouteDecode=1
+func(r *cudaRuntime)evalPosition(token,position int,logits bool,route int)error{
+ if logits||route!=indexerRouteDecode{return errors.New("unexpected no-logits dispatch")}
+ return r.Eval(token,position)
+}
 func(r *cudaRuntime)Reset()error{if r.resetError!=nil{return r.resetError};r.pos=0;return nil}
 type cudaRequestState struct{runtime *cudaRuntime;closed bool;dspark *cudaDSparkFeatures;generation,lifecycleEpoch uint64;supportLoads int}
 // Support restore owns a separate transactional source gate. Here only the
@@ -85,6 +90,7 @@ func TestHooks(t *testing.T){
  if err:=s.eval(1,0);!errors.Is(err,dsv4.ErrDesynchronized)||!errors.Is(err,operationError){t.Fatal("seal failure not poisoned",err)}
  if s.runtime.pos!=1||s.runtime.failed==nil||s.runtime.dspark!=nil||s.dspark.published{t.Fatal("advanced target remains reusable")}
  s=fixture();if err:=s.eval(1,0);err!=nil||s.generation!=3||s.lifecycleEpoch!=6||s.dspark.sealed!=1||s.runtime.dspark!=nil{t.Fatal("successful seal not called",err)}
+ s=fixture();if err:=s.evalWithLogits(1,0,false);err!=nil||s.generation!=3||s.lifecycleEpoch!=6||s.dspark.sealed!=1||s.runtime.dspark!=nil{t.Fatal("no-logits eval lost feature transition",err)}
  s=fixture();s.dspark.beginError=operationError
  if err:=s.eval(1,0);!errors.Is(err,operationError)||s.runtime.pos!=0||s.generation!=2||s.lifecycleEpoch!=5{t.Fatal("rejected begin advanced target",err)}
  s=fixture();s.runtime.resetError=operationError

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/nvidia/driver"
@@ -97,8 +98,20 @@ func (a *cudaStateAdapter) EvalBatch(state dsv4.State, tokens []int, position in
 		}
 		return nil
 	}
+	terminalHeadOnly := s.dspark != nil && len(tokens) > 1 &&
+		os.Getenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD") == "1" &&
+		os.Getenv("DS4_HEAD_OBSERVER_PREFIX") == ""
+	start := s.runtime.pos
 	for i, token := range tokens {
-		if err := s.eval(token, position+i); err != nil {
+		if err := s.evalWithLogits(token, position+i, !terminalHeadOnly || i == len(tokens)-1); err != nil {
+			if terminalHeadOnly && s.runtime.pos != start && !errors.Is(err, dsv4.ErrDesynchronized) {
+				err = errors.Join(dsv4.ErrDesynchronized, err, s.runtime.failed)
+				s.invalidateDSpark()
+				if errors.Is(s.runtime.failed, dsv4.ErrDesynchronized) {
+					err = errors.Join(err, s.runtime.failed)
+				}
+				s.runtime.failed = err
+			}
 			return fmt.Errorf("cuda state batch token %d: %w", i, err)
 		}
 	}
@@ -251,7 +264,11 @@ type cudaRequestState struct {
 	lifecycleEpoch uint64
 }
 
-func (s *cudaRequestState) eval(token, position int) (err error) {
+func (s *cudaRequestState) eval(token, position int) error {
+	return s.evalWithLogits(token, position, true)
+}
+
+func (s *cudaRequestState) evalWithLogits(token, position int, logits bool) (err error) {
 	if s == nil || s.closed || s.runtime == nil {
 		return dsv4.ErrClosed
 	}
@@ -270,7 +287,12 @@ func (s *cudaRequestState) eval(token, position int) (err error) {
 			}
 		}()
 	}
-	if err = s.runtime.Eval(token, position); err != nil {
+	if logits {
+		err = s.runtime.Eval(token, position)
+	} else {
+		err = s.runtime.evalPosition(token, position, false, indexerRouteDecode)
+	}
+	if err != nil {
 		_ = s.advanceSpeculativeEpoch()
 		return err
 	}

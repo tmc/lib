@@ -36,16 +36,27 @@ func TestCUDAClosedAdapterBatchAdmission(t *testing.T) {
 	actual := dsparkSourceFunction(t, string(data), "func (a *cudaStateAdapter) EvalBatch(")
 	actual = strings.ReplaceAll(actual, "dsv4.State", "any")
 	fixture := `package main
-import("errors";"fmt";"testing")
-var dsv4=struct{ErrClosed,ErrUnimplemented error}{errors.New("closed"),errors.New("unimplemented")}
+import("errors";"fmt";"os";"slices";"testing")
+var dsv4=struct{ErrClosed,ErrUnimplemented,ErrDesynchronized error}{errors.New("closed"),errors.New("unimplemented"),errors.New("desynchronized")}
 type powerControl struct{prefill bool}
-type cudaRuntime struct{power *powerControl;failed, batchErr error;batches int}
+type cudaRuntime struct{power *powerControl;failed, batchErr error;batches,pos int}
 func(r *cudaRuntime)EvalBatch([]int,int)error{r.batches++;if r.power!=nil&&!r.power.prefill{return errors.New("batch missing prefill power")};return r.batchErr}
 type cudaStateAdapter struct{closed bool;runtime *cudaRuntime}
-type cudaRequestState struct{owner *cudaStateAdapter;closed bool;runtime *cudaRuntime;evals, epochs int;evalErr error;dspark *struct{}}
+type cudaRequestState struct{owner *cudaStateAdapter;closed bool;runtime *cudaRuntime;evals,epochs,invalidations int;evalErr,cleanupErr error;dspark *struct{};heads []bool}
 func(s *cudaRequestState)advanceSpeculativeEpoch()error{s.epochs++;return nil}
-func(s *cudaRequestState)eval(int,int)error{s.evals++;if s.runtime.power!=nil&&!s.runtime.power.prefill{return errors.New("batch eval missing prefill power")};return s.evalErr}
+func(s *cudaRequestState)invalidateDSpark(){s.invalidations++;if s.cleanupErr!=nil{s.runtime.failed=errors.Join(dsv4.ErrDesynchronized,s.cleanupErr)}}
+var rejected=errors.New("rejected row")
+func(s *cudaRequestState)evalWithLogits(token,position int,logits bool)error{
+ s.evals++
+ if s.runtime.power!=nil&&!s.runtime.power.prefill{return errors.New("batch eval missing prefill power")}
+ if position!=s.runtime.pos||token<0{return rejected}
+ if s.evalErr!=nil{return s.evalErr}
+ s.heads=append(s.heads,logits)
+ s.runtime.pos++
+ return nil
+}
 func TestAdmission(t *testing.T){
+ t.Setenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD","0")
  for _,powered:=range []bool{false,true}{for _,previous:=range []bool{false,true}{
  for _,tokens:=range [][]int{nil,{1},{1,2}}{for _,capture:=range []bool{false,true}{
   a:=&cudaStateAdapter{closed:true,runtime:&cudaRuntime{}};s:=&cudaRequestState{owner:a,runtime:a.runtime}
@@ -61,6 +72,7 @@ func TestAdmission(t *testing.T){
  }}}}
 }
 func TestPowerFailure(t *testing.T){
+ t.Setenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD","0")
  failure:=errors.New("eval failure")
  for _,previous:=range []bool{false,true}{
   a:=&cudaStateAdapter{runtime:&cudaRuntime{power:&powerControl{prefill:previous}}};s:=&cudaRequestState{owner:a,runtime:a.runtime,evalErr:failure,dspark:&struct{}{}}
@@ -70,6 +82,33 @@ func TestPowerFailure(t *testing.T){
   a.runtime.batchErr=failure
   if err:=a.EvalBatch(s,[]int{1,2},0);!errors.Is(err,failure)||s.evals!=1||a.runtime.batches!=1||s.epochs!=1{t.Fatal("native batch failure lost",err)}
   if a.runtime.power.prefill!=previous{t.Fatal("native batch power not restored after failure")}
+ }
+}
+func TestTerminalPrefillHead(t *testing.T){
+ t.Setenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD","1")
+ for _,observer:=range []string{"","observer"}{
+  t.Setenv("DS4_HEAD_OBSERVER_PREFIX",observer)
+  a:=&cudaStateAdapter{runtime:&cudaRuntime{}}
+  for _,tokens:=range [][]int{{1},{1,2,3}}{
+   s:=&cudaRequestState{owner:a,runtime:&cudaRuntime{pos:4},dspark:&struct{}{}}
+   want:=[]bool{true}
+   if len(tokens)==3{want=[]bool{observer!="",observer!="",true}}
+   if err:=a.EvalBatch(s,tokens,4);err!=nil||!slices.Equal(s.heads,want){
+    t.Fatalf("wrong prefill head sequence for observer %q: %v, %v",observer,s.heads,err)
+   }
+  }
+ }
+ t.Setenv("DS4_HEAD_OBSERVER_PREFIX","")
+ a:=&cudaStateAdapter{runtime:&cudaRuntime{}}
+ s:=&cudaRequestState{owner:a,runtime:&cudaRuntime{pos:4},dspark:&struct{}{}}
+ if err:=a.EvalBatch(s,[]int{1,2},3);!errors.Is(err,rejected)||s.runtime.failed!=nil||
+  s.runtime.pos!=4||s.invalidations!=0||len(s.heads)!=0{t.Fatal("rejected first row poisoned intact request",err)}
+ cleanupError:=errors.New("cleanup failed")
+ s.cleanupErr=cleanupError
+ if err:=a.EvalBatch(s,[]int{1,-1,2},4);!errors.Is(err,rejected)||!errors.Is(err,dsv4.ErrDesynchronized)||
+  !errors.Is(err,cleanupError)||!errors.Is(s.runtime.failed,dsv4.ErrDesynchronized)||
+  s.runtime.pos!=5||s.invalidations!=1||!slices.Equal(s.heads,[]bool{false}){
+  t.Fatal("partial terminal prefill did not fail closed",err)
  }
 }
 `
@@ -82,10 +121,13 @@ func TestPowerFailure(t *testing.T){
 	for _, tc := range []struct{ name, old, new, failure string }{
 		{"power-prefill", "s.runtime.power.prefill = true", "s.runtime.power.prefill = previous", "open batch refused"},
 		{"power-restore", "defer func() { s.runtime.power.prefill = previous }()", "_ = previous", "batch power not restored"},
+		{"batch-start", "start := s.runtime.pos", "start := position", "rejected first row poisoned intact request"},
+		{"batch-progress", "s.runtime.pos != start", "s.runtime.pos > start+1", "partial terminal prefill did not fail closed"},
+		{"head-observer", `os.Getenv("DS4_HEAD_OBSERVER_PREFIX") == ""`, "true", "wrong prefill head sequence"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if strings.Count(actual, tc.old) != 1 {
-				t.Fatal("power mutation site not unique")
+				t.Fatal("batch mutation site not unique")
 			}
 			source := strings.Replace(actual, tc.old, tc.new, 1)
 			dsparkOwnerSourceGate(t, fixture+source, tc.failure)
