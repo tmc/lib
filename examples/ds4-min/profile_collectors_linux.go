@@ -38,7 +38,7 @@ func (r *cudaRuntime) collectCUDAProfiles(rows []cudaTokenState, layer, position
 }
 
 func (s *cudaRequestState) setProfileCollectors(p *profileCollectors) error {
-	if s == nil || s.closed || s.runtime == nil || s.runtime.pos != 0 || s.runtime.batch != nil {
+	if s == nil || s.closed || s.runtime == nil || s.runtime.pos != 0 || s.runtime.batch != nil || s.runtime.verifyBatch != nil {
 		return fmt.Errorf("CUDA collectors require fresh State")
 	}
 	for _, g := range s.runtime.graphs {

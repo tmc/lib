@@ -22,7 +22,7 @@ func TestEnsureBatchRetriesAfterAllocationFailure(t *testing.T) {
 			hc:   make([]*cudaHC, r.prefillWidth()-1),
 		}, nil
 	}
-	if err := r.ensureBatch(allocate); !errors.Is(err, wantErr) {
+	if err := r.ensureBatch(r.prefillWidth(), allocate); !errors.Is(err, wantErr) {
 		t.Fatalf("first allocation error = %v, want %v", err, wantErr)
 	}
 	if r.batch != nil {
@@ -31,13 +31,13 @@ func TestEnsureBatchRetriesAfterAllocationFailure(t *testing.T) {
 	if failedHC.ready {
 		t.Fatal("failed allocation did not close partial resources")
 	}
-	if err := r.ensureBatch(allocate); err != nil {
+	if err := r.ensureBatch(r.prefillWidth(), allocate); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if r.batch == nil || calls != 2 {
 		t.Fatalf("retry installed resources = %v, calls = %d", r.batch != nil, calls)
 	}
-	if err := r.ensureBatch(allocate); err != nil {
+	if err := r.ensureBatch(r.prefillWidth(), allocate); err != nil {
 		t.Fatalf("reuse: %v", err)
 	}
 	if calls != 2 {
@@ -47,13 +47,13 @@ func TestEnsureBatchRetriesAfterAllocationFailure(t *testing.T) {
 
 func TestEnsureBatchRejectsIncompleteResources(t *testing.T) {
 	r := new(cudaRuntime)
-	err := r.ensureBatch(func() (*cudaBatchResources, error) {
+	err := r.ensureBatch(r.prefillWidth(), func() (*cudaBatchResources, error) {
 		return nil, nil
 	})
 	if err == nil || r.batch != nil {
 		t.Fatalf("ensureBatch() = %v, resources = %v", err, r.batch)
 	}
-	err = r.ensureBatch(func() (*cudaBatchResources, error) {
+	err = r.ensureBatch(r.prefillWidth(), func() (*cudaBatchResources, error) {
 		return &cudaBatchResources{
 			rows: make([]cudaTokenState, r.prefillWidth()-2),
 			hc:   make([]*cudaHC, r.prefillWidth()-1),
@@ -74,10 +74,10 @@ func TestEnsureBatchConfiguredWidth(t *testing.T) {
 			}
 		}
 		r := &cudaRuntime{prefillChunk: width}
-		if err := r.ensureBatch(resources(width - 2)); err == nil || r.batch != nil {
+		if err := r.ensureBatch(r.prefillWidth(), resources(width-2)); err == nil || r.batch != nil {
 			t.Fatalf("width %d: short rows accepted", width)
 		}
-		if err := r.ensureBatch(resources(width - 1)); err != nil || r.batch == nil {
+		if err := r.ensureBatch(r.prefillWidth(), resources(width-1)); err != nil || r.batch == nil {
 			t.Fatalf("width %d: complete resources rejected: %v", width, err)
 		}
 		if err := r.SetPrefillChunk(width); err != nil {

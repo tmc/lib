@@ -177,7 +177,7 @@ func TestCUDAHCCleanupRetry(t *testing.T) {
 }
 
 func TestCUDARuntimeCleanupRetry(t *testing.T) {
-	for _, stage := range []string{"sync", "graph", "hc", "arena", "batch", "foundation"} {
+	for _, stage := range []string{"sync", "graph", "hc", "arena", "batch", "verify-batch", "foundation"} {
 		t.Run(stage, func(t *testing.T) {
 			cause, fail := errors.New("runtime close fault"), true
 			calls := make(map[string]int)
@@ -189,13 +189,20 @@ func TestCUDARuntimeCleanupRetry(t *testing.T) {
 				return nil
 			}
 			r := &cudaRuntime{cudaFoundation: &cudaFoundation{device: new(cuda.Device), workStream: new(cuda.Stream)}, hcMath: new(cudaHC), arena: new(cuda.Arena), batch: new(cudaBatchResources), model: new(cudaModel)}
+			r.verifyBatch = new(cudaBatchResources)
+			verifyBatch := r.verifyBatch
 			r.graphs[0].qkv = new(graph.Exec)
 			ops := defaultCUDAChildCleanupOperations()
 			ops.synchronize = func(*cudaRuntime) error { return call("sync") }
 			ops.graph = func(*graph.Exec) error { return call("graph") }
 			ops.hc = func(*cudaHC) error { return call("hc") }
 			ops.arena = func(*cuda.Arena) error { return call("arena") }
-			ops.batch = func(*cudaBatchResources) error { return call("batch") }
+			ops.batch = func(batch *cudaBatchResources) error {
+				if batch == verifyBatch {
+					return call("verify-batch")
+				}
+				return call("batch")
+			}
 			ops.foundation = func(*cudaFoundation) error { return call("foundation") }
 			r.cleanupOps = &ops
 			if err := r.Close(); !errors.Is(err, cause) {
@@ -204,12 +211,18 @@ func TestCUDARuntimeCleanupRetry(t *testing.T) {
 			if r.cudaFoundation == nil || !errors.Is(r.failed, dsv4.ErrClosed) {
 				t.Fatal("runtime ownership/admission lost")
 			}
+			if stage == "verify-batch" && (r.batch != nil || r.verifyBatch != verifyBatch) {
+				t.Fatal("scratch ownership lost on cleanup failure")
+			}
 			if _, err := r.newIndependentState(4096); !errors.Is(err, dsv4.ErrClosed) {
 				t.Fatalf("new state after Close: %v", err)
 			}
 			fail = false
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
+			}
+			if r.batch != nil || r.verifyBatch != nil {
+				t.Fatal("scratch not released")
 			}
 			if r.cudaFoundation != nil || calls["foundation"] < 1 {
 				t.Fatal("foundation not released")

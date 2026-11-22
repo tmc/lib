@@ -24,12 +24,13 @@ import (
 type cudaRuntime struct {
 	power *powerControl
 	*cudaFoundation
-	model    *cudaModel
-	arena    *cuda.Arena
-	batch    *cudaBatchResources
-	state    cudaSessionState
-	graphs   [cudaLayers]cudaLayerGraphs
-	steering *cudaSteering
+	model       *cudaModel
+	arena       *cuda.Arena
+	batch       *cudaBatchResources
+	verifyBatch *cudaBatchResources
+	state       cudaSessionState
+	graphs      [cudaLayers]cudaLayerGraphs
+	steering    *cudaSteering
 
 	// moeArtifacts holds the layers whose expert weights were repacked once at
 	// load. A layer with one skips the per-group repack; see cudaMoEArtifact.
@@ -509,17 +510,20 @@ func (r *cudaRuntime) Reset() error {
 	if err := r.state.allowed.CopyFromHost(allowed); err != nil {
 		return err
 	}
-	if r.batch != nil {
-		for i := range r.batch.rows {
-			if err := r.batch.rows[i].allowed.CopyFromHost(allowed); err != nil {
+	for _, batch := range []*cudaBatchResources{r.batch, r.verifyBatch} {
+		if batch == nil {
+			continue
+		}
+		for i := range batch.rows {
+			if err := batch.rows[i].allowed.CopyFromHost(allowed); err != nil {
 				return err
 			}
 		}
-		if err := r.batch.destroyGraphs(); err != nil {
+		if err := batch.destroyGraphs(); err != nil {
 			return err
 		}
-		r.batch.dense.denseD2RLayer = -1
-		r.batch.dense.d2rLayer = -1
+		batch.dense.denseD2RLayer = -1
+		batch.dense.d2rLayer = -1
 	}
 	clear(r.logits)
 	r.pos, r.failed = 0, nil
@@ -607,11 +611,14 @@ func (r *cudaRuntime) Close() error {
 		}
 		r.arena = nil
 	}
-	if r.batch != nil {
-		if err := ops.batch(r.batch); err != nil {
+	for _, slot := range []**cudaBatchResources{&r.batch, &r.verifyBatch} {
+		if *slot == nil {
+			continue
+		}
+		if err := ops.batch(*slot); err != nil {
 			return err
 		}
-		r.batch = nil
+		*slot = nil
 	}
 	if r.borrowedFoundation && r.cudaFoundation != nil && r.workStream != nil {
 		if err := r.requestOperations().destroy(r); err != nil {
@@ -951,8 +958,19 @@ func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, 
 			r.failed = err
 		}
 	}()
-	if err := r.ensureBatch(func() (*cudaBatchResources, error) {
-		return newCUDABatchResources(r, r.prefillWidth())
+	width := r.prefillWidth()
+	if readout != nil && r.batch == nil {
+		// Decode after scalar prefill needs room for only the draft rows.
+		// The batch kernels use r.batch during evaluation. Return this
+		// scratch to its own slot so later prefill can allocate its full chunk.
+		width = cudaSpeculativeMaxBatch
+		r.batch, r.verifyBatch = r.verifyBatch, nil
+		defer func() {
+			r.verifyBatch, r.batch = r.batch, nil
+		}()
+	}
+	if err := r.ensureBatch(width, func() (*cudaBatchResources, error) {
+		return newCUDABatchResources(r, width)
 	}); err != nil {
 		return err
 	}
@@ -1284,7 +1302,7 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 	return b, nil
 }
 
-func (r *cudaRuntime) ensureBatch(allocate func() (*cudaBatchResources, error)) error {
+func (r *cudaRuntime) ensureBatch(width int, allocate func() (*cudaBatchResources, error)) error {
 	if r.batch != nil {
 		return nil
 	}
@@ -1295,7 +1313,7 @@ func (r *cudaRuntime) ensureBatch(allocate func() (*cudaBatchResources, error)) 
 		}
 		return err
 	}
-	if width := r.prefillWidth(); b == nil || len(b.rows) < width-1 || len(b.hc) < width-1 {
+	if b == nil || len(b.rows) < width-1 || len(b.hc) < width-1 {
 		err = errors.New("cuda runtime: incomplete batch allocation")
 		if b != nil {
 			err = finishBackendCleanup(err, b)
