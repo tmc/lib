@@ -31,6 +31,7 @@ func TestSourceTies(t *testing.T) {
 		want   string // a regular expression
 	}{
 		{ReasonGenericPrefix, "serving_backend.go", `serve\.prefix_cache requires bfloat16 serving weights, not %s`},
+		{ReasonGenericGreen, "serving_backend.go", `serve\.green_decode_sms requires bfloat16 serving weights, not %s`},
 		{ReasonBF16PagedPrefix, "serving_backend_linux.go", `if engine\.weights\.DType\(\) == WeightBF16 \{\s+if pagedPrefixEnabled\(\) \{\s+return nil, errors\.New\("cuda serving backend: LLAMA_INFER_PAGED_PREFIX=1 is unsupported with bfloat16 weights"\)`},
 		{ReasonPagedPrefixKV, "serving_backend_linux.go", `LLAMA_INFER_PAGED_PREFIX=1 needs an engine compiled with LLAMA_INFER_PAGED_KV=1`},
 		{ReasonGenericTP, "serving_backend_linux.go", `serve\.tensor_parallel=%d requires bfloat16 serving weights`},
@@ -58,38 +59,5 @@ func TestSourceTies(t *testing.T) {
 		if re.MatchString(mutated) {
 			t.Errorf("%s: the tie on %s still matches after %q became %q", tie.reason, tie.file, m[k:k+1], "#")
 		}
-	}
-}
-
-// TestGreenIgnoredTie ties ReasonGenericGreen to its cause: only the
-// bfloat16 backend opens a green context, and the generic backend's
-// refusals do not mention the split. When either changes, the reason
-// must become a server refusal or go.
-func TestGreenIgnoredTie(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join(llamaInfer, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var callers []string
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if regexp.MustCompile(`[^c] openServeGreen\(|= openServeGreen\(`).Match(b) {
-			callers = append(callers, filepath.Base(f))
-		}
-	}
-	if strings.Join(callers, ",") != "serve_backend_cuda.go" {
-		t.Errorf("openServeGreen called from %v, want serve_backend_cuda.go only", callers)
-	}
-	src := readSource(t, "serving_backend.go")
-	i := strings.Index(src, "func checkGenericServing(")
-	j := strings.Index(src[i:], "\n}\n")
-	if body := src[i : i+j]; strings.Contains(body, "Green") {
-		t.Errorf("checkGenericServing now mentions the green split; make ReasonGenericGreen a server refusal")
 	}
 }

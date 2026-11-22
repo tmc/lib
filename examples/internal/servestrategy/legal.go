@@ -26,6 +26,10 @@ const (
 	// backend, which refuses serve.prefix_cache
 	// (examples/llama-infer/serving_backend.go:35-36).
 	ReasonGenericPrefix Reason = "generic-backend-prefix-cache"
+	// ReasonGenericGreen: the generic backend never opens a green
+	// context, so it refuses serve.green_decode_sms
+	// (examples/llama-infer/serving_backend.go:41-42).
+	ReasonGenericGreen Reason = "generic-backend-green"
 	// ReasonBF16PagedPrefix: the bfloat16 backend refuses
 	// LLAMA_INFER_PAGED_PREFIX=1 (serving_backend_linux.go:302-303).
 	ReasonBF16PagedPrefix Reason = "bf16-paged-prefix"
@@ -45,14 +49,6 @@ const (
 	// ReasonMemory: the memory plan (examples/internal/memplan) does
 	// not fit the device's capacity.
 	ReasonMemory Reason = "memory-plan-overflow"
-
-	// ReasonGenericGreen: the green split is asked for but no kernel
-	// the strategy calls runs on a green context (Kernels): the generic
-	// backend never opens one (openServeGreen is called only from the
-	// bfloat16 backend, serve_backend_cuda.go:86) and
-	// checkGenericServing does not refuse serve.green_decode_sms, so
-	// the split would be silently ignored.
-	ReasonGenericGreen Reason = "generic-backend-green-ignored"
 
 	// ReasonBatchInvariant: the strategy asks for batch-invariant
 	// execution and a kernel it calls is not batch-invariant (Kernels).
@@ -158,6 +154,12 @@ var checks = []legality{
 		}
 		return ""
 	}},
+	{ReasonGenericGreen, func(s Strategy, _ Hardware) string {
+		if Kernels(s).Engine != ServeStep && s.GreenDecodeSMs != "" {
+			return "serve.green_decode_sms requires bfloat16 serving weights, not " + s.Precision
+		}
+		return ""
+	}},
 	{ReasonBF16PagedPrefix, func(s Strategy, _ Hardware) string {
 		if Kernels(s).Engine == ServeStep && s.Prefix == "paged" {
 			return "LLAMA_INFER_PAGED_PREFIX=1 is unsupported with bfloat16 weights"
@@ -191,13 +193,6 @@ var checks = []legality{
 	{ReasonPDGPUs, func(s Strategy, hw Hardware) string {
 		if s.PDRoles != "off" && hw.GPUs < 2 {
 			return fmt.Sprintf("serve.pd_roles: %d CUDA device visible, need 2", hw.GPUs)
-		}
-		return ""
-	}},
-	{ReasonGenericGreen, func(s Strategy, _ Hardware) string {
-		p := Kernels(s)
-		if s.GreenDecodeSMs != "" && !strings.HasPrefix(p.Kernel("decode", "context").Impl, "green") {
-			return fmt.Sprintf("serve.green_decode_sms=%s: no kernel runs on a green context (%s)", s.GreenDecodeSMs, p)
 		}
 		return ""
 	}},
