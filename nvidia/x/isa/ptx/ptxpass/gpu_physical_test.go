@@ -32,10 +32,15 @@ func check(t *testing.T, err error) {
 	}
 }
 
-// run compiles mod, launches vadd over n elements and returns c and the
-// module's probe counters, if it has them.
-func run(t *testing.T, mod *ptxast.Module, a, b []float32) (c []float32, probe [2]uint64, hasProbe bool) {
+// run compiles mod, launches vadd over n elements in ctx and returns c
+// and the module's probe counters, if it has them. A context is current
+// on one OS thread, and each subtest runs on its own goroutine, so run
+// pins its goroutine and makes ctx current there.
+func run(t *testing.T, ctx driver.Context, mod *ptxast.Module, a, b []float32) (c []float32, probe [2]uint64, hasProbe bool) {
 	t.Helper()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	check(t, ctx.SetCurrent())
 	cubin, err := link([]byte(mod.String()), arch())
 	check(t, err)
 	m, err := driver.ModuleLoadData(cubin)
@@ -83,15 +88,12 @@ func TestPhysicalLink(t *testing.T) {
 }
 
 func TestPhysical(t *testing.T) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	check(t, driver.Init(0))
 	dev, err := driver.DeviceGet(0)
 	check(t, err)
 	ctx, err := dev.PrimaryCtxRetain()
 	check(t, err)
 	defer func() { check(t, dev.PrimaryCtxRelease()) }()
-	check(t, ctx.SetCurrent())
 
 	// n is not a multiple of the block, so the bounds check matters.
 	const n = 1<<20 + 37
@@ -104,7 +106,7 @@ func TestPhysical(t *testing.T) {
 	base, _ := vectorAdd(t, false)
 	var want []float32
 	t.Run("BuildVectorAdd", func(t *testing.T) {
-		c, _, has := run(t, base, a, b)
+		c, _, has := run(t, ctx, base, a, b)
 		if has {
 			t.Fatal("unprobed module has probe counters")
 		}
@@ -131,7 +133,7 @@ func TestPhysical(t *testing.T) {
 		if exp := instrs(base.Func("vadd")); !slices.Equal(got, exp) {
 			t.Fatalf("after DeadRegs:\n%q\nwant\n%q", got, exp)
 		}
-		c, _, _ := run(t, mod, a, b)
+		c, _, _ := run(t, ctx, mod, a, b)
 		if !bitsEqual(c, want) {
 			t.Fatal("DeadRegs output differs from the original kernel's")
 		}
@@ -143,7 +145,7 @@ func TestPhysical(t *testing.T) {
 		if _, err := Run(mod, TimingProbe{}); err != nil {
 			t.Fatal(err)
 		}
-		c, probe, has := run(t, mod, a, b)
+		c, probe, has := run(t, ctx, mod, a, b)
 		if !has {
 			t.Fatalf("no %s in the probed module", ProbeSymbol("vadd"))
 		}
