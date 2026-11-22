@@ -25,9 +25,19 @@
 //   - [Attend], grouped-query attention under such a mask;
 //   - causal heads: [MarkovHead] (DSpark) and [FoldedHead] (DNeo);
 //   - [Layer], a reference for the Qwen3-style drafter layer of DFlash,
-//     DFlash-2 and DNeo, with [RoPE].
+//     DFlash-2 and DNeo, with [RoPE];
+//   - [Backbone], the stack of such layers with a final norm, and
+//     [LoadDNeo], which reads a released DNeo checkpoint into one.
 //
-// Everything above is a CPU reference in Go.
+// Everything above is a CPU reference in Go. [KernelSource] holds the
+// CUDA kernels; [Load] compiles them with NVRTC and [Module] launches
+// them: every operator above, a bfloat16 [Module.BackboneForward] over
+// [UploadBackbone] weights and a [DeviceContext] of context keys and
+// values, and [DeviceDNeo], a whole DNeo drafter for one sequence that
+// takes the target's tapped features ([DeviceDNeo.Stage],
+// [DeviceDNeo.Commit]) and returns a block of drafts ([DeviceDNeo.Draft]).
+// The package tests check each kernel against its reference on sm_121,
+// bit for bit where the kernel says so.
 //
 // Verification uses the verifiers of package spec,
 // [github.com/tmc/lib/nvidia/x/nn/spec.VerifyGreedy] and
@@ -38,11 +48,31 @@
 // DSpark's for DeepSeek-V4, for one, uses hyper-connections and a mixture
 // of experts. Callers run them between the encoder and the head.
 //
-// DNeo semantics follow the released DNeo checkpoint and code, which differ
-// from the paper (arXiv 2611.21925) in places: the feature tap is the
-// target's normalized input to each chosen layer, the layer ids are
-// configuration rather than the paper's formula, MoFA takes an fp32 softmax
-// over all target layers with a candidate mask, the convolution
-// coefficients are input-dependent, and rejection memory supplies keys and
-// values only.
+// DNeo semantics follow the released checkpoint and code
+// (J-sandler/Qwen3-4B-DNeo), which differ from the paper (arXiv
+// 2611.21925):
+//
+//   - the feature of target layer i is that layer's input after its input
+//     RMSNorm, not the raw hidden state;
+//   - the target layer ids (0, 17, 21, 24, 28, 31 and 35 for Qwen3-4B) are
+//     configuration; the paper's selection formula does not give them;
+//   - MoFA is one router shared by every drafter layer: an fp32 softmax of
+//     learned logits over all target layers, masked to the chosen ones,
+//     with no projection after the mixture;
+//   - context keys are k_norm(k_proj(f)) with RoPE and values v_proj(f),
+//     with no input norm on f;
+//   - each convolution has input-dependent coefficients (base kernel plus a
+//     projection of the normalized input, one value per group of channels)
+//     and two stages, before the sublayer and after it, and never crosses
+//     blocks;
+//   - block queries see the prefix, the valid memory rows and only block
+//     key 0, the anchor;
+//   - rejection memory is the rejected verification rows' features, keys
+//     and values only, valid for the next block alone;
+//   - RoPE inverse frequencies are rounded to bfloat16;
+//   - the head is the folded DSpark/DFlash-2 head, logits
+//     (a+b)·lm_head(h) + W_out·latent, with the target's lm_head.
+//
+// The released code mixes MoFA features in bfloat16; [MoFA] mixes in
+// float32.
 package paralleldraft
