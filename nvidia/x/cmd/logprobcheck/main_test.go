@@ -189,3 +189,29 @@ func TestPairByID(t *testing.T) {
 		t.Error("duplicate sequence id accepted")
 	}
 }
+
+// TestPromptBoundary is the regression for a pair whose records declare
+// different prompt boundaries: testdata/prompt-other.jsonl differs from
+// prompt-ref.jsonl only in sequence.prompt_len. One input digest cannot
+// describe the pair, so no mode may admit it.
+func TestPromptBoundary(t *testing.T) {
+	ref, other := filepath.Join("testdata", "prompt-ref.jsonl"), filepath.Join("testdata", "prompt-other.jsonl")
+	gate := filepath.Join(t.TempDir(), "gate.json")
+	for _, args := range [][]string{
+		{"rescore", ref, other},
+		{"zerodiff", ref, other},
+		{"firstdiv", ref, other},
+		{"split3", ref, ref, other},
+		{"calibrate", "-o", gate, ref, other},
+	} {
+		var out bytes.Buffer
+		pass, err := run(args, &out)
+		if err == nil || pass || !strings.Contains(err.Error(), "prompt_len 1 vs 2") {
+			t.Errorf("%v: pass=%v err=%v, want a prompt_len refusal", args, pass, err)
+		}
+	}
+	var out bytes.Buffer
+	if pass, err := run([]string{"rescore", ref, ref}, &out); err != nil || !pass {
+		t.Errorf("rescore of prompt-ref.jsonl with itself: pass=%v err=%v", pass, err)
+	}
+}

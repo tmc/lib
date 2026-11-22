@@ -1,0 +1,1 @@
+{"schema":"logprob-evidence/v0","mode":"processed","sequence":{"id":"case","token_ids":[11,22,33],"prompt_len":1},"positions":[{"pos":2,"token":33,"logprob":-1,"logprob_bits":"0xbff0000000000000"}]}

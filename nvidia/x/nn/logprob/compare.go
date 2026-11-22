@@ -55,11 +55,13 @@ func InputDigest(s Sequence) string {
 }
 
 // Align pairs ref and got. A record with no positions leaves every
-// position of the other missing. They must score the same tokens in the same
-// mode and, for processed records, under the same sampler settings: a
-// record of different tokens was regenerated, not teacher-forced, and
-// comparing it would measure nothing. Records whose weights digests
-// differ are an error too.
+// position of the other missing. They must score the same tokens, with
+// the same prompt boundary, in the same mode and, for processed records,
+// under the same sampler settings: a record of different tokens was
+// regenerated, not teacher-forced, and comparing it would measure
+// nothing, and records of different prompt boundaries declare different
+// inputs, which one input digest cannot describe. Records whose weights
+// digests differ are an error too.
 func Align(ref, got *Record) (*Aligned, error) {
 	rw, gw := ref.Model.Weights, got.Model.Weights
 	if rw != nil && gw != nil && (rw.Algo != gw.Algo || rw.Root != gw.Root) {
@@ -70,6 +72,9 @@ func Align(ref, got *Record) (*Aligned, error) {
 	}
 	if ref.Mode == "processed" && !sameSampling(ref.Sampling, got.Sampling) {
 		return nil, fmt.Errorf("processed records under different sampling: %+v vs %+v", ref.Sampling, got.Sampling)
+	}
+	if rp, gp := ref.Sequence.PromptLen, got.Sequence.PromptLen; rp != gp {
+		return nil, fmt.Errorf("prompt_len %d vs %d: the records declare different inputs", rp, gp)
 	}
 	rt, gt := ref.Sequence.TokenIDs, got.Sequence.TokenIDs
 	for i := range min(len(rt), len(gt)) {

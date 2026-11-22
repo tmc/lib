@@ -225,6 +225,11 @@ func TestAlignMissingFails(t *testing.T) {
 	if _, err := Align(ref, toyRecord(t, "regen", other, toyModel(other, vocab, 0), vocab, "raw", Sampling{})); err == nil {
 		t.Error("Align accepts records of different tokens")
 	}
+	boundary := toyRecord(t, "boundary", tokens, rows, vocab, "raw", Sampling{})
+	boundary.Sequence.PromptLen++
+	if _, err := Align(ref, boundary); err == nil {
+		t.Error("Align accepts records of different prompt boundaries")
+	}
 }
 
 func TestFirstDivPatterns(t *testing.T) {
