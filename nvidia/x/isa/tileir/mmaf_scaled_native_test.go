@@ -966,10 +966,16 @@ func TestMmaFScaledDeviceAndAssembler(t *testing.T) {
 			}
 		}
 
-		// Probe E (F3c): Intermediate a*as float32 overflow on GB10:
-		// MXFP8 avoids intermediate a*as float32 overflow (448*2^127 * 1*2^-127 = 448,
-		// 448*2^127 * 0*2^-127 = 0), while MXFP4 overflows a*as > float32 max
-		// (6*2^127 * 1*2^-127 = +Inf, 6*2^127 * 0*2^-127 = NaN).
+		// Probe E (F3c): Intermediate a*as float32 overflow on GB10 (sm_121).
+		// Tile IR leaves intermediate evaluation precision implementation-dependent
+		// (Ops.td:1680-1686). Bit-exact host/GB10 parity in subtest 2 holds on
+		// exact dyadic non-overflowing inputs; here we characterize GB10's
+		// extreme-scale behavior against the generic Tile IR reference in
+		// lower.EvalBuffers (which forms a*sa in float64 and returns [448, 0],
+		// [57344, 0], and [6, 0]): MXFP8 agrees on GB10 (448*2^127 * 1*2^-127 = 448,
+		// 57344*2^127 * 1*2^-127 = 57344, max*0 = 0), while MXFP4 diverges on GB10
+		// by overflowing intermediate a*as > float32 max (6*2^127 * 1*2^-127 = +Inf,
+		// 6*2^127 * 0*2^-127 = NaN).
 		for _, c := range combos {
 			if c.scaleElem != tileir.Float8E8M0 {
 				continue

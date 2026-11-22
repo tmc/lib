@@ -435,3 +435,71 @@ func TestEvalMmaFScaledBatchedAndSpecials(t *testing.T) {
 		}
 	})
 }
+
+// TestEvalMmaFScaledExtremeScaleContract pins EvalBuffers' generic Tile IR
+// reference contract on the Probe E extreme-scale inputs where |a*sa| exceeds
+// float32 max (2^128) while |a*sa*b*sb| is finite or zero. EvalBuffers forms
+// a*sa and b*sb in float64 before rounding (a*sa)*(b*sb) to float32, returning
+// [448, 0] for MXFP8 E4M3, [57344, 0] for MXFP8 E5M2, and [6, 0] for MXFP4
+// (V=32 and V=16). On GB10 (sm_121, Probe E in mmaf_scaled_native_test.go),
+// MXFP8 agrees ([448, 0], [57344, 0]), whereas MXFP4 overflows intermediate
+// a*sa in float32 and returns [+Inf, NaN].
+func TestEvalMmaFScaledExtremeScaleContract(t *testing.T) {
+	cases := []struct {
+		name       string
+		inElem     tileir.Type
+		v          int
+		maxIn      uint8
+		oneIn      uint8
+		wantFinite float32
+	}{
+		{"mxfp8_e4m3_v32", tileir.Float8E4M3, 32, 0x7e, 0x38, 448},
+		{"mxfp8_e5m2_v32", tileir.Float8E5M2, 32, 0x7b, 0x3c, 57344},
+		{"mxfp4_e2m1_e8m0_v32", tileir.Float4E2M1, 32, 0x07, 0x02, 6},
+		{"mxfp4_e2m1_e8m0_v16", tileir.Float4E2M1, 16, 0x07, 0x02, 6},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, k, n := 32, 32, 32
+			ks := k / tc.v
+			mod := buildMmaFScaledEvalModule(
+				tc.inElem, tileir.Float8E8M0,
+				[]int64{int64(m), int64(k)},
+				[]int64{int64(k), int64(n)},
+				[]int64{int64(m), int64(ks)},
+				[]int64{int64(ks), int64(n)},
+				[]int64{int64(m), int64(n)},
+			)
+			a := make([]uint8, m*k)
+			b := make([]uint8, k*n)
+			sa := make([]uint8, m*ks)
+			sb := make([]uint8, ks*n)
+			for i := range sa {
+				sa[i] = 127 // 1.0
+			}
+			for i := range sb {
+				sb[i] = 127 // 1.0
+			}
+			// Match Probe E raw operands:
+			// Row 0, col 0: a=maxIn, sa=2^127 (0xfe), b=1.0, sb=2^-127 (0x00) => wantFinite.
+			a[0*k+0], sa[0*ks+0], b[0*n+0], sb[0*n+0] = tc.maxIn, 0xfe, tc.oneIn, 0x00
+			// Row 1, col 1: a=maxIn, sa=2^127 (0xfe), b=0.0, sb=2^-127 (0x00) => 0.
+			a[1*k+0], sa[1*ks+0], b[0*n+1], sb[0*n+1] = tc.maxIn, 0xfe, 0, 0x00
+
+			acc := make([]float32, m*n)
+			got := make([]float32, m*n)
+			if err := EvalBuffers(mod, [3]int{1, 1, 1}, map[string]any{
+				"a": a, "b": b, "acc": acc, "sa": sa, "sb": sb, "out": got,
+			}); err != nil {
+				t.Fatalf("EvalBuffers: %v", err)
+			}
+			if math.Float32bits(got[0]) != math.Float32bits(tc.wantFinite) {
+				t.Errorf("got[0,0] = %v (0x%08x), want %v (0x%08x)", got[0], math.Float32bits(got[0]), tc.wantFinite, math.Float32bits(tc.wantFinite))
+			}
+			if math.Float32bits(got[1*n+1]) != 0 {
+				t.Errorf("got[1,1] = %v (0x%08x), want +0 (0x00000000)", got[1*n+1], math.Float32bits(got[1*n+1]))
+			}
+		})
+	}
+}

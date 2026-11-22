@@ -106,11 +106,24 @@ func mmai(c *call) ([]*tileValue, error) {
 // mmafScaled multiplies the block-scaled matrices a and b and adds the
 // f32 matrix acc (Ops.td:1641-1720; CudaTile.cpp:2919-3066). The
 // operands in Tile IR order are lhs, rhs, acc, lhs_scale and rhs_scale.
-// Each element (i, k) of lhs is scaled by lhs_scale[i, k/V] and each
-// element (k, j) of rhs by rhs_scale[k/V, j], where V = K / Ks; each
-// product is rounded to f32 and added to the accumulator in k order,
-// rounding each sum. Negative f8E4M3FN scales are undefined in Tile IR
-// (Ops.td:1674) and return an error.
+// Tile IR leaves intermediate evaluation and accumulation precision
+// implementation-dependent (Ops.td:1680-1686), so EvalBuffers provides
+// a generic Tile IR reference rather than a target-specific hardware
+// model: each scaled operand av = lhs[i, k] * lhs_scale[i, k/V] and
+// bv = rhs[k, j] * rhs_scale[k/V, j] (where V = K / Ks) is formed in
+// float64 without intermediate float32 overflow, each product av*bv is
+// rounded to f32, and each sum is added to the f32 accumulator in k
+// order, rounding each sum. Negative f8E4M3FN scales are undefined in
+// Tile IR (Ops.td:1674) and return an error.
+//
+// Target divergence measured on NVIDIA GB10 (sm_121, driver 13050,
+// tileiras 13.4/13.5): MXFP8 (f8E4M3FN/f8E5M2 with f8E8M0FNU) matches
+// this extended-exponent evaluation when |a*sa| exceeds float32 max
+// while |a*sa*b*sb| is finite (448*2^127 * 1*2^-127 = 448,
+// 57344*2^127 * 1*2^-127 = 57344, max * 0 = 0). MXFP4 (f4E2M1FN with
+// f8E8M0FNU, V=32 and V=16) overflows intermediate a*sa in float32 on
+// GB10 (6*2^127 * 1*2^-127 = +Inf, 6*2^127 * 0*2^-127 = NaN), whereas
+// this generic reference returns [6, 0].
 func mmafScaled(c *call) ([]*tileValue, error) {
 	if len(c.args) != 5 {
 		return nil, fmt.Errorf("mmaf_scaled needs 5 operands, got %d", len(c.args))
