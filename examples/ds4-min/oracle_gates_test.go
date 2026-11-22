@@ -157,6 +157,7 @@ var oracleGates = []oracleGate{
 	{"DS4_CUDA_DSPARK_Q80_ONE_BARRIER", "1 uses the one-barrier support Q8_0 reductions on GB10"},
 	{"DS4_CUDA_DSPARK_BORROW_SNAPSHOT", "1 reuses the scalar DSpark caller rollback image"},
 	{"DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD", "1 computes vocabulary logits only for the final token of a scalar DSpark prefill batch"},
+	{"DS4_CUDA_DSPARK_CONFIDENCE_BEFORE_HEAD", "1 skips draft vocabulary and Markov W2 projections after the confidence prefix stops"},
 	{"DS4_SPECULATIVE_GROUPED_GATE", "grouped speculative n=2 and n=8 row predictions and accepted-prefix replay"},
 	{"DS4_UPSTREAM_RESTORE_MANIFEST", "hash-pinned upstream CUDA state restore and continuation comparison"},
 	{"DS4_UPSTREAM_RESTORE_LOGITS", "diagnostic raw continuation logits without changing gate tolerances"},

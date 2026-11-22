@@ -55,6 +55,19 @@ extern "C" __global__ void ds4_dspark_confidence_input(
     else if (d < 4096 + rank) features[d] = state[d - 4096];
 }
 
+__device__ __forceinline__ float ds4_dspark_confidence_probability(float raw) {
+    return 1.0f / (1.0f + expf(-raw));
+}
+
+// The probe does not mutate raw confidence or the argmax error bitmap.
+// The ordinary prefix finalizer still publishes every accepted row and error.
+extern "C" __global__ void ds4_dspark_confidence_probe(
+    const float *raw, unsigned int *stop, float threshold) {
+    if (threadIdx.x != 0) return;
+    float value = *raw;
+    *stop = !isfinite(value) || ds4_dspark_confidence_probability(value) < threshold;
+}
+
 // A zero threshold is the upstream confidence-disabled policy. All Markov
 // tokens were computed sequentially; confidence selects a leading prefix.
 // Argmax records one error bit per row. Errors beyond the first rejected
@@ -69,7 +82,7 @@ extern "C" __global__ void ds4_dspark_confidence_prefix(
     for (unsigned int row = 0; row < count; row++) {
         float value = confidence[row];
         if (!isfinite(value)) { error = 2u; accepted = 0; break; }
-        float probability = 1.0f / (1.0f + expf(-value));
+        float probability = ds4_dspark_confidence_probability(value);
         confidence[row] = probability;
         if (threshold > 0.0f && probability < threshold) { accepted = row; break; }
         if (row_errors & (1u << row)) { error = 1u; accepted = 0; break; }

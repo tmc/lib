@@ -639,6 +639,7 @@ func ds4DSparkUnits() []unit {
 				{entry: "ds4_dspark_markov_argmax", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
 				{entry: "ds4_dspark_confidence_input", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
 				{entry: "ds4_dspark_confidence_prefix", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
+				{entry: "ds4_dspark_confidence_probe", block: 256, launcher: ds4Launch(headGo, "cudaDSparkWeights.launchHead")},
 			},
 		},
 		{
@@ -718,7 +719,7 @@ var ds4Sites = map[string]site{
 	ds4 + "/cuda_dspark_dense.cu":             {n: 1, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_dspark_features.cu":          {n: 1, units: []string{"ds4-min/dspark-features"}},
 	ds4 + "/cuda_dspark_ffn.cu":               {n: 7, units: []string{"ds4-min/dspark-ffn"}},
-	ds4 + "/cuda_dspark_head.cu":              {n: 4, units: []string{"ds4-min/dspark-math"}},
+	ds4 + "/cuda_dspark_head.cu":              {n: 5, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_dspark_input.cu":             {n: 1, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_experts.cu":                  {n: 5, units: []string{"ds4-min/streaming-experts", "ds4-min/math"}},
 	ds4 + "/cuda_experts_address.cu":          {n: 2, units: []string{"ds4-min/streaming-experts"}},

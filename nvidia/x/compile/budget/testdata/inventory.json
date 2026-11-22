@@ -13752,6 +13752,33 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "ds4-min/dspark-math",
+		"entry": "ds4_dspark_confidence_probe",
+		"arch": "sm_90",
+		"launcher": "examples/ds4-min/dspark_cuda_head_linux.go cudaDSparkWeights.launchHead",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-math",
+		"entry": "ds4_dspark_confidence_probe",
+		"arch": "sm_100",
+		"launcher": "examples/ds4-min/dspark_cuda_head_linux.go cudaDSparkWeights.launchHead",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-math",
+		"entry": "ds4_dspark_confidence_probe",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/dspark_cuda_head_linux.go cudaDSparkWeights.launchHead",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "ds4-min/dspark-features",
 		"entry": "ds4_dspark_capture_feature",
 		"arch": "sm_90",

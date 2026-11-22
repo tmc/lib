@@ -51,7 +51,7 @@ func (w *cudaDSparkWeights) loadMathLocked() error {
 	var matrix = w.matrix
 	module, retained, err := admitDSparkHandle(module, err, func(module driver.Module) error {
 		return w.device.WithContext(func() error {
-			for _, name := range []string{"ds4_dspark_matvec_f32", "ds4_dspark_attention_noncausal", "ds4_dspark_rope_tail", "ds4_dspark_store_raw", "ds4_dspark_repeat_hc", "ds4_dspark_markov_row", "ds4_dspark_markov_argmax", "ds4_dspark_confidence_input", "ds4_dspark_confidence_prefix"} {
+			for _, name := range []string{"ds4_dspark_matvec_f32", "ds4_dspark_attention_noncausal", "ds4_dspark_rope_tail", "ds4_dspark_store_raw", "ds4_dspark_repeat_hc", "ds4_dspark_markov_row", "ds4_dspark_markov_argmax", "ds4_dspark_confidence_input", "ds4_dspark_confidence_prefix", "ds4_dspark_confidence_probe"} {
 				fn, err := module.Function(name)
 				if err != nil {
 					return err

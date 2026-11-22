@@ -49,6 +49,19 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 	out := cudaOutput{hcFn: values[0], hcScale: values[1], hcBase: values[2], norm: values[3], weight: r.model.output.weight}
 	quantizedHead := os.Getenv("DS4_CUDA_DSPARK_HEAD_Q81") == "1" &&
 		r.denseOutput.Len() != 0 && r.denseArtifactMatvecEnabled()
+	early := threshold > 0 && os.Getenv("DS4_CUDA_DSPARK_CONFIDENCE_BEFORE_HEAD") == "1"
+	prefixRows := count
+	markov := func(row int) error {
+		return w.launchHead(r, "ds4_dspark_markov_row", uint32((w.model.rank+255)/256),
+			w1.device, a.markov, a.proposal, uint32(previous), uint32(row), uint32(w.model.rank), w1.typeID)
+	}
+	confidence := func(row int, hidden cuda.Slice[float32]) error {
+		if err := w.launchHead(r, "ds4_dspark_confidence_input", uint32((Flash.Embed+w.model.rank+255)/256),
+			hidden, a.markov, a.features, uint32(w.model.rank)); err != nil {
+			return err
+		}
+		return w.encodeDense(r, name("confidence_head.proj.weight"), a.features, a.confidence.Slice(row, row+1))
+	}
 	for row := 0; row < count; row++ {
 		hidden := a.hidden.Slice(row*Flash.Embed, (row+1)*Flash.Embed)
 		logits := a.logits.Slice(row*Flash.Vocab, (row+1)*Flash.Vocab)
@@ -57,6 +70,29 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 		}
 		if err := hidden.CopyDeviceToDeviceAsync(a.mixed.Slice(Flash.Embed, 2*Flash.Embed), r.stream()); err != nil {
 			return err
+		}
+		if early {
+			if err := markov(row); err != nil {
+				return err
+			}
+			if err := confidence(row, hidden); err != nil {
+				return err
+			}
+			if err := w.launchHead(r, "ds4_dspark_confidence_probe", 1, a.confidence.Slice(row, row+1), a.length, threshold); err != nil {
+				return err
+			}
+			if err := syncStream(r.stream()); err != nil {
+				return err
+			}
+			var stop [1]uint32
+			if err := a.length.CopyToHost(stop[:]); err != nil {
+				return err
+			}
+			if stop[0] != 0 {
+				// The prefix finalizer must examine the stopping row too.
+				prefixRows = row + 1
+				break
+			}
 		}
 		if quantizedHead {
 			// The target and draft share the request stream. Each use of the
@@ -71,8 +107,10 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 		} else if err := r.cudaFoundation.encodeQ80Matvec(out.weight, hidden, logits); err != nil {
 			return err
 		}
-		if err := w.launchHead(r, "ds4_dspark_markov_row", uint32((w.model.rank+255)/256), w1.device, a.markov, a.proposal, uint32(previous), uint32(row), uint32(w.model.rank), w1.typeID); err != nil {
-			return err
+		if !early {
+			if err := markov(row); err != nil {
+				return err
+			}
 		}
 		if err := w.encodeDense(r, name("markov_head.markov_w2.weight"), a.markov, a.bias); err != nil {
 			return err
@@ -80,14 +118,13 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 		if err := w.launchHead(r, "ds4_dspark_markov_argmax", 1, logits, a.bias, a.proposal, a.status, uint32(row), uint32(Flash.Vocab)); err != nil {
 			return err
 		}
-		if err := w.launchHead(r, "ds4_dspark_confidence_input", uint32((Flash.Embed+w.model.rank+255)/256), hidden, a.markov, a.features, uint32(w.model.rank)); err != nil {
-			return err
-		}
-		if err := w.encodeDense(r, name("confidence_head.proj.weight"), a.features, a.confidence.Slice(row, row+1)); err != nil {
-			return err
+		if !early {
+			if err := confidence(row, hidden); err != nil {
+				return err
+			}
 		}
 	}
-	return w.launchHead(r, "ds4_dspark_confidence_prefix", 1, a.confidence, a.length, a.status, uint32(count), threshold)
+	return w.launchHead(r, "ds4_dspark_confidence_prefix", 1, a.confidence, a.length, a.status, uint32(prefixRows), threshold)
 }
 
 func (w *cudaDSparkWeights) launchHead(r *cudaRuntime, name string, grid uint32, args ...any) error {
