@@ -52,6 +52,11 @@ func TestServeLogprobs(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer step.close()
+			// A no-op in bf16; it keeps the logits read below scaled if
+			// the dtype changes (see TestLogitReadsAreScaled).
+			if err := step.setScaleLogits(true); err != nil {
+				t.Fatal(err)
+			}
 			check := func(mutant bool) (bitDiffs, flagged int) {
 				mutantLogprobRow = mutant
 				defer func() { mutantLogprobRow = false }()
