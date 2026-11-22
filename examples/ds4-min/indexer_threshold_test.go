@@ -91,7 +91,8 @@ func TestPrefillTokenRoute(t *testing.T) {
 }
 
 // TestCUDAIndexerRouteWiring checks that the CUDA runtime, which has no GPU on
-// this host, takes the rule from indexerSparse: Eval takes the decode route,
+// this host, takes the rule from indexerSparse: both Eval entry points use the
+// decode route,
 // and compress gates the indexer on indexerSparse with the resolved threshold
 // rather than on a row count of its own.
 func TestCUDAIndexerRouteWiring(t *testing.T) {
@@ -137,17 +138,22 @@ func TestCUDAIndexerRouteWiring(t *testing.T) {
 		}
 		return ""
 	}
-	for _, name := range []string{"Eval", "compress"} {
+	for _, name := range []string{"Eval", "EvalGreedy", "compress"} {
 		if funcs[name] == nil {
 			t.Fatalf("cudaRuntime.%s not found", name)
 		}
 	}
-	eval := calls(funcs["Eval"], "evalPosition")
-	if len(eval) != 1 || len(eval[0]) != 4 || ident(eval[0][3]) != "indexerRouteDecode" {
-		t.Errorf("Eval does not evaluate on indexerRouteDecode")
+	for _, tt := range []struct{ method, greedy string }{
+		{"Eval", "false"},
+		{"EvalGreedy", "true"},
+	} {
+		eval := calls(funcs[tt.method], "evalPositionMode")
+		if len(eval) != 1 || len(eval[0]) != 5 || ident(eval[0][3]) != tt.greedy || ident(eval[0][4]) != "indexerRouteDecode" {
+			t.Errorf("%s does not evaluate on indexerRouteDecode with greedy=%s", tt.method, tt.greedy)
+		}
 	}
 	sparse := calls(funcs["compress"], "indexerSparse")
-	if len(sparse) != 1 || ident(sparse[0][0]) != "route" || ident(sparse[0][3]) != "decodeIndexerSparseThreshold()" {
+	if len(sparse) != 1 || len(sparse[0]) != 4 || ident(sparse[0][0]) != "route" || ident(sparse[0][3]) != "decodeIndexerSparseThreshold()" {
 		t.Errorf("compress does not gate on indexerSparse(route, ..., decodeIndexerSparseThreshold())")
 	}
 	ast.Inspect(funcs["compress"].Body, func(n ast.Node) bool {

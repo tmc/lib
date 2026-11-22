@@ -152,6 +152,9 @@ func subject(transcript *sampleTranscript)error{
 cfg:=cfgType{tokens:3,sampling:sampler.Default}
 s:=session{logits:[]float32{1,2,3}};tok:=tokenizer{}
 smp:=sampler.New(3);rng:=sampler.RNG{State:12345}
+// This fixture exercises the sampled route with a host-only session.
+greedyFast := false
+nextGreedyID := -1
 var logprobSteps []logprobStep;_ = logprobSteps
 prompt:=[]int{7};var generatedIDs []int;_ = prompt;_ = generatedIDs
 `

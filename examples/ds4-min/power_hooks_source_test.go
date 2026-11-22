@@ -43,7 +43,8 @@ func TestPowerRuntimeHooks(t *testing.T) {
 		file, method string
 		want         []string
 	}{
-		{"cuda_session_linux.go", "evalPosition", []string{"start", "finishLayer", "finishToken"}},
+		{"cuda_session_linux.go", "evalPosition", []string{"evalPositionMode"}},
+		{"cuda_session_linux.go", "evalPositionMode", []string{"start", "finishLayer", "finishToken"}},
 		{"cuda_session_linux.go", "evalBatchReadout", []string{"start", "finishLayer"}},
 		{"cuda_state_adapter_linux.go", "newIndependentState", []string{"newRequest"}},
 		{"metal_runtime_darwin.go", "evalPosition", []string{"start", "finishLayer", "finishToken"}},
@@ -73,7 +74,7 @@ func TestPowerRuntimeHooks(t *testing.T) {
 		t.Fatal("decode pacing mutation seam")
 	}
 	mutant := strings.Replace(string(source), needle, "", 1)
-	calls, err := powerMethodCalls(mutant, "evalPosition")
+	calls, err := powerMethodCalls(mutant, "evalPositionMode")
 	if err != nil {
 		t.Fatal(err)
 	}
