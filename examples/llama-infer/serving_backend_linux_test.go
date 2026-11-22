@@ -903,3 +903,36 @@ func TestCUDAServingInitializationTelemetry(t *testing.T) {
 		t.Fatalf("missing engine reported as live: %+v", got)
 	}
 }
+
+// TestProbeLayersFP8 checks that a measurement step's view of weights
+// loaded in fp8 is laid out for the step's layer count, which a 1-layer
+// probe of an fp8 Llama 3.2 1B once was not.
+func TestProbeLayersFP8(t *testing.T) {
+	cfg := ModelConfig{HiddenSize: 2048, IntermediateSize: 8192, NumHiddenLayers: 16,
+		NumAttentionHeads: 32, NumKeyValueHeads: 8, VocabSize: 128256}
+	w := &GPUModelWeights{
+		Layers: make([]GPULayerWeights, cfg.NumHiddenLayers),
+		fp8w:   &fp8Weights{layout: newFP8Layout(&cfg), minW: make([]fp8LayerMinW, cfg.NumHiddenLayers)},
+	}
+	for _, layers := range []int{1, 2, 16} {
+		pc := cfg
+		pc.NumHiddenLayers = layers
+		pw := probeLayers(w, layers)
+		if len(pw.Layers) != layers {
+			t.Fatalf("probeLayers(%d) holds %d layers", layers, len(pw.Layers))
+		}
+		if err := pw.fp8w.checkLayout(&pc); err != nil {
+			t.Fatalf("probeLayers(%d): %v", layers, err)
+		}
+		if len(pw.fp8w.minW) != layers {
+			t.Fatalf("probeLayers(%d) holds %d smoothing floors", layers, len(pw.fp8w.minW))
+		}
+	}
+	if err := w.fp8w.checkLayout(&cfg); err != nil || len(w.fp8w.minW) != cfg.NumHiddenLayers {
+		t.Fatalf("probeLayers changed the weights it views: %v, %d floors", err, len(w.fp8w.minW))
+	}
+	// A view of bf16 weights has no fp8 part.
+	if pw := probeLayers(&GPUModelWeights{Layers: w.Layers}, 1); pw.fp8w != nil {
+		t.Fatal("probeLayers gave bf16 weights an fp8 part")
+	}
+}

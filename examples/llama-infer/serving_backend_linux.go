@@ -215,22 +215,15 @@ func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, sna
 	probe.Compiler.CUBLASLtAutotune = false
 	var bytes [2]int64
 	for i, layers := range []int{1, 1, 2} {
-		pw := *w
-		pw.Layers = w.Layers[:layers]
-		if w.fp8w != nil {
-			pf := *w.fp8w
-			pf.layout.layers = layers
-			pf.minW = w.fp8w.minW[:layers]
-			pw.fp8w = &pf
-		}
 		pc := cfg
 		pc.NumHiddenLayers = layers
+		pw := probeLayers(w, layers)
 		pc.MaxSeqLen = min(cfg.MaxSeqLen, servingProbeSeq)
 		before, err := deviceFree(dev)
 		if err != nil {
 			return 0, err
 		}
-		step, err := newServeStepWithSettings(dev, nil, &pw, pc, 1, &probe)
+		step, err := newServeStepWithSettings(dev, nil, pw, pc, 1, &probe)
 		if err != nil {
 			return 0, fmt.Errorf("build a %d-layer measurement serve step with %.2f GiB free: %w", layers, float64(before)/(1<<30), err)
 		}
@@ -246,6 +239,17 @@ func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, sna
 		}
 	}
 	return serveStepBytesFor(cfg, bytes[0], bytes[1], snapshot.Model.NVFP4KV), nil
+}
+
+// probeLayers returns a view of w's first layers layers, for the
+// measurement serve steps of measureServeStep, including the fp8
+// projections of weights loaded in fp8. It allocates nothing and must not
+// be freed.
+func probeLayers(w *GPUModelWeights, layers int) *GPUModelWeights {
+	v := *w
+	v.Layers = w.Layers[:layers]
+	v.fp8w = w.fp8w.prefix(layers)
+	return &v
 }
 
 // shardProbeWeights returns a view of w shaped like one rank of a

@@ -224,8 +224,8 @@ func copyBytesTo(dst cuda.Slice[uint16], src []byte) error {
 // adoptFP8 points the step at weights loaded by loadFP8Weights.
 func (s *serveStep) adoptFP8(w *GPUModelWeights) error {
 	f := w.fp8w
-	if got, want := f.layout, newFP8Layout(&s.cfg); got != want {
-		return fmt.Errorf("fp8 weights laid out for %+v, step needs %+v", got, want)
+	if err := f.checkLayout(&s.cfg); err != nil {
+		return err
 	}
 	if len(f.minW) != len(w.Layers) {
 		return fmt.Errorf("fp8 weights hold %d layers, model has %d", len(f.minW), len(w.Layers))
@@ -251,7 +251,9 @@ func (s *serveStep) adoptFP8(w *GPUModelWeights) error {
 		})
 	}
 	s.lmHead = f.mats[fp8Head].Ptr()
-	s.headScale = scale(4 + l.layers*l.layerScales())
+	// The head's scales end the buffer, after every layer f was loaded
+	// with, which a prefix of f does not count.
+	s.headScale = scale(f.scales.Len() - l.vocab)
 	return nil
 }
 

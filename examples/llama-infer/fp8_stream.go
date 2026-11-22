@@ -212,6 +212,28 @@ func (w *fp8Weights) bytes() int {
 	return w.layout.weightBytes()
 }
 
+// prefix returns a view of w's first layers layers, or nil if w is nil.
+// Each matrix holds a layer at the same offset whatever the layer count,
+// so the view shares w's buffers; it allocates nothing and must not be
+// freed.
+func (w *fp8Weights) prefix(layers int) *fp8Weights {
+	if w == nil {
+		return nil
+	}
+	v := *w
+	v.layout.layers = layers
+	v.minW = w.minW[:layers]
+	return &v
+}
+
+// checkLayout reports whether w is laid out for a serve step of cfg.
+func (w *fp8Weights) checkLayout(cfg *ModelConfig) error {
+	if got, want := w.layout, newFP8Layout(cfg); got != want {
+		return fmt.Errorf("fp8 weights laid out for %+v, step needs %+v", got, want)
+	}
+	return nil
+}
+
 // stepScales returns the weight scale buffer of a serving step over w, or
 // over own, the buffer of a step that quantizes the weights itself, when w
 // is nil. Scale 0 is the unit scale the cuBLASLt plans read: streamFP8Weights
