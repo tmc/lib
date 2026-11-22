@@ -48,6 +48,8 @@ type exportOptions struct {
 	maxTracks            int64
 	maxSummaryReferences int64
 	demangle             bool
+	simplified           bool
+	src                  []string
 	summary              bool
 	telemetry            bool
 	findings             bool
@@ -121,7 +123,7 @@ func runExport(ctx context.Context, args []string) error {
 		return err
 	}
 	maxRecords, journalBytes := decodeLimits(cap, opts.maxRecords, opts.journalBytes)
-	records, nvtx, ext, err := decodeTraceJournals(journals, maxRecords, journalBytes, haveLanguageStacks(cap))
+	records, nvtx, ext, err := decodeTraceJournals(journals, maxRecords, journalBytes, haveLanguageStacks(cap) || opts.simplified)
 	if err != nil {
 		return decodeRemedy(cap, err, maxRecords, journalBytes)
 	}
@@ -215,6 +217,11 @@ func runExport(ctx context.Context, args []string) error {
 			demangleTraceRecords(records)
 		}
 		identity := traceExportIdentity{sha256: sha, path: path, summaryReferences: opts.maxSummaryReferences}
+		if opts.simplified {
+			var err error
+			n, err = writeSimplifiedTrace(f, cap, records, origin, identity, captureExportStatus(cap), opts)
+			return err
+		}
 		var err error
 		n, err = writeTraceOrigin(f, records, origin, 0, "", identity)
 		if err == nil {
@@ -379,6 +386,13 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 			opts.summary = true
 		case arg == "-demangle" || arg == "--demangle":
 			opts.demangle = true
+		case arg == "-simplified" || arg == "--simplified":
+			opts.simplified = true
+		case (arg == "-src" || arg == "--src") && i+1 < len(args):
+			i++
+			opts.src = append(opts.src, splitSrcPatterns(args[i])...)
+		case strings.HasPrefix(arg, "-src="), strings.HasPrefix(arg, "--src="):
+			opts.src = append(opts.src, splitSrcPatterns(arg[strings.Index(arg, "=")+1:])...)
 		case arg == "-h" || arg == "--help" || arg == "-help":
 			printExportHelp()
 			return exportOptions{}, errExportHelp
@@ -543,6 +557,8 @@ Options:
   -summary-domain driver|runtime  API domain for explicit context (default driver)
   -summary-marker RE  append separately labeled inferred kernel intervals
   -demangle         display demangled kernel names; retain raw_symbol args
+  -simplified       write compact diagnostic Perfetto trace with pinned summary tracks
+  -src <patterns>   comma-separated Go source paths for static launch-site fallback
   `+goTraceOptionsHelp+`
   -o <path>          output file (default: the capture path with .pftrace)
   -open              serve the trace locally with CORS and open in Perfetto UI

@@ -12,13 +12,13 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-// sampleTypeIsReal reports whether some producer this command reads can emit
-// name. cmd/cudaprof reads two: x/cudaprof writes the counter and stall types,
-// and x/cudacapture.BuildActivityProfile writes the activity ones. Asking only
-// the first calls kernel_time invented when advise.go consumes it. Both halves
-// are asked at runtime rather than transcribed, so neither list can drift from
-// the producer that owns it.
+// sampleTypeIsReal reports whether a producer this command reads can emit
+// name. CUDA types come from the counter and activity producers. Simplified
+// export also reads Go CPU profiles from runtime/pprof.
 func sampleTypeIsReal(name string) bool {
+	if name == "cpu" {
+		return true
+	}
 	if err := cudaprof.NewBuilder().SetSampleTypes(name); err == nil {
 		return true
 	}
