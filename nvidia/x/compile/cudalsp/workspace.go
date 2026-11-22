@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"unicode/utf16"
 
 	"github.com/tmc/lib/nvidia/x/compile/budget"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -282,7 +281,7 @@ type rawDoc struct {
 
 // Engine maintains workspace state and builds an immutable [Snapshot] on every
 // document, provenance, or profile update. All exported methods are safe for
-// concurrent use.
+// concurrent use. Construct an Engine with [NewEngine].
 type Engine struct {
 	mu          sync.RWMutex
 	opts        EngineOptions
@@ -683,15 +682,8 @@ func positionToOffset(text string, pos Position) (int, error) {
 			break
 		}
 	}
-	segment := text[lineStart:lineEnd]
-	col := 0
-	for byteIdx, r := range segment {
-		if col >= pos.Character {
-			return lineStart + byteIdx, nil
-		}
-		col += utf16.RuneLen(r)
-	}
-	return lineEnd, nil
+	segment := strings.TrimSuffix(text[lineStart:lineEnd], "\r")
+	return lineStart + byteColumn(segment, pos.Character), nil
 }
 
 func formatDisassemblyText(dis *sass.Disassembly) string {
