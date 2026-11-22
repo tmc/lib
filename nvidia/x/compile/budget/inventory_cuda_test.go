@@ -193,6 +193,8 @@ var cudaSitesA = map[string]site{
 		"referenced only by cudaattn/splitk_test.go (grep of all .go files, repo-wide)"},
 	"nvidia/x/nn/attn/mla_paged_fp8.go": {n: 1, skip: "not built by any non-test code path: FusedNormRoPEHadamardCastStoreKVSource is " +
 		"called only by cudaattn/mla_paged_fp8_test.go (grep of all .go files, repo-wide)"},
+	"nvidia/x/nn/attn/relative_gated_decode.cu": {n: 2, skip: "not built by any non-test code path: " +
+		"RelativeGatedDecode.CUDA supplies source for callers; only the compile test builds it in this repository"},
 	"nvidia/x/nn/attn/splitk.go": {n: 2, skip: "not built by any non-test code path: SplitKCUDATemplate and GenerateSplitKCUDAShader are " +
 		"referenced only by cudaattn/splitk_test.go (grep of all .go files, repo-wide)"},
 	"nvidia/x/nn/attn/tree_attn.go": {n: 1, skip: "not built by any non-test code path: TreeAttentionCUDA and GenerateTreeAttentionCUDAShader " +
