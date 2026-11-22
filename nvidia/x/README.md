@@ -84,6 +84,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/serve](nn/serve/) | Package serve provides OpenAI-compatible HTTP inference serving, SGLang gRPC worker endpoints, and PufferLib vectorized GPU policy inference. |
 | [nn/serve/breakout](nn/serve/breakout/) | Package breakout runs PufferLib 5.0's CUDA Breakout environment. |
 | [nn/serve/cert](nn/serve/cert/) | Package cert records what has been checked about a serving image and checks the record against what is loaded. |
+| [nn/shortconv](nn/shortconv/) | Package shortconv implements static causal depthwise convolution over BF16 input rows on the host. |
 | [nn/spec](nn/spec/) | Package spec provides speculative decoding verification, draft-tree mask construction, multi-token prediction (MTP) paged attention, EAGLE-3/MCTS reasoning trees, early-exit confidence probes, and adaptive flight buckets. |
 | [nn/train](nn/train/) | Package train provides reverse-mode autograd, optimizer state update kernels (AdamW, Muon/Newton-Schulz, RL policy updates), block/multi-GPU reductions, sparse-teacher distillation, DualPipe bidirectional schedules, activation rematerialization, and float64 finite-difference gradient checking. |
 | [obs/bpf](obs/bpf/) | Package bpf provides host eBPF policy budgets, device-side BPF launch records, and host-GPU trace collection. |

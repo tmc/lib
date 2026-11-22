@@ -927,6 +927,7 @@ func litmusUnit() unit {
 const genDocSkip = "not a kernel: in doc comments of the cudabind-generated bindings, not compiled"
 
 var miscSites = map[string]site{
+	"nvidia/x/nn/shortconv/device.cu": {n: 1, skip: "not built by any non-test code path: shortconv exposes DeviceSource for external CUDA callers and has no in-tree compiler or launcher"},
 	// The cudaprobe measurement probes export their kernel sources, and
 	// only the probes' own device tests (and cudagreen's pair test, for
 	// icacheprobe) compile and launch them; no non-test package imports
