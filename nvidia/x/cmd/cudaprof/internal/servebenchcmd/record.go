@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // schema identifies the record format.
@@ -86,6 +88,12 @@ type Record struct {
 	// not be checked against -engine-pid (no -engine-pid given, or no
 	// /proc). Such a process is counted as contention.
 	Unattributed bool `json:"unattributed,omitempty"`
+	// RunEnvironment is the verdict over what run's own NVML observer
+	// saw on the measured GPU around each load point: foreign compute
+	// processes and the SM clock. Each arm is one load point, in a group
+	// of its own so that compare sets it against the same point of the
+	// other side only. It is unchecked when the observer was not opened.
+	RunEnvironment *telemetry.Environment `json:"run_environment,omitempty"`
 	// AllowPrefixHits reports whether points were kept valid whatever
 	// their prefix-cache hit rate (-allow-prefix-hits).
 	AllowPrefixHits bool `json:"allow_prefix_hits,omitempty"`

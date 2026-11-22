@@ -4,9 +4,9 @@
 //
 // Usage:
 //
-//	servebench run -url URL -engine NAME -model ID [flags]
+//	servebench run -url URL -engine NAME -model ID [-allow-contended] [-require-environment] [flags]
 //	servebench ladder -url URL -model ID -lo R -hi R -slo-ttft-p99 D -slo-itl-p99 D [flags]
-//	servebench compare [-allow-contended] A.json[,A2.json...] B.json[,B2.json...]
+//	servebench compare [-allow-contended] [-allow-clock-drift] [-require-environment] A.json[,A2.json...] B.json[,B2.json...]
 //	servebench summary R.json
 //	servebench mock [-addr A] [-ttft D] [-itl D] [-chunk N] [-diverge-at N] [-cache=false]
 //	servebench trace -url URL -model ID -out DIR (-trace FILE | -synth SHAPE) [-vocab tokenizer.json] [-session-* flags] [flags]
@@ -76,6 +76,19 @@
 // NVIDIA GB10) a non-engine host CPU process at or above 50% CPU, marks the
 // record contended.
 //
+// With the default -nvidia-smi, run also watches the measured GPU through
+// NVML with a telemetry.ArmObserver, one arm per load point: the compute
+// processes on it at both ends of the point and while it runs, and its SM
+// clock and clocks-event reasons over the point. The verdict is the record's
+// run_environment: void when a process that is not the engine was seen or
+// the driver reported a clock-reducing event, unchecked when the evidence is
+// missing (NVML did not open, the nvidia-smi path is a fixture, or no
+// -engine-pid tells the engine from another process), clear otherwise. When
+// -engine-pid is given, run refuses to measure a load point that starts with
+// a foreign process on the GPU; -allow-contended measures it anyway and
+// leaves the record void. -require-environment makes run fail, after writing
+// the record, unless the environment is clear.
+//
 // Ladder finds goodput at an SLO with a goodput.Ladder, the search
 // the pdsim policy search also uses, so predicted and measured goodput
 // share one definition. Each run sends -n open-loop Poisson requests at
@@ -109,6 +122,15 @@
 // per-point prompt sets. For each point it also compares the generated
 // text, recorded per request as a SHA-256, and lists the requests whose
 // outputs differ between the sides; it reports but does not refuse them.
+//
+// Compare judges the run_environment arms of both sides together, each
+// concurrency level against the same level of the other side. A foreign
+// process counts as contention, under -allow-contended. A clock-reducing
+// event, or SM clocks more than telemetry.DefaultClockTolerance apart
+// between the records of a level, is an error unless -allow-clock-drift is
+// given, in which case the table is labelled DRIFT. Records without a
+// run_environment, or with missing evidence, are labelled UNCHECKED and
+// are an error only under -require-environment.
 //
 // Mock serves a deterministic stand-in for an inference server at -addr,
 // so that a run, ladder or compare can be tried without a GPU. It answers

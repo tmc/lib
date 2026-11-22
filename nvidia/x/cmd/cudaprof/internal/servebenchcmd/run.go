@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func runCmd(args []string, stdout, stderr io.Writer) error {
@@ -69,6 +71,8 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		settingsSettle = fs.Duration("settings-settle", 2*time.Second, "settle duration after runtime settings ACK")
 		adminToken     = fs.String("admin-token", "", "runtime settings admin token (never recorded)")
 		dryRun         = fs.Bool("dry-run", false, "print the workload and first request body; send nothing")
+		allowContended = fs.Bool("allow-contended", false, "measure a load point although a process that is not the engine is on the GPU")
+		requireEnv     = fs.Bool("require-environment", false, "fail, after writing the record, unless the GPU environment was observed and is clear")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -295,6 +299,22 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	rec.Workload = *w
 
+	// The observer reads the measured GPU through NVML. A fixture
+	// nvidia-smi names no real device, so it must not open one.
+	var obs armObserver
+	notOpened := "nvidia-smi path is a fixture"
+	if realHost(*smiPath) {
+		cfg := telemetry.MonitorConfig{Period: 50 * time.Millisecond, Capacity: 1 << 16}
+		o, err := openArmObserver(uint32(*gpuIndex), cfg, telemetry.OwnedBy(os.DirFS("/proc"), pids...))
+		if err != nil {
+			notOpened = err.Error()
+		} else {
+			obs = o
+			defer obs.Close()
+		}
+	}
+	var checks []telemetry.ArmCheck
+
 	var mu sync.Mutex
 	sample := func(when string) {
 		sm := s.sample(when, pids)
@@ -348,11 +368,41 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		if len(set.warm) > 0 {
 			runPoint(ctx, client, endpoint, w, *served, set.warm, c, 0, false, *seed, *repeat, k, *timeout)
 		}
+		arm := fmt.Sprintf("c%d", c)
+		if obs != nil {
+			// A process list that cannot be read does not stop the run:
+			// the observer records it and the environment is unchecked.
+			// Without -engine-pid the engine itself reads as foreign, so
+			// there is nothing to refuse on.
+			if err := obs.Start(arm); isContended(err) && len(pids) > 0 && !*allowContended {
+				close(stop)
+				sampler.Wait()
+				if tlScanner != nil {
+					tlScanner.Stop()
+				}
+				return fmt.Errorf("run: %w", err)
+			}
+		}
 		sample("before")
 		before, errBefore := scrapeMetrics(client, base)
+		var t0, t1 int64
+		if obs != nil {
+			t0 = obs.Now()
+		}
 		p := runPoint(ctx, client, endpoint, w, *served, set.measured, c, ptRate, useOpenLoop, *seed, *repeat, k, *timeout)
+		if obs != nil {
+			t1 = obs.Now()
+		}
 		after, errAfter := scrapeMetrics(client, base)
 		sample("after")
+		if obs != nil {
+			check := obs.Finish(t0, t1)
+			check.Group = arm
+			if len(pids) == 0 {
+				check.Unread = append(check.Unread, noEnginePID)
+			}
+			checks = append(checks, check)
+		}
 		if activeSettings != nil {
 			p.SettingsGeneration = activeSettings.Generation
 			checkCtx, cancel := context.WithTimeout(ctx, *timeout)
@@ -385,6 +435,12 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	rec.contention()
+	if obs != nil {
+		env := telemetry.JudgeArms(checks, 0)
+		rec.RunEnvironment = &env
+	} else {
+		rec.RunEnvironment = uncheckedEnvironment(notOpened)
+	}
 	rec.SystemInfo = buildRecordSystemInfo(rec, *gpuIndex, s)
 	if *recordProfile != "" {
 		prof := BuildTrafficProfile("", w, sets, rec.Points)
@@ -414,6 +470,11 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if bad > 0 {
 		return fmt.Errorf("run: %d of %d load points invalid; record written", bad, len(rec.Points))
+	}
+	if *requireEnv {
+		if err := rec.RunEnvironment.Require(true); err != nil {
+			return fmt.Errorf("run: %w; record written", err)
+		}
 	}
 	return nil
 }

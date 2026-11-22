@@ -14,6 +14,8 @@ func compareCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	allowContended := fs.Bool("allow-contended", false, "compare contended records, labelling the table CONTENDED")
+	allowDrift := fs.Bool("allow-clock-drift", false, "compare records whose SM clocks differ or were reduced, labelling the table DRIFT")
+	requireEnv := fs.Bool("require-environment", false, "refuse records whose run environment was not observed")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -49,10 +51,28 @@ func compareCmd(args []string, stdout, stderr io.Writer) error {
 	if err := pairSets(a, b); err != nil {
 		return fmt.Errorf("compare: %w", err)
 	}
+	env := judgeEnvironments(a, b)
+	for _, name := range env.contended {
+		if !slices.Contains(contended, name) {
+			contended = append(contended, name)
+		}
+	}
 	if len(contended) > 0 && !*allowContended {
 		return fmt.Errorf("compare: contended records (another process on the measured GPU): %s; rerun or pass -allow-contended", strings.Join(contended, ", "))
 	}
+	if len(env.drift) > 0 && !*allowDrift {
+		return fmt.Errorf("compare: environment void: %s; rerun or pass -allow-clock-drift", strings.Join(env.drift, "; "))
+	}
+	if len(env.unread) > 0 && *requireEnv {
+		return fmt.Errorf("compare: environment unchecked: %s", strings.Join(env.unread, "; "))
+	}
 
+	if len(env.unread) > 0 {
+		fmt.Fprintf(stdout, "UNCHECKED: %s\n", strings.Join(env.unread, "; "))
+	}
+	if len(env.drift) > 0 {
+		fmt.Fprintf(stdout, "DRIFT: %s\n", strings.Join(env.drift, "; "))
+	}
 	if len(contended) > 0 {
 		fmt.Fprintf(stdout, "CONTENDED: %s\n", strings.Join(contended, ", "))
 	}
