@@ -325,7 +325,14 @@ func runPointMassCycle(
 		return cause
 	}
 
-	tops, err := verifier.VerifyBatch(seed, drafts, pos)
+	var tops []int
+	if v, ok := verifier.(interface {
+		VerifyBatchFromSnapshot(int, []int, int, dsv4.Snapshot) ([]int, error)
+	}); ok {
+		tops, err = v.VerifyBatchFromSnapshot(seed, drafts, pos, frontier)
+	} else {
+		tops, err = verifier.VerifyBatch(seed, drafts, pos)
+	}
 	if err != nil {
 		return stats, false, rollback(fmt.Errorf("dspark verify batch: %w", err))
 	}

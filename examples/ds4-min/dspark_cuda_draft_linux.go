@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 )
@@ -66,6 +67,7 @@ func newCUDADSparkSpeculator(backend *cudaStateAdapter, target *cudaRequestState
 	if !ok {
 		return nil, nil, fmt.Errorf("cuda dspark scheduler: unsupported verifier ownership")
 	}
+	verifier.allowBorrow = os.Getenv("DS4_CUDA_DSPARK_BORROW_SNAPSHOT") == "1"
 	d := &cudaDSparkDrafter{forward: forward, verifier: verifier, threshold: threshold}
 	speculator, err := dsv4.NewSpeculator(verifier, d)
 	if err != nil {

@@ -34,7 +34,9 @@ func powerFunctionSource(t *testing.T, path, name string) string {
 // Actual admission methods run against stub owners. This is a host admission
 // test, not a grouped-device qualification or numerical reference.
 func TestPowerGroupedAdmissionSource(t *testing.T) {
-	cuda := strings.ReplaceAll(powerFunctionSource(t, "cuda_speculative_linux.go", "VerifyBatch"), "dsv4.ErrClosed", "errClosed")
+	cuda := powerFunctionSource(t, "cuda_speculative_linux.go", "VerifyBatch") + "\n" +
+		powerFunctionSource(t, "cuda_speculative_linux.go", "verifyBatch")
+	cuda = strings.ReplaceAll(cuda, "dsv4.ErrClosed", "errClosed")
 	metal := powerFunctionSource(t, "metal_grouped_darwin.go", "admitMetalGroup")
 	policy, err := os.ReadFile("power_control.go")
 	if err != nil {
@@ -47,12 +49,14 @@ func powerSleep(time.Duration){}
 func powerSleepSupported()error{return nil}
 type cudaRuntime struct{power *powerControl}
 type snapshot struct{}
+type cudaStateSnapshot = snapshot
 type cudaRequestState struct{closed bool;runtime *cudaRuntime;snapshots,evals int}
 func(s *cudaRequestState)snapshotForRestore()(*snapshot,error){s.snapshots++;return &snapshot{},nil}
 type cudaStateAdapter struct{}
 func(a *cudaStateAdapter)Eval(s *cudaRequestState,t,p int)error{s.evals++;return nil}
-type cudaSpeculativeVerifier struct{closed,batched bool;adapter *cudaStateAdapter;state *cudaRequestState;failed error;frontier *snapshot;seed,pos,groups int;drafts []int}
+type cudaSpeculativeVerifier struct{closed,batched bool;adapter *cudaStateAdapter;state *cudaRequestState;failed error;frontier,borrowedFrontier *snapshot;seed,pos,groups int;drafts []int}
 func(v *cudaSpeculativeVerifier)closeFrontier(error)error{return nil}
+func(v *cudaSpeculativeVerifier)validateBorrowedFrontier(*snapshot,int)error{return errors.New("unexpected snapshot borrow")}
 func(v *cudaSpeculativeVerifier)verifyGrouped(d []int,p int)([]int,error){v.groups++;return d,nil}
 func(v *cudaSpeculativeVerifier)CurrentLogits()[]float32{return []float32{1}}
 func(v *cudaSpeculativeVerifier)abort(e error)error{return e}

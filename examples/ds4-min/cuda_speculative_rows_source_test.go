@@ -15,7 +15,7 @@ func TestCUDASpeculativeRowsSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	var body string
-	for _, name := range []string{"CurrentLogits", "BoundTo", "RowLogits", "validateRowFrontier", "VerifyBatch", "CommitPrefix", "retainRows", "verifyGrouped", "Restore", "closeFrontier", "Close"} {
+	for _, name := range []string{"CurrentLogits", "BoundTo", "RowLogits", "validateRowFrontier", "VerifyBatch", "verifyBatch", "validateBorrowedFrontier", "CommitPrefix", "retainRows", "verifyGrouped", "Restore", "closeFrontier", "Close"} {
 		body += dsparkSourceFunction(t, string(data), "func (v *cudaSpeculativeVerifier) "+name+"(") + "\n"
 	}
 	for _, name := range []string{"cudaSpeculativeRowTops", "cudaSpeculativeArgmax"} {
@@ -51,13 +51,22 @@ func(s *state)snapshotForRestore()(*snapshot,error){s.snapshots++;return &snapsh
 type adapter struct{closed bool;values []float32;evals int}
 func(a *adapter)Logits(*state)[]float32{return a.values}
 func(a *adapter)Eval(s *state,_ int,p int)error{a.evals++;s.runtime.pos=p+1;return nil}
-type snapshot struct{}
-func(*snapshot)Close()error{return nil}
+type snapshot struct{owner *runtime;lifecycleEpoch,generation uint64;pos int;closed,closing bool;closes int}
+type cudaStateSnapshot = snapshot
+func(s *snapshot)Close()error{s.closes++;return nil}
 type backendCleanupOwner struct{cause error;backend io.Closer}
 func(e *backendCleanupOwner)Error()string{return e.cause.Error()}
-type cudaSpeculativeVerifier struct{adapter *adapter;state *state;frontier *snapshot;rows [][]float32;rowGeneration,rowEpoch uint64;pos,seed int;drafts []int;closed,batched bool;failed error}
+type cudaSpeculativeVerifier struct{adapter *adapter;state *state;frontier,borrowedFrontier *snapshot;rows [][]float32;rowGeneration,rowEpoch uint64;pos,seed int;drafts []int;closed,batched bool;failed error}
 func(v *cudaSpeculativeVerifier)abort(err error)error{return v.closeFrontier(err)}
 func verifier()*cudaSpeculativeVerifier{a:=&adapter{values:[]float32{1,2}};s:=&state{owner:a,runtime:&runtime{pos:9},generation:4};return &cudaSpeculativeVerifier{adapter:a,state:s,frontier:&snapshot{},pos:7,drafts:[]int{1,2}}}
+func TestBorrowedRows(t *testing.T){
+ v:=verifier();v.frontier=nil;v.state.runtime.pos=7
+ saved:=&snapshot{owner:v.state.runtime,pos:7,lifecycleEpoch:v.state.epoch,generation:v.state.generation}
+ stale:=*saved;stale.lifecycleEpoch++
+ if _,err:=v.verifyBatch(0,[]int{1},7,&stale);err==nil||v.state.snapshots!=0||v.adapter.evals!=0{t.Fatal("stale frontier executed")}
+ if _,err:=v.verifyBatch(0,[]int{1},7,saved);err!=nil||v.state.snapshots!=0||v.borrowedFrontier!=saved{t.Fatal("matching snapshot not borrowed",err)}
+ if err:=v.CommitPrefix(0);err!=nil||v.borrowedFrontier!=nil||v.frontier!=nil||saved.closes!=0{t.Fatal("borrowed frontier ownership lost",err)}
+}
 func TestRows(t *testing.T){
  v:=verifier();if !v.BoundTo(v.state)||v.BoundTo(&state{}){t.Fatal("foreign identity admitted")}
  current:=v.CurrentLogits();current[0]=8;if v.adapter.values[0]!=1{t.Fatal("current logits alias")}

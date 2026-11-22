@@ -355,3 +355,40 @@ func ExampleSpeculator_VerifyPrepared() {
 	fmt.Println(r.Declined, r.Committed, err)
 	// Output: false 1 <nil>
 }
+
+type failingBorrowPreparedVerifier struct {
+	*preparedVerifier
+	borrowed int
+}
+
+func (v *failingBorrowPreparedVerifier) VerifyBatch(int, []int, int) ([]int, error) {
+	return nil, errors.New("unexpected owned frontier path")
+}
+
+func (v *failingBorrowPreparedVerifier) VerifyBatchFromSnapshot(seed int, drafts []int, pos int, image Snapshot) ([]int, error) {
+	snapshot, ok := image.(*preparedSnapshot)
+	if !ok || snapshot.owner != v.preparedVerifier || v.closes != 0 {
+		return nil, errors.New("invalid borrowed snapshot")
+	}
+	v.borrowed++
+	return v.preparedVerifier.VerifyBatch(seed, drafts, pos)
+}
+
+func TestBorrowedVerifyPreparedRestoresOnError(t *testing.T) {
+	_, p, d := preparedFixture(t)
+	rejected := errors.New("injected target failure")
+	p.verifyErr = rejected
+	v := &failingBorrowPreparedVerifier{preparedVerifier: p}
+	s, err := NewSpeculatorWithLimits(v, d, SpeculativeLimits{MaxDrafts: 4, VocabSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyPrepared(8, 1, 3); !errors.Is(err, rejected) {
+		t.Fatalf("error = %v, want %v", err, rejected)
+	}
+	if v.borrowed != 1 || p.closes != 1 || p.restores != 1 || d.discards != 1 ||
+		!reflect.DeepEqual(p.values, []int{8}) || p.hc != 80 {
+		t.Fatalf("rollback did not restore the outer snapshot and lifecycle: values=%v hc=%d borrow=%d close=%d restore=%d discard=%d",
+			p.values, p.hc, v.borrowed, p.closes, p.restores, d.discards)
+	}
+}

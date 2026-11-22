@@ -15,6 +15,7 @@ import (
 // not meaningful to another CUDA context, and copying a snapshot between
 // runtimes would silently turn a restore into a partial restore.
 type cudaStateSnapshot struct {
+	lifecycleEpoch             uint64
 	owner                      *cudaRuntime
 	arena                      *cuda.Arena
 	state                      cudaSessionState
@@ -329,6 +330,7 @@ func (s *cudaRequestState) snapshotWithOperations(ops cudaSnapshotOperations, po
 	v.pos = s.runtime.pos
 	v.dspark = feature
 	v.generation = s.generation
+	v.lifecycleEpoch = s.lifecycleEpoch
 	v.steering = s.runtime.steeringStateIdentity()
 	return v, nil
 }

@@ -21,16 +21,18 @@ type cudaSpeculativeVerifier struct {
 	adapter *cudaStateAdapter
 	state   *cudaRequestState
 
-	frontier      dsv4.Snapshot
-	seed          int
-	drafts        []int
-	rows          [][]float32
-	rowGeneration uint64
-	rowEpoch      uint64
-	pos           int
-	batched       bool
-	failed        error
-	closed        bool
+	frontier         dsv4.Snapshot
+	borrowedFrontier *cudaStateSnapshot
+	allowBorrow      bool
+	seed             int
+	drafts           []int
+	rows             [][]float32
+	rowGeneration    uint64
+	rowEpoch         uint64
+	pos              int
+	batched          bool
+	failed           error
+	closed           bool
 }
 
 var _ dsv4.SpeculativeVerifier = (*cudaSpeculativeVerifier)(nil)
@@ -79,6 +81,9 @@ func (v *cudaSpeculativeVerifier) validateRowFrontier() error {
 	if v.frontier == nil || epoch != v.rowEpoch || v.state.runtime == nil || v.state.generation != v.rowGeneration || v.state.runtime.pos != v.pos+len(v.drafts) || len(v.rows) != len(v.drafts) {
 		return fmt.Errorf("cuda speculative verifier: unavailable target frontier")
 	}
+	if saved := v.borrowedFrontier; saved != nil && (saved.closed || saved.closing) {
+		return fmt.Errorf("cuda speculative verifier: borrowed frontier is closed")
+	}
 	return nil
 }
 
@@ -110,6 +115,39 @@ func (v *cudaSpeculativeVerifier) Restore(snapshot dsv4.Snapshot) error {
 }
 
 func (v *cudaSpeculativeVerifier) VerifyBatch(seed int, drafts []int, pos int) ([]int, error) {
+	return v.verifyBatch(seed, drafts, pos, nil)
+}
+
+// VerifyBatchFromSnapshot uses a caller-owned rollback image for scalar DSpark.
+// The caller keeps frontier alive through CommitPrefix, Restore, or Close.
+func (v *cudaSpeculativeVerifier) VerifyBatchFromSnapshot(seed int, drafts []int, pos int, frontier dsv4.Snapshot) ([]int, error) {
+	if v == nil || !v.allowBorrow || v.batched {
+		return v.VerifyBatch(seed, drafts, pos)
+	}
+	snapshot, ok := frontier.(*cudaStateSnapshot)
+	if !ok || snapshot == nil {
+		return nil, fmt.Errorf("cuda speculative verifier: invalid borrowed snapshot")
+	}
+	return v.verifyBatch(seed, drafts, pos, snapshot)
+}
+
+func (v *cudaSpeculativeVerifier) validateBorrowedFrontier(snapshot *cudaStateSnapshot, pos int) error {
+	if !v.BoundTo(v.state) {
+		return dsv4.ErrClosed
+	}
+	epoch, err := v.state.speculativeEpoch()
+	if err != nil {
+		return err
+	}
+	if snapshot == nil || snapshot.closed || snapshot.closing ||
+		snapshot.owner != v.state.runtime || snapshot.lifecycleEpoch != epoch ||
+		snapshot.generation != v.state.generation || snapshot.pos != pos || pos != v.state.runtime.pos {
+		return fmt.Errorf("cuda speculative verifier: borrowed snapshot does not match live frontier")
+	}
+	return nil
+}
+
+func (v *cudaSpeculativeVerifier) verifyBatch(seed int, drafts []int, pos int, borrowed *cudaStateSnapshot) ([]int, error) {
 	if v == nil || v.closed || v.adapter == nil || v.state == nil || v.state.closed {
 		return nil, dsv4.ErrClosed
 	}
@@ -136,11 +174,18 @@ func (v *cudaSpeculativeVerifier) VerifyBatch(seed int, drafts []int, pos int) (
 			return nil, err
 		}
 	}
-	frontier, err := v.state.snapshotForRestore()
-	if err != nil {
-		return nil, fmt.Errorf("cuda speculative verifier snapshot: %w", err)
+	if borrowed != nil {
+		if err := v.validateBorrowedFrontier(borrowed, pos); err != nil {
+			return nil, err
+		}
+		v.frontier, v.borrowedFrontier = borrowed, borrowed
+	} else {
+		frontier, err := v.state.snapshotForRestore()
+		if err != nil {
+			return nil, fmt.Errorf("cuda speculative verifier snapshot: %w", err)
+		}
+		v.frontier = frontier
 	}
-	v.frontier = frontier
 	v.seed, v.pos = seed, pos
 	v.drafts = append(v.drafts[:0], drafts...)
 	if v.batched && len(drafts) > 1 {
@@ -374,11 +419,13 @@ func (v *cudaSpeculativeVerifier) abort(err error) error {
 func (v *cudaSpeculativeVerifier) closeFrontier(cause error) error {
 	v.rows = nil
 	if v.frontier != nil {
-		if err := v.frontier.Close(); err != nil {
-			v.failed = errors.Join(v.failed, cause, dsv4.ErrClosed, fmt.Errorf("close speculative frontier: %w", err))
-			return &backendCleanupOwner{cause: v.failed, backend: v}
+		if v.borrowedFrontier == nil {
+			if err := v.frontier.Close(); err != nil {
+				v.failed = errors.Join(v.failed, cause, dsv4.ErrClosed, fmt.Errorf("close speculative frontier: %w", err))
+				return &backendCleanupOwner{cause: v.failed, backend: v}
+			}
 		}
-		v.frontier = nil
+		v.frontier, v.borrowedFrontier = nil, nil
 	}
 	v.drafts = nil
 	return cause

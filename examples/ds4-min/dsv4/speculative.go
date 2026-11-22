@@ -357,7 +357,14 @@ func (s *Speculator) verify(token, pos, max int, lifecycle DraftLifecycle, prepa
 		}
 		return cause
 	}
-	tops, err := s.verifier.VerifyBatch(token, drafts, pos)
+	var tops []int
+	if v, ok := s.verifier.(interface {
+		VerifyBatchFromSnapshot(int, []int, int, Snapshot) ([]int, error)
+	}); ok {
+		tops, err = v.VerifyBatchFromSnapshot(token, drafts, pos, frontier)
+	} else {
+		tops, err = s.verifier.VerifyBatch(token, drafts, pos)
+	}
 	if err != nil {
 		return PreparedResult{}, fmt.Errorf("verify draft: %w", rollback(err))
 	}

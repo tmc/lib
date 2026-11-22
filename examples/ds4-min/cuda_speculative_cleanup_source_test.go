@@ -28,7 +28,7 @@ func TestCUDASpeculativeCleanupSource(t *testing.T) {
 		}
 		return body[:end+3]
 	}
-	body := function("closeFrontier") + function("Close") + function("abort") + function("CommitPrefix") + function("VerifyBatch") + function("CurrentLogits") + function("Snapshot") + function("Restore")
+	body := function("closeFrontier") + function("Close") + function("abort") + function("CommitPrefix") + function("VerifyBatch") + function("verifyBatch") + function("CurrentLogits") + function("Snapshot") + function("Restore")
 	power, err := os.ReadFile("power_control.go")
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +66,7 @@ func TestCUDASpeculativeCleanupSource(t *testing.T) {
 import("errors";"fmt";"io";"testing")
 var dsv4=struct{ErrClosed,ErrDesynchronized,ErrUnimplemented error}{errors.New("closed"),errors.New("desync"),errors.New("unimplemented")}
 type snap struct{fail error;calls int}
+type cudaStateSnapshot = snap
 func(s *snap)Close()error{s.calls++;return s.fail}
 type powerControl struct{}
 type runtime struct{power *powerControl}
@@ -75,7 +76,8 @@ func(s *state)snapshotForRestore()(*snap,error){s.snapshots++;return &snap{},nil
 type adapter struct{err error;evals int;closed bool}
 func(a *adapter)Eval(*state,int,int)error{a.evals++;return a.err}
 func(a *adapter)Logits(*state)[]float32{return []float32{1,0}}
-type cudaSpeculativeVerifier struct{frontier *snap;state *state;adapter *adapter;drafts []int;rows [][]float32;rowGeneration uint64;pos,seed int;batched,closed bool;failed error}
+type cudaSpeculativeVerifier struct{frontier,borrowedFrontier *snap;state *state;adapter *adapter;drafts []int;rows [][]float32;rowGeneration uint64;pos,seed int;batched,closed bool;failed error}
+func(v *cudaSpeculativeVerifier)validateBorrowedFrontier(*snap,int)error{return errors.New("unexpected snapshot borrow")}
 func(v *cudaSpeculativeVerifier)retainRows(rows [][]float32)error{v.rows=rows;v.rowGeneration=v.state.generation;return nil}
 func(v *cudaSpeculativeVerifier)validateRowFrontier()error{return nil}
 func checkFiniteLogits(string,[]float32)error{return nil}
