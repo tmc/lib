@@ -358,7 +358,9 @@ func corpusLaunch(t *testing.T, c corpusCase, fixed *int32) Launch {
 // TestPhysicalCorpus runs each corpus pair on the device and requires its
 // verdict to equal CheckHazards' on the same paired source: the seeded
 // kernel races and its fixed twin does not. Divergences are listed per
-// case with each engine's verdict.
+// case with each engine's verdict. So that an empty trace cannot pass as
+// clean, the fixed twin must trace the seeded kernel's accesses and at
+// least one more barrier return from every thread.
 func TestPhysicalCorpus(t *testing.T) {
 	current := withDevice(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -373,6 +375,7 @@ func TestPhysicalCorpus(t *testing.T) {
 			current(t)
 			src := corpusPTX(t, c.name)
 			host := corpusSrc(t, c.name, "")
+			var seeded *Trace
 			for _, fixed := range []int32{0, 1} {
 				tr, err := traceLaunch(ctx, src, corpusLaunch(t, c, &fixed), 0)
 				if err != nil {
@@ -381,6 +384,12 @@ func TestPhysicalCorpus(t *testing.T) {
 				if tr.Dropped != 0 {
 					t.Fatalf("fixed=%d: dropped %d events", fixed, tr.Dropped)
 				}
+				if fixed == 0 {
+					seeded = tr
+				} else if err := checkTwinTrace(seeded, tr); err != nil {
+					t.Fatal(err)
+				}
+				_, bars := traceCounts(tr)
 				races, err := r.Replay(ctx, tr)
 				if err != nil {
 					t.Fatal(err)
@@ -388,7 +397,7 @@ func TestPhysicalCorpus(t *testing.T) {
 				dev := verdictOf(races)
 				hz := verdictOf(corpusHazard(t, host, c.smem, nil,
 					hostemu.ZeroBufferArg("out", "float", 4*corpusBlock), hostemu.IntArg(int(fixed))))
-				t.Logf("fixed=%d: %d events, device %v (%d races), CheckHazards %v", fixed, len(tr.Events), dev, len(races), hz)
+				t.Logf("fixed=%d: %d events (%d bar), device %v (%d races), CheckHazards %v", fixed, len(tr.Events), bars, dev, len(races), hz)
 				if !dev.equal(hz) {
 					t.Errorf("fixed=%d: engines diverge: device %v, CheckHazards %v", fixed, dev, hz)
 				}

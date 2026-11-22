@@ -245,3 +245,62 @@ func TestCorpusPrefetch(t *testing.T) {
 		}
 	}
 }
+
+// traceCounts returns the accesses and barrier returns in tr.
+func traceCounts(tr *Trace) (accesses, bars int) {
+	for _, e := range tr.Events {
+		if e.Kind == Bar {
+			bars++
+		} else {
+			accesses++
+		}
+	}
+	return accesses, bars
+}
+
+// checkTwinTrace reports a fixed twin's trace that cannot back a clean
+// verdict: a corpus twin differs from its seeded kernel only by
+// FIX_SYNC, so it must trace the same accesses, at least one, and at
+// least one more barrier return from every thread.
+func checkTwinTrace(seeded, fixed *Trace) error {
+	sa, sb := traceCounts(seeded)
+	fa, fb := traceCounts(fixed)
+	if sa == 0 || fa != sa || fb <= sb || (fb-sb)%corpusBlock != 0 {
+		return fmt.Errorf("fixed twin traced %d accesses and %d barrier returns, seeded kernel %d and %d: want the same accesses, at least one, and more barrier returns by a multiple of %d",
+			fa, fb, sa, sb, corpusBlock)
+	}
+	return nil
+}
+
+// TestCheckTwinTrace checks that checkTwinTrace refuses an empty twin
+// trace and one without its fixing barrier.
+func TestCheckTwinTrace(t *testing.T) {
+	tr := func(acc, barRounds int) *Trace {
+		x := &Trace{Grid: Dim3{1, 1, 1}, Block: Dim3{corpusBlock, 1, 1}}
+		for i := range acc {
+			x.Events = append(x.Events, Event{Kind: Store, Thread: i % corpusBlock, Size: 4})
+		}
+		for range barRounds * corpusBlock {
+			x.Events = append(x.Events, Event{Kind: Bar})
+		}
+		return x
+	}
+	tests := []struct {
+		name          string
+		seeded, fixed *Trace
+		ok            bool
+	}{
+		{"twin", tr(2, 0), tr(2, 1), true},
+		{"twin, seeded has barriers", tr(576, 0), tr(576, 4), true},
+		{"empty twin", tr(2, 0), tr(0, 0), false},
+		{"both empty", tr(0, 0), tr(0, 1), false},
+		{"no fixing barrier", tr(2, 0), tr(2, 0), false},
+		{"partial barrier", tr(2, 0), &Trace{Events: append(tr(2, 0).Events, Event{Kind: Bar})}, false},
+		{"lost accesses", tr(4, 0), tr(2, 1), false},
+	}
+	for _, tt := range tests {
+		if err := checkTwinTrace(tt.seeded, tt.fixed); (err == nil) != tt.ok {
+			t.Errorf("%s: %v, want ok=%v", tt.name, err, tt.ok)
+		}
+	}
+}
