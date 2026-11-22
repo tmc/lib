@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 func TestAdviseWindow(t *testing.T) {
@@ -70,5 +74,42 @@ func TestAdviseNamedWindowCaptureWarmup(t *testing.T) {
 				t.Fatalf("selection = %d windows over %d ns, want 4 over %d ns", report.CaptureWindows, report.SpanNanos, tt.span)
 			}
 		})
+	}
+}
+
+func TestAdviseWindowCodeSize(t *testing.T) {
+	j := newCaseJournal()
+	j.moduleNode("startup", 7, 5, 1, 11, 1000*us, 20*us)
+	j.moduleNode("decode_large", 7, 6, 2, 12, 2000*us, 20*us)
+	j.moduleNode("decode_equal", 7, 6, 2, 13, 2020*us, 20*us)
+	j.nvtx("decode", 2000*us, 2040*us)
+	cap := j.capture(completeStatus())
+	cap.Files["m7.cubin"] = cubinSections(121,
+		section{".text.startup", 8192},
+		section{".text.decode_large", 4096},
+		section{".text.decode_equal", 1024},
+	)
+	cap.Modules = []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "m7.cubin"}}}
+	path := writeCaseCapture(t, t.TempDir(), "code.pprof", cap)
+	out := captureStdout(t, func() error {
+		return runAdviseCommand([]string{"--format=json", "-window", "nvtx:decode", "-code-size-bytes", "1024", path})
+	})
+	var report advise.Report
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, item := range report.Items {
+		if item.Rule != "code-size" {
+			continue
+		}
+		count++
+		if item.Location.Kernel != "decode_large" || item.DeviceTimeNanos != 20*us ||
+			!strings.Contains(item.Finding, "4096 bytes of ELF text") {
+			t.Errorf("unexpected code-size finding: %+v", item)
+		}
+	}
+	if count != 1 {
+		t.Errorf("got %d code-size findings, want 1", count)
 	}
 }

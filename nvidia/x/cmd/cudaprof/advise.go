@@ -24,8 +24,8 @@ func runAdviseCommand(rawArgs []string) error {
 	if err != nil {
 		return err
 	}
-	if opts.codeSizeBytes > 0 && (isCodeFile(opts.capture) || len(opts.ranks) > 0 || opts.selectsWindow() || opts.iterationMarker != "" || opts.base != "") {
-		return errors.New("-code-size-bytes requires a single capture without windowing or comparison")
+	if opts.codeSizeBytes > 0 && (isCodeFile(opts.capture) || len(opts.ranks) > 0 || opts.iterationMarker != "" || opts.base != "") {
+		return errors.New("-code-size-bytes requires a single capture without iteration analysis or comparison")
 	}
 	inputs := append([]string{opts.capture}, opts.ranks...)
 	if isCodeFile(opts.capture) {
