@@ -61,6 +61,7 @@ type sliceResultJSON struct {
 
 // MarshalJSON preserves non-finite metrics using explicit "NaN", "+Inf", and
 // "-Inf" JSON strings while encoding finite values as ordinary JSON numbers.
+// MarshalJSON encodes non-finite metrics as JSON strings.
 func (r SliceResult) MarshalJSON() ([]byte, error) {
 	return json.Marshal(sliceResultJSON{
 		Name:               r.Name,
@@ -79,6 +80,7 @@ func (r SliceResult) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON decodes SliceResult including "NaN", "+Inf", and "-Inf" strings.
+// UnmarshalJSON decodes metrics, including non-finite values.
 func (r *SliceResult) UnmarshalJSON(b []byte) error {
 	if r == nil {
 		return fmt.Errorf("cudakorrect: decode slice result: nil destination")

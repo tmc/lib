@@ -335,7 +335,8 @@ func classifyStaticFailure(findings []StaticFinding) (hotswap.Outcome, string) {
 }
 
 // Runner executes the staged correctness pipeline:
-// Stage 1 (Static) -> Stage 2 (HostEmu) -> Stage 3 (Oracle).
+// Static checks, host emulation, symbolic equivalence, and an external oracle.
+// The zero value has no configured checks.
 //
 // Each stage short-circuits on failure so expensive stages do not run after
 // cheaper stages reject a candidate.
@@ -343,6 +344,10 @@ type Runner struct {
 	Static  StaticConfig
 	HostEmu *HostEmuSpec
 	Oracle  OracleFunc
+
+	// BaselineSASS enables symbolic comparison against Candidate.SASS.
+	// An undecidable comparison returns an unknown verdict.
+	BaselineSASS string
 }
 
 // Evaluate runs all configured stages on candidate and returns a [Verdict].
@@ -415,6 +420,25 @@ func (r *Runner) Evaluate(ctx context.Context, candidate Candidate) (Verdict, er
 		}
 		lastVerdict = v
 		haveVerdict = true
+	}
+
+	if r.BaselineSASS != "" {
+		if err := ctx.Err(); err != nil {
+			return Verdict{Stage: StageEquiv, Outcome: hotswap.OutcomeTimeout, Reason: err.Error(), Unmeasured: DefaultUnmeasured()}, err
+		}
+		entry := candidate.Entry
+		if entry == "" {
+			entry = r.Static.Entry
+		}
+		v := compareSASS(r.BaselineSASS, candidate, entry)
+		v.SourceSHA256, v.FixtureSHA256 = sourceSHA, fixtureSHA
+		v.StaticFindings = findings
+		v.Slices, v.Routes = lastVerdict.Slices, lastVerdict.Routes
+		v.Unmeasured = ensureUnmeasured(lastVerdict.Unmeasured)
+		if !v.Pass {
+			return v, nil
+		}
+		lastVerdict, haveVerdict = v, true
 	}
 
 	// Stage 3: Custom / external oracle.

@@ -18,6 +18,7 @@ type Stage string
 const (
 	StageStatic  Stage = "static"
 	StageHostEmu Stage = "hostemu"
+	StageEquiv   Stage = "equiv"
 	StageOracle  Stage = "oracle"
 )
 
