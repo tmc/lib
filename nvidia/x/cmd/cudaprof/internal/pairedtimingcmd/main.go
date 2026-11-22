@@ -4,7 +4,7 @@
 //
 // Usage:
 //
-//	pairedtiming [-estimator geometric|sum] [-bootstrap N] [-seed S] [-format blocks|okc] [-kernels] [-elasticity] [-json] [file.json]
+//	pairedtiming [-estimator geometric|sum] [-bootstrap N] [-seed S] [-format blocks|okc] [-kernels] [-elasticity] [-clock-tolerance-frac F] [-allow-void] [-require-environment] [-json] [file.json]
 //
 // The default blocks format is
 //
@@ -12,11 +12,21 @@
 //	  "name": "decode-1", "load": "decode", "weight": 46,
 //	  "intercept": 4.29,                   // optional; or:
 //	  "control": [[one1, two1, two2, one2], ...],
-//	  "blocks": [[a1, b1, b2, a2], ...]
+//	  "blocks": [[a1, b1, b2, a2], ...],
+//	  "environment": [{"arm": "a1", "process_samples": 2, ...}, ...]
 //	}]}
 //
 // where a is the baseline, b the candidate, all in one time unit, in the
-// order they ran. The okc format is an Open Kernel Challenge judge profile
+// order they ran. The optional environment key holds one
+// telemetry.ArmCheck per timed arm of the series: what was on the device
+// and what its SM clock did while the arm ran. The arms of all series are
+// judged together with telemetry.JudgeArms, SM clocks being compared within
+// a series, and the verdict is printed first. A void verdict (a foreign
+// process, a clock-reducing event, or SM clocks further apart than
+// -clock-tolerance-frac, a fraction) is an error and prints no score unless
+// -allow-void is given. An input that carries no environment records, as
+// every okc profile does, is unchecked, which is an error only under
+// -require-environment. The okc format is an Open Kernel Challenge judge profile
 // (benchmarks[].baseline_runs_ns, runs_ns, replay_overhead.overhead_ns,
 // case.load, case.weight); consecutive sample pairs form one block. With
 // -kernels, the judge's per-case kernel tables are summed into one
@@ -37,6 +47,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func Run(args []string) int {
@@ -55,6 +66,9 @@ type input struct {
 		Intercept float64
 		Control   [][4]float64
 		Blocks    [][4]float64
+
+		// Environment is the device evidence for the series' timed arms.
+		Environment []telemetry.ArmCheck
 	}
 }
 
@@ -84,6 +98,10 @@ type report struct {
 	SignP      float64                 `json:"sign_p"`
 	Kernels    *timing.Table           `json:"kernels,omitempty"`
 	Elasticity *timing.ElasticityTable `json:"elasticity,omitempty"`
+
+	// Environment is the verdict over the environment records the input
+	// carried; unchecked when it carried none.
+	Environment *telemetry.Environment `json:"environment,omitempty"`
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -95,6 +113,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	format := fs.String("format", "blocks", "input format: blocks or okc")
 	kernels := fs.Bool("kernels", false, "with -format okc, also print the weighted per-kernel table from the judge's profile reports")
 	elasticity := fs.Bool("elasticity", false, "with -format okc, also print each kernel's share of the log score")
+	clockTolerance := fs.Float64("clock-tolerance-frac", 0, "void when SM clocks within a series differ by more than this `fraction` of the lowest (0 means telemetry.DefaultClockTolerance)")
+	allowVoid := fs.Bool("allow-void", false, "score an input whose environment is void")
+	requireEnv := fs.Bool("require-environment", false, "refuse an input whose environment is not clear")
 	asJSON := fs.Bool("json", false, "print JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: pairedtiming [flags] [file.json]")
@@ -125,14 +146,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if (*kernels || *elasticity) && *format != "okc" {
 		return errors.New("-kernels and -elasticity need -format okc")
 	}
-	series, profile, err := decode(r, *format)
+	series, profile, arms, err := decode(r, *format)
 	if err != nil {
 		return err
+	}
+	env := judgeEnvironment(arms, *clockTolerance)
+	refuse := env.Require(*requireEnv)
+	if *allowVoid && env.State == telemetry.EnvironmentVoid {
+		refuse = nil
+	}
+	if refuse != nil {
+		// A refused input prints no number: a partial table or JSON
+		// document would be read as a result.
+		if !*asJSON {
+			printEnvironment(stdout, env)
+		}
+		return fmt.Errorf("environment: %w", refuse)
 	}
 	rep, err := analyze(series, e, *draws, *seed)
 	if err != nil {
 		return err
 	}
+	rep.Environment = &env
 	if *kernels {
 		t, err := timing.Kernels(profile)
 		if err != nil {
@@ -152,21 +187,43 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(rep)
 	}
+	printEnvironment(stdout, env)
 	return printText(stdout, rep)
 }
 
-// decode returns the series in r and, for the okc format, the judge profile
-// they came from.
-func decode(r io.Reader, format string) ([]timing.Series, *timing.File, error) {
+// judgeEnvironment judges the environment records an input carried. An
+// input that carried none is unchecked.
+func judgeEnvironment(arms []telemetry.ArmCheck, tolerance float64) telemetry.Environment {
+	env := telemetry.JudgeArms(arms, tolerance)
+	if len(arms) == 0 {
+		env.Reasons = []telemetry.EnvironmentReason{{Kind: telemetry.EnvUnread, Text: "input carries no environment records"}}
+	}
+	return env
+}
+
+// printEnvironment prints the verdict, its reasons and an empty line.
+func printEnvironment(w io.Writer, env telemetry.Environment) {
+	fmt.Fprintf(w, "environment: %s\n", env.State)
+	for _, r := range env.Reasons {
+		fmt.Fprintf(w, "  %s\n", r.Text)
+	}
+	fmt.Fprintln(w)
+}
+
+// decode returns the series in r, for the okc format the judge profile they
+// came from, and for the blocks format the environment records the series
+// carried, each in the group of its series.
+func decode(r io.Reader, format string) ([]timing.Series, *timing.File, []telemetry.ArmCheck, error) {
 	dec := json.NewDecoder(r)
 	switch format {
 	case "blocks":
 		dec.DisallowUnknownFields()
 		var in input
 		if err := dec.Decode(&in); err != nil {
-			return nil, nil, fmt.Errorf("decode blocks: %w", err)
+			return nil, nil, nil, fmt.Errorf("decode blocks: %w", err)
 		}
 		var out []timing.Series
+		var arms []telemetry.ArmCheck
 		for i, s := range in.Series {
 			name := s.Name
 			if name == "" {
@@ -175,7 +232,7 @@ func decode(r io.Reader, format string) ([]timing.Series, *timing.File, error) {
 			h := s.Intercept
 			if len(s.Control) > 0 {
 				if h != 0 {
-					return nil, nil, fmt.Errorf("series %s: both intercept and control given", name)
+					return nil, nil, nil, fmt.Errorf("series %s: both intercept and control given", name)
 				}
 				var cb []timing.ControlBlock
 				for _, c := range s.Control {
@@ -183,7 +240,7 @@ func decode(r io.Reader, format string) ([]timing.Series, *timing.File, error) {
 				}
 				var err error
 				if h, err = timing.Intercept(cb); err != nil {
-					return nil, nil, fmt.Errorf("series %s: %w", name, err)
+					return nil, nil, nil, fmt.Errorf("series %s: %w", name, err)
 				}
 			}
 			ps := timing.Series{Name: name, Load: s.Load, Weight: s.Weight, Intercept: h}
@@ -191,17 +248,21 @@ func decode(r io.Reader, format string) ([]timing.Series, *timing.File, error) {
 				ps.Blocks = append(ps.Blocks, timing.Block{A1: b[0], B1: b[1], B2: b[2], A2: b[3]})
 			}
 			out = append(out, ps)
+			for _, a := range s.Environment {
+				a.Group = name
+				arms = append(arms, a)
+			}
 		}
-		return out, nil, nil
+		return out, nil, arms, nil
 	case "okc":
 		f, err := timing.Decode(r)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		series, err := f.Series()
-		return series, f, err
+		return series, f, nil, err
 	}
-	return nil, nil, fmt.Errorf("unknown format %q", format)
+	return nil, nil, nil, fmt.Errorf("unknown format %q", format)
 }
 
 func analyze(series []timing.Series, e timing.Estimator, draws int, seed uint64) (*report, error) {
