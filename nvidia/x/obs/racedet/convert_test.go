@@ -123,6 +123,9 @@ func checkHazardRaces(t *testing.T, src string, grid int, args ...hostemu.Arg) [
 	if len(rep.Hazards) != len(rep.Races()) {
 		t.Fatalf("hazards other than races: %+v", rep.Hazards)
 	}
+	if rep.Coverage.SharedWriteBytes == 0 {
+		t.Fatalf("CheckHazards tracked no shared memory writes: %+v", rep.Coverage)
+	}
 	var out []Race
 	for _, h := range rep.Races() {
 		r, err := FromHazard(h)

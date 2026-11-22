@@ -17,6 +17,14 @@
 // a trace that dropped events, since a race among the dropped events
 // would go unseen.
 //
+// [Replay] checks a trace under detsched's rules: a fixed replay kernel,
+// built through hostemu's public detsched API, makes each thread's
+// accesses and barriers in program order, keeping the trace's order of
+// accesses within each CTA. It covers shared memory and bar.sync 0 over
+// the whole CTA, and refuses anything else. Replaying through detsched,
+// not hazard.h, leaves cudahostemu.h untouched (design R3, for this
+// subset); mbarrier traces would need hazard.h.
+//
 // The shared Race type lives here, not in hostemu, until the
 // integrator's ruling on where a cross-engine race type belongs (design
 // §3.3, decided with w1-cudavet). hostemu's hazard.go and detsched.go are
