@@ -40,32 +40,35 @@ type harnessConfig struct {
 	RunID         string
 	Editor        *astedit.Editor // optional override for testing
 	Now           func() time.Time
+	DeviceReceipt deviceReceiptConfig
 }
 
 // harness owns the in-memory txtar VFS, AST editor, cudalsp Engine, and
 // cudakorrect Session. Composite mutations serialize on mu.
 type harness struct {
-	mu              sync.Mutex
-	vfs             *txtar.VFS
-	ast             *astHelper
-	engine          *cudalsp.Engine
-	remote          *cudalsp.Client
-	remoteDocs      map[string]string
-	session         *cudakorrect.Session
-	fixture         *cudakorrect.HostEmuSpec
-	fixtureCfg      *FixtureConfig
-	lockedEntries   []string
-	lockedByFile    map[string][]string
-	outDir          string
-	feedbackDir     string
-	feedbackLog     []byte
-	feedbackCount   int
-	runID           string
-	kernelPath      string
-	kernelName      string
-	baselineSource  string
-	profileAttached bool
-	now             func() time.Time
+	mu                sync.Mutex
+	vfs               *txtar.VFS
+	ast               *astHelper
+	engine            *cudalsp.Engine
+	remote            *cudalsp.Client
+	remoteDocs        map[string]string
+	session           *cudakorrect.Session
+	fixture           *cudakorrect.HostEmuSpec
+	fixtureCfg        *FixtureConfig
+	lockedEntries     []string
+	lockedByFile      map[string][]string
+	outDir            string
+	feedbackDir       string
+	feedbackLog       []byte
+	feedbackCount     int
+	runID             string
+	kernelPath        string
+	kernelName        string
+	baselineSource    string
+	profileAttached   bool
+	now               func() time.Time
+	deviceReceipt     deviceReceiptConfig
+	lastDeviceReceipt deviceReceiptEvidence
 }
 
 func newHarness(cfg harnessConfig) (*harness, error) {
@@ -147,6 +150,7 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 		feedbackDir:   cfg.FeedbackDir,
 		runID:         cfg.RunID,
 		now:           cfg.Now,
+		deviceReceipt: cfg.DeviceReceipt,
 	}
 	if h.now == nil {
 		h.now = func() time.Time { return time.Now().UTC() }
@@ -648,6 +652,8 @@ func main() {
 		lspAddr     = flag.String("lsp-addr", "", "dedicated cudalsp daemon socket (loopback TCP or Unix)")
 		profilePath = flag.String("profile", "", "optional cudaprof/advise JSON report attached with provenance")
 		outDir      = flag.String("out-dir", "", "server-owned output directory for iter-NNN.txtar and latest.txtar")
+		receiptNVCC = flag.String("receipt-nvcc", "", "offline nvcc command for device receipt emission")
+		receiptArch = flag.String("receipt-arch", "sm_90", "offline device receipt cubin target")
 		feedbackDir = flag.String("feedback-dir", "", "private (0700) directory for agent feedback; empty disables send_feedback")
 	)
 	flag.Parse()
@@ -661,6 +667,7 @@ func main() {
 		ProfilePath:   *profilePath,
 		OutDir:        *outDir,
 		FeedbackDir:   *feedbackDir,
+		DeviceReceipt: deviceReceiptConfig{nvcc: *receiptNVCC, arch: *receiptArch},
 	}
 
 	h, err := newHarness(cfg)

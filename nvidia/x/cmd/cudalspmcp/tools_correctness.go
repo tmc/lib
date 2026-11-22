@@ -288,6 +288,7 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 	}
 
 	iter, evalErr := h.session.Submit(ctx, cand)
+	h.lastDeviceReceipt = h.buildDeviceReceipt(ctx, kernelPath, entry, iter, evalErr)
 
 	// Populate derived VFS files for the snapshot bundle.
 	if err := h.updateDerivedArtifactsLocked(&iter); err != nil {
@@ -295,7 +296,10 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 	}
 
 	header := formatBundleHeader(h.runID, h.kernelName, h.vfs.Rev(), &iter)
-	snapArc := h.vfs.Snapshot(header)
+	snapArc, err := h.snapshotWithDeviceReceipt(header)
+	if err != nil {
+		return toolJSON(nil, true, err)
+	}
 	formatted := txtar.Format(snapArc)
 	archiveSHA := sha256Hex(formatted)
 	manifest := snapArc.Manifest()
@@ -347,7 +351,10 @@ func (h *harness) handleExportTxtar(_ context.Context, _ *mcp.CallToolRequest, q
 		header += "# note:         " + strings.ReplaceAll(strings.TrimSpace(q.Comment), "\n", " ") + "\n"
 	}
 
-	snapArc := h.vfs.Snapshot(header)
+	snapArc, err := h.snapshotWithDeviceReceipt(header)
+	if err != nil {
+		return toolJSON(nil, true, err)
+	}
 	formatted := txtar.Format(snapArc)
 	archiveSHA := sha256Hex(formatted)
 	manifest := snapArc.Manifest()
