@@ -39,6 +39,10 @@ type DeviceDNeo struct {
 	logits   cuda.Slice[float32]
 	proposal cuda.Slice[int32]
 	maxRows  int
+
+	// staged is the number of rows Stage staged since the last Commit or
+	// Reset, at positions from stagedPos.
+	staged, stagedPos int
 }
 
 // NewDeviceDNeo uploads d for sequences of up to capacity positions whose
@@ -47,6 +51,10 @@ func NewDeviceDNeo(dev *cuda.Device, m *Module, s *cuda.Stream, d *DNeo, embed, 
 	c := d.Config
 	if embed.Len() != c.Vocab*c.Hidden || lmHead.Len() != c.Vocab*c.Hidden {
 		return nil, fmt.Errorf("new device dneo: target embedding or head is not %d×%d", c.Vocab, c.Hidden)
+	}
+	if maxRows < 1 || capacity < c.BlockSize || len(d.Weights) != len(c.TargetLayers) {
+		return nil, fmt.Errorf("new device dneo: %d rows, capacity %d, %d mixing weights for %d layers: %w",
+			maxRows, capacity, len(d.Weights), len(c.TargetLayers), errShape)
 	}
 	dd := &DeviceDNeo{Config: c, m: m, s: s, embed: embed, lmHead: lmHead, maxRows: maxRows}
 	defer func() {
@@ -127,8 +135,8 @@ func (d *DeviceDNeo) Close() error {
 // Prefix returns the number of committed context positions.
 func (d *DeviceDNeo) Prefix() int { return d.ctx.Prefix }
 
-// Reset forgets the sequence.
-func (d *DeviceDNeo) Reset() { d.ctx.Prefix, d.ctx.Memory = 0, 0 }
+// Reset forgets the sequence and any staged rows.
+func (d *DeviceDNeo) Reset() { d.ctx.Prefix, d.ctx.Memory, d.staged = 0, 0, 0 }
 
 func int32s(lo, n int) []int32 {
 	p := make([]int32, n)
@@ -141,26 +149,46 @@ func int32s(lo, n int) []int32 {
 // Stage mixes rows target rows of the tap, at consecutive positions from
 // pos, into staged context features. tap holds the target's normalized
 // inputs of Config.TargetLayers layer-major, stride rows per layer, with
-// the rows starting at row first.
+// the rows starting at row first. Staging replaces any rows staged
+// before.
 func (d *DeviceDNeo) Stage(tap cuda.Slice[uint16], first, rows, stride, pos int) error {
-	w := d.Config.Hidden
-	if rows < 1 || rows > d.maxRows || first < 0 || first+rows > stride {
-		return fmt.Errorf("paralleldraft: dneo stage: %w", errShape)
+	if err := d.checkStage(tap.Len(), first, rows, stride, pos); err != nil {
+		return err
 	}
+	d.staged = 0
+	w := d.Config.Hidden
 	if err := d.m.MoFABF16(d.s, tap.Slice(first*w, tap.Len()), d.weights, d.feats, rows, stride, w); err != nil {
 		return err
 	}
-	return d.featPos.Slice(0, rows).CopyFromHostAsync(int32s(pos, rows), d.s)
+	if err := d.featPos.Slice(0, rows).CopyFromHostAsync(int32s(pos, rows), d.s); err != nil {
+		return err
+	}
+	d.staged, d.stagedPos = rows, pos
+	return nil
+}
+
+// checkStage reports whether Stage may read rows rows from row first of a
+// tap of n values holding the drafter's layers, stride rows each.
+func (d *DeviceDNeo) checkStage(n, first, rows, stride, pos int) error {
+	w, layers := d.Config.Hidden, len(d.Config.TargetLayers)
+	if w < 1 || layers < 1 || rows < 1 || rows > d.maxRows || first < 0 || stride < 1 || first+rows > stride || pos < 0 ||
+		n < ((layers-1)*stride+first+rows)*w {
+		return fmt.Errorf("paralleldraft: dneo stage: %d rows from row %d of a %d-value tap, %d layers of %d rows: %w",
+			rows, first, n, layers, stride, errShape)
+	}
+	return nil
 }
 
 // Commit makes staged rows [0, committed) context positions and staged
-// rows [committed, rows) the rejection memory. Their positions must follow
-// the committed ones.
+// rows [committed, rows) the rejection memory. The rows must have been
+// staged since the last Commit or Reset, starting at the next context
+// position; Commit consumes them.
 func (d *DeviceDNeo) Commit(committed, rows int) error {
-	w := d.Config.Hidden
-	if committed < 0 || committed > rows || rows > d.maxRows || d.ctx.Prefix+rows > d.ctx.Capacity {
-		return fmt.Errorf("paralleldraft: dneo commit: %w", errShape)
+	if err := d.checkCommit(committed, rows); err != nil {
+		return err
 	}
+	d.staged = 0
+	w := d.Config.Hidden
 	if committed > 0 {
 		if err := d.m.SetContext(d.s, d.bb, d.ctx, d.feats.Slice(0, committed*w), d.featPos.Slice(0, committed), d.ctx.Prefix); err != nil {
 			return err
@@ -173,6 +201,18 @@ func (d *DeviceDNeo) Commit(committed, rows int) error {
 			return err
 		}
 		d.ctx.Memory = rows - committed
+	}
+	return nil
+}
+
+func (d *DeviceDNeo) checkCommit(committed, rows int) error {
+	switch {
+	case committed < 0 || committed > rows || rows < 1 || rows > d.maxRows || d.ctx.Prefix+rows > d.ctx.Capacity:
+		return fmt.Errorf("paralleldraft: dneo commit %d of %d rows: %w", committed, rows, errShape)
+	case rows > d.staged:
+		return fmt.Errorf("paralleldraft: dneo commit: %d rows, %d staged since the last commit or reset", rows, d.staged)
+	case d.stagedPos != d.ctx.Prefix:
+		return fmt.Errorf("paralleldraft: dneo commit: rows staged at position %d, context ends at %d", d.stagedPos, d.ctx.Prefix)
 	}
 	return nil
 }

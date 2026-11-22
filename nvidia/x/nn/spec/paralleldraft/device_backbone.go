@@ -192,6 +192,9 @@ func (c *DeviceContext) Close() error {
 
 // gemm computes y = x·wᵀ for rows of x, 16 rows per launch.
 func (m *Module) gemm(s *cuda.Stream, w cuda.Slice[uint16], x, y cuda.Slice[float32], rows, in, out int) error {
+	if rows < 0 || in < 1 || out < 1 || w.Len() != out*in || x.Len() < rows*in || y.Len() < rows*out {
+		return fmt.Errorf("paralleldraft: gemm: %w", errShape)
+	}
 	for r := 0; r < rows; r += 16 {
 		n := min(16, rows-r)
 		if err := m.launch(s, "pd_gemm_bf16", [2]int{ceilDiv(out, 8), 1}, [2]int{256, 1}, 0,
@@ -218,6 +221,9 @@ func (m *Module) SetContext(s *cuda.Stream, b *DeviceBackbone, c *DeviceContext,
 	}
 	for i, l := range b.Layers {
 		kw := l.Heads.KV * l.Heads.Dim
+		if l.Width != w || c.K[i].Len() < c.Capacity*kw || c.V[i].Len() < c.Capacity*kw {
+			return fmt.Errorf("paralleldraft: set context: layer %d: %w", i, errShape)
+		}
 		k := c.K[i].Slice(at*kw, (at+rows)*kw)
 		if err := m.gemm(s, l.K, features, k, rows, w, kw); err != nil {
 			return err
@@ -259,6 +265,27 @@ func NewBackboneScratch(dev *cuda.Device, b *DeviceBackbone, block int) (*Backbo
 	return &bs, nil
 }
 
+// fits reports whether bs holds rows rows of layer l.
+func (bs *BackboneScratch) fits(l DeviceLayer, rows int) bool {
+	w, h := l.Width, l.Heads
+	groups := 0
+	if l.Group > 0 {
+		groups = w / l.Group
+	}
+	for _, p := range []struct {
+		s cuda.Slice[float32]
+		n int
+	}{
+		{bs.norm, w}, {bs.in, w}, {bs.q, h.Query * h.Dim}, {bs.k, h.KV * h.Dim}, {bs.v, h.KV * h.Dim},
+		{bs.att, h.Query * h.Dim}, {bs.o, w}, {bs.proj, 4 * groups}, {bs.gu, 2 * l.FFN}, {bs.act, l.FFN},
+	} {
+		if p.s.Len() < rows*p.n {
+			return false
+		}
+	}
+	return true
+}
+
 // Close frees the scratch.
 func (bs *BackboneScratch) Close() error {
 	var err error
@@ -282,8 +309,18 @@ func (m *Module) BackboneForward(s *cuda.Stream, b *DeviceBackbone, c *DeviceCon
 	if rows < 1 || rows > 16 || x.Len() != rows*w || positions.Len() != rows {
 		return fmt.Errorf("paralleldraft: backbone forward: %w", errShape)
 	}
-	part := func(a cuda.Slice[float32], n int) cuda.Slice[float32] { return a.Slice(0, rows*n) }
 	ctx := c.Prefix + c.Memory
+	if c.Prefix < 0 || c.Memory < 0 || ctx > c.Capacity {
+		return fmt.Errorf("paralleldraft: backbone forward: %d+%d context rows past capacity %d: %w", c.Prefix, c.Memory, c.Capacity, errShape)
+	}
+	for li, l := range b.Layers {
+		kw := l.Heads.KV * l.Heads.Dim
+		convs := l.Group == 0 || l.AttnConvBase.Len() == 4*w && l.MLPConvBase.Len() == 4*w
+		if l.Width != w || !convs || c.K[li].Len() < ctx*kw || c.V[li].Len() < ctx*kw || !bs.fits(l, rows) {
+			return fmt.Errorf("paralleldraft: backbone forward: layer %d: %w", li, errShape)
+		}
+	}
+	part := func(a cuda.Slice[float32], n int) cuda.Slice[float32] { return a.Slice(0, rows*n) }
 	for li, l := range b.Layers {
 		h := l.Heads
 		qw, kw := h.Query*h.Dim, h.KV*h.Dim

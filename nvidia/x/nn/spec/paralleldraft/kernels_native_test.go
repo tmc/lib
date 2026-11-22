@@ -387,6 +387,26 @@ func TestKernelsNative(t *testing.T) {
 			if e := maxRel(down(g, dx), want); e > 1e-4 {
 				t.Errorf("%v group %d: max relative error %.3g, want ≤ 1e-4", tt.mode, tt.group, e)
 			}
+
+			// Arguments that would slice past an allocation are errors, not panics.
+			small, err := pd.NewBackboneScratch(dev, db, block-1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer small.Close()
+			if err := m.BackboneForward(s, db, c, dx, up(g, i32(positions)), small); err == nil {
+				t.Errorf("BackboneForward with %d-row scratch for %d rows = nil, want an error", block-1, block)
+			}
+			over := *c
+			over.Prefix, over.Memory = c.Capacity-1, 2
+			if err := m.BackboneForward(s, db, &over, dx, up(g, i32(positions)), bs); err == nil {
+				t.Error("BackboneForward past context capacity = nil, want an error")
+			}
+			over = *c
+			over.Capacity = 2 * c.Capacity
+			if err := m.SetContext(s, db, &over, up(g, feats[:prefix*w]), up(g, i32(ctxPos[:prefix])), c.Capacity); err == nil {
+				t.Error("SetContext past the cache allocation = nil, want an error")
+			}
 		}
 	})
 
@@ -402,7 +422,7 @@ func TestKernelsNative(t *testing.T) {
 			return x
 		}
 		d := &pd.DNeo{
-			Config:  pd.DNeoConfig{BlockSize: block, MaskToken: vocab - 1, Hidden: w, Vocab: vocab},
+			Config:  pd.DNeoConfig{BlockSize: block, MaskToken: vocab - 1, Hidden: w, Vocab: vocab, TargetLayers: []int{0, 1, 2}},
 			Weights: []float32{0.5, 0.3, 0.2}, Backbone: b,
 			Head: &pd.FoldedHead{
 				Vocab: vocab, Width: w, Rank: 8, Folded: 6,
@@ -469,6 +489,12 @@ func TestKernelsNative(t *testing.T) {
 			if err := dd.Commit(step.committed, step.rows); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if err := dd.Commit(1, 1); err == nil {
+			t.Fatal("Commit of rows already committed = nil, want an error")
+		}
+		if err := dd.Stage(cuda.Slice[uint16]{}, 0, 1, stride, 8); err == nil {
+			t.Fatal("Stage of an empty tap = nil, want an error")
 		}
 		got, err := dd.Draft(anchor, 8)
 		if err != nil {
