@@ -152,7 +152,7 @@ type serveStep struct {
 	nvfp4SinkTokens      int32
 	nvfp4RecentTokens    int32
 	nvfp4MutantMask      int32
-	nvfp4MutantOnlyLayer int32 // 0 = all layers; >0 = apply nvfp4MutantMask only to layer (nvfp4MutantOnlyLayer-1)
+	nvfp4MutantLayerMask uint32 // 0 = all layers; non-zero bitmask = apply nvfp4MutantMask only to layers with bit set
 	nvfp4SlotMaxPos      cuda.Slice[int32]
 	arena                *cuda.Arena
 

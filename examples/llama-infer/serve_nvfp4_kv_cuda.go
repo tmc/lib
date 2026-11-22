@@ -56,7 +56,7 @@ func (s *serveStep) nvfp4MutantForLayer(layer int) int32 {
 	if s.nvfp4MutantMask == 0 {
 		return 0
 	}
-	if s.nvfp4MutantOnlyLayer > 0 && int32(layer) != s.nvfp4MutantOnlyLayer-1 {
+	if s.nvfp4MutantLayerMask != 0 && (s.nvfp4MutantLayerMask&(1<<uint(layer))) == 0 {
 		return 0
 	}
 	return s.nvfp4MutantMask
