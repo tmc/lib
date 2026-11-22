@@ -1,0 +1,12 @@
+// racedet's off runtime: the hooks do nothing, so an instrumented module
+// computes what the original does.
+
+.func __racedet_access(.param .b32 racedet_addr, .param .b32 racedet_size, .param .b32 racedet_kind, .param .b32 racedet_line)
+{
+	ret;
+}
+
+.func __racedet_bar(.param .b32 racedet_id, .param .b32 racedet_line)
+{
+	ret;
+}

@@ -2,7 +2,10 @@ package racedet_test
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxpass"
 	"github.com/tmc/lib/nvidia/x/obs/racedet"
 )
 
@@ -61,4 +64,42 @@ func ExampleDecode() {
 	// store thread 0 offset 12 size 4 line 30
 	// bar thread 0 offset 0 size 0 line 31
 	// decode trace: trace dropped events: 1
+}
+
+func ExampleInstrument() {
+	const src = `.version 9.0
+.target sm_121a
+.address_size 64
+
+.visible .entry k()
+{
+	.reg .b32 %r<3>;
+	.shared .align 4 .b8 s[256];
+	mov.u32 %r1, %tid.x;
+	st.shared.u32 [s+12], %r1;
+	bar.sync 0;
+	ld.shared.u32 %r2, [s+12];
+	ret;
+}
+`
+	m, err := ptxast.ParseString(src)
+	if err != nil {
+		panic(err)
+	}
+	p := &racedet.Instrument{Runtime: racedet.RuntimeOff}
+	if _, err := ptxpass.Run(m, p); err != nil {
+		panic(err)
+	}
+	fmt.Println(p.Accesses, "accesses,", p.Barriers, "barriers")
+	for _, s := range m.Func("k").Body.Stmts {
+		if b, ok := s.(*ptxast.Block); ok {
+			last := b.Stmts[len(b.Stmts)-1].(*ptxast.Instr)
+			fmt.Println(strings.Join(strings.Fields(last.String()), " "))
+		}
+	}
+	// Output:
+	// 2 accesses, 1 barriers
+	// call __racedet_access, (racedet_p0, racedet_p1, racedet_p2, racedet_p3);
+	// call __racedet_bar, (racedet_p0, racedet_p1);
+	// call __racedet_access, (racedet_p0, racedet_p1, racedet_p2, racedet_p3);
 }

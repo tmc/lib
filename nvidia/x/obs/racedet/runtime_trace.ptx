@@ -1,0 +1,100 @@
+// racedet's trace runtime: each hook appends a 24-byte event (trace.go
+// documents the layout) to the device buffer __racedet_buf, at an index
+// taken from a global atomic cursor. When the buffer holds
+// __racedet_cap events, a hook counts the event in __racedet_dropped
+// instead of writing it. The host sets __racedet_buf and __racedet_cap
+// and zeroes the counters before a launch.
+
+.visible .global .align 8 .u64 __racedet_buf;
+.visible .global .align 4 .u32 __racedet_cap;
+.visible .global .align 4 .u32 __racedet_cursor;
+.visible .global .align 4 .u32 __racedet_dropped;
+
+.func __racedet_emit(.param .b32 racedet_word, .param .b32 racedet_off, .param .b32 racedet_count, .param .b32 racedet_line)
+{
+	.reg .pred %racedet_p<2>;
+	.reg .b32 %racedet_r<20>;
+	.reg .b64 %racedet_rd<4>;
+	ld.param.u32 %racedet_r1, [racedet_word];
+	ld.param.u32 %racedet_r2, [racedet_off];
+	ld.param.u32 %racedet_r3, [racedet_count];
+	ld.param.u32 %racedet_r4, [racedet_line];
+	mov.u32 %racedet_r5, %ctaid.x;
+	mov.u32 %racedet_r6, %ctaid.y;
+	mov.u32 %racedet_r7, %ctaid.z;
+	mov.u32 %racedet_r8, %nctaid.x;
+	mov.u32 %racedet_r9, %nctaid.y;
+	mad.lo.u32 %racedet_r10, %racedet_r7, %racedet_r9, %racedet_r6;
+	mad.lo.u32 %racedet_r10, %racedet_r10, %racedet_r8, %racedet_r5;
+	mov.u32 %racedet_r5, %tid.x;
+	mov.u32 %racedet_r6, %tid.y;
+	mov.u32 %racedet_r7, %tid.z;
+	mov.u32 %racedet_r8, %ntid.x;
+	mov.u32 %racedet_r9, %ntid.y;
+	mad.lo.u32 %racedet_r11, %racedet_r7, %racedet_r9, %racedet_r6;
+	mad.lo.u32 %racedet_r11, %racedet_r11, %racedet_r8, %racedet_r5;
+	atom.global.add.u32 %racedet_r12, [__racedet_cursor], 1;
+	ld.global.u32 %racedet_r13, [__racedet_cap];
+	setp.ge.u32 %racedet_p1, %racedet_r12, %racedet_r13;
+	@%racedet_p1 bra racedet_drop;
+	ld.global.u64 %racedet_rd1, [__racedet_buf];
+	mul.wide.u32 %racedet_rd2, %racedet_r12, 24;
+	add.u64 %racedet_rd3, %racedet_rd1, %racedet_rd2;
+	st.global.u32 [%racedet_rd3], %racedet_r1;
+	st.global.u32 [%racedet_rd3+4], %racedet_r10;
+	st.global.u32 [%racedet_rd3+8], %racedet_r11;
+	st.global.u32 [%racedet_rd3+12], %racedet_r2;
+	st.global.u32 [%racedet_rd3+16], %racedet_r3;
+	st.global.u32 [%racedet_rd3+20], %racedet_r4;
+	ret;
+racedet_drop:
+	atom.global.add.u32 %racedet_r14, [__racedet_dropped], 1;
+	ret;
+}
+
+// __racedet_access logs a Load (kind 1) or Store (kind 2) of size bytes
+// at shared address addr.
+.func __racedet_access(.param .b32 racedet_addr, .param .b32 racedet_size, .param .b32 racedet_kind, .param .b32 racedet_line)
+{
+	.reg .b32 %racedet_r<8>;
+	ld.param.u32 %racedet_r1, [racedet_addr];
+	ld.param.u32 %racedet_r2, [racedet_size];
+	ld.param.u32 %racedet_r3, [racedet_kind];
+	ld.param.u32 %racedet_r4, [racedet_line];
+	shl.b32 %racedet_r5, %racedet_r2, 8;
+	or.b32 %racedet_r5, %racedet_r5, %racedet_r3;
+	{
+	.param .b32 racedet_a0;
+	.param .b32 racedet_a1;
+	.param .b32 racedet_a2;
+	.param .b32 racedet_a3;
+	st.param.b32 [racedet_a0], %racedet_r5;
+	st.param.b32 [racedet_a1], %racedet_r1;
+	st.param.b32 [racedet_a2], 0;
+	st.param.b32 [racedet_a3], %racedet_r4;
+	call.uni __racedet_emit, (racedet_a0, racedet_a1, racedet_a2, racedet_a3);
+	}
+	ret;
+}
+
+// __racedet_bar logs a thread's return from bar.sync id (kind 3).
+.func __racedet_bar(.param .b32 racedet_id, .param .b32 racedet_line)
+{
+	.reg .b32 %racedet_r<8>;
+	ld.param.u32 %racedet_r1, [racedet_id];
+	ld.param.u32 %racedet_r2, [racedet_line];
+	shl.b32 %racedet_r3, %racedet_r1, 16;
+	or.b32 %racedet_r3, %racedet_r3, 3;
+	{
+	.param .b32 racedet_a0;
+	.param .b32 racedet_a1;
+	.param .b32 racedet_a2;
+	.param .b32 racedet_a3;
+	st.param.b32 [racedet_a0], %racedet_r3;
+	st.param.b32 [racedet_a1], 0;
+	st.param.b32 [racedet_a2], 0;
+	st.param.b32 [racedet_a3], %racedet_r2;
+	call.uni __racedet_emit, (racedet_a0, racedet_a1, racedet_a2, racedet_a3);
+	}
+	ret;
+}

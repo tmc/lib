@@ -25,6 +25,10 @@
 // not hazard.h, leaves cudahostemu.h untouched (design R3, for this
 // subset); mbarrier traces would need hazard.h.
 //
+// [Instrument] is a ptxpass.Pass that inserts calls to a device runtime
+// before every shared memory load and store and after every bar.sync 0:
+// the off runtime does nothing, the trace runtime records a Trace.
+//
 // The shared Race type lives here, not in hostemu, until the
 // integrator's ruling on where a cross-engine race type belongs (design
 // §3.3, decided with w1-cudavet). hostemu's hazard.go and detsched.go are
