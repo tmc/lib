@@ -35,7 +35,12 @@ func FuzzAnalyze(f *testing.F) {
 			t.Skip()
 		}
 		uri := languageFixtures[int(lang)%len(languageFixtures)].uri
-		snap := NewEngine(EngineOptions{}).OpenDocument(uri, "", 1, text)
+		engine := NewEngine(EngineOptions{})
+		if DetectLanguage(uri, "") == LangProfile {
+			_, _, _ = engine.AttachProfile("fuzz", []byte(text), ProfileProvenance{})
+			return
+		}
+		snap := engine.OpenDocument(uri, "", 1, text)
 		snap.Diagnostics(uri)
 		snap.Hover(uri, Position{})
 		snap.SemanticTokens(uri)
