@@ -135,26 +135,17 @@ func compileReplayer(t *testing.T, mutate int) *Replayer {
 	return r
 }
 
-// replaySeeds replays tr with seeds 1 to 5 and returns the races, which
-// every seed must give.
-func replaySeeds(t *testing.T, r *Replayer, tr *Trace) []Race {
+// replay replays tr and returns its races, sorted.
+func replay(t *testing.T, r *Replayer, tr *Trace) []Race {
 	t.Helper()
-	var first []Race
-	for seed := uint64(1); seed <= 5; seed++ {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		got, err := r.Replay(ctx, tr, seed)
-		cancel()
-		if err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-		sortRaces(got)
-		if seed == 1 {
-			first = got
-		} else if !reflect.DeepEqual(got, first) {
-			t.Fatalf("seed %d races %v, seed 1 %v", seed, got, first)
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	got, err := r.Replay(ctx, tr)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return first
+	sortRaces(got)
+	return got
 }
 
 func sortRaces(rs []Race) {
@@ -163,8 +154,7 @@ func sortRaces(rs []Race) {
 	})
 }
 
-// TestReplayLitmus replays each litmus trace with five seeds and checks
-// its races; then that the replay detector's self-mutations flip them:
+// TestReplayLitmus replays each litmus trace and checks its races; then that the replay detector's self-mutations flip them:
 // without __syncthreads every fixed twin races, and without stores no
 // seeded race is left.
 func TestReplayLitmus(t *testing.T) {
@@ -172,7 +162,7 @@ func TestReplayLitmus(t *testing.T) {
 	r := compileReplayer(t, 0)
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			got := replaySeeds(t, r, tt.tr)
+			got := replay(t, r, tt.tr)
 			for i := range got {
 				got[i].Detail = ""
 			}
@@ -185,7 +175,7 @@ func TestReplayLitmus(t *testing.T) {
 		t.Run(fmt.Sprintf("RACEDET_REPLAY_MUTATE=%d", mutate), func(t *testing.T) {
 			m := compileReplayer(t, mutate)
 			for _, tt := range cases {
-				got := replaySeeds(t, m, tt.tr)
+				got := replay(t, m, tt.tr)
 				switch {
 				case mutate == 1 && tt.twin && len(got) == 0:
 					t.Errorf("%s: fixed twin is still clean without __syncthreads", tt.name)
@@ -210,7 +200,7 @@ func TestReplayMatchesHazard(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			hz := checkHazardRaces(t, hazardShim+hazardLitmusSrc, tt.grid,
 				hostemu.ZeroBufferArg("flag", "int", 64), hostemu.IntArg(tt.hc))
-			rp := replaySeeds(t, r, tt.tr)
+			rp := replay(t, r, tt.tr)
 			var a, b []key
 			for _, x := range hz {
 				a = append(a, key{raceKey{x.Conflict, x.CTA, x.Thread, x.Peer}, x.Offset})
@@ -252,14 +242,14 @@ func TestReplayRefuses(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			if got, err := r.Replay(ctx, tt.tr, 1); err == nil {
+			if got, err := r.Replay(ctx, tt.tr); err == nil {
 				t.Errorf("Replay = %v, want error", got)
 			}
 		})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if _, err := r.Replay(ctx, &newTB(1).st(0, 0, 0, 4).tr, 1); err != nil {
+	if _, err := r.Replay(ctx, &newTB(1).st(0, 0, 0, 4).tr); err != nil {
 		t.Fatalf("control: %v", err)
 	}
 }

@@ -154,20 +154,12 @@ func TestPhysicalLitmus(t *testing.T) {
 
 	replay := func(t *testing.T, tr *Trace) []Race {
 		t.Helper()
-		var first []Race
-		for seed := uint64(1); seed <= 3; seed++ {
-			got, err := r.Replay(ctx, tr, seed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sortRaces(got)
-			if seed == 1 {
-				first = got
-			} else if !slices.EqualFunc(got, first, func(a, b Race) bool { return a.String() == b.String() }) {
-				t.Fatalf("seed %d gives %d races, seed 1 %d", seed, len(got), len(first))
-			}
+		got, err := r.Replay(ctx, tr)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return first
+		sortRaces(got)
+		return got
 	}
 
 	for _, k := range litmusKernels {
@@ -297,7 +289,7 @@ func TestPhysicalMutants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		races, err := r.Replay(ctx, tr, 1)
+		races, err := r.Replay(ctx, tr)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -389,7 +381,7 @@ func TestPhysicalCorpus(t *testing.T) {
 				if tr.Dropped != 0 {
 					t.Fatalf("fixed=%d: dropped %d events", fixed, tr.Dropped)
 				}
-				races, err := r.Replay(ctx, tr, 1)
+				races, err := r.Replay(ctx, tr)
 				if err != nil {
 					t.Fatal(err)
 				}

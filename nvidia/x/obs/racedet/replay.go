@@ -62,7 +62,7 @@ func newReplayer(ctx context.Context, dir string, mutate int) (*Replayer, error)
 func (r *Replayer) Close() error { return r.w.Close() }
 
 // Replay compiles a replay kernel in a temporary directory, replays tr
-// with seed 1, and returns its races. See [Replayer.Replay].
+// and returns its races. See [Replayer.Replay].
 func Replay(ctx context.Context, tr *Trace) ([]Race, error) {
 	dir, err := os.MkdirTemp("", "racedet-replay-*")
 	if err != nil {
@@ -74,7 +74,7 @@ func Replay(ctx context.Context, tr *Trace) ([]Race, error) {
 		return nil, err
 	}
 	defer r.Close()
-	return r.Replay(ctx, tr, 1)
+	return r.Replay(ctx, tr)
 }
 
 // Replay runs tr under detsched and returns the shared memory races it
@@ -84,15 +84,16 @@ func Replay(ctx context.Context, tr *Trace) ([]Race, error) {
 // Each thread replays its own events in program order: a Load or Store
 // is a tracked access of its bytes, and a Bar is __syncthreads. Accesses
 // within a CTA keep the order of the trace, so a conflict's kind is the
-// one the device's order gives; seed changes only the interleaving of
-// the rest, which for this subset does not change the races.
+// one the device's order gives. Since every access waits for its turn
+// in that order and barriers complete by count, detsched's schedule
+// cannot change the races, and the replay runs one fixed schedule.
 //
 // Replay refuses, rather than skips, what detsched cannot model here: a
 // barrier other than bar.sync 0 over the whole CTA, an access size other
 // than 1, 2, 4, 8 or 16 bytes, an event outside the trace's grid or
 // block, and a trace that dropped events. A trace whose barriers cannot
 // all complete is an error too.
-func (r *Replayer) Replay(ctx context.Context, tr *Trace, seed uint64) ([]Race, error) {
+func (r *Replayer) Replay(ctx context.Context, tr *Trace) ([]Race, error) {
 	if tr.Dropped > 0 {
 		return nil, fmt.Errorf("replay: %w: %d", ErrDropped, tr.Dropped)
 	}
@@ -164,7 +165,7 @@ func (r *Replayer) Replay(ctx context.Context, tr *Trace, seed uint64) ([]Race, 
 		SharedBytes: (smem + 15) &^ 15,
 		MaxSteps:    64*(len(tr.Events)+nfibers) + 200000,
 		UseSeed:     true,
-		Seed:        seed,
+		Seed:        1,
 		Buffers:     [][]byte{progBytes, make([]byte, 4*nblocks)},
 	})
 	if err != nil {
