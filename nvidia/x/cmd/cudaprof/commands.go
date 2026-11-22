@@ -133,7 +133,7 @@ To measure each iteration between launches of a marker kernel, with a gate and a
   cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=1] [-expect-markers=N] [-ops ops.txt] [-model-ceiling report.json [-batch N] [-context C]] [-json] capture.pprof
 
 To capture a base, a target and a repeated-base control back to back, and compare them:
-  cudaprof ab -o dir -base 'command' -target 'command' [-control] [-order base,target,control] [-quiet 'command'] [-compare 'flags'] [-- capture flags...]
+  cudaprof ab -o dir -base 'command' -target 'command' [-control] [-order base,target,control] [-quiet 'command'] [-compare 'flags'] [-gpu N] [-allow-void-environment] [-require-environment] [-- capture flags...]
 
 To list each kernel's launches, time per launch (mean, median, min, max), resources and launch configurations in one capture:
   cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-ledger] [-templates] [-json] capture.pprof

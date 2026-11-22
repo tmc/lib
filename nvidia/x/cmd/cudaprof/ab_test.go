@@ -357,5 +357,6 @@ func testABOptions(t *testing.T, args ...string) *abOptions {
 	}
 	opts.self, opts.harness = self, h
 	opts.checkCapture = func(*cudaprof.Capture, string) error { return nil }
+	opts.observe = func() (armObserver, error) { return &fakeABObserver{}, nil }
 	return opts
 }

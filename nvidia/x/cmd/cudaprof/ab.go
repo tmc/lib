@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // Ab runs a matched A/B: it captures a base and a target command back to
@@ -59,8 +60,22 @@ import (
 // and power NVML reported. Ab prints them per capture and warns when the
 // target or control ran at an SM clock more than -clock-tolerance percent
 // or a temperature more than -temp-tolerance degrees away from the base.
+//
+// Ab also watches the device at NVML index -gpu itself, through one
+// telemetry.ArmObserver for the whole run. It refuses to start a capture
+// while a process that is not one of its own descendants holds a compute
+// context on the device, samples the process list while the capture runs,
+// and reads the SM clock and the driver's clocks-event reasons over each
+// capture's range. The verdict over the arms is the report's environment:
+// void when a foreign process was seen, the driver reported a
+// clock-reducing event, or the arms' SM clocks were more than
+// -clock-tolerance percent apart; unchecked when that evidence is missing;
+// clear otherwise. A void environment fails the A/B unless
+// -allow-void-environment is given, and -require-environment fails one that
+// is not clear. The capture's own gpu_isolation receipt is separate and is
+// not changed by this verdict.
 
-const abUsage = "usage: cudaprof ab -o dir -manifest file -base 'command' -target 'command' [-base-capture-flags 'flags'] [-target-capture-flags 'flags'] [-control] [-order base,target,control] [-quiet 'command'] [-compare 'compare flags'] [-clock-tolerance=pct] [-temp-tolerance=C] [-json] [-- capture flags...]"
+const abUsage = "usage: cudaprof ab -o dir -manifest file -base 'command' -target 'command' [-base-capture-flags 'flags'] [-target-capture-flags 'flags'] [-control] [-order base,target,control] [-quiet 'command'] [-compare 'compare flags'] [-clock-tolerance=pct] [-temp-tolerance=C] [-gpu N] [-allow-void-environment] [-require-environment] [-json] [-- capture flags...]"
 
 // The arms of an A/B.
 const (
@@ -97,6 +112,15 @@ type abOptions struct {
 	// field so tests can run without a GPU.
 	capture func(flags []string, out, log string, command []string) error
 
+	// observe opens the observer of the device at NVML index gpuIndex. It
+	// is a field for the same reason. allowVoid keeps a void environment
+	// from failing the A/B, and requireEnvironment fails one that is not
+	// clear.
+	observe            func() (armObserver, error)
+	gpuIndex           uint
+	allowVoid          bool
+	requireEnvironment bool
+
 	// manifest binds the binaries to a source revision, self is this
 	// cudaprof, harness runs the preflight, and checkCapture checks each
 	// capture against the manifest's revision (captureHarnessCheck).
@@ -113,6 +137,7 @@ func runABCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	opts.capture = captureSelf
+	opts.observe = func() (armObserver, error) { return openABObserver(uint32(opts.gpuIndex)) }
 	if opts.self, err = os.Executable(); err != nil {
 		return err
 	}
@@ -136,6 +161,9 @@ func parseABArgs(args []string, stdout io.Writer) (*abOptions, error) {
 	compare := fs.String("compare", "", "compare `flags`, separated by spaces")
 	fs.Float64Var(&opts.clockTolerance, "clock-tolerance", 2, "warn when an SM clock differs from the base by more than `pct` percent")
 	fs.Float64Var(&opts.tempTolerance, "temp-tolerance", 5, "warn when a temperature differs from the base by more than `C` degrees")
+	fs.UintVar(&opts.gpuIndex, "gpu", 0, "NVML `index` of the GPU the commands run on")
+	fs.BoolVar(&opts.allowVoid, "allow-void-environment", false, "run and judge the A/B although a foreign process is on the GPU or the arms' clocks differ")
+	fs.BoolVar(&opts.requireEnvironment, "require-environment", false, "fail unless the GPU environment was observed and is clear")
 	fs.BoolVar(&opts.json, "json", false, "write the summary as JSON")
 	fs.StringVar(&opts.manifest, "manifest", "", "JSON `file` naming the source_revision and the sha256 of the agent, this cudaprof and both commands' binaries")
 	baseFlags := fs.String("base-capture-flags", "", "capture `flags` for the base and control captures alone, after the shared ones")
@@ -252,6 +280,10 @@ type abReport struct {
 	Diagnostic     bool            `json:"diagnostic"`
 	DiagnosticArms diagnosticArms  `json:"diagnostic_arms,omitempty"`
 	Verdict        *harnessVerdict `json:"verdict,omitempty"`
+
+	// Environment is the verdict over what ab's own observer saw on the
+	// device around each capture. It is nil only for a refused A/B.
+	Environment *telemetry.Environment `json:"environment,omitempty"`
 }
 
 // abRun is one capture of an A/B.
@@ -273,6 +305,13 @@ type abRun struct {
 	Failure string               `json:"failure,omitempty"`
 	// captured is set once the capture exists to be measured.
 	captured bool
+
+	// env is the device evidence for the run, nil for a run never
+	// started. phase says the capture's window is its phase receipt's,
+	// whose edges phaseStart and phaseStop are on CLOCK_MONOTONIC.
+	env                   *telemetry.ArmCheck
+	phase                 bool
+	phaseStart, phaseStop int64
 
 	WindowNanos int64          `json:"window_ns"`
 	BusyNanos   int64          `json:"busy_ns"`
@@ -384,6 +423,9 @@ func abPreflight(opts *abOptions, dir string) (harnessPreflight, map[string]map[
 }
 
 func runAB(opts *abOptions, stdout, stderr io.Writer) error {
+	if opts.observe == nil {
+		return errors.New("ab: no environment observer")
+	}
 	dir, err := filepath.Abs(opts.dir)
 	if err != nil {
 		return err
@@ -417,6 +459,14 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 		return fmt.Errorf("ab: %w", err)
 	}
 
+	// Without an observer every arm's evidence is unread and the
+	// environment unchecked, which -require-environment refuses.
+	obs, obsErr := opts.observe()
+	if obsErr != nil {
+		obs = nil
+		fmt.Fprintf(stderr, "ab: environment observer: %v\n", obsErr)
+	}
+
 	// A run that fails stops the A/B: the runs after it are missing.
 	var failed error
 	for i, r := range rep.Runs {
@@ -427,10 +477,24 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 				break
 			}
 		}
+		if obs != nil {
+			if err := obs.Start(r.Arm); err != nil {
+				var contended *telemetry.ContendedError
+				if errors.As(err, &contended) && !opts.allowVoid {
+					r.env = finishArm(obs, obsErr, r.Arm)
+					failed = fmt.Errorf("ab: before %s: %w", r.Arm, err)
+					break
+				}
+				// A process list that cannot be read is recorded as
+				// unread and leaves the environment unchecked.
+				fmt.Fprintf(stderr, "ab: environment before %s: %v\n", r.Arm, err)
+			}
+		}
 		fmt.Fprintf(stderr, "ab: capture %d/%d %s: %s\n", i+1, len(rep.Runs), r.Arm, strings.Join(r.Command, " "))
 		r.Started = time.Now()
 		err := opts.capture(r.CaptureFlags, r.Capture, r.Log, r.Command)
 		r.WallNanos = int64(time.Since(r.Started))
+		r.env = finishArm(obs, obsErr, r.Arm)
 		if err != nil {
 			r.Outcome, r.Failure = diag.Errored, err.Error()
 			failed = fmt.Errorf("ab: capture %s: %w (log %s)", r.Arm, err, r.Log)
@@ -448,6 +512,12 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 	if failed == nil {
 		failed = err
 	}
+	rep.Environment = judgeABEnvironment(obs, rep.Runs, opts.clockTolerance/100)
+	if obs != nil {
+		if err := obs.Close(); err != nil {
+			fmt.Fprintf(stderr, "ab: environment observer: %v\n", err)
+		}
+	}
 	if failed == nil {
 		failed = compareAB(opts, rep, sides)
 		rep.Warnings = abWarnings(rep.Runs, opts)
@@ -458,6 +528,10 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 	var failures []string
 	for _, c := range post.Changed {
 		failures = append(failures, "postflight: "+c)
+	}
+	if env := rep.Environment; env.State == telemetry.EnvironmentVoid && !opts.allowVoid ||
+		env.State != telemetry.EnvironmentClear && opts.requireEnvironment {
+		failures = append(failures, "environment: "+strings.Join(reasonTexts(env), "; "))
 	}
 	var plan []diag.Planned
 	var runs []diag.EvidenceRun
@@ -531,6 +605,9 @@ func measureABRun(opts *abOptions, r *abRun, revision string, copts compareOptio
 	sides[r.Arm] = s
 	r.WindowNanos, r.BusyNanos, r.KernelNanos, r.IdleNanos = s.WindowNanos, s.BusyNanos, s.KernelNanos, s.IdleNanos
 	r.Clocks = s.Clocks
+	if s.Window == "phase" {
+		r.phase, r.phaseStart, r.phaseStop = true, s.StartTimestamp, s.StopTimestamp
+	}
 	r.CUPTI = captureCUPTI(cap)
 	return nil
 }
@@ -876,6 +953,12 @@ func (rep *abReport) write(w io.Writer) error {
 		}
 		if rep.Control == nil {
 			fmt.Fprintln(w, "no control: the difference has no noise floor to be read against (-control)")
+		}
+	}
+	if env := rep.Environment; env != nil {
+		fmt.Fprintf(w, "environment: %s\n", env.State)
+		for _, r := range env.Reasons {
+			fmt.Fprintf(w, "  %s\n", r.Text)
 		}
 	}
 	for _, s := range rep.Warnings {
