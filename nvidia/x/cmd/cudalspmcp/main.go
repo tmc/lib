@@ -36,6 +36,7 @@ type harnessConfig struct {
 	FixturePath   string
 	ProfilePath   string
 	OutDir        string
+	FeedbackDir   string
 	RunID         string
 	Editor        *astedit.Editor // optional override for testing
 	Now           func() time.Time
@@ -54,6 +55,9 @@ type harness struct {
 	lockedEntries   []string
 	lockedByFile    map[string][]string
 	outDir          string
+	feedbackDir     string
+	feedbackLog     []byte
+	feedbackCount   int
 	runID           string
 	kernelPath      string
 	kernelName      string
@@ -110,6 +114,7 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 		"compiled/":             {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"profile/":              {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"receipt/":              {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"feedback/":             {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"kernel/*.baseline.cu":  {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"kernel/*.candidate.cu": {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"kernel/*.diff":         {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
@@ -137,6 +142,7 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 		lockedEntries: locked,
 		lockedByFile:  make(map[string][]string),
 		outDir:        cfg.OutDir,
+		feedbackDir:   cfg.FeedbackDir,
 		runID:         cfg.RunID,
 		now:           cfg.Now,
 	}
@@ -234,6 +240,12 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 	if h.outDir != "" {
 		if err := os.MkdirAll(h.outDir, 0o755); err != nil {
 			return nil, fmt.Errorf("cudalspmcp: create out-dir %q: %w", h.outDir, err)
+		}
+	}
+
+	if h.feedbackDir != "" {
+		if err := h.initFeedbackDir(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -535,10 +547,19 @@ func snapshotRootDir(root string) (*txtar.Archive, error) {
 }
 
 func newServer(h *harness) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "cudalspmcp", Version: "0.1.0"}, nil)
+	var opts *mcp.ServerOptions
+	if h.feedbackDir != "" {
+		opts = &mcp.ServerOptions{
+			Instructions: "Use send_feedback to report tool bugs, confusing errors, missing capabilities, or workflow friction. Include tool_name, experiment_label, and receipt_id when applicable, and omit secrets and raw model weights.",
+		}
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "cudalspmcp", Version: "0.1.0"}, opts)
 	h.registerVFSTools(s)
 	h.registerLSPTools(s)
 	h.registerCorrectnessTools(s)
+	if h.feedbackDir != "" {
+		h.registerFeedbackTools(s)
+	}
 	return s
 }
 
@@ -624,6 +645,7 @@ func main() {
 		fixturePath = flag.String("fixture", "", "optional JSON fixture spec for HostEmu correctness checks")
 		profilePath = flag.String("profile", "", "optional cudaprof/advise JSON report attached with provenance")
 		outDir      = flag.String("out-dir", "", "server-owned output directory for iter-NNN.txtar and latest.txtar")
+		feedbackDir = flag.String("feedback-dir", "", "private (0700) directory for agent feedback; empty disables send_feedback")
 	)
 	flag.Parse()
 
@@ -635,6 +657,7 @@ func main() {
 		FixturePath:   *fixturePath,
 		ProfilePath:   *profilePath,
 		OutDir:        *outDir,
+		FeedbackDir:   *feedbackDir,
 	}
 
 	h, err := newHarness(cfg)

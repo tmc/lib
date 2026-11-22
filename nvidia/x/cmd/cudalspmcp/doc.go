@@ -23,6 +23,7 @@
 //	-fixture <path.json>     JSON fixture spec for HostEmu correctness checks
 //	-profile <path.json>     validated cudaprof/advise report JSON attached with provenance
 //	-out-dir <dir>           server-owned output directory for iter-NNN.txtar and latest.txtar
+//	-feedback-dir <dir>      private (0700) directory for agent feedback; empty disables send_feedback
 //
 // # MCP Tools
 //
@@ -43,4 +44,7 @@
 // Correctness & txtar output:
 //   - check_correctness: run staged static + HostEmu verification and write iter-NNN.txtar
 //   - export_txtar: write an on-demand complete txtar bundle to -out-dir
+//
+// Feedback (enabled when -feedback-dir is set):
+//   - send_feedback: record structured agent feedback locally and in feedback/agent_feedback.jsonl
 package main
