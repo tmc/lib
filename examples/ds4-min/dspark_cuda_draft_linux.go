@@ -35,6 +35,11 @@ func newCUDADSparkSpeculator(backend *cudaStateAdapter, target *cudaRequestState
 	if backend == nil || backend.closed || target == nil || target.closed || target.owner != backend || target.runtime == nil || weights == nil || weights.closed || weights.model == nil || threshold < 0 || threshold > 1 || math.IsNaN(float64(threshold)) {
 		return nil, nil, fmt.Errorf("cuda dspark scheduler: invalid owner or policy")
 	}
+	exactGrouped := os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED") == "1"
+	batchShared := os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_SHARED") == "1"
+	if batchShared && !exactGrouped {
+		return nil, nil, fmt.Errorf("cuda exact grouped shared: requires DS4_CUDA_DSPARK_EXACT_GROUPED=1")
+	}
 	createdFeatures := false
 	if target.dspark == nil {
 		features, err := newCUDADSparkFeatures(target, weights.model)
@@ -70,7 +75,7 @@ func newCUDADSparkSpeculator(backend *cudaStateAdapter, target *cudaRequestState
 		return nil, nil, fmt.Errorf("cuda dspark scheduler: unsupported verifier ownership")
 	}
 	verifier.allowBorrow = os.Getenv("DS4_CUDA_DSPARK_BORROW_SNAPSHOT") == "1"
-	if os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED") == "1" {
+	if exactGrouped {
 		if !verifier.batched {
 			return nil, nil, fmt.Errorf("cuda exact grouped: DS4_CUDA_SPECULATIVE_GROUPED=1 is required")
 		}
@@ -78,6 +83,7 @@ func newCUDADSparkSpeculator(backend *cudaStateAdapter, target *cudaRequestState
 			return nil, nil, err
 		}
 		verifier.exactGrouped = true
+		verifier.batchShared = batchShared
 	}
 	d := &cudaDSparkDrafter{forward: forward, verifier: verifier, threshold: threshold}
 	speculator, err := dsv4.NewSpeculator(verifier, d)

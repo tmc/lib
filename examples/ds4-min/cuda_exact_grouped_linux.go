@@ -23,7 +23,7 @@ func (r *cudaRuntime) checkExactGroupedRoute() error {
 
 // admitExactGrouped validates the complete ordered route before embedding.
 // Failure aborts the transaction. It never selects ordinary grouped arithmetic.
-func (r *cudaRuntime) admitExactGrouped(n, position int) error {
+func (r *cudaRuntime) admitExactGrouped(n, position int, batchShared bool) error {
 	if err := r.checkExactGroupedRoute(); err != nil {
 		return err
 	}
@@ -65,6 +65,11 @@ func (r *cudaRuntime) admitExactGrouped(n, position int) error {
 		r.denseOutput.Len() != denseQ8AlignedBytes(Flash.Vocab, cudaWidth) {
 		return fmt.Errorf("cuda exact grouped: no supported aligned output projection")
 	}
+	if batchShared {
+		if err := r.admitExactGroupedShared(n); err != nil {
+			return err
+		}
+	}
 	if r.batch.headLogits.Len() == 0 {
 		r.batch.headLogits = cuda.AllocIn[float32](r.batch.arena, "grouped-q81-head-logits", exactGroupedMaxRows*Flash.Vocab)
 		if err := r.batch.arena.Err(); err != nil {
@@ -82,7 +87,7 @@ func exactGroupedQ8Shape(t cudaModelTensor, cols, rows int) bool {
 // evalExactGroupedLayer keeps wide HC projection out of the verified route.
 // Q-A, KV and paired RMS use the scalar kernels. The causal tail sees the
 // original scalar scratch in token order and retains the final row there.
-func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, tokens []int, pos int) error {
+func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, tokens []int, pos int, batchShared bool) error {
 	defer beginTracedLayer(index).end()
 	b, d := r.activeHCBatch(), &r.batch.dense
 	l, state := &r.model.layers[index], &r.state.layers[index]
@@ -104,6 +109,8 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 	if err := r.encodeExactGroupedQueryB(index, n, q); err != nil {
 		return err
 	}
+	var sharedRows [exactGroupedMaxRows]cudaTokenState
+	var sharedHC [exactGroupedMaxRows]cudaHC
 	for i, token := range tokens {
 		row := r.state.cudaTokenState
 		row.hc = base[i].hc
@@ -118,9 +125,19 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 		if err := r.encodeRMS(row.qHeads, cudaModelTensor{}, row.qHeads, 64, false); err != nil {
 			return err
 		}
+		if batchShared {
+			if err := r.prepareExactGroupedShared(&local, &row, state, index, token, pos+i, i, n); err != nil {
+				return err
+			}
+			sharedRows[i], sharedHC[i] = row, local
+			continue
+		}
 		if err := r.evalLayerProjected(&local, &row, state, index, token, pos+i, indexerRouteDecode); err != nil {
 			return err
 		}
+	}
+	if batchShared {
+		return r.finishExactGroupedShared(sharedRows[:n], sharedHC[:n], tokens, index, pos)
 	}
 	return nil
 }

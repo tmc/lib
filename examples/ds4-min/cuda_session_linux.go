@@ -936,10 +936,10 @@ func (r *cudaRuntime) evalBatch(tokens []int, position int, logits bool) (err er
 // caller still projects only the terminal row; speculative verification needs
 // the preceding rows as well, without evaluating the transformer again.
 func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, readout *[][]float32) error {
-	return r.evalBatchReadoutMode(tokens, position, logits, readout, false)
+	return r.evalBatchReadoutMode(tokens, position, logits, readout, false, false)
 }
 
-func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bool, readout *[][]float32, ordered bool) (err error) {
+func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bool, readout *[][]float32, ordered, batchShared bool) (err error) {
 	defer beginTraced(levelToken, "batch", nil).end()
 	// The last phase in the group has no following mark to close it.
 	defer closePhaseSpan()
@@ -983,7 +983,7 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 		if readout == nil || !logits {
 			return errors.New("cuda exact grouped: requires complete target readout")
 		}
-		if err := r.admitExactGrouped(len(tokens), position); err != nil {
+		if err := r.admitExactGrouped(len(tokens), position, batchShared); err != nil {
 			return err
 		}
 	}
@@ -1032,7 +1032,7 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 		started := r.power.start()
 		var layerErr error
 		if ordered {
-			layerErr = r.evalExactGroupedLayer(rows, layer, tokens, position)
+			layerErr = r.evalExactGroupedLayer(rows, layer, tokens, position, batchShared)
 		} else {
 			layerErr = r.evalLayerBatch(rows, hc, layer, tokens, position)
 		}
@@ -2632,18 +2632,8 @@ func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, 
 	if err := r.evalLayerFFNPre(hc, s, index, token, position, heads, false, fusedFFNQ81); err != nil {
 		return err
 	}
-	l := &r.model.layers[index]
-	if err := r.encodeF16MatvecDefault(l.router, s.ffnNorm, s.router); err != nil {
+	if err := r.evalLayerFFNRouter(s, index, token); err != nil {
 		return err
-	}
-	if index < 3 {
-		if err := r.encodeRouterHash(s.router, l.expertMap, s.probs, s.expertIDs, s.expertW, uint32(token)); err != nil {
-			return err
-		}
-	} else {
-		if err := r.encodeRouterBiased(s.router, l.expertBias, s.probs, s.expertIDs, s.expertW); err != nil {
-			return err
-		}
 	}
 	if err := r.markCUDAPhase("shared-ffn", position, index); err != nil {
 		return err
@@ -2657,6 +2647,23 @@ func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, 
 		return err
 	}
 	return r.evalLayerFFNPost(hc, s, index, position, false)
+}
+
+func (r *cudaRuntime) evalLayerFFNRouter(s *cudaTokenState, index, token int) error {
+	l := &r.model.layers[index]
+	if err := r.encodeF16MatvecDefault(l.router, s.ffnNorm, s.router); err != nil {
+		return err
+	}
+	if index < 3 {
+		if err := r.encodeRouterHash(s.router, l.expertMap, s.probs, s.expertIDs, s.expertW, uint32(token)); err != nil {
+			return err
+		}
+	} else {
+		if err := r.encodeRouterBiased(s.router, l.expertBias, s.probs, s.expertIDs, s.expertW); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // evalLayerFFNPre encodes the attention output projection, the residual add and

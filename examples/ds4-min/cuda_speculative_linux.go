@@ -25,6 +25,7 @@ type cudaSpeculativeVerifier struct {
 	borrowedFrontier *cudaStateSnapshot
 	allowBorrow      bool
 	exactGrouped     bool
+	batchShared      bool
 	seed             int
 	drafts           []int
 	rows             [][]float32
@@ -249,7 +250,7 @@ func (v *cudaSpeculativeVerifier) verifyGrouped(drafts []int, pos int) ([]int, e
 		return nil, v.abort(err)
 	}
 	var rows [][]float32
-	if err := r.evalBatchReadoutMode(drafts, pos, true, &rows, v.exactGrouped); err != nil {
+	if err := r.evalBatchReadoutMode(drafts, pos, true, &rows, v.exactGrouped, v.batchShared); err != nil {
 		return fail(fmt.Errorf("cuda speculative verifier batch: %w", err))
 	}
 	tops, err := cudaSpeculativeRowTops(first, rows, len(drafts))

@@ -47,9 +47,9 @@ func(*features)beginGrouped([]int,int)error{return nil}
 func(*features)invalidate(){}
 func(*features)sealGrouped()error{return nil}
 type powerControl struct{}
-type runtime struct{pos,ctx int;dspark *features;rows [][]float32;power *powerControl;readouts,exactReadouts int;exactError error}
-func(r *runtime)evalBatchReadoutMode(d []int,p int,_ bool,rows *[][]float32,exact bool)error{
- if exact{r.exactReadouts++;if r.exactError!=nil{return r.exactError}}else{r.readouts++}
+type runtime struct{pos,ctx int;dspark *features;rows [][]float32;power *powerControl;readouts,exactReadouts,sharedReadouts int;exactError error}
+func(r *runtime)evalBatchReadoutMode(d []int,p int,_ bool,rows *[][]float32,exact,shared bool)error{
+ if exact{r.exactReadouts++;if shared{r.sharedReadouts++};if r.exactError!=nil{return r.exactError}}else{r.readouts++}
  *rows=r.rows;r.pos=p+len(d);return nil
 }
 type state struct{closed bool;owner *adapter;runtime *runtime;dspark *features;generation,epoch uint64;restores,snapshots int}
@@ -65,7 +65,7 @@ type cudaStateSnapshot = snapshot
 func(s *snapshot)Close()error{s.closes++;return nil}
 type backendCleanupOwner struct{cause error;backend io.Closer}
 func(e *backendCleanupOwner)Error()string{return e.cause.Error()}
-type cudaSpeculativeVerifier struct{adapter *adapter;state *state;frontier,borrowedFrontier *snapshot;rows [][]float32;rowGeneration,rowEpoch uint64;pos,seed int;drafts []int;closed,batched,exactGrouped bool;failed error}
+type cudaSpeculativeVerifier struct{adapter *adapter;state *state;frontier,borrowedFrontier *snapshot;rows [][]float32;rowGeneration,rowEpoch uint64;pos,seed int;drafts []int;closed,batched,exactGrouped,batchShared bool;failed error}
 func(v *cudaSpeculativeVerifier)abort(err error)error{if v.frontier!=nil{_ = v.state.Restore(v.frontier)};return v.closeFrontier(err)}
 func verifier()*cudaSpeculativeVerifier{a:=&adapter{values:[]float32{1,2}};s:=&state{owner:a,runtime:&runtime{pos:9},generation:4};return &cudaSpeculativeVerifier{adapter:a,state:s,frontier:&snapshot{},pos:7,drafts:[]int{1,2}}}
 func TestBorrowedRows(t *testing.T){
@@ -99,11 +99,11 @@ func TestGroupedRows(t *testing.T){
 }
 func TestExactGroupedRoute(t *testing.T){
  for _,unavailable:=range []bool{false,true}{
-  v:=verifier();v.frontier=nil;v.batched=true;v.exactGrouped=true;v.state.runtime.pos=7;v.state.runtime.ctx=16
+  v:=verifier();v.frontier=nil;v.batched=true;v.exactGrouped=true;v.batchShared=true;v.state.runtime.pos=7;v.state.runtime.ctx=16
   v.state.runtime.rows=[][]float32{{3,4},{5,6}}
   if unavailable{v.state.runtime.exactError=errors.New("route unavailable")}
   _,err:=v.VerifyBatch(0,[]int{1,2},7)
-  if (err!=nil)!=unavailable||v.state.runtime.exactReadouts!=1||v.state.runtime.readouts!=0||v.adapter.evals!=0{t.Fatal("exact grouped fell back",unavailable,err)}
+  if (err!=nil)!=unavailable||v.state.runtime.exactReadouts!=1||v.state.runtime.sharedReadouts!=1||v.state.runtime.readouts!=0||v.adapter.evals!=0{t.Fatal("exact grouped fell back",unavailable,err)}
   if unavailable&&(v.frontier!=nil||v.state.restores!=1||v.state.runtime.pos!=7){t.Fatal("rejected route not rolled back")}
  }
 }
