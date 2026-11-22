@@ -119,6 +119,16 @@ func streamChains(stream uint32, events []timeline.Event) []Item {
 				run = 0
 				continue
 			}
+			// A replay boundary does not connect the two kernels into a
+			// fusable chain. A graph node without a launch correlation
+			// cannot establish that it shares a replay with its neighbor.
+			if i > 0 {
+				prev, cur := evs[i-1], evs[i]
+				if prev.GraphID != cur.GraphID || cur.GraphID != 0 &&
+					(cur.Correlation == 0 || prev.Correlation != cur.Correlation) {
+					run = 0
+				}
+			}
 			run++
 			if run < n {
 				continue

@@ -156,3 +156,49 @@ func TestKernelChainFusion(t *testing.T) {
 		})
 	}
 }
+
+func TestKernelChainGraphReplayBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		nodes   []string
+		want    string
+		unkeyed bool
+	}{
+		{name: "two_node_replays", nodes: []string{"producer", "consumer"}},
+		{name: "within_replay", nodes: []string{"norm", "cast", "project", "split"}, want: "norm -> cast -> project -> split"},
+		{name: "unkeyed_replays", nodes: []string{"norm", "cast", "project", "split"}, unkeyed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var launches []timedKernel
+			for range 2 * minChainRepeats {
+				for _, name := range test.nodes {
+					launches = append(launches, timedKernel{name: name, durNs: 2_000})
+				}
+			}
+			cap := streamCapture(launches, 1_000, 0)
+			for i, sample := range cap.Profile.Sample {
+				sample.NumLabel["graph_id"] = []int64{7}
+				correlation := int64(i/len(test.nodes) + 1)
+				if test.unkeyed {
+					correlation = 0
+				}
+				sample.NumLabel["correlation"] = []int64{correlation}
+			}
+
+			report, err := Analyze(cap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := chainItems(report)
+			if test.want == "" {
+				if len(items) != 0 {
+					t.Fatalf("unproven chain: %s", items[0].Finding)
+				}
+				return
+			}
+			if len(items) != 1 || items[0].Location.Kernel != test.want {
+				t.Fatalf("want only %q within one replay, got %+v", test.want, items)
+			}
+		})
+	}
+}
