@@ -72,6 +72,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/hostemu](nn/hostemu/) | Package hostemu runs CUDA kernel source on the host CPU, for testing kernels where no GPU is available. |
 | [nn/kv](nn/kv/) | Package kv provides paged, quantized, and rotated key-value cache layouts, block-table allocators, device C++ headers, and fused KV append kernels. |
 | [nn/kvquant](nn/kvquant/) | Package kvquant implements a pure-Go CPU reference for NVFP4 and MXFP4 KV-cache quantization and single-query decode attention. |
+| [nn/logprob](nn/logprob/) | Package logprob records per-token log-probabilities of scored sequences and compares records from different engines or paths. |
 | [nn/moe](nn/moe/) | Package moe provides Mixture-of-Experts routing, token permutation, grouped GEMM epilogues, NVFP4 expert weight streaming, Engram memory lookup, and Two-Batch Overlap (TBO) expert-parallel kernels. |
 | [nn/moe/mxfp8gemm](nn/moe/mxfp8gemm/) | Package mxfp8gemm multiplies MXFP8 matrices group by group, as a mixture-of-experts layer does, on the tensor cores of sm_100a and sm_103a: each group of rows of x, the tokens routed to one expert, by that expert's weights. |
 | [nn/quant](nn/quant/) | Package quant provides block-scaled quantization formats, weight prepacking, and fused normalization/activation quantization CUDA kernels (Q4_0, Q8_0, Q8_1, OCP FP8 E4M3FN, MXFP8, MXFP4, NVFP4 E2M1, UE8M0, Q2_K, IQ2_XXS, U2). |

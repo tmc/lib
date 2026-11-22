@@ -2,7 +2,7 @@
 
 logprobcheck compares per-token log-probability records
 (`logprob-evidence/v0`, package `github.com/tmc/lib/nvidia/x/nn/logprob`).
-llama-infer writes the records, and logprobcheck only reads them.
+examples/llama-infer writes the records, and logprobcheck only reads them.
 
 ## Producing records
 

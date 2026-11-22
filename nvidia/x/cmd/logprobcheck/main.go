@@ -11,11 +11,11 @@
 //
 // Records are JSONL files of logprob-evidence/v0 records (package
 // github.com/tmc/lib/nvidia/x/nn/logprob); the records of two files are
-// paired in order and must be of the same token sequences. llama-infer
-// writes them: -logprob-rescore teacher-forces recorded sequences
-// through the float64 reference. All records of a file are pooled into
-// one comparison, so statistics are over every scored position; a pooled
-// position is record<<32 | pos.
+// paired in order and must be of the same token sequences.
+// examples/llama-infer writes them: -logprob-rescore teacher-forces
+// recorded sequences through the float64 reference. All records of a
+// file are pooled into one comparison, so statistics are over every
+// scored position; a pooled position is record<<32 | pos.
 //
 // Rescore reports the |Δ log p| summary (N, mean, p99, max, count over
 // the threshold) and, separately, the zero-difference result. A position
