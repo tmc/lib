@@ -49,6 +49,8 @@ type harness struct {
 	vfs             *txtar.VFS
 	ast             *astHelper
 	engine          *cudalsp.Engine
+	remote          *cudalsp.Client
+	remoteDocs      map[string]string
 	session         *cudakorrect.Session
 	fixture         *cudakorrect.HostEmuSpec
 	fixtureCfg      *FixtureConfig
@@ -643,6 +645,7 @@ func main() {
 		writable    = flag.String("writable", "", "comma-separated virtual paths agents are allowed to edit")
 		lockEntries = flag.String("lock-entries", "", "comma-separated CUDA __global__ entry names with locked signatures")
 		fixturePath = flag.String("fixture", "", "optional JSON fixture spec for HostEmu correctness checks")
+		lspAddr     = flag.String("lsp-addr", "", "dedicated cudalsp daemon socket (loopback TCP or Unix)")
 		profilePath = flag.String("profile", "", "optional cudaprof/advise JSON report attached with provenance")
 		outDir      = flag.String("out-dir", "", "server-owned output directory for iter-NNN.txtar and latest.txtar")
 		feedbackDir = flag.String("feedback-dir", "", "private (0700) directory for agent feedback; empty disables send_feedback")
@@ -668,6 +671,17 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	if *lspAddr != "" {
+		connectCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+		err := h.connectLSP(connectCtx, *lspAddr)
+		stop()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "cudalspmcp: connect LSP:", err)
+			os.Exit(1)
+		}
+		defer h.closeRemote()
+	}
 
 	if err := newServer(h).Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "cudalspmcp:", err)

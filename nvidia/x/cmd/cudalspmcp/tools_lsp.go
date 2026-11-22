@@ -101,10 +101,14 @@ func (h *harness) registerLSPTools(s *mcp.Server) {
 	}, h.handleLSPProfileAdvise)
 }
 
-func (h *harness) handleLSPDiagnostics(_ context.Context, _ *mcp.CallToolRequest, q lspDiagnosticsInput) (*mcp.CallToolResult, any, error) {
+func (h *harness) handleLSPDiagnostics(ctx context.Context, _ *mcp.CallToolRequest, q lspDiagnosticsInput) (*mcp.CallToolResult, any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	if h.remote != nil {
+		out, err := h.remoteDiagnostics(ctx, q.Path)
+		return toolJSON(out, err != nil, err)
+	}
 	snap := h.engine.Snapshot()
 	out := collectDiagnostics(snap, h.vfs.Rev(), q.Path)
 	if q.Path != "" {
@@ -131,26 +135,28 @@ func collectDiagnostics(snap *cudalsp.Snapshot, rev uint64, filterPath string) l
 		if snap.Document(uri) == nil {
 			continue
 		}
-		diags := snap.Diagnostics(uri)
-		if diags == nil {
-			diags = []cudalsp.Diagnostic{}
-		}
-		vp := uriToVFSPath(uri)
-		out.DiagnosticsByPath[vp] = diags
-		out.TotalDiagnostics += len(diags)
-		for _, d := range diags {
-			switch d.Severity {
-			case cudalsp.SeverityError:
-				out.ErrorCount++
-			case cudalsp.SeverityWarning:
-				out.WarningCount++
-			}
-		}
+		out.add(uri, snap.Diagnostics(uri))
 	}
 	return out
 }
 
-func (h *harness) handleLSPHover(_ context.Context, _ *mcp.CallToolRequest, q lspPosInput) (*mcp.CallToolResult, any, error) {
+func (out *lspDiagnosticsOutput) add(uri string, diags []cudalsp.Diagnostic) {
+	if diags == nil {
+		diags = []cudalsp.Diagnostic{}
+	}
+	out.DiagnosticsByPath[uriToVFSPath(uri)] = diags
+	out.TotalDiagnostics += len(diags)
+	for _, d := range diags {
+		switch d.Severity {
+		case cudalsp.SeverityError:
+			out.ErrorCount++
+		case cudalsp.SeverityWarning:
+			out.WarningCount++
+		}
+	}
+}
+
+func (h *harness) handleLSPHover(ctx context.Context, _ *mcp.CallToolRequest, q lspPosInput) (*mcp.CallToolResult, any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -163,7 +169,19 @@ func (h *harness) handleLSPHover(_ context.Context, _ *mcp.CallToolRequest, q ls
 		return toolJSON(nil, true, fmt.Errorf("lsp_hover: document %q not found in workspace", q.Path))
 	}
 	pos := cudalsp.Position{Line: max(0, q.Line), Character: max(0, q.Col)}
-	hov := snap.Hover(uri, pos)
+	var hov *cudalsp.Hover
+	if h.remote == nil {
+		hov = snap.Hover(uri, pos)
+	} else {
+		if err := h.syncRemote(); err != nil {
+			return toolJSON(nil, true, err)
+		}
+		var err error
+		hov, err = h.remote.Hover(ctx, uri, pos)
+		if err != nil {
+			return toolJSON(nil, true, err)
+		}
+	}
 	if hov == nil {
 		return toolJSON(lspHoverOutput{
 			Path:  uriToVFSPath(uri),
@@ -182,7 +200,7 @@ func (h *harness) handleLSPHover(_ context.Context, _ *mcp.CallToolRequest, q ls
 	}, false, nil)
 }
 
-func (h *harness) handleLSPCorrelate(_ context.Context, _ *mcp.CallToolRequest, q lspPosInput) (*mcp.CallToolResult, any, error) {
+func (h *harness) handleLSPCorrelate(ctx context.Context, _ *mcp.CallToolRequest, q lspPosInput) (*mcp.CallToolResult, any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -191,21 +209,39 @@ func (h *harness) handleLSPCorrelate(_ context.Context, _ *mcp.CallToolRequest, 
 	}
 	uri := vfsURI(q.Path)
 	pos := cudalsp.Position{Line: max(0, q.Line), Character: max(0, q.Col)}
+	if h.remote != nil {
+		if err := h.syncRemote(); err != nil {
+			return toolJSON(nil, true, err)
+		}
+		res, err := h.remote.Correlate(ctx, cudalsp.CorrelateParams{URI: uri, Line: pos.Line, Column: pos.Character})
+		return toolJSON(res, err != nil, err)
+	}
 	res := h.engine.Snapshot().Correlate(uri, pos)
 	return toolJSON(res, false, nil)
 }
 
-func (h *harness) handleLSPProfileAdvise(_ context.Context, _ *mcp.CallToolRequest, q lspProfileAdviseInput) (*mcp.CallToolResult, any, error) {
+func (h *harness) handleLSPProfileAdvise(ctx context.Context, _ *mcp.CallToolRequest, q lspProfileAdviseInput) (*mcp.CallToolResult, any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	snap := h.engine.Snapshot()
+	profiles := snap.Profiles
+	if h.remote != nil {
+		if err := h.syncRemote(); err != nil {
+			return toolJSON(nil, true, err)
+		}
+		var err error
+		profiles, err = h.remote.Profiles(ctx)
+		if err != nil {
+			return toolJSON(nil, true, err)
+		}
+	}
 	out := lspProfileAdviseOutput{
-		Attached: len(snap.Profiles) > 0,
+		Attached: len(profiles) > 0,
 		Profiles: []profileSummary{},
 		Items:    []profileAdviseItem{},
 	}
-	if len(snap.Profiles) == 0 {
+	if len(profiles) == 0 {
 		out.Unmeasured = []string{"profile timing", "hardware counters (no cudaprof/advise report attached)"}
 		return toolJSON(out, false, nil)
 	}
@@ -218,7 +254,7 @@ func (h *harness) handleLSPProfileAdvise(_ context.Context, _ *mcp.CallToolReque
 		}
 	}
 
-	for _, p := range snap.Profiles {
+	for _, p := range profiles {
 		if p == nil || p.Report == nil {
 			continue
 		}
@@ -316,7 +352,7 @@ type lspLinkInput struct {
 	Provenance string `json:"provenance"`
 }
 
-func (h *harness) handleLSPLinkArtifacts(_ context.Context, _ *mcp.CallToolRequest, q lspLinkInput) (*mcp.CallToolResult, any, error) {
+func (h *harness) handleLSPLinkArtifacts(ctx context.Context, _ *mcp.CallToolRequest, q lspLinkInput) (*mcp.CallToolResult, any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, side := range []struct{ path, digest string }{{q.FromPath, q.FromDigest}, {q.ToPath, q.ToDigest}} {
@@ -328,11 +364,20 @@ func (h *harness) handleLSPLinkArtifacts(_ context.Context, _ *mcp.CallToolReque
 			return toolJSON(nil, true, fmt.Errorf("digest does not match workspace file %q", side.path))
 		}
 	}
-	_, err := h.engine.LinkArtifacts(cudalsp.ProvenanceLink{
+	link := cudalsp.ProvenanceLink{
 		FromURI: vfsURI(q.FromPath), FromDigest: q.FromDigest,
 		ToURI: vfsURI(q.ToPath), ToDigest: q.ToDigest,
 		Kind: q.Kind, Entry: q.Entry, Provenance: q.Provenance,
-	})
+	}
+	if h.remote != nil {
+		if err := h.syncRemote(); err != nil {
+			return toolJSON(nil, true, err)
+		}
+		if err := h.remote.LinkArtifacts(ctx, link); err != nil {
+			return toolJSON(nil, true, err)
+		}
+	}
+	_, err := h.engine.LinkArtifacts(link)
 	if err != nil {
 		return toolJSON(nil, true, err)
 	}
