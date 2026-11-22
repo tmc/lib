@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"sort"
 	"sync"
 
@@ -28,6 +29,7 @@ type cudaDSparkWeights struct {
 	module        driver.Module
 	moduleCleanup []driver.Module
 	matrix        driver.Function
+	q80OneBarrier bool
 }
 
 func newCUDADSparkWeights(device *cuda.Device, model *dsparkModel) (_ *cudaDSparkWeights, err error) {
@@ -48,7 +50,12 @@ func newCUDADSparkWeights(device *cuda.Device, model *dsparkModel) (_ *cudaDSpar
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	w := &cudaDSparkWeights{device: device, model: model, tensors: make(map[string]cudaModelTensor)}
+	w := &cudaDSparkWeights{
+		device:        device,
+		model:         model,
+		tensors:       make(map[string]cudaModelTensor),
+		q80OneBarrier: os.Getenv("DS4_CUDA_DSPARK_Q80_ONE_BARRIER") == "1",
+	}
 	defer func() {
 		if err != nil {
 			err = finishBackendCleanup(err, w)

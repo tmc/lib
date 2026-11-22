@@ -8544,7 +8544,7 @@
 		"unit": "ds4-min/math",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_90",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -8553,7 +8553,7 @@
 		"unit": "ds4-min/math",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_100",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -8562,7 +8562,34 @@
 		"unit": "ds4-min/math",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_121",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_90",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_100",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -12000,7 +12027,7 @@
 		"unit": "ds4-min/probe",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_90a",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -12009,7 +12036,7 @@
 		"unit": "ds4-min/probe",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_100a",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -12018,7 +12045,34 @@
 		"unit": "ds4-min/probe",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_121a",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/probe",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_90a",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/probe",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_100a",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/probe",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_121a",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -12648,7 +12702,7 @@
 		"unit": "ds4-min/streaming-experts",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_90a",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -12657,7 +12711,7 @@
 		"unit": "ds4-min/streaming-experts",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_100a",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -12666,7 +12720,34 @@
 		"unit": "ds4-min/streaming-experts",
 		"entry": "ds4_q8_0_matvec",
 		"arch": "sm_121a",
-		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80Matvec",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/streaming-experts",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_90a",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/streaming-experts",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_100a",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/streaming-experts",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_121a",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0

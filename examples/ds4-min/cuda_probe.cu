@@ -48,6 +48,39 @@ extern "C" __global__ void ds4_q8_0_matvec(
   if (threadIdx.x == 0) out[row] = partial[0];
 }
 
+extern "C" __global__ void ds4_q8_0_matvec_one_barrier(
+    const unsigned char *weights, const float *x, float *out,
+    unsigned int cols, unsigned int rows) {
+  const unsigned int row = blockIdx.x;
+  if (row >= rows) return;
+  __shared__ float partial[256];
+  float sum = 0.0f;
+  const unsigned int blocks_per_row = cols / 32;
+  const unsigned char *row_weights = weights + row * blocks_per_row * 34;
+  for (unsigned int block = threadIdx.x; block < blocks_per_row; block += blockDim.x) {
+    const unsigned char *p = row_weights + block * 34;
+    const unsigned short scale_bits = unsigned(p[0]) | unsigned(p[1]) << 8;
+    const float scale = ds4_half_to_float(scale_bits);
+    const signed char *q = reinterpret_cast<const signed char *>(p + 2);
+    for (unsigned int i = 0; i < 32; i++)
+      sum += scale * float(q[i]) * x[block * 32 + i];
+  }
+  partial[threadIdx.x] = sum;
+  __syncthreads();
+  if (threadIdx.x < 32) {
+    const unsigned int lane = threadIdx.x;
+    // Combine the original tree's strides 128, 64, then 32 in registers.
+    const float a = partial[lane] + partial[lane + 128];
+    const float b = partial[lane + 32] + partial[lane + 160];
+    const float c = partial[lane + 64] + partial[lane + 192];
+    const float d = partial[lane + 96] + partial[lane + 224];
+    float result = (a + c) + (b + d);
+    for (unsigned int stride = 16; stride != 0; stride >>= 1)
+      result += __shfl_down_sync(0xffffffff, result, stride);
+    if (lane == 0) out[row] = result;
+  }
+}
+
 extern "C" __global__ void ds4_rms(
     const float *x, const float *weight, float *out,
     unsigned int width, unsigned int groups, unsigned int weighted) {

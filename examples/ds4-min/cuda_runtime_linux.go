@@ -196,6 +196,7 @@ type cudaFoundation struct {
 	matrixMod                      driver.Module
 	quantQ80Mod                    driver.Module
 	mathCompiled                   *nvrtc.CompiledModule
+	matrixOneBarrierFn             driver.Function
 	matrixFn                       driver.Function
 	quantQ80Fn                     driver.Function
 	quantQ80StridedFn              driver.Function
@@ -857,6 +858,10 @@ func (r *cudaFoundation) q80Matvec(x, out cuda.Slice[float32]) error {
 // encodeQ80Matvec appends a matrix-vector product to the foundation's CUDA
 // stream. It does not synchronize or copy results to the host.
 func (r *cudaFoundation) encodeQ80Matvec(t cudaModelTensor, x, out cuda.Slice[float32]) error {
+	return r.encodeQ80MatvecReduction(t, x, out, false)
+}
+
+func (r *cudaFoundation) encodeQ80MatvecReduction(t cudaModelTensor, x, out cuda.Slice[float32], oneBarrier bool) error {
 	if t.typeID != 8 || len(t.dimensions) != 2 || t.dimensions[0]%32 != 0 ||
 		uint64(x.Len()) != t.dimensions[0] || uint64(out.Len()) != t.dimensions[1] {
 		return fmt.Errorf("cuda: matvec %q: invalid Q8_0 tensor or input", t.name)
@@ -865,7 +870,11 @@ func (r *cudaFoundation) encodeQ80Matvec(t cudaModelTensor, x, out cuda.Slice[fl
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cuda.RawKernel(r.matrixFn).Grid(uint32(t.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		matrix := r.matrixFn
+		if oneBarrier {
+			matrix = r.matrixOneBarrierFn
+		}
+		if err := cuda.RawKernel(matrix).Grid(uint32(t.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, x, out, uint32(t.dimensions[0]), uint32(t.dimensions[1])); err != nil {
 			return fmt.Errorf("cuda: launch matvec %q: %w", t.name, err)
 		}
@@ -1355,6 +1364,7 @@ func (r *cudaFoundation) cudaKernels() []struct {
 		dst  *driver.Function
 	}{
 		{"ds4_q8_0_matvec", &r.matrixFn},
+		{"ds4_q8_0_matvec_one_barrier", &r.matrixOneBarrierFn},
 		{"ds4_quant_q8_1", &r.quantQ81Fn},
 		{"ds4_quant_q8_1_batch", &r.quantQ81BatchFn},
 		{"ds4_q8_0_matvec_q8_1", &r.q81MatvecFn},

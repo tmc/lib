@@ -237,7 +237,8 @@ func ds4ProbeKernels() []kernel {
 		{entry: "ds4_read_u16", block: 1, launcher: rt("cudaFoundation.probeModel")},
 		{entry: "ds4_read_u8", launcher: "none: launched only by cuda_runtime_linux_test.go"},
 		// Also q80Matvec and q80Row, which launch it at 256 too.
-		{entry: "ds4_q8_0_matvec", block: 256, launcher: rt("cudaFoundation.encodeQ80Matvec")},
+		{entry: "ds4_q8_0_matvec", block: 256, launcher: rt("cudaFoundation.encodeQ80MatvecReduction")},
+		{entry: "ds4_q8_0_matvec_one_barrier", block: 256, launcher: rt("cudaFoundation.encodeQ80MatvecReduction")},
 		// 128, 256 or 1024 threads by row width.
 		{entry: "ds4_rms", block: 1024, launcher: rt("cudaFoundation.encodeRMS")},
 		{entry: "ds4_rms_pair", block: 1024, launcher: rt("cudaFoundation.encodeRMSPair")},
@@ -730,7 +731,7 @@ var ds4Sites = map[string]site{
 	ds4 + "/cuda_flashvision.cu":              {n: 11, skip: ds4Dead("newFlashVisionEncoder", "cuda_flashvision_owner_linux.go:68")},
 	ds4 + "/cuda_hc.cu":                       {n: 11, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_moe_d2r.cu":                  {n: 14, units: []string{"ds4-min/math"}},
-	ds4 + "/cuda_probe.cu":                    {n: 24, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math"}},
+	ds4 + "/cuda_probe.cu":                    {n: 25, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math"}},
 	ds4 + "/cuda_q80_matvec.cu":               {n: 10, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_q80_quant.cu":                {n: 2, units: []string{"ds4-min/quant-q8-0"}},
 	ds4 + "/cuda_q81.cu":                      {n: 6, units: []string{"ds4-min/math"}},

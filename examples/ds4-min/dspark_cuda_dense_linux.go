@@ -112,7 +112,9 @@ func (w *cudaDSparkWeights) encodeDenseRange(r *cudaRuntime, name string, first,
 	case 1:
 		return r.cudaFoundation.encodeF16Matvec(tensor, input, output)
 	case 8:
-		return r.cudaFoundation.encodeQ80Matvec(tensor, input, output)
+		// The one-barrier reduction was qualified on GB10.
+		oneBarrier := w.q80OneBarrier && r.major == 12 && r.minor == 1
+		return r.cudaFoundation.encodeQ80MatvecReduction(tensor, input, output, oneBarrier)
 	case 0:
 	default:
 		return fmt.Errorf("cuda dspark dense: unsupported type %d", tensor.typeID)
