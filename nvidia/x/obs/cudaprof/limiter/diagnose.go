@@ -33,6 +33,15 @@ const (
 	// lowOccupancy is the achieved fraction of the SM's warp slots under
 	// which too few warps are resident to hide latency.
 	lowOccupancy = 0.20
+
+	// maxPct is the largest percent-of-peak reading Diagnose accepts. A
+	// counter a little over 100 is rounding; one well over it measured
+	// something other than its name says, and is refused.
+	maxPct = 110
+
+	// overCeiling is the fraction of the measured memory ceiling above
+	// which L2-miss traffic cannot all be memory traffic.
+	overCeiling = 1.05
 )
 
 // Native metric names Diagnose reads, in order of preference.
@@ -42,9 +51,11 @@ var (
 	dramReadWrite    = []string{"dram__bytes_read.sum", "dram__bytes_write.sum"}
 	dramPctMetrics   = []string{"dram__throughput.avg.pct_of_peak_sustained_elapsed"}
 
-	// l2MissMetric counts L2 sectors that missed to memory. On a coherent
-	// SoC such as GB10 there is no dram__ unit, and each 32-byte missed
-	// sector is one memory transaction.
+	// l2MissMetric counts L2 sectors that missed. On a coherent SoC such as
+	// GB10 there is no dram__ unit, and 32 bytes per missed sector stands
+	// in for memory traffic. It is an upper bound: on GB10 a working set
+	// that fits in L2 still misses at more than the measured memory
+	// bandwidth, so some misses are served without reaching memory.
 	l2MissMetric    = "lts__t_sectors_srcunit_tex_lookup_miss.sum"
 	l2MissReadWrite = []string{
 		"lts__t_sectors_srcunit_tex_op_read_lookup_miss.sum",
@@ -136,30 +147,30 @@ func readSignals(in Input) *signals {
 		s.missing("duration")
 	}
 	s.readDRAM()
-	if name, v, ok := first(m, l2PctMetrics); ok {
+	if name, v, ok := s.firstPct(l2PctMetrics); ok {
 		s.l2 = v / 100
 		s.add(Evidence{Name: "l2_throughput", Value: v, Unit: "%", Fraction: s.l2, Basis: BasisCounterPeak, Metrics: []string{name}})
 	} else {
 		s.missing("l2_throughput")
 	}
-	if name, v, ok := first(m, issueMetrics); ok {
+	if name, v, ok := s.firstPct(issueMetrics); ok {
 		s.issue = v / 100
 		s.add(Evidence{Name: "issue_active", Value: v, Unit: "%", Fraction: s.issue, Basis: BasisCounterPeak, Metrics: []string{name}})
 	} else {
 		s.missing("issue_active")
 	}
-	if name, v, ok := first(m, tensorMetrics); ok {
+	if name, v, ok := s.firstPct(tensorMetrics); ok {
 		s.tensor = v / 100
 		s.add(Evidence{Name: "tensor_pipe", Value: v, Unit: "%", Fraction: s.tensor, Basis: BasisCounterPeak, Metrics: []string{name}})
 	}
-	if v, ok := m[occupancyMetric]; ok && valid(v) {
+	if _, v, ok := s.firstPct([]string{occupancyMetric}); ok {
 		s.occupancy = v / 100
 		e := Evidence{Name: "achieved_occupancy", Value: v, Unit: "%", Fraction: s.occupancy, Basis: BasisCounterPeak, Metrics: []string{occupancyMetric}}
 		s.add(e)
 	} else {
 		s.missing("achieved_occupancy")
 	}
-	if v, ok := m[theoreticalMetric]; ok && valid(v) {
+	if _, v, ok := s.firstPct([]string{theoreticalMetric}); ok {
 		s.add(Evidence{Name: "theoretical_occupancy", Value: v, Unit: "%", Fraction: v / 100, Basis: BasisCounterPeak, Metrics: []string{theoreticalMetric}})
 	}
 	active, okA := m[smActiveMetric]
@@ -168,7 +179,7 @@ func readSignals(in Input) *signals {
 		s.smActive = min(active/elapsed, 1)
 		s.add(Evidence{Name: "sm_active", Value: s.smActive * 100, Unit: "%", Fraction: s.smActive, Basis: BasisCounterPeak, Metrics: []string{smActiveMetric, smElapsedMetric}})
 	}
-	if v, ok := m[loadEffMetric]; ok && valid(v) {
+	if _, v, ok := s.firstPct([]string{loadEffMetric}); ok {
 		s.loadEff = v / 100
 		s.add(Evidence{Name: "global_load_efficiency", Value: v, Unit: "%", Fraction: s.loadEff, Basis: BasisCounterPeak, Metrics: []string{loadEffMetric}})
 	}
@@ -210,7 +221,7 @@ func (s *signals) readDRAM() {
 		}
 	}
 	if from == nil || s.duration <= 0 {
-		if name, v, ok := first(m, dramPctMetrics); ok {
+		if name, v, ok := s.firstPct(dramPctMetrics); ok {
 			s.dram = v / 100
 			s.add(Evidence{Name: "dram_bandwidth", Value: v, Unit: "%", Fraction: s.dram, Basis: BasisCounterPeak, Metrics: []string{name}})
 			return
@@ -230,8 +241,22 @@ func (s *signals) readDRAM() {
 			e.Basis = BasisMeasured
 		}
 		s.dram = e.Fraction
+		if from[0] != l2MissMetric {
+			break
+		}
+		if e.Fraction > overCeiling {
+			// Not all of it reached memory: report it as L2-miss traffic
+			// and leave memory bandwidth unknown.
+			e.Name = "l2_miss_bandwidth"
+			s.dram = -1
+			s.missing("dram_bandwidth")
+			s.notes = append(s.notes, fmt.Sprintf("L2 misses moved %.1f GB/s, above the %.1f GB/s memory ceiling: some were served without reaching memory (the working set is likely L2-resident), so memory bandwidth is unknown",
+				gbps, c.PeakMemoryGBps))
+			break
+		}
+		s.notes = append(s.notes, "dram_bandwidth counts L2-miss sectors, an upper bound on memory traffic")
 	default:
-		if name, v, ok := first(m, dramPctMetrics); ok {
+		if name, v, ok := s.firstPct(dramPctMetrics); ok {
 			e.Fraction, e.Basis = v/100, BasisCounterPeak
 			e.Metrics = append(e.Metrics, name)
 			s.dram = e.Fraction
@@ -483,6 +508,17 @@ func first(m map[string]float64, names []string) (string, float64, bool) {
 		}
 	}
 	return "", 0, false
+}
+
+// firstPct is first for percent-of-peak metrics: it refuses, with a note,
+// a reading above maxPct.
+func (s *signals) firstPct(names []string) (string, float64, bool) {
+	name, v, ok := first(s.in.Metrics, names)
+	if ok && v > maxPct {
+		s.notes = append(s.notes, fmt.Sprintf("%s reads %.1f%%, above 100%% of its peak: refused", name, v))
+		return "", 0, false
+	}
+	return name, v, ok
 }
 
 func valid(v float64) bool { return v >= 0 && !math.IsNaN(v) && !math.IsInf(v, 0) }

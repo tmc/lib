@@ -1,6 +1,10 @@
 package limiter
 
-import "github.com/tmc/lib/nvidia/x/obs/diag/obsmodel"
+import (
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/obs/diag/obsmodel"
+)
 
 // A Limiter names the resource that bounds a kernel launch.
 type Limiter string
@@ -225,6 +229,22 @@ type Evidence struct {
 
 	// Metrics are the native counters the value was computed from.
 	Metrics []string `json:"metrics,omitempty"`
+}
+
+// String formats e as its name, value and unit, followed by its fraction
+// of the ceiling when there is a ceiling, or its basis alone when not:
+//
+//	dram_bandwidth = 215.3 GB/s (90% of 239.6 GB/s, measured)
+//	issue_active = 92.0 % (counter-peak)
+func (e Evidence) String() string {
+	v := fmt.Sprintf("%s = %.4g %s", e.Name, e.Value, e.Unit)
+	switch {
+	case e.Ceiling > 0:
+		return fmt.Sprintf("%s (%.0f%% of %.4g %s, %s)", v, 100*e.Fraction, e.Ceiling, e.Unit, e.Basis)
+	case e.Basis != "":
+		return fmt.Sprintf("%s (%s)", v, e.Basis)
+	}
+	return v
 }
 
 // An Action is a change that could move a limiter.

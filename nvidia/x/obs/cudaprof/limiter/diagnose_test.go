@@ -2,6 +2,7 @@ package limiter
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -131,6 +132,84 @@ func TestReasonName(t *testing.T) {
 		got, ok := ReasonName(tt.native)
 		if got != tt.want || ok != tt.ok {
 			t.Errorf("ReasonName(%q) = %q, %v; want %q, %v", tt.native, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+// TestDiagnoseL2Resident checks that L2-miss traffic above the measured
+// memory ceiling is not read as memory bandwidth, and that below it it is,
+// with a note that it is an upper bound.
+func TestDiagnoseL2Resident(t *testing.T) {
+	tests := []struct {
+		name     string
+		dram     float64
+		want     Limiter
+		evidence string
+		note     string
+	}{
+		// 280.4 GB/s at a 12 MB working set, measured by cudaharness.
+		{"above ceiling", 280.4 / 239.6, Latency, "l2_miss_bandwidth", "some were served without reaching memory"},
+		{"below ceiling", 0.9, MemoryBandwidth, "dram_bandwidth", "an upper bound on memory traffic"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := Input{Kernel: "k", Device: "NVIDIA GB10", Residency: "device",
+				Metrics: gb10(tt.dram, 0.3, 0.2, -1, 0.8),
+				Stalls:  map[string]uint64{"long_scoreboard": 800, "selected": 100}}
+			v, err := Diagnose(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Limiter != tt.want {
+				t.Errorf("limiter = %s, want %s", v.Limiter, tt.want)
+			}
+			if !slices.ContainsFunc(v.Evidence, func(e Evidence) bool { return e.Name == tt.evidence }) {
+				t.Errorf("no %s evidence in %v", tt.evidence, v.Evidence)
+			}
+			if !slices.ContainsFunc(v.Notes, func(n string) bool { return strings.Contains(n, tt.note) }) {
+				t.Errorf("no note containing %q in %q", tt.note, v.Notes)
+			}
+		})
+	}
+}
+
+// TestDiagnoseRefusesOverPeak checks that a percent-of-peak reading far
+// above 100, such as 356% achieved occupancy, is refused, not used.
+func TestDiagnoseRefusesOverPeak(t *testing.T) {
+	m := gb10(0.1, 0.1, 0.1, -1, 3.561)
+	v, err := Diagnose(Input{Kernel: "k", Device: "NVIDIA GB10", Residency: "device", Metrics: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(v.Evidence, func(e Evidence) bool { return e.Name == "achieved_occupancy" }) {
+		t.Errorf("achieved_occupancy of 356%% used as evidence: %v", v.Evidence)
+	}
+	if !slices.Contains(v.Unavailable, "achieved_occupancy") {
+		t.Errorf("unavailable = %v, want achieved_occupancy", v.Unavailable)
+	}
+	if !slices.ContainsFunc(v.Notes, func(n string) bool { return strings.Contains(n, "refused") }) {
+		t.Errorf("no refusal note in %q", v.Notes)
+	}
+}
+
+func TestEvidenceString(t *testing.T) {
+	tests := []struct {
+		e    Evidence
+		want string
+	}{
+		{Evidence{Name: "dram_bandwidth", Value: 215.3, Unit: "GB/s", Fraction: 0.8986, Ceiling: 239.6, Basis: BasisMeasured},
+			"dram_bandwidth = 215.3 GB/s (90% of 239.6 GB/s, measured)"},
+		{Evidence{Name: "issue_active", Value: 92, Unit: "%", Fraction: 0.92, Basis: BasisCounterPeak},
+			"issue_active = 92 % (counter-peak)"},
+		{Evidence{Name: "ctas_per_sm", Value: 2, Unit: "ctas", Basis: BasisLaunch}, "ctas_per_sm = 2 ctas (launch)"},
+		{Evidence{Name: "x", Value: 1, Unit: "ns"}, "x = 1 ns"},
+	}
+	for _, tt := range tests {
+		if got := tt.e.String(); got != tt.want {
+			t.Errorf("String() = %q, want %q", got, tt.want)
+		}
+		if strings.Contains(tt.e.String(), "of 0") {
+			t.Errorf("%q divides by zero", tt.e.String())
 		}
 	}
 }
