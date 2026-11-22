@@ -70,6 +70,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [isa/tileir/tilebuild](isa/tileir/tilebuild/) | Package tilebuild constructs CUDA Tile IR operations for [github.com/tmc/lib/nvidia/x/tileir] modules. |
 | [isa/tileir/tileprintf](isa/tileir/tileprintf/) | Package tileprintf formats what the Tile IR operation print_tko prints: a C printf format whose expressions each print a tile of integers or floats. |
 | [nn/attn](nn/attn/) | Package attn provides scaled dot-product, paged GQA, Multi-head Latent Attention (MLA), split-K decode, Gated DeltaNet, Kimi Delta Attention (KDA), tree attention, manifold-constrained hyper-connections (mHC), attention residuals, context-parallel 3D pipelines, and fused transformer layers. |
+| [nn/attnres](nn/attnres/) | Package attnres implements attention over residual sources on the host and CUDA. |
 | [nn/batch](nn/batch/) | Package batch provides continuous token-level batch scheduling, RadixAttention prefix KV trees, and speculative batch verification cycles. |
 | [nn/ckpt](nn/ckpt/) | Package ckpt provides zero-copy SafeTensors loading, typed checkpoint tensor binding, and NVIDIA ModelOpt quantized weight metadata decoding. |
 | [nn/hostemu](nn/hostemu/) | Package hostemu runs CUDA kernel source on the host CPU, for testing kernels where no GPU is available. |
