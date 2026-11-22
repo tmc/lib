@@ -130,7 +130,7 @@ To compare per-step decode and prefill op waterfalls across two or more engines 
   The regression gate rejects known different computations.
 
 To measure each iteration between launches of a marker kernel, with a gate and advice:
-  cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=1] [-expect-markers=N] [-ops ops.txt] [-json] capture.pprof
+  cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=1] [-expect-markers=N] [-ops ops.txt] [-model-ceiling report.json [-batch N] [-context C]] [-json] capture.pprof
 
 To capture a base, a target and a repeated-base control back to back, and compare them:
   cudaprof ab -o dir -base 'command' -target 'command' [-control] [-order base,target,control] [-quiet 'command'] [-compare 'flags'] [-- capture flags...]

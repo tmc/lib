@@ -21,7 +21,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const iterationsUsage = "usage: cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=N] [-expect-markers=N] [-ops ops.txt] [-kernels=N] [-gaps=DURATION] [-perf=host.txt] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const iterationsUsage = "usage: cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=N] [-expect-markers=N] [-ops ops.txt] [-kernels=N] [-gaps=DURATION] [-perf=host.txt] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-model-ceiling report.json [-batch N] [-context C]] [-json] capture.pprof"
 
 type iterationsOptions struct {
 	marker       string
@@ -36,6 +36,13 @@ type iterationsOptions struct {
 	maxRecords   int64
 	journalBytes int64
 	limits       cudaprof.Limits
+
+	// modelCeiling is the -model-ceiling report. batch and context select
+	// its row, and are zero without it; a negative context is the
+	// report's only one.
+	modelCeiling string
+	batch        int
+	context      int
 }
 
 // parseIterationsArgs returns a nil path and a nil error when help was
@@ -57,6 +64,9 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 	fs.IntVar(&opts.kernels, "kernels", 15, "list the `N` kernels with the most exclusive time")
 	fs.DurationVar(&opts.gaps, "gaps", 0, "list device idle gaps of at least `DURATION` in steady iterations (default 1ms with -perf)")
 	fs.StringVar(&opts.perfPath, "perf", "", "label idle gaps with the host stacks in `file`, the output of perf script --ns -F comm,tid,time,ip,sym for a perf record -k CLOCK_MONOTONIC of the capture")
+	fs.StringVar(&opts.modelCeiling, "model-ceiling", "", "add model weight bytes per op against the read ceiling, from the JSON report of cudaprof modelceiling -json in `file`")
+	batch := fs.Int("batch", 1, "with -model-ceiling, the `N` sequences decoded per iteration; one steady iteration must be one decode step of N sequences")
+	context := fs.Int("context", -1, "with -model-ceiling, the context length `C` of the report row to use (default: the report's only context)")
 	fs.BoolVar(&opts.json, "json", false, "write the report as JSON")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
@@ -68,6 +78,21 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 			return opts, "", nil
 		}
 		return opts, "", fmt.Errorf("iterations: %w\n%s", err, iterationsUsage)
+	}
+	given := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	switch {
+	case given["batch"] && opts.modelCeiling == "":
+		return opts, "", fmt.Errorf("iterations: -batch needs -model-ceiling\n%s", iterationsUsage)
+	case given["context"] && opts.modelCeiling == "":
+		return opts, "", fmt.Errorf("iterations: -context needs -model-ceiling\n%s", iterationsUsage)
+	case *batch < 1:
+		return opts, "", fmt.Errorf("iterations: invalid -batch %d", *batch)
+	case given["context"] && *context < 0:
+		return opts, "", fmt.Errorf("iterations: invalid -context %d", *context)
+	}
+	if opts.modelCeiling != "" {
+		opts.batch, opts.context = *batch, *context
 	}
 	switch {
 	case opts.marker == "":
@@ -92,6 +117,9 @@ type iterationsResult struct {
 	Report    *iteration.Report   `json:"report"`
 	Advice    []iteration.Finding `json:"advice"`
 	Notes     []string            `json:"notes,omitempty"`
+
+	// ModelCeiling is set by -model-ceiling.
+	ModelCeiling *modelCeilingSection `json:"model_ceiling,omitempty"`
 }
 
 func runIterationsCommand(args []string, stdout io.Writer) error {
@@ -127,6 +155,11 @@ func runIterationsCommand(args []string, stdout io.Writer) error {
 	}
 	res.Capture = abs
 	res.Isolation = captureIsolation(cap)
+	if opts.modelCeiling != "" {
+		if res.ModelCeiling, err = readModelCeiling(opts.modelCeiling, opts.batch, opts.context, res.Report); err != nil {
+			return fmt.Errorf("iterations: -model-ceiling: %w", err)
+		}
+	}
 	r := res.Report
 	if opts.json {
 		enc := json.NewEncoder(stdout)
@@ -258,11 +291,14 @@ func (res *iterationsResult) write(w io.Writer, kernels int) error {
 
 	fmt.Fprintf(w, "\nops (per steady iteration)\n")
 	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintf(tw, "\texclusive ms\tof busy\tlaunches\tsummed ms\t\n")
+	// With -model-ceiling each row gains the model's cells. Without it mc
+	// is nil, its cells are empty and the table is unchanged.
+	mc := res.ModelCeiling
+	fmt.Fprintf(tw, "\texclusive ms\tof busy\tlaunches\tsummed ms\t%s\n", mc.header())
 	var gemmExcl, gemmSum int64
 	var gemmLaunches, gemmRoleCount int
 	for _, g := range r.Groups {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", g.Group, ms(g.Exclusive), pct(g.Exclusive, s.BusyNanos), per(g.Launches), ms(g.Summed))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", g.Group, ms(g.Exclusive), pct(g.Exclusive, s.BusyNanos), per(g.Launches), ms(g.Summed), mc.cells(g.Group))
 		switch g.Group {
 		case "gemm_qkv", "gemm_o", "gemm_gate_up", "gemm_down", "lm_head":
 			gemmRoleCount++
@@ -276,9 +312,12 @@ func (res *iterationsResult) write(w io.Writer, kernels int) error {
 		}
 	}
 	if gemmRoleCount > 0 {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", gemmAllFiveMetric, ms(gemmExcl), pct(gemmExcl, s.BusyNanos), per(gemmLaunches), ms(gemmSum))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", gemmAllFiveMetric, ms(gemmExcl), pct(gemmExcl, s.BusyNanos), per(gemmLaunches), ms(gemmSum), mc.noCells())
 	}
 	tw.Flush()
+	if mc != nil {
+		mc.write(w)
+	}
 
 	if kernels > 0 && len(r.Kernels) > 0 {
 		fmt.Fprintf(w, "\nkernels (per steady iteration, top %d of %d)\n", min(kernels, len(r.Kernels)), len(r.Kernels))
