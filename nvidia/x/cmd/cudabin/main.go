@@ -21,6 +21,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/precompilecmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/receiptcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/sassequivcmd"
+	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/shapesweepcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/stagetextcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/verifycmd"
 )
@@ -44,6 +45,7 @@ Commands:
   precompile    Precompile CUDA sources into embedded fatbins
   receipt       Check a candidate cubin against a baseline and emit a receipt
   sassequiv     Check semantic equivalence of two SASS listings
+  shapesweep    Sweep a kernel's launch shape against a reference output
   stagetext     Derive per-stage kernel text byte upper bounds from line info
   verify        Re-check a kernelreceipt/v0 receipt against local cubins
   help          Show this help text
@@ -66,6 +68,7 @@ var subcommands = map[string]func([]string) int{
 	"precompile":   precompilecmd.Run,
 	"receipt":      receiptcmd.Run,
 	"sassequiv":    sassequivcmd.Run,
+	"shapesweep":   shapesweepcmd.Run,
 	"stagetext":    stagetextcmd.Run,
 	"verify":       verifycmd.Run,
 }
