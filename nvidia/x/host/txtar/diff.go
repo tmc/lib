@@ -44,9 +44,9 @@ func splitLinesWithNL(b []byte) []linePiece {
 	return out
 }
 
-// unifiedDiff produces a standard unified diff between oldData and newData.
-// It returns "" when both inputs are byte-identical.
-func unifiedDiff(oldName, newName string, oldData, newData []byte) string {
+// UnifiedDiff returns a unified diff of the named byte sequences.
+// It returns an empty string when both sequences are identical.
+func UnifiedDiff(oldName, newName string, oldData, newData []byte) string {
 	if bytes.Equal(oldData, newData) {
 		return ""
 	}

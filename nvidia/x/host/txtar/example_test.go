@@ -71,3 +71,13 @@ __global__ void add(float* x) {
 	// Output:
 	// rev: 1, snapshot files: 4
 }
+
+func ExampleUnifiedDiff() {
+	fmt.Print(txtar.UnifiedDiff("old", "new", []byte("before\n"), []byte("after\n")))
+	// Output:
+	// --- old
+	// +++ new
+	// @@ -1,1 +1,1 @@
+	// -before
+	// +after
+}

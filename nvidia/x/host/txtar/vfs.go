@@ -205,6 +205,7 @@ type policyRule struct {
 }
 
 // VFS is a thread-safe, revisioned in-memory txtar workspace.
+// Construct a VFS with [NewVFS].
 type VFS struct {
 	mu            sync.RWMutex
 	revs          []revision
@@ -516,11 +517,11 @@ func (v *VFS) Diff(fromRev, toRev uint64) (string, error) {
 			if fa.sha256 == fb.sha256 && bytes.Equal(fa.data, fb.data) {
 				continue
 			}
-			sb.WriteString(unifiedDiff("a/"+p, "b/"+p, fa.data, fb.data))
+			sb.WriteString(UnifiedDiff("a/"+p, "b/"+p, fa.data, fb.data))
 		case !okA && okB:
-			sb.WriteString(unifiedDiff("/dev/null", "b/"+p, nil, fb.data))
+			sb.WriteString(UnifiedDiff("/dev/null", "b/"+p, nil, fb.data))
 		case okA && !okB:
-			sb.WriteString(unifiedDiff("a/"+p, "/dev/null", fa.data, nil))
+			sb.WriteString(UnifiedDiff("a/"+p, "/dev/null", fa.data, nil))
 		}
 	}
 	return sb.String(), nil
@@ -618,7 +619,7 @@ func (v *VFS) checkWritableLocked(clean string, expectedRev uint64) (*fileState,
 }
 
 func (v *VFS) commitEditLocked(fs *fileState, curRev uint64, newBytes []byte, opts EditOptions) (EditResult, error) {
-	diff := unifiedDiff("a/"+fs.path, "b/"+fs.path, fs.data, newBytes)
+	diff := UnifiedDiff("a/"+fs.path, "b/"+fs.path, fs.data, newBytes)
 	res := EditResult{
 		Path:        fs.path,
 		OldRev:      curRev,
