@@ -16,6 +16,12 @@
 // the whole device.
 //
 // The process must inherit a GPU lock (GPU_LOCK_HELD), as from gpu-lock.
+//
+// A ceiling is the denominator of other measurements, so the command
+// watches the device through NVML while it sweeps and writes no record
+// when another process held a compute context on the device or the driver
+// reported a clock-reducing event; a device whose process list cannot be
+// read is not swept at all.
 package streamceilingcmd
 
 import (
@@ -37,6 +43,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 	"github.com/tmc/lib/nvidia/x/obs/diag/streamread"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func Run(args []string) int {
@@ -84,6 +91,18 @@ func run(out string, bytes uint64, runs int, commit, smsFlag string) error {
 	if err != nil {
 		return err
 	}
+	busID, err := dev.PCIBusId()
+	if err != nil {
+		return fmt.Errorf("pci bus id: %w", err)
+	}
+	// The bus ID names to NVML the device CUDA opened; an index need not.
+	self := os.Getpid()
+	obs, err := telemetry.OpenArmObserverPCI(busID, telemetry.MonitorConfig{Period: 50 * time.Millisecond, Capacity: 1 << 16},
+		func(pid uint32) bool { return int(pid) == self })
+	if err != nil {
+		return err
+	}
+	defer obs.Close()
 	h, err := identify(dev, commit)
 	if err != nil {
 		return err
@@ -123,39 +142,96 @@ func run(out string, bytes uint64, runs int, commit, smsFlag string) error {
 	}
 	sw := streamread.Sweep{BufferBytes: bytes, Runs: runs, Configs: streamread.DefaultConfigs(), SMs: ks, Granularity: g}
 	log.Printf("%s %s (%s, %d SMs, driver %d): SM counts %v, %d configs each", h.Name, h.Device, h.Architecture, h.TotalSMs, h.Driver, ks, len(sw.Configs))
-	date := time.Now()
-	pts, err := streamread.Run(dev, cm.CUBIN(), sw)
-	if err != nil {
-		return err
-	}
-	for _, p := range pts {
-		log.Printf("%2d SMs %4d KiB/SM in flight: median %7.1f GB/s (min %.1f, max %.1f)", p.SMs, p.BytesInFlightPerSM>>10, p.MedianGBps, p.MinGBps, p.MaxGBps)
-	}
-	rec, err := streamread.NewRecord(h, sw, date, pts)
-	if err != nil {
-		return err
-	}
-	if k, ok := rec.SaturatingSMs(0.95); ok {
-		log.Printf("ceiling %.1f GB/s; %d SMs reach 95%% of it", rec.GBps, k)
-	}
-	data, err := rec.Encode()
-	if err != nil {
-		return err
-	}
-	if out == "" {
-		dir, err := diag.BandwidthRecordDir()
+	sweep := func() ([]byte, error) {
+		date := time.Now()
+		pts, err := streamread.Run(dev, cm.CUBIN(), sw)
 		if err != nil {
+			return nil, err
+		}
+		for _, p := range pts {
+			log.Printf("%2d SMs %4d KiB/SM in flight: median %7.1f GB/s (min %.1f, max %.1f)", p.SMs, p.BytesInFlightPerSM>>10, p.MedianGBps, p.MinGBps, p.MaxGBps)
+		}
+		rec, err := streamread.NewRecord(h, sw, date, pts)
+		if err != nil {
+			return nil, err
+		}
+		if k, ok := rec.SaturatingSMs(0.95); ok {
+			log.Printf("ceiling %.1f GB/s; %d SMs reach 95%% of it", rec.GBps, k)
+		}
+		return rec.Encode()
+	}
+	write := func(data []byte) error {
+		if out == "" {
+			dir, err := diag.BandwidthRecordDir()
+			if err != nil {
+				return err
+			}
+			out = filepath.Join(dir, fileName(h))
+		}
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 			return err
 		}
-		out = filepath.Join(dir, fileName(h))
+		return os.WriteFile(out, data, 0o644)
 	}
-	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(out, data, 0o644); err != nil {
+	if err := measure(obs, sweep, write); err != nil {
 		return err
 	}
 	log.Printf("wrote %s", out)
+	return nil
+}
+
+// An observer watches the device around the sweep.
+// *telemetry.ArmObserver implements it.
+type observer interface {
+	Now() int64
+	Start(arm string) error
+	Finish(start, end int64) telemetry.ArmCheck
+	Close() error
+}
+
+// measure runs sweep between obs.Start and obs.Finish and hands the
+// encoded record to write only if the device environment allows it.
+// It calls neither sweep nor write when Start fails, and does not
+// call write when writable refuses.
+//
+// Any error from Start refuses, a foreign process or a process list that
+// could not be read alike: a ceiling is a denominator for other people's
+// numbers, and one taken blind is not written.
+func measure(obs observer, sweep func() ([]byte, error), write func([]byte) error) error {
+	if err := obs.Start("ceiling"); err != nil {
+		return fmt.Errorf("streamceiling: %w", err)
+	}
+	t0 := obs.Now()
+	data, err := sweep()
+	if err != nil {
+		return err
+	}
+	t1 := obs.Now()
+	env := telemetry.JudgeArms([]telemetry.ArmCheck{obs.Finish(t0, t1)}, 0)
+	if err := writable(env); err != nil {
+		return err
+	}
+	for _, r := range env.Reasons {
+		log.Printf("environment %s: %s", env.State, r.Text)
+	}
+	return write(data)
+}
+
+// writable reports whether a record measured under env may be written. A
+// foreign process or a clock-reducing event refuses it.
+//
+// A clock spread does not. With the one arm there is, telemetry.Stable
+// compares that arm's own lowest and highest SM clock, and the sweep runs
+// partitions of different SM counts; whether the clock legitimately moves
+// more than the tolerance across them has not been measured. Unread
+// evidence does not refuse either. Both are logged.
+func writable(env telemetry.Environment) error {
+	for _, r := range env.Reasons {
+		switch r.Kind {
+		case telemetry.EnvForeignProcess, telemetry.EnvClockReason:
+			return fmt.Errorf("streamceiling: record not written: %w", env.Require(false))
+		}
+	}
 	return nil
 }
 
