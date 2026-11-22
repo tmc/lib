@@ -130,13 +130,58 @@ type Loop struct {
 // Round runs one round from inc. A refused or unpromoted candidate is not
 // an error; an error is returned when the incumbent cannot be built, an
 // arm fails, or ctx is done.
-func (l *Loop) Round(ctx context.Context, inc Config) (rr *RoundResult, err error) {
+func (l *Loop) Round(ctx context.Context, inc Config) (*RoundResult, error) {
+	if err := l.check(); err != nil {
+		return nil, err
+	}
+	return l.round(ctx, inc, l.Space.Neighbors(inc))
+}
+
+// Sweep judges every configuration in cands against inc, which stays
+// the incumbent for all of them. It applies the stages of [Loop.Round]
+// (check, build, resources, output, screen, confirm), so a candidate is
+// promoted only when [timing.Run] finds it Faster than inc on some bench
+// and Slower on none: faster by more than the A/A floor measured in the
+// same run. A configuration equal to inc is skipped, and a repeated one
+// is judged once. Sweep confirms up to MaxConfirm survivors, best
+// screen first, and stops at the first promotion; set MaxConfirm to
+// len(cands) to give every survivor a confirmation.
+func (l *Loop) Sweep(ctx context.Context, inc Config, cands []Config) (*RoundResult, error) {
+	if err := l.check(); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{inc.Key(): true}
+	var ns []Neighbor
+	for _, c := range cands {
+		key := c.Key()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		var moved []string
+		for _, k := range l.Space.Knobs {
+			if c[k.Name] != inc[k.Name] {
+				moved = append(moved, k.Name)
+			}
+		}
+		ns = append(ns, Neighbor{Config: c, Moved: moved})
+	}
+	return l.round(ctx, inc, ns)
+}
+
+// check returns an error if l cannot run a round.
+func (l *Loop) check() error {
 	if l.Space == nil || l.Eval == nil || len(l.Benches) == 0 {
-		return nil, errors.New("knob round: Space, Eval and Benches are required")
+		return errors.New("knob round: Space, Eval and Benches are required")
 	}
 	if l.Confirm.Pairs <= 0 {
-		return nil, errors.New("knob round: Confirm.Pairs must be positive")
+		return errors.New("knob round: Confirm.Pairs must be positive")
 	}
+	return nil
+}
+
+// round runs one round from inc over cands.
+func (l *Loop) round(ctx context.Context, inc Config, cands []Neighbor) (rr *RoundResult, err error) {
 	src, err := l.Space.Sources(l.Base, inc)
 	if err != nil {
 		return nil, fmt.Errorf("knob round: incumbent: %w", err)
@@ -156,7 +201,7 @@ func (l *Loop) Round(ctx context.Context, inc Config) (rr *RoundResult, err erro
 	rr = &RoundResult{Incumbent: inc, IncumbentDigest: src.Digest(), IncumbentReport: ib.Report, Next: inc}
 
 	builds := make(map[int]*Build)
-	for _, cand := range l.Space.Neighbors(inc) {
+	for _, cand := range cands {
 		r := Result{Neighbor: cand, Stage: StageCheck}
 		b, err := l.prepare(ctx, ib, &r)
 		if err != nil {

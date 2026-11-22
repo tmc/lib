@@ -159,6 +159,44 @@ func (s *Space) Neighbors(inc Config) []Neighbor {
 	return out
 }
 
+// Configs returns every configuration of s: the full product of the
+// knobs' values, in a deterministic order in which the first knob varies
+// slowest and each knob's values keep their declared order. It does not
+// apply [Space.Check]; a caller that sweeps the result learns of a refused
+// configuration from the sweep. It returns an error if the product of the
+// knobs' value counts exceeds limit, so a space that is too large to
+// sweep is refused instead of enumerated. A space with a knob that has no
+// values has no configurations.
+func (s *Space) Configs(limit int) ([]Config, error) {
+	n := 1
+	for _, k := range s.Knobs {
+		if len(k.Values) == 0 {
+			return nil, nil
+		}
+		// n*len(k.Values) > limit, without overflow.
+		if len(k.Values) > limit/n {
+			return nil, fmt.Errorf("configs: space has more than %d configurations", limit)
+		}
+		n *= len(k.Values)
+	}
+	if n > limit {
+		return nil, fmt.Errorf("configs: space has more than %d configurations", limit)
+	}
+	out := []Config{{}}
+	for _, k := range s.Knobs {
+		next := make([]Config, 0, len(out)*len(k.Values))
+		for _, c := range out {
+			for _, v := range k.Values {
+				d := c.Clone()
+				d[k.Name] = v
+				next = append(next, d)
+			}
+		}
+		out = next
+	}
+	return out, nil
+}
+
 // benches returns the benches a move of the named knobs can affect, in the
 // order of all. A knob with nil Benches affects all of them.
 func (s *Space) benches(moved, all []string) []string {

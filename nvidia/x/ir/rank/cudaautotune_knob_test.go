@@ -246,3 +246,82 @@ func TestSpaceBenches(t *testing.T) {
 		}
 	}
 }
+
+// ruledSpace is a 3 by 2 space over tileSource whose rule refuses tile=1.
+func ruledSpace() *Space {
+	s := tileSpace()
+	s.Knobs[0].Values = []string{"1", "2", "4"}
+	s.Knobs[1].Values = []string{"2", "4"}
+	s.Couples = nil
+	s.Rules = []func(Config) error{func(c Config) error {
+		if c["tile"] == "1" {
+			return errors.New("tile 1 is refused")
+		}
+		return nil
+	}}
+	return s
+}
+
+func TestSpaceConfigs(t *testing.T) {
+	keys := func(cs []Config) []string {
+		out := []string{}
+		for _, c := range cs {
+			out = append(out, c.Key())
+		}
+		return out
+	}
+	six := []string{
+		"tile=1,unroll=2", "tile=1,unroll=4",
+		"tile=2,unroll=2", "tile=2,unroll=4",
+		"tile=4,unroll=2", "tile=4,unroll=4",
+	}
+	unruled := ruledSpace()
+	unruled.Rules = nil
+	tests := []struct {
+		name    string
+		space   *Space
+		limit   int
+		want    []string
+		wantErr bool
+	}{
+		{"product", unruled, 6, six, false},
+		{"a rule does not filter", ruledSpace(), 100, six, false},
+		{"limit below the product", unruled, 5, nil, true},
+		{"limit zero", unruled, 0, nil, true},
+		{"no knobs", &Space{}, 1, []string{""}, false},
+		{"a knob without values", &Space{Knobs: []*Knob{{Name: "a", Values: []string{"1", "2"}}, {Name: "b"}}}, 10, []string{}, false},
+		{"large space", &Space{Knobs: []*Knob{
+			{Name: "a", Values: make([]string, 1<<16)}, {Name: "b", Values: make([]string, 1<<16)},
+			{Name: "c", Values: make([]string, 1<<16)}, {Name: "d", Values: make([]string, 1<<16)},
+		}}, 1 << 20, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.space.Configs(tt.limit)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Configs(%d) error = %v, want error %v", tt.limit, err, tt.wantErr)
+			}
+			if err == nil && !slices.Equal(keys(got), tt.want) {
+				t.Errorf("Configs(%d) =\n%q\nwant\n%q", tt.limit, keys(got), tt.want)
+			}
+		})
+	}
+
+	// The refused configurations are present, and Check rejects exactly
+	// those.
+	s := ruledSpace()
+	cs, err := s.Configs(6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		if refused := s.Check(c) != nil; refused != (c["tile"] == "1") {
+			t.Errorf("Check(%s) refused = %v", c.Key(), refused)
+		}
+	}
+	// The configurations do not share storage.
+	cs[0]["tile"] = "x"
+	if cs[1]["tile"] != "1" {
+		t.Error("Configs returned configurations that alias one another")
+	}
+}

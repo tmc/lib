@@ -8,6 +8,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -368,5 +369,207 @@ func TestLoopPromotionRule(t *testing.T) {
 				t.Errorf("mode=b promoted with verdicts x=%v y=%v", r.Confirm["x"].Outcome, r.Confirm["y"].Outcome)
 			}
 		})
+	}
+}
+
+func allConfigs(t *testing.T, s *Space) []Config {
+	t.Helper()
+	cs, err := s.Configs(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+func TestLoopSweep(t *testing.T) {
+	l, _ := testLoop()
+	inc := mustConfig(t, "tile=2,unroll=2")
+	rr, err := l.Sweep(context.Background(), inc, allConfigs(t, l.Space))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The resource gate runs before the output check, so the spilling
+	// tile=8 stops there whatever it computes.
+	want := map[string]struct {
+		stage Stage
+		err   error
+	}{
+		"tile=1,unroll=1": {StageOutput, ErrOutputMismatch},
+		"tile=1,unroll=2": {StageScreen, nil},
+		"tile=1,unroll=4": {StageScreen, nil},
+		"tile=2,unroll=1": {StageOutput, ErrOutputMismatch},
+		"tile=2,unroll=4": {StageScreen, nil},
+		"tile=4,unroll=1": {StageOutput, ErrOutputMismatch},
+		"tile=4,unroll=2": {StageConfirm, nil},
+		"tile=4,unroll=4": {StageScreen, nil},
+		"tile=8,unroll=1": {StageResources, ErrResource},
+		"tile=8,unroll=2": {StageResources, ErrResource},
+		"tile=8,unroll=4": {StageResources, ErrResource},
+	}
+	if len(rr.Results) != len(want) {
+		t.Errorf("%d results, want %d", len(rr.Results), len(want))
+	}
+	for _, r := range rr.Results {
+		key := r.Config.Key()
+		w, ok := want[key]
+		if !ok {
+			t.Errorf("unexpected candidate %s", key) // the incumbent, if anything
+			continue
+		}
+		if r.Stage != w.stage || !errors.Is(r.Err, w.err) || (w.err == nil && r.Err != nil) {
+			t.Errorf("%s: stage %s err %v; want %s %v", key, r.Stage, r.Err, w.stage, w.err)
+		}
+	}
+	if rr.Incumbent.Key() != inc.Key() || rr.Next.Key() != "tile=4,unroll=2" {
+		t.Errorf("incumbent %s, next %s; want %s and tile=4,unroll=2", rr.Incumbent.Key(), rr.Next.Key(), inc.Key())
+	}
+	p := rr.Promoted()
+	if p == nil {
+		t.Fatal("nothing promoted")
+	}
+	faster := false
+	for bench, rep := range p.Confirm {
+		faster = faster || rep.Outcome == timing.Faster
+		if rep.Outcome == timing.Slower {
+			t.Errorf("%s promoted though Slower on %s", p.Config.Key(), bench)
+		}
+	}
+	if !faster {
+		t.Errorf("%s promoted without a Faster verdict: %+v", p.Config.Key(), p.Confirm)
+	}
+	// Moved lists the knobs that differ from the incumbent, in the order
+	// of the space's knobs, and selects the benches.
+	if r := find(rr, "tile=4,unroll=4"); !slices.Equal(r.Moved, []string{"tile", "unroll"}) {
+		t.Errorf("tile=4,unroll=4 Moved = %v", r.Moved)
+	}
+	if r := find(rr, "tile=2,unroll=4"); !slices.Equal(r.Moved, []string{"unroll"}) || len(r.Screen.Loads) != 1 || r.Screen.Loads[0].Load != "small" {
+		t.Errorf("tile=2,unroll=4 Moved = %v, screened %+v; want unroll on small only", r.Moved, r.Screen.Loads)
+	}
+}
+
+// TestLoopSweepAgainstFixedIncumbent checks that every baseline sample
+// of a sweep is the incumbent's, also after a candidate has been
+// confirmed: nothing promoted mid-sweep becomes the baseline.
+func TestLoopSweepAgainstFixedIncumbent(t *testing.T) {
+	l, e := testLoop()
+	l.ScreenMin = 0.01
+	l.MaxConfirm = 100
+	inc := mustConfig(t, "tile=4,unroll=2") // the optimum: nothing promotes
+	rr, err := l.Sweep(context.Background(), inc, allConfigs(t, l.Space))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr.Promoted() != nil {
+		t.Fatalf("%s promoted over the optimum", rr.Next.Key())
+	}
+	// Per bench, a screen is 3 blocks of 2 incumbent and 2 candidate
+	// samples; a confirmation is 8 A/B blocks of 2 and 2, and 8 A/A
+	// blocks of 4 incumbent samples.
+	want, confirmed := 0, 0
+	for _, r := range rr.Results {
+		benches := len(l.Space.benches(r.Moved, l.Benches))
+		key := r.Config.Key()
+		switch r.Stage {
+		case StageScreen:
+			want += benches * 3 * 2
+			if n := e.calls[key]; n != benches*3*2 {
+				t.Errorf("%s timed %d times, want %d", key, n, benches*3*2)
+			}
+		case StageConfirm:
+			confirmed++
+			want += benches * (3*2 + 8*2 + 8*4)
+			if n := e.calls[key]; n != benches*(3*2+8*2) {
+				t.Errorf("%s timed %d times, want %d", key, n, benches*(3*2+8*2))
+			}
+			if e.calls[inc.Key()] < e.calls[key] {
+				t.Errorf("incumbent timed %d times, fewer than %s at %d", e.calls[inc.Key()], key, e.calls[key])
+			}
+		default:
+			if n := e.calls[key]; n != 0 {
+				t.Errorf("%s stopped at %s but was timed %d times", key, r.Stage, n)
+			}
+		}
+	}
+	if confirmed < 2 {
+		t.Fatalf("%d candidates confirmed, want several", confirmed)
+	}
+	if got := e.calls[inc.Key()]; got != want {
+		t.Errorf("incumbent timed %d times, want %d: some baseline sample was not the incumbent's", got, want)
+	}
+}
+
+func TestLoopSweepDuplicates(t *testing.T) {
+	l, e := testLoop()
+	inc := mustConfig(t, "tile=2,unroll=2")
+	a, b := mustConfig(t, "tile=1,unroll=2"), mustConfig(t, "tile=4,unroll=2")
+	rr, err := l.Sweep(context.Background(), inc, []Config{a, inc, b, a.Clone(), inc.Clone(), b, a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rr.Results {
+		got = append(got, r.Config.Key())
+	}
+	if want := []string{a.Key(), b.Key()}; !slices.Equal(got, want) {
+		t.Errorf("results %q, want %q", got, want)
+	}
+	if e.builds != 3 {
+		t.Errorf("%d builds, want 3: the incumbent and each distinct candidate once", e.builds)
+	}
+}
+
+func TestLoopSweepReportsRefused(t *testing.T) {
+	l, e := testLoop()
+	l.Space = ruledSpace()
+	inc := mustConfig(t, "tile=2,unroll=2")
+	rr, err := l.Sweep(context.Background(), inc, allConfigs(t, l.Space))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rr.Results) != 5 {
+		t.Fatalf("%d results, want 5", len(rr.Results))
+	}
+	refused := 0
+	for _, r := range rr.Results {
+		if r.Config["tile"] != "1" {
+			if r.Stage == StageCheck {
+				t.Errorf("%s stopped at check: %v", r.Config.Key(), r.Err)
+			}
+			continue
+		}
+		refused++
+		if r.Stage != StageCheck || r.Err == nil || r.SourceDigest != "" {
+			t.Errorf("%s: stage %s err %v; want refused at check", r.Config.Key(), r.Stage, r.Err)
+		}
+	}
+	if refused != 2 {
+		t.Errorf("%d refused configurations reported, want 2", refused)
+	}
+	if e.builds != 4 {
+		t.Errorf("%d builds, want 4: a refused configuration was built", e.builds)
+	}
+}
+
+func TestLoopSweepErrors(t *testing.T) {
+	ctx := context.Background()
+	inc := Config{"tile": "2", "unroll": "2"}
+	l, _ := testLoop()
+	l.Confirm.Pairs = 0
+	if _, err := l.Sweep(ctx, inc, nil); err == nil {
+		t.Error("Sweep with no confirmation pairs = nil error")
+	}
+	l, _ = testLoop()
+	l.Eval = nil
+	if _, err := l.Sweep(ctx, inc, nil); err == nil {
+		t.Error("Sweep with no evaluator = nil error")
+	}
+	l, _ = testLoop()
+	if _, err := l.Sweep(ctx, Config{"tile": "3", "unroll": "2"}, nil); err == nil {
+		t.Error("Sweep from an undeclared incumbent = nil error")
+	}
+	l, _ = testLoop()
+	rr, err := l.Sweep(ctx, inc, nil)
+	if err != nil || len(rr.Results) != 0 || rr.Next.Key() != inc.Key() {
+		t.Errorf("Sweep of no candidates = %+v, %v", rr, err)
 	}
 }
