@@ -14,6 +14,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 func physicalArch() string {
@@ -335,6 +337,108 @@ func TestPhysicalRun(t *testing.T) {
 			if rc.Engine != EngineDevice {
 				t.Errorf("%s: engine %q", k.name, rc.Engine)
 			}
+		}
+	}
+}
+
+// corpusPTX returns testdata/corpus/name.sm_121a.ptx.
+func corpusPTX(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "corpus", name+".sm_121a.ptx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func corpusLaunch(t *testing.T, c corpusCase, fixed *int32) Launch {
+	out := deviceBuf(t, 4*corpusBlock)
+	return Launch{
+		Kernel:      c.name,
+		Grid:        Dim3{1, 1, 1},
+		Block:       Dim3{corpusBlock, 1, 1},
+		SharedBytes: c.smem,
+		Args:        []unsafe.Pointer{unsafe.Pointer(&out), unsafe.Pointer(fixed)},
+		Arch:        physicalArch(),
+	}
+}
+
+// TestPhysicalCorpus runs each corpus pair on the device and requires its
+// verdict to equal CheckHazards' on the same paired source: the seeded
+// kernel races and its fixed twin does not. Divergences are listed per
+// case with each engine's verdict.
+func TestPhysicalCorpus(t *testing.T) {
+	current := withDevice(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	r, err := NewReplayer(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, c := range corpusCases {
+		t.Run(c.name, func(t *testing.T) {
+			current(t)
+			src := corpusPTX(t, c.name)
+			host := corpusSrc(t, c.name, "")
+			for _, fixed := range []int32{0, 1} {
+				tr, err := traceLaunch(ctx, src, corpusLaunch(t, c, &fixed), 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tr.Dropped != 0 {
+					t.Fatalf("fixed=%d: dropped %d events", fixed, tr.Dropped)
+				}
+				races, err := r.Replay(ctx, tr, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dev := verdictOf(races)
+				hz := verdictOf(corpusHazard(t, host, c.smem, nil,
+					hostemu.ZeroBufferArg("out", "float", 4*corpusBlock), hostemu.IntArg(int(fixed))))
+				t.Logf("fixed=%d: %d events, device %v (%d races), CheckHazards %v", fixed, len(tr.Events), dev, len(races), hz)
+				if !dev.equal(hz) {
+					t.Errorf("fixed=%d: engines diverge: device %v, CheckHazards %v", fixed, dev, hz)
+				}
+				if dev.racy != (fixed == 0) {
+					t.Errorf("fixed=%d: device %v", fixed, dev)
+				}
+				if len(races) > 0 {
+					t.Logf("first device race:\n%s", races[0])
+				}
+			}
+		})
+	}
+}
+
+// TestPhysicalCorpusPlain launches the uninstrumented corpus kernels, both
+// seeded and fixed, for an external checker such as
+//
+//	compute-sanitizer --tool racecheck ./racedet.test -test.run CorpusPlain
+//
+// It runs only with RACEDET_PLAIN set: to 1 for every launch, or to
+// name/fixed, as in reduce/1, for one. It checks nothing itself.
+func TestPhysicalCorpusPlain(t *testing.T) {
+	only := os.Getenv("RACEDET_PLAIN")
+	if only == "" {
+		t.Skip("RACEDET_PLAIN not set")
+	}
+	withDevice(t)
+	for _, c := range corpusCases {
+		for _, fixed := range []int32{0, 1} {
+			if only != "1" && only != fmt.Sprintf("%s/%d", c.name, fixed) {
+				continue
+			}
+			l := corpusLaunch(t, c, &fixed)
+			mod, err := load(corpusPTX(t, c.name), l.Arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := launch(mod, l); err != nil {
+				t.Fatal(err)
+			}
+			mod.Close()
+			t.Logf("launched %s fixed=%d", c.name, fixed)
 		}
 	}
 }

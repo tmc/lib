@@ -1,6 +1,7 @@
 package racedet
 
 //go:generate sh -c "cd testdata && nvcc -ptx -arch=sm_121a -lineinfo -o litmus.sm_121a.ptx litmus.cu && sed -i.orig 's|/.*/\\(litmus\\.cu\\)|\\1|' litmus.sm_121a.ptx && rm litmus.sm_121a.ptx.orig"
+//go:generate sh -c "cd testdata/corpus && for f in positive doublebuf reduce warpww; do nvcc -ptx -arch=sm_121a -lineinfo -o ${DOLLAR}f.sm_121a.ptx ${DOLLAR}f.cu && sed -i.orig \"s|/.*/\\(${DOLLAR}f\\.cu\\)|\\1|\" ${DOLLAR}f.sm_121a.ptx && rm ${DOLLAR}f.sm_121a.ptx.orig || exit 1; done"
 
 import (
 	_ "embed"
