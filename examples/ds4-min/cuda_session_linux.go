@@ -192,6 +192,7 @@ type cudaBatchResources struct {
 	hcBatch    *cudaHCBatch
 	dense      cudaBatchDense
 	grouping   *cudaMoEGrouping
+	headLogits cuda.Slice[float32]
 	graphs     [cudaLayers]cudaLayerGraphs
 }
 
@@ -934,7 +935,11 @@ func (r *cudaRuntime) evalBatch(tokens []int, position int, logits bool) (err er
 // evalBatchReadout optionally reads every vocabulary row. The ordinary prefill
 // caller still projects only the terminal row; speculative verification needs
 // the preceding rows as well, without evaluating the transformer again.
-func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, readout *[][]float32) (err error) {
+func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, readout *[][]float32) error {
+	return r.evalBatchReadoutMode(tokens, position, logits, readout, false)
+}
+
+func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bool, readout *[][]float32, ordered bool) (err error) {
 	defer beginTraced(levelToken, "batch", nil).end()
 	// The last phase in the group has no following mark to close it.
 	defer closePhaseSpan()
@@ -974,6 +979,14 @@ func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, 
 	}); err != nil {
 		return err
 	}
+	if ordered {
+		if readout == nil || !logits {
+			return errors.New("cuda exact grouped: requires complete target readout")
+		}
+		if err := r.admitExactGrouped(len(tokens), position); err != nil {
+			return err
+		}
+	}
 	if len(tokens) > len(r.batch.rows)+1 {
 		return fmt.Errorf("cuda runtime: dense batch of %d exceeds the %d-token batch resources", len(tokens), len(r.batch.rows)+1)
 	}
@@ -1002,7 +1015,7 @@ func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, 
 	if err := r.batch.dense.tokens.Slice(0, len(tokens)).CopyFromHost(tokensU32); err != nil {
 		return err
 	}
-	if r.activeHCBatch() != nil {
+	if !ordered && r.activeHCBatch() != nil {
 		if err := r.encodeEmbeddingRows(r.model.output.embedding, r.batch.dense.tokens, len(tokens), r.batch.dense.hc[0]); err != nil {
 			return err
 		}
@@ -1017,8 +1030,14 @@ func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, 
 	}
 	for layer := range r.model.layers {
 		started := r.power.start()
-		if err := r.evalLayerBatch(rows, hc, layer, tokens, position); err != nil {
-			return fmt.Errorf("cuda runtime: layer %d: %w", layer, err)
+		var layerErr error
+		if ordered {
+			layerErr = r.evalExactGroupedLayer(rows, layer, tokens, position)
+		} else {
+			layerErr = r.evalLayerBatch(rows, hc, layer, tokens, position)
+		}
+		if layerErr != nil {
+			return fmt.Errorf("cuda runtime: layer %d: %w", layer, layerErr)
 		}
 		if r.dspark != nil && r.dspark.grouped != nil {
 			if err := r.dspark.captureGrouped(layer, position, rows); err != nil {
@@ -1046,16 +1065,22 @@ func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, 
 		if readout != nil {
 			headRows = rows
 		}
-		for headIndex, row := range headRows {
-			if err := r.hcMath.pre(row.hc[0], r.model.output.hcFn, r.model.output.hcScale, r.model.output.hcBase, r.model.output.norm, row.outputMixed, true); err != nil {
+		if ordered {
+			if err := r.encodeExactGroupedOutputHead(headRows); err != nil {
 				return err
 			}
-			headPosition := position + len(tokens) - 1
-			if readout != nil {
-				headPosition = position + headIndex
-			}
-			if err := r.encodeObservedOutputHead(row.outputMixed, row.logits, headPosition); err != nil {
-				return err
+		} else {
+			for headIndex, row := range headRows {
+				if err := r.hcMath.pre(row.hc[0], r.model.output.hcFn, r.model.output.hcScale, r.model.output.hcBase, r.model.output.norm, row.outputMixed, true); err != nil {
+					return err
+				}
+				headPosition := position + len(tokens) - 1
+				if readout != nil {
+					headPosition = position + headIndex
+				}
+				if err := r.encodeObservedOutputHead(row.outputMixed, row.logits, headPosition); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -2512,20 +2537,25 @@ func (r *cudaRuntime) evalLayerQKV(s *cudaTokenState, index int) error {
 	if err := r.hcMath.preQ81(s.hc[0], l.hcAttnFn, l.hcAttnScale, l.hcAttnBase, l.attnNorm, s.attnPre, qAttn, false); err != nil {
 		return err
 	}
+	if err := r.evalLayerQKVInputs(s, index, qAttn); err != nil {
+		return err
+	}
 	a := &r.denseArtifacts[index]
+	if err := r.encodeQ80Matvec(l.attnQB, a.attnQB, s.qLora, s.qHeads); err != nil {
+		return err
+	}
+	return r.encodeRMS(s.qHeads, cudaModelTensor{}, s.qHeads, 64, false)
+}
+
+func (r *cudaRuntime) evalLayerQKVInputs(s *cudaTokenState, index int, qAttn cuda.Slice[byte]) error {
+	l, a := &r.model.layers[index], &r.denseArtifacts[index]
 	if err := r.decodeQ81(l.attnQA, a.attnQA, qAttn, s.qLora); err != nil {
 		return err
 	}
 	if err := r.decodeQ81(l.attnKV, a.attnKV, qAttn, s.kvRaw); err != nil {
 		return err
 	}
-	if err := r.encodeRMSPair(s.qLora, l.attnQANorm, s.qLora, s.kvRaw, l.attnKVNorm, s.kvCur); err != nil {
-		return err
-	}
-	if err := r.encodeQ80Matvec(l.attnQB, a.attnQB, s.qLora, s.qHeads); err != nil {
-		return err
-	}
-	return r.encodeRMS(s.qHeads, cudaModelTensor{}, s.qHeads, 64, false)
+	return r.encodeRMSPair(s.qLora, l.attnQANorm, s.qLora, s.kvRaw, l.attnKVNorm, s.kvCur)
 }
 
 func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer, index, token, position int, route indexerRoute) error {

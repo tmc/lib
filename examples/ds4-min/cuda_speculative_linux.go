@@ -24,6 +24,7 @@ type cudaSpeculativeVerifier struct {
 	frontier         dsv4.Snapshot
 	borrowedFrontier *cudaStateSnapshot
 	allowBorrow      bool
+	exactGrouped     bool
 	seed             int
 	drafts           []int
 	rows             [][]float32
@@ -218,8 +219,8 @@ func (v *cudaSpeculativeVerifier) verifyBatch(seed int, drafts []int, pos int, b
 
 // verifyGrouped consumes drafts once through the transformer batch path. The
 // frontier already includes seed, so top[0] comes from its current logits and
-// top[i] comes from the output of draft[i-1], not draft[i]. CommitPrefix still
-// restores and replays the accepted prefix through the admitted scalar route.
+// top[i] comes from the output of draft[i-1]. CommitPrefix restores and
+// replays unless the exact verifier retains a complete accepted group.
 func (v *cudaSpeculativeVerifier) verifyGrouped(drafts []int, pos int) ([]int, error) {
 	r := v.state.runtime
 	if pos != r.pos || pos < 0 || pos > r.ctx || len(drafts) > r.ctx-pos {
@@ -248,7 +249,7 @@ func (v *cudaSpeculativeVerifier) verifyGrouped(drafts []int, pos int) ([]int, e
 		return nil, v.abort(err)
 	}
 	var rows [][]float32
-	if err := r.evalBatchReadout(drafts, pos, true, &rows); err != nil {
+	if err := r.evalBatchReadoutMode(drafts, pos, true, &rows, v.exactGrouped); err != nil {
 		return fail(fmt.Errorf("cuda speculative verifier batch: %w", err))
 	}
 	tops, err := cudaSpeculativeRowTops(first, rows, len(drafts))
@@ -386,9 +387,15 @@ func (v *cudaSpeculativeVerifier) CommitPrefix(n int) error {
 		return err
 	}
 	// Scalar verification already evaluated the drafts in commit order,
-	// including the DSpark feature update for every accepted token. Grouped
-	// verification has a different device schedule and still needs replay.
+	// including the DSpark feature update for every accepted token. Exact
+	// grouped verification also retains a fully published group.
 	if n == len(v.drafts) && (!v.batched || n == 1) {
+		return v.closeFrontier(nil)
+	}
+	if v.exactGrouped && n == len(v.drafts) {
+		if err := v.validateExactGroupedFeatures(); err != nil {
+			return v.abort(err)
+		}
 		return v.closeFrontier(nil)
 	}
 	v.rows = nil
@@ -437,4 +444,28 @@ func (v *cudaSpeculativeVerifier) Close() error {
 	}
 	v.closed = true
 	return v.closeFrontier(nil)
+}
+
+// validateExactGroupedFeatures is run only on a live verified frontier,
+// before releasing its rollback owner.
+func (v *cudaSpeculativeVerifier) validateExactGroupedFeatures() error {
+	f := v.state.dspark
+	n := len(v.drafts)
+	if n < 2 || f == nil || !f.bound() || !f.published || f.grouped != nil ||
+		f.position != v.pos+n-1 || f.token != v.drafts[n-1] ||
+		v.state.generation == 0 || f.generation != v.state.generation-1 ||
+		f.history == nil || f.history.journal == nil {
+		return fmt.Errorf("cuda exact grouped: incomplete terminal features")
+	}
+	j := f.history.journal
+	if err := j.validate(v.pos + n); err != nil {
+		return fmt.Errorf("cuda exact grouped: %w", err)
+	}
+	for i, token := range v.drafts {
+		row, err := j.row(v.pos+i, j.epoch)
+		if err != nil || row.token != token {
+			return fmt.Errorf("cuda exact grouped: feature journal mismatch at row %d", i)
+		}
+	}
+	return nil
 }

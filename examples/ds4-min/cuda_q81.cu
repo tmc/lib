@@ -208,3 +208,39 @@ extern "C" __global__ void ds4_swiglu_quant_q8_1(
     out[block_idx].sum = ds4_q81_half_bits(sum);
   }
 }
+// Fuse a short token-major group without changing any token's lane or FMA order.
+extern "C" __global__ void ds4_q8_0_matvec_q8_1_aligned_grouped(
+    const unsigned short *dq, const unsigned char *qs,
+    const ds4_q8_1_activation *x, float *out,
+    unsigned blocks, unsigned rows, unsigned tokens) {
+  constexpr unsigned capacity = 5;
+  const unsigned warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+  const unsigned row = blockIdx.x * 8 + warp;
+  if (row >= rows || tokens < 2 || tokens > capacity) return;
+  float sums[capacity] = {};
+  for (unsigned b = lane; b < blocks; b += 32) {
+    const auto index = static_cast<unsigned long long>(row) * blocks + b;
+    const int4 *packed = reinterpret_cast<const int4 *>(qs + index * 32);
+    const int4 a = packed[0], c = packed[1];
+    const int weights[8] = {a.x, a.y, a.z, a.w, c.x, c.y, c.z, c.w};
+    const float scale = ds4_half_to_float(dq[index]);
+    #pragma unroll
+    for (unsigned t = 0; t < capacity; ++t) {
+      if (t >= tokens) continue;
+      const auto &act = x[t * blocks + b];
+      const int *values = reinterpret_cast<const int *>(act.qs);
+      int dot = 0;
+      #pragma unroll
+      for (unsigned i = 0; i < 8; ++i) dot = __dp4a(weights[i], values[i], dot);
+      sums[t] += scale * ds4_half_to_float(act.d) * float(dot);
+    }
+  }
+  #pragma unroll
+  for (unsigned t = 0; t < capacity; ++t) {
+    if (t >= tokens) continue;
+    float sum = sums[t];
+    for (unsigned stride = 16; stride; stride >>= 1)
+      sum += __shfl_down_sync(0xffffffff, sum, stride);
+    if (lane == 0) out[static_cast<unsigned long long>(t) * rows + row] = sum;
+  }
+}

@@ -208,6 +208,7 @@ type cudaFoundation struct {
 	q80QuantizedAlignedHCExpandFn       driver.Function
 	q80QuantizedAlignedRoutedHCExpandFn driver.Function
 	q80QuantizedBlockDiagAlignedFn      driver.Function
+	q81MatvecGroupFn               driver.Function
 	q81MatvecBatchFn               driver.Function
 	q80QuantizedFn                 driver.Function
 	q80QuantizedBatchFn            driver.Function
@@ -1369,6 +1370,7 @@ func (r *cudaFoundation) cudaKernels() []struct {
 		{"ds4_quant_q8_1_batch", &r.quantQ81BatchFn},
 		{"ds4_q8_0_matvec_q8_1", &r.q81MatvecFn},
 		{"ds4_q8_0_matvec_q8_1_aligned", &r.q81MatvecAlignedFn},
+		{"ds4_q8_0_matvec_q8_1_aligned_grouped", &r.q81MatvecGroupFn},
 		{"ds4_q8_0_matvec_q8_1_batch", &r.q81MatvecBatchFn},
 		{"ds4_q8_0_matvec_quantized", &r.q80QuantizedFn},
 		{"ds4_q8_0_matvec_quantized_aligned", &r.q80QuantizedAlignedFn},

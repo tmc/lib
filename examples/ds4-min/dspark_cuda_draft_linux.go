@@ -68,6 +68,15 @@ func newCUDADSparkSpeculator(backend *cudaStateAdapter, target *cudaRequestState
 		return nil, nil, fmt.Errorf("cuda dspark scheduler: unsupported verifier ownership")
 	}
 	verifier.allowBorrow = os.Getenv("DS4_CUDA_DSPARK_BORROW_SNAPSHOT") == "1"
+	if os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED") == "1" {
+		if !verifier.batched {
+			return nil, nil, fmt.Errorf("cuda exact grouped: DS4_CUDA_SPECULATIVE_GROUPED=1 is required")
+		}
+		if err := target.runtime.checkExactGroupedRoute(); err != nil {
+			return nil, nil, err
+		}
+		verifier.exactGrouped = true
+	}
 	d := &cudaDSparkDrafter{forward: forward, verifier: verifier, threshold: threshold}
 	speculator, err := dsv4.NewSpeculator(verifier, d)
 	if err != nil {
@@ -161,6 +170,9 @@ func (d *cudaDSparkDrafter) CommitDrafts(n int) error {
 	steps := count + 1 + n
 	if d.verifier.batched && count > 1 {
 		steps = 2 + n
+		if d.verifier.exactGrouped && n == count {
+			steps = 1
+		}
 	} else if n == count {
 		steps = count
 	}

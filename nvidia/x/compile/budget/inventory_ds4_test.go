@@ -383,6 +383,7 @@ func ds4MathKernels() []kernel {
 		{entry: "ds4_quant_q8_1_batch", block: 32, launcher: q81("cudaFoundation.encodeQuantQ81Batch")},
 		{entry: "ds4_q8_0_matvec_q8_1", block: 256, launcher: q81("cudaFoundation.encodeQ80MatvecQ81")},
 		{entry: "ds4_q8_0_matvec_q8_1_aligned", block: 256, launcher: q81("cudaFoundation.encodeQ80MatvecQ81Aligned")},
+		{entry: "ds4_q8_0_matvec_q8_1_aligned_grouped", block: 256, launcher: ds4Launch("cuda_exact_grouped_linux.go", "cudaRuntime.encodeExactGroupedQ81")},
 		{entry: "ds4_q8_0_matvec_q8_1_batch", block: 256, launcher: q81("cudaFoundation.encodeQ80MatvecQ81Batch")},
 		{entry: "ds4_swiglu_quant_q8_1", block: 32, launcher: rt("cudaFoundation.encodeSwiGLUQuantQ81")},
 
@@ -735,7 +736,7 @@ var ds4Sites = map[string]site{
 	ds4 + "/cuda_probe.cu":                    {n: 25, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math"}},
 	ds4 + "/cuda_q80_matvec.cu":               {n: 10, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_q80_quant.cu":                {n: 2, units: []string{"ds4-min/quant-q8-0"}},
-	ds4 + "/cuda_q81.cu":                      {n: 6, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_q81.cu":                      {n: 7, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_shape_attention.cu":          {n: 1, skip: "test-only: cudaShapeAttentionSource is passed to a compiler only by cuda_shape_attention_value_linux_test.go; no non-test file in examples/ds4-min names it outside its declaration (grep)"},
 	ds4 + "/cuda_shape_attention_external.cu": {n: 1, skip: ds4Dead("newCUDAShapeConsumers", "cuda_shape_consumers_linux.go:54")},
 	ds4 + "/cuda_shape_group.cu":              {n: 1, skip: ds4Dead("shapeGroupingDefaults", "cuda_shape_group_linux.go:45")},

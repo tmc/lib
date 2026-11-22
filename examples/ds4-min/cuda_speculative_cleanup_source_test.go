@@ -76,10 +76,11 @@ func(s *state)snapshotForRestore()(*snap,error){s.snapshots++;return &snap{},nil
 type adapter struct{err error;evals int;closed bool}
 func(a *adapter)Eval(*state,int,int)error{a.evals++;return a.err}
 func(a *adapter)Logits(*state)[]float32{return []float32{1,0}}
-type cudaSpeculativeVerifier struct{frontier,borrowedFrontier *snap;state *state;adapter *adapter;drafts []int;rows [][]float32;rowGeneration uint64;pos,seed int;batched,closed bool;failed error}
+type cudaSpeculativeVerifier struct{frontier,borrowedFrontier *snap;state *state;adapter *adapter;drafts []int;rows [][]float32;rowGeneration uint64;pos,seed int;batched,closed,exactGrouped bool;failed error}
 func(v *cudaSpeculativeVerifier)validateBorrowedFrontier(*snap,int)error{return errors.New("unexpected snapshot borrow")}
 func(v *cudaSpeculativeVerifier)retainRows(rows [][]float32)error{v.rows=rows;v.rowGeneration=v.state.generation;return nil}
 func(v *cudaSpeculativeVerifier)validateRowFrontier()error{return nil}
+func(v *cudaSpeculativeVerifier)validateExactGroupedFeatures()error{return errors.New("unexpected exact grouped commit")}
 func checkFiniteLogits(string,[]float32)error{return nil}
 func(v *cudaSpeculativeVerifier)verifyGrouped([]int,int)([]int,error){return nil,errors.New("unexpected grouped dispatch")}
 func validateCUDASpeculativeBatch(int,[]int,int)error{return nil}

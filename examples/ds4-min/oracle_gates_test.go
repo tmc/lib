@@ -152,6 +152,7 @@ var oracleGates = []oracleGate{
 	{"DS4_STATE_MULTI_REQUEST_GATE", "CUDA request State interleaving against serial references"},
 	{"DS4_STATE_CONCURRENT_GATE", "CUDA concurrent request graph isolation against serial references"},
 	{"DS4_CUDA_SPECULATIVE_GROUPED", "opt-in grouped speculative transformer readout, unqualified until its device gate passes"},
+	{"DS4_CUDA_DSPARK_EXACT_GROUPED", "GB10 resident ordered DSpark verifier with exact grouped output and Q-B projections; requires grouped opt-in and CUDA graphs off"},
 	{"DS4_CUDA_DSPARK_HEAD_Q81", "1 uses Q8_1 draft-head activations with the resident aligned output artifact"},
 	{"DS4_DSPARK_SUPPORT_TEST", "host hash, size and tensor admission of the published DSpark support file, not forward or device execution"},
 	{"DS4_CUDA_DSPARK_Q80_ONE_BARRIER", "1 uses the one-barrier support Q8_0 reductions on GB10"},

@@ -10405,6 +10405,33 @@
 	},
 	{
 		"unit": "ds4-min/math",
+		"entry": "ds4_q8_0_matvec_q8_1_aligned_grouped",
+		"arch": "sm_90",
+		"launcher": "examples/ds4-min/cuda_exact_grouped_linux.go cudaRuntime.encodeExactGroupedQ81",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
+		"entry": "ds4_q8_0_matvec_q8_1_aligned_grouped",
+		"arch": "sm_100",
+		"launcher": "examples/ds4-min/cuda_exact_grouped_linux.go cudaRuntime.encodeExactGroupedQ81",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
+		"entry": "ds4_q8_0_matvec_q8_1_aligned_grouped",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_exact_grouped_linux.go cudaRuntime.encodeExactGroupedQ81",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
 		"entry": "ds4_q8_0_matvec_q8_1_batch",
 		"arch": "sm_90",
 		"launcher": "examples/ds4-min/cuda_q81_linux.go cudaFoundation.encodeQ80MatvecQ81Batch",
