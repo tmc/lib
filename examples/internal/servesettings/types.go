@@ -318,6 +318,16 @@ type Server struct {
 	ReplayReproducer  string `json:"replay_reproducer"`
 	ReplayRuns        int    `json:"replay_runs"`
 	ReplayTestDelayNS int64  `json:"replay_test_delay_ns"`
+	// ServeLogprobs and the Logprob fields are llama-infer's logprob
+	// recording and rescoring flags; see its serve_logprob.go and
+	// logprob_rescore.go. LogprobPlant is a test-mutant control.
+	ServeLogprobs         string `json:"serve_logprobs"`
+	ServeLogprobLog       string `json:"serve_logprob_log"`
+	ServeLogprobRecord    string `json:"serve_logprob_record"`
+	LogprobRescore        string `json:"logprob_rescore"`
+	LogprobOut            string `json:"logprob_out"`
+	LogprobRescoreWorkers int    `json:"logprob_rescore_workers"`
+	LogprobPlant          string `json:"logprob_plant"`
 }
 
 func (s Server) Validate() error {
@@ -335,6 +345,11 @@ func (s Server) Validate() error {
 	}
 	if s.ReplayTestDelayNS < 0 || s.ReplayTestDelayNS > int64(time.Second) {
 		return fmt.Errorf("cli.replay_test_delay_ns outside 0..1000000000")
+	}
+	switch s.ServeLogprobs {
+	case "", "raw", "processed":
+	default:
+		return fmt.Errorf("serve.logprobs not empty, raw or processed")
 	}
 	return nil
 }

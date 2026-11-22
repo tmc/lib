@@ -618,6 +618,13 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.continual_autotune", false},
 		{"serve.continual_autotune_out", ""},
 		{"serve.step_plan", false},
+		{"serve.logprobs", ""},
+		{"serve.logprob_log_path", ""},
+		{"serve.logprob_record_path", ""},
+		{"cli.logprob_rescore", ""},
+		{"cli.logprob_out", ""},
+		{"cli.logprob_rescore_workers", 1},
+		{"cli.logprob_plant", ""},
 		{"serve.regime_reextract", false},
 		{"serve.max_alloc_rows", 512},
 	}

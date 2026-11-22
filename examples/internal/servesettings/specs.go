@@ -169,4 +169,11 @@ var settingSpecs = []Spec{
 	restart("serve.step_plan", "compiler", "StepPlan", "serve-step-plan", "bool", false, "false|true", "lowers the generated step plan of the startup shape set and stamps its hash on step spans"),
 	restart("serve.regime_reextract", "compiler", "RegimeReextract", "serve-regime-reextract", "bool", false, "false|true", "watches the request load and runs a gated autotune round when it leaves the calibrated regimes"),
 	restart("serve.max_alloc_rows", "model", "MaxAllocRows", "serve-max-alloc-rows", "int", 512, "512..4096", "sizes step activation and IO allocation"),
+	restart("serve.logprobs", "server", "ServeLogprobs", "serve-logprobs", "string", "", "empty|raw|processed", "digests the checkpoint and allocates each serve step's logprob recorder at startup"),
+	restart("serve.logprob_log_path", "server", "ServeLogprobLog", "serve-logprob-log", "string", "", "path; empty off", "opens the per-step logprob log at startup"),
+	restart("serve.logprob_record_path", "server", "ServeLogprobRecord", "serve-logprob-record", "string", "", "path; empty off", "names the logprob evidence record file for the process lifetime"),
+	restart("cli.logprob_rescore", "server", "LogprobRescore", "logprob-rescore", "string", "", "path", "selects one-shot logprob record rescoring"),
+	restart("cli.logprob_out", "server", "LogprobOut", "logprob-out", "string", "", "path", "names the one-shot rescoring output"),
+	restart("cli.logprob_rescore_workers", "server", "LogprobRescoreWorkers", "logprob-rescore-workers", "int", 1, "integer; below 1 means 1", "sets one-shot rescoring concurrency"),
+	restart("cli.logprob_plant", "server", "LogprobPlant", "logprob-plant", "string", "", "empty|weight_row_scale:LAYER:ROW:E", "test-mutant control, never a serving setting: plants a known error in the one-shot rescoring reference"),
 }
