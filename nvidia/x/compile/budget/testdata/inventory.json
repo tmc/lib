@@ -18963,6 +18963,69 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "ex-llama-infer/serve-nvfp4-kv",
+		"entry": "ServeNVFP4RoPEStore",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_nvfp4_kv_cuda.go (*serveStep).launchNVFP4RoPEAndCommitV",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-nvfp4-kv",
+		"entry": "ServeNVFP4CommitV",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_nvfp4_kv_cuda.go (*serveStep).launchNVFP4RoPEAndCommitV",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-nvfp4-kv",
+		"entry": "ServeNVFP4DecodeAttention4_64",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_nvfp4_kv_cuda.go (*serveStep).launchNVFP4DecodeAttention",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-nvfp4-kv",
+		"entry": "ServeNVFP4DecodeAttention8_64",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_nvfp4_kv_cuda.go (*serveStep).launchNVFP4DecodeAttention",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-nvfp4-kv",
+		"entry": "ServeNVFP4DecodeAttention4_128",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_nvfp4_kv_cuda.go (*serveStep).launchNVFP4DecodeAttention",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-nvfp4-kv",
+		"entry": "ServeNVFP4DecodeAttention8_128",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_nvfp4_kv_cuda.go (*serveStep).launchNVFP4DecodeAttention",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-nvfp4-kv",
+		"entry": "ServeNVFP4PrefillAttention64",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_nvfp4_kv_cuda.go (*serveStep).launchNVFP4PrefillAttention",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "ex-llama-infer/serve-megakernel",
 		"entry": "ServePersistentDecodeMegakernel",
 		"arch": "sm_90a",
