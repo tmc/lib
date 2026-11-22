@@ -115,8 +115,9 @@ func runServe(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	}
 
 	cfg := cudalsp.ServerConfig{
-		Name:    "cudalsp",
-		Version: "0.1.0",
+		Name:              "cudalsp",
+		Version:           "0.1.0",
+		CorrectnessRunner: staticCorrectness,
 	}
 	if network != "stdio" {
 		cfg.ReadProfile = func(path string) ([]byte, error) {

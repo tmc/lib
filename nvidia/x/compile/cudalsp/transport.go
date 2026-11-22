@@ -15,12 +15,14 @@ import (
 	"sync"
 )
 
-// maxContentLength bounds a single JSON-RPC message payload to guard against
-// malformed or adversarial Content-Length headers.
-const maxContentLength = 64 << 20 // 64 MiB
+// MaxMessageBytes is the largest supported JSON-RPC payload in bytes.
+const MaxMessageBytes = 64 << 20
+
+const maxHeaderBytes = 8 << 10
 
 // Conn reads and writes LSP Content-Length framed JSON-RPC 2.0 messages over
 // an arbitrary stream pair. Write calls are safe for concurrent use.
+// Construct a Conn with [NewConn].
 type Conn struct {
 	r   *bufio.Reader
 	w   io.Writer
@@ -30,7 +32,7 @@ type Conn struct {
 // NewConn wraps r and w with Content-Length JSON-RPC framing.
 func NewConn(r io.Reader, w io.Writer) *Conn {
 	return &Conn{
-		r: bufio.NewReaderSize(r, 64*1024),
+		r: bufio.NewReaderSize(r, maxHeaderBytes),
 		w: w,
 	}
 }
@@ -39,46 +41,48 @@ func NewConn(r io.Reader, w io.Writer) *Conn {
 // It returns io.EOF when the input stream closes cleanly at a message boundary.
 func (c *Conn) ReadMessage() (*RPCMessage, error) {
 	contentLength := -1
-	seenHeader := false
+	headerBytes := 0
 	for {
-		line, err := c.r.ReadString('\n')
+		line, err := c.r.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) || headerBytes+len(line) > maxHeaderBytes {
+			return nil, &RPCError{Code: CodeParseError, Message: "message header exceeds size limit"}
+		}
 		if err != nil {
-			if errors.Is(err, io.EOF) && !seenHeader && line == "" {
+			if errors.Is(err, io.EOF) && headerBytes == 0 && len(line) == 0 {
 				return nil, io.EOF
 			}
 			return nil, fmt.Errorf("cudalsp: read header: %w", err)
 		}
-		trimmed := strings.TrimRight(line, "\r\n")
+		headerBytes += len(line)
+		trimmed := strings.TrimRight(string(line), "\r\n")
 		if trimmed == "" {
-			if !seenHeader {
-				// Ignore stray blank lines before a header block.
-				continue
-			}
 			break
 		}
-		seenHeader = true
 		k, v, ok := strings.Cut(trimmed, ":")
 		if !ok {
-			return nil, fmt.Errorf("cudalsp: malformed header %q", trimmed)
+			return nil, &RPCError{Code: CodeParseError, Message: "malformed message header"}
 		}
 		if strings.EqualFold(strings.TrimSpace(k), "Content-Length") {
 			n, err := strconv.Atoi(strings.TrimSpace(v))
-			if err != nil || n < 0 || n > maxContentLength {
-				return nil, fmt.Errorf("cudalsp: invalid content-length %q", strings.TrimSpace(v))
+			if contentLength >= 0 || err != nil || n < 0 || n > MaxMessageBytes {
+				return nil, &RPCError{Code: CodeParseError, Message: "invalid Content-Length"}
 			}
 			contentLength = n
 		}
 	}
 	if contentLength < 0 {
-		return nil, fmt.Errorf("cudalsp: missing Content-Length header")
+		return nil, &RPCError{Code: CodeParseError, Message: "missing Content-Length"}
 	}
-	payload := make([]byte, contentLength)
-	if _, err := io.ReadFull(c.r, payload); err != nil {
-		return nil, fmt.Errorf("cudalsp: read body (%d bytes): %w", contentLength, err)
+	payload, err := io.ReadAll(io.LimitReader(c.r, int64(contentLength)))
+	if err != nil {
+		return nil, fmt.Errorf("cudalsp: read body: %w", err)
+	}
+	if len(payload) != contentLength {
+		return nil, io.ErrUnexpectedEOF
 	}
 	var msg RPCMessage
 	if err := json.Unmarshal(payload, &msg); err != nil {
-		return nil, fmt.Errorf("cudalsp: decode jsonrpc: %w", err)
+		return nil, &RPCError{Code: CodeParseError, Message: err.Error()}
 	}
 	return &msg, nil
 }
@@ -88,6 +92,9 @@ func (c *Conn) WriteMessage(msg any) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("cudalsp: encode jsonrpc: %w", err)
+	}
+	if len(data) > MaxMessageBytes {
+		return &RPCError{Code: CodeInternalError, Message: "message payload exceeds size limit"}
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()

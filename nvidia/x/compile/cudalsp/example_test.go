@@ -1,7 +1,9 @@
 package cudalsp_test
 
 import (
+	"context"
 	"fmt"
+	"net"
 
 	"github.com/tmc/lib/nvidia/x/compile/cudalsp"
 )
@@ -68,4 +70,25 @@ func ExampleSnapshot_Correlate() {
 	// Output:
 	// before link ptx matches: 0
 	// after link ptx matches: 1 nvrtc:sm_90
+}
+
+func ExampleClient() {
+	local, peer := net.Pipe()
+	defer peer.Close()
+	ctx := context.Background()
+	server := cudalsp.NewServer(nil, cudalsp.ServerConfig{Name: "example"})
+	go server.ServeStream(ctx, peer, peer)
+
+	client := cudalsp.NewClient(local)
+	defer client.Close()
+	info, err := client.Initialize(ctx, cudalsp.InitializeParams{})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(info.ServerInfo.Name)
+	fmt.Println(client.Shutdown(ctx))
+	// Output:
+	// example
+	// <nil>
 }

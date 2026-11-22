@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/compile/cudakorrect"
 )
 
 // CommandHandler handles an extended workspace/executeCommand invocation.
@@ -22,6 +24,10 @@ type ServerConfig struct {
 
 	// ReadProfile overrides path-based profile loading.
 	ReadProfile func(string) ([]byte, error)
+
+	// CorrectnessRunner evaluates the open document identified by the request.
+	// It must honor cancellation and may be called concurrently.
+	CorrectnessRunner CorrectnessRunner
 }
 
 // Server serves LSP 3.17 and cudalsp/* custom JSON-RPC requests backed by an
@@ -60,44 +66,87 @@ func (s *Server) Engine() *Engine { return s.engine }
 // exit notification, or ctx cancellation.
 func (s *Server) ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
 	conn := NewConn(r, w)
-	for {
-		if ctx.Err() != nil {
-			return nil
-		}
+	ctx, cancel := context.WithCancel(ctx)
+	var pending sync.Map
+	slots := make(chan struct{}, 16)
+	defer cancel()
+	for ctx.Err() == nil {
 		msg, err := conn.ReadMessage()
 		if err != nil {
 			if errors.Is(err, io.EOF) || ctx.Err() != nil {
 				return nil
 			}
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				_ = conn.SendError(json.RawMessage("null"), rpcErr.Code, rpcErr.Message, rpcErr.Data)
+			}
 			return err
 		}
-		exitNow := s.handleMessage(ctx, conn, msg)
-		if exitNow {
+		switch {
+		case msg.Method == "exit":
 			return nil
+		case msg.Method == "$/cancelRequest":
+			var p struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil {
+				if c, ok := pending.Load(string(p.ID)); ok {
+					c.(context.CancelFunc)()
+				}
+			}
+		case msg.IsNotification():
+			s.handleNotification(ctx, conn, msg)
+		case msg.IsRequest():
+			if !runsInBackground(msg) {
+				s.respond(ctx, conn, msg)
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+			default:
+				_ = conn.SendError(msg.ID, CodeInvalidRequest, "too many in-flight requests", nil)
+				continue
+			}
+			id := string(msg.ID)
+			requestCtx, stop := context.WithCancel(ctx)
+			if _, loaded := pending.LoadOrStore(id, stop); loaded {
+				stop()
+				<-slots
+				_ = conn.SendError(msg.ID, CodeInvalidRequest, "request id already in use", nil)
+				continue
+			}
+			go func() {
+				defer func() { <-slots }()
+				defer stop()
+				defer pending.Delete(id)
+				s.respond(requestCtx, conn, msg)
+			}()
 		}
 	}
+	return nil
 }
 
-func (s *Server) handleMessage(ctx context.Context, conn *Conn, msg *RPCMessage) (exitNow bool) {
-	if msg == nil || msg.Method == "" {
-		return false
-	}
-	if msg.Method == "exit" {
+func runsInBackground(msg *RPCMessage) bool {
+	switch msg.Method {
+	case "cudalsp/runCorrectness", "cudalsp/exportBundle":
 		return true
+	case "workspace/executeCommand":
+		var p ExecuteCommandParams
+		return json.Unmarshal(msg.Params, &p) == nil && p.Command != "cudalsp.linkArtifacts" && p.Command != "cudalsp.attachProfile"
 	}
+	return false
+}
 
-	if msg.IsNotification() {
-		s.handleNotification(ctx, conn, msg)
-		return false
-	}
-
+func (s *Server) respond(ctx context.Context, conn *Conn, msg *RPCMessage) {
 	result, rpcErr := s.handleRequest(ctx, conn, msg)
+	if ctx.Err() != nil {
+		rpcErr = &RPCError{Code: CodeRequestCancelled, Message: "request cancelled"}
+	}
 	if rpcErr != nil {
 		_ = conn.SendError(msg.ID, rpcErr.Code, rpcErr.Message, rpcErr.Data)
-		return false
+		return
 	}
 	_ = conn.SendResponse(msg.ID, result)
-	return false
 }
 
 func (s *Server) handleNotification(_ context.Context, conn *Conn, msg *RPCMessage) {
@@ -379,18 +428,13 @@ func (s *Server) handleRequest(ctx context.Context, conn *Conn, msg *RPCMessage)
 		return s.engine.Snapshot().Correlate(p.URI, Position{Line: p.Line, Character: p.Column}), nil
 
 	case "cudalsp/linkArtifacts":
-		var link ProvenanceLink
-		if err := json.Unmarshal(msg.Params, &link); err != nil {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
-		}
-		snap, err := s.engine.LinkArtifacts(link)
-		if err != nil {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
-		}
-		s.publishAllDiagnostics(conn, snap)
-		return struct {
-			Rev uint64 `json:"rev"`
-		}{snap.Rev}, nil
+		return s.linkArtifacts(conn, msg.Params)
+
+	case "cudalsp/runCorrectness":
+		return s.runCorrectness(ctx, msg.Params)
+
+	case "cudalsp/profileAdvice":
+		return s.engine.Snapshot().Profiles, nil
 
 	case "cudalsp/attachProfile":
 		var p AttachProfileParams
@@ -411,6 +455,49 @@ func (s *Server) handleRequest(ctx context.Context, conn *Conn, msg *RPCMessage)
 	default:
 		return nil, &RPCError{Code: CodeMethodNotFound, Message: fmt.Sprintf("method not found: %s", msg.Method)}
 	}
+}
+
+// CorrectnessParams identifies the candidate in the current snapshot.
+type CorrectnessParams struct {
+	URI   string `json:"uri"`
+	Entry string `json:"entry,omitempty"`
+}
+
+// CorrectnessRunner evaluates a candidate from a snapshot.
+type CorrectnessRunner func(context.Context, *Snapshot, CorrectnessParams) (cudakorrect.Verdict, error)
+
+func (s *Server) runCorrectness(ctx context.Context, raw json.RawMessage) (any, *RPCError) {
+	var p CorrectnessParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+	}
+	snap := s.engine.Snapshot()
+	if snap.Document(p.URI) == nil {
+		return nil, &RPCError{Code: CodeInvalidParams, Message: "candidate document is not open"}
+	}
+	if s.cfg.CorrectnessRunner == nil {
+		return nil, &RPCError{Code: CodeMethodNotFound, Message: "correctness runner is not configured"}
+	}
+	verdict, err := s.cfg.CorrectnessRunner(ctx, snap, p)
+	if err != nil {
+		return nil, &RPCError{Code: CodeInternalError, Message: err.Error(), Data: verdict}
+	}
+	return verdict, nil
+}
+
+func (s *Server) linkArtifacts(conn *Conn, raw json.RawMessage) (any, *RPCError) {
+	var link ProvenanceLink
+	if err := json.Unmarshal(raw, &link); err != nil {
+		return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+	}
+	snap, err := s.engine.LinkArtifacts(link)
+	if err != nil {
+		return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+	}
+	s.publishAllDiagnostics(conn, snap)
+	return struct {
+		Rev uint64 `json:"rev"`
+	}{snap.Rev}, nil
 }
 
 func (s *Server) handleAttachProfile(conn *Conn, p AttachProfileParams) (*AttachProfileResult, *RPCError) {
@@ -485,7 +572,15 @@ func (s *Server) executeCommand(ctx context.Context, conn *Conn, p ExecuteComman
 		}
 		return res, nil
 	}
+	var raw json.RawMessage
+	if len(p.Arguments) > 0 {
+		raw = p.Arguments[0]
+	}
 	switch p.Command {
+	case "cudalsp.linkArtifacts":
+		return s.linkArtifacts(conn, raw)
+	case "cudalsp.runCorrectness":
+		return s.runCorrectness(ctx, raw)
 	case "cudalsp.correlate":
 		var cp CorrelateParams
 		if len(p.Arguments) > 0 {
@@ -542,9 +637,13 @@ func (s *Server) initializeResult() InitializeResult {
 		"cudalsp.exportBundle",
 		"cudalsp.attachProfile",
 		"cudalsp.inspectVirtualDocument",
+		"cudalsp.linkArtifacts",
 	}
 	for name := range s.cfg.CommandHandlers {
 		cmds = append(cmds, name)
+	}
+	if s.cfg.CorrectnessRunner != nil {
+		cmds = append(cmds, "cudalsp.runCorrectness")
 	}
 	return InitializeResult{
 		ServerInfo: &ServerInfo{

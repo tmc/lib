@@ -24,6 +24,7 @@ type RPCError struct {
 	Data    any    `json:"data,omitempty"`
 }
 
+// Error returns the JSON-RPC error code and message.
 func (e *RPCError) Error() string {
 	if e == nil {
 		return ""
