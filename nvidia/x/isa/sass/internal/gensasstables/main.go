@@ -77,7 +77,7 @@ var (
 	enumRange1RE = regexp.MustCompile(`^"?([A-Za-z0-9_.]+)\((\d+)\.\.(\d+)\)"?\*?$`)
 	enumRE       = regexp.MustCompile(`^"?([^"=*]+?)"?\s*\*?\s*(?:=\s*(-?\w+))?\*?$`)
 	headRE       = regexp.MustCompile(`^(ALTERNATE )?CLASS "([^"]+)"`)
-	slotTokRE    = regexp.MustCompile(`(/?)([A-Za-z_]\w*)(?:\(([^)]*)\))?(\*?):([A-Za-z_][\w.]*)(\*?)`)
+	slotTokRE    = regexp.MustCompile(`(/?)([A-Za-z_][\w.]*)(?:\(([^)]*)\))?(\*?):([A-Za-z_][\w.]*)(\*?)`)
 	immArgRE     = regexp.MustCompile(`^(\d+)(?:/(-?(?:0x[0-9a-fA-F]+|\d+))(\*?))?\*?$`)
 	tableCallRE  = regexp.MustCompile(`^(TABLES_\w+)\(([^)]*)\)$`)
 	convFloatRE  = regexp.MustCompile(`^([A-Za-z_][\w.]*)\s+convertFloatType\((.+)\)$`)
@@ -467,6 +467,7 @@ const (
 	prefixDesc
 	prefixTmem
 	prefixCBank
+	prefixCXBank
 )
 
 const (
@@ -894,7 +895,7 @@ func generateArchGo(sm, toolkit, shaHex string, rf *rawFile) ([]byte, error) {
 		})
 
 		for _, op := range rc.opcodes {
-			if op.pipe {
+			if op.pipe || strings.HasPrefix(op.name, "__HIR") {
 				continue
 			}
 			if op.val >= 8192 {
@@ -1488,14 +1489,20 @@ func compileOneOp(
 		ip := compileParts(clean[so+1:sc], preds, sp, slp, enumIDs, canonicalOmit, allMods)
 		poff := uint32(len(*allParts))
 		*allParts = append(*allParts, ip...)
-		var bankSlot uint16
+		var bankSlot, bankEnum uint16
 		if len(bp) > 0 {
 			bankSlot = bp[0].slot
+			bankEnum = bp[0].enumID
+		}
+		pfx := prefixCBank
+		if strings.HasPrefix(clean, "CX:") {
+			pfx = prefixCXBank
 		}
 		return genOp{
 			kind:    opCBank,
-			prefix:  prefixCBank,
+			prefix:  pfx,
 			auxSlot: bankSlot,
+			auxEnum: bankEnum,
 			partOff: poff,
 			partLen: uint8(len(ip)),
 		}

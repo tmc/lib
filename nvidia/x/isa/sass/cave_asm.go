@@ -255,7 +255,10 @@ func EncodeISETP(cmp IStepCmp, pd, ra, rb, pc uint8, signed bool, pred string, c
 	}
 	lo = put(lo, fSrcA, fRegW, uint64(ra))
 	lo = put(lo, fSrcB, fRegW, uint64(rb))
-	hi := uint64(0x03f00000) | (uint64(pd&0x7) << 17) | (uint64(cmp&0x7) << 12) | (uint64(pc&0x7) << 4)
+	// Pv (second dst predicate) is PT (7) at Hi bits 20..22; Pp (source
+	// predicate pc) is at Hi bits 23..25; Pr (unused on noEX) is PT (7) at Hi
+	// bits 4..6.
+	hi := (uint64(7) << 20) | (uint64(pc&0x7) << 23) | (uint64(pd&0x7) << 17) | (uint64(cmp&0x7) << 12) | (uint64(7) << 4)
 	if signed {
 		hi |= 0x0200
 	}

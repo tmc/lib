@@ -29,8 +29,9 @@ type DecodedOperand struct {
 	Raw      uint64
 	BitWidth int
 
-	addrRegs []Register
-	relOff   int64 // byte offset relative to (PC + 16) when Role == OperandTarget
+	addrRegs     []Register
+	relOff       int64 // byte offset relative to (PC + 16) when Role == OperandTarget or hasRelTarget
+	hasRelTarget bool
 }
 
 // A DecodedField is one bit-field extracted from a 128-bit SASS word.
@@ -81,13 +82,19 @@ func (d DecodedInst) instructionWithLabels(addr uint64, word Encoding, labels ma
 			ops = append(ops, fmt.Sprintf("%#x", target))
 			continue
 		}
-		if d.Mnemonic == "RET" && strings.Contains(op.Text, " ") && labels != nil {
+		if op.hasRelTarget {
 			regPart, _, _ := strings.Cut(op.Text, " ")
 			target := uint64(int64(addr) + 16 + op.relOff)
-			if lbl, ok := labels[target]; ok {
-				ops = append(ops, fmt.Sprintf("%s `(%s)", regPart, lbl))
+			if labels != nil {
+				if lbl, ok := labels[target]; ok {
+					ops = append(ops, fmt.Sprintf("%s `(%s)", regPart, lbl))
+					continue
+				}
+				ops = append(ops, fmt.Sprintf("%s `(%#x)", regPart, target))
 				continue
 			}
+			ops = append(ops, fmt.Sprintf("%s %#x", regPart, target))
+			continue
 		}
 		ops = append(ops, op.Text)
 	}
@@ -543,18 +550,16 @@ func Decode(sm string, word [16]byte) (DecodedInst, error) {
 				sb = signExtendBits(slots[sbSlot].raw, int(slots[sbSlot].width))
 			}
 			rcSym := ""
-			rcNeg := false
 			if rcSlot != 0 {
 				rcSym = tab.str(slots[rcSlot].symID)
-				rcNeg = slots[rcSlot].flags&isaFlagNegate != 0
 			}
 			u := uint32(sb)
 			switch {
-			case raSym == "RZ" || u == 0:
+			case raSym == "RZ" || u == 0 || (u == 1 && rcSym == "RZ"):
 				imadPseudo = "MOV"
 			case u == 1:
 				imadPseudo = "IADD"
-			case rcSym == "RZ" && !rcNeg && u > 1 && u < 0x80000000 && (u&(u-1)) == 0:
+			case rcSym == "RZ" && u > 1 && u < 0x80000000 && (u&(u-1)) == 0:
 				imadPseudo = "SHL"
 			}
 		}
@@ -590,16 +595,29 @@ func Decode(sm string, word [16]byte) (DecodedInst, error) {
 		ps := tab.parts[op.partOff : op.partOff+uint32(op.partLen)]
 		switch op.kind {
 		case isaOpCBank:
-			var bank uint64
-			if op.auxSlot != 0 && slots[op.auxSlot].present {
-				sc := uint64(max(1, int(slots[op.auxSlot].scale)))
-				bank = slots[op.auxSlot].raw * sc
-			}
 			inner, regs := renderTableAddrInner(tab, slots, ps, resolveSym, false)
+			var txt string
+			var bank uint64
+			if op.prefix == isaPrefixCXBank {
+				bSym := resolveSym(op.auxSlot, op.auxEnum)
+				if r, ok := parseRegister(bSym); ok && !r.Sink() {
+					regs = append([]Register{r}, regs...)
+				}
+				if op.auxSlot != 0 && slots[op.auxSlot].present {
+					bank = slots[op.auxSlot].raw
+				}
+				txt = fmt.Sprintf("cx[%s][%s]", bSym, inner)
+			} else {
+				if op.auxSlot != 0 && slots[op.auxSlot].present {
+					sc := uint64(max(1, int(slots[op.auxSlot].scale)))
+					bank = slots[op.auxSlot].raw * sc
+				}
+				txt = fmt.Sprintf("c[%#x][%s]", bank, inner)
+			}
 			decodedOps = append(decodedOps, DecodedOperand{
 				Name:     tab.slotName(op.auxSlot),
 				Role:     OperandCBank,
-				Text:     fmt.Sprintf("c[%#x][%s]", bank, inner),
+				Text:     txt,
 				Raw:      bank,
 				addrRegs: regs,
 			})
@@ -665,6 +683,7 @@ func Decode(sm string, word [16]byte) (DecodedInst, error) {
 						hasPrimary = true
 					} else if p.valKind == isaVKRSImm {
 						primary.relOff = dop.relOff
+						primary.hasRelTarget = true
 					}
 				}
 				if len(toks) == 2 && (toks[0] == "gdesc" || toks[0] == "idesc") {
@@ -779,24 +798,27 @@ func renderTableAddrInner(
 			if sym == "" {
 				continue
 			}
+			baseSym := sym
 			omitStr := tab.str(p.omitSym)
 			hasUnary := sv != nil && sv.flags&(isaFlagNot|isaFlagNegate|isaFlagAbs|isaFlagInvert) != 0
-			if !force && omitStr != "" && sym == omitStr && !hasUnary {
-				continue
-			}
 			baseReg, isReg := parseRegister(sym)
 			w := max(1, int(p.baseWidth))
 			subMods := tab.mods[p.subModOff : p.subModOff+uint32(p.subModLen)]
+			hasSubMod := false
 			for _, sm := range subMods {
 				ms := strings.TrimPrefix(resolveSym(sm.slot, sm.enumID), "_")
 				if ms != "" && (sm.force || ms != tab.str(sm.omitSym)) {
 					sym += "." + ms
+					hasSubMod = true
 					if ms == "64" {
 						w = max(w, 2)
 					} else if ms == "128" {
 						w = max(w, 4)
 					}
 				}
+			}
+			if !force && omitStr != "" && baseSym == omitStr && !hasUnary && !hasSubMod {
+				continue
 			}
 			if isReg && !baseReg.Sink() {
 				regs = appendWidth(regs, baseReg, w)

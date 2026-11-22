@@ -25,9 +25,6 @@ var decodeGaps = []struct {
 }
 
 func TestDecodeGaps(t *testing.T) {
-	// TODO: classify F2F.F64.F32 for sm_121a; the words above have no
-	// class (no class matches word). Remove the skip once they decode.
-	t.Skip("sm_121a decoder has no class for F2F.F64.F32 (see decodeGaps)")
 	for _, g := range decodeGaps {
 		hi, err1 := strconv.ParseUint(g.word[:16], 16, 64)
 		lo, err2 := strconv.ParseUint(g.word[16:], 16, 64)

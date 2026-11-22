@@ -151,12 +151,13 @@ func parseWideLifeRanges(listing string) (map[wideKey]wideMarks, error) {
 	out := make(map[wideKey]wideMarks)
 	var fn string
 	var cols map[int]string
+	var headerClasses []string
 	sc := bufio.NewScanner(strings.NewReader(listing))
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
 		line := sc.Text()
 		if m := wideSection.FindStringSubmatch(line); m != nil {
-			fn, cols = m[1], nil
+			fn, cols, headerClasses = m[1], nil, nil
 			continue
 		}
 		at := strings.Index(line, "//")
@@ -164,9 +165,28 @@ func parseWideLifeRanges(listing string) (map[wideKey]wideMarks, error) {
 			continue
 		}
 		table := line[at:]
+		if cols == nil && (strings.Contains(table, "GPR") || strings.Contains(table, "PRED")) {
+			headerClasses = nil
+			for _, cell := range strings.Split(table, "|") {
+				switch strings.TrimSpace(cell) {
+				case "GPR":
+					headerClasses = append(headerClasses, "R")
+				case "PRED":
+					headerClasses = append(headerClasses, "P")
+				case "UGPR":
+					headerClasses = append(headerClasses, "UR")
+				case "UPRED":
+					headerClasses = append(headerClasses, "UP")
+				}
+			}
+			continue
+		}
 		if strings.Contains(table, "#") && wideNumber.MatchString(table) && !strings.Contains(table, "GPR") && cols == nil {
 			cols = make(map[int]string)
-			classes := []string{"R", "P", "UR", "UP"}
+			classes := headerClasses
+			if len(classes) == 0 {
+				classes = []string{"R", "P", "UR", "UP"}
+			}
 			pos := at
 			for _, cell := range strings.Split(table, "|") {
 				if strings.Contains(cell, "#") && len(classes) > 0 {

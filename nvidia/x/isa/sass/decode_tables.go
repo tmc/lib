@@ -80,6 +80,7 @@ const (
 	isaPrefixDesc
 	isaPrefixTmem
 	isaPrefixCBank
+	isaPrefixCXBank
 )
 
 const (

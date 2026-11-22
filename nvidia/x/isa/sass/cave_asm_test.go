@@ -151,6 +151,9 @@ func TestCaveEncoders_SM121aGolden(t *testing.T) {
 		if mov.Lo&0xfff != 0x802 {
 			t.Errorf("MOV opcode = %#x, want 0x802", mov.Lo&0xfff)
 		}
+		if (mov.Lo>>16)&0xff != 12 {
+			t.Errorf("MOV dst = R%d, want R12", (mov.Lo>>16)&0xff)
+		}
 		if uint32(mov.Lo>>32) != 0x12345678 {
 			t.Errorf("MOV imm32 = %#x, want 0x12345678", uint32(mov.Lo>>32))
 		}
@@ -167,6 +170,29 @@ func TestCaveEncoders_SM121aGolden(t *testing.T) {
 		}
 		if atomg.Lo&0xfff != 0x9a8 {
 			t.Errorf("ATOMG opcode = %#x, want 0x9a8", atomg.Lo&0xfff)
+		}
+		if (atomg.Lo>>16)&0xff != 14 {
+			t.Errorf("ATOMG dst = R%d, want R14", (atomg.Lo>>16)&0xff)
+		}
+		if (atomg.Lo>>24)&0xff != 16 {
+			t.Errorf("ATOMG addr = R%d, want R16", (atomg.Lo>>24)&0xff)
+		}
+		if (atomg.Lo>>32)&0xff != 21 {
+			t.Errorf("ATOMG src = R%d, want R21", (atomg.Lo>>32)&0xff)
+		}
+		if atomg.Hi&0x3f != cudasass.URZNum {
+			t.Errorf("ATOMG desc = UR%d, want URZ (%d)", atomg.Hi&0x3f, cudasass.URZNum)
+		}
+
+		isetp, err := cudasass.EncodeISETP(cudasass.CmpLT, 2, 5, cudasass.RZNum, 1, true, "", noBar(13, false))
+		if err != nil {
+			t.Fatalf("EncodeISETP(pc=1): %v", err)
+		}
+		if gotPc := (isetp.Hi >> 23) & 0x7; gotPc != 1 {
+			t.Errorf("ISETP Pp (source predicate) = P%d, want P1", gotPc)
+		}
+		if gotPv := (isetp.Hi >> 20) & 0x7; gotPv != cudasass.PTNum {
+			t.Errorf("ISETP Pv = P%d, want PT (%d)", gotPv, cudasass.PTNum)
 		}
 	})
 }
