@@ -485,6 +485,41 @@ func TestGateMeasureFloor(t *testing.T) {
 	}
 }
 
+func TestReadLegacySeed(t *testing.T) {
+	const record = `{"schema":"logprob-evidence/v0","mode":"raw","sampling":{"method":"greedy","top_p":1,"seed":%s},"sequence":{"id":"case","token_ids":[1,2],"prompt_len":1},"positions":[{"pos":1,"token":2,"logprob":-1,"logprob_bits":"0xbff0000000000000"}]}`
+	for _, tc := range []struct {
+		name, input string
+		want        uint64
+		invalid     bool
+	}{
+		{name: "DS4", input: "0"},
+		{name: "legacy max", input: "18446744073709551615", want: 1<<64 - 1},
+		{name: "canonical max", input: `"18446744073709551615"`, want: 1<<64 - 1},
+		{name: "overflow", input: "18446744073709551616", invalid: true},
+		{name: "negative", input: "-1", invalid: true},
+		{name: "fraction", input: "1.2", invalid: true},
+		{name: "exponent", input: "1e2", invalid: true},
+		{name: "boolean", input: "true", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := strings.Replace(record, "%s", tc.input, 1)
+			rows, err := ReadRecords(strings.NewReader(in))
+			if tc.invalid {
+				if err == nil {
+					t.Fatalf("accepted invalid seed %s", tc.input)
+				}
+				return
+			}
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("read seed %s: %v", tc.input, err)
+			}
+			if got := rows[0].Sampling; got.Seed != tc.want || got.Method != "greedy" || got.TopP != 1 {
+				t.Fatalf("sampling = %+v, want seed %d with original method and top_p", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRecordSharedCore checks the encodings shared with receipts: big
 // integers as decimal strings, an env that is {} rather than absent,
 // "sha256:" digests in lowercase dtypes, and no host paths.

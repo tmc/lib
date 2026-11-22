@@ -84,6 +84,27 @@ type Sampling struct {
 	Seed uint64 `json:"seed,string"`
 }
 
+// UnmarshalJSON accepts the numeric seed emitted by older v0 producers.
+func (s *Sampling) UnmarshalJSON(data []byte) error {
+	type plain Sampling
+	v := struct {
+		plain
+		Seed *json.Number `json:"seed"`
+	}{plain: plain(*s)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if v.Seed != nil {
+		seed, err := strconv.ParseUint(v.Seed.String(), 10, 64)
+		if err != nil {
+			return fmt.Errorf("sampling seed: %w", err)
+		}
+		v.plain.Seed = seed
+	}
+	*s = Sampling(v.plain)
+	return nil
+}
+
 // A Mode is "raw" or "processed"; see [sample.LogProbRaw] and
 // [sample.LogProbProcessed].
 type Mode string
