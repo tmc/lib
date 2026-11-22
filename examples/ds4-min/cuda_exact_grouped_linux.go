@@ -13,10 +13,10 @@ const exactGroupedMaxRows = 5
 
 func (r *cudaRuntime) checkExactGroupedRoute() error {
 	if r == nil || r.cudaFoundation == nil || r.major != 12 || r.minor != 1 ||
-		!r.disableGraphs || r.resident.Len() == 0 || r.streamingExperts != nil ||
+		r.resident.Len() == 0 || r.streamingExperts != nil ||
 		r.phaseMark != nil || r.steering != nil || r.collectors != nil ||
 		os.Getenv("DS4_HEAD_OBSERVER_PREFIX") != "" || !r.denseArtifactMatvecEnabled() {
-		return fmt.Errorf("cuda exact grouped: requires resident GB10, aligned artifacts, direct launches and no observers or steering")
+		return fmt.Errorf("cuda exact grouped: requires resident GB10, aligned artifacts and no observers or steering")
 	}
 	return nil
 }
