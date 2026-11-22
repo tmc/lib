@@ -19,9 +19,12 @@ type SessionConfig struct {
 	KernelName     string
 	BaselineSource string
 	BaselineFiles  []BundleFile
-	Receipt        *receipt.Receipt
-	Runner         *Runner
-	Now            func() time.Time
+	// Receipt supplies optional, independently collected kernel evidence.
+	// NewSession validates and copies it. Host emulation alone produces
+	// an oracle report.
+	Receipt *receipt.Receipt
+	Runner  *Runner
+	Now     func() time.Time
 }
 
 // IterationRecord is one append-only JSONL record written to
@@ -50,11 +53,12 @@ type Iteration struct {
 
 // Session tracks a sequence of kernel candidate submissions against a fixed
 // baseline, records iterations.jsonl history, and emits deterministic txtar
-// bundles for any iteration.
+// bundles for any iteration. Construct a Session with [NewSession].
 type Session struct {
-	mu      sync.Mutex
-	cfg     SessionConfig
-	history []Iteration
+	mu          sync.Mutex
+	cfg         SessionConfig
+	history     []Iteration
+	receiptJSON []byte
 }
 
 // NewSession validates cfg and constructs a [Session].
@@ -81,7 +85,16 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 		baseFiles[i] = BundleFile{Name: f.Name, Data: append([]byte(nil), f.Data...)}
 	}
 	cfg.BaselineFiles = baseFiles
-	return &Session{cfg: cfg}, nil
+	var receiptJSON []byte
+	if cfg.Receipt != nil {
+		var err error
+		receiptJSON, err = cfg.Receipt.MarshalIndent()
+		if err != nil {
+			return nil, fmt.Errorf("cudakorrect: supplied kernel receipt: %w", err)
+		}
+		cfg.Receipt = nil
+	}
+	return &Session{cfg: cfg, receiptJSON: receiptJSON}, nil
 }
 
 // Submit evaluates candidate through the session's [Runner], records the
@@ -289,13 +302,8 @@ func (s *Session) Bundle(iterNum int) (string, []BundleFile, error) {
 		return "", nil, err
 	}
 
-	if cfg.Receipt != nil {
-		rb, err := json.MarshalIndent(cfg.Receipt, "", "  ")
-		if err != nil {
-			return "", nil, fmt.Errorf("cudakorrect: marshal receipt: %w", err)
-		}
-		rb = append(rb, '\n')
-		if err := setFile("receipt/kernelreceipt.json", rb); err != nil {
+	if len(s.receiptJSON) != 0 {
+		if err := setFile("receipt/kernelreceipt.json", bytes.Clone(s.receiptJSON)); err != nil {
 			return "", nil, err
 		}
 	}

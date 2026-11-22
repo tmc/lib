@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/cudakorrect"
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
-	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
@@ -91,12 +90,7 @@ func TestHostEmuBuggyThenFixedSession(t *testing.T) {
 			{Name: "host/saxpy_launch.go", Data: []byte("package host\n// launch saxpy<<<1, 32>>>\n")},
 			{Name: "kernel/includes/common.cuh", Data: []byte("#pragma once\n")},
 		},
-		Receipt: &receipt.Receipt{
-			Format:    receipt.FormatVersion,
-			CreatedAt: "2026-11-21T14:00:02Z",
-			Verdict:   receipt.Pass,
-			Scope:     receipt.ScopeIsolatedKernel,
-		},
+
 		Runner: &cudakorrect.Runner{HostEmu: spec},
 		Now:    clock,
 	})
@@ -193,7 +187,6 @@ func TestHostEmuBuggyThenFixedSession(t *testing.T) {
 		"diagnostics/static.json",
 		"correctness/oracle_report.json",
 		"correctness/iterations.jsonl",
-		"receipt/kernelreceipt.json",
 	}
 	for _, name := range required {
 		if _, ok := files[name]; !ok {

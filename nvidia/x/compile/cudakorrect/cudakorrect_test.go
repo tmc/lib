@@ -485,11 +485,21 @@ func TestSessionBundleAndConcurrency(t *testing.T) {
 		},
 	}
 
+	launch := receipt.LaunchContract{
+		Grid:  receipt.GridRule{Mode: receipt.GridFixed, Dims: [3]uint32{1, 1, 1}},
+		Block: [3]uint32{32, 1, 1},
+	}
 	rec := &receipt.Receipt{
-		Format:    receipt.FormatVersion,
-		CreatedAt: "2026-11-21T12:00:00Z",
-		Verdict:   receipt.Pass,
-		Scope:     receipt.ScopeIsolatedKernel,
+		Format: receipt.FormatVersion, CreatedAt: "2026-11-21T12:00:00Z",
+		Verdict: receipt.Fail, Scope: receipt.ScopeIsolatedKernel,
+		Baseline:  receipt.KernelArtifact{Kernel: "demo", Launch: launch, SHA256: receipt.DigestBytes([]byte("test baseline"))},
+		Candidate: receipt.KernelArtifact{Kernel: "demo", Launch: launch, SHA256: receipt.DigestBytes([]byte("test candidate"))},
+		Checks: []receipt.Check{{
+			Name: receipt.CheckStaticContract, Verdict: receipt.Pass, Tool: "test",
+			DefinitionDigest: receipt.DigestBytes([]byte("test check")),
+			ToolSHA256:       receipt.DigestBytes([]byte("test tool")),
+			Detail:           "synthetic check, timing unmeasured",
+		}},
 	}
 
 	sess, err := cudakorrect.NewSession(cudakorrect.SessionConfig{
@@ -563,6 +573,10 @@ func TestSessionBundleAndConcurrency(t *testing.T) {
 			t.Errorf("bundle missing %q", wantName)
 		}
 	}
+	if _, err := receipt.Parse(parsed["receipt/kernelreceipt.json"]); err != nil {
+		t.Fatalf("bundle receipt failed validation: %v", err)
+	}
+
 	if !bytes.Contains(parsed["kernel/demo.diff"], []byte("-int x = 1;")) ||
 		!bytes.Contains(parsed["kernel/demo.diff"], []byte("+int x = 2;")) {
 		t.Errorf("unexpected diff:\n%s", parsed["kernel/demo.diff"])
