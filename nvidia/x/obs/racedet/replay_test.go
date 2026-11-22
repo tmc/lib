@@ -177,6 +177,7 @@ func sortRaces(rs []Race) {
 // without __syncthreads every fixed twin races, and without stores no
 // seeded race is left.
 func TestReplayLitmus(t *testing.T) {
+	hostCompile(t)
 	cases := litmusCases()
 	r := compileReplayer(t, replaySrc)
 	for _, tt := range cases {
@@ -192,6 +193,7 @@ func TestReplayLitmus(t *testing.T) {
 	}
 	for _, mut := range replayMutants {
 		t.Run(mut.name, func(t *testing.T) {
+			t.Parallel()
 			m := compileReplayer(t, mutate(t, replaySrc, mut.old, mut.new))
 			for _, tt := range cases {
 				got := replay(t, m, tt.tr)
@@ -210,6 +212,7 @@ func TestReplayLitmus(t *testing.T) {
 // under CheckHazards and requires FromHazard's races to equal Replay's,
 // in the fields both report.
 func TestReplayMatchesHazard(t *testing.T) {
+	hostCompile(t)
 	r := compileReplayer(t, replaySrc)
 	type key struct {
 		raceKey
@@ -217,6 +220,7 @@ func TestReplayMatchesHazard(t *testing.T) {
 	}
 	for _, tt := range litmusCases() {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			hz := checkHazardRaces(t, hazardShim+hazardLitmusSrc, tt.grid,
 				hostemu.ZeroBufferArg("flag", "int", 64), hostemu.IntArg(tt.hc))
 			rp := replay(t, r, tt.tr)
@@ -235,6 +239,7 @@ func TestReplayMatchesHazard(t *testing.T) {
 }
 
 func TestReplayRefuses(t *testing.T) {
+	hostCompile(t)
 	r := compileReplayer(t, replaySrc)
 	tests := []struct {
 		name string

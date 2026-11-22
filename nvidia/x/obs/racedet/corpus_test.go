@@ -186,8 +186,10 @@ func compileCorpusDet(t *testing.T, name string, mutate int) *hostemu.DetWorker 
 // every fixed twin must race. Divergences are listed per case with each
 // engine's verdict.
 func TestCorpus(t *testing.T) {
+	hostCompile(t)
 	for _, c := range corpusCases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			src := corpusSrc(t, c.name, "")
 			for _, mutate := range []int{0, 1} {
 				w := compileCorpusDet(t, c.name, mutate)
@@ -221,6 +223,7 @@ func TestCorpus(t *testing.T) {
 // guarded kernel. The pair has no device twin: Instrument does not hook
 // bulk copies.
 func TestCorpusPrefetch(t *testing.T) {
+	hostCompile(t)
 	const n = 4
 	src := corpusSrc(t, "prefetch_host", "")
 	in := make([]byte, 4*32*(n+1))

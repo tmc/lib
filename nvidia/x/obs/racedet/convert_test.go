@@ -137,6 +137,17 @@ func checkHazardRaces(t *testing.T, src string, grid int, args ...hostemu.Arg) [
 	return out
 }
 
+// hostCompile marks a test that compiles host C++ through hostemu,
+// which takes seconds per kernel: it is skipped under -short and runs in
+// parallel with the others.
+func hostCompile(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("compiles host C++; skipped in -short mode")
+	}
+	t.Parallel()
+}
+
 func compileDet(t *testing.T, src string) *hostemu.DetWorker {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -225,21 +236,25 @@ var convertCases = []struct {
 // Peer, drops the conflict, or ignores the block must disagree with
 // FromHazard on some racy case.
 func TestConverters(t *testing.T) {
+	hostCompile(t)
 	w := compileDet(t, detShim+pairedSrc)
 	hz := make([][]raceKey, len(convertCases))
 	det := make([][]hostemu.DetHazard, len(convertCases))
-	for i, tt := range convertCases {
-		t.Run(fmt.Sprintf("case=%d/cta=%d", tt.c, tt.cta), func(t *testing.T) {
-			hz[i] = keys(hazardRaces(t, tt.c, tt.cta, tt.grid))
-			det[i] = detHazards(t, w, tt.c, tt.cta, tt.grid)
-			if !slices.Equal(hz[i], tt.want) {
-				t.Errorf("FromHazard races %v, want %v", hz[i], tt.want)
-			}
-			if got := keys(fromDetAll(t, det[i], FromDet)); !slices.Equal(got, tt.want) {
-				t.Errorf("FromDet races %v, want %v", got, tt.want)
-			}
-		})
-	}
+	t.Run("cases", func(t *testing.T) {
+		for i, tt := range convertCases {
+			t.Run(fmt.Sprintf("case=%d/cta=%d", tt.c, tt.cta), func(t *testing.T) {
+				t.Parallel()
+				hz[i] = keys(hazardRaces(t, tt.c, tt.cta, tt.grid))
+				det[i] = detHazards(t, w, tt.c, tt.cta, tt.grid)
+				if !slices.Equal(hz[i], tt.want) {
+					t.Errorf("FromHazard races %v, want %v", hz[i], tt.want)
+				}
+				if got := keys(fromDetAll(t, det[i], FromDet)); !slices.Equal(got, tt.want) {
+					t.Errorf("FromDet races %v, want %v", got, tt.want)
+				}
+			})
+		}
+	})
 	if t.Failed() {
 		return
 	}
