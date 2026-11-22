@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -213,5 +214,63 @@ func TestPromptBoundary(t *testing.T) {
 	var out bytes.Buffer
 	if pass, err := run([]string{"rescore", ref, ref}, &out); err != nil || !pass {
 		t.Errorf("rescore of prompt-ref.jsonl with itself: pass=%v err=%v", pass, err)
+	}
+}
+
+// TestSupportMismatch is the regression for a scored position flagged
+// support-mismatch: testdata/support-mismatch.jsonl differs from
+// prompt-ref.jsonl only in that flag. The row stays in the output, but
+// no scored comparison passes with it, in either record, and calibrate
+// refuses it as a baseline.
+func TestSupportMismatch(t *testing.T) {
+	ref, bad := filepath.Join("testdata", "prompt-ref.jsonl"), filepath.Join("testdata", "support-mismatch.jsonl")
+	for _, args := range [][]string{
+		{"rescore", ref, bad},
+		{"rescore", bad, ref},
+		{"zerodiff", ref, bad},
+		{"firstdiv", ref, bad},
+		{"split3", ref, ref, bad},
+		{"split3", bad, ref, ref},
+	} {
+		var out bytes.Buffer
+		pass, err := run(args, &out)
+		if err != nil || pass {
+			t.Errorf("%v: pass=%v err=%v, want a failing verdict", args, pass, err)
+			continue
+		}
+		if !strings.Contains(out.String(), `"flagged": [`) {
+			t.Errorf("%v: output does not list the flagged row:\n%s", args, out.String())
+		}
+	}
+
+	var out bytes.Buffer
+	if _, err := run([]string{"rescore", ref, bad}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Tolerance struct{ Pass bool }
+		Exact     struct{ Pass bool }
+		Counts    struct{ Exact, Flagged int }
+		Reading   string
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Tolerance.Pass || res.Exact.Pass || res.Counts.Exact != 1 || res.Counts.Flagged != 1 || !strings.HasPrefix(res.Reading, "not qualified") {
+		t.Errorf("rescore of the flagged row: %+v, want both verdicts failed, the row counted exact and flagged, and a not-qualified reading", res)
+	}
+
+	gate := filepath.Join(t.TempDir(), "gate.json")
+	for _, args := range [][]string{
+		{"calibrate", "-o", gate, ref, bad},
+		{"calibrate", "-o", gate, ref, ref, ref, bad},
+	} {
+		pass, err := run(args, io.Discard)
+		if err == nil || pass || !strings.Contains(err.Error(), "support-mismatch") {
+			t.Errorf("%v: pass=%v err=%v, want a support-mismatch refusal", args, pass, err)
+		}
+		if _, err := os.Stat(gate); err == nil {
+			t.Errorf("%v wrote a gate", args)
+		}
 	}
 }

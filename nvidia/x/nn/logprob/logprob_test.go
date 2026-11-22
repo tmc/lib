@@ -533,3 +533,44 @@ func TestRecordSharedCore(t *testing.T) {
 		}
 	}
 }
+
+func TestFlaggedNotAdmitted(t *testing.T) {
+	const vocab = 50
+	tokens := toySequence(20, vocab, 3)
+	rows := toyModel(tokens, vocab, 0)
+	ref := toyRecord(t, "ref", tokens, rows, vocab, "raw", Sampling{})
+	got := toyRecord(t, "got", tokens, rows, vocab, "raw", Sampling{})
+	got.Pos[4].Flags = []string{FlagSupportMismatch}
+	a, err := Align(ref, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(a.Flagged, []int{got.Pos[4].Pos}) || len(a.Pairs) != len(ref.Pos) {
+		t.Fatalf("Flagged = %v with %d pairs, want [%d] with the row kept", a.Flagged, len(a.Pairs), got.Pos[4].Pos)
+	}
+	if z := ZeroDiff(a); z.Pass || z.Exact != z.N || len(z.Flagged) != 1 {
+		t.Errorf("ZeroDiff = %+v, want every row exact and a failure for the flag", z)
+	}
+	aa, _ := Align(ref, ref)
+	g, err := Calibrate(aa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := g.Check(a)
+	if err != nil || r.Pass || len(r.Flagged) != 1 || !strings.HasPrefix(r.Reading(g), "not qualified") {
+		t.Errorf("Check = %+v (%v), reading %q, want a not-qualified failure", r, err, r.Reading(g))
+	}
+	if _, err := Calibrate(a); err == nil {
+		t.Error("Calibrate admits a flagged A/A baseline")
+	}
+	if _, err := Calibrate(aa, a); err == nil {
+		t.Error("Calibrate admits a flagged null replicate")
+	}
+	if _, err := g.Power("planted", a); err == nil {
+		t.Error("Power counts a flagged comparison as a detection")
+	}
+	s, err := Split3(got, ref, ref, 0, 0)
+	if err != nil || !slices.Equal(s.Flagged, a.Flagged) {
+		t.Errorf("Split3 flagged %v (%v), want %v", s.Flagged, err, a.Flagged)
+	}
+}

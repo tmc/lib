@@ -5,6 +5,7 @@ package logprob
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // A Split3Row is one token of a three-way split.
@@ -32,6 +33,9 @@ type Split3Row struct {
 type Split3Result struct {
 	Rows    []Split3Row `json:"rows"`
 	Missing []int       `json:"missing,omitempty"`
+	// Flagged lists the positions any of the three records flags
+	// [FlagSupportMismatch].
+	Flagged []int `json:"flagged,omitempty"`
 	// Summaries of |RefPrefill|, |PrefillDecode| and each k3.
 	RefPrefill      Summary `json:"ref_prefill"`
 	PrefillDecode   Summary `json:"prefill_decode"`
@@ -61,6 +65,7 @@ func Split3(ref, prefill, decode *Record, prefillThreshold, decodeThreshold floa
 	res := &Split3Result{Classes: map[string]int{}}
 	res.Missing = append(res.Missing, rp.Missing...)
 	res.Missing = append(res.Missing, pd.Missing...)
+	res.Flagged = sortedInts(append(slices.Clone(rp.Flagged), pd.Flagged...))
 	dec := make(map[int]Position, len(pd.Pairs))
 	for _, p := range pd.Pairs {
 		dec[p.Pos] = p.Got
@@ -108,4 +113,9 @@ func Split3(ref, prefill, decode *Record, prefillThreshold, decodeThreshold floa
 	res.K3PrefillDecode = Summarize(d, pos, 0)
 	res.K3RefDecode = Summarize(e, pos, 0)
 	return res, nil
+}
+
+func sortedInts(s []int) []int {
+	slices.Sort(s)
+	return slices.Compact(s)
 }

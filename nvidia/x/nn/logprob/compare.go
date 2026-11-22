@@ -13,6 +13,14 @@ import (
 	"sort"
 )
 
+// FlagSupportMismatch flags a position whose recorder found the support
+// the sampler reported differs from the support the score was taken
+// over, or found no report: its score may be of another distribution.
+// Such a position stays in every comparison for diagnosis, but no
+// comparison containing one passes, and no gate is calibrated or
+// measured on one.
+const FlagSupportMismatch = "support-mismatch"
+
 // A Pair is one position scored in two records.
 type Pair struct {
 	Pos   int
@@ -41,7 +49,13 @@ type Aligned struct {
 	Unverified int
 	// Inputs lists the [InputDigest] of each compared sequence.
 	Inputs []string
+	// Flagged lists the paired positions either record flags
+	// [FlagSupportMismatch]. Every comparison fails while it is
+	// non-empty.
+	Flagged []int
 }
+
+func unadmitted(p Position) bool { return slices.Contains(p.Flags, FlagSupportMismatch) }
 
 // InputDigest returns the digest of a sequence's input, its prompt
 // tokens: two records of one prompt have the same input whatever their
@@ -101,6 +115,9 @@ func Align(ref, got *Record) (*Aligned, error) {
 		default:
 			r, g := ref.Pos[i], got.Pos[j]
 			a.Pairs = append(a.Pairs, Pair{Pos: r.Pos, Token: r.Token, Ref: r, Got: g})
+			if unadmitted(r) || unadmitted(g) {
+				a.Flagged = append(a.Flagged, r.Pos)
+			}
 			i++
 			j++
 		}
@@ -130,6 +147,9 @@ type ZeroResult struct {
 	Unequal int   `json:"unequal"`
 	First   int   `json:"first"` // first unequal position, -1 if none
 	Missing []int `json:"missing,omitempty"`
+	// Flagged lists the positions flagged [FlagSupportMismatch]; they
+	// are counted above but fail the comparison.
+	Flagged []int `json:"flagged,omitempty"`
 	Pass    bool  `json:"pass"`
 }
 
@@ -137,7 +157,7 @@ type ZeroResult struct {
 // bits in both records. It is a diagnostic for paths that should be
 // identical, never a tolerance.
 func ZeroDiff(a *Aligned) ZeroResult {
-	r := ZeroResult{N: len(a.Pairs), First: -1, Missing: a.Missing}
+	r := ZeroResult{N: len(a.Pairs), First: -1, Missing: a.Missing, Flagged: a.Flagged}
 	for _, p := range a.Pairs {
 		if p.Ref.Bits != p.Got.Bits {
 			if r.First < 0 {
@@ -147,7 +167,7 @@ func ZeroDiff(a *Aligned) ZeroResult {
 		}
 	}
 	r.Exact = r.N - r.Unequal
-	r.Pass = r.Unequal == 0 && len(r.Missing) == 0 && r.N > 0
+	r.Pass = r.Unequal == 0 && len(r.Missing) == 0 && len(r.Flagged) == 0 && r.N > 0
 	return r
 }
 
@@ -313,6 +333,9 @@ func baseline(a *Aligned, threshold float64) (Summary, error) {
 	if len(a.Missing) > 0 {
 		return Summary{}, fmt.Errorf("missing positions %v", a.Missing)
 	}
+	if len(a.Flagged) > 0 {
+		return Summary{}, fmt.Errorf("positions %v flagged %s", a.Flagged, FlagSupportMismatch)
+	}
 	if len(a.Pairs) == 0 {
 		return Summary{}, errors.New("no positions")
 	}
@@ -328,34 +351,47 @@ func baseline(a *Aligned, threshold float64) (Summary, error) {
 type Result struct {
 	Summary Summary `json:"summary"`
 	Missing []int   `json:"missing,omitempty"`
-	Pass    bool    `json:"pass"`
+	// Flagged lists the positions flagged [FlagSupportMismatch]; they
+	// are summarized above but fail the comparison.
+	Flagged []int `json:"flagged,omitempty"`
+	Pass    bool  `json:"pass"`
 }
 
-// Check applies g to a. It fails when a position is missing or more
-// than AllowedOver differences are over the threshold.
+// Reading returns g's reading of r: what r's verdict means.
+func (r Result) Reading(g Gate) string {
+	if len(r.Flagged) > 0 {
+		return fmt.Sprintf("not qualified: %d positions flagged %s, so the scores compared are not admissible evidence", len(r.Flagged), FlagSupportMismatch)
+	}
+	return g.Reading()
+}
+
+// Check applies g to a. It fails when a position is missing or flagged,
+// or more than AllowedOver differences are over the threshold.
 func (g Gate) Check(a *Aligned) (Result, error) {
 	if len(a.Pairs)+len(a.Missing) != g.N {
 		return Result{}, fmt.Errorf("gate calibrated at N=%d, comparison has N=%d", g.N, len(a.Pairs)+len(a.Missing))
 	}
 	v, pos := a.AbsDeltas()
 	s := Summarize(v, pos, g.Threshold)
-	return Result{Summary: s, Missing: a.Missing, Pass: len(a.Missing) == 0 && s.Over <= g.AllowedOver}, nil
+	return Result{Summary: s, Missing: a.Missing, Flagged: a.Flagged, Pass: len(a.Missing) == 0 && len(a.Flagged) == 0 && s.Over <= g.AllowedOver}, nil
 }
 
 // Counts splits a gated comparison's positions three ways, never merged:
 // bit-identical, different but within the gate, and failing (over the
-// threshold, or missing).
+// threshold, or missing). Flagged counts the positions flagged
+// [FlagSupportMismatch], which are also in one of the three.
 type Counts struct {
 	Exact         int `json:"exact"`
 	PassTolerance int `json:"pass_tolerance"`
 	Fail          int `json:"fail"`
+	Flagged       int `json:"flagged"`
 }
 
 // CountsOf returns the counts of a comparison checked as r with exact
 // result z.
 func CountsOf(z ZeroResult, r Result) Counts {
 	fail := r.Summary.Over + len(r.Missing)
-	return Counts{Exact: z.Exact, PassTolerance: z.N - z.Exact - r.Summary.Over, Fail: fail}
+	return Counts{Exact: z.Exact, PassTolerance: z.N - z.Exact - r.Summary.Over, Fail: fail, Flagged: len(r.Flagged)}
 }
 
 // Power is the outcome of checking a gate against a planted error.
@@ -366,8 +402,13 @@ type Power struct {
 }
 
 // Power checks g against a comparison with a known planted error. A gate
-// that passes it has no power to detect that error.
+// that passes it has no power to detect that error. A comparison with
+// flagged positions is an error: it would fail for the flags, not the
+// planted error.
 func (g Gate) Power(planted string, a *Aligned) (Power, error) {
+	if len(a.Flagged) > 0 {
+		return Power{}, fmt.Errorf("positions %v flagged %s", a.Flagged, FlagSupportMismatch)
+	}
 	r, err := g.Check(a)
 	if err != nil {
 		return Power{}, err

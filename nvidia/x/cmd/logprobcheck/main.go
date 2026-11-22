@@ -104,9 +104,11 @@ func run(args []string, stdout io.Writer) (bool, error) {
 			Gate      logprob.Gate       `json:"gate"`
 			// WeightsUnverified counts record pairs without both digests.
 			WeightsUnverified int `json:"weights_unverified"`
-			// Reading is what a PASS means at the gate's detection power.
+			// Reading is what the verdict means: not qualified when a
+			// position is flagged, else what a PASS means at the gate's
+			// detection power.
 			Reading string `json:"reading"`
-		}{res, z, logprob.CountsOf(z, res), gate, a.Unverified, gate.Reading()}, res.Pass)
+		}{res, z, logprob.CountsOf(z, res), gate, a.Unverified, res.Reading(gate)}, res.Pass)
 	case "zerodiff":
 		if len(files) != 2 {
 			return false, errUsage
@@ -128,6 +130,7 @@ func run(args []string, stdout io.Writer) (bool, error) {
 		type entry struct {
 			Record   int    `json:"record"`
 			Sequence string `json:"sequence,omitempty"`
+			Flagged  []int  `json:"flagged,omitempty"`
 			logprob.FirstDivResult
 		}
 		var out []entry
@@ -138,8 +141,8 @@ func run(args []string, stdout io.Writer) (bool, error) {
 				return false, fmt.Errorf("record %d: %w", i, err)
 			}
 			fd := logprob.FirstDiv(a, *threshold)
-			pass = pass && fd.Pattern == "none"
-			out = append(out, entry{i, refs[i].Sequence.ID, fd})
+			pass = pass && fd.Pattern == "none" && len(a.Flagged) == 0
+			out = append(out, entry{i, refs[i].Sequence.ID, a.Flagged, fd})
 		}
 		return report(out, pass)
 	case "split3":
@@ -163,7 +166,7 @@ func run(args []string, stdout io.Writer) (bool, error) {
 			if err != nil {
 				return false, fmt.Errorf("record %d: %w", i, err)
 			}
-			pass = pass && len(r.Missing) == 0 && r.Classes["agree"] == len(r.Rows)
+			pass = pass && len(r.Missing) == 0 && len(r.Flagged) == 0 && r.Classes["agree"] == len(r.Rows)
 			results = append(results, r)
 		}
 		return report(results, pass)
@@ -296,6 +299,9 @@ func alignFiles(refName, gotName string) (*logprob.Aligned, error) {
 		}
 		for _, m := range a.Missing {
 			all.Missing = append(all.Missing, m+off)
+		}
+		for _, f := range a.Flagged {
+			all.Flagged = append(all.Flagged, f+off)
 		}
 		all.Unverified += a.Unverified
 		all.Inputs = append(all.Inputs, a.Inputs...)
