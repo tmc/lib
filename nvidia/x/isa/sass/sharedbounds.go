@@ -153,7 +153,8 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 // otherwise a mask and(X, M) is taken to range over [0, M].
 //
 // An access is in bounds if every thread's address, over every
-// threadIdx.x below blockDim.x, stays in [0, lim.Bytes). It is out of
+// threadIdx.x below blockDim.x, stays in [0, lim.Bytes). Threads that
+// definitely exit at a dominating EXIT are excluded. It is out of
 // bounds only if a thread that exists in every launch the limit allows
 // runs it and starts at or past lim.Bytes - width: its block is on every
 // path from the entry to an exit, nothing earlier in the block can leave,
@@ -196,11 +197,39 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if lim.BlockX > 0 {
 		exist = int64(lim.BlockX) - 1
 	}
+	exitCond := make(map[int]pcond)
+	for b, block := range g.Blocks {
+		last := len(block.Instructions) - 1
+		inst := block.Instructions[last]
+		always, never := guard(inst.Predicate)
+		if !f.seen[b] || always || never || BaseOpcode(inst.Opcode) != "EXIT" {
+			continue
+		}
+		f.each(b, func(i int, inst Instruction, c *instCtx) {
+			if i != last {
+				return
+			}
+			if cond, ok := c.guardCond(inst.Predicate); ok {
+				exitCond[b] = cond
+			}
+		})
+	}
+	var dominators []int
+	if len(exitCond) > 0 {
+		dominators = g.Dominators()
+	}
 	const top = 1 << windowBits
 	var out []SharedAccess
 	for b := range g.Blocks {
 		if !f.seen[b] {
 			continue
+		}
+		var precedingExits []pcond
+		for x := b; len(dominators) > 0 && x != 0; {
+			x = dominators[x]
+			if cond, ok := exitCond[x]; ok {
+				precedingExits = append(precedingExits, cond)
+			}
 		}
 		all := f.postDominates(b, 0)
 		f.each(b, func(i int, inst Instruction, c *instCtx) {
@@ -229,11 +258,17 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 				return
 			}
 			if _, exact := evalTidMasked(addr, 0); exact {
-				// Only the threads whose guard holds run the access,
-				// when the guard is known.
+				// An exit or guard can exclude a lane only when its outcome
+				// is known for that lane.
 				cond, known := c.guardCond(inst.Predicate)
 				lo, hi = 1<<62, -1<<62
+			threads:
 				for t := range maxX {
+					for _, exit := range precedingExits {
+						if taken, ok := exit.eval(t); ok && taken {
+							continue threads
+						}
+					}
 					if known {
 						if run, ok := cond.eval(t); ok && !run {
 							continue

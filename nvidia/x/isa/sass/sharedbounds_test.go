@@ -164,6 +164,34 @@ func TestCheckSharedBounds(t *testing.T) {
         /*0050*/                   EXIT ;
 `,
 			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedInBounds},
+		},
+		{
+			name: "exit with alternate path",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GE.U32.AND P1, PT, R0, 0x3e9, PT ;
+        /*0020*/               @P1 BRA 0x50 ;
+        /*0030*/                   ISETP.GE.U32.AND P0, PT, R0, 0x3e8, PT ;
+        /*0040*/               @P0 EXIT ;
+        /*0050*/                   SHF.L.U32 R2, R0, 0x2, RZ ;
+        /*0060*/                   STS [R2+0x400], R3 ;
+        /*0070*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
+			name: "exit off by one",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GT.U32.AND P0, PT, R0, 0x3e8, PT ;
+        /*0020*/               @P0 EXIT ;
+        /*0030*/                   SHF.L.U32 R2, R0, 0x2, RZ ;
+        /*0040*/                   STS [R2+0x400], R3 ;
+        /*0050*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
 			want: []sass.SharedVerdict{sass.SharedUnknown},
 		},
 		{
