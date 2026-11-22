@@ -25,8 +25,8 @@ type lspDiagnosticsOutput struct {
 
 type lspPosInput struct {
 	Path string `json:"path"`
-	Line int    `json:"line"`
-	Col  int    `json:"col"`
+	Line int    `json:"line" jsonschema:"0-based LSP line"`
+	Col  int    `json:"col" jsonschema:"0-based LSP column"`
 }
 
 type lspHoverOutput struct {
@@ -76,6 +76,11 @@ type lspProfileAdviseOutput struct {
 
 func (h *harness) registerLSPTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
+		Name:        "lsp_link_artifacts",
+		Description: "Register explicit SHA-256 provenance between two workspace artifacts. Use VFS paths and digests from vfs_list.",
+	}, h.handleLSPLinkArtifacts)
+
+	mcp.AddTool(s, &mcp.Tool{
 		Name:        "lsp_diagnostics",
 		Description: "Return cudalsp diagnostics for a virtual path (or all open workspace paths when path is empty) across Go, CUDA, TileIR, PTX, SASS, and cudaprof/advise.",
 	}, h.handleLSPDiagnostics)
@@ -101,7 +106,7 @@ func (h *harness) handleLSPDiagnostics(_ context.Context, _ *mcp.CallToolRequest
 	defer h.mu.Unlock()
 
 	snap := h.engine.Snapshot()
-	out := collectDiagnostics(snap, q.Path)
+	out := collectDiagnostics(snap, h.vfs.Rev(), q.Path)
 	if q.Path != "" {
 		uri := vfsURI(q.Path)
 		if snap.Document(uri) == nil {
@@ -111,9 +116,9 @@ func (h *harness) handleLSPDiagnostics(_ context.Context, _ *mcp.CallToolRequest
 	return toolJSON(out, false, nil)
 }
 
-func collectDiagnostics(snap *cudalsp.Snapshot, filterPath string) lspDiagnosticsOutput {
+func collectDiagnostics(snap *cudalsp.Snapshot, rev uint64, filterPath string) lspDiagnosticsOutput {
 	out := lspDiagnosticsOutput{
-		Rev:               snap.Rev,
+		Rev:               rev,
 		DiagnosticsByPath: make(map[string][]cudalsp.Diagnostic),
 	}
 	var uris []string
@@ -299,4 +304,37 @@ func adviseEvidenceClass(item advise.Item) string {
 	default:
 		return "unread"
 	}
+}
+
+type lspLinkInput struct {
+	FromPath   string `json:"from_path"`
+	FromDigest string `json:"from_digest"`
+	ToPath     string `json:"to_path"`
+	ToDigest   string `json:"to_digest"`
+	Kind       string `json:"kind"`
+	Entry      string `json:"entry,omitempty"`
+	Provenance string `json:"provenance"`
+}
+
+func (h *harness) handleLSPLinkArtifacts(_ context.Context, _ *mcp.CallToolRequest, q lspLinkInput) (*mcp.CallToolResult, any, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, side := range []struct{ path, digest string }{{q.FromPath, q.FromDigest}, {q.ToPath, q.ToDigest}} {
+		file, err := h.vfs.Read(side.path, 0, 0)
+		if err != nil {
+			return toolJSON(nil, true, err)
+		}
+		if !strings.EqualFold(file.SHA256, side.digest) {
+			return toolJSON(nil, true, fmt.Errorf("digest does not match workspace file %q", side.path))
+		}
+	}
+	_, err := h.engine.LinkArtifacts(cudalsp.ProvenanceLink{
+		FromURI: vfsURI(q.FromPath), FromDigest: q.FromDigest,
+		ToURI: vfsURI(q.ToPath), ToDigest: q.ToDigest,
+		Kind: q.Kind, Entry: q.Entry, Provenance: q.Provenance,
+	})
+	if err != nil {
+		return toolJSON(nil, true, err)
+	}
+	return toolJSON(map[string]uint64{"rev": h.vfs.Rev()}, false, nil)
 }

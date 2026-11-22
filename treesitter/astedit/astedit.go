@@ -55,7 +55,7 @@ func canonicalLanguage(lang string) (string, error) {
 	case "go", "golang":
 		return "go", nil
 	default:
-		return "", fmt.Errorf("astedit: language %q: %w", lang, ErrUnsupportedLanguage)
+		return "", fmt.Errorf("language %q: %w", lang, ErrUnsupportedLanguage)
 	}
 }
 
@@ -88,11 +88,11 @@ func (defaultLoader) LoadLanguage(name string) (*treesitter.Language, error) {
 		return nil, err
 	}
 	if err := ensureLibrary(); err != nil {
-		return nil, fmt.Errorf("astedit: load %s: %w: %w", canon, ErrUnavailable, err)
+		return nil, fmt.Errorf("load %s: %w: %w", canon, ErrUnavailable, err)
 	}
 	lang, err := treesitter.FindLanguage(canon)
 	if err != nil {
-		return nil, fmt.Errorf("astedit: load %s grammar: %w: %w", canon, ErrUnavailable, err)
+		return nil, fmt.Errorf("load %s grammar: %w: %w", canon, ErrUnavailable, err)
 	}
 	return lang, nil
 }
@@ -231,6 +231,7 @@ const (
 	InsertAfterNode   EditOp = "insert_after_node"
 	ReplaceSymbolBody EditOp = "replace_symbol_body"
 	ReplaceQueryMatch EditOp = "replace_query_match"
+	ReplaceText       EditOp = "replace_text"
 	ReplaceLines      EditOp = "replace_lines"
 )
 
@@ -257,8 +258,8 @@ type Edit struct {
 	ExpectMatches int `json:"expect_matches,omitempty"`
 
 	// StartLine and EndLine are 1-based inclusive line numbers for ReplaceLines.
-	StartLine int `json:"start_line,omitempty"`
-	EndLine   int `json:"end_line,omitempty"`
+	StartLine int `json:"start_line,omitempty" jsonschema:"1-based inclusive line for replace_lines"`
+	EndLine   int `json:"end_line,omitempty" jsonschema:"1-based inclusive line for replace_lines"`
 
 	// ExpectedOld anchors ReplaceLines against the current lines and, when
 	// non-empty on replacement ops, verifies the existing target text.
@@ -350,20 +351,20 @@ func (e *Editor) parse(lang string, src []byte) (string, *treesitter.Language, *
 		return "", nil, nil, nil, err
 	}
 	if tsLang == nil {
-		return "", nil, nil, nil, fmt.Errorf("astedit: load %s: %w: nil language", canon, ErrUnavailable)
+		return "", nil, nil, nil, fmt.Errorf("load %s: %w: nil language", canon, ErrUnavailable)
 	}
 	p, err := treesitter.NewParser()
 	if err != nil {
-		return "", nil, nil, nil, fmt.Errorf("astedit: new parser: %w: %w", ErrUnavailable, err)
+		return "", nil, nil, nil, fmt.Errorf("new parser: %w: %w", ErrUnavailable, err)
 	}
 	if err := p.SetLanguage(tsLang); err != nil {
 		p.Close()
-		return "", nil, nil, nil, fmt.Errorf("astedit: set language %s: %w", canon, err)
+		return "", nil, nil, nil, fmt.Errorf("set language %s: %w", canon, err)
 	}
 	tree, err := p.Parse(src, nil)
 	if err != nil {
 		p.Close()
-		return "", nil, nil, nil, fmt.Errorf("astedit: parse %s: %w", canon, err)
+		return "", nil, nil, nil, fmt.Errorf("parse %s: %w", canon, err)
 	}
 	return canon, tsLang, p, tree, nil
 }
@@ -654,7 +655,7 @@ func (e *Editor) QueryOutline(lang string, src []byte, query string, maxMatches 
 
 	q, err := treesitter.NewQuery(tsLang, query)
 	if err != nil {
-		return nil, fmt.Errorf("astedit: compile query: %w", err)
+		return nil, fmt.Errorf("compile query: %w", err)
 	}
 	defer q.Close()
 
@@ -710,7 +711,7 @@ func (e *Editor) ReadSymbol(lang string, src []byte, symbol string, part string)
 	if normPart == "body" {
 		body := symbolBodyNode(canon, target)
 		if body.IsNull() {
-			return SymbolSlice{}, fmt.Errorf("astedit: symbol %q: %w", symbol, ErrNoBody)
+			return SymbolSlice{}, fmt.Errorf("symbol %q: %w", symbol, ErrNoBody)
 		}
 		node = body
 	}
@@ -729,7 +730,7 @@ func normalizePart(part string) (string, error) {
 	case "body":
 		return "body", nil
 	default:
-		return "", fmt.Errorf("astedit: invalid symbol part %q (want whole or body)", part)
+		return "", fmt.Errorf("invalid symbol part %q (want whole or body)", part)
 	}
 }
 
@@ -820,7 +821,7 @@ func findSymbolNode(lang string, root treesitter.Node, symbol string) (treesitte
 	walk(root, true)
 
 	if len(cands) == 0 {
-		return treesitter.Node{}, fmt.Errorf("astedit: symbol %q: %w", symbol, ErrSymbolNotFound)
+		return treesitter.Node{}, fmt.Errorf("symbol %q: %w", symbol, ErrSymbolNotFound)
 	}
 	// Prefer exact matches over unqualified matches.
 	if exact := filterCandidates(cands, func(c symbolCandidate) bool { return c.exact }); len(exact) > 0 {
@@ -831,7 +832,7 @@ func findSymbolNode(lang string, root treesitter.Node, symbol string) (treesitte
 		cands = defs
 	}
 	if len(cands) > 1 {
-		return treesitter.Node{}, fmt.Errorf("astedit: symbol %q matched %d definitions: %w", symbol, len(cands), ErrAmbiguousSymbol)
+		return treesitter.Node{}, fmt.Errorf("symbol %q matched %d definitions: %w", symbol, len(cands), ErrAmbiguousSymbol)
 	}
 	return cands[0].node, nil
 }
@@ -917,7 +918,7 @@ func (e *Editor) Apply(lang string, src []byte, edits []Edit, opts ApplyOptions)
 		gate = GateStrict
 	}
 	if gate != GateStrict && gate != GateWarn && gate != GateOff {
-		return ApplyResult{}, fmt.Errorf("astedit: invalid syntax gate %q", gate)
+		return ApplyResult{}, fmt.Errorf("invalid syntax gate %q", gate)
 	}
 
 	oldErrors := collectSyntaxErrors(oldTree)
@@ -935,7 +936,7 @@ func (e *Editor) Apply(lang string, src []byte, edits []Edit, opts ApplyOptions)
 	for i, ed := range edits {
 		s, err := resolveEdit(canon, tsLang, root, src, ed, i)
 		if err != nil {
-			return ApplyResult{}, fmt.Errorf("astedit: edit[%d] (%s): %w", i, ed.Op, err)
+			return ApplyResult{}, fmt.Errorf("edit[%d] (%s): %w", i, ed.Op, err)
 		}
 		spans = append(spans, s...)
 	}
@@ -954,7 +955,7 @@ func (e *Editor) Apply(lang string, src []byte, edits []Edit, opts ApplyOptions)
 		prev, cur := spans[i-1], spans[i]
 		sameZeroWidth := prev.start == prev.end && cur.start == cur.end && prev.start == cur.start
 		if sameZeroWidth || prev.end > cur.start {
-			return ApplyResult{}, fmt.Errorf("astedit: edits %d [%d:%d] and %d [%d:%d]: %w",
+			return ApplyResult{}, fmt.Errorf("edits %d [%d:%d] and %d [%d:%d]: %w",
 				prev.editIndex, prev.start, prev.end, cur.editIndex, cur.start, cur.end, ErrOverlappingEdits)
 		}
 	}
@@ -988,7 +989,7 @@ func (e *Editor) Apply(lang string, src []byte, edits []Edit, opts ApplyOptions)
 
 	newTree, err := p.Parse(newSrc, oldTree)
 	if err != nil {
-		return ApplyResult{}, fmt.Errorf("astedit: incremental reparse %s: %w", canon, err)
+		return ApplyResult{}, fmt.Errorf("incremental reparse %s: %w", canon, err)
 	}
 	defer newTree.Close()
 
@@ -1006,7 +1007,7 @@ func (e *Editor) Apply(lang string, src []byte, edits []Edit, opts ApplyOptions)
 			ChangedRanges: changed,
 			SyntaxErrors:  newErrors,
 			Diff:          diff,
-		}, fmt.Errorf("astedit: %d syntax error(s) after edit: %w", len(newErrors), ErrSyntaxError)
+		}, fmt.Errorf("%d syntax error(s) after edit: %w", len(newErrors), ErrSyntaxError)
 	}
 
 	return ApplyResult{
@@ -1102,6 +1103,17 @@ func resolveEdit(lang string, tsLang *treesitter.Language, root treesitter.Node,
 		}
 		return spans, nil
 
+	case ReplaceText:
+		ranges, err := TextMatches(src, ed.ExpectedOld, ed.ExpectMatches)
+		if err != nil {
+			return nil, err
+		}
+		spans := make([]resolvedSpan, 0, len(ranges))
+		for _, r := range ranges {
+			spans = append(spans, resolvedSpan{start: r[0], end: r[1], newText: ed.NewText, editIndex: idx})
+		}
+		return spans, nil
+
 	case ReplaceLines:
 		start, end, err := resolveLineRange(src, ed.StartLine, ed.EndLine, ed.ExpectedOld)
 		if err != nil {
@@ -1112,6 +1124,32 @@ func resolveEdit(lang string, tsLang *treesitter.Language, root treesitter.Node,
 	default:
 		return nil, fmt.Errorf("unknown edit op %q", ed.Op)
 	}
+}
+
+// TextMatches returns non-overlapping byte ranges for exactly count literal
+// matches. A zero count defaults to one.
+func TextMatches(src []byte, old string, count int) ([][2]int, error) {
+	if old == "" || count < 0 {
+		return nil, fmt.Errorf("replace_text requires non-empty expected_old and nonnegative expect_matches")
+	}
+	if count == 0 {
+		count = 1
+	}
+	needle := []byte(old)
+	var ranges [][2]int
+	for offset := 0; offset < len(src); {
+		i := bytes.Index(src[offset:], needle)
+		if i < 0 {
+			break
+		}
+		start := offset + i
+		offset = start + len(needle)
+		ranges = append(ranges, [2]int{start, offset})
+	}
+	if len(ranges) != count {
+		return nil, fmt.Errorf("matched %d, want %d: %w", len(ranges), count, ErrMatchCountMismatch)
+	}
+	return ranges, nil
 }
 
 func resolveLineRange(src []byte, startLine, endLine int, expectedOld string) (int, int, error) {

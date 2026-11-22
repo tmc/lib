@@ -616,3 +616,40 @@ func TestAttachProfileValidationAndProvenance(t *testing.T) {
 		}
 	}
 }
+
+func TestSemanticTokensDoNotOverlap(t *testing.T) {
+	tests := []struct {
+		uri  string
+		text string
+	}{
+		{"file:///test.go", "package main\nfunc main() {} // comment"},
+		{"file:///test.cu", "__global__ void k() {} // comment"},
+		{"file:///test.tileir", "cuda_tile.module @m {\n cuda_tile.entry @k(%p: !cuda_tile.ptr<f32>) {\n cuda_tile.return\n }\n}"},
+		{"file:///test.ptx", ".version 8.0\n.target sm_90\n.address_size 64\n.visible .entry k() {\n mov.u32 %r1, %tid.x;\n ret;\n}"},
+		{"file:///test.sass", ".text.k:\n /*0000*/ @P0 MOV R1, R2 ;"},
+		{"file:///test.cudaprof.json", "{}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.uri, func(t *testing.T) {
+			snap := NewEngine(EngineOptions{}).OpenDocument(tt.uri, "", 1, tt.text)
+			data := snap.SemanticTokens(tt.uri).Data
+			if len(data)%5 != 0 {
+				t.Fatalf("incomplete token: %v", data)
+			}
+			if !strings.HasSuffix(tt.uri, ".json") && len(data) == 0 {
+				t.Fatal("expected at least one token")
+			}
+			var start, end uint32
+			for i := 0; i < len(data); i += 5 {
+				if data[i] != 0 {
+					start, end = 0, 0
+				}
+				start += data[i+1]
+				if start < end || data[i+2] == 0 {
+					t.Fatalf("invalid token at index %d: start=%d previous end=%d data=%v", i/5, start, end, data)
+				}
+				end = start + data[i+2]
+			}
+		})
+	}
+}

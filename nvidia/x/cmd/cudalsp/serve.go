@@ -38,6 +38,8 @@ func runServe(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	f.StringVar(&rootDir, "root", "", "workspace root directory to preload (Go, CUDA, Tile IR, PTX, SASS)")
 	f.StringVar(&profile, "profile", "", "cudaprof/advise JSON report to attach at startup")
 	f.StringVar(&bundleDir, "bundle-dir", "", "directory where cudalsp/exportBundle writes txtar archives")
+	var opts cudalsp.EngineOptions
+	analysisFlags(f, &opts)
 	if err := f.Parse(args); err != nil {
 		return handleFlagError(err, stderr)
 	}
@@ -91,9 +93,8 @@ func runServe(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return cp
 	}
 
-	eng := cudalsp.NewEngine(cudalsp.EngineOptions{
-		BundleExporter: newBundleExporter(rootDir, bundleDir, getRawProfiles),
-	})
+	opts.BundleExporter = newBundleExporter(rootDir, bundleDir, getRawProfiles)
+	eng := cudalsp.NewEngine(opts)
 
 	if rootDir != "" {
 		if err := preloadWorkspace(eng, rootDir); err != nil {
@@ -113,10 +114,31 @@ func runServe(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		profMu.Unlock()
 	}
 
-	srv := cudalsp.NewServer(eng, cudalsp.ServerConfig{
+	cfg := cudalsp.ServerConfig{
 		Name:    "cudalsp",
 		Version: "0.1.0",
-	})
+	}
+	if network != "stdio" {
+		cfg.ReadProfile = func(path string) ([]byte, error) {
+			if rootDir == "" {
+				return nil, fmt.Errorf("socket profile reads require --root or inline report JSON")
+			}
+			if filepath.IsAbs(path) {
+				rel, err := filepath.Rel(rootDir, path)
+				if err != nil {
+					return nil, err
+				}
+				path = rel
+			}
+			root, err := os.OpenRoot(rootDir)
+			if err != nil {
+				return nil, err
+			}
+			defer root.Close()
+			return root.ReadFile(path)
+		}
+	}
+	srv := cudalsp.NewServer(eng, cfg)
 
 	if network == "stdio" {
 		if err := srv.ServeStream(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {

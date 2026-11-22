@@ -366,8 +366,9 @@ func RunHostEmu(ctx context.Context, spec HostEmuSpec, candidate Candidate) (Ver
 				failReasons = append(failReasons, fmt.Sprintf("route %s failed: %s", rr.Name, rr.Reason))
 				if worstCE == nil {
 					worstCE = &Counterexample{
+						Kind:  "route_mismatch",
 						Slice: ro.spec.Name,
-						Index: 0,
+						Index: -1,
 						Note:  rr.Reason,
 					}
 				}
@@ -414,7 +415,7 @@ func classifyHostEmuError(ctx context.Context, base Verdict, err error) (Verdict
 // error-to-allowance ratio, breaking ties by lowest index.
 func worstFloatCounterexample(name string, want, got []float32, tol SliceTolerance, note string) (*Counterexample, float64) {
 	if len(want) == 0 || len(want) != len(got) {
-		return &Counterexample{Slice: name, Index: -1, Note: note}, math.Inf(1)
+		return &Counterexample{Kind: "shape_mismatch", Slice: name, Index: -1, Note: note}, math.Inf(1)
 	}
 	var best *Counterexample
 	bestScore := math.Inf(-1)
@@ -433,6 +434,7 @@ func worstFloatCounterexample(name string, want, got []float32, tol SliceToleran
 			}
 			// First non-finite mismatch wins deterministically over finite errors.
 			return &Counterexample{
+				Kind:     "first_nonfinite_mismatch",
 				Slice:    name,
 				Index:    i,
 				Expected: w,
@@ -463,6 +465,7 @@ func worstFloatCounterexample(name string, want, got []float32, tol SliceToleran
 			}
 			bestScore = score
 			best = &Counterexample{
+				Kind:     "worst_error_to_tolerance",
 				Slice:    name,
 				Index:    i,
 				Expected: w,
@@ -478,7 +481,7 @@ func worstFloatCounterexample(name string, want, got []float32, tol SliceToleran
 
 func worstInt32Counterexample(name string, want, got []int32, note string) (*Counterexample, float64) {
 	if len(want) == 0 || len(want) != len(got) {
-		return &Counterexample{Slice: name, Index: -1, Note: note}, math.Inf(1)
+		return &Counterexample{Kind: "shape_mismatch", Slice: name, Index: -1, Note: note}, math.Inf(1)
 	}
 	var best *Counterexample
 	bestAbs := -1.0
@@ -496,6 +499,7 @@ func worstInt32Counterexample(name string, want, got []int32, note string) (*Cou
 			}
 			bestAbs = absErr
 			best = &Counterexample{
+				Kind:     "worst_max_abs",
 				Slice:    name,
 				Index:    i,
 				Expected: w,

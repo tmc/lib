@@ -43,6 +43,7 @@ type StaticFinding struct {
 // Counterexample captures a deterministic worst-element failure witness.
 // Non-finite float fields encode in JSON as "NaN", "+Inf", or "-Inf".
 type Counterexample struct {
+	Kind     string  `json:"kind,omitempty"`
 	Slice    string  `json:"slice"`
 	Index    int     `json:"index"`
 	Expected float64 `json:"expected"`
@@ -53,6 +54,7 @@ type Counterexample struct {
 }
 
 type counterexampleJSON struct {
+	Kind     string    `json:"kind,omitempty"`
 	Slice    string    `json:"slice"`
 	Index    int       `json:"index"`
 	Expected jsonFloat `json:"expected"`
@@ -65,6 +67,7 @@ type counterexampleJSON struct {
 // MarshalJSON preserves non-finite counterexample evidence using explicit strings.
 func (c Counterexample) MarshalJSON() ([]byte, error) {
 	return json.Marshal(counterexampleJSON{
+		Kind:     c.Kind,
 		Slice:    c.Slice,
 		Index:    c.Index,
 		Expected: jsonFloat(c.Expected),
@@ -85,6 +88,7 @@ func (c *Counterexample) UnmarshalJSON(b []byte) error {
 		return fmt.Errorf("cudakorrect: decode counterexample: %w", err)
 	}
 	*c = Counterexample{
+		Kind:     j.Kind,
 		Slice:    j.Slice,
 		Index:    j.Index,
 		Expected: float64(j.Expected),

@@ -72,30 +72,30 @@ func compareCUDASignatures(oldSigs, newSigs map[string]cudaKernelSig, lockedEntr
 		}
 		oldSig, ok := oldSigs[name]
 		if !ok {
-			return fmt.Errorf("astedit: locked CUDA entry %q not found as __global__ in original source: %w", name, ErrSignatureDrift)
+			return fmt.Errorf("locked CUDA entry %q not found as __global__ in original source: %w", name, ErrSignatureDrift)
 		}
 		newSig, ok := newSigs[name]
 		if !ok {
-			return fmt.Errorf("astedit: locked CUDA entry %q missing or no longer __global__ in new source: %w", name, ErrSignatureDrift)
+			return fmt.Errorf("locked CUDA entry %q missing or no longer __global__ in new source: %w", name, ErrSignatureDrift)
 		}
 		if oldSig.ExternC != newSig.ExternC {
-			return fmt.Errorf("astedit: locked CUDA entry %q extern \"C\" linkage changed (%v -> %v): %w",
+			return fmt.Errorf("locked CUDA entry %q extern \"C\" linkage changed (%v -> %v): %w",
 				name, oldSig.ExternC, newSig.ExternC, ErrSignatureDrift)
 		}
 		if !slices.Equal(oldSig.Template, newSig.Template) {
-			return fmt.Errorf("astedit: locked CUDA entry %q template parameters changed (%q -> %q): %w",
+			return fmt.Errorf("locked CUDA entry %q template parameters changed (%q -> %q): %w",
 				name, strings.Join(oldSig.Template, " "), strings.Join(newSig.Template, " "), ErrSignatureDrift)
 		}
 		if !slices.Equal(oldSig.Qualifiers, newSig.Qualifiers) {
-			return fmt.Errorf("astedit: locked CUDA entry %q qualifiers changed (%q -> %q): %w",
+			return fmt.Errorf("locked CUDA entry %q qualifiers changed (%q -> %q): %w",
 				name, strings.Join(oldSig.Qualifiers, " "), strings.Join(newSig.Qualifiers, " "), ErrSignatureDrift)
 		}
 		if !slices.Equal(oldSig.ReturnType, newSig.ReturnType) {
-			return fmt.Errorf("astedit: locked CUDA entry %q return type changed (%q -> %q): %w",
+			return fmt.Errorf("locked CUDA entry %q return type changed (%q -> %q): %w",
 				name, strings.Join(oldSig.ReturnType, " "), strings.Join(newSig.ReturnType, " "), ErrSignatureDrift)
 		}
 		if !slices.Equal(oldSig.Params, newSig.Params) {
-			return fmt.Errorf("astedit: locked CUDA entry %q parameter list changed (%q -> %q): %w",
+			return fmt.Errorf("locked CUDA entry %q parameter list changed (%q -> %q): %w",
 				name, strings.Join(oldSig.Params, " "), strings.Join(newSig.Params, " "), ErrSignatureDrift)
 		}
 	}

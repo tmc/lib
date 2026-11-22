@@ -19,6 +19,9 @@ type ServerConfig struct {
 	Name            string
 	Version         string
 	CommandHandlers map[string]CommandHandler
+
+	// ReadProfile overrides path-based profile loading.
+	ReadProfile func(string) ([]byte, error)
 }
 
 // Server serves LSP 3.17 and cudalsp/* custom JSON-RPC requests backed by an
@@ -375,6 +378,20 @@ func (s *Server) handleRequest(ctx context.Context, conn *Conn, msg *RPCMessage)
 		}
 		return s.engine.Snapshot().Correlate(p.URI, Position{Line: p.Line, Character: p.Column}), nil
 
+	case "cudalsp/linkArtifacts":
+		var link ProvenanceLink
+		if err := json.Unmarshal(msg.Params, &link); err != nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+		}
+		snap, err := s.engine.LinkArtifacts(link)
+		if err != nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+		}
+		s.publishAllDiagnostics(conn, snap)
+		return struct {
+			Rev uint64 `json:"rev"`
+		}{snap.Rev}, nil
+
 	case "cudalsp/attachProfile":
 		var p AttachProfileParams
 		if err := json.Unmarshal(msg.Params, &p); err != nil {
@@ -403,7 +420,11 @@ func (s *Server) handleAttachProfile(conn *Conn, p AttachProfileParams) (*Attach
 		if p.Path == "" {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: "cudalsp/attachProfile requires either report JSON or path"}
 		}
-		raw, err := os.ReadFile(p.Path)
+		read := s.cfg.ReadProfile
+		if read == nil {
+			read = os.ReadFile
+		}
+		raw, err := read(p.Path)
 		if err != nil {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("read profile %s: %v", p.Path, err)}
 		}
@@ -422,10 +443,18 @@ func (s *Server) handleAttachProfile(conn *Conn, p AttachProfileParams) (*Attach
 	}
 	s.publishAllDiagnostics(conn, snap)
 
-	var attached []string
+	attached := []string{}
 	for _, uri := range snap.URIs() {
-		if profileMatchesDoc(prof, snap.Docs[uri], snap) {
+		doc := snap.Docs[uri]
+		if profileMatchesDoc(prof, doc, snap) {
 			attached = append(attached, uri)
+			continue
+		}
+		for _, item := range prof.Report.Items {
+			if itemMatchesDoc(prof, item, doc, snap) {
+				attached = append(attached, uri)
+				break
+			}
 		}
 	}
 	return &AttachProfileResult{

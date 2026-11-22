@@ -184,19 +184,14 @@ type checkCorrectnessInput struct {
 }
 
 type checkCorrectnessOutput struct {
-	Iteration      int                         `json:"iteration"`
-	Rev            uint64                      `json:"rev"`
-	Pass           bool                        `json:"pass"`
-	Verdict        cudakorrect.Verdict         `json:"verdict"`
-	Slices         []cudakorrect.SliceResult   `json:"slices,omitempty"`
-	Routes         []cudakorrect.RouteResult   `json:"routes,omitempty"`
-	Counterexample *cudakorrect.Counterexample `json:"counterexample,omitempty"`
-	StaticFindings []cudakorrect.StaticFinding `json:"static_findings,omitempty"`
-	Diff           string                      `json:"diff,omitempty"`
-	TxtarPath      string                      `json:"txtar_path,omitempty"`
-	LatestPath     string                      `json:"latest_path,omitempty"`
-	TxtarSHA256    string                      `json:"txtar_sha256"`
-	Files          []txtar.ManifestFile        `json:"files"`
+	Iteration   int                  `json:"iteration"`
+	Rev         uint64               `json:"rev"`
+	Verdict     cudakorrect.Verdict  `json:"verdict"`
+	Diff        string               `json:"diff,omitempty"`
+	TxtarPath   string               `json:"txtar_path,omitempty"`
+	LatestPath  string               `json:"latest_path,omitempty"`
+	TxtarSHA256 string               `json:"txtar_sha256"`
+	Files       []txtar.ManifestFile `json:"files"`
 }
 
 type exportTxtarInput struct {
@@ -319,24 +314,19 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 	}
 
 	out := checkCorrectnessOutput{
-		Iteration:      iter.Record.Iteration,
-		Rev:            h.vfs.Rev(),
-		Pass:           iter.Verdict.Pass,
-		Verdict:        iter.Verdict,
-		Slices:         iter.Verdict.Slices,
-		Routes:         iter.Verdict.Routes,
-		Counterexample: iter.Verdict.Counterexample,
-		StaticFindings: iter.Verdict.StaticFindings,
-		Diff:           iter.Diff,
-		TxtarPath:      txtarPath,
-		LatestPath:     latestPath,
-		TxtarSHA256:    archiveSHA,
-		Files:          manifest.Files,
+		Iteration:   iter.Record.Iteration,
+		Rev:         h.vfs.Rev(),
+		Verdict:     iter.Verdict,
+		Diff:        iter.Diff,
+		TxtarPath:   txtarPath,
+		LatestPath:  latestPath,
+		TxtarSHA256: archiveSHA,
+		Files:       manifest.Files,
 	}
 	if evalErr != nil {
 		return toolJSON(out, true, evalErr)
 	}
-	return toolJSON(out, !iter.Verdict.Pass, nil)
+	return toolJSON(out, false, nil)
 }
 
 func (h *harness) handleExportTxtar(_ context.Context, _ *mcp.CallToolRequest, q exportTxtarInput) (*mcp.CallToolResult, any, error) {
@@ -389,7 +379,7 @@ func (h *harness) handleExportTxtar(_ context.Context, _ *mcp.CallToolRequest, q
 
 func (h *harness) updateDerivedArtifactsLocked(iter *cudakorrect.Iteration) error {
 	// Always refresh LSP diagnostics across all open workspace documents.
-	diagPayload := collectDiagnostics(h.engine.Snapshot(), "")
+	diagPayload := collectDiagnostics(h.engine.Snapshot(), h.vfs.Rev(), "")
 	diagJSON, err := json.MarshalIndent(diagPayload, "", "  ")
 	if err != nil {
 		return err
@@ -415,6 +405,29 @@ func (h *harness) updateDerivedArtifactsLocked(iter *cudakorrect.Iteration) erro
 				return err
 			}
 		}
+	}
+
+	baseline, err := h.vfs.SnapshotAt(0, "")
+	if err != nil {
+		return err
+	}
+	original := make(map[string][]byte, len(baseline.Files))
+	for _, f := range baseline.Files {
+		original[f.Name] = f.Data
+	}
+	var workspaceDiff strings.Builder
+	for _, f := range h.vfs.List() {
+		if f.Mode != txtar.ModeWritable {
+			continue
+		}
+		current, err := h.vfs.Read(f.Path, 0, 0)
+		if err != nil {
+			return err
+		}
+		workspaceDiff.WriteString(cudakorrect.UnifiedDiff("a/"+f.Path, "b/"+f.Path, string(original[f.Path]), current.Text))
+	}
+	if err := h.vfs.SetDerived("kernel/workspace.diff", []byte(workspaceDiff.String())); err != nil {
+		return err
 	}
 
 	if iter != nil {

@@ -50,7 +50,7 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
     }
 }
 `
-	// Seed txtar archive with readonly Go host file, readonly header, and writable buggy kernel.
+	// Seed txtar archive with readonly Go host file, writable header, and writable buggy kernel.
 	seedArc := &txtar.Archive{
 		Comment: []byte("# Seed workspace for saxpy correctness harness\n"),
 		Files: []txtar.File{
@@ -102,7 +102,7 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
 	step := 0
 	h, err := newHarness(harnessConfig{
 		SeedPath:      seedPath,
-		WritablePaths: []string{"kernel/saxpy.cu"},
+		WritablePaths: []string{"kernel/saxpy.cu", "kernel/includes/common.cuh"},
 		LockedEntries: []string{"saxpy"},
 		FixturePath:   fixturePath,
 		OutDir:        outDir,
@@ -131,8 +131,8 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
 	if modes["host/launch.go"] != txtar.ModeReadOnly {
 		t.Errorf("host/launch.go mode = %q, want readonly", modes["host/launch.go"])
 	}
-	if modes["kernel/includes/common.cuh"] != txtar.ModeReadOnly {
-		t.Errorf("kernel/includes/common.cuh mode = %q, want readonly", modes["kernel/includes/common.cuh"])
+	if modes["kernel/includes/common.cuh"] != txtar.ModeWritable {
+		t.Errorf("kernel/includes/common.cuh mode = %q, want writable", modes["kernel/includes/common.cuh"])
 	}
 	if modes["kernel/saxpy.cu"] != txtar.ModeWritable {
 		t.Errorf("kernel/saxpy.cu mode = %q, want writable", modes["kernel/saxpy.cu"])
@@ -150,7 +150,7 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
 			"new_text":     "package hacked",
 		}},
 	})
-	if !isErr || !strings.Contains(raw, "read-only") {
+	if !isErr || !strings.Contains(raw, "vfs.readonly") || !strings.Contains(raw, "writable_paths") {
 		t.Fatalf("expected readonly refusal on host/launch.go (isErr=%v): %s", isErr, raw)
 	}
 
@@ -194,7 +194,7 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
 	chk1, isErr, raw := callToolJSON[checkCorrectnessOutput](t, cs, "check_correctness", map[string]any{
 		"label": "buggy-baseline",
 	})
-	if !isErr || chk1.Pass {
+	if isErr || chk1.Verdict.Pass {
 		t.Fatalf("expected buggy kernel to be rejected (isErr=%v): %s", isErr, raw)
 	}
 	if chk1.Iteration != 1 {
@@ -203,14 +203,14 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
 	if chk1.Verdict.Stage != cudakorrect.StageHostEmu || chk1.Verdict.Outcome != hotswap.OutcomeWrongAnswer {
 		t.Errorf("verdict = (%s, %s), want (hostemu, wrong_answer)", chk1.Verdict.Stage, chk1.Verdict.Outcome)
 	}
-	if len(chk1.Slices) != 1 || chk1.Slices[0].FirstMismatchIndex != 5 || chk1.Slices[0].ExactCount != 30 {
-		t.Fatalf("unexpected slice metrics: %+v", chk1.Slices)
+	if len(chk1.Verdict.Slices) != 1 || chk1.Verdict.Slices[0].FirstMismatchIndex != 5 || chk1.Verdict.Slices[0].ExactCount != 30 {
+		t.Fatalf("unexpected slice metrics: %+v", chk1.Verdict.Slices)
 	}
-	if chk1.Counterexample == nil || chk1.Counterexample.Slice != "out" || chk1.Counterexample.Index != 11 {
-		t.Fatalf("unexpected counterexample: %+v", chk1.Counterexample)
+	if chk1.Verdict.Counterexample == nil || chk1.Verdict.Counterexample.Kind != "worst_error_to_tolerance" || chk1.Verdict.Counterexample.Slice != "out" || chk1.Verdict.Counterexample.Index != 11 {
+		t.Fatalf("unexpected counterexample: %+v", chk1.Verdict.Counterexample)
 	}
-	if math.Abs(chk1.Counterexample.AbsErr-1.0) > 1e-6 {
-		t.Errorf("counterexample abs_err = %g, want 1.0", chk1.Counterexample.AbsErr)
+	if math.Abs(chk1.Verdict.Counterexample.AbsErr-1.0) > 1e-6 {
+		t.Errorf("counterexample abs_err = %g, want 1.0", chk1.Verdict.Counterexample.AbsErr)
 	}
 	iter1Path := filepath.Join(outDir, "iter-001.txtar")
 	if chk1.TxtarPath != iter1Path {
@@ -273,17 +273,17 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
 	chk2, isErr, raw := callToolJSON[checkCorrectnessOutput](t, cs, "check_correctness", map[string]any{
 		"label": "fixed-fmaf",
 	})
-	if isErr || !chk2.Pass {
+	if isErr || !chk2.Verdict.Pass {
 		t.Fatalf("expected fixed kernel to pass (isErr=%v): %s", isErr, raw)
 	}
 	if chk2.Iteration != 2 || chk2.Verdict.Stage != cudakorrect.StageHostEmu || chk2.Verdict.Outcome != hotswap.OutcomeOK {
 		t.Fatalf("unexpected passing verdict: %+v", chk2)
 	}
-	if len(chk2.Slices) != 1 || !chk2.Slices[0].Passed || chk2.Slices[0].ExactCount != 32 {
-		t.Fatalf("unexpected passing slice: %+v", chk2.Slices)
+	if len(chk2.Verdict.Slices) != 1 || !chk2.Verdict.Slices[0].Passed || chk2.Verdict.Slices[0].ExactCount != 32 {
+		t.Fatalf("unexpected passing slice: %+v", chk2.Verdict.Slices)
 	}
-	if chk2.Counterexample != nil {
-		t.Errorf("passing verdict unexpectedly has counterexample: %+v", chk2.Counterexample)
+	if chk2.Verdict.Counterexample != nil {
+		t.Errorf("passing verdict unexpectedly has counterexample: %+v", chk2.Verdict.Counterexample)
 	}
 
 	// Parse iter-002.txtar and latest.txtar via txtar.Parse and verify every file & SHA-256.
@@ -397,4 +397,33 @@ __global__ void saxpy(const float* x, const float* y, float* out) {
 		!strings.Contains(diffText, "+        out[i] = fmaf(2.0f, x[i], y[i]);") {
 		t.Errorf("unexpected kernel/saxpy.diff:\n%s", diffText)
 	}
+
+	diags, isErr, raw := callToolJSON[lspDiagnosticsOutput](t, cs, "lsp_diagnostics", nil)
+	if isErr || diags.Rev != h.vfs.Rev() {
+		t.Fatalf("diagnostics revision must match VFS revision: %s", raw)
+	}
+	_, isErr, raw = callToolJSON[vfsEditOutput](t, cs, "vfs_edit", map[string]any{
+		"path":         "kernel/includes/common.cuh",
+		"expected_rev": diags.Rev,
+		"edits": []map[string]any{{
+			"op": "replace_text", "expected_old": "SAXPY_N 32", "new_text": "SAXPY_N 64",
+		}},
+	})
+	if isErr {
+		t.Fatalf("replace_text: %s", raw)
+	}
+	out, isErr, raw := callToolJSON[exportTxtarOutput](t, cs, "export_txtar", map[string]any{})
+	if isErr {
+		t.Fatalf("export_txtar: %s", raw)
+	}
+	data, err := os.ReadFile(out.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range txtar.Parse(data).Files {
+		if f.Name == "kernel/workspace.diff" && strings.Contains(string(f.Data), "+#define SAXPY_N 64") {
+			return
+		}
+	}
+	t.Fatal("export is missing the edited header diff")
 }

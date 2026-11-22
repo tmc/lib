@@ -21,8 +21,8 @@ type vfsListOutput struct {
 
 type vfsReadInput struct {
 	Path      string `json:"path"`
-	StartLine int    `json:"start_line,omitempty"`
-	EndLine   int    `json:"end_line,omitempty"`
+	StartLine int    `json:"start_line,omitempty" jsonschema:"1-based inclusive line"`
+	EndLine   int    `json:"end_line,omitempty" jsonschema:"1-based inclusive line"`
 	Symbol    string `json:"symbol,omitempty"`
 	Part      string `json:"part,omitempty"`
 }
@@ -68,17 +68,19 @@ type vfsEditInput struct {
 }
 
 type vfsEditOutput struct {
-	Path         string               `json:"path"`
-	OldRev       uint64               `json:"old_rev"`
-	NewRev       uint64               `json:"new_rev"`
-	SHA256       string               `json:"sha256"`
-	Bytes        int                  `json:"bytes"`
-	Diff         string               `json:"diff"`
-	Backend      string               `json:"backend,omitempty"`
-	SyntaxErrors []txtar.CheckFinding `json:"syntax_errors,omitempty"`
-	GuardErrors  []txtar.CheckFinding `json:"guard_errors,omitempty"`
-	Warnings     []txtar.CheckFinding `json:"warnings,omitempty"`
-	Diagnostics  []cudalsp.Diagnostic `json:"diagnostics,omitempty"`
+	Code          string               `json:"code,omitempty"`
+	WritablePaths []string             `json:"writable_paths,omitzero"`
+	Path          string               `json:"path"`
+	OldRev        uint64               `json:"old_rev"`
+	NewRev        uint64               `json:"new_rev"`
+	SHA256        string               `json:"sha256"`
+	Bytes         int                  `json:"bytes"`
+	Diff          string               `json:"diff"`
+	Backend       string               `json:"backend,omitempty"`
+	SyntaxErrors  []txtar.CheckFinding `json:"syntax_errors,omitempty"`
+	GuardErrors   []txtar.CheckFinding `json:"guard_errors,omitempty"`
+	Warnings      []txtar.CheckFinding `json:"warnings,omitempty"`
+	Diagnostics   []cudalsp.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 type vfsDiffInput struct {
@@ -120,7 +122,7 @@ func (h *harness) registerVFSTools(s *mcp.Server) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "vfs_edit",
-		Description: "Atomically apply AST or line-anchored edits (replace_node, insert_before_node, insert_after_node, replace_symbol_body, replace_query_match, replace_lines) with CAS expected_rev, writable policy, CUDA signature lock, syntax gate, and LSP sync.",
+		Description: "Atomically apply AST or line-anchored edits (replace_node, insert_before_node, insert_after_node, replace_symbol_body, replace_query_match, replace_lines with 1-based inclusive lines, replace_text with a literal expected_old and expect_matches defaulting to 1) with CAS expected_rev, writable policy, CUDA signature lock, syntax gate, and LSP sync.",
 	}, h.handleVFSEdit)
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -233,8 +235,16 @@ func (h *harness) handleVFSEdit(_ context.Context, _ *mcp.CallToolRequest, q vfs
 		return toolJSON(nil, true, err)
 	}
 	if rr.Mode == txtar.ModeReadOnly {
-		return toolJSON(vfsEditOutput{Path: rr.Path, OldRev: rr.Rev, NewRev: rr.Rev}, true,
-			fmt.Errorf("edit %q: %w", rr.Path, txtar.ErrReadOnly))
+		paths := []string{}
+		for _, f := range h.vfs.List() {
+			if f.Mode == txtar.ModeWritable {
+				paths = append(paths, f.Path)
+			}
+		}
+		return toolJSON(vfsEditOutput{
+			Path: rr.Path, OldRev: rr.Rev, NewRev: rr.Rev,
+			Code: "vfs.readonly", WritablePaths: paths,
+		}, true, fmt.Errorf("edit %q: %w", rr.Path, txtar.ErrReadOnly))
 	}
 	if rr.Mode == txtar.ModeDerived {
 		return toolJSON(vfsEditOutput{Path: rr.Path, OldRev: rr.Rev, NewRev: rr.Rev}, true,

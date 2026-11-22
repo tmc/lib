@@ -92,10 +92,7 @@ func (f *tsCUDAFrontend) ParseCUDA(uri string, src []byte) (*cudalsp.CUDAAnalysi
 			continue
 		}
 		text := string(src[n.StartByte:n.EndByte])
-		header := text
-		if brace := strings.IndexByte(header, '{'); brace >= 0 {
-			header = header[:brace]
-		}
+		header := cudaHeader(text)
 		qual := "host"
 		entry := false
 		switch {
@@ -111,7 +108,7 @@ func (f *tsCUDAFrontend) ParseCUDA(uri string, src []byte) (*cudalsp.CUDAAnalysi
 			Name:      n.Name,
 			Entry:     entry,
 			Qualifier: qual,
-			Signature: strings.TrimSpace(firstNonEmptyLine(header)),
+			Signature: header,
 			Line:      n.StartLine,
 			EndLine:   n.EndLine,
 			Body:      text,
@@ -170,7 +167,7 @@ func fallbackParseCUDA(uri string, src []byte) *cudalsp.CUDAAnalysis {
 			Name:      k.Name,
 			Entry:     k.Entry,
 			Qualifier: qual,
-			Signature: strings.TrimSpace(firstNonEmptyLine(body)),
+			Signature: cudaHeader(body),
 			Line:      startLine,
 			EndLine:   endLine,
 			Body:      body,
@@ -216,13 +213,9 @@ func scanCUDACalls(self string, startLine int, body string, defined map[string]b
 	return calls
 }
 
-func firstNonEmptyLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		if t := strings.TrimSpace(line); t != "" {
-			return t
-		}
-	}
-	return ""
+func cudaHeader(source string) string {
+	header, _, _ := strings.Cut(source, "{")
+	return strings.TrimSpace(header)
 }
 
 // astHelper combines treesitter/astedit with cudalsp symbol fallbacks so tools
@@ -383,6 +376,15 @@ func (a *astHelper) applyEditsFallback(p, vfsLang string, src []byte, edits []as
 	var spans []byteSpan
 	for i, ed := range edits {
 		switch ed.Op {
+		case astedit.ReplaceText:
+			ranges, err := astedit.TextMatches(src, ed.ExpectedOld, ed.ExpectMatches)
+			if err != nil {
+				return astedit.ApplyResult{}, fmt.Errorf("edit[%d] (%s): %w", i, ed.Op, err)
+			}
+			for _, r := range ranges {
+				spans = append(spans, byteSpan{start: r[0], end: r[1], newText: ed.NewText, editIdx: i})
+			}
+
 		case astedit.ReplaceLines:
 			s, e, err := resolveFallbackLineRange(src, ed.StartLine, ed.EndLine, ed.ExpectedOld)
 			if err != nil {

@@ -90,6 +90,7 @@ func TestAllMCPToolsRegistered(t *testing.T) {
 		"lsp_correlate",
 		"lsp_diagnostics",
 		"lsp_hover",
+		"lsp_link_artifacts",
 		"lsp_profile_advise",
 		"vfs_ast_outline",
 		"vfs_diff",

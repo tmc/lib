@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -154,12 +156,16 @@ func newBundleExporter(rootDir, bundleDir string, rawProfiles func() map[string]
 		}
 
 		formatted := txtar.Format(archive)
-		outPath, err := resolveBundleOutPath(bundleDir, snap.Rev, params)
+		outputRoot := bundleDir
+		if outputRoot == "" && strings.TrimSpace(params.OutPath) != "" {
+			outputRoot = rootDir
+		}
+		outPath, err := resolveBundleOutPath(outputRoot, snap.Rev, params)
 		if err != nil {
 			return nil, err
 		}
 		if outPath != "" {
-			if err := writeFileAtomic(outPath, formatted, 0o644); err != nil {
+			if err := writeBundleInRoot(outputRoot, outPath, formatted, bundleDir != ""); err != nil {
 				return nil, err
 			}
 		}
@@ -393,7 +399,7 @@ func resolveBundleOutPath(bundleDir string, rev uint64, params cudalsp.ExportBun
 	}
 
 	if bundleDir == "" {
-		return outPath, nil
+		return "", fmt.Errorf("out_path requires --root or --bundle-dir")
 	}
 
 	absBundleDir, err := filepath.Abs(bundleDir)
@@ -508,6 +514,46 @@ func ensureTrailingNewline(data []byte) []byte {
 	copy(out, data)
 	out[len(data)] = '\n'
 	return out
+}
+
+func writeBundleInRoot(dir, dst string, data []byte, createRoot bool) error {
+	if createRoot {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	rel, err := filepath.Rel(dir, dst)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	parent := filepath.Dir(rel)
+	if err := root.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	var suffix [16]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return err
+	}
+	tmp := filepath.Join(parent, ".cudalsp-bundle-"+hex.EncodeToString(suffix[:]))
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return root.Rename(tmp, rel)
 }
 
 func writeFileAtomic(dst string, data []byte, perm os.FileMode) error {

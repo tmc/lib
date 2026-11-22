@@ -48,6 +48,8 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	f.SetOutput(stderr)
 	f.BoolVar(&asJSON, "json", false, "emit diagnostics as JSON")
 	f.StringVar(&profile, "profile", "", "cudaprof/advise JSON report to attach")
+	var opts cudalsp.EngineOptions
+	analysisFlags(f, &opts)
 	if err := f.Parse(args); err != nil {
 		return handleFlagError(err, stderr)
 	}
@@ -56,7 +58,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 
-	eng := cudalsp.NewEngine(cudalsp.EngineOptions{})
+	eng := cudalsp.NewEngine(opts)
 	displayPath := make(map[string]string, f.NArg())
 	loadedURIs := make([]string, 0, f.NArg())
 	seen := make(map[string]bool, f.NArg())

@@ -304,7 +304,7 @@ func analyzeGoGroup(grp []*Document, snap *Snapshot) {
 					Severity: SeverityHint,
 					Code:     "launchgo.unverified",
 					Source:   "cudalsp/go",
-					Message:  fmt.Sprintf("CUDA launch call %q: %s", methodName, li.Reason),
+					Message:  fmt.Sprintf("CUDA launch call %q: %s. Supply artifact URIs and SHA-256 digests via cudalsp/linkArtifacts or lsp_link_artifacts", methodName, li.Reason),
 				})
 			}
 			checkGoLaunchABI(doc, li, snap)
@@ -518,12 +518,12 @@ func (fallbackCUDAFrontend) ParseCUDA(uri string, src []byte) (*CUDAAnalysis, er
 			body = k.Source.Text
 		}
 		lineCount := strings.Count(body, "\n")
-		sig := firstLine(body)
+		sig, _, _ := strings.Cut(body, "{")
 		fn := CUDAFunction{
 			Name:      k.Name,
 			Entry:     k.Entry,
 			Qualifier: qual,
-			Signature: sig,
+			Signature: strings.TrimSpace(sig),
 			Line:      max(1, k.Pos.Line),
 			EndLine:   max(1, k.Pos.Line+lineCount),
 			Body:      body,
@@ -719,6 +719,35 @@ func analyzeCUDADoc(doc *Document, snap *Snapshot) {
 // 3. Tile IR Analyzer (isa/tileir)
 // ---------------------------------------------------------------------------
 
+var tileShape = regexp.MustCompile(`\btile<((?:[0-9]+x)+)`)
+
+func tileIRSyntaxDiagnostics(doc *Document, mod *tileir.Module) []Diagnostic {
+	var diags []Diagnostic
+	add := func(line int, code, message string) {
+		diags = append(diags, Diagnostic{
+			Range: lineRange(doc.Text, line), Severity: SeverityError,
+			Code: code, Source: "cudalsp/tileir", Message: message,
+		})
+	}
+	for _, op := range mod.AllOperations() {
+		if strings.HasPrefix(op.OpCode, "cuda_tile.") && tileir.LookupDoc(op.OpCode) == nil {
+			add(op.Line-1, "tileir.unknown_op", fmt.Sprintf("unknown Tile IR operation %q", op.OpCode))
+		}
+	}
+	for i, line := range strings.Split(doc.Text, "\n") {
+		code, _, _ := strings.Cut(line, "//")
+		for _, m := range tileShape.FindAllStringSubmatch(code, -1) {
+			for _, dim := range strings.Split(strings.TrimSuffix(m[1], "x"), "x") {
+				n, err := strconv.ParseUint(dim, 10, 64)
+				if err != nil || n == 0 || n&(n-1) != 0 {
+					add(i, "tileir.shape", fmt.Sprintf("tile dimension %s must be a power of two", dim))
+				}
+			}
+		}
+	}
+	return diags
+}
+
 func analyzeTileIRDoc(doc *Document) {
 	mod, err := tileir.ParseString(doc.Text)
 	if err != nil {
@@ -733,6 +762,7 @@ func analyzeTileIRDoc(doc *Document) {
 		return
 	}
 	doc.tileirData = &tileirDocAnalysis{Module: mod}
+	doc.Diagnostics = append(doc.Diagnostics, tileIRSyntaxDiagnostics(doc, mod)...)
 
 	hazards, shapeErrs := mod.Verify()
 	for _, h := range hazards {
@@ -948,10 +978,15 @@ func ptxTypeByteSize(typ string) int {
 // 5. SASS Analyzer (isa/sass)
 // ---------------------------------------------------------------------------
 
+var sassComments = regexp.MustCompile(`(?s)//[^\n]*|/\*.*?\*/`)
+
 var reSASSAddr = regexp.MustCompile(`/\*\s*([0-9a-fA-F]+)\s*\*/`)
 
 func analyzeSASSDoc(doc *Document, opts EngineOptions) {
 	dis, err := sass.Parse(strings.NewReader(doc.Text))
+	if err == nil && !doc.Virtual && len(dis.Functions) == 0 && strings.TrimSpace(sassComments.ReplaceAllString(doc.Text, "")) != "" {
+		err = fmt.Errorf("no SASS functions or instructions found")
+	}
 	if err != nil {
 		// Virtual cubin summary fallback comments have no functions; only report
 		// parse error on real SASS files.
@@ -1447,6 +1482,10 @@ func hoverCUDA(doc *Document, pos Position, snap *Snapshot) string {
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "### CUDA `%s %s`\n", fn.Qualifier, fn.Name)
+		if fn.Signature != "" {
+			fmt.Fprintf(&b, "\n```cuda\n%s\n```\n", fn.Signature)
+		}
+		fmt.Fprintf(&b, "- **Lines:** %d–%d\n", fn.Line, fn.EndLine)
 		fmt.Fprintf(&b, "- **Frontend:** `%s`\n", doc.cudaData.Parsed.Frontend)
 		fmt.Fprintf(&b, "- **Source SHA-256:** `%s`\n", shortDigest(doc.SHA256))
 		for _, fact := range doc.cudaData.MatchedFacts {
@@ -1742,17 +1781,20 @@ func (s *Snapshot) References(uri string, pos Position, includeDecl bool) []Loca
 	if doc == nil {
 		return nil
 	}
-	tok := tokenAt(lineAt(doc.Text, pos.Line), pos.Character)
+	tok := identifierAt(lineAt(doc.Text, pos.Line), pos.Character)
 	if tok == "" {
 		return nil
 	}
 	var locs []Location
-	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(tok) + `\b`)
+	re := regexp.MustCompile(regexp.QuoteMeta(tok))
 	scanDoc := func(d *Document) {
 		lines := strings.Split(d.Text, "\n")
 		for idx, l := range lines {
 			for _, m := range re.FindAllStringIndex(l, -1) {
-				if !includeDecl && d.URI == doc.URI && idx == pos.Line && pos.Character >= m[0] && pos.Character <= m[1] {
+				if (m[0] > 0 && isIdentifierByte(l[m[0]-1])) || (m[1] < len(l) && isIdentifierByte(l[m[1]])) {
+					continue
+				}
+				if !includeDecl && d.URI == doc.URI && idx == pos.Line && pos.Character >= m[0] && pos.Character < m[1] {
 					continue
 				}
 				locs = append(locs, Location{
@@ -2217,7 +2259,14 @@ func (s *Snapshot) Format(uri string) ([]TextEdit, error) {
 		if err != nil {
 			return nil, fmt.Errorf("cudalsp: format tileir: %w", err)
 		}
+		if diags := tileIRSyntaxDiagnostics(doc, m); len(diags) != 0 {
+			return nil, fmt.Errorf("cudalsp: format tileir: %s", diags[0].Message)
+		}
 		formatted = m.String()
+		check, err := tileir.ParseString(formatted)
+		if err != nil || len(check.Functions) != len(m.Functions) {
+			return nil, fmt.Errorf("cudalsp: format tileir: formatted functions do not round-trip")
+		}
 	default:
 		return nil, nil
 	}
@@ -2269,20 +2318,23 @@ func (s *Snapshot) SemanticTokens(uri string) *SemanticTokens {
 		}
 	}
 
-	sort.Slice(toks, func(i, j int) bool {
+	sort.SliceStable(toks, func(i, j int) bool {
 		if toks[i].line != toks[j].line {
 			return toks[i].line < toks[j].line
 		}
-		return toks[i].start < toks[j].start
+		if toks[i].start != toks[j].start {
+			return toks[i].start < toks[j].start
+		}
+		return toks[i].length > toks[j].length
 	})
 
 	data := make([]uint32, 0, len(toks)*5)
-	prevLine, prevStart := 0, 0
+	prevLine, prevStart, prevEnd := 0, 0, 0
 	for _, t := range toks {
 		if t.length <= 0 {
 			continue
 		}
-		if t.line == prevLine && t.start < prevStart {
+		if t.line == prevLine && t.start < prevEnd {
 			continue // drop overlapping tokens
 		}
 		deltaLine := t.line - prevLine
@@ -2293,6 +2345,7 @@ func (s *Snapshot) SemanticTokens(uri string) *SemanticTokens {
 		data = append(data, uint32(deltaLine), uint32(deltaStart), uint32(t.length), t.typ, t.mod)
 		prevLine = t.line
 		prevStart = t.start
+		prevEnd = t.start + t.length
 	}
 	return &SemanticTokens{
 		ResultID: fmt.Sprintf("%d", s.Rev),
@@ -2536,7 +2589,16 @@ func fullDocumentRange(text string) Range {
 	}
 }
 
+func isIdentifierByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+		b == '_' || b == '.' || b == '%' || b == '$'
+}
+
 func tokenAt(line string, col int) string {
+	return strings.Trim(identifierAt(line, col), ".")
+}
+
+func identifierAt(line string, col int) string {
 	if len(line) == 0 {
 		return ""
 	}
@@ -2546,25 +2608,21 @@ func tokenAt(line string, col int) string {
 	if col >= len(line) {
 		col = len(line) - 1
 	}
-	isIdent := func(b byte) bool {
-		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
-			b == '_' || b == '.' || b == '%' || b == '$'
-	}
-	if !isIdent(line[col]) && col > 0 && isIdent(line[col-1]) {
+	if !isIdentifierByte(line[col]) && col > 0 && isIdentifierByte(line[col-1]) {
 		col--
 	}
-	if !isIdent(line[col]) {
+	if !isIdentifierByte(line[col]) {
 		return ""
 	}
 	start := col
-	for start > 0 && isIdent(line[start-1]) {
+	for start > 0 && isIdentifierByte(line[start-1]) {
 		start--
 	}
 	end := col + 1
-	for end < len(line) && isIdent(line[end]) {
+	for end < len(line) && isIdentifierByte(line[end]) {
 		end++
 	}
-	return strings.Trim(line[start:end], ".")
+	return line[start:end]
 }
 
 func prefixAt(line string, col int) string {
@@ -2596,13 +2654,6 @@ func extractLineNumber(msg string, fallback int) int {
 		}
 	}
 	return fallback
-}
-
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return strings.TrimSpace(s[:i])
-	}
-	return strings.TrimSpace(s)
 }
 
 func shortDigest(d string) string {

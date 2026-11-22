@@ -37,3 +37,9 @@ func ExampleCheckCUDASignatureLock() {
 	// body edit ok: true
 	// sig drift detected: true
 }
+
+func ExampleTextMatches() {
+	ranges, err := astedit.TextMatches([]byte("a + a"), "a", 2)
+	fmt.Println(ranges, err)
+	// Output: [[0 1] [4 5]] <nil>
+}

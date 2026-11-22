@@ -13,6 +13,7 @@ import (
 var (
 	moduleRegex      = regexp.MustCompile(`cuda_tile\.module\s+@([a-zA-Z0-9_]+)`)
 	funcHeaderHeadRe = regexp.MustCompile(`^(?:cuda_tile\.)?(entry|func)\s+@([a-zA-Z0-9_]+)\s*\(`)
+	funcStartRe      = regexp.MustCompile(`^(?:cuda_tile\.)?(?:entry|func)\b`)
 	locDefRe         = regexp.MustCompile(`^#([a-zA-Z0-9_]+)\s*=\s*(.*)`)
 	locRefRe     = regexp.MustCompile(`loc\(#([a-zA-Z0-9_]+)\)`)
 	inlineLocRe  = regexp.MustCompile(`loc\("([^"]+)"(?::(\d+)(?::(\d+))?)?\)`)
@@ -112,7 +113,7 @@ func parseLines(lines []string) (*Module, error) {
 
 		// Function entry header
 		if curFn == nil {
-			if kind, name, paramsRaw, retRaw, optHints, locRef, openBrace, ok := parseFuncHeader(trimmed); ok {
+			if kind, name, paramsRaw, retRaw, optHints, locRef, tail, openBrace, ok := parseFuncHeader(trimmed); ok {
 				curFn = &Function{
 					Name:      name,
 					Entry:     kind == "entry",
@@ -132,10 +133,30 @@ func parseLines(lines []string) (*Module, error) {
 				curBlock = &Block{Name: "^bb0"}
 				curFn.Blocks = append(curFn.Blocks, curBlock)
 				if openBrace {
-					depth++
+					if strings.HasSuffix(tail, "}") {
+						body := strings.TrimSpace(strings.TrimSuffix(tail, "}"))
+						if body != "" {
+							op := parseOperation(body, lineNum)
+							op.Raw = body
+							curFn.Operations = append(curFn.Operations, op)
+							curBlock.Operations = append(curBlock.Operations, op)
+						}
+						curFn.EndLine = lineNum
+						mod.Functions = append(mod.Functions, curFn)
+						curFn, curBlock = nil, nil
+					} else {
+						if tail != "" && !strings.HasPrefix(tail, "//") {
+							return nil, fmt.Errorf("line %d: unexpected text after Tile IR function header", lineNum)
+						}
+						depth++
+					}
 				}
 				continue
 			}
+		}
+
+		if funcStartRe.MatchString(trimmed) {
+			return nil, fmt.Errorf("line %d: malformed Tile IR function header", lineNum)
 		}
 
 		if curFn != nil && regions.line(curFn, curBlock, trimmed, rawLine, lineNum) {
@@ -178,16 +199,20 @@ func parseLines(lines []string) (*Module, error) {
 		}
 	}
 
+	if curFn != nil {
+		return nil, fmt.Errorf("line %d: unclosed Tile IR function %q", curFn.StartLine, curFn.Name)
+	}
+
 	// Resolve location symbols across all definitions
 	resolveLocations(mod, rawLocDefs, files, subprograms)
 
 	return mod, nil
 }
 
-func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, locRef string, openBrace, ok bool) {
+func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, locRef, tail string, openBrace, ok bool) {
 	loc := funcHeaderHeadRe.FindStringSubmatchIndex(trimmed)
 	if loc == nil {
-		return "", "", "", "", "", "", false, false
+		return "", "", "", "", "", "", "", false, false
 	}
 	kind = trimmed[loc[2]:loc[3]]
 	name = trimmed[loc[4]:loc[5]]
@@ -225,13 +250,14 @@ func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, l
 		}
 	}
 	if paramEnd < 0 {
-		return "", "", "", "", "", "", false, false
+		return "", "", "", "", "", "", "", false, false
 	}
 	paramsRaw = trimmed[paramStart:paramEnd]
 	rest := strings.TrimSpace(trimmed[paramEnd+1:])
-	if strings.HasSuffix(rest, "{") {
+	if idx := findTopLevelBrace(rest); idx >= 0 {
 		openBrace = true
-		rest = strings.TrimSpace(strings.TrimSuffix(rest, "{"))
+		tail = strings.TrimSpace(rest[idx+1:])
+		rest = strings.TrimSpace(rest[:idx])
 	}
 	if m := locRefRe.FindStringSubmatchIndex(rest); m != nil {
 		locRef = rest[m[2]:m[3]]
@@ -270,8 +296,40 @@ func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, l
 	}
 	if afterArrow, hasArrow := strings.CutPrefix(rest, "->"); hasArrow {
 		retRaw = strings.TrimSpace(afterArrow)
+		rest = ""
 	}
-	return kind, name, paramsRaw, retRaw, optHints, locRef, openBrace, true
+	if rest != "" && !strings.HasPrefix(rest, "//") {
+		return "", "", "", "", "", "", "", false, false
+	}
+	return kind, name, paramsRaw, retRaw, optHints, locRef, tail, openBrace, true
+}
+
+func findTopLevelBrace(s string) int {
+	depthParen, depthAngle := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depthParen++
+		case ')':
+			if depthParen > 0 {
+				depthParen--
+			}
+		case '<':
+			depthAngle++
+		case '>':
+			if i > 0 && s[i-1] == '-' {
+				continue
+			}
+			if depthAngle > 0 {
+				depthAngle--
+			}
+		case '{':
+			if depthParen == 0 && depthAngle == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func parseParams(raw string) []*Param {
