@@ -22,7 +22,7 @@ import (
 // llama-infer, cudalower, egraph and cuda lanes.
 
 func otherUnits() []unit {
-	return slices.Concat(tcgen05Units(), blockScaledUMMAUnits(), []unit{mmaarithProbeUnit()}, nvl72Units(), miscUnits(), []unit{fp4PagedUnit(), qwen35KVQuantUnit()})
+	return slices.Concat(tcgen05Units(), blockScaledUMMAUnits(), []unit{mmaarithProbeUnit()}, nvl72Units(), miscUnits(), []unit{fp4PagedUnit(), qwen35KVQuantUnit()}, paralleldraftUnits())
 }
 
 var otherSites = func() map[string]site {
@@ -1032,6 +1032,7 @@ var miscSites = map[string]site{
 	"examples/nvidia/ptx-sass-trace/kernels.cu":  {n: 9, units: []string{"ptx-sass-trace/kernels"}},
 
 	"nvidia/x/fabric/ncclx/dedup_source.go":             {n: 1, units: []string{"moonep/dedup_expand", "moonep/dedup_expert", "moonep/dedup_reduce", "moonep/dedup_combine"}},
+	"nvidia/x/nn/spec/paralleldraft/kernels.cu":         {n: 20, units: []string{"paralleldraft/kernels"}},
 	"nvidia/x/nn/quant/cuda.go":                         {n: 2, units: []string{"mxfp4/kernels"}},
 	"nvidia/x/nn/quant/nvfp4_mma.go":                    {n: 2, units: []string{"mxfp4/nvfp4_gemv"}}, // one is in the doc comment
 	"nvidia/x/nn/attn/residual_rmsnorm.go":              {n: 5, skip: "not built by any non-test code path: residual_rmsnorm sources are compiled only by residual_rmsnorm_native_test.go and the standalone example CLI examples/nvidia/rmsnorm-roofline"},

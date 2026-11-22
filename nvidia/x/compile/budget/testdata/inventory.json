@@ -8811,6 +8811,546 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_capture",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).Capture",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_capture",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).Capture",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_capture",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).Capture",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_mofa",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MoFA",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_mofa",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MoFA",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_mofa",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MoFA",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_mofa_bf16",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MoFABF16",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_mofa_bf16",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MoFABF16",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_mofa_bf16",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MoFABF16",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_conv2",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).conv2",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_conv2",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).conv2",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_conv2",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).conv2",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_attend",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).Attend",
+		"block": 128,
+		"shared_mem": 8384,
+		"declared_shared_mem": 8384
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_attend",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).Attend",
+		"block": 128,
+		"shared_mem": 8384,
+		"declared_shared_mem": 8384
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_attend",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).Attend",
+		"block": 128,
+		"shared_mem": 8384,
+		"declared_shared_mem": 8384
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_matvec",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).DenseEncode",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_matvec",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).DenseEncode",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_matvec",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).DenseEncode",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_rmsnorm",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).DenseEncode",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_rmsnorm",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).DenseEncode",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_rmsnorm",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).DenseEncode",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_markov_bias",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_markov_bias",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_markov_bias",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_markov_confidence",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_markov_confidence",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_markov_confidence",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_argmax",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_argmax",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_argmax",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_confidence_prefix",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_confidence_prefix",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_confidence_prefix",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).MarkovRollout",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_folded_latent",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).FoldedRollout",
+		"block": 256,
+		"shared_mem": 1024,
+		"declared_shared_mem": 1024
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_folded_latent",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).FoldedRollout",
+		"block": 256,
+		"shared_mem": 1024,
+		"declared_shared_mem": 1024
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_folded_latent",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).FoldedRollout",
+		"block": 256,
+		"shared_mem": 1024,
+		"declared_shared_mem": 1024
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_folded_logits",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).FoldedRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_folded_logits",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).FoldedRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_folded_logits",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).FoldedRollout",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_accept_greedy",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).AcceptGreedy",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_accept_greedy",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).AcceptGreedy",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_accept_greedy",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/kernels.go (*Module).AcceptGreedy",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_gemm_bf16",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).gemm",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_gemm_bf16",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).gemm",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_gemm_bf16",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).gemm",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_rmsnorm_rows",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_rmsnorm_rows",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_rmsnorm_rows",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_head_norm_rope",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_head_norm_rope",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_head_norm_rope",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_swiglu",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_swiglu",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_swiglu",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_add",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_add",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_add",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_backbone.go (*Module).BackboneForward",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_embed_bf16",
+		"arch": "sm_90a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_dneo.go (*DeviceDNeo).Draft",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_embed_bf16",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_dneo.go (*DeviceDNeo).Draft",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "paralleldraft/kernels",
+		"entry": "pd_embed_bf16",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/spec/paralleldraft/device_dneo.go (*DeviceDNeo).Draft",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "ds4-min/math",
 		"entry": "ds4_probe",
 		"arch": "sm_90",
