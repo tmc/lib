@@ -1,4 +1,4 @@
-// The prefetch-copy pair (DECISIONS.md:147), for CheckHazards only: a
+// The prefetch-copy pair, for CheckHazards only: a
 // two-stage mainloop whose thread 0 prefetches the next stage with a bulk
 // copy, guarded by k + 1 < n, then an epilogue that reads the stage the
 // last prefetch would fill. Guarded, the last iteration issues no copy

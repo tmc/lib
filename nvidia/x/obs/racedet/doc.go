@@ -22,8 +22,8 @@
 // accesses and barriers in program order, keeping the trace's order of
 // accesses within each CTA. It covers shared memory and bar.sync 0 over
 // the whole CTA, and refuses anything else. Replaying through detsched,
-// not hazard.h, leaves cudahostemu.h untouched (design R3, for this
-// subset); mbarrier traces would need hazard.h.
+// not hazard.h, leaves cudahostemu.h untouched; detsched models no
+// mbarrier, so mbarrier traces would need hazard.h.
 //
 // [Instrument] is a ptxpass.Pass that inserts calls to a device runtime
 // before every shared memory load and store and after every bar.sync 0:
@@ -42,8 +42,7 @@
 //
 //	go test -tags racedet_physical -run Physical -count=1 ./x/obs/racedet
 //
-// The shared Race type lives here, not in hostemu, until the
-// integrator's ruling on where a cross-engine race type belongs (design
-// §3.3, decided with w1-cudavet). hostemu's hazard.go and detsched.go are
-// not edited: the converters live in this package.
+// The Race type lives here rather than in hostemu so that hostemu's
+// hazard.go and detsched.go stay unedited: the converters from their
+// reports live in this package too.
 package racedet

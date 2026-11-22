@@ -1,5 +1,5 @@
 // Two lanes of one warp write the same word: a race the host engines see
-// only because they run lanes as separate threads (design R12).
+// only because they run each lane as its own host thread or fiber.
 #include "corpus.h"
 
 extern "C" __global__ void warpww(float* out, int fixed) {

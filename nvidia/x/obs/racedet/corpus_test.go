@@ -214,11 +214,12 @@ func TestCorpus(t *testing.T) {
 }
 
 // TestCorpusPrefetch records CheckHazards' dynamic answer to the
-// prefetch-copy case of DECISIONS.md:147: a mainloop whose guarded
-// prefetch of the next stage is not issued on its last iteration has no
-// race with the epilogue's read, and the twin without the guard has a
-// copy race. -DCORPUS_MUTATE=1 drops the guard from the guarded kernel.
-// It asserts nothing about the static check.
+// prefetch-copy pair in testdata/corpus/prefetch_host.cu: a mainloop
+// whose guarded prefetch of the next stage is not issued on its last
+// iteration has no race with the epilogue's read, and the twin without
+// the guard has a copy race. -DCORPUS_MUTATE=1 drops the guard from the
+// guarded kernel. The pair has no device twin: Instrument does not hook
+// bulk copies.
 func TestCorpusPrefetch(t *testing.T) {
 	const n = 4
 	src := corpusSrc(t, "prefetch_host", "")
