@@ -6,6 +6,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/diagdemocmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/diagevalcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/loadprofilecmd"
+	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/modelceilingcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/nsysgapscmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/otlpsendcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/pairedtimingcmd"
@@ -44,6 +45,7 @@ func foldedCommands() []command {
 		{name: "tracesummary", usage: "Usage: cudaprof tracesummary [flags] [spans.jsonl]", run: wrapExitCode(tracesummarycmd.Run)},
 		{name: "pairedtiming", usage: "Usage: cudaprof pairedtiming [flags] [file]", run: wrapExitCode(pairedtimingcmd.Run)},
 		{name: "streamceiling", usage: "Usage: cudaprof streamceiling [flags]", run: wrapExitCode(streamceilingcmd.Run)},
+		{name: "modelceiling", usage: "Usage: cudaprof modelceiling -shape FILE -checkpoint DIR|FILE [flags]", run: wrapExitCode(modelceilingcmd.Run)},
 		{name: "loadprofile", usage: "Usage: cudaprof loadprofile [flags]", run: wrapExitCode(loadprofilecmd.Run)},
 		{name: "servebench", usage: "Usage: cudaprof servebench <subcommand> [flags]", run: wrapExitCode(servebenchcmd.Run)},
 		{name: "trainstat", usage: "Usage: cudaprof trainstat <subcommand> [flags]", run: wrapExitCode(trainstatcmd.Run)},

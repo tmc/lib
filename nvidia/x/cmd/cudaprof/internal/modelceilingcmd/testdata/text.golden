@@ -1,0 +1,12 @@
+model constructed-moe
+checkpoint: 7 tensors, 3350 bytes; matched 3300 bytes; unread 50 bytes in 1 tensors
+group attention: dense, op gemm, 1 tensors, 1000 bytes
+group experts: experts, op moe, 4 tensors, 2000 bytes
+group head: head, op lm_head, 1 tensors, 300 bytes
+read ceiling 200.0 GB/s (device, NVIDIA GB10 sm_121, record of host-a 2026-11-10 0123456789abcdef0123456789abcdef01234567)
+
+  batch  context     union  dense  experts  head    kv  step bytes  bytes/token  floor us    tokens/s
+      1        0  expected   2000     2000   300     0        4300       4300.0     0.021  46511627.9
+      1       10  expected   2000     2000   300   640        4940       4940.0     0.025  40485830.0
+      2        0  expected   2000     3000   300     0        5300       2650.0     0.026  75471698.1
+      2       10  expected   2000     3000   300  1280        6580       3290.0     0.033  60790273.6

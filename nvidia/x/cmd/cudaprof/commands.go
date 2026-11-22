@@ -247,6 +247,7 @@ Additional profiling, tracing, benchmark, and qualification commands:
   cudaprof tracesummary [flags] [spans.jsonl]
   cudaprof pairedtiming [flags] [file]
   cudaprof streamceiling [flags]
+  cudaprof modelceiling -shape FILE -checkpoint DIR|FILE [flags]
   cudaprof loadprofile [flags]
   cudaprof servebench <subcommand> [flags]
   cudaprof trainstat <subcommand> [flags]

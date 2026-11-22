@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "constructed-moe",
+  "residency": "device",
+  "groups": [
+    {"name": "attention", "kind": "dense",   "op": "gemm",    "match": "^blocks\\.attn\\.", "visits": 2},
+    {"name": "experts",   "kind": "experts", "op": "moe",     "match": "^blocks\\.experts\\.", "experts": 4, "top_k": 2, "visits": 2},
+    {"name": "head",      "kind": "head",    "op": "lm_head", "match": "^lm_head\\."}
+  ],
+  "kv": {"op": "attention_decode", "bytes_per_position": 64}
+}
