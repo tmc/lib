@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
 // An inst is a decoded PTX instruction.
@@ -86,141 +86,117 @@ type operand struct {
 	elems []operand
 }
 
-func decode(k *ptx.Kernel) ([]inst, error) {
-	labels := make(map[string]int)
-	for _, l := range k.Labels {
-		labels[l.Name] = l.Instruction
-	}
+// decode flattens the body of f, nested blocks included, into
+// instructions. Labels resolve to the index of the instruction that
+// follows them; directives are dropped.
+func decode(f *ptxast.Func) ([]inst, error) {
 	var out []inst
-	// Map from parser index to decoded index: directives are dropped.
-	remap := make([]int, len(k.Instructions)+1)
-	for i, pi := range k.Instructions {
-		remap[i] = len(out)
-		if strings.HasPrefix(pi.Opcode, ".") {
+	labels := make(map[string]int)
+	var walk func(b *ptxast.Block) error
+	walk = func(b *ptxast.Block) error {
+		for _, st := range b.Stmts {
+			switch st := st.(type) {
+			case *ptxast.Block:
+				if err := walk(st); err != nil {
+					return err
+				}
+			case *ptxast.Label:
+				labels[st.Name] = len(out)
+			case *ptxast.Raw:
+				return fmt.Errorf("line %d: unparsed statement %q", st.Line, st.Text)
+			case *ptxast.Instr:
+				in := inst{line: st.Line, text: strings.TrimSuffix(st.String(), ";"), mnem: st.Mnemonic, mods: st.Mods}
+				if g := st.Guard; g != nil {
+					in.pred, in.negp = g.Pred, g.Neg
+				}
+				for _, a := range st.Args {
+					op, err := convert(a)
+					if err != nil {
+						return fmt.Errorf("line %d: %w", st.Line, err)
+					}
+					in.ops = append(in.ops, op)
+				}
+				if in.mnem == "bra" && len(in.ops) != 1 {
+					return fmt.Errorf("line %d: bra with %d operands", st.Line, len(in.ops))
+				}
+				out = append(out, in)
+			}
+		}
+		return nil
+	}
+	if err := walk(f.Body); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].mnem != "bra" {
 			continue
 		}
-		in := inst{line: pi.Line, text: strings.TrimSuffix(strings.TrimSpace(pi.Raw), ";")}
-		if p := pi.Predicate; p != "" {
-			p = strings.TrimPrefix(p, "@")
-			if strings.HasPrefix(p, "!") {
-				in.negp = true
-				p = p[1:]
-			}
-			in.pred = p
+		t, ok := labels[out[i].ops[0].name]
+		if !ok {
+			return nil, fmt.Errorf("line %d: unknown label %q", out[i].line, out[i].ops[0].name)
 		}
-		parts := strings.Split(pi.Opcode, ".")
-		in.mnem = parts[0]
-		in.mods = parts[1:]
-		ops, err := parseOperands(pi.Operands)
-		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", pi.Line, err)
-		}
-		in.ops = ops
-		if in.mnem == "bra" {
-			if len(ops) != 1 {
-				return nil, fmt.Errorf("line %d: bra with %d operands", pi.Line, len(ops))
-			}
-			t, ok := labels[ops[0].name]
-			if !ok {
-				return nil, fmt.Errorf("line %d: unknown label %q", pi.Line, ops[0].name)
-			}
-			in.target = t // remapped below
-		}
-		out = append(out, in)
-	}
-	remap[len(k.Instructions)] = len(out)
-	for i := range out {
-		if out[i].mnem == "bra" {
-			out[i].target = remap[out[i].target]
-		}
+		out[i].target = t
 	}
 	return out, nil
 }
 
-func splitTop(s string) []string {
-	var parts []string
-	depth, start := 0, 0
-	for i, c := range s {
-		switch c {
-		case '{', '[':
-			depth++
-		case '}', ']':
-			depth--
-		case ',':
-			if depth == 0 {
-				parts = append(parts, s[start:i])
-				start = i + 1
+// convert translates a parsed operand. Forms the semantics has no use
+// for keep their source text as a label operand, which every
+// instruction that could read them reports as unsupported.
+func convert(x ptxast.Operand) (operand, error) {
+	switch x := x.(type) {
+	case *ptxast.Reg:
+		if specialRe.MatchString(x.Name) {
+			return operand{kind: opSpecial, name: x.Name}, nil
+		}
+		return operand{kind: opReg, name: x.Name}, nil
+	case *ptxast.Imm:
+		return parseImm(x.Text)
+	case *ptxast.Sym:
+		if x.Offset != 0 {
+			return operand{}, fmt.Errorf("symbol with offset %s", ptxast.FormatOperand(x))
+		}
+		return operand{kind: opLabel, name: x.Name}, nil
+	case *ptxast.Addr:
+		switch b := x.Base.(type) {
+		case *ptxast.Reg:
+			return operand{kind: opMem, name: b.Name, imm: uint64(x.Offset)}, nil
+		case *ptxast.Sym:
+			return operand{kind: opMem, name: b.Name, imm: uint64(b.Offset + x.Offset), param: true}, nil
+		}
+		return operand{}, fmt.Errorf("bad address operand %s", ptxast.FormatOperand(x))
+	case *ptxast.Vec:
+		v := operand{kind: opVec}
+		for _, e := range x.Elems {
+			op, err := convert(e)
+			if err != nil {
+				return operand{}, err
 			}
+			v.elems = append(v.elems, op)
 		}
+		return v, nil
 	}
-	if strings.TrimSpace(s[start:]) != "" || len(parts) > 0 {
-		parts = append(parts, s[start:])
-	}
-	return parts
-}
-
-func parseOperands(s string) ([]operand, error) {
-	var ops []operand
-	for _, p := range splitTop(s) {
-		op, err := parseOperand(strings.TrimSpace(p))
-		if err != nil {
-			return nil, err
-		}
-		ops = append(ops, op)
-	}
-	return ops, nil
+	return operand{kind: opLabel, name: ptxast.FormatOperand(x)}, nil
 }
 
 var specialRe = regexp.MustCompile(`^%(tid|ntid|ctaid|nctaid)\.[xyz]$`)
 
-func parseOperand(s string) (operand, error) {
+// parseImm decodes an immediate: an integer, or a floating-point
+// literal in decimal or as 0f/0d bits.
+func parseImm(s string) (operand, error) {
 	switch {
-	case s == "":
-		return operand{}, fmt.Errorf("empty operand")
-	case strings.HasPrefix(s, "{"):
-		if !strings.HasSuffix(s, "}") {
-			return operand{}, fmt.Errorf("bad vector operand %q", s)
-		}
-		elems, err := parseOperands(s[1 : len(s)-1])
-		if err != nil {
-			return operand{}, err
-		}
-		return operand{kind: opVec, elems: elems}, nil
-	case strings.HasPrefix(s, "["):
-		if !strings.HasSuffix(s, "]") {
-			return operand{}, fmt.Errorf("bad address operand %q", s)
-		}
-		inner := strings.ReplaceAll(s[1:len(s)-1], " ", "")
-		base, off := inner, int64(0)
-		if i := strings.IndexAny(inner[1:], "+-"); i >= 0 {
-			i++
-			base = inner[:i]
-			o, err := parseInt(strings.TrimPrefix(inner[i:], "+"))
-			if err != nil {
-				return operand{}, fmt.Errorf("bad address offset in %q", s)
-			}
-			off = o
-		}
-		return operand{kind: opMem, name: base, imm: uint64(off), param: !strings.HasPrefix(base, "%")}, nil
-	case specialRe.MatchString(s):
-		return operand{kind: opSpecial, name: s}, nil
-	case strings.HasPrefix(s, "%"):
-		return operand{kind: opReg, name: s}, nil
 	case strings.HasPrefix(s, "0f") || strings.HasPrefix(s, "0F"):
 		v, err := strconv.ParseUint(s[2:], 16, 32)
 		return operand{kind: opImm, imm: v, float: true}, err
 	case strings.HasPrefix(s, "0d") || strings.HasPrefix(s, "0D"):
 		v, err := strconv.ParseUint(s[2:], 16, 64)
 		return operand{kind: opImm, imm: v, float: true}, err
-	case s[0] == '-' || s[0] >= '0' && s[0] <= '9':
-		if strings.ContainsAny(s, ".eE") && !strings.HasPrefix(s, "0x") {
-			f, err := strconv.ParseFloat(s, 64)
-			return operand{kind: opImm, imm: math.Float64bits(f), float: true}, err
-		}
-		v, err := parseInt(s)
-		return operand{kind: opImm, imm: uint64(v)}, err
+	case strings.ContainsAny(s, ".eE") && !strings.HasPrefix(s, "0x") && !strings.HasPrefix(s, "0X"):
+		f, err := strconv.ParseFloat(s, 64)
+		return operand{kind: opImm, imm: math.Float64bits(f), float: true}, err
 	}
-	return operand{kind: opLabel, name: s}, nil
+	v, err := parseInt(s)
+	return operand{kind: opImm, imm: uint64(v)}, err
 }
 
 func parseInt(s string) (int64, error) {
@@ -245,27 +221,28 @@ func parseInt(s string) (int64, error) {
 	return int64(v), err
 }
 
-var regDeclRe = regexp.MustCompile(`\.reg\s+\.(\w+)\s+([^;]+);`)
-
-// regWidths parses the .reg declarations of the kernel body src: it maps
-// register names and parameterized prefixes (like "%rd") to bit widths,
+// regWidths maps the register names and parameterized prefixes (like
+// "%rd") that f's body declares, nested blocks included, to bit widths,
 // with 1 for predicates.
-func regWidths(src string) (map[string]int, error) {
+func regWidths(f *ptxast.Func) (map[string]int, error) {
 	w := make(map[string]int)
-	for _, m := range regDeclRe.FindAllStringSubmatch(src, -1) {
-		bits, ok := typeWidth[m[1]]
-		if !ok {
-			return nil, fmt.Errorf("register type .%s unsupported", m[1])
+	var err error
+	ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
+		v, ok := s.(*ptxast.Var)
+		if !ok || v.Space != "reg" || err != nil {
+			return true
 		}
-		for _, name := range strings.Split(m[2], ",") {
-			name = strings.TrimSpace(name)
-			if i := strings.IndexByte(name, '<'); i >= 0 {
-				name = name[:i]
-			}
-			w[name] = bits
+		bits, ok := typeWidth[v.Type]
+		if !ok || v.Vector != 0 {
+			err = fmt.Errorf("register type .%s unsupported", v.Type)
+			return true
 		}
-	}
-	return w, nil
+		for _, d := range v.Declared {
+			w[d.Name] = bits
+		}
+		return true
+	})
+	return w, err
 }
 
 var regNameRe = regexp.MustCompile(`^(%[A-Za-z_$][A-Za-z_$]*?)(\d+)$`)

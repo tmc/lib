@@ -103,7 +103,7 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{"unknown kernel", "nope", "", "", "no entry kernel"},
 		{"several kernels", "", "", "", "several kernels"},
-		{"bad label", "vector_add", "bra \t$L__BB0_2", "bra \t$L__nowhere", "unresolved branch target"},
+		{"bad label", "vector_add", "bra \t$L__BB0_2", "bra \t$L__nowhere", `unknown label "$L__nowhere"`},
 	}
 	for _, tt := range tests {
 		s := src

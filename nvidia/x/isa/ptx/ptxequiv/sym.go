@@ -1,13 +1,12 @@
 package ptxequiv
 
 import (
-	"bytes"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/host/equiv"
-	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
 // A Kernel is a PTX kernel under the semantics of this package. It
@@ -28,46 +27,46 @@ type loopShape struct {
 // Parse parses the PTX module src and returns its entry kernel named
 // name, or its only entry kernel if name is empty.
 func Parse(src []byte, name string) (*Kernel, error) {
-	m, err := ptx.ParseBytes(src)
+	m, err := ptxast.Parse(src)
 	if err != nil {
 		return nil, fmt.Errorf("parse ptx: %w", err)
 	}
-	var pk *ptx.Kernel
+	var f *ptxast.Func
 	var entries []string
-	for _, k := range m.Kernels {
-		if !k.Entry || !k.Body {
+	for _, fn := range m.Funcs() {
+		if !fn.Entry || fn.Body == nil {
 			continue
 		}
-		entries = append(entries, k.Name)
-		if k.Name == name || name == "" {
-			if pk != nil && name == "" {
+		entries = append(entries, fn.Name)
+		if fn.Name == name || name == "" {
+			if f != nil && name == "" {
 				return nil, fmt.Errorf("module has several kernels (%s); name one", strings.Join(entries, ", "))
 			}
-			pk = k
+			f = fn
 		}
 	}
-	if pk == nil {
+	if f == nil {
 		return nil, fmt.Errorf("no entry kernel %q in module (have %s)", name, strings.Join(entries, ", "))
 	}
-	insts, err := decode(pk)
+	insts, err := decode(f)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", pk.Name, err)
+		return nil, fmt.Errorf("%s: %w", f.Name, err)
 	}
-	lines := bytes.Split(src, []byte("\n"))
-	body := string(bytes.Join(lines[pk.StartLine-1:min(pk.EndLine, len(lines))], []byte("\n")))
-	widths, err := regWidths(body)
+	widths, err := regWidths(f)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", pk.Name, err)
+		return nil, fmt.Errorf("%s: %w", f.Name, err)
 	}
-	k := &Kernel{name: pk.Name, insts: insts, widths: widths}
-	for _, p := range pk.Params {
-		k.params = append(k.params, p.Name)
+	k := &Kernel{name: f.Name, insts: insts, widths: widths}
+	for _, p := range f.Params {
+		for _, d := range p.Declared {
+			k.params = append(k.params, d.Name)
+		}
 	}
 	k.fused = contractible(insts)
 	for i, in := range insts {
 		if in.mnem == "bra" && in.target <= i {
 			if k.loop != nil {
-				return nil, fmt.Errorf("%s: more than one loop", pk.Name)
+				return nil, fmt.Errorf("%s: more than one loop", f.Name)
 			}
 			k.loop = &loopShape{head: in.target, back: i}
 		}
