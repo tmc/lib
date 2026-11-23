@@ -87,6 +87,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/ckpt](nn/ckpt/) | Package ckpt provides zero-copy SafeTensors loading, typed checkpoint tensor binding, and NVIDIA ModelOpt quantized weight metadata decoding. |
 | [nn/hostemu](nn/hostemu/) | Package hostemu runs CUDA kernel source on the host CPU, for testing kernels where no GPU is available. |
 | [nn/kv](nn/kv/) | Package kv provides paged, quantized, and rotated key-value cache layouts, block-table allocators, device C++ headers, and fused KV append kernels. |
+| [nn/kv/tier](nn/kv/tier/) | Package tier implements a three-tier asynchronous KV-cache offloader across GPU VRAM, pinned CPU RAM, and NVMe SSD storage without stalling the decode loop. |
 | [nn/kvquant](nn/kvquant/) | Package kvquant implements a pure-Go CPU reference for NVFP4 and MXFP4 KV-cache quantization and single-query decode attention. |
 | [nn/logprob](nn/logprob/) | Package logprob records per-token log-probabilities of scored sequences and compares records from different engines or paths. |
 | [nn/moe](nn/moe/) | Package moe provides Mixture-of-Experts routing, token permutation, grouped GEMM epilogues, NVFP4 expert weight streaming, Engram memory lookup, and Two-Batch Overlap (TBO) expert-parallel kernels. |
