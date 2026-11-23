@@ -37,6 +37,9 @@ To capture a framework that kills its worker processes, and see how each ended:
   cudaprof finalize PATH        (before the framework shuts down)
   cudaprof processes profile.pprof
 
+To drive a warm SGLang server with /start_profile and /stop_profile windowing:
+  cudaprof sglang [-url URL] [-concurrency N] [-requests N] [-max-tokens N] [-seed N] [-prompt TEXT] [-finalize-path PATH] [-out-dir DIR] [-base-pprof PATH] [-pprof PATH] [-profile-endpoints=true]
+
 To report expected worker, CUDA Graph node, and step coverage:
   cudaprof coverage [-expect-process pid] [-scopes file.json] [-sglang-spans file.jsonl] capture.pprof
 
@@ -296,6 +299,7 @@ func commands() []command {
 		{name: "agent", run: func(args []string) error { return runAgentCommand(args[1:], os.Stdout) }},
 		{name: "capture", run: func(args []string) error { return runCaptureCommand(args[1:]) }},
 		{name: "finalize", usage: finalizeUsage, run: func(args []string) error { return runFinalizeCommand(args[1:], os.Stdout) }},
+		{name: "sglang", usage: sglangUsage, run: func(args []string) error { return runSGLangCommand(args[1:], os.Stdout) }},
 		{name: "processes", usage: processesUsage, run: func(args []string) error { return runProcessesCommand(args[1:], os.Stdout) }},
 		{name: "verify-capture", usage: verifyCaptureUsage, run: func(args []string) error { return runVerifyCaptureCommand(args[1:], os.Stdout) }},
 		{name: "sink", run: func(args []string) error { return runSinkCommand(args[1:]) }},
