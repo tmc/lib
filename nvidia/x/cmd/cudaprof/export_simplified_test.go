@@ -636,7 +636,7 @@ func TestExportSimplifiedSGLangPythonAndMultiProcess(t *testing.T) {
 		"FlashInfer / Attention",
 		"cuBLAS / CUTLASS GEMM",
 		"Triton",
-		"NCCL / Collective",
+		"Collective / NVLink",
 		"Sampling / Top-K",
 	} {
 		if !seenFamilies[wantFam] {

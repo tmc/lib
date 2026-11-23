@@ -255,6 +255,9 @@ code{overflow-wrap:anywhere}
 .tl-status{font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:5px;padding:.35rem .6rem;margin-top:.5rem;display:none}
 .tl-pill-go{background:#ecfeff;border-color:#67e8f9;color:#155e75}
 .tl-pill-py{background:#eef2ff;border-color:#a5b4fc;color:#3730a3}
+.tl-pill-rank{background:#f0fdf4;border-color:#86efac;color:#166534}
+.tl-pill-skew{background:#fff1f2;border-color:#fda4af;color:#9f1239}
+.tl-rank-bar{display:flex;flex-wrap:wrap;gap:.45rem;margin:-.25rem 0 .75rem}
 .tl-src-drawer{margin-top:.75rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;display:none;overflow:hidden}
 .tl-src-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;padding:.5rem .75rem;background:#f1f5f9;border-bottom:1px solid #cbd5e1;font-size:12px}
 .tl-src-loc{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;color:#0f172a}
@@ -311,6 +314,9 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     {{if .Timeline.Summary.HasGPUUtilization}}
     <span class="tl-pill">GPU active <strong>{{pct .Timeline.Summary.GPUActivePct}}</strong></span>
     <span class="tl-pill">GPU idle <strong>{{pct .Timeline.Summary.GPUIdlePct}}</strong></span>
+    {{else if gt (len .Timeline.Ranks) 1}}
+    <span class="tl-pill tl-pill-rank">TP={{.Timeline.WorldSize}} <strong>{{len .Timeline.Ranks}} GPUs</strong></span>
+    {{if gt .Timeline.Summary.SkewBarrierCount 0}}<span class="tl-pill tl-pill-skew">Max skew <strong>{{.Timeline.Summary.MaxSkewText}}</strong> (straggler: {{.Timeline.Summary.MaxSkewStraggler}})</span>{{end}}
     {{else if .Timeline.MultiDevice}}
     <span class="tl-pill">Multi-device <strong>per-device lanes</strong></span>
     {{end}}
@@ -324,6 +330,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   </div>
   <div class="tl-controls">
     <button type="button" class="tl-btn" id="tl-reset">Reset zoom</button>
+    {{if gt (len .Timeline.SkewEvents) 0}}<button type="button" class="tl-btn" id="tl-max-skew">Zoom to max skew</button>{{end}}
     <button type="button" class="tl-btn" id="tl-largest-gap"{{if eq (len .Timeline.Gaps) 0}} disabled{{end}}>Zoom to largest gap</button>
     <button type="button" class="tl-btn" id="tl-prev-gap"{{if eq (len .Timeline.Gaps) 0}} disabled{{end}}>&lsaquo; Gap</button>
     <button type="button" class="tl-btn" id="tl-next-gap"{{if eq (len .Timeline.Gaps) 0}} disabled{{end}}>Gap &rsaquo;</button>
@@ -333,6 +340,11 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     </select>
   </div>
 </div>
+{{if gt (len .Timeline.Ranks) 1}}
+<div class="tl-rank-bar">
+  {{range .Timeline.Ranks}}<span class="tl-pill tl-pill-rank"><strong>{{.Label}}</strong> duty {{pct .DutyPct}} &middot; NVLink {{pct .ExposedCommPct}}{{if .GPUUUID}} &middot; <code>{{.GPUUUID}}</code>{{end}}</span>{{end}}
+</div>
+{{end}}
 <div class="tl-wrap"><canvas id="tl-canvas" height="220"></canvas></div>
 <div class="tl-legend">
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#c2410c"></i>NVTX batch</span>
@@ -345,10 +357,11 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#16a34a"></i>RoPE / RMSNorm</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#db2777"></i>Sampling / Top-K</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#65a30d"></i>Elementwise / Reduce</span>
-  <span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>NCCL / Collective</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>Collective / NVLink</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#475569"></i>Memory</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#38bdf8"></i>Other kernel</span>
   <span class="tl-leg-item"><i class="tl-swatch tl-swatch-gap"></i>GPU idle gap (&ge;1 ms)</span>
+  {{if gt (len .Timeline.SkewEvents) 0}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#e11d48"></i>Cross-Rank Skew</span>{{end}}
   {{if eq .Timeline.HostLang "go"}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Host &middot; Go call site</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{else if or (eq .Timeline.HostLang "python") (eq .Timeline.HostLang "mixed")}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Scheduler</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#8b5cf6"></i>Tokenizer</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#e11d48"></i>ZMQ/IPC</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>GIL/Wait</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#0284c7"></i>PyTorch Dispatch</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{end}}
 </div>
 <p class="tl-note">Wheel to zoom, drag to pan, double-click to reset. Click any bar to highlight its raw record below{{if gt (len .Timeline.Sources) 0}} and inspect its source{{end}}; click any table row to zoom the timeline.{{if .Timeline.Downsampled}} Dense intervals coalesced for responsiveness ({{.Timeline.Summary.RenderedKernels}}/{{.Timeline.Summary.KernelCount}} kernel bands, {{.Timeline.Summary.RenderedScopes}}/{{.Timeline.Summary.ScopeCount}} scopes).{{end}}</p>
@@ -393,7 +406,9 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   var srcCode = document.getElementById("tl-src-code");
   var srcClose = document.getElementById("tl-src-close");
 
-  var LABEL_W = 168;
+  var ranks = DATA.ranks || [];
+  var skewEvents = DATA.skew_events || [];
+  var LABEL_W = ranks.length >= 2 ? 196 : 168;
   var AXIS_H = 26;
   var ROW_H = 22;
   var ROW_GAP = 4;
@@ -430,6 +445,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 
   var totalH = AXIS_H + 10;
   if (scopeRows > 0) totalH += scopeRows * (ROW_H + ROW_GAP) + SECTION_GAP;
+  if (skewEvents.length > 0) totalH += (ROW_H + ROW_GAP) + SECTION_GAP;
   if (hostRows > 0) totalH += hostRows * (ROW_H + ROW_GAP) + SECTION_GAP;
   if (streams.length > 0) totalH += streams.length * (ROW_H + ROW_GAP) + SECTION_GAP;
   if (totalH < 90) totalH = 90;
@@ -584,6 +600,53 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       ctx.stroke();
     }
 
+    // Pinned Cross-Rank Skew track for multi-rank collective barriers
+    if (skewEvents.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(4, y, LABEL_W - 8, ROW_H);
+      ctx.clip();
+      ctx.fillStyle = "#9f1239";
+      ctx.font = "600 11px system-ui,sans-serif";
+      ctx.fillText("Cross-Rank Skew", 8, y + ROW_H / 2);
+      ctx.restore();
+
+      for (var ski = 0; ski < skewEvents.length; ski++) {
+        var sk = skewEvents[ski];
+        if (sk.end_ns < viewStart || sk.start_ns > viewEnd) continue;
+        var skX1 = Math.max(LABEL_W, toX(sk.start_ns));
+        var skMaxX = Math.min(LABEL_W + plotW, toX(sk.max_start_ns));
+        var skEndX = Math.min(LABEL_W + plotW, toX(sk.end_ns));
+        var barrierW = Math.max(4, skEndX - skX1);
+        var skewW = Math.max(4, skMaxX - skX1);
+        ctx.fillStyle = "rgba(217, 119, 6, 0.22)";
+        ctx.fillRect(skX1, y, barrierW, ROW_H);
+        ctx.fillStyle = "#e11d48";
+        ctx.fillRect(skX1, y, skewW, ROW_H);
+        ctx.strokeStyle = "#9f1239";
+        ctx.strokeRect(skX1 + 0.5, y + 0.5, Math.max(3, barrierW - 1), ROW_H - 1);
+        var lblX = skX1 + skewW + 5;
+        if (lblX + 60 < LABEL_W + plotW) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(lblX, y, (LABEL_W + plotW) - lblX - 2, ROW_H);
+          ctx.clip();
+          ctx.fillStyle = "#881337";
+          ctx.font = "600 11px system-ui,sans-serif";
+          ctx.fillText(sk.label, lblX, y + ROW_H / 2);
+          ctx.restore();
+        }
+        hitBoxes.push({x: skX1, y: y, w: Math.max(barrierW, skewW + 120), h: ROW_H, type: "skew", item: sk});
+      }
+      y += (ROW_H + ROW_GAP) + SECTION_GAP;
+      gpuTopY = y;
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.beginPath();
+      ctx.moveTo(0, y - SECTION_GAP / 2);
+      ctx.lineTo(cssW, y - SECTION_GAP / 2);
+      ctx.stroke();
+    }
+
     // Conditional Host track (Host · Go or Host · Python) aligned directly above GPU Idle Canyons
     if (hostRows > 0) {
       for (var hd = 0; hd < hostRows; hd++) {
@@ -628,8 +691,20 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       ctx.stroke();
     }
 
-    // GPU idle gap canyons (drawn behind/across GPU lanes)
+    // GPU idle gap canyons (drawn per-device row when multi-device, or across GPU lanes)
     var gpuBotY = gpuTopY + streams.length * (ROW_H + ROW_GAP);
+    var devRowBounds = {};
+    for (var dbi = 0; dbi < streams.length; dbi++) {
+      var dDev = streams[dbi].device;
+      var dTop = y + dbi * (ROW_H + ROW_GAP);
+      var dBot = dTop + ROW_H;
+      if (!devRowBounds[dDev]) {
+        devRowBounds[dDev] = {top: dTop, bot: dBot};
+      } else {
+        if (dTop < devRowBounds[dDev].top) devRowBounds[dDev].top = dTop;
+        if (dBot > devRowBounds[dDev].bot) devRowBounds[dDev].bot = dBot;
+      }
+    }
     if (streams.length > 0 && gaps.length > 0) {
       for (var gi = 0; gi < gaps.length; gi++) {
         var g = gaps[gi];
@@ -637,17 +712,23 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
         var gx1 = Math.max(LABEL_W, toX(g.start_ns));
         var gx2 = Math.min(LABEL_W + plotW, toX(g.end_ns));
         var gw = Math.max(2, gx2 - gx1);
+        var gTop = gpuTopY - 2;
+        var gBot = gpuBotY;
+        if (DATA.multi_device && devRowBounds[g.device]) {
+          gTop = devRowBounds[g.device].top;
+          gBot = devRowBounds[g.device].bot;
+        }
         ctx.fillStyle = gw >= 6 ? "rgba(220, 38, 38, 0.14)" : "rgba(220, 38, 38, 0.10)";
-        ctx.fillRect(gx1, gpuTopY - 2, gw, (gpuBotY - gpuTopY) + 2);
+        ctx.fillRect(gx1, gTop, gw, Math.max(ROW_H, gBot - gTop));
         if (gw >= 6) {
           ctx.save();
           ctx.setLineDash([4, 3]);
           ctx.strokeStyle = "rgba(220, 38, 38, 0.65)";
           ctx.beginPath();
-          ctx.moveTo(gx1 + 0.5, gpuTopY - 2);
-          ctx.lineTo(gx1 + 0.5, gpuBotY);
-          ctx.moveTo(gx1 + gw - 0.5, gpuTopY - 2);
-          ctx.lineTo(gx1 + gw - 0.5, gpuBotY);
+          ctx.moveTo(gx1 + 0.5, gTop);
+          ctx.lineTo(gx1 + 0.5, gBot);
+          ctx.moveTo(gx1 + gw - 0.5, gTop);
+          ctx.lineTo(gx1 + gw - 0.5, gBot);
           ctx.stroke();
           ctx.restore();
         }
@@ -655,9 +736,9 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
           ctx.fillStyle = "#991b1b";
           ctx.font = "600 11px system-ui,sans-serif";
           var gText = fmtDur(g.duration_ns);
-          ctx.fillText(gText, gx1 + 4, gpuTopY + ROW_H / 2);
+          ctx.fillText(gText, gx1 + 4, gTop + ROW_H / 2);
         }
-        hitBoxes.push({x: gx1, y: gpuTopY, w: gw, h: Math.max(ROW_H, gpuBotY - gpuTopY), type: "gap", item: g});
+        hitBoxes.push({x: gx1, y: gTop, w: gw, h: Math.max(ROW_H, gBot - gTop), type: "gap", item: g});
       }
     }
 
@@ -806,6 +887,14 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
         lines.push(kLang + " site: " + ks.func + " (" + ks.file + ":" + ks.line + ") [" + ks.provenance + "]");
       }
       if (it.ref_id) lines.push("Click to inspect" + (it.site_id ? " source & raw record" : " raw record"));
+    } else if (hit.type === "skew") {
+      ttTitle.textContent = it.label;
+      lines.push("Barrier: " + it.kernel + " (" + it.participating_ranks + "/" + (it.world_size || it.participating_ranks) + " ranks)");
+      lines.push("Arrival skew: " + it.skew_text + " (Earliest: Rank " + it.early_rank + " \u2192 Straggler: " + it.straggler_label + ")");
+      lines.push("Window: +" + fmtDur(it.start_ns) + " \u2013 +" + fmtDur(it.end_ns));
+      if (it.straggler_host_label) lines.push("Straggler Host: " + it.straggler_host_label);
+      if (it.straggler_idle_ns) lines.push("Straggler pre-barrier idle: " + fmtDur(it.straggler_idle_ns));
+      lines.push("Click to zoom & inspect straggler stall");
     } else if (hit.type === "gap") {
       ttTitle.textContent = it.label || ("GPU idle " + fmtDur(it.duration_ns));
       lines.push("Device " + it.device + " idle canyon");
@@ -968,6 +1057,16 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       if (hit) {
         if (hit.type === "gap") {
           zoomTo(hit.item.start_ns, hit.item.end_ns, "");
+        } else if (hit.type === "skew") {
+          var skS = hit.item.start_ns;
+          if (hit.item.straggler_host_start_ns && hit.item.straggler_host_start_ns < skS) skS = hit.item.straggler_host_start_ns;
+          if (hit.item.straggler_gap_start_ns && hit.item.straggler_gap_start_ns < skS) skS = hit.item.straggler_gap_start_ns;
+          zoomTo(skS, hit.item.end_ns, hit.item.straggler_ref_id || "");
+          if (hit.item.straggler_site_id) openSourceDrawer(hit.item.straggler_site_id);
+          var skMsg = hit.item.label;
+          if (hit.item.straggler_host_label) skMsg += " \u2014 linked to " + hit.item.straggler_label + " Host: " + hit.item.straggler_host_label;
+          else if (hit.item.straggler_idle_ns) skMsg += " \u2014 pre-barrier GPU idle: " + fmtDur(hit.item.straggler_idle_ns);
+          setStatus(skMsg);
         } else if (hit.type === "host") {
           selectedRange = {start: hit.item.start_ns, end: hit.item.end_ns};
           draw();
@@ -1000,6 +1099,23 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     clampView(0, totalSpan);
     draw();
   });
+
+  var maxSkewBtn = document.getElementById("tl-max-skew");
+  if (maxSkewBtn) {
+    maxSkewBtn.addEventListener("click", function() {
+      if (!skewEvents.length) return;
+      var best = skewEvents[0];
+      for (var i = 1; i < skewEvents.length; i++) {
+        if (skewEvents[i].skew_ns > best.skew_ns) best = skewEvents[i];
+      }
+      var s = best.start_ns;
+      if (best.straggler_host_start_ns && best.straggler_host_start_ns < s) s = best.straggler_host_start_ns;
+      if (best.straggler_gap_start_ns && best.straggler_gap_start_ns < s) s = best.straggler_gap_start_ns;
+      zoomTo(s, best.end_ns, best.straggler_ref_id || "");
+      if (best.straggler_site_id) openSourceDrawer(best.straggler_site_id);
+      setStatus(best.label + (best.straggler_host_label ? (" \u2014 linked to " + best.straggler_label + " Host: " + best.straggler_host_label) : ""));
+    });
+  }
 
   document.getElementById("tl-largest-gap").addEventListener("click", function() {
     if (!gaps.length) return;

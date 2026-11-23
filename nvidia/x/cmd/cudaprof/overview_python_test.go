@@ -276,7 +276,7 @@ func TestOverviewPythonMultiProcessWallAndLaunchStacks(t *testing.T) {
 		`FlashInfer / Attention`,
 		`Triton`,
 		`Sampling / Top-K`,
-		`NCCL / Collective`,
+		`Collective / NVLink`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("HTML missing %q", want)

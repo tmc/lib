@@ -24,14 +24,17 @@ const (
 )
 
 type overviewTimeline struct {
-	Empty        bool                    `json:"empty"`
-	OriginNanos  int64                   `json:"origin_ns"`
-	SpanNanos    int64                   `json:"span_ns"`
-	MultiDevice  bool                    `json:"multi_device,omitempty"`
-	Downsampled  bool                    `json:"downsampled,omitempty"`
-	Summary      timelineSummary         `json:"summary"`
-	Scopes       []timelineScope         `json:"scopes"`
-	MaxDepth     int                     `json:"max_depth"`
+	Empty          bool                    `json:"empty"`
+	OriginNanos    int64                   `json:"origin_ns"`
+	SpanNanos      int64                   `json:"span_ns"`
+	MultiDevice    bool                    `json:"multi_device,omitempty"`
+	WorldSize      int                     `json:"world_size,omitempty"`
+	Downsampled    bool                    `json:"downsampled,omitempty"`
+	Summary        timelineSummary         `json:"summary"`
+	Ranks          []timelineRankStat      `json:"ranks,omitempty"`
+	SkewEvents     []timelineSkewEvent     `json:"skew_events,omitempty"`
+	Scopes         []timelineScope         `json:"scopes"`
+	MaxDepth       int                     `json:"max_depth"`
 	GoBuild        *hostGoBuild            `json:"go_build,omitempty"`
 	HostLabel      string                  `json:"host_label,omitempty"`
 	HostLang       string                  `json:"host_lang,omitempty"`
@@ -40,9 +43,9 @@ type overviewTimeline struct {
 	HostSpans      []hostTimelineSpan      `json:"host_spans,omitempty"`
 	HostMaxDepth   int                     `json:"host_max_depth,omitempty"`
 	Sources        map[string]hostCodeSite `json:"sources,omitempty"`
-	Streams      []timelineStream        `json:"streams"`
-	Gaps         []timelineGap           `json:"gaps"`
-	Tokens       []timelineTokenJump     `json:"tokens"`
+	Streams        []timelineStream        `json:"streams"`
+	Gaps           []timelineGap           `json:"gaps"`
+	Tokens         []timelineTokenJump     `json:"tokens"`
 }
 
 type timelineSummary struct {
@@ -55,6 +58,10 @@ type timelineSummary struct {
 	LargestGapNanos   int64   `json:"largest_gap_ns"`
 	LargestGapText    string  `json:"largest_gap_text"`
 	SignificantGaps   int     `json:"significant_gaps"`
+	MaxSkewNanos      int64   `json:"max_skew_ns,omitempty"`
+	MaxSkewText       string  `json:"max_skew_text,omitempty"`
+	MaxSkewStraggler  string  `json:"max_skew_straggler,omitempty"`
+	SkewBarrierCount  int     `json:"skew_barrier_count,omitempty"`
 	TokenCount        int     `json:"token_count"`
 	BatchCount        int     `json:"batch_count"`
 	KernelCount       int     `json:"kernel_count"`
@@ -80,6 +87,7 @@ type timelineScope struct {
 type timelineStream struct {
 	Device  uint32           `json:"device"`
 	Stream  uint32           `json:"stream"`
+	TPRank  *int             `json:"tp_rank,omitempty"`
 	Label   string           `json:"label"`
 	Kernels []timelineKernel `json:"kernels"`
 }
@@ -231,6 +239,15 @@ func buildOverviewTimelineWithHost(records timeline.Records, report cudaprof.Ove
 
 	tl := finalizeOverviewTimeline(minStart, maxEnd, rawScopes, streamMap, deviceIntervals, totalKernels, batchCount, report, nvtxTokenJumps)
 	tl.attachHostData(host)
+	var mr *multiRankInfo
+	if host != nil && host.MultiRank != nil {
+		mr = host.MultiRank
+	} else if tl.MultiDevice {
+		mr = resolveMultiRankFromRecords(nil, records, nil)
+	}
+	if mr != nil && mr.active() {
+		tl.attachMultiRank(mr, records, links)
+	}
 	return tl
 }
 
@@ -887,6 +904,8 @@ func classifyOverviewKernelFamily(subtype, name string) string {
 	}
 	low := strings.ToLower(name)
 	switch {
+	case isCollectiveKernelName(low):
+		return "comm"
 	case strings.Contains(low, "flashinfer") || strings.Contains(low, "batchdecodewithpagedkvcache") ||
 		strings.Contains(low, "batchprefillwith") || strings.Contains(low, "singledecodewith") ||
 		strings.Contains(low, "singleprefillwith") || strings.Contains(low, "paged_attention") ||
@@ -896,11 +915,6 @@ func classifyOverviewKernelFamily(subtype, name string) string {
 	case strings.Contains(low, "triton_") || strings.Contains(low, "_triton_") || strings.Contains(low, "triton") ||
 		strings.Contains(low, "fused_moe_kernel"):
 		return "triton"
-	case strings.Contains(low, "nccl") || strings.Contains(low, "allreduce") || strings.Contains(low, "allgather") ||
-		strings.Contains(low, "reducescatter") || strings.Contains(low, "broadcast") ||
-		strings.Contains(low, "alltoall") || strings.Contains(low, "custom_all_reduce") ||
-		strings.Contains(low, "cross_device_reduce"):
-		return "comm"
 	case strings.Contains(low, "gemm") || strings.Contains(low, "gemv") || strings.Contains(low, "matmul") ||
 		strings.Contains(low, "cublas") || strings.Contains(low, "cutlass") || strings.Contains(low, "nvjet") ||
 		strings.Contains(low, "xmma_gemm") || strings.Contains(low, "scaled_mm") || strings.Contains(low, "marlin") ||

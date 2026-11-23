@@ -39,10 +39,15 @@ type hostGoBuild struct {
 }
 
 type hostProcessInfo struct {
-	PID   uint32 `json:"pid"`
-	Name  string `json:"name,omitempty"`
-	Role  string `json:"role"`
-	Label string `json:"label"`
+	PID       uint32  `json:"pid"`
+	Name      string  `json:"name,omitempty"`
+	Role      string  `json:"role"`
+	Label     string  `json:"label"`
+	TPRank    *int    `json:"tp_rank,omitempty"`
+	LocalRank *int    `json:"local_rank,omitempty"`
+	WorldSize int     `json:"world_size,omitempty"`
+	DeviceID  *uint32 `json:"device_id,omitempty"`
+	GPUUUID   string  `json:"gpu_uuid,omitempty"`
 }
 
 type hostSnippet struct {
@@ -86,6 +91,7 @@ type overviewHostData struct {
 	HostLang    string // "go", "python", "mixed", or ""
 	LaneLabels  []string
 	Processes   []hostProcessInfo
+	MultiRank   *multiRankInfo
 	Sources     map[string]hostCodeSite // siteID -> site
 	KernelSites map[string]string       // kernelName -> siteID
 	ScopeSites  map[string]string       // scopeName -> siteID
@@ -294,6 +300,8 @@ func resolveOverviewHost(cap *cudaprof.Capture, records timeline.Records, srcDir
 	}
 
 	procMap := pidSignals.resolve()
+	out.MultiRank = resolveMultiRankFromRecords(cap, records, procMap)
+	applyMultiRankToProcesses(procMap, out.MultiRank)
 	if len(procMap) > 0 {
 		out.Processes = sortedProcessInfos(procMap)
 	}
@@ -917,19 +925,21 @@ func classifyProcessSignal(s *processSignal) string {
 }
 
 func processRolePriority(role string) int {
-	switch role {
-	case "Tokenizer":
+	switch {
+	case role == "Tokenizer":
 		return 0
-	case "Detokenizer":
+	case role == "Detokenizer":
 		return 1
-	case "Scheduler":
+	case role == "Scheduler":
 		return 2
-	case "GPU Worker":
+	case strings.HasPrefix(role, "TP Rank"):
 		return 3
-	case "Python Host":
+	case role == "GPU Worker":
 		return 4
-	default:
+	case role == "Python Host":
 		return 5
+	default:
+		return 6
 	}
 }
 
@@ -942,6 +952,9 @@ func sortedProcessInfos(procMap map[uint32]hostProcessInfo) []hostProcessInfo {
 		pi, pj := processRolePriority(out[i].Role), processRolePriority(out[j].Role)
 		if pi != pj {
 			return pi < pj
+		}
+		if out[i].TPRank != nil && out[j].TPRank != nil && *out[i].TPRank != *out[j].TPRank {
+			return *out[i].TPRank < *out[j].TPRank
 		}
 		return out[i].PID < out[j].PID
 	})

@@ -31,14 +31,15 @@ const (
 
 // Simplified Perfetto track names in exact top-to-bottom reading order.
 const (
-	simplifiedTrackFindings    = "0. Diagnostic Findings"
-	simplifiedTrackNVTX        = "1. Consolidated NVTX"
-	simplifiedTrackGoHost      = "2. Go Host / Stacks"
-	simplifiedTrackPythonHost  = "2. Host · Python"
-	simplifiedTrackIdleCanyons = "3. GPU Idle Canyons (>= 1 ms)"
-	simplifiedTrackOpRollup    = "4. Coalesced Op/Family Rollup"
-	simplifiedTrackBlockingAPI = "5. Blocking Host APIs (>= 1 ms)"
-	simplifiedTrackSyncMemcpy  = "6. Sync & Memcpy"
+	simplifiedTrackFindings      = "0. Diagnostic Findings"
+	simplifiedTrackNVTX          = "1. Consolidated NVTX"
+	simplifiedTrackGoHost        = "2. Go Host / Stacks"
+	simplifiedTrackPythonHost    = "2. Host · Python"
+	simplifiedTrackCrossRankSkew = "3. Cross-Rank Skew"
+	simplifiedTrackIdleCanyons   = "3. GPU Idle Canyons (>= 1 ms)"
+	simplifiedTrackOpRollup      = "4. Coalesced Op/Family Rollup"
+	simplifiedTrackBlockingAPI   = "5. Blocking Host APIs (>= 1 ms)"
+	simplifiedTrackSyncMemcpy    = "6. Sync & Memcpy"
 )
 
 // goAttribution holds resolved Go or Python host attribution for a record or kernel.
@@ -252,6 +253,8 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 		pidSignals.addSample(s)
 	}
 	procMap := pidSignals.resolve()
+	multiRank := resolveMultiRankFromTraceRecords(cap, records, procMap)
+	applyMultiRankToProcesses(procMap, multiRank)
 	processes := sortedProcessInfos(procMap)
 
 	// 3. Compute merged GPU active intervals and >= 1 ms GPU idle canyons.
@@ -283,6 +286,12 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 	// 5. Coalesce compute kernels by op family, and sync/memcpy bursts.
 	opBursts, familyTotals := coalesceSimplifiedOpBursts(computeRecs, recordGoAttr)
 	syncBursts := coalesceSimplifiedSyncMemcpy(syncRecs, memcpyRecs)
+
+	var rankStats []timelineRankStat
+	var skewEvents []timelineSkewEvent
+	if multiRank != nil && multiRank.active() {
+		rankStats, skewEvents = computeSimplifiedMultiRank(multiRank, computeRecs, activeRecs, pySpans, origin, spanNs)
+	}
 
 	// 6. Precompute exact CorrelationID flow IDs linking blocking host APIs to GPU ops/sync/memcpy.
 	flowByCorr := make(map[uint32]uint64)
@@ -327,7 +336,7 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 	if err != nil {
 		return 0, err
 	}
-	if err := writeSimplifiedFindingsTrack(pw, findingsUUID, origin, spanStart, spanEnd, spanNs, activeNs, idleNs, totalComputeNs, idleGaps, familyTotals, processes, identity, status); err != nil {
+	if err := writeSimplifiedFindingsTrack(pw, findingsUUID, origin, spanStart, spanEnd, spanNs, activeNs, idleNs, totalComputeNs, idleGaps, familyTotals, processes, rankStats, skewEvents, identity, status); err != nil {
 		return int(nextUUID), err
 	}
 
@@ -352,6 +361,17 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 		}
 	}
 
+	// Track 3 (multi-rank): Pinned Cross-Rank Skew track.
+	if len(skewEvents) > 0 {
+		skewUUID, err := allocTrack(simplifiedTrackCrossRankSkew)
+		if err != nil {
+			return int(nextUUID), err
+		}
+		if err := writeSimplifiedCrossRankSkewTrack(pw, skewUUID, skewEvents); err != nil {
+			return int(nextUUID), err
+		}
+	}
+
 	// Track 3: GPU Idle Canyons (>= 1 ms).
 	idleUUID, err := allocTrack(simplifiedTrackIdleCanyons)
 	if err != nil {
@@ -361,13 +381,19 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 		return int(nextUUID), err
 	}
 
-	// Track 4: Coalesced Op/Family Rollup.
-	opUUID, err := allocTrack(simplifiedTrackOpRollup)
-	if err != nil {
-		return int(nextUUID), err
-	}
-	if err := writeSimplifiedOpRollupTrack(pw, opUUID, opBursts, totalComputeNs, origin, flowByCorr, terminatedFlows); err != nil {
-		return int(nextUUID), err
+	// Track 4: Coalesced Op/Family Rollup (per-rank aligned tracks for multi-GPU).
+	if multiRank != nil && multiRank.active() {
+		if err := writeSimplifiedMultiRankOpRollupTracks(pw, allocTrack, multiRank, opBursts, totalComputeNs, origin, flowByCorr, terminatedFlows); err != nil {
+			return int(nextUUID), err
+		}
+	} else {
+		opUUID, err := allocTrack(simplifiedTrackOpRollup)
+		if err != nil {
+			return int(nextUUID), err
+		}
+		if err := writeSimplifiedOpRollupTrack(pw, opUUID, opBursts, totalComputeNs, origin, flowByCorr, terminatedFlows); err != nil {
+			return int(nextUUID), err
+		}
 	}
 
 	// Track 5: Blocking Host APIs (>= 1 ms).
@@ -422,6 +448,8 @@ func writeSimplifiedFindingsTrack(
 	idleGaps []simplifiedIdleGap,
 	familyTotals []familyTotal,
 	processes []hostProcessInfo,
+	rankStats []timelineRankStat,
+	skewEvents []timelineSkewEvent,
 	identity traceExportIdentity,
 	status captureResult,
 ) error {
@@ -478,11 +506,15 @@ func writeSimplifiedFindingsTrack(
 		}
 	}
 
-	// Multi-process topology summary (e.g. SGLang Tokenizer / Scheduler / GPU Worker PIDs).
+	// Multi-process topology summary (e.g. SGLang Tokenizer / Scheduler / TP Rank 0..3).
 	if len(processes) > 1 {
 		parts := make([]string, 0, len(processes))
 		for _, p := range processes {
-			parts = append(parts, fmt.Sprintf("%s (PID %d)", p.Role, p.PID))
+			if p.TPRank != nil {
+				parts = append(parts, p.Label)
+			} else {
+				parts = append(parts, fmt.Sprintf("%s (PID %d)", p.Role, p.PID))
+			}
 		}
 		procLabel := "Multi-process: " + strings.Join(parts, ", ")
 		procArgs := []perfetto.DebugAnnotation{
@@ -491,6 +523,45 @@ func writeSimplifiedFindingsTrack(
 			perfetto.NewStringAnnotation("processes", strings.Join(parts, "; ")),
 		}
 		if err := pw.WriteFlowInstant(trackUUID, 0, procLabel, "finding_process_topology", procArgs, nil, nil); err != nil {
+			return err
+		}
+	}
+
+	// Per-rank GPU duty & exposed NVLink collective summary for multi-GPU captures.
+	if len(rankStats) >= 2 {
+		parts := make([]string, 0, len(rankStats))
+		for _, r := range rankStats {
+			parts = append(parts, fmt.Sprintf("%s: %.1f%% duty / %.1f%% NVLink", r.Label, r.DutyPct, r.ExposedCommPct))
+		}
+		rankArgs := []perfetto.DebugAnnotation{
+			perfetto.NewStringAnnotation("finding_kind", "multirank_summary"),
+			perfetto.NewIntAnnotation("world_size", int64(rankStats[0].WorldSize)),
+			perfetto.NewIntAnnotation("rank_count", int64(len(rankStats))),
+			perfetto.NewStringAnnotation("ranks", strings.Join(parts, "; ")),
+		}
+		if err := pw.WriteFlowInstant(trackUUID, 0, "Multi-rank: "+strings.Join(parts, ", "), "finding_multirank", rankArgs, nil, nil); err != nil {
+			return err
+		}
+	}
+	if len(skewEvents) > 0 {
+		best := skewEvents[0]
+		for _, ev := range skewEvents[1:] {
+			if ev.SkewNanos > best.SkewNanos {
+				best = ev
+			}
+		}
+		skewArgs := []perfetto.DebugAnnotation{
+			perfetto.NewStringAnnotation("finding_kind", "cross_rank_skew"),
+			perfetto.NewIntAnnotation("barrier_count", int64(len(skewEvents))),
+			perfetto.NewIntAnnotation("max_skew_ns", best.SkewNanos),
+			perfetto.NewIntAnnotation("straggler_rank", int64(best.StragglerRank)),
+			perfetto.NewStringAnnotation("straggler", best.StragglerLabel),
+			perfetto.NewStringAnnotation("op", best.Op),
+		}
+		if best.StragglerHostLabel != "" {
+			skewArgs = append(skewArgs, perfetto.NewStringAnnotation("straggler_host_label", best.StragglerHostLabel))
+		}
+		if err := pw.WriteFlowInstant(trackUUID, 0, "Max cross-rank skew: "+best.Label, "finding_skew", skewArgs, nil, nil); err != nil {
 			return err
 		}
 	}
@@ -1732,6 +1803,8 @@ func classifyExportKernelFamily(name string) (family string, unaligned bool) {
 		return "Unaligned Q8_0 Matvec (ds4_q8_0_matvec)", true
 	case strings.Contains(lower, "d2r") || strings.Contains(lower, "dense_q8"):
 		return "Batch Verify D2R", false
+	case isCollectiveKernelName(lower):
+		return "Collective / NVLink", false
 	case strings.Contains(lower, "flashinfer") || strings.Contains(lower, "batchdecodewithpagedkvcache") ||
 		strings.Contains(lower, "batchprefillwith") || strings.Contains(lower, "singledecodewith") ||
 		strings.Contains(lower, "singleprefillwith") || strings.Contains(lower, "paged_attention") ||
@@ -1741,11 +1814,6 @@ func classifyExportKernelFamily(name string) (family string, unaligned bool) {
 	case strings.Contains(lower, "triton_") || strings.Contains(lower, "_triton_") || strings.Contains(lower, "triton") ||
 		strings.Contains(lower, "fused_moe_kernel"):
 		return "Triton", false
-	case strings.Contains(lower, "nccl") || strings.Contains(lower, "allreduce") || strings.Contains(lower, "allgather") ||
-		strings.Contains(lower, "reducescatter") || strings.Contains(lower, "broadcast") ||
-		strings.Contains(lower, "alltoall") || strings.Contains(lower, "custom_all_reduce") ||
-		strings.Contains(lower, "cross_device_reduce"):
-		return "NCCL / Collective", false
 	case strings.Contains(lower, "top_k") || strings.Contains(lower, "topk") || strings.Contains(lower, "top_p") ||
 		strings.Contains(lower, "topp") || strings.Contains(lower, "min_p") || strings.Contains(lower, "sampling") ||
 		strings.Contains(lower, "sample") || strings.Contains(lower, "renorm_prob") ||
@@ -2291,6 +2359,164 @@ func writeSimplifiedSyncMemcpyTrack(
 			if err := pw.WriteFlowInstant(trackUUID, start-origin, "correlated_sync_memcpy", "cuda_flow", nil, nil, termFlows); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Multi-rank GPU stats, Cross-Rank Skew track, and stacked rank op rollups
+
+func computeSimplifiedMultiRank(
+	mr *multiRankInfo,
+	computeRecs []indexedTraceRecord,
+	activeRecs []traceRecord,
+	pySpans []simplifiedGoSpan,
+	origin, spanNs uint64,
+) ([]timelineRankStat, []timelineSkewEvent) {
+	if mr == nil || !mr.active() {
+		return nil, nil
+	}
+	deviceAll := make(map[uint32][]rawInterval)
+	deviceComm := make(map[uint32][]rawInterval)
+	deviceComp := make(map[uint32][]rawInterval)
+	deviceCounts := make(map[uint32]int)
+	deviceCommCounts := make(map[uint32]int)
+
+	for _, r := range activeRecs {
+		if r.rec.End <= r.rec.Start || r.rec.Start < origin {
+			continue
+		}
+		iv := rawInterval{start: int64(r.rec.Start - origin), end: int64(r.rec.End - origin)}
+		deviceAll[r.rec.DeviceID] = append(deviceAll[r.rec.DeviceID], iv)
+	}
+
+	var arrivals []collectiveArrival
+	for _, item := range computeRecs {
+		r := item.tr
+		if r.rec.End <= r.rec.Start || r.rec.Start < origin {
+			continue
+		}
+		relStart := int64(r.rec.Start - origin)
+		relEnd := int64(r.rec.End - origin)
+		iv := rawInterval{start: relStart, end: relEnd}
+		deviceCounts[r.rec.DeviceID]++
+
+		name := r.rec.DisplayName
+		if name == "" {
+			name = r.rec.Name
+		}
+		if isCollectiveKernelName(strings.ToLower(name)) {
+			deviceComm[r.rec.DeviceID] = append(deviceComm[r.rec.DeviceID], iv)
+			deviceCommCounts[r.rec.DeviceID]++
+			rankInfo, ok := mr.ByDevice[r.rec.DeviceID]
+			if !ok {
+				continue
+			}
+			arrivals = append(arrivals, collectiveArrival{
+				rank:   rankInfo.TPRank,
+				device: r.rec.DeviceID,
+				pid:    rankInfo.PID,
+				start:  relStart,
+				end:    relEnd,
+				name:   name,
+				op:     collectiveOpShortName(name),
+			})
+		} else {
+			deviceComp[r.rec.DeviceID] = append(deviceComp[r.rec.DeviceID], iv)
+		}
+	}
+
+	stats := computeRankStats(mr, int64(spanNs), deviceAll, deviceComm, deviceComp, deviceCounts, deviceCommCounts)
+
+	deviceMerged := make(map[uint32][]rawInterval, len(deviceAll))
+	for dev, ivs := range deviceAll {
+		deviceMerged[dev] = mergeRawIntervals(ivs)
+	}
+	hostSpans := make([]hostTimelineSpan, 0, len(pySpans))
+	for _, ps := range pySpans {
+		if ps.end <= ps.start || ps.start < origin {
+			continue
+		}
+		hostSpans = append(hostSpans, hostTimelineSpan{
+			Kind:        "py_wall",
+			Label:       ps.label,
+			Category:    ps.attr.Category,
+			Start:       int64(ps.start - origin),
+			End:         int64(ps.end - origin),
+			Process:     ps.pid,
+			Thread:      ps.tid,
+			ProcessRole: ps.processRole,
+		})
+	}
+	skew := computeCrossRankSkew(mr, arrivals, hostSpans, deviceMerged)
+	return stats, skew
+}
+
+func writeSimplifiedCrossRankSkewTrack(pw *perfetto.Writer, trackUUID uint64, events []timelineSkewEvent) error {
+	var lastEnd uint64
+	for _, ev := range events {
+		start := uint64(max(int64(0), ev.Start))
+		end := uint64(max(int64(0), ev.End))
+		if start < lastEnd {
+			start = lastEnd
+		}
+		if end <= start {
+			end = start + 1
+		}
+		args := []perfetto.DebugAnnotation{
+			perfetto.NewStringAnnotation("op", ev.Op),
+			perfetto.NewStringAnnotation("kernel", ev.Kernel),
+			perfetto.NewIntAnnotation("skew_ns", ev.SkewNanos),
+			perfetto.NewDoubleAnnotation("skew_us", float64(ev.SkewNanos)/1e3),
+			perfetto.NewIntAnnotation("early_rank", int64(ev.EarlyRank)),
+			perfetto.NewIntAnnotation("straggler_rank", int64(ev.StragglerRank)),
+			perfetto.NewUintAnnotation("straggler_device", uint64(ev.StragglerDevice)),
+			perfetto.NewStringAnnotation("straggler", ev.StragglerLabel),
+			perfetto.NewIntAnnotation("participating_ranks", int64(ev.ParticipatingRanks)),
+			perfetto.NewIntAnnotation("world_size", int64(ev.WorldSize)),
+		}
+		if ev.StragglerPID != 0 {
+			args = append(args, perfetto.NewUintAnnotation("straggler_pid", uint64(ev.StragglerPID)))
+		}
+		if ev.StragglerHostLabel != "" {
+			args = append(args, perfetto.NewStringAnnotation("straggler_host_label", ev.StragglerHostLabel))
+		}
+		if ev.StragglerIdleNanos > 0 {
+			args = append(args, perfetto.NewIntAnnotation("straggler_idle_ns", ev.StragglerIdleNanos))
+		}
+		if err := pw.WriteSliceBeginWithAnnotations(trackUUID, start, ev.Label, "cross_rank_skew", args, nil); err != nil {
+			return err
+		}
+		if err := pw.WriteSliceEnd(trackUUID, end); err != nil {
+			return err
+		}
+		lastEnd = end
+	}
+	return nil
+}
+
+func writeSimplifiedMultiRankOpRollupTracks(
+	pw *perfetto.Writer,
+	allocTrack func(string) (uint64, error),
+	mr *multiRankInfo,
+	bursts []simplifiedOpBurst,
+	totalComputeNs, origin uint64,
+	flowByCorr map[uint32]uint64,
+	matchedFlowIDs map[uint64]bool,
+) error {
+	byDevice := make(map[uint32][]simplifiedOpBurst)
+	for _, b := range bursts {
+		byDevice[b.device] = append(byDevice[b.device], b)
+	}
+	for _, r := range mr.Ranks {
+		trackName := fmt.Sprintf("%s [%s]", simplifiedTrackOpRollup, r.Label)
+		uuid, err := allocTrack(trackName)
+		if err != nil {
+			return err
+		}
+		if err := writeSimplifiedOpRollupTrack(pw, uuid, byDevice[r.DeviceID], totalComputeNs, origin, flowByCorr, matchedFlowIDs); err != nil {
+			return err
 		}
 	}
 	return nil
