@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -103,8 +104,12 @@ func ceilDiv(a, b int) int { return (a + b - 1) / b }
 // Capture copies rows of width features of one target layer into journal,
 // laid out [row][layers][width], at layer index slot from row start on.
 func (m *Module) Capture(s *cuda.Stream, src, journal cuda.Slice[float32], width, layers, slot, start int) error {
+	if width < 1 || layers < 1 || slot < 0 || slot >= layers || !u32(width, layers, start) || src.Len()%width != 0 {
+		return fmt.Errorf("paralleldraft: capture: %w", errShape)
+	}
 	rows := src.Len() / width
-	if width < 1 || src.Len() != rows*width || slot < 0 || slot >= layers || start < 0 || journal.Len() < (start+rows)*layers*width {
+	end, ok := sum(start, rows)
+	if rows < 1 || rows > maxGridY || !ok || !u32(end) || !within(journal.Len(), end, layers, width) {
 		return fmt.Errorf("paralleldraft: capture: %w", errShape)
 	}
 	return m.launch(s, "pd_capture", [2]int{ceilDiv(width, 256), rows}, [2]int{256, 1}, 0,
@@ -115,11 +120,12 @@ func (m *Module) Capture(s *cuda.Stream, src, journal cuda.Slice[float32], width
 // [rows][width]. It matches the reference bit for bit.
 func (m *Module) MoFA(s *cuda.Stream, features, weights, out cuda.Slice[float32], width int) error {
 	layers := weights.Len()
-	if layers < 1 || width < 1 || features.Len()%(layers*width) != 0 {
+	per, ok := product(layers, width)
+	if layers < 1 || width < 1 || !u32(layers, width) || !ok || features.Len()%per != 0 {
 		return fmt.Errorf("paralleldraft: mofa: %w", errShape)
 	}
-	rows := features.Len() / (layers * width)
-	if out.Len() < rows*width {
+	rows := features.Len() / per
+	if rows < 1 || rows > maxGridY || !within(out.Len(), rows, width) {
 		return fmt.Errorf("paralleldraft: mofa: %w", errShape)
 	}
 	return m.launch(s, "pd_mofa", [2]int{ceilDiv(width, 256), rows}, [2]int{256, 1}, 0,
@@ -129,11 +135,15 @@ func (m *Module) MoFA(s *cuda.Stream, features, weights, out cuda.Slice[float32]
 // Conv2 is the device [Conv2]. An empty dyn selects the static convolution.
 // It matches the reference bit for bit.
 func (m *Module) Conv2(s *cuda.Stream, x, base, dyn, out cuda.Slice[float32], width, block, group int) error {
-	if width < 1 || block < 1 || x.Len()%(width*block) != 0 || base.Len() != 2*width || out.Len() < x.Len() {
+	per, ok := product(width, block)
+	if width < 1 || block < 1 || !u32(width, block) || !ok || x.Len()%per != 0 || !is(base.Len(), 2, width) || out.Len() < x.Len() {
 		return fmt.Errorf("paralleldraft: conv2: %w", errShape)
 	}
 	rows := x.Len() / width
-	if dyn.Len() != 0 && (group < 1 || width%group != 0 || dyn.Len() != rows*2*(width/group)) {
+	if rows < 1 || rows > maxGridY {
+		return fmt.Errorf("paralleldraft: conv2: %w", errShape)
+	}
+	if dyn.Len() != 0 && (group < 1 || width%group != 0 || !is(dyn.Len(), rows, 2, width/group)) {
 		return fmt.Errorf("paralleldraft: conv2: %w", errShape)
 	}
 	if group < 1 {
@@ -152,15 +162,22 @@ func (m *Module) conv2(s *cuda.Stream, x, base, dyn, out cuda.Slice[float32], wi
 // mode) with the context keys (prefix then memory) in ck, cv and the block's
 // own keys in bk, bv. h.Dim must be a multiple of 32, at most 1024.
 func (m *Module) Attend(s *cuda.Stream, q, ck, cv, bk, bv, out cuda.Slice[float32], h Heads, mode Mode) error {
-	if !h.valid() || h.Dim%32 != 0 || h.Dim > 1024 || mode < PrefixOnly || mode > Bidirectional {
+	if !h.valid() || h.Dim%32 != 0 || h.Dim > 1024 || !u32(h.Query, h.KV) || mode < PrefixOnly || mode > Bidirectional {
 		return fmt.Errorf("paralleldraft: attend: %w", errShape)
 	}
-	qw, kw := h.Query*h.Dim, h.KV*h.Dim
+	qw, okq := product(h.Query, h.Dim)
+	kw, okk := product(h.KV, h.Dim)
+	if !okq || !okk {
+		return fmt.Errorf("paralleldraft: attend: %w", errShape)
+	}
 	block, ctx := q.Len()/qw, ck.Len()/kw
-	if block < 1 || q.Len() != block*qw || ck.Len() != ctx*kw || cv.Len() != ck.Len() || bk.Len() != block*kw || bv.Len() != bk.Len() || out.Len() < q.Len() {
+	// shared is 4·(ctx+block+32) bytes, a uint32 launch operand.
+	words, ok := sum(ctx, block, 32)
+	if block < 1 || block > maxGridY || !ok || !within(math.MaxUint32, 4, words) ||
+		q.Len() != block*qw || ck.Len() != ctx*kw || cv.Len() != ck.Len() || bk.Len() != block*kw || bv.Len() != bk.Len() || out.Len() < q.Len() {
 		return fmt.Errorf("paralleldraft: attend: %w", errShape)
 	}
-	shared := 4 * (ctx + block + 32)
+	shared := 4 * words
 	return m.launch(s, "pd_attend", [2]int{h.Query, block}, [2]int{h.Dim, 1}, shared,
 		q, ck, cv, bk, bv, out, uint32(ctx), uint32(block), uint32(h.Query), uint32(h.KV), uint32(h.Dim), uint32(mode))
 }
@@ -169,19 +186,36 @@ func (m *Module) Attend(s *cuda.Stream, q, ck, cv, bk, bv, out cuda.Slice[float3
 // tap keeps them: features[(l·stride + r)·width + c] is row r of layer l.
 // It mixes rows rows into out.
 func (m *Module) MoFABF16(s *cuda.Stream, features cuda.Slice[uint16], weights, out cuda.Slice[float32], rows, stride, width int) error {
-	layers := weights.Len()
-	if layers < 1 || rows < 1 || rows > stride || features.Len() < ((layers-1)*stride+rows)*width || out.Len() < rows*width {
+	if !mofaBF16Fits(features.Len(), weights.Len(), rows, 0, stride, width) || !within(out.Len(), rows, width) {
 		return fmt.Errorf("paralleldraft: mofa bf16: %w", errShape)
 	}
+	layers := weights.Len()
 	return m.launch(s, "pd_mofa_bf16", [2]int{ceilDiv(width, 256), rows}, [2]int{256, 1}, 0,
 		features, weights, out, uint32(layers), uint32(stride), uint32(width))
+}
+
+// mofaBF16Fits reports whether a layer-major tap of n values holds rows
+// rows from row first of each of layers layers of stride rows of width
+// values, within the kernel's operands, without overflow.
+func mofaBF16Fits(n, layers, rows, first, stride, width int) bool {
+	if layers < 1 || width < 1 || rows < 1 || rows > maxGridY || first < 0 || stride < 1 || !u32(layers, stride, width) ||
+		first > stride || rows > stride-first {
+		return false
+	}
+	// The last row read is row first+rows-1 of layer layers-1; compare
+	// whole rows of width values, not products that could overflow.
+	have := n / width
+	if first+rows > have {
+		return false
+	}
+	return layers-1 <= (have-first-rows)/stride
 }
 
 // DenseEncode is the device [DenseEncode] for one row: out = RMSNorm(
 // projection·features). tmp holds len(norm) values of scratch.
 func (m *Module) DenseEncode(s *cuda.Stream, features, projection, norm, tmp, out cuda.Slice[float32], eps float32) error {
 	width := norm.Len()
-	if width < 1 || features.Len() < 1 || projection.Len() != width*features.Len() || tmp.Len() < width || out.Len() < width {
+	if width < 1 || features.Len() < 1 || !u32(width, features.Len()) || !is(projection.Len(), width, features.Len()) || tmp.Len() < width || out.Len() < width {
 		return fmt.Errorf("paralleldraft: dense encode: %w", errShape)
 	}
 	if err := m.launch(s, "pd_matvec", [2]int{width, 1}, [2]int{256, 1}, 0, projection, features, tmp, uint32(features.Len())); err != nil {
@@ -203,8 +237,8 @@ type DeviceMarkovHead struct {
 // values of scratch.
 func (m *Module) MarkovRollout(s *cuda.Stream, h DeviceMarkovHead, logits, hidden cuda.Slice[float32], rows, anchor int, threshold float32,
 	values cuda.Slice[float32], proposal cuda.Slice[int32], probability cuda.Slice[float32], length cuda.Slice[uint32]) error {
-	if rows < 1 || anchor < 0 || anchor >= h.Vocab || logits.Len() != rows*h.Vocab || hidden.Len() != rows*h.Width ||
-		h.W1.Len() != h.Vocab*h.Rank || h.W2.Len() != h.W1.Len() || h.Confidence.Len() != h.Width+h.Rank ||
+	if rows < 1 || anchor < 0 || anchor >= h.Vocab || !u32(rows, h.Vocab, h.Rank, h.Width) || !is(logits.Len(), rows, h.Vocab) || !is(hidden.Len(), rows, h.Width) ||
+		!is(h.W1.Len(), h.Vocab, h.Rank) || h.W2.Len() != h.W1.Len() || h.Confidence.Len() != h.Width+h.Rank ||
 		values.Len() < h.Vocab || proposal.Len() < rows || probability.Len() < rows || length.Len() < 1 {
 		return fmt.Errorf("paralleldraft: markov rollout: %w", errShape)
 	}
@@ -238,9 +272,10 @@ type DeviceFoldedHead struct {
 // Folded and Vocab values.
 func (m *Module) FoldedRollout(s *cuda.Stream, h DeviceFoldedHead, base, hidden cuda.Slice[float32], rows, anchor int,
 	proj, latent, logits cuda.Slice[float32], proposal cuda.Slice[int32]) error {
-	if rows < 1 || rows > h.DSparkScale.Len() || anchor < 0 || anchor >= h.Vocab || base.Len() != rows*h.Vocab || hidden.Len() != rows*h.Width ||
-		h.HiddenProjection.Len() != h.Rank*h.Width || h.Codebook.Len() != h.Vocab*h.Rank || h.FoldedEmbed.Len() != h.Vocab*h.Folded ||
-		h.LatentProjection.Len() != h.Folded*h.Rank || h.OutProjection.Len() != h.Vocab*h.Folded || h.DF2Scale.Len() != h.DSparkScale.Len() ||
+	if rows < 1 || rows > h.DSparkScale.Len() || anchor < 0 || anchor >= h.Vocab || !u32(rows, h.Vocab, h.Width, h.Folded) || !within(math.MaxUint32, 4, h.Rank) ||
+		!is(base.Len(), rows, h.Vocab) || !is(hidden.Len(), rows, h.Width) ||
+		!is(h.HiddenProjection.Len(), h.Rank, h.Width) || !is(h.Codebook.Len(), h.Vocab, h.Rank) || !is(h.FoldedEmbed.Len(), h.Vocab, h.Folded) ||
+		!is(h.LatentProjection.Len(), h.Folded, h.Rank) || !is(h.OutProjection.Len(), h.Vocab, h.Folded) || h.DF2Scale.Len() != h.DSparkScale.Len() ||
 		proj.Len() < h.Rank || latent.Len() < h.Folded || logits.Len() < h.Vocab || proposal.Len() < rows {
 		return fmt.Errorf("paralleldraft: folded rollout: %w", errShape)
 	}
@@ -272,7 +307,7 @@ func (m *Module) FoldedRollout(s *cuda.Stream, h DeviceFoldedHead, base, hidden 
 // does, without a host round trip.
 func (m *Module) AcceptGreedy(s *cuda.Stream, target, draft, result cuda.Slice[int32]) error {
 	gamma := draft.Len()
-	if target.Len() != gamma+1 || result.Len() < 2 {
+	if !u32(gamma) || target.Len() != gamma+1 || result.Len() < 2 {
 		return fmt.Errorf("paralleldraft: accept greedy: %w", errShape)
 	}
 	return m.launch(s, "pd_accept_greedy", [2]int{1, 1}, [2]int{1, 1}, 0, target, draft, uint32(gamma), result)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
@@ -52,7 +53,7 @@ func NewDeviceDNeo(dev *cuda.Device, m *Module, s *cuda.Stream, d *DNeo, embed, 
 	if embed.Len() != c.Vocab*c.Hidden || lmHead.Len() != c.Vocab*c.Hidden {
 		return nil, fmt.Errorf("new device dneo: target embedding or head is not %d×%d", c.Vocab, c.Hidden)
 	}
-	if maxRows < 1 || capacity < c.BlockSize || len(d.Weights) != len(c.TargetLayers) {
+	if maxRows < 1 || maxRows > maxGridY || capacity < c.BlockSize || capacity > math.MaxInt32 || len(d.Weights) != len(c.TargetLayers) || !within(math.MaxInt, maxRows, c.Hidden) {
 		return nil, fmt.Errorf("new device dneo: %d rows, capacity %d, %d mixing weights for %d layers: %w",
 			maxRows, capacity, len(d.Weights), len(c.TargetLayers), errShape)
 	}
@@ -171,8 +172,8 @@ func (d *DeviceDNeo) Stage(tap cuda.Slice[uint16], first, rows, stride, pos int)
 // tap of n values holding the drafter's layers, stride rows each.
 func (d *DeviceDNeo) checkStage(n, first, rows, stride, pos int) error {
 	w, layers := d.Config.Hidden, len(d.Config.TargetLayers)
-	if w < 1 || layers < 1 || rows < 1 || rows > d.maxRows || first < 0 || stride < 1 || first+rows > stride || pos < 0 ||
-		n < ((layers-1)*stride+first+rows)*w {
+	// Positions are int32 on the device.
+	if rows > d.maxRows || pos < 0 || pos > math.MaxInt32 || rows > math.MaxInt32-pos || !mofaBF16Fits(n, layers, rows, first, stride, w) {
 		return fmt.Errorf("paralleldraft: dneo stage: %d rows from row %d of a %d-value tap, %d layers of %d rows: %w",
 			rows, first, n, layers, stride, errShape)
 	}
@@ -207,7 +208,7 @@ func (d *DeviceDNeo) Commit(committed, rows int) error {
 
 func (d *DeviceDNeo) checkCommit(committed, rows int) error {
 	switch {
-	case committed < 0 || committed > rows || rows < 1 || rows > d.maxRows || d.ctx.Prefix+rows > d.ctx.Capacity:
+	case committed < 0 || committed > rows || rows < 1 || rows > d.maxRows || rows > d.ctx.Capacity-d.ctx.Prefix:
 		return fmt.Errorf("paralleldraft: dneo commit %d of %d rows: %w", committed, rows, errShape)
 	case rows > d.staged:
 		return fmt.Errorf("paralleldraft: dneo commit: %d rows, %d staged since the last commit or reset", rows, d.staged)
@@ -222,7 +223,7 @@ func (d *DeviceDNeo) checkCommit(committed, rows int) error {
 func (d *DeviceDNeo) Draft(anchor int32, pos int) ([]int32, error) {
 	c := d.Config
 	n, w := c.BlockSize, c.Hidden
-	if pos != d.ctx.Prefix || pos+n > d.ctx.Capacity || anchor < 0 || int(anchor) >= c.Vocab {
+	if pos != d.ctx.Prefix || n > d.ctx.Capacity-pos || anchor < 0 || int(anchor) >= c.Vocab {
 		return nil, fmt.Errorf("paralleldraft: dneo draft at %d with %d committed: %w", pos, d.ctx.Prefix, errShape)
 	}
 	tokens := make([]int32, n)

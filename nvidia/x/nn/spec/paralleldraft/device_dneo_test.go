@@ -2,6 +2,7 @@ package paralleldraft
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -140,5 +141,111 @@ func TestModuleShapeBeforeSlice(t *testing.T) {
 				t.Fatalf("got %v, want a shape error", err)
 			}
 		})
+	}
+}
+
+// TestShapeOverflow checks that counts whose sums or products wrap are
+// shape errors, through the public entry points and, with a tap long
+// enough that only the arithmetic can reject them, through the extent
+// check itself.
+func TestShapeOverflow(t *testing.T) {
+	const maxInt, maxU32 = math.MaxInt, math.MaxUint32
+	stage := []struct {
+		name                     string
+		first, rows, stride, pos int
+	}{
+		{"first maxInt", maxInt, 1, maxInt, 0},
+		{"rows maxInt", 0, maxInt, maxInt, 0},
+		{"stride maxInt", 0, 1, maxInt, 0},
+		{"first+rows wraps", maxInt - 1, 2, maxInt, 0},
+		{"stride past uint32", 0, 1, maxU32 + 1, 0},
+		{"position past int32", 0, 1, 2, math.MaxInt32},
+		{"negative stride", 0, 1, -maxInt, 0},
+	}
+	for _, tt := range stage {
+		t.Run("stage "+tt.name, func(t *testing.T) {
+			var m Module
+			d := hostDNeo()
+			if err := d.Stage(cuda.Slice[uint16]{}, tt.first, tt.rows, tt.stride, tt.pos); !errors.Is(err, errShape) {
+				t.Errorf("Stage = %v, want a shape error", err)
+			}
+			if err := m.MoFABF16(nil, cuda.Slice[uint16]{}, cuda.Slice[float32]{}, cuda.Slice[float32]{}, tt.rows, tt.stride, 4); !errors.Is(err, errShape) {
+				t.Errorf("MoFABF16 = %v, want a shape error", err)
+			}
+		})
+	}
+
+	extent := []struct {
+		name                                  string
+		n, layers, rows, first, stride, width int
+		ok                                    bool
+	}{
+		{"fits", 24, 3, 1, 1, 2, 4, true},
+		{"one value short", 23, 3, 1, 1, 2, 4, false},
+		{"first maxInt", maxInt, 3, 1, maxInt, maxInt, 4, false},
+		{"first+rows wraps", maxInt, 1, 2, maxInt - 1, maxInt, 1, false},
+		{"layer extent wraps", maxInt, 1 << 20, 1, 0, 1 << 31, 1 << 20, false},
+		{"stride past uint32", maxInt, 2, 1, 0, maxU32 + 1, 1, false},
+		{"width past uint32", maxInt, 1, 1, 0, 1, maxU32 + 1, false},
+		{"rows past grid", maxInt, 1, maxGridY + 1, 0, maxGridY + 1, 1, false},
+		{"largest stride", maxInt, 2, 1, 0, maxU32, 1, true},
+	}
+	for _, tt := range extent {
+		t.Run("extent "+tt.name, func(t *testing.T) {
+			if got := mofaBF16Fits(tt.n, tt.layers, tt.rows, tt.first, tt.stride, tt.width); got != tt.ok {
+				t.Errorf("mofaBF16Fits = %v, want %v", got, tt.ok)
+			}
+		})
+	}
+
+	var m Module
+	var empty cuda.Slice[float32]
+	for _, tt := range []struct {
+		name string
+		f    func() error
+	}{
+		{"gemm rows×in wraps", func() error { return m.gemm(nil, cuda.Slice[uint16]{}, empty, empty, maxInt, maxInt, 1) }},
+		{"gemm out×in wraps", func() error { return m.gemm(nil, cuda.Slice[uint16]{}, empty, empty, 1, 1<<32, 1<<32) }},
+		{"capture start wraps", func() error { return m.Capture(nil, empty, empty, 1, 1, 0, maxInt) }},
+		{"mofa layers×width wraps", func() error { return m.MoFA(nil, empty, empty, empty, maxInt) }},
+		{"conv2 width×block wraps", func() error { return m.Conv2(nil, empty, empty, empty, empty, maxInt, maxInt, 1) }},
+		{"attend heads×dim wraps", func() error {
+			return m.Attend(nil, empty, empty, empty, empty, empty, empty, Heads{Query: maxInt, KV: 1, Dim: 64}, Causal)
+		}},
+		{"markov rows×vocab wraps", func() error {
+			return m.MarkovRollout(nil, DeviceMarkovHead{Vocab: maxInt}, empty, empty, maxInt, 0, 0, empty, cuda.Slice[int32]{}, empty, cuda.Slice[uint32]{})
+		}},
+		{"folded rows×vocab wraps", func() error {
+			return m.FoldedRollout(nil, DeviceFoldedHead{Vocab: maxInt}, empty, empty, maxInt, 0, empty, empty, empty, cuda.Slice[int32]{})
+		}},
+		{"set context capacity", func() error {
+			b := &DeviceBackbone{Layers: []DeviceLayer{{Width: 1, Heads: Heads{Query: 1, KV: 1, Dim: 32}}}}
+			c := &DeviceContext{K: make([]cuda.Slice[float32], 1), V: make([]cuda.Slice[float32], 1), Capacity: maxInt}
+			return m.SetContext(nil, b, c, empty, cuda.Slice[int32]{}, maxInt)
+		}},
+		{"set context zero width", func() error {
+			b := &DeviceBackbone{Layers: []DeviceLayer{{}}}
+			c := &DeviceContext{K: make([]cuda.Slice[float32], 1), V: make([]cuda.Slice[float32], 1)}
+			return m.SetContext(nil, b, c, empty, cuda.Slice[int32]{}, 0)
+		}},
+		{"backbone forward prefix+memory wraps", func() error {
+			b := &DeviceBackbone{Layers: []DeviceLayer{{}}}
+			c := &DeviceContext{K: make([]cuda.Slice[float32], 1), V: make([]cuda.Slice[float32], 1), Capacity: maxInt, Prefix: maxInt, Memory: maxInt}
+			return m.BackboneForward(nil, b, c, empty, cuda.Slice[int32]{}, &BackboneScratch{})
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.f(); !errors.Is(err, errShape) {
+				t.Fatalf("got %v, want a shape error", err)
+			}
+		})
+	}
+}
+
+func TestDeviceDNeoCommitOverflow(t *testing.T) {
+	d := hostDNeo()
+	d.ctx.Capacity, d.ctx.Prefix, d.staged, d.stagedPos = math.MaxInt, math.MaxInt-1, 2, math.MaxInt-1
+	if err := d.Commit(2, 2); !errors.Is(err, errShape) {
+		t.Fatalf("Commit past capacity with a wrapping prefix = %v, want a shape error", err)
 	}
 }

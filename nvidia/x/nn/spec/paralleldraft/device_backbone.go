@@ -158,6 +158,9 @@ type DeviceContext struct {
 // NewDeviceContext allocates context for capacity rows. The caller holds
 // dev's context and must Close the result.
 func NewDeviceContext(dev *cuda.Device, b *DeviceBackbone, capacity int) (_ *DeviceContext, err error) {
+	if len(b.Layers) == 0 || capacity < 1 {
+		return nil, fmt.Errorf("new device context: %d rows: %w", capacity, errShape)
+	}
 	c := &DeviceContext{Capacity: capacity}
 	defer func() {
 		if err != nil {
@@ -165,7 +168,10 @@ func NewDeviceContext(dev *cuda.Device, b *DeviceBackbone, capacity int) (_ *Dev
 		}
 	}()
 	for _, l := range b.Layers {
-		n := capacity * l.Heads.KV * l.Heads.Dim
+		n, ok := product(capacity, l.Heads.KV, l.Heads.Dim)
+		if !ok {
+			return nil, fmt.Errorf("new device context: %d rows: %w", capacity, errShape)
+		}
 		k, err := cuda.Alloc[float32](dev, n)
 		if err != nil {
 			return nil, fmt.Errorf("new device context: %w", err)
@@ -192,7 +198,7 @@ func (c *DeviceContext) Close() error {
 
 // gemm computes y = x·wᵀ for rows of x, 16 rows per launch.
 func (m *Module) gemm(s *cuda.Stream, w cuda.Slice[uint16], x, y cuda.Slice[float32], rows, in, out int) error {
-	if rows < 0 || in < 1 || out < 1 || w.Len() != out*in || x.Len() < rows*in || y.Len() < rows*out {
+	if rows < 0 || in < 1 || out < 1 || !u32(rows, in, out) || !is(w.Len(), out, in) || !within(x.Len(), rows, in) || !within(y.Len(), rows, out) {
 		return fmt.Errorf("paralleldraft: gemm: %w", errShape)
 	}
 	for r := 0; r < rows; r += 16 {
@@ -215,13 +221,16 @@ func (m *Module) SetContext(s *cuda.Stream, b *DeviceBackbone, c *DeviceContext,
 		return fmt.Errorf("paralleldraft: set context: %w", errShape)
 	}
 	w := b.Layers[0].Width
+	if w < 1 {
+		return fmt.Errorf("paralleldraft: set context: %w", errShape)
+	}
 	rows := features.Len() / w
-	if rows < 1 || features.Len() != rows*w || positions.Len() != rows || at < 0 || at+rows > c.Capacity {
+	if rows < 1 || rows > maxGridY || features.Len() != rows*w || positions.Len() != rows || at < 0 || c.Capacity < rows || at > c.Capacity-rows {
 		return fmt.Errorf("paralleldraft: set context: %w", errShape)
 	}
 	for i, l := range b.Layers {
-		kw := l.Heads.KV * l.Heads.Dim
-		if l.Width != w || c.K[i].Len() < c.Capacity*kw || c.V[i].Len() < c.Capacity*kw {
+		kw, ok := product(l.Heads.KV, l.Heads.Dim)
+		if l.Width != w || !ok || !u32(l.Heads.KV, l.Heads.Dim) || !within(c.K[i].Len(), c.Capacity, kw) || !within(c.V[i].Len(), c.Capacity, kw) {
 			return fmt.Errorf("paralleldraft: set context: layer %d: %w", i, errShape)
 		}
 		k := c.K[i].Slice(at*kw, (at+rows)*kw)
@@ -246,40 +255,62 @@ type BackboneScratch struct {
 
 // NewBackboneScratch allocates scratch for blocks of up to block rows.
 func NewBackboneScratch(dev *cuda.Device, b *DeviceBackbone, block int) (*BackboneScratch, error) {
-	l := b.Layers[0]
-	w, h := l.Width, l.Heads
-	groups := 0
-	if l.Group > 0 {
-		groups = w / l.Group
+	if len(b.Layers) == 0 || block < 1 {
+		return nil, fmt.Errorf("new backbone scratch: %d rows: %w", block, errShape)
 	}
-	sizes := []int{w, w, h.Query * h.Dim, h.KV * h.Dim, h.KV * h.Dim, h.Query * h.Dim, w, max(1, 4*groups), 2 * l.FFN, l.FFN}
+	sizes, ok := scratchSizes(b.Layers[0])
+	if !ok {
+		return nil, fmt.Errorf("new backbone scratch: %w", errShape)
+	}
 	var bs BackboneScratch
-	dst := []*cuda.Slice[float32]{&bs.norm, &bs.in, &bs.q, &bs.k, &bs.v, &bs.att, &bs.o, &bs.proj, &bs.gu, &bs.act}
 	for i, n := range sizes {
-		s, err := cuda.Alloc[float32](dev, block*n)
+		n, ok := product(block, max(1, n))
+		if !ok {
+			return nil, fmt.Errorf("new backbone scratch: %d rows: %w", block, errShape)
+		}
+		s, err := cuda.Alloc[float32](dev, n)
 		if err != nil {
 			return nil, errors.Join(fmt.Errorf("new backbone scratch: %w", err), bs.Close())
 		}
-		*dst[i] = s
+		*bs.slices()[i] = s
 	}
 	return &bs, nil
 }
 
-// fits reports whether bs holds rows rows of layer l.
-func (bs *BackboneScratch) fits(l DeviceLayer, rows int) bool {
+func (bs *BackboneScratch) slices() []*cuda.Slice[float32] {
+	return []*cuda.Slice[float32]{&bs.norm, &bs.in, &bs.q, &bs.k, &bs.v, &bs.att, &bs.o, &bs.proj, &bs.gu, &bs.act}
+}
+
+// scratchSizes returns the values per row of each of a BackboneScratch's
+// slices, in the order of slices, for layer l, and whether they fit
+// in an int.
+func scratchSizes(l DeviceLayer) ([]int, bool) {
 	w, h := l.Width, l.Heads
+	if w < 1 || l.Group < 0 || l.FFN < 0 {
+		return nil, false
+	}
 	groups := 0
 	if l.Group > 0 {
 		groups = w / l.Group
 	}
-	for _, p := range []struct {
-		s cuda.Slice[float32]
-		n int
-	}{
-		{bs.norm, w}, {bs.in, w}, {bs.q, h.Query * h.Dim}, {bs.k, h.KV * h.Dim}, {bs.v, h.KV * h.Dim},
-		{bs.att, h.Query * h.Dim}, {bs.o, w}, {bs.proj, 4 * groups}, {bs.gu, 2 * l.FFN}, {bs.act, l.FFN},
-	} {
-		if p.s.Len() < rows*p.n {
+	qw, okq := product(h.Query, h.Dim)
+	kw, okk := product(h.KV, h.Dim)
+	g4, okg := product(4, groups)
+	gu, oku := product(2, l.FFN)
+	if !okq || !okk || !okg || !oku {
+		return nil, false
+	}
+	return []int{w, w, qw, kw, kw, qw, w, g4, gu, l.FFN}, true
+}
+
+// fits reports whether bs holds rows rows of layer l.
+func (bs *BackboneScratch) fits(l DeviceLayer, rows int) bool {
+	sizes, ok := scratchSizes(l)
+	if !ok {
+		return false
+	}
+	for i, s := range bs.slices() {
+		if !within(s.Len(), rows, sizes[i]) {
 			return false
 		}
 	}
@@ -305,18 +336,21 @@ func (m *Module) BackboneForward(s *cuda.Stream, b *DeviceBackbone, c *DeviceCon
 		return fmt.Errorf("paralleldraft: backbone forward: %w", errShape)
 	}
 	w := b.Layers[0].Width
+	if w < 1 {
+		return fmt.Errorf("paralleldraft: backbone forward: %w", errShape)
+	}
 	rows := x.Len() / w
 	if rows < 1 || rows > 16 || x.Len() != rows*w || positions.Len() != rows {
 		return fmt.Errorf("paralleldraft: backbone forward: %w", errShape)
 	}
-	ctx := c.Prefix + c.Memory
-	if c.Prefix < 0 || c.Memory < 0 || ctx > c.Capacity {
+	if c.Prefix < 0 || c.Memory < 0 || c.Prefix > c.Capacity || c.Memory > c.Capacity-c.Prefix {
 		return fmt.Errorf("paralleldraft: backbone forward: %d+%d context rows past capacity %d: %w", c.Prefix, c.Memory, c.Capacity, errShape)
 	}
+	ctx := c.Prefix + c.Memory
 	for li, l := range b.Layers {
-		kw := l.Heads.KV * l.Heads.Dim
-		convs := l.Group == 0 || l.AttnConvBase.Len() == 4*w && l.MLPConvBase.Len() == 4*w
-		if l.Width != w || !convs || c.K[li].Len() < ctx*kw || c.V[li].Len() < ctx*kw || !bs.fits(l, rows) {
+		kw, ok := product(l.Heads.KV, l.Heads.Dim)
+		convs := l.Group == 0 || is(l.AttnConvBase.Len(), 4, w) && is(l.MLPConvBase.Len(), 4, w)
+		if l.Width != w || !ok || !convs || !within(c.K[li].Len(), ctx, kw) || !within(c.V[li].Len(), ctx, kw) || !bs.fits(l, rows) {
 			return fmt.Errorf("paralleldraft: backbone forward: layer %d: %w", li, errShape)
 		}
 	}
