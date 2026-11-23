@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"io"
@@ -22,10 +23,17 @@ type journalBuilder struct {
 	buf      bytes.Buffer
 	sequence uint64
 	session  [16]byte
+	// process and generation identify the writer; zero means process
+	// 4242, generation 1.
+	process, generation uint64
 }
 
-func newJournalBuilder() *journalBuilder {
-	b := &journalBuilder{}
+func newJournalBuilder() *journalBuilder { return newProcessJournalBuilder(0, 0) }
+
+// newProcessJournalBuilder is like newJournalBuilder but writes the journal
+// of the given process generation.
+func newProcessJournalBuilder(process, generation uint64) *journalBuilder {
+	b := &journalBuilder{process: process, generation: generation}
 	b.session[0] = 0x42
 	b.append(wire.KindBootstrap, map[string]any{"kind": "bootstrap"})
 	b.append(wire.KindCapability, map[string]any{"kind": "capability"})
@@ -40,7 +48,7 @@ func (b *journalBuilder) append(kind uint16, payload map[string]any) {
 	b.sequence++
 	rec := wire.Record{
 		Kind:     kind,
-		Identity: wire.Identity{Session: b.session, Process: 4242, Generation: 1},
+		Identity: wire.Identity{Session: b.session, Process: cmp.Or(b.process, 4242), Generation: cmp.Or(b.generation, 1)},
 		Sequence: b.sequence,
 		Payload:  data,
 	}

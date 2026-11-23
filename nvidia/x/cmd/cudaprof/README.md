@@ -767,6 +767,25 @@ by the ends of matched collectives, which complete together on every
 rank; `-align=clock` takes the timestamps as they are, which is right
 for ranks captured on one host.
 
+The workers of a tensor-parallel server are separate processes in one
+capture. `-per-process` analyzes each process generation that recorded
+device work as a rank, with `-align=clock` by default, and leaves out
+processes that ran none, such as a launcher or a tokenizer:
+
+```sh
+cudaprof advise -per-process -rank-pattern 'TP\d+' serve.pprof
+```
+
+	rank TP0: pid 4121 generation 1 devices [0] command "sglang::scheduler_TP0"
+	...
+
+Ranks are named `pidP` (`pidP.G` after a process's first generation), or
+with `-rank-pattern` by the pattern's first submatch in the generation's
+command line, or its whole match. A worker whose command does not match,
+or two named alike, is an error: a rank named by guess would put a
+finding on the wrong worker. The mapping of ranks to processes, devices
+and commands goes to standard error.
+
 Single-capture and selected-window advice screens timed kernels with
 retained ELF text against 64 KiB on recognized Ampere, Ada and Hopper
 targets, and 128 KiB on recognized `sm_100` through `sm_121` targets. Check instruction-fetch stalls to

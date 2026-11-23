@@ -42,6 +42,9 @@ func runAdviseCommand(rawArgs []string) error {
 	if len(opts.ranks) > 0 {
 		return adviseRanks(opts, limits)
 	}
+	if opts.perProcess {
+		return adviseProcesses(opts, limits)
+	}
 
 	path, err := filepath.Abs(opts.capture)
 	if err != nil {
@@ -162,6 +165,28 @@ func adviseRanks(opts adviseOptions, limits cudaprof.Limits) error {
 	return printAdvice(report, opts)
 }
 
+// adviseProcesses analyzes the process generations of one capture, such as
+// the tensor-parallel workers of a server, as the ranks of one job.
+func adviseProcesses(opts adviseOptions, limits cudaprof.Limits) error {
+	path, err := filepath.Abs(opts.capture)
+	if err != nil {
+		return err
+	}
+	cap, err := readCapturePathLimits(path, limits)
+	if err != nil {
+		return fmt.Errorf("read capture: %w", err)
+	}
+	ranks, err := processRanks(cap, opts.rankPattern, os.Stderr)
+	if err != nil {
+		return fmt.Errorf("advise: %w", err)
+	}
+	report, err := advise.AnalyzeRanks(ranks, opts.align)
+	if err != nil {
+		return fmt.Errorf("advise: %w", err)
+	}
+	return printAdvice(report, opts)
+}
+
 func printAdvice(report *advise.Report, opts adviseOptions) error {
 	if opts.format == "json" {
 		// -limit governs how much the markdown report prints, not how much
@@ -180,7 +205,7 @@ func printAdvice(report *advise.Report, opts adviseOptions) error {
 	return nil
 }
 
-const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
+const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
 
 type adviseOptions struct {
 	codeSizeBytes uint64
@@ -193,6 +218,11 @@ type adviseOptions struct {
 	// analysis aligned by align.
 	ranks []string
 	align advise.Alignment
+
+	// perProcess analyzes each process generation of one capture as a
+	// rank, named by rankPattern when it is set.
+	perProcess  bool
+	rankPattern *regexp.Regexp
 
 	// target names a device to project the step onto.
 	target string
@@ -221,7 +251,7 @@ func (opts adviseOptions) selectsWindow() bool {
 // and taking its value as -flag=v or -flag v.
 func parseAdviseArgs(args []string) (adviseOptions, error) {
 	opts := adviseOptions{limit: advise.DefaultLimit, phase: -1, skipIterations: 1, align: advise.AlignCollective}
-	var warmupMS, warmupUntil bool
+	var warmupMS, warmupUntil, alignSet bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") {
@@ -329,6 +359,18 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 			var v string
 			v, err = value()
 			opts.align = advise.Alignment(v)
+			alignSet = true
+		case !hasVal && name == "per-process":
+			opts.perProcess = true
+		case name == "rank-pattern":
+			var v string
+			v, err = value()
+			if err == nil {
+				opts.rankPattern, err = regexp.Compile(v)
+				if err == nil && v == "" {
+					err = errors.New("empty -rank-pattern")
+				}
+			}
 		default:
 			return opts, fmt.Errorf("unknown flag: %s", arg)
 		}
@@ -347,6 +389,16 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	}
 	if len(opts.ranks) > 0 && (opts.base != "" || opts.iterationMarker != "" || opts.target != "") {
 		return opts, errors.New("-base, -iteration-marker and -target take one capture, not several ranks")
+	}
+	if opts.rankPattern != nil && !opts.perProcess {
+		return opts, errors.New("-rank-pattern needs -per-process")
+	}
+	if opts.perProcess && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.selectsWindow()) {
+		return opts, errors.New("-per-process takes one capture, without -base, -iteration-marker, -target or window selection")
+	}
+	if opts.perProcess && !alignSet {
+		// The processes of one capture share a host and its CUPTI clock.
+		opts.align = advise.AlignClock
 	}
 	if opts.align != advise.AlignCollective && opts.align != advise.AlignClock {
 		return opts, fmt.Errorf("invalid -align %q: want collective or clock", opts.align)
