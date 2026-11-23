@@ -114,6 +114,14 @@ func openDSparkCLIController(b sessionBackend, cfg config, log io.Writer) (_ *ds
 	}
 	spec = nil
 
+	var incoming func([]int, int, int) ([]int, error)
+	if cfg.sampling.Temperature == 0 && os.Getenv("DS4_CUDA_DSPARK_INCOMING_GREEDY") == "1" {
+		if !drafter.verifier.exactGrouped {
+			return nil, errors.New("dspark incoming greedy requires the exact grouped verifier")
+		}
+		incoming = drafter.proposeIncoming
+	}
+
 	if err := finishDSparkOpen(nil, dsparkCloseFunc(cleanupResources), f); err != nil {
 		return nil, err
 	}
@@ -127,6 +135,7 @@ func openDSparkCLIController(b sessionBackend, cfg config, log io.Writer) (_ *ds
 		verifier:   drafter.verifier,
 		drafter:    &cudaDSparkPreparedAdapter{cudaDSparkDrafter: drafter},
 		maxDrafts:  maxDrafts,
+		incoming:   incoming,
 		closeOwner: cleanupResources,
 	}, nil
 }

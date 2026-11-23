@@ -162,6 +162,27 @@ func (d *cudaDSparkDrafter) Draft(token, position, maxDrafts int) ([]int, error)
 	return append([]int(nil), tokens...), nil
 }
 
+// proposeIncoming uses the previous committed feature and the selected
+// seed embedding. No pending draft lifecycle is exposed: the verifier owns
+// publication of the trial's seed and accepted prefix.
+func (d *cudaDSparkDrafter) proposeIncoming(history []int, seed, maxDrafts int) ([]int, error) {
+	if err := d.prepare(history); err != nil {
+		return nil, err
+	}
+	defer func() {
+		d.history, d.hash, d.prepared = nil, "", false
+	}()
+	_, _, err := d.PreparedSeed()
+	if err != nil {
+		return nil, err
+	}
+	count := min(maxDrafts, exactGroupedMaxRows-1, d.forward.weights.model.block)
+	d.forward.incomingSeed = true
+	defer func() { d.forward.incomingSeed = false }()
+	ids, _, err := d.forward.proposal(seed, count, d.threshold)
+	return ids, err
+}
+
 func (d *cudaDSparkDrafter) CommitDrafts(n int) error {
 	if d == nil || !d.prepared || !d.drafted || n < 1 || n > len(d.pending) || d.forward == nil || d.verifier == nil || d.verifier.state != d.forward.target {
 		return fmt.Errorf("cuda dspark commit: invalid accepted prefix")

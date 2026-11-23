@@ -11,8 +11,8 @@ import (
 // encodeInput binds published selected-layer means to the actual support
 // projection, seed embedding, and noise embeddings. It does not reread host
 // model bytes or substitute terminal HC for selected features.
-func (w *cudaDSparkWeights) encodeInput(f *cudaDSparkFeatures, seed int, output cuda.Slice[float32]) error {
-	if w == nil || w.closed || w.model == nil || !f.bound() || !f.published || f.modelSHA != w.model.sha256 || f.r.device != w.device || f.request.generation != f.generation+1 || f.r.pos != f.position+1 || seed != f.token || seed < 0 || seed >= Flash.Vocab || output.Len() != (w.model.block+1)*Flash.HC*Flash.Embed {
+func (w *cudaDSparkWeights) encodeInput(f *cudaDSparkFeatures, seed int, incoming bool, output cuda.Slice[float32]) error {
+	if w == nil || w.closed || w.model == nil || !f.bound() || !f.published || f.modelSHA != w.model.sha256 || f.r.device != w.device || f.request.generation != f.generation+1 || f.r.pos != f.position+1 || (!incoming && seed != f.token) || seed < 0 || seed >= Flash.Vocab || output.Len() != (w.model.block+1)*Flash.HC*Flash.Embed {
 		return fmt.Errorf("cuda dspark input: unpublished or foreign feature frontier")
 	}
 	r := f.r

@@ -55,6 +55,7 @@ type dsparkCLIController struct {
 	verifier   dsv4.SampledVerifier
 	drafter    dsparkPreparedDrafter
 	maxDrafts  int
+	incoming   func(history []int, seed, maxDrafts int) ([]int, error)
 	closeOwner func() error
 	closed     bool
 }
@@ -183,6 +184,19 @@ func runSpeculativeDecode(
 		if stopped {
 			return generated, generatedIDs, stats, nil
 		}
+		if ctrl.incoming != nil && cfg.sampling.Temperature == 0 {
+			remaining := min(cfg.tokens-generated, s.context-len(s.tokens)-1)
+			accepted, err := runIncomingDSparkCycle(s, ctrl, first, min(ctrl.maxDrafts, remaining), len(tok.tokens), stopFn, &stats)
+			if err != nil {
+				return generated, generatedIDs, stats, err
+			}
+			for _, id := range accepted {
+				if _, err := emitToken(id, rng.State, rng.State); err != nil {
+					return generated, generatedIDs, stats, err
+				}
+			}
+			continue
+		}
 		if _, err := s.Accept(first); err != nil {
 			return generated, generatedIDs, stats, err
 		}
@@ -247,6 +261,63 @@ func runSpeculativeDecode(
 		}
 	}
 	return generated, generatedIDs, stats, nil
+}
+
+// runIncomingDSparkCycle includes the already selected seed as row zero.
+// The seed is committed only by verification or the scalar fallback.
+func runIncomingDSparkCycle(s *session, ctrl *dsparkCLIController, seed, maxDrafts, vocab int,
+	stop func(int) bool, stats *dsparkRunStats) ([]int, error) {
+	if maxDrafts < 1 {
+		_, err := s.Accept(seed)
+		return nil, err
+	}
+	proposal, err := ctrl.incoming(s.tokens, seed, maxDrafts)
+	if err != nil {
+		return nil, fmt.Errorf("dspark incoming proposal: %w", err)
+	}
+	if len(proposal) > maxDrafts {
+		return nil, errors.New("dspark incoming proposal exceeds the draft limit")
+	}
+	for i, id := range proposal {
+		if id < 0 || id >= vocab {
+			return nil, fmt.Errorf("dspark incoming draft token %d out of range", id)
+		}
+		if stop(id) {
+			proposal = proposal[:i]
+			break
+		}
+	}
+	stats.Cycles++
+	if len(proposal) == 0 {
+		stats.Declined++
+		_, err := s.Accept(seed)
+		return nil, err
+	}
+	drafts := append([]int{seed}, proposal...)
+	v := ctrl.verifier
+	tops, err := v.VerifyBatch(seed, drafts, len(s.tokens))
+	if err != nil {
+		return nil, fmt.Errorf("dspark incoming verify: %w", err)
+	}
+	if len(tops) != len(drafts) || tops[0] != seed {
+		cause := errors.New("dspark incoming verification changed the selected seed or row count")
+		if err := v.CommitPrefix(0); err != nil {
+			cause = errors.Join(cause, dsv4.ErrDesynchronized, err)
+		}
+		return nil, cause
+	}
+	n := 1
+	for n < len(drafts) && tops[n] == drafts[n] {
+		n++
+	}
+	if err := v.CommitPrefix(n); err != nil {
+		return nil, fmt.Errorf("dspark incoming commit: %w", err)
+	}
+	s.tokens = append(s.tokens, drafts[:n]...)
+	s.logits = append(s.logits[:0], v.CurrentLogits()...)
+	stats.Drafted += len(proposal)
+	stats.Accepted += n - 1
+	return drafts[1:n], nil
 }
 
 type pointMassCycleStats struct {

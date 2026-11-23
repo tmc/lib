@@ -24,6 +24,7 @@ type cudaDSparkForward struct {
 	head                                  cudaDSparkHeadWork
 	capacity                              int
 	closed, failed                        bool
+	incomingSeed                          bool
 	trustedJournal                        *dsparkFeatureJournal
 	trustedPositions                      []int
 	trustedCaptures                       []*dsparkFeatureCapture
@@ -91,11 +92,11 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 // journal requires the identity of the captured feature bytes in every slot.
 func (s *cudaDSparkForward) encodeTrusted(position int) (start, count int, err error) {
 	f, r, w := s.target.dspark, s.target.runtime, s.weights
-	if f == nil || f.history == nil || f.history.journal == nil || !f.bound() || !f.published || f.position != position || f.modelSHA != w.model.sha256 {
+	if f == nil || f.history == nil || f.history.journal == nil || !f.bound() || !f.published || position < f.position || position > f.position+1 || f.modelSHA != w.model.sha256 {
 		return 0, 0, fmt.Errorf("cuda dspark forward: missing trusted feature history")
 	}
 	journal := f.history.journal
-	if err := journal.validate(position + 1); err != nil {
+	if err := journal.validate(f.position + 1); err != nil {
 		return 0, 0, err
 	}
 	if journal != s.trustedJournal {
@@ -178,11 +179,14 @@ func (s *cudaDSparkForward) proposal(seed, count int, threshold float32) (tokens
 	}()
 	f, r, w := s.target.dspark, s.target.runtime, s.weights
 	position := f.position
+	if s.incomingSeed {
+		position++
+	}
 	start, trusted, err := s.encodeTrusted(position)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := w.encodeInput(f, seed, s.input); err != nil {
+	if err := w.encodeInput(f, seed, s.incomingSeed, s.input); err != nil {
 		return nil, nil, err
 	}
 	// The draft overwrites these ring slots, including on a wrapped window.
