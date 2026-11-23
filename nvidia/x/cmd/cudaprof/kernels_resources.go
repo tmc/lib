@@ -15,6 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -130,6 +131,28 @@ func captureArch(cap *cudaprof.Capture) string {
 // the readings are in NVML's order, which does not say which device the
 // kernels ran on.
 func edgeDeviceArch(cap *cudaprof.Capture) string {
+	arch := ""
+	for _, name := range edgeDeviceNames(cap) {
+		p, err := devicetable.LookupDeviceName(name)
+		if err != nil {
+			return ""
+		}
+		dev, err := sass.LookupDevice(p.Target)
+		if err != nil || arch != "" && dev.Architecture != arch {
+			return ""
+		}
+		arch = dev.Architecture
+	}
+	return arch
+}
+
+// edgeDeviceNames returns the distinct device names in the GPU readings at
+// the capture's capture-range edges, in the order read. A device read
+// without a name is "".
+func edgeDeviceNames(cap *cudaprof.Capture) []string {
+	if cap == nil {
+		return nil
+	}
 	data := cap.Files["capture-status.json"]
 	var wrapped struct {
 		Status json.RawMessage `json:"status"`
@@ -143,26 +166,20 @@ func edgeDeviceArch(cap *cudaprof.Capture) string {
 		} `json:"phase_receipt"`
 	}
 	if json.Unmarshal(data, &status) != nil {
-		return ""
+		return nil
 	}
-	arch := ""
+	var names []string
 	for _, e := range status.PhaseReceipt.Edges {
 		if e.GPU == nil {
 			continue
 		}
 		for _, d := range e.GPU.Devices {
-			p, err := devicetable.LookupDeviceName(d.Name)
-			if err != nil {
-				return ""
+			if !slices.Contains(names, d.Name) {
+				names = append(names, d.Name)
 			}
-			dev, err := sass.LookupDevice(p.Target)
-			if err != nil || arch != "" && dev.Architecture != arch {
-				return ""
-			}
-			arch = dev.Architecture
 		}
 	}
-	return arch
+	return names
 }
 
 // imageArchs returns the architectures the capture's module images were
@@ -211,13 +228,27 @@ func imageArch(cap *cudaprof.Capture) string {
 }
 
 // archUnknown says why nothing names the architecture to compute a
-// capture's blocks per SM for.
+// capture's blocks per SM for. A capture whose range edges name a device
+// has recorded its device, so the reason then says the names did not give
+// an architecture, not that the device is unrecorded.
 func archUnknown(cap *cudaprof.Capture) string {
-	if archs := imageArchs(cap); len(archs) > 1 {
-		return fmt.Sprintf("the capture does not record its device's architecture and its module images were built for %s, so none stands in for it; name the device with -arch",
-			strings.Join(archs[:len(archs)-1], ", ")+" and "+archs[len(archs)-1])
+	archs := imageArchs(cap)
+	if len(archs) < 2 {
+		return "the capture records no device architecture; name it with -arch"
 	}
-	return "the capture records no device architecture; name it with -arch"
+	built := strings.Join(archs[:len(archs)-1], ", ") + " and " + archs[len(archs)-1]
+	names := edgeDeviceNames(cap)
+	if len(names) == 0 {
+		return fmt.Sprintf("the capture does not record its device's architecture and its module images were built for %s, so none stands in for it; name the device with -arch", built)
+	}
+	for i, name := range names {
+		names[i] = strconv.Quote(name)
+		if name == "" {
+			names[i] = "an unnamed device"
+		}
+	}
+	return fmt.Sprintf("the capture's range edges name %s, which the device table does not resolve to one architecture, and its module images were built for %s, so none stands in for it; name the device with -arch",
+		strings.Join(names, ", "), built)
 }
 
 // resolveArch returns the architecture residency is computed for and where

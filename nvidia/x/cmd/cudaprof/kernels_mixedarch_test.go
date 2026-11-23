@@ -125,12 +125,19 @@ func TestBlocksUnknownNamesImageArchs(t *testing.T) {
 	// The launch record of the kernel in the fixture's capture.
 	launch := cudaprof.Resources{RegistersPerThread: known(108), StaticSharedBytes: known(0), DynamicSharedBytes: known(78916), ThreadsPerBlock: known(256)}
 	id := &kernelIdentity{names: map[string]bool{"_p_matmul_ogs_NNN_bf16xbf16xbf16_16x256x64x1": true}, modules: map[uint32]bool{24: true}}
+	images := func(devices ...string) *cudaprof.Capture {
+		cap := mixedArchCapture(t, false)
+		cap.Files["capture-status.json"] = edgeStatus(devices...)
+		return cap
+	}
+	const unrecorded = "does not record its device's architecture"
 	tests := []struct {
 		name      string
 		cap       *cudaprof.Capture
 		flag      string
 		arch      string
 		want      []string // in the reason blocks per SM are unknown
+		absent    string   // not in the reason
 		wantNote  string   // in the report's coverage note
 		wantKnown bool     // an architecture is named, so the reason is not about one
 	}{
@@ -138,6 +145,19 @@ func TestBlocksUnknownNamesImageArchs(t *testing.T) {
 			want:     []string{"sm_120 and sm_121", "does not record its device's architecture", "-arch"},
 			wantNote: "blk/SM is unknown: the capture does not record its device's architecture and its module images were built for sm_120 and sm_121"},
 		{name: "device named at the edges", cap: mixedArchCapture(t, true), arch: "sm_121", wantKnown: true},
+		// The capture does record its device; the table does not list it.
+		{name: "unlisted device named at the edges", cap: images("Some Other GPU"),
+			want:     []string{`range edges name "Some Other GPU", which the device table does not resolve to one architecture`, "sm_120 and sm_121", "-arch"},
+			absent:   unrecorded,
+			wantNote: `blk/SM is unknown: the capture's range edges name "Some Other GPU"`},
+		{name: "devices of two architectures named at the edges", cap: images("NVIDIA GB10", "NVIDIA L4"),
+			want:     []string{`range edges name "NVIDIA GB10", "NVIDIA L4", which`, "sm_120 and sm_121", "-arch"},
+			absent:   unrecorded,
+			wantNote: `range edges name "NVIDIA GB10", "NVIDIA L4", which`},
+		{name: "unnamed device at the edges", cap: images(""),
+			want:     []string{"range edges name an unnamed device, which", "-arch"},
+			absent:   unrecorded,
+			wantNote: "range edges name an unnamed device, which"},
 		{name: "device named by flag", cap: mixedArchCapture(t, false), flag: "sm_121", arch: "sm_121", wantKnown: true},
 		{name: "no images", cap: &cudaprof.Capture{},
 			want: []string{"the capture records no device architecture", "-arch"}},
@@ -163,6 +183,9 @@ func TestBlocksUnknownNamesImageArchs(t *testing.T) {
 				if !strings.Contains(got.BlocksPerSMUnknown, want) {
 					t.Errorf("reason %q lacks %q", got.BlocksPerSMUnknown, want)
 				}
+			}
+			if tt.absent != "" && strings.Contains(got.BlocksPerSMUnknown, tt.absent) {
+				t.Errorf("reason %q contains %q", got.BlocksPerSMUnknown, tt.absent)
 			}
 			note := archNote(tt.cap, arch, basis)
 			if tt.wantNote == "" && note != "" || !strings.Contains(note, tt.wantNote) {
