@@ -57,6 +57,24 @@ func TestPeriod(t *testing.T) {
 	}
 }
 
+func TestKernels(t *testing.T) {
+	tests := []struct {
+		name string
+		ins  []*Input
+		want string
+	}{
+		{"one", []*Input{{Kernel: "a"}}, "a"},
+		{"two", []*Input{{Kernel: "a"}, {Kernel: "b"}}, "a, b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := kernels(tt.ins); got != tt.want {
+				t.Errorf("kernels = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCollectAllRejects(t *testing.T) {
 	tests := []struct {
 		name string

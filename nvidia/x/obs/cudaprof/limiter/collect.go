@@ -142,7 +142,7 @@ func CollectAll(dev *cuda.Device, ks []Kernel, opt Options) ([]*Input, error) {
 	if opt.Sampled > 0 {
 		start := time.Now()
 		if err := dev.WithContext(func() error { return introduce(ks) }); err != nil {
-			return nil, fmt.Errorf("collect: pc sampling: first launches: %w", err)
+			return nil, fmt.Errorf("collect %s: pc sampling: first launches: %w", kernels(ins), err)
 		}
 		each := float64(time.Since(start).Nanoseconds()) / float64(len(ks))
 		for _, in := range ins {
@@ -179,6 +179,15 @@ func CollectAll(dev *cuda.Device, ks []Kernel, opt Options) ([]*Input, error) {
 		}
 	}
 	return ins, nil
+}
+
+// kernels returns the kernel names of ins, for an error about all of them.
+func kernels(ins []*Input) string {
+	names := make([]string, len(ins))
+	for i, in := range ins {
+		names[i] = in.Kernel
+	}
+	return strings.Join(names, ", ")
 }
 
 // period returns the period exponent to sample a launch of ns nanoseconds

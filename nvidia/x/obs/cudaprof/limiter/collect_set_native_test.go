@@ -5,6 +5,7 @@ package limiter_test
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -271,5 +272,32 @@ func TestNativeCollectUnattributed(t *testing.T) {
 			t.Fatalf("input %+v, error %v; want an error wrapping ErrUnattributed", in, err)
 		}
 		t.Log(err)
+	})
+	// A kernel long enough that the first sampled launch itself takes
+	// samples fails there, before any session of the kernel's own. The
+	// error must still say which kernel.
+	t.Run("RanUnsampledLong", func(t *testing.T) {
+		sms, err := dev.Attribute(driver.DevAttrMultiprocessorCount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := plantedKernels(t, dev, plantedLaunch{"fma_ilp", sms * 12, 1 << 18})[0]
+		err = dev.WithContext(func() error {
+			if err := k.Run(); err != nil {
+				return err
+			}
+			return driver.CtxSynchronize()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := limiter.Collect(dev, k, limiter.Options{})
+		if !errors.Is(err, limiter.ErrUnattributed) {
+			t.Fatalf("input %+v, error %v; want an error wrapping ErrUnattributed", in, err)
+		}
+		t.Log(err)
+		if want := "collect " + k.Name + ": pc sampling: first launches: "; !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("error does not begin %q", want)
+		}
 	})
 }
