@@ -98,6 +98,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/sample](nn/sample/) | Package sample provides GPU token-sampling kernels including argmax, temperature scaling, top-k, top-p (nucleus), min-p, and Philox Gumbel-max. |
 | [nn/serve](nn/serve/) | Package serve provides OpenAI-compatible HTTP inference serving and SGLang gRPC worker endpoints. |
 | [nn/serve/cert](nn/serve/cert/) | Package cert records what has been checked about a serving image and checks the record against what is loaded. |
+| [nn/serve/disagg](nn/serve/disagg/) | Package disagg implements single-host disaggregated prefill and decode serving over loopback framed KV transfers. |
 | [nn/shortconv](nn/shortconv/) | Package shortconv implements static causal depthwise convolution over BF16 input rows on the host. |
 | [nn/spec](nn/spec/) | Package spec provides speculative decoding verification, draft-tree mask construction, multi-token prediction (MTP) paged attention, EAGLE-3/MCTS reasoning trees, early-exit confidence probes, and adaptive flight buckets. |
 | [nn/spec/dfly](nn/spec/dfly/) | Package dfly defines DeepSeek V4.1 DFly2 speculative drafter pairing contracts and pre-device target compatibility checks. |
