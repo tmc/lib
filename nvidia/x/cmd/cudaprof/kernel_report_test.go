@@ -487,6 +487,74 @@ func minimalKernelInput(name string) KernelReportInput {
 	}
 }
 
+func TestKernelReportCacheTraffic(t *testing.T) {
+	const (
+		l2Bytes     = "lts__t_bytes.sum"
+		l2Sectors   = "lts__t_sectors.sum"
+		l1Bytes     = "l1tex__t_bytes.sum"
+		l2Metric    = "memory_workload.l2_traffic_bytes"
+		l2Bandwidth = "speed_of_light.l2_bandwidth_gbps"
+		l1Metric    = "memory_workload.l1_shared_traffic_bytes"
+	)
+	record := func(values ...uint64) cuptix.SASSRecord {
+		rec := cuptix.SASSRecord{FunctionName: "K"}
+		for i, value := range values {
+			rec.Values = append(rec.Values, cuptix.InstanceValue{MetricID: uint64(i + 1), Value: value})
+		}
+		return rec
+	}
+	for _, tt := range []struct {
+		name           string
+		counters       map[string]float64
+		sass           []cuptix.SASSRecord
+		l2, l1         float64
+		haveL2, haveL1 bool
+	}{
+		{
+			name:     "explicit_zero",
+			counters: map[string]float64{l2Bytes: 0, l2Sectors: 7, l1Bytes: 0},
+			sass:     []cuptix.SASSRecord{record(20, 640, 0, 4)},
+			haveL2:   true, haveL1: true,
+		},
+		{
+			name:     "derived",
+			counters: map[string]float64{l2Bytes: math.NaN(), l2Sectors: 7, l1Bytes: -1},
+			sass:     []cuptix.SASSRecord{record(20, 640, 0, 4), record(20, 640, 0, 2)},
+			l2:       224, l1: 192, haveL2: true, haveL1: true,
+		},
+		{
+			name:     "derived_zero",
+			counters: map[string]float64{l2Sectors: 0},
+			sass:     []cuptix.SASSRecord{record(20, 640, 0, 0)},
+			haveL2:   true, haveL1: true,
+		},
+		{
+			name:     "unavailable",
+			counters: map[string]float64{l2Bytes: -1, l2Sectors: math.Inf(1), l1Bytes: math.NaN()},
+			sass:     []cuptix.SASSRecord{record(20, 640, 0)},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			in := minimalKernelInput("K")
+			maps.Copy(in.Counters, tt.counters)
+			in.SASSRecords = tt.sass
+			report, err := BuildKernelReport(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := report.MemoryWorkload.L2TrafficBytes, report.Has(l2Metric); got != tt.l2 || ok != tt.haveL2 {
+				t.Errorf("L2 traffic = %g, %t; want %g, %t", got, ok, tt.l2, tt.haveL2)
+			}
+			if got, ok := report.SoL.L2BandwidthGBps, report.Has(l2Bandwidth); got != tt.l2/in.DurationNs || ok != tt.haveL2 {
+				t.Errorf("L2 bandwidth = %g, %t; want %g, %t", got, ok, tt.l2/in.DurationNs, tt.haveL2)
+			}
+			if got, ok := report.MemoryWorkload.L1SharedTrafficBytes, report.Has(l1Metric); got != tt.l1 || ok != tt.haveL1 {
+				t.Errorf("L1/shared traffic = %g, %t; want %g, %t", got, ok, tt.l1, tt.haveL1)
+			}
+		})
+	}
+}
+
 func TestKernelReportSourceAttributionDomains(t *testing.T) {
 	// Generated line 16 of this PTX is an instruction at foo.cu:99, and 16
 	// is also the SASS PC 0x10. The two numbers are in different domains.

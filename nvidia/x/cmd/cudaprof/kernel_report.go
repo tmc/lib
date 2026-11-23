@@ -465,19 +465,21 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	if !haveTotal && haveRead && haveWrite {
 		totalHBMBytes, haveTotal = readBytes+writeBytes, true
 	}
-	l2Bytes := counters["lts__t_bytes.sum"]
-	if l2Bytes <= 0 {
-		if sectors := counters["lts__t_sectors.sum"]; sectors > 0 {
-			l2Bytes = sectors * 32.0
+	l2Bytes, haveL2 := nonnegativeCounter("lts__t_bytes.sum")
+	if !haveL2 {
+		if sectors, ok := nonnegativeCounter("lts__t_sectors.sum"); ok {
+			l2Bytes, haveL2 = sectors*32, true
 		}
 	}
-	haveL2 := has("lts__t_bytes.sum", "lts__t_sectors.sum")
 	l2HitRate := counters[l2HitCounter]
-	l1Bytes := counters["l1tex__t_bytes.sum"]
-	if l1Bytes <= 0 && len(in.SASSRecords) > 0 {
+	l1Bytes, haveL1 := nonnegativeCounter("l1tex__t_bytes.sum")
+	if !haveL1 {
 		for _, rec := range in.SASSRecords {
-			_, _, _, sectors := unpackSASSRecordValues(rec.Values)
-			l1Bytes += float64(sectors) * 32.0
+			if len(rec.Values) > 3 {
+				_, _, _, sectors := unpackSASSRecordValues(rec.Values)
+				l1Bytes += float64(sectors) * 32
+				haveL1 = true
+			}
 		}
 	}
 	loadEff := sectorEfficiencyPct(counters, effLoad)
@@ -495,7 +497,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		{"memory_workload.l2_traffic_bytes", haveL2},
 		{"speed_of_light.l2_bandwidth_gbps", haveL2},
 		{"memory_workload.l2_hit_rate_pct", has(l2HitCounter)},
-		{"memory_workload.l1_shared_traffic_bytes", has("l1tex__t_bytes.sum") || len(in.SASSRecords) > 0},
+		{"memory_workload.l1_shared_traffic_bytes", haveL1},
 		{"memory_workload.global_load_efficiency_pct", has(effLoad+".pct", effLoad+".ratio")},
 		{"memory_workload.global_store_efficiency_pct", has(effStore+".pct", effStore+".ratio")},
 		{"warp_stalls.executed_instructions", has("sm__inst_executed.sum") || len(in.SASSRecords) > 0},
