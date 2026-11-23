@@ -14,4 +14,15 @@
 // ([github.com/tmc/lib/nvidia/x/cuda/lock.Inherited]) and emits
 // [github.com/tmc/lib/nvidia/x/host/receipt.Receipt] values timed exclusively
 // with CUDA stream events.
+//
+// [BuildReceipt], [CheckProbes], [MeasureRuns] and [VerifierRunner] start
+// child processes: they re-execute the running program with
+// KERNELCHECK_CHILD=1, so each shape probe and each timing run gets its own
+// CUDA context. A program that calls them must call [RunChild] first, in
+// main or, for a test binary, in TestMain:
+//
+//	func TestMain(m *testing.M) {
+//		kernelcheck.RunChild()
+//		os.Exit(m.Run())
+//	}
 package kernelcheck

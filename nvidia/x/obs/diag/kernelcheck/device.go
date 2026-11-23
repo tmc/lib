@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -350,8 +351,10 @@ func CheckDeviceParity(ctx context.Context, cubin []byte, kernel string, launch 
 
 // PairedTimingConfig configures [MeasurePaired].
 //
-// L2 selects the cache mode, [receipt.L2Warm] (the default when empty) or
-// [receipt.L2Flushed].
+// Seed generates the inputs. OrderSeed seeds the interleaving and the
+// bootstrap; zero means Seed, as in a gate-version-2 receipt, whose one seed
+// served both. L2 selects the cache mode, [receipt.L2Warm] (the default when
+// empty) or [receipt.L2Flushed].
 type PairedTimingConfig struct {
 	Kernel     string
 	BaseKernel string
@@ -359,6 +362,7 @@ type PairedTimingConfig struct {
 	Warmup     int
 	Rounds     int
 	Seed       uint64
+	OrderSeed  uint64
 	MinSpeedup float64
 	BaseLaunch receipt.LaunchContract
 	CandLaunch receipt.LaunchContract
@@ -760,7 +764,11 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 		return d, nil
 	}
 
-	rng := receipt.NewPCG(cfg.Seed)
+	orderSeed := cfg.OrderSeed
+	if orderSeed == 0 {
+		orderSeed = cfg.Seed
+	}
+	rng := receipt.NewPCG(orderSeed)
 	tb := make([]float64, cfg.Rounds)
 	tc := make([]float64, cfg.Rounds)
 	for i := range cfg.Rounds {
@@ -946,6 +954,12 @@ type ReceiptConfig struct {
 	Static Checker
 	// L2 is the paired-timing L2 mode, [receipt.L2Warm] when empty.
 	L2 string
+	// Runs is the number of independent timing runs, at least
+	// [receipt.MinTimingRuns]; zero means that minimum.
+	Runs int
+	// Assumes are the shape assumptions both launch contracts state. The
+	// shape-assumptions probes judge each kernel against them.
+	Assumes []receipt.ShapeAssumption
 }
 
 func resolveToolIdentity(toolName, toolPath string) (string, string, error) {
@@ -953,19 +967,11 @@ func resolveToolIdentity(toolName, toolPath string) (string, string, error) {
 	if name == "" {
 		name = "cudabin"
 	}
-	p := toolPath
-	if p == "" {
-		exe, err := os.Executable()
-		if err != nil {
-			return "", "", fmt.Errorf("locate tool binary: %w", err)
-		}
-		p = exe
-	}
-	raw, err := os.ReadFile(p)
+	d, err := receipt.ToolDigest(toolPath)
 	if err != nil {
-		return "", "", fmt.Errorf("hash tool binary: %w", err)
+		return "", "", err
 	}
-	return name, receipt.DigestBytes(raw), nil
+	return name, d, nil
 }
 
 // BuildReceipt runs static ELF/SASS contract checks on both cubins and, when
@@ -979,6 +985,9 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 		return nil, fmt.Errorf("invalid receipt config (n=%d, rounds=%d, warmup=%d, min_speedup=%v)",
 			cfg.N, cfg.Rounds, cfg.Warmup, cfg.MinSpeedup)
 	}
+	if cfg.Seed > receipt.MaxSeed {
+		return nil, fmt.Errorf("invalid receipt config: seed %d above %d, which a JSON reader that parses numbers as float64 cannot hold", cfg.Seed, uint64(receipt.MaxSeed))
+	}
 	toolName, toolHash, err := resolveToolIdentity(cfg.ToolName, cfg.ToolPath)
 	if err != nil {
 		return nil, err
@@ -986,6 +995,8 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 
 	baseLC := cfg.BaseLaunch.LaunchContract()
 	candLC := cfg.CandLaunch.LaunchContract()
+	baseLC.Assumes = slices.Clone(cfg.Assumes)
+	candLC.Assumes = slices.Clone(cfg.Assumes)
 
 	baseCubin, baseStatic, err := cfg.Static.CheckStaticFiles(cfg.BasePath, cfg.BaseSASS, cfg.Kernel, baseLC)
 	if err != nil {
@@ -1059,8 +1070,44 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 		return r, nil
 	}
 
-	// Gates 2 & 3: device-parity and paired-timing under gpu-lock.
-	pt, err := MeasurePaired(ctx, baseCubin, candCubin, PairedTimingConfig{
+	// Gate 2: device-parity. A broken baseline is a setup error.
+	baseCorr, _, err := CheckDeviceParity(ctx, baseCubin, baseStatic.Kernel, baseLC,
+		receipt.InputSpec{Generator: GeneratorModularF32V1, Seed: cfg.Seed, N: cfg.N, DType: "f32"},
+		receipt.Tolerance{Mode: receipt.ToleranceBitExact})
+	if err != nil {
+		return nil, fmt.Errorf("baseline parity: %w", err)
+	}
+	if baseCorr.Verdict != receipt.Pass {
+		return nil, fmt.Errorf("baseline failed reference parity (%s)", baseCorr.Detail)
+	}
+	candCorr, _, err := CheckDeviceParity(ctx, candCubin, candStatic.Kernel, candLC,
+		receipt.InputSpec{Generator: GeneratorModularF32V1, Seed: cfg.Seed, N: cfg.N, DType: "f32"},
+		receipt.Tolerance{Mode: receipt.ToleranceBitExact})
+	if err != nil {
+		return nil, fmt.Errorf("candidate parity: %w", err)
+	}
+	if candCorr.Verdict == receipt.Fail {
+		return finishFail(r, *candCorr, toolName, toolHash)
+	}
+
+	// Gate 3: shape-assumptions. Both artifacts run parity at every probe,
+	// whatever their contracts state; a failing probe must violate an
+	// assumption its own contract states.
+	asm, err := probeAssumptions(ctx, r, baseCubin, candCubin, cfg.N, cfg.Seed)
+	if err != nil {
+		return nil, err
+	}
+	if asm.Verdict == receipt.Fail {
+		r.AssumptionsCheck = asm
+		return finishFail(r, *candCorr, toolName, toolHash)
+	}
+
+	// Gate 4: paired-timing under gpu-lock, in independent runs.
+	runs := cfg.Runs
+	if runs == 0 {
+		runs = receipt.MinTimingRuns
+	}
+	pt, err := MeasureRuns(ctx, baseCubin, candCubin, PairedTimingConfig{
 		Kernel:     cfg.Kernel,
 		N:          cfg.N,
 		Warmup:     cfg.Warmup,
@@ -1070,12 +1117,17 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 		BaseLaunch: baseLC,
 		CandLaunch: candLC,
 		L2:         cfg.L2,
-	})
+	}, runs)
 	if err != nil {
 		return nil, err
 	}
 	r.Extensions.NVIDIA.CUDADriverVersion = pt.Device.CUDADriverVersion
 
+	if pt.Correctness.Verdict == receipt.Fail {
+		// Post-timing parity failed: the candidate is wrong, not slow.
+		r.AssumptionsCheck = asm
+		return finishFail(r, pt.Correctness, toolName, toolHash)
+	}
 	corr := pt.Correctness
 	r.Correctness = &corr
 	r.Checks = append(r.Checks, receipt.Check{
@@ -1086,12 +1138,8 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 		Verdict:          corr.Verdict,
 		Detail:           corr.Detail,
 	})
-	if corr.Verdict == receipt.Fail {
-		if err := r.Validate(); err != nil {
-			return nil, fmt.Errorf("internal receipt validation error: %w", err)
-		}
-		return r, nil
-	}
+	r.AssumptionsCheck = asm
+	r.Checks = append(r.Checks, assumptionsCheckEntry(asm, toolName, toolHash))
 
 	tim := pt.Timing
 	r.Timing = &tim
@@ -1111,6 +1159,74 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 	return r, nil
 }
 
+// finishFail completes r as a FAIL receipt at device-parity, or at
+// shape-assumptions when r.AssumptionsCheck is set and failed, with no
+// timing section.
+func finishFail(r *receipt.Receipt, corr receipt.Correctness, toolName, toolHash string) (*receipt.Receipt, error) {
+	r.Correctness = &corr
+	r.Checks = append(r.Checks, receipt.Check{
+		Name:             receipt.CheckDeviceParity,
+		DefinitionDigest: receipt.DeviceParityGateDigest(corr),
+		Tool:             toolName,
+		ToolSHA256:       toolHash,
+		Verdict:          corr.Verdict,
+		Detail:           corr.Detail,
+	})
+	if corr.Verdict == receipt.Pass && r.AssumptionsCheck != nil {
+		r.Checks = append(r.Checks, assumptionsCheckEntry(r.AssumptionsCheck, toolName, toolHash))
+	} else {
+		r.AssumptionsCheck = nil
+	}
+	r.Verdict = receipt.Fail
+	if err := r.Validate(); err != nil {
+		return nil, fmt.Errorf("internal receipt validation error: %w", err)
+	}
+	return r, nil
+}
+
+func assumptionsCheckEntry(a *receipt.AssumptionsCheck, toolName, toolHash string) receipt.Check {
+	return receipt.Check{
+		Name:             receipt.CheckShapeAssumptions,
+		DefinitionDigest: receipt.ShapeAssumptionsGateDigest(*a),
+		Tool:             toolName,
+		ToolSHA256:       toolHash,
+		Verdict:          a.Verdict,
+		Detail:           a.Detail,
+	}
+}
+
+// probeAssumptions runs [CheckProbes] for both artifacts of r at
+// [receipt.ProbeSet](n0) and applies [receipt.AssumptionsVerdict].
+func probeAssumptions(ctx context.Context, r *receipt.Receipt, baseCubin, candCubin []byte, n0 int64, seed uint64) (*receipt.AssumptionsCheck, error) {
+	res, err := runProbes(ctx, r, baseCubin, candCubin, receipt.ProbeSet(n0), seed)
+	if err != nil {
+		return nil, err
+	}
+	a := &receipt.AssumptionsCheck{
+		Method:  receipt.ProbeParityV1,
+		N0:      n0,
+		Probes:  receipt.ProbeSet(n0),
+		Results: *res,
+	}
+	a.Verdict, a.Detail = receipt.AssumptionsVerdict(r, *res)
+	return a, nil
+}
+
+func runProbes(ctx context.Context, r *receipt.Receipt, baseCubin, candCubin []byte, probes []int64, seed uint64) (*receipt.AssumptionsResults, error) {
+	baseFail, err := CheckProbes(ctx, baseCubin, r.Baseline.Kernel, r.Baseline.Launch, probes, seed)
+	if err != nil {
+		return nil, fmt.Errorf("baseline probes: %w", err)
+	}
+	candFail, err := CheckProbes(ctx, candCubin, r.Candidate.Kernel, r.Candidate.Launch, probes, seed)
+	if err != nil {
+		return nil, fmt.Errorf("candidate probes: %w", err)
+	}
+	return &receipt.AssumptionsResults{
+		Baseline:  receipt.ProbeResult{Failing: baseFail},
+		Candidate: receipt.ProbeResult{Failing: candFail},
+	}, nil
+}
+
 func joinDiagnostics(diags []string) string {
 	var b bytes.Buffer
 	for i, d := range diags {
@@ -1124,6 +1240,10 @@ func joinDiagnostics(diags []string) string {
 
 // VerifierRunner implements [receipt.Runner] using [CheckStatic],
 // [CheckDeviceParity], and [MeasurePaired].
+//
+// TimingRuns sets the number of independent runs a re-timing performs, at
+// least [receipt.MinTimingRuns]. Zero means the recorded number: the runs of
+// a gate-version-3 receipt, or one in-process run for gate version 2.
 type VerifierRunner struct {
 	StaticOnly bool
 	BaseSASS   string
@@ -1131,7 +1251,8 @@ type VerifierRunner struct {
 
 	// Static runs the static checks; its zero value uses the default
 	// tool output budget.
-	Static Checker
+	Static     Checker
+	TimingRuns int
 }
 
 // RunStatic re-evaluates static ELF/SASS contracts on baseCubin and candCubin.
@@ -1208,6 +1329,18 @@ func (vr VerifierRunner) RunCorrectness(ctx context.Context, r *receipt.Receipt,
 	return candCorr, nil
 }
 
+// RunAssumptions re-runs the shape-assumptions probes recorded in r unless
+// vr.StaticOnly is true.
+func (vr VerifierRunner) RunAssumptions(ctx context.Context, r *receipt.Receipt, baseCubin, candCubin []byte) (*receipt.AssumptionsResults, error) {
+	if vr.StaticOnly {
+		return nil, receipt.ErrSkipCheck
+	}
+	if r.AssumptionsCheck == nil || r.Correctness == nil {
+		return nil, errors.New("receipt has no assumptions_check or correctness specification")
+	}
+	return runProbes(ctx, r, baseCubin, candCubin, r.AssumptionsCheck.Probes, r.Correctness.Input.Seed)
+}
+
 // RunTiming re-runs live interleaved CUDA-event paired timing unless
 // vr.StaticOnly is true.
 func (vr VerifierRunner) RunTiming(ctx context.Context, r *receipt.Receipt, baseCubin, candCubin []byte) (*receipt.Timing, error) {
@@ -1217,7 +1350,7 @@ func (vr VerifierRunner) RunTiming(ctx context.Context, r *receipt.Receipt, base
 	if r.Timing == nil {
 		return nil, errors.New("receipt has no timing specification")
 	}
-	pt, err := MeasurePaired(ctx, baseCubin, candCubin, PairedTimingConfig{
+	cfg := PairedTimingConfig{
 		Kernel:     r.Candidate.Kernel,
 		BaseKernel: r.Baseline.Kernel,
 		N:          r.Timing.N,
@@ -1228,7 +1361,17 @@ func (vr VerifierRunner) RunTiming(ctx context.Context, r *receipt.Receipt, base
 		BaseLaunch: r.Baseline.Launch,
 		CandLaunch: r.Candidate.Launch,
 		L2:         r.Timing.L2Mode(),
-	})
+	}
+	var pt *PairedTimingResult
+	var err error
+	if runs := vr.TimingRuns; runs != 0 || r.Timing.GateVersion() == 3 {
+		if runs == 0 {
+			runs = len(r.Timing.Runs)
+		}
+		pt, err = MeasureRuns(ctx, baseCubin, candCubin, cfg, runs)
+	} else {
+		pt, err = MeasurePaired(ctx, baseCubin, candCubin, cfg)
+	}
 	if err != nil {
 		return nil, err
 	}

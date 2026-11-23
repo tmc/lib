@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,7 +169,7 @@ func TestPairedTimingL2Native(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify flushed: %v", err)
 	}
-	if !rep.Agree || rep.StatusNote != "faster in isolation (flushed L2), not verified end to end" {
+	if !rep.Agree || !strings.HasPrefix(rep.StatusNote, "faster in isolation (flushed L2), 3 runs, medians ") {
 		t.Fatalf("live verify of a flushed receipt: agree %v note %q fields %+v", rep.Agree, rep.StatusNote, rep.Fields)
 	}
 

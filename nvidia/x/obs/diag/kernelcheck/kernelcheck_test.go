@@ -356,3 +356,21 @@ func TestUnsupportedToleranceRefused(t *testing.T) {
 		t.Fatalf("CheckDeviceParity(ToleranceULP) err = %v, want wrapping cuda.ErrUnsupported", err)
 	}
 }
+
+func TestBuildReceiptRefusesWideSeed(t *testing.T) {
+	cfg := kernelcheck.ReceiptConfig{N: 4096, Rounds: 10, MinSpeedup: 1.02, ToolName: "cudabin"}
+	for _, tt := range []struct {
+		seed    uint64
+		refused bool
+	}{
+		{receipt.MaxSeed + 1, true},
+		{1<<64 - 1, true},
+		{receipt.MaxSeed, false},
+	} {
+		cfg.Seed = tt.seed
+		_, err := kernelcheck.BuildReceipt(context.Background(), cfg)
+		if refused := err != nil && strings.Contains(err.Error(), "seed"); refused != tt.refused {
+			t.Errorf("BuildReceipt(seed=%d) err = %v, want refused=%v", tt.seed, err, tt.refused)
+		}
+	}
+}

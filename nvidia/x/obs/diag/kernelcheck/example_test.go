@@ -97,3 +97,13 @@ func ExampleBoundOutputs() {
 	fmt.Println(c.Verdict, c.Tolerance.Bound.Algorithm, c.Tolerance.Bound.Certified)
 	// Output: PASS errbound/v1 2
 }
+
+// A program that builds or verifies receipts calls RunChild before anything
+// else, so the child processes kernelcheck starts are served by the same
+// binary. Outside a child, RunChild returns at once.
+func ExampleRunChild() {
+	kernelcheck.RunChild()
+	fmt.Println("not a child")
+	// Output:
+	// not a child
+}
