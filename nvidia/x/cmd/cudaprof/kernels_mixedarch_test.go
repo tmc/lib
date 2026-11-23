@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -190,6 +191,84 @@ func TestBlocksUnknownNamesImageArchs(t *testing.T) {
 			note := archNote(tt.cap, arch, basis)
 			if tt.wantNote == "" && note != "" || !strings.Contains(note, tt.wantNote) {
 				t.Errorf("note = %q, want %q in it", note, tt.wantNote)
+			}
+		})
+	}
+}
+
+// TestEdgeDeviceBlocksPerSM checks that blocks per SM are computed for the
+// device a capture names at its capture-range edges when nothing else
+// records one: the register comparison of two such captures reads the
+// GB10's 65,536 registers per SM with no -arch.
+func TestEdgeDeviceBlocksPerSM(t *testing.T) {
+	capture := func(device string, ls ...registerLaunch) *cudaprof.Capture {
+		cap := registerCapture(ls...)
+		if device == "" {
+			return cap
+		}
+		var wrapped struct {
+			Status map[string]any `json:"status"`
+		}
+		if err := json.Unmarshal(cap.Files["capture-status.json"], &wrapped); err != nil {
+			t.Fatal(err)
+		}
+		gpu := map[string]any{"devices": []any{map[string]any{"index": 0, "name": device, "sm_clock_mhz": 2411}}}
+		receipt := wrapped.Status["phase_receipt"].(map[string]any)
+		receipt["edges"] = []any{
+			map[string]any{"edge": "start", "gpu": gpu},
+			map[string]any{"edge": "stop", "gpu": gpu},
+		}
+		data, err := json.Marshal(wrapped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cap.Files["capture-status.json"] = data
+		return cap
+	}
+	tests := []struct {
+		name         string
+		device       string
+		arch         string
+		perSM        int
+		base, target int // blocks per SM, -1 when unknown
+	}{
+		// 32 -> 64 registers at 256 threads: 8,192 -> 16,384 a block.
+		{name: "GB10 at the edges", device: "NVIDIA GB10", arch: "sm_121", perSM: 65536, base: 6, target: 4},
+		{name: "no device named", base: -1, target: -1},
+		{name: "unlisted device", device: "Some Other GPU", base: -1, target: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			base := writeCaseCapture(t, dir, "base.pprof", capture(tt.device, registerLaunch{"k1", 32, 256}))
+			target := writeCaseCapture(t, dir, "target.pprof", capture(tt.device, registerLaunch{"k1", 64, 256}))
+			var out bytes.Buffer
+			if err := runCompareCommand([]string{"-json", base, target}, &out); err != nil {
+				t.Fatal(err)
+			}
+			var c Comparison
+			if err := json.Unmarshal(out.Bytes(), &c); err != nil {
+				t.Fatal(err)
+			}
+			reg := c.Registers
+			if reg == nil || len(reg.Ops) != 1 {
+				t.Fatalf("register comparison = %+v, want one row", reg)
+			}
+			if reg.Arch != tt.arch || reg.RegistersPerSM != tt.perSM {
+				t.Errorf("arch %q, %d registers per SM; want %q, %d", reg.Arch, reg.RegistersPerSM, tt.arch, tt.perSM)
+			}
+			blocks := func(p *int) int {
+				if p == nil {
+					return -1
+				}
+				return *p
+			}
+			o := reg.Ops[0]
+			if got, want := blocks(o.Base.BlocksPerSM), tt.base; got != want {
+				t.Errorf("base blocks per SM = %d, want %d", got, want)
+			}
+			if got, want := blocks(o.Target.BlocksPerSM), tt.target; got != want {
+				t.Errorf("target blocks per SM = %d, want %d", got, want)
 			}
 		})
 	}
