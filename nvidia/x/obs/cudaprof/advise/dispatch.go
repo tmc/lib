@@ -2,15 +2,15 @@ package advise
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
-	"strings"
-	// auditHostDispatchOverhead compares a complete host API dispatch span with
-	// the corresponding device kernel work. It requires both correlation-matched
-	// API timestamps and device activity timestamps; a launch count or a summed
-	// kernel duration alone cannot establish host overhead.
 )
 
+// auditHostDispatchOverhead compares a complete host API dispatch span with
+// the corresponding device kernel work. It requires correlation-matched
+// API and device timestamps.
 func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report) {
 	if cap == nil {
 		return
@@ -29,16 +29,21 @@ func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report) {
 			if strings.ToLower(ev.Subtype) != "kernel" && ev.Subtype != "" {
 				continue
 			}
-			if ev.Correlation == 0 || seen[ev.Correlation] || ev.Start == 0 || ev.End <= ev.Start {
+			if ev.Correlation == 0 || ev.Start == 0 || ev.End <= ev.Start {
 				continue
 			}
 			api, ok := apis[ev.Correlation]
 			if !ok || api.Start == 0 || api.End < api.Start {
 				continue
 			}
+			// A graph launch can share its correlation across several kernels.
+			// Count the API once, but keep every matched device interval.
+			busy = append(busy, timeline.Interval{Start: ev.Start, End: ev.End})
+			if seen[ev.Correlation] {
+				continue
+			}
 			seen[ev.Correlation] = true
 			measured++
-			busy = append(busy, timeline.Interval{Start: ev.Start, End: ev.End})
 			if hostStart == 0 || api.Start < hostStart {
 				hostStart = api.Start
 			}

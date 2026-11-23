@@ -150,3 +150,31 @@ func TestAdvice_DispatchOverheadIsNotASingleStall(t *testing.T) {
 		})
 	}
 }
+
+func TestAdviceHostDispatchSharedCorrelation(t *testing.T) {
+	for _, stream := range []int{1, 2} {
+		cap := &obsprofcore.Capture{
+			Files: map[string][]byte{"capture-status.json": apiRecordsFile(t, map[int]uint64{1: 100, 2: 100100})},
+			Profile: &profile.Profile{
+				SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+				Sample: []*profile.Sample{
+					microKernelSample("first node", 1, 100, 2100, 1),
+					microKernelSample("second node", stream, 1000, 4000, 1),
+					microKernelSample("ordinary", 1, 101000, 103100, 2),
+					microKernelSample("unmatched", 1, 10000, 90000, 3),
+				},
+			},
+		}
+		var report Report
+		auditHostDispatchOverhead(cap, &report)
+		if len(report.Items) != 1 {
+			t.Fatalf("stream %d: got %d findings, want one", stream, len(report.Items))
+		}
+		finding := report.Items[0].Finding
+		// The first API covers two overlapping node intervals. The union of
+		// both nodes and the ordinary launch is 6000 ns, across two launches.
+		if !strings.Contains(finding, "(2 launches, ") || !strings.HasSuffix(finding, ", 0.006 ms GPU execution)") {
+			t.Errorf("stream %d: %s, want two launches and 0.006 ms GPU execution", stream, finding)
+		}
+	}
+}
