@@ -473,7 +473,7 @@ const (
 	pairs64              // as pairs, but only with a .64 modifier: IADD.64, MOV.64
 	counter              // CS2R, CS2UR: the destination is a pair unless .32
 	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs; with .HI, the addend alone
-	convert              // F2F.F64.F32, I2F.U64, F2I.U64: the destination has the first of two types' width, the source the last's
+	convert              // F2F.F64.F32, I2F.U64, F2I.U64.TRUNC: the destination has the first of two types' width, the source the last's
 )
 
 // opcodeClasses covers the instruction subset observed in the sm_121a
@@ -627,7 +627,7 @@ var opcodeModifiers = map[string]string{
 	"CCTL":          "IVALL",
 	"F2FP":          "BF16 F16 F32 PACK_AB SATFINITE E4M3 PACK_AB_MERGE_C UNPACK_B",
 	"F2F":           "F32 F64 BF16",
-	"F2I":           "FTZ U32 U64 S64 TRUNC NTZ FLOOR",
+	"F2I":           "FTZ U32 U64 S64 TRUNC NTZ FLOOR", // U64 and S64 only as [Classify] spells them
 	"I2F":           "S16 U16 F16 U32 RP U64 F64 S64",
 	"I2FP":          "F32 S32 U32",
 	"FRND":          "FTZ FLOOR TRUNC CEIL",
@@ -657,15 +657,22 @@ func Classify(opcode string) (OpcodeClass, bool) {
 	if !ok {
 		return OpcodeClass{}, false
 	}
+	op := strings.ToUpper(strings.TrimSpace(opcode))
 	if mods, checked := opcodeModifiers[base]; checked {
 		allowed := strings.Fields(mods)
-		for _, m := range strings.Split(strings.ToUpper(strings.TrimSpace(opcode)), ".")[1:] {
+		for _, m := range strings.Split(op, ".")[1:] {
 			if !slices.Contains(allowed, m) {
 				return OpcodeClass{}, false
 			}
 		}
 	}
-	if base == "WARPSYNC" && strings.Contains(strings.ToUpper(opcode), ".COLLECTIVE") {
+	// F2I to a 64-bit integer is covered in the two spellings
+	// testdata/liverange/f2i64.cu witnesses and in no other: not with
+	// another rounding, FTZ, NTZ or a second type.
+	if base == "F2I" && (strings.Contains(op, ".U64") || strings.Contains(op, ".S64")) && op != "F2I.U64.TRUNC" && op != "F2I.S64.TRUNC" {
+		return OpcodeClass{}, false
+	}
+	if base == "WARPSYNC" && strings.Contains(op, ".COLLECTIVE") {
 		c.Branch = true
 	}
 	return c, true

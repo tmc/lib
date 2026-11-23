@@ -110,7 +110,15 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 // TestClassifyRefusesUnseenModifiers checks that an opcode covered only
 // with listed modifiers is refused with any other, forms no witness holds.
 func TestClassifyRefusesUnseenModifiers(t *testing.T) {
-	for _, op := range []string{"WARPSYNC.EXCLUSIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64", "F2I.F64.TRUNC", "F2I.U64.F64.TRUNC", "F2I.S64.F64.TRUNC"} {
+	for _, op := range []string{"WARPSYNC.EXCLUSIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64", "F2I.F64.TRUNC", "F2I.U64.F64.TRUNC", "F2I.S64.F64.TRUNC",
+		// F2I to a 64-bit integer is covered as F2I.U64.TRUNC and
+		// F2I.S64.TRUNC alone. nvdisasm prints the next five for the
+		// other roundings; no build recorded here holds the rest.
+		"F2I.U64", "F2I.S64", "F2I.U64.FLOOR", "F2I.S64.FLOOR", "F2I.U64.CEIL",
+		"F2I.FTZ.U64.TRUNC", "F2I.FTZ.S64.TRUNC", "F2I.U64.NTZ", "F2I.U64.TRUNC.NTZ", "F2I.S64.TRUNC.NTZ",
+		"F2I.U64.S64.TRUNC", "F2I.S64.S64", "F2I.U32.U64.TRUNC", "F2I.U64.U32.TRUNC", "F2I.U64.U64.TRUNC",
+		"F2I.U64.TRUNC.TRUNC", "F2I.TRUNC.U64", "F2I.U64.TRUNC.FLOOR",
+	} {
 		if _, ok := sass.Classify(op); ok {
 			t.Errorf("Classify(%q) = true, want false", op)
 		}

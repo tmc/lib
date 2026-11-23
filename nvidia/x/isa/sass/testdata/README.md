@@ -217,8 +217,11 @@ the same host as defsuses.cu, with the same commands.
 liverange/f2i64.sm_90.wide.sass and f2i64.sm_121a.wide.sass are f2i64.cu
 recorded the same way, on the same host. They hold F2I.U64.TRUNC and
 F2I.S64.TRUNC, which write a register pair from one source register;
-building with -ftz=true changes neither spelling. F2I with a 64-bit float
-source stays outside the subset. The unsigned form is also what the 64-bit
+building with -ftz=true changes neither spelling. Those two spellings are
+the whole of the 64-bit coverage: F2I to a 64-bit integer with another
+rounding (F2I.U64, F2I.U64.FLOOR, F2I.U64.CEIL and the signed forms, which
+the _rn, _rd and _ru intrinsics give), with FTZ or NTZ, or with a second
+type stays outside the subset, as does F2I with a 64-bit float source. The unsigned form is also what the 64-bit
 division subroutine of div64/div64.cu converts with: div64/div64.cubin.hex
 and div64/div64.sass are that kernel built by div64/build.sh with CUDA
 13.5 on the same host, the cubin as hex text and the listing from
