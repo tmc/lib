@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/sampler"
@@ -52,12 +53,13 @@ type dsparkPreparedDrafter interface {
 // dsparkCLIController owns the speculative verifier, drafter, and any support
 // model resources bound to one request session.
 type dsparkCLIController struct {
-	verifier   dsv4.SampledVerifier
-	drafter    dsparkPreparedDrafter
-	maxDrafts  int
-	incoming   func(history []int, seed, maxDrafts int) ([]int, error)
-	closeOwner func() error
-	closed     bool
+	verifier       dsv4.SampledVerifier
+	drafter        dsparkPreparedDrafter
+	maxDrafts      int
+	incoming       func(history []int, seed, maxDrafts int) ([]int, error)
+	seededSampling bool
+	closeOwner     func() error
+	closed         bool
 }
 
 func (c *dsparkCLIController) Close() error {
@@ -109,11 +111,44 @@ type dsparkPointMassRNG struct{ rng *sampler.RNG }
 
 func (r dsparkPointMassRNG) Float32() float32 { return r.rng.Float32() }
 
+// dsparkDraftSample returns the target token and whether the draft represents
+// it. The caller owns the tentative RNG state until the target prefix commits.
+type dsparkDraftSample func(logits []float32, draft int, rng *sampler.RNG) (token int, accepted bool, err error)
+
+func newDSparkDraftSample(smp *sampler.Sampler, params sampler.Params, seeded bool) dsparkDraftSample {
+	if seeded {
+		return func(logits []float32, draft int, rng *sampler.RNG) (int, bool, error) {
+			if draft < 0 || draft >= len(logits) {
+				return 0, false, fmt.Errorf("draft token %d is outside target logits", draft)
+			}
+			if err := checkFiniteLogits("dspark sampled verifier", logits); err != nil {
+				return 0, false, err
+			}
+			for _, v := range []float32{params.Temperature, params.TopP, params.MinP} {
+				if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+					return 0, false, errors.New("dspark sampling requires finite parameters")
+				}
+			}
+			// Draw the ordinary target token directly. Accepting it when
+			// it equals the draft preserves both its probability and its
+			// ordinary seeded RNG sequence.
+			token := smp.Sample(logits, params, rng)
+			return token, token == draft, nil
+		}
+	}
+	return func(logits []float32, draft int, rng *sampler.RNG) (int, bool, error) {
+		p, err := smp.Probabilities(logits, params)
+		if err != nil {
+			return 0, false, err
+		}
+		return dsv4.PointMassVerify(p, draft, dsparkPointMassRNG{rng})
+	}
+}
+
 // runSpeculativeDecode executes speculative generation on s using ctrl.
 // When cfg.sampling.Temperature == 0 it uses dsv4.Speculator.VerifyPrepared
-// (exact greedy verification). When Temperature > 0 it uses dsv4.PointMassVerify
-// (exact q(x*)=1 point-mass verification) with verified KV/compressor rollback
-// on reject or discard.
+// (exact greedy verification). At positive temperature it verifies sampled
+// drafts against the target distribution and rolls back rejected KV rows.
 func runSpeculativeDecode(
 	s *session,
 	ctrl *dsparkCLIController,
@@ -130,6 +165,7 @@ func runSpeculativeDecode(
 	}
 	stopFn := func(id int) bool { return tok.IsStopForMode(id, cfg.thinkMode) }
 	filtered := &dsparkStopFilteredDrafter{inner: ctrl.drafter, stop: stopFn}
+	sampleDraft := newDSparkDraftSample(smp, cfg.sampling, ctrl.seededSampling)
 
 	var spec *dsv4.Speculator
 	if cfg.sampling.Temperature == 0 {
@@ -244,8 +280,7 @@ func runSpeculativeDecode(
 			continue
 		}
 
-		// Sampled mode (Temperature > 0): exact PointMassVerify (q(x*)=1).
-		cycle, stopped, err := runPointMassCycle(s, ctrl.verifier, filtered, smp, cfg.sampling, rng, first, maxDrafts, emitToken)
+		cycle, stopped, err := runSampledDSparkCycle(s, ctrl.verifier, filtered, sampleDraft, rng, first, maxDrafts, emitToken)
 		if err != nil {
 			return generated, generatedIDs, stats, err
 		}
@@ -320,23 +355,22 @@ func runIncomingDSparkCycle(s *session, ctrl *dsparkCLIController, seed, maxDraf
 	return drafts[1:n], nil
 }
 
-type pointMassCycleStats struct {
+type sampledDSparkCycleStats struct {
 	drafted  int
 	accepted int
 	declined bool
 }
 
-func runPointMassCycle(
+func runSampledDSparkCycle(
 	s *session,
 	verifier dsv4.SampledVerifier,
 	drafter *dsparkStopFilteredDrafter,
-	smp *sampler.Sampler,
-	params sampler.Params,
+	sampleDraft dsparkDraftSample,
 	rng *sampler.RNG,
 	seed int,
 	maxDrafts int,
 	emitToken func(id int, beforeRNG, afterRNG uint64) (bool, error),
-) (stats pointMassCycleStats, stopped bool, err error) {
+) (stats sampledDSparkCycleStats, stopped bool, err error) {
 	pos := len(s.tokens)
 	drafts, err := drafter.Draft(seed, pos, maxDrafts)
 	if err != nil {
@@ -348,15 +382,11 @@ func runPointMassCycle(
 	}
 	stats.drafted = len(drafts)
 
-	p0, err := smp.Probabilities(s.logits, params)
-	if err != nil {
-		return stats, false, errors.Join(fmt.Errorf("dspark probabilities: %w", err), drafter.DiscardDrafts())
-	}
 	rngCopy := *rng
 	before0 := rngCopy.State
-	corr0, ok0, err := dsv4.PointMassVerify(p0, drafts[0], dsparkPointMassRNG{&rngCopy})
+	corr0, ok0, err := sampleDraft(s.logits, drafts[0], &rngCopy)
 	if err != nil {
-		return stats, false, errors.Join(fmt.Errorf("dspark point-mass verify draft 0: %w", err), drafter.DiscardDrafts())
+		return stats, false, errors.Join(fmt.Errorf("dspark sample draft 0: %w", err), drafter.DiscardDrafts())
 	}
 	if !ok0 {
 		if err := drafter.DiscardDrafts(); err != nil {
@@ -423,14 +453,10 @@ func runPointMassCycle(
 		if err != nil {
 			return stats, false, rollback(fmt.Errorf("dspark row logits %d: %w", i-1, err))
 		}
-		pi, err := smp.Probabilities(rowLogits, params)
-		if err != nil {
-			return stats, false, rollback(fmt.Errorf("dspark row %d probabilities: %w", i, err))
-		}
 		beforeI := rngCopy.State
-		corr, ok, err := dsv4.PointMassVerify(pi, drafts[i], dsparkPointMassRNG{&rngCopy})
+		corr, ok, err := sampleDraft(rowLogits, drafts[i], &rngCopy)
 		if err != nil {
-			return stats, false, rollback(fmt.Errorf("dspark point-mass verify draft %d: %w", i, err))
+			return stats, false, rollback(fmt.Errorf("dspark sample draft %d: %w", i, err))
 		}
 		if !ok {
 			correction = corr

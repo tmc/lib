@@ -114,6 +114,7 @@ func openDSparkCLIController(b sessionBackend, cfg config, log io.Writer) (_ *ds
 	}
 	spec = nil
 
+	seededSampling := os.Getenv("DS4_CUDA_DSPARK_SEEDED_SAMPLING") == "1"
 	var incoming func([]int, int, int) ([]int, error)
 	if cfg.sampling.Temperature == 0 && os.Getenv("DS4_CUDA_DSPARK_INCOMING_GREEDY") == "1" {
 		if !drafter.verifier.exactGrouped {
@@ -132,11 +133,12 @@ func openDSparkCLIController(b sessionBackend, cfg config, log io.Writer) (_ *ds
 			cfg.dsparkModel, model.sha256[:12], model.stages, model.block, maxDrafts, drafter.verifier.batched)
 	}
 	return &dsparkCLIController{
-		verifier:   drafter.verifier,
-		drafter:    &cudaDSparkPreparedAdapter{cudaDSparkDrafter: drafter},
-		maxDrafts:  maxDrafts,
-		incoming:   incoming,
-		closeOwner: cleanupResources,
+		verifier:       drafter.verifier,
+		drafter:        &cudaDSparkPreparedAdapter{cudaDSparkDrafter: drafter},
+		maxDrafts:      maxDrafts,
+		incoming:       incoming,
+		seededSampling: seededSampling,
+		closeOwner:     cleanupResources,
 	}, nil
 }
 
