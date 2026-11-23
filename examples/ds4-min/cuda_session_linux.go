@@ -1117,7 +1117,18 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 	if err := syncStream(r.stream()); err != nil {
 		return err
 	}
-	if logits {
+	if logits && ordered && readout != nil {
+		values, err := r.readExactGroupedLogits(len(rows))
+		if err != nil {
+			return err
+		}
+		if len(r.logits) != Flash.Vocab {
+			return errors.New("cuda exact grouped: invalid terminal vocabulary extent")
+		}
+		copy(r.logits, values[len(values)-1])
+		*readout = values
+		r.logitsHostValid = true
+	} else if logits {
 		if readout != nil {
 			values := make([][]float32, len(rows))
 			for i, row := range rows {

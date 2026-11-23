@@ -309,12 +309,37 @@ func (r *cudaRuntime) encodeExactGroupedOutputHead(rows []*cudaTokenState) error
 	if err := r.encodeExactGroupedQ81(r.denseOutput, input, output, cudaWidth, Flash.Vocab, len(rows)); err != nil {
 		return err
 	}
-	for i, row := range rows {
-		if err := row.logits.CopyDeviceToDeviceAsync(output.Slice(i*Flash.Vocab, (i+1)*Flash.Vocab), r.stream()); err != nil {
-			return err
-		}
+	// Only the persistent terminal device buffer survives verification.
+	// The earlier rows remain together for one host readback.
+	last := len(rows) - 1
+	return rows[last].logits.CopyDeviceToDeviceAsync(output.Slice(last*Flash.Vocab, (last+1)*Flash.Vocab), r.stream())
+}
+
+func (r *cudaRuntime) readExactGroupedLogits(n int) ([][]float32, error) {
+	if n < 2 || n > exactGroupedMaxRows || n*Flash.Vocab > r.batch.headLogits.Len() {
+		return nil, fmt.Errorf("cuda exact grouped: invalid output readback width %d", n)
 	}
-	return nil
+	packed := make([]float32, n*Flash.Vocab)
+	if err := r.batch.headLogits.Slice(0, len(packed)).CopyToHost(packed); err != nil {
+		return nil, err
+	}
+	return splitExactGroupedLogits(packed, n)
+}
+
+func splitExactGroupedLogits(packed []float32, n int) ([][]float32, error) {
+	if n < 2 || n > exactGroupedMaxRows || len(packed) != n*Flash.Vocab {
+		return nil, fmt.Errorf("cuda exact grouped: invalid packed vocabulary rows")
+	}
+	rows := make([][]float32, n)
+	for i := range rows {
+		end := (i + 1) * Flash.Vocab
+		row := packed[i*Flash.Vocab : end : end]
+		if err := checkFiniteLogits("cuda speculative row", row); err != nil {
+			return nil, err
+		}
+		rows[i] = row
+	}
+	return rows, nil
 }
 
 func (r *cudaRuntime) encodeExactGroupedQ81(aligned, input cuda.Slice[byte], output cuda.Slice[float32], cols, rows, n int) error {
