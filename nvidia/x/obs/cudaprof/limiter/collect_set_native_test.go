@@ -3,6 +3,7 @@
 package limiter_test
 
 import (
+	"errors"
 	"os"
 	"testing"
 
@@ -124,4 +125,89 @@ func TestNativeCollectAfterRangeProfiler(t *testing.T) {
 	if attributed(in) == 0 {
 		t.Errorf("%s: none of %d PC samples attributed to it", k.Name, in.Cost.Samples)
 	}
+}
+
+// TestNativeCollectAll collects two kernels as one set, twice. Each Input
+// must be its kernel's, with counters and PC samples attributed to it.
+func TestNativeCollectAll(t *testing.T) {
+	if os.Getenv(hardwareEnv) != "1" {
+		t.Skipf("set %s=1 under gpu-lock", hardwareEnv)
+	}
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	ks := twoKernels(t, dev)
+	for rep := range 2 {
+		ins, err := limiter.CollectAll(dev, ks, limiter.Options{})
+		if err != nil {
+			t.Fatalf("rep %d: %v", rep, err)
+		}
+		if len(ins) != len(ks) {
+			t.Fatalf("rep %d: %d inputs for %d kernels", rep, len(ins), len(ks))
+		}
+		for i, in := range ins {
+			t.Logf("rep %d kernel %d %s: %d samples, %d attributed, %d metrics, kernel %.1f us", rep, i, in.Kernel, in.Cost.Samples, attributed(in), len(in.Metrics), in.Cost.KernelNs/1e3)
+			if in.Kernel != ks[i].Name {
+				t.Errorf("rep %d: input %d is of %s, want %s", rep, i, in.Kernel, ks[i].Name)
+			}
+			if attributed(in) == 0 {
+				t.Errorf("rep %d kernel %d %s: none of %d PC samples attributed to it", rep, i, in.Kernel, in.Cost.Samples)
+			}
+			if len(in.Metrics) == 0 {
+				t.Errorf("rep %d kernel %d %s: no counters", rep, i, in.Kernel)
+			}
+		}
+	}
+}
+
+// TestNativeCollectUnattributed collects kernels PC sampling attributes
+// nothing to. Each must be an error wrapping ErrUnattributed, never an
+// Input without stall counts.
+func TestNativeCollectUnattributed(t *testing.T) {
+	if os.Getenv(hardwareEnv) != "1" {
+		t.Skipf("set %s=1 under gpu-lock", hardwareEnv)
+	}
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	ks := twoKernels(t, dev)
+	// The first collection attaches CUPTI and is the positive control.
+	in, err := limiter.Collect(dev, ks[0], limiter.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attributed(in) == 0 {
+		t.Fatalf("%s: none of %d PC samples attributed to it", ks[0].Name, in.Cost.Samples)
+	}
+
+	t.Run("WrongName", func(t *testing.T) {
+		k := ks[0]
+		k.Name = "not_the_entry_symbol"
+		in, err := limiter.Collect(dev, k, limiter.Options{})
+		if !errors.Is(err, limiter.ErrUnattributed) {
+			t.Fatalf("input %+v, error %v; want an error wrapping ErrUnattributed", in, err)
+		}
+		t.Log(err)
+	})
+	t.Run("RanUnsampled", func(t *testing.T) {
+		k := ks[1]
+		err := dev.WithContext(func() error {
+			if err := k.Run(); err != nil {
+				return err
+			}
+			return driver.CtxSynchronize()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := limiter.Collect(dev, k, limiter.Options{})
+		if !errors.Is(err, limiter.ErrUnattributed) {
+			t.Fatalf("input %+v, error %v; want an error wrapping ErrUnattributed", in, err)
+		}
+		t.Log(err)
+	})
 }

@@ -71,7 +71,8 @@ type Options struct {
 	Timed int
 
 	// Sampled is the number of launches run under PC sampling; default
-	// 10. A negative value skips PC sampling.
+	// 10. A negative value skips PC sampling, and leaves the kernel one
+	// that no later collection in the process can sample.
 	Sampled int
 
 	// Period is the PC sampling period exponent: one sample per 2^Period
@@ -84,16 +85,32 @@ type Options struct {
 }
 
 // Collect measures kernel k on dev and returns the Input Diagnose reads.
-// It times k unprofiled, collects range counters over as many replay
-// passes as the metrics need, then runs k under PC sampling, in that
-// order; the profilers never overlap. Input.Cost reports what each step
-// took. A metric the device does not support is skipped and listed in
-// Cost.Skipped.
-//
-// Collect needs exclusive use of the device's profilers.
+// It is [CollectAll] for one kernel.
 func Collect(dev *cuda.Device, k Kernel, opt Options) (*Input, error) {
-	if k.Run == nil {
-		return nil, errors.New("collect: nil Run")
+	ins, err := CollectAll(dev, []Kernel{k}, opt)
+	if err != nil {
+		return nil, err
+	}
+	return ins[0], nil
+}
+
+// CollectAll measures every kernel of ks on dev and returns their Inputs
+// in the order of ks. It runs each kernel once under PC sampling, times
+// each unprofiled, samples each in a session of its own, and only then
+// collects each kernel's range counters, over as many replay passes as the
+// metrics need; the profilers never overlap. Each Input's Cost reports
+// what its steps took. A metric the device does not support is skipped
+// and listed in Cost.Skipped.
+//
+// The first launch CollectAll makes of a kernel is a sampled one because
+// CUPTI attributes no PC sample to a kernel it first saw run unsampled;
+// see the package documentation. If the caller already ran a kernel that
+// way, CollectAll returns an error wrapping [ErrUnattributed].
+//
+// CollectAll needs exclusive use of the device's profilers.
+func CollectAll(dev *cuda.Device, ks []Kernel, opt Options) ([]*Input, error) {
+	if len(ks) == 0 {
+		return nil, errors.New("collect: no kernels")
 	}
 	if opt.Timed <= 0 {
 		opt.Timed = 20
@@ -105,43 +122,66 @@ func Collect(dev *cuda.Device, k Kernel, opt Options) (*Input, error) {
 	if metrics == nil {
 		metrics = Metrics
 	}
-	in := &Input{Kernel: k.Name, Launch: k.Launch, Metrics: map[string]float64{}, Cost: &Cost{}}
-	if in.Kernel == "" {
-		in.Kernel = "kernel"
+	ins := make([]*Input, len(ks))
+	for i, k := range ks {
+		if k.Run == nil {
+			return nil, fmt.Errorf("collect: kernel %d: nil Run", i)
+		}
+		in := &Input{Kernel: k.Name, Launch: k.Launch, Metrics: map[string]float64{}, Cost: &Cost{}}
+		if in.Kernel == "" {
+			in.Kernel = "kernel"
+		}
+		if err := describe(dev, in); err != nil {
+			return nil, fmt.Errorf("collect %s: %w", in.Kernel, err)
+		}
+		ins[i] = in
 	}
-	if err := describe(dev, in); err != nil {
-		return nil, fmt.Errorf("collect %s: %w", in.Kernel, err)
+	// Every kernel runs sampled before it runs any other way here: the
+	// timing below and the range profiler would otherwise be the first to
+	// run it with CUPTI attached, and its samples would be lost.
+	if opt.Sampled > 0 {
+		start := time.Now()
+		if err := dev.WithContext(func() error { return introduce(ks) }); err != nil {
+			return nil, fmt.Errorf("collect: pc sampling: first launches: %w", err)
+		}
+		each := float64(time.Since(start).Nanoseconds()) / float64(len(ks))
+		for _, in := range ins {
+			in.Cost.SamplingWallNs = each
+		}
 	}
-
-	var err error
-	err = dev.WithContext(func() error {
-		for range 3 {
-			if err := k.Run(); err != nil {
-				return err
+	for i, k := range ks {
+		in := ins[i]
+		err := dev.WithContext(func() error {
+			for range 3 {
+				if err := k.Run(); err != nil {
+					return err
+				}
+			}
+			ns, err := timeLaunches(k.Run, k.Stream, opt.Timed)
+			in.Cost.KernelNs = median(ns)
+			return err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("collect %s: time: %w", in.Kernel, err)
+		}
+	}
+	if opt.Sampled > 0 {
+		for i, k := range ks {
+			opt := opt
+			if opt.Period == 0 {
+				opt.Period = period(ins[i].Cost.KernelNs, ins[i].Launch.SMs)
+			}
+			if err := dev.WithContext(func() error { return sample(k, opt, ins[i]) }); err != nil {
+				return nil, fmt.Errorf("collect %s: pc sampling: %w", ins[i].Kernel, err)
 			}
 		}
-		ns, err := timeLaunches(k.Run, k.Stream, opt.Timed)
-		in.Cost.KernelNs = median(ns)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("collect %s: time: %w", in.Kernel, err)
 	}
-	// PC sampling runs before the range profiler: CUPTI counts as non-user
-	// the samples of a module launched under a callback subscription, as
-	// range profiling makes, before sampling was enabled.
-	if opt.Sampled > 0 {
-		if opt.Period == 0 {
-			opt.Period = period(in.Cost.KernelNs, in.Launch.SMs)
-		}
-		if err := dev.WithContext(func() error { return sample(k, opt, in) }); err != nil {
-			return nil, fmt.Errorf("collect %s: pc sampling: %w", in.Kernel, err)
+	for i, k := range ks {
+		if err := collectCounters(dev, k, metrics, ins[i]); err != nil {
+			return nil, fmt.Errorf("collect %s: counters: %w", ins[i].Kernel, err)
 		}
 	}
-	if err := collectCounters(dev, k, metrics, in); err != nil {
-		return nil, fmt.Errorf("collect %s: counters: %w", in.Kernel, err)
-	}
-	return in, nil
+	return ins, nil
 }
 
 // period returns the sampling period exponent that takes about 2000
@@ -300,27 +340,32 @@ type pcKey struct {
 	offset   uint64
 }
 
-// sample runs k under PC sampling and adds its stall counts to in. It must
-// run with dev's context current.
-func sample(k Kernel, opt Options, in *Input) (err error) {
+// A sampler is one PC sampling session on the current context.
+type sampler struct {
+	session *cuptix.PCSamplingSession
+	inv     cuptix.ReasonInventory
+}
+
+// startSampler starts PC sampling at period on the current context.
+func startSampler(period uint32) (*sampler, error) {
 	ctx, err := driver.CtxGetCurrent()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	disable, err := cuptix.Enable(ctx)
 	if err != nil {
 		if disable != nil {
 			err = errors.Join(err, disable())
 		}
-		return fmt.Errorf("enable: %w", err)
+		return nil, fmt.Errorf("enable: %w", err)
 	}
 	inv, err := cuptix.StallReasons(ctx, 1<<10)
 	if err = errors.Join(err, disable()); err != nil {
-		return fmt.Errorf("stall reasons: %w", err)
+		return nil, fmt.Errorf("stall reasons: %w", err)
 	}
 	const pcs = 512
 	cfg := cuptix.PCSamplingConfig{
-		Period: opt.Period, WorkerSleepMS: 10,
+		Period: period, WorkerSleepMS: 10,
 		MaxReasons:   len(inv.Reasons),
 		ScratchBytes: 16 << 20, HardwareBytes: 32 << 20, MaxNativeBytes: 64 << 20,
 		PCsPerBuffer: pcs, MaxOutputBytes: 8 << 20, MaxReads: 4096,
@@ -329,64 +374,114 @@ func sample(k Kernel, opt Options, in *Input) (err error) {
 	for _, r := range inv.Reasons {
 		cfg.ReasonIDs = append(cfg.ReasonIDs, r.Index)
 	}
-	start := time.Now()
 	session, err := cuptix.StartPCSampling(ctx, cfg)
 	if err != nil {
 		if session != nil {
 			err = errors.Join(err, session.Close())
 		}
-		return fmt.Errorf("start: %w", err)
+		return nil, fmt.Errorf("start: %w", err)
 	}
-	closed := false
-	defer func() {
-		if !closed {
-			err = errors.Join(err, session.Close())
+	return &sampler{session: session, inv: inv}, nil
+}
+
+// introPeriod is the sampling period exponent of the session introduce
+// runs: the longest period chooses, since the session keeps no sample.
+const introPeriod = 20
+
+// introduce runs each kernel of ks once in one sampling session and
+// discards the samples, so that CUPTI has seen each run sampled.
+func introduce(ks []Kernel) (err error) {
+	s, err := startSampler(introPeriod)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, s.Close()) }()
+	for _, k := range ks {
+		if _, err := timeLaunches(k.Run, k.Stream, 1); err != nil {
+			return err
 		}
-	}()
+		if _, err := s.drain(); err != nil {
+			return err
+		}
+	}
+	return driver.CtxSynchronize()
+}
+
+// drain reads the session's pending batches.
+func (s *sampler) drain() ([]cuptix.Batch, error) {
+	var bs []cuptix.Batch
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		b, err := s.session.Read()
+		if err != nil {
+			return bs, fmt.Errorf("read: %w", err)
+		}
+		bs = append(bs, b)
+		if b.RemainingPCs == 0 || time.Now().After(deadline) {
+			return bs, nil
+		}
+	}
+}
+
+// Close ends the session. A session that counted samples and holds no PC
+// is an error wrapping [ErrUnattributed].
+func (s *sampler) Close() error {
+	if s.session == nil {
+		return nil
+	}
+	session := s.session
+	s.session = nil
+	err := session.Close()
+	if errors.Is(err, cuptix.ErrNoUserPCs) {
+		err = fmt.Errorf("%w: %w", ErrUnattributed, err)
+	}
+	return err
+}
+
+// sample runs k under PC sampling in a session of its own and adds its
+// stall counts to in. It must run with the device's context current.
+func sample(k Kernel, opt Options, in *Input) (err error) {
+	start := time.Now()
+	s, err := startSampler(opt.Period)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, s.Close()) }()
 	in.Stalls = map[string]uint64{}
 	byPC := map[pcKey]map[string]uint64{}
-	add := func(b cuptix.Batch) {
-		in.Cost.Samples += b.TotalSamples
-		in.Cost.DroppedSamples += b.DroppedSamples
-		for _, pc := range b.PCs {
-			if k.Name != "" && pc.Name != k.Name {
-				continue
-			}
-			for _, r := range pc.Reasons {
-				if r.Samples == 0 {
+	var samples, attributed uint64
+	add := func(bs ...cuptix.Batch) {
+		for _, b := range bs {
+			samples += b.TotalSamples
+			in.Cost.DroppedSamples += b.DroppedSamples
+			for _, pc := range b.PCs {
+				if k.Name != "" && pc.Name != k.Name {
 					continue
 				}
-				name := inv.Lookup(r.Index)
-				if name == "" {
-					name = fmt.Sprintf("reason_%d", r.Index)
-				}
-				name = strings.TrimSpace(name)
-				in.Stalls[name] += uint64(r.Samples)
-				if opt.KeepPCs {
-					key := pcKey{pc.Name, pc.Offset}
-					if byPC[key] == nil {
-						byPC[key] = map[string]uint64{}
+				for _, r := range pc.Reasons {
+					if r.Samples == 0 {
+						continue
 					}
-					byPC[key][name] += uint64(r.Samples)
+					name := s.inv.Lookup(r.Index)
+					if name == "" {
+						name = fmt.Sprintf("reason_%d", r.Index)
+					}
+					name = strings.TrimSpace(name)
+					in.Stalls[name] += uint64(r.Samples)
+					attributed += uint64(r.Samples)
+					if opt.KeepPCs {
+						key := pcKey{pc.Name, pc.Offset}
+						if byPC[key] == nil {
+							byPC[key] = map[string]uint64{}
+						}
+						byPC[key][name] += uint64(r.Samples)
+					}
 				}
 			}
 		}
 	}
 	// Drain after every launch, so a long kernel does not overflow the
 	// hardware buffer across launches.
-	drain := func() error {
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			b, err := session.Read()
-			if err != nil {
-				return fmt.Errorf("read: %w", err)
-			}
-			add(b)
-			if b.RemainingPCs == 0 || time.Now().After(deadline) {
-				return nil
-			}
-		}
-	}
 	var ns []float64
 	for range opt.Sampled {
 		t, err := timeLaunches(k.Run, k.Stream, 1)
@@ -394,27 +489,32 @@ func sample(k Kernel, opt Options, in *Input) (err error) {
 			return err
 		}
 		ns = append(ns, t...)
-		if err := drain(); err != nil {
+		bs, err := s.drain()
+		add(bs...)
+		if err != nil {
 			return err
 		}
 	}
 	if err := driver.CtxSynchronize(); err != nil {
 		return err
 	}
-	if err := session.Stop(); err != nil {
+	if err := s.session.Stop(); err != nil {
 		return fmt.Errorf("stop: %w", err)
 	}
-	if err := drain(); err != nil {
+	bs, err := s.drain()
+	add(bs...)
+	if err != nil {
 		return err
 	}
-	closed = true
-	if err := session.Close(); err != nil {
+	session := s.session
+	if err := s.Close(); err != nil {
 		return fmt.Errorf("close: %w", err)
 	}
 	if b, ok := session.Final(); ok {
 		add(b)
 	}
-	in.Cost.SamplingWallNs = float64(time.Since(start).Nanoseconds())
+	in.Cost.Samples = samples
+	in.Cost.SamplingWallNs += float64(time.Since(start).Nanoseconds())
 	for key, stalls := range byPC {
 		in.PCs = append(in.PCs, PCSample{Function: key.function, Offset: key.offset, Stalls: stalls})
 	}
@@ -423,5 +523,20 @@ func sample(k Kernel, opt Options, in *Input) (err error) {
 	})
 	in.Cost.SampledLaunches = opt.Sampled
 	in.Cost.SampledKernelNs = median(ns)
-	return nil
+	return unattributed(in.Kernel, samples, attributed)
+}
+
+// ErrUnattributed reports PC sampling that took samples while a kernel ran
+// and attributed none of them to it: the Input would say nothing about the
+// kernel. The package documentation says when CUPTI does that.
+var ErrUnattributed = errors.New("limiter: no PC sample attributed to the kernel")
+
+// unattributed returns an error wrapping [ErrUnattributed] if samples were
+// taken and none attributed to kernel. No samples at all is not an error:
+// the kernel may be shorter than a sampling period.
+func unattributed(kernel string, samples, attributed uint64) error {
+	if samples == 0 || attributed > 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s has none of %d samples; either its Name is not the entry symbol CUPTI reports, or it ran unsampled after CUPTI attached", ErrUnattributed, kernel, samples)
 }
