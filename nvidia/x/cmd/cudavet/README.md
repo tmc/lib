@@ -123,13 +123,19 @@ CuTeDSL workflow.
 `WithProgrammaticStreamSerialization(true)`, `WithAttrs(ProgrammaticStreamSerializationAttr(true))`,
 raw `driver.LaunchAttributeProgrammaticStreamSerialization` attributes, and
 graph programmatic edges (`AddProgrammaticDependency`, `AddDependencies(..., ProgrammaticEdgeData())`)
-plus owner-declared `HasWait`/`HasLaunchDependents` struct literals. When the
-target CUDA/PTX kernel source is statically resolvable in the package (Go string
+plus owner-declared `HasWait`/`HasLaunchDependents` struct literals.
+In an `AddDependencies` call with an unkeyed destination slice literal,
+only the destination at the same index as each recognized programmatic edge
+is checked. Edge metadata can be passed as separate arguments or as an
+unkeyed slice literal expanded with `...`.
+
+When the target CUDA/PTX kernel source is statically resolvable in the package (Go string
 constants/variables, `//go:embed` `.cu`/`.ptx` files, or sibling `.cu`/`.ptx`
 files), it verifies that dependent kernels contain `griddepcontrol.wait` or
-`cudaGridDependencySynchronize` (primary kernels emitting
-`griddepcontrol.launch_dependents` are exempt). It also checks resolved kernels
-for inline `asm` `griddepcontrol.wait` missing a `"memory"` clobber and PTX
+`cudaGridDependencySynchronize`. The exemption for primary kernels emitting
+`griddepcontrol.launch_dependents` applies to stream launches. Known graph
+destinations must wait even when they trigger successors. It also checks
+resolved kernels for inline `asm` `griddepcontrol.wait` missing a `"memory"` clobber and PTX
 `st.global` before `griddepcontrol.wait`.
 
 In standalone mode, `cudavet cubin -pdl` wires `cudasass.CFG.LoadsBeforeWait`

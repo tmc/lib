@@ -176,6 +176,38 @@ func graphProgrammaticChain(g *graph.Graph, k ds4Funcs, in, out cuda.Slice[float
 	return g.AddProgrammaticDependency(b, c)
 }
 
+func mixedGraphEdges(g *graph.Graph, k ds4Funcs) {
+	a, _ := g.AddLauncher(cuda.RawKernel(k.RMS), nil)
+	ordinary, _ := g.AddLauncher(cuda.RawKernel(k.QuantBad), nil)
+	dependent, _ := g.AddLauncher(cuda.RawKernel(k.RMS), nil)
+	_ = g.AddDependencies( // want `kernel ds4_rms is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize`
+		[]*graph.Node{a, a},
+		[]*graph.Node{ordinary, dependent},
+		driver.GraphEdgeData{}, graph.ProgrammaticEdgeData(),
+	)
+}
+
+func mixedSpreadGraphEdges(g *graph.Graph, k ds4Funcs) {
+	a, _ := g.AddLauncher(cuda.RawKernel(k.RMS), nil)
+	ordinary, _ := g.AddLauncher(cuda.RawKernel(k.QuantBad), nil)
+	dependent, _ := g.AddLauncher(cuda.RawKernel(k.RMS), nil)
+	_ = g.AddDependencies( // want `kernel ds4_rms is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize`
+		[]*graph.Node{a, a},
+		[]*graph.Node{dependent, ordinary},
+		[]driver.GraphEdgeData{graph.ProgrammaticEdgeData(), {}}...,
+	)
+}
+
+func unresolvedOrdinaryDestination(g *graph.Graph, k ds4Funcs, ordinary *graph.Node) {
+	a, _ := g.AddLauncher(cuda.RawKernel(k.RMS), nil)
+	b, _ := g.AddLauncher(cuda.RawKernel(k.QuantBad), nil)
+	_ = g.AddDependencies( // want `kernel ds4_quant_q8_1 is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize`
+		[]*graph.Node{a, a},
+		[]*graph.Node{ordinary, b},
+		driver.GraphEdgeData{}, graph.ProgrammaticEdgeData(),
+	)
+}
+
 type ownerKernelDesc struct {
 	Name                string
 	HasWait             bool

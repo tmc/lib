@@ -156,9 +156,16 @@ func runPDL(pass *analysis.Pass) (any, error) {
 					return true
 				}
 				if methodOf(fn, "x/cuda/graph", "Graph", "AddDependencies") && len(n.Args) >= 3 {
-					if hasProgrammaticEdgeArg(info, n.Args[2:]) {
-						for _, target := range resolveGraphNodeSliceKernels(info, n.Args[1], nodeKernels) {
-							reportMissingWait(n.Pos(), target, true)
+					destinations := positionalSliceElements(n.Args[1])
+					edges := n.Args[2:]
+					if n.Ellipsis.IsValid() {
+						edges = positionalSliceElements(edges[0])
+					}
+					if len(destinations) == len(edges) {
+						for i, edge := range edges {
+							if isProgrammaticEdgeArg(info, edge) {
+								reportMissingWait(n.Pos(), resolveGraphNodeKernel(info, destinations[i], nodeKernels), true)
+							}
 						}
 					}
 					return true
@@ -372,29 +379,26 @@ func resolveGraphNodeKernel(info *types.Info, e ast.Expr, nodeKernels map[*types
 	return launchgo.Target{}
 }
 
-func resolveGraphNodeSliceKernels(info *types.Info, e ast.Expr, nodeKernels map[*types.Var]launchgo.Target) []launchgo.Target {
+func positionalSliceElements(e ast.Expr) []ast.Expr {
 	cl, ok := ast.Unparen(e).(*ast.CompositeLit)
 	if !ok {
 		return nil
 	}
-	var out []launchgo.Target
 	for _, elt := range cl.Elts {
-		if target := resolveGraphNodeKernel(info, elt, nodeKernels); target.Symbol != "" {
-			out = append(out, target)
+		if _, keyed := elt.(*ast.KeyValueExpr); keyed {
+			return nil
 		}
 	}
-	return out
+	return cl.Elts
 }
 
-func hasProgrammaticEdgeArg(info *types.Info, args []ast.Expr) bool {
-	for _, arg := range args {
-		if call, ok := ast.Unparen(arg).(*ast.CallExpr); ok {
-			if fn := callee(info, call); fn != nil && inPkg(fn.Pkg(), "x/cuda/graph") && fn.Name() == "ProgrammaticEdgeData" {
-				return true
-			}
-		}
+func isProgrammaticEdgeArg(info *types.Info, arg ast.Expr) bool {
+	call, ok := ast.Unparen(arg).(*ast.CallExpr)
+	if !ok {
+		return false
 	}
-	return false
+	fn := callee(info, call)
+	return fn != nil && inPkg(fn.Pkg(), "x/cuda/graph") && fn.Name() == "ProgrammaticEdgeData"
 }
 
 // checkOwnerPDLDecl verifies owner-declared PDL booleans on struct literals
