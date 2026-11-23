@@ -1,0 +1,100 @@
+//go:build linux
+
+package limiter_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+)
+
+// hardwareEnv gates the device tests that record nothing. They must run
+// under gpu-lock.
+const hardwareEnv = "LIB_CUDA_HARDWARE_TEST"
+
+// twoKernels loads the planted source as two modules and returns one
+// kernel of each, as the stages of a two-kernel candidate would be.
+func twoKernels(t *testing.T, dev *cuda.Device) []limiter.Kernel {
+	t.Helper()
+	sms, err := dev.Attribute(driver.DevAttrMultiprocessorCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, err := cuda.Alloc[float32](dev, 1<<22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sink.Close() })
+	kernel := func(name string, grid int, iters int32) limiter.Kernel {
+		cm, err := nvrtc.Compile(plantedSource, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mod, err := cm.Load(dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { dev.WithContext(mod.Close) })
+		var f driver.Function
+		if err := dev.WithContext(func() (err error) { f, err = mod.Function(name); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return limiter.Kernel{
+			Name:   name,
+			Launch: limiter.Launch{Grid: [3]int{grid, 1, 1}, Block: [3]int{256, 1, 1}},
+			Run: func() error {
+				return cuda.RawKernel(f).Grid(uint32(grid), 1, 1).Block(256, 1, 1).Launch(sink, iters)
+			},
+		}
+	}
+	return []limiter.Kernel{
+		kernel("fma_ilp", sms*12, 4096),
+		kernel("fma_chain", sms*4, 1<<15),
+	}
+}
+
+// attributed returns the PC samples in attributed to its kernel.
+func attributed(in *limiter.Input) uint64 {
+	var n uint64
+	for _, s := range in.Stalls {
+		n += s
+	}
+	return n
+}
+
+// TestNativeCollectTwoKernels collects two kernels of one candidate in one
+// process. Each must come back with counters, PC samples attributed to it,
+// and a verdict.
+func TestNativeCollectTwoKernels(t *testing.T) {
+	if os.Getenv(hardwareEnv) != "1" {
+		t.Skipf("set %s=1 under gpu-lock", hardwareEnv)
+	}
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	for i, k := range twoKernels(t, dev) {
+		in, err := limiter.Collect(dev, k, limiter.Options{})
+		if err != nil {
+			t.Errorf("kernel %d %s: %v", i, k.Name, err)
+			continue
+		}
+		v, err := limiter.Diagnose(*in)
+		if err != nil {
+			t.Errorf("kernel %d %s: diagnose: %v", i, k.Name, err)
+			continue
+		}
+		t.Logf("kernel %d %s: %s (%.2f), %d samples, %d attributed, %d metrics", i, k.Name, v.Limiter, v.Confidence, in.Cost.Samples, attributed(in), len(in.Metrics))
+		if attributed(in) == 0 {
+			t.Errorf("kernel %d %s: none of %d PC samples attributed to it", i, k.Name, in.Cost.Samples)
+		}
+		if len(in.Metrics) == 0 {
+			t.Errorf("kernel %d %s: no counters", i, k.Name)
+		}
+	}
+}
