@@ -14,8 +14,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
-// Run executes "cudabin receipt".
+// Run executes "cudabin receipt". When kernelcheck started this process as
+// a child, Run serves that request and exits instead.
 func Run(args []string) int {
+	kernelcheck.RunChild()
 	return run(args, os.Stdout, os.Stderr)
 }
 
@@ -44,7 +46,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	rounds := fs.Int("rounds", 200, "paired timing rounds (>= 10)")
 	warmup := fs.Int("warmup", 20, "untimed warmup launches per kernel")
 	minSpeedup := fs.Float64("min-speedup", 1.02, "required lower bound of 95% speedup interval")
-	seed := fs.Uint64("seed", 1, "seed for inputs, trial order, and bootstrap")
+	seed := fs.Uint64("seed", 1, "seed for inputs, and root of each run's trial-order and bootstrap seed")
+	runs := fs.Int("runs", receipt.MinTimingRuns, "independent paired timing runs, each in its own process (>= 3)")
 	outPath := fs.String("out", "", "write receipt JSON to `file` (default: stdout)")
 	toolOutputBytes := fs.Int64("tool-output-bytes", 0, "most `bytes` nvdisasm may write in one static check (0: 256 MiB)")
 	toolTimeout := fs.Duration("tool-timeout", 0, "longest one nvdisasm run may take (0: 1m)")
@@ -125,6 +128,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "cudabin receipt: require -n > 0, -rounds >= 10, -warmup >= 0, and -min-speedup > 0")
 		return 2
 	}
+	if *runs < receipt.MinTimingRuns {
+		fmt.Fprintf(stderr, "cudabin receipt: -runs %d, want >= %d\n", *runs, receipt.MinTimingRuns)
+		return 2
+	}
 	if *l2 != receipt.L2Warm && *l2 != receipt.L2Flushed {
 		fmt.Fprintf(stderr, "cudabin receipt: -l2 %q, want %s or %s\n", *l2, receipt.L2Warm, receipt.L2Flushed)
 		return 2
@@ -134,6 +141,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	var assumes []receipt.ShapeAssumption
+	if *assumeMultiple > 0 {
+		assumes = []receipt.ShapeAssumption{{Param: "n", MultipleOf: *assumeMultiple}}
+	}
 	r, err := kernelcheck.BuildReceipt(context.Background(), kernelcheck.ReceiptConfig{
 		BasePath:   *base,
 		CandPath:   *cand,
@@ -152,18 +163,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 			MaxOutputBytes: *toolOutputBytes,
 			Timeout:        *toolTimeout,
 		}},
-		L2: *l2,
+		L2:      *l2,
+		Runs:    *runs,
+		Assumes: assumes,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "cudabin receipt: %v\n", err)
 		return 2
 	}
-	if *assumeMultiple > 0 {
-		a := []receipt.ShapeAssumption{{Param: "n", MultipleOf: *assumeMultiple}}
-		r.Baseline.Launch.Assumes = a
-		r.Candidate.Launch.Assumes = a
-	}
-
 	data, err := r.MarshalIndent()
 	if err != nil {
 		fmt.Fprintf(stderr, "cudabin receipt: %v\n", err)

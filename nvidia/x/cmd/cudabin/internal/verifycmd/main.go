@@ -19,8 +19,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
-// Run executes "cudabin verify".
+// Run executes "cudabin verify". When kernelcheck started this process as
+// a child, Run serves that request and exits instead.
 func Run(args []string) int {
+	kernelcheck.RunChild()
 	return run(args, os.Stdout, os.Stderr)
 }
 
@@ -41,9 +43,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	blobsDir := fs.String("blobs", "", "parity bundle blobs `dir` (default: blobs next to the receipt)")
 	var envDirs dirList
 	fs.Var(&envDirs, "env", "`dir` of environment-supplied files (authors' originals and oracles), found by digest; repeatable")
+	timingRuns := fs.Int("timing-runs", 0, "independent re-timing runs (>= 3); default the receipt's recorded number")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-json] [-base-scores file -cand-scores file] [-blobs dir] [-env dir] <receipt.json>")
+		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-timing-runs n] [-json] [-base-scores file -cand-scores file] [-blobs dir] [-env dir] <receipt.json>")
 		fs.PrintDefaults()
 	}
 
@@ -55,6 +58,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if fs.NArg() != 1 {
 		fs.Usage()
+		return 2
+	}
+	if *timingRuns != 0 && *timingRuns < receipt.MinTimingRuns {
+		fmt.Fprintf(stderr, "cudabin verify: -timing-runs %d, want >= %d\n", *timingRuns, receipt.MinTimingRuns)
 		return 2
 	}
 
@@ -102,6 +109,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			MaxOutputBytes: *toolOutputBytes,
 			Timeout:        *toolTimeout,
 		}},
+		TimingRuns: *timingRuns,
 	}
 	if (*baseScores == "") != (*candScores == "") {
 		fmt.Fprintln(stderr, "cudabin verify: -base-scores and -cand-scores go together")
@@ -316,11 +324,17 @@ func printText(w io.Writer, rep *receipt.VerifyReport) {
 			fmt.Fprintf(w, " scope: %s", rep.ClaimScope)
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "claims: timing=%s correctness=%s", rep.Timing, rep.Correctness)
+		claims := fmt.Sprintf("claims: timing=%s correctness=%s", rep.Timing, rep.Correctness)
 		if rep.Quality != "" {
-			fmt.Fprintf(w, " quality=%s", rep.Quality)
+			claims += " quality=" + string(rep.Quality)
 		}
-		fmt.Fprintln(w)
+		if rep.AssumptionsCheck != receipt.ClaimNotClaimed {
+			claims += " assumptions=" + string(rep.AssumptionsCheck)
+		}
+		fmt.Fprintln(w, claims)
+		for _, s := range rep.Info {
+			fmt.Fprintf(w, "info: %s\n", s)
+		}
 		if rep.ClaimAssessment != "" {
 			fmt.Fprintf(w, "claim: %s\n", rep.ClaimAssessment)
 		}
