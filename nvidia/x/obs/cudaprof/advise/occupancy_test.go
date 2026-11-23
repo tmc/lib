@@ -82,7 +82,7 @@ func TestAdvice_CUBINResourceOccupancyAndTargetDisambiguation(t *testing.T) {
 			wantKernel:   "reg_limited_kernel",
 			wantFinding:  "Microarchitecture theoretical occupancy on sm_121 for kernel \"reg_limited_kernel\"",
 			wantRec:      "Register file capacity (65536 regs/SM) limits residency",
-			wantSeverity: SeverityCost,
+			wantSeverity: SeverityContext,
 			wantEvidence: EvidenceSuspected,
 			wantCaveat:   true,
 		},
@@ -92,7 +92,7 @@ func TestAdvice_CUBINResourceOccupancyAndTargetDisambiguation(t *testing.T) {
 			wantKernel:   "reg_limited_kernel",
 			wantFinding:  "Microarchitecture theoretical occupancy on sm_90 for kernel \"reg_limited_kernel\"",
 			wantRec:      "Register file capacity (65536 regs/SM) limits residency",
-			wantSeverity: SeverityCost,
+			wantSeverity: SeverityContext,
 			wantEvidence: EvidenceSuspected,
 			wantCaveat:   true,
 		},
@@ -102,7 +102,7 @@ func TestAdvice_CUBINResourceOccupancyAndTargetDisambiguation(t *testing.T) {
 			wantKernel:   "smem_limited_kernel",
 			wantFinding:  "constrained by shared_memory",
 			wantRec:      "Static shared memory (65536 bytes/block) limits residency",
-			wantSeverity: SeverityCost,
+			wantSeverity: SeverityContext,
 			wantEvidence: EvidenceSuspected,
 			wantCaveat:   true,
 		},
@@ -466,4 +466,55 @@ printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ STL [R1], R2 ;\n/*0010*/ E
 	if !strings.Contains(string(log), "--print-life-ranges") {
 		t.Errorf("fake nvdisasm calls:\n%s\nwant a pass 2 call with --print-life-ranges", log)
 	}
+}
+
+func TestTheoreticalOccupancyHasNoRuntimeAttribution(t *testing.T) {
+	const measuredNanos = 7 * ms
+	const totalNanos = 42 * ms
+	cap := &obsprofcore.Capture{Metadata: []byte(`{"architecture":"sm_121"}`)}
+	report := &Report{Items: []Item{{
+		Rule: "timing-control", Severity: SeverityCost, Category: CategoryKernel,
+		EvidenceLevel: EvidenceObserved, Location: Location{Kernel: "gemm_measured"},
+		DeviceTimeNanos: measuredNanos,
+	}}}
+	infos := []kernelResource{
+		{KernelResourceInfo: sass.KernelResourceInfo{Name: "gemm_w13", Registers: 61}},
+		{KernelResourceInfo: sass.KernelResourceInfo{Name: "gemm_w2", Registers: 54}},
+	}
+	launches := map[string]launchRecord{
+		"gemm_w13": {BlockThreads: 32},
+		"gemm_w2":  {BlockThreads: 32},
+	}
+	auditCUBINResourceOccupancy(cap, report, infos, launches, nil, nil)
+	finalizeAndRankFindings(report, map[string]int64{
+		"gemm_w13": 24 * ms, "gemm_w2": 11 * ms, "gemm_measured": measuredNanos,
+	}, totalNanos)
+	check := func(wantGap bool) {
+		t.Helper()
+		first := report.Items[0]
+		if first.Rule != "timing-control" || first.DeviceTimeNanos != measuredNanos ||
+			first.ShareOfProfile != float64(measuredNanos)/float64(totalNanos)*100 ||
+			(first.Gap != nil) != wantGap || wantGap && first.Gap.BoundNanos != measuredNanos {
+			t.Fatalf("measured control changed: %+v", first)
+		}
+		var n int
+		for _, item := range findings(report) {
+			if item.Rule != "occupancy" {
+				continue
+			}
+			n++
+			assertNoRuntimeAttribution(t, item)
+			if item.Severity != SeverityContext || item.EvidenceLevel != EvidenceSuspected ||
+				!strings.Contains(item.Finding, "50.0% (24/48 active warps") ||
+				!strings.Contains(item.NextMeasurement, "A/B wall-clock timing") {
+				t.Errorf("theoretical residency model or scope changed: %+v", item)
+			}
+		}
+		if n != len(infos) {
+			t.Fatalf("non-attributed occupancy findings = %d, want %d", n, len(infos))
+		}
+	}
+	check(false)
+	report.RankAgainst(testBaseline{})
+	check(true)
 }

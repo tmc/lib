@@ -107,8 +107,6 @@ func auditCUBINResourceOccupancyWithDisasm(cap *obsprofcore.Capture, report *Rep
 				warpsPerBlock = 1
 			}
 
-			severity := SeverityCost
-
 			finding := fmt.Sprintf("Microarchitecture theoretical occupancy on %s for kernel %q is %.1f%% (%d/%d active warps, %d blocks/SM) constrained by %s (limits: %d blocks from registers, %d from smem, %d from block count, %d from block size)",
 				dev.Architecture, k.Name, rep.Occupancy*100, rep.TheoreticalWarps, rep.MaxWarps, rep.ActiveBlocks, rep.LimitingFactor, rep.RegLimit, rep.SmemLimit, rep.BlockLimit, rep.WarpLimit)
 			if tm.columns > 0 {
@@ -166,7 +164,8 @@ func auditCUBINResourceOccupancyWithDisasm(cap *obsprofcore.Capture, report *Rep
 
 			report.Items = append(report.Items, Item{
 				Rule:                     "occupancy",
-				Severity:                 severity,
+				NoRuntimeAttribution:     true,
+				Severity:                 SeverityContext,
 				Category:                 CategoryRegisterPressure,
 				EvidenceLevel:            EvidenceSuspected,
 				Location:                 Location{Kernel: k.Name, Module: k.module},

@@ -681,12 +681,8 @@ uncoalesced_load:
 			t.Fatal("expected theoretical occupancy finding, found none")
 		}
 
-		// Negative control: static occupancy limit bounds residency, not throughput; must not be Critical.
-		if occItem.Severity == SeverityReadFirst {
-			t.Errorf("theoretical occupancy finding is SeverityReadFirst, want SeverityCost")
-		}
-		if occItem.Severity != SeverityCost {
-			t.Errorf("theoretical occupancy finding severity = %v, want SeverityCost", occItem.Severity)
+		if occItem.Severity != SeverityContext {
+			t.Errorf("theoretical occupancy finding severity = %v, want SeverityContext", occItem.Severity)
 		}
 		if occItem.EvidenceLevel != EvidenceSuspected {
 			t.Errorf("theoretical occupancy finding EvidenceLevel = %v, want %v", occItem.EvidenceLevel, EvidenceSuspected)
