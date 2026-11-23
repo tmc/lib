@@ -117,8 +117,8 @@ func window(s sym) (sym, bool) {
 }
 
 // span returns the least and greatest value of s over threadIdx.x in
-// [lo, hi], and false if s depends on anything else than threadIdx.x and
-// masked bits, whose ranges bound it.
+// [lo, hi], and false if s depends on anything other than threadIdx.x,
+// shifts of it, and masked bits, whose ranges bound it.
 func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 	min, max := s.c, s.c
 	for _, t := range s.terms {
@@ -126,6 +126,8 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 		switch {
 		case t.key == "tid":
 			a, b = lo, hi
+		case t.tidShift != 0:
+			a, b = lo>>t.tidShift, hi>>t.tidShift
 		case t.deps != nil:
 			a, b = 0, t.mask
 		default:

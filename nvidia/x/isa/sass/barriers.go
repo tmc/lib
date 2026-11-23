@@ -95,8 +95,8 @@ func (c pcond) eval(t int64) (bool, bool) {
 	return r != c.neg, true
 }
 
-// evalTidMasked is evalTid that also evaluates a mask of threadIdx.x,
-// and(c+k*tid, M), as LOP3 makes it for threadIdx.x % 32.
+// evalTidMasked also evaluates right shifts and masks of threadIdx.x,
+// as SHF and LOP3 make them for warp and lane indexes.
 func evalTidMasked(s sym, t int64) (int64, bool) {
 	if s.unknown {
 		return 0, false
@@ -104,7 +104,11 @@ func evalTidMasked(s sym, t int64) (int64, bool) {
 	v := s.c
 	for _, tm := range s.terms {
 		x := t
-		if tm.key != "tid" {
+		switch {
+		case tm.key == "tid":
+		case tm.tidShift != 0:
+			x >>= tm.tidShift
+		default:
 			var ok bool
 			if x, ok = evalAndKey(tm.key, t); !ok {
 				return 0, false

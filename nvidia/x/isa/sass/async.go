@@ -33,11 +33,12 @@ import (
 
 // A term is coef times one atom.
 type term struct {
-	key     string // the atom, as listed above
-	coef    int64
-	uniform bool     // the atom has one value across the CTA
-	mask    int64    // for and(X,M): M, as an unsigned 32-bit value
-	deps    []string // for and(X,M): the atoms of X
+	key      string // the atom, as listed above
+	coef     int64
+	uniform  bool     // the atom has one value across the CTA
+	mask     int64    // for and(X,M): M, as an unsigned 32-bit value
+	deps     []string // for and(X,M): the atoms of X
+	tidShift uint     // for tid>>N: N, always positive
 }
 
 // A sym is a symbolic 32-bit value: c + Σ terms, or unknown.
@@ -492,17 +493,31 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 		}
 		return symAdd(symScale(s.operand(src[0]), 1<<sh), s.operand(src[1])), true
 	case "SHF", "USHF":
-		if !strings.HasPrefix(mods, "L.") || len(src) != 3 {
-			return sym{}, false
-		}
-		if hi, ok := parseRegister(strings.TrimSpace(src[2])); !ok || !hi.Sink() {
+		if len(src) != 3 {
 			return sym{}, false
 		}
 		sh, ok := effectImmediate(strings.TrimSpace(src[1]))
 		if !ok || sh < 0 || sh > 31 {
 			return sym{}, false
 		}
-		return symScale(s.operand(src[0]), 1<<sh), true
+		switch {
+		case strings.HasPrefix(mods, "L."):
+			if hi, ok := parseRegister(strings.TrimSpace(src[2])); !ok || !hi.Sink() {
+				return sym{}, false
+			}
+			return symScale(s.operand(src[0]), 1<<sh), true
+		case base == "SHF" && mods == "R.U32.HI" && strings.TrimSpace(src[0]) == "RZ":
+			// With the low word zero, this is a logical right shift
+			// of the high word. Track the warp-index idiom directly.
+			hi := s.operand(src[2])
+			if !hi.equal(symAtom("tid", false)) {
+				return sym{}, false
+			}
+			if sh == 0 {
+				return hi, true
+			}
+			return sym{terms: []term{{key: fmt.Sprintf("tid>>%d", sh), coef: 1, tidShift: uint(sh)}}}, true
+		}
 	case "LOP3", "ULOP3":
 		// LOP3.LUT d, a, imm, RZ, lut, !PT
 		if mods != "LUT" || len(src) < 4 || isPredicateOperand(ops[0]) {
