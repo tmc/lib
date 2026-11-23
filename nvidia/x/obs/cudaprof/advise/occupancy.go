@@ -190,12 +190,11 @@ func blockSizeAdvice(dev sass.DeviceProperties, k sass.KernelResource, threads, 
 	warps := (threads + dev.WarpSize - 1) / dev.WarpSize
 	rec := fmt.Sprintf("%d threads/block is within the %d-thread limit of %s. Blocks are resident whole: a block takes %d warps, so the model fills %d of an SM's %d warps.",
 		threads, dev.MaxThreadsPerBlock, dev.Architecture, warps, rep.TheoreticalWarps, dev.MaxWarpsPerSM)
+	// Try every smaller block, largest first: one that does not divide the
+	// SM's warps can still hold more of them than the block as launched.
 	for w := warps - 1; w > 0; w-- {
-		if dev.MaxWarpsPerSM%w != 0 {
-			continue
-		}
 		next := k.CalculateDevice(dev, w*dev.WarpSize, dynamic)
-		if next.Available && next.TheoreticalWarps > rep.TheoreticalWarps {
+		if next.TheoreticalWarps > rep.TheoreticalWarps {
 			return rec + fmt.Sprintf(" A block of %d threads (%d warps) models %d blocks/SM (%d warps, %.1f%% occupancy) with the same registers and shared memory.",
 				w*dev.WarpSize, w, next.ActiveBlocks, next.TheoreticalWarps, next.Occupancy*100) + occupancyCaveat
 		}

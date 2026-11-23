@@ -64,6 +64,24 @@ func TestOccupancyBlockSizeAdvice(t *testing.T) {
 			want:   []string{"640 threads/block is within the 1024-thread limit", "40 of an SM's 48 warps", "512 threads (16 warps) models 3 blocks/SM"},
 			absent: []string{"fit within", "cannot launch"},
 		},
+		// With more than 40 registers a block of 24 warps no longer fits
+		// twice, and the largest smaller block that models more does not
+		// divide the SM's 48 warps.
+		blockSizeCase{
+			name: "largest smaller block at 44 registers", registers: 44, threads: 1024,
+			want:   []string{"32 of an SM's 48 warps", "A block of 672 threads (21 warps) models 2 blocks/SM (42 warps, 87.5% occupancy)"},
+			absent: []string{"fit within", "cannot launch", "A block of 384 threads"},
+		},
+		blockSizeCase{
+			name: "largest smaller block at 52 registers", registers: 52, threads: 1024,
+			want:   []string{"32 of an SM's 48 warps", "A block of 576 threads (18 warps) models 2 blocks/SM (36 warps, 75.0% occupancy)"},
+			absent: []string{"fit within", "cannot launch", "A block of 384 threads"},
+		},
+		blockSizeCase{
+			name: "largest smaller block from 640 threads", registers: 44, threads: 640,
+			want:   []string{"40 of an SM's 48 warps", "A block of 448 threads (14 warps) models 3 blocks/SM (42 warps, 87.5% occupancy)"},
+			absent: []string{"fit within", "cannot launch", "A block of 192 threads"},
+		},
 		blockSizeCase{
 			name: "no smaller block helps", registers: 63, threads: 1024,
 			want:   []string{"is within the 1024-thread limit", "No smaller block"},
