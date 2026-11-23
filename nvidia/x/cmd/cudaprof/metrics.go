@@ -257,12 +257,18 @@ type metricsProcess struct {
 	// gave up waiting, and CaptureAbandons the samples dropped, without
 	// their stop, because such a begin went on into the driver; after one
 	// the sampler takes nothing more until no capture is open.
+	// ProfilerPoisoned says which teardown of the profiler failed, after
+	// which the sampler took nothing more for the rest of the process,
+	// and RetainedImages how many counter images it then kept, since the
+	// profiler may still reach them.
 	BudgetSkips           uint64   `json:"budget_skips,omitempty"`
 	Contended             uint64   `json:"contended,omitempty"`
 	Captured              uint64   `json:"captured,omitempty"`
 	CaptureWaits          uint64   `json:"capture_waits,omitempty"`
 	CaptureWaitTimeouts   uint64   `json:"capture_wait_timeouts,omitempty"`
 	CaptureAbandons       uint64   `json:"capture_abandons,omitempty"`
+	ProfilerPoisoned      string   `json:"profiler_poisoned,omitempty"`
+	RetainedImages        uint64   `json:"retained_images,omitempty"`
 	OtherContext          uint64   `json:"other_context,omitempty"`
 	Unnamed               uint64   `json:"unnamed,omitempty"`
 	SampledCorrelationIDs []uint64 `json:"sampled_correlation_ids,omitempty"`
@@ -511,6 +517,8 @@ type agentMetrics struct {
 	CaptureWaits uint64 `json:"capture_waits"`
 	WaitTimeouts uint64 `json:"capture_wait_timeouts"`
 	Abandons     uint64 `json:"capture_abandons"`
+	Poisoned     string `json:"profiler_poisoned"`
+	Retained     uint64 `json:"retained_images"`
 	Kernels      []struct {
 		Index         uint32 `json:"index"`
 		Name          string `json:"name"`
@@ -681,6 +689,7 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 	var order []string
 	var reasons []string
 	var skips uint64
+	var poisoned string
 	for _, path := range files {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -692,7 +701,10 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			reasons = append(reasons, fmt.Sprintf("%s: %v", filepath.Base(path), err))
 			continue
 		}
-		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, Captured: a.Captured, CaptureWaits: a.CaptureWaits, CaptureWaitTimeouts: a.WaitTimeouts, CaptureAbandons: a.Abandons, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
+		if a.Poisoned != "" && poisoned == "" {
+			poisoned = a.Poisoned
+		}
+		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, Captured: a.Captured, CaptureWaits: a.CaptureWaits, CaptureWaitTimeouts: a.WaitTimeouts, CaptureAbandons: a.Abandons, ProfilerPoisoned: a.Poisoned, RetainedImages: a.Retained, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
 		if a.Reason != "" {
 			reasons = append(reasons, a.Reason)
 		}
@@ -800,6 +812,8 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 		m.Reason = "the target launched kernels only by CUDA graph replay, which the sampler does not sample"
 	case m.Sets == 0 && m.LaunchesSeen == 0:
 		m.Reason = "the target launched no kernel the sampler saw"
+	case m.Sets == 0 && poisoned != "":
+		m.Reason = "sampling stopped because the profiler could not be torn down, " + poisoned + "; the counter images it may still reach were kept"
 	case m.Sets == 0 && failed != "":
 		m.Reason = "the profiler refused every kernel it tried, first " + failed
 	case m.Sets == 0 && skips > 0:

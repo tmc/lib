@@ -279,10 +279,14 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		setErr  string // what every set says in place of values
 		chip    string // the chip reported; STUB when a launch was sampled
 		reason  string
-		sampled uint64
-		resets  uint64
-		kernels map[string]kernel
-		check   func(t *testing.T, m *captureMetrics)
+		// poisoned is the teardown that failed, after which nothing
+		// more is sampled, and retained the images then kept.
+		poisoned string
+		retained uint64
+		sampled  uint64
+		resets   uint64
+		kernels  map[string]kernel
+		check    func(t *testing.T, m *captureMetrics)
 	}{
 		{name: "one pass", steps: []string{"k0*5", "gemv*5", "attention*2"}, spec: spec, sampled: 7,
 			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}, "gemv": {5, 3, "ok", ""}, "attention": {2, 1, "ok", ""}}},
@@ -294,11 +298,49 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		// kernel's cycle and both images would evaluate to NaN.
 		{name: "two passes interleaved", steps: []string{"k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv"}, passes: 2, spec: spec, sampled: 9,
 			kernels: map[string]kernel{"k0": {8, 2, "ok", ""}, "gemv": {8, 2, "ok", ""}}},
-		// A stop that fails may leave the range started. The object is
-		// restarted, which ends the range, before gemv's sample starts.
-		{name: "stop fails", steps: []string{"k0*3", "gemv*3"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=stop"}, sampled: 2,
-			reason:  "the profiler refused every kernel it tried, first gemv: cuptiRangeProfilerStop: stub",
-			kernels: map[string]kernel{"k0": {3, 0, "failed", "cuptiRangeProfilerStop: stub"}, "gemv": {3, 0, "failed", "cuptiRangeProfilerStop: stub"}}},
+		// A stop that fails may leave the range started and reaching
+		// its image. The profiler is given up, with its image kept, and
+		// gemv is not sampled.
+		{name: "stop fails", steps: []string{"k0*3", "gemv*3"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=stop"}, sampled: 1,
+			poisoned: "cuptiRangeProfilerStop: stub", retained: 1,
+			reason:  "sampling stopped because the profiler could not be torn down, cuptiRangeProfilerStop: stub; the counter images it may still reach were kept",
+			kernels: map[string]kernel{"k0": {2, 0, "failed", "cuptiRangeProfilerStop: stub"}}},
+		// A SetConfig that fails leaves either image reachable. The
+		// restart lets go of both, and gemv's SetConfig fails the same
+		// way.
+		{name: "setconfig fails", steps: []string{"k0*3", "gemv*3"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=setconfig"},
+			chip:    "STUB",
+			reason:  "the profiler refused every kernel it tried, first gemv: cuptiRangeProfilerSetConfig: stub",
+			kernels: map[string]kernel{"k0": {3, 0, "failed", "cuptiRangeProfilerSetConfig: stub"}, "gemv": {3, 0, "failed", "cuptiRangeProfilerSetConfig: stub"}}},
+		// ... and the restart's disable fails too: both images are
+		// kept, the profiler is given up, and nothing more is called on
+		// it.
+		{name: "setconfig then disable fail", steps: []string{"k0*3", "gemv*3"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=setconfig,disable"},
+			poisoned: "cuptiRangeProfilerDisable: stub", retained: 1, chip: "STUB",
+			reason:  "sampling stopped because the profiler could not be torn down, cuptiRangeProfilerDisable: stub; the counter images it may still reach were kept",
+			kernels: map[string]kernel{"k0": {2, 0, "failed", "cuptiRangeProfilerSetConfig: stub"}}},
+		// The restart a discarded first pass makes cannot disable.
+		{name: "failed launch in a first pass, disable fails", steps: []string{"k0", "!k0", "k0*4"}, passes: 2, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=disable"}, sampled: 1, resets: 1,
+			poisoned: "cuptiRangeProfilerDisable: stub", retained: 1,
+			reason:  "sampling stopped because the profiler could not be torn down, cuptiRangeProfilerDisable: stub; the counter images it may still reach were kept",
+			kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
+		// The restart after an abandoned set cannot disable.
+		{name: "abandoned set, disable fails", steps: []string{"k0*2", "gemv*4110"}, passes: 2, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=disable"}, sampled: 1, resets: 1,
+			poisoned: "cuptiRangeProfilerDisable: stub", retained: 1,
+			reason:  "sampling stopped because the profiler could not be torn down, cuptiRangeProfilerDisable: stub; the counter images it may still reach were kept",
+			kernels: map[string]kernel{"k0": {2, 0, "ok", ""}, "gemv": {4097, 0, "ok", ""}}},
+		// The restart after the profiler's pass position disagrees
+		// cannot disable.
+		{name: "pass position disagrees, disable fails", steps: []string{"k0*6"}, passes: 2, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=position,disable"}, sampled: 1, resets: 1,
+			poisoned: "cuptiRangeProfilerDisable: stub", retained: 1,
+			reason:  "sampling stopped because the profiler could not be torn down, cuptiRangeProfilerDisable: stub; the counter images it may still reach were kept",
+			kernels: map[string]kernel{"k0": {2, 0, "failed", "passes complete before the configured count"}}},
+		// A decode that fails keeps its image for the object; the
+		// finalize's disable then fails, which keeps it to the end.
+		{name: "decode then disable fail", steps: []string{"k0*3"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=decode,disable"}, sampled: 1,
+			poisoned: "cuptiRangeProfilerDisable: stub", retained: 1,
+			reason:  "sampling stopped because the profiler could not be torn down, cuptiRangeProfilerDisable: stub; the counter images it may still reach were kept",
+			kernels: map[string]kernel{"k0": {3, 0, "failed", "cuptiRangeProfilerDecodeData: stub"}}},
 		{name: "kernel the profiler refuses", steps: []string{"k0*5", "gemv*5", "attention*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_REFUSE=gemv"}, sampled: 6,
 			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}, "gemv": {5, 0, "failed", "cuptiRangeProfilerStart: stub"}, "attention": {5, 3, "ok", ""}}},
 		{name: "exclude", steps: []string{"k0*5", "gemv*5", "attention*5"}, spec: spec, exclude: "^(k[0-9]+|gemv)$", sampled: 3,
@@ -427,6 +469,11 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 			}
 			if !strings.Contains(stdout.String(), `"range_violations":0,`) {
 				t.Errorf("harness output %q, want no range violations", stdout.String())
+			}
+			if m := result.Metrics; m != nil && len(m.Processes) == 1 {
+				if p := m.Processes[0]; p.ProfilerPoisoned != tt.poisoned || p.RetainedImages != tt.retained {
+					t.Errorf("profiler poisoned by %q with %d images kept, want %q and %d", p.ProfilerPoisoned, p.RetainedImages, tt.poisoned, tt.retained)
+				}
 			}
 			// Counters never decide the capture.
 			if result.TargetExitCode != 0 || result.CaptureError != "" {
@@ -568,6 +615,9 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 		waits    uint64
 		timeouts uint64
 		abandons uint64
+		env      []string
+		poisoned string // the teardown that failed
+		retained uint64
 	}{
 		// The raced launch is declined, as is the one after it while
 		// the capture is open.
@@ -593,9 +643,14 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 		// its synchronize. The begin waits for the sampler's lock before
 		// its capture opens.
 		{name: "shutdown while the sampler synchronizes", steps: []string{"k0", "&k0"}, sampled: 1, captured: 0, waits: 1, abandons: 1},
+		// The restart that ends the dropped range cannot disable: the
+		// dropped image stays kept, and nothing more is sampled or
+		// called on the profiler.
+		{name: "a sample after a drop, disable fails", steps: []string{"k0", "?k0", "]", "gemv*4", "k0*4"}, sampled: 1, captured: 0, waits: 1, timeouts: 1, abandons: 1,
+			env: []string{"CUDAPROF_TEST_METRICS_FAIL=disable"}, poisoned: "cuptiRangeProfilerDisable: stub", retained: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h, p := runMetricsSteps(t, target, tt.steps)
+			h, p := runMetricsSteps(t, target, tt.steps, tt.env...)
 			if h.RaceHooks != 1 || h.RaceUnresolved != 0 {
 				t.Fatalf("race ran %d times with %d waits timed out, want once and none", h.RaceHooks, h.RaceUnresolved)
 			}
@@ -610,6 +665,9 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 			}
 			if p.CaptureAbandons != tt.abandons {
 				t.Errorf("%d samples abandoned, want %d", p.CaptureAbandons, tt.abandons)
+			}
+			if p.ProfilerPoisoned != tt.poisoned || p.RetainedImages != tt.retained {
+				t.Errorf("profiler poisoned by %q with %d images kept, want %q and %d", p.ProfilerPoisoned, p.RetainedImages, tt.poisoned, tt.retained)
 			}
 		})
 	}
@@ -626,12 +684,12 @@ type metricsHarness struct {
 
 // runMetricsSteps runs the stub agent's metrics scenario with steps under
 // the counter sampler and returns its result line and its one process.
-func runMetricsSteps(t *testing.T, target string, steps []string) (metricsHarness, metricsProcess) {
+func runMetricsSteps(t *testing.T, target string, steps []string, env ...string) (metricsHarness, metricsProcess) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	result, err := runCapture(t.Context(), captureOptions{
 		command:        append([]string{target, "metrics"}, steps...),
-		Env:            []string{"PATH=" + os.Getenv("PATH")},
+		Env:            append([]string{"PATH=" + os.Getenv("PATH")}, env...),
 		NoInject:       true,
 		Metrics:        "on",
 		metricsBackend: stubMetrics{},

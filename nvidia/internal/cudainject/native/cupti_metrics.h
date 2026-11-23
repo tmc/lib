@@ -108,9 +108,23 @@ static uint8_t *metrics_config;
    disabled, or configured with another image, which this code assumes
    lets go of the old one; until then it is kept as metrics_retired. An
    image whose sample was dropped with its range started is kept until a
-   restart ends the range, or until the process exits. */
+   restart ends the range, or until the process exits.
+
+   A teardown that fails, a disable or a stop, leaves the object in a state
+   the sampler cannot know: its range may be started and it may reach any
+   image it was given. The object is then poisoned. The sampler makes no
+   further call on it, does not restart it, and samples nothing more, and
+   metrics_configured and metrics_retired keep what the object may reach
+   until the process exits; finalize does not free them either, since the
+   driver is not known to be done with them. They are at most the two
+   images the object last held and the one its failing sample owned,
+   reported as retained_images. A pointer to an image the object may reach
+   is cleared only once the call that lets go of it has succeeded. */
 static void *metrics_configured;
 static void *metrics_retired;
+static int metrics_poisoned;
+static char metrics_poisoned_by[160];
+static uint64_t metrics_retained;
 static size_t metrics_config_size;
 static char *metrics_names_buf;
 static const char *metrics_names[METRICS_NAMES_MAX];
@@ -339,17 +353,47 @@ static int metrics_object_enable(void) {
 	return 1;
 }
 
-static void metrics_object_disable(void) {
+/* metrics_image_release frees a counter image the profiler object cannot
+   reach. */
+static void metrics_image_release(void *image) {
+	if (image == NULL) return;
+#ifdef CUDAPROF_TEST_HARNESS
+	cudaprof_test_counter_image_released(image);
+#endif
+	free(image);
+}
+
+/* metrics_poison gives up the profiler object after op, a teardown, failed
+   with r. Called with metrics_mu held. */
+static void metrics_poison(const char *op, CUptiResult r) {
+	if (metrics_poisoned) return;
+	metrics_poisoned = 1;
+	metrics_enabled = 0;
+	const char *message = "unknown";
+	(void)cuptiGetResultString(r, &message);
+	snprintf(metrics_poisoned_by, sizeof(metrics_poisoned_by), "%s: %s", op, message ? message : "unknown");
+	metrics_retained = (metrics_configured != NULL) + (metrics_retired != NULL && metrics_retired != metrics_configured);
+}
+
+/* metrics_object_disable disables the profiler object, which ends a range
+   it left started and lets go of its image, and frees the image kept for
+   it. A disable that fails poisons the object. It reports whether the
+   object was disabled. */
+static int metrics_object_disable(void) {
 	CUpti_RangeProfiler_Disable_Params disable;
 	memset(&disable, 0, sizeof(disable));
 	disable.structSize = METRICS_SIZE(CUpti_RangeProfiler_Disable_Params, pRangeProfilerObject);
 	disable.pRangeProfilerObject = metrics_object;
-	/* An object that would not disable may still reach its image, which
-	   is then kept until the process exits. */
-	if (fn_range_disable(&disable) == CUPTI_SUCCESS) free(metrics_retired);
+	CUptiResult r = fn_range_disable(&disable);
+	if (r != CUPTI_SUCCESS) {
+		metrics_poison("cuptiRangeProfilerDisable", r);
+		return 0;
+	}
 	metrics_object = NULL;
+	metrics_image_release(metrics_retired);
 	metrics_retired = NULL;
 	metrics_configured = NULL;
+	return 1;
 }
 
 /* metrics_image_free frees image, or keeps it while the profiler object
@@ -357,7 +401,7 @@ static void metrics_object_disable(void) {
 static void metrics_image_free(void *image) {
 	if (image == NULL) return;
 	if (image != metrics_configured) {
-		free(image);
+		metrics_image_release(image);
 		return;
 	}
 	metrics_retired = image;
@@ -365,12 +409,12 @@ static void metrics_image_free(void *image) {
 
 /* metrics_object_restart disables and enables the profiler object again,
    which stops a range it may have left started and lets go of its image.
-   Called with metrics_mu held and the context current. */
+   An object that will not disable is poisoned, not enabled again. Called
+   with metrics_mu held and the context current. */
 static void metrics_object_restart(void) {
 	int was = resolving;
 	resolving = 1;
-	metrics_object_disable();
-	if (!metrics_object_enable()) metrics_enabled = 0;
+	if (metrics_object_disable() && !metrics_object_enable()) metrics_enabled = 0;
 	resolving = was;
 }
 
@@ -474,11 +518,10 @@ static void metrics_stop(int launch_failed) {
 	metrics_spent_ns += spent;
 	if (!metrics_first_stopped) { metrics_first_start_ns += spent; metrics_first_stopped = 1; }
 	if (r != CUPTI_SUCCESS) {
-		/* The range may still be started: restart the object, which stops
-		   it, before the next start. */
+		/* The range may still be started, and its image reached. */
+		metrics_poison("cuptiRangeProfilerStop", r);
 		metrics_fail(k, "cuptiRangeProfilerStop", r);
 		metrics_locked = -1;
-		metrics_object_restart();
 		resolving = was;
 		return;
 	}
@@ -593,14 +636,16 @@ static void metrics_start(struct metrics_kernel *k, uint64_t corr) {
 	metrics_configured = k->image;
 	CUptiResult r = fn_range_set_config(&config);
 	if (r != CUPTI_SUCCESS) {
-		/* Which image the object keeps is unknown: restart it. */
+		/* Which image the object keeps is unknown, the one it had, kept
+		   as retired or in a finished set, or k's: restart it, or, if it
+		   will not disable, keep both. */
 		metrics_object_restart();
 		metrics_fail(k, "cuptiRangeProfilerSetConfig", r);
 		resolving = was;
 		return;
 	}
 	if (retired != NULL && retired != k->image) {
-		free(retired);
+		metrics_image_release(retired);
 		metrics_retired = NULL;
 	}
 	CUpti_RangeProfiler_Start_Params start;
@@ -923,6 +968,7 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 		pthread_mutex_unlock(&metrics_mu);
 		return;
 	}
+	if (metrics_poisoned) { pthread_mutex_unlock(&metrics_mu); return; }
 	if (metrics_left_started) {
 		/* A dropped sample left its range started. Once the sampler is
 		   admitted, so no capture is open or beginning, a restart ends the
@@ -935,7 +981,7 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 		resolving = was;
 		if (here) {
 			metrics_object_restart();
-			metrics_left_started = 0;
+			if (!metrics_poisoned) metrics_left_started = 0;
 			metrics_resets++;
 		}
 		metrics_release();
@@ -1092,6 +1138,9 @@ static void metrics_finish(void) {
 	fprintf(f, ",\"passes\":%u,\"sets_wanted\":%u,\"skip\":%u,\"budget_ppm\":%" PRIu64 ",\"image_bytes\":%zu", metrics_passes, metrics_sets_wanted, metrics_skip, metrics_budget_ppm, metrics_image_size);
 	fprintf(f, ",\"launches\":%" PRIu64 ",\"starts\":%" PRIu64 ",\"stops\":%" PRIu64 ",\"resets\":%" PRIu64 ",\"gap\":%u,\"spent_ns\":%" PRIu64 ",\"first_start_ns\":%" PRIu64, metrics_launches, metrics_starts, metrics_stops, metrics_resets, metrics_gap, metrics_spent_ns, metrics_first_start_ns);
 	fprintf(f, ",\"other_context\":%" PRIu64 ",\"unnamed_or_table_full\":%" PRIu64 ",\"budget_skips\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"captured\":%" PRIu64 ",\"capture_waits\":%" PRIu64 ",\"capture_wait_timeouts\":%" PRIu64 ",\"capture_abandons\":%" PRIu64 ",\"images_written\":%u", metrics_other_context, metrics_table_full, metrics_budget_skips, metrics_contended, metrics_captured, capture_waits, capture_wait_timeouts, capture_abandons, written);
+	fprintf(f, ",\"profiler_poisoned\":");
+	metrics_json_string(f, metrics_poisoned_by);
+	fprintf(f, ",\"retained_images\":%" PRIu64, metrics_retained);
 	fprintf(f, ",\"kernels\":[");
 	int first = 1;
 	for (uint32_t i = 0; metrics_table != NULL && i < METRICS_KERNELS; i++) {

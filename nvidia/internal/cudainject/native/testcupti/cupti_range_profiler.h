@@ -124,13 +124,16 @@ struct cudaprof_test_counter_image {
 };
 
 /* cudaprof_test_range_violations counts what the emulated profiler saw done
-   to a started range: configuring or starting it again, or freeing the
-   image it was configured with, which it finds when it next reaches the
-   image, at a launch inside the range, its stop, or a disable.
-   cudaprof_test_range_audit reaches the image of a range still started,
-   as the driver may until the process exits. */
+   to its object: a started range configured or started again; an image
+   the object may still reach freed, which the agent reports through
+   cudaprof_test_counter_image_released, or found freed when the object
+   next reaches it; and any call on an object after a disable or stop of
+   it failed, which leaves it poisoned. cudaprof_test_range_audit reaches
+   every image an object may still reach, as the driver may until the
+   process exits. */
 unsigned cudaprof_test_range_violations(void);
 void cudaprof_test_range_audit(void);
+void cudaprof_test_counter_image_released(void *image);
 
 /* cudaprof_test_fire_kernel delivers a driver launch of symbol: the entry
    callback, the launch itself as the emulated profiler sees it, and the exit

@@ -1980,7 +1980,9 @@ int cudaprof_test_offer_graph_kernel(uint32_t correlation, uint32_t graph, uint6
 /* The emulated range profiler; cupti_range_profiler.h says what it models.
    CUDAPROF_TEST_METRICS_REFUSE names a symbol whose samples Start refuses,
    and CUDAPROF_TEST_METRICS_FAIL an entry point (initialize, chip, enable, size)
-   that fails, "stop" for a Stop that fails and leaves the range started, or "position" for an object that starts one pass ahead of
+   that fails, "setconfig", "decode", "disable" for one that fails and
+   leaves the object as it was, "stop" for a Stop that fails and leaves the
+   range started; a list of them, separated by commas, fails each, or "position" for an object that starts one pass ahead of
    where it is told. CUDAPROF_TEST_METRICS_INIT_MS makes initialization take
    that long. */
 struct cudaprof_test_chip_params {
@@ -2000,25 +2002,81 @@ static struct {
 	uint32_t launches; /* inside the open range */
 	uint32_t symbol_hash;
 	struct cudaprof_test_counter_image *image;
+	struct cudaprof_test_counter_image *maybe; /* also reachable: a SetConfig failed */
+	int poisoned; /* a Disable or Stop failed */
 } range_stub;
 static const char *range_firing; /* the symbol whose entry callback is running */
 static _Atomic unsigned range_violations;
 
 unsigned cudaprof_test_range_violations(void) { return atomic_load(&range_violations); }
 
-/* range_reach is the driver reaching the image of a started range. An
-   image freed since it was configured has lost its magic: the allocator
-   writes its free list over the start of a freed block. */
-static void range_reach(void) {
-	if (!range_stub.enabled || !range_stub.started || range_stub.image == NULL) return;
-	if (range_stub.image->magic != CUDAPROF_TEST_COUNTER_MAGIC) atomic_fetch_add(&range_violations, 1);
+/* The images poisoned objects may reach for the rest of the process. */
+static struct cudaprof_test_counter_image *range_kept[8];
+static unsigned range_kept_count;
+
+static void range_violated(void) { atomic_fetch_add(&range_violations, 1); }
+
+/* range_reaches reports whether an object may still reach image. */
+static int range_reaches(const void *image) {
+	if (image == NULL) return 0;
+	if (range_stub.enabled && (image == range_stub.image || image == range_stub.maybe)) return 1;
+	for (unsigned i = 0; i < range_kept_count; i++) {
+		if (image == range_kept[i]) return 1;
+	}
+	return 0;
 }
 
-void cudaprof_test_range_audit(void) { range_reach(); }
+/* range_check reaches image. One the agent freed has lost its magic:
+   cudaprof_test_counter_image_released clears it, and the allocator writes
+   over the start of a freed block on its own. */
+static void range_check(const struct cudaprof_test_counter_image *image) {
+	if (image != NULL && image->magic != CUDAPROF_TEST_COUNTER_MAGIC) range_violated();
+}
+
+/* range_reach is the driver reaching the image of a started range. */
+static void range_reach(void) {
+	if (!range_stub.enabled || !range_stub.started) return;
+	range_check(range_stub.image);
+}
+
+/* range_poison keeps what the object may reach, after a teardown failed. */
+static void range_poison(void) {
+	range_stub.poisoned = 1;
+	struct cudaprof_test_counter_image *held[2] = {range_stub.image, range_stub.maybe};
+	for (int i = 0; i < 2; i++) {
+		if (held[i] != NULL && range_kept_count < sizeof range_kept / sizeof range_kept[0]) range_kept[range_kept_count++] = held[i];
+	}
+}
+
+/* range_live reports whether a call may be made on the object, and counts
+   one made on a poisoned object. */
+static int range_live(void) {
+	if (!range_stub.poisoned) return 1;
+	range_violated();
+	return 0;
+}
+
+void cudaprof_test_counter_image_released(void *image) {
+	if (range_reaches(image)) range_violated();
+	((struct cudaprof_test_counter_image *)image)->magic = 0;
+}
+
+void cudaprof_test_range_audit(void) {
+	range_reach();
+	if (range_stub.enabled) range_check(range_stub.maybe);
+	for (unsigned i = 0; i < range_kept_count; i++) range_check(range_kept[i]);
+}
 
 static int range_fails(const char *what) {
 	const char *fail = getenv("CUDAPROF_TEST_METRICS_FAIL");
-	return fail != NULL && strcmp(fail, what) == 0;
+	size_t n = strlen(what);
+	for (const char *p = fail; p != NULL && *p != '\0';) {
+		const char *comma = strchr(p, ',');
+		size_t len = comma != NULL ? (size_t)(comma - p) : strlen(p);
+		if (len == n && strncmp(p, what, n) == 0) return 1;
+		p = comma != NULL ? comma + 1 : NULL;
+	}
+	return 0;
 }
 
 static uint32_t range_hash(const char *s) {
@@ -2053,7 +2111,8 @@ CUptiResult cuptiDeviceGetChipName(struct cudaprof_test_chip_params *pParams) {
 }
 
 CUptiResult cuptiRangeProfilerEnable(CUpti_RangeProfiler_Enable_Params *pParams) {
-	if (pParams == NULL || pParams->ctx == NULL || range_stub.enabled) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || pParams->ctx == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (!range_live() || range_stub.enabled) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (range_fails("enable")) return CUPTI_ERROR_UNKNOWN;
 	memset(&range_stub, 0, sizeof range_stub);
 	range_stub.enabled = 1;
@@ -2068,23 +2127,28 @@ static int range_object(const void *object) {
 }
 
 CUptiResult cuptiRangeProfilerDisable(CUpti_RangeProfiler_Disable_Params *pParams) {
-	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject)) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_live()) return CUPTI_ERROR_INVALID_PARAMETER;
 	/* Disabling ends a started range, which reaches its image. */
 	range_reach();
+	if (range_fails("disable")) {
+		range_poison();
+		return CUPTI_ERROR_UNKNOWN;
+	}
 	range_stub.started = 0;
 	range_stub.enabled = 0;
+	range_stub.image = range_stub.maybe = NULL;
 	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiRangeProfilerGetCounterDataSize(CUpti_RangeProfiler_GetCounterDataSize_Params *pParams) {
-	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || pParams->numMetrics == 0) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_live() || pParams->numMetrics == 0) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (range_fails("size")) return CUPTI_ERROR_UNKNOWN;
 	pParams->counterDataSize = sizeof(struct cudaprof_test_counter_image) + pParams->numMetrics * sizeof(double);
 	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiRangeProfilerCounterDataImageInitialize(CUpti_RangeProfiler_CounterDataImage_Initialize_Params *pParams) {
-	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || pParams->pCounterData == NULL || pParams->counterDataSize < sizeof(struct cudaprof_test_counter_image)) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_live() || pParams->pCounterData == NULL || pParams->counterDataSize < sizeof(struct cudaprof_test_counter_image)) return CUPTI_ERROR_INVALID_PARAMETER;
 	struct cudaprof_test_counter_image *image = (struct cudaprof_test_counter_image *)(void *)pParams->pCounterData;
 	/* A started range's image handed out again. */
 	if (range_stub.started && image == range_stub.image) atomic_fetch_add(&range_violations, 1);
@@ -2095,9 +2159,9 @@ CUptiResult cuptiRangeProfilerCounterDataImageInitialize(CUpti_RangeProfiler_Cou
 }
 
 CUptiResult cuptiRangeProfilerSetConfig(CUpti_RangeProfiler_SetConfig_Params *pParams) {
-	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject)) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_live()) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (range_stub.started) {
-		atomic_fetch_add(&range_violations, 1);
+		range_violated();
 		return CUPTI_ERROR_INVALID_PARAMETER;
 	}
 	if (pParams->configSize < 12 || memcmp(pParams->pConfig, "STUBCFG", 8) != 0) return CUPTI_ERROR_INVALID_PARAMETER;
@@ -2106,6 +2170,12 @@ CUptiResult cuptiRangeProfilerSetConfig(CUpti_RangeProfiler_SetConfig_Params *pP
 	uint32_t passes;
 	memcpy(&passes, pParams->pConfig + 8, sizeof passes);
 	if (passes == 0 || pParams->passIndex >= passes) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (range_fails("setconfig")) {
+		/* Which image the object now keeps is not said: either. */
+		if (image != range_stub.image) range_stub.maybe = image;
+		return CUPTI_ERROR_UNKNOWN;
+	}
+	range_stub.maybe = NULL;
 	range_stub.passes = passes;
 	range_stub.image = image;
 	if (range_stub.fresh) {
@@ -2117,9 +2187,9 @@ CUptiResult cuptiRangeProfilerSetConfig(CUpti_RangeProfiler_SetConfig_Params *pP
 }
 
 CUptiResult cuptiRangeProfilerStart(CUpti_RangeProfiler_Start_Params *pParams) {
-	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || range_stub.image == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_live() || range_stub.image == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (range_stub.started) {
-		atomic_fetch_add(&range_violations, 1);
+		range_violated();
 		return CUPTI_ERROR_INVALID_PARAMETER;
 	}
 	if (stub_current_ctx != range_stub.ctx) return CUPTI_ERROR_INVALID_PARAMETER;
@@ -2140,9 +2210,12 @@ CUptiResult cuptiRangeProfilerStart(CUpti_RangeProfiler_Start_Params *pParams) {
 }
 
 CUptiResult cuptiRangeProfilerStop(CUpti_RangeProfiler_Stop_Params *pParams) {
-	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_stub.started) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_live() || !range_stub.started) return CUPTI_ERROR_INVALID_PARAMETER;
 	range_reach();
-	if (range_fails("stop")) return CUPTI_ERROR_UNKNOWN;
+	if (range_fails("stop")) {
+		range_poison();
+		return CUPTI_ERROR_UNKNOWN;
+	}
 	struct cudaprof_test_counter_image *image = range_stub.image;
 	range_stub.started = 0;
 	/* A pass out of order, or one no launch ran in, spoils the image. */
@@ -2161,7 +2234,8 @@ CUptiResult cuptiRangeProfilerStop(CUpti_RangeProfiler_Stop_Params *pParams) {
 }
 
 CUptiResult cuptiRangeProfilerDecodeData(CUpti_RangeProfiler_DecodeData_Params *pParams) {
-	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || range_stub.started) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_live() || range_stub.started) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (range_fails("decode")) return CUPTI_ERROR_UNKNOWN;
 	pParams->numOfRangeDropped = 0;
 	return CUPTI_SUCCESS;
 }
