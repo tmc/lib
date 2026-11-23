@@ -406,11 +406,26 @@ func TestTCGen05AttentionCheck(t *testing.T) {
 		{"paged llama 8b nvfp4", TCGen05PagedAttention{NumQHeads: 32, NumKVHeads: 8, HeadDim: 128, KVFormat: WeightNVFP4}.Check, ""},
 		{"paged head dim 256", TCGen05PagedAttention{NumQHeads: 8, NumKVHeads: 1, HeadDim: 256}.Check, ""},
 		{"paged bad group", TCGen05PagedAttention{NumQHeads: 12, NumKVHeads: 8}.Check, "12 query heads over 8 KV heads"},
+		// norm defaults the query heads to 4 and would then replace 3 KV
+		// heads by 4; Check must refuse the 4/3 asked for.
+		{"paged default query heads over 3", TCGen05PagedAttention{NumKVHeads: 3}.Check, "4 query heads over 3 KV heads"},
+		{"paged default query heads over 2", TCGen05PagedAttention{NumKVHeads: 2}.Check, ""},
+		{"paged default query heads over 4", TCGen05PagedAttention{NumKVHeads: 4}.Check, ""},
+		{"paged 8 query heads, default KV heads", TCGen05PagedAttention{NumQHeads: 8}.Check, ""},
+		{"paged negative KV heads", TCGen05PagedAttention{NumQHeads: 8, NumKVHeads: -2}.Check, "8 query heads over -2 KV heads"},
+		{"paged negative query heads", TCGen05PagedAttention{NumQHeads: -8}.Check, "-8 query heads"},
+		{"paged hilo KV", TCGen05PagedAttention{KVFormat: WeightBF16HiLo}.Check, "KV format bf16hilo"},
+		{"paged sm_90a", TCGen05PagedAttention{Target: "sm_90a"}.Check, `target "sm_90a"`},
+		{"paged sm_103a", TCGen05PagedAttention{Target: "sm_103a", CTAGroup: 2}.Check, ""},
+		{"paged CTA group 3", TCGen05PagedAttention{CTAGroup: 3}.Check, "CTA group 3"},
 		{"paged head dim 512", TCGen05PagedAttention{NumQHeads: 8, NumKVHeads: 8, HeadDim: 512}.Check, "head dim 512"},
 		{"paged smem", TCGen05PagedAttention{NumQHeads: 8, NumKVHeads: 8, HeadDim: 256}.Check, "above the 232448-byte opt-in limit"},
 		{"mla defaults", TCGen05MLAPagedAttention{}.Check, ""},
 		{"mla rank 256", TCGen05MLAPagedAttention{NumHeads: 16, KVLoRARank: 256, RoPEDim: 64}.Check, ""},
 		{"mla deepseek", TCGen05MLAPagedAttention{NumHeads: 16, KVLoRARank: 512, RoPEDim: 64}.Check, "latent rank 512"},
+		{"mla negative heads", TCGen05MLAPagedAttention{NumHeads: -1}.Check, "negative"},
+		{"mla sm_120a", TCGen05MLAPagedAttention{Target: "sm_120a"}.Check, `target "sm_120a"`},
+		{"mla CTA group 4", TCGen05MLAPagedAttention{CTAGroup: 4}.Check, "CTA group 4"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

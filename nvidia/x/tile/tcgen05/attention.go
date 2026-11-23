@@ -575,6 +575,20 @@ func (k TCGen05PagedAttention) idescDecls() string {
 	return idescDecl("IDESC_S", s) + idescDecl("IDESC_O", o)
 }
 
+// checkTCGen05Launch refuses a target or CTA group that the attention
+// kernels' norm would replace by its default; zero values are defaults.
+func checkTCGen05Launch(target string, ctaGroup int) error {
+	switch target {
+	case "", "sm_100a", "sm_103a", "sm_100f", "sm_103f":
+	default:
+		return fmt.Errorf("target %q, want sm_100a, sm_103a, sm_100f or sm_103f", target)
+	}
+	if ctaGroup != 0 && ctaGroup != 1 && ctaGroup != 2 {
+		return fmt.Errorf("CTA group %d, want 1 or 2", ctaGroup)
+	}
+	return nil
+}
+
 // tcgen05OptinSmem is the dynamic shared memory a block may opt in to on
 // sm_100 and sm_103: 227 KiB.
 const tcgen05OptinSmem = 227 << 10
@@ -582,11 +596,30 @@ const tcgen05OptinSmem = 227 << 10
 // Check reports whether the kernel supports k, taking a zero field's
 // default as the other methods do: query heads a multiple of KV heads,
 // instruction descriptors that encode the page and head dim, and shared
-// memory within the 227 KiB opt-in limit. Source returns a kernel that
-// does not compile, or cannot launch, for a k that Check refuses.
+// memory within the 227 KiB opt-in limit. It checks the fields as given,
+// with only zero fields defaulted, so a field the other methods would
+// replace (a negative count, KV heads that do not divide the query
+// heads, an unknown target, CTA group or KV format) is refused, not
+// replaced. Source returns a kernel that does not compile, or cannot
+// launch, for a k that Check refuses.
 func (k TCGen05PagedAttention) Check() error {
-	if k.NumQHeads > 0 && k.NumKVHeads > 0 && k.NumQHeads%k.NumKVHeads != 0 {
+	q := k.NumQHeads
+	if q == 0 {
+		q = k.norm().NumQHeads
+	}
+	switch {
+	case q < 0 || k.NumKVHeads < 0:
 		return fmt.Errorf("tcgen05 paged attention %s: %d query heads over %d KV heads", k.Name, k.NumQHeads, k.NumKVHeads)
+	case k.NumKVHeads > 0 && q%k.NumKVHeads != 0:
+		return fmt.Errorf("tcgen05 paged attention %s: %d query heads over %d KV heads", k.Name, q, k.NumKVHeads)
+	}
+	switch k.KVFormat {
+	case 0, WeightBF16, WeightE4M3, WeightNVFP4:
+	default:
+		return fmt.Errorf("tcgen05 paged attention %s: KV format %v not supported", k.Name, k.KVFormat)
+	}
+	if err := checkTCGen05Launch(k.Target, k.CTAGroup); err != nil {
+		return fmt.Errorf("tcgen05 paged attention %s: %w", k.Name, err)
 	}
 	n := k.norm()
 	s, o := n.idescs()
@@ -1377,6 +1410,12 @@ func (k TCGen05MLAPagedAttention) idescs() (s, o InstDesc) {
 // O = P·C_KV descriptor. Source returns a kernel that does not compile,
 // or cannot launch, for a k that Check refuses.
 func (k TCGen05MLAPagedAttention) Check() error {
+	if k.NumHeads < 0 || k.KVLoRARank < 0 || k.RoPEDim < 0 || k.VHeadDim < 0 {
+		return fmt.Errorf("tcgen05 mla paged attention %s: negative heads, latent rank, rope or value dim", k.Name)
+	}
+	if err := checkTCGen05Launch(k.Target, k.CTAGroup); err != nil {
+		return fmt.Errorf("tcgen05 mla paged attention %s: %w", k.Name, err)
+	}
 	n := k.norm()
 	s, o := n.idescs()
 	if _, err := s.Encode(); err != nil {
