@@ -32,10 +32,20 @@ func TestUnattributed(t *testing.T) {
 }
 
 func TestCollectAllRejects(t *testing.T) {
-	if _, err := CollectAll(nil, nil, Options{}); err == nil {
-		t.Error("CollectAll of no kernels returned no error")
+	tests := []struct {
+		name string
+		ks   []Kernel
+		want string
+	}{
+		{"no kernels", nil, "collect: no kernels"},
+		{"nil Run", []Kernel{{Name: "k"}}, "collect: kernel 0: nil Run"},
 	}
-	if _, err := CollectAll(nil, []Kernel{{Name: "k"}}, Options{}); err == nil {
-		t.Error("CollectAll of a kernel with nil Run returned no error")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := CollectAll(nil, tt.ks, Options{})
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("CollectAll error = %v, want %s", err, tt.want)
+			}
+		})
 	}
 }
