@@ -10,6 +10,32 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
+func dsparkHeadQ81Enabled() bool {
+	return os.Getenv("DS4_EXPERIMENT_DSPARK_HEAD_Q81") == "1"
+}
+
+// encodeDSparkHeadQ81 projects the DSpark head hidden row through the base
+// output tensor using Q8_1 activation quantization and the aligned denseOutput
+// plane when resident. Draft and target enqueue on the same request stream, and
+// the target repopulates q81Input before its next projection.
+func encodeDSparkHeadQ81(r *cudaRuntime, weight cudaModelTensor, hidden, logits cuda.Slice[float32]) error {
+	if r == nil || r.cudaFoundation == nil {
+		return fmt.Errorf("cuda dspark head q81: missing runtime")
+	}
+	if weight.typeID != 8 || len(weight.dimensions) != 2 || weight.dimensions[0] != uint64(Flash.Embed) || hidden.Len() != Flash.Embed {
+		return fmt.Errorf("cuda dspark head q81: invalid weight or hidden shape")
+	}
+	wantQ := Flash.Embed / 32 * 36
+	if r.state.q81Input.Len() < wantQ {
+		return fmt.Errorf("cuda dspark head q81: activation scratch %d bytes, want %d", r.state.q81Input.Len(), wantQ)
+	}
+	q := r.state.q81Input.Slice(0, wantQ)
+	if err := r.encodeQuantQ81(hidden, q, Flash.Embed); err != nil {
+		return err
+	}
+	return r.decodeQ81(weight, r.denseOutput, q, logits)
+}
+
 type cudaDSparkHeadWork struct {
 	mixed, hidden, logits, markov, bias, features, confidence cuda.Slice[float32]
 	proposal                                                  cuda.Slice[int32]
@@ -53,7 +79,7 @@ func (w *cudaDSparkWeights) encodeHeadPrepared(r *cudaRuntime, hc cuda.Slice[flo
 		return err
 	}
 	out := cudaOutput{hcFn: values[0], hcScale: values[1], hcBase: values[2], norm: values[3], weight: r.model.output.weight}
-	quantizedHead := os.Getenv("DS4_CUDA_DSPARK_HEAD_Q81") == "1" &&
+	quantizedHead := (dsparkHeadQ81Enabled() || os.Getenv("DS4_CUDA_DSPARK_HEAD_Q81") == "1") &&
 		r.denseOutput.Len() != 0 && r.denseArtifactMatvecEnabled()
 	early := dsparkConfidenceBeforeHead(threshold)
 	prefixRows := count
@@ -108,11 +134,7 @@ func (w *cudaDSparkWeights) encodeHeadPrepared(r *cudaRuntime, hc cuda.Slice[flo
 		if quantizedHead {
 			// The target and draft share the request stream. Each use of the
 			// single-row activation scratch encodes its own quantization first.
-			q := r.state.q81Input
-			if err := r.encodeQuantQ81(hidden, q, Flash.Embed); err != nil {
-				return err
-			}
-			if err := r.decodeQ81(out.weight, r.denseOutput, q, logits); err != nil {
+			if err := encodeDSparkHeadQ81(r, out.weight, hidden, logits); err != nil {
 				return err
 			}
 		} else if err := r.cudaFoundation.encodeQ80Matvec(out.weight, hidden, logits); err != nil {

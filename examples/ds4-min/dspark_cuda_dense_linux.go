@@ -5,12 +5,57 @@ package main
 import (
 	_ "embed"
 	"fmt"
+	"os"
+
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/nvidia/driver"
-
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
+
+// dsparkDenseQ81Enabled reports whether DS4_EXPERIMENT_DSPARK_DENSE_Q81 enables
+// Q8_1 activation quantization for a DSpark support projection.
+// Accepted values:
+//   - "1" or "all": both full-matrix and ranged support projections
+//   - "full": only full-matrix support projections (encodeDense)
+//   - "range": only ranged support projections (encodeDenseRange sub-slices)
+func dsparkDenseQ81Enabled(ranged bool) bool {
+	switch os.Getenv("DS4_EXPERIMENT_DSPARK_DENSE_Q81") {
+	case "1", "all":
+		return true
+	case "full":
+		return !ranged
+	case "range":
+		return ranged
+	default:
+		return false
+	}
+}
+
+// encodeDSparkDenseQ81 projects a resident Q8_0 support weight (full or ranged
+// row slice) using Q8_1 activation quantization in r.state.q80Input and the
+// 8-warp __dp4a kernel ds4_q8_0_matvec_q8_1.
+func encodeDSparkDenseQ81(r *cudaRuntime, tensor cudaModelTensor, input, output cuda.Slice[float32]) error {
+	if r == nil || r.cudaFoundation == nil {
+		return fmt.Errorf("cuda dspark dense q81: missing runtime")
+	}
+	if tensor.typeID != 8 || len(tensor.dimensions) != 2 || tensor.device == 0 {
+		return fmt.Errorf("cuda dspark dense q81 %q: invalid Q8_0 tensor", tensor.name)
+	}
+	cols := input.Len()
+	if cols <= 0 || cols%32 != 0 || uint64(cols) != tensor.dimensions[0] || uint64(output.Len()) != tensor.dimensions[1] {
+		return fmt.Errorf("cuda dspark dense q81 %q: invalid shape %dx%d", tensor.name, cols, output.Len())
+	}
+	qBytes := cols / 32 * 36
+	if r.state.q80Input.Len() < qBytes {
+		return fmt.Errorf("cuda dspark dense q81 %q: activation scratch %d bytes, want %d", tensor.name, r.state.q80Input.Len(), qBytes)
+	}
+	q := r.state.q80Input.Slice(0, qBytes)
+	if err := r.encodeQuantQ81(input, q, cols); err != nil {
+		return err
+	}
+	return r.encodeQ80MatvecQ81(tensor, q, output)
+}
 
 //go:embed cuda_dspark_dense.cu
 var cudaDSparkDenseSource string
@@ -104,7 +149,8 @@ func (w *cudaDSparkWeights) encodeDenseRange(r *cudaRuntime, name string, first,
 	if w.closed || r.device != w.device || !ok || len(tensor.dimensions) != 2 || first < 0 || count < 1 || uint64(first) > tensor.dimensions[1] || uint64(count) > tensor.dimensions[1]-uint64(first) || tensor.bytes%tensor.dimensions[1] != 0 || input.Ptr() == 0 || output.Ptr() == 0 || uint64(input.Len()) != tensor.dimensions[0] || output.Len() != count {
 		return fmt.Errorf("cuda dspark dense: closed owner or shape/device mismatch")
 	}
-	stride := tensor.bytes / tensor.dimensions[1]
+	totalRows := tensor.dimensions[1]
+	stride := tensor.bytes / totalRows
 	tensor.device += driver.DevicePtr(uint64(first) * stride)
 	tensor.bytes = uint64(count) * stride
 	tensor.dimensions = []uint64{tensor.dimensions[0], uint64(count)}
@@ -112,6 +158,10 @@ func (w *cudaDSparkWeights) encodeDenseRange(r *cudaRuntime, name string, first,
 	case 1:
 		return r.cudaFoundation.encodeF16Matvec(tensor, input, output)
 	case 8:
+		ranged := first != 0 || uint64(count) != totalRows
+		if dsparkDenseQ81Enabled(ranged) {
+			return encodeDSparkDenseQ81(r, tensor, input, output)
+		}
 		// The one-barrier reduction was qualified on GB10.
 		oneBarrier := w.q80OneBarrier && r.major == 12 && r.minor == 1
 		return r.cudaFoundation.encodeQ80MatvecReduction(tensor, input, output, oneBarrier)
