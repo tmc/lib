@@ -10,6 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // hardwareEnv gates the device tests that record nothing. They must run
@@ -96,5 +97,31 @@ func TestNativeCollectTwoKernels(t *testing.T) {
 		if len(in.Metrics) == 0 {
 			t.Errorf("kernel %d %s: no counters", i, k.Name)
 		}
+	}
+}
+
+// TestNativeCollectAfterRangeProfiler collects a kernel after another
+// user of the process has queried range counter availability, as making a
+// cuptix plan does. The kernel must still get PC samples attributed to it.
+func TestNativeCollectAfterRangeProfiler(t *testing.T) {
+	if os.Getenv(hardwareEnv) != "1" {
+		t.Skipf("set %s=1 under gpu-lock", hardwareEnv)
+	}
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	if _, err := cuptix.RangeCounterAvailability(dev, 16<<20); err != nil {
+		t.Fatal(err)
+	}
+	k := twoKernels(t, dev)[0]
+	in, err := limiter.Collect(dev, k, limiter.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s: %d samples, %d attributed, %d metrics", k.Name, in.Cost.Samples, attributed(in), len(in.Metrics))
+	if attributed(in) == 0 {
+		t.Errorf("%s: none of %d PC samples attributed to it", k.Name, in.Cost.Samples)
 	}
 }
