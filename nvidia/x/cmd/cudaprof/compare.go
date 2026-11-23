@@ -1595,7 +1595,7 @@ func (s *CompareSide) cutWarmup(records timeline.Records, opts gapOptions) error
 		acts = append(acts, a)
 	}
 	if len(acts) == 0 {
-		return fmt.Errorf("no kernel, memcpy or memset lies inside the window [%d,%d)", s.StartTimestamp, s.StopTimestamp)
+		return s.emptyTimingWindow()
 	}
 	sort.SliceStable(acts, func(i, j int) bool {
 		if acts[i].Start != acts[j].Start {
@@ -1611,6 +1611,14 @@ func (s *CompareSide) cutWarmup(records timeline.Records, opts gapOptions) error
 	s.WarmupNanos = steady[0].Start - s.StartTimestamp
 	s.StartTimestamp = steady[0].Start
 	return nil
+}
+
+func (s *CompareSide) emptyTimingWindow() error {
+	lo, hi := s.StartTimestamp, s.StopTimestamp
+	if s.SetAside.removedIn(s.selection()) {
+		return fmt.Errorf("no timing activity remains inside the window [%d,%d) after hardware-counter set-aside; recapture with --metrics=off for workload timing", lo, hi)
+	}
+	return fmt.Errorf("no kernel, memcpy or memset lies inside the window [%d,%d)", lo, hi)
 }
 
 func activityClass(subtype string) int {
@@ -1725,7 +1733,7 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 		}
 	}
 	if len(recs) == 0 {
-		return fmt.Errorf("no kernel, memcpy or memset lies inside the window [%d,%d)", lo, hi)
+		return s.emptyTimingWindow()
 	}
 	sort.SliceStable(recs, func(i, j int) bool {
 		if recs[i].start != recs[j].start {

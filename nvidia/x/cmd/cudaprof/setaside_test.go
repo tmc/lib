@@ -153,6 +153,34 @@ func TestCaseSetAsideUnlocated(t *testing.T) {
 	}
 }
 
+func TestCaseSetAsideEmptyPhase(t *testing.T) {
+	records := []rec{{subtype: "kernel", name: "sampled", start: 1050 * us, end: 1060 * us},
+		{subtype: "kernel", name: "kept", start: 9060 * us, end: 9070 * us}}
+	for _, tc := range []struct {
+		name       string
+		start, end uint64
+		wantHint   bool
+	}{
+		{"counter sampling removed work", 1040 * us, 1070 * us, true},
+		{"no work within set-aside range", 2000 * us, 3000 * us, false},
+		{"removed launch straddles window", 1055 * us, 1070 * us, false},
+		{"no work outside set-aside range", 9100 * us, 9200 * us, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := phaseStatus(tc.start, tc.end)
+			status["metrics"] = sampledMetrics()
+			path := writeCaseCapture(t, t.TempDir(), "empty.pprof", compareCapture(records, status))
+			var out bytes.Buffer
+			for _, warmup := range [][]string{nil, {"-warmup-ms", "0.01"}} {
+				err := runKernelsCommand(append(warmup, path), &out)
+				if err == nil || strings.Contains(err.Error(), "--metrics=off") != tc.wantHint {
+					t.Fatalf("kernels %v: err = %v, want counter hint %t", warmup, err, tc.wantHint)
+				}
+			}
+		})
+	}
+}
+
 // TestCaseSetAsideRemaining checks the warning for a capture whose sampled
 // launches were not all found.
 func TestCaseSetAsideRemaining(t *testing.T) {

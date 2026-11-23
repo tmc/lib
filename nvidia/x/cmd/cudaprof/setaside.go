@@ -39,6 +39,8 @@ type SetAside struct {
 	Incomplete bool   `json:"incomplete,omitempty"`
 
 	spans []cudaprof.Pair // disjoint, by start
+	// Keep only bounds of excluded timing records for empty-window diagnostics.
+	removed []cudaprof.Pair
 }
 
 // dropSetAside drops from acts the records a capture's sampling set aside and
@@ -87,11 +89,25 @@ func dropSetAside(m *captureMetrics, acts []timeline.Activity) ([]timeline.Activ
 			continue
 		}
 		out.Records++
+		if activityClass(a.Subtype) >= 0 && a.End >= a.Start {
+			out.removed = append(out.removed, cudaprof.Pair{Start: a.Start, End: a.End})
+		}
 		if a.Subtype == "kernel" && a.End > a.Start {
 			out.KernelNanos += a.End - a.Start
 		}
 	}
 	return kept, out, nil
+}
+
+func (s *SetAside) removedIn(sel cudaprof.WindowSelection) bool {
+	if s != nil {
+		for _, p := range s.removed {
+			if sel.Place(p.Start, p.End) == cudaprof.Inside {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // touches reports whether the record [start, end) overlaps an interval set
