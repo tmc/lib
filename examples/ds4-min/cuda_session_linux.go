@@ -370,7 +370,7 @@ func newCUDARuntimeWithOperations(path string, limit int, options cudaRuntimeOpt
 
 func (r *cudaRuntime) allocState() {
 	a, s := r.arena, &r.state
-	r.allocTokenState(a, &s.cudaTokenState, "")
+	r.allocTokenState(a, &s.cudaTokenState, "", true)
 	r.allocLayerState(a, s)
 	s.argmaxBlockVal = cuda.AllocIn[float32](a, "argmax-block-val", cudaArgmaxBlocks)
 	s.argmaxBlockIdx = cuda.AllocIn[int32](a, "argmax-block-idx", 2*cudaArgmaxBlocks)
@@ -383,7 +383,7 @@ func (r *cudaRuntime) allocState() {
 	s.routedOut, s.sharedOut = s.ffnBlocks.Slice(0, cudaWidth), s.ffnBlocks.Slice(cudaWidth, 2*cudaWidth)
 }
 
-func (r *cudaRuntime) allocTokenState(a *cuda.Arena, s *cudaTokenState, prefix string) {
+func (r *cudaRuntime) allocTokenState(a *cuda.Arena, s *cudaTokenState, prefix string, head bool) {
 	alloc := func(name string, n int) cuda.Slice[float32] { return cuda.AllocIn[float32](a, name, n) }
 	s.hc[0], s.hc[1] = alloc(prefix+"hc-a", cudaHCWidth), alloc(prefix+"hc-b", cudaHCWidth)
 	s.attnPre = alloc(prefix+"attention-pre", 2*cudaWidth)
@@ -411,8 +411,10 @@ func (r *cudaRuntime) allocTokenState(a *cuda.Arena, s *cudaTokenState, prefix s
 	s.expertGate, s.expertUp, s.expertMid = alloc("expert-gate", 6*2048), alloc("expert-up", 6*2048), alloc("expert-mid", 6*2048)
 	s.expertDown = alloc("expert-down", 6*cudaWidth)
 	s.ffnBlocks, s.ffnOut = alloc("ffn-blocks", 2*cudaWidth), alloc("ffn-output", cudaWidth)
-	s.outputMixed = alloc("output-mixed", 2*cudaWidth)
-	s.logits = alloc("logits", int(r.model.output.weight.dimensions[1]))
+	if head {
+		s.outputMixed = alloc("output-mixed", 2*cudaWidth)
+		s.logits = alloc("logits", int(r.model.output.weight.dimensions[1]))
+	}
 	s.q80Input = cuda.AllocIn[byte](a, "q80-input", 32768/32*36)
 	s.q81Input = cuda.AllocIn[byte](a, "q81-input", cudaWidth/32*36)
 	s.q81Experts = cuda.AllocIn[byte](a, "q81-experts", 6*2048/32*36)
@@ -974,21 +976,24 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 			r.failed = err
 		}
 	}()
+	if (ordered && readout == nil) || (readout != nil && !logits) {
+		return errors.New("cuda runtime: target batch readout requires logits")
+	}
 	width := r.prefillWidth()
 	switch {
-	case readout != nil && r.batch == nil:
-		// Decode after scalar prefill needs room for only the draft rows.
-		// The batch kernels use r.batch during evaluation. Return this
-		// scratch to its own slot so later prefill can allocate its full chunk.
+	case readout != nil:
+		// Prefill projects only the terminal token. Verification needs
+		// separate vocabulary storage for every draft row. The batch kernels
+		// use r.batch during evaluation, so restore prefill's slot on return.
 		width = cudaSpeculativeMaxBatch
+		if len(tokens) > width {
+			return errors.New("cuda runtime: too many rows for batch readout")
+		}
+		prefill := r.batch
 		r.batch, r.verifyBatch = r.verifyBatch, nil
 		defer func() {
-			r.verifyBatch, r.batch = r.batch, nil
+			r.verifyBatch, r.batch = r.batch, prefill
 		}()
-	case readout != nil:
-		// Verify on the existing scratch. It already has room for the
-		// bounded draft group, even when sized to a short prefill chunk.
-		width = len(r.batch.rows) + 1
 	case os.Getenv("DS4_CUDA_PREFILL_COMPACT_SCRATCH") == "1":
 		allocated := 0
 		if r.batch != nil {
@@ -997,14 +1002,11 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 		width = compactPrefillScratchWidth(len(tokens), allocated, width)
 	}
 	if err := r.ensureBatch(width, func() (*cudaBatchResources, error) {
-		return newCUDABatchResources(r, width)
+		return newCUDABatchResources(r, width, readout != nil)
 	}); err != nil {
 		return err
 	}
 	if ordered {
-		if readout == nil || !logits {
-			return errors.New("cuda exact grouped: requires complete target readout")
-		}
 		if err := r.admitExactGrouped(len(tokens), position, batchShared); err != nil {
 			return err
 		}
@@ -1135,7 +1137,7 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 	return nil
 }
 
-func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, err error) {
+func newCUDABatchResources(r *cudaRuntime, width int, readout bool) (_ *cudaBatchResources, err error) {
 	if r == nil || r.device == nil || width < 2 {
 		return nil, errors.New("cuda runtime: invalid batch allocation")
 	}
@@ -1161,7 +1163,7 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 		}
 	}()
 	for i := range b.rows {
-		r.allocTokenState(b.arena, &b.rows[i], fmt.Sprintf("batch-%d-", i))
+		r.allocTokenState(b.arena, &b.rows[i], fmt.Sprintf("batch-%d-", i), readout)
 	}
 	rawCap, maxComp := min(r.ctx, cudaRawCap), r.ctx/4+2
 	scoreStride := 64 * (rawCap + maxComp)
