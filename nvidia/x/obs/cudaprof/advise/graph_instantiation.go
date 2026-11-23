@@ -11,7 +11,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
-func auditRetainedDependencies(cap *obsprofcore.Capture, report *Report) {
+func auditRetainedTimeline(cap *obsprofcore.Capture, report *Report) {
 	journals, err := timeline.Journals(cap)
 	if err != nil {
 		return
@@ -22,6 +22,7 @@ func auditRetainedDependencies(cap *obsprofcore.Capture, report *Report) {
 	}
 	auditGraphInstantiations(report, records.GraphLifecycle)
 	auditStreamSerialization(report, records)
+	auditDeviceCopies(cap, report, records)
 }
 
 func auditGraphInstantiations(report *Report, events []timeline.GraphEvent) {

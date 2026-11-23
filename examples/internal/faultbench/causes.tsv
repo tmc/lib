@@ -11,6 +11,7 @@ advise	counter-joint-limit	-
 advise	counter-value	-
 advise	cpasync-decode-no-tma	-
 advise	cross-die-fabric	-
+advise	device-copy-only	-
 advise	dtype-mismatch	-
 advise	dtype-untyped	-
 advise	elected-bulk-copy	-

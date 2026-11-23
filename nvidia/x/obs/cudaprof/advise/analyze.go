@@ -535,7 +535,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	auditCommunication(cap, report)
 	auditFabric(cap.Files["capture-status.json"], report)
 	auditKVCache(cap, report)
-	auditRetainedDependencies(cap, report)
+	auditRetainedTimeline(cap, report)
 	auditPMSampling(cap, report)
 
 	// 8. Kernel Family Dominance Audit (Macro Architectural Bottlenecks)
