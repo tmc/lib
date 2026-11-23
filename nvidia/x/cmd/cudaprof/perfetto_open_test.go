@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -425,5 +426,80 @@ func TestPerfettoCommandLookupAndFlags(t *testing.T) {
 	}
 	if opts.outPath != "trace.pftrace" {
 		t.Errorf("outPath = %q, want trace.pftrace", opts.outPath)
+	}
+}
+
+// TestPerfettoDefaultListenerLoopbackOnly checks that, with no listen
+// address given, the server binds loopback only. It inspects the address
+// the server reports, not the configured default string.
+func TestPerfettoDefaultListenerLoopbackOnly(t *testing.T) {
+	dir := t.TempDir()
+	tracePath := filepath.Join(dir, "default.pftrace")
+	if err := os.WriteFile(tracePath, []byte("stub"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name  string
+		serve func(ctx context.Context, ready func(perfettoServerInfo)) error
+	}{
+		{"empty option", func(ctx context.Context, ready func(perfettoServerInfo)) error {
+			return servePerfettoTrace(ctx, perfettoServeOptions{
+				tracePath: tracePath,
+				noBrowser: true,
+				out:       io.Discard,
+				errOut:    io.Discard,
+				onReady:   ready,
+			})
+		}},
+		{"runPerfetto without -http", func(ctx context.Context, ready func(perfettoServerInfo)) error {
+			prev := perfettoServeReadyHook
+			perfettoServeReadyHook = ready
+			defer func() { perfettoServeReadyHook = prev }()
+			return runPerfetto(ctx, []string{"-no-browser", tracePath})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			readyCh := make(chan perfettoServerInfo, 1)
+			errCh := make(chan error, 1)
+			go func() { errCh <- tt.serve(ctx, func(i perfettoServerInfo) { readyCh <- i }) }()
+
+			var info perfettoServerInfo
+			select {
+			case info = <-readyCh:
+			case err := <-errCh:
+				t.Fatalf("server exited before ready: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for perfetto server")
+			}
+
+			host, _, err := net.SplitHostPort(info.Addr)
+			if err != nil {
+				t.Fatalf("bound address %q: %v", info.Addr, err)
+			}
+			ip := net.ParseIP(host)
+			if ip == nil {
+				t.Fatalf("bound host %q is not an IP address", host)
+			}
+			if ip.IsUnspecified() {
+				t.Errorf("bound address %q is unspecified (wildcard)", info.Addr)
+			}
+			if !ip.IsLoopback() {
+				t.Errorf("bound address %q is not loopback", info.Addr)
+			}
+
+			cancel()
+			select {
+			case err := <-errCh:
+				if err != nil {
+					t.Errorf("shutdown: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for server shutdown")
+			}
+		})
 	}
 }
