@@ -91,6 +91,8 @@ type KernelReport struct {
 	ArchBasis string `json:"arch_basis,omitempty"`
 	// Coverage says what the table does not show.
 	Coverage []string `json:"coverage,omitempty"`
+	// archNote is the coverage note about Arch; see archNote.
+	archNote string
 	// Cudaprof is the build that wrote this report. The build that made
 	// the capture, and its agent, are in Side.
 	Cudaprof buildStamp `json:"cudaprof"`
@@ -288,6 +290,7 @@ func kernelReport(cap *cudaprof.Capture, re *regexp.Regexp, opts compareOptions,
 	if r.Arch, r.ArchBasis, err = resolveArch(cap, kopts.arch); err != nil {
 		return nil, err
 	}
+	r.archNote = archNote(cap, r.Arch, r.ArchBasis)
 	if kopts.perStep != "" {
 		if r.Steps, err = countSteps(kopts.perStep, sel, inside, records); err != nil {
 			return nil, err
@@ -412,8 +415,8 @@ func (r *KernelReport) coverage(cap *cudaprof.Capture, stats []cudaprof.Stat, ou
 	if s.Selection != nil && outside > 0 {
 		notes = append(notes, fmt.Sprintf("%d device record(s) lie outside the selected window and are not counted.", outside))
 	}
-	if r.ArchBasis == "module images" {
-		notes = append(notes, fmt.Sprintf("blk/SM is computed for %s, the architecture the module images were built for; the capture does not record its device, and a later device of the family runs the same images. Name the device with -arch.", r.Arch))
+	if r.archNote != "" {
+		notes = append(notes, r.archNote)
 	}
 	if s.Memsets != nil && !*s.Memsets {
 		notes = append(notes, "memset activity was not collected; a memset reads as idle.")

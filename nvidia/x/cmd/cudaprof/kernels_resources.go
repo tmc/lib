@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -122,33 +123,59 @@ func captureArch(cap *cudaprof.Capture) string {
 	return "sm_" + major + minor
 }
 
-// imageArch returns the architecture the capture's module images were built
-// for, read from each image's ELF header, or "" when the capture holds no
-// image that records one or its images disagree. That is the architecture
-// the code was compiled for, which a later device of the same family also
-// runs: it stands in for the device only when nothing records the device.
-func imageArch(cap *cudaprof.Capture) string {
-	arch := ""
+// imageArchs returns the architectures the capture's module images were
+// built for, read from each image's ELF header, in ascending order. An image
+// that records none is left out.
+func imageArchs(cap *cudaprof.Capture) []string {
+	if cap == nil {
+		return nil
+	}
 	files := []string{cap.Code.CUBIN}
 	for _, m := range cap.Modules {
 		files = append(files, m.Code.CUBIN)
 	}
+	var sms []int
 	for _, file := range files {
 		data := cap.Files[file]
 		if len(data) == 0 {
 			continue
 		}
 		sm, err := elfinspect.Arch(bytes.NewReader(data))
-		if err != nil {
+		if err != nil || slices.Contains(sms, sm) {
 			continue
 		}
-		a := fmt.Sprintf("sm_%d", sm)
-		if arch != "" && a != arch {
-			return ""
-		}
-		arch = a
+		sms = append(sms, sm)
 	}
-	return arch
+	slices.Sort(sms)
+	archs := make([]string, len(sms))
+	for i, sm := range sms {
+		archs[i] = fmt.Sprintf("sm_%d", sm)
+	}
+	return archs
+}
+
+// imageArch returns the one architecture the capture's module images were
+// built for, or "" when no image records one or its images disagree. That
+// is the architecture the code was compiled for, which a later device of
+// the same family also runs: it stands in for the device only when nothing
+// records the device. Images that disagree stand in for none: a process
+// also loads library images built for an earlier architecture of the
+// family, and no image says which one the device is.
+func imageArch(cap *cudaprof.Capture) string {
+	if archs := imageArchs(cap); len(archs) == 1 {
+		return archs[0]
+	}
+	return ""
+}
+
+// archUnknown says why nothing names the architecture to compute a
+// capture's blocks per SM for.
+func archUnknown(cap *cudaprof.Capture) string {
+	if archs := imageArchs(cap); len(archs) > 1 {
+		return fmt.Sprintf("the capture does not record its device and its module images were built for %s, so none stands in for it; name the device with -arch",
+			strings.Join(archs[:len(archs)-1], ", ")+" and "+archs[len(archs)-1])
+	}
+	return "the capture records no device architecture; name it with -arch"
 }
 
 // resolveArch returns the architecture residency is computed for and where
@@ -173,6 +200,20 @@ func resolveArch(cap *cudaprof.Capture, flag string) (arch, basis string, err er
 		return "", "", fmt.Errorf("-arch %s: the %s say %s", flag, recordedBasis, recorded)
 	}
 	return dev.Architecture, "-arch", nil
+}
+
+// archNote returns what a report should say about the architecture its
+// blocks per SM are computed for: that module images stand in for the
+// device, or that they cannot because they disagree. It is "" when the
+// capture or a flag names the architecture, or nothing suggests one.
+func archNote(cap *cudaprof.Capture, arch, basis string) string {
+	if basis == "module images" {
+		return fmt.Sprintf("blk/SM is computed for %s, the architecture the module images were built for; the capture does not record its device, and a later device of the family runs the same images. Name the device with -arch.", arch)
+	}
+	if arch == "" && len(imageArchs(cap)) > 1 {
+		return "blk/SM is unknown: " + archUnknown(cap) + "."
+	}
+	return ""
 }
 
 // A resourceResolver joins kernels to the module images and census a report
@@ -318,7 +359,7 @@ func (r *resourceResolver) resolve(res cudaprof.Resources, id *kernelIdentity) K
 // blocks sets out's resident blocks per SM, or returns why it is unknown.
 func (r *resourceResolver) blocks(out *KernelResources, name string, elf *sass.KernelResource) string {
 	if r.arch == "" {
-		return "the capture records no device architecture; name it with -arch"
+		return archUnknown(r.cap)
 	}
 	dev, err := sass.LookupProbedDevice(r.arch)
 	if err != nil {
