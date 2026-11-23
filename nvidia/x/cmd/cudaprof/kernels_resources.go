@@ -212,14 +212,16 @@ func (r *resourceResolver) image(file string) map[string]*sass.KernelResource {
 	return m
 }
 
-// module returns the one module a kernel ran from: the module its launch
-// records number, or failing that the one module whose image defines its
-// symbol. It reports false when the records name several modules, the
-// driver's number is shared by several stored modules, or no module or
-// several define the symbol.
+// module returns the module identified by the launch records. Legacy images
+// without a driver ID can match a unique symbol when the launch records
+// agree on the module ID.
 func (r *resourceResolver) module(id *kernelIdentity) (cudaprof.CodeFiles, string, bool) {
+	driver, ok := only(id.modules)
+	if !ok {
+		return cudaprof.CodeFiles{}, "", false
+	}
 	name, oneName := only(id.names)
-	if driver, ok := only(id.modules); ok && driver != 0 {
+	if driver != 0 {
 		var found []cudaprof.Module
 		for _, m := range r.cap.Modules {
 			if m.DriverID == driver {
@@ -238,6 +240,9 @@ func (r *resourceResolver) module(id *kernelIdentity) (cudaprof.CodeFiles, strin
 	}
 	var found []cudaprof.Module
 	for _, m := range r.cap.Modules {
+		if driver != 0 && m.DriverID != 0 {
+			continue
+		}
 		if r.image(m.Code.CUBIN)[name] != nil {
 			found = append(found, m)
 		}
@@ -277,7 +282,7 @@ func (r *resourceResolver) resolve(res cudaprof.Resources, id *kernelIdentity) K
 			elf = r.image(code.CUBIN)[name]
 		}
 	}
-	if oneName {
+	if oneName && len(id.modules) == 1 {
 		if e, ok := r.census.lookup(name, r.arch); ok {
 			if !out.RegistersPerThread.Known {
 				out.RegistersPerThread = cudaprof.Resource{Value: uint32(e.registers), Known: true}

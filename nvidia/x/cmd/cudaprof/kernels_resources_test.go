@@ -144,7 +144,9 @@ func TestResolveModule(t *testing.T) {
 		{"driver id reused", &cudaprof.Capture{Files: files, Modules: []cudaprof.Module{{ID: "m1", DriverID: 7, ImageSHA256: "aa", Code: code}, {ID: "m2", DriverID: 7, ImageSHA256: "bb"}}}, id("compute", 7), "", ""},
 		{"symbol in two modules", &cudaprof.Capture{Files: files, Modules: []cudaprof.Module{{ID: "m1", ImageSHA256: "aa", Code: code}, {ID: "m2", ImageSHA256: "bb", Code: code}}}, id("compute", 0), "", ""},
 		{"symbol in no module", &cudaprof.Capture{Files: files, Code: code}, id("absent", 0), "", ""},
-		{"two modules launched", &cudaprof.Capture{Files: files, Code: code}, &kernelIdentity{names: map[string]bool{"compute": true, "compute2": true}, modules: map[uint32]bool{0: true}}, "", ""},
+		{"same symbol from two modules", &cudaprof.Capture{Files: files, Code: code}, &kernelIdentity{names: map[string]bool{"compute": true}, modules: map[uint32]bool{7: true, 8: true}}, "", ""},
+		{"different symbols", &cudaprof.Capture{Files: files, Code: code}, &kernelIdentity{names: map[string]bool{"compute": true, "compute2": true}, modules: map[uint32]bool{0: true}}, "", ""},
+		{"numbered launch with legacy image", &cudaprof.Capture{Files: files, Code: code}, id("compute", 7), sha256Hex(cubin), sha256Hex(source)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,6 +217,11 @@ func TestCensus(t *testing.T) {
 	got = newResourceResolver(cap, "sm_121", nil).resolve(none, id)
 	if got.RegistersPerThread.Known || got.SourceSHA256 != "" || got.BlocksPerSM != nil {
 		t.Errorf("without a census: %+v", got)
+	}
+	id.modules = map[uint32]bool{7: true, 8: true}
+	got = newResourceResolver(cap, "sm_121", census).resolve(none, id)
+	if got.RegistersPerThread.Known || got.SourceSHA256 != "" || got.BlocksPerSM != nil {
+		t.Errorf("census resolved a row spanning two modules: %+v", got)
 	}
 
 	if _, err := readCensus(filepath.Join(t.TempDir(), "absent")); err == nil {

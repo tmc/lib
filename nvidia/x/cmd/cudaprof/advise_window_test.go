@@ -113,3 +113,50 @@ func TestAdviseWindowCodeSize(t *testing.T) {
 		t.Errorf("got %d code-size findings, want 1", count)
 	}
 }
+
+func TestAdviseWindowCodeSizeModuleIdentity(t *testing.T) {
+	j := newCaseJournal()
+	j.moduleNode("decode", 7, 5, 1, 11, 1000*us, 20*us)
+	j.moduleNode("decode", 8, 6, 2, 12, 2000*us, 40*us)
+	j.nvtx("both", 1000*us, 2040*us)
+	j.nvtx("retained", 1000*us, 1020*us)
+	j.nvtx("unretained", 2000*us, 2040*us)
+	cap := j.capture(completeStatus())
+	cap.Files["m7.cubin"] = cubinSections(121, section{".text.decode", 4096})
+	cap.Modules = []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "m7.cubin"}}}
+	for _, tt := range []struct {
+		window string
+		timed  int64
+		code   int64
+	}{
+		{window: "both", timed: 60 * us},
+		{window: "retained", timed: 20 * us, code: 20 * us},
+		{window: "unretained", timed: 40 * us},
+	} {
+		t.Run(tt.window, func(t *testing.T) {
+			opts, err := parseAdviseArgs([]string{"-window", "nvtx:" + tt.window, "-code-size-bytes", "1024", "capture.pprof"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, err := analyzeAdviseWindow(cap, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var timed, code int64
+			for _, item := range report.Items {
+				if item.Location.Kernel != "decode" {
+					continue
+				}
+				switch item.Rule {
+				case "window-kernel":
+					timed += item.DeviceTimeNanos
+				case "code-size":
+					code += item.DeviceTimeNanos
+				}
+			}
+			if timed != tt.timed || code != tt.code {
+				t.Errorf("decode timing = %d ns, code-size attribution = %d ns; want %d ns and %d ns", timed, code, tt.timed, tt.code)
+			}
+		})
+	}
+}
