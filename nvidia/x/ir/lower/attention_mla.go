@@ -80,10 +80,24 @@ func (a MLAPagedAttention) norm() (MLAPagedAttention, error) {
 			return a, fmt.Errorf("mla paged attention %s: WGMMA requires LatentDim (%d) and RopeDim (%d) multiples of 32", a.Name, a.LatentDim, a.RopeDim)
 		}
 	}
+	if n := a.staticBytes(); n > 48<<10 {
+		return a, fmt.Errorf("mla paged attention %s: %d bytes of static shared memory for %d heads of latent %d and rope %d, want at most 48 KiB; use WGMMA or fewer heads per CTA", a.Name, n, a.NumHeads, a.LatentDim, a.RopeDim)
+	}
 	if a.Scale == 0 {
 		a.Scale = 1 / float32(math.Sqrt(float64(a.LatentDim+a.RopeDim)))
 	}
 	return a, nil
+}
+
+// staticBytes returns the static shared memory of the kernel without
+// WGMMA, which stages fp32 queries of up to 64 heads and a 16-key tile:
+// 4·(LatentDim+RopeDim)·(min(64, NumHeads)+16) bytes. The WGMMA kernel
+// uses dynamic shared memory instead.
+func (a MLAPagedAttention) staticBytes() int {
+	if a.WGMMA {
+		return 0
+	}
+	return 4 * (a.LatentDim + a.RopeDim) * (min(64, a.NumHeads) + 16)
 }
 
 // headGroups returns the number of 64-head tiles needed to cover NumHeads.

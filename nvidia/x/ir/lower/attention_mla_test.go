@@ -228,6 +228,8 @@ func TestMLAPagedAttention(t *testing.T) {
 			{Name: "mla_bad_dc", NumHeads: 8, LatentDim: 48, RopeDim: 32, PageSize: 16, MaxPages: 4, KVFP8: true, WGMMA: true},
 			{Name: "mla_wgmma_no_fp8", NumHeads: 8, LatentDim: 64, RopeDim: 32, PageSize: 16, MaxPages: 4, WGMMA: true, KVFP8: false},
 			{Name: "mla_wgmma_small_heads", NumHeads: 4, LatentDim: 64, RopeDim: 32, PageSize: 16, MaxPages: 4, WGMMA: true, KVFP8: true},
+			// DeepSeek's 512+64 at 8 heads stages 55296 bytes, above 48 KiB.
+			{Name: "mla_static_smem", NumHeads: 8, LatentDim: 512, RopeDim: 64, PageSize: 16, MaxPages: 4},
 		}
 		for _, b := range bad {
 			if _, err := b.Source(); err == nil {
