@@ -3,6 +3,7 @@ package advise
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -617,9 +618,14 @@ func extractSystemInfo(status map[string]any, cap *obsprofcore.Capture) *cudapro
 }
 
 // extractPhaseReceiptClocks returns the SM clocks a capture read at its
-// capture-range edges: at the first start edge and at the last stop edge,
-// each from the first device that reported one. A clock is zero when its
-// edge has no reading; ok reports whether either was read.
+// capture-range edges, both from one device: that device's reading at the
+// first start edge that has one and at the last stop edge that has one.
+// The device is the lowest-numbered one read at both a start and a stop
+// edge, or failing that the lowest-numbered one read at either. Two
+// devices never supply one edge each: a start from one and a stop from
+// another would show a change that happened on neither. A clock is zero
+// when its edge has no reading, and a reading of 0 MHz is none; ok reports
+// whether either was read.
 func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok bool) {
 	raw, err := json.Marshal(status["phase_receipt"])
 	if err != nil {
@@ -630,6 +636,7 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok boo
 			Edge string `json:"edge"`
 			GPU  *struct {
 				Devices []struct {
+					Index      *uint32 `json:"index"`
 					SMClockMHz *uint32 `json:"sm_clock_mhz"`
 				} `json:"devices"`
 			} `json:"gpu"`
@@ -638,25 +645,50 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok boo
 	if json.Unmarshal(raw, &receipt) != nil {
 		return 0, 0, false
 	}
-	haveStart := false
+	type clocks struct{ start, end uint32 }
+	devices := make(map[uint32]*clocks)
 	for _, e := range receipt.Edges {
-		if e.GPU == nil || e.Edge == "start" && haveStart {
+		if e.GPU == nil {
 			continue
 		}
-		for _, d := range e.GPU.Devices {
-			if d.SMClockMHz == nil {
+		for i, d := range e.GPU.Devices {
+			if d.SMClockMHz == nil || *d.SMClockMHz == 0 {
 				continue
+			}
+			index := uint32(i)
+			if d.Index != nil {
+				index = *d.Index
+			}
+			c := devices[index]
+			if c == nil {
+				c = new(clocks)
+				devices[index] = c
 			}
 			switch e.Edge {
 			case "start":
-				start, haveStart = *d.SMClockMHz, true
+				if c.start == 0 {
+					c.start = *d.SMClockMHz
+				}
 			case "stop":
-				end = *d.SMClockMHz
+				c.end = *d.SMClockMHz
 			}
-			break
 		}
 	}
-	return start, end, start != 0 || end != 0
+	var chosen *clocks
+	for _, index := range slices.Sorted(maps.Keys(devices)) {
+		c := devices[index]
+		if c.start != 0 && c.end != 0 {
+			chosen = c
+			break
+		}
+		if chosen == nil && (c.start != 0 || c.end != 0) {
+			chosen = c
+		}
+	}
+	if chosen == nil {
+		return 0, 0, false
+	}
+	return chosen.start, chosen.end, true
 }
 
 func extractGPUTelemetryClocks(status map[string]any) (startMHz, endMHz, maxMHz uint32, throttleMask uint64, ok bool) {

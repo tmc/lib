@@ -64,6 +64,28 @@ func TestValidityEdgeClocks(t *testing.T) {
 			{"edge":"start","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}},{"index":1,"sm_clock_mhz":2000}]}},
 			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}},{"index":1,"sm_clock_mhz":1900}]}}`), 2000, 1900,
 			"start=2000MHz end=1900MHz"},
+		// Device 0 is read at the start edge only. Its start beside
+		// device 1's stop would be a fall that neither device had.
+		{"both edges from one device", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400},{"index":1,"sm_clock_mhz":310}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"unknown error"}},{"index":1,"sm_clock_mhz":300}]}}`), 310, 300,
+			"start=310MHz end=300MHz"},
+		{"lowest device read at both edges", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400},{"index":1,"sm_clock_mhz":1000}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300},{"index":1,"sm_clock_mhz":900}]}}`), 2400, 2300,
+			"start=2400MHz end=2300MHz"},
+		{"devices matched by index", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":1,"sm_clock_mhz":1000},{"index":0,"sm_clock_mhz":2400}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300},{"index":1,"sm_clock_mhz":900}]}}`), 2400, 2300,
+			"start=2400MHz end=2300MHz"},
+		{"no device read at both edges", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400},{"index":1,"errors":{"sm_clock_mhz":"unknown error"}}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"unknown error"}},{"index":1,"sm_clock_mhz":300}]}}`), 2400, 0,
+			"start=2400MHz end=unrecorded "},
+		{"reading of 0 MHz", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":0}]}}`), 2411, 0,
+			"start=2411MHz end=unrecorded "},
 		{"stop edge unread", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
 			{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}`), 2411, 0,
