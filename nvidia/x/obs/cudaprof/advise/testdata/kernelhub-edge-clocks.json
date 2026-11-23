@@ -1,0 +1,79 @@
+{
+  "status": {
+    "phase_receipt": {
+      "status": "MEASURED",
+      "api": "cuProfilerStart",
+      "start_timestamp": 3437560923855848,
+      "stop_timestamp": 3437561025107189,
+      "duration_nanos": 101251341,
+      "kernel_count": 50,
+      "kernel_nanos": 97850260,
+      "device_busy_nanos": 97850260,
+      "device_idle_nanos": 3401081,
+      "device_idle_status": "MEASURED",
+      "edges": [
+        {
+          "sequence": 11,
+          "timestamp": 3437560923855848,
+          "edge": "start",
+          "api": "cuProfilerStart",
+          "index": 0,
+          "toggle_failures": 0,
+          "gpu": {
+            "timestamp_domain": "CLOCK_MONOTONIC",
+            "sensor_observation": "unavailable: NVML readings have no sensor observation timestamp",
+            "sensor_refresh": "unmeasured: polling cadence is not sensor refresh cadence",
+            "requested_poll_nanos": 1000000,
+            "observed_poll_gap_nanos": 3485715,
+            "sampled_at": 3437560924164648,
+            "lag_nanos": 308800,
+            "read_nanos": 74816,
+            "devices": [
+              {
+                "index": 0,
+                "name": "NVIDIA GB10",
+                "sm_clock_mhz": 2411,
+                "temperature_c": 60,
+                "power_mw": 14109,
+                "errors": {
+                  "mem_clock_mhz": "nvmlDeviceGetClockInfo: nvidia-ml: Not Supported (3)"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "sequence": 116,
+          "timestamp": 3437561025107189,
+          "edge": "stop",
+          "api": "cuProfilerStop",
+          "index": 0,
+          "toggle_failures": 0,
+          "flush_nanos": 493488,
+          "gpu": {
+            "timestamp_domain": "CLOCK_MONOTONIC",
+            "sensor_observation": "unavailable: NVML readings have no sensor observation timestamp",
+            "sensor_refresh": "unmeasured: polling cadence is not sensor refresh cadence",
+            "requested_poll_nanos": 1000000,
+            "observed_poll_gap_nanos": 1092913,
+            "sampled_at": 3437561026915766,
+            "lag_nanos": 1808577,
+            "read_nanos": 50736,
+            "devices": [
+              {
+                "index": 0,
+                "name": "NVIDIA GB10",
+                "sm_clock_mhz": 2411,
+                "temperature_c": 60,
+                "power_mw": 14109,
+                "errors": {
+                  "mem_clock_mhz": "nvmlDeviceGetClockInfo: nvidia-ml: Not Supported (3)"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

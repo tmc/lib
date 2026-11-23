@@ -47,7 +47,8 @@ type ValidityContention struct {
 }
 
 // ValidityClockThrottle reports start/end SM clocks and NVML power/thermal
-// throttle status from SystemInfo.
+// throttle status from SystemInfo, or failing that the SM clocks read at
+// the capture-range edges. A clock of zero was not recorded.
 type ValidityClockThrottle struct {
 	StartSMClockMHz        uint32 `json:"start_sm_clock_mhz"`
 	EndSMClockMHz          uint32 `json:"end_sm_clock_mhz"`
@@ -343,10 +344,17 @@ func (v Validity) Normalized() Validity {
 		if out.ClockThrottle.SwPowerCap || out.ClockThrottle.HwThermalSlowdown || out.ClockThrottle.ThrottleReasonsBitmask != 0 {
 			throttleState = fmt.Sprintf("throttled mask=0x%x", out.ClockThrottle.ThrottleReasonsBitmask)
 		}
+		// A clock read at one edge only leaves the other unrecorded, not 0 MHz.
+		clock := func(mhz, other uint32) string {
+			if mhz == 0 && other != 0 {
+				return "unrecorded"
+			}
+			return fmt.Sprintf("%dMHz", mhz)
+		}
 		out.ClockThrottle.Status = fmt.Sprintf(
-			"start=%dMHz end=%dMHz SwPowerCap=%v HwThermalSlowdown=%v (%s)",
-			out.ClockThrottle.StartSMClockMHz,
-			out.ClockThrottle.EndSMClockMHz,
+			"start=%s end=%s SwPowerCap=%v HwThermalSlowdown=%v (%s)",
+			clock(out.ClockThrottle.StartSMClockMHz, out.ClockThrottle.EndSMClockMHz),
+			clock(out.ClockThrottle.EndSMClockMHz, out.ClockThrottle.StartSMClockMHz),
 			out.ClockThrottle.SwPowerCap,
 			out.ClockThrottle.HwThermalSlowdown,
 			throttleState,
@@ -608,6 +616,49 @@ func extractSystemInfo(status map[string]any, cap *obsprofcore.Capture) *cudapro
 	return nil
 }
 
+// extractPhaseReceiptClocks returns the SM clocks a capture read at its
+// capture-range edges: at the first start edge and at the last stop edge,
+// each from the first device that reported one. A clock is zero when its
+// edge has no reading; ok reports whether either was read.
+func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok bool) {
+	raw, err := json.Marshal(status["phase_receipt"])
+	if err != nil {
+		return 0, 0, false
+	}
+	var receipt struct {
+		Edges []struct {
+			Edge string `json:"edge"`
+			GPU  *struct {
+				Devices []struct {
+					SMClockMHz *uint32 `json:"sm_clock_mhz"`
+				} `json:"devices"`
+			} `json:"gpu"`
+		} `json:"edges"`
+	}
+	if json.Unmarshal(raw, &receipt) != nil {
+		return 0, 0, false
+	}
+	haveStart := false
+	for _, e := range receipt.Edges {
+		if e.GPU == nil || e.Edge == "start" && haveStart {
+			continue
+		}
+		for _, d := range e.GPU.Devices {
+			if d.SMClockMHz == nil {
+				continue
+			}
+			switch e.Edge {
+			case "start":
+				start, haveStart = *d.SMClockMHz, true
+			case "stop":
+				end = *d.SMClockMHz
+			}
+			break
+		}
+	}
+	return start, end, start != 0 || end != 0
+}
+
 func extractGPUTelemetryClocks(status map[string]any) (startMHz, endMHz, maxMHz uint32, throttleMask uint64, ok bool) {
 	extractFrom := func(raw any) bool {
 		gt, ok := raw.(map[string]any)
@@ -649,26 +700,4 @@ func extractGPUTelemetryClocks(status map[string]any) (startMHz, endMHz, maxMHz 
 		return startMHz, endMHz, maxMHz, throttleMask, true
 	}
 	return 0, 0, 0, 0, false
-}
-
-func extractPhaseReceiptClocks(status map[string]any) (uint32, uint32, bool) {
-	pr, ok := status["phase_receipt"].(map[string]any)
-	if !ok {
-		return 0, 0, false
-	}
-	var startMHz, endMHz uint32
-	if sc, ok := pr["start_clocks"].(map[string]any); ok {
-		if v, ok := sc["sm_mhz"].(float64); ok {
-			startMHz = uint32(v)
-		}
-	}
-	if ec, ok := pr["end_clocks"].(map[string]any); ok {
-		if v, ok := ec["sm_mhz"].(float64); ok {
-			endMHz = uint32(v)
-		}
-	}
-	if startMHz == 0 && endMHz == 0 {
-		return 0, 0, false
-	}
-	return startMHz, endMHz, true
 }

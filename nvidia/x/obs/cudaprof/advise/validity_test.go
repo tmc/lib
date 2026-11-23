@@ -1,8 +1,11 @@
 package advise
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
 func TestValidityClockTelemetry(t *testing.T) {
@@ -25,6 +28,62 @@ func TestValidityClockTelemetry(t *testing.T) {
 	}
 	if got := BuildValidity().ClockThrottle.Status; !strings.HasSuffix(got, "(telemetry unavailable)") {
 		t.Fatalf("capture without clock evidence reported %q", got)
+	}
+}
+
+// TestValidityEdgeClocks checks that the SM clocks a capture reads at its
+// capture-range edges reach the validity block. The file is the phase
+// receipt of a capture of a Kernel Hub kernel on a GB10, less its device UUID.
+func TestValidityEdgeClocks(t *testing.T) {
+	recorded, err := os.ReadFile("testdata/kernelhub-edge-clocks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges := func(edges string) []byte {
+		return []byte(`{"status":{"phase_receipt":{"edges":[` + edges + `]}}}`)
+	}
+	tests := []struct {
+		name       string
+		status     []byte
+		start, end uint32
+		want       string
+	}{
+		{"recorded capture", recorded, 2411, 2411,
+			"start=2411MHz end=2411MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"clock fell", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":1800}]}}`), 2411, 1800,
+			"start=2411MHz end=1800MHz"},
+		{"first start and last stop", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300}]}},
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2200}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2100}]}}`), 2400, 2100,
+			"start=2400MHz end=2100MHz"},
+		{"first device that reports", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}},{"index":1,"sm_clock_mhz":2000}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}},{"index":1,"sm_clock_mhz":1900}]}}`), 2000, 1900,
+			"start=2000MHz end=1900MHz"},
+		{"stop edge unread", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
+			{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}`), 2411, 0,
+			"start=2411MHz end=unrecorded "},
+		{"no reading", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}}]}},
+			{"edge":"stop"}`), 0, 0,
+			"(telemetry unavailable)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := &obsprofcore.Capture{Files: map[string][]byte{"capture-status.json": tt.status}}
+			got := BuildValidity(cap).ClockThrottle
+			if got.StartSMClockMHz != tt.start || got.EndSMClockMHz != tt.end {
+				t.Errorf("clocks = %d, %d MHz, want %d, %d", got.StartSMClockMHz, got.EndSMClockMHz, tt.start, tt.end)
+			}
+			if !strings.Contains(got.Status, tt.want) {
+				t.Errorf("status = %q, want it to contain %q", got.Status, tt.want)
+			}
+		})
 	}
 }
 
