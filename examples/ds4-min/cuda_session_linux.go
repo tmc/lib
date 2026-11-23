@@ -523,7 +523,7 @@ func (r *cudaRuntime) Reset() error {
 		if batch == nil {
 			continue
 		}
-		if err := batch.resetAllowedRows(); err != nil {
+		if err := r.resetBatchAllowedRows(batch); err != nil {
 			return err
 		}
 		if err := batch.destroyGraphs(); err != nil {
@@ -1332,7 +1332,7 @@ func newCUDABatchResources(r *cudaRuntime, width int, readout bool) (_ *cudaBatc
 			}
 		}
 	}
-	if err := b.resetAllowedRows(); err != nil {
+	if err := r.resetBatchAllowedRows(b); err != nil {
 		return nil, err
 	}
 	b.dense.d2rLayer = -1
@@ -1382,13 +1382,17 @@ func newCUDABatchResources(r *cudaRuntime, width int, readout bool) (_ *cudaBatc
 	return b, nil
 }
 
-func (b *cudaBatchResources) resetAllowedRows() error {
-	allowed := make([]uint32, b.rowMasks.Len())
-	for i := range allowed {
-		allowed[i] = 1
+func (r *cudaRuntime) resetBatchAllowedRows(b *cudaBatchResources) error {
+	stream := r.stream()
+	if err := r.withContext(func() error {
+		return stream.WithHandle(func(h driver.Stream) error {
+			return b.rowMasks.Ptr().MemsetD32Async(1, uint(b.rowMasks.Len()), h)
+		})
+	}); err != nil {
+		return fmt.Errorf("cuda runtime: fill batch masks: %w", err)
 	}
-	if err := b.rowMasks.CopyFromHost(allowed); err != nil {
-		return fmt.Errorf("cuda runtime: initialize batch masks: %w", err)
+	if err := syncStream(stream); err != nil {
+		return fmt.Errorf("cuda runtime: synchronize batch masks: %w", err)
 	}
 	return nil
 }
