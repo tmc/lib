@@ -131,13 +131,15 @@ func TestHazardFences(t *testing.T) {
 		{
 			// Thread 32's acquire orders its plain reset after thread 0's
 			// flag, so the reset races nothing; thread 96 then sets the flag
-			// with no fence, and thread 64 observes only that.
+			// with no fence, and thread 64 observes only that. Thread 64
+			// first touches the flag after step 2: an earlier poll could
+			// observe thread 0's write, which the fence would rightly join.
 			name: "race-free plain reset of a global flag",
 			body: `
     if (t == 0) { s[3] = 1.0f; __threadfence(); atomicExch(&g[0], 1u); }
     if (t == 32) { SPIN(atomicAdd(&g[0], 0u) == 1); __threadfence(); g[0] = 0; step.store(1); }
-    if (t == 96) { AFTER(1); atomicExch(&g[0], 2u); }
-    if (t == 64) { SPIN(atomicAdd(&g[0], 0u) == 2); __threadfence(); out[0] = s[3]; }`,
+    if (t == 96) { AFTER(1); atomicExch(&g[0], 2u); step.store(2); }
+    if (t == 64) { AFTER(2); SPIN(atomicAdd(&g[0], 0u) == 2); __threadfence(); out[0] = s[3]; }`,
 			race:    true,
 			rawOnly: true,
 		},
