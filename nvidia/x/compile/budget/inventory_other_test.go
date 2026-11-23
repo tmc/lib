@@ -1033,6 +1033,7 @@ var miscSites = map[string]site{
 	"nvidia/x/fabric/ncclx/dedup_source.go":             {n: 1, units: []string{"moonep/dedup_expand", "moonep/dedup_expert", "moonep/dedup_reduce", "moonep/dedup_combine"}},
 	"nvidia/x/nn/quant/cuda.go":                         {n: 2, units: []string{"mxfp4/kernels"}},
 	"nvidia/x/nn/quant/nvfp4_mma.go":                    {n: 2, units: []string{"mxfp4/nvfp4_gemv"}}, // one is in the doc comment
+	"nvidia/x/nn/attn/residual_rmsnorm.go":              {n: 5, skip: "not built by any non-test code path: residual_rmsnorm sources are compiled only by residual_rmsnorm_native_test.go and the standalone example CLI examples/nvidia/rmsnorm-roofline"},
 	"nvidia/x/nn/attnres/ordered.cu":                    {n: 1, skip: "not built by any non-test code path: Ordered2304Source has no in-tree compiler caller; Ordered2304.Launch accepts a caller-loaded kernel"},
 	"nvidia/x/nn/moe/mxfp8gemm/gemm.go":                 {n: 1, skip: "not built by any non-test code path: GroupedGEMM.Source has no caller outside mxfp8gemm's tests, which check its budget against their own census (x/nn/moe/mxfp8gemm/testdata/census, nvcc 13.0.88)"},
 	"nvidia/x/fabric/ncclx/internal/ginprobe/kernel.go": {n: 1, skip: "test-only: internal/ginprobe is imported only by nccldev/gin_native_test.go, which compiles and links it against NCCL's nccldev.h"},
