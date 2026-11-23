@@ -93,6 +93,10 @@ func TestValidityEdgeClocks(t *testing.T) {
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
 			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":0}]}}`), 2411, 0, "0",
 			"start=2411MHz end=unrecorded "},
+		{"only readings of 0 MHz", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"name":"NVIDIA GB10","sm_clock_mhz":0}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"name":"NVIDIA GB10","sm_clock_mhz":0}]}}`), 0, 0, "",
+			"SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)"},
 		{"stop edge unread", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
 			{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}`), 2411, 0, "0",
