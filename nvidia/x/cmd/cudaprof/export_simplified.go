@@ -34,17 +34,20 @@ const (
 	simplifiedTrackFindings    = "0. Diagnostic Findings"
 	simplifiedTrackNVTX        = "1. Consolidated NVTX"
 	simplifiedTrackGoHost      = "2. Go Host / Stacks"
+	simplifiedTrackPythonHost  = "2. Host · Python"
 	simplifiedTrackIdleCanyons = "3. GPU Idle Canyons (>= 1 ms)"
 	simplifiedTrackOpRollup    = "4. Coalesced Op/Family Rollup"
 	simplifiedTrackBlockingAPI = "5. Blocking Host APIs (>= 1 ms)"
 	simplifiedTrackSyncMemcpy  = "6. Sync & Memcpy"
 )
 
-// goAttribution holds resolved Go host attribution for a record or kernel.
+// goAttribution holds resolved Go or Python host attribution for a record or kernel.
 type goAttribution struct {
+	Lang       string // "go" (default) or "python"
+	Category   string // optional Python host category (e.g. Scheduler, Tokenizer, ZMQ/IPC)
 	Func       string
 	FileLine   string
-	Provenance string // "dynamic_stack", "dynamic_external_stack", "dynamic_trace", "go_cpu_pprof", "static_callgraph", "static_callgraph_ambiguous"
+	Provenance string // "dynamic_stack", "dynamic_external_stack", "dynamic_trace", "wall_stack_snapshot", "go_cpu_pprof", "static_callgraph", "static_callgraph_ambiguous"
 	Candidates []string
 	Stack      []string
 }
@@ -53,22 +56,37 @@ func (a goAttribution) valid() bool {
 	return a.Func != "" || a.FileLine != ""
 }
 
+func (a goAttribution) isPython() bool {
+	if a.Lang == "python" {
+		return true
+	}
+	file, _ := splitFileLine(a.FileLine)
+	return isPythonFile(file)
+}
+
 func (a goAttribution) annotations() []perfetto.DebugAnnotation {
 	if !a.valid() {
 		return nil
 	}
+	prefix := "go"
+	if a.isPython() {
+		prefix = "python"
+	}
 	var out []perfetto.DebugAnnotation
 	if a.Func != "" {
-		out = append(out, perfetto.NewStringAnnotation("go.func", a.Func))
+		out = append(out, perfetto.NewStringAnnotation(prefix+".func", a.Func))
 	}
 	if a.FileLine != "" {
-		out = append(out, perfetto.NewStringAnnotation("go.file_line", a.FileLine))
+		out = append(out, perfetto.NewStringAnnotation(prefix+".file_line", a.FileLine))
 	}
 	if a.Provenance != "" {
-		out = append(out, perfetto.NewStringAnnotation("go.provenance", a.Provenance))
+		out = append(out, perfetto.NewStringAnnotation(prefix+".provenance", a.Provenance))
+	}
+	if a.Category != "" {
+		out = append(out, perfetto.NewStringAnnotation(prefix+".category", a.Category))
 	}
 	if len(a.Candidates) > 0 {
-		out = append(out, perfetto.NewStringAnnotation("go.candidates", strings.Join(a.Candidates, ", ")))
+		out = append(out, perfetto.NewStringAnnotation(prefix+".candidates", strings.Join(a.Candidates, ", ")))
 	}
 	return out
 }
@@ -124,11 +142,14 @@ type simplifiedSyncBurst struct {
 }
 
 type simplifiedGoSpan struct {
-	label      string
-	start, end uint64
-	attr       goAttribution
-	instant    bool
-	extra      []perfetto.DebugAnnotation
+	label       string
+	start, end  uint64
+	attr        goAttribution
+	instant     bool
+	pid         uint32
+	tid         uint32
+	processRole string
+	extra       []perfetto.DebugAnnotation
 }
 
 type simplifiedCPUHotspot struct {
@@ -169,6 +190,7 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 	recordGoAttr := resolveSimplifiedRecordGoAttribution(records, extStacks, staticSites)
 
 	// 2. Partition records into NVTX, GPU compute, sync/memcpy, blocking host APIs, and stack samples.
+	pidSignals := newProcessSignalSet()
 	var (
 		nvtxRecs       []traceRecord
 		computeRecs    []indexedTraceRecord
@@ -186,13 +208,20 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 		if r.rec.End > totalSpanEnd {
 			totalSpanEnd = r.rec.End
 		}
+		if r.stack != nil {
+			pidSignals.addStackRecord(*r.stack)
+		}
 		switch r.kind {
 		case trackNVTX:
 			nvtxRecs = append(nvtxRecs, r)
 		case trackStackSample:
 			stackSamples = append(stackSamples, r)
+			if r.sample != nil {
+				pidSignals.addSample(*r.sample)
+			}
 		case trackHost:
 			if r.rec.Kind == cupti.ActivityKindDriver || r.rec.Kind == cupti.ActivityKindRuntime {
+				pidSignals.markCUDA(r.rec.ProcessID)
 				allHostAPIs = append(allHostAPIs, r)
 				if r.rec.End >= r.rec.Start && r.rec.End-r.rec.Start >= simplifiedBlockingThresholdNs {
 					blockingAPIs = append(blockingAPIs, indexedTraceRecord{idx: i, tr: r})
@@ -215,6 +244,16 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 		}
 	}
 
+	// Collect Python wall samples from both verified trackStackSample records
+	// and directly from stacks-python-wall-*.jsonl (so multi-process SGLang
+	// scheduler/tokenizer PIDs without a CUPTI journal still align above idle canyons).
+	pyWallSamples := collectSimplifiedPythonWallSamples(cap, stackSamples, origin)
+	for _, s := range pyWallSamples {
+		pidSignals.addSample(s)
+	}
+	procMap := pidSignals.resolve()
+	processes := sortedProcessInfos(procMap)
+
 	// 3. Compute merged GPU active intervals and >= 1 ms GPU idle canyons.
 	mergedActive, activeNs := mergeSimplifiedIntervals(activeRecs)
 	var spanStart, spanEnd uint64
@@ -234,14 +273,16 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 		idleNs = spanNs - activeNs
 	}
 
-	idleGaps := computeSimplifiedIdleGaps(mergedActive, computeRecs, syncRecs, allHostAPIs, blockingAPIs, recordGoAttr)
+	// 4. Build Go and Python host spans before idle gap attribution so Python
+	//    wall-clock spans can annotate overlapping GPU idle canyons.
+	goSpans := buildSimplifiedGoHostSpans(records, recordGoAttr, stackSamples, cpuHotspots, staticSites, origin)
+	pySpans := buildSimplifiedPythonHostSpans(records, recordGoAttr, pyWallSamples, procMap, origin)
 
-	// 4. Coalesce compute kernels by op family, and sync/memcpy bursts.
+	idleGaps := computeSimplifiedIdleGaps(mergedActive, computeRecs, syncRecs, allHostAPIs, blockingAPIs, recordGoAttr, pySpans)
+
+	// 5. Coalesce compute kernels by op family, and sync/memcpy bursts.
 	opBursts, familyTotals := coalesceSimplifiedOpBursts(computeRecs, recordGoAttr)
 	syncBursts := coalesceSimplifiedSyncMemcpy(syncRecs, memcpyRecs)
-
-	// 5. Build Go Host / Stacks spans (if any Go stack/pprof/src data is present).
-	goSpans := buildSimplifiedGoHostSpans(records, recordGoAttr, stackSamples, cpuHotspots, staticSites, origin)
 
 	// 6. Precompute exact CorrelationID flow IDs linking blocking host APIs to GPU ops/sync/memcpy.
 	flowByCorr := make(map[uint32]uint64)
@@ -286,22 +327,27 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 	if err != nil {
 		return 0, err
 	}
-	if err := writeSimplifiedFindingsTrack(pw, findingsUUID, origin, spanStart, spanEnd, spanNs, activeNs, idleNs, totalComputeNs, idleGaps, familyTotals, identity, status); err != nil {
+	if err := writeSimplifiedFindingsTrack(pw, findingsUUID, origin, spanStart, spanEnd, spanNs, activeNs, idleNs, totalComputeNs, idleGaps, familyTotals, processes, identity, status); err != nil {
 		return int(nextUUID), err
 	}
 
 	// Track 1: Consolidated NVTX.
-	if _, err := writeSimplifiedNVTXTracks(pw, allocTrack, nvtxRecs, origin); err != nil {
+	if _, err := writeSimplifiedNVTXTracks(pw, allocTrack, nvtxRecs, procMap, origin); err != nil {
 		return int(nextUUID), err
 	}
 
-	// Track 2: Go Host / Stacks (only when Go host attribution data is present).
+	// Track 2: Go Host / Stacks and/or Host · Python (aligned directly above GPU Idle Canyons).
 	if len(goSpans) > 0 {
 		goUUID, err := allocTrack(simplifiedTrackGoHost)
 		if err != nil {
 			return int(nextUUID), err
 		}
 		if err := writeSimplifiedGoHostTrack(pw, goUUID, goSpans, origin); err != nil {
+			return int(nextUUID), err
+		}
+	}
+	if len(pySpans) > 0 {
+		if err := writeSimplifiedPythonHostTracks(pw, allocTrack, pySpans, processes, origin); err != nil {
 			return int(nextUUID), err
 		}
 	}
@@ -325,7 +371,7 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 	}
 
 	// Track 5: Blocking Host APIs (>= 1 ms).
-	if err := writeSimplifiedBlockingAPITracks(pw, allocTrack, blockingAPIs, recordGoAttr, origin, flowByCorr, validFlowIDs); err != nil {
+	if err := writeSimplifiedBlockingAPITracks(pw, allocTrack, blockingAPIs, recordGoAttr, procMap, origin, flowByCorr, validFlowIDs); err != nil {
 		return int(nextUUID), err
 	}
 
@@ -375,6 +421,7 @@ func writeSimplifiedFindingsTrack(
 	trackUUID, origin, spanStart, spanEnd, spanNs, activeNs, idleNs, totalComputeNs uint64,
 	idleGaps []simplifiedIdleGap,
 	familyTotals []familyTotal,
+	processes []hostProcessInfo,
 	identity traceExportIdentity,
 	status captureResult,
 ) error {
@@ -427,6 +474,23 @@ func writeSimplifiedFindingsTrack(
 			label = fmt.Sprintf("Go binary: %s (%s, %s)", g.MainModule, g.GoVersion, rev)
 		}
 		if err := pw.WriteFlowInstant(trackUUID, 0, label, "finding_go_identity", goArgs, nil, nil); err != nil {
+			return err
+		}
+	}
+
+	// Multi-process topology summary (e.g. SGLang Tokenizer / Scheduler / GPU Worker PIDs).
+	if len(processes) > 1 {
+		parts := make([]string, 0, len(processes))
+		for _, p := range processes {
+			parts = append(parts, fmt.Sprintf("%s (PID %d)", p.Role, p.PID))
+		}
+		procLabel := "Multi-process: " + strings.Join(parts, ", ")
+		procArgs := []perfetto.DebugAnnotation{
+			perfetto.NewStringAnnotation("finding_kind", "process_topology"),
+			perfetto.NewIntAnnotation("process_count", int64(len(processes))),
+			perfetto.NewStringAnnotation("processes", strings.Join(parts, "; ")),
+		}
+		if err := pw.WriteFlowInstant(trackUUID, 0, procLabel, "finding_process_topology", procArgs, nil, nil); err != nil {
 			return err
 		}
 	}
@@ -499,7 +563,7 @@ func writeSimplifiedFindingsTrack(
 // ---------------------------------------------------------------------------
 // Track 1: Consolidated NVTX
 
-func writeSimplifiedNVTXTracks(pw *perfetto.Writer, allocTrack func(string) (uint64, error), nvtxRecs []traceRecord, origin uint64) (int, error) {
+func writeSimplifiedNVTXTracks(pw *perfetto.Writer, allocTrack func(string) (uint64, error), nvtxRecs []traceRecord, procMap map[uint32]hostProcessInfo, origin uint64) (int, error) {
 	mainUUID, err := allocTrack(simplifiedTrackNVTX)
 	if err != nil {
 		return 0, err
@@ -605,6 +669,9 @@ func writeSimplifiedNVTXTracks(pw *perfetto.Writer, allocTrack func(string) (uin
 			args := []perfetto.DebugAnnotation{
 				perfetto.NewUintAnnotation("process_id", uint64(op.rec.rec.ProcessID)),
 				perfetto.NewUintAnnotation("thread_id", uint64(op.rec.rec.ThreadID)),
+			}
+			if p, ok := procMap[op.rec.rec.ProcessID]; ok && p.Role != "" {
+				args = append(args, perfetto.NewStringAnnotation("process_role", p.Role))
 			}
 			if err := pw.WriteSliceBeginWithAnnotations(lane.uuid, op.ts-origin, op.rec.rec.Name, "nvtx", args, nil); err != nil {
 				return len(lanes), err
@@ -956,7 +1023,7 @@ func resolveSimplifiedRecordGoAttribution(records []traceRecord, extStacks exter
 	corrAttr := make(map[uint32]goAttribution)
 	for i, r := range records {
 		if r.stack != nil && len(r.stack.Frames) > 0 {
-			attr := pickStackRecordFrame(r.stack.Frames, "dynamic_stack")
+			attr := pickStackRecordFrame(r.stack.Frames, r.stack.Language, "dynamic_stack")
 			if attr.valid() {
 				out[i] = attr
 				if r.rec.CorrelationID != 0 {
@@ -1023,7 +1090,7 @@ func buildSimplifiedGoHostSpans(
 	var dynamicSpans []rawSpan
 	for i, r := range records {
 		attr, ok := recordGoAttr[i]
-		if !ok || (attr.Provenance != "dynamic_stack" && attr.Provenance != "dynamic_external_stack") {
+		if !ok || attr.isPython() || (attr.Provenance != "dynamic_stack" && attr.Provenance != "dynamic_external_stack") {
 			continue
 		}
 		if r.rec.End <= r.rec.Start {
@@ -1054,16 +1121,16 @@ func buildSimplifiedGoHostSpans(
 		})
 	}
 
-	// 2. Stack samples (from stacks-go-*.trace / wall sampler), rolled up by leaf frame.
+	// 2. Stack samples (from stacks-go-*.trace), rolled up by leaf frame (Python wall samples go to Host · Python).
 	if len(stackSamples) > 0 {
 		sorted := append([]traceRecord(nil), stackSamples...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i].rec.Start < sorted[j].rec.Start })
 		for _, s := range sorted {
-			if s.sample == nil {
+			if s.sample == nil || s.sample.Language == "python" {
 				continue
 			}
-			attr := pickStackRecordFrame(s.sample.Frames, "dynamic_trace")
-			if !attr.valid() {
+			attr := pickStackRecordFrame(s.sample.Frames, s.sample.Language, "dynamic_trace")
+			if !attr.valid() || attr.isPython() {
 				continue
 			}
 			label := attr.Func
@@ -1154,8 +1221,314 @@ func writeSimplifiedGoHostTrack(pw *perfetto.Writer, trackUUID uint64, spans []s
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// Track 3: GPU Idle Canyons (>= 1 ms)
+// collectSimplifiedPythonWallSamples gathers Python wall-clock samples from
+// both already-attached trackStackSample records and directly from any
+// stacks-python-wall-*.jsonl attachments (so multi-process SGLang scheduler
+// and tokenizer PIDs without CUPTI journals are still aligned above GPU idle
+// canyons).
+func collectSimplifiedPythonWallSamples(cap *cudaprof.Capture, stackSamples []traceRecord, origin uint64) []cudaprof.StackSample {
+	type sampleKey struct {
+		pid  int
+		tid  uint64
+		time uint64
+	}
+	seen := make(map[sampleKey]bool)
+	var out []cudaprof.StackSample
+	for _, r := range stackSamples {
+		if r.sample == nil || r.sample.Language != "python" || len(r.sample.Frames) == 0 || r.sample.Time == 0 {
+			continue
+		}
+		k := sampleKey{pid: r.sample.PID, tid: r.sample.TID, time: r.sample.Time}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, *r.sample)
+	}
+	for _, s := range readPythonWallSamples(cap) {
+		if s.Time < origin {
+			continue
+		}
+		k := sampleKey{pid: s.PID, tid: s.TID, time: s.Time}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+func buildSimplifiedPythonHostSpans(
+	records []traceRecord,
+	recordAttr map[int]goAttribution,
+	pyWallSamples []cudaprof.StackSample,
+	procMap map[uint32]hostProcessInfo,
+	origin uint64,
+) []simplifiedGoSpan {
+	var spans []simplifiedGoSpan
+
+	// 1. Dynamic Python launch/scope spans from stacks-python-*.jsonl or external-stacks.
+	type rawPySpan struct {
+		start, end uint64
+		pid, tid   uint32
+		attr       goAttribution
+	}
+	var launchSpans []rawPySpan
+	for i, r := range records {
+		attr, ok := recordAttr[i]
+		if !ok || !attr.isPython() {
+			continue
+		}
+		if r.rec.End <= r.rec.Start {
+			continue
+		}
+		pid := r.rec.ProcessID
+		if pid == 0 && r.process != 0 {
+			pid = uint32(r.process)
+		}
+		launchSpans = append(launchSpans, rawPySpan{
+			start: r.rec.Start,
+			end:   r.rec.End,
+			pid:   pid,
+			tid:   r.rec.ThreadID,
+			attr:  attr,
+		})
+	}
+	sort.Slice(launchSpans, func(i, j int) bool {
+		if launchSpans[i].pid != launchSpans[j].pid {
+			return launchSpans[i].pid < launchSpans[j].pid
+		}
+		return launchSpans[i].start < launchSpans[j].start
+	})
+	for _, ls := range launchSpans {
+		role := ""
+		if p, ok := procMap[ls.pid]; ok {
+			role = p.Role
+		}
+		if len(spans) > 0 && spans[len(spans)-1].pid == ls.pid &&
+			spans[len(spans)-1].attr.Func == ls.attr.Func &&
+			spans[len(spans)-1].attr.FileLine == ls.attr.FileLine &&
+			ls.start <= spans[len(spans)-1].end+simplifiedCoalesceGapNs {
+			if ls.end > spans[len(spans)-1].end {
+				spans[len(spans)-1].end = ls.end
+			}
+			continue
+		}
+		label := ls.attr.Func
+		if ls.attr.Category != "" {
+			label = ls.attr.Category + " · " + label
+		}
+		if ls.attr.FileLine != "" {
+			label = fmt.Sprintf("%s (%s)", label, filepath.Base(ls.attr.FileLine))
+		}
+		spans = append(spans, simplifiedGoSpan{
+			label:       label,
+			start:       ls.start,
+			end:         ls.end,
+			attr:        ls.attr,
+			pid:         ls.pid,
+			tid:         ls.tid,
+			processRole: role,
+		})
+	}
+
+	// 2. Python wall-clock stack samples coalesced per (PID, TID) into duration slices.
+	type threadKey struct {
+		pid uint32
+		tid uint32
+	}
+	byThread := make(map[threadKey][]cudaprof.StackSample)
+	for _, s := range pyWallSamples {
+		if s.PID <= 0 || s.Time == 0 || len(s.Frames) == 0 {
+			continue
+		}
+		k := threadKey{pid: uint32(s.PID), tid: uint32(s.TID)}
+		byThread[k] = append(byThread[k], s)
+	}
+	keys := make([]threadKey, 0, len(byThread))
+	for k := range byThread {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].pid != keys[j].pid {
+			return keys[i].pid < keys[j].pid
+		}
+		return keys[i].tid < keys[j].tid
+	})
+
+	for _, k := range keys {
+		list := byThread[k]
+		sort.Slice(list, func(i, j int) bool { return list[i].Time < list[j].Time })
+		width := uint64(estimateWallSampleWidth(list))
+		role := ""
+		if p, ok := procMap[k.pid]; ok {
+			role = p.Role
+		}
+		var threadSpans []simplifiedGoSpan
+		for idx, s := range list {
+			start := s.Time
+			if start < origin {
+				start = origin
+			}
+			end := start + width
+			if idx+1 < len(list) && list[idx+1].Time > start && list[idx+1].Time < end {
+				end = list[idx+1].Time
+			}
+			if end <= start {
+				end = start + 1
+			}
+			_, cat, shortLbl := classifyPythonWallSample(s.Frames)
+			chosen := pickPythonFrame(s.Frames)
+			fl := formatFileLine(chosen.File, chosen.Line)
+			attr := goAttribution{
+				Lang:       "python",
+				Category:   cat,
+				Func:       chosen.Function,
+				FileLine:   fl,
+				Provenance: "wall_stack_snapshot",
+				Stack:      formatStackLines(s.Frames, 8),
+			}
+			label := shortLbl
+			if fl != "" {
+				label = fmt.Sprintf("%s (%s)", shortLbl, filepath.Base(fl))
+			}
+			if len(threadSpans) > 0 {
+				last := &threadSpans[len(threadSpans)-1]
+				if last.attr.Func == attr.Func && last.attr.FileLine == attr.FileLine &&
+					last.attr.Category == attr.Category &&
+					start <= last.end+uint64(pyWallMaxCoalesceGapNanos) {
+					if end > last.end {
+						last.end = end
+					}
+					continue
+				}
+			}
+			threadSpans = append(threadSpans, simplifiedGoSpan{
+				label:       label,
+				start:       start,
+				end:         end,
+				attr:        attr,
+				pid:         k.pid,
+				tid:         k.tid,
+				processRole: role,
+			})
+		}
+		spans = append(spans, threadSpans...)
+	}
+
+	return spans
+}
+
+func writeSimplifiedPythonHostTracks(
+	pw *perfetto.Writer,
+	allocTrack func(string) (uint64, error),
+	spans []simplifiedGoSpan,
+	processes []hostProcessInfo,
+	origin uint64,
+) error {
+	if len(spans) == 0 {
+		return nil
+	}
+	byPID := make(map[uint32][]simplifiedGoSpan)
+	var pids []uint32
+	for _, s := range spans {
+		if _, exists := byPID[s.pid]; !exists {
+			pids = append(pids, s.pid)
+		}
+		byPID[s.pid] = append(byPID[s.pid], s)
+	}
+	if len(pids) <= 1 {
+		uuid, err := allocTrack(simplifiedTrackPythonHost)
+		if err != nil {
+			return err
+		}
+		return writeSimplifiedPythonTrackEvents(pw, uuid, spans, origin)
+	}
+
+	procOrder := make(map[uint32]int, len(processes))
+	procLabel := make(map[uint32]string, len(processes))
+	for i, p := range processes {
+		procOrder[p.PID] = i
+		procLabel[p.PID] = p.Label
+	}
+	sort.Slice(pids, func(i, j int) bool {
+		oi, oki := procOrder[pids[i]]
+		oj, okj := procOrder[pids[j]]
+		if oki != okj {
+			return oki
+		}
+		if oki && oi != oj {
+			return oi < oj
+		}
+		return pids[i] < pids[j]
+	})
+
+	for _, pid := range pids {
+		lbl := procLabel[pid]
+		if lbl == "" {
+			lbl = fmt.Sprintf("PID %d", pid)
+		}
+		trackName := fmt.Sprintf("%s [%s]", simplifiedTrackPythonHost, lbl)
+		uuid, err := allocTrack(trackName)
+		if err != nil {
+			return err
+		}
+		if err := writeSimplifiedPythonTrackEvents(pw, uuid, byPID[pid], origin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeSimplifiedPythonTrackEvents(pw *perfetto.Writer, trackUUID uint64, spans []simplifiedGoSpan, origin uint64) error {
+	sorted := append([]simplifiedGoSpan(nil), spans...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].start != sorted[j].start {
+			return sorted[i].start < sorted[j].start
+		}
+		return sorted[i].end < sorted[j].end
+	})
+	var lastEnd uint64
+	for _, s := range sorted {
+		args := append([]perfetto.DebugAnnotation(nil), s.attr.annotations()...)
+		if s.pid != 0 {
+			args = append(args, perfetto.NewUintAnnotation("process_id", uint64(s.pid)))
+		}
+		if s.tid != 0 {
+			args = append(args, perfetto.NewUintAnnotation("thread_id", uint64(s.tid)))
+		}
+		if s.processRole != "" {
+			args = append(args, perfetto.NewStringAnnotation("process_role", s.processRole))
+		}
+		args = append(args, s.extra...)
+		if s.instant || s.end <= s.start {
+			ts := uint64(0)
+			if s.start >= origin {
+				ts = s.start - origin
+			}
+			if err := pw.WriteFlowInstant(trackUUID, ts, s.label, "python_host", args, nil, nil); err != nil {
+				return err
+			}
+			continue
+		}
+		start := s.start
+		if start < lastEnd {
+			start = lastEnd
+		}
+		if s.end <= start {
+			continue
+		}
+		if err := pw.WriteSliceBeginWithAnnotations(trackUUID, start-origin, s.label, "python_host", args, s.attr.sourceLocation()); err != nil {
+			return err
+		}
+		if err := pw.WriteSliceEnd(trackUUID, s.end-origin); err != nil {
+			return err
+		}
+		lastEnd = s.end
+	}
+	return nil
+}
 
 func mergeSimplifiedIntervals(recs []traceRecord) ([]simplifiedInterval, uint64) {
 	if len(recs) == 0 {
@@ -1201,6 +1574,7 @@ func computeSimplifiedIdleGaps(
 	allHostAPIs []traceRecord,
 	blockingAPIs []indexedTraceRecord,
 	recordGoAttr map[int]goAttribution,
+	pySpans []simplifiedGoSpan,
 ) []simplifiedIdleGap {
 	if len(mergedActive) < 2 {
 		return nil
@@ -1288,6 +1662,22 @@ func computeSimplifiedIdleGaps(
 			}
 		}
 
+		// If no blocking API Go attribution matched, attribute to dominant overlapping Python host span.
+		if !bestGoAttr.valid() && len(pySpans) > 0 {
+			var bestPyOverlap uint64
+			for _, ps := range pySpans {
+				if ps.end <= gapStart || ps.start >= gapEnd {
+					continue
+				}
+				ovStart := max(gapStart, ps.start)
+				ovEnd := min(gapEnd, ps.end)
+				if ovEnd > ovStart && ovEnd-ovStart > bestPyOverlap {
+					bestPyOverlap = ovEnd - ovStart
+					bestGoAttr = ps.attr
+				}
+			}
+		}
+
 		gaps = append(gaps, simplifiedIdleGap{
 			start:         gapStart,
 			end:           gapEnd,
@@ -1329,8 +1719,10 @@ func writeSimplifiedIdleCanyonsTrack(pw *perfetto.Writer, trackUUID uint64, gaps
 // ---------------------------------------------------------------------------
 // Track 4: Coalesced Op/Family Rollup
 
-// classifyExportKernelFamily maps a CUDA kernel symbol to a readable family name,
-// explicitly distinguishing unaligned ds4_q8_0_matvec from aligned Q8_1.
+// classifyExportKernelFamily maps a CUDA kernel symbol to a readable family
+// name, covering SGLang / PyTorch kernels (FlashInfer, Triton, cuBLAS/CUTLASS,
+// NCCL, RoPE/RMSNorm, Sampling/Top-K) and distinguishing unaligned ds4_q8_0_matvec
+// from aligned Q8_1.
 func classifyExportKernelFamily(name string) (family string, unaligned bool) {
 	lower := strings.ToLower(name)
 	switch {
@@ -1340,17 +1732,42 @@ func classifyExportKernelFamily(name string) (family string, unaligned bool) {
 		return "Unaligned Q8_0 Matvec (ds4_q8_0_matvec)", true
 	case strings.Contains(lower, "d2r") || strings.Contains(lower, "dense_q8"):
 		return "Batch Verify D2R", false
-	case strings.Contains(lower, "moe") || strings.Contains(lower, "swiglu") || strings.Contains(lower, "silu") || strings.Contains(lower, "expert"):
+	case strings.Contains(lower, "flashinfer") || strings.Contains(lower, "batchdecodewithpagedkvcache") ||
+		strings.Contains(lower, "batchprefillwith") || strings.Contains(lower, "singledecodewith") ||
+		strings.Contains(lower, "singleprefillwith") || strings.Contains(lower, "paged_attention") ||
+		strings.Contains(lower, "attn") || strings.Contains(lower, "flash") || strings.Contains(lower, "fmha") ||
+		strings.Contains(lower, "mla") || strings.Contains(lower, "kv_cache") || strings.Contains(lower, "sdpa"):
+		return "FlashInfer / Attention", false
+	case strings.Contains(lower, "triton_") || strings.Contains(lower, "_triton_") || strings.Contains(lower, "triton") ||
+		strings.Contains(lower, "fused_moe_kernel"):
+		return "Triton", false
+	case strings.Contains(lower, "nccl") || strings.Contains(lower, "allreduce") || strings.Contains(lower, "allgather") ||
+		strings.Contains(lower, "reducescatter") || strings.Contains(lower, "broadcast") ||
+		strings.Contains(lower, "alltoall") || strings.Contains(lower, "custom_all_reduce") ||
+		strings.Contains(lower, "cross_device_reduce"):
+		return "NCCL / Collective", false
+	case strings.Contains(lower, "top_k") || strings.Contains(lower, "topk") || strings.Contains(lower, "top_p") ||
+		strings.Contains(lower, "topp") || strings.Contains(lower, "min_p") || strings.Contains(lower, "sampling") ||
+		strings.Contains(lower, "sample") || strings.Contains(lower, "renorm_prob") ||
+		strings.Contains(lower, "multinomial") || strings.Contains(lower, "argmax") || strings.Contains(lower, "gumbel"):
+		return "Sampling / Top-K", false
+	case strings.Contains(lower, "rms_norm") || strings.Contains(lower, "rmsnorm") || strings.Contains(lower, "fused_add_rms") ||
+		strings.Contains(lower, "layernorm") || strings.Contains(lower, "layer_norm") || strings.Contains(lower, "rope") ||
+		strings.Contains(lower, "rotary") || strings.Contains(lower, "norm") || strings.Contains(lower, "hc_"):
+		return "RoPE / RMSNorm", false
+	case strings.Contains(lower, "moe") || strings.Contains(lower, "swiglu") || strings.Contains(lower, "silu") ||
+		strings.Contains(lower, "gelu") || strings.Contains(lower, "expert"):
 		return "MoE / FFN", false
-	case strings.Contains(lower, "attn") || strings.Contains(lower, "flash") || strings.Contains(lower, "mla") || strings.Contains(lower, "kv_cache") || strings.Contains(lower, "sdpa"):
-		return "Attention / KV", false
-	case strings.Contains(lower, "rms") || strings.Contains(lower, "norm") || strings.Contains(lower, "rope") || strings.Contains(lower, "rotary") || strings.Contains(lower, "hc_"):
-		return "Norm / RoPE / HC", false
-	case strings.Contains(lower, "gemm") || strings.Contains(lower, "gemv") || strings.Contains(lower, "matmul") || strings.Contains(lower, "mmq") || strings.Contains(lower, "cublas") || strings.Contains(lower, "cutlass") || strings.Contains(lower, "matvec"):
-		return "GEMM / Matvec", false
-	case strings.Contains(lower, "softmax") || strings.Contains(lower, "argmax") || strings.Contains(lower, "sample") || strings.Contains(lower, "topk") || strings.Contains(lower, "reduce"):
-		return "Reduce / Sample", false
-	case strings.Contains(lower, "embed") || strings.Contains(lower, "cast") || strings.Contains(lower, "quant") || strings.Contains(lower, "dequant") || strings.Contains(lower, "pack") || strings.Contains(lower, "unpack") || strings.Contains(lower, "copy") || strings.Contains(lower, "transpose"):
+	case strings.Contains(lower, "cublas") || strings.Contains(lower, "cutlass") || strings.Contains(lower, "nvjet") ||
+		strings.Contains(lower, "xmma_gemm") || strings.Contains(lower, "scaled_mm") || strings.Contains(lower, "marlin") ||
+		strings.Contains(lower, "gemm") || strings.Contains(lower, "gemv") || strings.Contains(lower, "matmul") ||
+		strings.Contains(lower, "mmq") || strings.Contains(lower, "matvec"):
+		return "cuBLAS / CUTLASS GEMM", false
+	case strings.Contains(lower, "softmax") || strings.Contains(lower, "reduce"):
+		return "Reduce / Softmax", false
+	case strings.Contains(lower, "embed") || strings.Contains(lower, "cast") || strings.Contains(lower, "quant") ||
+		strings.Contains(lower, "dequant") || strings.Contains(lower, "pack") || strings.Contains(lower, "unpack") ||
+		strings.Contains(lower, "copy") || strings.Contains(lower, "transpose") || strings.Contains(lower, "elementwise"):
 		return "Quant / Copy / Prep", false
 	case name == "":
 		return "Other Kernels", false
@@ -1664,6 +2081,7 @@ func writeSimplifiedBlockingAPITracks(
 	allocTrack func(string) (uint64, error),
 	blockingAPIs []indexedTraceRecord,
 	recordGoAttr map[int]goAttribution,
+	procMap map[uint32]hostProcessInfo,
 	origin uint64,
 	flowByCorr map[uint32]uint64,
 	validFlowIDs map[uint64]bool,
@@ -1713,8 +2131,12 @@ func writeSimplifiedBlockingAPITracks(
 		args := []perfetto.DebugAnnotation{
 			perfetto.NewUintAnnotation("callback_id", uint64(r.rec.CallbackID)),
 			perfetto.NewUintAnnotation("correlation_id", uint64(r.rec.CorrelationID)),
+			perfetto.NewUintAnnotation("process_id", uint64(r.rec.ProcessID)),
 			perfetto.NewUintAnnotation("thread_id", uint64(r.rec.ThreadID)),
 			perfetto.NewDoubleAnnotation("dur_ms", float64(r.rec.End-r.rec.Start)/1e6),
+		}
+		if p, ok := procMap[r.rec.ProcessID]; ok && p.Role != "" {
+			args = append(args, perfetto.NewStringAnnotation("process_role", p.Role))
 		}
 		attr := recordGoAttr[item.idx]
 		args = append(args, attr.annotations()...)
@@ -1877,9 +2299,22 @@ func writeSimplifiedSyncMemcpyTrack(
 // ---------------------------------------------------------------------------
 // Frame & formatting helpers
 
-func pickStackRecordFrame(frames []cudaprof.StackFrame, provenance string) goAttribution {
+func pickStackRecordFrame(frames []cudaprof.StackFrame, language, provenance string) goAttribution {
 	if len(frames) == 0 {
 		return goAttribution{}
+	}
+	isPy := language == "python" || framesHavePython(frames)
+	if isPy {
+		chosen := pickPythonFrame(frames)
+		_, cat, _ := classifyPythonWallSample(frames)
+		return goAttribution{
+			Lang:       "python",
+			Category:   cat,
+			Func:       chosen.Function,
+			FileLine:   formatFileLine(chosen.File, chosen.Line),
+			Provenance: provenance,
+			Stack:      formatStackLines(frames, 8),
+		}
 	}
 	var stack []string
 	var chosen *cudaprof.StackFrame
@@ -1900,6 +2335,7 @@ func pickStackRecordFrame(frames []cudaprof.StackFrame, provenance string) goAtt
 		chosen = &frames[0]
 	}
 	return goAttribution{
+		Lang:       "go",
 		Func:       chosen.Function,
 		FileLine:   formatFileLine(chosen.File, chosen.Line),
 		Provenance: provenance,
@@ -1910,6 +2346,10 @@ func pickStackRecordFrame(frames []cudaprof.StackFrame, provenance string) goAtt
 func parseExternalFrames(frames []string, provenance string) goAttribution {
 	if len(frames) == 0 {
 		return goAttribution{}
+	}
+	parsed := parseExternalFramesToStackFrames(frames)
+	if framesHavePython(parsed) {
+		return pickStackRecordFrame(parsed, "python", provenance)
 	}
 	var chosenFn, chosenFL string
 	for _, raw := range frames {
@@ -1930,6 +2370,7 @@ func parseExternalFrames(frames []string, provenance string) goAttribution {
 	}
 	limit := min(8, len(frames))
 	return goAttribution{
+		Lang:       "go",
 		Func:       chosenFn,
 		FileLine:   chosenFL,
 		Provenance: provenance,

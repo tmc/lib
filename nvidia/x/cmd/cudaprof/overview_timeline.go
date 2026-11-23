@@ -32,11 +32,14 @@ type overviewTimeline struct {
 	Summary      timelineSummary         `json:"summary"`
 	Scopes       []timelineScope         `json:"scopes"`
 	MaxDepth     int                     `json:"max_depth"`
-	GoBuild      *hostGoBuild            `json:"go_build,omitempty"`
-	HostLabel    string                  `json:"host_label,omitempty"`
-	HostSpans    []hostTimelineSpan      `json:"host_spans,omitempty"`
-	HostMaxDepth int                     `json:"host_max_depth,omitempty"`
-	Sources      map[string]hostCodeSite `json:"sources,omitempty"`
+	GoBuild        *hostGoBuild            `json:"go_build,omitempty"`
+	HostLabel      string                  `json:"host_label,omitempty"`
+	HostLang       string                  `json:"host_lang,omitempty"`
+	HostLaneLabels []string                `json:"host_lane_labels,omitempty"`
+	HostProcesses  []hostProcessInfo       `json:"host_processes,omitempty"`
+	HostSpans      []hostTimelineSpan      `json:"host_spans,omitempty"`
+	HostMaxDepth   int                     `json:"host_max_depth,omitempty"`
+	Sources        map[string]hostCodeSite `json:"sources,omitempty"`
 	Streams      []timelineStream        `json:"streams"`
 	Gaps         []timelineGap           `json:"gaps"`
 	Tokens       []timelineTokenJump     `json:"tokens"`
@@ -206,7 +209,7 @@ func buildOverviewTimelineWithHost(records timeline.Records, report cudaprof.Ove
 		key := deviceStreamKey{device: a.Device, stream: a.Stream}
 		streamMap[key] = append(streamMap[key], timelineKernel{
 			Name:   a.Name,
-			Family: classifyKernelFamily(a.Subtype, a.Name),
+			Family: classifyOverviewKernelFamily(a.Subtype, a.Name),
 			Start:  a.Start,
 			End:    a.End,
 			Count:  1,
@@ -307,7 +310,7 @@ func buildOverviewTimelineFromResult(result overviewResult) overviewTimeline {
 			key := deviceStreamKey{device: 0, stream: 0}
 			streamMap[key] = append(streamMap[key], timelineKernel{
 				Name:   r.Name,
-				Family: classifyKernelFamily("kernel", r.Name),
+				Family: classifyOverviewKernelFamily("kernel", r.Name),
 				Start:  r.Start,
 				End:    r.End,
 				Count:  1,
@@ -736,19 +739,24 @@ func capScopes(scopes []timelineScope, limit int) []timelineScope {
 // coalesceKernels reduces a sorted slice of relative-timestamp kernels to at
 // most budget entries by merging adjacent dense micro-kernels while preserving
 // significant gaps between bursts.
-// attachHostData enriches tl with optional Go build metadata, Host · Go spans,
-// and deduplicated Go source sites. No-op when host is nil or empty.
+// attachHostData enriches tl with optional Go/Python host metadata, host track
+// spans, multi-process PID labels, and deduplicated source sites. No-op when
+// host is nil or empty.
 func (tl *overviewTimeline) attachHostData(host *overviewHostData) {
-	if tl == nil || tl.Empty || host == nil || !host.hasGoUI() {
+	if tl == nil || tl.Empty || host == nil || !host.hasHostUI() {
 		return
 	}
 	tl.GoBuild = host.GoBuild
 	tl.HostLabel = host.HostLabel
+	tl.HostLang = host.HostLang
+	if len(host.Processes) > 0 {
+		tl.HostProcesses = host.Processes
+	}
 	if len(host.Sources) > 0 {
 		tl.Sources = host.Sources
 	}
 	if len(host.RawSpans) > 0 {
-		tl.HostSpans, tl.HostMaxDepth = finalizeHostSpans(host.RawSpans, tl.OriginNanos)
+		tl.HostSpans, tl.HostMaxDepth, tl.HostLaneLabels = finalizeHostSpans(host.RawSpans, tl.OriginNanos, host.Processes, host.HostLabel)
 	}
 	if len(host.ScopeSites) > 0 {
 		for i := range tl.Scopes {
@@ -873,32 +881,47 @@ func formatScopeLabel(name string) string {
 	return name
 }
 
-func classifyKernelFamily(subtype, name string) string {
+func classifyOverviewKernelFamily(subtype, name string) string {
 	if subtype == "memcpy" || subtype == "memset" {
 		return "mem"
 	}
 	low := strings.ToLower(name)
 	switch {
-	case strings.Contains(low, "gemm") || strings.Contains(low, "gemv") || strings.Contains(low, "matmul") ||
-		strings.Contains(low, "cublas") || strings.Contains(low, "cutlass") || strings.Contains(low, "nvjet") ||
-		strings.Contains(low, "wgrad") || strings.Contains(low, "dgrad"):
-		return "gemm"
-	case strings.Contains(low, "flash") || strings.Contains(low, "fmha") || strings.Contains(low, "sdpa") ||
+	case strings.Contains(low, "flashinfer") || strings.Contains(low, "batchdecodewithpagedkvcache") ||
+		strings.Contains(low, "batchprefillwith") || strings.Contains(low, "singledecodewith") ||
+		strings.Contains(low, "singleprefillwith") || strings.Contains(low, "paged_attention") ||
+		strings.Contains(low, "flash") || strings.Contains(low, "fmha") || strings.Contains(low, "sdpa") ||
 		strings.Contains(low, "attn") || strings.Contains(low, "attention"):
 		return "attn"
-	case strings.Contains(low, "norm") || strings.Contains(low, "softmax") || strings.Contains(low, "rope") ||
-		strings.Contains(low, "rotary") || strings.Contains(low, "silu") || strings.Contains(low, "gelu") ||
-		strings.Contains(low, "swiglu"):
-		return "norm"
+	case strings.Contains(low, "triton_") || strings.Contains(low, "_triton_") || strings.Contains(low, "triton") ||
+		strings.Contains(low, "fused_moe_kernel"):
+		return "triton"
 	case strings.Contains(low, "nccl") || strings.Contains(low, "allreduce") || strings.Contains(low, "allgather") ||
-		strings.Contains(low, "reducescatter") || strings.Contains(low, "broadcast"):
+		strings.Contains(low, "reducescatter") || strings.Contains(low, "broadcast") ||
+		strings.Contains(low, "alltoall") || strings.Contains(low, "custom_all_reduce") ||
+		strings.Contains(low, "cross_device_reduce"):
 		return "comm"
+	case strings.Contains(low, "gemm") || strings.Contains(low, "gemv") || strings.Contains(low, "matmul") ||
+		strings.Contains(low, "cublas") || strings.Contains(low, "cutlass") || strings.Contains(low, "nvjet") ||
+		strings.Contains(low, "xmma_gemm") || strings.Contains(low, "scaled_mm") || strings.Contains(low, "marlin") ||
+		strings.Contains(low, "wgrad") || strings.Contains(low, "dgrad") || strings.Contains(low, "matvec"):
+		return "gemm"
+	case strings.Contains(low, "top_k") || strings.Contains(low, "topk") || strings.Contains(low, "top_p") ||
+		strings.Contains(low, "topp") || strings.Contains(low, "min_p") || strings.Contains(low, "sampling") ||
+		strings.Contains(low, "sample") || strings.Contains(low, "renorm_prob") ||
+		strings.Contains(low, "multinomial") || strings.Contains(low, "argmax") || strings.Contains(low, "gumbel"):
+		return "sample"
+	case strings.Contains(low, "rms_norm") || strings.Contains(low, "rmsnorm") || strings.Contains(low, "fused_add_rms") ||
+		strings.Contains(low, "layernorm") || strings.Contains(low, "layer_norm") || strings.Contains(low, "norm") ||
+		strings.Contains(low, "rope") || strings.Contains(low, "rotary") || strings.Contains(low, "silu") ||
+		strings.Contains(low, "gelu") || strings.Contains(low, "swiglu") || strings.Contains(low, "softmax"):
+		return "norm"
 	case strings.Contains(low, "memcpy") || strings.Contains(low, "memset"):
 		return "mem"
-	case strings.Contains(low, "reduce") || strings.Contains(low, "argmax") || strings.Contains(low, "topk") ||
-		strings.Contains(low, "sample") || strings.Contains(low, "embed") || strings.Contains(low, "gather") ||
+	case strings.Contains(low, "reduce") || strings.Contains(low, "embed") || strings.Contains(low, "gather") ||
 		strings.Contains(low, "scatter") || strings.Contains(low, "cast") || strings.Contains(low, "copy") ||
-		strings.Contains(low, "transpose") || strings.Contains(low, "concat") || strings.Contains(low, "elementwise"):
+		strings.Contains(low, "transpose") || strings.Contains(low, "concat") || strings.Contains(low, "elementwise") ||
+		strings.Contains(low, "quant") || strings.Contains(low, "dequant"):
 		return "elem"
 	default:
 		return "other"

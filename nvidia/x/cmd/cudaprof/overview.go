@@ -58,7 +58,7 @@ func runOverview(args []string, out io.Writer) error {
 		fs.PrintDefaults()
 	}
 	htmlPath := fs.String("html", "", "write standalone token and hierarchy HTML")
-	srcDir := fs.String("src", "", "optional Go source directory for static launch-site snippets in HTML")
+	srcDir := fs.String("src", "", "optional source directory for Go/Python code snippets in HTML")
 	domain := fs.String("domain", "driver", "submission API domain: driver or runtime")
 	pattern := fs.String("iteration-marker", "", "raw kernel regex for separately labeled inferred intervals")
 	maxRecords := fs.Int64("max-records", 0, "journal record limit")
@@ -254,11 +254,13 @@ code{overflow-wrap:anywhere}
 .limits-box ul{margin:.4rem 0 .2rem;padding-left:1.25rem}
 .tl-status{font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:5px;padding:.35rem .6rem;margin-top:.5rem;display:none}
 .tl-pill-go{background:#ecfeff;border-color:#67e8f9;color:#155e75}
+.tl-pill-py{background:#eef2ff;border-color:#a5b4fc;color:#3730a3}
 .tl-src-drawer{margin-top:.75rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;display:none;overflow:hidden}
 .tl-src-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;padding:.5rem .75rem;background:#f1f5f9;border-bottom:1px solid #cbd5e1;font-size:12px}
 .tl-src-loc{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;color:#0f172a}
 .tl-src-badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:11px;font-weight:600}
 .tl-src-badge-dyn{background:#dcfce7;color:#166534;border:1px solid #86efac}
+.tl-src-badge-wall{background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd}
 .tl-src-badge-stat{background:#dbeafe;color:#1e40af;border:1px solid #93c5fd}
 .tl-src-badge-amb{background:#fef3c7;color:#92400e;border:1px solid #fcd34d}
 .tl-src-stack{padding:.35rem .75rem;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:#475569;background:#f8fafc;border-bottom:1px solid #e2e8f0;white-space:pre-wrap;display:none}
@@ -317,6 +319,8 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     <span class="tl-pill">Batches <strong>{{.Timeline.Summary.BatchCount}}</strong></span>
     <span class="tl-pill">Kernels <strong>{{.Timeline.Summary.KernelCount}}</strong></span>
     {{with .Timeline.GoBuild}}<span class="tl-pill tl-pill-go">Go <strong>{{.GoVersion}}</strong>{{if .MainModule}} &middot; {{.MainModule}}{{end}}</span>{{end}}
+    {{if or (eq .Timeline.HostLang "python") (eq .Timeline.HostLang "mixed")}}<span class="tl-pill tl-pill-py">Python <strong>{{len .Timeline.Sources}}</strong> sites</span>{{end}}
+    {{if gt (len .Timeline.HostProcesses) 1}}<span class="tl-pill">PIDs <strong>{{len .Timeline.HostProcesses}}</strong> ({{range $i, $p := .Timeline.HostProcesses}}{{if $i}}, {{end}}{{$p.Role}}{{end}})</span>{{end}}
   </div>
   <div class="tl-controls">
     <button type="button" class="tl-btn" id="tl-reset">Reset zoom</button>
@@ -335,17 +339,19 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#0284c7"></i>NVTX token</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#0f766e"></i>NVTX phase</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#6b7280"></i>NVTX other</span>
-  <span class="tl-leg-item"><i class="tl-swatch" style="background:#2563eb"></i>GEMM / MatMul</span>
-  <span class="tl-leg-item"><i class="tl-swatch" style="background:#7c3aed"></i>Attention</span>
-  <span class="tl-leg-item"><i class="tl-swatch" style="background:#16a34a"></i>Norm / Act</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#2563eb"></i>GEMM / MatMul (cuBLAS/CUTLASS)</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#7c3aed"></i>FlashInfer / Attention</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#0891b2"></i>Triton</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#16a34a"></i>RoPE / RMSNorm</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#db2777"></i>Sampling / Top-K</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#65a30d"></i>Elementwise / Reduce</span>
-  <span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>Collective</span>
+  <span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>NCCL / Collective</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#475569"></i>Memory</span>
   <span class="tl-leg-item"><i class="tl-swatch" style="background:#38bdf8"></i>Other kernel</span>
   <span class="tl-leg-item"><i class="tl-swatch tl-swatch-gap"></i>GPU idle gap (&ge;1 ms)</span>
-  {{if .Timeline.HostLabel}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Host &middot; Go call site</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{end}}
+  {{if eq .Timeline.HostLang "go"}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Host &middot; Go call site</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{else if or (eq .Timeline.HostLang "python") (eq .Timeline.HostLang "mixed")}}<span class="tl-leg-item"><i class="tl-swatch" style="background:#0d9488"></i>Scheduler</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#8b5cf6"></i>Tokenizer</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#e11d48"></i>ZMQ/IPC</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#d97706"></i>GIL/Wait</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#0284c7"></i>PyTorch Dispatch</span><span class="tl-leg-item"><i class="tl-swatch" style="background:#ea580c"></i>Blocking host API (&ge;1 ms)</span>{{end}}
 </div>
-<p class="tl-note">Wheel to zoom, drag to pan, double-click to reset. Click any bar to highlight its raw record below{{if gt (len .Timeline.Sources) 0}} and inspect its Go source{{end}}; click any table row to zoom the timeline.{{if .Timeline.Downsampled}} Dense intervals coalesced for responsiveness ({{.Timeline.Summary.RenderedKernels}}/{{.Timeline.Summary.KernelCount}} kernel bands, {{.Timeline.Summary.RenderedScopes}}/{{.Timeline.Summary.ScopeCount}} scopes).{{end}}</p>
+<p class="tl-note">Wheel to zoom, drag to pan, double-click to reset. Click any bar to highlight its raw record below{{if gt (len .Timeline.Sources) 0}} and inspect its source{{end}}; click any table row to zoom the timeline.{{if .Timeline.Downsampled}} Dense intervals coalesced for responsiveness ({{.Timeline.Summary.RenderedKernels}}/{{.Timeline.Summary.KernelCount}} kernel bands, {{.Timeline.Summary.RenderedScopes}}/{{.Timeline.Summary.ScopeCount}} scopes).{{end}}</p>
 <div class="tl-status" id="tl-status"></div>
 {{if gt (len .Timeline.Sources) 0}}
 <div class="tl-src-drawer" id="tl-src-drawer">
@@ -387,15 +393,15 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   var srcCode = document.getElementById("tl-src-code");
   var srcClose = document.getElementById("tl-src-close");
 
-  var LABEL_W = 152;
+  var LABEL_W = 168;
   var AXIS_H = 26;
   var ROW_H = 22;
   var ROW_GAP = 4;
   var SECTION_GAP = 8;
 
   var SCOPE_COLORS = {batch:"#c2410c",token:"#0284c7",phase:"#0f766e",nvtx:"#6b7280"};
-  var HOST_COLORS = {go_launch:"#0d9488",api_stall:"#ea580c"};
-  var KERNEL_COLORS = {gemm:"#2563eb",attn:"#7c3aed",norm:"#16a34a",elem:"#65a30d",comm:"#d97706",mem:"#475569",other:"#38bdf8"};
+  var HOST_COLORS = {go_launch:"#0d9488",py_launch:"#059669",py_scheduler:"#0d9488",py_tokenizer:"#8b5cf6",py_zmq:"#e11d48",py_gil:"#d97706",py_dispatch:"#0284c7",py_wall:"#475569",api_stall:"#ea580c"};
+  var KERNEL_COLORS = {gemm:"#2563eb",attn:"#7c3aed",triton:"#0891b2",norm:"#16a34a",sample:"#db2777",elem:"#65a30d",comm:"#d97706",mem:"#475569",other:"#38bdf8"};
 
   var totalSpan = Math.max(1, DATA.span_ns || 1);
   var viewStart = 0;
@@ -410,6 +416,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
   var scopeRows = DATA.max_depth || 0;
   var hostSpans = DATA.host_spans || [];
   var hostRows = DATA.host_max_depth || 0;
+  var hostLaneLabels = DATA.host_lane_labels || [];
   var sources = DATA.sources || {};
   var kernelToSite = {};
   Object.keys(sources).forEach(function(sid) {
@@ -577,13 +584,19 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       ctx.stroke();
     }
 
-    // Conditional Host · Go track aligned directly above GPU Idle Canyons
+    // Conditional Host track (Host · Go or Host · Python) aligned directly above GPU Idle Canyons
     if (hostRows > 0) {
       for (var hd = 0; hd < hostRows; hd++) {
         var hry = y + hd * (ROW_H + ROW_GAP);
-        ctx.fillStyle = "#0f766e";
-        ctx.font = hd === 0 ? "600 11px system-ui,sans-serif" : "11px system-ui,sans-serif";
-        ctx.fillText(hd === 0 ? (DATA.host_label || "Host \u00b7 Go") : "  lane " + hd, 8, hry + ROW_H / 2);
+        var hLbl = hostLaneLabels[hd] || (hd === 0 ? (DATA.host_label || "Host") : ("  lane " + hd));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(4, hry, LABEL_W - 8, ROW_H);
+        ctx.clip();
+        ctx.fillStyle = DATA.host_lang === "python" ? "#3730a3" : "#0f766e";
+        ctx.font = (hd === 0 || hLbl.indexOf("PID ") >= 0) ? "600 11px system-ui,sans-serif" : "11px system-ui,sans-serif";
+        ctx.fillText(hLbl, 8, hry + ROW_H / 2);
+        ctx.restore();
       }
       for (var hi = 0; hi < hostSpans.length; hi++) {
         var hs = hostSpans[hi];
@@ -768,12 +781,18 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       if (it.ref_id) lines.push("Click to jump to raw record");
     } else if (hit.type === "host") {
       ttTitle.textContent = it.label;
-      lines.push("Host track: " + (it.kind === "api_stall" ? "Blocking CUDA API" : "Go call site") + (it.provenance ? " [" + it.provenance + "]" : ""));
+      var kindLabel = it.category || (it.kind === "api_stall" ? "Blocking CUDA API" : (DATA.host_label || "Host call site"));
+      lines.push((DATA.host_label || "Host track") + ": " + kindLabel + (it.provenance ? " [" + it.provenance + "]" : ""));
       lines.push("Start: +" + fmtDur(it.start_ns) + "  |  Duration: " + fmtDur(it.end_ns - it.start_ns));
+      if (it.process || it.thread) {
+        var procTxt = it.process_role ? (it.process_role + " (PID " + (it.process || 0) + ")") : ("PID " + (it.process || 0));
+        lines.push("Process / thread: " + procTxt + " / TID " + (it.thread || 0));
+      }
       if (it.site_id && sources[it.site_id]) {
         var hs = sources[it.site_id];
-        lines.push("Go source: " + hs.file + ":" + hs.line + " (" + hs.func + ")");
-        lines.push("Click to inspect Go source");
+        var langLbl = hs.lang === "python" ? "Python" : "Go";
+        lines.push(langLbl + " source: " + hs.file + ":" + hs.line + " (" + hs.func + ")");
+        lines.push("Click to inspect " + langLbl + " source");
       }
     } else if (hit.type === "kernel") {
       ttTitle.textContent = it.name;
@@ -783,9 +802,10 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
       if (it.parent) lines.push("Parent scope: " + it.parent);
       if (it.site_id && sources[it.site_id]) {
         var ks = sources[it.site_id];
-        lines.push("Go site: " + ks.func + " (" + ks.file + ":" + ks.line + ") [" + ks.provenance + "]");
+        var kLang = ks.lang === "python" ? "Python" : "Go";
+        lines.push(kLang + " site: " + ks.func + " (" + ks.file + ":" + ks.line + ") [" + ks.provenance + "]");
       }
-      if (it.ref_id) lines.push("Click to inspect" + (it.site_id ? " Go source & raw record" : " raw record"));
+      if (it.ref_id) lines.push("Click to inspect" + (it.site_id ? " source & raw record" : " raw record"));
     } else if (hit.type === "gap") {
       ttTitle.textContent = it.label || ("GPU idle " + fmtDur(it.duration_ns));
       lines.push("Device " + it.device + " idle canyon");
@@ -819,8 +839,9 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     srcLoc.textContent = s.file + ":" + s.line;
     srcFunc.textContent = s.func ? (" \u2014 " + s.func) : "";
     srcBadge.textContent = s.provenance || "static_source";
-    srcBadge.className = "tl-src-badge " + (s.provenance === "dynamic_stack" ? "tl-src-badge-dyn" : (s.provenance === "static_source_ambiguous" ? "tl-src-badge-amb" : "tl-src-badge-stat"));
+    srcBadge.className = "tl-src-badge " + (s.provenance === "dynamic_stack" ? "tl-src-badge-dyn" : (s.provenance === "wall_stack_snapshot" ? "tl-src-badge-wall" : (s.provenance === "static_source_ambiguous" ? "tl-src-badge-amb" : "tl-src-badge-stat")));
     var metaLines = [];
+    if (s.category) metaLines.push("Category: " + s.category);
     if (s.kernel) metaLines.push("Matched symbol: " + s.kernel);
     if (s.stack && s.stack.length) metaLines.push("Stack: " + s.stack.join(" \u2192 "));
     if (s.ambiguous && s.ambiguous.length) metaLines.push("Other candidate sites: " + s.ambiguous.join(", "));

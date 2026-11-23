@@ -483,3 +483,164 @@ func TestExportSimplifiedSizeReductionVsRaw(t *testing.T) {
 		t.Errorf("expected >=90%% size reduction: raw=%d bytes, simplified=%d bytes", rawInfo.Size(), simpInfo.Size())
 	}
 }
+
+func TestExportSimplifiedSGLangPythonAndMultiProcess(t *testing.T) {
+	b := newJournalBuilder()
+	const ms = uint64(1_000_000)
+
+	// NVTX batch scope on GPU Worker PID 1003.
+	b.traceMarker("decode_batch", "sglang", 1, markerFlagStart, 1003, 1003, 1*ms)
+	b.traceMarker("decode_batch", "sglang", 1, markerFlagEnd, 1003, 1003, 25*ms)
+
+	// Burst 1: SGLang kernels before 10 ms idle canyon.
+	b.traceActivity("kernel", "sgl_kernel::fused_add_rms_norm_kernel", 0, 7, 1*ms, 2*ms, 10)
+	b.traceActivity("kernel", "flashinfer::BatchDecodeWithPagedKVCacheKernel", 0, 7, 2*ms, 3*ms, 11)
+	b.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "driver",
+		"start": uint64(1*ms), "end": uint64(1_500_000),
+		"process_id": uint32(1003), "thread_id": uint32(1003),
+		"correlation": uint32(11), "callback_id": uint32(cupti.DriverCBIDCuLaunchKernel),
+	})
+
+	// 10 ms GPU idle canyon (3 ms .. 13 ms) while Tokenizer PID 1001 & Scheduler PID 1002 run.
+	// Burst 2: CUTLASS GEMM, Triton, NCCL, Sampling/Top-K.
+	b.traceActivity("kernel", "cutlass_80_tensorop_bf16_gemm", 0, 7, 13*ms, 15*ms, 20)
+	b.traceActivity("kernel", "triton_poi_fused_silu_mul_0", 0, 7, 15*ms, 17*ms, 21)
+	b.traceActivity("kernel", "ncclDevKernel_AllReduce_SUM_f16", 0, 7, 17*ms, 19*ms, 22)
+	b.traceActivity("kernel", "top_k_top_p_sampling_from_probs_kernel", 0, 7, 19*ms, 21*ms, 23)
+
+	// Python wall samples for Tokenizer (PID 1001), Scheduler (PID 1002), GPU Worker (PID 1003).
+	tokWall := mustMarshalJSONL(t,
+		cudaprof.StackSample{
+			Version: 1, Type: "sample", Process: "sglang::tokenizer", PID: 1001, Session: "s1", Generation: 1,
+			Language: "python", TID: 1001, Time: 4 * ms, Clock: "monotonic", Status: "clock_unavailable",
+			Provenance: "wall_stack_snapshot",
+			Frames: []cudaprof.StackFrame{
+				{Function: "TokenizerManager.tokenize_request", File: "/opt/sglang/srt/managers/tokenizer_manager.py", Line: 42},
+			},
+		},
+		cudaprof.StackSample{
+			Version: 1, Type: "sample", Process: "sglang::tokenizer", PID: 1001, Session: "s1", Generation: 1,
+			Language: "python", TID: 1001, Time: 6 * ms, Clock: "monotonic", Status: "clock_unavailable",
+			Provenance: "wall_stack_snapshot",
+			Frames: []cudaprof.StackFrame{
+				{Function: "Socket.send_pyobj", File: "/usr/lib/python3/zmq/sugar/socket.py", Line: 740},
+			},
+		},
+	)
+	schedWall := mustMarshalJSONL(t,
+		cudaprof.StackSample{
+			Version: 1, Type: "sample", Process: "sglang::scheduler", PID: 1002, Session: "s1", Generation: 1,
+			Language: "python", TID: 1002, Time: 5 * ms, Clock: "monotonic", Status: "clock_unavailable",
+			Provenance: "wall_stack_snapshot",
+			Frames: []cudaprof.StackFrame{
+				{Function: "Scheduler.get_next_batch_to_run", File: "/opt/sglang/srt/managers/scheduler.py", Line: 188},
+			},
+		},
+		cudaprof.StackSample{
+			Version: 1, Type: "sample", Process: "sglang::scheduler", PID: 1002, Session: "s1", Generation: 1,
+			Language: "python", TID: 1002, Time: 9 * ms, Clock: "monotonic", Status: "clock_unavailable",
+			Provenance: "wall_stack_snapshot",
+			Frames: []cudaprof.StackFrame{
+				{Function: "Scheduler.get_next_batch_to_run", File: "/opt/sglang/srt/managers/scheduler.py", Line: 188},
+			},
+		},
+	)
+	workerWall := mustMarshalJSONL(t,
+		cudaprof.StackSample{
+			Version: 1, Type: "sample", Process: "sglang::tp_worker", PID: 1003, Session: "s1", Generation: 1,
+			Language: "python", TID: 1003, Time: 2 * ms, Clock: "monotonic", Status: "clock_unavailable",
+			Provenance: "wall_stack_snapshot",
+			Frames: []cudaprof.StackFrame{
+				{Function: "ModelRunner.forward_decode", File: "/opt/sglang/srt/model_executor/model_runner.py", Line: 310},
+			},
+		},
+	)
+
+	files := map[string][]byte{
+		"capture.journal":               b.finalize(),
+		"stacks-python-wall-1001.jsonl": tokWall,
+		"stacks-python-wall-1002.jsonl": schedWall,
+		"stacks-python-wall-1003.jsonl": workerWall,
+	}
+	cap := testCapture(files, completeStatus())
+	dir := t.TempDir()
+	capPath := filepath.Join(dir, "sglang.pprof")
+	outPath := filepath.Join(dir, "sglang-simplified.pftrace")
+	writeCaptureToFile(t, capPath, cap)
+
+	if err := runExport(context.Background(), []string{"-simplified", "-o", outPath, capPath}); err != nil {
+		t.Fatalf("runExport -simplified: %v", err)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := parseSimplifiedTrace(t, data)
+
+	// 1. Verify multi-process Host · Python tracks appear directly above GPU Idle Canyons.
+	wantTracks := []string{
+		simplifiedTrackFindings,
+		simplifiedTrackNVTX,
+		"2. Host · Python [Tokenizer · PID 1001]",
+		"2. Host · Python [Scheduler · PID 1002]",
+		"2. Host · Python [GPU Worker · PID 1003]",
+		simplifiedTrackIdleCanyons,
+		simplifiedTrackOpRollup,
+	}
+	for i, want := range wantTracks {
+		if i >= len(parsed.trackOrder) || parsed.trackOrder[i] != want {
+			t.Fatalf("track[%d] = %q, want %q (all=%v)", i, func() string {
+				if i < len(parsed.trackOrder) {
+					return parsed.trackOrder[i]
+				}
+				return "<missing>"
+			}(), want, parsed.trackOrder)
+		}
+	}
+
+	// 2. Verify Diagnostic Findings reports multi-process topology.
+	var sawTopo bool
+	for _, ev := range parsed.eventsByTrack[simplifiedTrackFindings] {
+		if strings.Contains(ev.name, "Multi-process:") &&
+			strings.Contains(ev.name, "Tokenizer (PID 1001)") &&
+			strings.Contains(ev.name, "Scheduler (PID 1002)") &&
+			strings.Contains(ev.name, "GPU Worker (PID 1003)") {
+			sawTopo = true
+		}
+	}
+	if !sawTopo {
+		t.Errorf("missing multi-process topology finding in %s", simplifiedTrackFindings)
+	}
+
+	// 3. Verify idle canyon carries overlapping Python attribution.
+	var sawPyIdle bool
+	for _, ev := range parsed.eventsByTrack[simplifiedTrackIdleCanyons] {
+		if ev.eventType == perfetto.TrackEventTypeSliceBegin && ev.annotations["python.func"] != "" {
+			sawPyIdle = true
+		}
+	}
+	if !sawPyIdle {
+		t.Errorf("expected overlapping python.func annotation on %s", simplifiedTrackIdleCanyons)
+	}
+
+	// 4. Verify all 6 SGLang / PyTorch op families classified cleanly on Track 4.
+	seenFamilies := make(map[string]bool)
+	for _, ev := range parsed.eventsByTrack[simplifiedTrackOpRollup] {
+		if ev.eventType == perfetto.TrackEventTypeSliceBegin {
+			seenFamilies[ev.annotations["family"]] = true
+		}
+	}
+	for _, wantFam := range []string{
+		"RoPE / RMSNorm",
+		"FlashInfer / Attention",
+		"cuBLAS / CUTLASS GEMM",
+		"Triton",
+		"NCCL / Collective",
+		"Sampling / Top-K",
+	} {
+		if !seenFamilies[wantFam] {
+			t.Errorf("missing op family %q in %s (got %v)", wantFam, simplifiedTrackOpRollup, seenFamilies)
+		}
+	}
+}
