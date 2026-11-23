@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/cudatool"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
@@ -83,13 +84,23 @@ func TestDecodeAttentionNative(t *testing.T) {
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	for _, a := range []DecodeAttention{
+		{Name: "dattn_native", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16},
+		// Eight query heads per KV head: the kernel's register cap.
+		{Name: "dattn_native_g8", NumHeads: 16, KVHeads: 2, HeadDim: 128, PageSize: 16},
+	} {
+		t.Run(a.Name, func(t *testing.T) { decodeAttentionNative(t, a, nvcc, cudaVer, target, device, base) })
+	}
+}
+
+// decodeAttentionNative runs a on the GPU at each decode cell.
+func decodeAttentionNative(t *testing.T, a DecodeAttention, nvcc string, cudaVer cudatool.Version, target, device, base string) {
 	dir, err := os.MkdirTemp(base, "decode-attn-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 
-	a := DecodeAttention{Name: "dattn_native", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16}
 	src, err := a.Source()
 	if err != nil {
 		t.Fatal(err)

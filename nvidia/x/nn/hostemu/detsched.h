@@ -116,6 +116,9 @@
 #ifndef __launch_bounds__
 #define __launch_bounds__(...)
 #endif
+#ifndef __maxnreg__
+#define __maxnreg__(...)
+#endif
 #ifndef __shared__
 #define __shared__
 #endif

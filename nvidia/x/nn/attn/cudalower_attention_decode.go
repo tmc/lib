@@ -26,6 +26,14 @@ func (a CUDALowerDecodeAttnOpts) CUDA() (string, error) {
 	g := a.NumHeads / a.KVHeads
 	param, lo, logit := "", "0", "acc"
 	sink := func(indent, scale string) string { return "" }
+	// Left to choose, ptxas gives a block of 128 threads up to 255
+	// registers. From a group of 8 it takes 252 to 254 on sm_90a, though
+	// the kernel fits in 200 without spilling (and spills at 168); cap it
+	// at decodeAttnMaxRegs so the census sees how close it is to spilling.
+	bounds := "__launch_bounds__(128)"
+	if g >= 8 {
+		bounds = fmt.Sprintf("__maxnreg__(%d)", decodeAttnMaxRegs)
+	}
 	var b strings.Builder
 	if a.Variants != 0 {
 		b.WriteString(AttentionVariantCDecl)
@@ -49,7 +57,7 @@ func (a CUDALowerDecodeAttnOpts) CUDA() (string, error) {
 		}
 	}
 	fmt.Fprintf(&b, `// %[1]s: paged BF16 decode attention, %[2]d query heads over %[3]d KV heads of %[4]d, split-KV.
-__global__ void __launch_bounds__(128) %[1]s(
+__global__ void %[15]s %[1]s(
     const uint16_t* __restrict__ q,
     const uint16_t* __restrict__ k_cache,
     const uint16_t* __restrict__ v_cache,
@@ -210,6 +218,10 @@ __global__ void __launch_bounds__(128) %[1]s(
     }
 }
 `, a.Name, a.NumHeads, a.KVHeads, a.HeadDim, g, a.PageSize, a.stepKeys(), a.Scale, a.ringBytes(),
-		param, lo, logit, sink("            ", "acc *= cr;"), sink("        ", "acc.x *= cr, acc.y *= cr;"))
+		param, lo, logit, sink("            ", "acc *= cr;"), sink("        ", "acc.x *= cr, acc.y *= cr;"), bounds)
 	return b.String(), nil
 }
+
+// decodeAttnMaxRegs is the register cap of the decode attention kernel
+// for groups of 8 or more query heads per KV head.
+const decodeAttnMaxRegs = 224
