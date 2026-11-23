@@ -119,6 +119,12 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 	if err := r.encodeExactGroupedQKV(index, n, q, opts.projectQAKV); err != nil {
 		return err
 	}
+	// Each head has its own RMS reduction. Normalize the packed query
+	// rows before binding the per-token views used by causal attention.
+	qHeads := d.qHeads.Slice(0, n*cudaAttentionHeads)
+	if err := r.encodeRMS(qHeads, cudaModelTensor{}, qHeads, n*64, false); err != nil {
+		return err
+	}
 	compressorProjected := opts.projectCompressor && index >= 2
 	if compressorProjected {
 		if err := r.encodeExactGroupedCompressor(index, n, b.norm); err != nil {
@@ -136,9 +142,6 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 		local.split = b.split.Slice(i*24, (i+1)*24)
 		local.ready, local.residual = true, row.hc[0].Ptr()
 		if err := r.bindExactGroupedQueryBRow(&row, i, !opts.queryViews || i == n-1); err != nil {
-			return err
-		}
-		if err := r.encodeRMS(row.qHeads, cudaModelTensor{}, row.qHeads, 64, false); err != nil {
 			return err
 		}
 		if compressorProjected {
@@ -273,11 +276,14 @@ func (r *cudaRuntime) encodeExactGroupedQKV(index, n int, qAttn cuda.Slice[byte]
 		if err != nil {
 			return fmt.Errorf("cuda exact grouped Q-B input row %d: %w", i, err)
 		}
-		if err := r.encodeQuantQ81(row.qLora, d.q81QLora.Slice(i*queryPack, (i+1)*queryPack), cudaQLoraWidth); err != nil {
-			return err
-		}
 	}
-	return r.encodeExactGroupedQ81(a.attnQB, d.q81QLora.Slice(0, n*queryPack),
+	// The scalar quantizer maps one 32-value block to each CTA, so a
+	// contiguous launch preserves the original row-local packing.
+	packedQ := d.q81QLora.Slice(0, n*queryPack)
+	if err := r.encodeQuantQ81(d.qLora.Slice(0, n*cudaQLoraWidth), packedQ, cudaQLoraWidth); err != nil {
+		return err
+	}
+	return r.encodeExactGroupedQ81(a.attnQB, packedQ,
 		d.qHeads.Slice(0, n*cudaAttentionHeads), cudaQLoraWidth, cudaAttentionHeads, n)
 }
 
