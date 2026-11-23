@@ -365,9 +365,8 @@ static void metrics_reset(void) {
 static void metrics_enable(void *ctx) {
 	if (!metrics_ready || metrics_enabled || metrics_ctx != NULL || ctx == NULL) return;
 	metrics_ctx = ctx;
-	*(void **)(&fn_metrics_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
-	*(void **)(&fn_metrics_ctx_get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
-	if (!fn_metrics_ctx_sync || !fn_metrics_ctx_get) { metrics_refuse("no CUDA driver in the process"); return; }
+	*(void **)(&fn_metrics_ctx_sync) = driver_symbol("cuCtxSynchronize");
+	if (!fn_metrics_ctx_sync) { metrics_refuse("cuCtxSynchronize unavailable in the loaded CUDA driver"); return; }
 	CUpti_Profiler_Initialize_Params init;
 	memset(&init, 0, sizeof(init));
 	init.structSize = METRICS_SIZE(CUpti_Profiler_Initialize_Params, pPriv);
@@ -375,7 +374,7 @@ static void metrics_enable(void *ctx) {
 	if (r != CUPTI_SUCCESS) { metrics_refuse_result("cuptiProfilerInitialize", r); return; }
 	int (*device_of)(int *) = NULL;
 	int device = 0;
-	*(void **)(&device_of) = dlsym(RTLD_DEFAULT, "cuCtxGetDevice");
+	*(void **)(&device_of) = driver_symbol("cuCtxGetDevice");
 	if (device_of == NULL || device_of(&device) != 0) { metrics_refuse("the context's device is unknown"); return; }
 	if (!metrics_chip_load(device)) return;
 	if (cuptiGetVersion(&metrics_cupti_version) != CUPTI_SUCCESS || metrics_cupti_version == 0) { metrics_refuse("CUPTI version unknown"); return; }
@@ -646,12 +645,15 @@ static void metrics_launch(const CUpti_CallbackData *data) {
 		   capture sets aside. */
 		if (metrics_ctx == NULL) {
 			void *current = NULL;
-			int (*get)(void **) = NULL;
-			*(void **)(&get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
 			int was = resolving;
 			resolving = 1;
 			uint64_t begin = now_ns();
-			if (get != NULL && get(&current) == 0) metrics_enable(current);
+			*(void **)(&fn_metrics_ctx_get) = driver_symbol("cuCtxGetCurrent");
+			if (fn_metrics_ctx_get == NULL) {
+				metrics_refuse("cuCtxGetCurrent unavailable in the loaded CUDA driver");
+			} else if (fn_metrics_ctx_get(&current) == 0) {
+				metrics_enable(current);
+			}
 			uint64_t setup = now_ns() - begin;
 			metrics_spent_ns += setup;
 			metrics_first_start_ns += setup;
