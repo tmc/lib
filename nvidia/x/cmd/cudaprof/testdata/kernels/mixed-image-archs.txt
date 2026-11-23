@@ -1,7 +1,9 @@
 # The module images of one cudaprof capture of a Triton kernel on a GB10
 # (2026-11-21), by the driver's module number, and the architecture each
-# image's ELF header names. The capture records no device. The JIT-compiled
+# image's ELF header names. The capture records no device architecture; its
+# GPU readings at the capture-range edges name the device. The JIT-compiled
 # kernel ran from module 24; module 27 is a library image built for sm_120.
+device NVIDIA GB10
 # module sm
 21 121
 22 121

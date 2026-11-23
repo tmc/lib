@@ -123,6 +123,48 @@ func captureArch(cap *cudaprof.Capture) string {
 	return "sm_" + major + minor
 }
 
+// edgeDeviceArch returns the architecture of the device the capture names
+// in the GPU readings at its capture-range edges, such as "NVIDIA GB10".
+// It is "" unless every reading names one product of the device table (see
+// [devicetable.LookupDeviceName]) and the products share an architecture:
+// the readings are in NVML's order, which does not say which device the
+// kernels ran on.
+func edgeDeviceArch(cap *cudaprof.Capture) string {
+	data := cap.Files["capture-status.json"]
+	var wrapped struct {
+		Status json.RawMessage `json:"status"`
+	}
+	if json.Unmarshal(data, &wrapped) == nil && len(wrapped.Status) > 0 {
+		data = wrapped.Status
+	}
+	var status struct {
+		PhaseReceipt struct {
+			Edges []capturePhaseEdge `json:"edges"`
+		} `json:"phase_receipt"`
+	}
+	if json.Unmarshal(data, &status) != nil {
+		return ""
+	}
+	arch := ""
+	for _, e := range status.PhaseReceipt.Edges {
+		if e.GPU == nil {
+			continue
+		}
+		for _, d := range e.GPU.Devices {
+			p, err := devicetable.LookupDeviceName(d.Name)
+			if err != nil {
+				return ""
+			}
+			dev, err := sass.LookupDevice(p.Target)
+			if err != nil || arch != "" && dev.Architecture != arch {
+				return ""
+			}
+			arch = dev.Architecture
+		}
+	}
+	return arch
+}
+
 // imageArchs returns the architectures the capture's module images were
 // built for, read from each image's ELF header, in ascending order. An image
 // that records none is left out.
@@ -172,17 +214,21 @@ func imageArch(cap *cudaprof.Capture) string {
 // capture's blocks per SM for.
 func archUnknown(cap *cudaprof.Capture) string {
 	if archs := imageArchs(cap); len(archs) > 1 {
-		return fmt.Sprintf("the capture does not record its device and its module images were built for %s, so none stands in for it; name the device with -arch",
+		return fmt.Sprintf("the capture does not record its device's architecture and its module images were built for %s, so none stands in for it; name the device with -arch",
 			strings.Join(archs[:len(archs)-1], ", ")+" and "+archs[len(archs)-1])
 	}
 	return "the capture records no device architecture; name it with -arch"
 }
 
 // resolveArch returns the architecture residency is computed for and where
-// it came from: the -arch flag, the capture's provenance, or its module
-// images. A flag that contradicts what the capture records is an error.
+// it came from: the -arch flag, the capture's provenance, the device it
+// names at its capture-range edges, or its module images. A flag that
+// contradicts what the capture records is an error.
 func resolveArch(cap *cudaprof.Capture, flag string) (arch, basis string, err error) {
 	recorded, recordedBasis := captureArch(cap), "capture provenance"
+	if recorded == "" {
+		recorded, recordedBasis = edgeDeviceArch(cap), "device names at range edges"
+	}
 	if recorded == "" {
 		recorded, recordedBasis = imageArch(cap), "module images"
 	}

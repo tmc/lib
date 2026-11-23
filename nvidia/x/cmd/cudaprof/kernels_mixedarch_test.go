@@ -13,39 +13,105 @@ import (
 )
 
 // mixedArchCapture returns a capture holding the module images listed in
-// testdata/kernels/mixed-image-archs.txt, each reduced to its ELF header,
-// less the modules skip names.
-func mixedArchCapture(t *testing.T, skip ...uint32) *cudaprof.Capture {
+// testdata/kernels/mixed-image-archs.txt, each reduced to its ELF header.
+// With edges set, its status carries a GPU reading at each capture-range
+// edge that names the device the file names.
+func mixedArchCapture(t *testing.T, edges bool) *cudaprof.Capture {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "kernels", "mixed-image-archs.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cap := &cudaprof.Capture{Files: make(map[string][]byte)}
+	device := ""
 	sc := bufio.NewScanner(bytes.NewReader(data))
-next:
 	for sc.Scan() {
 		line := sc.Text()
 		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if name, ok := strings.CutPrefix(line, "device "); ok {
+			device = name
 			continue
 		}
 		var id, sm uint32
 		if _, err := fmt.Sscan(line, &id, &sm); err != nil {
 			t.Fatalf("%q: %v", line, err)
 		}
-		for _, s := range skip {
-			if s == id {
-				continue next
-			}
-		}
 		file := fmt.Sprintf("module-id%d.cubin", id)
 		cap.Files[file] = cubinHeader(sm)
 		cap.Modules = append(cap.Modules, cudaprof.Module{ID: file, DriverID: id, Code: cudaprof.CodeFiles{CUBIN: file}})
 	}
-	if len(cap.Modules) == 0 {
-		t.Fatal("fixture lists no modules")
+	if len(cap.Modules) == 0 || device == "" {
+		t.Fatal("fixture lists no modules or no device")
+	}
+	if edges {
+		cap.Files["capture-status.json"] = edgeStatus(device, device)
 	}
 	return cap
+}
+
+// edgeStatus returns a capture status whose start and stop edges each carry
+// a GPU reading of the named devices.
+func edgeStatus(devices ...string) []byte {
+	var readings []string
+	for i, name := range devices {
+		readings = append(readings, fmt.Sprintf(`{"index":%d,"name":%q,"sm_clock_mhz":2411}`, i, name))
+	}
+	gpu := `{"devices":[` + strings.Join(readings, ",") + `]}`
+	return []byte(`{"status":{"phase_receipt":{"edges":[{"edge":"start","gpu":` + gpu + `},{"edge":"stop","gpu":` + gpu + `}]}}}`)
+}
+
+// TestEdgeDeviceArch checks that the device a capture names at its
+// capture-range edges gives the architecture blocks per SM are computed
+// for, ahead of what its module images were built for.
+func TestEdgeDeviceArch(t *testing.T) {
+	const basis = "device names at range edges"
+	images := func(status []byte) *cudaprof.Capture {
+		cap := mixedArchCapture(t, false)
+		if status != nil {
+			cap.Files["capture-status.json"] = status
+		}
+		return cap
+	}
+	tests := []struct {
+		name        string
+		cap         *cudaprof.Capture
+		flag        string
+		arch, basis string
+		wantErr     string
+	}{
+		{name: "captured", cap: mixedArchCapture(t, true), arch: "sm_121", basis: basis},
+		{name: "no edges", cap: mixedArchCapture(t, false)},
+		{name: "edges without readings", cap: images([]byte(`{"status":{"phase_receipt":{"edges":[{"edge":"start"},{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}]}}}`))},
+		{name: "unwrapped status", cap: images([]byte(`{"phase_receipt":{"edges":[{"edge":"start","gpu":{"devices":[{"index":0,"name":"NVIDIA GB10"}]}}]}}`)), arch: "sm_121", basis: basis},
+		{name: "name of no one product", cap: images(edgeStatus("NVIDIA H100"))},
+		{name: "unlisted name", cap: images(edgeStatus("Some Other GPU"))},
+		{name: "unnamed device", cap: images(edgeStatus("NVIDIA GB10", ""))},
+		{name: "two architectures", cap: images(edgeStatus("NVIDIA GB10", "NVIDIA L4"))},
+		{name: "two devices of one", cap: images(edgeStatus("NVIDIA L4", "NVIDIA L4")), arch: "sm_89", basis: basis},
+		{name: "provenance over device", cap: func() *cudaprof.Capture {
+			cap := images(edgeStatus("NVIDIA L4"))
+			cap.Files["capture-provenance.json"] = []byte(`{"compute_capability":"12.1"}`)
+			return cap
+		}(), arch: "sm_121", basis: "capture provenance"},
+		{name: "flag agrees", cap: mixedArchCapture(t, true), flag: "gb10", arch: "sm_121", basis: "-arch"},
+		{name: "flag contradicts device", cap: mixedArchCapture(t, true), flag: "sm_120", wantErr: "device names at range edges say sm_121"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			arch, basis, err := resolveArch(tt.cap, tt.flag)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || arch != tt.arch || basis != tt.basis {
+				t.Errorf("resolveArch = %q, %q, %v; want %q, %q", arch, basis, err, tt.arch, tt.basis)
+			}
+		})
+	}
 }
 
 // TestBlocksUnknownNamesImageArchs checks that a kernel's blocks per SM,
@@ -64,12 +130,11 @@ func TestBlocksUnknownNamesImageArchs(t *testing.T) {
 		wantNote  string   // in the report's coverage note
 		wantKnown bool     // an architecture is named, so the reason is not about one
 	}{
-		{name: "captured images", cap: mixedArchCapture(t),
-			want:     []string{"sm_120 and sm_121", "does not record its device", "-arch"},
-			wantNote: "blk/SM is unknown: the capture does not record its device and its module images were built for sm_120 and sm_121"},
-		{name: "without the sm_120 library", cap: mixedArchCapture(t, 27), arch: "sm_121", wantKnown: true,
-			wantNote: "blk/SM is computed for sm_121, the architecture the module images were built for"},
-		{name: "device named", cap: mixedArchCapture(t), flag: "sm_121", arch: "sm_121", wantKnown: true},
+		{name: "captured images", cap: mixedArchCapture(t, false),
+			want:     []string{"sm_120 and sm_121", "does not record its device's architecture", "-arch"},
+			wantNote: "blk/SM is unknown: the capture does not record its device's architecture and its module images were built for sm_120 and sm_121"},
+		{name: "device named at the edges", cap: mixedArchCapture(t, true), arch: "sm_121", wantKnown: true},
+		{name: "device named by flag", cap: mixedArchCapture(t, false), flag: "sm_121", arch: "sm_121", wantKnown: true},
 		{name: "no images", cap: &cudaprof.Capture{},
 			want: []string{"the capture records no device architecture", "-arch"}},
 	}

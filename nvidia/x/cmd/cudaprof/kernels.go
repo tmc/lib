@@ -84,9 +84,9 @@ type KernelReport struct {
 	// exact stored vs skipped counts/bytes, when recorded in capture status.
 	ModuleCode *capturefiles.ModuleCodeAccounting `json:"module_code,omitempty"`
 	// Arch is the architecture blocks per SM are computed for, and
-	// ArchBasis where it came from: "capture provenance", "module images"
-	// (what the code was built for) or "-arch". Both are empty when
-	// nothing names one.
+	// ArchBasis where it came from: "capture provenance", "device names
+	// at range edges", "module images" (what the code was built for) or
+	// "-arch". Both are empty when nothing names one.
 	Arch      string `json:"arch,omitempty"`
 	ArchBasis string `json:"arch_basis,omitempty"`
 	// Coverage says what the table does not show.

@@ -1493,18 +1493,21 @@ over the census.
 
 The architecture `blk/SM` is computed for is the one the capture's
 provenance records. A capture that records none is read as the
-architecture its module images were built for, which the report says in a
-note, because a later device of the same family runs the same images;
-`-arch` names the device instead, and is refused when it contradicts what
-the capture records. The report prints the architecture and where it came
-from.
+architecture of the device its GPU readings name at the capture-range
+edges (`--capture-range`), when every reading names one product of
+cudadevicetable and the products share an architecture. Failing that it
+is read as the architecture its module images were built for, which the
+report says in a note, because a later device of the same family runs the
+same images; `-arch` names the device instead, and is refused when it
+contradicts what the capture records. The report prints the architecture
+and where it came from.
 
 Images that were built for different architectures stand in for no
-device, and `blk/SM` is `unknown` for every kernel until `-arch` names
-one. A process that JIT-compiles a kernel for its device and also loads a
-library built for an earlier architecture of the family produces such a
-capture. The note and each kernel's `blocks_per_sm_unknown` list the
-architectures found.
+device, and without a device name `blk/SM` is `unknown` for every kernel
+until `-arch` names one. A process that JIT-compiles a kernel for its
+device and also loads a library built for an earlier architecture of the
+family produces such a capture. The note and each kernel's
+`blocks_per_sm_unknown` list the architectures found.
 
 `blk/SM` is `unknown` unless every input is known: the
 architecture, a device table a real device has confirmed
