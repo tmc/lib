@@ -96,11 +96,15 @@ func Collect(dev *cuda.Device, k Kernel, opt Options) (*Input, error) {
 
 // CollectAll measures every kernel of ks on dev and returns their Inputs
 // in the order of ks. It runs each kernel once under PC sampling, times
-// each unprofiled, samples each in a session of its own, and only then
-// collects each kernel's range counters, over as many replay passes as the
-// metrics need; the profilers never overlap. Each Input's Cost reports
+// each unprofiled, samples each in a session of its own at its own period,
+// and collects each kernel's range counters, over as many replay passes as
+// the metrics need; the profilers never overlap. Each Input's Cost reports
 // what its steps took. A metric the device does not support is skipped
 // and listed in Cost.Skipped.
+//
+// Only the first step's place is required. That the counters come last is
+// a convention: collecting them before the sampling sessions attributes
+// the same kernels.
 //
 // The first launch CollectAll makes of a kernel is a sampled one because
 // CUPTI attributes no PC sample to a kernel it first saw run unsampled;
