@@ -769,6 +769,7 @@ func sizeOf(opcode string) int {
 // regWidth returns the registers operand n of an instruction with the
 // given opcode and class names, n counting from the first destination.
 func regWidth(class OpcodeClass, opcode string, n, total int) int {
+	opcode = strings.ToUpper(opcode)
 	switch class.width {
 	case sized:
 		return sizeOf(opcode)

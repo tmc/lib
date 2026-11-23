@@ -75,6 +75,10 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 		{"@P0", "F2I.U64.TRUNC", "R26, R8", "R26 R27", "P0 R8"},
 		{"", "F2I.U32.TRUNC.NTZ", "R4, R13", "R4", "R13"},
 		{"", "F2I.NTZ", "R26, R19", "R26", "R19"},
+		// Classify takes an opcode in either case, and so must the
+		// widths.
+		{"", "f2i.u64.trunc", "R8, R8", "R8 R9", "R8"},
+		{"", "i2f.u64", "R4, R6", "R4", "R6 R7"},
 		// The 64-bit division subroutines and mulhi_probe of
 		// testdata/liverange/defsuses.cu.
 		// A predicate just after the destination of IADD or IMAD is a
