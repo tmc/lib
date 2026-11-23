@@ -135,18 +135,22 @@ func adviseAgainstBase(report *advise.Report, target *cudaprof.Capture, path str
 		report.EvidenceGuidance += note
 	}
 
-	deltaRules, dErr := loadDeltaOpRules(opts.ops)
-	if dErr == nil {
-		baseRun, targetRun, pErr := analyzeAdvisePair(basePath, path, deltaRules, limits)
-		if pErr == nil {
-			enrichRunEvidenceFromCapture(baseRun, base, basePath)
-			enrichRunEvidenceFromCapture(targetRun, target, path)
-			adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, deltaRules, opts.familyMap)
-			return nil
+	if !opts.selectsWindow() {
+		deltaRules, dErr := loadDeltaOpRules(opts.ops)
+		if dErr == nil {
+			baseRun, targetRun, pErr := analyzeAdvisePair(basePath, path, deltaRules, limits)
+			if pErr == nil {
+				enrichRunEvidenceFromCapture(baseRun, base, basePath)
+				enrichRunEvidenceFromCapture(targetRun, target, path)
+				adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, deltaRules, opts.familyMap)
+				return nil
+			}
 		}
 	}
 
-	c, err := compareCaptures(base, target, rules, nil, compareOptions{phase: opts.phase, opsPath: opts.ops, familyMap: opts.familyMap})
+	c, err := compareCaptures(base, target, rules, nil, compareOptions{
+		phase: opts.phase, opsPath: opts.ops, familyMap: opts.familyMap, warmup: opts.warmup,
+	})
 	if err != nil {
 		return fmt.Errorf("compare: %w", err)
 	}

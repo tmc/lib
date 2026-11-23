@@ -84,6 +84,11 @@ func runAdviseCommand(rawArgs []string) error {
 		if err != nil {
 			return fmt.Errorf("advise: %w", err)
 		}
+		if opts.base != "" {
+			if err := adviseAgainstBase(report, cap, path, opts, limits); err != nil {
+				return fmt.Errorf("advise: %w", err)
+			}
+		}
 		return printAdvice(report, opts)
 	}
 
@@ -296,8 +301,8 @@ type adviseOptions struct {
 	calibrationLedger string
 	noCalibration     bool
 	phase             int
-	window windowFlags
-	warmup *gapOptions
+	window            windowFlags
+	warmup            *gapOptions
 
 	// iterationMarker, when set, adds the findings of cudaprof iterations
 	// run with the same flags.
@@ -308,7 +313,7 @@ type adviseOptions struct {
 }
 
 func (opts adviseOptions) selectsWindow() bool {
-	return opts.window.spec != "" || opts.warmup != nil || (opts.phase >= 0 && opts.base == "")
+	return opts.window.spec != "" || opts.warmup != nil || opts.phase >= 0
 }
 
 // parseAdviseArgs parses advise's flags, each spelled with one dash or two
@@ -504,8 +509,11 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if opts.window.spec == "" && (opts.window.names != "" || opts.window.file != "") {
 		return opts, errors.New("-name-windows and -window-file require -window")
 	}
-	if !opts.perProcess && opts.selectsWindow() && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.device != "") {
-		return opts, errors.New("window and warmup selection require one capture without -base, -iteration-marker, -target or -device")
+	if opts.base != "" && opts.window.spec != "" {
+		return opts, errors.New("-window requires one capture without -base")
+	}
+	if !opts.perProcess && opts.selectsWindow() && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.iterationMarker != "" || opts.target != "" || opts.device != "") {
+		return opts, errors.New("window, phase and warmup selection do not support ranks, code files, -iteration-marker, -target or -device")
 	}
 	if opts.base == "" && opts.ops != "" {
 		return opts, errors.New("-ops selects a comparison and needs -base")

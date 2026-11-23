@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,6 +42,65 @@ func TestAdviseWindow(t *testing.T) {
 		if !found || !strings.Contains(report.EvidenceGuidance, "scoped to window-dispatched kernels") {
 			t.Fatalf("report=%+v", report)
 		}
+	}
+}
+
+func TestAdviseBaselineWindow(t *testing.T) {
+	base := writeDecodeCapture(t, nil)
+	target := writeDecodeCapture(t, func(row map[string]any) bool {
+		if row["name"] == "compile_probe" && row["start"] == json.Number("2000") {
+			row["end"] = 2750
+		}
+		if row["name"] == "attn" && row["start"] == json.Number("5100") {
+			row["end"] = 5450
+		}
+		return true
+	})
+	for _, tt := range []struct {
+		name      string
+		args      []string
+		phase     int
+		start     int64
+		kernel    string
+		kernelGap int64
+		exclude   string
+	}{
+		// A duration cut excludes activities at the first timestamp.
+		{"zero warmup", []string{"-phase=0", "-warmup-ms=0"}, 0, 2000, "compile_probe", 250, ""},
+		{"marker warmup", []string{"-phase=0", "-warmup-until=^attn$"}, 0, 5100, "attn", 50, "compile_probe"},
+		{"explicit phase", []string{"-phase=1"}, 1, 9900, "attn", 0, "compile_probe"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"--format=json", "-base", base}, tt.args...)
+			out := captureStdout(t, func() error { return runAdviseCommand(append(args, target)) })
+			var got struct {
+				Base      Comparison    `json:"base"`
+				Items     []advise.Item `json:"items"`
+				SpanNanos int64         `json:"span_nanos"`
+			}
+			if err := json.Unmarshal([]byte(out), &got); err != nil {
+				t.Fatal(err)
+			}
+			for _, side := range []*CompareSide{got.Base.Base, got.Base.Target} {
+				if side == nil || side.PhaseIndex != tt.phase || side.StartTimestamp != tt.start {
+					t.Fatalf("comparison side = %+v, want phase %d starting at %d", side, tt.phase, tt.start)
+				}
+			}
+			if got.SpanNanos != got.Base.Target.WindowNanos {
+				t.Fatalf("advice span %d, comparison span %d", got.SpanNanos, got.Base.Target.WindowNanos)
+			}
+			i := slices.IndexFunc(got.Items, func(item advise.Item) bool {
+				return item.Rule == "window-kernel" && item.Location.Kernel == tt.kernel
+			})
+			if i < 0 || got.Items[i].Gap == nil || got.Items[i].Gap.TermDeltaNanos != tt.kernelGap {
+				t.Fatalf("advice lacks %q with kernel delta %d: %+v", tt.kernel, tt.kernelGap, got.Items)
+			}
+			if tt.exclude != "" && slices.ContainsFunc(got.Items, func(item advise.Item) bool {
+				return item.Location.Kernel == tt.exclude
+			}) {
+				t.Fatalf("advice includes out-of-window kernel %q", tt.exclude)
+			}
+		})
 	}
 }
 
