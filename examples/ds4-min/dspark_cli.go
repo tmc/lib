@@ -220,16 +220,14 @@ func runSpeculativeDecode(
 		if stopped {
 			return generated, generatedIDs, stats, nil
 		}
-		if ctrl.incoming != nil && cfg.sampling.Temperature == 0 {
+		if ctrl.incoming != nil && (cfg.sampling.Temperature == 0 || ctrl.seededSampling) {
 			remaining := min(cfg.tokens-generated, s.context-len(s.tokens)-1)
-			accepted, err := runIncomingDSparkCycle(s, ctrl, first, min(ctrl.maxDrafts, remaining), len(tok.tokens), stopFn, &stats)
-			if err != nil {
-				return generated, generatedIDs, stats, err
+			var draw dsparkDraftSample
+			if cfg.sampling.Temperature > 0 {
+				draw = sampleDraft
 			}
-			for _, id := range accepted {
-				if _, err := emitToken(id, rng.State, rng.State); err != nil {
-					return generated, generatedIDs, stats, err
-				}
+			if err := runIncomingDSparkCycle(s, ctrl, first, min(ctrl.maxDrafts, remaining), len(tok.tokens), stopFn, draw, rng, emitToken, &stats); err != nil {
+				return generated, generatedIDs, stats, err
 			}
 			continue
 		}
@@ -301,21 +299,22 @@ func runSpeculativeDecode(
 // runIncomingDSparkCycle includes the already selected seed as row zero.
 // The seed is committed only by verification or the scalar fallback.
 func runIncomingDSparkCycle(s *session, ctrl *dsparkCLIController, seed, maxDrafts, vocab int,
-	stop func(int) bool, stats *dsparkRunStats) ([]int, error) {
+	stop func(int) bool, draw dsparkDraftSample, rng *sampler.RNG,
+	emitToken func(id int, beforeRNG, afterRNG uint64) (bool, error), stats *dsparkRunStats) error {
 	if maxDrafts < 1 {
 		_, err := s.Accept(seed)
-		return nil, err
+		return err
 	}
 	proposal, err := ctrl.incoming(s.tokens, seed, maxDrafts)
 	if err != nil {
-		return nil, fmt.Errorf("dspark incoming proposal: %w", err)
+		return fmt.Errorf("dspark incoming proposal: %w", err)
 	}
 	if len(proposal) > maxDrafts {
-		return nil, errors.New("dspark incoming proposal exceeds the draft limit")
+		return errors.New("dspark incoming proposal exceeds the draft limit")
 	}
 	for i, id := range proposal {
 		if id < 0 || id >= vocab {
-			return nil, fmt.Errorf("dspark incoming draft token %d out of range", id)
+			return fmt.Errorf("dspark incoming draft token %d out of range", id)
 		}
 		if stop(id) {
 			proposal = proposal[:i]
@@ -326,33 +325,68 @@ func runIncomingDSparkCycle(s *session, ctrl *dsparkCLIController, seed, maxDraf
 	if len(proposal) == 0 {
 		stats.Declined++
 		_, err := s.Accept(seed)
-		return nil, err
+		return err
 	}
 	drafts := append([]int{seed}, proposal...)
 	v := ctrl.verifier
 	tops, err := v.VerifyBatch(seed, drafts, len(s.tokens))
 	if err != nil {
-		return nil, fmt.Errorf("dspark incoming verify: %w", err)
+		return fmt.Errorf("dspark incoming verify: %w", err)
 	}
-	if len(tops) != len(drafts) || tops[0] != seed {
-		cause := errors.New("dspark incoming verification changed the selected seed or row count")
+	abort := func(cause error) error {
 		if err := v.CommitPrefix(0); err != nil {
-			cause = errors.Join(cause, dsv4.ErrDesynchronized, err)
+			return errors.Join(cause, dsv4.ErrDesynchronized, err)
 		}
-		return nil, cause
+		return cause
 	}
+	if len(tops) != len(drafts) || (draw == nil && tops[0] != seed) {
+		return abort(errors.New("dspark incoming verification changed the selected seed or row count"))
+	}
+	states := make([]uint64, len(drafts))
+	states[0] = rng.State
 	n := 1
-	for n < len(drafts) && tops[n] == drafts[n] {
+	for n < len(drafts) {
+		states[n] = states[n-1]
+		if draw == nil {
+			if tops[n] != drafts[n] {
+				break
+			}
+		} else {
+			// Row n-1 follows the seed or the preceding accepted draft.
+			// Leave a mismatch's RNG draw for the next incoming seed.
+			logits, err := v.RowLogits(n - 1)
+			if err != nil {
+				return abort(fmt.Errorf("dspark incoming verifier row %d: %w", n-1, err))
+			}
+			if len(logits) != vocab {
+				return abort(fmt.Errorf("dspark incoming verifier row %d has %d logits, want %d", n-1, len(logits), vocab))
+			}
+			next := sampler.RNG{State: states[n-1]}
+			_, accept, err := draw(logits, drafts[n], &next)
+			if err != nil {
+				return abort(fmt.Errorf("dspark incoming sample draft %d: %w", n, err))
+			}
+			if !accept {
+				break
+			}
+			states[n] = next.State
+		}
 		n++
 	}
 	if err := v.CommitPrefix(n); err != nil {
-		return nil, fmt.Errorf("dspark incoming commit: %w", err)
+		return fmt.Errorf("dspark incoming commit: %w", err)
 	}
 	s.tokens = append(s.tokens, drafts[:n]...)
 	s.logits = append(s.logits[:0], v.CurrentLogits()...)
 	stats.Drafted += len(proposal)
 	stats.Accepted += n - 1
-	return drafts[1:n], nil
+	rng.State = states[n-1]
+	for i := 1; i < n; i++ {
+		if _, err := emitToken(drafts[i], states[i-1], states[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type sampledDSparkCycleStats struct {

@@ -115,10 +115,15 @@ func openDSparkCLIController(b sessionBackend, cfg config, log io.Writer) (_ *ds
 	spec = nil
 
 	seededSampling := os.Getenv("DS4_CUDA_DSPARK_SEEDED_SAMPLING") == "1"
+	incomingGreedy := cfg.sampling.Temperature == 0 && os.Getenv("DS4_CUDA_DSPARK_INCOMING_GREEDY") == "1"
+	incomingSampled := cfg.sampling.Temperature > 0 && os.Getenv("DS4_CUDA_DSPARK_INCOMING_SAMPLED") == "1"
+	if incomingSampled && !seededSampling {
+		return nil, errors.New("dspark incoming sampled requires same-seed sampling")
+	}
 	var incoming func([]int, int, int) ([]int, error)
-	if cfg.sampling.Temperature == 0 && os.Getenv("DS4_CUDA_DSPARK_INCOMING_GREEDY") == "1" {
+	if incomingGreedy || incomingSampled {
 		if !drafter.verifier.exactGrouped {
-			return nil, errors.New("dspark incoming greedy requires the exact grouped verifier")
+			return nil, errors.New("dspark incoming decode requires the exact grouped verifier")
 		}
 		incoming = drafter.proposeIncoming
 	}

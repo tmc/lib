@@ -156,6 +156,7 @@ var oracleGates = []oracleGate{
 	{"DS4_CUDA_DSPARK_EXACT_GROUPED", "GB10 resident ordered DSpark verifier with exact grouped output and Q-B projections; requires grouped opt-in"},
 	{"DS4_CUDA_DSPARK_EXACT_GROUPED_SHARED", "batch shared expert gate/up inside the exact ordered DSpark verifier; requires exact grouped opt-in"},
 	{"DS4_CUDA_DSPARK_INCOMING_GREEDY", "verify the selected greedy seed together with its draft prefix; requires the exact grouped DSpark verifier"},
+	{"DS4_CUDA_DSPARK_INCOMING_SAMPLED", "verify the sampled seed with its draft prefix; requires exact grouped verification and same-seed sampling"},
 	{"DS4_CUDA_DSPARK_SEEDED_SAMPLING", "use ordinary target draws for draft verification to preserve the sampler's seeded sequence"},
 	{"DS4_CUDA_PREFILL_COMPACT_SCRATCH", "size CUDA prefill scratch to the live chunk and grow it when needed"},
 	{"DS4_CUDA_DSPARK_HEAD_Q81", "1 uses Q8_1 draft-head activations with the resident aligned output artifact"},

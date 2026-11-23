@@ -12,6 +12,15 @@ import (
 )
 
 func TestDSparkSeededSamplingMatchesOrdinary(t *testing.T) {
+	testDSparkSeededSampling(t, false)
+}
+
+func TestDSparkIncomingSamplingMatchesOrdinary(t *testing.T) {
+	testDSparkSeededSampling(t, true)
+}
+
+func testDSparkSeededSampling(t *testing.T, incoming bool) {
+	t.Helper()
 	const vocab, limit = 8, 9
 	prompt := []int{1, 2}
 	tok := newSyntheticTokenizer(vocab)
@@ -40,7 +49,7 @@ func TestDSparkSeededSamplingMatchesOrdinary(t *testing.T) {
 				}
 				switch len(history) {
 				case 2:
-					values[3] = 10
+					values[3], values[4] = 10, 9.9
 				case 3:
 					values[5] = 10
 				case 4:
@@ -58,6 +67,7 @@ func TestDSparkSeededSamplingMatchesOrdinary(t *testing.T) {
 				return values
 			}
 			params := sampler.Params{Temperature: .8, TopP: tc.topP, TopK: tc.topK, MinP: .05}
+			nonArgmaxSeeds := 0
 			for _, seed := range []uint64{1, 42, 10007} {
 				t.Run(fmt.Sprint(seed), func(t *testing.T) {
 					dir := t.TempDir()
@@ -117,6 +127,9 @@ func TestDSparkSeededSamplingMatchesOrdinary(t *testing.T) {
 					if tc.stop != (len(want) < limit) {
 						t.Fatal("ordinary did not exercise the specified stop or token budget")
 					}
+					if want[0] != 3 {
+						nonArgmaxSeeds++
+					}
 
 					var proposed bool
 					drafter := &syntheticScriptedDrafter{
@@ -132,6 +145,17 @@ func TestDSparkSeededSamplingMatchesOrdinary(t *testing.T) {
 					s := sessionFor(backend)
 					ctrl := &dsparkCLIController{
 						verifier: backend, drafter: drafter, maxDrafts: 5, seededSampling: true,
+					}
+					if incoming {
+						ctrl.incoming = func(history []int, seed, max int) ([]int, error) {
+							if !slices.Equal(history, backend.kv) {
+								t.Fatal("incoming support observed an uncommitted target history")
+							}
+							if !proposed && seed != want[0] {
+								t.Fatalf("incoming seed %d, want ordinary draw %d", seed, want[0])
+							}
+							return drafter.proposeFn(history, seed, len(history), max), nil
+						}
 					}
 					trace = open(speculativePath)
 					draftRNG := sampler.RNG{State: seed}
@@ -152,10 +176,17 @@ func TestDSparkSeededSamplingMatchesOrdinary(t *testing.T) {
 						!slices.Equal(s.logits, reference.logits) {
 						t.Fatal("committed target frontier differs from ordinary")
 					}
-					if backend.batchCalls != tc.batches || stats.Accepted != tc.accept || stats.Drafted != len(tc.drafts) {
+					wantBatches := tc.batches
+					if incoming {
+						wantBatches = 1
+					}
+					if backend.batchCalls != wantBatches || stats.Accepted != tc.accept || stats.Drafted != len(tc.drafts) {
 						t.Fatalf("wrong speculative coverage: %d verifier batches, stats %+v", backend.batchCalls, stats)
 					}
 				})
+			}
+			if nonArgmaxSeeds == 0 {
+				t.Fatal("seeded cases did not select a non-argmax incoming seed")
 			}
 		})
 	}
