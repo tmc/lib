@@ -400,7 +400,8 @@ int main(int argc, char **argv) {
 		   variant runs the pair twice and reports the second range. A
 		   producer that ends the capture at the first stop has no second
 		   range to report and writes two edges where four are due. */
-		unsigned cycles = strcmp(scenario, "capture-range-restart") == 0 ? 2u : 1u;
+		int restart_abrupt = strcmp(scenario, "capture-range-restart-abrupt") == 0;
+		unsigned cycles = restart_abrupt || strcmp(scenario, "capture-range-restart") == 0 ? 2u : 1u;
 		unsigned before_kinds = cudaprof_test_enabled_kind_count();
 		int before = cudaprof_test_offer_tiers(buffers, buffers, buffers, 0, markers, memsets, undecoded, overheads, graph_traces, syncs);
 		int fired_start = 0, fired_stop = 0, inside = 0, after = 0;
@@ -426,7 +427,7 @@ int main(int argc, char **argv) {
 		/* The abrupt variant leaves the way a Go runtime leaves: straight to
 		   exit_group, running no ELF destructor and no atexit handler. What
 		   the journal holds is what was written before this line. */
-		if (strcmp(scenario, "capture-range-abrupt") == 0) _exit(0);
+		if (restart_abrupt || strcmp(scenario, "capture-range-abrupt") == 0) _exit(0);
 		return 0;
 	}
 

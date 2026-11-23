@@ -2487,6 +2487,35 @@ func TestProfilerStopRestartKeepsCollecting(t *testing.T) {
 	checkReconcilesOutOfBand(t, c, 2*uint64(got.Inside), map[uint16]uint64{kindActivity: uint64(len(got.Edges))})
 }
 
+func TestProfilerRangesFinalizeOnExitGroup(t *testing.T) {
+	requireExitGroup(t)
+	got := runRangeScenario(t, "capture-range-restart-abrupt", []string{
+		"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi",
+		"CUDAPROF_FINALIZE=exit-group",
+	}, "1")
+	c := only(t, got.Captures)
+	if c.capability.Finalize != "exit-group" || c.finalized == nil || c.finalized.Trigger != "exit_group" {
+		t.Fatalf("two ranges did not finalize at exit_group: capability=%q final=%+v",
+			c.capability.Finalize, c.finalized)
+	}
+	want := []struct {
+		edge  string
+		index uint
+	}{{"start", 0}, {"stop", 0}, {"start", 1}, {"stop", 1}}
+	if len(got.Edges) != len(want) {
+		t.Fatalf("got %d profiler edges, want %d: %+v", len(got.Edges), len(want), got.Edges)
+	}
+	for i, edge := range got.Edges {
+		if edge.Edge != want[i].edge || edge.Index != want[i].index {
+			t.Errorf("edge %d is %q/%d, want %q/%d", i, edge.Edge, edge.Index, want[i].edge, want[i].index)
+		}
+	}
+	if got.Before != 0 || got.Inside == 0 || got.After != 0 {
+		t.Fatalf("wrong gated activity: before=%d inside=%d after=%d", got.Before, got.Inside, got.After)
+	}
+	checkReconcilesOutOfBand(t, c, 2*uint64(got.Inside), map[uint16]uint64{kindActivity: uint64(len(want))})
+}
+
 // TestExportedFinalizeClosesTheJournal covers cudaprof_finalize, the entry
 // point for a host that reaches neither the profiler API nor a libc exit path
 // and has to say so itself. The scenario calls it and then leaves by _exit, so
