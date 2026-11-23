@@ -743,19 +743,30 @@ func (r *cudaRuntime) SetPrefillChunk(chunk int) error {
 		return fmt.Errorf("cuda runtime: prefill chunk %d is not a multiple of 256 in [256,%d]", chunk, cudaPrefillGroupWidth)
 	}
 	if r.batch != nil && chunk != r.prefillWidth() {
-		return fmt.Errorf("cuda runtime: prefill chunk %d: batch resources already hold %d tokens", chunk, r.prefillWidth())
+		return fmt.Errorf("cuda runtime: prefill chunk %d: batch resources already allocated for chunk %d", chunk, r.prefillWidth())
 	}
 	r.prefillChunk = chunk
 	return nil
 }
 
-// prefillWidth is the chunk EvalBatch splits a prompt into, and the number of
-// token rows the batch resources hold.
+// prefillWidth is the chunk EvalBatch splits a prompt into. Scratch capacity
+// may be smaller when a request opts in to compact prefill scratch.
 func (r *cudaRuntime) prefillWidth() int {
 	if r.prefillChunk == 0 {
 		return defaultPrefillChunk
 	}
 	return r.prefillChunk
+}
+
+// compactPrefillScratchWidth rounds the first allocation up to a 128-row
+// tile and grows geometrically for requests with progressively longer chunks.
+func compactPrefillScratchWidth(tokens, allocated, limit int) int {
+	if allocated >= tokens {
+		return allocated
+	}
+	const tile = 128
+	rounded := (tokens + tile - 1) / tile * tile
+	return min(limit, max(rounded, 2*allocated))
 }
 
 func (r *cudaRuntime) EvalBatch(tokens []int, position int) error {
@@ -964,7 +975,8 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 		}
 	}()
 	width := r.prefillWidth()
-	if readout != nil && r.batch == nil {
+	switch {
+	case readout != nil && r.batch == nil:
 		// Decode after scalar prefill needs room for only the draft rows.
 		// The batch kernels use r.batch during evaluation. Return this
 		// scratch to its own slot so later prefill can allocate its full chunk.
@@ -973,6 +985,16 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 		defer func() {
 			r.verifyBatch, r.batch = r.batch, nil
 		}()
+	case readout != nil:
+		// Verify on the existing scratch. It already has room for the
+		// bounded draft group, even when sized to a short prefill chunk.
+		width = len(r.batch.rows) + 1
+	case os.Getenv("DS4_CUDA_PREFILL_COMPACT_SCRATCH") == "1":
+		allocated := 0
+		if r.batch != nil {
+			allocated = len(r.batch.rows) + 1
+		}
+		width = compactPrefillScratchWidth(len(tokens), allocated, width)
 	}
 	if err := r.ensureBatch(width, func() (*cudaBatchResources, error) {
 		return newCUDABatchResources(r, width)
@@ -1329,7 +1351,19 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 
 func (r *cudaRuntime) ensureBatch(width int, allocate func() (*cudaBatchResources, error)) error {
 	if r.batch != nil {
-		return nil
+		if r.batch.closing {
+			return dsv4.ErrClosed
+		}
+		if len(r.batch.rows) >= width-1 {
+			return nil
+		}
+		// Previous evaluations completed on the request stream. Release
+		// the smaller scratch before allocating so both do not coexist.
+		// Keep the old owner installed if cleanup needs a retry.
+		if err := r.batch.Close(); err != nil {
+			return errors.Join(dsv4.ErrClosed, fmt.Errorf("cuda runtime: release smaller batch scratch: %w", err))
+		}
+		r.batch = nil
 	}
 	b, err := allocate()
 	if err != nil {

@@ -5,6 +5,8 @@ package main
 import (
 	"errors"
 	"testing"
+
+	"github.com/tmc/lib/examples/ds4-min/dsv4"
 )
 
 func TestEnsureBatchRetriesAfterAllocationFailure(t *testing.T) {
@@ -87,6 +89,76 @@ func TestEnsureBatchConfiguredWidth(t *testing.T) {
 		if other := 4352 - width; r.SetPrefillChunk(other) == nil {
 			t.Fatalf("width %d: chunk changed to %d after allocation", width, other)
 		}
+	}
+}
+
+func TestCompactPrefillScratchWidth(t *testing.T) {
+	for _, tt := range []struct {
+		tokens, allocated, limit, want int
+	}{
+		{2, 0, 4096, 128},
+		{128, 0, 4096, 128},
+		{129, 0, 4096, 256},
+		{2048, 0, 4096, 2048},
+		{128, 512, 4096, 512},
+		{513, 512, 4096, 1024},
+		{2816, 2048, 3072, 3072},
+	} {
+		if got := compactPrefillScratchWidth(tt.tokens, tt.allocated, tt.limit); got != tt.want {
+			t.Errorf("tokens=%d allocated=%d limit=%d: width = %d, want %d", tt.tokens, tt.allocated, tt.limit, got, tt.want)
+		}
+	}
+}
+
+func TestEnsureBatchReleasesSmallerScratchBeforeGrowing(t *testing.T) {
+	old := &cudaBatchResources{rows: make([]cudaTokenState, 127), hc: make([]*cudaHC, 127)}
+	verify := new(cudaBatchResources)
+	r := &cudaRuntime{batch: old, verifyBatch: verify}
+	newBatch := &cudaBatchResources{rows: make([]cudaTokenState, 255), hc: make([]*cudaHC, 255)}
+	wantErr := errors.New("allocation failed")
+	if err := r.ensureBatch(256, func() (*cudaBatchResources, error) {
+		if r.batch != nil || !old.closing {
+			t.Fatal("allocation overlapped old scratch")
+		}
+		return nil, wantErr
+	}); !errors.Is(err, wantErr) || r.batch != nil || r.verifyBatch != verify {
+		t.Fatalf("failed growth left inconsistent scratch ownership: %v", err)
+	}
+	if err := r.ensureBatch(256, func() (*cudaBatchResources, error) { return newBatch, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r.batch != newBatch || r.verifyBatch != verify {
+		t.Fatal("retry changed the wrong scratch owner")
+	}
+	if err := r.ensureBatch(128, func() (*cudaBatchResources, error) {
+		t.Fatal("usable larger scratch was replaced")
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnsureBatchKeepsOwnerOnGrowthCleanupFailure(t *testing.T) {
+	wantErr := errors.New("batch HC cleanup failed")
+	ops := defaultCUDAChildCleanupOperations()
+	ops.hc = func(*cudaHC) error { return wantErr }
+	old := &cudaBatchResources{
+		rows:       make([]cudaTokenState, 127),
+		hc:         make([]*cudaHC, 127),
+		cleanupOps: &ops,
+	}
+	old.hc[0] = new(cudaHC)
+	r := &cudaRuntime{batch: old}
+	allocate := func() (*cudaBatchResources, error) {
+		t.Fatal("allocated while old scratch was closing")
+		return nil, nil
+	}
+	err := r.ensureBatch(256, allocate)
+	if !errors.Is(err, wantErr) || !errors.Is(err, dsv4.ErrClosed) || r.batch != old {
+		t.Fatalf("failed scratch release lost its owner or disposition: %v", err)
+	}
+	if err := r.ensureBatch(128, allocate); !errors.Is(err, dsv4.ErrClosed) || r.batch != old {
+		t.Fatalf("closing scratch reused or discarded: %v", err)
 	}
 }
 
