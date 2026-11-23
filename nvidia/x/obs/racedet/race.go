@@ -67,7 +67,9 @@ func (s Site) String() string {
 }
 
 // A Race is a pair of accesses to the same shared memory bytes of one
-// CTA, at least one a write, that no happens-before edge orders.
+// CTA, at least one a write, that no happens-before edge orders. Edges
+// come from program order and barriers only, so a pair of conflicting
+// .volatile accesses is a Race too; see the package documentation.
 type Race struct {
 	Conflict Conflict
 	Space    string // "shared"

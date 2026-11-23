@@ -141,9 +141,34 @@ func (k litmusKernel) launch(t *testing.T) (Launch, driver.DevicePtr) {
 	}, out
 }
 
+// weakPTX returns src with .volatile dropped from its shared memory loads
+// and stores, keeping every line where it is, and how many it changed.
+func weakPTX(src string) (string, int) {
+	n := 0
+	for _, op := range []string{"ld", "st"} {
+		vol := op + ".volatile.shared"
+		n += strings.Count(src, vol)
+		src = strings.ReplaceAll(src, vol, op+".shared")
+	}
+	return src, n
+}
+
+// TestPhysicalLitmus traces each litmus kernel on the device and checks
+// its races: each seeded kernel races at its PTX line pair, and each
+// fixed twin is clean with a barrier return from every thread. Most
+// litmus accesses are .volatile, which the PTX memory model treats as
+// relaxed at system scope: two of them conflicting are morally strong,
+// so not a data race there. The "weak" subtests rerun every kernel with
+// .volatile dropped, so each seeded race is between weak accesses, a
+// data race in the PTX model too, and require the same results.
 func TestPhysicalLitmus(t *testing.T) {
 	current := withDevice(t)
-	src, lines := litmusPTX(t)
+	volatileSrc, lines := litmusPTX(t)
+	weakSrc, nweak := weakPTX(volatileSrc)
+	if nweak == 0 || strings.Contains(weakSrc, ".volatile.shared") {
+		t.Fatalf("weak litmus: dropped .volatile from %d accesses, want all of them", nweak)
+	}
+	t.Logf("weak litmus: dropped .volatile from %d accesses", nweak)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	r, err := NewReplayer(ctx, t.TempDir())
@@ -162,68 +187,70 @@ func TestPhysicalLitmus(t *testing.T) {
 		return got
 	}
 
-	for _, k := range litmusKernels {
-		t.Run(k.name, func(t *testing.T) {
-			current(t)
-			l, _ := k.launch(t)
-			tr, err := traceLaunch(ctx, src, l)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tr.Dropped != 0 {
-				t.Fatalf("dropped %d events", tr.Dropped)
-			}
-			bars := 0
-			for _, e := range tr.Events {
-				if e.Kind == Bar {
-					bars++
+	for _, v := range []struct{ name, src string }{{"volatile", volatileSrc}, {"weak", weakSrc}} {
+		for _, k := range litmusKernels {
+			t.Run(v.name+"/"+k.name, func(t *testing.T) {
+				current(t)
+				l, _ := k.launch(t)
+				tr, err := traceLaunch(ctx, v.src, l)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			races := replay(t, tr)
-			t.Logf("%d events (%d bar), %d races", len(tr.Events), bars, len(races))
-			if k.pairs == nil {
-				if bars != 64*k.grid {
-					t.Errorf("traced %d barrier returns, want %d", bars, 64*k.grid)
+				if tr.Dropped != 0 {
+					t.Fatalf("dropped %d events", tr.Dropped)
 				}
+				bars := 0
+				for _, e := range tr.Events {
+					if e.Kind == Bar {
+						bars++
+					}
+				}
+				races := replay(t, tr)
+				t.Logf("%d events (%d bar), %d races", len(tr.Events), bars, len(races))
+				if k.pairs == nil {
+					if bars != 64*k.grid {
+						t.Errorf("traced %d barrier returns, want %d", bars, 64*k.grid)
+					}
+					for _, rc := range races {
+						t.Errorf("fixed twin races:\n%s", rc)
+					}
+					return
+				}
+				if len(races) == 0 {
+					t.Fatal("seeded race not found")
+				}
+				acc := lines[k.name]
+				base := -1
 				for _, rc := range races {
-					t.Errorf("fixed twin races:\n%s", rc)
+					ia, ib := slices.Index(acc, rc.SiteA.PTXLine), slices.Index(acc, rc.SiteB.PTXLine)
+					if ia < 0 || ib < 0 || !slices.Contains(k.pairs, [2]int{min(ia, ib), max(ia, ib)}) {
+						t.Errorf("race at PTX lines %d and %d; want a pair of %v from lines %v:\n%s",
+							rc.SiteA.PTXLine, rc.SiteB.PTXLine, k.pairs, acc, rc)
+					}
+					if !slices.Contains(k.ctas, rc.CTA) {
+						t.Errorf("race in CTA %d, want %v", rc.CTA, k.ctas)
+					}
+					if k.name == "neighbour" {
+						// Thread w writes word w; a race's offset is the
+						// writer's word, so offset - 4*writer is the array's
+						// shared address in every race.
+						w := rc.Thread
+						if rc.Conflict == RAW {
+							w = rc.Peer
+						}
+						if b := rc.Offset - 4*w; base < 0 {
+							base = b
+						} else if b != base {
+							t.Errorf("race offset %d, writer %d: base %d, other races give %d", rc.Offset, w, b, base)
+						}
+					}
 				}
-				return
-			}
-			if len(races) == 0 {
-				t.Fatal("seeded race not found")
-			}
-			acc := lines[k.name]
-			base := -1
-			for _, rc := range races {
-				ia, ib := slices.Index(acc, rc.SiteA.PTXLine), slices.Index(acc, rc.SiteB.PTXLine)
-				if ia < 0 || ib < 0 || !slices.Contains(k.pairs, [2]int{min(ia, ib), max(ia, ib)}) {
-					t.Errorf("race at PTX lines %d and %d; want a pair of %v from lines %v:\n%s",
-						rc.SiteA.PTXLine, rc.SiteB.PTXLine, k.pairs, acc, rc)
-				}
-				if !slices.Contains(k.ctas, rc.CTA) {
-					t.Errorf("race in CTA %d, want %v", rc.CTA, k.ctas)
-				}
+				t.Logf("first race:\n%s", races[0])
 				if k.name == "neighbour" {
-					// Thread w writes word w; a race's offset is the
-					// writer's word, so offset - 4*writer is the array's
-					// shared address in every race.
-					w := rc.Thread
-					if rc.Conflict == RAW {
-						w = rc.Peer
-					}
-					if b := rc.Offset - 4*w; base < 0 {
-						base = b
-					} else if b != base {
-						t.Errorf("race offset %d, writer %d: base %d, other races give %d", rc.Offset, w, b, base)
-					}
+					t.Logf("shared array base %d over %d races", base, len(races))
 				}
-			}
-			t.Logf("first race:\n%s", races[0])
-			if k.name == "neighbour" {
-				t.Logf("shared array base %d over %d races", base, len(races))
-			}
-		})
+			})
+		}
 	}
 }
 

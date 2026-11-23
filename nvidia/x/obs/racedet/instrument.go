@@ -53,7 +53,8 @@ const (
 // instruction's line in the original PTX.
 //
 // The accesses it hooks are ld.shared and st.shared, with .shared::cta,
-// .volatile and .v2/.v4. Constructs whose effect on shared memory or on
+// .volatile and .v2/.v4. A hook records no memory order, so a .volatile
+// access is traced as a plain one. Constructs whose effect on shared memory or on
 // ordering it does not model make Run return an error, unless Partial is
 // set, in which case Run counts them in Uncovered and leaves them
 // unhooked: atom and red on shared memory, cp.async and the bulk copies,

@@ -9,7 +9,12 @@
 //     accesses and barriers.
 //
 // Each reports a [Race]: two accesses to the same shared memory bytes of
-// one CTA, at least one a write, that no happens-before edge orders.
+// one CTA, at least one a write, that no happens-before edge orders. The
+// only edges are program order and barriers; an access's memory order
+// and scope are not recorded. So a Race is a conflict that no barrier
+// orders, which is wider than a data race in the PTX memory model: two
+// conflicting .volatile accesses (relaxed at system scope there) are
+// morally strong and not a data race, but racedet reports them.
 //
 // A [Trace] is the device engine's record of one launch: every shared
 // memory load and store and every bar.sync of each thread, in the order
