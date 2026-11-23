@@ -184,6 +184,8 @@ type SpeedOfLightSection struct {
 	CeilingSource         string  `json:"ceiling_source,omitempty"`
 }
 
+const l2TrafficProxy = "l2_sector_miss_proxy"
+
 // MemoryWorkloadSection is Section 2 of KernelProfileReport.
 type MemoryWorkloadSection struct {
 	HBMReadBytes             float64 `json:"hbm_read_bytes"`
@@ -295,13 +297,14 @@ type IKETStageSection struct {
 // SectionMetricDelta compares a single scalar metric between baseline and
 // candidate KernelProfileReports.
 type SectionMetricDelta struct {
-	Section   string  `json:"section"`
-	Metric    string  `json:"metric"`
-	Unit      string  `json:"unit"`
-	Base      float64 `json:"base"`
-	Candidate float64 `json:"candidate"`
-	Delta     float64 `json:"delta"`
-	DeltaPct  float64 `json:"delta_pct"`
+	Section       string  `json:"section"`
+	Metric        string  `json:"metric"`
+	Unit          string  `json:"unit"`
+	Base          float64 `json:"base"`
+	Candidate     float64 `json:"candidate"`
+	Delta         float64 `json:"delta"`
+	TrafficSource string  `json:"traffic_source,omitempty"`
+	DeltaPct      float64 `json:"delta_pct"`
 }
 
 // IKETStageDelta compares a single in-kernel IKET stage between baseline and
@@ -456,7 +459,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		writeBytes *= 32
 		totalHBMBytes *= 32
 		if haveTotal || haveRead || haveWrite {
-			backingTrafficSource = "l2_sector_miss_proxy"
+			backingTrafficSource = l2TrafficProxy
 		}
 	}
 	if !haveTotal && haveRead && haveWrite {
@@ -1580,11 +1583,23 @@ func DiffKernelReports(base, cand *KernelProfileReport, _ *iket.DAG) (*KernelCan
 		addDelta("source_attribution", "total_sass_instructions", "inst", float64(base.SourceAttribution.TotalSASSInstructions), float64(cand.SourceAttribution.TotalSASSInstructions)),
 	}
 
-	// A metric either report could not determine has no delta.
-	sectionDeltas = slices.DeleteFunc(sectionDeltas, func(d SectionMetricDelta) bool {
+	availableDeltas := sectionDeltas[:0]
+	for _, d := range sectionDeltas {
 		key := d.Section + "." + d.Metric
-		return !base.Has(key) || !cand.Has(key)
-	})
+		if !base.Has(key) || !cand.Has(key) {
+			continue
+		}
+		switch key {
+		case "speed_of_light.dram_bandwidth_gbps", "speed_of_light.dram_throughput_pct", "memory_workload.hbm_total_bytes":
+			source := base.MemoryWorkload.BackingTrafficSource
+			if source != cand.MemoryWorkload.BackingTrafficSource {
+				continue
+			}
+			d.TrafficSource = source
+		}
+		availableDeltas = append(availableDeltas, d)
+	}
+	sectionDeltas = availableDeltas
 
 	baseByStage := make(map[string]IKETStageEntry, len(base.IKETStages.Stages))
 	candByStage := make(map[string]IKETStageEntry, len(cand.IKETStages.Stages))
@@ -1680,6 +1695,7 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 		return fmt.Sprintf(format, v)
 	}
 
+	usesProxy := r.MemoryWorkload.BackingTrafficSource == l2TrafficProxy
 	if v := r.Limiter; v != nil {
 		fmt.Fprintf(tw, "== Limiter ==\n")
 		fmt.Fprintf(tw, "Limiter:\t%s (confidence %.2f)\n", v.Limiter, v.Confidence)
@@ -1687,7 +1703,11 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 			if e.Fraction == 0 || strings.HasPrefix(e.Name, "stall.") && e.Fraction < 0.05 {
 				continue
 			}
-			fmt.Fprintf(tw, "  %s:\t%.2f %s (%.0f%% %s)\n", e.Name, e.Value, e.Unit, 100*e.Fraction, e.Basis)
+			name := e.Name
+			if usesProxy && name == "dram_bandwidth" && e.Unit == "GB/s" {
+				name = "backing_memory_bandwidth (L2 miss proxy)"
+			}
+			fmt.Fprintf(tw, "  %s:\t%.2f %s (%.0f%% %s)\n", name, e.Value, e.Unit, 100*e.Fraction, e.Basis)
 		}
 		for i, a := range v.Actions {
 			fmt.Fprintf(tw, "Action %d:\t%s: %s\n", i+1, a.ID, a.Text)
@@ -1710,7 +1730,11 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 		metric("speed_of_light.roofline_compute_pct", "%.2f%%", r.SoL.RooflineComputePct),
 		metric("speed_of_light.ceiling_peak_tflops", "%.2f TFLOP/s", r.SoL.CeilingPeakTFLOPS),
 		metric("speed_of_light.achieved_tflops", "%.2f TFLOP/s", r.SoL.AchievedTFLOPS))
-	fmt.Fprintf(tw, "DRAM Bandwidth:\t%s (%s of %s ceiling)\n",
+	bandwidthLabel := "DRAM Bandwidth"
+	if usesProxy {
+		bandwidthLabel = "Backing Memory Bandwidth (L2 miss proxy)"
+	}
+	fmt.Fprintf(tw, "%s:\t%s (%s of %s ceiling)\n", bandwidthLabel,
 		metric("speed_of_light.dram_bandwidth_gbps", "%.2f GB/s", r.SoL.DRAMBandwidthGBps),
 		metric("speed_of_light.dram_throughput_pct", "%.2f%%", r.SoL.DRAMThroughputPct),
 		metric("speed_of_light.ceiling_peak_memory_gbps", "%.1f GB/s", r.SoL.CeilingPeakMemoryGBps))
@@ -1726,7 +1750,7 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 	fmt.Fprintf(tw, "== 2. Memory Workload Analysis ==\n")
 	mw := r.MemoryWorkload
 	trafficLabel := "HBM Traffic"
-	if mw.BackingTrafficSource == "l2_sector_miss_proxy" {
+	if usesProxy {
 		trafficLabel = "Backing Memory Traffic (L2 miss proxy)"
 	}
 	fmt.Fprintf(tw, "%s:\t%s total (read=%s, write=%s)\n", trafficLabel,
@@ -1851,8 +1875,12 @@ func (d *KernelCandidateDiff) WriteText(w io.Writer) error {
 	fmt.Fprintf(tw, "== Per-Section Metric Deltas ==\n")
 	fmt.Fprintf(tw, "SECTION\tMETRIC\tBASE\tCANDIDATE\tDELTA\tDELTA%%\n")
 	for _, m := range d.SectionDeltas {
+		name := m.Metric
+		if m.TrafficSource == l2TrafficProxy {
+			name += " [L2 miss proxy]"
+		}
 		fmt.Fprintf(tw, "%s\t%s (%s)\t%.2f\t%.2f\t%+.2f\t%+.2f%%\n",
-			m.Section, m.Metric, m.Unit, m.Base, m.Candidate, m.Delta, m.DeltaPct)
+			m.Section, name, m.Unit, m.Base, m.Candidate, m.Delta, m.DeltaPct)
 	}
 
 	if len(d.StageDeltas) > 0 {

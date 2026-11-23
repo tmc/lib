@@ -1027,3 +1027,60 @@ func TestKernelReportBackingTrafficEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestKernelReportBackingTrafficComparison(t *testing.T) {
+	direct := "dram__bytes.sum"
+	proxy := "lts__t_sectors_srcunit_tex_lookup_miss.sum"
+	report := func(counter string, value float64) *KernelProfileReport {
+		t.Helper()
+		in := minimalKernelInput("K")
+		in.Arch, in.DeviceName = "sm_121", "NVIDIA GB10"
+		in.Counters = map[string]float64{counter: value, "gpu__time_duration.sum": 10000}
+		got, err := BuildKernelReport(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for _, tt := range []struct {
+		name, base, cand, source string
+		count                    int
+	}{
+		{"direct to proxy", direct, proxy, "", 0},
+		{"proxy to direct", proxy, direct, "", 0},
+		{"both direct", direct, direct, "", 3},
+		{"both proxy", proxy, proxy, l2TrafficProxy, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			diff, err := DiffKernelReports(report(tt.base, 64000), report(tt.cand, 32000), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, d := range diff.SectionDeltas {
+				switch d.Metric {
+				case "dram_bandwidth_gbps", "dram_throughput_pct", "hbm_total_bytes":
+					count++
+					if d.TrafficSource != tt.source {
+						t.Errorf("%s source = %q, want %q", d.Metric, d.TrafficSource, tt.source)
+					}
+				}
+			}
+			if count != tt.count {
+				t.Errorf("got %d memory deltas, want %d", count, tt.count)
+			}
+			if diff.SpeedupX != 1 {
+				t.Errorf("duration speedup was affected: %g", diff.SpeedupX)
+			}
+		})
+	}
+
+	var text bytes.Buffer
+	if err := report(proxy, 1000).WriteText(&text); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "Backing Memory Bandwidth (L2 miss proxy)") ||
+		strings.Contains(text.String(), "DRAM Bandwidth") {
+		t.Errorf("proxy bandwidth is mislabelled:\n%s", text.String())
+	}
+}
