@@ -1499,6 +1499,13 @@ note, because a later device of the same family runs the same images;
 the capture records. The report prints the architecture and where it came
 from.
 
+Images that were built for different architectures stand in for no
+device, and `blk/SM` is `unknown` for every kernel until `-arch` names
+one. A process that JIT-compiles a kernel for its device and also loads a
+library built for an earlier architecture of the family produces such a
+capture. The note and each kernel's `blocks_per_sm_unknown` list the
+architectures found.
+
 `blk/SM` is `unknown` unless every input is known: the
 architecture, a device table a real device has confirmed
 (`cudaoccupancy.LookupProbedDevice`), one block size and one dynamic
