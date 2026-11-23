@@ -189,6 +189,7 @@ type MemoryWorkloadSection struct {
 	HBMReadBytes             float64 `json:"hbm_read_bytes"`
 	HBMWriteBytes            float64 `json:"hbm_write_bytes"`
 	HBMTotalBytes            float64 `json:"hbm_total_bytes"`
+	BackingTrafficSource     string  `json:"backing_traffic_source,omitempty"`
 	L2TrafficBytes           float64 `json:"l2_traffic_bytes"`
 	L2HitRatePct             float64 `json:"l2_hit_rate_pct"`
 	L1SharedTrafficBytes     float64 `json:"l1_shared_traffic_bytes"`
@@ -416,9 +417,15 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	// Section 2: Memory Workload Analysis (computed first so HBMTotalBytes
 	// feeds Section 1 roofline classification). A counter that is absent
 	// leaves its metric unavailable; one present and zero is a measured zero.
+	nonnegativeCounter := func(name string) (float64, bool) {
+		if v, ok := counters[name]; ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+			return v, true
+		}
+		return 0, false
+	}
 	has := func(names ...string) bool {
 		for _, n := range names {
-			if v, ok := counters[n]; ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+			if _, ok := nonnegativeCounter(n); ok {
 				return true
 			}
 		}
@@ -435,21 +442,25 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		effStore     = "smsp__sass_average_data_bytes_per_sector_mem_global_op_st"
 		l2HitCounter = "lts__t_sector_hit_rate.pct"
 	)
-	readBytes, haveRead := counters[dramRead], has(dramRead)
-	writeBytes, haveWrite := counters[dramWrite], has(dramWrite)
-	totalHBMBytes, haveTotal := counters[dramTotal], has(dramTotal)
-	if totalHBMBytes <= 0 && readBytes <= 0 && writeBytes <= 0 && has(missRead, missWrite, missTotal) {
-		// Coherent unified-memory SoC fallback (for example GB10 / GB20B where
-		// backing LPDDR5x system memory traffic is measured by 32-byte L2 sector misses).
-		readBytes, haveRead = counters[missRead]*32.0, has(missRead)
-		writeBytes, haveWrite = counters[missWrite]*32.0, has(missWrite)
-		totalHBMBytes, haveTotal = counters[missTotal]*32.0, has(missTotal)
+	readBytes, haveRead := nonnegativeCounter(dramRead)
+	writeBytes, haveWrite := nonnegativeCounter(dramWrite)
+	totalHBMBytes, haveTotal := nonnegativeCounter(dramTotal)
+	var backingTrafficSource string
+	if !haveTotal && !haveRead && !haveWrite {
+		// Coherent unified-memory SoCs can report L2 misses in place of
+		// direct memory traffic. Keep the estimate's original provenance.
+		readBytes, haveRead = nonnegativeCounter(missRead)
+		writeBytes, haveWrite = nonnegativeCounter(missWrite)
+		totalHBMBytes, haveTotal = nonnegativeCounter(missTotal)
+		readBytes *= 32
+		writeBytes *= 32
+		totalHBMBytes *= 32
+		if haveTotal || haveRead || haveWrite {
+			backingTrafficSource = "l2_sector_miss_proxy"
+		}
 	}
 	if !haveTotal && haveRead && haveWrite {
 		totalHBMBytes, haveTotal = readBytes+writeBytes, true
-	}
-	if totalHBMBytes > 0 && counters[dramTotal] <= 0 {
-		counters[dramTotal] = totalHBMBytes
 	}
 	l2Bytes := counters["lts__t_bytes.sum"]
 	if l2Bytes <= 0 {
@@ -508,6 +519,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		HBMReadBytes:             readBytes,
 		HBMWriteBytes:            writeBytes,
 		HBMTotalBytes:            totalHBMBytes,
+		BackingTrafficSource:     backingTrafficSource,
 		L2TrafficBytes:           l2Bytes,
 		L2HitRatePct:             l2HitRate,
 		L1SharedTrafficBytes:     l1Bytes,
@@ -1713,7 +1725,11 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 
 	fmt.Fprintf(tw, "== 2. Memory Workload Analysis ==\n")
 	mw := r.MemoryWorkload
-	fmt.Fprintf(tw, "HBM Traffic:\t%s total (read=%s, write=%s)\n",
+	trafficLabel := "HBM Traffic"
+	if mw.BackingTrafficSource == "l2_sector_miss_proxy" {
+		trafficLabel = "Backing Memory Traffic (L2 miss proxy)"
+	}
+	fmt.Fprintf(tw, "%s:\t%s total (read=%s, write=%s)\n", trafficLabel,
 		metric("memory_workload.hbm_total_bytes", "%.0f B", mw.HBMTotalBytes),
 		metric("memory_workload.hbm_read_bytes", "%.0f B", mw.HBMReadBytes),
 		metric("memory_workload.hbm_write_bytes", "%.0f B", mw.HBMWriteBytes))

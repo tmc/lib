@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -941,6 +942,87 @@ func TestKernelReportMissingCounters(t *testing.T) {
 			}
 			if tt.noSASS && rep.SourceAttribution.TotalSASSInstructions != 0 {
 				t.Errorf("TotalSASSInstructions = %d with no SASS records", rep.SourceAttribution.TotalSASSInstructions)
+			}
+		})
+	}
+}
+
+func TestKernelReportBackingTrafficEvidence(t *testing.T) {
+	const (
+		dramTotal = "dram__bytes.sum"
+		dramRead  = "dram__bytes_read.sum"
+		dramWrite = "dram__bytes_write.sum"
+		missTotal = "lts__t_sectors_srcunit_tex_lookup_miss.sum"
+		missRead  = "lts__t_sectors_srcunit_tex_op_read_lookup_miss.sum"
+		missWrite = "lts__t_sectors_srcunit_tex_op_write_lookup_miss.sum"
+	)
+	tests := []struct {
+		name     string
+		counters map[string]float64
+		bytes    float64
+		proxy    bool
+		metrics  []string
+	}{
+		{
+			name:     "measured zero wins",
+			counters: map[string]float64{dramTotal: 0, missTotal: 900},
+			metrics:  []string{dramTotal},
+		},
+		{
+			name:     "measured read and write win",
+			counters: map[string]float64{dramRead: 0, dramWrite: 0, missTotal: 900},
+			metrics:  []string{dramRead, dramWrite},
+		},
+		{
+			name:     "partial measurement keeps total unavailable",
+			counters: map[string]float64{dramRead: 0, missTotal: 900},
+		},
+		{
+			name:     "L2 proxy without a DRAM measurement",
+			counters: map[string]float64{dramTotal: math.NaN(), missTotal: 900},
+			bytes:    28800,
+			proxy:    true,
+			metrics:  []string{missTotal},
+		},
+		{
+			name:     "separate L2 read and write proxy",
+			counters: map[string]float64{missRead: 20, missWrite: 10},
+			bytes:    960,
+			proxy:    true,
+			metrics:  []string{missRead, missWrite},
+		},
+		{
+			name:     "L2 read only keeps total unavailable",
+			counters: map[string]float64{missRead: 20},
+			proxy:    true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := minimalKernelInput("K")
+			in.Arch, in.DeviceName = "sm_121", "NVIDIA GB10"
+			in.Counters = maps.Clone(tt.counters)
+			in.Counters["gpu__time_duration.sum"] = in.DurationNs
+			report, err := BuildKernelReport(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := report.MemoryWorkload
+			if work.HBMTotalBytes != tt.bytes || report.Has("memory_workload.hbm_total_bytes") != (tt.metrics != nil) {
+				t.Errorf("total = %g (available %t), want %g (available %t)",
+					work.HBMTotalBytes, report.Has("memory_workload.hbm_total_bytes"), tt.bytes, tt.metrics != nil)
+			}
+			if (work.BackingTrafficSource == "l2_sector_miss_proxy") != tt.proxy {
+				t.Errorf("backing traffic source = %q, proxy want %t", work.BackingTrafficSource, tt.proxy)
+			}
+			var got []string
+			for _, evidence := range report.Limiter.Evidence {
+				if evidence.Name == "dram_bandwidth" {
+					got = evidence.Metrics
+				}
+			}
+			if !slices.Equal(got, tt.metrics) {
+				t.Errorf("limiter used %v, want %v", got, tt.metrics)
 			}
 		})
 	}

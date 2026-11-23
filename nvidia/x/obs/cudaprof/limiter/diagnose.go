@@ -45,7 +45,11 @@ var (
 	// l2MissMetric counts L2 sectors that missed to memory. On a coherent
 	// SoC such as GB10 there is no dram__ unit, and each 32-byte missed
 	// sector is one memory transaction.
-	l2MissMetric = "lts__t_sectors_srcunit_tex_lookup_miss.sum"
+	l2MissMetric    = "lts__t_sectors_srcunit_tex_lookup_miss.sum"
+	l2MissReadWrite = []string{
+		"lts__t_sectors_srcunit_tex_op_read_lookup_miss.sum",
+		"lts__t_sectors_srcunit_tex_op_write_lookup_miss.sum",
+	}
 
 	l2PctMetrics = []string{
 		"lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
@@ -187,14 +191,22 @@ func (s *signals) readDRAM() {
 	var from []string
 	if name, v, ok := first(m, dramBytesMetrics); ok {
 		bytes, from = v, []string{name}
-	} else if r, okR := m[dramReadWrite[0]]; okR && valid(r) {
-		if w, okW := m[dramReadWrite[1]]; okW && valid(w) {
-			bytes, from = r+w, dramReadWrite
-		}
-	}
-	if from == nil {
-		if v, ok := m[l2MissMetric]; ok && valid(v) {
-			bytes, from = 32*v, []string{l2MissMetric}
+	} else {
+		_, read, haveRead := first(m, dramReadWrite[:1])
+		_, write, haveWrite := first(m, dramReadWrite[1:])
+		switch {
+		case haveRead && haveWrite:
+			bytes, from = read+write, dramReadWrite
+		case !haveRead && !haveWrite:
+			if v, ok := m[l2MissMetric]; ok && valid(v) {
+				bytes, from = 32*v, []string{l2MissMetric}
+			} else {
+				_, readMisses, haveReadMisses := first(m, l2MissReadWrite[:1])
+				_, writeMisses, haveWriteMisses := first(m, l2MissReadWrite[1:])
+				if haveReadMisses && haveWriteMisses {
+					bytes, from = 32*(readMisses+writeMisses), l2MissReadWrite
+				}
+			}
 		}
 	}
 	if from == nil || s.duration <= 0 {
