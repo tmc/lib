@@ -12,7 +12,8 @@ import (
 	"github.com/tmc/lib/examples/internal/pdcost"
 )
 
-// warmTestTile is servePrefillTile, which darwin builds lack.
+// warmTestTile is Llama 3.2 1B's prefill attention tile: 64 queries of
+// groups of 4.
 const warmTestTile = 16
 
 // warmCostModel fits a pdcost model to a synthetic affine cost, as the

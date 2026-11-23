@@ -18,7 +18,7 @@ import (
 var servePDLDefines = []string{"CUDAPROFILE_DISABLE=1", servePDLDefine, "__CUDA_ARCH__=900"}
 
 // serveEntryRE matches each kernel entry point in preprocessed serve.cu.
-var serveEntryRE = regexp.MustCompile(`extern "C" __global__ void (?:__launch_bounds__\(\d+\)\s*)?(\w+)\s*\(`)
+var serveEntryRE = regexp.MustCompile(`extern "C" __global__ void (?:__launch_bounds__\([\d, ]+\)\s*)?(\w+)\s*\(`)
 
 // deriveServeKernelEffects reads, from preprocessed serve.cu source, how
 // each kernel accesses its parameters, and which kernels wait. It is a

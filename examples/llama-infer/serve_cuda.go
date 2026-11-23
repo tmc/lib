@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -48,7 +49,7 @@ type serveKernels struct {
 	// AttentionCombine joins the splits of attention.
 	AttentionCombine *cuda.Kernel `cuda:"ServeAttentionCombine"`
 	// PrefillAttention and PrefillAttention128 attend tiles of consecutive
-	// rows of one sequence for head_dim 64 and 128.
+	// rows of one sequence, at head dims 64 and 128; see servePrefillTiles.
 	PrefillAttention    *cuda.Kernel `cuda:"ServePrefillAttention"`
 	PrefillAttention128 *cuda.Kernel `cuda:"ServePrefillAttention128"`
 	Argmax              *cuda.Kernel `cuda:"ServeArgmax"`
@@ -58,31 +59,21 @@ type serveKernels struct {
 	ScaleLogitsFP8      *cuda.Kernel `cuda:"ServeScaleLogitsFP8"`
 }
 
-// prefillAttentionFor returns the tiled prefill attention kernel for headDim.
-func (k *serveKernels) prefillAttentionFor(headDim int) *cuda.Kernel {
-	if headDim == 128 {
+// prefillAttention returns the kernel named name, one of servePrefillTiles's, or nil.
+func (k *serveKernels) prefillAttention(name string) *cuda.Kernel {
+	switch name {
+	case "ServePrefillAttention":
+		return k.PrefillAttention
+	case "ServePrefillAttention128":
 		return k.PrefillAttention128
 	}
-	return k.PrefillAttention
-}
-
-// serveTiledEligible reports whether the attention shape suits tiled prefill
-// attention (ServePrefillAttention for head_dim 64, ServePrefillAttention128
-// for head_dim 128). NVFP4 KV currently supports tiled prefill only for
-// head_dim 64.
-func serveTiledEligible(hd, group int, nvfp4KV, untiled bool) bool {
-	if untiled || group*servePrefillTile != 64 {
-		return false
-	}
-	return hd == 64 || (hd == 128 && !nvfp4KV)
+	return nil
 }
 
 const (
 	// serveAttentionThreads is the attention block width.
 	serveAttentionThreads = 128
 	serveWorkspaceBytes   = 32 << 20
-	// servePrefillTile is the most rows of an attention tile, PT in serve.cu.
-	servePrefillTile = 16
 	// serveHeuristicCandidates is the maximum number of cuBLASLt heuristic
 	// algorithms queried and considered during empirical plan autotuning.
 	serveHeuristicCandidates = 16
@@ -140,6 +131,12 @@ type serveShared struct {
 	nvfp4Pages    cuda.Slice[byte]
 	nvfp4Recent   cuda.Slice[uint16]
 	nvfp4Sink     cuda.Slice[uint16]
+
+	// prefillTile is the most rows of an attention tile and prefillKernel
+	// the entry function that attends it, as servePrefillTileRows gives
+	// them for the model; prefillTile is 0 if no tiled kernel serves it.
+	prefillTile   int
+	prefillKernel string
 }
 
 // A serveStep runs the bfloat16 forward pass for a batch of rows drawn from
@@ -244,9 +241,9 @@ type serveStep struct {
 	verifyRows    int
 	verifyPartial cuda.Slice[float32]
 	skipFinalNormMutant bool
-	// tiled reports whether the attention shape suits ServePrefillAttention
-	// or ServePrefillAttention128: head_dim 64 or 128 and servePrefillTile
-	// rows of query heads per key head filling its 64 queries.
+	// tiled reports whether prefill rows are attended in tiles of up to
+	// prefillTile rows, as the model's shape allows unless the settings
+	// turn it off.
 	tiled bool
 
 	lt                          cublaslt.Handle
@@ -583,16 +580,21 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	if err := kvLayout.Check(); err != nil {
 		return nil, fmt.Errorf("serve step: kv cache: %w", err)
 	}
+	prefillTile, prefillKernel := servePrefillTiling(cfg, nvfp4KV)
+	if _, _, err := servePrefillTileRows(hd, group, nvfp4KV); err != nil {
+		log.Printf("serve step: prefill rows are attended one at a time: %v", err)
+	}
 	s := &serveStep{dev: dev,
 		serveShared: serveShared{
 			cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, layerRange: layerRange, kvLayout: kvLayout,
 			nvfp4KV: nvfp4KV, nvfp4MaxPages: nvfp4KVPagesPerHead(cfg.MaxSeqLen),
+			prefillTile: prefillTile, prefillKernel: prefillKernel,
 		},
 		nvfp4SinkTokens:   nvfp4KVDefaultSinkTokens,
 		nvfp4RecentTokens: nvfp4KVPageTokens,
 		runtimeSnapshot:   snapshot, graphs: map[serveCaptureKey]*graph.Exec{},
 		eager:               snapshot.Prefill.Eager,
-		tiled:               serveTiledEligible(hd, group, nvfp4KV, snapshot.Prefill.UntiledAttention),
+		tiled:               prefillTile > 0 && !snapshot.Prefill.UntiledAttention,
 		fp8:                 w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
 		skipFinalNormMutant: stepCfg.skipFinalNormMutant,
 		pageable:            snapshot.Prefill.PageableIO, hostTiming: snapshot.Tracing.HostTiming}
@@ -1341,7 +1343,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int, exact ...exactFP8Wave
 	var sequenceTokens uint64
 	tile := 0
 	if s.tiled && !s.verifying && !fixedM8 {
-		tile = servePrefillTile
+		tile = s.prefillTile
 	}
 	mega.Runs(n, tile, func(i int) bool {
 		return rows[i].slot == rows[i-1].slot && rows[i].pos == rows[i-1].pos+1
@@ -2137,7 +2139,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 					return s.launchNVFP4PrefillAttention(k, kvH, m, slots, pos, tiles, ntiles, qH, i, layers, scale)
 				}
 				kPool, vPool, blockTable, maxBlocks := s.prefixPoolArgs()
-				return k(s.k.prefillAttentionFor(hd)).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
+				return k(s.k.prefillAttention(s.prefillKernel)).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
 					Launch(s.qkv, s.kCache, s.vCache, slots, pos, tiles, ntiles, s.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale, kPool, vPool, blockTable, maxBlocks)
 			}})
 		}

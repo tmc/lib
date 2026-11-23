@@ -31,8 +31,8 @@ func testServeSettings(t *testing.T, slots int) *servesettings.Manager {
 func assertTestServeStepSettings(t *testing.T, s *serveStep, w *GPUModelWeights, snapshot *servesettings.Snapshot) {
 	t.Helper()
 	wantFP8 := w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8")
-	group := s.cfg.NumAttentionHeads / s.cfg.NumKeyValueHeads
-	wantTiled := serveTiledEligible(s.cfg.HeadDim(), group, s.nvfp4KV, snapshot.Prefill.UntiledAttention)
+	tile, _ := servePrefillTiling(s.cfg, s.nvfp4KV)
+	wantTiled := tile > 0 && !snapshot.Prefill.UntiledAttention
 	if s.fp8 != wantFP8 || s.tiled != wantTiled || s.pageable != snapshot.Prefill.PageableIO || s.hostTiming != snapshot.Tracing.HostTiming {
 		t.Fatalf("native fixture mode mismatch: fp8=%v/%v tiled=%v/%v pageable=%v/%v hostTiming=%v/%v", s.fp8, wantFP8, s.tiled, wantTiled, s.pageable, snapshot.Prefill.PageableIO, s.hostTiming, snapshot.Tracing.HostTiming)
 	}

@@ -49,3 +49,37 @@ func TestCheckServeShape(t *testing.T) {
 		})
 	}
 }
+
+func TestServePrefillTileRows(t *testing.T) {
+	tests := []struct {
+		hd, group int
+		nvfp4     bool
+		rows      int
+		kernel    string
+		wantErr   string
+	}{
+		{hd: 64, group: 4, rows: 16, kernel: "ServePrefillAttention"},
+		{hd: 64, group: 1, rows: 64, kernel: "ServePrefillAttention"},
+		{hd: 64, group: 8, rows: 8, kernel: "ServePrefillAttention"},
+		{hd: 128, group: 4, rows: 16, kernel: "ServePrefillAttention128"},
+		{hd: 128, group: 8, rows: 8, kernel: "ServePrefillAttention128"},
+		{hd: 64, group: 3, wantErr: "group 3 does not divide 64"},
+		{hd: 64, group: 64, wantErr: "group 64 does not divide 64"},
+		{hd: 32, group: 4, wantErr: "no kernel for head dim 32"},
+		{hd: 256, group: 4, wantErr: "no kernel for head dim 256"},
+		{hd: 64, group: 4, nvfp4: true, rows: 16, kernel: "ServeNVFP4PrefillAttention64"},
+		{hd: 64, group: 8, nvfp4: true, wantErr: "no nvfp4 kernel"},
+		{hd: 128, group: 4, nvfp4: true, wantErr: "no nvfp4 kernel"},
+	}
+	for _, tt := range tests {
+		rows, k, err := servePrefillTileRows(tt.hd, tt.group, tt.nvfp4)
+		switch {
+		case tt.wantErr != "":
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("servePrefillTileRows(%d, %d, %v) = %d, %q, %v; want an error containing %q", tt.hd, tt.group, tt.nvfp4, rows, k.name, err, tt.wantErr)
+			}
+		case err != nil || rows != tt.rows || k.name != tt.kernel:
+			t.Errorf("servePrefillTileRows(%d, %d, %v) = %d, %q, %v; want %d, %q", tt.hd, tt.group, tt.nvfp4, rows, k.name, err, tt.rows, tt.kernel)
+		}
+	}
+}

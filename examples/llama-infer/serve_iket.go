@@ -1379,11 +1379,7 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 			addCustom(sec, "transformer_layer", i, "attn", "ServeAttentionCombine", "decode_attn_combine", "decode_attn_combine", [3]int{kvH, ms, 1}, [3]int{256, 1, 1})
 		}
 		if sh.tiles {
-			prefillKernel := "ServePrefillAttention"
-			if cfg.HeadDim() == 128 {
-				prefillKernel = "ServePrefillAttention128"
-			}
-			addCustom(sec, "transformer_layer", i, "attn", prefillKernel, "prefill_attention", "prefill_attention", [3]int{kvH, m / 2, 1}, [3]int{128, 1, 1})
+			addCustom(sec, "transformer_layer", i, "attn", s.prefillKernel, "prefill_attention", "prefill_attention", [3]int{kvH, m / 2, 1}, [3]int{128, 1, 1})
 		}
 		if s.fp8 {
 			addCustom(sec, "transformer_layer", i, "attn", "ServeQuantRowsBF16ToFP8", "attn_quant_fp8", "quant_bf16_to_fp8", [3]int{m, 1, 1}, [3]int{256, 1, 1})

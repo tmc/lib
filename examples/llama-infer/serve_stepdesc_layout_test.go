@@ -15,8 +15,10 @@ import (
 func TestPlanGraphKeyMatchesLayout(t *testing.T) {
 	const R = 2048
 	r := rand.New(rand.NewPCG(1, 82))
-	for _, tiled := range []bool{true, false} {
-		s := &serveStep{serveShared: serveShared{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R}, hostIO: make([]int32, ioOut*R), tiled: tiled}
+	// Tiles of 64/group rows, for groups 8, 4 and 1, and no tiles.
+	for _, tile := range []int{8, 16, 64, 0} {
+		tiled := tile > 0
+		s := &serveStep{serveShared: serveShared{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R, prefillTile: tile}, hostIO: make([]int32, ioOut*R), tiled: tiled}
 		for trial := range 2000 {
 			var rows []mega.Row
 			slot := 0
@@ -47,8 +49,8 @@ func TestPlanGraphKeyMatchesLayout(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := serveGraphKey(sh.rows, sh.outputs, sh.singles, sh.tiles)
-			if got := servePlanGraphKey(rows, len(outputs), tiled, servePrefillTile); got != want {
-				t.Fatalf("tiled %v trial %d: planner key %#x, layout key %#x (shape %+v)", tiled, trial, got, want, sh)
+			if got := servePlanGraphKey(rows, len(outputs), tiled, tile); got != want {
+				t.Fatalf("tile %d trial %d: planner key %#x, layout key %#x (shape %+v)", tile, trial, got, want, sh)
 			}
 			ctl := &serveStepControl{graphKey: want}
 			if err := ctl.checkShape(sh); err != nil {

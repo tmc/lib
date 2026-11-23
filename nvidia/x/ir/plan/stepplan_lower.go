@@ -769,7 +769,7 @@ func lowerServeOpsRange(model ModelDims, key BucketKey, stream, sms, layerLo, la
 		if tiles {
 			ops = append(ops, LaunchOp{
 				Stage:  "tile-attention",
-				Kernel: "ServePrefillAttention",
+				Kernel: servePrefillKernel(model.HeadDim),
 				Layer:  i,
 				Stream: stream,
 				SMs:    sms,
@@ -1628,4 +1628,13 @@ func buildStepdescDescriptor(
 		return nil, fmt.Errorf("stepplan: invalid stepdesc.Descriptor: %w", err)
 	}
 	return d, nil
+}
+
+// servePrefillKernel returns the serve.cu kernel that attends prefill tiles
+// of head dim hd: llama-infer's servePrefillTiles.
+func servePrefillKernel(hd int) string {
+	if hd == 128 {
+		return "ServePrefillAttention128"
+	}
+	return "ServePrefillAttention"
 }

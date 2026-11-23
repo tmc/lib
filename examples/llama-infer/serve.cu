@@ -999,10 +999,10 @@ __device__ __forceinline__ unsigned cvt_bf2(float a, float b) {
 
 // serve_prefill_attention computes causal attention for tiles of rows: tile t
 // is rows first..first+len-1 of one slot at consecutive positions, where
-// tiles[t] is first | len<<16 and len is at most PT. A row attends
+// tiles[t] is first | len<<16 and len*group is at most 64. A row attends
 // positions 0..pos[r] of its slot: the rows of earlier steps and the
 // tile's own. One block handles one tile and one key/value head, so its
-// PT*group queries share every key and value load.
+// len*group queries share every key and value load.
 //
 // It is FlashAttention-2 on tensor cores. Query q of the tile is row
 // q/group and head q%group; each of the four warps holds 16 queries as
@@ -1012,18 +1012,17 @@ __device__ __forceinline__ unsigned cvt_bf2(float a, float b) {
 // A warp skips the chunks past its last query's position and masks only
 // the chunks that pass its first.
 //
-// head_dim is PD (64 with PC=64, or 128 with PC=32) and group*PT is 64.
-// Shared memory per block:
-//   PD=64,  PC=64, PS=72:  2*2*64*72*2  = 36864 bytes (36 KiB)
-//   PD=128, PC=32, PS=136: 2*2*32*136*2 = 34816 bytes (34 KiB)
-// Both fit inside 48 KiB static shared memory with 2 blocks/SM on sm_121a.
+// head_dim is PD, and keys stream PC at a time: ServePrefillAttention is
+// PD 64, PC 64, and ServePrefillAttention128 PD 128, PC 32, which keeps
+// its two-stage K and V ring within 48 KiB of static shared memory.
+// servePrefillTiles in serve_shape.go is the table of them.
 //
 // Grid: (kv_heads, at least ntiles[0]). Block: 128.
-#define PT 16
 #define NEG_INF __int_as_float(0xff800000)
 
 // prefill_load starts the copy of the keys and values at positions
-// c0..c0+PC-1 into ks and vs, zeroing those past last.
+// c0..c0+PC-1 into ks and vs, zeroing those past last. A row of PD
+// values is PD+8 long, so that ldmatrix rows miss each other's banks.
 template <int PD, int PC>
 __device__ __forceinline__ void prefill_load(bf16 (*ks)[PD + 8], bf16 (*vs)[PD + 8],
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
@@ -1214,7 +1213,7 @@ extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const fl
     serve_prefill_attention<64, 64>(qkv, k_cache, v_cache, slots, pos, tiles, ntiles, out, q_heads, kv_heads, max_seq, layer, layers, scale, k_pool, v_pool, block_table, max_blocks);
 }
 
-extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention128(const float* SERVE_RESTRICT qkv,
+extern "C" __global__ void __launch_bounds__(128, 1) ServePrefillAttention128(const float* SERVE_RESTRICT qkv,
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
     const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,

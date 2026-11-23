@@ -185,8 +185,7 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	defer s.mu.Unlock()
 	prev := s.runtimeSnapshot
 	oldGraphs, oldTiled, oldEager := s.graphs, s.tiled, s.eager
-	group := s.cfg.NumAttentionHeads / s.cfg.NumKeyValueHeads
-	s.tiled = serveTiledEligible(s.cfg.HeadDim(), group, s.nvfp4KV, next.Prefill.UntiledAttention)
+	s.tiled = s.prefillTile > 0 && !next.Prefill.UntiledAttention
 	s.eager = next.Prefill.Eager || s.tp != nil
 	var shapes []serveShape
 	var preserveExisting bool

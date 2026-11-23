@@ -11,7 +11,7 @@ import (
 // instrumentation and PDL removed by uninstrumentedServeCU. It changes
 // whenever serve.cu's kernel source does; the darwin and linux
 // TestServeCUDisabledByteIdentical both check it.
-const baselineServeCUSHA256 = "ef434f93c8e628b825aa78cad2e77b5c6e53b7bdbf28b61fab151ce476b2ca33"
+const baselineServeCUSHA256 = "5c00f70676c071e3ec7259988643b7d55bcbf9030e178f53bff50085b60f5197"
 
 func uninstrumentedServeCU(src string) (string, error) {
 	const startMarker = "#if !defined(LLAMA_SERVE_IKET) && !defined(CUDAPROFILE_DISABLE)\n"

@@ -59,11 +59,8 @@ func serveMemoryPlan(mCfg ModelConfig, cfg Config, snapshot *servesettings.Snaps
 	}
 	hd := mCfg.HeadDim()
 	fp8 := fp8Serve || strings.EqualFold(snapshot.Model.WeightDType, "fp8")
-	group := 0
-	if mCfg.NumKeyValueHeads > 0 {
-		group = mCfg.NumAttentionHeads / mCfg.NumKeyValueHeads
-	}
-	tiled := serveTiledEligible(hd, group, snapshot.Model.NVFP4KV, snapshot.Prefill.UntiledAttention)
+	prefillTile, _ := servePrefillTiling(mCfg, snapshot.Model.NVFP4KV)
+	tiled := prefillTile > 0 && !snapshot.Prefill.UntiledAttention
 	shapes, _ := plannedWarmShapes(snapshot, fp8, tiled, slots, false)
 	tp := max(1, snapshot.Model.TensorParallel)
 	s := memplan.Settings{

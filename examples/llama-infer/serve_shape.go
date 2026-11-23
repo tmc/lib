@@ -36,3 +36,63 @@ func checkServeShape(cfg ModelConfig, fp8 bool) error {
 	}
 	return nil
 }
+
+// A servePrefillKernel is a ServePrefillAttention variant of serve.cu.
+type servePrefillKernel struct {
+	name   string // the entry function
+	keys   int    // keys per shared-memory chunk, PC
+	reason string
+}
+
+// servePrefillTiles are the head dims ServePrefillAttention serves, the
+// kernel's PD, with a bf16 KV cache. Each block attends 64 queries, four
+// warps of 16 mma rows, so a tile of a model of group query heads per key
+// head is 64/group rows. The kernel budget census compiles each entry and
+// checks that it does not spill.
+var servePrefillTiles = map[int]servePrefillKernel{
+	64: {"ServePrefillAttention", 64, "two 64-key stages of K and V are 36 KiB of static shared memory"},
+	128: {"ServePrefillAttention128", 32, "64-key stages would be 68 KiB, above the 48 KiB of static shared memory; " +
+		"32 keys are 34 KiB, and keep the score fragments in registers beside 64 output values per thread"},
+}
+
+// serveNVFP4PrefillTile is the rows of a tile of serve_nvfp4_kv.cu's one
+// tiled kernel, ServeNVFP4PrefillAttention64, which serves head dim 64
+// and groups of 4 only.
+const serveNVFP4PrefillTile = 16
+
+// servePrefillTileRows returns the rows of an attention tile for a model of
+// head dim hd and group query heads per key head, with an NVFP4 KV cache
+// if nvfp4 is set, and the kernel that attends it. It returns an error,
+// and the step attends each row by itself, when no tiled kernel serves
+// the shape.
+func servePrefillTileRows(hd, group int, nvfp4 bool) (int, servePrefillKernel, error) {
+	if nvfp4 {
+		if hd != 64 || group*serveNVFP4PrefillTile != 64 {
+			return 0, servePrefillKernel{}, fmt.Errorf("tiled prefill attention: no nvfp4 kernel for head dim %d, group %d (want 64, %d)", hd, group, 64/serveNVFP4PrefillTile)
+		}
+		return serveNVFP4PrefillTile, servePrefillKernel{name: "ServeNVFP4PrefillAttention64", keys: 64}, nil
+	}
+	k, ok := servePrefillTiles[hd]
+	if !ok {
+		return 0, servePrefillKernel{}, fmt.Errorf("tiled prefill attention: no kernel for head dim %d", hd)
+	}
+	// A tile is at least two rows: one row is attended alone.
+	if group < 1 || 64%group != 0 || 64/group < 2 {
+		return 0, servePrefillKernel{}, fmt.Errorf("tiled prefill attention: group %d does not divide 64 queries into tiles of at least 2 rows", group)
+	}
+	return 64 / group, k, nil
+}
+
+// servePrefillTiling returns servePrefillTileRows's tile rows and kernel for
+// model cfg, or 0 and "" if no tiled kernel serves it.
+func servePrefillTiling(cfg ModelConfig, nvfp4 bool) (int, string) {
+	group := 0
+	if cfg.NumKeyValueHeads > 0 {
+		group = cfg.NumAttentionHeads / cfg.NumKeyValueHeads
+	}
+	rows, k, err := servePrefillTileRows(cfg.HeadDim(), group, nvfp4)
+	if err != nil {
+		return 0, ""
+	}
+	return rows, k.name
+}

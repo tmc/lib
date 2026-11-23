@@ -44,7 +44,7 @@ func preprocessCU(t *testing.T, src string, defines ...string) string {
 // branch. This is a source control, not a CUDA compilation or native execution
 // result.
 func TestServeCUDefaultOffBody(t *testing.T) {
-	const want = "d31d163d444d95301b841235cbe7fef7fbc3ad2befc5b284389c3671332a0c8d"
+	const want = "ac88da4d3524d2dafe56204657c273adbd3bda8df45f1940efd2590e32a40061"
 	for _, defines := range [][]string{nil, {"CUDAPROFILE_DISABLE=1"}, {"CUDAPROFILE_DISABLE=1", "SERVE_IKET_NO_SUBSTAGES=1"}} {
 		body := preprocessServeCU(t, defines...)
 		got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(strings.Fields(body), " "))))

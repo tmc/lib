@@ -720,8 +720,8 @@ func TestNVFP4KVAttentionMatchesHost(t *testing.T) {
 				posHost[p] = int32(p)
 			}
 			var tilesHost []int32
-			for first := 0; first < nTok; first += servePrefillTile {
-				ln := min(servePrefillTile, nTok-first)
+			for first := 0; first < nTok; first += serveNVFP4PrefillTile {
+				ln := min(serveNVFP4PrefillTile, nTok-first)
 				tilesHost = append(tilesHost, int32(first|(ln<<16)))
 			}
 			a := cuda.NewArena(dev)
@@ -2393,7 +2393,7 @@ func TestNVFP4KVHybridBoundaries(t *testing.T) {
 		posDev := cuda.AllocIn[int32](a, "pos", chunk)
 		rowsDev := cuda.AllocIn[int32](a, "rows", 1)
 		slotMaxDev := cuda.AllocIn[int32](a, "slot-max", slotsN)
-		tilesDev := cuda.AllocIn[int32](a, "tiles", chunk/servePrefillTile)
+		tilesDev := cuda.AllocIn[int32](a, "tiles", chunk/serveNVFP4PrefillTile)
 		ntilesDev := cuda.AllocIn[int32](a, "ntiles", 1)
 		pagesDev := cuda.AllocIn[byte](a, "pages", int(nvfp4KVPoolBytes(slotsN, layers, kvH, hd, nTot)))
 		recentDev := cuda.AllocIn[uint16](a, "recent", int(nvfp4KVRecentElems(slotsN, layers, kvH, hd)))
@@ -2418,8 +2418,8 @@ func TestNVFP4KVHybridBoundaries(t *testing.T) {
 				posHost[i] = int32(off + i)
 			}
 			var tilesHost []int32
-			for first := 0; first < chunk; first += servePrefillTile {
-				ln := min(servePrefillTile, chunk-first)
+			for first := 0; first < chunk; first += serveNVFP4PrefillTile {
+				ln := min(serveNVFP4PrefillTile, chunk-first)
 				tilesHost = append(tilesHost, int32(first|(ln<<16)))
 			}
 			if err := dev.WithContext(func() error {

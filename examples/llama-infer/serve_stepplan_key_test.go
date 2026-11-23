@@ -80,7 +80,7 @@ func stepPlanDescriptors(t *testing.T, n int) []*mega.Descriptor {
 // ties the planner's key to the executor's own layout, and
 // TestStepPlanDescriptorLayout runs stepplan's descriptors through it.
 func TestStepPlanDescriptorGraphKey(t *testing.T) {
-	const tile = 16 // servePrefillTile, which is not built on darwin
+	const tile = 16 // Llama 3.2 1B's prefill attention tile
 	descs := stepPlanDescriptors(t, 500)
 	if len(descs) < 1000 {
 		t.Fatalf("%d descriptors, want at least 1000", len(descs))

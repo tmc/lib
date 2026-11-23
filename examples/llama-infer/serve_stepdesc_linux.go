@@ -31,7 +31,7 @@ func (b *serveBackend) initDescriptors(opts serveDescriptorOptions, modelPath st
 	}
 	p := &serveDescPlanner{
 		eager: b.step.eager, trace: b.step.iket != nil,
-		tiled: b.step.tiled, tile: servePrefillTile,
+		tiled: b.step.tiled, tile: b.step.prefillTile,
 		correlating: serveLiveCorrelating,
 		epoch:       1,
 	}

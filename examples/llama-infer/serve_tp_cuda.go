@@ -545,8 +545,7 @@ func (tp *serveTPStep) syncSettings(next *servesettings.Snapshot) {
 		if sr == nil {
 			continue
 		}
-		group := sr.cfg.NumAttentionHeads / sr.cfg.NumKeyValueHeads
-		sr.tiled = serveTiledEligible(sr.cfg.HeadDim(), group, sr.nvfp4KV, next.Prefill.UntiledAttention)
+		sr.tiled = sr.prefillTile > 0 && !next.Prefill.UntiledAttention
 		sr.eager = true
 		sr.hostTiming = next.Tracing.HostTiming
 		sr.runtimeSnapshot = next
@@ -734,7 +733,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 						}
 					}
 					if sh.tiles {
-						if err := k(sr.k.prefillAttentionFor(hd)).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
+						if err := k(sr.k.prefillAttention(sr.prefillKernel)).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
 							Launch(sr.qkv, sr.kCache, sr.vCache, slots, pos, tiles, ntiles, sr.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale, noScale, noScale, noScale, int32(0)); err != nil {
 							return err
 						}

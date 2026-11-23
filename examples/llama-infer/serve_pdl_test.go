@@ -216,7 +216,7 @@ func TestServePDLPTXErrors(t *testing.T) {
 func TestServePDLKernelsListed(t *testing.T) {
 	src := preprocessServeCU(t, "CUDAPROFILE_DISABLE=1", servePDLDefine, "__CUDA_ARCH__=900")
 	var waiting []string
-	for _, m := range regexp.MustCompile(`extern "C" __global__ void (?:__launch_bounds__\(\d+\) )?(\w+)\(`).FindAllStringSubmatch(src, -1) {
+	for _, m := range regexp.MustCompile(`extern "C" __global__ void (?:__launch_bounds__\([\d, ]+\) )?(\w+)\(`).FindAllStringSubmatch(src, -1) {
 		if strings.Contains(serveCUFunction(t, src, servePDLBody(m[1])), "griddepcontrol.wait") {
 			waiting = append(waiting, m[1])
 		}
