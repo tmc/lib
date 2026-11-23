@@ -45,6 +45,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [host/perfetto](host/perfetto/) | Package perfetto implements a streaming wire-format encoder for Perfetto trace files (.pftrace) compatible with the Chrome / Perfetto UI trace viewer. |
 | [host/receipt](host/receipt/) | Package receipt defines the vendor-neutral kernelreceipt/v0 wire format, structural and statistical validation rules, gate definition digests, and re-execution verification engine for checked GPU kernels. |
 | [host/safetensors](host/safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
+| [host/sglangbridge](host/sglangbridge/) | Package sglangbridge defines typed manifests, parity verification, and an embedded Python shim for single-op SGLang CUDA kernel overrides. |
 | [host/shape](host/shape/) | Package cudashape provides checked multi-dimensional tensor shapes, overflow-checked byte size calculation, stride and layout analysis, and bounded symbolic dimension binding with equality and divisibility constraints. |
 | [host/shape/rope](host/shape/rope/) | Package rope computes rotary position embedding inverse frequencies the way Hugging Face transformers does. |
 | [host/sys](host/sys/) | Package sys provides read-only file mapping, CLI flag hygiene checks, keyed text redaction, run identifiers, and deterministic virtual and test clocks. |

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -169,17 +170,15 @@ func syntheticCubinWithFrame(kernel string, textBytes, sharedBytes, regCount, fr
 
 func TestExtractShapesGraphAndELFAndPythonStacks(t *testing.T) {
 	const (
-		sessionID  = "sess-shapes-1"
 		pid        = 4242
 		generation = uint64(1)
 	)
 	jb := newJournalBuilder()
-	jb.id = wire.Identity{Session: sessionID, Process: pid, Generation: generation}
+	sessionID := hex.EncodeToString(jb.session[:])
 
 	// External correlation for correlation 1 -> python stack 77.
-	jb.append(wire.KindActivity, map[string]any{
-		"kind":          "activity",
-		"subtype":       "external_correlation",
+	jb.append(wire.KindExternal, map[string]any{
+		"kind":          "external",
 		"external_kind": uint32(cupti.ExternalCorrelationKindCustom2),
 		"external_id":   uint64(77),
 		"correlation":   uint32(1),

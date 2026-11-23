@@ -432,15 +432,15 @@ func TestExportSimplifiedMultiRankTracksAndSkew(t *testing.T) {
 			"process_id": pid, "thread_id": pid,
 			"correlation": uint32(10 + r), "callback_id": uint32(cupti.DriverCBIDCuLaunchKernel),
 		})
-		files[fmt.Sprintf("timeline-rank%d.jsonl", r)] = b.build(uint64(pid), 1)
+		files[fmt.Sprintf("rank%d-capture.journal", r)] = b.finalize()
 	}
 
 	dir := t.TempDir()
 	capturePath := filepath.Join(dir, "gb300-tp4.pprof")
-	writeCompleteTraceCapture(t, capturePath, files, completeStatus())
+	writeCaptureToFile(t, capturePath, testCapture(files, completeStatus()))
 
 	outPath := filepath.Join(dir, "gb300-tp4-simplified.pftrace")
-	if err := runExport(context.Background(), []string{"-simplified", "-o", outPath, capturePath}, &bytes.Buffer{}); err != nil {
+	if err := runExport(context.Background(), []string{"-simplified", "-o", outPath, capturePath}); err != nil {
 		t.Fatalf("runExport(-simplified) failed: %v", err)
 	}
 	data, err := os.ReadFile(outPath)
