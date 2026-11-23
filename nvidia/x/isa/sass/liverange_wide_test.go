@@ -21,8 +21,8 @@ var wideFixtures = []struct {
 	compared int
 }{
 	// testdata/liverange/defsuses.cu, recorded by gen.sh with nvdisasm 13.5.
-	{"testdata/liverange/defsuses.sm_90.wide.sass", 859},
-	{"testdata/liverange/defsuses.sm_121a.wide.sass", 812},
+	{"testdata/liverange/defsuses.sm_90.wide.sass", 861},
+	{"testdata/liverange/defsuses.sm_121a.wide.sass", 814},
 	// BatchArgmax from a Llama-3.2-1B serving capture; see testdata/README.md.
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
 	// testdata/liverange/convert.cu, recorded by gen.sh with nvdisasm 13.5,
@@ -30,6 +30,9 @@ var wideFixtures = []struct {
 	{"testdata/liverange/convert.sm_90.wide.sass", 885},
 	{"testdata/liverange/convert.sm_121a.wide.sass", 987},
 	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 990},
+	// testdata/liverange/f2i64.cu, recorded the same way.
+	{"testdata/liverange/f2i64.sm_90.wide.sass", 38},
+	{"testdata/liverange/f2i64.sm_121a.wide.sass", 35},
 	// testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
 	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 103},
@@ -127,6 +130,8 @@ var wideForms = []struct {
 	{"USEL.64", regexp.MustCompile(`^USEL\.64 `)},
 	{"WARPSYNC.COLLECTIVE", regexp.MustCompile(`^WARPSYNC\.COLLECTIVE `)},
 	{"I2F.F64.S64", regexp.MustCompile(`^I2F\.F64\.S64 `)},
+	{"F2I.U64.TRUNC", regexp.MustCompile(`^F2I\.U64\.TRUNC `)},
+	{"F2I.S64.TRUNC", regexp.MustCompile(`^F2I\.S64\.TRUNC `)},
 }
 
 type wideKey struct {

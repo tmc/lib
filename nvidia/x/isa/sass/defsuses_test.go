@@ -68,6 +68,13 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 		// A 64-bit ISETP compares register pairs.
 		{"", "ISETP.GE.S64.AND", "P0, PT, R6, UR10, PT", "P0", "R6 R7 UR10 UR11"},
 		{"", "ISETP.GE.U64.AND", "P2, PT, R20, R2, PT", "P2", "R2 R20 R21 R3"},
+		// F2I to a 64-bit integer writes a pair from one register, as
+		// in testdata/liverange/f2i64.cu; to a 32-bit one it writes one.
+		{"", "F2I.U64.TRUNC", "R8, R8", "R8 R9", "R8"},
+		{"", "F2I.S64.TRUNC", "R10, R12", "R10 R11", "R12"},
+		{"@P0", "F2I.U64.TRUNC", "R26, R8", "R26 R27", "P0 R8"},
+		{"", "F2I.U32.TRUNC.NTZ", "R4, R13", "R4", "R13"},
+		{"", "F2I.NTZ", "R26, R19", "R26", "R19"},
 		// The 64-bit division subroutines and mulhi_probe of
 		// testdata/liverange/defsuses.cu.
 		// A predicate just after the destination of IADD or IMAD is a
@@ -103,7 +110,7 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 // TestClassifyRefusesUnseenModifiers checks that an opcode covered only
 // with listed modifiers is refused with any other, forms no witness holds.
 func TestClassifyRefusesUnseenModifiers(t *testing.T) {
-	for _, op := range []string{"WARPSYNC.EXCLUSIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64"} {
+	for _, op := range []string{"WARPSYNC.EXCLUSIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64", "F2I.F64.TRUNC", "F2I.U64.F64.TRUNC", "F2I.S64.F64.TRUNC"} {
 		if _, ok := sass.Classify(op); ok {
 			t.Errorf("Classify(%q) = true, want false", op)
 		}

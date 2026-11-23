@@ -214,6 +214,16 @@ bits_probe reads them. HMMA stays outside the subset: covering it would also
 let the reordering model move tensor instructions. They were recorded on
 the same host as defsuses.cu, with the same commands.
 
+liverange/f2i64.sm_90.wide.sass and f2i64.sm_121a.wide.sass are f2i64.cu
+recorded the same way, on the same host. They hold F2I.U64.TRUNC and
+F2I.S64.TRUNC, which write a register pair from one source register;
+building with -ftz=true changes neither spelling. F2I with a 64-bit float
+source stays outside the subset. The unsigned form is also what the 64-bit
+division subroutine of div64/div64.cu converts with: div64/div64.cubin.hex
+and div64/div64.sass are that kernel built by div64/build.sh with CUDA
+13.5 on the same host, the cubin as hex text and the listing from
+nvdisasm -hex.
+
 liverange/batchargmax.sm_121a.wide.sass is BatchArgmax, from
 examples/llama-infer/forward.cu, as NVRTC built it for a Llama-3.2-1B f32
 serving capture on GB10 (sm_121, CUDA 13.5): module 0000 of the capture,

@@ -473,7 +473,7 @@ const (
 	pairs64              // as pairs, but only with a .64 modifier: IADD.64, MOV.64
 	counter              // CS2R, CS2UR: the destination is a pair unless .32
 	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs; with .HI, the addend alone
-	convert              // F2F.F64.F32, I2F.U64: the destination has the first of two types' width, the source the last's
+	convert              // F2F.F64.F32, I2F.U64, F2I.U64: the destination has the first of two types' width, the source the last's
 )
 
 // opcodeClasses covers the instruction subset observed in the sm_121a
@@ -572,11 +572,12 @@ var opcodeClasses = map[string]OpcodeClass{
 	"CCTL":     {Fence: true},                              // CCTL.IVALL, after the load of ld.acquire.gpu, invalidates L1 and names no register
 
 	// The opcodes below are covered on the witness of
-	// testdata/liverange/convert.cu's wide life ranges, with the
-	// modifiers [opcodeModifiers] lists.
+	// testdata/liverange/convert.cu's wide life ranges, and F2I to a
+	// 64-bit integer on that of f2i64.cu's, with the modifiers
+	// [opcodeModifiers] lists.
 	"F2FP":          {Defs: 1},                                          // F2FP.BF16.F32.PACK_AB Rd, Ra, Rb; F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C Rd, Ra, Rb, RZ
 	"F2F":           {Defs: 1, width: convert},                          // F2F.F64.F32 Rd, Ra writes Rd:Rd+1; F2F.F32.F64 Rd, Ra reads Ra:Ra+1
-	"F2I":           {Defs: 1},                                          // F2I.U32.TRUNC.NTZ Rd, Ra
+	"F2I":           {Defs: 1, width: convert},                          // F2I.U32.TRUNC.NTZ Rd, Ra; F2I.U64.TRUNC Rd, Ra writes Rd:Rd+1
 	"I2F":           {Defs: 1, width: convert},                          // I2F.S16 Rd, Ra; I2F.U64 Rd, Ra reads Ra:Ra+1
 	"I2FP":          {Defs: 1},                                          // I2FP.F32.S32 Rd, Ra
 	"FRND":          {Defs: 1},                                          // FRND.FLOOR Rd, Ra
@@ -626,7 +627,7 @@ var opcodeModifiers = map[string]string{
 	"CCTL":          "IVALL",
 	"F2FP":          "BF16 F16 F32 PACK_AB SATFINITE E4M3 PACK_AB_MERGE_C UNPACK_B",
 	"F2F":           "F32 F64 BF16",
-	"F2I":           "FTZ U32 TRUNC NTZ FLOOR",
+	"F2I":           "FTZ U32 U64 S64 TRUNC NTZ FLOOR",
 	"I2F":           "S16 U16 F16 U32 RP U64 F64 S64",
 	"I2FP":          "F32 S32 U32",
 	"FRND":          "FTZ FLOOR TRUNC CEIL",
@@ -785,6 +786,18 @@ func regWidth(class OpcodeClass, opcode string, n, total int) int {
 			return 2
 		}
 	case convert:
+		// A lone type on F2I names the integer destination, where
+		// one on I2F names the integer source.
+		if BaseOpcode(opcode) == "F2I" {
+			t, src := conversion(opcode, "F2I")
+			if n > 0 {
+				t = src
+			}
+			if strings.HasSuffix(t, "64") {
+				return 2
+			}
+			return 1
+		}
 		var types []int
 		for _, m := range strings.Split(opcode, ".")[1:] {
 			switch m {

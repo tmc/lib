@@ -6,7 +6,7 @@
 # marks each register an instruction reads or writes, with nvdisasm's
 # basic-block control flow graph of its sm_121a build. convert.cu is
 # recorded in wide mode too, its sm_121a build again with -ftz=true, and so
-# is tcgen05.cta1.sm_100a.ptx from ..,
+# are f2i64.cu and tcgen05.cta1.sm_100a.ptx from ..,
 # assembled for sm_100a. Nothing is launched. The .sass files are
 # byte-exact nvdisasm output; do not edit them.
 set -e
@@ -21,9 +21,9 @@ for cu in *.cu; do
 	for arch in $ARCHS; do
 		nvcc -cubin -arch="$arch" -o "/tmp/k.cubin" "$cu"
 		case $cu in
-		convert.cu)
+		convert.cu|f2i64.cu)
 			nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.wide.sass"
-			if [ "$arch" = sm_121a ]; then
+			if [ "$cu" = convert.cu ] && [ "$arch" = sm_121a ]; then
 				nvcc -cubin -arch="$arch" -ftz=true -o /tmp/k.cubin "$cu"
 				nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.ftz.wide.sass"
 			fi ;;

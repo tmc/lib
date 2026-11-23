@@ -327,9 +327,12 @@ func TestWaits(t *testing.T) {
 		{"subroutine that exits", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "@P1 EXIT", 1), []sass.Wait{{
 			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it can leave the function",
 		}}},
-		{"loop with an uncovered call", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "F2I.FTZ.U64.TRUNC R12, R2", 1), []sass.Wait{{
-			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it has F2I.FTZ.U64.TRUNC, outside the covered subset",
+		{"loop with an uncovered call", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "F2I.U64.F64.TRUNC R12, R2", 1), []sass.Wait{{
+			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it has F2I.U64.F64.TRUNC, outside the covered subset",
 		}}},
+		// The 64-bit division subroutine converts a float to a 64-bit
+		// integer, and a call to it can be followed.
+		{"loop with a call that converts", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "F2I.U64.TRUNC R12, R2", 1), nil},
 		// A loop inside the subroutine is not a spin count of the loop
 		// that calls it.
 		{"spin beside a called loop", spinBesideCalledLoop, []sass.Wait{{
@@ -472,6 +475,9 @@ func TestWaitsOfRealKernels(t *testing.T) {
 	}{
 		{"testdata/liverange/batchargmax.sm_121a.wide.sass", nil},
 		{"testdata/waits/causalflashattentiondecode.sm_121.sass", nil},
+		// The loop of div64.cu calls a 64-bit division subroutine that
+		// converts with F2I.U64.TRUNC.
+		{"testdata/div64/div64.sass", nil},
 		{"testdata/waits/spin.sm_121a.sass", []sass.Wait{
 			{
 				Function: "walk", Address: 0x110, Class: sass.WaitCounted,
