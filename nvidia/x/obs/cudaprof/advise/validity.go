@@ -667,7 +667,7 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, device
 	}
 	devices := make(map[uint32]*clocks)
 	for _, e := range receipt.Edges {
-		if e.GPU == nil {
+		if e.GPU == nil || e.Edge != "start" && e.Edge != "stop" {
 			continue
 		}
 		for i, d := range e.GPU.Devices {

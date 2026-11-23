@@ -97,6 +97,15 @@ func TestValidityEdgeClocks(t *testing.T) {
 			{"edge":"start","gpu":{"devices":[{"index":0,"name":"NVIDIA GB10","sm_clock_mhz":0}]}},
 			{"edge":"stop","gpu":{"devices":[{"index":0,"name":"NVIDIA GB10","sm_clock_mhz":0}]}}`), 0, 0, "",
 			"SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)"},
+		// An edge that is neither a start nor a stop supplies no clock,
+		// and its device does not displace one read at a real edge.
+		{"edge of another kind", edges(`
+			{"edge":"flush","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400}]}},
+			{"edge":"start","gpu":{"devices":[{"index":1,"sm_clock_mhz":1000}]}}`), 1000, 0, "1",
+			"start=1000MHz end=unrecorded "},
+		{"only an edge of another kind", edges(`
+			{"edge":"flush","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400}]}}`), 0, 0, "",
+			"SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)"},
 		{"stop edge unread", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
 			{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}`), 2411, 0, "0",
