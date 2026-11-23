@@ -599,14 +599,21 @@ static void metrics_launch(const CUpti_CallbackData *data) {
 		pthread_mutex_unlock(&metrics_mu);
 		return;
 	}
-	metrics_launches++;
-	if (metrics_first_launch_ns == 0) metrics_first_launch_ns = now;
 	if (metrics_open) {
-		/* Another launch inside the open range: the range is no longer one
-		   kernel's. */
+		/* Another launch inside the open profiler range: the range is no
+		   longer one kernel's, even if activity collection just stopped. */
 		metrics_open_dirty = 1;
 		metrics_contended++;
 	}
+	/* Do not spend the sampling budget on launches whose activity the
+	   journal cannot retain. Process the exit above even if collection
+	   has stopped since that launch entered. */
+	if (range_gated == RANGE_GATED && !atomic_load(&collecting)) {
+		pthread_mutex_unlock(&metrics_mu);
+		return;
+	}
+	metrics_launches++;
+	if (metrics_first_launch_ns == 0) metrics_first_launch_ns = now;
 	const char *name = data->symbolName;
 	struct metrics_kernel *k = name != NULL && *name != '\0' ? metrics_kernel_for(name) : NULL;
 	if (k == NULL) { metrics_table_full++; pthread_mutex_unlock(&metrics_mu); return; }

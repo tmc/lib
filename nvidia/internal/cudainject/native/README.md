@@ -631,8 +631,9 @@ context, takes that chip's directory, and names the chip in its report. It
 then enables CUPTI's range profiler on the context and starts it around single
 launches, at most `sets`
 complete sets of values per kernel symbol and `budget_ppm` of the time since
-the first launch; see the comment at the top of `cupti_metrics.h` for what a
-sample costs and why a multi-pass set takes consecutive samples of one kernel.
+the first launch. Under `CUDAPROF_CAPTURE_RANGE=cudaProfilerApi`, only
+launches that enter while collection is active count toward sampling. See
+the comment at the top of `cupti_metrics.h` for sample costs and multi-pass sets.
 At finalization it writes `metrics-PID-GENERATION.json` and one counter image
 per set, `metrics-PID-GENERATION-N.cdi`, into the same directory. A `.cdi`
 file is a 56-byte header and then the image: the bytes `CUDAPCDI`, a header

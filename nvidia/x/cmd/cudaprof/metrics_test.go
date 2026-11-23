@@ -272,6 +272,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		passes  uint32
 		spec    string
 		exclude string
+		gate    string
 		env     []string
 		chips   []string
 		version uint32 // the controller's CUPTI version; the agent's when zero
@@ -285,6 +286,9 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 	}{
 		{name: "one pass", steps: []string{"k0*5", "gemv*5", "attention*2"}, spec: spec, sampled: 7,
 			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}, "gemv": {5, 3, "ok", ""}, "attention": {2, 1, "ok", ""}}},
+		{name: "capture range", steps: []string{"warmup*5", "+", "first*3", "-", "gap*5", "+", "second*3", "-", "tail*5"},
+			spec: spec, gate: captureRangeProfilerAPI, sampled: 4,
+			kernels: map[string]kernel{"first": {3, 2, "ok", ""}, "second": {3, 2, "ok", ""}}},
 		// The profiler keeps one pass position: a second kernel sampled
 		// between the two passes of the first would complete the first
 		// kernel's cycle and both images would evaluate to NaN.
@@ -405,6 +409,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 				command:        append([]string{target, "metrics"}, tt.steps...),
 				Env:            append([]string{"PATH=" + os.Getenv("PATH")}, tt.env...),
 				NoInject:       true,
+				CaptureRange:   tt.gate,
 				Metrics:        tt.spec,
 				MetricsExclude: tt.exclude,
 				metricsBackend: backend,

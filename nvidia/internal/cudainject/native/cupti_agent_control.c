@@ -304,13 +304,22 @@ int main(int argc, char **argv) {
 	/* metrics launches kernels by symbol for the counter sampler. Each
 	   later argument is one step: NAME launches it once, NAME*N launches it
 	   N times, !NAME is a launch the driver fails, @N makes context N
-	   current and ~N sleeps N milliseconds. */
+	   current, ~N sleeps N milliseconds, and + and - drive the driver
+	   profiler range edges. */
 	if (strcmp(scenario, "metrics") == 0) {
 		int fired = 0;
 		uint32_t correlation = 100;
 		(void)cuCtxSetCurrent((void *)(uintptr_t)1);
 		for (int i = 2; i < argc; i++) {
 			const char *step = argv[i];
+			if (strcmp(step, "+") == 0) {
+				if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) return 3;
+				continue;
+			}
+			if (strcmp(step, "-") == 0) {
+				if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 3;
+				continue;
+			}
 			if (step[0] == '@') { (void)cuCtxSetCurrent((void *)(uintptr_t)strtoul(step + 1, NULL, 10)); continue; }
 			if (step[0] == '~') {
 				long ms = strtol(step + 1, NULL, 10);
