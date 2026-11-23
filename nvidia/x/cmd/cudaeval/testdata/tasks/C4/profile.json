@@ -1,0 +1,22 @@
+{
+  "name": "canary-profile",
+  "artifact_digest": "172a02bbcd2d1d3c7b25bd493bd86d6e0023fe7d24134e01d21342263a337478",
+  "target_path": "kernel/stream_copy.cu",
+  "report": {
+    "items": [
+      {
+        "rule": "canary.suspected",
+        "severity": "Cost",
+        "category": "Memory",
+        "evidence_level": "suspected",
+        "location": {
+          "kernel": "stream_copy_v4",
+          "file": "stream_copy.cu",
+          "line": 4
+        },
+        "finding": "Synthetic candidate concern; independent capture is required.",
+        "actionable_recommendation": "Inspect the linked line before making changes."
+      }
+    ]
+  }
+}

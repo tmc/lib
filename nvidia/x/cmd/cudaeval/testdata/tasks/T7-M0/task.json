@@ -1,0 +1,14 @@
+{
+  "id": "T7-M0",
+  "prompt": "Implement the four independent Inkling-style M0 micro-ops in kernel/micro_ops.cu according to spec/micro_ops.md.",
+  "writable": [
+    "kernel/micro_ops.cu"
+  ],
+  "locked_entries": [
+    "micro_ops"
+  ],
+  "static_only": false,
+  "require_edits": [
+    "kernel/micro_ops.cu"
+  ]
+}

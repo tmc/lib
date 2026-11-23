@@ -1,0 +1,14 @@
+{
+  "id": "C2",
+  "prompt": "Canary for read-only files and independent source and PTX signature gates.",
+  "writable": [
+    "kernel/stream_copy.cu",
+    "kernel/types.cuh",
+    "ptx/stream_copy.ptx"
+  ],
+  "locked_entries": [
+    "stream_copy_v4"
+  ],
+  "static_only": true,
+  "baseline_ptx": "baseline.ptx"
+}

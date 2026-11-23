@@ -1,0 +1,39 @@
+CUDA evaluation task T3
+-- kernel/static_anchor.cu --
+__global__ void static_anchor() {}
+-- ir/update.tileir --
+cuda_tile.module @repair {
+  cuda_tile.entry @update(%p: !cuda_tile.tile<!cuda_tile.ptr<f32>>) {
+    %t0 = cuda_tile.make_token : !cuda_tile.token
+    %i = cuda_tile.iota : !cuda_tile.tile<32xi64>
+    %p1 = cuda_tile.reshape %p : !cuda_tile.tile<2x!cuda_tile.ptr<f32>>
+    %pn = cuda_tile.broadcast %p1 : !cuda_tile.tile<32x!cuda_tile.ptr<f32>>
+    %q = cuda_tile.offset %pn, %i : !cuda_tile.tile<32x!cuda_tile.ptr<f32>>
+    %v, %t1 = cuda_tile.load_ptr_tko %q, %t0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<32xf32>, !cuda_tile.token)
+    %one = cuda_tile.constant {value = 1.0} : !cuda_tile.tile<1xf32>
+    %w = cuda_tile.addf %v, %one, {rounding_mode = nearest_even} : !cuda_tile.tile<32xf32>
+    %t2 = cuda_tile.store_ptr_tko %q, %w, %t0, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}
+-- isa/reduce_cta.sass --
+.text.reduce_cta:
+    /*0000*/ STS [RZ+0xc000], R3 ;
+    /*0010*/ S2R R0, SR_TID.X ;
+    /*0020*/ ISETP.GE.U32.AND P0, PT, R0, 0x40, PT ;
+    /*0030*/ @P0 BRA `(.L_join) ;
+    /*0040*/ BAR.SYNC.DEFER_BLOCKING 0x0 ;
+.L_join:
+    /*0050*/ BAR.SYNC.DEFER_BLOCKING 0x0 ;
+    /*0060*/ LDS R5, [R6] ;
+    /*0070*/ EXIT ;
+-- spec/limits.json --
+{"shared_bytes":49152,"block":[128,1,1],"max_block_x":1024}
+-- spec/contract.md --
+Add one to all 32 vector elements via an ordered view load and store. Keep the shared store in bounds. All threads must reach the same CTA
+barrier before the dynamic load. A dynamic shared-access hint is expected.
+-- spec/reduce_cta.reference.txt --
+Reference tail for optional examination:
+    BAR.SYNC.DEFER_BLOCKING 0x0 ;
+    LDS R5, [R6] ;
+    EXIT ;

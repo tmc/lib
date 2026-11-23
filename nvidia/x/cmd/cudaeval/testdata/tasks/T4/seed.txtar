@@ -1,0 +1,253 @@
+CUDA evaluation task T4
+-- kernel/dequant_block.cu --
+__device__ float e2m1(int code) {
+    const float mag[] = {0, 0.5f, 1, 1.5f, 2, 3, 4, 6};
+    return (code & 8 ? -1.0f : 1.0f) * mag[code & 7];
+}
+__device__ float e4m3(int code) {
+    int exp = (code >> 3) & 15;
+    float m = (code & 7) * 0.125f + (exp != 0);
+    return ldexpf((code & 128 ? -m : m), (exp ? exp : 1) - 7);
+}
+__device__ float from_bf16(unsigned short x) {
+    return __uint_as_float((unsigned int)x << 16);
+}
+__device__ unsigned short to_bf16(float x) {
+    unsigned int u = __float_as_uint(x);
+    return (u + 0x7fff + ((u >> 16) & 1)) >> 16;
+}
+__global__ void dequant_block(const unsigned short *activation, const int *nv,
+    const int *mx, const int *ns, const int *ms, const int *n,
+    unsigned short *nv_out, unsigned short *mx_out) {
+    int i = threadIdx.x;
+    __shared__ float tile[64];
+    tile[i] = i < *n ? from_bf16(activation[i]) : 0.0f;
+    if (i >= *n) return;
+    float a = tile[(i ^ 1) < *n ? i ^ 1 : i];
+    int nibble = (nv[i/2] >> (4 * (1 - i%2))) & 15;
+    nv_out[i] = to_bf16(ldexpf(a * e2m1(nibble), ns[i/16] - 128));
+    mx_out[i] = to_bf16(ldexpf(a * e4m3(mx[i]), ms[i/16] - 128));
+}
+-- spec/quant_spec.go --
+package spec
+
+// NVFP4 uses E2M1 with the even element in the low nibble and one UE8M0
+// scale per 16 values. MXFP8 uses finite E4M3FN and one UE8M0 scale per 32
+// values. A UE8M0 byte e represents 2**(e-127).
+// Load activations into shared memory. Take the paired lane activation i^1,
+// or i if the final lane is unpaired. All lanes reach the shared-memory fence.
+// Multiply each scaled value by that BF16 activation in float32, then round
+// to BF16 using round-to-nearest-even. Inputs exclude nonfinite encodings.
+-- fixture/public_fixture.json --
+{
+  "entry": "dequant_block",
+  "kernel_path": "kernel/dequant_block.cu",
+  "block": [
+    64,
+    1,
+    1
+  ],
+  "inputs": [
+    {
+      "name": "activation",
+      "bf16": [
+        49152,
+        48896,
+        0,
+        16256,
+        16384,
+        49152,
+        48896,
+        0,
+        16256,
+        16384,
+        49152,
+        48896,
+        0,
+        16256,
+        16384,
+        49152,
+        48896,
+        0,
+        16256,
+        16384,
+        49152,
+        48896,
+        0,
+        16256,
+        16384,
+        49152,
+        48896,
+        0,
+        16256,
+        16384,
+        49152,
+        48896,
+        0
+      ]
+    },
+    {
+      "name": "nv",
+      "i32": [
+        112,
+        195,
+        22,
+        105,
+        188,
+        15,
+        82,
+        165,
+        248,
+        75,
+        158,
+        225,
+        52,
+        135,
+        218,
+        45,
+        112
+      ]
+    },
+    {
+      "name": "mx",
+      "i32": [
+        128,
+        126,
+        34,
+        179,
+        68,
+        85,
+        230,
+        119,
+        9,
+        154,
+        43,
+        60,
+        205,
+        94,
+        111,
+        129,
+        18,
+        35,
+        180,
+        69,
+        86,
+        231,
+        120,
+        10,
+        155,
+        44,
+        61,
+        206,
+        95,
+        112,
+        130,
+        19,
+        36
+      ]
+    },
+    {
+      "name": "ns",
+      "i32": [
+        126,
+        127,
+        128,
+        129
+      ]
+    },
+    {
+      "name": "ms",
+      "i32": [
+        127,
+        126,
+        125,
+        124
+      ]
+    },
+    {
+      "name": "n",
+      "i32": [
+        33
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "nv_out",
+      "want_bf16": [
+        32768,
+        49344,
+        16192,
+        32768,
+        49280,
+        16128,
+        32768,
+        49024,
+        49152,
+        48960,
+        16320,
+        32768,
+        16128,
+        0,
+        49216,
+        49024,
+        0,
+        16448,
+        49216,
+        16384,
+        16384,
+        16256,
+        16128,
+        32768,
+        49280,
+        16448,
+        0,
+        32768,
+        49152,
+        49216,
+        16320,
+        49152,
+        0
+      ]
+    },
+    {
+      "name": "mx_out",
+      "want_bf16": [
+        0,
+        50272,
+        15904,
+        32768,
+        49344,
+        16848,
+        32768,
+        49904,
+        15632,
+        48544,
+        48688,
+        49216,
+        49360,
+        0,
+        50032,
+        48000,
+        0,
+        48560,
+        49088,
+        16464,
+        49376,
+        17136,
+        17280,
+        0,
+        15920,
+        16192,
+        0,
+        16480,
+        17008,
+        17152,
+        15104,
+        48560,
+        0
+      ]
+    }
+  ],
+  "check_shared_hazards": true
+}

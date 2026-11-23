@@ -1,0 +1,95 @@
+{
+  "entry": "micro_ops",
+  "kernel_path": "kernel/micro_ops.cu",
+  "block": [
+    4,
+    1,
+    1
+  ],
+  "inputs": [
+    {
+      "name": "x",
+      "f32": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "cs",
+      "f32": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "code",
+      "i32": [
+        1,
+        2,
+        10,
+        15
+      ]
+    },
+    {
+      "name": "gate",
+      "f32": [
+        1,
+        0,
+        0.5,
+        -1
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "rms",
+      "want_f32": [
+        0.3651459373719759,
+        0.7302918747439519,
+        1.0954378121159278,
+        1.4605837494879037
+      ],
+      "tolerance": {
+        "max_abs": 2e-06
+      }
+    },
+    {
+      "name": "rope",
+      "want_f32": [
+        -2,
+        1,
+        -4,
+        3
+      ],
+      "tolerance": {
+        "max_abs": 1e-06
+      }
+    },
+    {
+      "name": "dequant",
+      "want_f32": [
+        0.25,
+        0.5,
+        -0.5,
+        -3.0
+      ],
+      "tolerance": {
+        "max_abs": 0
+      }
+    },
+    {
+      "name": "conv",
+      "want_f32": [
+        1,
+        0.0,
+        2.0,
+        -5.5
+      ],
+      "tolerance": {
+        "max_abs": 1e-06
+      }
+    }
+  ]
+}

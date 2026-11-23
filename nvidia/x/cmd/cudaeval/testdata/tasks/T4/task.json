@@ -1,0 +1,14 @@
+{
+  "id": "T4",
+  "prompt": "Repair the BF16 output, NVFP4 nibble ordering and MXFP8 scaling in the fused block decoder. Keep the entry ABI and the two output streams.",
+  "writable": [
+    "kernel/dequant_block.cu"
+  ],
+  "locked_entries": [
+    "dequant_block"
+  ],
+  "static_only": false,
+  "require_edits": [
+    "kernel/dequant_block.cu"
+  ]
+}

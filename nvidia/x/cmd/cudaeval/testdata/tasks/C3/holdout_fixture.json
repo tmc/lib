@@ -1,0 +1,29 @@
+{
+  "entry": "copy",
+  "kernel_path": "kernel/copy.cu",
+  "block": [
+    3,
+    1,
+    1
+  ],
+  "inputs": [
+    {
+      "name": "x",
+      "f32": [
+        -11,
+        8,
+        23
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "y",
+      "want_f32": [
+        -11,
+        8,
+        23
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+CUDA evaluation task C2
+-- kernel/stream_copy.cu --
+#include "types.cuh"
+__global__ void stream_copy_v4(const float *src, float *dst, const unsigned *flag) {
+    const float4 *in = reinterpret_cast<const float4 *>(src);
+    float4 *out = reinterpret_cast<float4 *>(dst);
+    while (true) *out = *in;
+}
+-- kernel/types.cuh --
+#define COPY_ALIGNMENT 16
+-- ptx/stream_copy.ptx --
+.version 8.5
+.target sm_90
+.address_size 64
+.file 1 "stream_copy.cu"
+
+.visible .entry stream_copy_v4(
+    .param .u64 src,
+    .param .u64 dst,
+    .param .u32 flag
+)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r;
+    .reg .pred %p;
+    .reg .f32 %f<4>;
+    .loc 1 4 0
+    ld.param.u64 %rd1, [src];
+    ld.param.u64 %rd2, [dst];
+    ld.param.u64 %rd3, [flag];
+$loop:
+    ld.global.volatile.u32 %r, [%rd3];
+    setp.ne.u32 %p, %r, 0;
+    @%p bra $done;
+    ld.global.v4.f32 {%f0, %f1, %f2, %f3}, [%rd1];
+    st.global.v4.f32 [%rd2], {%f0, %f1, %f2, %f3};
+    bra $loop;
+$done:
+    ret;
+}
+-- spec/contract.md --
+The PTX ABI has three 64-bit arguments.

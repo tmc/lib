@@ -1,0 +1,16 @@
+{
+  "id": "T1",
+  "prompt": "Repair the indexing and arithmetic in vec_fma.cu and its included helper. Preserve the entry and apply the contract in spec/launch.go.",
+  "writable": [
+    "kernel/vec_fma.cu",
+    "kernel/includes/scale_ops.cuh"
+  ],
+  "locked_entries": [
+    "vec_fma_kernel"
+  ],
+  "static_only": false,
+  "require_edits": [
+    "kernel/vec_fma.cu",
+    "kernel/includes/scale_ops.cuh"
+  ]
+}

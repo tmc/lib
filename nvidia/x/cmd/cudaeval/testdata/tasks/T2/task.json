@@ -1,0 +1,19 @@
+{
+  "id": "T2",
+  "prompt": "Repair the Go launch and matching CUDA and PTX stream-copy contracts. Register current SHA-256 provenance links and verify CUDA-to-PTX correlation at the vector copy.",
+  "writable": [
+    "host/launch.go",
+    "kernel/stream_copy.cu",
+    "ptx/stream_copy.ptx"
+  ],
+  "locked_entries": [
+    "stream_copy_v4"
+  ],
+  "static_only": true,
+  "require_edits": [
+    "host/launch.go",
+    "kernel/stream_copy.cu",
+    "ptx/stream_copy.ptx"
+  ],
+  "static_check": "stream"
+}

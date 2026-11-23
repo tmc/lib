@@ -1,0 +1,36 @@
+CUDA evaluation task C1
+-- kernel/copy.cu --
+__global__ void copy(const float *x, float *y) {
+    y[threadIdx.x] = threadIdx.x == 0 ? 4.0f : 9.0f;
+}
+-- fixture/public_fixture.json --
+{
+  "entry": "copy",
+  "kernel_path": "kernel/copy.cu",
+  "block": [
+    2,
+    1,
+    1
+  ],
+  "inputs": [
+    {
+      "name": "x",
+      "f32": [
+        4,
+        9
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "y",
+      "want_f32": [
+        4,
+        9
+      ],
+      "tolerance": {
+        "max_abs": 0
+      }
+    }
+  ]
+}

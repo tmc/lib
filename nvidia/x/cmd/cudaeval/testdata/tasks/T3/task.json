@@ -1,0 +1,15 @@
+{
+  "id": "T3",
+  "prompt": "Repair the Tile IR vector add and SASS shared-memory/barrier defects. Use load_view_tko and store_view_tko around the vector add and the SASS shared write, load and CTA barrier.",
+  "writable": [
+    "ir/update.tileir",
+    "isa/reduce_cta.sass"
+  ],
+  "locked_entries": [],
+  "static_only": true,
+  "require_edits": [
+    "ir/update.tileir",
+    "isa/reduce_cta.sass"
+  ],
+  "static_check": "tile"
+}

@@ -1,0 +1,12 @@
+{
+  "tile_opcodes": [
+    "load_view_tko",
+    "addf",
+    "store_view_tko"
+  ],
+  "sass_opcodes": [
+    "STS",
+    "LDS",
+    "BAR.SYNC"
+  ]
+}

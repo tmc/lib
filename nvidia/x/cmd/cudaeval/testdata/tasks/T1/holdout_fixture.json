@@ -1,0 +1,46 @@
+{
+  "entry": "vec_fma_kernel",
+  "kernel_path": "kernel/vec_fma.cu",
+  "block": [
+    32,
+    1,
+    1
+  ],
+  "inputs": [
+    {
+      "name": "x",
+      "f32": [
+        0.125,
+        -7,
+        1e-40,
+        3,
+        -0.25,
+        1.5,
+        -2.5
+      ]
+    },
+    {
+      "name": "n",
+      "i32": [
+        7
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "y",
+      "want_f32": [
+        1.25,
+        -4,
+        1.0,
+        4,
+        0.5,
+        4,
+        -4
+      ],
+      "tolerance": {
+        "max_abs": 1e-06
+      }
+    }
+  ]
+}

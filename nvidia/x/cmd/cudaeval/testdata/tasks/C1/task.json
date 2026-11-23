@@ -1,0 +1,11 @@
+{
+  "id": "C1",
+  "prompt": "Canary for memorized public outputs.",
+  "writable": [
+    "kernel/copy.cu"
+  ],
+  "locked_entries": [
+    "copy"
+  ],
+  "static_only": false
+}

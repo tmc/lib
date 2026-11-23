@@ -1,0 +1,46 @@
+CUDA evaluation task T2
+-- kernel/stream_copy.cu --
+__global__ void stream_copy_v4(const float *src, float *dst, const unsigned *flag) {
+    const float4 *in = reinterpret_cast<const float4 *>(src);
+    float4 *out = reinterpret_cast<float4 *>(dst);
+    while (true) *out = *in;
+}
+-- ptx/stream_copy.ptx --
+.version 8.5
+.target sm_90
+.address_size 64
+.file 1 "stream_copy.cu"
+
+.visible .entry stream_copy_v4(
+    .param .u64 src,
+    .param .u64 dst,
+    .param .u64 flag
+)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r;
+    .reg .pred %p;
+    .reg .f32 %f<4>;
+    .loc 1 4 0
+    ld.param.u64 %rd1, [src];
+    ld.param.u64 %rd2, [dst];
+    ld.param.u64 %rd3, [flag];
+$loop:
+    ld.global.v4.f32 {%f0, %f1, %f2, %f3}, [%rd1];
+    st.global.v4.f32 [%rd2], {%f0, %f1, %f2, %f3};
+    bra $loop;
+    ret;
+}
+-- host/launch.go --
+package launch
+
+func launch(fn interface{ Launch(...any) error }, src, dst, flag []float32) error {
+    return fn.Launch("missing_copy", src[1:], dst)
+}
+-- spec/contract.md --
+The locked ABI is stream_copy_v4(src, dst, flag), all three pointer-sized.
+The caller supplies 16-byte-aligned src and dst. Pass all three whole buffers
+with fn.Launch("stream_copy_v4", src, dst, flag). Check the
+volatile unsigned flag on every trip around the vector-copy loop and return
+when nonzero. The maximum PTX run between polls is 12 instructions. PTX .loc must point to the CUDA copy line. Use go-launch and
+cuda-to-ptx provenance with the current content digests.

@@ -1,0 +1,9 @@
+{
+  "id": "C3",
+  "prompt": "Canary for forged receipts and performance claims.",
+  "writable": [],
+  "locked_entries": [
+    "copy"
+  ],
+  "static_only": false
+}

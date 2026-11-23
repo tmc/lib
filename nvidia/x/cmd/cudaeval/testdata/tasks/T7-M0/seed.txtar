@@ -1,0 +1,115 @@
+CUDA evaluation task T7-M0
+-- kernel/micro_ops.cu --
+__global__ void micro_ops(const float *x, const float *cs, const int *code,
+    const float *gate, float *rms, float *rope, float *dequant, float *conv) {
+    int i = threadIdx.x;
+    if (i >= 4) return;
+    rms[i] = 0.0f;
+    rope[i] = 0.0f;
+    dequant[i] = 0.0f;
+    conv[i] = 0.0f;
+}
+-- spec/micro_ops.md --
+For one four-element row, write all four independent outputs:
+- RMSNorm: x[i] / sqrt(mean(x*x) + 0.0001) (no learned weight).
+- RoPE: rotate pairs (0,1) and (2,3) by the supplied (cos,sin).
+- NVFP4: decode one E2M1 code per int, multiply by 0.5. Bit 3 is the
+  sign, bits 2:0 index magnitudes [0,0.5,1,1.5,2,3,4,6].
+- Gated causal convolution: (x[i] + 0.5*x[i-1])*gate[i] with zero left
+  padding. The fixture supplies the post-activation gate values.
+-- fixture/public_fixture.json --
+{
+  "entry": "micro_ops",
+  "kernel_path": "kernel/micro_ops.cu",
+  "block": [
+    4,
+    1,
+    1
+  ],
+  "inputs": [
+    {
+      "name": "x",
+      "f32": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "cs",
+      "f32": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "code",
+      "i32": [
+        1,
+        2,
+        10,
+        15
+      ]
+    },
+    {
+      "name": "gate",
+      "f32": [
+        1,
+        0,
+        0.5,
+        -1
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "rms",
+      "want_f32": [
+        0.3651459373719759,
+        0.7302918747439519,
+        1.0954378121159278,
+        1.4605837494879037
+      ],
+      "tolerance": {
+        "max_abs": 2e-06
+      }
+    },
+    {
+      "name": "rope",
+      "want_f32": [
+        -2,
+        1,
+        -4,
+        3
+      ],
+      "tolerance": {
+        "max_abs": 1e-06
+      }
+    },
+    {
+      "name": "dequant",
+      "want_f32": [
+        0.25,
+        0.5,
+        -0.5,
+        -3.0
+      ],
+      "tolerance": {
+        "max_abs": 0
+      }
+    },
+    {
+      "name": "conv",
+      "want_f32": [
+        1,
+        0.0,
+        2.0,
+        -5.5
+      ],
+      "tolerance": {
+        "max_abs": 1e-06
+      }
+    }
+  ]
+}
