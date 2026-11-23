@@ -123,6 +123,7 @@ func (m *Matcher) pop() { m.stack = m.stack[:len(m.stack)-1] }
 func (m *Matcher) AcceptByte(c byte) error {
 	snap := m.snapshot()
 	if err := m.acceptByteNoHistory(c); err != nil {
+		m.restoreSnapshot(snap)
 		return err
 	}
 	m.history = append(m.history, snap)
@@ -137,8 +138,9 @@ func (m *Matcher) acceptByteNoHistory(c byte) error {
 	return nil
 }
 
-// Accept advances the matcher over a run of bytes, stopping at the first byte
-// that does not match.
+// Accept advances the matcher over a run of bytes as a single atomic transition.
+// On error the matcher is left unchanged, and the error names the offset of the
+// first byte that could not be matched.
 func (m *Matcher) Accept(b []byte) error {
 	if len(b) == 0 {
 		return nil
@@ -146,6 +148,7 @@ func (m *Matcher) Accept(b []byte) error {
 	snap := m.snapshot()
 	for _, c := range b {
 		if err := m.acceptByteNoHistory(c); err != nil {
+			m.restoreSnapshot(snap)
 			return err
 		}
 	}

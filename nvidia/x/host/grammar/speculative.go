@@ -41,13 +41,18 @@ func (m *Matcher) restoreSnapshot(s matcherSnapshot) {
 }
 
 // Checkpoint captures the complete state and transition history of a [Matcher]
-// so it can be restored in O(1) without re-running from the root of the document.
+// or [CFGMatcher] so it can be restored in O(1) without re-running from the
+// root of the document.
 type Checkpoint struct {
 	state     int
 	history   []int
 	snap      matcherSnapshot
 	snapshots []matcherSnapshot
 	valid     bool
+
+	isCFG       bool
+	cfgChart    []*earleyCol
+	cfgFinished bool
 }
 
 // Save captures the current state and transition history of m in O(1).
@@ -72,7 +77,7 @@ func (m *Matcher) Restore(cp Checkpoint) error {
 	if m == nil {
 		return fmt.Errorf("cudagrammar: restore on nil matcher")
 	}
-	if !cp.valid || cp.state < 0 || len(cp.history) != len(cp.snapshots) {
+	if !cp.valid || cp.isCFG || cp.state < 0 || len(cp.history) != len(cp.snapshots) {
 		return fmt.Errorf("cudagrammar: invalid checkpoint")
 	}
 	m.restoreSnapshot(cp.snap)

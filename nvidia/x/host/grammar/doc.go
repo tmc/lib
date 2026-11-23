@@ -30,4 +30,15 @@
 // [Matcher.SpeculativeMasks] and [Matcher.CommitPrefix] build per-step
 // [Bitmask] slices over a [Vocabulary] and roll back draft transitions before
 // verification commits the accepted prefix.
+//
+// For general context-free grammars and full Pydantic v2 JSON Schemas (with
+// recursive $defs/$ref, anyOf/oneOf unions, optional object properties,
+// additionalProperties, const, and mixed-type enum), [CompileCFG] and
+// [CompilePydanticSchema] compile into an immutable [CFG]. [CFG.Match] returns
+// a [CFGMatcher], an incremental byte-level Earley parser supporting arbitrary
+// recursion and atomic rollback. [BuildTokenTrie] indexes a vocabulary into a
+// compact byte-prefix [TokenTrie] (including split multi-byte UTF-8 BPE tokens)
+// for fast pruned [CFGMatcher.FillBitmask] computation with EOS admission and
+// optional [MaskCache] state caching, and [DecodeLoop] drives end-to-end
+// grammar-constrained sampling over a [LogitSource].
 package grammar
