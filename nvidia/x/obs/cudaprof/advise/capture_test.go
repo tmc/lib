@@ -1,6 +1,9 @@
 package advise
 
 import (
+	"bytes"
+	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/google/pprof/profile"
@@ -8,6 +11,51 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
+
+func TestCaptureSMCountEmbeddedComment(t *testing.T) {
+	attachment, err := base64.StdEncoding.DecodeString("AA/GB10/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name    string
+		comment string
+		want    int
+	}{
+		{name: "attachment alone"},
+		{name: "recorded product comment", comment: "NVIDIA L4", want: 58},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &profile.Profile{SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}}}
+			if tt.comment != "" {
+				p.Comments = []string{tt.comment}
+			}
+			var b bytes.Buffer
+			if err := obsprofcore.Write(&b, &obsprofcore.Capture{
+				Profile: p,
+				Files:   map[string][]byte{"worker.journal": attachment},
+				CodeUnavailable: map[string]string{
+					"source": "fixture",
+					"ptx":    "fixture",
+					"cubin":  "fixture",
+					"sass":   "fixture",
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cap, err := obsprofcore.Read(&b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(strings.Join(cap.Profile.Comments, "\n"), "/GB10/") {
+				t.Fatal("attachment did not reproduce product token in profile comments")
+			}
+			if count, ok := determineSMCount(cap); count != tt.want || ok != (tt.want > 0) {
+				t.Errorf("determineSMCount = (%d, %v), want (%d, %v)", count, ok, tt.want, tt.want > 0)
+			}
+		})
+	}
+}
 
 func TestAdvice_DetermineSMCountPrecedence(t *testing.T) {
 	// 1. Explicit SM count from capture-provenance.json takes highest precedence.

@@ -296,7 +296,7 @@ func deviceNameFromJournals(cap *obsprofcore.Capture) string {
 
 func deviceNameFromComment(c string) string {
 	trimmed := strings.TrimSpace(c)
-	if trimmed == "" {
+	if trimmed == "" || strings.HasPrefix(trimmed, "#cudaprof:capture:") {
 		return ""
 	}
 	if _, ok := productProfile(trimmed); ok {
