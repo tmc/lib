@@ -548,13 +548,13 @@ func (k TCGen05PagedAttention) norm() TCGen05PagedAttention {
 	return k
 }
 
-// idescDecls declares the kernel's instruction descriptors: IDESC_S for
-// S = Q * K^T (.kind::f16, or .kind::mxf4nvf4 with UE4M3 scales for NVFP4)
-// and IDESC_O for O += P * V (.kind::f16), each with M = 128 * CTAGroup.
-func (k TCGen05PagedAttention) idescDecls() string {
+// idescs returns the kernel's instruction descriptors: s for S = Q * K^T
+// (.kind::f16, or .kind::mxf4nvf4 with UE4M3 scales for NVFP4) and o for
+// O += P * V (.kind::f16), each with M = 128 * CTAGroup.
+func (k TCGen05PagedAttention) idescs() (s, o InstDesc) {
 	k = k.norm()
 	m := 128 * k.CTAGroup
-	s := bf16InstDesc(m, k.PageSize)
+	s = bf16InstDesc(m, k.PageSize)
 	if k.KVFormat == WeightNVFP4 {
 		s = InstDesc{
 			Kind:      KindMXF4NVF4,
@@ -566,7 +566,40 @@ func (k TCGen05PagedAttention) idescDecls() string {
 			ScaleType: ScaleUE4M3,
 		}
 	}
-	return idescDecl("IDESC_S", s) + idescDecl("IDESC_O", bf16InstDesc(m, k.HeadDim))
+	return s, bf16InstDesc(m, k.HeadDim)
+}
+
+// idescDecls declares idescs as IDESC_S and IDESC_O.
+func (k TCGen05PagedAttention) idescDecls() string {
+	s, o := k.idescs()
+	return idescDecl("IDESC_S", s) + idescDecl("IDESC_O", o)
+}
+
+// tcgen05OptinSmem is the dynamic shared memory a block may opt in to on
+// sm_100 and sm_103: 227 KiB.
+const tcgen05OptinSmem = 227 << 10
+
+// Check reports whether the kernel supports k, taking a zero field's
+// default as the other methods do: query heads a multiple of KV heads,
+// instruction descriptors that encode the page and head dim, and shared
+// memory within the 227 KiB opt-in limit. Source returns a kernel that
+// does not compile, or cannot launch, for a k that Check refuses.
+func (k TCGen05PagedAttention) Check() error {
+	if k.NumQHeads > 0 && k.NumKVHeads > 0 && k.NumQHeads%k.NumKVHeads != 0 {
+		return fmt.Errorf("tcgen05 paged attention %s: %d query heads over %d KV heads", k.Name, k.NumQHeads, k.NumKVHeads)
+	}
+	n := k.norm()
+	s, o := n.idescs()
+	if _, err := s.Encode(); err != nil {
+		return fmt.Errorf("tcgen05 paged attention %s: page size %d: %w", n.Name, n.PageSize, err)
+	}
+	if _, err := o.Encode(); err != nil {
+		return fmt.Errorf("tcgen05 paged attention %s: head dim %d: %w", n.Name, n.HeadDim, err)
+	}
+	if b := n.SharedBytes(); b > tcgen05OptinSmem {
+		return fmt.Errorf("tcgen05 paged attention %s: %d bytes of shared memory for %d KV heads of head dim %d, above the %d-byte opt-in limit", n.Name, b, n.NumKVHeads, n.HeadDim, tcgen05OptinSmem)
+	}
+	return nil
 }
 
 func (k TCGen05PagedAttention) isSM103() bool {
@@ -1326,9 +1359,36 @@ func (k TCGen05MLAPagedAttention) norm() TCGen05MLAPagedAttention {
 // IDESC_S for S = Q * C_KV^T (and the RoPE term) and IDESC_O for
 // O += P * C_KV, each with M = 128 * CTAGroup.
 func (k TCGen05MLAPagedAttention) idescDecls() string {
+	s, o := k.idescs()
+	return idescDecl("IDESC_S", s) + idescDecl("IDESC_O", o)
+}
+
+// idescs returns the descriptors idescDecls declares.
+func (k TCGen05MLAPagedAttention) idescs() (s, o InstDesc) {
 	k = k.norm()
 	m := 128 * k.CTAGroup
-	return idescDecl("IDESC_S", bf16InstDesc(m, k.PageSize)) + idescDecl("IDESC_O", bf16InstDesc(m, k.KVLoRARank))
+	return bf16InstDesc(m, k.PageSize), bf16InstDesc(m, k.KVLoRARank)
+}
+
+// Check reports whether the kernel supports k, taking a zero field's
+// default as the other methods do: instruction descriptors that encode
+// the page and the latent rank, and shared memory within the 227 KiB
+// opt-in limit. A latent rank of 512, DeepSeek's, does not encode as one
+// O = P·C_KV descriptor. Source returns a kernel that does not compile,
+// or cannot launch, for a k that Check refuses.
+func (k TCGen05MLAPagedAttention) Check() error {
+	n := k.norm()
+	s, o := n.idescs()
+	if _, err := s.Encode(); err != nil {
+		return fmt.Errorf("tcgen05 mla paged attention %s: page size %d: %w", n.Name, n.PageSize, err)
+	}
+	if _, err := o.Encode(); err != nil {
+		return fmt.Errorf("tcgen05 mla paged attention %s: latent rank %d: %w", n.Name, n.KVLoRARank, err)
+	}
+	if b := n.SharedBytes(); b > tcgen05OptinSmem {
+		return fmt.Errorf("tcgen05 mla paged attention %s: %d bytes of shared memory, above the %d-byte opt-in limit", n.Name, b, tcgen05OptinSmem)
+	}
+	return nil
 }
 
 func (k TCGen05MLAPagedAttention) isSM103() bool {

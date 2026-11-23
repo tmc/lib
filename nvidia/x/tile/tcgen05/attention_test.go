@@ -395,3 +395,32 @@ func TestFA4CopiesBothScales(t *testing.T) {
 		}
 	}
 }
+
+func TestTCGen05AttentionCheck(t *testing.T) {
+	tests := []struct {
+		name    string
+		check   func() error
+		wantErr string
+	}{
+		{"paged defaults", TCGen05PagedAttention{}.Check, ""},
+		{"paged llama 8b nvfp4", TCGen05PagedAttention{NumQHeads: 32, NumKVHeads: 8, HeadDim: 128, KVFormat: WeightNVFP4}.Check, ""},
+		{"paged head dim 256", TCGen05PagedAttention{NumQHeads: 8, NumKVHeads: 1, HeadDim: 256}.Check, ""},
+		{"paged bad group", TCGen05PagedAttention{NumQHeads: 12, NumKVHeads: 8}.Check, "12 query heads over 8 KV heads"},
+		{"paged head dim 512", TCGen05PagedAttention{NumQHeads: 8, NumKVHeads: 8, HeadDim: 512}.Check, "head dim 512"},
+		{"paged smem", TCGen05PagedAttention{NumQHeads: 8, NumKVHeads: 8, HeadDim: 256}.Check, "above the 232448-byte opt-in limit"},
+		{"mla defaults", TCGen05MLAPagedAttention{}.Check, ""},
+		{"mla rank 256", TCGen05MLAPagedAttention{NumHeads: 16, KVLoRARank: 256, RoPEDim: 64}.Check, ""},
+		{"mla deepseek", TCGen05MLAPagedAttention{NumHeads: 16, KVLoRARank: 512, RoPEDim: 64}.Check, "latent rank 512"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.check()
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("Check() = %v, want nil", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("Check() = %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}

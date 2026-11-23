@@ -466,6 +466,9 @@ func tcgen05PagedAttention(cfg ArchConfig, name, target string, seqLen int, kv t
 	if n := pa.SharedBytes(); n > dev.MaxSharedMemoryOptin {
 		return tcgen05.TCGen05PagedAttention{}, fmt.Errorf("paged attention %s: %d bytes of shared memory, above the %d-byte opt-in limit of %s", name, n, dev.MaxSharedMemoryOptin, target)
 	}
+	if err := pa.Check(); err != nil {
+		return tcgen05.TCGen05PagedAttention{}, err
+	}
 	return pa, nil
 }
 
@@ -546,6 +549,9 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 				CTAGroup:   1,
 				PingPong:   true,
 			}
+			if err := mla.Check(); err != nil {
+				return nil, nil, err
+			}
 			kernels["attention"] = mla.Source()
 			traces = append(traces, mla.TMEMTrace())
 		} else {
@@ -615,6 +621,9 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 				Target:     "sm_103a",
 				CTAGroup:   1,
 				PingPong:   true,
+			}
+			if err := mla.Check(); err != nil {
+				return nil, nil, err
 			}
 			kernels["attention"] = mla.Source()
 			traces = append(traces, mla.TMEMTrace())
@@ -724,6 +733,9 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 				Target:     "sm_103a",
 				CTAGroup:   1,
 				PingPong:   true,
+			}
+			if err := mla.Check(); err != nil {
+				return nil, nil, err
 			}
 			kernels["attention"] = mla.Source()
 			traces = append(traces, mla.TMEMTrace())
