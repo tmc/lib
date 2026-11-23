@@ -587,22 +587,48 @@ static int metrics_over_budget(const struct metrics_kernel *k, uint64_t now) {
 	return k->pass == 0 && metrics_budget_ppm < 1000000 && metrics_spent_ns - metrics_first_start_ns + 10000000u * metrics_passes > allowed;
 }
 
-/* The streams with a capture open, from the target's begin and end capture
-   calls. While any is open the sampler takes nothing: its synchronize
+/* The sampler and the target's captures are admitted under one mutex,
+   metrics_capture_mu, which guards the streams with a capture open, the
+   begin capture calls in flight and the sample in flight. While a capture
+   is open on any stream the sampler takes nothing: its synchronize
    invalidates a capture in progress on any stream, not only the launch's.
-   A runtime begin and the driver begin it makes name the same stream, so
-   a stream is kept once. More open captures than slots count as open until
-   all of them end. */
+
+   A begin counts from its enter callback, not its exit: the driver opens
+   the capture inside the call, before the exit callback could report it.
+   The exit callback ends the count and, if the begin succeeded, records
+   the stream. The sampler is admitted to a launch only when no capture is
+   open and no begin is counted, and it holds the admission from before its
+   first synchronize until the sample's stop, at the launch's exit, has
+   returned. A begin that finds a sample admitted waits for it in its enter
+   callback, counted, so no later launch is admitted ahead of it. So either
+   the begin is counted first and the sampler declines, or the sample is
+   admitted first and the begin waits until it is over.
+
+   The wait gives up after METRICS_CAPTURE_WAIT_S, or at shutdown, when the
+   launch's exit callback that would end the sample is no longer delivered;
+   a wait that gave up is counted, since the sample may then break the
+   capture. A runtime begin and the driver begin it makes name the same
+   stream, so a stream is kept once. More open captures than slots count
+   as open until all of them end. */
 #define METRICS_CAPTURES 64
+#define METRICS_CAPTURE_WAIT_S 30
 static pthread_mutex_t metrics_capture_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t metrics_capture_cond = PTHREAD_COND_INITIALIZER;
 static CUstream metrics_capture_streams[METRICS_CAPTURES];
 static unsigned metrics_capture_count;
 static unsigned metrics_capture_overflow;
+static unsigned metrics_capture_begins; /* begins between their enter and exit callbacks */
+static int metrics_sample_admitted;
+static uint64_t metrics_sample_tid;
+static uint64_t metrics_capture_waits, metrics_capture_wait_timeouts;
+/* The begins on this thread whose enter callback was counted, so an exit
+   whose enter came before the agent subscribed is not uncounted. */
+static _Thread_local unsigned metrics_begin_depth;
 
-/* metrics_capture_callback follows the target's capture calls at their
-   exit. Every begin and end capture call takes the stream first. A begin
-   that succeeded opens a capture; an end closes it whether it succeeded or
-   found the capture invalidated, which also ends it. */
+/* metrics_capture_callback follows the target's capture calls. Every begin
+   and end capture call takes the stream first. A begin that succeeded
+   opens a capture; an end closes it whether it succeeded or found the
+   capture invalidated, which also ends it. */
 static void metrics_capture_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
 	int begin = 0, end = 0;
 	if (domain == CUPTI_CB_DOMAIN_DRIVER_API) {
@@ -635,39 +661,80 @@ static void metrics_capture_callback(CUpti_CallbackDomain domain, CUpti_Callback
 		}
 	}
 	if (!begin && !end) return;
-	if (data->callbackSite != CUPTI_API_EXIT || data->functionParams == NULL) return;
+	if (begin && data->callbackSite == CUPTI_API_ENTER) {
+		pthread_mutex_lock(&metrics_capture_mu);
+		metrics_capture_begins++;
+		metrics_begin_depth++;
+		/* The sampler's thread is inside its launch until the sample
+		   ends and makes no begin there; waiting on itself would hang. */
+		if (metrics_sample_admitted && metrics_sample_tid != thread_id()) {
+			metrics_capture_waits++;
+#ifdef CUDAPROF_TEST_HARNESS
+			cudaprof_test_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT);
+#endif
+			struct timespec deadline;
+			clock_gettime(CLOCK_REALTIME, &deadline);
+			deadline.tv_sec += METRICS_CAPTURE_WAIT_S;
+			while (metrics_sample_admitted && !atomic_load(&shutdown_started)) {
+				if (pthread_cond_timedwait(&metrics_capture_cond, &metrics_capture_mu, &deadline) == ETIMEDOUT) {
+					metrics_capture_wait_timeouts++;
+					break;
+				}
+			}
+		}
+		pthread_mutex_unlock(&metrics_capture_mu);
+		return;
+	}
+	if (data->callbackSite != CUPTI_API_EXIT) return;
 	int result = data->functionReturnValue != NULL ? *(const int *)data->functionReturnValue : 0;
-	CUstream s = *(const CUstream *)data->functionParams;
+	CUstream s = data->functionParams != NULL ? *(const CUstream *)data->functionParams : NULL;
 	pthread_mutex_lock(&metrics_capture_mu);
 	unsigned i = 0;
 	while (i < metrics_capture_count && metrics_capture_streams[i] != s) i++;
-	if (begin && result == CUDA_SUCCESS && i == metrics_capture_count) {
-		if (metrics_capture_count < METRICS_CAPTURES) metrics_capture_streams[metrics_capture_count++] = s;
-		else metrics_capture_overflow++;
-	} else if (end && (result == CUDA_SUCCESS || result == CUDA_ERROR_STREAM_CAPTURE_INVALIDATED)) {
+	if (begin) {
+		/* A failed begin opened nothing; it only stops counting. */
+		if (metrics_begin_depth > 0) {
+			metrics_begin_depth--;
+			metrics_capture_begins--;
+		}
+		if (data->functionParams != NULL && result == CUDA_SUCCESS && i == metrics_capture_count) {
+			if (metrics_capture_count < METRICS_CAPTURES) metrics_capture_streams[metrics_capture_count++] = s;
+			else metrics_capture_overflow++;
+		}
+	} else if (data->functionParams != NULL && (result == CUDA_SUCCESS || result == CUDA_ERROR_STREAM_CAPTURE_INVALIDATED)) {
 		if (i < metrics_capture_count) metrics_capture_streams[i] = metrics_capture_streams[--metrics_capture_count];
 		else if (metrics_capture_overflow > 0) metrics_capture_overflow--;
 	}
 	pthread_mutex_unlock(&metrics_capture_mu);
 }
 
-static int metrics_capture_open(void) {
+/* metrics_capture_wake wakes the begins waiting for a sample, at shutdown. */
+static void metrics_capture_wake(void) {
 	pthread_mutex_lock(&metrics_capture_mu);
-	int open = metrics_capture_count > 0 || metrics_capture_overflow > 0;
+	pthread_cond_broadcast(&metrics_capture_cond);
 	pthread_mutex_unlock(&metrics_capture_mu);
-	return open;
+}
+
+/* metrics_release ends the sampler's admission, if it holds one, and wakes
+   the begins waiting for it. */
+static void metrics_release(void) {
+	pthread_mutex_lock(&metrics_capture_mu);
+	if (metrics_sample_admitted) {
+		metrics_sample_admitted = 0;
+		pthread_cond_broadcast(&metrics_capture_cond);
+	}
+	pthread_mutex_unlock(&metrics_capture_mu);
 }
 
 /* metrics_launch_captured reports whether the launch data describes goes
    into a stream that is capturing, or whose capture state the driver would
-   not give. Such a launch adds a node to a graph and runs nothing, so there
+   not give: a capture begun before the agent subscribed has no begin for
+   metrics_capture_callback to see. Such a launch adds a node to a graph and runs nothing, so there
    is nothing to sample, and sampling it would break the capture: the
    sampler synchronizes the context and starts the range profiler around
    the launch, and a synchronize inside a capture invalidates it, so the
    target's cuStreamEndCapture fails. */
 static int metrics_launch_captured(CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
-	if (metrics_capture_open()) return 1;
-	/* A capture begun before the agent subscribed has no begin to see. */
 	CUstream s = NULL;
 	int ptsz = 0;
 	if (data->functionParams != NULL) {
@@ -698,6 +765,29 @@ static int metrics_launch_captured(CUpti_CallbackId cbid, const CUpti_CallbackDa
 	return c.state == ARG_CAPTURE_ACTIVE || c.state == ARG_CAPTURE_INVALIDATED || (c.state == ARG_CAPTURE_UNKNOWN && c.result != CUDA_SUCCESS);
 }
 
+/* metrics_admit admits the sampler to the launch data describes, before
+   any synchronize or profiler call for it, and reports whether it did.
+   Called with metrics_mu held and no sample open. The caller ends the
+   admission with metrics_release: when the launch's sample stops, or
+   before metrics_mu is released if none started. */
+static int metrics_admit(CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
+	pthread_mutex_lock(&metrics_capture_mu);
+	int open = metrics_capture_begins > 0 || metrics_capture_count > 0 || metrics_capture_overflow > 0;
+	if (!open) {
+		metrics_sample_admitted = 1;
+		metrics_sample_tid = thread_id();
+	}
+	pthread_mutex_unlock(&metrics_capture_mu);
+	if (open) return 0;
+	/* Asked once admitted, so a begin on another stream cannot start
+	   between the answer and the sample. */
+	if (metrics_launch_captured(cbid, data)) {
+		metrics_release();
+		return 0;
+	}
+	return 1;
+}
+
 static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
 	if (!metrics_ready || metrics_reason[0] != '\0') return;
 	uint64_t now = now_ns();
@@ -706,6 +796,7 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 		if (metrics_open && metrics_open_tid == thread_id() && metrics_open_corr == data->correlationId) {
 			int failed = data->functionReturnValue != NULL && *(const int *)data->functionReturnValue != 0;
 			metrics_stop(failed);
+			metrics_release();
 		}
 		pthread_mutex_unlock(&metrics_mu);
 		return;
@@ -730,10 +821,12 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 	if (k == NULL) { metrics_table_full++; pthread_mutex_unlock(&metrics_mu); return; }
 	k->launches++;
 	if (metrics_open) { pthread_mutex_unlock(&metrics_mu); return; }
+	int admitted = 0;
 	if (metrics_locked >= 0 && k != &metrics_table[metrics_locked]) {
 		if (metrics_launches - metrics_locked_at <= metrics_gap) { pthread_mutex_unlock(&metrics_mu); return; }
 		/* Restarting the profiler below is not safe inside a capture. */
-		if (metrics_launch_captured(cbid, data)) { metrics_captured++; pthread_mutex_unlock(&metrics_mu); return; }
+		if (!metrics_admit(cbid, data)) { metrics_captured++; pthread_mutex_unlock(&metrics_mu); return; }
+		admitted = 1;
 		/* The kernel whose set is open has not come back. */
 		struct metrics_kernel *stuck = &metrics_table[metrics_locked];
 		if (++stuck->abandoned >= 3) {
@@ -746,15 +839,18 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 		resolving = 1;
 		int here = fn_metrics_ctx_get(&current) == 0 && current == metrics_ctx;
 		resolving = was;
-		if (!here) { metrics_other_context++; pthread_mutex_unlock(&metrics_mu); return; }
+		if (!here) { metrics_other_context++; goto out; }
 		metrics_reset();
-		if (!metrics_enabled) { pthread_mutex_unlock(&metrics_mu); return; }
+		if (!metrics_enabled) goto out;
 	}
-	if (k->state != METRICS_ACTIVE || k->sets >= metrics_sets_wanted || k->launches <= metrics_skip) { pthread_mutex_unlock(&metrics_mu); return; }
-	if (metrics_over_budget(k, now)) { metrics_budget_skips++; pthread_mutex_unlock(&metrics_mu); return; }
-	/* Asked last, of a launch that would otherwise be sampled: it is a
-	   driver call, and most launches never get this far. */
-	if (metrics_launch_captured(cbid, data)) { metrics_captured++; pthread_mutex_unlock(&metrics_mu); return; }
+	if (k->state != METRICS_ACTIVE || k->sets >= metrics_sets_wanted || k->launches <= metrics_skip) goto out;
+	if (metrics_over_budget(k, now)) { metrics_budget_skips++; goto out; }
+	/* Asked last, of a launch that would otherwise be sampled: it may make
+	   a driver call, and most launches never get this far. */
+	if (!admitted) {
+		if (!metrics_admit(cbid, data)) { metrics_captured++; goto out; }
+		admitted = 1;
+	}
 	if (!metrics_enabled) {
 		/* The profiler is set up here, at the first launch about to be
 		   sampled, and not before: a run the budget never lets sample pays
@@ -776,11 +872,14 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 			metrics_first_start_ns += setup;
 			resolving = was;
 		}
-		if (!metrics_enabled) { pthread_mutex_unlock(&metrics_mu); return; }
+		if (!metrics_enabled) goto out;
 		/* The pass count came with the chip's configuration. */
-		if (metrics_over_budget(k, now)) { metrics_budget_skips++; pthread_mutex_unlock(&metrics_mu); return; }
+		if (metrics_over_budget(k, now)) { metrics_budget_skips++; goto out; }
 	}
 	metrics_start(k, data->correlationId);
+out:
+	/* A sample that started keeps the admission until it stops. */
+	if (admitted && !metrics_open) metrics_release();
 	pthread_mutex_unlock(&metrics_mu);
 }
 
@@ -807,6 +906,11 @@ static void metrics_finish(void) {
 		if (here && metrics_enabled) metrics_object_disable();
 		metrics_enabled = 0;
 	}
+	/* A sample whose launch exit came after shutdown ends here. */
+	metrics_release();
+	pthread_mutex_lock(&metrics_capture_mu);
+	uint64_t capture_waits = metrics_capture_waits, capture_wait_timeouts = metrics_capture_wait_timeouts;
+	pthread_mutex_unlock(&metrics_capture_mu);
 	char path[PATH_MAX + 96];
 	char tmp[PATH_MAX + 112];
 	uint32_t written = 0;
@@ -846,7 +950,7 @@ static void metrics_finish(void) {
 	fprintf(f, ",\"chip\":\"%s\",\"cupti_version\":%u", metrics_chip, metrics_cupti_version);
 	fprintf(f, ",\"passes\":%u,\"sets_wanted\":%u,\"skip\":%u,\"budget_ppm\":%" PRIu64 ",\"image_bytes\":%zu", metrics_passes, metrics_sets_wanted, metrics_skip, metrics_budget_ppm, metrics_image_size);
 	fprintf(f, ",\"launches\":%" PRIu64 ",\"starts\":%" PRIu64 ",\"stops\":%" PRIu64 ",\"resets\":%" PRIu64 ",\"gap\":%u,\"spent_ns\":%" PRIu64 ",\"first_start_ns\":%" PRIu64, metrics_launches, metrics_starts, metrics_stops, metrics_resets, metrics_gap, metrics_spent_ns, metrics_first_start_ns);
-	fprintf(f, ",\"other_context\":%" PRIu64 ",\"unnamed_or_table_full\":%" PRIu64 ",\"budget_skips\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"captured\":%" PRIu64 ",\"images_written\":%u", metrics_other_context, metrics_table_full, metrics_budget_skips, metrics_contended, metrics_captured, written);
+	fprintf(f, ",\"other_context\":%" PRIu64 ",\"unnamed_or_table_full\":%" PRIu64 ",\"budget_skips\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"captured\":%" PRIu64 ",\"capture_waits\":%" PRIu64 ",\"capture_wait_timeouts\":%" PRIu64 ",\"images_written\":%u", metrics_other_context, metrics_table_full, metrics_budget_skips, metrics_contended, metrics_captured, capture_waits, capture_wait_timeouts, written);
 	fprintf(f, ",\"kernels\":[");
 	int first = 1;
 	for (uint32_t i = 0; metrics_table != NULL && i < METRICS_KERNELS; i++) {
@@ -888,6 +992,7 @@ static void metrics_init(void) {
 }
 static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data) { (void)cbid; (void)data; }
 static void metrics_capture_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) { (void)domain; (void)cbid; (void)data; }
+static void metrics_capture_wake(void) {}
 static void metrics_refuse_callbacks(CUptiResult r) { (void)r; }
 static void metrics_finish(void) {
 	if (!metrics_requested || metrics_out[0] == '\0') return;

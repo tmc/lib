@@ -250,11 +250,16 @@ type metricsProcess struct {
 	// BudgetSkips counts launches not sampled because the budget said
 	// no; Contended counts launches that ran inside another
 	// launch's sample, which discards it; OtherContext counts launches on
-	// a context other than the profiled one; Captured counts launches into
-	// a capturing stream, which run nothing and are never sampled.
+	// a context other than the profiled one; Captured counts launches
+	// declined because a stream was capturing or beginning a capture,
+	// which a sample would invalidate. CaptureWaits counts begin capture
+	// calls that waited for a sample to end, and CaptureWaitTimeouts
+	// those that gave up waiting, whose capture the sample may have broken.
 	BudgetSkips           uint64   `json:"budget_skips,omitempty"`
 	Contended             uint64   `json:"contended,omitempty"`
 	Captured              uint64   `json:"captured,omitempty"`
+	CaptureWaits          uint64   `json:"capture_waits,omitempty"`
+	CaptureWaitTimeouts   uint64   `json:"capture_wait_timeouts,omitempty"`
 	OtherContext          uint64   `json:"other_context,omitempty"`
 	Unnamed               uint64   `json:"unnamed,omitempty"`
 	SampledCorrelationIDs []uint64 `json:"sampled_correlation_ids,omitempty"`
@@ -500,6 +505,8 @@ type agentMetrics struct {
 	BudgetSkips  uint64 `json:"budget_skips"`
 	Contended    uint64 `json:"contended"`
 	Captured     uint64 `json:"captured"`
+	CaptureWaits uint64 `json:"capture_waits"`
+	WaitTimeouts uint64 `json:"capture_wait_timeouts"`
 	Kernels      []struct {
 		Index         uint32 `json:"index"`
 		Name          string `json:"name"`
@@ -681,7 +688,7 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			reasons = append(reasons, fmt.Sprintf("%s: %v", filepath.Base(path), err))
 			continue
 		}
-		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, Captured: a.Captured, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
+		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, Captured: a.Captured, CaptureWaits: a.CaptureWaits, CaptureWaitTimeouts: a.WaitTimeouts, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
 		if a.Reason != "" {
 			reasons = append(reasons, a.Reason)
 		}

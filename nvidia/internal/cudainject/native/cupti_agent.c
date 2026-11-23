@@ -8347,6 +8347,9 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		if (flush_all(1) != CUPTI_SUCCESS) flush_error = 1;
 	}
 	atomic_store(&shutdown_started, 1);
+	/* A begin capture waiting for a sample whose exit callback will not
+	   come now goes on. */
+	metrics_capture_wake();
 	for (int i = 0; i < 1000 && (atomic_load(&callback_active) != 0 || buffers_in_use()); i++) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
 	if (atomic_load(&callback_active) != 0 || buffers_in_use()) flush_error = 1;
 	atomic_store(&callbacks_closed, 1);

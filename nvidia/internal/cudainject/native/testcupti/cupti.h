@@ -137,6 +137,19 @@ int cudaprof_test_capture_queried(CUstream stream);
    which also invalidates every active capture as the driver does, and
    cuptiRangeProfilerStart. */
 unsigned cudaprof_test_capture_violations(void);
+/* The schedule hooks let a control stop one thread at a point inside the
+   agent's calls and run another thread's calls there. set_hook arms fn for
+   point, and the point runs it once and disarms it. The stub runs the
+   first two; the agent, built as the harness, runs the third as a begin
+   capture call starts waiting for the sampler. */
+enum {
+	CUDAPROF_TEST_HOOK_SYNC,         /* cuCtxSynchronize, before it acts */
+	CUDAPROF_TEST_HOOK_LAUNCH,       /* between a launch's enter and exit callbacks */
+	CUDAPROF_TEST_HOOK_CAPTURE_WAIT, /* a begin capture waits for an admitted sample */
+	CUDAPROF_TEST_HOOKS
+};
+void cudaprof_test_set_hook(int point, void (*fn)(void));
+void cudaprof_test_hook(int point);
 CUresult cuStreamIsCapturing(CUstream hStream, CUstreamCaptureStatus *captureStatus);
 /* The all-API callback fakes. fire_named delivers an enter and an exit
    callback for one call, with CUPTI's name for it and its return value, if

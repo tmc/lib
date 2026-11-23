@@ -496,7 +496,20 @@ int cuCtxGetCurrent(void **pctx) {
 
 static void stub_capture_violated(int invalidate);
 
+static void (*_Atomic test_hooks[CUDAPROF_TEST_HOOKS])(void);
+
+void cudaprof_test_set_hook(int point, void (*fn)(void)) {
+	if (point >= 0 && point < CUDAPROF_TEST_HOOKS) atomic_store(&test_hooks[point], fn);
+}
+
+void cudaprof_test_hook(int point) {
+	if (point < 0 || point >= CUDAPROF_TEST_HOOKS) return;
+	void (*fn)(void) = atomic_exchange(&test_hooks[point], NULL);
+	if (fn != NULL) fn();
+}
+
 int cuCtxSynchronize(void) {
+	cudaprof_test_hook(CUDAPROF_TEST_HOOK_SYNC);
 	atomic_fetch_add(&hw_trace_sync_calls, 1);
 	stub_capture_violated(1);
 	return 0;
@@ -2150,6 +2163,7 @@ int cudaprof_test_fire_kernel_on(const char *symbol, uint32_t correlation, int r
 	range_firing = symbol;
 	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, &data);
 	range_firing = NULL;
+	cudaprof_test_hook(CUDAPROF_TEST_HOOK_LAUNCH);
 	if (range_stub.enabled && range_stub.started && result == 0) {
 		range_stub.launches++;
 		range_stub.symbol_hash = range_hash(symbol);

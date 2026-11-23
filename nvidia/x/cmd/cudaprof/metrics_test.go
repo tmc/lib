@@ -530,39 +530,95 @@ func TestCaptureMetricsStreamCapture(t *testing.T) {
 		{name: "capture on another stream", steps: []string{"k0", "[", "k0*4", "]", "k0*4"}, sampled: 3, captured: 4},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var stdout bytes.Buffer
-			result, err := runCapture(t.Context(), captureOptions{
-				command:        append([]string{target, "metrics"}, tt.steps...),
-				Env:            []string{"PATH=" + os.Getenv("PATH")},
-				NoInject:       true,
-				Metrics:        "on",
-				metricsBackend: stubMetrics{},
-				Stdout:         &stdout,
-				DrainTimeout:   time.Second,
-			})
-			if err != nil || result.TargetExitCode != 0 || result.CaptureError != "" {
-				t.Fatalf("err %v, exit %d, capture error %q", err, result.TargetExitCode, result.CaptureError)
+			h, p := runMetricsSteps(t, target, tt.steps)
+			if h.Violations != 0 {
+				t.Errorf("%d calls a capture refuses were made while the stream captured, want 0", h.Violations)
 			}
-			var harness struct {
-				Fired      int  `json:"fired"`
-				Violations *int `json:"capture_violations"`
-			}
-			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &harness); err != nil || harness.Violations == nil {
-				t.Fatalf("harness output %q: %v", stdout.String(), err)
-			}
-			if *harness.Violations != 0 {
-				t.Errorf("%d calls a capture refuses were made while the stream captured, want 0", *harness.Violations)
-			}
-			m := result.Metrics
-			if m == nil || len(m.Processes) != 1 {
-				t.Fatalf("metrics %+v, want one process", m)
-			}
-			if p := m.Processes[0]; p.Sampled != tt.sampled || p.Captured != tt.captured {
+			if p.Sampled != tt.sampled || p.Captured != tt.captured {
 				t.Errorf("sampled %d, captured %d; want %d, %d", p.Sampled, p.Captured, tt.sampled, tt.captured)
 			}
 		})
 	}
+}
+
+// TestCaptureMetricsCaptureRace begins a capture on a second thread while
+// the sampler takes a launch on the first, at the points where the two
+// used to overlap: a begin inside the driver, whose capture is open before
+// its exit callback says so, and a begin after the sampler has decided to
+// take a launch, before its synchronize or while its sample is open. The
+// harness runs the begin at that point, so each case is the one schedule,
+// not a chance of it. The begin must either keep the sampler out or wait
+// for its sample to end.
+func TestCaptureMetricsCaptureRace(t *testing.T) {
+	target := stubAgentTarget(t)
+	for _, tt := range []struct {
+		name     string
+		steps    []string
+		sampled  uint64
+		captured uint64
+		waits    uint64
+	}{
+		// The raced launch is declined, as is the one after it while
+		// the capture is open.
+		{name: "begin in flight", steps: []string{"k0", "{k0", "k0", "]", "k0*4"}, sampled: 3, captured: 2},
+		// The raced launch is sampled and the begin waits for its
+		// sample; the launch after it finds the capture open.
+		{name: "begin before the sample starts", steps: []string{"k0", "}k0", "k0", "]", "k0*4"}, sampled: 3, captured: 1, waits: 1},
+		{name: "begin while the sample is open", steps: []string{"k0", "|k0", "k0", "]", "k0*4"}, sampled: 3, captured: 1, waits: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, p := runMetricsSteps(t, target, tt.steps)
+			if h.RaceHooks != 1 || h.RaceUnresolved != 0 {
+				t.Fatalf("race ran %d times with %d waits timed out, want once and none", h.RaceHooks, h.RaceUnresolved)
+			}
+			if h.Violations != 0 {
+				t.Errorf("%d calls a capture refuses were made while a stream captured, want 0", h.Violations)
+			}
+			if p.Sampled != tt.sampled || p.Captured != tt.captured {
+				t.Errorf("sampled %d, captured %d; want %d, %d", p.Sampled, p.Captured, tt.sampled, tt.captured)
+			}
+			if p.CaptureWaits != tt.waits || p.CaptureWaitTimeouts != 0 {
+				t.Errorf("%d begins waited for the sampler and %d gave up, want %d and 0", p.CaptureWaits, p.CaptureWaitTimeouts, tt.waits)
+			}
+		})
+	}
+}
+
+// metricsHarness is the metrics scenario's result line.
+type metricsHarness struct {
+	Fired          int `json:"fired"`
+	Violations     int `json:"capture_violations"`
+	RaceHooks      int `json:"race_hooks"`
+	RaceUnresolved int `json:"race_unresolved"`
+}
+
+// runMetricsSteps runs the stub agent's metrics scenario with steps under
+// the counter sampler and returns its result line and its one process.
+func runMetricsSteps(t *testing.T, target string, steps []string) (metricsHarness, metricsProcess) {
+	t.Helper()
+	var stdout bytes.Buffer
+	result, err := runCapture(t.Context(), captureOptions{
+		command:        append([]string{target, "metrics"}, steps...),
+		Env:            []string{"PATH=" + os.Getenv("PATH")},
+		NoInject:       true,
+		Metrics:        "on",
+		metricsBackend: stubMetrics{},
+		Stdout:         &stdout,
+		DrainTimeout:   time.Second,
+	})
+	if err != nil || result.TargetExitCode != 0 || result.CaptureError != "" {
+		t.Fatalf("err %v, exit %d, capture error %q", err, result.TargetExitCode, result.CaptureError)
+	}
+	var h metricsHarness
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &h); err != nil || !strings.Contains(lines[len(lines)-1], `"race_unresolved"`) {
+		t.Fatalf("harness output %q: %v", stdout.String(), err)
+	}
+	m := result.Metrics
+	if m == nil || len(m.Processes) != 1 {
+		t.Fatalf("metrics %+v, want one process", m)
+	}
+	return h, m.Processes[0]
 }
 
 // TestCaptureMetricsOffExportsZero checks the two ways a capture hands the

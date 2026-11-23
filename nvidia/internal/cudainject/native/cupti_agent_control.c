@@ -282,6 +282,74 @@ static void *slot_launcher(void *arg) {
 	return NULL;
 }
 
+/* The metrics race steps begin a capture on a second thread at a point
+   the first thread reaches inside the agent, so the schedule a race needs
+   is the one that runs. Each wait is bounded: a schedule that cannot
+   resolve is counted in the result line, not a hang. */
+#define RACE_STREAM ((CUstream)(uintptr_t)0x5200)
+static pthread_mutex_t race_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t race_cond = PTHREAD_COND_INITIALIZER;
+static int race_opened, race_go, race_done, race_waiting, race_started;
+static unsigned race_hooks, race_unresolved;
+static uint32_t race_correlation = 900;
+static pthread_t race_thread;
+
+static void race_signal(int *flag) {
+	pthread_mutex_lock(&race_mu);
+	*flag = 1;
+	pthread_cond_broadcast(&race_cond);
+	pthread_mutex_unlock(&race_mu);
+}
+
+/* race_await waits until *a or, if b is not NULL, *b is set, at most 30 s,
+   and counts a wait that times out as unresolved. */
+static void race_await(int *a, int *b) {
+	struct timespec deadline;
+	clock_gettime(CLOCK_REALTIME, &deadline);
+	deadline.tv_sec += 30;
+	pthread_mutex_lock(&race_mu);
+	while (!*a && (b == NULL || !*b)) {
+		if (pthread_cond_timedwait(&race_cond, &race_mu, &deadline) == ETIMEDOUT) {
+			race_unresolved++;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&race_mu);
+}
+
+static void race_reset(void) {
+	pthread_mutex_lock(&race_mu);
+	race_opened = race_go = race_done = race_waiting = race_started = 0;
+	pthread_mutex_unlock(&race_mu);
+}
+
+/* race_begin is the driver's cuStreamBeginCapture_v2 on RACE_STREAM in the
+   driver's order: the enter callback, the capture opening, the exit
+   callback. With hold not NULL it waits between the last two for race_go. */
+static void *race_begin(void *hold) {
+	struct { CUstream stream; void *second; } params = {RACE_STREAM, NULL};
+	uint32_t correlation = ++race_correlation;
+	(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2, 0 /* API_ENTER */, &params, correlation, 0);
+	cudaprof_test_set_capturing(RACE_STREAM, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+	race_signal(&race_opened);
+	if (hold != NULL) race_await(&race_go, NULL);
+	(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2, 1 /* API_EXIT */, &params, correlation, 0);
+	race_signal(&race_done);
+	return NULL;
+}
+
+static void race_waiting_hook(void) { race_signal(&race_waiting); }
+
+/* race_admitted_hook runs inside a launch the sampler took. It starts a
+   begin on another thread and returns once that begin has finished or the
+   agent holds it back until the sample is over. */
+static void race_admitted_hook(void) {
+	race_hooks++;
+	if (pthread_create(&race_thread, NULL, race_begin, NULL) != 0) { race_unresolved++; return; }
+	race_started = 1;
+	race_await(&race_done, &race_waiting);
+}
+
 int main(int argc, char **argv) {
 	if (!cudaprof_test_callbacks_registered()) {
 		fprintf(stderr, "producer did not register CUPTI callbacks; CUDAPROF_TRANSPORT/CUDAPROF_SESSION unset?\n");
@@ -310,8 +378,15 @@ int main(int argc, char **argv) {
 	   capture does, and $ ends that capture. [ begins a capture on another
 	   stream through the driver's begin capture call, and ] ends it, so
 	   launches in between go to a stream that is not capturing while one
-	   that is. The result line counts the
-	   calls the stub saw that a capture does not allow. */
+	   that is. Three steps race that begin, on a second thread, with a
+	   launch of NAME on this one. {NAME launches while the begin is inside
+	   the driver: after its enter callback and its capture opening, before
+	   its exit callback. }NAME begins when the sampler, taking the launch,
+	   first synchronizes the context, and |NAME between the launch's enter
+	   and exit callbacks, while its sample is open. The capture stays open
+	   until ]. The result line counts the calls the stub saw that a capture
+	   does not allow, the race steps whose second thread ran, and the waits
+	   in them that timed out. */
 	if (strcmp(scenario, "metrics") == 0) {
 		int fired = 0;
 		uint32_t correlation = 100;
@@ -335,8 +410,9 @@ int main(int argc, char **argv) {
 				struct { CUstream stream; void *second; } params = {other, NULL};
 				int open = step[0] == '[';
 				unsigned cbid = open ? CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2 : CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture;
-				if (open) cudaprof_test_set_capturing(other, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
 				(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, cbid, 0 /* API_ENTER */, &params, ++correlation, 0);
+				/* The driver opens the capture inside the call. */
+				if (open) cudaprof_test_set_capturing(other, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
 				int result = 0;
 				if (!open) {
 					/* The driver ends an invalidated capture with an error. */
@@ -346,6 +422,27 @@ int main(int argc, char **argv) {
 					cudaprof_test_set_capturing(other, CU_STREAM_CAPTURE_STATUS_NONE, 0);
 				}
 				(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, cbid, 1 /* API_EXIT */, &params, correlation, result);
+				continue;
+			}
+			if (step[0] == '{' || step[0] == '}' || step[0] == '|') {
+				const char *name = step + 1;
+				race_reset();
+				if (step[0] == '{') {
+					race_hooks++;
+					if (pthread_create(&race_thread, NULL, race_begin, &race_go) != 0) { race_unresolved++; continue; }
+					race_await(&race_opened, NULL);
+					fired += cudaprof_test_fire_kernel_on(name, ++correlation, 0, NULL);
+					race_signal(&race_go);
+					pthread_join(race_thread, NULL);
+					continue;
+				}
+				int point = step[0] == '}' ? CUDAPROF_TEST_HOOK_SYNC : CUDAPROF_TEST_HOOK_LAUNCH;
+				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT, race_waiting_hook);
+				cudaprof_test_set_hook(point, race_admitted_hook);
+				fired += cudaprof_test_fire_kernel_on(name, ++correlation, 0, NULL);
+				cudaprof_test_set_hook(point, NULL);
+				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT, NULL);
+				if (race_started) pthread_join(race_thread, NULL);
 				continue;
 			}
 			int captured = step[0] == '^';
@@ -368,7 +465,7 @@ int main(int argc, char **argv) {
 			if (star != NULL) { *star = '\0'; n = strtoul(star + 1, NULL, 10); }
 			for (unsigned long j = 0; j < n; j++) fired += cudaprof_test_fire_kernel_on(name, ++correlation, failed, captured ? capturing : NULL);
 		}
-		printf("{\"scenario\":\"metrics\",\"fired\":%d,\"capture_violations\":%u}\n", fired, cudaprof_test_capture_violations());
+		printf("{\"scenario\":\"metrics\",\"fired\":%d,\"capture_violations\":%u,\"race_hooks\":%u,\"race_unresolved\":%u}\n", fired, cudaprof_test_capture_violations(), race_hooks, race_unresolved);
 		return 0;
 	}
 	if (threads == 0) threads = 1;
