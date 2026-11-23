@@ -45,8 +45,8 @@ func TestAdvice_CUDAGraphCandidate(t *testing.T) {
 			wantWarning:  true,
 			wantCategory: CategoryArchitectureDispatch,
 			wantSeverity: SeverityCost,
-			wantFinding:  "Driver submission overhead dominates short kernel execution",
-			wantRec:      "Capture sequence into a CUDA Graph (cudaGraphLaunch) to eliminate host submission latency",
+			wantFinding:  "Host launch calls started late",
+			wantRec:      "Compare this sequence with a CUDA Graph (cudaGraphLaunch)",
 		},
 		{
 			// Same short kernels, but back to back: the device is 98% busy, so
@@ -93,7 +93,7 @@ func TestAdvice_CUDAGraphCandidate(t *testing.T) {
 			},
 			wantWarning:  false,
 			wantCategory: CategoryArchitectureDispatch,
-			wantFinding:  "Driver submission overhead dominates short kernel execution",
+			wantFinding:  "Host launch calls started late",
 		},
 		{
 			name: "broken_sequence_by_memcpy",
@@ -507,8 +507,8 @@ deepseek_decode:
 		{
 			name:     "heuristic_4_cuda_graph",
 			category: CategoryArchitectureDispatch,
-			finding:  "Driver submission overhead dominates short kernel execution",
-			rec:      "Capture sequence into a CUDA Graph (cudaGraphLaunch) to eliminate host submission latency",
+			finding:  "Host launch calls started late",
+			rec:      "Compare this sequence with a CUDA Graph (cudaGraphLaunch)",
 		},
 		{
 			name:     "heuristic_5_pointwise_fusion",
@@ -670,7 +670,7 @@ func TestAdvice_CumulativeDriverSubmissionOverhead(t *testing.T) {
 
 	var found bool
 	for _, item := range report.Items {
-		if item.Category == CategoryArchitectureDispatch && strings.Contains(item.Finding, "Driver submission overhead dominates short kernel execution") {
+		if item.Category == CategoryArchitectureDispatch && strings.Contains(item.Finding, "Host launch calls started late") {
 			found = true
 			if !strings.Contains(item.Finding, "stream totals 10 micro-kernels") {
 				t.Errorf("finding = %q, want containing stream totals 10 micro-kernels", item.Finding)
@@ -997,28 +997,6 @@ func TestNoRecaptureRecommendedWhenTheJournalIsAttached(t *testing.T) {
 	}
 }
 
-// TestUncorrelatedLaunchesAreNotAbsentOnes pins the distinction the wording
-// erased. A capture holding host launch records whose correlation ids do not
-// reach a sequence is not missing data, and telling someone to capture what
-// they already have sends them back to the GPU for nothing.
-func TestUncorrelatedLaunchesAreNotAbsentOnes(t *testing.T) {
-	why, rec := unmeasuredLaunchReason(124834)
-	if !strings.Contains(why, "124834") || !strings.Contains(why, "none correlates") {
-		t.Errorf("why = %q, want it to say the records are present and uncorrelated", why)
-	}
-	if strings.Contains(strings.ToLower(rec), "capture host launch") {
-		t.Errorf("recommends capturing records the capture already holds: %q", rec)
-	}
-
-	why, rec = unmeasuredLaunchReason(0)
-	if !strings.Contains(why, "absent from this capture") {
-		t.Errorf("why = %q, want the absence stated plainly", why)
-	}
-	if !strings.Contains(strings.ToLower(rec), "capture host launch") {
-		t.Errorf("no records and no recommendation to capture them: %q", rec)
-	}
-}
-
 func TestAdviceGraphReplayIsNotHostLoop(t *testing.T) {
 	for _, mode := range []string{"identified", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1073,10 +1051,82 @@ func TestAdviceMixedCaptureKeepsDirectGraphCandidate(t *testing.T) {
 		if item.Rule != "short-sequence" {
 			continue
 		}
-		if item.Severity != SeverityCost || !strings.Contains(item.ActionableRecommendation, "Capture sequence into a CUDA Graph") {
+		if item.Severity != SeverityCost || !strings.Contains(item.ActionableRecommendation, "Compare this sequence with a CUDA Graph") {
 			t.Fatalf("direct sequence got inappropriate advice: %+v", item)
 		}
 		return
 	}
 	t.Fatal("no graph candidate for known direct launches")
+}
+
+func TestAdviceShortSequenceLaunchEvidence(t *testing.T) {
+	var samples []*profile.Sample
+	for i := range 5 {
+		start := uint64(1000 + 20000*i)
+		samples = append(samples, microKernelSample("short", 1, start, start+2000, i+1))
+	}
+	// Every transition has the same 18 us gap. The first two cases differ
+	// only in the call's end, which must change the finding.
+	queued := [5][2]int{{2000, 3000}, {22000, 23000}, {42000, 43000}, {62000, 63000}}
+	crossing := [5][2]int{{2000, 4000}, {22000, 24000}, {42000, 44000}, {62000, 64000}}
+	tests := []struct {
+		name          string
+		apis          [5][2]int
+		severity      Severity
+		evidence      EvidenceLevel
+		finding, next string
+	}{
+		{"queued", queued, SeverityContext, EvidenceObserved,
+			"4 had already returned (72µs of gaps after API return)", "paired wall-clock timing"},
+		{"crossing", crossing, SeverityContext, EvidenceObserved,
+			"4 were still in progress when the preceding kernel ended", "paired wall-clock timing"},
+		{"partial behind", [5][2]int{{4000, 4500}, {24000, 24500}, {44000, 44500}, {}},
+			SeverityContext, EvidenceSuspected, "timing on 3 of 4", "resolve unmatched launch correlations"},
+		{"unmatched retained records", [5][2]int{{}, {}, {}, {}, {100, 200}},
+			SeverityContext, EvidenceUnmeasured, "4 had no matching call", "resolve unmatched launch correlations"},
+		{"start only", [5][2]int{{4000, 0}, {24000, 0}, {44000, 0}, {64000, 0}},
+			SeverityContext, EvidenceUnmeasured, "4 had unusable call timestamps", "aligned launch API start and end"},
+		{"untimed", [5][2]int{}, SeverityContext, EvidenceUnmeasured,
+			"No host launch records were found", "aligned launch API start and end"},
+		{"late", [5][2]int{{4000, 4500}, {24000, 24500}, {44000, 44500}, {64000, 64500}},
+			SeverityCost, EvidenceObserved, "4 started after the preceding kernel ended", "paired wall-clock timing"},
+		{"call starts after its kernel", [5][2]int{{21001, 21500}, {41001, 41500}, {61001, 61500}, {81001, 81500}},
+			SeverityContext, EvidenceUnmeasured, "4 had unusable call timestamps", "aligned launch API start and end"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var apis []map[string]int
+			for i, span := range tt.apis {
+				if span == [2]int{} {
+					continue
+				}
+				apis = append(apis, map[string]int{"correlation": i + 2, "start": span[0], "end": span[1]})
+			}
+			status, err := json.Marshal(map[string]any{"api_records": apis})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cap := &obsprofcore.Capture{
+				Profile: &profile.Profile{Sample: samples},
+				Files:   map[string][]byte{"capture-status.json": status},
+			}
+			var r Report
+			auditStreamKernelSequences(cap, &r)
+			for _, it := range r.Items {
+				if it.Rule != "short-sequence" {
+					continue
+				}
+				if it.Severity != tt.severity || it.EvidenceLevel != tt.evidence ||
+					!strings.Contains(it.Finding, tt.finding) || !strings.Contains(it.NextMeasurement, tt.next) {
+					t.Errorf("short-sequence = %+v, want severity %s, evidence %s, finding %q, next %q",
+						it, tt.severity, tt.evidence, tt.finding, tt.next)
+				}
+				if strings.Contains(it.Finding, "dominates") || strings.Contains(it.ActionableRecommendation, "not explained by") {
+					t.Errorf("timing classifications overclaim the cause: %+v", it)
+				}
+				return
+			}
+			t.Fatal("missing short-sequence finding")
+		})
+	}
 }

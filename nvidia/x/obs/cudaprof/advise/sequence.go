@@ -18,9 +18,9 @@ const (
 	// lowDutyCyclePct is the GPU duty cycle below which a sequence's device
 	// span is mostly idle.
 	lowDutyCyclePct = 75.0
-	// hostBehindFraction is the share of a sequence's measured launches that
-	// must start after the preceding kernel ended before the host counts as
-	// persistently behind the device.
+	// hostBehindFraction is the minimum share of sequenced gap transitions
+	// with late host entry for a Cost finding. Such a finding requires
+	// usable timing across the sequence.
 	hostBehindFraction = 0.75
 	// warpSize is the hardware warp width, constant across every CUDA
 	// architecture cudaprof supports.
@@ -54,26 +54,88 @@ func sequenceDutyCycle(seq []timeline.Event) (pct float64, ok bool) {
 	return float64(busy) * 100.0 / float64(span), true
 }
 
-// hostBehindLaunches counts the sequence launches whose host API call started
-// only after the preceding kernel had already finished on the device, i.e. the
-// launches for which the device waited on the host. measured counts the
-// launches for which both timestamps were available.
-func hostBehindLaunches(seq []timeline.Event, apis map[uint32]timeline.APICall) (behind, measured int) {
-	if len(apis) == 0 {
-		return 0, 0
-	}
+type sequenceLaunchTiming struct {
+	late, queued, crossing, unmatched, untimed int
+	hostWait, queuedGap                        time.Duration
+}
+
+// measureSequenceLaunches classifies positive inter-kernel gaps on one stream.
+// Late API entry bounds the time waiting to enter the host launch call. A call
+// that returned by the previous kernel's end puts the gap after API return.
+// Neither observation says when the next kernel became runnable.
+func measureSequenceLaunches(seq []timeline.Event, apis map[uint32]timeline.APICall) sequenceLaunchTiming {
+	var timing sequenceLaunchTiming
 	for i := 1; i < len(seq); i++ {
-		prevEnd := seq[i-1].End
-		call, ok := apis[seq[i].Correlation]
-		if !ok || prevEnd == 0 || call.Start == 0 {
+		prevEnd, nextStart := seq[i-1].End, seq[i].Start
+		if prevEnd == 0 || nextStart <= prevEnd {
 			continue
 		}
-		measured++
-		if call.Start > prevEnd {
-			behind++
+		call, ok := apis[seq[i].Correlation]
+		switch {
+		case !ok:
+			timing.unmatched++
+		case call.Start == 0 || call.End < call.Start || call.Start > nextStart:
+			timing.untimed++
+		case call.Start > prevEnd:
+			timing.late++
+			timing.hostWait += time.Duration(call.Start - prevEnd)
+		case call.End <= prevEnd:
+			timing.queued++
+			timing.queuedGap += time.Duration(nextStart - prevEnd)
+		default:
+			timing.crossing++
 		}
 	}
-	return behind, measured
+	return timing
+}
+
+func shortSequenceFinding(seq []timeline.Event, detail string, duty float64, apis map[uint32]timeline.APICall) Item {
+	t := measureSequenceLaunches(seq, apis)
+	measured := t.late + t.queued + t.crossing
+	total := measured + t.unmatched + t.untimed
+	item := Item{
+		Rule:            "short-sequence",
+		Severity:        SeverityContext,
+		Category:        CategoryArchitectureDispatch,
+		EvidenceLevel:   EvidenceObserved,
+		Location:        Location{Kernel: seq[0].Name},
+		Finding:         fmt.Sprintf("Low GPU duty cycle across a short-kernel sequence: %s. Its kernels occupy %.1f%% of the sequence device span (< %.0f%%).", detail, duty, lowDutyCyclePct),
+		NextMeasurement: "paired wall-clock timing and matching-window cudaprof gaps --diff_base",
+	}
+	if measured == 0 {
+		item.EvidenceLevel = EvidenceUnmeasured
+	} else if measured < total {
+		item.EvidenceLevel = EvidenceSuspected
+	}
+	if measured > 0 && measured == total && float64(t.late) >= hostBehindFraction*float64(total) {
+		item.Severity = SeverityCost
+		item.Finding = "Host launch calls started late. " + item.Finding
+	}
+	item.Finding += fmt.Sprintf(" Launch API timing on %d of %d positive stream gaps.", measured, total)
+	if measured > 0 {
+		item.Finding += fmt.Sprintf(" Of the joined calls, %d started after the preceding kernel ended, %d had already returned (%s of gaps after API return), and %d were still in progress when the preceding kernel ended. The wait before API entry on joined gaps was at least %s.",
+			t.late, t.queued, t.queuedGap, t.crossing, t.hostWait)
+	}
+	if measured < total {
+		item.Finding += fmt.Sprintf(" %d had no matching call and %d had unusable call timestamps.", t.unmatched, t.untimed)
+	}
+	switch {
+	case len(apis) == 0:
+		item.Finding += " No host launch records were found in the timing index."
+		item.ActionableRecommendation = "Capture launch API records with kernel correlations and clock alignment before restructuring dispatch."
+		item.NextMeasurement = "aligned launch API start and end timestamps with kernel correlations"
+	case t.untimed > 0:
+		item.ActionableRecommendation = "Recover valid call timestamps on the activity clock for the unresolved gaps."
+		item.NextMeasurement = "aligned launch API start and end timestamps for unresolved gaps"
+	case t.unmatched > 0:
+		item.ActionableRecommendation = "Use the retained launch records to recover missing correlation links before recapturing."
+		item.NextMeasurement = "resolve unmatched launch correlations in retained records"
+	case item.Severity == SeverityCost:
+		item.ActionableRecommendation = "Compare this sequence with a CUDA Graph (cudaGraphLaunch) to measure the effect of earlier submission."
+	default:
+		item.ActionableRecommendation = "Compare matched eager and graph runs and inspect changes in stream dependencies, synchronization, and gaps after API return."
+	}
+	return item
 }
 
 func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
@@ -188,34 +250,7 @@ func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
 						// The device is busy across the sequence span; per-launch
 						// host cost is not costing device time here.
 					default:
-						behind, measured := hostBehindLaunches(kernelSeq, apis)
-						sev := SeverityContext
-						why, rec := unmeasuredLaunchReason(len(apis))
-						finding := fmt.Sprintf("Low GPU duty cycle across a short-kernel sequence: %s and its kernels occupy only %.1f%% of the sequence device span (< %.0f%%); %s, so the cause of the idle time was not measured", detail, duty, lowDutyCyclePct, why)
-						evLevel := EvidenceSuspected
-						if measured == 0 {
-							evLevel = EvidenceUnmeasured
-						} else if float64(behind) >= hostBehindFraction*float64(measured) {
-							sev = SeverityCost
-							evLevel = EvidenceObserved
-							finding = fmt.Sprintf("Driver submission overhead dominates short kernel execution: %s, its kernels occupy only %.1f%% of the sequence device span (< %.0f%%), and %d of %d measured launches (%.1f%%) began only after the preceding kernel had already finished", detail, duty, lowDutyCyclePct, behind, measured, float64(behind)*100.0/float64(measured))
-							rec = "Capture sequence into a CUDA Graph (cudaGraphLaunch) to eliminate host submission latency."
-						} else if measured > 0 {
-							finding = fmt.Sprintf("Low GPU duty cycle across a short-kernel sequence: %s and its kernels occupy only %.1f%% of the sequence device span (< %.0f%%), but only %d of %d measured launches began after the preceding kernel had finished, so the host was not behind the device for most of the sequence", detail, duty, lowDutyCyclePct, behind, measured)
-							rec = "Idle device time here is not explained by host launch submission; look for stream dependencies, synchronization, or concurrent work on other streams."
-						}
-						report.Items = append(report.Items, Item{
-							Rule:          "short-sequence",
-							Severity:      sev,
-							Category:      CategoryArchitectureDispatch,
-							EvidenceLevel: evLevel,
-							Location: Location{
-								Kernel: kernelSeq[0].Name,
-							},
-							Finding:                  finding,
-							ActionableRecommendation: rec,
-							NextMeasurement:          "host launch API records (cudaLaunchKernel) with correlation timestamps or A/B wall-clock timing",
-						})
+						report.Items = append(report.Items, shortSequenceFinding(kernelSeq, detail, duty, apis))
 					}
 				}
 			}
@@ -487,24 +522,6 @@ func recaptureOrRead(cap *obsprofcore.Capture) string {
 		return "Read the journal already in this capture rather than re-running the workload: cudaprof gaps <capture> reports the duty cycle, the idle attribution and the gap distribution from it."
 	}
 	return "Re-capture with activity timestamps and host launch API records so duty cycle and submission latency can be measured before restructuring dispatch."
-}
-
-// unmeasuredLaunchReason states why host submission went unmeasured for a
-// sequence, and what to do about it.
-//
-// Absent from the capture and absent for THESE kernels are different
-// statements, and only the first is a reason to capture anything. A capture
-// holding host launch records whose correlation ids do not reach a sequence is
-// not missing data; something between the launch and the kernel lost the id,
-// and that is where to look. Telling someone to capture what they already have
-// costs a run under GPU lock and does not produce the missing link.
-func unmeasuredLaunchReason(apiRecords int) (why, recommendation string) {
-	if apiRecords > 0 {
-		return fmt.Sprintf("this capture holds %d host launch record(s) but none correlates to these kernels", apiRecords),
-			"Find why the correlation ids of these launches do not reach their kernels before capturing anything further: the host launch records are already here."
-	}
-	return "host launch timestamps are absent from this capture",
-		"Capture host launch API records (correlation-matched) to test whether host submission is behind the device before restructuring dispatch."
 }
 
 // pairRuntime labels a round-trip finding's device time as the pair's
