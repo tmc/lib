@@ -237,6 +237,12 @@ type serveStep struct {
 	// attention wrote.
 	splitsOverride      int
 	combineMutant       bool
+	// verifyRows, if positive, makes steps of up to verifyRows rows
+	// compute each row as a 1-row step does; see setVerifyRows.
+	// verifyPartial holds the split results that needs, if the arena's
+	// partial is too small.
+	verifyRows    int
+	verifyPartial cuda.Slice[float32]
 	skipFinalNormMutant bool
 	// tiled reports whether the attention shape suits ServePrefillAttention
 	// or ServePrefillAttention128: head_dim 64 or 128 and servePrefillTile
@@ -868,6 +874,14 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	if err := dev.WithContext(func() error { return s.buildPlans(snapshot.Compiler.CUBLASLtAutotune) }); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
+	// N-gram verification must pick the tokens greedy decode would. The
+	// fp8 step's results do not depend on its width; the NVFP4 kv cache's
+	// attention does, and is not made invariant.
+	if n := snapshot.Model.SpecNgram; n > 0 && !s.fp8 && !s.nvfp4KV && s.tp == nil {
+		if err := dev.WithContext(func() error { return s.setVerifyRows(n + 1) }); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+	}
 	if !t.RequestsEnabled && (t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "") {
 		traceConfig, err := serveIKETConfig(snapshot)
 		if err != nil {
@@ -1113,6 +1127,9 @@ func (s *serveStep) attentionSplits(m int) int {
 	if s.fp8 {
 		return 1
 	}
+	if m <= s.verifyRows {
+		return serveMaxSplits
+	}
 	limit := max(1, serveSplitBlocks/(s.cfg.NumKeyValueHeads*m))
 	if s.splitsOverride > 0 {
 		return min(s.splitsOverride, serveMaxSplits, limit)
@@ -1185,6 +1202,10 @@ func (s *serveStep) close() error {
 		s.repro = nil
 	}
 	var err error
+	if s.verifyPartial.Len() > 0 {
+		err = s.verifyPartial.Close()
+		s.verifyPartial = cuda.Slice[float32]{}
+	}
 	if s.tp != nil {
 		tp := s.tp
 		s.tp = nil
@@ -1268,7 +1289,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int, exact ...exactFP8Wave
 	fixedM8 := len(exact) > 0 && exact[0].active
 	n := len(rows)
 	if s.verifying {
-		if n < 1 || n > serveBatchVerifyRows || len(outputs) != n {
+		if n < 1 || n > max(serveBatchVerifyRows, s.verifyRows) || len(outputs) != n {
 			return serveShape{}, fmt.Errorf("serve verify: invalid row/output counts %d/%d", n, len(outputs))
 		}
 		var seenSlots uint64
@@ -1996,16 +2017,17 @@ func (s *serveStep) launcher(fn *cuda.Kernel) *cuda.Launcher {
 
 // megaShape reports whether a step of shape sh runs as the megakernel.
 func (s *serveStep) megaShape(sh serveShape) bool {
-	return s.mega != nil && !s.nvfp4KV && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
+	return s.mega != nil && !s.nvfp4KV && s.tp == nil && s.verifyRows == 0 && !sh.tiles && sh.rows <= serveMegaMaxRows
 }
 
 // gemmRows returns the row count a bf16 projection multiply of a step of
 // m rows runs at.
 func (s *serveStep) gemmRows(m int) int {
-	if s.fp8 || m <= 0 || m >= s.gemmMinRows {
+	least := max(s.gemmMinRows, mega.PadRows(s.verifyRows))
+	if s.fp8 || m <= 0 || m >= least {
 		return m
 	}
-	return s.gemmMinRows
+	return least
 }
 
 // ops returns the launches of a step of shape sh.
