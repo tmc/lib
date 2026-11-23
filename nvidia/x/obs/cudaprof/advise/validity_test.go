@@ -32,7 +32,8 @@ func TestValidityClockTelemetry(t *testing.T) {
 }
 
 // TestValidityEdgeClocks checks that the SM clocks a capture reads at its
-// capture-range edges reach the validity block. The file is the phase
+// capture-range edges reach the validity block from one device, and that
+// the status says they are edge readings. The file is the phase
 // receipt of a capture of a Kernel Hub kernel on a GB10, less its device UUID.
 func TestValidityEdgeClocks(t *testing.T) {
 	recorded, err := os.ReadFile("testdata/kernelhub-edge-clocks.json")
@@ -46,54 +47,60 @@ func TestValidityEdgeClocks(t *testing.T) {
 		name       string
 		status     []byte
 		start, end uint32
+		device     string
 		want       string
 	}{
-		{"recorded capture", recorded, 2411, 2411,
-			"start=2411MHz end=2411MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"recorded capture", recorded, 2411, 2411, "0 (NVIDIA GB10)",
+			"start=2411MHz end=2411MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 0 (NVIDIA GB10) at the capture-range edges and may predate the range"},
+		// NVML held the idle clock at both edges of a short range.
+		{"idle clock", edges(`
+			{"edge":"start","gpu":{"devices":[{"index":0,"name":"NVIDIA GB10","sm_clock_mhz":208}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"name":"NVIDIA GB10","sm_clock_mhz":208}]}}`), 208, 208, "0 (NVIDIA GB10)",
+			"start=208MHz end=208MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 0 (NVIDIA GB10) at the capture-range edges and may predate the range"},
 		{"clock fell", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":1800}]}}`), 2411, 1800,
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":1800}]}}`), 2411, 1800, "0",
 			"start=2411MHz end=1800MHz"},
 		{"first start and last stop", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400}]}},
 			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300}]}},
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2200}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2100}]}}`), 2400, 2100,
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2100}]}}`), 2400, 2100, "0",
 			"start=2400MHz end=2100MHz"},
 		{"first device that reports", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}},{"index":1,"sm_clock_mhz":2000}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}},{"index":1,"sm_clock_mhz":1900}]}}`), 2000, 1900,
-			"start=2000MHz end=1900MHz"},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}},{"index":1,"sm_clock_mhz":1900}]}}`), 2000, 1900, "1",
+			"start=2000MHz end=1900MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 1 at the"},
 		// Device 0 is read at the start edge only. Its start beside
 		// device 1's stop would be a fall that neither device had.
 		{"both edges from one device", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400},{"index":1,"sm_clock_mhz":310}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"unknown error"}},{"index":1,"sm_clock_mhz":300}]}}`), 310, 300,
+			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"unknown error"}},{"index":1,"sm_clock_mhz":300}]}}`), 310, 300, "1",
 			"start=310MHz end=300MHz"},
 		{"lowest device read at both edges", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400},{"index":1,"sm_clock_mhz":1000}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300},{"index":1,"sm_clock_mhz":900}]}}`), 2400, 2300,
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300},{"index":1,"sm_clock_mhz":900}]}}`), 2400, 2300, "0",
 			"start=2400MHz end=2300MHz"},
 		{"devices matched by index", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":1,"sm_clock_mhz":1000},{"index":0,"sm_clock_mhz":2400}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300},{"index":1,"sm_clock_mhz":900}]}}`), 2400, 2300,
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":2300},{"index":1,"sm_clock_mhz":900}]}}`), 2400, 2300, "0",
 			"start=2400MHz end=2300MHz"},
 		{"no device read at both edges", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2400},{"index":1,"errors":{"sm_clock_mhz":"unknown error"}}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"unknown error"}},{"index":1,"sm_clock_mhz":300}]}}`), 2400, 0,
+			{"edge":"stop","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"unknown error"}},{"index":1,"sm_clock_mhz":300}]}}`), 2400, 0, "0",
 			"start=2400MHz end=unrecorded "},
 		{"reading of 0 MHz", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
-			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":0}]}}`), 2411, 0,
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":0}]}}`), 2411, 0, "0",
 			"start=2411MHz end=unrecorded "},
 		{"stop edge unread", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2411}]}},
-			{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}`), 2411, 0,
+			{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}`), 2411, 0, "0",
 			"start=2411MHz end=unrecorded "},
 		{"no reading", edges(`
 			{"edge":"start","gpu":{"devices":[{"index":0,"errors":{"sm_clock_mhz":"not supported"}}]}},
-			{"edge":"stop"}`), 0, 0,
-			"(telemetry unavailable)"},
+			{"edge":"stop"}`), 0, 0, "",
+			"SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,6 +108,12 @@ func TestValidityEdgeClocks(t *testing.T) {
 			got := BuildValidity(cap).ClockThrottle
 			if got.StartSMClockMHz != tt.start || got.EndSMClockMHz != tt.end {
 				t.Errorf("clocks = %d, %d MHz, want %d, %d", got.StartSMClockMHz, got.EndSMClockMHz, tt.start, tt.end)
+			}
+			if got.EdgeDevice != tt.device {
+				t.Errorf("edge device = %q, want %q", got.EdgeDevice, tt.device)
+			}
+			if tt.device == "" && !strings.HasSuffix(got.Status, tt.want) {
+				t.Errorf("status = %q, want it to end with %q", got.Status, tt.want)
 			}
 			if !strings.Contains(got.Status, tt.want) {
 				t.Errorf("status = %q, want it to contain %q", got.Status, tt.want)

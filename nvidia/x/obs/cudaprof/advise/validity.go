@@ -50,9 +50,17 @@ type ValidityContention struct {
 // ValidityClockThrottle reports start/end SM clocks and NVML power/thermal
 // throttle status from SystemInfo, or failing that the SM clocks read at
 // the capture-range edges. A clock of zero was not recorded.
+//
+// EdgeDevice is set when the clocks are edge readings, and names the
+// device they are of, such as "0 (NVIDIA GB10)". An edge reading is the
+// value NVML held when the controller asked, shortly after the edge. NVML
+// refreshes on its own schedule, so the value can predate the range: a
+// short range on a GPU that was idle before it can read the idle clock at
+// both edges. Such a clock is not evidence of throttling.
 type ValidityClockThrottle struct {
 	StartSMClockMHz        uint32 `json:"start_sm_clock_mhz"`
 	EndSMClockMHz          uint32 `json:"end_sm_clock_mhz"`
+	EdgeDevice             string `json:"edge_device,omitempty"`
 	MaxSMClockMHz          uint32 `json:"max_sm_clock_mhz,omitempty"`
 	ThrottleReasonsBitmask uint64 `json:"throttle_reasons_bitmask"`
 	SwPowerCap             bool   `json:"sw_power_cap"`
@@ -122,6 +130,7 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 
 	var haveClock bool
 	var startClock, endClock, maxClock uint32
+	var edgeDevice string
 	var throttleMask uint64
 
 	var haveABBA bool
@@ -194,10 +203,11 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 				endClock = eClock
 				maxClock = mClock
 				throttleMask |= tMask
-			} else if sClock, eClock, ok := extractPhaseReceiptClocks(status); ok {
+			} else if sClock, eClock, device, ok := extractPhaseReceiptClocks(status); ok {
 				haveClock = true
 				startClock = sClock
 				endClock = eClock
+				edgeDevice = device
 			}
 		}
 	}
@@ -273,6 +283,7 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 	v.ClockThrottle = ValidityClockThrottle{
 		StartSMClockMHz:        startClock,
 		EndSMClockMHz:          endClock,
+		EdgeDevice:             edgeDevice,
 		MaxSMClockMHz:          maxClock,
 		ThrottleReasonsBitmask: throttleMask,
 		SwPowerCap:             swPowerCap,
@@ -360,6 +371,9 @@ func (v Validity) Normalized() Validity {
 			out.ClockThrottle.HwThermalSlowdown,
 			throttleState,
 		)
+		if out.ClockThrottle.EdgeDevice != "" {
+			out.ClockThrottle.Status += fmt.Sprintf("; clocks are NVML readings of device %s at the capture-range edges and may predate the range", out.ClockThrottle.EdgeDevice)
+		}
 	}
 	return out
 }
@@ -624,12 +638,13 @@ func extractSystemInfo(status map[string]any, cap *obsprofcore.Capture) *cudapro
 // edge, or failing that the lowest-numbered one read at either. Two
 // devices never supply one edge each: a start from one and a stop from
 // another would show a change that happened on neither. A clock is zero
-// when its edge has no reading, and a reading of 0 MHz is none; ok reports
-// whether either was read.
-func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok bool) {
+// when its edge has no reading, and a reading of 0 MHz is none. Device is
+// the chosen device's index and, when the capture records it, its name;
+// ok reports whether either clock was read.
+func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, device string, ok bool) {
 	raw, err := json.Marshal(status["phase_receipt"])
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	var receipt struct {
 		Edges []struct {
@@ -637,15 +652,19 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok boo
 			GPU  *struct {
 				Devices []struct {
 					Index      *uint32 `json:"index"`
+					Name       string  `json:"name"`
 					SMClockMHz *uint32 `json:"sm_clock_mhz"`
 				} `json:"devices"`
 			} `json:"gpu"`
 		} `json:"edges"`
 	}
 	if json.Unmarshal(raw, &receipt) != nil {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
-	type clocks struct{ start, end uint32 }
+	type clocks struct {
+		start, end uint32
+		name       string
+	}
 	devices := make(map[uint32]*clocks)
 	for _, e := range receipt.Edges {
 		if e.GPU == nil {
@@ -664,6 +683,9 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok boo
 				c = new(clocks)
 				devices[index] = c
 			}
+			if c.name == "" {
+				c.name = d.Name
+			}
 			switch e.Edge {
 			case "start":
 				if c.start == 0 {
@@ -677,18 +699,22 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, ok boo
 	var chosen *clocks
 	for _, index := range slices.Sorted(maps.Keys(devices)) {
 		c := devices[index]
-		if c.start != 0 && c.end != 0 {
-			chosen = c
-			break
+		if chosen != nil && (c.start == 0 || c.end == 0) {
+			continue
 		}
-		if chosen == nil && (c.start != 0 || c.end != 0) {
-			chosen = c
+		chosen = c
+		device = fmt.Sprint(index)
+		if c.name != "" {
+			device += " (" + c.name + ")"
+		}
+		if c.start != 0 && c.end != 0 {
+			break
 		}
 	}
 	if chosen == nil {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
-	return chosen.start, chosen.end, true
+	return chosen.start, chosen.end, device, true
 }
 
 func extractGPUTelemetryClocks(status map[string]any) (startMHz, endMHz, maxMHz uint32, throttleMask uint64, ok bool) {
