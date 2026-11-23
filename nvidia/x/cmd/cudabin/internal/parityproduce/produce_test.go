@@ -55,8 +55,9 @@ func testFiles(spec string) map[string]string {
 		"ctl.py":              "class Model: pass\n",
 		"oracle.py":           "def f(x): return {'o': x}\n",
 		"ref.py":              "class Model: pass  # author\n",
-		"cases/nominal/x.bin": "\x01\x00\x02\x00\x03\x00\x04\x00",
-		"cases/big/x.bin":     "\x02\x00\x04\x00\x06\x00\x08\x00",
+		// bf16 1, 2, 3, 4 and, scaled by 2, 2, 4, 6, 8.
+		"cases/nominal/x.bin": "\x80\x3f\x00\x40\x40\x40\x80\x40",
+		"cases/big/x.bin":     "\x00\x40\x80\x40\xc0\x40\x00\x41",
 	}
 }
 
