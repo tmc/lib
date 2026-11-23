@@ -1,0 +1,454 @@
+"""Zero-fork SGLang NVTX / cudaprof marker instrumentation.
+
+Loaded lazily by sitecustomize.py only when an SGLang manager module is
+imported. Wraps Scheduler.run_batch, TpModelWorker.forward_batch_generation,
+TokenizerManager tokenization methods, and ZMQ IPC recv/send boundaries with
+structured NVTX ranges. Every wrapper degrades gracefully if SGLang methods,
+signatures, or batch attributes differ across versions.
+"""
+
+import contextlib
+import functools
+import inspect
+import json
+import os
+import sys
+import threading
+import time
+
+_log_lock = threading.Lock()
+_marker_sink = None
+
+
+def set_marker_sink(sink):
+    """Register an optional callback sink(op, name) for marker push/pop events."""
+    global _marker_sink
+    _marker_sink = sink
+
+
+def _write_marker_log(op, name):
+    path = os.environ.get("CUDAPROF_SGLANG_MARKER_LOG")
+    if not path:
+        return
+    try:
+        record = {
+            "op": op,
+            "name": name,
+            "pid": os.getpid(),
+            "tid": threading.get_native_id(),
+            "ts_ns": time.monotonic_ns(),
+        }
+        line = json.dumps(record, separators=(",", ":"), ensure_ascii=True) + "\n"
+        with _log_lock:
+            with open(path, "a", encoding="utf-8") as out:
+                out.write(line)
+    except Exception:
+        pass
+
+
+def _push_marker(name):
+    try:
+        torch = sys.modules.get("torch")
+        if torch is not None:
+            cuda = getattr(torch, "cuda", None)
+            nvtx = getattr(cuda, "nvtx", None)
+            push = getattr(nvtx, "range_push", None)
+            if callable(push):
+                push(name)
+    except Exception:
+        pass
+    if _marker_sink is not None:
+        try:
+            _marker_sink("push", name)
+        except Exception:
+            pass
+    _write_marker_log("push", name)
+
+
+def _pop_marker(name):
+    try:
+        torch = sys.modules.get("torch")
+        if torch is not None:
+            cuda = getattr(torch, "cuda", None)
+            nvtx = getattr(cuda, "nvtx", None)
+            pop = getattr(nvtx, "range_pop", None)
+            if callable(pop):
+                pop()
+    except Exception:
+        pass
+    if _marker_sink is not None:
+        try:
+            _marker_sink("pop", name)
+        except Exception:
+            pass
+    _write_marker_log("pop", name)
+
+
+@contextlib.contextmanager
+def _range(name):
+    _push_marker(name)
+    try:
+        yield
+    finally:
+        _pop_marker(name)
+
+
+def _int_value(val):
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return val
+    return None
+
+
+def _len_or_shape0(obj):
+    if obj is None:
+        return None
+    shape = getattr(obj, "shape", None)
+    if shape is not None:
+        try:
+            if len(shape) > 0:
+                return int(shape[0])
+        except Exception:
+            pass
+    try:
+        return len(obj)
+    except Exception:
+        return None
+
+
+def _extract_forward_mode(batch):
+    fm = getattr(batch, "forward_mode", None)
+    if fm is None:
+        return "unknown"
+    name = getattr(fm, "name", None)
+    if isinstance(name, str) and name:
+        return name.lower()
+    is_decode = getattr(fm, "is_decode", None)
+    if callable(is_decode):
+        try:
+            if is_decode():
+                return "decode"
+        except Exception:
+            pass
+    is_extend = getattr(fm, "is_extend", None)
+    if callable(is_extend):
+        try:
+            if is_extend():
+                return "extend"
+        except Exception:
+            pass
+    if isinstance(fm, str) and fm:
+        text = fm.lower()
+        if "." in text:
+            text = text.rsplit(".", 1)[-1]
+        return text
+    text = str(fm).lower()
+    if "." in text:
+        text = text.rsplit(".", 1)[-1]
+    return text or "unknown"
+
+
+def _extract_batch_size(batch):
+    bs_attr = getattr(batch, "batch_size", None)
+    if callable(bs_attr):
+        try:
+            v = _int_value(bs_attr())
+            if v is not None:
+                return v
+        except Exception:
+            pass
+    else:
+        v = _int_value(bs_attr)
+        if v is not None:
+            return v
+    v = _int_value(getattr(batch, "bs", None))
+    if v is not None:
+        return v
+    reqs = getattr(batch, "reqs", None)
+    if reqs is not None:
+        n = _len_or_shape0(reqs)
+        if n is not None:
+            return n
+    seq_lens = getattr(batch, "seq_lens", None)
+    if seq_lens is not None:
+        n = _len_or_shape0(seq_lens)
+        if n is not None:
+            return n
+    return 0
+
+
+def _extract_num_tokens(batch, mode, bs):
+    v = _int_value(getattr(batch, "num_tokens", None))
+    if v is not None:
+        return v
+    ext = _int_value(getattr(batch, "extend_num_tokens", None))
+    if ext is not None and (mode in ("extend", "mixed", "split_prefill") or ext > 0):
+        return ext
+    input_ids = getattr(batch, "input_ids", None)
+    if input_ids is not None:
+        n = _len_or_shape0(input_ids)
+        if n is not None:
+            return n
+    if mode == "decode" and bs > 0:
+        return bs
+    return 0
+
+
+def _extract_cuda_graph(self_obj, batch, mode, bs):
+    for attr in ("cuda_graph", "can_run_cuda_graph", "is_cuda_graph", "use_cuda_graph"):
+        val = getattr(batch, attr, None)
+        if isinstance(val, bool):
+            return "true" if val else "false"
+    model_runner = getattr(self_obj, "model_runner", None)
+    if model_runner is None:
+        tp_worker = getattr(self_obj, "tp_worker", None)
+        if tp_worker is not None:
+            model_runner = getattr(tp_worker, "model_runner", None)
+    if model_runner is not None:
+        val = getattr(model_runner, "use_cuda_graph", None)
+        if isinstance(val, bool):
+            return "true" if val else "false"
+        graph_runner = getattr(model_runner, "graph_runner", None) or getattr(
+            model_runner, "cuda_graph_runner", None
+        )
+        if graph_runner is not None:
+            if mode == "decode" and bs > 0:
+                capture_bs = getattr(graph_runner, "capture_bs", None)
+                if capture_bs is not None:
+                    try:
+                        if bs in capture_bs:
+                            return "true"
+                        max_bs = max(capture_bs)
+                        return "true" if bs <= max_bs else "false"
+                    except Exception:
+                        pass
+                max_bs = _int_value(getattr(graph_runner, "max_bs", None))
+                if max_bs is not None:
+                    return "true" if bs <= max_bs else "false"
+            elif mode == "extend":
+                return "false"
+    for holder in (self_obj, model_runner):
+        if holder is None:
+            continue
+        server_args = getattr(holder, "server_args", None)
+        if server_args is not None:
+            disabled = getattr(server_args, "disable_cuda_graph", None)
+            if disabled is True:
+                return "false"
+    return "unknown"
+
+
+def format_batch_marker(prefix, self_obj, args, kwargs):
+    """Build a structured marker string for a batch execution call."""
+    try:
+        batch = None
+        if args:
+            batch = args[0]
+        elif "batch" in kwargs:
+            batch = kwargs["batch"]
+        elif "model_worker_batch" in kwargs:
+            batch = kwargs["model_worker_batch"]
+        if batch is None:
+            return "%s mode=unknown bs=0 num_tokens=0 cuda_graph=unknown" % prefix
+        mode = _extract_forward_mode(batch)
+        bs = _extract_batch_size(batch)
+        num_tokens = _extract_num_tokens(batch, mode, bs)
+        cuda_graph = _extract_cuda_graph(self_obj, batch, mode, bs)
+        return "%s mode=%s bs=%d num_tokens=%d cuda_graph=%s" % (
+            prefix,
+            mode,
+            bs,
+            num_tokens,
+            cuda_graph,
+        )
+    except Exception:
+        return "%s mode=unknown bs=0 num_tokens=0 cuda_graph=unknown" % prefix
+
+
+def _wrap_callable(orig, label_fn):
+    if orig is None or not callable(orig):
+        return None
+    if getattr(orig, "_cudaprof_sglang_wrapped", False):
+        return None
+    if inspect.isasyncgenfunction(orig):
+        return None
+
+    if inspect.iscoroutinefunction(orig):
+
+        @functools.wraps(orig)
+        async def async_wrapper(self, *args, **kwargs):
+            label = label_fn(self, args, kwargs)
+            with _range(label):
+                return await orig(self, *args, **kwargs)
+
+        async_wrapper._cudaprof_sglang_wrapped = True
+        return async_wrapper
+
+    @functools.wraps(orig)
+    def sync_wrapper(self, *args, **kwargs):
+        label = label_fn(self, args, kwargs)
+        with _range(label):
+            return orig(self, *args, **kwargs)
+
+    sync_wrapper._cudaprof_sglang_wrapped = True
+    return sync_wrapper
+
+
+def _wrap_class_method(cls, method_name, label_fn):
+    if cls is None or not isinstance(cls, type):
+        return
+    orig = cls.__dict__.get(method_name)
+    if orig is None:
+        return
+    wrapped = _wrap_callable(orig, label_fn)
+    if wrapped is None:
+        return
+    try:
+        setattr(cls, method_name, wrapped)
+    except (AttributeError, TypeError):
+        pass
+
+
+def _wrap_socket_methods(sock, direction):
+    if sock is None:
+        return
+    if direction == "send":
+        names = ("send_pyobj", "send_multipart", "send")
+        label = "nvtx:ipc dir=send"
+    else:
+        names = ("recv_pyobj", "recv_multipart", "recv")
+        label = "nvtx:ipc dir=recv"
+    for name in names:
+        try:
+            orig = getattr(sock, name, None)
+            if orig is None or not callable(orig):
+                continue
+            if getattr(orig, "_cudaprof_sglang_wrapped", False):
+                continue
+            if inspect.iscoroutinefunction(orig):
+
+                @functools.wraps(orig)
+                async def async_sock_wrapper(*args, _orig=orig, _label=label, **kwargs):
+                    with _range(_label):
+                        return await _orig(*args, **kwargs)
+
+                async_sock_wrapper._cudaprof_sglang_wrapped = True
+                setattr(sock, name, async_sock_wrapper)
+            else:
+
+                @functools.wraps(orig)
+                def sock_wrapper(*args, _orig=orig, _label=label, **kwargs):
+                    with _range(_label):
+                        return _orig(*args, **kwargs)
+
+                sock_wrapper._cudaprof_sglang_wrapped = True
+                setattr(sock, name, sock_wrapper)
+        except (AttributeError, TypeError):
+            # Read-only Cython/extension sockets cannot be patched in place.
+            continue
+
+
+def _wrap_init_sockets(cls, socket_specs):
+    if cls is None or not isinstance(cls, type):
+        return
+    orig_init = cls.__dict__.get("__init__")
+    if orig_init is None or not callable(orig_init):
+        return
+    if getattr(orig_init, "_cudaprof_sglang_init_wrapped", False):
+        return
+
+    @functools.wraps(orig_init)
+    def init_wrapper(self, *args, **kwargs):
+        result = orig_init(self, *args, **kwargs)
+        try:
+            for attr, direction in socket_specs:
+                _wrap_socket_methods(getattr(self, attr, None), direction)
+        except Exception:
+            pass
+        return result
+
+    init_wrapper._cudaprof_sglang_init_wrapped = True
+    try:
+        setattr(cls, "__init__", init_wrapper)
+    except (AttributeError, TypeError):
+        pass
+
+
+def _instrument_scheduler(module):
+    cls = getattr(module, "Scheduler", None)
+    _wrap_class_method(
+        cls,
+        "run_batch",
+        lambda self_obj, args, kwargs: format_batch_marker(
+            "sglang:scheduler.run_batch", self_obj, args, kwargs
+        ),
+    )
+    _wrap_class_method(cls, "recv_requests", lambda *_: "nvtx:ipc dir=recv")
+    _wrap_init_sockets(
+        cls,
+        (
+            ("recv_from_tokenizer", "recv"),
+            ("send_to_detokenizer", "send"),
+        ),
+    )
+
+
+def _instrument_tp_worker(module):
+    for class_name in ("TpModelWorker", "TpModelWorkerClient"):
+        cls = getattr(module, class_name, None)
+        _wrap_class_method(
+            cls,
+            "forward_batch_generation",
+            lambda self_obj, args, kwargs: format_batch_marker(
+                "sglang:tp_worker.forward_batch_generation", self_obj, args, kwargs
+            ),
+        )
+
+
+def _instrument_tokenizer_manager(module):
+    cls = getattr(module, "TokenizerManager", None)
+    for name in ("_tokenize_one_request", "tokenize_request", "_tokenize_texts", "tokenize"):
+        _wrap_class_method(cls, name, lambda *_: "nvtx:tokenize")
+    for name in ("_send_one_request", "send_request"):
+        _wrap_class_method(cls, name, lambda *_: "nvtx:ipc dir=send")
+    for name in ("_recv_one_result", "recv_from_detokenizer_once"):
+        _wrap_class_method(cls, name, lambda *_: "nvtx:ipc dir=recv")
+    _wrap_init_sockets(
+        cls,
+        (
+            ("send_to_scheduler", "send"),
+            ("recv_from_detokenizer", "recv"),
+        ),
+    )
+
+
+def _instrument_detokenizer_manager(module):
+    cls = getattr(module, "DetokenizerManager", None)
+    _wrap_init_sockets(
+        cls,
+        (
+            ("recv_from_scheduler", "recv"),
+            ("send_to_tokenizer", "send"),
+        ),
+    )
+
+
+_INSTRUMENTORS = {
+    "sglang.srt.managers.scheduler": _instrument_scheduler,
+    "sglang.srt.managers.tp_worker": _instrument_tp_worker,
+    "sglang.srt.managers.tp_worker_overlap_thread": _instrument_tp_worker,
+    "sglang.srt.managers.tokenizer_manager": _instrument_tokenizer_manager,
+    "sglang.srt.managers.detokenizer_manager": _instrument_detokenizer_manager,
+}
+
+
+def instrument_module(fullname, module):
+    """Instrument a loaded SGLang manager module if recognized."""
+    fn = _INSTRUMENTORS.get(fullname)
+    if fn is None or module is None:
+        return
+    try:
+        fn(module)
+    except Exception:
+        pass

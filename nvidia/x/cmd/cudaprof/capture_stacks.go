@@ -20,6 +20,12 @@ import (
 //go:embed cudaprofstacks.py
 var pythonStackAdapter []byte
 
+//go:embed sitecustomize.py
+var pythonSiteCustomize []byte
+
+//go:embed cudaprofsglang.py
+var pythonSGLangHook []byte
+
 func prepareStackTransport(dir string) error {
 	if err := os.Mkdir(filepath.Join(dir, "stacks"), 0700); err != nil {
 		return fmt.Errorf("create stack transport: %w", err)
@@ -28,8 +34,18 @@ func prepareStackTransport(dir string) error {
 	if err := os.Mkdir(python, 0700); err != nil {
 		return fmt.Errorf("create Python adapter directory: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(python, "cudaprofstacks.py"), pythonStackAdapter, 0600); err != nil {
-		return fmt.Errorf("write Python stack adapter: %w", err)
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{"cudaprofstacks.py", pythonStackAdapter},
+		{"sitecustomize.py", pythonSiteCustomize},
+		{"cudaprofsglang.py", pythonSGLangHook},
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(python, f.name), f.data, 0600); err != nil {
+			return fmt.Errorf("write Python %s: %w", f.name, err)
+		}
 	}
 	return nil
 }
