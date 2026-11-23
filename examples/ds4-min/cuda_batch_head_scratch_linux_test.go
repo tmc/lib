@@ -52,7 +52,7 @@ func TestCUDABatchHeadScratch(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	r.allocTokenState(mainArena, &r.state.cudaTokenState, "terminal-", true)
+	r.allocTokenState(mainArena, &r.state.cudaTokenState, "terminal-", true, cuda.Slice[uint32]{})
 	if err := mainArena.Err(); err != nil {
 		t.Fatal(err)
 	}

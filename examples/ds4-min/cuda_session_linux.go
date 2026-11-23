@@ -188,6 +188,7 @@ type cudaBatchResources struct {
 	arena      *cuda.Arena
 	denseArena *cuda.Arena
 	rows       []cudaTokenState
+	rowMasks   cuda.Slice[uint32]
 	hc         []*cudaHC
 	hcBatch    *cudaHCBatch
 	dense      cudaBatchDense
@@ -372,7 +373,7 @@ func newCUDARuntimeWithOperations(path string, limit int, options cudaRuntimeOpt
 
 func (r *cudaRuntime) allocState() {
 	a, s := r.arena, &r.state
-	r.allocTokenState(a, &s.cudaTokenState, "", true)
+	r.allocTokenState(a, &s.cudaTokenState, "", true, cuda.Slice[uint32]{})
 	r.allocLayerState(a, s)
 	s.argmaxBlockVal = cuda.AllocIn[float32](a, "argmax-block-val", cudaArgmaxBlocks)
 	s.argmaxBlockIdx = cuda.AllocIn[int32](a, "argmax-block-idx", 2*cudaArgmaxBlocks)
@@ -385,7 +386,7 @@ func (r *cudaRuntime) allocState() {
 	s.routedOut, s.sharedOut = s.ffnBlocks.Slice(0, cudaWidth), s.ffnBlocks.Slice(cudaWidth, 2*cudaWidth)
 }
 
-func (r *cudaRuntime) allocTokenState(a *cuda.Arena, s *cudaTokenState, prefix string, head bool) {
+func (r *cudaRuntime) allocTokenState(a *cuda.Arena, s *cudaTokenState, prefix string, head bool, allowed cuda.Slice[uint32]) {
 	alloc := func(name string, n int) cuda.Slice[float32] { return cuda.AllocIn[float32](a, name, n) }
 	s.hc[0], s.hc[1] = alloc(prefix+"hc-a", cudaHCWidth), alloc(prefix+"hc-b", cudaHCWidth)
 	s.attnPre = alloc(prefix+"attention-pre", 2*cudaWidth)
@@ -403,7 +404,10 @@ func (r *cudaRuntime) allocTokenState(a *cuda.Arena, s *cudaTokenState, prefix s
 	// mixedDenominators holds one denominator per head for the value kernel.
 	s.mixedDenominators = alloc("mixed-denominators", 64)
 	s.mixedScores, s.mixedOutput = alloc("mixed-scores", 64*(rawCap+maxComp)), alloc("mixed-output", 32768+512+32768)
-	s.allowed = cuda.AllocIn[uint32](a, "allowed-rows", maxComp)
+	if allowed.Len() == 0 {
+		allowed = cuda.AllocIn[uint32](a, "allowed-rows", maxComp)
+	}
+	s.allowed = allowed
 	s.attnLow, s.attnOut = alloc("attention-low", 8192), alloc("attention-output", cudaWidth)
 	s.ffnPre = alloc("ffn-pre", 2*cudaWidth)
 	s.router, s.probs = alloc("router", 256), alloc("router-probabilities", 256)
@@ -519,10 +523,8 @@ func (r *cudaRuntime) Reset() error {
 		if batch == nil {
 			continue
 		}
-		for i := range batch.rows {
-			if err := batch.rows[i].allowed.CopyFromHost(allowed); err != nil {
-				return err
-			}
+		if err := batch.resetAllowedRows(); err != nil {
+			return err
 		}
 		if err := batch.destroyGraphs(); err != nil {
 			return err
@@ -1188,10 +1190,19 @@ func newCUDABatchResources(r *cudaRuntime, width int, readout bool) (_ *cudaBatc
 			err = finishBackendCleanup(err, b)
 		}
 	}()
-	for i := range b.rows {
-		r.allocTokenState(b.arena, &b.rows[i], fmt.Sprintf("batch-%d-", i), readout)
-	}
 	rawCap, maxComp := min(r.ctx, cudaRawCap), r.ctx/4+2
+	// Preserve the arena's 256-byte alignment for each row, while grouping
+	// mask initialization into one transfer at allocation and reset.
+	const rowAlignment = 256 / 4
+	stride := (maxComp + rowAlignment - 1) / rowAlignment * rowAlignment
+	b.rowMasks = cuda.AllocIn[uint32](b.arena, "batch-row-allowed", len(b.rows)*stride)
+	if err := b.arena.Err(); err != nil {
+		return nil, fmt.Errorf("cuda runtime: allocate batch masks: %w", err)
+	}
+	for i := range b.rows {
+		allowed := b.rowMasks.Slice(i*stride, i*stride+maxComp)
+		r.allocTokenState(b.arena, &b.rows[i], fmt.Sprintf("batch-%d-", i), readout, allowed)
+	}
 	scoreStride := 64 * (rawCap + maxComp)
 	alloc := func(name string, n int) cuda.Slice[float32] {
 		return cuda.AllocIn[float32](b.denseArena, name, n)
@@ -1321,14 +1332,8 @@ func newCUDABatchResources(r *cudaRuntime, width int, readout bool) (_ *cudaBatc
 			}
 		}
 	}
-	allowed := make([]uint32, r.state.allowed.Len())
-	for j := range allowed {
-		allowed[j] = 1
-	}
-	for i := range b.rows {
-		if err := b.rows[i].allowed.CopyFromHost(allowed); err != nil {
-			return nil, fmt.Errorf("cuda runtime: initialize batch allowed %d: %w", i, err)
-		}
+	if err := b.resetAllowedRows(); err != nil {
+		return nil, err
 	}
 	b.dense.d2rLayer = -1
 	if r.needsMoED2RScratch() {
@@ -1375,6 +1380,17 @@ func newCUDABatchResources(r *cudaRuntime, width int, readout bool) (_ *cudaBatc
 		}
 	}
 	return b, nil
+}
+
+func (b *cudaBatchResources) resetAllowedRows() error {
+	allowed := make([]uint32, b.rowMasks.Len())
+	for i := range allowed {
+		allowed[i] = 1
+	}
+	if err := b.rowMasks.CopyFromHost(allowed); err != nil {
+		return fmt.Errorf("cuda runtime: initialize batch masks: %w", err)
+	}
+	return nil
 }
 
 func (r *cudaRuntime) ensureBatch(width int, allocate func() (*cudaBatchResources, error)) error {
