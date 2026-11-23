@@ -248,9 +248,9 @@ func TestExportSimplifiedTrackOrderAndFeatures(t *testing.T) {
 	}
 
 	files := map[string][]byte{
-		"capture.journal":        b.finalize(),
+		"capture.journal":         b.finalize(),
 		"external-stacks-v1.json": extBytes,
-		"stacks-go-4242.pprof":   cpuBuf.Bytes(),
+		"stacks-go-4242.pprof":    cpuBuf.Bytes(),
 	}
 	cap := testCapture(files, status)
 	dir := t.TempDir()

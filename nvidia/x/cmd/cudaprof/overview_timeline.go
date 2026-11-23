@@ -934,14 +934,14 @@ func marshalTimelineJSON(tl overviewTimeline) (template.JS, error) {
 // only by the standalone HTML template so huge captures stay compact (<2 MB)
 // while JSON output remains complete.
 type htmlOverviewNode struct {
-	Kind               string
-	Label              string
-	Provenance         string
-	Metrics            htmlOverviewMetrics
-	References         []cudaprof.Reference
-	OmittedReferences  int
-	Children           []*htmlOverviewNode
-	OmittedChildren    int
+	Kind              string
+	Label             string
+	Provenance        string
+	Metrics           htmlOverviewMetrics
+	References        []cudaprof.Reference
+	OmittedReferences int
+	Children          []*htmlOverviewNode
+	OmittedChildren   int
 }
 
 type htmlOverviewMetrics struct {
@@ -957,14 +957,14 @@ type htmlOverviewMetrics struct {
 
 type htmlOverviewToken struct {
 	cudaprof.Token
-	RelSpan            relSpan
-	BoundMetrics       htmlOverviewMetrics
-	BoundReferences    []cudaprof.Reference
-	OmittedReferences  int
-	BoundCrossing      []cudaprof.Reference
-	OmittedCrossing    int
-	BoundMatRefs       []cudaprof.Reference
-	OmittedMatRefs     int
+	RelSpan           relSpan
+	BoundMetrics      htmlOverviewMetrics
+	BoundReferences   []cudaprof.Reference
+	OmittedReferences int
+	BoundCrossing     []cudaprof.Reference
+	OmittedCrossing   int
+	BoundMatRefs      []cudaprof.Reference
+	OmittedMatRefs    int
 }
 
 func boundMetricsForHTML(m cudaprof.Metrics) htmlOverviewMetrics {
