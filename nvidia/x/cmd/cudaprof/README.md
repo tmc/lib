@@ -1700,6 +1700,13 @@ cudaprof help compare       # one command's flags
   window.
 - Medians in the qualify breakdown are each of their own column, so the
   rows' medians do not sum to the total's median.
+- `advise` reads the launch sequence as a workload's. A benchmark driver
+  that calls one operation back to back is reported as a host loop to
+  batch (`host-loop`), and its consecutive launches as a pair to fuse
+  (`round-trip`). Both are true of the driver and say nothing about a
+  model that calls the operation once per step. No flag marks a capture
+  as a microbenchmark: read those two rules as findings about the driver,
+  or capture the kernel inside the workload that uses it.
 
 ## Workload evidence
 
