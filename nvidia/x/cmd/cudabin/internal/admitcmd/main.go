@@ -315,19 +315,12 @@ func (h *hostGate) prepare(ctx context.Context) error {
 	archive := exec.CommandContext(ctx, "git", "-C", h.repo, "archive", "--format=tar", h.base)
 	var stderr bytes.Buffer
 	archive.Stderr = &stderr
-	pipe, err := archive.StdoutPipe()
-	if err != nil {
-		return err
+	rerr, werr := runArchive(archive, func(r io.Reader) error { return untar(h.tree, r) })
+	if rerr != nil {
+		return fmt.Errorf("extract %s: %w", h.base, rerr)
 	}
-	if err := archive.Start(); err != nil {
-		return fmt.Errorf("git archive: %w", err)
-	}
-	if err := untar(h.tree, pipe); err != nil {
-		archive.Wait()
-		return fmt.Errorf("extract %s: %w", h.base, err)
-	}
-	if err := archive.Wait(); err != nil {
-		return fmt.Errorf("git archive %s: %v: %s", h.base, err, bytes.TrimSpace(stderr.Bytes()))
+	if werr != nil {
+		return fmt.Errorf("git archive %s: %v: %s", h.base, werr, bytes.TrimSpace(stderr.Bytes()))
 	}
 	// An empty repository makes git apply resolve paths against the tree,
 	// not against any repository the tree happens to sit inside.
@@ -339,6 +332,29 @@ func (h *hostGate) prepare(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// runArchive starts cmd, passes its standard output to read, and waits for
+// cmd to exit. If read succeeds, the rest of the output is discarded so cmd
+// is never left blocked writing to a pipe nobody reads; if read fails, the
+// pipe is closed so cmd stops writing. It returns the error from read and
+// the error from waiting for cmd. A start failure is returned as the
+// second error.
+func runArchive(cmd *exec.Cmd, read func(io.Reader) error) (readErr, waitErr error) {
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	readErr = read(out)
+	if readErr != nil {
+		out.Close()
+	} else if _, err := io.Copy(io.Discard, out); err != nil {
+		readErr = fmt.Errorf("drain archive: %w", err)
+	}
+	return readErr, cmd.Wait()
 }
 
 func untar(dir string, r io.Reader) error {

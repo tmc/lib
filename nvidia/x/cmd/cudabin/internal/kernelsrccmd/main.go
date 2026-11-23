@@ -367,18 +367,37 @@ func extract(ctx context.Context, repo, commit string, dirs []string, dst string
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo, "archive", "--format=tar", commit, "--"}, dirs...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	rerr, werr := runArchive(cmd, func(r io.Reader) error { return untar(r, dst) })
+	if rerr != nil {
+		return fmt.Errorf("extract %s: %w", commit, rerr)
+	}
+	if werr != nil {
+		return fmt.Errorf("git archive: %w: %s", werr, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return nil
+}
+
+// runArchive starts cmd, passes its standard output to read, and waits for
+// cmd to exit. If read succeeds, the rest of the output is discarded so cmd
+// is never left blocked writing to a pipe nobody reads; if read fails, the
+// pipe is closed so cmd stops writing. It returns the error from read and
+// the error from waiting for cmd. A start failure is returned as the
+// second error.
+func runArchive(cmd *exec.Cmd, read func(io.Reader) error) (readErr, waitErr error) {
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
-	terr := untar(out, dst)
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("git archive: %w: %s", err, bytes.TrimSpace(stderr.Bytes()))
+	readErr = read(out)
+	if readErr != nil {
+		out.Close()
+	} else if _, err := io.Copy(io.Discard, out); err != nil {
+		readErr = fmt.Errorf("drain archive: %w", err)
 	}
-	return terr
+	return readErr, cmd.Wait()
 }
 
 func untar(r io.Reader, dst string) error {
