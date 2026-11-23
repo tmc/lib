@@ -42,8 +42,11 @@ func TestProjectTo(t *testing.T) {
 	}
 	// sm_103a's GB300 and GB300 Max-Q differ in bandwidth, so the target
 	// has none.
-	if err := (&Report{}).ProjectTo(decodeCapture(300, 20_000, 4_000), "sm_103a"); err == nil || !strings.Contains(err.Error(), "no memory bandwidth") {
-		t.Errorf("ProjectTo(sm_103a) = %v, want no memory bandwidth", err)
+	if err := (&Report{}).ProjectTo(decodeCapture(300, 20_000, 4_000), "sm_103a"); err == nil ||
+		!strings.Contains(err.Error(), `no memory bandwidth for target "sm_103a"`) ||
+		!strings.Contains(err.Error(), "GB300 Max-Q") ||
+		!strings.Contains(err.Error(), "look one up by name") {
+		t.Errorf("ProjectTo(sm_103a) = %v, want the unresolved target and product choices", err)
 	}
 	// The GB300 Max-Q's bandwidth is an outside report, and the projection
 	// says so.

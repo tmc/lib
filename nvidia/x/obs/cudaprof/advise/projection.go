@@ -86,8 +86,14 @@ func (r *Report) ProjectTo(cap *obsprofcore.Capture, target string) error {
 	if !ok {
 		return errors.New("project: the capture names no device with a known memory bandwidth; record the device in capture-provenance.json")
 	}
-	if sp.MemoryGBps.Value <= 0 || tp.MemoryGBps.Value <= 0 {
-		return fmt.Errorf("project: no memory bandwidth for %s or %s", sp.Product, tp.Product)
+	if sp.MemoryGBps.Value <= 0 {
+		return fmt.Errorf("project: no memory bandwidth for capture device %q", sp.Product)
+	}
+	if tp.MemoryGBps.Value <= 0 {
+		if note := tp.MemoryGBps.Note; note != "" {
+			return fmt.Errorf("project: no memory bandwidth for target %q: %s", target, note)
+		}
+		return fmt.Errorf("project: no memory bandwidth for target %q", target)
 	}
 	streams, _ := timeline.Events(cap)
 	var compute, long, short, comm, transfers []interval

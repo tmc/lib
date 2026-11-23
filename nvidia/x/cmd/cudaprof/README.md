@@ -733,7 +733,8 @@ another device from cudadevicetable's profiles: compute scaled by the
 memory bandwidth ratio, launch gaps and communication carried over. It
 says whether the gaps on the target can hide behind running kernels
 (programmatic dependent launch) or need a persistent kernel. The
-finding is labelled modeled.
+finding is labelled modeled. Use the product name when products sharing
+a PTX target have different memory bandwidths.
 
 `cudaprof advise kernels.sass kernels.ptxas.txt` (or a `.cubin` or `.ptx`)
 reads compiled code with no capture and no device: registers, shared
