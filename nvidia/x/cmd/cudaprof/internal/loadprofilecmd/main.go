@@ -17,13 +17,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 func Run(args []string) int {
-	if err := run(args); err != nil {
+	if err := run(args, os.Stdout); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -39,7 +40,7 @@ type output struct {
 	Windows []timing.Features `json:"windows,omitempty"`
 }
 
-func run(args []string) error {
+func run(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("loadprofile", flag.ContinueOnError)
 	var r timing.LoadRun
 	fs.StringVar(&r.Commit, "commit", "", "engine commit of the run")
@@ -71,6 +72,6 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = os.Stdout.Write(append(b, '\n'))
+	_, err = stdout.Write(append(b, '\n'))
 	return err
 }
