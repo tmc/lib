@@ -147,6 +147,9 @@ func TestResolveModule(t *testing.T) {
 		{"same symbol from two modules", &cudaprof.Capture{Files: files, Code: code}, &kernelIdentity{names: map[string]bool{"compute": true}, modules: map[uint32]bool{7: true, 8: true}}, "", ""},
 		{"different symbols", &cudaprof.Capture{Files: files, Code: code}, &kernelIdentity{names: map[string]bool{"compute": true, "compute2": true}, modules: map[uint32]bool{0: true}}, "", ""},
 		{"numbered launch with legacy image", &cudaprof.Capture{Files: files, Code: code}, id("compute", 7), sha256Hex(cubin), sha256Hex(source)},
+		{"top-level alias of conflicting module", &cudaprof.Capture{Files: files, Code: code, Modules: []cudaprof.Module{{ID: "m8", DriverID: 8, Code: code}}}, id("compute", 7), "", ""},
+		{"unnumbered alias of conflicting module", &cudaprof.Capture{Files: files, Modules: []cudaprof.Module{{ID: "m8", DriverID: 8, Code: code}, {ID: "legacy", Code: code}}}, id("compute", 7), "", ""},
+		{"unrelated numbered module with legacy image", &cudaprof.Capture{Files: files, Code: code, Modules: []cudaprof.Module{{ID: "m8", DriverID: 8, Code: cudaprof.CodeFiles{CUBIN: "other.cubin"}}}}, id("compute", 7), sha256Hex(cubin), sha256Hex(source)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

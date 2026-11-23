@@ -221,11 +221,14 @@ func (r *resourceResolver) module(id *kernelIdentity) (cudaprof.CodeFiles, strin
 		return cudaprof.CodeFiles{}, "", false
 	}
 	name, oneName := only(id.names)
+	conflictingImages := make(map[string]bool)
 	if driver != 0 {
 		var found []cudaprof.Module
 		for _, m := range r.cap.Modules {
 			if m.DriverID == driver {
 				found = append(found, m)
+			} else if m.DriverID != 0 && m.Code.CUBIN != "" {
+				conflictingImages[m.Code.CUBIN] = true
 			}
 		}
 		if len(found) == 1 {
@@ -238,19 +241,24 @@ func (r *resourceResolver) module(id *kernelIdentity) (cudaprof.CodeFiles, strin
 	if !oneName {
 		return cudaprof.CodeFiles{}, "", false
 	}
+	legacyImage := func(file string) bool {
+		// The same capture file can also be named by a top-level or
+		// unnumbered module role. Its numbered role still applies.
+		return !conflictingImages[file] && r.image(file)[name] != nil
+	}
 	var found []cudaprof.Module
 	for _, m := range r.cap.Modules {
 		if driver != 0 && m.DriverID != 0 {
 			continue
 		}
-		if r.image(m.Code.CUBIN)[name] != nil {
+		if legacyImage(m.Code.CUBIN) {
 			found = append(found, m)
 		}
 	}
 	switch {
 	case len(found) == 1:
 		return found[0].Code, found[0].ImageSHA256, true
-	case len(found) == 0 && r.image(r.cap.Code.CUBIN)[name] != nil:
+	case len(found) == 0 && legacyImage(r.cap.Code.CUBIN):
 		return r.cap.Code, "", true
 	}
 	return cudaprof.CodeFiles{}, "", false

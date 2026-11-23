@@ -123,7 +123,8 @@ func TestAdviseWindowCodeSizeModuleIdentity(t *testing.T) {
 	j.nvtx("unretained", 2000*us, 2040*us)
 	cap := j.capture(completeStatus())
 	cap.Files["m7.cubin"] = cubinSections(121, section{".text.decode", 4096})
-	cap.Modules = []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "m7.cubin"}}}
+	cap.Code.CUBIN = "m7.cubin"
+	cap.Modules = []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cap.Code}}
 	for _, tt := range []struct {
 		window string
 		timed  int64
