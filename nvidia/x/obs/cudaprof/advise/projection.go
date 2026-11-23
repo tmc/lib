@@ -3,27 +3,21 @@ package advise
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
-	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 const EvidenceModeled EvidenceLevel = "modeled"
 
 // A Projection models a capture's step on another device.
 //
-// The model is nsightsystems.LaunchGaps.Project, the bandwidth floor plus the
-// measured idle, with two terms carried over unscaled. Compute kernels of at
-// least [ShortKernelNanos] scale by the ratio of the two devices' memory
-// bandwidths, as a bandwidth-bound decode step does. Shorter kernels are
-// bound by launch and drain latency, not bandwidth, and keep their duration,
-// as do the idle between launches and the exposed communication. Launch and
-// drain latency differ between devices and a compute-bound kernel does not
-// scale with bandwidth, so every figure here is a model, not a measurement.
+// The model scales compute kernels of at least [ShortKernelNanos] by the
+// ratio of the devices' memory bandwidths. It carries over shorter kernels,
+// exposed transfers and communication, and measured device idle. Launch
+// latency, bandwidth utilization, and scheduling can change on the target.
 type Projection struct {
 	Target        string `json:"target"`  // PTX target, such as "sm_103a"
 	Product       string `json:"product"` // the target product, such as "GB300"
@@ -41,6 +35,9 @@ type Projection struct {
 	ComputeNanos int64 `json:"compute_nanos"`
 	CommNanos    int64 `json:"comm_nanos"`
 	IdleNanos    int64 `json:"idle_nanos"`
+	// TransferNanos is the union of copies and fills outside compute. A
+	// transfer overlapping communication is charged to transfers first.
+	TransferNanos int64 `json:"transfer_nanos,omitempty"`
 
 	// ShortKernels counts the compute kernels shorter than
 	// [ShortKernelNanos], ShortNanos their device time, and SingleCTA how
@@ -51,7 +48,7 @@ type Projection struct {
 
 	// FloorNanos is the time of the compute kernels that scale, scaled to
 	// the target, and ProjectedNanos the step the model projects: floor +
-	// short kernels + exposed communication + idle.
+	// short kernels + exposed transfers and communication + idle.
 	FloorNanos     int64 `json:"floor_nanos"`
 	ProjectedNanos int64 `json:"projected_nanos"`
 
@@ -73,12 +70,9 @@ const ShortKernelNanos = 10_000
 // cudadevicetable.LookupProfile accepts, records the [Projection] in
 // r.Target and adds a finding stating it.
 //
-// The finding says which remedy the launch gaps need on the target. When the
-// mean projected kernel outlasts the mean gap, programmatic dependent launch
-// can issue each kernel while its predecessor runs, and the gap hides behind
-// work. When kernels finish faster than the next can launch there is nothing
-// to hide the gap behind, and only removing launches -- a persistent kernel
-// or a megakernel -- recovers it.
+// The finding uses the mean projected kernel duration and the mean device
+// idle per launch interval to suggest a follow-up experiment. Programmatic
+// dependent launch needs an eligible edge and a matched hardware capture.
 //
 // When the short kernels are a material share of the projected step, a
 // second finding says so: PDL hides a short kernel's launch latency, not its
@@ -96,8 +90,8 @@ func (r *Report) ProjectTo(cap *obsprofcore.Capture, target string) error {
 		return fmt.Errorf("project: no memory bandwidth for %s or %s", sp.Product, tp.Product)
 	}
 	streams, _ := timeline.Events(cap)
-	var kernels []telemetry.Span
-	var long, short []interval
+	var compute, long, short, comm, transfers []interval
+	var kernelCount int64
 	p := &Projection{
 		Target:        tp.Target,
 		Product:       tp.Product,
@@ -109,46 +103,69 @@ func (r *Report) ProjectTo(cap *obsprofcore.Capture, target string) error {
 	}
 	for _, evs := range streams {
 		for _, ev := range evs {
-			if !strings.EqualFold(ev.Subtype, "kernel") || ev.End <= ev.Start {
+			if ev.End <= ev.Start {
 				continue
 			}
-			kernels = append(kernels, telemetry.Span{Name: ev.Name, StartNS: int64(ev.Start), EndNS: int64(ev.End), Stream: int64(ev.Stream)})
-			if commKind(ev) != "" {
-				continue
-			}
-			p.Launches++
 			iv := interval{ev.Start, ev.End}
-			if ev.End-ev.Start >= ShortKernelNanos {
-				long = append(long, iv)
-				continue
-			}
-			short = append(short, iv)
-			p.ShortKernels++
-			if ev.Grid == [3]int{1, 1, 1} {
-				p.SingleCTA++
+			switch strings.ToLower(ev.Subtype) {
+			case "kernel":
+				kernelCount++
+				if commKind(ev) != "" {
+					comm = append(comm, iv)
+					continue
+				}
+				p.Launches++
+				compute = append(compute, iv)
+				if ev.End-ev.Start >= ShortKernelNanos {
+					long = append(long, iv)
+					continue
+				}
+				short = append(short, iv)
+				p.ShortKernels++
+				if ev.Grid == [3]int{1, 1, 1} {
+					p.SingleCTA++
+				}
+			case "memcpy", "memset":
+				if commKind(ev) != "" {
+					comm = append(comm, iv)
+				} else {
+					transfers = append(transfers, iv)
+				}
 			}
 		}
 	}
-	if len(kernels) == 0 {
+	if kernelCount == 0 {
 		return errors.New("project: the capture holds no timed kernels")
 	}
-	sort.Slice(kernels, func(i, j int) bool { return kernels[i].StartNS < kernels[j].StartNS })
-	g := telemetry.AnalyzeLaunchGaps(kernels)
-	comm, _ := summarizeCommunication(streams)
-	p.SpanNanos = g.SpanNS
-	p.IdleNanos = g.IdleNS
-	p.CommNanos = int64(comm.comm)
+
+	compute = union(compute)
+	transfers = union(transfers)
+	comm = union(comm)
+	p.CommNanos = int64(total(comm))
+	for _, iv := range transfers {
+		p.TransferNanos += int64(uncovered(iv, compute))
+	}
+	covered := union(append(compute, transfers...))
+	var exposedComm int64
+	for _, iv := range comm {
+		exposedComm += int64(uncovered(iv, covered))
+	}
+	busy := union(append(covered, comm...))
+	p.SpanNanos = int64(busy[len(busy)-1].end - busy[0].start)
+	p.IdleNanos = p.SpanNanos - int64(total(busy))
 	p.ShortNanos = int64(total(union(short)))
 	longNanos := int64(total(union(long)))
 	p.ComputeNanos = longNanos + p.ShortNanos
 	p.FloorNanos = int64(float64(longNanos) * p.SourceGBps / p.TargetGBps)
-	p.ProjectedNanos = g.Project(p.FloorNanos) + p.ShortNanos + int64(comm.exposed)
-	p.MeanGapNanos = int64(g.GapPerLaunchNS())
+	p.ProjectedNanos = p.FloorNanos + p.ShortNanos + p.TransferNanos + exposedComm + p.IdleNanos
+	if kernelCount > 1 {
+		p.MeanGapNanos = p.IdleNanos / (kernelCount - 1)
+	}
 	if p.Launches > 0 {
 		p.MeanKernelNanos = (p.FloorNanos + p.ShortNanos) / int64(p.Launches)
 	}
 	switch {
-	case p.IdleNanos == 0 || p.ProjectedNanos == 0 || float64(p.IdleNanos)/float64(p.ProjectedNanos) < 0.05:
+	case p.Launches < 2 || p.IdleNanos == 0 || p.ProjectedNanos == 0 || float64(p.IdleNanos)/float64(p.ProjectedNanos) < 0.05:
 		p.Remedy = "none"
 	case p.MeanKernelNanos >= p.MeanGapNanos:
 		p.Remedy = "pdl"
@@ -164,37 +181,44 @@ func (r *Report) ProjectTo(cap *obsprofcore.Capture, target string) error {
 		return float64(n) / float64(p.ProjectedNanos) * 100
 	}
 	idleShare := share(p.IdleNanos)
-	finding := fmt.Sprintf("Projected onto %s (%s): compute %.3f ms on %s scales to a %.3f ms bandwidth floor at %.0f/%.0f GB/s; with this capture's %.3f ms of launch gaps (%d launches, %.2f us each)",
+	finding := fmt.Sprintf("Projected onto %s (%s): compute %.3f ms on %s scales to a %.3f ms bandwidth floor at %.0f/%.0f GB/s; with this capture's %.3f ms of device idle (%d compute launches, %.2f us of idle per launch interval)",
 		p.Product, p.Target, float64(longNanos)/1e6, p.SourceProduct, float64(p.FloorNanos)/1e6, p.TargetGBps, p.SourceGBps,
 		float64(p.IdleNanos)/1e6, p.Launches, float64(p.MeanGapNanos)/1e3)
 	if p.ShortNanos > 0 {
 		finding += fmt.Sprintf(", %.3f ms of kernels under %d us carried over unscaled", float64(p.ShortNanos)/1e6, ShortKernelNanos/1000)
 	}
-	if comm.exposed > 0 {
-		finding += fmt.Sprintf(" and %.3f ms of exposed communication carried over unscaled", float64(comm.exposed)/1e6)
+	if p.TransferNanos > 0 {
+		finding += fmt.Sprintf(", %.3f ms of exposed device copies and fills carried over unscaled", float64(p.TransferNanos)/1e6)
 	}
-	finding += fmt.Sprintf(", the step models at %.3f ms, of which launch gaps are %.1f%%.", float64(p.ProjectedNanos)/1e6, idleShare)
+	if exposedComm > 0 {
+		finding += fmt.Sprintf(", and %.3f ms of exposed communication carried over unscaled", float64(exposedComm)/1e6)
+	}
+	finding += fmt.Sprintf(", the step models at %.3f ms, of which device idle is %.1f%%.", float64(p.ProjectedNanos)/1e6, idleShare)
 	var rec string
 	severity := SeverityCost
 	switch p.Remedy {
 	case "none":
 		severity = SeverityContext
-		finding += " The gaps stay a small share of the step on the target."
-		rec = "The launch gaps do not dominate the projected step; the kernels' own time on the target is the quantity to work on."
+		if p.Launches < 2 {
+			finding += " The model needs multiple compute launches to compare launch remedies."
+		} else {
+			finding += " Device idle stays a small share of the step on the target."
+		}
+		rec = "Use the projected work to choose the next measurement on the target."
 	case "pdl":
-		finding += fmt.Sprintf(" The mean kernel on the target, %.2f us, outlasts the mean gap, so the gap can hide behind the preceding kernel.", float64(p.MeanKernelNanos)/1e3)
-		rec = "Launch with programmatic dependent launch (cudaLaunchAttributeProgrammaticStreamSerialization, griddepcontrol.wait in the kernel) so each kernel is issued while its predecessor runs; a CUDA graph alone removes host submission but not the device-side gap."
+		finding += fmt.Sprintf(" The mean kernel on the target, %.2f us, outlasts the mean idle interval, making launch overlap a candidate for measurement.", float64(p.MeanKernelNanos)/1e3)
+		rec = "Test programmatic dependent launch on a verified producer and consumer with a producer trigger and a consumer wait. Measure overlap and step time on the target."
 	case "persistent":
-		finding += fmt.Sprintf(" The mean kernel on the target, %.2f us, is shorter than the mean gap, so there is no running kernel to hide the next launch behind.", float64(p.MeanKernelNanos)/1e3)
-		rec = "Remove launches rather than overlapping them: fuse the step into a persistent kernel or megakernel that loops over the work on device. PDL and CUDA graphs both still pay a gap per kernel, and on the target the gaps outlast the kernels."
+		finding += fmt.Sprintf(" The mean kernel on the target, %.2f us, is shorter than the mean idle interval, making launch reduction a candidate for measurement.", float64(p.MeanKernelNanos)/1e3)
+		rec = "Check eligible kernel pairs for fusion, then measure how much of the step time launch reduction recovers on the target."
 	}
-	const caveat = " This is a model: it assumes bandwidth-bound kernels and this device's launch gaps, and needs a capture on the target to confirm."
+	const caveat = " This is a model: it assumes bandwidth-bound kernels and this device's idle intervals, and needs a capture on the target to confirm."
 	r.Items = append(r.Items, Item{
 		Rule:                     "target-projection",
 		Severity:                 severity,
 		Category:                 CategoryArchitectureDispatch,
 		EvidenceLevel:            EvidenceModeled,
-		magnitude:                fmt.Sprintf("modeled on %s: %.3f ms step, %.1f%% launch gaps", p.Product, float64(p.ProjectedNanos)/1e6, idleShare),
+		magnitude:                fmt.Sprintf("modeled on %s: %.3f ms step, %.1f%% device idle", p.Product, float64(p.ProjectedNanos)/1e6, idleShare),
 		Finding:                  finding,
 		ActionableRecommendation: rec + caveat,
 		NextMeasurement:          "a capture of the same step on " + p.Product,
