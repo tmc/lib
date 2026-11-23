@@ -67,9 +67,17 @@ func TestLaunchSlotOverwrites(t *testing.T) {
 	// stored after its newer one.
 	const threads, per = 7, 2341 // 16387 launches
 	n := uint64(threads * per)
-	for _, slots := range []uint64{8192, 1 << 17} {
-		t.Run(strconv.FormatUint(slots, 10), func(t *testing.T) {
-			bin := controlBinary(t, "-DLAUNCH_SLOTS="+strconv.FormatUint(slots, 10))
+	for _, tt := range []struct {
+		name    string
+		slots   uint64
+		defines []string
+	}{
+		{name: "small", slots: 8192, defines: []string{"-DLAUNCH_SLOTS=8192"}},
+		{name: "default", slots: 1 << 17},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bin := controlBinary(t, tt.defines...)
+			slots := tt.slots
 			result, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1"}, "launch-slots", strconv.Itoa(threads), strconv.Itoa(per))
 			if status.ExitStatus() != 0 || uint64(result.Offered) != n {
 				t.Fatalf("harness exited %v having offered %d kernels, want 0 and %d", status, result.Offered, n)

@@ -290,7 +290,7 @@ static _Atomic uint64_t dropped_by_kind[KIND_COUNT];
    is a build define so a control can measure the overwrite count at another
    size. */
 #ifndef LAUNCH_SLOTS
-#define LAUNCH_SLOTS 8192
+#define LAUNCH_SLOTS (1u << 17)
 #endif
 static _Atomic uint64_t launch_slot_launches;    /* launches seen, counted at their API entry */
 static _Atomic uint64_t launch_slot_hits;        /* kernel records that found their launch */

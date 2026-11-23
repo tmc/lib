@@ -526,8 +526,9 @@ off, and the capability record's `window_ms` is the period in force.
 
 The launch-slot table maps a launch's correlation id to the module of the
 function it launched, so a kernel record can name its module. It has
-`LAUNCH_SLOTS` entries (8192, a build define) keyed by correlation id modulo
-that size, and each entry is one 64-bit word holding both ids, written only
+`LAUNCH_SLOTS` entries (131,072 by default, one MiB of table storage per
+producer), keyed by correlation id modulo that size. Each entry is one
+64-bit word holding both ids, written only
 over an older correlation, so concurrent launching threads can neither tear
 an entry nor leave an older launch in it. The finalized record's
 `launch_slots` counts launches seen, records that found their launch (`hits`),
