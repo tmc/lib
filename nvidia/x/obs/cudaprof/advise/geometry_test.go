@@ -41,9 +41,9 @@ func TestAdvice_UnderpopulatedThreadBlock(t *testing.T) {
 			wantWarning:  true,
 			wantKernel:   "decode_gemv",
 			wantCategory: CategoryArchitectureCompute,
-			wantSeverity: SeverityCost,
+			wantSeverity: SeverityContext,
 			wantFinding:  "Single-warp thread blocks",
-			wantRec:      "Restructure thread block geometry to >=128 threads (4 warps)",
+			wantRec:      "compare wider thread blocks with the recorded shape",
 		},
 		{
 			name: "underpopulated_16_threads_json",
@@ -58,9 +58,9 @@ func TestAdvice_UnderpopulatedThreadBlock(t *testing.T) {
 			wantWarning:  true,
 			wantKernel:   "tiny_kernel",
 			wantCategory: CategoryArchitectureCompute,
-			wantSeverity: SeverityCost,
+			wantSeverity: SeverityContext,
 			wantFinding:  "Single-warp thread blocks",
-			wantRec:      "Restructure thread block geometry to >=128 threads (4 warps)",
+			wantRec:      "compare wider thread blocks with the recorded shape",
 		},
 		{
 			name: "ptx_reqntid_single_warp",
@@ -80,9 +80,9 @@ func TestAdvice_UnderpopulatedThreadBlock(t *testing.T) {
 			wantWarning:  true,
 			wantKernel:   "ptx_warp_kernel",
 			wantCategory: CategoryArchitectureCompute,
-			wantSeverity: SeverityCost,
+			wantSeverity: SeverityContext,
 			wantFinding:  "Single-warp thread blocks",
-			wantRec:      "Restructure thread block geometry to >=128 threads (4 warps)",
+			wantRec:      "compare wider thread blocks with the recorded shape",
 		},
 		{
 			name: "single_warp_unspecified_arch_suppressed",
@@ -144,9 +144,9 @@ func TestAdvice_UnderpopulatedThreadBlock(t *testing.T) {
 			wantWarning:  true,
 			wantKernel:   "ada_gemv",
 			wantCategory: CategoryArchitectureCompute,
-			wantSeverity: SeverityCost,
+			wantSeverity: SeverityContext,
 			wantFinding:  "reaches 50% theoretical occupancy with 24/48 resident warps/SM across 24 blocks/SM",
-			wantRec:      "Restructure thread block geometry to >=128 threads (4 warps)",
+			wantRec:      "compare wider thread blocks with the recorded shape",
 		},
 		{
 			name: "well_populated_128_threads",
@@ -199,6 +199,43 @@ func TestAdvice_UnderpopulatedThreadBlock(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSingleWarpGeometryHasNoCostAttribution(t *testing.T) {
+	cap := &obsprofcore.Capture{
+		SystemInfo: &obsprofcore.SystemInfo{GPUName: "NVIDIA GB10", SMArch: "sm_121", SMCount: 48},
+		Profile: &profile.Profile{
+			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+			Sample: []*profile.Sample{{
+				Value: []int64{23_564_000},
+				Label: map[string][]string{
+					"kernel": {"gemm_nvfp4_grouped"},
+					"block":  {"32,1,1"},
+					"grid":   {"144,32,1"},
+				},
+			}},
+		},
+	}
+	report, err := Analyze(cap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		for _, item := range findings(report) {
+			if item.Rule == "single-warp" {
+				assertNoRuntimeAttribution(t, item)
+				if item.Severity != SeverityContext || item.EvidenceLevel != EvidenceSuspected {
+					t.Fatalf("theoretical residency presented as measured cost: %+v", item)
+				}
+				return
+			}
+		}
+		t.Fatal("missing single-warp geometry finding")
+	}
+	check()
+	report.RankAgainst(testBaseline{})
+	check()
 }
 
 func TestAdvice_SMGridStarvation(t *testing.T) {

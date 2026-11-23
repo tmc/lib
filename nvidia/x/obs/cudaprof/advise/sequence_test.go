@@ -490,7 +490,7 @@ deepseek_decode:
 			name:     "heuristic_1_single_warp",
 			category: CategoryArchitectureCompute,
 			finding:  "Single-warp thread blocks",
-			rec:      "Restructure thread block geometry to >=128 threads (4 warps)",
+			rec:      "compare wider thread blocks with the recorded shape",
 		},
 		{
 			name:     "heuristic_2_grid_starvation",

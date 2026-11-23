@@ -87,13 +87,14 @@ func auditLaunchGeometryWithPTX(cap *obsprofcore.Capture, report *Report, ptx pa
 
 				report.Items = append(report.Items, Item{
 					Rule:                     "single-warp",
-					Severity:                 SeverityCost,
+					Severity:                 SeverityContext,
 					Category:                 CategoryArchitectureCompute,
 					EvidenceLevel:            EvidenceSuspected,
 					Location:                 launch.Location,
 					Finding:                  finding,
-					ActionableRecommendation: "Restructure thread block geometry to >=128 threads (4 warps) to enable warp-level latency hiding." + occupancyCaveat,
+					ActionableRecommendation: "If the work can be tiled independently, compare wider thread blocks with the recorded shape at the same workload." + occupancyCaveat,
 					NextMeasurement:          "sm__warps_active.avg.pct_of_peak_sustained_active or A/B wall-clock timing",
+					NoRuntimeAttribution:     true,
 				})
 			}
 		}
