@@ -326,8 +326,18 @@ func (s *cudaRequestState) snapshotWithOperations(ops cudaSnapshotOperations, po
 	if err != nil {
 		return nil, err
 	}
-	v.logits = append([]float32(nil), s.runtime.logits...)
 	v.pos = s.runtime.pos
+	v.logits = append([]float32(nil), s.runtime.logits...)
+	if v.pos > 0 && !s.runtime.logitsHostValid {
+		// Greedy evaluation can leave the latest logits on the device.
+		// Read the captured vector without changing the live host cache.
+		if len(v.logits) != v.state.logits.Len() {
+			return nil, errors.New("cuda state snapshot: device and host logits have different lengths")
+		}
+		if err := v.state.logits.CopyToHost(v.logits); err != nil {
+			return nil, fmt.Errorf("cuda state snapshot logits: %w", err)
+		}
+	}
 	v.dspark = feature
 	v.generation = s.generation
 	v.lifecycleEpoch = s.lifecycleEpoch
@@ -415,6 +425,7 @@ func (s *cudaRequestState) restoreSnapshot(v *cudaStateSnapshot) error {
 	if err := s.dspark.restore(v.dspark, v.pos, v.generation); err != nil {
 		return err
 	}
+	s.runtime.logitsHostValid = v.pos > 0
 	s.generation = v.generation
 	return nil
 }

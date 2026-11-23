@@ -494,6 +494,9 @@ func loadCUDAStateWithHooks(s *cudaRequestState, r io.Reader, hooks *cudaStateLo
 	// cudaStateFields owns its host-logit slice while parsing and uploading.
 	// Publish it only after every device field was installed successfully.
 	copy(s.runtime.logits, hostLogits)
+	// Older writers could persist an unsynchronized host cache. The device
+	// field carries the latest logits and repopulates the cache on demand.
+	s.runtime.logitsHostValid = false
 	s.runtime.pos = int(pos)
 	s.runtime.failed = nil
 	return nil

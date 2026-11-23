@@ -4,13 +4,85 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
 	"sync"
 	"testing"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
+
+func TestCUDASnapshotDeviceOnlyLogits(t *testing.T) {
+	if os.Getenv("GPU_LOCK_HELD") == "" {
+		t.Skip("requires gpu-lock")
+	}
+	f := cudaSynthFoundation(t)
+	r := &cudaRuntime{cudaFoundation: f, arena: cuda.NewArena(f.device), ctx: 8, pos: 1}
+	t.Cleanup(func() {
+		if err := r.arena.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	r.state.logits = cuda.AllocIn[float32](r.arena, "logits", 3)
+	if err := r.arena.Err(); err != nil {
+		t.Fatal(err)
+	}
+	r.logits = []float32{11, 12, 13}
+	want := []float32{3, 4, 5}
+	if err := r.state.logits.CopyFromHost(want); err != nil {
+		t.Fatal(err)
+	}
+	request := &cudaRequestState{runtime: r}
+	image, err := request.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := image.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	snapshot := image.(*cudaStateSnapshot)
+	if r.logitsHostValid || !bytes.Equal(float32Bytes(r.logits), float32Bytes([]float32{11, 12, 13})) {
+		t.Fatal("snapshot changed the live host cache")
+	}
+	var wire bytes.Buffer
+	if err := writeCUDAStateCoreSnapshot(&wire, snapshot, [32]byte{1}, [32]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	payload := wire.Bytes()
+	count := int(binary.LittleEndian.Uint32(payload[20:24]))
+	offset := cudaStateHeaderBytes + steeringIdentityBytes + 8*len(snapshot.state.layers)
+	fields, _, err := readCUDAStateFields(payload[offset:], count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBits := float32Bytes(want)
+	checked := 0
+	for _, field := range fields {
+		if field.name == "logits" || field.name == "host-logits" {
+			if !bytes.Equal(field.data, wantBits) {
+				t.Fatalf("%s contains stale logits", field.name)
+			}
+			checked++
+		}
+	}
+	if checked != 2 {
+		t.Fatalf("saved %d logit fields, want 2", checked)
+	}
+	r.pos, r.logitsHostValid = 2, true
+	if err := r.state.logits.CopyFromHost(r.logits); err != nil {
+		t.Fatal(err)
+	}
+	if err := request.Restore(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if !r.logitsHostValid || !bytes.Equal(float32Bytes(r.Logits()), wantBits) {
+		t.Fatal("restore did not publish the saved device logits")
+	}
+}
 
 // TestCUDAStateSnapshotRestoreGate checks the contract that matters to
 // speculative decoding: after a request snapshot, a rejected evaluation can

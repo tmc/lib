@@ -56,7 +56,7 @@ func validateCUDAStateFrontier(int,int)error{return nil}
 func syncStream(int)error{return nil}
 type fakeObserver struct{invalidations int}
 func(o *fakeObserver)invalidate(){o.invalidations++}
-type cudaRuntime struct{state fakeState;logits []float32;pos,ctx int;failed error;headObserver fakeObserver}
+type cudaRuntime struct{state fakeState;logits []float32;logitsHostValid bool;pos,ctx int;failed error;headObserver fakeObserver}
 func(*cudaRuntime)stream()int{return 0}
 func(*cudaRuntime)steeringStateIdentity()int{return 0}
 type cudaRequestState struct{runtime *cudaRuntime;closed bool;dspark *cudaDSparkFeatures;generation,epoch uint64;backup *cudaStateSnapshot}
@@ -86,6 +86,11 @@ func TestBackupOwner(t *testing.T){copies=0;failAt=0;failBackup=true;s,v:=fixtur
  if err:=owner.Close();err!=nil||s.backup.closes!=2{t.Fatal("backup retry lost",err)}
  if err:=owner.Close();err!=nil||s.backup.closes!=2{t.Fatal("backup free repeated",err)}
  failBackup=false
+}
+func TestLogitsCache(t *testing.T){copies=0;failAt=0;s,v:=fixture()
+ if err:=s.Restore(v);err!=nil||!s.runtime.logitsHostValid||s.runtime.logits[0]!=50{t.Fatal("nonempty restore did not publish host logits",err)}
+ v.pos=0
+ if err:=s.Restore(v);err!=nil||s.runtime.logitsHostValid{t.Fatal("empty restore published host logits",err)}
 }
 `
 		dir := t.TempDir()
