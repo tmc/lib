@@ -180,6 +180,15 @@ func adviseProcesses(opts adviseOptions, limits cudaprof.Limits) error {
 	if err != nil {
 		return fmt.Errorf("advise: %w", err)
 	}
+	if opts.window.spec != "" {
+		keep, err := processWindow(cap, opts.window, os.Stderr)
+		if err != nil {
+			return fmt.Errorf("advise: %w", err)
+		}
+		for i := range ranks {
+			ranks[i].Keep = keep
+		}
+	}
 	report, err := advise.AnalyzeRanks(ranks, opts.align)
 	if err != nil {
 		return fmt.Errorf("advise: %w", err)
@@ -393,8 +402,8 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if opts.rankPattern != nil && !opts.perProcess {
 		return opts, errors.New("-rank-pattern needs -per-process")
 	}
-	if opts.perProcess && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.selectsWindow()) {
-		return opts, errors.New("-per-process takes one capture, without -base, -iteration-marker, -target or window selection")
+	if opts.perProcess && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.warmup != nil || opts.phase >= 0) {
+		return opts, errors.New("-per-process takes one capture, without -base, -iteration-marker, -target, -phase or warmup selection")
 	}
 	if opts.perProcess && !alignSet {
 		// The processes of one capture share a host and its CUPTI clock.
@@ -412,7 +421,7 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if opts.window.spec == "" && (opts.window.names != "" || opts.window.file != "") {
 		return opts, errors.New("-name-windows and -window-file require -window")
 	}
-	if opts.selectsWindow() && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "") {
+	if !opts.perProcess && opts.selectsWindow() && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "") {
 		return opts, errors.New("window and warmup selection require one capture without -base, -iteration-marker or -target")
 	}
 	if opts.base == "" && opts.ops != "" {

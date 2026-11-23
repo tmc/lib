@@ -21,6 +21,12 @@ type Rank struct {
 	// clock. It is ignored under [AlignCollective], which measures the
 	// offset.
 	OffsetNanos int64
+
+	// Keep, when not nil, selects the device records analyzed: those for
+	// which it returns true, given each record's start and end. It is how a
+	// window of the capture, such as the measured part of a server's run,
+	// is analyzed without what came before and after.
+	Keep func(start, end uint64) bool
 }
 
 // An Alignment says how [AnalyzeRanks] puts the ranks' timelines on one
@@ -143,6 +149,17 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			return nil, fmt.Errorf("analyze ranks: rank %s: nil capture", r.Name)
 		}
 		streams, opaque := timeline.Events(r.Capture)
+		if r.Keep != nil {
+			for s, evs := range streams {
+				kept := evs[:0:0]
+				for _, ev := range evs {
+					if r.Keep(ev.Start, ev.End) {
+						kept = append(kept, ev)
+					}
+				}
+				streams[s] = kept
+			}
+		}
 		allStreams[i] = streams
 		d := rankData{
 			streams:      streams,

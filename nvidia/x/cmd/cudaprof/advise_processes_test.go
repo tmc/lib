@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -48,6 +50,7 @@ func tpCapture(commands map[uint64]string) *cudaprof.Capture {
 		})
 	}
 	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
 	status["process_completeness"] = map[string]any{
 		"schema": 1, "selection": "all", "complete": true, "finalized": 4, "empty": 1, "generations": generations,
 	}
@@ -139,7 +142,8 @@ func TestParseAdvisePerProcess(t *testing.T) {
 		{args: []string{"-per-process", "-rank-pattern", `TP\d+`, "serve.pprof"}, align: advise.AlignClock},
 		{args: []string{"-rank-pattern", `TP\d+`, "serve.pprof"}, wantErr: "-rank-pattern needs -per-process"},
 		{args: []string{"-per-process", "a.pprof", "b.pprof"}, wantErr: "-per-process takes one capture"},
-		{args: []string{"-per-process", "-window", "decode", "serve.pprof"}, wantErr: "-per-process takes one capture"},
+		{args: []string{"-per-process", "-window", "decode", "serve.pprof"}, align: advise.AlignClock},
+		{args: []string{"-per-process", "-warmup-ms", "5", "serve.pprof"}, wantErr: "-per-process takes one capture"},
 		{args: []string{"-per-process", "-rank-pattern", "(", "serve.pprof"}, wantErr: "missing closing )"},
 	}
 	for _, tt := range tests {
@@ -157,5 +161,41 @@ func TestParseAdvisePerProcess(t *testing.T) {
 		if !opts.perProcess || opts.align != tt.align {
 			t.Errorf("parseAdviseArgs(%q): perProcess %v align %q, want true and %q", tt.args, opts.perProcess, opts.align, tt.align)
 		}
+	}
+}
+
+// TestProcessWindow checks that a supplied window selects the same steps on
+// every rank: the last two of five.
+func TestProcessWindow(t *testing.T) {
+	cap := tpCapture(sglangCommands())
+	file := filepath.Join(t.TempDir(), "windows.txt")
+	// Steps start every 1 ms from 1 ms; steps 3 and 4 run from 4 ms to 5.5 ms.
+	if err := os.WriteFile(file, []byte("waves 3999000 5600000\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	keep, err := processWindow(cap, windowFlags{spec: "waves", file: file}, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ranks, err := processRanks(cap, regexp.MustCompile(`TP\d+`), &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range ranks {
+		ranks[i].Keep = keep
+	}
+	report, err := advise.AnalyzeRanks(ranks, advise.AlignClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Ranks.Collectives; got != 2 {
+		t.Errorf("window kept %d collectives, want 2", got)
+	}
+	if !strings.Contains(log.String(), "window waves: 1 occurrence(s) covering 1601000 ns") {
+		t.Errorf("window line: %q", log.String())
+	}
+	if _, err := processWindow(cap, windowFlags{spec: "nope", file: file}, &log); err == nil {
+		t.Error("an unknown window was accepted")
 	}
 }

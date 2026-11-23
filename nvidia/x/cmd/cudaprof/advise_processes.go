@@ -70,3 +70,41 @@ func processRanks(cap *cudaprof.Capture, pattern *regexp.Regexp, w io.Writer) ([
 	}
 	return ranks, nil
 }
+
+// processWindow resolves a -window of a multi-process capture and returns a
+// filter that keeps the device records lying wholly inside it. The window is
+// resolved once, from every process's records, so one named window -- a
+// supplied window from window-mark, an NVTX range one process pushed, or a
+// profiler range -- selects the same interval on every rank.
+func processWindow(cap *cudaprof.Capture, f windowFlags, w io.Writer) (func(start, end uint64) bool, error) {
+	req, err := f.request(true)
+	if err != nil {
+		return nil, err
+	}
+	journals, err := timeline.Journals(cap)
+	if err != nil {
+		return nil, err
+	}
+	records, err := timeline.Decode(journals, timeline.MaxRecords, cudaprof.MaxCaptureInputBytes)
+	if err != nil {
+		return nil, err
+	}
+	set, err := captureWindows(captureExportStatus(cap), records, *req)
+	if err != nil {
+		return nil, err
+	}
+	sel, err := set.Select(req.spec)
+	if err != nil {
+		return nil, fmt.Errorf("-window: %w", err)
+	}
+	fmt.Fprintf(w, "window %s: %d occurrence(s) covering %d ns\n", req.spec, len(sel.Windows), sel.Nanos())
+	windows := sel.Windows
+	return func(start, end uint64) bool {
+		for _, win := range windows {
+			if int64(start) >= win.Start && int64(end) <= win.End {
+				return true
+			}
+		}
+		return false
+	}, nil
+}

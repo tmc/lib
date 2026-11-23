@@ -786,6 +786,19 @@ or two named alike, is an error: a rank named by guess would put a
 finding on the wrong worker. The mapping of ranks to processes, devices
 and commands goes to standard error.
 
+`-window` (with `-window-file` or `-name-windows`) analyzes only the
+device records inside one named window, resolved once from every
+process, so each rank is measured over the same interval. It clips a
+whole-run capture to the measured requests when a framework starts the
+CUDA profiler in one process only, as SGLang does in its first rank:
+
+```sh
+cudaprof window-mark -o windows.txt waves start
+run_load
+cudaprof window-mark -o windows.txt waves stop
+cudaprof advise -per-process -rank-pattern 'TP\d+' -window waves -window-file windows.txt serve.pprof
+```
+
 Single-capture and selected-window advice screens timed kernels with
 retained ELF text against 64 KiB on recognized Ampere, Ada and Hopper
 targets, and 128 KiB on recognized `sm_100` through `sm_121` targets. Check instruction-fetch stalls to
