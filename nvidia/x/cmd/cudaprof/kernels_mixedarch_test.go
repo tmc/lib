@@ -90,6 +90,10 @@ func TestEdgeDeviceArch(t *testing.T) {
 		{name: "unnamed device", cap: images(edgeStatus("NVIDIA GB10", ""))},
 		{name: "two architectures", cap: images(edgeStatus("NVIDIA GB10", "NVIDIA L4"))},
 		{name: "two devices of one", cap: images(edgeStatus("NVIDIA L4", "NVIDIA L4")), arch: "sm_89", basis: basis},
+		{name: "device over agreeing images", cap: &cudaprof.Capture{
+			Files:   map[string][]byte{"a.cubin": cubinHeader(120), "capture-status.json": edgeStatus("NVIDIA GB10")},
+			Modules: []cudaprof.Module{{ID: "a.cubin", Code: cudaprof.CodeFiles{CUBIN: "a.cubin"}}},
+		}, arch: "sm_121", basis: basis},
 		{name: "provenance over device", cap: func() *cudaprof.Capture {
 			cap := images(edgeStatus("NVIDIA L4"))
 			cap.Files["capture-provenance.json"] = []byte(`{"compute_capability":"12.1"}`)
