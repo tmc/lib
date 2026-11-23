@@ -171,6 +171,7 @@ var oracleGates = []oracleGate{
 	{"DS4_CUDA_DSPARK_HEAD_Q81", "1 uses Q8_1 draft-head activations with the resident aligned output artifact"},
 	{"DS4_EXPERIMENT_DSPARK_HEAD_Q81", "1 enables Q8_1 activations for the resident aligned DSpark draft head"},
 	{"DS4_EXPERIMENT_DSPARK_DENSE_Q81", "1 or all enables Q8_1 support projections, while full or range selects only that projection shape"},
+	{"DS4_CUDA_DSPARK_BATCH_PREFILL", "0 disables batched CUDA prefill when DSpark feature capture is active, keeping the exact scalar control path"},
 	{"DS4_DSPARK_SUPPORT_TEST", "host hash, size and tensor admission of the published DSpark support file, not forward or device execution"},
 	{"DS4_CUDA_DSPARK_Q80_ONE_BARRIER", "1 uses the one-barrier support Q8_0 reductions on GB10"},
 	{"DS4_CUDA_DSPARK_BORROW_SNAPSHOT", "1 reuses the scalar DSpark caller rollback image"},

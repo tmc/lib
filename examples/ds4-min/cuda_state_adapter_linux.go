@@ -90,17 +90,24 @@ func (a *cudaStateAdapter) EvalBatch(state dsv4.State, tokens []int, position in
 		defer func() { s.runtime.power.prefill = previous }()
 	}
 	// Use the runtime's batched prefill path (dense/MoE D2R + tokentile HMMA)
-	// when DSpark per-token capture is inactive.
-	if s.dspark == nil && len(tokens) > 1 {
-		if err := s.runtime.EvalBatch(tokens, position); err != nil {
-			_ = s.advanceSpeculativeEpoch()
-			return err
+	// when DSpark capture is inactive, or through the prefill-specific DSpark
+	// publication entry point unless scalar control is selected.
+	noHeadObserver := os.Getenv("DS4_HEAD_OBSERVER_PREFIX") == ""
+	if len(tokens) > 1 {
+		if s.dspark == nil {
+			if err := s.runtime.EvalBatch(tokens, position); err != nil {
+				_ = s.advanceSpeculativeEpoch()
+				return err
+			}
+			return nil
 		}
-		return nil
+		if dsparkBatchPrefillEnabled() && os.Getenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD") != "1" && noHeadObserver {
+			return s.evalDSparkPrefillBatch(tokens, position)
+		}
 	}
 	terminalHeadOnly := s.dspark != nil && len(tokens) > 1 &&
 		os.Getenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD") == "1" &&
-		os.Getenv("DS4_HEAD_OBSERVER_PREFIX") == ""
+		noHeadObserver
 	start := s.runtime.pos
 	for i, token := range tokens {
 		if err := s.evalWithLogits(token, position+i, !terminalHeadOnly || i == len(tokens)-1); err != nil {

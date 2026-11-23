@@ -38,11 +38,13 @@ func TestCUDAClosedAdapterBatchAdmission(t *testing.T) {
 	fixture := `package main
 import("errors";"fmt";"os";"slices";"testing")
 var dsv4=struct{ErrClosed,ErrUnimplemented,ErrDesynchronized error}{errors.New("closed"),errors.New("unimplemented"),errors.New("desynchronized")}
+var dsparkBatchEnabled=true
+func dsparkBatchPrefillEnabled()bool{return dsparkBatchEnabled}
 type powerControl struct{prefill bool}
 type cudaRuntime struct{power *powerControl;failed, batchErr error;batches,pos int}
 func(r *cudaRuntime)EvalBatch([]int,int)error{r.batches++;if r.power!=nil&&!r.power.prefill{return errors.New("batch missing prefill power")};return r.batchErr}
 type cudaStateAdapter struct{closed bool;runtime *cudaRuntime}
-type cudaRequestState struct{owner *cudaStateAdapter;closed bool;runtime *cudaRuntime;evals,epochs,invalidations int;evalErr,cleanupErr error;dspark *struct{};heads []bool}
+type cudaRequestState struct{owner *cudaStateAdapter;closed bool;runtime *cudaRuntime;evals,epochs,invalidations,dsparkBatches int;evalErr,cleanupErr,dsparkBatchErr error;dspark *struct{};heads []bool}
 func(s *cudaRequestState)advanceSpeculativeEpoch()error{s.epochs++;return nil}
 func(s *cudaRequestState)invalidateDSpark(){s.invalidations++;if s.cleanupErr!=nil{s.runtime.failed=errors.Join(dsv4.ErrDesynchronized,s.cleanupErr)}}
 var rejected=errors.New("rejected row")
@@ -55,29 +57,38 @@ func(s *cudaRequestState)evalWithLogits(token,position int,logits bool)error{
  s.runtime.pos++
  return nil
 }
+func(s *cudaRequestState)evalDSparkPrefillBatch([]int,int)error{s.dsparkBatches++;if s.runtime.power!=nil&&!s.runtime.power.prefill{return errors.New("dspark batch missing prefill power")};return s.dsparkBatchErr}
 func TestAdmission(t *testing.T){
  t.Setenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD","0")
  for _,powered:=range []bool{false,true}{for _,previous:=range []bool{false,true}{
- for _,tokens:=range [][]int{nil,{1},{1,2}}{for _,capture:=range []bool{false,true}{
+ for _,tokens:=range [][]int{nil,{1},{1,2}}{for _,capture:=range []bool{false,true}{for _,batchPrefill:=range []bool{false,true}{
+  dsparkBatchEnabled=batchPrefill
   a:=&cudaStateAdapter{closed:true,runtime:&cudaRuntime{}};s:=&cudaRequestState{owner:a,runtime:a.runtime}
   if capture{s.dspark=&struct{}{}}
   if powered{a.runtime.power=&powerControl{prefill:previous}}
-  if err:=a.EvalBatch(s,tokens,0);!errors.Is(err,dsv4.ErrClosed)||s.evals!=0||a.runtime.batches!=0{t.Fatal("closed adapter reached batch",tokens,err)}
+  if err:=a.EvalBatch(s,tokens,0);!errors.Is(err,dsv4.ErrClosed)||s.evals!=0||a.runtime.batches!=0||s.dsparkBatches!=0{t.Fatal("closed adapter reached batch",tokens,err)}
   if powered&&a.runtime.power.prefill!=previous{t.Fatal("closed adapter changed power")}
   a.closed=false
-  evals,batches:=len(tokens),0
-  if !capture&&len(tokens)>1{evals,batches=0,1}
-  if err:=a.EvalBatch(s,tokens,0);err!=nil||s.evals!=evals||a.runtime.batches!=batches{t.Fatal("open batch refused",tokens,err)}
+  evals,batches,dsparkBatches:=len(tokens),0,0
+  if len(tokens)>1{
+   if !capture{evals,batches=0,1} else if batchPrefill{evals,dsparkBatches=0,1}
+  }
+  if err:=a.EvalBatch(s,tokens,0);err!=nil||s.evals!=evals||a.runtime.batches!=batches||s.dsparkBatches!=dsparkBatches{t.Fatal("open batch refused",tokens,capture,batchPrefill,err)}
   if powered&&a.runtime.power.prefill!=previous{t.Fatal("batch power not restored")}
- }}}}
+ }}}}}
 }
 func TestPowerFailure(t *testing.T){
  t.Setenv("DS4_CUDA_DSPARK_PREFILL_TERMINAL_HEAD","0")
  failure:=errors.New("eval failure")
  for _,previous:=range []bool{false,true}{
+  dsparkBatchEnabled=false
   a:=&cudaStateAdapter{runtime:&cudaRuntime{power:&powerControl{prefill:previous}}};s:=&cudaRequestState{owner:a,runtime:a.runtime,evalErr:failure,dspark:&struct{}{}}
   if err:=a.EvalBatch(s,[]int{1,2},0);!errors.Is(err,failure)||s.evals!=1{t.Fatal("eval failure lost or batch continued",err)}
   if a.runtime.power.prefill!=previous{t.Fatal("batch power not restored after failure")}
+  dsparkBatchEnabled=true
+  s.dsparkBatchErr=failure
+  if err:=a.EvalBatch(s,[]int{1,2},0);!errors.Is(err,failure)||s.dsparkBatches!=1{t.Fatal("dspark batch failure lost",err)}
+  if a.runtime.power.prefill!=previous{t.Fatal("dspark batch power not restored after failure")}
   s.dspark=nil
   a.runtime.batchErr=failure
   if err:=a.EvalBatch(s,[]int{1,2},0);!errors.Is(err,failure)||s.evals!=1||a.runtime.batches!=1||s.epochs!=1{t.Fatal("native batch failure lost",err)}
