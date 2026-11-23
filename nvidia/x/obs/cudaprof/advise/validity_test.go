@@ -135,6 +135,67 @@ func TestValidityEdgeClocks(t *testing.T) {
 	}
 }
 
+// TestValidityLegacyClocks checks that a capture that records its SM
+// clocks as start_clocks and end_clocks, the form captures had before they
+// recorded edges, keeps them, and that edge readings take precedence.
+func TestValidityLegacyClocks(t *testing.T) {
+	const (
+		legacyStart = `"start_clocks":{"sm_mhz":2411}`
+		legacyEnd   = `"end_clocks":{"sm_mhz":1800}`
+		edges       = `"edges":[
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2000}]}},
+			{"edge":"stop","gpu":{"devices":[{"index":0,"sm_clock_mhz":1900}]}}]`
+		startEdge = `"edges":[
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":2000}]}}]`
+		unreadEdges = `"edges":[
+			{"edge":"start","gpu":{"devices":[{"index":0,"sm_clock_mhz":0}]}},
+			{"edge":"stop","gpu":{"unavailable":"nvml init: library not found"}}]`
+		malformedEdges = `"edges":"none"`
+	)
+	tests := []struct {
+		name       string
+		receipt    string
+		start, end uint32
+		device     string
+		want       string
+	}{
+		{"legacy pair", legacyStart + "," + legacyEnd, 2411, 1800, "",
+			"start=2411MHz end=1800MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"legacy start only", legacyStart, 2411, 0, "",
+			"start=2411MHz end=unrecorded SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"legacy end only", legacyEnd, 0, 1800, "",
+			"start=unrecorded end=1800MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"edges win", legacyStart + "," + legacyEnd + "," + edges, 2000, 1900, "0",
+			"start=2000MHz end=1900MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 0 at the capture-range edges and may predate the range"},
+		// One edge reading takes both clocks from the edges: a legacy end
+		// beside it could be of another device.
+		{"one edge wins", legacyStart + "," + legacyEnd + "," + startEdge, 2000, 0, "0",
+			"start=2000MHz end=unrecorded SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded); clocks are NVML readings of device 0 at the capture-range edges and may predate the range"},
+		{"edges without a reading", legacyStart + "," + legacyEnd + "," + unreadEdges, 2411, 1800, "",
+			"start=2411MHz end=1800MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"malformed edges", legacyStart + "," + legacyEnd + "," + malformedEdges, 2411, 1800, "",
+			"start=2411MHz end=1800MHz SwPowerCap=false HwThermalSlowdown=false (no throttle reasons recorded)"},
+		{"neither", `"status":"MEASURED"`, 0, 0, "",
+			"start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (telemetry unavailable)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := &obsprofcore.Capture{Files: map[string][]byte{
+				"capture-status.json": []byte(`{"status":{"phase_receipt":{` + tt.receipt + `}}}`),
+			}}
+			got := BuildValidity(cap).ClockThrottle
+			if got.StartSMClockMHz != tt.start || got.EndSMClockMHz != tt.end {
+				t.Errorf("clocks = %d, %d MHz, want %d, %d", got.StartSMClockMHz, got.EndSMClockMHz, tt.start, tt.end)
+			}
+			if got.EdgeDevice != tt.device {
+				t.Errorf("edge device = %q, want %q", got.EdgeDevice, tt.device)
+			}
+			if got.Status != tt.want {
+				t.Errorf("status = %q, want %q", got.Status, tt.want)
+			}
+		})
+	}
+}
 func TestExtractGPUTelemetryClocks(t *testing.T) {
 	status := map[string]any{
 		"gpu_telemetry": map[string]any{

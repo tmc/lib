@@ -49,7 +49,8 @@ type ValidityContention struct {
 
 // ValidityClockThrottle reports start/end SM clocks and NVML power/thermal
 // throttle status from SystemInfo, or failing that the SM clocks read at
-// the capture-range edges. A clock of zero was not recorded.
+// the capture-range edges, or failing those the start and end clocks of a
+// capture that predates edges. A clock of zero was not recorded.
 //
 // EdgeDevice is set when the clocks are edge readings, and names the
 // device they are of, such as "0 (NVIDIA GB10)". An edge reading is the
@@ -641,10 +642,15 @@ func extractSystemInfo(status map[string]any, cap *obsprofcore.Capture) *cudapro
 // when its edge has no reading, and a reading of 0 MHz is none. Device is
 // the chosen device's index and, when the capture records it, its name;
 // ok reports whether either clock was read.
+//
+// A capture whose edges supply no clock may predate them and record the
+// clocks as start_clocks.sm_mhz and end_clocks.sm_mhz instead. Those are
+// returned then, either or both, with an empty device. The two forms are
+// never mixed: any edge reading takes both clocks from the edges.
 func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, device string, ok bool) {
 	raw, err := json.Marshal(status["phase_receipt"])
 	if err != nil {
-		return 0, 0, "", false
+		return legacyPhaseReceiptClocks(status)
 	}
 	var receipt struct {
 		Edges []struct {
@@ -659,7 +665,7 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, device
 		} `json:"edges"`
 	}
 	if json.Unmarshal(raw, &receipt) != nil {
-		return 0, 0, "", false
+		return legacyPhaseReceiptClocks(status)
 	}
 	type clocks struct {
 		start, end uint32
@@ -712,11 +718,36 @@ func extractPhaseReceiptClocks(status map[string]any) (start, end uint32, device
 		}
 	}
 	if chosen == nil {
-		return 0, 0, "", false
+		return legacyPhaseReceiptClocks(status)
 	}
 	return chosen.start, chosen.end, device, true
 }
 
+// legacyPhaseReceiptClocks returns the SM clocks of a phase receipt that
+// records them as start_clocks.sm_mhz and end_clocks.sm_mhz, the form
+// captures had before they recorded edges. The device is always empty:
+// the form does not say which device was read. A clock is zero when its
+// field is absent, and ok reports whether either clock was recorded.
+func legacyPhaseReceiptClocks(status map[string]any) (start, end uint32, device string, ok bool) {
+	pr, ok := status["phase_receipt"].(map[string]any)
+	if !ok {
+		return 0, 0, "", false
+	}
+	if sc, ok := pr["start_clocks"].(map[string]any); ok {
+		if v, ok := sc["sm_mhz"].(float64); ok {
+			start = uint32(v)
+		}
+	}
+	if ec, ok := pr["end_clocks"].(map[string]any); ok {
+		if v, ok := ec["sm_mhz"].(float64); ok {
+			end = uint32(v)
+		}
+	}
+	if start == 0 && end == 0 {
+		return 0, 0, "", false
+	}
+	return start, end, "", true
+}
 func extractGPUTelemetryClocks(status map[string]any) (startMHz, endMHz, maxMHz uint32, throttleMask uint64, ok bool) {
 	extractFrom := func(raw any) bool {
 		gt, ok := raw.(map[string]any)
