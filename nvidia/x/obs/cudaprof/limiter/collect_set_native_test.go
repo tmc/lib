@@ -152,8 +152,8 @@ func TestNativeCollectAfterRangeProfiler(t *testing.T) {
 }
 
 // TestNativeCollectAll collects two kernels as one set, twice, after CUPTI
-// attached. Each Input must be its kernel's, with counters and PC samples
-// attributed to it.
+// attached. Each Input must be its kernel's, with counters, PC samples
+// attributed to it, and the sampling period its own duration chooses.
 func TestNativeCollectAll(t *testing.T) {
 	if os.Getenv(hardwareEnv) != "1" {
 		t.Skipf("set %s=1 under gpu-lock", hardwareEnv)
@@ -174,9 +174,12 @@ func TestNativeCollectAll(t *testing.T) {
 			t.Fatalf("rep %d: %d inputs for %d kernels", rep, len(ins), len(ks))
 		}
 		for i, in := range ins {
-			t.Logf("rep %d kernel %d %s: %d samples, %d attributed, %d metrics, kernel %.1f us", rep, i, in.Kernel, in.Cost.Samples, attributed(in), len(in.Metrics), in.Cost.KernelNs/1e3)
+			t.Logf("rep %d kernel %d %s: %d samples, %d attributed, %d metrics, kernel %.1f us, period %d", rep, i, in.Kernel, in.Cost.Samples, attributed(in), len(in.Metrics), in.Cost.KernelNs/1e3, in.Cost.Period)
 			if in.Kernel != ks[i].Name {
 				t.Errorf("rep %d: input %d is of %s, want %s", rep, i, in.Kernel, ks[i].Name)
+			}
+			if want := limiter.Period(limiter.Options{}, in.Cost.KernelNs, in.Launch.SMs); in.Cost.Period != want {
+				t.Errorf("rep %d kernel %d %s: sampled at period %d, want %d for its %.1f us", rep, i, in.Kernel, in.Cost.Period, want, in.Cost.KernelNs/1e3)
 			}
 			if attributed(in) == 0 {
 				t.Errorf("rep %d kernel %d %s: none of %d PC samples attributed to it", rep, i, in.Kernel, in.Cost.Samples)
@@ -184,6 +187,11 @@ func TestNativeCollectAll(t *testing.T) {
 			if len(in.Metrics) == 0 {
 				t.Errorf("rep %d kernel %d %s: no counters", rep, i, in.Kernel)
 			}
+		}
+		// The period check above cannot tell whose period a kernel got
+		// unless the two differ.
+		if ins[0].Cost.Period == ins[1].Cost.Period {
+			t.Errorf("rep %d: both kernels sampled at period %d; want kernels whose periods differ", rep, ins[0].Cost.Period)
 		}
 	}
 }
@@ -207,7 +215,7 @@ func TestNativeCollectShortKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%s: kernel %.1f us, %d samples, %d attributed, %d metrics", k.Name, in.Cost.KernelNs/1e3, in.Cost.Samples, attributed(in), len(in.Metrics))
+	t.Logf("%s: kernel %.1f us, period %d, %d samples, %d attributed, %d metrics", k.Name, in.Cost.KernelNs/1e3, in.Cost.Period, in.Cost.Samples, attributed(in), len(in.Metrics))
 	if in.Cost.KernelNs > 50e3 {
 		t.Errorf("%s: kernel took %.1f us, want a short one", k.Name, in.Cost.KernelNs/1e3)
 	}

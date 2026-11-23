@@ -129,11 +129,13 @@ type Cost struct {
 	// SampledLaunches ran under PC sampling in SamplingWallNs of host wall
 	// time. SampledKernelNs is the median duration of one of them, so
 	// SampledKernelNs/KernelNs is how much sampling slowed the kernel.
+	// Period is the sampling period exponent they ran at.
 	SampledLaunches int     `json:"sampled_launches,omitempty"`
 	SamplingWallNs  float64 `json:"sampling_wall_ns,omitempty"`
 	SampledKernelNs float64 `json:"sampled_kernel_ns,omitempty"`
 	Samples         uint64  `json:"samples,omitempty"`
 	DroppedSamples  uint64  `json:"dropped_samples,omitempty"`
+	Period          uint32  `json:"period,omitempty"`
 
 	// Skipped lists the requested metrics the device does not support.
 	Skipped []string `json:"skipped,omitempty"`

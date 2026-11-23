@@ -167,11 +167,8 @@ func CollectAll(dev *cuda.Device, ks []Kernel, opt Options) ([]*Input, error) {
 	}
 	if opt.Sampled > 0 {
 		for i, k := range ks {
-			opt := opt
-			if opt.Period == 0 {
-				opt.Period = period(ins[i].Cost.KernelNs, ins[i].Launch.SMs)
-			}
-			if err := dev.WithContext(func() error { return sample(k, opt, ins[i]) }); err != nil {
+			p := opt.period(ins[i].Cost.KernelNs, ins[i].Launch.SMs)
+			if err := dev.WithContext(func() error { return sample(k, opt, p, ins[i]) }); err != nil {
 				return nil, fmt.Errorf("collect %s: pc sampling: %w", ins[i].Kernel, err)
 			}
 		}
@@ -184,9 +181,13 @@ func CollectAll(dev *cuda.Device, ks []Kernel, opt Options) ([]*Input, error) {
 	return ins, nil
 }
 
-// period returns the sampling period exponent that takes about 2000
-// samples in a launch of ns nanoseconds on sms SMs at a 2.5 GHz clock.
-func period(ns float64, sms int) uint32 {
+// period returns the period exponent to sample a launch of ns nanoseconds
+// on sms SMs at: o.Period if it is set, otherwise the one that takes about
+// 2000 samples in the launch at a 2.5 GHz clock.
+func (o Options) period(ns float64, sms int) uint32 {
+	if o.Period != 0 {
+		return o.Period
+	}
 	const target, ghz = 2000, 2.5
 	cycles := ns * ghz * float64(max(sms, 1))
 	p := math.Round(math.Log2(cycles / target))
@@ -438,11 +439,13 @@ func (s *sampler) Close() error {
 	return err
 }
 
-// sample runs k under PC sampling in a session of its own and adds its
-// stall counts to in. It must run with the device's context current.
-func sample(k Kernel, opt Options, in *Input) (err error) {
+// sample runs k under PC sampling at period in a session of its own and
+// adds its stall counts to in. It must run with the device's context
+// current.
+func sample(k Kernel, opt Options, period uint32, in *Input) (err error) {
 	start := time.Now()
-	s, err := startSampler(opt.Period)
+	in.Cost.Period = period
+	s, err := startSampler(period)
 	if err != nil {
 		return err
 	}

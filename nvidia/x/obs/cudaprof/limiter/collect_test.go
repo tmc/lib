@@ -31,6 +31,32 @@ func TestUnattributed(t *testing.T) {
 	}
 }
 
+func TestPeriod(t *testing.T) {
+	tests := []struct {
+		name string
+		set  uint32
+		ns   float64
+		sms  int
+		want uint32
+	}{
+		{"355 us on 48 SMs", 0, 355e3, 48, 14},
+		{"142 us on 48 SMs", 0, 142e3, 48, 13},
+		{"3.5 us on 48 SMs", 0, 3.5e3, 48, 8},
+		{"no SM count", 0, 355e3, 0, 9},
+		{"shorter than the shortest period", 0, 1, 1, 5},
+		{"longer than the longest period", 0, 60e9, 48, 20},
+		{"set", 12, 355e3, 48, 12},
+		{"set outside the chosen range", 3, 355e3, 48, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := (Options{Period: tt.set}).period(tt.ns, tt.sms); got != tt.want {
+				t.Errorf("Options{Period: %d}.period(%g, %d) = %d, want %d", tt.set, tt.ns, tt.sms, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCollectAllRejects(t *testing.T) {
 	tests := []struct {
 		name string
