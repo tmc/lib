@@ -281,9 +281,12 @@ const (
 // processSelection is a parsed --processes value and the command lines the
 // controller read. The zero value selects everything.
 type processSelection struct {
-	spec     string
-	re       *regexp.Regexp
+	spec string
+	re   *regexp.Regexp
+	// commands holds the last command line read for each generation, and
+	// first the first, which differs when a process renamed itself.
 	commands map[[2]uint64]string
+	first    map[[2]uint64]string
 }
 
 // parseProcessSelection parses a --processes value.
@@ -312,6 +315,15 @@ func (s processSelection) needsCommands() bool { return s.re != nil }
 // command returns the command line read for a generation, or "".
 func (s processSelection) command(process, generation uint64) string {
 	return s.commands[[2]uint64{process, generation}]
+}
+
+// selectsWorker reports whether a generation other than the target's is
+// part of the capture: whether either command line read for it matches, so
+// a pattern written for a worker's argv still selects it once it has
+// renamed itself, and one written for its new name does too.
+func (s processSelection) selectsWorker(process, generation uint64) bool {
+	k := [2]uint64{process, generation}
+	return s.selects(false, s.commands[k]) || s.selects(false, s.first[k])
 }
 
 // selects reports whether a generation is part of the capture.

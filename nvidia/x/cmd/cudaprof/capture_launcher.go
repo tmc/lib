@@ -2152,7 +2152,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		}
 	}
 	waitForChildWorkers(dir, session, cmd.Process.Pid, targetTermBySIGTERM, o.DrainTimeout)
-	selection.commands, result.FinalizeRequest = watch.stop()
+	selection.commands, selection.first, result.FinalizeRequest = watch.stop()
 	var globalPhases []globalRangeControllerPhase
 	if globalRange != nil {
 		globalPhases = globalRange.stop()

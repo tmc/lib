@@ -231,7 +231,12 @@ Three flags decide which processes are in the capture:
   its journal stays attached, but its records are in no total, `compare`,
   `gaps` and `iterations` skip its journal, and how it ended costs nothing.
   The controller reads the command line while the process runs, so a child
-  that exits within 20 ms of starting matches no pattern.
+  that exits within 20 ms of starting matches no pattern. On linux it reads
+  it again about once a second while the process runs and keeps the last,
+  so a process that renames itself (setproctitle) is reported by its new
+  name. A pattern selects a generation when either its first or its last
+  command line matches. A pid that another process has taken since is not
+  read again.
 - `--follow-children=false` leaves children's records out of the totals
   but still requires each of them to qualify.
 

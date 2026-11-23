@@ -462,7 +462,7 @@ func TestFinalizeAfterWithoutPath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gen, "finalize.done"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, receipt := w.stop()
+	_, _, receipt := w.stop()
 	if receipt == nil || receipt.Source != "timer" || !receipt.Complete || len(receipt.Finalized) != 1 {
 		t.Fatalf("receipt = %+v, want one process finalized by the timer", receipt)
 	}

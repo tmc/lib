@@ -21,3 +21,7 @@ func processCommand(pid int) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+// processStarted returns "": where a command line costs a ps(1) run, the
+// watch reads each one once and does not read it again.
+func processStarted(pid int) string { return "" }

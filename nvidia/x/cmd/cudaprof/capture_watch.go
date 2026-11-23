@@ -69,6 +69,12 @@ func finalizeRequestFile(dir string) string { return filepath.Join(dir, "finaliz
 
 const sessionWatchInterval = 20 * time.Millisecond
 
+// commandRefreshInterval is how often the watch reads again the command
+// line of each process still running, where that is cheap. A process that
+// renames itself after it starts (setproctitle, as SGLang names its
+// tensor-parallel schedulers) is recorded by its last name.
+const commandRefreshInterval = time.Second
+
 // finalizeArmed reports whether the capture can be finalized by its
 // controller: the agents are told to watch for the request.
 func (o captureOptions) finalizeArmed() bool { return o.FinalizeRequest != "" || o.FinalizeAfter > 0 }
@@ -91,7 +97,9 @@ func prepareFinalizeRequest(path string) error {
 // A sessionWatch follows a capture's transport directory while the target
 // runs. It reads the command line of each process that starts writing there,
 // which is what --processes=cmd: matches and what the process report shows,
-// and it relays a finalize request to the agents.
+// and it relays a finalize request to the agents. Where command lines are
+// cheap to read, it reads them again while the processes run and keeps the
+// last.
 type sessionWatch struct {
 	dir      string
 	armed    bool   // the agents watch for a request
@@ -104,12 +112,23 @@ type sessionWatch struct {
 	stopc    chan struct{}
 	done     chan struct{}
 
-	mu       sync.Mutex
-	seen     map[string]bool
-	command  map[[2]uint64]string
-	receipt  *finalizeReceipt
-	asked    time.Time
-	finished bool
+	// cmdline and started read a process's command line and an
+	// identity of the process that the pid alone is not: its start time,
+	// which tells a pid reused by another process from the one first seen.
+	// started returns "" where it cannot be read, and then the command is
+	// not read again.
+	cmdline func(pid int) string
+	started func(pid int) string
+
+	mu        sync.Mutex
+	seen      map[string]bool
+	command   map[[2]uint64]string
+	first     map[[2]uint64]string
+	start     map[[2]uint64]string
+	refreshed time.Time
+	receipt   *finalizeReceipt
+	asked     time.Time
+	finished  bool
 }
 
 // startSessionWatch starts the watch a capture needs, or returns nil when
@@ -122,7 +141,8 @@ func startSessionWatch(dir string, o captureOptions, selection processSelection,
 	w := &sessionWatch{
 		dir: dir, armed: o.finalizeArmed(), request: o.FinalizeRequest, timeout: o.DrainTimeout, commands: commands, log: log,
 		stopc: make(chan struct{}), done: make(chan struct{}),
-		seen: make(map[string]bool), command: make(map[[2]uint64]string),
+		seen: make(map[string]bool), command: make(map[[2]uint64]string), first: make(map[[2]uint64]string), start: make(map[[2]uint64]string),
+		cmdline: processCommand, started: processStarted,
 	}
 	if w.timeout <= 0 {
 		w.timeout = 2 * time.Second
@@ -211,12 +231,13 @@ func (w *sessionWatch) triggerAndWait(source string) *finalizeReceipt {
 	}
 }
 
-// stop ends the watch and returns the command lines it read and the receipt
-// of the finalize request, nil when none was raised. A request still waiting
+// stop ends the watch and returns the last and the first command line it
+// read for each generation and the receipt of the finalize request, nil
+// when none was raised. A request still waiting
 // for acknowledgements is closed as it stands.
-func (w *sessionWatch) stop() (map[[2]uint64]string, *finalizeReceipt) {
+func (w *sessionWatch) stop() (last, first map[[2]uint64]string, _ *finalizeReceipt) {
 	if w == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	close(w.stopc)
 	<-w.done
@@ -228,7 +249,7 @@ func (w *sessionWatch) stop() (map[[2]uint64]string, *finalizeReceipt) {
 	if w.receipt != nil && !w.finished {
 		w.finish(w.census())
 	}
-	return w.command, w.receipt
+	return w.command, w.first, w.receipt
 }
 
 // poll is one pass: note new processes, raise a request that has arrived,
@@ -344,8 +365,30 @@ func (w *sessionWatch) readCommands() {
 			continue
 		}
 		w.seen[name] = true
-		if cmd := processCommand(int(pid)); cmd != "" {
-			w.command[[2]uint64{pid, generation}] = cmd
+		key := [2]uint64{pid, generation}
+		if started := w.started(int(pid)); started != "" {
+			w.start[key] = started
+		}
+		if cmd := w.cmdline(int(pid)); cmd != "" {
+			w.command[key], w.first[key] = cmd, cmd
+		}
+	}
+	if time.Since(w.refreshed) < commandRefreshInterval {
+		return
+	}
+	w.refreshed = time.Now()
+	for key, started := range w.start {
+		pid := int(key[0])
+		if w.started(pid) != started {
+			// Gone, or the pid is another process's now.
+			delete(w.start, key)
+			continue
+		}
+		if cmd := w.cmdline(pid); cmd != "" && w.started(pid) == started {
+			w.command[key] = cmd
+			if w.first[key] == "" {
+				w.first[key] = cmd
+			}
 		}
 	}
 }
