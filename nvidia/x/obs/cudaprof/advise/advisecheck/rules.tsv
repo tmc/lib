@@ -24,6 +24,7 @@ frame-size	1	static	flag	context	cubin .nv.info (EIATTR_FRAME_SIZE)	FrameSizeByt
 geometry-unlabeled	1	integrity	flag	context	profile samples (launch geometry labels)	samples>0 and launches==0[R] geometry.go:21	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 gpr-cliff	2	static	flag	cost	SASS (live GPR); arch	peakGPR>128[H] analyze.go:314; peakGPR>64[H] analyze.go:330; 128 threads/block default[U] analyze.go:297	occupancy-limit
 gpr-limit	1	static	flag	read-first	SASS (live GPR)	peakGPR>255[H] analyze.go:303	register-spill
+graph-replay-observed	1	timeline	flag	context	complete activity journal (graph-marked kernel records and exact host launch links)	-	NOT_PLANTABLE: observed graph dispatch accounting, with no inferred kernel cause
 grid-starvation	1	geometry	flag	context	launch geometry labels; SM count	GridBlocks<SMCount[R] geometry.go:151	latency-tiny-grid
 host-cost	1	timeline	flag	cost|context	API journal; memcpy activity	calls>=2[R] host.go:370; instantiates>=2 and 2*instantiates>=graph launches[U] host.go:383; negligibleDeviceNanos=500000[U] rank.go:373; negligibleHostSharePct=1.0[U] host.go:32	host-idle
 host-dispatch	1	timeline	flag	read-first	API journal (correlation); activity timeline; gpu_isolation cotenants (note only)	overhead/span>0.15[U] dispatch.go:66; dominant gap 25[M "one 63.8 ms gap out of 70.4 ms"] duty.go:591	host-idle

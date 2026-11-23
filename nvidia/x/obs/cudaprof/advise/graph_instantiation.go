@@ -21,6 +21,7 @@ func auditRetainedTimeline(cap *obsprofcore.Capture, report *Report) {
 		return
 	}
 	auditGraphInstantiations(report, records.GraphLifecycle)
+	auditGraphReplay(cap, report, records)
 	auditStreamSerialization(report, records)
 	auditDeviceCopies(cap, report, records)
 }
