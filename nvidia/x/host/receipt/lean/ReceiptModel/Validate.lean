@@ -129,6 +129,59 @@ def postOk (p : Option PostParity) (rounds : Int) : Bool :=
   | some q => 0 < q.checked && q.checked ≤ rounds && q.passed == q.checked
   | none => false
 
+/-- The version-2 consistency of one run (`validateRuns`' per-run loop). -/
+def TimingRun.ok (rounds : Int) (x : TimingRun) : Bool :=
+  x.baselineMedianUs.finitePos && x.candidateMedianUs.finitePos &&
+  x.medianSpeedup.finitePos && x.ci0.finitePos && x.ci1.finitePos &&
+  !(F64.lt x.medianSpeedup x.ci0 || F64.lt x.ci1 x.medianSpeedup) &&
+  postOk x.postParity rounds
+
+/-- `WorstRun`: the first run with the smallest CI95 lower bound. -/
+def worstRun : List TimingRun → Option TimingRun
+  | [] => none
+  | x :: xs => some (xs.foldl (fun w y => if F64.lt y.ci0 w.ci0 then y else w) x)
+
+def seedsDistinct : List TimingRun → Bool
+  | [] => true
+  | x :: xs => xs.all (·.seed != x.seed) && seedsDistinct xs
+
+/-- The smallest and largest run median (`SummarizeRuns`). -/
+def minMedian : List TimingRun → Option F64
+  | [] => none
+  | x :: xs => some (xs.foldl (fun m y => if F64.lt y.medianSpeedup m then y.medianSpeedup else m) x.medianSpeedup)
+
+def maxMedian : List TimingRun → Option F64
+  | [] => none
+  | x :: xs => some (xs.foldl (fun m y => if F64.lt m y.medianSpeedup then y.medianSpeedup else m) x.medianSpeedup)
+
+def optEq : Option F64 → F64 → Bool
+  | some a, b => F64.eq a b
+  | none, _ => false
+
+/-- The top-level numbers are the worst run's. -/
+def topIsWorst (t : Timing) : Bool :=
+  match worstRun t.runs with
+  | some w =>
+    F64.eq t.baselineMedianUs w.baselineMedianUs && F64.eq t.candidateMedianUs w.candidateMedianUs &&
+    F64.eq t.medianSpeedup w.medianSpeedup && F64.eq t.ci0 w.ci0 && F64.eq t.ci1 w.ci1 &&
+    t.postParity == w.postParity
+  | none => false
+
+def betweenOk (t : Timing) : Bool :=
+  match t.betweenRun with
+  | some b => b.r == t.runs.length && optEq (minMedian t.runs) b.minMedian &&
+      optEq (maxMedian t.runs) b.maxMedian && t.spreadExact
+  | none => false
+
+/-- `Timing.validateRuns`: a gate-version-3 section has at least three runs
+with distinct, derived seeds, each consistent, the worst run's numbers at
+top level, and a recomputed between_run; a version-2 section has no
+between_run. -/
+def runsOk (t : Timing) : Bool :=
+  if t.runs.isEmpty then t.betweenRun.isNone
+  else 3 ≤ t.runs.length && seedsDistinct t.runs && t.seedsDerived &&
+    t.runs.all (TimingRun.ok t.rounds) && topIsWorst t && betweenOk t
+
 /-- `Timing.validate`: the statistic-consistency predicate. -/
 def Timing.ok (t : Timing) : Bool :=
   0 < t.n && 0 ≤ t.warmup && 10 ≤ t.rounds &&
@@ -143,7 +196,41 @@ def Timing.ok (t : Timing) : Bool :=
   verdictValid t.verdict &&
   (t.verdict == (if F64.le t.threshold t.ci0 then pass else fail)) &&
   l2Ok (l2Mode t.l2) t.l2Bytes t.l2ScrubBytes t.persistenceReset &&
-  t.persistenceReset && postOk t.postParity t.rounds
+  t.persistenceReset && postOk t.postParity t.rounds && runsOk t
+
+/-- `ProbeSet`: n0−1, n0−2, n0−3, n0−4, n0−8, n0−15, n0+1, 1, 3, 17, 1023
+and 4097, positive values only, first occurrences, in that order. -/
+def probeSet (n0 : Int) : List Int :=
+  ([n0 - 1, n0 - 2, n0 - 3, n0 - 4, n0 - 8, n0 - 15, n0 + 1, 1, 3, 17, 1023, 4097].filter (0 < ·)).foldl
+    (fun acc v => if acc.contains v then acc else acc ++ [v]) []
+
+/-- `violates`: n breaks some stated assumption. -/
+def violates (as : List (String × Int)) (n : Int) : Bool :=
+  as.any fun (_, m) => 0 < m && n % m != 0
+
+/-- `AssumptionsVerdict`: PASS iff every failing probe of each artifact
+violates an assumption that artifact's own contract states. -/
+def asmVerdict (r : Receipt) (bf cf : List Int) : String :=
+  if bf.all (violates r.baseline.launch.assumes) && cf.all (violates r.candidate.launch.assumes)
+  then pass else fail
+
+/-- `isSubsequence`. -/
+def isSubseq : List Int → List Int → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys => if x == y then isSubseq xs ys else isSubseq (x :: xs) ys
+
+def maxInt64 : Int := 9223372036854775807
+
+/-- `(*AssumptionsCheck).validate`. -/
+def AssumptionsCheck.ok (a : AssumptionsCheck) (r : Receipt) : Bool :=
+  a.method == "probe_parity_v1" &&
+  (match r.correctness with | some c => a.n0 == c.n | none => false) &&
+  0 < a.n0 && a.n0 < maxInt64 &&
+  a.probes == probeSet a.n0 &&
+  isSubseq a.baseFailing a.probes && isSubseq a.candFailing a.probes &&
+  verdictValid a.verdict && !hasHostPath a.detail &&
+  a.verdict == asmVerdict r a.baseFailing a.candFailing
 
 def EndToEnd.ok (e : EndToEnd) : Bool :=
   !blank e.workload &&
@@ -199,7 +286,13 @@ def sectionsAgree (r : Receipt) : Bool :=
    | some t, some v => v == t.verdict
    | some _, none => false  -- timing without paired-timing
    | none, some _ => false  -- paired-timing without timing
-   | none, none => true)
+   | none, none => true) &&
+  (match r.assumptionsCheck, checkVerdict r.checks "shape-assumptions" with
+   | some a, some v => v == a.verdict
+   | some _, none => false  -- assumptions_check without shape-assumptions
+   | none, some _ => false  -- shape-assumptions without assumptions_check
+   | none, none =>          -- gate version 3 needs the check
+     !(r.timing.any (!·.runs.isEmpty)))
 
 def scopeAgrees (r : Receipt) : Bool :=
   (r.scope != "isolated_kernel" || r.endToEnd.isNone) &&
@@ -219,6 +312,7 @@ def completePass (r : Receipt) : Bool :=
   (match r.timing with
    | some t => t.verdict == pass && F64.le t.threshold t.ci0
    | none => false) &&
+  (match r.assumptionsCheck with | some a => a.verdict == pass | none => true) &&
   (r.scope != "end_to_end" ||
     match r.endToEnd with | some e => e.verdict == pass | none => false)
 
@@ -231,6 +325,7 @@ def valid (r : Receipt) (createdAtOK : Bool) : Bool :=
   !r.checks.isEmpty && r.checks.all Check.ok && namesDistinct r.checks &&
   (match r.correctness with | some c => c.ok | none => true) &&
   (match r.timing with | some t => t.ok | none => true) &&
+  (match r.assumptionsCheck with | some a => a.ok r | none => true) &&
   sectionsAgree r && scopeAgrees r && assumptionsHold r &&
   (match r.endToEnd with | some e => e.ok | none => true) &&
   (match r.nvidia with | some nv => nv.ok r.verdict | none => true) &&

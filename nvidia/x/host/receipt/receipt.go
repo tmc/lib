@@ -29,9 +29,14 @@ const (
 	L2Warm    = "warm"
 	L2Flushed = "flushed"
 
-	CheckStaticContract = "static-contract"
-	CheckDeviceParity   = "device-parity"
-	CheckPairedTiming   = "paired-timing"
+	CheckStaticContract   = "static-contract"
+	CheckDeviceParity     = "device-parity"
+	CheckShapeAssumptions = "shape-assumptions"
+	CheckPairedTiming     = "paired-timing"
+
+	// ProbeParityV1 is the [AssumptionsCheck] method that runs device
+	// parity for each artifact at every n in [ProbeSet].
+	ProbeParityV1 = "probe_parity_v1"
 )
 
 // A Verdict is the pass/fail outcome of a gate or receipt.
@@ -114,24 +119,87 @@ type Receipt struct {
 	Correctness     *Correctness `json:"correctness,omitempty"`
 	Parity          *Parity      `json:"parity,omitempty"`
 	Timing          *Timing      `json:"timing,omitempty"`
-	Quality         *Quality     `json:"quality,omitempty"`
-	EndToEnd        *EndToEnd    `json:"end_to_end,omitempty"`
-	Extensions      Extensions   `json:"extensions,omitzero"`
+	// AssumptionsCheck is the evidence for the shape assumptions the launch
+	// contracts state; see [CheckShapeAssumptions].
+	AssumptionsCheck *AssumptionsCheck `json:"assumptions_check,omitempty"`
+	Quality          *Quality          `json:"quality,omitempty"`
+	EndToEnd         *EndToEnd         `json:"end_to_end,omitempty"`
+	Extensions       Extensions        `json:"extensions,omitzero"`
 }
 
 // StatusNote returns a concise qualification of the receipt's verdict scope.
-// When Verdict is [Pass] and EndToEnd is nil, it returns
-// "faster in isolation (warm L2), not verified end to end", naming the
-// timing section's L2 mode. It assumes r is valid: a PASS receipt has a
-// timing section, and a nil one reads as warm.
+// When Verdict is [Pass] and EndToEnd is nil, it states the speedup and
+// what it rests on: for gate version 3,
+//
+//	faster in isolation (flushed L2), 3 runs, medians 1.0452–1.0470, worst CI [1.0436, 1.0464], not verified end to end
+//
+// and for gate version 2, which measured one run,
+//
+//	faster in isolation (warm L2, 1 run; between-run spread not measured), not verified end to end
+//
+// It assumes r is valid: a PASS receipt has a timing section, and a nil
+// one reads as warm.
 func (r *Receipt) StatusNote() string {
-	if r == nil || r.Verdict != Pass {
-		return "rejected"
+	return r.statusNoteKey().render(r)
+}
+
+// A noteKey is what a status note says, without its numbers: the note's
+// kind and, for a speedup, the L2 mode and the number of runs (0 for a
+// gate-version-2 section). The Lean model's Note is the same key.
+//
+// Kinds "quality_unverified" and a "faster" key with proxy set come only
+// from a receipt with a quality section, which the Lean model does not
+// cover.
+type noteKey struct {
+	kind  string // "", "rejected", "faster", "end_to_end", "unverified_static", "unverified" or "quality_unverified"
+	mode  string
+	runs  int
+	proxy string // for "faster": the proxy quality metric the speedup rests on
+}
+
+func (k noteKey) String() string {
+	if k.kind == "faster" {
+		if k.proxy != "" {
+			return fmt.Sprintf("faster %s %d proxy %s", k.mode, k.runs, k.proxy)
+		}
+		return fmt.Sprintf("faster %s %d", k.mode, k.runs)
 	}
-	if r.EndToEnd == nil {
-		return fmt.Sprintf("faster in isolation (%s L2), not verified end to end", r.Timing.L2Mode())
+	return k.kind
+}
+
+func (r *Receipt) statusNoteKey() noteKey {
+	switch {
+	case r == nil || r.Verdict != Pass:
+		return noteKey{kind: "rejected"}
+	case r.EndToEnd != nil:
+		return noteKey{kind: "end_to_end"}
 	}
-	return "verified end to end"
+	k := noteKey{kind: "faster", mode: r.Timing.L2Mode()}
+	if r.Timing.GateVersion() >= 3 {
+		k.runs = len(r.Timing.Runs)
+	}
+	return k
+}
+
+// render formats k for r, adding the numbers a speedup note carries.
+func (k noteKey) render(r *Receipt) string {
+	switch k.kind {
+	case "faster":
+		note := "faster in isolation " + r.Timing.speedupBasis() + ", not verified end to end"
+		if k.proxy != "" {
+			note += "; quality " + QualityProxyOnly + " (" + k.proxy + ")"
+		}
+		return note
+	case "quality_unverified":
+		return "quality unverified"
+	case "end_to_end":
+		return "verified end to end"
+	case "unverified_static":
+		return "timing unverified (static)"
+	case "unverified":
+		return "timing unverified"
+	}
+	return k.kind
 }
 
 // MarshalIndent encodes r as pretty-printed UTF-8 JSON with a trailing newline
@@ -199,6 +267,118 @@ func (r *Receipt) Assumptions() []string {
 	for _, a := range append(slices.Clone(r.Baseline.Launch.Assumes), r.Candidate.Launch.Assumes...) {
 		if s := a.String(); !slices.Contains(out, s) {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// An AssumptionsCheck records which shape assumptions each artifact actually
+// needs. For the tested n0, method [ProbeParityV1] runs device parity for each
+// artifact at every n in [ProbeSet](n0), whatever its launch contract states,
+// and records the probes it failed. The check passes when every failing probe
+// violates an assumption stated in that artifact's own launch contract: a
+// kernel may rely on n % 16 == 0 only if its contract says so.
+type AssumptionsCheck struct {
+	Method  string             `json:"method"`
+	N0      int64              `json:"n0"`
+	Probes  []int64            `json:"probes"`
+	Results AssumptionsResults `json:"results"`
+	Verdict Verdict            `json:"verdict"`
+	Detail  string             `json:"detail,omitempty"`
+}
+
+// AssumptionsResults holds each artifact's [ProbeResult].
+type AssumptionsResults struct {
+	Baseline  ProbeResult `json:"baseline"`
+	Candidate ProbeResult `json:"candidate"`
+}
+
+// A ProbeResult lists the probes at which one artifact failed device parity,
+// in probe order.
+type ProbeResult struct {
+	Failing []int64 `json:"failing"`
+}
+
+// probeOffsets are the [ProbeSet] values relative to n0 (rel) or absolute.
+var probeOffsets = []struct {
+	rel bool
+	v   int64
+}{
+	{true, -1}, {true, -2}, {true, -3}, {true, -4}, {true, -8}, {true, -15}, {true, 1},
+	{false, 1}, {false, 3}, {false, 17}, {false, 1023}, {false, 4097},
+}
+
+// ProbeSet returns the [ProbeParityV1] probes for a tested n0: n0−1, n0−2,
+// n0−3, n0−4, n0−8, n0−15, n0+1, 1, 3, 17, 1023 and 4097, keeping positive
+// values only, without duplicates, in that order. n0 must be positive and
+// below [math.MaxInt64].
+func ProbeSet(n0 int64) []int64 {
+	var out []int64
+	for _, p := range probeOffsets {
+		v := p.v
+		if p.rel {
+			v += n0
+		}
+		if v > 0 && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// violates reports whether n breaks some assumption in as.
+func violates(as []ShapeAssumption, n int64) bool {
+	for _, a := range as {
+		if a.MultipleOf > 0 && n%a.MultipleOf != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// AssumptionsVerdict applies the [ProbeParityV1] rule to res under r's launch
+// contracts: [Pass] when every failing probe of each artifact violates an
+// assumption that artifact's contract states, and otherwise [Fail] with a
+// detail naming the first unstated one.
+func AssumptionsVerdict(r *Receipt, res AssumptionsResults) (Verdict, string) {
+	for _, s := range []struct {
+		role    string
+		assumes []ShapeAssumption
+		failing []int64
+	}{
+		{"baseline", r.Baseline.Launch.Assumes, res.Baseline.Failing},
+		{"candidate", r.Candidate.Launch.Assumes, res.Candidate.Failing},
+	} {
+		for _, n := range s.failing {
+			if !violates(s.assumes, n) {
+				return Fail, fmt.Sprintf("unstated assumption: %s fails at n=%d", s.role, n)
+			}
+		}
+	}
+	return Pass, ""
+}
+
+// UnrequiredAssumptions lists, for information, each stated assumption that
+// no failing probe of its artifact violates: the contract narrows the claim
+// more than the probes showed was needed. It returns nil when r has no
+// [AssumptionsCheck].
+func (r *Receipt) UnrequiredAssumptions() []string {
+	if r.AssumptionsCheck == nil {
+		return nil
+	}
+	var out []string
+	for _, s := range []struct {
+		role    string
+		assumes []ShapeAssumption
+		failing []int64
+	}{
+		{"baseline", r.Baseline.Launch.Assumes, r.AssumptionsCheck.Results.Baseline.Failing},
+		{"candidate", r.Candidate.Launch.Assumes, r.AssumptionsCheck.Results.Candidate.Failing},
+	} {
+		for _, a := range s.assumes {
+			if !slices.ContainsFunc(s.failing, func(n int64) bool { return violates([]ShapeAssumption{a}, n) }) {
+				out = append(out, fmt.Sprintf("%s: %s stated but not required (informational)", s.role, a))
+			}
 		}
 	}
 	return out
@@ -395,8 +575,81 @@ type Timing struct {
 	L2ScrubBytes       int64       `json:"l2_scrub_bytes,omitempty"`
 	PersistenceReset   bool        `json:"persistence_reset,omitempty"`
 	PostParity         *PostParity `json:"post_parity,omitempty"`
-	Verdict            Verdict     `json:"verdict"`
-	Detail             string      `json:"detail,omitempty"`
+	// Runs, in gate version 3, are the independent runs the top-level
+	// numbers summarize; see [Timing.GateVersion]. BetweenRun is their
+	// spread.
+	Runs       []TimingRun `json:"runs,omitempty"`
+	BetweenRun *BetweenRun `json:"between_run,omitempty"`
+	Verdict    Verdict     `json:"verdict"`
+	Detail     string      `json:"detail,omitempty"`
+}
+
+// A TimingRun is one independent paired-timing run: a separate process with
+// a fresh device context, its own warmup, and its own interleaving and
+// bootstrap seed from [RunSeeds].
+type TimingRun struct {
+	// Seed is a full 64-bit draw, so it is a decimal string in JSON: a
+	// number above 2^53 loses precision in many JSON readers.
+	Seed              uint64      `json:"seed,string"`
+	BaselineMedianUs  float64     `json:"baseline_median_us"`
+	CandidateMedianUs float64     `json:"candidate_median_us"`
+	MedianSpeedup     float64     `json:"median_speedup"`
+	CI95              [2]float64  `json:"ci95"`
+	PostParity        *PostParity `json:"post_parity"`
+}
+
+// BetweenRun summarizes the spread of run medians: R runs, the smallest and
+// largest median speedup, and Spread = MaxMedian/MinMedian − 1.
+type BetweenRun struct {
+	R         int     `json:"r"`
+	MinMedian float64 `json:"min_median"`
+	MaxMedian float64 `json:"max_median"`
+	Spread    float64 `json:"spread"`
+}
+
+// MinTimingRuns is the number of independent runs gate version 3 requires.
+const MinTimingRuns = 3
+
+// GateVersion returns 3 when t records independent runs and 2 otherwise.
+func (t *Timing) GateVersion() int {
+	if len(t.Runs) > 0 {
+		return 3
+	}
+	return 2
+}
+
+// RunSeeds returns the interleaving and bootstrap seeds of r independent
+// runs: draws 0..r−1 of [NewPCG](seed).
+func RunSeeds(seed uint64, r int) []uint64 {
+	rng := NewPCG(seed)
+	out := make([]uint64, r)
+	for i := range out {
+		out[i] = rng.Uint64()
+	}
+	return out
+}
+
+// WorstRun returns the index of the run with the smallest CI95 lower bound,
+// the first such run on a tie, or −1 when runs is empty.
+func WorstRun(runs []TimingRun) int {
+	w := -1
+	for i, r := range runs {
+		if w < 0 || r.CI95[0] < runs[w].CI95[0] {
+			w = i
+		}
+	}
+	return w
+}
+
+// SummarizeRuns returns the [BetweenRun] of runs, which must not be empty.
+func SummarizeRuns(runs []TimingRun) BetweenRun {
+	b := BetweenRun{R: len(runs), MinMedian: runs[0].MedianSpeedup, MaxMedian: runs[0].MedianSpeedup}
+	for _, r := range runs[1:] {
+		b.MinMedian = min(b.MinMedian, r.MedianSpeedup)
+		b.MaxMedian = max(b.MaxMedian, r.MedianSpeedup)
+	}
+	b.Spread = b.MaxMedian/b.MinMedian - 1
+	return b
 }
 
 // PostParity records the parity checks of timed candidate launches: Checked
@@ -406,6 +659,18 @@ type Timing struct {
 type PostParity struct {
 	Checked int `json:"checked"`
 	Passed  int `json:"passed"`
+}
+
+// speedupBasis describes what a speedup statement rests on: the L2 mode
+// and, in gate version 3, the runs, their medians and the worst run's
+// interval. A gate-version-2 section has one run and no spread.
+func (t *Timing) speedupBasis() string {
+	if t == nil || t.GateVersion() < 3 {
+		return fmt.Sprintf("(%s L2, 1 run; between-run spread not measured)", t.L2Mode())
+	}
+	b := SummarizeRuns(t.Runs)
+	return fmt.Sprintf("(%s L2), %d runs, medians %.4f–%.4f, worst CI [%.4f, %.4f]",
+		t.L2Mode(), b.R, b.MinMedian, b.MaxMedian, t.CI95[0], t.CI95[1])
 }
 
 // L2Mode returns t's L2 mode, [L2Warm] when t.L2 is empty or t is nil.
@@ -571,9 +836,11 @@ func ParityGateDigest(r *Receipt) (string, error) {
 // PairedTimingGateDigest returns the canonical definition digest for the
 // standard [CheckPairedTiming] gate parameterized by t.
 //
-// This is gate version 2: every timed launch is preceded by a persistence
-// reset, and randomly chosen timed candidate launches are parity-checked. A
-// flushed section adds its L2 parameters.
+// Gate version 2: every timed launch is preceded by a persistence reset,
+// and randomly chosen timed candidate launches are parity-checked. A flushed
+// section adds its L2 parameters. Gate version 3 (a section with runs) adds
+// the number of independent runs and the worst-run statistic; a version-2
+// digest is unchanged.
 func PairedTimingGateDigest(t Timing) string {
 	params := map[string]string{
 		"bootstrap_resamples": strconv.Itoa(t.BootstrapResamples),
@@ -593,8 +860,50 @@ func PairedTimingGateDigest(t Timing) string {
 		params["l2"] = L2Flushed
 		params["l2_scrub"] = "before_each_timed_launch_at_least_2x_l2"
 	}
+	if t.GateVersion() == 3 {
+		params["gate_version"] = "3"
+		params["runs"] = strconv.Itoa(len(t.Runs))
+		params["run_seeds"] = "pcg_draws"
+		params["statistic"] = "worst_run_ci95_lower"
+	}
 	return GateDefinitionDigest(CheckPairedTiming, params)
 }
+
+// ShapeAssumptionsGateDigest returns the canonical definition digest for the
+// standard [CheckShapeAssumptions] gate parameterized by a: its method, n0 and
+// probe list, so the probe set cannot shrink without changing the digest.
+func ShapeAssumptionsGateDigest(a AssumptionsCheck) string {
+	probes := make([]string, len(a.Probes))
+	for i, p := range a.Probes {
+		probes[i] = strconv.FormatInt(p, 10)
+	}
+	return GateDefinitionDigest(CheckShapeAssumptions, map[string]string{
+		"method":       a.Method,
+		"n0":           strconv.FormatInt(a.N0, 10),
+		"probes":       strings.Join(probes, ","),
+		"input_guard":  fmt.Sprintf("0x%08x", ProbeInputGuardBits),
+		"output_guard": fmt.Sprintf("0x%08x", ProbeOutputGuardBits),
+		"guard_elems":  fmt.Sprintf("max(%d, elems_per_program)", ProbeGuardMinElems),
+	})
+}
+
+// MaxSeed is the largest seed a producer writes: 2^53 − 1, the largest
+// integer every JSON reader that parses numbers as float64 holds exactly.
+// Validate accepts larger seeds in receipts already written.
+const MaxSeed = 1<<53 - 1
+
+// Probe guards of the probe_parity_v1 method. Each input buffer carries a
+// tail of guard elements holding ProbeInputGuardBits after its n elements,
+// so a load past the end reads fixed bytes; out carries a tail of
+// ProbeOutputGuardBits (the NaN prefill), which must survive the launch.
+// The tails are max(ProbeGuardMinElems, elems_per_program) elements long.
+// All three join the shape-assumptions definition digest, so a verifier
+// that guards differently disagrees on the digest.
+const (
+	ProbeInputGuardBits  = 0x7fa5a5a5 // a quiet NaN payload no input generator produces
+	ProbeOutputGuardBits = 0x7fc00000
+	ProbeGuardMinElems   = 1024
+)
 
 // ExpectedCheckDigest returns the expected definition digest for a standard
 // check name given the parameters recorded in r, or ("", false) for custom
@@ -619,6 +928,11 @@ func ExpectedCheckDigest(r *Receipt, checkName string) (string, bool) {
 			return "", false
 		}
 		return DeviceParityGateDigest(*r.Correctness), true
+	case CheckShapeAssumptions:
+		if r.AssumptionsCheck == nil {
+			return "", false
+		}
+		return ShapeAssumptionsGateDigest(*r.AssumptionsCheck), true
 	case CheckPairedTiming:
 		if r.Timing == nil {
 			return "", false

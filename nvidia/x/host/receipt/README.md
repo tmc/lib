@@ -19,10 +19,13 @@ When `verdict` is `"PASS"` and `end_to_end` is absent (`scope` is
 `"isolated_kernel"`), `Receipt.StatusNote()` reports:
 
 ```text
-faster in isolation (warm L2), not verified end to end
+faster in isolation (warm L2), 3 runs, medians 1.0452–1.0470, worst CI [1.0436, 1.0464], not verified end to end
 ```
 
-naming the timing section's L2 mode (`warm` or `flushed`).
+naming the timing section's L2 mode (`warm` or `flushed`) and the
+independent runs behind it. A gate-version-2 receipt, timed in one run,
+reports `faster in isolation (warm L2, 1 run; between-run spread not
+measured), not verified end to end`.
 
 What `cudabin verify` asserts, including when it may repeat that statement
 (only after re-timing), is specified in [VERIFY.md](VERIFY.md). The Lean
@@ -192,6 +195,11 @@ anywhere in string fields.
   - `checks`: a `timing` section MUST be backed by a `paired-timing` check,
     a `correctness` section by a `device-parity` check, and a `quality`
     section by a `paired-quality` check, and vice versa.
+  - `checks[].tool` and `checks[].tool_sha256` name the producer and the
+    digest of its executable (`ToolDigest`). They are the producer's word,
+    not evidence: `verify` reports each recorded digest beside its own in an
+    `info:` line and never checks it, so no outcome, status or note depends
+    on it.
   - `scope`: `"isolated_kernel"` (`end_to_end` MUST be omitted) or
     `"end_to_end"` (`end_to_end` MUST be present).
 - **`baseline` and `candidate` (`KernelArtifact`):**
@@ -259,8 +267,15 @@ only when the map is empty). Standard gate parameter maps:
    `gate_version="2"`, `persistence_reset="before_each_timed_launch"`,
    `post_parity="random_timed_candidate_launches"`. A flushed timing section
    adds `l2="flushed"` and
-   `l2_scrub="before_each_timed_launch_at_least_2x_l2"`.
-4. **`paired-quality`**: `bootstrap_resamples`, `eval_digest`, `k` (only for
+   `l2_scrub="before_each_timed_launch_at_least_2x_l2"`. A gate-version-3
+   section (with `runs`) sets `gate_version="3"`,
+   `statistic="worst_run_ci95_lower"`, and adds `runs` (the run count) and
+   `run_seeds="pcg_draws"`.
+4. **`shape-assumptions`**: `method="probe_parity_v1"`, `n0` (base-10
+   integer), `probes` (the probe sizes, base 10, comma-separated, in order),
+   `input_guard="0x7fa5a5a5"`, `output_guard="0x7fc00000"` and
+   `guard_elems="max(1024, elems_per_program)"` (the probe guard tails).
+5. **`paired-quality`**: `bootstrap_resamples`, `eval_digest`, `k` (only for
    `recall_at_k`), `max_drop` (`%g` shortest decimal), `max_item_drop`
    (`%g`, only when set), `metric`, `min_base_mean` (`%g`, only when set),
    `min_n`, `n`, `pcg_stream="0x9e3779b97f4a7c15"`,
@@ -341,14 +356,25 @@ bound's looseness. A certified element passes iff
    (indices `50` and `1949` for `B = 2000`).
 3. **Decision rule:** Timing passes (`"PASS"`) iff `ci95[0] >= threshold` (with
    self-consistency invariant `ci95[0] <= median_speedup <= ci95[1]`).
+   In gate version 3 steps 1–2 run R ≥ 3 times, each in its own process,
+   with order seed `RunSeeds(seed, R)[i]` for run `i`; the top-level
+   numbers are the worst run's (smallest `ci95[0]`, first on a tie), so
+   timing passes iff every run's `ci95[0] >= threshold`. See VERIFY.md,
+   "Independent runs".
+   Before timing, the `shape-assumptions` check runs bit-exact parity of
+   both kernels at each probe size and fails if a kernel fails at a size its
+   own contract's `assumes` does not exclude (VERIFY.md, "Shape
+   assumptions").
 4. **Re-verification rule (`Verify` / `cudabin verify`):**
    - Exact fields (`baseline.sha256`, `candidate.sha256`, `receipt.validate`,
      `definition_digest`s, static ELF `.nv.info` counts, and 6-clause SASS
      contract facts) MUST match byte-for-byte / value-for-value.
-   - Re-measured paired timing MUST **reproduce the verdict**
-     (`observed.ci95[0] >= recorded.threshold` agrees with `recorded.verdict`),
-     not identical raw microsecond medians, re-timed in the recorded L2 mode
-     with persistence reset.
+   - Re-measured paired timing MUST **reproduce the verdict** (every
+     observed run's `ci95[0] >= recorded.threshold` agrees with
+     `recorded.verdict`), not identical raw microsecond medians, re-timed in
+     the recorded L2 mode with persistence reset and, for gate version 3, in
+     at least 3 independent runs.
+   - Re-run probes MUST fail at exactly the recorded probe sizes.
    - A verify that did not re-time (`-static`) asserts nothing about timing:
      it reports `timing unverified (static)`, never a speedup. No digest
      covers the timing numbers, so a consistently forged timing section
@@ -526,9 +552,13 @@ gpu-lock cudabin receipt \
   -base baseline/tutorial.cubin.hex -base-launch baseline/tutorial.launch \
   -cand candidates/b128_w4_a16.cubin.hex -cand-launch candidates/b128_w4_a16.launch \
   -out triton-vecadd-b128_w4_a16.receipt.json
-#    Add -l2 flushed to scrub L2 before every timed launch (default: warm).
+#    Add -l2 flushed to scrub L2 before every timed launch (default: warm),
+#    -runs R for R >= 3 independent timing runs (default 3), and
+#    -assume-n-multiple K when both kernels need n % K == 0.
 
-# 2. Re-verify all static, numerical parity, and paired-timing gates on a GPU host:
+# 2. Re-verify all static, numerical parity, shape-assumptions, and
+#    paired-timing gates on a GPU host (-timing-runs R overrides the recorded
+#    number of runs, R >= 3):
 gpu-lock cudabin verify triton-vecadd-b128_w4_a16.receipt.json
 
 # 3. Verify SHA-256 digests, schema/statistical invariants, ELF .nv.info, and

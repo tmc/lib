@@ -103,6 +103,25 @@ structure Correctness where
 structure PostParity where
   checked : Int
   passed : Int
+  deriving Repr, Inhabited, DecidableEq
+
+/-- `TimingRun`: one independent run of a gate-version-3 timing section. -/
+structure TimingRun where
+  seed : Int
+  baselineMedianUs : F64
+  candidateMedianUs : F64
+  medianSpeedup : F64
+  ci0 : F64
+  ci1 : F64
+  postParity : Option PostParity
+  deriving Repr, Inhabited
+
+/-- `BetweenRun`: the spread of run medians. -/
+structure BetweenRun where
+  r : Int
+  minMedian : F64
+  maxMedian : F64
+  spread : F64
   deriving Repr, Inhabited
 
 structure Timing where
@@ -125,6 +144,26 @@ structure Timing where
   l2ScrubBytes : Int
   persistenceReset : Bool
   postParity : Option PostParity
+  /-- Gate version 3: the independent runs; empty in version 2. -/
+  runs : List TimingRun
+  betweenRun : Option BetweenRun
+  /-- Arithmetic the model takes from Go, as it takes SHA-256: every run's
+  seed is draw i of `NewPCG(seed)` (`RunSeeds`), and `between_run.spread`
+  equals `max/min − 1` computed in float64. Both are `true` for a version-2
+  section. -/
+  seedsDerived : Bool
+  spreadExact : Bool
+  verdict : String
+  detail : String
+  deriving Repr, Inhabited
+
+/-- `AssumptionsCheck`: which probes each artifact failed. -/
+structure AssumptionsCheck where
+  method : String
+  n0 : Int
+  probes : List Int
+  baseFailing : List Int
+  candFailing : List Int
   verdict : String
   detail : String
   deriving Repr, Inhabited
@@ -176,6 +215,7 @@ structure Receipt where
   checks : List Check
   correctness : Option Correctness
   timing : Option Timing
+  assumptionsCheck : Option AssumptionsCheck
   endToEnd : Option EndToEnd
   nvidia : Option NVIDIAExt
   deriving Repr, Inhabited
@@ -196,6 +236,7 @@ structure GateDigests where
   static : String
   parity : String
   timing : String
+  assumptions : String
   deriving Repr, Inhabited
 
 /-- What a runner returns for one check. `err` covers both a Go error and a
@@ -221,6 +262,12 @@ structure CorrObs where
   maxAbsDiff : F64
   deriving Repr, Inhabited
 
+/-- One run of a re-timing: its CI lower bound and post-timing parity. -/
+structure RunObs where
+  ci0 : F64
+  postParity : Option PostParity
+  deriving Repr, Inhabited
+
 structure TimObs where
   ci0 : F64
   l2 : String
@@ -228,6 +275,14 @@ structure TimObs where
   l2ScrubBytes : Int
   persistenceReset : Bool
   postParity : Option PostParity
+  /-- The re-timing's independent runs; empty for a single run. -/
+  runs : List RunObs
+  deriving Repr, Inhabited
+
+/-- The probes each artifact failed when this verify re-ran them. -/
+structure AsmObs where
+  baseFailing : List Int
+  candFailing : List Int
   deriving Repr, Inhabited
 
 structure Inputs where
@@ -241,6 +296,7 @@ structure Inputs where
   static : Run StaticObs
   parity : Run CorrObs
   timing : Run TimObs
+  assumptions : Run AsmObs
   deriving Repr, Inhabited
 
 end ReceiptModel

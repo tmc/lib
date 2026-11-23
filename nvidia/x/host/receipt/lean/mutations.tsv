@@ -6,13 +6,29 @@ L4-ignore-missing-device	ReceiptModel/Validate.lean	  !blank t.deviceName && !bl
 L5-timing-check-without-section	ReceiptModel/Validate.lean	   | none, some _ => false  -- paired-timing without timing	   | none, some _ => true  -- paired-timing without timing
 L6-accept-bad-pre	ReceiptModel/Verify.lean	  if !allAgree pre then	  if false then
 L7-verdict-rule-median	ReceiptModel/Validate.lean	  (t.verdict == (if F64.le t.threshold t.ci0 then pass else fail))	  (t.verdict == (if F64.le t.threshold t.medianSpeedup then pass else fail))
-L8-note-speedup-when-skipped	ReceiptModel/Verify.lean	    if r.verdict != pass then .rejected else .unverifiedStatic	    if r.verdict != pass then .rejected else .faster (timingMode r)
+L8-note-speedup-when-skipped	ReceiptModel/Verify.lean	| .skipped => .unverifiedStatic	| .skipped => .faster (timingMode r) 0
 L9-timing-section-without-check	ReceiptModel/Validate.lean	   | some _, none => false  -- timing without paired-timing	   | some _, none => true  -- timing without paired-timing
 L10-drop-assumption-check	ReceiptModel/Validate.lean	assumptionsHold r &&	true &&
 L11-l2-mode-ignored	ReceiptModel/Verify.lean	     ("timing.l2", l2Mode o.l2 == l2Mode t.l2 &&	     ("timing.l2", true &&
 L12-flushed-scrub-unchecked	ReceiptModel/Validate.lean	0 < l2Bytes && 2 * l2Bytes ≤ scrub && reset	0 < l2Bytes && reset
-L13-note-unqualified	ReceiptModel/Verify.lean	else if r.endToEnd.isNone then .faster (timingMode r)	else if r.endToEnd.isNone then .faster "warm"
+L13-note-unqualified	ReceiptModel/Verify.lean	if r.endToEnd.isNone then .faster (timingMode r)	if r.endToEnd.isNone then .faster "warm"
 L14-reset-unchecked	ReceiptModel/Verify.lean	     ("timing.persistence_reset", o.persistenceReset),	     ("timing.persistence_reset", true),
 L15-post-parity-ignores-passed	ReceiptModel/Validate.lean	0 < q.checked && q.checked ≤ rounds && q.passed == q.checked	0 < q.checked && q.checked ≤ rounds
-L16-retiming-post-parity-ignored	ReceiptModel/Verify.lean	("timing.post_parity", postObsOk o.postParity)]	("timing.post_parity", true)]
+L16-retiming-post-parity-ignored	ReceiptModel/Verify.lean	("timing.post_parity", postObsOk o)]	("timing.post_parity", true)]
 L17-reset-not-required	ReceiptModel/Validate.lean	  t.persistenceReset && postOk t.postParity t.rounds	  postOk t.postParity t.rounds
+L18-worst-takes-max	ReceiptModel/Validate.lean	| x :: xs => some (xs.foldl (fun w y => if F64.lt y.ci0 w.ci0 then y else w) x)	| x :: xs => some (xs.foldl (fun w y => if F64.lt w.ci0 y.ci0 then y else w) x)
+L19-worst-is-first-run	ReceiptModel/Validate.lean	| x :: xs => some (xs.foldl (fun w y => if F64.lt y.ci0 w.ci0 then y else w) x)	| x :: _ => some x
+L20-top-ci-not-worst	ReceiptModel/Validate.lean	F64.eq t.medianSpeedup w.medianSpeedup && F64.eq t.ci0 w.ci0 && F64.eq t.ci1 w.ci1 &&	F64.eq t.medianSpeedup w.medianSpeedup && F64.eq t.ci1 w.ci1 &&
+L21-two-runs	ReceiptModel/Validate.lean	else 3 ≤ t.runs.length && seedsDistinct	else 2 ≤ t.runs.length && seedsDistinct
+L22-seeds-not-distinct	ReceiptModel/Validate.lean	seedsDistinct t.runs && t.seedsDerived &&	t.seedsDerived &&
+L23-runs-unchecked	ReceiptModel/Validate.lean	t.runs.all (TimingRun.ok t.rounds) && topIsWorst t	topIsWorst t
+L24-probe-rule-union	ReceiptModel/Validate.lean	if bf.all (violates r.baseline.launch.assumes) &&	if bf.all (violates (r.baseline.launch.assumes ++ r.candidate.launch.assumes)) &&
+L25-probe-verdict-unchecked	ReceiptModel/Validate.lean	  a.verdict == asmVerdict r a.baseFailing a.candFailing	  true
+L26-probe-set-not-recomputed	ReceiptModel/Validate.lean	  a.probes == probeSet a.n0 &&	  true &&
+L27-v3-without-assumptions	ReceiptModel/Validate.lean	     !(r.timing.any (!·.runs.isEmpty)))	     true)
+L28-verify-checks-run-0-only	ReceiptModel/Verify.lean	if o.runs.isEmpty then F64.le thr o.ci0 else o.runs.all (F64.le thr ·.ci0)	match o.runs with | [] => F64.le thr o.ci0 | x :: _ => F64.le thr x.ci0
+L29-verify-run-count-unchecked	ReceiptModel/Verify.lean	[("timing.runs", decide (3 ≤ o.runs.length))]	[("timing.runs", true)]
+L30-verify-post-parity-one-run	ReceiptModel/Verify.lean	else o.runs.all (postObsOk1 ·.postParity)	else postObsOk1 o.postParity
+L31-verify-probe-results-unchecked	ReceiptModel/Verify.lean	("assumptions_check.results.candidate", o.candFailing == a.candFailing)	("assumptions_check.results.candidate", true)
+L32-assumptions-always-ran	ReceiptModel/Verify.lean	asm := status r.assumptionsCheck.isSome (listed r "shape-assumptions") s.asmRan	asm := status r.assumptionsCheck.isSome (listed r "shape-assumptions") true
+L33-static-line-when-not-run	ReceiptModel/Verify.lean	| .skipped => "assumptions unverified (static)"	| .skipped | .notRun => "assumptions unverified (static)"

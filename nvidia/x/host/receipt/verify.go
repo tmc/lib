@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // ErrSkipCheck is returned by a [Runner] method when running in a partial
@@ -27,6 +28,16 @@ type Runner interface {
 	RunStatic(ctx context.Context, r *Receipt, baseCubin, candCubin []byte) (*StaticObservation, error)
 	RunCorrectness(ctx context.Context, r *Receipt, baseCubin, candCubin []byte) (*Correctness, error)
 	RunTiming(ctx context.Context, r *Receipt, baseCubin, candCubin []byte) (*Timing, error)
+}
+
+// An AssumptionsRunner is a [Runner] that can also re-run the
+// [CheckShapeAssumptions] probes. RunAssumptions runs device parity for each
+// artifact at every probe in r.AssumptionsCheck.Probes and returns the
+// probes each failed. [Verify] treats a receipt listing the check, with a
+// runner that does not implement AssumptionsRunner, as a setup error.
+type AssumptionsRunner interface {
+	Runner
+	RunAssumptions(ctx context.Context, r *Receipt, baseCubin, candCubin []byte) (*AssumptionsResults, error)
 }
 
 // A FieldResult records whether one receipt field or check agreed during [Verify].
@@ -81,7 +92,13 @@ type VerifyReport struct {
 	Correctness ClaimStatus `json:"correctness,omitempty"`
 	Quality     ClaimStatus `json:"quality,omitempty"`
 	Assumptions []string    `json:"assumptions,omitempty"`
-	Skipped     []string    `json:"skipped,omitempty"`
+	// AssumptionsCheck is the status of the shape-assumptions claim: whether
+	// this verify re-ran the probes.
+	AssumptionsCheck ClaimStatus `json:"assumptions_check,omitempty"`
+	// Info lists informational lines that do not affect agreement, such as
+	// a stated assumption no probe needed.
+	Info    []string `json:"info,omitempty"`
+	Skipped []string `json:"skipped,omitempty"`
 	// For a receipt with a parity section: its claim scope statement, the
 	// derived claim assessment, one detection line per detection case,
 	// the blobs a full recompute lacked, and the cases a re-run did not
@@ -95,6 +112,12 @@ type VerifyReport struct {
 	// informational only.
 	EnvObserved map[string]*EnvObserved `json:"env_observed,omitempty"`
 	Fields      []FieldResult           `json:"fields"`
+	// Verifier is the program that ran this Verify, for the report only:
+	// nothing in the report depends on it or on the tool_sha256 a receipt
+	// records, which Info compares with it.
+	Verifier *ToolIdentity `json:"verifier,omitempty"`
+
+	noteKey noteKey // what StatusNote says, without its numbers
 }
 
 func (vr *VerifyReport) add(field string, agree bool, recorded, observed, detail string) {
@@ -131,8 +154,10 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 		Mode:        "full",
 		Verdict:     r.Verdict,
 		Assumptions: r.Assumptions(),
+		Verifier:    verifierIdentity(),
 	}
-	var corrRan, timRan, timSkipped, qualRan bool
+	var corrRan, timRan, timSkipped, qualRan, asmRan bool
+	var timInfo []string
 	pv := newParityVerify(r, runner)
 	defer func() {
 		// Statuses describe what an agreeing verify established; after a
@@ -147,8 +172,13 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 				rep.Correctness = pv.status()
 				rep.ClaimAssessment = pv.assessment(rep.Correctness)
 			}
+			rep.AssumptionsCheck = claimStatus(r.AssumptionsCheck != nil, asmRan)
+			rep.Info = append(assumptionsInfo(r, asmRan), timingInfo(r)...)
+			rep.Info = append(rep.Info, timInfo...)
+			rep.Info = append(rep.Info, toolInfo(r, rep.Verifier)...)
 		}
-		rep.StatusNote = statusNote(r, rep, timSkipped)
+		rep.noteKey = statusNoteKey(r, rep, timSkipped)
+		rep.StatusNote = rep.noteKey.render(r)
 		if pv != nil && rep.Agree && r.Verdict != Pass {
 			// A FAIL receipt never states a speedup; its note is the
 			// parity status.
@@ -287,6 +317,37 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 				}
 			}
 
+		case CheckShapeAssumptions:
+			ar, ok := runner.(AssumptionsRunner)
+			if !ok {
+				return nil, fmt.Errorf("unsupported check %q: runner cannot re-run probes", chk.Name)
+			}
+			obs, err := ar.RunAssumptions(ctx, r, baseCubin, candCubin)
+			if errors.Is(err, ErrSkipCheck) {
+				rep.Mode = "static"
+				rep.Skipped = append(rep.Skipped, chk.Name)
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("run %s: %w", chk.Name, err)
+			}
+			if obs == nil {
+				return nil, fmt.Errorf("run %s: nil probe results", chk.Name)
+			}
+			asmRan = true
+			// The verdict is recomputed from the observed failing probes
+			// under the recorded contracts; the runner's word is not taken.
+			obsVerdict, detail := AssumptionsVerdict(r, *obs)
+			rep.add("checks.shape-assumptions.verdict", obsVerdict == chk.Verdict, string(chk.Verdict), string(obsVerdict), detail)
+			if a := r.AssumptionsCheck; a != nil {
+				// For a bit_exact kernel, failing at a given n is deterministic,
+				// so the failing sets must match exactly.
+				rep.add("assumptions_check.results.baseline", slices.Equal(obs.Baseline.Failing, a.Results.Baseline.Failing),
+					fmt.Sprint(a.Results.Baseline.Failing), fmt.Sprint(obs.Baseline.Failing), "")
+				rep.add("assumptions_check.results.candidate", slices.Equal(obs.Candidate.Failing, a.Results.Candidate.Failing),
+					fmt.Sprint(a.Results.Candidate.Failing), fmt.Sprint(obs.Candidate.Failing), "")
+			}
+
 		case CheckPairedTiming:
 			obs, err := runner.RunTiming(ctx, r, baseCubin, candCubin)
 			if errors.Is(err, ErrSkipCheck) {
@@ -303,9 +364,10 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			}
 			timRan = true
 			// Timing reproduces the verdict (whether the re-measured 95% CI lower
-			// bound clears r.Timing.Threshold), not identical raw microsecond numbers.
+			// bound of every run clears r.Timing.Threshold), not identical raw
+			// microsecond numbers.
 			obsVerdict := Fail
-			if r.Timing != nil && obs.CI95[0] >= r.Timing.Threshold {
+			if r.Timing != nil && obsClears(obs, r.Timing.Threshold) {
 				obsVerdict = Pass
 			}
 			rep.add("checks.paired-timing.verdict", obsVerdict == chk.Verdict, string(chk.Verdict), string(obsVerdict), "")
@@ -331,14 +393,17 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 				rep.add("timing.persistence_reset", obs.PersistenceReset,
 					"", strconv.FormatBool(obs.PersistenceReset), "")
 				// Timed candidate launches must have been parity-checked
-				// during this re-timing, and all must have passed.
-				pp := obs.PostParity
-				ppOK := pp != nil && pp.Checked >= 1 && pp.Passed == pp.Checked
-				ppObs := "absent"
-				if pp != nil {
-					ppObs = fmt.Sprintf("%d/%d passed", pp.Passed, pp.Checked)
-				}
+				// during this re-timing, in every run, and all must have passed.
+				ppOK, ppObs := obsPostParity(obs)
 				rep.add("timing.post_parity", ppOK, "", ppObs, "")
+				// A gate-version-3 claim is re-timed in independent runs.
+				if r.Timing.GateVersion() == 3 {
+					rep.add("timing.runs", len(obs.Runs) >= MinTimingRuns,
+						strconv.Itoa(len(r.Timing.Runs)), strconv.Itoa(len(obs.Runs)), "")
+					if d := drift(r.Timing, obs); d != "" {
+						timInfo = append(timInfo, d)
+					}
+				}
 			}
 
 		case CheckPairedQuality:
@@ -381,6 +446,100 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 	return rep, nil
 }
 
+// obsClears reports whether the CI95 lower bound of every observed run, or
+// of the single run when there are no runs, is at least threshold. A NaN
+// bound clears nothing; picking the worst run instead would skip a NaN.
+func obsClears(obs *Timing, threshold float64) bool {
+	if len(obs.Runs) == 0 {
+		return obs.CI95[0] >= threshold
+	}
+	for _, r := range obs.Runs {
+		if !(r.CI95[0] >= threshold) {
+			return false
+		}
+	}
+	return true
+}
+
+// obsPostParity reports whether every run of a re-timing parity-checked at
+// least one timed candidate launch and all checked launches passed.
+func obsPostParity(obs *Timing) (bool, string) {
+	pps := []*PostParity{obs.PostParity}
+	if len(obs.Runs) > 0 {
+		pps = pps[:0]
+		for _, r := range obs.Runs {
+			pps = append(pps, r.PostParity)
+		}
+	}
+	ok := true
+	var parts []string
+	for _, pp := range pps {
+		if pp == nil {
+			ok = false
+			parts = append(parts, "absent")
+			continue
+		}
+		ok = ok && pp.Checked >= 1 && pp.Passed == pp.Checked
+		parts = append(parts, fmt.Sprintf("%d/%d passed", pp.Passed, pp.Checked))
+	}
+	return ok, strings.Join(parts, ", ")
+}
+
+// drift reports, for information, re-timed run medians outside the
+// recorded range widened by the recorded spread on each side. The verifying
+// machine may differ, so drift is not a disagreement: the claim reproduced
+// is the verdict.
+func drift(rec, obs *Timing) string {
+	if rec.BetweenRun == nil || len(obs.Runs) == 0 {
+		return ""
+	}
+	b, o := *rec.BetweenRun, SummarizeRuns(obs.Runs)
+	lo, hi := b.MinMedian*(1-b.Spread), b.MaxMedian*(1+b.Spread)
+	if o.MinMedian >= lo && o.MaxMedian <= hi {
+		return ""
+	}
+	return fmt.Sprintf("drift: verify medians %.4f–%.4f outside recorded range %.4f–%.4f", o.MinMedian, o.MaxMedian, b.MinMedian, b.MaxMedian)
+}
+
+// timingInfo flags recorded runs whose results are bitwise identical under
+// different seeds: they were not independent.
+func timingInfo(r *Receipt) []string {
+	if r.Timing == nil {
+		return nil
+	}
+	runs := r.Timing.Runs
+	for i := range runs {
+		for j := range i {
+			a, b := runs[i], runs[j]
+			a.Seed, b.Seed = 0, 0
+			if a.BaselineMedianUs == b.BaselineMedianUs && a.CandidateMedianUs == b.CandidateMedianUs &&
+				a.MedianSpeedup == b.MedianSpeedup && a.CI95 == b.CI95 {
+				return []string{fmt.Sprintf("runs identical: not independent (runs[%d] and runs[%d])", j, i)}
+			}
+		}
+	}
+	return nil
+}
+
+// assumptionsInfo returns the informational assumption lines for r: that
+// the probes were listed but not re-run (static mode), and each stated
+// assumption no failing probe needed; or, when the contracts state
+// assumptions and r has no shape-assumptions section (gate version 2),
+// that they were stated only.
+func assumptionsInfo(r *Receipt, ran bool) []string {
+	if r.AssumptionsCheck != nil {
+		var info []string
+		if !ran && slices.ContainsFunc(r.Checks, func(c Check) bool { return c.Name == CheckShapeAssumptions }) {
+			info = append(info, "assumptions unverified (static)")
+		}
+		return append(info, r.UnrequiredAssumptions()...)
+	}
+	if len(r.Assumptions()) > 0 {
+		return []string{"assumptions stated, not checked"}
+	}
+	return nil
+}
+
 func claimStatus(present, ran bool) ClaimStatus {
 	switch {
 	case !present:
@@ -394,26 +553,27 @@ func claimStatus(present, ran bool) ClaimStatus {
 
 // statusNote returns the qualification printed after an agreeing verify. Only
 // a reproduced timing claim on a PASS receipt yields a speedup statement.
-func statusNote(r *Receipt, rep *VerifyReport, timSkipped bool) string {
+func statusNoteKey(r *Receipt, rep *VerifyReport, timSkipped bool) noteKey {
 	switch {
 	case !rep.Agree:
-		return ""
+		return noteKey{}
 	case r.Verdict != Pass:
-		return "rejected"
+		return noteKey{kind: "rejected"}
 	case rep.Timing == ClaimReproduced:
 		// A speedup bought with an unverified quality cost is not stated.
 		if r.Quality != nil && rep.Quality != ClaimReproduced {
-			return "quality unverified"
+			return noteKey{kind: "quality_unverified"}
 		}
-		if r.Quality != nil && r.Quality.Metric.Proxy() {
+		k := r.statusNoteKey()
+		if k.kind == "faster" && r.Quality != nil && r.Quality.Metric.Proxy() {
 			// A proxy-only quality cost is stated as one.
-			return r.StatusNote() + "; quality " + QualityProxyOnly + " (" + string(r.Quality.Metric) + ")"
+			k.proxy = string(r.Quality.Metric)
 		}
-		return r.StatusNote()
+		return k
 	case timSkipped:
-		return "timing unverified (static)"
+		return noteKey{kind: "unverified_static"}
 	default:
-		return "timing unverified"
+		return noteKey{kind: "unverified"}
 	}
 }
 

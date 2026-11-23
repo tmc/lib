@@ -103,14 +103,14 @@ func Example() {
 	}
 	fmt.Println(parsed.Format, parsed.Verdict, parsed.StatusNote())
 	// Output:
-	// kernelreceipt/v0 PASS faster in isolation (warm L2), not verified end to end
+	// kernelreceipt/v0 PASS faster in isolation (warm L2, 1 run; between-run spread not measured), not verified end to end
 }
 
 func ExampleReceipt_StatusNote() {
 	r := &receipt.Receipt{Verdict: receipt.Pass, Timing: &receipt.Timing{L2: receipt.L2Flushed}}
 	fmt.Println(r.StatusNote())
 	// Output:
-	// faster in isolation (flushed L2), not verified end to end
+	// faster in isolation (flushed L2, 1 run; between-run spread not measured), not verified end to end
 }
 
 func ExampleGridRule_GridDims() {

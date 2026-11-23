@@ -53,6 +53,7 @@ type tieCase struct {
 	static     tieRun
 	parity     tieRun
 	timing     tieRun
+	asm        tieRun
 }
 
 // A tieRun is what the fake runner returns for one check.
@@ -72,6 +73,15 @@ type tieRun struct {
 	l2Bytes, scrub   int64
 	persistenceReset bool
 	postParity       *receipt.PostParity
+	// runs are the re-timing's independent runs; empty for one run.
+	runs []tieTimingRun
+	// The re-run probes' failing lists.
+	baseFailing, candFailing []int64
+}
+
+type tieTimingRun struct {
+	ci0        float64
+	postParity *receipt.PostParity
 }
 
 type tieRunner struct{ c *tieCase }
@@ -128,10 +138,33 @@ func (tr tieRunner) RunTiming(_ context.Context, _ *receipt.Receipt, _, _ []byte
 		}
 		return nil, errTie
 	}
-	return &receipt.Timing{
+	t := &receipt.Timing{
 		CI95: [2]float64{run.ci0, run.ci0 + 0.01},
 		L2:   run.l2, L2Bytes: run.l2Bytes, L2ScrubBytes: run.scrub, PersistenceReset: run.persistenceReset,
 		PostParity: run.postParity,
+	}
+	for _, x := range run.runs {
+		t.Runs = append(t.Runs, receipt.TimingRun{
+			MedianSpeedup: x.ci0 + 0.005, CI95: [2]float64{x.ci0, x.ci0 + 0.01}, PostParity: x.postParity,
+		})
+	}
+	return t, nil
+}
+
+func (tr tieRunner) RunAssumptions(_ context.Context, _ *receipt.Receipt, _, _ []byte) (*receipt.AssumptionsResults, error) {
+	run := tr.c.asm
+	switch run.kind {
+	case "skip":
+		return nil, receipt.ErrSkipCheck
+	case "err":
+		if run.nilObs {
+			return nil, nil
+		}
+		return nil, errTie
+	}
+	return &receipt.AssumptionsResults{
+		Baseline:  receipt.ProbeResult{Failing: slices.Clone(run.baseFailing)},
+		Candidate: receipt.ProbeResult{Failing: slices.Clone(run.candFailing)},
 	}, nil
 }
 
@@ -139,7 +172,7 @@ func (tr tieRunner) RunTiming(_ context.Context, _ *receipt.Receipt, _, _ []byte
 func goDecision(c *tieCase) string {
 	rep, err := receipt.Verify(context.Background(), c.r, c.base, c.cand, tieRunner{c})
 	if err != nil {
-		return "error\t-\t-\t-\t-\t-"
+		return "error\t-\t-\t-\t-\t-\t-\t-\t-"
 	}
 	var fs []string
 	factsAt, factsAgree := -1, true
@@ -158,13 +191,26 @@ func goDecision(c *tieCase) string {
 		fs[factsAt] = "static.facts:" + bit(factsAgree)
 	}
 	outcome := "disagree"
-	note := ""
+	note, noteText := "", ""
 	if rep.Agree {
 		outcome = "agree"
-		note = rep.StatusNote
+		note = receipt.NoteKey(rep)
+		// The note's text is compared where it has no numbers the model
+		// cannot format; TestV3StatusNote checks the rest.
+		if !strings.HasPrefix(note, "faster ") || strings.HasSuffix(note, " 0") {
+			noteText = rep.StatusNote
+		}
 	}
-	cols := []string{outcome, string(rep.Timing), string(rep.Correctness),
-		strings.Join(fs, ","), note, strings.Join(rep.Assumptions, ";")}
+	// The model's assumptions line is the Info entry that states what this
+	// verify did not establish about the assumptions.
+	asmLine := ""
+	for _, s := range rep.Info {
+		if s == "assumptions stated, not checked" || s == "assumptions unverified (static)" {
+			asmLine = s
+		}
+	}
+	cols := []string{outcome, string(rep.Timing), string(rep.Correctness), string(rep.AssumptionsCheck),
+		strings.Join(fs, ","), note, noteText, strings.Join(rep.Assumptions, ";"), asmLine}
 	for i, c := range cols {
 		if c == "" {
 			cols[i] = "-"
@@ -291,26 +337,57 @@ type pCorrectness struct {
 }
 
 type pTiming struct {
-	N                  int64  `json:"n"`
-	Warmup             int    `json:"warmup"`
-	Rounds             int    `json:"rounds"`
-	OrderRandomization string `json:"order_randomization"`
-	BootstrapResamples int    `json:"bootstrap_resamples"`
-	BaselineMedianUs   uint64 `json:"baseline_median_us"`
-	CandidateMedianUs  uint64 `json:"candidate_median_us"`
-	MedianSpeedup      uint64 `json:"median_speedup"`
-	CI0                uint64 `json:"ci0"`
-	CI1                uint64 `json:"ci1"`
-	Threshold          uint64 `json:"threshold"`
-	DeviceName         string `json:"device_name"`
-	DriverVersion      string `json:"driver_version"`
-	L2                 string `json:"l2"`
-	L2Bytes            int64  `json:"l2_bytes"`
-	L2ScrubBytes       int64  `json:"l2_scrub_bytes"`
-	PersistenceReset   bool   `json:"persistence_reset"`
-	PostParity         *pPost `json:"post_parity"`
-	Verdict            string `json:"verdict"`
-	Detail             string `json:"detail"`
+	N                  int64        `json:"n"`
+	Warmup             int          `json:"warmup"`
+	Rounds             int          `json:"rounds"`
+	OrderRandomization string       `json:"order_randomization"`
+	BootstrapResamples int          `json:"bootstrap_resamples"`
+	BaselineMedianUs   uint64       `json:"baseline_median_us"`
+	CandidateMedianUs  uint64       `json:"candidate_median_us"`
+	MedianSpeedup      uint64       `json:"median_speedup"`
+	CI0                uint64       `json:"ci0"`
+	CI1                uint64       `json:"ci1"`
+	Threshold          uint64       `json:"threshold"`
+	DeviceName         string       `json:"device_name"`
+	DriverVersion      string       `json:"driver_version"`
+	L2                 string       `json:"l2"`
+	L2Bytes            int64        `json:"l2_bytes"`
+	L2ScrubBytes       int64        `json:"l2_scrub_bytes"`
+	PersistenceReset   bool         `json:"persistence_reset"`
+	PostParity         *pPost       `json:"post_parity"`
+	Runs               []pTimingRun `json:"runs"`
+	BetweenRun         *pBetween    `json:"between_run"`
+	SeedsDerived       bool         `json:"seeds_derived"`
+	SpreadExact        bool         `json:"spread_exact"`
+	Verdict            string       `json:"verdict"`
+	Detail             string       `json:"detail"`
+}
+
+type pTimingRun struct {
+	Seed              uint64 `json:"seed"`
+	BaselineMedianUs  uint64 `json:"baseline_median_us"`
+	CandidateMedianUs uint64 `json:"candidate_median_us"`
+	MedianSpeedup     uint64 `json:"median_speedup"`
+	CI0               uint64 `json:"ci0"`
+	CI1               uint64 `json:"ci1"`
+	PostParity        *pPost `json:"post_parity"`
+}
+
+type pBetween struct {
+	R         int    `json:"r"`
+	MinMedian uint64 `json:"min_median"`
+	MaxMedian uint64 `json:"max_median"`
+	Spread    uint64 `json:"spread"`
+}
+
+type pAssumptions struct {
+	Method      string  `json:"method"`
+	N0          int64   `json:"n0"`
+	Probes      []int64 `json:"probes"`
+	BaseFailing []int64 `json:"base_failing"`
+	CandFailing []int64 `json:"cand_failing"`
+	Verdict     string  `json:"verdict"`
+	Detail      string  `json:"detail"`
 }
 
 type pPost struct {
@@ -372,29 +449,39 @@ type pReceipt struct {
 	Checks      []pCheck      `json:"checks"`
 	Correctness *pCorrectness `json:"correctness"`
 	Timing      *pTiming      `json:"timing"`
+	Assumptions *pAssumptions `json:"assumptions_check"`
 	EndToEnd    *pEndToEnd    `json:"end_to_end"`
 	NVIDIA      *pNVIDIA      `json:"nvidia"`
 }
 
 type pRun struct {
-	Kind       string `json:"kind"`
-	Verdict    string `json:"verdict"`
-	FactsAgree bool   `json:"facts_agree"`
-	Mismatches int64  `json:"mismatches"`
-	MaxULP     uint64 `json:"max_ulp"`
-	MaxAbsDiff uint64 `json:"max_abs_diff"`
+	Kind       string    `json:"kind"`
+	Verdict    string    `json:"verdict"`
+	FactsAgree bool      `json:"facts_agree"`
+	Mismatches int64     `json:"mismatches"`
+	MaxULP     uint64    `json:"max_ulp"`
+	MaxAbsDiff uint64    `json:"max_abs_diff"`
+	CI0        uint64    `json:"ci0"`
+	L2         string    `json:"l2"`
+	L2Bytes    int64     `json:"l2_bytes"`
+	L2Scrub    int64     `json:"l2_scrub_bytes"`
+	Reset      bool      `json:"persistence_reset"`
+	PostParity *pPost    `json:"post_parity"`
+	Runs       []pRunObs `json:"runs"`
+	BaseFail   []int64   `json:"base_failing"`
+	CandFail   []int64   `json:"cand_failing"`
+}
+
+type pRunObs struct {
 	CI0        uint64 `json:"ci0"`
-	L2         string `json:"l2"`
-	L2Bytes    int64  `json:"l2_bytes"`
-	L2Scrub    int64  `json:"l2_scrub_bytes"`
-	Reset      bool   `json:"persistence_reset"`
 	PostParity *pPost `json:"post_parity"`
 }
 
 type pGate struct {
-	Static string `json:"static"`
-	Parity string `json:"parity"`
-	Timing string `json:"timing"`
+	Static      string `json:"static"`
+	Parity      string `json:"parity"`
+	Timing      string `json:"timing"`
+	Assumptions string `json:"assumptions"`
 }
 
 type pCase struct {
@@ -406,6 +493,7 @@ type pCase struct {
 	Static      pRun     `json:"static"`
 	Parity      pRun     `json:"parity"`
 	Timing      pRun     `json:"timing"`
+	Assumptions pRun     `json:"assumptions"`
 }
 
 func bits(f float64) uint64 { return math.Float64bits(f) }
@@ -481,6 +569,10 @@ func projectRun(run tieRun) pRun {
 	p.CI0 = bits(run.ci0)
 	p.L2, p.L2Bytes, p.L2Scrub, p.Reset = run.l2, run.l2Bytes, run.scrub, run.persistenceReset
 	p.PostParity = projectPost(run.postParity)
+	for _, x := range run.runs {
+		p.Runs = append(p.Runs, pRunObs{CI0: bits(x.ci0), PostParity: projectPost(x.postParity)})
+	}
+	p.BaseFail, p.CandFail = run.baseFailing, run.candFailing
 	return p
 }
 
@@ -498,12 +590,13 @@ func project(c *tieCase) pCase {
 			Baseline:  projectArtifact(r.Baseline),
 			Candidate: projectArtifact(r.Candidate),
 		},
-		BaseDigest: receipt.DigestBytes(c.base),
-		CandDigest: receipt.DigestBytes(c.cand),
-		Gate:       pGate{Static: receipt.StaticContractGateDigest()},
-		Static:     projectRun(c.static),
-		Parity:     projectRun(c.parity),
-		Timing:     projectRun(c.timing),
+		BaseDigest:  receipt.DigestBytes(c.base),
+		CandDigest:  receipt.DigestBytes(c.cand),
+		Gate:        pGate{Static: receipt.StaticContractGateDigest()},
+		Static:      projectRun(c.static),
+		Parity:      projectRun(c.parity),
+		Timing:      projectRun(c.timing),
+		Assumptions: projectRun(c.asm),
 	}
 	if ts, err := time.Parse(time.RFC3339Nano, r.CreatedAt); err == nil {
 		_, off := ts.Zone()
@@ -540,6 +633,32 @@ func project(c *tieCase) pCase {
 			L2: t.L2, L2Bytes: t.L2Bytes, L2ScrubBytes: t.L2ScrubBytes, PersistenceReset: t.PersistenceReset,
 			PostParity: projectPost(t.PostParity),
 			Verdict:    string(t.Verdict), Detail: t.Detail,
+			SeedsDerived: true, SpreadExact: true,
+		}
+		pt := p.R.Timing
+		if len(t.Runs) > 0 {
+			seeds := receipt.RunSeeds(t.Seed, len(t.Runs))
+			for i, x := range t.Runs {
+				pt.Runs = append(pt.Runs, pTimingRun{
+					Seed: x.Seed, BaselineMedianUs: bits(x.BaselineMedianUs), CandidateMedianUs: bits(x.CandidateMedianUs),
+					MedianSpeedup: bits(x.MedianSpeedup), CI0: bits(x.CI95[0]), CI1: bits(x.CI95[1]),
+					PostParity: projectPost(x.PostParity),
+				})
+				pt.SeedsDerived = pt.SeedsDerived && x.Seed == seeds[i]
+			}
+			// The spread is the one float division the model takes from Go.
+			pt.SpreadExact = t.BetweenRun != nil && t.BetweenRun.Spread == receipt.SummarizeRuns(t.Runs).Spread
+		}
+		if b := t.BetweenRun; b != nil {
+			pt.BetweenRun = &pBetween{R: b.R, MinMedian: bits(b.MinMedian), MaxMedian: bits(b.MaxMedian), Spread: bits(b.Spread)}
+		}
+	}
+	if a := r.AssumptionsCheck; a != nil {
+		p.Gate.Assumptions = receipt.ShapeAssumptionsGateDigest(*a)
+		p.R.Assumptions = &pAssumptions{
+			Method: a.Method, N0: a.N0, Probes: a.Probes,
+			BaseFailing: a.Results.Baseline.Failing, CandFailing: a.Results.Candidate.Failing,
+			Verdict: string(a.Verdict), Detail: a.Detail,
 		}
 	}
 	if e := r.EndToEnd; e != nil {
@@ -811,6 +930,81 @@ var tieMutations = []func(*rand.Rand, *tieCase){
 			t.PostParity = &receipt.PostParity{Checked: 1, Passed: pick(rng, 1, 2)}
 		}
 	},
+	// Gate-version-3 runs.
+	func(rng *rand.Rand, c *tieCase) {
+		t := c.r.Timing
+		if t == nil || len(t.Runs) < 3 || t.BetweenRun == nil {
+			return
+		}
+		switch rng.IntN(11) {
+		case 0: // M25: two runs
+			t.Runs = t.Runs[:2]
+			setTopLevel(t)
+		case 1: // M23: equal seeds
+			t.Runs[1].Seed = t.Runs[0].Seed
+		case 2: // M24: the best run at top level
+			b := t.Runs[0]
+			t.MedianSpeedup, t.CI95 = b.MedianSpeedup, b.CI95
+		case 3:
+			t.Runs[2].Seed++
+		case 4: // one run below threshold, PASS kept
+			t.Runs[2].CI95[0], t.Runs[2].MedianSpeedup = 1.0100, 1.0300
+			setTopLevel(t)
+		case 5:
+			t.BetweenRun.Spread = pickF(rng, 0, math.Nextafter(t.BetweenRun.Spread, 1))
+		case 6:
+			t.BetweenRun = nil
+		case 7: // between_run on a version-2 section
+			t.Runs = nil
+		case 8:
+			t.Runs[1].PostParity = pick(rng, nil, &receipt.PostParity{Checked: 25, Passed: 24})
+		case 9:
+			t.Runs[2].CI95[1] = math.Nextafter(t.Runs[2].MedianSpeedup, 0)
+		case 10:
+			t.BetweenRun.R, t.BetweenRun.MinMedian = pick(rng, 2, 4), pickF(rng, t.BetweenRun.MinMedian, 1.04)
+		}
+	},
+	// Shape assumptions.
+	func(rng *rand.Rand, c *tieCase) {
+		a := c.r.AssumptionsCheck
+		if a == nil {
+			return
+		}
+		switch rng.IntN(12) {
+		case 11: // a small n0, honest: ProbeSet drops non-positive and repeated sizes
+			n := pick[int64](rng, 1, 2, 4, 16, 1024)
+			if c.r.Correctness == nil {
+				return
+			}
+			c.r.Correctness.Input.N, a.N0, a.Probes = n, n, receipt.ProbeSet(n)
+			a.Results.Baseline.Failing, a.Results.Candidate.Failing = []int64{}, []int64{}
+			a.Verdict, a.Detail = receipt.AssumptionsVerdict(c.r, a.Results)
+		case 0:
+			c.r.AssumptionsCheck = nil
+		case 1:
+			c.r.Checks = slices.DeleteFunc(c.r.Checks, func(ch receipt.Check) bool { return ch.Name == receipt.CheckShapeAssumptions })
+		case 2: // M21: an unstated assumption, PASS kept
+			a.Results.Candidate.Failing = append(a.Results.Candidate.Failing, a.Probes[0])
+		case 3:
+			a.Verdict = receipt.Verdict(pick(rng, "FAIL", "", "pass"))
+		case 4:
+			a.N0 += pick[int64](rng, 1, -1)
+		case 5:
+			a.Probes = a.Probes[1:]
+		case 6:
+			a.Method = pick(rng, "probe_parity_v2", "")
+		case 7:
+			a.Detail = "/home/x"
+		case 8: // not a subsequence of the probes
+			a.Results.Baseline.Failing = []int64{a.Probes[1], a.Probes[0]}
+		case 9: // a stated assumption explains every failing probe
+			c.r.Candidate.Launch.Assumes = mult16
+			a.Results.Candidate.Failing = slices.Clone(a.Probes)
+		case 10: // stated on one side only, the other side fails
+			c.r.Baseline.Launch.Assumes = mult16
+			a.Results.Candidate.Failing = slices.Clone(a.Probes)
+		}
+	},
 	// Consistent forgery: different numbers, same verdict, same gate digest.
 	func(rng *rand.Rand, c *tieCase) {
 		if t := c.r.Timing; t != nil {
@@ -892,21 +1086,38 @@ func cloneReceipt(r *receipt.Receipt) *receipt.Receipt {
 
 // genCase builds one case: the sample receipt, flipped to a FAIL receipt
 // sometimes, up to three mutations, and a random runner.
-func genCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte) *tieCase {
-	c := &tieCase{r: cloneReceipt(sample), base: base, cand: cand}
+func genCase(rng *rand.Rand, sample, v3 *receipt.Receipt, base, cand []byte) *tieCase {
+	src := sample
+	if rng.IntN(3) == 0 {
+		src = v3
+	}
+	c := &tieCase{r: cloneReceipt(src), base: base, cand: cand}
+	ti := slices.IndexFunc(c.r.Checks, func(ch receipt.Check) bool { return ch.Name == receipt.CheckPairedTiming })
 	if rng.IntN(5) == 0 {
 		// An honest FAIL receipt: timing misses the threshold.
+		t := c.r.Timing
 		c.r.Verdict = receipt.Fail
-		c.r.Timing.CI95 = [2]float64{1.001, 1.009}
-		c.r.Timing.MedianSpeedup = 1.005
-		c.r.Timing.Verdict = receipt.Fail
-		c.r.Checks[2].Verdict = receipt.Fail
-		c.r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*c.r.Timing)
+		t.CI95 = [2]float64{1.001, 1.009}
+		t.MedianSpeedup = 1.005
+		for i := range t.Runs {
+			t.Runs[i].CI95, t.Runs[i].MedianSpeedup = [2]float64{1.001, 1.009 + 0.001*float64(i)}, 1.005
+		}
+		if len(t.Runs) > 0 {
+			setTopLevel(t)
+		}
+		t.Verdict = receipt.Fail
+		c.r.Checks[ti].Verdict = receipt.Fail
+		c.r.Checks[ti].DefinitionDigest = receipt.PairedTimingGateDigest(*t)
+	}
+	if src == sample && rng.IntN(4) == 0 {
+		// An honest gate-version-2 receipt whose candidate states an
+		// assumption that nothing checks.
+		c.r.Candidate.Launch.Assumes = mult16
 	}
 	if rng.IntN(3) == 0 {
 		// An honest flushed-L2 receipt.
 		flushTiming(c.r.Timing)
-		c.r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*c.r.Timing)
+		c.r.Checks[ti].DefinitionDigest = receipt.PairedTimingGateDigest(*c.r.Timing)
 	}
 	for range rng.IntN(4) {
 		pick(rng, tieMutations...)(rng, c)
@@ -940,6 +1151,19 @@ func genCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte) *tieCas
 		corr.MaxAbsDiff = pickF(rng, math.NaN(), 1e-9, math.Copysign(0, -1))
 	}
 	c.parity = tieRun{kind: "obs", corr: corr}
+	// The probes reproduce the recorded failing lists, unless perturbed.
+	c.asm = tieRun{kind: "obs", baseFailing: []int64{}, candFailing: []int64{}}
+	if a := c.r.AssumptionsCheck; a != nil {
+		c.asm.baseFailing = slices.Clone(a.Results.Baseline.Failing)
+		c.asm.candFailing = slices.Clone(a.Results.Candidate.Failing)
+		if rng.IntN(8) == 0 {
+			if len(c.asm.candFailing) > 0 && rng.IntN(2) == 0 {
+				c.asm.candFailing = c.asm.candFailing[1:]
+			} else if len(a.Probes) > 0 {
+				c.asm.candFailing = append(c.asm.candFailing, a.Probes[rng.IntN(len(a.Probes))])
+			}
+		}
+	}
 	ci0 := 1.03
 	if c.r.Timing != nil && c.r.Timing.Verdict != receipt.Pass {
 		ci0 = 1.0
@@ -971,10 +1195,30 @@ func genCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte) *tieCas
 		c.timing.postParity = pick(rng, nil, &receipt.PostParity{}, &receipt.PostParity{Checked: 25, Passed: 24},
 			&receipt.PostParity{Checked: 1, Passed: 1})
 	}
-	if staticOnly {
-		c.parity.kind, c.timing.kind = "skip", "skip"
+	// A version-3 receipt is re-timed in independent runs, unless perturbed:
+	// too few runs, one run below the threshold, or one run's parity failed.
+	nruns := 0
+	if c.r.Timing != nil && len(c.r.Timing.Runs) > 0 {
+		nruns = 3
 	}
-	for _, run := range []*tieRun{&c.static, &c.parity, &c.timing} {
+	if rng.IntN(12) == 0 {
+		nruns = pick(rng, 0, 1, 2, 3, 4)
+	}
+	for range nruns {
+		c.timing.runs = append(c.timing.runs, tieTimingRun{ci0: ci0, postParity: &receipt.PostParity{Checked: 25, Passed: 25}})
+	}
+	if nruns > 0 && rng.IntN(8) == 0 {
+		x := &c.timing.runs[rng.IntN(nruns)]
+		if rng.IntN(2) == 0 {
+			x.ci0 = pickF(rng, 0.9, math.Nextafter(1.02, 0), math.NaN())
+		} else {
+			x.postParity = pick(rng, nil, &receipt.PostParity{Checked: 25, Passed: 24})
+		}
+	}
+	if staticOnly {
+		c.parity.kind, c.timing.kind, c.asm.kind = "skip", "skip", "skip"
+	}
+	for _, run := range []*tieRun{&c.static, &c.parity, &c.timing, &c.asm} {
 		if rng.IntN(25) == 0 {
 			run.kind = pick(rng, "err", "skip")
 			run.nilObs = rng.IntN(2) == 0
@@ -1070,11 +1314,12 @@ func boundCase(rng *rand.Rand, c *tieCase, k int) {
 
 func genCases(seed uint64, n int) []*tieCase {
 	sample, base, cand := sampleValidReceipt()
+	v3, _, _ := sampleV3Receipt()
 	rng := rand.New(rand.NewPCG(seed, 0x7265636569707473))
 	cases := make([]*tieCase, n)
 	fixed := min(n, 2*(boundRules+1))
 	for i := range n - fixed {
-		cases[i] = genCase(rng, sample, base, cand)
+		cases[i] = genCase(rng, sample, v3, base, cand)
 	}
 	// End with bound receipts and nothing else, twice honest and twice
 	// per broken rule, so each bound rule's acceptance and rejection is in
@@ -1096,7 +1341,8 @@ func genBoundCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte, k 
 	cr := c.r.Correctness
 	c.static = tieRun{kind: "obs", staticVerdict: receipt.Pass, factsAgree: true}
 	c.parity = tieRun{kind: "obs", corr: receipt.Correctness{Verdict: cr.Verdict, Mismatches: cr.Mismatches, MaxULP: cr.MaxULP, MaxAbsDiff: cr.MaxAbsDiff}}
-	c.timing = tieRun{kind: "obs", ci0: 1.03}
+	c.asm = tieRun{kind: "obs", baseFailing: []int64{}, candFailing: []int64{}}
+	c.timing = tieRun{kind: "obs", ci0: 1.03, persistenceReset: true, postParity: &receipt.PostParity{Checked: 25, Passed: 25}}
 	return c
 }
 
@@ -1119,6 +1365,7 @@ func compareDecisions(t *testing.T, cases []*tieCase, lean []string, src string)
 		t.Fatalf("%s: %d decisions for %d cases", src, len(lean), len(cases))
 	}
 	bad := 0
+	rng := rand.New(rand.NewPCG(uint64(len(cases)), 0x746f6f6c))
 	for i, c := range cases {
 		if got := goDecision(c); got != lean[i] {
 			bad++
@@ -1126,10 +1373,33 @@ func compareDecisions(t *testing.T, cases []*tieCase, lean []string, src string)
 				t.Errorf("case %d: Verify and the Lean model disagree\ngo:   %q\nlean: %q", i, got, lean[i])
 			}
 		}
+		// tool_sha256 is informational: any well-formed digest leaves Go's
+		// decision equal to the model's (SLICE1 §18).
+		if got := goDecision(withForgedTools(rng, c)); got != lean[i] {
+			bad++
+			if bad <= 5 {
+				t.Errorf("case %d with forged tool_sha256: Verify and the Lean model disagree\ngo:   %q\nlean: %q", i, got, lean[i])
+			}
+		}
 	}
 	if bad > 0 {
 		t.Fatalf("%s: %d of %d cases disagree", src, bad, len(cases))
 	}
+}
+
+// withForgedTools returns c with every well-formed tool_sha256 replaced by
+// a random digest.
+func withForgedTools(rng *rand.Rand, c *tieCase) *tieCase {
+	f := *c
+	r := *c.r
+	r.Checks = slices.Clone(c.r.Checks)
+	f.r = &r
+	for i := range f.r.Checks {
+		if receipt.ValidDigest(f.r.Checks[i].ToolSHA256) {
+			f.r.Checks[i].ToolSHA256 = randomDigest(rng)
+		}
+	}
+	return &f
 }
 
 func readLines(t *testing.T, data []byte) []string {
@@ -1214,9 +1484,10 @@ func TestLeanLive(t *testing.T) {
 // is total by construction; this is the Go side of that claim.
 func FuzzVerify(f *testing.F) {
 	sample, base, cand := sampleValidReceipt()
+	v3, _, _ := sampleV3Receipt()
 	rng := rand.New(rand.NewPCG(2, 2))
 	for range 20 {
-		c := genCase(rng, sample, base, cand)
+		c := genCase(rng, sample, v3, base, cand)
 		if b, err := json.Marshal(c.r); err == nil {
 			f.Add(b, uint8(rng.IntN(256)))
 		}
@@ -1232,6 +1503,7 @@ func FuzzVerify(f *testing.F) {
 			parity: tieRun{kind: kinds[mode/3%3]},
 			timing: tieRun{kind: kinds[mode/9%3], ci0: 1.03, persistenceReset: true,
 				postParity: &receipt.PostParity{Checked: 25, Passed: 25}},
+			asm: tieRun{kind: kinds[mode/27%3]},
 		}
 		goDecision(c)
 	})

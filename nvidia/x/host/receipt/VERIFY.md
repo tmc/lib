@@ -15,11 +15,13 @@ what neither covers.
 - A runner, which re-executes a named check and returns, per check, one of:
   an observation, `ErrSkipCheck` (the check was not run), or an error.
   `cudabin verify -static` uses a runner that runs `static-contract` and
-  skips `device-parity` and `paired-timing`. `cudabin verify` (re-timing
-  mode, GPU and gpu-lock required) runs all three, and re-times in the
-  receipt's recorded L2 mode (see "L2 mode"). `paired-quality` runs
-  only when the runner also implements `QualityRunner` (`cudabin verify
-  -base-scores F -cand-scores G`, in either mode); otherwise it is skipped.
+  skips `device-parity`, `shape-assumptions` and `paired-timing`.
+  `cudabin verify` (re-timing mode, GPU and gpu-lock required) runs all
+  four, re-runs the probes (see "Shape assumptions"), and re-times in the
+  receipt's recorded L2 mode and number of runs (see "L2 mode" and
+  "Independent runs"). `paired-quality` runs only when the runner also
+  implements `QualityRunner` (`cudabin verify -base-scores F -cand-scores
+  G`, in either mode); otherwise it is skipped.
 
 ## Outcomes
 
@@ -46,8 +48,14 @@ a tampered binary is never launched.
    requires; `timing.persistence_reset`, the timer reset L2 persistence
    before every timed launch; and `timing.post_parity`, the re-timing
    parity-checked at least one timed candidate launch and every checked
-   launch passed. A skipped check adds no field. A check name
-   outside the three standard names is `ERROR`.
+   launch passed (in every run, for gate version 3); for gate version 3,
+   `timing.runs`, the re-timing ran at least 3 independent runs. For
+   `shape-assumptions`, `checks.shape-assumptions.verdict` (the verdict
+   recomputed from the observed failing probes under the recorded
+   contracts), and `assumptions_check.results.baseline` and `.candidate`
+   (the observed failing probes equal the recorded ones exactly). A skipped
+   check adds no field. A check name outside the four standard names is
+   `ERROR`.
 
 An AGREE report carries a status for timing and for correctness
 (`VerifyReport.Timing`, `VerifyReport.Correctness`, and `timing`,
@@ -56,15 +64,19 @@ was reproduced:
 
 | Status | `reproduced` | `unverified` | `not_claimed` |
 |---|---|---|---|
-| timing | `paired-timing` was re-run in this verify, in the recorded L2 mode with persistence reset and passing post-timing parity, and its observed `ci95[0] >= threshold` agreed with the recorded verdict | the receipt has a timing section, but this verify did not re-time it | the receipt has no timing section |
+| timing | `paired-timing` was re-run in this verify, in the recorded L2 mode with persistence reset and passing post-timing parity, and whether every observed run's `ci95[0] >= threshold` agreed with the recorded verdict | the receipt has a timing section, but this verify did not re-time it | the receipt has no timing section |
 | correctness | `device-parity` was re-run and agreed | the receipt has a correctness section, but it was not re-run | no correctness section |
 | quality | `paired-quality` was re-run and its verdict, decided with the recorded `min_n` and `max_drop`, and its `n` agreed | the receipt has a quality section, but it was not re-run | no quality section (the status is then omitted) |
+| assumptions | `shape-assumptions` was re-run and its failing probes matched | the receipt has an `assumptions_check` section, but the probes were not re-run | no `assumptions_check` section |
+
+The assumptions status is `VerifyReport.AssumptionsCheck` (`assumptions_check`
+in `-json`); the claims line shows `assumptions=<status>` when the receipt
+has the section. It is not yet in the Lean model's outcome, though the fields
+it rests on are (`agree_probes_reproduced`).
 
 ## The v1 rule
 
-A speedup statement ("faster in isolation (warm L2), not verified end to
-end", "faster in isolation (flushed L2), not verified end to end", or
-"verified end to end") is printed, and put in `VerifyReport.StatusNote`,
+A speedup statement is printed, and put in `VerifyReport.StatusNote`,
 only when the outcome is AGREE, the timing status is `reproduced` and the
 receipt verdict is `PASS`. Otherwise a PASS receipt's AGREE note is
 `timing unverified (static)` when the runner skipped `paired-timing`, or
@@ -73,7 +85,14 @@ timing was reproduced but whose quality was not reproduced has the note
 `quality unverified`, and no speedup statement; one whose quality metric is a
 proxy (`kl_mean`) and was reproduced has the speedup statement followed by
 `; quality proxy only (kl_mean)`; a FAIL receipt's note is `rejected`; a
-DISAGREE has no note.
+DISAGREE has no note. The statement is one of:
+
+- `faster in isolation (warm L2, 1 run; between-run spread not measured), not verified end to end`
+  (gate version 2; `flushed L2` for a flushed section);
+- `faster in isolation (warm L2), 3 runs, medians 1.0452–1.0470, worst CI [1.0436, 1.0464], not verified end to end`
+  (gate version 3: the run count, the smallest and largest run median, and
+  the top-level, worst run's interval);
+- `verified end to end`.
 
 `Validate` also requires the check that backs each claim: a timing section
 needs a `paired-timing` check, and a correctness section needs a
@@ -182,6 +201,46 @@ interval measured with the reset ([0.9923, 1.0354] against
 [0.9996, 1.0118]). The reset is what keeps flushed mode cold
 (`TestPairedTimingL2Native`).
 
+## Independent runs
+
+A gate-version-2 section is one process's measurement, and its 95% interval
+measures only noise within that process. The same `b256_w8` cubin with the
+same seed, timed in two processes on one GB10, gave 1.0470 [1.0461, 1.0478]
+and 1.0452 [1.0436, 1.0464]: the intervals do not overlap (milestone 1,
+SLICE1.md §17.2).
+`cudabin receipt` therefore times `-runs` R ≥ 3 independent runs (default
+3), each in its own child process with its own device context, and records
+gate version 3:
+
+```json
+"timing": { ..., "runs": [ {"seed": …, "baseline_median_us": …, "candidate_median_us": …,
+  "median_speedup": …, "ci95": [lo, hi], "post_parity": {…}}, … ],
+  "between_run": {"r": 3, "min_median": …, "max_median": …, "spread": …} }
+```
+
+- Run `i`'s order seed is draw `i` of `NewPCG(timing.seed)` (`RunSeeds`), so
+  the seeds are distinct and fixed by the recorded seed.
+- The top-level medians, `ci95` and `post_parity` are those of the worst
+  run: the smallest `ci95[0]`, the first one on a tie (`WorstRun`).
+- PASS requires the worst run's `ci95[0] >= threshold`, so every run's.
+- `between_run` is recomputed from the runs: `min_median`, `max_median`,
+  and `spread = max_median / min_median − 1`.
+- Every run carries its own post-timing parity; a run whose checked launch
+  fails makes the receipt FAIL at `device-parity`, as in gate version 2.
+
+A re-timing verify of a gate-version-3 receipt re-times R runs (or
+`-timing-runs` R ≥ 3) and requires every observed run to clear the
+threshold; an observed run whose bound is NaN clears nothing. It adds
+`info:` lines that never change the outcome: `drift: verify medians a–b
+outside recorded range c–d` when the observed medians leave the recorded
+range widened by its spread, and `runs identical: not independent (runs[j]
+and runs[i])` when two recorded runs carry the same numbers.
+
+A gate-version-2 receipt still verifies, and its note says it was one run.
+The `paired-timing` definition digest of gate version 3 adds `runs`,
+`run_seeds: pcg_draws` and `statistic: worst_run_ci95_lower` to the
+version-2 parameters, so a version-3 claim cannot pose as version 2.
+
 ## Shape assumptions
 
 A launch contract may state what its kernel assumes about the problem shape:
@@ -200,9 +259,48 @@ correct only when `n % 16 == 0`; this is where that goes. Rules:
   `-json`, e.g. `"n % 16 == 0"`, baseline's first, duplicates removed), and
   the AGREE line ends `valid for n % 16 == 0`.
 
-`verify` cannot tell that a kernel relies on an assumption the contract does
-not state; only the tested `n` are run. `cudabin equiv` (kernel-equiv lane)
-is the tool that refutes a kernel for general `n`.
+### The shape-assumptions check
+
+A stated assumption narrows the claim, but nothing in the timing or the
+parity at `n0` shows that a contract states all the assumptions its kernel
+needs. `cudabin receipt` runs the `shape-assumptions` check
+(`probe_parity_v1`) after device parity and before timing:
+
+- The probes are `n0 − 1, n0 − 2, n0 − 3, n0 − 4, n0 − 8, n0 − 15, n0 + 1`,
+  then `1, 3, 17, 1023, 4097`, positive values only, first occurrences, in
+  that order (`ProbeSet`), where `n0 = correctness.input.n`.
+- Each kernel runs bit-exact device parity at every probe, each probe in
+  its own child process (a fault leaves a CUDA context unusable, so it is
+  that probe's result, not an error for the rest). The inputs carry a guard
+  tail of `max(1024, elems_per_program)` elements of `0x7fa5a5a5` (a NaN
+  payload no input generator produces), and `out` a tail of `0x7fc00000`
+  that must survive the launch. The pattern and tail length are in the
+  check's definition digest, so a verifier that guards differently
+  disagrees. A probe fails on
+  any differing element, a write past `out[n-1]`, a launch or sync error,
+  or a 2-minute timeout.
+- `assumptions_check.results.{baseline,candidate}.failing` records the
+  failing probes. The check passes iff every failing probe of each kernel
+  violates an assumption that kernel's own contract states (not the other
+  kernel's). Otherwise it fails with `unstated assumption: <role> fails at
+  n=<k>`, the receipt is FAIL, and there is no timing section.
+
+`Validate` recomputes the probe set from `n0` and the verdict from the
+recorded failing lists, and requires each list to be a subsequence of the
+probes. A gate-version-3 timing section requires an `assumptions_check`
+section. A re-timing verify re-runs the probes and requires the failing lists
+to match exactly (both kernels are bit exact, so failing at a given `n` is
+deterministic). It reports, as `info:` lines, each stated assumption no
+failing probe needed (`baseline: n % 16 == 0 stated but not required
+(informational)`), or `assumptions stated, not checked` for a receipt with
+assumptions and no check (gate version 2). A static verify of a receipt
+with the check reports `assumptions unverified (static)` and
+`assumptions=unverified` on the claims line.
+
+The probes are a finite set: a kernel can still rely on a property they do
+not exercise (for example `n % 4096 == 0` with every probe failing for
+another reason, or a bound only near `2^31`). `cudabin equiv`
+(kernel-equiv lane) is the tool that refutes a kernel for general `n`.
 
 ## Quality
 
@@ -313,7 +411,13 @@ names the missing blobs. Plain verify on the same bundle can still give
   has `l2_scrub_bytes == 0`; a flushed section has `l2_bytes > 0`,
   `l2_scrub_bytes >= 2 × l2_bytes` and `persistence_reset`;
 - `persistence_reset` is set, and `post_parity` is present with
-  `1 <= checked <= rounds` and `passed == checked`.
+  `1 <= checked <= rounds` and `passed == checked`;
+- with `runs` (gate version 3): at least 3 runs, distinct seeds equal to
+  `RunSeeds(seed, R)`, each run's medians and bounds finite and positive,
+  its interval bracketing its median and its `post_parity` valid; the
+  top-level medians, `ci95` and `post_parity` equal the worst run's; and
+  `between_run` equals `SummarizeRuns(runs)`. Without `runs`, no
+  `between_run`.
 
 It does **not** relate `median_speedup` to `baseline_median_us /
 candidate_median_us` (the median of ratios is not the ratio of medians), and
@@ -327,10 +431,17 @@ A `bound` tolerance also requires its `bound` object to be well formed and
 `bound.certified + bound.uncertified == input.n`, with
 `mismatches <= bound.certified`; the other modes require `bound` to be absent.
 
+`assumptions_check` is consistent iff `method` is `probe_parity_v1`, there is
+a correctness section and `n0 == correctness.input.n`, `probes ==
+ProbeSet(n0)`, each failing list is a subsequence of the probes, no host
+path is in `detail`, and `verdict` is the one the rule above gives.
+
 Cross-section rules: a `paired-timing` check is listed iff there is a timing
 section, and its verdict equals `timing.verdict`; likewise `device-parity`
-and correctness; the top-level `verdict` is PASS iff every check,
-correctness and timing passed (and end-to-end, when scoped).
+and correctness, and `shape-assumptions` and `assumptions_check`; a
+gate-version-3 timing section requires `assumptions_check`; the top-level
+`verdict` is PASS iff every check, correctness, timing and the
+assumptions check passed (and end-to-end, when scoped).
 
 ## Guarantees
 
@@ -362,7 +473,35 @@ For the Lean model of the decision:
     between 1 and `rounds` parity-checked timed candidate launches, all
     passed.
 13. timing `reproduced` ⇒ this verify's re-timing parity-checked at least
-    one timed candidate launch and every checked launch passed.
+    one timed candidate launch and every checked launch passed, in every
+    run.
+14. AGREE and a gate-version-3 section ⇒ at least 3 runs with distinct
+    seeds, each consistent, and the top-level numbers are those of a run no
+    run is below (`agree_runs_consistent`).
+15. AGREE on a PASS receipt ⇒ every run's `ci95[0] >= threshold`, not only
+    the reported one (`pass_needs_all_runs`).
+16. timing `reproduced` on a PASS section ⇒ every run of this verify's
+    re-timing cleared the threshold (`retimed_all_runs_clear`), and a
+    gate-version-3 claim was re-timed in at least 3 runs
+    (`retimed_v3_runs`).
+17. AGREE and a passing `assumptions_check` ⇒ every probe size a kernel
+    failed violates an assumption its own contract states
+    (`failing_probe_violates_stated`); on a PASS receipt the check passed
+    (`pass_needs_assumptions_pass`); a gate-version-3 section has the check
+    (`agree_v3_has_assumptions`).
+18. AGREE with the probes re-run ⇒ each kernel failed at exactly the
+    recorded probe sizes (`agree_probes_reproduced`).
+19. assumptions `reproduced` ⇒ this verify re-ran the probes and matched
+    the recorded failing sizes (`asm_reproduced_means_probed`); a runner
+    that skips them never yields `reproduced`
+    (`asm_skip_never_reproduced`); `assumptions unverified (static)` is
+    printed only when the check was skipped, and `assumptions stated, not
+    checked` only for a receipt with stated assumptions and no
+    `assumptions_check`.
+
+Tested, not modelled: no outcome, claim status or note depends on a
+recorded `tool_sha256` (`TestVerifyIgnoresToolDigest`, and the tie re-runs
+every case with forged digests).
 
 ## Not covered
 
@@ -371,7 +510,11 @@ For the Lean model of the decision:
 - What the cubin computes (cubin semantics); the static contract is a set of
   ELF and SASS facts, not a semantic check.
 - Producer honesty or identity: there is no signature in v0.
-- Shape assumptions a kernel relies on but its contract does not state.
+- Shape assumptions a kernel relies on but its contract does not state,
+  when no probe size exposes them (see "Shape assumptions"), and any
+  assumption of a receipt with no `assumptions_check` (gate version 2).
+- That runs in separate processes on one machine are independent of what
+  they share: the device, its clocks and thermal state, and the driver.
 - In warm mode, in-kernel L2 policy (`evict_last`, `evict_first`,
   `L2::cache_hint` loads and stores, `prefetch.L2`, `applypriority`,
   `discard.L2`): its effect on L2-resident timing is part of what warm mode
@@ -475,3 +618,32 @@ follows.
     (`kind: "program"`), an optional `baseline`, and correctness statuses
     `recomputed` and `refuted`. Receipts without them serialize, verify and
     print as before. `cudabin verify` gains `-blobs` and `-env`.
+15. Speedup notes say how many runs back them. A gate-version-2 receipt's
+    note is `faster in isolation (warm L2, 1 run; between-run spread not
+    measured), not verified end to end`; a gate-version-3 receipt's names
+    the run count, the run medians' range and the worst interval. Code that
+    matched the old note text must change.
+16. `cudabin receipt` times `-runs` R independent runs (default 3, at least
+    3) in child processes and writes gate version 3: `timing.runs`,
+    `timing.between_run`, and top-level numbers from the worst run. A
+    re-timing `verify` of such a receipt re-times R runs (`-timing-runs`
+    overrides, at least 3) and reports a `timing.runs` field.
+17. `cudabin receipt` runs the `shape-assumptions` check and records
+    `assumptions_check`; an unstated assumption gives a FAIL receipt with no
+    timing section. `-assume-n-multiple K` now states the assumption before
+    the probes run, so they are judged against it.
+18. A re-timing `verify` re-runs the probes and reports
+    `checks.shape-assumptions.verdict` and `assumptions_check.results.*`
+    fields; the claims line gains `assumptions=<status>` when the receipt
+    has the section.
+19. AGREE output gains `info:` lines (`info` in `-json`): stated
+    assumptions not required, assumptions not checked, run drift, and
+    identical runs. They never change the outcome or the exit code.
+20. A re-timing `verify` requires every observed run to clear the
+    threshold; before, a single observation's bound was compared.
+21. The report gains `verifier: {tool, tool_sha256}`, the digest of the
+    verifying executable, and one `info:` line per distinct recorded
+    `tool_sha256`: `checks[i].tool_sha256 sha256:… recorded by producer, not
+    checked; this verify ran cudabin sha256:…`, or `… matches this verifier
+    (not a check)`. A recorded tool digest is the producer's word; no
+    outcome, claim status or note depends on it.

@@ -56,10 +56,10 @@ G11-verify-ignores-l2-mode	x/host/receipt/verify.go	rep.add("timing.l2", obsMode
 G12-flushed-scrub-unchecked	x/host/receipt/validate.go	\t\tif t.L2ScrubBytes < 2*t.L2Bytes {	\t\tif t.L2ScrubBytes < 0 {
 G13-flushed-digest-drops-l2	x/host/receipt/receipt.go	\t\tparams["l2"] = L2Flushed\n\t\tparams["l2_scrub"]	\t\tparams["l2_scrub"]
 G14-reset-not-required	x/host/receipt/verify.go	rep.add("timing.persistence_reset", obs.PersistenceReset,	rep.add("timing.persistence_reset", true,
-G15-note-drops-l2-mode	x/host/receipt/receipt.go	return fmt.Sprintf("faster in isolation (%s L2), not verified end to end", r.Timing.L2Mode())	return "faster in isolation, not verified end to end"
+G15-note-drops-l2-mode	x/host/receipt/receipt.go	return fmt.Sprintf("(%s L2, 1 run; between-run spread not measured)", t.L2Mode())	return "(1 run; between-run spread not measured)"
 G16-post-parity-not-required	x/host/receipt/validate.go	\tcase p == nil:\n\t\treturn errors.New("timing.post_parity is missing")	\tcase false:\n\t\treturn errors.New("timing.post_parity is missing")
 G17-failed-post-parity-accepted	x/host/receipt/validate.go	\tcase p.Passed != p.Checked:	\tcase false:
-G18-retiming-post-parity-ignored	x/host/receipt/verify.go	ppOK := pp != nil && pp.Checked >= 1 && pp.Passed == pp.Checked	ppOK := true
+G18-retiming-post-parity-ignored	x/host/receipt/verify.go	\t\tok = ok && pp.Checked >= 1 && pp.Passed == pp.Checked	\t\tok = ok && true
 G19-digest-drops-post-parity	x/host/receipt/receipt.go	\t\t"post_parity":         "random_timed_candidate_launches",\n\t}	\t}
 G20-reset-not-required	x/host/receipt/validate.go	\tif !t.PersistenceReset {\n\t\treturn errors.New("timing.persistence_reset is not set")	\tif false {\n\t\treturn errors.New("timing.persistence_reset is not set")
 A-M17-naive-sum	x/host/receipt/grade.go	sum.add(d)	sum.partials = []float64{sum.sum() + d}
@@ -132,3 +132,32 @@ A-M9-comparative-no-case-unchecked	x/host/receipt/parity.go	if !slices.ContainsF
 A-M9-comparative-conditions-unrefuted	x/host/receipt/parity.go	if !slices.ContainsFunc(ev.inputs.Cases, func(c Case) bool { return matchCase(cmp.Cases, c.ID) }) {	if slices.ContainsFunc(ev.inputs.Cases, func(c Case) bool { return matchCase(cmp.Cases, c.ID) && !slices.Contains(p.Refutes, c.ID) }) {
 A-comparative-refuted-unchecked	x/host/receipt/parity.go	matchCase(cmp.Cases, id) && !comparativeHolds(cmp, pc.Comparative) {	matchCase(cmp.Cases, id) && !comparativeHolds(cmp, pc.Comparative) && false {
 A-unported-env-fallback-removed	x/host/receipt/verifyparity.go	\t\tsources = []string{SourceBundle, SourceEnvironment}	\t\tsources = []string{SourceBundle}
+G21-M23-equal-seeds-accepted	x/host/receipt/validate.go	\t\t\tif t.Runs[j].Seed == r.Seed {	\t\t\tif false {
+G22-seeds-not-derived	x/host/receipt/validate.go	\t\tif r.Seed != seeds[i] {	\t\tif false {
+G23-M25-two-runs-accepted	x/host/receipt/validate.go	\tif len(t.Runs) < MinTimingRuns {\n\t\treturn fmt.Errorf("timing.runs has	\tif len(t.Runs) < 2 {\n\t\treturn fmt.Errorf("timing.runs has
+G24-M24-top-level-unchecked	x/host/receipt/validate.go	\t\treturn errors.New("timing top-level medians, ci95 and post_parity are not the worst run\'s")	\t\t_ = 0
+G25-worst-is-first-run	x/host/receipt/validate.go	\tw := t.Runs[WorstRun(t.Runs)]	\tw := t.Runs[0]
+G26-worst-tie-takes-last	x/host/receipt/receipt.go	\t\tif w < 0 || r.CI95[0] < runs[w].CI95[0] {	\t\tif w < 0 || r.CI95[0] <= runs[w].CI95[0] {
+G27-between-run-unchecked	x/host/receipt/validate.go	\tif want := SummarizeRuns(t.Runs); *t.BetweenRun != want {	\tif want := SummarizeRuns(t.Runs); false && *t.BetweenRun != want {
+G28-run-ci-unchecked	x/host/receipt/validate.go	\t\tif r.CI95[0] > r.MedianSpeedup || r.MedianSpeedup > r.CI95[1] {	\t\tif false {
+G29-run-post-parity-unchecked	x/host/receipt/validate.go	\t\tif err := r.PostParity.validate(t.Rounds); err != nil {\n\t\t\treturn fmt.Errorf("timing.runs[%d]: %w", i, err)	\t\tif err := r.PostParity.validate(t.Rounds); false {\n\t\t\treturn fmt.Errorf("timing.runs[%d]: %w", i, err)
+G30-verify-checks-run-0-only	x/host/receipt/verify.go	\tfor _, r := range obs.Runs {\n\t\tif !(r.CI95[0] >= threshold) {	\tfor _, r := range obs.Runs[:1] {\n\t\tif !(r.CI95[0] >= threshold) {
+G31-verify-any-run	x/host/receipt/verify.go	\t\tif !(r.CI95[0] >= threshold) {\n\t\t\treturn false	\t\tif r.CI95[0] >= threshold {\n\t\t\treturn true
+G43-retimed-nan-run-2-agrees	x/host/receipt/verify.go	\t\tif !(r.CI95[0] >= threshold) {	\t\tif r.CI95[0] < threshold {
+G32-verify-post-parity-run-0-only	x/host/receipt/verify.go	\t\tfor _, r := range obs.Runs {\n\t\t\tpps = append(pps, r.PostParity)	\t\tfor _, r := range obs.Runs[:1] {\n\t\t\tpps = append(pps, r.PostParity)
+G33-verify-run-count-unchecked	x/host/receipt/verify.go	rep.add("timing.runs", len(obs.Runs) >= MinTimingRuns,	rep.add("timing.runs", true,
+G34-probe-rule-union	x/host/receipt/receipt.go	\t\t\tif !violates(s.assumes, n) {	\t\t\tif !violates(append(slices.Clone(r.Baseline.Launch.Assumes), r.Candidate.Launch.Assumes...), n) {
+G35-probe-verdict-not-recomputed	x/host/receipt/validate.go	\tif want, detail := AssumptionsVerdict(r, a.Results); a.Verdict != want {	\tif want, detail := AssumptionsVerdict(r, a.Results); false && a.Verdict != want {
+G36-probe-set-not-recomputed	x/host/receipt/validate.go	\tif want := ProbeSet(a.N0); !slices.Equal(a.Probes, want) {	\tif want := ProbeSet(a.N0); false && !slices.Equal(a.Probes, want) {
+G37-n0-unchecked	x/host/receipt/validate.go	\tif a.N0 != r.Correctness.Input.N {	\tif false {
+G38-failing-not-subsequence	x/host/receipt/validate.go	\t\tif !isSubsequence(s.failing, a.Probes) {	\t\tif false {
+G39-v3-without-assumptions	x/host/receipt/validate.go	\t\treturn errors.New("gate-version-3 timing section without assumptions_check")	\t\t_ = 0
+G41-verify-probe-verdict-trusted	x/host/receipt/verify.go	rep.add("checks.shape-assumptions.verdict", obsVerdict == chk.Verdict,	rep.add("checks.shape-assumptions.verdict", true,
+G42-verify-probe-results-unchecked	x/host/receipt/verify.go	rep.add("assumptions_check.results.candidate", slices.Equal(obs.Candidate.Failing, a.Results.Candidate.Failing),	rep.add("assumptions_check.results.candidate", true,
+G44-static-assumptions-line-dropped	x/host/receipt/verify.go	info = append(info, "assumptions unverified (static)")	_ = info
+G45-assumptions-status-always-reproduced	x/host/receipt/verify.go	rep.AssumptionsCheck = claimStatus(r.AssumptionsCheck != nil, asmRan)	rep.AssumptionsCheck = claimStatus(r.AssumptionsCheck != nil, asmRan || r.AssumptionsCheck != nil)
+G46-note-key-without-runs	x/host/receipt/receipt.go	if r.Timing.GateVersion() >= 3 {\n\t\tk.runs = len(r.Timing.Runs)	if false {\n\t\tk.runs = len(r.Timing.Runs)
+G47-digest-names-another-input-guard	x/host/receipt/receipt.go	fmt.Sprintf("0x%08x", ProbeInputGuardBits)	fmt.Sprintf("0x%08x", ProbeInputGuardBits+1)
+G48-M27-tool-digest-upgrades-status	x/host/receipt/verify.go	rep.Timing = claimStatus(r.Timing != nil, timRan)	rep.Timing = claimStatus(r.Timing != nil, timRan || (rep.Verifier != nil && len(r.Checks) > 0 && r.Checks[0].ToolSHA256 == rep.Verifier.ToolSHA256))
+G49-M28-tool-digest-mismatch-disagrees	x/host/receipt/verify.go	rep.Info = append(rep.Info, toolInfo(r, rep.Verifier)...)	rep.Info = append(rep.Info, toolInfo(r, rep.Verifier)...)\n\t\t\tfor _, c := range r.Checks {\n\t\t\t\tif rep.Verifier != nil && c.ToolSHA256 != rep.Verifier.ToolSHA256 {\n\t\t\t\t\trep.Agree = false\n\t\t\t\t}\n\t\t\t}
+G50-tool-info-always-matches	x/host/receipt/tool.go	case d == self.ToolSHA256:	case true:

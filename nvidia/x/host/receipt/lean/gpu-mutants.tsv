@@ -1,5 +1,5 @@
 # GPU mutants of the paired-timing guards (L2 persistence, scratch, post-timing parity). Paths are relative to nvidia/.
-# Run on a GB10 under gpu-lock: CUDA_KERNELCHECK_NATIVE=1, -run 'TestPairedTimingL2Native|TestFalseWinsNative'. K3 and K8 must fail the cold-DRAM check (checkFlushIsCold).
+# Run on a GB10 under gpu-lock: CUDA_KERNELCHECK_NATIVE=1, -run 'TestPairedTimingL2Native|TestFalseWinsNative|TestShapeAssumptionsNative'. K3 and K8 must fail the cold-DRAM check (checkFlushIsCold).
 K1-no-persistence-reset	x/obs/diag/kernelcheck/device.go	\t\tif !cfg.keepPersistence {\n\t\t\tif err := resetL2Persistence(dev)	\t\tif false {\n\t\t\tif err := resetL2Persistence(dev)
 K2-limit-zero-without-reset	x/obs/diag/kernelcheck/device.go	\t\tif err := driver.CtxResetPersistingL2Cache(); err != nil {	\t\tif err := error(nil); err != nil {
 K3-no-op-flush	x/obs/diag/kernelcheck/device.go	\t\tscrubs++\n\t\treturn scrub.MemsetAsync(byte(scrubs), stream)	\t\tscrubs++\n\t\treturn nil
@@ -8,3 +8,5 @@ K5-scratch-not-zeroed	x/obs/diag/kernelcheck/device.go	\t\tif err := scratch.Mem
 K6-post-parity-always-passes	x/obs/diag/kernelcheck/device.go	\t\tif m == 0 {\n\t\t\tpost.Passed++	\t\tif true {\n\t\t\tpost.Passed++
 K7-nan-fill-only-on-checked-launches	x/obs/diag/kernelcheck/device.go	d, err := timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs, candScratch, true)	d, err := timeOne(candFn.Raw(), candGrid, cfg.CandLaunch, candArgs, candScratch, checkAt[i])
 K8-scrub-one-sixteenth-of-L2	x/obs/diag/kernelcheck/device.go	\t\tscrub, err = cuda.Alloc[uint8](dev, int(scrubBytes))	\t\tscrub, err = cuda.Alloc[uint8](dev, int(l2Bytes/16))
+K9-probe-out-tail-unchecked	x/obs/diag/kernelcheck/probe.go	\t\tif math.Float32bits(v) != nanBits {	\t\tif math.Float32bits(v) != nanBits && false {
+K10-probes-not-run	x/obs/diag/kernelcheck/probe.go	\tfor _, n := range probes {	\tfor _, n := range probes[:0] {

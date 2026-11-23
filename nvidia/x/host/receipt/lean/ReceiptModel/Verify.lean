@@ -27,11 +27,21 @@ inductive Status where
 
 abbrev Fields := List (String × Bool)
 
+/-- What a verify established about each claim of the receipt
+(`VerifyReport.Timing`, `.Correctness` and `.AssumptionsCheck`). New claims
+are new fields: theorems name the fields they use, so adding one restates
+nothing. -/
+structure Claims where
+  timing : Status
+  corr : Status
+  asm : Status
+  deriving Repr, DecidableEq, Inhabited
+
 inductive Outcome where
   /-- Exit 2: runner error or a check with no runner. -/
   | error
-  | disagree (fs : Fields) (timing corr : Status)
-  | agree (fs : Fields) (timing corr : Status)
+  | disagree (fs : Fields) (c : Claims)
+  | agree (fs : Fields) (c : Claims)
   deriving Repr, DecidableEq, Inhabited
 
 /-- `ExpectedCheckDigest`: the canonical digest for a standard check name,
@@ -40,6 +50,8 @@ def expectedDigest (i : Inputs) (name : String) : Option String :=
   if name == "static-contract" then some i.gate.static
   else if name == "device-parity" then
     if i.r.correctness.isSome then some i.gate.parity else none
+  else if name == "shape-assumptions" then
+    if i.r.assumptionsCheck.isSome then some i.gate.assumptions else none
   else if name == "paired-timing" then
     if i.r.timing.isSome then some i.gate.timing else none
   else none
@@ -65,6 +77,7 @@ structure St where
   fs : Fields
   corrRan : Bool
   timRan : Bool
+  asmRan : Bool
 
 def corrFields (i : Inputs) (c : Check) (o : CorrObs) : Fields :=
   [("checks.device-parity.verdict", o.verdict == c.verdict)] ++
@@ -78,18 +91,29 @@ def corrFields (i : Inputs) (c : Check) (o : CorrObs) : Fields :=
        ("correctness.max_abs_diff", F64.eq o.maxAbsDiff rc.maxAbsDiff)]
      else [])
 
-/-- The verdict a re-timing observation implies: the observed CI lower
-bound clears the recorded threshold. -/
+/-- `obsClears`: every observed run's CI lower bound, or the single run's
+when there are no runs, is at least `thr`. -/
+def obsClears (thr : F64) (o : TimObs) : Bool :=
+  if o.runs.isEmpty then F64.le thr o.ci0 else o.runs.all (F64.le thr ·.ci0)
+
+/-- The verdict a re-timing observation implies: every observed run's CI
+lower bound clears the recorded threshold. -/
 def obsTimingVerdict (i : Inputs) (o : TimObs) : String :=
   match i.r.timing with
-  | some t => if F64.le t.threshold o.ci0 then pass else fail
+  | some t => if obsClears t.threshold o then pass else fail
   | none => fail
 
-/-- The re-timing parity-checked at least one timed candidate launch, and
-all checked launches passed. -/
-def postObsOk : Option PostParity → Bool
+/-- One post-timing parity record of a re-timing: at least one timed
+candidate launch checked, and all passed. -/
+def postObsOk1 : Option PostParity → Bool
   | some q => 0 < q.checked && q.passed == q.checked
   | none => false
+
+/-- `obsPostParity`: every observed run's record is good, or the single
+run's when there are no runs. -/
+def postObsOk (o : TimObs) : Bool :=
+  if o.runs.isEmpty then postObsOk1 o.postParity
+  else o.runs.all (postObsOk1 ·.postParity)
 
 def timFields (i : Inputs) (c : Check) (o : TimObs) : Fields :=
   [("checks.paired-timing.verdict", obsTimingVerdict i o == c.verdict)] ++
@@ -100,7 +124,16 @@ def timFields (i : Inputs) (c : Check) (o : TimObs) : Fields :=
      ("timing.l2", l2Mode o.l2 == l2Mode t.l2 &&
         l2Ok (l2Mode o.l2) o.l2Bytes o.l2ScrubBytes o.persistenceReset),
      ("timing.persistence_reset", o.persistenceReset),
-     ("timing.post_parity", postObsOk o.postParity)]
+     ("timing.post_parity", postObsOk o)] ++
+    (if t.runs.isEmpty then [] else [("timing.runs", decide (3 ≤ o.runs.length))])
+
+def asmFields (i : Inputs) (c : Check) (o : AsmObs) : Fields :=
+  [("checks.shape-assumptions.verdict", asmVerdict i.r o.baseFailing o.candFailing == c.verdict)] ++
+  match i.r.assumptionsCheck with
+  | none => []
+  | some a =>
+    [("assumptions_check.results.baseline", o.baseFailing == a.baseFailing),
+     ("assumptions_check.results.candidate", o.candFailing == a.candFailing)]
 
 /-- Re-execute one check. `none` is an ERROR. -/
 def step (i : Inputs) (s : St) (c : Check) : Option St :=
@@ -116,6 +149,11 @@ def step (i : Inputs) (s : St) (c : Check) : Option St :=
     | .skip => some s
     | .err => none
     | .obs o => some { s with fs := s.fs ++ corrFields i c o, corrRan := true }
+  else if c.name == "shape-assumptions" then
+    match i.assumptions with
+    | .skip => some s
+    | .err => none
+    | .obs o => some { s with fs := s.fs ++ asmFields i c o, asmRan := true }
   else if c.name == "paired-timing" then
     match i.timing with
     | .skip => some s
@@ -139,27 +177,33 @@ def status (present listedCheck ran : Bool) : Status :=
   else if listedCheck then .skipped
   else .notRun
 
+/-- The claims' statuses once the checks ran with result `s`. -/
+def claims (r : Receipt) (s : St) : Claims :=
+  { timing := status r.timing.isSome (listed r "paired-timing") s.timRan
+    corr := status r.correctness.isSome (listed r "device-parity") s.corrRan
+    asm := status r.assumptionsCheck.isSome (listed r "shape-assumptions") s.asmRan }
+
 def verify (i : Inputs) : Outcome :=
   let pre := preFields i
   if !allAgree pre then
     .disagree pre
-      (status i.r.timing.isSome false false)
-      (status i.r.correctness.isSome false false)
+      { timing := status i.r.timing.isSome false false
+        corr := status i.r.correctness.isSome false false
+        asm := status i.r.assumptionsCheck.isSome false false }
   else
-    match runChecks i i.r.checks ⟨pre, false, false⟩ with
+    match runChecks i i.r.checks ⟨pre, false, false, false⟩ with
     | none => .error
-    | some s =>
-      let ts := status i.r.timing.isSome (listed i.r "paired-timing") s.timRan
-      let cs := status i.r.correctness.isSome (listed i.r "device-parity") s.corrRan
-      if allAgree s.fs then .agree s.fs ts cs else .disagree s.fs ts cs
+    | some s => if allAgree s.fs then .agree s.fs (claims i.r s) else .disagree s.fs (claims i.r s)
 
 /-- The qualification `cudabin verify` prints after AGREE
 (`VerifyReport.StatusNote`). -/
 inductive Note where
   | none
   | rejected
-  /-- "faster in isolation (<mode> L2), not verified end to end" -/
-  | faster (mode : String)
+  /-- "faster in isolation (<mode> L2, 1 run; …), not verified end to end"
+  for a version-2 section; with `runs` for version 3, whose medians and
+  worst CI the model does not format. -/
+  | faster (mode : String) (runs : Nat)
   | endToEnd
   | unverifiedStatic
   | unverified
@@ -168,7 +212,8 @@ inductive Note where
 def Note.str : Note → String
   | .none => ""
   | .rejected => "rejected"
-  | .faster m => s!"faster in isolation ({m} L2), not verified end to end"
+  | .faster m 0 => s!"faster in isolation ({m} L2, 1 run; between-run spread not measured), not verified end to end"
+  | .faster m r => s!"faster in isolation ({m} L2), {r} runs, medians *, worst CI *, not verified end to end"
   | .endToEnd => "verified end to end"
   | .unverifiedStatic => "timing unverified (static)"
   | .unverified => "timing unverified"
@@ -183,14 +228,25 @@ def timingMode (r : Receipt) : String :=
 /-- Only a reproduced timing claim on a PASS receipt yields a speedup
 statement, and it names the recorded L2 mode. -/
 def note (r : Receipt) : Outcome → Note
-  | .agree _ .reproduced _ =>
+  | .agree _ c =>
     if r.verdict != pass then .rejected
-    else if r.endToEnd.isNone then .faster (timingMode r)
-    else .endToEnd
-  | .agree _ .skipped _ =>
-    if r.verdict != pass then .rejected else .unverifiedStatic
-  | .agree _ _ _ =>
-    if r.verdict != pass then .rejected else .unverified
+    else match c.timing with
+      | .reproduced => if r.endToEnd.isNone then .faster (timingMode r) ((r.timing.map (·.runs.length)).getD 0) else .endToEnd
+      | .skipped => .unverifiedStatic
+      | _ => .unverified
   | _ => .none
+
+/-- The assumptions line `cudabin verify` prints after AGREE (an entry of
+`VerifyReport.Info`): stated but with no shape-assumptions section (a
+gate-version-2 receipt), or a section this verify skipped (static mode). -/
+def asmLine (r : Receipt) : Outcome → String
+  | .agree _ c =>
+    match c.asm with
+    | .notClaimed =>
+      if (r.baseline.launch.assumes ++ r.candidate.launch.assumes).isEmpty then ""
+      else "assumptions stated, not checked"
+    | .skipped => "assumptions unverified (static)"
+    | _ => ""
+  | _ => ""
 
 end ReceiptModel

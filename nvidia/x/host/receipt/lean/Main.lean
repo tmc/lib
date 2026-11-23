@@ -8,7 +8,11 @@ Reads one JSON case per line on standard input (written by
 `../lean_tie_test.go`) and prints the model's decision for each, one line per
 case:
 
-    outcome <TAB> timing <TAB> correctness <TAB> fields <TAB> note <TAB> assumptions
+    outcome <TAB> timing <TAB> correctness <TAB> assumptions_check <TAB> fields <TAB> note key <TAB> note text <TAB> assumptions <TAB> assumptions line
+
+The note key is the `Note` (`faster <mode> <runs>`, `rejected`, …); the
+note text is `VerifyReport.StatusNote`, printed except for a
+gate-version-3 speedup note, whose numbers the model does not format.
 
 An empty column prints as `-`. `fields` is `name:0|1` joined by commas. Statuses are printed only after
 AGREE, as `receipt.Verify` reports them. Floats arrive as `math.Float64bits`
@@ -85,6 +89,21 @@ def correctness (j : Json) : P Correctness :=
 def postParity (j : Json) : P PostParity :=
   return { checked := ← jint j "checked", passed := ← jint j "passed" }
 
+def timingRun (j : Json) : P TimingRun :=
+  return { seed := ← jint j "seed", baselineMedianUs := ← jf64 j "baseline_median_us",
+           candidateMedianUs := ← jf64 j "candidate_median_us",
+           medianSpeedup := ← jf64 j "median_speedup", ci0 := ← jf64 j "ci0", ci1 := ← jf64 j "ci1",
+           postParity := ← jopt j "post_parity" postParity }
+
+def betweenRun (j : Json) : P BetweenRun :=
+  return { r := ← jint j "r", minMedian := ← jf64 j "min_median",
+           maxMedian := ← jf64 j "max_median", spread := ← jf64 j "spread" }
+
+def assumptionsCheck (j : Json) : P AssumptionsCheck :=
+  return { method := ← jstr j "method", n0 := ← jint j "n0", probes := ← jints j "probes",
+           baseFailing := ← jints j "base_failing", candFailing := ← jints j "cand_failing",
+           verdict := ← jstr j "verdict", detail := ← jstr j "detail" }
+
 def timing (j : Json) : P Timing :=
   return { n := ← jint j "n", warmup := ← jint j "warmup", rounds := ← jint j "rounds",
            orderRandomization := ← jstr j "order_randomization",
@@ -96,8 +115,11 @@ def timing (j : Json) : P Timing :=
            driverVersion := ← jstr j "driver_version", l2 := ← jstr j "l2",
            l2Bytes := ← jint j "l2_bytes", l2ScrubBytes := ← jint j "l2_scrub_bytes",
            persistenceReset := ← jbool j "persistence_reset",
-           postParity := ← jopt j "post_parity" postParity, verdict := ← jstr j "verdict",
-           detail := ← jstr j "detail" }
+           postParity := ← jopt j "post_parity" postParity,
+           runs := ← (← jarr j "runs").mapM timingRun,
+           betweenRun := ← jopt j "between_run" betweenRun,
+           seedsDerived := ← jbool j "seeds_derived", spreadExact := ← jbool j "spread_exact",
+           verdict := ← jstr j "verdict", detail := ← jstr j "detail" }
 
 def endToEnd (j : Json) : P EndToEnd :=
   return { workload := ← jstr j "workload", baselineGoodput := ← jf64 j "baseline_goodput",
@@ -130,6 +152,7 @@ def receipt (j : Json) : P Receipt :=
            checks := ← (← jarr j "checks").mapM check,
            correctness := ← jopt j "correctness" correctness,
            timing := ← jopt j "timing" timing,
+           assumptionsCheck := ← jopt j "assumptions_check" assumptionsCheck,
            endToEnd := ← jopt j "end_to_end" endToEnd,
            nvidia := ← jopt j "nvidia" nvidia }
 
@@ -146,7 +169,7 @@ def inputs (j : Json) : P Inputs := do
            baseDigest := ← jstr j "base_digest", candDigest := ← jstr j "cand_digest",
            createdAtOK := ← jbool j "created_at_ok",
            gate := { static := ← jstr g "static", parity := ← jstr g "parity",
-                     timing := ← jstr g "timing" },
+                     timing := ← jstr g "timing", assumptions := ← jstr g "assumptions" },
            static := ← run (← j.getObjVal? "static") fun o =>
              return { verdict := ← jstr o "verdict", factsAgree := ← jbool o "facts_agree" },
            parity := ← run (← j.getObjVal? "parity") fun o =>
@@ -156,12 +179,28 @@ def inputs (j : Json) : P Inputs := do
              return { ci0 := ← jf64 o "ci0", l2 := ← jstr o "l2", l2Bytes := ← jint o "l2_bytes",
                       l2ScrubBytes := ← jint o "l2_scrub_bytes",
                       persistenceReset := ← jbool o "persistence_reset",
-                      postParity := ← jopt o "post_parity" postParity } }
+                      postParity := ← jopt o "post_parity" postParity,
+                      runs := ← (← jarr o "runs").mapM fun x =>
+                        return { ci0 := ← jf64 x "ci0", postParity := ← jopt x "post_parity" postParity } },
+           assumptions := ← run (← j.getObjVal? "assumptions") fun o =>
+             return { baseFailing := ← jints o "base_failing", candFailing := ← jints o "cand_failing" } }
 
 def ReceiptModel.Status.str : Status → String
   | .reproduced => "reproduced"
   | .skipped | .notRun => "unverified"
   | .notClaimed => "not_claimed"
+
+def ReceiptModel.Note.key : Note → String
+  | .none => ""
+  | .rejected => "rejected"
+  | .faster m k => s!"faster {m} {k}"
+  | .endToEnd => "end_to_end"
+  | .unverifiedStatic => "unverified_static"
+  | .unverified => "unverified"
+
+def ReceiptModel.Note.text : Note → String
+  | .faster _ (_ + 1) => ""
+  | n => n.str
 
 def fieldsStr (fs : Fields) : String :=
   ",".intercalate (fs.map fun (n, b) => n ++ ":" ++ (if b then "1" else "0"))
@@ -179,9 +218,11 @@ def row (cols : List String) : String :=
 def render (i : Inputs) : String :=
   let o := verify i
   match o with
-  | .error => row ["error", "", "", "", "", ""]
-  | .disagree fs _ _ => row ["disagree", "", "", fieldsStr fs, (note i.r o).str, assumptions i.r]
-  | .agree fs ts cs => row ["agree", ts.str, cs.str, fieldsStr fs, (note i.r o).str, assumptions i.r]
+  | .error => row ["error", "", "", "", "", "", "", "", ""]
+  | .disagree fs _ => row ["disagree", "", "", "", fieldsStr fs, (note i.r o).key, (note i.r o).text, assumptions i.r,
+      asmLine i.r o]
+  | .agree fs c => row ["agree", c.timing.str, c.corr.str, c.asm.str, fieldsStr fs, (note i.r o).key, (note i.r o).text,
+      assumptions i.r, asmLine i.r o]
 
 partial def loop (h : IO.FS.Stream) (out : IO.FS.Stream) : IO UInt32 := do
   let line ← h.getLine

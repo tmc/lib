@@ -358,6 +358,9 @@ func (t *Timing) validate() error {
 	if err := t.PostParity.validate(t.Rounds); err != nil {
 		return err
 	}
+	if err := t.validateRuns(); err != nil {
+		return err
+	}
 	if !t.Verdict.Valid() {
 		return fmt.Errorf("timing.verdict: invalid verdict %q", t.Verdict)
 	}
@@ -368,6 +371,57 @@ func (t *Timing) validate() error {
 	if t.Verdict != wantVerdict {
 		return fmt.Errorf("timing.verdict=%s contradicts ci95[0]=%v vs threshold=%v",
 			t.Verdict, t.CI95[0], t.Threshold)
+	}
+	return nil
+}
+
+// validateRuns checks a gate-version-3 section: at least [MinTimingRuns]
+// runs, each consistent by the version-2 rules, with the seeds [RunSeeds]
+// derives; top-level numbers equal to the worst run's; and a between_run
+// summary recomputed from the runs. A version-2 section has no between_run.
+func (t *Timing) validateRuns() error {
+	if t.GateVersion() < 3 {
+		if t.BetweenRun != nil {
+			return errors.New("timing.between_run without runs")
+		}
+		return nil
+	}
+	if len(t.Runs) < MinTimingRuns {
+		return fmt.Errorf("timing.runs has %d runs, want >= %d", len(t.Runs), MinTimingRuns)
+	}
+	seeds := RunSeeds(t.Seed, len(t.Runs))
+	for i, r := range t.Runs {
+		for j := range i {
+			if t.Runs[j].Seed == r.Seed {
+				return fmt.Errorf("timing.runs[%d] and runs[%d] have equal seeds", j, i)
+			}
+		}
+		if r.Seed != seeds[i] {
+			return fmt.Errorf("timing.runs[%d].seed=%d, want draw %d of the timing seed (%d)", i, r.Seed, i, seeds[i])
+		}
+		if !isFinitePositive(r.BaselineMedianUs) || !isFinitePositive(r.CandidateMedianUs) || !isFinitePositive(r.MedianSpeedup) {
+			return fmt.Errorf("timing.runs[%d] medians must be finite and positive", i)
+		}
+		if !isFinitePositive(r.CI95[0]) || !isFinitePositive(r.CI95[1]) {
+			return fmt.Errorf("timing.runs[%d].ci95=%v must have finite positive bounds", i, r.CI95)
+		}
+		if r.CI95[0] > r.MedianSpeedup || r.MedianSpeedup > r.CI95[1] {
+			return fmt.Errorf("timing.runs[%d].ci95=[%v, %v] does not bracket median_speedup=%v", i, r.CI95[0], r.CI95[1], r.MedianSpeedup)
+		}
+		if err := r.PostParity.validate(t.Rounds); err != nil {
+			return fmt.Errorf("timing.runs[%d]: %w", i, err)
+		}
+	}
+	w := t.Runs[WorstRun(t.Runs)]
+	if t.BaselineMedianUs != w.BaselineMedianUs || t.CandidateMedianUs != w.CandidateMedianUs ||
+		t.MedianSpeedup != w.MedianSpeedup || t.CI95 != w.CI95 || *t.PostParity != *w.PostParity {
+		return errors.New("timing top-level medians, ci95 and post_parity are not the worst run's")
+	}
+	if t.BetweenRun == nil {
+		return errors.New("timing.between_run is missing")
+	}
+	if want := SummarizeRuns(t.Runs); *t.BetweenRun != want {
+		return fmt.Errorf("timing.between_run=%+v, want %+v", *t.BetweenRun, want)
 	}
 	return nil
 }
@@ -413,6 +467,64 @@ func (p *PostParity) validate(rounds int) error {
 		return fmt.Errorf("timing.post_parity: %d of %d checked launches passed", p.Passed, p.Checked)
 	}
 	return nil
+}
+
+// validate checks a against r: the method is [ProbeParityV1], n0 is the
+// correctness n, the probes are exactly [ProbeSet](n0), each failing list is
+// a subsequence of the probes, and the verdict is the one
+// [AssumptionsVerdict] computes from the recorded results.
+func (a *AssumptionsCheck) validate(r *Receipt) error {
+	if a.Method != ProbeParityV1 {
+		return fmt.Errorf("assumptions_check.method=%q, want %q", a.Method, ProbeParityV1)
+	}
+	if r.Correctness == nil {
+		return errors.New("assumptions_check section present without correctness section")
+	}
+	if a.N0 != r.Correctness.Input.N {
+		return fmt.Errorf("assumptions_check.n0=%d, want correctness.input.n=%d", a.N0, r.Correctness.Input.N)
+	}
+	if a.N0 <= 0 || a.N0 == math.MaxInt64 {
+		return fmt.Errorf("assumptions_check.n0=%d out of range", a.N0)
+	}
+	if want := ProbeSet(a.N0); !slices.Equal(a.Probes, want) {
+		return fmt.Errorf("assumptions_check.probes=%v, want %v for n0=%d", a.Probes, want, a.N0)
+	}
+	for _, s := range []struct {
+		role    string
+		failing []int64
+	}{
+		{"baseline", a.Results.Baseline.Failing},
+		{"candidate", a.Results.Candidate.Failing},
+	} {
+		if !isSubsequence(s.failing, a.Probes) {
+			return fmt.Errorf("assumptions_check.results.%s.failing=%v is not a subsequence of the probes", s.role, s.failing)
+		}
+	}
+	if !a.Verdict.Valid() {
+		return fmt.Errorf("assumptions_check.verdict: invalid verdict %q", a.Verdict)
+	}
+	if m, bad := containsHostPath(a.Detail); bad {
+		return fmt.Errorf("assumptions_check.detail contains host path %q", m)
+	}
+	if want, detail := AssumptionsVerdict(r, a.Results); a.Verdict != want {
+		if detail == "" {
+			detail = "every failing probe violates a stated assumption"
+		}
+		return fmt.Errorf("assumptions_check.verdict=%s contradicts recorded results (%s)", a.Verdict, detail)
+	}
+	return nil
+}
+
+// isSubsequence reports whether sub appears in seq in order, each element
+// matching a distinct later element of seq.
+func isSubsequence(sub, seq []int64) bool {
+	i := 0
+	for _, v := range seq {
+		if i < len(sub) && sub[i] == v {
+			i++
+		}
+	}
+	return i == len(sub)
 }
 
 func (e2e *EndToEnd) validate() error {
@@ -630,6 +742,26 @@ func (r *Receipt) Validate() error {
 		return fmt.Errorf("check %q present without quality section", CheckPairedQuality)
 	}
 
+	if r.AssumptionsCheck != nil {
+		if err := r.AssumptionsCheck.validate(r); err != nil {
+			return err
+		}
+		v, ok := seenChecks[CheckShapeAssumptions]
+		if !ok {
+			return fmt.Errorf("assumptions_check section present without %q check", CheckShapeAssumptions)
+		}
+		if v != r.AssumptionsCheck.Verdict {
+			return fmt.Errorf("check %q verdict=%s disagrees with assumptions_check.verdict=%s",
+				CheckShapeAssumptions, v, r.AssumptionsCheck.Verdict)
+		}
+	} else if _, ok := seenChecks[CheckShapeAssumptions]; ok {
+		return fmt.Errorf("check %q present without assumptions_check section", CheckShapeAssumptions)
+	} else if r.Timing != nil && r.Timing.GateVersion() == 3 {
+		// From gate version 3 the producer no longer decides its
+		// assumptions: the probes do.
+		return errors.New("gate-version-3 timing section without assumptions_check")
+	}
+
 	switch r.Scope {
 	case ScopeIsolatedKernel:
 		if r.EndToEnd != nil {
@@ -660,6 +792,7 @@ func (r *Receipt) Validate() error {
 	hasCompletePass := allChecksPass &&
 		((r.Correctness != nil && r.Correctness.Verdict == Pass) || (r.Parity != nil && r.Parity.Verdict == ParityPass)) &&
 		r.Timing != nil && r.Timing.Verdict == Pass && r.Timing.CI95[0] >= r.Timing.Threshold &&
+		(r.AssumptionsCheck == nil || r.AssumptionsCheck.Verdict == Pass) &&
 		(r.Scope != ScopeEndToEnd || (r.EndToEnd != nil && r.EndToEnd.Verdict == Pass)) &&
 		(r.Quality == nil || r.Quality.Verdict == QualityPass)
 

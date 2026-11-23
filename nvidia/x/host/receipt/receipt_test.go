@@ -400,7 +400,7 @@ func TestToleranceModes(t *testing.T) {
 
 func TestStatusNote(t *testing.T) {
 	r, _, _ := sampleValidReceipt()
-	if got := r.StatusNote(); got != "faster in isolation (warm L2), not verified end to end" {
+	if got := r.StatusNote(); got != "faster in isolation (warm L2, 1 run; between-run spread not measured), not verified end to end" {
 		t.Fatalf("isolated PASS StatusNote() = %q", got)
 	}
 	r.Scope = receipt.ScopeEndToEnd
@@ -511,6 +511,11 @@ func TestValidateRejectsInvalidReceipts(t *testing.T) {
 		mutate func(*receipt.Receipt)
 		want   string
 	}{
+		{
+			name:   "BlankDeviceName",
+			mutate: func(r *receipt.Receipt) { r.Timing.DeviceName = " " },
+			want:   "timing.device_name",
+		},
 		{
 			name:   "WrongFormat",
 			mutate: func(r *receipt.Receipt) { r.Format = "kernelreceipt/v99" },
@@ -769,7 +774,7 @@ func TestVerifyTamperMatrix(t *testing.T) {
 	}
 	if !rep.Agree || rep.Mode != "full" || len(rep.Skipped) != 0 ||
 		rep.Timing != receipt.ClaimReproduced || rep.Correctness != receipt.ClaimReproduced ||
-		rep.StatusNote != "faster in isolation (warm L2), not verified end to end" {
+		rep.StatusNote != "faster in isolation (warm L2, 1 run; between-run spread not measured), not verified end to end" {
 		t.Fatalf("clean full Verify report = %+v", rep)
 	}
 
@@ -808,7 +813,7 @@ func TestVerifyTamperMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !rep.Agree || rep.StatusNote != "faster in isolation (flushed L2), not verified end to end" {
+		if !rep.Agree || rep.StatusNote != "faster in isolation (flushed L2, 1 run; between-run spread not measured), not verified end to end" {
 			t.Fatalf("flushed verify = agree %v, note %q", rep.Agree, rep.StatusNote)
 		}
 	})
