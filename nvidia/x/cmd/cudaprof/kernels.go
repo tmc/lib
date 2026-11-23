@@ -28,20 +28,32 @@ const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-window NAME | -phase 
 // Launches rounded toward zero; MedianNanos, P90Nanos, MinNanos and MaxNanos
 // are durations some launch had.
 type KernelStat struct {
-	Kernel            string              `json:"kernel"`
-	Launches          int                 `json:"launches"`
-	SummedNanos       int64               `json:"summed_ns"`
-	ExclusiveNanos    int64               `json:"exclusive_ns"`
-	MeanNanos         int64               `json:"mean_ns"`
-	MedianNanos       int64               `json:"median_ns"`
-	P90Nanos          int64               `json:"p90_ns"`
-	MinNanos          int64               `json:"min_ns"`
-	MaxNanos          int64               `json:"max_ns"`
-	PerStep           *cudaprof.PerStep   `json:"per_step,omitempty"`
-	Resources         KernelResources     `json:"resources"`
-	Code              KernelCode          `json:"code"`
-	Configs           []LaunchConfigCount `json:"configs,omitempty"`
-	UnrecordedConfigs int                 `json:"unrecorded_configs,omitempty"`
+	Kernel            string               `json:"kernel"`
+	Launches          int                  `json:"launches"`
+	SummedNanos       int64                `json:"summed_ns"`
+	ExclusiveNanos    int64                `json:"exclusive_ns"`
+	MeanNanos         int64                `json:"mean_ns"`
+	MedianNanos       int64                `json:"median_ns"`
+	P90Nanos          int64                `json:"p90_ns"`
+	MinNanos          int64                `json:"min_ns"`
+	MaxNanos          int64                `json:"max_ns"`
+	PerStep           *cudaprof.PerStep    `json:"per_step,omitempty"`
+	Resources         KernelResources      `json:"resources"`
+	Code              KernelCode           `json:"code"`
+	Configs           []KernelConfigTiming `json:"configs,omitempty"`
+	UnrecordedConfigs int                  `json:"unrecorded_configs,omitempty"`
+
+	UnrecordedConfigSummedNanos    int64 `json:"unrecorded_config_summed_ns,omitempty"`
+	UnrecordedConfigExclusiveNanos int64 `json:"unrecorded_config_exclusive_ns,omitempty"`
+}
+
+// KernelConfigTiming is the time attributed to launches of one configuration.
+// SummedNanos includes overlapping launches. ExclusiveNanos uses the same
+// partition as the kernel total.
+type KernelConfigTiming struct {
+	LaunchConfigCount
+	SummedNanos    int64 `json:"summed_ns"`
+	ExclusiveNanos int64 `json:"exclusive_ns"`
 }
 
 // KernelReport is the output of "cudaprof kernels".
@@ -289,8 +301,14 @@ func kernelReport(cap *cudaprof.Capture, re *regexp.Regexp, opts compareOptions,
 			MaxNanos:          st.MaxNanos,
 			Resources:         resolver.resolve(st.Resources, ids[st.Kernel]),
 			Code:              resolver.code(ids[st.Kernel]),
-			Configs:           l.configCounts(),
-			UnrecordedConfigs: l.unrecorded,
+			UnrecordedConfigs: l.unrecorded.launches,
+
+			UnrecordedConfigSummedNanos:    l.unrecorded.summed,
+			UnrecordedConfigExclusiveNanos: l.unrecorded.exclusive,
+		}
+		for _, count := range l.configCounts() {
+			timing := l.configs[count.LaunchConfig]
+			k.Configs = append(k.Configs, KernelConfigTiming{count, timing.summed, timing.exclusive})
 		}
 		if name, ok := only(ids[st.Kernel].names); ok {
 			if module, ok := only(ids[st.Kernel].modules); ok {

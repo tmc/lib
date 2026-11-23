@@ -718,8 +718,8 @@ type opTotals struct {
 type opLaunches struct {
 	exclusive  []int64 // per launch
 	durations  []int64 // per launch, end - start
-	configs    map[LaunchConfig]int
-	unrecorded int // launches whose record carries no configuration
+	configs    map[LaunchConfig]opTotals
+	unrecorded opTotals // launches whose record carries no configuration
 }
 
 // LaunchConfig is the configuration a kernel was launched with.
@@ -762,8 +762,8 @@ type LaunchConfigCount struct {
 // configCounts returns the configurations of l, most launched first.
 func (l *opLaunches) configCounts() []LaunchConfigCount {
 	out := make([]LaunchConfigCount, 0, len(l.configs))
-	for c, n := range l.configs {
-		out = append(out, LaunchConfigCount{c, n})
+	for c, totals := range l.configs {
+		out = append(out, LaunchConfigCount{c, totals.launches})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Launches != out[j].Launches {
@@ -788,7 +788,7 @@ func configStatus(b, t *opLaunches) string {
 	switch {
 	case len(b.exclusive) == 0 || len(t.exclusive) == 0:
 		return configOneSided
-	case b.unrecorded > 0 || t.unrecorded > 0:
+	case b.unrecorded.launches > 0 || t.unrecorded.launches > 0:
 		return configUnread
 	case len(b.configs) != len(t.configs):
 		return configChanged
@@ -1349,8 +1349,8 @@ func joinOps(base, target map[string]*opTotals, baseLaunches, targetLaunches map
 			row.ConfigStatus = configStatus(bl, tl)
 			row.BaseConfigs = bl.configCounts()
 			row.TargetConfigs = tl.configCounts()
-			row.BaseUnrecordedConfigs = bl.unrecorded
-			row.TargetUnrecordedConfigs = tl.unrecorded
+			row.BaseUnrecordedConfigs = bl.unrecorded.launches
+			row.TargetUnrecordedConfigs = tl.unrecorded.launches
 			row.BaseSpread = spreadOf(bl.exclusive)
 			row.TargetSpread = spreadOf(tl.exclusive)
 			row.BaseMedianNanos = medianNanos(bl.durations)
@@ -1752,7 +1752,7 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 			s.KernelNanos += owned[i]
 			l := s.launches[r.op]
 			if l == nil {
-				l = &opLaunches{configs: make(map[LaunchConfig]int)}
+				l = &opLaunches{configs: make(map[LaunchConfig]opTotals)}
 				s.launches[r.op] = l
 			}
 			l.exclusive = append(l.exclusive, owned[i])
@@ -1786,9 +1786,15 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 				mt.summed += r.end - r.start
 			}
 			if r.configKnown {
-				l.configs[r.config]++
+				c := l.configs[r.config]
+				c.launches++
+				c.summed += r.end - r.start
+				c.exclusive += owned[i]
+				l.configs[r.config] = c
 			} else {
-				l.unrecorded++
+				l.unrecorded.launches++
+				l.unrecorded.summed += r.end - r.start
+				l.unrecorded.exclusive += owned[i]
 				s.UnrecordedConfigs++
 			}
 		case classMemcpy:

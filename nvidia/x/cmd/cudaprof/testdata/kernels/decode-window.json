@@ -157,7 +157,9 @@
 						1
 					],
 					"dynamic_shared_memory": 0,
-					"launches": 4
+					"launches": 4,
+					"summed_ns": 526,
+					"exclusive_ns": 526
 				}
 			]
 		},
@@ -224,7 +226,9 @@
 						1
 					],
 					"dynamic_shared_memory": 0,
-					"launches": 8
+					"launches": 8,
+					"summed_ns": 200,
+					"exclusive_ns": 84
 				}
 			]
 		},
@@ -277,7 +281,9 @@
 					"lower_bound": true
 				}
 			},
-			"unrecorded_configs": 3
+			"unrecorded_configs": 3,
+			"unrecorded_config_summed_ns": 30,
+			"unrecorded_config_exclusive_ns": 30
 		},
 		{
 			"kernel": "argmax",
@@ -328,7 +334,9 @@
 					"lower_bound": true
 				}
 			},
-			"unrecorded_configs": 4
+			"unrecorded_configs": 4,
+			"unrecorded_config_summed_ns": 20,
+			"unrecorded_config_exclusive_ns": 20
 		}
 	],
 	"graph_replays": [

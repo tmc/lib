@@ -1006,7 +1006,12 @@ compare joins by) matches `-grep`. Each row is one kernel:
 - `regs`, `smem`, `blk/SM`: registers per thread, static+dynamic shared
   memory in bytes, and the resident blocks per SM cudaoccupancy computes
   from them (see Resources below).
-- `configs`: the launch configurations.
+- `configs`: the launch configurations. In JSON, each configuration has its
+  launch count, summed duration and exclusive time. For launches whose
+  configuration is unavailable, `unrecorded_configs` counts them and
+  `unrecorded_config_summed_ns` and `unrecorded_config_exclusive_ns` report their
+  time. Configuration times plus the corresponding unrecorded time add up to
+  the kernel totals.
 
 Rows are ordered by summed time; `-sort launches` orders by launch count,
 and a note names the most launched kernel when it is not the first by time.
