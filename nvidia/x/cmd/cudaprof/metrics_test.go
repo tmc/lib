@@ -294,6 +294,11 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		// kernel's cycle and both images would evaluate to NaN.
 		{name: "two passes interleaved", steps: []string{"k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv"}, passes: 2, spec: spec, sampled: 9,
 			kernels: map[string]kernel{"k0": {8, 2, "ok", ""}, "gemv": {8, 2, "ok", ""}}},
+		// A stop that fails may leave the range started. The object is
+		// restarted, which ends the range, before gemv's sample starts.
+		{name: "stop fails", steps: []string{"k0*3", "gemv*3"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=stop"}, sampled: 2,
+			reason:  "the profiler refused every kernel it tried, first gemv: cuptiRangeProfilerStop: stub",
+			kernels: map[string]kernel{"k0": {3, 0, "failed", "cuptiRangeProfilerStop: stub"}, "gemv": {3, 0, "failed", "cuptiRangeProfilerStop: stub"}}},
 		{name: "kernel the profiler refuses", steps: []string{"k0*5", "gemv*5", "attention*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_REFUSE=gemv"}, sampled: 6,
 			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}, "gemv": {5, 0, "failed", "cuptiRangeProfilerStart: stub"}, "attention": {5, 3, "ok", ""}}},
 		{name: "exclude", steps: []string{"k0*5", "gemv*5", "attention*5"}, spec: spec, exclude: "^(k[0-9]+|gemv)$", sampled: 3,
@@ -405,6 +410,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			backend := stubMetrics{passes: tt.passes, chips: tt.chips, version: tt.version}
+			var stdout bytes.Buffer
 			result, err := runCapture(t.Context(), captureOptions{
 				command:        append([]string{target, "metrics"}, tt.steps...),
 				Env:            append([]string{"PATH=" + os.Getenv("PATH")}, tt.env...),
@@ -413,11 +419,14 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 				Metrics:        tt.spec,
 				MetricsExclude: tt.exclude,
 				metricsBackend: backend,
-				Stdout:         io.Discard,
+				Stdout:         &stdout,
 				DrainTimeout:   time.Second,
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !strings.Contains(stdout.String(), `"range_violations":0,`) {
+				t.Errorf("harness output %q, want no range violations", stdout.String())
 			}
 			// Counters never decide the capture.
 			if result.TargetExitCode != 0 || result.CaptureError != "" {
@@ -569,11 +578,21 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 		{name: "begin while the sample is open", steps: []string{"k0", "|k0", "k0", "]", "k0*4"}, sampled: 3, captured: 1, waits: 1},
 		// The begin gives up waiting while the sample is open and opens
 		// its capture. The sample is abandoned without its stop's
-		// synchronize, and the sampler takes nothing more.
-		{name: "begin times out while the sample is open", steps: []string{"k0", "?k0", "k0", "]", "k0*4"}, sampled: 1, captured: 0, waits: 1, timeouts: 1, abandons: 1},
+		// synchronize. Nothing is sampled while the capture is open;
+		// after it ends a restart ends the dropped range and k0 is
+		// sampled again.
+		{name: "begin times out while the sample is open", steps: []string{"k0", "?k0", "k0", "]", "k0*4"}, sampled: 4, captured: 0, waits: 1, timeouts: 1, abandons: 1},
 		// The agent finalizes while the begin waits, which releases it.
 		// The open sample is abandoned, not stopped.
 		{name: "shutdown while a begin waits", steps: []string{"k0", "#k0"}, sampled: 1, captured: 0, waits: 1, abandons: 1},
+		// The dropped sample's image is kept while its range is started.
+		// gemv's first launch, with no capture open, restarts the
+		// profiler, and both kernels are sampled after it.
+		{name: "a sample after a drop", steps: []string{"k0", "?k0", "]", "gemv*4", "k0*4"}, sampled: 7, captured: 0, waits: 1, timeouts: 1, abandons: 1},
+		// The finalize releases the begin while the sampler is inside
+		// its synchronize. The begin waits for the sampler's lock before
+		// its capture opens.
+		{name: "shutdown while the sampler synchronizes", steps: []string{"k0", "&k0"}, sampled: 1, captured: 0, waits: 1, abandons: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h, p := runMetricsSteps(t, target, tt.steps)
@@ -598,10 +617,11 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 
 // metricsHarness is the metrics scenario's result line.
 type metricsHarness struct {
-	Fired          int `json:"fired"`
-	Violations     int `json:"capture_violations"`
-	RaceHooks      int `json:"race_hooks"`
-	RaceUnresolved int `json:"race_unresolved"`
+	Fired           int `json:"fired"`
+	Violations      int `json:"capture_violations"`
+	RangeViolations int `json:"range_violations"`
+	RaceHooks       int `json:"race_hooks"`
+	RaceUnresolved  int `json:"race_unresolved"`
 }
 
 // runMetricsSteps runs the stub agent's metrics scenario with steps under
@@ -624,8 +644,13 @@ func runMetricsSteps(t *testing.T, target string, steps []string) (metricsHarnes
 	}
 	var h metricsHarness
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &h); err != nil || !strings.Contains(lines[len(lines)-1], `"race_unresolved"`) {
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &h); err != nil || !strings.Contains(lines[len(lines)-1], `"range_violations"`) {
 		t.Fatalf("harness output %q: %v", stdout.String(), err)
+	}
+	// The emulated profiler saw a started range configured or started
+	// again, or its image freed.
+	if h.RangeViolations != 0 {
+		t.Errorf("%d range violations, want 0", h.RangeViolations)
 	}
 	m := result.Metrics
 	if m == nil || len(m.Processes) != 1 {

@@ -146,6 +146,7 @@ enum {
 	CUDAPROF_TEST_HOOK_SYNC,         /* cuCtxSynchronize, before it acts */
 	CUDAPROF_TEST_HOOK_LAUNCH,       /* between a launch's enter and exit callbacks */
 	CUDAPROF_TEST_HOOK_CAPTURE_WAIT, /* a begin capture waits for an admitted sample */
+	CUDAPROF_TEST_HOOK_CAPTURE_ABANDON, /* a begin that stopped waiting, before it takes the sampler's lock */
 	CUDAPROF_TEST_HOOKS
 };
 void cudaprof_test_set_hook(int point, void (*fn)(void));

@@ -102,6 +102,15 @@ struct metrics_set {
 static int metrics_ready;        /* request loaded */
 static int metrics_enabled;      /* range profiler enabled on metrics_ctx */
 static uint8_t *metrics_config;
+/* The profiler object keeps the counter image it was configured with, and
+   a started range or a decode may reach it. An image the sampler is done
+   with is freed only once the object cannot reach it: after the object is
+   disabled, or configured with another image, which this code assumes
+   lets go of the old one; until then it is kept as metrics_retired. An
+   image whose sample was dropped with its range started is kept until a
+   restart ends the range, or until the process exits. */
+static void *metrics_configured;
+static void *metrics_retired;
 static size_t metrics_config_size;
 static char *metrics_names_buf;
 static const char *metrics_names[METRICS_NAMES_MAX];
@@ -335,8 +344,34 @@ static void metrics_object_disable(void) {
 	memset(&disable, 0, sizeof(disable));
 	disable.structSize = METRICS_SIZE(CUpti_RangeProfiler_Disable_Params, pRangeProfilerObject);
 	disable.pRangeProfilerObject = metrics_object;
-	(void)fn_range_disable(&disable);
+	/* An object that would not disable may still reach its image, which
+	   is then kept until the process exits. */
+	if (fn_range_disable(&disable) == CUPTI_SUCCESS) free(metrics_retired);
 	metrics_object = NULL;
+	metrics_retired = NULL;
+	metrics_configured = NULL;
+}
+
+/* metrics_image_free frees image, or keeps it while the profiler object
+   may still reach it. */
+static void metrics_image_free(void *image) {
+	if (image == NULL) return;
+	if (image != metrics_configured) {
+		free(image);
+		return;
+	}
+	metrics_retired = image;
+}
+
+/* metrics_object_restart disables and enables the profiler object again,
+   which stops a range it may have left started and lets go of its image.
+   Called with metrics_mu held and the context current. */
+static void metrics_object_restart(void) {
+	int was = resolving;
+	resolving = 1;
+	metrics_object_disable();
+	if (!metrics_object_enable()) metrics_enabled = 0;
+	resolving = was;
 }
 
 /* metrics_reset returns the profiler's pass position to zero, dropping the
@@ -344,20 +379,16 @@ static void metrics_object_disable(void) {
 static void metrics_reset(void) {
 	if (metrics_locked >= 0) {
 		struct metrics_kernel *k = &metrics_table[metrics_locked];
-		free(k->image);
+		metrics_image_free(k->image);
 		k->image = NULL;
 		k->pass = 0;
 		metrics_locked = -1;
 	}
 	if (metrics_passes == 1 || !metrics_enabled) return;
-	int was = resolving;
-	resolving = 1;
 	uint64_t begin = now_ns();
-	metrics_object_disable();
-	if (!metrics_object_enable()) metrics_enabled = 0;
+	metrics_object_restart();
 	metrics_spent_ns += now_ns() - begin;
 	metrics_resets++;
-	resolving = was;
 }
 
 /* metrics_enable turns the range profiler on for ctx, the context current at
@@ -402,7 +433,7 @@ static void metrics_fail(struct metrics_kernel *k, const char *op, CUptiResult r
 	k->state = METRICS_FAILED;
 	snprintf(k->failed_op, sizeof(k->failed_op), "%s", op);
 	k->failed_result = (int)r;
-	free(k->image);
+	metrics_image_free(k->image);
 	k->image = NULL;
 }
 
@@ -442,7 +473,15 @@ static void metrics_stop(int launch_failed) {
 	uint64_t spent = now_ns() - metrics_open_ns;
 	metrics_spent_ns += spent;
 	if (!metrics_first_stopped) { metrics_first_start_ns += spent; metrics_first_stopped = 1; }
-	if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerStop", r); metrics_reset(); resolving = was; return; }
+	if (r != CUPTI_SUCCESS) {
+		/* The range may still be started: restart the object, which stops
+		   it, before the next start. */
+		metrics_fail(k, "cuptiRangeProfilerStop", r);
+		metrics_locked = -1;
+		metrics_object_restart();
+		resolving = was;
+		return;
+	}
 	int last = k->pass + 1 == metrics_passes;
 	if (launch_failed || metrics_open_dirty) {
 		/* Not this kernel alone, or not a kernel at all: the set starts over. */
@@ -490,7 +529,7 @@ static void metrics_stop(int launch_failed) {
 		   already back at zero: this was the last pass. */
 		k->discarded++;
 		k->pass = 0;
-		free(k->image);
+		metrics_image_free(k->image);
 		k->image = NULL;
 		return;
 	}
@@ -550,8 +589,20 @@ static void metrics_start(struct metrics_kernel *k, uint64_t corr) {
 	   to this. */
 	config.passIndex = k->pass;
 	config.targetNestingLevel = 1;
+	void *retired = metrics_retired;
+	metrics_configured = k->image;
 	CUptiResult r = fn_range_set_config(&config);
-	if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerSetConfig", r); resolving = was; return; }
+	if (r != CUPTI_SUCCESS) {
+		/* Which image the object keeps is unknown: restart it. */
+		metrics_object_restart();
+		metrics_fail(k, "cuptiRangeProfilerSetConfig", r);
+		resolving = was;
+		return;
+	}
+	if (retired != NULL && retired != k->image) {
+		free(retired);
+		metrics_retired = NULL;
+	}
 	CUpti_RangeProfiler_Start_Params start;
 	memset(&start, 0, sizeof(start));
 	start.structSize = METRICS_SIZE(CUpti_RangeProfiler_Start_Params, pRangeProfilerObject);
@@ -612,8 +663,10 @@ static int metrics_over_budget(const struct metrics_kernel *k, uint64_t now) {
    synchronize and profiler call, so a call in progress finishes first, and
    marks the sample abandoned. An abandoned sample is dropped at its
    launch's exit or at finalize without its stop's synchronize and profiler
-   stop, the profiler is left as it is, and the sampler takes nothing more.
-   Finalize drops any sample still open the same way: a capture begun after
+   stop, and its range is left started, with its image kept. The sampler
+   takes nothing more until a launch it is admitted to, so with no capture
+   open or beginning, restarts the profiler object, which ends the range
+   and frees the image. Finalize drops any sample still open the same way: a capture begun after
    shutdown is not seen at all. Waits that gave up and samples abandoned
    are counted. A runtime begin and the driver begin it makes name the same
    stream, so a stream is kept once. More open captures than slots count
@@ -650,6 +703,9 @@ static uint64_t metrics_capture_wait_ns(void) {
    first waits out any synchronize or profiler call the sampler is making,
    and with it held an admitted sample is an open one. */
 static void metrics_capture_abandon(void) {
+#ifdef CUDAPROF_TEST_HARNESS
+	cudaprof_test_hook(CUDAPROF_TEST_HOOK_CAPTURE_ABANDON);
+#endif
 	pthread_mutex_lock(&metrics_mu);
 	pthread_mutex_lock(&metrics_capture_mu);
 	if (metrics_sample_admitted) metrics_sample_abandoned = 1;
@@ -777,12 +833,12 @@ static int metrics_capture_abandoned(void) {
 }
 
 /* metrics_drop ends the open sample without its stop: no synchronize and
-   no profiler call, which a capture may be open to forbid. The profiler is
-   left started, so the sampler takes nothing more. Called with metrics_mu
-   held. */
+   no profiler call, which a capture may be open to forbid. The range is
+   left started and its image kept, until metrics_launch restarts the
+   profiler object. Called with metrics_mu held. */
 static void metrics_drop(void) {
 	struct metrics_kernel *k = &metrics_table[metrics_open_kernel];
-	free(k->image);
+	metrics_image_free(k->image);
 	k->image = NULL;
 	k->pass = 0;
 	metrics_locked = -1;
@@ -867,8 +923,24 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 		pthread_mutex_unlock(&metrics_mu);
 		return;
 	}
-	/* A dropped sample left the profiler started. */
-	if (metrics_left_started) { pthread_mutex_unlock(&metrics_mu); return; }
+	if (metrics_left_started) {
+		/* A dropped sample left its range started. Once the sampler is
+		   admitted, so no capture is open or beginning, a restart ends the
+		   range and frees its image; until then nothing is sampled. */
+		void *current = NULL;
+		if (!metrics_admit(cbid, data)) { pthread_mutex_unlock(&metrics_mu); return; }
+		int was = resolving;
+		resolving = 1;
+		int here = fn_metrics_ctx_get(&current) == 0 && current == metrics_ctx;
+		resolving = was;
+		if (here) {
+			metrics_object_restart();
+			metrics_left_started = 0;
+			metrics_resets++;
+		}
+		metrics_release();
+		if (metrics_left_started) { pthread_mutex_unlock(&metrics_mu); return; }
+	}
 	if (metrics_open) {
 		/* Another launch inside the open profiler range: the range is no
 		   longer one kernel's, even if activity collection just stopped. */

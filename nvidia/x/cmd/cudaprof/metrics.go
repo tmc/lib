@@ -256,7 +256,7 @@ type metricsProcess struct {
 	// calls that waited for a sample to end, CaptureWaitTimeouts those that
 	// gave up waiting, and CaptureAbandons the samples dropped, without
 	// their stop, because such a begin went on into the driver; after one
-	// the sampler takes nothing more.
+	// the sampler takes nothing more until no capture is open.
 	BudgetSkips           uint64   `json:"budget_skips,omitempty"`
 	Contended             uint64   `json:"contended,omitempty"`
 	Captured              uint64   `json:"captured,omitempty"`

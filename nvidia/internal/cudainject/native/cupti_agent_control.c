@@ -289,7 +289,7 @@ static void *slot_launcher(void *arg) {
 #define RACE_STREAM ((CUstream)(uintptr_t)0x5200)
 static pthread_mutex_t race_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t race_cond = PTHREAD_COND_INITIALIZER;
-static int race_opened, race_go, race_done, race_waiting, race_started;
+static int race_opened, race_go, race_done, race_waiting, race_abandoning, race_started;
 static unsigned race_hooks, race_unresolved;
 static uint32_t race_correlation = 900;
 static pthread_t race_thread;
@@ -319,7 +319,7 @@ static void race_await(int *a, int *b) {
 
 static void race_reset(void) {
 	pthread_mutex_lock(&race_mu);
-	race_opened = race_go = race_done = race_waiting = race_started = 0;
+	race_opened = race_go = race_done = race_waiting = race_abandoning = race_started = 0;
 	pthread_mutex_unlock(&race_mu);
 }
 
@@ -339,13 +339,24 @@ static void *race_begin(void *hold) {
 }
 
 static void race_waiting_hook(void) { race_signal(&race_waiting); }
+static void race_abandoning_hook(void) { race_signal(&race_abandoning); }
 
 /* How race_admitted_hook ends the begin's wait: by the sample ending, by
-   the begin's wait timing out, or by the agent finalizing. */
-enum { RACE_RELEASE, RACE_TIMEOUT, RACE_SHUTDOWN };
+   the begin's wait timing out, by the agent finalizing, or by the agent
+   finalizing on a third thread while the sampler is inside its
+   synchronize. */
+enum { RACE_RELEASE, RACE_TIMEOUT, RACE_SHUTDOWN, RACE_SYNC_SHUTDOWN };
 static int race_mode;
+static pthread_t race_finalizer;
+static int race_finalizing;
 
 int cudaprof_finalize(void);
+
+static void *race_finalize(void *arg) {
+	(void)arg;
+	(void)cudaprof_finalize();
+	return NULL;
+}
 
 static void race_done_hook(void) { race_await(&race_done, NULL); }
 
@@ -365,6 +376,14 @@ static void race_admitted_hook(void) {
 		return;
 	}
 	race_await(&race_done, &race_waiting);
+	if (race_mode == RACE_SYNC_SHUTDOWN) {
+		/* The begin, released by the finalize, must not open its capture
+		   before the synchronize this hook holds back has returned. */
+		if (pthread_create(&race_finalizer, NULL, race_finalize, NULL) != 0) { race_unresolved++; return; }
+		race_finalizing = 1;
+		race_await(&race_opened, &race_abandoning);
+		return;
+	}
 	if (race_mode == RACE_SHUTDOWN) {
 		cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_SYNC, race_done_hook);
 		(void)cudaprof_finalize();
@@ -408,8 +427,13 @@ int main(int argc, char **argv) {
 	   and exit callbacks, while its sample is open. ?NAME is |NAME with the
 	   begin's wait bounded at 1 ms, so it gives up while the sample is
 	   open, and #NAME is |NAME that finalizes the agent while the begin
-	   waits; it ends the run. The capture stays open until ]. The result line counts the calls the stub saw that a capture
-	   does not allow, the race steps whose second thread ran, and the waits
+	   waits; it ends the run. &NAME is }NAME that finalizes the agent on a
+	   third thread while the begin waits and the sampler is held in its
+	   synchronize, until the begin either opens its capture or stops to
+	   take the sampler's lock; it ends the run. The capture stays open
+	   until ]. The result line counts the calls the stub saw that a
+	   capture does not allow, what the emulated profiler saw done to a
+	   started range, the race steps whose second thread ran, and the waits
 	   in them that timed out. */
 	if (strcmp(scenario, "metrics") == 0) {
 		int fired = 0;
@@ -448,7 +472,7 @@ int main(int argc, char **argv) {
 				(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, cbid, 1 /* API_EXIT */, &params, correlation, result);
 				continue;
 			}
-			if (step[0] == '{' || step[0] == '}' || step[0] == '|' || step[0] == '?' || step[0] == '#') {
+			if (step[0] == '{' || step[0] == '}' || step[0] == '|' || step[0] == '?' || step[0] == '#' || step[0] == '&') {
 				const char *name = step + 1;
 				race_reset();
 				if (step[0] == '{') {
@@ -460,8 +484,9 @@ int main(int argc, char **argv) {
 					pthread_join(race_thread, NULL);
 					continue;
 				}
-				int point = step[0] == '}' ? CUDAPROF_TEST_HOOK_SYNC : CUDAPROF_TEST_HOOK_LAUNCH;
-				race_mode = step[0] == '?' ? RACE_TIMEOUT : step[0] == '#' ? RACE_SHUTDOWN : RACE_RELEASE;
+				int point = step[0] == '}' || step[0] == '&' ? CUDAPROF_TEST_HOOK_SYNC : CUDAPROF_TEST_HOOK_LAUNCH;
+				race_mode = step[0] == '?' ? RACE_TIMEOUT : step[0] == '#' ? RACE_SHUTDOWN : step[0] == '&' ? RACE_SYNC_SHUTDOWN : RACE_RELEASE;
+				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_ABANDON, race_abandoning_hook);
 				if (race_mode == RACE_TIMEOUT) cudaprof_test_set_capture_wait_ns(1000000);
 				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT, race_waiting_hook);
 				cudaprof_test_set_hook(point, race_admitted_hook);
@@ -470,6 +495,9 @@ int main(int argc, char **argv) {
 				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT, NULL);
 				cudaprof_test_set_capture_wait_ns(0);
 				if (race_started) pthread_join(race_thread, NULL);
+				if (race_finalizing) pthread_join(race_finalizer, NULL);
+				race_finalizing = 0;
+				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_ABANDON, NULL);
 				continue;
 			}
 			int captured = step[0] == '^';
@@ -492,7 +520,8 @@ int main(int argc, char **argv) {
 			if (star != NULL) { *star = '\0'; n = strtoul(star + 1, NULL, 10); }
 			for (unsigned long j = 0; j < n; j++) fired += cudaprof_test_fire_kernel_on(name, ++correlation, failed, captured ? capturing : NULL);
 		}
-		printf("{\"scenario\":\"metrics\",\"fired\":%d,\"capture_violations\":%u,\"race_hooks\":%u,\"race_unresolved\":%u}\n", fired, cudaprof_test_capture_violations(), race_hooks, race_unresolved);
+		cudaprof_test_range_audit();
+		printf("{\"scenario\":\"metrics\",\"fired\":%d,\"capture_violations\":%u,\"range_violations\":%u,\"race_hooks\":%u,\"race_unresolved\":%u}\n", fired, cudaprof_test_capture_violations(), cudaprof_test_range_violations(), race_hooks, race_unresolved);
 		return 0;
 	}
 	if (threads == 0) threads = 1;

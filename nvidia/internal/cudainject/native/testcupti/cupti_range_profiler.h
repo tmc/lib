@@ -123,6 +123,15 @@ struct cudaprof_test_counter_image {
 	uint32_t symbol_hash;
 };
 
+/* cudaprof_test_range_violations counts what the emulated profiler saw done
+   to a started range: configuring or starting it again, or freeing the
+   image it was configured with, which it finds when it next reaches the
+   image, at a launch inside the range, its stop, or a disable.
+   cudaprof_test_range_audit reaches the image of a range still started,
+   as the driver may until the process exits. */
+unsigned cudaprof_test_range_violations(void);
+void cudaprof_test_range_audit(void);
+
 /* cudaprof_test_fire_kernel delivers a driver launch of symbol: the entry
    callback, the launch itself as the emulated profiler sees it, and the exit
    callback with result. */
