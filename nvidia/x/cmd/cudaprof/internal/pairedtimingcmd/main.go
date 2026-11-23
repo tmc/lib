@@ -25,8 +25,9 @@
 // process, a clock-reducing event, or SM clocks further apart than
 // -clock-tolerance-frac, a fraction) is an error and prints no score unless
 // -allow-void is given. An input that carries no environment records, as
-// every okc profile does, is unchecked, which is an error only under
-// -require-environment. The okc format is an Open Kernel Challenge judge profile
+// every okc profile does, is unchecked, and so is one in which any series
+// carries none, whatever the other series carry; unchecked is an error only
+// under -require-environment. The okc format is an Open Kernel Challenge judge profile
 // (benchmarks[].baseline_runs_ns, runs_ns, replay_overhead.overhead_ns,
 // case.load, case.weight); consecutive sample pairs form one block. With
 // -kernels, the judge's per-case kernel tables are summed into one
@@ -100,7 +101,7 @@ type report struct {
 	Elasticity *timing.ElasticityTable `json:"elasticity,omitempty"`
 
 	// Environment is the verdict over the environment records the input
-	// carried; unchecked when it carried none.
+	// carried; never clear when a series carried none.
 	Environment *telemetry.Environment `json:"environment,omitempty"`
 }
 
@@ -146,11 +147,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if (*kernels || *elasticity) && *format != "okc" {
 		return errors.New("-kernels and -elasticity need -format okc")
 	}
-	series, profile, arms, err := decode(r, *format)
+	series, profile, arms, bare, err := decode(r, *format)
 	if err != nil {
 		return err
 	}
-	env := judgeEnvironment(arms, *clockTolerance)
+	env := judgeEnvironment(arms, bare, *clockTolerance)
 	refuse := env.Require(*requireEnv)
 	if *allowVoid && env.State == telemetry.EnvironmentVoid {
 		refuse = nil
@@ -191,12 +192,25 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return printText(stdout, rep)
 }
 
-// judgeEnvironment judges the environment records an input carried. An
-// input that carried none is unchecked.
-func judgeEnvironment(arms []telemetry.ArmCheck, tolerance float64) telemetry.Environment {
+// judgeEnvironment judges the environment records an input carried. bare
+// names the series that carried none. An input that carried none at all is
+// unchecked, and one with a bare series is never clear: the records of the
+// other series say nothing about the arms of that one. A void verdict
+// stays void.
+func judgeEnvironment(arms []telemetry.ArmCheck, bare []string, tolerance float64) telemetry.Environment {
 	env := telemetry.JudgeArms(arms, tolerance)
 	if len(arms) == 0 {
 		env.Reasons = []telemetry.EnvironmentReason{{Kind: telemetry.EnvUnread, Text: "input carries no environment records"}}
+		return env
+	}
+	for _, name := range bare {
+		env.Reasons = append(env.Reasons, telemetry.EnvironmentReason{
+			Kind: telemetry.EnvUnread,
+			Text: fmt.Sprintf("series %s: no environment records", name),
+		})
+	}
+	if len(bare) > 0 && env.State == telemetry.EnvironmentClear {
+		env.State = telemetry.EnvironmentUnchecked
 	}
 	return env
 }
@@ -212,18 +226,20 @@ func printEnvironment(w io.Writer, env telemetry.Environment) {
 
 // decode returns the series in r, for the okc format the judge profile they
 // came from, and for the blocks format the environment records the series
-// carried, each in the group of its series.
-func decode(r io.Reader, format string) ([]timing.Series, *timing.File, []telemetry.ArmCheck, error) {
+// carried, each in the group of its series, and the names of the series
+// that carried none.
+func decode(r io.Reader, format string) ([]timing.Series, *timing.File, []telemetry.ArmCheck, []string, error) {
 	dec := json.NewDecoder(r)
 	switch format {
 	case "blocks":
 		dec.DisallowUnknownFields()
 		var in input
 		if err := dec.Decode(&in); err != nil {
-			return nil, nil, nil, fmt.Errorf("decode blocks: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("decode blocks: %w", err)
 		}
 		var out []timing.Series
 		var arms []telemetry.ArmCheck
+		var bare []string
 		for i, s := range in.Series {
 			name := s.Name
 			if name == "" {
@@ -232,7 +248,7 @@ func decode(r io.Reader, format string) ([]timing.Series, *timing.File, []teleme
 			h := s.Intercept
 			if len(s.Control) > 0 {
 				if h != 0 {
-					return nil, nil, nil, fmt.Errorf("series %s: both intercept and control given", name)
+					return nil, nil, nil, nil, fmt.Errorf("series %s: both intercept and control given", name)
 				}
 				var cb []timing.ControlBlock
 				for _, c := range s.Control {
@@ -240,7 +256,7 @@ func decode(r io.Reader, format string) ([]timing.Series, *timing.File, []teleme
 				}
 				var err error
 				if h, err = timing.Intercept(cb); err != nil {
-					return nil, nil, nil, fmt.Errorf("series %s: %w", name, err)
+					return nil, nil, nil, nil, fmt.Errorf("series %s: %w", name, err)
 				}
 			}
 			ps := timing.Series{Name: name, Load: s.Load, Weight: s.Weight, Intercept: h}
@@ -248,21 +264,24 @@ func decode(r io.Reader, format string) ([]timing.Series, *timing.File, []teleme
 				ps.Blocks = append(ps.Blocks, timing.Block{A1: b[0], B1: b[1], B2: b[2], A2: b[3]})
 			}
 			out = append(out, ps)
+			if len(s.Environment) == 0 {
+				bare = append(bare, name)
+			}
 			for _, a := range s.Environment {
 				a.Group = name
 				arms = append(arms, a)
 			}
 		}
-		return out, nil, arms, nil
+		return out, nil, arms, bare, nil
 	case "okc":
 		f, err := timing.Decode(r)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		series, err := f.Series()
-		return series, f, nil, err
+		return series, f, nil, nil, err
 	}
-	return nil, nil, nil, fmt.Errorf("unknown format %q", format)
+	return nil, nil, nil, nil, fmt.Errorf("unknown format %q", format)
 }
 
 func analyze(series []timing.Series, e timing.Estimator, draws int, seed uint64) (*report, error) {
