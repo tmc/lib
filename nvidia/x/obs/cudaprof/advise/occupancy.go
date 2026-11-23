@@ -159,7 +159,7 @@ func auditCUBINResourceOccupancyWithDisasm(cap *obsprofcore.Capture, report *Rep
 			case sass.LimitCluster:
 				rec = fmt.Sprintf("The kernel's cluster (%d CTAs, cta_group::2 %v) does not fit %s, whose largest cluster is %d CTAs and whose CTA pairs need an even cluster: it cannot launch as compiled.", tm.cluster, tm.pair, dev.Architecture, dev.MaxClusterSize)
 			case sass.LimitBlockSize:
-				rec = "Restructure thread block geometry to fit within hardware block size limits (<= 1024 threads per block)."
+				rec = blockSizeAdvice(dev, kRes, threadsPerBlock, dyn, rep)
 			default:
 				rec = "Tune thread block dimensions and resource consumption to maximize concurrent warp execution." + occupancyCaveat
 			}
@@ -177,4 +177,28 @@ func auditCUBINResourceOccupancyWithDisasm(cap *obsprofcore.Capture, report *Rep
 		}
 	}
 	return activeBlocks
+}
+
+// blockSizeAdvice returns the recommendation for a kernel whose block size
+// limits residency. A block over the device's limit cannot launch. A block
+// within it limits residency through the warps an SM holds: blocks are
+// resident whole, so the warps left over after the last one stay empty.
+func blockSizeAdvice(dev sass.DeviceProperties, k sass.KernelResource, threads, dynamic int, rep sass.OccupancyReport) string {
+	if threads <= 0 || threads > dev.MaxThreadsPerBlock {
+		return fmt.Sprintf("Restructure thread block geometry to fit within the hardware block size limit (<= %d threads per block): %d threads per block cannot launch.", dev.MaxThreadsPerBlock, threads)
+	}
+	warps := (threads + dev.WarpSize - 1) / dev.WarpSize
+	rec := fmt.Sprintf("%d threads/block is within the %d-thread limit of %s. Blocks are resident whole: a block takes %d warps, so the model fills %d of an SM's %d warps.",
+		threads, dev.MaxThreadsPerBlock, dev.Architecture, warps, rep.TheoreticalWarps, dev.MaxWarpsPerSM)
+	for w := warps - 1; w > 0; w-- {
+		if dev.MaxWarpsPerSM%w != 0 {
+			continue
+		}
+		next := k.CalculateDevice(dev, w*dev.WarpSize, dynamic)
+		if next.Available && next.TheoreticalWarps > rep.TheoreticalWarps {
+			return rec + fmt.Sprintf(" A block of %d threads (%d warps) models %d blocks/SM (%d warps, %.1f%% occupancy) with the same registers and shared memory.",
+				w*dev.WarpSize, w, next.ActiveBlocks, next.TheoreticalWarps, next.Occupancy*100) + occupancyCaveat
+		}
+	}
+	return rec + " No smaller block models more resident warps with the same registers and shared memory." + occupancyCaveat
 }

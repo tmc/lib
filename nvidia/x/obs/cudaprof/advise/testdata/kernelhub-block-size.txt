@@ -1,0 +1,8 @@
+# Kernels the occupancy model reports as limited by block size on sm_121,
+# from cudaprof captures of four Kernel Hub kernels (2026-11-21). Each was
+# launched with 1024 threads per block, the largest block the device takes.
+# kernel registers static_shared_bytes threads_per_block
+act_and_mul_kernel 31 0 1024
+ms_deformable_im2col_gpu_kernel 38 0 1024
+_layer_norm_fwd_1pass_kernel 22 0 1024
+relu_kernel 40 0 1024
