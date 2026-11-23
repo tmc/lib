@@ -20,6 +20,7 @@ import (
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 
 	isaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
@@ -106,6 +107,48 @@ func queryStallReasons(cuCtx driver.Context) (inv cuptix.ReasonInventory, err er
 	}
 	defer func() { err = errors.Join(err, disable()) }()
 	return cuptix.StallReasons(cuCtx, 1<<10)
+}
+
+// pcDecodeExecutionPath identifies the route of a warmed scalar decode.
+func pcDecodeExecutionPath(r *cudaRuntime) (string, error) {
+	if r.phaseMark != nil {
+		return "", errors.New("PC sampling: decode phase markers change dispatch")
+	}
+	for i, g := range r.graphs {
+		wantQKV := !r.disableGraphs
+		wantFFN := wantQKV && i >= 3
+		if (g.qkv != nil) != wantQKV || (g.ffn != nil) != wantFFN {
+			return "", fmt.Errorf("PC sampling: unexpected warmed graph state at layer %d", i)
+		}
+	}
+	if r.disableGraphs {
+		return "scalar-direct", nil
+	}
+	return "scalar-graph-replay", nil
+}
+
+func TestPCDecodeExecutionPath(t *testing.T) {
+	r := &cudaRuntime{cudaFoundation: new(cudaFoundation), disableGraphs: true}
+	if got, err := pcDecodeExecutionPath(r); err != nil || got != "scalar-direct" {
+		t.Fatalf("direct route = %q, %v", got, err)
+	}
+	r.disableGraphs = false
+	if _, err := pcDecodeExecutionPath(r); err == nil {
+		t.Fatal("unwarmed graph route accepted")
+	}
+	for i := range r.graphs {
+		r.graphs[i].qkv = new(graph.Exec)
+		if i >= 3 {
+			r.graphs[i].ffn = new(graph.Exec)
+		}
+	}
+	if got, err := pcDecodeExecutionPath(r); err != nil || got != "scalar-graph-replay" {
+		t.Fatalf("graph route = %q, %v", got, err)
+	}
+	r.phaseMark = func(string, int, int) error { return nil }
+	if _, err := pcDecodeExecutionPath(r); err == nil {
+		t.Fatal("phase-marked route accepted")
+	}
 }
 
 func TestCUDAPCProfile(t *testing.T) {
@@ -510,6 +553,17 @@ func TestCUDAPCProfile(t *testing.T) {
 	t.Logf("discarded %d pre-%s batches (%d samples: load, JIT, warmup)",
 		preDecodeBatches, phase, preDecodeSamples)
 
+	var executionPath string
+	warmGraphs := r.graphs
+	if phase == "decode" {
+		executionPath, err = pcDecodeExecutionPath(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("decode execution path: %s", executionPath)
+		prof.AddComment("decode execution path: " + executionPath)
+	}
+
 	const numTokens = 4
 	t.Logf("running %s under hardware PC sampling (period exponent %d)...", phase, period)
 	var stopDrain chan struct{}
@@ -581,6 +635,12 @@ func TestCUDAPCProfile(t *testing.T) {
 		}
 	}
 	workloadDur := time.Since(workloadStart)
+	if phase == "decode" {
+		got, err := pcDecodeExecutionPath(r)
+		if err != nil || got != executionPath || r.graphs != warmGraphs {
+			t.Fatalf("decode execution path changed: before %s, after %s (%v)", executionPath, got, err)
+		}
+	}
 	t.Logf("%s completed in %v", phase, workloadDur)
 
 	// Stop sampling and drain
@@ -784,15 +844,23 @@ func TestCUDAPCProfile(t *testing.T) {
 		"reason_samples":                 reasonTotals,
 		"ds4_reason_samples":             ownReasonTotals,
 	}
+	if phase == "decode" {
+		meta["execution_path"] = executionPath
+	}
 	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
 	cap.Metadata = metaBytes
 
 	// Write to destination
-	outDir := filepath.Join(os.Getenv("HOME"), "tmp")
-	_ = os.MkdirAll(outDir, 0755)
-	outFile := filepath.Join(outDir, "ds4-"+phase+"-pcsampled.pprof")
-
-	fOut, err := os.Create(outFile)
+	outFile := os.Getenv("DS4_CUDA_PC_PROFILE_OUTPUT")
+	var fOut *os.File
+	if outFile != "" {
+		fOut, err = os.OpenFile(outFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+	} else {
+		outDir := filepath.Join(os.Getenv("HOME"), "tmp")
+		_ = os.MkdirAll(outDir, 0755)
+		outFile = filepath.Join(outDir, "ds4-"+phase+"-pcsampled.pprof")
+		fOut, err = os.Create(outFile)
+	}
 	if err != nil {
 		t.Fatalf("create %s: %v", outFile, err)
 	}
