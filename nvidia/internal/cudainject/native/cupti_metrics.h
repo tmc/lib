@@ -605,9 +605,17 @@ static int metrics_over_budget(const struct metrics_kernel *k, uint64_t now) {
    admitted first and the begin waits until it is over.
 
    The wait gives up after METRICS_CAPTURE_WAIT_S, or at shutdown, when the
-   launch's exit callback that would end the sample is no longer delivered;
-   a wait that gave up is counted, since the sample may then break the
-   capture. A runtime begin and the driver begin it makes name the same
+   launch's exit callback that would end the sample is no longer delivered.
+   A begin cannot be failed from its callback, so one that gives up goes on
+   into the driver and the sample yields instead: before the begin leaves
+   its callback it takes metrics_mu, under which the sampler makes every
+   synchronize and profiler call, so a call in progress finishes first, and
+   marks the sample abandoned. An abandoned sample is dropped at its
+   launch's exit or at finalize without its stop's synchronize and profiler
+   stop, the profiler is left as it is, and the sampler takes nothing more.
+   Finalize drops any sample still open the same way: a capture begun after
+   shutdown is not seen at all. Waits that gave up and samples abandoned
+   are counted. A runtime begin and the driver begin it makes name the same
    stream, so a stream is kept once. More open captures than slots count
    as open until all of them end. */
 #define METRICS_CAPTURES 64
@@ -619,11 +627,35 @@ static unsigned metrics_capture_count;
 static unsigned metrics_capture_overflow;
 static unsigned metrics_capture_begins; /* begins between their enter and exit callbacks */
 static int metrics_sample_admitted;
+static int metrics_sample_abandoned; /* a begin went on while it was admitted */
 static uint64_t metrics_sample_tid;
 static uint64_t metrics_capture_waits, metrics_capture_wait_timeouts;
+static int metrics_left_started;          /* a sample was dropped with the profiler started; metrics_mu */
+static uint64_t metrics_capture_abandons; /* samples dropped; metrics_mu */
 /* The begins on this thread whose enter callback was counted, so an exit
    whose enter came before the agent subscribed is not uncounted. */
 static _Thread_local unsigned metrics_begin_depth;
+
+/* metrics_capture_wait_ns is how long a begin waits for a sample. */
+static uint64_t metrics_capture_wait_ns(void) {
+#ifdef CUDAPROF_TEST_HARNESS
+	uint64_t ns = cudaprof_test_capture_wait_ns();
+	if (ns != 0) return ns;
+#endif
+	return (uint64_t)METRICS_CAPTURE_WAIT_S * 1000000000u;
+}
+
+/* metrics_capture_abandon marks the admitted sample, if there is one,
+   abandoned, for a begin that stopped waiting for it. Taking metrics_mu
+   first waits out any synchronize or profiler call the sampler is making,
+   and with it held an admitted sample is an open one. */
+static void metrics_capture_abandon(void) {
+	pthread_mutex_lock(&metrics_mu);
+	pthread_mutex_lock(&metrics_capture_mu);
+	if (metrics_sample_admitted) metrics_sample_abandoned = 1;
+	pthread_mutex_unlock(&metrics_capture_mu);
+	pthread_mutex_unlock(&metrics_mu);
+}
 
 /* metrics_capture_callback follows the target's capture calls. Every begin
    and end capture call takes the stream first. A begin that succeeded
@@ -667,22 +699,32 @@ static void metrics_capture_callback(CUpti_CallbackDomain domain, CUpti_Callback
 		metrics_begin_depth++;
 		/* The sampler's thread is inside its launch until the sample
 		   ends and makes no begin there; waiting on itself would hang. */
-		if (metrics_sample_admitted && metrics_sample_tid != thread_id()) {
+		int left = 0;
+		if (metrics_sample_admitted && !metrics_sample_abandoned && metrics_sample_tid != thread_id()) {
 			metrics_capture_waits++;
 #ifdef CUDAPROF_TEST_HARNESS
 			cudaprof_test_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT);
 #endif
 			struct timespec deadline;
 			clock_gettime(CLOCK_REALTIME, &deadline);
-			deadline.tv_sec += METRICS_CAPTURE_WAIT_S;
-			while (metrics_sample_admitted && !atomic_load(&shutdown_started)) {
+			uint64_t wait = metrics_capture_wait_ns();
+			deadline.tv_sec += (time_t)(wait / 1000000000u);
+			deadline.tv_nsec += (long)(wait % 1000000000u);
+			if (deadline.tv_nsec >= 1000000000L) { deadline.tv_sec++; deadline.tv_nsec -= 1000000000L; }
+			while (metrics_sample_admitted && !metrics_sample_abandoned) {
+				if (atomic_load(&shutdown_started)) {
+					left = 1;
+					break;
+				}
 				if (pthread_cond_timedwait(&metrics_capture_cond, &metrics_capture_mu, &deadline) == ETIMEDOUT) {
 					metrics_capture_wait_timeouts++;
+					left = 1;
 					break;
 				}
 			}
 		}
 		pthread_mutex_unlock(&metrics_capture_mu);
+		if (left) metrics_capture_abandon();
 		return;
 	}
 	if (data->callbackSite != CUPTI_API_EXIT) return;
@@ -721,9 +763,32 @@ static void metrics_release(void) {
 	pthread_mutex_lock(&metrics_capture_mu);
 	if (metrics_sample_admitted) {
 		metrics_sample_admitted = 0;
+		metrics_sample_abandoned = 0;
 		pthread_cond_broadcast(&metrics_capture_cond);
 	}
 	pthread_mutex_unlock(&metrics_capture_mu);
+}
+
+static int metrics_capture_abandoned(void) {
+	pthread_mutex_lock(&metrics_capture_mu);
+	int abandoned = metrics_sample_abandoned;
+	pthread_mutex_unlock(&metrics_capture_mu);
+	return abandoned;
+}
+
+/* metrics_drop ends the open sample without its stop: no synchronize and
+   no profiler call, which a capture may be open to forbid. The profiler is
+   left started, so the sampler takes nothing more. Called with metrics_mu
+   held. */
+static void metrics_drop(void) {
+	struct metrics_kernel *k = &metrics_table[metrics_open_kernel];
+	free(k->image);
+	k->image = NULL;
+	k->pass = 0;
+	metrics_locked = -1;
+	metrics_open = 0;
+	metrics_left_started = 1;
+	metrics_capture_abandons++;
 }
 
 /* metrics_launch_captured reports whether the launch data describes goes
@@ -795,12 +860,15 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 	if (data->callbackSite == CUPTI_API_EXIT) {
 		if (metrics_open && metrics_open_tid == thread_id() && metrics_open_corr == data->correlationId) {
 			int failed = data->functionReturnValue != NULL && *(const int *)data->functionReturnValue != 0;
-			metrics_stop(failed);
+			if (metrics_capture_abandoned()) metrics_drop();
+			else metrics_stop(failed);
 			metrics_release();
 		}
 		pthread_mutex_unlock(&metrics_mu);
 		return;
 	}
+	/* A dropped sample left the profiler started. */
+	if (metrics_left_started) { pthread_mutex_unlock(&metrics_mu); return; }
 	if (metrics_open) {
 		/* Another launch inside the open profiler range: the range is no
 		   longer one kernel's, even if activity collection just stopped. */
@@ -902,14 +970,15 @@ static void metrics_finish(void) {
 	if (metrics_enabled) {
 		void *current = NULL;
 		int here = fn_metrics_ctx_get != NULL && fn_metrics_ctx_get(&current) == 0 && current == metrics_ctx;
-		if (metrics_open && here) metrics_stop(1);
-		if (here && metrics_enabled) metrics_object_disable();
+		/* A sample whose launch exit came after shutdown is dropped, not
+		   stopped: a capture begun after shutdown is not seen. */
+		if (metrics_open) metrics_drop();
+		if (here && !metrics_left_started) metrics_object_disable();
 		metrics_enabled = 0;
 	}
-	/* A sample whose launch exit came after shutdown ends here. */
 	metrics_release();
 	pthread_mutex_lock(&metrics_capture_mu);
-	uint64_t capture_waits = metrics_capture_waits, capture_wait_timeouts = metrics_capture_wait_timeouts;
+	uint64_t capture_waits = metrics_capture_waits, capture_wait_timeouts = metrics_capture_wait_timeouts, capture_abandons = metrics_capture_abandons;
 	pthread_mutex_unlock(&metrics_capture_mu);
 	char path[PATH_MAX + 96];
 	char tmp[PATH_MAX + 112];
@@ -950,7 +1019,7 @@ static void metrics_finish(void) {
 	fprintf(f, ",\"chip\":\"%s\",\"cupti_version\":%u", metrics_chip, metrics_cupti_version);
 	fprintf(f, ",\"passes\":%u,\"sets_wanted\":%u,\"skip\":%u,\"budget_ppm\":%" PRIu64 ",\"image_bytes\":%zu", metrics_passes, metrics_sets_wanted, metrics_skip, metrics_budget_ppm, metrics_image_size);
 	fprintf(f, ",\"launches\":%" PRIu64 ",\"starts\":%" PRIu64 ",\"stops\":%" PRIu64 ",\"resets\":%" PRIu64 ",\"gap\":%u,\"spent_ns\":%" PRIu64 ",\"first_start_ns\":%" PRIu64, metrics_launches, metrics_starts, metrics_stops, metrics_resets, metrics_gap, metrics_spent_ns, metrics_first_start_ns);
-	fprintf(f, ",\"other_context\":%" PRIu64 ",\"unnamed_or_table_full\":%" PRIu64 ",\"budget_skips\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"captured\":%" PRIu64 ",\"capture_waits\":%" PRIu64 ",\"capture_wait_timeouts\":%" PRIu64 ",\"images_written\":%u", metrics_other_context, metrics_table_full, metrics_budget_skips, metrics_contended, metrics_captured, capture_waits, capture_wait_timeouts, written);
+	fprintf(f, ",\"other_context\":%" PRIu64 ",\"unnamed_or_table_full\":%" PRIu64 ",\"budget_skips\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"captured\":%" PRIu64 ",\"capture_waits\":%" PRIu64 ",\"capture_wait_timeouts\":%" PRIu64 ",\"capture_abandons\":%" PRIu64 ",\"images_written\":%u", metrics_other_context, metrics_table_full, metrics_budget_skips, metrics_contended, metrics_captured, capture_waits, capture_wait_timeouts, capture_abandons, written);
 	fprintf(f, ",\"kernels\":[");
 	int first = 1;
 	for (uint32_t i = 0; metrics_table != NULL && i < METRICS_KERNELS; i++) {

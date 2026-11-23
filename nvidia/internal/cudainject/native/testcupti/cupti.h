@@ -150,6 +150,11 @@ enum {
 };
 void cudaprof_test_set_hook(int point, void (*fn)(void));
 void cudaprof_test_hook(int point);
+/* capture_wait_ns is how long the agent, built as the harness, lets a
+   begin capture wait for a sample: what set_capture_wait_ns set, or 0 for
+   the agent's own bound. */
+void cudaprof_test_set_capture_wait_ns(uint64_t ns);
+uint64_t cudaprof_test_capture_wait_ns(void);
 CUresult cuStreamIsCapturing(CUstream hStream, CUstreamCaptureStatus *captureStatus);
 /* The all-API callback fakes. fire_named delivers an enter and an exit
    callback for one call, with CUPTI's name for it and its return value, if

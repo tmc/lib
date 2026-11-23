@@ -340,14 +340,36 @@ static void *race_begin(void *hold) {
 
 static void race_waiting_hook(void) { race_signal(&race_waiting); }
 
+/* How race_admitted_hook ends the begin's wait: by the sample ending, by
+   the begin's wait timing out, or by the agent finalizing. */
+enum { RACE_RELEASE, RACE_TIMEOUT, RACE_SHUTDOWN };
+static int race_mode;
+
+int cudaprof_finalize(void);
+
+static void race_done_hook(void) { race_await(&race_done, NULL); }
+
 /* race_admitted_hook runs inside a launch the sampler took. It starts a
-   begin on another thread and returns once that begin has finished or the
-   agent holds it back until the sample is over. */
+   begin on another thread. In RACE_RELEASE it returns once that begin has
+   finished or the agent holds it back until the sample is over. In
+   RACE_TIMEOUT it returns once the begin, given up waiting, has finished.
+   In RACE_SHUTDOWN, once the begin waits, it finalizes the agent with the
+   sample still open; any synchronize the finalize makes then waits until
+   the begin has finished. */
 static void race_admitted_hook(void) {
 	race_hooks++;
 	if (pthread_create(&race_thread, NULL, race_begin, NULL) != 0) { race_unresolved++; return; }
 	race_started = 1;
+	if (race_mode == RACE_TIMEOUT) {
+		race_await(&race_done, NULL);
+		return;
+	}
 	race_await(&race_done, &race_waiting);
+	if (race_mode == RACE_SHUTDOWN) {
+		cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_SYNC, race_done_hook);
+		(void)cudaprof_finalize();
+		cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_SYNC, NULL);
+	}
 }
 
 int main(int argc, char **argv) {
@@ -383,8 +405,10 @@ int main(int argc, char **argv) {
 	   the driver: after its enter callback and its capture opening, before
 	   its exit callback. }NAME begins when the sampler, taking the launch,
 	   first synchronizes the context, and |NAME between the launch's enter
-	   and exit callbacks, while its sample is open. The capture stays open
-	   until ]. The result line counts the calls the stub saw that a capture
+	   and exit callbacks, while its sample is open. ?NAME is |NAME with the
+	   begin's wait bounded at 1 ms, so it gives up while the sample is
+	   open, and #NAME is |NAME that finalizes the agent while the begin
+	   waits; it ends the run. The capture stays open until ]. The result line counts the calls the stub saw that a capture
 	   does not allow, the race steps whose second thread ran, and the waits
 	   in them that timed out. */
 	if (strcmp(scenario, "metrics") == 0) {
@@ -424,7 +448,7 @@ int main(int argc, char **argv) {
 				(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, cbid, 1 /* API_EXIT */, &params, correlation, result);
 				continue;
 			}
-			if (step[0] == '{' || step[0] == '}' || step[0] == '|') {
+			if (step[0] == '{' || step[0] == '}' || step[0] == '|' || step[0] == '?' || step[0] == '#') {
 				const char *name = step + 1;
 				race_reset();
 				if (step[0] == '{') {
@@ -437,11 +461,14 @@ int main(int argc, char **argv) {
 					continue;
 				}
 				int point = step[0] == '}' ? CUDAPROF_TEST_HOOK_SYNC : CUDAPROF_TEST_HOOK_LAUNCH;
+				race_mode = step[0] == '?' ? RACE_TIMEOUT : step[0] == '#' ? RACE_SHUTDOWN : RACE_RELEASE;
+				if (race_mode == RACE_TIMEOUT) cudaprof_test_set_capture_wait_ns(1000000);
 				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT, race_waiting_hook);
 				cudaprof_test_set_hook(point, race_admitted_hook);
 				fired += cudaprof_test_fire_kernel_on(name, ++correlation, 0, NULL);
 				cudaprof_test_set_hook(point, NULL);
 				cudaprof_test_set_hook(CUDAPROF_TEST_HOOK_CAPTURE_WAIT, NULL);
+				cudaprof_test_set_capture_wait_ns(0);
 				if (race_started) pthread_join(race_thread, NULL);
 				continue;
 			}

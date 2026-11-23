@@ -508,6 +508,11 @@ void cudaprof_test_hook(int point) {
 	if (fn != NULL) fn();
 }
 
+static _Atomic uint64_t test_capture_wait_ns;
+
+void cudaprof_test_set_capture_wait_ns(uint64_t ns) { atomic_store(&test_capture_wait_ns, ns); }
+uint64_t cudaprof_test_capture_wait_ns(void) { return atomic_load(&test_capture_wait_ns); }
+
 int cuCtxSynchronize(void) {
 	cudaprof_test_hook(CUDAPROF_TEST_HOOK_SYNC);
 	atomic_fetch_add(&hw_trace_sync_calls, 1);
@@ -2171,6 +2176,8 @@ int cudaprof_test_fire_kernel_on(const char *symbol, uint32_t correlation, int r
 	data.callbackSite = CUPTI_API_EXIT;
 	data.functionReturnValue = &result;
 	data.correlationData = call_data(CUPTI_CB_DOMAIN_DRIVER_API, correlation, CUPTI_API_EXIT);
+	/* A hook between the callbacks may have finalized the agent. */
+	if (!subscriber_live || subscriber_cb == NULL) return 1;
 	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, &data);
 	return 2;
 }

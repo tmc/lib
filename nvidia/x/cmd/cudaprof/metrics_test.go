@@ -557,6 +557,8 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 		sampled  uint64
 		captured uint64
 		waits    uint64
+		timeouts uint64
+		abandons uint64
 	}{
 		// The raced launch is declined, as is the one after it while
 		// the capture is open.
@@ -565,6 +567,13 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 		// sample; the launch after it finds the capture open.
 		{name: "begin before the sample starts", steps: []string{"k0", "}k0", "k0", "]", "k0*4"}, sampled: 3, captured: 1, waits: 1},
 		{name: "begin while the sample is open", steps: []string{"k0", "|k0", "k0", "]", "k0*4"}, sampled: 3, captured: 1, waits: 1},
+		// The begin gives up waiting while the sample is open and opens
+		// its capture. The sample is abandoned without its stop's
+		// synchronize, and the sampler takes nothing more.
+		{name: "begin times out while the sample is open", steps: []string{"k0", "?k0", "k0", "]", "k0*4"}, sampled: 1, captured: 0, waits: 1, timeouts: 1, abandons: 1},
+		// The agent finalizes while the begin waits, which releases it.
+		// The open sample is abandoned, not stopped.
+		{name: "shutdown while a begin waits", steps: []string{"k0", "#k0"}, sampled: 1, captured: 0, waits: 1, abandons: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h, p := runMetricsSteps(t, target, tt.steps)
@@ -577,8 +586,11 @@ func TestCaptureMetricsCaptureRace(t *testing.T) {
 			if p.Sampled != tt.sampled || p.Captured != tt.captured {
 				t.Errorf("sampled %d, captured %d; want %d, %d", p.Sampled, p.Captured, tt.sampled, tt.captured)
 			}
-			if p.CaptureWaits != tt.waits || p.CaptureWaitTimeouts != 0 {
-				t.Errorf("%d begins waited for the sampler and %d gave up, want %d and 0", p.CaptureWaits, p.CaptureWaitTimeouts, tt.waits)
+			if p.CaptureWaits != tt.waits || p.CaptureWaitTimeouts != tt.timeouts {
+				t.Errorf("%d begins waited for the sampler and %d gave up, want %d and %d", p.CaptureWaits, p.CaptureWaitTimeouts, tt.waits, tt.timeouts)
+			}
+			if p.CaptureAbandons != tt.abandons {
+				t.Errorf("%d samples abandoned, want %d", p.CaptureAbandons, tt.abandons)
 			}
 		})
 	}
@@ -596,7 +608,7 @@ type metricsHarness struct {
 // the counter sampler and returns its result line and its one process.
 func runMetricsSteps(t *testing.T, target string, steps []string) (metricsHarness, metricsProcess) {
 	t.Helper()
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	result, err := runCapture(t.Context(), captureOptions{
 		command:        append([]string{target, "metrics"}, steps...),
 		Env:            []string{"PATH=" + os.Getenv("PATH")},
@@ -604,10 +616,11 @@ func runMetricsSteps(t *testing.T, target string, steps []string) (metricsHarnes
 		Metrics:        "on",
 		metricsBackend: stubMetrics{},
 		Stdout:         &stdout,
+		Stderr:         &stderr,
 		DrainTimeout:   time.Second,
 	})
 	if err != nil || result.TargetExitCode != 0 || result.CaptureError != "" {
-		t.Fatalf("err %v, exit %d, capture error %q", err, result.TargetExitCode, result.CaptureError)
+		t.Fatalf("err %v, exit %d, capture error %q, stdout %q, stderr %q", err, result.TargetExitCode, result.CaptureError, stdout.String(), stderr.String())
 	}
 	var h metricsHarness
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
