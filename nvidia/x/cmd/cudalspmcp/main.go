@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,30 +23,38 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tmc/lib/nvidia/x/compile/cudakorrect"
 	"github.com/tmc/lib/nvidia/x/compile/cudalsp"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/txtar"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/treesitter/astedit"
 )
 
 // harnessConfig holds CLI/programmatic configuration for a cudalspmcp server.
 type harnessConfig struct {
-	SeedPath      string
-	RootDir       string
-	WritablePaths []string
-	LockedEntries []string
-	FixturePath   string
-	ProfilePath   string
-	OutDir        string
-	FeedbackDir   string
-	RunID         string
-	Editor        *astedit.Editor // optional override for testing
-	Now           func() time.Time
-	DeviceReceipt deviceReceiptConfig
+	BaselinePTX        string
+	YieldParam         *int
+	SharedBytes        int
+	BlockX             int
+	SeedPath           string
+	RootDir            string
+	WritablePaths      []string
+	LockedEntries      []string
+	FixturePath        string
+	HoldoutFixturePath string
+	ProfilePath        string
+	OutDir             string
+	FeedbackDir        string
+	RunID              string
+	Editor             *astedit.Editor // optional override for testing
+	Now                func() time.Time
+	DeviceReceipt      deviceReceiptConfig
 }
 
 // harness owns the in-memory txtar VFS, AST editor, cudalsp Engine, and
 // cudakorrect Session. Composite mutations serialize on mu.
 type harness struct {
+	staticConfig      cudakorrect.StaticConfig
 	mu                sync.Mutex
 	vfs               *txtar.VFS
 	ast               *astHelper
@@ -55,6 +64,11 @@ type harness struct {
 	session           *cudakorrect.Session
 	fixture           *cudakorrect.HostEmuSpec
 	fixtureCfg        *FixtureConfig
+	holdout           *cudakorrect.HostEmuSpec
+	holdoutSHA        string
+	holdoutHazards    bool
+	holdoutResult     *holdoutResult
+	checkedRev        uint64
 	lockedEntries     []string
 	lockedByFile      map[string][]string
 	outDir            string
@@ -105,6 +119,36 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 		hostEmuSpec = spec
 	}
 
+	var holdout *cudakorrect.HostEmuSpec
+	var holdoutSHA string
+	var holdoutHazards bool
+	if cfg.HoldoutFixturePath != "" {
+		if fixtureCfg == nil {
+			return nil, errors.New("holdout requires a public fixture")
+		}
+		raw, err := os.ReadFile(cfg.HoldoutFixturePath)
+		if err != nil {
+			return nil, fmt.Errorf("read holdout fixture: %w", err)
+		}
+		fc, spec, err := parseFixtureJSON(raw)
+		if err != nil {
+			return nil, fmt.Errorf("decode holdout fixture: %w", err)
+		}
+		if fc.Entry == "" || fc.Entry != fixtureCfg.Entry || fc.KernelPath != fixtureCfg.KernelPath ||
+			fc.Launch != "" || fixtureCfg.Launch != "" {
+			return nil, errors.New("holdout requires matching structured kernel launches")
+		}
+		holdout, holdoutSHA, holdoutHazards = spec, sha256Hex(raw), fc.CheckSharedHazards
+		if fixtureCfg.CheckSharedHazards != holdoutHazards {
+			return nil, errors.New("public and holdout hazard policies differ")
+		}
+		for _, f := range seed.Files {
+			if strings.EqualFold(path.Base(f.Name), path.Base(cfg.HoldoutFixturePath)) || bytes.Contains(f.Data, bytes.TrimSpace(raw)) {
+				return nil, errors.New("holdout fixture appears in the seed")
+			}
+		}
+	}
+
 	ed := cfg.Editor
 	if ed == nil {
 		ed = astedit.New(nil)
@@ -141,16 +185,19 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 	locked := cleanCSVList(cfg.LockedEntries)
 
 	h := &harness{
-		ast:           helper,
-		fixture:       hostEmuSpec,
-		fixtureCfg:    fixtureCfg,
-		lockedEntries: locked,
-		lockedByFile:  make(map[string][]string),
-		outDir:        cfg.OutDir,
-		feedbackDir:   cfg.FeedbackDir,
-		runID:         cfg.RunID,
-		now:           cfg.Now,
-		deviceReceipt: cfg.DeviceReceipt,
+		ast:            helper,
+		fixture:        hostEmuSpec,
+		fixtureCfg:     fixtureCfg,
+		holdout:        holdout,
+		holdoutSHA:     holdoutSHA,
+		holdoutHazards: holdoutHazards,
+		lockedEntries:  locked,
+		lockedByFile:   make(map[string][]string),
+		outDir:         cfg.OutDir,
+		feedbackDir:    cfg.FeedbackDir,
+		runID:          cfg.RunID,
+		now:            cfg.Now,
+		deviceReceipt:  cfg.DeviceReceipt,
 	}
 	if h.now == nil {
 		h.now = func() time.Time { return time.Now().UTC() }
@@ -194,6 +241,13 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 		return helper.CheckSyntax(p, "", oldSrc, newSrc)
 	}
 	sigGuard := func(p string, oldSrc, newSrc []byte) (txtar.CheckReport, error) {
+		if cfg.BaselinePTX != "" && isHeaderOrCUDA(p) && !slices.Equal(directives(oldSrc), directives(newSrc)) {
+			return txtar.CheckReport{Errors: []txtar.CheckFinding{{
+				Severity: txtar.SeverityError,
+				Code:     "cuda.preprocessor_lock",
+				Message:  "preprocessor directives are locked by the frozen PTX ABI",
+			}}}, nil
+		}
 		entries := h.lockedEntriesForPath(p)
 		if len(entries) == 0 {
 			return txtar.CheckReport{}, nil
@@ -219,14 +273,33 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 	}
 	h.vfs = vfs
 
-	// Initialize cudalsp Engine with tree-sitter CUDA frontend.
-	h.engine = cudalsp.NewEngine(cudalsp.EngineOptions{
-		CUDAFrontend: newTSCUDAFrontend(ed),
-	})
+	h.selectPrimaryKernel(writableSet)
+	opts := cudalsp.EngineOptions{CUDAFrontend: newTSCUDAFrontend(ed), YieldParam: cfg.YieldParam}
+	if cfg.BaselinePTX != "" {
+		data, err := os.ReadFile(cfg.BaselinePTX)
+		if err != nil {
+			return nil, fmt.Errorf("read baseline PTX: %w", err)
+		}
+		sig, err := cuda.SignatureFromPTX(string(data), h.kernelName)
+		if err != nil {
+			return nil, fmt.Errorf("read baseline ABI: %w", err)
+		}
+		opts.BaselineSignatures = map[string]cuda.Signature{h.kernelName: sig}
+		h.staticConfig.BaselineSignature = &sig
+		h.staticConfig.RequireABI = true
+	}
+	if cfg.SharedBytes > 0 {
+		limit := sass.SharedLimit{Bytes: int64(cfg.SharedBytes), BlockX: cfg.BlockX, MaxBlockX: 1024}
+		opts.SharedLimit = &limit
+		h.staticConfig.SharedLimit = limit
+	}
+	if cfg.BlockX > 0 {
+		opts.BlockDims = [3]int{cfg.BlockX, 1, 1}
+		h.staticConfig.BlockShape = opts.BlockDims
+	}
+	h.engine = cudalsp.NewEngine(opts)
 	h.syncAllDocsLocked()
 
-	// Select primary kernel path & name for correctness harness.
-	h.selectPrimaryKernel(writableSet)
 	if h.runID == "" {
 		h.runID = "run-" + sha256Hex([]byte(h.kernelName + "\n" + h.baselineSource))[:12]
 	}
@@ -337,14 +410,15 @@ func (h *harness) initSession() error {
 		})
 	}
 
-	runner := &cudakorrect.Runner{
-		Static: cudakorrect.StaticConfig{
-			Entry: h.kernelName,
-			ExtraChecks: []cudakorrect.StaticCheck{
-				h.lspStaticCheck,
-			},
-		},
-		HostEmu: h.fixture,
+	static := h.staticConfig
+	static.Entry = h.kernelName
+	static.ExtraChecks = []cudakorrect.StaticCheck{h.lspStaticCheck}
+	runner := &cudakorrect.Runner{Static: static, HostEmu: h.fixture}
+	if h.fixtureCfg != nil && h.fixtureCfg.CheckSharedHazards {
+		runner.Oracle = func(ctx context.Context, candidate cudakorrect.Candidate) (cudakorrect.Verdict, error) {
+			err := checkSharedHazards(ctx, *h.fixture, candidate.Source)
+			return cudakorrect.Verdict{Pass: err == nil, Stage: cudakorrect.StageHostEmu}, err
+		}
 	}
 
 	sess, err := cudakorrect.NewSession(cudakorrect.SessionConfig{
@@ -637,6 +711,28 @@ func cleanCSVList(in []string) []string {
 	return out
 }
 
+func isHeaderOrCUDA(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".cu", ".cuh", ".h", ".hh", ".hpp", ".hxx", ".inc":
+		return true
+	}
+	return false
+}
+
+// directives includes continuation lines and both preprocessor spellings.
+func directives(src []byte) []string {
+	var out []string
+	var continuation bool
+	for line := range strings.SplitSeq(string(src), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if continuation || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "%:") {
+			out = append(out, line)
+			continuation = strings.HasSuffix(trimmed, "\\")
+		}
+	}
+	return out
+}
+
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -648,7 +744,12 @@ func main() {
 		rootDir     = flag.String("root", "", "directory to snapshot read-only into VFS (alternative to -seed)")
 		writable    = flag.String("writable", "", "comma-separated virtual paths agents are allowed to edit")
 		lockEntries = flag.String("lock-entries", "", "comma-separated CUDA __global__ entry names with locked signatures")
+		baselinePTX = flag.String("baseline-ptx", "", "frozen PTX signature for static ABI checking")
+		yieldParam  = flag.Int("yield-param", -1, "PTX yield flag parameter index")
+		sharedBytes = flag.Int("shared-bytes", 0, "static shared memory byte limit")
+		blockX      = flag.Int("block-x", 0, "CTA width for static SASS checks")
 		fixturePath = flag.String("fixture", "", "optional JSON fixture spec for HostEmu correctness checks")
+		holdoutPath = flag.String("holdout-fixture", "", "private JSON fixture checked after public correctness passes")
 		lspAddr     = flag.String("lsp-addr", "", "dedicated cudalsp daemon socket (loopback TCP or Unix)")
 		profilePath = flag.String("profile", "", "optional cudaprof/advise JSON report attached with provenance")
 		outDir      = flag.String("out-dir", "", "server-owned output directory for iter-NNN.txtar and latest.txtar")
@@ -659,15 +760,23 @@ func main() {
 	flag.Parse()
 
 	cfg := harnessConfig{
-		SeedPath:      *seedPath,
-		RootDir:       *rootDir,
-		WritablePaths: cleanCSVList([]string{*writable}),
-		LockedEntries: cleanCSVList([]string{*lockEntries}),
-		FixturePath:   *fixturePath,
-		ProfilePath:   *profilePath,
-		OutDir:        *outDir,
-		FeedbackDir:   *feedbackDir,
-		DeviceReceipt: deviceReceiptConfig{nvcc: *receiptNVCC, arch: *receiptArch},
+		SeedPath:           *seedPath,
+		RootDir:            *rootDir,
+		WritablePaths:      cleanCSVList([]string{*writable}),
+		LockedEntries:      cleanCSVList([]string{*lockEntries}),
+		FixturePath:        *fixturePath,
+		HoldoutFixturePath: *holdoutPath,
+		ProfilePath:        *profilePath,
+		OutDir:             *outDir,
+		FeedbackDir:        *feedbackDir,
+		DeviceReceipt:      deviceReceiptConfig{nvcc: *receiptNVCC, arch: *receiptArch},
+	}
+
+	cfg.BaselinePTX = *baselinePTX
+	cfg.SharedBytes = *sharedBytes
+	cfg.BlockX = *blockX
+	if *yieldParam >= 0 {
+		cfg.YieldParam = yieldParam
 	}
 
 	h, err := newHarness(cfg)

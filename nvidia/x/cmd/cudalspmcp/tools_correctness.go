@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,20 +20,21 @@ import (
 // FixtureConfig is the JSON file schema loaded by -fixture to construct a
 // [cudakorrect.HostEmuSpec].
 type FixtureConfig struct {
-	FixtureID     string           `json:"fixture_id,omitempty"`
-	FixtureSHA256 string           `json:"fixture_sha256,omitempty"`
-	KernelPath    string           `json:"kernel_path,omitempty"`
-	Entry         string           `json:"entry,omitempty"`
-	Launch        string           `json:"launch,omitempty"`
-	Grid          [3]int           `json:"grid,omitempty"`
-	Block         [3]int           `json:"block,omitempty"`
-	SharedMem     int              `json:"shared_mem,omitempty"`
-	Args          []string         `json:"args,omitempty"`
-	Inputs        []FixtureInput   `json:"inputs,omitempty"`
-	Outputs       []FixtureOutput  `json:"outputs"`
-	Flags         []string         `json:"flags,omitempty"`
-	Mock          bool             `json:"mock,omitempty"`
-	Schedule      hostemu.Schedule `json:"schedule,omitempty"`
+	FixtureID          string           `json:"fixture_id,omitempty"`
+	FixtureSHA256      string           `json:"fixture_sha256,omitempty"`
+	KernelPath         string           `json:"kernel_path,omitempty"`
+	Entry              string           `json:"entry,omitempty"`
+	Launch             string           `json:"launch,omitempty"`
+	Grid               [3]int           `json:"grid,omitempty"`
+	Block              [3]int           `json:"block,omitempty"`
+	SharedMem          int              `json:"shared_mem,omitempty"`
+	Args               []string         `json:"args,omitempty"`
+	Inputs             []FixtureInput   `json:"inputs,omitempty"`
+	Outputs            []FixtureOutput  `json:"outputs"`
+	Flags              []string         `json:"flags,omitempty"`
+	Mock               bool             `json:"mock,omitempty"`
+	Schedule           hostemu.Schedule `json:"schedule,omitempty"`
+	CheckSharedHazards bool             `json:"check_shared_hazards,omitempty"`
 }
 
 // FixtureInput describes one frozen input buffer in a JSON fixture.
@@ -183,7 +185,22 @@ type checkCorrectnessInput struct {
 	Entry string `json:"entry,omitempty"`
 }
 
+type holdoutResult struct {
+	SHA256 string   `json:"fixture_sha256"`
+	Status string   `json:"status"`
+	MaxAbs *float64 `json:"max_abs,omitempty"`
+}
+
+type oracleReport struct {
+	cudakorrect.Verdict
+	Holdout    *holdoutResult `json:"holdout,omitempty"`
+	CheckedRev uint64         `json:"checked_rev"`
+	Stale      bool           `json:"stale,omitempty"`
+}
+
 type checkCorrectnessOutput struct {
+	OverallPass bool                 `json:"overall_pass"`
+	Holdout     *holdoutResult       `json:"holdout,omitempty"`
 	Iteration   int                  `json:"iteration"`
 	Rev         uint64               `json:"rev"`
 	Verdict     cudakorrect.Verdict  `json:"verdict"`
@@ -240,6 +257,10 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 		entry = h.kernelName
 	}
 
+	if (h.holdout != nil || h.staticConfig.RequireABI) && (kernelPath != h.kernelPath || entry != h.kernelName) {
+		return toolJSON(nil, true, errors.New("check_correctness: fixture fixes the kernel path and entry"))
+	}
+
 	// Collect any PTX, TileIR, or SASS artifacts present in the VFS so Stage 1
 	// static analyzers inspect them alongside CUDA/LSP diagnostics.
 	cand := cudakorrect.Candidate{
@@ -274,8 +295,10 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 
 	// Materialize virtual header files from VFS into an ephemeral include
 	// directory so #include "..." directives resolve cleanly under nn/hostemu.
+	var incFlags []string
 	if h.fixture != nil {
-		incDir, incFlags, err := h.materializeHeadersLocked(kernelPath)
+		var incDir string
+		incDir, incFlags, err = h.materializeHeadersLocked(kernelPath)
 		if err != nil {
 			return toolJSON(nil, true, fmt.Errorf("check_correctness: materialize headers: %w", err))
 		}
@@ -288,14 +311,20 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 	}
 
 	iter, evalErr := h.session.Submit(ctx, cand)
-	h.lastDeviceReceipt = h.buildDeviceReceipt(ctx, kernelPath, entry, iter, evalErr)
+	h.checkedRev = h.vfs.Rev()
+	h.holdoutResult = h.checkHoldout(ctx, cand, incFlags, evalErr == nil && iter.Verdict.Pass)
+	receiptErr := evalErr
+	if h.holdoutResult != nil && h.holdoutResult.Status != "pass" {
+		receiptErr = errors.New("holdout did not pass")
+	}
+	h.lastDeviceReceipt = h.buildDeviceReceipt(ctx, kernelPath, entry, iter, receiptErr)
 
 	// Populate derived VFS files for the snapshot bundle.
 	if err := h.updateDerivedArtifactsLocked(&iter); err != nil {
 		return toolJSON(nil, true, fmt.Errorf("check_correctness: update derived files: %w", err))
 	}
 
-	header := formatBundleHeader(h.runID, h.kernelName, h.vfs.Rev(), &iter)
+	header := h.bundleHeaderLocked(&iter)
 	snapArc, err := h.snapshotWithDeviceReceipt(header)
 	if err != nil {
 		return toolJSON(nil, true, err)
@@ -318,6 +347,8 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 	}
 
 	out := checkCorrectnessOutput{
+		OverallPass: evalErr == nil && iter.Verdict.Pass && (h.holdoutResult == nil || h.holdoutResult.Status == "pass"),
+		Holdout:     h.holdoutResult,
 		Iteration:   iter.Record.Iteration,
 		Rev:         h.vfs.Rev(),
 		Verdict:     iter.Verdict,
@@ -337,16 +368,15 @@ func (h *harness) handleExportTxtar(_ context.Context, _ *mcp.CallToolRequest, q
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if err := h.updateDerivedArtifactsLocked(nil); err != nil {
+	var last *cudakorrect.Iteration
+	if hist := h.session.History(); len(hist) != 0 {
+		last = &hist[len(hist)-1]
+	}
+	if err := h.updateDerivedArtifactsLocked(last); err != nil {
 		return toolJSON(nil, true, fmt.Errorf("export_txtar: update derived files: %w", err))
 	}
 
-	var latestIter *cudakorrect.Iteration
-	if hist := h.session.History(); len(hist) > 0 {
-		it := hist[len(hist)-1]
-		latestIter = &it
-	}
-	header := formatBundleHeader(h.runID, h.kernelName, h.vfs.Rev(), latestIter)
+	header := h.bundleHeaderLocked(last)
 	if strings.TrimSpace(q.Comment) != "" {
 		header += "# note:         " + strings.ReplaceAll(strings.TrimSpace(q.Comment), "\n", " ") + "\n"
 	}
@@ -386,13 +416,24 @@ func (h *harness) handleExportTxtar(_ context.Context, _ *mcp.CallToolRequest, q
 
 func (h *harness) updateDerivedArtifactsLocked(iter *cudakorrect.Iteration) error {
 	// Always refresh LSP diagnostics across all open workspace documents.
-	diagPayload := collectDiagnostics(h.engine.Snapshot(), h.vfs.Rev(), "")
+	snap := h.engine.Snapshot()
+	diagPayload := collectDiagnostics(snap, h.vfs.Rev(), "")
 	diagJSON, err := json.MarshalIndent(diagPayload, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := h.vfs.SetDerived("diagnostics/lsp_diagnostics.json", append(diagJSON, '\n')); err != nil {
 		return err
+	}
+
+	if len(snap.Links) > 0 {
+		links, err := json.MarshalIndent(snap.Links, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := h.vfs.SetDerived("diagnostics/provenance.json", append(links, '\n')); err != nil {
+			return err
+		}
 	}
 
 	// Refresh baseline, candidate, and diff derived kernel artifacts when present.
@@ -450,7 +491,10 @@ func (h *harness) updateDerivedArtifactsLocked(iter *cudakorrect.Iteration) erro
 			return err
 		}
 
-		oracleJSON, err := json.MarshalIndent(iter.Verdict, "", "  ")
+		oracleJSON, err := json.MarshalIndent(oracleReport{
+			Verdict: iter.Verdict, Holdout: h.holdoutResult, CheckedRev: h.checkedRev,
+			Stale: h.checkedRev != h.vfs.Rev(),
+		}, "", "  ")
 		if err != nil {
 			return err
 		}
@@ -469,22 +513,29 @@ func (h *harness) updateDerivedArtifactsLocked(iter *cudakorrect.Iteration) erro
 	return nil
 }
 
-func formatBundleHeader(runID, kernelName string, vfsRev uint64, iter *cudakorrect.Iteration) string {
+func (h *harness) bundleHeaderLocked(iter *cudakorrect.Iteration) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Kernel Correctness Iteration Bundle\n")
-	fmt.Fprintf(&b, "# run_id:       %s\n", runID)
-	fmt.Fprintf(&b, "# kernel:       %s (vfs_rev=%d)\n", kernelName, vfsRev)
+	rev := h.vfs.Rev()
+	fmt.Fprintln(&b, "# Kernel Correctness Iteration Bundle")
+	fmt.Fprintf(&b, "# run_id:       %s\n", h.runID)
+	fmt.Fprintf(&b, "# kernel:       %s (vfs_rev=%d)\n", h.kernelName, rev)
 	if iter != nil {
 		status := "REJECTED"
-		if iter.Verdict.Pass {
+		reason := iter.Verdict.Reason
+		outcome := string(iter.Verdict.Outcome)
+		switch {
+		case rev != h.checkedRev:
+			status, outcome, reason = "STALE", "workspace_changed", ""
+		case h.holdoutResult != nil && iter.Verdict.Pass && h.holdoutResult.Status != "pass":
+			outcome, reason = h.holdoutResult.Status, ""
+		case iter.Verdict.Pass:
 			status = "PASSED"
 		}
-		verdict := fmt.Sprintf("%s (%s)", status, iter.Verdict.Outcome)
-		if iter.Verdict.Reason != "" {
-			verdict = fmt.Sprintf("%s (%s: %s)", status, iter.Verdict.Outcome, iter.Verdict.Reason)
+		if reason != "" {
+			outcome += ": " + strings.Join(strings.Fields(reason), " ")
 		}
 		fmt.Fprintf(&b, "# iteration:    %d\n", iter.Record.Iteration)
-		fmt.Fprintf(&b, "# verdict:      %s\n", verdict)
+		fmt.Fprintf(&b, "# verdict:      %s (%s)\n", status, outcome)
 		if iter.Verdict.FixtureSHA256 != "" {
 			fmt.Fprintf(&b, "# fixture_sha:  %s\n", iter.Verdict.FixtureSHA256)
 		}
@@ -492,7 +543,7 @@ func formatBundleHeader(runID, kernelName string, vfsRev uint64, iter *cudakorre
 			fmt.Fprintf(&b, "# source_sha:   %s\n", iter.Verdict.SourceSHA256)
 		}
 	}
-	fmt.Fprintf(&b, "# timing:       unmeasured (correctness-only harness)\n")
+	fmt.Fprintln(&b, "# timing:       unmeasured (correctness-only harness)")
 	return b.String()
 }
 
@@ -503,6 +554,9 @@ func cleanOutFilename(raw string, rev uint64) (string, error) {
 	}
 	if strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") || name == "." {
 		return "", fmt.Errorf("invalid filename %q: must be a plain filename without path separators", raw)
+	}
+	if strings.HasPrefix(name, "iter-") || name == "latest" || name == "latest.txtar" {
+		return "", errors.New("filename is reserved for server snapshots")
 	}
 	if !strings.HasSuffix(name, ".txtar") {
 		name += ".txtar"
@@ -576,4 +630,55 @@ func (h *harness) materializeHeadersLocked(kernelPath string) (string, []string,
 		flags = append(flags, "-I"+filepath.Join(dir, filepath.FromSlash(kd)))
 	}
 	return dir, flags, nil
+}
+
+func (h *harness) checkHoldout(ctx context.Context, candidate cudakorrect.Candidate, flags []string, publicPass bool) *holdoutResult {
+	if h.holdout == nil {
+		return nil
+	}
+	result := &holdoutResult{SHA256: h.holdoutSHA, Status: "not_run"}
+	if !publicPass {
+		return result
+	}
+	spec := *h.holdout
+	spec.Flags = append(append([]string(nil), spec.Flags...), flags...)
+	v, err := cudakorrect.RunHostEmu(ctx, spec, candidate)
+	if err != nil {
+		result.Status = "error"
+		return result
+	}
+	result.Status = "holdout_mismatch"
+	if v.Pass {
+		result.Status = "pass"
+		if h.holdoutHazards && checkSharedHazards(ctx, spec, candidate.Source) != nil {
+			result.Status = "holdout_mismatch"
+		}
+	}
+	var maxAbs float64
+	for _, slice := range v.Slices {
+		if slice.NonFinite != 0 || math.IsNaN(slice.MaxAbs) || math.IsInf(slice.MaxAbs, 0) {
+			return result
+		}
+		maxAbs = max(maxAbs, slice.MaxAbs)
+	}
+	if v.Outcome == "compile_error" || v.Outcome == "harness_error" {
+		result.Status = "error"
+	}
+	if len(v.Slices) > 0 {
+		result.MaxAbs = &maxAbs
+	}
+	return result
+}
+
+// invalidateLatestLocked retires the previous published result after a VFS edit.
+// Numbered check snapshots remain available as iteration history.
+func (h *harness) invalidateLatestLocked() error {
+	if h.outDir == "" {
+		return nil
+	}
+	err := os.Remove(filepath.Join(h.outDir, "latest.txtar"))
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("invalidate latest snapshot: %w", err)
+	}
+	return nil
 }

@@ -335,6 +335,9 @@ func (h *harness) finishVFSEditLocked(p, backend string, eres txtar.EditResult, 
 	}
 
 	h.syncDocLocked(p)
+	if err := h.invalidateLatestLocked(); err != nil {
+		return toolJSON(nil, true, err)
+	}
 	diags := h.engine.Snapshot().Diagnostics(vfsURI(p))
 	if diags == nil {
 		diags = []cudalsp.Diagnostic{}
@@ -382,6 +385,9 @@ func (h *harness) handleVFSRevert(_ context.Context, _ *mcp.CallToolRequest, q v
 		return toolJSON(nil, true, err)
 	}
 	h.syncAllDocsLocked()
+	if err := h.invalidateLatestLocked(); err != nil {
+		return toolJSON(nil, true, err)
+	}
 	return toolJSON(vfsRevertOutput{
 		TargetRev: q.TargetRev,
 		NewRev:    newRev,

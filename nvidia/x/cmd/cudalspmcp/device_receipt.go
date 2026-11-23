@@ -529,6 +529,14 @@ func (h *harness) snapshotWithDeviceReceipt(header string) (*txtar.Archive, erro
 		arc.Files = append(arc.Files, evidence.files...)
 		changed = true
 	}
+	// txtar.Format adds a trailing newline to nonempty members. Hash the
+	// bytes the archive will carry, including derived JSON from external files.
+	for i, f := range arc.Files {
+		if len(f.Data) > 0 && f.Data[len(f.Data)-1] != '\n' {
+			arc.Files[i].Data = append(f.Data, '\n')
+			changed = true
+		}
+	}
 	if !changed {
 		return arc, nil
 	}
