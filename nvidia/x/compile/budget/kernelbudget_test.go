@@ -182,7 +182,7 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits(), qwen35Units())
+	return slices.Concat(shapeUnits(), llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits(), qwen35Units())
 }
 
 // sites returns the kernel sites, by path under root.

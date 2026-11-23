@@ -249,20 +249,20 @@ func exServeKernels() []kernel {
 	// h > 8192 (serve_shape.go:26), so the largest block is 1024.
 	const normThreads = 8192 / 8
 	return []kernel{
-		{entry: "ServeEmbed", block: 256, launcher: ops},              // serve_cuda.go:1772
-		{entry: "ServeRMSNorm", block: normThreads, launcher: ops},    // serve_cuda.go:1762
-		{entry: "ServeRMSNormFP8", block: normThreads, launcher: ops}, // serve_cuda.go:1766
-		{entry: "ServeRoPEStore", block: 256, launcher: ops},          // serve_cuda.go:1798
-		{entry: "ServeAttention4", block: 128, launcher: ops},         // serveAttentionThreads, serve_cuda.go:1804
-		{entry: "ServeAttention8", block: 128, launcher: ops},         // serveAttentionThreads, serve_cuda.go:1804
-		{entry: "ServeAttentionCombine", block: 256, launcher: ops},   // serve_cuda.go:1814
+		{entry: "ServeEmbed", block: 256, launcher: ops},               // serve_cuda.go:1772
+		{entry: "ServeRMSNorm", block: normThreads, launcher: ops},     // serve_cuda.go:1762
+		{entry: "ServeRMSNormFP8", block: normThreads, launcher: ops},  // serve_cuda.go:1766
+		{entry: "ServeRoPEStore", block: 256, launcher: ops},           // serve_cuda.go:1798
+		{entry: "ServeAttention4", block: 128, launcher: ops},          // serveAttentionThreads, serve_cuda.go:1804
+		{entry: "ServeAttention8", block: 128, launcher: ops},          // serveAttentionThreads, serve_cuda.go:1804
+		{entry: "ServeAttentionCombine", block: 256, launcher: ops},    // serve_cuda.go:1814
 		{entry: "ServePrefillAttention", block: 128, launcher: ops},    // serve_cuda.go:1820
 		{entry: "ServePrefillAttention128", block: 128, launcher: ops}, // serve_cuda.go:1820
-		{entry: "ServeQuantRowsBF16ToFP8", block: 256, launcher: ops}, // serve_cuda.go:1826
-		{entry: "ServeSwiGLU", block: 256, launcher: ops},             // serve_cuda.go:1846
-		{entry: "ServeSwiGLUFP8", block: 1024, launcher: ops},         // serve_cuda.go:1848, serveSwiGLUFP8Threads: 1024 above inter 8192
-		{entry: "ServeScaleLogitsFP8", block: 256, launcher: ops},     // serve_cuda.go:1880
-		{entry: "ServeArgmax", block: 1024, launcher: ops},            // serve_cuda.go:1888
+		{entry: "ServeQuantRowsBF16ToFP8", block: 256, launcher: ops},  // serve_cuda.go:1826
+		{entry: "ServeSwiGLU", block: 256, launcher: ops},              // serve_cuda.go:1846
+		{entry: "ServeSwiGLUFP8", block: 1024, launcher: ops},          // serve_cuda.go:1848, serveSwiGLUFP8Threads: 1024 above inter 8192
+		{entry: "ServeScaleLogitsFP8", block: 256, launcher: ops},      // serve_cuda.go:1880
+		{entry: "ServeArgmax", block: 1024, launcher: ops},             // serve_cuda.go:1888
 	}
 }
 
@@ -275,29 +275,12 @@ func exServeUnit(name string, defines ...string) unit {
 	for _, d := range defines {
 		flags = append(flags, "-D"+d)
 	}
-	const why = "head_dim=128 tiled prefill attention register pressure with zero-copy prefix block table; known, not fixed in this lane"
-	var ex map[string]exception
-	switch name {
-	case "ex-llama-infer/serve":
-		ex = mergeExceptions(
-			exceptionsOn([]string{sm90a}, exception{frame: 8, stores: 8, loads: 8, why: why}, "ServePrefillAttention128"),
-			exceptionsOn([]string{sm100a}, exception{frame: 24, stores: 20, loads: 20, why: why}, "ServePrefillAttention128"),
-		)
-	case "ex-llama-infer/serve-iket":
-		ex = mergeExceptions(
-			exceptionsOn([]string{sm90a}, exception{frame: 8, stores: 4, loads: 4, why: why}, "ServePrefillAttention128"),
-			exceptionsOn([]string{sm100a}, exception{frame: 8, stores: 8, loads: 8, why: why}, "ServePrefillAttention128"),
-		)
-	case "ex-llama-infer/serve-pdl":
-		ex = exceptionsOn([]string{sm90a}, exception{frame: 8, stores: 8, loads: 8, why: why}, "ServePrefillAttention128")
-	}
 	return unit{
-		name:       name,
-		archs:      allArchs,
-		flags:      flags,
-		source:     readFile(exLlama + "/serve.cu"),
-		kernels:    exServeKernels(),
-		exceptions: ex,
+		name:    name,
+		archs:   allArchs,
+		flags:   flags,
+		source:  readFile(exLlama + "/serve.cu"),
+		kernels: exServeKernels(),
 	}
 }
 

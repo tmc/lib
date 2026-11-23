@@ -1,5 +1,1490 @@
 [
 	{
+		"unit": "shapes/sm120-paged/hd64-g1-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g1-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g4-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g4-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g8-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g8-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g16-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g16-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g1-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g1-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g4-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g4-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g8-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g8-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g16-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g16-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g1-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g1-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g4-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g4-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g8-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g8-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g16-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g16-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g1-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g1-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g4-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g4-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g8-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g8-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g16-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g16-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g1-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g1-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g4-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g4-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g8-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g8-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g16-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g16-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g1-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g1-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g4-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g4-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g8-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g8-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g16-bf16",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g16-bf16",
+		"entry": "_Z18shape_sdpa_combinePKfPf",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g1-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g4-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g8-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd64-g16-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g1-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g4-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g8-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd80-g16-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g1-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g4-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g8-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd96-g16-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g1-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g4-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g8-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd128-g16-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g1-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g4-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g8-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd192-g16-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g1-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g4-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g8-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/sm120-paged/hd256-g16-nvfp4",
+		"entry": "_Z10shape_sdpaPKtPKhS2_S2_S2_PKiPfi",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g1-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g1-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g4-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g4-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g8-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g8-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g16-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd64-g16-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g1-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g1-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g4-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g4-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g8-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g8-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g16-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/prefill/hd128-g16-bf16",
+		"entry": "_Z14shape_pf_flashPKtS0_S0_PKiiiPt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd64-g1-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd64-g1-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd64-g4-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd64-g4-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd64-g8-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd64-g8-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd128-g1-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd128-g1-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd128-g4-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd128-g4-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd128-g8-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/decode/hd128-g8-bf16",
+		"entry": "_Z11shape_dattnPKtS0_S0_PKiiS2_iPtPh",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g1-bf16",
+		"entry": "_Z10shape_attnPKtPKhS2_PKiiS4_PKfS6_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g4-bf16",
+		"entry": "_Z10shape_attnPKtPKhS2_PKiiS4_PKfS6_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g8-bf16",
+		"entry": "_Z10shape_attnPKtPKhS2_PKiiS4_PKfS6_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g16-bf16",
+		"entry": "_Z10shape_attnPKtPKhS2_PKiiS4_PKfS6_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g1-fp8",
+		"entry": "_Z10shape_attnPKhS0_S0_PKiiS2_PKfS4_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g4-fp8",
+		"entry": "_Z10shape_attnPKhS0_S0_PKiiS2_PKfS4_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g8-fp8",
+		"entry": "_Z10shape_attnPKhS0_S0_PKiiS2_PKfS4_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/paged/hd64-g16-fp8",
+		"entry": "_Z10shape_attnPKhS0_S0_PKiiS2_PKfS4_PtPh",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h1-bf16",
+		"entry": "_Z9shape_mlaPKtS0_S0_S0_PKiS2_Pt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h1-bf16",
+		"entry": "_Z9shape_mlaPKtS0_S0_S0_PKiS2_Pt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h4-bf16",
+		"entry": "_Z9shape_mlaPKtS0_S0_S0_PKiS2_Pt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h4-bf16",
+		"entry": "_Z9shape_mlaPKtS0_S0_S0_PKiS2_Pt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h1-fp8",
+		"entry": "_Z9shape_mlaPKtS0_PKhS2_PKiS4_PKfS6_Pt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h1-fp8",
+		"entry": "_Z9shape_mlaPKtS0_PKhS2_PKiS4_PKfS6_Pt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h4-fp8",
+		"entry": "_Z9shape_mlaPKtS0_PKhS2_PKiS4_PKfS6_Pt",
+		"arch": "sm_90a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/mla/mla576-512-h4-fp8",
+		"entry": "_Z9shape_mlaPKtS0_PKhS2_PKiS4_PKfS6_Pt",
+		"arch": "sm_121a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g1-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g4-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g8-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g16-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g1-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g4-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g8-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g16-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g1-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g4-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g8-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g16-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g1-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g4-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g8-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g16-bf16",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g1-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g4-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g8-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g16-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 99392,
+		"declared_shared_mem": 99392
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g1-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g4-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g8-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g16-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 123968,
+		"declared_shared_mem": 123968
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g1-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g4-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g8-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g16-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 148544,
+		"declared_shared_mem": 148544
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g1-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g4-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g8-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g16-fp8",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 197696,
+		"declared_shared_mem": 197696
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g1-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 113216,
+		"declared_shared_mem": 113216
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g4-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 113216,
+		"declared_shared_mem": 113216
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g8-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 113216,
+		"declared_shared_mem": 113216
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd64-g16-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 113216,
+		"declared_shared_mem": 113216
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g1-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 141248,
+		"declared_shared_mem": 141248
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g4-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 141248,
+		"declared_shared_mem": 141248
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g8-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 141248,
+		"declared_shared_mem": 141248
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd80-g16-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 141248,
+		"declared_shared_mem": 141248
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g1-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 169280,
+		"declared_shared_mem": 169280
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g4-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 169280,
+		"declared_shared_mem": 169280
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g8-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 169280,
+		"declared_shared_mem": 169280
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd96-g16-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 169280,
+		"declared_shared_mem": 169280
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g1-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 225344,
+		"declared_shared_mem": 225344
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g4-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 225344,
+		"declared_shared_mem": 225344
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g8-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 225344,
+		"declared_shared_mem": 225344
+	},
+	{
+		"unit": "shapes/tcgen05-paged/hd128-g16-nvfp4",
+		"entry": "_Z19shape_tcgen05_pagedPKfS0_S0_PKiPf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 225344,
+		"declared_shared_mem": 225344
+	},
+	{
+		"unit": "shapes/tcgen05-tmem-flash/hd64-g1-bf16",
+		"entry": "_Z16shape_tmem_flashPKfS0_S0_Pf",
+		"arch": "sm_100a",
+		"launcher": "none: shape matrix; shipped configurations of the family have their own units",
+		"block": 128,
+		"shared_mem": 65584,
+		"declared_shared_mem": 65584
+	},
+	{
 		"unit": "llama-infer/afmoe-attention",
 		"entry": "AfmoeHeadNorm",
 		"arch": "sm_90a",
