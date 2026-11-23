@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/nvdisasmoracle"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -648,7 +649,7 @@ func gateCollectSM121aCorpus(t *testing.T) ([]sass.Encoding, int) {
 		if err != nil || (tgt.SM != 120 && tgt.SM != 121) {
 			continue
 		}
-		ef, err := elf.NewFile(bytes.NewReader(cb))
+		ef, err := elfinspect.OpenCubin(bytes.NewReader(cb))
 		if err != nil {
 			continue
 		}

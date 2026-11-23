@@ -2,12 +2,12 @@ package nvdisasmoracle_test
 
 import (
 	"bytes"
-	"debug/elf"
 	"encoding/binary"
 	"fmt"
 	"os"
 
 	"github.com/tmc/lib/nvidia/internal/nvdisasmoracle"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 )
 
 func ExampleWrapCUBIN() {
@@ -22,7 +22,7 @@ func ExampleWrapCUBIN() {
 		fmt.Println("error:", err)
 		return
 	}
-	ef, err := elf.NewFile(bytes.NewReader(cubin))
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		fmt.Println("elf error:", err)
 		return
