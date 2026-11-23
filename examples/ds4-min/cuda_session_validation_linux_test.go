@@ -26,11 +26,12 @@ func TestCUDASessionBatchPreflight(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := cudaRuntime{
-				arena:  new(cuda.Arena),
-				model:  &cudaModel{},
-				ctx:    5,
-				pos:    3,
-				logits: []float32{0.25, -0.5, 1.75},
+				arena:           new(cuda.Arena),
+				model:           &cudaModel{},
+				ctx:             5,
+				pos:             3,
+				logits:          []float32{0.25, -0.5, 1.75},
+				logitsHostValid: true,
 			}
 			r.model.output.embedding.dimensions = []uint64{4096, 8}
 			r.state.layers[2].attn.n = 1
@@ -41,8 +42,11 @@ func TestCUDASessionBatchPreflight(t *testing.T) {
 			if r.pos != 3 || r.failed != nil || r.state.layers[2].attn.n != 1 {
 				t.Fatalf("preflight changed timeline: pos=%d failed=%v compressed rows=%d", r.pos, r.failed, r.state.layers[2].attn.n)
 			}
-			if !slices.Equal(r.Logits(), want) {
-				t.Fatalf("preflight changed logits: got %v, want %v", r.Logits(), want)
+			if !r.logitsHostValid {
+				t.Fatal("preflight invalidated the cached logits")
+			}
+			if got := r.Logits(); !slices.Equal(got, want) {
+				t.Fatalf("preflight changed logits: got %v, want %v", got, want)
 			}
 		})
 	}

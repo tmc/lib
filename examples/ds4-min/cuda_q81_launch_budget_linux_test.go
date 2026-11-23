@@ -37,9 +37,9 @@ const cudaSessionSource = "cuda_session_linux.go"
 const cudaQ81Unbatched = "decodeQ81"
 
 // cudaQ81UnbatchedCallers names every function that may call the unbatched Q8_1
-// matvec dispatcher. evalLayerQKV and evalLayerFFNShared serve the single-token
+// matvec dispatcher. evalLayerQKVInputs and evalLayerFFNShared serve the single-token
 // path; encodeQ80Matvec is the generic dense route.
-var cudaQ81UnbatchedCallers = []string{"encodeQ80Matvec", "evalLayerFFNShared", "evalLayerQKV"}
+var cudaQ81UnbatchedCallers = []string{"encodeQ80Matvec", "evalLayerFFNShared", "evalLayerQKVInputs"}
 
 // cudaQ81BatchTensors is the group-amortized weight list, in launch order.
 // The first three are the arm DS4_CUDA_DISABLE_ATTN_QKV_D2R=1 selects; the
@@ -164,9 +164,9 @@ func TestCUDAPrefillQ81LaunchBudget(t *testing.T) {
 	// reaches encodeQ80Matvec only through compress, for the optional F16-or-Q8_0
 	// indexer query, which sits inside the token-ordered compressor region.
 	reachable := cudaReachable(functions, "evalLayerBatch")
-	for _, name := range []string{"evalLayerQKV", "evalLayerFFNShared", "evalLayerFFN", "evalLayerProjected"} {
+	for _, name := range []string{"evalLayerQKV", "evalLayerQKVInputs", "evalLayerFFNShared", "evalLayerFFN", "evalLayerProjected"} {
 		if slices.Contains(reachable, name) {
-			t.Errorf("evalLayerBatch reaches %s: prefill has returned to the per-token shared FFN", name)
+			t.Errorf("evalLayerBatch reaches %s: prefill has returned to a single-token projection", name)
 		}
 	}
 	for _, name := range []string{"evalLayerAttention", "evalLayerFFNPre", "evalLayerFFNPost"} {
