@@ -720,6 +720,14 @@ by the ends of matched collectives, which complete together on every
 rank; `-align=clock` takes the timestamps as they are, which is right
 for ranks captured on one host.
 
+Single-capture and selected-window advice screens timed kernels with
+retained ELF text against 64 KiB on recognized Ampere, Ada and Hopper
+targets, and 128 KiB on recognized `sm_100` through `sm_121` targets. Check instruction-fetch stalls to
+determine whether a large text section creates instruction-cache pressure.
+Use `-code-size-bytes N` to choose a different threshold or
+`-code-size-bytes 0` to disable the screening. Unrecognized architectures
+require an explicit threshold.
+
 `cudaprof advise -target gb300 run.pprof` models the captured step on
 another device from cudadevicetable's profiles: compute scaled by the
 memory bandwidth ratio, launch gaps and communication carried over. It

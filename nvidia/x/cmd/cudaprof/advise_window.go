@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
@@ -51,7 +53,7 @@ func analyzeAdviseWindow(cap *cudaprof.Capture, opts adviseOptions) (*advise.Rep
 			r.Items = append(r.Items, advise.Item{
 				Rule: "code-size", Severity: advise.SeverityCost, Category: advise.CategoryArchitecture, EvidenceLevel: advise.EvidenceObserved,
 				Location: advise.Location{Kernel: st.Kernel}, DeviceTimeNanos: st.ExclusiveNanos, ShareOfProfile: float64(st.ExclusiveNanos) * 100 / float64(s.BusyNanos),
-				Finding:                  fmt.Sprintf("Kernel %q has %d bytes of ELF text, above the requested %d-byte threshold.", st.Kernel, *code, opts.codeSizeBytes),
+				Finding:                  fmt.Sprintf("Kernel %q has %d bytes of ELF text, above the %d-byte screening threshold.", st.Kernel, *code, opts.codeSizeBytes),
 				ActionableRecommendation: "Inspect hot instruction regions before reducing code size.",
 				NextMeasurement:          "Compare matched kernel timings and instruction fetch stalls before and after a size reduction.",
 			})
@@ -59,4 +61,18 @@ func analyzeAdviseWindow(cap *cudaprof.Capture, opts adviseOptions) (*advise.Rep
 	}
 	sortAdviseItemsBySeverity(r.Items)
 	return r, nil
+}
+
+// adviseCodeSizeThreshold is a screening threshold for retained ELF text.
+func adviseCodeSizeThreshold(arch string) uint64 {
+	if strings.EqualFold(strings.TrimSpace(arch), "GB20B") {
+		arch = "sm_121"
+	}
+	switch devicetable.Normalize(arch) {
+	case "sm_80", "sm_86", "sm_87", "sm_89", "sm_90":
+		return 64 << 10
+	case "sm_100", "sm_101", "sm_103", "sm_110", "sm_120", "sm_121":
+		return 128 << 10
+	}
+	return 0
 }

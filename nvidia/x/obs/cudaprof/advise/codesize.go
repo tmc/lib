@@ -39,7 +39,7 @@ func auditCodeSize(report *Report, images []kernelImage, times map[string]int64,
 				}
 				report.Items = append(report.Items, Item{
 					Rule: "code-size", Severity: SeverityCost, Category: CategoryArchitecture, EvidenceLevel: EvidenceObserved, Location: loc,
-					Finding:                  fmt.Sprintf("Kernel %q has %d bytes of ELF text, above the requested %d-byte threshold.", k.Name, s.Size, maxTextBytes),
+					Finding:                  fmt.Sprintf("Kernel %q has %d bytes of ELF text, above the %d-byte screening threshold.", k.Name, s.Size, maxTextBytes),
 					ActionableRecommendation: "Inspect hot instruction regions before reducing code size.",
 					NextMeasurement:          "Compare matched kernel timings and instruction fetch stalls before and after a size reduction.",
 				})

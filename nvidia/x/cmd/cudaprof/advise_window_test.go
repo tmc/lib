@@ -161,3 +161,53 @@ func TestAdviseWindowCodeSizeModuleIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestAdviseCodeSizeDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, arch string
+		sm         uint32
+		limit      []string
+		want       string
+	}{
+		{name: "gb20b", arch: "GB20B", sm: 121, want: "131072-byte screening threshold"},
+		{name: "blackwell image", sm: 121, want: "131072-byte screening threshold"},
+		{name: "hopper", arch: "sm_90a", sm: 90, want: "65536-byte screening threshold"},
+		{name: "unknown", arch: "sm_77", sm: 77},
+		{name: "disabled", arch: "sm_121a", sm: 121, limit: []string{"-code-size-bytes", "0"}},
+		{name: "overridden", arch: "sm_121a", sm: 121, limit: []string{"-code-size-bytes", "140000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newCaseJournal()
+			j.moduleNode("target", 7, 6, 2, 12, 2000*us, 20*us)
+			j.nvtx("decode", 2000*us, 2020*us)
+			cap := j.capture(completeStatus())
+			if tc.arch != "" {
+				cap.SystemInfo = &cudaprof.SystemInfo{SMArch: tc.arch}
+			}
+			cap.Files["m7.cubin"] = cubinSections(tc.sm, section{".text.target", 132096})
+			cap.Modules = []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "m7.cubin"}}}
+			path := writeCaseCapture(t, t.TempDir(), "code.pprof", cap)
+			out := captureStdout(t, func() error {
+				args := []string{"--format=json", "-window", "nvtx:decode"}
+				args = append(args, tc.limit...)
+				return runAdviseCommand(append(args, path))
+			})
+			var report advise.Report
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatal(err)
+			}
+			var found string
+			for _, item := range report.Items {
+				if item.Rule == "code-size" {
+					if found != "" || item.Location.Kernel != "target" || item.DeviceTimeNanos != 20*us {
+						t.Fatalf("unexpected finding %+v", item)
+					}
+					found = item.Finding
+				}
+			}
+			if tc.want == "" && found != "" || tc.want != "" && !strings.Contains(found, tc.want) {
+				t.Fatalf("finding %q, want %q", found, tc.want)
+			}
+		})
+	}
+}

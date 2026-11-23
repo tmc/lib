@@ -52,6 +52,13 @@ func runAdviseCommand(rawArgs []string) error {
 		return fmt.Errorf("read capture: %w", err)
 	}
 
+	if !opts.codeSizeSet && opts.iterationMarker == "" && opts.base == "" {
+		arch, _, _ := resolveArch(cap, "")
+		if cap.SystemInfo != nil && cap.SystemInfo.SMArch != "" {
+			arch = cap.SystemInfo.SMArch
+		}
+		opts.codeSizeBytes = adviseCodeSizeThreshold(arch)
+	}
 	if opts.selectsWindow() {
 		report, err := analyzeAdviseWindow(cap, opts)
 		if err != nil {
@@ -177,6 +184,7 @@ const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markd
 
 type adviseOptions struct {
 	codeSizeBytes uint64
+	codeSizeSet   bool
 	format        string
 	limit         int
 	capture       string
@@ -266,6 +274,7 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 				err = fmt.Errorf("invalid -phase %d", opts.phase)
 			}
 		case name == "code-size-bytes":
+			opts.codeSizeSet = true
 			var v string
 			v, err = value()
 			if err == nil {
