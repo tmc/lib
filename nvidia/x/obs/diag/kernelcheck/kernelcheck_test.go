@@ -248,6 +248,43 @@ func TestCheckStaticContractAndControls(t *testing.T) {
 	})
 }
 
+// TestCheckStaticFollowsDivisionCall checks the contract of a naive matrix
+// product whose loop divides a flat 64-bit output index. ptxas calls a
+// division subroutine that converts with F2I.U64.TRUNC, and the waits
+// clause is complete only if the analysis can follow that call.
+func TestCheckStaticFollowsDivisionCall(t *testing.T) {
+	const (
+		cubinPath = "../../../isa/sass/testdata/div64/div64.cubin.hex"
+		sassPath  = "../../../isa/sass/testdata/div64/div64.sass"
+	)
+	listing, err := os.ReadFile(sassPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(listing), "F2I.U64.TRUNC") {
+		t.Fatalf("%s has no F2I.U64.TRUNC", sassPath)
+	}
+	launch := receipt.LaunchContract{
+		Grid:  receipt.FixedGrid(1024, 1, 1),
+		Block: [3]uint32{256, 1, 1},
+		Args: []receipt.ArgSpec{
+			{Kind: receipt.ArgGlobalPtr, SizeBytes: 8},
+			{Kind: receipt.ArgGlobalPtr, SizeBytes: 8},
+			{Kind: receipt.ArgGlobalPtr, SizeBytes: 8},
+			{Kind: receipt.ArgScalar, SizeBytes: 4},
+			{Kind: receipt.ArgScalar, SizeBytes: 4},
+			{Kind: receipt.ArgScalar, SizeBytes: 4},
+		},
+	}
+	_, res, err := kernelcheck.CheckStaticFiles(cubinPath, sassPath, "div64", launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Facts.ContractComplete || !res.Facts.LaunchOK || len(res.Diagnostics) != 0 {
+		t.Errorf("ContractComplete = %v, LaunchOK = %v, diagnostics %q; want a complete contract", res.Facts.ContractComplete, res.Facts.LaunchOK, res.Diagnostics)
+	}
+}
+
 func TestBuildReceiptEarlyStaticFailAndVerify(t *testing.T) {
 	const (
 		alCubinPath = "../../../isa/sass/testdata/align/align.cubin.hex"
