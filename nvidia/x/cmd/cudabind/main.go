@@ -218,5 +218,15 @@ func resolveOutputKind(cfg *config, m *module) (string, error) {
 			}
 		}
 	}
+	if hasSIMT && kind == "tileir" {
+		for _, k := range m.kernels {
+			if !k.tile {
+				if hasTile {
+					return "", fmt.Errorf("kernel %s is SIMT (__global__) and cannot be compiled with -output=tileir; use -output=ptx-tileir or -output=auto", k.name)
+				}
+				return "", fmt.Errorf("kernel %s is SIMT (__global__) and cannot be compiled with -output=tileir; use -output=ptx, -output=cubin, or -output=auto", k.name)
+			}
+		}
+	}
 	return kind, nil
 }

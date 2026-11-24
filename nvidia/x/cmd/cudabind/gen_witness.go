@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -255,7 +256,13 @@ func generateTileIRTest(cfg *config, m *module, compileName string) ([]byte, err
 	}
 	for _, c := range m.consts {
 		if c.check && !c.float {
-			g.p("static_assert((long long)(%s) == %sLL, %q);", c.cName, c.value, c.cName)
+			if isUnsignedStaticAssertConst(c) {
+				g.p("static_assert((unsigned long long)(%s) == %sULL, %q);", c.cName, c.value, c.cName)
+			} else if c.value == "-9223372036854775808" {
+				g.p("static_assert((long long)(%s) == (-9223372036854775807LL - 1), %q);", c.cName, c.cName)
+			} else {
+				g.p("static_assert((long long)(%s) == %sLL, %q);", c.cName, c.value, c.cName)
+			}
 		}
 	}
 	g.p("` }")
@@ -300,4 +307,14 @@ func generateTileIRTest(cfg *config, m *module, compileName string) ([]byte, err
 	g.p("if len(cm.TileIR()) == 0 { t.Fatal(\"empty TileIR artifact\") }")
 	g.p("}")
 	return format(testName(cfg.output), g.Bytes())
+}
+
+func isUnsignedStaticAssertConst(c *constant) bool {
+	if c.unsigned {
+		return true
+	}
+	if v, err := strconv.ParseUint(c.value, 10, 64); err == nil && v > math.MaxInt64 {
+		return true
+	}
+	return false
 }

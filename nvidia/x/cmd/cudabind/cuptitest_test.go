@@ -1,6 +1,9 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,4 +200,169 @@ func TestGenerate_WithoutCuptiTestFlagDoesNotEmitCuptiFile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, cuptiTestName("plain.cu.gen.go"))); !os.IsNotExist(err) {
 		t.Fatalf("unexpected cuptitest file emitted without -cuptitest: %v", err)
 	}
+}
+
+func TestGenerateCuptiTest_LiveProfilerStopDeferGuard(t *testing.T) {
+	cfg := &config{
+		file:     "k.cu",
+		output:   "k.cu.gen.go",
+		pkg:      "pkg",
+		typeName: "LiveMod",
+		args:     []string{"-type", "LiveMod", "-cuptitest", "k.cu"},
+	}
+	m := &module{
+		kernels: []*kernel{{name: "k0"}},
+	}
+	src, err := generateCuptiTest(cfg, m)
+	if err != nil {
+		t.Fatalf("generateCuptiTest: %v", err)
+	}
+
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "k_cuptitest_test.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse generated cuptitest: %v\n%s", err, src)
+	}
+	var fn *ast.FuncDecl
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == "TestLiveModCuptiGraphNodeAttribution" {
+			fn = fd
+			break
+		}
+	}
+	if fn == nil || fn.Body == nil {
+		t.Fatalf("missing TestLiveModCuptiGraphNodeAttribution in:\n%s", src)
+	}
+
+	startIdx, deferIdx, runnerIdx, stopIdx := -1, -1, -1, -1
+	deferGuardsStop := false
+	for i, stmt := range fn.Body.List {
+		stmtSrc := string(src[fset.Position(stmt.Pos()).Offset:fset.Position(stmt.End()).Offset])
+		if startIdx < 0 && strings.Contains(stmtSrc, "cudaprof.StartStepProfiler(") {
+			startIdx = i
+		}
+		if ds, ok := stmt.(*ast.DeferStmt); ok && strings.Contains(stmtSrc, "prof.Stop()") {
+			deferIdx = i
+			ast.Inspect(ds, func(n ast.Node) bool {
+				if _, ok := n.(*ast.IfStmt); ok {
+					deferGuardsStop = true
+				}
+				return true
+			})
+		}
+		if runnerIdx < 0 && strings.Contains(stmtSrc, "LiveModCuptiLiveStepRunner(") {
+			runnerIdx = i
+		}
+		if i > runnerIdx && runnerIdx >= 0 && strings.Contains(stmtSrc, "prof.Stop()") {
+			stopIdx = i
+		}
+	}
+	if startIdx < 0 {
+		t.Fatalf("StartStepProfiler call not found in TestLiveModCuptiGraphNodeAttribution")
+	}
+	if deferIdx < 0 {
+		t.Fatalf("expected defer guard calling prof.Stop() in TestLiveModCuptiGraphNodeAttribution:\n%s", src)
+	}
+	if !(startIdx < deferIdx && deferIdx < runnerIdx) {
+		t.Fatalf("expected StartStepProfiler (%d) < defer prof.Stop (%d) < CuptiLiveStepRunner (%d)", startIdx, deferIdx, runnerIdx)
+	}
+	if !deferGuardsStop {
+		t.Fatalf("expected defer prof.Stop() to be guarded by an idempotent stopped bool so normal path does not double-stop")
+	}
+	if stopIdx < 0 {
+		t.Fatalf("expected normal-path prof.Stop() call after CuptiLiveStepRunner")
+	}
+}
+
+func TestGenerateCuptiTest_CppMangledAndExternC(t *testing.T) {
+	libPath := testLibclangPath(t)
+	baseWork := cmdwork.WorkspaceFile(t)
+
+	dir := t.TempDir()
+	cu := `
+extern "C" __global__ void c_rms_norm(float* out, int n) {}
+__global__ void cpp_add(float* out, int n) {}
+namespace ops {
+__global__ void cpp_scale(float* out, float alpha, int n) {}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "mixed_linkage.cu"), []byte(cu), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	t.Setenv("GOPACKAGE", "tileirgen")
+	cfg, err := newConfig([]string{"-libclang", libPath, "-type", "LinkMod", "-std", "c++17", "-cuptitest", "mixed_linkage.cu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	probe := `package tileirgen
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+)
+
+func TestCuptiMangledAndExternCCensus(t *testing.T) {
+	makeReport := func(names ...string) *cudaprof.StepSummary {
+		var ops []cudaprof.OpSummary
+		var recs []cudaprof.StepDeviceRecord
+		for i, name := range names {
+			op := "op" + string(rune('0'+i))
+			ops = append(ops, cudaprof.OpSummary{Op: op, Launches: 1, KernelCount: 1, KernelDurationNs: 100, TotalDurationNs: 100})
+			recs = append(recs, cudaprof.StepDeviceRecord{
+				Record:     cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Name: name, GraphNodeID: uint64(i + 1)},
+				Op:         op,
+				DurationNs: 100,
+			})
+		}
+		dur := uint64(len(names) * 100)
+		return &cudaprof.StepSummary{
+			Ops:                  ops,
+			Records:              recs,
+			KernelSpanNs:         dur,
+			StepSpanNs:           dur,
+			AttributedDurationNs: dur,
+			AttributedLaunches:   len(names),
+		}
+	}
+
+	// Default census uses unmangled k.name; CUPTI reports unmangled extern "C"
+	// and Itanium-mangled C++ kernel names (both global and namespaced).
+	liveReport := makeReport("c_rms_norm", "_Z7cpp_addPfi", "_ZN3ops9cpp_scaleEPffi")
+	if err := LinkModCheckCuptiInvariants(liveReport, LinkModCuptiInvariants{
+		ExpectedLaunches: LinkModDefaultCuptiExpectedLaunches(),
+		AllowEager:       false,
+	}); err != nil {
+		t.Fatalf("mangled C++ + extern C census failed: %v", err)
+	}
+
+	// Explicit mangled key in ExpectedLaunches continues to match directly.
+	if err := LinkModCheckCuptiInvariants(makeReport("_Z7cpp_addPfi"), LinkModCuptiInvariants{
+		ExpectedLaunches: map[string]int{"_Z7cpp_addPfi": 1},
+		AllowEager:       false,
+	}); err != nil {
+		t.Fatalf("explicit mangled census failed: %v", err)
+	}
+
+	// Must NOT false-positive match a kernel with a shared prefix/substring.
+	if err := LinkModCheckCuptiInvariants(makeReport("c_rms_norm", "_Z14cpp_add_helperPfi", "_ZN3ops9cpp_scaleEPffi"), LinkModCuptiInvariants{
+		ExpectedLaunches: LinkModDefaultCuptiExpectedLaunches(),
+		AllowEager:       false,
+	}); err == nil || !strings.Contains(err.Error(), "cpp_add") {
+		t.Fatalf("expected failure for prefix-mismatched mangled kernel, got %v", err)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "cupti_mangled_test.go"), []byte(probe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compileAndTestGenerated(t, baseWork, dir)
 }

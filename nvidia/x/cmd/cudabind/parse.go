@@ -36,6 +36,7 @@ type module struct {
 
 type kernel struct {
 	name      string // C name, qualified for C++ linkage
+	mangled   string // mangled symbol name from libclang
 	method    string
 	cxx       bool // has C++ linkage, so is found by name expression
 	tile      bool // declared with CUDA 13.5 __tile_global__
@@ -68,11 +69,12 @@ type global struct {
 
 // A constant is an enum constant or a macro whose value is a number.
 type constant struct {
-	cName  string // qualified
-	goName string
-	value  string // a Go literal
-	float  bool
-	check  bool // the generated test can check it
+	cName    string // qualified
+	goName   string
+	value    string // a Go literal
+	float    bool
+	unsigned bool
+	check    bool // the generated test can check it
 }
 
 // A record is a Go type generated for a C struct.
@@ -324,7 +326,8 @@ func (b *binder) evalMacros(lib *libclang.Library, args []string) error {
 			c.value = fmt.Sprint(v)
 		case uint64:
 			c.value = fmt.Sprint(v)
-			c.check = v <= math.MaxInt64
+			c.unsigned = true
+			c.check = true
 		case float64:
 			c.value = strconv.FormatFloat(v, 'g', -1, 64)
 			c.float = true
@@ -450,12 +453,13 @@ func coalesceKernelDecls(decls []decl) ([]decl, error) {
 
 func (b *binder) kernel(c libclang.Cursor, name string) error {
 	k := &kernel{
-		name:   name,
-		method: b.funcName(c.Spelling()),
-		cxx:    c.Mangling() != c.Spelling(),
-		tile:   isTileGlobal(c),
-		doc:    docComment(c.RawComment(), c.Spelling()),
-		shared: slices.Contains(b.cfg.shared, name),
+		name:    name,
+		mangled: c.Mangling(),
+		method:  b.funcName(c.Spelling()),
+		cxx:     c.Mangling() != c.Spelling(),
+		tile:    isTileGlobal(c),
+		doc:     docComment(c.RawComment(), c.Spelling()),
+		shared:  slices.Contains(b.cfg.shared, name),
 	}
 	if k.method == "Close" || k.method == "SetLaunchChecks" || k.method == "launch" || k.method == "copyGlobal" {
 		return fmt.Errorf("kernel %s conflicts with generated method %s", name, k.method)

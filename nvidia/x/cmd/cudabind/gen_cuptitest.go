@@ -17,6 +17,7 @@ const cuptiTestImps = `import (
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 `
@@ -85,6 +86,26 @@ func generateCuptiTest(cfg *config, m *module) ([]byte, error) {
 	g.p("}")
 	g.p("")
 
+	g.p("// %sCuptiMatchKernelName resolves a CUPTI kernel activity symbol name against", t)
+	g.p("// expected launch keys, matching exact symbol names (extern \"C\" or explicit")
+	g.p("// mangled keys) first and falling back to Itanium-demangled qualified names")
+	g.p("// without parameters so C++ linkage kernels match %sDefaultCuptiExpectedLaunches", t)
+	g.p("// without substring false positives.")
+	g.p("func %sCuptiMatchKernelName(raw string, expected map[string]int) string {", t)
+	g.p("if expected != nil {")
+	g.p("if _, ok := expected[raw]; ok {")
+	g.p("return raw")
+	g.p("}")
+	g.p("if demangled := iteration.KernelName(raw); demangled != raw {")
+	g.p("if _, ok := expected[demangled]; ok {")
+	g.p("return demangled")
+	g.p("}")
+	g.p("}")
+	g.p("}")
+	g.p("return raw")
+	g.p("}")
+	g.p("")
+
 	g.p("func %sCheckCuptiInvariants(report *cudaprof.StepSummary, inv %sCuptiInvariants) error {", t, t)
 	g.p("if report == nil { return fmt.Errorf(\"nil step summary\") }")
 	g.p("if err := report.CheckAccounting(0.02); err != nil { return fmt.Errorf(\"step accounting: %%w\", err) }")
@@ -106,7 +127,7 @@ func generateCuptiTest(cfg *config, m *module) ([]byte, error) {
 	g.p("if !inv.AllowEager && rec.Record.GraphNodeID == 0 && rec.Record.SourceGraphNodeID == 0 {")
 	g.p("return fmt.Errorf(\"eager fallback detected for kernel %%q (missing graph node attribution)\", rec.Record.Name)")
 	g.p("}")
-	g.p("counts[rec.Record.Name]++")
+	g.p("counts[%sCuptiMatchKernelName(rec.Record.Name, inv.ExpectedLaunches)]++", t)
 	g.p("}")
 	g.p("if inv.ExpectedLaunches != nil {")
 	g.p("for name, want := range inv.ExpectedLaunches {")
@@ -173,6 +194,22 @@ func generateCuptiTest(cfg *config, m *module) ([]byte, error) {
 	g.p("DisableSIGTERMFinalize:      true,")
 	g.p("})")
 	g.p("if err != nil { t.Fatalf(\"StartStepProfiler(SyntheticSession): %%v\", err) }")
+	g.p("profStopped := false")
+	g.p("defer func() {")
+	g.p("if !profStopped {")
+	g.p("profStopped = true")
+	g.p("_, _ = prof.Stop()")
+	g.p("}")
+	g.p("}()")
+	var syntheticNames []string
+	for _, k := range m.kernels {
+		if k.cxx && k.mangled != "" {
+			syntheticNames = append(syntheticNames, k.mangled)
+		} else {
+			syntheticNames = append(syntheticNames, k.name)
+		}
+	}
+	g.p("syntheticKernelNames := [...]string{%s}", quoteList(syntheticNames))
 	g.p("const (")
 	g.p("graphLaunchCorrID uint32 = 999")
 	g.p("srcGraphID        uint32 = 1")
@@ -215,7 +252,7 @@ func generateCuptiTest(cfg *config, m *module) ([]byte, error) {
 	g.p("CorrelationID:     graphLaunchCorrID,")
 	g.p("Start:             start,")
 	g.p("End:               start + dur,")
-	g.p("Name:              k.name,")
+	g.p("Name:              syntheticKernelNames[i],")
 	g.p("GraphID:           execGraphID,")
 	g.p("GraphNodeID:       execNodeID,")
 	g.p("SourceGraphID:     srcGraphID,")
@@ -233,6 +270,7 @@ func generateCuptiTest(cfg *config, m *module) ([]byte, error) {
 	g.p("start += dur + 1_000")
 	g.p("})")
 	g.p("}")
+	g.p("profStopped = true")
 	g.p("report, err := prof.Stop()")
 	g.p("if err != nil { t.Fatalf(\"prof.Stop: %%v\", err) }")
 	g.p("if err := %sCheckCuptiInvariants(report, %sCuptiInvariants{ExpectedLaunches: %sDefaultCuptiExpectedLaunches(), AllowEager: false}); err != nil {", t, t, t)
@@ -277,11 +315,18 @@ func generateCuptiTest(cfg *config, m *module) ([]byte, error) {
 	g.p("DisableSIGTERMFinalize:      true,")
 	g.p("})")
 	g.p("if err != nil { t.Fatalf(\"StartStepProfiler(node-mode): %%v\", err) }")
+	g.p("profStopped := false")
+	g.p("defer func() {")
+	g.p("if !profStopped {")
+	g.p("profStopped = true")
+	g.p("_, _ = prof.Stop()")
+	g.p("}")
+	g.p("}()")
 	g.p("stepCtx := cudaprof.Label(context.Background(), \"step\", \"1\")")
 	g.p("if err := %sCuptiLiveStepRunner(t, dev, m, stepCtx); err != nil {", t)
-	g.p("_, _ = prof.Stop()")
 	g.p("t.Fatalf(\"live step runner: %%v\", err)")
 	g.p("}")
+	g.p("profStopped = true")
 	g.p("report, err := prof.Stop()")
 	g.p("if err != nil { t.Fatalf(\"prof.Stop: %%v\", err) }")
 	g.p("wantLaunches := %sCuptiLiveExpectedLaunches", t)

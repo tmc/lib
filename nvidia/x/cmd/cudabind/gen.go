@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/imports"
@@ -511,6 +513,10 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 		case !k.check:
 		case k.float:
 			checks = append(checks, c(fmt.Sprintf("__double_as_longlong((double)(%s))", k.cName), fmt.Sprintf("int64(math.Float64bits(%s))", k.goName)))
+		case k.unsigned:
+			if v, err := strconv.ParseUint(k.value, 10, 64); err == nil && v <= math.MaxInt64 {
+				checks = append(checks, c(k.cName, k.goName))
+			}
 		default:
 			checks = append(checks, c(k.cName, k.goName))
 		}

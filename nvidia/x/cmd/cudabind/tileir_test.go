@@ -172,6 +172,10 @@ func TestTileCLIFlagsAndResolution(t *testing.T) {
 			{"explicit_cubin_simt", config{outputKind: "cubin"}, simtOnly, "cubin", ""},
 			{"ptx_rejects_tile_kernel", config{outputKind: "ptx"}, tileOnly, "", "__tile_global__"},
 			{"cubin_rejects_tile_kernel", config{outputKind: "cubin"}, mixed, "", "__tile_global__"},
+			{"tileir_rejects_simt_only", config{outputKind: "tileir"}, simtOnly, "", "__global__"},
+			{"tileir_rejects_mixed", config{outputKind: "tileir"}, mixed, "", "ptx-tileir"},
+			{"tile_flag_explicit_tileir_rejects_simt", config{outputKind: "tileir", tile: true}, simtOnly, "", "__global__"},
+			{"tile_flag_explicit_tileir_rejects_mixed", config{outputKind: "tileir", tile: true}, mixed, "", "ptx-tileir"},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				got, err := resolveOutputKind(&tt.cfg, tt.mod)
@@ -689,6 +693,135 @@ extern "C" __tile_global__ void PL20TileBF16GEMM(
 		} {
 			if !strings.Contains(s, want) {
 				t.Errorf("PL20 GEMM generated source missing %q\n%s", want, s)
+			}
+		}
+		compileAndTestGenerated(t, baseWork, dir)
+	})
+}
+
+func TestGenerate_TileIRRejectsSIMTKernels(t *testing.T) {
+	libPath := testLibclangPath(t)
+	cases := []struct {
+		name    string
+		cu      string
+		wantErr string
+	}{
+		{
+			name:    "simt_only",
+			cu:      `extern "C" __global__ void simt_k(float* out, int n) {}` + "\n",
+			wantErr: "__global__",
+		},
+		{
+			name: "mixed_simt_and_tile",
+			cu: `#include <cuda/tile>
+extern "C" __global__ void simt_k(float* out, int n) {}
+extern "C" __tile_global__ void tile_k(float* out, int n) {}
+`,
+			wantErr: "ptx-tileir",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			t.Setenv("GOPACKAGE", "badsimt")
+			if err := os.WriteFile("k.cu", []byte(tc.cu), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := newConfig([]string{"-libclang", libPath, "-type", "BadMod", "-output", "tileir", "-std", "c++20", "k.cu"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = run(cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("run(-output=tileir) error = %v, want substring %q", err, tc.wantErr)
+			}
+			if _, err := os.Stat("k.cu.gen.go"); !os.IsNotExist(err) {
+				t.Fatalf("failed generation wrote output: %v", err)
+			}
+		})
+	}
+}
+
+func TestGenerateTileIRTest_Uint64StaticAssert(t *testing.T) {
+	t.Run("unit_static_assert_suffix", func(t *testing.T) {
+		cfg := &config{
+			file:       "u64.cu",
+			output:     "u64.cu.gen.go",
+			outputKind: "tileir",
+			pkg:        "tileirgen",
+			typeName:   "U64Mod",
+			args:       []string{"-type", "U64Mod", "-output", "tileir", "u64.cu"},
+		}
+		m := &module{
+			kernels: []*kernel{{name: "tile_k", tile: true}},
+			consts: []*constant{
+				{cName: "HIGH_BIT", goName: "HighBit", value: "9223372036854775808", check: true},
+				{cName: "MAX_U64", goName: "MaxU64", value: "18446744073709551615", check: true},
+				{cName: "SIGNED_NEG", goName: "SignedNeg", value: "-42", check: true},
+				{cName: "SMALL_POS", goName: "SmallPos", value: "128", check: true},
+			},
+		}
+		src, err := generateTileIRTest(cfg, m, "compileU64Mod")
+		if err != nil {
+			t.Fatalf("generateTileIRTest: %v", err)
+		}
+		s := string(src)
+		for _, want := range []string{
+			`static_assert((unsigned long long)(HIGH_BIT) == 9223372036854775808ULL, "HIGH_BIT");`,
+			`static_assert((unsigned long long)(MAX_U64) == 18446744073709551615ULL, "MAX_U64");`,
+			`static_assert((long long)(SIGNED_NEG) == -42LL, "SIGNED_NEG");`,
+			`static_assert((long long)(SMALL_POS) == 128LL, "SMALL_POS");`,
+		} {
+			if !strings.Contains(s, want) {
+				t.Errorf("generated TileIR test missing %q\n%s", want, s)
+			}
+		}
+		for _, forbid := range []string{
+			"9223372036854775808LL",
+			"18446744073709551615LL",
+		} {
+			if strings.Contains(s, forbid) {
+				t.Errorf("generated TileIR test must not emit overflowing signed literal %q", forbid)
+			}
+		}
+	})
+
+	t.Run("end_to_end_libclang", func(t *testing.T) {
+		libPath := testLibclangPath(t)
+		baseWork := cmdwork.WorkspaceFile(t)
+		dir := t.TempDir()
+		cu := `#include <cuda/tile>
+#define HIGH_BIT (1ULL << 63)
+#define MAX_U64 0xFFFFFFFFFFFFFFFFULL
+#define TILE_K 64
+
+extern "C" __tile_global__ void tile_u64(float* out, int n) {}
+`
+		if err := os.WriteFile(filepath.Join(dir, "u64.cu"), []byte(cu), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		t.Setenv("GOPACKAGE", "tileirgen")
+		cfg, err := newConfig([]string{"-libclang", libPath, "-type", "U64Mod", "-output", "tileir", "-std", "c++20", "u64.cu"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := run(cfg); err != nil {
+			t.Fatal(err)
+		}
+		testSrc, err := os.ReadFile(filepath.Join(dir, "u64.cu.gen_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(testSrc)
+		for _, want := range []string{
+			`static_assert((unsigned long long)(HIGH_BIT) == 9223372036854775808ULL, "HIGH_BIT");`,
+			`static_assert((unsigned long long)(MAX_U64) == 18446744073709551615ULL, "MAX_U64");`,
+			`static_assert((long long)(TILE_K) == 64LL, "TILE_K");`,
+		} {
+			if !strings.Contains(s, want) {
+				t.Errorf("end-to-end TileIR test missing %q\n%s", want, s)
 			}
 		}
 		compileAndTestGenerated(t, baseWork, dir)
