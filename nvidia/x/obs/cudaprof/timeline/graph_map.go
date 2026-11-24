@@ -166,6 +166,12 @@ type GraphAnalysisOptions struct {
 	// kernel sequence, or capture-window node count.
 	CaptureOrigin *GraphOriginMap
 
+	// Roofline, when true, statistically joins PMSample records against
+	// graph-node kernel execution intervals across replays to populate
+	// GraphStat.NodeRoofline and (when loop slicing is active)
+	// GraphStat.PassRoofline.
+	Roofline bool
+
 	// MaxRecords and JournalBytes bound journal decoding in [AnalyzeGraphs].
 	// Zero uses the package defaults.
 	MaxRecords   int64
@@ -222,6 +228,8 @@ type GraphStat struct {
 	TopKernels            []GraphInteriorKernelStat `json:"top_kernels"`
 	TopNVTXGroups         []GraphNVTXGroupStat      `json:"top_nvtx_groups"`
 	LoopPasses            *GraphLoopPassBreakdown   `json:"loop_passes,omitempty"`
+	NodeRoofline          []NodeRoofline            `json:"node_roofline,omitempty"`
+	PassRoofline          *PassRoofline             `json:"pass_roofline,omitempty"`
 }
 
 // GraphBreakdown summarizes all CUDA graphs for one rank (or capture).
@@ -238,6 +246,7 @@ type GraphBreakdown struct {
 	CapturedInWindowCount int                 `json:"captured_in_window_graphs"`
 	ReplayOnlyCount       int                 `json:"replay_only_graphs"`
 	UniqueGraphNodeCount  int                 `json:"unique_graph_node_count,omitempty"`
+	PMSamples             int                 `json:"pm_samples,omitempty"`
 	Phases                []GraphPhaseSummary `json:"phases,omitempty"`
 	Graphs                []GraphStat         `json:"graphs"`
 }
@@ -1334,7 +1343,8 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			count      int
 			totalNanos int64
 		}
-		loopAcc *loopPassAccumulator
+		loopAcc    *loopPassAccumulator
+		replayActs [][]Activity
 	}
 
 	addPhaseScore := func(g *graphAgg, p Phase, weight int) {
@@ -1474,6 +1484,11 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		)
 	})
 
+	var pmIdx *pmSampleIndex
+	if opts.Roofline {
+		pmIdx = newPMSampleIndex(records.PMSamples)
+	}
+
 	for _, rk := range rKeys {
 		acts := replays[rk]
 		slices.SortFunc(acts, func(a, b Activity) int {
@@ -1488,6 +1503,9 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		}
 		if g.loopAcc != nil {
 			g.loopAcc.addReplay(acts)
+		}
+		if opts.Roofline {
+			g.replayActs = append(g.replayActs, acts)
 		}
 		for idx, a := range acts {
 			dur := a.End - a.Start
@@ -1563,6 +1581,9 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		out.SpanNanos = maxEnd - minStart
 	}
 	out.UniqueGraphNodeCount = len(seenNodeIDs)
+	if opts.Roofline {
+		out.PMSamples = len(records.PMSamples)
+	}
 
 	phaseAgg := map[Phase]*GraphPhaseSummary{
 		PhasePrefill: {Phase: PhasePrefill},
@@ -1646,6 +1667,13 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		ps.Replays += replayCount
 		ps.GPUNanos += totalGPU
 
+		loopPasses := g.loopAcc.finalize(totalGPU)
+		var nodeRoofline []NodeRoofline
+		var passRoofline *PassRoofline
+		if opts.Roofline {
+			nodeRoofline, passRoofline = buildGraphPMRoofline(pmIdx, g.replayActs, originMap, loopPasses, totalGPU, opts.Top)
+		}
+
 		stat := GraphStat{
 			GraphID:               g.graphID,
 			Phase:                 phase,
@@ -1660,7 +1688,9 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			UnattributedCount:     g.unattributedCount,
 			TopKernels:            topKernels,
 			TopNVTXGroups:         topGroups,
-			LoopPasses:            g.loopAcc.finalize(totalGPU),
+			LoopPasses:            loopPasses,
+			NodeRoofline:          nodeRoofline,
+			PassRoofline:          passRoofline,
 		}
 		out.Graphs = append(out.Graphs, stat)
 		out.TotalGraphs++

@@ -831,3 +831,214 @@ func TestGraphsCLIPhaseSplitAndAutoSteadyState(t *testing.T) {
 		}
 	}
 }
+
+func looped3xPMRooflineCapture(t *testing.T) string {
+	t.Helper()
+	const pid = 45
+	b := newProcessJournalBuilder(pid, 1)
+
+	for r := 0; r < 2; r++ {
+		corr := uint32(70 + r)
+		ts := uint64(1_000_000 + r*2_000_000)
+		b.append(wire.KindAPI, map[string]any{
+			"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuGraphLaunch),
+			"process_id": pid, "thread_id": 1, "correlation": corr, "start": ts, "end": ts + 2_000,
+		})
+		ts += 10_000
+		nodeID := uint64(1)
+
+		// 8 visits: 0=Prefix, 1..2=Pass 1, 3..4=Pass 2, 5..6=Pass 3, 7=Suffix.
+		for v := 0; v < 8; v++ {
+			var sm, tensor, dram, l2 float64
+			switch {
+			case v < 1:
+				sm, tensor, dram, l2 = 60, 25, 45, 50
+			case v < 3: // Pass 1: cold HBM -> memory-or-latency-bound
+				sm, tensor, dram, l2 = 34, 18, 82, 22
+			case v < 5: // Pass 2: warm L2 -> tensor-bound
+				sm, tensor, dram, l2 = 76, 56, 24, 84
+			case v < 7: // Pass 3: warm L2 -> tensor-bound
+				sm, tensor, dram, l2 = 82, 62, 18, 90
+			default:
+				sm, tensor, dram, l2 = 60, 25, 45, 50
+			}
+			for _, name := range []string{"fused_add_rmsnorm", "gemm_bf16"} {
+				start, end := ts, ts+20_000
+				b.append(wire.KindActivity, map[string]any{
+					"kind": "activity", "subtype": "kernel", "valid": true, "name": name,
+					"start": start, "end": end, "device": 0, "stream": 7, "correlation": corr,
+					"graph_id": 99, "graph_node_id": nodeID,
+				})
+				b.append(wire.KindPMSample, map[string]any{
+					"kind": "pmsample", "device": 0, "start": start, "end": end,
+					"metrics": map[string]float64{
+						"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             sm,
+						"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": tensor,
+						"nvlrx__bytes.sum.per_second":                                     0,
+						"nvltx__bytes.sum.per_second":                                     0,
+						"dram__throughput.avg.pct_of_peak_sustained_elapsed":              dram,
+						"lts__t_sector_hit_rate.pct":                                      l2,
+					},
+				})
+				nodeID++
+				ts = end
+			}
+		}
+
+		// NVLink collective node in suffix.
+		nvlStart, nvlEnd := ts, ts+30_000
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true, "name": "nccl_allreduce_nvlink",
+			"start": nvlStart, "end": nvlEnd, "device": 0, "stream": 7, "correlation": corr,
+			"graph_id": 99, "graph_node_id": nodeID,
+		})
+		b.append(wire.KindPMSample, map[string]any{
+			"kind": "pmsample", "device": 0, "start": nvlStart, "end": nvlEnd,
+			"metrics": map[string]float64{
+				"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             24.0,
+				"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": 0.0,
+				"nvlrx__bytes.sum.per_second":                                     60e9,
+				"nvltx__bytes.sum.per_second":                                     60e9,
+				"dram__throughput.avg.pct_of_peak_sustained_elapsed":              15.0,
+			},
+		})
+		nodeID++
+		ts = nvlEnd
+
+		// Short control node in a gap with 0 PM samples -> must report undersampled.
+		shortStart, shortEnd := ts+5_000, ts+5_500
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true, "name": "short_barrier_control",
+			"start": shortStart, "end": shortEnd, "device": 0, "stream": 7, "correlation": corr,
+			"graph_id": 99, "graph_node_id": nodeID,
+		})
+	}
+
+	files := map[string][]byte{"capture.journal": b.finalize()}
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 1, "empty": 0,
+		"generations": []map[string]any{{
+			"process": pid, "generation": 1, "role": "target", "command": "sglang::scheduler_TP0",
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		}},
+	}
+	cap := testCapture(files, status)
+	path := filepath.Join(t.TempDir(), "looped3x_roofline.pprof")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestGraphsCLIPMRooflineLooped3xAndUndersampled(t *testing.T) {
+	pprofPath := looped3xPMRooflineCapture(t)
+
+	// 1. JSON output with -roofline, -visit-anchor, -loop-range 1:3:3, -top 0.
+	var buf bytes.Buffer
+	if err := runGraphsCommand([]string{
+		"-roofline", "-visit-anchor", `^fused_add_rmsnorm$`, "-loop-range", "1:3:3", "-top", "0", "-json", pprofPath,
+	}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand -roofline json: %v", err)
+	}
+	var got GraphReport
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, buf.String())
+	}
+	if !got.Roofline {
+		t.Fatal("got.Roofline = false, want true")
+	}
+	if len(got.Ranks) != 1 || len(got.Ranks[0].Graphs) != 1 {
+		t.Fatalf("unexpected ranks/graphs: %+v", got.Ranks)
+	}
+	rk := got.Ranks[0]
+	if rk.PMSamples != 34 {
+		t.Fatalf("rk.PMSamples = %d, want 34", rk.PMSamples)
+	}
+	g := rk.Graphs[0]
+	if g.PassRoofline == nil {
+		t.Fatal("PassRoofline = nil")
+	}
+	if len(g.PassRoofline.Sections) != 5 || len(g.PassRoofline.Deltas) != 2 {
+		t.Fatalf("PassRoofline sections/deltas = %d/%d, want 5/2", len(g.PassRoofline.Sections), len(g.PassRoofline.Deltas))
+	}
+	d2 := g.PassRoofline.Deltas[0]
+	if d2.Label != "Pass 2 vs Pass 1" ||
+		d2.SMActivePctDelta == nil || math.Abs(*d2.SMActivePctDelta-42.0) > 1e-6 ||
+		d2.TensorPipePctDelta == nil || math.Abs(*d2.TensorPipePctDelta-38.0) > 1e-6 ||
+		d2.DRAMActivePctDelta == nil || math.Abs(*d2.DRAMActivePctDelta-(-58.0)) > 1e-6 {
+		t.Fatalf("Pass 2 vs Pass 1 delta = %+v", d2)
+	}
+
+	var foundNVLink, foundUndersampled bool
+	for _, nr := range g.NodeRoofline {
+		switch nr.Kernel {
+		case "nccl_allreduce_nvlink":
+			foundNVLink = true
+			if nr.Bottleneck != timeline.RooflineNVLinkBound || nr.NVLinkGBps == nil || math.Abs(nr.NVLinkGBps.Mean-120.0) > 1e-6 {
+				t.Errorf("nccl_allreduce_nvlink roofline = %+v", nr)
+			}
+		case "short_barrier_control":
+			foundUndersampled = true
+			if nr.Bottleneck != timeline.RooflineUndersampled || nr.SampleHits != 0 || nr.SMActivePct != nil {
+				t.Errorf("short_barrier_control roofline = %+v, want undersampled with 0 hits and nil SM", nr)
+			}
+		}
+	}
+	if !foundNVLink || !foundUndersampled {
+		t.Errorf("missing expected nodes: foundNVLink=%v foundUndersampled=%v", foundNVLink, foundUndersampled)
+	}
+
+	// 2. Text output.
+	buf.Reset()
+	if err := runGraphsCommand([]string{
+		"-roofline", "-visit-anchor", `^fused_add_rmsnorm$`, "-loop-range", "1:3:3", "-top", "0", pprofPath,
+	}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand -roofline text: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"pm-roofline: 34 PM sample(s)",
+		"pass PM roofline:",
+		"pass-over-pass PM roofline deltas:",
+		"Pass 2 vs Pass 1: SM +42.0pp, tensor +38.0pp, DRAM -58.0pp",
+		"Pass 3 vs Pass 1: SM +48.0pp, tensor +44.0pp, DRAM -64.0pp",
+		"node PM roofline (showing 18):",
+		"tensor-bound",
+		"nvlink-bound",
+		"memory-or-latency-bound",
+		"undersampled",
+		"short_barrier_control",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestGraphsCLIPMRooflineWithoutPMSamples(t *testing.T) {
+	pprofPath := looped3xGraphCapture(t)
+	var buf bytes.Buffer
+	if err := runGraphsCommand([]string{"-roofline", "-top", "5", pprofPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand -roofline without PM samples: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"pm-roofline: 0 PM samples (capture with --pm-sampling",
+		"node PM roofline (showing 5):",
+		"undersampled",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
+		}
+	}
+}

@@ -426,7 +426,10 @@ func (acc *singleAnchorAccumulator) addReplay(orderedActs []Activity) {
 }
 
 func (acc *singleAnchorAccumulator) classifyVisit(vIdx int) (loopSectionKey, int) {
-	lr := acc.loopRange
+	return classifyLoopVisit(acc.loopRange, vIdx)
+}
+
+func classifyLoopVisit(lr *LoopRange, vIdx int) (loopSectionKey, int) {
 	if lr == nil {
 		return loopSectionKey{kind: "visits"}, vIdx
 	}

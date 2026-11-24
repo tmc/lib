@@ -1759,3 +1759,25 @@ cudaprof outliers -rank-pattern 'TP\d+' -top 10 tp.pprof
 cudaprof outliers -rank-pattern 'TP\d+' -auto-warmup -json tp.pprof
 cudaprof outliers -window steady -align collective rank0.pprof rank1.pprof
 ```
+
+## Graphs
+
+`cudaprof graphs` attributes CUDA graph interior kernels to capture-time NVTX
+scopes (or replay-time NVTX fallback), slices looped graphs across passes with
+`-visit-anchor` and `-loop-range`, and optionally joins hardware `--pm-sampling`
+records onto graph nodes and looped passes with `-roofline`:
+
+```sh
+cudaprof graphs -per-process -rank-pattern 'TP\d+' -roofline tp.pprof
+cudaprof graphs -visit-anchor 'fused_add_rmsnorm' -loop-range 5:15:3 -roofline -json looped.pprof
+```
+
+With `-roofline`, each graph node's kernel execution intervals across all
+replays are statistically joined against `PMSample` intervals (weighted by
+overlap fraction or point-in-interval containment), reporting sample hit count,
+coverage, confidence, weighted mean/p50 SM active %, tensor pipe %, NVLink
+GB/s, optional DRAM/L2 metrics, and a bottleneck tag (`tensor-bound`,
+`sm-active`, `nvlink-bound`, `memory-or-latency-bound`, or `undersampled` when
+zero samples hit a short node). When looped passes are active, `PassRoofline`
+reports per-pass PM roofline sections and `Pass k vs Pass 1` SM/tensor/DRAM
+deltas to distinguish L2-resident passes from DRAM-bound passes.

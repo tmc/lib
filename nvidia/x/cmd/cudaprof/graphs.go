@@ -15,7 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const graphsUsage = "usage: cudaprof graphs [-capture-from PATH] [-window NAME|START:END [-name-windows a,b] [-window-file FILE] | -auto-steady-state] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-visit-anchor RE [-loop-range START:END:PASSES]] [-graph-node-budget N] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const graphsUsage = "usage: cudaprof graphs [-capture-from PATH] [-window NAME|START:END [-name-windows a,b] [-window-file FILE] | -auto-steady-state] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-visit-anchor RE [-loop-range START:END:PASSES]] [-roofline] [-graph-node-budget N] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
 
 // GraphTableOverflow summarizes CUDA graph table overflow or node-budget
 // saturation signals observed in capture-status.json or the analyzed journals.
@@ -54,6 +54,7 @@ type GraphReport struct {
 	TableOverflow *GraphTableOverflow       `json:"table_overflow,omitempty"`
 	VisitAnchor   string                    `json:"visit_anchor,omitempty"`
 	LoopRange     string                    `json:"loop_range,omitempty"`
+	Roofline      bool                      `json:"roofline,omitempty"`
 	Ranks         []timeline.GraphBreakdown `json:"ranks"`
 }
 
@@ -72,6 +73,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		captureFromPath string
 		visitAnchorSpec string
 		loopRangeSpec   string
+		roofline        bool
 		jsonOut         bool
 		maxRecords      int64
 		journalBytes    int64
@@ -87,6 +89,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	fs.StringVar(&captureFromPath, "capture-from", "", "path to a capture-only or startup .pprof whose CUDA graph capture origins are merged to attribute replays")
 	fs.StringVar(&visitAnchorSpec, "visit-anchor", "", "regular expression (or comma-separated fallback regexes) matching the first kernel of each layer visit inside a graph replay")
 	fs.StringVar(&loopRangeSpec, "loop-range", "", "looped layer range START:END:PASSES (e.g. 5:15:3 for layers [5,15) repeated 3 times; requires -visit-anchor)")
+	fs.BoolVar(&roofline, "roofline", false, "statistically join --pm-sampling records to graph-node execution intervals (and looped passes when -visit-anchor/-loop-range is active)")
 	fs.BoolVar(&jsonOut, "json", false, "write the report as JSON")
 	fs.Int64Var(&maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
@@ -220,6 +223,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		VisitAnchors:  visitAnchors,
 		LoopRange:     loopRange,
 		CaptureOrigin: captureFallback,
+		Roofline:      roofline,
 		MaxRecords:    decMaxRecords,
 		JournalBytes:  decJournalBytes,
 	}
@@ -241,6 +245,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		TableOverflow: tableOverflow,
 		VisitAnchor:   visitAnchorSpec,
 		LoopRange:     loopRangeSpec,
+		Roofline:      roofline,
 		Ranks:         ranks,
 	}
 
@@ -575,6 +580,13 @@ func writeGraphReport(w io.Writer, r GraphReport) error {
 			}
 			fmt.Fprintf(w, "  phases: %s\n", strings.Join(parts, ", "))
 		}
+		if r.Roofline {
+			if rk.PMSamples == 0 {
+				fmt.Fprintln(w, "  pm-roofline: 0 PM samples (capture with --pm-sampling to collect hardware PM samples)")
+			} else {
+				fmt.Fprintf(w, "  pm-roofline: %d PM sample(s)\n", rk.PMSamples)
+			}
+		}
 		if len(rk.Graphs) == 0 {
 			fmt.Fprintln(w, "  no CUDA graphs observed in window")
 			continue
@@ -594,6 +606,12 @@ func writeGraphReport(w io.Writer, r GraphReport) error {
 			}
 			if g.LoopPasses != nil {
 				writeGraphLoopPasses(w, g.LoopPasses)
+			}
+			if g.PassRoofline != nil {
+				writeGraphPassRoofline(w, g.PassRoofline)
+			}
+			if len(g.NodeRoofline) > 0 {
+				writeGraphNodeRoofline(w, g.NodeRoofline)
 			}
 			if len(g.TopNVTXGroups) > 0 {
 				fmt.Fprintf(w, "    top NVTX/op groups (showing %d):\n", len(g.TopNVTXGroups))
@@ -727,4 +745,145 @@ func writeGraphLoopPasses(w io.Writer, lp *timeline.GraphLoopPassBreakdown) {
 			_ = tw.Flush()
 		}
 	}
+}
+
+func formatRooflinePct(m *timeline.PMRooflineMetric) string {
+	if m == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f%% (p50 %.1f%%)", m.Mean, m.P50)
+}
+
+func formatRooflineGBps(m *timeline.PMRooflineMetric) string {
+	if m == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f (p50 %.1f)", m.Mean, m.P50)
+}
+
+func writeGraphPassRoofline(w io.Writer, pr *timeline.PassRoofline) {
+	if pr == nil || len(pr.Sections) == 0 {
+		return
+	}
+	hasDRAM := false
+	hasL2 := false
+	for _, s := range pr.Sections {
+		if s.DRAMActivePct != nil {
+			hasDRAM = true
+		}
+		if s.L2HitPct != nil {
+			hasL2 = true
+		}
+	}
+	fmt.Fprintln(w, "    pass PM roofline:")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	hdr := "      SECTION\tHITS\tCOV\tCONF\tSM_ACTIVE\tTENSOR_PIPE\tNVLINK_GB/S"
+	if hasDRAM {
+		hdr += "\tDRAM_ACTIVE"
+	}
+	if hasL2 {
+		hdr += "\tL2_HIT"
+	}
+	hdr += "\t  BOTTLENECK"
+	fmt.Fprintln(tw, hdr)
+	for _, s := range pr.Sections {
+		row := fmt.Sprintf("      %s\t%d\t%.0f%%\t%s\t%s\t%s\t%s",
+			s.Name, s.SampleHits, s.Coverage*100, s.Confidence,
+			formatRooflinePct(s.SMActivePct),
+			formatRooflinePct(s.TensorPipePct),
+			formatRooflineGBps(s.NVLinkGBps))
+		if hasDRAM {
+			row += "\t" + formatRooflinePct(s.DRAMActivePct)
+		}
+		if hasL2 {
+			row += "\t" + formatRooflinePct(s.L2HitPct)
+		}
+		row += "\t  " + s.Bottleneck
+		fmt.Fprintln(tw, row)
+	}
+	_ = tw.Flush()
+
+	if len(pr.Deltas) > 0 {
+		fmt.Fprintln(w, "    pass-over-pass PM roofline deltas:")
+		for _, d := range pr.Deltas {
+			var parts []string
+			if d.SMActivePctDelta != nil {
+				parts = append(parts, fmt.Sprintf("SM %+.1fpp", *d.SMActivePctDelta))
+			}
+			if d.TensorPipePctDelta != nil {
+				parts = append(parts, fmt.Sprintf("tensor %+.1fpp", *d.TensorPipePctDelta))
+			}
+			if d.DRAMActivePctDelta != nil {
+				parts = append(parts, fmt.Sprintf("DRAM %+.1fpp", *d.DRAMActivePctDelta))
+			}
+			if d.L2HitPctDelta != nil {
+				parts = append(parts, fmt.Sprintf("L2 %+.1fpp", *d.L2HitPctDelta))
+			}
+			if d.NVLinkGBpsDelta != nil {
+				parts = append(parts, fmt.Sprintf("NVLink %+.1f GB/s", *d.NVLinkGBpsDelta))
+			}
+			summary := "no overlapping PM samples"
+			if len(parts) > 0 {
+				summary = strings.Join(parts, ", ")
+			}
+			fmt.Fprintf(w, "      %s: %s (%s -> %s)\n", d.Label, summary, d.BaselineBottleneck, d.PassBottleneck)
+		}
+	}
+}
+
+func writeGraphNodeRoofline(w io.Writer, nodes []timeline.NodeRoofline) {
+	if len(nodes) == 0 {
+		return
+	}
+	hasSection := false
+	hasDRAM := false
+	for _, n := range nodes {
+		if n.Section != "" {
+			hasSection = true
+		}
+		if n.DRAMActivePct != nil {
+			hasDRAM = true
+		}
+	}
+	fmt.Fprintf(w, "    node PM roofline (showing %d):\n", len(nodes))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	hdr := "      NODE\tHITS\tCOV\tCONF\tSM_ACTIVE\tTENSOR_PIPE\tNVLINK_GB/S"
+	if hasDRAM {
+		hdr += "\tDRAM_ACTIVE"
+	}
+	hdr += "\t  BOTTLENECK"
+	if hasSection {
+		hdr += "\t  SECTION"
+	}
+	hdr += "\t  KERNEL\t  NVTX_PATH"
+	fmt.Fprintln(tw, hdr)
+	for _, n := range nodes {
+		nodeLabel := fmt.Sprintf("#%d", n.NodeIndex)
+		if n.GraphNodeID != 0 {
+			nodeLabel = fmt.Sprintf("%d", n.GraphNodeID)
+		}
+		nvtx := n.NVTXPath
+		if nvtx == "" {
+			nvtx = "<unattributed>"
+		}
+		row := fmt.Sprintf("      %s\t%d\t%.0f%%\t%s\t%s\t%s\t%s",
+			nodeLabel, n.SampleHits, n.Coverage*100, n.Confidence,
+			formatRooflinePct(n.SMActivePct),
+			formatRooflinePct(n.TensorPipePct),
+			formatRooflineGBps(n.NVLinkGBps))
+		if hasDRAM {
+			row += "\t" + formatRooflinePct(n.DRAMActivePct)
+		}
+		row += "\t  " + n.Bottleneck
+		if hasSection {
+			sec := n.Section
+			if sec == "" {
+				sec = "-"
+			}
+			row += "\t  " + sec
+		}
+		row += fmt.Sprintf("\t  %s\t  %s", n.Kernel, nvtx)
+		fmt.Fprintln(tw, row)
+	}
+	_ = tw.Flush()
 }
