@@ -1,5 +1,5 @@
 // Package weightxfer coordinates batched one-sided GPU weight transfers over
-// a minimal RMA [Engine] contract with strict handle-release discipline,
+// a minimal RMA Engine contract with strict handle-release discipline,
 // post-RDMA device synchronization, region coalescing with rollback retry, and
 // non-latching data-plane health tracking.
 //

@@ -11,6 +11,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 
 | Package | Package documentation |
 | --- | --- |
+| [compile/artifact](compile/artifact/) | Package artifact provides deterministic manifests, multi-root tar bundling, settle-gated publication, pod-local install coordination, and bounded chunk lease management for compiled GPU caches (such as CUDA graphs, Triton, DeepGEMM, FlashInfer, CuTe DSL, and torch.compile caches). |
 | [compile/budget](compile/budget/) | Package budget checks CUDA compilation resource budgets (registers, stack frames, spill loads/stores, and shared memory) across target SM architectures and enforces the repository-wide kernel census. |
 | [compile/cudakorrect](compile/cudakorrect/) | Package cudakorrect implements a staged kernel correctness harness and deterministic txtar iteration bundle emitter for CUDA C, PTX, Tile IR, and SASS candidates. |
 | [compile/cudalsp](compile/cudalsp/) | Package cudalsp implements a pure-Go Language Server Protocol (LSP 3.17) server and multi-language analysis engine for GPU kernel development. |
@@ -35,18 +36,21 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cuda/lock](cuda/lock/) | Package lock provides cooperative host-wide GPU lock leasing and host-side device allocation leak tracking. |
 | [cuda/mmap](cuda/mmap/) | Package mmap provides read-only memory-mapped host weight files with CUDA host-memory registration, multi-backend bulk file-to-device loading, and chunked hardware/host tensor decompression. |
 | [cuda/nvtx](cuda/nvtx/) | Package nvtx provides a pure-Go, zero-cgo implementation of NVIDIA Tools Extension (NVTX v3). |
+| [cuda/vmmarena](cuda/vmmarena/) | Package vmmarena provides a per-allocation-handle CUDA Virtual Memory Management (VMM) bump arena, allocation boundary discovery, and segment-bounded memory region coalescing for GPU weight transfers. |
 | [cuda/weightipc](cuda/weightipc/) | Package weightipc shares resident GPU model weights across processes using CUDA Virtual Memory Management (VMM) POSIX file descriptors over AF_UNIX sockets (SCM_RIGHTS) or legacy cudaIpcMemHandle handles. |
 | [fabric/ncclx](fabric/ncclx/) | Package ncclx provides NCCL 2.31 device-API resources, GIN and symmetric window tables, structured Inspector log/OTLP/stall decoding, cross-rank collective joins, RAS JSON/text diagnostics, host-oracle collective verification, multi-rank collective transports and rank groups, and MoonEP NVLink symmetric expert-parallel buffers, without nvcc or cgo. |
 | [fabric/ncclx/ncclboot](fabric/ncclx/ncclboot/) | Package ncclboot creates one NCCL communicator rank per process, so a communicator can span processes and hosts. |
 | [fabric/nvl72](fabric/nvl72/) | Package nvl72 emits multi-GPU NVLink 5 and NVLink 6 symmetric-memory collective kernels, 72-rank Wide Expert Parallelism (Wide-EP) pipelines, O(1) NVSwitch multicast barriers, and 4-tier GB200 NVL72, GB300 NVL72 and Vera Rubin NVL72 rack and pod planners. |
 | [fabric/nvlshm](fabric/nvlshm/) | Package nvlshm provides cross-process NVLink shared GPU buffers built on the CUDA virtual memory management (VMM) API, with optional NVSwitch multicast mappings. |
 | [fabric/nvlshm/tcpboot](fabric/nvlshm/tcpboot/) | Package tcpboot provides a minimal TCP implementation of nvlshm.Bootstrap for single-host multi-process jobs and tests. |
+| [fabric/weightdist](fabric/weightdist/) | Package weightdist implements peer-to-peer model weight discovery, canonical source identity hashing, fail-closed accelerator compatibility, Grove datacenter topology policy, stateless source selection, metadata registry coordination, and per-worker tensor manifest serving. |
+| [fabric/weightxfer](fabric/weightxfer/) | Package weightxfer coordinates batched one-sided GPU weight transfers over a minimal RMA Engine contract with strict handle-release discipline, post-RDMA device synchronization, region coalescing with rollback retry, and non-latching data-plane health tracking. |
 | [host/bisect](host/bisect/) | Package bisect implements the target side of golang.org/x/tools/cmd/bisect for deterministic change bisection. |
 | [host/cubin](host/cubin/) | Package cubin reads, edits and writes CUDA ELF images (cubins). |
 | [host/devloop](host/devloop/) | Package devloop implements a model-agnostic GPU kernel hot-reload dev-loop engine with layered security controls, compare-and-swap (CAS) generation management, redacted audit receipts, a live SSE event bus, append-only txtar session notebooks, and a canonical kernel slot registry. |
 | [host/elf](host/elf/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
 | [host/equiv](host/equiv/) | Package equiv proves, with an SMT solver, that a candidate GPU kernel computes bit for bit what a reference kernel computes, for every input a launch contract allows. |
-| [host/eval](host/eval/) | Package eval provides numerical parity verdicts, floating-point bit sweeps, blind permutation evaluation gates, and multi-gate change admission receipts. |
+| [host/eval](host/eval/) | Package eval provides numerical parity verdicts, floating-point bit sweeps, blind permutation evaluation gates, multi-gate change admission receipts, and determinism auditing inside parity bisection. |
 | [host/eval/agenttrace](host/eval/agenttrace/) | Package agenttrace reads, replays and scores agent workload traces in the replay format of the Evolving Infra benchmarks (the Trie client's schema-v2 traces and schema-v3 tasks, one JSON object per line). |
 | [host/grammar](host/grammar/) | Package cudagrammar constrains language model generation to JSON that conforms to a schema. |
 | [host/otlp](host/otlp/) | Package otlp provides hardware-neutral OpenTelemetry trace wire encoding, schema validation, span tracing, claim checking, and collector test sinks. |
@@ -85,7 +89,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/attn](nn/attn/) | Package attn provides scaled dot-product, paged GQA, Multi-head Latent Attention (MLA), split-K decode, Gated DeltaNet, Kimi Delta Attention (KDA), tree attention, manifold-constrained hyper-connections (mHC), attention residuals, context-parallel 3D pipelines, and fused transformer layers. |
 | [nn/attnres](nn/attnres/) | Package attnres implements attention over residual sources on the host and CUDA. |
 | [nn/batch](nn/batch/) | Package batch provides continuous token-level batch scheduling, RadixAttention prefix KV trees, and speculative batch verification cycles. |
-| [nn/ckpt](nn/ckpt/) | Package ckpt provides zero-copy SafeTensors loading, typed checkpoint tensor binding, and NVIDIA ModelOpt quantized weight metadata decoding. |
+| [nn/ckpt](nn/ckpt/) | Package ckpt provides zero-copy SafeTensors loading, typed checkpoint tensor binding, NVIDIA ModelOpt quantized weight metadata decoding, multi-rank loading strategy chains with mutation-aware rollback, speculative draft publication gating, role-scoped shard selection, and cold-load quantization scale validation. |
 | [nn/hostemu](nn/hostemu/) | Package hostemu runs CUDA kernel source on the host CPU, for testing kernels where no GPU is available. |
 | [nn/kv](nn/kv/) | Package kv provides paged, quantized, and rotated key-value cache layouts, block-table allocators, device C++ headers, and fused KV append kernels. |
 | [nn/kv/tier](nn/kv/tier/) | Package tier implements a three-tier asynchronous KV-cache offloader across GPU VRAM, pinned CPU RAM, and NVMe SSD storage without stalling the decode loop. |

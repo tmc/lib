@@ -1,4 +1,4 @@
-// Package weightdist implements ModelExpress peer-to-peer model weight
+// Package weightdist implements peer-to-peer model weight
 // discovery, canonical source identity hashing, fail-closed accelerator
 // compatibility, Grove datacenter topology policy, stateless source selection,
 // metadata registry coordination, and per-worker tensor manifest serving.
