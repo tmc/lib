@@ -184,6 +184,9 @@ func measureIterations(cap *cudaprof.Capture, marker *regexp.Regexp, rules opRul
 	if err != nil {
 		return nil, err
 	}
+	if err := timeline.CheckSingleProcess(records, "iterations"); err != nil {
+		return nil, err
+	}
 	r, err := iteration.Analyze(records, iteration.Options{
 		Marker: marker,
 		NVTX:   opts.nvtx,

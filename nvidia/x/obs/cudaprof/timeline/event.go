@@ -45,6 +45,8 @@ func JournalEvents(cap *obsprofcore.Capture) (events []Event, graphsOpaque bool,
 			subtype = "kernel"
 		}
 		events = append(events, Event{
+			Journal:     a.Journal,
+			Device:      a.Device,
 			Subtype:     subtype,
 			Name:        a.Name,
 			Stream:      a.Stream,
@@ -123,6 +125,9 @@ func parseDim3FromSlice(items []any) [3]int {
 
 // An Event is one device activity on a stream.
 type Event struct {
+	// Journal identifies the process generation that retained this event.
+	Journal    string
+	Device     uint32
 	Subtype    string
 	Name       string
 	Stream     uint32
@@ -222,9 +227,13 @@ func SampleCorrelation(s *profile.Sample) uint32 {
 	return 0
 }
 
-// Events returns the device activities of a capture by stream. They come from
-// the pprof samples; from the journals when no sample carries a device
+// Events returns the device activities of a capture by stream ID. They come
+// from the pprof samples; from the journals when no sample carries a device
 // interval; and from a JSON activity file when neither yields an event.
+//
+// Events keys by stream ID alone and therefore merges streams that share an ID
+// across distinct process generations or devices. Callers that need
+// multi-process isolation should use [EventsByStream].
 //
 // The second result reports that the events came from a journal whose graph
 // replays are opaque: the envelopes are on the timeline because no
@@ -232,189 +241,187 @@ func SampleCorrelation(s *profile.Sample) uint32 {
 // caller stating a duty cycle has to carry that caveat, and this is the only
 // place that knows it -- re-deriving it would mean decoding the journal twice.
 func Events(cap *obsprofcore.Capture) (map[uint32][]Event, bool) {
-	res := make(map[uint32][]Event)
-	if cap == nil {
-		return res, false
+	byKey, opaque := EventsByStream(cap)
+	res := make(map[uint32][]Event, len(byKey))
+	keys := make([]StreamKey, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
 	}
-
-	if cap.Profile != nil && len(cap.Profile.Sample) > 0 {
-		kernelTimeIdx := -1
-		gpuTimeIdx := -1
-		copyTimeIdx := -1
-		for i, st := range cap.Profile.SampleType {
-			switch st.Type {
-			case "kernel_time":
-				kernelTimeIdx = i
-			case "gpu_time":
-				gpuTimeIdx = i
-			case "copy_time":
-				copyTimeIdx = i
-			}
+	// Deterministic merge order across StreamKeys sharing a stream ID.
+	for i := 1; i < len(keys); i++ {
+		for j := i; j > 0 && CompareStreamKey(keys[j], keys[j-1]) < 0; j-- {
+			keys[j], keys[j-1] = keys[j-1], keys[j]
 		}
+	}
+	for _, k := range keys {
+		res[k.Stream] = append(res[k.Stream], byKey[k]...)
+	}
+	return res, opaque
+}
 
-		for _, s := range cap.Profile.Sample {
-			var streamID uint32
-			if len(s.NumLabel["stream"]) > 0 {
-				streamID = uint32(s.NumLabel["stream"][0])
-			} else if len(s.NumLabel["stream_id"]) > 0 {
-				streamID = uint32(s.NumLabel["stream_id"][0])
-			} else if len(s.Label["stream"]) > 0 {
-				if n, err := strconv.ParseUint(s.Label["stream"][0], 10, 32); err == nil {
-					streamID = uint32(n)
-				}
-			}
-
-			name := ""
-			if len(s.Label["name"]) > 0 {
-				name = s.Label["name"][0]
-			} else if len(s.Label["kernel"]) > 0 {
-				name = s.Label["kernel"][0]
-			} else if len(s.Location) > 0 && len(s.Location[0].Line) > 0 && s.Location[0].Line[0].Function != nil {
-				name = s.Location[0].Line[0].Function.Name
-			}
-
-			subtype := ""
-			if len(s.Label["subtype"]) > 0 {
-				subtype = s.Label["subtype"][0]
-			} else {
-				nLower := strings.ToLower(name)
-				if copyTimeIdx >= 0 && s.Value[copyTimeIdx] > 0 {
-					subtype = "memcpy"
-				} else if strings.Contains(nLower, "memcpy") {
-					subtype = "memcpy"
-				} else if strings.Contains(nLower, "synchroniz") || strings.Contains(nLower, "sync") {
-					subtype = "synchronization"
-				} else if name != "" {
-					subtype = "kernel"
-				}
-			}
-
-			var durationNs uint64
-			if kernelTimeIdx >= 0 && s.Value[kernelTimeIdx] > 0 {
-				durationNs = uint64(s.Value[kernelTimeIdx])
-			} else if gpuTimeIdx >= 0 && s.Value[gpuTimeIdx] > 0 {
-				durationNs = uint64(s.Value[gpuTimeIdx])
-			} else if copyTimeIdx >= 0 && s.Value[copyTimeIdx] > 0 {
-				durationNs = uint64(s.Value[copyTimeIdx])
-			} else if len(s.NumLabel["duration_ns"]) > 0 {
-				durationNs = uint64(s.NumLabel["duration_ns"][0])
-			} else if len(s.NumLabel["end"]) > 0 && len(s.NumLabel["start"]) > 0 && s.NumLabel["end"][0] >= s.NumLabel["start"][0] {
-				durationNs = uint64(s.NumLabel["end"][0] - s.NumLabel["start"][0])
-			} else if len(s.Label["duration_ns"]) > 0 {
-				durationNs, _ = strconv.ParseUint(s.Label["duration_ns"][0], 10, 64)
-			}
-
-			var startNs, endNs uint64
-			if len(s.NumLabel["start"]) > 0 && s.NumLabel["start"][0] > 0 {
-				startNs = uint64(s.NumLabel["start"][0])
-			} else if len(s.Label["start"]) > 0 {
-				startNs, _ = strconv.ParseUint(s.Label["start"][0], 10, 64)
-			}
-			if len(s.NumLabel["end"]) > 0 && s.NumLabel["end"][0] > 0 {
-				endNs = uint64(s.NumLabel["end"][0])
-			} else if len(s.Label["end"]) > 0 {
-				endNs, _ = strconv.ParseUint(s.Label["end"][0], 10, 64)
-			}
-			if endNs == 0 && startNs > 0 && durationNs > 0 {
-				endNs = startNs + durationNs
-			}
-
-			hasStream := len(s.NumLabel["stream"]) > 0 || len(s.NumLabel["stream_id"]) > 0 || len(s.Label["stream"]) > 0
-			hasTiming := durationNs > 0 || startNs > 0 || endNs > 0
-			hasActivity := len(s.Label["subtype"]) > 0 || len(s.NumLabel["correlation"]) > 0 || len(s.Label["correlation_id"]) > 0 || len(s.Label["grid"]) > 0
-			if !hasStream && !hasTiming && !hasActivity {
-				continue
-			}
-
-			correlation := SampleCorrelation(s)
-			var graphID uint32
-			if len(s.NumLabel["graph_id"]) > 0 {
-				graphID = uint32(s.NumLabel["graph_id"][0])
-			}
-
-			shape := ""
-			if len(s.Label["shape"]) > 0 {
-				shape = s.Label["shape"][0]
-			} else if len(s.Label["tensor"]) > 0 {
-				shape = s.Label["tensor"][0]
-			}
-
-			buffer := ""
-			if len(s.Label["buffer"]) > 0 {
-				buffer = s.Label["buffer"][0]
-			}
-
-			var copyKind uint8
-			if len(s.NumLabel["copy_kind"]) > 0 {
-				copyKind = uint8(s.NumLabel["copy_kind"][0])
-			}
-
-			var grid, block [3]int
-			if len(s.Label["grid"]) > 0 {
-				grid = parseDim3(s.Label["grid"][0])
-			}
-			if len(s.Label["block"]) > 0 {
-				block = parseDim3(s.Label["block"][0])
-			}
-
-			if name != "" || subtype != "" {
-				res[streamID] = append(res[streamID], Event{
-					Subtype:     subtype,
-					Name:        name,
-					Stream:      streamID,
-					DurationNs:  durationNs,
-					Start:       startNs,
-					End:         endNs,
-					Correlation: correlation,
-					GraphID:     graphID,
-					Shape:       shape,
-					Buffer:      buffer,
-					Grid:        grid,
-					Block:       block,
-					CopyKind:    copyKind,
-				})
-			}
+func profileEvents(cap *obsprofcore.Capture) []Event {
+	if cap == nil || cap.Profile == nil || len(cap.Profile.Sample) == 0 {
+		return nil
+	}
+	var events []Event
+	kernelTimeIdx := -1
+	gpuTimeIdx := -1
+	copyTimeIdx := -1
+	for i, st := range cap.Profile.SampleType {
+		switch st.Type {
+		case "kernel_time":
+			kernelTimeIdx = i
+		case "gpu_time":
+			gpuTimeIdx = i
+		case "copy_time":
+			copyTimeIdx = i
 		}
 	}
 
-	// The journal comes first among the fallbacks because it is the only
-	// source that carries per-activity timestamps. The pprof samples above
-	// are an aggregate, and a reader that stops there reports the capture as
-	// having no timestamps when the file it was handed has them.
-	//
-	// The test is whether a timestamp was actually produced, not whether the
-	// projection produced anything. A projection yielding hundreds of samples
-	// that all carry Start == End == 0 is the case this exists for: it fills
-	// res, so a len(res) == 0 guard would never fire, and the reader would go
-	// on to announce that the capture has no timestamps while holding them.
-	if !anyStreamTimed(res) {
-		if events, opaque, err := JournalEvents(cap); err == nil && anyEventTimed(events) {
-			// Replaces what the projection produced rather than joining it.
-			// The two sources describe the same device work at different
-			// fidelities, and a union of them would double every activity the
-			// projection also carries.
-			timed := make(map[uint32][]Event)
-			for _, ev := range events {
-				timed[ev.Stream] = append(timed[ev.Stream], ev)
-			}
-			return timed, opaque
+	for _, s := range cap.Profile.Sample {
+		var journal string
+		if len(s.Label["journal"]) > 0 {
+			journal = s.Label["journal"][0]
+		} else if len(s.Label["process"]) > 0 {
+			journal = s.Label["process"][0]
 		}
-	}
-	if len(res) == 0 && len(cap.Files) > 0 {
-		for _, fname := range []string{"activities.json", "capture-status.json", "status.json", "trace.json"} {
-			if data, ok := cap.Files[fname]; ok && len(data) > 0 {
-				events := parseStreamEventsFromJSON(data)
-				for _, ev := range events {
-					res[ev.Stream] = append(res[ev.Stream], ev)
-				}
-				if len(res) > 0 {
-					break
-				}
-			}
-		}
-	}
 
-	return res, false
+		var deviceID uint32
+		if len(s.NumLabel["device"]) > 0 {
+			deviceID = uint32(s.NumLabel["device"][0])
+		} else if len(s.NumLabel["device_id"]) > 0 {
+			deviceID = uint32(s.NumLabel["device_id"][0])
+		} else if len(s.Label["device"]) > 0 {
+			if n, err := strconv.ParseUint(s.Label["device"][0], 10, 32); err == nil {
+				deviceID = uint32(n)
+			}
+		}
+
+		var streamID uint32
+		if len(s.NumLabel["stream"]) > 0 {
+			streamID = uint32(s.NumLabel["stream"][0])
+		} else if len(s.NumLabel["stream_id"]) > 0 {
+			streamID = uint32(s.NumLabel["stream_id"][0])
+		} else if len(s.Label["stream"]) > 0 {
+			if n, err := strconv.ParseUint(s.Label["stream"][0], 10, 32); err == nil {
+				streamID = uint32(n)
+			}
+		}
+
+		name := ""
+		if len(s.Label["name"]) > 0 {
+			name = s.Label["name"][0]
+		} else if len(s.Label["kernel"]) > 0 {
+			name = s.Label["kernel"][0]
+		} else if len(s.Location) > 0 && len(s.Location[0].Line) > 0 && s.Location[0].Line[0].Function != nil {
+			name = s.Location[0].Line[0].Function.Name
+		}
+
+		subtype := ""
+		if len(s.Label["subtype"]) > 0 {
+			subtype = s.Label["subtype"][0]
+		} else {
+			nLower := strings.ToLower(name)
+			if copyTimeIdx >= 0 && s.Value[copyTimeIdx] > 0 {
+				subtype = "memcpy"
+			} else if strings.Contains(nLower, "memcpy") {
+				subtype = "memcpy"
+			} else if strings.Contains(nLower, "synchroniz") || strings.Contains(nLower, "sync") {
+				subtype = "synchronization"
+			} else if name != "" {
+				subtype = "kernel"
+			}
+		}
+
+		var durationNs uint64
+		if kernelTimeIdx >= 0 && s.Value[kernelTimeIdx] > 0 {
+			durationNs = uint64(s.Value[kernelTimeIdx])
+		} else if gpuTimeIdx >= 0 && s.Value[gpuTimeIdx] > 0 {
+			durationNs = uint64(s.Value[gpuTimeIdx])
+		} else if copyTimeIdx >= 0 && s.Value[copyTimeIdx] > 0 {
+			durationNs = uint64(s.Value[copyTimeIdx])
+		} else if len(s.NumLabel["duration_ns"]) > 0 {
+			durationNs = uint64(s.NumLabel["duration_ns"][0])
+		} else if len(s.NumLabel["end"]) > 0 && len(s.NumLabel["start"]) > 0 && s.NumLabel["end"][0] >= s.NumLabel["start"][0] {
+			durationNs = uint64(s.NumLabel["end"][0] - s.NumLabel["start"][0])
+		} else if len(s.Label["duration_ns"]) > 0 {
+			durationNs, _ = strconv.ParseUint(s.Label["duration_ns"][0], 10, 64)
+		}
+
+		var startNs, endNs uint64
+		if len(s.NumLabel["start"]) > 0 && s.NumLabel["start"][0] > 0 {
+			startNs = uint64(s.NumLabel["start"][0])
+		} else if len(s.Label["start"]) > 0 {
+			startNs, _ = strconv.ParseUint(s.Label["start"][0], 10, 64)
+		}
+		if len(s.NumLabel["end"]) > 0 && s.NumLabel["end"][0] > 0 {
+			endNs = uint64(s.NumLabel["end"][0])
+		} else if len(s.Label["end"]) > 0 {
+			endNs, _ = strconv.ParseUint(s.Label["end"][0], 10, 64)
+		}
+		if endNs == 0 && startNs > 0 && durationNs > 0 {
+			endNs = startNs + durationNs
+		}
+
+		hasStream := len(s.NumLabel["stream"]) > 0 || len(s.NumLabel["stream_id"]) > 0 || len(s.Label["stream"]) > 0
+		hasTiming := durationNs > 0 || startNs > 0 || endNs > 0
+		hasActivity := len(s.Label["subtype"]) > 0 || len(s.NumLabel["correlation"]) > 0 || len(s.Label["correlation_id"]) > 0 || len(s.Label["grid"]) > 0
+		if !hasStream && !hasTiming && !hasActivity {
+			continue
+		}
+
+		correlation := SampleCorrelation(s)
+		var graphID uint32
+		if len(s.NumLabel["graph_id"]) > 0 {
+			graphID = uint32(s.NumLabel["graph_id"][0])
+		}
+
+		shape := ""
+		if len(s.Label["shape"]) > 0 {
+			shape = s.Label["shape"][0]
+		} else if len(s.Label["tensor"]) > 0 {
+			shape = s.Label["tensor"][0]
+		}
+
+		buffer := ""
+		if len(s.Label["buffer"]) > 0 {
+			buffer = s.Label["buffer"][0]
+		}
+
+		var copyKind uint8
+		if len(s.NumLabel["copy_kind"]) > 0 {
+			copyKind = uint8(s.NumLabel["copy_kind"][0])
+		}
+
+		var grid, block [3]int
+		if len(s.Label["grid"]) > 0 {
+			grid = parseDim3(s.Label["grid"][0])
+		}
+		if len(s.Label["block"]) > 0 {
+			block = parseDim3(s.Label["block"][0])
+		}
+
+		if name != "" || subtype != "" {
+			events = append(events, Event{
+				Journal:     journal,
+				Device:      deviceID,
+				Subtype:     subtype,
+				Name:        name,
+				Stream:      streamID,
+				DurationNs:  durationNs,
+				Start:       startNs,
+				End:         endNs,
+				Correlation: correlation,
+				GraphID:     graphID,
+				Shape:       shape,
+				Buffer:      buffer,
+				Grid:        grid,
+				Block:       block,
+				CopyKind:    copyKind,
+			})
+		}
+	}
+	return events
 }
 
 // parseStreamEventsFromJSON reads the activities array of a JSON file.
@@ -445,6 +452,14 @@ func parseStreamEventsFromJSON(data []byte) []Event {
 			continue
 		}
 		var ev Event
+		if s, ok := m["journal"].(string); ok {
+			ev.Journal = s
+		}
+		if d, ok := m["device"].(float64); ok {
+			ev.Device = uint32(d)
+		} else if d, ok := m["device_id"].(float64); ok {
+			ev.Device = uint32(d)
+		}
 		if s, ok := m["subtype"].(string); ok {
 			ev.Subtype = s
 		} else if s, ok := m["kind"].(string); ok {
@@ -513,16 +528,6 @@ func parseStreamEventsFromJSON(data []byte) []Event {
 func anyEventTimed(events []Event) bool {
 	for _, ev := range events {
 		if ev.End != 0 && ev.End > ev.Start {
-			return true
-		}
-	}
-	return false
-}
-
-// anyStreamTimed reports whether any stream holds a timed event.
-func anyStreamTimed(streams map[uint32][]Event) bool {
-	for _, evs := range streams {
-		if anyEventTimed(evs) {
 			return true
 		}
 	}

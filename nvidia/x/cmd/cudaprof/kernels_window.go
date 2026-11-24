@@ -172,6 +172,9 @@ func listWindows(cap *cudaprof.Capture, opts compareOptions) (*WindowList, error
 	if err != nil {
 		return nil, err
 	}
+	if err := timeline.CheckSingleProcess(records, "kernels"); err != nil {
+		return nil, err
+	}
 	var req windowRequest
 	if opts.window != nil {
 		req = *opts.window

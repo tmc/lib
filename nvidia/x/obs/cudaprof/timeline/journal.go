@@ -235,7 +235,12 @@ type Records struct {
 	// named no context leaves behind, and treating it as a context would
 	// resolve every unattributable sync onto whichever device happened to
 	// leave a zero there.
-	contextDevice map[uint32]uint32
+	//
+	// Context IDs are process-local, so journalContextDevice is consulted first
+	// and contextDevice is used only as a fallback when a context was named in
+	// a different journal member of the same run.
+	journalContextDevice map[journalContext]uint32
+	contextDevice        map[uint32]uint32
 
 	// Syncs whose context no device-carrying record ever named. They are
 	// reported, not placed: assigning them to device 0 would put the
@@ -449,8 +454,14 @@ func CallName(domain string, cbid uint32) string {
 	return strings.ToLower(name[:1]) + name[1:]
 }
 
+type journalContext struct {
+	journal string
+	context uint32
+}
+
 // rawSync is a synchronization span before its device is known.
 type rawSync struct {
+	journal    string
 	context    uint32
 	start, end int64
 }
@@ -519,7 +530,11 @@ type recordPayload struct {
 // admitted is a process that ran no CUDA (see [NoCUDA]), which has no
 // timeline to end.
 func Decode(journals map[string][]byte, maxRecords, maxBytes int64) (Records, error) {
-	out := Records{APIs: make(map[uint32]Span), contextDevice: make(map[uint32]uint32)}
+	out := Records{
+		APIs:                 make(map[uint32]Span),
+		journalContextDevice: make(map[journalContext]uint32),
+		contextDevice:        make(map[uint32]uint32),
+	}
 	names := make([]string, 0, len(journals))
 	for name := range journals {
 		names = append(names, name)
@@ -623,7 +638,10 @@ func (n NoCUDA) Proven() bool {
 // multi-device run it explains one device's idle with another device's wait.
 func (r *Records) resolveSyncDevices() {
 	for _, y := range r.rawSyncs {
-		device, ok := r.contextDevice[y.context]
+		device, ok := r.journalContextDevice[journalContext{y.journal, y.context}]
+		if !ok {
+			device, ok = r.contextDevice[y.context]
+		}
 		if !ok {
 			r.UnresolvedSyncs++
 			r.UnresolvedNanos += y.end - y.start
@@ -893,7 +911,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 				})
 				continue
 			case "sync":
-				out.rawSyncs = append(out.rawSyncs, rawSync{context: payload.Context, start: int64(payload.Start), end: int64(payload.End)})
+				out.rawSyncs = append(out.rawSyncs, rawSync{journal: name, context: payload.Context, start: int64(payload.Start), end: int64(payload.End)})
 				continue
 			}
 			// A record that carries both a context and the device it ran on
@@ -905,6 +923,10 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 				out.GraphNodes++
 			}
 			if payload.Context != 0 {
+				jc := journalContext{name, payload.Context}
+				if _, ok := out.journalContextDevice[jc]; !ok {
+					out.journalContextDevice[jc] = payload.Device
+				}
 				if _, ok := out.contextDevice[payload.Context]; !ok {
 					out.contextDevice[payload.Context] = payload.Device
 				}

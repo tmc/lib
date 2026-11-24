@@ -247,6 +247,9 @@ func kernelReport(cap *cudaprof.Capture, re *regexp.Regexp, opts compareOptions,
 	if err != nil {
 		return nil, err
 	}
+	if err := timeline.CheckSingleProcess(records, "kernels"); err != nil {
+		return nil, err
+	}
 	if err := side.measure(records, nil, nil, opts); err != nil {
 		return nil, err
 	}

@@ -1231,6 +1231,13 @@ func assignTracks(records []traceRecord) ([]uint64, []string) {
 		}
 		return a.rec.Start < b.rec.Start
 	})
+	journals := make(map[string]bool)
+	for _, t := range records {
+		if t.journal != "" {
+			journals[t.journal] = true
+		}
+	}
+	multiProcess := len(journals) > 1
 	type lane struct {
 		uuid uint64
 		end  uint64
@@ -1261,7 +1268,7 @@ func assignTracks(records []traceRecord) ([]uint64, []string) {
 			}
 		}
 		if slot < 0 {
-			names = append(names, trackName(t.kind, t.group, len(group)))
+			names = append(names, trackNameFor(t, len(group), multiProcess))
 			group = append(group, lane{uuid: uint64(len(names))})
 			slot = len(group) - 1
 		}
@@ -1270,6 +1277,23 @@ func assignTracks(records []traceRecord) ([]uint64, []string) {
 		uuids[i] = group[slot].uuid
 	}
 	return uuids, names
+}
+
+func trackNameFor(t traceRecord, lane int, multiProcess bool) string {
+	name := trackName(t.kind, t.group, lane)
+	if !multiProcess || t.kind != trackDevice {
+		return name
+	}
+	if t.process != 0 {
+		if t.generation > 1 {
+			return fmt.Sprintf("pid %d gen %d %s", t.process, t.generation, name)
+		}
+		return fmt.Sprintf("pid %d %s", t.process, name)
+	}
+	if t.journal != "" {
+		return fmt.Sprintf("%s %s", t.journal, name)
+	}
+	return name
 }
 
 func trackName(kind trackKind, group [2]uint32, lane int) string {

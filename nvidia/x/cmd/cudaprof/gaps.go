@@ -305,6 +305,9 @@ func analyzeGaps(cap *cudaprof.Capture, opts gapOptions) (*GapReport, error) {
 	if err != nil {
 		return nil, withRemedy(cap, decodeRemedy(cap, err, opts.maxRecords, opts.journalBytes))
 	}
+	if err := timeline.CheckSingleProcess(timeline.Records{Journals: r.Journals}, "gaps"); err != nil {
+		return nil, err
+	}
 	if status, ok := readGapStatus(cap); ok {
 		if m, ok := captureGraphTraceMode(status.Capability); ok {
 			r.GraphTraceMode = string(m)
