@@ -39,6 +39,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [fabric/nvlshm](fabric/nvlshm/) | Package nvlshm provides cross-process NVLink shared GPU buffers built on the CUDA virtual memory management (VMM) API, with optional NVSwitch multicast mappings. |
 | [fabric/nvlshm/tcpboot](fabric/nvlshm/tcpboot/) | Package tcpboot provides a minimal TCP implementation of nvlshm.Bootstrap for single-host multi-process jobs and tests. |
 | [host/cubin](host/cubin/) | Package cubin reads, edits and writes CUDA ELF images (cubins). |
+| [host/devloop](host/devloop/) | Package devloop implements a model-agnostic GPU kernel hot-reload dev-loop engine with layered security controls, compare-and-swap (CAS) generation management, redacted audit receipts, a live SSE event bus, append-only txtar session notebooks, and a canonical kernel slot registry. |
 | [host/elf](host/elf/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
 | [host/equiv](host/equiv/) | Package equiv proves, with an SMT solver, that a candidate GPU kernel computes bit for bit what a reference kernel computes, for every input a launch contract allows. |
 | [host/eval](host/eval/) | Package eval provides numerical parity verdicts, floating-point bit sweeps, blind permutation evaluation gates, and multi-gate change admission receipts. |
@@ -93,6 +94,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/shortconv](nn/shortconv/) | Package shortconv implements static causal depthwise convolution over BF16 input rows on the host. |
 | [nn/spec](nn/spec/) | Package spec provides speculative decoding verification, draft-tree mask construction, multi-token prediction (MTP) paged attention, EAGLE-3/MCTS reasoning trees, early-exit confidence probes, and adaptive flight buckets. |
 | [nn/train](nn/train/) | Package train provides reverse-mode autograd, optimizer state update kernels (AdamW, Muon/Newton-Schulz, RL policy updates), block/multi-GPU reductions, sparse-teacher distillation, DualPipe bidirectional schedules, activation rematerialization, and float64 finite-difference gradient checking. |
+| [obs/advisefeedback](obs/advisefeedback/) | Package advisefeedback implements canonical, model-agnostic, scorer-attributed profiling advise findings, pre-edit pending outcome tracking, explicit feedback with verifiable evidence gates, Wilson score lower confidence bound ranking with a Bayesian exploration prior, human review queues, and cross-model transfer matrices. |
 | [obs/bpf](obs/bpf/) | Package bpf provides host eBPF policy budgets, device-side BPF launch records, and host-GPU trace collection. |
 | [obs/cudacallgraph](obs/cudacallgraph/) | Package cudacallgraph links host launches, GPU source, and recorded artifacts. |
 | [obs/cudacallgraph/launchgo](obs/cudacallgraph/launchgo/) | Package launchgo resolves typed Go CUDA launch sites to their available kernel identities. |
@@ -103,6 +105,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/cudaprof/advise/advisecheck](obs/cudaprof/advise/advisecheck/) | Package advisecheck validates advise rule citations, emission sites, and corpus scorecards. |
 | [obs/cudaprof/iteration](obs/cudaprof/iteration/) | Package iteration segments CUDA timeline streams into deterministic training and serving step iterations. |
 | [obs/cudaprof/limiter](obs/cudaprof/limiter/) | Package limiter says why a kernel launch is slow and what to change. |
+| [obs/cudaprof/overview](obs/cudaprof/overview/) | Package overview summarizes and compares GPU kernel pprof profiles against regex op-classification rules and renders self-contained, zero-CDN HTML overview reports with inline SVG breakdowns, per-op delta bars, staging memcpy callouts, top kernel tables, and SHA-256 provenance footers. |
 | [obs/cudaprof/stallmap](obs/cudaprof/stallmap/) | Package stallmap attributes a kernel's PC sampling stalls to its SASS instructions and source lines. |
 | [obs/cudaprof/timeline](obs/cudaprof/timeline/) | Package timeline reconstructs ordered host and device execution timelines from CUDA capture journals. |
 | [obs/cudaprof/tracecontract](obs/cudaprof/tracecontract/) | Package tracecontract defines portable trace binding and artifact contracts shared across CUDA profiling and telemetry pipelines. |
@@ -138,6 +141,8 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/sanpatch](obs/sanpatch/) | Package sanpatch provides an in-process CUDA Compute Sanitizer device-patching oracle built on the Compute Sanitizer public API. |
 | [obs/telemetry](obs/telemetry/) | Package telemetry provides GPU fleet telemetry, NVML/DCGM/nvidia-smi readers, XID error catalogs and log parsers, and Nsight Compute/Systems importers. |
 | [obs/tracedb](obs/tracedb/) | Package tracedb defines a zero-dependency interface, schema, and read-only SQL policy for storing and querying GPU traces and telemetry-review sessions in ClickHouse-compatible engines such as chDB. |
+| [obs/tracedb/chdbengine](obs/tracedb/chdbengine/) | Package chdbengine provides an isolated, zero-cgo purego adapter for libchdb (in-process ClickHouse) with pinned SHA-256 library verification, dedicated restricted ClickHouse RBAC user isolation (`tracedb_ro`), ClickHouse C++ AST classification, and a hard CUDA process isolation guard. |
+| [obs/tracedb/localengine](obs/tracedb/localengine/) | Package localengine provides a strictly fail-closed, zero-cgo, pure-Go fallback [tracedb.Engine] backed by JSONL files (or in-memory storage). |
 | [tile/layout](tile/layout/) | Package layout provides checked physical tile layouts, CuTe layout algebra, Tensor Memory Accelerator (TMA) transfer and multicast planning, Blackwell Tensor Memory (TMEM) allocation protocols, thread-block-cluster distributed shared-memory emitters, per-block shared-memory planning, cooperative block primitives, and static/dynamic mbarrier pipeline verification. |
 | [tile/mega](tile/mega/) | Package mega schedules persistent CUDA megakernels, device-driven step loops, programmatic dependent launches (PDL), register redistribution protocols, bounded device waits, and step-descriptor replay logs. |
 | [tile/prefill](tile/prefill/) | Package prefill lowers block-FP8 prefill projections to Tile IR. |
