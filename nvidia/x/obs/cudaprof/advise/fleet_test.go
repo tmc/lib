@@ -225,6 +225,9 @@ func TestSummarizeFleetCaptureAndWindow(t *testing.T) {
 	if sample.Ranks != 2 || sample.Collectives != 3 {
 		t.Fatalf("ranks=%d collectives=%d, want 2 and 3", sample.Ranks, sample.Collectives)
 	}
+	if got := sample.CollectiveByKernel["ncclDevKernel_AllReduce_Sum"]; got != 3 {
+		t.Errorf("CollectiveByKernel[ncclDevKernel_AllReduce_Sum] = %d, want 3 (map=%v)", got, sample.CollectiveByKernel)
+	}
 	if sample.Straggler != "TP1" {
 		t.Errorf("straggler = %q, want TP1", sample.Straggler)
 	}
@@ -248,7 +251,247 @@ func TestSummarizeFleetCaptureAndWindow(t *testing.T) {
 	if winSample.Collectives != 1 {
 		t.Errorf("windowed collectives = %d, want 1", winSample.Collectives)
 	}
+	if got := winSample.CollectiveByKernel["ncclDevKernel_AllReduce_Sum"]; got != 1 {
+		t.Errorf("windowed CollectiveByKernel[ncclDevKernel_AllReduce_Sum] = %d, want 1", got)
+	}
 	if winSample.WindowNanos != 500_000 {
 		t.Errorf("windowed WindowNanos = %d, want 500000", winSample.WindowNanos)
+	}
+}
+
+func TestFleetReplicaComparability(t *testing.T) {
+	cloneWithKernels := func(base []FleetSample) []FleetSample {
+		out := make([]FleetSample, len(base))
+		for i, s := range base {
+			s.Collectives = 6720
+			s.Steps = 128
+			s.CollectiveByKernel = map[string]int{
+				"all_reduce_1shot_push_kernel": 4480,
+				"all_reduce_2shot_kernel":      2240,
+			}
+			out[i] = s
+		}
+		return out
+	}
+
+	tests := []struct {
+		name           string
+		build          func() []FleetSample
+		wantComparable bool
+		wantKinds      []string
+		wantSubstrings []string
+	}{
+		{
+			name: "comparable 5-tray replicas",
+			build: func() []FleetSample {
+				return cloneWithKernels(makeSyntheticFleetSamples("tray", 100.0, 70.0, 8.0, 1.0, nil))
+			},
+			wantComparable: true,
+		},
+		{
+			name: "comparable 5-tray within 5% launch-rate spread",
+			build: func() []FleetSample {
+				// ±2% jitter gives 4% total spread (<= 5%).
+				return cloneWithKernels(makeSyntheticFleetSamples("tray", 100.0, 70.0, 8.0, 2.0, nil))
+			},
+			wantComparable: true,
+		},
+		{
+			name: "split-batch outlier 11508 vs 6720 collectives",
+			build: func() []FleetSample {
+				s := cloneWithKernels(makeSyntheticFleetSamples("tray", 100.0, 70.0, 8.0, 1.0, nil))
+				s[4].Collectives = 11508
+				s[4].CollectiveByKernel = map[string]int{
+					"all_reduce_1shot_push_kernel": 7672,
+					"all_reduce_2shot_kernel":      3836,
+				}
+				return s
+			},
+			wantComparable: false,
+			wantKinds:      []string{"collectives", "collective_kernel", "collective_kernel"},
+			wantSubstrings: []string{
+				"INCOMPARABLE",
+				"6720",
+				"11508",
+				"all_reduce_1shot_push_kernel",
+				"4480",
+				"7672",
+				"all_reduce_2shot_kernel",
+				"2240",
+				"3836",
+				"tray4",
+			},
+		},
+		{
+			name: "decode-step mismatch within replicas",
+			build: func() []FleetSample {
+				s := cloneWithKernels(makeSyntheticFleetSamples("tray", 100.0, 70.0, 8.0, 1.0, nil))
+				s[2].Steps = 64
+				return s
+			},
+			wantComparable: false,
+			wantKinds:      []string{"steps"},
+			wantSubstrings: []string{"INCOMPARABLE", "steps", "128", "64", "tray2"},
+		},
+		{
+			name: "launch-rate drift > 5% on 5-tray outlier",
+			build: func() []FleetSample {
+				s := cloneWithKernels(makeSyntheticFleetSamples("tray", 100.0, 70.0, 8.0, 0.5, nil))
+				s[3].TotalLaunchRatePerSec = 12840 // +7% vs 12000 median
+				return s
+			},
+			wantComparable: false,
+			wantKinds:      []string{"launch_rate"},
+			wantSubstrings: []string{"INCOMPARABLE", "launch_rate", "tray3"},
+		},
+		{
+			name: "launch-rate drift > 5% between 2 replicas",
+			build: func() []FleetSample {
+				s := cloneWithKernels(makeSyntheticFleetSamples("tray", 100.0, 70.0, 8.0, 0.0, nil))[:2]
+				s[0].TotalLaunchRatePerSec = 10000
+				s[1].TotalLaunchRatePerSec = 10600 // 5.8% spread
+				return s
+			},
+			wantComparable: false,
+			wantKinds:      []string{"launch_rate"},
+			wantSubstrings: []string{"INCOMPARABLE", "launch_rate"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep := AnalyzeReplicas(tt.build())
+			if rep.Comparable != tt.wantComparable {
+				t.Fatalf("Comparable = %v, want %v (issues: %+v)", rep.Comparable, tt.wantComparable, rep.ComparabilityIssues)
+			}
+			if len(rep.ComparabilityIssues) != len(tt.wantKinds) {
+				t.Fatalf("len(ComparabilityIssues) = %d, want %d: %+v", len(rep.ComparabilityIssues), len(tt.wantKinds), rep.ComparabilityIssues)
+			}
+			for i, kind := range tt.wantKinds {
+				if rep.ComparabilityIssues[i].Kind != kind {
+					t.Errorf("issue[%d].Kind = %q, want %q", i, rep.ComparabilityIssues[i].Kind, kind)
+				}
+			}
+			table := rep.Table()
+			if tt.wantComparable && strings.Contains(table, "INCOMPARABLE") {
+				t.Errorf("comparable table should not contain INCOMPARABLE:\n%s", table)
+			}
+			for _, sub := range tt.wantSubstrings {
+				if !strings.Contains(table, sub) {
+					t.Errorf("table missing %q:\n%s", sub, table)
+				}
+			}
+		})
+	}
+}
+
+func TestFleetABComparability(t *testing.T) {
+	makeArm := func(prefix string, steps, collectives int, kernels map[string]int, launchRate float64) []FleetSample {
+		s := makeSyntheticFleetSamples(prefix, 100.0, 70.0, 8.0, 1.0, nil)
+		for i := range s {
+			s[i].Steps = steps
+			s[i].Collectives = collectives
+			s[i].TotalLaunchRatePerSec = launchRate * (1.0 + float64(i-2)*0.005)
+			if kernels != nil {
+				km := make(map[string]int, len(kernels))
+				for k, v := range kernels {
+					km[k] = v
+				}
+				s[i].CollectiveByKernel = km
+			}
+		}
+		return s
+	}
+
+	baseKernels := map[string]int{
+		"all_reduce_1shot_push_kernel": 4480,
+		"all_reduce_2shot_kernel":      2240,
+	}
+
+	tests := []struct {
+		name           string
+		a, b           []FleetSample
+		wantComparable bool
+		wantScopes     []string
+		wantKinds      []string
+		wantSubstrings []string
+	}{
+		{
+			name:           "comparable A vs B even with different launch rate",
+			a:              makeArm("a", 128, 6720, baseKernels, 12000),
+			b:              makeArm("b", 128, 6720, baseKernels, 14500),
+			wantComparable: true,
+		},
+		{
+			name:           "decode-step mismatch across A vs B",
+			a:              makeArm("a", 128, 6720, baseKernels, 12000),
+			b:              makeArm("b", 96, 6720, baseKernels, 12000),
+			wantComparable: false,
+			wantScopes:     []string{"A vs B"},
+			wantKinds:      []string{"steps"},
+			wantSubstrings: []string{"INCOMPARABLE", "A vs B", "128", "96"},
+		},
+		{
+			name: "split-batch outlier in arm B",
+			a:    makeArm("a", 128, 6720, baseKernels, 12000),
+			b: func() []FleetSample {
+				b := makeArm("b", 128, 6720, baseKernels, 12000)
+				b[4].Collectives = 11508
+				b[4].CollectiveByKernel["all_reduce_1shot_push_kernel"] = 7672
+				b[4].CollectiveByKernel["all_reduce_2shot_kernel"] = 3836
+				return b
+			}(),
+			wantComparable: false,
+			wantScopes:     []string{"B", "B", "B"},
+			wantKinds:      []string{"collectives", "collective_kernel", "collective_kernel"},
+			wantSubstrings: []string{"INCOMPARABLE", "11508", "all_reduce_1shot_push_kernel", "b4"},
+		},
+		{
+			name: "collective kernel shift across A vs B",
+			a:    makeArm("a", 128, 6720, baseKernels, 12000),
+			b: makeArm("b", 128, 6720, map[string]int{
+				"all_reduce_1shot_push_kernel": 6720,
+			}, 12000),
+			wantComparable: false,
+			wantScopes:     []string{"A vs B", "A vs B"},
+			wantKinds:      []string{"collective_kernel", "collective_kernel"},
+			wantSubstrings: []string{"INCOMPARABLE", "all_reduce_1shot_push_kernel", "all_reduce_2shot_kernel"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmp := CompareFleets(tt.a, tt.b)
+			if cmp.Comparable != tt.wantComparable {
+				t.Fatalf("Comparable = %v, want %v (issues: %+v)", cmp.Comparable, tt.wantComparable, cmp.ComparabilityIssues)
+			}
+			if len(cmp.ComparabilityIssues) != len(tt.wantKinds) {
+				t.Fatalf("len(ComparabilityIssues) = %d, want %d: %+v", len(cmp.ComparabilityIssues), len(tt.wantKinds), cmp.ComparabilityIssues)
+			}
+			for i, kind := range tt.wantKinds {
+				if cmp.ComparabilityIssues[i].Kind != kind {
+					t.Errorf("issue[%d].Kind = %q, want %q", i, cmp.ComparabilityIssues[i].Kind, kind)
+				}
+				if cmp.ComparabilityIssues[i].Scope != tt.wantScopes[i] {
+					t.Errorf("issue[%d].Scope = %q, want %q", i, cmp.ComparabilityIssues[i].Scope, tt.wantScopes[i])
+				}
+			}
+			table := cmp.Table()
+			for _, sub := range tt.wantSubstrings {
+				if !strings.Contains(table, sub) {
+					t.Errorf("table missing %q:\n%s", sub, table)
+				}
+			}
+			raw, err := json.Marshal(cmp)
+			if err != nil {
+				t.Fatalf("json.Marshal: %v", err)
+			}
+			if tt.wantComparable && !strings.Contains(string(raw), `"comparable":true`) {
+				t.Errorf("JSON missing comparable:true: %s", raw)
+			}
+			if !tt.wantComparable && !strings.Contains(string(raw), `"comparable":false`) {
+				t.Errorf("JSON missing comparable:false: %s", raw)
+			}
+		})
 	}
 }

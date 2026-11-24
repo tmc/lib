@@ -35,9 +35,11 @@ type fleetHTMLData struct {
 	NoiseCount    int
 	InsuffCount   int
 	MeasuredCount int
-	Metrics       []fleetHTMLMetric
-	Heatmap       fleetHTMLHeatmap
-	Trays         []fleetHTMLTrayRow
+	Metrics             []fleetHTMLMetric
+	Heatmap             fleetHTMLHeatmap
+	Trays               []fleetHTMLTrayRow
+	Incomparable        bool
+	ComparabilityIssues []advise.ComparabilityIssue
 }
 
 type fleetHTMLDot struct {
@@ -221,6 +223,8 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 		}
 		d.Heatmap = buildFleetHeatmap(cmp.A.Samples, cmp.B.Samples, true)
 		d.Trays = append(buildFleetTrayRows("A", cmp.A.Samples), buildFleetTrayRows("B", cmp.B.Samples)...)
+		d.Incomparable = !cmp.Comparable
+		d.ComparabilityIssues = cmp.ComparabilityIssues
 		return d
 	}
 
@@ -239,6 +243,8 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 	}
 	d.Heatmap = buildFleetHeatmap(rep.Samples, nil, false)
 	d.Trays = buildFleetTrayRows("", rep.Samples)
+	d.Incomparable = !rep.Comparable
+	d.ComparabilityIssues = rep.ComparabilityIssues
 	return d
 }
 
@@ -929,6 +935,8 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
 .heat-foot td{background:var(--surface-2);font-weight:600;border-top:2px solid var(--border)}
 .heat-summary{margin:0 0 .65rem;font-size:13px;color:var(--muted)}
 .fleet-tip{position:fixed;z-index:1000;pointer-events:none;display:none;max-width:360px;padding:.45rem .65rem;border-radius:6px;background:var(--tooltip-bg);color:var(--tooltip-fg);font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.incomp-banner{margin:0 0 1.25rem;padding:.85rem 1rem;border:2px solid var(--heat-on);border-radius:8px;background:var(--insuff-bg);color:var(--text)}
+.incomp-banner h2{margin:0 0 .5rem;font-size:15px;color:var(--heat-on)}
 </style>
 </head>
 <body>
@@ -962,6 +970,21 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
     {{end}}
   </div>
 </header>
+{{if .Incomparable}}
+<section class="incomp-banner" id="comparability-warning">
+  <h2>INCOMPARABLE CAPTURES ({{len .ComparabilityIssues}} issue(s))</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Scope</th><th>Kind</th><th>Kernel</th><th>Expected</th><th>Observed</th><th>Detail</th></tr></thead>
+      <tbody>
+      {{range .ComparabilityIssues}}
+        <tr><td>{{.Scope}}</td><td><code>{{.Kind}}</code></td><td><code>{{if .Kernel}}{{.Kernel}}{{else}}-{{end}}</code></td><td>{{.Expected}}</td><td>{{.Observed}}</td><td>{{.Detail}}</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}
 
 <section class="section" id="metric-strips">
   <h2>Per-Metric Strip Plots &amp; Noise-Floor Bands</h2>

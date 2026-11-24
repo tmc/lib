@@ -107,6 +107,10 @@ type RankTimeline struct {
 	Collectives int `json:"collectives"`
 	Unmatched   int `json:"unmatched,omitempty"`
 
+	// CollectiveByKernel maps each matched collective kernel name to its
+	// matched count across all ranks.
+	CollectiveByKernel map[string]int `json:"collective_by_kernel,omitempty"`
+
 	// MeanSkewNanos and MaxSkewNanos are the spread between the first and
 	// last rank to enter a matched collective.
 	MeanSkewNanos int64 `json:"mean_skew_nanos"`
@@ -204,6 +208,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		sorted = append(sorted, n)
 	}
 	sort.Strings(sorted)
+	var byKernel map[string]int
 	for _, n := range sorted {
 		lo, hi := -1, 0
 		for _, d := range data {
@@ -214,6 +219,12 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			hi = max(hi, c)
 		}
 		tl.Unmatched += hi - lo
+		if lo > 0 {
+			if byKernel == nil {
+				byKernel = make(map[string]int, len(sorted))
+			}
+			byKernel[n] = lo
+		}
 		for k := 0; k < lo; k++ {
 			m := matchedCollective{evs: make([]timeline.Event, len(data))}
 			for i, d := range data {
@@ -223,6 +234,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		}
 	}
 	tl.Collectives = len(matches)
+	tl.CollectiveByKernel = byKernel
 
 	offsets := make([]int64, len(ranks))
 	switch align {

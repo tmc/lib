@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-json] [-html FILE] [replica.pprof...]"
+const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-allow-incomparable] [-json] [-html FILE] [replica.pprof...]"
 
 type fleetPathList []string
 
@@ -31,13 +31,14 @@ func (l *fleetPathList) Set(v string) error {
 }
 
 type fleetOptions struct {
-	a           []string
-	b           []string
-	window      windowFlags
-	rankPattern *regexp.Regexp
-	align       advise.Alignment
-	json        bool
-	htmlPath    string
+	a                 []string
+	b                 []string
+	window            windowFlags
+	rankPattern       *regexp.Regexp
+	align             advise.Alignment
+	allowIncomparable bool
+	json              bool
+	htmlPath          string
 }
 
 func parseFleetArgs(rawArgs []string) (fleetOptions, cudaprof.Limits, error) {
@@ -60,6 +61,7 @@ func parseFleetArgs(rawArgs []string) (fleetOptions, cudaprof.Limits, error) {
 	opts.window.register(fs)
 	fs.StringVar(&rankPat, "rank-pattern", "", "regexp naming each worker rank from its command line (first submatch or whole match)")
 	fs.StringVar(&align, "align", string(advise.AlignClock), "cross-rank alignment: clock or collective")
+	fs.BoolVar(&opts.allowIncomparable, "allow-incomparable", false, "exit 0 even when captures fail comparability checks")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON report")
 	fs.StringVar(&opts.htmlPath, "html", "", "write standalone fleet dashboard HTML")
 
@@ -132,10 +134,18 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		if opts.json {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
-			return enc.Encode(rep)
+			if err := enc.Encode(rep); err != nil {
+				return err
+			}
+		} else {
+			if _, err := io.WriteString(stdout, rep.Table()); err != nil {
+				return err
+			}
 		}
-		_, err := io.WriteString(stdout, rep.Table())
-		return err
+		if !rep.Comparable && !opts.allowIncomparable {
+			return fmt.Errorf("fleet: captures are INCOMPARABLE (%d issue(s)); pass -allow-incomparable to ignore", len(rep.ComparabilityIssues))
+		}
+		return nil
 	}
 
 	samplesB, err := loadSamples(opts.b)
@@ -151,8 +161,16 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	if opts.json {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(cmp)
+		if err := enc.Encode(cmp); err != nil {
+			return err
+		}
+	} else {
+		if _, err := io.WriteString(stdout, cmp.Table()); err != nil {
+			return err
+		}
 	}
-	_, err = io.WriteString(stdout, cmp.Table())
-	return err
+	if !cmp.Comparable && !opts.allowIncomparable {
+		return fmt.Errorf("fleet: captures are INCOMPARABLE (%d issue(s)); pass -allow-incomparable to ignore", len(cmp.ComparabilityIssues))
+	}
+	return nil
 }

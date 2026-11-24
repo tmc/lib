@@ -315,3 +315,111 @@ func TestFleetCommandSummaryDirAndSampleFile(t *testing.T) {
 		t.Errorf("bad schema error = %v, want unsupported schema error", err)
 	}
 }
+
+func TestFleetCommandComparabilityGate(t *testing.T) {
+	dir := t.TempDir()
+
+	writeSampleJSON := func(name string, s advise.FleetSample) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		doc := fleetSampleFile{
+			Schema:  fleetSampleSchema,
+			Version: fleetSampleVersion,
+			Sample:  s,
+		}
+		raw, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	makeSample := func(name string, steps, collectives int, rate float64) advise.FleetSample {
+		return advise.FleetSample{
+			Name:        name,
+			Ranks:       4,
+			Steps:       steps,
+			Collectives: collectives,
+			CollectiveByKernel: map[string]int{
+				"all_reduce_1shot_push_kernel": collectives,
+			},
+			WindowNanos:             100_000_000,
+			MeanRankComputeNanos:    70_000_000,
+			MaxRankComputeNanos:     72_000_000,
+			MeanCollectiveWaitNanos: 8_000_000,
+			MaxCollectiveWaitNanos:  10_000_000,
+			ExposedCommPct:          12.0,
+			TotalLaunchRatePerSec:   rate,
+			EagerKernelRatio:        0.2,
+		}
+	}
+
+	// 1. Replica mode with split-batch outlier (11508 vs 6720 collectives).
+	var repPaths []string
+	for i := 0; i < 4; i++ {
+		repPaths = append(repPaths, writeSampleJSON(fmt.Sprintf("r%d.json", i), makeSample(fmt.Sprintf("tray%d", i), 128, 6720, 12000)))
+	}
+	repPaths = append(repPaths, writeSampleJSON("r4.json", makeSample("tray4", 128, 11508, 12000)))
+
+	// Default mode: exits non-zero, still prints INCOMPARABLE banner and HTML banner.
+	htmlPath := filepath.Join(dir, "incomp.html")
+	var out, errBuf bytes.Buffer
+	err := runFleetCommand(append([]string{"-html", htmlPath}, repPaths...), &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "INCOMPARABLE") {
+		t.Fatalf("replica incomparable error = %v, want INCOMPARABLE error", err)
+	}
+	for _, want := range []string{"INCOMPARABLE", "6720", "11508", "all_reduce_1shot_push_kernel", "tray4"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("replica stdout missing %q:\n%s", want, out.String())
+		}
+	}
+	htmlBytes, err := os.ReadFile(htmlPath)
+	if err != nil {
+		t.Fatalf("read HTML: %v", err)
+	}
+	if !strings.Contains(string(htmlBytes), "INCOMPARABLE CAPTURES") || !strings.Contains(string(htmlBytes), "all_reduce_1shot_push_kernel") {
+		t.Errorf("HTML missing comparability warning banner")
+	}
+
+	// With -allow-incomparable and -json: exits 0 and emits comparable=false.
+	out.Reset()
+	errBuf.Reset()
+	if err := runFleetCommand(append([]string{"-allow-incomparable", "-json"}, repPaths...), &out, &errBuf); err != nil {
+		t.Fatalf("replica -allow-incomparable: %v", err)
+	}
+	var rep advise.FleetReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal replica json: %v", err)
+	}
+	if rep.Comparable || len(rep.ComparabilityIssues) == 0 {
+		t.Fatalf("expected comparable=false with issues, got %+v", rep)
+	}
+
+	// 2. A/B mode with decode-step mismatch across A vs B.
+	aPaths := []string{
+		writeSampleJSON("ab-a0.json", makeSample("a0", 128, 6720, 12000)),
+		writeSampleJSON("ab-a1.json", makeSample("a1", 128, 6720, 12050)),
+	}
+	bPaths := []string{
+		writeSampleJSON("ab-b0.json", makeSample("b0", 96, 6720, 12000)),
+		writeSampleJSON("ab-b1.json", makeSample("b1", 96, 6720, 12050)),
+	}
+	out.Reset()
+	errBuf.Reset()
+	err = runFleetCommand([]string{"-a", strings.Join(aPaths, ","), "-b", strings.Join(bPaths, ",")}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "INCOMPARABLE") {
+		t.Fatalf("A/B step mismatch error = %v, want INCOMPARABLE error", err)
+	}
+	if !strings.Contains(out.String(), "A vs B") || !strings.Contains(out.String(), "128") || !strings.Contains(out.String(), "96") {
+		t.Errorf("A/B stdout missing step mismatch details:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if err := runFleetCommand([]string{"-allow-incomparable", "-a", strings.Join(aPaths, ","), "-b", strings.Join(bPaths, ",")}, &out, &errBuf); err != nil {
+		t.Fatalf("A/B -allow-incomparable: %v", err)
+	}
+}
