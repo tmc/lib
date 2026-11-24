@@ -14,7 +14,7 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `fleet`, `processes`, `launches`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `fleet`, `processes`, `launches`, `graphs`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
@@ -824,6 +824,23 @@ replay count and fraction of launch calls, graphed vs eager kernel counts and
 total GPU time, and the top eager (non-graphed) kernels by launch count.
 Without `-rank-pattern`, ranks use refreshed `setproctitle` names when unique
 and fall back to `pidP`.
+
+### CUDA Graph interior attribution
+
+`cudaprof graphs` attributes each CUDA graph's interior kernels back to their
+capture-time NVTX/Python op stack (from `cuStreamBeginCapture`..`cuStreamEndCapture`
+/ `cudaStreamBeginCapture`..`cudaStreamEndCapture`, explicit graph node additions,
+and lifecycle receipts), falling back to replay-time NVTX context when a graph was
+captured prior to the profiling window:
+
+```sh
+cudaprof graphs -per-process -rank-pattern 'TP\d+' -window waves -window-file windows.txt -top 15 serve.pprof
+cudaprof graphs -rank TP0 -window 2000000:4000000 -json serve.pprof
+```
+
+Each rank reports per-`GraphID` replay counts, total and mean GPU time per replay,
+attribution coverage (`captured-in-window` vs `capture-outside-window` / `replay-only`),
+top attributed NVTX/op groups, and top interior kernels with their NVTX path.
 
 ## Fleet
 
