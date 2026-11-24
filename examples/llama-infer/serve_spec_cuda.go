@@ -247,6 +247,8 @@ func newServeDraftModel(targetEngine *ModelEngine, draftPath string, draftK int)
 			"serve.max_active":        1,
 			"serve.prefix_cache":      false,
 			"serve.cublaslt_autotune": false,
+			"serve.megakernel":        true,
+			"serve.megakernel_head":   true,
 		},
 	})
 	if err != nil {
@@ -297,6 +299,8 @@ func runSpecCLICuda(ctx context.Context, eng *ModelEngine, cfg Config) error {
 			"serve.max_active":        1,
 			"serve.prefix_cache":      false,
 			"serve.cublaslt_autotune": false,
+			"serve.megakernel":        true,
+			"serve.megakernel_head":   true,
 		},
 	})
 	if err != nil {
