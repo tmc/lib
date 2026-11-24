@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CUDA Kernel Hot Reload</title>
+<style>
+:root {
+  --bg:#0f1115; --panel:#161a20; --fg:#e6edf3; --dim:#8b949e; --line:#2b313a;
+  --code:#12151b; --ok:#3fb950; --bad:#f85149; --warn:#d29922;
+  --add:#183321; --del:#3d1d22; --badge:#1f2937;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg:#ffffff; --panel:#f6f8fa; --fg:#1f2328; --dim:#656d76; --line:#d0d7de;
+    --code:#f6f8fa; --ok:#1a7f37; --bad:#cf222e; --warn:#9a6700;
+    --add:#dafbe1; --del:#ffebe9; --badge:#eaeef2;
+  }
+}
+* { box-sizing: border-box; }
+html, body { background:var(--bg); color:var(--fg); margin:0; }
+body { font:13px/1.45 system-ui, -apple-system, sans-serif; padding:16px 20px; }
+h1 { font-size:17px; margin:0 0 6px; font-weight:600; }
+h2 { font-size:14px; margin:18px 0 8px; font-weight:600; }
+.dim { color:var(--dim); } .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+.bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:8px; }
+.badge { display:inline-block; padding:1px 6px; border-radius:3px; background:var(--badge); font:11px/1.5 ui-monospace, monospace; }
+.badge.ok { border:1px solid var(--ok); }
+.badge.warn { border:1px solid var(--warn); }
+.links a { color:var(--fg); text-decoration:none; border:1px solid var(--line); background:var(--panel); padding:2px 8px; border-radius:3px; font-size:12px; }
+table { border-collapse:collapse; font:12px/1.4 ui-monospace, monospace; width:100%; }
+th, td { border-bottom:1px solid var(--line); padding:4px 7px; text-align:right; white-space:nowrap; }
+th { color:var(--dim); font-weight:600; background:var(--panel); }
+th:nth-child(-n+4), td:nth-child(-n+4) { text-align:left; }
+.wrap { overflow-x:auto; border:1px solid var(--line); border-radius:4px; }
+pre { background:var(--code); border:1px solid var(--line); border-radius:4px; padding:10px; margin:0; overflow:auto; max-height:68vh; font:12px/1.38 ui-monospace, monospace; }
+pre .a { background:var(--add); display:block; }
+pre .d { background:var(--del); display:block; }
+.tabs { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:6px; }
+.tabs button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:4px 4px 0 0; padding:5px 11px; cursor:pointer; font:12px ui-monospace, monospace; }
+.tabs button.on { border-bottom-color:var(--fg); font-weight:600; }
+#err { white-space:pre-wrap; color:var(--bad); margin:8px 0; }
+</style>
+</head>
+<body>
+<h1>CUDA Kernel Hot Reload <span id="dev" class="dim"></span></h1>
+<div class="bar">
+  <span id="run" class="badge"></span>
+  <span id="cur" class="dim">waiting for first generation…</span>
+  <span id="delta"></span>
+  <span id="artifacts" class="links"></span>
+</div>
+<pre id="err" hidden></pre>
+
+<h2>Generations</h2>
+<div class="wrap"><table>
+<thead><tr>
+  <th>gen</th><th>digest</th><th>status</th><th>swap</th>
+  <th>compile ms</th><th>patch ms</th><th>parity ms</th><th>bench ms</th>
+  <th>max err</th><th>p50 µs</th><th>p95 µs</th><th>GB/s</th><th>regs</th>
+</tr></thead>
+<tbody id="hist"></tbody>
+</table></div>
+
+<h2>Kernel</h2>
+<div class="tabs" id="tabs"></div>
+<div class="bar dim">
+  <label><input type="checkbox" id="diff"> diff vs previous generation</label>
+  <label><input type="checkbox" id="all"> show all lines</label>
+  <span id="note"></span>
+</div>
+<pre id="pane"></pre>
+
+<script>
+const $ = id => document.getElementById(id);
+let snap = null, tab = "C++";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+const fmtNum = (v, d) => (v === null || v === undefined) ? "—" : Number(v).toFixed(d);
+const fmtNS = (ns, d) => (ns === null || ns === undefined) ? "—" : (Number(ns) / 1e6).toFixed(d);
+const fmtExp = v => (v === null || v === undefined) ? "—" : Number(v).toExponential(1);
+
+function drawPane() {
+  if (!snap || !snap.panes) return;
+  const p = snap.panes.find(p => p.name === tab) || snap.panes[0] || {text:"", diff:"", bytes:0};
+  tab = p.name || tab;
+  const diff = $("diff").checked;
+  let lines = (diff ? (p.diff || "  (no change)\n") : (p.text || "")).split("\n");
+  const total = lines.length;
+  if (!$("all").checked && total > 400) lines = lines.slice(0, 400).concat([`… ${total - 400} more lines`]);
+  $("pane").innerHTML = lines.map(l => {
+    if (diff && l.startsWith("+ ")) return `<span class="a">${esc(l)}</span>`;
+    if (diff && l.startsWith("- ")) return `<span class="d">${esc(l)}</span>`;
+    return esc(l) + "\n";
+  }).join("");
+  const changed = p.diff ? p.diff.split("\n").filter(l => /^[+-] /.test(l)).length : 0;
+  $("note").textContent = `${p.bytes || 0} bytes, ${changed} changed lines` + (p.note ? ` · ${p.note}` : "");
+}
+
+function draw() {
+  if (!snap) return;
+  $("dev").textContent = snap.device ? `${snap.device}` + (snap.elems ? ` · n=${snap.elems}` : "") : "";
+  $("run").textContent = snap.run_id ? `run ${snap.run_id}` : "";
+  const c = snap.current;
+  if (c) {
+    const rb = c.rollback ? ` <span class="badge warn">rollback → gen ${c.rollback.restored}</span>` : "";
+    $("cur").innerHTML = `<span class="badge ok">serving gen ${snap.serving_generation_id}</span> latest gen ${c.generation_id} <span class="${c.status === "ok" ? "ok" : "bad"}">${esc(c.status)}</span> via ${esc(c.swap)}${rb} at ${new Date(c.wall_anchor).toLocaleTimeString()}`;
+  }
+  const d = snap.delta;
+  $("delta").textContent = d ? `vs gen ${d.against}: p50 ${d.p50_pct >= 0 ? "+" : ""}${d.p50_pct.toFixed(1)}%, GB/s ${d.gbs_pct >= 0 ? "+" : ""}${d.gbs_pct.toFixed(1)}%` : "";
+  const qs = location.search || "";
+  let art = "";
+  if (snap.has_overview) art += `<a href="artifacts/overview.html${esc(qs)}" target="_blank" rel="noopener">overview.html</a> `;
+  if (snap.has_compare) art += `<a href="artifacts/compare.html${esc(qs)}" target="_blank" rel="noopener">compare.html</a>`;
+  $("artifacts").innerHTML = art;
+  $("err").hidden = !snap.last_error;
+  $("err").textContent = snap.last_error || "";
+  $("hist").innerHTML = (snap.history || []).slice().reverse().map(g => {
+    const t = g.timings || {};
+    let badges = "";
+    if (g.generation_id === snap.serving_generation_id) badges += ` <span class="badge ok">serving</span>`;
+    if (g.rollback) badges += ` <span class="badge warn">rollback→${g.rollback.restored}</span>`;
+    return `<tr>
+      <td>${g.generation_id}${badges}</td>
+      <td>${esc((g.digest || "").slice(0, 12))}</td>
+      <td class="${g.status === "ok" ? "ok" : "bad"}">${esc(g.status)}</td>
+      <td>${esc(g.swap)}</td>
+      <td>${fmtNS(t.compile_ns, 1)}</td>
+      <td>${fmtNS(t.patch_ns, 2)}</td>
+      <td>${fmtNS(t.parity_ns, 2)}</td>
+      <td>${fmtNS(t.bench_ns, 1)}</td>
+      <td>${fmtExp(g.max_err)}</td>
+      <td>${fmtNum(g.p50_us, 2)}</td>
+      <td>${fmtNum(g.p95_us, 2)}</td>
+      <td>${fmtNum(g.gbs, 0)}</td>
+      <td>${g.regs || "—"}</td>
+    </tr>`;
+  }).join("");
+  $("tabs").innerHTML = (snap.panes || []).map(p => `<button class="${p.name === tab ? "on" : ""}" data-t="${esc(p.name)}">${esc(p.name)}${p.diff ? " •" : ""}</button>`).join("");
+  drawPane();
+}
+
+$("tabs").onclick = e => { if (e.target.dataset.t) { tab = e.target.dataset.t; draw(); } };
+$("diff").onchange = $("all").onchange = drawPane;
+new EventSource("events" + (location.search || "")).addEventListener("gen", e => {
+  snap = JSON.parse(e.data);
+  draw();
+});
+</script>
+</body>
+</html>
