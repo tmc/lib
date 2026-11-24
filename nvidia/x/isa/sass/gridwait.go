@@ -43,6 +43,7 @@ type Mnemonics struct {
 var mnemonics = map[Arch]Mnemonics{
 	"sm_90":   {Arch: "sm_90", Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
 	"sm_100a": {Arch: "sm_100a", Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
+	SM103a:    {Arch: SM103a, Toolkit: "13.0", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
 	"sm_120a": {Arch: "sm_120a", Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
 	SM121a:    {Arch: SM121a, Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
 }
