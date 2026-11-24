@@ -36,8 +36,21 @@
 // by class. Protobuf input cannot be rewritten, so it is refused if it
 // holds anything redaction would replace. -no-redact sends spans as read.
 //
-// With -rebase-now, span times are shifted so the latest span ends now,
-// for traces whose clock is not wall time.
+// By default, otlpsend rebases CLOCK_MONOTONIC timestamps (< year 2020) to
+// wall clock (using capture-status.json's wall_clock anchor when present, or
+// shifting so the trace ends at time.Now()) and mints a fresh random trace ID
+// per send so resends do not collide in trace backends. Use -monotonic (or
+// -rebase=false) to keep raw monotonic timestamps, -rebase-now to shift even
+// wall-clock traces to end now, -trace-salt to derive a salted deterministic
+// trace ID, or -deterministic-trace-id to keep deterministic/input trace IDs.
+//
+// # Dry-Run Plan and Safety Budget
+//
+// With -plan, otlpsend prints a JSON summary of span counts by kind, estimated
+// OTLP protobuf payload bytes, wall-clock start/end bounds, and trace IDs
+// without sending or requiring an ingest key. Before sending, otlpsend enforces
+// a safety budget of -max-spans (default 2000) and -max-bytes (default 2 MiB),
+// refusing to send with an actionable error unless -force is set.
 //
 // # Streaming
 //
@@ -68,10 +81,13 @@
 // # Multi-Rank Steps
 //
 // With -steps, otlpsend analyzes a multi-process capture (or two or more
-// per-rank captures) using [advise.AnalyzeRankSteps] and emits one parent
-// OTLP span ("tp.step.<N>") per matched decode step and one child span
-// ("tp.step.<N>.<rank>") per rank carrying compute time, collective wait
-// time, skew, straggler flag, window, and rank name. With -out FILE and no
-// -endpoint, the generated spans are written as JSONL without posting over
-// HTTP.
+// per-rank captures) using [advise.AnalyzeRankSteps]. By default (-detail
+// summary), it emits a compact waterfall (~50-300 spans per capture window):
+// a root window.<name> span carrying run_identity, consecutive phase burst
+// children (phase.prefill.<idx>, phase.decode.<idx>) with skew-peak events,
+// per-rank children (rank.<name>), top outlier step spans (outlier.step.<N>,
+// capped by -outlier-top), and looped-pass children when -loop-range is set.
+// Pass -detail steps to emit the full per-step tp.step.<N> / tp.step.<N>.<rank>
+// hierarchy. With -out FILE and no -endpoint, generated spans are written as
+// JSONL without posting over HTTP.
 package otlpsendcmd

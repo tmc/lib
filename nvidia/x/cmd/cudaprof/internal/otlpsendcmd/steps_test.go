@@ -170,6 +170,7 @@ func TestOTLPSendMultiRankStepsHTTPAndJSONL(t *testing.T) {
 		context.Background(),
 		[]string{
 			"-steps",
+			"-detail", "steps",
 			"-align", "clock",
 			"-rank-pattern", `TP\d+`,
 			"-window", "14000000:25000000",
@@ -245,6 +246,7 @@ func TestOTLPSendMultiRankStepsOutOnlyNoAPIKey(t *testing.T) {
 		context.Background(),
 		[]string{
 			"-steps",
+			"-detail", "steps",
 			"-align", "collective",
 			"-out", jsonlOut,
 			capPath,
@@ -420,7 +422,7 @@ func TestOTLPSendStepsJournalLimitsAndWindowFiltering(t *testing.T) {
 	outBuf.Reset()
 	errBuf.Reset()
 	if err := run(context.Background(), []string{
-		"-steps", "-align", "clock", "-window", "steady", "-window-file", winFile, "-journal-bytes", "1048576", "-max-records", "100", "-out", jsonlOut, r0, r1,
+		"-steps", "-detail", "steps", "-align", "clock", "-window", "steady", "-window-file", winFile, "-journal-bytes", "1048576", "-max-records", "100", "-out", jsonlOut, r0, r1,
 	}, strings.NewReader(""), &outBuf, &errBuf); err != nil {
 		t.Fatalf("multi-file -window steady: %v", err)
 	}
@@ -431,5 +433,203 @@ func TestOTLPSendStepsJournalLimitsAndWindowFiltering(t *testing.T) {
 	// Window [19ms, 23ms] contains only step 2 (20..22ms) -> 1 step, 3 spans.
 	if sum.Steps != 1 || sum.SpansSent != 3 {
 		t.Fatalf("window steady summary = %+v, want Steps=1 SpansSent=3", sum)
+	}
+}
+
+func TestOTLPSendSummaryModeWallClockFreshTracePlanAndBudget(t *testing.T) {
+	t.Setenv("HONEYCOMB_API_KEY", "test-key-summary")
+	dir := t.TempDir()
+	capPath := filepath.Join(dir, "tp2.pprof")
+	buildMultiProcessStepCapture(t, capPath)
+
+	// 1. Default -detail summary: verify hierarchy, wall-clock rebase (> year 2020),
+	// and fresh random trace IDs across 2 sends.
+	srv := otlp.NewSink(protobufOK, protobufOK)
+	defer srv.Close()
+
+	jsonl1 := filepath.Join(dir, "summary1.jsonl")
+	jsonl2 := filepath.Join(dir, "summary2.jsonl")
+	var out1, err1, out2, err2 bytes.Buffer
+	args1 := []string{
+		"-steps", "-align", "clock", "-rank-pattern", `TP\d+`,
+		"-out", jsonl1, "-endpoint", srv.URL, "-no-redact", capPath,
+	}
+	if err := run(context.Background(), args1, strings.NewReader(""), &out1, &err1); err != nil {
+		t.Fatalf("summary send 1: %v (stderr=%s)", err, err1.String())
+	}
+	args2 := []string{
+		"-steps", "-align", "clock", "-rank-pattern", `TP\d+`,
+		"-out", jsonl2, "-endpoint", srv.URL, "-no-redact", capPath,
+	}
+	if err := run(context.Background(), args2, strings.NewReader(""), &out2, &err2); err != nil {
+		t.Fatalf("summary send 2: %v (stderr=%s)", err, err2.String())
+	}
+
+	var sum1, sum2 sendSummary
+	if err := json.Unmarshal(out1.Bytes(), &sum1); err != nil {
+		t.Fatalf("unmarshal sum1: %v", err)
+	}
+	if err := json.Unmarshal(out2.Bytes(), &sum2); err != nil {
+		t.Fatalf("unmarshal sum2: %v", err)
+	}
+	if len(sum1.TraceIDs) != 1 || len(sum2.TraceIDs) != 1 {
+		t.Fatalf("expected 1 trace ID per send, got %v and %v", sum1.TraceIDs, sum2.TraceIDs)
+	}
+	if sum1.TraceIDs[0] == sum2.TraceIDs[0] {
+		t.Fatalf("two default sends reused trace ID %q; want fresh trace IDs", sum1.TraceIDs[0])
+	}
+
+	f, err := os.Open(jsonl1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans, err := cudaprof.ReadSpansJSONL(f)
+	f.Close()
+	if err != nil {
+		t.Fatalf("ReadSpansJSONL: %v", err)
+	}
+	// Summary mode for 3 steps x 2 ranks: 1 window + 1 phase.decode.0 + 2 rank spans = 4 spans (< 9 per-step spans).
+	if len(spans) >= 9 {
+		t.Fatalf("summary span count = %d, want < 9 (per-step count)", len(spans))
+	}
+	if spans[0].Name != "window.tp2" {
+		t.Errorf("root span name = %q, want window.tp2", spans[0].Name)
+	}
+	for _, sp := range spans {
+		if sp.Start < uint64(minWallClockNanos) || sp.End < uint64(minWallClockNanos) {
+			t.Errorf("span %q [%d,%d] not rebased to wall clock (> year 2020)", sp.Name, sp.Start, sp.End)
+		}
+	}
+
+	// 2. -monotonic keeps raw monotonic timestamps; -deterministic-trace-id is reproducible.
+	jsonlMono := filepath.Join(dir, "mono.jsonl")
+	var outM, errM bytes.Buffer
+	if err := run(context.Background(), []string{
+		"-steps", "-align", "clock", "-monotonic", "-deterministic-trace-id", "-out", jsonlMono, capPath,
+	}, strings.NewReader(""), &outM, &errM); err != nil {
+		t.Fatalf("-monotonic run: %v", err)
+	}
+	fm, err := os.Open(jsonlMono)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monoSpans, err := cudaprof.ReadSpansJSONL(fm)
+	fm.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if monoSpans[0].Start >= uint64(minWallClockNanos) {
+		t.Errorf("-monotonic span Start = %d, expected raw monotonic < year 2020", monoSpans[0].Start)
+	}
+
+	// 3. -plan dry-run: no API key needed, no HTTP request sent, reports counts/bytes/bounds/trace_id.
+	t.Setenv("HONEYCOMB_API_KEY", "")
+	srvPlan := otlp.NewSink(protobufOK)
+	defer srvPlan.Close()
+	var outP, errP bytes.Buffer
+	if err := run(context.Background(), []string{
+		"-steps", "-align", "clock", "-plan", "-endpoint", srvPlan.URL, capPath,
+	}, strings.NewReader(""), &outP, &errP); err != nil {
+		t.Fatalf("-plan run: %v (stderr=%s)", err, errP.String())
+	}
+	if len(srvPlan.Requests()) != 0 {
+		t.Fatalf("-plan sent %d HTTP requests, want 0", len(srvPlan.Requests()))
+	}
+	var plan sendPlan
+	if err := json.Unmarshal(outP.Bytes(), &plan); err != nil {
+		t.Fatalf("unmarshal plan: %v", err)
+	}
+	if plan.TotalSpans == 0 || plan.EstimatedPayloadBytes == 0 || len(plan.TraceIDs) != 1 || plan.WallStart == "" || plan.WallEnd == "" || !plan.WithinBudget {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	if plan.SpansByKind["window"] != 1 || plan.SpansByKind["phase_burst"] != 1 || plan.SpansByKind["rank_phase"] != 2 {
+		t.Fatalf("unexpected plan spans_by_kind: %+v", plan.SpansByKind)
+	}
+
+	// 4. Budget guard refuses to send when over -max-spans or -max-bytes, unless -force is set.
+	t.Setenv("HONEYCOMB_API_KEY", "test-key-budget")
+	srvBudget := otlp.NewSink(protobufOK)
+	defer srvBudget.Close()
+	var outB, errB bytes.Buffer
+	err = run(context.Background(), []string{
+		"-steps", "-detail", "steps", "-align", "clock", "-max-spans", "5", "-endpoint", srvBudget.URL, "-no-redact", capPath,
+	}, strings.NewReader(""), &outB, &errB)
+	if err == nil || !strings.Contains(err.Error(), "-detail summary") || !strings.Contains(err.Error(), "-force") {
+		t.Fatalf("budget refusal err = %v, want actionable error mentioning -detail summary and -force", err)
+	}
+	if len(srvBudget.Requests()) != 0 {
+		t.Fatalf("budget refusal still posted %d requests", len(srvBudget.Requests()))
+	}
+
+	// With -force, the same send succeeds.
+	outB.Reset()
+	errB.Reset()
+	if err := run(context.Background(), []string{
+		"-steps", "-detail", "steps", "-align", "clock", "-max-spans", "5", "-force", "-endpoint", srvBudget.URL, "-no-redact", capPath,
+	}, strings.NewReader(""), &outB, &errB); err != nil {
+		t.Fatalf("-force override failed: %v", err)
+	}
+	if len(srvBudget.Requests()) != 1 {
+		t.Fatalf("-force posted %d requests, want 1", len(srvBudget.Requests()))
+	}
+}
+
+func TestOTLPSendWallClockAnchorFromCaptureStatus(t *testing.T) {
+	t.Setenv("HONEYCOMB_API_KEY", "")
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.pprof")
+	buildMultiProcessStepCapture(t, basePath)
+
+	orig, err := cudaprof.Open(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(orig.Files["capture-status.json"], &env); err != nil {
+		t.Fatal(err)
+	}
+	// Anchor monotonic=10_000_000 (10ms) to exact Unix epoch 2025-01-01T00:00:00Z.
+	const anchorUnix int64 = 1_735_689_600_000_000_000
+	env["status"].(map[string]any)["wall_clock"] = map[string]any{
+		"monotonic_nanos": 10_000_000,
+		"unix_nanos":      anchorUnix,
+	}
+	updated, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string][]byte, len(orig.Files))
+	for k, v := range orig.Files {
+		files[k] = v
+	}
+	files["capture-status.json"] = updated
+	capPath := filepath.Join(dir, "anchored.pprof")
+	writeCapturePprof(t, capPath, &cudaprof.Capture{
+		Profile: &profile.Profile{
+			SampleType: []*profile.ValueType{{Type: "gpu_nanoseconds", Unit: "nanoseconds"}},
+		},
+		Code:  orig.Code,
+		Files: files,
+	})
+
+	jsonlOut := filepath.Join(dir, "anchored.jsonl")
+	var outBuf, errBuf bytes.Buffer
+	if err := run(context.Background(), []string{
+		"-steps", "-align", "clock", "-out", jsonlOut, capPath,
+	}, strings.NewReader(""), &outBuf, &errBuf); err != nil {
+		t.Fatalf("anchored run: %v", err)
+	}
+	f, err := os.Open(jsonlOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans, err := cudaprof.ReadSpansJSONL(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Step 0 starts at monotonic 10_000_000 -> anchored Start must equal anchorUnix exactly.
+	if spans[0].Start != uint64(anchorUnix) {
+		t.Errorf("anchored root Start = %d, want %d", spans[0].Start, anchorUnix)
 	}
 }

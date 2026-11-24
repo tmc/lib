@@ -18,14 +18,56 @@ import (
 )
 
 type stepsModeOptions struct {
-	align        string
-	rankPattern  string
-	windowSpec   string
-	windowFile   string
-	autoWarmup   bool
-	journalBytes int64
-	maxRecords   int64
-	outPath      string
+	detail              string
+	outlierTop          int
+	loopRange           string
+	align               string
+	rankPattern         string
+	windowSpec          string
+	windowFile          string
+	autoWarmup          bool
+	journalBytes        int64
+	maxRecords          int64
+	outPath             string
+	traceSalt           string
+	deterministicTrace  bool
+	rebase              bool
+	rebaseNow           bool
+}
+
+const minWallClockNanos int64 = 1_577_836_800_000_000_000 // 2020-01-01T00:00:00Z
+
+// readCaptureWallClockOffset returns unix_nanos - monotonic_nanos from
+// capture-status.json's wall_clock anchor when present and valid.
+func readCaptureWallClockOffset(cap *cudaprof.Capture) (int64, bool) {
+	if cap == nil {
+		return 0, false
+	}
+	data, ok := cap.Files["capture-status.json"]
+	if !ok || len(data) == 0 {
+		return 0, false
+	}
+	type wallClockAnchor struct {
+		MonotonicNanos uint64 `json:"monotonic_nanos"`
+		UnixNanos      int64  `json:"unix_nanos"`
+	}
+	var env struct {
+		WallClock *wallClockAnchor `json:"wall_clock"`
+		Status    *struct {
+			WallClock *wallClockAnchor `json:"wall_clock"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(data, &env); err != nil {
+		return 0, false
+	}
+	wc := env.WallClock
+	if env.Status != nil && env.Status.WallClock != nil {
+		wc = env.Status.WallClock
+	}
+	if wc == nil || wc.UnixNanos < minWallClockNanos {
+		return 0, false
+	}
+	return wc.UnixNanos - int64(wc.MonotonicNanos), true
 }
 
 func resolveDecodeLimits(cap *cudaprof.Capture, maxRecords, journalBytes int64) (int64, int64) {
@@ -139,6 +181,23 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		return nil, captureRunIdentity{}, errors.New("otlpsend: -steps requires one multi-process capture or two or more rank captures")
 	}
 
+	detail := strings.ToLower(strings.TrimSpace(opts.detail))
+	if detail == "" {
+		detail = "summary"
+	}
+	if detail != "summary" && detail != "steps" {
+		return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: -detail must be summary or steps, not %q", opts.detail)
+	}
+
+	var parsedLoopRange *timeline.LoopRange
+	if strings.TrimSpace(opts.loopRange) != "" {
+		lr, err := timeline.ParseLoopRange(opts.loopRange)
+		if err != nil {
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: -loop-range: %w", err)
+		}
+		parsedLoopRange = &lr
+	}
+
 	var align advise.Alignment
 	switch strings.ToLower(strings.TrimSpace(opts.align)) {
 	case "", "collective":
@@ -245,14 +304,156 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		}
 	}
 
-	spans, err := report.OTLPSpans(&advise.RankStepOTLPOptions{
-		CaptureID: captureID,
-		Window:    windowLabel,
+	runID := readCaptureRunIdentity(primaryCap, os.Getenv)
+
+	var traceID string
+	switch {
+	case opts.deterministicTrace:
+		traceID = ""
+	case opts.traceSalt != "":
+		traceID = cudaprof.DeterministicTraceID("tp."+detail, captureID, windowLabel, opts.traceSalt)
+	default:
+		traceID, err = newRandomTraceID()
+		if err != nil {
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: mint trace id: %w", err)
+		}
+	}
+
+	var wallOff int64
+	hasWallAnchor := false
+	if opts.rebase && !opts.rebaseNow {
+		wallOff, hasWallAnchor = readCaptureWallClockOffset(primaryCap)
+	}
+
+	var spans []cudaprof.Span
+	if detail == "steps" {
+		spans, err = report.OTLPSpans(&advise.RankStepOTLPOptions{
+			TraceID:      traceID,
+			CaptureID:    captureID,
+			Window:       windowLabel,
+			WallClockOff: wallOff,
+		})
+	} else {
+		var outliers *advise.OutlierReport
+		if orep, oerr := advise.AnalyzeOutliers(ranks, align, advise.OutlierOptions{
+			StepOptions: stepOpts,
+			Top:         opts.outlierTop,
+		}); oerr == nil && orep != nil {
+			if len(windows) > 0 {
+				kept := make(map[int]bool, len(report.Steps))
+				for _, st := range report.Steps {
+					kept[st.Index] = true
+				}
+				var filtered []advise.OutlierStep
+				for _, o := range orep.Outliers {
+					if kept[o.StepIndex] {
+						filtered = append(filtered, o)
+					}
+				}
+				orep.Outliers = filtered
+			}
+			outliers = orep
+		}
+
+		rankTel := collectRankPhaseTelemetry(ranks, align)
+		loopPasses, passRoofline := collectLoopPasses(ranks, primaryCap, parsedLoopRange, maxRecords, journalBytes)
+
+		spans, err = report.OTLPSummarySpans(&advise.RankSummaryOTLPOptions{
+			TraceID:      traceID,
+			CaptureID:    captureID,
+			Window:       windowLabel,
+			WallClockOff: wallOff,
+			RunIdentity: advise.RankSummaryRunIdentity{
+				RunID:         runID.RunID,
+				GenerationID:  runID.GenerationID,
+				ProfilerMode:  runID.ProfilerMode,
+				PodUID:        runID.PodUID,
+				HarnessCommit: runID.HarnessCommit,
+			},
+			Outliers:      outliers,
+			OutlierTop:    opts.outlierTop,
+			RankTelemetry: rankTel,
+			LoopPasses:    loopPasses,
+			PassRoofline:  passRoofline,
+		})
+	}
+	if err != nil {
+		return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: build %s spans: %w", detail, err)
+	}
+
+	if opts.rebaseNow {
+		rebaseSpansToNow(spans)
+	} else if opts.rebase && !hasWallAnchor {
+		rebaseMonotonicSpansToNow(spans)
+	}
+	return spans, runID, nil
+}
+
+func collectRankPhaseTelemetry(ranks []advise.Rank, align advise.Alignment) map[string]advise.RankPhaseTelemetry {
+	rep, err := advise.AnalyzeRanks(ranks, align)
+	if err != nil || rep == nil || rep.Ranks == nil {
+		return nil
+	}
+	tel := make(map[string]advise.RankPhaseTelemetry, len(rep.Ranks.Ranks))
+	for _, rs := range rep.Ranks.Ranks {
+		tel[rs.Name] = advise.RankPhaseTelemetry{
+			LaunchCadenceMeanNanos: rs.HostLaunchGapMeanNanos,
+			LaunchCadenceP95Nanos:  rs.HostLaunchGapP95Nanos,
+			LateArrivalLagNanos:    rs.MeanLateNanos,
+		}
+	}
+	if hs := rep.Ranks.HostStraggler; hs != nil {
+		var globalCause string
+		if len(hs.Causes) > 0 {
+			globalCause = string(hs.Causes[0].Kind)
+		}
+		for _, rc := range hs.ByRank {
+			t := tel[rc.Name]
+			if rc.TotalLagNanos > 0 {
+				t.LateArrivalLagNanos = rc.TotalLagNanos
+			}
+			if t.TopHostCause == "" && globalCause != "" && rc.LateArrivals > 0 {
+				t.TopHostCause = globalCause
+			}
+			tel[rc.Name] = t
+		}
+	}
+	return tel
+}
+
+func collectLoopPasses(
+	ranks []advise.Rank,
+	primaryCap *cudaprof.Capture,
+	loopRange *timeline.LoopRange,
+	maxRecords, journalBytes int64,
+) (*timeline.GraphLoopPassBreakdown, *timeline.PassRoofline) {
+	if loopRange == nil {
+		return nil, nil
+	}
+	cap := primaryCap
+	if len(ranks) > 0 && ranks[0].Capture != nil {
+		cap = ranks[0].Capture
+	}
+	if cap == nil {
+		return nil, nil
+	}
+	anchors, _ := timeline.ParseVisitAnchors("flash|attn|attention|sdpa|mla,fused_moe|moe,rmsnorm|layernorm")
+	bd, err := timeline.AnalyzeGraphs(cap, timeline.GraphAnalysisOptions{
+		VisitAnchors: anchors,
+		LoopRange:    loopRange,
+		Roofline:     true,
+		MaxRecords:   maxRecords,
+		JournalBytes: journalBytes,
 	})
 	if err != nil {
-		return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: build step spans: %w", err)
+		return nil, nil
 	}
-	return spans, readCaptureRunIdentity(primaryCap, os.Getenv), nil
+	for _, g := range bd.Graphs {
+		if g.LoopPasses != nil {
+			return g.LoopPasses, g.PassRoofline
+		}
+	}
+	return nil, nil
 }
 
 func splitCaptureRanks(cap *cudaprof.Capture, pattern *regexp.Regexp, maxRecords, journalBytes int64) ([]advise.Rank, error) {
