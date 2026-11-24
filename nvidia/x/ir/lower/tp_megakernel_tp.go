@@ -510,6 +510,12 @@ func cloneHopperPlan(p *Plan) *Plan {
 		Output:  Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
 		Kernels: make([]PlanKernel, len(p.Kernels)),
 	}
+	if len(p.Outputs) > 0 {
+		out.Outputs = make([]Tensor, len(p.Outputs))
+		for i, o := range p.Outputs {
+			out.Outputs[i] = Tensor{Name: o.Name, DType: o.DType, Shape: slices.Clone(o.Shape)}
+		}
+	}
 	for i, in := range p.Inputs {
 		out.Inputs[i] = Tensor{Name: in.Name, DType: in.DType, Shape: slices.Clone(in.Shape)}
 	}
@@ -573,6 +579,9 @@ func renameHopperPlanTensors(p *Plan, rename map[string]string) {
 	}
 	if p.Output.Name != "" {
 		p.Output.Name = mapName(p.Output.Name)
+	}
+	for i := range p.Outputs {
+		p.Outputs[i].Name = mapName(p.Outputs[i].Name)
 	}
 	for i := range p.Kernels {
 		k := &p.Kernels[i]

@@ -773,3 +773,277 @@ func TestEGraphPL20ResidualRMSNormD1920(t *testing.T) {
 		agree(t, "fp8."+o.Name, o.DType, fp8Got[o.Name], fp8Want[o.Name])
 	}
 }
+
+// TestCompileForResidualRMSNormMultiOutput verifies that CompileFor and
+// CompileWithOptions directly lower multi-output OpOutputs terms (including
+// Builder.ResidualRMSNormOutputs at PL20 D=1920) into a single RowKernel
+// emitting BOTH residual_out and norm_out with shared-subterm reuse, early
+// residual store scheduling, and exact hostemu parity against EvalMulti and
+// an independent FP64 SGLang-semantics reference.
+func TestCompileForResidualRMSNormMultiOutput(t *testing.T) {
+	tests := []struct {
+		name      string
+		rows      int
+		dim       int
+		inDType   DType
+		resDType  DType
+		outDType  DType
+		pdl       bool
+		wantTh    int
+		wantPer   int
+		wantVec   int
+		wantNames []string
+	}{
+		{"pl20_d1920_bf16", 4, 1920, BF16, BF16, BF16, false, 480, 4, 4, []string{"residual_out", "norm_out"}},
+		{"pl20_d1920_bf16_pdl", 4, 1920, BF16, BF16, BF16, true, 480, 4, 4, []string{"residual_out", "norm_out"}},
+		{"pl20_d1920_f32", 4, 1920, F32, F32, F32, false, 480, 4, 4, []string{"residual_out", "norm_out"}},
+		{"d1536_bf16_pdl", 4, 1536, BF16, BF16, BF16, true, 256, 6, 2, []string{"residual_out", "norm_out"}},
+		{"d2048_bf16", 4, 2048, BF16, BF16, BF16, false, 256, 8, 8, []string{"residual_out", "norm_out"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			const eps = float32(1e-6)
+			b := NewBuilder()
+			x := b.Input("x", tt.inDType, tt.rows, tt.dim)
+			residual := b.Input("residual", tt.inDType, tt.rows, tt.dim)
+			weight := b.Input("weight", tt.inDType, tt.dim)
+			root := b.ResidualRMSNormOutputs(x, residual, weight, tt.dim, eps, tt.resDType)
+
+			expr, _, err := OptimizeRewrites(b.G, root)
+			if err != nil {
+				t.Fatalf("OptimizeRewrites: %v", err)
+			}
+			var plan *Plan
+			if tt.pdl {
+				plan, err = CompileWithOptions(expr, "pl20_fused_add_rmsnorm", tt.outDType, CompileOptions{
+					Target: "sm_103a",
+					PDL:    true,
+				})
+			} else {
+				plan, err = CompileFor(expr, "pl20_fused_add_rmsnorm", tt.outDType, "sm_103a")
+			}
+			if err != nil {
+				t.Fatalf("compile: %v", err)
+			}
+			if len(plan.Kernels) != 1 || plan.Kernels[0].Row == nil {
+				t.Fatalf("expected 1 fused RowKernel, got %d kernels", len(plan.Kernels))
+			}
+			if len(plan.Outputs) != len(tt.wantNames) {
+				t.Fatalf("len(plan.Outputs) = %d, want %d", len(plan.Outputs), len(tt.wantNames))
+			}
+			for i, name := range tt.wantNames {
+				if plan.Outputs[i].Name != name {
+					t.Errorf("plan.Outputs[%d].Name = %q, want %q", i, plan.Outputs[i].Name, name)
+				}
+			}
+			if plan.Output.Name != tt.wantNames[len(tt.wantNames)-1] {
+				t.Errorf("plan.Output.Name = %q, want %q", plan.Output.Name, tt.wantNames[len(tt.wantNames)-1])
+			}
+
+			rk := plan.Kernels[0].Row
+			if len(rk.Outputs) != 2 {
+				t.Fatalf("len(rk.Outputs) = %d, want 2", len(rk.Outputs))
+			}
+			threads, per, vec := rk.geometry()
+			if threads != tt.wantTh || per != tt.wantPer || vec != tt.wantVec {
+				t.Fatalf("geometry() = (%d, %d, %d), want (%d, %d, %d)", threads, per, vec, tt.wantTh, tt.wantPer, tt.wantVec)
+			}
+
+			src, err := plan.Source()
+			if err != nil {
+				t.Fatalf("plan.Source(): %v", err)
+			}
+			// Shared-subterm check: x + residual computed once, and residual_out stored before eg_block_combine.
+			if got := strings.Count(src, "+ (in2_v[j])"); got != 1 {
+				t.Errorf("expected single residual add computation, found %d occurrences", got)
+			}
+			resStoreIdx := strings.Index(src, "* p = residual_out +")
+			redIdx := strings.Index(src, "eg_block_combine<0>")
+			normStoreIdx := strings.Index(src, "* p = norm_out +")
+			if resStoreIdx < 0 || redIdx < 0 || normStoreIdx < 0 || !(resStoreIdx < redIdx && redIdx < normStoreIdx) {
+				t.Errorf("expected early residual_out store before eg_block_combine and norm_out store after (res=%d red=%d norm=%d)",
+					resStoreIdx, redIdx, normStoreIdx)
+			}
+			if !strings.Contains(src, "pl20_fused_add_rmsnorm_run(") || !strings.Contains(src, "residual_out,") || !strings.Contains(src, "norm_out") {
+				t.Errorf("plan.Source() missing multi-output _run signature")
+			}
+
+			// PDL ordering check: ColVector weight prefetched before eg_pdl_wait(),
+			// dynamic RowData x & residual strictly after eg_pdl_wait(),
+			// eg_pdl_launch_dependents() before exit, and cudaLaunchKernelEx in launcher.
+			if tt.pdl {
+				wLoadIdx := strings.Index(src, "eg_load<VEC>(weight +")
+				waitIdx := strings.Index(src, "eg_pdl_wait();")
+				xLoadIdx := strings.Index(src, "const "+tt.inDType.cType()+"* p = x +")
+				rLoadIdx := strings.Index(src, "const "+tt.inDType.cType()+"* p = residual +")
+				trigIdx := strings.Index(src, "eg_pdl_launch_dependents();")
+				if wLoadIdx < 0 || waitIdx < 0 || xLoadIdx < 0 || rLoadIdx < 0 || trigIdx < 0 {
+					t.Fatalf("PDL kernel missing expected markers (w=%d wait=%d x=%d r=%d trig=%d)",
+						wLoadIdx, waitIdx, xLoadIdx, rLoadIdx, trigIdx)
+				}
+				if !(wLoadIdx < waitIdx && waitIdx < xLoadIdx && waitIdx < rLoadIdx && normStoreIdx < trigIdx) {
+					t.Errorf("PDL barrier order violation: w=%d wait=%d x=%d r=%d normStore=%d trig=%d",
+						wLoadIdx, waitIdx, xLoadIdx, rLoadIdx, normStoreIdx, trigIdx)
+				}
+				for _, want := range []string{
+					"cudaLaunchAttributeProgrammaticStreamSerialization",
+					"programmaticStreamSerializationAllowed = 1",
+					"cudaLaunchKernelEx(",
+				} {
+					if !strings.Contains(src, want) {
+						t.Errorf("PDL launcher missing %q", want)
+					}
+				}
+			} else {
+				for _, forbid := range []string{"eg_pdl_wait();", "eg_pdl_launch_dependents();", "cudaLaunchKernelEx("} {
+					if strings.Contains(src, forbid) {
+						t.Errorf("non-PDL kernel unexpectedly contains %q", forbid)
+					}
+				}
+			}
+
+			// HostEmu execution parity against BOTH RowKernel.Reference and EvalMulti.
+			r := rand.New(rand.NewPCG(uint64(tt.dim), 103))
+			xVals := randVals(r, tt.rows*tt.dim, 1.5)
+			resVals := randVals(r, tt.rows*tt.dim, 1.5)
+			wVals := randVals(r, tt.dim, 0.25)
+			for i := range wVals {
+				wVals[i] += 1.0
+			}
+			// Edge rows: row 1 all zeros, row 2 final-column spike (last warp), row 3 all negative.
+			clear(xVals[1*tt.dim : 2*tt.dim])
+			clear(resVals[1*tt.dim : 2*tt.dim])
+			xVals[2*tt.dim+tt.dim-1] = 28.0
+			for c := 0; c < tt.dim; c++ {
+				xVals[3*tt.dim+c] = -math.Abs(xVals[3*tt.dim+c]) - 0.1
+				resVals[3*tt.dim+c] = -math.Abs(resVals[3*tt.dim+c]) - 0.1
+			}
+
+			// Quantize inputs to their storage dtype so EvalMulti and hostemu see identical bit values.
+			xQ := roundAll(tt.inDType, xVals)
+			resQ := roundAll(tt.inDType, resVals)
+			wQ := roundAll(tt.inDType, wVals)
+			env := map[string]Value{
+				"x":        {Shape: []int{tt.rows, tt.dim}, Data: xQ},
+				"residual": {Shape: []int{tt.rows, tt.dim}, Data: resQ},
+				"weight":   {Shape: []int{tt.dim}, Data: wQ},
+			}
+			evalOuts, err := EvalMulti(expr, env)
+			if err != nil {
+				t.Fatalf("EvalMulti: %v", err)
+			}
+			if len(evalOuts) != 2 {
+				t.Fatalf("len(EvalMulti) = %d, want 2", len(evalOuts))
+			}
+
+			bufs := map[string]typed{
+				"x":            {tt.inDType, xQ},
+				"residual":     {tt.inDType, resQ},
+				"weight":       {tt.inDType, wQ},
+				"residual_out": {tt.resDType, make([]float64, tt.rows*tt.dim)},
+				"norm_out":     {tt.outDType, make([]float64, tt.rows*tt.dim)},
+			}
+			got, want := runRowKernel(t, *rk, tt.rows, bufs)
+			agree(t, "residual_out_vs_ref", tt.resDType, got["residual_out"], want["residual_out"])
+			agree(t, "norm_out_vs_ref", tt.outDType, got["norm_out"], want["norm_out"])
+			agree(t, "residual_out_vs_eval", tt.resDType, got["residual_out"], roundAll(tt.resDType, evalOuts[0].Data))
+			agree(t, "norm_out_vs_eval", tt.outDType, got["norm_out"], roundAll(tt.outDType, evalOuts[1].Data))
+
+			// Independent FP64 SGLang-semantics check (for BF16 residual rounding).
+			for row := 0; row < tt.rows; row++ {
+				var ss float64
+				hRow := make([]float64, tt.dim)
+				for c := 0; c < tt.dim; c++ {
+					h := xQ[row*tt.dim+c] + resQ[row*tt.dim+c]
+					if tt.resDType == BF16 {
+						h = float64(BF16.Round(float32(h)))
+					}
+					hRow[c] = h
+					ss += h * h
+				}
+				inv := 1.0 / math.Sqrt(ss/float64(tt.dim)+float64(eps))
+				for c := 0; c < tt.dim; c++ {
+					wantRes := float64(tt.resDType.Round(float32(hRow[c])))
+					wantNorm := float64(tt.outDType.Round(float32(hRow[c] * inv * wQ[c])))
+					if d := math.Abs(got["residual_out"][row*tt.dim+c] - wantRes); d > 1e-4 {
+						t.Fatalf("row %d col %d residual_out=%g want=%g (diff=%g)", row, c, got["residual_out"][row*tt.dim+c], wantRes, d)
+					}
+					tol := 1e-4
+					if tt.outDType == BF16 {
+						tol = math.Max(1e-2, 0.02*math.Abs(wantNorm))
+					}
+					if d := math.Abs(got["norm_out"][row*tt.dim+c] - wantNorm); d > tol {
+						t.Fatalf("row %d col %d norm_out=%g want=%g (diff=%g tol=%g)", row, c, got["norm_out"][row*tt.dim+c], wantNorm, d, tol)
+					}
+				}
+			}
+		})
+	}
+
+	// Verify unnamed Outputs + RowScalar output + error cases.
+	t.Run("unnamed_and_rowscalar_outputs", func(t *testing.T) {
+		parallelTest(t)
+		const rows, dim = 2, 1920
+		b := NewBuilder()
+		x := b.Input("x", BF16, rows, dim)
+		res := b.Input("residual", BF16, rows, dim)
+		w := b.Input("weight", BF16, dim)
+		sum := b.Cast(BF16, b.Map(MustLambda("(add $0 $1)"), x, res))
+		norm := b.RMSNorm(sum, w, dim, 1e-6)
+		amax := b.ReduceMax(b.Map(MustLambda("(abs $0)"), norm))
+		root := b.Outputs(sum, norm, b.Output("row_amax", F32, amax))
+		expr, err := Optimize(b.G, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := CompileFor(expr, "tri", BF16, "sm_103a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Outputs) != 3 || plan.Outputs[0].Name != "tri_out0" || plan.Outputs[1].Name != "tri_out1" || plan.Outputs[2].Name != "row_amax" {
+			t.Fatalf("unexpected outputs: %+v", plan.Outputs)
+		}
+		rk := plan.Kernels[0].Row
+		if rk.Outputs[2].Kind != RowScalar || rk.Outputs[2].DType != F32 {
+			t.Fatalf("3rd output = %+v, want F32 RowScalar", rk.Outputs[2])
+		}
+		r := rand.New(rand.NewPCG(77, 88))
+		bufs := map[string]typed{
+			"x":        {BF16, roundAll(BF16, randVals(r, rows*dim, 1.0))},
+			"residual": {BF16, roundAll(BF16, randVals(r, rows*dim, 1.0))},
+			"weight":   {BF16, roundAll(BF16, randVals(r, dim, 0.5))},
+			"tri_out0": {BF16, make([]float64, rows*dim)},
+			"tri_out1": {BF16, make([]float64, rows*dim)},
+			"row_amax": {F32, make([]float64, rows)},
+		}
+		got, want := runRowKernel(t, *rk, rows, bufs)
+		for _, o := range rk.Outputs {
+			agree(t, o.Name, o.DType, got[o.Name], want[o.Name])
+		}
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		b := NewBuilder()
+		x := b.Input("x", BF16, 2, 1920)
+		// Empty outputs.
+		if e, err := Optimize(b.G, b.Outputs()); err == nil {
+			if _, err := CompileFor(e, "bad_empty", BF16, "sm_103a"); err == nil {
+				t.Error("expected error for empty Outputs")
+			}
+		}
+		// Duplicate output names.
+		dup := b.Outputs(b.Output("y", BF16, x), b.Output("y", BF16, x))
+		if e, err := Optimize(b.G, dup); err == nil {
+			if _, err := CompileFor(e, "bad_dup", BF16, "sm_103a"); err == nil || !strings.Contains(err.Error(), "duplicate") {
+				t.Errorf("duplicate output name err = %v, want duplicate error", err)
+			}
+		}
+		// PDL rejected on cluster schedule.
+		ck := clusterPreNorm(2048, BF16)
+		ck.PDL = true
+		if _, err := ck.CUDA(); err == nil || !strings.Contains(err.Error(), "PDL") {
+			t.Errorf("cluster+PDL err = %v, want PDL error", err)
+		}
+	})
+}

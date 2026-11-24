@@ -332,6 +332,9 @@ func buildPost(local Layer, name string, residual bool, fuse Fusion) (oproj, ffn
 
 // fuseStore makes the GEMM writing p's output store with s.
 func fuseStore(p *Plan, s GEMMStore) error {
+	if len(p.AllOutputs()) > 1 {
+		return fmt.Errorf("tensorparallel: %s: multi-output plans are not supported", p.Name)
+	}
 	for i := range p.Kernels {
 		k := &p.Kernels[i]
 		if len(k.Args) == 0 || k.Args[len(k.Args)-1] != p.Output.Name {

@@ -859,6 +859,12 @@ func cloneHopperPlan(p *cudalower.Plan) *cudalower.Plan {
 		Output:  cudalower.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
 		Kernels: make([]cudalower.PlanKernel, len(p.Kernels)),
 	}
+	if len(p.Outputs) > 0 {
+		out.Outputs = make([]cudalower.Tensor, len(p.Outputs))
+		for i, o := range p.Outputs {
+			out.Outputs[i] = cudalower.Tensor{Name: o.Name, DType: o.DType, Shape: slices.Clone(o.Shape)}
+		}
+	}
 	for i, t := range p.Inputs {
 		out.Inputs[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}

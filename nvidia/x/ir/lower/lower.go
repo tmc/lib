@@ -15,6 +15,7 @@ type Plan struct {
 	Inputs  []Tensor // the term's Tensor leaves, in first-use order
 	Temps   []Tensor // intermediates the caller allocates
 	Output  Tensor
+	Outputs []Tensor // all outputs for multi-output ([OpOutputs]) plans; nil for single-output plans
 	Kernels []PlanKernel
 
 	// Rewrites names the rules that merged e-classes while the term was
@@ -27,6 +28,21 @@ type Plan struct {
 	// transformation of p creates, such as [FuseCrossLayerPlans] turning a
 	// UMMAGEMM back into one, takes it.
 	SMs int
+}
+
+// AllOutputs returns all output tensors of p: p.Outputs when non-empty,
+// otherwise a single-element slice containing p.Output when p.Output.Name != "".
+func (p *Plan) AllOutputs() []Tensor {
+	if p == nil {
+		return nil
+	}
+	if len(p.Outputs) > 0 {
+		return p.Outputs
+	}
+	if p.Output.Name != "" {
+		return []Tensor{p.Output}
+	}
+	return nil
 }
 
 // A PlanKernel is one launch of a Plan. Exactly one of GEMM, Tile, MMA,
@@ -70,6 +86,16 @@ func Compile(e *egraph.Expr, name string, out DType) (*Plan, error) {
 	return CompileFor(e, name, out, "")
 }
 
+// CompileOptions configures [CompileWithOptions].
+type CompileOptions struct {
+	// Target is an nvcc -arch value such as "sm_103a"; "" means no particular GPU.
+	Target string
+	// PDL enables Hopper/Blackwell Programmatic Dependent Launch
+	// (griddepcontrol.wait / griddepcontrol.launch_dependents) on lowered
+	// [RowKernel]s.
+	PDL bool
+}
+
 // CompileFor is [Compile] for the GPU named by target, an nvcc -arch value
 // such as "sm_103a"; "" means no particular GPU. For a target with tcgen05
 // (see [UMMATarget]), a gemm whose weight is BF16 or NVFP4
@@ -79,10 +105,18 @@ func Compile(e *egraph.Expr, name string, out DType) (*Plan, error) {
 // Other gemms, and every gemm for other targets, lower as Compile lowers
 // them. A target cudadevicetable never probed for tcgen05 is an error.
 func CompileFor(e *egraph.Expr, name string, out DType, target string) (*Plan, error) {
+	return CompileWithOptions(e, name, out, CompileOptions{Target: target})
+}
+
+// CompileWithOptions lowers an extracted term with explicit target and
+// codegen options (such as opt-in Blackwell PDL on lowered [RowKernel]s).
+// Multi-output [OpOutputs] roots emit all outputs from one fused [RowKernel]
+// and populate [Plan.Outputs] (with [Plan.Output] set to the last output).
+func CompileWithOptions(e *egraph.Expr, name string, out DType, opts CompileOptions) (*Plan, error) {
 	if !cIdent(name) {
 		return nil, fmt.Errorf("compile: bad name %q", name)
 	}
-	umma, err := UMMATarget(target)
+	umma, err := UMMATarget(opts.Target)
 	if err != nil {
 		return nil, fmt.Errorf("compile %s: %w", name, err)
 	}
@@ -93,9 +127,16 @@ func CompileFor(e *egraph.Expr, name string, out DType, target string) (*Plan, e
 		multi:  make(map[egraph.Id][]Tensor),
 		uses:   make(map[egraph.Id]int),
 		umma:   umma,
+		pdl:    opts.PDL,
 		quant:  make(map[string][2]Tensor),
 	}
 	c.countUses(e, make(map[egraph.Id]bool))
+	if e.Op == OpOutputs {
+		if err := c.emitOutputs(e, out); err != nil {
+			return nil, fmt.Errorf("compile %s: %w", name, err)
+		}
+		return c.plan, nil
+	}
 	if err := c.emit(e, name+"_out", out); err != nil {
 		return nil, fmt.Errorf("compile %s: %w", name, err)
 	}
@@ -110,6 +151,7 @@ type compiler struct {
 	uses   map[egraph.Id]int      // e-class → terms reading it
 	temps  int
 	umma   bool                 // lower gemms to UMMAGEMM where they fit
+	pdl    bool                 // opt-in PDL emission on lowered RowKernels
 	quant  map[string][2]Tensor // x → its NVFP4Quant outputs
 }
 
@@ -155,6 +197,9 @@ func (c *compiler) input(t Tensor) {
 
 // buffer returns the name of a buffer holding e, emitting kernels as needed.
 func (c *compiler) buffer(e *egraph.Expr) (Tensor, error) {
+	if e.Op == OpOutput || e.Op == OpOutputs {
+		return Tensor{}, fmt.Errorf("compile: misplaced %s (only valid at root of a multi-output plan)", e.Op)
+	}
 	if t, ok := e.Data.(Tensor); ok {
 		c.input(t)
 		return t, nil
@@ -179,6 +224,9 @@ func (c *compiler) buffer(e *egraph.Expr) (Tensor, error) {
 
 // emit appends the kernels computing e into a new tensor dst.
 func (c *compiler) emit(e *egraph.Expr, dst string, d DType) error {
+	if e.Op == OpOutput || e.Op == OpOutputs {
+		return fmt.Errorf("compile: misplaced %s (only valid at root of a multi-output plan)", e.Op)
+	}
 	if e.Op == OpCast {
 		cd, ok := e.Children[0].Data.(DType)
 		if !ok {
@@ -559,13 +607,16 @@ func trim1(s []int) []int {
 
 // rows lowers a map/reduce tree with out's shape to one RowKernel.
 func (c *compiler) rows(e *egraph.Expr, out Tensor) error {
+	if e.Op == OpOutput || e.Op == OpOutputs {
+		return fmt.Errorf("rows: misplaced %s (only valid at root of a multi-output plan)", e.Op)
+	}
 	if len(out.Shape) == 0 {
 		return fmt.Errorf("rows: scalar result")
 	}
 	domain := out.Shape
 	d := domain[len(domain)-1]
 	nrows := size(domain) / d
-	k := &RowKernel{Name: c.plan.Name + "_" + out.Name, D: d}
+	k := &RowKernel{Name: c.plan.Name + "_" + out.Name, D: d, PDL: c.pdl}
 	rb := &rowBuilder{c: c, k: k, domain: domain, names: make(map[egraph.Id]string), bufs: make(map[string]bool)}
 	v, err := rb.value(e)
 	if err != nil {
@@ -596,6 +647,131 @@ func (c *compiler) rows(e *egraph.Expr, out Tensor) error {
 		pk.Args = append(pk.Args, f[len(f)-1])
 	}
 	c.plan.Kernels = append(c.plan.Kernels, pk)
+	return nil
+}
+
+// emitOutputs lowers a multi-output OpOutputs root into one fused RowKernel
+// sharing common subterms across all outputs (for example, fused residual_add
+// + RMSNorm writing both residual_out and norm_out).
+func (c *compiler) emitOutputs(e *egraph.Expr, defaultOut DType) error {
+	if len(e.Children) == 0 {
+		return fmt.Errorf("outputs: empty")
+	}
+	type outItem struct {
+		tensor Tensor
+		expr   *egraph.Expr
+	}
+	items := make([]outItem, len(e.Children))
+	seenNames := make(map[string]bool, len(e.Children))
+	var domain []int
+	for i, ch := range e.Children {
+		var spec OutputSpec
+		target := ch
+		if ch.Op == OpOutput {
+			if len(ch.Children) != 2 {
+				return fmt.Errorf("outputs: malformed output node %d", i)
+			}
+			s, ok := ch.Children[0].Data.(OutputSpec)
+			if !ok {
+				return fmt.Errorf("outputs: output %d missing spec", i)
+			}
+			spec = s
+			target = ch.Children[1]
+		}
+		if target.Op == OpOutput || target.Op == OpOutputs {
+			return fmt.Errorf("outputs: nested %s is not allowed", target.Op)
+		}
+		if spec.Name == "" {
+			spec.Name = fmt.Sprintf("%s_out%d", c.plan.Name, i)
+		}
+		if !cIdent(spec.Name) {
+			return fmt.Errorf("outputs: bad output name %q", spec.Name)
+		}
+		if seenNames[spec.Name] {
+			return fmt.Errorf("outputs: duplicate output name %q", spec.Name)
+		}
+		seenNames[spec.Name] = true
+		if spec.DType == 0 {
+			spec.DType = defaultOut
+		}
+		shape, err := shapeOf(target)
+		if err != nil {
+			return err
+		}
+		if len(shape) == 0 {
+			return fmt.Errorf("outputs: %s has scalar shape", spec.Name)
+		}
+		if len(domain) == 0 && shape[len(shape)-1] > 1 {
+			domain = shape
+		}
+		items[i] = outItem{
+			tensor: Tensor{Name: spec.Name, DType: spec.DType, Shape: slices.Clone(shape)},
+			expr:   target,
+		}
+	}
+	if len(domain) == 0 {
+		return fmt.Errorf("outputs: need at least one row-vector output")
+	}
+	d := domain[len(domain)-1]
+	nrows := size(domain) / d
+	group, gs, rs, err := rowGeometry(domain, compact(domain), 0)
+	if err != nil {
+		return err
+	}
+	k := &RowKernel{Name: c.plan.Name, D: d, PDL: c.pdl}
+	rb := &rowBuilder{c: c, k: k, domain: domain, names: make(map[egraph.Id]string), bufs: make(map[string]bool)}
+	outs := make([]Tensor, len(items))
+	for i, it := range items {
+		v, err := rb.value(it.expr)
+		if err != nil {
+			return err
+		}
+		if rb.isVector(v) {
+			if !slices.Equal(it.tensor.Shape, domain) {
+				return fmt.Errorf("outputs: %s shape %v does not match row domain %v", it.tensor.Name, it.tensor.Shape, domain)
+			}
+			k.Outputs = append(k.Outputs, RowTensor{
+				Name:        it.tensor.Name,
+				DType:       it.tensor.DType,
+				Kind:        RowData,
+				Value:       v,
+				Group:       group,
+				GroupStride: gs,
+				RowStride:   rs,
+			})
+		} else {
+			if size(it.tensor.Shape) != nrows {
+				return fmt.Errorf("outputs: scalar output %s has %d elements, want %d rows", it.tensor.Name, size(it.tensor.Shape), nrows)
+			}
+			k.Outputs = append(k.Outputs, RowTensor{
+				Name:  it.tensor.Name,
+				DType: it.tensor.DType,
+				Kind:  RowScalar,
+				Value: v,
+			})
+		}
+		outs[i] = it.tensor
+	}
+	if _, err := k.check(); err != nil {
+		return err
+	}
+	pk := PlanKernel{
+		Row:           k,
+		Rows:          nrows,
+		EClass:        e.Class,
+		ChosenENode:   e.Op,
+		FusedMembers:  slices.Clone(rb.members),
+		MemberClasses: slices.Clone(rb.memberClasses),
+		Shape:         slices.Clone(outs[len(outs)-1].Shape),
+	}
+	for _, p := range k.params()[1:] {
+		f := strings.Fields(p)
+		pk.Args = append(pk.Args, f[len(f)-1])
+	}
+	c.plan.Kernels = append(c.plan.Kernels, pk)
+	c.plan.Outputs = outs
+	lastOut := outs[len(outs)-1]
+	c.plan.Output = Tensor{Name: lastOut.Name, DType: lastOut.DType, Shape: slices.Clone(lastOut.Shape)}
 	return nil
 }
 
@@ -654,6 +830,8 @@ func (rb *rowBuilder) def(v RowValue, vector bool) string {
 
 func (rb *rowBuilder) value1(e *egraph.Expr) (string, error) {
 	switch e.Op {
+	case OpOutput, OpOutputs:
+		return "", fmt.Errorf("rows: misplaced %s (only valid at root of a multi-output plan)", e.Op)
 	case OpMap:
 		f, ok := lambdaOf(egraph.ENode{Op: e.Children[0].Op})
 		if !ok {
@@ -732,6 +910,8 @@ func (rb *rowBuilder) isVector(a string) bool {
 // arg returns the RowValue argument for e: an input, a value, or a special.
 func (rb *rowBuilder) arg(e *egraph.Expr) (string, error) {
 	switch e.Op {
+	case OpOutput, OpOutputs:
+		return "", fmt.Errorf("rows: misplaced %s (only valid at root of a multi-output plan)", e.Op)
 	case OpCol, OpSgn:
 		rb.recordNode(e, e.Op)
 		return e.Op, nil
@@ -785,6 +965,8 @@ func compact(shape []int) []int {
 
 func (rb *rowBuilder) view(e *egraph.Expr) (view, error) {
 	switch e.Op {
+	case OpOutput, OpOutputs:
+		return view{}, fmt.Errorf("rows: misplaced %s (only valid at root of a multi-output plan)", e.Op)
 	case OpSlice:
 		v, err := rb.view(e.Children[0])
 		if err != nil {
@@ -846,7 +1028,7 @@ func (rb *rowBuilder) classify(v view) (RowTensor, error) {
 		shape = append([]int{1}, shape...)
 		strides = append([]int{0}, strides...)
 	}
-	in := RowTensor{DType: v.buf.DType, Offset: v.offset, Buffer: v.buf.Name}
+	in := RowTensor{DType: v.buf.DType, Offset: v.offset, Buffer: v.buf.Name, Dynamic: !rb.c.inputs[v.buf.Name]}
 	last := len(dom) - 1
 	ones := func(s []int) bool {
 		for _, d := range s {
@@ -950,6 +1132,13 @@ func shapeOf(e *egraph.Expr) ([]int, error) {
 		return kid(1)
 	case OpCol, OpSgn, OpPair:
 		return kid(0)
+	case OpOutput:
+		return kid(1)
+	case OpOutputs:
+		if len(e.Children) == 0 {
+			return nil, fmt.Errorf("outputs: empty")
+		}
+		return kid(len(e.Children) - 1)
 	case OpMatMul, OpGEMM:
 		xi, wi := 0, 1
 		if e.Op == OpGEMM {
@@ -1056,7 +1245,11 @@ func (p *Plan) Source() (string, error) {
 		}
 		params = append(params, qual+t.DType.cType()+"* "+t.Name)
 	}
-	for _, t := range append(slices.Clone(p.Temps), p.Output) {
+	outs := p.Outputs
+	if len(outs) == 0 {
+		outs = []Tensor{p.Output}
+	}
+	for _, t := range append(slices.Clone(p.Temps), outs...) {
 		dtypes[t.Name] = t.DType
 		params = append(params, t.DType.cType()+"* "+t.Name)
 	}

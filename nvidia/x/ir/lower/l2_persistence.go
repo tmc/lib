@@ -254,15 +254,15 @@ func buildL2PersistencePlan(plans []*Plan, megas []Megakernel, finalMega *Megake
 			}
 		}
 
-		if p.Output.Name != "" {
-			nbytes := tensorByteSize(p.Output)
+		for _, out := range p.AllOutputs() {
+			nbytes := tensorByteSize(out)
 			addEntry(L2BufferPolicy{
-				Name:       p.Output.Name,
+				Name:       out.Name,
 				Category:   "activation",
 				Bytes:      nbytes,
 				Policy:     L2PolicyEvictLast,
 				HitRatio:   1.0,
-				ReuseCount: max(useCounts[p.Output.Name], 1),
+				ReuseCount: max(useCounts[out.Name], 1),
 			})
 		}
 	}

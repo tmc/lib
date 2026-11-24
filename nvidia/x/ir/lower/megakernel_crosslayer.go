@@ -107,8 +107,14 @@ func FuseCrossLayerPlans(post, nextAttnIn *Plan, glue CrossLayerGlue) (*Plan, er
 	if post.Output.Name == "" || len(post.Output.Shape) == 0 {
 		return nil, fmt.Errorf("cross-layer fuse: post plan %q has no output tensor", post.Name)
 	}
+	if len(post.AllOutputs()) > 1 {
+		return nil, fmt.Errorf("cross-layer fuse: multi-output post plan %q is not supported", post.Name)
+	}
 	if nextAttnIn.Output.Name == "" || len(nextAttnIn.Output.Shape) == 0 {
 		return nil, fmt.Errorf("cross-layer fuse: nextAttnIn plan %q has no output tensor", nextAttnIn.Name)
+	}
+	if len(nextAttnIn.AllOutputs()) > 1 {
+		return nil, fmt.Errorf("cross-layer fuse: multi-output nextAttnIn plan %q is not supported", nextAttnIn.Name)
 	}
 
 	normGlue, err := glue.norm(post.Name, nextAttnIn.Name)
@@ -526,6 +532,12 @@ func clonePlan(p *Plan) *Plan {
 		Rewrites: slices.Clone(p.Rewrites),
 		SMs:      p.SMs,
 	}
+	if len(p.Outputs) > 0 {
+		out.Outputs = make([]Tensor, len(p.Outputs))
+		for i, o := range p.Outputs {
+			out.Outputs[i] = cloneTensor(o)
+		}
+	}
 	for i, in := range p.Inputs {
 		out.Inputs[i] = cloneTensor(in)
 	}
@@ -559,8 +571,10 @@ func collectPlanTensorNames(p *Plan, skipInput string) map[string]bool {
 	for _, t := range p.Temps {
 		names[t.Name] = true
 	}
-	if p.Output.Name != "" && p.Output.Name != skipInput {
-		names[p.Output.Name] = true
+	for _, out := range p.AllOutputs() {
+		if out.Name != "" && out.Name != skipInput {
+			names[out.Name] = true
+		}
 	}
 	return names
 }
@@ -583,6 +597,12 @@ func preparePlanForMegakernel(p *Plan) *Plan {
 		Output:   cloneTensor(p.Output),
 		Rewrites: slices.Clone(p.Rewrites),
 		SMs:      p.SMs,
+	}
+	if len(p.Outputs) > 0 {
+		out.Outputs = make([]Tensor, len(p.Outputs))
+		for i, o := range p.Outputs {
+			out.Outputs[i] = cloneTensor(o)
+		}
 	}
 	for i, in := range p.Inputs {
 		out.Inputs[i] = cloneTensor(in)
@@ -830,6 +850,9 @@ func applyPlanTensorRename(p *Plan, rename map[string]string) {
 	}
 	if p.Output.Name != "" {
 		p.Output.Name = mapName(p.Output.Name)
+	}
+	for i := range p.Outputs {
+		p.Outputs[i].Name = mapName(p.Outputs[i].Name)
 	}
 	for i := range p.Kernels {
 		k := &p.Kernels[i]

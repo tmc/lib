@@ -91,8 +91,11 @@ func planArena(p *Plan, reuse bool) (map[string]uint64, uint64, uint64, error) {
 			v.first = 0
 			v.last = len(p.Kernels)
 		}
-		if t.Name == p.Output.Name {
-			v.last = len(p.Kernels)
+		for _, out := range p.AllOutputs() {
+			if t.Name == out.Name {
+				v.last = len(p.Kernels)
+				break
+			}
 		}
 		ts = append(ts, v)
 	}

@@ -302,6 +302,11 @@ func rescalePlanBatch(p *cudalower.Plan, fromM, toM, sms int) {
 	if len(p.Output.Shape) >= 2 && p.Output.Shape[0]%fromM == 0 {
 		p.Output.Shape[0] = (p.Output.Shape[0] / fromM) * toM
 	}
+	for i := range p.Outputs {
+		if len(p.Outputs[i].Shape) >= 2 && p.Outputs[i].Shape[0]%fromM == 0 {
+			p.Outputs[i].Shape[0] = (p.Outputs[i].Shape[0] / fromM) * toM
+		}
+	}
 	for i := range p.Kernels {
 		k := &p.Kernels[i]
 		switch {
@@ -602,8 +607,8 @@ func buildLayerMegakernels(p *cudalower.Plan) ([]cudalower.Megakernel, string) {
 	for _, t := range p.Temps {
 		tensorByName[t.Name] = t
 	}
-	if p.Output.Name != "" {
-		tensorByName[p.Output.Name] = p.Output
+	for _, out := range p.AllOutputs() {
+		tensorByName[out.Name] = out
 	}
 	var segments [][]cudalower.PlanKernel
 	var cur []cudalower.PlanKernel
@@ -823,7 +828,7 @@ func CompileMultiBucketLayer(cfg ArchConfig, buckets []int, seqLen int, device s
 		params = append(params, "const "+t.DType.CType()+"* "+t.Name)
 		callArgs = append(callArgs, t.Name)
 	}
-	for _, t := range append(slices.Clone(refPlan.Temps), refPlan.Output) {
+	for _, t := range append(slices.Clone(refPlan.Temps), refPlan.AllOutputs()...) {
 		params = append(params, t.DType.CType()+"* "+t.Name)
 		callArgs = append(callArgs, t.Name)
 	}

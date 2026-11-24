@@ -52,11 +52,16 @@ func RunCompiledDenseLayer(
 	for i, in := range p.Inputs {
 		inputs[i] = toPlanSpec(in)
 	}
-	tempsAndOut := make([]PlanTensorSpec, 0, len(p.Temps)+1)
+	if len(p.AllOutputs()) > 1 {
+		return nil, fmt.Errorf("execute dense layer: multi-output plan %q is not supported", p.Name)
+	}
+	tempsAndOut := make([]PlanTensorSpec, 0, len(p.Temps)+len(p.AllOutputs()))
 	for _, tmp := range p.Temps {
 		tempsAndOut = append(tempsAndOut, toPlanSpec(tmp))
 	}
-	tempsAndOut = append(tempsAndOut, toPlanSpec(p.Output))
+	for _, out := range p.AllOutputs() {
+		tempsAndOut = append(tempsAndOut, toPlanSpec(out))
+	}
 
 	cbufs, err := BuildDenseLayerBuffers(
 		layer.Config,

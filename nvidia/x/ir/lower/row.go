@@ -53,6 +53,13 @@ type RowKernel struct {
 	// where SlotIDs[r*Slots+k] < 0.
 	Slots   int
 	SlotIDs string
+
+	// PDL emits Hopper/Blackwell Programmatic Dependent Launch barriers
+	// (eg_pdl_wait strictly before loading dynamic row/scalar inputs, allowing
+	// static ColVector weights to prefetch ahead of the wait, and
+	// eg_pdl_launch_dependents before exit) and launches via cudaLaunchKernelEx
+	// with cudaLaunchAttributeProgrammaticStreamSerialization = 1.
+	PDL bool
 }
 
 // A RowKind says how a tensor is indexed by row r and column c.
@@ -81,6 +88,12 @@ type RowTensor struct {
 	// Several inputs may view one buffer (the q and gate columns of a
 	// fused projection). Non-row kinds index from Offset too.
 	Buffer string
+
+	// Dynamic marks an input (notably a ColVector) backed by a plan temporary
+	// written by an earlier kernel rather than a static plan input. Under PDL,
+	// Dynamic ColVectors are loaded strictly after eg_pdl_wait() instead of
+	// being prefetched in the PDL preamble.
+	Dynamic bool
 }
 
 func (t RowTensor) buffer() string {
@@ -260,6 +273,9 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 	if err := k.checkCluster(syms); err != nil {
 		return nil, err
 	}
+	if k.PDL && (k.Cluster || k.Slots > 0) {
+		return nil, fmt.Errorf("row kernel %s: PDL requires the plain schedule", k.Name)
+	}
 	return syms, nil
 }
 
@@ -376,6 +392,7 @@ func (k RowKernel) inBlock(threads int) RowKernel {
 	if k.Threads == 0 && k.D > 1024 {
 		k.Threads = threads
 	}
+	k.PDL = false
 	return k
 }
 
@@ -468,7 +485,7 @@ func (k RowKernel) body() (string, error) {
 		gs, rs := t.strides(k.D)
 		return fmt.Sprintf("(size_t)%d + (size_t)(%s) * %d + (size_t)(r %% %d) * %d", t.Offset, group, gs, t.group(), rs)
 	}
-	for _, in := range k.Inputs {
+	emitInput := func(in RowTensor) {
 		switch in.Kind {
 		case RowData:
 			if in.Padded > 0 {
@@ -485,6 +502,26 @@ func (k RowKernel) body() (string, error) {
 			fmt.Fprintf(&b, "    const float %s_s = %s;\n", in.Name, scalarLoad(in.DType, fmt.Sprintf("%s[%d + r / %d]", in.buffer(), in.Offset, in.group())))
 		case Scalar:
 			fmt.Fprintf(&b, "    const float %s_s = %s;\n", in.Name, scalarLoad(in.DType, fmt.Sprintf("%s[%d]", in.buffer(), in.Offset)))
+		}
+	}
+	if k.PDL {
+		// Prefetch only static (plan-input) ColVector inputs (e.g. norm weights)
+		// in the PDL preamble before waiting on upstream producer writes; any
+		// Dynamic ColVector produced by an earlier kernel is loaded post-wait.
+		for _, in := range k.Inputs {
+			if in.Kind == ColVector && !in.Dynamic {
+				emitInput(in)
+			}
+		}
+		b.WriteString("    eg_pdl_wait();\n")
+		for _, in := range k.Inputs {
+			if in.Kind != ColVector || in.Dynamic {
+				emitInput(in)
+			}
+		}
+	} else {
+		for _, in := range k.Inputs {
+			emitInput(in)
 		}
 	}
 	// Store each output as soon as its value is computed, so the stores
@@ -571,6 +608,9 @@ func (k RowKernel) body() (string, error) {
 		computed[v.Name] = true
 		flush()
 	}
+	if k.PDL {
+		b.WriteString("    eg_pdl_launch_dependents();\n")
+	}
 	b.WriteString("#undef EG_COL\n")
 	return b.String(), nil
 }
@@ -595,14 +635,47 @@ func (k RowKernel) Launcher() (string, error) {
 	if k.Cluster {
 		return k.clusterLauncher(), nil
 	}
-	return launcher(k.Name, k.params(), func(b *strings.Builder) {
+	grid := func(b *strings.Builder) {
 		threads, _, _ := k.geometry()
 		if threads == 32 {
 			b.WriteString("    const dim3 grid((rows + 7) / 8), block(256);\n")
 		} else {
 			fmt.Fprintf(b, "    const dim3 grid(rows), block(%d);\n", threads)
 		}
-	}), nil
+	}
+	if k.PDL {
+		return pdlLauncher(k.Name, k.params(), grid), nil
+	}
+	return launcher(k.Name, k.params(), grid), nil
+}
+
+func pdlLauncher(name string, params []string, grid func(*strings.Builder)) string {
+	names := make([]string, len(params))
+	for i, p := range params {
+		f := strings.Fields(p)
+		names[i] = f[len(f)-1]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "inline void %s_launch(%s, cudaStream_t stream) {\n", name, strings.Join(params, ", "))
+	grid(&b)
+	b.WriteString("    if (grid.x > 0) {\n")
+	b.WriteString("#if defined(EG_HOST_EMU)\n")
+	fmt.Fprintf(&b, "        EG_LAUNCH(%s, grid, block, 0, stream, %s);\n", name, strings.Join(names, ", "))
+	b.WriteString("#else\n")
+	b.WriteString("        cudaLaunchAttribute eg_pdl_attr[1];\n")
+	b.WriteString("        eg_pdl_attr[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;\n")
+	b.WriteString("        eg_pdl_attr[0].val.programmaticStreamSerializationAllowed = 1;\n")
+	b.WriteString("        cudaLaunchConfig_t eg_pdl_cfg = {};\n")
+	b.WriteString("        eg_pdl_cfg.gridDim = grid;\n")
+	b.WriteString("        eg_pdl_cfg.blockDim = block;\n")
+	b.WriteString("        eg_pdl_cfg.dynamicSmemBytes = 0;\n")
+	b.WriteString("        eg_pdl_cfg.stream = stream;\n")
+	b.WriteString("        eg_pdl_cfg.attrs = eg_pdl_attr;\n")
+	b.WriteString("        eg_pdl_cfg.numAttrs = 1;\n")
+	fmt.Fprintf(&b, "        (void)cudaLaunchKernelEx(&eg_pdl_cfg, %s, %s);\n", name, strings.Join(names, ", "))
+	b.WriteString("#endif\n")
+	b.WriteString("    }\n}\n")
+	return b.String()
 }
 
 func launcher(name string, params []string, grid func(*strings.Builder)) string {

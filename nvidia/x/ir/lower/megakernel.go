@@ -26,12 +26,13 @@ import (
 // zeroed once at initialization and never needs cudaMemsetAsync between
 // launches or CUDA graph replays: each call simply increments epoch (1, 2, 3, ...).
 type Megakernel struct {
-	Name   string
-	Inputs []Tensor
-	Temps  []Tensor
-	Output Tensor
-	Stages []MegaStage
-	Impl   MegaImpl // launch-wide implementation choices
+	Name    string
+	Inputs  []Tensor
+	Temps   []Tensor
+	Output  Tensor
+	Outputs []Tensor
+	Stages  []MegaStage
+	Impl    MegaImpl // launch-wide implementation choices
 
 	// MaxL2PreloadBytes, when positive, is the most bytes the stages may
 	// preload to the L2 cache between them ([Preload] to [LoadL2] or
@@ -139,8 +140,8 @@ func (p *Plan) Megakernel(name string) (Megakernel, error) {
 	for _, t := range p.Temps {
 		tensors[t.Name] = t
 	}
-	if p.Output.Name != "" {
-		tensors[p.Output.Name] = p.Output
+	for _, out := range p.AllOutputs() {
+		tensors[out.Name] = out
 	}
 
 	usedNames := map[string]bool{name: true}
@@ -489,11 +490,12 @@ func (p *Plan) Megakernel(name string) (Megakernel, error) {
 	}
 
 	return Megakernel{
-		Name:   name,
-		Inputs: slices.Clone(p.Inputs),
-		Temps:  slices.Clone(p.Temps),
-		Output: p.Output,
-		Stages: stages,
+		Name:    name,
+		Inputs:  slices.Clone(p.Inputs),
+		Temps:   slices.Clone(p.Temps),
+		Output:  p.Output,
+		Outputs: slices.Clone(p.Outputs),
+		Stages:  stages,
 	}, nil
 }
 
@@ -580,8 +582,12 @@ func (m Megakernel) params() []string {
 	for _, t := range m.Temps {
 		params = append(params, t.DType.cType()+"* __restrict__ "+t.Name)
 	}
-	if m.Output.Name != "" {
-		params = append(params, m.Output.DType.cType()+"* __restrict__ "+m.Output.Name)
+	outs := m.Outputs
+	if len(outs) == 0 && m.Output.Name != "" {
+		outs = []Tensor{m.Output}
+	}
+	for _, out := range outs {
+		params = append(params, out.DType.cType()+"* __restrict__ "+out.Name)
 	}
 	params = append(params,
 		"unsigned long long* __restrict__ ready",

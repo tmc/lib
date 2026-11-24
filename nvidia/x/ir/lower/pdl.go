@@ -39,6 +39,7 @@ type PDLPlanSource struct {
 	Inputs   []Tensor
 	Temps    []Tensor
 	Output   Tensor
+	Outputs  []Tensor
 	Stages   []PDLStageDesc
 }
 
@@ -96,8 +97,8 @@ func (p *Plan) EmitPDL(name string) (*PDLPlanSource, error) {
 	for _, t := range p.Temps {
 		tensors[t.Name] = t
 	}
-	if p.Output.Name != "" {
-		tensors[p.Output.Name] = p.Output
+	for _, out := range p.AllOutputs() {
+		tensors[out.Name] = out
 	}
 
 	usedNames := map[string]bool{
@@ -370,9 +371,9 @@ func (p *Plan) EmitPDL(name string) (*PDLPlanSource, error) {
 		planParams = append(planParams, t.DType.cType()+"* "+t.Name)
 		planArgNames = append(planArgNames, t.Name)
 	}
-	if p.Output.Name != "" {
-		planParams = append(planParams, p.Output.DType.cType()+"* "+p.Output.Name)
-		planArgNames = append(planArgNames, p.Output.Name)
+	for _, out := range p.AllOutputs() {
+		planParams = append(planParams, out.DType.cType()+"* "+out.Name)
+		planArgNames = append(planArgNames, out.Name)
 	}
 
 	launcherName := "launch_" + name + "_pdl"
@@ -444,6 +445,7 @@ func (p *Plan) EmitPDL(name string) (*PDLPlanSource, error) {
 		Inputs:   slices.Clone(p.Inputs),
 		Temps:    slices.Clone(p.Temps),
 		Output:   p.Output,
+		Outputs:  slices.Clone(p.Outputs),
 		Stages:   stages,
 	}, nil
 }

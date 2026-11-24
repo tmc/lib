@@ -15,6 +15,9 @@ func BuildFusedEAGLE3TargetDraftMegakernel(targetPlan *Plan, draftHiddenDim, dra
 	if targetPlan.Output.Name == "" || len(targetPlan.Output.Shape) == 0 {
 		return nil, nil, fmt.Errorf("build fused eagle3 target-draft megakernel: targetPlan %q has no output tensor", targetPlan.Name)
 	}
+	if len(targetPlan.AllOutputs()) > 1 {
+		return nil, nil, fmt.Errorf("build fused eagle3 target-draft megakernel: multi-output targetPlan %q is not supported", targetPlan.Name)
+	}
 	if draftHiddenDim < 4 || draftHiddenDim%4 != 0 {
 		return nil, nil, fmt.Errorf("build fused eagle3 target-draft megakernel: draftHiddenDim %d must be a positive multiple of 4", draftHiddenDim)
 	}

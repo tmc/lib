@@ -204,8 +204,8 @@ func emitLayerPDL(p *cudalower.Plan, pdlName string) (*cudalower.PDLPlanSource, 
 	for _, t := range p.Temps {
 		tensorByName[t.Name] = t
 	}
-	if p.Output.Name != "" {
-		tensorByName[p.Output.Name] = p.Output
+	for _, out := range p.AllOutputs() {
+		tensorByName[out.Name] = out
 	}
 
 	var segments [][]cudalower.PlanKernel

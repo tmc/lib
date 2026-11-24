@@ -175,11 +175,12 @@ func BuildWarpSpecializedMegakernel(m *Megakernel, cfg WarpSpecializedConfig) (*
 
 	wm := &WarpSpecializedMegakernel{
 		Megakernel: Megakernel{
-			Name:   m.Name,
-			Inputs: slices.Clone(m.Inputs),
-			Temps:  slices.Clone(m.Temps),
-			Output: cloneTensor(m.Output),
-			Stages: slices.Clone(m.Stages),
+			Name:    m.Name,
+			Inputs:  slices.Clone(m.Inputs),
+			Temps:   slices.Clone(m.Temps),
+			Output:  cloneTensor(m.Output),
+			Outputs: slices.Clone(m.Outputs),
+			Stages:  slices.Clone(m.Stages),
 		},
 		Config:           cfg,
 		StageHints:       hints,

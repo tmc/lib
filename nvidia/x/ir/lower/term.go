@@ -45,6 +45,8 @@ const (
 	OpSgn       = "sgn"
 	OpPair      = "pair"
 	OpGEMM      = "gemm"
+	OpOutput    = "output"
+	OpOutputs   = "outputs"
 )
 
 // A Tensor is a kernel argument: the payload of a t:NAME leaf.
@@ -56,6 +58,14 @@ type Tensor struct {
 
 // Dims is the payload of a reshape's shape leaf.
 type Dims struct{ Shape []int }
+
+// OutputSpec is the payload of an [OpOutput] leaf naming one output of a
+// multi-output [OpOutputs] term. An empty Name uses a default suffix and a
+// zero DType inherits the output dtype passed to [Compile] / [CompileFor].
+type OutputSpec struct {
+	Name  string
+	DType DType
+}
 
 // Builder adds terms to an e-graph.
 type Builder struct {
@@ -121,6 +131,20 @@ func (b *Builder) Sgn(x egraph.Id) egraph.Id { return b.node(OpSgn, x) }
 // Pair swaps columns 2i and 2i+1 of x.
 func (b *Builder) Pair(x egraph.Id) egraph.Id { return b.node(OpPair, x) }
 
+// Output tags x with an output name and dtype inside a [Builder.Outputs]
+// tuple. An empty name uses a default suffix; a zero dtype inherits the output
+// dtype passed to [Compile] / [CompileFor].
+func (b *Builder) Output(name string, d DType, x egraph.Id) egraph.Id {
+	spec := OutputSpec{Name: name, DType: d}
+	return b.node(OpOutput, b.G.Add(egraph.ENode{Op: fmt.Sprintf("out:%s:%v", name, d), Data: spec}), x)
+}
+
+// Outputs bundles one or more subterms sharing a row domain as outputs of a
+// single multi-output [RowKernel] when lowered by [Compile] / [CompileFor].
+func (b *Builder) Outputs(outs ...egraph.Id) egraph.Id {
+	return b.node(OpOutputs, outs...)
+}
+
 // RMSNorm adds a per-row RMSNorm term over the last axis of width dim scaled
 // by weight [dim]:
 //
@@ -140,6 +164,23 @@ func (b *Builder) RMSNorm(x, weight egraph.Id, dim int, eps float32) egraph.Id {
 func (b *Builder) ResidualRMSNorm(x, residual, weight egraph.Id, dim int, eps float32) egraph.Id {
 	res := b.Map(MustLambda("(add $0 $1)"), x, residual)
 	return b.RMSNorm(res, weight, dim, eps)
+}
+
+// ResidualRMSNormOutputs adds a fused residual_add + RMSNorm term that emits
+// both residual_out (x + residual) and norm_out (RMSNorm of residual_out) from
+// a single [RowKernel] when lowered by [Compile] / [CompileFor]. When resDType
+// is BF16 or E4M3, x + residual is rounded to resDType before normalization,
+// matching SGLang/FlashInfer fused_add_rmsnorm semantics.
+func (b *Builder) ResidualRMSNormOutputs(x, residual, weight egraph.Id, dim int, eps float32, resDType DType) egraph.Id {
+	res := b.Map(MustLambda("(add $0 $1)"), x, residual)
+	if resDType == BF16 || resDType == E4M3 {
+		res = b.Cast(resDType, res)
+	}
+	norm := b.RMSNorm(res, weight, dim, eps)
+	return b.Outputs(
+		b.Output("residual_out", resDType, res),
+		b.Output("norm_out", 0, norm),
+	)
 }
 
 // AttentionWithGate adds a [Builder.PagedAttention] term followed by
@@ -439,6 +480,31 @@ func Eval(e *egraph.Expr, env map[string]Value) (Value, error) {
 	return eval(e, env, memo)
 }
 
+// EvalMulti evaluates each output of an [OpOutputs] term on the CPU (or
+// returns a single-element slice for a single-output term).
+func EvalMulti(e *egraph.Expr, env map[string]Value) ([]Value, error) {
+	memo := make(map[*egraph.Expr]Value)
+	if e.Op != OpOutputs {
+		v, err := eval(e, env, memo)
+		if err != nil {
+			return nil, err
+		}
+		return []Value{v}, nil
+	}
+	if len(e.Children) == 0 {
+		return nil, fmt.Errorf("eval outputs: empty")
+	}
+	out := make([]Value, len(e.Children))
+	for i, k := range e.Children {
+		v, err := eval(k, env, memo)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
 func eval(e *egraph.Expr, env map[string]Value, memo map[*egraph.Expr]Value) (Value, error) {
 	if v, ok := memo[e]; ok {
 		return v, nil
@@ -609,6 +675,21 @@ func eval1(e *egraph.Expr, env map[string]Value, memo map[*egraph.Expr]Value) (V
 			return Value{}, err
 		}
 		return matmul(x, w)
+	case OpOutput:
+		return kid(1)
+	case OpOutputs:
+		if len(e.Children) == 0 {
+			return Value{}, fmt.Errorf("eval outputs: empty")
+		}
+		var last Value
+		for i := range e.Children {
+			v, err := kid(i)
+			if err != nil {
+				return Value{}, err
+			}
+			last = v
+		}
+		return last, nil
 	}
 	return evalModel(e, env, memo)
 }
