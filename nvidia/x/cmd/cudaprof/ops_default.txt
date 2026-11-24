@@ -20,17 +20,19 @@
 embedding                                     embedding
 rms_norm|rmsnorm|RMSNorm                      rmsnorm
 silu|SiluAndMul|act_and_mul                   swiglu_act
-flash_fwd|BatchPrefill|BatchDecode|MergeState|fmha|attention   attention_decode
+flash_fwd|BatchPrefill|BatchDecode|MergeState|fmha|attention|_online_partial_kernel   attention_decode
 reshape_and_cache|store_kvcache|set_kv_buffer  kv_write
 rotary|rope|RoPE|index_select_mul_split       rope
 sample|_bias_kernel|_temperature|_min_p|_penalties|TopK|topk|argmax|softcap|^at::native::reduce_kernel$   sampling
 
-# SGLang 0.5.23 (flashinfer, sgl-kernel). In vLLM indexSelectSmallIndex is the
-# gather of the rows that feed lm_head, a few microseconds per step, not the
-# embedding (vLLM fuses that into a Triton kernel).
+# SGLang 0.5.23 (flashinfer, sgl-kernel) and GB300 SGLang kernels. In vLLM
+# indexSelectSmallIndex is the gather of the rows that feed lm_head, a few
+# microseconds per step, not the embedding (vLLM fuses that into a Triton kernel).
 indexSelectSmallIndex|vectorized_gather_kernel   embedding
+fused_moe_dispatch_index_triton_kernel           moe
+per_token_quant_ue8m0_scatter_kernel             quant
 
-gemv|gemm|cutlass|splitKreduce|nvjet|cublas   gemm
+gemv|gemm|TgvGemmCuteExtKernel|cutlass|splitKreduce|nvjet|cublas   gemm
 
 # No catch-all: cudaprof reports what is left as (unmatched), and cudaprof delta
 # reports it as op other.

@@ -5,10 +5,12 @@
 # (triton_) launch, and the hand-written kernels of the models they were drawn
 # from. A backward kernel joins its forward op.
 ^(cudaoptim_|multi_tensor_apply|.*[Aa]dam) optimizer
-^(cudnn_generated_fort_native_sdpa|.*sdpa|.*flash_[fb]prop|.*fmha|.*[Ff]lash[Aa]ttention|.*flash_attention|Attn(Forward|Backward)) attention
+^(cudnn_generated_fort_native_sdpa|.*sdpa|.*flash_[fb]prop|.*fmha|.*[Ff]lash[Aa]ttention|.*flash_attention|Attn(Forward|Backward)|.*_online_partial_kernel) attention
 ^triton_tem_.*flex_attention attention
 ^(.*[Ss]oftmax|mlx::core::cu::logsumexp) softmax
-^(cutlass::|cutlass_|nvjet_|cublas|internal::gemvx|.*[Gg]emm|.*gemv|triton_.*(gemm|matmul)|triton_tem_\w*_(add|b)?mm_|sm\d+_xmma|ampere_|volta_|turing_|mlx::core::cu::.*matmul) gemm
+^(cutlass::|cutlass_|nvjet_|cublas|internal::gemvx|.*TgvGemmCuteExtKernel|.*[Gg]emm|.*gemv|triton_.*(gemm|matmul)|triton_tem_\w*_(add|b)?mm_|sm\d+_xmma|ampere_|volta_|turing_|mlx::core::cu::.*matmul) gemm
+^(.*fused_moe_dispatch_index_triton_kernel) moe
+^(.*per_token_quant_ue8m0_scatter_kernel) quant
 ^(.*[Rr]ope|SplitQKV|MergeQKV|HeadMajor) rope
 ^(.*[Ll]ayer_?[Nn]orm|.*[Rr]ms_?[Nn]orm|.*RMSNorm|GammaBeta|triton_per_.*(rms_norm|rmsnorm|layer_norm)) layernorm
 ^(.*CrossEntropy|.*cross_entropy|.*[Ll]oss) loss

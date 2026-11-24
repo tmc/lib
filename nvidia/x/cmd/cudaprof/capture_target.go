@@ -43,11 +43,15 @@ func isCleanSIGTERMFinalize(status captureResult) bool {
 // Any other signal or nonzero exit may be what reached the finalizer -- a
 // crash under --finalize=exit-group finalizes on its way out -- and such a
 // capture covers the run only until the target stopped.
+func isSIGKILL(status captureResult) bool {
+	return signalName(status.TargetSignal) == "SIGKILL" || status.TargetExitCode == 137 || status.TargetExitCode == -9
+}
+
 func finalizedBeforeEnd(status captureResult) bool {
 	if !status.CollectorFinalized || status.UnqualifiedGenerations > 0 || len(status.UnfinalizedChildPIDs) > 0 || status.DroppedRecords > 0 || status.ActivityRecords == 0 {
 		return false
 	}
-	if signalName(status.TargetSignal) == "SIGKILL" {
+	if isSIGKILL(status) {
 		return true
 	}
 	return status.FinalizeRequest != nil && status.FinalizeRequest.Complete
@@ -110,7 +114,7 @@ func targetEndNote(status captureResult) string {
 	}
 	var note string
 	switch {
-	case signalName(status.TargetSignal) == "SIGKILL" && finalizedBeforeEnd(status):
+	case isSIGKILL(status) && finalizedBeforeEnd(status):
 		note = end + " after " + all + " finalized"
 	case status.FinalizeRequest != nil && status.FinalizeRequest.Complete && finalizedBeforeEnd(status):
 		note = end + " after every running generation acknowledged the controller's finalize"
