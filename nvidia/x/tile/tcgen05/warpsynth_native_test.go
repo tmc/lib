@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // TestNativePTXAssembles assembles the emitted skeleton with ptxas for
@@ -20,7 +20,7 @@ func TestNativePTXAssembles(t *testing.T) {
 	if os.Getenv("CUDA_WARPSYNTH_NATIVE") != "1" {
 		t.Skip("CUDA_WARPSYNTH_NATIVE=1 unset; skeleton PTX not assembled")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	if _, err := cudatest.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate open without inherited gpu lock: %v", err)
 	}
 	ptxas, err := exec.LookPath("ptxas")

@@ -39,7 +39,7 @@ func checkTCGen05NativeGate(getenv func(string) string) error {
 	if getenv(tcgen05NativeEnv) != "1" {
 		return errTCGen05NativeGateClosed
 	}
-	if _, err := lock.Inherited(getenv); err != nil {
+	if _, err := cudatest.Inherited(getenv); err != nil {
 		return fmt.Errorf("tcgen05: native gate open without inherited gpu lock: %w", err)
 	}
 	return nil
@@ -256,7 +256,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	if os.Getenv(tcgen05NativeEnv) != "1" {
 		t.Skip("native qualification pending: CUDA_TCGEN05_NATIVE=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	if _, err := cudatest.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
 	nvcc, cudaVer := cudatest.NVCC(t)
@@ -1630,4 +1630,35 @@ func formatTCGen05F32List(v []float32) string {
 		parts[i] = floatLiteral(x)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// TestTCGen05NativeGateWaitsForHandover presents the lock as not yet
+// inherited for the first reads, as it is while gpu-lock hands over, and
+// requires the gate to wait for it rather than fail on the first check.
+func TestTCGen05NativeGateWaitsForHandover(t *testing.T) {
+	lockDir := filepath.Join(t.TempDir(), "gpu-lock")
+	h, err := lock.Acquire(t.Context(), lock.WithDir(lockDir), lock.WithLabel("tcgen05-native-gate-handover"))
+	if err != nil {
+		t.Fatalf("lock.Acquire: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Release() })
+	reads := 0
+	getenv := func(k string) string {
+		switch k {
+		case tcgen05NativeEnv:
+			return "1"
+		case "GPU_LOCK_HELD":
+			reads++
+			if reads <= 3 {
+				return ""
+			}
+			return strconv.Itoa(os.Getpid())
+		case "GPU_LOCKDIR":
+			return lockDir
+		}
+		return ""
+	}
+	if err := checkTCGen05NativeGate(getenv); err != nil {
+		t.Fatalf("checkTCGen05NativeGate during handover = %v, want nil", err)
+	}
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
@@ -376,7 +375,7 @@ func TestTCGen05DecodeNativeQualification(t *testing.T) {
 	if os.Getenv(tcgen05NativeEnv) != "1" {
 		t.Skip("native qualification pending: CUDA_TCGEN05_NATIVE=1 required")
 	}
-	if _, err := lock.Inherited(os.Getenv); err != nil {
+	if _, err := cudatest.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
 	nvcc, cudaVer := cudatest.NVCC(t)

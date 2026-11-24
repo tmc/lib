@@ -7,7 +7,6 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/fabric/ncclx/ncclboot"
 	"os"
 	"runtime"
@@ -47,14 +46,7 @@ func skipUnderLauncher(t *testing.T) {
 // as not inherited, so it retries briefly.
 func requireInheritedLock(t *testing.T) {
 	t.Helper()
-	var err error
-	for range 20 {
-		if _, err = lock.Inherited(os.Getenv); err == nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("native gate open without inherited gpu lock: %v", err)
+	cudatest.RequireInheritedLock(t)
 }
 
 // openRanks returns the ranks this process drives. Under nccllaunch
