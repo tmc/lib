@@ -101,6 +101,7 @@ func TestCubinChecks(t *testing.T) {
 			name:     "smembounds-dynamic-unknown",
 			args:     []string{"-checks", "smembounds", "-block", "256", "-kernel", "smem_off_by_one", plantHex},
 			wantCode: 0,
+			want:     []string{"smembounds@plant.sm_121a.cubin.hex:smem_off_by_one+0xa0:unknown"},
 		},
 		{
 			name:     "smembounds-clean",
@@ -385,5 +386,29 @@ func TestCubinChecksNativeDecodeNote(t *testing.T) {
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0].Message, "fell back to nvdisasm") || !strings.Contains(notes[0].Message, "ffffffffffffffffffffffffffffffff") {
 		t.Fatalf("sass findings for smem_ok %v, want one naming the word and the fallback", notes)
+	}
+}
+
+func TestSharedWindow(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		sm       int
+		static   int
+		dynamic  int64
+		min, max int64
+	}{
+		{"static only", 121, 3088, 0, 3088, 3088},
+		{"known dynamic after unaligned static", 121, 3088, 512, 3600, 4608},
+		{"known dynamic after aligned static", 121, 4096, 512, 4608, 4608},
+		{"dynamic only", 121, 0, 512, 1536, 1536},
+		{"earlier target uncertain prefix", 86, 256, 0, 256, 1280},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			u := &kernelUnit{sm: tt.sm, k: elfinspect.Kernel{SharedBytes: tt.static}, opts: &cubinOptions{DynSmem: tt.dynamic}}
+			min, max, ok := u.sharedWindow()
+			if !ok || min != tt.min || max != tt.max {
+				t.Fatalf("sharedWindow() = %d, %d, %t; want %d, %d, true", min, max, ok, tt.min, tt.max)
+			}
+		})
 	}
 }

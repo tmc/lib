@@ -31,8 +31,16 @@ k:
 	for _, a := range acc {
 		fmt.Println(a)
 	}
+	// If the launch may add more shared memory, the same access is
+	// undecided: it fits some of the allowed window sizes.
+	acc, err = sass.CheckSharedBounds(d.Function("k"), sass.SharedLimit{Bytes: 0x800, MaxBytes: 0x900, BlockX: 256})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(acc[0].Verdict)
 	// Output:
 	// 0x50 STS: thread 255 touches 4 bytes at window offset 0x800 or above
+	// unknown
 }
 
 func ExampleCheckBarriers() {

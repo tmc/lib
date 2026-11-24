@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -280,36 +281,42 @@ func checkAsyncWait(u *kernelUnit) {
 	}
 }
 
-// sharedLimit returns the size of the kernel's shared memory window, from
-// its start, past which every access is out of bounds.
-//
-// On sm_90 and later the window starts with the 1 KB the system reserves,
-// .nv.shared.<kernel> includes it when the kernel has static shared
-// memory, and dynamic shared memory follows the static at an alignment of
-// at most 1 KB. Earlier targets get 1 KB more, since their layout is not
-// confirmed. Without -dyn-smem the dynamic part can be as large as the
-// target's opt-in limit.
-func (u *kernelUnit) sharedLimit() (int64, bool) {
-	end := int64(u.k.SharedBytes)
-	switch {
-	case u.sm < 90:
-		end += reservedShared
-	case end == 0:
-		end = reservedShared
+// sharedWindow returns the guaranteed size and upper bound of the shared
+// address window. The deferred placement of dynamic shared memory can only
+// increase the upper bound; it cannot make extra bytes safe to access.
+func (u *kernelUnit) sharedWindow() (minBytes, maxBytes int64, ok bool) {
+	minBytes = int64(u.k.SharedBytes)
+	if u.sm >= 90 && minBytes == 0 {
+		minBytes = reservedShared
+	}
+	maxBytes = minBytes
+	if u.sm < 90 {
+		// The older targets' reserved prefix is not confirmed.
+		maxBytes += reservedShared
 	}
 	dyn := u.opts.DynSmem
+	knownDyn := dyn >= 0
 	if dyn == 0 {
-		return end, true
+		return minBytes, maxBytes, true
 	}
-	if dyn < 0 {
+	if !knownDyn {
 		dev, ok := u.device()
 		if !ok || dev.MaxSharedMemoryOptin <= 0 {
-			return 0, false
+			return 0, 0, false
 		}
 		dyn = int64(dev.MaxSharedMemoryOptin)
 	}
+	// Dynamic shared memory starts after the static portion and may be
+	// aligned up by at most 1 KiB.
 	const align = 1024
-	return (end+align-1)/align*align + dyn, true
+	maxBytes = (maxBytes + align - 1) / align * align
+	if dyn > math.MaxInt64-maxBytes {
+		return 0, 0, false
+	}
+	if knownDyn {
+		minBytes += dyn
+	}
+	return minBytes, maxBytes + dyn, true
 }
 
 // blockX returns blockDim.x when the launch fixes it, or 0, and a bound
@@ -327,13 +334,13 @@ func (u *kernelUnit) blockX() (exact, bound int) {
 }
 
 func checkSharedBounds(u *kernelUnit) {
-	limit, ok := u.sharedLimit()
+	minBytes, maxBytes, ok := u.sharedWindow()
 	if !ok {
 		u.unknownf("smembounds", -1, "no shared memory limit for target sm_%d", u.sm)
 		return
 	}
 	exact, bound := u.blockX()
-	acc, err := cudasass.CheckSharedBounds(u.fn, cudasass.SharedLimit{Bytes: limit, BlockX: exact, MaxBlockX: bound})
+	acc, err := cudasass.CheckSharedBounds(u.fn, cudasass.SharedLimit{Bytes: minBytes, MaxBytes: maxBytes, BlockX: exact, MaxBlockX: bound})
 	if err != nil {
 		u.unknownf("smembounds", -1, "%v", err)
 		return
@@ -343,7 +350,7 @@ func checkSharedBounds(u *kernelUnit) {
 		switch a.Verdict {
 		case cudasass.SharedOutOfBounds:
 			u.errorf("smembounds", int64(a.Address), "%s by threadIdx.x=%d touches %d bytes at shared offset %#x or above, past the %#x bytes the launch has",
-				a.Opcode, a.Thread, a.Width, a.Offset, limit)
+				a.Opcode, a.Thread, a.Width, a.Offset, maxBytes)
 		case cudasass.SharedUnknown:
 			undecided = append(undecided, a)
 		}

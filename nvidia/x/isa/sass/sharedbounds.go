@@ -7,12 +7,16 @@ import (
 
 // A SharedLimit bounds the shared memory window of one CTA.
 type SharedLimit struct {
-	// Bytes is the size of the window a launch allocates, counted from
-	// its start: every byte at or past it is out of bounds. On sm_90 and
+	// Bytes is the minimum size of the window a launch allocates, counted
+	// from its start. On sm_90 and
 	// later the window starts with 1 KB the system reserves, which
 	// .nv.shared.<kernel> includes, and the kernel's static and then
 	// dynamic shared memory follow it.
 	Bytes int64
+
+	// MaxBytes is the maximum size of the window. Zero means the size
+	// is exactly Bytes.
+	MaxBytes int64
 
 	// BlockX is blockDim.x when the launch fixes it, as EIATTR_REQNTID
 	// or a known launch does, or 0. A thread with threadIdx.x = BlockX-1
@@ -158,7 +162,7 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 // threadIdx.x below blockDim.x, stays in [0, lim.Bytes). Threads that
 // definitely exit at a dominating EXIT are excluded. It is out of
 // bounds only if a thread that exists in every launch the limit allows
-// runs it and starts at or past lim.Bytes - width: its block is on every
+// runs it and touches a byte at or past the maximum window size: its block is on every
 // path from the entry to an exit, nothing earlier in the block can leave,
 // and the instruction is unguarded or its guard is an ISETP of the block
 // that holds for that thread. A thread can still fail to reach it by
@@ -176,6 +180,13 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 	if fn == nil {
 		return nil, fmt.Errorf("check shared bounds: nil function")
+	}
+	maxBytes := lim.MaxBytes
+	if maxBytes == 0 {
+		maxBytes = lim.Bytes
+	}
+	if lim.Bytes < 0 || maxBytes < lim.Bytes {
+		return nil, fmt.Errorf("check shared bounds: invalid window size range [%d, %d]", lim.Bytes, maxBytes)
 	}
 	g, err := NewCFG(fn)
 	if err != nil {
@@ -292,7 +303,12 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 				a.Verdict = SharedInBounds
 				return
 			}
-			a.Reason = fmt.Sprintf("window offsets [%#x, %#x) reach outside [0, %#x)", lo, hi+int64(w), lim.Bytes)
+			if maxBytes == lim.Bytes {
+				a.Reason = fmt.Sprintf("window offsets [%#x, %#x) reach outside [0, %#x)", lo, hi+int64(w), lim.Bytes)
+			} else {
+				a.Reason = fmt.Sprintf("window offsets [%#x, %#x) reach outside guaranteed size %#x (upper bound %#x)",
+					lo, hi+int64(w), lim.Bytes, maxBytes)
+			}
 			if !all || !lanes || !f.reaches(b, i) {
 				a.Reason += ", but the access is not shown to run in every thread"
 				return
@@ -304,7 +320,7 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 			for t := exist; t >= 0; t-- {
 				l, h, ok := bounds(t)
-				if !ok || l+int64(w) <= lim.Bytes || h >= top {
+				if !ok || l+int64(w) <= maxBytes || h >= top {
 					continue
 				}
 				if run, ok := cond.eval(t); ok && run {

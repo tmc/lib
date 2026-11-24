@@ -335,3 +335,37 @@ func TestCheckSharedBoundsThread(t *testing.T) {
 		t.Errorf("got %+v, want thread 1023 at %#x", a, 0x400+4*1023)
 	}
 }
+
+func TestCheckSharedBoundsWindowRange(t *testing.T) {
+	// Three four-byte stores end at the guaranteed boundary, at the
+	// possible boundary, and beyond every allowed window, respectively.
+	d, err := sass.ParseString(`
+	.section	.text.k,"ax",@progbits
+k:
+.text.k:
+        /*0000*/                   STS [RZ+0x7fc], R1 ;
+        /*0010*/                   STS [RZ+0x8fc], R1 ;
+        /*0020*/                   STS [RZ+0x900], R1 ;
+        /*0030*/                   EXIT ;
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := d.Function("k")
+	got, err := sass.CheckSharedBounds(fn, sass.SharedLimit{Bytes: 0x800, MaxBytes: 0x900})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []sass.SharedVerdict{sass.SharedInBounds, sass.SharedUnknown, sass.SharedOutOfBounds}
+	if len(got) != len(want) {
+		t.Fatalf("accesses = %v, want %d", got, len(want))
+	}
+	for i, a := range got {
+		if a.Verdict != want[i] {
+			t.Errorf("access %s; want %s", a, want[i])
+		}
+	}
+	if _, err := sass.CheckSharedBounds(fn, sass.SharedLimit{Bytes: 0x900, MaxBytes: 0x800}); err == nil {
+		t.Error("inverted window range accepted")
+	}
+}
