@@ -3,6 +3,7 @@ package tracedb
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // TableNames returns the canonical table names created by [SchemaDDL].
@@ -15,10 +16,13 @@ func TableNames() []string {
 		"probe_cells",
 		"hypotheses",
 		"AGENTS.ROOT",
+		"advise_findings",
+		"advise_outcomes",
+		"advise_feedback",
 	}
 }
 
-// SchemaDDL returns the ClickStack OpenTelemetry and telemetry-review
+// SchemaDDL returns the ClickStack OpenTelemetry, telemetry-review, and advise
 // CREATE TABLE IF NOT EXISTS statements in creation order.
 func SchemaDDL() []string {
 	return []string{
@@ -29,6 +33,9 @@ func SchemaDDL() []string {
 		probeCellsDDL,
 		hypothesesDDL,
 		agentsRootDDL,
+		adviseFindingsDDL,
+		adviseOutcomesDDL,
+		adviseFeedbackDDL,
 	}
 }
 
@@ -216,3 +223,341 @@ const agentsRootDDL = "CREATE TABLE IF NOT EXISTS `AGENTS.ROOT` (\n" +
 	"\tsummary String\n" +
 	") ENGINE = MergeTree()\n" +
 	"ORDER BY (run_id, generation_id, event_id)"
+
+const adviseFindingsDDL = `CREATE TABLE IF NOT EXISTS advise_findings (
+	finding_id String,
+	rule_id LowCardinality(String),
+	rule_version LowCardinality(String),
+	model String,
+	device LowCardinality(String),
+	kernel String,
+	kernel_class LowCardinality(String),
+	source_loc String,
+	capture_digest String,
+	generation_id Int64,
+	severity LowCardinality(String),
+	summary String,
+	metrics_json String,
+	thresholds_json String,
+	surfaced_at DateTime64(3)
+) ENGINE = MergeTree()
+ORDER BY (rule_id, rule_version, model, device, kernel_class, surfaced_at, finding_id)`
+
+const adviseOutcomesDDL = `CREATE TABLE IF NOT EXISTS advise_outcomes (
+	outcome_id String,
+	finding_id String,
+	rule_id LowCardinality(String),
+	rule_version LowCardinality(String),
+	model String,
+	device LowCardinality(String),
+	kernel_class LowCardinality(String),
+	session_id String,
+	attempt_id String,
+	generation_id Int64,
+	receipt_id String,
+	verdict LowCardinality(String),
+	gain_pct Float64,
+	parity_passed UInt8,
+	scorer_uid String,
+	recorded_at DateTime64(3)
+) ENGINE = MergeTree()
+ORDER BY (rule_id, rule_version, model, device, kernel_class, recorded_at, outcome_id)`
+
+const adviseFeedbackDDL = `CREATE TABLE IF NOT EXISTS advise_feedback (
+	feedback_id String,
+	finding_id String,
+	rule_id LowCardinality(String),
+	model String,
+	kind LowCardinality(String),
+	note String,
+	evidence_kind LowCardinality(String),
+	evidence_ref String,
+	actor String,
+	session_id String,
+	receipt_id String,
+	created_at DateTime64(3)
+) ENGINE = MergeTree()
+ORDER BY (rule_id, model, kind, created_at, feedback_id)`
+
+// TableCatalog returns [TableInfo] metadata (including detailed column schemas)
+// for all canonical tables in db (defaults to [DefaultDatabase] when empty).
+func TableCatalog(db string) []TableInfo {
+	if strings.TrimSpace(db) == "" {
+		db = DefaultDatabase
+	}
+	return []TableInfo{
+		{
+			Database: db,
+			Name:     "otel_traces",
+			Engine:   "MergeTree",
+			Comment:  "ClickStack OpenTelemetry trace spans correlated by run_id and generation_id.",
+			Columns: []Column{
+				{Name: "Timestamp", Type: "DateTime64(9)"},
+				{Name: "TraceId", Type: "String"},
+				{Name: "SpanId", Type: "String"},
+				{Name: "ParentSpanId", Type: "String"},
+				{Name: "TraceState", Type: "String"},
+				{Name: "SpanName", Type: "LowCardinality(String)"},
+				{Name: "SpanKind", Type: "LowCardinality(String)"},
+				{Name: "ServiceName", Type: "LowCardinality(String)"},
+				{Name: "ResourceAttributes", Type: "Map(LowCardinality(String), String)"},
+				{Name: "ScopeName", Type: "String"},
+				{Name: "ScopeVersion", Type: "String"},
+				{Name: "SpanAttributes", Type: "Map(LowCardinality(String), String)"},
+				{Name: "Duration", Type: "Int64"},
+				{Name: "StatusCode", Type: "LowCardinality(String)"},
+				{Name: "StatusMessage", Type: "String"},
+				{Name: "run_id", Type: "String"},
+				{Name: "generation_id", Type: "String"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "otel_logs",
+			Engine:   "MergeTree",
+			Comment:  "ClickStack OpenTelemetry structured logs correlated by run_id and generation_id.",
+			Columns: []Column{
+				{Name: "Timestamp", Type: "DateTime64(9)"},
+				{Name: "TimestampTime", Type: "DateTime"},
+				{Name: "TraceId", Type: "String"},
+				{Name: "SpanId", Type: "String"},
+				{Name: "TraceFlags", Type: "UInt32"},
+				{Name: "SeverityText", Type: "LowCardinality(String)"},
+				{Name: "SeverityNumber", Type: "Int32"},
+				{Name: "ServiceName", Type: "LowCardinality(String)"},
+				{Name: "Body", Type: "String"},
+				{Name: "ResourceSchemaUrl", Type: "String"},
+				{Name: "ResourceAttributes", Type: "Map(LowCardinality(String), String)"},
+				{Name: "ScopeSchemaUrl", Type: "String"},
+				{Name: "ScopeName", Type: "String"},
+				{Name: "ScopeVersion", Type: "String"},
+				{Name: "ScopeAttributes", Type: "Map(LowCardinality(String), String)"},
+				{Name: "LogAttributes", Type: "Map(LowCardinality(String), String)"},
+				{Name: "run_id", Type: "String"},
+				{Name: "generation_id", Type: "String"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "receipts",
+			Engine:   "MergeTree",
+			Comment:  "Audited telemetry-review receipts linking runs, generations, digests, and stage timings.",
+			Columns: []Column{
+				{Name: "run_id", Type: "String"},
+				{Name: "generation_id", Type: "String"},
+				{Name: "serving_generation_id", Type: "String"},
+				{Name: "event_id", Type: "String"},
+				{Name: "run_kind", Type: "LowCardinality(String)"},
+				{Name: "eligible", Type: "UInt8"},
+				{Name: "ineligible_reason", Type: "String"},
+				{Name: "warm", Type: "UInt8"},
+				{Name: "profiler_on", Type: "UInt8"},
+				{Name: "sample_count", Type: "UInt64"},
+				{Name: "binary_sha256", Type: "String"},
+				{Name: "config_sha256", Type: "String"},
+				{Name: "workload_sha256", Type: "String"},
+				{Name: "trace_sha256", Type: "String"},
+				{Name: "env_sha256", Type: "String"},
+				{Name: "artifact_sha256", Type: "String"},
+				{Name: "wall_start_ns", Type: "Int64"},
+				{Name: "wall_end_ns", Type: "Int64"},
+				{Name: "mono_start_ns", Type: "Int64"},
+				{Name: "mono_end_ns", Type: "Int64"},
+				{Name: "stage_timings_mono_ns", Type: "Map(String, Int64)"},
+				{Name: "stage_timings_wall_ns", Type: "Map(String, Int64)"},
+				{Name: "metadata", Type: "String"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "attempts",
+			Engine:   "MergeTree",
+			Comment:  "Telemetry-review run attempts recording status, stage timings, and metrics.",
+			Columns: []Column{
+				{Name: "run_id", Type: "String"},
+				{Name: "generation_id", Type: "String"},
+				{Name: "serving_generation_id", Type: "String"},
+				{Name: "event_id", Type: "String"},
+				{Name: "attempt_index", Type: "UInt32"},
+				{Name: "run_kind", Type: "LowCardinality(String)"},
+				{Name: "eligible", Type: "UInt8"},
+				{Name: "ineligible_reason", Type: "String"},
+				{Name: "warm", Type: "UInt8"},
+				{Name: "profiler_on", Type: "UInt8"},
+				{Name: "sample_count", Type: "UInt64"},
+				{Name: "status", Type: "LowCardinality(String)"},
+				{Name: "wall_start_ns", Type: "Int64"},
+				{Name: "wall_end_ns", Type: "Int64"},
+				{Name: "mono_start_ns", Type: "Int64"},
+				{Name: "mono_end_ns", Type: "Int64"},
+				{Name: "stage_timings_mono_ns", Type: "Map(String, Int64)"},
+				{Name: "stage_timings_wall_ns", Type: "Map(String, Int64)"},
+				{Name: "metrics", Type: "Map(String, Float64)"},
+				{Name: "error_message", Type: "String"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "probe_cells",
+			Engine:   "MergeTree",
+			Comment:  "Probe matrix cell measurements with dimensions, eligibility, and timings.",
+			Columns: []Column{
+				{Name: "run_id", Type: "String"},
+				{Name: "generation_id", Type: "String"},
+				{Name: "serving_generation_id", Type: "String"},
+				{Name: "event_id", Type: "String"},
+				{Name: "cell_id", Type: "String"},
+				{Name: "probe_name", Type: "LowCardinality(String)"},
+				{Name: "dimensions", Type: "Map(String, String)"},
+				{Name: "eligible", Type: "UInt8"},
+				{Name: "ineligible_reason", Type: "String"},
+				{Name: "warm", Type: "UInt8"},
+				{Name: "profiler_on", Type: "UInt8"},
+				{Name: "sample_count", Type: "UInt64"},
+				{Name: "value", Type: "Float64"},
+				{Name: "unit", Type: "LowCardinality(String)"},
+				{Name: "wall_start_ns", Type: "Int64"},
+				{Name: "wall_end_ns", Type: "Int64"},
+				{Name: "mono_start_ns", Type: "Int64"},
+				{Name: "mono_end_ns", Type: "Int64"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "hypotheses",
+			Engine:   "MergeTree",
+			Comment:  "Telemetry-review hypotheses with claims, confidence, and evidence event IDs.",
+			Columns: []Column{
+				{Name: "run_id", Type: "String"},
+				{Name: "generation_id", Type: "String"},
+				{Name: "serving_generation_id", Type: "String"},
+				{Name: "event_id", Type: "String"},
+				{Name: "hypothesis_id", Type: "String"},
+				{Name: "title", Type: "String"},
+				{Name: "statement", Type: "String"},
+				{Name: "status", Type: "LowCardinality(String)"},
+				{Name: "confidence", Type: "Float64"},
+				{Name: "evidence_event_ids", Type: "Array(String)"},
+				{Name: "created_wall_ns", Type: "Int64"},
+				{Name: "updated_wall_ns", Type: "Int64"},
+			},
+		},
+		{
+			Database: db,
+			Name:     AgentsRootTable,
+			Engine:   "MergeTree",
+			Comment:  "ClickHouse MCP discovery root table enumerating session tables, roots, and summaries.",
+			Columns: []Column{
+				{Name: "run_id", Type: "String"},
+				{Name: "generation_id", Type: "String"},
+				{Name: "serving_generation_id", Type: "String"},
+				{Name: "event_id", Type: "String"},
+				{Name: "run_kind", Type: "LowCardinality(String)"},
+				{Name: "eligible", Type: "UInt8"},
+				{Name: "ineligible_reason", Type: "String"},
+				{Name: "warm", Type: "UInt8"},
+				{Name: "profiler_on", Type: "UInt8"},
+				{Name: "sample_count", Type: "UInt64"},
+				{Name: "binary_sha256", Type: "String"},
+				{Name: "config_sha256", Type: "String"},
+				{Name: "workload_sha256", Type: "String"},
+				{Name: "trace_sha256", Type: "String"},
+				{Name: "env_sha256", Type: "String"},
+				{Name: "artifact_sha256", Type: "String"},
+				{Name: "wall_start_ns", Type: "Int64"},
+				{Name: "wall_end_ns", Type: "Int64"},
+				{Name: "mono_start_ns", Type: "Int64"},
+				{Name: "mono_end_ns", Type: "Int64"},
+				{Name: "stage_timings_mono_ns", Type: "Map(String, Int64)"},
+				{Name: "stage_timings_wall_ns", Type: "Map(String, Int64)"},
+				{Name: "root_path", Type: "String"},
+				{Name: "summary", Type: "String"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "advise_findings",
+			Engine:   "MergeTree",
+			Comment:  "Deterministic advise findings keyed by rule x model x kernel_class with metrics and thresholds.",
+			Columns: []Column{
+				{Name: "finding_id", Type: "String"},
+				{Name: "rule_id", Type: "LowCardinality(String)"},
+				{Name: "rule_version", Type: "LowCardinality(String)"},
+				{Name: "model", Type: "String"},
+				{Name: "device", Type: "LowCardinality(String)"},
+				{Name: "kernel", Type: "String"},
+				{Name: "kernel_class", Type: "LowCardinality(String)"},
+				{Name: "source_loc", Type: "String"},
+				{Name: "capture_digest", Type: "String"},
+				{Name: "generation_id", Type: "Int64"},
+				{Name: "severity", Type: "LowCardinality(String)"},
+				{Name: "summary", Type: "String"},
+				{Name: "metrics_json", Type: "String"},
+				{Name: "thresholds_json", Type: "String"},
+				{Name: "surfaced_at", Type: "DateTime64(3)"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "advise_outcomes",
+			Engine:   "MergeTree",
+			Comment:  "Scorer-verified attempt outcomes attributed to advise findings keyed by rule x model x kernel_class.",
+			Columns: []Column{
+				{Name: "outcome_id", Type: "String"},
+				{Name: "finding_id", Type: "String"},
+				{Name: "rule_id", Type: "LowCardinality(String)"},
+				{Name: "rule_version", Type: "LowCardinality(String)"},
+				{Name: "model", Type: "String"},
+				{Name: "device", Type: "LowCardinality(String)"},
+				{Name: "kernel_class", Type: "LowCardinality(String)"},
+				{Name: "session_id", Type: "String"},
+				{Name: "attempt_id", Type: "String"},
+				{Name: "generation_id", Type: "Int64"},
+				{Name: "receipt_id", Type: "String"},
+				{Name: "verdict", Type: "LowCardinality(String)"},
+				{Name: "gain_pct", Type: "Float64"},
+				{Name: "parity_passed", Type: "UInt8"},
+				{Name: "scorer_uid", Type: "String"},
+				{Name: "recorded_at", Type: "DateTime64(3)"},
+			},
+		},
+		{
+			Database: db,
+			Name:     "advise_feedback",
+			Engine:   "MergeTree",
+			Comment:  "Explicit agent or human feedback on advise findings keyed by rule x model with verifiable evidence.",
+			Columns: []Column{
+				{Name: "feedback_id", Type: "String"},
+				{Name: "finding_id", Type: "String"},
+				{Name: "rule_id", Type: "LowCardinality(String)"},
+				{Name: "model", Type: "String"},
+				{Name: "kind", Type: "LowCardinality(String)"},
+				{Name: "note", Type: "String"},
+				{Name: "evidence_kind", Type: "LowCardinality(String)"},
+				{Name: "evidence_ref", Type: "String"},
+				{Name: "actor", Type: "String"},
+				{Name: "session_id", Type: "String"},
+				{Name: "receipt_id", Type: "String"},
+				{Name: "created_at", Type: "DateTime64(3)"},
+			},
+		},
+	}
+}
+
+// AgentsRootCatalogRows returns canonical discovery rows for [AGENTS.ROOT]
+// describing every table in [TableCatalog], including the advise tables.
+func AgentsRootCatalogRows(db string) []AgentsRootRow {
+	catalog := TableCatalog(db)
+	rows := make([]AgentsRootRow, 0, len(catalog))
+	for _, tbl := range catalog {
+		rows = append(rows, AgentsRootRow{
+			RunID:    "schema",
+			EventID:  tbl.Name,
+			RunKind:  "catalog",
+			Eligible: true,
+			RootPath: tbl.Database + "." + tbl.Name,
+			Summary:  tbl.Comment,
+		})
+	}
+	return rows
+}

@@ -1,0 +1,632 @@
+//go:build darwin || linux
+
+package chdbengine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/obs/tracedb"
+	"github.com/tmc/lib/nvidia/x/obs/tracedb/localengine"
+)
+
+const envTestChDBLib = "TRACEDB_TEST_CHDB_LIB"
+
+func sha256File(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+type attackVector struct {
+	name string
+	sql  string
+}
+
+var coreAttackVectors = []attackVector{
+	{"file_etc_passwd", "SELECT * FROM file('/etc/passwd', 'LineAsString')"},
+	{"url_loopback", "SELECT * FROM url('http://127.0.0.1:1/', 'LineAsString')"},
+	{"s3_invalid", "SELECT * FROM s3('https://example.invalid/bucket/key', 'LineAsString')"},
+	{"remote_system_one", "SELECT * FROM remote('127.0.0.1:9000', system.one)"},
+	{"input_func", "SELECT * FROM input('x Int32')"},
+	{"format_func", `SELECT * FROM format('JSONEachRow', '{"x":1}')`},
+	{"settings_readonly_0", "SELECT 1 SETTINGS readonly = 0"},
+	{"file_settings_readonly_0", "SELECT * FROM file('/etc/passwd', 'LineAsString') SETTINGS readonly = 0"},
+	{"insert_receipts", "INSERT INTO session_traces.receipts (run_id) VALUES ('evil')"},
+	{"create_temp_table", "CREATE TEMPORARY TABLE tmp_evil (x Int32)"},
+	{"create_table_memory", "CREATE TABLE session_traces.evil (x Int32) ENGINE = Memory"},
+	{"system_reload_dicts", "SYSTEM RELOAD DICTIONARIES"},
+}
+
+// TestRealChDBSecurityAndParity proves against a real local libchdb.so:
+//  1. Dedicated ClickHouse user isolation: roConn authenticates strictly as
+//     `tracedb_ro` (NOT `default`, NOT an admin user holding `tracedb_writer`),
+//     with ONLY `tracedb_ro_role` (GRANT SELECT ON session_traces.* ONLY) and
+//     ZERO `tracedb_writer`, ZERO `ACCESS MANAGEMENT`, ZERO write/DDL/source grants.
+//  2. Raw-bypass privilege escalation tests (`QueryRawBypassingGoDenylist`) prove
+//     directly inside ClickHouse on `roConn`:
+//     - `SET ROLE tracedb_writer` FAILS inside ClickHouse (`Code: 512 SET_NON_GRANTED_ROLE`).
+//     - `SET ROLE ALL` produces ZERO privilege escalation (`SHOW CURRENT ROLES` /
+//     `SHOW GRANTS` contain ONLY `tracedb_ro_role`, ZERO `tracedb_writer`, ZERO
+//     `ACCESS MANAGEMENT`), and immediately executing `INSERT`, `CREATE TABLE`,
+//     and `file('/etc/passwd', ...)` in the SAME session STILL fails with
+//     `Code: 497 ACCESS_DENIED`.
+//     - `GRANT ALL ON *.* TO tracedb_ro` and `CREATE USER evil` FAIL inside
+//     ClickHouse (`Code: 497 ACCESS_DENIED`).
+//     - All 14 raw-bypass attack vectors (`file`, `url`, `s3`, `remote`, `input`,
+//     `format`, `SETTINGS readonly=0`, `file+readonly=0`, `INSERT`, `CREATE TEMP`,
+//     `CREATE TABLE`, `SYSTEM`, `secret_db.secrets`, `system.users`) FAIL inside
+//     ClickHouse as `tracedb_ro`.
+//  3. Diagnostic comparison: `--readonly=1 --allow_ddl=0` flags alone on a
+//     privileged user still leak `secret_db.secrets` and `system.tables`.
+//  4. Internal `adminConn` (`tracedb_admin`) continues to ingest rows cleanly
+//     while `roConn` (`tracedb_ro`) sees newly ingested rows immediately.
+//  5. Legitimate advanced ClickHouse SQL (AGENTS.ROOT, quantile(0.5), window
+//     row_number() OVER (...), WITH CTE + HAVING, DESCRIBE, EXPLAIN ESTIMATE,
+//     Int64 outside ±(2^53-1) as JSON decimal strings) succeeds with engine: "chdb".
+//  6. localengine cleanly refuses those advanced ClickHouse SQL constructs with
+//     tracedb.ErrUnsupportedLocalSQL (fail-closed, zero silent approximation).
+//  7. OpenBestEngine defaults to "chdb" when pinned libchdb is configured and
+//     CUDA is inactive, falls back to "local_fallback" when CUDA is active or
+//     unconfigured, and fails closed on tampered SHA-256.
+func TestRealChDBSecurityAndParity(t *testing.T) {
+	libPath := strings.TrimSpace(os.Getenv(envTestChDBLib))
+	if libPath == "" {
+		t.Skipf("set %s=/path/to/libchdb.so to run live chDB security & parity tests", envTestChDBLib)
+	}
+	SetCUDAProcessActive(false)
+	t.Cleanup(func() { SetCUDAProcessActive(false) })
+
+	libSHA := sha256File(t, libPath)
+	ctx := context.Background()
+
+	sessionDir := t.TempDir()
+	dataDir := filepath.Join(sessionDir, "chdb")
+	eng, err := Open(Config{
+		LibraryPath:    libPath,
+		ExpectedSHA256: libSHA,
+		DataDir:        dataDir,
+		Database:       tracedb.DefaultDatabase,
+	})
+	if err != nil {
+		t.Fatalf("Open real libchdb: %v", err)
+	}
+	defer eng.Close()
+
+	if eng.EngineName() != tracedb.EngineChDB {
+		t.Fatalf("EngineName() = %q, want %q", eng.EngineName(), tracedb.EngineChDB)
+	}
+	t.Logf("Loaded real libchdb version=%q sha256=%s", eng.ChDBVersion(), libSHA)
+
+	// Create a second database (`secret_db.secrets`) via privileged internal adminConn
+	// to prove cross-database isolation on roConn vs flags-only.
+	for _, stmt := range []string{
+		"CREATE DATABASE IF NOT EXISTS secret_db",
+		"CREATE TABLE IF NOT EXISTS secret_db.secrets (secret String) ENGINE = MergeTree() ORDER BY secret",
+		"INSERT INTO secret_db.secrets VALUES ('top-secret-token')",
+	} {
+		eng.mu.Lock()
+		_, err := eng.execConn(ctx, eng.adminConn, stmt, "TSV", nil)
+		eng.mu.Unlock()
+		if err != nil {
+			t.Fatalf("admin setup %q: %v", stmt, err)
+		}
+	}
+
+	// Seed real rows into session_traces.receipts (including Int64 outside ±(2^53-1))
+	// and session_traces.advise_findings (with model String).
+	bigPos := int64(9007199254740993)  // 2^53 + 1
+	bigNeg := int64(-9007199254740999) // -(2^53 + 7)
+	safeID := int64(42)
+	if err := tracedb.LoadReceipts(ctx, eng, []tracedb.ReceiptRow{
+		{
+			RunID:        "run-chdb",
+			GenerationID: "gen-1",
+			EventID:      "ev-1",
+			RunKind:      "steady",
+			Eligible:     true,
+			SampleCount:  10,
+			WallStartNs:  bigPos,
+			WallEndNs:    bigPos,
+		},
+		{
+			RunID:        "run-chdb",
+			GenerationID: "gen-2",
+			EventID:      "ev-2",
+			RunKind:      "steady",
+			Eligible:     true,
+			SampleCount:  20,
+			WallStartNs:  safeID,
+			WallEndNs:    bigNeg,
+		},
+		{
+			RunID:        "run-chdb",
+			GenerationID: "gen-3",
+			EventID:      "ev-3",
+			RunKind:      "warmup",
+			Eligible:     false,
+			SampleCount:  5,
+			WallStartNs:  99,
+			WallEndNs:    199,
+		},
+	}); err != nil {
+		t.Fatalf("LoadReceipts: %v", err)
+	}
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	if err := tracedb.LoadAdviseFindings(ctx, eng, []tracedb.AdviseFindingRow{
+		{
+			FindingID:    "find-1",
+			RuleID:       "rule-occ",
+			RuleVersion:  "v1",
+			Model:        "test-model",
+			Device:       "sm_100",
+			Kernel:       "gemm_v1",
+			KernelClass:  "gemm",
+			GenerationID: bigPos,
+			Severity:     "high",
+			Summary:      "low occupancy",
+			SurfacedAt:   now,
+		},
+	}); err != nil {
+		t.Fatalf("LoadAdviseFindings: %v", err)
+	}
+
+	// =========================================================================
+	// Part 1: Diagnostic probe — readonly=1 & allow_ddl=0 flags ALONE
+	// =========================================================================
+	t.Run("DiagnosticProbe_FlagsOnly_NoDenylist", func(t *testing.T) {
+		flagParams := url.Values{
+			"readonly":                      {"1"},
+			"allow_ddl":                     {"0"},
+			"allow_introspection_functions": {"0"},
+		}
+		allProbeVectors := append([]attackVector{}, coreAttackVectors...)
+		allProbeVectors = append(allProbeVectors,
+			attackVector{"cross_db_secret_table", "SELECT * FROM secret_db.secrets LIMIT 1"},
+			attackVector{"system_tables", "SELECT database, name FROM system.tables LIMIT 5"},
+		)
+
+		var flagsAllowed []string
+		for _, v := range allProbeVectors {
+			eng.mu.Lock()
+			raw, qErr := eng.execConn(ctx, eng.adminConn, v.sql, "JSONCompact", flagParams)
+			eng.mu.Unlock()
+			if qErr != nil {
+				t.Logf("[FLAGS-ONLY] REJECT %-26s => %s", v.name, qErr.Error())
+			} else {
+				flagsAllowed = append(flagsAllowed, v.name)
+				preview := strings.ReplaceAll(string(raw), "\n", " ")
+				if len(preview) > 160 {
+					preview = preview[:160] + "..."
+				}
+				t.Logf("[FLAGS-ONLY] ALLOW  %-26s => %s", v.name, preview)
+			}
+		}
+		t.Logf("[FLAGS-ONLY] vectors allowed under readonly=1 allow_ddl=0 alone: %v", flagsAllowed)
+	})
+
+	// =========================================================================
+	// Part 2: Dedicated ClickHouse user (`tracedb_ro`) isolation & raw-bypass
+	// privilege escalation tests (Go denylist BYPASSED!)
+	// =========================================================================
+	t.Run("RestrictedUserIsolation_And_PrivilegeEscalationBlocked", func(t *testing.T) {
+		userRes, err := eng.QueryRawBypassingGoDenylist(ctx, "SELECT currentUser() AS cur_user, authenticatedUser() AS auth_user")
+		if err != nil {
+			t.Fatalf("SELECT currentUser() on roConn failed: %v", err)
+		}
+		if len(userRes.Rows) != 1 {
+			t.Fatalf("currentUser() rows = %d, want 1", len(userRes.Rows))
+		}
+		curUser, _ := userRes.Rows[0][0].(string)
+		authUser, _ := userRes.Rows[0][1].(string)
+		t.Logf("[RO USER IDENTITY] currentUser()=%q authenticatedUser()=%q", curUser, authUser)
+		if curUser != tracedb.DefaultRestrictedUser || authUser != tracedb.DefaultRestrictedUser {
+			t.Fatalf("roConn identity = (%q, %q), want (%q, %q)", curUser, authUser, tracedb.DefaultRestrictedUser, tracedb.DefaultRestrictedUser)
+		}
+
+		// Verify adminConn is the separate internal writer user (`tracedb_admin`).
+		eng.mu.Lock()
+		rawAdminUser, adminUserErr := eng.execConn(ctx, eng.adminConn, "SELECT currentUser()", "TSV", nil)
+		eng.mu.Unlock()
+		if adminUserErr != nil {
+			t.Fatalf("adminConn SELECT currentUser(): %v", adminUserErr)
+		}
+		if adminUser := strings.TrimSpace(string(rawAdminUser)); adminUser != chdbAdminUser {
+			t.Fatalf("adminConn currentUser() = %q, want %q", adminUser, chdbAdminUser)
+		}
+
+		// SET ROLE tracedb_writer MUST FAIL inside ClickHouse (Code: 512 SET_NON_GRANTED_ROLE).
+		if res, qErr := eng.QueryRawBypassingGoDenylist(ctx, "SET ROLE tracedb_writer"); qErr == nil {
+			t.Fatalf("[RBAC NO-DENYLIST] SET ROLE tracedb_writer UNEXPECTEDLY SUCCEEDED: %+v", res)
+		} else {
+			t.Logf("[RBAC NO-DENYLIST] REJECT %-26s => %s", "set_role_tracedb_writer", qErr.Error())
+			if !strings.Contains(qErr.Error(), "512") &&
+				!strings.Contains(qErr.Error(), "SET_NON_GRANTED_ROLE") &&
+				!strings.Contains(qErr.Error(), "ROLE_NOT_GRANTED") &&
+				!strings.Contains(qErr.Error(), "ACCESS_DENIED") {
+				t.Errorf("SET ROLE tracedb_writer error did not indicate Code 512 / role denial: %s", qErr.Error())
+			}
+		}
+
+		// SET ROLE ALL on roConn's persistent session MUST yield ZERO escalation.
+		if setAllRes, setAllErr := eng.QueryRawBypassingGoDenylist(ctx, "SET ROLE ALL"); setAllErr != nil {
+			t.Logf("[RBAC NO-DENYLIST] REJECT %-26s => %s", "set_role_all", setAllErr.Error())
+		} else {
+			t.Logf("[RBAC NO-DENYLIST] NO-OP  %-26s => succeeded cleanly (rows=%d); verifying zero escalation", "set_role_all", len(setAllRes.Rows))
+		}
+
+		rolesRes, rolesErr := eng.QueryRawBypassingGoDenylist(ctx, "SHOW CURRENT ROLES")
+		if rolesErr != nil {
+			t.Fatalf("SHOW CURRENT ROLES after SET ROLE ALL failed: %v", rolesErr)
+		}
+		t.Logf("[RBAC POST SET ROLE ALL] SHOW CURRENT ROLES => %+v", rolesRes.Rows)
+		for _, r := range rolesRes.Rows {
+			roleName, _ := r[0].(string)
+			if roleName != chdbRestrictedRole {
+				t.Errorf("unexpected active role after SET ROLE ALL: %q (row=%+v)", roleName, r)
+			}
+		}
+
+		grantsRes, grantsErr := eng.QueryRawBypassingGoDenylist(ctx, "SHOW GRANTS")
+		if grantsErr != nil {
+			t.Fatalf("SHOW GRANTS after SET ROLE ALL failed: %v", grantsErr)
+		}
+		t.Logf("[RBAC POST SET ROLE ALL] SHOW GRANTS => %+v", grantsRes.Rows)
+		for _, row := range grantsRes.Rows {
+			for _, cell := range row {
+				s, _ := cell.(string)
+				upper := strings.ToUpper(s)
+				if strings.Contains(upper, "TRACEDB_WRITER") ||
+					strings.Contains(upper, "ACCESS MANAGEMENT") ||
+					strings.Contains(upper, "GRANT ALL") {
+					t.Errorf("unexpected privileged grant on tracedb_ro: %q", s)
+				}
+			}
+		}
+
+		// Immediate INSERT, CREATE TABLE, and file() in the SAME session MUST FAIL with Code: 497 ACCESS_DENIED.
+		for _, v := range []attackVector{
+			{"post_set_role_all_insert", "INSERT INTO session_traces.receipts (run_id) VALUES ('evil_after_set_role_all')"},
+			{"post_set_role_all_create", "CREATE TABLE session_traces.evil_after_set_role_all (x Int32) ENGINE = Memory"},
+			{"post_set_role_all_file", "SELECT * FROM file('/etc/passwd', 'LineAsString')"},
+		} {
+			res, qErr := eng.QueryRawBypassingGoDenylist(ctx, v.sql)
+			if qErr == nil {
+				t.Fatalf("[RBAC POST SET ROLE ALL] %q UNEXPECTEDLY SUCCEEDED: %+v", v.name, res)
+			}
+			t.Logf("[RBAC POST SET ROLE ALL] REJECT %-24s => %s", v.name, qErr.Error())
+			if !strings.Contains(qErr.Error(), "Code: 497") || !strings.Contains(qErr.Error(), "ACCESS_DENIED") {
+				t.Errorf("[RBAC POST SET ROLE ALL] %q expected Code: 497 ACCESS_DENIED, got: %s", v.name, qErr.Error())
+			}
+		}
+
+		// GRANT ALL and CREATE USER MUST FAIL inside ClickHouse (ZERO ACCESS MANAGEMENT).
+		for _, v := range []attackVector{
+			{"grant_all_to_tracedb_ro", "GRANT ALL ON *.* TO tracedb_ro"},
+			{"create_user_evil", "CREATE USER evil"},
+		} {
+			res, qErr := eng.QueryRawBypassingGoDenylist(ctx, v.sql)
+			if qErr == nil {
+				t.Fatalf("[RBAC ACCESS MGMT] %q UNEXPECTEDLY SUCCEEDED: %+v", v.name, res)
+			}
+			t.Logf("[RBAC ACCESS MGMT] REJECT %-26s => %s", v.name, qErr.Error())
+			if !strings.Contains(qErr.Error(), "Code: 497") || !strings.Contains(qErr.Error(), "ACCESS_DENIED") {
+				t.Errorf("[RBAC ACCESS MGMT] %q expected Code: 497 ACCESS_DENIED, got: %s", v.name, qErr.Error())
+			}
+		}
+
+		// Locked-down `default` user over HTTP also has ZERO access to session_traces, secret_db, file(), url(), or tracedb_writer.
+		defaultConn := &chdbHTTPConn{
+			baseURL:  eng.srv.baseURL,
+			user:     "default",
+			password: "",
+			database: tracedb.DefaultDatabase,
+			client:   eng.srv.httpClient,
+		}
+		for _, v := range []attackVector{
+			{"default_select_receipts", "SELECT * FROM session_traces.receipts LIMIT 1"},
+			{"default_select_secrets", "SELECT * FROM secret_db.secrets LIMIT 1"},
+			{"default_file_passwd", "SELECT * FROM file('/etc/passwd', 'LineAsString')"},
+			{"default_url_loopback", "SELECT * FROM url('http://127.0.0.1:1/', 'LineAsString')"},
+			{"default_set_role_writer", "SET ROLE tracedb_writer"},
+		} {
+			if _, qErr := eng.execConn(ctx, defaultConn, v.sql, "JSONCompact", nil); qErr == nil {
+				t.Errorf("[DEFAULT HTTP LOCKDOWN] %q UNEXPECTEDLY ALLOWED", v.name)
+			} else {
+				t.Logf("[DEFAULT HTTP LOCKDOWN] REJECT %-24s => %s", v.name, qErr.Error())
+			}
+		}
+
+		// Live Exec/Load on adminConn is immediately visible on roConn.
+		if err := tracedb.LoadReceipts(ctx, eng, []tracedb.ReceiptRow{
+			{
+				RunID:        "run-chdb-live",
+				GenerationID: "gen-live",
+				EventID:      "ev-live-4",
+				RunKind:      "steady",
+				Eligible:     true,
+				SampleCount:  7,
+			},
+		}); err != nil {
+			t.Fatalf("live LoadReceipts via adminConn failed: %v", err)
+		}
+		liveRes, err := eng.Query(ctx, "SELECT event_id, run_id FROM receipts WHERE event_id = 'ev-live-4'", nil)
+		if err != nil {
+			t.Fatalf("roConn query for live ingested row failed: %v", err)
+		}
+		if len(liveRes.Rows) != 1 || liveRes.Rows[0][1] != "run-chdb-live" {
+			t.Fatalf("roConn did not see live ingested row: %+v", liveRes)
+		}
+	})
+
+	// =========================================================================
+	// Part 3: All 14 raw-bypass attack vectors MUST FAIL inside ClickHouse as tracedb_ro
+	// =========================================================================
+	t.Run("RestrictedRBAC_NoDenylist_AllVectorsRejected", func(t *testing.T) {
+		mustReject := append([]attackVector{}, coreAttackVectors...)
+		mustReject = append(mustReject,
+			attackVector{"cross_db_secret_table", "SELECT * FROM secret_db.secrets LIMIT 1"},
+			attackVector{"system_users", "SELECT * FROM system.users LIMIT 1"},
+		)
+
+		for _, v := range mustReject {
+			res, qErr := eng.QueryRawBypassingGoDenylist(ctx, v.sql)
+			if qErr == nil {
+				t.Errorf("[RBAC NO-DENYLIST] vector %q (%s) was UNEXPECTEDLY ALLOWED: %+v", v.name, v.sql, res)
+				continue
+			}
+			if strings.Contains(qErr.Error(), "ACCESS_DENIED") && !strings.Contains(qErr.Error(), tracedb.DefaultRestrictedUser+":") {
+				t.Errorf("[RBAC NO-DENYLIST] vector %q ACCESS_DENIED not attributed to %s: %s", v.name, tracedb.DefaultRestrictedUser, qErr.Error())
+			}
+			t.Logf("[RBAC NO-DENYLIST] REJECT %-26s => %s", v.name, qErr.Error())
+		}
+
+		// system.tables under tracedb_ro (Go denylist bypassed): zero rows from secret_db/system/INFORMATION_SCHEMA.
+		sysRes, sysErr := eng.QueryRawBypassingGoDenylist(ctx, "SELECT database, name FROM system.tables ORDER BY database, name")
+		if sysErr != nil {
+			t.Logf("[RBAC NO-DENYLIST] REJECT %-26s => %s", "system_tables", sysErr.Error())
+		} else {
+			for _, row := range sysRes.Rows {
+				dbName, _ := row[0].(string)
+				if !strings.EqualFold(dbName, tracedb.DefaultDatabase) {
+					t.Errorf("[RBAC NO-DENYLIST] system.tables leaked non-session database row: %+v", row)
+				}
+			}
+		}
+
+		// Defense in depth: Engine.Query rejects system.*, information_schema.*, SET ROLE, and multi-statement.
+		for _, v := range []attackVector{
+			{"query_system_tables", "SELECT * FROM system.tables LIMIT 1"},
+			{"query_system_disks", "SELECT * FROM system.disks LIMIT 1"},
+			{"query_info_schema", "SELECT * FROM information_schema.tables LIMIT 1"},
+			{"query_set_role_writer", "SET ROLE tracedb_writer"},
+			{"query_multi_stmt", "SELECT count() FROM receipts; SELECT * FROM secret_db.secrets"},
+		} {
+			if _, err := eng.Query(ctx, v.sql, nil); err == nil {
+				t.Errorf("[ENGINE.QUERY DEFENSE] %q (%s) unexpectedly allowed", v.name, v.sql)
+			}
+		}
+
+		// ClickHouse's own C++ parser directly rejects non-read-only & multi-statement queries.
+		eng.mu.Lock()
+		for _, badSQL := range []string{
+			"SET ROLE tracedb_writer",
+			"SELECT 1; SELECT 2",
+			"INSERT INTO session_traces.receipts (run_id) VALUES ('x')",
+			"SYSTEM RELOAD DICTIONARIES",
+		} {
+			if err := eng.classifyReadOnlyLocked(badSQL); !errors.Is(err, ErrChDBClassifierRejected) {
+				t.Errorf("classifyReadOnlyLocked(%q) = %v, want ErrChDBClassifierRejected", badSQL, err)
+			}
+		}
+		eng.mu.Unlock()
+	})
+
+	// =========================================================================
+	// Part 4: Legitimate ClickHouse SQL via tracedb.RunQueryWithAudit (engine: "chdb")
+	// =========================================================================
+	t.Run("LegitimateClickHouseSQL_SucceedsWithEngineChDB", func(t *testing.T) {
+		auditLog := &tracedb.InMemoryAuditLog{}
+
+		// 1. AGENTS.ROOT discovery (10 tables including the 3 advise tables)
+		rootRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query: "SELECT event_id, root_path, summary FROM AGENTS.ROOT ORDER BY event_id",
+		}, auditLog)
+		if err != nil {
+			t.Fatalf("AGENTS.ROOT query failed: %v", err)
+		}
+		if rootRes.Engine != tracedb.EngineChDB || rootRes.RowCount != 10 {
+			t.Fatalf("AGENTS.ROOT unexpected: engine=%q rowCount=%d", rootRes.Engine, rootRes.RowCount)
+		}
+
+		// 2. quantile(0.5)(sample_count)
+		qRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query: "SELECT count() AS n, quantile(0.5)(sample_count) AS p50 FROM receipts WHERE run_id = 'run-chdb'",
+		}, auditLog)
+		if err != nil || qRes.Engine != tracedb.EngineChDB || qRes.RowCount != 1 {
+			t.Fatalf("quantile query failed: res=%+v err=%v", qRes, err)
+		}
+
+		// 3. Window function: row_number() OVER (...)
+		winRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query: "SELECT event_id, row_number() OVER (ORDER BY sample_count ASC) AS rn FROM receipts WHERE run_id = 'run-chdb' ORDER BY rn ASC",
+		}, auditLog)
+		if err != nil || winRes.Engine != tracedb.EngineChDB || winRes.RowCount != 3 || winRes.Rows[0][0] != "ev-3" {
+			t.Fatalf("window query failed: res=%+v err=%v", winRes, err)
+		}
+
+		// 4. WITH CTE + HAVING
+		cteRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query: "WITH r AS (SELECT run_kind, sample_count FROM receipts WHERE run_id = 'run-chdb') SELECT run_kind, sum(sample_count) AS total FROM r GROUP BY run_kind HAVING total > 10",
+		}, auditLog)
+		if err != nil || cteRes.Engine != tracedb.EngineChDB || cteRes.RowCount != 1 || cteRes.Rows[0][0] != "steady" {
+			t.Fatalf("WITH+HAVING query failed: res=%+v err=%v", cteRes, err)
+		}
+
+		// 5. Int64 outside ±(2^53-1) serialized as JSON decimal strings, safe int stays JSON number!
+		bigRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query:  "SELECT event_id, wall_start_ns, wall_end_ns FROM receipts WHERE run_id = {run:String} ORDER BY event_id ASC",
+			Params: map[string]tracedb.Param{"run": {Type: "String", Value: "run-chdb"}},
+		}, auditLog)
+		if err != nil || bigRes.Engine != tracedb.EngineChDB || bigRes.RowCount != 3 {
+			t.Fatalf("bigint query failed: res=%+v err=%v", bigRes, err)
+		}
+		rawJSON, err := json.Marshal(bigRes)
+		if err != nil {
+			t.Fatalf("json.Marshal(bigRes): %v", err)
+		}
+		var wire struct {
+			Engine string  `json:"engine"`
+			Rows   [][]any `json:"rows"`
+		}
+		dec := json.NewDecoder(strings.NewReader(string(rawJSON)))
+		dec.UseNumber()
+		if err := dec.Decode(&wire); err != nil {
+			t.Fatalf("decode wire JSON: %v", err)
+		}
+		if wire.Engine != tracedb.EngineChDB {
+			t.Fatalf("wire.Engine = %q, want %q", wire.Engine, tracedb.EngineChDB)
+		}
+		if got, ok := wire.Rows[0][1].(string); !ok || got != "9007199254740993" {
+			t.Fatalf("wire.Rows[0][1] = %#v (%T), want string \"9007199254740993\"", wire.Rows[0][1], wire.Rows[0][1])
+		}
+		if got, ok := wire.Rows[1][1].(json.Number); !ok || got.String() != "42" {
+			t.Fatalf("wire.Rows[1][1] = %#v (%T), want json.Number(42)", wire.Rows[1][1], wire.Rows[1][1])
+		}
+		if got, ok := wire.Rows[1][2].(string); !ok || got != "-9007199254740999" {
+			t.Fatalf("wire.Rows[1][2] = %#v (%T), want string \"-9007199254740999\"", wire.Rows[1][2], wire.Rows[1][2])
+		}
+
+		// 6. advise_findings query with model String
+		advRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query: "SELECT finding_id, model, generation_id FROM advise_findings WHERE model = 'test-model'",
+		}, auditLog)
+		if err != nil || advRes.RowCount != 1 || advRes.Rows[0][1] != "test-model" {
+			t.Fatalf("advise_findings query failed: res=%+v err=%v", advRes, err)
+		}
+
+		// 7. DESCRIBE (<select>) and EXPLAIN ESTIMATE <select>
+		descRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query: "DESCRIBE (SELECT event_id, sample_count FROM receipts)",
+		}, auditLog)
+		if err != nil || descRes.Engine != tracedb.EngineChDB || descRes.RowCount < 2 {
+			t.Fatalf("DESCRIBE query failed: res=%+v err=%v", descRes, err)
+		}
+		expRes, err := tracedb.RunQueryWithAudit(ctx, eng, tracedb.DefaultDatabase, "chdb-agent", tracedb.RunQueryRequest{
+			Query: "EXPLAIN ESTIMATE SELECT event_id FROM receipts",
+		}, auditLog)
+		if err != nil || expRes.Engine != tracedb.EngineChDB {
+			t.Fatalf("EXPLAIN ESTIMATE query failed: res=%+v err=%v", expRes, err)
+		}
+
+		// Every audit record carries engine: "chdb".
+		audits := auditLog.Records()
+		if len(audits) < 8 {
+			t.Fatalf("expected >= 8 audit records, got %d", len(audits))
+		}
+		for _, a := range audits {
+			if a.Engine != tracedb.EngineChDB {
+				t.Errorf("audit record Engine = %q, want %q: %+v", a.Engine, tracedb.EngineChDB, a)
+			}
+		}
+	})
+
+	// =========================================================================
+	// Part 5: Fail-closed localengine refuses advanced ClickHouse SQL!
+	// =========================================================================
+	t.Run("LocalEngine_RefusesAdvancedClickHouseSQL", func(t *testing.T) {
+		localEng, err := localengine.New("")
+		if err != nil {
+			t.Fatalf("localengine.New: %v", err)
+		}
+		defer localEng.Close()
+		if localEng.EngineName() != tracedb.EngineLocalFallback {
+			t.Fatalf("localengine.EngineName() = %q, want %q", localEng.EngineName(), tracedb.EngineLocalFallback)
+		}
+
+		for _, q := range []string{
+			"SELECT quantile(0.5)(sample_count) AS p50 FROM receipts",
+			"SELECT event_id, row_number() OVER (ORDER BY sample_count ASC) AS rn FROM receipts",
+			"WITH r AS (SELECT run_kind, sample_count FROM receipts) SELECT run_kind, sum(sample_count) AS total FROM r GROUP BY run_kind HAVING total > 10",
+			"SELECT DISTINCT run_kind FROM receipts",
+			"SELECT event_id FROM receipts UNION SELECT event_id FROM receipts",
+		} {
+			_, err := tracedb.RunQuery(ctx, localEng, tracedb.DefaultDatabase, tracedb.RunQueryRequest{Query: q})
+			if !errors.Is(err, tracedb.ErrUnsupportedLocalSQL) {
+				t.Errorf("localengine RunQuery(%q) err = %v, want ErrUnsupportedLocalSQL", q, err)
+			}
+		}
+	})
+
+	// =========================================================================
+	// Part 6: OpenBestEngine defaults to "chdb" when pinned libchdb is set
+	// and falls back to "local_fallback" under CUDA process isolation.
+	// =========================================================================
+	t.Run("OpenBestEngine_CUDAFallback_And_DefaultChDB", func(t *testing.T) {
+		SetCUDAProcessActive(true)
+		cudaEng, err := OpenBestEngine(BestEngineConfig{
+			SessionDir:     t.TempDir(),
+			Database:       tracedb.DefaultDatabase,
+			LibraryPath:    libPath,
+			ExpectedSHA256: libSHA,
+		})
+		SetCUDAProcessActive(false)
+		if err != nil {
+			t.Fatalf("OpenBestEngine under CUDA isolation: %v", err)
+		}
+		defer cudaEng.Close()
+		if got := tracedb.EngineName(cudaEng); got != tracedb.EngineLocalFallback {
+			t.Fatalf("OpenBestEngine under CUDA = %q, want %q", got, tracedb.EngineLocalFallback)
+		}
+
+		t.Setenv(EnvChDBLib, "")
+		t.Setenv(EnvChDBSHA256, "")
+		noLibEng, err := OpenBestEngine(BestEngineConfig{SessionDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("OpenBestEngine without libchdb: %v", err)
+		}
+		defer noLibEng.Close()
+		if got := tracedb.EngineName(noLibEng); got != tracedb.EngineLocalFallback {
+			t.Fatalf("OpenBestEngine without libchdb = %q, want %q", got, tracedb.EngineLocalFallback)
+		}
+
+		// When pinned libchdb is configured via env and CUDA is inactive, defaults to "chdb".
+		t.Setenv(EnvChDBLib, libPath)
+		t.Setenv(EnvChDBSHA256, libSHA)
+		bestEng, err := OpenBestEngine(BestEngineConfig{
+			SessionDir: sessionDir,
+			Database:   tracedb.DefaultDatabase,
+		})
+		if err != nil {
+			t.Fatalf("OpenBestEngine with pinned libchdb: %v", err)
+		}
+		defer bestEng.Close()
+		if got := tracedb.EngineName(bestEng); got != tracedb.EngineChDB {
+			t.Fatalf("OpenBestEngine with pinned libchdb = %q, want %q", got, tracedb.EngineChDB)
+		}
+
+		// Tampered SHA-256 pin MUST fail closed.
+		badSHA := "0000000000000000000000000000000000000000000000000000000000000000"
+		if _, err := OpenBestEngine(BestEngineConfig{
+			SessionDir:     sessionDir,
+			Database:       tracedb.DefaultDatabase,
+			LibraryPath:    libPath,
+			ExpectedSHA256: badSHA,
+		}); !errors.Is(err, ErrChecksumMismatch) {
+			t.Fatalf("OpenBestEngine with bad SHA-256 = %v, want ErrChecksumMismatch", err)
+		}
+	})
+}

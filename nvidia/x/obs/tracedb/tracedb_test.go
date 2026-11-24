@@ -53,8 +53,8 @@ func (f *fakeEngine) Close() error {
 func TestSchemaDDL(t *testing.T) {
 	ddls := tracedb.SchemaDDL()
 	names := tracedb.TableNames()
-	if len(ddls) != 7 {
-		t.Fatalf("SchemaDDL returned %d statements, want 7", len(ddls))
+	if len(ddls) != 10 {
+		t.Fatalf("SchemaDDL returned %d statements, want 10", len(ddls))
 	}
 	if len(names) != len(ddls) {
 		t.Fatalf("TableNames length %d != SchemaDDL length %d", len(names), len(ddls))
@@ -70,11 +70,27 @@ func TestSchemaDDL(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS probe_cells",
 		"CREATE TABLE IF NOT EXISTS hypotheses",
 		"CREATE TABLE IF NOT EXISTS `AGENTS.ROOT`",
+		"CREATE TABLE IF NOT EXISTS advise_findings",
+		"CREATE TABLE IF NOT EXISTS advise_outcomes",
+		"CREATE TABLE IF NOT EXISTS advise_feedback",
 	}
 	for _, want := range wantTables {
 		if !strings.Contains(joined, want) {
 			t.Errorf("SchemaDDL missing %q", want)
 		}
+	}
+
+	// Verify all three advise tables include `model String`.
+	for idx, name := range []string{"advise_findings", "advise_outcomes", "advise_feedback"} {
+		if !strings.Contains(ddls[7+idx], "model String") {
+			t.Errorf("%s DDL missing `model String`", name)
+		}
+	}
+
+	// Verify AGENTS.ROOT catalog entries cover all 10 tables.
+	rootRows := tracedb.AgentsRootCatalogRows(tracedb.DefaultDatabase)
+	if len(rootRows) != 10 {
+		t.Fatalf("AgentsRootCatalogRows returned %d rows, want 10", len(rootRows))
 	}
 
 	// Verify all required devloop telemetry-review fields appear in receipts DDL.
@@ -113,8 +129,8 @@ func TestSchemaDDL(t *testing.T) {
 	if err := tracedb.ApplySchema(context.Background(), eng); err != nil {
 		t.Fatalf("ApplySchema failed: %v", err)
 	}
-	if len(eng.execs) != 7 {
-		t.Fatalf("ApplySchema executed %d statements, want 7", len(eng.execs))
+	if len(eng.execs) != 10 {
+		t.Fatalf("ApplySchema executed %d statements, want 10", len(eng.execs))
 	}
 
 	if err := tracedb.ApplySchema(context.Background(), nil); err == nil {
@@ -652,4 +668,111 @@ func TestValidateQueryConcurrent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+type namedFakeEngine struct {
+	fakeEngine
+	name string
+}
+
+func (n *namedFakeEngine) EngineName() string { return n.name }
+
+func TestNamedEngineReportingAndAudit(t *testing.T) {
+	ctx := context.Background()
+	eng := &namedFakeEngine{
+		fakeEngine: fakeEngine{
+			result: &tracedb.Result{
+				Columns: []tracedb.Column{{Name: "n", Type: "UInt64"}},
+				Rows:    [][]any{{uint64(7)}},
+			},
+		},
+		name: tracedb.EngineChDB,
+	}
+
+	auditLog := &tracedb.InMemoryAuditLog{}
+	resp, err := tracedb.RunQueryWithAudit(ctx, eng, "session_traces", "agent-1", tracedb.RunQueryRequest{
+		Query: "WITH r AS (SELECT event_id FROM AGENTS.ROOT) SELECT count() AS n FROM r",
+	}, auditLog)
+	if err != nil {
+		t.Fatalf("RunQueryWithAudit failed: %v", err)
+	}
+	if resp.Engine != tracedb.EngineChDB {
+		t.Fatalf("resp.Engine = %q, want %q", resp.Engine, tracedb.EngineChDB)
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("Marshal RunQueryResponse: %v", err)
+	}
+	if !strings.Contains(string(raw), `"engine":"chdb"`) {
+		t.Errorf("RunQueryResponse JSON missing engine field: %s", string(raw))
+	}
+
+	// Rejected query is also audited with engine name.
+	if _, err := tracedb.RunQueryWithAudit(ctx, eng, "session_traces", "agent-1", tracedb.RunQueryRequest{
+		Query: "SELECT 1 SETTINGS readonly = 0",
+	}, auditLog); err == nil {
+		t.Fatalf("expected SETTINGS readonly=0 to be rejected")
+	}
+
+	records := auditLog.Records()
+	if len(records) != 2 {
+		t.Fatalf("got %d audit records, want 2", len(records))
+	}
+	if !records[0].Allowed || records[0].Engine != tracedb.EngineChDB || records[0].Rows != 1 {
+		t.Errorf("unexpected allowed audit record: %+v", records[0])
+	}
+	if records[1].Allowed || records[1].Engine != tracedb.EngineChDB || records[1].RejectReason == "" {
+		t.Errorf("unexpected rejected audit record: %+v", records[1])
+	}
+}
+
+func TestBindParamsAndAdviseLoaders(t *testing.T) {
+	bound, err := tracedb.BindParams(
+		"SELECT * FROM advise_findings WHERE model = {m:String} AND generation_id = {g:Int64} AND severity IN {sevs:Array(String)}",
+		map[string]tracedb.Param{
+			"m":    {Type: "String", Value: "model's\\v1"},
+			"g":    {Type: "Int64", Value: int64(9007199254740993)},
+			"sevs": {Type: "Array(String)", Value: []string{"high", "critical"}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("BindParams failed: %v", err)
+	}
+	if !strings.Contains(bound, `'model\'s\\v1'`) || !strings.Contains(bound, "9007199254740993") || !strings.Contains(bound, `['high', 'critical']`) {
+		t.Errorf("unexpected bound SQL: %s", bound)
+	}
+	if _, err := tracedb.BindParams("SELECT {x:Int64}", map[string]tracedb.Param{"x": {Type: "String", Value: "1"}}); err == nil {
+		t.Errorf("BindParams accepted mismatched Param.Type")
+	}
+	if _, err := tracedb.BindParams("SELECT {missing:String}", nil); err == nil {
+		t.Errorf("BindParams accepted missing parameter")
+	}
+
+	eng := &fakeEngine{}
+	ctx := context.Background()
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	if err := tracedb.LoadAdviseFindings(ctx, eng, []tracedb.AdviseFindingRow{{
+		FindingID: "f-1", RuleID: "r-1", RuleVersion: "v1", Model: "m1", Device: "sm_100",
+		Kernel: "attn", KernelClass: "attention", GenerationID: 1, Severity: "high", SurfacedAt: now,
+	}}); err != nil {
+		t.Fatalf("LoadAdviseFindings: %v", err)
+	}
+	if err := tracedb.LoadAdviseOutcomes(ctx, eng, []tracedb.AdviseOutcomeRow{{
+		OutcomeID: "o-1", FindingID: "f-1", RuleID: "r-1", RuleVersion: "v1", Model: "m1",
+		Verdict: "helped", GainPct: -5.2, ParityPassed: true, RecordedAt: now,
+	}}); err != nil {
+		t.Fatalf("LoadAdviseOutcomes: %v", err)
+	}
+	if err := tracedb.LoadAdviseFeedback(ctx, eng, []tracedb.AdviseFeedbackRow{{
+		FeedbackID: "fb-1", FindingID: "f-1", RuleID: "r-1", Model: "m1",
+		Kind: "correction", Note: "verified", CreatedAt: now,
+	}}); err != nil {
+		t.Fatalf("LoadAdviseFeedback: %v", err)
+	}
+	if err := tracedb.LoadAgentsRoot(ctx, eng, tracedb.AgentsRootCatalogRows(tracedb.DefaultDatabase)); err != nil {
+		t.Fatalf("LoadAgentsRoot: %v", err)
+	}
+	if len(eng.execs) != 4 {
+		t.Fatalf("expected 4 execs, got %d", len(eng.execs))
+	}
 }

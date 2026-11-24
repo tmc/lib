@@ -9,9 +9,19 @@
 // # Schema
 //
 // [SchemaDDL] returns CREATE TABLE IF NOT EXISTS statements for the ClickStack
-// OpenTelemetry tables (otel_traces, otel_logs) and the devloop telemetry-review
-// tables (receipts, attempts, probe_cells, hypotheses, and AGENTS.ROOT).
+// OpenTelemetry tables (otel_traces, otel_logs), the telemetry-review tables
+// (receipts, attempts, probe_cells, hypotheses, and AGENTS.ROOT), and the
+// advise tables (advise_findings, advise_outcomes, advise_feedback).
 // [ApplySchema] applies all statements to an [Engine].
+//
+// # Backends
+//
+// Subpackages provide zero-cgo backends implementing [Engine] and [NamedEngine]:
+//   - chdbengine: purego libchdb adapter with pinned SHA-256 verification,
+//     dedicated ClickHouse RBAC user isolation (`tracedb_ro`), ClickHouse AST
+//     classification, and a CUDA process isolation guard.
+//   - localengine: strictly fail-closed pure-Go fallback engine returning
+//     [ErrUnsupportedLocalSQL] on any unsupported ClickHouse SQL construct.
 //
 // # Read-Only SQL Policy
 //

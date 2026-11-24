@@ -1,8 +1,14 @@
 package tracedb
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type tokenKind int
@@ -27,48 +33,68 @@ type sqlToken struct {
 }
 
 var forbiddenKeywords = map[string]bool{
-	"INSERT":   true,
-	"CREATE":   true,
-	"DROP":     true,
-	"ALTER":    true,
-	"SET":      true,
-	"SYSTEM":   true,
-	"ATTACH":   true,
-	"DETACH":   true,
-	"KILL":     true,
-	"TRUNCATE": true,
-	"RENAME":   true,
-	"GRANT":    true,
-	"REVOKE":   true,
-	"OPTIMIZE": true,
-	"EXCHANGE": true,
-	"OUTFILE":  true,
-	"UPDATE":   true,
-	"DELETE":   true,
+	"INSERT":    true,
+	"CREATE":    true,
+	"DROP":      true,
+	"ALTER":     true,
+	"SET":       true,
+	"SYSTEM":    true,
+	"ATTACH":    true,
+	"DETACH":    true,
+	"KILL":      true,
+	"TRUNCATE":  true,
+	"RENAME":    true,
+	"GRANT":     true,
+	"REVOKE":    true,
+	"OPTIMIZE":  true,
+	"EXCHANGE":  true,
+	"OUTFILE":   true,
+	"INFILE":    true,
+	"DUMPFILE":  true,
+	"INTO":      true,
+	"UPDATE":    true,
+	"DELETE":    true,
+	"SETTINGS":  true,
+	"TEMPORARY": true,
+	"FORMAT":    true,
 }
 
 var forbiddenFunctions = map[string]bool{
-	"FILE":               true,
-	"FILECLUSTER":        true,
-	"URL":                true,
-	"URLCLUSTER":         true,
-	"S3":                 true,
-	"S3CLUSTER":          true,
-	"REMOTE":             true,
-	"REMOTESECURE":       true,
-	"CLUSTER":            true,
-	"CLUSTERALLREPLICAS": true,
-	"HDFS":               true,
-	"HDFSCLUSTER":        true,
-	"MYSQL":              true,
-	"POSTGRESQL":         true,
-	"JDBC":               true,
-	"ODBC":               true,
-	"GCS":                true,
-	"AZUREBLOBSTORAGE":   true,
-	"EXECUTABLE":         true,
-	"EXECUTABLEPOOL":     true,
-	"INPUT":              true,
+	"FILE":                    true,
+	"FILECLUSTER":             true,
+	"URL":                     true,
+	"URLCLUSTER":              true,
+	"S3":                      true,
+	"S3CLUSTER":               true,
+	"REMOTE":                  true,
+	"REMOTESECURE":            true,
+	"CLUSTER":                 true,
+	"CLUSTERALLREPLICAS":      true,
+	"HDFS":                    true,
+	"HDFSCLUSTER":             true,
+	"MYSQL":                   true,
+	"POSTGRESQL":              true,
+	"POSTGRES":                true,
+	"JDBC":                    true,
+	"ODBC":                    true,
+	"GCS":                     true,
+	"AZUREBLOBSTORAGE":        true,
+	"AZUREBLOBSTORAGECLUSTER": true,
+	"EXECUTABLE":              true,
+	"EXECUTABLEPOOL":          true,
+	"INPUT":                   true,
+	"FORMAT":                  true,
+	"MONGODB":                 true,
+	"REDIS":                   true,
+	"SQLITE":                  true,
+	"HIVE":                    true,
+	"ICEBERG":                 true,
+	"DELTALAKE":               true,
+	"HUDI":                    true,
+	"DICTIONARY":              true,
+	"LOOP":                    true,
+	"FUZZQUERY":               true,
+	"GENERATERANDOM":          true,
 }
 
 // ValidateQuery checks that sql is a single read-only ClickHouse query allowed
@@ -104,20 +130,31 @@ func ValidateQuery(sql, sessionDB string) error {
 
 	// Verify allowed leading statement.
 	if tokens[0].kind != tokWord {
-		return fmt.Errorf("validate query: statement must start with SELECT, DESCRIBE, or EXPLAIN ESTIMATE")
+		return fmt.Errorf("validate query: statement must start with SELECT, WITH, DESCRIBE, or EXPLAIN ESTIMATE")
 	}
 	first := strings.ToUpper(tokens[0].text)
 	switch first {
 	case "SELECT", "DESCRIBE":
+	case "WITH":
+		hasSelect := false
+		for _, tok := range tokens {
+			if tok.kind == tokWord && strings.ToUpper(tok.text) == "SELECT" {
+				hasSelect = true
+				break
+			}
+		}
+		if !hasSelect {
+			return fmt.Errorf("validate query: WITH statement must contain SELECT")
+		}
 	case "EXPLAIN":
 		if len(tokens) < 3 || tokens[1].kind != tokWord || strings.ToUpper(tokens[1].text) != "ESTIMATE" {
 			return fmt.Errorf("validate query: only EXPLAIN ESTIMATE is allowed")
 		}
-		if tokens[2].kind != tokWord || strings.ToUpper(tokens[2].text) != "SELECT" {
+		if tokens[2].kind != tokWord || (strings.ToUpper(tokens[2].text) != "SELECT" && strings.ToUpper(tokens[2].text) != "WITH") {
 			return fmt.Errorf("validate query: EXPLAIN ESTIMATE must wrap a SELECT statement")
 		}
 	default:
-		return fmt.Errorf("validate query: statement %q is not allowed; only SELECT, DESCRIBE, and EXPLAIN ESTIMATE are permitted", first)
+		return fmt.Errorf("validate query: statement %q is not allowed; only SELECT, WITH, DESCRIBE, and EXPLAIN ESTIMATE are permitted", first)
 	}
 
 	// Scan all tokens for forbidden keywords, forbidden table functions, and
@@ -218,6 +255,10 @@ func checkSingleTableRef(tokens []sqlToken, idx int, sessionDB string) error {
 		return nil
 	}
 	db := tokens[idx].text
+	// Unquoted AGENTS.ROOT refers to the discovery table in the session database.
+	if strings.EqualFold(db, "AGENTS") && strings.EqualFold(tokens[idx+2].text, "ROOT") {
+		return nil
+	}
 	if sessionDB == "" || db != sessionDB {
 		return fmt.Errorf("cross-database reference %q.%q outside session database %q is forbidden", db, tokens[idx+2].text, sessionDB)
 	}
@@ -430,6 +471,12 @@ func isIdentPart(c byte) bool {
 	return isIdentStart(c) || (c >= '0' && c <= '9')
 }
 
+// IsSafeIdentifier reports whether s is a non-empty ASCII SQL identifier
+// starting with a letter or underscore followed by letters, digits, or underscores.
+func IsSafeIdentifier(s string) bool {
+	return isSafeIdentifier(s)
+}
+
 func isSafeIdentifier(s string) bool {
 	if s == "" || !isIdentStart(s[0]) {
 		return false
@@ -440,6 +487,387 @@ func isSafeIdentifier(s string) bool {
 		}
 	}
 	return true
+}
+
+var (
+	uuidParamRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	dateParamRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	dateTimeParamRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})?$`)
+)
+
+// BindParams replaces ClickHouse {name:Type} parameter placeholders outside
+// string literals, quoted identifiers, and comments with strictly type-checked,
+// SQL-escaped literals. Raw string interpolation is never performed.
+func BindParams(query string, params map[string]Param) (string, error) {
+	if !strings.ContainsRune(query, '{') {
+		return query, nil
+	}
+	var out strings.Builder
+	out.Grow(len(query))
+	n := len(query)
+	i := 0
+	for i < n {
+		ch := query[i]
+		// Copy single-quoted strings verbatim.
+		if ch == '\'' {
+			start := i
+			i++
+			for i < n {
+				if query[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if query[i] == '\'' {
+					if i+1 < n && query[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		// Copy quoted identifiers verbatim.
+		if ch == '`' || ch == '"' {
+			q := ch
+			start := i
+			i++
+			for i < n {
+				if query[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if query[i] == q {
+					if i+1 < n && query[i+1] == q {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		// Copy line comments verbatim.
+		if ch == '-' && i+1 < n && query[i+1] == '-' {
+			start := i
+			i += 2
+			for i < n && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		// Copy block comments verbatim.
+		if ch == '/' && i+1 < n && query[i+1] == '*' {
+			start := i
+			i += 2
+			for i+1 < n {
+				if query[i] == '*' && query[i+1] == '/' {
+					i += 2
+					break
+				}
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		// Handle {name:Type} parameter placeholder.
+		if ch == '{' {
+			end := strings.IndexByte(query[i:], '}')
+			if end < 0 {
+				return "", fmt.Errorf("bind params: unterminated parameter placeholder")
+			}
+			spec := query[i+1 : i+end]
+			name, chType, ok := strings.Cut(spec, ":")
+			name = strings.TrimSpace(name)
+			chType = strings.TrimSpace(chType)
+			if !ok || !isSafeIdentifier(name) || chType == "" {
+				return "", fmt.Errorf("bind params: invalid parameter placeholder {%s}", spec)
+			}
+			p, exists := params[name]
+			if !exists {
+				return "", fmt.Errorf("bind params: missing parameter %q", name)
+			}
+			if p.Type != "" && !strings.EqualFold(strings.TrimSpace(p.Type), chType) {
+				return "", fmt.Errorf("bind params: parameter %q type %q does not match placeholder type %q", name, p.Type, chType)
+			}
+			lit, err := formatTypedParam(chType, p.Value)
+			if err != nil {
+				return "", fmt.Errorf("bind params: parameter %q (%s): %w", name, chType, err)
+			}
+			out.WriteString(lit)
+			i += end + 1
+			continue
+		}
+		out.WriteByte(ch)
+		i++
+	}
+	return out.String(), nil
+}
+
+func formatTypedParam(chType string, val any) (string, error) {
+	t := strings.TrimSpace(chType)
+	if strings.HasPrefix(t, "Nullable(") && strings.HasSuffix(t, ")") {
+		if val == nil {
+			return "NULL", nil
+		}
+		t = strings.TrimSpace(t[len("Nullable(") : len(t)-1])
+	}
+	if strings.HasPrefix(t, "LowCardinality(") && strings.HasSuffix(t, ")") {
+		t = strings.TrimSpace(t[len("LowCardinality(") : len(t)-1])
+	}
+	if strings.HasPrefix(t, "Array(") && strings.HasSuffix(t, ")") {
+		elemType := strings.TrimSpace(t[len("Array(") : len(t)-1])
+		return formatArrayParam(elemType, val)
+	}
+
+	switch t {
+	case "String":
+		s, ok := val.(string)
+		if !ok {
+			return "", fmt.Errorf("expected string, got %T", val)
+		}
+		return quoteSQLString(s), nil
+	case "Int8":
+		n, err := toInt64Param(val)
+		if err != nil || n < math.MinInt8 || n > math.MaxInt8 {
+			return "", fmt.Errorf("expected Int8, got %v", val)
+		}
+		return strconv.FormatInt(n, 10), nil
+	case "Int16":
+		n, err := toInt64Param(val)
+		if err != nil || n < math.MinInt16 || n > math.MaxInt16 {
+			return "", fmt.Errorf("expected Int16, got %v", val)
+		}
+		return strconv.FormatInt(n, 10), nil
+	case "Int32":
+		n, err := toInt64Param(val)
+		if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+			return "", fmt.Errorf("expected Int32, got %v", val)
+		}
+		return strconv.FormatInt(n, 10), nil
+	case "Int64":
+		n, err := toInt64Param(val)
+		if err != nil {
+			return "", fmt.Errorf("expected Int64, got %v", val)
+		}
+		return strconv.FormatInt(n, 10), nil
+	case "UInt8":
+		n, err := toUint64Param(val)
+		if err != nil || n > math.MaxUint8 {
+			return "", fmt.Errorf("expected UInt8, got %v", val)
+		}
+		return strconv.FormatUint(n, 10), nil
+	case "UInt16":
+		n, err := toUint64Param(val)
+		if err != nil || n > math.MaxUint16 {
+			return "", fmt.Errorf("expected UInt16, got %v", val)
+		}
+		return strconv.FormatUint(n, 10), nil
+	case "UInt32":
+		n, err := toUint64Param(val)
+		if err != nil || n > math.MaxUint32 {
+			return "", fmt.Errorf("expected UInt32, got %v", val)
+		}
+		return strconv.FormatUint(n, 10), nil
+	case "UInt64":
+		n, err := toUint64Param(val)
+		if err != nil {
+			return "", fmt.Errorf("expected UInt64, got %v", val)
+		}
+		return strconv.FormatUint(n, 10), nil
+	case "Float32", "Float64":
+		f, err := toFloat64Param(val)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return "", fmt.Errorf("expected finite %s, got %v", t, val)
+		}
+		return strconv.FormatFloat(f, 'g', -1, 64), nil
+	case "Bool":
+		b, ok := val.(bool)
+		if !ok {
+			return "", fmt.Errorf("expected bool, got %T", val)
+		}
+		if b {
+			return "true", nil
+		}
+		return "false", nil
+	case "Date":
+		s, err := toTimeParam(val, "2006-01-02")
+		if err != nil || !dateParamRe.MatchString(s) {
+			return "", fmt.Errorf("expected Date (YYYY-MM-DD), got %v", val)
+		}
+		return quoteSQLString(s), nil
+	case "DateTime", "DateTime64", "DateTime64(3)", "DateTime64(6)", "DateTime64(9)":
+		s, err := toTimeParam(val, time.RFC3339Nano)
+		if err != nil || !dateTimeParamRe.MatchString(s) {
+			return "", fmt.Errorf("expected %s, got %v", t, val)
+		}
+		return quoteSQLString(s), nil
+	case "UUID":
+		s, ok := val.(string)
+		if !ok || !uuidParamRe.MatchString(s) {
+			return "", fmt.Errorf("expected UUID, got %v", val)
+		}
+		return quoteSQLString(s), nil
+	default:
+		return "", fmt.Errorf("unsupported parameter type %q", chType)
+	}
+}
+
+func formatArrayParam(elemType string, val any) (string, error) {
+	var elems []any
+	switch xs := val.(type) {
+	case []any:
+		elems = xs
+	case []string:
+		elems = make([]any, len(xs))
+		for i, x := range xs {
+			elems[i] = x
+		}
+	case []int:
+		elems = make([]any, len(xs))
+		for i, x := range xs {
+			elems[i] = x
+		}
+	case []int64:
+		elems = make([]any, len(xs))
+		for i, x := range xs {
+			elems[i] = x
+		}
+	case []float64:
+		elems = make([]any, len(xs))
+		for i, x := range xs {
+			elems[i] = x
+		}
+	default:
+		return "", fmt.Errorf("expected array slice, got %T", val)
+	}
+	parts := make([]string, len(elems))
+	for i, e := range elems {
+		lit, err := formatTypedParam(elemType, e)
+		if err != nil {
+			return "", fmt.Errorf("element %d: %w", i, err)
+		}
+		parts[i] = lit
+	}
+	return "[" + strings.Join(parts, ", ") + "]", nil
+}
+
+func toInt64Param(v any) (int64, error) {
+	switch x := v.(type) {
+	case int:
+		return int64(x), nil
+	case int8:
+		return int64(x), nil
+	case int16:
+		return int64(x), nil
+	case int32:
+		return int64(x), nil
+	case int64:
+		return x, nil
+	case uint:
+		if uint64(x) > math.MaxInt64 {
+			return 0, errors.New("overflow")
+		}
+		return int64(x), nil
+	case uint8:
+		return int64(x), nil
+	case uint16:
+		return int64(x), nil
+	case uint32:
+		return int64(x), nil
+	case uint64:
+		if x > math.MaxInt64 {
+			return 0, errors.New("overflow")
+		}
+		return int64(x), nil
+	case json.Number:
+		return strconv.ParseInt(x.String(), 10, 64)
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) || math.Trunc(x) != x {
+			return 0, errors.New("not an integer")
+		}
+		if x < float64(MinSafeJSONInt) || x > float64(MaxSafeJSONInt) {
+			return 0, errors.New("float64 outside safe integer precision; pass int64 or decimal string")
+		}
+		return int64(x), nil
+	case string:
+		return strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+	default:
+		return 0, fmt.Errorf("unexpected type %T", v)
+	}
+}
+
+func toUint64Param(v any) (uint64, error) {
+	switch x := v.(type) {
+	case uint:
+		return uint64(x), nil
+	case uint8:
+		return uint64(x), nil
+	case uint16:
+		return uint64(x), nil
+	case uint32:
+		return uint64(x), nil
+	case uint64:
+		return x, nil
+	case int:
+		if x < 0 {
+			return 0, errors.New("negative")
+		}
+		return uint64(x), nil
+	case int32:
+		if x < 0 {
+			return 0, errors.New("negative")
+		}
+		return uint64(x), nil
+	case int64:
+		if x < 0 {
+			return 0, errors.New("negative")
+		}
+		return uint64(x), nil
+	case json.Number:
+		return strconv.ParseUint(x.String(), 10, 64)
+	case string:
+		return strconv.ParseUint(strings.TrimSpace(x), 10, 64)
+	default:
+		return 0, fmt.Errorf("unexpected type %T", v)
+	}
+}
+
+func toFloat64Param(v any) (float64, error) {
+	switch x := v.(type) {
+	case float32:
+		return float64(x), nil
+	case float64:
+		return x, nil
+	case int:
+		return float64(x), nil
+	case int64:
+		return float64(x), nil
+	case uint64:
+		return float64(x), nil
+	case json.Number:
+		return strconv.ParseFloat(x.String(), 64)
+	default:
+		return 0, fmt.Errorf("unexpected type %T", v)
+	}
+}
+
+func toTimeParam(v any, layout string) (string, error) {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x), nil
+	case time.Time:
+		return x.UTC().Format(layout), nil
+	default:
+		return "", fmt.Errorf("unexpected type %T", v)
+	}
 }
 
 // RestrictedUserDDL returns ClickHouse DDL statements that provision user as a

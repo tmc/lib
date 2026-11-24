@@ -1,6 +1,33 @@
 package tracedb
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+const (
+	// DefaultDatabase is the default local session database name exposed to agents.
+	DefaultDatabase = "session_traces"
+
+	// DefaultRestrictedUser is the dedicated least-privilege ClickHouse user
+	// used for all read-only agent queries.
+	DefaultRestrictedUser = "tracedb_ro"
+
+	// AgentsRootTable is the ClickHouse MCP discovery table read first by agents.
+	AgentsRootTable = "AGENTS.ROOT"
+
+	// EngineChDB is the engine name reported when executing on real libchdb.
+	EngineChDB = "chdb"
+
+	// EngineLocalFallback is the engine name reported when executing on the
+	// fail-closed pure-Go local fallback engine.
+	EngineLocalFallback = "local_fallback"
+)
+
+// ErrUnsupportedLocalSQL is returned by the fail-closed local fallback engine
+// when a query uses a ClickHouse SQL construct it cannot evaluate with exact
+// ClickHouse semantics (zero silent approximation).
+var ErrUnsupportedLocalSQL = errors.New("tracedb: SQL construct not supported by local_fallback engine; configure pinned libchdb for full ClickHouse SQL")
 
 // Engine is the minimal SQL execution interface implemented by trace database
 // backends such as chDB or a ClickHouse client.
@@ -11,6 +38,22 @@ type Engine interface {
 	Query(ctx context.Context, sql string, params map[string]Param) (*Result, error)
 	// Close releases resources held by the engine.
 	Close() error
+}
+
+// NamedEngine is an optional interface implemented by [Engine] backends to
+// report their execution backend name (such as [EngineChDB] or
+// [EngineLocalFallback]).
+type NamedEngine interface {
+	EngineName() string
+}
+
+// EngineName returns eng's reported backend name if eng implements
+// [NamedEngine], or the empty string otherwise.
+func EngineName(eng Engine) string {
+	if ne, ok := eng.(NamedEngine); ok {
+		return ne.EngineName()
+	}
+	return ""
 }
 
 // Param is a typed query parameter bound to a ClickHouse {name:Type} placeholder.
@@ -56,4 +99,25 @@ func DefaultQueryLimits() QueryLimits {
 		MaxResultRows:       10000,
 		MaxResultBytes:      64 << 20, // 64 MiB
 	}
+}
+
+// WithDefaults fills any unset or non-positive limit fields with safe defaults.
+func (l QueryLimits) WithDefaults() QueryLimits {
+	d := DefaultQueryLimits()
+	if l.ReadOnly <= 0 {
+		l.ReadOnly = d.ReadOnly
+	}
+	if l.MaxExecutionTimeSec <= 0 {
+		l.MaxExecutionTimeSec = d.MaxExecutionTimeSec
+	}
+	if l.MaxMemoryUsageBytes == 0 {
+		l.MaxMemoryUsageBytes = d.MaxMemoryUsageBytes
+	}
+	if l.MaxResultRows == 0 {
+		l.MaxResultRows = d.MaxResultRows
+	}
+	if l.MaxResultBytes == 0 {
+		l.MaxResultBytes = d.MaxResultBytes
+	}
+	return l
 }

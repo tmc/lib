@@ -119,6 +119,89 @@ type HypothesisRow struct {
 	UpdatedWallNs       int64
 }
 
+// AgentsRootRow represents a discovery entry in `AGENTS.ROOT`.
+type AgentsRootRow struct {
+	RunID               string
+	GenerationID        string
+	ServingGenerationID string
+	EventID             string
+	RunKind             string
+	Eligible            bool
+	IneligibleReason    string
+	Warm                bool
+	ProfilerOn          bool
+	SampleCount         uint64
+	BinarySHA256        string
+	ConfigSHA256        string
+	WorkloadSHA256      string
+	TraceSHA256         string
+	EnvSHA256           string
+	ArtifactSHA256      string
+	WallStartNs         int64
+	WallEndNs           int64
+	MonoStartNs         int64
+	MonoEndNs           int64
+	StageTimingsMonoNs  map[string]int64
+	StageTimingsWallNs  map[string]int64
+	RootPath            string
+	Summary             string
+}
+
+// AdviseFindingRow represents a single row in advise_findings.
+type AdviseFindingRow struct {
+	FindingID      string
+	RuleID         string
+	RuleVersion    string
+	Model          string
+	Device         string
+	Kernel         string
+	KernelClass    string
+	SourceLoc      string
+	CaptureDigest  string
+	GenerationID   int64
+	Severity       string
+	Summary        string
+	MetricsJSON    string
+	ThresholdsJSON string
+	SurfacedAt     time.Time
+}
+
+// AdviseOutcomeRow represents a single row in advise_outcomes.
+type AdviseOutcomeRow struct {
+	OutcomeID    string
+	FindingID    string
+	RuleID       string
+	RuleVersion  string
+	Model        string
+	Device       string
+	KernelClass  string
+	SessionID    string
+	AttemptID    string
+	GenerationID int64
+	ReceiptID    string
+	Verdict      string
+	GainPct      float64
+	ParityPassed bool
+	ScorerUID    string
+	RecordedAt   time.Time
+}
+
+// AdviseFeedbackRow represents a single row in advise_feedback.
+type AdviseFeedbackRow struct {
+	FeedbackID   string
+	FindingID    string
+	RuleID       string
+	Model        string
+	Kind         string
+	Note         string
+	EvidenceKind string
+	EvidenceRef  string
+	Actor        string
+	SessionID    string
+	ReceiptID    string
+	CreatedAt    time.Time
+}
+
 var traceSpanColumns = []string{
 	"Timestamp",
 	"TraceId",
@@ -222,6 +305,85 @@ var hypothesisColumns = []string{
 	"evidence_event_ids",
 	"created_wall_ns",
 	"updated_wall_ns",
+}
+
+var agentsRootColumns = []string{
+	"run_id",
+	"generation_id",
+	"serving_generation_id",
+	"event_id",
+	"run_kind",
+	"eligible",
+	"ineligible_reason",
+	"warm",
+	"profiler_on",
+	"sample_count",
+	"binary_sha256",
+	"config_sha256",
+	"workload_sha256",
+	"trace_sha256",
+	"env_sha256",
+	"artifact_sha256",
+	"wall_start_ns",
+	"wall_end_ns",
+	"mono_start_ns",
+	"mono_end_ns",
+	"stage_timings_mono_ns",
+	"stage_timings_wall_ns",
+	"root_path",
+	"summary",
+}
+
+var adviseFindingColumns = []string{
+	"finding_id",
+	"rule_id",
+	"rule_version",
+	"model",
+	"device",
+	"kernel",
+	"kernel_class",
+	"source_loc",
+	"capture_digest",
+	"generation_id",
+	"severity",
+	"summary",
+	"metrics_json",
+	"thresholds_json",
+	"surfaced_at",
+}
+
+var adviseOutcomeColumns = []string{
+	"outcome_id",
+	"finding_id",
+	"rule_id",
+	"rule_version",
+	"model",
+	"device",
+	"kernel_class",
+	"session_id",
+	"attempt_id",
+	"generation_id",
+	"receipt_id",
+	"verdict",
+	"gain_pct",
+	"parity_passed",
+	"scorer_uid",
+	"recorded_at",
+}
+
+var adviseFeedbackColumns = []string{
+	"feedback_id",
+	"finding_id",
+	"rule_id",
+	"model",
+	"kind",
+	"note",
+	"evidence_kind",
+	"evidence_ref",
+	"actor",
+	"session_id",
+	"receipt_id",
+	"created_at",
 }
 
 // Values returns the row values in [otel_traces] insert column order.
@@ -341,6 +503,97 @@ func (h HypothesisRow) Values() []any {
 		h.EvidenceEventIDs,
 		h.CreatedWallNs,
 		h.UpdatedWallNs,
+	}
+}
+
+// Values returns the row values in `AGENTS.ROOT` insert column order.
+func (a AgentsRootRow) Values() []any {
+	return []any{
+		a.RunID,
+		a.GenerationID,
+		a.ServingGenerationID,
+		a.EventID,
+		a.RunKind,
+		boolToUInt8(a.Eligible),
+		a.IneligibleReason,
+		boolToUInt8(a.Warm),
+		boolToUInt8(a.ProfilerOn),
+		a.SampleCount,
+		a.BinarySHA256,
+		a.ConfigSHA256,
+		a.WorkloadSHA256,
+		a.TraceSHA256,
+		a.EnvSHA256,
+		a.ArtifactSHA256,
+		a.WallStartNs,
+		a.WallEndNs,
+		a.MonoStartNs,
+		a.MonoEndNs,
+		a.StageTimingsMonoNs,
+		a.StageTimingsWallNs,
+		a.RootPath,
+		a.Summary,
+	}
+}
+
+// Values returns the row values in advise_findings insert column order.
+func (f AdviseFindingRow) Values() []any {
+	return []any{
+		f.FindingID,
+		f.RuleID,
+		f.RuleVersion,
+		f.Model,
+		f.Device,
+		f.Kernel,
+		f.KernelClass,
+		f.SourceLoc,
+		f.CaptureDigest,
+		f.GenerationID,
+		f.Severity,
+		f.Summary,
+		f.MetricsJSON,
+		f.ThresholdsJSON,
+		f.SurfacedAt,
+	}
+}
+
+// Values returns the row values in advise_outcomes insert column order.
+func (o AdviseOutcomeRow) Values() []any {
+	return []any{
+		o.OutcomeID,
+		o.FindingID,
+		o.RuleID,
+		o.RuleVersion,
+		o.Model,
+		o.Device,
+		o.KernelClass,
+		o.SessionID,
+		o.AttemptID,
+		o.GenerationID,
+		o.ReceiptID,
+		o.Verdict,
+		o.GainPct,
+		boolToUInt8(o.ParityPassed),
+		o.ScorerUID,
+		o.RecordedAt,
+	}
+}
+
+// Values returns the row values in advise_feedback insert column order.
+func (f AdviseFeedbackRow) Values() []any {
+	return []any{
+		f.FeedbackID,
+		f.FindingID,
+		f.RuleID,
+		f.Model,
+		f.Kind,
+		f.Note,
+		f.EvidenceKind,
+		f.EvidenceRef,
+		f.Actor,
+		f.SessionID,
+		f.ReceiptID,
+		f.CreatedAt,
 	}
 }
 
@@ -500,6 +753,82 @@ func LoadHypotheses(ctx context.Context, eng Engine, hypotheses []HypothesisRow)
 	sql, err := BuildInsertSQL("hypotheses", hypothesisColumns, rows)
 	if err != nil {
 		return fmt.Errorf("load hypotheses: %w", err)
+	}
+	return eng.Exec(ctx, sql)
+}
+
+// LoadAgentsRoot inserts discovery rows into `AGENTS.ROOT` on eng.
+func LoadAgentsRoot(ctx context.Context, eng Engine, entries []AgentsRootRow) error {
+	if eng == nil {
+		return fmt.Errorf("load agents root: nil engine")
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(entries))
+	for i, a := range entries {
+		rows[i] = a.Values()
+	}
+	sql, err := BuildInsertSQL(AgentsRootTable, agentsRootColumns, rows)
+	if err != nil {
+		return fmt.Errorf("load agents root: %w", err)
+	}
+	return eng.Exec(ctx, sql)
+}
+
+// LoadAdviseFindings inserts advise finding rows into advise_findings on eng.
+func LoadAdviseFindings(ctx context.Context, eng Engine, findings []AdviseFindingRow) error {
+	if eng == nil {
+		return fmt.Errorf("load advise findings: nil engine")
+	}
+	if len(findings) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(findings))
+	for i, f := range findings {
+		rows[i] = f.Values()
+	}
+	sql, err := BuildInsertSQL("advise_findings", adviseFindingColumns, rows)
+	if err != nil {
+		return fmt.Errorf("load advise findings: %w", err)
+	}
+	return eng.Exec(ctx, sql)
+}
+
+// LoadAdviseOutcomes inserts advise outcome rows into advise_outcomes on eng.
+func LoadAdviseOutcomes(ctx context.Context, eng Engine, outcomes []AdviseOutcomeRow) error {
+	if eng == nil {
+		return fmt.Errorf("load advise outcomes: nil engine")
+	}
+	if len(outcomes) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(outcomes))
+	for i, o := range outcomes {
+		rows[i] = o.Values()
+	}
+	sql, err := BuildInsertSQL("advise_outcomes", adviseOutcomeColumns, rows)
+	if err != nil {
+		return fmt.Errorf("load advise outcomes: %w", err)
+	}
+	return eng.Exec(ctx, sql)
+}
+
+// LoadAdviseFeedback inserts advise feedback rows into advise_feedback on eng.
+func LoadAdviseFeedback(ctx context.Context, eng Engine, feedback []AdviseFeedbackRow) error {
+	if eng == nil {
+		return fmt.Errorf("load advise feedback: nil engine")
+	}
+	if len(feedback) == 0 {
+		return nil
+	}
+	rows := make([][]any, len(feedback))
+	for i, f := range feedback {
+		rows[i] = f.Values()
+	}
+	sql, err := BuildInsertSQL("advise_feedback", adviseFeedbackColumns, rows)
+	if err != nil {
+		return fmt.Errorf("load advise feedback: %w", err)
 	}
 	return eng.Exec(ctx, sql)
 }
