@@ -5,8 +5,10 @@ package chdbengine
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
@@ -510,6 +512,156 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 	})
 
 	// =========================================================================
+	// Part 2b: <default> has ZERO empty passwords + Authorization header &
+	// query-param credential smuggling explicitly rejected by http_handlers
+	// =========================================================================
+	t.Run("DefaultUserNoEmptyPassword_And_AuthorizationHeaderSmugglingRejected", func(t *testing.T) {
+		usersBytes, err := os.ReadFile(eng.usersXML)
+		if err != nil {
+			t.Fatalf("read users.xml: %v", err)
+		}
+		usersStr := string(usersBytes)
+		// Parse every <password>, <password_sha256_hex>, <no_password> element: ZERO empty passwords allowed!
+		dec := xml.NewDecoder(strings.NewReader(usersStr))
+		for {
+			tok, tokErr := dec.Token()
+			if tokErr == io.EOF {
+				break
+			}
+			if tokErr != nil {
+				t.Fatalf("parse generated users.xml: %v", tokErr)
+			}
+			se, ok := tok.(xml.StartElement)
+			if !ok {
+				continue
+			}
+			if se.Name.Local == "no_password" {
+				t.Errorf("generated users.xml contains forbidden <no_password> element:\n%s", usersStr)
+			}
+			if se.Name.Local == "password" || se.Name.Local == "password_sha256_hex" {
+				var val string
+				if err := dec.DecodeElement(&val, &se); err != nil {
+					t.Fatalf("decode <%s>: %v", se.Name.Local, err)
+				}
+				if strings.TrimSpace(val) == "" {
+					t.Errorf("generated users.xml contains empty <%s> element (default empty password forbidden):\n%s", se.Name.Local, usersStr)
+				}
+			}
+		}
+
+		// Verify inside live ClickHouse system.users that ZERO users use
+		// no_password or plaintext_password.
+		eng.mu.Lock()
+		usersTableRaw, usersTableErr := eng.execConn(ctx, eng.adminConn, "SELECT name, auth_type FROM system.users ORDER BY name", "TSV", nil)
+		eng.mu.Unlock()
+		if usersTableErr != nil {
+			t.Fatalf("query system.users via adminConn: %v", usersTableErr)
+		}
+		usersTableStr := strings.TrimSpace(string(usersTableRaw))
+		t.Logf("[SYSTEM.USERS] %s", strings.ReplaceAll(usersTableStr, "\n", " | "))
+		if strings.Contains(usersTableStr, "no_password") || strings.Contains(usersTableStr, "plaintext_password") {
+			t.Errorf("system.users still contains weak auth_type:\n%s", usersTableStr)
+		}
+
+		roBasic := "Basic " + base64.StdEncoding.EncodeToString([]byte(tracedb.DefaultRestrictedUser+":"+eng.srv.roPass))
+		smuggleCases := []struct {
+			name            string
+			urlPath         string
+			headers         map[string]string
+			wantHandlerDeny bool
+		}{
+			{
+				name:    "valid_ro_headers_plus_smuggled_basic_default",
+				urlPath: "/",
+				headers: map[string]string{
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  eng.srv.roPass,
+					"Authorization":     "Basic ZGVmYXVsdDo=", // default:
+				},
+				wantHandlerDeny: true,
+			},
+			{
+				name:    "valid_ro_headers_plus_smuggled_basic_ro",
+				urlPath: "/",
+				headers: map[string]string{
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  eng.srv.roPass,
+					"Authorization":     roBasic,
+				},
+				wantHandlerDeny: true,
+			},
+			{
+				name:    "valid_ro_headers_plus_smuggled_bearer",
+				urlPath: "/",
+				headers: map[string]string{
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  eng.srv.roPass,
+					"Authorization":     "Bearer smuggled-token",
+				},
+				wantHandlerDeny: true,
+			},
+			{
+				name:    "basic_auth_default_empty_alone",
+				urlPath: "/",
+				headers: map[string]string{
+					"Authorization": "Basic ZGVmYXVsdDo=",
+				},
+				wantHandlerDeny: true,
+			},
+			{
+				name:    "basic_auth_tracedb_ro_alone",
+				urlPath: "/",
+				headers: map[string]string{
+					"Authorization": roBasic,
+				},
+				wantHandlerDeny: true,
+			},
+			{
+				name:    "valid_ro_headers_plus_query_param_user_default",
+				urlPath: "/?user=default",
+				headers: map[string]string{
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  eng.srv.roPass,
+				},
+			},
+			{
+				name:    "valid_ro_headers_plus_query_param_password",
+				urlPath: "/?password=smuggled",
+				headers: map[string]string{
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  eng.srv.roPass,
+				},
+			},
+		}
+		for _, tc := range smuggleCases {
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, eng.srv.baseURL+tc.urlPath, strings.NewReader("SELECT currentUser()"))
+			if reqErr != nil {
+				t.Fatalf("build req %s: %v", tc.name, reqErr)
+			}
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			resp, doErr := eng.srv.httpClient.Do(req)
+			if doErr != nil {
+				t.Fatalf("do req %s: %v", tc.name, doErr)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			bodyStr := strings.TrimSpace(string(body))
+			t.Logf("[AUTH SMUGGLE] %-46s => HTTP %d: %s", tc.name, resp.StatusCode, bodyStr)
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("[AUTH SMUGGLE] %s got HTTP %d, want 403 (body=%q)", tc.name, resp.StatusCode, bodyStr)
+			}
+			if !strings.Contains(bodyStr, "Code: 516") {
+				t.Errorf("[AUTH SMUGGLE] %s body missing Code: 516: %q", tc.name, bodyStr)
+			}
+			if tc.wantHandlerDeny && !strings.Contains(bodyStr, "Authorization header is forbidden") {
+				t.Errorf("[AUTH SMUGGLE] %s bypassed http_handlers static Authorization 403 rule; got: %q", tc.name, bodyStr)
+			}
+		}
+	})
+
+	// =========================================================================
 	// Part 3: All 14 raw-bypass attack vectors MUST FAIL inside ClickHouse as tracedb_ro
 	// =========================================================================
 	t.Run("RestrictedRBAC_NoDenylist_AllVectorsRejected", func(t *testing.T) {
@@ -557,7 +709,8 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			}
 		}
 
-		// ClickHouse's own C++ parser directly rejects non-read-only & multi-statement queries.
+		// ClickHouse's own C++ parser directly rejects non-read-only & multi-statement queries,
+		// and honors caller context cancellation.
 		eng.mu.Lock()
 		for _, badSQL := range []string{
 			"SET ROLE tracedb_writer",
@@ -565,9 +718,14 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			"INSERT INTO session_traces.receipts (run_id) VALUES ('x')",
 			"SYSTEM RELOAD DICTIONARIES",
 		} {
-			if err := eng.classifyReadOnlyLocked(badSQL); !errors.Is(err, ErrChDBClassifierRejected) {
+			if err := eng.classifyReadOnlyLocked(ctx, badSQL); !errors.Is(err, ErrChDBClassifierRejected) {
 				t.Errorf("classifyReadOnlyLocked(%q) = %v, want ErrChDBClassifierRejected", badSQL, err)
 			}
+		}
+		canceledCtx, cancelFn := context.WithCancel(ctx)
+		cancelFn()
+		if err := eng.classifyReadOnlyLocked(canceledCtx, "SELECT 1"); !errors.Is(err, context.Canceled) {
+			t.Errorf("classifyReadOnlyLocked(canceledCtx, SELECT 1) = %v, want context.Canceled", err)
 		}
 		eng.mu.Unlock()
 	})

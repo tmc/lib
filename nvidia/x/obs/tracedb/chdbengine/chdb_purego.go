@@ -69,6 +69,7 @@ const (
 	EnvCUDAActive = "TRACEDB_CUDA_ACTIVE"
 
 	chdbAdminUser         = "tracedb_admin"
+	chdbBootAuthServer    = "tracedb_boot_auth"
 	chdbRestrictedRole    = "tracedb_ro_role"
 	chdbWriterRole        = "tracedb_writer"
 	chdbRestrictedProfile = "tracedb_ro_profile"
@@ -370,9 +371,15 @@ func acquireLocalServer(abi *chdbABI, dataDir, dbPath, db string, limits tracedb
 		}
 	}
 
-	// Internal loopback keepalive hold endpoint with a 128-bit random token so
-	// LocalServer stays alive serving HTTP queries with zero busy-wait and exits
-	// cleanly on Close() when stopHoldCh closes and writes EOF.
+	// Internal loopback keepalive hold + one-shot bootstrap HTTP auth server.
+	// Both endpoints require separate 128-bit random URL path tokens:
+	//   - /<authToken>: authorizes ClickHouse LocalServer's single internal
+	//     bootstrap session for <default> BEFORE SYSTEM START LISTEN HTTP opens
+	//     the HTTP port, then atomically latches closed forever (403) so
+	//     <default> has ZERO empty password in users.xml and can NEVER
+	//     authenticate over HTTP.
+	//   - /<holdToken>: keeps LocalServer alive serving HTTP queries with zero
+	//     busy-wait and exits cleanly on Close() when stopHoldCh closes.
 	holdLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("chdbengine: listen keepalive hold: %w", err)
@@ -382,26 +389,44 @@ func acquireLocalServer(abi *chdbABI, dataDir, dbPath, db string, limits tracedb
 		_ = holdLn.Close()
 		return nil, fmt.Errorf("chdbengine: generate hold token: %w", err)
 	}
+	authToken, err := randomHex(16)
+	if err != nil {
+		_ = holdLn.Close()
+		return nil, fmt.Errorf("chdbengine: generate boot auth token: %w", err)
+	}
 	holdURL := fmt.Sprintf("http://%s/%s", holdLn.Addr().String(), holdToken)
+	authURL := fmt.Sprintf("http://%s/%s", holdLn.Addr().String(), authToken)
 	stopHoldCh := make(chan struct{})
+	var bootAuthConsumed atomic.Bool
 	holdSrv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/"+holdToken {
-				http.NotFound(w, r)
+			switch r.URL.Path {
+			case "/" + authToken:
+				if bootAuthConsumed.CompareAndSwap(false, true) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte("{}"))
+					return
+				}
+				w.WriteHeader(http.StatusForbidden)
 				return
+			case "/" + holdToken:
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("ready\n"))
+				if fl, ok := w.(http.Flusher); ok {
+					fl.Flush()
+				}
+				<-stopHoldCh
+			default:
+				http.NotFound(w, r)
 			}
-			w.Header().Set("Content-Type", "text/plain")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("ready\n"))
-			if fl, ok := w.(http.Flusher); ok {
-				fl.Flush()
-			}
-			<-stopHoldCh
 		}),
 	}
 	go func() { _ = holdSrv.Serve(holdLn) }()
 
 	cleanupHold := func() {
+		bootAuthConsumed.Store(true)
 		select {
 		case <-stopHoldCh:
 		default:
@@ -433,7 +458,7 @@ func acquireLocalServer(abi *chdbABI, dataDir, dbPath, db string, limits tracedb
 		cleanupHold()
 		return nil, fmt.Errorf("chdbengine: render users.xml: %w", err)
 	}
-	configXMLContent, err := renderConfigXML(dbPath, dataDir, usersXMLPath)
+	configXMLContent, err := renderConfigXML(dbPath, dataDir, usersXMLPath, authURL)
 	if err != nil {
 		cleanupHold()
 		return nil, fmt.Errorf("chdbengine: render config.xml: %w", err)
@@ -502,25 +527,69 @@ func acquireLocalServer(abi *chdbABI, dataDir, dbPath, db string, limits tracedb
 		return nil, errors.New("chdbengine: timed out waiting for in-process chDB HTTP listener")
 	}
 
+	// Ensure the one-shot bootstrap auth latch is closed before returning.
+	bootAuthConsumed.Store(true)
+
+	stopAndWait := func() {
+		cleanupHold()
+		select {
+		case <-doneCh:
+		case <-time.After(3 * time.Second):
+		}
+	}
+	adminExec := func(sql string) (string, error) {
+		req, reqErr := http.NewRequestWithContext(context.Background(), http.MethodPost, baseURL+"/?default_format=TSV", strings.NewReader(sql))
+		if reqErr != nil {
+			return "", reqErr
+		}
+		req.Header.Set("X-ClickHouse-User", chdbAdminUser)
+		req.Header.Set("X-ClickHouse-Key", adminPass)
+		resp, doErr := httpClient.Do(req)
+		if doErr != nil {
+			return "", doErr
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return "", readErr
+		}
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		return strings.TrimSpace(string(body)), nil
+	}
+	// Self-verify fail-closed inside ClickHouse AccessControl that ZERO users
+	// have no_password or plaintext_password credentials.
+	weakAuthCount, err := adminExec("SELECT count() FROM system.users WHERE has(auth_type, 'no_password') OR has(auth_type, 'plaintext_password')")
+	if err != nil {
+		stopAndWait()
+		return nil, fmt.Errorf("chdbengine: verify zero empty/plaintext password users: %w", err)
+	}
+	if weakAuthCount != "0" {
+		usersDump, _ := adminExec("SELECT name, storage, auth_type FROM system.users")
+		stopAndWait()
+		return nil, fmt.Errorf("chdbengine: security check failed: found %s user(s) with no_password/plaintext_password (users=%q)", weakAuthCount, usersDump)
+	}
+
 	// Self-verify fail-closed that `default` with empty password is rejected
-	// by ClickHouse authentication before returning the server handle.
+	// over HTTP before returning the server handle.
 	verifyReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, baseURL+"/?default_format=TSV", strings.NewReader("SELECT 1"))
 	if err != nil {
-		cleanupHold()
+		stopAndWait()
 		return nil, fmt.Errorf("chdbengine: build default-lockdown check: %w", err)
 	}
 	verifyReq.Header.Set("X-ClickHouse-User", "default")
 	verifyReq.Header.Set("X-ClickHouse-Key", "")
 	verifyResp, err := httpClient.Do(verifyReq)
 	if err != nil {
-		cleanupHold()
+		stopAndWait()
 		return nil, fmt.Errorf("chdbengine: default-lockdown check request failed: %w", err)
 	}
 	_, _ = io.Copy(io.Discard, verifyResp.Body)
 	_ = verifyResp.Body.Close()
 	if verifyResp.StatusCode == http.StatusOK {
-		cleanupHold()
-		return nil, errors.New("chdbengine: security check failed: default user still accepted empty password after SYSTEM RELOAD USERS")
+		stopAndWait()
+		return nil, errors.New("chdbengine: security check failed: default user accepted empty password over HTTP")
 	}
 
 	srv := &chdbLocalServer{
@@ -836,7 +905,7 @@ func (e *Engine) Query(ctx context.Context, sql string, params map[string]traced
 	}
 
 	// Defense in depth: classify using ClickHouse's own C++ parser.
-	if err := e.classifyReadOnlyLocked(chSQL); err != nil {
+	if err := e.classifyReadOnlyLocked(ctx, chSQL); err != nil {
 		return nil, err
 	}
 
@@ -928,12 +997,21 @@ func (e *Engine) seedAgentsRootLocked(ctx context.Context) error {
 // on the restricted `tracedb_ro` connection to reject multi-statement queries
 // and any AST root other than read-only SELECT/WITH, DESCRIBE, or EXPLAIN
 // ESTIMATE before execution.
-func (e *Engine) classifyReadOnlyLocked(sql string) error {
+func (e *Engine) classifyReadOnlyLocked(ctx context.Context, sql string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if e.roConn == nil {
 		return nil
 	}
-	raw, err := e.execConn(context.Background(), e.roConn, "EXPLAIN AST "+sql, "TSV", nil)
+	raw, err := e.execConn(ctx, e.roConn, "EXPLAIN AST "+sql, "TSV", nil)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		return fmt.Errorf("%w: %v", ErrChDBClassifierRejected, err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
@@ -1083,8 +1161,11 @@ func renderUsersXML(db string, limits tracedb.QueryLimits, holdURL, adminPassSHA
 	if !tracedb.IsSafeIdentifier(db) {
 		return "", fmt.Errorf("%w: invalid database identifier %q", ErrInvalidConfig, db)
 	}
-	if strings.ContainsAny(holdURL, "'\\") {
+	if strings.TrimSpace(holdURL) == "" || strings.ContainsAny(holdURL, "'\\") {
 		return "", fmt.Errorf("%w: invalid hold URL %q", ErrInvalidConfig, holdURL)
+	}
+	if strings.TrimSpace(adminPassSHA256) == "" || strings.TrimSpace(roPassSHA256) == "" {
+		return "", fmt.Errorf("%w: non-empty SHA-256 password hashes are required for all users", ErrInvalidConfig)
 	}
 	limits = limits.WithDefaults()
 
@@ -1109,6 +1190,10 @@ func renderUsersXML(db string, limits tracedb.QueryLimits, holdURL, adminPassSHA
 		return "", err
 	}
 	escDefaultProfile, err := xmlEscape(chdbDefaultProfile)
+	if err != nil {
+		return "", err
+	}
+	escBootAuthServer, err := xmlEscape(chdbBootAuthServer)
 	if err != nil {
 		return "", err
 	}
@@ -1190,7 +1275,10 @@ func renderUsersXML(db string, limits tracedb.QueryLimits, holdURL, adminPassSHA
     </roles>
     <users>
         <default>
-            <password></password>
+            <http_authentication>
+                <server>%s</server>
+                <scheme>basic</scheme>
+            </http_authentication>
             <networks><ip>127.0.0.1</ip></networks>
             <profile>%s</profile>
             <quota>default</quota>
@@ -1245,13 +1333,13 @@ func renderUsersXML(db string, limits tracedb.QueryLimits, holdURL, adminPassSHA
 		escDefaultProfile,
 		escWriterRole, escWriterRole,
 		escRoRole, escDB, escRoRole,
-		escDefaultProfile, escHoldURL,
+		escBootAuthServer, escDefaultProfile, escHoldURL,
 		escAdminUser, escAdminPass, escWriterRole, escAdminUser,
 		escRoUser, escRoPass, escProfile, escRoRole, escRoUser,
 	), nil
 }
 
-func renderConfigXML(dbPath, dataDir, usersXMLPath string) (string, error) {
+func renderConfigXML(dbPath, dataDir, usersXMLPath, bootAuthURL string) (string, error) {
 	escDBPath, err := xmlEscape(dbPath)
 	if err != nil {
 		return "", err
@@ -1268,14 +1356,15 @@ func renderConfigXML(dbPath, dataDir, usersXMLPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	escUserAllowRegex, err := xmlEscape(fmt.Sprintf("regex:^(%s|%s)$", chdbAdminUser, tracedb.DefaultRestrictedUser))
+	escBootAuthServer, err := xmlEscape(chdbBootAuthServer)
 	if err != nil {
 		return "", err
 	}
-	// Positive RE2 allowlist of URI path + query parameters permitted on the loopback
-	// HTTP endpoint; explicitly excludes `user=`, `password=`, and `query=` so callers
-	// can never override the authenticated X-ClickHouse-User header via query string.
-	escAllowedURLRegex, err := xmlEscape("regex:^/(\\?((default_format|database|session_id|date_time_input_format|readonly|allow_ddl|allow_introspection_functions)=[^&]*(&|$))*)?$")
+	escBootAuthURL, err := xmlEscape(bootAuthURL)
+	if err != nil {
+		return "", err
+	}
+	escUserAllowRegex, err := xmlEscape(fmt.Sprintf("regex:^(%s|%s)$", chdbAdminUser, tracedb.DefaultRestrictedUser))
 	if err != nil {
 		return "", err
 	}
@@ -1292,6 +1381,15 @@ func renderConfigXML(dbPath, dataDir, usersXMLPath string) (string, error) {
         <table_engines_require_grant>true</table_engines_require_grant>
         <enable_read_write_grants>true</enable_read_write_grants>
     </access_control_improvements>
+    <http_authentication_servers>
+        <%s>
+            <uri>%s</uri>
+            <connection_timeout_ms>1000</connection_timeout_ms>
+            <receive_timeout_ms>1000</receive_timeout_ms>
+            <send_timeout_ms>1000</send_timeout_ms>
+            <max_tries>1</max_tries>
+        </%s>
+    </http_authentication_servers>
     <http_handlers>
         <rule>
             <methods>GET</methods>
@@ -1304,9 +1402,21 @@ func renderConfigXML(dbPath, dataDir, usersXMLPath string) (string, error) {
             </handler>
         </rule>
         <rule>
-            <methods>POST</methods>
-            <url>%s</url>
             <headers>
+                <Authorization>regex:^.+$</Authorization>
+            </headers>
+            <handler>
+                <type>static</type>
+                <status>403</status>
+                <response_content>Code: 516. DB::Exception: Authentication failed: HTTP access is restricted to authenticated tracedb users; Authorization header is forbidden. (AUTHENTICATION_FAILED)
+</response_content>
+            </handler>
+        </rule>
+        <rule>
+            <methods>POST</methods>
+            <url>/</url>
+            <headers>
+                <Authorization>regex:^$</Authorization>
                 <X-ClickHouse-User>%s</X-ClickHouse-User>
                 <X-ClickHouse-Key>regex:^.+$</X-ClickHouse-Key>
             </headers>
@@ -1330,7 +1440,7 @@ func renderConfigXML(dbPath, dataDir, usersXMLPath string) (string, error) {
         </users_xml>
     </user_directories>
 </clickhouse>
-`, escDBPath, escTmpPath, escUserFilesPath, escAllowedURLRegex, escUserAllowRegex, escUsersXMLPath), nil
+`, escDBPath, escTmpPath, escUserFilesPath, escBootAuthServer, escBootAuthURL, escBootAuthServer, escUserAllowRegex, escUsersXMLPath), nil
 }
 
 func quoteIdent(ident string) string {

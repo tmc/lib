@@ -101,15 +101,20 @@ var forbiddenFunctions = map[string]bool{
 	"DELTALAKEAZURE":          true,
 	"DELTALAKELOCAL":          true,
 	"HUDI":                    true,
-	"MERGE":                   true,
-	"MERGEREGEXP":             true,
-	"DICTIONARY":              true,
-	"DICTGET":                 true,
-	"DICTHAS":                 true,
-	"DICTISIN":                true,
-	"LOOP":                    true,
-	"FUZZQUERY":               true,
-	"GENERATERANDOM":          true,
+	"MERGE":                       true,
+	"MERGEREGEXP":                 true,
+	"MERGETREEINDEX":              true,
+	"MERGETREEANALYZEINDEXES":     true,
+	"MERGETREEANALYZEINDEXESUUID": true,
+	"MERGETREEPROJECTION":         true,
+	"MERGETREETEXTINDEX":          true,
+	"DICTIONARY":                  true,
+	"DICTGET":                     true,
+	"DICTHAS":                     true,
+	"DICTISIN":                    true,
+	"LOOP":                        true,
+	"FUZZQUERY":                   true,
+	"GENERATERANDOM":              true,
 }
 
 func isForbiddenFunction(upper string) bool {
@@ -119,7 +124,8 @@ func isForbiddenFunction(upper string) bool {
 	return strings.HasPrefix(upper, "DICTGET") ||
 		strings.HasPrefix(upper, "ICEBERG") ||
 		strings.HasPrefix(upper, "DELTALAKE") ||
-		strings.HasPrefix(upper, "HUDI")
+		strings.HasPrefix(upper, "HUDI") ||
+		strings.HasPrefix(upper, "MERGETREE")
 }
 
 // ValidateQuery checks that sql is a single read-only ClickHouse query allowed

@@ -936,3 +936,50 @@ func TestCanonicalAdviseSchemaContract(t *testing.T) {
 		t.Errorf("TableCatalog advise_outcomes missing canonical column `gain Float64`")
 	}
 }
+
+func TestValidateQueryMergeTreeTableFunctionsRejected(t *testing.T) {
+	rejected := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "mergeTreeIndex lowercase/camelCase",
+			sql:  "SELECT * FROM mergeTreeIndex('default', 'otel_traces')",
+		},
+		{
+			name: "MERGETREEINDEX uppercase",
+			sql:  "SELECT * FROM MERGETREEINDEX('default', 'otel_traces')",
+		},
+		{
+			name: "mergeTreeIndex quoted ident",
+			sql:  "SELECT * FROM `mergeTreeIndex`('default', 'otel_traces')",
+		},
+		{
+			name: "mergeTreeIndex comment obfuscated",
+			sql:  "SELECT * FROM mergeTreeIndex/**/('default', 'otel_traces')",
+		},
+		{
+			name: "mergeTreeAnalyzeIndexes",
+			sql:  "SELECT * FROM mergeTreeAnalyzeIndexes('default', 'otel_traces')",
+		},
+		{
+			name: "mergeTreeAnalyzeIndexesUUID",
+			sql:  "SELECT * FROM mergeTreeAnalyzeIndexesUUID('00000000-0000-0000-0000-000000000000')",
+		},
+		{
+			name: "mergeTreeProjection",
+			sql:  "SELECT * FROM mergeTreeProjection('default', 'otel_traces', 'proj')",
+		},
+		{
+			name: "mergeTreeTextIndex",
+			sql:  "SELECT * FROM mergeTreeTextIndex('default', 'otel_traces', 'idx')",
+		},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tracedb.ValidateQuery(tc.sql, "tracedb"); err == nil {
+				t.Errorf("ValidateQuery(%q, %q) = nil, want rejection error", tc.sql, "tracedb")
+			}
+		})
+	}
+}
