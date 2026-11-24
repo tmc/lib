@@ -11,9 +11,10 @@ free of external dependencies.
 ## Quickstart (default pure-Go SQL adapter)
 
 The default build needs no `libchdb` shared library. It loads a sample TP4 GPU
-inference trace (prefill/decode steps, CUDA graph launches, NCCL collectives,
-receipts, attempts, probe cells, hypotheses, and `AGENTS.ROOT`) into both `otr`
-and an in-memory read-only SQL engine:
+inference trace across all 10 tables (`otel_traces`, `otel_logs`, `receipts`,
+`attempts`, `probe_cells`, `hypotheses`, `AGENTS.ROOT`, `advise_findings`,
+`advise_outcomes`, and `advise_feedback`) into both `otr` and an in-memory
+read-only SQL engine:
 
 ```sh
 cd examples/otr-chdb
@@ -78,6 +79,19 @@ CHDB_LIB_PATH=/opt/chdb/libchdb.so go run -tags chdb .
 - `int64` and `uint64` values with magnitude greater than `2^53`
   (`9007199254740992`) are encoded as JSON strings.
 
+## Closed-loop advise tables
+
+Alongside the 7 ClickStack OTel and telemetry-review tables (`otel_traces`,
+`otel_logs`, `receipts`, `attempts`, `probe_cells`, `hypotheses`,
+`AGENTS.ROOT`), `otr-chdb` seeds 3 closed-loop `advise` tables aligned with
+`nvidia/x/obs/tracedb`:
+
+| Table | Purpose | Key columns |
+| --- | --- | --- |
+| `advise_findings` | Surfaced `cudaprof/advise` findings | `finding_id`, `rule_id`, `rule_version`, `kernel`, `source_loc`, `capture_digest`, `device`, `kernel_class`, `bound_class`, `evidence_json`, `surfaced_at_ns` |
+| `advise_outcomes` | Receipt-verified outcomes (`helped`, `no_effect`, `hurt`, `invalid`) | `finding_id`, `rule_id`, `rule_version`, `device`, `kernel_class`, `attempt_id`, `receipt_id`, `generation_id`, `outcome`, `verified_gain`, `recorded_at_ns` |
+| `advise_feedback` | Review queue (`correction`, `suggestion`, `confusing`) with mandatory evidence for corrections | `feedback_id`, `finding_id`, `rule_id`, `kind`, `note`, `evidence`, `actor`, `recorded_at_ns` |
+
 ## Sample SQL queries
 
 ```sql
@@ -98,7 +112,31 @@ SELECT run_id, generation_id, eligible, sample_count,
        binary_sha256, trace_sha256, stage_wall_start_ns
 FROM receipts
 
+-- Advice That Worked (portable across both memory engine and chDB)
+SELECT rule_id, rule_version, device, kernel_class,
+       outcome, verified_gain, attempt_id, receipt_id
+FROM advise_outcomes
+WHERE outcome = 'helped'
+ORDER BY verified_gain DESC
+LIMIT 20
+
+-- Advice That Worked (ClickHouse / -tags chdb aggregate view)
+SELECT rule_id, rule_version, device, kernel_class,
+       countIf(outcome = 'helped') AS helped,
+       count() AS n,
+       avgIf(verified_gain, outcome = 'helped') AS avg_helped_gain
+FROM advise_outcomes
+GROUP BY rule_id, rule_version, device, kernel_class
+ORDER BY helped DESC, avg_helped_gain DESC
+LIMIT 20
+
+-- Advise Review Queue (corrections & suggestions with evidence)
+SELECT feedback_id, finding_id, rule_id, kind, note, evidence, actor
+FROM advise_feedback
+ORDER BY recorded_at_ns DESC
+LIMIT 20
+
 -- Inspect table schema or estimated scan size
-DESCRIBE otel_traces
-EXPLAIN ESTIMATE SELECT * FROM otel_traces
+DESCRIBE advise_outcomes
+EXPLAIN ESTIMATE SELECT * FROM advise_outcomes
 ```

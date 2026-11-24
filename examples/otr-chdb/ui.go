@@ -119,6 +119,14 @@ const indexHTML = `<!doctype html>
     cursor: pointer;
   }
   .presets button:hover { border-color: var(--accent); color: var(--accent); }
+  .presets button.preset-highlight {
+    border-color: var(--ok);
+    color: var(--ok);
+  }
+  .presets button.preset-highlight:hover {
+    background: #172a20;
+    color: #56d364;
+  }
   .run-btn {
     background: var(--accent);
     border-color: var(--accent);
@@ -221,11 +229,16 @@ const indexHTML = `<!doctype html>
     <div class="sql-panel">
       <div id="tables" class="tables-strip">Loading tables...</div>
       <div class="presets">
-        <button data-sql="SELECT SpanName, ServiceName, Duration, event_id FROM otel_traces ORDER BY Duration DESC LIMIT 12">Top Spans</button>
+        <button data-sql="SELECT SpanName, ServiceName, Duration, event_id FROM otel_traces ORDER BY Duration DESC LIMIT 12">Top GPU Spans</button>
         <button data-sql="SELECT SpanName, Duration, event_id FROM otel_traces WHERE SpanName LIKE 'nccl.%' ORDER BY Duration DESC">NCCL Collectives</button>
-        <button data-sql="SELECT run_id, generation_id, eligible, sample_count, binary_sha256, stage_wall_start_ns FROM receipts">Receipts</button>
+        <button data-sql="SELECT run_id, generation_id, serving_generation_id, eligible, sample_count, binary_sha256, stage_wall_start_ns FROM receipts">Receipts &amp; Generations</button>
         <button data-sql="SELECT hypothesis_id, status, confidence, title FROM hypotheses ORDER BY confidence DESC">Hypotheses</button>
+        <button data-sql="SELECT run_id, generation_id, attempt_index, run_kind, eligible, status, duration_ms, throughput_tok_s FROM attempts ORDER BY attempt_index ASC">Attempts</button>
         <button data-sql="SELECT cell_id, batch_size, seq_len, tp_size, ttft_ms, tpot_ms, nccl_fraction_pct FROM probe_cells">Probe Cells</button>
+        <button class="preset-highlight" data-sql="SELECT rule_id, rule_version, device, kernel_class, outcome, verified_gain, attempt_id, receipt_id FROM advise_outcomes WHERE outcome = 'helped' ORDER BY verified_gain DESC LIMIT 20">Advice That Worked</button>
+        <button data-sql="SELECT rule_id, rule_version, device, kernel_class, COUNT(*) AS n, AVG(verified_gain) AS avg_gain FROM advise_outcomes WHERE outcome = 'helped' GROUP BY rule_id, rule_version, device, kernel_class ORDER BY avg_gain DESC LIMIT 20">Advice Wins (n)</button>
+        <button data-sql="SELECT finding_id, rule_id, kernel, source_loc, device, kernel_class, bound_class FROM advise_findings ORDER BY surfaced_at_ns DESC LIMIT 20">Advise Findings</button>
+        <button data-sql="SELECT feedback_id, finding_id, rule_id, kind, note, evidence, actor FROM advise_feedback ORDER BY recorded_at_ns DESC LIMIT 20">Advise Review Queue</button>
         <button data-sql="DESCRIBE otel_traces">DESCRIBE</button>
         <button data-sql="EXPLAIN ESTIMATE SELECT * FROM otel_traces">EXPLAIN ESTIMATE</button>
       </div>

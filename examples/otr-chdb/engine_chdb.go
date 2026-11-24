@@ -82,7 +82,7 @@ func (e *ChDBEngine) execRaw(sql string) error {
 	return nil
 }
 
-// LoadDataset inserts all seven dataset tables into chDB using JSONEachRow.
+// LoadDataset inserts all ten dataset tables into chDB using JSONEachRow.
 func (e *ChDBEngine) LoadDataset(_ context.Context, ds *Dataset) error {
 	if ds == nil {
 		return nil
@@ -105,7 +105,16 @@ func (e *ChDBEngine) LoadDataset(_ context.Context, ds *Dataset) error {
 	if err := insertJSONEachRow(e, "hypotheses", ds.Hypotheses); err != nil {
 		return err
 	}
-	return insertJSONEachRow(e, "AGENTS.ROOT", ds.AgentsRoot)
+	if err := insertJSONEachRow(e, "AGENTS.ROOT", ds.AgentsRoot); err != nil {
+		return err
+	}
+	if err := insertJSONEachRow(e, "advise_findings", ds.AdviseFindings); err != nil {
+		return err
+	}
+	if err := insertJSONEachRow(e, "advise_outcomes", ds.AdviseOutcomes); err != nil {
+		return err
+	}
+	return insertJSONEachRow(e, "advise_feedback", ds.AdviseFeedback)
 }
 
 func insertJSONEachRow[T any](e *ChDBEngine, table string, rows []T) error {

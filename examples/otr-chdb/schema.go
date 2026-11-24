@@ -18,9 +18,13 @@ import (
 // DefaultDatabase is the default session database name.
 const DefaultDatabase = "tracedb"
 
-// TableNames lists the seven ClickStack OTel and telemetry-review tables.
+// TableNames lists the ten ClickStack OTel, telemetry-review, and closed-loop
+// advise tables.
 var TableNames = []string{
 	"AGENTS.ROOT",
+	"advise_feedback",
+	"advise_findings",
+	"advise_outcomes",
 	"attempts",
 	"hypotheses",
 	"otel_logs",
@@ -158,18 +162,63 @@ type AgentRootRow struct {
 	Summary             string `json:"summary"`
 }
 
-// Dataset groups all tables loaded into both otr and the SQL engine.
-type Dataset struct {
-	Spans      []TraceSpan
-	Logs       []LogRow
-	Receipts   []ReceiptRow
-	Attempts   []AttemptRow
-	ProbeCells []ProbeCellRow
-	Hypotheses []HypothesisRow
-	AgentsRoot []AgentRootRow
+// AdviseFindingRow represents one row in advise_findings.
+type AdviseFindingRow struct {
+	FindingID     string `json:"finding_id"`
+	RuleID        string `json:"rule_id"`
+	RuleVersion   string `json:"rule_version"`
+	Kernel        string `json:"kernel"`
+	SourceLoc     string `json:"source_loc"`
+	CaptureDigest string `json:"capture_digest"`
+	Device        string `json:"device"`
+	KernelClass   string `json:"kernel_class"`
+	BoundClass    string `json:"bound_class"`
+	EvidenceJSON  string `json:"evidence_json"`
+	SurfacedAtNs  int64  `json:"surfaced_at_ns"`
 }
 
-// TableSchemas returns the canonical schema definitions for all 7 tables.
+// AdviseOutcomeRow represents one row in advise_outcomes.
+type AdviseOutcomeRow struct {
+	FindingID    string  `json:"finding_id"`
+	RuleID       string  `json:"rule_id"`
+	RuleVersion  string  `json:"rule_version"`
+	Device       string  `json:"device"`
+	KernelClass  string  `json:"kernel_class"`
+	AttemptID    string  `json:"attempt_id"`
+	ReceiptID    string  `json:"receipt_id"`
+	GenerationID int64   `json:"generation_id"`
+	Outcome      string  `json:"outcome"`
+	VerifiedGain float64 `json:"verified_gain"`
+	RecordedAtNs int64   `json:"recorded_at_ns"`
+}
+
+// AdviseFeedbackRow represents one row in advise_feedback.
+type AdviseFeedbackRow struct {
+	FeedbackID   string `json:"feedback_id"`
+	FindingID    string `json:"finding_id"`
+	RuleID       string `json:"rule_id"`
+	Kind         string `json:"kind"`
+	Note         string `json:"note"`
+	Evidence     string `json:"evidence"`
+	Actor        string `json:"actor"`
+	RecordedAtNs int64  `json:"recorded_at_ns"`
+}
+
+// Dataset groups all tables loaded into both otr and the SQL engine.
+type Dataset struct {
+	Spans          []TraceSpan
+	Logs           []LogRow
+	Receipts       []ReceiptRow
+	Attempts       []AttemptRow
+	ProbeCells     []ProbeCellRow
+	Hypotheses     []HypothesisRow
+	AgentsRoot     []AgentRootRow
+	AdviseFindings []AdviseFindingRow
+	AdviseOutcomes []AdviseOutcomeRow
+	AdviseFeedback []AdviseFeedbackRow
+}
+
+// TableSchemas returns the canonical schema definitions for all 10 tables.
 func TableSchemas() []TableSchema {
 	return []TableSchema{
 		{
@@ -184,6 +233,57 @@ func TableSchemas() []TableSchema {
 				{Name: "event_id", Type: "UInt64"},
 				{Name: "policy", Type: "String"},
 				{Name: "summary", Type: "String"},
+			},
+		},
+		{
+			Name:    "advise_feedback",
+			Engine:  "MergeTree",
+			Comment: "Closed-loop review feedback and evidence-backed corrections on advise findings",
+			Columns: []ColumnInfo{
+				{Name: "feedback_id", Type: "String"},
+				{Name: "finding_id", Type: "String"},
+				{Name: "rule_id", Type: "String"},
+				{Name: "kind", Type: "String"},
+				{Name: "note", Type: "String"},
+				{Name: "evidence", Type: "String"},
+				{Name: "actor", Type: "String"},
+				{Name: "recorded_at_ns", Type: "Int64"},
+			},
+		},
+		{
+			Name:    "advise_findings",
+			Engine:  "MergeTree",
+			Comment: "Surfaced cudaprof/advise findings keyed by rule, kernel, source location, and capture digest",
+			Columns: []ColumnInfo{
+				{Name: "finding_id", Type: "String"},
+				{Name: "rule_id", Type: "String"},
+				{Name: "rule_version", Type: "String"},
+				{Name: "kernel", Type: "String"},
+				{Name: "source_loc", Type: "String"},
+				{Name: "capture_digest", Type: "String"},
+				{Name: "device", Type: "String"},
+				{Name: "kernel_class", Type: "String"},
+				{Name: "bound_class", Type: "String"},
+				{Name: "evidence_json", Type: "String"},
+				{Name: "surfaced_at_ns", Type: "Int64"},
+			},
+		},
+		{
+			Name:    "advise_outcomes",
+			Engine:  "MergeTree",
+			Comment: "Receipt-verified optimization outcomes (helped, no_effect, hurt, invalid) for advise findings",
+			Columns: []ColumnInfo{
+				{Name: "finding_id", Type: "String"},
+				{Name: "rule_id", Type: "String"},
+				{Name: "rule_version", Type: "String"},
+				{Name: "device", Type: "String"},
+				{Name: "kernel_class", Type: "String"},
+				{Name: "attempt_id", Type: "String"},
+				{Name: "receipt_id", Type: "String"},
+				{Name: "generation_id", Type: "Int64"},
+				{Name: "outcome", Type: "String"},
+				{Name: "verified_gain", Type: "Float64"},
+				{Name: "recorded_at_ns", Type: "Int64"},
 			},
 		},
 		{
@@ -310,7 +410,7 @@ func TableSchemas() []TableSchema {
 	}
 }
 
-// SchemaDDL returns ClickHouse DDL statements to initialize database and all 7 tables.
+// SchemaDDL returns ClickHouse DDL statements to initialize database and all 10 tables.
 func SchemaDDL(database string) []string {
 	if database == "" {
 		database = DefaultDatabase
@@ -418,6 +518,42 @@ func SchemaDDL(database string) []string {
 			"\tpolicy String,\n"+
 			"\tsummary String\n"+
 			") ENGINE = MergeTree ORDER BY (run_id, root_id)", db),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.advise_findings (
+	finding_id String,
+	rule_id String,
+	rule_version String,
+	kernel String,
+	source_loc String,
+	capture_digest String,
+	device String,
+	kernel_class String,
+	bound_class String,
+	evidence_json String,
+	surfaced_at_ns Int64
+) ENGINE = MergeTree ORDER BY (rule_id, device, kernel_class, finding_id)`, db),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.advise_outcomes (
+	finding_id String,
+	rule_id String,
+	rule_version String,
+	device String,
+	kernel_class String,
+	attempt_id String,
+	receipt_id String,
+	generation_id Int64,
+	outcome String,
+	verified_gain Float64,
+	recorded_at_ns Int64
+) ENGINE = MergeTree ORDER BY (rule_id, device, kernel_class, recorded_at_ns, finding_id)`, db),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.advise_feedback (
+	feedback_id String,
+	finding_id String,
+	rule_id String,
+	kind String,
+	note String,
+	evidence String,
+	actor String,
+	recorded_at_ns Int64
+) ENGINE = MergeTree ORDER BY (rule_id, kind, recorded_at_ns, feedback_id)`, db),
 	}
 }
 
@@ -651,14 +787,163 @@ func SampleDataset() *Dataset {
 		},
 	}
 
+	adviseFindings := []AdviseFindingRow{
+		{
+			FindingID:     "fnd-7a91c3e0b2d4",
+			RuleID:        "memory.uncoalesced_load",
+			RuleVersion:   "v1",
+			Kernel:        "gatherTopK",
+			SourceLoc:     "gather_topk.cu:42",
+			CaptureDigest: "sha256:3a7bd3e2360a3d29eea436fcfb7e44c7",
+			Device:        "sm_121",
+			KernelClass:   "topk",
+			BoundClass:    "memory",
+			EvidenceJSON:  `{"sectors_per_request":12.4,"threshold":4.0,"dram_bw_pct":78.6,"capture_digest":"sha256:3a7bd3e2360a3d29eea436fcfb7e44c7"}`,
+			SurfacedAtNs:  base.Add(50 * time.Millisecond).UnixNano(),
+		},
+		{
+			FindingID:     "fnd-4c28e1f9a017",
+			RuleID:        "launch.small_batch_allreduce_stall",
+			RuleVersion:   "v1",
+			Kernel:        "nccl.all_reduce.tp4_decode_0",
+			SourceLoc:     "decode_tp4.cu:188",
+			CaptureDigest: "sha256:8e4f91a0c7d231b5e6f0123456789abc",
+			Device:        "sm_121",
+			KernelClass:   "decode_attention",
+			BoundClass:    "latency",
+			EvidenceJSON:  `{"nccl_share_pct":22.1,"threshold_pct":15.0,"step_us":5200,"capture_digest":"sha256:8e4f91a0c7d231b5e6f0123456789abc"}`,
+			SurfacedAtNs:  base.Add(55 * time.Millisecond).UnixNano(),
+		},
+		{
+			FindingID:     "fnd-9d04b6a2c531",
+			RuleID:        "occupancy.register_spill_prefill",
+			RuleVersion:   "v1",
+			Kernel:        "cuda.kernel.flash_attn_prefill_fp8",
+			SourceLoc:     "flash_attn_prefill.cu:314",
+			CaptureDigest: "sha256:c1d2e3f4a5b60718293a4b5c6d7e8f90",
+			Device:        "sm_121",
+			KernelClass:   "decode_attention",
+			BoundClass:    "occupancy",
+			EvidenceJSON:  `{"registers_per_thread":168,"local_spill_bytes":256,"achieved_occupancy":0.31,"capture_digest":"sha256:c1d2e3f4a5b60718293a4b5c6d7e8f90"}`,
+			SurfacedAtNs:  base.Add(60 * time.Millisecond).UnixNano(),
+		},
+		{
+			FindingID:     "fnd-2f51d8e3b904",
+			RuleID:        "memory.l2_thrash_tile_order",
+			RuleVersion:   "v1",
+			Kernel:        "cuda.kernel.gemm_fp8_mlp_gate_up",
+			SourceLoc:     "gemm_fp8_mlp.cu:97",
+			CaptureDigest: "sha256:5b6c7d8e9f0a1b2c3d4e5f60718293a4",
+			Device:        "sm_121",
+			KernelClass:   "gemm",
+			BoundClass:    "memory",
+			EvidenceJSON:  `{"l2_hit_rate":0.44,"threshold":0.65,"tile_m":128,"tile_n":256,"capture_digest":"sha256:5b6c7d8e9f0a1b2c3d4e5f60718293a4"}`,
+			SurfacedAtNs:  base.Add(65 * time.Millisecond).UnixNano(),
+		},
+	}
+
+	adviseOutcomes := []AdviseOutcomeRow{
+		{
+			FindingID:    "fnd-7a91c3e0b2d4",
+			RuleID:       "memory.uncoalesced_load",
+			RuleVersion:  "v1",
+			Device:       "sm_121",
+			KernelClass:  "topk",
+			AttemptID:    "001",
+			ReceiptID:    "rcpt-tp4-001",
+			GenerationID: 7,
+			Outcome:      "helped",
+			VerifiedGain: 0.142,
+			RecordedAtNs: base.Add(72 * time.Millisecond).UnixNano(),
+		},
+		{
+			FindingID:    "fnd-7a91c3e0b2d4",
+			RuleID:       "memory.uncoalesced_load",
+			RuleVersion:  "v1",
+			Device:       "sm_121",
+			KernelClass:  "topk",
+			AttemptID:    "002",
+			ReceiptID:    "rcpt-tp4-002",
+			GenerationID: 8,
+			Outcome:      "helped",
+			VerifiedGain: 0.118,
+			RecordedAtNs: base.Add(78 * time.Millisecond).UnixNano(),
+		},
+		{
+			FindingID:    "fnd-4c28e1f9a017",
+			RuleID:       "launch.small_batch_allreduce_stall",
+			RuleVersion:  "v1",
+			Device:       "sm_121",
+			KernelClass:  "decode_attention",
+			AttemptID:    "003",
+			ReceiptID:    "rcpt-tp4-003",
+			GenerationID: 9,
+			Outcome:      "helped",
+			VerifiedGain: 0.089,
+			RecordedAtNs: base.Add(84 * time.Millisecond).UnixNano(),
+		},
+		{
+			FindingID:    "fnd-9d04b6a2c531",
+			RuleID:       "occupancy.register_spill_prefill",
+			RuleVersion:  "v1",
+			Device:       "sm_121",
+			KernelClass:  "decode_attention",
+			AttemptID:    "004",
+			ReceiptID:    "rcpt-tp4-004",
+			GenerationID: 10,
+			Outcome:      "no_effect",
+			VerifiedGain: 0.004,
+			RecordedAtNs: base.Add(89 * time.Millisecond).UnixNano(),
+		},
+		{
+			FindingID:    "fnd-2f51d8e3b904",
+			RuleID:       "memory.l2_thrash_tile_order",
+			RuleVersion:  "v1",
+			Device:       "sm_121",
+			KernelClass:  "gemm",
+			AttemptID:    "005",
+			ReceiptID:    "rcpt-tp4-005",
+			GenerationID: 11,
+			Outcome:      "hurt",
+			VerifiedGain: -0.037,
+			RecordedAtNs: base.Add(93 * time.Millisecond).UnixNano(),
+		},
+	}
+
+	adviseFeedback := []AdviseFeedbackRow{
+		{
+			FeedbackID:   "fb-0001",
+			FindingID:    "fnd-2f51d8e3b904",
+			RuleID:       "memory.l2_thrash_tile_order",
+			Kind:         "correction",
+			Note:         "Swizzling tile order regressed FP8 MLP GEMM by 3.7% on sm_121; guard rule on M >= 4096",
+			Evidence:     "query_sha256:9f86d081884c7d659a2feaa0c55ad015;attempt:005;receipt:rcpt-tp4-005",
+			Actor:        "perf-review-bot",
+			RecordedAtNs: base.Add(96 * time.Millisecond).UnixNano(),
+		},
+		{
+			FeedbackID:   "fb-0002",
+			FindingID:    "fnd-7a91c3e0b2d4",
+			RuleID:       "memory.uncoalesced_load",
+			Kind:         "suggestion",
+			Note:         "Emit vectorized float4 load hint when gatherTopK stride is 16-byte aligned",
+			Evidence:     "capture_digest:sha256:3a7bd3e2360a3d29eea436fcfb7e44c7",
+			Actor:        "kernel-eng",
+			RecordedAtNs: base.Add(99 * time.Millisecond).UnixNano(),
+		},
+	}
+
 	return &Dataset{
-		Spans:      spans,
-		Logs:       logs,
-		Receipts:   receipts,
-		Attempts:   attempts,
-		ProbeCells: probeCells,
-		Hypotheses: hypotheses,
-		AgentsRoot: agentsRoot,
+		Spans:          spans,
+		Logs:           logs,
+		Receipts:       receipts,
+		Attempts:       attempts,
+		ProbeCells:     probeCells,
+		Hypotheses:     hypotheses,
+		AgentsRoot:     agentsRoot,
+		AdviseFindings: adviseFindings,
+		AdviseOutcomes: adviseOutcomes,
+		AdviseFeedback: adviseFeedback,
 	}
 }
 

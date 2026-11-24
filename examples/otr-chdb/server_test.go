@@ -91,7 +91,15 @@ func TestHTTPEndpointsAndUI(t *testing.T) {
 		t.Errorf("GET /: missing nosniff header")
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`iframe src="/otr/"`, `/api/query`, `OTR + chDB`} {
+	for _, want := range []string{
+		`iframe src="/otr/"`,
+		`/api/query`,
+		`OTR + chDB`,
+		`Top GPU Spans`,
+		`Receipts &amp; Generations`,
+		`Advice That Worked`,
+		`Advise Review Queue`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET /: expected body to contain %q", want)
 		}
@@ -128,11 +136,38 @@ func TestHTTPEndpointsAndUI(t *testing.T) {
 	if err := json.Unmarshal(p1Rec.Body.Bytes(), &p1); err != nil {
 		t.Fatalf("decode page 1: %v", err)
 	}
-	if p1.TotalTables != 7 || len(p1.Tables) != 3 || p1.NextPageToken == "" {
+	if p1.TotalTables != 10 || len(p1.Tables) != 3 || p1.NextPageToken == "" {
 		t.Fatalf("page 1 = total:%d len:%d next:%q", p1.TotalTables, len(p1.Tables), p1.NextPageToken)
 	}
 	if len(p1.Tables[0].Columns) == 0 {
 		t.Errorf("expected detailed columns when include_detailed_columns=true")
+	}
+
+	// Verify /api/tables lists all 10 tables including the 3 closed-loop advise tables.
+	allRec := httptest.NewRecorder()
+	srv.ServeHTTP(allRec, httptest.NewRequest(http.MethodGet, "/api/tables?page_size=50", nil))
+	if allRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/tables all: status=%d body=%s", allRec.Code, allRec.Body.String())
+	}
+	var allResp ListTablesResponse
+	if err := json.Unmarshal(allRec.Body.Bytes(), &allResp); err != nil {
+		t.Fatalf("decode all tables: %v", err)
+	}
+	if allResp.TotalTables != 10 || len(allResp.Tables) != 10 {
+		t.Fatalf("all tables = total:%d len:%d, want 10", allResp.TotalTables, len(allResp.Tables))
+	}
+	gotTables := make(map[string]int, len(allResp.Tables))
+	for _, tbl := range allResp.Tables {
+		gotTables[tbl.Name] = tbl.RowCount
+	}
+	for _, wantTbl := range []string{
+		"otel_traces", "otel_logs", "receipts", "attempts",
+		"probe_cells", "hypotheses", "AGENTS.ROOT",
+		"advise_findings", "advise_outcomes", "advise_feedback",
+	} {
+		if rc, ok := gotTables[wantTbl]; !ok || rc <= 0 {
+			t.Errorf("table %q missing or empty (present=%v row_count=%d)", wantTbl, ok, rc)
+		}
 	}
 
 	p2Rec := httptest.NewRecorder()
@@ -199,6 +234,36 @@ func TestHTTPEndpointsAndUI(t *testing.T) {
 			name:   "count_aggregate",
 			req:    RunQueryRequest{SQL: "SELECT COUNT(*) AS n FROM otel_traces"},
 			minRow: 1,
+		},
+		{
+			name:   "advise_findings_select",
+			req:    RunQueryRequest{SQL: "SELECT finding_id, rule_id, kernel, source_loc, device, kernel_class, bound_class FROM advise_findings ORDER BY surfaced_at_ns DESC LIMIT 20"},
+			minRow: 4,
+		},
+		{
+			name:   "advise_outcomes_advice_that_worked",
+			req:    RunQueryRequest{SQL: "SELECT rule_id, rule_version, device, kernel_class, outcome, verified_gain, attempt_id, receipt_id FROM advise_outcomes WHERE outcome = 'helped' ORDER BY verified_gain DESC LIMIT 20"},
+			minRow: 3,
+		},
+		{
+			name:   "advise_outcomes_grouped_wins",
+			req:    RunQueryRequest{SQL: "SELECT rule_id, rule_version, device, kernel_class, COUNT(*) AS n, AVG(verified_gain) AS avg_gain FROM advise_outcomes WHERE outcome = 'helped' GROUP BY rule_id, rule_version, device, kernel_class ORDER BY avg_gain DESC LIMIT 20"},
+			minRow: 2,
+		},
+		{
+			name:   "advise_feedback_review_queue",
+			req:    RunQueryRequest{SQL: "SELECT feedback_id, finding_id, rule_id, kind, note, evidence, actor FROM advise_feedback ORDER BY recorded_at_ns DESC LIMIT 20"},
+			minRow: 2,
+		},
+		{
+			name:   "advise_feedback_correction_evidence",
+			req:    RunQueryRequest{SQL: "SELECT feedback_id, rule_id, evidence FROM advise_feedback WHERE kind = 'correction'"},
+			minRow: 1,
+		},
+		{
+			name:   "describe_advise_outcomes",
+			req:    RunQueryRequest{SQL: "DESCRIBE advise_outcomes"},
+			minRow: 11,
 		},
 	}
 	for _, tc := range allowedQueries {
@@ -347,5 +412,91 @@ func TestRestrictedUserDDL(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("RestrictedUserDDL missing %q:\n%s", want, joined)
 		}
+	}
+}
+
+func TestAdviseClosedLoopTables(t *testing.T) {
+	srv := newTestServer(t)
+
+	// Verify SchemaDDL covers database + all 10 tables.
+	ddl := SchemaDDL(DefaultDatabase)
+	if len(ddl) != 11 {
+		t.Fatalf("len(SchemaDDL) = %d, want 11 (1 database + 10 tables)", len(ddl))
+	}
+	joinedDDL := strings.Join(ddl, "\n")
+	for _, tbl := range []string{"advise_findings", "advise_outcomes", "advise_feedback"} {
+		if !strings.Contains(joinedDDL, tbl) {
+			t.Errorf("SchemaDDL missing %q", tbl)
+		}
+	}
+
+	// Verify "Advice That Worked" returns top verified helped win first.
+	raw, _ := json.Marshal(RunQueryRequest{
+		SQL: "SELECT rule_id, rule_version, device, kernel_class, outcome, verified_gain, attempt_id, receipt_id FROM advise_outcomes WHERE outcome = 'helped' ORDER BY verified_gain DESC LIMIT 20",
+	})
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(raw)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Advice That Worked: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var worked RunQueryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &worked); err != nil {
+		t.Fatalf("decode worked: %v", err)
+	}
+	if worked.RowCount != 3 {
+		t.Fatalf("Advice That Worked row_count = %d, want 3", worked.RowCount)
+	}
+	if worked.Rows[0]["rule_id"] != "memory.uncoalesced_load" {
+		t.Errorf("top helped rule_id = %v, want memory.uncoalesced_load", worked.Rows[0]["rule_id"])
+	}
+	if worked.Rows[0]["kernel_class"] != "topk" {
+		t.Errorf("top helped kernel_class = %v, want topk", worked.Rows[0]["kernel_class"])
+	}
+
+	// Verify advise_outcomes seeds helped, no_effect, and hurt rows.
+	rawAll, _ := json.Marshal(RunQueryRequest{SQL: "SELECT outcome, verified_gain FROM advise_outcomes"})
+	recAll := httptest.NewRecorder()
+	srv.ServeHTTP(recAll, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(rawAll)))
+	if recAll.Code != http.StatusOK {
+		t.Fatalf("all outcomes: status=%d body=%s", recAll.Code, recAll.Body.String())
+	}
+	var allOut RunQueryResponse
+	if err := json.Unmarshal(recAll.Body.Bytes(), &allOut); err != nil {
+		t.Fatalf("decode all outcomes: %v", err)
+	}
+	seenOutcomes := map[string]bool{}
+	for _, row := range allOut.Rows {
+		if s, ok := row["outcome"].(string); ok {
+			seenOutcomes[s] = true
+		}
+	}
+	for _, want := range []string{"helped", "no_effect", "hurt"} {
+		if !seenOutcomes[want] {
+			t.Errorf("advise_outcomes missing outcome %q (got %v)", want, seenOutcomes)
+		}
+	}
+
+	// Verify advise_feedback correction row carries query-hash evidence.
+	rawFB, _ := json.Marshal(RunQueryRequest{
+		SQL: "SELECT feedback_id, kind, evidence, recorded_at_ns FROM advise_feedback WHERE kind = 'correction'",
+	})
+	recFB := httptest.NewRecorder()
+	srv.ServeHTTP(recFB, httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(rawFB)))
+	if recFB.Code != http.StatusOK {
+		t.Fatalf("advise_feedback correction: status=%d body=%s", recFB.Code, recFB.Body.String())
+	}
+	var fbResp RunQueryResponse
+	if err := json.Unmarshal(recFB.Body.Bytes(), &fbResp); err != nil {
+		t.Fatalf("decode feedback: %v", err)
+	}
+	if fbResp.RowCount < 1 {
+		t.Fatalf("expected >= 1 correction feedback row, got %d", fbResp.RowCount)
+	}
+	ev, _ := fbResp.Rows[0]["evidence"].(string)
+	if !strings.Contains(ev, "query_sha256:") {
+		t.Errorf("correction evidence = %q, want query_sha256: prefix", ev)
+	}
+	if _, ok := fbResp.Rows[0]["recorded_at_ns"].(string); !ok {
+		t.Errorf("recorded_at_ns = %T, want JSON string for >2^53 int64", fbResp.Rows[0]["recorded_at_ns"])
 	}
 }

@@ -57,7 +57,7 @@ func (e *MemoryEngine) BackendName() string { return "memory" }
 func (e *MemoryEngine) Database() string    { return e.db }
 func (e *MemoryEngine) Close() error        { return nil }
 
-// LoadDataset populates all seven tables from ds.
+// LoadDataset populates all ten tables from ds.
 func (e *MemoryEngine) LoadDataset(_ context.Context, ds *Dataset) error {
 	if ds == nil {
 		return nil
@@ -199,6 +199,57 @@ func (e *MemoryEngine) LoadDataset(_ context.Context, ds *Dataset) error {
 		})
 	}
 	e.tables["agents.root"] = roots
+
+	findings := make([]map[string]any, 0, len(ds.AdviseFindings))
+	for _, f := range ds.AdviseFindings {
+		findings = append(findings, map[string]any{
+			"finding_id":     f.FindingID,
+			"rule_id":        f.RuleID,
+			"rule_version":   f.RuleVersion,
+			"kernel":         f.Kernel,
+			"source_loc":     f.SourceLoc,
+			"capture_digest": f.CaptureDigest,
+			"device":         f.Device,
+			"kernel_class":   f.KernelClass,
+			"bound_class":    f.BoundClass,
+			"evidence_json":  f.EvidenceJSON,
+			"surfaced_at_ns": f.SurfacedAtNs,
+		})
+	}
+	e.tables["advise_findings"] = findings
+
+	outcomes := make([]map[string]any, 0, len(ds.AdviseOutcomes))
+	for _, o := range ds.AdviseOutcomes {
+		outcomes = append(outcomes, map[string]any{
+			"finding_id":     o.FindingID,
+			"rule_id":        o.RuleID,
+			"rule_version":   o.RuleVersion,
+			"device":         o.Device,
+			"kernel_class":   o.KernelClass,
+			"attempt_id":     o.AttemptID,
+			"receipt_id":     o.ReceiptID,
+			"generation_id":  o.GenerationID,
+			"outcome":        o.Outcome,
+			"verified_gain":  o.VerifiedGain,
+			"recorded_at_ns": o.RecordedAtNs,
+		})
+	}
+	e.tables["advise_outcomes"] = outcomes
+
+	feedback := make([]map[string]any, 0, len(ds.AdviseFeedback))
+	for _, fb := range ds.AdviseFeedback {
+		feedback = append(feedback, map[string]any{
+			"feedback_id":    fb.FeedbackID,
+			"finding_id":     fb.FindingID,
+			"rule_id":        fb.RuleID,
+			"kind":           fb.Kind,
+			"note":           fb.Note,
+			"evidence":       fb.Evidence,
+			"actor":          fb.Actor,
+			"recorded_at_ns": fb.RecordedAtNs,
+		})
+	}
+	e.tables["advise_feedback"] = feedback
 
 	return nil
 }

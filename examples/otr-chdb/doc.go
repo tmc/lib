@@ -3,9 +3,10 @@
 // (github.com/chdb-io/chdb-go/v2 or an in-memory SQL adapter).
 //
 // By default, otr-chdb builds with zero external shared-library dependencies
-// using a pure-Go in-memory SQL engine that implements the ClickStack OTel and
-// telemetry-review schema (otel_traces, otel_logs, receipts, attempts,
-// probe_cells, hypotheses, AGENTS.ROOT) and read-only SQL policy.
+// using a pure-Go in-memory SQL engine that implements the ClickStack OTel,
+// telemetry-review, and closed-loop advise schema (otel_traces, otel_logs,
+// receipts, attempts, probe_cells, hypotheses, AGENTS.ROOT, advise_findings,
+// advise_outcomes, advise_feedback) and read-only SQL policy.
 //
 // Build with -tags chdb to execute queries through embedded ClickHouse via
 // libchdb:
