@@ -349,6 +349,22 @@ func TestTCGen05DecodeHarnessEmu(t *testing.T) {
 	}
 }
 
+// decodeTUSkipReason returns why a decode translation unit with the given
+// tcgen05 targets is not compiled for arch, or "" if it is. A unit whose
+// targets are only sm_107a emits Rubin-only PTX (decompress::lut::b,
+// collector::b::fill) unguarded by EG_EMU, which only an sm_107a build
+// can assemble, so it is not compiled for the device architecture
+// devArch unless that is sm_107a.
+func decodeTUSkipReason(arch, devArch string, targets []string) string {
+	if arch != devArch || arch == "sm_107a" {
+		return ""
+	}
+	if len(targets) > 0 && !slices.ContainsFunc(targets, func(s string) bool { return s != "sm_107a" }) {
+		return "requires an sm_107a build: unit emits Rubin-only PTX that " + arch + " cannot assemble"
+	}
+	return ""
+}
+
 // TestTCGen05DecodeNativeQualification compiles each decode kernel for the
 // device architecture and, when the toolkit supports them, for the tcgen05
 // targets whose device path it emits (sm_100a and sm_107a; sm_107a only for
@@ -395,16 +411,20 @@ func TestTCGen05DecodeNativeQualification(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, arch := range append([]string{devArch}, fx.tuTargets[name]...) {
-			if arch != devArch && !nvccSupportsTarget(t, nvcc, arch) {
-				t.Logf("%s: nvcc (CUDA %s) lacks %s; skipped", name, cudaVer, arch)
-				continue
-			}
-			cubin := filepath.Join(dir, file+"."+arch+".cubin")
-			if out, err := nvccRun("-std=c++17", "-arch="+arch, "-cubin", cu, "-o", cubin); err != nil {
-				t.Errorf("nvcc -arch=%s -cubin %s (CUDA %s): %v\n%s", arch, name, cudaVer, err, out)
-				continue
-			}
-			inspectCubinWithNVDisasm(t, cubin, arch)
+			t.Run(name+"/"+arch, func(t *testing.T) {
+				if reason := decodeTUSkipReason(arch, devArch, fx.tuTargets[name]); reason != "" {
+					t.Skip(reason)
+				}
+				if arch != devArch && !nvccSupportsTarget(t, nvcc, arch) {
+					t.Skipf("nvcc (CUDA %s) lacks %s", cudaVer, arch)
+				}
+				cubin := filepath.Join(dir, file+"."+arch+".cubin")
+				if out, err := nvccRun("-std=c++17", "-arch="+arch, "-cubin", cu, "-o", cubin); err != nil {
+					t.Errorf("nvcc -arch=%s -cubin %s (CUDA %s): %v\n%s", arch, name, cudaVer, err, out)
+					return
+				}
+				inspectCubinWithNVDisasm(t, cubin, arch)
+			})
 		}
 	}
 
