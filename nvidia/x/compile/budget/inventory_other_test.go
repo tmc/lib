@@ -1033,6 +1033,18 @@ var miscSites = map[string]site{
 
 	"nvidia/x/fabric/nvl72/fanout.cu":    {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
 	"nvidia/x/fabric/ncclx/allreduce.go": {n: 4, units: []string{"rankgroup/allreduce"}},
+
+	"nvidia/x/cmd/cudalspmcp/doc.go":            {n: 2, skip: "not a kernel: in doc comments, not compiled"},
+	"nvidia/x/cmd/cudalspmcp/frontend.go":       {n: 3, skip: "not a kernel: in strings matching CUDA entry qualifiers, not compiled"},
+	"nvidia/x/cmd/cudalspmcp/main.go":           {n: 1, skip: "not a kernel: in a CLI flag help string, not compiled"},
+	"nvidia/x/cmd/cudalspmcp/session_replay.go": {n: 1, skip: "not a kernel: in a CLI flag help string, not compiled"},
+	"nvidia/x/compile/cudalsp/analyze_cuda.go":  {n: 2, skip: "not a kernel: in comments and strings classifying CUDA functions, not compiled"},
+	"nvidia/x/compile/cudalsp/editor.go":        {n: 1, skip: "not a kernel: in a completion keyword table, not compiled"},
+	"nvidia/x/compile/cudalsp/semantic.go":      {n: 1, skip: "not a kernel: in a regexp matching CUDA qualifiers, not compiled"},
+	"nvidia/x/compile/cudalsp/workspace.go":     {n: 2, skip: "not a kernel: in doc comments, not compiled"},
+	"nvidia/x/cuda/hotreload/slot.go":           {n: 2, skip: "user-supplied: default baseline gatherTopK source and signature string used for live hotreload slots"},
+	"treesitter/astedit/astedit.go":             {n: 2, skip: "not a kernel: in doc comments, not compiled"},
+	"treesitter/astedit/cuda_policy.go":         {n: 10, skip: "not a kernel: in comments, error messages, and token checks for CUDA signature locking, not compiled"},
 }
 
 // errboundSites are the errbound plant corpus and its launcher. The plants
