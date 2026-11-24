@@ -263,6 +263,13 @@ EG_DEV void eg_tcgen05_commit_cta2(uint64_t* mbar) {
 #endif
 }
 
+// eg_tcgen05_sdesc returns the tcgen05 shared-memory matrix descriptor (no
+// swizzle) of the matrix at p with leading and stride byte offsets lbo and
+// sbo: the eg_wgmma_desc fields plus the version field, bits 46..48 = 0b001.
+EG_DEV uint64_t eg_tcgen05_sdesc(const void* p, uint32_t lbo, uint32_t sbo) {
+    return eg_wgmma_desc(p, lbo, sbo) | (1ull << 46);
+}
+
 // eg_tcgen05_cp_scales_32x128b copies staged UE4M3 block scales from shared
 // memory into dedicated TMEM columns via tcgen05.cp.cta_group::1.32x128b.warpx4.
 // Each copy moves one 512-byte, 128-row chunk into four columns. Chunk ks holds
@@ -278,8 +285,8 @@ EG_DEV void eg_tcgen05_cp_scales_32x128b(
     (void)m_rows;
     (void)n_cols;
     for (int ks = 0; ks < k_blocks / 4; ++ks) {
-        const uint64_t desc_a = eg_wgmma_desc(smem_a_scales + 512 * ks, 16, 128);
-        const uint64_t desc_b = eg_wgmma_desc(smem_b_scales + 512 * ks, 16, 128);
+        const uint64_t desc_a = eg_tcgen05_sdesc(smem_a_scales + 512 * ks, 16, 128);
+        const uint64_t desc_b = eg_tcgen05_sdesc(smem_b_scales + 512 * ks, 16, 128);
         asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
                      :: "r"(scale_taddr + 4u * ks), "l"(desc_a) : "memory");
         asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
@@ -360,8 +367,8 @@ EG_DEV void eg_tcgen05_mma_block_scale_nvfp4(
     // One MMA covers K = 64 (the idesc K); step ks reads the operands' next
     // two K-adjacent core matrices (32 bytes apart) and scale chunk ks.
     for (int ks = 0; ks < k_dim / 64; ++ks) {
-        const uint64_t desc_a = eg_wgmma_desc(smem_a_packed + 2 * 32 * ks, 32, 256);
-        const uint64_t desc_b = eg_wgmma_desc(smem_b_packed + 2 * 32 * ks, 32, 256);
+        const uint64_t desc_a = eg_tcgen05_sdesc(smem_a_packed + 2 * 32 * ks, 32, 256);
+        const uint64_t desc_b = eg_tcgen05_sdesc(smem_b_packed + 2 * 32 * ks, 32, 256);
         const uint32_t sfa_taddr = scale_taddr + 4u * ks;
         const uint32_t sfb_taddr = scale_taddr + 16u + 4u * ks;
         const int acc = (ks > 0 || accumulate) ? 1 : 0;
@@ -416,8 +423,8 @@ EG_DEV void eg_tcgen05_mma_block_scale_nvfp4_4x(
     // One MMA covers K = 64 (the idesc K); step ks reads the operands' next
     // two K-adjacent core matrices (64 bytes apart) and scale chunk ks.
     for (int ks = 0; ks < k_dim / 64; ++ks) {
-        const uint64_t desc_a = eg_wgmma_desc(smem_a_packed + 2 * 64 * ks, 64, 512);
-        const uint64_t desc_b = eg_wgmma_desc(smem_b_packed + 2 * 64 * ks, 64, 512);
+        const uint64_t desc_a = eg_tcgen05_sdesc(smem_a_packed + 2 * 64 * ks, 64, 512);
+        const uint64_t desc_b = eg_tcgen05_sdesc(smem_b_packed + 2 * 64 * ks, 64, 512);
         const uint32_t sfa_taddr = scale_taddr + 4u * ks;
         const uint32_t sfb_taddr = scale_taddr + 16u + 4u * ks;
         const int acc = (ks > 0 || accumulate) ? 1 : 0;

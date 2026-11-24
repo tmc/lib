@@ -407,3 +407,33 @@ func TestBlockScaledIssuesK(t *testing.T) {
 		}
 	}
 }
+
+// TestBlockScaledDescriptorVersion checks that the shared-memory descriptors
+// the block-scaled path hands to tcgen05.cp and tcgen05.mma set the version
+// field (bits 46..48 = 0b001) that SharedDesc.Encode always sets. The wgmma
+// descriptor helper eg_wgmma_desc leaves it zero.
+func TestBlockScaledDescriptorVersion(t *testing.T) {
+	w, err := SharedDesc{StrideByteOffset: 128}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w>>46&7 != 1 {
+		t.Fatalf("SharedDesc.Encode version bits = %03b, want 001", w>>46&7)
+	}
+	for _, fn := range []string{"eg_tcgen05_cp_scales_32x128b", "eg_tcgen05_mma_block_scale_nvfp4", "eg_tcgen05_mma_block_scale_nvfp4_4x"} {
+		arm := hwArm(t, TCGen05AdvancedPrelude, fn, hwGuard)
+		if strings.Contains(arm, "eg_wgmma_desc(") || !strings.Contains(arm, "eg_tcgen05_sdesc(") {
+			t.Errorf("%s builds descriptors without the version bit (eg_wgmma_desc, not eg_tcgen05_sdesc):\n%s", fn, arm)
+		}
+	}
+	const def = "EG_DEV uint64_t eg_tcgen05_sdesc("
+	i := strings.Index(TCGen05AdvancedPrelude, def)
+	if i < 0 {
+		t.Fatal("prelude does not define eg_tcgen05_sdesc")
+	}
+	body := TCGen05AdvancedPrelude[i:]
+	body = body[:strings.Index(body, "\n}\n")]
+	if !strings.Contains(body, "(1ull << 46)") {
+		t.Errorf("eg_tcgen05_sdesc does not set descriptor bit 46:\n%s", body)
+	}
+}
