@@ -147,6 +147,7 @@ To list each kernel's launches, time per launch (mean, median, min, max), resour
   cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-ledger] [-templates] [-json] capture.pprof
   cudaprof launches [-window NAME|START:END [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-top N] [-json] capture.pprof
   cudaprof graphs [-window NAME|START:END [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-top N] [-json] capture.pprof
+  cudaprof graph-lint [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-prefill-buckets CSV] [-decode-buckets CSV] [-max-buckets N] [-json] capture.pprof
   cudaprof overhead [-rank-pattern RE] [-max-records=N] [-journal-bytes=N] [-json] capture.pprof
   cudaprof icache [-grep RE] [-json] capture.pprof
 
@@ -366,6 +367,7 @@ func commands() []command {
 		{name: "kernels", run: func(args []string) error { return runKernelsCommand(args[1:], os.Stdout) }},
 		{name: "launches", run: func(args []string) error { return runLaunchesCommand(args[1:], os.Stdout) }},
 		{name: "graphs", run: func(args []string) error { return runGraphsCommand(args[1:], os.Stdout) }},
+		{name: "graph-lint", run: func(args []string) error { return runGraphLintCommand(args[1:], os.Stdout) }},
 		{name: "overhead", usage: overheadUsage, run: func(args []string) error { return runOverheadCommand(args[1:], os.Stdout) }},
 		{name: "icache", run: func(args []string) error { return runIcacheCommand(args[1:], os.Stdout) }},
 		{name: "slice", usage: sliceUsage, run: func(args []string) error { return runSliceCommand(args[1:], os.Stdout) }},
