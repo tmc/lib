@@ -1485,34 +1485,41 @@ int main() {
         cudaMemcpy(d_as, h_as.data(), h_as.size(), cudaMemcpyHostToDevice) != cudaSuccess ||
         cudaMemcpy(d_bs, h_bs.data(), h_bs.size(), cudaMemcpyHostToDevice) != cudaSuccess) return 3;
 
-    tcgen05_scale_vec_4x_sm103a<<<1, 128>>>(d_a, d_as, d_b, d_bs, d_out);
-    if (cudaDeviceSynchronize() != cudaSuccess) return 4;
-
+    // sv4x_run launches the scale_vec::4X GEMM into a NaN-filled d_out and
+    // returns 0 if every output equals want. NaN fails the comparison, so an
+    // output the kernel never wrote is caught. On uniform data the failure
+    // values name the defect: 0 for unwritten B scales, 64 for one K=64 MMA,
+    // and want plus the previous result for an accumulating first MMA.
     std::vector<float> h_out(M * N, 0.0f);
-    if (cudaMemcpy(h_out.data(), d_out, M * N * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) return 5;
-    for (int i = 0; i < M * N; ++i) {
-        if (std::fabs(h_out[i] - 128.0f) > 1e-2f) {
-            std::printf("FAIL idx=%%d got=%%f want=128.0\n", i, h_out[i]);
-            return 6;
+    auto sv4x_run = [&](const char* label, float want) -> int {
+        if (cudaMemset(d_out, 0xff, M * N * sizeof(float)) != cudaSuccess) return 3;
+        tcgen05_scale_vec_4x_sm103a<<<1, 128>>>(d_a, d_as, d_b, d_bs, d_out);
+        cudaError_t e = cudaGetLastError();
+        if (e == cudaSuccess) e = cudaDeviceSynchronize();
+        if (e != cudaSuccess) {
+            std::printf("FAIL %%s launch: %%s\n", label, cudaGetErrorString(e));
+            return 4;
         }
-    }
+        if (cudaMemcpy(h_out.data(), d_out, M * N * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) return 5;
+        for (int i = 0; i < M * N; ++i) {
+            if (!(std::fabs(h_out[i] - want) <= 1e-2f)) {
+                std::printf("FAIL %%s idx=%%d got=%%f want=%%.1f\n", label, i, h_out[i], want);
+                return 6;
+            }
+        }
+        return 0;
+    };
+    if (int rc = sv4x_run("scale_vec_4x", 128.0f)) return rc;
+    // A second launch reuses TMEM the first left holding 128, so a first MMA
+    // that accumulates reads 256 here if the allocator returns the same columns.
+    if (int rc = sv4x_run("scale_vec_4x relaunch", 128.0f)) return rc;
 
-    // Device mutant control: double the B block scales (0x40 = 2.0 in E4M3) and
-    // verify the output changes to 256.0 and is rejected by the 128.0 check.
+    // Device mutant control: double the B block scales (0x40 = 2.0 in E4M3)
+    // and require exactly 256.0, which the 128.0 check rejects.
     std::vector<uint8_t> h_bs_mut(N * K_BLOCKS, 0x40u);
     if (cudaMemcpy(d_bs, h_bs_mut.data(), h_bs_mut.size(), cudaMemcpyHostToDevice) != cudaSuccess) return 3;
-    tcgen05_scale_vec_4x_sm103a<<<1, 128>>>(d_a, d_as, d_b, d_bs, d_out);
-    if (cudaDeviceSynchronize() != cudaSuccess) return 4;
-    if (cudaMemcpy(h_out.data(), d_out, M * N * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) return 5;
-    bool mutant_rejected = false;
-    for (int i = 0; i < M * N; ++i) {
-        if (std::fabs(h_out[i] - 128.0f) > 1e-2f) {
-            mutant_rejected = true;
-            break;
-        }
-    }
-    if (!mutant_rejected) {
-        std::printf("FAIL mutant control was not rejected\n");
+    if (sv4x_run("scale_vec_4x mutant", 256.0f) != 0) {
+        std::printf("FAIL mutant control did not produce 256.0\n");
         return 7;
     }
 
