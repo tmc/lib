@@ -16,11 +16,12 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-const gateUsage = "usage: cudaprof gate -base base.pprof[,...] -cand cand.pprof[,...] [-max-regress-pct 5.0] [-max-eager-regress-pp 5.0] [-max-overhead-tax moderate] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-allow-incomparable] [-allow-throttled] [-json]"
+const gateUsage = "usage: cudaprof gate -base base.pprof[,...] -cand cand.pprof[,...] [-hw-receipt FILE[,...]] [-allow-hw-straggler] [-max-regress-pct 5.0] [-max-eager-regress-pp 5.0] [-max-overhead-tax moderate] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-allow-incomparable] [-allow-throttled] [-json]"
 
 type gateOptions struct {
 	base              []string
 	cand              []string
+	hwReceipts        []string
 	maxRegressPct     float64
 	maxEagerRegressPP float64
 	maxOverheadTax    string
@@ -29,6 +30,7 @@ type gateOptions struct {
 	align             advise.Alignment
 	allowIncomparable bool
 	allowThrottled    bool
+	allowHWStraggler  bool
 	json              bool
 }
 
@@ -43,13 +45,14 @@ type gateCheck struct {
 }
 
 type gateReport struct {
-	Pass       bool                      `json:"pass"`
-	Verdict    string                    `json:"verdict"`
-	Base       []string                  `json:"base"`
-	Cand       []string                  `json:"cand"`
-	Checks     []gateCheck               `json:"checks"`
-	Failures   []string                  `json:"failures,omitempty"`
-	Comparison advise.FleetCompareReport `json:"comparison"`
+	Pass             bool                      `json:"pass"`
+	Verdict          string                    `json:"verdict"`
+	Base             []string                  `json:"base"`
+	Cand             []string                  `json:"cand"`
+	Checks           []gateCheck               `json:"checks"`
+	Failures         []string                  `json:"failures,omitempty"`
+	Comparison       advise.FleetCompareReport `json:"comparison"`
+	HardwareBaseline *advise.HWBaselineSummary `json:"hardware_baseline,omitempty"`
 }
 
 func parseGateArgs(rawArgs []string) (gateOptions, cudaprof.Limits, error) {
@@ -63,12 +66,14 @@ func parseGateArgs(rawArgs []string) (gateOptions, cudaprof.Limits, error) {
 	var (
 		listBase fleetPathList
 		listCand fleetPathList
+		listHW   fleetPathList
 		rankPat  string
 		align    string
 		opts     gateOptions
 	)
 	fs.Var(&listBase, "base", "baseline capture path(s), comma-separated or repeatable")
 	fs.Var(&listCand, "cand", "candidate capture path(s), comma-separated or repeatable")
+	fs.Var(&listHW, "hw-receipt", "gpustraggler -json receipt path(s), comma-separated or repeatable")
 	fs.Float64Var(&opts.maxRegressPct, "max-regress-pct", 5.0, "maximum allowed regression (%) for window and compute time")
 	fs.Float64Var(&opts.maxEagerRegressPP, "max-eager-regress-pp", 5.0, "maximum allowed increase (percentage points) in eager kernel ratio")
 	fs.StringVar(&opts.maxOverheadTax, "max-overhead-tax", "moderate", "maximum allowed profiler overhead tax level: low, moderate, or high")
@@ -77,6 +82,7 @@ func parseGateArgs(rawArgs []string) (gateOptions, cudaprof.Limits, error) {
 	fs.StringVar(&align, "align", string(advise.AlignClock), "cross-rank alignment: clock or collective")
 	fs.BoolVar(&opts.allowIncomparable, "allow-incomparable", false, "warn instead of failing on comparability issues")
 	fs.BoolVar(&opts.allowThrottled, "allow-throttled", false, "warn instead of failing when NVML throttling is detected")
+	fs.BoolVar(&opts.allowHWStraggler, "allow-hw-straggler", false, "warn instead of failing when gpustraggler receipt flags a slow or power-capped GPU")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON report")
 
 	if err := fs.Parse(args); err != nil {
@@ -113,6 +119,7 @@ func parseGateArgs(rawArgs []string) (gateOptions, cudaprof.Limits, error) {
 	}
 	opts.base = append([]string(nil), listBase...)
 	opts.cand = append([]string(nil), listCand...)
+	opts.hwReceipts = append([]string(nil), listHW...)
 	return opts, limits, nil
 }
 
@@ -154,7 +161,15 @@ func runGateCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	rep := evaluateGate(opts, baseSamples, candSamples, baseOverheads, candOverheads)
+	var hwBase *advise.HWBaselineSummary
+	if len(opts.hwReceipts) > 0 {
+		hwBase, err = advise.LoadHWBaseline(opts.hwReceipts)
+		if err != nil {
+			return &exitCodeError{Code: 2, Err: fmt.Errorf("gate: %w", err)}
+		}
+	}
+
+	rep := evaluateGate(opts, baseSamples, candSamples, baseOverheads, candOverheads, hwBase)
 
 	if opts.json {
 		enc := json.NewEncoder(stdout)
@@ -207,14 +222,20 @@ func loadGateOverhead(path string, pattern *regexp.Regexp, limits cudaprof.Limit
 	return rep
 }
 
-func evaluateGate(opts gateOptions, baseSamples, candSamples []advise.FleetSample, baseOverheads, candOverheads []*advise.OverheadReport) gateReport {
+func evaluateGate(opts gateOptions, baseSamples, candSamples []advise.FleetSample, baseOverheads, candOverheads []*advise.OverheadReport, hwBase *advise.HWBaselineSummary) gateReport {
 	cmp := advise.CompareFleets(baseSamples, candSamples)
+	if hwBase != nil {
+		combined := append(append([]advise.StragglerCount(nil), cmp.A.Stragglers...), cmp.B.Stragglers...)
+		hwBase = hwBase.CorrelateStragglers(combined)
+		cmp.HardwareBaseline = hwBase
+	}
 	rep := gateReport{
-		Pass:       true,
-		Verdict:    "PASS",
-		Base:       opts.base,
-		Cand:       opts.cand,
-		Comparison: cmp,
+		Pass:             true,
+		Verdict:          "PASS",
+		Base:             opts.base,
+		Cand:             opts.cand,
+		Comparison:       cmp,
+		HardwareBaseline: hwBase,
 	}
 
 	addCheck := func(c gateCheck) {
@@ -430,6 +451,37 @@ func evaluateGate(opts gateOptions, baseSamples, candSamples []advise.FleetSampl
 			CandValue: candNVML,
 			Threshold: "unthrottled",
 			Detail:    "no NVML throttling observed",
+		})
+	}
+
+	// 6. Hardware baseline (gpustraggler -json) check.
+	if hwBase == nil {
+		addCheck(gateCheck{
+			Name:   "hw_baseline",
+			Status: "SKIP",
+			Detail: "no gpustraggler -hw-receipt provided",
+		})
+	} else if hwBase.HasHardwareStraggler() {
+		st := "FAIL"
+		if opts.allowHWStraggler {
+			st = "WARN"
+		}
+		addCheck(gateCheck{
+			Name:      "hw_baseline",
+			Status:    st,
+			BaseValue: hwBase.ShortMetrics(),
+			CandValue: hwBase.Verdict,
+			Threshold: "healthy",
+			Detail:    hwBase.GateDetail(),
+		})
+	} else {
+		addCheck(gateCheck{
+			Name:      "hw_baseline",
+			Status:    "PASS",
+			BaseValue: hwBase.ShortMetrics(),
+			CandValue: hwBase.Verdict,
+			Threshold: "healthy",
+			Detail:    hwBase.GateDetail(),
 		})
 	}
 

@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-allow-incomparable] [-diagnose-hardware] [-json] [-html FILE] [replica.pprof...]"
+const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-hw-receipt FILE[,...]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-allow-incomparable] [-diagnose-hardware] [-json] [-html FILE] [replica.pprof...]"
 
 type fleetPathList []string
 
@@ -33,6 +33,7 @@ func (l *fleetPathList) Set(v string) error {
 type fleetOptions struct {
 	a                 []string
 	b                 []string
+	hwReceipts        []string
 	window            windowFlags
 	rankPattern       *regexp.Regexp
 	align             advise.Alignment
@@ -53,12 +54,14 @@ func parseFleetArgs(rawArgs []string) (fleetOptions, cudaprof.Limits, error) {
 	var (
 		listA   fleetPathList
 		listB   fleetPathList
+		listHW  fleetPathList
 		rankPat string
 		align   string
 		opts    fleetOptions
 	)
 	fs.Var(&listA, "a", "comma-separated or repeatable capture paths for config A (or replica set)")
 	fs.Var(&listB, "b", "comma-separated or repeatable capture paths for config B (enables A/B mode)")
+	fs.Var(&listHW, "hw-receipt", "comma-separated or repeatable gpustraggler -json receipt path(s)")
 	opts.window.register(fs)
 	fs.StringVar(&rankPat, "rank-pattern", "", "regexp naming each worker rank from its command line (first submatch or whole match)")
 	fs.StringVar(&align, "align", string(advise.AlignClock), "cross-rank alignment: clock or collective")
@@ -96,6 +99,7 @@ func parseFleetArgs(rawArgs []string) (fleetOptions, cudaprof.Limits, error) {
 	}
 	opts.a = append(append([]string(nil), listA...), pos...)
 	opts.b = append([]string(nil), listB...)
+	opts.hwReceipts = append([]string(nil), listHW...)
 
 	if len(opts.a) == 0 {
 		return fleetOptions{}, cudaprof.Limits{}, fmt.Errorf("fleet: need at least one capture\n%s", fleetUsage)
@@ -145,8 +149,19 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	var hwBase *advise.HWBaselineSummary
+	if len(opts.hwReceipts) > 0 {
+		hwBase, err = advise.LoadHWBaseline(opts.hwReceipts)
+		if err != nil {
+			return fmt.Errorf("fleet: %w", err)
+		}
+	}
+
 	if len(opts.b) == 0 {
 		rep := advise.AnalyzeReplicas(samplesA)
+		if hwBase != nil {
+			rep.HardwareBaseline = hwBase.CorrelateStragglers(rep.Stragglers)
+		}
 		if opts.htmlPath != "" {
 			if err := writeFleetHTMLFile(opts.htmlPath, fleetHTMLInput{Replica: &rep, Options: opts}); err != nil {
 				return fmt.Errorf("fleet: write HTML: %w", err)
@@ -174,6 +189,10 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	cmp := advise.CompareFleets(samplesA, samplesB)
+	if hwBase != nil {
+		combined := append(append([]advise.StragglerCount(nil), cmp.A.Stragglers...), cmp.B.Stragglers...)
+		cmp.HardwareBaseline = hwBase.CorrelateStragglers(combined)
+	}
 	if opts.htmlPath != "" {
 		if err := writeFleetHTMLFile(opts.htmlPath, fleetHTMLInput{Compare: &cmp, Options: opts}); err != nil {
 			return fmt.Errorf("fleet: write HTML: %w", err)

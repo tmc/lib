@@ -157,6 +157,7 @@ type FleetReport struct {
 	Stragglers          []StragglerCount     `json:"stragglers,omitempty"`
 	Comparable          bool                 `json:"comparable"`
 	ComparabilityIssues []ComparabilityIssue `json:"comparability_issues,omitempty"`
+	HardwareBaseline    *HWBaselineSummary   `json:"hardware_baseline,omitempty"`
 }
 
 // FleetMetricComparison scores one metric's A/B delta against the pooled
@@ -183,6 +184,7 @@ type FleetCompareReport struct {
 	Metrics             []FleetMetricComparison `json:"metrics"`
 	Comparable          bool                    `json:"comparable"`
 	ComparabilityIssues []ComparabilityIssue    `json:"comparability_issues,omitempty"`
+	HardwareBaseline    *HWBaselineSummary      `json:"hardware_baseline,omitempty"`
 }
 
 // SummarizeFleetCapture extracts a [FleetSample] from the ranks of one
@@ -1423,6 +1425,10 @@ func (r FleetReport) Table() string {
 		sb.WriteString(formatStragglers(r.Stragglers))
 		sb.WriteString("\n")
 	}
+	if r.HardwareBaseline != nil {
+		sb.WriteString("\n")
+		sb.WriteString(r.HardwareBaseline.Table())
+	}
 	return sb.String()
 }
 
@@ -1469,6 +1475,10 @@ func (r FleetCompareReport) Table() string {
 	if len(r.A.Stragglers) > 0 || len(r.B.Stragglers) > 0 {
 		fmt.Fprintf(&sb, "\nStragglers A: %s\n", formatStragglers(r.A.Stragglers))
 		fmt.Fprintf(&sb, "Stragglers B: %s\n", formatStragglers(r.B.Stragglers))
+	}
+	if r.HardwareBaseline != nil {
+		sb.WriteString("\n")
+		sb.WriteString(r.HardwareBaseline.Table())
 	}
 	return sb.String()
 }

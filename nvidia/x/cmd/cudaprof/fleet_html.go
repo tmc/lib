@@ -41,6 +41,32 @@ type fleetHTMLData struct {
 	Trays               []fleetHTMLTrayRow
 	Incomparable        bool
 	ComparabilityIssues []advise.ComparabilityIssue
+	HWBaseline          *fleetHTMLHWBaseline
+}
+
+type fleetHTMLHWGPU struct {
+	Device         string
+	Model          string
+	MatmulText     string
+	CopyText       string
+	StreamText     string
+	PowerCapText   string
+	Verdict        string
+	VerdictCls     string
+	FlagsText      string
+}
+
+type fleetHTMLHWBaseline struct {
+	Verdict        string
+	VerdictCls     string
+	GPUCount       int
+	SlowCount      int
+	PowerCapCount  int
+	UnsteadyCount  int
+	CorrStatus     string
+	CorrDetail     string
+	CorrCls        string
+	GPUs           []fleetHTMLHWGPU
 }
 
 type fleetHTMLDot struct {
@@ -238,6 +264,7 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 		d.Trays = append(buildFleetTrayRows("A", cmp.A.Samples), buildFleetTrayRows("B", cmp.B.Samples)...)
 		d.Incomparable = !cmp.Comparable
 		d.ComparabilityIssues = cmp.ComparabilityIssues
+		d.HWBaseline = buildFleetHTMLHWBaseline(cmp.HardwareBaseline)
 		return d
 	}
 
@@ -264,7 +291,84 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 	d.Trays = buildFleetTrayRows("", rep.Samples)
 	d.Incomparable = !rep.Comparable
 	d.ComparabilityIssues = rep.ComparabilityIssues
+	d.HWBaseline = buildFleetHTMLHWBaseline(rep.HardwareBaseline)
 	return d
+}
+
+func buildFleetHTMLHWBaseline(hw *advise.HWBaselineSummary) *fleetHTMLHWBaseline {
+	if hw == nil {
+		return nil
+	}
+	out := &fleetHTMLHWBaseline{
+		Verdict:       hw.Verdict,
+		VerdictCls:    hwVerdictClass(hw.HasHardwareStraggler(), hw.UnsteadyCount > 0),
+		GPUCount:      hw.GPUCount,
+		SlowCount:     hw.SlowCount,
+		PowerCapCount: hw.PowerCappedCount,
+		UnsteadyCount: hw.UnsteadyCount,
+		GPUs:          make([]fleetHTMLHWGPU, 0, len(hw.GPUs)),
+	}
+	if hw.Correlation != nil {
+		out.CorrStatus = hw.Correlation.Status
+		out.CorrDetail = hw.Correlation.Detail
+		switch hw.Correlation.Status {
+		case "hardware-correlated", "hardware-degraded":
+			out.CorrCls = "badge-hw-fail"
+		case "software/host-straggler (hardware healthy)":
+			out.CorrCls = "badge-insuff"
+		default:
+			out.CorrCls = "badge-signal"
+		}
+	}
+	fmtRate := func(v float64) string {
+		if v <= 0 {
+			return "-"
+		}
+		return fmt.Sprintf("%.1f", v)
+	}
+	for _, g := range hw.GPUs {
+		model := g.Name
+		if model == "" {
+			model = "-"
+		}
+		var flags []string
+		for _, f := range g.Flags {
+			if f.P90Pct > 0 {
+				flags = append(flags, fmt.Sprintf("%s:%s(+%.1f%%)", f.Workload, f.Reason, f.P90Pct))
+			} else {
+				flags = append(flags, fmt.Sprintf("%s:%s", f.Workload, f.Reason))
+			}
+		}
+		for _, lim := range g.OtherLimits {
+			flags = append(flags, "limit:"+lim)
+		}
+		flagsText := "-"
+		if len(flags) > 0 {
+			flagsText = strings.Join(flags, ", ")
+		}
+		out.GPUs = append(out.GPUs, fleetHTMLHWGPU{
+			Device:       g.Key(),
+			Model:        model,
+			MatmulText:   fmtRate(g.MatmulTFLOPS),
+			CopyText:     fmtRate(g.CopyGBs),
+			StreamText:   fmtRate(g.StreamGBs),
+			PowerCapText: fmt.Sprintf("%.1f%%", g.PowerCappedPct),
+			Verdict:      g.Verdict,
+			VerdictCls:   hwVerdictClass(g.Slow || g.PowerCapped || g.Throttled, g.Unsteady),
+			FlagsText:    flagsText,
+		})
+	}
+	return out
+}
+
+func hwVerdictClass(bad, unsteady bool) string {
+	if bad {
+		return "badge-hw-fail"
+	}
+	if unsteady {
+		return "badge-insuff"
+	}
+	return "badge-signal"
 }
 
 func allSingleProcess(samples []advise.FleetSample) bool {
@@ -972,6 +1076,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
 .badge-signal{background:var(--sig-bg);border-color:var(--sig-bd);color:var(--sig-fg)}
 .badge-noise{background:var(--noise-bg);border-color:var(--noise-bd);color:var(--noise-fg)}
 .badge-insuff{background:var(--insuff-bg);border-color:var(--insuff-bd);color:var(--insuff-fg)}
+.badge-hw-fail{background:rgba(220,38,38,.16);border-color:var(--heat-on);color:var(--heat-on)}
 .arm-tag{display:inline-block;padding:.05rem .42rem;border-radius:4px;font-size:11px;font-weight:700;color:#fff}
 .arm-a{background:var(--arm-a)}
 .arm-b{background:var(--arm-b)}
@@ -1051,8 +1156,50 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
     <span class="pill">Measured metrics <strong>{{.MeasuredCount}}</strong></span>
     {{if gt .InsuffCount 0}}<span class="badge badge-insuff">INSUFFICIENT_REPLICAS (&lt;2 trays): {{.InsuffCount}}</span>{{end}}
     {{end}}
+    {{if .HWBaseline}}
+    <span class="badge {{.HWBaseline.VerdictCls}}">HW Baseline: {{.HWBaseline.Verdict}} ({{.HWBaseline.GPUCount}} GPU)</span>
+    {{if .HWBaseline.CorrStatus}}<span class="badge {{.HWBaseline.CorrCls}}">{{.HWBaseline.CorrStatus}}</span>{{end}}
+    {{end}}
   </div>
 </header>
+{{if .HWBaseline}}
+<section class="section" id="hw-baseline">
+  <h2>Hardware Baseline (<code>gpustraggler</code>)</h2>
+  {{if .HWBaseline.CorrStatus}}
+  <p class="heat-summary"><span class="badge {{.HWBaseline.CorrCls}}">{{.HWBaseline.CorrStatus}}</span> {{.HWBaseline.CorrDetail}}</p>
+  {{end}}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Device</th>
+          <th>Model</th>
+          <th class="num">Matmul (TFLOPS)</th>
+          <th class="num">Copy (GB/s)</th>
+          <th class="num">Stream (GB/s)</th>
+          <th class="num">Power-Cap %</th>
+          <th>Verdict</th>
+          <th>Flags</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .HWBaseline.GPUs}}
+        <tr>
+          <td><code>{{.Device}}</code></td>
+          <td>{{.Model}}</td>
+          <td class="num">{{.MatmulText}}</td>
+          <td class="num">{{.CopyText}}</td>
+          <td class="num">{{.StreamText}}</td>
+          <td class="num">{{.PowerCapText}}</td>
+          <td><span class="badge {{.VerdictCls}}">{{.Verdict}}</span></td>
+          <td><code>{{.FlagsText}}</code></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}
 {{if .Incomparable}}
 <section class="incomp-banner" id="comparability-warning">
   <h2>INCOMPARABLE CAPTURES ({{len .ComparabilityIssues}} issue(s))</h2>

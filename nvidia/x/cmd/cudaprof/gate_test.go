@@ -295,7 +295,7 @@ func TestEvaluateGateOverheadTaxFail(t *testing.T) {
 	baseOv := []*advise.OverheadReport{{Capture: "base.pprof", Summary: advise.OverheadSummary{TaxLevel: "low"}}}
 	candOv := []*advise.OverheadReport{{Capture: "cand.pprof", Summary: advise.OverheadSummary{TaxLevel: "high"}}}
 
-	rep := evaluateGate(opts, baseS, candS, baseOv, candOv)
+	rep := evaluateGate(opts, baseS, candS, baseOv, candOv, nil)
 	if rep.Pass || rep.Verdict != "FAIL" {
 		t.Fatalf("expected FAIL on high overhead tax, got %+v", rep)
 	}
