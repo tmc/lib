@@ -280,6 +280,12 @@ type Report struct {
 	// [Report.ProjectTo] was given one.
 	Target *Projection `json:"target,omitempty"`
 
+	// DeviceOverride records the resolved product name when the caller supplied
+	// an explicit -device override rather than reading device provenance from
+	// the capture, and DeviceProvenance states that override origin.
+	DeviceOverride   string `json:"device_override,omitempty"`
+	DeviceProvenance string `json:"device_provenance,omitempty"`
+
 	// Validity records the four-part validity block (LivenessControls,
 	// Overhead, Contention, ClockThrottle) plus any unfinalized child PIDs.
 	Validity Validity `json:"validity"`
@@ -345,6 +351,13 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 	if r.CaptureWindows > 1 {
 		fmt.Fprintf(&sb, "> **This capture holds %d capture windows.** The captured span, %.3f ms, is the sum of the device spans inside them; the time between windows was not captured and is not counted as idle.\n\n",
 			r.CaptureWindows, float64(r.SpanNanos)/1e6)
+	}
+	if r.DeviceOverride != "" {
+		prov := r.DeviceProvenance
+		if prov == "" {
+			prov = deviceOverrideProvenance
+		}
+		fmt.Fprintf(&sb, "> **Device override active.** Source device %s supplied via %s, not recorded in this capture.\n\n", r.DeviceOverride, prov)
 	}
 	if r.Base != nil {
 		r.writeBase(&sb)

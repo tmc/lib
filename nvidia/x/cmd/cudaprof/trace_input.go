@@ -36,7 +36,7 @@ type traceInputLimits struct {
 }
 
 func defaultTraceInputLimits() traceInputLimits {
-	return traceInputLimits{512 << 20, 256 << 20, 1 << 20, 512 << 20, 4096}
+	return traceInputLimits{cudaprof.MaxCaptureInputBytes, cudaprof.MaxCaptureInputBytes, 1 << 20, 512 << 20, 4096}
 }
 func loadTraceSession(path, domain string) (*traceSession, error) {
 	return loadTraceSessionLimits(path, domain, defaultTraceInputLimits())

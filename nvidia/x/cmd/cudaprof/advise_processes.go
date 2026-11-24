@@ -22,7 +22,8 @@ import (
 // A generation whose command does not match is an error: a rank named by
 // guess would bind findings to the wrong worker.
 func processRanks(cap *cudaprof.Capture, pattern *regexp.Regexp, w io.Writer) ([]advise.Rank, error) {
-	procs, err := timeline.SplitProcesses(cap)
+	maxRecords, journalBytes := decodeLimits(cap, 0, 0)
+	procs, err := timeline.SplitProcessesLimits(cap, maxRecords, journalBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +118,8 @@ func processWindow(cap *cudaprof.Capture, f windowFlags, w io.Writer) (func(star
 	if err != nil {
 		return nil, err
 	}
-	records, err := timeline.Decode(journals, timeline.MaxRecords, cudaprof.MaxCaptureInputBytes)
+	maxRecords, journalBytes := decodeLimits(cap, 0, 0)
+	records, err := timeline.Decode(journals, maxRecords, journalBytes)
 	if err != nil {
 		return nil, err
 	}

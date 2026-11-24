@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
@@ -33,7 +34,7 @@ func runAdviseCommand(rawArgs []string) error {
 		if err != nil {
 			return fmt.Errorf("advise: %w", err)
 		}
-		report, err := advise.Analyze(cap)
+		report, err := advise.AnalyzeWithOptions(cap, advise.Options{DeviceOverride: opts.device})
 		if err != nil {
 			return fmt.Errorf("analyze code: %w", err)
 		}
@@ -60,6 +61,13 @@ func runAdviseCommand(rawArgs []string) error {
 		if cap.SystemInfo != nil && cap.SystemInfo.SMArch != "" {
 			arch = cap.SystemInfo.SMArch
 		}
+		if arch == "" && opts.device != "" {
+			if p, err := devicetable.LookupDeviceName(opts.device); err == nil {
+				arch = p.Target
+			} else if p, err := devicetable.LookupProfile(opts.device); err == nil {
+				arch = p.Target
+			}
+		}
 		opts.codeSizeBytes = adviseCodeSizeThreshold(arch)
 	}
 	if opts.selectsWindow() {
@@ -70,7 +78,10 @@ func runAdviseCommand(rawArgs []string) error {
 		return printAdvice(report, opts)
 	}
 
-	report, err := advise.AnalyzeWithCodeSize(cap, opts.codeSizeBytes)
+	report, err := advise.AnalyzeWithOptions(cap, advise.Options{
+		MaxTextBytes:   opts.codeSizeBytes,
+		DeviceOverride: opts.device,
+	})
 	if err != nil {
 		return fmt.Errorf("analyze capture: %w", err)
 	}
@@ -89,7 +100,7 @@ func runAdviseCommand(rawArgs []string) error {
 	// After the iteration and base findings, which hold idle rules too.
 	report.AddCotenants(captureIsolation(cap).Cotenants)
 	if opts.target != "" {
-		if err := report.ProjectTo(cap, opts.target); err != nil {
+		if err := report.ProjectToWithOptions(cap, opts.target, advise.ProjectOptions{DeviceOverride: opts.device}); err != nil {
 			return fmt.Errorf("advise: %w", err)
 		}
 	}
@@ -216,7 +227,7 @@ func printAdvice(report *advise.Report, opts adviseOptions) error {
 	return nil
 }
 
-const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
+const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-device PRODUCT] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-device PRODUCT] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
 
 type adviseOptions struct {
 	codeSizeBytes uint64
@@ -235,8 +246,11 @@ type adviseOptions struct {
 	perProcess  bool
 	rankPattern *regexp.Regexp
 
-	// target names a device to project the step onto.
+	// target names a device to project the step onto, and device supplies an
+	// explicit source device override/fallback when capture provenance is
+	// missing or explicitly overridden.
 	target string
+	device string
 
 	// base, ops and phase select a comparison against a base capture, as
 	// compare's arguments of the same names do.
@@ -366,6 +380,11 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 			opts.expectMarkers, err = intValue()
 		case name == "target":
 			opts.target, err = value()
+		case name == "device":
+			opts.device, err = value()
+			if err == nil && strings.TrimSpace(opts.device) == "" {
+				err = errors.New("empty -device value")
+			}
 		case name == "align":
 			var v string
 			v, err = value()

@@ -11,6 +11,7 @@ import (
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/capturefiles"
 	"github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	isa_ptx "github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -18,8 +19,9 @@ import (
 )
 
 type parsedPTX struct {
-	module *isa_ptx.Module
-	file   string
+	module         *isa_ptx.Module
+	file           string
+	deviceOverride *devicetable.Profile
 }
 
 func readPTX(cap *obsprofcore.Capture) parsedPTX {
@@ -184,7 +186,13 @@ func archFromParsedPTX(cap *obsprofcore.Capture, ptx parsedPTX) string {
 			return p.Target
 		}
 	}
-	return ptxasArch(capturePTXASReport(cap))
+	if arch := ptxasArch(capturePTXASReport(cap)); arch != "" {
+		return arch
+	}
+	if ptx.deviceOverride != nil && ptx.deviceOverride.Target != "" {
+		return ptx.deviceOverride.Target
+	}
+	return ""
 }
 
 // GB20B is the chip name used for GB10 in the kernel-report and NCU

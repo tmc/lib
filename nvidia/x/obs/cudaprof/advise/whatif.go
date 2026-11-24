@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
 const (
@@ -1062,7 +1063,7 @@ func SimulateWhatIf(ranks []Rank, align Alignment, scenario WhatIfScenario) (*Wh
 		if jerr != nil || len(journals) == 0 {
 			continue
 		}
-		recs, derr := timeline.Decode(journals, timeline.MaxRecords, 0)
+		recs, derr := timeline.Decode(journals, timeline.MaxRecords, obsprofcore.MaxCaptureInputBytes)
 		if derr != nil || len(recs.Ranges) == 0 {
 			continue
 		}

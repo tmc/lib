@@ -23,6 +23,11 @@ type Projection struct {
 	Product       string `json:"product"` // the target product, such as "GB300"
 	SourceProduct string `json:"source_product"`
 
+	// SourceDeviceProvenance is empty when SourceProduct came from the
+	// capture's own device records, and "explicit -device override" when
+	// supplied by caller override.
+	SourceDeviceProvenance string `json:"source_device_provenance,omitempty"`
+
 	SourceGBps float64 `json:"source_gbps"`
 	TargetGBps float64 `json:"target_gbps"`
 
@@ -66,6 +71,14 @@ type Projection struct {
 // the threshold cmd/nsysgaps uses.
 const ShortKernelNanos = 10_000
 
+// ProjectOptions configures optional inputs to [Report.ProjectToWithOptions].
+type ProjectOptions struct {
+	// DeviceOverride supplies an explicit source device product name (such as
+	// "NVIDIA GB300 Max-Q" or "gb300") as a fallback/override when the capture
+	// records none or when the caller explicitly overrides it.
+	DeviceOverride string
+}
+
 // ProjectTo models cap's step on target, a PTX target or product name that
 // cudadevicetable.LookupProfile accepts, records the [Projection] in
 // r.Target and adds a finding stating it.
@@ -78,15 +91,38 @@ const ShortKernelNanos = 10_000
 // second finding says so: PDL hides a short kernel's launch latency, not its
 // run time, so only fusing it into a neighbor removes that time.
 func (r *Report) ProjectTo(cap *obsprofcore.Capture, target string) error {
+	return r.ProjectToWithOptions(cap, target, ProjectOptions{DeviceOverride: r.DeviceOverride})
+}
+
+// ProjectToWithOptions is like [Report.ProjectTo] with optional explicit
+// source device override. Capture device records are always consulted first
+// when opts.DeviceOverride is empty; when set, the override is validated and
+// recorded with "explicit -device override" provenance.
+func (r *Report) ProjectToWithOptions(cap *obsprofcore.Capture, target string, opts ProjectOptions) error {
 	tp, err := devicetable.LookupProfile(target)
 	if err != nil {
 		return fmt.Errorf("project: %w", err)
 	}
+	// Always read the capture's own device records first.
 	sp, ok := sourceProfile(cap)
+	overrideName := strings.TrimSpace(opts.DeviceOverride)
+	var fromOverride bool
+	if overrideName != "" {
+		ov, err := resolveDeviceOverride(overrideName)
+		if err != nil {
+			return fmt.Errorf("project: %w", err)
+		}
+		sp = ov
+		ok = true
+		fromOverride = true
+	}
 	if !ok {
-		return errors.New("project: the capture names no device with a known memory bandwidth; record the device in capture-provenance.json")
+		return errors.New("project: the capture names no device with a known memory bandwidth; record the device in capture-provenance.json or pass -device <product>")
 	}
 	if sp.MemoryGBps.Value <= 0 {
+		if fromOverride {
+			return fmt.Errorf("project: no memory bandwidth for -device %q (%s)", overrideName, sp.Product)
+		}
 		return fmt.Errorf("project: no memory bandwidth for capture device %q", sp.Product)
 	}
 	if tp.MemoryGBps.Value <= 0 {
@@ -98,14 +134,22 @@ func (r *Report) ProjectTo(cap *obsprofcore.Capture, target string) error {
 	streams, _ := timeline.Events(cap)
 	var compute, long, short, comm, transfers []interval
 	var kernelCount int64
+	bwSource := fmt.Sprintf("%s %s (%s); %s %s (%s)",
+		sp.Product, sp.MemoryGBps.Source, sp.MemoryGBps.Note, tp.Product, tp.MemoryGBps.Source, tp.MemoryGBps.Note)
+	var sourceProvenance string
+	if fromOverride {
+		sourceProvenance = deviceOverrideProvenance
+		bwSource = fmt.Sprintf("%s %s (%s; %s); %s %s (%s)",
+			sp.Product, sp.MemoryGBps.Source, sp.MemoryGBps.Note, deviceOverrideProvenance, tp.Product, tp.MemoryGBps.Source, tp.MemoryGBps.Note)
+	}
 	p := &Projection{
-		Target:        tp.Target,
-		Product:       tp.Product,
-		SourceProduct: sp.Product,
-		SourceGBps:    float64(sp.MemoryGBps.Value),
-		TargetGBps:    float64(tp.MemoryGBps.Value),
-		BandwidthSource: fmt.Sprintf("%s %s (%s); %s %s (%s)",
-			sp.Product, sp.MemoryGBps.Source, sp.MemoryGBps.Note, tp.Product, tp.MemoryGBps.Source, tp.MemoryGBps.Note),
+		Target:                 tp.Target,
+		Product:                tp.Product,
+		SourceProduct:          sp.Product,
+		SourceDeviceProvenance: sourceProvenance,
+		SourceGBps:             float64(sp.MemoryGBps.Value),
+		TargetGBps:             float64(tp.MemoryGBps.Value),
+		BandwidthSource:        bwSource,
 	}
 	for _, evs := range streams {
 		for _, ev := range evs {
@@ -187,8 +231,12 @@ func (r *Report) ProjectTo(cap *obsprofcore.Capture, target string) error {
 		return float64(n) / float64(p.ProjectedNanos) * 100
 	}
 	idleShare := share(p.IdleNanos)
+	sourceLabel := p.SourceProduct
+	if fromOverride {
+		sourceLabel += " (" + deviceOverrideProvenance + ")"
+	}
 	finding := fmt.Sprintf("Projected onto %s (%s): compute %.3f ms on %s scales to a %.3f ms bandwidth floor at %.0f/%.0f GB/s; with this capture's %.3f ms of device idle (%d compute launches, %.2f us of idle per launch interval)",
-		p.Product, p.Target, float64(longNanos)/1e6, p.SourceProduct, float64(p.FloorNanos)/1e6, p.TargetGBps, p.SourceGBps,
+		p.Product, p.Target, float64(longNanos)/1e6, sourceLabel, float64(p.FloorNanos)/1e6, p.TargetGBps, p.SourceGBps,
 		float64(p.IdleNanos)/1e6, p.Launches, float64(p.MeanGapNanos)/1e3)
 	if p.ShortNanos > 0 {
 		finding += fmt.Sprintf(", %.3f ms of kernels under %d us carried over unscaled", float64(p.ShortNanos)/1e6, ShortKernelNanos/1000)

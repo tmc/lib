@@ -3,12 +3,46 @@ package advise
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
+
+const deviceOverrideProvenance = "explicit -device override"
+
+// resolveDeviceOverride resolves an explicit caller-supplied -device override
+// to a single product profile. A bare architecture shared by multiple products
+// (such as sm_103a) is refused rather than silently guessed.
+func resolveDeviceOverride(name string) (devicetable.Profile, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return devicetable.Profile{}, nil
+	}
+	if p, err := devicetable.LookupDeviceName(name); err == nil {
+		return p, nil
+	}
+	p, err := devicetable.LookupProfile(name)
+	if err != nil {
+		return devicetable.Profile{}, fmt.Errorf("unknown -device %q: %w", name, err)
+	}
+	if p.Product == "" {
+		note := p.MemoryGBps.Note
+		if note == "" {
+			note = p.SMs.Note
+		}
+		if note != "" {
+			return devicetable.Profile{}, fmt.Errorf("ambiguous -device %q: %s", name, note)
+		}
+		return devicetable.Profile{}, fmt.Errorf("ambiguous -device %q: names an architecture shared by multiple products; specify a product name", name)
+	}
+	return p, nil
+}
 
 type smCount struct {
 	n int
@@ -49,6 +83,9 @@ func captureSMCountWithPTX(cap *obsprofcore.Capture, ptx parsedPTX) (smCount, bo
 	if cap == nil {
 		return smCount{}, false
 	}
+	if ptx.deviceOverride != nil {
+		return profileSMCountOverride(*ptx.deviceOverride)
+	}
 	if n := parseSMCountFromCapture(cap); n > 0 {
 		return smCount{n: n}, true
 	}
@@ -63,6 +100,16 @@ func captureSMCountWithPTX(cap *obsprofcore.Capture, ptx parsedPTX) (smCount, bo
 		return profileSMCount(p)
 	}
 	return smCount{}, false
+}
+
+func profileSMCountOverride(p devicetable.Profile) (smCount, bool) {
+	c, ok := profileSMCount(p)
+	if !ok {
+		return smCount{}, false
+	}
+	c.source = fmt.Sprintf("%s (%s)", deviceOverrideProvenance, c.source)
+	c.datasheet = true
+	return c, true
 }
 
 func profileSMCount(p devicetable.Profile) (smCount, bool) {
@@ -118,35 +165,148 @@ func soleProbedProfile(arch string) (devicetable.Profile, bool) {
 }
 
 // captureDeviceName returns the device name the capture records, or "".
+// It consults the capture's own device records in priority order:
+// SystemInfo.GPUName, capture metadata and provenance files, embedded journal
+// device/capability records, and profile comments.
 func captureDeviceName(cap *obsprofcore.Capture) string {
 	if cap == nil {
 		return ""
 	}
-	if cap.SystemInfo != nil && cap.SystemInfo.GPUName != "" {
-		return cap.SystemInfo.GPUName
+	if cap.SystemInfo != nil && strings.TrimSpace(cap.SystemInfo.GPUName) != "" {
+		return strings.TrimSpace(cap.SystemInfo.GPUName)
 	}
 	sources := [][]byte{cap.Metadata}
 	for _, name := range captureProvenanceFiles {
 		sources = append(sources, cap.Files[name])
 	}
 	for _, data := range sources {
-		var m map[string]any
-		if len(data) == 0 || json.Unmarshal(data, &m) != nil {
-			continue
-		}
-		if s := findStringInMap(m, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName"); s != "" {
+		if s := deviceNameFromJSON(data); s != "" {
 			return s
 		}
-		if host := findStringInMap(m, "host_node", "host", "hostname"); host != "" {
-			if prod := productFromHostNode(host); prod != "" {
-				return prod
-			}
-		}
+	}
+	if s := deviceNameFromJournals(cap); s != "" {
+		return s
 	}
 	if cap.Profile != nil {
 		for _, c := range cap.Profile.Comments {
-			if _, ok := productProfile(c); ok {
-				return c
+			if cand := deviceNameFromComment(c); cand != "" {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
+func deviceNameFromJSON(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil {
+		return ""
+	}
+	if s := findDeviceStringInMap(m); s != "" {
+		return s
+	}
+	if host := findStringInMap(m, "host_node", "host", "hostname"); host != "" {
+		if prod := productFromHostNode(host); prod != "" {
+			return prod
+		}
+	}
+	return ""
+}
+
+func findDeviceStringInMap(m map[string]any) string {
+	if s := findStringInMap(m, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName"); s != "" {
+		return s
+	}
+	for _, infoKey := range []string{"device_info", "deviceInfo", "gpu_info", "gpuInfo"} {
+		if sub, ok := m[infoKey].(map[string]any); ok {
+			if s := findStringInMap(sub, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName", "name"); s != "" {
+				return s
+			}
+		}
+	}
+	for _, listKey := range []string{"devices", "gpus"} {
+		if list, ok := m[listKey].([]any); ok {
+			for _, item := range list {
+				if sub, ok := item.(map[string]any); ok {
+					if s := findStringInMap(sub, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName", "name"); s != "" {
+						return s
+					}
+				}
+			}
+		}
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if sub, ok := m[k].(map[string]any); ok {
+			if s := findDeviceStringInMap(sub); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// deviceNameFromJournals inspects early metadata frames (bootstrap, capability,
+// or device_info) of embedded capture journals for recorded device names.
+func deviceNameFromJournals(cap *obsprofcore.Capture) string {
+	if cap == nil || len(cap.Files) == 0 {
+		return ""
+	}
+	for _, name := range cap.JournalNames() {
+		raw := cap.Files[name]
+		if len(raw) == 0 {
+			continue
+		}
+		rc, err := timeline.OpenJournal(raw, obsprofcore.MaxCaptureInputBytes)
+		if err != nil {
+			continue
+		}
+		dec := wire.NewDecoder(rc, wire.Limits{MaxRecords: 8})
+		var found string
+		for i := 0; i < 8; i++ {
+			rec, err := dec.Next()
+			if err != nil {
+				if err == io.EOF {
+					break
+				}
+				break
+			}
+			if rec.Kind != wire.KindBootstrap && rec.Kind != wire.KindCapability {
+				continue
+			}
+			if s := deviceNameFromJSON(rec.Payload); s != "" {
+				found = s
+				break
+			}
+		}
+		_ = rc.Close()
+		if found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+func deviceNameFromComment(c string) string {
+	trimmed := strings.TrimSpace(c)
+	if trimmed == "" {
+		return ""
+	}
+	if _, ok := productProfile(trimmed); ok {
+		return trimmed
+	}
+	for _, prefix := range []string{"device:", "gpu:", "gpu_name:", "product:"} {
+		if len(trimmed) > len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+			rest := strings.TrimSpace(trimmed[len(prefix):])
+			if _, ok := productProfile(rest); ok {
+				return rest
 			}
 		}
 	}
@@ -187,15 +347,20 @@ func productFromHostNode(host string) string {
 var captureProvenanceFiles = []string{"capture-provenance.json", "capture-status.json", "status.json", "manifest.json", "provenance.json"}
 
 // findStringInMap returns the first non-empty string under one of keys in m
-// or, failing that, in a map nested in m.
+// or, failing that, in a map nested in m (iterated in deterministic key order).
 func findStringInMap(m map[string]any, keys ...string) string {
 	for _, k := range keys {
-		if s, ok := m[k].(string); ok && s != "" {
-			return s
+		if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
 		}
 	}
-	for _, v := range m {
-		if sub, ok := v.(map[string]any); ok {
+	subKeys := make([]string, 0, len(m))
+	for k := range m {
+		subKeys = append(subKeys, k)
+	}
+	sort.Strings(subKeys)
+	for _, k := range subKeys {
+		if sub, ok := m[k].(map[string]any); ok {
 			if s := findStringInMap(sub, keys...); s != "" {
 				return s
 			}
