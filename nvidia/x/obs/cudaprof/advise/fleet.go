@@ -52,12 +52,21 @@ type FleetSample struct {
 	CollectiveByKernel map[string]int `json:"collective_by_kernel,omitempty"`
 	Steps              int            `json:"steps,omitempty"`
 
-	WindowNanos             int64   `json:"window_nanos"`
-	MeanRankComputeNanos    int64   `json:"mean_rank_compute_nanos"`
-	MaxRankComputeNanos     int64   `json:"max_rank_compute_nanos"`
-	MeanCollectiveWaitNanos int64   `json:"mean_collective_wait_nanos"`
-	MaxCollectiveWaitNanos  int64   `json:"max_collective_wait_nanos"`
-	ExposedCommPct          float64 `json:"exposed_comm_pct"`
+	WindowNanos             int64              `json:"window_nanos"`
+	MeanRankComputeNanos    int64              `json:"mean_rank_compute_nanos"`
+	MaxRankComputeNanos     int64              `json:"max_rank_compute_nanos"`
+	MeanCollectiveWaitNanos int64              `json:"mean_collective_wait_nanos"`
+	MaxCollectiveWaitNanos  int64              `json:"max_collective_wait_nanos"`
+	ExposedCommPct          float64            `json:"exposed_comm_pct"`
+	HasGPUActive            bool               `json:"has_gpu_active,omitempty"`
+	GPUActivePct            float64            `json:"gpu_active_pct,omitempty"`
+	HasPhaseSplit           bool               `json:"has_phase_split,omitempty"`
+	PrefillNanos            int64              `json:"prefill_nanos,omitempty"`
+	DecodeNanos             int64              `json:"decode_nanos,omitempty"`
+	PrefillPct              float64            `json:"prefill_pct,omitempty"`
+	DecodePct               float64            `json:"decode_pct,omitempty"`
+	BatchM                  *BatchMHistogram   `json:"batch_m,omitempty"`
+	GPUTelemetry            *FleetGPUTelemetry `json:"gpu_telemetry,omitempty"`
 
 	HasStepSkew  bool  `json:"has_step_skew,omitempty"`
 	SkewP50Nanos int64 `json:"skew_p50_nanos,omitempty"`
@@ -177,9 +186,15 @@ type FleetCompareReport struct {
 }
 
 // SummarizeFleetCapture extracts a [FleetSample] from the ranks of one
-// multi-rank capture. Any [Rank.Keep] window filter on ranks is honored for
-// both timeline metrics and per-step skew percentiles.
+// capture (single-process or multi-rank). Any [Rank.Keep] window filter on
+// ranks is honored for both timeline metrics and per-step skew percentiles.
 func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSample, error) {
+	if len(ranks) == 0 {
+		return FleetSample{}, fmt.Errorf("summarize fleet capture: need at least one rank")
+	}
+	if len(ranks) == 1 {
+		return summarizeSingleRankFleetCapture(name, ranks[0])
+	}
 	report, err := AnalyzeRanks(ranks, align)
 	if err != nil {
 		return FleetSample{}, err
@@ -381,6 +396,15 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		sample.SkewP95Nanos = percentileInt64(tl.collectiveSkews, 0.95)
 		sample.SkewP99Nanos = percentileInt64(tl.collectiveSkews, 0.99)
 	}
+	if spanSum > 0 {
+		activeSum := computeSum + exposedSum
+		if activeSum > spanSum {
+			activeSum = spanSum
+		}
+		sample.HasGPUActive = true
+		sample.GPUActivePct = float64(activeSum) / float64(spanSum) * 100
+	}
+	applyFleetExtendedTelemetry(&sample, ranks)
 
 	return sample, nil
 }
@@ -549,15 +573,27 @@ var fleetMetrics = []fleetMetricDef{
 	},
 	{
 		key: "mean_coll_wait_ms", label: "mean coll wait", unit: "ms",
-		extract: func(s FleetSample) (float64, bool) { return float64(s.MeanCollectiveWaitNanos) / 1e6, true },
+		extract: func(s FleetSample) (float64, bool) { return float64(s.MeanCollectiveWaitNanos) / 1e6, s.Ranks != 1 },
 	},
 	{
 		key: "max_coll_wait_ms", label: "max coll wait", unit: "ms",
-		extract: func(s FleetSample) (float64, bool) { return float64(s.MaxCollectiveWaitNanos) / 1e6, true },
+		extract: func(s FleetSample) (float64, bool) { return float64(s.MaxCollectiveWaitNanos) / 1e6, s.Ranks != 1 },
 	},
 	{
 		key: "exposed_comm_pct", label: "exposed comm", unit: "%",
-		extract: func(s FleetSample) (float64, bool) { return s.ExposedCommPct, true },
+		extract: func(s FleetSample) (float64, bool) { return s.ExposedCommPct, s.Ranks != 1 },
+	},
+	{
+		key: "gpu_active_pct", label: "GPU active", unit: "%",
+		extract: func(s FleetSample) (float64, bool) { return s.GPUActivePct, s.HasGPUActive },
+	},
+	{
+		key: "prefill_pct", label: "prefill share", unit: "%",
+		extract: func(s FleetSample) (float64, bool) { return s.PrefillPct, s.HasPhaseSplit },
+	},
+	{
+		key: "decode_pct", label: "decode share", unit: "%",
+		extract: func(s FleetSample) (float64, bool) { return s.DecodePct, s.HasPhaseSplit },
 	},
 	{
 		key: "skew_p50_us", label: "rank skew p50", unit: "us",
@@ -614,7 +650,7 @@ func analyzeReplicasWithScope(samples []FleetSample, scope string) FleetReport {
 		}
 		out.Metrics = append(out.Metrics, computeMetricStats(def, vals))
 	}
-	if len(samples) > 0 {
+	if len(samples) > 0 && !isSingleProcessSamples(samples) {
 		counts := make(map[string]int)
 		for _, s := range samples {
 			k := s.Straggler
@@ -1359,8 +1395,12 @@ func (r FleetReport) Table() string {
 	writeComparabilityWarning(&sb, r.ComparabilityIssues)
 	tw := tabwriter.NewWriter(&sb, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "METRIC\tN\tMEDIAN\tMEAN\tMIN\tMAX\tSTDDEV\tIQR\tHALF-RANGE\tNOISE\tCV%")
+	singleProc := isSingleProcessSamples(r.Samples)
 	for _, m := range r.Metrics {
 		if m.Count == 0 {
+			if singleProc && isCrossRankOnlyMetric(m.Metric) {
+				continue
+			}
 			fmt.Fprintf(tw, "%s (%s)\t0\t-\t-\t-\t-\t-\t-\t-\t-\t-\n", m.Label, m.Unit)
 			continue
 		}
@@ -1394,7 +1434,11 @@ func (r FleetCompareReport) Table() string {
 	writeComparabilityWarning(&sb, r.ComparabilityIssues)
 	tw := tabwriter.NewWriter(&sb, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "METRIC\tA MEDIAN\tB MEDIAN\tDELTA\tDELTA%\tNOISE FLOOR\tEFFECT/NOISE\tVERDICT")
+	singleProc := isSingleProcessSamples(r.A.Samples) && isSingleProcessSamples(r.B.Samples)
 	for _, m := range r.Metrics {
+		if singleProc && m.A.Count == 0 && m.B.Count == 0 && isCrossRankOnlyMetric(m.Metric) {
+			continue
+		}
 		aVal, bVal, deltaStr, pctStr := "-", "-", "-", "-"
 		if m.A.Count > 0 {
 			aVal = fmtFleetVal(m.Unit, m.A.Median)

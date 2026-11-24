@@ -170,8 +170,11 @@ To tabulate the cuBLASLt calls of a capture made with --gemms, or join two by sh
 To score an ABBA timing campaign (blocks of C1,G1,G2,C2 captures) against its noise and sign gates:
   cudaprof qualify (-warmup-until=RE | -warmup-ms=N) [-noise-multiplier=3] [-noise-floor-ms=1] [-violations=FILE [-violation-margin=2s] [-min-blocks=N]] [-ops ops.txt] [-stages stages.txt] [-max-records=N] [-json] manifest.txt
 
-To measure tray-to-tray replica noise floors or A/B compare multi-tray TP fleets:
-  cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-json] [replica.pprof...]
+To measure tray-to-tray replica noise floors or A/B compare single-process or multi-tray TP fleets:
+  cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-json] [-html FILE] [replica.pprof...]
+
+To run a one-command CI regression gate combining comparability, timing/eager regressions, profiler overhead tax, and NVML throttling:
+  cudaprof gate -base base.pprof -cand cand.pprof [-max-regress-pct 5.0] [-max-eager-regress-pp 5.0] [-max-overhead-tax moderate] [-allow-incomparable] [-allow-throttled] [-json]
 
 To run cause-aware cross-rank DAG counterfactual simulations:
   cudaprof whatif [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-remove-cause CAUSE] [-cause-rank RANK] [-remove-launch-gaps DURATION] [-speedup RE=PCT]... [-zero-skew] [-json] <capture.pprof | rank0.pprof rank1.pprof...>
@@ -380,6 +383,7 @@ func commands() []command {
 		{name: "window-mark", run: func(args []string) error { return runWindowMarkCommand(args[1:], os.Stdout, monotonicNanos) }},
 		{name: "qualify", run: func(args []string) error { return runQualifyCommand(args[1:], os.Stdout) }},
 		{name: "fleet", usage: fleetUsage, run: func(args []string) error { return runFleetCommand(args[1:], os.Stdout, os.Stderr) }},
+		{name: "gate", usage: gateUsage, run: func(args []string) error { return runGateCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "whatif", usage: whatifUsage, run: func(args []string) error { return runWhatIfCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "outliers", usage: outliersUsage, run: func(args []string) error { return runOutliersCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "lines", usage: linesUsage, run: runLinesCommand},

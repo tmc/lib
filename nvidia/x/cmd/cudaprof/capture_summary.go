@@ -307,7 +307,7 @@ func extractCaptureGraphTraceMode(cap *obs_cudaprof.Capture) string {
 }
 
 func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts compareOptions) (fleetSampleFile, error) {
-	ranks, err := processRanks(cap, nil, io.Discard)
+	ranks, err := fleetCaptureRanks(cap, nil, io.Discard)
 	if err != nil {
 		return fleetSampleFile{}, err
 	}
@@ -506,7 +506,7 @@ func loadFleetSample(p string, opts fleetOptions, limits obs_cudaprof.Limits, st
 	if err != nil {
 		return advise.FleetSample{}, fmt.Errorf("fleet: read capture %s: %w", p, err)
 	}
-	ranks, err := processRanks(cap, opts.rankPattern, stderr)
+	ranks, err := fleetCaptureRanks(cap, opts.rankPattern, stderr)
 	if err != nil {
 		return advise.FleetSample{}, fmt.Errorf("fleet: %s: %w", p, err)
 	}
@@ -530,6 +530,70 @@ func loadFleetSample(p string, opts fleetOptions, limits obs_cudaprof.Limits, st
 		sample.GraphTraceMode = gtm
 	}
 	return sample, nil
+}
+
+// fleetCaptureRanks extracts one or more process ranks from cap for fleet and
+// gate analysis. Multi-process captures delegate to processRanks; single-process
+// captures (including legacy single-journal captures without a journal process
+// ID) return a single rank so fleet works uniformly on 1-process and TP runs.
+func fleetCaptureRanks(cap *obs_cudaprof.Capture, pattern *regexp.Regexp, w io.Writer) ([]advise.Rank, error) {
+	procs, err := timeline.SplitProcesses(cap)
+	if err == nil && len(procs) >= 2 {
+		return processRanks(cap, pattern, w)
+	}
+	if err == nil && len(procs) == 1 {
+		p := procs[0]
+		commands := captureGenerationCommands(cap)
+		command := commands[[2]uint64{p.Process, p.Generation}]
+		name := fmt.Sprintf("pid%d", p.Process)
+		if p.Generation > 1 {
+			name = fmt.Sprintf("pid%d.%d", p.Process, p.Generation)
+		}
+		if pattern != nil {
+			m := pattern.FindStringSubmatch(command)
+			switch {
+			case m == nil && command == "":
+				return nil, fmt.Errorf("process %d generation %d has no recorded command, so -rank-pattern cannot name it", p.Process, p.Generation)
+			case m == nil:
+				return nil, fmt.Errorf("process %d generation %d: command %q does not match -rank-pattern %q", p.Process, p.Generation, command, pattern)
+			case len(m) > 1:
+				name = m[1]
+			default:
+				name = m[0]
+			}
+		}
+		fmt.Fprintf(w, "rank %s: pid %d generation %d devices %v command %q\n", name, p.Process, p.Generation, p.Devices, command)
+		return []advise.Rank{{Name: name, Capture: p.Capture}}, nil
+	}
+	// Fallback for single-journal captures whose journal omits process IDs.
+	if journals, jerr := timeline.Journals(cap); jerr == nil && len(journals) == 1 {
+		if streams, _ := timeline.Events(cap); len(streams) > 0 {
+			name := "rank0"
+			if pattern != nil {
+				commands := captureGenerationCommands(cap)
+				matched := false
+				for _, cmd := range commands {
+					if m := pattern.FindStringSubmatch(cmd); m != nil {
+						if len(m) > 1 {
+							name = m[1]
+						} else {
+							name = m[0]
+						}
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					return nil, fmt.Errorf("single-process capture has no command matching -rank-pattern %q", pattern)
+				}
+			}
+			return []advise.Rank{{Name: name, Capture: cap}}, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, errors.New("capture has 0 process generations with device activity")
 }
 
 // writeSummaryDir writes processes.json, kernels.json, advise.json,

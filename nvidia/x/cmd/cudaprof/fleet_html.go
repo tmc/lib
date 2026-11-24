@@ -22,19 +22,20 @@ type fleetHTMLInput struct {
 }
 
 type fleetHTMLData struct {
-	Title         string
-	IsAB          bool
-	ModeLabel     string
-	TrayCountA    int
-	TrayCountB    int
-	Align         string
-	WindowSpec    string
-	RankPattern   string
-	SignalRatio   float64
-	SignalCount   int
-	NoiseCount    int
-	InsuffCount   int
-	MeasuredCount int
+	Title               string
+	IsAB                bool
+	SingleProcess       bool
+	ModeLabel           string
+	TrayCountA          int
+	TrayCountB          int
+	Align               string
+	WindowSpec          string
+	RankPattern         string
+	SignalRatio         float64
+	SignalCount         int
+	NoiseCount          int
+	InsuffCount         int
+	MeasuredCount       int
 	Metrics             []fleetHTMLMetric
 	Heatmap             fleetHTMLHeatmap
 	Trays               []fleetHTMLTrayRow
@@ -160,6 +161,12 @@ type fleetHTMLTrayRow struct {
 	LaunchText     string
 	EagerRatio     float64
 	EagerText      string
+	HasGPUActive   bool
+	GPUActivePct   float64
+	GPUActiveText  string
+	PhaseSplitText string
+	BatchMText     string
+	NVMLText       string
 	Straggler      string
 }
 
@@ -198,6 +205,7 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 	if in.Compare != nil {
 		cmp := in.Compare
 		d.IsAB = true
+		d.SingleProcess = allSingleProcess(cmp.A.Samples) && allSingleProcess(cmp.B.Samples)
 		d.ModeLabel = "A/B Comparison"
 		d.Title = fmt.Sprintf("Fleet A/B Dashboard (%d vs %d trays)", cmp.A.Replicas, cmp.B.Replicas)
 		d.TrayCountA = cmp.A.Replicas
@@ -208,6 +216,9 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 		}
 
 		for _, m := range cmp.Metrics {
+			if d.SingleProcess && m.A.Count == 0 && m.B.Count == 0 && isFleetHTMLCrossRankMetric(m.Metric) {
+				continue
+			}
 			switch m.Verdict {
 			case advise.FleetVerdictSignal:
 				d.SignalCount++
@@ -221,7 +232,9 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 			}
 			d.Metrics = append(d.Metrics, buildABMetricPlot(m, cmp.A.Samples, cmp.B.Samples))
 		}
-		d.Heatmap = buildFleetHeatmap(cmp.A.Samples, cmp.B.Samples, true)
+		if !d.SingleProcess {
+			d.Heatmap = buildFleetHeatmap(cmp.A.Samples, cmp.B.Samples, true)
+		}
 		d.Trays = append(buildFleetTrayRows("A", cmp.A.Samples), buildFleetTrayRows("B", cmp.B.Samples)...)
 		d.Incomparable = !cmp.Comparable
 		d.ComparabilityIssues = cmp.ComparabilityIssues
@@ -229,10 +242,14 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 	}
 
 	rep := in.Replica
+	d.SingleProcess = allSingleProcess(rep.Samples)
 	d.ModeLabel = "Replica Noise Floor"
 	d.Title = fmt.Sprintf("Fleet Replica Dashboard (%d trays)", rep.Replicas)
 	d.TrayCountA = rep.Replicas
 	for _, m := range rep.Metrics {
+		if d.SingleProcess && m.Count == 0 && isFleetHTMLCrossRankMetric(m.Metric) {
+			continue
+		}
 		if m.Count > 0 {
 			d.MeasuredCount++
 		}
@@ -241,11 +258,36 @@ func buildFleetHTMLData(in fleetHTMLInput) fleetHTMLData {
 		}
 		d.Metrics = append(d.Metrics, buildReplicaMetricPlot(m, rep.Samples))
 	}
-	d.Heatmap = buildFleetHeatmap(rep.Samples, nil, false)
+	if !d.SingleProcess {
+		d.Heatmap = buildFleetHeatmap(rep.Samples, nil, false)
+	}
 	d.Trays = buildFleetTrayRows("", rep.Samples)
 	d.Incomparable = !rep.Comparable
 	d.ComparabilityIssues = rep.ComparabilityIssues
 	return d
+}
+
+func allSingleProcess(samples []advise.FleetSample) bool {
+	if len(samples) == 0 {
+		return false
+	}
+	for _, s := range samples {
+		if s.Ranks >= 2 {
+			return false
+		}
+	}
+	return true
+}
+
+func isFleetHTMLCrossRankMetric(key string) bool {
+	switch key {
+	case "mean_coll_wait_ms", "max_coll_wait_ms", "exposed_comm_pct",
+		"skew_p50_us", "skew_p95_us", "skew_p99_us",
+		"iket_spin_ms", "iket_transfer_ms", "iket_spin_pct":
+		return true
+	default:
+		return false
+	}
 }
 
 const (
@@ -723,6 +765,35 @@ func buildFleetTrayRows(arm string, samples []advise.FleetSample) []fleetHTMLTra
 		if straggler == "" {
 			straggler = "(none)"
 		}
+		gpuActiveText := "-"
+		if s.HasGPUActive {
+			gpuActiveText = formatFleetHTMLVal("%", s.GPUActivePct)
+		}
+		phaseText := "-"
+		if s.HasPhaseSplit {
+			phaseText = fmt.Sprintf("%.0f%% / %.0f%%", s.PrefillPct, s.DecodePct)
+		}
+		batchMText := "-"
+		if s.BatchM != nil && s.BatchM.KnownSteps > 0 {
+			batchMText = fmt.Sprintf("p50=%d p95=%d max=%d", s.BatchM.P50M, s.BatchM.P95M, s.BatchM.MaxM)
+		}
+		nvmlText := "-"
+		if s.GPUTelemetry != nil {
+			status := "ok"
+			if s.GPUTelemetry.Throttled {
+				status = "THROTTLED"
+				if len(s.GPUTelemetry.ThrottleReasons) > 0 {
+					status += " (" + strings.Join(s.GPUTelemetry.ThrottleReasons, ",") + ")"
+				}
+			}
+			if s.GPUTelemetry.SMClockMaxMHz > 0 {
+				nvmlText = fmt.Sprintf("%.0f MHz · %s", s.GPUTelemetry.SMClockMaxMHz, status)
+			} else {
+				nvmlText = status
+			}
+		} else if s.SMClockMHz > 0 {
+			nvmlText = fmt.Sprintf("%.0f MHz", s.SMClockMHz)
+		}
 		rows = append(rows, fleetHTMLTrayRow{
 			Arm:            arm,
 			Name:           s.Name,
@@ -752,6 +823,12 @@ func buildFleetTrayRows(arm string, samples []advise.FleetSample) []fleetHTMLTra
 			LaunchText:     formatFleetHTMLVal("/s", s.TotalLaunchRatePerSec),
 			EagerRatio:     s.EagerKernelRatio,
 			EagerText:      formatFleetHTMLVal("ratio", s.EagerKernelRatio),
+			HasGPUActive:   s.HasGPUActive,
+			GPUActivePct:   s.GPUActivePct,
+			GPUActiveText:  gpuActiveText,
+			PhaseSplitText: phaseText,
+			BatchMText:     batchMText,
+			NVMLText:       nvmlText,
 			Straggler:      straggler,
 		})
 	}
@@ -767,11 +844,17 @@ func fleetSampleMetricValue(s advise.FleetSample, key string) (float64, bool) {
 	case "max_rank_compute_ms":
 		return float64(s.MaxRankComputeNanos) / 1e6, true
 	case "mean_coll_wait_ms":
-		return float64(s.MeanCollectiveWaitNanos) / 1e6, true
+		return float64(s.MeanCollectiveWaitNanos) / 1e6, s.Ranks != 1
 	case "max_coll_wait_ms":
-		return float64(s.MaxCollectiveWaitNanos) / 1e6, true
+		return float64(s.MaxCollectiveWaitNanos) / 1e6, s.Ranks != 1
 	case "exposed_comm_pct":
-		return s.ExposedCommPct, true
+		return s.ExposedCommPct, s.Ranks != 1
+	case "gpu_active_pct":
+		return s.GPUActivePct, s.HasGPUActive
+	case "prefill_pct":
+		return s.PrefillPct, s.HasPhaseSplit
+	case "decode_pct":
+		return s.DecodePct, s.HasPhaseSplit
 	case "skew_p50_us":
 		return float64(s.SkewP50Nanos) / 1e3, s.HasStepSkew
 	case "skew_p95_us":
@@ -1070,6 +1153,7 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
   </div>
 </section>
 
+{{if not .SingleProcess}}
 <section class="section" id="straggler-heatmap">
   <h2>Straggler-Rank Heatmap</h2>
   {{if .Heatmap.HasRows}}
@@ -1109,6 +1193,7 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
   <p class="empty-note">No tray samples available.</p>
   {{end}}
 </section>
+{{end}}
 
 <section class="section" id="tray-table">
   <h2>Per-Tray Summary</h2>
@@ -1119,20 +1204,23 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
           {{if .IsAB}}<th data-sortable data-type="str">Arm</th>{{end}}
           <th data-sortable data-type="str">Tray</th>
           <th class="num" data-sortable data-type="num">Ranks</th>
-          <th class="num" data-sortable data-type="num">Collectives</th>
+          {{if not .SingleProcess}}<th class="num" data-sortable data-type="num">Collectives</th>{{end}}
           <th class="num" data-sortable data-type="num">Steps</th>
           <th class="num" data-sortable data-type="num">Window (ms)</th>
-          <th class="num" data-sortable data-type="num">Mean Comp (ms)</th>
-          <th class="num" data-sortable data-type="num">Max Comp (ms)</th>
+          <th class="num" data-sortable data-type="num">{{if .SingleProcess}}Compute (ms){{else}}Mean Comp (ms){{end}}</th>
+          {{if not .SingleProcess}}<th class="num" data-sortable data-type="num">Max Comp (ms)</th>
           <th class="num" data-sortable data-type="num">Mean Wait (ms)</th>
           <th class="num" data-sortable data-type="num">Max Wait (ms)</th>
           <th class="num" data-sortable data-type="num">Exposed Comm (%)</th>
           <th class="num" data-sortable data-type="num">Skew p50 (us)</th>
           <th class="num" data-sortable data-type="num">Skew p95 (us)</th>
-          <th class="num" data-sortable data-type="num">Skew p99 (us)</th>
+          <th class="num" data-sortable data-type="num">Skew p99 (us)</th>{{else}}<th class="num" data-sortable data-type="num">GPU Active (%)</th>
+          <th data-sortable data-type="str">Prefill / Decode</th>
+          <th data-sortable data-type="str">Batch-M</th>
+          <th data-sortable data-type="str">NVML</th>{{end}}
           <th class="num" data-sortable data-type="num">Launch (/s)</th>
           <th class="num" data-sortable data-type="num">Eager Ratio</th>
-          <th data-sortable data-type="str">Straggler</th>
+          {{if not .SingleProcess}}<th data-sortable data-type="str">Straggler</th>{{end}}
         </tr>
       </thead>
       <tbody>
@@ -1141,20 +1229,23 @@ th[data-sort-dir="desc"]::after{content:" ▼";font-size:10px;color:var(--subtle
           {{if $.IsAB}}<td data-sort="{{.Arm}}"><span class="arm-tag arm-{{lower .Arm}}">{{.Arm}}</span></td>{{end}}
           <td data-sort="{{.Name}}"><code>{{.Name}}</code></td>
           <td class="num" data-sort="{{.Ranks}}">{{.Ranks}}</td>
-          <td class="num" data-sort="{{.Collectives}}">{{.Collectives}}</td>
+          {{if not $.SingleProcess}}<td class="num" data-sort="{{.Collectives}}">{{.Collectives}}</td>{{end}}
           <td class="num" data-sort="{{.Steps}}">{{.Steps}}</td>
           <td class="num" data-sort="{{printf "%.6f" .WindowMS}}">{{.WindowText}}</td>
           <td class="num" data-sort="{{printf "%.6f" .MeanComputeMS}}">{{.MeanCompText}}</td>
-          <td class="num" data-sort="{{printf "%.6f" .MaxComputeMS}}">{{.MaxCompText}}</td>
+          {{if not $.SingleProcess}}<td class="num" data-sort="{{printf "%.6f" .MaxComputeMS}}">{{.MaxCompText}}</td>
           <td class="num" data-sort="{{printf "%.6f" .MeanWaitMS}}">{{.MeanWaitText}}</td>
           <td class="num" data-sort="{{printf "%.6f" .MaxWaitMS}}">{{.MaxWaitText}}</td>
           <td class="num" data-sort="{{printf "%.6f" .ExposedCommPct}}">{{.ExposedText}}</td>
           <td class="num" data-sort="{{sortKey .HasStepSkew .SkewP50US}}">{{.SkewP50Text}}</td>
           <td class="num" data-sort="{{sortKey .HasStepSkew .SkewP95US}}">{{.SkewP95Text}}</td>
-          <td class="num" data-sort="{{sortKey .HasStepSkew .SkewP99US}}">{{.SkewP99Text}}</td>
+          <td class="num" data-sort="{{sortKey .HasStepSkew .SkewP99US}}">{{.SkewP99Text}}</td>{{else}}<td class="num" data-sort="{{sortKey .HasGPUActive .GPUActivePct}}">{{.GPUActiveText}}</td>
+          <td data-sort="{{.PhaseSplitText}}">{{.PhaseSplitText}}</td>
+          <td data-sort="{{.BatchMText}}"><code>{{.BatchMText}}</code></td>
+          <td data-sort="{{.NVMLText}}">{{.NVMLText}}</td>{{end}}
           <td class="num" data-sort="{{printf "%.6f" .LaunchRate}}">{{.LaunchText}}</td>
           <td class="num" data-sort="{{printf "%.6f" .EagerRatio}}">{{.EagerText}}</td>
-          <td data-sort="{{.Straggler}}"><code>{{.Straggler}}</code></td>
+          {{if not $.SingleProcess}}<td data-sort="{{.Straggler}}"><code>{{.Straggler}}</code></td>{{end}}
         </tr>
         {{end}}
       </tbody>
