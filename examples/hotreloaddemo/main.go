@@ -59,9 +59,11 @@ func run() error {
 		return err
 	}
 	sess := hotreload.NewSession(e.describe(), e.n)
+	paneCache := hotreload.NewLazyPaneCache(64)
 	lv := hotreload.NewLiveView(hotreload.LiveViewConfig{
 		AllowUnauthenticatedLoopback: *noAuth,
 		AllowQueryToken:              true,
+		PaneCache:                    paneCache,
 	})
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -93,17 +95,18 @@ func run() error {
 			continue
 		}
 		seen = sum
-		reload(e, r, sess, lv, src, tileSrc, sum, pendingAt)
+		reload(e, r, sess, lv, paneCache, src, tileSrc, sum, pendingAt)
 	}
 }
 
-// reload runs one generation and publishes it.
-func reload(e *engine, r *renderer, sess *hotreload.Session, lv *hotreload.LiveView, src, tileSrc, sum string, detected time.Time) {
+// reload runs one generation and publishes it without blocking on expensive
+// SASS/Tile pane rendering (which is served on demand via LazyPaneCache).
+func reload(e *engine, r *renderer, sess *hotreload.Session, lv *hotreload.LiveView, paneCache *hotreload.LazyPaneCache, src, tileSrc, sum string, detected time.Time) {
 	g := sess.BeginAttempt(sum)
-	start := time.Now()
 	c := e.load(&g, src)
-	panes := r.render(src, tileSrc, c)
-	g.Timings.PanesNS = hotreload.DurationPtr(time.Since(start))
+	tPanes := time.Now()
+	panes := r.renderLazy(g.ID, src, tileSrc, c, paneCache)
+	g.Timings.PanesNS = hotreload.DurationPtr(time.Since(tPanes))
 	g.Timings.PublishNS = hotreload.DurationPtr(time.Since(detected))
 	snap := sess.Record(g, panes)
 	if err := lv.Publish(snap); err != nil {

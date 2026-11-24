@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 
 	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
@@ -41,6 +43,63 @@ func (r *renderer) render(src, tileSrc string, c *compiled) []hotreload.Pane {
 		cur["PTX"] = withNote(cur["PTX"], "compile failed; showing previous")
 		cur["SASS"] = withNote(cur["SASS"], "compile failed; showing previous")
 	}
+	out := make([]hotreload.Pane, 0, len(paneNames))
+	for _, name := range paneNames {
+		p := cur[name]
+		p.Name = name
+		p.Bytes = len(p.Text)
+		cur[name] = p
+		out = append(out, p)
+	}
+	r.prev = cur
+	return out
+}
+
+// renderLazy prepares cheap panes synchronously and registers expensive Tile
+// and SASS panes on cache for on-demand rendering via GET /api/pane.
+func (r *renderer) renderLazy(genID int, src, tileSrc string, c *compiled, cache *hotreload.LazyPaneCache) []hotreload.Pane {
+	if cache == nil {
+		return r.render(src, tileSrc, c)
+	}
+	cur := map[string]hotreload.Pane{
+		"C++": {Name: "C++", Text: src},
+		"Go":  {Name: "Go", Text: launchSource, Note: "launch.go, embedded"},
+	}
+	cache.Put(genID, cur["C++"])
+	cache.Put(genID, cur["Go"])
+
+	if tileSrc == "" {
+		cur["Tile"] = hotreload.Pane{Name: "Tile", Note: "no tile.cu"}
+		cache.Put(genID, cur["Tile"])
+	} else {
+		cur["Tile"] = hotreload.Pane{Name: "Tile", Note: "lazy: fetch via /api/pane"}
+		tileCopy := tileSrc
+		cache.Register(genID, "Tile", func(context.Context) (hotreload.Pane, error) {
+			return r.tile(tileCopy), nil
+		})
+	}
+
+	if c != nil {
+		ptxPane := hotreload.Pane{Name: "PTX", Text: c.cm.PTX()}
+		cur["PTX"] = ptxPane
+		cache.Put(genID, ptxPane)
+
+		cur["SASS"] = hotreload.Pane{Name: "SASS", Note: "lazy: fetch via /api/pane"}
+		cubin := slices.Clone(c.cm.CUBIN())
+		cache.Register(genID, "SASS", func(context.Context) (hotreload.Pane, error) {
+			return r.sass(cubin), nil
+		})
+	} else {
+		ptxPrev := withNote(r.prev["PTX"], "compile failed; showing previous")
+		ptxPrev.Name = "PTX"
+		sassPrev := withNote(r.prev["SASS"], "compile failed; showing previous")
+		sassPrev.Name = "SASS"
+		cur["PTX"] = ptxPrev
+		cur["SASS"] = sassPrev
+		cache.Put(genID, ptxPrev)
+		cache.Put(genID, sassPrev)
+	}
+
 	out := make([]hotreload.Pane, 0, len(paneNames))
 	for _, name := range paneNames {
 		p := cur[name]

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"math"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cuda/hotreload"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
@@ -47,5 +49,29 @@ func TestPrintTileIREmptyAndInvalid(t *testing.T) {
 	truncated := append([]byte(nil), tileir.Magic[:]...)
 	if _, err := printTileIR(truncated); err == nil {
 		t.Fatal("printTileIR(truncated bytecode) succeeded, want error")
+	}
+}
+
+func TestRenderLazyDefersExpensivePanes(t *testing.T) {
+	cache := hotreload.NewLazyPaneCache(8)
+	r := &renderer{nvdisasm: "/nonexistent/nvdisasm"}
+	panes := r.renderLazy(1, "extern \"C\" __global__ void saxpy() {}\n", "#include \"/etc/passwd\"\n", nil, cache)
+
+	byName := make(map[string]hotreload.Pane, len(panes))
+	for _, p := range panes {
+		byName[p.Name] = p
+	}
+	if byName["C++"].Text == "" {
+		t.Fatal("expected C++ pane to be populated synchronously")
+	}
+	if byName["Tile"].Text != "" || !strings.HasPrefix(byName["Tile"].Note, "lazy") {
+		t.Fatalf("expected Tile pane to be deferred lazily, got %+v", byName["Tile"])
+	}
+	loaded, err := cache.Get(context.Background(), 1, "Tile")
+	if err != nil {
+		t.Fatalf("lazy Tile fetch failed: %v", err)
+	}
+	if !strings.Contains(loaded.Note, "rejected by input validator") {
+		t.Fatalf("unexpected lazy Tile result: %+v", loaded)
 	}
 }
