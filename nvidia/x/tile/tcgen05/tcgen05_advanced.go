@@ -264,8 +264,10 @@ EG_DEV void eg_tcgen05_commit_cta2(uint64_t* mbar) {
 }
 
 // eg_tcgen05_cp_scales_32x128b copies staged UE4M3 block scales from shared
-// memory into dedicated TMEM columns via tcgen05.cp.cta_group::1.32x128b.warpx4:
-// the A scales to scale_taddr and the B scales to scale_taddr + 16, where the
+// memory into dedicated TMEM columns via tcgen05.cp.cta_group::1.32x128b.warpx4.
+// Each copy moves one 512-byte, 128-row chunk into four columns. Chunk ks holds
+// the scales of MMA K step ks (16-element blocks 4ks..4ks+3): the A chunk goes
+// to scale_taddr + 4ks and the B chunk to scale_taddr + 16 + 4ks, where the
 // block-scaled MMA helpers read them.
 EG_DEV void eg_tcgen05_cp_scales_32x128b(
     float* tmem, uint32_t scale_taddr,
@@ -275,13 +277,14 @@ EG_DEV void eg_tcgen05_cp_scales_32x128b(
     (void)tmem;
     (void)m_rows;
     (void)n_cols;
-    (void)k_blocks;
-    const uint64_t desc_a = eg_wgmma_desc(smem_a_scales, 16, 128);
-    const uint64_t desc_b = eg_wgmma_desc(smem_b_scales, 16, 128);
-    asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
-                 :: "r"(scale_taddr), "l"(desc_a) : "memory");
-    asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
-                 :: "r"(scale_taddr + 16u), "l"(desc_b) : "memory");
+    for (int ks = 0; ks < k_blocks / 4; ++ks) {
+        const uint64_t desc_a = eg_wgmma_desc(smem_a_scales + 512 * ks, 16, 128);
+        const uint64_t desc_b = eg_wgmma_desc(smem_b_scales + 512 * ks, 16, 128);
+        asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
+                     :: "r"(scale_taddr + 4u * ks), "l"(desc_a) : "memory");
+        asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
+                     :: "r"(scale_taddr + 16u + 4u * ks), "l"(desc_b) : "memory");
+    }
 #else
     for (int r = 0; r < m_rows; ++r) {
         for (int kb = 0; kb < k_blocks; ++kb) {
@@ -354,17 +357,21 @@ EG_DEV void eg_tcgen05_mma_block_scale_nvfp4(
     (void)tmem;
     (void)m_rows;
     (void)n_cols;
-    (void)k_dim;
-    const uint64_t desc_a = eg_wgmma_desc(smem_a_packed, 32, 256);
-    const uint64_t desc_b = eg_wgmma_desc(smem_b_packed, 32, 256);
-    const uint32_t sfa_taddr = scale_taddr;
-    const uint32_t sfb_taddr = scale_taddr + 16u;
-    asm volatile(
-        "{\n"
-        ".reg .pred p;\n"
-        "setp.ne.b32 p, %6, 0;\n"
-        "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::2X [%0], %1, %2, %3, [%4], [%5], p;\n"
-        "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr), "r"(accumulate) : "memory");
+    // One MMA covers K = 64 (the idesc K); step ks reads the operands' next
+    // two K-adjacent core matrices (32 bytes apart) and scale chunk ks.
+    for (int ks = 0; ks < k_dim / 64; ++ks) {
+        const uint64_t desc_a = eg_wgmma_desc(smem_a_packed + 2 * 32 * ks, 32, 256);
+        const uint64_t desc_b = eg_wgmma_desc(smem_b_packed + 2 * 32 * ks, 32, 256);
+        const uint32_t sfa_taddr = scale_taddr + 4u * ks;
+        const uint32_t sfb_taddr = scale_taddr + 16u + 4u * ks;
+        const int acc = (ks > 0 || accumulate) ? 1 : 0;
+        asm volatile(
+            "{\n"
+            ".reg .pred p;\n"
+            "setp.ne.b32 p, %6, 0;\n"
+            "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::2X [%0], %1, %2, %3, [%4], [%5], p;\n"
+            "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr), "r"(acc) : "memory");
+    }
 #else
     (void)idesc;
     const int k_blocks = k_dim / 16;
@@ -406,17 +413,21 @@ EG_DEV void eg_tcgen05_mma_block_scale_nvfp4_4x(
     (void)tmem;
     (void)m_rows;
     (void)n_cols;
-    (void)k_dim;
-    const uint64_t desc_a = eg_wgmma_desc(smem_a_packed, 64, 512);
-    const uint64_t desc_b = eg_wgmma_desc(smem_b_packed, 64, 512);
-    const uint32_t sfa_taddr = scale_taddr;
-    const uint32_t sfb_taddr = scale_taddr + 16u;
-    asm volatile(
-        "{\n"
-        ".reg .pred p;\n"
-        "setp.ne.b32 p, %6, 0;\n"
-        "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::4X [%0], %1, %2, %3, [%4], [%5], p;\n"
-        "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr), "r"(accumulate) : "memory");
+    // One MMA covers K = 64 (the idesc K); step ks reads the operands' next
+    // two K-adjacent core matrices (64 bytes apart) and scale chunk ks.
+    for (int ks = 0; ks < k_dim / 64; ++ks) {
+        const uint64_t desc_a = eg_wgmma_desc(smem_a_packed + 2 * 64 * ks, 64, 512);
+        const uint64_t desc_b = eg_wgmma_desc(smem_b_packed + 2 * 64 * ks, 64, 512);
+        const uint32_t sfa_taddr = scale_taddr + 4u * ks;
+        const uint32_t sfb_taddr = scale_taddr + 16u + 4u * ks;
+        const int acc = (ks > 0 || accumulate) ? 1 : 0;
+        asm volatile(
+            "{\n"
+            ".reg .pred p;\n"
+            "setp.ne.b32 p, %6, 0;\n"
+            "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::4X [%0], %1, %2, %3, [%4], [%5], p;\n"
+            "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr), "r"(acc) : "memory");
+    }
 #else
     (void)idesc;
     const int k_blocks = k_dim / 16;
@@ -691,6 +702,9 @@ func (k TCGen05Cluster2GEMM) Launcher() (string, error) {
 	return smemLauncher(k.Name, []string{"const float* a", "const float* b", "float* out"}, grid, block, k.SharedBytes()), nil
 }
 
+// blockScaledMMAK is the K of one TCGen05BlockScaledGEMM MMA instruction.
+const blockScaledMMAK = 64
+
 // TCGen05BlockScaledGEMM emits an sm_100a/sm_103a NVFP4 block-scaled GEMM that stages
 // UE4M3 block scales into shared memory, copies them into dedicated TMEM
 // columns via tcgen05.cp.cta_group::1.32x128b, issues
@@ -746,15 +760,27 @@ func (k TCGen05BlockScaledGEMM) Grid() (grid, block [3]int) {
 // TraceEvents returns the formal sm_100a/sm_103a tcgen05 hardware protocol event trace
 // for verification with cudatmem.VerifyTrace.
 func (k TCGen05BlockScaledGEMM) TraceEvents() []layout.TraceEvent {
+	if nk, err := k.norm(); err == nil {
+		k = nk
+	}
+	steps := max(k.K/blockScaledMMAK, 1)
 	events := []layout.TraceEvent{
 		{Kind: layout.EventAlloc, CTA: 0, Warp: 0, ActiveThreads: 32, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
 		{Kind: layout.EventAlloc, CTA: 0, Warp: 0, ActiveThreads: 32, CTAGroup: 1, Offset: 128, Columns: 32, Rows: 128},
-		{Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 128, Columns: 16, Rows: 128},
-		{Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 144, Columns: 16, Rows: 128},
-		{Kind: layout.EventMMA, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128, HasScaleInTMEM: true, ScaleOffset: 128},
-		{Kind: layout.EventCommit, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
-		{Kind: layout.EventWait, CTA: 0, Warp: 0, ActiveThreads: 32, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
 	}
+	for ks := range uint32(steps) {
+		events = append(events,
+			layout.TraceEvent{Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 128 + 4*ks, Columns: 4, Rows: 128},
+			layout.TraceEvent{Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 144 + 4*ks, Columns: 4, Rows: 128},
+		)
+	}
+	for ks := range uint32(steps) {
+		events = append(events, layout.TraceEvent{Kind: layout.EventMMA, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128, HasScaleInTMEM: true, ScaleOffset: 128 + 4*ks})
+	}
+	events = append(events,
+		layout.TraceEvent{Kind: layout.EventCommit, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
+		layout.TraceEvent{Kind: layout.EventWait, CTA: 0, Warp: 0, ActiveThreads: 32, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
+	)
 	for w := range 4 {
 		events = append(events, layout.TraceEvent{
 			Kind:          layout.EventLd,
@@ -786,14 +812,15 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
 		mmaHelper = "eg_tcgen05_mma_block_scale_nvfp4_4x"
 	}
 	// One mxf4nvf4 instruction covers dense K=64 on sm_100a/sm_103a
-	// (K=128 needs sm_107f), for both scale_vec::2X and scale_vec::4X.
+	// (K=128 needs sm_107f), for both scale_vec::2X and scale_vec::4X,
+	// so the MMA helpers issue K/64 of them.
 	idesc, err := InstDesc{
 		Kind:      KindMXF4NVF4,
 		AType:     ElemE2M1,
 		BType:     ElemE2M1,
 		M:         k.M,
 		N:         k.N,
-		K:         64,
+		K:         blockScaledMMAK,
 		ScaleType: ScaleUE4M3,
 	}.Encode()
 	if err != nil {

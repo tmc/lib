@@ -65,7 +65,7 @@ func TestTCGen05ScaleVec4XGEMMHostEmuAndSM103ATrace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyTrace(SM103A, scale_vec::4X) failed: %v", err)
 	}
-	if sum103.Target != layout.SM103A || sum103.MaxAllocatedColumns != 160 || sum103.Copies != 2 || sum103.MMAs != 1 {
+	if sum103.Target != layout.SM103A || sum103.MaxAllocatedColumns != 160 || sum103.Copies != 4 || sum103.MMAs != 2 {
 		t.Fatalf("unexpected SM103A trace summary: %+v", sum103)
 	}
 	if _, err := layout.VerifyTrace(layout.SM100F, k.TraceEvents()); err != nil {

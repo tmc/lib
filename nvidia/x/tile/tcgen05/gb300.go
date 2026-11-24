@@ -60,8 +60,9 @@ func (s GB300Spec) HBMRate(memoryDomain *int, writeFraction float64) float64 {
 
 // TCGen05ScaleVec4XGEMM emits a Blackwell Ultra sm_103a NVFP4 block-scaled GEMM
 // using tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::4X
-// (K = 128 FP4 elements per MMA instruction with 4 UE4M3 scale factors per
-// 64-byte K-step staged into TMEM via tcgen05.cp.cta_group::1.32x128b).
+// (K = 64 FP4 elements per MMA instruction, 4 UE4M3 scale factors per row
+// per instruction, staged into TMEM via tcgen05.cp.cta_group::1.32x128b; a
+// K = 128 tile issues two instructions).
 type TCGen05ScaleVec4XGEMM struct {
 	Name string
 	M    int // defaults to 128 (must be 128)

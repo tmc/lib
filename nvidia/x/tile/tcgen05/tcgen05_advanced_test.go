@@ -331,7 +331,7 @@ func TestBlockScaledFirstMMAOverwrites(t *testing.T) {
 		if strings.Contains(mma, "setp.ne.b32 p, 1, 0") {
 			t.Errorf("%s always accumulates (enable-input-d predicate is constant true):\n%s", fn, mma)
 		}
-		if !strings.Contains(mma, `"r"(accumulate)`) {
+		if !strings.Contains(mma, "setp.ne.b32 p, %6, 0") || !strings.Contains(mma, "accumulate") {
 			t.Errorf("%s does not take its enable-input-d predicate from accumulate:\n%s", fn, mma)
 		}
 	}
@@ -342,6 +342,68 @@ func TestBlockScaledFirstMMAOverwrites(t *testing.T) {
 		}
 		if !strings.Contains(src, "M, N, K, 0, IDESC);") {
 			t.Errorf("K=%d ScaleVec4X=%v: kernel does not issue its MMA with accumulate = 0", k.K, k.ScaleVec4X)
+		}
+	}
+}
+
+// TestBlockScaledIssuesK checks that the block-scaled GEMM issues as many
+// MMAs as its K needs. The instruction descriptor's K is the reduction extent
+// of one MMA; K = 128 for mxf4nvf4 is not encodable on sm_100a or sm_103a, so
+// a K = 128 tile must issue two K = 64 MMAs, each with its own scale columns.
+func TestBlockScaledIssuesK(t *testing.T) {
+	if err := (InstDesc{Kind: KindMXF4NVF4, AType: ElemE2M1, BType: ElemE2M1, M: 128, N: 128, K: 128, ScaleType: ScaleUE4M3}).ValidateForTarget("sm_103a"); err == nil {
+		t.Fatal("mxf4nvf4 K=128 validates for sm_103a; one MMA could cover K=128")
+	}
+	for _, k := range []TCGen05BlockScaledGEMM{{K: 64}, {K: 128, ScaleVec4X: true}, {K: 256, ScaleVec4X: true}} {
+		src, err := k.CUDA()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var w uint32
+		i := strings.Index(src, "constexpr uint32_t IDESC = ")
+		if i < 0 {
+			t.Fatal("kernel has no IDESC")
+		}
+		if _, err := fmt.Sscanf(src[i:], "constexpr uint32_t IDESC = 0x%xu;", &w); err != nil {
+			t.Fatalf("parse IDESC: %v", err)
+		}
+		d, err := DecodeInstDesc(KindMXF4NVF4, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.ValidateForTarget("sm_103a"); err != nil {
+			t.Errorf("K=%d: IDESC 0x%08x invalid for sm_103a: %v", k.K, w, err)
+		}
+		if k.K%d.K != 0 {
+			t.Fatalf("K=%d is not a multiple of the IDESC K %d", k.K, d.K)
+		}
+		fn := "eg_tcgen05_mma_block_scale_nvfp4"
+		if k.ScaleVec4X {
+			fn += "_4x"
+		}
+		mma := hwArm(t, TCGen05AdvancedPrelude, fn, hwGuard)
+		for _, want := range []string{
+			fmt.Sprintf("ks < k_dim / %d", d.K),
+			"sfa_taddr = scale_taddr + 4u * ks",
+			"sfb_taddr = scale_taddr + 16u + 4u * ks",
+			"ks > 0 || accumulate",
+		} {
+			if !strings.Contains(mma, want) {
+				t.Errorf("K=%d: %s hardware arm lacks %q:\n%s", k.K, fn, want, mma)
+			}
+		}
+		sum, err := layout.VerifyTrace(layout.SM103A, k.TraceEvents())
+		if err != nil {
+			t.Fatalf("K=%d: VerifyTrace: %v", k.K, err)
+		}
+		if steps := k.K / d.K; sum.MMAs != steps || sum.Copies != 2*steps {
+			t.Errorf("K=%d: trace has %d MMAs and %d copies, want %d and %d", k.K, sum.MMAs, sum.Copies, steps, 2*steps)
+		}
+	}
+	cp := hwArm(t, TCGen05AdvancedPrelude, "eg_tcgen05_cp_scales_32x128b", hwGuard)
+	for _, want := range []string{"ks < k_blocks / 4", "scale_taddr + 4u * ks", "scale_taddr + 16u + 4u * ks"} {
+		if !strings.Contains(cp, want) {
+			t.Errorf("scale copy hardware arm lacks %q:\n%s", want, cp)
 		}
 	}
 }
