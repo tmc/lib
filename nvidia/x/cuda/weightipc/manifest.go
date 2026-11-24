@@ -91,15 +91,18 @@ type SlabDesc struct {
 	FDIndex      int    `json:"fd_index,omitempty"`
 }
 
-// TensorDesc describes one tensor's placement inside a slab.
+// TensorDesc describes one tensor's placement inside a slab or device catalog.
 type TensorDesc struct {
-	Name      string `json:"name"`
-	Dtype     string `json:"dtype"`
-	Shape     []int  `json:"shape"`
-	SlabIndex int    `json:"slab_index"`
-	Offset    int64  `json:"offset"`
-	NBytes    int64  `json:"nbytes"`
-	SHA256    string `json:"sha256,omitempty"`
+	Name      string    `json:"name"`
+	Dtype     string    `json:"dtype"`
+	Shape     []int     `json:"shape"`
+	SlabIndex int       `json:"slab_index"`
+	Offset    int64     `json:"offset"`
+	NBytes    int64     `json:"nbytes"`
+	SHA256    string    `json:"sha256,omitempty"`
+	Addr      DevicePtr `json:"addr,omitempty"`
+	DeviceID  int       `json:"device_id,omitempty"`
+	MemType   MemType   `json:"mem_type,omitempty"`
 }
 
 // effectiveSlabs returns the normalized slab list for m. If m.Slabs is empty,

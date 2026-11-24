@@ -1,0 +1,40 @@
+// Package vmmarena provides a per-allocation-handle CUDA Virtual Memory
+// Management (VMM) bump arena, allocation boundary discovery, and
+// segment-bounded memory region coalescing for GPU weight transfers.
+//
+// An [Arena] reserves a contiguous virtual address range once via
+// cuMemAddressReserve and backs each [Arena.Alloc] with a separate
+// granularity-aligned physical allocation (cuMemCreate, cuMemMap,
+// cuMemSetAccess). [Arena.Free] unmaps and releases individual chunks,
+// leaving virtual-address holes while keeping the high-water bump range
+// [Arena.RegisteredRange] monotonic for single-MR dmabuf export via
+// [Arena.ExportDMABuf].
+//
+// [DiscoverAllocations] queries cuMemGetAddressRange to identify unique
+// backing allocations without merging adjacent cudaMalloc blocks, and rejects
+// any tensor range extending past its containing allocation. [CoalesceRegions]
+// merges adjacent active blocks only within the same non-expandable allocator
+// segment, falling back to the original ranges on any unrecognized overlap.
+//
+// On non-Linux hosts, [DefaultBackend] and [DefaultAddressRangeProber] return
+// errors wrapping [cuda.ErrUnsupported]. Hardware VMM and dmabuf behavior on
+// Linux GPUs is gated behind LIB_NVIDIA_NATIVE_VMMARENA=1 and GPU_LOCK_HELD.
+//
+// Basic usage:
+//
+//	backend, err := vmmarena.DefaultBackend(0)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	arena, err := vmmarena.New(1<<30, backend)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	defer arena.Close()
+//
+//	ptr, err := arena.Alloc(4 << 20)
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	_ = ptr
+package vmmarena
