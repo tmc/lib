@@ -64,8 +64,9 @@ type capturePhaseReceipt struct {
 	DeviceIdleNanos       uint64             `json:"device_idle_nanos,omitempty"`
 	DeviceUnresolvedNanos uint64             `json:"device_unresolved_nanos,omitempty"`
 	DeviceIdleStatus      string             `json:"device_idle_status,omitempty"`
-	OmittedEdges          uint64             `json:"omitted_edges,omitempty"`
-	Edges                 []capturePhaseEdge `json:"edges,omitempty"`
+	OmittedEdges          uint64               `json:"omitted_edges,omitempty"`
+	Edges                 []capturePhaseEdge   `json:"edges,omitempty"`
+	GPUTelemetry          *gpuTelemetrySummary `json:"gpu_telemetry,omitempty"`
 
 	// Phases carries one MEASURED receipt per qualified pair when the target
 	// opened the capture range more than once. The enclosing receipt stays

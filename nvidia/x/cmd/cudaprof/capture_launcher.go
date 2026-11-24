@@ -788,6 +788,10 @@ type captureResult struct {
 	Activities               []captureActivity    `json:"activities,omitempty"`
 	LaunchManifest           json.RawMessage      `json:"launch_manifest,omitempty"`
 	PhaseReceipt             *capturePhaseReceipt `json:"phase_receipt,omitempty"`
+	// GPUTelemetry summarizes unprivileged NVML clock, power, thermal, and
+	// throttle telemetry sampled across the capture. Nil when NVML is
+	// unavailable (for example on macOS or hosts without libnvidia-ml.so.1).
+	GPUTelemetry *gpuTelemetrySummary `json:"gpu_telemetry,omitempty"`
 	// GlobalRange records cross-process capture-range coordination when
 	// --capture-range=cudaProfilerApi:global is active: which process opened
 	// and closed each phase, per-process edge timestamps, and whether phase
@@ -2147,15 +2151,14 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	if err := configureCaptureProcess(cmd, o.ProcessGroup); err != nil {
 		return result, err
 	}
-	// A gated target writes capture-range edges, and each is given the GPU's
-	// clocks as the controller reads them. The GPU is opened before the
-	// target starts and followed only while it runs.
+	// Open NVML before the target starts so initialization cost is not paid
+	// while the target runs. Gated captures follow the journal for capture-range
+	// edges and also collect periodic telemetry; ungated captures collect start,
+	// periodic, and end NVML telemetry (gracefully omitted when NVML is absent).
 	captureRangeEnv := lookupEnv(cmd.Env, "CUDAPROF_CAPTURE_RANGE")
 	globalRangeMode := captureRangeEnv == captureRangeProfilerAPIGlobal
-	var clocks *edgeClocks
-	if captureRangeEnv == captureRangeProfilerAPI || globalRangeMode {
-		clocks = openEdgeClocks(o.openGPU)
-	}
+	gatedRangeMode := captureRangeEnv == captureRangeProfilerAPI || globalRangeMode
+	clocks := openEdgeClocks(o.openGPU)
 	var globalRange *globalRangeWatch
 	if globalRangeMode {
 		globalRange = startGlobalRangeWatch(dir, selection, log)
@@ -2208,7 +2211,11 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		result.IsolationBinding.Window = obs_cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: int64(captureAdmission)}
 	}
 	if clocks != nil {
-		clocks.watch(dir, cmd.Process.Pid)
+		if gatedRangeMode {
+			clocks.watch(dir, cmd.Process.Pid)
+		} else {
+			clocks.watchPeriodic()
+		}
 	}
 	runctx := ctx
 	cancel := func() {}
@@ -2279,6 +2286,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	var edgeSamples map[edgeKey]*gpuEdgeSample
 	if clocks != nil {
 		edgeSamples = clocks.finish()
+		result.GPUTelemetry = clocks.summary()
 	}
 	var targetTermBySIGTERM bool
 	if waitErr != nil {
@@ -2314,7 +2322,10 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		isolationObserver.finish(&result)
 	}
 	if clocks != nil {
-		attachEdgeClocks(result.PhaseReceipt, edgeSamples)
+		if gatedRangeMode {
+			attachEdgeClocks(result.PhaseReceipt, edgeSamples)
+		}
+		attachPhaseGPUTelemetry(result.PhaseReceipt, clocks)
 	}
 	result = excludeKernels(result, o.Exclude)
 	if o.APIFirewall != nil {

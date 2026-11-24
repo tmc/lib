@@ -186,7 +186,13 @@ func BuildValidity(caps ...*obsprofcore.Capture) Validity {
 			throttleMask |= sysInfo.ThrottleReasonsBitmask
 		}
 		if !haveClock && status != nil {
-			if sClock, eClock, ok := extractPhaseReceiptClocks(status); ok {
+			if sClock, eClock, mClock, tMask, ok := extractGPUTelemetryClocks(status); ok {
+				haveClock = true
+				startClock = sClock
+				endClock = eClock
+				maxClock = mClock
+				throttleMask |= tMask
+			} else if sClock, eClock, ok := extractPhaseReceiptClocks(status); ok {
 				haveClock = true
 				startClock = sClock
 				endClock = eClock
@@ -600,6 +606,49 @@ func extractSystemInfo(status map[string]any, cap *obsprofcore.Capture) *cudapro
 		}
 	}
 	return nil
+}
+
+func extractGPUTelemetryClocks(status map[string]any) (startMHz, endMHz, maxMHz uint32, throttleMask uint64, ok bool) {
+	extractFrom := func(raw any) bool {
+		gt, ok := raw.(map[string]any)
+		if !ok {
+			return false
+		}
+		devs, _ := gt["devices"].([]any)
+		found := false
+		for _, item := range devs {
+			dm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if v, ok := dm["start_sm_clock_mhz"].(float64); ok && v > 0 && startMHz == 0 {
+				startMHz = uint32(v)
+				found = true
+			}
+			if v, ok := dm["end_sm_clock_mhz"].(float64); ok && v > 0 && endMHz == 0 {
+				endMHz = uint32(v)
+				found = true
+			}
+			if v, ok := dm["max_sm_clock_mhz"].(float64); ok && uint32(v) > maxMHz {
+				maxMHz = uint32(v)
+				found = true
+			}
+			if v, ok := dm["throttle_reasons_bitmask"].(float64); ok && v > 0 {
+				throttleMask |= uint64(v)
+				found = true
+			}
+		}
+		return found
+	}
+	if pr, ok := status["phase_receipt"].(map[string]any); ok {
+		if extractFrom(pr["gpu_telemetry"]) {
+			return startMHz, endMHz, maxMHz, throttleMask, true
+		}
+	}
+	if extractFrom(status["gpu_telemetry"]) {
+		return startMHz, endMHz, maxMHz, throttleMask, true
+	}
+	return 0, 0, 0, 0, false
 }
 
 func extractPhaseReceiptClocks(status map[string]any) (uint32, uint32, bool) {

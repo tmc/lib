@@ -86,7 +86,7 @@ func TestCaptureSamplesGPUAtRangeEdges(t *testing.T) {
 		{name: "no nvml", rangeMode: captureRangeProfilerAPI, open: func(n *int) gpuOpener {
 			return func() (func() []gpuReading, func(), error) { *n++; return noNVML() }
 		}, wantOpens: 1, unavailable: "nvml init: no libnvidia-ml"},
-		{name: "ungated", rangeMode: captureRangeNone, open: fakeGPU, wantOpens: 0},
+		{name: "ungated", rangeMode: captureRangeNone, open: fakeGPU, wantOpens: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,9 +106,15 @@ func TestCaptureSamplesGPUAtRangeEdges(t *testing.T) {
 			if opens != tt.wantOpens {
 				t.Fatalf("GPU opened %d times, want %d", opens, tt.wantOpens)
 			}
-			if tt.wantOpens == 0 {
+			if tt.rangeMode == captureRangeNone {
 				if result.PhaseReceipt != nil {
 					t.Fatalf("ungated capture has edges: %+v", result.PhaseReceipt.Edges)
+				}
+				if result.GPUTelemetry == nil || len(result.GPUTelemetry.Devices) != 1 {
+					t.Fatalf("ungated capture gpu_telemetry = %+v, want 1 device summary", result.GPUTelemetry)
+				}
+				if got := result.GPUTelemetry.Devices[0].StartSMClockMHz; got == nil || *got != 1980 {
+					t.Fatalf("ungated start SM clock = %v, want 1980", got)
 				}
 				return
 			}
