@@ -151,6 +151,7 @@ startup, compilation, graph capture and warm-up stay out of the numbers:
   cudaprof kernels -windows capture.pprof
   cudaprof kernels -window NAME [-name-windows a,b] [-window-file FILE] [-per-step ...] capture.pprof
   cudaprof compare -window NAME base.pprof target.pprof
+  cudaprof slice -window W [-process P] -o small.pprof capture.pprof
   cudaprof window-mark [-o FILE] NAME start|stop
 
 To tabulate the cuBLASLt calls of a capture made with --gemms, or join two by shape:
@@ -350,6 +351,7 @@ func commands() []command {
 		{name: "ab", run: func(args []string) error { return runABCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "kernels", run: func(args []string) error { return runKernelsCommand(args[1:], os.Stdout) }},
 		{name: "icache", run: func(args []string) error { return runIcacheCommand(args[1:], os.Stdout) }},
+		{name: "slice", usage: sliceUsage, run: func(args []string) error { return runSliceCommand(args[1:], os.Stdout) }},
 		{name: "window-mark", run: func(args []string) error { return runWindowMarkCommand(args[1:], os.Stdout, monotonicNanos) }},
 		{name: "qualify", run: func(args []string) error { return runQualifyCommand(args[1:], os.Stdout) }},
 		{name: "lines", usage: linesUsage, run: runLinesCommand},

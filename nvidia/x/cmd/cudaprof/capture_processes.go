@@ -229,6 +229,33 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// formatProcessRankName returns a readable fallback rank/process name for
+// (pid, generation). When a PID has only one generation (the common case,
+// including GB300 runs with large monotonic generation numbers), it returns
+// "pidP" alone; when a PID has multiple generations, it appends ".G" to
+// disambiguate them.
+func formatProcessRankName(pid, generation uint64, multiGen bool) string {
+	if multiGen {
+		return fmt.Sprintf("pid%d.%d", pid, generation)
+	}
+	return fmt.Sprintf("pid%d", pid)
+}
+
+// fallbackRankNames maps each (process, generation) pair in gens to its
+// readable fallback rank name: "pidP" when the PID appears once, or "pidP.G"
+// when the same PID has more than one generation.
+func fallbackRankNames(gens []processGeneration) map[[2]uint64]string {
+	counts := make(map[uint64]int, len(gens))
+	for _, g := range gens {
+		counts[g.Process]++
+	}
+	out := make(map[[2]uint64]string, len(gens))
+	for _, g := range gens {
+		out[[2]uint64{g.Process, g.Generation}] = formatProcessRankName(g.Process, g.Generation, counts[g.Process] > 1)
+	}
+	return out
+}
+
 // Process selection.
 //
 // Every process the target starts loads the agent, and by default every one

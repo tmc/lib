@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 )
 
@@ -32,7 +33,16 @@ func captureSignalTarget(cmd *exec.Cmd) int {
 	return cmd.Process.Pid
 }
 func signalCaptureChild(cmd *exec.Cmd, sig syscall.Signal) error {
-	return syscall.Kill(captureSignalTarget(cmd), sig)
+	err := syscall.Kill(captureSignalTarget(cmd), sig)
+	// On Darwin, kill(-pgid, sig) returns EPERM (rather than ESRCH) when the
+	// only remaining member of the owned process group is the already-exited
+	// zombie leader waiting to be reaped.
+	if err == syscall.EPERM && runtime.GOOS == "darwin" && captureOwnsGroup(cmd) {
+		if ready, rerr := captureChildReady(cmd.Process.Pid); rerr == nil && ready {
+			return syscall.ESRCH
+		}
+	}
+	return err
 }
 
 func captureWaitablePolicy(handler, flags, noWait uint64) error {

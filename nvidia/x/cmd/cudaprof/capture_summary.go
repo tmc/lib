@@ -2,14 +2,21 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 
-	"encoding/json"
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // The controller summary.
@@ -129,17 +136,190 @@ func runSummarizedCapture(opts captureOptions, iketSpec string, iketFromFlag boo
 			stdout = io.Discard
 		}
 	}
-	status, err := captureCommand(opts, iketSpec, iketFromFlag, stdout, stderr)
-	if path == "" {
-		if status == nil || opts.Output == "" {
-			return err
+	if opts.SummaryDir != "" {
+		if err := os.MkdirAll(opts.SummaryDir, 0755); err != nil {
+			return fmt.Errorf("summary dir: %w", err)
 		}
-		path = summaryBesideOutput(opts.Output)
 	}
-	if werr := writeCaptureSummary(path, buildCaptureSummary(opts, status, log.lines(), err)); werr != nil {
-		return errors.Join(err, fmt.Errorf("write summary file: %w", werr))
+	// Trap SIGTERM across the whole capture + summary publication so a
+	// supervisor killpg cannot interrupt writing <-o>.status.json or
+	// --summary-dir after the capture finishes.
+	if opts.termCh == nil {
+		sigterm := make(chan os.Signal, 1)
+		signal.Notify(sigterm, syscall.SIGTERM)
+		defer signal.Stop(sigterm)
+		termCh := make(chan struct{})
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-sigterm:
+				close(termCh)
+			case <-done:
+			}
+		}()
+		opts.termCh = termCh
+	}
+	status, err := captureCommand(opts, iketSpec, iketFromFlag, stdout, stderr)
+	var writeErrs []error
+	if path != "" {
+		if werr := writeCaptureSummary(path, buildCaptureSummary(opts, status, log.lines(), err)); werr != nil {
+			writeErrs = append(writeErrs, fmt.Errorf("write summary file: %w", werr))
+		}
+	} else if status != nil && opts.Output != "" {
+		if werr := writeCaptureSummary(summaryBesideOutput(opts.Output), buildCaptureSummary(opts, status, log.lines(), err)); werr != nil {
+			writeErrs = append(writeErrs, fmt.Errorf("write summary file: %w", werr))
+		}
+	}
+	if opts.SummaryDir != "" && status != nil {
+		if werr := writeSummaryDir(opts.SummaryDir, opts, status); werr != nil {
+			writeErrs = append(writeErrs, fmt.Errorf("write summary dir: %w", werr))
+		}
+	}
+	if len(writeErrs) > 0 {
+		return errors.Join(append([]error{err}, writeErrs...)...)
 	}
 	return err
+}
+
+type summaryDirError struct {
+	Capture string `json:"capture,omitempty"`
+	Error   string `json:"error"`
+}
+
+type summaryProcessKernels struct {
+	Process    uint64        `json:"process"`
+	Generation uint64        `json:"generation,omitempty"`
+	Rank       string        `json:"rank,omitempty"`
+	Report     *KernelReport `json:"report,omitempty"`
+	Error      string        `json:"error,omitempty"`
+}
+
+type summaryMultiProcessKernels struct {
+	Capture       string                  `json:"capture"`
+	CaptureSHA256 string                  `json:"capture_sha256,omitempty"`
+	Processes     []summaryProcessKernels `json:"processes"`
+}
+
+func multiProcessKernelSummary(cap *obs_cudaprof.Capture, output string, copts compareOptions) summaryMultiProcessKernels {
+	out := summaryMultiProcessKernels{Capture: output}
+	if sha, err := captureSHA256(output); err == nil {
+		out.CaptureSHA256 = sha
+	}
+	candidates := discoverRankCandidates(cap)
+	gens := make([]processGeneration, 0, len(candidates))
+	for _, c := range candidates {
+		gens = append(gens, c.gen)
+	}
+	names := fallbackRankNames(gens)
+	re := regexp.MustCompile("")
+	for _, c := range candidates {
+		if c.journal == "" {
+			continue
+		}
+		filtered := *cap
+		filtered.Files = make(map[string][]byte, len(cap.Files))
+		for name, data := range cap.Files {
+			if isJournalMember(name) && name != c.journal {
+				continue
+			}
+			filtered.Files[name] = data
+		}
+		entry := summaryProcessKernels{
+			Process:    c.gen.Process,
+			Generation: c.gen.Generation,
+			Rank:       names[[2]uint64{c.gen.Process, c.gen.Generation}],
+		}
+		if kr, err := kernelReport(&filtered, re, copts, kernelOptions{sort: "time"}); err != nil {
+			entry.Error = err.Error()
+		} else {
+			kr.Capture = output
+			kr.CaptureSHA256 = out.CaptureSHA256
+			entry.Report = kr
+		}
+		out.Processes = append(out.Processes, entry)
+	}
+	return out
+}
+
+// writeSummaryDir writes processes.json, kernels.json, and advise.json into dir
+// so compact JSON summaries can leave a Pod without copying the full .pprof.
+func writeSummaryDir(dir string, opts captureOptions, status *captureStatus) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	var errs []error
+
+	// 1. processes.json
+	proc := status.ProcessCompleteness
+	if proc == nil {
+		proc = deriveProcessCompleteness(status.captureResult)
+	}
+	if data, err := json.MarshalIndent(proc, "", "  "); err != nil {
+		errs = append(errs, fmt.Errorf("processes.json: %w", err))
+	} else if err := writeFileAtomic(filepath.Join(dir, "processes.json"), append(data, '\n')); err != nil {
+		errs = append(errs, fmt.Errorf("processes.json: %w", err))
+	}
+
+	var cap *obs_cudaprof.Capture
+	var readErr error
+	if opts.Output == "" {
+		readErr = errors.New("no capture output path (-o)")
+	} else {
+		limits := obs_cudaprof.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes}
+		cap, readErr = readCapturePathLimits(opts.Output, limits)
+	}
+
+	// 2. kernels.json
+	var kernelsData []byte
+	if readErr != nil {
+		kernelsData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: readErr.Error()}, "", "  ")
+	} else {
+		copts := compareOptions{
+			phase:           -1,
+			maxRecords:      opts.MaxJournalRecords,
+			allowUnresolved: true,
+			limits:          obs_cudaprof.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes},
+		}
+		if kr, kerr := kernelReport(cap, regexp.MustCompile(""), copts, kernelOptions{sort: "time"}); kerr != nil {
+			if errors.Is(kerr, timeline.ErrMultiProcess) {
+				kernelsData, _ = json.MarshalIndent(multiProcessKernelSummary(cap, opts.Output, copts), "", "  ")
+			} else {
+				kernelsData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: kerr.Error()}, "", "  ")
+			}
+		} else {
+			kr.Capture = opts.Output
+			if sha, serr := captureSHA256(opts.Output); serr == nil {
+				kr.CaptureSHA256 = sha
+			}
+			kernelsData, _ = json.MarshalIndent(kr, "", "  ")
+		}
+	}
+	if err := writeFileAtomic(filepath.Join(dir, "kernels.json"), append(kernelsData, '\n')); err != nil {
+		errs = append(errs, fmt.Errorf("kernels.json: %w", err))
+	}
+
+	// 3. advise.json
+	var adviseData []byte
+	if readErr != nil {
+		adviseData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: readErr.Error()}, "", "  ")
+	} else {
+		if rep, aerr := advise.Analyze(cap); aerr != nil {
+			adviseData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: aerr.Error()}, "", "  ")
+		} else if raw, jerr := rep.JSON(); jerr != nil {
+			adviseData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: jerr.Error()}, "", "  ")
+		} else {
+			adviseData = []byte(raw)
+		}
+	}
+	if !bytes.HasSuffix(adviseData, []byte("\n")) {
+		adviseData = append(adviseData, '\n')
+	}
+	if err := writeFileAtomic(filepath.Join(dir, "advise.json"), adviseData); err != nil {
+		errs = append(errs, fmt.Errorf("advise.json: %w", err))
+	}
+
+	return errors.Join(errs...)
 }
 
 // buildCaptureSummary assembles the summary of a capture that ended with err.

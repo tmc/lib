@@ -60,6 +60,9 @@ func targetEndAccepted(status captureResult) bool {
 	if status.TargetSignal == "" && status.TargetExitCode == 0 {
 		return true
 	}
+	if status.ControllerSIGTERM && (status.Outcome == captureOutcomeNoCUDA || status.Outcome == captureOutcomeObserved) {
+		return true
+	}
 	return isCleanSIGTERMFinalize(status) || finalizedBeforeEnd(status)
 }
 

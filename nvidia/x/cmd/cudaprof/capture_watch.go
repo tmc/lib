@@ -116,7 +116,7 @@ type sessionWatch struct {
 // it needs none. A nil watch stops to nothing.
 func startSessionWatch(dir string, o captureOptions, selection processSelection, log io.Writer) *sessionWatch {
 	commands := selection.needsCommands() || (o.Inject != "" && commandsAreCheap)
-	if !o.finalizeArmed() && !commands {
+	if !o.finalizeArmed() && !commands && o.Inject == "" && o.termCh == nil {
 		return nil
 	}
 	w := &sessionWatch{
@@ -154,6 +154,58 @@ func (w *sessionWatch) run() {
 			w.poll("signal")
 		case <-w.timer:
 			w.poll("timer")
+		case <-tick.C:
+		}
+	}
+}
+
+// triggerAndWait broadcasts finalize.request to every live agent in the
+// session and waits, up to w.timeout, for every live process generation to
+// acknowledge with finalize.done. It is safe to call even when --finalize-request
+// was not passed (e.g., on controller SIGTERM).
+func (w *sessionWatch) triggerAndWait(source string) *finalizeReceipt {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	if !w.finished {
+		if w.receipt == nil {
+			w.armed = true
+			w.asked = time.Now()
+			w.receipt = &finalizeReceipt{Schema: finalizeReceiptSchema, Source: source, RequestUnixNano: w.asked.UnixNano()}
+			if err := os.WriteFile(finalizeRequestFile(w.dir), nil, 0600); err != nil {
+				fmt.Fprintf(w.log, "cudaprof: finalize request: %v\n", err)
+			}
+		}
+	}
+	w.mu.Unlock()
+
+	tick := time.NewTicker(sessionWatchInterval)
+	defer tick.Stop()
+	for {
+		w.mu.Lock()
+		if w.finished {
+			r := w.receipt
+			w.mu.Unlock()
+			return r
+		}
+		c := w.census()
+		if len(c.pending) == 0 || time.Since(w.asked) >= w.timeout {
+			w.finish(c)
+			r := w.receipt
+			w.mu.Unlock()
+			return r
+		}
+		w.mu.Unlock()
+		select {
+		case <-w.stopc:
+			w.mu.Lock()
+			if !w.finished {
+				w.finish(w.census())
+			}
+			r := w.receipt
+			w.mu.Unlock()
+			return r
 		case <-tick.C:
 		}
 	}

@@ -85,8 +85,24 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	}
 	digestPath := outputDigestPath(opts)
 	digestBefore := statOutputDigest(digestPath)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if opts.termCh == nil {
+		sigterm := make(chan os.Signal, 1)
+		signal.Notify(sigterm, syscall.SIGTERM)
+		defer signal.Stop(sigterm)
+		termCh := make(chan struct{})
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-sigterm:
+				close(termCh)
+			case <-done:
+			}
+		}()
+		opts.termCh = termCh
+	}
 	opts.scratch = new(captureScratch)
 	result, runErr := runCaptureWithPlan(ctx, opts, runCapture)
 	stampOutputDigest(&result, digestPath, digestBefore)
@@ -208,7 +224,7 @@ func checkCaptureCompletion(stderr io.Writer, result captureResult, opts capture
 		return &exitCodeError{Code: 2, Err: partial}
 	}
 	if !result.CaptureSuccess {
-		if opts.NoInject && result.TargetExitCode == 0 {
+		if opts.NoInject && (result.TargetExitCode == 0 || result.ControllerSIGTERM) {
 			return nil
 		}
 		if (opts.AllowIncomplete || opts.AllowPartial) && result.Outcome == CompletionReasonPartialHWTrace && result.TargetExitCode == 0 && result.TargetSignal == "" {
@@ -1517,6 +1533,10 @@ Options:
                                 messages stay on stderr. Either way stdout is the
                                 target's: the controller adds its status to it only
                                 under --json, and its headline only on a terminal
+  --summary-dir <dir>           on finalize, write compact JSON summaries
+                                (processes.json, kernels.json, advise.json) into <dir>
+                                so small text summaries can leave a Pod without pulling
+                                the full .pprof capture
   --exclude <kernel>            drop kernels whose name contains this substring from the
                                 projection (repeatable). The agent has already run, so this
                                 removes nothing from the capture: the totals above stay journal

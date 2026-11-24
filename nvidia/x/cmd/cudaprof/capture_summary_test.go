@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // readCaptureSummary reads a summary file as a consumer should: the schema
@@ -398,5 +399,214 @@ func TestProcessesCommand(t *testing.T) {
 	}
 	if !strings.Contains(text.String(), "derived from worker_generations") || !strings.Contains(text.String(), "killed-with-records 1") {
 		t.Errorf("report of a capture without the block:\n%s", text.String())
+	}
+}
+
+func waitGlobCount(t *testing.T, pattern string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if matches, _ := filepath.Glob(pattern); len(matches) >= want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	matches, _ := filepath.Glob(pattern)
+	t.Fatalf("timed out waiting for %d files matching %s (got %d)", want, pattern, len(matches))
+}
+
+// TestCaptureSummaryDir checks that --summary-dir writes compact JSON summaries
+// (processes.json, kernels.json, advise.json) alongside consistent <-o>.status.json
+// on finalize.
+func TestCaptureSummaryDir(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "libcapture.so")
+	if err := os.WriteFile(lib, []byte("test fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	die := filepath.Join(dir, "die")
+	outPath := filepath.Join(dir, "capture.pprof")
+	sumDir := filepath.Join(dir, "summaries")
+	termCh := make(chan struct{})
+
+	opts := captureOptions{
+		Inject:         lib,
+		InjectMode:     injectModeCUDA,
+		FollowChildren: true,
+		Output:         outPath,
+		SummaryDir:     sumDir,
+		DrainTimeout:   500 * time.Millisecond,
+		Env:            append(os.Environ(), "CUDAPROF_TEST_DIE="+die, "CUDAPROF_TEST_CHILDREN=agent"),
+		command:        []string{os.Args[0], "-test.run=^TestFinalizeAgentHelper$", "role-agent"},
+		termCh:         termCh,
+	}
+
+	read := captureTerminal(t)
+	done := make(chan error, 1)
+	go func() {
+		done <- runSummarizedCapture(opts, "", false)
+	}()
+
+	// Wait for both target and child emulated agents to write their ready markers.
+	waitGlobCount(t, filepath.Join(dir, "ready-*"), 2)
+
+	// Trigger controller SIGTERM to finalize both live agents, stop the target,
+	// write capture.pprof, capture.pprof.status.json, and summaries/*.json.
+	close(termCh)
+
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(30 * time.Second):
+		_ = os.WriteFile(die, nil, 0600)
+		t.Fatal("capture did not finish after controller SIGTERM")
+	}
+	read()
+
+	if err != nil {
+		t.Fatalf("runSummarizedCapture returned error: %v", err)
+	}
+
+	// 1. Consistent <-o>.status.json must exist and report complete capture.
+	s := readCaptureSummary(t, summaryBesideOutput(outPath))
+	if s.ExitCode != 0 || !s.CaptureSuccess || s.RunCompleteness != runComplete {
+		t.Fatalf("status.json = exit=%d success=%v completeness=%q err=%q, want exit=0 complete",
+			s.ExitCode, s.CaptureSuccess, s.RunCompleteness, s.CaptureError)
+	}
+	if s.ActivityRecords != 4 {
+		t.Errorf("activity_records = %d, want 4 (2 target + 2 child)", s.ActivityRecords)
+	}
+
+	// 2. processes.json
+	procBytes, err := os.ReadFile(filepath.Join(sumDir, "processes.json"))
+	if err != nil {
+		t.Fatalf("read processes.json: %v", err)
+	}
+	var pc processCompleteness
+	if err := json.Unmarshal(procBytes, &pc); err != nil {
+		t.Fatalf("unmarshal processes.json: %v\n%s", err, procBytes)
+	}
+	if !pc.Complete || len(pc.Generations) != 2 {
+		t.Errorf("processes.json: complete=%v generations=%d, want complete with 2 generations", pc.Complete, len(pc.Generations))
+	}
+
+	// 3. kernels.json (multi-process capture writes per-process reports)
+	kernBytes, err := os.ReadFile(filepath.Join(sumDir, "kernels.json"))
+	if err != nil {
+		t.Fatalf("read kernels.json: %v", err)
+	}
+	var mp summaryMultiProcessKernels
+	if err := json.Unmarshal(kernBytes, &mp); err != nil {
+		t.Fatalf("unmarshal kernels.json: %v\n%s", err, kernBytes)
+	}
+	if len(mp.Processes) != 2 {
+		t.Fatalf("kernels.json processes = %d, want 2:\n%s", len(mp.Processes), kernBytes)
+	}
+	totalLaunches := 0
+	for _, p := range mp.Processes {
+		if p.Error != "" || p.Report == nil {
+			t.Fatalf("process %d kernels summary failed: %+v", p.Process, p)
+		}
+		if len(p.Report.Kernels) != 1 || p.Report.Kernels[0].Kernel != "k" || p.Report.Kernels[0].Launches != 2 {
+			t.Errorf("process %d kernels = %+v, want 1 kernel 'k' with 2 launches", p.Process, p.Report.Kernels)
+		}
+		totalLaunches += p.Report.Kernels[0].Launches
+	}
+	if totalLaunches != 4 {
+		t.Errorf("total kernel launches across processes = %d, want 4", totalLaunches)
+	}
+
+	// 4. advise.json
+	advBytes, err := os.ReadFile(filepath.Join(sumDir, "advise.json"))
+	if err != nil {
+		t.Fatalf("read advise.json: %v", err)
+	}
+	if !json.Valid(advBytes) {
+		t.Fatalf("advise.json is not valid JSON:\n%s", advBytes)
+	}
+}
+
+// TestCaptureSIGTERM verifies that when the capture controller receives SIGTERM
+// (even without --finalize-request or --finalize-after), it broadcasts finalize
+// to every live agent, stops the target, writes the capture + status.json, and
+// exits 0.
+func TestCaptureSIGTERM(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "libcapture.so")
+	if err := os.WriteFile(lib, []byte("test fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	die := filepath.Join(dir, "die")
+	outPath := filepath.Join(dir, "sigterm.pprof")
+	termCh := make(chan struct{})
+
+	opts := captureOptions{
+		Inject:         lib,
+		InjectMode:     injectModeCUDA,
+		FollowChildren: true,
+		Output:         outPath,
+		DrainTimeout:   500 * time.Millisecond,
+		Env:            append(os.Environ(), "CUDAPROF_TEST_DIE="+die, "CUDAPROF_TEST_CHILDREN=agent"),
+		command:        []string{os.Args[0], "-test.run=^TestFinalizeAgentHelper$", "role-agent"},
+		termCh:         termCh,
+	}
+
+	read := captureTerminal(t)
+	done := make(chan error, 1)
+	go func() {
+		done <- runSummarizedCapture(opts, "", false)
+	}()
+
+	waitGlobCount(t, filepath.Join(dir, "ready-*"), 2)
+	close(termCh)
+
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(30 * time.Second):
+		_ = os.WriteFile(die, nil, 0600)
+		t.Fatal("capture did not exit after controller SIGTERM")
+	}
+	read()
+
+	if err != nil {
+		t.Fatalf("controller SIGTERM returned non-zero error: %v", err)
+	}
+	// Both agents must have acknowledged finalize before target was stopped.
+	acked, _ := filepath.Glob(filepath.Join(dir, "acked-*"))
+	if len(acked) != 2 {
+		t.Errorf("got %d finalized agent acks, want 2", len(acked))
+	}
+	s := readCaptureSummary(t, summaryBesideOutput(outPath))
+	if s.ExitCode != 0 || !s.CaptureSuccess || s.RunCompleteness != runComplete {
+		t.Fatalf("status = %+v, want exit 0, capture_success=true, run_completeness=complete", s)
+	}
+	if s.FinalizeRequest == nil || s.FinalizeRequest.Source != "sigterm" || !s.FinalizeRequest.Complete {
+		t.Errorf("finalize_request = %+v, want source=sigterm complete=true", s.FinalizeRequest)
+	}
+	if s.Status == nil || !s.Status.ControllerSIGTERM {
+		t.Errorf("controller_sigterm = false, want true")
+	}
+}
+
+// TestFallbackRankNames checks Item 7a: fallback process/rank names format as
+// "pidP" alone unless a PID has >1 generation, avoiding unreadable GB300
+// generation numbers such as 2768543466059231.
+func TestFallbackRankNames(t *testing.T) {
+	gens := []processGeneration{
+		{Process: 1001, Generation: 2768543466059231},
+		{Process: 1002, Generation: 2768543466059999},
+		{Process: 2002, Generation: 11},
+		{Process: 2002, Generation: 22},
+	}
+	got := fallbackRankNames(gens)
+	want := map[[2]uint64]string{
+		{1001, 2768543466059231}: "pid1001",
+		{1002, 2768543466059999}: "pid1002",
+		{2002, 11}:               "pid2002.11",
+		{2002, 22}:               "pid2002.22",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("fallbackRankNames() =\n%#v\nwant\n%#v", got, want)
 	}
 }

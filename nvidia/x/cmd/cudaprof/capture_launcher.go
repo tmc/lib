@@ -458,6 +458,14 @@ type captureOptions struct {
 	Processes string
 	// SummaryFile receives the controller summary; see captureSummary.
 	SummaryFile string
+	// SummaryDir, when set, receives compact JSON summaries (processes.json,
+	// kernels.json, advise.json) on finalize so text summaries can leave a Pod
+	// without pulling the full .pprof capture.
+	SummaryDir string
+	// termCh, when set, triggers controller-owned SIGTERM finalization:
+	// broadcast finalize to every live agent, wait for acknowledgements, stop
+	// the target, write capture + status/summary, and exit 0.
+	termCh <-chan struct{}
 	// GraphTrace is how the agent traces CUDA graph replays, exported as
 	// CUDAPROF_GRAPH_TRACE. Empty leaves the agent's default, node mode.
 	GraphTrace        graphTraceMode
@@ -589,7 +597,8 @@ type captureResult struct {
 	// timeline of each generation's finalize_monotonic_nanos. Zero when the
 	// system has no such clock.
 	TargetEndNanos       uint64   `json:"target_end_monotonic_nanos,omitempty"`
-	Cancelled            bool     `json:"cancelled,omitempty"`
+	Cancelled         bool `json:"cancelled,omitempty"`
+	ControllerSIGTERM bool `json:"controller_sigterm,omitempty"`
 	TransportReady       bool     `json:"transport_ready"`
 	BootstrapSeen        bool     `json:"bootstrap_seen"`
 	CollectorFinalized   bool     `json:"collector_finalized"`
@@ -1157,6 +1166,16 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, fmt.Errorf("%s requires a path", name)
 			}
 			o.SummaryFile = v
+		case "--summary-dir", "-summary-dir":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v == "" {
+				return o, fmt.Errorf("%s requires a directory path", name)
+			}
+			o.SummaryDir = v
 		case "--flush-interval", "-flush-interval":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1639,8 +1658,10 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	env = pinNativeSwitches(env, captureSwitchPins(o))
 	// The agents watch a file in the transport directory, which every
 	// process of the capture already shares, not the caller's path: the
-	// controller relays the request there. See sessionWatch.
-	if o.finalizeArmed() {
+	// controller relays the request there. Arm it whenever an agent is
+	// injected (not only under --finalize-request/--finalize-after) so a
+	// controller SIGTERM can always broadcast finalize to every live agent.
+	if o.finalizeArmed() || o.Inject != "" {
 		env = setCaptureEnv(env, "CUDAPROF_FINALIZE_REQUEST", finalizeRequestFile(dir))
 	}
 	env = pinNativeBudgets(env, captureBudgetFlags(o), captureBudgetDefaults(o))
@@ -2053,7 +2074,38 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		runctx, cancel = context.WithTimeout(ctx, o.Timeout)
 	}
 	defer cancel()
-	cancelled, waitErr, ownershipErr := waitCaptureCommand(runctx, cmd, o.DrainTimeout)
+	targetCtx, stopTarget := context.WithCancel(runctx)
+	defer stopTarget()
+	targetDone := make(chan struct{})
+	var termTriggered bool
+	var termDone chan struct{}
+	if o.termCh != nil {
+		termDone = make(chan struct{})
+		go func() {
+			defer close(termDone)
+			select {
+			case <-o.termCh:
+				termTriggered = true
+				fmt.Fprintf(log, "cudaprof: received SIGTERM; finalizing live agents before stopping target\n")
+				if watch != nil {
+					watch.triggerAndWait("sigterm")
+				} else {
+					_ = os.WriteFile(finalizeRequestFile(dir), nil, 0600)
+				}
+				stopTarget()
+			case <-targetDone:
+			}
+		}()
+	}
+	cancelled, waitErr, ownershipErr := waitCaptureCommand(targetCtx, cmd, o.DrainTimeout)
+	close(targetDone)
+	if termDone != nil {
+		<-termDone
+	}
+	if termTriggered {
+		result.ControllerSIGTERM = true
+		cancelled = false
+	}
 	result.Cancelled = cancelled
 	if end, ok := monotonicNanos(); ok {
 		result.TargetEndNanos = end
