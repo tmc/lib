@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,8 +49,8 @@ func TestToolsThroughHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(tools.Tools) != 13 {
-				t.Fatalf("tools %d", len(tools.Tools))
+			if len(tools.Tools) != 22 {
+				t.Fatalf("tools %d, want 22", len(tools.Tools))
 			}
 			geometry := map[string]any{"Grid": map[string]any{"X": 1, "Y": 1, "Z": 1}, "Block": map[string]any{"X": 32, "Y": 1, "Z": 1}, "SharedMem": 0}
 			for _, tc := range []struct {
@@ -146,5 +147,130 @@ func TestStageToolRequests(t *testing.T) {
 				t.Fatalf("request = %+v, want %+v", q, tt.want)
 			}
 		})
+	}
+}
+
+func TestSessionNotebookToolsConverged(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(httpapi.Response{Push: &hotswap.PushResult{Report: hotswap.Report{Outcome: hotswap.OutcomeOK}}})
+	}))
+	defer httpServer.Close()
+
+	s := newServer(&httpapi.Client{URL: httpServer.URL, HTTP: httpServer.Client()})
+	left, right := mcp.NewInMemoryTransports()
+	ss, err := s.Connect(ctx, left, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "notebook-test", Version: "1"}, nil).Connect(ctx, right, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	callJSON := func(tool string, args map[string]any) (map[string]any, bool) {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &out); err != nil {
+			t.Fatalf("%s unmarshal: %v", tool, err)
+		}
+		return out, res.IsError
+	}
+
+	started, isErr := callJSON("session_start", map[string]any{
+		"run_id":       "nb-1",
+		"device":       "GB10 (sm_121a)",
+		"slot_name":    "gatherTopK",
+		"goal":         "optimize gatherTopK latency",
+		"seed_refuted": []string{"old-dead-end"},
+	})
+	if isErr || started["run_id"] != "nb-1" {
+		t.Fatalf("session_start: err=%v out=%+v", isErr, started)
+	}
+
+	// Refuted key is rejected on hypothesis_add.
+	if _, isErr := callJSON("hypothesis_add", map[string]any{"key": "old-dead-end", "summary": "retry"}); !isErr {
+		t.Fatal("expected refuted key to be rejected")
+	}
+
+	hyp, isErr := callJSON("hypothesis_add", map[string]any{
+		"key":     "vec4-loads",
+		"summary": "vectorize float4 loads along cols",
+	})
+	if isErr || hyp["id"] != "H1" {
+		t.Fatalf("hypothesis_add: err=%v out=%+v", isErr, hyp)
+	}
+
+	upd, isErr := callJSON("hypothesis_update", map[string]any{
+		"id":    "H1",
+		"notes": "aligned to 16B",
+	})
+	if isErr || upd["notes"] != "aligned to 16B" {
+		t.Fatalf("hypothesis_update: err=%v out=%+v", isErr, upd)
+	}
+
+	beg, isErr := callJSON("attempt_begin", map[string]any{
+		"hypothesis_id": "H1",
+		"digest":        "abcdef0123456789",
+	})
+	if isErr || beg["generation_id"].(float64) != 1 {
+		t.Fatalf("attempt_begin: err=%v out=%+v", isErr, beg)
+	}
+
+	end, isErr := callJSON("attempt_end", map[string]any{
+		"generation_id": 1,
+		"parity_passed": true,
+		"p50_us":        8.1,
+		"gbs":           420,
+		"outcome":       "helped",
+		"summary":       "16% faster on gatherTopK",
+	})
+	if isErr || end["serving_generation_id"].(float64) != 1 {
+		t.Fatalf("attempt_end: err=%v out=%+v", isErr, end)
+	}
+
+	// push_kernel also mirrors into the same converged hotreload.Session.
+	if _, isErr := callJSON("push_kernel", map[string]any{
+		"name":   "gatherTopK",
+		"label":  "agent",
+		"source": map[string]any{"code": "extern \"C\" __global__ void gatherTopK() {}", "entry": "gatherTopK"},
+	}); isErr {
+		t.Fatal("push_kernel failed")
+	}
+
+	read, isErr := callJSON("session_read", map[string]any{"run_id": "nb-1"})
+	if isErr {
+		t.Fatalf("session_read error: %+v", read)
+	}
+	snap := read["snapshot"].(map[string]any)
+	if snap["serving_generation_id"].(float64) != 2 {
+		t.Fatalf("converged serving_generation_id = %v, want 2 (attempt + mirrored push)", snap["serving_generation_id"])
+	}
+
+	exp, isErr := callJSON("session_export_txtar", map[string]any{"run_id": "nb-1"})
+	if isErr || !strings.Contains(exp["txtar"].(string), "-- session.json --") || !strings.Contains(exp["txtar"].(string), "old-dead-end") {
+		t.Fatalf("session_export_txtar: err=%v out=%+v", isErr, exp)
+	}
+
+	conc, isErr := callJSON("session_conclude", map[string]any{
+		"run_id":       "nb-1",
+		"conclusion":   "vec4-loads promoted",
+		"best_summary": "8.1us (-16.5%)",
+	})
+	if isErr || conc["status"] != "concluded" {
+		t.Fatalf("session_conclude: err=%v out=%+v", isErr, conc)
+	}
+
+	list, isErr := callJSON("session_list", map[string]any{})
+	if isErr || len(list["sessions"].([]any)) != 1 {
+		t.Fatalf("session_list: err=%v out=%+v", isErr, list)
 	}
 }

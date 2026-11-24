@@ -109,9 +109,13 @@ func call(ctx context.Context, p proxy, method string, q httpapi.Request) (*mcp.
 }
 
 func newServer(p proxy) *mcp.Server {
+	eng := newConvergedEngine()
 	s := mcp.NewServer(&mcp.Implementation{Name: "cudahotswap", Version: "1"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "push_kernel", Description: "Push CUDA source and return the classified check report."}, func(ctx context.Context, _ *mcp.CallToolRequest, q pushInput) (*mcp.CallToolResult, any, error) {
-		return call(ctx, p, "push", httpapi.Request{Name: q.Name, Label: q.Label, Source: hotswap.Source{Code: q.Source.Code, Entry: q.Source.Entry, Filename: q.Source.Filename, Flags: q.Source.Flags}})
+		r, err := p.Call(ctx, "push", httpapi.Request{Name: q.Name, Label: q.Label, Source: hotswap.Source{Code: q.Source.Code, Entry: q.Source.Entry, Filename: q.Source.Filename, Flags: q.Source.Flags}})
+		eng.mirrorPush(q, r, err)
+		failed := r.Failure != nil || r.Push != nil && r.Push.Report.Outcome != hotswap.OutcomeOK
+		return result(r, failed, err)
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "revert_kernel", Description: "Restore the original retained kernel."}, func(ctx context.Context, _ *mcp.CallToolRequest, q nameInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, p, "revert", httpapi.Request{Name: q.Name, Label: q.Label})
@@ -178,6 +182,7 @@ func newServer(p proxy) *mcp.Server {
 			return result(frame, e.Report.Outcome != hotswap.OutcomeOK, nil)
 		}
 	})
+	eng.registerSessionTools(s)
 	return s
 }
 
