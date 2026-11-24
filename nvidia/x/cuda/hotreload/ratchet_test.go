@@ -157,7 +157,10 @@ func TestScoreABBA(t *testing.T) {
 			BaselineDeviceArch:  "sm_121a",
 			CandidateDeviceArch: "sm_121a",
 			Train: []hotreload.ShapeMeasurement{
-				{ShapeName: "decode_bs1_k8", ParityPassed: true, Blocks: makeABBABlocks(6, 9700, 7000, 0x8)},
+				{ShapeName: "decode_bs1_k8", ParityPassed: true, Blocks: makeABBABlocks(4, 9700, 7000, 0x8)},
+			},
+			HeldOut: []hotreload.ShapeMeasurement{
+				{ShapeName: "heldout_bs16_k8", HeldOut: true, ParityPassed: true, Blocks: makeABBABlocks(2, 15000, 12000, 0x8)},
 			},
 		})
 		if res.Verdict != hotreload.VerdictInvalid || res.ThrottledSamples == 0 || res.RejectedBlocks != 6 {
@@ -172,24 +175,82 @@ func TestScoreABBA(t *testing.T) {
 			Train: []hotreload.ShapeMeasurement{
 				{ShapeName: "decode_bs1_k8", ParityPassed: true, Blocks: makeABBABlocks(6, 9700, 7000, 0)},
 			},
+			HeldOut: []hotreload.ShapeMeasurement{
+				{ShapeName: "heldout_bs16_k8", HeldOut: true, ParityPassed: true, Blocks: makeABBABlocks(4, 15000, 12000, 0)},
+			},
 		})
 		if res.Verdict != hotreload.VerdictInvalid || !strings.Contains(res.Reason, "cross-device") {
 			t.Fatalf("expected cross-device rejection, got %+v", res)
 		}
 	})
 
-	t.Run("same UID rejected", func(t *testing.T) {
-		sameUID := cfg
-		sameUID.WorkerUID = cfg.ScorerUID
-		res := hotreload.ScoreABBA(sameUID, hotreload.ScoreRequest{
+	t.Run("UID isolation enforced", func(t *testing.T) {
+		uidCases := []struct {
+			name      string
+			scorerUID int
+			workerUID int
+		}{
+			{name: "zero scorer UID", scorerUID: 0, workerUID: 1000},
+			{name: "zero worker UID", scorerUID: 1000, workerUID: 0},
+			{name: "both zero UIDs", scorerUID: 0, workerUID: 0},
+			{name: "equal UIDs", scorerUID: 1000, workerUID: 1000},
+		}
+		for _, tc := range uidCases {
+			t.Run(tc.name, func(t *testing.T) {
+				badCfg := cfg
+				badCfg.ScorerUID = tc.scorerUID
+				badCfg.WorkerUID = tc.workerUID
+				res := hotreload.ScoreABBA(badCfg, hotreload.ScoreRequest{
+					BaselineDeviceArch:  "sm_121a",
+					CandidateDeviceArch: "sm_121a",
+					Train: []hotreload.ShapeMeasurement{
+						{ShapeName: "decode_bs1_k8", ParityPassed: true, Blocks: makeABBABlocks(6, 9700, 7000, 0)},
+					},
+					HeldOut: []hotreload.ShapeMeasurement{
+						{ShapeName: "heldout_bs16_k8", HeldOut: true, ParityPassed: true, Blocks: makeABBABlocks(4, 15000, 12000, 0)},
+					},
+				})
+				if res.Verdict != hotreload.VerdictInvalid || res.Outcome != hotreload.OutcomeInvalid || !strings.Contains(res.Reason, "UID") {
+					t.Fatalf("expected UID isolation rejection, got %+v", res)
+				}
+			})
+		}
+	})
+
+	t.Run("missing held-out shapes rejected", func(t *testing.T) {
+		res := hotreload.ScoreABBA(cfg, hotreload.ScoreRequest{
 			BaselineDeviceArch:  "sm_121a",
 			CandidateDeviceArch: "sm_121a",
 			Train: []hotreload.ShapeMeasurement{
 				{ShapeName: "decode_bs1_k8", ParityPassed: true, Blocks: makeABBABlocks(6, 9700, 7000, 0)},
 			},
 		})
-		if res.Verdict != hotreload.VerdictInvalid || !strings.Contains(res.Reason, "UID") {
-			t.Fatalf("expected UID isolation rejection, got %+v", res)
+		if res.Verdict != hotreload.VerdictInvalid || res.Outcome != hotreload.OutcomeInvalid || res.HeldOutPassed {
+			t.Fatalf("expected invalid/HeldOutPassed=false on missing held-out shapes, got %+v", res)
+		}
+		if !strings.Contains(res.Reason, "missing held-out shapes") {
+			t.Fatalf("expected missing held-out shapes reason, got %q", res.Reason)
+		}
+	})
+
+	t.Run("heterogeneous mixed-direction shapes do not score significant win", func(t *testing.T) {
+		// Exact repro: 8 blocks 10us->8us (+20%, -2us) + 8 blocks 1ms->1.01ms (-1%, +10us).
+		// MeanSpeedupPct is +9.50% while MeanDeltaNS is +4us (slower per pair).
+		res := hotreload.ScoreABBA(cfg, hotreload.ScoreRequest{
+			BaselineDeviceArch:  "sm_121a",
+			CandidateDeviceArch: "sm_121a",
+			Train: []hotreload.ShapeMeasurement{
+				{ShapeName: "small_10us", ParityPassed: true, Blocks: makeABBABlocks(8, 10_000, 8_000, 0)},
+			},
+			HeldOut: []hotreload.ShapeMeasurement{
+				{ShapeName: "large_1ms", HeldOut: true, ParityPassed: true, Blocks: makeABBABlocks(8, 1_000_000, 1_010_000, 0)},
+			},
+		})
+		if res.Verdict != hotreload.VerdictWithinNoise || res.Outcome != hotreload.OutcomeNoEffect {
+			t.Fatalf("expected within_noise/no_effect for heterogeneous mixed-direction shapes, got %+v", res)
+		}
+		if res.MeanDeltaNS <= 0 {
+			t.Fatalf("expected positive MeanDeltaNS (slower), got %v", res.MeanDeltaNS)
 		}
 	})
 
@@ -199,6 +260,9 @@ func TestScoreABBA(t *testing.T) {
 			CandidateDeviceArch: "sm_121a",
 			Train: []hotreload.ShapeMeasurement{
 				{ShapeName: "decode_bs1_k8", ParityPassed: true, Blocks: makeABBABlocks(6, 9700, 9680, 0)},
+			},
+			HeldOut: []hotreload.ShapeMeasurement{
+				{ShapeName: "heldout_bs16_k8", HeldOut: true, ParityPassed: true, Blocks: makeABBABlocks(4, 15000, 14980, 0)},
 			},
 		})
 		if noise.Verdict != hotreload.VerdictWithinNoise || noise.Outcome != hotreload.OutcomeNoEffect {
@@ -210,6 +274,9 @@ func TestScoreABBA(t *testing.T) {
 			CandidateDeviceArch: "sm_121a",
 			Train: []hotreload.ShapeMeasurement{
 				{ShapeName: "decode_bs1_k8", ParityPassed: true, Blocks: makeABBABlocks(6, 9700, 11200, 0)},
+			},
+			HeldOut: []hotreload.ShapeMeasurement{
+				{ShapeName: "heldout_bs16_k8", HeldOut: true, ParityPassed: true, Blocks: makeABBABlocks(4, 15000, 17300, 0)},
 			},
 		})
 		if reg.Verdict != hotreload.VerdictSignificantRegression || reg.Outcome != hotreload.OutcomeHurt {

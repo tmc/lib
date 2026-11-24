@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -487,6 +488,8 @@ func TestScorerABBAAcceptanceNative(t *testing.T) {
 	defer trainShape.close()
 	heldOutShape := newScorerShape(t, dev, "heldout_3m", 3<<20, true)
 	defer heldOutShape.close()
+	smallShape := newScorerShape(t, dev, "small_256k", 256<<10, false)
+	defer smallShape.close()
 
 	// Verify baseline parity before running candidate comparisons.
 	if maxErr, ok := checkScorerParity(t, stream, baseFn, trainShape); !ok {
@@ -494,6 +497,9 @@ func TestScorerABBAAcceptanceNative(t *testing.T) {
 	}
 	if maxErr, ok := checkScorerParity(t, stream, baseFn, heldOutShape); !ok {
 		t.Fatalf("baseline parity failed on %s: max_err=%g", heldOutShape.name, maxErr)
+	}
+	if maxErr, ok := checkScorerParity(t, stream, baseFn, smallShape); !ok {
+		t.Fatalf("baseline parity failed on %s: max_err=%g", smallShape.name, maxErr)
 	}
 
 	refDigest := sha256Hex(scorerBaselineSource)
@@ -589,6 +595,74 @@ func TestScorerABBAAcceptanceNative(t *testing.T) {
 			}
 		})
 	}
+
+	// Case 4: missing held-out shapes must fail closed as VerdictInvalid.
+	t.Run("missing_heldout", func(t *testing.T) {
+		trainMeas, trainMedA, trainMedB := measureScorerShape(t, stream, evStart, evEnd, baseFn, identFn, trainShape, nv)
+		res := hotreload.ScoreABBA(cfg, hotreload.ScoreRequest{
+			SlotName:            scorerKernelName,
+			BaselineDeviceArch:  arch,
+			CandidateDeviceArch: arch,
+			ReferenceDigest:     refDigest,
+			CandidateDigest:     sha256Hex(scorerBaselineSource),
+			Train:               []hotreload.ShapeMeasurement{trainMeas},
+		})
+		t.Logf("case=missing_heldout verdict=%s outcome=%s parity=%v held_out=%v train_med_us=(A:%.1f,B:%.1f) reason=%q",
+			res.Verdict, res.Outcome, res.ParityPassed, res.HeldOutPassed, trainMedA, trainMedB, res.Reason)
+		if res.Verdict != hotreload.VerdictInvalid || res.Outcome != hotreload.OutcomeInvalid {
+			t.Errorf("verdict/outcome = %q/%q, want invalid/invalid (reason: %s)", res.Verdict, res.Outcome, res.Reason)
+		}
+		if res.HeldOutPassed {
+			t.Errorf("held_out_passed = true, want false")
+		}
+	})
+
+	// Case 5: heterogeneous mixed-direction measurements (faster on small train
+	// shape, slower on large held-out shape) must not award a significant win or
+	// regression, and strict UID isolation must reject zero or equal UIDs.
+	t.Run("sign_disagreement_and_uid_isolation", func(t *testing.T) {
+		smallMeas, smallMedA, smallMedB := measureScorerShape(t, stream, evStart, evEnd, slowFn, baseFn, smallShape, nv)
+		largeMeas, largeMedA, largeMedB := measureScorerShape(t, stream, evStart, evEnd, baseFn, slowFn, heldOutShape, nv)
+
+		req := hotreload.ScoreRequest{
+			SlotName:            scorerKernelName,
+			BaselineDeviceArch:  arch,
+			CandidateDeviceArch: arch,
+			ReferenceDigest:     refDigest,
+			CandidateDigest:     sha256Hex(scorerSlowerSource),
+			Train:               []hotreload.ShapeMeasurement{smallMeas},
+			HeldOut:             []hotreload.ShapeMeasurement{largeMeas},
+		}
+		res := hotreload.ScoreABBA(cfg, req)
+		t.Logf("case=sign_disagreement verdict=%s outcome=%s parity=%v held_out=%v small_med_us=(A:%.1f,B:%.1f) large_med_us=(A:%.1f,B:%.1f) mean_speedup=%.2f%% median_speedup=%.2f%% mean_delta_ns=%.1f t=%.2f reason=%q",
+			res.Verdict, res.Outcome, res.ParityPassed, res.HeldOutPassed,
+			smallMedA, smallMedB, largeMedA, largeMedB,
+			res.MeanSpeedupPct, res.MedianSpeedupPct, res.MeanDeltaNS, res.TStat, res.Reason)
+		if res.Verdict != hotreload.VerdictWithinNoise || res.Outcome != hotreload.OutcomeNoEffect {
+			t.Errorf("sign_disagreement verdict/outcome = %q/%q, want within_noise/no_effect (reason: %s)",
+				res.Verdict, res.Outcome, res.Reason)
+		}
+
+		for _, uidTC := range []struct {
+			name      string
+			scorerUID int
+			workerUID int
+		}{
+			{"zero_scorer_uid", 0, 1002},
+			{"zero_worker_uid", 1001, 0},
+			{"both_zero_uids", 0, 0},
+			{"equal_uids", 1001, 1001},
+		} {
+			badCfg := cfg
+			badCfg.ScorerUID = uidTC.scorerUID
+			badCfg.WorkerUID = uidTC.workerUID
+			uidRes := hotreload.ScoreABBA(badCfg, req)
+			if uidRes.Verdict != hotreload.VerdictInvalid || uidRes.Outcome != hotreload.OutcomeInvalid || !strings.Contains(uidRes.Reason, "UID") {
+				t.Errorf("uid_isolation/%s: got verdict=%q outcome=%q reason=%q, want invalid with UID reason",
+					uidTC.name, uidRes.Verdict, uidRes.Outcome, uidRes.Reason)
+			}
+		}
+	})
 
 	t.Logf("nvml_summary: available=%v samples=%d sm_clock_mhz=[%d..%d] max_power_w=%.1f throttle_hits=%d",
 		nv.available, nv.samples, nv.minClockMHz, nv.maxClockMHz, nv.maxPowerW, nv.throttleHits)

@@ -71,8 +71,8 @@ type ShapeMeasurement struct {
 // ScorerConfig configures [ScoreABBA].
 //
 // The scorer MUST run outside the worker UID and never trust worker-reported
-// timings; when both ScorerUID and WorkerUID are non-zero and equal, [ScoreABBA]
-// rejects the measurement as invalid.
+// timings; both ScorerUID and WorkerUID must be positive (> 0) and distinct,
+// otherwise [ScoreABBA] rejects the measurement as invalid.
 type ScorerConfig struct {
 	// ScorerUID and WorkerUID document and enforce process isolation between
 	// the trusted scorer and the untrusted worker running candidate code.
@@ -145,7 +145,11 @@ func ScoreABBA(cfg ScorerConfig, req ScoreRequest) ScoreResult {
 		DeviceArch:      req.CandidateDeviceArch,
 	}
 
-	if cfg.ScorerUID != 0 && cfg.WorkerUID != 0 && cfg.ScorerUID == cfg.WorkerUID {
+	if cfg.ScorerUID <= 0 || cfg.WorkerUID <= 0 {
+		res.Reason = "scorer and worker UIDs must be positive non-zero values"
+		return res
+	}
+	if cfg.ScorerUID == cfg.WorkerUID {
 		res.Reason = "scorer must run outside worker UID"
 		return res
 	}
@@ -159,6 +163,11 @@ func ScoreABBA(cfg ScorerConfig, req ScoreRequest) ScoreResult {
 	}
 	if len(req.Train) == 0 {
 		res.Reason = "no training shape measurements"
+		return res
+	}
+	if len(req.HeldOut) == 0 {
+		res.HeldOutPassed = false
+		res.Reason = "missing held-out shapes"
 		return res
 	}
 
@@ -249,33 +258,36 @@ func ScoreABBA(cfg ScorerConfig, req ScoreRequest) ScoreResult {
 		res.Reason = fmt.Sprintf("only %d valid ABBA blocks; need at least %d", res.ValidBlocks, minBlocks)
 		return res
 	}
+	if len(heldOutSpeedups) == 0 {
+		res.HeldOutPassed = false
+		res.Reason = "missing held-out shapes"
+		return res
+	}
 
 	res.MeanDeltaNS = meanFloat64(allDeltas)
 	res.MedianDeltaNS = medianFloat64(allDeltas)
 	res.MeanSpeedupPct = meanFloat64(allSpeedups)
 	res.MedianSpeedupPct = medianFloat64(allSpeedups)
 	res.StdErrNS = stdErrFloat64(allDeltas, res.MeanDeltaNS)
+	stdErrSpeedup := stdErrFloat64(allSpeedups, res.MeanSpeedupPct)
 
-	if res.StdErrNS == 0 {
+	if stdErrSpeedup == 0 {
 		switch {
-		case res.MeanDeltaNS < 0:
+		case res.MeanSpeedupPct > 0:
 			res.TStat = 1e9
-		case res.MeanDeltaNS > 0:
+		case res.MeanSpeedupPct < 0:
 			res.TStat = -1e9
 		default:
 			res.TStat = 0
 		}
 	} else {
 		// Positive TStat indicates candidate B is faster than baseline A.
-		res.TStat = -res.MeanDeltaNS / res.StdErrNS
+		res.TStat = res.MeanSpeedupPct / stdErrSpeedup
 	}
 
-	// Held-out shapes pass if parity passed and held-out timing did not regress
-	// past the noise floor.
-	res.HeldOutPassed = true
-	if len(heldOutSpeedups) > 0 && meanFloat64(heldOutSpeedups) < -noiseFloor {
-		res.HeldOutPassed = false
-	}
+	// Held-out shapes pass if parity passed, at least one valid held-out block
+	// was scored, and held-out timing did not regress past the noise floor.
+	res.HeldOutPassed = meanFloat64(heldOutSpeedups) >= -noiseFloor
 
 	if math.Abs(res.MeanSpeedupPct) < noiseFloor || math.Abs(res.TStat) < minZ {
 		res.Verdict = VerdictWithinNoise
@@ -285,7 +297,20 @@ func ScoreABBA(cfg ScorerConfig, req ScoreRequest) ScoreResult {
 		return res
 	}
 
-	if res.MeanSpeedupPct > 0 {
+	// Require sign agreement across MeanSpeedupPct, MedianSpeedupPct,
+	// MeanDeltaNS (negative delta = faster), and TStat before awarding a
+	// significant win or regression.
+	winAligned := res.MeanSpeedupPct > 0 && res.MedianSpeedupPct > 0 && res.MeanDeltaNS < 0 && res.TStat > 0
+	regAligned := res.MeanSpeedupPct < 0 && res.MedianSpeedupPct < 0 && res.MeanDeltaNS > 0 && res.TStat < 0
+	if !winAligned && !regAligned {
+		res.Verdict = VerdictWithinNoise
+		res.Outcome = OutcomeNoEffect
+		res.Reason = fmt.Sprintf("mixed direction across metrics (mean_speedup=%.2f%%, median_speedup=%.2f%%, mean_delta_ns=%.1f, t=%.2f)",
+			res.MeanSpeedupPct, res.MedianSpeedupPct, res.MeanDeltaNS, res.TStat)
+		return res
+	}
+
+	if winAligned {
 		if !res.HeldOutPassed {
 			res.Verdict = VerdictWithinNoise
 			res.Outcome = OutcomeNoEffect
