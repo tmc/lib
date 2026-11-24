@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/obs/advisefeedback"
 )
@@ -396,6 +397,166 @@ func TestMedTransferMatrixRuleVersionAndDeterminism(t *testing.T) {
 		next := store.TransferMatrix("rule.multiver")
 		if !reflect.DeepEqual(first, next) {
 			t.Fatalf("TransferMatrix non-deterministic on iteration %d:\nfirst=%+v\nnext=%+v", i, first, next)
+		}
+	}
+}
+
+func TestSurfaceFindingPreservesFirstSeenMetadataOnResurface(t *testing.T) {
+	sink := newMemorySink()
+	store := advisefeedback.NewStore(sink)
+	ctx := context.Background()
+
+	t1 := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Minute)
+	t0 := t1.Add(-1 * time.Minute)
+
+	f1, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
+		RuleID:        "rule.resurface",
+		RuleVersion:   "v1",
+		Model:         "model_a",
+		Device:        "gpu_a",
+		Kernel:        "k_resurface",
+		KernelClass:   "memory",
+		SourceLoc:     "k.cu:10",
+		CaptureDigest: "cap-resurface",
+		GenerationID:  1,
+		Severity:      "high",
+		Summary:       "first",
+		Remedy:        "first remedy",
+		Metrics:       map[string]float64{"lat": 10},
+		Thresholds:    map[string]float64{"t": 5},
+		SurfacedAt:    t1,
+	})
+	if err != nil {
+		t.Fatalf("first SurfaceFinding: %v", err)
+	}
+	if !f1.SurfacedAt.Equal(t1) || !f1.LastSeenAt.Equal(t1) || f1.SurfacedCount != 1 {
+		t.Fatalf("first finding timestamps/count mismatch: SurfacedAt=%v LastSeenAt=%v SurfacedCount=%d",
+			f1.SurfacedAt, f1.LastSeenAt, f1.SurfacedCount)
+	}
+
+	f2, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
+		RuleID:        "rule.resurface",
+		RuleVersion:   "v2",
+		Model:         "model_a",
+		Device:        "gpu_b",
+		Kernel:        "k_resurface",
+		KernelClass:   "compute",
+		SourceLoc:     "k.cu:10",
+		CaptureDigest: "cap-resurface",
+		GenerationID:  2,
+		Severity:      "low",
+		Summary:       "overwritten",
+		Remedy:        "overwritten remedy",
+		Metrics:       map[string]float64{"lat": 999},
+		Thresholds:    map[string]float64{"t": 1},
+		SurfacedAt:    t2,
+	})
+	if err != nil {
+		t.Fatalf("second SurfaceFinding: %v", err)
+	}
+	if f2.FindingID != f1.FindingID {
+		t.Fatalf("re-surface FindingID = %q, want %q", f2.FindingID, f1.FindingID)
+	}
+
+	got, ok := store.GetFinding(f1.FindingID)
+	if !ok {
+		t.Fatalf("GetFinding(%s) not found", f1.FindingID)
+	}
+
+	checkPreserved := func(label string, f advisefeedback.Finding, wantCount int, wantLast time.Time) {
+		t.Helper()
+		if f.Summary != "first" {
+			t.Errorf("%s: Summary = %q, want %q", label, f.Summary, "first")
+		}
+		if f.Severity != "high" {
+			t.Errorf("%s: Severity = %q, want %q", label, f.Severity, "high")
+		}
+		if f.Remedy != "first remedy" {
+			t.Errorf("%s: Remedy = %q, want %q", label, f.Remedy, "first remedy")
+		}
+		if f.RuleVersion != "v1" || f.Device != "gpu_a" || f.KernelClass != "memory" {
+			t.Errorf("%s: metadata overwritten: RuleVersion=%q Device=%q KernelClass=%q",
+				label, f.RuleVersion, f.Device, f.KernelClass)
+		}
+		if f.GenerationID != 1 {
+			t.Errorf("%s: GenerationID = %d, want 1", label, f.GenerationID)
+		}
+		if len(f.Metrics) != 1 || f.Metrics["lat"] != 10 {
+			t.Errorf("%s: Metrics = %v, want map[lat:10]", label, f.Metrics)
+		}
+		if len(f.Thresholds) != 1 || f.Thresholds["t"] != 5 {
+			t.Errorf("%s: Thresholds = %v, want map[t:5]", label, f.Thresholds)
+		}
+		if !f.SurfacedAt.Equal(t1) {
+			t.Errorf("%s: SurfacedAt = %v, want %v", label, f.SurfacedAt, t1)
+		}
+		if f.LastSeenAt.Before(t1) || !f.LastSeenAt.Equal(wantLast) {
+			t.Errorf("%s: LastSeenAt = %v, want %v (>= %v)", label, f.LastSeenAt, wantLast, t1)
+		}
+		if f.SurfacedCount != wantCount {
+			t.Errorf("%s: SurfacedCount = %d, want %d", label, f.SurfacedCount, wantCount)
+		}
+		if f.Stats == nil || f.Stats.Surfaced != wantCount {
+			t.Errorf("%s: Stats.Surfaced = %+v, want %d", label, f.Stats, wantCount)
+		}
+	}
+
+	checkPreserved("returned f2", f2, 2, t2)
+	checkPreserved("GetFinding", got, 2, t2)
+
+	// Mutating returned maps must not affect stored state.
+	f2.Metrics["lat"] = -1
+	f2.Thresholds["t"] = -1
+	got.Metrics["lat"] = -2
+	got.Thresholds["t"] = -2
+
+	// Stats must count both surfaces under the preserved first-seen bucket with no phantom bucket.
+	stats := store.StatsForModel("rule.resurface", "model_a", "", "")
+	if len(stats) != 1 || stats[0].Surfaced != 2 || stats[0].RuleVersion != "v1" || stats[0].Device != "gpu_a" || stats[0].KernelClass != "memory" {
+		t.Fatalf("unexpected stats after re-surface: %+v", stats)
+	}
+
+	// RankedFindings must return the single preserved finding with updated count/LastSeenAt.
+	ranked := store.RankedFindings("cap-resurface", 1, "gpu_a")
+	if len(ranked) != 1 {
+		t.Fatalf("RankedFindings(gen=1, gpu_a) len = %d, want 1", len(ranked))
+	}
+	checkPreserved("RankedFindings", ranked[0], 2, t2)
+	if leaked := store.RankedFindings("cap-resurface", 2, ""); len(leaked) != 0 {
+		t.Fatalf("RankedFindings(gen=2) unexpectedly returned %d finding(s): %+v", len(leaked), leaked)
+	}
+
+	// Out-of-order older timestamp must increment SurfacedCount without regressing LastSeenAt.
+	f3, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
+		RuleID:        "rule.resurface",
+		Model:         "model_a",
+		Device:        "gpu_a",
+		Kernel:        "k_resurface",
+		SourceLoc:     "k.cu:10",
+		CaptureDigest: "cap-resurface",
+		Summary:       "older replay",
+		SurfacedAt:    t0,
+	})
+	if err != nil {
+		t.Fatalf("third SurfaceFinding: %v", err)
+	}
+	checkPreserved("returned f3 (older replay)", f3, 3, t2)
+
+	// Verify ClickHouse advise_findings sink schema remains strictly 15 columns (no last_seen_at / surfaced_count).
+	rows := sink.rows(advisefeedback.TableFindings)
+	if len(rows) != 3 {
+		t.Fatalf("sink advise_findings rows = %d, want 3", len(rows))
+	}
+	for i, row := range rows {
+		if len(row) != 15 {
+			t.Fatalf("sink row[%d] has %d columns, want 15: %v", i, len(row), row)
+		}
+		if _, has := row["last_seen_at"]; has {
+			t.Fatalf("sink row[%d] emitted unexpected column last_seen_at", i)
+		}
+		if _, has := row["surfaced_count"]; has {
+			t.Fatalf("sink row[%d] emitted unexpected column surfaced_count", i)
 		}
 	}
 }

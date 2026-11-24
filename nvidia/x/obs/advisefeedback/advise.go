@@ -190,6 +190,8 @@ type Finding struct {
 	Metrics            map[string]float64 `json:"metrics"`
 	Thresholds         map[string]float64 `json:"thresholds"`
 	SurfacedAt         time.Time          `json:"surfaced_at"`
+	LastSeenAt         time.Time          `json:"last_seen_at,omitempty"`
+	SurfacedCount      int                `json:"surfaced_count,omitempty"`
 	Stats              *RuleStats         `json:"stats,omitempty"`
 	TrackRecord        string             `json:"track_record,omitempty"`
 	PendingCorrections int                `json:"pending_corrections"`
@@ -549,7 +551,9 @@ func (s *Store) GetFinding(findingID string) (Finding, bool) {
 
 // SurfaceFinding records a finding with its deterministic finding_id, attaches
 // current rule stats and pending corrections, and syncs it to [TableFindings]
-// when a [Sink] is configured. If syncing to the configured [Sink] fails, no
+// when a [Sink] is configured. On re-surface of an existing finding_id,
+// first-seen metadata is preserved while LastSeenAt is updated and
+// SurfacedCount is incremented. If syncing to the configured [Sink] fails, no
 // in-memory state is mutated.
 func (s *Store) SurfaceFinding(ctx context.Context, f Finding) (Finding, error) {
 	f.RuleID = strings.TrimSpace(f.RuleID)
@@ -625,9 +629,25 @@ func (s *Store) SurfaceFinding(ctx context.Context, f Finding) (Finding, error) 
 	}
 
 	s.mu.Lock()
-	s.findings[f.FindingID] = cloneFinding(f)
-	s.surfaced = append(s.surfaced, cloneFinding(f))
-	enriched := s.enrichFindingLocked(f)
+	var stored Finding
+	if prev, exists := s.findings[f.FindingID]; exists {
+		if prev.LastSeenAt.IsZero() || f.SurfacedAt.After(prev.LastSeenAt) {
+			prev.LastSeenAt = f.SurfacedAt
+		}
+		if prev.SurfacedCount <= 0 {
+			prev.SurfacedCount = 1
+		}
+		prev.SurfacedCount++
+		s.findings[f.FindingID] = prev
+		stored = prev
+	} else {
+		f.LastSeenAt = f.SurfacedAt
+		f.SurfacedCount = 1
+		stored = cloneFinding(f)
+		s.findings[f.FindingID] = stored
+	}
+	s.surfaced = append(s.surfaced, cloneFinding(stored))
+	enriched := s.enrichFindingLocked(stored)
 	s.mu.Unlock()
 
 	return enriched, nil
