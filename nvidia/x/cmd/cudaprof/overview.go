@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 
@@ -41,6 +42,7 @@ type overviewResult struct {
 	Overview         cudaprof.OverviewReport `json:"overview"`
 	Submission       []timeline.Correlation  `json:"submission_context"`
 	Raw              []overviewRawRecord     `json:"referenced_raw_records"`
+	Diagnostics      *overviewDiagnostics    `json:"diagnostics,omitempty"`
 	timeline         *overviewTimeline
 }
 
@@ -121,6 +123,7 @@ func runOverview(args []string, out io.Writer) error {
 	}
 	tl := buildOverviewTimelineWithCapture(cap, records, result.Overview, result.Submission, hostData)
 	result.timeline = &tl
+	result.Diagnostics = buildOverviewDiagnostics(cap, records, *maxRecords, *journalBytes)
 	if *htmlPath != "" {
 		f, e := os.Create(*htmlPath)
 		if e != nil {
@@ -214,6 +217,7 @@ type overviewHTMLData struct {
 	overviewResult
 	Timeline       overviewTimeline
 	TimelineJSON   template.JS
+	Diagnostics    *overviewDiagnostics
 	BoundHierarchy *htmlOverviewNode
 	BoundTokens    []htmlOverviewToken
 	BoundInferred  []htmlOverviewToken
@@ -239,6 +243,15 @@ var overviewHTML = template.Must(template.New("overview").Funcs(template.FuncMap
 	"refID":          overviewRefID,
 	"relNS":          func(origin, ts int64) int64 { return ts - origin },
 	"pct":            func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
+	"pct2":           func(v float64) string { return fmt.Sprintf("%.2f%%", v) },
+	"fmtNS":          formatDiagNS,
+	"fmtUintNS":      formatDiagUintNS,
+	"fmtRate":        formatDiagRate,
+	"fmtF1":          func(v float64) string { return fmt.Sprintf("%.1f", v) },
+	"fmtF2":          func(v float64) string { return fmt.Sprintf("%.2f", v) },
+	"fmtG3":          func(v float64) string { return fmt.Sprintf("%.3g", v) },
+	"joinStr":        strings.Join,
+	"taxClass":       formatDiagTaxClass,
 	"metricsRelSpan": metricsRelSpan,
 }).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Token and operation overview</title>
@@ -298,6 +311,29 @@ tr.raw-row:hover{background:#f3f4f6}
 tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px solid #d97706}
 .tl-zoom-link{margin-left:.5rem;font:11px system-ui,sans-serif;padding:.1rem .4rem;border:1px solid #cbd5e1;border-radius:4px;background:#fff;color:#1d4ed8;cursor:pointer}
 .tl-zoom-link:hover{background:#eff6ff}
+.diag-panel{margin:1.25rem 0 1.75rem;padding:.85rem 1rem;border:1px solid #d1d5db;border-left:3px solid #2563eb;border-radius:8px;background:#f9fafb}
+.diag-panel>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;font-size:16px;font-weight:600;color:#111827}
+.diag-panel>summary::-webkit-details-marker{display:none}
+.diag-panel>summary::before{content:"\25B6";font-size:11px;color:#64748b;transition:transform .12s ease}
+.diag-panel[open]>summary::before{transform:rotate(90deg)}
+.diag-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:.85rem;margin-top:.85rem}
+.diag-card{background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:.75rem .9rem}
+.diag-card-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.4rem;margin-bottom:.45rem}
+.diag-card-head h3{margin:0;font-size:14px;color:#0f172a}
+.diag-badge{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:11px;font-weight:600;border:1px solid transparent}
+.diag-badge-ok{background:#dcfce7;color:#166534;border-color:#86efac}
+.diag-badge-warn{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+.diag-badge-danger{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
+.diag-badge-info{background:#dbeafe;color:#1e40af;border-color:#93c5fd}
+.diag-badge-muted{background:#f1f5f9;color:#475569;border-color:#cbd5e1}
+.diag-finding{margin:.35rem 0;font-size:13px;line-height:1.45;color:#1f2937}
+.diag-rec{margin:.35rem 0 .5rem;font-size:12px;line-height:1.45;color:#334155;background:#f8fafc;border-left:2px solid #94a3b8;padding:.35rem .55rem;border-radius:0 4px 4px 0}
+.diag-empty{margin:.25rem 0 0;font-size:12px;color:#64748b}
+.diag-pills{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0 .5rem}
+.diag-table{font-size:12px;margin-top:.4rem}
+.diag-table th{background:#f8fafc;color:#334155;font-weight:600}
+.diag-num{text-align:right;font-variant-numeric:tabular-nums}
+.diag-list{margin:.35rem 0 0;padding-left:1.2rem;font-size:12px;color:#334155}
 </style>
 <h1>Token and operation overview</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Timestamp domain: {{.Overview.TimestampDomain}}</p>
 <p class="gates">GPU isolation: <strong>{{.Isolation.State}}</strong>; {{.Isolation.Limits}}<br>Collector completeness: <strong>{{.Completeness}}</strong>; stationarity: {{.Stationarity}}; correctness: {{.Correctness}}. Summary generation establishes no causal attribution or workload qualification.</p>
@@ -379,6 +415,7 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 <div class="tl-tooltip" id="tl-tooltip"><div class="tl-tooltip-title" id="tl-tt-title"></div><div class="tl-tooltip-meta" id="tl-tt-meta"></div></div>
 {{end}}
 </section>
+{{template "diagnostics" .Diagnostics}}
 <h2>Observed tokens</h2>{{$origin := .Timeline.OriginNanos}}{{range .BoundTokens}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
 <h2>Inferred kernel-marker intervals</h2><p>These are separate diagnostic intervals, with no observed delivery or materialization.</p>{{range .BoundInferred}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
 <h2>Phase → token → layer → operation → activity</h2><p>Each parent computes unique contributing records; do not sum parents and children. Activity union intervals remain separate by device and journal.</p>{{template "node" .BoundHierarchy}}
@@ -386,6 +423,138 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 {{define "refs"}}{{range .}}<a href="#{{refID .}}">{{.Journal}}:{{.Kind}}:{{.Index}}</a> {{end}}{{end}}
 {{define "metrics"}}<p>Summed kernel work: {{.KernelSumNanos}} ns / {{.KernelCount}} kernels; sum of per-journal host unions: {{.HostUnionNanos}} ns. {{with .GPUSpan}}Single-device/journal GPU span: {{.Start}}–{{.End}} ns.{{else}}Single-device/journal GPU span unavailable.{{end}}</p><details><summary>Recorded activity unions and host intervals</summary>{{range $device,$spans:=.GPUUnion}}<p>Device {{$device}}: {{range $spans}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p>{{end}}{{if gt .OmittedUnions 0}}<p class="tl-note">+{{.OmittedUnions}} additional activity union spans omitted from HTML (retained in JSON).</p>{{end}}<p>Host scopes: {{range .HostRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{end}}</p>{{if gt .OmittedHost 0}}<p class="tl-note">+{{.OmittedHost}} additional host intervals omitted from HTML (retained in JSON).</p>{{end}}</details>{{end}}
 {{define "node"}}<details><summary>{{.Kind}}: {{.Label}} [{{.Provenance}}]</summary>{{template "metrics" .Metrics}}<p>Sources: {{template "refs" .References}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p>{{if gt .OmittedChildren 0}}<p class="tl-note">Showing top {{len .Children}} children by duration ({{.OmittedChildren}} omitted from HTML, full hierarchy retained in JSON).</p>{{end}}{{range .Children}}{{template "node" .}}{{end}}</details>{{end}}
+{{define "diagnostics"}}
+<details class="diag-panel" id="overview-diagnostics"{{if .HasAny}} open{{end}}>
+  <summary>
+    <span>Diagnostics</span>
+    <span class="diag-badge {{if .HasAny}}diag-badge-info{{else}}diag-badge-muted{{end}}">{{.ActiveCount}}/4 active</span>
+    {{if .HasHostStraggler}}<span class="diag-badge diag-badge-warn">host-straggler-cause</span>{{end}}
+    {{if .HasLateStartComm}}<span class="diag-badge {{if .LateStartComm.Summary.Straggler}}diag-badge-warn{{else}}diag-badge-ok{{end}}">late-start-comm-kernel</span>{{end}}
+    {{if .HasPMSampling}}<span class="diag-badge diag-badge-info">pm-sampling</span>{{end}}
+    {{if .HasOverhead}}<span class="diag-badge {{taxClass .Overhead.Summary.TaxLevel}}">overhead: {{.Overhead.Summary.TaxLevel}}</span>{{end}}
+  </summary>
+  <div class="diag-grid">
+    <section class="diag-card" id="diag-host-straggler">
+      <div class="diag-card-head">
+        <h3>Host straggler cause</h3>
+        {{if .HasHostStraggler}}
+        <span class="diag-badge diag-badge-warn">{{.HostStraggler.Summary.LateArrivals}} late arrivals &middot; {{fmtNS .HostStraggler.Summary.TotalLagNanos}}</span>
+        {{else}}
+        <span class="diag-badge diag-badge-muted">none detected</span>
+        {{end}}
+      </div>
+      {{if .HasHostStraggler}}
+      {{if .HostStraggler.Finding}}<p class="diag-finding">{{.HostStraggler.Finding}}</p>{{end}}
+      {{if .HostStraggler.Recommendation}}<p class="diag-rec">{{.HostStraggler.Recommendation}}</p>{{end}}
+      {{if gt (len .HostStraggler.Summary.Causes) 0}}
+      <table class="diag-table">
+        <tr><th>Cause</th><th class="diag-num">Attributed lag</th><th class="diag-num">Share</th><th class="diag-num">Arrivals</th><th>Top names</th></tr>
+        {{range .HostStraggler.Summary.Causes}}<tr><td><code>{{.Kind}}</code></td><td class="diag-num">{{fmtNS .AttributedLagNanos}}</td><td class="diag-num">{{pct .SharePct}}</td><td class="diag-num">{{.ArrivalCount}}</td><td>{{if gt (len .TopNames) 0}}<code>{{joinStr .TopNames ", "}}</code>{{else}}&ndash;{{end}}</td></tr>{{end}}
+      </table>
+      {{end}}
+      {{if gt (len .HostStraggler.Summary.ByRank) 0}}
+      <div class="diag-pills">
+        {{range .HostStraggler.Summary.ByRank}}<span class="tl-pill"><strong>{{.Name}}</strong> {{.LateArrivals}} late ({{fmtNS .TotalLagNanos}}){{if gt .RunqueueWaitNanos 0}} &middot; runq {{fmtNS .RunqueueWaitNanos}}{{end}}</span>{{end}}
+      </div>
+      {{end}}
+      {{else}}
+      <p class="diag-empty">None detected (requires a multi-rank capture with &ge;50 us pre-collective arrival lag).</p>
+      {{end}}
+    </section>
+
+    <section class="diag-card" id="diag-late-start-comm">
+      <div class="diag-card-head">
+        <h3>Late-start comm kernel</h3>
+        {{if .HasLateStartComm}}
+          {{if .LateStartComm.Summary.Straggler}}
+          <span class="diag-badge diag-badge-warn">straggler: {{.LateStartComm.Summary.Straggler}} ({{.LateStartComm.Summary.Agreement}})</span>
+          {{else}}
+          <span class="diag-badge diag-badge-ok">no consistent straggler</span>
+          {{end}}
+        {{else}}
+        <span class="diag-badge diag-badge-muted">none detected</span>
+        {{end}}
+      </div>
+      {{if .HasLateStartComm}}
+      <div class="diag-pills">
+        <span class="tl-pill">Matched <strong>{{.LateStartComm.Summary.MatchedCollectives}}</strong></span>
+        <span class="tl-pill">Significant (&ge;{{fmtNS .LateStartComm.Summary.MinDelayNanos}}) <strong>{{.LateStartComm.Summary.SignificantCollectives}}</strong></span>
+        {{with .LateStartComm.ClockUncertainty}}<span class="tl-pill">Max clock uncertainty <strong>{{fmtF1 .MaxUncertaintyUs}} us</strong></span>{{end}}
+      </div>
+      {{if .LateStartComm.Finding}}<p class="diag-finding">{{.LateStartComm.Finding}}</p>{{end}}
+      {{if .LateStartComm.Recommendation}}<p class="diag-rec">{{.LateStartComm.Recommendation}}</p>{{end}}
+      <table class="diag-table">
+        <tr><th>Rank</th><th class="diag-num">Late-start</th><th class="diag-num">Share</th><th class="diag-num">Mean delay</th><th class="diag-num">P95 delay</th><th class="diag-num">Max delay</th></tr>
+        {{range .LateStartComm.Summary.Ranks}}<tr><td>{{.Name}}</td><td class="diag-num">{{.LateStartCount}}</td><td class="diag-num">{{pct .LastSharePct}}</td><td class="diag-num">{{fmtNS .MeanStartDelayNanos}}</td><td class="diag-num">{{fmtNS .P95StartDelayNanos}}</td><td class="diag-num">{{fmtNS .MaxStartDelayNanos}}</td></tr>{{end}}
+      </table>
+      {{else}}
+      <p class="diag-empty">None detected (requires a multi-rank capture with matched collective kernels).</p>
+      {{end}}
+    </section>
+
+    <section class="diag-card" id="diag-pm-sampling">
+      <div class="diag-card-head">
+        <h3>PM sampling</h3>
+        {{if .HasPMSampling}}
+        <span class="diag-badge diag-badge-info">{{.PMSampling.AlignedSamples}}/{{.PMSampling.Samples}} aligned samples</span>
+        {{else}}
+        <span class="diag-badge diag-badge-muted">not collected</span>
+        {{end}}
+      </div>
+      {{if .HasPMSampling}}
+      <div class="diag-pills">
+        {{with .PMSampling.SMActivePct}}<span class="tl-pill">SM active <strong>{{pct .Mean}}</strong> (p95 {{pct .P95}}, max {{pct .Max}})</span>{{end}}
+        {{with .PMSampling.TensorPipePct}}<span class="tl-pill">Tensor pipe <strong>{{pct .Mean}}</strong> (p95 {{pct .P95}}, max {{pct .Max}})</span>{{end}}
+        {{with .PMSampling.NVLinkThroughputGBps}}<span class="tl-pill">NVLink <strong>{{fmtF2 .}} GB/s</strong></span>{{end}}
+      </div>
+      {{if gt (len .PMSampling.Metrics) 0}}
+      <table class="diag-table">
+        <tr><th>Metric</th><th class="diag-num">Samples</th><th class="diag-num">Mean</th><th class="diag-num">P50</th><th class="diag-num">P95</th><th class="diag-num">Max</th></tr>
+        {{range .PMSampling.Metrics}}<tr><td><code>{{.Name}}</code></td><td class="diag-num">{{.Samples}}</td><td class="diag-num">{{fmtG3 .Mean}}</td><td class="diag-num">{{fmtG3 .P50}}</td><td class="diag-num">{{fmtG3 .P95}}</td><td class="diag-num">{{fmtG3 .Max}}</td></tr>{{end}}
+      </table>
+      {{end}}
+      {{with .PMSampling.Overhead}}
+      <p class="diag-empty">Collector: active={{.Active}}{{if gt .IntervalUS 0}} &middot; interval {{.IntervalUS}} us{{end}}{{if gt .DecodeNanos 0}} &middot; decode {{fmtUintNS .DecodeNanos}}{{end}}{{if gt .CollectionNanos 0}} &middot; collection {{fmtUintNS .CollectionNanos}}{{end}}{{if gt .Dropped 0}} &middot; {{.Dropped}} dropped{{end}}{{if gt .Overflows 0}} &middot; {{.Overflows}} overflows{{end}}{{if .Error}} &middot; error: {{.Error}}{{end}}</p>
+      {{end}}
+      {{else}}
+      <p class="diag-empty">Not collected (opt-in <code>--pm-sampling</code> was disabled for this capture).</p>
+      {{end}}
+    </section>
+
+    <section class="diag-card" id="diag-overhead">
+      <div class="diag-card-head">
+        <h3>Profiler overhead</h3>
+        {{if .HasOverhead}}
+        <span class="diag-badge {{taxClass .Overhead.Summary.TaxLevel}}">tax: {{.Overhead.Summary.TaxLevel}}</span>
+        {{else}}
+        <span class="diag-badge diag-badge-muted">not collected</span>
+        {{end}}
+      </div>
+      {{if .HasOverhead}}
+      <div class="diag-pills">
+        <span class="tl-pill">Graph trace <strong>{{.Overhead.Summary.GraphTraceMode}}</strong></span>
+        <span class="tl-pill">Ranks <strong>{{.Overhead.Summary.RankCount}}</strong></span>
+        <span class="tl-pill">Records <strong>{{.Overhead.Summary.TotalRecords}}</strong> ({{fmtRate .Overhead.Summary.RecordsPerSec}})</span>
+        <span class="tl-pill{{if gt .Overhead.Summary.DroppedRecords 0}} tl-pill-warn{{end}}">Dropped <strong>{{.Overhead.Summary.DroppedRecords}}</strong> ({{pct2 .Overhead.Summary.DropRatePct}})</span>
+        {{if gt .Overhead.Summary.FlushCount 0}}<span class="tl-pill">Flushes <strong>{{.Overhead.Summary.FlushCount}}</strong> (tot {{fmtUintNS .Overhead.Summary.FlushTotalNanos}}, max {{fmtUintNS .Overhead.Summary.FlushMaxNanos}})</span>{{end}}
+        {{if gt .Overhead.Summary.BufferFillMaxPct 0.0}}<span class="tl-pill">Max buf fill <strong>{{pct .Overhead.Summary.BufferFillMaxPct}}</strong></span>{{end}}
+      </div>
+      {{if gt (len .Overhead.Ranks) 0}}
+      <table class="diag-table">
+        <tr><th>Rank</th><th>Mode</th><th class="diag-num">Records</th><th class="diag-num">Rate</th><th class="diag-num">Dropped</th><th class="diag-num">Flushes</th><th class="diag-num">Flush max</th><th class="diag-num">Buf fill</th><th>Tax</th></tr>
+        {{range .Overhead.Ranks}}<tr><td>{{.Rank}}</td><td><code>{{.GraphTraceMode}}</code></td><td class="diag-num">{{.TotalRecords}}</td><td class="diag-num">{{fmtRate .RecordsPerSec}}</td><td class="diag-num">{{.DroppedRecords}} ({{pct2 .DropRatePct}})</td><td class="diag-num">{{if gt .Flush.Count 0}}{{.Flush.Count}}{{else}}&ndash;{{end}}</td><td class="diag-num">{{if gt .Flush.MaxNanos 0}}{{fmtUintNS .Flush.MaxNanos}}{{else}}&ndash;{{end}}</td><td class="diag-num">{{if gt .Buffer.Buffers 0}}{{.Buffer.HighWater}}/{{.Buffer.Buffers}} ({{pct .Buffer.FillPct}}){{else}}&ndash;{{end}}</td><td><span class="diag-badge {{taxClass .TaxLevel}}">{{.TaxLevel}}</span></td></tr>{{end}}
+      </table>
+      {{end}}
+      {{if gt (len .Overhead.Summary.Recommendations) 0}}
+      <ul class="diag-list">{{range .Overhead.Summary.Recommendations}}<li>{{.}}</li>{{end}}</ul>
+      {{end}}
+      {{else}}
+      <p class="diag-empty">Not collected (no journal or status overhead metadata available).</p>
+      {{end}}
+    </section>
+  </div>
+</details>
+{{end}}
 {{if not .Timeline.Empty}}
 <script type="text/javascript">
 (function(){
@@ -1213,10 +1382,15 @@ func writeOverviewHTML(w io.Writer, result overviewResult) error {
 		return err
 	}
 	boundRaw, omittedRaw := boundRawForHTML(result.Raw)
+	diag := result.Diagnostics
+	if diag == nil && tl.PMSampling != nil {
+		diag = &overviewDiagnostics{PMSampling: tl.PMSampling}
+	}
 	return overviewHTML.Execute(w, overviewHTMLData{
 		overviewResult: result,
 		Timeline:       tl,
 		TimelineJSON:   tlJSON,
+		Diagnostics:    diag,
 		BoundHierarchy: boundNodeForHTML(result.Overview.Hierarchy),
 		BoundTokens:    boundTokensForHTML(tl.OriginNanos, result.Overview.Tokens),
 		BoundInferred:  boundTokensForHTML(tl.OriginNanos, result.Overview.Inferred),
