@@ -147,3 +147,52 @@ func TestSM100ComparePTXAndSASSDivergences(t *testing.T) {
 		})
 	}
 }
+
+// TestSM100ComparePTXAndSASSTMAUnrolling checks that ptxas loop unrolling of
+// TMA loads/stores (more SASS UTMALDG/UTMASTG than PTX cp.async.bulk.tensor)
+// is accepted, while a dropped TMA instruction still reports a divergence.
+func TestSM100ComparePTXAndSASSTMAUnrolling(t *testing.T) {
+	ptxBase, sassBase := readTCGen05(t, "cta2.mxf4.sm_103a")
+	ptxWithTMA := strings.Replace(ptxBase, "ret;",
+		"\tcp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [s0], [tmap, {c0, r0, r1, r2, r3}], [bar];\n"+
+			"\tcp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4 [tmap, {c0, r0, r1, r2, r3}], [s0];\n"+
+			"\tret;", 1)
+	if ptxWithTMA == ptxBase {
+		t.Fatal("failed to inject TMA ops into PTX")
+	}
+
+	sassUnrolled := strings.Replace(sassBase, "EXIT ;",
+		"UTMALDG.2D.GATHER4 [UR8], [UR4] ;\n"+
+			"        /*0a40*/                   UTMALDG.2D.GATHER4 [UR8], [UR6] ;\n"+
+			"        /*0a50*/                   UTMALDG.2D.MULTICAST [UR10], [UR12] ;\n"+
+			"        /*0a60*/                   UTMASTG.2D.SCATTER4 [UR14], [UR16] ;\n"+
+			"        /*0a70*/                   UTMASTG.2D.SCATTER4 [UR14], [UR18] ;\n"+
+			"        /*0a80*/                   EXIT ;", 1)
+	r, err := CompareSM100PTXAndSASS(ptxWithTMA, sassUnrolled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() {
+		t.Fatalf("unrolled TMA SASS rejected: %v", r.Divergences)
+	}
+	if r.PTX.TMALoad != 1 || r.SASS.UTMALDG != 3 || r.PTX.TMAStore != 1 || r.SASS.UTMASTG != 2 {
+		t.Errorf("counts = PTX(%d,%d) SASS(%d,%d), want PTX(1,1) SASS(3,2)",
+			r.PTX.TMALoad, r.PTX.TMAStore, r.SASS.UTMALDG, r.SASS.UTMASTG)
+	}
+
+	// Dropping all UTMALDG or UTMASTG must still fail.
+	rDropLoad, err := CompareSM100PTXAndSASS(ptxWithTMA, dropSASS(sassUnrolled, "UTMALDG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rDropLoad.OK() || !strings.Contains(rDropLoad.String(), "UTMALDG") {
+		t.Errorf("dropped UTMALDG not reported: %s", rDropLoad)
+	}
+	rDropStore, err := CompareSM100PTXAndSASS(ptxWithTMA, dropSASS(sassUnrolled, "UTMASTG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rDropStore.OK() || !strings.Contains(rDropStore.String(), "UTMASTG") {
+		t.Errorf("dropped UTMASTG not reported: %s", rDropStore)
+	}
+}

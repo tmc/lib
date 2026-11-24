@@ -305,12 +305,14 @@ func CompareSM100PTXAndSASS(ptxSrc, sassSrc string) (*SM100LoweringReport, error
 			k.Name, report.PTX.Commit, report.SASS.UTMACMDFLUSH,
 		))
 	}
-	// ptxas unrolls loops around tcgen05.ld and tcgen05.st and inserts
-	// ELECT ahead of tcgen05 issue, so their SASS counts bound the PTX
-	// counts from above rather than equal them: on ptxas 13.4 and 13.5,
-	// 16 tcgen05.ld became 128 LDTM and one or two elect.sync became 4 to 13 ELECT
-	// in the cta_group::2 kernels of ../tcgen05. The MMA, copy, commit and
-	// TMA counts matched one for one there and are checked for equality.
+	// ptxas unrolls loops around tcgen05.ld, tcgen05.st, and cp.async.bulk.tensor
+	// and inserts ELECT ahead of tcgen05 issue, so their SASS counts bound the PTX
+	// counts from above rather than equal them: on ptxas 13.4 and 13.5, 16
+	// tcgen05.ld became 128 LDTM and one or two elect.sync became 4 to 13 ELECT
+	// in the cta_group::2 kernels of ../tcgen05; on ptxas 13.0, 9 PTX TMA loads
+	// (an 8x-unrolled 32-iteration gather4 loop plus 1 multicast) became 33 SASS
+	// UTMALDG in tma_multicast_gather_gemm on sm_100a and sm_103a. The MMA, copy,
+	// and commit counts matched one for one there and are checked for equality.
 	if report.PTX.Ld > report.SASS.LDTM {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
 			"%s: PTX tcgen05.ld count (%d) > SASS LDTM count (%d)",
@@ -329,15 +331,15 @@ func CompareSM100PTXAndSASS(ptxSrc, sassSrc string) (*SM100LoweringReport, error
 			k.Name, report.PTX.Elect, report.SASS.ELECT,
 		))
 	}
-	if report.PTX.TMALoad > 0 && report.PTX.TMALoad != report.SASS.UTMALDG {
+	if report.PTX.TMALoad > report.SASS.UTMALDG {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX cp.async.bulk.tensor load count (%d) != SASS UTMALDG count (%d)",
+			"%s: PTX cp.async.bulk.tensor load count (%d) > SASS UTMALDG count (%d)",
 			k.Name, report.PTX.TMALoad, report.SASS.UTMALDG,
 		))
 	}
-	if report.PTX.TMAStore > 0 && report.PTX.TMAStore != report.SASS.UTMASTG {
+	if report.PTX.TMAStore > report.SASS.UTMASTG {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX cp.async.bulk.tensor store count (%d) != SASS UTMASTG count (%d)",
+			"%s: PTX cp.async.bulk.tensor store count (%d) > SASS UTMASTG count (%d)",
 			k.Name, report.PTX.TMAStore, report.SASS.UTMASTG,
 		))
 	}
