@@ -216,6 +216,7 @@ class TokenizerManager:
 	_, env := prepareSGLangHookEnv(t, mockDir)
 	markerLog := filepath.Join(t.TempDir(), "markers.jsonl")
 	env = setCaptureEnv(env, "CUDAPROF_SGLANG_MARKER_LOG", markerLog)
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_GC_HOOK", "0")
 
 	out := runPythonScript(t, python, env, `
 import asyncio, enum, json, sys, types
@@ -388,6 +389,7 @@ class TokenizerManager:
 	_, env := prepareSGLangHookEnv(t, mockDir)
 	markerLog := filepath.Join(t.TempDir(), "markers.jsonl")
 	env = setCaptureEnv(env, "CUDAPROF_SGLANG_MARKER_LOG", markerLog)
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_GC_HOOK", "0")
 
 	out := runPythonScript(t, python, env, `
 import sys
@@ -553,4 +555,554 @@ print(json.dumps(before_uninstall))
 	if strings.Join(pushed, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("pushed = %v, want %v", pushed, want)
 	}
+}
+
+func TestCaptureAnnotateGraphsFlagAndEnv(t *testing.T) {
+	if !strings.Contains(captureHelp(), "--annotate-graphs") {
+		t.Fatalf("capture help does not document --annotate-graphs")
+	}
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantMode   string
+		wantActive bool
+		wantEnv    string
+		wantPyPath bool
+	}{
+		{
+			name:       "auto_sglang_command",
+			args:       []string{"--", "python3", "-m", "sglang.launch_server"},
+			wantMode:   "auto",
+			wantActive: true,
+			wantEnv:    "1",
+			wantPyPath: true,
+		},
+		{
+			name:       "auto_non_sglang_command",
+			args:       []string{"--", "python3", "train.py"},
+			wantMode:   "auto",
+			wantActive: false,
+			wantEnv:    "0",
+			wantPyPath: false,
+		},
+		{
+			name:       "on_non_sglang_command",
+			args:       []string{"--annotate-graphs=on", "--", "python3", "train.py"},
+			wantMode:   "on",
+			wantActive: true,
+			wantEnv:    "1",
+			wantPyPath: true,
+		},
+		{
+			name:       "off_sglang_command",
+			args:       []string{"--annotate-graphs=off", "--", "python3", "-m", "sglang.launch_server"},
+			wantMode:   "off",
+			wantActive: false,
+			wantEnv:    "0",
+			wantPyPath: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := parseCaptureArgs(tc.args)
+			if err != nil {
+				t.Fatalf("parseCaptureArgs(%v): %v", tc.args, err)
+			}
+			ag := resolveAnnotateGraphs(opts)
+			if ag.Mode != tc.wantMode || ag.Active != tc.wantActive {
+				t.Fatalf("resolveAnnotateGraphs = %+v, want mode=%q active=%v", ag, tc.wantMode, tc.wantActive)
+			}
+			dir := t.TempDir()
+			opts.Env = []string{"PATH=/usr/bin"}
+			env := captureEnvironment(opts, "sess", dir)
+			if got := lookupEnv(env, "CUDAPROF_ANNOTATE_GRAPHS"); got != tc.wantEnv {
+				t.Fatalf("CUDAPROF_ANNOTATE_GRAPHS = %q, want %q", got, tc.wantEnv)
+			}
+			pyPath := lookupEnv(env, "PYTHONPATH")
+			hasPyPath := strings.Contains(pyPath, filepath.Join(dir, "python"))
+			if hasPyPath != tc.wantPyPath {
+				t.Fatalf("PYTHONPATH=%q has transport python dir=%v, want %v", pyPath, hasPyPath, tc.wantPyPath)
+			}
+		})
+	}
+
+	if _, err := parseCaptureArgs([]string{"--annotate-graphs=invalid", "--", "true"}); err == nil {
+		t.Fatal("expected error for invalid --annotate-graphs mode")
+	}
+
+	// Verify capture-status.json serialization includes annotate_graphs.
+	status := compactCaptureStatus(captureResult{
+		AnnotateGraphs: &captureAnnotateGraphs{Mode: "auto", Active: true},
+	})
+	raw, err := json.Marshal(status)
+	if err != nil {
+		t.Fatalf("marshal captureStatus: %v", err)
+	}
+	var decoded struct {
+		AnnotateGraphs *captureAnnotateGraphs `json:"annotate_graphs"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal captureStatus: %v", err)
+	}
+	if decoded.AnnotateGraphs == nil || decoded.AnnotateGraphs.Mode != "auto" || !decoded.AnnotateGraphs.Active {
+		t.Fatalf("capture-status.json annotate_graphs = %+v, want mode=auto active=true", decoded.AnnotateGraphs)
+	}
+
+	// Verify sglang subcommand accepts -annotate-graphs=auto|on|off.
+	for _, mode := range []string{"auto", "on", "off"} {
+		cfg, help, err := parseSGLangFlags([]string{"-annotate-graphs=" + mode})
+		if err != nil || help {
+			t.Fatalf("parseSGLangFlags(%s): err=%v help=%v", mode, err, help)
+		}
+		if cfg.AnnotateGraphs != mode {
+			t.Fatalf("sglang AnnotateGraphs = %q, want %q", cfg.AnnotateGraphs, mode)
+		}
+	}
+	if _, _, err := parseSGLangFlags([]string{"-annotate-graphs=bogus"}); err == nil {
+		t.Fatal("expected error for invalid sglang -annotate-graphs mode")
+	}
+}
+
+const fakeTorchGraphHarness = `
+import sys, types
+
+nvtx_events = []
+global_pre_hooks = []
+global_post_hooks = []
+
+class _Handle:
+    def __init__(self, lst, fn):
+        self._lst = lst
+        self._fn = fn
+    def remove(self):
+        try:
+            self._lst.remove(self._fn)
+        except ValueError:
+            pass
+
+nvtx_mod = types.ModuleType("torch.cuda.nvtx")
+nvtx_mod.range_push = lambda name: nvtx_events.append(("push", name))
+nvtx_mod.range_pop = lambda: nvtx_events.append(("pop", ""))
+
+class CUDAGraph:
+    def __init__(self):
+        self.capturing = False
+    def capture_begin(self, pool=None, capture_error_mode="global"):
+        self.capturing = True
+    def capture_end(self):
+        self.capturing = False
+
+class graph:
+    def __init__(self, cuda_graph, pool=None, stream=None, capture_error_mode="global"):
+        self.cuda_graph = cuda_graph
+    def __enter__(self):
+        self.cuda_graph.capture_begin()
+        return self
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.cuda_graph.capture_end()
+        return False
+
+graphs_mod = types.ModuleType("torch.cuda.graphs")
+graphs_mod.CUDAGraph = CUDAGraph
+graphs_mod.graph = graph
+
+cuda_mod = types.ModuleType("torch.cuda")
+cuda_mod.nvtx = nvtx_mod
+cuda_mod.graphs = graphs_mod
+cuda_mod.CUDAGraph = CUDAGraph
+cuda_mod.graph = graph
+
+mod_pkg = types.ModuleType("torch.nn.modules.module")
+def register_module_forward_pre_hook(fn):
+    global_pre_hooks.append(fn)
+    return _Handle(global_pre_hooks, fn)
+def register_module_forward_hook(fn):
+    global_post_hooks.append(fn)
+    return _Handle(global_post_hooks, fn)
+mod_pkg.register_module_forward_pre_hook = register_module_forward_pre_hook
+mod_pkg.register_module_forward_hook = register_module_forward_hook
+
+modules_pkg = types.ModuleType("torch.nn.modules")
+modules_pkg.module = mod_pkg
+nn_pkg = types.ModuleType("torch.nn")
+nn_pkg.modules = modules_pkg
+
+torch_mod = types.ModuleType("torch")
+torch_mod.cuda = cuda_mod
+torch_mod.nn = nn_pkg
+
+sys.modules["torch"] = torch_mod
+sys.modules["torch.cuda"] = cuda_mod
+sys.modules["torch.cuda.nvtx"] = nvtx_mod
+sys.modules["torch.cuda.graphs"] = graphs_mod
+sys.modules["torch.nn"] = nn_pkg
+sys.modules["torch.nn.modules"] = modules_pkg
+sys.modules["torch.nn.modules.module"] = mod_pkg
+
+class FakeModule:
+    def __init__(self):
+        self._children = {}
+    def add_module(self, name, child):
+        self._children[name] = child
+        setattr(self, name, child)
+        return child
+    def named_modules(self, prefix=""):
+        yield prefix, self
+        for name, child in self._children.items():
+            sub = f"{prefix}.{name}" if prefix else name
+            yield from child.named_modules(sub)
+    def __call__(self, *args, **kwargs):
+        for h in list(global_pre_hooks):
+            h(self, args)
+        out = self.forward(*args, **kwargs)
+        for h in list(global_post_hooks):
+            h(self, args, out)
+        return out
+    def forward(self, x):
+        return x
+`
+
+func TestSGLangGraphAnnotationCaptureOnlyAndVisitIndices(t *testing.T) {
+	python := requirePython3(t)
+	mockDir := t.TempDir()
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "tp_worker.py"), `
+class TpModelWorker:
+    def forward_batch_generation(self, batch):
+        return batch
+`)
+
+	_, env := prepareSGLangHookEnv(t, mockDir)
+	env = setCaptureEnv(env, "CUDAPROF_ANNOTATE_GRAPHS", "1")
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_GC_HOOK", "0")
+
+	script := fakeTorchGraphHarness + `
+import json
+from sglang.srt.managers.tp_worker import TpModelWorker
+import cudaprofsglang
+
+class SelfAttn(FakeModule):
+    def forward(self, x):
+        return x + 1
+
+class DecoderLayer(FakeModule):
+    def __init__(self, fail_on_call=0):
+        super().__init__()
+        self.add_module("self_attn", SelfAttn())
+        self._fail_on_call = fail_on_call
+        self._calls = 0
+    def forward(self, x):
+        self._calls += 1
+        if self._fail_on_call and self._calls == self._fail_on_call:
+            raise RuntimeError("capture failed mid-layer")
+        return self.self_attn(x)
+
+class LayerList(FakeModule):
+    def __init__(self, layer):
+        super().__init__()
+        self.add_module("7", layer)
+    def forward(self, x):
+        # Visit the same layer module 3 times inside a single capture.
+        x = getattr(self, "7")(x)
+        x = getattr(self, "7")(x)
+        x = getattr(self, "7")(x)
+        return x
+
+class Transformer(FakeModule):
+    def __init__(self, layer):
+        super().__init__()
+        self.add_module("layers", LayerList(layer))
+    def forward(self, x):
+        return self.layers(x)
+
+class FakeModel(FakeModule):
+    def __init__(self, layer):
+        super().__init__()
+        self.add_module("model", Transformer(layer))
+    def forward(self, x):
+        return self.model(x)
+
+class StandaloneFallback:
+    def __call__(self, x):
+        for h in list(global_pre_hooks):
+            h(self, (x,))
+        out = x * 2
+        for h in list(global_post_hooks):
+            h(self, (x,), out)
+        return out
+
+model = FakeModel(DecoderLayer())
+standalone = StandaloneFallback()
+
+# 1. Eager forward BEFORE capture_begin: zero module NVTX ranges, zero global hooks.
+assert len(global_pre_hooks) == 0 and len(global_post_hooks) == 0
+assert model(0) == 3
+assert nvtx_events == [], f"eager pre-capture emitted events: {nvtx_events}"
+
+# 2. First graph capture via capture_begin / capture_end.
+g1 = CUDAGraph()
+g1.capture_begin()
+assert len(global_pre_hooks) == 1 and len(global_post_hooks) == 1
+assert model(0) == 3
+assert standalone(5) == 10
+g1.capture_end()
+assert len(global_pre_hooks) == 0 and len(global_post_hooks) == 0
+cap1_events = list(nvtx_events)
+nvtx_events.clear()
+
+# 3. Eager forward AFTER capture_end: zero module NVTX ranges.
+assert model(0) == 3
+assert nvtx_events == [], f"eager post-capture emitted events: {nvtx_events}"
+
+# 4. Second graph capture resets visit counters fresh (via torch.cuda.graph context manager).
+g2 = CUDAGraph()
+with graph(g2):
+    assert len(global_pre_hooks) == 1 and len(global_post_hooks) == 1
+    assert model(0) == 3
+assert len(global_pre_hooks) == 0 and len(global_post_hooks) == 0
+cap2_events = list(nvtx_events)
+nvtx_events.clear()
+
+# 5. Exception inside torch.cuda.graph unwinds hooks AND pops unclosed NVTX ranges.
+failing_model = FakeModel(DecoderLayer(fail_on_call=2))
+g3 = CUDAGraph()
+raised = False
+try:
+    with graph(g3):
+        failing_model(0)
+except RuntimeError as err:
+    raised = "capture failed mid-layer" in str(err)
+assert raised, "expected RuntimeError to propagate"
+assert len(global_pre_hooks) == 0 and len(global_post_hooks) == 0
+exc_events = list(nvtx_events)
+nvtx_events.clear()
+
+# Eager forward after exception still emits zero ranges.
+assert model(0) == 3
+assert nvtx_events == [], f"eager post-exception emitted events: {nvtx_events}"
+
+# 6. uninstall_runtime_hooks restores CUDAGraph cleanly.
+cudaprofsglang.uninstall_runtime_hooks()
+g4 = CUDAGraph()
+g4.capture_begin()
+assert len(global_pre_hooks) == 0 and len(global_post_hooks) == 0
+assert model(0) == 3
+g4.capture_end()
+assert nvtx_events == [], f"post-uninstall capture emitted events: {nvtx_events}"
+
+print(json.dumps({
+    "cap1": cap1_events,
+    "cap2": cap2_events,
+    "exc": exc_events,
+}))
+`
+
+	out := runPythonScript(t, python, env, script)
+	var got struct {
+		Cap1 [][]string `json:"cap1"`
+		Cap2 [][]string `json:"cap2"`
+		Exc  [][]string `json:"exc"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("decode output: %v\nraw: %s", err, out)
+	}
+
+	checkBalanced := func(label string, evs [][]string) []string {
+		t.Helper()
+		depth := 0
+		var pushed []string
+		for _, ev := range evs {
+			switch ev[0] {
+			case "push":
+				depth++
+				pushed = append(pushed, ev[1])
+			case "pop":
+				depth--
+				if depth < 0 {
+					t.Fatalf("%s: unbalanced pop in %v", label, evs)
+				}
+			}
+		}
+		if depth != 0 {
+			t.Fatalf("%s: unclosed NVTX ranges depth=%d events=%v", label, depth, evs)
+		}
+		return pushed
+	}
+
+	cap1Pushed := checkBalanced("cap1", got.Cap1)
+	wantCap1 := []string{
+		"FakeModel",
+		"model",
+		"model.layers",
+		"model.layers.7",
+		"model.layers.7.self_attn",
+		"model.layers.7#2",
+		"model.layers.7.self_attn#2",
+		"model.layers.7#3",
+		"model.layers.7.self_attn#3",
+		"StandaloneFallback",
+	}
+	if strings.Join(cap1Pushed, "\n") != strings.Join(wantCap1, "\n") {
+		t.Fatalf("cap1 pushed =\n%v\nwant\n%v", cap1Pushed, wantCap1)
+	}
+
+	cap2Pushed := checkBalanced("cap2", got.Cap2)
+	wantCap2 := wantCap1[:len(wantCap1)-1] // same model without standalone, counters reset!
+	if strings.Join(cap2Pushed, "\n") != strings.Join(wantCap2, "\n") {
+		t.Fatalf("cap2 pushed =\n%v\nwant\n%v", cap2Pushed, wantCap2)
+	}
+
+	excPushed := checkBalanced("exc", got.Exc)
+	wantExc := []string{
+		"FakeModel",
+		"model",
+		"model.layers",
+		"model.layers.7",
+		"model.layers.7.self_attn",
+		"model.layers.7#2",
+	}
+	if strings.Join(excPushed, "\n") != strings.Join(wantExc, "\n") {
+		t.Fatalf("exc pushed =\n%v\nwant\n%v", excPushed, wantExc)
+	}
+}
+
+func TestSGLangGraphAnnotationDisabledWhenOff(t *testing.T) {
+	python := requirePython3(t)
+	mockDir := t.TempDir()
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "tp_worker.py"), `
+class TpModelWorker:
+    def forward_batch_generation(self, batch):
+        return batch
+`)
+
+	_, env := prepareSGLangHookEnv(t, mockDir)
+	env = setCaptureEnv(env, "CUDAPROF_ANNOTATE_GRAPHS", "0")
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_GC_HOOK", "0")
+
+	script := fakeTorchGraphHarness + `
+from sglang.srt.managers.tp_worker import TpModelWorker
+
+m = FakeModule()
+g = CUDAGraph()
+g.capture_begin()
+assert len(global_pre_hooks) == 0 and len(global_post_hooks) == 0
+m(1)
+g.capture_end()
+assert nvtx_events == [], f"expected no NVTX events when disabled, got {nvtx_events}"
+print("off-ok")
+`
+	out := runPythonScript(t, python, env, script)
+	if !strings.Contains(out, "off-ok") {
+		t.Fatalf("unexpected output: %q", out)
+	}
+}
+
+func TestSGLangGraphAnnotationOverhead58Captures(t *testing.T) {
+	python := requirePython3(t)
+	mockDir := t.TempDir()
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "tp_worker.py"), `
+class TpModelWorker:
+    def forward_batch_generation(self, batch):
+        return batch
+`)
+
+	_, env := prepareSGLangHookEnv(t, mockDir)
+	env = setCaptureEnv(env, "CUDAPROF_ANNOTATE_GRAPHS", "1")
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_GC_HOOK", "0")
+
+	script := fakeTorchGraphHarness + `
+import json, time
+
+class Leaf(FakeModule):
+    def forward(self, x):
+        return x + 1
+
+class Block(FakeModule):
+    def __init__(self):
+        super().__init__()
+        self.add_module("attn", Leaf())
+        self.add_module("mlp", Leaf())
+    def forward(self, x):
+        return self.mlp(self.attn(x))
+
+class Model40(FakeModule):
+    def __init__(self):
+        super().__init__()
+        self.blocks = []
+        # 1 root + 13 blocks * (1 block + 2 leaves) = 40 module visits per capture.
+        for i in range(13):
+            b = Block()
+            self.add_module(f"layers.{i}", b)
+            self.blocks.append(b)
+    def forward(self, x):
+        for b in self.blocks:
+            x = b(x)
+        return x
+
+model = Model40()
+captures = 58
+
+# Baseline: unannotated 58 graph captures.
+t0 = time.perf_counter_ns()
+for _ in range(captures):
+    g = CUDAGraph()
+    g.capture_begin()
+    model(0)
+    g.capture_end()
+baseline_ns = time.perf_counter_ns() - t0
+assert len(nvtx_events) == 0
+
+# Now import SGLang to activate capture-only graph annotation hooks.
+from sglang.srt.managers.tp_worker import TpModelWorker
+
+t1 = time.perf_counter_ns()
+for _ in range(captures):
+    g = CUDAGraph()
+    g.capture_begin()
+    model(0)
+    g.capture_end()
+annotated_ns = time.perf_counter_ns() - t1
+
+assert len(global_pre_hooks) == 0 and len(global_post_hooks) == 0
+pushes = sum(1 for op, _ in nvtx_events if op == "push")
+pops = sum(1 for op, _ in nvtx_events if op == "pop")
+assert pushes == captures * 40, f"pushes={pushes}, want {captures * 40}"
+assert pops == pushes, f"pops={pops} != pushes={pushes}"
+
+print(json.dumps({
+    "captures": captures,
+    "visits_per_capture": 40,
+    "total_pushes": pushes,
+    "baseline_ms": baseline_ns / 1e6,
+    "annotated_ms": annotated_ns / 1e6,
+    "overhead_ms": (annotated_ns - baseline_ns) / 1e6,
+    "overhead_us_per_capture": (annotated_ns - baseline_ns) / 1e3 / captures,
+}))
+`
+	out := runPythonScript(t, python, env, script)
+	var metrics struct {
+		Captures             int     `json:"captures"`
+		VisitsPerCapture     int     `json:"visits_per_capture"`
+		TotalPushes          int     `json:"total_pushes"`
+		BaselineMS           float64 `json:"baseline_ms"`
+		AnnotatedMS          float64 `json:"annotated_ms"`
+		OverheadMS           float64 `json:"overhead_ms"`
+		OverheadUSPerCapture float64 `json:"overhead_us_per_capture"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &metrics); err != nil {
+		t.Fatalf("decode overhead metrics: %v\nraw: %s", err, out)
+	}
+	t.Logf("capture-only graph annotation overhead (%d captures x %d visits = %d NVTX ranges): baseline=%.3fms annotated=%.3fms overhead=%.3fms (%.1fus/capture)",
+		metrics.Captures, metrics.VisitsPerCapture, metrics.TotalPushes,
+		metrics.BaselineMS, metrics.AnnotatedMS, metrics.OverheadMS, metrics.OverheadUSPerCapture)
 }

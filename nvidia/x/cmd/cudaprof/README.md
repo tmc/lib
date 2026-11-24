@@ -859,6 +859,17 @@ cudaprof graphs -per-process -visit-anchor '^rmsnorm_layer$' -loop-range 5:15:3 
 per-layer breakdowns, and pass-over-pass speedups (`Pass 2 vs Pass 1`,
 `Pass 3 vs Pass 1`).
 
+To label PyTorch modules inside captured graphs automatically without steady-state
+Python hook overhead, `cudaprof capture --annotate-graphs=auto|on|off` (default `auto`:
+on for SGLang targets, off otherwise) installs global `nn.Module` forward hooks only
+between `torch.cuda.CUDAGraph.capture_begin` and `capture_end` and removes them
+immediately on exit or exception. Repeated module visits within one capture carry a
+per-capture visit index (`model.layers.7`, `model.layers.7#2`, `model.layers.7#3`),
+reset on every `capture_begin`, and `capture-status.json` records `annotate_graphs`
+(`mode` and `active`) so comparability gates can distinguish annotated from unannotated
+runs. Limit: only graphs captured after injection get labels — the server must start
+under `cudaprof`.
+
 ## Fleet
 
 `cudaprof fleet` aggregates multi-process TP captures across multiple trays so

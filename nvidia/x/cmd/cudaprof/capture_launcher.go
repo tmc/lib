@@ -468,7 +468,11 @@ type captureOptions struct {
 	termCh <-chan struct{}
 	// GraphTrace is how the agent traces CUDA graph replays, exported as
 	// CUDAPROF_GRAPH_TRACE. Empty leaves the agent's default, node mode.
-	GraphTrace        graphTraceMode
+	GraphTrace graphTraceMode
+	// AnnotateGraphs controls capture-only Python module NVTX annotation during
+	// CUDA graph capture: "auto" (default: active for SGLang targets, off
+	// otherwise), "on", or "off".
+	AnnotateGraphs    string
 	FlushInterval     time.Duration
 	MaxJournalRecords int64
 	// StampEnv names environment variables whose values are recorded in the
@@ -562,7 +566,51 @@ const (
 	finalizeExit                  = "exit"
 	finalizeProfilerStop          = "profiler-stop"
 	finalizeExitGroup             = "exit-group"
+	annotateGraphsAuto            = "auto"
+	annotateGraphsOn              = "on"
+	annotateGraphsOff             = "off"
 )
+
+// captureAnnotateGraphs records whether capture-only CUDA graph module NVTX
+// annotation (--annotate-graphs=auto|on|off) was configured and active for the
+// run, so comparability gates can distinguish annotated from unannotated runs.
+type captureAnnotateGraphs struct {
+	Mode   string `json:"mode"`
+	Active bool   `json:"active"`
+}
+
+func parseAnnotateGraphsMode(v string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case annotateGraphsAuto, annotateGraphsOn, annotateGraphsOff:
+		return strings.ToLower(strings.TrimSpace(v)), nil
+	default:
+		return "", fmt.Errorf("invalid --annotate-graphs mode %q (%s, %s or %s)", v, annotateGraphsAuto, annotateGraphsOn, annotateGraphsOff)
+	}
+}
+
+func isSGLangTargetCommand(cmd []string) bool {
+	for _, arg := range cmd {
+		if strings.Contains(strings.ToLower(arg), "sglang") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveAnnotateGraphs(o captureOptions) captureAnnotateGraphs {
+	mode := o.AnnotateGraphs
+	if mode == "" {
+		mode = annotateGraphsAuto
+	}
+	switch mode {
+	case annotateGraphsOn:
+		return captureAnnotateGraphs{Mode: annotateGraphsOn, Active: true}
+	case annotateGraphsOff:
+		return captureAnnotateGraphs{Mode: annotateGraphsOff, Active: false}
+	default:
+		return captureAnnotateGraphs{Mode: annotateGraphsAuto, Active: isSGLangTargetCommand(o.command)}
+	}
+}
 
 // captureResult records target termination beside capture status. A capture
 // can fail while its target succeeds, but not the other way round: a complete
@@ -570,10 +618,11 @@ const (
 // captureOutcomeTargetFailed, with capture_success false, because its records
 // stop where the target did.
 type captureResult struct {
-	ProcessGroup        string               `json:"process_group,omitempty"`
-	ProcessCleanupScope string               `json:"process_cleanup_scope,omitempty"`
-	StacksRequested     bool                 `json:"stacks_requested,omitempty"`
-	Isolation           *obs_cudaprof.Result `json:"gpu_isolation,omitempty"`
+	ProcessGroup        string                 `json:"process_group,omitempty"`
+	ProcessCleanupScope string                 `json:"process_cleanup_scope,omitempty"`
+	StacksRequested     bool                   `json:"stacks_requested,omitempty"`
+	AnnotateGraphs      *captureAnnotateGraphs `json:"annotate_graphs,omitempty"`
+	Isolation           *obs_cudaprof.Result   `json:"gpu_isolation,omitempty"`
 	IsolationBinding    obs_cudaprof.Binding `json:"isolation_binding"`
 	isolationRaw        []byte
 	planBudget          *obs_cudaprof.CaptureBudget
@@ -1118,6 +1167,17 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.GraphTrace = m
+		case "--annotate-graphs", "-annotate-graphs":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			m, err := parseAnnotateGraphsMode(v)
+			if err != nil {
+				return o, err
+			}
+			o.AnnotateGraphs = m
 		case "--finalize", "-finalize":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1627,6 +1687,8 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	env = setCaptureEnv(env, "CUDAPROF_TRANSPORT", dir)
 	// A nested file capture owns a new transport, even when its caller streams.
 	env = setCaptureEnv(env, "CUDAPROF_STREAM", "")
+	ag := resolveAnnotateGraphs(o)
+	pythonPathAdded := false
 	if o.Stacks {
 		env = setCaptureEnv(env, "CUDAPROF_STACK_DIR", filepath.Join(dir, "stacks"))
 		env = setCaptureEnv(env, "CUDAPROF_GO_STACKS", "1")
@@ -1636,9 +1698,22 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 			pythonPath += string(os.PathListSeparator) + inherited
 		}
 		env = setCaptureEnv(env, "PYTHONPATH", pythonPath)
+		pythonPathAdded = true
 	} else if o.stacksSet {
 		env = setCaptureEnv(env, "CUDAPROF_GO_STACKS", "0")
 		env = setCaptureEnv(env, "CUDAPROF_PYTHON_STACKS", "0")
+	}
+	if ag.Active {
+		env = setCaptureEnv(env, "CUDAPROF_ANNOTATE_GRAPHS", "1")
+		if !pythonPathAdded {
+			pythonPath := filepath.Join(dir, "python")
+			if inherited := lookupEnv(env, "PYTHONPATH"); inherited != "" {
+				pythonPath += string(os.PathListSeparator) + inherited
+			}
+			env = setCaptureEnv(env, "PYTHONPATH", pythonPath)
+		}
+	} else {
+		env = setCaptureEnv(env, "CUDAPROF_ANNOTATE_GRAPHS", "0")
 	}
 	env = setCaptureEnv(env, obs_cudaprof.ExternalStacksEnv, filepath.Join(dir, obs_cudaprof.ExternalStacksName))
 	if !hasCaptureEnv(env, "CUDAPROF_CORRELATE") {
@@ -1905,13 +1980,14 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	if o.Inject != "" {
 		outcome = captureOutcomeInjection
 	}
-	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks}
+	ag := resolveAnnotateGraphs(o)
+	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag}
 	result.ProcessGroup = o.ProcessGroup
 	result.ProcessCleanupScope = "owned_process_group"
 	if o.ProcessGroup == "inherited" {
 		result.ProcessCleanupScope = "target_only_group_cleanup_delegated"
 	}
-	if o.Stacks {
+	if o.Stacks || ag.Active {
 		if err := prepareStackTransport(dir); err != nil {
 			return result, err
 		}

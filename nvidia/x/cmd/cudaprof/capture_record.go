@@ -1423,6 +1423,12 @@ Options:
   --unified-memory             opt in to supported UM migration/fault tracing; native refusals retained
   --memory-policy              retain managed-range query/advice/prefetch request callbacks
   --stacks                     enable instrumented Go/Python stack journals; requires target adapters
+  --annotate-graphs <mode>     capture-only Python module NVTX annotation during CUDA graph capture:
+                               auto (default: on for SGLang targets, off otherwise), on, or off.
+                               Hooks are installed only between CUDAGraph.capture_begin and
+                               capture_end so steady-state replays and eager paths pay zero overhead;
+                               sets CUDAPROF_ANNOTATE_GRAPHS and records annotate_graphs in
+                               capture-status.json
   --memsets                     collect memset activity. Off by default: with it on,
                                 cuGraphLaunch has faulted inside libcuda for a CUDA-graph
                                 MLX workload on GB10. Without it a target's memsets are

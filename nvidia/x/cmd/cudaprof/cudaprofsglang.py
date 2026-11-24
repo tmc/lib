@@ -24,6 +24,11 @@ _gc_lock = threading.Lock()
 _gc_stack = []
 _gc_atexit_registered = False
 _torch_sync_lock = threading.Lock()
+_graph_capture_lock = threading.Lock()
+_graph_capture_active_count = 0
+_graph_module_handles = []
+_graph_capture_local = threading.local()
+_graph_wrapped_targets = []
 
 
 def set_marker_sink(sink):
@@ -412,16 +417,317 @@ def uninstall_torch_sync_hook():
         pass
 
 
+def _annotate_graphs_enabled():
+    val = os.environ.get("CUDAPROF_ANNOTATE_GRAPHS", "auto").strip().lower()
+    return val not in ("0", "off", "false", "no")
+
+
+def _get_graph_state():
+    state = getattr(_graph_capture_local, "state", None)
+    if state is None:
+        state = {
+            "depth": 0,
+            "name_map": {},
+            "visits": {},
+            "nvtx_stack": [],
+            "ctx_depths": [],
+        }
+        _graph_capture_local.state = state
+    return state
+
+
+def _populate_module_name_map(name_map, mod):
+    named_modules = getattr(mod, "named_modules", None)
+    if not callable(named_modules):
+        return
+    try:
+        for qname, submod in named_modules():
+            key = id(submod)
+            if key not in name_map:
+                name_map[key] = qname if qname else type(submod).__name__
+    except Exception:
+        pass
+
+
+def _graph_module_pre_hook(mod, _args):
+    try:
+        state = _get_graph_state()
+        if state["depth"] <= 0:
+            return
+        name_map = state["name_map"]
+        key = id(mod)
+        base = name_map.get(key)
+        if base is None:
+            _populate_module_name_map(name_map, mod)
+            base = name_map.get(key)
+            if not base:
+                base = type(mod).__name__
+                name_map[key] = base
+        visits = state["visits"]
+        count = visits.get(base, 0) + 1
+        visits[base] = count
+        label = base if count == 1 else "%s#%d" % (base, count)
+        state["nvtx_stack"].append(label)
+        _push_marker(label)
+    except Exception:
+        pass
+
+
+def _graph_module_post_hook(_mod, _args, _output):
+    try:
+        state = _get_graph_state()
+        if state["depth"] <= 0:
+            return
+        stack = state["nvtx_stack"]
+        if stack:
+            label = stack.pop()
+            _pop_marker(label)
+    except Exception:
+        pass
+
+
+def _install_global_module_hooks():
+    torch = sys.modules.get("torch")
+    if torch is None:
+        return []
+    nn = getattr(torch, "nn", None)
+    modules = getattr(nn, "modules", None) if nn is not None else None
+    mod_pkg = getattr(modules, "module", None) if modules is not None else None
+    if mod_pkg is None:
+        mod_pkg = sys.modules.get("torch.nn.modules.module")
+    if mod_pkg is None:
+        return []
+    reg_pre = getattr(mod_pkg, "register_module_forward_pre_hook", None)
+    reg_post = getattr(mod_pkg, "register_module_forward_hook", None)
+    if not callable(reg_pre) or not callable(reg_post):
+        return []
+    handles = []
+    try:
+        h_pre = reg_pre(_graph_module_pre_hook)
+        if h_pre is not None:
+            handles.append(h_pre)
+        h_post = reg_post(_graph_module_post_hook)
+        if h_post is not None:
+            handles.append(h_post)
+    except Exception:
+        for h in handles:
+            try:
+                h.remove()
+            except Exception:
+                pass
+        return []
+    return handles
+
+
+def _remove_global_module_hooks_locked():
+    global _graph_module_handles
+    for h in _graph_module_handles:
+        try:
+            h.remove()
+        except Exception:
+            pass
+    _graph_module_handles = []
+
+
+def _enter_graph_capture():
+    global _graph_capture_active_count, _graph_module_handles
+    state = _get_graph_state()
+    if state["depth"] == 0:
+        state["name_map"].clear()
+        state["visits"].clear()
+        state["nvtx_stack"].clear()
+        with _graph_capture_lock:
+            _graph_capture_active_count += 1
+            if _graph_capture_active_count == 1:
+                _graph_module_handles = _install_global_module_hooks()
+    state["depth"] += 1
+
+
+def _exit_graph_capture():
+    global _graph_capture_active_count
+    state = _get_graph_state()
+    if state["depth"] <= 0:
+        return
+    state["depth"] -= 1
+    if state["depth"] == 0:
+        stack = state["nvtx_stack"]
+        while stack:
+            _pop_marker(stack.pop())
+        state["name_map"].clear()
+        state["visits"].clear()
+        with _graph_capture_lock:
+            if _graph_capture_active_count > 0:
+                _graph_capture_active_count -= 1
+            if _graph_capture_active_count == 0:
+                _remove_global_module_hooks_locked()
+
+
+def _unwind_graph_capture_to(target_depth):
+    state = _get_graph_state()
+    while state["depth"] > target_depth:
+        _exit_graph_capture()
+
+
+def _wrap_cuda_graph_class(cls):
+    if cls is None or not isinstance(cls, type):
+        return False
+    wrapped_any = False
+    orig_begin = getattr(cls, "capture_begin", None)
+    orig_end = getattr(cls, "capture_end", None)
+    if callable(orig_begin) and not getattr(orig_begin, "_cudaprof_graph_wrapped", False):
+        @functools.wraps(orig_begin)
+        def capture_begin_wrapper(self, *args, _orig=orig_begin, **kwargs):
+            res = _orig(self, *args, **kwargs)
+            _enter_graph_capture()
+            return res
+
+        capture_begin_wrapper._cudaprof_graph_wrapped = True
+        capture_begin_wrapper._cudaprof_orig = orig_begin
+        try:
+            setattr(cls, "capture_begin", capture_begin_wrapper)
+            _graph_wrapped_targets.append((cls, "capture_begin", orig_begin))
+            wrapped_any = True
+        except (AttributeError, TypeError):
+            pass
+
+    if callable(orig_end) and not getattr(orig_end, "_cudaprof_graph_wrapped", False):
+        @functools.wraps(orig_end)
+        def capture_end_wrapper(self, *args, _orig=orig_end, **kwargs):
+            try:
+                return _orig(self, *args, **kwargs)
+            finally:
+                _exit_graph_capture()
+
+        capture_end_wrapper._cudaprof_graph_wrapped = True
+        capture_end_wrapper._cudaprof_orig = orig_end
+        try:
+            setattr(cls, "capture_end", capture_end_wrapper)
+            _graph_wrapped_targets.append((cls, "capture_end", orig_end))
+            wrapped_any = True
+        except (AttributeError, TypeError):
+            pass
+
+    return wrapped_any
+
+
+def _wrap_cuda_graph_context(cls):
+    if cls is None or not isinstance(cls, type):
+        return False
+    orig_enter = getattr(cls, "__enter__", None)
+    orig_exit = getattr(cls, "__exit__", None)
+    if not callable(orig_enter) or not callable(orig_exit):
+        return False
+    if getattr(orig_enter, "_cudaprof_graph_wrapped", False):
+        return True
+
+    @functools.wraps(orig_enter)
+    def enter_wrapper(self, *args, _orig=orig_enter, **kwargs):
+        state = _get_graph_state()
+        depth_before = state["depth"]
+        res = _orig(self, *args, **kwargs)
+        if state["depth"] == depth_before:
+            _enter_graph_capture()
+        state["ctx_depths"].append(depth_before)
+        return res
+
+    @functools.wraps(orig_exit)
+    def exit_wrapper(self, *args, _orig=orig_exit, **kwargs):
+        state = _get_graph_state()
+        target_depth = state["ctx_depths"].pop() if state["ctx_depths"] else 0
+        try:
+            return _orig(self, *args, **kwargs)
+        finally:
+            _unwind_graph_capture_to(target_depth)
+
+    enter_wrapper._cudaprof_graph_wrapped = True
+    enter_wrapper._cudaprof_orig = orig_enter
+    exit_wrapper._cudaprof_graph_wrapped = True
+    exit_wrapper._cudaprof_orig = orig_exit
+    try:
+        setattr(cls, "__enter__", enter_wrapper)
+        _graph_wrapped_targets.append((cls, "__enter__", orig_enter))
+        setattr(cls, "__exit__", exit_wrapper)
+        _graph_wrapped_targets.append((cls, "__exit__", orig_exit))
+        return True
+    except (AttributeError, TypeError):
+        return False
+
+
+def install_graph_capture_hooks():
+    """Install capture-only PyTorch module NVTX hooks around CUDA graph capture.
+
+    Global module forward pre/post hooks are registered only between
+    CUDAGraph.capture_begin and CUDAGraph.capture_end (and torch.cuda.graph
+    context entry/exit) and removed immediately on capture end or exception,
+    leaving eager execution and graph replay with zero Python hook overhead.
+    """
+    global _gc_atexit_registered
+    if not _annotate_graphs_enabled():
+        return False
+    try:
+        torch = sys.modules.get("torch")
+        if torch is None:
+            return False
+        cuda = getattr(torch, "cuda", None)
+        if cuda is None:
+            return False
+        graphs_mod = getattr(cuda, "graphs", None) or sys.modules.get("torch.cuda.graphs")
+        wrapped = False
+        with _graph_capture_lock:
+            seen_graph_classes = set()
+            for owner in (cuda, graphs_mod):
+                if owner is None:
+                    continue
+                cg_cls = getattr(owner, "CUDAGraph", None)
+                if cg_cls is not None and id(cg_cls) not in seen_graph_classes:
+                    seen_graph_classes.add(id(cg_cls))
+                    if _wrap_cuda_graph_class(cg_cls):
+                        wrapped = True
+                ctx_cls = getattr(owner, "graph", None)
+                if ctx_cls is not None and id(ctx_cls) not in seen_graph_classes:
+                    seen_graph_classes.add(id(ctx_cls))
+                    if _wrap_cuda_graph_context(ctx_cls):
+                        wrapped = True
+        if wrapped:
+            with _gc_lock:
+                if not _gc_atexit_registered:
+                    atexit.register(uninstall_runtime_hooks)
+                    _gc_atexit_registered = True
+        return wrapped
+    except Exception:
+        return False
+
+
+def uninstall_graph_capture_hooks():
+    """Remove any active graph capture module hooks and restore CUDAGraph wrappers."""
+    global _graph_capture_active_count
+    try:
+        _unwind_graph_capture_to(0)
+        with _graph_capture_lock:
+            _graph_capture_active_count = 0
+            _remove_global_module_hooks_locked()
+            for cls, attr, orig in reversed(_graph_wrapped_targets):
+                try:
+                    setattr(cls, attr, orig)
+                except (AttributeError, TypeError):
+                    pass
+            _graph_wrapped_targets.clear()
+    except Exception:
+        pass
+
+
 def install_runtime_hooks():
-    """Install lightweight Python runtime NVTX hooks (GC and torch.cuda.synchronize)."""
+    """Install lightweight Python runtime NVTX hooks (GC, sync, and graph capture)."""
     install_gc_hooks()
     install_torch_sync_hook()
+    install_graph_capture_hooks()
 
 
 def uninstall_runtime_hooks():
     """Cleanly deregister Python runtime NVTX hooks."""
     uninstall_gc_hooks()
     uninstall_torch_sync_hook()
+    uninstall_graph_capture_hooks()
 
 
 def _wrap_socket_methods(sock, direction):

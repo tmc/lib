@@ -20,9 +20,16 @@ _TARGET_MODULES = frozenset(
     )
 )
 
+_GRAPH_TARGET_MODULES = frozenset(
+    (
+        "torch.cuda",
+        "torch.cuda.graphs",
+    )
+)
+
 
 class _PostImportLoader:
-    """Wraps a PEP 451 loader to instrument an SGLang module after exec."""
+    """Wraps a PEP 451 loader to instrument an SGLang or torch.cuda module after exec."""
 
     def __init__(self, loader, fullname):
         self._loader = loader
@@ -39,7 +46,10 @@ class _PostImportLoader:
         try:
             import cudaprofsglang
 
-            cudaprofsglang.instrument_module(self._fullname, module)
+            if self._fullname in _GRAPH_TARGET_MODULES:
+                cudaprofsglang.install_graph_capture_hooks()
+            else:
+                cudaprofsglang.instrument_module(self._fullname, module)
         except Exception:
             pass
 
@@ -48,15 +58,16 @@ class _PostImportLoader:
 
 
 class _SGLangImportHook:
-    """meta_path finder that activates only on SGLang manager imports."""
+    """meta_path finder that activates only on SGLang manager (or torch.cuda graph) imports."""
 
     _cudaprof_sglang_hook = True
 
-    def __init__(self):
+    def __init__(self, targets):
+        self._targets = targets
         self._active = set()
 
     def find_spec(self, fullname, path, target=None):
-        if fullname not in _TARGET_MODULES or fullname in self._active:
+        if fullname not in self._targets or fullname in self._active:
             return None
         self._active.add(fullname)
         try:
@@ -77,14 +88,23 @@ class _SGLangImportHook:
 
 
 def _install_hook():
-    if os.environ.get("CUDAPROF_PYTHON_STACKS") != "1":
-        return
-    if os.environ.get("CUDAPROF_SGLANG_HOOK", "1") == "0":
+    stacks_enabled = os.environ.get("CUDAPROF_PYTHON_STACKS") == "1"
+    annotate_graphs = os.environ.get("CUDAPROF_ANNOTATE_GRAPHS") == "1"
+    sglang_allowed = os.environ.get("CUDAPROF_SGLANG_HOOK", "1") != "0"
+
+    targets = set()
+    if stacks_enabled and sglang_allowed:
+        targets.update(_TARGET_MODULES)
+    if annotate_graphs:
+        targets.update(_GRAPH_TARGET_MODULES)
+        if sglang_allowed:
+            targets.update(_TARGET_MODULES)
+    if not targets:
         return
     for finder in sys.meta_path:
         if getattr(finder, "_cudaprof_sglang_hook", False):
             return
-    sys.meta_path.insert(0, _SGLangImportHook())
+    sys.meta_path.insert(0, _SGLangImportHook(frozenset(targets)))
 
 
 def _chain_sitecustomize():

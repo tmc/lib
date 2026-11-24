@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const sglangUsage = `usage: cudaprof sglang [-url URL] [-endpoint PATH] [-model NAME] [-concurrency N] [-requests N] [-warmup N] [-max-tokens N] [-seed N] [-prompt TEXT] [-profile-endpoints=true] [-finalize-path PATH] [-finalize-timeout D] [-out-dir DIR] [-pprof PATH] [-base-pprof PATH] [-timeout D] [-json]
+const sglangUsage = `usage: cudaprof sglang [-url URL] [-endpoint PATH] [-model NAME] [-concurrency N] [-requests N] [-warmup N] [-max-tokens N] [-seed N] [-prompt TEXT] [-profile-endpoints=true] [-annotate-graphs auto|on|off] [-finalize-path PATH] [-finalize-timeout D] [-out-dir DIR] [-pprof PATH] [-base-pprof PATH] [-timeout D] [-json]
 
 Drive a warm SGLang server through a deterministic profiling window:
 
@@ -49,6 +49,7 @@ type sglangConfig struct {
 	Seed             int64
 	Prompt           string
 	ProfileEndpoints bool
+	AnnotateGraphs   string
 	FinalizePath     string
 	FinalizeTimeout  time.Duration
 	OutDir           string
@@ -98,8 +99,9 @@ type sglangRunSummary struct {
 	WarmupRequests    int                   `json:"warmup_requests"`
 	MaxTokens         int                   `json:"max_tokens"`
 	Seed              int64                 `json:"seed"`
-	ProfileEndpoints  bool                  `json:"profile_endpoints"`
-	ProfileStarted    bool                  `json:"profile_started"`
+	ProfileEndpoints  bool                   `json:"profile_endpoints"`
+	AnnotateGraphs    *captureAnnotateGraphs `json:"annotate_graphs,omitempty"`
+	ProfileStarted    bool                   `json:"profile_started"`
 	ProfileStopped    bool                  `json:"profile_stopped"`
 	FinalizePath      string                `json:"finalize_path,omitempty"`
 	FinalizeTriggered bool                  `json:"finalize_triggered,omitempty"`
@@ -168,6 +170,7 @@ func parseSGLangFlags(args []string) (sglangConfig, bool, error) {
 	fs.Int64Var(&cfg.Seed, "seed", 42, "deterministic sampling seed")
 	fs.StringVar(&cfg.Prompt, "prompt", defaultSGLangPrompt, "prompt text")
 	fs.BoolVar(&cfg.ProfileEndpoints, "profile-endpoints", true, "call /start_profile and /stop_profile")
+	fs.StringVar(&cfg.AnnotateGraphs, "annotate-graphs", annotateGraphsAuto, "capture-only CUDA graph module NVTX annotation mode (auto, on, or off)")
 	fs.StringVar(&cfg.FinalizePath, "finalize-path", "", "path to trigger cudaprof finalize after /stop_profile")
 	fs.DurationVar(&cfg.FinalizeTimeout, "finalize-timeout", 0, "wait up to this duration for finalize .done receipt (0 = trigger file only)")
 	fs.StringVar(&cfg.OutDir, "out-dir", "", "directory to write sglang-run.json and analysis outputs")
@@ -232,6 +235,14 @@ func validateSGLangConfig(cfg *sglangConfig) error {
 	if cfg.BasePProfPath != "" && cfg.PProfPath == "" {
 		return errors.New("sglang: -base-pprof requires -pprof")
 	}
+	if cfg.AnnotateGraphs == "" {
+		cfg.AnnotateGraphs = annotateGraphsAuto
+	}
+	mode, err := parseAnnotateGraphsMode(cfg.AnnotateGraphs)
+	if err != nil {
+		return fmt.Errorf("sglang: %w", err)
+	}
+	cfg.AnnotateGraphs = mode
 	return nil
 }
 
@@ -255,6 +266,14 @@ func executeSGLangDriver(ctx context.Context, cfg sglangConfig, client *http.Cli
 		defer client.CloseIdleConnections()
 	}
 
+	ag := captureAnnotateGraphs{
+		Mode:   cfg.AnnotateGraphs,
+		Active: cfg.AnnotateGraphs != annotateGraphsOff,
+	}
+	if ag.Mode == "" {
+		ag.Mode = annotateGraphsAuto
+		ag.Active = true
+	}
 	summary := sglangRunSummary{
 		Schema:           sglangSummarySchema,
 		URL:              cfg.URL,
@@ -265,6 +284,7 @@ func executeSGLangDriver(ctx context.Context, cfg sglangConfig, client *http.Cli
 		MaxTokens:        cfg.MaxTokens,
 		Seed:             cfg.Seed,
 		ProfileEndpoints: cfg.ProfileEndpoints,
+		AnnotateGraphs:   &ag,
 		FinalizePath:     cfg.FinalizePath,
 		PProfPath:        cfg.PProfPath,
 		BasePProfPath:    cfg.BasePProfPath,
