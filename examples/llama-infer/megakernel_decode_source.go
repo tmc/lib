@@ -319,22 +319,23 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
             if (count == (unsigned int)gridDim.x) {
                 unsigned long long next_val = ((unsigned long long)next_epoch << 32);
                 atomicExch(ready_epoch, next_val);
-                __threadfence();
             } else {
                 volatile unsigned long long* vready = (volatile unsigned long long*)ready_epoch;
                 const unsigned long long t_wait0 = mega_globaltimer();
                 for (unsigned int spins = 1u; (unsigned int)(*vready >> 32) == cur_epoch; ++spins) {
-                    if ((spins & 63u) == 0u && (stop = *vabort) != 0u) {
-                        vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
-                        break;
+                    if ((spins & 63u) == 0u) {
+                        if ((stop = *vabort) != 0u) {
+                            vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
+                            break;
+                        }
+                        if (mega_globaltimer() - t_wait0 > sync_budget_ns) {
+                            vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
+                            serve_mega_record_stop(abort_code, ready_epoch, stage_slot, bar, cur_epoch);
+                            stop = *vabort;
+                            break;
+                        }
                     }
-                    if (mega_globaltimer() - t_wait0 > sync_budget_ns) {
-                        vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
-                        serve_mega_record_stop(abort_code, ready_epoch, stage_slot, bar, cur_epoch);
-                        stop = *vabort;
-                        break;
-                    }
-                    __nanosleep(32);
+                    __nanosleep(8);
                 }
                 __threadfence();
             }
@@ -1058,5 +1059,806 @@ extern "C" __global__ void __launch_bounds__(256, 1) ServePersistentDecodeMegake
         break;
     }
 #undef SERVE_MEGA_CASE
+}
+
+// Bandwidth-optimal M=8 linear projection: software-pipelined __ldcs weight
+// prefetch overlaps DRAM latency with the 8-row FMA inner loop. Uses
+// 2-output-row register blocking when out_dim >= 3 * total_warps (halving
+// activation L1 traffic & unpacks) and 1-output-row for smaller out_dim
+// (e.g. 1B O/Down proj = 2048 on 768 warps) to avoid tail-wave imbalance.
+template <bool ADD_RESIDUAL>
+__device__ __forceinline__ void serve_mega_linear_rows_m8_bw(
+    const mega_bf16* __restrict__ x_bf16,
+    const mega_bf16* __restrict__ w_bf16,
+    float* __restrict__ out_f32,
+    int in_dim,
+    int out_dim,
+    int global_warp,
+    int total_warps,
+    int lane,
+    int omit_residual
+) {
+    const bool vec8 = ((in_dim & 7) == 0) && mega_aligned16(x_bf16) && mega_aligned16(w_bf16);
+    if (!vec8) {
+        serve_mega_linear_rows<8, ADD_RESIDUAL>(x_bf16, w_bf16, out_f32, in_dim, out_dim, global_warp, total_warps, lane, omit_residual);
+        return;
+    }
+    const int vec_len = in_dim >> 3;
+    const uint4* x4_base = reinterpret_cast<const uint4*>(x_bf16);
+    if (out_dim >= 3 * total_warps) {
+        const int pairs = out_dim >> 1;
+        for (int p = global_warp; p < pairs; p += total_warps) {
+            const int o0 = p << 1;
+            const uint4* wr4_0 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o0 * in_dim);
+            const uint4* wr4_1 = wr4_0 + vec_len;
+            float acc0[8];
+            float acc1[8];
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                acc0[r] = 0.0f;
+                acc1[r] = 0.0f;
+            }
+            for (int v = lane; v < vec_len; v += MEGA_WARP) {
+                uint4 wv0 = __ldcs(wr4_0 + v);
+                uint4 wv1 = __ldcs(wr4_1 + v);
+                float w0_0 = mega_bf_lo(wv0.x), w0_1 = mega_bf_hi(wv0.x);
+                float w0_2 = mega_bf_lo(wv0.y), w0_3 = mega_bf_hi(wv0.y);
+                float w0_4 = mega_bf_lo(wv0.z), w0_5 = mega_bf_hi(wv0.z);
+                float w0_6 = mega_bf_lo(wv0.w), w0_7 = mega_bf_hi(wv0.w);
+                float w1_0 = mega_bf_lo(wv1.x), w1_1 = mega_bf_hi(wv1.x);
+                float w1_2 = mega_bf_lo(wv1.y), w1_3 = mega_bf_hi(wv1.y);
+                float w1_4 = mega_bf_lo(wv1.z), w1_5 = mega_bf_hi(wv1.z);
+                float w1_6 = mega_bf_lo(wv1.w), w1_7 = mega_bf_hi(wv1.w);
+                #pragma unroll
+                for (int r = 0; r < 8; ++r) {
+                    uint4 xv = x4_base[(long long)r * vec_len + v];
+                    float x0 = mega_bf_lo(xv.x), x1 = mega_bf_hi(xv.x);
+                    float x2 = mega_bf_lo(xv.y), x3 = mega_bf_hi(xv.y);
+                    float x4 = mega_bf_lo(xv.z), x5 = mega_bf_hi(xv.z);
+                    float x6 = mega_bf_lo(xv.w), x7 = mega_bf_hi(xv.w);
+                    acc0[r] = fmaf(x0, w0_0, acc0[r]);
+                    acc0[r] = fmaf(x1, w0_1, acc0[r]);
+                    acc0[r] = fmaf(x2, w0_2, acc0[r]);
+                    acc0[r] = fmaf(x3, w0_3, acc0[r]);
+                    acc0[r] = fmaf(x4, w0_4, acc0[r]);
+                    acc0[r] = fmaf(x5, w0_5, acc0[r]);
+                    acc0[r] = fmaf(x6, w0_6, acc0[r]);
+                    acc0[r] = fmaf(x7, w0_7, acc0[r]);
+                    acc1[r] = fmaf(x0, w1_0, acc1[r]);
+                    acc1[r] = fmaf(x1, w1_1, acc1[r]);
+                    acc1[r] = fmaf(x2, w1_2, acc1[r]);
+                    acc1[r] = fmaf(x3, w1_3, acc1[r]);
+                    acc1[r] = fmaf(x4, w1_4, acc1[r]);
+                    acc1[r] = fmaf(x5, w1_5, acc1[r]);
+                    acc1[r] = fmaf(x6, w1_6, acc1[r]);
+                    acc1[r] = fmaf(x7, w1_7, acc1[r]);
+                }
+            }
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                float s0 = mega_warp_sum(acc0[r]);
+                float s1 = mega_warp_sum(acc1[r]);
+                if (lane == 0) {
+                    long long idx0 = (long long)r * out_dim + o0;
+                    if (ADD_RESIDUAL && omit_residual == 0) {
+                        out_f32[idx0] += s0;
+                        out_f32[idx0 + 1] += s1;
+                    } else {
+                        out_f32[idx0] = s0;
+                        out_f32[idx0 + 1] = s1;
+                    }
+                }
+            }
+        }
+        if ((out_dim & 1) != 0 && global_warp == 0) {
+            const int o = out_dim - 1;
+            const uint4* wr4 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o * in_dim);
+            float acc[8];
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) acc[r] = 0.0f;
+            for (int v = lane; v < vec_len; v += MEGA_WARP) {
+                uint4 wv = __ldcs(wr4 + v);
+                #pragma unroll
+                for (int r = 0; r < 8; ++r) {
+                    acc[r] += mega_dot8_bf16(x4_base[(long long)r * vec_len + v], wv);
+                }
+            }
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                float sum = mega_warp_sum(acc[r]);
+                if (lane == 0) {
+                    long long idx = (long long)r * out_dim + o;
+                    if (ADD_RESIDUAL && omit_residual == 0) out_f32[idx] += sum;
+                    else out_f32[idx] = sum;
+                }
+            }
+        }
+    } else {
+        for (int o = global_warp; o < out_dim; o += total_warps) {
+            const uint4* wr4 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o * in_dim);
+            float acc[8];
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) acc[r] = 0.0f;
+            for (int v = lane; v < vec_len; v += MEGA_WARP) {
+                uint4 wv = __ldcs(wr4 + v);
+                float w0 = mega_bf_lo(wv.x), w1 = mega_bf_hi(wv.x);
+                float w2 = mega_bf_lo(wv.y), w3 = mega_bf_hi(wv.y);
+                float w4 = mega_bf_lo(wv.z), w5 = mega_bf_hi(wv.z);
+                float w6 = mega_bf_lo(wv.w), w7 = mega_bf_hi(wv.w);
+                #pragma unroll
+                for (int r = 0; r < 8; ++r) {
+                    uint4 xv = x4_base[(long long)r * vec_len + v];
+                    acc[r] = fmaf(mega_bf_lo(xv.x), w0, acc[r]);
+                    acc[r] = fmaf(mega_bf_hi(xv.x), w1, acc[r]);
+                    acc[r] = fmaf(mega_bf_lo(xv.y), w2, acc[r]);
+                    acc[r] = fmaf(mega_bf_hi(xv.y), w3, acc[r]);
+                    acc[r] = fmaf(mega_bf_lo(xv.z), w4, acc[r]);
+                    acc[r] = fmaf(mega_bf_hi(xv.z), w5, acc[r]);
+                    acc[r] = fmaf(mega_bf_lo(xv.w), w6, acc[r]);
+                    acc[r] = fmaf(mega_bf_hi(xv.w), w7, acc[r]);
+                }
+            }
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                float sum = mega_warp_sum(acc[r]);
+                if (lane == 0) {
+                    long long idx = (long long)r * out_dim + o;
+                    if (ADD_RESIDUAL && omit_residual == 0) out_f32[idx] += sum;
+                    else out_f32[idx] = sum;
+                }
+            }
+        }
+    }
+}
+
+__device__ __forceinline__ void serve_mega_gate_up_swiglu_rows_m8_bw(
+    const mega_bf16* __restrict__ norm_x_bf16,
+    const mega_bf16* __restrict__ w_gate_up,
+    mega_bf16* __restrict__ act_bf16,
+    int h,
+    int inter,
+    int global_warp,
+    int total_warps,
+    int lane
+) {
+    const bool vec8 = ((h & 7) == 0) && mega_aligned16(norm_x_bf16) && mega_aligned16(w_gate_up);
+    if (!vec8) {
+        serve_mega_gate_up_swiglu_rows<8>(norm_x_bf16, w_gate_up, act_bf16, h, inter, global_warp, total_warps, lane);
+        return;
+    }
+    const int vec_len = h >> 3;
+    const uint4* x4_base = reinterpret_cast<const uint4*>(norm_x_bf16);
+    for (int i = global_warp; i < inter; i += total_warps) {
+        const uint4* wg4 = reinterpret_cast<const uint4*>(w_gate_up + (long long)i * h);
+        const uint4* wu4 = reinterpret_cast<const uint4*>(w_gate_up + (long long)(inter + i) * h);
+        float gate[8];
+        float up[8];
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            gate[r] = 0.0f;
+            up[r] = 0.0f;
+        }
+        for (int v = lane; v < vec_len; v += MEGA_WARP) {
+            uint4 wgv = __ldcs(wg4 + v);
+            uint4 wuv = __ldcs(wu4 + v);
+            float g0 = mega_bf_lo(wgv.x), g1 = mega_bf_hi(wgv.x);
+            float g2 = mega_bf_lo(wgv.y), g3 = mega_bf_hi(wgv.y);
+            float g4 = mega_bf_lo(wgv.z), g5 = mega_bf_hi(wgv.z);
+            float g6 = mega_bf_lo(wgv.w), g7 = mega_bf_hi(wgv.w);
+            float u0 = mega_bf_lo(wuv.x), u1 = mega_bf_hi(wuv.x);
+            float u2 = mega_bf_lo(wuv.y), u3 = mega_bf_hi(wuv.y);
+            float u4 = mega_bf_lo(wuv.z), u5 = mega_bf_hi(wuv.z);
+            float u6 = mega_bf_lo(wuv.w), u7 = mega_bf_hi(wuv.w);
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                uint4 xv = x4_base[(long long)r * vec_len + v];
+                float x0 = mega_bf_lo(xv.x), x1 = mega_bf_hi(xv.x);
+                float x2 = mega_bf_lo(xv.y), x3 = mega_bf_hi(xv.y);
+                float x4 = mega_bf_lo(xv.z), x5 = mega_bf_hi(xv.z);
+                float x6 = mega_bf_lo(xv.w), x7 = mega_bf_hi(xv.w);
+                gate[r] = fmaf(x0, g0, gate[r]);
+                gate[r] = fmaf(x1, g1, gate[r]);
+                gate[r] = fmaf(x2, g2, gate[r]);
+                gate[r] = fmaf(x3, g3, gate[r]);
+                gate[r] = fmaf(x4, g4, gate[r]);
+                gate[r] = fmaf(x5, g5, gate[r]);
+                gate[r] = fmaf(x6, g6, gate[r]);
+                gate[r] = fmaf(x7, g7, gate[r]);
+                up[r] = fmaf(x0, u0, up[r]);
+                up[r] = fmaf(x1, u1, up[r]);
+                up[r] = fmaf(x2, u2, up[r]);
+                up[r] = fmaf(x3, u3, up[r]);
+                up[r] = fmaf(x4, u4, up[r]);
+                up[r] = fmaf(x5, u5, up[r]);
+                up[r] = fmaf(x6, u6, up[r]);
+                up[r] = fmaf(x7, u7, up[r]);
+            }
+        }
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            float gr = mega_warp_sum(gate[r]);
+            float ur = mega_warp_sum(up[r]);
+            if (lane == 0) {
+                float silu = gr / (1.0f + __expf(-gr));
+                act_bf16[(long long)r * inter + i] = mega_tobf(silu * ur);
+            }
+        }
+    }
+}
+
+__device__ __forceinline__ void serve_mega_head_argmax_m8_bw(
+    const mega_bf16* __restrict__ x_bf16,
+    const mega_bf16* __restrict__ w_bf16,
+    unsigned long long* __restrict__ best,
+    float* s_warp_scratch,
+    int h,
+    int vocab,
+    int mo,
+    int global_warp,
+    int total_warps,
+    int lane
+) {
+    const bool vec8 = ((h & 7) == 0) && mega_aligned16(x_bf16) && mega_aligned16(w_bf16);
+    if (!vec8) {
+        serve_mega_head_argmax<8>(x_bf16, w_bf16, best, h, vocab, mo, global_warp, total_warps, lane);
+        return;
+    }
+    float* best_v = s_warp_scratch;
+    int* best_i = reinterpret_cast<int*>(s_warp_scratch + 8);
+    if (lane == 0) {
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            best_v[r] = -3.402823466e+38f;
+            best_i[r] = -1;
+        }
+    }
+    const int vec_len = h >> 3;
+    const uint4* x4_base = reinterpret_cast<const uint4*>(x_bf16);
+    const int quads = vocab >> 2;
+    for (int q = global_warp; q < quads; q += total_warps) {
+        const int o0 = q << 2;
+        const uint4* wr4_0 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o0 * h);
+        const uint4* wr4_1 = wr4_0 + vec_len;
+        const uint4* wr4_2 = wr4_1 + vec_len;
+        const uint4* wr4_3 = wr4_2 + vec_len;
+        float acc0[8], acc1[8], acc2[8], acc3[8];
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            acc0[r] = 0.0f;
+            acc1[r] = 0.0f;
+            acc2[r] = 0.0f;
+            acc3[r] = 0.0f;
+        }
+        for (int v = lane; v < vec_len; v += MEGA_WARP) {
+            uint4 wv0 = __ldcs(wr4_0 + v);
+            uint4 wv1 = __ldcs(wr4_1 + v);
+            uint4 wv2 = __ldcs(wr4_2 + v);
+            uint4 wv3 = __ldcs(wr4_3 + v);
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                uint4 xv = x4_base[(long long)r * vec_len + v];
+                float x0 = mega_bf_lo(xv.x), x1 = mega_bf_hi(xv.x);
+                float x2 = mega_bf_lo(xv.y), x3 = mega_bf_hi(xv.y);
+                float x4 = mega_bf_lo(xv.z), x5 = mega_bf_hi(xv.z);
+                float x6 = mega_bf_lo(xv.w), x7 = mega_bf_hi(xv.w);
+                acc0[r] = fmaf(x0, mega_bf_lo(wv0.x), acc0[r]);
+                acc0[r] = fmaf(x1, mega_bf_hi(wv0.x), acc0[r]);
+                acc0[r] = fmaf(x2, mega_bf_lo(wv0.y), acc0[r]);
+                acc0[r] = fmaf(x3, mega_bf_hi(wv0.y), acc0[r]);
+                acc0[r] = fmaf(x4, mega_bf_lo(wv0.z), acc0[r]);
+                acc0[r] = fmaf(x5, mega_bf_hi(wv0.z), acc0[r]);
+                acc0[r] = fmaf(x6, mega_bf_lo(wv0.w), acc0[r]);
+                acc0[r] = fmaf(x7, mega_bf_hi(wv0.w), acc0[r]);
+                acc1[r] = fmaf(x0, mega_bf_lo(wv1.x), acc1[r]);
+                acc1[r] = fmaf(x1, mega_bf_hi(wv1.x), acc1[r]);
+                acc1[r] = fmaf(x2, mega_bf_lo(wv1.y), acc1[r]);
+                acc1[r] = fmaf(x3, mega_bf_hi(wv1.y), acc1[r]);
+                acc1[r] = fmaf(x4, mega_bf_lo(wv1.z), acc1[r]);
+                acc1[r] = fmaf(x5, mega_bf_hi(wv1.z), acc1[r]);
+                acc1[r] = fmaf(x6, mega_bf_lo(wv1.w), acc1[r]);
+                acc1[r] = fmaf(x7, mega_bf_hi(wv1.w), acc1[r]);
+                acc2[r] = fmaf(x0, mega_bf_lo(wv2.x), acc2[r]);
+                acc2[r] = fmaf(x1, mega_bf_hi(wv2.x), acc2[r]);
+                acc2[r] = fmaf(x2, mega_bf_lo(wv2.y), acc2[r]);
+                acc2[r] = fmaf(x3, mega_bf_hi(wv2.y), acc2[r]);
+                acc2[r] = fmaf(x4, mega_bf_lo(wv2.z), acc2[r]);
+                acc2[r] = fmaf(x5, mega_bf_hi(wv2.z), acc2[r]);
+                acc2[r] = fmaf(x6, mega_bf_lo(wv2.w), acc2[r]);
+                acc2[r] = fmaf(x7, mega_bf_hi(wv2.w), acc2[r]);
+                acc3[r] = fmaf(x0, mega_bf_lo(wv3.x), acc3[r]);
+                acc3[r] = fmaf(x1, mega_bf_hi(wv3.x), acc3[r]);
+                acc3[r] = fmaf(x2, mega_bf_lo(wv3.y), acc3[r]);
+                acc3[r] = fmaf(x3, mega_bf_hi(wv3.y), acc3[r]);
+                acc3[r] = fmaf(x4, mega_bf_lo(wv3.z), acc3[r]);
+                acc3[r] = fmaf(x5, mega_bf_hi(wv3.z), acc3[r]);
+                acc3[r] = fmaf(x6, mega_bf_lo(wv3.w), acc3[r]);
+                acc3[r] = fmaf(x7, mega_bf_hi(wv3.w), acc3[r]);
+            }
+        }
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            float s0 = mega_warp_sum(acc0[r]);
+            float s1 = mega_warp_sum(acc1[r]);
+            float s2 = mega_warp_sum(acc2[r]);
+            float s3 = mega_warp_sum(acc3[r]);
+            if (lane == 0) {
+                if (best_i[r] < 0 || s0 > best_v[r]) { best_v[r] = s0; best_i[r] = o0; }
+                if (s1 > best_v[r]) { best_v[r] = s1; best_i[r] = o0 + 1; }
+                if (s2 > best_v[r]) { best_v[r] = s2; best_i[r] = o0 + 2; }
+                if (s3 > best_v[r]) { best_v[r] = s3; best_i[r] = o0 + 3; }
+            }
+        }
+    }
+    for (int o = (quads << 2) + global_warp; o < vocab; o += total_warps) {
+        const uint4* w4 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o * h);
+        float acc[8];
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) acc[r] = 0.0f;
+        for (int v = lane; v < vec_len; v += MEGA_WARP) {
+            uint4 wv = __ldcs(w4 + v);
+            #pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                acc[r] += mega_dot8_bf16(x4_base[(long long)r * vec_len + v], wv);
+            }
+        }
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            float s = mega_warp_sum(acc[r]);
+            if (lane == 0 && (best_i[r] < 0 || s > best_v[r])) {
+                best_v[r] = s;
+                best_i[r] = o;
+            }
+        }
+    }
+    if (lane == 0) {
+        #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+            if (r < mo && best_i[r] >= 0) {
+                atomicMax(best + r, mega_argmax_key(best_v[r], best_i[r]));
+            }
+        }
+    }
+}
+
+// Dedicated bandwidth-optimal M=8 entry point compiled independently of M=1..16
+// so ServePersistentDecodeMegakernel stays untouched while M=8 fits in <=128
+// registers with zero spills under __launch_bounds__(512, 1): 1 CTA/SM with
+// 16 warps/SM (2x latency hiding for DRAM streaming) and no extra barrier CTAs.
+extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegakernelM8(
+    const mega_bf16* __restrict__ embed,
+    const int* __restrict__ tokens,
+    const int* __restrict__ slots,
+    const int* __restrict__ pos,
+    const int* __restrict__ out_idx,
+    const ServeMegaLayerDesc* __restrict__ layer_descs,
+    const mega_bf16* __restrict__ final_norm,
+    const float* __restrict__ inv_freq,
+    mega_bf16* __restrict__ k_cache,
+    mega_bf16* __restrict__ v_cache,
+    float* __restrict__ x_buf,
+    float* __restrict__ qkv_buf,
+    mega_bf16* __restrict__ attn_bf16,
+    mega_bf16* __restrict__ act_bf16,
+    mega_bf16* __restrict__ norm_x_bf16,
+    unsigned long long* __restrict__ ready_epoch,
+    unsigned long long* __restrict__ prof_ns,
+    unsigned int* abort_code,
+    unsigned long long sync_budget_ns,
+    const mega_bf16* __restrict__ lm_head,
+    int vocab,
+    unsigned long long* __restrict__ head_best,
+    int* __restrict__ out_tokens,
+    int m,
+    int mo,
+    int h,
+    int inter,
+    int q_heads,
+    int kv_heads,
+    int head_dim,
+    int max_seq,
+    int layers,
+    float eps,
+    float attn_scale,
+    int omit_sync,
+    int omit_residual
+) {
+    __shared__ float s_red[16];
+    __shared__ float s_m[4][16];
+    __shared__ float s_l[4][16];
+    __shared__ float s_acc[16][256];
+    __shared__ unsigned int s_stop[2];
+
+    if (threadIdx.x == 0u) {
+        s_stop[0] = *(volatile unsigned int*)abort_code;
+        s_stop[1] = 0u;
+    }
+    __syncthreads();
+    if (s_stop[0] != 0u) {
+        return;
+    }
+    if (m != 8) {
+        if (threadIdx.x == 0u) {
+            atomicCAS(abort_code, 0u, MEGA_ABORT_BAD_LAUNCH);
+        }
+        return;
+    }
+
+    const int warps_per_cta = blockDim.x / MEGA_WARP;
+    const int total_warps = gridDim.x * warps_per_cta;
+    const int wid = threadIdx.x / MEGA_WARP;
+    const int lane = threadIdx.x % MEGA_WARP;
+    const int global_warp = blockIdx.x * warps_per_cta + wid;
+    const int q_dim = q_heads * head_dim;
+    const int kv_dim = kv_heads * head_dim;
+    const int qkv_dim = q_dim + 2 * kv_dim;
+    const int group = q_heads / kv_heads;
+    const int half = head_dim / 2;
+
+    unsigned long long t_cursor = 0ULL;
+    if (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u) {
+        t_cursor = mega_globaltimer();
+    }
+    if (lm_head != nullptr && blockIdx.x == 0u && threadIdx.x < 8u) {
+        head_best[threadIdx.x] = 0ull;
+    }
+
+    for (int idx = blockIdx.x * blockDim.x + threadIdx.x; idx < 8 * h; idx += gridDim.x * blockDim.x) {
+        int r = idx / h;
+        int c = idx % h;
+        int tok = tokens[r];
+        x_buf[idx] = mega_bf(embed[(long long)tok * h + c]);
+    }
+    if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 1, &t_cursor)) return;
+
+    for (int layer = 0; layer < layers; ++layer) {
+        const ServeMegaLayerDesc desc = layer_descs[layer];
+
+        for (int r = blockIdx.x; r < 8; r += gridDim.x) {
+            serve_mega_rmsnorm_row(x_buf + (long long)r * h, desc.in_norm, norm_x_bf16 + (long long)r * h, s_red, h, eps);
+        }
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 2, &t_cursor)) return;
+
+        serve_mega_linear_rows_m8_bw<false>(norm_x_bf16, desc.w_qkv, qkv_buf, h, qkv_dim, global_warp, total_warps, lane, 0);
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 3, &t_cursor)) return;
+
+        for (int r = blockIdx.x; r < 8; r += gridDim.x) {
+            int slot = slots[r];
+            if (slot >= 0) {
+                int p = pos[r];
+                float* row = qkv_buf + (long long)r * qkv_dim;
+                long long base = (((long long)slot * layers + layer) * max_seq + p) * kv_dim;
+                int pairs = (q_heads + kv_heads) * half;
+                for (int t = threadIdx.x; t < pairs; t += blockDim.x) {
+                    int head = t / half;
+                    int i = t % half;
+                    float s_val, c_val;
+                    sincosf((float)p * inv_freq[i], &s_val, &c_val);
+                    float* v = row + head * head_dim;
+                    float a = v[i];
+                    float b = v[i + half];
+                    float ra = a * c_val - b * s_val;
+                    float rb = b * c_val + a * s_val;
+                    if (head < q_heads) {
+                        v[i] = ra;
+                        v[i + half] = rb;
+                    } else {
+                        int kh = head - q_heads;
+                        k_cache[base + kh * head_dim + i] = mega_tobf(ra);
+                        k_cache[base + kh * head_dim + i + half] = mega_tobf(rb);
+                    }
+                }
+                const float* vrow = row + (q_heads + kv_heads) * head_dim;
+                for (int t = threadIdx.x; t < kv_dim; t += blockDim.x) {
+                    v_cache[base + t] = mega_tobf(vrow[t]);
+                }
+            }
+        }
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 4, &t_cursor)) return;
+
+        if (head_dim == 64 && group == 4 && mega_aligned16(k_cache) && mega_aligned16(v_cache)) {
+            // GQA-grouped attention for head_dim=64, group=4: all 4 Q-heads
+            // sharing a KV head execute in parallel across the 32 lanes of each
+            // warp (4 sub-warps of 8 lanes), cutting KV cache reads 4x and
+            // achieving 100% warp lane utilization.
+            const int g = lane >> 3;
+            const int dl = lane & 7;
+            for (int item = blockIdx.x; item < 8 * kv_heads; item += gridDim.x) {
+                int r = item / kv_heads;
+                int kh = item % kv_heads;
+                int qh0 = kh * 4;
+                int slot = slots[r];
+                mega_bf16* out_base = attn_bf16 + (long long)(r * q_heads + qh0) * 64;
+                if (slot < 0) {
+                    for (int idx = threadIdx.x; idx < 256; idx += blockDim.x) {
+                        out_base[idx] = 0u;
+                    }
+                } else {
+                    int p = pos[r];
+                    const float* q_head = qkv_buf + (long long)r * qkv_dim + (qh0 + g) * 64;
+                    long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * 64;
+                    float q_reg[8];
+                    float acc_reg[8];
+                    const int d0 = dl << 3;
+                    #pragma unroll
+                    for (int j = 0; j < 8; ++j) {
+                        q_reg[j] = q_head[d0 + j] * attn_scale;
+                        acc_reg[j] = 0.0f;
+                    }
+                    float m_w = -3.402823466e+38f;
+                    float l_w = 0.0f;
+                    for (int t = wid; t <= p; t += warps_per_cta) {
+                        const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
+                        const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        uint4 ku = reinterpret_cast<const uint4*>(kt)[dl];
+                        float dot = q_reg[0] * mega_bf_lo(ku.x);
+                        dot = fmaf(q_reg[1], mega_bf_hi(ku.x), dot);
+                        dot = fmaf(q_reg[2], mega_bf_lo(ku.y), dot);
+                        dot = fmaf(q_reg[3], mega_bf_hi(ku.y), dot);
+                        dot = fmaf(q_reg[4], mega_bf_lo(ku.z), dot);
+                        dot = fmaf(q_reg[5], mega_bf_hi(ku.z), dot);
+                        dot = fmaf(q_reg[6], mega_bf_lo(ku.w), dot);
+                        dot = fmaf(q_reg[7], mega_bf_hi(ku.w), dot);
+                        dot += __shfl_xor_sync(MEGA_FULL, dot, 4);
+                        dot += __shfl_xor_sync(MEGA_FULL, dot, 2);
+                        dot += __shfl_xor_sync(MEGA_FULL, dot, 1);
+                        float mn = fmaxf(m_w, dot);
+                        float c_scale = __expf(m_w - mn);
+                        float e_val = __expf(dot - mn);
+                        l_w = l_w * c_scale + e_val;
+                        m_w = mn;
+                        uint4 vu = reinterpret_cast<const uint4*>(vt)[dl];
+                        acc_reg[0] = fmaf(acc_reg[0], c_scale, e_val * mega_bf_lo(vu.x));
+                        acc_reg[1] = fmaf(acc_reg[1], c_scale, e_val * mega_bf_hi(vu.x));
+                        acc_reg[2] = fmaf(acc_reg[2], c_scale, e_val * mega_bf_lo(vu.y));
+                        acc_reg[3] = fmaf(acc_reg[3], c_scale, e_val * mega_bf_hi(vu.y));
+                        acc_reg[4] = fmaf(acc_reg[4], c_scale, e_val * mega_bf_lo(vu.z));
+                        acc_reg[5] = fmaf(acc_reg[5], c_scale, e_val * mega_bf_hi(vu.z));
+                        acc_reg[6] = fmaf(acc_reg[6], c_scale, e_val * mega_bf_lo(vu.w));
+                        acc_reg[7] = fmaf(acc_reg[7], c_scale, e_val * mega_bf_hi(vu.w));
+                    }
+                    if (dl == 0) {
+                        s_m[g][wid] = m_w;
+                        s_l[g][wid] = l_w;
+                    }
+                    #pragma unroll
+                    for (int j = 0; j < 8; ++j) {
+                        s_acc[wid][g * 64 + d0 + j] = acc_reg[j];
+                    }
+                    __syncthreads();
+                    for (int idx = threadIdx.x; idx < 256; idx += blockDim.x) {
+                        int gg = idx >> 6;
+                        float mg = s_m[gg][0];
+                        for (int w = 1; w < warps_per_cta; ++w) {
+                            mg = fmaxf(mg, s_m[gg][w]);
+                        }
+                        float a_sum = 0.0f;
+                        float l_sum = 0.0f;
+                        for (int w = 0; w < warps_per_cta; ++w) {
+                            if (s_l[gg][w] > 0.0f) {
+                                float c_scale = __expf(s_m[gg][w] - mg);
+                                a_sum += s_acc[w][idx] * c_scale;
+                                l_sum += s_l[gg][w] * c_scale;
+                            }
+                        }
+                        out_base[idx] = mega_tobf(l_sum > 0.0f ? (a_sum / l_sum) : 0.0f);
+                    }
+                }
+                __syncthreads();
+            }
+        } else if (head_dim == 128 && (group & 1) == 0 && mega_aligned16(k_cache) && mega_aligned16(v_cache)) {
+            // GQA-grouped attention for head_dim=128: 2 Q-heads per warp
+            // (2 sub-warps of 16 lanes), cutting KV cache reads 2x with 100%
+            // warp lane utilization.
+            const int g = lane >> 4;
+            const int dl = lane & 15;
+            const int q_pairs = q_heads >> 1;
+            for (int item = blockIdx.x; item < 8 * q_pairs; item += gridDim.x) {
+                int r = item / q_pairs;
+                int qp = item % q_pairs;
+                int qh0 = qp << 1;
+                int kh = qh0 / group;
+                int slot = slots[r];
+                mega_bf16* out_base = attn_bf16 + (long long)(r * q_heads + qh0) * 128;
+                if (slot < 0) {
+                    for (int idx = threadIdx.x; idx < 256; idx += blockDim.x) {
+                        out_base[idx] = 0u;
+                    }
+                } else {
+                    int p = pos[r];
+                    const float* q_head = qkv_buf + (long long)r * qkv_dim + (qh0 + g) * 128;
+                    long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * 128;
+                    float q_reg[8];
+                    float acc_reg[8];
+                    const int d0 = dl << 3;
+                    #pragma unroll
+                    for (int j = 0; j < 8; ++j) {
+                        q_reg[j] = q_head[d0 + j] * attn_scale;
+                        acc_reg[j] = 0.0f;
+                    }
+                    float m_w = -3.402823466e+38f;
+                    float l_w = 0.0f;
+                    for (int t = wid; t <= p; t += warps_per_cta) {
+                        const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
+                        const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        uint4 ku = reinterpret_cast<const uint4*>(kt)[dl];
+                        float dot = q_reg[0] * mega_bf_lo(ku.x);
+                        dot = fmaf(q_reg[1], mega_bf_hi(ku.x), dot);
+                        dot = fmaf(q_reg[2], mega_bf_lo(ku.y), dot);
+                        dot = fmaf(q_reg[3], mega_bf_hi(ku.y), dot);
+                        dot = fmaf(q_reg[4], mega_bf_lo(ku.z), dot);
+                        dot = fmaf(q_reg[5], mega_bf_hi(ku.z), dot);
+                        dot = fmaf(q_reg[6], mega_bf_lo(ku.w), dot);
+                        dot = fmaf(q_reg[7], mega_bf_hi(ku.w), dot);
+                        dot += __shfl_xor_sync(MEGA_FULL, dot, 8);
+                        dot += __shfl_xor_sync(MEGA_FULL, dot, 4);
+                        dot += __shfl_xor_sync(MEGA_FULL, dot, 2);
+                        dot += __shfl_xor_sync(MEGA_FULL, dot, 1);
+                        float mn = fmaxf(m_w, dot);
+                        float c_scale = __expf(m_w - mn);
+                        float e_val = __expf(dot - mn);
+                        l_w = l_w * c_scale + e_val;
+                        m_w = mn;
+                        uint4 vu = reinterpret_cast<const uint4*>(vt)[dl];
+                        acc_reg[0] = fmaf(acc_reg[0], c_scale, e_val * mega_bf_lo(vu.x));
+                        acc_reg[1] = fmaf(acc_reg[1], c_scale, e_val * mega_bf_hi(vu.x));
+                        acc_reg[2] = fmaf(acc_reg[2], c_scale, e_val * mega_bf_lo(vu.y));
+                        acc_reg[3] = fmaf(acc_reg[3], c_scale, e_val * mega_bf_hi(vu.y));
+                        acc_reg[4] = fmaf(acc_reg[4], c_scale, e_val * mega_bf_lo(vu.z));
+                        acc_reg[5] = fmaf(acc_reg[5], c_scale, e_val * mega_bf_hi(vu.z));
+                        acc_reg[6] = fmaf(acc_reg[6], c_scale, e_val * mega_bf_lo(vu.w));
+                        acc_reg[7] = fmaf(acc_reg[7], c_scale, e_val * mega_bf_hi(vu.w));
+                    }
+                    if (dl == 0) {
+                        s_m[g][wid] = m_w;
+                        s_l[g][wid] = l_w;
+                    }
+                    #pragma unroll
+                    for (int j = 0; j < 8; ++j) {
+                        s_acc[wid][g * 128 + d0 + j] = acc_reg[j];
+                    }
+                    __syncthreads();
+                    for (int idx = threadIdx.x; idx < 256; idx += blockDim.x) {
+                        int gg = idx >> 7;
+                        float mg = s_m[gg][0];
+                        for (int w = 1; w < warps_per_cta; ++w) {
+                            mg = fmaxf(mg, s_m[gg][w]);
+                        }
+                        float a_sum = 0.0f;
+                        float l_sum = 0.0f;
+                        for (int w = 0; w < warps_per_cta; ++w) {
+                            if (s_l[gg][w] > 0.0f) {
+                                float c_scale = __expf(s_m[gg][w] - mg);
+                                a_sum += s_acc[w][idx] * c_scale;
+                                l_sum += s_l[gg][w] * c_scale;
+                            }
+                        }
+                        out_base[idx] = mega_tobf(l_sum > 0.0f ? (a_sum / l_sum) : 0.0f);
+                    }
+                }
+                __syncthreads();
+            }
+        } else {
+            for (int item = blockIdx.x; item < 8 * q_heads; item += gridDim.x) {
+                int r = item / q_heads;
+                int qh = item % q_heads;
+                int slot = slots[r];
+                mega_bf16* out_head = attn_bf16 + (long long)(r * q_heads + qh) * head_dim;
+                if (slot < 0) {
+                    for (int d = threadIdx.x; d < head_dim; d += blockDim.x) {
+                        out_head[d] = 0u;
+                    }
+                } else {
+                    int p = pos[r];
+                    int kh = qh / group;
+                    const float* q_head = qkv_buf + (long long)r * qkv_dim + qh * head_dim;
+                    long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim;
+
+                    float m_w = -3.402823466e+38f;
+                    float l_w = 0.0f;
+                    float q_reg[4];
+                    float acc_reg[4];
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        int d = lane + k * MEGA_WARP;
+                        q_reg[k] = (d < head_dim) ? (q_head[d] * attn_scale) : 0.0f;
+                        acc_reg[k] = 0.0f;
+                    }
+
+                    for (int t = wid; t <= p; t += warps_per_cta) {
+                        const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
+                        const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        float dot = 0.0f;
+                        #pragma unroll
+                        for (int k = 0; k < 4; ++k) {
+                            int d = lane + k * MEGA_WARP;
+                            if (d < head_dim) {
+                                dot += q_reg[k] * mega_bf(kt[d]);
+                            }
+                        }
+                        dot = mega_warp_sum(dot);
+                        float mn = fmaxf(m_w, dot);
+                        float c_scale = __expf(m_w - mn);
+                        float e_val = __expf(dot - mn);
+                        l_w = l_w * c_scale + e_val;
+                        m_w = mn;
+                        #pragma unroll
+                        for (int k = 0; k < 4; ++k) {
+                            int d = lane + k * MEGA_WARP;
+                            if (d < head_dim) {
+                                acc_reg[k] = acc_reg[k] * c_scale + e_val * mega_bf(vt[d]);
+                            }
+                        }
+                    }
+
+                    if (lane == 0) {
+                        s_m[0][wid] = m_w;
+                        s_l[0][wid] = l_w;
+                    }
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        int d = lane + k * MEGA_WARP;
+                        if (d < head_dim) {
+                            s_acc[wid][d] = acc_reg[k];
+                        }
+                    }
+                    __syncthreads();
+
+                    for (int d = threadIdx.x; d < head_dim; d += blockDim.x) {
+                        float mg = s_m[0][0];
+                        for (int w = 1; w < warps_per_cta; ++w) {
+                            mg = fmaxf(mg, s_m[0][w]);
+                        }
+                        float a_sum = 0.0f;
+                        float l_sum = 0.0f;
+                        for (int w = 0; w < warps_per_cta; ++w) {
+                            if (s_l[0][w] > 0.0f) {
+                                float c_scale = __expf(s_m[0][w] - mg);
+                                a_sum += s_acc[w][d] * c_scale;
+                                l_sum += s_l[0][w] * c_scale;
+                            }
+                        }
+                        out_head[d] = mega_tobf(l_sum > 0.0f ? (a_sum / l_sum) : 0.0f);
+                    }
+                }
+                __syncthreads();
+            }
+        }
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 5, &t_cursor)) return;
+
+        serve_mega_linear_rows_m8_bw<true>(attn_bf16, desc.w_o, x_buf, q_dim, h, global_warp, total_warps, lane, omit_residual);
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 6, &t_cursor)) return;
+
+        for (int r = blockIdx.x; r < 8; r += gridDim.x) {
+            serve_mega_rmsnorm_row(x_buf + (long long)r * h, desc.post_norm, norm_x_bf16 + (long long)r * h, s_red, h, eps);
+        }
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 7, &t_cursor)) return;
+
+        serve_mega_gate_up_swiglu_rows_m8_bw(norm_x_bf16, desc.w_gate_up, act_bf16, h, inter, global_warp, total_warps, lane);
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 8, &t_cursor)) return;
+
+        serve_mega_linear_rows_m8_bw<true>(act_bf16, desc.w_down, x_buf, inter, h, global_warp, total_warps, lane, omit_residual);
+        if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 9, &t_cursor)) return;
+    }
+
+    if (mo > 0) {
+        for (int r = blockIdx.x; r < mo; r += gridDim.x) {
+            int src_r = out_idx ? out_idx[r] : r;
+            serve_mega_rmsnorm_row(x_buf + (long long)src_r * h, final_norm, norm_x_bf16 + (long long)r * h, s_red, h, eps);
+        }
+    }
+    if (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u) {
+        prof_ns[10] += (mega_globaltimer() - t_cursor);
+    }
+
+    if (lm_head == nullptr || mo <= 0) {
+        return;
+    }
+    if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, nullptr, 0, &t_cursor)) return;
+    serve_mega_head_argmax_m8_bw(norm_x_bf16, lm_head, head_best, s_acc[wid], h, vocab, mo, global_warp, total_warps, lane);
+    if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, nullptr, 0, &t_cursor)) return;
+    if (blockIdx.x == 0u && threadIdx.x < (unsigned)mo) {
+        const unsigned long long k = head_best[threadIdx.x];
+        out_tokens[threadIdx.x] = k == 0ull ? 0 : (int)(0xffffffffu - (unsigned)k);
+    }
 }
 `

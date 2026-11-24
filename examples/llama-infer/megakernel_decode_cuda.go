@@ -20,6 +20,7 @@ import (
 
 const (
 	serveMegaThreads   = 256
+	serveMegaThreadsM8 = 512
 	serveMegaProfSlots = 11
 
 	// serveMegaSyncBudget bounds each grid-barrier wait in device time.
@@ -52,6 +53,8 @@ type serveMegakernel struct {
 	mod        *cuda.Module
 	fn         *cuda.Kernel
 	grid       mega.CooperativeGrid
+	fnM8       *cuda.Kernel
+	gridM8     mega.CooperativeGrid
 	arena      *cuda.Arena
 	layerDescs cuda.Slice[uint64]
 	readyEpoch cuda.Slice[uint64]
@@ -113,11 +116,31 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 		return nil, fmt.Errorf("prepare cooperative grid: %w", err)
 	}
 
+	var fnM8 *cuda.Kernel
+	var gridM8 mega.CooperativeGrid
+	if f8, err8 := mod.Function("ServePersistentDecodeMegakernelM8"); err8 == nil {
+		var maxActiveM8Raw int32
+		err8 = s.dev.WithContext(func() error {
+			var occErr error
+			maxActiveM8Raw, occErr = f8.Raw().MaxActiveBlocksPerMultiprocessor(serveMegaThreadsM8, 0)
+			return occErr
+		})
+		if err8 == nil && maxActiveM8Raw > 0 {
+			maxActiveM8 := int(maxActiveM8Raw)
+			if g8, gErr := mega.PrepareCooperativeGrid(uint32(maxActiveM8*smCount), serveMegaThreadsM8, 0, maxActiveM8, smCount); gErr == nil {
+				fnM8 = f8
+				gridM8 = g8
+			}
+		}
+	}
+
 	a := cuda.NewTrackedArena(s.dev, nil)
 	m := &serveMegakernel{
 		mod:          mod,
 		fn:           fn,
 		grid:         grid,
+		fnM8:         fnM8,
+		gridM8:       gridM8,
 		arena:        a,
 		syncBudgetNs: serveMegaSyncBudget,
 	}
@@ -136,7 +159,8 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("allocate megakernel buffers: %w", err)
 	}
-	if m.abort, err = cuda.AllocMapped[uint32](s.dev, serveMegaAbortCTA0+int(grid.CTAs)); err != nil {
+	maxCTAs := max(int(grid.CTAs), int(gridM8.CTAs))
+	if m.abort, err = cuda.AllocMapped[uint32](s.dev, serveMegaAbortCTA0+maxCTAs); err != nil {
 		return nil, fmt.Errorf("allocate megakernel abort word: %w", err)
 	}
 
@@ -165,6 +189,9 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 }
 
 func (m *serveMegakernel) gridCTAs(rows int) uint32 {
+	if rows == 8 && m.fnM8 != nil {
+		return m.gridM8.CTAs
+	}
 	if rows <= 1 && m.grid.MultiProcessorCount > 0 && uint32(m.grid.MultiProcessorCount) < m.grid.CTAs {
 		return uint32(m.grid.MultiProcessorCount)
 	}
@@ -188,6 +215,12 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		profPtr = m.profBuf.Ptr()
 	}
 	ctas := m.gridCTAs(rows)
+	launchFn := m.fn
+	threadsPerCTA := uint32(m.grid.ThreadsPerCTA)
+	if rows == 8 && m.fnM8 != nil {
+		launchFn = m.fnM8
+		threadsPerCTA = uint32(m.gridM8.ThreadsPerCTA)
+	}
 	// The in-kernel head serves greedy steps only; a sampled step needs
 	// the logits, so it keeps the GEMM and the sampling launches.
 	head := m.head && mo > 0 && !sh.sampled
@@ -217,9 +250,9 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 				// Cooperative, so the driver refuses a grid whose CTAs
 				// cannot all be resident instead of starting one whose
 				// grid barrier waits out its budget.
-				return k(m.fn).
+				return k(launchFn).
 					Grid(ctas, 1, 1).
-					Block(uint32(m.grid.ThreadsPerCTA), 1, 1).
+					Block(threadsPerCTA, 1, 1).
 					WithCooperative(true).
 					Launch(
 						s.embed,
