@@ -69,8 +69,8 @@ func TestBufferPoolIsReused(t *testing.T) {
 		t.Fatal("finalized record carries no buffer_pool")
 	}
 	p := *c.finalized.BufferPool
-	if p.Buffers != 32 || p.BufferBytes != bufferBytes || p.Granted < 4 || p.Exhausted != 0 || p.HighWater != 1 || p.Touched != 1 {
-		t.Errorf("buffer_pool = %+v, want 32 buffers of %d, at least 4 granted, none exhausted, and one held and touched", p, bufferBytes)
+	if p.Buffers != 64 || p.BufferBytes != bufferBytes || p.Granted < 4 || p.Exhausted != 0 || p.HighWater != 1 || p.Touched != 1 {
+		t.Errorf("buffer_pool = %+v, want 64 buffers of %d, at least 4 granted, none exhausted, and one held and touched", p, bufferBytes)
 	}
 }
 
@@ -83,10 +83,10 @@ func TestBufferPoolSetting(t *testing.T) {
 		refused bool
 	}{
 		{"1", 1, false},
-		{"128", 128, false},
-		{"0", 32, true},
-		{"129", 32, true},
-		{"many", 32, true},
+		{"256", 256, false},
+		{"0", 64, true},
+		{"257", 64, true},
+		{"many", 64, true},
 	} {
 		t.Run(tt.value, func(t *testing.T) {
 			_, status, captures := runEnv(t, []string{"CUDAPROF_BUFFER_POOL=" + tt.value}, "buffer-pool", "0", "10")
