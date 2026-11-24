@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -12,6 +13,64 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/obs/advisefeedback"
 )
+
+const (
+	testRuleAlloc  = "synth.alloc_staging"
+	testRuleLaunch = "synth.launch_graph"
+	testRuleMem    = "synth.mem_coalesce"
+	testRuleSync   = "synth.sync_barrier"
+	testRuleRouter = "synth.router_cast"
+)
+
+func syntheticRuleCatalog() []advisefeedback.RuleDefinition {
+	return []advisefeedback.RuleDefinition{
+		{
+			RuleID:          testRuleAlloc,
+			Version:         "v1",
+			KernelClass:     "alloc",
+			DefaultSeverity: "high",
+			Title:           "Synthetic staging copy rule",
+			Remedy:          "Reuse persistent device arena",
+			Thresholds:      map[string]float64{"staging_count": 1},
+		},
+		{
+			RuleID:          testRuleLaunch,
+			Version:         "v1",
+			KernelClass:     "launch",
+			DefaultSeverity: "high",
+			Title:           "Synthetic eager launch rule",
+			Remedy:          "Capture steady-state step in graph",
+			Thresholds:      map[string]float64{"eager_ratio": 0.15},
+		},
+		{
+			RuleID:          testRuleMem,
+			Version:         "v1",
+			KernelClass:     "memory",
+			DefaultSeverity: "warn",
+			Title:           "Synthetic uncoalesced memory rule",
+			Remedy:          "Vectorize 16-byte aligned loads",
+			Thresholds:      map[string]float64{"unmatched_ops": 1, "p50_ms": 5.0},
+		},
+		{
+			RuleID:          testRuleSync,
+			Version:         "v1",
+			KernelClass:     "sync",
+			DefaultSeverity: "warn",
+			Title:           "Synthetic barrier stall rule",
+			Remedy:          "Defer barrier past prologue loads",
+			Thresholds:      map[string]float64{"p50_ms": 12.0},
+		},
+		{
+			RuleID:          testRuleRouter,
+			Version:         "v1",
+			KernelClass:     "router",
+			DefaultSeverity: "warn",
+			Title:           "Synthetic precision cast rule",
+			Remedy:          "Keep logits in FP32 through softmax",
+			Thresholds:      map[string]float64{"p50_ms": 8.0},
+		},
+	}
+}
 
 // memorySink records rows ingested by advisefeedback.Store for unit tests.
 type memorySink struct {
@@ -54,11 +113,10 @@ func (m *memorySink) rows(table string) []map[string]any {
 	return out
 }
 
-func TestDeterministicFindingIDAndAnalyzeCompare(t *testing.T) {
-	// Synthetic test examples for deterministic finding_id generation.
-	id1 := advisefeedback.ComputeFindingID(advisefeedback.RuleAllocStagingMemcpy, "synthetic_decode_step", "decode.go:42", "sha256:synth001")
-	id2 := advisefeedback.ComputeFindingID(advisefeedback.RuleAllocStagingMemcpy, "synthetic_decode_step", "decode.go:42", "sha256:synth001")
-	id3 := advisefeedback.ComputeFindingID(advisefeedback.RuleAllocStagingMemcpy, "synthetic_decode_step", "decode.go:43", "sha256:synth001")
+func TestDeterministicFindingIDAndGenericStore(t *testing.T) {
+	id1 := advisefeedback.ComputeFindingID(testRuleAlloc, "synthetic_decode_step", "decode.go:42", "sha256:synth001")
+	id2 := advisefeedback.ComputeFindingID(testRuleAlloc, "synthetic_decode_step", "decode.go:42", "sha256:synth001")
+	id3 := advisefeedback.ComputeFindingID(testRuleAlloc, "synthetic_decode_step", "decode.go:43", "sha256:synth001")
 
 	if len(id1) != 16 {
 		t.Fatalf("finding_id len = %d, want 16 (%q)", len(id1), id1)
@@ -70,9 +128,9 @@ func TestDeterministicFindingIDAndAnalyzeCompare(t *testing.T) {
 		t.Fatalf("different source_loc collided on finding_id %q", id1)
 	}
 
-	idCompat := advisefeedback.ComputeFindingIDForModel(advisefeedback.RuleAllocStagingMemcpy, "", "synthetic_decode_step", "decode.go:42", "sha256:synth001")
-	idModelA := advisefeedback.ComputeFindingIDForModel(advisefeedback.RuleAllocStagingMemcpy, "synthetic_model_a", "synthetic_decode_step", "decode.go:42", "sha256:synth001")
-	idModelB := advisefeedback.ComputeFindingIDForModel(advisefeedback.RuleAllocStagingMemcpy, "synthetic_model_b", "synthetic_decode_step", "decode.go:42", "sha256:synth001")
+	idCompat := advisefeedback.ComputeFindingIDForModel(testRuleAlloc, "", "synthetic_decode_step", "decode.go:42", "sha256:synth001")
+	idModelA := advisefeedback.ComputeFindingIDForModel(testRuleAlloc, "synthetic_model_a", "synthetic_decode_step", "decode.go:42", "sha256:synth001")
+	idModelB := advisefeedback.ComputeFindingIDForModel(testRuleAlloc, "synthetic_model_b", "synthetic_decode_step", "decode.go:42", "sha256:synth001")
 	if idCompat != id1 {
 		t.Fatalf("empty model finding_id = %q, want backward-compatible %q", idCompat, id1)
 	}
@@ -80,43 +138,42 @@ func TestDeterministicFindingIDAndAnalyzeCompare(t *testing.T) {
 		t.Fatalf("model-keyed finding_ids collided: noModel=%q modelA=%q modelB=%q", id1, idModelA, idModelB)
 	}
 
+	// Store starts with zero hardcoded rules unless registered via WithRules.
+	emptyStore := advisefeedback.NewStore(nil)
+	if got := len(emptyStore.Rules()); got != 0 {
+		t.Fatalf("default store Rules() len = %d, want 0 (no hardcoded rules)", got)
+	}
+
 	sink := newMemorySink()
-	store := advisefeedback.NewStore(sink)
+	store := advisefeedback.NewStore(sink, advisefeedback.WithRules(syntheticRuleCatalog()...))
+	if got := len(store.Rules()); got != 5 {
+		t.Fatalf("registered Rules() len = %d, want 5", got)
+	}
+
 	ctx := context.Background()
-
-	// Clean capture below all thresholds fires zero findings.
-	clean, err := store.AnalyzeCompareForModel(ctx, "synthetic_model_a", "gpu_arch_a", "cap-synth-clean", 0, 0.02, 0, 1.2)
+	f, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
+		RuleID:        testRuleAlloc,
+		Model:         "synthetic_model_a",
+		Device:        "gpu_arch_a",
+		Kernel:        "synthetic_decode_step",
+		SourceLoc:     "decode.go:42",
+		CaptureDigest: "sha256:synth001",
+		Summary:       "synthetic finding",
+		Metrics:       map[string]float64{"staging_count": 3},
+		Thresholds:    map[string]float64{"staging_count": 1},
+	})
 	if err != nil {
-		t.Fatalf("AnalyzeCompareForModel(clean): %v", err)
+		t.Fatalf("SurfaceFinding: %v", err)
 	}
-	if len(clean) != 0 {
-		t.Fatalf("expected 0 findings for clean capture, got %d", len(clean))
+	if f.FindingID != idModelA || f.RuleVersion != "v1" || f.KernelClass != "alloc" || f.Severity != "high" {
+		t.Fatalf("unexpected surfaced finding defaults: %+v", f)
 	}
-
-	// Stressed capture fires all 5 built-in rules.
-	findings, err := store.AnalyzeCompareForModel(ctx, "synthetic_model_a", "gpu_arch_a", "cap-synth-stressed", 4, 0.32, 3, 14.5)
-	if err != nil {
-		t.Fatalf("AnalyzeCompareForModel(stressed): %v", err)
+	got, ok := store.GetFinding(f.FindingID)
+	if !ok || got.FindingID != f.FindingID {
+		t.Fatalf("GetFinding(%s) = (%+v, %v)", f.FindingID, got, ok)
 	}
-	if len(findings) != 5 {
-		t.Fatalf("expected all 5 built-in rules to fire, got %d", len(findings))
-	}
-	for _, f := range findings {
-		if f.Model != "synthetic_model_a" || f.Device != "gpu_arch_a" {
-			t.Fatalf("unexpected finding model/device: %+v", f)
-		}
-	}
-	if got := sink.count(advisefeedback.TableFindings); got != 5 {
-		t.Fatalf("sink findings count = %d, want 5", got)
-	}
-
-	// Empty device defaults to "unknown" without hardcoding any GPU architecture.
-	emptyDevFindings, err := store.AnalyzeCompare(ctx, "", "cap-synth-nodev", 2, 0.0, 0, 1.0)
-	if err != nil {
-		t.Fatalf("AnalyzeCompare(empty device): %v", err)
-	}
-	if len(emptyDevFindings) != 1 || emptyDevFindings[0].Device != "unknown" {
-		t.Fatalf("unexpected empty-device findings: %+v", emptyDevFindings)
+	if sink.count(advisefeedback.TableFindings) != 1 {
+		t.Fatalf("sink findings count = %d, want 1", sink.count(advisefeedback.TableFindings))
 	}
 }
 
@@ -125,22 +182,28 @@ func TestClassifyVerdictBoundaries(t *testing.T) {
 		name          string
 		parityPassed  bool
 		compileFailed bool
-		deltaPct      float64
-		noisePct      float64
+		gain          float64
+		noise         float64
 		want          advisefeedback.Verdict
 	}{
-		{"compile_fail", true, true, -10.0, 1.5, advisefeedback.VerdictInvalid},
-		{"parity_fail", false, false, -10.0, 1.5, advisefeedback.VerdictInvalid},
-		{"helped_exact_boundary", true, false, -1.5, 1.5, advisefeedback.VerdictHelped},
-		{"helped_default_noise", true, false, -2.0, 0, advisefeedback.VerdictHelped},
-		{"no_effect_negative", true, false, -1.49, 1.5, advisefeedback.VerdictNoEffect},
-		{"no_effect_positive", true, false, 1.49, 1.5, advisefeedback.VerdictNoEffect},
-		{"hurt_exact_boundary", true, false, 1.5, 1.5, advisefeedback.VerdictHurt},
-		{"custom_noise_threshold", true, false, -2.5, 3.0, advisefeedback.VerdictNoEffect},
+		{"compile_fail", true, true, 0.10, 0.02, advisefeedback.VerdictInvalid},
+		{"parity_fail", false, false, 0.10, 0.02, advisefeedback.VerdictInvalid},
+		{"helped_exact_boundary", true, false, 0.02, 0.02, advisefeedback.VerdictHelped},
+		{"helped_default_noise", true, false, 0.025, 0, advisefeedback.VerdictHelped},
+		{"no_effect_positive", true, false, 0.019, 0.02, advisefeedback.VerdictNoEffect},
+		{"no_effect_negative", true, false, -0.019, 0.02, advisefeedback.VerdictNoEffect},
+		{"hurt_exact_boundary", true, false, -0.02, 0.02, advisefeedback.VerdictHurt},
+		{"custom_noise_threshold", true, false, 0.025, 0.03, advisefeedback.VerdictNoEffect},
+		{"nan_gain", true, false, math.NaN(), 0.02, advisefeedback.VerdictInvalid},
+		{"pos_inf_gain", true, false, math.Inf(1), 0.02, advisefeedback.VerdictInvalid},
+		{"neg_inf_gain", true, false, math.Inf(-1), 0.02, advisefeedback.VerdictInvalid},
+		{"nan_noise", true, false, 0.05, math.NaN(), advisefeedback.VerdictInvalid},
+		{"pos_inf_noise", true, false, 0.05, math.Inf(1), advisefeedback.VerdictInvalid},
+		{"neg_inf_noise", true, false, 0.05, math.Inf(-1), advisefeedback.VerdictInvalid},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := advisefeedback.ClassifyVerdict(tc.parityPassed, tc.compileFailed, tc.deltaPct, tc.noisePct); got != tc.want {
+			if got := advisefeedback.ClassifyVerdict(tc.parityPassed, tc.compileFailed, tc.gain, tc.noise); got != tc.want {
 				t.Fatalf("ClassifyVerdict = %s, want %s", got, tc.want)
 			}
 		})
@@ -149,19 +212,19 @@ func TestClassifyVerdictBoundaries(t *testing.T) {
 
 func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 	sink := newMemorySink()
-	store := advisefeedback.NewStore(sink)
+	store := advisefeedback.NewStore(sink, advisefeedback.WithRules(syntheticRuleCatalog()...))
 	ctx := context.Background()
 
 	f, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID:        advisefeedback.RuleAllocStagingMemcpy,
+		RuleID:        testRuleAlloc,
 		Device:        "gpu_arch_a",
 		Kernel:        "synthetic_decode_step",
 		SourceLoc:     "decode.go:101",
 		CaptureDigest: "cap-synth-01",
 		GenerationID:  10,
 		Summary:       "staging memcpy in hot loop",
-		Metrics:       map[string]float64{"staging_memcpy_count": 3},
-		Thresholds:    map[string]float64{"staging_memcpy_count": 1},
+		Metrics:       map[string]float64{"staging_count": 3},
+		Thresholds:    map[string]float64{"staging_count": 1},
 	})
 	if err != nil {
 		t.Fatalf("SurfaceFinding: %v", err)
@@ -174,7 +237,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 		SelfReported: true,
 		ReceiptID:    "rcpt-1",
 		ParityPassed: true,
-		DeltaPct:     -8.0,
+		Gain:         0.08,
 	}); !errors.Is(err, advisefeedback.ErrSelfReportForbidden) {
 		t.Fatalf("self-reported outcome err = %v, want ErrSelfReportForbidden", err)
 	}
@@ -185,7 +248,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 		WorkerUID:    "worker-uid-100",
 		ReceiptID:    "rcpt-1",
 		ParityPassed: true,
-		DeltaPct:     -8.0,
+		Gain:         0.08,
 	}); !errors.Is(err, advisefeedback.ErrWorkerUIDForbidden) {
 		t.Fatalf("same UID outcome err = %v, want ErrWorkerUIDForbidden", err)
 	}
@@ -196,7 +259,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 		WorkerUID:    "worker-uid-100",
 		ReceiptID:    "rcpt-1",
 		ParityPassed: true,
-		DeltaPct:     -8.0,
+		Gain:         0.08,
 	}); !errors.Is(err, advisefeedback.ErrWorkerUIDForbidden) {
 		t.Fatalf("empty scorer_uid err = %v, want ErrWorkerUIDForbidden", err)
 	}
@@ -208,7 +271,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 		Actor:        "worker-uid-100",
 		ReceiptID:    "rcpt-1",
 		ParityPassed: true,
-		DeltaPct:     -8.0,
+		Gain:         0.08,
 	}); !errors.Is(err, advisefeedback.ErrSelfReportForbidden) {
 		t.Fatalf("worker actor outcome err = %v, want ErrSelfReportForbidden", err)
 	}
@@ -218,7 +281,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 		ScorerUID:    "scorer-uid-999",
 		WorkerUID:    "worker-uid-100",
 		ParityPassed: true,
-		DeltaPct:     -8.0,
+		Gain:         0.08,
 	}); !errors.Is(err, advisefeedback.ErrMissingReceipt) {
 		t.Fatalf("missing receipt err = %v, want ErrMissingReceipt", err)
 	}
@@ -229,7 +292,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 		WorkerUID:    "worker-uid-100",
 		ReceiptID:    "rcpt-1",
 		ParityPassed: true,
-		DeltaPct:     -8.0,
+		Gain:         0.08,
 	}); !errors.Is(err, advisefeedback.ErrFindingNotFound) {
 		t.Fatalf("unknown finding err = %v, want ErrFindingNotFound", err)
 	}
@@ -245,7 +308,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 			sc: advisefeedback.ScorerContext{
 				ScorerUID: "scorer-999", WorkerUID: "worker-100",
 				SessionID: "sess-1", AttemptID: "att-1", GenerationID: 11, ReceiptID: "rcpt-11",
-				ParityPassed: true, DeltaPct: -6.2,
+				ParityPassed: true, Gain: 0.062,
 			},
 			wantVerd: advisefeedback.VerdictHelped,
 		},
@@ -254,7 +317,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 			sc: advisefeedback.ScorerContext{
 				ScorerUID: "scorer-999", WorkerUID: "worker-100",
 				SessionID: "sess-1", AttemptID: "att-2", GenerationID: 12, ReceiptID: "rcpt-12",
-				ParityPassed: true, DeltaPct: -0.4,
+				ParityPassed: true, Gain: 0.004,
 			},
 			wantVerd: advisefeedback.VerdictNoEffect,
 		},
@@ -263,7 +326,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 			sc: advisefeedback.ScorerContext{
 				ScorerUID: "scorer-999", WorkerUID: "worker-100",
 				SessionID: "sess-1", AttemptID: "att-3", GenerationID: 13, ReceiptID: "rcpt-13",
-				ParityPassed: true, DeltaPct: 4.1,
+				ParityPassed: true, Gain: -0.041,
 			},
 			wantVerd: advisefeedback.VerdictHurt,
 		},
@@ -272,7 +335,7 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 			sc: advisefeedback.ScorerContext{
 				ScorerUID: "scorer-999", WorkerUID: "worker-100",
 				SessionID: "sess-1", AttemptID: "att-4", GenerationID: 14, ReceiptID: "rcpt-14",
-				ParityPassed: false, DeltaPct: -12.0,
+				ParityPassed: false, Gain: 0.12,
 			},
 			wantVerd: advisefeedback.VerdictInvalid,
 		},
@@ -288,38 +351,49 @@ func TestScorerOnlyGuardAndVerdicts(t *testing.T) {
 		}
 	}
 
-	stats := store.Stats(advisefeedback.RuleAllocStagingMemcpy, "gpu_arch_a")
+	stats := store.Stats(testRuleAlloc, "gpu_arch_a")
 	if len(stats) != 1 {
 		t.Fatalf("expected 1 rule stats bucket, got %d", len(stats))
 	}
 	st := stats[0]
-	if st.ActedOn != 4 || st.Helped != 1 || st.NoEffect != 1 || st.Hurt != 1 || st.Invalid != 1 {
+	if st.ActedOn != 4 || st.Evaluated != 3 || st.Helped != 1 || st.NoEffect != 1 || st.Hurt != 1 || st.Invalid != 1 {
 		t.Fatalf("unexpected outcome counts: %+v", st)
 	}
-	if st.MedianVerifiedGainPct != -6.2 {
-		t.Fatalf("MedianVerifiedGainPct = %v, want -6.2", st.MedianVerifiedGainPct)
+	if st.MedianVerifiedGain != 0.062 {
+		t.Fatalf("MedianVerifiedGain = %v, want 0.062", st.MedianVerifiedGain)
 	}
-	if !strings.Contains(st.TrackRecord, "helped 1/4 on gpu_arch_a, median -6.2%") {
+	if math.Abs(st.WilsonLCB-advisefeedback.WilsonLCB(1, 3)) > 1e-9 {
+		t.Fatalf("WilsonLCB = %v, want WilsonLCB(1, 3) = %v", st.WilsonLCB, advisefeedback.WilsonLCB(1, 3))
+	}
+	if !strings.Contains(st.TrackRecord, "helped 1/3 on gpu_arch_a, median -6.2%") {
 		t.Fatalf("unexpected TrackRecord: %q", st.TrackRecord)
 	}
 	if got := sink.count(advisefeedback.TableOutcomes); got != 4 {
 		t.Fatalf("sink outcomes count = %d, want 4", got)
 	}
+	// Verify sink uses unified "gain" column name (not "gain_pct").
+	outcomeRows := sink.rows(advisefeedback.TableOutcomes)
+	if v, ok := outcomeRows[0]["gain"]; !ok || v != 0.062 {
+		t.Fatalf("sink outcome row gain = (%v, %v), want (0.062, true)", v, ok)
+	}
+	if _, hasOld := outcomeRows[0]["gain_pct"]; hasOld {
+		t.Fatalf("sink outcome row still contains deprecated gain_pct column")
+	}
 }
 
 func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T) {
 	sink := newMemorySink()
-	store := advisefeedback.NewStore(sink)
+	store := advisefeedback.NewStore(sink, advisefeedback.WithRules(syntheticRuleCatalog()...))
 	ctx := context.Background()
 
 	rulesBefore := store.Rules()
 
 	// Surface 4 synthetic findings across rules on gpu_arch_a:
-	// 1. Proven strong rule (7/11 helped, median -6.2%)
+	// 1. Proven strong rule (7/11 helped, median +0.062 -> latency delta -6.2%)
 	fProven, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleAllocStagingMemcpy, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
+		RuleID: testRuleAlloc, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
 		SourceLoc: "decode.cu:12", CaptureDigest: "cap-synth-rank", GenerationID: 20,
-		Summary: "Remove staging memcpy", Metrics: map[string]float64{"staging_memcpy_count": 2},
+		Summary: "Remove staging memcpy", Metrics: map[string]float64{"staging_count": 2},
 	})
 	if err != nil {
 		t.Fatalf("surface fProven: %v", err)
@@ -327,17 +401,17 @@ func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T
 
 	// 2. Small-sample lucky rule (1/1 helped = 100% raw rate, tiny n -> Wilson LCB penalizes vs proven)
 	fLucky, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleLaunchGraphBreakable, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
+		RuleID: testRuleLaunch, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
 		SourceLoc: "graph.cu:20", CaptureDigest: "cap-synth-rank", GenerationID: 20,
-		Summary: "Capture CUDA Graph", Metrics: map[string]float64{"eager_launch_ratio": 0.4},
+		Summary: "Capture CUDA Graph", Metrics: map[string]float64{"eager_ratio": 0.4},
 	})
 	if err != nil {
 		t.Fatalf("surface fLucky: %v", err)
 	}
 
-	// 3. Brand-new rule (0/0 acted_on -> Bayesian exploration prior prevents starvation vs failed rule)
+	// 3. Brand-new rule (0/0 evaluated -> Bayesian exploration prior prevents starvation vs failed rule)
 	fNew, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleRouterBF16EarlyCast, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
+		RuleID: testRuleRouter, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
 		SourceLoc: "router.cu:55", CaptureDigest: "cap-synth-rank", GenerationID: 20,
 		Summary: "Defer BF16 router cast", Metrics: map[string]float64{"p50_ms": 9.1},
 	})
@@ -345,43 +419,43 @@ func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T
 		t.Fatalf("surface fNew: %v", err)
 	}
 
-	// 4. Harmful rule (0/4 helped, 3/4 hurt -> FlaggedForReview + lowest rank)
+	// 4. Harmful rule (0/4 helped, 3/4 hurt -> FlaggedForReview + RankScore == 0)
 	fBad, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RulePDLPostWaitBarrier, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
+		RuleID: testRuleSync, Device: "gpu_arch_a", Kernel: "synthetic_kernel_a",
 		SourceLoc: "pdl.cu:80", CaptureDigest: "cap-synth-rank", GenerationID: 20,
-		Summary: "Aggressive PDL barrier", Metrics: map[string]float64{"p50_ms": 14.0},
+		Summary: "Aggressive barrier", Metrics: map[string]float64{"p50_ms": 14.0},
 	})
 	if err != nil {
 		t.Fatalf("surface fBad: %v", err)
 	}
 
-	// Record 7/11 helped for fProven with median -6.2%.
-	provenDeltas := []float64{-5.0, -5.5, -6.0, -6.2, -6.5, -7.0, -8.0, -0.5, 0.2, 0.0, -0.3}
-	for i, d := range provenDeltas {
+	// Record 7/11 helped for fProven with median +0.062 (6.2% speedup).
+	provenGains := []float64{0.050, 0.055, 0.060, 0.062, 0.065, 0.070, 0.080, 0.005, -0.002, 0.0, 0.003}
+	for i, g := range provenGains {
 		if _, err := store.RecordScorerOutcome(ctx, fProven.FindingID, advisefeedback.ScorerContext{
 			ScorerUID: "scorer-1", WorkerUID: "worker-1",
 			SessionID: "sess-rank", AttemptID: "att-p", GenerationID: int64(100 + i),
-			ReceiptID: fmt.Sprintf("rcpt-proven-%02d", i), ParityPassed: true, DeltaPct: d,
+			ReceiptID: fmt.Sprintf("rcpt-proven-%02d", i), ParityPassed: true, Gain: g,
 		}); err != nil {
 			t.Fatalf("proven outcome %d: %v", i, err)
 		}
 	}
 
-	// Record 1/1 helped for fLucky (-6.2% same gain, tiny sample).
+	// Record 1/1 helped for fLucky (+0.062 same gain, tiny sample).
 	if _, err := store.RecordScorerOutcome(ctx, fLucky.FindingID, advisefeedback.ScorerContext{
 		ScorerUID: "scorer-1", WorkerUID: "worker-1",
 		SessionID: "sess-rank", AttemptID: "att-l", GenerationID: 201,
-		ReceiptID: "rcpt-lucky-1", ParityPassed: true, DeltaPct: -6.2,
+		ReceiptID: "rcpt-lucky-1", ParityPassed: true, Gain: 0.062,
 	}); err != nil {
 		t.Fatalf("lucky outcome: %v", err)
 	}
 
 	// Record 3/4 hurt + 1/4 no_effect for fBad -> triggers FlaggedForReview.
-	for i, d := range []float64{3.2, 4.5, 5.1, 0.2} {
+	for i, g := range []float64{-0.032, -0.045, -0.051, -0.002} {
 		if _, err := store.RecordScorerOutcome(ctx, fBad.FindingID, advisefeedback.ScorerContext{
 			ScorerUID: "scorer-1", WorkerUID: "worker-1",
 			SessionID: "sess-rank", AttemptID: "att-b", GenerationID: int64(300 + i),
-			ReceiptID: fmt.Sprintf("rcpt-bad-%02d", i), ParityPassed: true, DeltaPct: d,
+			ReceiptID: fmt.Sprintf("rcpt-bad-%02d", i), ParityPassed: true, Gain: g,
 		}); err != nil {
 			t.Fatalf("bad outcome %d: %v", i, err)
 		}
@@ -426,7 +500,7 @@ func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T
 	if _, err := store.RecordFeedback(ctx, advisefeedback.FeedbackInput{
 		FindingID: fBad.FindingID,
 		Kind:      advisefeedback.FeedbackCorrection,
-		Note:      "Verified via SQL that PDL wait is overlapped by TMA",
+		Note:      "Verified via SQL that barrier wait is overlapped",
 		Evidence:  &advisefeedback.Evidence{Kind: advisefeedback.EvidenceQueryHash, Ref: "sha256:9f86d081884c7d65"},
 		Actor:     "agent-7",
 		SessionID: "sess-rank",
@@ -484,10 +558,13 @@ func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T
 		t.Fatalf("expected 4 ranked findings, got %d", len(ranked))
 	}
 	if ranked[0].FindingID != fProven.FindingID {
-		t.Fatalf("rank[0] = %s (%s, score=%.3f), want fProven %s", ranked[0].RuleID, ranked[0].FindingID, ranked[0].RankScore, fProven.FindingID)
+		t.Fatalf("rank[0] = %s (%s, score=%.6f), want fProven %s", ranked[0].RuleID, ranked[0].FindingID, ranked[0].RankScore, fProven.FindingID)
 	}
 	if ranked[3].FindingID != fBad.FindingID {
-		t.Fatalf("rank[3] = %s (score=%.3f), want fBad %s", ranked[3].RuleID, ranked[3].RankScore, fBad.FindingID)
+		t.Fatalf("rank[3] = %s (score=%.6f), want fBad %s", ranked[3].RuleID, ranked[3].RankScore, fBad.FindingID)
+	}
+	if ranked[3].RankScore != 0 {
+		t.Fatalf("fBad RankScore = %v, want 0 (0 helped with Evaluated >= ExplorationMinActed)", ranked[3].RankScore)
 	}
 	newIdx, badIdx := -1, -1
 	for i, rf := range ranked {
@@ -499,7 +576,7 @@ func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T
 		}
 	}
 	if newIdx >= badIdx || ranked[newIdx].RankScore <= ranked[badIdx].RankScore {
-		t.Fatalf("new rule exploration prior failed: fNew(idx=%d, score=%.3f) vs fBad(idx=%d, score=%.3f)",
+		t.Fatalf("new rule exploration prior failed: fNew(idx=%d, score=%.6f) vs fBad(idx=%d, score=%.6f)",
 			newIdx, ranked[newIdx].RankScore, badIdx, ranked[badIdx].RankScore)
 	}
 	if ranked[0].TrackRecord != "helped 7/11 on gpu_arch_a, median -6.2%" {
@@ -513,7 +590,7 @@ func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T
 	queue := store.ReviewQueue()
 	var sawFlaggedBad, sawCandidate, sawUnverified bool
 	for _, item := range queue {
-		if item.Kind == "flagged_rule" && item.RuleID == advisefeedback.RulePDLPostWaitBarrier {
+		if item.Kind == "flagged_rule" && item.RuleID == testRuleSync {
 			sawFlaggedBad = true
 		}
 		if item.Kind == "candidate_rule" && item.RuleID == "memory.tma_l2_promotion" && item.EvidenceCount == 1 {
@@ -532,8 +609,11 @@ func TestFeedbackEvidenceGateReviewQueueWilsonRankingAndJSONLExport(t *testing.T
 	if len(worked) != 2 {
 		t.Fatalf("AdviceThatWorked len = %d, want 2, got %+v", len(worked), worked)
 	}
-	if worked[0].FindingID != fProven.FindingID || worked[0].HelpedCount != 7 || len(worked[0].ReceiptIDs) != 7 {
+	if worked[0].FindingID != fProven.FindingID || worked[0].HelpedCount != 7 || worked[0].EvaluatedCount != 11 || len(worked[0].ReceiptIDs) != 7 {
 		t.Fatalf("unexpected top AdviceThatWorked: %+v", worked[0])
+	}
+	if worked[0].TrackRecord != "helped 7/11 on gpu_arch_a, median -6.2%" {
+		t.Fatalf("worked[0].TrackRecord = %q", worked[0].TrackRecord)
 	}
 
 	// Verify feedback JSONL export round-trips cleanly.
@@ -623,11 +703,11 @@ func TestCorrectionRateFlaggingAndCustomOptions(t *testing.T) {
 
 func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 	sink := newMemorySink()
-	store := advisefeedback.NewStore(sink)
+	store := advisefeedback.NewStore(sink, advisefeedback.WithRules(syntheticRuleCatalog()...))
 	ctx := context.Background()
 
 	f, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID:        advisefeedback.RuleAllocStagingMemcpy,
+		RuleID:        testRuleAlloc,
 		Model:         "synthetic_moe_a",
 		Device:        "gpu_arch_a",
 		Kernel:        "synthetic_decode_step",
@@ -641,7 +721,7 @@ func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 		t.Fatalf("SurfaceFinding: %v", err)
 	}
 
-	baseStats := store.StatsForModel(advisefeedback.RuleAllocStagingMemcpy, "synthetic_moe_a", "gpu_arch_a", "alloc")
+	baseStats := store.StatsForModel(testRuleAlloc, "synthetic_moe_a", "gpu_arch_a", "alloc")
 	if len(baseStats) != 1 {
 		t.Fatalf("expected 1 baseline bucket, got %d", len(baseStats))
 	}
@@ -692,8 +772,8 @@ func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 		}
 	}
 
-	// Pending verdicts MUST NOT affect ActedOn, Helped, NoEffect, Hurt, Invalid, WilsonLCB, RankScore, or AdviceThatWorked.
-	pendingStats := store.StatsForModel(advisefeedback.RuleAllocStagingMemcpy, "synthetic_moe_a", "gpu_arch_a", "alloc")
+	// Pending verdicts MUST NOT affect ActedOn, Evaluated, Helped, NoEffect, Hurt, Invalid, WilsonLCB, RankScore, or AdviceThatWorked.
+	pendingStats := store.StatsForModel(testRuleAlloc, "synthetic_moe_a", "gpu_arch_a", "alloc")
 	if len(pendingStats) != 1 {
 		t.Fatalf("expected 1 bucket, got %d", len(pendingStats))
 	}
@@ -701,7 +781,7 @@ func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 	if st.PendingCount != 2 {
 		t.Fatalf("PendingCount = %d, want 2", st.PendingCount)
 	}
-	if st.ActedOn != 0 || st.Helped != 0 || st.NoEffect != 0 || st.Hurt != 0 || st.Invalid != 0 {
+	if st.ActedOn != 0 || st.Evaluated != 0 || st.Helped != 0 || st.NoEffect != 0 || st.Hurt != 0 || st.Invalid != 0 {
 		t.Fatalf("pending verdicts polluted scored counts: %+v", st)
 	}
 	if st.WilsonLCB != baseLCB || st.RankScore != baseRank {
@@ -721,7 +801,7 @@ func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 		SelfReported: true,
 	}, advisefeedback.ScorerOutcomeInput{
 		FindingID: f.FindingID, Model: "synthetic_moe_a", SessionID: "sess-p1", AttemptID: "001", GenerationID: 51,
-		ReceiptID: "rcpt-s1", ParityPassed: true, DeltaPct: -7.5,
+		ReceiptID: "rcpt-s1", ParityPassed: true, Gain: 0.075,
 	}); !errors.Is(err, advisefeedback.ErrSelfReportForbidden) {
 		t.Fatalf("self-reported promotion err = %v, want ErrSelfReportForbidden", err)
 	}
@@ -730,12 +810,12 @@ func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 		WorkerUID: "worker-100",
 	}, advisefeedback.ScorerOutcomeInput{
 		FindingID: f.FindingID, Model: "synthetic_moe_a", SessionID: "sess-p1", AttemptID: "001", GenerationID: 51,
-		ReceiptID: "rcpt-s1", ParityPassed: true, DeltaPct: -7.5,
+		ReceiptID: "rcpt-s1", ParityPassed: true, Gain: 0.075,
 	}); !errors.Is(err, advisefeedback.ErrWorkerUIDForbidden) {
 		t.Fatalf("worker-UID promotion err = %v, want ErrWorkerUIDForbidden", err)
 	}
 
-	// Promote attempt 001 (gen 51) via trusted external scorer -> PendingCount drops 2 -> 1, ActedOn becomes 1.
+	// Promote attempt 001 (gen 51) via trusted external scorer -> PendingCount drops 2 -> 1, ActedOn/Evaluated become 1.
 	promoted, err := store.RecordScorerOutcomeWithInput(ctx, advisefeedback.ScorerContext{
 		ScorerUID: "scorer-ext-1",
 		WorkerUID: "worker-100",
@@ -747,7 +827,7 @@ func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 		GenerationID: 51,
 		ReceiptID:    "rcpt-scorer-51",
 		ParityPassed: true,
-		DeltaPct:     -7.5,
+		Gain:         0.075,
 	})
 	if err != nil {
 		t.Fatalf("RecordScorerOutcomeWithInput promote: %v", err)
@@ -756,74 +836,74 @@ func TestPendingVerdictsPreEditGateAndScorerPromotion(t *testing.T) {
 		t.Fatalf("unexpected promoted outcome: %+v", promoted)
 	}
 
-	afterStats := store.StatsForModel(advisefeedback.RuleAllocStagingMemcpy, "synthetic_moe_a", "gpu_arch_a", "alloc")
+	afterStats := store.StatsForModel(testRuleAlloc, "synthetic_moe_a", "gpu_arch_a", "alloc")
 	if len(afterStats) != 1 {
 		t.Fatalf("expected 1 bucket after promotion, got %d", len(afterStats))
 	}
 	ast := afterStats[0]
-	if ast.PendingCount != 1 || ast.ActedOn != 1 || ast.Helped != 1 || ast.MedianVerifiedGainPct != -7.5 {
+	if ast.PendingCount != 1 || ast.ActedOn != 1 || ast.Evaluated != 1 || ast.Helped != 1 || ast.MedianVerifiedGain != 0.075 {
 		t.Fatalf("unexpected stats after promoting 1 of 2 pending outcomes: %+v", ast)
 	}
 	if ast.WilsonLCB <= 0 {
 		t.Fatalf("expected positive WilsonLCB after scored helped outcome, got %v", ast.WilsonLCB)
 	}
-	if rem := store.PendingOutcomes(advisefeedback.RuleAllocStagingMemcpy, "synthetic_moe_a"); len(rem) != 1 || rem[0].GenerationID != 52 {
+	if rem := store.PendingOutcomes(testRuleAlloc, "synthetic_moe_a"); len(rem) != 1 || rem[0].GenerationID != 52 {
 		t.Fatalf("expected 1 remaining pending outcome (gen 52), got %+v", rem)
 	}
-	if worked := store.AdviceThatWorkedForModel("synthetic_decode_step", "synthetic_moe_a", "gpu_arch_a"); len(worked) != 1 || worked[0].Model != "synthetic_moe_a" || worked[0].ActedOnCount != 1 {
+	if worked := store.AdviceThatWorkedForModel("synthetic_decode_step", "synthetic_moe_a", "gpu_arch_a"); len(worked) != 1 || worked[0].Model != "synthetic_moe_a" || worked[0].EvaluatedCount != 1 {
 		t.Fatalf("unexpected AdviceThatWorkedForModel: %+v", worked)
 	}
 
-	// Verify sink saw both pending rows plus the promoted scorer row with model column populated.
+	// Verify sink saw both pending rows plus the promoted scorer row with model and gain columns populated.
 	outcomeRows := sink.rows(advisefeedback.TableOutcomes)
 	if len(outcomeRows) != 3 {
 		t.Fatalf("sink outcome rows = %d, want 3", len(outcomeRows))
 	}
-	if outcomeRows[2]["verdict"] != string(advisefeedback.VerdictHelped) || outcomeRows[2]["model"] != "synthetic_moe_a" {
+	if outcomeRows[2]["verdict"] != string(advisefeedback.VerdictHelped) || outcomeRows[2]["model"] != "synthetic_moe_a" || outcomeRows[2]["gain"] != 0.075 {
 		t.Fatalf("unexpected promoted sink row: %+v", outcomeRows[2])
 	}
 }
 
 func TestRuleModelKernelClassKeyingAndTransferMatrix(t *testing.T) {
-	store := advisefeedback.NewStore(nil)
+	store := advisefeedback.NewStore(nil, advisefeedback.WithRules(syntheticRuleCatalog()...))
 	ctx := context.Background()
 
 	// Surface the same rule across three synthetic models and two kernel classes.
 	fModelA, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleMemoryUncoalescedLoad, Model: "synthetic_model_a", Device: "gpu_arch_a",
+		RuleID: testRuleMem, Model: "synthetic_model_a", Device: "gpu_arch_a",
 		Kernel: "synthetic_moe_load", KernelClass: "memory", SourceLoc: "moe.cu:42", CaptureDigest: "cap-synth-xfer",
 	})
 	if err != nil {
 		t.Fatalf("surface model_a: %v", err)
 	}
 	fModelB, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleMemoryUncoalescedLoad, Model: "synthetic_model_b", Device: "gpu_arch_a",
+		RuleID: testRuleMem, Model: "synthetic_model_b", Device: "gpu_arch_a",
 		Kernel: "synthetic_attn_load", KernelClass: "memory", SourceLoc: "attn.cu:19", CaptureDigest: "cap-synth-xfer",
 	})
 	if err != nil {
 		t.Fatalf("surface model_b: %v", err)
 	}
 	fModelAOtherClass, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleMemoryUncoalescedLoad, Model: "synthetic_model_a", Device: "gpu_arch_a",
+		RuleID: testRuleMem, Model: "synthetic_model_a", Device: "gpu_arch_a",
 		Kernel: "synthetic_router_load", KernelClass: "router", SourceLoc: "router.cu:7", CaptureDigest: "cap-synth-xfer",
 	})
 	if err != nil {
 		t.Fatalf("surface model_a router class: %v", err)
 	}
 	fModelCRegress, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleMemoryUncoalescedLoad, Model: "synthetic_model_c", Device: "gpu_arch_a",
+		RuleID: testRuleMem, Model: "synthetic_model_c", Device: "gpu_arch_a",
 		Kernel: "synthetic_conv_load", KernelClass: "memory", SourceLoc: "conv.cu:9", CaptureDigest: "cap-synth-xfer",
 	})
 	if err != nil {
 		t.Fatalf("surface model_c: %v", err)
 	}
 
-	// synthetic_model_a (memory): 3/4 helped, median -6.0%.
-	for i, d := range []float64{-5.0, -6.0, -7.0, 0.2} {
+	// synthetic_model_a (memory): 3/4 helped, median +0.060 (6.0% speedup).
+	for i, g := range []float64{0.050, 0.060, 0.070, -0.002} {
 		if _, err := store.RecordScorerOutcome(ctx, fModelA.FindingID, advisefeedback.ScorerContext{
 			ScorerUID: "scorer-1", WorkerUID: "worker-1",
 			SessionID: "sess-x", AttemptID: "a", GenerationID: int64(10 + i),
-			ReceiptID: fmt.Sprintf("rcpt-a-%d", i), ParityPassed: true, DeltaPct: d,
+			ReceiptID: fmt.Sprintf("rcpt-a-%d", i), ParityPassed: true, Gain: g,
 		}); err != nil {
 			t.Fatalf("model_a outcome %d: %v", i, err)
 		}
@@ -836,48 +916,48 @@ func TestRuleModelKernelClassKeyingAndTransferMatrix(t *testing.T) {
 		t.Fatalf("model_a pending: %v", err)
 	}
 
-	// synthetic_model_b (memory): 2/3 helped, median -4.5%.
-	for i, d := range []float64{-4.0, -5.0, 0.1} {
+	// synthetic_model_b (memory): 2/3 helped, median +0.045 (4.5% speedup).
+	for i, g := range []float64{0.040, 0.050, -0.001} {
 		if _, err := store.RecordScorerOutcome(ctx, fModelB.FindingID, advisefeedback.ScorerContext{
 			ScorerUID: "scorer-1", WorkerUID: "worker-1",
 			SessionID: "sess-x", AttemptID: "b", GenerationID: int64(20 + i),
-			ReceiptID: fmt.Sprintf("rcpt-b-%d", i), ParityPassed: true, DeltaPct: d,
+			ReceiptID: fmt.Sprintf("rcpt-b-%d", i), ParityPassed: true, Gain: g,
 		}); err != nil {
 			t.Fatalf("model_b outcome %d: %v", i, err)
 		}
 	}
 
-	// synthetic_model_a (router): 1/1 hurt (+3.0%) -> isolated kernel_class bucket.
+	// synthetic_model_a (router): 1/1 hurt (-0.030) -> isolated kernel_class bucket.
 	if _, err := store.RecordScorerOutcome(ctx, fModelAOtherClass.FindingID, advisefeedback.ScorerContext{
 		ScorerUID: "scorer-1", WorkerUID: "worker-1",
 		SessionID: "sess-x", AttemptID: "ar", GenerationID: 30,
-		ReceiptID: "rcpt-a-router", ParityPassed: true, DeltaPct: 3.0,
+		ReceiptID: "rcpt-a-router", ParityPassed: true, Gain: -0.030,
 	}); err != nil {
 		t.Fatalf("model_a router outcome: %v", err)
 	}
 
 	// synthetic_model_c (memory): 1 helped, 2 hurt (hurt rate 66.7% > 25%) -> does NOT transfer.
-	for i, d := range []float64{-3.0, 4.0, 5.0} {
+	for i, g := range []float64{0.030, -0.040, -0.050} {
 		if _, err := store.RecordScorerOutcome(ctx, fModelCRegress.FindingID, advisefeedback.ScorerContext{
 			ScorerUID: "scorer-1", WorkerUID: "worker-1",
 			SessionID: "sess-x", AttemptID: "c", GenerationID: int64(40 + i),
-			ReceiptID: fmt.Sprintf("rcpt-c-%d", i), ParityPassed: true, DeltaPct: d,
+			ReceiptID: fmt.Sprintf("rcpt-c-%d", i), ParityPassed: true, Gain: g,
 		}); err != nil {
 			t.Fatalf("model_c outcome %d: %v", i, err)
 		}
 	}
 
 	// Verify StatsForModel isolates rule x model x kernel_class cleanly.
-	aMem := store.StatsForModel(advisefeedback.RuleMemoryUncoalescedLoad, "synthetic_model_a", "gpu_arch_a", "memory")
-	if len(aMem) != 1 || aMem[0].ActedOn != 4 || aMem[0].Helped != 3 || aMem[0].PendingCount != 1 || aMem[0].MedianVerifiedGainPct != -6.0 {
+	aMem := store.StatsForModel(testRuleMem, "synthetic_model_a", "gpu_arch_a", "memory")
+	if len(aMem) != 1 || aMem[0].ActedOn != 4 || aMem[0].Evaluated != 4 || aMem[0].Helped != 3 || aMem[0].PendingCount != 1 || aMem[0].MedianVerifiedGain != 0.060 {
 		t.Fatalf("unexpected model_a/memory stats: %+v", aMem)
 	}
-	aRouter := store.StatsForModel(advisefeedback.RuleMemoryUncoalescedLoad, "synthetic_model_a", "gpu_arch_a", "router")
+	aRouter := store.StatsForModel(testRuleMem, "synthetic_model_a", "gpu_arch_a", "router")
 	if len(aRouter) != 1 || aRouter[0].ActedOn != 1 || aRouter[0].Hurt != 1 {
 		t.Fatalf("unexpected model_a/router stats: %+v", aRouter)
 	}
-	bMem := store.StatsForModel(advisefeedback.RuleMemoryUncoalescedLoad, "synthetic_model_b", "gpu_arch_a", "memory")
-	if len(bMem) != 1 || bMem[0].ActedOn != 3 || bMem[0].Helped != 2 || bMem[0].MedianVerifiedGainPct != -4.5 {
+	bMem := store.StatsForModel(testRuleMem, "synthetic_model_b", "gpu_arch_a", "memory")
+	if len(bMem) != 1 || bMem[0].ActedOn != 3 || bMem[0].Helped != 2 || math.Abs(bMem[0].MedianVerifiedGain-0.045) > 1e-12 {
 		t.Fatalf("unexpected model_b/memory stats: %+v", bMem)
 	}
 
@@ -888,7 +968,7 @@ func TestRuleModelKernelClassKeyingAndTransferMatrix(t *testing.T) {
 	}
 
 	// Verify TransferMatrix compares all three models accurately.
-	tm := store.TransferMatrix(advisefeedback.RuleMemoryUncoalescedLoad)
+	tm := store.TransferMatrix(testRuleMem)
 	wantModels := []string{"synthetic_model_a", "synthetic_model_b", "synthetic_model_c"}
 	if !reflect.DeepEqual(tm.Models, wantModels) {
 		t.Fatalf("TransferMatrix.Models = %v, want %v", tm.Models, wantModels)
@@ -898,10 +978,10 @@ func TestRuleModelKernelClassKeyingAndTransferMatrix(t *testing.T) {
 	}
 	aAgg := tm.ByModel["synthetic_model_a"]
 	bAgg := tm.ByModel["synthetic_model_b"]
-	if aAgg.ActedOn != 5 || aAgg.Helped != 3 || aAgg.Hurt != 1 || aAgg.PendingCount != 1 || aAgg.MedianVerifiedGainPct != -6.0 {
+	if aAgg.ActedOn != 5 || aAgg.Evaluated != 5 || aAgg.Helped != 3 || aAgg.Hurt != 1 || aAgg.PendingCount != 1 || aAgg.MedianVerifiedGain != 0.060 {
 		t.Fatalf("model_a ByModel = %+v", aAgg)
 	}
-	if bAgg.ActedOn != 3 || bAgg.Helped != 2 || bAgg.MedianVerifiedGainPct != -4.5 {
+	if bAgg.ActedOn != 3 || bAgg.Evaluated != 3 || bAgg.Helped != 2 || math.Abs(bAgg.MedianVerifiedGain-0.045) > 1e-12 {
 		t.Fatalf("model_b ByModel = %+v", bAgg)
 	}
 	if len(tm.Pairs) != 3 {
@@ -931,17 +1011,17 @@ func TestSinkFuncAndErrorPropagation(t *testing.T) {
 		}
 		return nil
 	})
-	store := advisefeedback.NewStore(sinkFn)
+	store := advisefeedback.NewStore(sinkFn, advisefeedback.WithRules(syntheticRuleCatalog()...))
 
 	f, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleAllocStagingMemcpy, Device: "gpu_arch_a", Kernel: "synthetic_k",
+		RuleID: testRuleAlloc, Device: "gpu_arch_a", Kernel: "synthetic_k",
 		SourceLoc: "k.cu:1", CaptureDigest: "cap-sink",
 	})
 	if err != nil {
 		t.Fatalf("SurfaceFinding via SinkFunc: %v", err)
 	}
 	if _, err := store.RecordScorerOutcome(ctx, f.FindingID, advisefeedback.ScorerContext{
-		ScorerUID: "s1", WorkerUID: "w1", ReceiptID: "r1", ParityPassed: true, DeltaPct: -5.0,
+		ScorerUID: "s1", WorkerUID: "w1", ReceiptID: "r1", ParityPassed: true, Gain: 0.05,
 	}); err != nil {
 		t.Fatalf("RecordScorerOutcome via SinkFunc: %v", err)
 	}
@@ -961,7 +1041,7 @@ func TestSinkFuncAndErrorPropagation(t *testing.T) {
 	errSink.err = sentinel
 	errStore := advisefeedback.NewStore(errSink)
 	if _, err := errStore.SurfaceFinding(ctx, advisefeedback.Finding{
-		RuleID: advisefeedback.RuleAllocStagingMemcpy, Device: "gpu_arch_a", Kernel: "k", CaptureDigest: "cap-err",
+		RuleID: testRuleAlloc, Device: "gpu_arch_a", Kernel: "k", CaptureDigest: "cap-err",
 	}); !errors.Is(err, sentinel) {
 		t.Fatalf("SurfaceFinding sink err = %v, want %v", err, sentinel)
 	}
@@ -969,7 +1049,7 @@ func TestSinkFuncAndErrorPropagation(t *testing.T) {
 
 func TestStoreConcurrentRaceSafety(t *testing.T) {
 	sink := newMemorySink()
-	store := advisefeedback.NewStore(sink)
+	store := advisefeedback.NewStore(sink, advisefeedback.WithRules(syntheticRuleCatalog()...))
 	ctx := context.Background()
 
 	const workers = 8
@@ -981,7 +1061,7 @@ func TestStoreConcurrentRaceSafety(t *testing.T) {
 			defer wg.Done()
 			model := fmt.Sprintf("synthetic_model_%d", w%3)
 			f, err := store.SurfaceFinding(ctx, advisefeedback.Finding{
-				RuleID:        advisefeedback.RuleMemoryUncoalescedLoad,
+				RuleID:        testRuleMem,
 				Model:         model,
 				Device:        "gpu_arch_a",
 				Kernel:        fmt.Sprintf("synthetic_kernel_%d", w),
@@ -989,10 +1069,20 @@ func TestStoreConcurrentRaceSafety(t *testing.T) {
 				SourceLoc:     fmt.Sprintf("k.cu:%d", w),
 				CaptureDigest: "cap-race",
 				GenerationID:  int64(w + 1),
+				Metrics:       map[string]float64{"p50_ms": float64(w + 1)},
+				Thresholds:    map[string]float64{"p50_ms": 5.0},
 			})
 			if err != nil {
 				t.Errorf("worker %d SurfaceFinding: %v", w, err)
 				return
+			}
+			// Mutate returned maps to prove complete isolation under -race.
+			f.Metrics["p50_ms"] = 999
+			f.Thresholds["p50_ms"] = 999
+
+			if gf, ok := store.GetFinding(f.FindingID); ok {
+				gf.Metrics["p50_ms"] = 888
+				gf.Thresholds["p50_ms"] = 888
 			}
 			if _, err := store.RecordPendingOutcome(ctx, advisefeedback.PendingOutcomeInput{
 				FindingID: f.FindingID, SessionID: "sess-race", AttemptID: fmt.Sprintf("att-%d", w),
@@ -1007,7 +1097,7 @@ func TestStoreConcurrentRaceSafety(t *testing.T) {
 			}, advisefeedback.ScorerOutcomeInput{
 				FindingID: f.FindingID, Model: model, SessionID: "sess-race", AttemptID: fmt.Sprintf("att-%d", w),
 				GenerationID: int64(w + 1), ReceiptID: fmt.Sprintf("rcpt-s-%d", w),
-				ParityPassed: true, DeltaPct: -4.0 - float64(w%3),
+				ParityPassed: true, Gain: 0.04 + 0.01*float64(w%3),
 			}); err != nil {
 				t.Errorf("worker %d RecordScorerOutcomeWithInput: %v", w, err)
 				return
@@ -1020,11 +1110,11 @@ func TestStoreConcurrentRaceSafety(t *testing.T) {
 				return
 			}
 			_ = store.Rules()
-			_ = store.Stats(advisefeedback.RuleMemoryUncoalescedLoad, "gpu_arch_a")
-			_ = store.StatsForModel(advisefeedback.RuleMemoryUncoalescedLoad, model, "gpu_arch_a", "memory")
-			_ = store.PendingOutcomes(advisefeedback.RuleMemoryUncoalescedLoad, model)
+			_ = store.Stats(testRuleMem, "gpu_arch_a")
+			_ = store.StatsForModel(testRuleMem, model, "gpu_arch_a", "memory")
+			_ = store.PendingOutcomes(testRuleMem, model)
 			_ = store.RankedFindingsForModel("cap-race", 0, model, "gpu_arch_a")
-			_ = store.TransferMatrix(advisefeedback.RuleMemoryUncoalescedLoad)
+			_ = store.TransferMatrix(testRuleMem)
 			_ = store.ReviewQueue()
 			_ = store.AdviceThatWorkedForModel("", model, "gpu_arch_a")
 			if _, err := store.ExportFeedbackJSONL(); err != nil {
@@ -1037,7 +1127,7 @@ func TestStoreConcurrentRaceSafety(t *testing.T) {
 	if got := len(store.PendingOutcomes("", "")); got != 0 {
 		t.Fatalf("expected 0 unresolved pending outcomes after promotion, got %d", got)
 	}
-	tm := store.TransferMatrix(advisefeedback.RuleMemoryUncoalescedLoad)
+	tm := store.TransferMatrix(testRuleMem)
 	if len(tm.Models) != 3 {
 		t.Fatalf("expected 3 models in TransferMatrix, got %v", tm.Models)
 	}

@@ -23,15 +23,6 @@ const (
 	TableFeedback = "advise_feedback"
 )
 
-// Stable built-in rule identifiers.
-const (
-	RuleMemoryUncoalescedLoad = "memory.uncoalesced_load"
-	RuleLaunchGraphBreakable  = "launch.graph_breakable"
-	RuleAllocStagingMemcpy    = "alloc.staging_memcpy"
-	RulePDLPostWaitBarrier    = "pdl.post_wait_barrier"
-	RuleRouterBF16EarlyCast   = "router.bf16_early_cast"
-)
-
 // Sink receives normalized advise rows for external persistence (for example,
 // into nvidia/x/obs/tracedb or another SQL/telemetry backend).
 type Sink interface {
@@ -76,12 +67,15 @@ const (
 )
 
 const (
-	DefaultNoiseThresholdPct   = 1.5
+	// DefaultNoiseThreshold is the default minimum fractional speedup (0.02 = 2%)
+	// required to classify an outcome as helped or hurt rather than no_effect.
+	DefaultNoiseThreshold      = 0.02
 	DefaultMaxHurtRate         = 0.25
 	DefaultMinHurtSample       = 3
 	DefaultMaxCorrectionRate   = 0.20
 	DefaultMinCorrectionSample = 2
 	DefaultExplorationMinActed = 3
+	defaultPriorExpectedGain   = DefaultNoiseThreshold
 	wilsonZ95                  = 1.959963984540054 // 95% confidence z-score
 )
 
@@ -95,8 +89,15 @@ var (
 	// ErrMissingReceipt rejects outcomes without an auditable receipt link.
 	ErrMissingReceipt = errors.New("advise: receipt_id is required to audit scorer outcomes")
 
+	// ErrInvalidGain rejects non-finite (NaN or ±Inf) gain or noise threshold values.
+	ErrInvalidGain = errors.New("advise: gain and noise threshold must be finite numbers")
+
 	// ErrFindingNotFound indicates a referenced finding_id does not exist.
 	ErrFindingNotFound = errors.New("advise: finding not found")
+
+	// ErrRuleIDMismatch rejects feedback whose explicit rule_id disagrees with
+	// the referenced finding's rule_id.
+	ErrRuleIDMismatch = errors.New("advise: rule_id does not match referenced finding")
 
 	// ErrInvalidFeedbackKind indicates an unknown advise feedback kind.
 	ErrInvalidFeedbackKind = errors.New("advise: invalid feedback kind (must be correction, suggestion, or confusing)")
@@ -134,9 +135,9 @@ func (e Evidence) Valid() bool {
 	}
 }
 
-// RuleDefinition describes a versioned advise rule in the catalog.
-// Rules are never automatically mutated by feedback; rule changes go through
-// reviewed commits.
+// RuleDefinition describes optional versioned rule metadata registered in a
+// [Store] via [WithRules]. Rules are never automatically mutated by feedback;
+// rule changes go through reviewed commits.
 type RuleDefinition struct {
 	RuleID          string             `json:"rule_id"`
 	Version         string             `json:"rule_version"`
@@ -147,75 +148,25 @@ type RuleDefinition struct {
 	Thresholds      map[string]float64 `json:"thresholds"`
 }
 
-// DefaultRules returns the built-in immutable rule catalog for GPU profiling captures.
-func DefaultRules() []RuleDefinition {
-	return []RuleDefinition{
-		{
-			RuleID:          RuleAllocStagingMemcpy,
-			Version:         "v1",
-			KernelClass:     "alloc",
-			DefaultSeverity: "high",
-			Title:           "Host-device staging memcpy on hot execution path",
-			Remedy:          "Eliminate per-step cudaMemcpy/staging buffers by reusing persistent device-resident arenas or pinned async rings.",
-			Thresholds:      map[string]float64{"staging_memcpy_count": 1},
-		},
-		{
-			RuleID:          RuleLaunchGraphBreakable,
-			Version:         "v1",
-			KernelClass:     "launch",
-			DefaultSeverity: "high",
-			Title:           "Excessive eager kernel launches breaking CUDA Graph capture",
-			Remedy:          "Hoist dynamic host synchronizations and shape checks out of the step loop so execution runs inside a single CUDA Graph.",
-			Thresholds:      map[string]float64{"eager_launch_ratio": 0.15},
-		},
-		{
-			RuleID:          RuleMemoryUncoalescedLoad,
-			Version:         "v1",
-			KernelClass:     "memory",
-			DefaultSeverity: "warn",
-			Title:           "Uncoalesced global memory loads or unmatched ops inflating step latency",
-			Remedy:          "Align thread-to-element strides to 128-byte sectors and vectorize 16-byte LDG.128 or TMA loads.",
-			Thresholds:      map[string]float64{"unmatched_ops": 1, "p50_ms": 5.0},
-		},
-		{
-			RuleID:          RulePDLPostWaitBarrier,
-			Version:         "v1",
-			KernelClass:     "sync",
-			DefaultSeverity: "warn",
-			Title:           "Programmatic Dependent Launch (PDL) post-wait barrier stall",
-			Remedy:          "Issue cudaTriggerProgrammaticLaunchCompletion immediately after dependent store and defer cudaGridDependencySynchronize past prologue loads.",
-			Thresholds:      map[string]float64{"p50_ms": 12.0},
-		},
-		{
-			RuleID:          RuleRouterBF16EarlyCast,
-			Version:         "v1",
-			KernelClass:     "router",
-			DefaultSeverity: "warn",
-			Title:           "Early BF16 cast in MoE router before top-k / softmax normalization",
-			Remedy:          "Keep router logits in FP32 through softmax/top-k and cast routing weights to BF16 only at dispatch writeback.",
-			Thresholds:      map[string]float64{"p50_ms": 8.0, "eager_launch_ratio": 0.25},
-		},
-	}
-}
-
-// ComputeFindingID computes the deterministic 16-hex-char finding identifier:
-// sha256(rule_id + "|" + kernel + "|" + source_loc + "|" + capture_digest)[:16].
+// ComputeFindingID computes the canonical deterministic 16-hex-char finding
+// identifier using NUL-byte separation to prevent delimiter injection:
+// sha256(rule_id + "\x00" + kernel + "\x00" + source_loc + "\x00" + capture_digest)[:16].
 func ComputeFindingID(ruleID, kernel, sourceLoc, captureDigest string) string {
-	key := ruleID + "|" + kernel + "|" + sourceLoc + "|" + captureDigest
+	key := ruleID + "\x00" + kernel + "\x00" + sourceLoc + "\x00" + captureDigest
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// ComputeFindingIDForModel computes the deterministic 16-hex-char finding identifier
-// keyed by model when model != "":
-//   - model != "": sha256(rule_id + "|" + model + "|" + kernel + "|" + source_loc + "|" + capture_digest)[:16]
+// ComputeFindingIDForModel computes the canonical deterministic 16-hex-char
+// finding identifier keyed by model when model != "":
+//   - model != "": sha256(rule_id + "\x00" + model + "\x00" + kernel + "\x00" + source_loc + "\x00" + capture_digest)[:16]
 //   - model == "": ComputeFindingID(rule_id, kernel, source_loc, capture_digest)
 func ComputeFindingIDForModel(ruleID, model, kernel, sourceLoc, captureDigest string) string {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return ComputeFindingID(ruleID, kernel, sourceLoc, captureDigest)
 	}
-	key := ruleID + "|" + model + "|" + kernel + "|" + sourceLoc + "|" + captureDigest
+	key := ruleID + "\x00" + model + "\x00" + kernel + "\x00" + sourceLoc + "\x00" + captureDigest
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])[:16]
 }
@@ -248,36 +199,36 @@ type Finding struct {
 // ScorerContext carries trusted scorer-only measurement context for an attempt
 // acting on a finding.
 type ScorerContext struct {
-	ScorerUID         string  `json:"scorer_uid"`
-	WorkerUID         string  `json:"worker_uid"`
-	Actor             string  `json:"actor,omitempty"`
-	SelfReported      bool    `json:"self_reported,omitempty"`
-	Model             string  `json:"model,omitempty"`
-	SessionID         string  `json:"session_id"`
-	AttemptID         string  `json:"attempt_id"`
-	GenerationID      int64   `json:"generation_id"`
-	ReceiptID         string  `json:"receipt_id"`
-	ParityPassed      bool    `json:"parity_passed"`
-	CompileFailed     bool    `json:"compile_failed,omitempty"`
-	DeltaPct          float64 `json:"delta_pct"`           // Latency delta %: negative = speedup (helped), positive = regression (hurt).
-	NoiseThresholdPct float64 `json:"noise_threshold_pct"` // Defaults to DefaultNoiseThresholdPct (1.5%).
+	ScorerUID      string  `json:"scorer_uid"`
+	WorkerUID      string  `json:"worker_uid"`
+	Actor          string  `json:"actor,omitempty"`
+	SelfReported   bool    `json:"self_reported,omitempty"`
+	Model          string  `json:"model,omitempty"`
+	SessionID      string  `json:"session_id"`
+	AttemptID      string  `json:"attempt_id"`
+	GenerationID   int64   `json:"generation_id"`
+	ReceiptID      string  `json:"receipt_id"`
+	ParityPassed   bool    `json:"parity_passed"`
+	CompileFailed  bool    `json:"compile_failed,omitempty"`
+	Gain           float64 `json:"gain"`                      // Positive fractional speedup: (baseline - candidate) / baseline; positive = speedup (helped), negative = regression (hurt).
+	NoiseThreshold float64 `json:"noise_threshold,omitempty"` // Fractional noise threshold; defaults to DefaultNoiseThreshold (0.02).
 }
 
 // ScorerOutcomeInput carries external-scorer verdict inputs for resolving a
 // pending outcome or recording a new verified outcome for a finding.
 type ScorerOutcomeInput struct {
-	FindingID         string  `json:"finding_id"`
-	Model             string  `json:"model"`
-	Device            string  `json:"device,omitempty"`
-	KernelClass       string  `json:"kernel_class,omitempty"`
-	SessionID         string  `json:"session_id"`
-	AttemptID         string  `json:"attempt_id"`
-	GenerationID      int64   `json:"generation_id"`
-	ReceiptID         string  `json:"receipt_id"`
-	ParityPassed      bool    `json:"parity_passed"`
-	CompileFailed     bool    `json:"compile_failed,omitempty"`
-	DeltaPct          float64 `json:"delta_pct"`
-	NoiseThresholdPct float64 `json:"noise_threshold_pct,omitempty"`
+	FindingID      string  `json:"finding_id"`
+	Model          string  `json:"model"`
+	Device         string  `json:"device,omitempty"`
+	KernelClass    string  `json:"kernel_class,omitempty"`
+	SessionID      string  `json:"session_id"`
+	AttemptID      string  `json:"attempt_id"`
+	GenerationID   int64   `json:"generation_id"`
+	ReceiptID      string  `json:"receipt_id"`
+	ParityPassed   bool    `json:"parity_passed"`
+	CompileFailed  bool    `json:"compile_failed,omitempty"`
+	Gain           float64 `json:"gain"`                      // Positive fractional speedup: (baseline - candidate) / baseline.
+	NoiseThreshold float64 `json:"noise_threshold,omitempty"` // Fractional noise threshold; defaults to DefaultNoiseThreshold (0.02).
 }
 
 // PendingOutcomeInput records an attempt that declared acts_on before editing,
@@ -310,7 +261,7 @@ type Outcome struct {
 	GenerationID int64     `json:"generation_id"`
 	ReceiptID    string    `json:"receipt_id"`
 	Verdict      Verdict   `json:"verdict"`
-	GainPct      float64   `json:"gain_pct"`
+	Gain         float64   `json:"gain"` // Positive fractional speedup: (baseline - candidate) / baseline.
 	ParityPassed bool      `json:"parity_passed"`
 	ScorerUID    string    `json:"scorer_uid"`
 	RecordedAt   time.Time `json:"recorded_at"`
@@ -347,50 +298,55 @@ type Feedback struct {
 // corrections, Wilson LCB, and review status per
 // (rule_id, rule_version, model, device, kernel_class).
 type RuleStats struct {
-	RuleID                string   `json:"rule_id"`
-	RuleVersion           string   `json:"rule_version"`
-	Model                 string   `json:"model"`
-	Device                string   `json:"device"`
-	KernelClass           string   `json:"kernel_class"`
-	Surfaced              int      `json:"surfaced"`
-	ActedOn               int      `json:"acted_on"`
-	PendingCount          int      `json:"pending_count"`
-	Helped                int      `json:"helped"`
-	NoEffect              int      `json:"no_effect"`
-	Hurt                  int      `json:"hurt"`
-	Invalid               int      `json:"invalid"`
-	CorrectionCount       int      `json:"correction_count"`
-	SuggestionCount       int      `json:"suggestion_count"`
-	ConfusingCount        int      `json:"confusing_count"`
-	MedianVerifiedGainPct float64  `json:"median_verified_gain_pct"`
-	HelpRate              float64  `json:"help_rate"`
-	HurtRate              float64  `json:"hurt_rate"`
-	CorrectionRate        float64  `json:"correction_rate"`
-	WilsonLCB             float64  `json:"wilson_lcb"`
-	ExplorationPrior      float64  `json:"exploration_prior"`
-	RankScore             float64  `json:"rank_score"`
-	FlaggedForReview      bool     `json:"flagged_for_review"`
-	ReviewReasons         []string `json:"review_reasons,omitempty"`
-	TrackRecord           string   `json:"track_record"`
+	RuleID             string   `json:"rule_id"`
+	RuleVersion        string   `json:"rule_version"`
+	Model              string   `json:"model"`
+	Device             string   `json:"device"`
+	KernelClass        string   `json:"kernel_class"`
+	Surfaced           int      `json:"surfaced"`
+	ActedOn            int      `json:"acted_on"`  // Helped + NoEffect + Hurt + Invalid (excludes Pending)
+	Evaluated          int      `json:"evaluated"` // Helped + NoEffect + Hurt (valid evaluated outcomes; WilsonLCB denominator)
+	PendingCount       int      `json:"pending_count"`
+	Helped             int      `json:"helped"`
+	NoEffect           int      `json:"no_effect"`
+	Hurt               int      `json:"hurt"`
+	Invalid            int      `json:"invalid"`
+	CorrectionCount    int      `json:"correction_count"`
+	SuggestionCount    int      `json:"suggestion_count"`
+	ConfusingCount     int      `json:"confusing_count"`
+	MedianVerifiedGain float64  `json:"median_verified_gain"` // Positive fractional speedup across Helped outcomes.
+	HelpRate           float64  `json:"help_rate"`            // Helped / Evaluated when Evaluated > 0.
+	HurtRate           float64  `json:"hurt_rate"`            // Hurt / Evaluated when Evaluated > 0.
+	CorrectionRate     float64  `json:"correction_rate"`
+	WilsonLCB          float64  `json:"wilson_lcb"` // WilsonLCB(Helped, Evaluated).
+	ExplorationPrior   float64  `json:"exploration_prior"`
+	RankScore          float64  `json:"rank_score"`
+	FlaggedForReview   bool     `json:"flagged_for_review"`
+	ReviewReasons      []string `json:"review_reasons,omitempty"`
+	TrackRecord        string   `json:"track_record"`
 }
 
 // ModelTransferEntry summarizes scorer-verified rule effectiveness for one
-// (model, device, kernel_class) slice in a cross-model transfer matrix.
+// (rule_id, rule_version, model, device, kernel_class) slice (or per-model
+// aggregate in [TransferMatrixReport.ByModel]).
 type ModelTransferEntry struct {
-	Model                 string  `json:"model"`
-	Device                string  `json:"device"`
-	KernelClass           string  `json:"kernel_class"`
-	Surfaced              int     `json:"surfaced"`
-	ActedOn               int     `json:"acted_on"`
-	PendingCount          int     `json:"pending_count"`
-	Helped                int     `json:"helped"`
-	NoEffect              int     `json:"no_effect"`
-	Hurt                  int     `json:"hurt"`
-	Invalid               int     `json:"invalid"`
-	HelpRate              float64 `json:"help_rate"`
-	HurtRate              float64 `json:"hurt_rate"`
-	WilsonLCB             float64 `json:"wilson_lcb"`
-	MedianVerifiedGainPct float64 `json:"median_verified_gain_pct"`
+	RuleID             string  `json:"rule_id,omitempty"`
+	RuleVersion        string  `json:"rule_version,omitempty"`
+	Model              string  `json:"model"`
+	Device             string  `json:"device"`
+	KernelClass        string  `json:"kernel_class"`
+	Surfaced           int     `json:"surfaced"`
+	ActedOn            int     `json:"acted_on"`
+	Evaluated          int     `json:"evaluated"`
+	PendingCount       int     `json:"pending_count"`
+	Helped             int     `json:"helped"`
+	NoEffect           int     `json:"no_effect"`
+	Hurt               int     `json:"hurt"`
+	Invalid            int     `json:"invalid"`
+	HelpRate           float64 `json:"help_rate"`
+	HurtRate           float64 `json:"hurt_rate"`
+	WilsonLCB          float64 `json:"wilson_lcb"`
+	MedianVerifiedGain float64 `json:"median_verified_gain"`
 }
 
 // ModelTransferPair compares verified effectiveness of a rule between two models
@@ -436,29 +392,30 @@ type ReviewItem struct {
 	SampleNotes   []string   `json:"sample_notes,omitempty"`
 }
 
-// WorkedAdvice summarizes verified helped advice for a specific kernel and device
-// ("advice that worked" view).
+// WorkedAdvice summarizes verified helped advice for a specific kernel, model,
+// and device ("advice that worked" view).
 type WorkedAdvice struct {
-	FindingID     string   `json:"finding_id"`
-	RuleID        string   `json:"rule_id"`
-	RuleVersion   string   `json:"rule_version"`
-	Model         string   `json:"model"`
-	Device        string   `json:"device"`
-	Kernel        string   `json:"kernel"`
-	KernelClass   string   `json:"kernel_class"`
-	SourceLoc     string   `json:"source_loc"`
-	Summary       string   `json:"summary"`
-	Remedy        string   `json:"remedy,omitempty"`
-	HelpedCount   int      `json:"helped_count"`
-	ActedOnCount  int      `json:"acted_on_count"`
-	MedianGainPct float64  `json:"median_gain_pct"`
-	ReceiptIDs    []string `json:"receipt_ids"`
-	TrackRecord   string   `json:"track_record"`
+	FindingID      string   `json:"finding_id"`
+	RuleID         string   `json:"rule_id"`
+	RuleVersion    string   `json:"rule_version"`
+	Model          string   `json:"model"`
+	Device         string   `json:"device"`
+	Kernel         string   `json:"kernel"`
+	KernelClass    string   `json:"kernel_class"`
+	SourceLoc      string   `json:"source_loc"`
+	Summary        string   `json:"summary"`
+	Remedy         string   `json:"remedy,omitempty"`
+	HelpedCount    int      `json:"helped_count"`
+	EvaluatedCount int      `json:"evaluated_count"`
+	ActedOnCount   int      `json:"acted_on_count"`
+	MedianGain     float64  `json:"median_gain"`
+	ReceiptIDs     []string `json:"receipt_ids"`
+	TrackRecord    string   `json:"track_record"`
 }
 
 // StoreConfig tunes review thresholds and exploration prior behavior.
 type StoreConfig struct {
-	NoiseThresholdPct   float64
+	NoiseThreshold      float64
 	MaxHurtRate         float64
 	MinHurtSample       int
 	MaxCorrectionRate   float64
@@ -468,7 +425,7 @@ type StoreConfig struct {
 
 func defaultStoreConfig() StoreConfig {
 	return StoreConfig{
-		NoiseThresholdPct:   DefaultNoiseThresholdPct,
+		NoiseThreshold:      DefaultNoiseThreshold,
 		MaxHurtRate:         DefaultMaxHurtRate,
 		MinHurtSample:       DefaultMinHurtSample,
 		MaxCorrectionRate:   DefaultMaxCorrectionRate,
@@ -483,16 +440,16 @@ type StoreOption func(*Store)
 // WithConfig overrides review and ranking thresholds.
 func WithConfig(cfg StoreConfig) StoreOption {
 	return func(s *Store) {
-		if cfg.NoiseThresholdPct > 0 {
-			s.cfg.NoiseThresholdPct = cfg.NoiseThresholdPct
+		if isFinitePositive(cfg.NoiseThreshold) {
+			s.cfg.NoiseThreshold = cfg.NoiseThreshold
 		}
-		if cfg.MaxHurtRate > 0 {
+		if isFinitePositive(cfg.MaxHurtRate) {
 			s.cfg.MaxHurtRate = cfg.MaxHurtRate
 		}
 		if cfg.MinHurtSample > 0 {
 			s.cfg.MinHurtSample = cfg.MinHurtSample
 		}
-		if cfg.MaxCorrectionRate > 0 {
+		if isFinitePositive(cfg.MaxCorrectionRate) {
 			s.cfg.MaxCorrectionRate = cfg.MaxCorrectionRate
 		}
 		if cfg.MinCorrectionSample > 0 {
@@ -504,8 +461,8 @@ func WithConfig(cfg StoreConfig) StoreOption {
 	}
 }
 
-// WithRules registers additional or custom versioned rules in the immutable
-// catalog at [Store] construction time. Rules cannot be mutated afterward.
+// WithRules registers versioned rule metadata in the immutable catalog at
+// [Store] construction time. Rules cannot be mutated afterward.
 func WithRules(rules ...RuleDefinition) StoreOption {
 	return func(s *Store) {
 		for _, r := range rules {
@@ -544,18 +501,15 @@ type Store struct {
 	seq      atomic.Int64
 }
 
-// NewStore creates a new advise [Store] optionally synced into sink
+// NewStore creates a new generic advise [Store] optionally synced into sink
 // ([TableFindings], [TableOutcomes], [TableFeedback]). Passing sink == nil runs
-// purely in memory.
+// purely in memory. Domain-specific rules are not hardcoded; register optional
+// rule metadata with [WithRules].
 func NewStore(sink Sink, opts ...StoreOption) *Store {
-	rules := make(map[string]RuleDefinition)
-	for _, r := range DefaultRules() {
-		rules[r.RuleID] = r
-	}
 	s := &Store{
 		sink:     sink,
 		cfg:      defaultStoreConfig(),
-		rules:    rules,
+		rules:    make(map[string]RuleDefinition),
 		findings: make(map[string]Finding),
 	}
 	for _, opt := range opts {
@@ -566,7 +520,7 @@ func NewStore(sink Sink, opts ...StoreOption) *Store {
 	return s
 }
 
-// Rules returns a sorted snapshot copy of the immutable rule catalog.
+// Rules returns a sorted snapshot copy of the immutable rule metadata catalog.
 func (s *Store) Rules() []RuleDefinition {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -580,9 +534,23 @@ func (s *Store) Rules() []RuleDefinition {
 	return out
 }
 
+// GetFinding returns a deep-cloned, stats-enriched copy of the finding with
+// findingID, or (Finding{}, false) if not found.
+func (s *Store) GetFinding(findingID string) (Finding, bool) {
+	findingID = strings.TrimSpace(findingID)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	f, ok := s.findings[findingID]
+	if !ok {
+		return Finding{}, false
+	}
+	return s.enrichFindingLocked(f), true
+}
+
 // SurfaceFinding records a finding with its deterministic finding_id, attaches
 // current rule stats and pending corrections, and syncs it to [TableFindings]
-// when a [Sink] is configured.
+// when a [Sink] is configured. If syncing to the configured [Sink] fails, no
+// in-memory state is mutated.
 func (s *Store) SurfaceFinding(ctx context.Context, f Finding) (Finding, error) {
 	f.RuleID = strings.TrimSpace(f.RuleID)
 	if f.RuleID == "" {
@@ -623,12 +591,7 @@ func (s *Store) SurfaceFinding(ctx context.Context, f Finding) (Finding, error) 
 	f.FindingID = ComputeFindingIDForModel(f.RuleID, f.Model, f.Kernel, f.SourceLoc, f.CaptureDigest)
 	f.Metrics = cloneFloatMap(f.Metrics)
 	f.Thresholds = cloneFloatMap(f.Thresholds)
-
-	s.mu.Lock()
-	s.findings[f.FindingID] = f
-	s.surfaced = append(s.surfaced, f)
-	enriched := s.enrichFindingLocked(f)
-	s.mu.Unlock()
+	f.Stats = nil
 
 	if s.sink != nil {
 		metricsJSON, err := json.Marshal(f.Metrics)
@@ -660,154 +623,22 @@ func (s *Store) SurfaceFinding(ctx context.Context, f Finding) (Finding, error) 
 			return Finding{}, fmt.Errorf("advise: ingest finding: %w", err)
 		}
 	}
+
+	s.mu.Lock()
+	s.findings[f.FindingID] = cloneFinding(f)
+	s.surfaced = append(s.surfaced, cloneFinding(f))
+	enriched := s.enrichFindingLocked(f)
+	s.mu.Unlock()
+
 	return enriched, nil
 }
 
-// AnalyzeCompare inspects capture comparison metrics against built-in rule
-// thresholds, surfaces matching findings into the store and optional [Sink],
-// and returns them ranked by Wilson LCB + exploration prior.
-func (s *Store) AnalyzeCompare(
-	ctx context.Context,
-	device, captureDigest string,
-	stagingMemcpyCount int,
-	eagerLaunchRatio float64,
-	unmatchedOps int,
-	p50Ms float64,
-) ([]Finding, error) {
-	return s.AnalyzeCompareForModel(ctx, "", device, captureDigest, stagingMemcpyCount, eagerLaunchRatio, unmatchedOps, p50Ms)
-}
-
-// AnalyzeCompareForModel inspects capture comparison metrics for a caller-supplied
-// model and device against built-in rule thresholds, surfaces matching findings
-// keyed by (rule_id, rule_version, model, device, kernel_class), and returns
-// them ranked by Wilson LCB + exploration prior.
-func (s *Store) AnalyzeCompareForModel(
-	ctx context.Context,
-	model, device, captureDigest string,
-	stagingMemcpyCount int,
-	eagerLaunchRatio float64,
-	unmatchedOps int,
-	p50Ms float64,
-) ([]Finding, error) {
-	model = strings.TrimSpace(model)
-	device = strings.TrimSpace(device)
-	if device == "" {
-		device = "unknown"
-	}
-	var candidates []Finding
-
-	if stagingMemcpyCount >= 1 {
-		def := s.rules[RuleAllocStagingMemcpy]
-		candidates = append(candidates, Finding{
-			RuleID:        def.RuleID,
-			RuleVersion:   def.Version,
-			Model:         model,
-			Device:        device,
-			Kernel:        "step_staging_memcpy",
-			KernelClass:   def.KernelClass,
-			SourceLoc:     "runtime:staging_memcpy",
-			CaptureDigest: captureDigest,
-			Severity:      def.DefaultSeverity,
-			Summary:       fmt.Sprintf("Detected %d host-device staging memcpy calls on hot execution path (threshold >= 1)", stagingMemcpyCount),
-			Remedy:        def.Remedy,
-			Metrics:       map[string]float64{"staging_memcpy_count": float64(stagingMemcpyCount), "p50_ms": p50Ms},
-			Thresholds:    cloneFloatMap(def.Thresholds),
-		})
-	}
-
-	if eagerLaunchRatio >= 0.15 {
-		def := s.rules[RuleLaunchGraphBreakable]
-		candidates = append(candidates, Finding{
-			RuleID:        def.RuleID,
-			RuleVersion:   def.Version,
-			Model:         model,
-			Device:        device,
-			Kernel:        "eager_launch_loop",
-			KernelClass:   def.KernelClass,
-			SourceLoc:     "runtime:eager_launch",
-			CaptureDigest: captureDigest,
-			Severity:      def.DefaultSeverity,
-			Summary:       fmt.Sprintf("Eager launch ratio %.1f%% exceeds CUDA Graph capture threshold (15.0%%)", eagerLaunchRatio*100),
-			Remedy:        def.Remedy,
-			Metrics:       map[string]float64{"eager_launch_ratio": eagerLaunchRatio, "p50_ms": p50Ms},
-			Thresholds:    cloneFloatMap(def.Thresholds),
-		})
-	}
-
-	if unmatchedOps >= 1 && p50Ms >= 5.0 {
-		def := s.rules[RuleMemoryUncoalescedLoad]
-		candidates = append(candidates, Finding{
-			RuleID:        def.RuleID,
-			RuleVersion:   def.Version,
-			Model:         model,
-			Device:        device,
-			Kernel:        "uncoalesced_memory_load",
-			KernelClass:   def.KernelClass,
-			SourceLoc:     "kernel:memory_load",
-			CaptureDigest: captureDigest,
-			Severity:      def.DefaultSeverity,
-			Summary:       fmt.Sprintf("%d unmatched ops with p50=%.2fms suggest uncoalesced global memory loads", unmatchedOps, p50Ms),
-			Remedy:        def.Remedy,
-			Metrics:       map[string]float64{"unmatched_ops": float64(unmatchedOps), "p50_ms": p50Ms},
-			Thresholds:    cloneFloatMap(def.Thresholds),
-		})
-	}
-
-	if p50Ms >= 12.0 {
-		def := s.rules[RulePDLPostWaitBarrier]
-		candidates = append(candidates, Finding{
-			RuleID:        def.RuleID,
-			RuleVersion:   def.Version,
-			Model:         model,
-			Device:        device,
-			Kernel:        "pdl_post_wait_sync",
-			KernelClass:   def.KernelClass,
-			SourceLoc:     "kernel:pdl_barrier",
-			CaptureDigest: captureDigest,
-			Severity:      def.DefaultSeverity,
-			Summary:       fmt.Sprintf("Elevated step p50=%.2fms indicates potential PDL post-wait barrier serialization", p50Ms),
-			Remedy:        def.Remedy,
-			Metrics:       map[string]float64{"p50_ms": p50Ms},
-			Thresholds:    cloneFloatMap(def.Thresholds),
-		})
-	}
-
-	if p50Ms >= 8.0 && eagerLaunchRatio >= 0.25 {
-		def := s.rules[RuleRouterBF16EarlyCast]
-		candidates = append(candidates, Finding{
-			RuleID:        def.RuleID,
-			RuleVersion:   def.Version,
-			Model:         model,
-			Device:        device,
-			Kernel:        "router_topk_bf16_cast",
-			KernelClass:   def.KernelClass,
-			SourceLoc:     "kernel:router_topk",
-			CaptureDigest: captureDigest,
-			Severity:      def.DefaultSeverity,
-			Summary:       fmt.Sprintf("MoE router path (p50=%.2fms, eager=%.1f%%) shows early BF16 cast overhead before top-k", p50Ms, eagerLaunchRatio*100),
-			Remedy:        def.Remedy,
-			Metrics:       map[string]float64{"p50_ms": p50Ms, "eager_launch_ratio": eagerLaunchRatio},
-			Thresholds:    cloneFloatMap(def.Thresholds),
-		})
-	}
-
-	surfaced := make([]Finding, 0, len(candidates))
-	for _, c := range candidates {
-		f, err := s.SurfaceFinding(ctx, c)
-		if err != nil {
-			return nil, err
-		}
-		surfaced = append(surfaced, f)
-	}
-	sortFindingsByRank(surfaced)
-	return surfaced, nil
-}
-
 // RecordPendingOutcome records a pre-edit acts_on outcome with [VerdictPending]
-// while awaiting a verified verdict from an external scorer.
+// while awaiting a verified verdict from an external scorer. If syncing to a
+// configured [Sink] fails, no in-memory state is mutated.
 //
 // Pending outcomes are never inferred and never counted toward Helped, NoEffect,
-// Hurt, Invalid, ActedOn, or Wilson LCB ranking until promoted by
+// Hurt, Invalid, ActedOn, Evaluated, or Wilson LCB ranking until promoted by
 // [Store.RecordScorerOutcome] or [Store.RecordScorerOutcomeWithInput].
 func (s *Store) RecordPendingOutcome(ctx context.Context, in PendingOutcomeInput) (Outcome, error) {
 	if !in.DeclaredBeforeEdit {
@@ -850,10 +681,14 @@ func (s *Store) RecordPendingOutcome(ctx context.Context, in PendingOutcomeInput
 		GenerationID: in.GenerationID,
 		ReceiptID:    strings.TrimSpace(in.ReceiptID),
 		Verdict:      VerdictPending,
-		GainPct:      0,
+		Gain:         0,
 		ParityPassed: false,
 		ScorerUID:    "",
 		RecordedAt:   now,
+	}
+
+	if err := s.ingestOutcome(ctx, out); err != nil {
+		return Outcome{}, err
 	}
 
 	s.mu.Lock()
@@ -870,9 +705,6 @@ func (s *Store) RecordPendingOutcome(ctx context.Context, in PendingOutcomeInput
 	}
 	s.mu.Unlock()
 
-	if err := s.ingestOutcome(ctx, out); err != nil {
-		return Outcome{}, err
-	}
 	return out, nil
 }
 
@@ -901,7 +733,7 @@ func (s *Store) PendingOutcomes(ruleID, model string) []Outcome {
 
 // RecordScorerOutcomeWithInput records a scorer-measured outcome using an
 // explicit [ScorerOutcomeInput] alongside the trusted [ScorerContext] identity.
-// It enforces the same anti-self-report and worker-UID checks as
+// It enforces the same anti-self-report, worker-UID, and finite-gain checks as
 // [Store.RecordScorerOutcome] and resolves any matching [VerdictPending] outcome.
 func (s *Store) RecordScorerOutcomeWithInput(ctx context.Context, sc ScorerContext, in ScorerOutcomeInput) (Outcome, error) {
 	merged := sc
@@ -922,18 +754,20 @@ func (s *Store) RecordScorerOutcomeWithInput(ctx context.Context, sc ScorerConte
 	}
 	merged.ParityPassed = in.ParityPassed
 	merged.CompileFailed = in.CompileFailed
-	merged.DeltaPct = in.DeltaPct
-	if in.NoiseThresholdPct > 0 {
-		merged.NoiseThresholdPct = in.NoiseThresholdPct
+	merged.Gain = in.Gain
+	if math.IsNaN(in.NoiseThreshold) || math.IsInf(in.NoiseThreshold, 0) || in.NoiseThreshold > 0 {
+		merged.NoiseThreshold = in.NoiseThreshold
 	}
 	return s.recordScorerOutcome(ctx, strings.TrimSpace(in.FindingID), merged, strings.TrimSpace(in.Device), strings.TrimSpace(in.KernelClass))
 }
 
 // RecordScorerOutcome records a scorer-measured attempt outcome for findingID.
-// Self-reported outcomes and outcomes executed under or attributed to the worker
-// UID are strictly rejected so only trusted scorer measurements feed statistics.
-// If a matching [VerdictPending] outcome exists for (finding_id, session_id,
-// attempt_id, generation_id), it is resolved in place so PendingCount drops by 1.
+// Self-reported outcomes, outcomes executed under or attributed to the worker
+// UID, and non-finite (NaN/±Inf) gains or noise thresholds are strictly rejected
+// so only valid trusted scorer measurements feed statistics. If a matching
+// [VerdictPending] outcome exists for (finding_id, session_id, attempt_id,
+// generation_id), it is resolved in place so PendingCount drops by 1. If syncing
+// to a configured [Sink] fails, no in-memory state is mutated.
 func (s *Store) RecordScorerOutcome(ctx context.Context, findingID string, sc ScorerContext) (Outcome, error) {
 	return s.recordScorerOutcome(ctx, strings.TrimSpace(findingID), sc, "", "")
 }
@@ -956,34 +790,60 @@ func (s *Store) recordScorerOutcome(ctx context.Context, findingID string, sc Sc
 	if strings.TrimSpace(sc.ReceiptID) == "" {
 		return Outcome{}, ErrMissingReceipt
 	}
+	if math.IsNaN(sc.Gain) || math.IsInf(sc.Gain, 0) {
+		return Outcome{}, fmt.Errorf("%w: gain=%v", ErrInvalidGain, sc.Gain)
+	}
+	if math.IsNaN(sc.NoiseThreshold) || math.IsInf(sc.NoiseThreshold, 0) {
+		return Outcome{}, fmt.Errorf("%w: noise_threshold=%v", ErrInvalidGain, sc.NoiseThreshold)
+	}
+
+	sessionID := strings.TrimSpace(sc.SessionID)
+	attemptID := strings.TrimSpace(sc.AttemptID)
 
 	s.mu.RLock()
 	finding, ok := s.findings[findingID]
+	var pendingPrev *Outcome
+	if ok {
+		for i := range s.outcomes {
+			if matchesPendingTuple(s.outcomes[i], finding.FindingID, sessionID, attemptID, sc.GenerationID) {
+				cp := s.outcomes[i]
+				pendingPrev = &cp
+				break
+			}
+		}
+	}
 	s.mu.RUnlock()
 	if !ok {
 		return Outcome{}, fmt.Errorf("%w: %s", ErrFindingNotFound, findingID)
 	}
 
-	noise := sc.NoiseThresholdPct
+	noise := sc.NoiseThreshold
 	if noise <= 0 {
-		noise = s.cfg.NoiseThresholdPct
+		noise = s.cfg.NoiseThreshold
 	}
-	verdict := ClassifyVerdict(sc.ParityPassed, sc.CompileFailed, sc.DeltaPct, noise)
+	verdict := ClassifyVerdict(sc.ParityPassed, sc.CompileFailed, sc.Gain, noise)
 
 	model := strings.TrimSpace(sc.Model)
 	if model == "" {
 		model = finding.Model
 	}
+	if model == "" && pendingPrev != nil {
+		model = pendingPrev.Model
+	}
 	device := deviceOverride
 	if device == "" {
 		device = finding.Device
+	}
+	if device == "" && pendingPrev != nil {
+		device = pendingPrev.Device
 	}
 	kernelClass := kernelClassOverride
 	if kernelClass == "" {
 		kernelClass = finding.KernelClass
 	}
-	sessionID := strings.TrimSpace(sc.SessionID)
-	attemptID := strings.TrimSpace(sc.AttemptID)
+	if kernelClass == "" && pendingPrev != nil {
+		kernelClass = pendingPrev.KernelClass
+	}
 
 	seq := s.seq.Add(1)
 	now := time.Now().UTC()
@@ -1000,10 +860,14 @@ func (s *Store) recordScorerOutcome(ctx context.Context, findingID string, sc Sc
 		GenerationID: sc.GenerationID,
 		ReceiptID:    strings.TrimSpace(sc.ReceiptID),
 		Verdict:      verdict,
-		GainPct:      sc.DeltaPct,
+		Gain:         sc.Gain,
 		ParityPassed: sc.ParityPassed,
 		ScorerUID:    scorerUID,
 		RecordedAt:   now,
+	}
+
+	if err := s.ingestOutcome(ctx, out); err != nil {
+		return Outcome{}, err
 	}
 
 	s.mu.Lock()
@@ -1031,9 +895,6 @@ func (s *Store) recordScorerOutcome(ctx context.Context, findingID string, sc Sc
 	}
 	s.mu.Unlock()
 
-	if err := s.ingestOutcome(ctx, out); err != nil {
-		return Outcome{}, err
-	}
 	return out, nil
 }
 
@@ -1062,7 +923,7 @@ func (s *Store) ingestOutcome(ctx context.Context, out Outcome) error {
 		"generation_id": out.GenerationID,
 		"receipt_id":    out.ReceiptID,
 		"verdict":       string(out.Verdict),
-		"gain_pct":      out.GainPct,
+		"gain":          out.Gain,
 		"parity_passed": out.ParityPassed,
 		"scorer_uid":    out.ScorerUID,
 		"recorded_at":   out.RecordedAt.UTC().Format(time.RFC3339Nano),
@@ -1074,22 +935,25 @@ func (s *Store) ingestOutcome(ctx context.Context, out Outcome) error {
 }
 
 // ClassifyVerdict deterministically maps parity/compile state and measured
-// latency delta_pct against noiseThresholdPct into a [Verdict]:
-//   - !parityPassed or compileFailed -> [VerdictInvalid]
-//   - deltaPct <= -noiseThresholdPct -> [VerdictHelped] (significant speedup)
-//   - deltaPct >= noiseThresholdPct  -> [VerdictHurt] (significant regression)
-//   - otherwise                      -> [VerdictNoEffect] (within noise)
-func ClassifyVerdict(parityPassed, compileFailed bool, deltaPct, noiseThresholdPct float64) Verdict {
-	if !parityPassed || compileFailed {
+// fractional speedup gain = (baseline - candidate) / baseline against
+// noiseThreshold into a [Verdict]:
+//   - !parityPassed, compileFailed, or non-finite gain/noiseThreshold -> [VerdictInvalid]
+//   - gain >= noiseThreshold  -> [VerdictHelped] (significant speedup)
+//   - gain <= -noiseThreshold -> [VerdictHurt] (significant regression)
+//   - otherwise               -> [VerdictNoEffect] (within noise)
+func ClassifyVerdict(parityPassed, compileFailed bool, gain, noiseThreshold float64) Verdict {
+	if !parityPassed || compileFailed ||
+		math.IsNaN(gain) || math.IsInf(gain, 0) ||
+		math.IsNaN(noiseThreshold) || math.IsInf(noiseThreshold, 0) {
 		return VerdictInvalid
 	}
-	if noiseThresholdPct <= 0 {
-		noiseThresholdPct = DefaultNoiseThresholdPct
+	if noiseThreshold <= 0 {
+		noiseThreshold = DefaultNoiseThreshold
 	}
-	if deltaPct <= -noiseThresholdPct {
+	if gain >= noiseThreshold {
 		return VerdictHelped
 	}
-	if deltaPct >= noiseThresholdPct {
+	if gain <= -noiseThreshold {
 		return VerdictHurt
 	}
 	return VerdictNoEffect
@@ -1100,7 +964,10 @@ func ClassifyVerdict(parityPassed, compileFailed bool, deltaPct, noiseThresholdP
 //     (query_hash, capture, or counter_example_attempt).
 //   - suggestion may reference a finding or propose a new candidate rule.
 //   - confusing MUST reference an existing finding.
+//   - if both finding_id and rule_id are provided, they MUST match or
+//     [ErrRuleIDMismatch] is returned.
 //
+// If syncing to a configured [Sink] fails, no in-memory state is mutated.
 // Feedback never mutates rules automatically; rules needing attention appear in
 // [Store.ReviewQueue].
 func (s *Store) RecordFeedback(ctx context.Context, in FeedbackInput) (Feedback, error) {
@@ -1135,6 +1002,9 @@ func (s *Store) RecordFeedback(ctx context.Context, in FeedbackInput) (Feedback,
 		}
 		if ruleID == "" {
 			ruleID = f.RuleID
+		} else if ruleID != f.RuleID {
+			s.mu.RUnlock()
+			return Feedback{}, fmt.Errorf("%w: got %q, finding %s has %q", ErrRuleIDMismatch, ruleID, findingID, f.RuleID)
 		}
 	} else if in.Kind != FeedbackSuggestion {
 		s.mu.RUnlock()
@@ -1164,10 +1034,6 @@ func (s *Store) RecordFeedback(ctx context.Context, in FeedbackInput) (Feedback,
 		fb.EvidenceRef = strings.TrimSpace(in.Evidence.Ref)
 	}
 
-	s.mu.Lock()
-	s.feedback = append(s.feedback, fb)
-	s.mu.Unlock()
-
 	if s.sink != nil {
 		row := map[string]any{
 			"feedback_id":   fb.FeedbackID,
@@ -1186,11 +1052,16 @@ func (s *Store) RecordFeedback(ctx context.Context, in FeedbackInput) (Feedback,
 			return Feedback{}, fmt.Errorf("advise: ingest feedback: %w", err)
 		}
 	}
+
+	s.mu.Lock()
+	s.feedback = append(s.feedback, fb)
+	s.mu.Unlock()
+
 	return fb, nil
 }
 
 // WilsonLCB computes the 95% confidence Wilson score lower bound for successes
-// out of total trials. Returns 0 when total <= 0 or successes <= 0.
+// out of total valid evaluated trials. Returns 0 when total <= 0 or successes <= 0.
 func WilsonLCB(successes, total int) float64 {
 	if total <= 0 || successes <= 0 {
 		return 0
@@ -1263,6 +1134,9 @@ func (s *Store) StatsForModel(ruleID, model, device, kernelClass string) []RuleS
 		if out[i].RuleID != out[j].RuleID {
 			return out[i].RuleID < out[j].RuleID
 		}
+		if out[i].RuleVersion != out[j].RuleVersion {
+			return out[i].RuleVersion < out[j].RuleVersion
+		}
 		if out[i].Model != out[j].Model {
 			return out[i].Model < out[j].Model
 		}
@@ -1276,8 +1150,8 @@ func (s *Store) StatsForModel(ruleID, model, device, kernelClass string) []RuleS
 
 // TransferMatrix returns cross-model transfer evidence for ruleID, comparing
 // verified help rate, median gain, Wilson LCB, and sample size across models.
-// Pending verdicts are tracked in PendingCount and strictly excluded from
-// scored rates, medians, sample sizes, and Wilson LCB.
+// Entries retain rule_version and are sorted deterministically. Pending and
+// invalid outcomes are excluded from valid evaluated sample sizes and Wilson LCB.
 func (s *Store) TransferMatrix(ruleID string) TransferMatrixReport {
 	ruleID = strings.TrimSpace(ruleID)
 	s.mu.RLock()
@@ -1292,6 +1166,7 @@ func (s *Store) TransferMatrix(ruleID string) TransferMatrixReport {
 	type modelAgg struct {
 		surfaced    int
 		actedOn     int
+		evaluated   int
 		pending     int
 		helped      int
 		noEffect    int
@@ -1314,24 +1189,28 @@ func (s *Store) TransferMatrix(ruleID string) TransferMatrixReport {
 			continue
 		}
 		report.Entries = append(report.Entries, ModelTransferEntry{
-			Model:                 st.Model,
-			Device:                st.Device,
-			KernelClass:           st.KernelClass,
-			Surfaced:              st.Surfaced,
-			ActedOn:               st.ActedOn,
-			PendingCount:          st.PendingCount,
-			Helped:                st.Helped,
-			NoEffect:              st.NoEffect,
-			Hurt:                  st.Hurt,
-			Invalid:               st.Invalid,
-			HelpRate:              st.HelpRate,
-			HurtRate:              st.HurtRate,
-			WilsonLCB:             st.WilsonLCB,
-			MedianVerifiedGainPct: st.MedianVerifiedGainPct,
+			RuleID:             st.RuleID,
+			RuleVersion:        st.RuleVersion,
+			Model:              st.Model,
+			Device:             st.Device,
+			KernelClass:        st.KernelClass,
+			Surfaced:           st.Surfaced,
+			ActedOn:            st.ActedOn,
+			Evaluated:          st.Evaluated,
+			PendingCount:       st.PendingCount,
+			Helped:             st.Helped,
+			NoEffect:           st.NoEffect,
+			Hurt:               st.Hurt,
+			Invalid:            st.Invalid,
+			HelpRate:           st.HelpRate,
+			HurtRate:           st.HurtRate,
+			WilsonLCB:          st.WilsonLCB,
+			MedianVerifiedGain: st.MedianVerifiedGain,
 		})
 		a := getAgg(st.Model)
 		a.surfaced += st.Surfaced
 		a.actedOn += st.ActedOn
+		a.evaluated += st.Evaluated
 		a.pending += st.PendingCount
 		a.helped += st.Helped
 		a.noEffect += st.NoEffect
@@ -1346,13 +1225,19 @@ func (s *Store) TransferMatrix(ruleID string) TransferMatrixReport {
 			continue
 		}
 		if o.Verdict == VerdictHelped {
-			getAgg(o.Model).helpedGains = append(getAgg(o.Model).helpedGains, o.GainPct)
+			getAgg(o.Model).helpedGains = append(getAgg(o.Model).helpedGains, o.Gain)
 		}
 	}
 
 	sort.Slice(report.Entries, func(i, j int) bool {
 		if report.Entries[i].Model != report.Entries[j].Model {
 			return report.Entries[i].Model < report.Entries[j].Model
+		}
+		if report.Entries[i].RuleID != report.Entries[j].RuleID {
+			return report.Entries[i].RuleID < report.Entries[j].RuleID
+		}
+		if report.Entries[i].RuleVersion != report.Entries[j].RuleVersion {
+			return report.Entries[i].RuleVersion < report.Entries[j].RuleVersion
 		}
 		if report.Entries[i].Device != report.Entries[j].Device {
 			return report.Entries[i].Device < report.Entries[j].Device
@@ -1370,22 +1255,24 @@ func (s *Store) TransferMatrix(ruleID string) TransferMatrixReport {
 	for _, m := range models {
 		a := aggByModel[m]
 		entry := ModelTransferEntry{
+			RuleID:       ruleID,
 			Model:        m,
 			Surfaced:     a.surfaced,
 			ActedOn:      a.actedOn,
+			Evaluated:    a.evaluated,
 			PendingCount: a.pending,
 			Helped:       a.helped,
 			NoEffect:     a.noEffect,
 			Hurt:         a.hurt,
 			Invalid:      a.invalid,
 		}
-		if a.actedOn > 0 {
-			entry.HelpRate = float64(a.helped) / float64(a.actedOn)
-			entry.HurtRate = float64(a.hurt) / float64(a.actedOn)
-			entry.WilsonLCB = WilsonLCB(a.helped, a.actedOn)
+		if a.evaluated > 0 {
+			entry.HelpRate = float64(a.helped) / float64(a.evaluated)
+			entry.HurtRate = float64(a.hurt) / float64(a.evaluated)
+			entry.WilsonLCB = WilsonLCB(a.helped, a.evaluated)
 		}
 		if len(a.helpedGains) > 0 {
-			entry.MedianVerifiedGainPct = medianFloat64(a.helpedGains)
+			entry.MedianVerifiedGain = medianFloat64(a.helpedGains)
 		}
 		report.ByModel[m] = entry
 	}
@@ -1394,20 +1281,20 @@ func (s *Store) TransferMatrix(ruleID string) TransferMatrixReport {
 		for j := i + 1; j < len(models); j++ {
 			a := report.ByModel[models[i]]
 			b := report.ByModel[models[j]]
-			transfers := a.ActedOn > 0 && b.ActedOn > 0 &&
+			transfers := a.Evaluated > 0 && b.Evaluated > 0 &&
 				a.Helped > 0 && b.Helped > 0 &&
 				a.HurtRate <= s.cfg.MaxHurtRate && b.HurtRate <= s.cfg.MaxHurtRate
 			report.Pairs = append(report.Pairs, ModelTransferPair{
 				ModelA:          a.Model,
 				ModelB:          b.Model,
-				SampleSizeA:     a.ActedOn,
-				SampleSizeB:     b.ActedOn,
+				SampleSizeA:     a.Evaluated,
+				SampleSizeB:     b.Evaluated,
 				HelpRateA:       a.HelpRate,
 				HelpRateB:       b.HelpRate,
 				HelpRateDelta:   b.HelpRate - a.HelpRate,
-				MedianGainA:     a.MedianVerifiedGainPct,
-				MedianGainB:     b.MedianVerifiedGainPct,
-				MedianGainDelta: b.MedianVerifiedGainPct - a.MedianVerifiedGainPct,
+				MedianGainA:     a.MedianVerifiedGain,
+				MedianGainB:     b.MedianVerifiedGain,
+				MedianGainDelta: b.MedianVerifiedGain - a.MedianVerifiedGain,
 				Transfers:       transfers,
 			})
 		}
@@ -1448,7 +1335,7 @@ func (s *Store) computeAllStatsLocked() map[ruleBucketKey]RuleStats {
 		k := ruleBucketKey{o.RuleID, o.RuleVersion, o.Model, o.Device, o.KernelClass}
 		a := get(k)
 		if o.Verdict == VerdictPending {
-			// Pending verdicts never count toward ActedOn, Helped/NoEffect/Hurt/Invalid,
+			// Pending verdicts never count toward ActedOn, Evaluated, Helped/NoEffect/Hurt/Invalid,
 			// or Wilson LCB ranking until resolved by an external trusted scorer.
 			a.pending++
 			continue
@@ -1457,7 +1344,7 @@ func (s *Store) computeAllStatsLocked() map[ruleBucketKey]RuleStats {
 		switch o.Verdict {
 		case VerdictHelped:
 			a.helped++
-			a.helpedGains = append(a.helpedGains, o.GainPct)
+			a.helpedGains = append(a.helpedGains, o.Gain)
 		case VerdictNoEffect:
 			a.noEffect++
 		case VerdictHurt:
@@ -1488,6 +1375,7 @@ func (s *Store) computeAllStatsLocked() map[ruleBucketKey]RuleStats {
 
 	out := make(map[ruleBucketKey]RuleStats, len(acc))
 	for k, a := range acc {
+		evaluated := a.helped + a.noEffect + a.hurt
 		st := RuleStats{
 			RuleID:          k.ruleID,
 			RuleVersion:     k.ruleVersion,
@@ -1496,6 +1384,7 @@ func (s *Store) computeAllStatsLocked() map[ruleBucketKey]RuleStats {
 			KernelClass:     k.kernelClass,
 			Surfaced:        a.surfaced,
 			ActedOn:         a.actedOn,
+			Evaluated:       evaluated,
 			PendingCount:    a.pending,
 			Helped:          a.helped,
 			NoEffect:        a.noEffect,
@@ -1505,39 +1394,45 @@ func (s *Store) computeAllStatsLocked() map[ruleBucketKey]RuleStats {
 			SuggestionCount: a.suggestions,
 			ConfusingCount:  a.confusing,
 		}
-		if a.actedOn > 0 {
-			st.HelpRate = float64(a.helped) / float64(a.actedOn)
-			st.HurtRate = float64(a.hurt) / float64(a.actedOn)
-			st.WilsonLCB = WilsonLCB(a.helped, a.actedOn)
+		if evaluated > 0 {
+			st.HelpRate = float64(a.helped) / float64(evaluated)
+			st.HurtRate = float64(a.hurt) / float64(evaluated)
+			st.WilsonLCB = WilsonLCB(a.helped, evaluated)
 		}
 		if a.surfaced > 0 {
 			st.CorrectionRate = float64(a.corrections) / float64(a.surfaced)
 		}
 		if len(a.helpedGains) > 0 {
-			st.MedianVerifiedGainPct = medianFloat64(a.helpedGains)
+			st.MedianVerifiedGain = medianFloat64(a.helpedGains)
 		}
 
 		// Review queue thresholds: rules with excessive hurt or correction rate are flagged.
-		if a.actedOn >= s.cfg.MinHurtSample && st.HurtRate > s.cfg.MaxHurtRate {
+		if evaluated >= s.cfg.MinHurtSample && st.HurtRate > s.cfg.MaxHurtRate {
 			st.FlaggedForReview = true
-			st.ReviewReasons = append(st.ReviewReasons, fmt.Sprintf("hurt rate %.1f%% (%d/%d) exceeds %.1f%%", st.HurtRate*100, a.hurt, a.actedOn, s.cfg.MaxHurtRate*100))
+			st.ReviewReasons = append(st.ReviewReasons, fmt.Sprintf("hurt rate %.1f%% (%d/%d) exceeds %.1f%%", st.HurtRate*100, a.hurt, evaluated, s.cfg.MaxHurtRate*100))
 		}
 		if a.surfaced >= s.cfg.MinCorrectionSample && st.CorrectionRate > s.cfg.MaxCorrectionRate {
 			st.FlaggedForReview = true
 			st.ReviewReasons = append(st.ReviewReasons, fmt.Sprintf("correction rate %.1f%% (%d/%d) exceeds %.1f%%", st.CorrectionRate*100, a.corrections, a.surfaced, s.cfg.MaxCorrectionRate*100))
 		}
 
-		// Ranking score: Wilson LCB * expected gain + small Bayesian exploration prior
-		// for new rules (acted_on < ExplorationMinActed).
-		expectedGain := 2.0
+		// Ranking score: Wilson LCB * verified expected gain + small Bayesian
+		// exploration prior for genuinely new/under-sampled rules
+		// (evaluated < ExplorationMinActed). Never inflate expectedGain for
+		// 0-helped rules once evaluated >= ExplorationMinActed.
+		var expectedGain float64
 		if len(a.helpedGains) > 0 {
-			expectedGain = math.Max(0.5, math.Abs(st.MedianVerifiedGainPct))
+			expectedGain = math.Max(0, st.MedianVerifiedGain)
 		}
-		if a.actedOn < s.cfg.ExplorationMinActed {
-			// Beta(1, 2) Bayesian prior mean scaled down as real attempts accumulate.
-			priorMean := (float64(a.helped) + 1.0) / (float64(a.actedOn) + 3.0)
-			decay := 1.0 - float64(a.actedOn)/float64(s.cfg.ExplorationMinActed)
-			st.ExplorationPrior = 0.35 * decay * priorMean * expectedGain
+		if evaluated < s.cfg.ExplorationMinActed {
+			priorGain := expectedGain
+			if len(a.helpedGains) == 0 {
+				priorGain = defaultPriorExpectedGain
+			}
+			// Beta(1, 2) Bayesian prior mean scaled down as valid evaluated attempts accumulate.
+			priorMean := (float64(a.helped) + 1.0) / (float64(evaluated) + 3.0)
+			decay := 1.0 - float64(evaluated)/float64(s.cfg.ExplorationMinActed)
+			st.ExplorationPrior = 0.35 * decay * priorMean * priorGain
 		}
 		score := st.WilsonLCB*expectedGain + st.ExplorationPrior
 		if st.FlaggedForReview {
@@ -1548,6 +1443,14 @@ func (s *Store) computeAllStatsLocked() map[ruleBucketKey]RuleStats {
 		out[k] = st
 	}
 	return out
+}
+
+func formatLatencyDeltaPct(gain float64) float64 {
+	deltaPct := -gain * 100.0
+	if deltaPct == 0 {
+		return 0
+	}
+	return deltaPct
 }
 
 func formatTrackRecord(st RuleStats) string {
@@ -1562,10 +1465,12 @@ func formatTrackRecord(st RuleStats) string {
 	var base string
 	if st.ActedOn == 0 {
 		base = fmt.Sprintf("new rule (0/0 on %s)", target)
+	} else if st.Evaluated == 0 {
+		base = fmt.Sprintf("helped 0/0 on %s (%d invalid)", target, st.Invalid)
 	} else if st.Helped > 0 {
-		base = fmt.Sprintf("helped %d/%d on %s, median %+.1f%%", st.Helped, st.ActedOn, target, st.MedianVerifiedGainPct)
+		base = fmt.Sprintf("helped %d/%d on %s, median %+.1f%%", st.Helped, st.Evaluated, target, formatLatencyDeltaPct(st.MedianVerifiedGain))
 	} else {
-		base = fmt.Sprintf("helped 0/%d on %s", st.ActedOn, target)
+		base = fmt.Sprintf("helped 0/%d on %s", st.Evaluated, target)
 	}
 	if st.PendingCount > 0 {
 		return fmt.Sprintf("%s [%d pending]", base, st.PendingCount)
@@ -1574,6 +1479,7 @@ func formatTrackRecord(st RuleStats) string {
 }
 
 func (s *Store) enrichFindingLocked(f Finding) Finding {
+	f = cloneFinding(f)
 	statsMap := s.computeAllStatsLocked()
 	k := ruleBucketKey{f.RuleID, f.RuleVersion, f.Model, f.Device, f.KernelClass}
 	if st, ok := statsMap[k]; ok {
@@ -1644,9 +1550,7 @@ func (s *Store) RankedFindingsForModel(captureDigest string, generationID int64,
 		if device != "" && f.Device != device {
 			continue
 		}
-		cp := f
-		cp.Metrics = cloneFloatMap(f.Metrics)
-		cp.Thresholds = cloneFloatMap(f.Thresholds)
+		cp := cloneFinding(f)
 		k := ruleBucketKey{f.RuleID, f.RuleVersion, f.Model, f.Device, f.KernelClass}
 		if st, ok := statsMap[k]; ok {
 			stCopy := st
@@ -1725,8 +1629,8 @@ func (s *Store) ReviewQueue() []ReviewItem {
 			RuleID:        ruleID,
 			Reasons:       []string{fmt.Sprintf("%d suggestion(s) with evidence ready for human review", len(c.refs))},
 			EvidenceCount: len(c.refs),
-			EvidenceRefs:  c.refs,
-			SampleNotes:   c.notes,
+			EvidenceRefs:  append([]string(nil), c.refs...),
+			SampleNotes:   append([]string(nil), c.notes...),
 		})
 	}
 
@@ -1736,6 +1640,9 @@ func (s *Store) ReviewQueue() []ReviewItem {
 		}
 		if items[i].RuleID != items[j].RuleID {
 			return items[i].RuleID < items[j].RuleID
+		}
+		if items[i].RuleVersion != items[j].RuleVersion {
+			return items[i].RuleVersion < items[j].RuleVersion
 		}
 		if items[i].Model != items[j].Model {
 			return items[i].Model < items[j].Model
@@ -1749,14 +1656,16 @@ func (s *Store) ReviewQueue() []ReviewItem {
 }
 
 // AdviceThatWorked returns verified helped findings for a given kernel (and
-// optional device filter), ordered by median verified gain (largest speedup
-// first), then sample size, with linked audit receipt IDs.
+// optional device filter), ordered by median verified speedup (largest positive
+// gain first), then helped count, with linked audit receipt IDs.
 func (s *Store) AdviceThatWorked(kernel, device string) []WorkedAdvice {
 	return s.AdviceThatWorkedForModel(kernel, "", device)
 }
 
 // AdviceThatWorkedForModel returns verified helped findings filtered by optional
-// kernel, model, and device. Pending outcomes are strictly excluded.
+// kernel, outcome model, and outcome device. Outcomes are attributed to
+// Outcome.Model and Outcome.Device rather than Finding.Model/Finding.Device so
+// cross-model outcomes are reported accurately. Pending outcomes are excluded.
 func (s *Store) AdviceThatWorkedForModel(kernel, model, device string) []WorkedAdvice {
 	kernel = strings.TrimSpace(kernel)
 	model = strings.TrimSpace(model)
@@ -1765,14 +1674,23 @@ func (s *Store) AdviceThatWorkedForModel(kernel, model, device string) []WorkedA
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	type workAccum struct {
-		finding  Finding
-		actedOn  int
-		helped   int
-		gains    []float64
-		receipts []string
+	type workedKey struct {
+		findingID string
+		model     string
+		device    string
 	}
-	byFinding := make(map[string]*workAccum)
+	type workAccum struct {
+		finding     Finding
+		model       string
+		device      string
+		kernelClass string
+		actedOn     int
+		evaluated   int
+		helped      int
+		gains       []float64
+		receipts    []string
+	}
+	byKey := make(map[workedKey]*workAccum)
 
 	for _, o := range s.outcomes {
 		if o.Verdict == VerdictPending {
@@ -1785,21 +1703,34 @@ func (s *Store) AdviceThatWorkedForModel(kernel, model, device string) []WorkedA
 		if kernel != "" && f.Kernel != kernel {
 			continue
 		}
-		if model != "" && f.Model != model {
+		if model != "" && o.Model != model {
 			continue
 		}
-		if device != "" && f.Device != device {
+		if device != "" && o.Device != device {
 			continue
 		}
-		a, ok := byFinding[f.FindingID]
+		k := workedKey{findingID: f.FindingID, model: o.Model, device: o.Device}
+		a, ok := byKey[k]
 		if !ok {
-			a = &workAccum{finding: f}
-			byFinding[f.FindingID] = a
+			kc := o.KernelClass
+			if kc == "" {
+				kc = f.KernelClass
+			}
+			a = &workAccum{
+				finding:     f,
+				model:       o.Model,
+				device:      o.Device,
+				kernelClass: kc,
+			}
+			byKey[k] = a
 		}
 		a.actedOn++
+		if o.Verdict != VerdictInvalid {
+			a.evaluated++
+		}
 		if o.Verdict == VerdictHelped {
 			a.helped++
-			a.gains = append(a.gains, o.GainPct)
+			a.gains = append(a.gains, o.Gain)
 			if o.ReceiptID != "" {
 				a.receipts = append(a.receipts, o.ReceiptID)
 			}
@@ -1807,49 +1738,56 @@ func (s *Store) AdviceThatWorkedForModel(kernel, model, device string) []WorkedA
 	}
 
 	var out []WorkedAdvice
-	for _, a := range byFinding {
+	for _, a := range byKey {
 		if a.helped == 0 {
 			continue
 		}
 		med := medianFloat64(a.gains)
-		dev := a.finding.Device
+		dev := a.device
 		if dev == "" {
 			dev = "unknown"
 		}
 		target := dev
-		if a.finding.Model != "" {
-			target = a.finding.Model + "/" + dev
+		if a.model != "" {
+			target = a.model + "/" + dev
 		}
-		rec := fmt.Sprintf("helped %d/%d on %s, median %+.1f%%", a.helped, a.actedOn, target, med)
+		rec := fmt.Sprintf("helped %d/%d on %s, median %+.1f%%", a.helped, a.evaluated, target, formatLatencyDeltaPct(med))
 		out = append(out, WorkedAdvice{
-			FindingID:     a.finding.FindingID,
-			RuleID:        a.finding.RuleID,
-			RuleVersion:   a.finding.RuleVersion,
-			Model:         a.finding.Model,
-			Device:        a.finding.Device,
-			Kernel:        a.finding.Kernel,
-			KernelClass:   a.finding.KernelClass,
-			SourceLoc:     a.finding.SourceLoc,
-			Summary:       a.finding.Summary,
-			Remedy:        a.finding.Remedy,
-			HelpedCount:   a.helped,
-			ActedOnCount:  a.actedOn,
-			MedianGainPct: med,
-			ReceiptIDs:    a.receipts,
-			TrackRecord:   rec,
+			FindingID:      a.finding.FindingID,
+			RuleID:         a.finding.RuleID,
+			RuleVersion:    a.finding.RuleVersion,
+			Model:          a.model,
+			Device:         a.device,
+			Kernel:         a.finding.Kernel,
+			KernelClass:    a.kernelClass,
+			SourceLoc:      a.finding.SourceLoc,
+			Summary:        a.finding.Summary,
+			Remedy:         a.finding.Remedy,
+			HelpedCount:    a.helped,
+			EvaluatedCount: a.evaluated,
+			ActedOnCount:   a.actedOn,
+			MedianGain:     med,
+			ReceiptIDs:     append([]string(nil), a.receipts...),
+			TrackRecord:    rec,
 		})
 	}
 
-	// Sort by largest verified speedup (most negative MedianGainPct first),
-	// then helped count descending.
+	// Sort by largest verified speedup (highest positive MedianGain first),
+	// then helped count descending, then deterministic tie-breakers.
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].MedianGainPct != out[j].MedianGainPct {
-			return out[i].MedianGainPct < out[j].MedianGainPct
+		if out[i].MedianGain != out[j].MedianGain {
+			return out[i].MedianGain > out[j].MedianGain
 		}
 		if out[i].HelpedCount != out[j].HelpedCount {
 			return out[i].HelpedCount > out[j].HelpedCount
 		}
-		return out[i].FindingID < out[j].FindingID
+		if out[i].FindingID != out[j].FindingID {
+			return out[i].FindingID < out[j].FindingID
+		}
+		if out[i].Model != out[j].Model {
+			return out[i].Model < out[j].Model
+		}
+		return out[i].Device < out[j].Device
 	})
 	return out
 }
@@ -1870,6 +1808,10 @@ func (s *Store) ExportFeedbackJSONL() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+func isFinitePositive(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
+}
+
 func medianFloat64(vals []float64) float64 {
 	if len(vals) == 0 {
 		return 0
@@ -1882,6 +1824,18 @@ func medianFloat64(vals []float64) float64 {
 		return cp[mid]
 	}
 	return (cp[mid-1] + cp[mid]) / 2.0
+}
+
+func cloneFinding(f Finding) Finding {
+	cp := f
+	cp.Metrics = cloneFloatMap(f.Metrics)
+	cp.Thresholds = cloneFloatMap(f.Thresholds)
+	if f.Stats != nil {
+		st := *f.Stats
+		st.ReviewReasons = append([]string(nil), f.Stats.ReviewReasons...)
+		cp.Stats = &st
+	}
+	return cp
 }
 
 func cloneFloatMap(m map[string]float64) map[string]float64 {
