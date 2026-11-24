@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
@@ -656,6 +657,68 @@ func TestQKNormMutantChangesLogitsAndTokens(t *testing.T) {
 			}
 			if sameZero {
 				t.Errorf("zeroing QNorm/KNorm left greedy token trajectory unchanged: %v", baseTokens)
+			}
+		})
+	}
+}
+
+func TestLoadModelConfigAddBOSToken(t *testing.T) {
+	const baseConfig = `{
+		"model_type": "qwen3",
+		"hidden_size": 64,
+		"intermediate_size": 128,
+		"num_hidden_layers": 2,
+		"num_attention_heads": 4,
+		"num_key_value_heads": 2,
+		"head_dim": 16,
+		"vocab_size": 256,
+		"rms_norm_eps": 1e-6,
+		"rope_theta": 1000000,
+		"bos_token_id": 151643,
+		"eos_token_id": 151645
+	}`
+	tests := []struct {
+		name      string
+		tokConfig string
+		wantBOS   int32
+	}{
+		{"absent tokenizer_config", "", 151643},
+		{"add_bos_token false", `{"add_bos_token": false}`, 0},
+		{"add_bos_token true", `{"add_bos_token": true}`, 151643},
+		{"add_bos_token null", `{"add_bos_token": null}`, 151643},
+		{"add_bos_token omitted", `{"bos_token": "<|begin_of_text|>"}`, 151643},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(baseConfig), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tt.tokConfig != "" {
+				if err := os.WriteFile(filepath.Join(dir, "tokenizer_config.json"), []byte(tt.tokConfig), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := LoadModelConfig(dir)
+			if err != nil {
+				t.Fatalf("LoadModelConfig: %v", err)
+			}
+			if cfg.BOSTokenID != tt.wantBOS {
+				t.Fatalf("BOSTokenID = %d, want %d", cfg.BOSTokenID, tt.wantBOS)
+			}
+			// Verify prefillTokens honors the resolved BOSTokenID.
+			tokens, err := prefillTokens(Config{BOSTokenID: cfg.BOSTokenID}, NewByteTokenizer(), &continuousbatch.State{Prompt: "hi"})
+			if err != nil {
+				t.Fatalf("prefillTokens: %v", err)
+			}
+			wantFirst := int32('h')
+			wantLen := 2
+			if tt.wantBOS != 0 {
+				wantFirst = tt.wantBOS
+				wantLen = 3
+			}
+			if len(tokens) != wantLen || tokens[0] != wantFirst {
+				t.Fatalf("prefillTokens = %v, want len=%d first=%d", tokens, wantLen, wantFirst)
 			}
 		})
 	}

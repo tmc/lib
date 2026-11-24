@@ -211,6 +211,17 @@ func LoadModelConfig(dir string) (*ModelConfig, error) {
 			}
 		}
 	}
+	// Honor tokenizer_config.json's add_bos_token=false: models like Qwen2.5
+	// and Qwen3 set bos_token_id in config.json (151643, <|endoftext|>) even
+	// though their tokenizer does not prepend BOS when encoding prompts.
+	if tokCfgBytes, err := os.ReadFile(filepath.Join(dir, "tokenizer_config.json")); err == nil {
+		var tokCfg struct {
+			AddBOSToken *bool `json:"add_bos_token"`
+		}
+		if err := json.Unmarshal(tokCfgBytes, &tokCfg); err == nil && tokCfg.AddBOSToken != nil && !*tokCfg.AddBOSToken {
+			cfg.BOSTokenID = 0
+		}
+	}
 
 	if cfg.RmsNormEps == 0 {
 		cfg.RmsNormEps = 1e-5
