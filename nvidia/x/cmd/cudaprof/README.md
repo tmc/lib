@@ -14,7 +14,7 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `fleet`, `processes`, `launches`, `graphs`, `overhead`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `compare-nsys`, `fleet`, `processes`, `launches`, `graphs`, `overhead`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
@@ -806,6 +806,24 @@ determine whether a large text section creates instruction-cache pressure.
 Use `-code-size-bytes N` to choose a different threshold or
 `-code-size-bytes 0` to disable the screening. Unrecognized architectures
 require an explicit threshold.
+
+### Cross-checking against Nsight Systems (`compare-nsys`)
+
+`cudaprof compare-nsys` cross-checks a `cudaprof` capture against an exported
+Nsight Systems SQLite database (`nsys export --type sqlite`) in one command,
+reporting per-rank deltas (`% delta`) for graph replays, graphed vs eager
+kernels, GPU busy time (union and sum), all-reduce counts and total ms, and the
+dominant last-arriving straggler rank:
+
+```sh
+cudaprof compare-nsys -rank-pattern 'TP\d+' -window waves -window-file windows.txt serve.pprof report.sqlite
+cudaprof compare-nsys -rank-pattern 'TP\d+' -window 2000000:4000000 -json serve.pprof report.sqlite
+```
+
+It adapts to Nsight Systems 2025/2026 SQLite schema variations (`graphId`,
+`graphNodeId`, `CUPTI_ACTIVITY_KIND_RUNTIME`/`DRIVER`, `PROCESSES`,
+`TARGET_INFO_CUDA_DEVICE`, and `NVTX_EVENTS`) using the `sqlite3` CLI in
+read-only mode without cgo.
 
 ### Launch breakdown (graphed vs eager)
 
