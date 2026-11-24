@@ -217,6 +217,9 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	c.Base.Isolation = &baseIsolation
 	c.Target.Isolation = &targetIsolation
 	c.Partial = len(c.Base.Partial) > 0 || len(c.Target.Partial) > 0
+	if opts.htmlPath != "" && c.Partial {
+		return errors.New("compare: -html is refused for a PARTIAL comparison: -allow-partial figures are floors, and the HTML timeline would not show the same records; drop -html to read the text or JSON report")
+	}
 	if opts.htmlPath != "" {
 		if err := writeCompareHTMLFile(opts.htmlPath, caps[0], caps[1], c, opts); err != nil {
 			return fmt.Errorf("compare: write HTML: %w", err)
@@ -233,6 +236,9 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 		return err
 	}
 	if err := c.OpsCheck.err(); err != nil {
+		if c.Partial {
+			return fmt.Errorf("compare: -ops-check: %w (the comparison is also PARTIAL: every figure is a floor)", err)
+		}
 		return fmt.Errorf("compare: -ops-check: %w", err)
 	}
 	if c.Partial {
@@ -243,8 +249,9 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 
 // exitPartialCompare is the exit status of a comparison -allow-partial made
 // from a capture with incomplete records. It differs from success (0), any
-// refusal (1), and the -ops-check failure, so a script cannot take a partial
-// comparison for a whole one.
+// refusal (1), so a script cannot take a partial comparison for a whole one.
+// An -ops-check failure takes precedence and exits 1, naming the partial
+// comparison in its message.
 const exitPartialCompare = 3
 
 const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-allow-partial] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"

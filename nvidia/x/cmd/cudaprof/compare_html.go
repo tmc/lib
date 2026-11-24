@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,11 +147,11 @@ type compareHTMLData struct {
 }
 
 func writeCompareHTMLFile(path string, baseCap, targetCap *cudaprof.Capture, c *Comparison, opts compareOptions) error {
-	f, err := os.Create(path)
-	if err != nil {
+	var buf bytes.Buffer
+	if err := writeCompareHTML(&buf, baseCap, targetCap, c, opts); err != nil {
 		return err
 	}
-	return errors.Join(writeCompareHTML(f, baseCap, targetCap, c, opts), f.Close())
+	return os.WriteFile(path, buf.Bytes(), 0o666)
 }
 
 func writeCompareHTML(w io.Writer, baseCap, targetCap *cudaprof.Capture, c *Comparison, opts compareOptions) error {
@@ -185,8 +186,14 @@ func buildCompareHTMLData(baseCap, targetCap *cudaprof.Capture, c *Comparison, o
 		}
 	}
 
-	baseTL := buildCompareSideTimeline(baseCap, c.Base, baseLabel, opts)
-	targetTL := buildCompareSideTimeline(targetCap, c.Target, targetLabel, opts)
+	baseTL, err := buildCompareSideTimeline(baseCap, c.Base, baseLabel, opts)
+	if err != nil {
+		return compareHTMLData{}, fmt.Errorf("base timeline: %w", err)
+	}
+	targetTL, err := buildCompareSideTimeline(targetCap, c.Target, targetLabel, opts)
+	if err != nil {
+		return compareHTMLData{}, fmt.Errorf("target timeline: %w", err)
+	}
 	sharedSpan := max(baseTL.SpanNs, targetTL.SpanNs)
 	if sharedSpan <= 0 {
 		sharedSpan = 1
@@ -309,23 +316,26 @@ func buildCompareHTMLData(baseCap, targetCap *cudaprof.Capture, c *Comparison, o
 	}, nil
 }
 
-func buildCompareSideTimeline(cap *cudaprof.Capture, side *CompareSide, label string, opts compareOptions) compareHTMLTimeline {
+func buildCompareSideTimeline(cap *cudaprof.Capture, side *CompareSide, label string, opts compareOptions) (compareHTMLTimeline, error) {
 	out := compareHTMLTimeline{
 		Label:    label,
 		Lanes:    []compareHTMLLane{},
 		Barriers: []compareHTMLBarrier{},
 	}
 	if cap == nil || side == nil {
-		return out
+		return out, nil
 	}
 	journals, err := timeline.Journals(cap)
-	if err != nil || len(journals) == 0 {
-		return out
+	if err != nil {
+		return out, fmt.Errorf("read journals: %w", err)
+	}
+	if len(journals) == 0 {
+		return out, nil
 	}
 	maxRecs, maxBytes := decodeLimits(cap, opts.maxRecords, opts.journalBytes)
 	records, err := timeline.Decode(journals, maxRecs, maxBytes)
 	if err != nil {
-		return out
+		return out, fmt.Errorf("decode journals: %w", err)
 	}
 
 	winStart := side.StartTimestamp
@@ -420,7 +430,7 @@ func buildCompareSideTimeline(cap *cudaprof.Capture, side *CompareSide, label st
 	}
 
 	if !hasBounds {
-		return out
+		return out, nil
 	}
 	origin := winStart
 	if origin <= 0 || origin > minStart {
@@ -535,7 +545,7 @@ func buildCompareSideTimeline(cap *cudaprof.Capture, side *CompareSide, label st
 	if len(out.Barriers) > compareHTMLMaxBarrierArcs {
 		out.Barriers = out.Barriers[:compareHTMLMaxBarrierArcs]
 	}
-	return out
+	return out, nil
 }
 
 func pairCompareBarrierArcs(baseBarriers, targetBarriers []compareHTMLBarrier) []compareHTMLBarrierArc {

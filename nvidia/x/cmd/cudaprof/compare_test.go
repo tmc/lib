@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -1529,4 +1530,55 @@ func TestCompareAllowPartial(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestComparePartialHTMLAndOpsCheck checks the two ways -allow-partial meets
+// another output: -html is refused before its file is created, a failed
+// -ops-check keeps its exit status 1 and names the partial comparison, and
+// the HTML timeline reports a journal it cannot read instead of drawing
+// empty lanes.
+func TestComparePartialHTMLAndOpsCheck(t *testing.T) {
+	good := []rec{{subtype: "kernel", name: "k", start: 1100, end: 1200}}
+	status := phaseStatus(1000, 2000)
+	status["run_completeness"] = "partial"
+	partial := compareCapture(good, status)
+	whole := compareCapture(good, phaseStatus(1000, 2000))
+	dir := t.TempDir()
+	base, target := filepath.Join(dir, "base.pprof"), filepath.Join(dir, "target.pprof")
+	writeTestCaptureFile(t, base, partial)
+	writeTestCaptureFile(t, target, whole)
+
+	t.Run("html refused", func(t *testing.T) {
+		out := filepath.Join(dir, "partial.html")
+		var stdout strings.Builder
+		err := runCompareCommand([]string{"-allow-partial", "-html", out, base, target}, &stdout)
+		var coded *exitCodeError
+		if err == nil || errors.As(err, &coded) || !strings.Contains(err.Error(), "PARTIAL") || !strings.Contains(err.Error(), "-html") {
+			t.Fatalf("err = %v, want a refusal naming -html and PARTIAL", err)
+		}
+		if _, statErr := os.Stat(out); statErr == nil {
+			t.Errorf("%s was created for a partial comparison", out)
+		}
+	})
+	t.Run("ops-check failure wins", func(t *testing.T) {
+		ops := filepath.Join(dir, "ops.txt")
+		if err := os.WriteFile(ops, []byte("k kop\nnever_matches ghost\n"), 0o666); err != nil {
+			t.Fatal(err)
+		}
+		var stdout strings.Builder
+		err := runCompareCommand([]string{"-allow-partial", "-ops", ops, "-ops-check", base, target}, &stdout)
+		var coded *exitCodeError
+		if err == nil || errors.As(err, &coded) && coded.Code == exitPartialCompare {
+			t.Fatalf("err = %v, want the -ops-check failure, not exit %d", err, exitPartialCompare)
+		}
+		if !strings.Contains(err.Error(), "-ops-check") || !strings.Contains(err.Error(), "PARTIAL") {
+			t.Errorf("err = %v, want -ops-check and PARTIAL named", err)
+		}
+	})
+	t.Run("timeline journal error", func(t *testing.T) {
+		c := &CompareSide{}
+		if _, err := buildCompareSideTimeline(partial, c, "base", compareOptions{phase: -1}); err == nil {
+			t.Fatal("buildCompareSideTimeline returned empty lanes for a capture whose journals are refused")
+		}
+	})
 }

@@ -609,8 +609,10 @@ generation that never finalized, dropped records, or records offered and
 not retained) instead of refusing it. The text opens with `PARTIAL
 COMPARISON:` and each side's reasons, the JSON sets `partial` and each
 side's `partial` reasons, and the command exits 3, so a script cannot take
-the result for a whole comparison. Every figure is then a floor and every
-delta may be an artifact of the loss. A capture with no status, a failed
+the result for a whole comparison. A failed `-ops-check` takes precedence and
+exits 1, with the message naming the partial comparison. `-html` is refused
+for a partial comparison, before its file is created. Every figure is then a
+floor and every delta may be an artifact of the loss. A capture with no status, a failed
 target, or an omitted journal is refused with or without the flag.
 
 `-ops-check` lists, per rule, the kernels and launches it won on each
