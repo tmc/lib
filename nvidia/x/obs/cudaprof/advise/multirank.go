@@ -144,6 +144,14 @@ type RankTimeline struct {
 	// collectiveSkews holds the per-matched-collective arrival skew
 	// (last - first) in nanoseconds for callers in package advise.
 	collectiveSkews []int64
+
+	// LateStartComm summarizes the HTA late-start-comm-kernel second straggler
+	// signal based on collective kernel start timestamps across ranks.
+	LateStartComm *LateStartCommSummary `json:"late_start_comm,omitempty"`
+
+	// ClockUncertainty summarizes per-rank-pair clock-alignment uncertainty
+	// bounds (in microseconds) across all rank pairs.
+	ClockUncertainty *ClockUncertaintySummary `json:"clock_uncertainty,omitempty"`
 }
 
 type matchedCollective struct{ evs []timeline.Event }
@@ -334,6 +342,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		tl.Straggler = sums[best].Name
 	}
 	tl.Ranks = sums
+	tl.ClockUncertainty = analyzeClockUncertainty(ranks, allStreams, matches, offsets, align, tl.MeanSkewNanos, tl.MaxSkewNanos)
 
 	rankCaps := make([]*obsprofcore.Capture, 0, len(ranks))
 	for _, r := range ranks {
@@ -364,6 +373,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		if tl.Unmatched > 0 {
 			finding += fmt.Sprintf(" %d collectives appeared on some ranks and not others and were not matched.", tl.Unmatched)
 		}
+		finding += formatClockUncertaintySentence(tl.ClockUncertainty, "measured mean skew", float64(tl.MeanSkewNanos)/1e3)
 		report.Items = append(report.Items, Item{
 			Rule:                     "rank-skew",
 			Severity:                 SeverityCost,
@@ -375,6 +385,12 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			ActionableRecommendation: rec,
 			NextMeasurement:          "per-rank NVTX ranges around each step's pre-collective work, captured on every rank",
 		})
+	}
+	if lsSummary, lsItem := analyzeLateStartComm(ranks, matches, offsets, tl.Straggler, align, tl.ClockUncertainty); lsSummary != nil {
+		tl.LateStartComm = lsSummary
+		if lsItem != nil {
+			report.Items = append(report.Items, *lsItem)
+		}
 	}
 	iketSummary, iketItem := analyzeMultiRankIKET(ranks, allStreams, sums)
 	if iketSummary != nil {
@@ -437,6 +453,9 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 	fmt.Fprintf(sb, "## Ranks\n\n%d ranks, %d matched collectives, aligned by %s; mean skew %.1f us, max %.1f us",
 		len(tl.Ranks), tl.Collectives, tl.Alignment, float64(tl.MeanSkewNanos)/1e3, float64(tl.MaxSkewNanos)/1e3)
+	if tl.ClockUncertainty != nil && len(tl.ClockUncertainty.Pairs) > 0 {
+		fmt.Fprintf(sb, "; max clock uncertainty %.1f us", tl.ClockUncertainty.MaxUncertaintyUs)
+	}
 	if tl.Straggler != "" {
 		fmt.Fprintf(sb, "; straggler %s", tl.Straggler)
 	}
@@ -451,6 +470,8 @@ func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 			float64(r.ExposedCommNanos)/1e6, float64(r.WaitNanos)/1e6, r.Last, float64(r.MeanLateNanos)/1e3)
 	}
 	sb.WriteString("\n")
+	tl.ClockUncertainty.writeMarkdown(sb)
+	tl.LateStartComm.writeMarkdown(sb)
 	if hasHostCadence {
 		sb.WriteString("### Host launch cadence\n\n| rank | launches | rate/s | mean gap us | p95 gap us |\n|---|---:|---:|---:|---:|\n")
 		for _, r := range tl.Ranks {

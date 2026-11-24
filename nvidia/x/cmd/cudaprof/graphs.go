@@ -15,11 +15,12 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const graphsUsage = "usage: cudaprof graphs [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-visit-anchor RE [-loop-range START:END:PASSES]] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const graphsUsage = "usage: cudaprof graphs [-capture-from PATH] [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-visit-anchor RE [-loop-range START:END:PASSES]] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
 
 // GraphReport is the output of "cudaprof graphs".
 type GraphReport struct {
 	Capture     string                    `json:"capture"`
+	CaptureFrom string                    `json:"capture_from,omitempty"`
 	Window      string                    `json:"window,omitempty"`
 	WindowNanos int64                     `json:"window_nanos,omitempty"`
 	WindowCount int                       `json:"window_count,omitempty"`
@@ -38,6 +39,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		sel             rankSelector
 		perProcess      bool
 		top             int
+		captureFromPath string
 		visitAnchorSpec string
 		loopRangeSpec   string
 		jsonOut         bool
@@ -50,6 +52,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	sel.register(fs)
 	fs.BoolVar(&perProcess, "per-process", false, "report each process generation with device activity as its own rank")
 	fs.IntVar(&top, "top", 15, "maximum number of top interior kernels and NVTX/op groups to show per graph (0 for all)")
+	fs.StringVar(&captureFromPath, "capture-from", "", "path to a capture-only or startup .pprof whose CUDA graph capture origins are merged to attribute replays")
 	fs.StringVar(&visitAnchorSpec, "visit-anchor", "", "regular expression matching the first kernel of each layer visit inside a graph replay")
 	fs.StringVar(&loopRangeSpec, "loop-range", "", "looped layer range START:END:PASSES (e.g. 5:15:3 for layers [5,15) repeated 3 times; requires -visit-anchor)")
 	fs.BoolVar(&jsonOut, "json", false, "write the report as JSON")
@@ -140,23 +143,40 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		}
 	}
 
-	opts := timeline.GraphAnalysisOptions{
-		Keep:         keep,
-		WindowNanos:  windowNanos,
-		Top:          top,
-		VisitAnchor:  visitAnchor,
-		LoopRange:    loopRange,
-		MaxRecords:   decMaxRecords,
-		JournalBytes: decJournalBytes,
+	var (
+		captureFallback *timeline.GraphOriginMap
+		captureByRank   map[string]*timeline.GraphOriginMap
+	)
+	if captureFromPath != "" {
+		absCaptureFrom, err := filepath.Abs(captureFromPath)
+		if err != nil {
+			return fmt.Errorf("graphs: -capture-from: %w", err)
+		}
+		captureFallback, captureByRank, err = loadCaptureOriginMaps(absCaptureFrom, limits, maxRecords, journalBytes, rankPattern)
+		if err != nil {
+			return fmt.Errorf("graphs: -capture-from: %w", err)
+		}
 	}
 
-	ranks, err := analyzeGraphRanks(cap, perProcess, sel, rankPattern, opts)
+	opts := timeline.GraphAnalysisOptions{
+		Keep:          keep,
+		WindowNanos:   windowNanos,
+		Top:           top,
+		VisitAnchor:   visitAnchor,
+		LoopRange:     loopRange,
+		CaptureOrigin: captureFallback,
+		MaxRecords:    decMaxRecords,
+		JournalBytes:  decJournalBytes,
+	}
+
+	ranks, err := analyzeGraphRanks(cap, perProcess, sel, rankPattern, opts, captureByRank)
 	if err != nil {
 		return fmt.Errorf("graphs: %w", err)
 	}
 
 	report := GraphReport{
 		Capture:     fs.Arg(0),
+		CaptureFrom: captureFromPath,
 		Window:      windowLabel,
 		WindowNanos: windowNanos,
 		WindowCount: windowCount,
@@ -173,15 +193,43 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	return writeGraphReport(stdout, report)
 }
 
-func analyzeGraphRanks(cap *cudaprof.Capture, perProcess bool, sel rankSelector, rankPattern *regexp.Regexp, opts timeline.GraphAnalysisOptions) ([]timeline.GraphBreakdown, error) {
+func loadCaptureOriginMaps(path string, limits cudaprof.Limits, maxRecords, journalBytes int64, rankPattern *regexp.Regexp) (*timeline.GraphOriginMap, map[string]*timeline.GraphOriginMap, error) {
+	cap, err := readCapturePathLimits(path, limits)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read capture: %w", err)
+	}
+	decMax, decBytes := decodeLimits(cap, maxRecords, journalBytes)
+	fallback, err := timeline.BuildGraphOriginMapWithLimits(cap, decMax, decBytes)
+	if err != nil {
+		return nil, nil, decodeRemedy(cap, err, decMax, decBytes)
+	}
+	procs, err := timeline.SplitProcesses(cap)
+	if err != nil || len(procs) == 0 {
+		return fallback, nil, nil
+	}
+	commands := captureGenerationCommands(cap)
+	names, err := nameProcessRanks(procs, commands, rankPattern)
+	if err != nil {
+		return fallback, nil, nil
+	}
+	byRank := make(map[string]*timeline.GraphOriginMap, len(procs))
+	for i, p := range procs {
+		om, err := timeline.BuildGraphOriginMapWithLimits(p.Capture, decMax, decBytes)
+		if err != nil {
+			continue
+		}
+		if names[i] != "" {
+			byRank[names[i]] = om
+		}
+	}
+	return fallback, byRank, nil
+}
+
+func analyzeGraphRanks(cap *cudaprof.Capture, perProcess bool, sel rankSelector, rankPattern *regexp.Regexp, opts timeline.GraphAnalysisOptions, captureByRank map[string]*timeline.GraphOriginMap) ([]timeline.GraphBreakdown, error) {
 	if !perProcess && sel.active() {
 		filtered, chosen, err := filterCaptureByRank(cap, sel)
 		if err != nil {
 			return nil, err
-		}
-		b, err := timeline.AnalyzeGraphs(filtered, opts)
-		if err != nil {
-			return nil, decodeRemedy(filtered, err, opts.MaxRecords, opts.JournalBytes)
 		}
 		name := chosen.Label
 		if name == "" || !isSetproctitleRankName(name) {
@@ -192,6 +240,14 @@ func analyzeGraphRanks(cap *cudaprof.Capture, perProcess bool, sel rankSelector,
 			} else if chosen.Process != 0 {
 				name = fallbackPIDName(chosen.Process, chosen.Generation)
 			}
+		}
+		rankOpts := opts
+		if om := captureByRank[name]; om != nil {
+			rankOpts.CaptureOrigin = om
+		}
+		b, err := timeline.AnalyzeGraphs(filtered, rankOpts)
+		if err != nil {
+			return nil, decodeRemedy(filtered, err, rankOpts.MaxRecords, rankOpts.JournalBytes)
 		}
 		b.Rank = name
 		b.Process = chosen.Process
@@ -221,9 +277,13 @@ func analyzeGraphRanks(cap *cudaprof.Capture, perProcess bool, sel rankSelector,
 	}
 	out := make([]timeline.GraphBreakdown, 0, len(procs))
 	for i, p := range procs {
-		b, err := timeline.AnalyzeGraphs(p.Capture, opts)
+		rankOpts := opts
+		if om := captureByRank[names[i]]; om != nil {
+			rankOpts.CaptureOrigin = om
+		}
+		b, err := timeline.AnalyzeGraphs(p.Capture, rankOpts)
 		if err != nil {
-			return nil, decodeRemedy(p.Capture, err, opts.MaxRecords, opts.JournalBytes)
+			return nil, decodeRemedy(p.Capture, err, rankOpts.MaxRecords, rankOpts.JournalBytes)
 		}
 		b.Rank = names[i]
 		b.Process = p.Process
@@ -237,6 +297,9 @@ func analyzeGraphRanks(cap *cudaprof.Capture, perProcess bool, sel rankSelector,
 
 func writeGraphReport(w io.Writer, r GraphReport) error {
 	fmt.Fprintf(w, "capture %s\n", r.Capture)
+	if r.CaptureFrom != "" {
+		fmt.Fprintf(w, "capture-from %s\n", r.CaptureFrom)
+	}
 	if r.Window != "" {
 		fmt.Fprintf(w, "window %s: %d occurrence(s) covering %s (%d ns)\n", r.Window, r.WindowCount, formatNanosDuration(r.WindowNanos), r.WindowNanos)
 	}

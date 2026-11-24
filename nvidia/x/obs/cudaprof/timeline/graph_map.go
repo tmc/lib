@@ -118,6 +118,13 @@ type GraphOriginMap struct {
 	}][]string
 	byCaptureCorr map[journalCorrKey][]string
 	byReplayCorr  map[journalCorrKey][]string
+
+	// Cross-generation / capture-from merge lookups (journal-independent).
+	byMergedNodeID map[struct {
+		graphID     uint32
+		graphNodeID uint64
+	}]GraphNodeOrigin
+	byMergedLifecycleID map[uint64][]string
 }
 
 // GraphAnalysisOptions controls [AnalyzeGraphs] and [AnalyzeRecordsGraphs].
@@ -145,6 +152,13 @@ type GraphAnalysisOptions struct {
 	// visits into Prefix, Pass 1..N, and Suffix sections and computes
 	// pass-over-pass speedups.
 	LoopRange *LoopRange
+
+	// CaptureOrigin, when non-nil, supplies capture-time CUDA graph origins
+	// imported from an earlier startup generation or separate capture-only
+	// profile. Replayed graphs in this capture that lack an in-window capture
+	// inherit capture-time NVTX/op attribution by (GraphID, GraphNodeID),
+	// kernel sequence, or capture-window node count.
+	CaptureOrigin *GraphOriginMap
 
 	// MaxRecords and JournalBytes bound journal decoding in [AnalyzeGraphs].
 	// Zero uses the package defaults.
@@ -281,11 +295,23 @@ func enclosingNVTXStack(call Call, ranges []Range, index *rangeIndex) []string {
 // origin map correlating capture windows, node creations, and replays with
 // active NVTX stacks.
 func BuildGraphOriginMap(cap *obsprofcore.Capture) (*GraphOriginMap, error) {
+	return BuildGraphOriginMapWithLimits(cap, MaxRecords, obsprofcore.MaxCaptureInputBytes)
+}
+
+// BuildGraphOriginMapWithLimits decodes cap's journals under explicit record
+// and byte limits and builds the CUDA graph capture origin map.
+func BuildGraphOriginMapWithLimits(cap *obsprofcore.Capture, maxRecords, journalBytes int64) (*GraphOriginMap, error) {
 	journals, err := Journals(cap)
 	if err != nil {
 		return nil, err
 	}
-	records, err := Decode(journals, MaxRecords, obsprofcore.MaxCaptureInputBytes)
+	if maxRecords <= 0 {
+		maxRecords = MaxRecords
+	}
+	if journalBytes <= 0 {
+		journalBytes = obsprofcore.MaxCaptureInputBytes
+	}
+	records, err := decodeJournals(journals, maxRecords, journalBytes, false)
 	if err != nil {
 		return nil, err
 	}
@@ -758,6 +784,344 @@ func (m *GraphOriginMap) Origin(journal string, graphID uint32) (*GraphOrigin, b
 	return o, ok
 }
 
+// MergeCaptureOrigins imports capture-time CUDA graph provenance from src
+// (for example, an earlier startup generation or a separate capture-only
+// .pprof) into m. Graphs in m that were observed only as replays
+// (capture-outside-window) inherit capture-time NVTX/op stacks by
+// (GraphID, GraphNodeID), explicit GraphLifecycle NodeID, GraphID positional
+// alignment, exact interior kernel sequence, or unmatched capture-window node
+// count. Existing in-window capture attributions in m are preserved.
+func (m *GraphOriginMap) MergeCaptureOrigins(src *GraphOriginMap) {
+	if m == nil || src == nil {
+		return
+	}
+	if m.Graphs == nil {
+		m.Graphs = make(map[uint32]*GraphOrigin)
+	}
+	if m.byJournalGraph == nil {
+		m.byJournalGraph = make(map[graphOriginKey]*GraphOrigin)
+	}
+	if m.byNodeID == nil {
+		m.byNodeID = make(map[graphNodeOriginKey]GraphNodeOrigin)
+	}
+	if m.byMergedNodeID == nil {
+		m.byMergedNodeID = make(map[struct {
+			graphID     uint32
+			graphNodeID uint64
+		}]GraphNodeOrigin)
+	}
+	if m.byMergedLifecycleID == nil {
+		m.byMergedLifecycleID = make(map[uint64][]string)
+	}
+
+	type mergedNodeKey struct {
+		graphID     uint32
+		graphNodeID uint64
+	}
+	srcNodeByGraphNode := make(map[mergedNodeKey]GraphNodeOrigin)
+	srcGraphByID := make(map[uint32]*GraphOrigin)
+	var srcCapturedGraphs []*GraphOrigin
+
+	// Collect src origins deterministically.
+	srcKeys := make([]graphOriginKey, 0, len(src.byJournalGraph))
+	for k := range src.byJournalGraph {
+		srcKeys = append(srcKeys, k)
+	}
+	slices.SortFunc(srcKeys, func(a, b graphOriginKey) int {
+		return cmp.Or(
+			cmp.Compare(a.journal, b.journal),
+			cmp.Compare(a.graphID, b.graphID),
+		)
+	})
+	for _, k := range srcKeys {
+		o := src.byJournalGraph[k]
+		if o == nil {
+			continue
+		}
+		if prev, ok := srcGraphByID[o.GraphID]; !ok || (prev.AttributionStatus != GraphAttributionCapturedInWindow && o.AttributionStatus == GraphAttributionCapturedInWindow) {
+			srcGraphByID[o.GraphID] = o
+		}
+		if o.AttributionStatus == GraphAttributionCapturedInWindow {
+			srcCapturedGraphs = append(srcCapturedGraphs, o)
+		}
+		for _, no := range o.Nodes {
+			if no.Source == KernelAttributionCaptureTime && no.GraphNodeID != 0 {
+				nk := mergedNodeKey{o.GraphID, no.GraphNodeID}
+				if _, exists := srcNodeByGraphNode[nk]; !exists {
+					srcNodeByGraphNode[nk] = no
+					m.byMergedNodeID[struct {
+						graphID     uint32
+						graphNodeID uint64
+					}{o.GraphID, no.GraphNodeID}] = no
+				}
+			}
+		}
+	}
+	// Also include any entries present only in src.Graphs (e.g. hand-constructed maps).
+	srcGraphIDs := make([]uint32, 0, len(src.Graphs))
+	for gid := range src.Graphs {
+		srcGraphIDs = append(srcGraphIDs, gid)
+	}
+	slices.Sort(srcGraphIDs)
+	for _, gid := range srcGraphIDs {
+		o := src.Graphs[gid]
+		if o == nil {
+			continue
+		}
+		if _, exists := srcGraphByID[gid]; !exists {
+			srcGraphByID[gid] = o
+			if o.AttributionStatus == GraphAttributionCapturedInWindow {
+				srcCapturedGraphs = append(srcCapturedGraphs, o)
+			}
+			for _, no := range o.Nodes {
+				if no.Source == KernelAttributionCaptureTime && no.GraphNodeID != 0 {
+					nk := mergedNodeKey{o.GraphID, no.GraphNodeID}
+					if _, ok := srcNodeByGraphNode[nk]; !ok {
+						srcNodeByGraphNode[nk] = no
+						m.byMergedNodeID[struct {
+							graphID     uint32
+							graphNodeID uint64
+						}{o.GraphID, no.GraphNodeID}] = no
+					}
+				}
+			}
+		}
+	}
+
+	// Collect journal-independent lifecycle node stacks from src.
+	srcLifecycleByNode := make(map[uint64][]string)
+	for k, st := range src.byLifecycleID {
+		if k.nodeID != 0 && len(st) > 0 {
+			if _, exists := srcLifecycleByNode[k.nodeID]; !exists {
+				cp := slices.Clone(st)
+				srcLifecycleByNode[k.nodeID] = cp
+				m.byMergedLifecycleID[k.nodeID] = cp
+			}
+		}
+	}
+	for nodeID, st := range src.byMergedLifecycleID {
+		if nodeID != 0 && len(st) > 0 {
+			if _, exists := srcLifecycleByNode[nodeID]; !exists {
+				cp := slices.Clone(st)
+				srcLifecycleByNode[nodeID] = cp
+				m.byMergedLifecycleID[nodeID] = cp
+			}
+		}
+	}
+
+	// Collect unbound capture windows from src (pure capture-time-only profiles
+	// that recorded stream captures without any replays).
+	var srcUnboundWindows []GraphCaptureWindow
+	for _, w := range src.CaptureWindows {
+		if w.GraphID == 0 {
+			srcUnboundWindows = append(srcUnboundWindows, w)
+		}
+	}
+	usedUnbound := make([]bool, len(srcUnboundWindows))
+
+	// Walk destination origins deterministically.
+	dstKeys := make([]graphOriginKey, 0, len(m.byJournalGraph))
+	for k := range m.byJournalGraph {
+		dstKeys = append(dstKeys, k)
+	}
+	slices.SortFunc(dstKeys, func(a, b graphOriginKey) int {
+		return cmp.Or(
+			cmp.Compare(a.journal, b.journal),
+			cmp.Compare(a.graphID, b.graphID),
+		)
+	})
+
+	kernelSeqMatches := func(a, b []GraphNodeOrigin) bool {
+		if len(a) == 0 || len(a) != len(b) {
+			return false
+		}
+		hasName := false
+		for i := range a {
+			if a[i].Kernel != b[i].Kernel {
+				return false
+			}
+			if a[i].Kernel != "" {
+				hasName = true
+			}
+		}
+		return hasName
+	}
+
+	applyOriginNodes := func(dst, srcOrig *GraphOrigin) bool {
+		changed := false
+		if dst.CaptureWindow == nil && srcOrig.CaptureWindow != nil {
+			wCopy := *srcOrig.CaptureWindow
+			wCopy.GraphID = dst.GraphID
+			dst.CaptureWindow = &wCopy
+		}
+		for idx := range dst.Nodes {
+			no := &dst.Nodes[idx]
+			if no.Source == KernelAttributionCaptureTime {
+				continue
+			}
+			// 1. Exact (GraphID, GraphNodeID) match.
+			if no.GraphNodeID != 0 {
+				if sn, ok := srcNodeByGraphNode[mergedNodeKey{srcOrig.GraphID, no.GraphNodeID}]; ok && len(sn.NVTXStack) > 0 {
+					no.NVTXStack = slices.Clone(sn.NVTXStack)
+					no.NVTXPath = sn.NVTXPath
+					no.Source = KernelAttributionCaptureTime
+					changed = true
+					continue
+				}
+				if st := srcLifecycleByNode[no.GraphNodeID]; len(st) > 0 {
+					no.NVTXStack = slices.Clone(st)
+					no.NVTXPath = formatNVTXPath(st)
+					no.Source = KernelAttributionCaptureTime
+					changed = true
+					continue
+				}
+			}
+			// 2. Positional alignment with srcOrig.Nodes.
+			if idx < len(srcOrig.Nodes) {
+				sn := srcOrig.Nodes[idx]
+				if sn.Source == KernelAttributionCaptureTime && len(sn.NVTXStack) > 0 &&
+					(sn.Kernel == "" || no.Kernel == "" || sn.Kernel == no.Kernel) {
+					no.NVTXStack = slices.Clone(sn.NVTXStack)
+					no.NVTXPath = sn.NVTXPath
+					no.Source = KernelAttributionCaptureTime
+					changed = true
+					continue
+				}
+			}
+			// 3. Positional alignment with srcOrig.CaptureWindow.
+			if srcOrig.CaptureWindow != nil {
+				w := srcOrig.CaptureWindow
+				if len(w.CapturedNodes) == len(dst.Nodes) && len(w.CapturedNodes[idx].NVTXStack) > 0 {
+					cn := w.CapturedNodes[idx]
+					no.NVTXStack = slices.Clone(cn.NVTXStack)
+					no.NVTXPath = cn.NVTXPath
+					no.Source = KernelAttributionCaptureTime
+					changed = true
+				} else if len(w.NVTXStack) > 0 {
+					no.NVTXStack = slices.Clone(w.NVTXStack)
+					no.NVTXPath = w.NVTXPath
+					no.Source = KernelAttributionCaptureTime
+					changed = true
+				}
+			}
+		}
+		return changed
+	}
+
+	for _, dk := range dstKeys {
+		dst := m.byJournalGraph[dk]
+		if dst == nil {
+			continue
+		}
+		hasCapture := dst.AttributionStatus == GraphAttributionCapturedInWindow
+
+		// Tier 1: Direct GraphID match in src.
+		if srcOrig, ok := srcGraphByID[dst.GraphID]; ok && srcOrig.AttributionStatus == GraphAttributionCapturedInWindow {
+			if applyOriginNodes(dst, srcOrig) {
+				hasCapture = true
+			}
+			if len(dst.Nodes) == 0 && srcOrig.CaptureWindow != nil {
+				wCopy := *srcOrig.CaptureWindow
+				wCopy.GraphID = dst.GraphID
+				dst.CaptureWindow = &wCopy
+				hasCapture = true
+			}
+		}
+
+		// Tier 2: Explicit GraphLifecycle NodeID match from src (even without replays in src).
+		for idx := range dst.Nodes {
+			no := &dst.Nodes[idx]
+			if no.Source == KernelAttributionCaptureTime || no.GraphNodeID == 0 {
+				continue
+			}
+			if st := srcLifecycleByNode[no.GraphNodeID]; len(st) > 0 {
+				no.NVTXStack = slices.Clone(st)
+				no.NVTXPath = formatNVTXPath(st)
+				no.Source = KernelAttributionCaptureTime
+				hasCapture = true
+			}
+		}
+
+		// Tier 3: Exact interior kernel-sequence match against src captured graphs
+		// (handles different GraphIDs across separate process runs).
+		if !hasCapture && len(dst.Nodes) > 0 {
+			for _, srcOrig := range srcCapturedGraphs {
+				if kernelSeqMatches(srcOrig.Nodes, dst.Nodes) {
+					if applyOriginNodes(dst, srcOrig) {
+						hasCapture = true
+						break
+					}
+				}
+			}
+		}
+
+		// Tier 4: Unbound capture-only windows from src (pure capture-time-only profile
+		// with no replays), matched by exact node count or unique remaining window.
+		if !hasCapture && len(srcUnboundWindows) > 0 {
+			winIdx := -1
+			if len(dst.Nodes) > 0 {
+				for i, w := range srcUnboundWindows {
+					if usedUnbound[i] {
+						continue
+					}
+					if len(w.CapturedNodes) == len(dst.Nodes) {
+						winIdx = i
+						break
+					}
+				}
+			}
+			if winIdx < 0 {
+				cand, count := -1, 0
+				for i := range srcUnboundWindows {
+					if !usedUnbound[i] {
+						cand = i
+						count++
+					}
+				}
+				if count == 1 {
+					winIdx = cand
+				}
+			}
+			if winIdx >= 0 {
+				usedUnbound[winIdx] = true
+				wCopy := srcUnboundWindows[winIdx]
+				wCopy.GraphID = dst.GraphID
+				dst.CaptureWindow = &wCopy
+				if len(dst.Nodes) == 0 {
+					hasCapture = true
+				}
+				for idx := range dst.Nodes {
+					no := &dst.Nodes[idx]
+					if no.Source == KernelAttributionCaptureTime {
+						continue
+					}
+					if len(wCopy.CapturedNodes) == len(dst.Nodes) && len(wCopy.CapturedNodes[idx].NVTXStack) > 0 {
+						cn := wCopy.CapturedNodes[idx]
+						no.NVTXStack = slices.Clone(cn.NVTXStack)
+						no.NVTXPath = cn.NVTXPath
+						no.Source = KernelAttributionCaptureTime
+						hasCapture = true
+					} else if len(wCopy.NVTXStack) > 0 {
+						no.NVTXStack = slices.Clone(wCopy.NVTXStack)
+						no.NVTXPath = wCopy.NVTXPath
+						no.Source = KernelAttributionCaptureTime
+						hasCapture = true
+					}
+				}
+			}
+		}
+
+		for _, no := range dst.Nodes {
+			if no.Source == KernelAttributionCaptureTime && no.GraphNodeID != 0 {
+				m.byNodeID[graphNodeOriginKey{dst.Journal, dst.GraphID, no.GraphNodeID}] = no
+			}
+		}
+		if hasCapture {
+			dst.AttributionStatus = GraphAttributionCapturedInWindow
+		}
+	}
+}
+
 // AttributeActivity returns the attributed NVTX stack, formatted NVTX path, and
 // attribution source ("captured-in-window", "replay-only", or "unattributed")
 // for a single graph interior activity. nodeIndex is the 0-based execution
@@ -774,6 +1138,15 @@ func (m *GraphOriginMap) AttributeActivity(a Activity, nodeIndex int) ([]string,
 			journal string
 			nodeID  uint64
 		}{a.Journal, a.GraphNodeID}]; len(st) > 0 {
+			return slices.Clone(st), formatNVTXPath(st), KernelAttributionCaptureTime
+		}
+		if no, ok := m.byMergedNodeID[struct {
+			graphID     uint32
+			graphNodeID uint64
+		}{a.GraphID, a.GraphNodeID}]; ok && no.Source == KernelAttributionCaptureTime {
+			return slices.Clone(no.NVTXStack), no.NVTXPath, no.Source
+		}
+		if st := m.byMergedLifecycleID[a.GraphNodeID]; len(st) > 0 {
 			return slices.Clone(st), formatNVTXPath(st), KernelAttributionCaptureTime
 		}
 	}
@@ -836,6 +1209,9 @@ func AnalyzeGraphs(cap *obsprofcore.Capture, opts GraphAnalysisOptions) (GraphBr
 // attribution statistics from records under opts.
 func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreakdown {
 	originMap := BuildGraphOriginMapFromRecords(records)
+	if opts.CaptureOrigin != nil {
+		originMap.MergeCaptureOrigins(opts.CaptureOrigin)
+	}
 
 	type graphAgg struct {
 		graphID             uint32

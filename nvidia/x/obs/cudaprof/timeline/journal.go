@@ -535,6 +535,10 @@ type recordPayload struct {
 // admitted is a process that ran no CUDA (see [NoCUDA]), which has no
 // timeline to end.
 func Decode(journals map[string][]byte, maxRecords, maxBytes int64) (Records, error) {
+	return decodeJournals(journals, maxRecords, maxBytes, true)
+}
+
+func decodeJournals(journals map[string][]byte, maxRecords, maxBytes int64, requireActivities bool) (Records, error) {
 	out := Records{
 		APIs:                 make(map[uint32]Span),
 		journalContextDevice: make(map[journalContext]uint32),
@@ -564,8 +568,11 @@ func Decode(journals map[string][]byte, maxRecords, maxBytes int64) (Records, er
 		}
 		out.Journals = append(out.Journals, summary)
 	}
-	if len(out.Activities) == 0 {
+	if requireActivities && len(out.Activities) == 0 {
 		return Records{}, errors.New("journals hold no valid activity records, so there is no device timeline to analyze")
+	}
+	if !requireActivities && len(out.Activities) == 0 && len(out.Calls) == 0 && len(out.GraphLifecycle) == 0 {
+		return Records{}, errors.New("journals hold no valid activity, host API, or graph lifecycle records")
 	}
 	// Resolution runs once every journal has been read, not per journal: the
 	// kernel that names a context and the sync that shares it need not have

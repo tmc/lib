@@ -404,3 +404,155 @@ func TestGraphsCLILooped3xPasses(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphsCLICaptureFromMerge(t *testing.T) {
+	addNVTXRange := func(b *journalBuilder, pid, tid, id uint32, name string, start, end uint64) {
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "marker", "valid": true, "name": name,
+			"process_id": pid, "thread_id": tid, "marker_id": id, "marker_flags": timeline.MarkerStart,
+			"start": start, "end": start,
+		})
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "marker", "valid": true, "name": "",
+			"process_id": pid, "thread_id": tid, "marker_id": id, "marker_flags": timeline.MarkerEnd,
+			"start": end, "end": end,
+		})
+	}
+	writePprof := func(name string, files map[string][]byte, generations []map[string]any) string {
+		status := completeStatus()
+		status["capability"] = map[string]any{"clocks_unified": true}
+		status["process_completeness"] = map[string]any{
+			"schema": 1, "selection": "all", "complete": true, "finalized": len(generations), "empty": 0, "generations": generations,
+		}
+		cap := testCapture(files, status)
+		path := filepath.Join(t.TempDir(), name)
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cudaprof.Write(f, cap); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	// 1. Capture-only startup .pprof (pid 50): stream capture window with 2 launches
+	// under model_startup > layer_0 > (attention, mlp) and NO steady-state replays.
+	const capPID = 50
+	cb := newProcessJournalBuilder(capPID, 1)
+	addNVTXRange(cb, capPID, 1, 1, "model_startup", 100_000, 500_000)
+	addNVTXRange(cb, capPID, 1, 2, "layer_0", 120_000, 480_000)
+	addNVTXRange(cb, capPID, 1, 3, "attention", 150_000, 250_000)
+	addNVTXRange(cb, capPID, 1, 4, "mlp", 260_000, 380_000)
+	cb.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "runtime", "callback_id": uint32(cupti.RuntimeCBIDCudaStreamBeginCaptureV10000),
+		"process_id": capPID, "thread_id": 1, "correlation": 1, "start": 110_000, "end": 112_000,
+	})
+	cb.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuLaunchKernel),
+		"process_id": capPID, "thread_id": 1, "correlation": 2, "start": 170_000, "end": 175_000,
+	})
+	cb.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuLaunchKernel),
+		"process_id": capPID, "thread_id": 1, "correlation": 3, "start": 280_000, "end": 285_000,
+	})
+	cb.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "runtime", "callback_id": uint32(cupti.RuntimeCBIDCudaStreamEndCaptureV10000),
+		"process_id": capPID, "thread_id": 1, "correlation": 4, "start": 485_000, "end": 490_000,
+	})
+	captureOnlyPath := writePprof("capture_only.pprof",
+		map[string][]byte{"capture.journal": cb.finalize()},
+		[]map[string]any{{
+			"process": capPID, "generation": 1, "role": "target", "command": "sglang::scheduler_TP0",
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		}},
+	)
+
+	// 2. Steady-state replay-only .pprof (pid 60): 2 replays of GraphID 77, no stream capture.
+	const repPID = 60
+	rb := newProcessJournalBuilder(repPID, 1)
+	addNVTXRange(rb, repPID, 1, 10, "steady_decode", 2_000_000, 4_000_000)
+	for i, base := range []uint64{2_100_000, 2_600_000} {
+		corr := uint32(30 + i)
+		rb.append(wire.KindAPI, map[string]any{
+			"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuGraphLaunch),
+			"process_id": repPID, "thread_id": 1, "correlation": corr, "start": base, "end": base + 5_000,
+		})
+		rb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true, "name": "flash_attn_decode",
+			"start": base + 10_000, "end": base + 90_000, "device": 0, "stream": 7, "correlation": corr,
+			"graph_id": 77, "graph_node_id": 1001,
+		})
+		rb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true, "name": "swiglu_mlp",
+			"start": base + 90_000, "end": base + 140_000, "device": 0, "stream": 7, "correlation": corr,
+			"graph_id": 77, "graph_node_id": 1002,
+		})
+	}
+	replayOnlyPath := writePprof("replay_only.pprof",
+		map[string][]byte{"capture.journal": rb.finalize()},
+		[]map[string]any{{
+			"process": repPID, "generation": 1, "role": "target", "command": "sglang::scheduler_TP0",
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		}},
+	)
+
+	// Without -capture-from: graph 77 is capture-outside-window / replay-only.
+	var buf bytes.Buffer
+	if err := runGraphsCommand([]string{"-json", replayOnlyPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand without capture-from: %v", err)
+	}
+	var before GraphReport
+	if err := json.Unmarshal(buf.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	if before.Ranks[0].Graphs[0].AttributionStatus != timeline.GraphAttributionCaptureOutsideWindow {
+		t.Fatalf("without capture-from: status = %q, want capture-outside-window", before.Ranks[0].Graphs[0].AttributionStatus)
+	}
+
+	// With -capture-from: graph 77 inherits capture-time NVTX stacks!
+	buf.Reset()
+	if err := runGraphsCommand([]string{"-capture-from", captureOnlyPath, "-json", replayOnlyPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand with capture-from: %v", err)
+	}
+	var after GraphReport
+	if err := json.Unmarshal(buf.Bytes(), &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.CaptureFrom != captureOnlyPath {
+		t.Errorf("CaptureFrom = %q, want %q", after.CaptureFrom, captureOnlyPath)
+	}
+	g77 := after.Ranks[0].Graphs[0]
+	if g77.AttributionStatus != timeline.GraphAttributionCapturedInWindow || g77.CapturedInWindowCount != 4 || g77.ReplayOnlyCount != 0 {
+		t.Fatalf("with capture-from: g77 = %+v", g77)
+	}
+	if len(g77.TopKernels) != 2 || g77.TopKernels[0].NVTXPath != "model_startup > layer_0 > attention" || g77.TopKernels[1].NVTXPath != "model_startup > layer_0 > mlp" {
+		t.Errorf("with capture-from: TopKernels = %+v", g77.TopKernels)
+	}
+
+	// Text output includes capture-from header and attributed paths.
+	buf.Reset()
+	if err := runGraphsCommand([]string{"-capture-from", captureOnlyPath, replayOnlyPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand text with capture-from: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"capture-from " + captureOnlyPath,
+		"graph 77: captured-in-window",
+		"model_startup > layer_0 > attention",
+		"model_startup > layer_0 > mlp",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Missing -capture-from file returns an error.
+	if err := runGraphsCommand([]string{"-capture-from", filepath.Join(t.TempDir(), "nonexistent.pprof"), replayOnlyPath}, &bytes.Buffer{}); err == nil {
+		t.Error("expected error for missing -capture-from file")
+	}
+}

@@ -225,3 +225,113 @@ func TestBuildGraphOriginMapZeroNodeIDAndEnvelopeOnly(t *testing.T) {
 		t.Errorf("g5.TopKernels[1] = %+v", g5.TopKernels[1])
 	}
 }
+
+func TestMergeCaptureOriginsCrossGeneration(t *testing.T) {
+	// Capture A (startup/capture-only generation on journal "startup.journal"):
+	//   - GraphID 7 captured in-window AND warmed up once (nodes 101=attention, 102=mlp).
+	//   - Pure capture-only window (no replay in Capture A!) with 2 captured nodes (embed, norm).
+	//   - Explicit GraphLifecycle node 9001 under "explicit > custom_op".
+	ok := true
+	startup := Records{
+		Ranges: []Range{
+			{Journal: "startup.journal", Process: 10, Thread: 1, Name: "model", Start: 100, End: 1000},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Name: "attn", Start: 150, End: 250},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Name: "mlp", Start: 260, End: 350},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Name: "pure_capture", Start: 500, End: 900},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Name: "embed", Start: 550, End: 650},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Name: "norm", Start: 700, End: 800},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Name: "explicit_op", Start: 910, End: 990},
+		},
+		Calls: []Call{
+			// Window 1 -> GraphID 7 (with warmup replay).
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "runtime", CallbackID: uint32(cupti.RuntimeCBIDCudaStreamBeginCaptureV10000), Correlation: 1, Start: 110, End: 115},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 2, Start: 180, End: 190},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 3, Start: 290, End: 300},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "runtime", CallbackID: uint32(cupti.RuntimeCBIDCudaStreamEndCaptureV10000), Correlation: 4, Start: 390, End: 400},
+			// Warmup replay of GraphID 7.
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuGraphLaunch), Correlation: 5, Start: 410, End: 415},
+
+			// Window 2 -> Pure capture-only (NO replay in startup!).
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "runtime", CallbackID: uint32(cupti.RuntimeCBIDCudaStreamBeginCaptureV10000), Correlation: 6, Start: 510, End: 515},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 7, Start: 580, End: 590},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 8, Start: 730, End: 740},
+			{Journal: "startup.journal", Process: 10, Thread: 1, Domain: "runtime", CallbackID: uint32(cupti.RuntimeCBIDCudaStreamEndCaptureV10000), Correlation: 9, Start: 850, End: 860},
+		},
+		GraphLifecycle: []GraphEvent{
+			{Journal: "startup.journal", Process: 10, Thread: 1, Kind: "update_graph", NodeID: 9001, Start: 930, End: 940, Success: &ok},
+		},
+		Activities: []Activity{
+			{Journal: "startup.journal", Subtype: "kernel", Name: "flash_attn_decode", Start: 420, End: 450, Correlation: 5, GraphID: 7, GraphNodeID: 101},
+			{Journal: "startup.journal", Subtype: "kernel", Name: "swiglu_mlp", Start: 450, End: 480, Correlation: 5, GraphID: 7, GraphNodeID: 102},
+		},
+	}
+	captureOrigin := BuildGraphOriginMapFromRecords(startup)
+
+	// Capture B (steady-state replay-only generation on a different journal "steady.journal"):
+	//   - GraphID 7: matches by (GraphID, GraphNodeID) even when replayed in reverse node order.
+	//   - GraphID 99: different GraphID, same kernel sequence [flash_attn_decode, swiglu_mlp] -> matches by kernel sequence!
+	//   - GraphID 55: 2 kernels [tok_embed, rmsnorm] with no GraphID match -> matches unbound pure-capture window 2 by node count!
+	//   - GraphID 88: 1 kernel with GraphNodeID 9001 -> matches by merged GraphLifecycle NodeID!
+	steady := Records{
+		Ranges: []Range{
+			{Journal: "steady.journal", Process: 20, Thread: 1, Name: "steady_replay", Start: 1_000_000, End: 5_000_000},
+		},
+		Calls: []Call{
+			{Journal: "steady.journal", Process: 20, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuGraphLaunch), Correlation: 10, Start: 1_100_000, End: 1_105_000},
+			{Journal: "steady.journal", Process: 20, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuGraphLaunch), Correlation: 11, Start: 2_100_000, End: 2_105_000},
+			{Journal: "steady.journal", Process: 20, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuGraphLaunch), Correlation: 12, Start: 3_100_000, End: 3_105_000},
+			{Journal: "steady.journal", Process: 20, Thread: 1, Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuGraphLaunch), Correlation: 13, Start: 4_100_000, End: 4_105_000},
+		},
+		Activities: []Activity{
+			// Graph 7: reverse node order, matched by (GraphID=7, GraphNodeID=102/101).
+			{Journal: "steady.journal", Subtype: "kernel", Name: "swiglu_mlp", Start: 1_110_000, End: 1_150_000, Correlation: 10, GraphID: 7, GraphNodeID: 102},
+			{Journal: "steady.journal", Subtype: "kernel", Name: "flash_attn_decode", Start: 1_150_000, End: 1_210_000, Correlation: 10, GraphID: 7, GraphNodeID: 101},
+			// Graph 99: different GraphID, same kernel sequence.
+			{Journal: "steady.journal", Subtype: "kernel", Name: "flash_attn_decode", Start: 2_110_000, End: 2_160_000, Correlation: 11, GraphID: 99, GraphNodeID: 0},
+			{Journal: "steady.journal", Subtype: "kernel", Name: "swiglu_mlp", Start: 2_160_000, End: 2_190_000, Correlation: 11, GraphID: 99, GraphNodeID: 0},
+			// Graph 55: matched to unbound pure capture window 2 (2 nodes).
+			{Journal: "steady.journal", Subtype: "kernel", Name: "tok_embed", Start: 3_110_000, End: 3_140_000, Correlation: 12, GraphID: 55, GraphNodeID: 0},
+			{Journal: "steady.journal", Subtype: "kernel", Name: "rmsnorm", Start: 3_140_000, End: 3_160_000, Correlation: 12, GraphID: 55, GraphNodeID: 0},
+			// Graph 88: matched by GraphLifecycle NodeID 9001.
+			{Journal: "steady.journal", Subtype: "kernel", Name: "custom_kernel", Start: 4_110_000, End: 4_130_000, Correlation: 13, GraphID: 88, GraphNodeID: 9001},
+		},
+	}
+
+	got := AnalyzeRecordsGraphs(steady, GraphAnalysisOptions{
+		CaptureOrigin: captureOrigin,
+		Top:           10,
+	})
+	if got.TotalGraphs != 4 || got.CapturedInWindowCount != 4 || got.ReplayOnlyCount != 0 {
+		t.Fatalf("summary = (total=%d captured=%d replayOnly=%d), want (4, 4, 0)", got.TotalGraphs, got.CapturedInWindowCount, got.ReplayOnlyCount)
+	}
+
+	byID := make(map[uint32]GraphStat, len(got.Graphs))
+	for _, g := range got.Graphs {
+		byID[g.GraphID] = g
+	}
+
+	// Graph 7: (GraphID, GraphNodeID) attribution.
+	g7 := byID[7]
+	if g7.CapturedInWindowCount != 2 || g7.TopKernels[0].Kernel != "flash_attn_decode" || g7.TopKernels[0].NVTXPath != "model > attn" ||
+		g7.TopKernels[1].Kernel != "swiglu_mlp" || g7.TopKernels[1].NVTXPath != "model > mlp" {
+		t.Errorf("Graph 7 = %+v", g7)
+	}
+
+	// Graph 99: kernel-sequence attribution.
+	g99 := byID[99]
+	if g99.CapturedInWindowCount != 2 || g99.TopKernels[0].NVTXPath != "model > attn" || g99.TopKernels[1].NVTXPath != "model > mlp" {
+		t.Errorf("Graph 99 = %+v", g99)
+	}
+
+	// Graph 55: unbound capture-only window attribution.
+	g55 := byID[55]
+	if g55.CapturedInWindowCount != 2 || g55.TopKernels[0].NVTXPath != "model > pure_capture > embed" || g55.TopKernels[1].NVTXPath != "model > pure_capture > norm" {
+		t.Errorf("Graph 55 = %+v", g55)
+	}
+
+	// Graph 88: GraphLifecycle NodeID attribution.
+	g88 := byID[88]
+	if g88.CapturedInWindowCount != 1 || g88.TopKernels[0].NVTXPath != "model > explicit_op" {
+		t.Errorf("Graph 88 = %+v", g88)
+	}
+}
