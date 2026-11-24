@@ -358,6 +358,7 @@ func (h *harness) handleCheckCorrectness(ctx context.Context, _ *mcp.CallToolReq
 		TxtarSHA256: archiveSHA,
 		Files:       manifest.Files,
 	}
+	h.recordAttemptCheckLocked(out, evalErr)
 	if evalErr != nil {
 		return toolJSON(out, true, evalErr)
 	}

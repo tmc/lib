@@ -83,6 +83,8 @@ type harness struct {
 	now               func() time.Time
 	deviceReceipt     deviceReceiptConfig
 	lastDeviceReceipt deviceReceiptEvidence
+	notebook          *notebookStore
+	advise            *adviseStore
 }
 
 func newHarness(cfg harnessConfig) (*harness, error) {
@@ -164,6 +166,7 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 		"profile/":              {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"receipt/":              {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"feedback/":             {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
+		"session/":              {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"kernel/*.baseline.cu":  {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"kernel/*.candidate.cu": {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
 		"kernel/*.diff":         {Mode: txtar.ModeDerived, SyntaxGate: txtar.GateOff},
@@ -198,6 +201,8 @@ func newHarness(cfg harnessConfig) (*harness, error) {
 		runID:          cfg.RunID,
 		now:            cfg.Now,
 		deviceReceipt:  cfg.DeviceReceipt,
+		notebook:       newNotebookStore(),
+		advise:         newAdviseStore(),
 	}
 	if h.now == nil {
 		h.now = func() time.Time { return time.Now().UTC() }
@@ -637,6 +642,8 @@ func newServer(h *harness) *mcp.Server {
 	h.registerVFSTools(s)
 	h.registerLSPTools(s)
 	h.registerCorrectnessTools(s)
+	h.registerSessionTools(s)
+	h.registerAdviseTools(s)
 	if h.feedbackDir != "" {
 		h.registerFeedbackTools(s)
 	}
@@ -739,6 +746,14 @@ func sha256Hex(b []byte) string {
 }
 
 func main() {
+	if len(os.Args) >= 3 && os.Args[1] == "session" && os.Args[2] == "replay" {
+		if err := runSessionReplay(os.Args[3:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "cudalspmcp session replay:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var (
 		seedPath    = flag.String("seed", "", "path to seed .txtar virtual workspace archive")
 		rootDir     = flag.String("root", "", "directory to snapshot read-only into VFS (alternative to -seed)")

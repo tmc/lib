@@ -57,4 +57,26 @@
 //
 // Feedback (enabled when -feedback-dir is set):
 //   - send_feedback: record structured agent feedback locally and in feedback/agent_feedback.jsonl
+//
+// Session notebook & replay (E1BE-compatible):
+//   - session_start: start a tracked research session with goal, base, and tier
+//   - hypothesis_add: add a falsifiable hypothesis returning H<n>
+//   - hypothesis_update: append-only hypothesis status transition with evidence and note
+//   - attempt_begin: open a tracked attempt with hypothesis_id or 'explore' and optional acts_on
+//   - attempt_end: close an attempt with status, notes, and content-addressed profile refs
+//   - session_export_txtar: export a deterministic per-session txtar archive
+//   - session_conclude: conclude the active session with a summary
+//   - session_list: list all notebook sessions (observe tier)
+//   - session_read: read structured state for a session (observe tier)
+//
+// Closed-loop advise (E1BE-compatible):
+//   - advise_findings: ranked, source-correlated advise findings with closed-loop stats (observe tier)
+//   - advise_stats: aggregate rule/device outcome statistics with sample count n (observe tier)
+//   - advise_feedback: local audited feedback on findings; rejects corrections without evidence
+//
+// # CLI Subcommands
+//
+//	cudalspmcp session replay [flags] <session.txtar>
+//	    Parse a session .txtar, re-apply each attempt's patch onto base in a
+//	    fresh harness, re-run checks, and print a structured JSON regression report.
 package main

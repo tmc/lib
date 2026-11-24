@@ -213,6 +213,7 @@ func (h *harness) handleSendFeedback(ctx context.Context, _ *mcp.CallToolRequest
 
 	h.feedbackLog = nextLog
 	h.feedbackCount = nextCount
+	h.attachSessionFeedbackLocked(lineBytes)
 
 	return toolJSON(sendFeedbackOutput{
 		ID:    id,
