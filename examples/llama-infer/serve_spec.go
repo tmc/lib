@@ -3,10 +3,32 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 	cudaspec "github.com/tmc/lib/nvidia/x/nn/spec"
 )
+
+// serveVerifyRows is the most rows of a speculative step: the current
+// token and its drafts.
+const serveVerifyRows = 16
+
+// A serveDrafter proposes the tokens a speculative step verifies, in place
+// of the n-gram history. A sequence is a slot and its generation; a row at
+// position 0 starts a new one.
+type serveDrafter interface {
+	// Ran reports the rows of a step that ran, in step order. verify is
+	// set for a speculative step, whose rows past the accepted ones
+	// Verified later reports.
+	Ran(rows []serveRow, verify bool)
+	// Draft returns at most k tokens to follow current, the token at
+	// position pos, or none to decode one token.
+	Draft(slot int, gen uint64, current int32, pos, k int) []int32
+	// Verified reports that the speculative step just run accepted the
+	// first accepted drafts.
+	Verified(slot int, gen uint64, accepted int)
+}
 
 // serveSpecHistory contains only the prompt and committed target tokens.
 // Drafts are never fed back until target verification accepts them.
@@ -79,6 +101,24 @@ func finishServeDraft(h *serveSpecHistory, target, draft []int32, generated, min
 	if len(draft) > 0 {
 		stats.AcceptanceRate = float64(accepted) / float64(len(draft))
 	}
-	h.feed(ids)
+	if h != nil {
+		h.feed(ids)
+	}
 	return ids, stats, done, nil
+}
+
+// A serveDrafterDevice is a stepDevice that reports every step it runs to
+// a drafter.
+type serveDrafterDevice struct {
+	stepDevice
+	drafter     serveDrafter
+	speculating *bool
+}
+
+func (d serveDrafterDevice) run(ctx context.Context, rows []serveRow, outputs []int, sample []cudasample.SampleRowParams, plan *serveStepTrace) ([]int32, error) {
+	next, err := d.stepDevice.run(ctx, rows, outputs, sample, plan)
+	if err == nil {
+		d.drafter.Ran(rows, *d.speculating)
+	}
+	return next, err
 }

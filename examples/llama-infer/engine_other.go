@@ -1001,6 +1001,9 @@ func runPlatform(ctx context.Context, cfg Config) error {
 	}
 
 	if !cfg.ServeMode {
+		if cfg.SpecDraftPath != "" {
+			return runSpecCLICuda(ctx, eng, cfg)
+		}
 		prompt := cfg.Prompt
 		if prompt == "" {
 			prompt = "The capital of France is"

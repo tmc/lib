@@ -37,6 +37,12 @@ type serveBackend struct {
 	autotuneStop func()
 	// regime, if set, watches the request load; see startRegimeWatch.
 	regime *serveRegimeWatcher
+	// drafter, if set, drafts speculative steps in place of the n-gram
+	// history; see setDrafter. speculating is set while a speculative
+	// step runs.
+	drafter      serveDrafter
+	drafterClose func() error
+	speculating  bool
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
@@ -137,6 +143,28 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		return nil, err
 	}
 	b.startAutotune(snapshot.Compiler)
+	if cfg.SpecDraftPath != "" {
+		dm, err := newServeDraftModel(engine, cfg.SpecDraftPath, cfg.SpecDraftK)
+		if err != nil {
+			b.Close()
+			return nil, err
+		}
+		b.setDrafter(dm)
+		b.drafterClose = dm.Close
+		if !step.eager {
+			if err := engine.dev.WithContext(func() error {
+				for _, sh := range specVerifyShapes(dm.k) {
+					if _, err := step.graph(sh); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				b.Close()
+				return nil, fmt.Errorf("serve step: prepare draft verification graphs: %w", err)
+			}
+		}
+	}
 	return b, nil
 }
 
@@ -183,6 +211,12 @@ func (b *serveBackend) Close() {
 	}
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
+	if b.drafterClose != nil {
+		if err := b.drafterClose(); err != nil {
+			fmt.Fprintln(os.Stderr, "serve backend draft close:", err)
+		}
+		b.drafterClose = nil
+	}
 	_ = b.desc.close()
 	if err := closeServeStep(b.green, b.step); err != nil {
 		fmt.Fprintln(os.Stderr, "serve backend close:", err)

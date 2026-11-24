@@ -1257,7 +1257,7 @@ func (s *serveStep) close() error {
 func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	n := len(rows)
 	if s.verifying {
-		if n < 1 || n > 4 || len(outputs) != n {
+		if n < 1 || n > serveVerifyRows || len(outputs) != n {
 			return serveShape{}, fmt.Errorf("serve verify: invalid row/output counts %d/%d", n, len(outputs))
 		}
 		for i, row := range rows {

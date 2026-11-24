@@ -361,6 +361,9 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	if s.continuousInitErr == nil && s.settings.Snapshot().Model.SpecNgram > 0 && runtime.GOOS != "linux" {
 		s.continuousInitErr = fmt.Errorf("spec-ngram requires CUDA serving on linux")
 	}
+	if s.continuousInitErr == nil && cfg.SpecDraftPath != "" && runtime.GOOS != "linux" {
+		s.continuousInitErr = fmt.Errorf("spec-draft-path requires CUDA serving on linux")
+	}
 	if s.settings != nil {
 		cfg.Settings = s.settings
 		s.cfg.Settings = s.settings

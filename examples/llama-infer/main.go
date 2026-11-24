@@ -93,6 +93,11 @@ type Config struct {
 	TraceRequests requestTraceOptions
 	// FlightRecorder configures opt-in bounded tail recording.
 	FlightRecorder serveFlightOptions
+	// SpecDraftPath enables greedy speculative decoding using the draft model
+	// checkpoint at this directory.
+	SpecDraftPath string
+	// SpecDraftK is the number of draft tokens proposed per target step.
+	SpecDraftK int
 }
 
 // IsEOS reports whether tokenID is one of the configured end-of-sequence tokens.
@@ -359,6 +364,8 @@ func main() {
 	serveCert := flag.String("serve-cert", "", "load only modules this serving certificate (cudaprof certify) covers, and refuse a model or precision it does not")
 	serveCertID := flag.String("serve-cert-id", "", "with -serve-cert, the certificate's pinned ID")
 	mmapPack := flag.String("mmap-pack", "", "rewrite the -path checkpoint into this directory with its tensors aligned for -mmap-weights, then exit")
+	specDraftPath := flag.String("spec-draft-path", "", "path to draft model directory for lossless greedy speculative decoding")
+	specDraftK := flag.Int("spec-draft-k", 4, "number of draft tokens per speculative step (1..15)")
 	registerServingSettingsFlags(flag.CommandLine)
 	flag.Parse()
 	logprobs, err := initServeLogprobs(*modelPath)
@@ -444,6 +451,15 @@ func main() {
 	}
 	if *precision != "" {
 		cfg.Precision = *precision
+	} else if *specDraftPath != "" {
+		cfg.Precision = "bf16"
+	}
+	if *specDraftPath != "" {
+		if *specDraftK < 1 || *specDraftK >= serveVerifyRows {
+			log.Fatalf("llama-infer: -spec-draft-k %d must be in [1, %d]", *specDraftK, serveVerifyRows-1)
+		}
+		cfg.SpecDraftPath = *specDraftPath
+		cfg.SpecDraftK = *specDraftK
 	}
 	if *serveCert != "" {
 		m, err := loadServingCert(*serveCert, *serveCertID, cfg.ModelPath, cfg.Precision)

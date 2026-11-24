@@ -5,9 +5,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // trySpeculate runs under stepMu. It handles one request only, so prefills
@@ -25,7 +27,8 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 	// speculation; a request trace does.
 	_, traced := state.Trace.(*requestTrace)
 	seq, ok := state.KV.(serveSequence)
-	if !ok || seq.spec == nil || b.step.runtimeSnapshot.Model.SpecNgram == 0 || traced {
+	ngram := seq.spec != nil && b.step.runtimeSnapshot.Model.SpecNgram != 0
+	if !ok || (!ngram && b.drafter == nil) || traced {
 		return false
 	}
 	snapshot := b.stepSnapshot(ctx)
@@ -38,7 +41,15 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 	if pending != 0 || live != 1 {
 		return false
 	}
-	draft := seq.spec.draft(snapshot.Model.SpecNgram, state.Position, b.step.cfg.MaxSeqLen, state.Limit-state.Generated)
+	var draft []int32
+	if b.drafter != nil {
+		k := min(serveVerifyRows-1, b.step.maxRows-1, b.step.cfg.MaxSeqLen-state.Position-1, state.Limit-state.Generated-1)
+		if k > 0 {
+			draft = b.drafter.Draft(seq.slot, seq.gen, state.Current, state.Position, k)
+		}
+	} else {
+		draft = seq.spec.draft(snapshot.Model.SpecNgram, state.Position, b.step.cfg.MaxSeqLen, state.Limit-state.Generated)
+	}
 	if len(draft) == 0 {
 		return false
 	}
@@ -56,17 +67,20 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 	// the same stream sees all writes; attention row j reads only <= pos+j.
 	// Use singleton attention, matching the normal decode kernel rather
 	// than changing to the tiled-prefill reduction for this short sequence.
-	b.step.verifying = true
+	b.step.verifying, b.speculating = true, true
 	target, rec, err := b.runRowsLocked(ctx, rows, states, enter, gap, false)
-	b.step.verifying = false
+	b.step.verifying, b.speculating = false, false
 	if err != nil {
-		result.Err = fmt.Errorf("cuda ngram verify: %w", err)
+		result.Err = fmt.Errorf("cuda spec verify: %w", err)
 		return true
 	}
 	ids, stats, done, err := finishServeDraft(seq.spec, target, draft, state.Generated, state.MinTokens, b.cfg.IsEOS)
 	if err != nil {
 		result.Err = err
 		return true
+	}
+	if b.drafter != nil {
+		b.drafter.Verified(seq.slot, seq.gen, stats.AcceptedTokens)
 	}
 	result.Done = done
 	for i, id := range ids {
@@ -93,4 +107,260 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 		b.lastStepEnd = time.Now()
 	}
 	return true
+}
+
+// setDrafter installs d to draft speculative steps for greedy C=1 requests in
+// place of the n-gram history, wrapping b.dev so d observes every target step.
+// A nil d restores n-gram drafting.
+func (b *serveBackend) setDrafter(d serveDrafter) {
+	if w, ok := b.dev.(serveDrafterDevice); ok {
+		b.dev = w.stepDevice
+	}
+	b.drafter = d
+	if d != nil {
+		b.dev = serveDrafterDevice{stepDevice: b.dev, drafter: d, speculating: &b.speculating}
+	}
+}
+
+// cudaDraftStepper runs a draft model's single-slot serveStep on CUDA.
+type cudaDraftStepper struct {
+	step *serveStep
+}
+
+func (s *cudaDraftStepper) Step(ctx context.Context, tokens []int32, startPos int) (int32, error) {
+	n := len(tokens)
+	if n == 0 {
+		return 0, fmt.Errorf("draft step: empty tokens")
+	}
+	if n == 1 {
+		next, err := s.step.run(ctx, []serveRow{{token: tokens[0], slot: 0, pos: startPos}}, []int{0})
+		if err != nil {
+			return 0, err
+		}
+		return next[0], nil
+	}
+	// Short catch-up (e.g. 2 tokens after full acceptance a == K): run with
+	// verifying=true so the draft model stays on its fused megakernel + CUDA
+	// graph instead of switching to the tiled-prefill path.
+	if n <= serveVerifyRows {
+		rows := make([]serveRow, n)
+		outputs := make([]int, n)
+		for i, tok := range tokens {
+			rows[i] = serveRow{token: tok, slot: 0, pos: startPos + i}
+			outputs[i] = i
+		}
+		s.step.verifying = true
+		next, err := s.step.run(ctx, rows, outputs)
+		s.step.verifying = false
+		if err != nil {
+			return 0, err
+		}
+		return next[n-1], nil
+	}
+	// Prompt prefill catch-up: chunk by the draft step's prefill row limit.
+	chunkLimit := s.step.prefillRows
+	if chunkLimit <= 0 || chunkLimit > s.step.maxRows {
+		chunkLimit = s.step.maxRows
+	}
+	var lastTok int32
+	for off := 0; off < n; {
+		end := min(off+chunkLimit, n)
+		chunk := tokens[off:end]
+		rows := make([]serveRow, len(chunk))
+		for i, tok := range chunk {
+			rows[i] = serveRow{token: tok, slot: 0, pos: startPos + off + i}
+		}
+		var outputs []int
+		if end == n {
+			outputs = []int{len(chunk) - 1}
+		}
+		next, err := s.step.run(ctx, rows, outputs)
+		if err != nil {
+			return 0, err
+		}
+		if end == n {
+			lastTok = next[0]
+		}
+		off = end
+	}
+	return lastTok, nil
+}
+
+// serveDraftModel couples a CUDA draft serveStep with a draftModelDrafter.
+type serveDraftModel struct {
+	*draftModelDrafter
+	step *serveStep
+}
+
+func (m *serveDraftModel) Close() error {
+	if m == nil || m.step == nil {
+		return nil
+	}
+	err := m.step.close()
+	m.step = nil
+	return err
+}
+
+func newServeDraftModel(targetEngine *ModelEngine, draftPath string, draftK int) (*serveDraftModel, error) {
+	if draftK <= 0 {
+		draftK = 4
+	}
+	if draftK >= serveVerifyRows {
+		return nil, fmt.Errorf("spec draft: k=%d exceeds max %d", draftK, serveVerifyRows-1)
+	}
+	loaded, err := LoadModelConfig(draftPath)
+	if err != nil {
+		return nil, fmt.Errorf("spec draft: load config %q: %w", draftPath, err)
+	}
+	if loaded.VocabSize != targetEngine.mCfg.VocabSize {
+		return nil, fmt.Errorf("spec draft: vocab mismatch (draft=%d target=%d)", loaded.VocabSize, targetEngine.mCfg.VocabSize)
+	}
+	maxSeq := targetEngine.mCfg.MaxSeqLen
+	if loaded.MaxSeqLen > 0 && loaded.MaxSeqLen < maxSeq {
+		maxSeq = loaded.MaxSeqLen
+	}
+	draftCfg := Config{
+		Name:        filepath.Base(draftPath),
+		ModelPath:   draftPath,
+		VocabSize:   loaded.VocabSize,
+		Dim:         loaded.HiddenSize,
+		HiddenDim:   loaded.IntermediateSize,
+		NumLayers:   loaded.NumHiddenLayers,
+		NumHeads:    loaded.NumAttentionHeads,
+		NumKVHeads:  loaded.NumKeyValueHeads,
+		HeadDim:     loaded.HeadDim(),
+		MaxSeqLen:   maxSeq,
+		Eps:         loaded.RmsNormEps,
+		RopeTheta:   loaded.RopeTheta,
+		Precision:   "bf16",
+		BOSTokenID:  loaded.BOSTokenID,
+		EOSTokenID:  loaded.EOSTokenID,
+		EOSTokenIDs: loaded.EOSTokenIDs,
+	}
+	draftEng, err := GetOrCompileCudaEngine(draftCfg)
+	if err != nil {
+		return nil, fmt.Errorf("spec draft: load engine: %w", err)
+	}
+	draftMgr, err := servesettings.New(servesettings.Options{
+		Bootstrap: map[string]any{
+			"serve.weight_dtype":      "bf16",
+			"serve.max_active":        1,
+			"serve.prefix_cache":      false,
+			"serve.cublaslt_autotune": false,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("spec draft: settings: %w", err)
+	}
+	draftStep, err := newServeStepWithSettings(draftEng.dev, draftEng.memory, draftEng.weights, draftEng.mCfg, 1, draftMgr.Snapshot())
+	if err != nil {
+		return nil, fmt.Errorf("spec draft: serve step: %w", err)
+	}
+	// Pre-warm M=1 (normal draft step) and M=2 (full-acceptance catch-up)
+	// megakernel CUDA graphs on the draft model.
+	if !draftStep.eager {
+		if err := draftEng.dev.WithContext(func() error {
+			for _, m := range []int{1, 2} {
+				if _, err := draftStep.graph(serveShape{rows: m, outputs: m, singles: m}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			_ = draftStep.close()
+			return nil, fmt.Errorf("spec draft: warm graphs: %w", err)
+		}
+	}
+	return &serveDraftModel{
+		draftModelDrafter: newDraftModelDrafter(&cudaDraftStepper{step: draftStep}, draftK),
+		step:              draftStep,
+	}, nil
+}
+
+// runSpecCLICuda runs one-shot CLI generation with speculative decoding on the
+// CUDA serving backend and prints throughput and acceptance metrics.
+func runSpecCLICuda(ctx context.Context, eng *ModelEngine, cfg Config) error {
+	if eng.weights == nil || eng.weights.DType() != WeightBF16 {
+		return fmt.Errorf("spec-draft-path requires bf16 weights (got %s); pass -precision bf16", eng.weights.DType())
+	}
+	prompt := cfg.Prompt
+	if prompt == "" {
+		prompt = "The capital of France is"
+	}
+	maxTokens := cfg.GenTokens
+	if maxTokens <= 0 {
+		maxTokens = 10
+	}
+	mgr, err := servesettings.New(servesettings.Options{
+		Bootstrap: map[string]any{
+			"serve.weight_dtype":      "bf16",
+			"serve.max_active":        1,
+			"serve.prefix_cache":      false,
+			"serve.cublaslt_autotune": false,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("spec cli settings: %w", err)
+	}
+	serverCfg := cfg
+	serverCfg.Settings = mgr
+	backend, err := newServeBackend(eng, serverCfg, 1)
+	if err != nil {
+		return fmt.Errorf("spec cli backend: %w", err)
+	}
+	defer backend.Close()
+	if err := backend.setSettings(mgr); err != nil {
+		return fmt.Errorf("spec cli apply settings: %w", err)
+	}
+	sched, err := continuousbatch.New(backend, continuousbatch.Config{
+		MaxActive:      1,
+		MaxQueue:       4,
+		MaxBatch:       1,
+		TokenBuffer:    256,
+		PrefillWorkers: 1,
+	})
+	if err != nil {
+		return fmt.Errorf("spec cli scheduler: %w", err)
+	}
+	defer sched.Close()
+
+	fmt.Printf("--- Speculative Decoding (NVIDIA CUDA, draft=%s, K=%d) ---\n", filepath.Base(cfg.SpecDraftPath), cfg.SpecDraftK)
+	fmt.Printf("Prompt: %q\n", prompt)
+	tStart := time.Now()
+	stream, err := sched.Submit(ctx, continuousbatch.Request{
+		ID:        "cli-spec",
+		Prompt:    prompt,
+		MaxTokens: maxTokens,
+		Sampler:   SamplerConfig{Temperature: 0},
+	})
+	if err != nil {
+		return err
+	}
+	var firstAt time.Time
+	generated := 0
+	for tok := range stream.Tokens {
+		if generated == 0 {
+			firstAt = time.Now()
+		}
+		fmt.Print(tok.Text)
+		generated++
+	}
+	if err := <-stream.Done; err != nil {
+		return err
+	}
+	endAt := time.Now()
+	prefillDur := firstAt.Sub(tStart)
+	decDur := endAt.Sub(firstAt)
+	fmt.Printf("\n\n--- CUDA Speculative Performance Metrics ---\n")
+	fmt.Printf("Prefill Time : %v\n", prefillDur)
+	fmt.Printf("Decode Time  : %v (%d generated tokens)\n", decDur, generated)
+	if generated > 1 && decDur.Seconds() > 0 {
+		fmt.Printf("Throughput   : %.2f tokens/sec\n", float64(generated-1)/decDur.Seconds())
+	}
+	if dm, ok := backend.drafter.(*serveDraftModel); ok {
+		st := dm.Stats()
+		fmt.Printf("Speculation  : steps=%d drafted=%d accepted=%d acceptance=%.1f%% tokens/step=%.2f\n",
+			st.Steps, st.Drafted, st.Accepted, 100*st.AcceptanceRate(), st.TokensPerStep())
+	}
+	return nil
 }
