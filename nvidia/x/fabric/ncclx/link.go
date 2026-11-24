@@ -28,11 +28,16 @@ type Toolchain struct {
 	LTOIR string
 }
 
-// FindToolchain returns the toolchain of the NCCL development package
-// installed under /usr: the headers in /usr/include and the device library
-// in the multiarch library directory for GOARCH (or the path in the
-// NCCLDEV_LTOIR environment variable when non-empty). It returns an error
-// wrapping [cudaerrors.ErrUnsupported] if either is missing.
+// FindToolchain returns the toolchain of the NCCL development package.
+// The device library is the one in the multiarch library directory under
+// /usr for GOARCH, or the path in the NCCLDEV_LTOIR environment variable
+// when non-empty. The header directory (the one holding
+// nccl_device_wrapper.h) is the NCCLDEV_INCLUDE environment variable when
+// non-empty; otherwise the first of include and ../include relative to the
+// directory of the device library that holds the wrapper header (the layout
+// of the pip package), and finally /usr/include. It returns an error
+// wrapping [cudaerrors.ErrUnsupported] if either is missing; the error names
+// every location searched.
 func FindToolchain() (Toolchain, error) {
 	return findToolchainIn(runtime.GOOS, runtime.GOARCH, "/usr")
 }
@@ -40,8 +45,7 @@ func FindToolchain() (Toolchain, error) {
 func findToolchainIn(goos, goarch, usrRoot string) (Toolchain, error) {
 	triplet := map[string]string{"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}[goarch]
 	tc := Toolchain{
-		Include: filepath.Join(usrRoot, "include"),
-		LTOIR:   filepath.Join(usrRoot, "lib", triplet, "libnccl_device.ltoir"),
+		LTOIR: filepath.Join(usrRoot, "lib", triplet, "libnccl_device.ltoir"),
 	}
 	if override := os.Getenv("NCCLDEV_LTOIR"); override != "" {
 		tc.LTOIR = override
@@ -49,12 +53,29 @@ func findToolchainIn(goos, goarch, usrRoot string) (Toolchain, error) {
 	if goos != "linux" || triplet == "" {
 		return Toolchain{}, fmt.Errorf("nccldev: no NCCL device library for %s/%s: %w", goos, goarch, cuda.ErrUnsupported)
 	}
-	for _, p := range []string{filepath.Join(tc.Include, "nccl_device_wrapper.h"), tc.LTOIR} {
-		if _, err := os.Stat(p); err != nil {
-			return Toolchain{}, fmt.Errorf("nccldev: %w: %w", err, cuda.ErrUnsupported)
+	if _, err := os.Stat(tc.LTOIR); err != nil {
+		return Toolchain{}, fmt.Errorf("nccldev: %w: %w", err, cuda.ErrUnsupported)
+	}
+	const wrapper = "nccl_device_wrapper.h"
+	var searched []string
+	if dir := os.Getenv("NCCLDEV_INCLUDE"); dir != "" {
+		searched = []string{dir}
+	} else {
+		libDir := filepath.Dir(tc.LTOIR)
+		searched = []string{
+			filepath.Join(libDir, "include"),
+			filepath.Join(libDir, "..", "include"),
+			filepath.Join(usrRoot, "include"),
 		}
 	}
-	return tc, nil
+	for _, dir := range searched {
+		if _, err := os.Stat(filepath.Join(dir, wrapper)); err == nil {
+			tc.Include = dir
+			return tc, nil
+		}
+	}
+	return Toolchain{}, fmt.Errorf("nccldev: %s not found in %s; set NCCLDEV_INCLUDE to the directory holding it: %w",
+		wrapper, strings.Join(searched, ", "), cuda.ErrUnsupported)
 }
 
 // HeaderName is the name a kernel source includes to use the NCCL device

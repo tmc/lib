@@ -541,6 +541,95 @@ func TestFindToolchainLTOIROverride(t *testing.T) {
 	}
 }
 
+func TestFindToolchainInclude(t *testing.T) {
+	const wrapper = "nccl_device_wrapper.h"
+	write := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("//\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name    string
+		env     bool     // set NCCLDEV_INCLUDE to <root>/envinc
+		files   []string // files to create under root
+		ltoir   string   // NCCLDEV_LTOIR relative to root, or ""
+		want    string   // expected Include relative to root
+		wantErr []string
+	}{
+		{
+			name:  "env",
+			env:   true,
+			files: []string{"usr/lib/x86_64-linux-gnu/libnccl_device.ltoir", "envinc/" + wrapper, "usr/include/" + wrapper},
+			want:  "envinc",
+		},
+		{
+			name:  "next to device library",
+			files: []string{"pip/lib/libnccl_device.bc", "pip/include/" + wrapper, "usr/include/" + wrapper},
+			ltoir: "pip/lib/libnccl_device.bc",
+			want:  "pip/include",
+		},
+		{
+			name:  "usr fallback",
+			files: []string{"pip/lib/libnccl_device.bc", "usr/include/" + wrapper},
+			ltoir: "pip/lib/libnccl_device.bc",
+			want:  "usr/include",
+		},
+		{
+			name:    "not found",
+			files:   []string{"pip/lib/libnccl_device.bc"},
+			ltoir:   "pip/lib/libnccl_device.bc",
+			wantErr: []string{"pip/lib/include", "pip/include", "usr/include", "NCCLDEV_INCLUDE"},
+		},
+		{
+			name:    "env wins but missing",
+			env:     true,
+			files:   []string{"pip/lib/libnccl_device.bc", "pip/include/" + wrapper},
+			ltoir:   "pip/lib/libnccl_device.bc",
+			wantErr: []string{"envinc", "NCCLDEV_INCLUDE"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, f := range tt.files {
+				write(t, filepath.Join(root, f))
+			}
+			ltoir := ""
+			if tt.ltoir != "" {
+				ltoir = filepath.Join(root, tt.ltoir)
+			}
+			t.Setenv("NCCLDEV_LTOIR", ltoir)
+			inc := ""
+			if tt.env {
+				inc = filepath.Join(root, "envinc")
+			}
+			t.Setenv("NCCLDEV_INCLUDE", inc)
+			tc, err := findToolchainIn("linux", "amd64", filepath.Join(root, "usr"))
+			if tt.wantErr != nil {
+				if !errors.Is(err, cuda.ErrUnsupported) {
+					t.Fatalf("err = %v, want ErrUnsupported", err)
+				}
+				for _, w := range tt.wantErr {
+					if !strings.Contains(err.Error(), filepath.FromSlash(w)) {
+						t.Errorf("error %q does not name %q", err, w)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := filepath.Join(root, tt.want); filepath.Clean(tc.Include) != want {
+				t.Errorf("Include = %q, want %q", tc.Include, want)
+			}
+		})
+	}
+}
+
 type cStructFieldSpec struct {
 	name   string
 	offset int

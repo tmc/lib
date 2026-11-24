@@ -44,7 +44,9 @@
 // BackendNCCLGin worker, and multimem PTX compiled by NVRTC for sm_90a,
 // sm_100a and sm_103a (refused for sm_89). NCCLDEV_NATIVE_TEST=1, under an
 // inherited GPU lock, runs on devices; NCCLDEV_LTOIR overrides the device
-// library path. The two-rank GIN and multicast tests skip, giving the
+// library path and NCCLDEV_INCLUDE the directory holding
+// nccl_device_wrapper.h, which otherwise is looked up next to the device
+// library (include or ../include) and then in /usr/include. The two-rank GIN and multicast tests skip, giving the
 // reason, when the communicator reports no GIN backend or no multicast;
 // NCCLDEV_REQUIRE_GIN=1 and NCCLDEV_REQUIRE_MULTICAST=1 turn those skips
 // into failures.
