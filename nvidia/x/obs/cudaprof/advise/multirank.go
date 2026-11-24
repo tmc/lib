@@ -75,6 +75,14 @@ type RankSummary struct {
 	// matched collective, on average.
 	MeanLateNanos int64 `json:"mean_late_nanos"`
 
+	// TotalLateNanos is the cumulative time this rank entered matched
+	// collectives after the first rank across all matched collectives.
+	TotalLateNanos int64 `json:"total_late_nanos,omitempty"`
+
+	// LateSharePct is this rank's percentage share of total excess lateness
+	// summed across all ranks and matched collectives.
+	LateSharePct float64 `json:"late_share_pct,omitempty"`
+
 	// HostLaunches is the number of retained host API launch calls on this rank.
 	HostLaunches int `json:"host_launches,omitempty"`
 
@@ -126,6 +134,15 @@ type RankTimeline struct {
 	// Straggler is the rank that entered the most matched collectives last,
 	// or "" when no rank did so in a majority of them.
 	Straggler string `json:"straggler,omitempty"`
+
+	// LatenessStraggler is the rank with the largest cumulative excess
+	// lateness (TotalLateNanos) across matched collectives, or "" when no
+	// single rank has strictly greater positive lateness than the rest.
+	LatenessStraggler string `json:"lateness_straggler,omitempty"`
+
+	// LatenessStragglerSharePct is LatenessStraggler's percentage share of
+	// total excess lateness across all ranks.
+	LatenessStragglerSharePct float64 `json:"lateness_straggler_share_pct,omitempty"`
 
 	// WaitKernels lists non-collective kernels whose launch counts match across
 	// ranks, whose duration varies dramatically across ranks, and whose
@@ -332,10 +349,18 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			sums[i].WaitNanos += min(last-start, int64(ev.End-ev.Start))
 		}
 	}
+	var totalLate int64
+	for i := range late {
+		totalLate += late[i]
+	}
 	if n := int64(len(matches)); n > 0 {
 		tl.MeanSkewNanos = skewTotal / n
 		for i := range sums {
 			sums[i].MeanLateNanos = late[i] / n
+			sums[i].TotalLateNanos = late[i]
+			if totalLate > 0 {
+				sums[i].LateSharePct = 100.0 * float64(late[i]) / float64(totalLate)
+			}
 		}
 	}
 	best := 0
@@ -346,6 +371,29 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 	}
 	if len(matches) > 0 && sums[best].Last*2 > len(matches) {
 		tl.Straggler = sums[best].Name
+	}
+	lateOrder := make([]int, len(sums))
+	for i := range lateOrder {
+		lateOrder[i] = i
+	}
+	sort.Slice(lateOrder, func(a, b int) bool {
+		ia, ib := lateOrder[a], lateOrder[b]
+		if sums[ia].TotalLateNanos != sums[ib].TotalLateNanos {
+			return sums[ia].TotalLateNanos > sums[ib].TotalLateNanos
+		}
+		if sums[ia].Last != sums[ib].Last {
+			return sums[ia].Last > sums[ib].Last
+		}
+		return sums[ia].Name < sums[ib].Name
+	})
+	bestLate := lateOrder[0]
+	var secondLate int64
+	if len(lateOrder) > 1 {
+		secondLate = sums[lateOrder[1]].TotalLateNanos
+	}
+	if len(matches) > 0 && totalLate > 0 && sums[bestLate].TotalLateNanos > secondLate {
+		tl.LatenessStraggler = sums[bestLate].Name
+		tl.LatenessStragglerSharePct = sums[bestLate].LateSharePct
 	}
 	tl.Ranks = sums
 	tl.ClockUncertainty = analyzeClockUncertainty(ranks, allStreams, matches, offsets, align, tl.MeanSkewNanos, tl.MaxSkewNanos)
@@ -373,8 +421,24 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		rec := "No rank arrives last in a majority of collectives, so the skew is spread rather than owned: look at what varies per step -- host jitter, data-dependent work such as MoE routing, or launch order -- before treating one rank as slow."
 		if tl.Straggler != "" {
 			s := sums[best]
-			finding += fmt.Sprintf(" Rank %s entered %d of them last, a mean %.1f us after the first rank: the others wait on it.", s.Name, s.Last, float64(s.MeanLateNanos)/1e3)
-			rec = fmt.Sprintf("Find what rank %s does before its collectives that the others do not: run advise on its capture alone and compare its compute time and idle against another rank's. A consistently late rank sets every collective's duration for all of them, so its pre-collective work is worth more than any transfer tuning.", s.Name)
+			if tl.LatenessStraggler != "" && tl.LatenessStraggler != tl.Straggler {
+				ls := sums[bestLate]
+				finding += fmt.Sprintf(" Rank %s entered %d of them last (%.1f%% by count), a mean %.1f us after the first rank (%.3f ms total excess lateness, %.1f%% share). By lateness cost, however, rank %s accounts for the largest share: %.3f ms total excess lateness (%.1f%% of all lateness, %d last arrivals, mean %.1f us late) -- arrival-count ranking diverges from lateness-cost ranking.",
+					s.Name, s.Last, 100.0*float64(s.Last)/float64(len(matches)), float64(s.MeanLateNanos)/1e3, float64(s.TotalLateNanos)/1e6, s.LateSharePct,
+					ls.Name, float64(ls.TotalLateNanos)/1e6, ls.LateSharePct, ls.Last, float64(ls.MeanLateNanos)/1e3)
+				rec = fmt.Sprintf("Prioritize rank %s's outlier pre-collective spikes (%.3f ms, %.1f%% of total lateness) ahead of rank %s's frequent small delays (%d last arrivals, %.3f ms total): run advise on both ranks' captures and inspect host jitter, GC/Python stalls, or data-dependent work on rank %s.",
+					ls.Name, float64(ls.TotalLateNanos)/1e6, ls.LateSharePct, s.Name, s.Last, float64(s.TotalLateNanos)/1e6, ls.Name)
+			} else {
+				finding += fmt.Sprintf(" Rank %s entered %d of them last, a mean %.1f us after the first rank (%.3f ms total excess lateness, %.1f%% of all lateness): the others wait on it.",
+					s.Name, s.Last, float64(s.MeanLateNanos)/1e3, float64(s.TotalLateNanos)/1e6, s.LateSharePct)
+				rec = fmt.Sprintf("Find what rank %s does before its collectives that the others do not: run advise on its capture alone and compare its compute time and idle against another rank's. A consistently late rank sets every collective's duration for all of them, so its pre-collective work is worth more than any transfer tuning.", s.Name)
+			}
+		} else if tl.LatenessStraggler != "" {
+			ls := sums[bestLate]
+			finding += fmt.Sprintf(" No rank entered a majority of collectives last, but by lateness cost rank %s accounts for %.3f ms total excess lateness (%.1f%% of all lateness, %d last arrivals, mean %.1f us late).",
+				ls.Name, float64(ls.TotalLateNanos)/1e6, ls.LateSharePct, ls.Last, float64(ls.MeanLateNanos)/1e3)
+			rec = fmt.Sprintf("No rank arrives last in a majority of collectives, so investigate rank %s's latency spikes (%.3f ms, %.1f%% of total lateness) alongside per-step variance such as host jitter, MoE routing, or launch order.",
+				ls.Name, float64(ls.TotalLateNanos)/1e6, ls.LateSharePct)
 		}
 		if tl.Unmatched > 0 {
 			finding += fmt.Sprintf(" %d collectives appeared on some ranks and not others and were not matched.", tl.Unmatched)
@@ -466,15 +530,27 @@ func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 	if tl.Straggler != "" {
 		fmt.Fprintf(sb, "; straggler %s", tl.Straggler)
 	}
-	sb.WriteString(".\n\n| rank | span ms | compute ms | comm ms | exposed ms | waited ms | last | mean late us |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	if tl.LatenessStraggler != "" {
+		if tl.Straggler != "" && tl.LatenessStraggler != tl.Straggler {
+			fmt.Fprintf(sb, "; top lateness-cost rank %s (%.1f%% of total lateness -- differs from arrival-count straggler %s)",
+				tl.LatenessStraggler, tl.LatenessStragglerSharePct, tl.Straggler)
+		} else if tl.Straggler == "" {
+			fmt.Fprintf(sb, "; top lateness-cost rank %s (%.1f%% of total lateness)",
+				tl.LatenessStraggler, tl.LatenessStragglerSharePct)
+		} else {
+			fmt.Fprintf(sb, " (%.1f%% of total lateness)", tl.LatenessStragglerSharePct)
+		}
+	}
+	sb.WriteString(".\n\n| rank | span ms | compute ms | comm ms | exposed ms | waited ms | last | mean late us | total late ms | late share % |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	hasHostCadence := false
 	for _, r := range tl.Ranks {
 		if r.HostLaunches > 0 {
 			hasHostCadence = true
 		}
-		fmt.Fprintf(sb, "| %s | %.3f | %.3f | %.3f | %.3f | %.3f | %d | %.1f |\n",
+		fmt.Fprintf(sb, "| %s | %.3f | %.3f | %.3f | %.3f | %.3f | %d | %.1f | %.3f | %.1f%% |\n",
 			r.Name, float64(r.SpanNanos)/1e6, float64(r.ComputeNanos)/1e6, float64(r.CommNanos)/1e6,
-			float64(r.ExposedCommNanos)/1e6, float64(r.WaitNanos)/1e6, r.Last, float64(r.MeanLateNanos)/1e3)
+			float64(r.ExposedCommNanos)/1e6, float64(r.WaitNanos)/1e6, r.Last, float64(r.MeanLateNanos)/1e3,
+			float64(r.TotalLateNanos)/1e6, r.LateSharePct)
 	}
 	sb.WriteString("\n")
 	tl.ClockUncertainty.writeMarkdown(sb)

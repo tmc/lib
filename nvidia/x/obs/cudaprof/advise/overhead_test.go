@@ -332,3 +332,83 @@ func TestAnalyzeOverheadStatusOnlyFallback(t *testing.T) {
 		t.Errorf("tax = %q, want high", rep.Summary.TaxLevel)
 	}
 }
+
+func TestAnalyzeOverheadFlushPctNotConflatedWithCallbacks(t *testing.T) {
+	// Regression test: 174 ms flush in a 5.7 s capture is 3.05% (~3.1%), NOT 97.4%,
+	// even when cumulative buffer-completed callback time is 5.5518 s (97.4%).
+	capPayload := map[string]any{
+		"kind":               "capability",
+		"graph_traces":       true,
+		"graph_trace_mode":   "graph",
+		"api_record_mode":    "referenced",
+		"buffer_bytes":       4 << 20,
+		"buffer_count":       32,
+		"device_active_note": true,
+	}
+	acts := []map[string]any{
+		{"kind": "activity", "subtype": "graph_trace", "valid": true, "start": uint64(1_000_000_000), "end": uint64(6_700_000_000), "graph_id": 1},
+	}
+	finWithHighCallback := map[string]any{
+		"state":              "collected",
+		"activity":           100_000,
+		"offered":            100_000,
+		"retained":           100_000,
+		"dropped":            0,
+		"flushes":            12,
+		"flush_nanos":        uint64(174_000_000),
+		"flush_max_nanos":    uint64(25_000_000),
+		"callbacks":          120,
+		"callback_nanos":     uint64(5_551_800_000),
+		"callback_max_nanos": uint64(60_000_000),
+		"buffer_pool": map[string]any{
+			"buffers":      32,
+			"buffer_bytes": 4 << 20,
+			"granted":      120,
+			"exhausted":    0,
+			"high_water":   8,
+			"touched":      8,
+		},
+	}
+
+	j := buildOverheadJournal(t, 701, 1, capPayload, acts, nil, finWithHighCallback)
+	cap := obsjournaltest.Capture(map[string][]byte{
+		"worker-process-701-1-capture.journal": j,
+	}, map[string]any{
+		"capture_success":  true,
+		"run_completeness": "complete",
+	})
+
+	rep, err := AnalyzeOverhead(cap, OverheadOptions{})
+	if err != nil {
+		t.Fatalf("AnalyzeOverhead: %v", err)
+	}
+	if len(rep.Ranks) != 1 {
+		t.Fatalf("ranks = %d, want 1", len(rep.Ranks))
+	}
+	rk := rep.Ranks[0]
+	wantFlushPct := 100.0 * 174_000_000.0 / 5_700_000_000.0 // 3.0526%
+	if math.Abs(rk.FlushTimePct-wantFlushPct) > 0.05 {
+		t.Errorf("rank FlushTimePct = %.3f%%, want ~%.2f%%", rk.FlushTimePct, wantFlushPct)
+	}
+	if math.Abs(rep.Summary.FlushMaxPct-wantFlushPct) > 0.05 {
+		t.Errorf("summary FlushMaxPct = %.3f%%, want ~%.2f%%", rep.Summary.FlushMaxPct, wantFlushPct)
+	}
+	if math.Abs(rk.CallbackTimePct-97.4) > 0.1 {
+		t.Errorf("rank CallbackTimePct = %.2f%%, want ~97.4%%", rk.CallbackTimePct)
+	}
+	for _, rec := range rep.Summary.Recommendations {
+		if strings.Contains(rec, "flush") && strings.Contains(rec, "97.4%") {
+			t.Errorf("flush recommendation wrongly reported callback %% (97.4%%): %s", rec)
+		}
+	}
+	var table bytes.Buffer
+	if err := FormatOverheadTable(&table, rep); err != nil {
+		t.Fatalf("FormatOverheadTable: %v", err)
+	}
+	out := table.String()
+	for _, want := range []string{"FLUSH%", "174.00 ms", "3.1%", "5.700 s", "CUPTI buffer callback time reached 97.4%"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("table missing %q:\n%s", want, out)
+		}
+	}
+}

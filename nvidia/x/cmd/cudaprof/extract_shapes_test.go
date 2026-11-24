@@ -615,7 +615,7 @@ func TestExtractShapesBatchMHistogram(t *testing.T) {
 		t.Errorf("percentiles = (%d, %d, %d), want (8, 32, 32)", h.P50M, h.P95M, h.MaxM)
 	}
 
-	// 2. Table output with -batch-hist.
+	// 2. Table output with -batch-hist prints histogram prominently BEFORE the kernel table.
 	var tableBuf bytes.Buffer
 	if err := runExtractShapesCommand([]string{"-batch-hist", "-format", "table", "-window", "steady", "-window-file", winFile, capPath}, &tableBuf); err != nil {
 		t.Fatalf("extract-shapes -batch-hist table: %v", err)
@@ -625,5 +625,68 @@ func TestExtractShapesBatchMHistogram(t *testing.T) {
 		if !strings.Contains(table, want) {
 			t.Errorf("table missing %q:\n%s", want, table)
 		}
+	}
+	histIdx := strings.Index(table, "Batch-M (per-step token count) histogram")
+	kernIdx := strings.Index(table, "KERNEL")
+	if histIdx < 0 || kernIdx < 0 || histIdx > kernIdx {
+		t.Errorf("expected Batch-M histogram before KERNEL table (histIdx=%d, kernIdx=%d):\n%s", histIdx, kernIdx, table)
+	}
+}
+
+func TestExtractShapesBatchMHistogramZeroKnownStepsNotice(t *testing.T) {
+	// Capture with 2 decode steps (graph replays) but zero token-count markers.
+	jb := newJournalBuilder()
+	for i := 0; i < 2; i++ {
+		start := uint64(2000 + i*1000)
+		corr := uint32(i + 1)
+		jb.append(wire.KindAPI, map[string]any{
+			"kind": "api", "domain": "driver", "cbid": uint32(cupti.DriverCBIDCuGraphLaunch),
+			"start": start - 20, "end": start - 10,
+			"correlation": corr, "thread": uint32(7),
+		})
+		jb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "graph_trace", "valid": true,
+			"start": start, "end": start + 400,
+			"graph_id": uint32(1), "correlation": corr, "device": uint32(0),
+		})
+		jb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true,
+			"name": "moe_gemm_bf16", "start": start + 10, "end": start + 350,
+			"stream": uint32(1), "graph_id": uint32(1), "correlation": corr,
+			"grid_x": uint32(32), "grid_y": uint32(1), "grid_z": uint32(1),
+			"block_x": uint32(128), "block_y": uint32(1), "block_z": uint32(1),
+		})
+	}
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
+	cap := testCapture(map[string][]byte{"capture.journal": jb.finalize()}, status)
+
+	dir := t.TempDir()
+	capPath := filepath.Join(dir, "no_tokens.pprof")
+	f, err := os.Create(capPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var tableBuf bytes.Buffer
+	if err := runExtractShapesCommand([]string{"-batch-hist", "-format", "table", capPath}, &tableBuf); err != nil {
+		t.Fatalf("extract-shapes -batch-hist table (0 known steps): %v", err)
+	}
+	table := tableBuf.String()
+	wantNotice := "Batch M Histogram: 0 steps with token-count metadata (unknown_steps=2)"
+	if !strings.Contains(table, wantNotice) {
+		t.Errorf("table missing notice %q:\n%s", wantNotice, table)
+	}
+	noticeIdx := strings.Index(table, wantNotice)
+	kernIdx := strings.Index(table, "KERNEL")
+	if noticeIdx < 0 || kernIdx < 0 || noticeIdx > kernIdx {
+		t.Errorf("expected notice before KERNEL table (noticeIdx=%d, kernIdx=%d):\n%s", noticeIdx, kernIdx, table)
 	}
 }

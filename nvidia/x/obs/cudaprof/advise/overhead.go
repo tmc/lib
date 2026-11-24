@@ -119,10 +119,12 @@ type OverheadRank struct {
 	QueueDropped   uint64  `json:"queue_dropped,omitempty"`
 	DropRatePct    float64 `json:"drop_rate_pct"`
 
-	Flush    OverheadFlushStats    `json:"flush"`
-	Callback OverheadCallbackStats `json:"callback,omitempty"`
-	Drain    OverheadDrainStats    `json:"drain,omitempty"`
-	Buffer   OverheadBufferStats   `json:"buffer,omitempty"`
+	Flush           OverheadFlushStats    `json:"flush"`
+	FlushTimePct    float64               `json:"flush_time_pct,omitempty"`
+	Callback        OverheadCallbackStats `json:"callback,omitempty"`
+	CallbackTimePct float64               `json:"callback_time_pct,omitempty"`
+	Drain           OverheadDrainStats    `json:"drain,omitempty"`
+	Buffer          OverheadBufferStats   `json:"buffer,omitempty"`
 
 	CUPTIOverheadNanos uint64 `json:"cupti_overhead_nanos,omitempty"`
 
@@ -147,10 +149,12 @@ type OverheadSummary struct {
 	FlushTotalNanos uint64  `json:"flush_total_nanos"`
 	FlushMeanNanos  float64 `json:"flush_mean_nanos"`
 	FlushMaxNanos   uint64  `json:"flush_max_nanos"`
+	FlushMaxPct     float64 `json:"flush_max_pct,omitempty"`
 
-	CallbackCount      uint64 `json:"callback_count,omitempty"`
-	CallbackTotalNanos uint64 `json:"callback_total_nanos,omitempty"`
-	CallbackMaxNanos   uint64 `json:"callback_max_nanos,omitempty"`
+	CallbackCount      uint64  `json:"callback_count,omitempty"`
+	CallbackTotalNanos uint64  `json:"callback_total_nanos,omitempty"`
+	CallbackMaxNanos   uint64  `json:"callback_max_nanos,omitempty"`
+	CallbackMaxPct     float64 `json:"callback_max_pct,omitempty"`
 
 	BufferHighWaterMax  uint64  `json:"buffer_high_water_max,omitempty"`
 	BufferFillMaxPct    float64 `json:"buffer_fill_max_pct,omitempty"`
@@ -764,17 +768,29 @@ func classifyOverheadRank(r *OverheadRank) {
 	}
 
 	if r.DurationNanos > 0 {
-		agentNanos := r.Flush.TotalNanos
-		if r.Callback.TotalNanos > agentNanos {
-			agentNanos = r.Callback.TotalNanos
+		if r.Flush.TotalNanos > 0 {
+			r.FlushTimePct = 100.0 * float64(r.Flush.TotalNanos) / float64(r.DurationNanos)
+			if r.FlushTimePct >= HighFlushTimePct {
+				raise(2)
+				r.Warnings = append(r.Warnings, fmt.Sprintf("agent flush time is %.1f%% of capture duration (%s / %s)",
+					r.FlushTimePct, formatOverheadDuration(int64(r.Flush.TotalNanos)), formatOverheadDuration(r.DurationNanos)))
+			} else if r.FlushTimePct >= ModerateFlushTimePct {
+				raise(1)
+				r.Warnings = append(r.Warnings, fmt.Sprintf("agent flush time is %.1f%% of capture duration (%s / %s)",
+					r.FlushTimePct, formatOverheadDuration(int64(r.Flush.TotalNanos)), formatOverheadDuration(r.DurationNanos)))
+			}
 		}
-		agentPct := 100.0 * float64(agentNanos) / float64(r.DurationNanos)
-		if agentPct >= HighFlushTimePct {
-			raise(2)
-			r.Warnings = append(r.Warnings, fmt.Sprintf("agent flush/callback time is %.1f%% of capture duration", agentPct))
-		} else if agentPct >= ModerateFlushTimePct {
-			raise(1)
-			r.Warnings = append(r.Warnings, fmt.Sprintf("agent flush/callback time is %.1f%% of capture duration", agentPct))
+		if r.Callback.TotalNanos > 0 {
+			r.CallbackTimePct = 100.0 * float64(r.Callback.TotalNanos) / float64(r.DurationNanos)
+			if r.CallbackTimePct >= HighFlushTimePct {
+				raise(2)
+				r.Warnings = append(r.Warnings, fmt.Sprintf("CUPTI buffer callback time is %.1f%% of capture duration (%s / %s)",
+					r.CallbackTimePct, formatOverheadDuration(int64(r.Callback.TotalNanos)), formatOverheadDuration(r.DurationNanos)))
+			} else if r.CallbackTimePct >= ModerateFlushTimePct {
+				raise(1)
+				r.Warnings = append(r.Warnings, fmt.Sprintf("CUPTI buffer callback time is %.1f%% of capture duration (%s / %s)",
+					r.CallbackTimePct, formatOverheadDuration(int64(r.Callback.TotalNanos)), formatOverheadDuration(r.DurationNanos)))
+			}
 		}
 	}
 
@@ -800,12 +816,12 @@ func summarizeOverhead(ranks []OverheadRank) OverheadSummary {
 	}
 	modes := make(map[string]bool)
 	var (
-		hasHighNodeRate  bool
-		maxNodeRate      float64
-		hasHighFlush     bool
-		maxFlushPct      float64
-		hasBackpressure  bool
-		hasHighBufFill   bool
+		hasHighNodeRate bool
+		maxNodeRate     float64
+		hasHighFlush    bool
+		hasHighCallback bool
+		hasBackpressure bool
+		hasHighBufFill  bool
 	)
 	for _, r := range ranks {
 		if r.GraphTraceMode != "" {
@@ -849,13 +865,19 @@ func summarizeOverhead(ranks []OverheadRank) OverheadSummary {
 			}
 		}
 		if r.DurationNanos > 0 {
-			agentNS := max(r.Flush.TotalNanos, r.Callback.TotalNanos)
-			pct := 100.0 * float64(agentNS) / float64(r.DurationNanos)
-			if pct >= ModerateFlushTimePct {
+			flushPct := 100.0 * float64(r.Flush.TotalNanos) / float64(r.DurationNanos)
+			if flushPct > s.FlushMaxPct {
+				s.FlushMaxPct = flushPct
+			}
+			if flushPct >= ModerateFlushTimePct {
 				hasHighFlush = true
-				if pct > maxFlushPct {
-					maxFlushPct = pct
-				}
+			}
+			cbPct := 100.0 * float64(r.Callback.TotalNanos) / float64(r.DurationNanos)
+			if cbPct > s.CallbackMaxPct {
+				s.CallbackMaxPct = cbPct
+			}
+			if cbPct >= ModerateFlushTimePct {
+				hasHighCallback = true
 			}
 		}
 		if r.Drain.BackpressureWaits > 0 {
@@ -904,7 +926,12 @@ func summarizeOverhead(ranks []OverheadRank) OverheadSummary {
 	}
 	if hasHighFlush {
 		s.Recommendations = append(s.Recommendations,
-			fmt.Sprintf("agent flush/callback overhead reached %.1f%% of capture duration: reduce record volume with --graph-trace=graph or --api-activity=false", maxFlushPct))
+			fmt.Sprintf("agent flush overhead reached %.1f%% of capture duration: reduce record volume with --graph-trace=graph or --api-activity=false", s.FlushMaxPct))
+	}
+	if hasHighCallback {
+		s.Recommendations = append(s.Recommendations,
+			fmt.Sprintf("CUPTI buffer callback time reached %.1f%% of capture duration (%s cumulative across %d callback(s)): reduce record volume with --graph-trace=graph or --api-activity=false",
+				s.CallbackMaxPct, formatOverheadDuration(int64(s.CallbackTotalNanos)), s.CallbackCount))
 	}
 	if hasBackpressure {
 		s.Recommendations = append(s.Recommendations,
@@ -961,7 +988,7 @@ func FormatOverheadTable(w io.Writer, r *OverheadReport) error {
 	fmt.Fprintf(w, "graph_trace_mode=%s  ranks=%d  tax=%s\n\n", r.Summary.GraphTraceMode, r.Summary.RankCount, r.Summary.TaxLevel)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "RANK\tPID\tMODE\tRECORDS\tDURATION\tREC/S\tDROPPED\tDROP%\tFLUSHES\tFLUSH_TOT\tFLUSH_MEAN\tFLUSH_MAX\tBUF_FILL\tTAX")
+	fmt.Fprintln(tw, "RANK\tPID\tMODE\tRECORDS\tDURATION\tREC/S\tDROPPED\tDROP%\tFLUSHES\tFLUSH_TOT\tFLUSH%\tFLUSH_MEAN\tFLUSH_MAX\tBUF_FILL\tTAX")
 	for _, rk := range r.Ranks {
 		pidStr := "-"
 		if rk.Process != 0 {
@@ -972,7 +999,15 @@ func FormatOverheadTable(w io.Writer, r *OverheadReport) error {
 			bufStr = fmt.Sprintf("%d/%d (%.0f%%)", rk.Buffer.HighWater, rk.Buffer.Buffers, rk.Buffer.FillPct)
 		}
 		flushCnt, flushTot, flushMean, flushMax := formatFlushColumns(rk.Flush)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%.0f\t%d\t%.2f%%\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		flushPct := "-"
+		if flushTot != "-" {
+			if rk.DurationNanos > 0 {
+				flushPct = fmt.Sprintf("%.1f%%", rk.FlushTimePct)
+			} else if rk.Flush.TotalNanos == 0 {
+				flushPct = "0.0%"
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%.0f\t%d\t%.2f%%\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			rk.Rank,
 			pidStr,
 			rk.GraphTraceMode,
@@ -983,6 +1018,7 @@ func FormatOverheadTable(w io.Writer, r *OverheadReport) error {
 			rk.DropRatePct,
 			flushCnt,
 			flushTot,
+			flushPct,
 			flushMean,
 			flushMax,
 			bufStr,
@@ -995,14 +1031,21 @@ func FormatOverheadTable(w io.Writer, r *OverheadReport) error {
 	if s.BufferHighWaterMax > 0 || s.BufferFillMaxPct > 0 {
 		totBuf = fmt.Sprintf("max %.0f%%", s.BufferFillMaxPct)
 	}
-	totFlushCnt, totFlushTot, totFlushMean, totFlushMax := "-", "-", "-", "-"
+	totFlushCnt, totFlushTot, totFlushPct, totFlushMean, totFlushMax := "-", "-", "-", "-", "-"
 	if s.FlushCount > 0 {
 		totFlushCnt = fmt.Sprintf("%d", s.FlushCount)
 		totFlushTot = formatOverheadDuration(int64(s.FlushTotalNanos))
+		if s.DurationNanos > 0 {
+			if s.RankCount > 1 {
+				totFlushPct = fmt.Sprintf("max %.1f%%", s.FlushMaxPct)
+			} else {
+				totFlushPct = fmt.Sprintf("%.1f%%", s.FlushMaxPct)
+			}
+		}
 		totFlushMean = formatOverheadDuration(int64(s.FlushMeanNanos))
 		totFlushMax = formatOverheadDuration(int64(s.FlushMaxNanos))
 	}
-	fmt.Fprintf(tw, "TOTAL\t-\t%s\t%d\t%s\t%.0f\t%d\t%.2f%%\t%s\t%s\t%s\t%s\t%s\t%s\n",
+	fmt.Fprintf(tw, "TOTAL\t-\t%s\t%d\t%s\t%.0f\t%d\t%.2f%%\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 		s.GraphTraceMode,
 		s.TotalRecords,
 		formatOverheadDuration(s.DurationNanos),
@@ -1011,6 +1054,7 @@ func FormatOverheadTable(w io.Writer, r *OverheadReport) error {
 		s.DropRatePct,
 		totFlushCnt,
 		totFlushTot,
+		totFlushPct,
 		totFlushMean,
 		totFlushMax,
 		totBuf,
@@ -1018,6 +1062,14 @@ func FormatOverheadTable(w io.Writer, r *OverheadReport) error {
 	)
 	if err := tw.Flush(); err != nil {
 		return err
+	}
+
+	if s.CallbackCount > 0 || s.CallbackTotalNanos > 0 {
+		fmt.Fprintf(w, "\ncallbacks: %d total, %s cumulative, max %s (peak rank %.1f%% of duration)\n",
+			s.CallbackCount,
+			formatOverheadDuration(int64(s.CallbackTotalNanos)),
+			formatOverheadDuration(int64(s.CallbackMaxNanos)),
+			s.CallbackMaxPct)
 	}
 
 	if len(s.Recommendations) > 0 {

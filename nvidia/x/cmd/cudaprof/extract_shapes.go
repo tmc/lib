@@ -648,6 +648,23 @@ func parseCubinKernelFacts(data []byte) map[string]elfKernelFacts {
 }
 
 func (r *ExtractShapesReport) writeTable(w io.Writer) error {
+	if r.BatchMHistogram != nil {
+		if r.BatchMHistogram.KnownSteps == 0 {
+			if r.BatchMHistogram.Window != "" {
+				fmt.Fprintf(w, "Batch M Histogram [window: %s]: 0 steps with token-count metadata (unknown_steps=%d)\n",
+					r.BatchMHistogram.Window, r.BatchMHistogram.UnknownSteps)
+			} else {
+				fmt.Fprintf(w, "Batch M Histogram: 0 steps with token-count metadata (unknown_steps=%d)\n",
+					r.BatchMHistogram.UnknownSteps)
+			}
+		}
+		if err := r.BatchMHistogram.WriteTable(w); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(w); err != nil {
+			return err
+		}
+	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "KERNEL\tFAMILY\tGRID\tBLOCK\tDSMEM\tLAUNCHES\tEXCL_NS\tMEAN_NS\tSHARE%\tGRAPH\tREGS\tSSMEM\tTEXT\tFRAME\tCALLER")
 	for _, s := range r.Shapes {
@@ -680,16 +697,7 @@ func (r *ExtractShapesReport) writeTable(w io.Writer) error {
 			caller,
 		)
 	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
-	if r.BatchMHistogram != nil {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		return r.BatchMHistogram.WriteTable(w)
-	}
-	return nil
+	return tw.Flush()
 }
 
 func formatDim3(d [3]int) string {

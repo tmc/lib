@@ -26,25 +26,29 @@ const (
 // LateStartCommRank summarizes one rank's collective kernel start-timestamp
 // delays relative to the earliest peer in each matched collective group.
 type LateStartCommRank struct {
-	Name                string  `json:"name"`
-	LateStartCount      int     `json:"late_start_count"`
-	TotalLastCount      int     `json:"total_last_count"`
-	MeanStartDelayNanos int64   `json:"mean_start_delay_nanos"`
-	P95StartDelayNanos  int64   `json:"p95_start_delay_nanos"`
-	MaxStartDelayNanos  int64   `json:"max_start_delay_nanos"`
-	LastSharePct        float64 `json:"last_share_pct"`
+	Name                 string  `json:"name"`
+	LateStartCount       int     `json:"late_start_count"`
+	TotalLastCount       int     `json:"total_last_count"`
+	MeanStartDelayNanos  int64   `json:"mean_start_delay_nanos"`
+	TotalStartDelayNanos int64   `json:"total_start_delay_nanos,omitempty"`
+	DelaySharePct        float64 `json:"delay_share_pct,omitempty"`
+	P95StartDelayNanos   int64   `json:"p95_start_delay_nanos"`
+	MaxStartDelayNanos   int64   `json:"max_start_delay_nanos"`
+	LastSharePct         float64 `json:"last_share_pct"`
 }
 
 // LateStartCommSummary is the HTA-style second straggler signal based on
 // collective kernel start timestamps across matched collective groups.
 type LateStartCommSummary struct {
-	MatchedCollectives     int                 `json:"matched_collectives"`
-	SignificantCollectives int                 `json:"significant_collectives"`
-	MinDelayNanos          int64               `json:"min_delay_nanos"`
-	Straggler              string              `json:"straggler,omitempty"`
-	RankSkewStraggler      string              `json:"rank_skew_straggler,omitempty"`
-	Agreement              string              `json:"agreement"`
-	Ranks                  []LateStartCommRank `json:"ranks"`
+	MatchedCollectives        int                 `json:"matched_collectives"`
+	SignificantCollectives    int                 `json:"significant_collectives"`
+	MinDelayNanos             int64               `json:"min_delay_nanos"`
+	Straggler                 string              `json:"straggler,omitempty"`
+	LatenessStraggler         string              `json:"lateness_straggler,omitempty"`
+	LatenessStragglerSharePct float64             `json:"lateness_straggler_share_pct,omitempty"`
+	RankSkewStraggler         string              `json:"rank_skew_straggler,omitempty"`
+	Agreement                 string              `json:"agreement"`
+	Ranks                     []LateStartCommRank `json:"ranks"`
 }
 
 // analyzeLateStartComm evaluates the HTA late-start-comm-kernel straggler
@@ -100,6 +104,11 @@ func analyzeLateStartComm(
 		}
 	}
 
+	var totalDelaySum int64
+	for i := range delaySum {
+		totalDelaySum += delaySum[i]
+	}
+
 	rankStats := make([]LateStartCommRank, len(ranks))
 	n := int64(len(matches))
 	for i, r := range ranks {
@@ -107,14 +116,20 @@ func analyzeLateStartComm(
 		if significant > 0 {
 			sharePct = float64(lateStartCount[i]) * 100.0 / float64(significant)
 		}
+		var delaySharePct float64
+		if totalDelaySum > 0 {
+			delaySharePct = float64(delaySum[i]) * 100.0 / float64(totalDelaySum)
+		}
 		rankStats[i] = LateStartCommRank{
-			Name:                r.Name,
-			LateStartCount:      lateStartCount[i],
-			TotalLastCount:      totalLast[i],
-			MeanStartDelayNanos: delaySum[i] / n,
-			P95StartDelayNanos:  p95Int64(delays[i]),
-			MaxStartDelayNanos:  delayMax[i],
-			LastSharePct:        sharePct,
+			Name:                 r.Name,
+			LateStartCount:       lateStartCount[i],
+			TotalLastCount:       totalLast[i],
+			MeanStartDelayNanos:  delaySum[i] / n,
+			TotalStartDelayNanos: delaySum[i],
+			DelaySharePct:        delaySharePct,
+			P95StartDelayNanos:   p95Int64(delays[i]),
+			MaxStartDelayNanos:   delayMax[i],
+			LastSharePct:         sharePct,
 		}
 	}
 
@@ -133,6 +148,33 @@ func analyzeLateStartComm(
 		}
 		return rankStats[ia].Name < rankStats[ib].Name
 	})
+
+	// Pick the rank with the highest cumulative start delay (lateness-weighted).
+	delayOrder := make([]int, len(ranks))
+	for i := range delayOrder {
+		delayOrder[i] = i
+	}
+	sort.Slice(delayOrder, func(a, b int) bool {
+		ia, ib := delayOrder[a], delayOrder[b]
+		if rankStats[ia].TotalStartDelayNanos != rankStats[ib].TotalStartDelayNanos {
+			return rankStats[ia].TotalStartDelayNanos > rankStats[ib].TotalStartDelayNanos
+		}
+		if rankStats[ia].LateStartCount != rankStats[ib].LateStartCount {
+			return rankStats[ia].LateStartCount > rankStats[ib].LateStartCount
+		}
+		return rankStats[ia].Name < rankStats[ib].Name
+	})
+	bestDelayIdx := delayOrder[0]
+	var secondDelay int64
+	if len(delayOrder) > 1 {
+		secondDelay = rankStats[delayOrder[1]].TotalStartDelayNanos
+	}
+	latenessStraggler := ""
+	var latenessStragglerSharePct float64
+	if totalDelaySum > 0 && rankStats[bestDelayIdx].TotalStartDelayNanos > secondDelay {
+		latenessStraggler = rankStats[bestDelayIdx].Name
+		latenessStragglerSharePct = rankStats[bestDelayIdx].DelaySharePct
+	}
 
 	bestIdx := order[0]
 	secondCount := 0
@@ -161,13 +203,15 @@ func analyzeLateStartComm(
 	}
 
 	summary := &LateStartCommSummary{
-		MatchedCollectives:     len(matches),
-		SignificantCollectives: significant,
-		MinDelayNanos:          lateStartCommMinDelayNanos,
-		Straggler:              straggler,
-		RankSkewStraggler:      rankSkewStraggler,
-		Agreement:              agreement,
-		Ranks:                  rankStats,
+		MatchedCollectives:        len(matches),
+		SignificantCollectives:    significant,
+		MinDelayNanos:             lateStartCommMinDelayNanos,
+		Straggler:                 straggler,
+		LatenessStraggler:         latenessStraggler,
+		LatenessStragglerSharePct: latenessStragglerSharePct,
+		RankSkewStraggler:         rankSkewStraggler,
+		Agreement:                 agreement,
+		Ranks:                     rankStats,
 	}
 
 	if straggler == "" {
@@ -195,6 +239,15 @@ func analyzeLateStartComm(
 	finding := fmt.Sprintf("Rank %s consistently started its collective kernel last in %d of %d matched collectives with >=%.0f us start spread (%d total matched; mean start delay %.1f us, p95 %.1f us). %s",
 		best.Name, best.LateStartCount, significant, float64(lateStartCommMinDelayNanos)/1e3, len(matches),
 		float64(best.MeanStartDelayNanos)/1e3, float64(best.P95StartDelayNanos)/1e3, agreeNote)
+	if latenessStraggler != "" && latenessStraggler != straggler {
+		topLate := rankStats[bestDelayIdx]
+		finding += fmt.Sprintf(" Note: arrival-count ranking diverges from lateness-cost ranking -- rank %s accounts for %.3f ms total start delay (%.1f%% of all start delay, max %.1f us) vs %s's %.3f ms (%.1f%%).",
+			topLate.Name, float64(topLate.TotalStartDelayNanos)/1e6, topLate.DelaySharePct, float64(topLate.MaxStartDelayNanos)/1e3,
+			best.Name, float64(best.TotalStartDelayNanos)/1e6, best.DelaySharePct)
+	} else if latenessStraggler == straggler {
+		finding += fmt.Sprintf(" Total start delay: %.3f ms (%.1f%% of all start delay).",
+			float64(best.TotalStartDelayNanos)/1e6, best.DelaySharePct)
+	}
 	finding += formatClockUncertaintySentence(cu, "p95 start delay", float64(best.P95StartDelayNanos)/1e3)
 
 	item := Item{
@@ -220,11 +273,15 @@ func (ls *LateStartCommSummary) writeMarkdown(sb *strings.Builder) {
 	if ls.Straggler != "" {
 		fmt.Fprintf(sb, "; late-start straggler %s (%s with rank-skew)", ls.Straggler, ls.Agreement)
 	}
-	sb.WriteString(".\n\n| rank | late-start count | share % | mean start delay us | p95 start delay us | max start delay us |\n|---|---:|---:|---:|---:|---:|\n")
+	if ls.LatenessStraggler != "" && ls.LatenessStraggler != ls.Straggler {
+		fmt.Fprintf(sb, "; top lateness-cost rank %s (%.1f%% of start delay)", ls.LatenessStraggler, ls.LatenessStragglerSharePct)
+	}
+	sb.WriteString(".\n\n| rank | late-start count | share % | mean start delay us | total delay ms | delay share % | p95 start delay us | max start delay us |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, r := range ls.Ranks {
-		fmt.Fprintf(sb, "| %s | %d | %.1f%% | %.1f | %.1f | %.1f |\n",
+		fmt.Fprintf(sb, "| %s | %d | %.1f%% | %.1f | %.3f | %.1f%% | %.1f | %.1f |\n",
 			r.Name, r.LateStartCount, r.LastSharePct,
-			float64(r.MeanStartDelayNanos)/1e3, float64(r.P95StartDelayNanos)/1e3, float64(r.MaxStartDelayNanos)/1e3)
+			float64(r.MeanStartDelayNanos)/1e3, float64(r.TotalStartDelayNanos)/1e6, r.DelaySharePct,
+			float64(r.P95StartDelayNanos)/1e3, float64(r.MaxStartDelayNanos)/1e3)
 	}
 	sb.WriteString("\n")
 }

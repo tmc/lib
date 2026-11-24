@@ -183,3 +183,66 @@ func TestLateStartCommNoMajorityAndBalanced(t *testing.T) {
 		}
 	}
 }
+
+func TestLateStartCommLatenessWeightedDivergence(t *testing.T) {
+	// 3 ranks, 6 significant collectives (>=10 us spread):
+	// - TP2 starts last 4/6 times by 15 us (60 us total).
+	// - TP1 starts last 2/6 times by 3 ms (6 ms total = 99% of start delay).
+	mk := func(delays []uint64) *obsprofcore.Capture {
+		steps := make([]struct{ start, end uint64 }, len(delays))
+		for k, d := range delays {
+			base := uint64(10_000_000) + uint64(k)*10_000_000
+			steps[k] = struct{ start, end uint64 }{start: base + d, end: base + 5_000_000}
+		}
+		return makeCustomRankCapture(steps)
+	}
+	ranks := []Rank{
+		{Name: "TP0", Capture: mk([]uint64{0, 0, 0, 0, 0, 0})},
+		{Name: "TP1", Capture: mk([]uint64{0, 0, 0, 0, 3_000_000, 3_000_000})},
+		{Name: "TP2", Capture: mk([]uint64{15_000, 15_000, 15_000, 15_000, 0, 0})},
+	}
+
+	report, err := AnalyzeRanks(ranks, AlignClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls := report.Ranks.LateStartComm
+	if ls == nil {
+		t.Fatal("LateStartComm = nil")
+	}
+	if ls.Straggler != "TP2" {
+		t.Fatalf("LateStartComm.Straggler = %q, want TP2", ls.Straggler)
+	}
+	if ls.LatenessStraggler != "TP1" {
+		t.Fatalf("LateStartComm.LatenessStraggler = %q, want TP1", ls.LatenessStraggler)
+	}
+	if ls.LatenessStragglerSharePct < 98.5 {
+		t.Errorf("LatenessStragglerSharePct = %.2f%%, want >98.5%%", ls.LatenessStragglerSharePct)
+	}
+	if ls.Ranks[1].TotalStartDelayNanos != 6_000_000 || ls.Ranks[2].TotalStartDelayNanos != 60_000 {
+		t.Errorf("TotalStartDelayNanos: TP1=%d TP2=%d, want 6000000 and 60000",
+			ls.Ranks[1].TotalStartDelayNanos, ls.Ranks[2].TotalStartDelayNanos)
+	}
+
+	var found *Item
+	for i := range report.Items {
+		if report.Items[i].Rule == "late-start-comm-kernel" {
+			found = &report.Items[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing late-start-comm-kernel finding")
+	}
+	for _, want := range []string{"arrival-count ranking diverges from lateness-cost ranking", "rank TP1 accounts for 6.000 ms total start delay"} {
+		if !strings.Contains(found.Finding, want) {
+			t.Errorf("finding missing %q:\n%s", want, found.Finding)
+		}
+	}
+	md := report.Markdown()
+	for _, want := range []string{"top lateness-cost rank TP1", "total delay ms", "delay share %"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q:\n%s", want, md)
+		}
+	}
+}

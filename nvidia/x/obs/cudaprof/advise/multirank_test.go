@@ -108,3 +108,64 @@ func TestAnalyzeRanksErrors(t *testing.T) {
 		t.Error("unknown alignment: no error")
 	}
 }
+
+func TestAnalyzeRanksLatenessWeightedDivergesFromCount(t *testing.T) {
+	// 4 ranks, 10 collectives:
+	// - TP2 arrives last 6/10 times (60% by count) by only 6 us (36 us total).
+	// - TP1 arrives last 2/10 times (20% by count) by 3 ms each (6 ms total = >99% of lateness).
+	// - TP0 arrives last 2/10 times by 5 us (10 us total).
+	mk := func(delays []uint64) *obsprofcore.Capture {
+		steps := make([]struct{ start, end uint64 }, len(delays))
+		for k, d := range delays {
+			base := uint64(10_000_000) + uint64(k)*10_000_000
+			steps[k] = struct{ start, end uint64 }{start: base + d, end: base + 5_000_000}
+		}
+		return makeCustomRankCapture(steps)
+	}
+	ranks := []Rank{
+		{Name: "TP0", Capture: mk([]uint64{0, 0, 0, 0, 0, 0, 0, 0, 5_000, 5_000})},
+		{Name: "TP1", Capture: mk([]uint64{0, 0, 0, 0, 0, 0, 3_000_000, 3_000_000, 0, 0})},
+		{Name: "TP2", Capture: mk([]uint64{6_000, 6_000, 6_000, 6_000, 6_000, 6_000, 0, 0, 0, 0})},
+		{Name: "TP3", Capture: mk([]uint64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0})},
+	}
+
+	report, err := AnalyzeRanks(ranks, AlignClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl := report.Ranks
+	if tl.Straggler != "TP2" {
+		t.Fatalf("arrival-count Straggler = %q, want TP2", tl.Straggler)
+	}
+	if tl.LatenessStraggler != "TP1" {
+		t.Fatalf("LatenessStraggler = %q, want TP1", tl.LatenessStraggler)
+	}
+	if tl.LatenessStragglerSharePct < 99.0 {
+		t.Errorf("LatenessStragglerSharePct = %.2f%%, want >99%%", tl.LatenessStragglerSharePct)
+	}
+	if tl.Ranks[1].TotalLateNanos != 6_000_000 || tl.Ranks[2].TotalLateNanos != 36_000 {
+		t.Errorf("TotalLateNanos: TP1=%d TP2=%d, want 6000000 and 36000", tl.Ranks[1].TotalLateNanos, tl.Ranks[2].TotalLateNanos)
+	}
+
+	var skew *Item
+	for i := range report.Items {
+		if report.Items[i].Rule == "rank-skew" {
+			skew = &report.Items[i]
+			break
+		}
+	}
+	if skew == nil {
+		t.Fatal("missing rank-skew finding")
+	}
+	for _, want := range []string{"Rank TP2 entered 6 of them last", "By lateness cost, however, rank TP1", "6.000 ms total excess lateness", "arrival-count ranking diverges from lateness-cost ranking"} {
+		if !strings.Contains(skew.Finding, want) {
+			t.Errorf("rank-skew finding missing %q:\n%s", want, skew.Finding)
+		}
+	}
+	md := report.Markdown()
+	for _, want := range []string{"top lateness-cost rank TP1", "differs from arrival-count straggler TP2", "total late ms", "late share %"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q:\n%s", want, md)
+		}
+	}
+}
