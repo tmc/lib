@@ -463,10 +463,7 @@ func runC2CDoorbellDevice(t *testing.T, dev *cuda.Device, owner *cudatest.Device
 	<-ready
 
 	sd, xd, yd, ld, sumd, std := slot.dev, xs.dev, ys.dev, lats.dev, sums.dev, sts.dev
-	launchErr := kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{32, 1, 1}, 0, stream.Raw(), []unsafe.Pointer{
-		unsafe.Pointer(&sd), unsafe.Pointer(&xd), unsafe.Pointer(&yd),
-		unsafe.Pointer(&ld), unsafe.Pointer(&sumd), unsafe.Pointer(&std),
-	})
+	launchErr := kernel.Grid(1, 1, 1).Block(32, 1, 1).On(stream).Launch(&sd, &xd, &yd, &ld, &sumd, &std)
 	var syncErr error
 	if launchErr == nil {
 		// Not t.Context: an abandoned wait would free memory the kernel
