@@ -8,7 +8,7 @@ import (
 )
 
 func TestUnfencedBulkDestinations(t *testing.T) {
-	for _, target := range []string{"sm_100a", "sm_121a"} {
+	for _, target := range []string{"sm_100a", "sm_103a", "sm_121a"} {
 		t.Run(target, func(t *testing.T) {
 			f, err := os.Open("testdata/proxywait/" + target + ".read.sass")
 			if err != nil {

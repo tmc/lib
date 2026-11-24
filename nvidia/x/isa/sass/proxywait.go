@@ -5,10 +5,10 @@ import "strings"
 // UnfencedBulkSources reports potential generic-to-async proxy ordering
 // defects. It only considers an adjacent shared store and shared-to-global
 // bulk copy that use the exact same address operand in one basic block.
-// CUDA 13.5 controls for sm_100a and sm_121a establish this pattern.
+// CUDA 13.5 controls for sm_100a, sm_103a, and sm_121a establish this pattern.
 // An adjacent pair may not describe all synchronization in a kernel.
 func UnfencedBulkSources(fn *Function, target string) ([]uint64, error) {
-	if target != "sm_100a" && target != "sm_121a" {
+	if target != "sm_100a" && target != "sm_103a" && target != "sm_121a" {
 		return nil, nil
 	}
 	for _, inst := range fn.Instructions {
