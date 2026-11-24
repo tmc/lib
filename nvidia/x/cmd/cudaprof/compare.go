@@ -155,6 +155,12 @@ type compareOptions struct {
 	// perStep, when set, is the -per-step value each side's step count is
 	// resolved from; see countSteps.
 	perStep string
+
+	// rank selects a single process generation in kernels and in one side of
+	// compare; baseRank and targetRank hold compare's per-side selectors.
+	rank       rankSelector
+	baseRank   rankSelector
+	targetRank rankSelector
 }
 
 // runCompareCommand implements "cudaprof compare".
@@ -181,11 +187,15 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+		paths[i] = abs
+		if i == 1 && paths[1] == paths[0] {
+			caps[1] = caps[0]
+			continue
+		}
 		caps[i], err = readCapturePathLimits(abs, opts.limits)
 		if err != nil {
 			return fmt.Errorf("compare: read capture %s: %w", path, err)
 		}
-		paths[i] = abs
 	}
 	c, err := compareCaptures(caps[0], caps[1], rules, stages, opts)
 	if err != nil {
@@ -211,7 +221,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	return nil
 }
 
-const compareUsage = "usage: cudaprof compare [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof target.pprof"
+const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -244,6 +254,10 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	wf.register(fs)
 	fs.StringVar(&opts.arch, "arch", "", "compute resident blocks per SM for `ARCH` (sm_121, gb10, ...) when a capture does not record its device")
 	fs.StringVar(&opts.perStep, "per-step", "", "also divide each op by its capture's step count: `N`, replays, replays:ID (graph replays), nvtx:NAME (NVTX ranges) or kernel:RE (launches of a marker kernel)")
+	opts.baseRank.registerSide(fs, "base")
+	opts.targetRank.registerSide(fs, "target")
+	var rankPattern string
+	fs.StringVar(&rankPattern, "rank-pattern", "", "regexp to extract rank tokens from generation commands for -base-rank and -target-rank")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, compareUsage)
@@ -255,6 +269,25 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	opts.baseRank.noteSet(set, "base-")
+	opts.targetRank.noteSet(set, "target-")
+	if rankPattern != "" {
+		if opts.baseRank.rank == "" && opts.targetRank.rank == "" {
+			return opts, nil, errors.New("compare: -rank-pattern requires -base-rank or -target-rank")
+		}
+		if opts.baseRank.rank != "" {
+			opts.baseRank.rankPattern = rankPattern
+		}
+		if opts.targetRank.rank != "" {
+			opts.targetRank.rankPattern = rankPattern
+		}
+	}
+	if err := opts.baseRank.validate("base-"); err != nil {
+		return opts, nil, fmt.Errorf("compare: %w", err)
+	}
+	if err := opts.targetRank.validate("target-"); err != nil {
+		return opts, nil, fmt.Errorf("compare: %w", err)
+	}
 	switch {
 	case set["warmup-ms"] && set["warmup-until"]:
 		return opts, nil, errors.New("compare: -warmup-ms and -warmup-until are exclusive")
@@ -294,6 +327,9 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	}
 	if opts.stageEntries && opts.stagesPath == "" {
 		return opts, nil, errors.New("compare: -stage-entries needs -stages")
+	}
+	if fs.NArg() == 1 && opts.baseRank.active() && opts.targetRank.active() {
+		return opts, []string{fs.Arg(0), fs.Arg(0)}, nil
 	}
 	if fs.NArg() != 2 {
 		return opts, nil, errors.New(compareUsage)
@@ -569,6 +605,8 @@ type Comparison struct {
 type CompareSide struct {
 	Isolation  *cudaprof.Result `json:"gpu_isolation,omitempty"`
 	Capture    string           `json:"capture"`
+	Process    uint64           `json:"process,omitempty"`
+	Rank       string           `json:"rank,omitempty"`
 	Window     string           `json:"window"`
 	WindowNote string           `json:"window_note,omitempty"`
 	// TargetEnd says why the capture is whole although its target did not
@@ -930,11 +968,15 @@ type CompareStageEntry struct {
 
 // compareCaptures measures both captures and joins them by op.
 func compareCaptures(base, target *cudaprof.Capture, rules opRules, stages stageBoundaries, opts compareOptions) (*Comparison, error) {
-	b, err := measureCompareSide(base, rules, stages, opts)
+	baseOpts := opts
+	baseOpts.rank = opts.baseRank
+	b, err := measureCompareSide(base, rules, stages, baseOpts)
 	if err != nil {
 		return nil, fmt.Errorf("base: %w", err)
 	}
-	t, err := measureCompareSide(target, rules, stages, opts)
+	targetOpts := opts
+	targetOpts.rank = opts.targetRank
+	t, err := measureCompareSide(target, rules, stages, targetOpts)
 	if err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
@@ -1479,11 +1521,15 @@ func measureCompareSide(cap *cudaprof.Capture, rules opRules, stages stageBounda
 
 // openCompareSide decodes a capture's journals and selects its window.
 func openCompareSide(cap *cudaprof.Capture, opts compareOptions) (*CompareSide, timeline.Records, error) {
-	status, records, err := decodeCompleteCapture(cap, opts.maxRecords, opts.journalBytes)
+	filtered, chosen, err := filterCaptureByRank(cap, opts.rank)
 	if err != nil {
 		return nil, timeline.Records{}, err
 	}
-	side := &CompareSide{PhaseIndex: -1, TargetEnd: targetEndNote(status)}
+	status, records, err := decodeCompleteCapture(filtered, opts.maxRecords, opts.journalBytes)
+	if err != nil {
+		return nil, timeline.Records{}, err
+	}
+	side := &CompareSide{PhaseIndex: -1, Process: chosen.Process, Rank: chosen.Label, TargetEnd: targetEndNote(status)}
 	if records.Activities, side.SetAside, err = dropSetAside(status.Metrics, records.Activities); err != nil {
 		return nil, timeline.Records{}, err
 	}
@@ -2089,6 +2135,9 @@ func (s *CompareSide) windowLine() string {
 	}
 	if s.WindowNote != "" {
 		line += "\n        " + s.WindowNote
+	}
+	if s.Process != 0 || s.Rank != "" {
+		line += fmt.Sprintf("\n        process: %s", formatSelectedRank(s.Process, s.Rank))
 	}
 	if s.TargetEnd != "" {
 		line += "\n        " + s.TargetEnd

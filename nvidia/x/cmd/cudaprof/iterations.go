@@ -21,7 +21,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const iterationsUsage = "usage: cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=N] [-expect-markers=N] [-ops ops.txt] [-kernels=N] [-gaps=DURATION] [-perf=host.txt] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-model-ceiling report.json [-batch N] [-context C]] [-json] capture.pprof"
+const iterationsUsage = "usage: cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=N] [-expect-markers=N] [-ops ops.txt] [-kernels=N] [-gaps=DURATION] [-perf=host.txt] [-process PID | -rank NAME [-rank-pattern RE]] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-model-ceiling report.json [-batch N] [-context C]] [-json] capture.pprof"
 
 type iterationsOptions struct {
 	marker       string
@@ -36,13 +36,13 @@ type iterationsOptions struct {
 	maxRecords   int64
 	journalBytes int64
 	limits       cudaprof.Limits
-
 	// modelCeiling is the -model-ceiling report. batch and context select
 	// its row, and are zero without it; a negative context is the
 	// report's only one.
 	modelCeiling string
 	batch        int
 	context      int
+	rank         rankSelector
 }
 
 // parseIterationsArgs returns a nil path and a nil error when help was
@@ -70,6 +70,7 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 	fs.BoolVar(&opts.json, "json", false, "write the report as JSON")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
+	opts.rank.register(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, iterationsUsage)
@@ -94,6 +95,10 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 	if opts.modelCeiling != "" {
 		opts.batch, opts.context = *batch, *context
 	}
+	opts.rank.noteSet(given, "")
+	if err := opts.rank.validate(""); err != nil {
+		return opts, "", fmt.Errorf("iterations: %w", err)
+	}
 	switch {
 	case opts.marker == "":
 		return opts, "", fmt.Errorf("iterations: -iteration-marker is required\n%s", iterationsUsage)
@@ -114,6 +119,8 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 type iterationsResult struct {
 	Isolation cudaprof.Result     `json:"gpu_isolation"`
 	Capture   string              `json:"capture"`
+	Process   uint64              `json:"process,omitempty"`
+	Rank      string              `json:"rank,omitempty"`
 	Report    *iteration.Report   `json:"report"`
 	Advice    []iteration.Finding `json:"advice"`
 	Notes     []string            `json:"notes,omitempty"`
@@ -180,7 +187,11 @@ func runIterationsCommand(args []string, stdout io.Writer) error {
 // measureIterations measures a complete capture iteration by iteration,
 // grouping kernels into ops by rules and labeling idle gaps with host.
 func measureIterations(cap *cudaprof.Capture, marker *regexp.Regexp, rules opRules, opts iterationsOptions, host []iteration.HostSample) (*iterationsResult, error) {
-	status, records, err := decodeCompleteCapture(cap, opts.maxRecords, opts.journalBytes)
+	filtered, chosen, err := filterCaptureByRank(cap, opts.rank)
+	if err != nil {
+		return nil, err
+	}
+	status, records, err := decodeCompleteCapture(filtered, opts.maxRecords, opts.journalBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +213,7 @@ func measureIterations(cap *cudaprof.Capture, marker *regexp.Regexp, rules opRul
 	if err != nil {
 		return nil, err
 	}
-	res := &iterationsResult{Report: r, Advice: r.Advise()}
+	res := &iterationsResult{Process: chosen.Process, Rank: chosen.Label, Report: r, Advice: r.Advise()}
 	if note := memsetNote(status, r); note != "" {
 		res.Notes = append(res.Notes, note)
 	}
@@ -235,6 +246,9 @@ func (res *iterationsResult) write(w io.Writer, kernels int) error {
 	}
 	s := r.Steady
 	fmt.Fprintf(w, "capture  %s\n", res.Capture)
+	if res.Process != 0 || res.Rank != "" {
+		fmt.Fprintf(w, "process  %s\n", formatSelectedRank(res.Process, res.Rank))
+	}
 	fmt.Fprintf(w, "marker   %s (%s): %d markers, %d iterations, skip %d, %d steady\n", r.Marker, kind, r.Markers, len(r.Iterations), r.Skip, s.Iterations)
 	if r.Gate.Pass {
 		fmt.Fprintf(w, "gate     pass\n")

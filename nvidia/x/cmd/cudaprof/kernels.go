@@ -20,7 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-window NAME | -phase i] [-windows] [-name-windows a,b] [-window-file FILE] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-census FILE] [-ledger] [-templates] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-process PID | -rank NAME [-rank-pattern RE]] [-window NAME | -phase i] [-windows] [-name-windows a,b] [-window-file FILE] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-census FILE] [-ledger] [-templates] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
 
 // KernelStat is one kernel's launches inside a capture's window.
 //
@@ -129,6 +129,7 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 	fs.StringVar(&kopts.arch, "arch", "", "compute blocks per SM for `ARCH` (sm_121, gb10, ...) when the capture does not record its device")
 	fs.StringVar(&censusPath, "census", "", "kernelbudget census `file` (census.jsonl) to read registers and source hashes from when the capture lacks them")
 	fs.BoolVar(&ledger, "ledger", false, "write one key=value line per kernel, with capture and source hashes")
+	opts.rank.register(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, kernelsUsage)
@@ -147,6 +148,10 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	opts.rank.noteSet(set, "")
+	if err := opts.rank.validate(""); err != nil {
+		return fmt.Errorf("kernels: %w", err)
+	}
 	switch {
 	case set["warmup-ms"] && set["warmup-until"]:
 		return errors.New("kernels: -warmup-ms and -warmup-until are exclusive")
@@ -191,6 +196,11 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 		return fmt.Errorf("kernels: read capture %s: %w", path, err)
 	}
 	if list {
+		if opts.rank.active() {
+			if cap, _, err = filterCaptureByRank(cap, opts.rank); err != nil {
+				return fmt.Errorf("kernels: %w", err)
+			}
+		}
 		l, err := listWindows(cap, opts)
 		if err != nil {
 			return fmt.Errorf("kernels: %w", err)

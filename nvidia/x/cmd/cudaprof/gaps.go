@@ -29,6 +29,7 @@ type gapOptions struct {
 	journalBytes int64
 	json         bool
 	limits       cudaprof.Limits
+	rank         rankSelector
 }
 
 // runGapsCommand implements "cudaprof gaps".
@@ -104,12 +105,52 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 		return gapOptions{}, err
 	}
 	opts := gapOptions{warmupMS: 200, limits: limits}
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		nextVal := func(name string) (string, error) {
+			if eq := strings.IndexByte(arg, '='); eq >= 0 {
+				return arg[eq+1:], nil
+			}
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("missing value for %s", name)
+			}
+			i++
+			return args[i], nil
+		}
 		switch {
 		case arg == "-h" || arg == "-help" || arg == "--help":
 			return gapOptions{}, errGapsHelp
 		case arg == "-json" || arg == "--json" || arg == "--format=json":
 			opts.json = true
+		case arg == "--process" || arg == "-process" || strings.HasPrefix(arg, "--process=") || strings.HasPrefix(arg, "-process="):
+			raw, err := nextVal("-process")
+			if err != nil {
+				return gapOptions{}, err
+			}
+			v, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil || v == 0 {
+				return gapOptions{}, fmt.Errorf("invalid process: %s", raw)
+			}
+			opts.rank.process = v
+			opts.rank.processSet = true
+		case arg == "--rank" || arg == "-rank" || strings.HasPrefix(arg, "--rank=") || strings.HasPrefix(arg, "-rank="):
+			raw, err := nextVal("-rank")
+			if err != nil {
+				return gapOptions{}, err
+			}
+			if raw == "" {
+				return gapOptions{}, errors.New("empty -rank selector")
+			}
+			opts.rank.rank = raw
+		case arg == "--rank-pattern" || arg == "-rank-pattern" || strings.HasPrefix(arg, "--rank-pattern=") || strings.HasPrefix(arg, "-rank-pattern="):
+			raw, err := nextVal("-rank-pattern")
+			if err != nil {
+				return gapOptions{}, err
+			}
+			if raw == "" {
+				return gapOptions{}, errors.New("empty -rank-pattern selector")
+			}
+			opts.rank.rankPattern = raw
 		case strings.HasPrefix(arg, "--warmup-ms=") || strings.HasPrefix(arg, "-warmup-ms="):
 			v, err := strconv.ParseFloat(arg[strings.IndexByte(arg, '=')+1:], 64)
 			if err != nil || v < 0 {
@@ -152,8 +193,11 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 			return gapOptions{}, errors.New("multiple capture files specified")
 		}
 	}
+	if err := opts.rank.validate(""); err != nil {
+		return gapOptions{}, err
+	}
 	if opts.capturePath == "" {
-		return gapOptions{}, errors.New("usage: cudaprof gaps [--warmup-ms=N | --warmup-until=REGEX] [--max-records=N] [--journal-bytes=N] [--diff_base=base.pprof] [--json] capture.pprof")
+		return gapOptions{}, errors.New("usage: cudaprof gaps [--process=PID | --rank=NAME [--rank-pattern=RE]] [--warmup-ms=N | --warmup-until=REGEX] [--max-records=N] [--journal-bytes=N] [--diff_base=base.pprof] [--json] capture.pprof")
 	}
 	return opts, nil
 }
@@ -202,6 +246,9 @@ indistinguishable, and the untouched kernel is the one that sorts first
 whenever the change cost more than it saved.
 
 Options:
+  --process=PID     select only this process generation from a multi-process capture
+  --rank=NAME       select only the process generation matching rank NAME (e.g. TP2, or PID)
+  --rank-pattern=RE select by command-line regexp, or extract the rank token for --rank
   --diff_base=FILE  compare against this capture and report deltas
   --warmup-ms=N     warmup window excluded from the steady-state section (default 200)
   --warmup-until=RE exclude instead everything before the first kernel matching RE
@@ -295,25 +342,32 @@ func truncationRemedy(status gapStatus) string {
 type GapReport struct {
 	cudaprof.GapReport
 
+	Process uint64 `json:"process,omitempty"`
+	Rank    string `json:"rank,omitempty"`
+
 	// Cudaprof is the build that computed the report.
 	Cudaprof buildStamp `json:"cudaprof"`
 }
 
 func analyzeGaps(cap *cudaprof.Capture, opts gapOptions) (*GapReport, error) {
-	opts.maxRecords, opts.journalBytes = decodeLimits(cap, opts.maxRecords, opts.journalBytes)
-	r, err := cudaprof.AnalyzeGaps(cap, opts.analysis())
+	filtered, chosen, err := filterCaptureByRank(cap, opts.rank)
 	if err != nil {
-		return nil, withRemedy(cap, decodeRemedy(cap, err, opts.maxRecords, opts.journalBytes))
+		return nil, err
+	}
+	opts.maxRecords, opts.journalBytes = decodeLimits(filtered, opts.maxRecords, opts.journalBytes)
+	r, err := cudaprof.AnalyzeGaps(filtered, opts.analysis())
+	if err != nil {
+		return nil, withRemedy(filtered, decodeRemedy(filtered, err, opts.maxRecords, opts.journalBytes))
 	}
 	if err := timeline.CheckSingleProcess(timeline.Records{Journals: r.Journals}, "gaps"); err != nil {
 		return nil, err
 	}
-	if status, ok := readGapStatus(cap); ok {
+	if status, ok := readGapStatus(filtered); ok {
 		if m, ok := captureGraphTraceMode(status.Capability); ok {
 			r.GraphTraceMode = string(m)
 		}
 	}
-	return &GapReport{GapReport: *r, Cudaprof: currentBuild()}, nil
+	return &GapReport{GapReport: *r, Process: chosen.Process, Rank: chosen.Label, Cudaprof: currentBuild()}, nil
 }
 
 // analysis returns the options of the analysis itself.
@@ -338,6 +392,9 @@ func describeWarmup(opts gapOptions) string {
 func (r *GapReport) text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "cudaprof gaps: %s\n", r.Capture)
+	if r.Process != 0 || r.Rank != "" {
+		fmt.Fprintf(&b, "  process %s\n", formatSelectedRank(r.Process, r.Rank))
+	}
 	for _, j := range r.Journals {
 		form := "plain"
 		if j.Compressed {
