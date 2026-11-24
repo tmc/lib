@@ -31,7 +31,7 @@ func ServeKernelCost(name string, s ServeShape) (KernelCost, bool) {
 	case "ServeAttentionCombine":
 		bytes = m*s.Splits*q*4 + m*q*2
 		flops = 2 * m * s.Splits * q
-	case "ServePrefillAttention":
+	case "ServePrefillAttention", "ServePrefillAttention128":
 		bytes = 8 * m * q
 		flops = 2 * m * m * q
 	case "ServeSwiGLU":

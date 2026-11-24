@@ -53,7 +53,7 @@ func (s *serveStep) inspectKernelResources() error {
 	}
 	s.rooflineCeiling, s.rooflineUnavailable = servingCeiling(name, major, minor)
 	s.kernelResources = map[string]serveKernelResource{}
-	for _, name := range []string{"ServeEmbed", "ServeRMSNorm", "ServeRMSNormFP8", "ServeRoPEStore", "ServeAttention4", "ServeAttention8", "ServeAttentionCombine", "ServePrefillAttention", "ServeSwiGLU", "ServeSwiGLUFP8", "ServeArgmax", "ServeQuantRowsBF16ToFP8", "ServeScaleLogitsFP8"} {
+	for _, name := range []string{"ServeEmbed", "ServeRMSNorm", "ServeRMSNormFP8", "ServeRoPEStore", "ServeAttention4", "ServeAttention8", "ServeAttentionCombine", "ServePrefillAttention", "ServePrefillAttention128", "ServeSwiGLU", "ServeSwiGLUFP8", "ServeArgmax", "ServeQuantRowsBF16ToFP8", "ServeScaleLogitsFP8"} {
 		k, err := s.mod.Function(name)
 		if err != nil {
 			return fmt.Errorf("serve resource %s: %w", name, err)
@@ -1376,7 +1376,11 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 			addCustom(sec, "transformer_layer", i, "attn", "ServeAttentionCombine", "decode_attn_combine", "decode_attn_combine", [3]int{kvH, ms, 1}, [3]int{256, 1, 1})
 		}
 		if sh.tiles {
-			addCustom(sec, "transformer_layer", i, "attn", "ServePrefillAttention", "prefill_attention", "prefill_attention", [3]int{kvH, m / 2, 1}, [3]int{128, 1, 1})
+			prefillKernel := "ServePrefillAttention"
+			if cfg.HeadDim() == 128 {
+				prefillKernel = "ServePrefillAttention128"
+			}
+			addCustom(sec, "transformer_layer", i, "attn", prefillKernel, "prefill_attention", "prefill_attention", [3]int{kvH, m / 2, 1}, [3]int{128, 1, 1})
 		}
 		if s.fp8 {
 			addCustom(sec, "transformer_layer", i, "attn", "ServeQuantRowsBF16ToFP8", "attn_quant_fp8", "quant_bf16_to_fp8", [3]int{m, 1, 1}, [3]int{256, 1, 1})

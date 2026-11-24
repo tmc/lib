@@ -18091,6 +18091,33 @@
 	},
 	{
 		"unit": "ex-llama-infer/serve",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve",
 		"entry": "ServeQuantRowsBF16ToFP8",
 		"arch": "sm_90a",
 		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
@@ -18442,6 +18469,33 @@
 	},
 	{
 		"unit": "ex-llama-infer/serve-iket",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-iket",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-iket",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-iket",
 		"entry": "ServeQuantRowsBF16ToFP8",
 		"arch": "sm_90a",
 		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
@@ -18793,6 +18847,33 @@
 	},
 	{
 		"unit": "ex-llama-infer/serve-iket-nosub",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-iket-nosub",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-iket-nosub",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-iket-nosub",
 		"entry": "ServeQuantRowsBF16ToFP8",
 		"arch": "sm_90a",
 		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
@@ -19136,6 +19217,33 @@
 	{
 		"unit": "ex-llama-infer/serve-pdl",
 		"entry": "ServePrefillAttention",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-pdl",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-pdl",
+		"entry": "ServePrefillAttention128",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-pdl",
+		"entry": "ServePrefillAttention128",
 		"arch": "sm_121a",
 		"launcher": "examples/llama-infer/serve_cuda.go (*serveStep).ops",
 		"block": 128,

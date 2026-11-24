@@ -40,6 +40,8 @@ func TestServePDLSetMembers(t *testing.T) {
 			return &k.AttentionCombine
 		case "ServePrefillAttention":
 			return &k.PrefillAttention
+		case "ServePrefillAttention128":
+			return &k.PrefillAttention128
 		case "ServeArgmax":
 			return &k.Argmax
 		case "ServeQuantRowsBF16ToFP8":

@@ -19,7 +19,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
-const baselineServeCUSHA256 = "2711e2a972206e39545628e04d919b608343aec0204625bcdd7c0b7353bc5854"
+const baselineServeCUSHA256 = "79e5bfa57440ab3e580a5fb49e20f1ae449959c02ba0b288fc3782098528a3ad"
 
 func uninstrumentedServeCU(src string) (string, error) {
 	const startMarker = "#if !defined(LLAMA_SERVE_IKET) && !defined(CUDAPROFILE_DISABLE)\n"

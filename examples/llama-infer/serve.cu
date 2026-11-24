@@ -928,7 +928,7 @@ __device__ __forceinline__ unsigned cvt_bf2(float a, float b) {
     return r;
 }
 
-// ServePrefillAttention computes causal attention for tiles of rows: tile t
+// serve_prefill_attention computes causal attention for tiles of rows: tile t
 // is rows first..first+len-1 of one slot at consecutive positions, where
 // tiles[t] is first | len<<16 and len is at most PT. A row attends
 // positions 0..pos[r] of its slot: the rows of earlier steps and the
@@ -943,18 +943,20 @@ __device__ __forceinline__ unsigned cvt_bf2(float a, float b) {
 // A warp skips the chunks past its last query's position and masks only
 // the chunks that pass its first.
 //
-// head_dim is 64 and group*PT is 64.
+// head_dim is PD (64 with PC=64, or 128 with PC=32) and group*PT is 64.
+// Shared memory per block:
+//   PD=64,  PC=64, PS=72:  2*2*64*72*2  = 36864 bytes (36 KiB)
+//   PD=128, PC=32, PS=136: 2*2*32*136*2 = 34816 bytes (34 KiB)
+// Both fit inside 48 KiB static shared memory with 2 blocks/SM on sm_121a.
 //
 // Grid: (kv_heads, at least ntiles[0]). Block: 128.
 #define PT 16
-#define PC 64
-#define PD 64
-#define PS (PD + 8) // shared row stride, so that ldmatrix rows miss each other's banks
 #define NEG_INF __int_as_float(0xff800000)
 
 // prefill_load starts the copy of the keys and values at positions
 // c0..c0+PC-1 into ks and vs, zeroing those past last.
-__device__ __forceinline__ void prefill_load(bf16 (*ks)[PS], bf16 (*vs)[PS],
+template <int PD, int PC>
+__device__ __forceinline__ void prefill_load(bf16 (*ks)[PD + 8], bf16 (*vs)[PD + 8],
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     long long base, int kv_dim, int c0, int last) {
     for (int i = threadIdx.x; i < PC * PD / 8; i += blockDim.x) {
@@ -967,11 +969,13 @@ __device__ __forceinline__ void prefill_load(bf16 (*ks)[PS], bf16 (*vs)[PS],
     cp_async_commit();
 }
 
-extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const float* SERVE_RESTRICT qkv,
+template <int PD, int PC>
+__device__ __forceinline__ void serve_prefill_attention(const float* SERVE_RESTRICT qkv,
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
     const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,
     int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale) {
+    static constexpr int PS = PD + 8; // shared row stride, so that ldmatrix rows miss each other's banks
     __shared__ __align__(16) bf16 ks[2][PC][PS];
     __shared__ __align__(16) bf16 vs[2][PC][PS];
     // Later tiles attend more positions, so they start first.
@@ -1018,11 +1022,11 @@ extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const fl
 
     long long base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * PD;
     int chunks = last / PC + 1;
-    prefill_load(ks[0], vs[0], k_cache, v_cache, base, kv_dim, 0, last);
+    prefill_load<PD, PC>(ks[0], vs[0], k_cache, v_cache, base, kv_dim, 0, last);
     for (int c = 0; c < chunks; c++) {
         int c0 = c * PC, buf = c & 1;
         if (c + 1 < chunks) {
-            prefill_load(ks[buf ^ 1], vs[buf ^ 1], k_cache, v_cache, base, kv_dim, c0 + PC, last);
+            prefill_load<PD, PC>(ks[buf ^ 1], vs[buf ^ 1], k_cache, v_cache, base, kv_dim, c0 + PC, last);
             cp_async_wait<1>();
         } else {
             cp_async_wait<0>();
@@ -1111,6 +1115,22 @@ extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const fl
         if (qa / group < len) *reinterpret_cast<unsigned*>(oa + 8 * n) = cvt_bf2(o[n][0] * ia, o[n][1] * ia);
         if (qb / group < len) *reinterpret_cast<unsigned*>(ob + 8 * n) = cvt_bf2(o[n][2] * ib, o[n][3] * ib);
     } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
+}
+
+extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const float* SERVE_RESTRICT qkv,
+    const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
+    const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
+    const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,
+    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale) {
+    serve_prefill_attention<64, 64>(qkv, k_cache, v_cache, slots, pos, tiles, ntiles, out, q_heads, kv_heads, max_seq, layer, layers, scale);
+}
+
+extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention128(const float* SERVE_RESTRICT qkv,
+    const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
+    const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
+    const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,
+    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale) {
+    serve_prefill_attention<128, 32>(qkv, k_cache, v_cache, slots, pos, tiles, ntiles, out, q_heads, kv_heads, max_seq, layer, layers, scale);
 }
 
 typedef unsigned char fp8;

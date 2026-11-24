@@ -26,6 +26,7 @@ var servePDLKernels = []string{
 	"ServeAttention8",
 	"ServeAttentionCombine",
 	"ServePrefillAttention",
+	"ServePrefillAttention128",
 	"ServeQuantRowsBF16ToFP8",
 	"ServeSwiGLU",
 	"ServeSwiGLUFP8",

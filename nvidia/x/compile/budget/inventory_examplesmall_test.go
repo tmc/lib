@@ -259,7 +259,8 @@ func exServeKernels() []kernel {
 		{entry: "ServeAttention4", block: 128, launcher: ops},         // serveAttentionThreads, serve_cuda.go:1804
 		{entry: "ServeAttention8", block: 128, launcher: ops},         // serveAttentionThreads, serve_cuda.go:1804
 		{entry: "ServeAttentionCombine", block: 256, launcher: ops},   // serve_cuda.go:1814
-		{entry: "ServePrefillAttention", block: 128, launcher: ops},   // serve_cuda.go:1820
+		{entry: "ServePrefillAttention", block: 128, launcher: ops},    // serve_cuda.go:1820
+		{entry: "ServePrefillAttention128", block: 128, launcher: ops}, // serve_cuda.go:1820
 		{entry: "ServeQuantRowsBF16ToFP8", block: 256, launcher: ops}, // serve_cuda.go:1826
 		{entry: "ServeSwiGLU", block: 256, launcher: ops},             // serve_cuda.go:1846
 		{entry: "ServeSwiGLUFP8", block: 1024, launcher: ops},         // serve_cuda.go:1848, serveSwiGLUFP8Threads: 1024 above inter 8192
@@ -500,7 +501,7 @@ var exampleSmallSites = map[string]site{
 	exLlama + "/forward.cu":                              {n: 10, units: []string{"ex-llama-infer/forward"}},
 	exLlama + "/fp8_kv.go":                               {n: 2, units: []string{"ex-llama-infer/fp8-kv"}},
 	exLlama + "/megakernel_decode_source.go":             {n: 1, units: []string{"ex-llama-infer/serve-megakernel"}},
-	exLlama + "/serve.cu":                                {n: 13, units: []string{"ex-llama-infer/serve", "ex-llama-infer/serve-iket", "ex-llama-infer/serve-iket-nosub", "ex-llama-infer/serve-pdl"}},
+	exLlama + "/serve.cu":                                {n: 14, units: []string{"ex-llama-infer/serve", "ex-llama-infer/serve-iket", "ex-llama-infer/serve-iket-nosub", "ex-llama-infer/serve-pdl"}},
 	exLlama + "/serve_nvfp4_kv.cu":                       {n: 7, units: []string{"ex-llama-infer/serve-nvfp4-kv"}},
 	exLlama + "/serve_fault.go":                          {n: 1, skip: "not a kernel: the one __global__ is in the signature pattern serveFaultSource searches serve.cu for (serve_fault.go:74), not a definition"},
 	exLlama + "/serve_flight_delay.go":                   {n: 1, units: []string{"ex-llama-infer/flight-delay"}},

@@ -63,7 +63,7 @@ func serveMemoryPlan(mCfg ModelConfig, cfg Config, snapshot *servesettings.Snaps
 	if mCfg.NumKeyValueHeads > 0 {
 		group = mCfg.NumAttentionHeads / mCfg.NumKeyValueHeads
 	}
-	tiled := hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention
+	tiled := serveTiledEligible(hd, group, snapshot.Model.NVFP4KV, snapshot.Prefill.UntiledAttention)
 	shapes, _ := plannedWarmShapes(snapshot, fp8, tiled, slots, false)
 	tp := max(1, snapshot.Model.TensorParallel)
 	s := memplan.Settings{

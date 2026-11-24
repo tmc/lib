@@ -47,13 +47,34 @@ type serveKernels struct {
 	SwiGLU     *cuda.Kernel `cuda:"ServeSwiGLU"`
 	// AttentionCombine joins the splits of attention.
 	AttentionCombine *cuda.Kernel `cuda:"ServeAttentionCombine"`
-	// PrefillAttention attends tiles of consecutive rows of one sequence.
-	PrefillAttention *cuda.Kernel `cuda:"ServePrefillAttention"`
-	Argmax           *cuda.Kernel `cuda:"ServeArgmax"`
-	QuantRowsFP8     *cuda.Kernel `cuda:"ServeQuantRowsBF16ToFP8"`
-	RMSNormFP8       *cuda.Kernel `cuda:"ServeRMSNormFP8"`
-	SwiGLUFP8        *cuda.Kernel `cuda:"ServeSwiGLUFP8"`
-	ScaleLogitsFP8   *cuda.Kernel `cuda:"ServeScaleLogitsFP8"`
+	// PrefillAttention and PrefillAttention128 attend tiles of consecutive
+	// rows of one sequence for head_dim 64 and 128.
+	PrefillAttention    *cuda.Kernel `cuda:"ServePrefillAttention"`
+	PrefillAttention128 *cuda.Kernel `cuda:"ServePrefillAttention128"`
+	Argmax              *cuda.Kernel `cuda:"ServeArgmax"`
+	QuantRowsFP8        *cuda.Kernel `cuda:"ServeQuantRowsBF16ToFP8"`
+	RMSNormFP8          *cuda.Kernel `cuda:"ServeRMSNormFP8"`
+	SwiGLUFP8           *cuda.Kernel `cuda:"ServeSwiGLUFP8"`
+	ScaleLogitsFP8      *cuda.Kernel `cuda:"ServeScaleLogitsFP8"`
+}
+
+// prefillAttentionFor returns the tiled prefill attention kernel for headDim.
+func (k *serveKernels) prefillAttentionFor(headDim int) *cuda.Kernel {
+	if headDim == 128 {
+		return k.PrefillAttention128
+	}
+	return k.PrefillAttention
+}
+
+// serveTiledEligible reports whether the attention shape suits tiled prefill
+// attention (ServePrefillAttention for head_dim 64, ServePrefillAttention128
+// for head_dim 128). NVFP4 KV currently supports tiled prefill only for
+// head_dim 64.
+func serveTiledEligible(hd, group int, nvfp4KV, untiled bool) bool {
+	if untiled || group*servePrefillTile != 64 {
+		return false
+	}
+	return hd == 64 || (hd == 128 && !nvfp4KV)
 }
 
 const (
@@ -213,9 +234,9 @@ type serveStep struct {
 	splitsOverride      int
 	combineMutant       bool
 	skipFinalNormMutant bool
-	// tiled reports whether the attention shape suits ServePrefillAttention:
-	// head_dim 64 and servePrefillTile rows of query heads per key head
-	// filling its 64 queries.
+	// tiled reports whether the attention shape suits ServePrefillAttention
+	// or ServePrefillAttention128: head_dim 64 or 128 and servePrefillTile
+	// rows of query heads per key head filling its 64 queries.
 	tiled bool
 
 	lt                          cublaslt.Handle
@@ -534,7 +555,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		nvfp4RecentTokens: nvfp4KVPageTokens,
 		runtimeSnapshot:   snapshot, graphs: map[serveCaptureKey]*graph.Exec{},
 		eager:               snapshot.Prefill.Eager,
-		tiled:               hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
+		tiled:               serveTiledEligible(hd, group, nvfp4KV, snapshot.Prefill.UntiledAttention),
 		fp8:                 w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
 		skipFinalNormMutant: stepCfg.skipFinalNormMutant,
 		pageable:            snapshot.Prefill.PageableIO, hostTiming: snapshot.Tracing.HostTiming}
@@ -1996,7 +2017,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if s.nvfp4KV {
 					return s.launchNVFP4PrefillAttention(k, kvH, m, slots, pos, tiles, ntiles, qH, i, layers, scale)
 				}
-				return k(s.k.PrefillAttention).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
+				return k(s.k.prefillAttentionFor(hd)).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
 					Launch(s.qkv, s.kCache, s.vCache, slots, pos, tiles, ntiles, s.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale)
 			}})
 		}

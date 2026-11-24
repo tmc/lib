@@ -9,6 +9,7 @@
 
 # ours (examples/llama-infer)
 ^ServePrefillAttention$                       attention_prefill
+^ServePrefillAttention128$                    attention_prefill
 ^ServeAttention(4|8|Combine)?$               attention_decode
 ^ServeRoPEStore$                              rope
 ^ServeRMSNorm$                                rmsnorm

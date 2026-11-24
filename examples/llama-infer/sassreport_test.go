@@ -129,6 +129,7 @@ func TestServeKernelsProveDisassemblyNoSpills(t *testing.T) {
 		"ServeSwiGLU",
 		"ServeArgmax",
 		"ServePrefillAttention",
+		"ServePrefillAttention128",
 		"ServeQuantRowsBF16ToFP8",
 		"ServeRMSNormFP8",
 		"ServeSwiGLUFP8",

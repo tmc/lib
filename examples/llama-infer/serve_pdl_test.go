@@ -72,6 +72,8 @@ func servePDLBody(name string) string {
 	switch name {
 	case "ServeAttention4", "ServeAttention8":
 		return "serve_attention"
+	case "ServePrefillAttention", "ServePrefillAttention128":
+		return "serve_prefill_attention"
 	}
 	return name
 }
