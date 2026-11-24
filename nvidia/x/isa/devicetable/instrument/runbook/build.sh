@@ -50,5 +50,5 @@ go test -c -o "$dir/bin/icacheprobe.test" ./x/obs/diag/icacheprobe
 go test -c -o "$dir/bin/launchprobe.test" ./x/obs/diag/launchprobe
 go test -c -o "$dir/bin/peerprobe.test" ./x/obs/diag/peerprobe
 echo "$commit" >"$dir/bin/COMMIT"
-cp "$here/measure-node.sh" "$here/README.md" "$dir/"
+cp "$here/measure-node.sh" "$here/numa.sh" "$here/README.md" "$dir/"
 echo "build.sh: $dir for $GOOS/$GOARCH at $commit"

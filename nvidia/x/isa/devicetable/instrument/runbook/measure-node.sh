@@ -36,6 +36,7 @@ if [ -e "$out" ]; then
 	exit 2
 fi
 mkdir -p "$out" || exit 2
+. "$here/numa.sh"
 commit=$(cat "$bin/COMMIT" 2>/dev/null) || {
 	echo "measure-node.sh: no $bin/COMMIT; run build.sh first" >&2
 	exit 2
@@ -109,7 +110,7 @@ remote() {
 	while [ "$i" -lt "$n" ]; do
 		node=$(gpu_node "$i")
 		[ "$node" -ge 0 ] || { record remote SKIP "gpu $i reports no NUMA node"; return; }
-		other=$(((node + 1) % nodes))
+		other=$(remote_node "$node") || { record remote SKIP "gpu $i: no NUMA node with CPUs other than node $node"; return; }
 		measure "numactl --cpunodebind=$node --membind=$other" "$out/remote/facts-gpu$i.json" \
 			-device "$i" -bytes 0 -map-bytes 0 -host-locality remote || { record remote FAIL "gpu $i"; return; }
 		i=$((i + 1))
