@@ -89,12 +89,37 @@ var forbiddenFunctions = map[string]bool{
 	"SQLITE":                  true,
 	"HIVE":                    true,
 	"ICEBERG":                 true,
+	"ICEBERGS3":               true,
+	"ICEBERGAZURE":            true,
+	"ICEBERGLOCAL":            true,
+	"ICEBERGHDFS":             true,
+	"ICEBERGS3CLUSTER":        true,
+	"ICEBERGAZURECLUSTER":     true,
+	"ICEBERGHDFSCLUSTER":      true,
 	"DELTALAKE":               true,
+	"DELTALAKES3":             true,
+	"DELTALAKEAZURE":          true,
+	"DELTALAKELOCAL":          true,
 	"HUDI":                    true,
+	"MERGE":                   true,
+	"MERGEREGEXP":             true,
 	"DICTIONARY":              true,
+	"DICTGET":                 true,
+	"DICTHAS":                 true,
+	"DICTISIN":                true,
 	"LOOP":                    true,
 	"FUZZQUERY":               true,
 	"GENERATERANDOM":          true,
+}
+
+func isForbiddenFunction(upper string) bool {
+	if forbiddenFunctions[upper] {
+		return true
+	}
+	return strings.HasPrefix(upper, "DICTGET") ||
+		strings.HasPrefix(upper, "ICEBERG") ||
+		strings.HasPrefix(upper, "DELTALAKE") ||
+		strings.HasPrefix(upper, "HUDI")
 }
 
 // ValidateQuery checks that sql is a single read-only ClickHouse query allowed
@@ -165,13 +190,13 @@ func ValidateQuery(sql, sessionDB string) error {
 			if forbiddenKeywords[upper] {
 				return fmt.Errorf("validate query: forbidden keyword %s", upper)
 			}
-			if forbiddenFunctions[upper] && i+1 < len(tokens) && tokens[i+1].kind == tokLParen {
+			if isForbiddenFunction(upper) && i+1 < len(tokens) && tokens[i+1].kind == tokLParen {
 				return fmt.Errorf("validate query: forbidden table function %s()", strings.ToLower(tok.text))
 			}
 		}
 		if tok.kind == tokQuotedIdent {
 			upper := strings.ToUpper(tok.text)
-			if forbiddenFunctions[upper] && i+1 < len(tokens) && tokens[i+1].kind == tokLParen {
+			if isForbiddenFunction(upper) && i+1 < len(tokens) && tokens[i+1].kind == tokLParen {
 				return fmt.Errorf("validate query: forbidden table function %s()", strings.ToLower(tok.text))
 			}
 		}
@@ -213,38 +238,117 @@ func checkTableDatabaseRefs(tokens []sqlToken, sessionDB string) error {
 func checkTableRefList(tokens []sqlToken, start int, sessionDB string) error {
 	i := start
 	for i < len(tokens) {
-		if tokens[i].kind == tokLParen {
-			// Subquery or parenthesized table expression; inner FROM/JOIN will be checked by outer scan.
-			return nil
-		}
-		if err := checkSingleTableRef(tokens, i, sessionDB); err != nil {
-			return err
-		}
-		// Advance past table name (ident or ident.ident).
-		if i+2 < len(tokens) && isIdentToken(tokens[i]) && tokens[i+1].kind == tokDot && isIdentToken(tokens[i+2]) {
-			i += 3
-		} else if isIdentToken(tokens[i]) {
-			i++
-		} else {
-			return nil
-		}
-		// Skip optional alias: [AS] alias
-		if i < len(tokens) && tokens[i].kind == tokWord && strings.ToUpper(tokens[i].text) == "AS" {
-			i++
-			if i < len(tokens) && isIdentToken(tokens[i]) {
+		switch {
+		case tokens[i].kind == tokLParen:
+			// Parenthesized subquery or table expression: find matching ')' so we
+			// continue checking any trailing alias / modifiers / comma-separated tables.
+			end := findMatchingRParen(tokens, i)
+			if end < 0 {
+				return fmt.Errorf("unterminated parenthesized table expression")
+			}
+			// If the parenthesized expression is not a subquery (SELECT/WITH),
+			// inspect it as a nested table reference list (e.g. FROM (otherdb.t)).
+			inner := tokens[i+1 : end]
+			if len(inner) > 0 && !(inner[0].kind == tokWord && (strings.EqualFold(inner[0].text, "SELECT") || strings.EqualFold(inner[0].text, "WITH"))) {
+				if err := checkTableRefList(inner, 0, sessionDB); err != nil {
+					return err
+				}
+			}
+			i = end + 1
+		case isIdentToken(tokens[i]):
+			if err := checkSingleTableRef(tokens, i, sessionDB); err != nil {
+				return err
+			}
+			// Advance past table name (ident or ident.ident).
+			if i+2 < len(tokens) && tokens[i+1].kind == tokDot && isIdentToken(tokens[i+2]) {
+				i += 3
+			} else {
 				i++
 			}
-		} else if i < len(tokens) && isIdentToken(tokens[i]) && !isClauseBoundary(tokens[i]) {
-			i++
+			// Skip optional table-function argument list (e.g. numbers(10)).
+			if i < len(tokens) && tokens[i].kind == tokLParen {
+				end := findMatchingRParen(tokens, i)
+				if end < 0 {
+					return fmt.Errorf("unterminated table function call")
+				}
+				i = end + 1
+			}
+		default:
+			return nil
 		}
-		// Continue only on comma-separated table list.
-		if i < len(tokens) && tokens[i].kind == tokComma {
-			i++
-			continue
+
+		// Consume optional table-factor modifiers (AS alias, bare alias, FINAL,
+		// SAMPLE <expr> [OFFSET <expr>]) until a comma or a real clause boundary.
+		nextItem := false
+		for i < len(tokens) {
+			tok := tokens[i]
+			if tok.kind == tokComma {
+				i++
+				nextItem = true
+				break
+			}
+			if tok.kind == tokRParen || tok.kind == tokSemicolon {
+				return nil
+			}
+			if tok.kind == tokWord {
+				upper := strings.ToUpper(tok.text)
+				switch upper {
+				case "FINAL":
+					i++
+					continue
+				case "SAMPLE", "OFFSET":
+					i++
+					// Skip sample/offset factor (number, fraction a/b, or parameter).
+					for i < len(tokens) {
+						t := tokens[i]
+						if t.kind == tokNumber || t.kind == tokParam || (t.kind == tokSymbol && (t.text == "/" || t.text == "+" || t.text == "-")) {
+							i++
+							continue
+						}
+						break
+					}
+					continue
+				case "AS":
+					i++
+					if i < len(tokens) && isIdentToken(tokens[i]) {
+						i++
+					}
+					continue
+				}
+				if isClauseBoundary(tok) {
+					return nil
+				}
+				// Bare alias (e.g. FROM otel_traces t FINAL, ...).
+				i++
+				continue
+			}
+			if tok.kind == tokQuotedIdent {
+				// Quoted bare alias.
+				i++
+				continue
+			}
+			return nil
 		}
-		return nil
+		if !nextItem {
+			return nil
+		}
 	}
 	return nil
+}
+
+func findMatchingRParen(tokens []sqlToken, openIdx int) int {
+	depth := 0
+	for i := openIdx; i < len(tokens); i++ {
+		if tokens[i].kind == tokLParen {
+			depth++
+		} else if tokens[i].kind == tokRParen {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func checkSingleTableRef(tokens []sqlToken, idx int, sessionDB string) error {
@@ -274,10 +378,11 @@ func isClauseBoundary(tok sqlToken) bool {
 		return false
 	}
 	switch strings.ToUpper(tok.text) {
-	case "WHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "UNION", "JOIN",
-		"INNER", "LEFT", "RIGHT", "FULL", "CROSS", "GLOBAL", "ANY", "ALL",
-		"ASOF", "ARRAY", "ON", "USING", "PREWHERE", "SETTINGS", "FORMAT",
-		"QUALIFY", "WINDOW", "INTO", "FINAL", "SAMPLE":
+	case "WHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "UNION", "EXCEPT", "INTERSECT",
+		"JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "GLOBAL", "ANY", "ALL",
+		"SEMI", "ANTI", "ASOF", "ARRAY", "PASTE", "OUTER", "NATURAL",
+		"ON", "USING", "PREWHERE", "SETTINGS", "FORMAT",
+		"QUALIFY", "WINDOW", "INTO":
 		return true
 	}
 	return false
@@ -302,19 +407,24 @@ func tokenizeSQL(s string) ([]sqlToken, error) {
 			}
 			continue
 		}
-		// Block comment /* ... */
+		// Block comment /* ... */ (ClickHouse supports nested block comments)
 		if c == '/' && i+1 < n && s[i+1] == '*' {
 			i += 2
-			closed := false
-			for i+1 < n {
-				if s[i] == '*' && s[i+1] == '/' {
+			depth := 1
+			for i+1 < n && depth > 0 {
+				if s[i] == '/' && s[i+1] == '*' {
+					depth++
 					i += 2
-					closed = true
-					break
+					continue
+				}
+				if s[i] == '*' && s[i+1] == '/' {
+					depth--
+					i += 2
+					continue
 				}
 				i++
 			}
-			if !closed {
+			if depth != 0 {
 				return nil, fmt.Errorf("unterminated block comment")
 			}
 			continue
@@ -563,16 +673,26 @@ func BindParams(query string, params map[string]Param) (string, error) {
 			out.WriteString(query[start:i])
 			continue
 		}
-		// Copy block comments verbatim.
+		// Copy block comments verbatim (ClickHouse supports nested block comments).
 		if ch == '/' && i+1 < n && query[i+1] == '*' {
 			start := i
 			i += 2
-			for i+1 < n {
-				if query[i] == '*' && query[i+1] == '/' {
+			depth := 1
+			for i+1 < n && depth > 0 {
+				if query[i] == '/' && query[i+1] == '*' {
+					depth++
 					i += 2
-					break
+					continue
+				}
+				if query[i] == '*' && query[i+1] == '/' {
+					depth--
+					i += 2
+					continue
 				}
 				i++
+			}
+			if depth != 0 {
+				return "", fmt.Errorf("bind params: unterminated block comment")
 			}
 			out.WriteString(query[start:i])
 			continue
@@ -886,10 +1006,7 @@ func RestrictedUserDDL(user, db string, limits ...QueryLimits) ([]string, error)
 	}
 	lim := DefaultQueryLimits()
 	if len(limits) > 0 {
-		lim = limits[0]
-		if lim.ReadOnly <= 0 {
-			lim.ReadOnly = 1
-		}
+		lim = limits[0].WithDefaults()
 	}
 	settings := fmt.Sprintf(
 		"readonly = %d, max_execution_time = %d, max_memory_usage = %d, max_result_rows = %d, max_result_bytes = %d",

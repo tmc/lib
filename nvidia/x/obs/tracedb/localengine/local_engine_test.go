@@ -161,3 +161,54 @@ func TestLocalEngineFailClosedUnsupportedSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalEngineRejectsTablePathTraversal(t *testing.T) {
+	ctx := context.Background()
+	sessionDir := t.TempDir()
+	eng, err := localengine.New(sessionDir)
+	if err != nil {
+		t.Fatalf("localengine.New: %v", err)
+	}
+	defer eng.Close()
+
+	badTables := []string{
+		"../../escape",
+		"../escape",
+		"sub/dir",
+		`sub\\dir`,
+		"bad\x00name",
+		"a..b",
+	}
+	for _, tbl := range badTables {
+		createSQL := "CREATE TABLE `" + tbl + "` (x Int32) ENGINE = MergeTree() ORDER BY x"
+		if err := eng.Exec(ctx, createSQL); err == nil {
+			t.Errorf("Exec(%q) = nil, want path traversal rejection error", createSQL)
+		}
+		insertSQL := "INSERT INTO `" + tbl + "` (x) VALUES (1)"
+		if err := eng.Exec(ctx, insertSQL); err == nil {
+			t.Errorf("Exec(%q) = nil, want rejection error", insertSQL)
+		}
+		selectSQL := "SELECT * FROM `" + tbl + "`"
+		if _, err := eng.Query(ctx, selectSQL, nil); err == nil {
+			t.Errorf("Query(%q) = nil, want rejection error", selectSQL)
+		}
+	}
+}
+
+func TestLocalEngineNestedBlockComments(t *testing.T) {
+	ctx := context.Background()
+	eng, err := localengine.New("")
+	if err != nil {
+		t.Fatalf("localengine.New: %v", err)
+	}
+	defer eng.Close()
+
+	for _, sql := range []string{
+		"SELECT 1 /* /* */ ' */ FROM system.tables -- '",
+		"SELECT 1 /* /* */",
+	} {
+		if _, err := eng.Query(ctx, sql, nil); err == nil {
+			t.Errorf("Query(%q) = nil, want rejection error", sql)
+		}
+	}
+}

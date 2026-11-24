@@ -759,7 +759,7 @@ func TestBindParamsAndAdviseLoaders(t *testing.T) {
 	}
 	if err := tracedb.LoadAdviseOutcomes(ctx, eng, []tracedb.AdviseOutcomeRow{{
 		OutcomeID: "o-1", FindingID: "f-1", RuleID: "r-1", RuleVersion: "v1", Model: "m1",
-		Verdict: "helped", GainPct: -5.2, ParityPassed: true, RecordedAt: now,
+		Verdict: "helped", Gain: 0.062, ParityPassed: true, RecordedAt: now,
 	}}); err != nil {
 		t.Fatalf("LoadAdviseOutcomes: %v", err)
 	}
@@ -774,5 +774,165 @@ func TestBindParamsAndAdviseLoaders(t *testing.T) {
 	}
 	if len(eng.execs) != 4 {
 		t.Fatalf("expected 4 execs, got %d", len(eng.execs))
+	}
+}
+
+func TestValidateQueryNestedBlockComments(t *testing.T) {
+	rejected := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "nested comment bypass hiding FROM system.tables",
+			sql:  "SELECT 1 /* /* */ ' */ FROM system.tables -- '",
+		},
+		{
+			name: "deeply nested comment bypass",
+			sql:  "SELECT 1 /* a /* b /* c */ d */ ' */ FROM system.tables -- '",
+		},
+		{
+			name: "nested comment hiding file() function",
+			sql:  "SELECT 1 /* /* */ ' */ FROM file('/etc/passwd') -- '",
+		},
+		{
+			name: "unterminated nested block comment depth 2",
+			sql:  "SELECT 1 /* /* */",
+		},
+		{
+			name: "unterminated nested block comment depth 3",
+			sql:  "SELECT 1 /* /* /* */ */",
+		},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tracedb.ValidateQuery(tc.sql, "tracedb"); err == nil {
+				t.Errorf("ValidateQuery(%q) = nil, want rejection error", tc.sql)
+			}
+		})
+	}
+
+	// Properly balanced nested block comment in a safe query is allowed.
+	if err := tracedb.ValidateQuery("SELECT /* outer /* inner */ outer */ count() FROM otel_traces", "tracedb"); err != nil {
+		t.Errorf("ValidateQuery balanced nested comment failed: %v", err)
+	}
+
+	// BindParams must respect nested block comments: do not expand placeholders inside
+	// nested comments and reject unterminated nested comments.
+	got, err := tracedb.BindParams(
+		"SELECT /* /* */ {secret:String} */ {ok:Int64} FROM otel_traces",
+		map[string]tracedb.Param{"ok": {Type: "Int64", Value: int64(7)}},
+	)
+	if err != nil {
+		t.Fatalf("BindParams with placeholder inside nested comment failed: %v", err)
+	}
+	if !strings.Contains(got, "{secret:String}") || !strings.Contains(got, " 7 ") {
+		t.Errorf("BindParams unexpected output: %q", got)
+	}
+	if _, err := tracedb.BindParams("SELECT /* /* */ {ok:Int64}", map[string]tracedb.Param{"ok": {Type: "Int64", Value: int64(7)}}); err == nil {
+		t.Errorf("BindParams accepted unterminated nested block comment")
+	}
+}
+
+func TestValidateQueryTableRefBypassAndForbiddenFunctions(t *testing.T) {
+	rejected := []struct {
+		name string
+		sql  string
+	}{
+		{name: "comma after FINAL (system.tables)", sql: "SELECT * FROM otel_traces FINAL, system.tables"},
+		{name: "comma after FINAL (other db)", sql: "SELECT * FROM otel_traces FINAL, secret_db.secrets"},
+		{name: "comma after SAMPLE (system.tables)", sql: "SELECT * FROM otel_traces SAMPLE 0.1, system.tables"},
+		{name: "comma after SAMPLE (other db)", sql: "SELECT * FROM otel_traces SAMPLE 0.1, secret_db.secrets"},
+		{name: "comma after SAMPLE fraction OFFSET FINAL (other db)", sql: "SELECT * FROM otel_traces SAMPLE 1/10 OFFSET 1/2 FINAL, secret_db.secrets"},
+		{name: "comma after subquery AS alias (system.tables)", sql: "SELECT * FROM (SELECT 1) AS a, system.tables"},
+		{name: "comma after subquery AS alias (other db)", sql: "SELECT * FROM (SELECT 1) AS a, secret_db.secrets"},
+		{name: "comma after subquery bare alias (other db)", sql: "SELECT * FROM (SELECT 1) a, secret_db.secrets"},
+		{name: "comma after table function (other db)", sql: "SELECT * FROM numbers(10) AS n, secret_db.secrets"},
+		{name: "parenthesized cross-db table", sql: "SELECT * FROM (secret_db.secrets)"},
+		{name: "merge()", sql: "SELECT * FROM merge('system', 'tables')"},
+		{name: "mergeRegExp()", sql: "SELECT * FROM mergeRegExp('^sys', 'tables')"},
+		{name: "dictGet()", sql: "SELECT dictGet('d', 'col', 1)"},
+		{name: "dictGetString()", sql: "SELECT dictGetString('d', 'col', 1)"},
+		{name: "dictGetOrDefault()", sql: "SELECT dictGetOrDefault('d', 'col', 1, 'fallback')"},
+		{name: "dictHas()", sql: "SELECT dictHas('d', 1)"},
+		{name: "iceberg()", sql: "SELECT * FROM iceberg('s3://bucket/path')"},
+		{name: "icebergS3()", sql: "SELECT * FROM icebergS3('s3://bucket/path')"},
+		{name: "icebergAzure()", sql: "SELECT * FROM icebergAzure('https://acct/c/p')"},
+		{name: "icebergLocal()", sql: "SELECT * FROM icebergLocal('/tmp/ice')"},
+		{name: "icebergHDFS()", sql: "SELECT * FROM icebergHDFS('hdfs://nn/p')"},
+		{name: "icebergS3Cluster()", sql: "SELECT * FROM icebergS3Cluster('c', 's3://b/p')"},
+		{name: "deltaLakeS3()", sql: "SELECT * FROM deltaLakeS3('s3://b/p')"},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tracedb.ValidateQuery(tc.sql, "tracedb"); err == nil {
+				t.Errorf("ValidateQuery(%q) = nil, want rejection error", tc.sql)
+			}
+		})
+	}
+
+	// Legitimate FINAL and SAMPLE queries remain allowed.
+	for _, sql := range []string{
+		"SELECT * FROM otel_traces FINAL WHERE run_id = 'r1'",
+		"SELECT * FROM otel_traces SAMPLE 0.1 WHERE Duration > 0",
+		"SELECT * FROM otel_traces SAMPLE 1/10 OFFSET 1/2 FINAL LIMIT 5",
+		"SELECT * FROM (SELECT run_id FROM receipts) AS sub, otel_traces WHERE sub.run_id = otel_traces.run_id",
+	} {
+		if err := tracedb.ValidateQuery(sql, "tracedb"); err != nil {
+			t.Errorf("ValidateQuery(%q) unexpectedly failed: %v", sql, err)
+		}
+	}
+}
+
+func TestRestrictedUserDDLPartialLimitsApplyDefaults(t *testing.T) {
+	stmts, err := tracedb.RestrictedUserDDL("tracedb_ro", "obs_session", tracedb.QueryLimits{
+		MaxResultRows: 100,
+	})
+	if err != nil {
+		t.Fatalf("RestrictedUserDDL partial limits failed: %v", err)
+	}
+	joined := strings.Join(stmts, "\n")
+	if strings.Contains(joined, "= 0") {
+		t.Errorf("RestrictedUserDDL emitted unlimited 0 cap on partial QueryLimits:\n%s", joined)
+	}
+	for _, want := range []string{
+		"readonly = 1",
+		"max_execution_time = 30",
+		"max_memory_usage = 2147483648",
+		"max_result_rows = 100",
+		"max_result_bytes = 67108864",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("RestrictedUserDDL partial limits missing %q\nfull DDL:\n%s", want, joined)
+		}
+	}
+}
+
+func TestCanonicalAdviseSchemaContract(t *testing.T) {
+	ddls := tracedb.SchemaDDL()
+	outcomesDDL := ddls[8] // advise_outcomes
+	if !strings.Contains(outcomesDDL, "gain Float64") {
+		t.Errorf("advise_outcomes DDL missing canonical `gain Float64`:\n%s", outcomesDDL)
+	}
+	if strings.Contains(outcomesDDL, "gain_pct") {
+		t.Errorf("advise_outcomes DDL still contains deprecated `gain_pct`:\n%s", outcomesDDL)
+	}
+
+	catalog := tracedb.TableCatalog(tracedb.DefaultDatabase)
+	var foundOutcomeGain bool
+	for _, tbl := range catalog {
+		if tbl.Name != "advise_outcomes" {
+			continue
+		}
+		for _, col := range tbl.Columns {
+			if col.Name == "gain_pct" {
+				t.Errorf("TableCatalog advise_outcomes still contains deprecated column gain_pct")
+			}
+			if col.Name == "gain" && col.Type == "Float64" {
+				foundOutcomeGain = true
+			}
+		}
+	}
+	if !foundOutcomeGain {
+		t.Errorf("TableCatalog advise_outcomes missing canonical column `gain Float64`")
 	}
 }

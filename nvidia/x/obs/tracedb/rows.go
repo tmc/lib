@@ -147,7 +147,10 @@ type AgentsRootRow struct {
 	Summary             string
 }
 
-// AdviseFindingRow represents a single row in advise_findings.
+// AdviseFindingRow represents a single canonical row in advise_findings.
+//
+// Package tracedb (nvidia/x/obs/tracedb) owns the single canonical advise_*
+// DDL and row schema aligned with nvidia/x/obs/advisefeedback.
 type AdviseFindingRow struct {
 	FindingID      string
 	RuleID         string
@@ -166,7 +169,11 @@ type AdviseFindingRow struct {
 	SurfacedAt     time.Time
 }
 
-// AdviseOutcomeRow represents a single row in advise_outcomes.
+// AdviseOutcomeRow represents a single canonical row in advise_outcomes.
+//
+// Gain is the positive fractional speedup ((baseline - candidate) / baseline,
+// e.g. +0.062 = 6.2% speedup; negative values indicate regression), matching
+// nvidia/x/obs/advisefeedback's canonical gain sign and unit.
 type AdviseOutcomeRow struct {
 	OutcomeID    string
 	FindingID    string
@@ -180,13 +187,16 @@ type AdviseOutcomeRow struct {
 	GenerationID int64
 	ReceiptID    string
 	Verdict      string
-	GainPct      float64
+	Gain         float64
 	ParityPassed bool
 	ScorerUID    string
 	RecordedAt   time.Time
 }
 
-// AdviseFeedbackRow represents a single row in advise_feedback.
+// AdviseFeedbackRow represents a single canonical row in advise_feedback.
+//
+// Package tracedb (nvidia/x/obs/tracedb) owns the single canonical advise_*
+// DDL and row schema aligned with nvidia/x/obs/advisefeedback.
 type AdviseFeedbackRow struct {
 	FeedbackID   string
 	FindingID    string
@@ -365,7 +375,7 @@ var adviseOutcomeColumns = []string{
 	"generation_id",
 	"receipt_id",
 	"verdict",
-	"gain_pct",
+	"gain",
 	"parity_passed",
 	"scorer_uid",
 	"recorded_at",
@@ -572,7 +582,7 @@ func (o AdviseOutcomeRow) Values() []any {
 		o.GenerationID,
 		o.ReceiptID,
 		o.Verdict,
-		o.GainPct,
+		o.Gain,
 		boolToUInt8(o.ParityPassed),
 		o.ScorerUID,
 		o.RecordedAt,

@@ -224,6 +224,13 @@ const agentsRootDDL = "CREATE TABLE IF NOT EXISTS `AGENTS.ROOT` (\n" +
 	") ENGINE = MergeTree()\n" +
 	"ORDER BY (run_id, generation_id, event_id)"
 
+// Canonical advise_* ClickHouse DDL & catalog schema.
+//
+// Package tracedb (nvidia/x/obs/tracedb) is the single canonical owner of the
+// ClickHouse DDL, TableCatalog, and typed row definitions for advise_findings,
+// advise_outcomes, and advise_feedback, aligned with nvidia/x/obs/advisefeedback.
+// advise_outcomes.gain stores positive fractional speedup ((baseline - candidate) /
+// baseline, e.g. +0.062 = 6.2% speedup).
 const adviseFindingsDDL = `CREATE TABLE IF NOT EXISTS advise_findings (
 	finding_id String,
 	rule_id LowCardinality(String),
@@ -256,7 +263,7 @@ const adviseOutcomesDDL = `CREATE TABLE IF NOT EXISTS advise_outcomes (
 	generation_id Int64,
 	receipt_id String,
 	verdict LowCardinality(String),
-	gain_pct Float64,
+	gain Float64,
 	parity_passed UInt8,
 	scorer_uid String,
 	recorded_at DateTime64(3)
@@ -267,7 +274,7 @@ const adviseFeedbackDDL = `CREATE TABLE IF NOT EXISTS advise_feedback (
 	feedback_id String,
 	finding_id String,
 	rule_id LowCardinality(String),
-	model String,
+	model String DEFAULT '',
 	kind LowCardinality(String),
 	note String,
 	evidence_kind LowCardinality(String),
@@ -515,7 +522,7 @@ func TableCatalog(db string) []TableInfo {
 				{Name: "generation_id", Type: "Int64"},
 				{Name: "receipt_id", Type: "String"},
 				{Name: "verdict", Type: "LowCardinality(String)"},
-				{Name: "gain_pct", Type: "Float64"},
+				{Name: "gain", Type: "Float64"},
 				{Name: "parity_passed", Type: "UInt8"},
 				{Name: "scorer_uid", Type: "String"},
 				{Name: "recorded_at", Type: "DateTime64(3)"},

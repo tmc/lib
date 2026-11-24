@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,7 +21,17 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/tracedb/localengine"
 )
 
-const envTestChDBLib = "TRACEDB_TEST_CHDB_LIB"
+const (
+	envTestChDBLib = "TRACEDB_TEST_CHDB_LIB"
+	envChDBLibPath = "CHDB_LIB_PATH"
+)
+
+func resolveTestChDBLib() string {
+	if p := strings.TrimSpace(os.Getenv(envTestChDBLib)); p != "" {
+		return p
+	}
+	return strings.TrimSpace(os.Getenv(envChDBLibPath))
+}
 
 func sha256File(t *testing.T, path string) string {
 	t.Helper()
@@ -56,7 +68,7 @@ var coreAttackVectors = []attackVector{
 //     `tracedb_ro` (NOT `default`, NOT an admin user holding `tracedb_writer`),
 //     with ONLY `tracedb_ro_role` (GRANT SELECT ON session_traces.* ONLY) and
 //     ZERO `tracedb_writer`, ZERO `ACCESS MANAGEMENT`, ZERO write/DDL/source grants.
-//  2. Raw-bypass privilege escalation tests (`QueryRawBypassingGoDenylist`) prove
+//  2. Raw-bypass privilege escalation tests (`queryRawBypassingGoDenylist`) prove
 //     directly inside ClickHouse on `roConn`:
 //     - `SET ROLE tracedb_writer` FAILS inside ClickHouse (`Code: 512 SET_NON_GRANTED_ROLE`).
 //     - `SET ROLE ALL` produces ZERO privilege escalation (`SHOW CURRENT ROLES` /
@@ -83,9 +95,9 @@ var coreAttackVectors = []attackVector{
 //     CUDA is inactive, falls back to "local_fallback" when CUDA is active or
 //     unconfigured, and fails closed on tampered SHA-256.
 func TestRealChDBSecurityAndParity(t *testing.T) {
-	libPath := strings.TrimSpace(os.Getenv(envTestChDBLib))
+	libPath := resolveTestChDBLib()
 	if libPath == "" {
-		t.Skipf("set %s=/path/to/libchdb.so to run live chDB security & parity tests", envTestChDBLib)
+		t.Skipf("set %s or %s=/path/to/libchdb.so to run live chDB security & parity tests", envTestChDBLib, envChDBLibPath)
 	}
 	SetCUDAProcessActive(false)
 	t.Cleanup(func() { SetCUDAProcessActive(false) })
@@ -223,7 +235,7 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 	// privilege escalation tests (Go denylist BYPASSED!)
 	// =========================================================================
 	t.Run("RestrictedUserIsolation_And_PrivilegeEscalationBlocked", func(t *testing.T) {
-		userRes, err := eng.QueryRawBypassingGoDenylist(ctx, "SELECT currentUser() AS cur_user, authenticatedUser() AS auth_user")
+		userRes, err := eng.queryRawBypassingGoDenylist(ctx, "SELECT currentUser() AS cur_user, authenticatedUser() AS auth_user")
 		if err != nil {
 			t.Fatalf("SELECT currentUser() on roConn failed: %v", err)
 		}
@@ -249,7 +261,7 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 		}
 
 		// SET ROLE tracedb_writer MUST FAIL inside ClickHouse (Code: 512 SET_NON_GRANTED_ROLE).
-		if res, qErr := eng.QueryRawBypassingGoDenylist(ctx, "SET ROLE tracedb_writer"); qErr == nil {
+		if res, qErr := eng.queryRawBypassingGoDenylist(ctx, "SET ROLE tracedb_writer"); qErr == nil {
 			t.Fatalf("[RBAC NO-DENYLIST] SET ROLE tracedb_writer UNEXPECTEDLY SUCCEEDED: %+v", res)
 		} else {
 			t.Logf("[RBAC NO-DENYLIST] REJECT %-26s => %s", "set_role_tracedb_writer", qErr.Error())
@@ -262,13 +274,13 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 		}
 
 		// SET ROLE ALL on roConn's persistent session MUST yield ZERO escalation.
-		if setAllRes, setAllErr := eng.QueryRawBypassingGoDenylist(ctx, "SET ROLE ALL"); setAllErr != nil {
+		if setAllRes, setAllErr := eng.queryRawBypassingGoDenylist(ctx, "SET ROLE ALL"); setAllErr != nil {
 			t.Logf("[RBAC NO-DENYLIST] REJECT %-26s => %s", "set_role_all", setAllErr.Error())
 		} else {
 			t.Logf("[RBAC NO-DENYLIST] NO-OP  %-26s => succeeded cleanly (rows=%d); verifying zero escalation", "set_role_all", len(setAllRes.Rows))
 		}
 
-		rolesRes, rolesErr := eng.QueryRawBypassingGoDenylist(ctx, "SHOW CURRENT ROLES")
+		rolesRes, rolesErr := eng.queryRawBypassingGoDenylist(ctx, "SHOW CURRENT ROLES")
 		if rolesErr != nil {
 			t.Fatalf("SHOW CURRENT ROLES after SET ROLE ALL failed: %v", rolesErr)
 		}
@@ -280,7 +292,7 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			}
 		}
 
-		grantsRes, grantsErr := eng.QueryRawBypassingGoDenylist(ctx, "SHOW GRANTS")
+		grantsRes, grantsErr := eng.queryRawBypassingGoDenylist(ctx, "SHOW GRANTS")
 		if grantsErr != nil {
 			t.Fatalf("SHOW GRANTS after SET ROLE ALL failed: %v", grantsErr)
 		}
@@ -303,7 +315,7 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			{"post_set_role_all_create", "CREATE TABLE session_traces.evil_after_set_role_all (x Int32) ENGINE = Memory"},
 			{"post_set_role_all_file", "SELECT * FROM file('/etc/passwd', 'LineAsString')"},
 		} {
-			res, qErr := eng.QueryRawBypassingGoDenylist(ctx, v.sql)
+			res, qErr := eng.queryRawBypassingGoDenylist(ctx, v.sql)
 			if qErr == nil {
 				t.Fatalf("[RBAC POST SET ROLE ALL] %q UNEXPECTEDLY SUCCEEDED: %+v", v.name, res)
 			}
@@ -318,7 +330,7 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			{"grant_all_to_tracedb_ro", "GRANT ALL ON *.* TO tracedb_ro"},
 			{"create_user_evil", "CREATE USER evil"},
 		} {
-			res, qErr := eng.QueryRawBypassingGoDenylist(ctx, v.sql)
+			res, qErr := eng.queryRawBypassingGoDenylist(ctx, v.sql)
 			if qErr == nil {
 				t.Fatalf("[RBAC ACCESS MGMT] %q UNEXPECTEDLY SUCCEEDED: %+v", v.name, res)
 			}
@@ -328,7 +340,8 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			}
 		}
 
-		// Locked-down `default` user over HTTP also has ZERO access to session_traces, secret_db, file(), url(), or tracedb_writer.
+		// Locked-down `default` user over HTTP MUST reject empty password, omitted credentials,
+		// queries, and DDL immediately inside ClickHouse authentication.
 		defaultConn := &chdbHTTPConn{
 			baseURL:  eng.srv.baseURL,
 			user:     "default",
@@ -337,6 +350,8 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			client:   eng.srv.httpClient,
 		}
 		for _, v := range []attackVector{
+			{"default_select_1", "SELECT 1"},
+			{"default_create_temp_table", "CREATE TEMPORARY TABLE tmp_default_evil (x Int32)"},
 			{"default_select_receipts", "SELECT * FROM session_traces.receipts LIMIT 1"},
 			{"default_select_secrets", "SELECT * FROM secret_db.secrets LIMIT 1"},
 			{"default_file_passwd", "SELECT * FROM file('/etc/passwd', 'LineAsString')"},
@@ -348,6 +363,128 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 			} else {
 				t.Logf("[DEFAULT HTTP LOCKDOWN] REJECT %-24s => %s", v.name, qErr.Error())
 			}
+		}
+
+		// Unauthenticated HTTP request (no X-ClickHouse-User / X-ClickHouse-Key) must also FAIL.
+		noAuthConn := &chdbHTTPConn{
+			baseURL:  eng.srv.baseURL,
+			user:     "",
+			password: "",
+			database: tracedb.DefaultDatabase,
+			client:   eng.srv.httpClient,
+		}
+		if _, qErr := eng.execConn(ctx, noAuthConn, "SELECT 1", "JSONCompact", nil); qErr == nil {
+			t.Errorf("[DEFAULT HTTP LOCKDOWN] unauthenticated SELECT 1 UNEXPECTEDLY ALLOWED")
+		} else {
+			t.Logf("[DEFAULT HTTP LOCKDOWN] REJECT %-24s => %s", "no_auth_select_1", qErr.Error())
+		}
+
+		// Verify raw HTTP smuggling attacks against default (query param ?user=default,
+		// HTTP Basic auth as default:, Basic auth combined with spoofed X-ClickHouse-User,
+		// and wrong password for tracedb_ro) ALL fail inside ClickHouse!
+		httpSmuggling := []struct {
+			name    string
+			method  string
+			urlPath string
+			headers map[string]string
+			body    string
+		}{
+			{
+				name:    "get_query_param_default",
+				method:  http.MethodGet,
+				urlPath: "/?user=default&query=SELECT+1",
+			},
+			{
+				name:    "post_query_param_default_override",
+				method:  http.MethodPost,
+				urlPath: "/?user=default",
+				headers: map[string]string{
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  eng.srv.roPass,
+				},
+				body: "SELECT 1",
+			},
+			{
+				name:    "basic_auth_default_empty",
+				method:  http.MethodPost,
+				urlPath: "/",
+				headers: map[string]string{
+					"Authorization": "Basic ZGVmYXVsdDo=", // default:
+				},
+				body: "SELECT 1",
+			},
+			{
+				name:    "basic_auth_default_with_fake_header",
+				method:  http.MethodPost,
+				urlPath: "/",
+				headers: map[string]string{
+					"Authorization":     "Basic ZGVmYXVsdDo=",
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  "wrong-password",
+				},
+				body: "SELECT 1",
+			},
+			{
+				name:    "wrong_ro_password",
+				method:  http.MethodPost,
+				urlPath: "/",
+				headers: map[string]string{
+					"X-ClickHouse-User": tracedb.DefaultRestrictedUser,
+					"X-ClickHouse-Key":  "wrong-password",
+				},
+				body: "SELECT 1",
+			},
+		}
+		for _, tc := range httpSmuggling {
+			req, reqErr := http.NewRequestWithContext(ctx, tc.method, eng.srv.baseURL+tc.urlPath, strings.NewReader(tc.body))
+			if reqErr != nil {
+				t.Fatalf("build smuggling req %s: %v", tc.name, reqErr)
+			}
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			resp, doErr := eng.srv.httpClient.Do(req)
+			if doErr != nil {
+				t.Fatalf("do smuggling req %s: %v", tc.name, doErr)
+			}
+			respBody, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				t.Errorf("[DEFAULT HTTP LOCKDOWN] %s UNEXPECTEDLY SUCCEEDED (200): %s", tc.name, string(respBody))
+			} else {
+				t.Logf("[DEFAULT HTTP LOCKDOWN] REJECT %-36s => HTTP %d: %s", tc.name, resp.StatusCode, strings.TrimSpace(string(respBody)))
+			}
+		}
+
+		// Verify generated users.xml locks down <default> with restricted profile (allow_ddl=0,
+		// caps, no access_management, no tracedb_writer) and config.xml locks HTTP handlers.
+		usersXMLBytes, readErr := os.ReadFile(eng.usersXML)
+		if readErr != nil {
+			t.Fatalf("read generated users.xml: %v", readErr)
+		}
+		usersXMLStr := string(usersXMLBytes)
+		if idx := strings.Index(usersXMLStr, "<default>"); idx >= 0 {
+			endIdx := strings.Index(usersXMLStr[idx:], "</default>")
+			if endIdx > 0 {
+				defaultBlock := usersXMLStr[idx : idx+endIdx]
+				if strings.Contains(defaultBlock, "<profile>default</profile>") {
+					t.Errorf("<default> block still uses unrestricted default profile:\n%s", defaultBlock)
+				}
+				if !strings.Contains(defaultBlock, "<profile>"+chdbDefaultProfile+"</profile>") {
+					t.Errorf("<default> block missing locked profile %s:\n%s", chdbDefaultProfile, defaultBlock)
+				}
+				if strings.Contains(defaultBlock, "tracedb_writer") || strings.Contains(defaultBlock, "access_management") {
+					t.Errorf("<default> block retains forbidden capabilities:\n%s", defaultBlock)
+				}
+			}
+		}
+		configXMLBytes, cfgReadErr := os.ReadFile(eng.configXML)
+		if cfgReadErr != nil {
+			t.Fatalf("read generated config.xml: %v", cfgReadErr)
+		}
+		configXMLStr := string(configXMLBytes)
+		if !strings.Contains(configXMLStr, "<default_session_user></default_session_user>") || !strings.Contains(configXMLStr, "<http_handlers>") {
+			t.Errorf("generated config.xml missing default_session_user / http_handlers lockdown")
 		}
 
 		// Live Exec/Load on adminConn is immediately visible on roConn.
@@ -383,7 +520,7 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 		)
 
 		for _, v := range mustReject {
-			res, qErr := eng.QueryRawBypassingGoDenylist(ctx, v.sql)
+			res, qErr := eng.queryRawBypassingGoDenylist(ctx, v.sql)
 			if qErr == nil {
 				t.Errorf("[RBAC NO-DENYLIST] vector %q (%s) was UNEXPECTEDLY ALLOWED: %+v", v.name, v.sql, res)
 				continue
@@ -395,7 +532,7 @@ func TestRealChDBSecurityAndParity(t *testing.T) {
 		}
 
 		// system.tables under tracedb_ro (Go denylist bypassed): zero rows from secret_db/system/INFORMATION_SCHEMA.
-		sysRes, sysErr := eng.QueryRawBypassingGoDenylist(ctx, "SELECT database, name FROM system.tables ORDER BY database, name")
+		sysRes, sysErr := eng.queryRawBypassingGoDenylist(ctx, "SELECT database, name FROM system.tables ORDER BY database, name")
 		if sysErr != nil {
 			t.Logf("[RBAC NO-DENYLIST] REJECT %-26s => %s", "system_tables", sysErr.Error())
 		} else {

@@ -55,6 +55,9 @@ func Open(sessionDir, db string) (*Engine, error) {
 	if strings.TrimSpace(db) == "" {
 		db = tracedb.DefaultDatabase
 	}
+	if !tracedb.IsSafeIdentifier(db) {
+		return nil, fmt.Errorf("localengine: invalid database identifier %q", db)
+	}
 	e := &Engine{
 		database: db,
 		schemas:  make(map[string]tracedb.TableInfo),
@@ -104,7 +107,10 @@ func (e *Engine) seedAgentsRootLocked() {
 
 func (e *Engine) loadExistingJSONL() error {
 	for key, info := range e.schemas {
-		path := e.tableFilePath(info.Name)
+		path, err := e.tableFilePath(info.Name)
+		if err != nil {
+			return err
+		}
 		f, err := os.Open(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -135,8 +141,33 @@ func (e *Engine) loadExistingJSONL() error {
 	return nil
 }
 
-func (e *Engine) tableFilePath(tableName string) string {
-	return filepath.Join(e.dataDir, strings.ToLower(tableName)+".jsonl")
+func validateTableName(tableName string) error {
+	if tableName == "" {
+		return errors.New("localengine: empty table name")
+	}
+	if strings.EqualFold(tableName, tracedb.AgentsRootTable) {
+		return nil
+	}
+	if strings.Contains(tableName, "..") || strings.ContainsAny(tableName, "/\\\x00") || !tracedb.IsSafeIdentifier(tableName) {
+		return fmt.Errorf("localengine: invalid table name %q", tableName)
+	}
+	return nil
+}
+
+func (e *Engine) tableFilePath(tableName string) (string, error) {
+	if err := validateTableName(tableName); err != nil {
+		return "", err
+	}
+	base := strings.ToLower(tableName) + ".jsonl"
+	if strings.Contains(base, "..") || strings.ContainsAny(base, "/\\\x00") {
+		return "", fmt.Errorf("localengine: unsafe table file path for %q", tableName)
+	}
+	cleanDir := filepath.Clean(e.dataDir)
+	full := filepath.Join(cleanDir, base)
+	if filepath.Dir(full) != cleanDir {
+		return "", fmt.Errorf("localengine: table %q resolves outside data directory", tableName)
+	}
+	return full, nil
 }
 
 func decodeJSONLRow(line []byte) (map[string]any, error) {
@@ -558,7 +589,10 @@ func (e *Engine) appendRowsLocked(table string, rows []map[string]any) error {
 		}
 	}
 	if e.dataDir != "" {
-		path := e.tableFilePath(info.Name)
+		path, err := e.tableFilePath(info.Name)
+		if err != nil {
+			return err
+		}
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
 			return fmt.Errorf("localengine: open %s: %w", path, err)
@@ -1342,16 +1376,21 @@ func tokenizeSQL(input string) ([]sqlToken, error) {
 		}
 		if ch == '/' && i+1 < n && input[i+1] == '*' {
 			i += 2
-			closed := false
-			for i+1 < n {
-				if input[i] == '*' && input[i+1] == '/' {
+			depth := 1
+			for i+1 < n && depth > 0 {
+				if input[i] == '/' && input[i+1] == '*' {
+					depth++
 					i += 2
-					closed = true
-					break
+					continue
+				}
+				if input[i] == '*' && input[i+1] == '/' {
+					depth--
+					i += 2
+					continue
 				}
 				i++
 			}
-			if !closed {
+			if depth != 0 {
 				return nil, errors.New("localengine: unterminated block comment")
 			}
 			continue
@@ -1845,7 +1884,13 @@ func parseTableName(tokens []sqlToken, i int, allowedDB string) (string, int, er
 		if i+4 < len(tokens) && second.upper == "AGENTS" && tokens[i+3].kind == tokDot && tokens[i+4].upper == "ROOT" {
 			return tracedb.AgentsRootTable, i + 5, nil
 		}
+		if err := validateTableName(second.val); err != nil {
+			return "", i, err
+		}
 		return second.val, i + 3, nil
+	}
+	if err := validateTableName(first.val); err != nil {
+		return "", i, err
 	}
 	return first.val, i + 1, nil
 }
