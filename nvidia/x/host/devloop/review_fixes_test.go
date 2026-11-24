@@ -148,6 +148,102 @@ __global__ void plain_kernel(const float* x, float* y, int n) {
 	}
 }
 
+// Round-2 HIGH: stripCComments must not emit newlines inside /* */ block comments,
+// and digraphs (%:, %:%:) must be handled identically to # / ## across both
+// ValidateKernelSource and VerifySignatureLock.
+func TestRound2BlockCommentAndDigraphPreprocessorBypass(t *testing.T) {
+	includeBypassCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "hash_multiline_block_comment_include",
+			src:  "#/*\n*/include \"/etc/passwd\"\n__global__ void f() {}\n",
+		},
+		{
+			name: "digraph_multiline_block_comment_include",
+			src:  "%:/*\n*/include \"/etc/passwd\"\n__global__ void f() {}\n",
+		},
+		{
+			name: "digraph_include",
+			src:  "%:include \"/etc/passwd\"\n__global__ void f() {}\n",
+		},
+		{
+			name: "digraph_multiline_block_comment_import",
+			src:  "%:/*\n*/import \"/etc/passwd\"\n__global__ void f() {}\n",
+		},
+		{
+			name: "digraph_multiline_block_comment_embed",
+			src:  "%:/*\n*/embed \"/etc/passwd\"\n__global__ void f() {}\n",
+		},
+	}
+
+	for _, tc := range includeBypassCases {
+		t.Run("validate/"+tc.name, func(t *testing.T) {
+			err := ValidateKernelSource("rmsnorm.cu", tc.src, DefaultAllowedIncludes, 0)
+			if !errors.Is(err, ErrInvalidKernelSource) {
+				t.Fatalf("ValidateKernelSource(%s) = %v, want ErrInvalidKernelSource", tc.name, err)
+			}
+		})
+	}
+
+	sigLockBypassCases := []struct {
+		name string
+		cand string
+	}{
+		{
+			name: "hash_multiline_block_comment_define",
+			cand: "#/*\n*/define float double\n" + baselineRMSNormCU,
+		},
+		{
+			name: "digraph_multiline_block_comment_define",
+			cand: "%:/*\n*/define float double\n" + baselineRMSNormCU,
+		},
+		{
+			name: "digraph_token_paste_in_define",
+			cand: "#define FOO(a, b) a %:%: b\n" + baselineRMSNormCU,
+		},
+		{
+			name: "digraph_directive_and_token_paste",
+			cand: "%:define FOO(a, b) a %:%: b\n" + baselineRMSNormCU,
+		},
+		{
+			name: "digraph_stringize_in_define",
+			cand: "#define STR(x) %:x\n" + baselineRMSNormCU,
+		},
+		{
+			name: "multiline_comment_before_forbidden_body_token",
+			cand: "#define HIDDEN /*\n*/ __global__\n" + baselineRMSNormCU,
+		},
+		{
+			name: "hash_multiline_block_comment_undef",
+			cand: "#/*\n*/undef rmsnorm_f32\n" + baselineRMSNormCU,
+		},
+		{
+			name: "digraph_multiline_block_comment_undef",
+			cand: "%:/*\n*/undef rmsnorm_f32\n" + baselineRMSNormCU,
+		},
+	}
+
+	for _, tc := range sigLockBypassCases {
+		t.Run("siglock/"+tc.name, func(t *testing.T) {
+			err := VerifySignatureLock(baselineRMSNormCU, tc.cand)
+			if !errors.Is(err, ErrSignatureMismatch) {
+				t.Fatalf("VerifySignatureLock(%s) = %v, want ErrSignatureMismatch", tc.name, err)
+			}
+		})
+	}
+
+	// Positive regression: multi-line block comment and // line comment before valid code still pass.
+	legitWithComments := "/* multi-line\n * header comment\n */\n// line comment\n" + optimizedRMSNormCU
+	if err := ValidateKernelSource("rmsnorm.cu", legitWithComments, DefaultAllowedIncludes, 0); err != nil {
+		t.Fatalf("ValidateKernelSource rejected valid source with comments: %v", err)
+	}
+	if err := VerifySignatureLock(baselineRMSNormCU, legitWithComments); err != nil {
+		t.Fatalf("VerifySignatureLock rejected valid source with comments: %v", err)
+	}
+}
+
 // HIGH #3: HTTPGuard path traversal, default Origin rejection on mutations, tailnet https://, MaxBytesReader, security headers.
 func TestHTTPGuardPathTraversalOriginDefaultsTailnetAndHeaders(t *testing.T) {
 	ts, err := NewTokenStore("")

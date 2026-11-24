@@ -1794,8 +1794,10 @@ func splitLeadingIdent(s string) (ident, rest string) {
 	return s[:i], s[i:]
 }
 
-// stripCComments strips // and /* */ comments while preserving newlines and string literals.
-// Per C/C++ translation phase 3, each block comment is replaced by a single space (plus any internal newlines).
+// stripCComments strips // and /* */ comments while preserving line-comment terminating newlines
+// and string literals. Per C/C++ translation phase 3, each block comment is replaced by a single
+// space with no newlines so directives split by multi-line comments (e.g. `#/*\n*/include`) stay
+// on one logical line.
 func stripCComments(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -1833,9 +1835,6 @@ func stripCComments(src string) string {
 			b.WriteByte(' ')
 			i += 2
 			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
-				if src[i] == '\n' {
-					b.WriteByte('\n')
-				}
 				i++
 			}
 			if i+1 < n {
@@ -1978,6 +1977,12 @@ func collectSignatureIdentifiers(sigs []KernelSignature) map[string]struct{} {
 func bodyContainsKernelEntryTokens(body string) (string, bool) {
 	if strings.Contains(body, "##") {
 		return "##", true
+	}
+	if strings.Contains(body, "%:%:") {
+		return "%:%:", true
+	}
+	if strings.Contains(body, "%:") {
+		return "%:", true
 	}
 	n := len(body)
 	for i := 0; i < n; {
