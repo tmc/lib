@@ -447,6 +447,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		if f.h.Process != uint64(result.TargetPID) {
 			worker := captureWorker{Process: f.h.Process, Generation: f.h.Generation, Disposition: "incomplete"}
 			worker.Command = opts.selection.command(f.h.Process, f.h.Generation)
+			worker.Schedstat = opts.selection.schedstat(f.h.Process, f.h.Generation)
 			worker.Unselected = !opts.selection.selectsWorker(f.h.Process, f.h.Generation)
 			// An unselected generation is read and listed like any other,
 			// and that is all: none of its records are admitted, recovered

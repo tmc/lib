@@ -145,7 +145,7 @@ func TestAnalyzeHostStragglers(t *testing.T) {
 			wantMinSharePct: 90.0,
 		},
 		{
-			name:         "NVTX scheduler ranges cause late arrivals",
+			name:         "NVTX scheduler ranges classify as python-scheduler",
 			align:        AlignClock,
 			wantEvidence: EvidenceObserved,
 			numSteps:     3,
@@ -160,9 +160,87 @@ func TestAnalyzeHostStragglers(t *testing.T) {
 				return lag
 			},
 			wantLate:        3,
-			wantTopCause:    HostStragglerNVTX,
+			wantTopCause:    HostStragglerPythonScheduler,
 			wantTopNames:    []string{"scheduler/prepare_batch"},
 			wantPerRankLate: []int{0, 0, 0, 3},
+			wantMinSharePct: 90.0,
+		},
+		{
+			name:         "NVTX python:gc range classifies as python-gc inside outer scheduler range",
+			align:        AlignClock,
+			wantEvidence: EvidenceObserved,
+			numSteps:     3,
+			inject: func(b *obsjournaltest.Builder, rank, step int, peerArrival, _ uint64) uint64 {
+				if rank != 1 {
+					return 0
+				}
+				lag := uint64(450_000)
+				addNVTXRange(b, "sglang:scheduler.run_batch mode=decode bs=8 num_tokens=8 cuda_graph=true", uint32(20+step*2), peerArrival-20_000, peerArrival+lag+20_000)
+				addNVTXRange(b, "python:gc.collect.gen2", uint32(21+step*2), peerArrival+10_000, peerArrival+410_000)
+				return lag
+			},
+			wantLate:        3,
+			wantTopCause:    HostStragglerPythonGC,
+			wantTopNames:    []string{"python:gc.collect.gen2"},
+			wantPerRankLate: []int{0, 3, 0, 0},
+			wantMinSharePct: 85.0,
+		},
+		{
+			name:         "NVTX zmq/ipc/recv/poll ranges classify as ipc-wait",
+			align:        AlignClock,
+			wantEvidence: EvidenceObserved,
+			numSteps:     4,
+			inject: func(b *obsjournaltest.Builder, rank, step int, peerArrival, _ uint64) uint64 {
+				if rank != 2 {
+					return 0
+				}
+				lag := uint64(420_000)
+				names := []string{"nvtx:ipc dir=recv", "zmq.recv_pyobj", "nvtx:ipc dir=poll", "rank_recv_batch"}
+				addNVTXRange(b, names[step%len(names)], uint32(30+step), peerArrival+5_000, peerArrival+415_000)
+				return lag
+			},
+			wantLate:        4,
+			wantTopCause:    HostStragglerIPCWait,
+			wantTopNames:    []string{"nvtx:ipc dir=recv"},
+			wantPerRankLate: []int{0, 0, 4, 0},
+			wantMinSharePct: 95.0,
+		},
+		{
+			name:         "generic NVTX range stays nvtx-range",
+			align:        AlignClock,
+			wantEvidence: EvidenceObserved,
+			numSteps:     3,
+			inject: func(b *obsjournaltest.Builder, rank, step int, peerArrival, _ uint64) uint64 {
+				if rank != 0 {
+					return 0
+				}
+				lag := uint64(400_000)
+				addNVTXRange(b, "custom_host_preproc", uint32(40+step), peerArrival+10_000, peerArrival+390_000)
+				return lag
+			},
+			wantLate:        3,
+			wantTopCause:    HostStragglerNVTX,
+			wantTopNames:    []string{"custom_host_preproc"},
+			wantPerRankLate: []int{3, 0, 0, 0},
+			wantMinSharePct: 90.0,
+		},
+		{
+			name:         "python:cuda.synchronize NVTX range classifies as sync-api",
+			align:        AlignClock,
+			wantEvidence: EvidenceObserved,
+			numSteps:     2,
+			inject: func(b *obsjournaltest.Builder, rank, step int, peerArrival, _ uint64) uint64 {
+				if rank != 1 {
+					return 0
+				}
+				lag := uint64(400_000)
+				addNVTXRange(b, "python:cuda.synchronize", uint32(50+step), peerArrival+10_000, peerArrival+390_000)
+				return lag
+			},
+			wantLate:        2,
+			wantTopCause:    HostStragglerSyncAPI,
+			wantTopNames:    []string{"python:cuda.synchronize"},
+			wantPerRankLate: []int{0, 2, 0, 0},
 			wantMinSharePct: 90.0,
 		},
 		{
@@ -334,8 +412,8 @@ func TestAnalyzeHostStragglersWindowFiltering(t *testing.T) {
 	if hs.ByRank[0].LateArrivals != 0 || hs.ByRank[1].LateArrivals != 2 {
 		t.Errorf("ByRank = %+v, want r0=0 r1=2", hs.ByRank)
 	}
-	if len(hs.Causes) == 0 || hs.Causes[0].Kind != HostStragglerNVTX {
-		t.Errorf("Causes = %+v, want top cause nvtx-range", hs.Causes)
+	if len(hs.Causes) == 0 || hs.Causes[0].Kind != HostStragglerPythonGC {
+		t.Errorf("Causes = %+v, want top cause python-gc", hs.Causes)
 	}
 	for _, c := range hs.Causes {
 		if c.Kind == HostStragglerSyncAPI {
@@ -370,5 +448,85 @@ func TestAnalyzeHostStragglersIgnoresPureGPUComputeImbalance(t *testing.T) {
 	}
 	if item := findRuleItem(report, "host-straggler-cause"); item != nil {
 		t.Errorf("unexpected host-straggler-cause finding for pure GPU compute imbalance: %+v", item)
+	}
+}
+
+func TestAnalyzeHostStragglersOSSchedWait(t *testing.T) {
+	const (
+		stepPeriod = uint64(2_000_000)
+		baseTime   = uint64(1_000_000)
+		collName   = "ncclDevKernel_AllReduce_Sum_bf16_RING_LL"
+	)
+
+	// Rank 1 has 3 unattributed late arrivals of 300 us each (900 us total)
+	// and schedstat runqueue_wait_ns = 700 us in capture-status.json.
+	// Expect 700 us attributed to os-sched-wait and 200 us remaining in
+	// unattributed-host-stall.
+	ranks := make([]Rank, 2)
+	for r := 0; r < 2; r++ {
+		b := obsjournaltest.New()
+		var corr uint32 = 1
+		for step := 0; step < 3; step++ {
+			t0 := baseTime + uint64(step)*stepPeriod
+			b.Named("kernel", "gemm_bf16_tn", t0, t0+200_000, corr)
+			corr++
+			peerArrival := t0 + 220_000
+			lag := uint64(0)
+			if r == 1 {
+				lag = 300_000
+			}
+			b.Named("kernel", collName, peerArrival+lag, t0+900_000, corr)
+			corr++
+		}
+		status := obsjournaltest.CompleteStatus()
+		if r == 1 {
+			status["process_completeness"] = map[string]any{
+				"schema": 1,
+				"generations": []map[string]any{
+					{
+						"process":    1001,
+						"generation": 1,
+						"schedstat": map[string]any{
+							"cpu_ns":           5_000_000,
+							"runqueue_wait_ns": 700_000,
+							"timeslices":       12,
+						},
+					},
+				},
+			}
+		}
+		cap := testCapture(map[string][]byte{"capture.journal": b.Finalize()}, status)
+		ranks[r] = Rank{Name: fmt.Sprintf("r%d", r), Capture: cap}
+	}
+
+	report, err := AnalyzeRanks(ranks, AlignClock)
+	if err != nil {
+		t.Fatalf("AnalyzeRanks: %v", err)
+	}
+	hs := report.Ranks.HostStraggler
+	if hs == nil {
+		t.Fatalf("missing HostStraggler summary")
+	}
+	if hs.ByRank[1].RunqueueWaitNanos != 700_000 {
+		t.Errorf("ByRank[1].RunqueueWaitNanos = %d, want 700000", hs.ByRank[1].RunqueueWaitNanos)
+	}
+	if len(hs.Causes) < 2 {
+		t.Fatalf("Causes = %+v, want os-sched-wait and unattributed-host-stall", hs.Causes)
+	}
+	if hs.Causes[0].Kind != HostStragglerOSSchedWait || hs.Causes[0].AttributedLagNanos != 700_000 {
+		t.Errorf("top cause = %+v, want os-sched-wait 700000ns", hs.Causes[0])
+	}
+	if hs.Causes[1].Kind != HostStragglerUnattributed || hs.Causes[1].AttributedLagNanos != 200_000 {
+		t.Errorf("second cause = %+v, want unattributed-host-stall 200000ns", hs.Causes[1])
+	}
+	item := findRuleItem(report, "host-straggler-cause")
+	if item == nil {
+		t.Fatalf("missing host-straggler-cause item")
+	}
+	if !strings.Contains(item.Finding, string(HostStragglerOSSchedWait)) {
+		t.Errorf("finding missing os-sched-wait: %q", item.Finding)
+	}
+	if !strings.Contains(item.ActionableRecommendation, "CPU cores") {
+		t.Errorf("recommendation should advise CPU pinning: %q", item.ActionableRecommendation)
 	}
 }

@@ -1,6 +1,7 @@
 package advise
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -34,10 +35,14 @@ const (
 type HostStragglerCauseKind string
 
 const (
-	HostStragglerSyncAPI      HostStragglerCauseKind = "sync-api"
-	HostStragglerEagerLaunch  HostStragglerCauseKind = "eager-launch"
-	HostStragglerNVTX         HostStragglerCauseKind = "nvtx-range"
-	HostStragglerUnattributed HostStragglerCauseKind = "unattributed-host-stall"
+	HostStragglerSyncAPI         HostStragglerCauseKind = "sync-api"
+	HostStragglerEagerLaunch     HostStragglerCauseKind = "eager-launch"
+	HostStragglerPythonGC        HostStragglerCauseKind = "python-gc"
+	HostStragglerIPCWait         HostStragglerCauseKind = "ipc-wait"
+	HostStragglerPythonScheduler HostStragglerCauseKind = "python-scheduler"
+	HostStragglerNVTX            HostStragglerCauseKind = "nvtx-range"
+	HostStragglerOSSchedWait     HostStragglerCauseKind = "os-sched-wait"
+	HostStragglerUnattributed    HostStragglerCauseKind = "unattributed-host-stall"
 )
 
 // HostStragglerCause aggregates one host-side cause across all late
@@ -53,9 +58,10 @@ type HostStragglerCause struct {
 // HostStragglerRankCount records how many late collective arrivals one rank
 // contributed to the cross-rank aggregation.
 type HostStragglerRankCount struct {
-	Name          string `json:"name"`
-	LateArrivals  int    `json:"late_arrivals"`
-	TotalLagNanos int64  `json:"total_lag_nanos"`
+	Name              string `json:"name"`
+	LateArrivals      int    `json:"late_arrivals"`
+	TotalLagNanos     int64  `json:"total_lag_nanos"`
+	RunqueueWaitNanos int64  `json:"runqueue_wait_nanos,omitempty"`
 }
 
 // HostStragglerSummary summarizes host-side causes of late collective
@@ -76,12 +82,108 @@ type hostTaggedSpan struct {
 }
 
 type rankHostActivity struct {
-	hasJournal   bool
-	syncAPIs     []hostTaggedSpan
-	syncFallback []signedInterval // CUPTI activity sync spans
-	eagerLaunch  []hostTaggedSpan
-	nvtxRanges   []hostTaggedSpan
-	gpuCompute   []signedInterval // merged non-collective GPU work
+	hasJournal     bool
+	syncAPIs       []hostTaggedSpan
+	syncFallback   []signedInterval // CUPTI activity sync spans
+	eagerLaunch    []hostTaggedSpan
+	nvtxRanges     []hostTaggedSpan
+	gpuCompute     []signedInterval // merged non-collective GPU work
+	runqueueWaitNs int64
+}
+
+// classifyNVTXCause maps an NVTX range name to a finer host straggler cause:
+// python-gc, ipc-wait, python-scheduler, sync-api (for python:cuda.synchronize),
+// or generic nvtx-range.
+func classifyNVTXCause(name string) HostStragglerCauseKind {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return HostStragglerNVTX
+	}
+	if lower == "python:cuda.synchronize" {
+		return HostStragglerSyncAPI
+	}
+	if strings.HasPrefix(lower, "python:gc.") || lower == "python:gc" ||
+		lower == "python_gc" || strings.HasPrefix(lower, "python_gc.") || strings.HasPrefix(lower, "python_gc:") {
+		return HostStragglerPythonGC
+	}
+	if strings.Contains(lower, "zmq") || strings.Contains(lower, "ipc") ||
+		strings.Contains(lower, "recv") || strings.Contains(lower, "poll") {
+		return HostStragglerIPCWait
+	}
+	if strings.HasPrefix(lower, "sglang:") || strings.HasPrefix(lower, "scheduler") {
+		return HostStragglerPythonScheduler
+	}
+	return HostStragglerNVTX
+}
+
+// loadRankRunqueueWaitNanos extracts Linux /proc/<pid>/schedstat runqueue wait
+// nanoseconds for the rank's process generation from capture-status.json, when
+// recorded.
+func loadRankRunqueueWaitNanos(cap *obsprofcore.Capture, journals []timeline.Journal) int64 {
+	if cap == nil {
+		return 0
+	}
+	raw, ok := cap.Files["capture-status.json"]
+	if !ok || len(raw) == 0 {
+		return 0
+	}
+	type schedstatMeta struct {
+		CPUNs          uint64 `json:"cpu_ns"`
+		RunqueueWaitNs uint64 `json:"runqueue_wait_ns"`
+		Timeslices     uint64 `json:"timeslices"`
+	}
+	type genMeta struct {
+		Process    uint64         `json:"process"`
+		Generation uint64         `json:"generation"`
+		Schedstat  *schedstatMeta `json:"schedstat"`
+	}
+	type statusBody struct {
+		Schedstat           *schedstatMeta `json:"schedstat"`
+		ProcessCompleteness *struct {
+			Generations []genMeta `json:"generations"`
+		} `json:"process_completeness"`
+	}
+	var envelope struct {
+		statusBody
+		Status *statusBody `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return 0
+	}
+	body := &envelope.statusBody
+	if envelope.Status != nil && (envelope.Status.ProcessCompleteness != nil || envelope.Status.Schedstat != nil) {
+		body = envelope.Status
+	}
+	if body.ProcessCompleteness != nil && len(body.ProcessCompleteness.Generations) > 0 {
+		gens := body.ProcessCompleteness.Generations
+		for _, j := range journals {
+			if j.Process == 0 {
+				continue
+			}
+			for _, g := range gens {
+				if g.Process == j.Process && (j.Generation == 0 || g.Generation == j.Generation) && g.Schedstat != nil {
+					return int64(g.Schedstat.RunqueueWaitNs)
+				}
+			}
+		}
+		// Fallback for single-process captures whose journal does not carry a
+		// non-zero process ID: accept when exactly one generation has schedstat.
+		var matched *schedstatMeta
+		var count int
+		for _, g := range gens {
+			if g.Schedstat != nil {
+				matched = g.Schedstat
+				count++
+			}
+		}
+		if count == 1 && matched != nil {
+			return int64(matched.RunqueueWaitNs)
+		}
+	}
+	if body.Schedstat != nil {
+		return int64(body.Schedstat.RunqueueWaitNs)
+	}
+	return 0
 }
 
 func isBlockingSyncAPI(name string) bool {
@@ -248,6 +350,8 @@ func loadRankHostActivity(r Rank, streams map[uint32][]timeline.Event) rankHostA
 		return act.nvtxRanges[i].end < act.nvtxRanges[j].end
 	})
 
+	act.runqueueWaitNs = loadRankRunqueueWaitNanos(r.Capture, records.Journals)
+
 	return act
 }
 
@@ -387,7 +491,7 @@ type arrivalAttribution struct {
 	nameNanos map[HostStragglerCauseKind]map[string]int64
 }
 
-func attributeLateArrival(act rankHostActivity, winStart, winEnd int64) (arrivalAttribution, bool) {
+func attributeLateArrival(act rankHostActivity, winStart, winEnd int64, runqueueBudget *int64) (arrivalAttribution, bool) {
 	if !act.hasJournal || winEnd <= winStart {
 		return arrivalAttribution{}, false
 	}
@@ -449,7 +553,9 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64) (arrival
 		}
 	}
 
-	// 3. Overlapping NVTX ranges (exclusive of nested narrower ranges).
+	// 3. Overlapping NVTX ranges (exclusive of nested narrower ranges),
+	// classified into python-gc, ipc-wait, python-scheduler, sync-api, or
+	// generic nvtx-range.
 	if len(remaining) > 0 && len(act.nvtxRanges) > 0 {
 		var inWin []hostTaggedSpan
 		for _, rg := range act.nvtxRanges {
@@ -461,8 +567,8 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64) (arrival
 			}
 		}
 		if len(inWin) > 0 {
-			// Process narrowest ranges first so inner NVTX spans (e.g. python_gc,
-			// scheduler_step) claim their time before outer enclosing ranges.
+			// Process narrowest ranges first so inner NVTX spans (e.g. python:gc,
+			// ipc recv) claim their time before outer enclosing ranges.
 			sort.SliceStable(inWin, func(i, j int) bool {
 				di := inWin[i].end - inWin[i].start
 				dj := inWin[j].end - inWin[j].start
@@ -471,7 +577,6 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64) (arrival
 				}
 				return inWin[i].start < inWin[j].start
 			})
-			var nvtxTotal int64
 			for _, rg := range inWin {
 				if len(remaining) == 0 {
 					break
@@ -479,24 +584,32 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64) (arrival
 				iv := []signedInterval{{start: max(rg.start, winStart), end: min(rg.end, winEnd)}}
 				ov := overlapIntervals(remaining, iv)
 				if ov > 0 {
-					nvtxTotal += ov
-					addName(HostStragglerNVTX, rg.name, ov)
+					kind := classifyNVTXCause(rg.name)
+					attr.byCause[kind] += ov
+					addName(kind, rg.name, ov)
 					remaining = subtractSigned(remaining, iv)
 				}
-			}
-			if nvtxTotal > 0 {
-				attr.byCause[HostStragglerNVTX] = nvtxTotal
 			}
 		}
 	}
 
-	// 4. Unattributed host/CPU stall: remaining pre-collective gap not covered
-	// by sync APIs, eager launch bursts, NVTX ranges, or GPU compute.
+	// 4. OS scheduler runqueue wait (from /proc/<pid>/schedstat) and remaining
+	// unattributed host/CPU stall: pre-collective gap not covered by sync APIs,
+	// eager launch bursts, NVTX ranges, or GPU compute.
 	if len(remaining) > 0 {
 		gpuInWin := clipSigned(act.gpuCompute, winStart, winEnd)
 		unattr := subtractSigned(remaining, gpuInWin)
 		if unattrNs := sumSigned(unattr); unattrNs > 0 {
-			attr.byCause[HostStragglerUnattributed] = unattrNs
+			if runqueueBudget != nil && *runqueueBudget > 0 {
+				osWaitNs := min(unattrNs, *runqueueBudget)
+				*runqueueBudget -= osWaitNs
+				attr.byCause[HostStragglerOSSchedWait] += osWaitNs
+				addName(HostStragglerOSSchedWait, "runqueue-wait", osWaitNs)
+				unattrNs -= osWaitNs
+			}
+			if unattrNs > 0 {
+				attr.byCause[HostStragglerUnattributed] += unattrNs
+			}
 		}
 	}
 
@@ -536,8 +649,11 @@ func analyzeHostStragglers(
 	}
 
 	byRank := make([]HostStragglerRankCount, len(ranks))
+	runqueueBudgets := make([]int64, len(ranks))
 	for i, r := range ranks {
 		byRank[i].Name = r.Name
+		byRank[i].RunqueueWaitNanos = acts[i].runqueueWaitNs
+		runqueueBudgets[i] = acts[i].runqueueWaitNs
 	}
 
 	type causeAgg struct {
@@ -572,7 +688,7 @@ func analyzeHostStragglers(
 			if lag < hostStragglerMinLagNanos {
 				continue
 			}
-			attr, ok := attributeLateArrival(acts[i], peerArrivalRaw, collStart)
+			attr, ok := attributeLateArrival(acts[i], peerArrivalRaw, collStart, &runqueueBudgets[i])
 			if !ok {
 				continue
 			}
@@ -713,6 +829,18 @@ func buildHostStragglerItem(s *HostStragglerSummary, align Alignment) Item {
 	case HostStragglerEagerLaunch:
 		rec = "Reduce eager per-kernel host launch bursts before collectives by capturing steady-state steps into CUDA Graphs or fusing small kernels so host dispatch jitter does not delay barrier entry."
 		next = "re-capture all ranks with CUDA Graphs enabled (--graph-trace=node) and compare late-arrival lag"
+	case HostStragglerPythonGC:
+		rec = "Disable cyclic Python garbage collection in the steady-state serving loop (gc.freeze() after model load and gc.disable() during decode, collecting only between requests) to eliminate stop-the-world GC pauses (" + strings.Join(top.TopNames, ", ") + ") before collectives."
+		next = "re-capture all ranks with gc.disable() in the hot loop and confirm python-gc attributed lag drops to zero"
+	case HostStragglerIPCWait:
+		rec = "Reduce host IPC wait (" + strings.Join(top.TopNames, ", ") + ") before collective entry: minimize ZMQ/pickle payload size, avoid synchronous recv/poll stalls on the TP worker critical path, or overlap request dispatch with GPU execution."
+		next = "re-capture all ranks after reducing IPC serialization/wait and compare ipc-wait share and late-arrival lag"
+	case HostStragglerPythonScheduler:
+		rec = "Reduce Python scheduler dispatch overhead (" + strings.Join(top.TopNames, ", ") + ") preceding collective barriers by enabling overlap scheduling, reducing per-step Python batch-prep work, or capturing steady-state steps into CUDA Graphs."
+		next = "profile the named scheduler ranges with py-spy and re-capture all ranks after reducing per-step scheduler time"
+	case HostStragglerOSSchedWait:
+		rec = "Eliminate Linux OS runqueue wait on late ranks: pin each TP worker process to dedicated isolated CPU cores (taskset/numactl/cpuset) and remove competing host background processes causing preemption before collectives."
+		next = "re-capture all ranks with CPU core pinning and compare per-rank schedstat runqueue_wait_ns and os-sched-wait lag"
 	case HostStragglerNVTX:
 		rec = "Inspect host-side work inside the NVTX ranges overlapping pre-collective gaps (" + strings.Join(top.TopNames, ", ") + ") — such as scheduler dispatch, Python GC, or IPC — and move variable host work off the critical path before collectives."
 		next = "profile the named NVTX ranges with a host CPU profiler (perf or py-spy) alongside cudaprof across all ranks"

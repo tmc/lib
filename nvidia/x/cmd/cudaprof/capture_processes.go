@@ -105,8 +105,9 @@ type processGeneration struct {
 	// End is how the process was seen to end: "exit N" or "signal NAME" for
 	// the target, and empty for a child, which is not the controller's to
 	// wait for.
-	End     string `json:"end,omitempty"`
-	Failure string `json:"failure,omitempty"`
+	End       string            `json:"end,omitempty"`
+	Failure   string            `json:"failure,omitempty"`
+	Schedstat *processSchedstat `json:"schedstat,omitempty"`
 }
 
 // noteJournal records what one journal read says about its generation.
@@ -125,6 +126,7 @@ func (w *captureWorker) noteJournal(state journalState, records wire.Stats, err 
 func targetWorker(opts observeOptions, state journalState, records wire.Stats, err error, w captureWorker) captureWorker {
 	w.noteJournal(state, records, err)
 	w.Command = opts.selection.command(w.Process, w.Generation)
+	w.Schedstat = opts.selection.schedstat(w.Process, w.Generation)
 	return w
 }
 
@@ -177,6 +179,7 @@ func buildProcessCompleteness(result captureResult) *processCompleteness {
 			Process: w.Process, Generation: w.Generation, Role: "child", Command: w.Command,
 			Selected: !w.Unselected, Disposition: w.Disposition, FinalizeTrigger: w.FinalizeTrigger, FinalizeNanos: w.FinalizeNanos,
 			Records: w.Records, ActivityRecords: w.ActivityRecords, DeviceActive: w.DeviceActive, Failure: w.Failure,
+			Schedstat: w.Schedstat,
 		}
 		target := result.TargetPID > 0 && w.Process == uint64(result.TargetPID)
 		if target {
@@ -285,8 +288,9 @@ type processSelection struct {
 	re   *regexp.Regexp
 	// commands holds the last command line read for each generation, and
 	// first the first, which differs when a process renamed itself.
-	commands map[[2]uint64]string
-	first    map[[2]uint64]string
+	commands   map[[2]uint64]string
+	first      map[[2]uint64]string
+	schedstats map[[2]uint64]*processSchedstat
 }
 
 // parseProcessSelection parses a --processes value.
@@ -315,6 +319,12 @@ func (s processSelection) needsCommands() bool { return s.re != nil }
 // command returns the command line read for a generation, or "".
 func (s processSelection) command(process, generation uint64) string {
 	return s.commands[[2]uint64{process, generation}]
+}
+
+// schedstat returns the Linux /proc/<pid>/schedstat delta sampled for a
+// generation, or nil when unavailable.
+func (s processSelection) schedstat(process, generation uint64) *processSchedstat {
+	return s.schedstats[[2]uint64{process, generation}]
 }
 
 // selectsWorker reports whether a generation other than the target's is

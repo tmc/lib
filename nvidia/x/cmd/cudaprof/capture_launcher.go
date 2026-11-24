@@ -837,6 +837,9 @@ type captureWorker struct {
 	Command string `json:"command,omitempty"`
 	// Unselected says --processes left this generation out of the capture.
 	Unselected bool `json:"unselected,omitempty"`
+	// Schedstat records the Linux /proc/<pid>/schedstat delta sampled while
+	// the process was watched; nil when unavailable.
+	Schedstat *processSchedstat `json:"schedstat,omitempty"`
 }
 
 // parseCaptureArgs parses only the launcher options before --. This preserves
@@ -2153,6 +2156,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	waitForChildWorkers(dir, session, cmd.Process.Pid, targetTermBySIGTERM, o.DrainTimeout)
 	selection.commands, selection.first, result.FinalizeRequest = watch.stop()
+	selection.schedstats = watch.schedstats()
 	var globalPhases []globalRangeControllerPhase
 	if globalRange != nil {
 		globalPhases = globalRange.stop()

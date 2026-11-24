@@ -7,8 +7,10 @@ structured NVTX ranges. Every wrapper degrades gracefully if SGLang methods,
 signatures, or batch attributes differ across versions.
 """
 
+import atexit
 import contextlib
 import functools
+import gc
 import inspect
 import json
 import os
@@ -18,6 +20,10 @@ import time
 
 _log_lock = threading.Lock()
 _marker_sink = None
+_gc_lock = threading.Lock()
+_gc_stack = []
+_gc_atexit_registered = False
+_torch_sync_lock = threading.Lock()
 
 
 def set_marker_sink(sink):
@@ -310,16 +316,131 @@ def _wrap_class_method(cls, method_name, label_fn):
         pass
 
 
+def _gc_callback(phase, info):
+    try:
+        if phase == "start":
+            gen = info.get("generation", 0) if isinstance(info, dict) else 0
+            name = "python:gc.collect.gen%s" % gen
+            _push_marker(name)
+            with _gc_lock:
+                _gc_stack.append(name)
+        elif phase == "stop":
+            name = None
+            with _gc_lock:
+                if _gc_stack:
+                    name = _gc_stack.pop()
+            if name is not None:
+                _pop_marker(name)
+    except Exception:
+        pass
+
+
+def install_gc_hooks():
+    """Register low-overhead gc.callbacks NVTX ranges (python:gc.collect.gen<N>)."""
+    global _gc_atexit_registered
+    if os.environ.get("CUDAPROF_PYTHON_GC_HOOK", "1") == "0":
+        return False
+    try:
+        with _gc_lock:
+            if _gc_callback not in gc.callbacks:
+                gc.callbacks.append(_gc_callback)
+            if not _gc_atexit_registered:
+                atexit.register(uninstall_runtime_hooks)
+                _gc_atexit_registered = True
+        return True
+    except Exception:
+        return False
+
+
+def uninstall_gc_hooks():
+    """Deregister gc.callbacks NVTX hook cleanly."""
+    try:
+        with _gc_lock:
+            while _gc_callback in gc.callbacks:
+                gc.callbacks.remove(_gc_callback)
+            _gc_stack.clear()
+    except Exception:
+        pass
+
+
+def install_torch_sync_hook():
+    """Optionally wrap torch.cuda.synchronize with python:cuda.synchronize when loaded."""
+    if os.environ.get("CUDAPROF_PYTHON_SYNC_HOOK", "1") == "0":
+        return False
+    try:
+        torch = sys.modules.get("torch")
+        if torch is None:
+            return False
+        cuda = getattr(torch, "cuda", None)
+        if cuda is None:
+            return False
+        with _torch_sync_lock:
+            orig = getattr(cuda, "synchronize", None)
+            if orig is None or not callable(orig):
+                return False
+            if getattr(orig, "_cudaprof_sglang_wrapped", False):
+                return True
+
+            @functools.wraps(orig)
+            def sync_wrapper(*args, _orig=orig, **kwargs):
+                with _range("python:cuda.synchronize"):
+                    return _orig(*args, **kwargs)
+
+            sync_wrapper._cudaprof_sglang_wrapped = True
+            sync_wrapper._cudaprof_orig = orig
+            setattr(cuda, "synchronize", sync_wrapper)
+        return True
+    except Exception:
+        return False
+
+
+def uninstall_torch_sync_hook():
+    """Restore torch.cuda.synchronize if wrapped by cudaprofsglang."""
+    try:
+        torch = sys.modules.get("torch")
+        if torch is None:
+            return
+        cuda = getattr(torch, "cuda", None)
+        if cuda is None:
+            return
+        with _torch_sync_lock:
+            cur = getattr(cuda, "synchronize", None)
+            orig = getattr(cur, "_cudaprof_orig", None)
+            if orig is not None:
+                setattr(cuda, "synchronize", orig)
+    except Exception:
+        pass
+
+
+def install_runtime_hooks():
+    """Install lightweight Python runtime NVTX hooks (GC and torch.cuda.synchronize)."""
+    install_gc_hooks()
+    install_torch_sync_hook()
+
+
+def uninstall_runtime_hooks():
+    """Cleanly deregister Python runtime NVTX hooks."""
+    uninstall_gc_hooks()
+    uninstall_torch_sync_hook()
+
+
 def _wrap_socket_methods(sock, direction):
     if sock is None:
         return
     if direction == "send":
-        names = ("send_pyobj", "send_multipart", "send")
-        label = "nvtx:ipc dir=send"
+        specs = (
+            ("send_pyobj", "nvtx:ipc dir=send"),
+            ("send_multipart", "nvtx:ipc dir=send"),
+            ("send", "nvtx:ipc dir=send"),
+        )
     else:
-        names = ("recv_pyobj", "recv_multipart", "recv")
-        label = "nvtx:ipc dir=recv"
-    for name in names:
+        specs = (
+            ("recv_pyobj", "nvtx:ipc dir=recv"),
+            ("recv_multipart", "nvtx:ipc dir=recv"),
+            ("recv", "nvtx:ipc dir=recv"),
+            ("poll", "nvtx:ipc dir=poll"),
+        )
+    for name, label in specs:
         try:
             orig = getattr(sock, name, None)
             if orig is None or not callable(orig):
@@ -384,12 +505,24 @@ def _instrument_scheduler(module):
             "sglang:scheduler.run_batch", self_obj, args, kwargs
         ),
     )
+    _wrap_class_method(
+        cls,
+        "get_next_batch_to_run",
+        lambda *_: "sglang:scheduler.get_next_batch_to_run",
+    )
+    _wrap_class_method(
+        cls,
+        "process_batch_result",
+        lambda *_: "sglang:scheduler.process_batch_result",
+    )
     _wrap_class_method(cls, "recv_requests", lambda *_: "nvtx:ipc dir=recv")
     _wrap_init_sockets(
         cls,
         (
             ("recv_from_tokenizer", "recv"),
             ("send_to_detokenizer", "send"),
+            ("recv_from_rpc", "recv"),
+            ("send_to_rpc", "send"),
         ),
     )
 
@@ -448,6 +581,10 @@ def instrument_module(fullname, module):
     fn = _INSTRUMENTORS.get(fullname)
     if fn is None or module is None:
         return
+    try:
+        install_runtime_hooks()
+    except Exception:
+        pass
     try:
         fn(module)
     except Exception:

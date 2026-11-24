@@ -117,18 +117,22 @@ type sessionWatch struct {
 	// which tells a pid reused by another process from the one first seen.
 	// started returns "" where it cannot be read, and then the command is
 	// not read again.
-	cmdline func(pid int) string
-	started func(pid int) string
+	cmdline   func(pid int) string
+	started   func(pid int) string
+	schedstat func(pid int) (schedstatSample, bool)
 
-	mu        sync.Mutex
-	seen      map[string]bool
-	command   map[[2]uint64]string
-	first     map[[2]uint64]string
-	start     map[[2]uint64]string
-	refreshed time.Time
-	receipt   *finalizeReceipt
-	asked     time.Time
-	finished  bool
+	mu         sync.Mutex
+	seen       map[string]bool
+	command    map[[2]uint64]string
+	first      map[[2]uint64]string
+	start      map[[2]uint64]string
+	schedStart map[[2]uint64]schedstatSample
+	schedLast  map[[2]uint64]schedstatSample
+	schedDelta map[[2]uint64]*processSchedstat
+	refreshed  time.Time
+	receipt    *finalizeReceipt
+	asked      time.Time
+	finished   bool
 }
 
 // startSessionWatch starts the watch a capture needs, or returns nil when
@@ -142,7 +146,8 @@ func startSessionWatch(dir string, o captureOptions, selection processSelection,
 		dir: dir, armed: o.finalizeArmed(), request: o.FinalizeRequest, timeout: o.DrainTimeout, commands: commands, log: log,
 		stopc: make(chan struct{}), done: make(chan struct{}),
 		seen: make(map[string]bool), command: make(map[[2]uint64]string), first: make(map[[2]uint64]string), start: make(map[[2]uint64]string),
-		cmdline: processCommand, started: processStarted,
+		schedStart: make(map[[2]uint64]schedstatSample), schedLast: make(map[[2]uint64]schedstatSample),
+		cmdline: processCommand, started: processStarted, schedstat: processSchedstatRead,
 	}
 	if w.timeout <= 0 {
 		w.timeout = 2 * time.Second
@@ -249,7 +254,45 @@ func (w *sessionWatch) stop() (last, first map[[2]uint64]string, _ *finalizeRece
 	if w.receipt != nil && !w.finished {
 		w.finish(w.census())
 	}
+	w.finalizeSchedstatsLocked()
 	return w.command, w.first, w.receipt
+}
+
+// schedstats returns the per-generation /proc/<pid>/schedstat deltas computed
+// when the watch stopped, or nil when none were sampled.
+func (w *sessionWatch) schedstats() map[[2]uint64]*processSchedstat {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.schedDelta
+}
+
+func (w *sessionWatch) finalizeSchedstatsLocked() {
+	if len(w.schedStart) == 0 {
+		return
+	}
+	deltas := make(map[[2]uint64]*processSchedstat, len(w.schedStart))
+	for key, startSample := range w.schedStart {
+		pid := int(key[0])
+		if w.schedstat != nil {
+			started, hasStart := w.start[key]
+			if !hasStart || w.started == nil || w.started(pid) == started {
+				if s, ok := w.schedstat(pid); ok {
+					if !hasStart || w.started == nil || w.started(pid) == started {
+						w.schedLast[key] = s
+					}
+				}
+			}
+		}
+		endSample, ok := w.schedLast[key]
+		if !ok {
+			endSample = startSample
+		}
+		deltas[key] = diffSchedstat(startSample, endSample)
+	}
+	w.schedDelta = deltas
 }
 
 // poll is one pass: note new processes, raise a request that has arrived,
@@ -372,6 +415,12 @@ func (w *sessionWatch) readCommands() {
 		if cmd := w.cmdline(int(pid)); cmd != "" {
 			w.command[key], w.first[key] = cmd, cmd
 		}
+		if w.schedstat != nil {
+			if s, ok := w.schedstat(int(pid)); ok {
+				w.schedStart[key] = s
+				w.schedLast[key] = s
+			}
+		}
 	}
 	if time.Since(w.refreshed) < commandRefreshInterval {
 		return
@@ -388,6 +437,11 @@ func (w *sessionWatch) readCommands() {
 			w.command[key] = cmd
 			if w.first[key] == "" {
 				w.first[key] = cmd
+			}
+		}
+		if w.schedstat != nil {
+			if s, ok := w.schedstat(pid); ok && w.started(pid) == started {
+				w.schedLast[key] = s
 			}
 		}
 	}

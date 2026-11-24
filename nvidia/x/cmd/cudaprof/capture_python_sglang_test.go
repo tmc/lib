@@ -447,3 +447,110 @@ print("fallback-ok")
 		t.Fatalf("fallback markers = %v, want %v", pushed, want)
 	}
 }
+
+func TestSGLangPythonHookGCAndSyncAndIPC(t *testing.T) {
+	python := requirePython3(t)
+	mockDir := t.TempDir()
+
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "managers", "scheduler.py"), `
+class _Sock:
+    def poll(self, timeout=0):
+        return 1
+    def recv_pyobj(self):
+        return {"req": 1}
+
+class Scheduler:
+    def __init__(self):
+        self.recv_from_tokenizer = _Sock()
+
+    def get_next_batch_to_run(self):
+        return "batch"
+
+    def process_batch_result(self, batch, result):
+        return (batch, result)
+`)
+
+	_, env := prepareSGLangHookEnv(t, mockDir)
+	out := runPythonScript(t, python, env, `
+import gc, json, sys, types
+
+nvtx_events = []
+sync_calls = []
+
+nvtx_mod = types.ModuleType("torch.cuda.nvtx")
+nvtx_mod.range_push = lambda name: nvtx_events.append(("push", name))
+nvtx_mod.range_pop = lambda: nvtx_events.append(("pop", ""))
+cuda_mod = types.ModuleType("torch.cuda")
+cuda_mod.nvtx = nvtx_mod
+def orig_sync(device=None):
+    sync_calls.append(device)
+    return "synced"
+cuda_mod.synchronize = orig_sync
+torch_mod = types.ModuleType("torch")
+torch_mod.cuda = cuda_mod
+sys.modules["torch"] = torch_mod
+sys.modules["torch.cuda"] = cuda_mod
+sys.modules["torch.cuda.nvtx"] = nvtx_mod
+
+from sglang.srt.managers.scheduler import Scheduler
+import cudaprofsglang
+
+sched = Scheduler()
+assert sched.recv_from_tokenizer.poll(10) == 1
+assert sched.get_next_batch_to_run() == "batch"
+assert sched.process_batch_result("b", "r") == ("b", "r")
+assert torch_mod.cuda.synchronize(0) == "synced"
+gc.collect(0)
+gc.collect(2)
+
+before_uninstall = list(nvtx_events)
+cudaprofsglang.uninstall_runtime_hooks()
+assert cudaprofsglang._gc_callback not in gc.callbacks
+assert torch_mod.cuda.synchronize is orig_sync
+
+# After teardown, neither gc.collect nor torch.cuda.synchronize emits markers.
+nvtx_events.clear()
+gc.collect(0)
+assert torch_mod.cuda.synchronize(1) == "synced"
+assert nvtx_events == [], f"unexpected markers after uninstall: {nvtx_events}"
+assert sync_calls == [0, 1]
+
+print(json.dumps(before_uninstall))
+`)
+
+	var events [][]string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &events); err != nil {
+		t.Fatalf("decode events: %v\nraw: %s", err, out)
+	}
+	depth := 0
+	var pushed []string
+	for _, ev := range events {
+		switch ev[0] {
+		case "push":
+			depth++
+			pushed = append(pushed, ev[1])
+		case "pop":
+			depth--
+			if depth < 0 {
+				t.Fatalf("unbalanced pop in %v", events)
+			}
+		}
+	}
+	if depth != 0 {
+		t.Fatalf("unbalanced push/pop depth=%d events=%v", depth, events)
+	}
+	want := []string{
+		"nvtx:ipc dir=poll",
+		"sglang:scheduler.get_next_batch_to_run",
+		"sglang:scheduler.process_batch_result",
+		"python:cuda.synchronize",
+		"python:gc.collect.gen0",
+		"python:gc.collect.gen2",
+	}
+	if strings.Join(pushed, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("pushed = %v, want %v", pushed, want)
+	}
+}
