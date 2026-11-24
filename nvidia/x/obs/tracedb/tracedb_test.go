@@ -765,7 +765,7 @@ func TestBindParamsAndAdviseLoaders(t *testing.T) {
 	}
 	if err := tracedb.LoadAdviseFeedback(ctx, eng, []tracedb.AdviseFeedbackRow{{
 		FeedbackID: "fb-1", FindingID: "f-1", RuleID: "r-1", Model: "m1",
-		Kind: "correction", Note: "verified", CreatedAt: now,
+		Kind: "correction", Note: "verified", EvidenceRef: "rcpt-1", CreatedAt: now,
 	}}); err != nil {
 		t.Fatalf("LoadAdviseFeedback: %v", err)
 	}

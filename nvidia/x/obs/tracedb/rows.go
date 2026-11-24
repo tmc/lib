@@ -152,21 +152,21 @@ type AgentsRootRow struct {
 // Package tracedb (nvidia/x/obs/tracedb) owns the single canonical advise_*
 // DDL and row schema aligned with nvidia/x/obs/advisefeedback.
 type AdviseFindingRow struct {
-	FindingID      string
-	RuleID         string
-	RuleVersion    string
-	Model          string
-	Device         string
-	Kernel         string
-	KernelClass    string
-	SourceLoc      string
-	CaptureDigest  string
-	GenerationID   int64
-	Severity       string
-	Summary        string
-	MetricsJSON    string
-	ThresholdsJSON string
-	SurfacedAt     time.Time
+	FindingID      string    `json:"finding_id"`
+	RuleID         string    `json:"rule_id"`
+	RuleVersion    string    `json:"rule_version"`
+	Model          string    `json:"model,omitempty"`
+	Device         string    `json:"device"`
+	Kernel         string    `json:"kernel"`
+	KernelClass    string    `json:"kernel_class"`
+	SourceLoc      string    `json:"source_loc"`
+	CaptureDigest  string    `json:"capture_digest"`
+	GenerationID   int64     `json:"generation_id,omitempty"`
+	Severity       string    `json:"severity,omitempty"`
+	Summary        string    `json:"summary,omitempty"`
+	MetricsJSON    string    `json:"metrics_json,omitempty"`
+	ThresholdsJSON string    `json:"thresholds_json,omitempty"`
+	SurfacedAt     time.Time `json:"surfaced_at"`
 }
 
 // AdviseOutcomeRow represents a single canonical row in advise_outcomes.
@@ -175,22 +175,22 @@ type AdviseFindingRow struct {
 // e.g. +0.062 = 6.2% speedup; negative values indicate regression), matching
 // nvidia/x/obs/advisefeedback's canonical gain sign and unit.
 type AdviseOutcomeRow struct {
-	OutcomeID    string
-	FindingID    string
-	RuleID       string
-	RuleVersion  string
-	Model        string
-	Device       string
-	KernelClass  string
-	SessionID    string
-	AttemptID    string
-	GenerationID int64
-	ReceiptID    string
-	Verdict      string
-	Gain         float64
-	ParityPassed bool
-	ScorerUID    string
-	RecordedAt   time.Time
+	OutcomeID    string    `json:"outcome_id,omitempty"`
+	FindingID    string    `json:"finding_id"`
+	RuleID       string    `json:"rule_id"`
+	RuleVersion  string    `json:"rule_version"`
+	Model        string    `json:"model,omitempty"`
+	Device       string    `json:"device"`
+	KernelClass  string    `json:"kernel_class"`
+	SessionID    string    `json:"session_id,omitempty"`
+	AttemptID    string    `json:"attempt_id"`
+	GenerationID int64     `json:"generation_id,omitempty"`
+	ReceiptID    string    `json:"receipt_id"`
+	Verdict      string    `json:"verdict"`
+	Gain         float64   `json:"gain"`
+	ParityPassed bool      `json:"parity_passed"`
+	ScorerUID    string    `json:"scorer_uid,omitempty"`
+	RecordedAt   time.Time `json:"recorded_at"`
 }
 
 // AdviseFeedbackRow represents a single canonical row in advise_feedback.
@@ -198,18 +198,18 @@ type AdviseOutcomeRow struct {
 // Package tracedb (nvidia/x/obs/tracedb) owns the single canonical advise_*
 // DDL and row schema aligned with nvidia/x/obs/advisefeedback.
 type AdviseFeedbackRow struct {
-	FeedbackID   string
-	FindingID    string
-	RuleID       string
-	Model        string
-	Kind         string
-	Note         string
-	EvidenceKind string
-	EvidenceRef  string
-	Actor        string
-	SessionID    string
-	ReceiptID    string
-	CreatedAt    time.Time
+	FeedbackID   string    `json:"feedback_id"`
+	FindingID    string    `json:"finding_id"`
+	RuleID       string    `json:"rule_id"`
+	Model        string    `json:"model,omitempty"`
+	Kind         string    `json:"kind"`
+	Note         string    `json:"note"`
+	EvidenceKind string    `json:"evidence_kind,omitempty"`
+	EvidenceRef  string    `json:"evidence_ref,omitempty"`
+	Actor        string    `json:"actor"`
+	SessionID    string    `json:"session_id,omitempty"`
+	ReceiptID    string    `json:"receipt_id,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 var traceSpanColumns = []string{
@@ -394,6 +394,34 @@ var adviseFeedbackColumns = []string{
 	"session_id",
 	"receipt_id",
 	"created_at",
+}
+
+// TraceSpanColumns returns the column names for otel_traces in insert order.
+func TraceSpanColumns() []string {
+	out := make([]string, len(traceSpanColumns))
+	copy(out, traceSpanColumns)
+	return out
+}
+
+// AdviseFindingColumns returns the column names for advise_findings in insert order.
+func AdviseFindingColumns() []string {
+	out := make([]string, len(adviseFindingColumns))
+	copy(out, adviseFindingColumns)
+	return out
+}
+
+// AdviseOutcomeColumns returns the column names for advise_outcomes in insert order.
+func AdviseOutcomeColumns() []string {
+	out := make([]string, len(adviseOutcomeColumns))
+	copy(out, adviseOutcomeColumns)
+	return out
+}
+
+// AdviseFeedbackColumns returns the column names for advise_feedback in insert order.
+func AdviseFeedbackColumns() []string {
+	out := make([]string, len(adviseFeedbackColumns))
+	copy(out, adviseFeedbackColumns)
+	return out
 }
 
 // Values returns the row values in [otel_traces] insert column order.
@@ -815,6 +843,11 @@ func LoadAdviseOutcomes(ctx context.Context, eng Engine, outcomes []AdviseOutcom
 	}
 	rows := make([][]any, len(outcomes))
 	for i, o := range outcomes {
+		switch o.Verdict {
+		case "helped", "no_effect", "hurt", "invalid":
+		default:
+			return fmt.Errorf("load advise outcomes: invalid verdict %q", o.Verdict)
+		}
 		rows[i] = o.Values()
 	}
 	sql, err := BuildInsertSQL("advise_outcomes", adviseOutcomeColumns, rows)
@@ -824,7 +857,7 @@ func LoadAdviseOutcomes(ctx context.Context, eng Engine, outcomes []AdviseOutcom
 	return eng.Exec(ctx, sql)
 }
 
-// LoadAdviseFeedback inserts advise feedback rows into advise_feedback on eng.
+// LoadAdviseFeedback validates and inserts advise feedback rows into advise_feedback on eng.
 func LoadAdviseFeedback(ctx context.Context, eng Engine, feedback []AdviseFeedbackRow) error {
 	if eng == nil {
 		return fmt.Errorf("load advise feedback: nil engine")
@@ -834,6 +867,9 @@ func LoadAdviseFeedback(ctx context.Context, eng Engine, feedback []AdviseFeedba
 	}
 	rows := make([][]any, len(feedback))
 	for i, f := range feedback {
+		if err := ValidateFeedback(f); err != nil {
+			return fmt.Errorf("load advise feedback row %d: %w", i, err)
+		}
 		rows[i] = f.Values()
 	}
 	sql, err := BuildInsertSQL("advise_feedback", adviseFeedbackColumns, rows)
