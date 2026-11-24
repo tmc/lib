@@ -39,6 +39,7 @@ var switchOn = map[string]string{
 	"CUDAPROF_MEMSETS":          "1",
 	"CUDAPROF_MODULES":          "1",
 	"CUDAPROF_PCSAMPLING":       "1",
+	"CUDAPROF_PM_SAMPLING":      "1",
 	"CUDAPROF_UNIFIED_MEMORY":   "1",
 }
 
@@ -50,14 +51,14 @@ func TestCheckNativeKnobsSwitches(t *testing.T) {
 		"api_callback_mode": "off", "api_record_mode": "referenced", "arg_capture": "off", "capture_range": "none", "crash_trace": "off",
 		"dependencies": "off", "diag_timing": "off", "finalize": "exit", "finalize_request": false, "gemms": "off", "graph_lifecycle": "off",
 		"graph_trace_mode": "node", "host_sample": "off", "hw_trace_requested": false, "memory_policy": map[string]any{"requested": false},
-		"memsets_requested": false, "modules": "off", "pc_sampling": "off", "unified_memory": map[string]any{"requested": false},
+		"memsets_requested": false, "modules": "off", "pc_sampling": "off", "pm_sampling": "off", "unified_memory": map[string]any{"requested": false},
 	}
 	on := map[string]any{
 		"CUDAPROF_API_CALLBACKS": "all", "CUDAPROF_API_RECORDS": "all", "CUDAPROF_ARGS": "collected", "CUDAPROF_CAPTURE_RANGE": "cudaProfilerApi",
 		"CUDAPROF_CRASH_TRACE": "armed", "CUDAPROF_DEPENDENCIES": "requested_unavailable", "CUDAPROF_DIAG_TIMING": "on",
 		"CUDAPROF_FINALIZE": "profiler-stop", "CUDAPROF_FINALIZE_REQUEST": true, "CUDAPROF_GEMMS": "requested", "CUDAPROF_GRAPH_LIFECYCLE": "collected",
 		"CUDAPROF_GRAPH_TRACE": "graph", "CUDAPROF_HOST_SAMPLE": "sampling", "CUDAPROF_HW_TRACE": true, "CUDAPROF_MEMORY_POLICY": true,
-		"CUDAPROF_MEMSETS": true, "CUDAPROF_MODULES": "collected", "CUDAPROF_PCSAMPLING": "requested", "CUDAPROF_UNIFIED_MEMORY": true,
+		"CUDAPROF_MEMSETS": true, "CUDAPROF_MODULES": "collected", "CUDAPROF_PCSAMPLING": "requested", "CUDAPROF_PM_SAMPLING": "requested", "CUDAPROF_UNIFIED_MEMORY": true,
 	}
 	if len(on) != len(switchOn) {
 		t.Fatalf("%d switches here, %d in switchOn", len(on), len(switchOn))

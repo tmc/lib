@@ -42,6 +42,7 @@ const (
 	KindModule     = wire.KindModule
 	KindPCSample   = wire.KindPCSample
 	KindGEMM       = wire.KindGEMM
+	KindPMSample   = wire.KindPMSample
 )
 
 // Decoder errors can be tested with errors.Is.

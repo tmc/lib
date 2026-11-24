@@ -43,9 +43,10 @@ type overviewTimeline struct {
 	HostSpans      []hostTimelineSpan      `json:"host_spans,omitempty"`
 	HostMaxDepth   int                     `json:"host_max_depth,omitempty"`
 	Sources        map[string]hostCodeSite `json:"sources,omitempty"`
-	Streams        []timelineStream        `json:"streams"`
-	Gaps           []timelineGap           `json:"gaps"`
-	Tokens         []timelineTokenJump     `json:"tokens"`
+	Streams        []timelineStream            `json:"streams"`
+	Gaps           []timelineGap               `json:"gaps"`
+	Tokens         []timelineTokenJump         `json:"tokens"`
+	PMSampling     *timeline.PMSamplingSummary `json:"pm_sampling,omitempty"`
 }
 
 type timelineSummary struct {
@@ -289,6 +290,7 @@ func buildOverviewTimelineWithCapture(cap *cudaprof.Capture, records timeline.Re
 	if mr != nil && mr.active() {
 		tl.attachMultiRank(mr, records, links)
 	}
+	tl.PMSampling = records.PMSamplingSummary()
 	return tl
 }
 

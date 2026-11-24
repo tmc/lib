@@ -479,6 +479,7 @@ func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceS
 	auditDeviceDutyCycle(cap, report)
 	auditCommunication(cap, report)
 	auditRetainedDependencies(cap, report)
+	auditPMSampling(cap, report)
 
 	// 8. Kernel Family Dominance Audit (Macro Architectural Bottlenecks)
 	kernelTimes, totalTime := computeProfileTimes(cap)

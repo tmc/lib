@@ -144,6 +144,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_PCSAMPLING_SCRATCH_BYTES", Kind: "budget", Default: "134217728"},
 	{Name: "CUDAPROF_PCSAMPLING_PCS", Kind: "budget", Default: "65536"},
 	{Name: "CUDAPROF_PCSAMPLING_TABLE_SLOTS", Kind: "budget", Default: "65536"},
+	{Name: "CUDAPROF_PM_SAMPLING_INTERVAL_US", Kind: "budget", Default: "1000", Capability: "pm_sampling_interval_us"},
 	{Name: "CUDAPROF_STREAM_TIMEOUT_MS", Kind: "budget", Default: "1000"},
 	{Name: "CUDAPROF_FLUSH_INTERVAL_MS", Kind: "budget", Default: "0", Capability: "flush_interval_ms"},
 	// record and stream honour an inherited CUDAPROF_WINDOW_MS when
@@ -188,6 +189,8 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_MODULES", Kind: "switch", Policy: "pin", Default: "0", Capability: "modules", Off: "off", on: onUnless("CUDAPROF_MODULES", "0", "off")},
 	{Name: "CUDAPROF_PCSAMPLING", Kind: "switch", Policy: "refuse", Default: "0", Capability: "pc_sampling", Off: "off", on: onUnless("CUDAPROF_PCSAMPLING", "", "0", "off")},
 	{Name: "CUDAPROF_PCSAMPLING_NO_FLUSH", Kind: "switch", Policy: "refuse", Default: "0"},
+	{Name: "CUDAPROF_PM_METRICS", Kind: "switch", Policy: "refuse", Default: "default"},
+	{Name: "CUDAPROF_PM_SAMPLING", Kind: "switch", Policy: "refuse", Default: "0", Capability: "pm_sampling", Off: "off", on: onUnless("CUDAPROF_PM_SAMPLING", "", "0", "off", "false")},
 	{Name: "CUDAPROF_SIGTERM_RECHAIN", Kind: "switch", Policy: "pin", Default: "0"},
 	{Name: "CUDAPROF_UNIFIED_MEMORY", Kind: "switch", Policy: "pin", Default: "0", Capability: "unified_memory.requested", on: onIf("CUDAPROF_UNIFIED_MEMORY", "1")},
 }

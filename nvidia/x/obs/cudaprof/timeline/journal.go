@@ -211,6 +211,11 @@ type Records struct {
 	// recorded them (cudaprof capture --gemms). It is empty otherwise.
 	GEMMs []GEMM
 
+	// PMSamples and PMSampling hold periodic hardware PM sampling records and
+	// collector overhead totals when the capture ran with --pm-sampling.
+	PMSamples  []PMSample
+	PMSampling *PMSamplingOverhead
+
 	// Spans that explain idle rather than occupy the device. None of the
 	// three is in Activities: see the exclusions in decodeJournal.
 	Overheads []Span
@@ -1008,6 +1013,36 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 					gemms[i].Launches++
 					gemmLaunch[payload.Correlation] = i
 				}
+			}
+		case wire.KindPMSample:
+			switch payload.Kind {
+			case "pmsample":
+				var sample struct {
+					Device  uint32             `json:"device"`
+					Start   uint64             `json:"start"`
+					End     uint64             `json:"end"`
+					Metrics map[string]float64 `json:"metrics"`
+				}
+				if err := json.Unmarshal(r.Payload, &sample); err != nil {
+					return fmt.Errorf("decode pm sample record: %w", err)
+				}
+				if sample.End < sample.Start || sample.End > math.MaxInt64 {
+					continue
+				}
+				out.PMSamples = append(out.PMSamples, PMSample{
+					Sequence: r.Sequence,
+					Journal:  name,
+					Device:   sample.Device,
+					Start:    int64(sample.Start),
+					End:      int64(sample.End),
+					Metrics:  sample.Metrics,
+				})
+			case "pmsampling":
+				var ov PMSamplingOverhead
+				if err := json.Unmarshal(r.Payload, &ov); err != nil {
+					return fmt.Errorf("decode pm sampling summary: %w", err)
+				}
+				out.PMSampling = MergePMSamplingOverhead(out.PMSampling, &ov)
 			}
 		case wire.KindFinalized:
 			finalized = true

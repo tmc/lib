@@ -41,6 +41,9 @@ const (
 	// KindAPICallback is one runtime or driver API call as the callback
 	// API saw it, written only under CUDAPROF_API_CALLBACKS=all.
 	KindAPICallback uint16 = 16
+	// KindPMSample is one periodic PM sampling metric sample or summary,
+	// written only under CUDAPROF_PM_SAMPLING=1.
+	KindPMSample uint16 = 17
 )
 
 var (

@@ -60,6 +60,7 @@ func TestRecordKindsMatchProducer(t *testing.T) {
 		"KIND_ARGS":         KindArgs,
 		"KIND_DIAG":         KindDiag,
 		"KIND_API_CALLBACK": KindAPICallback,
+		"KIND_PMSAMPLE":     KindPMSample,
 	}
 	goSpelling := map[string]string{
 		"KIND_BOOTSTRAP":    "KindBootstrap",
@@ -78,6 +79,7 @@ func TestRecordKindsMatchProducer(t *testing.T) {
 		"KIND_ARGS":         "KindArgs",
 		"KIND_DIAG":         "KindDiag",
 		"KIND_API_CALLBACK": "KindAPICallback",
+		"KIND_PMSAMPLE":     "KindPMSample",
 	}
 
 	agent := filepath.Join("..", "native", "cupti_agent.c")

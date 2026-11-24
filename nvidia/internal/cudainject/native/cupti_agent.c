@@ -175,6 +175,9 @@ __attribute__((visibility("default"), used)) const char cudaprof_agent_revision[
    call's exit. Gated on CUDAPROF_API_CALLBACKS like the opt-in kinds above;
    see api_callback. */
 #define KIND_API_CALLBACK 16
+/* One periodic PM sampling metric sample, or the run's PM sampling summary.
+   Gated on CUDAPROF_PM_SAMPLING=1 like the opt-in kinds above. */
+#define KIND_PMSAMPLE 17
 
 /* Host-state sampling. CUPTI can say the device was idle for 8 ms; it cannot
    say what the host was doing during those 8 ms, so every device gap reads the
@@ -283,7 +286,7 @@ static _Atomic uint64_t offered_count;
    kind identity through admission and out to the finalized record so that a
    per-kind loss statement is derivable rather than inferred. Indexed by the
    KIND_ constants; only kinds that pass through the ring are ever nonzero. */
-#define KIND_COUNT 17
+#define KIND_COUNT 18
 static _Atomic uint64_t offered_by_kind[KIND_COUNT];
 static _Atomic uint64_t retained_by_kind[KIND_COUNT];
 static _Atomic uint64_t dropped_by_kind[KIND_COUNT];
@@ -6725,6 +6728,842 @@ static void flush_pcsampling(void) {
 	if (n > 0 && (size_t)n < sizeof(payload)) (void)queue_pending(KIND_PCSAMPLE, now_ns(), payload, (size_t)n);
 }
 
+/* Periodic hardware PM sampling (opt-in via CUDAPROF_PM_SAMPLING=1).
+   Default is OFF: zero allocations, zero threads, zero CUPTI PM calls unless
+   explicitly requested. Symbols are resolved dynamically via dlsym so the
+   agent loads cleanly against CUPTI 12.8+ and test stubs alike. */
+#define PMSAMPLE_MAX_METRICS 16
+#define PMSAMPLE_METRIC_NAME_MAX 160
+#define PMSAMPLE_HW_BUF_BYTES (16u << 20)
+#define PMSAMPLE_MAX_SAMPLES 4096u
+#define PMSAMPLE_DEFAULT_INTERVAL_US 1000ull
+#define PMSAMPLE_DEFAULT_METRICS \
+	"sm__cycles_active.avg.pct_of_peak_sustained_elapsed," \
+	"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed," \
+	"nvlrx__bytes.sum.per_second," \
+	"nvltx__bytes.sum.per_second"
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+} pm_profiler_init_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	size_t deviceIndex;
+	const char *pChipName;
+} pm_device_chip_name_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	size_t deviceIndex;
+	size_t counterAvailabilityImageSize;
+	uint8_t *pCounterAvailabilityImage;
+} pm_counter_avail_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	int32_t profilerType;
+	const char *pChipName;
+	const uint8_t *pCounterAvailabilityImage;
+	void *pHostObject;
+	const char *pSinglePassMetricSetName;
+} pm_host_init_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+} pm_host_deinit_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	const char **ppMetricNames;
+	size_t numMetrics;
+} pm_host_add_metrics_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	size_t configImageSize;
+} pm_host_config_size_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	size_t configImageSize;
+	uint8_t *pConfigImage;
+} pm_host_config_image_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	size_t configImageSize;
+	uint8_t *pConfigImage;
+	size_t numOfPasses;
+} pm_host_num_passes_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	const uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	size_t rangeIndex;
+	const char **ppMetricNames;
+	size_t numMetrics;
+	double *pMetricValues;
+} pm_host_eval_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	size_t deviceIndex;
+	void *pPmSamplingObject;
+} pm_enable_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+} pm_disable_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	size_t configSize;
+	const uint8_t *pConfig;
+	size_t hardwareBufferSize;
+	uint64_t samplingInterval;
+	int32_t triggerMode;
+	int32_t hwBufferAppendMode;
+} pm_set_config_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	const char **pMetricNames;
+	size_t numMetrics;
+	uint32_t maxSamples;
+	size_t counterDataSize;
+} pm_counter_data_size_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	size_t counterDataSize;
+	uint8_t *pCounterData;
+} pm_counter_data_init_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+} pm_start_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+} pm_stop_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	int32_t decodeStopReason;
+	uint8_t overflow;
+} pm_decode_data_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	const uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	size_t numTotalSamples;
+	size_t numPopulatedSamples;
+	size_t numCompletedSamples;
+} pm_counter_data_info_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	const uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	size_t sampleIndex;
+	uint64_t startTimestamp;
+	uint64_t endTimestamp;
+} pm_sample_info_params;
+
+typedef CUptiResult (*pfn_pm_profiler_init)(pm_profiler_init_params *);
+typedef CUptiResult (*pfn_pm_device_chip_name)(pm_device_chip_name_params *);
+typedef CUptiResult (*pfn_pm_counter_avail)(pm_counter_avail_params *);
+typedef CUptiResult (*pfn_pm_host_init)(pm_host_init_params *);
+typedef CUptiResult (*pfn_pm_host_deinit)(pm_host_deinit_params *);
+typedef CUptiResult (*pfn_pm_host_add_metrics)(pm_host_add_metrics_params *);
+typedef CUptiResult (*pfn_pm_host_config_size)(pm_host_config_size_params *);
+typedef CUptiResult (*pfn_pm_host_config_image)(pm_host_config_image_params *);
+typedef CUptiResult (*pfn_pm_host_num_passes)(pm_host_num_passes_params *);
+typedef CUptiResult (*pfn_pm_host_eval)(pm_host_eval_params *);
+typedef CUptiResult (*pfn_pm_enable)(pm_enable_params *);
+typedef CUptiResult (*pfn_pm_disable)(pm_disable_params *);
+typedef CUptiResult (*pfn_pm_set_config)(pm_set_config_params *);
+typedef CUptiResult (*pfn_pm_counter_data_size)(pm_counter_data_size_params *);
+typedef CUptiResult (*pfn_pm_counter_data_init)(pm_counter_data_init_params *);
+typedef CUptiResult (*pfn_pm_start)(pm_start_params *);
+typedef CUptiResult (*pfn_pm_stop)(pm_stop_params *);
+typedef CUptiResult (*pfn_pm_decode_data)(pm_decode_data_params *);
+typedef CUptiResult (*pfn_pm_counter_data_info)(pm_counter_data_info_params *);
+typedef CUptiResult (*pfn_pm_sample_info)(pm_sample_info_params *);
+typedef CUptiResult (*pfn_pm_get_timestamp)(uint64_t *);
+
+static struct {
+	pfn_pm_profiler_init profiler_init;
+	pfn_pm_device_chip_name device_chip_name;
+	pfn_pm_counter_avail counter_avail;
+	pfn_pm_host_init host_init;
+	pfn_pm_host_deinit host_deinit;
+	pfn_pm_host_add_metrics host_add_metrics;
+	pfn_pm_host_config_size host_config_size;
+	pfn_pm_host_config_image host_config_image;
+	pfn_pm_host_num_passes host_num_passes;
+	pfn_pm_host_eval host_eval;
+	pfn_pm_enable enable;
+	pfn_pm_disable disable;
+	pfn_pm_set_config set_config;
+	pfn_pm_counter_data_size counter_data_size;
+	pfn_pm_counter_data_init counter_data_init;
+	pfn_pm_start start;
+	pfn_pm_stop stop;
+	pfn_pm_decode_data decode_data;
+	pfn_pm_counter_data_info counter_data_info;
+	pfn_pm_sample_info sample_info;
+	pfn_pm_get_timestamp get_timestamp;
+} pm_api;
+
+static int pmsampling_requested;
+static int pmsampling_attempted;
+static int pmsampling_running;
+static int pmsampling_thread_started;
+static uint32_t pmsampling_cupti_version;
+static uint64_t pmsampling_interval_us = PMSAMPLE_DEFAULT_INTERVAL_US;
+static char pmsampling_metric_names[PMSAMPLE_MAX_METRICS][PMSAMPLE_METRIC_NAME_MAX];
+static const char *pmsampling_metric_ptrs[PMSAMPLE_MAX_METRICS];
+static size_t pmsampling_metric_count;
+static char pmsampling_active_names[PMSAMPLE_MAX_METRICS][PMSAMPLE_METRIC_NAME_MAX];
+static const char *pmsampling_active_ptrs[PMSAMPLE_MAX_METRICS];
+static size_t pmsampling_active_count;
+static void *pmsampling_host_obj;
+static void *pmsampling_obj;
+static uint8_t *pmsampling_config_img;
+static size_t pmsampling_config_size;
+static uint8_t *pmsampling_counter_data;
+static size_t pmsampling_counter_data_size;
+static uint32_t pmsampling_device_index;
+static int64_t pmsampling_clock_offset_ns;
+static uint64_t pmsampling_start_ns;
+static uint64_t pmsampling_collection_nanos;
+static char pmsampling_error[256];
+static pthread_mutex_t pmsampling_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t pmsampling_thread;
+static _Atomic int pmsampling_stop;
+static _Atomic uint64_t pmsampling_samples_collected;
+static _Atomic uint64_t pmsampling_samples_written;
+static _Atomic uint64_t pmsampling_dropped_samples;
+static _Atomic uint64_t pmsampling_overflows;
+static _Atomic uint64_t pmsampling_decode_calls;
+static _Atomic uint64_t pmsampling_decode_nanos;
+
+static void pmsampling_set_error(const char *op, CUptiResult r) {
+	if (pmsampling_error[0] != '\0') return;
+	char raw[256];
+	if (r != CUPTI_SUCCESS) {
+		snprintf(raw, sizeof(raw), "%s failed (%d)", op, (int)r);
+	} else {
+		snprintf(raw, sizeof(raw), "%s", op);
+	}
+	size_t j = 0;
+	for (const unsigned char *p = (const unsigned char *)raw; *p && j + 1 < sizeof(pmsampling_error); p++) {
+		unsigned char c = *p;
+		if (c == '"' || c == '\\') continue;
+		if (c < 0x20 || c > 0x7e) c = ' ';
+		pmsampling_error[j++] = (char)c;
+	}
+	pmsampling_error[j] = '\0';
+}
+
+static void pmsampling_parse_metrics(const char *spec) {
+	pmsampling_metric_count = 0;
+	if (spec == NULL || *spec == '\0') spec = PMSAMPLE_DEFAULT_METRICS;
+	const char *p = spec;
+	while (*p != '\0' && pmsampling_metric_count < PMSAMPLE_MAX_METRICS) {
+		while (*p == ',' || *p == ' ' || *p == '\t') p++;
+		if (*p == '\0') break;
+		const char *start = p;
+		while (*p != '\0' && *p != ',' && *p != ' ' && *p != '\t') p++;
+		size_t len = (size_t)(p - start);
+		if (len == 0 || len >= PMSAMPLE_METRIC_NAME_MAX) continue;
+		int valid = 1;
+		for (size_t i = 0; i < len; i++) {
+			unsigned char c = (unsigned char)start[i];
+			if (c == '"' || c == '\\' || c < 0x21 || c > 0x7e) { valid = 0; break; }
+		}
+		if (!valid) continue;
+		memcpy(pmsampling_metric_names[pmsampling_metric_count], start, len);
+		pmsampling_metric_names[pmsampling_metric_count][len] = '\0';
+		pmsampling_metric_ptrs[pmsampling_metric_count] = pmsampling_metric_names[pmsampling_metric_count];
+		pmsampling_metric_count++;
+	}
+	if (pmsampling_metric_count == 0) {
+		pmsampling_parse_metrics(PMSAMPLE_DEFAULT_METRICS);
+	}
+}
+
+static int pmsampling_resolve_symbols(void) {
+	*(void **)(&pm_api.profiler_init) = dlsym(RTLD_DEFAULT, "cuptiProfilerInitialize");
+	*(void **)(&pm_api.device_chip_name) = dlsym(RTLD_DEFAULT, "cuptiDeviceGetChipName");
+	*(void **)(&pm_api.counter_avail) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingGetCounterAvailability");
+	*(void **)(&pm_api.host_init) = dlsym(RTLD_DEFAULT, "cuptiProfilerHostInitialize");
+	*(void **)(&pm_api.host_deinit) = dlsym(RTLD_DEFAULT, "cuptiProfilerHostDeinitialize");
+	*(void **)(&pm_api.host_add_metrics) = dlsym(RTLD_DEFAULT, "cuptiProfilerHostConfigAddMetrics");
+	*(void **)(&pm_api.host_config_size) = dlsym(RTLD_DEFAULT, "cuptiProfilerHostGetConfigImageSize");
+	*(void **)(&pm_api.host_config_image) = dlsym(RTLD_DEFAULT, "cuptiProfilerHostGetConfigImage");
+	*(void **)(&pm_api.host_num_passes) = dlsym(RTLD_DEFAULT, "cuptiProfilerHostGetNumOfPasses");
+	*(void **)(&pm_api.host_eval) = dlsym(RTLD_DEFAULT, "cuptiProfilerHostEvaluateToGpuValues");
+	*(void **)(&pm_api.enable) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingEnable");
+	*(void **)(&pm_api.disable) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingDisable");
+	*(void **)(&pm_api.set_config) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingSetConfig");
+	*(void **)(&pm_api.counter_data_size) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingGetCounterDataSize");
+	*(void **)(&pm_api.counter_data_init) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingCounterDataImageInitialize");
+	*(void **)(&pm_api.start) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingStart");
+	*(void **)(&pm_api.stop) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingStop");
+	*(void **)(&pm_api.decode_data) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingDecodeData");
+	*(void **)(&pm_api.counter_data_info) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingGetCounterDataInfo");
+	*(void **)(&pm_api.sample_info) = dlsym(RTLD_DEFAULT, "cuptiPmSamplingCounterDataGetSampleInfo");
+	*(void **)(&pm_api.get_timestamp) = dlsym(RTLD_DEFAULT, "cuptiGetTimestamp");
+	return pm_api.profiler_init && pm_api.device_chip_name && pm_api.host_init &&
+	       pm_api.host_deinit && pm_api.host_add_metrics && pm_api.host_config_size &&
+	       pm_api.host_config_image && pm_api.host_num_passes && pm_api.host_eval &&
+	       pm_api.enable && pm_api.disable && pm_api.set_config &&
+	       pm_api.counter_data_size && pm_api.counter_data_init && pm_api.start &&
+	       pm_api.stop && pm_api.decode_data && pm_api.counter_data_info &&
+	       pm_api.sample_info;
+}
+
+static uint64_t pmsampling_align_ts(uint64_t raw_ts) {
+	if (raw_ts == 0 || pmsampling_clock_offset_ns == 0) return raw_ts;
+	if (pmsampling_clock_offset_ns < 0) {
+		uint64_t mag = (uint64_t)(-(pmsampling_clock_offset_ns + 1)) + 1u;
+		return raw_ts > mag ? raw_ts - mag : 0;
+	}
+	return raw_ts + (uint64_t)pmsampling_clock_offset_ns;
+}
+
+static void pmsampling_drain_locked(void) {
+	if (!pmsampling_running || pmsampling_obj == NULL || pmsampling_host_obj == NULL || pmsampling_counter_data == NULL) {
+		return;
+	}
+	uint64_t t0 = now_ns();
+	for (int iter = 0; iter < 64; iter++) {
+		pm_decode_data_params dec;
+		memset(&dec, 0, sizeof(dec));
+		dec.structSize = offsetof(pm_decode_data_params, overflow) + sizeof(dec.overflow);
+		dec.pPmSamplingObject = pmsampling_obj;
+		dec.pCounterDataImage = pmsampling_counter_data;
+		dec.counterDataImageSize = pmsampling_counter_data_size;
+		CUptiResult r = pm_api.decode_data(&dec);
+		atomic_fetch_add(&pmsampling_decode_calls, 1);
+		if (r != CUPTI_SUCCESS) {
+			pmsampling_set_error("cuptiPmSamplingDecodeData", r);
+			break;
+		}
+		if (dec.overflow != 0) {
+			atomic_fetch_add(&pmsampling_overflows, 1);
+		}
+		pm_counter_data_info_params info;
+		memset(&info, 0, sizeof(info));
+		info.structSize = offsetof(pm_counter_data_info_params, numCompletedSamples) + sizeof(info.numCompletedSamples);
+		info.pCounterDataImage = pmsampling_counter_data;
+		info.counterDataImageSize = pmsampling_counter_data_size;
+		r = pm_api.counter_data_info(&info);
+		if (r != CUPTI_SUCCESS || info.numCompletedSamples == 0) {
+			break;
+		}
+		double values[PMSAMPLE_MAX_METRICS];
+		for (size_t idx = 0; idx < info.numCompletedSamples; idx++) {
+			pm_sample_info_params si;
+			memset(&si, 0, sizeof(si));
+			si.structSize = offsetof(pm_sample_info_params, endTimestamp) + sizeof(si.endTimestamp);
+			si.pPmSamplingObject = pmsampling_obj;
+			si.pCounterDataImage = pmsampling_counter_data;
+			si.counterDataImageSize = pmsampling_counter_data_size;
+			si.sampleIndex = idx;
+			if (pm_api.sample_info(&si) != CUPTI_SUCCESS) {
+				atomic_fetch_add(&pmsampling_dropped_samples, 1);
+				continue;
+			}
+			for (size_t m = 0; m < pmsampling_active_count; m++) values[m] = 0.0;
+			pm_host_eval_params ev;
+			memset(&ev, 0, sizeof(ev));
+			ev.structSize = offsetof(pm_host_eval_params, pMetricValues) + sizeof(ev.pMetricValues);
+			ev.pHostObject = pmsampling_host_obj;
+			ev.pCounterDataImage = pmsampling_counter_data;
+			ev.counterDataImageSize = pmsampling_counter_data_size;
+			ev.rangeIndex = idx;
+			ev.ppMetricNames = pmsampling_active_ptrs;
+			ev.numMetrics = pmsampling_active_count;
+			ev.pMetricValues = values;
+			if (pm_api.host_eval(&ev) != CUPTI_SUCCESS) {
+				atomic_fetch_add(&pmsampling_dropped_samples, 1);
+				continue;
+			}
+			atomic_fetch_add(&pmsampling_samples_collected, 1);
+			uint64_t start_ts = pmsampling_align_ts(si.startTimestamp);
+			uint64_t end_ts = pmsampling_align_ts(si.endTimestamp);
+			if (end_ts < start_ts) end_ts = start_ts;
+			char payload[MAX_PAYLOAD];
+			int pos = snprintf(payload, sizeof(payload),
+				"{\"kind\":\"pmsample\",\"device\":%u,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"metrics\":{",
+				pmsampling_device_index, start_ts, end_ts);
+			if (pos <= 0 || (size_t)pos >= sizeof(payload)) {
+				atomic_fetch_add(&pmsampling_dropped_samples, 1);
+				continue;
+			}
+			int first = 1;
+			for (size_t m = 0; m < pmsampling_active_count; m++) {
+				double v = values[m];
+				if (v != v || (v - v != 0.0)) continue;
+				int w = snprintf(payload + pos, sizeof(payload) - (size_t)pos,
+					"%s\"%s\":%.6g", first ? "" : ",", pmsampling_active_names[m], v);
+				if (w <= 0 || (size_t)(pos + w) >= sizeof(payload) - 4) break;
+				pos += w;
+				first = 0;
+			}
+			int tail = snprintf(payload + pos, sizeof(payload) - (size_t)pos, "}}");
+			if (tail > 0 && (size_t)(pos + tail) < sizeof(payload)) {
+				uint64_t rec_ts = start_ts != 0 ? start_ts : now_ns();
+				if (queue_pending(KIND_PMSAMPLE, rec_ts, payload, (size_t)(pos + tail)) == 0) {
+					atomic_fetch_add(&pmsampling_samples_written, 1);
+				} else {
+					atomic_fetch_add(&pmsampling_dropped_samples, 1);
+				}
+			} else {
+				atomic_fetch_add(&pmsampling_dropped_samples, 1);
+			}
+		}
+		pm_counter_data_init_params reinit;
+		memset(&reinit, 0, sizeof(reinit));
+		reinit.structSize = offsetof(pm_counter_data_init_params, pCounterData) + sizeof(reinit.pCounterData);
+		reinit.pPmSamplingObject = pmsampling_obj;
+		reinit.counterDataSize = pmsampling_counter_data_size;
+		reinit.pCounterData = pmsampling_counter_data;
+		(void)pm_api.counter_data_init(&reinit);
+		/* DecodeStopReason: 1 = COUNTER_DATA_FULL, 2 = END_OF_RECORDS */
+		if (dec.decodeStopReason != 1) break;
+	}
+	uint64_t t1 = now_ns();
+	if (t1 > t0) atomic_fetch_add(&pmsampling_decode_nanos, t1 - t0);
+}
+
+static void *pmsampling_worker_main(void *arg) {
+	(void)arg;
+	while (!atomic_load(&pmsampling_stop) && !atomic_load(&shutdown_started)) {
+		struct timespec ts = {0, 20000000L}; /* 20 ms periodic drain */
+		nanosleep(&ts, NULL);
+		if (atomic_load(&pmsampling_stop) || atomic_load(&shutdown_started)) break;
+		pthread_mutex_lock(&pmsampling_mu);
+		pmsampling_drain_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+	}
+	return NULL;
+}
+
+static void pmsampling_cleanup_locked(void) {
+	if (pmsampling_obj != NULL && pm_api.disable != NULL) {
+		pm_disable_params dis;
+		memset(&dis, 0, sizeof(dis));
+		dis.structSize = offsetof(pm_disable_params, pPmSamplingObject) + sizeof(dis.pPmSamplingObject);
+		dis.pPmSamplingObject = pmsampling_obj;
+		(void)pm_api.disable(&dis);
+		pmsampling_obj = NULL;
+	}
+	if (pmsampling_host_obj != NULL && pm_api.host_deinit != NULL) {
+		pm_host_deinit_params deinit;
+		memset(&deinit, 0, sizeof(deinit));
+		deinit.structSize = offsetof(pm_host_deinit_params, pHostObject) + sizeof(deinit.pHostObject);
+		deinit.pHostObject = pmsampling_host_obj;
+		(void)pm_api.host_deinit(&deinit);
+		pmsampling_host_obj = NULL;
+	}
+	free(pmsampling_counter_data);
+	pmsampling_counter_data = NULL;
+	pmsampling_counter_data_size = 0;
+	free(pmsampling_config_img);
+	pmsampling_config_img = NULL;
+	pmsampling_config_size = 0;
+}
+
+static void pmsampling_try_begin(void) {
+	if (!pmsampling_requested) return;
+	if (is_range_gated() && !atomic_load(&range_kinds_enabled)) return;
+	pthread_mutex_lock(&pmsampling_mu);
+	if (pmsampling_attempted) {
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_attempted = 1;
+	pcsampling_preload_nvperf();
+	if (!pmsampling_resolve_symbols()) {
+		pmsampling_set_error("CUPTI PM sampling symbols unavailable in libcupti.so", CUPTI_SUCCESS);
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pm_profiler_init_params pinit;
+	memset(&pinit, 0, sizeof(pinit));
+	pinit.structSize = offsetof(pm_profiler_init_params, pPriv) + sizeof(pinit.pPriv);
+	CUptiResult r = pm_api.profiler_init(&pinit);
+	if (r != CUPTI_SUCCESS) {
+		pmsampling_set_error("cuptiProfilerInitialize", r);
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pm_device_chip_name_params chip;
+	memset(&chip, 0, sizeof(chip));
+	chip.structSize = offsetof(pm_device_chip_name_params, pChipName) + sizeof(chip.pChipName);
+	chip.deviceIndex = pmsampling_device_index;
+	r = pm_api.device_chip_name(&chip);
+	if (r != CUPTI_SUCCESS || chip.pChipName == NULL || chip.pChipName[0] == '\0') {
+		pmsampling_set_error("cuptiDeviceGetChipName", r);
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	uint8_t *avail_img = NULL;
+	if (pm_api.counter_avail != NULL) {
+		pm_counter_avail_params av;
+		memset(&av, 0, sizeof(av));
+		av.structSize = offsetof(pm_counter_avail_params, pCounterAvailabilityImage) + sizeof(av.pCounterAvailabilityImage);
+		av.deviceIndex = pmsampling_device_index;
+		if (pm_api.counter_avail(&av) == CUPTI_SUCCESS && av.counterAvailabilityImageSize > 0 && av.counterAvailabilityImageSize <= (16u << 20)) {
+			avail_img = calloc(1, av.counterAvailabilityImageSize);
+			if (avail_img != NULL) {
+				av.pCounterAvailabilityImage = avail_img;
+				if (pm_api.counter_avail(&av) != CUPTI_SUCCESS) {
+					free(avail_img);
+					avail_img = NULL;
+				}
+			}
+		}
+	}
+	pm_host_init_params hinit;
+	memset(&hinit, 0, sizeof(hinit));
+	hinit.structSize = pmsampling_cupti_version >= 130200
+		? (offsetof(pm_host_init_params, pSinglePassMetricSetName) + sizeof(hinit.pSinglePassMetricSetName))
+		: (offsetof(pm_host_init_params, pHostObject) + sizeof(hinit.pHostObject));
+	hinit.profilerType = 1; /* CUPTI_PROFILER_TYPE_PM_SAMPLING */
+	hinit.pChipName = chip.pChipName;
+	hinit.pCounterAvailabilityImage = avail_img;
+	r = pm_api.host_init(&hinit);
+	free(avail_img);
+	if (r != CUPTI_SUCCESS || hinit.pHostObject == NULL) {
+		pmsampling_set_error("cuptiProfilerHostInitialize", r);
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_host_obj = hinit.pHostObject;
+
+	/* Try adding all requested metrics at once; if one metric (e.g. NVLink on
+	   a single-GPU host) is unsupported, fall back to adding them individually
+	   so the remaining metrics still collect cleanly. */
+	pmsampling_active_count = 0;
+	pm_host_add_metrics_params add;
+	memset(&add, 0, sizeof(add));
+	add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
+	add.pHostObject = pmsampling_host_obj;
+	add.ppMetricNames = pmsampling_metric_ptrs;
+	add.numMetrics = pmsampling_metric_count;
+	r = pm_api.host_add_metrics(&add);
+	if (r == CUPTI_SUCCESS) {
+		for (size_t i = 0; i < pmsampling_metric_count; i++) {
+			snprintf(pmsampling_active_names[i], sizeof(pmsampling_active_names[0]), "%s", pmsampling_metric_names[i]);
+			pmsampling_active_ptrs[i] = pmsampling_active_names[i];
+		}
+		pmsampling_active_count = pmsampling_metric_count;
+	} else {
+		for (size_t i = 0; i < pmsampling_metric_count; i++) {
+			const char *one[1] = { pmsampling_metric_names[i] };
+			memset(&add, 0, sizeof(add));
+			add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
+			add.pHostObject = pmsampling_host_obj;
+			add.ppMetricNames = one;
+			add.numMetrics = 1;
+			if (pm_api.host_add_metrics(&add) == CUPTI_SUCCESS) {
+				snprintf(pmsampling_active_names[pmsampling_active_count], sizeof(pmsampling_active_names[0]), "%s", pmsampling_metric_names[i]);
+				pmsampling_active_ptrs[pmsampling_active_count] = pmsampling_active_names[pmsampling_active_count];
+				pmsampling_active_count++;
+			}
+		}
+	}
+	if (pmsampling_active_count == 0) {
+		pmsampling_set_error("cuptiProfilerHostConfigAddMetrics", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pm_host_config_size_params csz;
+	memset(&csz, 0, sizeof(csz));
+	csz.structSize = offsetof(pm_host_config_size_params, configImageSize) + sizeof(csz.configImageSize);
+	csz.pHostObject = pmsampling_host_obj;
+	r = pm_api.host_config_size(&csz);
+	if (r != CUPTI_SUCCESS || csz.configImageSize == 0 || csz.configImageSize > (16u << 20)) {
+		pmsampling_set_error("cuptiProfilerHostGetConfigImageSize", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_config_img = calloc(1, csz.configImageSize);
+	if (pmsampling_config_img == NULL) {
+		pmsampling_set_error("alloc config image", CUPTI_SUCCESS);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_config_size = csz.configImageSize;
+	pm_host_config_image_params cimg;
+	memset(&cimg, 0, sizeof(cimg));
+	cimg.structSize = offsetof(pm_host_config_image_params, pConfigImage) + sizeof(cimg.pConfigImage);
+	cimg.pHostObject = pmsampling_host_obj;
+	cimg.configImageSize = pmsampling_config_size;
+	cimg.pConfigImage = pmsampling_config_img;
+	r = pm_api.host_config_image(&cimg);
+	if (r != CUPTI_SUCCESS) {
+		pmsampling_set_error("cuptiProfilerHostGetConfigImage", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pm_host_num_passes_params passes;
+	memset(&passes, 0, sizeof(passes));
+	passes.structSize = offsetof(pm_host_num_passes_params, numOfPasses) + sizeof(passes.numOfPasses);
+	passes.configImageSize = pmsampling_config_size;
+	passes.pConfigImage = pmsampling_config_img;
+	r = pm_api.host_num_passes(&passes);
+	if (r != CUPTI_SUCCESS || passes.numOfPasses != 1) {
+		pmsampling_set_error("PM sampling metrics require single pass", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+
+	pm_enable_params en;
+	memset(&en, 0, sizeof(en));
+	en.structSize = offsetof(pm_enable_params, pPmSamplingObject) + sizeof(en.pPmSamplingObject);
+	en.deviceIndex = pmsampling_device_index;
+	r = pm_api.enable(&en);
+	if (r != CUPTI_SUCCESS || en.pPmSamplingObject == NULL) {
+		pmsampling_set_error("cuptiPmSamplingEnable", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_obj = en.pPmSamplingObject;
+
+	pm_set_config_params cfg;
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.structSize = offsetof(pm_set_config_params, hwBufferAppendMode) + sizeof(cfg.hwBufferAppendMode);
+	cfg.pPmSamplingObject = pmsampling_obj;
+	cfg.configSize = pmsampling_config_size;
+	cfg.pConfig = pmsampling_config_img;
+	cfg.hardwareBufferSize = PMSAMPLE_HW_BUF_BYTES;
+	cfg.samplingInterval = pmsampling_interval_us * 1000ull;
+	cfg.triggerMode = 1; /* CUPTI_PM_SAMPLING_TRIGGER_MODE_GPU_TIME_INTERVAL */
+	cfg.hwBufferAppendMode = 0; /* CUPTI_PM_SAMPLING_HARDWARE_BUFFER_APPEND_MODE_KEEP_OLDEST */
+	r = pm_api.set_config(&cfg);
+	if (r != CUPTI_SUCCESS) {
+		pmsampling_set_error("cuptiPmSamplingSetConfig", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+
+	pm_counter_data_size_params cdsz;
+	memset(&cdsz, 0, sizeof(cdsz));
+	cdsz.structSize = offsetof(pm_counter_data_size_params, counterDataSize) + sizeof(cdsz.counterDataSize);
+	cdsz.pPmSamplingObject = pmsampling_obj;
+	cdsz.pMetricNames = pmsampling_active_ptrs;
+	cdsz.numMetrics = pmsampling_active_count;
+	cdsz.maxSamples = PMSAMPLE_MAX_SAMPLES;
+	r = pm_api.counter_data_size(&cdsz);
+	if (r != CUPTI_SUCCESS || cdsz.counterDataSize == 0 || cdsz.counterDataSize > (64u << 20)) {
+		pmsampling_set_error("cuptiPmSamplingGetCounterDataSize", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_counter_data = calloc(1, cdsz.counterDataSize);
+	if (pmsampling_counter_data == NULL) {
+		pmsampling_set_error("alloc counter data image", CUPTI_SUCCESS);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_counter_data_size = cdsz.counterDataSize;
+
+	pm_counter_data_init_params cdinit;
+	memset(&cdinit, 0, sizeof(cdinit));
+	cdinit.structSize = offsetof(pm_counter_data_init_params, pCounterData) + sizeof(cdinit.pCounterData);
+	cdinit.pPmSamplingObject = pmsampling_obj;
+	cdinit.counterDataSize = pmsampling_counter_data_size;
+	cdinit.pCounterData = pmsampling_counter_data;
+	r = pm_api.counter_data_init(&cdinit);
+	if (r != CUPTI_SUCCESS) {
+		pmsampling_set_error("cuptiPmSamplingCounterDataImageInitialize", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+
+	pmsampling_clock_offset_ns = 0;
+	if (clock_state == AGENT_CLOCK_UNIFIED && pm_api.get_timestamp != NULL) {
+		uint64_t cupti_ts = 0;
+		uint64_t mono_before = now_ns();
+		if (pm_api.get_timestamp(&cupti_ts) == CUPTI_SUCCESS && cupti_ts != 0) {
+			uint64_t mono_after = now_ns();
+			uint64_t mono_mid = mono_before + (mono_after - mono_before) / 2;
+			pmsampling_clock_offset_ns = (int64_t)mono_mid - (int64_t)cupti_ts;
+		}
+	}
+
+	pm_start_params st;
+	memset(&st, 0, sizeof(st));
+	st.structSize = offsetof(pm_start_params, pPmSamplingObject) + sizeof(st.pPmSamplingObject);
+	st.pPmSamplingObject = pmsampling_obj;
+	r = pm_api.start(&st);
+	if (r != CUPTI_SUCCESS) {
+		pmsampling_set_error("cuptiPmSamplingStart", r);
+		pmsampling_cleanup_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	pmsampling_start_ns = now_ns();
+	pmsampling_running = 1;
+	atomic_store(&pmsampling_stop, 0);
+	if (pthread_create(&pmsampling_thread, NULL, pmsampling_worker_main, NULL) == 0) {
+		pmsampling_thread_started = 1;
+	}
+	pthread_mutex_unlock(&pmsampling_mu);
+}
+
+static void pmsampling_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
+	if (!pmsampling_requested || pmsampling_attempted || data == NULL) return;
+	if (domain == CUPTI_CB_DOMAIN_DRIVER_API && data->callbackSite == CUPTI_API_ENTER) {
+		switch (cbid) {
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch_ptsz:
+			break;
+		default:
+			return;
+		}
+	} else if (domain == CUPTI_CB_DOMAIN_RUNTIME_API && data->callbackSite == CUPTI_API_ENTER) {
+		switch (cbid) {
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000:
+			break;
+		default:
+			return;
+		}
+	} else {
+		return;
+	}
+	atomic_fetch_add(&callback_active, 1);
+	if (!atomic_load(&shutdown_started)) pmsampling_try_begin();
+	atomic_fetch_sub(&callback_active, 1);
+}
+
+static void stop_pmsampling_worker(void) {
+	if (!pmsampling_thread_started) return;
+	atomic_store(&pmsampling_stop, 1);
+	if (pthread_join(pmsampling_thread, NULL) != 0) atomic_store(&producer_failed, 1);
+	pmsampling_thread_started = 0;
+}
+
+static void flush_pmsampling(void) {
+	if (!pmsampling_requested) return;
+	pthread_mutex_lock(&pmsampling_mu);
+	int was_active = pmsampling_running;
+	if (pmsampling_running && pmsampling_obj != NULL) {
+		if (pm_api.stop != NULL) {
+			pm_stop_params sp;
+			memset(&sp, 0, sizeof(sp));
+			sp.structSize = offsetof(pm_stop_params, pPmSamplingObject) + sizeof(sp.pPmSamplingObject);
+			sp.pPmSamplingObject = pmsampling_obj;
+			CUptiResult r = pm_api.stop(&sp);
+			if (r != CUPTI_SUCCESS) pmsampling_set_error("cuptiPmSamplingStop", r);
+		}
+		uint64_t end_ns = now_ns();
+		if (end_ns > pmsampling_start_ns) pmsampling_collection_nanos = end_ns - pmsampling_start_ns;
+		pmsampling_drain_locked();
+		pmsampling_running = 0;
+		pmsampling_cleanup_locked();
+	}
+	char metrics_json[1024];
+	int mpos = snprintf(metrics_json, sizeof(metrics_json), "[");
+	for (size_t i = 0; i < pmsampling_active_count && mpos > 0 && (size_t)mpos < sizeof(metrics_json) - 4; i++) {
+		int w = snprintf(metrics_json + mpos, sizeof(metrics_json) - (size_t)mpos,
+			"%s\"%s\"", i == 0 ? "" : ",", pmsampling_active_names[i]);
+		if (w <= 0 || (size_t)(mpos + w) >= sizeof(metrics_json) - 2) break;
+		mpos += w;
+	}
+	if (mpos > 0 && (size_t)mpos < sizeof(metrics_json) - 1) {
+		metrics_json[mpos++] = ']';
+		metrics_json[mpos] = '\0';
+	} else {
+		snprintf(metrics_json, sizeof(metrics_json), "[]");
+	}
+	char payload[MAX_PAYLOAD];
+	int n = snprintf(payload, sizeof(payload),
+		"{\"kind\":\"pmsampling\",\"requested\":true,\"active\":%s,\"interval_us\":%" PRIu64 ",\"samples\":%" PRIu64 ",\"written\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"overflows\":%" PRIu64 ",\"decode_calls\":%" PRIu64 ",\"decode_nanos\":%" PRIu64 ",\"collection_nanos\":%" PRIu64 ",\"metrics\":%s,\"error\":\"%s\"}",
+		was_active ? "true" : "false",
+		pmsampling_interval_us,
+		atomic_load(&pmsampling_samples_collected),
+		atomic_load(&pmsampling_samples_written),
+		atomic_load(&pmsampling_dropped_samples),
+		atomic_load(&pmsampling_overflows),
+		atomic_load(&pmsampling_decode_calls),
+		atomic_load(&pmsampling_decode_nanos),
+		pmsampling_collection_nanos,
+		metrics_json,
+		pmsampling_error);
+	pthread_mutex_unlock(&pmsampling_mu);
+	if (n > 0 && (size_t)n < sizeof(payload)) {
+		(void)queue_pending(KIND_PMSAMPLE, now_ns(), payload, (size_t)n);
+	}
+}
+
 
 
 #include "cupti_dependency.h"
@@ -7350,7 +8189,10 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 			   later launch. */
 			const CUpti_ResourceData *res = (const CUpti_ResourceData *)cbdata;
 			atomic_fetch_add(&callback_active, 1);
-			if (!atomic_load(&shutdown_started)) pcsampling_begin(res->context);
+			if (!atomic_load(&shutdown_started)) {
+				pcsampling_begin(res->context);
+				pmsampling_try_begin();
+			}
 			atomic_fetch_sub(&callback_active, 1);
 			return;
 		}
@@ -7446,6 +8288,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		if (data->callbackSite == CUPTI_API_ENTER && gemm_launch_cbid(cbid)) gemm_launch(data->correlationId);
 	}
 	if (pcsampling_requested) pcsampling_callback(domain, cbid, data);
+	if (pmsampling_requested) pmsampling_callback(domain, cbid, data);
 	/* After module tracking: a launch's entry clears the module a load on
 	   this thread published, and resolving the launch's argument layout can
 	   load that very module, which the launch's exit then has to see. */
@@ -8040,6 +8883,16 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	if (table_slots >= 1 && table_slots <= PCSAMPLE_SLOTS) pc_table_limit = (unsigned)table_slots;
 	const char *no_flush_env = getenv("CUDAPROF_PCSAMPLING_NO_FLUSH");
 	pcsampling_no_flush = no_flush_env != NULL && strcmp(no_flush_env, "1") == 0;
+	const char *pmsampling_env = getenv("CUDAPROF_PM_SAMPLING");
+	pmsampling_requested = pmsampling_env != NULL && *pmsampling_env != '\0' && strcmp(pmsampling_env, "0") != 0 && strcmp(pmsampling_env, "off") != 0 && strcmp(pmsampling_env, "false") != 0;
+	int pmsampling_requested_at_start = pmsampling_requested;
+	pmsampling_cupti_version = runtime_version;
+	uint64_t pm_interval = env_bytes("CUDAPROF_PM_SAMPLING_INTERVAL_US", PMSAMPLE_DEFAULT_INTERVAL_US);
+	if (pm_interval >= 1 && pm_interval <= 1000000ull) pmsampling_interval_us = pm_interval;
+	const char *pm_metrics_env = getenv("CUDAPROF_PM_METRICS");
+	if (pmsampling_requested) {
+		pmsampling_parse_metrics(pm_metrics_env);
+	}
 	/* cuBLASLt calls: gated for the same reason as modules, and not free --
 	   the library formats a line per call. */
 	const char *gemms_env = getenv("CUDAPROF_GEMMS");
@@ -8061,7 +8914,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	arg_total_bytes = env_bytes("CUDAPROF_ARGS_TOTAL_BYTES", arg_total_bytes);
 	metrics_init();
 	int metrics_callbacks = metrics_requested && metrics_reason[0] == '\0';
-	if (metrics_callbacks || range_requested || stop_requested || modules_enabled || pcsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || api_callbacks_requested) {
+	if (metrics_callbacks || range_requested || stop_requested || modules_enabled || pcsampling_requested || pmsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || api_callbacks_requested) {
 		CUptiResult sub = range_subscribed ? CUPTI_SUCCESS : cuptiSubscribe(&range_subscriber, range_callback, NULL);
 		if (sub != CUPTI_SUCCESS) {
 			record_cupti_failure("cuptiSubscribe(profiler API)", sub);
@@ -8069,6 +8922,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (stop_requested) finalize_mode = FINALIZE_UNAVAILABLE;
 			modules_enabled = 0;
 			pcsampling_requested = 0;
+			pmsampling_requested = 0;
 			crash_depth = 0;
 			gemms_requested = 0;
 			if (hw_trace_requested) {
@@ -8213,6 +9067,36 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 					for (size_t i = 0; i < sizeof(pcsampling_trace) / sizeof(pcsampling_trace[0]); i++) {
 						CUptiResult r = cuptiEnableCallback(1, range_subscriber, pcsampling_trace[i].domain, pcsampling_trace[i].cbid);
 						if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(pc sampling retry)", r);
+					}
+				}
+			}
+			if (pmsampling_requested) {
+				CUptiResult cr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED);
+				if (cr != CUPTI_SUCCESS) {
+					record_cupti_failure("cuptiEnableCallback(pm context created)", cr);
+					pmsampling_requested = 0;
+				} else {
+					static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } pmsampling_trace[] = {
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch_ptsz},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000},
+					};
+					for (size_t i = 0; i < sizeof(pmsampling_trace) / sizeof(pmsampling_trace[0]); i++) {
+						CUptiResult r = cuptiEnableCallback(1, range_subscriber, pmsampling_trace[i].domain, pmsampling_trace[i].cbid);
+						if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(pm sampling launch)", r);
 					}
 				}
 			}
@@ -8394,7 +9278,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			}
 			if (stop_requested) finalize_mode = closes_armed > 0 ? FINALIZE_PROFILER_STOP : FINALIZE_UNAVAILABLE;
 			if (is_range_gated()) (void)set_activity_collection(0);
-			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested && !args_enabled && !api_callbacks_enabled) {
+			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && !pmsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested && !args_enabled && !api_callbacks_enabled) {
 				(void)cuptiUnsubscribe(range_subscriber);
 				range_subscribed = 0;
 			}
@@ -8477,7 +9361,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (n > 0 && (size_t)n < sizeof(failure)) (void)write_record(KIND_FAILURE, now_ns(), failure, (size_t)n);
 		}
 	}
-	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"api_record_mode\":\"%s\",\"api_referenced_cbids\":{\"runtime\":%u,\"driver\":%u},\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"nvtx_injection\":\"%s\",\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"finalize_request\":%s,\"flush_interval_ms\":%ld,\"window_ms\":%ld,\"launch_slot_capacity\":%u,\"atfork_guard\":%s,\"buffer_bytes\":%u,\"buffer_count\":%d,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_requested ? "true" : "false", api_record_mode_name(), api_referenced_count[API_RUNTIME], api_referenced_count[API_DRIVER], (api_requested && driver_enabled) ? "true" : "false", (api_requested && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", nvtx_injection_state(), range_gated == RANGE_GATED_GLOBAL ? "cudaProfilerApi:global" : range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", finalize_request_armed ? "true" : "false", flush_interval_ms, window_ms, (unsigned)LAUNCH_SLOTS, atfork_guard ? "true" : "false", (unsigned)BUFFER_BYTES, buffer_count, DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
+	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"api_record_mode\":\"%s\",\"api_referenced_cbids\":{\"runtime\":%u,\"driver\":%u},\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"nvtx_injection\":\"%s\",\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"finalize_request\":%s,\"flush_interval_ms\":%ld,\"window_ms\":%ld,\"launch_slot_capacity\":%u,\"atfork_guard\":%s,\"buffer_bytes\":%u,\"buffer_count\":%d,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"pm_sampling\":\"%s\",\"pm_sampling_interval_us\":%" PRIu64 ",\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_requested ? "true" : "false", api_record_mode_name(), api_referenced_count[API_RUNTIME], api_referenced_count[API_DRIVER], (api_requested && driver_enabled) ? "true" : "false", (api_requested && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", nvtx_injection_state(), range_gated == RANGE_GATED_GLOBAL ? "cudaProfilerApi:global" : range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", finalize_request_armed ? "true" : "false", flush_interval_ms, window_ms, (unsigned)LAUNCH_SLOTS, atfork_guard ? "true" : "false", (unsigned)BUFFER_BYTES, buffer_count, DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, pmsampling_requested ? "requested" : pmsampling_requested_at_start ? "requested_unavailable" : "off", pmsampling_interval_us, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
 	(void)write_record(KIND_BOOTSTRAP, now_ns(), bootstrap, strlen(bootstrap));
 	capability_len = append_memory_capability(capability, sizeof(capability), capability_len);
 	capability_len = append_dependency_capability(capability, sizeof(capability), capability_len);
@@ -8538,6 +9422,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	/* Joined here for the same reason: from this point this thread is the
 	   only one inside CUPTI. */
 	stop_pcsampling_worker();
+	stop_pmsampling_worker();
 	int flush_error = 0;
 	if (callback_registered && (concurrent_enabled || legacy_enabled || memcpy_enabled || memset_enabled || overhead_enabled || graph_trace_enabled || sync_enabled || external_enabled || marker_enabled || runtime_enabled || driver_enabled)) {
 		hw_trace_drain_before_forced_flush();
@@ -8586,6 +9471,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	/* Before the ring is closed: the folded table is written as ordinary
 	   records and needs the drain to still be taking them. */
 	flush_pcsampling();
+	flush_pmsampling();
 	/* The final window, after every callback has left, so its totals are the
 	   finalized record's. */
 	if (window_ms > 0) { stop_window_worker(); emit_window(1); }
@@ -8634,7 +9520,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	char callbacks[512];
 	format_api_callbacks(callbacks, sizeof(callbacks));
 	const char *state = atomic_load(&producer_failed) ? "producer_failure" : (atomic_load(&activity_count) ? "collected" : "initialized_no_activity");
-	int n = snprintf(payload, sizeof(payload), "{\"state\":\"%s\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64 ",\"queue_dropped\":%" PRIu64 ",\"queue_oversize_dropped\":%" PRIu64 ",\"queue_contention_dropped\":%" PRIu64 ",\"queue_capacity_dropped\":%" PRIu64 ",\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"backpressure_waits\":%" PRIu64 ",\"backpressure_nanos\":%" PRIu64 ",\"backpressure_max_nanos\":%" PRIu64 ",\"drain_batches\":%" PRIu64 ",\"drain_max_batch\":%" PRIu64 ",\"drain_write_nanos\":%" PRIu64 ",\"drain_write_max_nanos\":%" PRIu64 ",\"callbacks\":%" PRIu64 ",\"callback_nanos\":%" PRIu64 ",\"callback_max_nanos\":%" PRIu64 ",\"flushes\":%" PRIu64 ",\"flush_nanos\":%" PRIu64 ",\"flush_max_nanos\":%" PRIu64 ",\"by_kind\":{\"activity\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"external\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"failure\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"host\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"module\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pcsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"gemm\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"window\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_calls\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"args\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"diag\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_callback\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "}},\"api_calls\":{\"mode\":\"%s\",\"runtime\":%" PRIu64 ",\"driver\":%" PRIu64 "},\"launch_slots\":{\"capacity\":%u,\"launches\":%" PRIu64 ",\"hits\":%" PRIu64 ",\"overwritten\":%" PRIu64 ",\"unfilled\":%" PRIu64 ",\"exit_misses\":%" PRIu64 "},\"windows\":%" PRIu64 ",\"modules_written\":%u,\"modules_omitted\":%u,\"module_bytes\":%" PRIu64 ",\"module_seen_max\":%u,\"modules_unchecked\":%u,\"module_resolution\":%s,\"buffer_pool\":%s,\"args\":%s,\"diag\":%s,\"api_callbacks\":%s,\"host_samples\":%" PRIu64 ",\"host_sample_records\":%" PRIu64 ",\"gemm_calls\":%" PRIu64 ",\"gemm_launches\":%" PRIu64 ",\"gemm_oversize\":%" PRIu64 ",\"gemm_library\":\"%s\"%s%s}", state, finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count), atomic_load(&native_dropped_count), atomic_load(&queue_dropped_count), atomic_load(&queue_oversize_dropped), atomic_load(&queue_contention_dropped), atomic_load(&queue_capacity_dropped), atomic_load(&offered_count), atomic_load(&drain_records), atomic_load(&queue_backpressure_waits), atomic_load(&queue_backpressure_nanos), atomic_load(&queue_backpressure_max_nanos), atomic_load(&drain_batches), atomic_load(&drain_max_batch), atomic_load(&drain_write_nanos), atomic_load(&drain_write_max_nanos), atomic_load(&callback_count), atomic_load(&callback_total_nanos), atomic_load(&callback_max_nanos), atomic_load(&flush_count), atomic_load(&flush_total_nanos), atomic_load(&flush_max_nanos),
+	int n = snprintf(payload, sizeof(payload), "{\"state\":\"%s\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64 ",\"queue_dropped\":%" PRIu64 ",\"queue_oversize_dropped\":%" PRIu64 ",\"queue_contention_dropped\":%" PRIu64 ",\"queue_capacity_dropped\":%" PRIu64 ",\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"backpressure_waits\":%" PRIu64 ",\"backpressure_nanos\":%" PRIu64 ",\"backpressure_max_nanos\":%" PRIu64 ",\"drain_batches\":%" PRIu64 ",\"drain_max_batch\":%" PRIu64 ",\"drain_write_nanos\":%" PRIu64 ",\"drain_write_max_nanos\":%" PRIu64 ",\"callbacks\":%" PRIu64 ",\"callback_nanos\":%" PRIu64 ",\"callback_max_nanos\":%" PRIu64 ",\"flushes\":%" PRIu64 ",\"flush_nanos\":%" PRIu64 ",\"flush_max_nanos\":%" PRIu64 ",\"by_kind\":{\"activity\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"external\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"failure\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"host\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"module\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pcsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"gemm\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"window\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_calls\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"args\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"diag\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_callback\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pmsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "}},\"api_calls\":{\"mode\":\"%s\",\"runtime\":%" PRIu64 ",\"driver\":%" PRIu64 "},\"launch_slots\":{\"capacity\":%u,\"launches\":%" PRIu64 ",\"hits\":%" PRIu64 ",\"overwritten\":%" PRIu64 ",\"unfilled\":%" PRIu64 ",\"exit_misses\":%" PRIu64 "},\"windows\":%" PRIu64 ",\"modules_written\":%u,\"modules_omitted\":%u,\"module_bytes\":%" PRIu64 ",\"module_seen_max\":%u,\"modules_unchecked\":%u,\"module_resolution\":%s,\"buffer_pool\":%s,\"args\":%s,\"diag\":%s,\"api_callbacks\":%s,\"host_samples\":%" PRIu64 ",\"host_sample_records\":%" PRIu64 ",\"gemm_calls\":%" PRIu64 ",\"gemm_launches\":%" PRIu64 ",\"gemm_oversize\":%" PRIu64 ",\"gemm_library\":\"%s\"%s%s}", state, finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count), atomic_load(&native_dropped_count), atomic_load(&queue_dropped_count), atomic_load(&queue_oversize_dropped), atomic_load(&queue_contention_dropped), atomic_load(&queue_capacity_dropped), atomic_load(&offered_count), atomic_load(&drain_records), atomic_load(&queue_backpressure_waits), atomic_load(&queue_backpressure_nanos), atomic_load(&queue_backpressure_max_nanos), atomic_load(&drain_batches), atomic_load(&drain_max_batch), atomic_load(&drain_write_nanos), atomic_load(&drain_write_max_nanos), atomic_load(&callback_count), atomic_load(&callback_total_nanos), atomic_load(&callback_max_nanos), atomic_load(&flush_count), atomic_load(&flush_total_nanos), atomic_load(&flush_max_nanos),
 		atomic_load(&offered_by_kind[KIND_ACTIVITY]), atomic_load(&retained_by_kind[KIND_ACTIVITY]), atomic_load(&dropped_by_kind[KIND_ACTIVITY]),
 		atomic_load(&offered_by_kind[KIND_API]), atomic_load(&retained_by_kind[KIND_API]), atomic_load(&dropped_by_kind[KIND_API]),
 		atomic_load(&offered_by_kind[KIND_EXTERNAL]), atomic_load(&retained_by_kind[KIND_EXTERNAL]), atomic_load(&dropped_by_kind[KIND_EXTERNAL]),
@@ -8648,6 +9534,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		atomic_load(&offered_by_kind[KIND_ARGS]), atomic_load(&retained_by_kind[KIND_ARGS]), atomic_load(&dropped_by_kind[KIND_ARGS]),
 		atomic_load(&offered_by_kind[KIND_DIAG]), atomic_load(&retained_by_kind[KIND_DIAG]), atomic_load(&dropped_by_kind[KIND_DIAG]),
 		atomic_load(&offered_by_kind[KIND_API_CALLBACK]), atomic_load(&retained_by_kind[KIND_API_CALLBACK]), atomic_load(&dropped_by_kind[KIND_API_CALLBACK]),
+		atomic_load(&offered_by_kind[KIND_PMSAMPLE]), atomic_load(&retained_by_kind[KIND_PMSAMPLE]), atomic_load(&dropped_by_kind[KIND_PMSAMPLE]),
 		api_record_mode_name(), atomic_load(&api_unreferenced[API_RUNTIME]), atomic_load(&api_unreferenced[API_DRIVER]),
 		(unsigned)LAUNCH_SLOTS, atomic_load(&launch_slot_launches), atomic_load(&launch_slot_hits), atomic_load(&launch_slot_overwritten),
 		atomic_load(&launch_slot_unfilled), atomic_load(&launch_slot_exit_misses), window_seq,

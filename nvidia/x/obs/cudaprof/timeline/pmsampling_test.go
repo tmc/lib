@@ -1,0 +1,142 @@
+package timeline_test
+
+import (
+	"math"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/internal/obsjournaltest"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+)
+
+func TestDecodePMSamplingTimelineAlignment(t *testing.T) {
+	b := obsjournaltest.NewWithCapability(map[string]any{
+		"kind":                    "capability",
+		"activity":                true,
+		"clocks_unified":          true,
+		"pm_sampling":             "requested",
+		"pm_sampling_interval_us": 1000,
+	})
+	// Device activity window: [1000, 3000].
+	b.Named("kernel", "gemm_bf16", 1000, 2000, 1)
+	b.Named("kernel", "allreduce_nvlink", 2000, 3000, 2)
+	// One sample before window (excluded from aligned window), two overlapping, one after.
+	b.Append(wire.KindPMSample, map[string]any{
+		"kind": "pmsample", "device": 0, "start": 100, "end": 500,
+		"metrics": map[string]float64{
+			"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             5.0,
+			"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": 0.0,
+			"nvlrx__bytes.sum.per_second":                                     0.0,
+			"nvltx__bytes.sum.per_second":                                     0.0,
+		},
+	})
+	b.Append(wire.KindPMSample, map[string]any{
+		"kind": "pmsample", "device": 0, "start": 1000, "end": 2000,
+		"metrics": map[string]float64{
+			"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             80.0,
+			"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": 60.0,
+			"nvlrx__bytes.sum.per_second":                                     10e9,
+			"nvltx__bytes.sum.per_second":                                     20e9,
+		},
+	})
+	b.Append(wire.KindPMSample, map[string]any{
+		"kind": "pmsample", "device": 0, "start": 2000, "end": 3000,
+		"metrics": map[string]float64{
+			"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             40.0,
+			"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": 20.0,
+			"nvlrx__bytes.sum.per_second":                                     30e9,
+			"nvltx__bytes.sum.per_second":                                     40e9,
+		},
+	})
+	b.Append(wire.KindPMSample, map[string]any{
+		"kind": "pmsample", "device": 0, "start": 5000, "end": 6000,
+		"metrics": map[string]float64{
+			"sm__cycles_active.avg.pct_of_peak_sustained_elapsed": 1.0,
+		},
+	})
+	b.Append(wire.KindPMSample, map[string]any{
+		"kind":             "pmsampling",
+		"requested":        true,
+		"active":           true,
+		"interval_us":      1000,
+		"samples":          4,
+		"written":          4,
+		"dropped":          0,
+		"overflows":        0,
+		"decode_calls":     2,
+		"decode_nanos":     350000,
+		"collection_nanos": 6000000,
+		"metrics":          timeline.DefaultPMMetrics,
+		"error":            "",
+	})
+
+	cap := obsjournaltest.Capture(map[string][]byte{"capture.journal": b.Finalize()}, obsjournaltest.CompleteStatus())
+	journals, err := timeline.Journals(cap)
+	if err != nil {
+		t.Fatalf("timeline.Journals: %v", err)
+	}
+	rec, err := timeline.Decode(journals, timeline.MaxRecords, 16<<20)
+	if err != nil {
+		t.Fatalf("timeline.Decode: %v", err)
+	}
+	if len(rec.PMSamples) != 4 {
+		t.Fatalf("len(PMSamples) = %d, want 4", len(rec.PMSamples))
+	}
+	sum := rec.PMSamplingSummary()
+	if sum == nil {
+		t.Fatal("PMSamplingSummary = nil, want non-nil")
+	}
+	if sum.Samples != 4 || sum.AlignedSamples != 2 {
+		t.Fatalf("Samples/AlignedSamples = %d/%d, want 4/2", sum.Samples, sum.AlignedSamples)
+	}
+	if sum.WindowStart != 1000 || sum.WindowEnd != 3000 {
+		t.Fatalf("Window = [%d,%d], want [1000,3000]", sum.WindowStart, sum.WindowEnd)
+	}
+	if sum.SMActivePct == nil || math.Abs(sum.SMActivePct.Mean-60.0) > 1e-6 {
+		t.Fatalf("SMActivePct = %+v, want mean 60.0", sum.SMActivePct)
+	}
+	if sum.TensorPipePct == nil || math.Abs(sum.TensorPipePct.Mean-40.0) > 1e-6 {
+		t.Fatalf("TensorPipePct = %+v, want mean 40.0", sum.TensorPipePct)
+	}
+	if sum.NVLinkThroughputGBps == nil || math.Abs(*sum.NVLinkThroughputGBps-50.0) > 1e-6 {
+		t.Fatalf("NVLinkThroughputGBps = %v, want 50.0 (RX mean 20 GB/s + TX mean 30 GB/s)", sum.NVLinkThroughputGBps)
+	}
+	if sum.Overhead == nil || !sum.Overhead.Active || sum.Overhead.DecodeNanos != 350000 || sum.Overhead.CollectionNanos != 6000000 {
+		t.Fatalf("Overhead = %+v, want active with decode/collection nanos", sum.Overhead)
+	}
+}
+
+func TestMergePMSamplingOverhead(t *testing.T) {
+	a := &timeline.PMSamplingOverhead{
+		Requested:       true,
+		Active:          true,
+		IntervalUS:      500,
+		Samples:         10,
+		Written:         9,
+		Dropped:         1,
+		Overflows:       0,
+		DecodeCalls:     2,
+		DecodeNanos:     1000,
+		CollectionNanos: 5000,
+		Metrics:         []string{"sm__cycles_active.avg.pct_of_peak_sustained_elapsed"},
+	}
+	b := &timeline.PMSamplingOverhead{
+		Requested:       true,
+		Active:          true,
+		IntervalUS:      500,
+		Samples:         15,
+		Written:         15,
+		Dropped:         0,
+		Overflows:       1,
+		DecodeCalls:     3,
+		DecodeNanos:     2500,
+		CollectionNanos: 8000,
+	}
+	merged := timeline.MergePMSamplingOverhead(a, b)
+	if merged.Samples != 25 || merged.Written != 24 || merged.Dropped != 1 || merged.Overflows != 1 {
+		t.Fatalf("merged counts = %+v", merged)
+	}
+	if merged.DecodeCalls != 5 || merged.DecodeNanos != 3500 || merged.CollectionNanos != 8000 {
+		t.Fatalf("merged timings = %+v", merged)
+	}
+}

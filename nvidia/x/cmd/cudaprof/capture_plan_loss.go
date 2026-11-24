@@ -28,7 +28,7 @@ func (l captureLoss) activityLoss(activity uint64) (offered, dropped uint64, kno
 	// diagnostics, api_callback with all-API callbacks. All pass through the same ring and so belong in
 	// the sums; a kind outside both lists is one this reader cannot place.
 	kinds := []string{"activity", "api", "external", "failure", "host", "module", "pcsample", "gemm"}
-	later := []string{"window", "api_calls", "args", "diag", "api_callback"}
+	later := []string{"window", "api_calls", "args", "diag", "api_callback", "pmsample"}
 	for name := range *l.byKind {
 		if !slices.Contains(kinds, name) && !slices.Contains(later, name) {
 			return 0, 0, false, nil

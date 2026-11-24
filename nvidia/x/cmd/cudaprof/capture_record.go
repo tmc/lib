@@ -1347,6 +1347,15 @@ Options:
                                 or CUPTI falls back to semaphore tracing, the capture is
                                 marked run_completeness: "partial" (outcome partial-hw-trace)
                                 and fails unless --allow-incomplete is set
+  --pm-sampling[=false]         enable periodic CUPTI PM sampling (cuptiPmSamplingEnable;
+                                sets CUDAPROF_PM_SAMPLING=1). Off by default for zero
+                                overhead. Collects timeline-aligned SM active, tensor pipe,
+                                and NVLink throughput metrics plus collector overhead stats
+  --pm-sampling-interval-us <N> PM sampling period in microseconds (1 to 1000000, default
+                                1000; sets CUDAPROF_PM_SAMPLING_INTERVAL_US, implies
+                                --pm-sampling)
+  --pm-metrics <list>           comma-separated CUPTI PM sampling metric names (sets
+                                CUDAPROF_PM_METRICS, implies --pm-sampling)
   --capture-range <mode>        %[4]s (default) or %[5]s, which collects only between
                                 the target's own cuProfilerStart and cuProfilerStop
                                 (driver.ProfilerStart/ProfilerStop in Go); sets

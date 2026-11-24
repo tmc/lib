@@ -25,6 +25,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/capturefiles"
 
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
@@ -363,6 +364,18 @@ type captureOptions struct {
 	// PCSamplingPeriod is the agent's sampling period exponent, 5 to 31. Zero
 	// leaves the agent's own default.
 	PCSamplingPeriod int
+	// PMSampling enables periodic hardware performance monitor sampling via
+	// CUPTI PM Sampling (cuptiPmSamplingEnable). Off by default so zero
+	// overhead is paid when not requested.
+	PMSampling    bool
+	pmSamplingSet bool
+	// PMSamplingIntervalUS sets the PM sampling interval in microseconds
+	// (exported as CUDAPROF_PM_SAMPLING_INTERVAL_US, default 1000 us).
+	PMSamplingIntervalUS uint64
+	// PMMetrics overrides the comma-separated PM sampling metric list
+	// (exported as CUDAPROF_PM_METRICS; defaults to SM active, tensor pipe,
+	// and NVLink RX/TX throughput).
+	PMMetrics string
 	// CrashTrace is how many of the target's last CUDA API callbacks the
 	// agent writes to standard error if the target dies of a fault, exported
 	// as CUDAPROF_CRASH_TRACE. Zero leaves the agent's default, off.
@@ -742,6 +755,10 @@ type captureResult struct {
 	// itself saw. They are absent unless the capture asked for sampling.
 	PCSamples  []capturePCSample  `json:"pc_samples,omitempty"`
 	PCSampling *capturePCSampling `json:"pc_sampling,omitempty"`
+	// PMSampling reports timeline-aligned periodic hardware PM sampling
+	// summaries (SM active, tensor pipe, NVLink throughput) and collector
+	// overhead stats when --pm-sampling was requested.
+	PMSampling *timeline.PMSamplingSummary `json:"pm_sampling,omitempty"`
 	// HWTrace reports the outcome of --hw-trace (CUPTI Hardware Event System
 	// kernel timestamp tracing) when requested.
 	HWTrace *HWTraceSummary `json:"hw_trace,omitempty"`
@@ -991,6 +1008,36 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.PCSampling = v
+		case "--pm-sampling", "-pm-sampling":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.PMSampling, o.pmSamplingSet = v, true
+		case "--pm-sampling-interval-us", "-pm-sampling-interval-us":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil || n < 1 || n > 1000000 {
+				return o, fmt.Errorf("invalid %s %q (1 to 1000000)", name, v)
+			}
+			o.PMSamplingIntervalUS = n
+			o.PMSampling, o.pmSamplingSet = true, true
+		case "--pm-metrics", "-pm-metrics":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			v = strings.TrimSpace(v)
+			if v == "" {
+				return o, fmt.Errorf("invalid %s: metric list is empty", name)
+			}
+			o.PMMetrics = v
+			o.PMSampling, o.pmSamplingSet = true, true
 		case "--host-sample-hz", "-host-sample-hz":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1749,6 +1796,16 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	if o.PCSampling {
 		env = setCaptureEnv(env, "CUDAPROF_PCSAMPLING", "1")
 	}
+	if o.PMSampling {
+		env = setCaptureEnv(env, "CUDAPROF_PM_SAMPLING", "1")
+		if o.PMMetrics != "" {
+			env = setCaptureEnv(env, "CUDAPROF_PM_METRICS", o.PMMetrics)
+		} else {
+			env = setCaptureEnv(env, "CUDAPROF_PM_METRICS", strings.Join(timeline.DefaultPMMetrics, ","))
+		}
+	} else if o.pmSamplingSet {
+		env = setCaptureEnv(env, "CUDAPROF_PM_SAMPLING", "0")
+	}
 	if o.hostSampleSet {
 		env = setCaptureEnv(env, "CUDAPROF_HOST_SAMPLE", strconv.Itoa(o.HostSampleHz))
 	}
@@ -1850,6 +1907,8 @@ func captureKnobSources(o captureOptions) map[string]string {
 		"CUDAPROF_FINALIZE_REQUEST": o.finalizeArmed(),
 		"CUDAPROF_GRAPH_TRACE":      o.GraphTrace != "",
 		"CUDAPROF_PCSAMPLING":       o.PCSampling,
+		"CUDAPROF_PM_SAMPLING":      o.pmSamplingSet,
+		"CUDAPROF_PM_METRICS":       o.PMSampling,
 		"CUDAPROF_HOST_SAMPLE":      o.hostSampleSet,
 		"CUDAPROF_CRASH_TRACE":      o.CrashTrace > 0,
 		"CUDAPROF_GEMMS":            o.GEMMs,
@@ -1879,6 +1938,9 @@ func captureBudgetFlags(o captureOptions) map[string]string {
 	}
 	if o.PCSampling && o.PCSamplingPeriod > 0 {
 		flags["CUDAPROF_PCSAMPLING_PERIOD"] = strconv.Itoa(o.PCSamplingPeriod)
+	}
+	if o.PMSampling && o.PMSamplingIntervalUS > 0 {
+		flags["CUDAPROF_PM_SAMPLING_INTERVAL_US"] = strconv.FormatUint(o.PMSamplingIntervalUS, 10)
 	}
 	return flags
 }

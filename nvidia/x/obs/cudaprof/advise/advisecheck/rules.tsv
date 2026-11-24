@@ -48,6 +48,7 @@ op-base	1	base	bound	cost	base capture; target capture (decode-step op table)	de
 op-prefill-base	1	base	bound	cost	base capture; target capture (prefill op table)	token grids within 2x[U] advise_base.go:271; delta>=0.10 ms/step[U] advise_base.go:282	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 opaque-duty	1	integrity	flag	read-first	activity timeline (graph replay envelopes)	deviceIdleCriticalPct=50[R] duty.go:365	NOT_PLANTABLE: capture-mode control (graph replay), section 3.3.3
 opaque-graph-replays	1	integrity	flag	context	multi-rank activity timelines (graph replay envelopes)	-	NOT_PLANTABLE: capture-mode control (graph replay)
+pm-sampling-summary	1	timeline	flag	context	periodic CUPTI PM samples (wire.KindPMSample)	-	NOT_PLANTABLE: requires opt-in --pm-sampling hardware counter records
 ptx-arch	1	static	flag	read-first	PTX	module target below instruction minimum `!architectureCompatible(target, req)`[R] analyze.go:338	NOT_PLANTABLE: module cannot run on the target; integrity check
 ptx-mad-wide	1	static	flag	context	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:368; 2 rows per kernel[U] analyze.go:427	UNPLANTED: static PTX pattern read only without SASS
 ptx-scalar-load	2	static	flag	cost	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:368; 3 rows then a summary[U] analyze.go:389	UNPLANTED: static PTX pattern read only without SASS

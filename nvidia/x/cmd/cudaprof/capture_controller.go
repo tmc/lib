@@ -417,6 +417,8 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	var workerAPICallbacks *captureAPICallbacks
 	var workerPCSamples []capturePCSample
 	var workerPCSampling *capturePCSampling
+	var workerPMSamples []timeline.PMSample
+	var workerPMSampling *timeline.PMSamplingOverhead
 	var workerHWTrace *HWTraceSummary
 	workers := make([]captureWorker, 0)
 	var targetHandshakeSeen bool
@@ -519,6 +521,8 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 						}
 						workerPCSamples = append(workerPCSamples, metrics.pcSamples...)
 						workerPCSampling = mergePCSampling(workerPCSampling, metrics.pcSampling)
+						workerPMSamples = append(workerPMSamples, metrics.pmSamples...)
+						workerPMSampling = timeline.MergePMSamplingOverhead(workerPMSampling, metrics.pmSampling)
 						workerHWTrace = mergeHWTrace(workerHWTrace, metrics.hwTrace)
 						workerDropped += records.Dropped
 						workerRecords += records.Records
@@ -681,6 +685,14 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		result.PCSamples = foldPCSamples(append(result.PCSamples, workerPCSamples...))
 		result.PCSampling = mergePCSampling(result.PCSampling, workerPCSampling)
 		result.HWTrace = mergeHWTrace(result.HWTrace, workerHWTrace)
+		if len(workerPMSamples) > 0 || workerPMSampling != nil {
+			allPMSamples := append([]timeline.PMSample(nil), selectedMetrics.pmSamples...)
+			allPMSamples = append(allPMSamples, workerPMSamples...)
+			mergedOverhead := timeline.MergePMSamplingOverhead(selectedMetrics.pmSampling, workerPMSampling)
+			allActs := append([]captureActivity(nil), result.Activities...)
+			allActs = append(allActs, workerActivities...)
+			result.PMSampling = summarizeCapturePMSampling(allPMSamples, allActs, mergedOverhead)
+		}
 		if dedup := uint32(rawPCSamples - len(result.PCSamples)); dedup > 0 && result.PCSampling != nil && result.PCSampling.Written == result.PCSampling.Distinct {
 			if result.PCSampling.Distinct >= dedup {
 				result.PCSampling.Distinct -= dedup
@@ -832,6 +844,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	result.Args = selectedMetrics.args
 	result.APICallbacks = selectedMetrics.apiCallbacks
 	result.PCSamples, result.PCSampling = selectedMetrics.pcSamples, selectedMetrics.pcSampling
+	result.PMSampling = summarizeCapturePMSampling(selectedMetrics.pmSamples, selectedActivities, selectedMetrics.pmSampling)
 	result.HWTrace = selectedMetrics.hwTrace
 	result.RecordLoss = selectedMetrics.loss.orNil()
 	result.ActivityNanos, result.CopyBytes, result.Activities = selectedMetrics.duration, selectedMetrics.copyBytes, selectedActivities
@@ -944,6 +957,24 @@ func mergePCSampling(dst, src *capturePCSampling) *capturePCSampling {
 
 func isNoCUDAHWTraceFallback(reason string) bool {
 	return strings.Contains(reason, "CU_INIT_FINISHED callback never fired")
+}
+
+func summarizeCapturePMSampling(samples []timeline.PMSample, activities []captureActivity, overhead *timeline.PMSamplingOverhead) *timeline.PMSamplingSummary {
+	if len(samples) == 0 && overhead == nil {
+		return nil
+	}
+	tlActs := make([]timeline.Activity, 0, len(activities))
+	for _, a := range activities {
+		if a.Start == 0 || a.End < a.Start || a.End > math.MaxInt64 {
+			continue
+		}
+		tlActs = append(tlActs, timeline.Activity{
+			Device: a.Device,
+			Start:  int64(a.Start),
+			End:    int64(a.End),
+		})
+	}
+	return timeline.SummarizePMSampling(samples, tlActs, overhead)
 }
 
 func mergeHWTrace(dst, src *HWTraceSummary) *HWTraceSummary {
@@ -1166,6 +1197,8 @@ type journalMetrics struct {
 	moduleJoin                                 *captureModuleJoin
 	pcSamples                                  []capturePCSample
 	pcSampling                                 *capturePCSampling
+	pmSamples                                  []timeline.PMSample
+	pmSampling                                 *timeline.PMSamplingOverhead
 	hwTrace                                    *HWTraceSummary
 	apiCallSets                                apiCallSets
 	apiCalls                                   *captureAPICalls
@@ -1898,6 +1931,40 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				metrics.pcSampling.normalize()
 			default:
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped PC sample record")
+			}
+		case wire.KindPMSample:
+			if terminal || !state.bootstrap {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("out-of-order PM sample record")
+			}
+			switch payload.Kind {
+			case "pmsample":
+				var sample struct {
+					Device  uint32             `json:"device"`
+					Start   uint64             `json:"start"`
+					End     uint64             `json:"end"`
+					Metrics map[string]float64 `json:"metrics"`
+				}
+				if err := json.Unmarshal(record.Payload, &sample); err != nil {
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, fmt.Errorf("decode PM sample record: %w", err)
+				}
+				if sample.End < sample.Start || sample.End > math.MaxInt64 {
+					continue
+				}
+				metrics.pmSamples = append(metrics.pmSamples, timeline.PMSample{
+					Sequence: record.Sequence,
+					Device:   sample.Device,
+					Start:    int64(sample.Start),
+					End:      int64(sample.End),
+					Metrics:  sample.Metrics,
+				})
+			case "pmsampling":
+				var ov timeline.PMSamplingOverhead
+				if err := json.Unmarshal(record.Payload, &ov); err != nil {
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, fmt.Errorf("decode PM sampling summary: %w", err)
+				}
+				metrics.pmSampling = timeline.MergePMSamplingOverhead(metrics.pmSampling, &ov)
+			default:
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped PM sample record")
 			}
 		case wire.KindFinalized:
 			if terminal || !state.bootstrap || !state.capability {
