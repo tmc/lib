@@ -148,6 +148,12 @@ type GraphAnalysisOptions struct {
 	// matches VisitAnchor.
 	VisitAnchor *regexp.Regexp
 
+	// VisitAnchors, when non-empty, provides an ordered list of fallback
+	// anchor regular expressions. For each graph, the first regex matching at
+	// least 2 visits in a replay (or >= 1 when a single regex is supplied) is
+	// selected. Takes precedence over VisitAnchor when non-empty.
+	VisitAnchors []*regexp.Regexp
+
 	// LoopRange, when non-nil and valid (with VisitAnchor set), groups layer
 	// visits into Prefix, Pass 1..N, and Suffix sections and computes
 	// pass-over-pass speedups.
@@ -1349,8 +1355,12 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 				totalNanos int64
 			}),
 		}
-		if opts.VisitAnchor != nil {
-			g.loopAcc = newLoopPassAccumulator(opts.VisitAnchor, opts.LoopRange)
+		anchors := opts.VisitAnchors
+		if len(anchors) == 0 && opts.VisitAnchor != nil {
+			anchors = []*regexp.Regexp{opts.VisitAnchor}
+		}
+		if len(anchors) > 0 {
+			g.loopAcc = newLoopPassAccumulator(anchors, opts.LoopRange)
 		}
 		byGraph[graphID] = g
 		return g

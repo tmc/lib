@@ -2293,6 +2293,8 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 			}
 		}
 	}
+	hb := startFinalizeHeartbeat(log, "draining child workers")
+	defer hb.stop()
 	waitForChildWorkers(dir, session, cmd.Process.Pid, targetTermBySIGTERM, o.DrainTimeout)
 	selection.commands, selection.first, result.FinalizeRequest = watch.stop()
 	selection.schedstats = watch.schedstats()
@@ -2300,11 +2302,13 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	if globalRange != nil {
 		globalPhases = globalRange.stop()
 	}
+	hb.setStage("reading journals")
 	observe := observeOptions{agentSearched: o.agentSearched, injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer, selection: selection, globalRange: globalRangeMode, globalPhases: globalPhases}
 	if goExit {
 		observe.goTarget = result.Target.Executable
 	}
 	result = observeCaptureSession(result, dir, session, observe)
+	hb.stop()
 	result.Activities = result.Metrics.collect(result.Activities)
 	if isolationObserver != nil {
 		isolationObserver.finish(&result)
@@ -2439,6 +2443,101 @@ func childProcessAlive(pid int) bool {
 		}
 	}
 	return true
+}
+
+// finalizeHeartbeatInterval controls how often finalize progress heartbeats
+// are written to stderr during long journal-read and pprof-write stages.
+var finalizeHeartbeatInterval = 5 * time.Second
+
+// finalizeHeartbeat periodically logs capture finalization progress to stderr
+// so long journal reads or multi-hundred-MB pprof writes do not look hung to
+// supervisors. Fast captures that finish before the first tick emit nothing.
+type finalizeHeartbeat struct {
+	w       io.Writer
+	started time.Time
+	stopCh  chan struct{}
+	doneCh  chan struct{}
+
+	mu      sync.Mutex
+	stage   string
+	emitted bool
+	stopped bool
+}
+
+func startFinalizeHeartbeat(w io.Writer, initialStage string) *finalizeHeartbeat {
+	interval := finalizeHeartbeatInterval
+	if w == nil || interval <= 0 {
+		return nil
+	}
+	h := &finalizeHeartbeat{
+		w:       w,
+		started: time.Now(),
+		stopCh:  make(chan struct{}),
+		doneCh:  make(chan struct{}),
+		stage:   initialStage,
+	}
+	go h.run(interval)
+	return h
+}
+
+func (h *finalizeHeartbeat) run(interval time.Duration) {
+	defer close(h.doneCh)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-h.stopCh:
+			return
+		case <-tick.C:
+			h.mu.Lock()
+			if !h.stopped {
+				h.emitLocked()
+			}
+			h.mu.Unlock()
+		}
+	}
+}
+
+func (h *finalizeHeartbeat) setStage(stage string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopped || stage == h.stage {
+		return
+	}
+	h.stage = stage
+	if h.emitted {
+		h.emitLocked()
+	}
+}
+
+func (h *finalizeHeartbeat) emitLocked() {
+	elapsed := time.Since(h.started)
+	var dur string
+	if elapsed >= time.Second {
+		dur = fmt.Sprintf("%.0fs", elapsed.Seconds())
+	} else {
+		dur = fmt.Sprintf("%dms", elapsed.Milliseconds())
+	}
+	fmt.Fprintf(h.w, "cudaprof: finalize: %s (%s)\n", h.stage, dur)
+	h.emitted = true
+}
+
+func (h *finalizeHeartbeat) stop() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.stopped {
+		h.mu.Unlock()
+		return
+	}
+	h.stopped = true
+	close(h.stopCh)
+	h.mu.Unlock()
+	<-h.doneCh
 }
 
 // excludeKernels drops the kernels named by --exclude from this capture's

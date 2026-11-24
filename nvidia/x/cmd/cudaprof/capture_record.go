@@ -124,7 +124,7 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	result.recordLimits(maxJournalRecords, budget)
 	result.keepScratch = opts.KeepScratch
 	if opts.Output != "" {
-		omitted, err := writeCapture(opts.Output, result, budget)
+		omitted, err := writeCaptureWithProgress(opts.Output, result, budget, stderr)
 		if err != nil {
 			// The session directories now hold the only copy of what the
 			// target recorded.
@@ -925,6 +925,12 @@ func labelExternalCorrelation(p *profile.Profile, session string, targetPID uint
 var writeCaptureLimits = obs_cudaprof.WriteLimits
 
 func writeCapture(path string, result captureResult, budget captureArtifactBudget) ([]captureOmittedFile, error) {
+	return writeCaptureWithProgress(path, result, budget, nil)
+}
+
+func writeCaptureWithProgress(path string, result captureResult, budget captureArtifactBudget, progress io.Writer) ([]captureOmittedFile, error) {
+	hb := startFinalizeHeartbeat(progress, "preparing attachments")
+	defer hb.stop()
 	// pprof sample values are signed int64. Keep the native uint64 in the
 	// status/journal, but refuse to publish a misleading zero when the ordinary
 	// projection cannot represent it.
@@ -1055,16 +1061,21 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		omitted = append(omitted, omitAttachment(kept[largest], fmt.Sprintf("exceeds capture total budget of %d bytes", budget.TotalBytes)))
 		kept = append(kept[:largest], kept[largest+1:]...)
 	}
+	hb.setStage("reading attachments")
 	attachments := make(map[string][]byte, len(kept))
+	var payloadBytes int64
 	for _, a := range kept {
 		if a.data != nil {
 			attachments[a.name] = a.data
+			payloadBytes += int64(len(a.data))
 			continue
 		}
 		if data, err := os.ReadFile(a.path); err == nil {
 			attachments[a.name] = data
+			payloadBytes += int64(len(data))
 		}
 	}
+	payloadBytes += int64(len(metadata)) + int64(len(provData))
 	// The budget governs attachments. The status and provenance are written
 	// whatever their size, as the selection above already assumes, so the
 	// writer's limits are raised to admit them; otherwise a budget smaller
@@ -1073,6 +1084,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		FileBytes:  max(budget.FileBytes, int64(len(metadata)), int64(len(provData))),
 		TotalBytes: max(budget.TotalBytes, int64(len(metadata))+int64(len(provData))),
 	}
+	hb.setStage("building pprof")
 	p, sampleRecords := obs_cudaprof.BuildActivityProfileIndex(result.Session, uint64(result.TargetPID), result.Activities, result.APIRecords)
 	var err error
 	c := &obs_cudaprof.Capture{
@@ -1218,6 +1230,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	if result.planBudget != nil {
 		output = &capturePlanOutputWriter{writer: tmp, remaining: int64(result.planBudget.MaxBytes)}
 	}
+	hb.setStage(fmt.Sprintf("writing pprof (%s)", formatByteSize(payloadBytes)))
 	if err := writeCaptureLimits(output, c, limits); err != nil {
 		_ = tmp.Close()
 		return nil, err

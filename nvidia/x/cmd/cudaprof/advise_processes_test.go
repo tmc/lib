@@ -12,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // tpCapture is one capture of a launcher, which runs no CUDA, and four
@@ -370,5 +371,107 @@ func TestAdviseProcessesWindowCadence(t *testing.T) {
 	}
 	if f := cadenceFinding("all", repAll); !strings.Contains(f, "submitted 11 launches") && !strings.Contains(f, "Systemic host launch overhead") {
 		t.Errorf("all cadence finding = %q, want 11 launches or systemic overhead", f)
+	}
+}
+
+// TestAdviseProcessesIKETSidecarRouting checks that cudaprof advise -per-process
+// routes top-level per-PID IKET sidecars (iket-pid-<pid>.iket.json and .cprf)
+// to each split rank capture so analyzeMultiRankIKET joins them and emits the
+// iket-collective-spin finding (including under -window).
+func TestAdviseProcessesIKETSidecarRouting(t *testing.T) {
+	cap := tpCapture(sglangCommands())
+	for rank := uint64(0); rank < 4; rank++ {
+		pid := 20 + rank
+		// Earlier-arriving ranks spin longer; TP2 (straggler) spins least.
+		spinNs := uint64(45_000)
+		if rank == 2 {
+			spinNs = 5_000
+		}
+		transferNs := uint64(30_000)
+		var launches []iket.Launch
+		for step := uint64(0); step < 5; step++ {
+			base := 1_000_000 + step*1_000_000
+			launches = append(launches, iket.Launch{
+				KernelName: "all_reduce_1shot_push_kernel",
+				GridDimX:   1,
+				GridDimY:   1,
+				GridDimZ:   1,
+				BlockDimX:  32,
+				BlockDimY:  1,
+				BlockDimZ:  1,
+				Ranges: []iket.Range{
+					{WarpLocIdxs: []int{0}, StartTs: base, EndTs: base + spinNs, RangeNameIdx: 0},
+					{WarpLocIdxs: []int{0}, StartTs: base + spinNs, EndTs: base + spinNs + transferNs, RangeNameIdx: 1},
+				},
+				Markers: []iket.Marker{},
+				WarpLifetimes: []iket.WarpLifetime{
+					{LocIdx: 0, StartTs: base, EndTs: base + spinNs + transferNs},
+				},
+			})
+		}
+		tr := &iket.Trace{
+			StringTable:   []string{"peer_spin_wait", "nvlink_transfer"},
+			LocationTable: []iket.Location{{SMID: 0, CTAID: [3]int{0, 0, 0}, WarpID: 0}},
+			Launches:      launches,
+		}
+		traceJSON, err := json.Marshal(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cap.Files[fmt.Sprintf("iket-pid-%d.iket.json", pid)] = traceJSON
+		// Also attach a per-PID .cprf binary sidecar to verify it is routed cleanly too.
+		cap.Files[fmt.Sprintf("iket-pid-%d.cprf", pid)] = []byte("not-a-real-cprf")
+	}
+
+	dir := t.TempDir()
+	capPath := filepath.Join(dir, "tp-iket.pprof")
+	f, err := os.Create(capPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	winFile := filepath.Join(dir, "windows.txt")
+	if err := os.WriteFile(winFile, []byte("c32 2999000 5600000\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() error {
+		return runAdviseCommand([]string{
+			"--format=json", "-per-process", "-rank-pattern", `TP\d+`,
+			"-window", "c32", "-window-file", winFile, capPath,
+		})
+	})
+	var rep advise.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, out)
+	}
+	if rep.Ranks == nil || rep.Ranks.IKETCollective == nil {
+		t.Fatalf("expected rep.Ranks.IKETCollective to be populated, got %+v", rep.Ranks)
+	}
+	if rep.Ranks.IKETCollective.RanksWithIKET != 4 {
+		t.Errorf("RanksWithIKET = %d, want 4", rep.Ranks.IKETCollective.RanksWithIKET)
+	}
+	if rep.Ranks.IKETCollective.JoinedLaunches != 12 {
+		t.Errorf("JoinedLaunches = %d, want 12 (3 window steps x 4 ranks)", rep.Ranks.IKETCollective.JoinedLaunches)
+	}
+	foundSpin := false
+	for _, it := range rep.Items {
+		if it.Rule == "iket-collective-spin" {
+			foundSpin = true
+			if !strings.Contains(it.Finding, "4/4 rank(s)") {
+				t.Errorf("iket-collective-spin finding = %q, want 4/4 rank(s)", it.Finding)
+			}
+			break
+		}
+	}
+	if !foundSpin {
+		t.Fatalf("missing iket-collective-spin item in %+v", rep.Items)
 	}
 }

@@ -556,3 +556,40 @@ func TestGraphsCLICaptureFromMerge(t *testing.T) {
 		t.Error("expected error for missing -capture-from file")
 	}
 }
+
+func TestGraphsCLIVisitAnchorFallback(t *testing.T) {
+	pprofPath := looped3xGraphCapture(t)
+	spec := "flash_fwd_kernel,fused_moe,fused_add_rmsnorm"
+
+	// JSON output reports MatchedAnchor as the winning fallback regex.
+	var buf bytes.Buffer
+	if err := runGraphsCommand([]string{"-visit-anchor", spec, "-loop-range", "5:15:3", "-json", pprofPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand fallback json: %v", err)
+	}
+	var got GraphReport
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, buf.String())
+	}
+	lp := got.Ranks[0].Graphs[0].LoopPasses
+	if lp == nil {
+		t.Fatal("LoopPasses = nil")
+	}
+	if lp.MatchedAnchor != "fused_add_rmsnorm" {
+		t.Errorf("MatchedAnchor = %q, want %q", lp.MatchedAnchor, "fused_add_rmsnorm")
+	}
+	if lp.VisitAnchor != spec {
+		t.Errorf("VisitAnchor = %q, want %q", lp.VisitAnchor, spec)
+	}
+	if lp.MinVisits != 40 || lp.MaxVisits != 40 {
+		t.Errorf("visits = (%d, %d), want (40, 40)", lp.MinVisits, lp.MaxVisits)
+	}
+
+	// Text output prints the matched anchor.
+	buf.Reset()
+	if err := runGraphsCommand([]string{"-visit-anchor", spec, "-loop-range", "5:15:3", pprofPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand fallback text: %v", err)
+	}
+	if !strings.Contains(buf.String(), `anchor "fused_add_rmsnorm"`) {
+		t.Errorf("text output missing matched anchor:\n%s", buf.String())
+	}
+}

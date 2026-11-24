@@ -46,6 +46,11 @@ const (
 	// into separate bursts when separated by more than 2 ms.
 	eagerBurstGapNanos int64 = 2_000_000
 
+	// prefillBracketGapNanos is the maximum gap (10 ms) on each side of an
+	// unclassified eager burst bracketed between two prefill graph replays
+	// (such as eager attention between breakable prefill segment replays).
+	prefillBracketGapNanos int64 = 10_000_000
+
 	// stagingMemcpyWindowNanos is the maximum gap (500 us) between a memcpy
 	// and a 2-shot / custom all-reduce collective for the memcpy to count as
 	// staging around the collective.
@@ -76,6 +81,7 @@ type phaseReplay struct {
 
 type timeInterval struct {
 	start, end int64
+	phase      Phase
 }
 
 func isMemcpyAPIName(name string) bool {
@@ -515,7 +521,7 @@ func analyzeLaunchPhases(
 		}
 		if rp.end > rp.start {
 			dk := phaseDeviceKey{rp.journal, rp.device}
-			replayIntervals[dk] = append(replayIntervals[dk], timeInterval{rp.start, rp.end})
+			replayIntervals[dk] = append(replayIntervals[dk], timeInterval{start: rp.start, end: rp.end, phase: phase})
 		}
 	}
 	for dk := range replayIntervals {
@@ -555,10 +561,12 @@ func analyzeLaunchPhases(
 
 		type burst struct {
 			indices      []int
+			start, end   int64
 			nvtxPhase    Phase
 			strongKernel Phase
 			prefillScore int
 			decodeScore  int
+			phase        Phase
 		}
 		var bursts []burst
 		var cur *burst
@@ -590,10 +598,16 @@ func analyzeLaunchPhases(
 				}
 			}
 			if split {
-				bursts = append(bursts, burst{})
+				bursts = append(bursts, burst{start: a.Start, end: a.End})
 				cur = &bursts[len(bursts)-1]
 			}
 			cur.indices = append(cur.indices, idx)
+			if a.Start < cur.start {
+				cur.start = a.Start
+			}
+			if a.End > cur.end {
+				cur.end = a.End
+			}
 			if nvtxP != "" {
 				cur.nvtxPhase = nvtxP
 				if nvtxP == PhasePrefill {
@@ -614,8 +628,77 @@ func analyzeLaunchPhases(
 			}
 		}
 
+		for i := range bursts {
+			bursts[i].phase = scoreToPhase(bursts[i].prefillScore, bursts[i].decodeScore)
+		}
+
+		// Attribute unclassified eager bursts bracketed between prefill
+		// segment replays (such as eager attention in breakable prefill graphs)
+		// or immediately adjacent to prefill replays/bursts within the same
+		// step to prefill instead of unknown.
+		replaysOnDev := replayIntervals[dk]
+		for i := range bursts {
+			if bursts[i].phase != PhaseUnknown {
+				continue
+			}
+			b := &bursts[i]
+			var prevReplay, nextReplay *timeInterval
+			for j := range replaysOnDev {
+				iv := &replaysOnDev[j]
+				if iv.phase != PhasePrefill && iv.phase != PhaseDecode {
+					continue
+				}
+				if iv.end <= b.start {
+					prevReplay = iv
+				} else if iv.start >= b.end {
+					nextReplay = iv
+					break
+				}
+			}
+			if prevReplay != nil && nextReplay != nil &&
+				prevReplay.phase == PhasePrefill && nextReplay.phase == PhasePrefill &&
+				b.start-prevReplay.end <= prefillBracketGapNanos &&
+				nextReplay.start-b.end <= prefillBracketGapNanos {
+				b.phase = PhasePrefill
+				continue
+			}
+			nearPrefill := false
+			nearDecode := false
+			if prevReplay != nil && b.start-prevReplay.end <= eagerBurstGapNanos {
+				if prevReplay.phase == PhasePrefill {
+					nearPrefill = true
+				} else if prevReplay.phase == PhaseDecode {
+					nearDecode = true
+				}
+			}
+			if nextReplay != nil && nextReplay.start-b.end <= eagerBurstGapNanos {
+				if nextReplay.phase == PhasePrefill {
+					nearPrefill = true
+				} else if nextReplay.phase == PhaseDecode {
+					nearDecode = true
+				}
+			}
+			if i > 0 && b.start-bursts[i-1].end <= eagerBurstGapNanos {
+				if bursts[i-1].phase == PhasePrefill {
+					nearPrefill = true
+				} else if bursts[i-1].phase == PhaseDecode {
+					nearDecode = true
+				}
+			}
+			if i+1 < len(bursts) && bursts[i+1].start-b.end <= eagerBurstGapNanos {
+				if bursts[i+1].phase == PhasePrefill {
+					nearPrefill = true
+				} else if bursts[i+1].phase == PhaseDecode {
+					nearDecode = true
+				}
+			}
+			if nearPrefill && !nearDecode {
+				b.phase = PhasePrefill
+			}
+		}
+
 		for _, b := range bursts {
-			phase := scoreToPhase(b.prefillScore, b.decodeScore)
+			phase := b.phase
 			st := stats[phase]
 			for _, idx := range b.indices {
 				a := records.Activities[idx]

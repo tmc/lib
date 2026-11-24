@@ -226,3 +226,55 @@ func TestAnalyzeLaunchesPhaseBurstSplitting(t *testing.T) {
 		t.Errorf("unknown = %+v, want eager=1 gpu_nanos=20000", un)
 	}
 }
+
+func TestAnalyzeLaunchesPhaseBreakablePrefillInterleavedEager(t *testing.T) {
+	// Simulate a breakable prefill step:
+	//   - 1 eager setup kernel immediately before prefill segment replay #1
+	//   - prefill segment graph replay #1 (large-M GEMM + rmsnorm)
+	//   - 2 eager attention/helper kernels bracketed between replay #1 and #2
+	//     (names without explicit "prefill"/"varlen" markers, like flash_fwd_kernel)
+	//   - prefill segment graph replay #2 (large-M GEMM + rmsnorm)
+	//   - 1 eager epilogue kernel immediately after replay #2
+	//   - 1 unrelated standalone kernel > 5 ms later (must remain unknown)
+	records := Records{
+		Calls: []Call{
+			{Journal: "j0", Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 1, Start: 1_000_000, End: 1_002_000},
+			{Journal: "j0", Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuGraphLaunch), Correlation: 2, Start: 1_050_000, End: 1_055_000},
+			{Journal: "j0", Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 3, Start: 1_200_000, End: 1_202_000},
+			{Journal: "j0", Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 4, Start: 1_260_000, End: 1_262_000},
+			{Journal: "j0", Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuGraphLaunch), Correlation: 5, Start: 1_320_000, End: 1_325_000},
+			{Journal: "j0", Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 6, Start: 1_500_000, End: 1_502_000},
+			{Journal: "j0", Domain: "driver", CallbackID: uint32(cupti.DriverCBIDCuLaunchKernel), Correlation: 7, Start: 8_000_000, End: 8_002_000},
+		},
+		Activities: []Activity{
+			// Eager setup immediately before prefill replay #1
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "prepare_slot_mapping", Start: 1_005_000, End: 1_025_000, Correlation: 1},
+			// Prefill segment replay #1
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "cutlass_gemm_128x256_bf16", Start: 1_060_000, End: 1_140_000, Correlation: 2, GraphID: 10},
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "rmsnorm_kernel", Start: 1_140_000, End: 1_180_000, Correlation: 2, GraphID: 10},
+			// Eager attention + helper bracketed between prefill replays #1 and #2
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "flash_fwd_kernel", Start: 1_205_000, End: 1_255_000, Correlation: 3},
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "attn_output_cast", Start: 1_265_000, End: 1_295_000, Correlation: 4},
+			// Prefill segment replay #2
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "cutlass_gemm_128x256_bf16", Start: 1_330_000, End: 1_410_000, Correlation: 5, GraphID: 11},
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "rmsnorm_kernel", Start: 1_410_000, End: 1_450_000, Correlation: 5, GraphID: 11},
+			// Eager epilogue immediately after prefill replay #2
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "logits_gather_kernel", Start: 1_505_000, End: 1_535_000, Correlation: 6},
+			// Distant unrelated kernel (> 6 ms later) stays unknown
+			{Journal: "j0", Device: 0, Subtype: "kernel", Name: "background_housekeeping", Start: 8_005_000, End: 8_025_000, Correlation: 7},
+		},
+	}
+
+	got := AnalyzeLaunches(records, LaunchOptions{})
+	pf := got.PhaseStats(PhasePrefill)
+	if pf.GraphReplays != 2 || pf.GraphedKernels != 4 || pf.EagerKernels != 4 {
+		t.Fatalf("prefill = %+v, want replays=2 graphed=4 eager=4", pf)
+	}
+	if pf.GPUNanos != 370_000 {
+		t.Errorf("prefill GPUNanos = %d, want 370000", pf.GPUNanos)
+	}
+	un := got.PhaseStats(PhaseUnknown)
+	if un.EagerKernels != 1 || un.GPUNanos != 20_000 {
+		t.Errorf("unknown = %+v, want eager=1 gpu_nanos=20000", un)
+	}
+}

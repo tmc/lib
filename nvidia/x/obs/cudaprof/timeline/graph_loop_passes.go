@@ -131,10 +131,86 @@ type GraphLoopPassComparison struct {
 	LaunchDelta   int     `json:"launch_delta"`
 }
 
+// ParseVisitAnchors parses a comma-separated list of fallback anchor regular
+// expressions (for example, "flash_fwd_kernel,fused_moe,rmsnorm"). Commas
+// inside quantifier braces ({m,n}), character classes ([...]), or escaped as
+// \, are preserved as part of the pattern rather than treated as separators.
+func ParseVisitAnchors(spec string) ([]*regexp.Regexp, error) {
+	s := strings.TrimSpace(spec)
+	if s == "" {
+		return nil, fmt.Errorf("empty visit anchor")
+	}
+	var parts []string
+	var cur strings.Builder
+	braceDepth := 0
+	inBracket := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			if i+1 < len(s) && s[i+1] == ',' && !inBracket && braceDepth == 0 {
+				cur.WriteByte(',')
+				i++
+				continue
+			}
+			cur.WriteByte(ch)
+			escaped = true
+			continue
+		}
+		switch ch {
+		case '[':
+			inBracket = true
+			cur.WriteByte(ch)
+		case ']':
+			inBracket = false
+			cur.WriteByte(ch)
+		case '{':
+			if !inBracket {
+				braceDepth++
+			}
+			cur.WriteByte(ch)
+		case '}':
+			if !inBracket && braceDepth > 0 {
+				braceDepth--
+			}
+			cur.WriteByte(ch)
+		case ',':
+			if !inBracket && braceDepth == 0 {
+				parts = append(parts, strings.TrimSpace(cur.String()))
+				cur.Reset()
+				continue
+			}
+			cur.WriteByte(ch)
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+	parts = append(parts, strings.TrimSpace(cur.String()))
+
+	anchors := make([]*regexp.Regexp, 0, len(parts))
+	for _, p := range parts {
+		if p == "" {
+			return nil, fmt.Errorf("empty fallback anchor in %q", spec)
+		}
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return nil, fmt.Errorf("compile anchor %q: %w", p, err)
+		}
+		anchors = append(anchors, re)
+	}
+	return anchors, nil
+}
+
 // GraphLoopPassBreakdown summarizes anchor-sliced layer visits and looped-pass
 // timing for one CUDA graph.
 type GraphLoopPassBreakdown struct {
 	VisitAnchor       string                    `json:"visit_anchor"`
+	MatchedAnchor     string                    `json:"matched_anchor,omitempty"`
 	LoopRange         *LoopRange                `json:"loop_range,omitempty"`
 	MatchedReplays    int                       `json:"matched_replays"`
 	CompleteReplays   int                       `json:"complete_replays"`
@@ -174,6 +250,11 @@ type loopLayerAgg struct {
 }
 
 type loopPassAccumulator struct {
+	spec       string
+	candidates []*singleAnchorAccumulator
+}
+
+type singleAnchorAccumulator struct {
 	anchor    *regexp.Regexp
 	loopRange *LoopRange
 
@@ -189,21 +270,76 @@ type loopPassAccumulator struct {
 	layers   map[loopLayerKey]*loopLayerAgg
 }
 
-func newLoopPassAccumulator(anchor *regexp.Regexp, loopRange *LoopRange) *loopPassAccumulator {
+func newLoopPassAccumulator(anchors []*regexp.Regexp, loopRange *LoopRange) *loopPassAccumulator {
+	var valid []*regexp.Regexp
+	var names []string
+	for _, a := range anchors {
+		if a != nil {
+			valid = append(valid, a)
+			names = append(names, a.String())
+		}
+	}
+	if len(valid) == 0 {
+		return nil
+	}
 	var lr *LoopRange
 	if loopRange != nil && loopRange.Valid() {
 		cp := *loopRange
 		lr = &cp
 	}
+	cands := make([]*singleAnchorAccumulator, len(valid))
+	for i, a := range valid {
+		cands[i] = &singleAnchorAccumulator{
+			anchor:    a,
+			loopRange: lr,
+			sections:  make(map[loopSectionKey]*loopSectionAgg),
+			layers:    make(map[loopLayerKey]*loopLayerAgg),
+		}
+	}
 	return &loopPassAccumulator{
-		anchor:    anchor,
-		loopRange: lr,
-		sections:  make(map[loopSectionKey]*loopSectionAgg),
-		layers:    make(map[loopLayerKey]*loopLayerAgg),
+		spec:       strings.Join(names, ","),
+		candidates: cands,
 	}
 }
 
 func (acc *loopPassAccumulator) addReplay(orderedActs []Activity) {
+	if acc == nil || len(orderedActs) == 0 {
+		return
+	}
+	for _, c := range acc.candidates {
+		c.addReplay(orderedActs)
+	}
+}
+
+func (acc *loopPassAccumulator) finalize(totalGraphGPUNanos int64) *GraphLoopPassBreakdown {
+	if acc == nil || len(acc.candidates) == 0 {
+		return nil
+	}
+	var chosen *singleAnchorAccumulator
+	if len(acc.candidates) == 1 {
+		if acc.candidates[0].matchedReplays > 0 {
+			chosen = acc.candidates[0]
+		}
+	} else {
+		for _, c := range acc.candidates {
+			if c.maxVisits >= 2 {
+				chosen = c
+				break
+			}
+		}
+	}
+	if chosen == nil {
+		return nil
+	}
+	bd := chosen.finalize(totalGraphGPUNanos)
+	if bd != nil {
+		bd.VisitAnchor = acc.spec
+		bd.MatchedAnchor = chosen.anchor.String()
+	}
+	return bd
+}
+
+func (acc *singleAnchorAccumulator) addReplay(orderedActs []Activity) {
 	if acc == nil || acc.anchor == nil || len(orderedActs) == 0 {
 		return
 	}
@@ -289,7 +425,7 @@ func (acc *loopPassAccumulator) addReplay(orderedActs []Activity) {
 	}
 }
 
-func (acc *loopPassAccumulator) classifyVisit(vIdx int) (loopSectionKey, int) {
+func (acc *singleAnchorAccumulator) classifyVisit(vIdx int) (loopSectionKey, int) {
 	lr := acc.loopRange
 	if lr == nil {
 		return loopSectionKey{kind: "visits"}, vIdx
@@ -309,7 +445,7 @@ func (acc *loopPassAccumulator) classifyVisit(vIdx int) (loopSectionKey, int) {
 	return loopSectionKey{kind: "suffix"}, layer
 }
 
-func (acc *loopPassAccumulator) finalize(totalGraphGPUNanos int64) *GraphLoopPassBreakdown {
+func (acc *singleAnchorAccumulator) finalize(totalGraphGPUNanos int64) *GraphLoopPassBreakdown {
 	if acc == nil || acc.matchedReplays == 0 {
 		return nil
 	}
@@ -486,7 +622,21 @@ func AnalyzeGraphLoopPasses(replays [][]Activity, anchor *regexp.Regexp, loopRan
 	if anchor == nil || len(replays) == 0 {
 		return nil
 	}
-	acc := newLoopPassAccumulator(anchor, loopRange)
+	return AnalyzeGraphLoopPassesWithAnchors(replays, []*regexp.Regexp{anchor}, loopRange)
+}
+
+// AnalyzeGraphLoopPassesWithAnchors slices one or more replays using the first
+// anchor in anchors that matches at least 2 visits in a replay (or >= 1 when a
+// single anchor is supplied), reporting the winning regex in
+// [GraphLoopPassBreakdown.MatchedAnchor].
+func AnalyzeGraphLoopPassesWithAnchors(replays [][]Activity, anchors []*regexp.Regexp, loopRange *LoopRange) *GraphLoopPassBreakdown {
+	if len(anchors) == 0 || len(replays) == 0 {
+		return nil
+	}
+	acc := newLoopPassAccumulator(anchors, loopRange)
+	if acc == nil {
+		return nil
+	}
 	var totalGPU int64
 	for _, replay := range replays {
 		if len(replay) == 0 {

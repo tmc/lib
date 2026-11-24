@@ -53,7 +53,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	fs.BoolVar(&perProcess, "per-process", false, "report each process generation with device activity as its own rank")
 	fs.IntVar(&top, "top", 15, "maximum number of top interior kernels and NVTX/op groups to show per graph (0 for all)")
 	fs.StringVar(&captureFromPath, "capture-from", "", "path to a capture-only or startup .pprof whose CUDA graph capture origins are merged to attribute replays")
-	fs.StringVar(&visitAnchorSpec, "visit-anchor", "", "regular expression matching the first kernel of each layer visit inside a graph replay")
+	fs.StringVar(&visitAnchorSpec, "visit-anchor", "", "regular expression (or comma-separated fallback regexes) matching the first kernel of each layer visit inside a graph replay")
 	fs.StringVar(&loopRangeSpec, "loop-range", "", "looped layer range START:END:PASSES (e.g. 5:15:3 for layers [5,15) repeated 3 times; requires -visit-anchor)")
 	fs.BoolVar(&jsonOut, "json", false, "write the report as JSON")
 	fs.Int64Var(&maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
@@ -76,18 +76,18 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	}
 
 	var (
-		visitAnchor *regexp.Regexp
-		loopRange   *timeline.LoopRange
+		visitAnchors []*regexp.Regexp
+		loopRange    *timeline.LoopRange
 	)
 	if loopRangeSpec != "" && visitAnchorSpec == "" {
 		return errors.New("graphs: -loop-range requires -visit-anchor")
 	}
 	if visitAnchorSpec != "" {
-		re, err := regexp.Compile(visitAnchorSpec)
+		res, err := timeline.ParseVisitAnchors(visitAnchorSpec)
 		if err != nil {
 			return fmt.Errorf("graphs: -visit-anchor: %w", err)
 		}
-		visitAnchor = re
+		visitAnchors = res
 	}
 	if loopRangeSpec != "" {
 		lr, err := timeline.ParseLoopRange(loopRangeSpec)
@@ -162,7 +162,7 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		Keep:          keep,
 		WindowNanos:   windowNanos,
 		Top:           top,
-		VisitAnchor:   visitAnchor,
+		VisitAnchors:  visitAnchors,
 		LoopRange:     loopRange,
 		CaptureOrigin: captureFallback,
 		MaxRecords:    decMaxRecords,
@@ -384,11 +384,15 @@ func writeGraphLoopPasses(w io.Writer, lp *timeline.GraphLoopPassBreakdown) {
 	if lp.MinVisits != lp.MaxVisits {
 		visitsLabel = fmt.Sprintf("%d..%d visits/replay", lp.MinVisits, lp.MaxVisits)
 	}
+	anchorNote := ""
+	if lp.MatchedAnchor != "" && lp.MatchedAnchor != lp.VisitAnchor {
+		anchorNote = fmt.Sprintf("anchor %q, ", lp.MatchedAnchor)
+	}
 	if lp.LoopRange != nil {
-		fmt.Fprintf(w, "    looped passes (range %s, %s, %d/%d complete replay(s)):\n",
-			lp.LoopRange.String(), visitsLabel, lp.CompleteReplays, lp.MatchedReplays)
+		fmt.Fprintf(w, "    looped passes (%srange %s, %s, %d/%d complete replay(s)):\n",
+			anchorNote, lp.LoopRange.String(), visitsLabel, lp.CompleteReplays, lp.MatchedReplays)
 	} else {
-		fmt.Fprintf(w, "    anchor visits (%s, %d matched replay(s)):\n", visitsLabel, lp.MatchedReplays)
+		fmt.Fprintf(w, "    anchor visits (%s%s, %d matched replay(s)):\n", anchorNote, visitsLabel, lp.MatchedReplays)
 	}
 	if lp.PreAnchorLaunches > 0 {
 		fmt.Fprintf(w, "    pre-anchor kernels: %d launch(es), %s (%d ns)\n",

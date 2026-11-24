@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
@@ -65,10 +66,41 @@ func processRanks(cap *cudaprof.Capture, pattern *regexp.Regexp, w io.Writer) ([
 			return nil, fmt.Errorf("processes %d and %d are both named rank %q", other, p.Process, name)
 		}
 		seen[name] = p.Process
+		routeProcessIKETSidecars(p.Capture, p.Process, p.Generation)
 		fmt.Fprintf(w, "rank %s: pid %d generation %d devices %v command %q\n", name, p.Process, p.Generation, p.Devices, command)
 		ranks = append(ranks, advise.Rank{Name: name, Capture: p.Capture})
 	}
 	return ranks, nil
+}
+
+// routeProcessIKETSidecars keeps only the per-PID IKET sidecars belonging to
+// (pid, gen) in a split process capture. Multi-process captures embed one
+// sidecar per rank (such as iket-pid-<pid>.iket.json or .cprf); leaving other
+// ranks' sidecars in cap.Files causes capturefiles.IKET to fail closed with
+// multiple candidate traces.
+func routeProcessIKETSidecars(cap *cudaprof.Capture, pid, gen uint64) {
+	if cap == nil || len(cap.Files) == 0 || pid == 0 {
+		return
+	}
+	for name := range cap.Files {
+		if !isProcessIKETSidecar(name) {
+			continue
+		}
+		attr := cudaprof.ParseIKETAttribution(name)
+		if attr.PID == 0 {
+			continue
+		}
+		if attr.PID != pid || (attr.Generation != 0 && gen != 0 && attr.Generation != gen) {
+			delete(cap.Files, name)
+		}
+	}
+}
+
+func isProcessIKETSidecar(name string) bool {
+	if isIKETSidecarFileName(name) {
+		return true
+	}
+	return strings.HasSuffix(strings.ToLower(name), ".cprf")
 }
 
 // processWindow resolves a -window of a multi-process capture and returns a

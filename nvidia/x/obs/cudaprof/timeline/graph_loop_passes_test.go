@@ -264,3 +264,61 @@ func TestAnalyzeGraphLoopPassesEdgeCases(t *testing.T) {
 		t.Errorf("partial min/max visits = (%d, %d), want (20, 40)", gotPartial.MinVisits, gotPartial.MaxVisits)
 	}
 }
+
+func TestParseVisitAnchorsAndFallback(t *testing.T) {
+	anchors, err := ParseVisitAnchors("flash_fwd_kernel, fused_moe , rmsnorm{1,2}")
+	if err != nil {
+		t.Fatalf("ParseVisitAnchors: %v", err)
+	}
+	if len(anchors) != 3 {
+		t.Fatalf("len(anchors) = %d, want 3", len(anchors))
+	}
+	if anchors[0].String() != "flash_fwd_kernel" || anchors[1].String() != "fused_moe" || anchors[2].String() != "rmsnorm{1,2}" {
+		t.Errorf("anchors = %q, %q, %q", anchors[0], anchors[1], anchors[2])
+	}
+	for _, bad := range []string{"", ",foo", "foo,", "foo,,bar", "foo,["} {
+		if _, err := ParseVisitAnchors(bad); err == nil {
+			t.Errorf("ParseVisitAnchors(%q) succeeded, want error", bad)
+		}
+	}
+
+	// Breakable prefill graph: no flash_fwd_kernel (attention is eager), only 1 fused_moe,
+	// and 3 rmsnorm visits -> fallback selects rmsnorm (>= 2 visits).
+	replayNoAttn := []Activity{
+		{Sequence: 1, Name: "rmsnorm_kernel", Start: 100, End: 120},
+		{Sequence: 2, Name: "fused_moe_kernel", Start: 120, End: 200},
+		{Sequence: 3, Name: "rmsnorm_kernel", Start: 200, End: 220},
+		{Sequence: 4, Name: "gemm_mlp", Start: 220, End: 300},
+		{Sequence: 5, Name: "rmsnorm_kernel", Start: 300, End: 320},
+		{Sequence: 6, Name: "gemm_mlp", Start: 320, End: 400},
+	}
+	fallbackAnchors, err := ParseVisitAnchors("flash_fwd_kernel,fused_moe,rmsnorm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := AnalyzeGraphLoopPassesWithAnchors([][]Activity{replayNoAttn}, fallbackAnchors, nil)
+	if got == nil {
+		t.Fatal("AnalyzeGraphLoopPassesWithAnchors returned nil")
+	}
+	if got.MatchedAnchor != "rmsnorm" {
+		t.Errorf("MatchedAnchor = %q, want %q", got.MatchedAnchor, "rmsnorm")
+	}
+	if got.VisitAnchor != "flash_fwd_kernel,fused_moe,rmsnorm" {
+		t.Errorf("VisitAnchor = %q, want full spec", got.VisitAnchor)
+	}
+	if got.MinVisits != 3 || got.MaxVisits != 3 {
+		t.Errorf("visits = (%d, %d), want (3, 3)", got.MinVisits, got.MaxVisits)
+	}
+
+	// When fused_moe matches >= 2 visits, it wins before rmsnorm.
+	replayWithMoE := []Activity{
+		{Sequence: 1, Name: "rmsnorm_kernel", Start: 100, End: 110},
+		{Sequence: 2, Name: "fused_moe_kernel", Start: 110, End: 200},
+		{Sequence: 3, Name: "rmsnorm_kernel", Start: 200, End: 210},
+		{Sequence: 4, Name: "fused_moe_kernel", Start: 210, End: 300},
+	}
+	gotMoE := AnalyzeGraphLoopPassesWithAnchors([][]Activity{replayWithMoE}, fallbackAnchors, nil)
+	if gotMoE == nil || gotMoE.MatchedAnchor != "fused_moe" || gotMoE.MinVisits != 2 {
+		t.Fatalf("gotMoE = %+v, want MatchedAnchor=fused_moe MinVisits=2", gotMoE)
+	}
+}
