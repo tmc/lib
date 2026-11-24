@@ -79,3 +79,35 @@ func TestOverviewArchFeaturesHTML(t *testing.T) {
 		}
 	}
 }
+
+func TestShareReportArchFeaturesHTML(t *testing.T) {
+	cap := makeFeatureTestCapture(t)
+	rep, err := buildShareReport(shareReportInput{
+		Ranks: []shareRankInput{{Name: "rank0", Capture: cap}},
+	})
+	if err != nil {
+		t.Fatalf("buildShareReport: %v", err)
+	}
+	if len(rep.KernelFeatures) != 2 {
+		t.Fatalf("KernelFeatures = %d, want 2: %+v", len(rep.KernelFeatures), rep.KernelFeatures)
+	}
+	var htmlBuf bytes.Buffer
+	if err := writeShareReportHTML(&htmlBuf, rep); err != nil {
+		t.Fatalf("writeShareReportHTML: %v", err)
+	}
+	html := htmlBuf.String()
+	for _, want := range []string{
+		"section-arch-features",
+		"tile_gemm",
+		"bias_add",
+		"feat-used",
+		"feat-avail",
+		"feat-unused",
+		"TMA",
+		"tcgen05",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("share report HTML missing %q", want)
+		}
+	}
+}

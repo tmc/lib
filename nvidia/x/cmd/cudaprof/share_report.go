@@ -274,6 +274,7 @@ type shareReport struct {
 	Timeline           shareStepTimeline
 	MultiRank          *shareMultiRankSummary
 	Findings           []shareAdviseFinding
+	KernelFeatures     []kernelFeatureRow
 	PerfettoHref       string
 	PerfettoHint       string
 	Evidence           shareEvidence
@@ -376,12 +377,12 @@ type shareAdviseFinding struct {
 }
 
 type shareEvidence struct {
-	Notes        []string
-	Captures     []shareCaptureProvenance
-	StepMethod   string
-	LayerMethod  string
-	AlignMethod  string
-	CaveatCount  int
+	Notes       []string
+	Captures    []shareCaptureProvenance
+	StepMethod  string
+	LayerMethod string
+	AlignMethod string
+	CaveatCount int
 }
 
 type shareCaptureProvenance struct {
@@ -408,15 +409,15 @@ type decodedRank struct {
 }
 
 type classifiedActivity struct {
-	rawName   string
-	name      string
-	family    string
-	subtype   string
-	start     int64
-	end       int64
-	device    uint32
-	stream    uint32
-	graphID   uint32
+	rawName string
+	name    string
+	family  string
+	subtype string
+	start   int64
+	end     int64
+	device  uint32
+	stream  uint32
+	graphID uint32
 }
 
 type decodeStepWindow struct {
@@ -626,6 +627,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 		Timeline:           tl,
 		MultiRank:          multiRank,
 		Findings:           findings,
+		KernelFeatures:     buildKernelFeatureRows(decoded[0].input.Capture),
 		PerfettoHref:       perfettoHref,
 		PerfettoHint:       perfettoHint,
 		Evidence: shareEvidence{
@@ -1575,8 +1577,8 @@ func buildHeadlineSentence(
 }
 
 var shareReportHTML = template.Must(template.New("share_report").Funcs(template.FuncMap{
-	"pct": func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
-	"f1":  func(v float64) string { return fmt.Sprintf("%.1f", v) },
+	"pct":  func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
+	"f1":   func(v float64) string { return fmt.Sprintf("%.1f", v) },
 	"join": strings.Join,
 }).Parse(`<!doctype html>
 <html lang="en">
@@ -1622,6 +1624,10 @@ tr:last-child td{border-bottom:none}
 .sev-readfirst{background:#fee2e2;color:#991b1b}
 .sev-cost{background:#fef3c7;color:#92400e}
 .sev-context{background:#e0f2fe;color:#075985}
+.feat-pills{display:flex;flex-wrap:wrap;gap:.3rem}
+.feat-used{background:#dcfce7;color:#166534}
+.feat-avail{background:#f1f5f9;color:#475569}
+.feat-unused{background:#fef3c7;color:#92400e}
 .perfetto-box{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem}
 .perfetto-btn{display:inline-block;padding:.5rem 1rem;border-radius:8px;background:var(--accent);color:#fff;text-decoration:none;font-weight:650;font-size:.9rem}
 .perfetto-btn:hover{opacity:.9}
@@ -1767,6 +1773,35 @@ tr:last-child td{border-bottom:none}
       {{range .Evidence.Notes}}<li>{{.}}</li>{{end}}
     </ul>
   </details>
+  {{if .KernelFeatures}}
+  <section id="section-arch-features">
+    <h2>Hardware feature audit</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Kernel</th>
+          <th>SM</th>
+          <th>Used</th>
+          <th>Available</th>
+          <th>Unused</th>
+          <th>Evidence</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .KernelFeatures}}
+        <tr>
+          <td><code>{{.Kernel}}</code></td>
+          <td><code>{{.SM}}</code></td>
+          <td><div class="feat-pills">{{range .Used}}<span class="badge feat-used">{{.}}</span>{{else}}&mdash;{{end}}</div></td>
+          <td><div class="feat-pills">{{range .Available}}<span class="badge feat-avail">{{.}}</span>{{else}}&mdash;{{end}}</div></td>
+          <td><div class="feat-pills">{{range .Unused}}<span class="badge feat-unused">{{.}}</span>{{else}}&mdash;{{end}}</div></td>
+          <td>{{if .Evidence}}<code>{{.Evidence}}</code>{{else}}&mdash;{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+  {{end}}
 </main>
 </body>
 </html>`))
