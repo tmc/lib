@@ -130,23 +130,25 @@ type DeltaReport struct {
 	OTLPExports []DeltaOTLPExport `json:"otlp_exports,omitempty"`
 	// Trusted qualifies capture completeness and timing attribution only; it does
 	// not establish computation equivalence. Inspect Computation for that verdict.
-	Trusted           bool                      `json:"trusted"`
-	Validity          DeltaValidity             `json:"validity"`
-	Arms              []*DeltaArm               `json:"arms"`
-	DecodeWaterfall   []DeltaWaterfallRow       `json:"decode_waterfall"`
-	PrefillWaterfall  []DeltaWaterfallRow       `json:"prefill_waterfall,omitempty"`
-	PrefillComparable bool                      `json:"prefill_comparable"`
-	PrefillNote       string                    `json:"prefill_note,omitempty"`
-	WindowComparable  bool                      `json:"window_comparable"`
-	WindowNote        string                    `json:"window_note,omitempty"`
-	ProfilerAsymmetry *DeltaAsymmetryWarning    `json:"profiler_asymmetry,omitempty"`
-	Repeats           *DeltaRepeatsSummary      `json:"repeats,omitempty"`
-	KernelDurations   map[string]*DeltaKDurArm  `json:"kernel_durations,omitempty"`
-	IntraStepGaps     map[string]*DeltaGapsArm  `json:"intra_step_gaps,omitempty"`
-	NCUJoined         map[string][]*DeltaNCURow `json:"ncu_joined,omitempty"`
-	OTLPFile          string                    `json:"otlp_file,omitempty"`
-	OTLPSpans         int                       `json:"otlp_spans,omitempty"`
-	Gate              *DeltaGateResult          `json:"gate,omitempty"`
+	Trusted               bool                      `json:"trusted"`
+	Validity              DeltaValidity             `json:"validity"`
+	Arms                  []*DeltaArm               `json:"arms"`
+	DecodeWaterfall       []DeltaWaterfallRow       `json:"decode_waterfall"`
+	PrefillWaterfall      []DeltaWaterfallRow       `json:"prefill_waterfall,omitempty"`
+	PrefillComparable     bool                      `json:"prefill_comparable"`
+	PrefillNote           string                    `json:"prefill_note,omitempty"`
+	WindowComparable      bool                      `json:"window_comparable"`
+	WindowNote            string                    `json:"window_note,omitempty"`
+	PrefixCacheComparable bool                      `json:"prefix_cache_comparable"`
+	PrefixCacheNote       string                    `json:"prefix_cache_note,omitempty"`
+	ProfilerAsymmetry     *DeltaAsymmetryWarning    `json:"profiler_asymmetry,omitempty"`
+	Repeats               *DeltaRepeatsSummary      `json:"repeats,omitempty"`
+	KernelDurations       map[string]*DeltaKDurArm  `json:"kernel_durations,omitempty"`
+	IntraStepGaps         map[string]*DeltaGapsArm  `json:"intra_step_gaps,omitempty"`
+	NCUJoined             map[string][]*DeltaNCURow `json:"ncu_joined,omitempty"`
+	OTLPFile              string                    `json:"otlp_file,omitempty"`
+	OTLPSpans             int                       `json:"otlp_spans,omitempty"`
+	Gate                  *DeltaGateResult          `json:"gate,omitempty"`
 	// Computation says, for each arm after the first, whether it ran the
 	// same computation as the first, by output digest. It is empty when no
 	// arm has a digest.
@@ -227,14 +229,17 @@ type DeltaCrosscheck struct {
 }
 
 type DeltaPrefixCache struct {
-	Required   bool    `json:"required"`
-	RequiredBy string  `json:"required_by,omitempty"`
-	Available  bool    `json:"available"`
-	Reason     string  `json:"reason,omitempty"`
-	Metric     string  `json:"metric,omitempty"`
-	Hits       float64 `json:"hits"`
-	Queries    float64 `json:"queries"`
-	HitRate    float64 `json:"hit_rate"`
+	Required       bool    `json:"required"`
+	RequiredBy     string  `json:"required_by,omitempty"`
+	Available      bool    `json:"available"`
+	Reason         string  `json:"reason,omitempty"`
+	Metric         string  `json:"metric,omitempty"`
+	Hits           float64 `json:"hits"`
+	Queries        float64 `json:"queries"`
+	CachedTokens   float64 `json:"cached_tokens,omitempty"`
+	TotalSeqTokens float64 `json:"total_seq_tokens,omitempty"`
+	HitRate        float64 `json:"hit_rate"`
+	Bucket         string  `json:"bucket,omitempty"`
 }
 
 // DeltaServebench is a servebench point joined to a capture.
@@ -1576,6 +1581,10 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 		}
 	}
 
+	if pc == nil {
+		pc = extractCapturePrefixCache(cap)
+	}
+
 	// Populate validity checks.
 	iso := captureIsolation(cap)
 	contended := iso.State == "contended" || (sb != nil && sb.Contended) || (run.DecodeStep.Uncaptured != nil && run.DecodeStep.Uncaptured.Contended)
@@ -2107,16 +2116,27 @@ func resolveServebenchPath(specs []string, armName, tag, engine string, armIndex
 	return ""
 }
 
+type rawPrefixCacheStep struct {
+	CachedTokens   float64 `json:"cached_tokens"`
+	TotalSeqTokens float64 `json:"total_seq_tokens"`
+}
+
 type rawServebenchFile struct {
-	Contended       bool              `json:"contended"`
-	PrefixCacheHits *float64          `json:"prefix_cache_hits"`
-	HitRate         *float64          `json:"hit_rate"`
-	PrefixCache     *DeltaPrefixCache `json:"prefix_cache"`
+	Contended       bool                 `json:"contended"`
+	PrefixCacheHits *float64             `json:"prefix_cache_hits"`
+	CachedTokens    *float64             `json:"cached_tokens"`
+	TotalSeqTokens  *float64             `json:"total_seq_tokens"`
+	HitRate         *float64             `json:"hit_rate"`
+	PrefixCache     *DeltaPrefixCache    `json:"prefix_cache"`
+	Steps           []rawPrefixCacheStep `json:"steps"`
 	Points          []struct {
-		Valid           bool              `json:"valid"`
-		PrefixCacheHits *float64          `json:"prefix_cache_hits"`
-		HitRate         *float64          `json:"hit_rate"`
-		PrefixCache     *DeltaPrefixCache `json:"prefix_cache"`
+		Valid           bool                 `json:"valid"`
+		PrefixCacheHits *float64             `json:"prefix_cache_hits"`
+		CachedTokens    *float64             `json:"cached_tokens"`
+		TotalSeqTokens  *float64             `json:"total_seq_tokens"`
+		HitRate         *float64             `json:"hit_rate"`
+		PrefixCache     *DeltaPrefixCache    `json:"prefix_cache"`
+		Steps           []rawPrefixCacheStep `json:"steps"`
 		Summary         struct {
 			OutputThroughput float64 `json:"output_throughput"`
 			TPOT             struct {
@@ -2180,7 +2200,9 @@ func scrapeMetricsPrefixCache(sbPath, tag string) *DeltaPrefixCache {
 			}
 			for _, pair := range [][2]string{
 				{"vllm:prefix_cache_hits", "vllm:prefix_cache_queries"},
+				{"sglang:cached_tokens", "sglang:total_seq_tokens"},
 				{"sglang:cached_tokens", "sglang:prompt_tokens"},
+				{"cached_tokens", "total_seq_tokens"},
 				{"llamaserver:prefix_cache_hits", "llamaserver:prefix_cache_queries"},
 			} {
 				hKey, qKey := pair[0], pair[1]
@@ -2194,11 +2216,14 @@ func scrapeMetricsPrefixCache(sbPath, tag string) *DeltaPrefixCache {
 						rate = 1.0
 					}
 					return &DeltaPrefixCache{
-						Available: true,
-						Metric:    hKey,
-						Hits:      h,
-						Queries:   q,
-						HitRate:   rate,
+						Available:      true,
+						Metric:         hKey,
+						Hits:           h,
+						Queries:        q,
+						CachedTokens:   h,
+						TotalSeqTokens: q,
+						HitRate:        rate,
+						Bucket:         advise.PrefixCacheBucket(rate),
 					}
 				}
 			}
@@ -2209,33 +2234,60 @@ func scrapeMetricsPrefixCache(sbPath, tag string) *DeltaPrefixCache {
 
 func extractPrefixCache(rec *rawServebenchFile, sbPath, tag string) *DeltaPrefixCache {
 	var pc *DeltaPrefixCache
+	fromFields := func(hits, cached, totalSeq, hitRate *float64, steps []rawPrefixCacheStep) *DeltaPrefixCache {
+		if hits == nil && cached == nil && totalSeq == nil && hitRate == nil && len(steps) == 0 {
+			return nil
+		}
+		out := &DeltaPrefixCache{Available: true, Metric: "servebench:prefix_cache"}
+		if hits != nil {
+			out.Hits = *hits
+		}
+		if cached != nil {
+			out.CachedTokens = *cached
+		}
+		if totalSeq != nil {
+			out.TotalSeqTokens = *totalSeq
+		}
+		if len(steps) > 0 && out.CachedTokens == 0 && out.TotalSeqTokens == 0 {
+			for _, st := range steps {
+				out.CachedTokens += st.CachedTokens
+				out.TotalSeqTokens += st.TotalSeqTokens
+			}
+			if out.TotalSeqTokens > 0 {
+				out.Metric = "cached_tokens/total_seq_tokens"
+			}
+		}
+		if out.CachedTokens > 0 || out.TotalSeqTokens > 0 {
+			if out.Hits == 0 {
+				out.Hits = out.CachedTokens
+			}
+			if out.Queries == 0 {
+				out.Queries = out.TotalSeqTokens
+			}
+			if out.Metric == "servebench:prefix_cache" {
+				out.Metric = "cached_tokens/total_seq_tokens"
+			}
+		}
+		if hitRate != nil {
+			out.HitRate = *hitRate
+		}
+		return out
+	}
 	if len(rec.Points) > 0 {
 		pt := rec.Points[0]
 		if pt.PrefixCache != nil {
 			cp := *pt.PrefixCache
 			pc = &cp
-		} else if pt.PrefixCacheHits != nil || pt.HitRate != nil {
-			pc = &DeltaPrefixCache{Available: true, Metric: "servebench:prefix_cache"}
-			if pt.PrefixCacheHits != nil {
-				pc.Hits = *pt.PrefixCacheHits
-			}
-			if pt.HitRate != nil {
-				pc.HitRate = *pt.HitRate
-			}
+		} else {
+			pc = fromFields(pt.PrefixCacheHits, pt.CachedTokens, pt.TotalSeqTokens, pt.HitRate, pt.Steps)
 		}
 	}
 	if pc == nil {
 		if rec.PrefixCache != nil {
 			cp := *rec.PrefixCache
 			pc = &cp
-		} else if rec.PrefixCacheHits != nil || rec.HitRate != nil {
-			pc = &DeltaPrefixCache{Available: true, Metric: "servebench:prefix_cache"}
-			if rec.PrefixCacheHits != nil {
-				pc.Hits = *rec.PrefixCacheHits
-			}
-			if rec.HitRate != nil {
-				pc.HitRate = *rec.HitRate
-			}
+		} else {
+			pc = fromFields(rec.PrefixCacheHits, rec.CachedTokens, rec.TotalSeqTokens, rec.HitRate, rec.Steps)
 		}
 	}
 	if scraped := scrapeMetricsPrefixCache(sbPath, tag); scraped != nil {
@@ -2244,13 +2296,38 @@ func extractPrefixCache(rec *rawServebenchFile, sbPath, tag string) *DeltaPrefix
 		}
 	}
 	if pc != nil {
-		if pc.Queries > 0 && pc.HitRate == 0 && pc.Hits > 0 {
+		if pc.TotalSeqTokens > 0 && pc.HitRate == 0 && pc.CachedTokens > 0 {
+			pc.HitRate = pc.CachedTokens / pc.TotalSeqTokens
+		} else if pc.Queries > 0 && pc.HitRate == 0 && pc.Hits > 0 {
 			pc.HitRate = pc.Hits / pc.Queries
-		} else if pc.Queries == 0 && pc.Hits > 0 && pc.HitRate == 0 {
+		} else if pc.Queries == 0 && pc.TotalSeqTokens == 0 && (pc.Hits > 0 || pc.CachedTokens > 0) && pc.HitRate == 0 {
 			pc.HitRate = 1.0
+		}
+		if pc.Available && pc.Bucket == "" {
+			pc.Bucket = advise.PrefixCacheBucket(pc.HitRate)
 		}
 	}
 	return pc
+}
+
+func extractCapturePrefixCache(cap *cudaprof.Capture) *DeltaPrefixCache {
+	if cap == nil || len(cap.Files) == 0 {
+		return nil
+	}
+	tel := advise.ExtractPrefixCacheTelemetry(cap.Files)
+	if tel == nil || !tel.Available {
+		return nil
+	}
+	return &DeltaPrefixCache{
+		Available:      true,
+		Metric:         tel.Source,
+		Hits:           tel.CachedTokens,
+		Queries:        tel.TotalSeqTokens,
+		CachedTokens:   tel.CachedTokens,
+		TotalSeqTokens: tel.TotalSeqTokens,
+		HitRate:        tel.HitRate,
+		Bucket:         tel.Bucket,
+	}
 }
 
 func checkPrefixCacheClean(pc *DeltaPrefixCache, engine string) bool {
@@ -2260,11 +2337,16 @@ func checkPrefixCacheClean(pc *DeltaPrefixCache, engine string) bool {
 	if pc.Required && !pc.Available && engine != "ours" {
 		return false
 	}
-	// SGLang's radix tree counts the 1 shared BOS token per prompt in sglang:cached_tokens* (~0.4% <= 1%).
-	if strings.HasPrefix(pc.Metric, "sglang:cached_tokens") && pc.Queries > 0 {
-		return pc.HitRate <= 0.01
+	rate := pc.HitRate
+	if rate == 0 && pc.TotalSeqTokens > 0 && pc.CachedTokens > 0 {
+		rate = pc.CachedTokens / pc.TotalSeqTokens
 	}
-	return pc.Hits <= 0 && pc.HitRate <= 0
+	// SGLang's radix tree counts the 1 shared BOS token per prompt in sglang:cached_tokens* (~0.4% <= 1%).
+	if (strings.HasPrefix(pc.Metric, "sglang:cached_tokens") || pc.Metric == "cached_tokens/total_seq_tokens") &&
+		(pc.Queries > 0 || pc.TotalSeqTokens > 0) {
+		return rate <= 0.01
+	}
+	return pc.Hits <= 0 && pc.CachedTokens <= 0 && rate <= 0
 }
 
 // loadServebenchForRun reads the servebench point at path and compares its
@@ -2543,7 +2625,8 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 		report.Repeats = buildRepeatsSummary(report.Arms)
 	}
 
-	// Check window and prefill comparability across arms.
+	// Check window, prefill, and prefix-cache stratification comparability across arms.
+	report.PrefixCacheComparable, report.PrefixCacheNote = checkPrefixCacheStratification(report.Arms)
 	prefillComparable, prefillNote := checkPrefillComparable(report.Arms)
 	if prefillComparable && !report.WindowComparable {
 		prefillComparable, prefillNote = false, report.WindowNote
@@ -2674,6 +2757,86 @@ func checkWindowComparable(runs []*DeltaCaptureRun) (bool, string) {
 		return false, fmt.Sprintf("not comparable: warm-up rules differ (%s)", strings.Join(parts, ", "))
 	}
 	return true, ""
+}
+
+// checkPrefixCacheStratification checks whether compared arms have matching
+// prefix-cache hit rates within advise.DefaultPrefixCacheMismatchPP (10 pp).
+// Arms with mismatched prefix-hit rates (e.g., cached_tokens / total_seq_tokens
+// differing by >10 percentage points) are flagged as incomparable and must be
+// stratified by prefix-hit bucket before comparing latency.
+func checkPrefixCacheStratification(arms []*DeltaArm) (bool, string) {
+	type armRate struct {
+		name   string
+		rate   float64
+		bucket string
+	}
+	var measured []armRate
+	for _, arm := range arms {
+		if arm == nil {
+			continue
+		}
+		var rates []float64
+		for _, run := range arm.RepeatRuns {
+			if pc := run.Validity.PrefixCache; pc != nil && pc.Available {
+				rates = append(rates, effectivePrefixHitRate(pc))
+			}
+		}
+		if len(rates) == 0 && arm.DecodeStep.Servebench != nil && arm.DecodeStep.Servebench.PrefixCache != nil && arm.DecodeStep.Servebench.PrefixCache.Available {
+			rates = append(rates, effectivePrefixHitRate(arm.DecodeStep.Servebench.PrefixCache))
+		}
+		if len(rates) == 0 && arm.DecodeStep.Uncaptured != nil && arm.DecodeStep.Uncaptured.PrefixCache != nil && arm.DecodeStep.Uncaptured.PrefixCache.Available {
+			rates = append(rates, effectivePrefixHitRate(arm.DecodeStep.Uncaptured.PrefixCache))
+		}
+		if len(rates) == 0 {
+			continue
+		}
+		sort.Float64s(rates)
+		med := rates[len(rates)/2]
+		if len(rates)%2 == 0 {
+			med = (rates[len(rates)/2-1] + rates[len(rates)/2]) / 2.0
+		}
+		measured = append(measured, armRate{
+			name:   arm.Name,
+			rate:   med,
+			bucket: advise.PrefixCacheBucket(med),
+		})
+	}
+	if len(measured) < 2 {
+		return true, ""
+	}
+	minR, maxR := measured[0].rate, measured[0].rate
+	parts := make([]string, 0, len(measured))
+	for _, m := range measured {
+		if m.rate < minR {
+			minR = m.rate
+		}
+		if m.rate > maxR {
+			maxR = m.rate
+		}
+		parts = append(parts, fmt.Sprintf("%s=%.1f%% [%s]", m.name, m.rate*100.0, m.bucket))
+	}
+	diffPP := (maxR - minR) * 100.0
+	if diffPP > advise.DefaultPrefixCacheMismatchPP {
+		return false, fmt.Sprintf("not comparable: prefix-cache hit rate differs by %.1f pp (> %.0f pp tolerance): %s; stratify by prefix-hit bucket",
+			diffPP, advise.DefaultPrefixCacheMismatchPP, strings.Join(parts, ", "))
+	}
+	return true, ""
+}
+
+func effectivePrefixHitRate(pc *DeltaPrefixCache) float64 {
+	if pc == nil {
+		return 0
+	}
+	if pc.HitRate > 0 {
+		return pc.HitRate
+	}
+	if pc.TotalSeqTokens > 0 && pc.CachedTokens > 0 {
+		return pc.CachedTokens / pc.TotalSeqTokens
+	}
+	if pc.Queries > 0 && pc.Hits > 0 {
+		return pc.Hits / pc.Queries
+	}
+	return 0
 }
 
 func checkPrefillComparable(arms []*DeltaArm) (bool, string) {
@@ -3833,6 +3996,9 @@ func writeDeltaText(w io.Writer, r *DeltaReport, opts deltaOptions) error {
 	if !r.WindowComparable {
 		fmt.Fprintf(w, "window: %s\n", r.WindowNote)
 	}
+	if !r.PrefixCacheComparable && r.PrefixCacheNote != "" {
+		fmt.Fprintf(w, "prefix_cache: %s\n", r.PrefixCacheNote)
+	}
 
 	// 2. Built-in Validity Block.
 	fmt.Fprintf(w, "\nvalidity: %s\n", r.Validity.Summary)
@@ -4118,6 +4284,9 @@ func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 	}
 	if !report.WindowComparable {
 		return &DeltaGateResult{Passed: false, Summary: "HOLD (" + report.WindowNote + ")"}
+	}
+	if !report.PrefixCacheComparable && report.PrefixCacheNote != "" {
+		return &DeltaGateResult{Passed: false, Summary: "HOLD (" + report.PrefixCacheNote + ")"}
 	}
 	a0, a1 := report.Arms[0], report.Arms[1]
 	targetArm, baseArm := a0, a1

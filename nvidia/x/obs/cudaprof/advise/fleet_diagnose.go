@@ -59,16 +59,19 @@ const (
 
 // FleetKernelClasses is the canonical display order of per-kernel-class GPU
 // compute buckets stored in [FleetSample.ComputeByClass].
-var FleetKernelClasses = []string{"gemm", "attention", "moe", "elementwise", "collective", "other"}
+var FleetKernelClasses = []string{"gemm", "attention", "moe", "kv_write", "kv_meta", "kv_io", "elementwise", "collective", "other"}
 
 var computeBoundClasses = []string{"gemm", "attention"}
 
-// fleetKernelClass maps a kernel timeline event into one of the six canonical
-// hardware-diagnosis classes: collective, moe, attention, gemm, elementwise,
-// or other.
+// fleetKernelClass maps a kernel or memcpy timeline event into one of the nine
+// canonical hardware-diagnosis classes: collective, kv_write, kv_meta, kv_io,
+// moe, attention, gemm, elementwise, or other.
 func fleetKernelClass(ev timeline.Event) string {
 	if commKind(ev) != "" {
 		return "collective"
+	}
+	if kv := ClassifyKVEvent(ev); kv != KVClassNone {
+		return string(kv)
 	}
 	n := strings.ToLower(ev.Name)
 	switch {
@@ -106,9 +109,9 @@ func extractFleetClocks(ranks []Rank, summaries []RankSummary, primaryDev []uint
 	traySM, trayMem float64, rankSM, rankMem map[string]float64,
 ) {
 	type parsedStatusClocks struct {
-		devSM  map[uint32][]float64
-		devMem map[uint32][]float64
-		flatSM []float64
+		devSM   map[uint32][]float64
+		devMem  map[uint32][]float64
+		flatSM  []float64
 		flatMem []float64
 	}
 	parseStatus := func(raw []byte) parsedStatusClocks {
@@ -274,37 +277,37 @@ type FleetHardwareBaseline struct {
 // RankHardwareDiagnosis is the hardware vs workload classification for one rank
 // inside a tray.
 type RankHardwareDiagnosis struct {
-	Tray            string                `json:"tray"`
-	Rank            string                `json:"rank"`
-	Diagnosis       HardwareDiagnosisKind `json:"diagnosis"`
-	SMClockMHz      float64               `json:"sm_clock_mhz,omitempty"`
-	SMClockDeltaPct float64               `json:"sm_clock_delta_pct,omitempty"`
-	MemClockMHz     float64               `json:"mem_clock_mhz,omitempty"`
-	MemClockDeltaPct float64              `json:"mem_clock_delta_pct,omitempty"`
-	ClassDeltaPct   map[string]float64    `json:"class_delta_pct,omitempty"`
-	IKETTransferMS  float64               `json:"iket_transfer_ms,omitempty"`
-	IKETTransferPct float64               `json:"iket_transfer_delta_pct,omitempty"`
-	IKETSpinMS      float64               `json:"iket_spin_ms,omitempty"`
-	Detail          string                `json:"detail"`
+	Tray             string                `json:"tray"`
+	Rank             string                `json:"rank"`
+	Diagnosis        HardwareDiagnosisKind `json:"diagnosis"`
+	SMClockMHz       float64               `json:"sm_clock_mhz,omitempty"`
+	SMClockDeltaPct  float64               `json:"sm_clock_delta_pct,omitempty"`
+	MemClockMHz      float64               `json:"mem_clock_mhz,omitempty"`
+	MemClockDeltaPct float64               `json:"mem_clock_delta_pct,omitempty"`
+	ClassDeltaPct    map[string]float64    `json:"class_delta_pct,omitempty"`
+	IKETTransferMS   float64               `json:"iket_transfer_ms,omitempty"`
+	IKETTransferPct  float64               `json:"iket_transfer_delta_pct,omitempty"`
+	IKETSpinMS       float64               `json:"iket_spin_ms,omitempty"`
+	Detail           string                `json:"detail"`
 }
 
 // TrayHardwareDiagnosis is the hardware vs workload classification for one tray
 // and any diagnosed ranks within it.
 type TrayHardwareDiagnosis struct {
-	Tray            string                  `json:"tray"`
-	Diagnosis       HardwareDiagnosisKind   `json:"diagnosis"`
-	Straggler       string                  `json:"straggler,omitempty"`
-	SMClockMHz      float64                 `json:"sm_clock_mhz,omitempty"`
-	SMClockDeltaPct float64                 `json:"sm_clock_delta_pct,omitempty"`
-	MemClockMHz     float64                 `json:"mem_clock_mhz,omitempty"`
-	MemClockDeltaPct float64                `json:"mem_clock_delta_pct,omitempty"`
-	ClassDeltaPct   map[string]float64      `json:"class_delta_pct,omitempty"`
-	IKETTransferMS  float64                 `json:"iket_transfer_ms,omitempty"`
-	IKETTransferPct float64                 `json:"iket_transfer_delta_pct,omitempty"`
-	IKETSpinMS      float64                 `json:"iket_spin_ms,omitempty"`
-	WindowDeltaPct  float64                 `json:"window_delta_pct,omitempty"`
-	Ranks           []RankHardwareDiagnosis `json:"ranks,omitempty"`
-	Detail          string                  `json:"detail"`
+	Tray             string                  `json:"tray"`
+	Diagnosis        HardwareDiagnosisKind   `json:"diagnosis"`
+	Straggler        string                  `json:"straggler,omitempty"`
+	SMClockMHz       float64                 `json:"sm_clock_mhz,omitempty"`
+	SMClockDeltaPct  float64                 `json:"sm_clock_delta_pct,omitempty"`
+	MemClockMHz      float64                 `json:"mem_clock_mhz,omitempty"`
+	MemClockDeltaPct float64                 `json:"mem_clock_delta_pct,omitempty"`
+	ClassDeltaPct    map[string]float64      `json:"class_delta_pct,omitempty"`
+	IKETTransferMS   float64                 `json:"iket_transfer_ms,omitempty"`
+	IKETTransferPct  float64                 `json:"iket_transfer_delta_pct,omitempty"`
+	IKETSpinMS       float64                 `json:"iket_spin_ms,omitempty"`
+	WindowDeltaPct   float64                 `json:"window_delta_pct,omitempty"`
+	Ranks            []RankHardwareDiagnosis `json:"ranks,omitempty"`
+	Detail           string                  `json:"detail"`
 }
 
 // FleetHardwareDiagnosis summarizes hardware vs workload slowdown diagnoses
@@ -355,14 +358,14 @@ func DiagnoseFleetHardware(samples []FleetSample) FleetHardwareDiagnosis {
 	for i, s := range samples {
 		if reason, excluded := splitBatchReasons[i]; excluded {
 			finding := TrayHardwareDiagnosis{
-				Tray:      s.Name,
-				Diagnosis: HardwareDiagnosisWorkloadSplitBatch,
-				Straggler: s.Straggler,
-				SMClockMHz: s.SMClockMHz,
-				MemClockMHz: s.MemClockMHz,
+				Tray:           s.Name,
+				Diagnosis:      HardwareDiagnosisWorkloadSplitBatch,
+				Straggler:      s.Straggler,
+				SMClockMHz:     s.SMClockMHz,
+				MemClockMHz:    s.MemClockMHz,
 				IKETTransferMS: s.IKETTransferMS,
-				IKETSpinMS: s.IKETSpinMS,
-				Detail:    reason,
+				IKETSpinMS:     s.IKETSpinMS,
+				Detail:         reason,
 			}
 			if base.summary.WindowMS > 0 && s.WindowNanos > 0 {
 				finding.WindowDeltaPct = pctDelta(float64(s.WindowNanos)/1e6, base.summary.WindowMS)
@@ -412,18 +415,18 @@ func (r robustMetricRef) slowdownThresholdPct(minPct float64) float64 {
 type hardwareBaselineStats struct {
 	summary FleetHardwareBaseline
 
-	windowRef      robustMetricRef
-	meanComputeRef robustMetricRef
-	maxComputeRef  robustMetricRef
-	collWaitRef    robustMetricRef
-	classRef       map[string]robustMetricRef
-	rankClassRef   map[string]robustMetricRef
-	smClockRef     robustMetricRef
-	memClockRef    robustMetricRef
-	rankSMClockRef robustMetricRef
+	windowRef       robustMetricRef
+	meanComputeRef  robustMetricRef
+	maxComputeRef   robustMetricRef
+	collWaitRef     robustMetricRef
+	classRef        map[string]robustMetricRef
+	rankClassRef    map[string]robustMetricRef
+	smClockRef      robustMetricRef
+	memClockRef     robustMetricRef
+	rankSMClockRef  robustMetricRef
 	rankMemClockRef robustMetricRef
-	iketXferRef    robustMetricRef
-	iketSpinRef    robustMetricRef
+	iketXferRef     robustMetricRef
+	iketSpinRef     robustMetricRef
 	rankIKETXferRef robustMetricRef
 	rankIKETSpinRef robustMetricRef
 }

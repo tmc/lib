@@ -89,7 +89,8 @@ type FleetSample struct {
 	WindowName     string `json:"window_name,omitempty"`
 	AnnotateGraphs bool   `json:"annotate_graphs,omitempty"`
 
-	SGLangMetrics *SGLangMetrics `json:"sglang_metrics,omitempty"`
+	SGLangMetrics *SGLangMetrics        `json:"sglang_metrics,omitempty"`
+	PrefixCache   *PrefixCacheTelemetry `json:"prefix_cache,omitempty"`
 
 	Straggler string `json:"straggler,omitempty"`
 }
@@ -278,6 +279,11 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 					if commKind(ev) == "" {
 						computeIvs = append(computeIvs, interval{ev.Start, ev.End})
 					}
+				} else if strings.EqualFold(ev.Subtype, "memcpy") && ClassifyKVEvent(ev) == KVClassIO {
+					durMS := float64(ev.End-ev.Start) / 1e6
+					rankClassMS[string(KVClassIO)] += durMS
+					trayClassSum[string(KVClassIO)] += durMS
+					devCounts[ev.Device]++
 				}
 			}
 		}
@@ -344,6 +350,7 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 	}
 	sample.SMClockMHz, sample.MemClockMHz, sample.RankSMClockMHz, sample.RankMemClockMHz =
 		extractFleetClocks(ranks, tl.Ranks, rankPrimaryDev, rankHasDev)
+	sample.PrefixCache = extractFleetPrefixCache(ranks)
 	if spanSum > 0 {
 		sample.ExposedCommPct = float64(exposedSum) / float64(spanSum) * 100
 	}
@@ -731,6 +738,11 @@ func checkReplicaComparability(scope string, samples []FleetSample) []Comparabil
 		issues = append(issues, issue)
 	}
 
+	// 5. Prefix-cache hit-rate stratification (> DefaultPrefixCacheMismatchPP).
+	if issue, ok := checkPrefixCacheReplicaConsistency(scope, samples); ok {
+		issues = append(issues, issue)
+	}
+
 	return issues
 }
 
@@ -836,7 +848,131 @@ func checkABComparability(a, b []FleetSample) []ComparabilityIssue {
 		}
 	}
 
+	// 4. Prefix-cache hit-rate stratification across A vs B (> DefaultPrefixCacheMismatchPP).
+	if issue, ok := checkPrefixCacheABConsistency(a, b); ok {
+		issues = append(issues, issue)
+	}
+
 	return issues
+}
+
+func extractFleetPrefixCache(ranks []Rank) *PrefixCacheTelemetry {
+	var (
+		cachedSum float64
+		totalSum  float64
+		rates     []float64
+		source    string
+	)
+	for _, r := range ranks {
+		if r.Capture == nil || len(r.Capture.Files) == 0 {
+			continue
+		}
+		pc := ExtractPrefixCacheTelemetry(r.Capture.Files)
+		if pc == nil || !pc.Available {
+			continue
+		}
+		if source == "" {
+			source = pc.Source
+		}
+		cachedSum += pc.CachedTokens
+		totalSum += pc.TotalSeqTokens
+		rates = append(rates, pc.HitRate)
+	}
+	if len(rates) == 0 {
+		return nil
+	}
+	rate := medianFloat64(rates)
+	if totalSum > 0 {
+		rate = cachedSum / totalSum
+	}
+	return &PrefixCacheTelemetry{
+		Available:      true,
+		Source:         source,
+		CachedTokens:   cachedSum,
+		TotalSeqTokens: totalSum,
+		HitRate:        rate,
+		Bucket:         PrefixCacheBucket(rate),
+	}
+}
+
+func checkPrefixCacheReplicaConsistency(scope string, samples []FleetSample) (ComparabilityIssue, bool) {
+	var rates []float64
+	var names []string
+	for _, s := range samples {
+		if s.PrefixCache != nil && s.PrefixCache.Available {
+			rates = append(rates, s.PrefixCache.HitRate)
+			names = append(names, s.Name)
+		}
+	}
+	if len(rates) < 2 {
+		return ComparabilityIssue{}, false
+	}
+	minR, maxR := rates[0], rates[0]
+	for _, r := range rates[1:] {
+		if r < minR {
+			minR = r
+		}
+		if r > maxR {
+			maxR = r
+		}
+	}
+	spreadPP := (maxR - minR) * 100.0
+	if spreadPP <= DefaultPrefixCacheMismatchPP {
+		return ComparabilityIssue{}, false
+	}
+	med := medianFloat64(rates)
+	var outliers []string
+	var desc []string
+	for i, r := range rates {
+		if math.Abs(r-med)*100.0 > DefaultPrefixCacheMismatchPP/2.0 {
+			outliers = append(outliers, names[i])
+			desc = append(desc, fmt.Sprintf("%s=%.1f%% (%s)", names[i], r*100.0, PrefixCacheBucket(r)))
+		}
+	}
+	if len(outliers) == 0 {
+		outliers = names
+		for i, r := range rates {
+			desc = append(desc, fmt.Sprintf("%s=%.1f%% (%s)", names[i], r*100.0, PrefixCacheBucket(r)))
+		}
+	}
+	return ComparabilityIssue{
+		Scope:    scope,
+		Kind:     "prefix_cache_hit_rate",
+		Expected: fmt.Sprintf("%.1f%% (%s)", med*100.0, PrefixCacheBucket(med)),
+		Observed: fmt.Sprintf("%.1f%%..%.1f%%", minR*100.0, maxR*100.0),
+		Samples:  outliers,
+		Detail:   fmt.Sprintf("prefix-cache hit rate spread across %s is %.1f pp (tolerance %.0f pp): %s; stratify by prefix-hit bucket", scope, spreadPP, DefaultPrefixCacheMismatchPP, strings.Join(desc, ", ")),
+	}, true
+}
+
+func checkPrefixCacheABConsistency(a, b []FleetSample) (ComparabilityIssue, bool) {
+	var ratesA, ratesB []float64
+	for _, s := range a {
+		if s.PrefixCache != nil && s.PrefixCache.Available {
+			ratesA = append(ratesA, s.PrefixCache.HitRate)
+		}
+	}
+	for _, s := range b {
+		if s.PrefixCache != nil && s.PrefixCache.Available {
+			ratesB = append(ratesB, s.PrefixCache.HitRate)
+		}
+	}
+	if len(ratesA) == 0 || len(ratesB) == 0 {
+		return ComparabilityIssue{}, false
+	}
+	medA := medianFloat64(ratesA)
+	medB := medianFloat64(ratesB)
+	diffPP := math.Abs(medB-medA) * 100.0
+	if diffPP <= DefaultPrefixCacheMismatchPP {
+		return ComparabilityIssue{}, false
+	}
+	return ComparabilityIssue{
+		Scope:    "A vs B",
+		Kind:     "prefix_cache_hit_rate",
+		Expected: fmt.Sprintf("%.1f%% (%s)", medA*100.0, PrefixCacheBucket(medA)),
+		Observed: fmt.Sprintf("%.1f%% (%s)", medB*100.0, PrefixCacheBucket(medB)),
+		Detail:   fmt.Sprintf("prefix-cache hit rate differs between A and B by %.1f pp (tolerance %.0f pp): A median %.1f%% [%s] vs B median %.1f%% [%s]; stratify by prefix-hit bucket before comparing", diffPP, DefaultPrefixCacheMismatchPP, medA*100.0, PrefixCacheBucket(medA), medB*100.0, PrefixCacheBucket(medB)),
+	}, true
 }
 
 func checkAnnotateGraphsReplicaConsistency(scope string, samples []FleetSample) (ComparabilityIssue, bool) {

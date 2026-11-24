@@ -282,6 +282,11 @@ type Report struct {
 	// Validity records the four-part validity block (LivenessControls,
 	// Overhead, Contention, ClockThrottle) plus any unfinalized child PIDs.
 	Validity Validity `json:"validity"`
+
+	// KVCache summarizes the 3-class KV kernel taxonomy (kv_write, kv_meta,
+	// kv_io), HiCache transfer lane metrics, and plan-stream overlap tagging
+	// when KV-cache activity is present in the capture.
+	KVCache *KVCacheSummary `json:"kv_cache,omitempty"`
 }
 
 // sampleOnlyCaveat names what PC sampling cannot see. Activity tracing is the
