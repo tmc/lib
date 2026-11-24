@@ -1,7 +1,6 @@
 package nvl72
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -42,36 +41,33 @@ func checkNVL72NativeGate(getenv func(string) string) error {
 	return nil
 }
 
-// defaultNativeTarget is the target used when CUDA_NVL72_NATIVE_ARCH is
-// unset and the device architecture cannot be detected.
-const defaultNativeTarget = "sm_121a"
-
 // nativeTarget returns the architecture native tests build for:
-// CUDA_NVL72_NATIVE_ARCH if set, else the architecture of device 0. A
-// build for the wrong architecture fails to launch, so the device wins over
-// a fixed default.
-func nativeTarget() string {
-	return nativeTargetFor(os.Getenv, detectNativeTarget)
-}
-
-var detectNativeTarget = sync.OnceValue(func() string {
-	a, err := cudatest.DeviceArch(context.Background())
+// CUDA_NVL72_NATIVE_ARCH if set, else the architecture of CUDA logical
+// device 0, which is where the harness launches. A build for the wrong
+// architecture fails to launch, and a guessed default could build for or
+// skip the wrong device, so a failed detection fails t.
+func nativeTarget(t testing.TB) string {
+	t.Helper()
+	a, err := nativeTargetFor(os.Getenv, detectNativeTarget)
 	if err != nil {
-		return ""
+		t.Fatal(err)
 	}
 	return a
-})
+}
+
+var detectNativeTarget = sync.OnceValues(cudatest.DeviceArch)
 
 // nativeTargetFor is nativeTarget with its environment and detector
-// supplied. The detector returns "" if it finds no device.
-func nativeTargetFor(getenv func(string) string, detect func() string) string {
+// supplied. It returns the detector's error rather than a default.
+func nativeTargetFor(getenv func(string) string, detect func() (string, error)) (string, error) {
 	if a := getenv("CUDA_NVL72_NATIVE_ARCH"); a != "" {
-		return a
+		return a, nil
 	}
-	if a := detect(); a != "" {
-		return a
+	a, err := detect()
+	if err != nil {
+		return "", fmt.Errorf("nvl72: detect native arch (set CUDA_NVL72_NATIVE_ARCH to override): %w", err)
 	}
-	return defaultNativeTarget
+	return a, nil
 }
 
 // requireNative skips t when the gate is closed and fails it when the gate
@@ -86,7 +82,7 @@ func requireNative(t *testing.T) string {
 		t.Fatal(err)
 	}
 	nvcc, _ := cudatest.NVCC(t)
-	cudatest.SkipUnlessTarget(t, nvcc, nativeTarget())
+	cudatest.SkipUnlessTarget(t, nvcc, nativeTarget(t))
 	return nvcc
 }
 
@@ -118,7 +114,7 @@ func nativeRun(t *testing.T, nvcc, src string) string {
 func nativeBuild(t *testing.T, nvcc, src string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "prog")
-	nativeCompile(t, nvcc, nativeTarget(), src, bin)
+	nativeCompile(t, nvcc, nativeTarget(t), src, bin)
 	return bin
 }
 
@@ -189,12 +185,17 @@ func TestNVL72NativeGateClosed(t *testing.T) {
 }
 
 func TestNativeTargetFor(t *testing.T) {
+	errDetect := errors.New("no driver")
 	for _, tt := range []struct {
-		name, env, detected, want string
+		name, env, detected string
+		err                 error
+		want                string
+		wantErr             bool
 	}{
-		{"unset uses detector", "", "sm_103a", "sm_103a"},
-		{"set wins", "sm_100a", "sm_103a", "sm_100a"},
-		{"unset, nothing detected", "", "", defaultNativeTarget},
+		{"unset uses detector", "", "sm_103a", nil, "sm_103a", false},
+		{"set wins", "sm_100a", "sm_103a", nil, "sm_100a", false},
+		{"set wins over detector error", "sm_100a", "", errDetect, "sm_100a", false},
+		{"detector error fails closed", "", "", errDetect, "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			getenv := func(k string) string {
@@ -204,9 +205,13 @@ func TestNativeTargetFor(t *testing.T) {
 				return tt.env
 			}
 			called := false
-			detect := func() string { called = true; return tt.detected }
-			if got := nativeTargetFor(getenv, detect); got != tt.want {
-				t.Errorf("nativeTargetFor = %q, want %q", got, tt.want)
+			detect := func() (string, error) { called = true; return tt.detected, tt.err }
+			got, err := nativeTargetFor(getenv, detect)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("nativeTargetFor = %q, %v; want %q, error %v", got, err, tt.want, tt.wantErr)
+			}
+			if tt.wantErr && !errors.Is(err, errDetect) {
+				t.Errorf("error %v does not wrap the detector error", err)
 			}
 			if tt.env != "" && called {
 				t.Error("detector ran although the variable was set")

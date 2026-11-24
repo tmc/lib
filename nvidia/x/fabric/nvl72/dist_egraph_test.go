@@ -323,7 +323,7 @@ func TestMultimemRMSNormKernelNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []string{"sm_90a", "sm_100a", nativeTarget()} {
+	for _, target := range []string{"sm_90a", "sm_100a", nativeTarget(t)} {
 		t.Run(target, func(t *testing.T) {
 			ptx := t.TempDir() + "/k.ptx"
 			nativeCompile(t, nvcc, target, src, ptx, "-ptx")

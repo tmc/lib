@@ -1,10 +1,10 @@
 package cudatest
 
 import (
-	"context"
-	"os/exec"
+	"fmt"
 	"strings"
-	"time"
+
+	"github.com/tmc/lib/nvidia/driver"
 )
 
 // ArchFromComputeCap returns the nvcc target for a compute capability such
@@ -24,27 +24,40 @@ func ArchFromComputeCap(cc string) string {
 	}
 }
 
-// DeviceArch returns the nvcc target of device 0, as reported by
-// nvidia-smi. It fails if nvidia-smi is missing or reports nothing usable.
-func DeviceArch(ctx context.Context) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader").Output()
-	if err != nil {
-		return "", err
-	}
-	f := strings.Fields(string(out))
-	if len(f) == 0 {
-		return "", errNoComputeCap
-	}
-	if a := ArchFromComputeCap(f[0]); a != "" {
-		return a, nil
-	}
-	return "", errNoComputeCap
+// DeviceArch returns the nvcc target of CUDA logical device 0, the device a
+// harness that calls cuDeviceGet(0) launches on. It asks the CUDA driver, so
+// CUDA_VISIBLE_DEVICES and CUDA_DEVICE_ORDER apply; nvidia-smi enumerates
+// physical devices and can disagree. It fails if the driver cannot be
+// loaded or queried.
+func DeviceArch() (string, error) {
+	return deviceArchFrom(logicalDeviceComputeCap)
 }
 
-type constError string
+// deviceArchFrom maps the compute capability that query reports for
+// logical device 0 to an nvcc target.
+func deviceArchFrom(query func() (major, minor int, err error)) (string, error) {
+	major, minor, err := query()
+	if err != nil {
+		return "", fmt.Errorf("cudatest: compute capability of device 0: %w", err)
+	}
+	if major > 0 {
+		if a := ArchFromComputeCap(fmt.Sprintf("%d.%d", major, minor)); a != "" {
+			return a, nil
+		}
+	}
+	return "", fmt.Errorf("cudatest: device 0 reports compute capability %d.%d", major, minor)
+}
 
-func (e constError) Error() string { return string(e) }
-
-const errNoComputeCap = constError("cudatest: nvidia-smi reported no compute capability")
+func logicalDeviceComputeCap() (major, minor int, err error) {
+	if err := driver.Load(""); err != nil {
+		return 0, 0, err
+	}
+	if err := driver.Init(0); err != nil {
+		return 0, 0, err
+	}
+	dev, err := driver.DeviceGet(0)
+	if err != nil {
+		return 0, 0, err
+	}
+	return dev.ComputeCapability()
+}
