@@ -376,3 +376,186 @@ func TestAnalyzeRanksCUDAGraphs(t *testing.T) {
 		}
 	})
 }
+
+func TestAnalyzeRanksHostLaunchCadenceWindow(t *testing.T) {
+	// Build two ranks with two distinct phases in one journal:
+	// - Window 1 [1_000_000, 1_500_000]: 4 regular launches + 2 graph replays
+	//   (6 launches total, 4 graph nodes), uniform 10 us host gap on both ranks.
+	// - Quiet gap [3_000_000, 3_500_000]: only a non-launch API call (cbid 131,
+	//   cudaStreamSynchronize) and no launches or graph replays.
+	// - Window 2 [5_000_000, 7_000_000]: 6 regular launches + 3 graph replays
+	//   (9 launches total, 6 graph nodes), 15 us gap on r0 vs 90 us gap on r1.
+	const testCBIDCudaStreamSync = 131
+	buildRank := func(name string, w2Gap uint64, encloseDriver bool) Rank {
+		b := obsjournaltest.New()
+		var corr uint32 = 1
+
+		// Window 1: start at 1_000_000, 10 us gap between consecutive launches.
+		ht := uint64(1_000_000)
+		for i := 0; i < 4; i++ {
+			apiStart, apiEnd := ht, ht+2_000
+			if encloseDriver {
+				b.Call("runtime", testCBIDCudaLaunchKernel, 7, apiStart, apiEnd, corr)
+				b.Call("driver", testCBIDCuLaunchKernel, 7, apiStart+200, apiEnd-200, corr)
+			} else {
+				b.Call("driver", testCBIDCuLaunchKernel, 7, apiStart, apiEnd, corr)
+			}
+			b.Named("kernel", "gemm_bf16", apiEnd+500, apiEnd+3_500, corr)
+			corr++
+			ht = apiEnd + 10_000
+		}
+		for i := 0; i < 2; i++ {
+			apiStart, apiEnd := ht, ht+2_000
+			b.Call("driver", testCBIDCuGraphLaunch, 7, apiStart, apiEnd, corr)
+			devStart := apiEnd + 500
+			b.GraphTrace(0, devStart, devStart+8_000, 11, corr)
+			b.Append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true,
+				"name": "graph_gemm", "stream": 7, "device": 0, "context": 1,
+				"start": devStart, "end": devStart + 3_000,
+				"correlation": corr, "graph_id": 11, "graph_node_id": 1,
+			})
+			b.Append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true,
+				"name": "ncclDevKernel_AllReduce_Sum_bf16_RING_LL", "stream": 7, "device": 0, "context": 1,
+				"start": devStart + 3_500, "end": devStart + 8_000,
+				"correlation": corr, "graph_id": 11, "graph_node_id": 2,
+			})
+			corr++
+			ht = apiEnd + 10_000
+		}
+
+		// Quiet region: non-launch host API call only.
+		b.Call("runtime", testCBIDCudaStreamSync, 7, 3_100_000, 3_105_000, corr)
+		corr++
+
+		// Window 2: start at 5_000_000, w2Gap between consecutive launches.
+		ht = 5_000_000
+		for i := 0; i < 6; i++ {
+			apiStart, apiEnd := ht, ht+2_000
+			if encloseDriver {
+				b.Call("runtime", testCBIDCudaLaunchKernel, 7, apiStart, apiEnd, corr)
+				b.Call("driver", testCBIDCuLaunchKernel, 7, apiStart+200, apiEnd-200, corr)
+			} else {
+				b.Call("driver", testCBIDCuLaunchKernel, 7, apiStart, apiEnd, corr)
+			}
+			b.Named("kernel", "gemm_bf16", apiEnd+500, apiEnd+3_500, corr)
+			corr++
+			ht = apiEnd + w2Gap
+		}
+		for i := 0; i < 3; i++ {
+			apiStart, apiEnd := ht, ht+2_000
+			b.Call("driver", testCBIDCuGraphLaunch, 7, apiStart, apiEnd, corr)
+			devStart := apiEnd + 500
+			b.GraphTrace(0, devStart, devStart+8_000, 12, corr)
+			b.Append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true,
+				"name": "graph_gemm", "stream": 7, "device": 0, "context": 1,
+				"start": devStart, "end": devStart + 3_000,
+				"correlation": corr, "graph_id": 12, "graph_node_id": 1,
+			})
+			b.Append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true,
+				"name": "ncclDevKernel_AllReduce_Sum_bf16_RING_LL", "stream": 7, "device": 0, "context": 1,
+				"start": devStart + 3_500, "end": devStart + 8_000,
+				"correlation": corr, "graph_id": 12, "graph_node_id": 2,
+			})
+			corr++
+			ht = apiEnd + w2Gap
+		}
+
+		cap := testCapture(map[string][]byte{"capture.journal": b.Finalize()}, obsjournaltest.CompleteStatus())
+		return Rank{Name: name, Capture: cap}
+	}
+
+	base := []Rank{
+		buildRank("r0", 15_000, true),
+		buildRank("r1", 90_000, false),
+	}
+	inRange := func(lo, hi uint64) func(start, end uint64) bool {
+		return func(start, end uint64) bool { return start >= lo && end <= hi }
+	}
+	withKeep := func(keep func(start, end uint64) bool) []Rank {
+		out := make([]Rank, len(base))
+		copy(out, base)
+		for i := range out {
+			out[i].Keep = keep
+		}
+		return out
+	}
+
+	// Full capture (no Keep): 6 + 9 = 15 launches, 2 + 3 = 5 replays, 4 + 6 = 10 graph nodes.
+	full, err := AnalyzeRanks(base, AlignClock)
+	if err != nil {
+		t.Fatalf("full: %v", err)
+	}
+	for _, rs := range full.Ranks.Ranks {
+		if rs.HostLaunches != 15 || rs.GraphReplays != 5 || rs.GraphNodes != 10 {
+			t.Errorf("full rank %s: launches=%d replays=%d nodes=%d, want 15/5/10",
+				rs.Name, rs.HostLaunches, rs.GraphReplays, rs.GraphNodes)
+		}
+	}
+
+	// Window 1: 6 launches, 2 graph replays, 4 graph nodes, 10 us mean & p95 gap on both ranks.
+	w1, err := AnalyzeRanks(withKeep(inRange(1_000_000, 1_500_000)), AlignClock)
+	if err != nil {
+		t.Fatalf("window 1: %v", err)
+	}
+	for _, rs := range w1.Ranks.Ranks {
+		if rs.HostLaunches != 6 || rs.GraphReplays != 2 || rs.GraphNodes != 4 {
+			t.Errorf("w1 rank %s: launches=%d replays=%d nodes=%d, want 6/2/4",
+				rs.Name, rs.HostLaunches, rs.GraphReplays, rs.GraphNodes)
+		}
+		if rs.HostLaunchGapMeanNanos != 10_000 || rs.HostLaunchGapP95Nanos != 10_000 {
+			t.Errorf("w1 rank %s: mean=%d p95=%d, want 10000/10000",
+				rs.Name, rs.HostLaunchGapMeanNanos, rs.HostLaunchGapP95Nanos)
+		}
+	}
+	for _, it := range w1.Items {
+		if it.Rule == "rank-launch-cadence" {
+			t.Errorf("w1 should not emit rank-launch-cadence on uniform 10 us gaps: %+v", it)
+		}
+	}
+
+	// Window 2: 9 launches, 3 graph replays, 6 graph nodes, 15 us vs 90 us gaps.
+	w2, err := AnalyzeRanks(withKeep(inRange(5_000_000, 7_000_000)), AlignClock)
+	if err != nil {
+		t.Fatalf("window 2: %v", err)
+	}
+	wantGaps := []int64{15_000, 90_000}
+	for i, rs := range w2.Ranks.Ranks {
+		if rs.HostLaunches != 9 || rs.GraphReplays != 3 || rs.GraphNodes != 6 {
+			t.Errorf("w2 rank %s: launches=%d replays=%d nodes=%d, want 9/3/6",
+				rs.Name, rs.HostLaunches, rs.GraphReplays, rs.GraphNodes)
+		}
+		if rs.HostLaunchGapMeanNanos != wantGaps[i] || rs.HostLaunchGapP95Nanos != wantGaps[i] {
+			t.Errorf("w2 rank %s: mean=%d p95=%d, want %d/%d",
+				rs.Name, rs.HostLaunchGapMeanNanos, rs.HostLaunchGapP95Nanos, wantGaps[i], wantGaps[i])
+		}
+	}
+	var w2Cadence *Item
+	for i := range w2.Items {
+		if w2.Items[i].Rule == "rank-launch-cadence" {
+			w2Cadence = &w2.Items[i]
+			break
+		}
+	}
+	if w2Cadence == nil {
+		t.Fatalf("w2 missing rank-launch-cadence item in %+v", w2.Items)
+	}
+	if !strings.Contains(w2Cadence.Finding, "r1 submitted 9 launches") {
+		t.Errorf("w2 cadence finding = %q, want 'r1 submitted 9 launches'", w2Cadence.Finding)
+	}
+
+	// Quiet window: only a non-launch API call, so 0 launches, 0 graph replays, 0 graph nodes.
+	quiet, err := AnalyzeRanks(withKeep(inRange(3_000_000, 3_500_000)), AlignClock)
+	if err != nil {
+		t.Fatalf("quiet window: %v", err)
+	}
+	for _, rs := range quiet.Ranks.Ranks {
+		if rs.HostLaunches != 0 || rs.GraphReplays != 0 || rs.GraphNodes != 0 {
+			t.Errorf("quiet rank %s: launches=%d replays=%d nodes=%d, want 0/0/0",
+				rs.Name, rs.HostLaunches, rs.GraphReplays, rs.GraphNodes)
+		}
+	}
+}

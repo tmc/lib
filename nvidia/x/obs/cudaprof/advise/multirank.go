@@ -22,10 +22,10 @@ type Rank struct {
 	// offset.
 	OffsetNanos int64
 
-	// Keep, when not nil, selects the device records analyzed: those for
-	// which it returns true, given each record's start and end. It is how a
-	// window of the capture, such as the measured part of a server's run,
-	// is analyzed without what came before and after.
+	// Keep, when not nil, selects the device and host launch records
+	// analyzed: those for which it returns true, given each record's start
+	// and end. It is how a window of the capture, such as the measured part
+	// of a server's run, is analyzed without what came before and after.
 	Keep func(start, end uint64) bool
 }
 
@@ -165,7 +165,10 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			streams:      streams,
 			comm:         map[string][]timeline.Event{},
 			graphsOpaque: opaque,
-			cadence:      analyzeRankHostCadence(r.Capture, streams),
+			cadence:      analyzeRankHostCadence(r.Capture, streams, r.Keep),
+		}
+		if r.Keep != nil && d.cadence.graphReplays == 0 {
+			d.graphsOpaque = false
 		}
 		for _, evs := range streams {
 			for _, ev := range evs {

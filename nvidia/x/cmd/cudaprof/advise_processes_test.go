@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -197,5 +198,177 @@ func TestProcessWindow(t *testing.T) {
 	}
 	if _, err := processWindow(cap, windowFlags{spec: "nope", file: file}, &log); err == nil {
 		t.Error("an unknown window was accepted")
+	}
+}
+
+// TestAdviseProcessesWindowCadence checks that cudaprof advise -per-process
+// clips rank-launch-cadence host launches, graph replays, and gaps to -window
+// rather than counting the whole capture identically across windows.
+func TestAdviseProcessesWindowCadence(t *testing.T) {
+	const (
+		cbidCuLaunchKernel = 307
+		cbidCuGraphLaunch  = 514
+	)
+	files := map[string][]byte{"capture.journal": newProcessJournalBuilder(10, 1).finalize()}
+	generations := []map[string]any{{
+		"process": 10, "generation": 1, "role": "target", "command": "python3 -m sglang.launch_server",
+		"state": "empty", "selected": true, "disposition": "finalized",
+	}}
+	cmds := sglangCommands()
+	for rank := uint64(0); rank < 4; rank++ {
+		pid := 20 + rank
+		b := newProcessJournalBuilder(pid, 1)
+		var corr uint32 = 1
+
+		// Window c1 [1_000_000, 2_000_000]: 3 kernel launches + 1 graph replay = 4 launches.
+		// TP2 has 80 us gap vs 10 us on other ranks.
+		c1Gap := uint64(10_000)
+		if rank == 2 {
+			c1Gap = 80_000
+		}
+		ht := uint64(1_000_000)
+		for i := 0; i < 3; i++ {
+			b.append(wire.KindAPI, map[string]any{
+				"kind": "api", "domain": "driver", "cbid": cbidCuLaunchKernel, "thread": 7,
+				"start": ht, "end": ht + 2_000, "correlation": corr,
+			})
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": "gemm_bf16_tn",
+				"start": ht + 2_500, "end": ht + 6_000, "device": rank, "stream": 7, "correlation": corr,
+			})
+			corr++
+			ht += 2_000 + c1Gap
+		}
+		b.append(wire.KindAPI, map[string]any{
+			"kind": "api", "domain": "driver", "cbid": cbidCuGraphLaunch, "thread": 7,
+			"start": ht, "end": ht + 2_000, "correlation": corr,
+		})
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "graph_trace", "valid": true, "name": "graph_trace",
+			"start": ht + 2_500, "end": ht + 8_000, "device": rank, "stream": 7, "graph_id": 1, "correlation": corr,
+		})
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true, "name": "all_reduce_1shot_push_kernel",
+			"start": ht + 3_000, "end": ht + 8_000, "device": rank, "stream": 7, "graph_id": 1, "graph_node_id": 1, "correlation": corr,
+		})
+		corr++
+
+		// Window c32 [5_000_000, 7_000_000]: 5 kernel launches + 2 graph replays = 7 launches.
+		// TP1 has 100 us gap vs 12 us on other ranks.
+		c32Gap := uint64(12_000)
+		if rank == 1 {
+			c32Gap = 100_000
+		}
+		ht = 5_000_000
+		for i := 0; i < 5; i++ {
+			b.append(wire.KindAPI, map[string]any{
+				"kind": "api", "domain": "driver", "cbid": cbidCuLaunchKernel, "thread": 7,
+				"start": ht, "end": ht + 2_000, "correlation": corr,
+			})
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": "gemm_bf16_tn",
+				"start": ht + 2_500, "end": ht + 6_000, "device": rank, "stream": 7, "correlation": corr,
+			})
+			corr++
+			ht += 2_000 + c32Gap
+		}
+		for i := 0; i < 2; i++ {
+			b.append(wire.KindAPI, map[string]any{
+				"kind": "api", "domain": "driver", "cbid": cbidCuGraphLaunch, "thread": 7,
+				"start": ht, "end": ht + 2_000, "correlation": corr,
+			})
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "graph_trace", "valid": true, "name": "graph_trace",
+				"start": ht + 2_500, "end": ht + 8_000, "device": rank, "stream": 7, "graph_id": 2, "correlation": corr,
+			})
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": "all_reduce_1shot_push_kernel",
+				"start": ht + 3_000, "end": ht + 8_000, "device": rank, "stream": 7, "graph_id": 2, "graph_node_id": 1, "correlation": corr,
+			})
+			corr++
+			ht += 2_000 + c32Gap
+		}
+
+		files[fmt.Sprintf("worker-process-%d-1-capture.journal", pid)] = b.finalize()
+		generations = append(generations, map[string]any{
+			"process": pid, "generation": 1, "role": "child", "command": cmds[pid],
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		})
+	}
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 4, "empty": 1, "generations": generations,
+	}
+	cap := testCapture(files, status)
+
+	dir := t.TempDir()
+	capPath := filepath.Join(dir, "tp.pprof")
+	f, err := os.Create(capPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	winFile := filepath.Join(dir, "windows.txt")
+	if err := os.WriteFile(winFile, []byte("c1 1000000 2000000\nc32 5000000 7000000\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(extra ...string) advise.Report {
+		t.Helper()
+		args := append([]string{"--format=json", "-per-process", "-rank-pattern", `TP\d+`}, extra...)
+		args = append(args, capPath)
+		out := captureStdout(t, func() error { return runAdviseCommand(args) })
+		var rep advise.Report
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatalf("unmarshal json (%v): %v\n%s", extra, err, out)
+		}
+		return rep
+	}
+
+	repAll := run()
+	repC1 := run("-window", "c1", "-window-file", winFile)
+	repC32 := run("-window", "c32", "-window-file", winFile)
+
+	checkCounts := func(label string, rep advise.Report, wantLaunches, wantReplays int) {
+		t.Helper()
+		if rep.Ranks == nil || len(rep.Ranks.Ranks) != 4 {
+			t.Fatalf("%s: got %+v ranks, want 4", label, rep.Ranks)
+		}
+		for _, r := range rep.Ranks.Ranks {
+			if r.HostLaunches != wantLaunches || r.GraphReplays != wantReplays {
+				t.Errorf("%s rank %s: HostLaunches=%d GraphReplays=%d, want %d/%d",
+					label, r.Name, r.HostLaunches, r.GraphReplays, wantLaunches, wantReplays)
+			}
+		}
+	}
+	checkCounts("all", repAll, 11, 3)
+	checkCounts("c1", repC1, 4, 1)
+	checkCounts("c32", repC32, 7, 2)
+
+	cadenceFinding := func(label string, rep advise.Report) string {
+		t.Helper()
+		for _, it := range rep.Items {
+			if it.Rule == "rank-launch-cadence" {
+				return it.Finding
+			}
+		}
+		t.Fatalf("%s: missing rank-launch-cadence item in %+v", label, rep.Items)
+		return ""
+	}
+	if f := cadenceFinding("c1", repC1); !strings.Contains(f, "TP2 submitted 4 launches") {
+		t.Errorf("c1 cadence finding = %q, want 'TP2 submitted 4 launches'", f)
+	}
+	if f := cadenceFinding("c32", repC32); !strings.Contains(f, "TP1 submitted 7 launches") {
+		t.Errorf("c32 cadence finding = %q, want 'TP1 submitted 7 launches'", f)
+	}
+	if f := cadenceFinding("all", repAll); !strings.Contains(f, "submitted 11 launches") && !strings.Contains(f, "Systemic host launch overhead") {
+		t.Errorf("all cadence finding = %q, want 11 launches or systemic overhead", f)
 	}
 }

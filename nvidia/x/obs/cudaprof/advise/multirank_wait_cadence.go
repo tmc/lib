@@ -344,8 +344,9 @@ func dedupHostLaunches(calls []hostLaunchSpan) []hostLaunchSpan {
 }
 
 // analyzeRankHostCadence computes host launch rate and inter-launch host gap
-// (mean and p95) from retained host API launch records for one rank.
-func analyzeRankHostCadence(cap *obsprofcore.Capture, streams map[uint32][]timeline.Event) rankHostCadence {
+// (mean and p95) from retained host API launch records for one rank. When keep
+// is non-nil, only records whose [start, end] satisfy keep are counted.
+func analyzeRankHostCadence(cap *obsprofcore.Capture, streams map[uint32][]timeline.Event, keep func(start, end uint64) bool) rankHostCadence {
 	if cap == nil {
 		return rankHostCadence{}
 	}
@@ -368,18 +369,38 @@ func analyzeRankHostCadence(cap *obsprofcore.Capture, streams map[uint32][]timel
 	var out rankHostCadence
 	out.graphNodes = graphNodesFromStreams
 	var launches []hostLaunchSpan
+	var hasJournalCalls bool
 
 	if journals, err := timeline.Journals(cap); err == nil {
 		if records, err := timeline.Decode(journals, timeline.MaxRecords, obsprofcore.MaxCaptureInputBytes); err == nil {
-			out.graphNodes = records.GraphNodes
-			out.graphReplays = len(records.Graphs)
+			if keep == nil {
+				out.graphNodes = records.GraphNodes
+			} else {
+				var nodes int
+				for _, a := range records.Activities {
+					if a.GraphID != 0 && a.Start >= 0 && a.End >= a.Start && keep(uint64(a.Start), uint64(a.End)) {
+						nodes++
+					}
+				}
+				out.graphNodes = nodes
+			}
+			var graphReplays int
 			for _, g := range records.Graphs {
+				if keep != nil && (g.Start < 0 || g.End < g.Start || !keep(uint64(g.Start), uint64(g.End))) {
+					continue
+				}
+				graphReplays++
 				if g.Correlation != 0 {
 					launchCorrs[g.Correlation] = true
 				}
 			}
+			out.graphReplays = graphReplays
+			hasJournalCalls = len(records.Calls) > 0
 			for _, c := range records.Calls {
 				if c.Start <= 0 || c.End < c.Start {
+					continue
+				}
+				if keep != nil && !keep(uint64(c.Start), uint64(c.End)) {
 					continue
 				}
 				if c.CallbackID != 0 {
@@ -402,7 +423,10 @@ func analyzeRankHostCadence(cap *obsprofcore.Capture, streams map[uint32][]timel
 					if corr == 0 || sp.Start <= 0 || sp.End < sp.Start {
 						continue
 					}
-					if len(launchCorrs) > 0 && !launchCorrs[corr] {
+					if keep != nil && !keep(uint64(sp.Start), uint64(sp.End)) {
+						continue
+					}
+					if (hasJournalCalls || len(launchCorrs) > 0) && !launchCorrs[corr] {
 						continue
 					}
 					launches = append(launches, hostLaunchSpan{
@@ -422,7 +446,10 @@ func analyzeRankHostCadence(cap *obsprofcore.Capture, streams map[uint32][]timel
 			if corr == 0 || api.Start == 0 || api.End < api.Start || api.End > math.MaxInt64 {
 				continue
 			}
-			if len(launchCorrs) > 0 && !launchCorrs[corr] {
+			if keep != nil && !keep(api.Start, api.End) {
+				continue
+			}
+			if (hasJournalCalls || len(launchCorrs) > 0) && !launchCorrs[corr] {
 				continue
 			}
 			launches = append(launches, hostLaunchSpan{
