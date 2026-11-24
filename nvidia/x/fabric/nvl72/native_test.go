@@ -1,6 +1,7 @@
 package nvl72
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,13 +42,36 @@ func checkNVL72NativeGate(getenv func(string) string) error {
 	return nil
 }
 
-// nativeTarget returns the architecture native tests build for;
-// CUDA_NVL72_NATIVE_ARCH names another.
+// defaultNativeTarget is the target used when CUDA_NVL72_NATIVE_ARCH is
+// unset and the device architecture cannot be detected.
+const defaultNativeTarget = "sm_121a"
+
+// nativeTarget returns the architecture native tests build for:
+// CUDA_NVL72_NATIVE_ARCH if set, else the architecture of device 0. A
+// build for the wrong architecture fails to launch, so the device wins over
+// a fixed default.
 func nativeTarget() string {
-	if a := os.Getenv("CUDA_NVL72_NATIVE_ARCH"); a != "" {
+	return nativeTargetFor(os.Getenv, detectNativeTarget)
+}
+
+var detectNativeTarget = sync.OnceValue(func() string {
+	a, err := cudatest.DeviceArch(context.Background())
+	if err != nil {
+		return ""
+	}
+	return a
+})
+
+// nativeTargetFor is nativeTarget with its environment and detector
+// supplied. The detector returns "" if it finds no device.
+func nativeTargetFor(getenv func(string) string, detect func() string) string {
+	if a := getenv("CUDA_NVL72_NATIVE_ARCH"); a != "" {
 		return a
 	}
-	return "sm_121a"
+	if a := detect(); a != "" {
+		return a
+	}
+	return defaultNativeTarget
 }
 
 // requireNative skips t when the gate is closed and fails it when the gate
@@ -160,5 +185,32 @@ func TestNVL72NativeGateClosed(t *testing.T) {
 	}
 	if err := checkNVL72NativeGate(presenceOnly); err == nil || errors.Is(err, cuda.ErrHardwarePending) {
 		t.Fatalf("gate with GPU_LOCK_HELD=1 = %v, want a lock error", err)
+	}
+}
+
+func TestNativeTargetFor(t *testing.T) {
+	for _, tt := range []struct {
+		name, env, detected, want string
+	}{
+		{"unset uses detector", "", "sm_103a", "sm_103a"},
+		{"set wins", "sm_100a", "sm_103a", "sm_100a"},
+		{"unset, nothing detected", "", "", defaultNativeTarget},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			getenv := func(k string) string {
+				if k != "CUDA_NVL72_NATIVE_ARCH" {
+					t.Errorf("getenv(%q)", k)
+				}
+				return tt.env
+			}
+			called := false
+			detect := func() string { called = true; return tt.detected }
+			if got := nativeTargetFor(getenv, detect); got != tt.want {
+				t.Errorf("nativeTargetFor = %q, want %q", got, tt.want)
+			}
+			if tt.env != "" && called {
+				t.Error("detector ran although the variable was set")
+			}
+		})
 	}
 }
