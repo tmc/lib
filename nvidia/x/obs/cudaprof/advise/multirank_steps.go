@@ -123,6 +123,7 @@ type RankStepReport struct {
 }
 
 type rawStep struct {
+	origIdx  int
 	stepID   string
 	start    int64
 	end      int64
@@ -236,7 +237,8 @@ func analyzeRankStepsInternal(ranks []Rank, align Alignment, opts StepOptions) (
 		if loaded[i].opaque {
 			opaqueAny = true
 		}
-		for _, s := range loaded[i].steps {
+		for rawIdx, s := range loaded[i].steps {
+			s.origIdx = rawIdx
 			if ranks[i].Keep != nil && (s.start < 0 || s.end < 0 || !ranks[i].Keep(uint64(s.start), uint64(s.end))) {
 				continue
 			}
@@ -280,7 +282,11 @@ func analyzeRankStepsInternal(ranks []Rank, align Alignment, opts StepOptions) (
 		for i := range ranks {
 			stepRaw[i] = perRank[i][rankStepIdxs[i]]
 		}
-		sb := buildStepBreakdown(stepIdx, ranks, stepRaw, offsets)
+		stepNum := stepIdx
+		if ranks[0].Keep != nil && steadyStart == 0 {
+			stepNum = stepRaw[0].origIdx
+		}
+		sb := buildStepBreakdown(stepNum, ranks, stepRaw, offsets)
 		report.Steps = append(report.Steps, sb)
 		skews = append(skews, sb.SkewNanos)
 		skewTotal += sb.SkewNanos
