@@ -29,6 +29,12 @@ type OutlierOptions struct {
 	// 0.95 or 0.99). When 0, all steps strictly slower than their group's
 	// median are eligible, ranked by excess duration up to Top.
 	MinPercentile float64
+
+	// KVTelemetry, when non-nil, joins each reported outlier step against
+	// overlapping or preceding KV cache occupancy, eviction, preemption, and
+	// retraction telemetry samples. When nil, [AnalyzeOutliers] auto-discovers
+	// an embedded sglang-metrics.jsonl or kv-telemetry.jsonl sidecar if present.
+	KVTelemetry *KVTelemetry
 }
 
 // OutlierCause records one host-side cause attributed to a rank during an
@@ -102,23 +108,26 @@ type OutlierStep struct {
 	Straggler     string                 `json:"straggler,omitempty"`
 	DominantCause HostStragglerCauseKind `json:"dominant_cause,omitempty"`
 	TopCauseNames []string               `json:"top_cause_names,omitempty"`
+	KVPressure    *OutlierKVPressure     `json:"kv_pressure,omitempty"`
 	Ranks         []OutlierRankDiff      `json:"ranks"`
 }
 
 // OutlierReport is the output of [AnalyzeOutliers].
 type OutlierReport struct {
-	Alignment        Alignment             `json:"alignment"`
-	Boundary         StepBoundary          `json:"boundary"`
-	OpaqueGraphs     bool                  `json:"opaque_graphs,omitempty"`
-	SteadyStartNanos int64                 `json:"steady_start_nanos,omitempty"`
-	Warmup           *timeline.WarmupCut   `json:"warmup,omitempty"`
-	RankCount        int                   `json:"rank_count"`
-	TotalSteps       int                   `json:"total_steps"`
-	UnmatchedSteps   int                   `json:"unmatched_steps,omitempty"`
-	Top              int                   `json:"top"`
-	MinPercentile    float64               `json:"min_percentile,omitempty"`
-	Groups           []OutlierGroupSummary `json:"groups"`
-	Outliers         []OutlierStep         `json:"outliers"`
+	Alignment         Alignment             `json:"alignment"`
+	Boundary          StepBoundary          `json:"boundary"`
+	OpaqueGraphs      bool                  `json:"opaque_graphs,omitempty"`
+	SteadyStartNanos  int64                 `json:"steady_start_nanos,omitempty"`
+	Warmup            *timeline.WarmupCut   `json:"warmup,omitempty"`
+	RankCount         int                   `json:"rank_count"`
+	TotalSteps        int                   `json:"total_steps"`
+	UnmatchedSteps    int                   `json:"unmatched_steps,omitempty"`
+	Top               int                   `json:"top"`
+	MinPercentile     float64               `json:"min_percentile,omitempty"`
+	KVTelemetrySource string                `json:"kv_telemetry_source,omitempty"`
+	KVCapacity        *KVCapacityBreakdown  `json:"kv_capacity,omitempty"`
+	Groups            []OutlierGroupSummary `json:"groups"`
+	Outliers          []OutlierStep         `json:"outliers"`
 }
 
 // AnalyzeOutliers groups multi-rank decode steps by GraphID (falling back to
@@ -301,6 +310,26 @@ func AnalyzeOutliers(ranks []Rank, align Alignment, opts OutlierOptions) (*Outli
 		}
 	}
 
+	kvTel := opts.KVTelemetry
+	if kvTel == nil {
+		discovered, err := discoverEmbeddedKVTelemetry(ranks)
+		if err != nil {
+			return nil, fmt.Errorf("analyze outliers: %w", err)
+		}
+		kvTel = discovered
+	}
+	var kvSamples []KVTelemetrySample
+	var kvCap *KVCapacityBreakdown
+	var kvSrc string
+	if kvTel != nil {
+		kvCap = kvTel.Capacity
+		kvSrc = kvTel.Source
+		if len(kvTel.Samples) > 0 {
+			kvSamples = append([]KVTelemetrySample(nil), kvTel.Samples...)
+			sortKVTelemetrySamples(kvSamples)
+		}
+	}
+
 	outliers := make([]OutlierStep, 0, len(candidates))
 	for rankPos, c := range candidates {
 		e := c.entry
@@ -385,23 +414,26 @@ func AnalyzeOutliers(ranks []Rank, align Alignment, opts OutlierOptions) (*Outli
 			Straggler:     e.sb.Straggler,
 			DominantCause: domCause,
 			TopCauseNames: topNames,
+			KVPressure:    joinOutlierKVPressure(kvSamples, e.start, e.end),
 			Ranks:         rankDiffs,
 		})
 	}
 
 	return &OutlierReport{
-		Alignment:        stepRep.Alignment,
-		Boundary:         stepRep.Boundary,
-		OpaqueGraphs:     stepRep.OpaqueGraphs,
-		SteadyStartNanos: stepRep.SteadyStartNanos,
-		Warmup:           stepRep.Warmup,
-		RankCount:        len(ranks),
-		TotalSteps:       len(stepRep.Steps),
-		UnmatchedSteps:   stepRep.UnmatchedSteps,
-		Top:              topK,
-		MinPercentile:    opts.MinPercentile,
-		Groups:           groups,
-		Outliers:         outliers,
+		Alignment:         stepRep.Alignment,
+		Boundary:          stepRep.Boundary,
+		OpaqueGraphs:      stepRep.OpaqueGraphs,
+		SteadyStartNanos:  stepRep.SteadyStartNanos,
+		Warmup:            stepRep.Warmup,
+		RankCount:         len(ranks),
+		TotalSteps:        len(stepRep.Steps),
+		UnmatchedSteps:    stepRep.UnmatchedSteps,
+		Top:               topK,
+		MinPercentile:     opts.MinPercentile,
+		KVTelemetrySource: kvSrc,
+		KVCapacity:        kvCap,
+		Groups:            groups,
+		Outliers:          outliers,
 	}, nil
 }
 
@@ -421,6 +453,12 @@ func (r *OutlierReport) Table() string {
 		fmt.Fprintf(&sb, ", steady>=%dns", r.SteadyStartNanos)
 	}
 	sb.WriteString(")\n")
+
+	if r.KVCapacity != nil {
+		if capStr := r.KVCapacity.String(); capStr != "" {
+			fmt.Fprintf(&sb, "KV capacity: %s\n", capStr)
+		}
+	}
 
 	if len(r.Groups) > 0 {
 		sb.WriteString("\nGraphID groups:\n")
@@ -473,6 +511,9 @@ func (r *OutlierReport) Table() string {
 			fmt.Fprintf(&sb, ", cause=%s", o.DominantCause)
 		}
 		sb.WriteString("\n")
+		if o.KVPressure != nil {
+			fmt.Fprintf(&sb, "  %s\n", o.KVPressure.String())
+		}
 		sb.WriteString("  RANK          COMPUTE dMS  WAIT dMS  IDLE dMS  CAUSE                    TOP NAMES\n")
 		for _, rd := range o.Ranks {
 			name := rd.Name

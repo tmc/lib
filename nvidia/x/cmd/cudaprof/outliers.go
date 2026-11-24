@@ -14,10 +14,11 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-const outliersUsage = "usage: cudaprof outliers [-top N] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-auto-warmup] [-json] <capture.pprof | rank0.pprof rank1.pprof...>"
+const outliersUsage = "usage: cudaprof outliers [-top N] [-metrics-file FILE] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-auto-warmup] [-json] <capture.pprof | rank0.pprof rank1.pprof...>"
 
 type outliersOptions struct {
 	top         int
+	metricsFile string
 	window      windowFlags
 	rankPattern *regexp.Regexp
 	align       advise.Alignment
@@ -41,6 +42,7 @@ func parseOutliersArgs(rawArgs []string) (outliersOptions, cudaprof.Limits, erro
 		alignStr string
 	)
 	fs.IntVar(&opts.top, "top", advise.DefaultOutlierTop, "maximum number of slowest outlier steps to report")
+	fs.StringVar(&opts.metricsFile, "metrics-file", "", "path to timestamped KV telemetry JSONL file (auto-discovers embedded sglang-metrics.jsonl or kv-telemetry.jsonl when omitted)")
 	opts.window.register(fs)
 	fs.StringVar(&rankPat, "rank-pattern", "", "regexp naming each worker rank from its command line (first submatch or whole match)")
 	fs.StringVar(&alignStr, "align", "", "cross-rank alignment: clock or collective (default clock for single multi-process capture, collective for multiple rank captures)")
@@ -146,11 +148,20 @@ func runOutliersCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		}
 	}
 
+	var kvTel *advise.KVTelemetry
+	if opts.metricsFile != "" {
+		kvTel, err = advise.ParseKVTelemetryFile(opts.metricsFile)
+		if err != nil {
+			return fmt.Errorf("outliers: %w", err)
+		}
+	}
+
 	rep, err := advise.AnalyzeOutliers(ranks, opts.align, advise.OutlierOptions{
 		StepOptions: advise.StepOptions{
 			AutoWarmup: opts.autoWarmup,
 		},
-		Top: opts.top,
+		Top:         opts.top,
+		KVTelemetry: kvTel,
 	})
 	if err != nil {
 		return err

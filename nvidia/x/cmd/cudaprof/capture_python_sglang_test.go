@@ -1106,3 +1106,190 @@ print(json.dumps({
 		metrics.Captures, metrics.VisitsPerCapture, metrics.TotalPushes,
 		metrics.BaselineMS, metrics.AnnotatedMS, metrics.OverheadMS, metrics.OverheadUSPerCapture)
 }
+
+func TestSGLangSpecPhaseHooksPreRangeSafeAndNoScalarReads(t *testing.T) {
+	python := requirePython3(t)
+	mockDir := t.TempDir()
+
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "speculative", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "speculative", "eagle_utils.py"), `
+def verify_tree_greedy(draft_tokens, target_logits, *, fail=False):
+    if fail:
+        raise ValueError("verify failed")
+    return ("verified", draft_tokens, target_logits)
+
+def tree_speculative_sampling(draft_tokens, probs):
+    return ("sampled", draft_tokens, probs)
+
+def tree_speculative_sampling_target_only(draft_tokens, probs):
+    return ("sampled_target_only", draft_tokens, probs)
+`)
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "speculative", "eagle_worker.py"), `
+class SpecTpSync:
+    def sync(self, payload):
+        return ("synced", payload)
+    def __call__(self, payload):
+        return ("called", payload)
+
+class EAGLEWorker:
+    def SpecTpSync(self, payload):
+        return ("worker_synced", payload)
+`)
+
+	_, env := prepareSGLangHookEnv(t, mockDir)
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_GC_HOOK", "0")
+
+	out := runPythonScript(t, python, env, `
+import json, sys, types
+
+class PoisonScalar:
+    """Fails the test if a hook inspects any attribute, length, or scalar value."""
+    def __getattr__(self, name):
+        raise AssertionError(f"hook must not read attribute {name!r}")
+    def __len__(self):
+        raise AssertionError("hook must not call len() on step tensors/scalars")
+    def item(self):
+        raise AssertionError("hook must not call .item() on step tensors")
+
+poison = PoisonScalar()
+
+# 1. Import spec modules BEFORE torch is imported (pre-range startup).
+from sglang.srt.speculative import eagle_utils, eagle_worker
+
+assert "torch" not in sys.modules, "spec hooks must not eagerly import torch"
+assert eagle_utils.verify_tree_greedy(poison, poison) == ("verified", poison, poison)
+assert eagle_utils.tree_speculative_sampling(poison, poison) == ("sampled", poison, poison)
+assert eagle_worker.SpecTpSync().sync(poison) == ("synced", poison)
+assert eagle_worker.EAGLEWorker().SpecTpSync(poison) == ("worker_synced", poison)
+
+# 2. Simulate pre-range NVTX throwing errors: hooks degrade quietly and survive.
+nvtx_events = []
+nvtx_mod = types.ModuleType("torch.cuda.nvtx")
+def failing_push(_name):
+    raise RuntimeError("pre-range nvtx unavailable")
+nvtx_mod.range_push = failing_push
+nvtx_mod.range_pop = lambda: (_ for _ in ()).throw(RuntimeError("pre-range nvtx unavailable"))
+cuda_mod = types.ModuleType("torch.cuda")
+cuda_mod.nvtx = nvtx_mod
+torch_mod = types.ModuleType("torch")
+torch_mod.cuda = cuda_mod
+sys.modules["torch"] = torch_mod
+sys.modules["torch.cuda"] = cuda_mod
+sys.modules["torch.cuda.nvtx"] = nvtx_mod
+
+assert eagle_utils.verify_tree_greedy(poison, poison) == ("verified", poison, poison)
+
+# 3. Active capture range: NVTX becomes active and pre-installed hooks emit phase markers.
+nvtx_mod.range_push = lambda name: nvtx_events.append(("push", name))
+nvtx_mod.range_pop = lambda: nvtx_events.append(("pop", ""))
+
+syncer = eagle_worker.SpecTpSync()
+worker = eagle_worker.EAGLEWorker()
+assert syncer.sync(poison) == ("synced", poison)
+assert syncer(poison) == ("called", poison)
+assert worker.SpecTpSync(poison) == ("worker_synced", poison)
+assert eagle_utils.verify_tree_greedy(poison, poison) == ("verified", poison, poison)
+assert eagle_utils.tree_speculative_sampling(poison, poison) == ("sampled", poison, poison)
+assert eagle_utils.tree_speculative_sampling_target_only(poison, poison) == ("sampled_target_only", poison, poison)
+
+# Exception inside hooked function still balances push/pop.
+try:
+    eagle_utils.verify_tree_greedy(poison, poison, fail=True)
+    raise AssertionError("expected ValueError")
+except ValueError as err:
+    assert str(err) == "verify failed"
+
+active_events = list(nvtx_events)
+
+# 4. Uninstall restores original callables cleanly.
+import cudaprofsglang
+cudaprofsglang.uninstall_runtime_hooks()
+nvtx_events.clear()
+assert syncer.sync(poison) == ("synced", poison)
+assert eagle_utils.verify_tree_greedy(poison, poison) == ("verified", poison, poison)
+assert eagle_utils.tree_speculative_sampling(poison, poison) == ("sampled", poison, poison)
+assert nvtx_events == [], f"unexpected events after uninstall: {nvtx_events}"
+
+print(json.dumps(active_events))
+`)
+
+	var events [][]string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &events); err != nil {
+		t.Fatalf("decode events: %v\nraw: %s", err, out)
+	}
+	depth := 0
+	var pushed []string
+	for _, ev := range events {
+		switch ev[0] {
+		case "push":
+			depth++
+			pushed = append(pushed, ev[1])
+		case "pop":
+			depth--
+			if depth < 0 {
+				t.Fatalf("unbalanced pop in %v", events)
+			}
+		}
+	}
+	if depth != 0 {
+		t.Fatalf("unbalanced push/pop depth=%d events=%v", depth, events)
+	}
+	want := []string{
+		"sglang:spec.SpecTpSync",
+		"sglang:spec.SpecTpSync",
+		"sglang:spec.SpecTpSync",
+		"sglang:spec.verify_tree_greedy",
+		"sglang:spec.tree_speculative_sampling",
+		"sglang:spec.tree_speculative_sampling",
+		"sglang:spec.verify_tree_greedy",
+	}
+	if strings.Join(pushed, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("pushed spec markers =\n%v\nwant\n%v", pushed, want)
+	}
+}
+
+func TestSGLangSpecPhaseHooksDisabledWhenOff(t *testing.T) {
+	python := requirePython3(t)
+	mockDir := t.TempDir()
+
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "speculative", "__init__.py"), "")
+	writeTestFile(t, filepath.Join(mockDir, "sglang", "srt", "speculative", "eagle_utils.py"), `
+def verify_tree_greedy(x):
+    return x
+def tree_speculative_sampling(x):
+    return x
+`)
+
+	_, env := prepareSGLangHookEnv(t, mockDir)
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_SPEC_HOOK", "0")
+	env = setCaptureEnv(env, "CUDAPROF_PYTHON_GC_HOOK", "0")
+
+	out := runPythonScript(t, python, env, `
+import sys, types
+
+nvtx_events = []
+nvtx_mod = types.ModuleType("torch.cuda.nvtx")
+nvtx_mod.range_push = lambda name: nvtx_events.append(("push", name))
+nvtx_mod.range_pop = lambda: nvtx_events.append(("pop", ""))
+cuda_mod = types.ModuleType("torch.cuda")
+cuda_mod.nvtx = nvtx_mod
+torch_mod = types.ModuleType("torch")
+torch_mod.cuda = cuda_mod
+sys.modules["torch"] = torch_mod
+sys.modules["torch.cuda"] = cuda_mod
+sys.modules["torch.cuda.nvtx"] = nvtx_mod
+
+from sglang.srt.speculative import eagle_utils
+assert eagle_utils.verify_tree_greedy(1) == 1
+assert eagle_utils.tree_speculative_sampling(2) == 2
+assert nvtx_events == [], f"expected no events when spec hooks off, got {nvtx_events}"
+print("spec-off-ok")
+`)
+	if !strings.Contains(out, "spec-off-ok") {
+		t.Fatalf("unexpected output: %q", out)
+	}
+}

@@ -22,6 +22,11 @@ import (
 //   - Step 21: 800us eager-launch burst on TP1
 func writeOutliersTestCapture(t *testing.T, dir, name string) string {
 	t.Helper()
+	return writeOutliersTestCaptureWithFiles(t, dir, name, nil)
+}
+
+func writeOutliersTestCaptureWithFiles(t *testing.T, dir, name string, extraFiles map[string][]byte) string {
+	t.Helper()
 	const (
 		us                       = uint64(1_000)
 		baseTime                 = 10_000 * us
@@ -30,6 +35,9 @@ func writeOutliersTestCapture(t *testing.T, dir, name string) string {
 	)
 	cmds := sglangCommands()
 	files := map[string][]byte{"capture.journal": newProcessJournalBuilder(10, 1).finalize()}
+	for k, v := range extraFiles {
+		files[k] = v
+	}
 	generations := []map[string]any{{
 		"process": 10, "generation": 1, "role": "target", "command": "python3 -m sglang.launch_server",
 		"state": "empty", "selected": true, "disposition": "finalized",
@@ -178,5 +186,101 @@ func TestOutliersCommand(t *testing.T) {
 	}
 	if err := runOutliersCommand([]string{"-align", "bogus", path}, &out, &errBuf); err == nil {
 		t.Error("expected error for unknown -align")
+	}
+}
+
+func TestOutliersCommandMetricsFileAndEmbeddedSidecar(t *testing.T) {
+	dir := t.TempDir()
+	path := writeOutliersTestCapture(t, dir, "tp4-outliers-kv.pprof")
+
+	// In writeOutliersTestCapture: baseTime=10ms, stepStride=5ms.
+	// Step 20: [110ms, 111.9ms], Step 21: [115ms, 116.5ms].
+	metricsPath := filepath.Join(dir, "sglang-metrics.jsonl")
+	metricsData := strings.Join([]string{
+		`{"kind":"capacity","total_bytes":17179869184,"target_bytes":15032385536,"draft_bytes":2147483648}`,
+		`{"ts_ns":108000000,"kv_occupancy_pct":84.0,"evictions":2,"preemptions":0,"retractions":0}`,
+		`{"ts_ns":111000000,"kv_occupancy_pct":98.4,"evictions":5,"preemptions":1,"retractions":0}`,
+		`{"ts_ns":116000000,"kv_occupancy_pct":96.1,"evictions":5,"preemptions":1,"retractions":2}`,
+	}, "\n")
+	if err := os.WriteFile(metricsPath, []byte(metricsData), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. -metrics-file with -json.
+	var out, errBuf bytes.Buffer
+	args := []string{
+		"-rank-pattern", `TP\d+`,
+		"-align", "clock",
+		"-metrics-file", metricsPath,
+		"-json",
+		path,
+	}
+	if err := runOutliersCommand(args, &out, &errBuf); err != nil {
+		t.Fatalf("runOutliersCommand -metrics-file json: %v", err)
+	}
+	var rep advise.OutlierReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, out.String())
+	}
+	if rep.KVCapacity == nil || rep.KVCapacity.DraftBytes != 2147483648 {
+		t.Fatalf("KVCapacity = %+v", rep.KVCapacity)
+	}
+	if len(rep.Outliers) != 2 {
+		t.Fatalf("len(Outliers) = %d, want 2", len(rep.Outliers))
+	}
+	if rep.Outliers[0].KVPressure == nil || rep.Outliers[0].KVPressure.EvictionsDelta != 3 || rep.Outliers[0].KVPressure.PreemptionsDelta != 1 {
+		t.Errorf("outlier[0].KVPressure = %+v", rep.Outliers[0].KVPressure)
+	}
+	if rep.Outliers[1].KVPressure == nil || rep.Outliers[1].KVPressure.RetractionsDelta != 2 {
+		t.Errorf("outlier[1].KVPressure = %+v", rep.Outliers[1].KVPressure)
+	}
+
+	// 2. -metrics-file with table output.
+	out.Reset()
+	errBuf.Reset()
+	tableArgs := []string{
+		"-rank-pattern", `TP\d+`,
+		"-align", "clock",
+		"-metrics-file", metricsPath,
+		path,
+	}
+	if err := runOutliersCommand(tableArgs, &out, &errBuf); err != nil {
+		t.Fatalf("runOutliersCommand -metrics-file table: %v", err)
+	}
+	txt := out.String()
+	for _, want := range []string{
+		"KV capacity:",
+		"kv_pressure: occupancy=98.4% evictions=+3 preemptions=+1",
+		"kv_pressure: occupancy=96.1% retractions=+2",
+	} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("table output missing %q:\n%s", want, txt)
+		}
+	}
+
+	// 3. Embedded sglang-metrics.jsonl sidecar auto-discovery without -metrics-file.
+	embeddedPath := writeOutliersTestCaptureWithFiles(t, dir, "tp4-embedded-kv.pprof", map[string][]byte{
+		"sglang-metrics.jsonl": []byte(metricsData),
+	})
+
+	out.Reset()
+	errBuf.Reset()
+	if err := runOutliersCommand([]string{"-rank-pattern", `TP\d+`, "-align", "clock", "-json", embeddedPath}, &out, &errBuf); err != nil {
+		t.Fatalf("runOutliersCommand embedded sidecar: %v", err)
+	}
+	var embeddedRep advise.OutlierReport
+	if err := json.Unmarshal(out.Bytes(), &embeddedRep); err != nil {
+		t.Fatalf("unmarshal embedded json: %v", err)
+	}
+	if embeddedRep.KVTelemetrySource != "sglang-metrics.jsonl" {
+		t.Errorf("KVTelemetrySource = %q, want sglang-metrics.jsonl", embeddedRep.KVTelemetrySource)
+	}
+	if len(embeddedRep.Outliers) == 0 || embeddedRep.Outliers[0].KVPressure == nil || embeddedRep.Outliers[0].KVPressure.EvictionsDelta != 3 {
+		t.Errorf("embedded outlier[0].KVPressure = %+v", embeddedRep.Outliers[0].KVPressure)
+	}
+
+	// 4. Missing -metrics-file returns error.
+	if err := runOutliersCommand([]string{"-metrics-file", filepath.Join(dir, "missing.jsonl"), path}, &out, &errBuf); err == nil {
+		t.Error("expected error for missing -metrics-file")
 	}
 }

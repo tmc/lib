@@ -29,6 +29,16 @@ _graph_capture_active_count = 0
 _graph_module_handles = []
 _graph_capture_local = threading.local()
 _graph_wrapped_targets = []
+_spec_hook_lock = threading.Lock()
+_spec_wrapped_targets = []
+
+_SPEC_TARGET_MARKERS = (
+    ("SpecTpSync", "sglang:spec.SpecTpSync"),
+    ("verify_tree_greedy", "sglang:spec.verify_tree_greedy"),
+    ("tree_speculative_sampling", "sglang:spec.tree_speculative_sampling"),
+    ("tree_speculative_sampling_target_only", "sglang:spec.tree_speculative_sampling"),
+)
+_SPEC_CLASS_METHODS = ("forward", "sync", "__call__")
 
 
 def set_marker_sink(sink):
@@ -716,11 +726,134 @@ def uninstall_graph_capture_hooks():
         pass
 
 
+def _spec_hooks_enabled():
+    val = os.environ.get("CUDAPROF_PYTHON_SPEC_HOOK", "auto").strip().lower()
+    return val not in ("0", "off", "false", "no")
+
+
+def _wrap_spec_callable(owner, attr_name, label, *, class_dict_only=False):
+    """Wrap a speculative-decoding phase marker without reading per-step scalars."""
+    if owner is None:
+        return False
+    if class_dict_only:
+        if not isinstance(owner, type):
+            return False
+        orig = owner.__dict__.get(attr_name)
+    else:
+        orig = getattr(owner, attr_name, None)
+    if orig is None or not callable(orig) or isinstance(orig, type):
+        return False
+    if getattr(orig, "_cudaprof_spec_wrapped", False):
+        return True
+    if inspect.isasyncgenfunction(orig):
+        return False
+
+    if inspect.iscoroutinefunction(orig):
+
+        @functools.wraps(orig)
+        async def async_spec_wrapper(*args, _orig=orig, _label=label, **kwargs):
+            with _range(_label):
+                return await _orig(*args, **kwargs)
+
+        wrapper = async_spec_wrapper
+    else:
+
+        @functools.wraps(orig)
+        def sync_spec_wrapper(*args, _orig=orig, _label=label, **kwargs):
+            with _range(_label):
+                return _orig(*args, **kwargs)
+
+        wrapper = sync_spec_wrapper
+
+    wrapper._cudaprof_spec_wrapped = True
+    wrapper._cudaprof_orig = orig
+    try:
+        setattr(owner, attr_name, wrapper)
+        _spec_wrapped_targets.append((owner, attr_name, orig))
+        return True
+    except (AttributeError, TypeError):
+        return False
+
+
+def _instrument_speculative(module):
+    """Wrap minimal pre-range-safe speculative phase markers on a loaded module.
+
+    Hooks only SpecTpSync, verify_tree_greedy, and tree_speculative_sampling
+    (including tree_speculative_sampling_target_only) with static phase labels.
+    Never reads per-step scalars or tensors (scalars come from /metrics deltas).
+    """
+    global _gc_atexit_registered
+    if module is None or not _spec_hooks_enabled():
+        return False
+    wrapped = False
+    mod_name = getattr(module, "__name__", None)
+    try:
+        with _spec_hook_lock:
+            for attr_name, label in _SPEC_TARGET_MARKERS:
+                obj = getattr(module, attr_name, None)
+                if obj is None:
+                    continue
+                if isinstance(obj, type):
+                    for method_name in _SPEC_CLASS_METHODS:
+                        if _wrap_spec_callable(obj, method_name, label, class_dict_only=True):
+                            wrapped = True
+                elif callable(obj):
+                    if _wrap_spec_callable(module, attr_name, label):
+                        wrapped = True
+
+            for _, obj in list(vars(module).items()):
+                if not isinstance(obj, type):
+                    continue
+                if mod_name and getattr(obj, "__module__", None) != mod_name:
+                    continue
+                for attr_name, label in _SPEC_TARGET_MARKERS:
+                    if _wrap_spec_callable(obj, attr_name, label, class_dict_only=True):
+                        wrapped = True
+        if wrapped:
+            with _gc_lock:
+                if not _gc_atexit_registered:
+                    atexit.register(uninstall_runtime_hooks)
+                    _gc_atexit_registered = True
+        return wrapped
+    except Exception:
+        return False
+
+
+def install_spec_hooks():
+    """Install minimal pre-range-safe spec phase hooks on already-loaded SGLang spec modules."""
+    if not _spec_hooks_enabled():
+        return False
+    wrapped = False
+    try:
+        for name, mod in list(sys.modules.items()):
+            if name.startswith("sglang.srt.speculative.") and mod is not None:
+                if _instrument_speculative(mod):
+                    wrapped = True
+    except Exception:
+        return False
+    return wrapped
+
+
+def uninstall_spec_hooks():
+    """Restore any speculative-decoding phase markers wrapped by cudaprofsglang."""
+    try:
+        with _spec_hook_lock:
+            for owner, attr_name, orig in reversed(_spec_wrapped_targets):
+                try:
+                    setattr(owner, attr_name, orig)
+                except (AttributeError, TypeError):
+                    pass
+            _spec_wrapped_targets.clear()
+    except Exception:
+        pass
+
+
 def install_runtime_hooks():
-    """Install lightweight Python runtime NVTX hooks (GC, sync, and graph capture)."""
+    """Install lightweight Python runtime NVTX hooks (GC, sync, graph capture, and spec phases)."""
     install_gc_hooks()
     install_torch_sync_hook()
     install_graph_capture_hooks()
+    install_spec_hooks()
 
 
 def uninstall_runtime_hooks():
@@ -728,6 +861,7 @@ def uninstall_runtime_hooks():
     uninstall_gc_hooks()
     uninstall_torch_sync_hook()
     uninstall_graph_capture_hooks()
+    uninstall_spec_hooks()
 
 
 def _wrap_socket_methods(sock, direction):
@@ -883,9 +1017,21 @@ _INSTRUMENTORS = {
 
 
 def instrument_module(fullname, module):
-    """Instrument a loaded SGLang manager module if recognized."""
+    """Instrument a loaded SGLang manager or speculative module if recognized."""
+    if module is None:
+        return
+    if isinstance(fullname, str) and fullname.startswith("sglang.srt.speculative."):
+        try:
+            install_runtime_hooks()
+        except Exception:
+            pass
+        try:
+            _instrument_speculative(module)
+        except Exception:
+            pass
+        return
     fn = _INSTRUMENTORS.get(fullname)
-    if fn is None or module is None:
+    if fn is None:
         return
     try:
         install_runtime_hooks()

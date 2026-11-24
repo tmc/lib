@@ -27,6 +27,8 @@ _GRAPH_TARGET_MODULES = frozenset(
     )
 )
 
+_SPEC_MODULE_PREFIXES = ("sglang.srt.speculative.",)
+
 
 class _PostImportLoader:
     """Wraps a PEP 451 loader to instrument an SGLang or torch.cuda module after exec."""
@@ -58,16 +60,25 @@ class _PostImportLoader:
 
 
 class _SGLangImportHook:
-    """meta_path finder that activates only on SGLang manager (or torch.cuda graph) imports."""
+    """meta_path finder that activates only on SGLang manager/spec (or torch.cuda graph) imports."""
 
     _cudaprof_sglang_hook = True
 
-    def __init__(self, targets):
+    def __init__(self, targets, prefixes=()):
         self._targets = targets
+        self._prefixes = prefixes
         self._active = set()
 
+    def _matches(self, fullname):
+        if fullname in self._targets:
+            return True
+        for prefix in self._prefixes:
+            if fullname.startswith(prefix):
+                return True
+        return False
+
     def find_spec(self, fullname, path, target=None):
-        if fullname not in self._targets or fullname in self._active:
+        if not self._matches(fullname) or fullname in self._active:
             return None
         self._active.add(fullname)
         try:
@@ -91,20 +102,30 @@ def _install_hook():
     stacks_enabled = os.environ.get("CUDAPROF_PYTHON_STACKS") == "1"
     annotate_graphs = os.environ.get("CUDAPROF_ANNOTATE_GRAPHS") == "1"
     sglang_allowed = os.environ.get("CUDAPROF_SGLANG_HOOK", "1") != "0"
+    spec_env = os.environ.get("CUDAPROF_PYTHON_SPEC_HOOK", "auto").strip().lower()
+    spec_disabled = spec_env in ("0", "off", "false", "no")
+    spec_forced = spec_env in ("1", "on", "true", "yes")
 
     targets = set()
+    prefixes = []
     if stacks_enabled and sglang_allowed:
         targets.update(_TARGET_MODULES)
+        if not spec_disabled:
+            prefixes.extend(_SPEC_MODULE_PREFIXES)
     if annotate_graphs:
         targets.update(_GRAPH_TARGET_MODULES)
         if sglang_allowed:
             targets.update(_TARGET_MODULES)
-    if not targets:
+            if not spec_disabled:
+                prefixes.extend(_SPEC_MODULE_PREFIXES)
+    if spec_forced and sglang_allowed:
+        prefixes.extend(_SPEC_MODULE_PREFIXES)
+    if not targets and not prefixes:
         return
     for finder in sys.meta_path:
         if getattr(finder, "_cudaprof_sglang_hook", False):
             return
-    sys.meta_path.insert(0, _SGLangImportHook(frozenset(targets)))
+    sys.meta_path.insert(0, _SGLangImportHook(frozenset(targets), tuple(dict.fromkeys(prefixes))))
 
 
 def _chain_sitecustomize():
