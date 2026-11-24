@@ -3,6 +3,9 @@ package cudaprof
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -155,13 +158,69 @@ type graphNodeKey struct {
 	nodeID  uint64
 }
 
+// DefaultGraphNodeBudget is the default maximum number of graph node entries
+// retained in the in-process correlation table. Override via
+// [SetGraphNodeBudget] or the CUDAPROF_GRAPH_NODE_BUDGET environment variable.
+const DefaultGraphNodeBudget = 16384
+
+// GraphNodeTableStats reports the current capacity, occupancy, and drop count
+// of the in-process CUDA graph node correlation table.
+type GraphNodeTableStats struct {
+	Budget  int
+	Nodes   int
+	Clones  int
+	Dropped uint64
+}
+
 var (
 	graphNodesMu       sync.RWMutex
 	graphNodesByPair   = make(map[graphNodeKey]uint64)
 	graphNodesByID     = make(map[uint64]uint64)
 	graphNodeCloneFrom = make(map[uint64]uint64)
-	graphNodeBudget    = 16384
+	graphNodeBudget    = DefaultGraphNodeBudget
+	graphNodesDropped  uint64
 )
+
+func init() {
+	if raw := strings.TrimSpace(os.Getenv("CUDAPROF_GRAPH_NODE_BUDGET")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			graphNodeBudget = n
+		}
+	}
+}
+
+// GraphNodeBudget returns the active maximum entry count for the in-process
+// CUDA graph node correlation table.
+func GraphNodeBudget() int {
+	graphNodesMu.RLock()
+	defer graphNodesMu.RUnlock()
+	return graphNodeBudget
+}
+
+// SetGraphNodeBudget sets the maximum entry count for the in-process CUDA
+// graph node correlation table. Non-positive values restore
+// [DefaultGraphNodeBudget].
+func SetGraphNodeBudget(n int) {
+	if n <= 0 {
+		n = DefaultGraphNodeBudget
+	}
+	graphNodesMu.Lock()
+	graphNodeBudget = n
+	graphNodesMu.Unlock()
+}
+
+// GraphNodeStats returns the current budget, occupancy, and dropped-entry count
+// of the in-process CUDA graph node correlation table.
+func GraphNodeStats() GraphNodeTableStats {
+	graphNodesMu.RLock()
+	defer graphNodesMu.RUnlock()
+	return GraphNodeTableStats{
+		Budget:  graphNodeBudget,
+		Nodes:   len(graphNodesByID),
+		Clones:  len(graphNodeCloneFrom),
+		Dropped: graphNodesDropped,
+	}
+}
 
 // RecordGraphNodeExternalID associates a CUDA graph node with the [Do] external
 // correlation ID that was active when the node was captured or added.
@@ -173,6 +232,7 @@ func RecordGraphNodeExternalID(graphID uint32, nodeID uint64, externalID uint64)
 	defer graphNodesMu.Unlock()
 	if _, exists := graphNodesByID[nodeID]; !exists {
 		if graphNodeBudget <= 0 || len(graphNodesByID) >= graphNodeBudget {
+			graphNodesDropped++
 			return false
 		}
 	}
@@ -194,6 +254,7 @@ func RecordGraphNodeClone(clonedGraphID uint32, clonedNodeID uint64, origGraphID
 	defer graphNodesMu.Unlock()
 	if _, exists := graphNodeCloneFrom[clonedNodeID]; !exists {
 		if graphNodeBudget <= 0 || len(graphNodeCloneFrom) >= graphNodeBudget {
+			graphNodesDropped++
 			return false
 		}
 	}
@@ -296,6 +357,7 @@ func ResetGraphNodes() {
 	graphNodesByPair = make(map[graphNodeKey]uint64)
 	graphNodesByID = make(map[uint64]uint64)
 	graphNodeCloneFrom = make(map[uint64]uint64)
+	graphNodesDropped = 0
 }
 
 // GraphNodeSnapshot returns a copy of all known nodeID -> externalID mappings,

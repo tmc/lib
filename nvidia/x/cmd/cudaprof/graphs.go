@@ -15,18 +15,46 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const graphsUsage = "usage: cudaprof graphs [-capture-from PATH] [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-visit-anchor RE [-loop-range START:END:PASSES]] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const graphsUsage = "usage: cudaprof graphs [-capture-from PATH] [-window NAME|START:END [-name-windows a,b] [-window-file FILE] | -auto-steady-state] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-visit-anchor RE [-loop-range START:END:PASSES]] [-graph-node-budget N] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+
+// GraphTableOverflow summarizes CUDA graph table overflow or node-budget
+// saturation signals observed in capture-status.json or the analyzed journals.
+type GraphTableOverflow struct {
+	GraphArgsTableFull        uint64   `json:"graph_args_table_full,omitempty"`
+	GraphArgsTableSize        uint64   `json:"graph_args_table_size,omitempty"`
+	GraphArgsTableHighWater   uint64   `json:"graph_args_table_high_water,omitempty"`
+	ModuleResolutionTableFull uint64   `json:"module_resolution_table_full,omitempty"`
+	ObservedGraphNodes        int      `json:"observed_graph_nodes,omitempty"`
+	GraphNodeBudget           int      `json:"graph_node_budget,omitempty"`
+	BudgetSaturated           bool     `json:"budget_saturated,omitempty"`
+	Warnings                  []string `json:"warnings,omitempty"`
+}
+
+// GraphSteadyStateWindow reports the automatic steady-state window detected
+// when -auto-steady-state is enabled.
+type GraphSteadyStateWindow struct {
+	Detected        bool   `json:"detected"`
+	StartNanos      int64  `json:"start_nanos,omitempty"`
+	EndNanos        int64  `json:"end_nanos,omitempty"`
+	DurationNanos   int64  `json:"duration_nanos,omitempty"`
+	LimitingProcess string `json:"limiting_process,omitempty"`
+	TrimmedReplays  int    `json:"trimmed_replays,omitempty"`
+	SteadyReplays   int    `json:"steady_replays,omitempty"`
+	Reason          string `json:"reason"`
+}
 
 // GraphReport is the output of "cudaprof graphs".
 type GraphReport struct {
-	Capture     string                    `json:"capture"`
-	CaptureFrom string                    `json:"capture_from,omitempty"`
-	Window      string                    `json:"window,omitempty"`
-	WindowNanos int64                     `json:"window_nanos,omitempty"`
-	WindowCount int                       `json:"window_count,omitempty"`
-	VisitAnchor string                    `json:"visit_anchor,omitempty"`
-	LoopRange   string                    `json:"loop_range,omitempty"`
-	Ranks       []timeline.GraphBreakdown `json:"ranks"`
+	Capture       string                    `json:"capture"`
+	CaptureFrom   string                    `json:"capture_from,omitempty"`
+	Window        string                    `json:"window,omitempty"`
+	WindowNanos   int64                     `json:"window_nanos,omitempty"`
+	WindowCount   int                       `json:"window_count,omitempty"`
+	SteadyState   *GraphSteadyStateWindow   `json:"steady_state,omitempty"`
+	TableOverflow *GraphTableOverflow       `json:"table_overflow,omitempty"`
+	VisitAnchor   string                    `json:"visit_anchor,omitempty"`
+	LoopRange     string                    `json:"loop_range,omitempty"`
+	Ranks         []timeline.GraphBreakdown `json:"ranks"`
 }
 
 func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
@@ -38,6 +66,8 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		wf              windowFlags
 		sel             rankSelector
 		perProcess      bool
+		autoSteadyState bool
+		graphNodeBudget int
 		top             int
 		captureFromPath string
 		visitAnchorSpec string
@@ -51,6 +81,8 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	wf.register(fs)
 	sel.register(fs)
 	fs.BoolVar(&perProcess, "per-process", false, "report each process generation with device activity as its own rank")
+	fs.BoolVar(&autoSteadyState, "auto-steady-state", false, "automatically detect and trim startup/warmup replays to the steady-state window (cannot be combined with -window)")
+	fs.IntVar(&graphNodeBudget, "graph-node-budget", 0, fmt.Sprintf("maximum graph node correlation budget (default: CUDAPROF_GRAPH_NODE_BUDGET or %d)", cudaprof.DefaultGraphNodeBudget))
 	fs.IntVar(&top, "top", 15, "maximum number of top interior kernels and NVTX/op groups to show per graph (0 for all)")
 	fs.StringVar(&captureFromPath, "capture-from", "", "path to a capture-only or startup .pprof whose CUDA graph capture origins are merged to attribute replays")
 	fs.StringVar(&visitAnchorSpec, "visit-anchor", "", "regular expression (or comma-separated fallback regexes) matching the first kernel of each layer visit inside a graph replay")
@@ -73,6 +105,18 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	}
 	if top < 0 {
 		return fmt.Errorf("graphs: invalid -top %d", top)
+	}
+	if graphNodeBudget < 0 {
+		return fmt.Errorf("graphs: invalid -graph-node-budget %d", graphNodeBudget)
+	}
+	if autoSteadyState && (wf.spec != "" || wf.names != "" || wf.file != "") {
+		return errors.New("graphs: -auto-steady-state cannot be combined with -window, -name-windows, or -window-file")
+	}
+
+	activeNodeBudget := cudaprof.GraphNodeBudget()
+	if graphNodeBudget > 0 {
+		cudaprof.SetGraphNodeBudget(graphNodeBudget)
+		activeNodeBudget = graphNodeBudget
 	}
 
 	var (
@@ -135,11 +179,22 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		windowLabel string
 		windowNanos int64
 		windowCount int
+		steadyState *GraphSteadyStateWindow
 	)
 	if wf.spec != "" || wf.names != "" || wf.file != "" {
 		keep, windowLabel, windowNanos, windowCount, err = resolveLaunchWindow(cap, wf, decMaxRecords, decJournalBytes)
 		if err != nil {
 			return fmt.Errorf("graphs: %w", err)
+		}
+	} else if autoSteadyState {
+		keep, steadyState, err = resolveAutoSteadyStateWindow(cap, decMaxRecords, decJournalBytes)
+		if err != nil {
+			return fmt.Errorf("graphs: -auto-steady-state: %w", err)
+		}
+		if steadyState != nil && steadyState.Detected {
+			windowLabel = "auto-steady-state"
+			windowNanos = steadyState.DurationNanos
+			windowCount = 1
 		}
 	}
 
@@ -174,15 +229,19 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		return fmt.Errorf("graphs: %w", err)
 	}
 
+	tableOverflow := inspectGraphTableOverflow(cap, ranks, activeNodeBudget)
+
 	report := GraphReport{
-		Capture:     fs.Arg(0),
-		CaptureFrom: captureFromPath,
-		Window:      windowLabel,
-		WindowNanos: windowNanos,
-		WindowCount: windowCount,
-		VisitAnchor: visitAnchorSpec,
-		LoopRange:   loopRangeSpec,
-		Ranks:       ranks,
+		Capture:       fs.Arg(0),
+		CaptureFrom:   captureFromPath,
+		Window:        windowLabel,
+		WindowNanos:   windowNanos,
+		WindowCount:   windowCount,
+		SteadyState:   steadyState,
+		TableOverflow: tableOverflow,
+		VisitAnchor:   visitAnchorSpec,
+		LoopRange:     loopRangeSpec,
+		Ranks:         ranks,
 	}
 
 	if jsonOut {
@@ -295,6 +354,167 @@ func analyzeGraphRanks(cap *cudaprof.Capture, perProcess bool, sel rankSelector,
 	return out, nil
 }
 
+func resolveAutoSteadyStateWindow(cap *cudaprof.Capture, maxRecords, journalBytes int64) (func(start, end int64) bool, *GraphSteadyStateWindow, error) {
+	journals, err := timeline.Journals(cap)
+	if err != nil {
+		return nil, nil, err
+	}
+	records, err := timeline.Decode(journals, maxRecords, journalBytes)
+	if err != nil {
+		return nil, nil, decodeRemedy(cap, err, maxRecords, journalBytes)
+	}
+	cut := timeline.DetectWarmup(records, timeline.WarmupOptions{})
+	if !cut.Ready {
+		return nil, &GraphSteadyStateWindow{
+			Detected: false,
+			Reason:   cut.Reason,
+		}, nil
+	}
+	steadyStart := cut.UnifiedSteadyStart
+	var steadyEnd int64
+	for _, a := range records.Activities {
+		if a.End > steadyEnd {
+			steadyEnd = a.End
+		}
+	}
+	for _, g := range records.Graphs {
+		if g.End > steadyEnd {
+			steadyEnd = g.End
+		}
+	}
+	for _, c := range records.Calls {
+		if c.End > steadyEnd {
+			steadyEnd = c.End
+		}
+	}
+	if steadyEnd <= steadyStart {
+		return nil, &GraphSteadyStateWindow{
+			Detected: false,
+			Reason:   fmt.Sprintf("steady start %d ns is at or past last recorded timestamp %d ns", steadyStart, steadyEnd),
+		}, nil
+	}
+	var trimmed, steady int
+	for _, p := range cut.Processes {
+		if p.NoCUDA {
+			continue
+		}
+		steady += p.Evidence.SteadyReplays
+		if p.Evidence.TotalReplays > p.Evidence.SteadyReplays {
+			trimmed += p.Evidence.TotalReplays - p.Evidence.SteadyReplays
+		}
+	}
+	sw := &GraphSteadyStateWindow{
+		Detected:        true,
+		StartNanos:      steadyStart,
+		EndNanos:        steadyEnd,
+		DurationNanos:   steadyEnd - steadyStart,
+		LimitingProcess: cut.LimitingProcess,
+		TrimmedReplays:  trimmed,
+		SteadyReplays:   steady,
+		Reason:          cut.Reason,
+	}
+	keep := func(start, end int64) bool {
+		return start >= steadyStart && end <= steadyEnd
+	}
+	return keep, sw, nil
+}
+
+func inspectGraphTableOverflow(cap *cudaprof.Capture, ranks []timeline.GraphBreakdown, nodeBudget int) *GraphTableOverflow {
+	var ov GraphTableOverflow
+	ov.GraphNodeBudget = nodeBudget
+
+	for _, rk := range ranks {
+		if rk.UniqueGraphNodeCount > ov.ObservedGraphNodes {
+			ov.ObservedGraphNodes = rk.UniqueGraphNodeCount
+		}
+	}
+	if nodeBudget > 0 && ov.ObservedGraphNodes >= nodeBudget {
+		ov.BudgetSaturated = true
+	}
+
+	if cap != nil {
+		if raw, ok := cap.Files["capture-status.json"]; ok && len(raw) > 0 {
+			type statusBody struct {
+				Args *struct {
+					Graph *struct {
+						WithoutArgs map[string]uint64 `json:"without_args"`
+					} `json:"graph"`
+					Producer *struct {
+						Graph *struct {
+							Table          uint64 `json:"table"`
+							TableHighWater uint64 `json:"table_high_water"`
+							TableFull      uint64 `json:"table_full"`
+						} `json:"graph"`
+					} `json:"producer"`
+				} `json:"args"`
+				ModuleJoin *struct {
+					Resolution *struct {
+						TableFull uint64 `json:"table_full"`
+					} `json:"resolution"`
+				} `json:"module_join"`
+				ModuleResolution *struct {
+					TableFull uint64 `json:"table_full"`
+				} `json:"module_resolution"`
+			}
+			var envelope struct {
+				Status *statusBody `json:"status"`
+				statusBody
+			}
+			if json.Unmarshal(raw, &envelope) == nil {
+				apply := func(b *statusBody) {
+					if b == nil {
+						return
+					}
+					if b.Args != nil {
+						if b.Args.Producer != nil && b.Args.Producer.Graph != nil {
+							g := b.Args.Producer.Graph
+							if g.TableFull > ov.GraphArgsTableFull {
+								ov.GraphArgsTableFull = g.TableFull
+							}
+							if g.Table > ov.GraphArgsTableSize {
+								ov.GraphArgsTableSize = g.Table
+							}
+							if g.TableHighWater > ov.GraphArgsTableHighWater {
+								ov.GraphArgsTableHighWater = g.TableHighWater
+							}
+						}
+						if b.Args.Graph != nil && b.Args.Graph.WithoutArgs["table_full"] > ov.GraphArgsTableFull {
+							ov.GraphArgsTableFull = b.Args.Graph.WithoutArgs["table_full"]
+						}
+					}
+					if b.ModuleJoin != nil && b.ModuleJoin.Resolution != nil && b.ModuleJoin.Resolution.TableFull > ov.ModuleResolutionTableFull {
+						ov.ModuleResolutionTableFull = b.ModuleJoin.Resolution.TableFull
+					}
+					if b.ModuleResolution != nil && b.ModuleResolution.TableFull > ov.ModuleResolutionTableFull {
+						ov.ModuleResolutionTableFull = b.ModuleResolution.TableFull
+					}
+				}
+				apply(&envelope.statusBody)
+				apply(envelope.Status)
+			}
+		}
+	}
+
+	if ov.GraphArgsTableFull > 0 {
+		detail := fmt.Sprintf("graph node table overflow: %d node(s) dropped (table_full=%d", ov.GraphArgsTableFull, ov.GraphArgsTableFull)
+		if ov.GraphArgsTableSize > 0 {
+			detail += fmt.Sprintf(", table=%d, high_water=%d", ov.GraphArgsTableSize, ov.GraphArgsTableHighWater)
+		}
+		detail += "); graph-node argument/origin attribution may be incomplete"
+		ov.Warnings = append(ov.Warnings, detail)
+	}
+	if ov.ModuleResolutionTableFull > 0 {
+		ov.Warnings = append(ov.Warnings, fmt.Sprintf("module resolution table overflow: table_full=%d; some graph kernel nodes may lack module attribution", ov.ModuleResolutionTableFull))
+	}
+	if ov.BudgetSaturated {
+		ov.Warnings = append(ov.Warnings, fmt.Sprintf("graph node correlation budget saturated: observed %d unique graph node(s) >= budget %d; raise with -graph-node-budget or CUDAPROF_GRAPH_NODE_BUDGET", ov.ObservedGraphNodes, ov.GraphNodeBudget))
+	}
+	if len(ov.Warnings) == 0 {
+		return nil
+	}
+	return &ov
+}
+
 func writeGraphReport(w io.Writer, r GraphReport) error {
 	fmt.Fprintf(w, "capture %s\n", r.Capture)
 	if r.CaptureFrom != "" {
@@ -302,6 +522,20 @@ func writeGraphReport(w io.Writer, r GraphReport) error {
 	}
 	if r.Window != "" {
 		fmt.Fprintf(w, "window %s: %d occurrence(s) covering %s (%d ns)\n", r.Window, r.WindowCount, formatNanosDuration(r.WindowNanos), r.WindowNanos)
+	}
+	if r.SteadyState != nil {
+		if r.SteadyState.Detected {
+			fmt.Fprintf(w, "steady-state window: [%d, %d] (%s, trimmed %d warmup replay(s), kept %d steady replay(s); %s)\n",
+				r.SteadyState.StartNanos, r.SteadyState.EndNanos, formatNanosDuration(r.SteadyState.DurationNanos),
+				r.SteadyState.TrimmedReplays, r.SteadyState.SteadyReplays, r.SteadyState.Reason)
+		} else {
+			fmt.Fprintf(w, "steady-state window: not detected (%s); analyzing full capture\n", r.SteadyState.Reason)
+		}
+	}
+	if r.TableOverflow != nil && len(r.TableOverflow.Warnings) > 0 {
+		for _, warn := range r.TableOverflow.Warnings {
+			fmt.Fprintf(w, "WARNING: %s\n", warn)
+		}
 	}
 	if r.VisitAnchor != "" {
 		if r.LoopRange != "" {
@@ -334,13 +568,24 @@ func writeGraphReport(w io.Writer, r GraphReport) error {
 		fmt.Fprintf(w, "  span: %s (%d ns)\n", formatNanosDuration(rk.SpanNanos), rk.SpanNanos)
 		fmt.Fprintf(w, "  graphs: %d (%d captured-in-window, %d replay-only), %d replays, %s (%d ns)\n",
 			rk.TotalGraphs, rk.CapturedInWindowCount, rk.ReplayOnlyCount, rk.TotalReplays, formatNanosDuration(rk.TotalGPUNanos), rk.TotalGPUNanos)
+		if len(rk.Phases) > 0 {
+			var parts []string
+			for _, ps := range rk.Phases {
+				parts = append(parts, fmt.Sprintf("%s=%d graph(s) (%d replays, %s)", ps.Phase, ps.Graphs, ps.Replays, formatNanosDuration(ps.GPUNanos)))
+			}
+			fmt.Fprintf(w, "  phases: %s\n", strings.Join(parts, ", "))
+		}
 		if len(rk.Graphs) == 0 {
 			fmt.Fprintln(w, "  no CUDA graphs observed in window")
 			continue
 		}
 		for _, g := range rk.Graphs {
-			fmt.Fprintf(w, "\n  graph %d: %s, %d replay(s), total %s (%d ns), mean %s/replay, %d interior kernels (%d captured-in-window, %d replay-only, %d unattributed)\n",
-				g.GraphID, g.AttributionStatus, g.ReplayCount,
+			phaseTag := ""
+			if g.Phase != "" {
+				phaseTag = fmt.Sprintf(", phase %s", g.Phase)
+			}
+			fmt.Fprintf(w, "\n  graph %d: %s%s, %d replay(s), total %s (%d ns), mean %s/replay, %d interior kernels (%d captured-in-window, %d replay-only, %d unattributed)\n",
+				g.GraphID, g.AttributionStatus, phaseTag, g.ReplayCount,
 				formatNanosDuration(g.TotalGPUNanos), g.TotalGPUNanos,
 				formatNanosDuration(g.MeanReplayNanos),
 				g.InteriorKernelCount, g.CapturedInWindowCount, g.ReplayOnlyCount, g.UnattributedCount)

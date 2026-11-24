@@ -195,10 +195,21 @@ type GraphNVTXGroupStat struct {
 	GraphPct    float64 `json:"graph_pct"`
 }
 
+// GraphPhaseSummary aggregates graph counts, replays, and GPU time for one
+// serving phase (prefill, decode, mixed, or unknown).
+type GraphPhaseSummary struct {
+	Phase    Phase   `json:"phase"`
+	Graphs   int     `json:"graphs"`
+	Replays  int     `json:"replays"`
+	GPUNanos int64   `json:"gpu_nanos"`
+	GPUMS    float64 `json:"gpu_ms"`
+}
+
 // GraphStat summarizes one CUDA graph's replays, GPU time, attribution
 // coverage, top interior kernels, and top attributed NVTX/op groups.
 type GraphStat struct {
 	GraphID               uint32                    `json:"graph_id"`
+	Phase                 Phase                     `json:"phase,omitempty"`
 	AttributionStatus     string                    `json:"attribution_status"`
 	ReplayNVTXPath        string                    `json:"replay_nvtx_path,omitempty"`
 	ReplayCount           int                       `json:"replay_count"`
@@ -215,18 +226,20 @@ type GraphStat struct {
 
 // GraphBreakdown summarizes all CUDA graphs for one rank (or capture).
 type GraphBreakdown struct {
-	Rank                  string      `json:"rank,omitempty"`
-	Process               uint64      `json:"process,omitempty"`
-	Generation            uint64      `json:"generation,omitempty"`
-	Devices               []uint32    `json:"devices,omitempty"`
-	Command               string      `json:"command,omitempty"`
-	SpanNanos             int64       `json:"span_nanos"`
-	TotalGraphs           int         `json:"total_graphs"`
-	TotalReplays          int         `json:"total_replays"`
-	TotalGPUNanos         int64       `json:"total_gpu_nanos"`
-	CapturedInWindowCount int         `json:"captured_in_window_graphs"`
-	ReplayOnlyCount       int         `json:"replay_only_graphs"`
-	Graphs                []GraphStat `json:"graphs"`
+	Rank                  string              `json:"rank,omitempty"`
+	Process               uint64              `json:"process,omitempty"`
+	Generation            uint64              `json:"generation,omitempty"`
+	Devices               []uint32            `json:"devices,omitempty"`
+	Command               string              `json:"command,omitempty"`
+	SpanNanos             int64               `json:"span_nanos"`
+	TotalGraphs           int                 `json:"total_graphs"`
+	TotalReplays          int                 `json:"total_replays"`
+	TotalGPUNanos         int64               `json:"total_gpu_nanos"`
+	CapturedInWindowCount int                 `json:"captured_in_window_graphs"`
+	ReplayOnlyCount       int                 `json:"replay_only_graphs"`
+	UniqueGraphNodeCount  int                 `json:"unique_graph_node_count,omitempty"`
+	Phases                []GraphPhaseSummary `json:"phases,omitempty"`
+	Graphs                []GraphStat         `json:"graphs"`
 }
 
 func isStreamBeginCaptureAPI(name string) bool {
@@ -1296,6 +1309,8 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		journal             string
 		attributionStatus   string
 		replayNVTXPath      string
+		prefillScore        int
+		decodeScore         int
 		replayCorrs         map[journalCorrKey]bool
 		zeroCorrEnvelopes   int
 		envelopeGPUNanos    int64
@@ -1322,14 +1337,29 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		loopAcc *loopPassAccumulator
 	}
 
+	addPhaseScore := func(g *graphAgg, p Phase, weight int) {
+		if weight <= 0 {
+			return
+		}
+		switch p {
+		case PhasePrefill:
+			g.prefillScore += weight
+		case PhaseDecode:
+			g.decodeScore += weight
+		}
+	}
+
 	byGraph := make(map[uint32]*graphAgg)
+	seenNodeIDs := make(map[uint64]struct{})
 	ensureGraph := func(journal string, graphID uint32) *graphAgg {
 		if g := byGraph[graphID]; g != nil {
 			return g
 		}
 		status := GraphAttributionCaptureOutsideWindow
 		replayPath := ""
+		var origin *GraphOrigin
 		if o, ok := originMap.Origin(journal, graphID); ok {
+			origin = o
 			status = o.AttributionStatus
 			replayPath = o.ReplayNVTXPath
 		}
@@ -1354,6 +1384,14 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 				count      int
 				totalNanos int64
 			}),
+		}
+		if origin != nil {
+			if origin.CaptureWindow != nil && origin.CaptureWindow.NVTXPath != "" {
+				addPhaseScore(g, classifyNVTXRange(origin.CaptureWindow.NVTXPath), 10)
+			}
+			if origin.ReplayNVTXPath != "" {
+				addPhaseScore(g, classifyNVTXRange(origin.ReplayNVTXPath), 10)
+			}
 		}
 		anchors := opts.VisitAnchors
 		if len(anchors) == 0 && opts.VisitAnchor != nil {
@@ -1393,6 +1431,9 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			g.replayCorrs[journalCorrKey{env.Journal, env.Correlation}] = true
 		} else {
 			g.zeroCorrEnvelopes++
+		}
+		if env.Name != "" {
+			addPhaseScore(g, classifyNVTXRange(env.Name), 10)
 		}
 		g.envelopeGPUNanos += env.End - env.Start
 	}
@@ -1452,8 +1493,19 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			dur := a.End - a.Start
 			g.totalGPUNanos += dur
 			g.interiorKernelCount++
+			if a.GraphNodeID != 0 {
+				seenNodeIDs[a.GraphNodeID] = struct{}{}
+			}
 
 			_, nvtxPath, source := originMap.AttributeActivity(a, idx)
+			if p, w := kernelPhaseSignal(a); w > 0 {
+				addPhaseScore(g, p, w)
+			}
+			if nvtxPath != "" {
+				if p := classifyNVTXRange(nvtxPath); p != "" {
+					addPhaseScore(g, p, 5)
+				}
+			}
 			switch source {
 			case KernelAttributionCaptureTime:
 				g.capturedCount++
@@ -1509,6 +1561,14 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		out.SpanNanos = opts.WindowNanos
 	} else if maxEnd > minStart {
 		out.SpanNanos = maxEnd - minStart
+	}
+	out.UniqueGraphNodeCount = len(seenNodeIDs)
+
+	phaseAgg := map[Phase]*GraphPhaseSummary{
+		PhasePrefill: {Phase: PhasePrefill},
+		PhaseDecode:  {Phase: PhaseDecode},
+		PhaseMixed:   {Phase: PhaseMixed},
+		PhaseUnknown: {Phase: PhaseUnknown},
 	}
 
 	out.Graphs = make([]GraphStat, 0, len(byGraph))
@@ -1580,8 +1640,15 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			topGroups = topGroups[:opts.Top]
 		}
 
+		phase := classifyGraphPhase(g.prefillScore, g.decodeScore)
+		ps := phaseAgg[phase]
+		ps.Graphs++
+		ps.Replays += replayCount
+		ps.GPUNanos += totalGPU
+
 		stat := GraphStat{
 			GraphID:               g.graphID,
+			Phase:                 phase,
 			AttributionStatus:     g.attributionStatus,
 			ReplayNVTXPath:        g.replayNVTXPath,
 			ReplayCount:           replayCount,
@@ -1606,6 +1673,22 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		}
 	}
 
+	if out.TotalGraphs > 0 {
+		for _, ps := range phaseAgg {
+			ps.GPUMS = float64(ps.GPUNanos) / 1e6
+		}
+		out.Phases = []GraphPhaseSummary{
+			*phaseAgg[PhasePrefill],
+			*phaseAgg[PhaseDecode],
+		}
+		if phaseAgg[PhaseMixed].Graphs > 0 {
+			out.Phases = append(out.Phases, *phaseAgg[PhaseMixed])
+		}
+		if phaseAgg[PhaseUnknown].Graphs > 0 {
+			out.Phases = append(out.Phases, *phaseAgg[PhaseUnknown])
+		}
+	}
+
 	slices.SortFunc(out.Graphs, func(a, b GraphStat) int {
 		return cmp.Or(
 			cmp.Compare(b.TotalGPUNanos, a.TotalGPUNanos),
@@ -1615,4 +1698,14 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 	})
 
 	return out
+}
+
+func classifyGraphPhase(prefillScore, decodeScore int) Phase {
+	if prefillScore > 0 && decodeScore > 0 {
+		lo, hi := min(prefillScore, decodeScore), max(prefillScore, decodeScore)
+		if lo*4 >= hi {
+			return PhaseMixed
+		}
+	}
+	return scoreToPhase(prefillScore, decodeScore)
 }

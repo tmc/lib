@@ -51,7 +51,7 @@ func commKindName(name string) string {
 	case strings.Contains(n, "multimem"), strings.Contains(n, "nvls"):
 		return "NVLink multicast"
 	}
-	for _, verb := range []string{"allreduce", "all_reduce", "allgather", "all_gather", "reduce_scatter", "reducescatter", "alltoall", "all_to_all"} {
+	for _, verb := range []string{"allreduce", "all_reduce", "allgather", "all_gather", "reduce_scatter", "reducescatter", "alltoall", "all_to_all", "2shot_pull", "two_shot", "cross_device_reduce", "custom_ar_"} {
 		if strings.Contains(n, verb) {
 			return "collective"
 		}

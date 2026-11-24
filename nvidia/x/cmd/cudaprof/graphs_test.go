@@ -593,3 +593,241 @@ func TestGraphsCLIVisitAnchorFallback(t *testing.T) {
 		t.Errorf("text output missing matched anchor:\n%s", buf.String())
 	}
 }
+
+func TestGraphsCLITableOverflowAndNodeBudget(t *testing.T) {
+	origBudget := cudaprof.GraphNodeBudget()
+	t.Cleanup(func() {
+		cudaprof.SetGraphNodeBudget(origBudget)
+	})
+
+	const pid = 70
+	b := newProcessJournalBuilder(pid, 1)
+	b.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuGraphLaunch),
+		"process_id": pid, "thread_id": 1, "correlation": 1, "start": 1_000_000, "end": 1_005_000,
+	})
+	for i := 0; i < 4; i++ {
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true, "name": "flash_attn_decode",
+			"start": uint64(1_010_000 + i*10_000), "end": uint64(1_018_000 + i*10_000),
+			"device": 0, "stream": 7, "correlation": 1,
+			"graph_id": 9, "graph_node_id": uint64(500 + i),
+		})
+	}
+
+	status := completeStatus()
+	status["args"] = map[string]any{
+		"producer": map[string]any{
+			"graph": map[string]any{
+				"table":            8192,
+				"table_high_water": 8192,
+				"table_full":       37,
+			},
+		},
+	}
+	status["module_join"] = map[string]any{
+		"resolution": map[string]any{
+			"table_full": 5,
+		},
+	}
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 1, "empty": 0,
+		"generations": []map[string]any{{
+			"process": pid, "generation": 1, "role": "target", "command": "sglang::scheduler_TP0",
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		}},
+	}
+	cap := testCapture(map[string][]byte{"capture.journal": b.finalize()}, status)
+	path := filepath.Join(t.TempDir(), "overflow.pprof")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// JSON with -graph-node-budget 4 triggers both table_full and budget saturation warnings.
+	var buf bytes.Buffer
+	if err := runGraphsCommand([]string{"-graph-node-budget", "4", "-json", path}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand json: %v", err)
+	}
+	var got GraphReport
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, buf.String())
+	}
+	if got.TableOverflow == nil {
+		t.Fatalf("TableOverflow = nil, want populated overflow report")
+	}
+	ov := got.TableOverflow
+	if ov.GraphArgsTableFull != 37 || ov.ModuleResolutionTableFull != 5 || !ov.BudgetSaturated || ov.ObservedGraphNodes != 4 || ov.GraphNodeBudget != 4 {
+		t.Fatalf("TableOverflow = %+v", ov)
+	}
+	if len(ov.Warnings) != 3 {
+		t.Fatalf("len(Warnings) = %d, want 3: %v", len(ov.Warnings), ov.Warnings)
+	}
+
+	// Text output prints prominent WARNING banners.
+	buf.Reset()
+	if err := runGraphsCommand([]string{"-graph-node-budget", "4", path}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand text: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"WARNING: graph node table overflow: 37 node(s) dropped (table_full=37",
+		"WARNING: module resolution table overflow: table_full=5",
+		"WARNING: graph node correlation budget saturated: observed 4 unique graph node(s) >= budget 4",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Negative budget is rejected.
+	if err := runGraphsCommand([]string{"-graph-node-budget", "-1", path}, &bytes.Buffer{}); err == nil {
+		t.Error("expected error for negative -graph-node-budget")
+	}
+}
+
+func TestGraphsCLIPhaseSplitAndAutoSteadyState(t *testing.T) {
+	const pid = 80
+	b := newProcessJournalBuilder(pid, 1)
+
+	// Setup phase: stream capture ending at 200_000.
+	b.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "runtime", "callback_id": uint32(cupti.RuntimeCBIDCudaStreamBeginCaptureV10000),
+		"process_id": pid, "thread_id": 1, "correlation": 1, "start": 100_000, "end": 105_000,
+	})
+	b.append(wire.KindAPI, map[string]any{
+		"kind": "api", "domain": "runtime", "callback_id": uint32(cupti.RuntimeCBIDCudaStreamEndCaptureV10000),
+		"process_id": pid, "thread_id": 1, "correlation": 2, "start": 195_000, "end": 200_000,
+	})
+
+	// 1 slow warmup replay of graph 10 (prefill) at t=500_000 (duration 600_000 ns, outlier > 2.5x steady 100_000 ns).
+	// Followed by 4 steady replays at period 1_000_000 ns, duration 100_000 ns each:
+	//   - graph 10 (prefill): 2 steady replays
+	//   - graph 20 (decode):  2 steady replays
+	//   - graph 30 (mixed):   1 steady replay (also 100_000 ns)
+	type replaySpec struct {
+		graphID uint32
+		start   uint64
+		dur     uint64
+		kernels []string
+	}
+	replays := []replaySpec{
+		// Slow warmup outlier (600us vs 100us steady).
+		{graphID: 10, start: 500_000, dur: 600_000, kernels: []string{"fmha_prefill_fwd"}},
+		// Steady-state replays (period 1_000_000 ns, dur 100_000 ns).
+		{graphID: 10, start: 2_000_000, dur: 100_000, kernels: []string{"fmha_prefill_fwd"}},
+		{graphID: 20, start: 3_000_000, dur: 100_000, kernels: []string{"flash_attn_decode"}},
+		{graphID: 10, start: 4_000_000, dur: 100_000, kernels: []string{"fmha_prefill_fwd"}},
+		{graphID: 20, start: 5_000_000, dur: 100_000, kernels: []string{"flash_attn_decode"}},
+		{graphID: 30, start: 6_000_000, dur: 100_000, kernels: []string{"fmha_prefill_fwd", "flash_attn_decode"}},
+	}
+	for i, rp := range replays {
+		corr := uint32(100 + i)
+		b.append(wire.KindAPI, map[string]any{
+			"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuGraphLaunch),
+			"process_id": pid, "thread_id": 1, "correlation": corr, "start": rp.start - 5_000, "end": rp.start,
+		})
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "graph_trace", "valid": true, "name": "graph_replay",
+			"start": rp.start, "end": rp.start + rp.dur, "device": 0, "stream": 7, "correlation": corr,
+			"graph_id": rp.graphID,
+		})
+		each := rp.dur / uint64(len(rp.kernels))
+		for kIdx, kName := range rp.kernels {
+			ks := rp.start + uint64(kIdx)*each
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": kName,
+				"start": ks, "end": ks + each, "device": 0, "stream": 7, "correlation": corr,
+				"graph_id": rp.graphID, "graph_node_id": uint64(rp.graphID*100 + uint32(kIdx+1)),
+			})
+		}
+	}
+
+	status := completeStatus()
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 1, "empty": 0,
+		"generations": []map[string]any{{
+			"process": pid, "generation": 1, "role": "target", "command": "sglang::scheduler_TP0",
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		}},
+	}
+	cap := testCapture(map[string][]byte{"capture.journal": b.finalize()}, status)
+	path := filepath.Join(t.TempDir(), "phase_steady.pprof")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject combining -auto-steady-state with -window.
+	if err := runGraphsCommand([]string{"-auto-steady-state", "-window", "1000000:5000000", path}, &bytes.Buffer{}); err == nil {
+		t.Error("expected error combining -auto-steady-state with -window")
+	}
+
+	// JSON with -auto-steady-state: trims the 600us warmup replay, keeps 5 steady replays.
+	var buf bytes.Buffer
+	if err := runGraphsCommand([]string{"-auto-steady-state", "-json", path}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand -auto-steady-state json: %v", err)
+	}
+	var got GraphReport
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, buf.String())
+	}
+	if got.SteadyState == nil || !got.SteadyState.Detected {
+		t.Fatalf("SteadyState = %+v, want Detected=true", got.SteadyState)
+	}
+	if got.SteadyState.StartNanos != 2_000_000 || got.SteadyState.TrimmedReplays != 1 || got.SteadyState.SteadyReplays != 5 {
+		t.Fatalf("SteadyState = %+v, want StartNanos=2000000 TrimmedReplays=1 SteadyReplays=5", got.SteadyState)
+	}
+	if got.Window != "auto-steady-state" {
+		t.Errorf("Window = %q, want auto-steady-state", got.Window)
+	}
+	rk := got.Ranks[0]
+	if rk.TotalGraphs != 3 || rk.TotalReplays != 5 {
+		t.Fatalf("TotalGraphs=%d TotalReplays=%d, want 3 and 5 (warmup replay trimmed)", rk.TotalGraphs, rk.TotalReplays)
+	}
+	phaseByGraph := map[uint32]timeline.Phase{}
+	for _, g := range rk.Graphs {
+		phaseByGraph[g.GraphID] = g.Phase
+	}
+	if phaseByGraph[10] != timeline.PhasePrefill || phaseByGraph[20] != timeline.PhaseDecode || phaseByGraph[30] != timeline.PhaseMixed {
+		t.Errorf("graph phases = %+v, want {10:prefill, 20:decode, 30:mixed}", phaseByGraph)
+	}
+	if len(rk.Phases) != 3 {
+		t.Fatalf("len(rk.Phases) = %d, want 3 (prefill, decode, mixed): %+v", len(rk.Phases), rk.Phases)
+	}
+
+	// Text output prints steady-state window and phase totals.
+	buf.Reset()
+	if err := runGraphsCommand([]string{"-auto-steady-state", path}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand -auto-steady-state text: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"steady-state window: [2000000,",
+		"trimmed 1 warmup replay(s), kept 5 steady replay(s)",
+		"phases: prefill=1 graph(s) (2 replays",
+		"decode=1 graph(s) (2 replays",
+		"mixed=1 graph(s) (1 replays",
+		"phase prefill",
+		"phase decode",
+		"phase mixed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
+		}
+	}
+}

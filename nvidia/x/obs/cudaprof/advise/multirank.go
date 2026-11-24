@@ -152,6 +152,12 @@ type RankTimeline struct {
 	// ClockUncertainty summarizes per-rank-pair clock-alignment uncertainty
 	// bounds (in microseconds) across all rank pairs.
 	ClockUncertainty *ClockUncertaintySummary `json:"clock_uncertainty,omitempty"`
+
+	// CommLatency summarizes TraceLens-style transfer-vs-wait decomposition
+	// across matched collectives using per-collective minimum duration across
+	// ranks (without requiring IKET instrumentation), plus an IKET cross-check
+	// when IKETCollective is also present.
+	CommLatency *CommLatencySummary `json:"comm_latency,omitempty"`
 }
 
 type matchedCollective struct{ evs []timeline.Event }
@@ -399,6 +405,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			report.Items = append(report.Items, *iketItem)
 		}
 	}
+	tl.CommLatency = analyzeCommLatency(ranks, matches, tl.IKETCollective)
 	for i, s := range sums {
 		if s.ExposedCommNanos <= 0 || s.SpanNanos <= 0 {
 			continue
@@ -501,5 +508,6 @@ func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 		sb.WriteString("\n")
 	}
 	tl.HostStraggler.writeMarkdown(sb)
+	tl.CommLatency.writeMarkdown(sb)
 	tl.IKETCollective.writeMarkdown(sb)
 }

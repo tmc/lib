@@ -15,6 +15,7 @@ type Phase string
 const (
 	PhasePrefill Phase = "prefill"
 	PhaseDecode  Phase = "decode"
+	PhaseMixed   Phase = "mixed"
 	PhaseUnknown Phase = "unknown"
 )
 
