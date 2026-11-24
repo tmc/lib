@@ -14,7 +14,7 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `processes`, `launches`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `fleet`, `processes`, `launches`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
@@ -824,6 +824,30 @@ replay count and fraction of launch calls, graphed vs eager kernel counts and
 total GPU time, and the top eager (non-graphed) kernels by launch count.
 Without `-rank-pattern`, ranks use refreshed `setproctitle` names when unique
 and fall back to `pidP`.
+
+## Fleet
+
+`cudaprof fleet` aggregates multi-process TP captures across multiple trays so
+tray-to-tray noise is separated from real regressions or optimizations.
+
+In replica mode (one configuration across N trays), it computes per-metric
+median, mean, min/max, stddev, IQR, half-range, noise floor, CV%, and the
+dominant straggler rank distribution across trays:
+
+```sh
+cudaprof fleet -rank-pattern 'TP\d+' tray0.pprof tray1.pprof tray2.pprof tray3.pprof tray4.pprof
+```
+
+In A/B mode (`-a` and `-b`, repeatable or comma-separated), it scores each
+metric's median delta (`B - A`, `% delta`) against the pooled replica noise
+floor and classifies each metric as `SIGNAL`, `NOISE`, or
+`INSUFFICIENT_REPLICAS`:
+
+```sh
+cudaprof fleet -rank-pattern 'TP\d+' -window waves -window-file windows.txt \
+	-a a0.pprof,a1.pprof,a2.pprof,a3.pprof,a4.pprof \
+	-b b0.pprof,b1.pprof,b2.pprof,b3.pprof,b4.pprof
+```
 
 `cudaprof advise -target gb300 run.pprof` models the captured step on
 another device from cudadevicetable's profiles: compute scaled by the

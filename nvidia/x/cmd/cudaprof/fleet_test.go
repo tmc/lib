@@ -1,0 +1,179 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+)
+
+func writeFleetTestCapture(t *testing.T, dir, name string, stepNs, gemmNs, stragglerExtraNs uint64, stragglerRank uint64) string {
+	t.Helper()
+	cmds := sglangCommands()
+	files := map[string][]byte{"capture.journal": newProcessJournalBuilder(10, 1).finalize()}
+	generations := []map[string]any{{
+		"process": 10, "generation": 1, "role": "target", "command": "python3 -m sglang.launch_server",
+		"state": "empty", "selected": true, "disposition": "finalized",
+	}}
+	for rank := uint64(0); rank < 4; rank++ {
+		pid := 20 + rank
+		b := newProcessJournalBuilder(pid, 1)
+		extra := uint64(0)
+		if rank == stragglerRank {
+			extra = stragglerExtraNs
+		}
+		for step := uint64(0); step < 4; step++ {
+			base := 1_000_000 + step*stepNs
+			gemmEnd := base + gemmNs + extra
+			collStart := gemmEnd + 10_000
+			collEnd := base + gemmNs + stragglerExtraNs + 150_000
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": "gemm_bf16_tn",
+				"start": base, "end": gemmEnd, "device": rank, "stream": 7, "correlation": 2*step + 1,
+			})
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": "all_reduce_1shot_push_kernel",
+				"start": collStart, "end": collEnd, "device": rank, "stream": 7, "graph_id": 1, "correlation": 2*step + 2,
+			})
+		}
+		files[fmt.Sprintf("worker-process-%d-1-capture.journal", pid)] = b.finalize()
+		generations = append(generations, map[string]any{
+			"process": pid, "generation": 1, "role": "child", "command": cmds[pid],
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		})
+	}
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 4, "empty": 1, "generations": generations,
+	}
+	cap := testCapture(files, status)
+
+	path := filepath.Join(dir, name)
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestFleetCommandReplicaAndAB(t *testing.T) {
+	dir := t.TempDir()
+
+	// 5 trays of config A: step=1000us, gemm=300us (+/-2us jitter), straggler TP2 (+50us).
+	jitters := []int64{-2000, -1000, 0, 1000, 2000}
+	var pathsA, pathsB []string
+	for i, j := range jitters {
+		pathsA = append(pathsA, writeFleetTestCapture(t, dir, fmt.Sprintf("a%d.pprof", i),
+			1_000_000, uint64(300_000+j), 50_000, 2))
+		// Config B: gemm improved to 240us (-20%, strong SIGNAL), straggler TP2 reduced to +50us -> +10us (strong wait SIGNAL).
+		pathsB = append(pathsB, writeFleetTestCapture(t, dir, fmt.Sprintf("b%d.pprof", i),
+			1_000_000, uint64(240_000+j), 10_000, 2))
+	}
+
+	// 1. Replica mode with positional files + -rank-pattern.
+	var out, errBuf bytes.Buffer
+	args := append([]string{"-rank-pattern", `TP\d+`}, pathsA...)
+	if err := runFleetCommand(args, &out, &errBuf); err != nil {
+		t.Fatalf("replica mode: %v", err)
+	}
+	if !strings.Contains(out.String(), "Fleet replica noise floor (5 capture(s))") {
+		t.Errorf("replica table missing header:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "TP2 5 (100%)") {
+		t.Errorf("replica table missing TP2 straggler:\n%s", out.String())
+	}
+
+	// 2. A/B mode with comma-separated -a and repeatable -b, JSON output.
+	out.Reset()
+	errBuf.Reset()
+	abArgs := []string{"-rank-pattern", `TP\d+`, "-json", "-a", strings.Join(pathsA, ",")}
+	for _, p := range pathsB {
+		abArgs = append(abArgs, "-b", p)
+	}
+	if err := runFleetCommand(abArgs, &out, &errBuf); err != nil {
+		t.Fatalf("A/B json mode: %v", err)
+	}
+	var cmp advise.FleetCompareReport
+	if err := json.Unmarshal(out.Bytes(), &cmp); err != nil {
+		t.Fatalf("unmarshal A/B json: %v\n%s", err, out.String())
+	}
+	if cmp.A.Replicas != 5 || cmp.B.Replicas != 5 {
+		t.Fatalf("replicas = %d vs %d, want 5 vs 5", cmp.A.Replicas, cmp.B.Replicas)
+	}
+	var gotCompute, gotWait advise.FleetVerdict
+	for _, m := range cmp.Metrics {
+		switch m.Metric {
+		case "mean_rank_compute_ms":
+			gotCompute = m.Verdict
+		case "mean_coll_wait_ms":
+			gotWait = m.Verdict
+		}
+	}
+	if gotCompute != advise.FleetVerdictSignal {
+		t.Errorf("mean_rank_compute_ms verdict = %s, want SIGNAL", gotCompute)
+	}
+	if gotWait != advise.FleetVerdictSignal {
+		t.Errorf("mean_coll_wait_ms verdict = %s, want SIGNAL", gotWait)
+	}
+
+	// 3. A/B text table with -window and -window-file selecting only steps 2..3.
+	winFile := filepath.Join(dir, "windows.txt")
+	if err := os.WriteFile(winFile, []byte("steady 2900000 5000000\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	winArgs := []string{
+		"-rank-pattern", `TP\d+`,
+		"-window", "steady",
+		"-window-file", winFile,
+		"-a", strings.Join(pathsA[:3], ","),
+		"-b", strings.Join(pathsB[:3], ","),
+	}
+	if err := runFleetCommand(winArgs, &out, &errBuf); err != nil {
+		t.Fatalf("A/B windowed mode: %v", err)
+	}
+	if !strings.Contains(out.String(), "Fleet A/B comparison (A: 3 capture(s), B: 3 capture(s)") {
+		t.Errorf("A/B table missing header:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "SIGNAL") {
+		t.Errorf("A/B table missing SIGNAL:\n%s", out.String())
+	}
+}
+
+func TestParseFleetArgsErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "no captures", args: nil, wantErr: "need at least one capture"},
+		{name: "bad align", args: []string{"-align", "bogus", "a.pprof"}, wantErr: "unknown -align"},
+		{name: "bad rank pattern", args: []string{"-rank-pattern", "(", "a.pprof"}, wantErr: "-rank-pattern"},
+		{name: "b with positional", args: []string{"-b", "b.pprof", "a.pprof"}, wantErr: "cannot be combined with -b"},
+		{name: "window file without spec", args: []string{"-window-file", "w.txt", "a.pprof"}, wantErr: "-window"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := parseFleetArgs(tt.args)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("parseFleetArgs(%q) = %v, want %q", tt.args, err, tt.wantErr)
+			}
+		})
+	}
+}
