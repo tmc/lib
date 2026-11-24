@@ -88,6 +88,7 @@ type FleetSample struct {
 	BuildVersion   string `json:"build_version,omitempty"`
 	WindowName     string `json:"window_name,omitempty"`
 	AnnotateGraphs bool   `json:"annotate_graphs,omitempty"`
+	GraphTraceMode string `json:"graph_trace_mode,omitempty"`
 
 	SGLangMetrics *SGLangMetrics        `json:"sglang_metrics,omitempty"`
 	PrefixCache   *PrefixCacheTelemetry `json:"prefix_cache,omitempty"`

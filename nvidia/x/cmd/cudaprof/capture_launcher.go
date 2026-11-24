@@ -457,7 +457,11 @@ type captureOptions struct {
 	// contract: CUDAPROF_CAPTURE_RANGE, CUDAPROF_FINALIZE and
 	// CUDAPROF_FLUSH_INTERVAL_MS.
 	CaptureRange string
-	Finalize     string
+	// Dormant arms the agent in dormant mode (CUDAPROF_DORMANT=1) when
+	// CaptureRange is cudaProfilerApi*, keeping high-rate driver/runtime API
+	// callbacks and activity kinds disabled until a capture range opens.
+	Dormant  bool
+	Finalize string
 	// FinalizeRequest arms the controller-owned finalize: the path whose
 	// appearance, or a SIGUSR1 to the controller, finalizes every process
 	// generation of the capture while the target keeps running. See
@@ -774,6 +778,10 @@ type captureResult struct {
 	// GraphReplayAttribution summarizes per-graph and per-node durations alongside
 	// launch-vs-timed coverage and attribution source ("kernel" vs "graph_trace").
 	GraphReplayAttribution *GraphReplayAttribution `json:"graph_replay_attribution,omitempty"`
+	// GraphTraceMode is the active graph trace mode ("node", "graph", "off", or
+	// "requested_unavailable"), surfaced at the top level of capture-status.json
+	// so summaries and fleet consumers do not have to unpack capability JSON.
+	GraphTraceMode string `json:"graph_trace_mode,omitempty"`
 	// OutputDigest is the digest of the target's output read from
 	// --output-digest-file after the target exited. Two captures whose
 	// digests differ ran different computations, and cudaprof delta does not
@@ -1213,6 +1221,12 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, fmt.Errorf("invalid capture range %q (%s, %s or %s)", v, captureRangeNone, captureRangeProfilerAPI, captureRangeProfilerAPIGlobal)
 			}
 			o.CaptureRange = v
+		case "--dormant", "-dormant":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.Dormant = v
 		case "--graph-trace", "-graph-trace":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1920,6 +1934,7 @@ func captureSwitchPins(o captureOptions) map[string]string {
 		"CUDAPROF_SIGTERM_RECHAIN": "1",
 		"CUDAPROF_ARGS":            onOff(o.Args),
 		"CUDAPROF_DIAG_TIMING":     onOff(o.DiagTiming),
+		"CUDAPROF_DORMANT":         onOff(o.Dormant),
 		"CUDAPROF_API_CALLBACKS":   apiCallbacksMode(o.APICallbacks),
 		"CUDAPROF_MEMSETS":         onOff(o.Memsets),
 		"CUDAPROF_UNIFIED_MEMORY":  onOff(o.UnifiedMemory),
@@ -1943,6 +1958,7 @@ func captureKnobSources(o captureOptions) map[string]string {
 	s := flagSources(captureBudgetFlags(o))
 	set := map[string]bool{
 		"CUDAPROF_CAPTURE_RANGE":    o.CaptureRange != "",
+		"CUDAPROF_DORMANT":          o.Dormant,
 		"CUDAPROF_FINALIZE":         o.Finalize != "",
 		"CUDAPROF_FINALIZE_REQUEST": o.finalizeArmed(),
 		"CUDAPROF_GRAPH_TRACE":      o.GraphTrace != "",
@@ -2088,7 +2104,13 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		getenv = func(k string) string { return lookupEnv(o.Env, k) }
 	}
 	runID := resolveRunIdentity(o.RunIdentity, getenv, deriveCaptureProfilerMode(o))
-	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag, RunIdentity: runID.orNil()}
+	initialGraphTraceMode := string(graphTraceNode)
+	if o.NoInject {
+		initialGraphTraceMode = "off"
+	} else if o.GraphTrace != "" {
+		initialGraphTraceMode = string(o.GraphTrace)
+	}
+	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag, RunIdentity: runID.orNil(), GraphTraceMode: initialGraphTraceMode}
 	result.ProcessGroup = o.ProcessGroup
 	result.ProcessCleanupScope = "owned_process_group"
 	if o.ProcessGroup == "inherited" {

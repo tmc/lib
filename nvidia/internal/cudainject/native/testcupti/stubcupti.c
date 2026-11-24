@@ -270,6 +270,15 @@ CUptiResult cuptiEnableDomain(uint32_t enable, CUpti_SubscriberHandle subscriber
 	if ((unsigned)domain >= TEST_MAX_DOMAINS) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (enable && getenv("CUDAPROF_TEST_REFUSE_DOMAINS") != NULL) return CUPTI_ERROR_INVALID_PARAMETER;
 	enabled_domains[domain] = enable != 0;
+	if (!enable) {
+		unsigned out = 0;
+		for (unsigned i = 0; i < enabled_cbid_count; i++) {
+			if (enabled_cbids[i].domain != (unsigned)domain) {
+				enabled_cbids[out++] = enabled_cbids[i];
+			}
+		}
+		enabled_cbid_count = out;
+	}
 	return CUPTI_SUCCESS;
 }
 

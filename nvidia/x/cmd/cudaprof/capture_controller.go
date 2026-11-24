@@ -233,6 +233,9 @@ func withRunCompleteness(result captureResult) captureResult {
 	if len(result.Capability) > 0 || len(result.Activities) > 0 || len(result.APIRecords) > 0 {
 		result.GraphReplayAttribution = summarizeGraphReplayAttribution(result.Capability, result.Activities, result.APIRecords)
 	}
+	if m, ok := captureGraphTraceMode(result.Capability); ok && m != "" {
+		result.GraphTraceMode = string(m)
+	}
 	if len(result.UnfinalizedChildPIDs) > 0 {
 		result.CaptureSuccess = false
 		if result.Outcome == "" || result.Outcome == captureOutcomeCollected || result.Outcome == captureOutcomeObserved {

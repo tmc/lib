@@ -75,6 +75,9 @@ type captureSummary struct {
 	FinalizeRequest     *finalizeReceipt     `json:"finalize_request,omitempty"`
 	ProcessCompleteness *processCompleteness `json:"process_completeness,omitempty"`
 	RunIdentity         *RunIdentity         `json:"run_identity,omitempty"`
+	// GraphTraceMode is the active graph trace mode ("node", "graph", "off",
+	// or "requested_unavailable") recorded for this capture.
+	GraphTraceMode string `json:"graph_trace_mode,omitempty"`
 	// Messages are the lines the controller would have written to stderr,
 	// in order, without their "cudaprof: " prefix.
 	Messages []string `json:"messages"`
@@ -253,15 +256,54 @@ func multiProcessKernelSummary(cap *obs_cudaprof.Capture, output string, copts c
 // --summary-dir so cudaprof fleet can aggregate trays in milliseconds without
 // re-decoding multi-hundred-MB .pprof captures.
 type fleetSampleFile struct {
-	Schema        string                        `json:"schema"`
-	Version       int                           `json:"version"`
-	Capture       string                        `json:"capture,omitempty"`
-	CaptureSHA256 string                        `json:"capture_sha256,omitempty"`
-	RunIdentity   *RunIdentity                  `json:"run_identity,omitempty"`
-	Align         advise.Alignment              `json:"align,omitempty"`
-	Sample        advise.FleetSample            `json:"sample"`
-	Windows       map[string]advise.FleetSample `json:"windows,omitempty"`
-	Error         string                        `json:"error,omitempty"`
+	Schema         string                        `json:"schema"`
+	Version        int                           `json:"version"`
+	Capture        string                        `json:"capture,omitempty"`
+	CaptureSHA256  string                        `json:"capture_sha256,omitempty"`
+	RunIdentity    *RunIdentity                  `json:"run_identity,omitempty"`
+	GraphTraceMode string                        `json:"graph_trace_mode,omitempty"`
+	Align          advise.Alignment              `json:"align,omitempty"`
+	Sample         advise.FleetSample            `json:"sample"`
+	Windows        map[string]advise.FleetSample `json:"windows,omitempty"`
+	Error          string                        `json:"error,omitempty"`
+}
+
+func extractCaptureGraphTraceMode(cap *obs_cudaprof.Capture) string {
+	if cap == nil {
+		return ""
+	}
+	raw, ok := cap.Files["capture-status.json"]
+	if !ok || len(raw) == 0 {
+		return ""
+	}
+	var env struct {
+		GraphTraceMode string          `json:"graph_trace_mode"`
+		Capability     json.RawMessage `json:"capability"`
+		Status         struct {
+			GraphTraceMode string          `json:"graph_trace_mode"`
+			Capability     json.RawMessage `json:"capability"`
+			RunIdentity    *RunIdentity    `json:"run_identity"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(raw, &env) != nil {
+		return ""
+	}
+	if env.Status.GraphTraceMode != "" {
+		return env.Status.GraphTraceMode
+	}
+	if m, ok := captureGraphTraceMode(env.Status.Capability); ok && m != "" {
+		return string(m)
+	}
+	if env.GraphTraceMode != "" {
+		return env.GraphTraceMode
+	}
+	if m, ok := captureGraphTraceMode(env.Capability); ok && m != "" {
+		return string(m)
+	}
+	if env.Status.RunIdentity != nil && env.Status.RunIdentity.ProfilerMode == profilerModeOff {
+		return "off"
+	}
+	return ""
 }
 
 func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts compareOptions) (fleetSampleFile, error) {
@@ -282,13 +324,18 @@ func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts com
 	}
 	runID := extractCaptureRunIdentity(cap)
 	applyRunIdentityToFleetSample(&overall, runID)
+	graphTraceMode := extractCaptureGraphTraceMode(cap)
+	if graphTraceMode != "" {
+		overall.GraphTraceMode = graphTraceMode
+	}
 	doc := fleetSampleFile{
-		Schema:      fleetSampleSchema,
-		Version:     fleetSampleVersion,
-		Capture:     output,
-		RunIdentity: runID,
-		Align:       advise.AlignClock,
-		Sample:      overall,
+		Schema:         fleetSampleSchema,
+		Version:        fleetSampleVersion,
+		Capture:        output,
+		RunIdentity:    runID,
+		GraphTraceMode: graphTraceMode,
+		Align:          advise.AlignClock,
+		Sample:         overall,
 	}
 	if output != "" {
 		if sha, err := captureSHA256(output); err == nil {
@@ -330,6 +377,9 @@ func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts com
 						if ws, serr := advise.SummarizeFleetCapture(sampleName, wRanks, advise.AlignClock); serr == nil {
 							ws.WindowName = spec
 							applyRunIdentityToFleetSample(&ws, runID)
+							if graphTraceMode != "" {
+								ws.GraphTraceMode = graphTraceMode
+							}
 							windows[spec] = ws
 						}
 					}
@@ -388,6 +438,9 @@ func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSamp
 			s.Name = filepath.Base(displayPath)
 		}
 		applyRunIdentityToFleetSample(&s, doc.RunIdentity)
+		if s.GraphTraceMode == "" {
+			s.GraphTraceMode = doc.GraphTraceMode
+		}
 		return s, nil
 	}
 	if s, ok := doc.Windows[windowSpec]; ok {
@@ -398,6 +451,9 @@ func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSamp
 			s.WindowName = windowSpec
 		}
 		applyRunIdentityToFleetSample(&s, doc.RunIdentity)
+		if s.GraphTraceMode == "" {
+			s.GraphTraceMode = doc.GraphTraceMode
+		}
 		return s, nil
 	}
 	if _, bare, ok := strings.Cut(windowSpec, ":"); ok {
@@ -409,6 +465,9 @@ func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSamp
 				s.WindowName = bare
 			}
 			applyRunIdentityToFleetSample(&s, doc.RunIdentity)
+			if s.GraphTraceMode == "" {
+				s.GraphTraceMode = doc.GraphTraceMode
+			}
 			return s, nil
 		}
 	}
@@ -466,6 +525,9 @@ func loadFleetSample(p string, opts fleetOptions, limits obs_cudaprof.Limits, st
 	}
 	if opts.window.spec != "" {
 		sample.WindowName = opts.window.spec
+	}
+	if gtm := extractCaptureGraphTraceMode(cap); gtm != "" {
+		sample.GraphTraceMode = gtm
 	}
 	return sample, nil
 }
@@ -626,6 +688,20 @@ func buildCaptureSummary(opts captureOptions, status *captureStatus, messages []
 	}
 	s.ActivityRecords, s.DroppedRecords, s.FinalizeTrigger = status.ActivityRecords, status.DroppedRecords, status.FinalizeTrigger
 	s.FinalizeRequest, s.ProcessCompleteness, s.RunIdentity = status.FinalizeRequest, status.ProcessCompleteness, status.RunIdentity
+	switch {
+	case status.GraphTraceMode != "":
+		s.GraphTraceMode = status.GraphTraceMode
+	default:
+		if m, ok := captureGraphTraceMode(status.Capability); ok && m != "" {
+			s.GraphTraceMode = string(m)
+		} else if opts.NoInject {
+			s.GraphTraceMode = "off"
+		} else if opts.GraphTrace != "" {
+			s.GraphTraceMode = string(opts.GraphTrace)
+		} else {
+			s.GraphTraceMode = string(graphTraceNode)
+		}
+	}
 	return s
 }
 

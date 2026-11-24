@@ -377,8 +377,8 @@ func TestLaunchersPinSwitches(t *testing.T) {
 				t.Errorf("%s: receipt %s = %+v, want %q from the launcher, policy pin", name, k.Name, v, want)
 			}
 		}
-		if pinned != 11 {
-			t.Errorf("%d pinned switches, want 11", pinned)
+		if pinned != 12 {
+			t.Errorf("%d pinned switches, want 12", pinned)
 		}
 	}
 }
@@ -441,8 +441,8 @@ func TestNativeSwitchDefaultsMatchAgent(t *testing.T) {
 			defaults = append(defaults, k.Name+"="+k.Default)
 		}
 	}
-	if len(defaults) != 28 {
-		t.Fatalf("%d switch defaults, want 28", len(defaults))
+	if len(defaults) != 29 {
+		t.Fatalf("%d switch defaults, want 29", len(defaults))
 	}
 	capability := func(extra []string) map[string]any {
 		dir := t.TempDir()

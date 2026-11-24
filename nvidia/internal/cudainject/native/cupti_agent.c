@@ -505,7 +505,19 @@ static pthread_mutex_t range_control_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t range_control_epoch;
 static atomic_uint range_trigger_seq;
 static atomic_int collecting;
+static atomic_int range_draining;
 static atomic_uint range_opens;
+/* Dormant (armed) mode (--dormant / CUDAPROF_DORMANT=1) with capture-range
+   gating: keep only CUPTI_CB_DOMAIN_RESOURCE callbacks, the 4 profiler-API
+   range triggers, and capture-time MARKER / session-sticky GRAPH_TRACE enabled
+   while the range is closed. High-rate driver/runtime API callbacks and
+   activity kinds are enabled only when a range opens and disabled immediately
+   when it closes. */
+static int dormant_requested;
+static int dormant_active;
+static int dormant_api_callbacks_armed;
+static int dormant_metrics_callbacks;
+static int dormant_domains_armed;
 /* range_kinds_enabled is set once a range's start edge has enabled the
    activity kinds, which under a range is when PC sampling may begin. */
 static atomic_int range_kinds_enabled;
@@ -4150,6 +4162,7 @@ static int graph_trace_requested(void) {
    Unlike an overhead or a synchronization, a graph trace does carry a device
    id, so nothing downstream has to resolve one for it. */
 static int append_graph_trace(const CUpti_ActivityGraphTrace *g) {
+	if (is_range_gated() && !atomic_load(&collecting) && !atomic_load(&range_draining)) return 0;
 	int valid = g->start != 0 && g->end != 0 && g->start != ~(uint64_t)0 && g->end != ~(uint64_t)0 && g->start != CUPTI_TIMESTAMP_UNKNOWN && g->end != CUPTI_TIMESTAMP_UNKNOWN && g->end >= g->start;
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload),
@@ -5091,7 +5104,9 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 			(void)append_overhead((const CUpti_ActivityOverhead *)record);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_GRAPH_TRACE) {
 			if (rp + sizeof(CUpti_ActivityGraphTrace) < rp || rp + sizeof(CUpti_ActivityGraphTrace) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short GraphTrace record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
-			(void)append_graph_trace((const CUpti_ActivityGraphTrace *)record);
+			if (!is_range_gated() || atomic_load(&collecting) || atomic_load(&range_draining)) {
+				(void)append_graph_trace((const CUpti_ActivityGraphTrace *)record);
+			}
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_SYNCHRONIZATION) {
 			if (rp + sizeof(CUpti_ActivitySynchronization) < rp || rp + sizeof(CUpti_ActivitySynchronization) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short Synchronization record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			(void)append_sync((const CUpti_ActivitySynchronization *)record);
@@ -5732,6 +5747,33 @@ static void cudaprof_after_fork_child(void) {
    Teardown and capture-range gating share it because they want exactly the
    same operation; keeping one copy is what stops a kind from being added to
    the range path and forgotten in the teardown path. */
+static int enable_profiler_range_triggers(int *opens_armed, int *closes_armed) {
+	static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; int opens; const char *what; } triggers[] = {
+		{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000, 1, "cuptiEnableCallback(cudaProfilerStart)"},
+		{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000, 0, "cuptiEnableCallback(cudaProfilerStop)"},
+		{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, 1, "cuptiEnableCallback(cuProfilerStart)"},
+		{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0, "cuptiEnableCallback(cuProfilerStop)"},
+	};
+	int opens = 0, closes = 0, failures = 0;
+	for (size_t i = 0; i < sizeof(triggers) / sizeof(triggers[0]); i++) {
+		CUptiResult r = cuptiEnableCallback(1, range_subscriber, triggers[i].domain, triggers[i].cbid);
+		if (r == CUPTI_SUCCESS) {
+			if (triggers[i].opens) opens++;
+			else closes++;
+			continue;
+		}
+		failures++;
+		if (opens_armed != NULL || closes_armed != NULL) {
+			record_cupti_failure(triggers[i].what, r);
+		}
+	}
+	if (opens_armed != NULL) *opens_armed = opens;
+	if (closes_armed != NULL) *closes_armed = closes;
+	return failures;
+}
+
+static int set_dormant_api_callbacks(int on);
+
 static int set_activity_collection_mode(int on, int teardown) {
 	static const CUpti_ActivityKind owned[] = {
 		CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL,
@@ -5758,11 +5800,24 @@ static int set_activity_collection_mode(int on, int teardown) {
 	   Finalization teardown still disables every kind including MARKER. */
 	int keep_markers = !teardown && (graph_lifecycle_requested || annotate_graphs_requested);
 	int failures = 0;
+	if (dormant_active && range_subscribed && !teardown && on) {
+		failures += set_dormant_api_callbacks(1);
+	}
 	for (size_t i = 0; i < sizeof(owned) / sizeof(owned[0]); i++) {
 		if (!*flags[i]) continue;
+		/* CUPTI_ACTIVITY_KIND_GRAPH_TRACE is session-sticky: disabling it while
+		   a capture range is closed and re-enabling it after CUDA graphs are
+		   instantiated leaves CUPTI's per-graph state mismatched and faults in
+		   cuGraphLaunch (CUDAGraph::replay()). Keep it enabled across range
+		   edges and disable it only at finalization teardown; out-of-range
+		   records are discarded in buffer_completed. */
+		if (!teardown && owned[i] == CUPTI_ACTIVITY_KIND_GRAPH_TRACE) continue;
 		if (!on && keep_markers && owned[i] == CUPTI_ACTIVITY_KIND_MARKER) continue;
 		CUptiResult r = on ? cuptiActivityEnable(owned[i]) : cuptiActivityDisable(owned[i]);
 		if (r != CUPTI_SUCCESS) failures++;
+	}
+	if (dormant_active && range_subscribed && !teardown && !on) {
+		failures += set_dormant_api_callbacks(0);
 	}
 	atomic_store(&collecting, on ? 1 : 0);
 	return failures;
@@ -7654,7 +7709,7 @@ static void flush_pmsampling(void) {
 #include "cupti_dependency.h"
 
 static void graph_lifecycle_resource(CUpti_CallbackId cbid, const void *cbdata) {
- if (!graph_lifecycle_enabled || !((cbid >= 9 && cbid <= 20) || cbid == 22 || cbid == 23)) return;
+ if (!graph_lifecycle_enabled || cbdata == NULL || !((cbid >= 9 && cbid <= 20) || cbid == 22 || cbid == 23)) return;
  const CUpti_ResourceData *r=cbdata;
  const CUpti_GraphData *g=r->resourceDescriptor;
  if (!g) return;
@@ -7673,7 +7728,7 @@ static void graph_lifecycle_resource(CUpti_CallbackId cbid, const void *cbdata) 
    not map a membership id or choose a nearby driver launch. */
 _Static_assert(_Generic((cudaGraphExec_t)0, CUgraphExec: 1, default: 0), "runtime graph exec handle differs from driver handle");
 static void graph_lifecycle_runtime_replay(CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
- if (!graph_lifecycle_enabled || data->callbackSite != CUPTI_API_EXIT) return;
+ if (!graph_lifecycle_enabled || data == NULL || data->callbackSite != CUPTI_API_EXIT) return;
  uint64_t exec=0;
  if (!data->functionParams) return;
  if (cbid == CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000) {
@@ -7691,7 +7746,7 @@ static void graph_lifecycle_runtime_replay(CUpti_CallbackId cbid, const CUpti_Ca
 /* Opt-in driver graph handle observations. These do not infer an executable
    from a graph membership id. Unhandled graph APIs are retained explicitly. */
 static void graph_lifecycle_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
- if (!graph_lifecycle_enabled || domain != CUPTI_CB_DOMAIN_DRIVER_API || data->callbackSite != CUPTI_API_EXIT) return;
+ if (!graph_lifecycle_enabled || domain != CUPTI_CB_DOMAIN_DRIVER_API || data == NULL || data->callbackSite != CUPTI_API_EXIT) return;
  const char *name = data->functionName;
  if (name == NULL || (strncmp(name, "cuGraph", 7) != 0 && strncmp(name, "cuStreamEndCapture", 18) != 0)) return;
  const char *event = "unsupported";
@@ -8101,6 +8156,247 @@ static int append_api_callback_capability(char *dst, size_t cap, int len) {
 	return n < 0 ? n : len - 1 + n;
 }
 
+static int append_dormant_capability(char *dst, size_t cap, int len) {
+	if (len <= 0 || (size_t)len >= cap || dst[len - 1] != '}') return len;
+	const char *mode = dormant_active ? "armed" : dormant_requested ? "requested_no_range" : "off";
+	int n = snprintf(dst + len - 1, cap - (size_t)len + 1, ",\"dormant\":\"%s\"}", mode);
+	return n < 0 ? n : len - 1 + n;
+}
+
+/* set_dormant_api_callbacks enables or disables high-rate driver and runtime
+   API callbacks in --dormant (armed) mode while keeping the 4 profiler-API
+   range triggers and all CUPTI_CB_DOMAIN_RESOURCE callbacks active. */
+static int set_dormant_api_callbacks(int on) {
+	if (!range_subscribed || !dormant_active) return 0;
+	int want = on ? 1 : 0;
+	if (dormant_api_callbacks_armed == want) return 0;
+	int failures = 0;
+	if (!want) {
+		if (cuptiEnableDomain(0, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API) != CUPTI_SUCCESS) failures++;
+		if (cuptiEnableDomain(0, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API) != CUPTI_SUCCESS) failures++;
+		failures += enable_profiler_range_triggers(NULL, NULL);
+		dormant_api_callbacks_armed = 0;
+		dormant_domains_armed = 0;
+		return failures;
+	}
+	int driver_domain = 0, runtime_domain = 0;
+	if (api_callbacks_enabled) {
+		if (cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API) == CUPTI_SUCCESS) driver_domain = 1;
+		else failures++;
+		if (cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API) == CUPTI_SUCCESS) runtime_domain = 1;
+		else failures++;
+	}
+	if (dependency_enabled && !driver_domain) {
+		if (cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API) == CUPTI_SUCCESS) driver_domain = 1;
+		else failures++;
+	}
+	if (graph_lifecycle_enabled) {
+		if (!driver_domain) {
+			if (cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API) == CUPTI_SUCCESS) driver_domain = 1;
+			else failures++;
+		}
+		if (!runtime_domain) {
+			if (cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000) != CUPTI_SUCCESS) failures++;
+			if (cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	if (crash_depth > 0) {
+		if (!driver_domain) {
+			if (cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API) == CUPTI_SUCCESS) driver_domain = 1;
+			else failures++;
+		}
+		if (!runtime_domain) {
+			if (cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API) == CUPTI_SUCCESS) runtime_domain = 1;
+			else failures++;
+		}
+	}
+	if (sigterm_rechain) {
+		if (!driver_domain) (void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		if (!runtime_domain) (void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000);
+	}
+	if (dormant_metrics_callbacks && !driver_domain) {
+		static const CUpti_CallbackId launches[] = {
+			CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz,
+			CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz,
+			CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz,
+		};
+		for (size_t i = 0; i < sizeof(launches) / sizeof(launches[0]); i++) {
+			if (cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, launches[i]) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	if (memory_policy_requested && !driver_domain) {
+		enable_memory_policy(range_subscriber);
+	}
+	if (gemms_requested && !driver_domain) {
+		static const CUpti_CallbackId gemm_trace[] = {
+			CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz,
+			CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz,
+			CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz,
+		};
+		for (size_t i = 0; i < sizeof(gemm_trace) / sizeof(gemm_trace[0]); i++) {
+			if (cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, gemm_trace[i]) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	if (pcsampling_requested) {
+		static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } pcsampling_trace[] = {
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxCreate},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v3},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuDevicePrimaryCtxRetain},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch_ptsz},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000},
+		};
+		for (size_t i = 0; i < sizeof(pcsampling_trace) / sizeof(pcsampling_trace[0]); i++) {
+			if ((pcsampling_trace[i].domain == CUPTI_CB_DOMAIN_DRIVER_API && driver_domain) ||
+			    (pcsampling_trace[i].domain == CUPTI_CB_DOMAIN_RUNTIME_API && runtime_domain)) continue;
+			if (cuptiEnableCallback(1, range_subscriber, pcsampling_trace[i].domain, pcsampling_trace[i].cbid) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	if (pmsampling_requested) {
+		static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } pmsampling_trace[] = {
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch_ptsz},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000},
+		};
+		for (size_t i = 0; i < sizeof(pmsampling_trace) / sizeof(pmsampling_trace[0]); i++) {
+			if ((pmsampling_trace[i].domain == CUPTI_CB_DOMAIN_DRIVER_API && driver_domain) ||
+			    (pmsampling_trace[i].domain == CUPTI_CB_DOMAIN_RUNTIME_API && runtime_domain)) continue;
+			if (cuptiEnableCallback(1, range_subscriber, pmsampling_trace[i].domain, pmsampling_trace[i].cbid) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	if (modules_enabled) {
+		static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } module_trace[] = {
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphAddKernelNode_v10000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecChildGraphNodeSetParams_v11010},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphNodeSetParams_v12020},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphAddKernelNode},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphAddKernelNode_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphNodeSetParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecChildGraphNodeSetParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleLoad},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleLoadData},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleLoadDataEx},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleLoadFatBinary},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleGetFunction},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadData},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadFromFile},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLibraryGetKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuKernelGetFunction},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060},
+		};
+		for (size_t i = 0; i < sizeof(module_trace) / sizeof(module_trace[0]); i++) {
+			if ((module_trace[i].domain == CUPTI_CB_DOMAIN_DRIVER_API && driver_domain) ||
+			    (module_trace[i].domain == CUPTI_CB_DOMAIN_RUNTIME_API && runtime_domain)) continue;
+			if (cuptiEnableCallback(1, range_subscriber, module_trace[i].domain, module_trace[i].cbid) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	if (args_enabled) {
+		static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } arg_trace[] = {
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060},
+		};
+		for (size_t i = 0; i < sizeof(arg_trace) / sizeof(arg_trace[0]); i++) {
+			if ((arg_trace[i].domain == CUPTI_CB_DOMAIN_DRIVER_API && driver_domain) ||
+			    (arg_trace[i].domain == CUPTI_CB_DOMAIN_RUNTIME_API && runtime_domain)) continue;
+			if (cuptiEnableCallback(1, range_subscriber, arg_trace[i].domain, arg_trace[i].cbid) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	if (graph_args_enabled) {
+		static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } graph_arg_trace[] = {
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams_ptsz},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecDestroy},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate},
+			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate_v2},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v10000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v12000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithFlags_v11040},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_v12000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_ptsz_v12000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecDestroy_v10000},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020},
+			{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020},
+		};
+		for (size_t i = 0; i < sizeof(graph_arg_trace) / sizeof(graph_arg_trace[0]); i++) {
+			if ((graph_arg_trace[i].domain == CUPTI_CB_DOMAIN_DRIVER_API && driver_domain) ||
+			    (graph_arg_trace[i].domain == CUPTI_CB_DOMAIN_RUNTIME_API && runtime_domain)) continue;
+			if (cuptiEnableCallback(1, range_subscriber, graph_arg_trace[i].domain, graph_arg_trace[i].cbid) != CUPTI_SUCCESS) failures++;
+		}
+	}
+	dormant_domains_armed = (driver_domain ? 1 : 0) | (runtime_domain ? 2 : 0);
+	dormant_api_callbacks_armed = 1;
+	return failures;
+}
+
 /* format_api_callbacks is the finalized record's api_callbacks: null when
    the mode was off. app and agent count the calls whose exits were
    recorded; by_kind.api_callback says how many of them the ring kept. */
@@ -8200,10 +8496,13 @@ static int poll_global_range_control(void) {
 		if (atomic_compare_exchange_strong(&collecting, &expected, open_state)) {
 			uint64_t ts = open_state ? 0 : now_ns();
 			uint64_t flush_ns = 0;
-			if (!open_state && hw_trace_requested) {
-				uint64_t t0 = now_ns();
-				hw_trace_drain_before_forced_flush();
-				flush_ns += now_ns() - t0;
+			if (!open_state) {
+				atomic_store(&range_draining, 1);
+				if (hw_trace_requested) {
+					uint64_t t0 = now_ns();
+					hw_trace_drain_before_forced_flush();
+					flush_ns += now_ns() - t0;
+				}
 			}
 			int failures = set_activity_collection(open_state);
 			if (open_state) atomic_store(&range_kinds_enabled, 1);
@@ -8211,6 +8510,7 @@ static int poll_global_range_control(void) {
 				uint64_t t0 = now_ns();
 				(void)flush_all(0);
 				flush_ns += now_ns() - t0;
+				atomic_store(&range_draining, 0);
 			} else {
 				ts = now_ns();
 			}
@@ -8301,7 +8601,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED && modules_enabled) {
 			const CUpti_ResourceData *res = cbdata;
 			const CUpti_GraphData *g = res->resourceDescriptor;
-			if (g == NULL) return;
+			if (g == NULL || g->node == NULL || g->originalNode == NULL) return;
 			uint64_t original = 0;
 			if (cuptiGetGraphNodeId(g->originalNode, &original) == CUPTI_SUCCESS) {
 				bind_graph_module_origin(g->node, original, graph_module(original, 0));
@@ -8452,10 +8752,13 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 			   opens no earlier than the gate. */
 			uint64_t ts = start ? 0 : now_ns();
 			uint64_t flush_ns = 0;
-			if (!start && hw_trace_requested) {
-				uint64_t t0 = now_ns();
-				hw_trace_drain_before_forced_flush();
-				flush_ns += now_ns() - t0;
+			if (!start) {
+				atomic_store(&range_draining, 1);
+				if (hw_trace_requested) {
+					uint64_t t0 = now_ns();
+					hw_trace_drain_before_forced_flush();
+					flush_ns += now_ns() - t0;
+				}
 			}
 			int failures = set_activity_collection(start);
 			if (start) atomic_store(&range_kinds_enabled, 1);
@@ -8463,6 +8766,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 				uint64_t t0 = now_ns();
 				(void)flush_all(0);
 				flush_ns += now_ns() - t0;
+				atomic_store(&range_draining, 0);
 			} else {
 				ts = now_ns();
 			}
@@ -8925,6 +9229,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	   never run, has no range to gate and gating it would collect nothing. One
 	   subscription serves both, because CUPTI allows one subscriber. */
 	const char *range_env = getenv("CUDAPROF_CAPTURE_RANGE");
+	const char *dormant_env = getenv("CUDAPROF_DORMANT");
+	dormant_requested = dormant_env != NULL && strcmp(dormant_env, "1") == 0;
 	const char *graph_env = getenv("CUDAPROF_GRAPH_LIFECYCLE");
 	graph_lifecycle_requested = graph_env != NULL && strcmp(graph_env,"1") == 0;
 	const char *annotate_env = getenv("CUDAPROF_ANNOTATE_GRAPHS");
@@ -9019,6 +9325,93 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			}
 		} else {
 			range_subscribed = 1;
+			/* Arm the 4 profiler-API range triggers first so dormant mode knows
+			   whether capture-range gating succeeded before deciding whether to
+			   enable high-rate driver/runtime API callbacks at startup. */
+			int opens_armed = 0, closes_armed = 0;
+			(void)enable_profiler_range_triggers(&opens_armed, &closes_armed);
+			if (range_requested) {
+				if (opens_armed > 0 && closes_armed > 0) {
+					if (range_global_requested) {
+						if (transport_dir[0] != '\0' &&
+							snprintf(range_control_path, sizeof(range_control_path), "%s/range.control", transport_dir) < (int)sizeof(range_control_path) &&
+							pthread_create(&range_controller, NULL, range_control_worker, NULL) == 0) {
+							(void)pthread_detach(range_controller);
+							range_control_armed = 1;
+							range_gated = RANGE_GATED_GLOBAL;
+						} else {
+							range_gated = RANGE_UNAVAILABLE;
+						}
+					} else {
+						range_gated = RANGE_GATED;
+					}
+				} else {
+					range_gated = RANGE_UNAVAILABLE;
+				}
+			}
+			if (stop_requested) finalize_mode = closes_armed > 0 ? FINALIZE_PROFILER_STOP : FINALIZE_UNAVAILABLE;
+			dormant_active = dormant_requested && is_range_gated();
+			dormant_metrics_callbacks = metrics_callbacks;
+			if (dormant_active) {
+				/* Dormant (armed) mode: keep ONLY CUPTI_CB_DOMAIN_RESOURCE
+				   callbacks and the 4 profiler-API triggers enabled while the
+				   capture range is closed. High-rate driver/runtime API
+				   callbacks are armed in set_dormant_api_callbacks(1) when the
+				   range opens and disarmed immediately when it closes. */
+				if (api_callbacks_requested) api_callbacks_enabled = 1;
+				if (dependency_requested) dependency_enabled = 1;
+				if (graph_lifecycle_requested) {
+					CUptiResult gr = cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE);
+					if (gr == CUPTI_SUCCESS) {
+						graph_lifecycle_enabled = 1;
+						graph_runtime_replay_enabled = 3;
+					} else {
+						record_cupti_failure("cuptiEnableDomain(graph resource)", gr);
+					}
+				}
+				if (crash_depth > 0) {
+					install_crash_trace();
+					if (!crash_installed) crash_depth = 0;
+				}
+				if (sigterm_rechain || pcsampling_requested || pmsampling_requested) {
+					CUptiResult cr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED);
+					if (cr != CUPTI_SUCCESS) {
+						if (pcsampling_requested) {
+							record_cupti_failure("cuptiEnableCallback(context created)", cr);
+							pcsampling_requested = 0;
+						}
+						if (pmsampling_requested) {
+							record_cupti_failure("cuptiEnableCallback(pm context created)", cr);
+							pmsampling_requested = 0;
+						}
+					}
+				}
+				if (modules_enabled) {
+					CUptiResult mr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_MODULE_LOADED);
+					if (mr != CUPTI_SUCCESS) {
+						record_cupti_failure("cuptiEnableCallback(module loaded)", mr);
+						modules_enabled = 0;
+					} else {
+						CUptiResult gcr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED);
+						if (gcr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node create)", gcr);
+						CUptiResult gr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED);
+						if (gr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node clone)", gr);
+					}
+				}
+				if (args_requested) {
+					int queued = configure_args_queue() == 0;
+					args_enabled = queued;
+					if (queued) {
+						CUptiResult gr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED);
+						if (gr != CUPTI_SUCCESS) {
+							record_cupti_failure("cuptiEnableCallback(graph kernel arguments)", gr);
+							graph_args_enabled = 0;
+						} else {
+							graph_args_enabled = 1;
+						}
+					}
+				}
+			} else {
 			/* First, so a failure can disable both domains before any
 			   other switch enables its own cbids in them. */
 			if (api_callbacks_requested) {
@@ -9317,53 +9710,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				}
 				graph_args_enabled = graph_armed;
 			}
-			static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; int opens; const char *what; } triggers[] = {
-				{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000, 1, "cuptiEnableCallback(cudaProfilerStart)"},
-				{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000, 0, "cuptiEnableCallback(cudaProfilerStop)"},
-				{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, 1, "cuptiEnableCallback(cuProfilerStart)"},
-				{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0, "cuptiEnableCallback(cuProfilerStop)"},
-			};
-			int opens_armed = 0, closes_armed = 0;
-			for (size_t i = 0; i < sizeof(triggers) / sizeof(triggers[0]); i++) {
-				CUptiResult r = cuptiEnableCallback(1, range_subscriber, triggers[i].domain, triggers[i].cbid);
-				if (r == CUPTI_SUCCESS) { if (triggers[i].opens) opens_armed++; else closes_armed++; continue; }
-				record_cupti_failure(triggers[i].what, r);
-			}
-			/* One surviving trigger of each kind is enough to gate: a target
-			   calls either the runtime pair or the driver pair, not both.
-			   Counting triggers without regard to direction is not the same
-			   test. If both Start cbids fail and both Stop cbids arm, the
-			   count is 2 and the gate closes around a range nothing can ever
-			   open -- a journal byte-identical to a correctly gated run whose
-			   target simply never profiled, which is exactly the
-			   indistinguishable-empty-journal state this gating exists to
-			   refuse. Treat an unpaired arm as no gate at all.
-
-			   Finalizing on a stop asks less of the same triggers: it opens no
-			   range, so a surviving Stop is the whole requirement and an
-			   unarmable Start costs it nothing. The two requests are therefore
-			   answered separately, and each says in the capability record
-			   whether it was met. */
-			if (range_requested) {
-				if (opens_armed > 0 && closes_armed > 0) {
-					if (range_global_requested) {
-						if (transport_dir[0] != '\0' &&
-							snprintf(range_control_path, sizeof(range_control_path), "%s/range.control", transport_dir) < (int)sizeof(range_control_path) &&
-							pthread_create(&range_controller, NULL, range_control_worker, NULL) == 0) {
-							(void)pthread_detach(range_controller);
-							range_control_armed = 1;
-							range_gated = RANGE_GATED_GLOBAL;
-						} else {
-							range_gated = RANGE_UNAVAILABLE;
-						}
-					} else {
-						range_gated = RANGE_GATED;
-					}
-				} else {
-					range_gated = RANGE_UNAVAILABLE;
-				}
-			}
-			if (stop_requested) finalize_mode = closes_armed > 0 ? FINALIZE_PROFILER_STOP : FINALIZE_UNAVAILABLE;
+			} /* !dormant_active */
 			if (is_range_gated()) (void)set_activity_collection(0);
 			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && !pmsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested && !args_enabled && !api_callbacks_enabled) {
 				(void)cuptiUnsubscribe(range_subscriber);
@@ -9455,6 +9802,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	capability_len = append_args_capability(capability, sizeof(capability), capability_len);
 	capability_len = append_diag_capability(capability, sizeof(capability), capability_len);
 	capability_len = append_api_callback_capability(capability, sizeof(capability), capability_len);
+	capability_len = append_dormant_capability(capability, sizeof(capability), capability_len);
 	int capability_written = 0;
 	if (capability_len > 0 && (size_t)capability_len < sizeof(capability))
 		capability_written = write_record(KIND_CAPABILITY, now_ns(), capability, (size_t)capability_len) == 0;

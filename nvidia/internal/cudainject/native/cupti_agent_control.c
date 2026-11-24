@@ -617,6 +617,60 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	if (strcmp(scenario, "dormant") == 0) {
+		unsigned cycles = arg_uint(argc, argv, 6, 1);
+		unsigned before_kinds = cudaprof_test_enabled_kind_count();
+		int before_driver_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		int before_runtime_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000);
+		int before_runtime_graph_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000);
+		int before_resource_node = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED);
+		int before_start_trigger = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000);
+		int before_stop_trigger = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000);
+		int before = cudaprof_test_offer_tiers(buffers, buffers, buffers, 0, markers, memsets, undecoded, overheads, graph_traces, syncs);
+
+		unsigned inside_kinds = 0, after_kinds = 0;
+		int inside_driver_launch = 0, inside_runtime_launch = 0, inside_runtime_graph_launch = 0;
+		int after_driver_launch = 0, after_runtime_launch = 0, after_runtime_graph_launch = 0;
+		int after_resource_node = 0, after_start_trigger = 0, after_stop_trigger = 0;
+		int fired_start = 0, fired_stop = 0, inside = 0, after = 0;
+		for (unsigned c = 0; c < cycles; c++) {
+			fired_start = cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000, CUPTI_API_EXIT);
+			inside_kinds = cudaprof_test_enabled_kind_count();
+			inside_driver_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+			inside_runtime_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000);
+			inside_runtime_graph_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000);
+			inside = cudaprof_test_offer_tiers(buffers, buffers, buffers, 0, markers, memsets, undecoded, overheads, graph_traces, syncs);
+
+			fired_stop = cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000, CUPTI_API_ENTER);
+			after_kinds = cudaprof_test_enabled_kind_count();
+			after_driver_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+			after_runtime_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000);
+			after_runtime_graph_launch = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000);
+			after_resource_node = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED);
+			after_start_trigger = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000);
+			after_stop_trigger = cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000);
+			after = cudaprof_test_offer_tiers(buffers, buffers, buffers, 0, markers, memsets, undecoded, overheads, graph_traces, syncs);
+		}
+		printf("{\"scenario\":\"dormant\",\"cycles\":%u,\"subscribed\":%d,"
+			"\"before_kinds\":%u,\"inside_kinds\":%u,\"after_kinds\":%u,"
+			"\"before_driver_launch\":%d,\"before_runtime_launch\":%d,\"before_runtime_graph_launch\":%d,"
+			"\"before_resource_node\":%d,\"before_start_trigger\":%d,\"before_stop_trigger\":%d,"
+			"\"inside_driver_launch\":%d,\"inside_runtime_launch\":%d,\"inside_runtime_graph_launch\":%d,"
+			"\"after_driver_launch\":%d,\"after_runtime_launch\":%d,\"after_runtime_graph_launch\":%d,"
+			"\"after_resource_node\":%d,\"after_start_trigger\":%d,\"after_stop_trigger\":%d,"
+			"\"fired_start\":%d,\"fired_stop\":%d,\"before\":%d,\"inside\":%d,\"after\":%d}\n",
+			cycles, cudaprof_test_subscribed(),
+			before_kinds, inside_kinds, after_kinds,
+			before_driver_launch, before_runtime_launch, before_runtime_graph_launch,
+			before_resource_node, before_start_trigger, before_stop_trigger,
+			inside_driver_launch, inside_runtime_launch, inside_runtime_graph_launch,
+			after_driver_launch, after_runtime_launch, after_runtime_graph_launch,
+			after_resource_node, after_start_trigger, after_stop_trigger,
+			fired_start, fired_stop, before, inside, after);
+		fflush(stdout);
+		return 0;
+	}
+
 	/* graph-replay offers a graph of <nodes> kernel nodes launched <replays>
 	   times, as CUPTI delivers it in whichever graph trace mode the producer
 	   chose: node kernel records, or one envelope per replay. */
