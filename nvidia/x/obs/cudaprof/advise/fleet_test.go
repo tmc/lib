@@ -495,3 +495,76 @@ func TestFleetABComparability(t *testing.T) {
 		})
 	}
 }
+
+func TestSummarizeFleetCaptureEagerWindowSkew(t *testing.T) {
+	// Two ranks on one clock:
+	// - Eager window [1ms..4ms): 3 eager steps (graph_id=0) with collective
+	//   arrival skews of 40us, 60us, 100us on TP1.
+	// - Graph window [10ms..13ms): 2 graphed steps (graph_id=1) with 20us skew.
+	// Selecting only the eager window must still populate HasStepSkew and
+	// SkewP50/P95/P99 from the matched eager collectives rather than N=0.
+	buildRank := func(eagerExtras []uint64, graphExtra uint64) *obsprofcore.Capture {
+		var samples []*profile.Sample
+		corr := 1
+		for i, extra := range eagerExtras {
+			base := uint64(i+1) * 1_000_000
+			gemmEnd := base + 200_000 + extra
+			samples = append(samples,
+				microKernelSample("gemm_bf16", 7, base, gemmEnd, corr),
+				microKernelSample("custom_all_reduce_bf16", 7, gemmEnd+10_000, base+500_000, corr+1),
+			)
+			corr += 2
+		}
+		for i := range 2 {
+			base := uint64(10+i) * 1_000_000
+			gemmEnd := base + 200_000 + graphExtra
+			g1 := microKernelSample("gemm_bf16", 7, base, gemmEnd, corr)
+			g1.NumLabel["graph_id"] = []int64{1}
+			g2 := microKernelSample("custom_all_reduce_bf16", 7, gemmEnd+10_000, base+500_000, corr+1)
+			g2.NumLabel["graph_id"] = []int64{1}
+			samples = append(samples, g1, g2)
+			corr += 2
+		}
+		return &obsprofcore.Capture{Profile: &profile.Profile{
+			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+			Sample:     samples,
+		}}
+	}
+
+	eagerWindow := func(start, end uint64) bool {
+		return start >= 900_000 && end <= 4_000_000
+	}
+	ranks := []Rank{
+		{Name: "TP0", Capture: buildRank([]uint64{0, 0, 0}, 0), Keep: eagerWindow},
+		{Name: "TP1", Capture: buildRank([]uint64{40_000, 60_000, 100_000}, 20_000), Keep: eagerWindow},
+	}
+
+	sample, err := SummarizeFleetCapture("eager-win.pprof", ranks, AlignClock)
+	if err != nil {
+		t.Fatalf("SummarizeFleetCapture(eager window): %v", err)
+	}
+	if sample.Collectives != 3 {
+		t.Fatalf("collectives = %d, want 3", sample.Collectives)
+	}
+	if !sample.HasStepSkew {
+		t.Fatalf("HasStepSkew = false, want true for eager-only window with matched collectives")
+	}
+	if sample.SkewP50Nanos != 60_000 || sample.SkewP95Nanos != 100_000 || sample.SkewP99Nanos != 100_000 {
+		t.Errorf("eager skew p50/p95/p99 = %d/%d/%d, want 60000/100000/100000",
+			sample.SkewP50Nanos, sample.SkewP95Nanos, sample.SkewP99Nanos)
+	}
+	if sample.EagerKernels != 12 || sample.GraphedKernels != 0 || math.Abs(sample.EagerKernelRatio-1.0) > 1e-6 {
+		t.Errorf("eager=%d graphed=%d ratio=%.3f, want 12, 0, 1.0", sample.EagerKernels, sample.GraphedKernels, sample.EagerKernelRatio)
+	}
+	if sample.Straggler != "TP1" {
+		t.Errorf("straggler = %q, want TP1", sample.Straggler)
+	}
+
+	rep := AnalyzeReplicas([]FleetSample{sample, sample})
+	for _, key := range []string{"skew_p50_us", "skew_p95_us", "skew_p99_us"} {
+		m := findReplicaMetric(t, rep, key)
+		if m.Count != 2 || m.Median <= 0 {
+			t.Errorf("replica metric %s = count %d median %.1f, want count 2 and median > 0", key, m.Count, m.Median)
+		}
+	}
+}

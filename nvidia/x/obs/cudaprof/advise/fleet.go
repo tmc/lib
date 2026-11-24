@@ -278,6 +278,15 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 	if stepReport, err := AnalyzeRankSteps(ranks, align, StepOptions{}); err == nil && len(stepReport.Steps) > 0 {
 		applyStepMetrics(&sample, ranks, stepReport)
 	}
+	// When no graph or NVTX steps fall inside the selected window (for example
+	// an eager-only window), fall back to the matched collective arrival skews
+	// already measured within the window by AnalyzeRanks.
+	if !sample.HasStepSkew && len(tl.collectiveSkews) > 0 {
+		sample.HasStepSkew = true
+		sample.SkewP50Nanos = percentileInt64(tl.collectiveSkews, 0.50)
+		sample.SkewP95Nanos = percentileInt64(tl.collectiveSkews, 0.95)
+		sample.SkewP99Nanos = percentileInt64(tl.collectiveSkews, 0.99)
+	}
 
 	return sample, nil
 }

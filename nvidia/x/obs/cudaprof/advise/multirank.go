@@ -140,6 +140,10 @@ type RankTimeline struct {
 	// IKETCollective summarizes measured in-kernel spin vs active transfer
 	// durations joined from per-rank IKET traces across collective kernels.
 	IKETCollective *IKETCollectiveSummary `json:"iket_collective,omitempty"`
+
+	// collectiveSkews holds the per-matched-collective arrival skew
+	// (last - first) in nanoseconds for callers in package advise.
+	collectiveSkews []int64
 }
 
 type matchedCollective struct{ evs []timeline.Event }
@@ -304,6 +308,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		}
 		skew := last - first
 		skewTotal += skew
+		tl.collectiveSkews = append(tl.collectiveSkews, skew)
 		tl.MaxSkewNanos = max(tl.MaxSkewNanos, skew)
 		sums[lastRank].Last++
 		for i, ev := range m.evs {
