@@ -123,6 +123,42 @@ type gpu struct {
 	inbox  driver.DevicePtr
 	log    driver.DevicePtr
 	undo   []func() error // run in reverse with ctx current
+	peers  []func() error // peer access this side enabled, run with ctx current before any side closes
+}
+
+// disablePeers disables the peer access g enabled. It runs on both sides
+// before either closes: disabling access to a peer's context after that
+// context was released acts on a context that may be destroyed.
+func (g *gpu) disablePeers() error {
+	if len(g.peers) == 0 {
+		return nil
+	}
+	var errs []error
+	if g.ctx != 0 {
+		errs = append(errs, g.ctx.SetCurrent())
+	}
+	for i := len(g.peers) - 1; i >= 0; i-- {
+		errs = append(errs, g.peers[i]())
+	}
+	g.peers = nil
+	return errors.Join(errs...)
+}
+
+// teardown disables peer access on every side, then closes every side.
+// Nil sides, from an open that failed, are skipped.
+func teardown(gs ...*gpu) error {
+	var errs []error
+	for _, g := range gs {
+		if g != nil {
+			errs = append(errs, g.disablePeers())
+		}
+	}
+	for _, g := range gs {
+		if g != nil {
+			errs = append(errs, g.close())
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (g *gpu) close() error {
@@ -188,7 +224,7 @@ func open(ordinal int) (*gpu, error) {
 }
 
 // enablePeer enables access from from's context to to's memory, undone
-// by from.close only if this call enabled it.
+// by from.disablePeers only if this call enabled it.
 func enablePeer(from, to *gpu) error {
 	if err := from.ctx.SetCurrent(); err != nil {
 		return err
@@ -200,7 +236,7 @@ func enablePeer(from, to *gpu) error {
 	case err != nil:
 		return fmt.Errorf("enable peer access: %w", err)
 	default:
-		from.undo = append(from.undo, to.ctx.DisablePeerAccess)
+		from.peers = append(from.peers, to.ctx.DisablePeerAccess)
 	}
 	return nil
 }
@@ -210,13 +246,10 @@ func enablePeer(from, to *gpu) error {
 func hop(l *line) (sum peerprobe.Summary, err error) {
 	var ga, gb *gpu
 	defer func() {
-		// Each side frees its own memory and disables the access it
-		// enabled; after both kernels have finished the order is free.
-		for _, g := range []*gpu{gb, ga} {
-			if g != nil {
-				err = errors.Join(err, g.close())
-			}
-		}
+		// Peer access goes first on both sides, while both contexts
+		// exist; then each side frees its own memory and releases its
+		// context.
+		err = errors.Join(err, teardown(gb, ga))
 	}()
 	if ga, err = open(l.A); err != nil {
 		return sum, fmt.Errorf("open device %d: %w", l.A, err)

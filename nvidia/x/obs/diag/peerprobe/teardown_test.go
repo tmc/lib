@@ -1,0 +1,41 @@
+package peerprobe_test
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestTeardownOrder(t *testing.T) {
+	var got []string
+	rec := func(name string) func() error {
+		return func() error { got = append(got, name); return nil }
+	}
+	side := func(name string, peer bool) *gpu {
+		g := &gpu{undo: []func() error{rec(name + " release"), rec(name + " free")}}
+		if peer {
+			g.peers = []func() error{rec(name + " disable")}
+		}
+		return g
+	}
+	tests := []struct {
+		name string
+		gs   []*gpu
+		want []string
+	}{
+		{"both enabled", []*gpu{side("b", true), side("a", true)},
+			[]string{"b disable", "a disable", "b free", "b release", "a free", "a release"}},
+		{"only first enabled", []*gpu{side("b", false), side("a", true)},
+			[]string{"a disable", "b free", "b release", "a free", "a release"}},
+		{"open failed", []*gpu{nil, side("a", true)},
+			[]string{"a disable", "a free", "a release"}},
+	}
+	for _, tt := range tests {
+		got = nil
+		if err := teardown(tt.gs...); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: order %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
