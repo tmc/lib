@@ -15,6 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func TestExtractShapesAggregationAndSorting(t *testing.T) {
@@ -517,5 +518,112 @@ func TestExtractShapesWindowAndRankFilters(t *testing.T) {
 	}
 	if err := runExtractShapesCommand([]string{"-window", "5000:4000", capPath}, &buf); err == nil {
 		t.Error("expected error for inverted -window")
+	}
+}
+
+func TestExtractShapesBatchMHistogram(t *testing.T) {
+	jb := newJournalBuilder()
+	type stepSpec struct {
+		start  uint64
+		marker string
+	}
+	specs := []stepSpec{
+		// Warmup step outside [2000, 9000] window.
+		{500, "sglang:tp_worker.forward_batch_generation mode=extend bs=1 num_tokens=256 cuda_graph=false"},
+		// Steady steps inside [2000, 9000].
+		{2500, "sglang:tp_worker.forward_batch_generation mode=decode bs=8 num_tokens=8 cuda_graph=true"},
+		{4500, "sglang:tp_worker.forward_batch_generation mode=decode bs=32 num_tokens=32 cuda_graph=true"},
+		{6500, "sglang:tp_worker.forward_batch_generation mode=decode bs=8 num_tokens=8 cuda_graph=true"},
+		// Unannotated step (no token count).
+		{8000, "decode_step_unannotated"},
+	}
+	for i, sp := range specs {
+		corr := uint32(i + 1)
+		jb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "marker", "valid": true,
+			"marker_flags": uint32(timeline.MarkerStart), "name": sp.marker,
+			"start": sp.start - 50, "end": sp.start - 50,
+			"marker_id": uint32(i + 1), "thread": uint32(7),
+		})
+		jb.append(wire.KindAPI, map[string]any{
+			"kind": "api", "domain": "driver", "cbid": uint32(cupti.DriverCBIDCuGraphLaunch),
+			"start": sp.start - 20, "end": sp.start - 10,
+			"correlation": corr, "thread": uint32(7),
+		})
+		jb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "graph_trace", "valid": true,
+			"start": sp.start, "end": sp.start + 400,
+			"graph_id": uint32(1), "correlation": corr, "device": uint32(0),
+		})
+		jb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true,
+			"name": "moe_gemm_bf16", "start": sp.start + 10, "end": sp.start + 350,
+			"stream": uint32(1), "graph_id": uint32(1), "correlation": corr,
+			"grid_x": uint32(32), "grid_y": uint32(1), "grid_z": uint32(1),
+			"block_x": uint32(128), "block_y": uint32(1), "block_z": uint32(1),
+		})
+		jb.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "marker", "valid": true,
+			"marker_flags": uint32(timeline.MarkerEnd), "name": sp.marker,
+			"start": sp.start + 50, "end": sp.start + 50,
+			"marker_id": uint32(i + 1), "thread": uint32(7),
+		})
+	}
+
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
+	cap := testCapture(map[string][]byte{"capture.journal": jb.finalize()}, status)
+	dir := t.TempDir()
+	capPath := filepath.Join(dir, "batch_m.pprof")
+	f, err := os.Create(capPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	winFile := filepath.Join(dir, "windows.txt")
+	if err := os.WriteFile(winFile, []byte("steady 2000 9000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. JSON output with -batch-hist and -window steady.
+	var jsonBuf bytes.Buffer
+	if err := runExtractShapesCommand([]string{"-batch-hist", "-window", "steady", "-window-file", winFile, capPath}, &jsonBuf); err != nil {
+		t.Fatalf("extract-shapes -batch-hist json: %v", err)
+	}
+	var rep ExtractShapesReport
+	if err := json.Unmarshal(jsonBuf.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if rep.BatchMHistogram == nil {
+		t.Fatal("expected non-nil BatchMHistogram")
+	}
+	h := rep.BatchMHistogram
+	if h.Window != "steady" || h.TotalSteps != 4 || h.KnownSteps != 3 || h.UnknownSteps != 1 {
+		t.Fatalf("unexpected histogram counts: %+v", h)
+	}
+	if len(h.UniqueM) != 2 || h.UniqueM[0] != 8 || h.UniqueM[1] != 32 {
+		t.Errorf("UniqueM = %v, want [8 32]", h.UniqueM)
+	}
+	if h.P50M != 8 || h.P95M != 32 || h.MaxM != 32 {
+		t.Errorf("percentiles = (%d, %d, %d), want (8, 32, 32)", h.P50M, h.P95M, h.MaxM)
+	}
+
+	// 2. Table output with -batch-hist.
+	var tableBuf bytes.Buffer
+	if err := runExtractShapesCommand([]string{"-batch-hist", "-format", "table", "-window", "steady", "-window-file", winFile, capPath}, &tableBuf); err != nil {
+		t.Fatalf("extract-shapes -batch-hist table: %v", err)
+	}
+	table := tableBuf.String()
+	for _, want := range []string{"Batch-M (per-step token count) histogram [window: steady]", "unique_m: [8, 32]", "p50=8 p95=32 max=32", "unknown"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("table missing %q:\n%s", want, table)
+		}
 	}
 }

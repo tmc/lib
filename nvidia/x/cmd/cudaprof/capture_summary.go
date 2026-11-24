@@ -320,6 +320,7 @@ func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts com
 							wRanks[i].Keep = keep
 						}
 						if ws, serr := advise.SummarizeFleetCapture(sampleName, wRanks, advise.AlignClock); serr == nil {
+							ws.WindowName = spec
 							windows[spec] = ws
 						}
 					}
@@ -360,12 +361,18 @@ func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSamp
 		if s.Name == "" {
 			s.Name = filepath.Base(displayPath)
 		}
+		if s.WindowName == "" {
+			s.WindowName = windowSpec
+		}
 		return s, nil
 	}
 	if _, bare, ok := strings.Cut(windowSpec, ":"); ok {
 		if s, ok := doc.Windows[bare]; ok {
 			if s.Name == "" {
 				s.Name = filepath.Base(displayPath)
+			}
+			if s.WindowName == "" {
+				s.WindowName = bare
 			}
 			return s, nil
 		}
@@ -421,6 +428,9 @@ func loadFleetSample(p string, opts fleetOptions, limits obs_cudaprof.Limits, st
 	sample, err := advise.SummarizeFleetCapture(filepath.Base(p), ranks, opts.align)
 	if err != nil {
 		return advise.FleetSample{}, fmt.Errorf("fleet: %s: %w", p, err)
+	}
+	if opts.window.spec != "" {
+		sample.WindowName = opts.window.spec
 	}
 	return sample, nil
 }

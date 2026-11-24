@@ -20,27 +20,29 @@ import (
 
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 const (
-	extractShapesUsage  = "usage: cudaprof extract-shapes [-top 10] [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-o shapes.json] [-format json|table] capture.pprof"
+	extractShapesUsage  = "usage: cudaprof extract-shapes [-top 10] [-batch-hist] [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-o shapes.json] [-format json|table] capture.pprof"
 	extractShapesSchema = "cudaprof-shapes/v1"
 )
 
 // ExtractShapesReport is the deterministic JSON output of "cudaprof extract-shapes".
 type ExtractShapesReport struct {
-	Schema           string           `json:"schema"`
-	Capture          string           `json:"capture,omitempty"`
-	Rank             string           `json:"rank,omitempty"`
-	Process          uint64           `json:"process,omitempty"`
-	Window           string           `json:"window,omitempty"`
-	WindowNanos      int64            `json:"window_nanos,omitempty"`
-	WindowCount      int              `json:"window_count,omitempty"`
-	TotalKernels     int              `json:"total_kernels"`
-	TotalShapes      int              `json:"total_shapes"`
-	TotalExclusiveNS int64            `json:"total_exclusive_ns"`
-	Shapes           []ExtractedShape `json:"shapes"`
+	Schema           string                  `json:"schema"`
+	Capture          string                  `json:"capture,omitempty"`
+	Rank             string                  `json:"rank,omitempty"`
+	Process          uint64                  `json:"process,omitempty"`
+	Window           string                  `json:"window,omitempty"`
+	WindowNanos      int64                   `json:"window_nanos,omitempty"`
+	WindowCount      int                     `json:"window_count,omitempty"`
+	TotalKernels     int                     `json:"total_kernels"`
+	TotalShapes      int                     `json:"total_shapes"`
+	TotalExclusiveNS int64                   `json:"total_exclusive_ns"`
+	Shapes           []ExtractedShape        `json:"shapes"`
+	BatchMHistogram  *advise.BatchMHistogram `json:"batch_m_histogram,omitempty"`
 }
 
 // ExtractedShape describes one distinct kernel launch shape aggregated across a capture,
@@ -71,6 +73,7 @@ type ExtractedShape struct {
 
 type extractShapesOptions struct {
 	top          int
+	batchHist    bool
 	outPath      string
 	format       string
 	maxRecords   int64
@@ -94,6 +97,7 @@ func runExtractShapesCommand(rawArgs []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("extract-shapes", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.IntVar(&opts.top, "top", 10, "maximum number of hot shapes to emit (0 for all)")
+	fs.BoolVar(&opts.batchHist, "batch-hist", false, "include per-window per-step token count (batch M) histogram")
 	fs.StringVar(&opts.outPath, "o", "", "write output to `file` instead of stdout")
 	fs.StringVar(&opts.format, "format", "json", "output format: json or table")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, "maximum journal records to decode (0 uses recorded bounds)")
@@ -416,7 +420,7 @@ func extractShapesFromCapture(cap *cudaprof.Capture, opts extractShapesOptions) 
 		shapes = shapes[:opts.top]
 	}
 
-	return &ExtractShapesReport{
+	report := &ExtractShapesReport{
 		Schema:           extractShapesSchema,
 		Rank:             chosen.Label,
 		Process:          chosen.Process,
@@ -427,7 +431,14 @@ func extractShapesFromCapture(cap *cudaprof.Capture, opts extractShapesOptions) 
 		TotalShapes:      totalShapes,
 		TotalExclusiveNS: totalExclusiveNS,
 		Shapes:           shapes,
-	}, nil
+	}
+	if opts.batchHist {
+		report.BatchMHistogram = advise.BuildBatchMHistogram(records, advise.BatchMOptions{
+			Window: windowLabel,
+			Keep:   keep,
+		})
+	}
+	return report, nil
 }
 
 func compareExtractedShapes(a, b ExtractedShape) int {
@@ -669,7 +680,16 @@ func (r *ExtractShapesReport) writeTable(w io.Writer) error {
 			caller,
 		)
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if r.BatchMHistogram != nil {
+		if _, err := fmt.Fprintln(w); err != nil {
+			return err
+		}
+		return r.BatchMHistogram.WriteTable(w)
+	}
+	return nil
 }
 
 func formatDim3(d [3]int) string {

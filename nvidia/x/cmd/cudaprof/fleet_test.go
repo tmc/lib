@@ -422,4 +422,38 @@ func TestFleetCommandComparabilityGate(t *testing.T) {
 	if err := runFleetCommand([]string{"-allow-incomparable", "-a", strings.Join(aPaths, ","), "-b", strings.Join(bPaths, ",")}, &out, &errBuf); err != nil {
 		t.Fatalf("A/B -allow-incomparable: %v", err)
 	}
+
+	// 3. Refuse comparing annotate_graphs=true vs annotate_graphs=false and warn on build_version/window_name mismatch.
+	annA := makeSample("ann-a0", 128, 6720, 12000)
+	annA.AnnotateGraphs = true
+	annA.BuildVersion = "rev-111"
+	annA.WindowName = "decode"
+	annA1 := makeSample("ann-a1", 128, 6720, 12050)
+	annA1.AnnotateGraphs = true
+	annA1.BuildVersion = "rev-111"
+	annA1.WindowName = "decode"
+
+	unannB := makeSample("unann-b0", 128, 6720, 12000)
+	unannB.AnnotateGraphs = false
+	unannB.BuildVersion = "rev-222"
+	unannB.WindowName = "prefill"
+	unannB1 := makeSample("unann-b1", 128, 6720, 12050)
+	unannB1.AnnotateGraphs = false
+	unannB1.BuildVersion = "rev-222"
+	unannB1.WindowName = "prefill"
+
+	annAPaths := []string{writeSampleJSON("ann-a0.json", annA), writeSampleJSON("ann-a1.json", annA1)}
+	unannBPaths := []string{writeSampleJSON("unann-b0.json", unannB), writeSampleJSON("unann-b1.json", unannB1)}
+
+	out.Reset()
+	errBuf.Reset()
+	err = runFleetCommand([]string{"-a", strings.Join(annAPaths, ","), "-b", strings.Join(unannBPaths, ",")}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "INCOMPARABLE") {
+		t.Fatalf("annotated vs unannotated error = %v, want INCOMPARABLE", err)
+	}
+	for _, want := range []string{"annotate_graphs", "build_version", "rev-111", "rev-222", "window_name", "decode", "prefill"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("stdout missing %q:\n%s", want, out.String())
+		}
+	}
 }

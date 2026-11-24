@@ -1,6 +1,7 @@
 package advise
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -17,6 +18,11 @@ const DefaultFleetSignalRatio = 2.0
 // DefaultLaunchRateDriftPct is the maximum allowed relative launch-rate spread
 // (%) across replicas before a comparability issue is flagged.
 const DefaultLaunchRateDriftPct = 5.0
+
+// DefaultCountDriftPct is the maximum allowed pair-relative difference (%)
+// in decode-step or collective counts between compared captures before a
+// comparability issue is flagged.
+const DefaultCountDriftPct = 5.0
 
 // FleetVerdict classifies an A/B metric difference against the pooled
 // replica noise floor.
@@ -68,6 +74,10 @@ type FleetSample struct {
 	IKETSpinMS     float64 `json:"iket_spin_ms,omitempty"`
 	IKETTransferMS float64 `json:"iket_transfer_ms,omitempty"`
 	IKETSpinPct    float64 `json:"iket_spin_pct,omitempty"`
+
+	BuildVersion   string `json:"build_version,omitempty"`
+	WindowName     string `json:"window_name,omitempty"`
+	AnnotateGraphs bool   `json:"annotate_graphs,omitempty"`
 
 	Straggler string `json:"straggler,omitempty"`
 }
@@ -161,6 +171,7 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		Collectives: tl.Collectives,
 		Straggler:   tl.Straggler,
 	}
+	sample.BuildVersion, sample.AnnotateGraphs = extractFleetStatusMeta(ranks)
 	if len(tl.CollectiveByKernel) > 0 {
 		sample.CollectiveByKernel = make(map[string]int, len(tl.CollectiveByKernel))
 		for k, v := range tl.CollectiveByKernel {
@@ -289,6 +300,46 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 	}
 
 	return sample, nil
+}
+
+func extractFleetStatusMeta(ranks []Rank) (buildVersion string, annotateGraphs bool) {
+	for _, r := range ranks {
+		if r.Capture == nil || len(r.Capture.Files) == 0 {
+			continue
+		}
+		raw, ok := r.Capture.Files["capture-status.json"]
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		var envelope struct {
+			Status struct {
+				Cudaprof struct {
+					Revision string `json:"revision"`
+				} `json:"cudaprof"`
+				AgentIdentity struct {
+					AgentRevision string `json:"agent_revision"`
+				} `json:"agent_identity"`
+				AnnotateGraphs *struct {
+					Active bool `json:"active"`
+				} `json:"annotate_graphs"`
+			} `json:"status"`
+		}
+		if json.Unmarshal(raw, &envelope) != nil {
+			continue
+		}
+		rev := strings.TrimSpace(envelope.Status.Cudaprof.Revision)
+		if rev == "" || strings.EqualFold(rev, "unknown") {
+			rev = strings.TrimSpace(envelope.Status.AgentIdentity.AgentRevision)
+		}
+		if rev != "" && !strings.EqualFold(rev, "unknown") {
+			buildVersion = rev
+		}
+		if envelope.Status.AnnotateGraphs != nil && envelope.Status.AnnotateGraphs.Active {
+			annotateGraphs = true
+		}
+		return buildVersion, annotateGraphs
+	}
+	return "", false
 }
 
 func applyStepMetrics(sample *FleetSample, ranks []Rank, stepReport *RankStepReport) {
@@ -541,7 +592,22 @@ func checkReplicaComparability(scope string, samples []FleetSample) []Comparabil
 	}
 	var issues []ComparabilityIssue
 
-	// 1. Decode-step count consistency.
+	// 0a. Graph annotation consistency: never mix annotate_graphs=true and false.
+	if issue, ok := checkAnnotateGraphsReplicaConsistency(scope, samples); ok {
+		issues = append(issues, issue)
+	}
+
+	// 0b. Build version consistency across replicas.
+	if issue, ok := checkStringReplicaConsistency(scope, "build_version", "build version", "(unknown)", samples, func(s FleetSample) string { return s.BuildVersion }); ok {
+		issues = append(issues, issue)
+	}
+
+	// 0c. Window name consistency across replicas.
+	if issue, ok := checkStringReplicaConsistency(scope, "window_name", "window name", "(whole capture)", samples, func(s FleetSample) string { return s.WindowName }); ok {
+		issues = append(issues, issue)
+	}
+
+	// 1. Decode-step count consistency (pair-relative tolerance).
 	hasSteps := false
 	for _, s := range samples {
 		if s.Steps > 0 {
@@ -555,12 +621,12 @@ func checkReplicaComparability(scope string, samples []FleetSample) []Comparabil
 		}
 	}
 
-	// 2. Total collective count consistency.
+	// 2. Total collective count consistency (pair-relative tolerance).
 	if issue, ok := checkIntReplicaConsistency(scope, "collectives", "", "total collective count", samples, func(s FleetSample) int { return s.Collectives }); ok {
 		issues = append(issues, issue)
 	}
 
-	// 3. Per-kernel collective count consistency.
+	// 3. Per-kernel collective count consistency (pair-relative tolerance).
 	kernels := collectKernelNames(samples)
 	for _, k := range kernels {
 		if issue, ok := checkIntReplicaConsistency(scope, "collective_kernel", k, fmt.Sprintf("collective kernel %s count", k), samples, func(s FleetSample) int { return s.CollectiveByKernel[k] }); ok {
@@ -582,50 +648,221 @@ func checkABComparability(a, b []FleetSample) []ComparabilityIssue {
 	}
 	var issues []ComparabilityIssue
 
-	// 1. Decode-step counts across A vs B.
+	// 0a. Refuse comparing graph-annotated vs unannotated captures across A vs B.
+	annA, mixedA := uniformBool(a, func(s FleetSample) bool { return s.AnnotateGraphs })
+	annB, mixedB := uniformBool(b, func(s FleetSample) bool { return s.AnnotateGraphs })
+	if !mixedA && !mixedB && annA != annB {
+		issues = append(issues, ComparabilityIssue{
+			Scope:    "A vs B",
+			Kind:     "annotate_graphs",
+			Expected: fmt.Sprintf("annotate_graphs=%t", annA),
+			Observed: fmt.Sprintf("annotate_graphs=%t", annB),
+			Detail:   fmt.Sprintf("cannot compare graph-annotated (annotate_graphs=%t) against unannotated (annotate_graphs=%t) captures", annA, annB),
+		})
+	}
+
+	// 0b. Warn when build version differs between A and B.
+	verA := modeString(a, func(s FleetSample) string { return s.BuildVersion })
+	verB := modeString(b, func(s FleetSample) string { return s.BuildVersion })
+	if (verA != "" || verB != "") && verA != verB {
+		dispA, dispB := verA, verB
+		if dispA == "" {
+			dispA = "(unknown)"
+		}
+		if dispB == "" {
+			dispB = "(unknown)"
+		}
+		issues = append(issues, ComparabilityIssue{
+			Scope:    "A vs B",
+			Kind:     "build_version",
+			Expected: dispA,
+			Observed: dispB,
+			Detail:   fmt.Sprintf("build version differs between A and B: A=%s vs B=%s", dispA, dispB),
+		})
+	}
+
+	// 0c. Warn when window name differs between A and B.
+	winA := modeString(a, func(s FleetSample) string { return s.WindowName })
+	winB := modeString(b, func(s FleetSample) string { return s.WindowName })
+	if (winA != "" || winB != "") && winA != winB {
+		dispA, dispB := winA, winB
+		if dispA == "" {
+			dispA = "(whole capture)"
+		}
+		if dispB == "" {
+			dispB = "(whole capture)"
+		}
+		issues = append(issues, ComparabilityIssue{
+			Scope:    "A vs B",
+			Kind:     "window_name",
+			Expected: dispA,
+			Observed: dispB,
+			Detail:   fmt.Sprintf("window name differs between A and B: A=%s vs B=%s", dispA, dispB),
+		})
+	}
+
+	// 1. Decode-step counts across A vs B (pair-relative tolerance).
 	stepsA := medianInt(a, func(s FleetSample) int { return s.Steps })
 	stepsB := medianInt(b, func(s FleetSample) int { return s.Steps })
-	if (stepsA > 0 || stepsB > 0) && stepsA != stepsB {
+	if (stepsA > 0 || stepsB > 0) && relCountDiffPct(stepsA, stepsB) > DefaultCountDriftPct {
 		issues = append(issues, ComparabilityIssue{
 			Scope:    "A vs B",
 			Kind:     "steps",
 			Expected: fmt.Sprintf("%d", stepsA),
 			Observed: fmt.Sprintf("%d", stepsB),
-			Detail:   fmt.Sprintf("decode step count differs between A and B: A median %d vs B median %d", stepsA, stepsB),
+			Detail:   fmt.Sprintf("decode step count differs between A and B by %.1f%% (tolerance %.0f%%): A median %d vs B median %d", relCountDiffPct(stepsA, stepsB), DefaultCountDriftPct, stepsA, stepsB),
 		})
 	}
 
-	// 2. Total collective counts across A vs B.
+	// 2. Total collective counts across A vs B (pair-relative tolerance).
 	collA := medianInt(a, func(s FleetSample) int { return s.Collectives })
 	collB := medianInt(b, func(s FleetSample) int { return s.Collectives })
-	if collA != collB {
+	if relCountDiffPct(collA, collB) > DefaultCountDriftPct {
 		issues = append(issues, ComparabilityIssue{
 			Scope:    "A vs B",
 			Kind:     "collectives",
 			Expected: fmt.Sprintf("%d", collA),
 			Observed: fmt.Sprintf("%d", collB),
-			Detail:   fmt.Sprintf("total collective count differs between A and B: A median %d vs B median %d", collA, collB),
+			Detail:   fmt.Sprintf("total collective count differs between A and B by %.1f%% (tolerance %.0f%%): A median %d vs B median %d", relCountDiffPct(collA, collB), DefaultCountDriftPct, collA, collB),
 		})
 	}
 
-	// 3. Per-kernel collective counts across A vs B.
+	// 3. Per-kernel collective counts across A vs B (pair-relative tolerance).
 	kernels := collectKernelNames(a, b)
 	for _, k := range kernels {
 		medA := medianInt(a, func(s FleetSample) int { return s.CollectiveByKernel[k] })
 		medB := medianInt(b, func(s FleetSample) int { return s.CollectiveByKernel[k] })
-		if medA != medB {
+		if relCountDiffPct(medA, medB) > DefaultCountDriftPct {
 			issues = append(issues, ComparabilityIssue{
 				Scope:    "A vs B",
 				Kind:     "collective_kernel",
 				Kernel:   k,
 				Expected: fmt.Sprintf("%d", medA),
 				Observed: fmt.Sprintf("%d", medB),
-				Detail:   fmt.Sprintf("collective kernel %s count differs between A and B: A median %d vs B median %d", k, medA, medB),
+				Detail:   fmt.Sprintf("collective kernel %s count differs between A and B by %.1f%% (tolerance %.0f%%): A median %d vs B median %d", k, relCountDiffPct(medA, medB), DefaultCountDriftPct, medA, medB),
 			})
 		}
 	}
 
 	return issues
+}
+
+func checkAnnotateGraphsReplicaConsistency(scope string, samples []FleetSample) (ComparabilityIssue, bool) {
+	var annotated, unannotated []string
+	for _, s := range samples {
+		if s.AnnotateGraphs {
+			annotated = append(annotated, s.Name)
+		} else {
+			unannotated = append(unannotated, s.Name)
+		}
+	}
+	if len(annotated) == 0 || len(unannotated) == 0 {
+		return ComparabilityIssue{}, false
+	}
+	expected := "annotate_graphs=false"
+	observed := "annotate_graphs=true"
+	outliers := annotated
+	if len(annotated) > len(unannotated) {
+		expected = "annotate_graphs=true"
+		observed = "annotate_graphs=false"
+		outliers = unannotated
+	}
+	return ComparabilityIssue{
+		Scope:    scope,
+		Kind:     "annotate_graphs",
+		Expected: expected,
+		Observed: observed,
+		Samples:  outliers,
+		Detail:   fmt.Sprintf("mixed graph-annotated (annotate_graphs=true: %s) and unannotated (annotate_graphs=false: %s) captures in %s", strings.Join(annotated, ", "), strings.Join(unannotated, ", "), scope),
+	}, true
+}
+
+func checkStringReplicaConsistency(scope, kind, label, emptyLabel string, samples []FleetSample, get func(FleetSample) string) (ComparabilityIssue, bool) {
+	hasNonEmpty := false
+	counts := make(map[string]int)
+	for _, s := range samples {
+		v := get(s)
+		if v != "" {
+			hasNonEmpty = true
+		}
+		counts[v]++
+	}
+	if !hasNonEmpty || len(counts) <= 1 {
+		return ComparabilityIssue{}, false
+	}
+	ref := modeString(samples, get)
+	var outlierNames []string
+	var outlierDesc []string
+	seenObs := make(map[string]bool)
+	var obsVals []string
+	for _, s := range samples {
+		v := get(s)
+		if v != ref {
+			disp := v
+			if disp == "" {
+				disp = emptyLabel
+			}
+			outlierNames = append(outlierNames, s.Name)
+			outlierDesc = append(outlierDesc, fmt.Sprintf("%s=%s", s.Name, disp))
+			if !seenObs[disp] {
+				seenObs[disp] = true
+				obsVals = append(obsVals, disp)
+			}
+		}
+	}
+	sort.Strings(obsVals)
+	expDisp := ref
+	if expDisp == "" {
+		expDisp = emptyLabel
+	}
+	return ComparabilityIssue{
+		Scope:    scope,
+		Kind:     kind,
+		Expected: expDisp,
+		Observed: strings.Join(obsVals, ", "),
+		Samples:  outlierNames,
+		Detail:   fmt.Sprintf("%s mismatch across %s: expected %s, outliers: %s", label, scope, expDisp, strings.Join(outlierDesc, ", ")),
+	}, true
+}
+
+func uniformBool(samples []FleetSample, get func(FleetSample) bool) (val bool, mixed bool) {
+	if len(samples) == 0 {
+		return false, false
+	}
+	first := get(samples[0])
+	for _, s := range samples[1:] {
+		if get(s) != first {
+			return false, true
+		}
+	}
+	return first, false
+}
+
+func modeString(samples []FleetSample, get func(FleetSample) string) string {
+	counts := make(map[string]int, len(samples))
+	for _, s := range samples {
+		counts[get(s)]++
+	}
+	bestVal := ""
+	bestCount := -1
+	for v, c := range counts {
+		if c > bestCount || (c == bestCount && (bestVal == "" || (v != "" && v < bestVal))) {
+			bestVal = v
+			bestCount = c
+		}
+	}
+	return bestVal
+}
+
+func relCountDiffPct(a, b int) float64 {
+	if a == b {
+		return 0
+	}
+	hi := max(a, b)
+	if hi <= 0 {
+		return 0
+	}
+	return math.Abs(float64(b-a)) / float64(hi) * 100
 }
 
 func checkIntReplicaConsistency(scope, kind, kernel, label string, samples []FleetSample, get func(FleetSample) int) (ComparabilityIssue, bool) {
@@ -641,7 +878,7 @@ func checkIntReplicaConsistency(scope, kind, kernel, label string, samples []Fle
 			maxV = v
 		}
 	}
-	if minV == maxV {
+	if minV == maxV || relCountDiffPct(minV, maxV) <= DefaultCountDriftPct {
 		return ComparabilityIssue{}, false
 	}
 	sorted := append([]int(nil), vals...)
@@ -651,15 +888,23 @@ func checkIntReplicaConsistency(scope, kind, kernel, label string, samples []Fle
 	var outlierNames []string
 	var outlierDesc []string
 	for i, s := range samples {
-		if vals[i] != ref {
+		if relCountDiffPct(vals[i], ref) > DefaultCountDriftPct {
 			outlierNames = append(outlierNames, s.Name)
 			outlierDesc = append(outlierDesc, fmt.Sprintf("%s=%d", s.Name, vals[i]))
+		}
+	}
+	if len(outlierNames) == 0 {
+		for i, s := range samples {
+			if vals[i] == minV || vals[i] == maxV {
+				outlierNames = append(outlierNames, s.Name)
+				outlierDesc = append(outlierDesc, fmt.Sprintf("%s=%d", s.Name, vals[i]))
+			}
 		}
 	}
 	observed := fmt.Sprintf("%d..%d", minV, maxV)
 	if len(outlierNames) == 1 {
 		for i := range samples {
-			if vals[i] != ref {
+			if relCountDiffPct(vals[i], ref) > DefaultCountDriftPct {
 				observed = fmt.Sprintf("%d", vals[i])
 				break
 			}
@@ -672,7 +917,7 @@ func checkIntReplicaConsistency(scope, kind, kernel, label string, samples []Fle
 		Expected: fmt.Sprintf("%d", ref),
 		Observed: observed,
 		Samples:  outlierNames,
-		Detail:   fmt.Sprintf("%s mismatch across %s: median %d, outliers: %s", label, scope, ref, strings.Join(outlierDesc, ", ")),
+		Detail:   fmt.Sprintf("%s mismatch across %s (%.1f%% spread, tolerance %.0f%%): median %d, outliers: %s", label, scope, relCountDiffPct(minV, maxV), DefaultCountDriftPct, ref, strings.Join(outlierDesc, ", ")),
 	}, true
 }
 

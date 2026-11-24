@@ -568,3 +568,104 @@ func TestSummarizeFleetCaptureEagerWindowSkew(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetComparabilityBuildWindowAnnotateGraphsAndTolerance(t *testing.T) {
+	makeArm := func(prefix string, steps, collectives int, buildVer, windowName string, annotate bool) []FleetSample {
+		s := makeSyntheticFleetSamples(prefix, 100.0, 70.0, 8.0, 1.0, nil)
+		for i := range s {
+			s[i].Steps = steps
+			s[i].Collectives = collectives
+			s[i].CollectiveByKernel = map[string]int{
+				"all_reduce_1shot_push_kernel": collectives,
+			}
+			s[i].BuildVersion = buildVer
+			s[i].WindowName = windowName
+			s[i].AnnotateGraphs = annotate
+		}
+		return s
+	}
+
+	t.Run("pair-relative tolerance allows <=5% step and collective jitter", func(t *testing.T) {
+		a := makeArm("a", 128, 6720, "rev-aaa", "steady", false)
+		b := makeArm("b", 126, 6650, "rev-aaa", "steady", false) // 1.6% step diff, 1.0% collective diff
+		a[0].Steps = 127                                          // 0.8% replica jitter
+		a[0].Collectives = 6700
+		a[0].CollectiveByKernel["all_reduce_1shot_push_kernel"] = 6700
+
+		cmp := CompareFleets(a, b)
+		if !cmp.Comparable {
+			t.Fatalf("expected Comparable=true within 5%% tolerance, got issues: %+v", cmp.ComparabilityIssues)
+		}
+	})
+
+	t.Run("refuses annotated vs unannotated across A vs B", func(t *testing.T) {
+		a := makeArm("a", 128, 6720, "rev-aaa", "steady", true)
+		b := makeArm("b", 128, 6720, "rev-aaa", "steady", false)
+		cmp := CompareFleets(a, b)
+		if cmp.Comparable {
+			t.Fatal("expected Comparable=false for annotated vs unannotated captures")
+		}
+		if len(cmp.ComparabilityIssues) != 1 || cmp.ComparabilityIssues[0].Kind != "annotate_graphs" || cmp.ComparabilityIssues[0].Scope != "A vs B" {
+			t.Fatalf("unexpected issues: %+v", cmp.ComparabilityIssues)
+		}
+		if !strings.Contains(cmp.Table(), "annotate_graphs") {
+			t.Errorf("table missing annotate_graphs warning:\n%s", cmp.Table())
+		}
+	})
+
+	t.Run("refuses mixed annotate_graphs within replicas", func(t *testing.T) {
+		r := makeArm("r", 128, 6720, "rev-aaa", "steady", false)
+		r[4].AnnotateGraphs = true
+		rep := AnalyzeReplicas(r)
+		if rep.Comparable {
+			t.Fatal("expected Comparable=false for mixed annotate_graphs in replicas")
+		}
+		if len(rep.ComparabilityIssues) != 1 || rep.ComparabilityIssues[0].Kind != "annotate_graphs" {
+			t.Fatalf("unexpected issues: %+v", rep.ComparabilityIssues)
+		}
+	})
+
+	t.Run("warns explicitly when build_version or window_name differs", func(t *testing.T) {
+		a := makeArm("a", 128, 6720, "rev-old", "prefill", false)
+		b := makeArm("b", 128, 6720, "rev-new", "decode", false)
+		cmp := CompareFleets(a, b)
+		if cmp.Comparable {
+			t.Fatal("expected Comparable=false for differing build_version and window_name")
+		}
+		if len(cmp.ComparabilityIssues) != 2 {
+			t.Fatalf("len(issues) = %d, want 2: %+v", len(cmp.ComparabilityIssues), cmp.ComparabilityIssues)
+		}
+		if cmp.ComparabilityIssues[0].Kind != "build_version" || cmp.ComparabilityIssues[1].Kind != "window_name" {
+			t.Fatalf("issue kinds = (%s, %s), want (build_version, window_name)", cmp.ComparabilityIssues[0].Kind, cmp.ComparabilityIssues[1].Kind)
+		}
+		table := cmp.Table()
+		for _, want := range []string{"build_version", "rev-old", "rev-new", "window_name", "prefill", "decode"} {
+			if !strings.Contains(table, want) {
+				t.Errorf("table missing %q:\n%s", want, table)
+			}
+		}
+	})
+
+	t.Run("SummarizeFleetCapture extracts build_version and annotate_graphs from capture-status.json", func(t *testing.T) {
+		status := []byte(`{"status":{"cudaprof":{"revision":"983b9e784a"},"annotate_graphs":{"mode":"on","active":true}}}`)
+		buildRank := func() *obsprofcore.Capture {
+			s0 := microKernelSample("gemm_bf16", 7, 1_000_000, 1_300_000, 1)
+			s1 := microKernelSample("ncclDevKernel_AllReduce_Sum", 7, 1_310_000, 1_500_000, 2)
+			s1.NumLabel["graph_id"] = []int64{1}
+			return &obsprofcore.Capture{
+				Profile: &profile.Profile{
+					SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+					Sample:     []*profile.Sample{s0, s1},
+				},
+				Files: map[string][]byte{"capture-status.json": status},
+			}
+		}
+		sample, err := SummarizeFleetCapture("tray0", []Rank{{Name: "TP0", Capture: buildRank()}, {Name: "TP1", Capture: buildRank()}}, AlignClock)
+		if err != nil {
+			t.Fatalf("SummarizeFleetCapture: %v", err)
+		}
+		if sample.BuildVersion != "983b9e784a" || !sample.AnnotateGraphs {
+			t.Errorf("metadata = (BuildVersion=%q, AnnotateGraphs=%v), want (983b9e784a, true)", sample.BuildVersion, sample.AnnotateGraphs)
+		}
+	})
+}
