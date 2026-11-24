@@ -155,6 +155,21 @@ type Item struct {
 	// groupRules.
 	Rule string `json:"rule"`
 
+	// FindingID is the deterministic machine-readable identity of this finding
+	// (SHA-256 prefix over rule, kernel, source location, and capture digest).
+	FindingID string `json:"finding_id,omitempty"`
+
+	// RuleVersion identifies the version of Rule that produced this finding.
+	RuleVersion string `json:"rule_version,omitempty"`
+
+	// BoundClass classifies the primary bottleneck regime (memory, latency,
+	// occupancy, or launch).
+	BoundClass BoundClass `json:"bound_class,omitempty"`
+
+	// SourceLoc holds the canonical source location string (for example
+	// "file.cu:42") used for finding identity and closed-loop tracking.
+	SourceLoc string `json:"source_loc,omitempty"`
+
 	// ClassifiedShare preserves the evidence class and denominator basis when
 	// WithShareEvidence admits a source-bound profile share. Analyze supplies
 	// explicit Unread when identity or population evidence is missing. Nil
