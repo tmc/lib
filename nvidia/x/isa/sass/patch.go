@@ -234,6 +234,11 @@ func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchCon
 	if f.Header.Machine != elf.EM_CUDA {
 		return nil, fmt.Errorf("%w: %v", ErrUnsupportedMachine, f.Header.Machine)
 	}
+	if sm := cubinHeaderSM(f); sm != 0 {
+		if err := CheckPatchCubinArch(archFromSMNumber(sm)); err != nil {
+			return nil, err
+		}
+	}
 
 	textName := TextSectionName(kernelName)
 	textSec := f.Section(textName)

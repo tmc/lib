@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/iket/ring"
 )
 
 func TestCaptureIKETHelperProcess(t *testing.T) {
@@ -195,4 +198,134 @@ func TestCaptureRecordIKETSidecar(t *testing.T) {
 			t.Fatalf("unexpected code_unavailable[iket] = %q", got)
 		}
 	})
+}
+
+func writeSyntheticRingFile(t *testing.T, path string, events []ring.Event) {
+	t.Helper()
+	cfg := ring.Config{Rings: 1, Capacity: 4}
+	buf, err := ring.NewBuffer(cfg)
+	if err != nil {
+		t.Fatalf("ring.NewBuffer: %v", err)
+	}
+	const (
+		headerSize  = 32
+		counterSize = 8
+		seal        = 0x4c414553
+	)
+	le := binary.LittleEndian
+	le.PutUint64(buf[headerSize:], uint64(len(events)))
+	off0 := headerSize + counterSize
+	for i, ev := range events {
+		off := off0 + i*ring.EventSize
+		le.PutUint64(buf[off+0:], ev.Start)
+		le.PutUint64(buf[off+8:], ev.End)
+		le.PutUint32(buf[off+16:], ev.SM)
+		le.PutUint32(buf[off+20:], ev.Block)
+		le.PutUint16(buf[off+24:], ev.ID)
+		le.PutUint16(buf[off+26:], ev.Warp)
+		le.PutUint32(buf[off+28:], seal)
+	}
+	if err := os.WriteFile(path, buf, 0600); err != nil {
+		t.Fatalf("write ring %s: %v", path, err)
+	}
+}
+
+func writeAllReduceWorkerJSON(t *testing.T, path string, spinNs, copyNs uint64) {
+	t.Helper()
+	tr := &iket.RingTrace{
+		Events: []iket.Event{
+			{Start: 1000, End: 1000 + spinNs, SM: 0, Block: 0, Warp: 0, ID: 1},
+			{Start: 1000 + spinNs + 100, End: 1000 + spinNs + 100 + copyNs, SM: 0, Block: 0, Warp: 0, ID: 2},
+		},
+	}
+	it, err := iket.FromSpanTrace(tr, "custom_all_reduce", [3]int{2, 1, 1}, [3]int{128, 1, 1}, map[uint16]string{
+		1: "spin",
+		2: "copy",
+	})
+	if err != nil {
+		t.Fatalf("FromSpanTrace: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := it.WriteJSON(&buf); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatalf("write json %s: %v", path, err)
+	}
+}
+
+func TestIKETSidecars_MultiProcessWorkersAttributed(t *testing.T) {
+	scratch := t.TempDir()
+	// Simulate 3 TP worker processes writing identically named all_reduce sidecars
+	// inside their own process-<pid>-<gen>/ directories so they must not collide.
+	type workerFixture struct {
+		pid, gen uint64
+		dev      int
+		spinNs   uint64
+		copyNs   uint64
+		asRing   bool
+	}
+	fixtures := []workerFixture{
+		{pid: 4101, gen: 1, dev: 0, spinNs: 4200, copyNs: 1100},
+		{pid: 4102, gen: 1, dev: 1, spinNs: 7600, copyNs: 1200},
+		{pid: 4102, gen: 2, dev: 1, spinNs: 1900, copyNs: 1300},
+		{pid: 4103, gen: 1, dev: 2, spinNs: 5100, copyNs: 1400, asRing: true},
+	}
+	for _, wf := range fixtures {
+		wdir := filepath.Join(scratch, fmt.Sprintf("process-%d-%d", wf.pid, wf.gen))
+		if err := os.MkdirAll(wdir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if wf.asRing {
+			p := filepath.Join(wdir, fmt.Sprintf("dev%d-all_reduce.iket.ring", wf.dev))
+			writeSyntheticRingFile(t, p, []ring.Event{
+				{Start: 1000, End: 1000 + wf.spinNs, SM: 0, Block: 0, Warp: 0, ID: 1},
+				{Start: 1000 + wf.spinNs + 100, End: 1000 + wf.spinNs + 100 + wf.copyNs, SM: 0, Block: 0, Warp: 0, ID: 2},
+			})
+			continue
+		}
+		p := filepath.Join(wdir, fmt.Sprintf("dev%d-all_reduce.iket.json", wf.dev))
+		writeAllReduceWorkerJSON(t, p, wf.spinNs, wf.copyNs)
+	}
+
+	taken := map[string]bool{"capture-status.json": true}
+	sidecars, requested := iketSidecars(captureResult{ScratchDir: scratch}, taken)
+	if requested {
+		t.Errorf("requested = true without CUDAPROFILE_IKET_OUT, want false")
+	}
+	if len(sidecars) != len(fixtures) {
+		t.Fatalf("len(sidecars) = %d, want %d", len(sidecars), len(fixtures))
+	}
+
+	cap := &cudaprof.Capture{Files: make(map[string][]byte, len(sidecars))}
+	for _, sc := range sidecars {
+		data, err := os.ReadFile(sc.path)
+		if err != nil {
+			t.Fatalf("read sidecar %s: %v", sc.path, err)
+		}
+		cap.Files[sc.name] = data
+	}
+
+	sums, err := cudaprof.SummarizeMultiProcessIKET(cap)
+	if err != nil {
+		t.Fatalf("SummarizeMultiProcessIKET: %v", err)
+	}
+	if len(sums) != len(fixtures) {
+		t.Fatalf("len(sums) = %d, want %d", len(sums), len(fixtures))
+	}
+	for i, wf := range fixtures {
+		wantAttr := cudaprof.IKETAttribution{PID: wf.pid, Generation: wf.gen, DeviceID: wf.dev}
+		if sums[i].Attribution != wantAttr {
+			t.Errorf("sums[%d].Attribution = %+v, want %+v (name=%s)", i, sums[i].Attribution, wantAttr, sums[i].Name)
+		}
+		if !wf.asRing {
+			byName := make(map[string]uint64, len(sums[i].Regions))
+			for _, r := range sums[i].Regions {
+				byName[r.Name] = r.TotalDurNs
+			}
+			if byName["spin"] != wf.spinNs || byName["copy"] != wf.copyNs {
+				t.Errorf("worker %+v spin/copy = (%d, %d), want (%d, %d)", wantAttr, byName["spin"], byName["copy"], wf.spinNs, wf.copyNs)
+			}
+		}
+	}
 }

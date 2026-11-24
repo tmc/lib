@@ -47,6 +47,16 @@ const InternalFlushStart = re_ikettrace.InternalFlushStart
 const InternalFlushEnd = re_ikettrace.InternalFlushEnd
 const DefaultGlobalTimerToleranceNs = re_ikettrace.DefaultGlobalTimerToleranceNs
 
+type GlobalTimerResolutionSpec = re_ikettrace.GlobalTimerResolutionSpec
+
+func LookupGlobalTimerResolution(arch string) (re_ikettrace.GlobalTimerResolutionSpec, error) {
+	return re_ikettrace.LookupGlobalTimerResolution(arch)
+}
+
+func MeasuredGlobalTimerTickNs(arch string) (uint64, error) {
+	return re_ikettrace.MeasuredGlobalTimerTickNs(arch)
+}
+
 func SummarizeGlobalTimerDeltas(p0 []uint64) (uint64, uint64, uint64, uint64, map[uint64]int) {
 	return re_ikettrace.SummarizeGlobalTimerDeltas(p0)
 }

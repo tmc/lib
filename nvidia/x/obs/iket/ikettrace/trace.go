@@ -67,6 +67,9 @@ type LibExt struct {
 	LocationRanks     []int  `json:"locationRanks,omitempty"`
 	ToleranceNs       uint64 `json:"toleranceNs,omitempty"`
 	Flags             uint32 `json:"flags,omitempty"`
+	PID               uint64 `json:"pid,omitempty"`
+	Generation        uint64 `json:"generation,omitempty"`
+	DeviceID          *int   `json:"deviceId,omitempty"`
 }
 
 // Meta holds top-level format version metadata emitted by CUTLASS run-iket.

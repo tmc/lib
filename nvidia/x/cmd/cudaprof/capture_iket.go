@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const (
@@ -113,28 +115,90 @@ func captureIKETSpec(result captureResult) string {
 	return strings.TrimSpace(os.Getenv(iketOutEnv))
 }
 
-// iketSidecars returns the IKET sidecars the target was asked to write, as
-// attachments for the capture budget to select among like any other, and
-// whether any were requested. Each is named apart from the names in taken,
-// which it extends.
+// iketCandidate pairs a discovered on-disk IKET sidecar path with any
+// (pid, generation, device_id) attribution inferred from its worker directory
+// (process-<pid>-<gen>) and filename.
+type iketCandidate struct {
+	path string
+	attr cudaprof.IKETAttribution
+}
+
+// iketSidecars returns the IKET sidecars produced by the target or its
+// process-generation workers (under result.ScratchDir/process-<pid>-<gen> or
+// CUDAPROFILE_IKET_OUT), as attachments for the capture budget to select among
+// like any other, and whether IKET collection was explicitly requested.
+// Each attachment is named with deterministic (pid, generation, device_id)
+// attribution when worker-scoped so TP workers do not collide on one ring/file.
 func iketSidecars(result captureResult, taken map[string]bool) (sidecars []captureAttachment, requested bool) {
 	spec := captureIKETSpec(result)
-	if spec == "" {
+	requested = spec != ""
+	var candidates []iketCandidate
+	seenPaths := make(map[string]bool)
+	addCandidate := func(c iketCandidate) {
+		clean := filepath.Clean(c.path)
+		if seenPaths[clean] {
+			return
+		}
+		seenPaths[clean] = true
+		candidates = append(candidates, c)
+	}
+
+	if spec != "" {
+		if !filepath.IsAbs(spec) && result.Target != nil && result.Target.Dir != "" {
+			spec = filepath.Join(result.Target.Dir, spec)
+		}
+		for _, c := range resolveIKETSidecarCandidates(spec) {
+			addCandidate(c)
+		}
+	}
+	if result.ScratchDir != "" {
+		for _, c := range listWorkerIKETFiles(result.ScratchDir) {
+			addCandidate(c)
+		}
+	}
+	if !requested && len(candidates) == 0 {
 		return nil, false
 	}
-	if !filepath.IsAbs(spec) && result.Target != nil && result.Target.Dir != "" {
-		spec = filepath.Join(result.Target.Dir, spec)
-	}
-	for _, p := range resolveIKETSidecarPaths(spec) {
-		info, err := os.Lstat(p)
+	for _, c := range candidates {
+		info, err := os.Lstat(c.path)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
 			continue
 		}
-		name := uniqueIKETAttachmentName(filepath.Base(p), taken)
+		base := formatAttributedIKETName(filepath.Base(c.path), c.attr)
+		name := uniqueIKETAttachmentName(base, taken)
 		taken[name] = true
-		sidecars = append(sidecars, captureAttachment{name: name, path: p, size: info.Size()})
+		sidecars = append(sidecars, captureAttachment{name: name, path: c.path, size: info.Size()})
 	}
-	return sidecars, true
+	return sidecars, requested
+}
+
+// formatAttributedIKETName prefixes base with (pid, generation, device_id)
+// attribution when the sidecar came from a worker process-generation directory
+// so identically named worker sidecars (e.g. all_reduce.iket.json or
+// all_reduce.iket.ring) never collide in the capture archive.
+func formatAttributedIKETName(base string, attr cudaprof.IKETAttribution) string {
+	base = filepath.Base(base)
+	if attr.PID == 0 && attr.Generation == 0 {
+		return base
+	}
+	lower := strings.ToLower(base)
+	if strings.HasPrefix(lower, "iket-pid-") {
+		return base
+	}
+	var b strings.Builder
+	b.WriteString("iket")
+	if attr.PID > 0 {
+		fmt.Fprintf(&b, "-pid-%d", attr.PID)
+	}
+	if attr.Generation > 0 {
+		fmt.Fprintf(&b, "-gen-%d", attr.Generation)
+	}
+	if attr.DeviceID >= 0 {
+		fmt.Fprintf(&b, "-dev-%d", attr.DeviceID)
+	}
+	b.WriteByte('-')
+	b.WriteString(base)
+	return b.String()
 }
 
 // iketUnavailable returns why a capture that requested IKET sidecars holds
@@ -152,22 +216,31 @@ func iketUnavailable(produced int, attachments map[string][]byte, sidecars []cap
 }
 
 func resolveIKETSidecarPaths(spec string) []string {
+	cands := resolveIKETSidecarCandidates(spec)
+	out := make([]string, 0, len(cands))
+	for _, c := range cands {
+		out = append(out, c.path)
+	}
+	return out
+}
+
+func resolveIKETSidecarCandidates(spec string) []iketCandidate {
 	if strings.ContainsAny(spec, "*?[") {
 		matches, err := filepath.Glob(spec)
 		if err != nil || len(matches) == 0 {
 			return nil
 		}
 		sort.Strings(matches)
-		var out []string
+		var out []iketCandidate
 		for _, m := range matches {
 			info, err := os.Lstat(m)
 			if err != nil {
 				continue
 			}
 			if info.IsDir() {
-				out = append(out, listIKETFilesInDir(m)...)
+				out = append(out, listIKETCandidatesInDir(m)...)
 			} else if info.Mode().IsRegular() {
-				out = append(out, m)
+				out = append(out, iketCandidate{path: m, attr: cudaprof.ParseIKETAttribution(m)})
 			}
 		}
 		return out
@@ -177,37 +250,97 @@ func resolveIKETSidecarPaths(spec string) []string {
 		return nil
 	}
 	if info.IsDir() {
-		return listIKETFilesInDir(spec)
+		return listIKETCandidatesInDir(spec)
 	}
 	if info.Mode().IsRegular() {
-		return []string{spec}
+		return []iketCandidate{{path: spec, attr: cudaprof.ParseIKETAttribution(spec)}}
 	}
 	return nil
 }
 
-func listIKETFilesInDir(dir string) []string {
+func isIKETSidecarFileName(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".iket.json") ||
+		strings.HasSuffix(lower, ".trace.json") ||
+		strings.HasSuffix(lower, ".iket_dag.json") ||
+		strings.HasSuffix(lower, ".iket.dag.json") ||
+		strings.HasSuffix(lower, ".iket.ring") ||
+		strings.HasSuffix(lower, ".iket.bin") ||
+		lower == "iket.trace.json" ||
+		lower == "iket_trace.json" ||
+		lower == "iket.dag.json" ||
+		lower == "iket_dag.json" ||
+		lower == "iket.ring" ||
+		lower == "iket.bin"
+}
+
+func listIKETCandidatesInDir(dir string) []iketCandidate {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
-	var out []string
+	var out []iketCandidate
 	for _, entry := range entries {
+		name := entry.Name()
+		full := filepath.Join(dir, name)
 		if entry.IsDir() {
+			if strings.HasPrefix(name, "process-") {
+				out = append(out, listWorkerDirIKETFiles(full, name)...)
+			}
 			continue
 		}
-		lower := strings.ToLower(entry.Name())
-		if strings.HasSuffix(lower, ".iket.json") ||
-			strings.HasSuffix(lower, ".trace.json") ||
-			strings.HasSuffix(lower, ".iket_dag.json") ||
-			strings.HasSuffix(lower, ".iket.dag.json") ||
-			lower == "iket.trace.json" ||
-			lower == "iket_trace.json" ||
-			lower == "iket.dag.json" ||
-			lower == "iket_dag.json" {
-			out = append(out, filepath.Join(dir, entry.Name()))
+		if isIKETSidecarFileName(name) {
+			out = append(out, iketCandidate{path: full, attr: cudaprof.ParseIKETAttribution(full)})
 		}
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	return out
+}
+
+// listWorkerIKETFiles scans process-<pid>-<gen>/ subdirectories under root for
+// per-worker IKET trace and ring-buffer sidecars.
+func listWorkerIKETFiles(root string) []iketCandidate {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []iketCandidate
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "process-") {
+			continue
+		}
+		out = append(out, listWorkerDirIKETFiles(filepath.Join(root, entry.Name()), entry.Name())...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	return out
+}
+
+func listWorkerDirIKETFiles(workerDir, dirBase string) []iketCandidate {
+	entries, err := os.ReadDir(workerDir)
+	if err != nil {
+		return nil
+	}
+	var out []iketCandidate
+	for _, entry := range entries {
+		if entry.IsDir() || !isIKETSidecarFileName(entry.Name()) {
+			continue
+		}
+		full := filepath.Join(workerDir, entry.Name())
+		// Parse attribution from "<dirBase>/<file>" so process-<pid>-<gen>
+		// supplies (pid, generation) and the filename can supply device_id.
+		attr := cudaprof.ParseIKETAttribution(filepath.Join(dirBase, entry.Name()))
+		out = append(out, iketCandidate{path: full, attr: attr})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	return out
+}
+
+func listIKETFilesInDir(dir string) []string {
+	cands := listIKETCandidatesInDir(dir)
+	out := make([]string, 0, len(cands))
+	for _, c := range cands {
+		out = append(out, c.path)
+	}
 	return out
 }
 
@@ -224,7 +357,7 @@ func uniqueIKETAttachmentName(base string, existing map[string]bool) string {
 	}
 	suffix := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, suffix)
-	for _, compound := range []string{".iket.json", ".iket_dag.json", ".iket.dag.json", ".trace.json", ".dag.json"} {
+	for _, compound := range []string{".iket.json", ".iket_dag.json", ".iket.dag.json", ".iket.ring", ".iket.bin", ".trace.json", ".dag.json"} {
 		if strings.HasSuffix(strings.ToLower(base), compound) {
 			suffix = base[len(base)-len(compound):]
 			stem = base[:len(base)-len(compound)]
