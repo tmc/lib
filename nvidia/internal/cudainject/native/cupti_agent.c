@@ -2310,25 +2310,52 @@ static uint64_t graph_module_matched;
 static uint64_t graph_module_unbound;
 static uint64_t graph_module_missing;
 static uint64_t graph_module_full;
-static struct { uint64_t node; uint64_t original; uint32_t module; } graph_modules[GRAPH_MODULE_SLOTS];
+struct graph_module_binding {
+	uint64_t node;
+	uint64_t original;
+	uint32_t module;
+};
+static struct graph_module_binding graph_modules[GRAPH_MODULE_SLOTS];
+/* Index buckets store the dense record offset plus one; zero is empty.
+   Neither records nor buckets move until the table is cleared. */
+#define GRAPH_MODULE_INDEX_SLOTS (2u * GRAPH_MODULE_SLOTS)
+static unsigned graph_module_index[GRAPH_MODULE_INDEX_SLOTS];
 static unsigned graph_module_count;
 static _Thread_local uint32_t active_launch_module;
 static _Thread_local CUgraphNode active_captured_node;
 
-static uint32_t graph_module(uint64_t node, int activity) {
-	uint32_t module = 0;
-	int found = 0;
-	pthread_mutex_lock(&handle_mu);
-	for (unsigned i = 0; i < graph_module_count; i++) {
-		if (graph_modules[i].node == node) {
-			module = graph_modules[i].module;
-			found = 1;
-			break;
-		}
+/* Called with handle_mu held. At most half the buckets can be occupied. */
+static unsigned *graph_module_slot_locked(uint64_t node) {
+	uint64_t hash = (node ^ (node >> 32)) * UINT64_C(0x9e3779b97f4a7c15);
+	unsigned i = (unsigned)((hash ^ (hash >> 32)) % GRAPH_MODULE_INDEX_SLOTS);
+	while (graph_module_index[i] != 0 &&
+	       graph_modules[graph_module_index[i] - 1].node != node) {
+		if (++i == GRAPH_MODULE_INDEX_SLOTS) i = 0;
 	}
+	return &graph_module_index[i];
+}
+
+static void clear_graph_modules_locked(void) {
+	graph_module_count = 0;
+	memset(graph_module_index, 0, sizeof graph_module_index);
+}
+
+static void append_graph_module_locked(unsigned *slot, uint64_t node, uint64_t original, uint32_t module) {
+	if (graph_module_count == GRAPH_MODULE_SLOTS) {
+		graph_module_full++;
+		return;
+	}
+	graph_modules[graph_module_count] = (struct graph_module_binding){node, original, module};
+	*slot = ++graph_module_count;
+}
+
+static uint32_t graph_module(uint64_t node, int activity) {
+	pthread_mutex_lock(&handle_mu);
+	unsigned entry = *graph_module_slot_locked(node);
+	uint32_t module = entry == 0 ? 0 : graph_modules[entry - 1].module;
 	if (activity && modules_enabled) {
 		if (module != 0) graph_module_matched++;
-		else if (found) graph_module_unbound++;
+		else if (entry != 0) graph_module_unbound++;
 		else graph_module_missing++;
 	}
 	pthread_mutex_unlock(&handle_mu);
@@ -2339,20 +2366,13 @@ static void bind_graph_module_origin(CUgraphNode node, uint64_t original, uint32
 	uint64_t id = 0;
 	if (module == 0 || node == NULL || cuptiGetGraphNodeId(node, &id) != CUPTI_SUCCESS || id == 0) return;
 	pthread_mutex_lock(&handle_mu);
-	for (unsigned i = 0; i < graph_module_count; i++) {
-		if (graph_modules[i].node == id) {
-			if (original != 0) graph_modules[i].original = original;
-			if (graph_modules[i].module != module) graph_modules[i].module = 0;
-			pthread_mutex_unlock(&handle_mu);
-			return;
-		}
-	}
-	if (graph_module_count < GRAPH_MODULE_SLOTS) {
-		graph_modules[graph_module_count].node = id;
-		graph_modules[graph_module_count].original = original;
-		graph_modules[graph_module_count++].module = module;
+	unsigned *slot = graph_module_slot_locked(id);
+	if (*slot != 0) {
+		struct graph_module_binding *binding = &graph_modules[*slot - 1];
+		if (original != 0) binding->original = original;
+		if (binding->module != module) binding->module = 0;
 	} else {
-		graph_module_full++;
+		append_graph_module_locked(slot, id, original, module);
 	}
 	pthread_mutex_unlock(&handle_mu);
 }
@@ -2369,7 +2389,7 @@ static void rebind_graph_node_function(CUgraphNode node, const void *fn) {
 	uint64_t id = 0;
 	if (node == NULL || cuptiGetGraphNodeId(node, &id) != CUPTI_SUCCESS || id == 0) {
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return;
 	}
@@ -2383,13 +2403,7 @@ static void rebind_graph_node_function(CUgraphNode node, const void *fn) {
 		}
 	}
 	if (!found && module != 0) {
-		if (graph_module_count < GRAPH_MODULE_SLOTS) {
-			graph_modules[graph_module_count].node = id;
-			graph_modules[graph_module_count].original = 0;
-			graph_modules[graph_module_count++].module = module;
-		} else {
-			graph_module_full++;
-		}
+		append_graph_module_locked(graph_module_slot_locked(id), id, 0, module);
 	}
 	pthread_mutex_unlock(&handle_mu);
 }
@@ -2399,12 +2413,8 @@ static void sync_graph_exec_modules(void) {
 	for (unsigned i = 0; i < graph_module_count; i++) {
 		uint64_t orig = graph_modules[i].original;
 		if (orig == 0) continue;
-		for (unsigned j = 0; j < graph_module_count; j++) {
-			if (graph_modules[j].node == orig) {
-				graph_modules[i].module = graph_modules[j].module;
-				break;
-			}
-		}
+		unsigned entry = *graph_module_slot_locked(orig);
+		if (entry != 0) graph_modules[i].module = graph_modules[entry - 1].module;
 	}
 	pthread_mutex_unlock(&handle_mu);
 }
@@ -2455,7 +2465,7 @@ static int invalidate_runtime_graph(CUpti_CallbackDomain domain, CUpti_CallbackI
 			}
 		}
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	}
@@ -2468,7 +2478,7 @@ static int invalidate_runtime_graph(CUpti_CallbackDomain domain, CUpti_CallbackI
 			}
 		}
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	}
@@ -2481,7 +2491,7 @@ static int invalidate_runtime_graph(CUpti_CallbackDomain domain, CUpti_CallbackI
 			}
 		}
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	}
@@ -2489,7 +2499,7 @@ static int invalidate_runtime_graph(CUpti_CallbackDomain domain, CUpti_CallbackI
 	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphNodeSetParams_v12020:
 	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020:
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	default:
@@ -5820,7 +5830,7 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			return 1;
 		}
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams:
@@ -5833,7 +5843,7 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			return 1;
 		}
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate:
@@ -5845,14 +5855,14 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			return 1;
 		}
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphNodeSetParams:
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams:
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecChildGraphNodeSetParams:
 		pthread_mutex_lock(&handle_mu);
-		graph_module_count = 0;
+		clear_graph_modules_locked();
 		pthread_mutex_unlock(&handle_mu);
 		return 1;
 	case CUPTI_DRIVER_TRACE_CBID_cuModuleLoad:

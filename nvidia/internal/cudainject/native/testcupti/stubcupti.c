@@ -1360,7 +1360,19 @@ void cudaprof_test_graph_modules(int mutate) {
 		resource.resourceDescriptor = &clone;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED, &resource);
 	}
-	if (mutate == 2000) {
+	if (mutate == 2001) {
+		/* Clear the old bindings and reuse the second replay ID for module 21. */
+		CUpti_CallbackData call = {0};
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams, &call);
+		CUgraphNode node = (CUgraphNode)(uintptr_t)2;
+		CUDA_KERNEL_NODE_PARAMS_v1 params = {.func = (CUfunction)(uintptr_t)201};
+		cuGraphAddKernelNode_params add = {&node, NULL, NULL, 0, &params};
+		CUresult success = CUDA_SUCCESS;
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionParams = &add;
+		call.functionReturnValue = &success;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphAddKernelNode, &call);
+	} else if (mutate == 2000) {
 		CUDA_KERNEL_NODE_PARAMS_v1 params = {.func = (CUfunction)(uintptr_t)901};
 		cuGraphKernelNodeSetParams_params set = {(CUgraphNode)(uintptr_t)301, &params};
 		CUresult success = CUDA_SUCCESS;

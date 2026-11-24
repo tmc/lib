@@ -4080,11 +4080,26 @@ func TestGraphModuleCoverage(t *testing.T) {
 		defines []string
 		mode    string
 		want    graphModuleCoverage
+		modules map[uint64]uint32
 	}{
 		{name: "matched", mode: "0", want: graphModuleCoverage{Matched: 6}},
 		{name: "full", defines: []string{"-DGRAPH_MODULE_SLOTS=2"}, mode: "0", want: graphModuleCoverage{Matched: 3, Missing: 3, TableFull: 1}},
 		{name: "unbound", mode: "2000", want: graphModuleCoverage{Matched: 3, Unbound: 3}},
+		{
+			// Clone 1 and template 302 both start in bucket 2.
+			name:    "colliding bindings",
+			defines: []string{"-DGRAPH_MODULE_SLOTS=3"},
+			mode:    "0",
+			want:    graphModuleCoverage{Matched: 3, Missing: 3, TableFull: 1},
+			modules: map[uint64]uint32{1: 21, 2: 0},
+		},
 		{name: "cleared table", mode: "521", want: graphModuleCoverage{Missing: 6}},
+		{
+			name:    "cleared and rebound",
+			mode:    "2001",
+			want:    graphModuleCoverage{Matched: 3, Missing: 3},
+			modules: map[uint64]uint32{1: 0, 2: 21},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			flags := append(slices.Clone(cuda13Build), tc.defines...)
@@ -4096,6 +4111,16 @@ func TestGraphModuleCoverage(t *testing.T) {
 			c := only(t, captures)
 			if c.finalized == nil || c.finalized.GraphModules == nil || *c.finalized.GraphModules != tc.want {
 				t.Fatalf("finalized = %+v, want graph accounting %+v", c.finalized, tc.want)
+			}
+			if tc.modules != nil {
+				if len(c.graphNodes) != 6 {
+					t.Fatalf("nodes=%d, want 6", len(c.graphNodes))
+				}
+				for _, k := range c.graphNodes {
+					if want, ok := tc.modules[k.GraphNodeID]; !ok || k.ModuleID != want {
+						t.Errorf("node %d module=%d, want %d", k.GraphNodeID, k.ModuleID, want)
+					}
+				}
 			}
 		})
 	}
