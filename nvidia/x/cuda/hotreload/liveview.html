@@ -83,6 +83,20 @@ function drawPane() {
   if (!snap || !snap.panes) return;
   const p = snap.panes.find(p => p.name === tab) || snap.panes[0] || {text:"", diff:"", bytes:0};
   tab = p.name || tab;
+  if (!p.text && p.note && p.note.startsWith("lazy") && snap.current) {
+    const gen = snap.current.generation_id;
+    const qs = new URLSearchParams(location.search);
+    qs.set("gen", String(gen));
+    qs.set("name", p.name);
+    $("pane").textContent = "loading " + p.name + "…";
+    fetch("api/pane?" + qs.toString()).then(r => r.ok ? r.json() : null).then(loaded => {
+      if (!loaded || !snap || !snap.current || snap.current.generation_id !== gen) return;
+      const idx = snap.panes.findIndex(x => x.name === loaded.name);
+      if (idx >= 0) snap.panes[idx] = loaded;
+      drawPane();
+    }).catch(() => {});
+    return;
+  }
   const diff = $("diff").checked;
   let lines = (diff ? (p.diff || "  (no change)\n") : (p.text || "")).split("\n");
   const total = lines.length;

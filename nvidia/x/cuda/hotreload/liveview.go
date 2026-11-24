@@ -6,11 +6,13 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +39,10 @@ type LiveViewConfig struct {
 	// interactive CLI demos. Loopback Host, Origin, and Sec-Fetch-Site checks
 	// remain enforced.
 	AllowUnauthenticatedLoopback bool
+
+	// PaneCache optionally serves on-demand panes at GET /api/pane?gen=N&name=X
+	// so expensive PTX/SASS/Tile rendering does not block SSE publishing.
+	PaneCache *LazyPaneCache
 }
 
 // LiveView is a read-only HTTP handler that serves a self-contained kernel
@@ -52,6 +58,7 @@ type LiveView struct {
 	snapJSON     []byte
 	overviewHTML string
 	compareHTML  string
+	paneCache    *LazyPaneCache
 	subs         map[chan []byte]struct{}
 	mux          *http.ServeMux
 }
@@ -65,18 +72,27 @@ func NewLiveView(cfg LiveViewConfig) *LiveView {
 		tok = hex.EncodeToString(b[:])
 	}
 	v := &LiveView{
-		cfg:   cfg,
-		token: tok,
-		subs:  make(map[chan []byte]struct{}),
-		mux:   http.NewServeMux(),
+		cfg:       cfg,
+		token:     tok,
+		paneCache: cfg.PaneCache,
+		subs:      make(map[chan []byte]struct{}),
+		mux:       http.NewServeMux(),
 	}
 	v.mux.HandleFunc("GET /{$}", v.handleIndex)
 	v.mux.HandleFunc("GET /api/state", v.handleState)
 	v.mux.HandleFunc("GET /state", v.handleState)
+	v.mux.HandleFunc("GET /api/pane", v.handlePane)
 	v.mux.HandleFunc("GET /events", v.handleEvents)
 	v.mux.HandleFunc("GET /artifacts/overview.html", v.handleOverview)
 	v.mux.HandleFunc("GET /artifacts/compare.html", v.handleCompare)
 	return v
+}
+
+// SetPaneCache attaches or replaces the [LazyPaneCache] used by GET /api/pane.
+func (v *LiveView) SetPaneCache(cache *LazyPaneCache) {
+	v.mu.Lock()
+	v.paneCache = cache
+	v.mu.Unlock()
 }
 
 // Token returns the configured or generated bearer token. It is empty when
@@ -247,6 +263,58 @@ func (v *LiveView) handleState(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("{}"))
 		return
 	}
+	_, _ = w.Write(b)
+}
+
+func (v *LiveView) handlePane(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		http.Error(w, "missing name query parameter", http.StatusBadRequest)
+		return
+	}
+	v.mu.Lock()
+	cache := v.paneCache
+	latestGen := 0
+	if v.hasSnap && v.lastSnap.Current != nil {
+		latestGen = v.lastSnap.Current.ID
+	}
+	v.mu.Unlock()
+
+	if cache == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	genID := latestGen
+	if rawGen := r.URL.Query().Get("gen"); rawGen != "" {
+		parsed, err := strconv.Atoi(rawGen)
+		if err != nil || parsed <= 0 {
+			http.Error(w, "invalid gen query parameter", http.StatusBadRequest)
+			return
+		}
+		genID = parsed
+	}
+	if genID <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+
+	pane, err := cache.Get(r.Context(), genID, name)
+	if err != nil {
+		if errors.Is(err, ErrPaneNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	b, err := json.Marshal(pane)
+	if err != nil {
+		http.Error(w, "marshal pane failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(b)
 }
 

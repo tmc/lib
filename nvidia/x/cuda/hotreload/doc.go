@@ -24,14 +24,29 @@
 // parameter-signature changes that require CUDA graph recapture instead of
 // in-place kernel-node patching.
 //
-// # Live View
+// # Live View and Lazy Panes
 //
 // [LiveView] is a read-only [net/http.Handler] serving a self-contained HTML
 // instrument view with zero external CDN dependencies, JSON state snapshots at
-// /api/state, SSE updates at /events, and optional read-only profile artifact
-// slots at /artifacts/overview.html and /artifacts/compare.html. Every request
+// /api/state, on-demand panes at /api/pane, SSE updates at /events, and optional
+// read-only profile artifact slots at /artifacts/overview.html and
+// /artifacts/compare.html. [LazyPaneCache] computes expensive PTX, SASS, Tile IR,
+// and diff panes on demand with singleflight deduplication so edit-to-SSE
+// publish is not blocked by disassembly or secondary compilation. Every request
 // is checked for an exact loopback Host header, absent Origin header,
 // non-cross-site Sec-Fetch-Site, strict Content-Security-Policy and nosniff
 // headers, and per-session bearer-token authentication (unless explicitly
 // disabled for local interactive loopback use).
+//
+// # Kernel Slots, Paired ABBA Scoring, and Autonomous Ratchet
+//
+// [SlotRegistry] manages [KernelSlot] targets with locked kernel signatures,
+// bounded editable [LaunchConfig] parameters, real training shapes, unseen
+// held-out verification shapes, and [FidelityLevel] tiers ("a", "b", "c").
+// [GatherTopKSlot] provides the built-in gatherTopK optimization target.
+// [ScoreABBA] evaluates paired A, B, B, A repeats with hard parity gating,
+// NVML throttle-reason rejection, cross-device guards, and two-sided
+// significance testing. [Ratchet] drives a hypothesis queue with per-attempt
+// time boxes, refuted-key memory, CUDA context poison fault recovery, and
+// isolated per-attempt staging refs.
 package hotreload
