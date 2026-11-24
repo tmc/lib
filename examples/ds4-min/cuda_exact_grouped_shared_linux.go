@@ -27,8 +27,8 @@ func (r *cudaRuntime) admitExactGroupedShared(n int) error {
 	return nil
 }
 
-func (r *cudaRuntime) prepareExactGroupedShared(h *cudaHC, row *cudaTokenState, state *cudaSessionLayer, index, token, position, i, n int) error {
-	heads, err := r.evalLayerAttention(row, state, index, position, false, indexerRouteDecode)
+func (r *cudaRuntime) prepareExactGroupedShared(h *cudaHC, row *cudaTokenState, state *cudaSessionLayer, index, token, position, i, n int, compressorProjected bool) error {
+	heads, err := r.evalLayerAttention(row, state, index, position, compressorProjected, indexerRouteDecode)
 	if err != nil {
 		return err
 	}

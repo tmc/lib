@@ -1006,8 +1006,14 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 	}); err != nil {
 		return err
 	}
+	var opts exactGroupedOptions
 	if ordered {
-		if err := r.admitExactGrouped(len(tokens), position, batchShared); err != nil {
+		opts = exactGroupedOptions{
+			queryViews:        os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_QUERY_VIEWS") == "1",
+			projectQAKV:       os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_QAKV") == "1",
+			projectCompressor: os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_COMPRESSOR") == "1",
+		}
+		if err := r.admitExactGrouped(len(tokens), position, batchShared, opts.projectQAKV); err != nil {
 			return err
 		}
 	}
@@ -1056,7 +1062,7 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 		started := r.power.start()
 		var layerErr error
 		if ordered {
-			layerErr = r.evalExactGroupedLayer(rows, layer, tokens, position, batchShared)
+			layerErr = r.evalExactGroupedLayer(rows, layer, tokens, position, batchShared, opts)
 		} else {
 			layerErr = r.evalLayerBatch(rows, hc, layer, tokens, position)
 		}
@@ -2635,7 +2641,7 @@ func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer,
 			return err
 		}
 	}
-	if err := r.evalLayerProjected(r.hcMath, s, state, index, token, position, route); err != nil {
+	if err := r.evalLayerProjected(r.hcMath, s, state, index, token, position, false, route); err != nil {
 		return err
 	}
 	if r.dspark != nil {
@@ -2925,8 +2931,8 @@ func (r *cudaRuntime) evalLayerAttention(s *cudaTokenState, state *cudaSessionLa
 	return s.mixedOutput.Slice(32768+512, 32768+512+32768), nil
 }
 
-func (r *cudaRuntime) evalLayerProjected(hc *cudaHC, s *cudaTokenState, state *cudaSessionLayer, index, token, position int, route indexerRoute) error {
-	heads, err := r.evalLayerAttention(s, state, index, position, false, route)
+func (r *cudaRuntime) evalLayerProjected(hc *cudaHC, s *cudaTokenState, state *cudaSessionLayer, index, token, position int, compressorProjected bool, route indexerRoute) error {
+	heads, err := r.evalLayerAttention(s, state, index, position, compressorProjected, route)
 	if err != nil {
 		return err
 	}

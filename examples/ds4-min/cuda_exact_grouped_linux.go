@@ -11,6 +11,10 @@ import (
 
 const exactGroupedMaxRows = 5
 
+type exactGroupedOptions struct {
+	queryViews, projectQAKV, projectCompressor bool
+}
+
 func (r *cudaRuntime) checkExactGroupedRoute() error {
 	if r == nil || r.cudaFoundation == nil || r.major != 12 || r.minor != 1 ||
 		r.resident.Len() == 0 || r.streamingExperts != nil ||
@@ -23,7 +27,7 @@ func (r *cudaRuntime) checkExactGroupedRoute() error {
 
 // admitExactGrouped validates the complete ordered route before embedding.
 // Failure aborts the transaction. It never selects ordinary grouped arithmetic.
-func (r *cudaRuntime) admitExactGrouped(n, position int, batchShared bool) error {
+func (r *cudaRuntime) admitExactGrouped(n, position int, batchShared, batchQAKV bool) error {
 	if err := r.checkExactGroupedRoute(); err != nil {
 		return err
 	}
@@ -60,6 +64,12 @@ func (r *cudaRuntime) admitExactGrouped(n, position int, batchShared bool) error
 			r.denseArtifacts[i].attnQB.Len() != denseQ8AlignedBytes(cudaAttentionHeads, cudaQLoraWidth) {
 			return fmt.Errorf("cuda exact grouped: layer %d has no supported aligned Q-B projection", i)
 		}
+		if batchQAKV && (!exactGroupedQ8Shape(layer.attnQA, cudaWidth, cudaQLoraWidth) ||
+			!exactGroupedQ8Shape(layer.attnKV, cudaWidth, cudaKVWidth) ||
+			r.denseArtifacts[i].attnQA.Len() != denseQ8AlignedBytes(cudaQLoraWidth, cudaWidth) ||
+			r.denseArtifacts[i].attnKV.Len() != denseQ8AlignedBytes(cudaKVWidth, cudaWidth)) {
+			return fmt.Errorf("cuda exact grouped: layer %d has no supported aligned Q-A or KV projection", i)
+		}
 	}
 	if !exactGroupedQ8Shape(r.model.output.weight, cudaWidth, Flash.Vocab) ||
 		r.denseOutput.Len() != denseQ8AlignedBytes(Flash.Vocab, cudaWidth) {
@@ -85,9 +95,9 @@ func exactGroupedQ8Shape(t cudaModelTensor, cols, rows int) bool {
 }
 
 // evalExactGroupedLayer keeps wide HC projection out of the verified route.
-// Q-A, KV and paired RMS use the scalar kernels. The causal tail sees the
-// original scalar scratch in token order and retains the final row there.
-func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, tokens []int, pos int, batchShared bool) error {
+// Q-A, KV and paired RMS use the scalar kernels. The causal tail processes
+// rows in token order and retains the final row in scalar scratch.
+func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, tokens []int, pos int, batchShared bool, opts exactGroupedOptions) error {
 	defer beginTracedLayer(index).end()
 	b, d := r.activeHCBatch(), &r.batch.dense
 	l, state := &r.model.layers[index], &r.state.layers[index]
@@ -106,8 +116,14 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 	if err := r.encodeQuantQ81Batch(pre.Slice(cudaWidth, pre.Len()), q, cudaWidth, 2*cudaWidth, n); err != nil {
 		return err
 	}
-	if err := r.encodeExactGroupedQueryB(index, n, q); err != nil {
+	if err := r.encodeExactGroupedQKV(index, n, q, opts.projectQAKV); err != nil {
 		return err
+	}
+	compressorProjected := opts.projectCompressor && index >= 2
+	if compressorProjected {
+		if err := r.encodeExactGroupedCompressor(index, n, b.norm); err != nil {
+			return err
+		}
 	}
 	var sharedRows [exactGroupedMaxRows]cudaTokenState
 	var sharedHC [exactGroupedMaxRows]cudaHC
@@ -119,20 +135,25 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 		local := *r.hcMath
 		local.split = b.split.Slice(i*24, (i+1)*24)
 		local.ready, local.residual = true, row.hc[0].Ptr()
-		if err := r.restoreExactGroupedQueryBRow(&row, i); err != nil {
+		if err := r.bindExactGroupedQueryBRow(&row, i, !opts.queryViews || i == n-1); err != nil {
 			return err
 		}
 		if err := r.encodeRMS(row.qHeads, cudaModelTensor{}, row.qHeads, 64, false); err != nil {
 			return err
 		}
+		if compressorProjected {
+			if err := r.bindExactGroupedCompressorRow(&row, state, i, n); err != nil {
+				return err
+			}
+		}
 		if batchShared {
-			if err := r.prepareExactGroupedShared(&local, &row, state, index, token, pos+i, i, n); err != nil {
+			if err := r.prepareExactGroupedShared(&local, &row, state, index, token, pos+i, i, n, compressorProjected); err != nil {
 				return err
 			}
 			sharedRows[i], sharedHC[i] = row, local
 			continue
 		}
-		if err := r.evalLayerProjected(&local, &row, state, index, token, pos+i, indexerRouteDecode); err != nil {
+		if err := r.evalLayerProjected(&local, &row, state, index, token, pos+i, compressorProjected, indexerRouteDecode); err != nil {
 			return err
 		}
 	}
@@ -142,39 +163,131 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 	return nil
 }
 
-func (r *cudaRuntime) encodeExactGroupedQueryB(index, n int, qAttn cuda.Slice[byte]) error {
+// Only the projection reads packed attention norms from the whole group.
+// The compressor and indexer still append and select in scalar token order.
+func (r *cudaRuntime) encodeExactGroupedCompressor(index, n int, norms cuda.Slice[float32]) error {
+	l, state, d := &r.model.layers[index], &r.state.layers[index], &r.batch.dense
+	width := state.attn.width
+	if norms.Len() < n*cudaWidth || width <= 0 ||
+		d.compressorKV.Len() < n*width || d.compressorGate.Len() < n*width {
+		return fmt.Errorf("cuda exact grouped: invalid compressor scratch")
+	}
+	input := norms.Slice(0, n*cudaWidth)
+	if err := r.encodeF16PairOrderedBatch(l.attnCompressorKV, l.attnCompressorGate, input,
+		d.compressorKV.Slice(0, n*width), d.compressorGate.Slice(0, n*width), n); err != nil {
+		return fmt.Errorf("cuda exact grouped attention compressor: %w", err)
+	}
+	if state.indexer.cap == 0 {
+		return nil
+	}
+	width = state.indexer.width
+	if width <= 0 || d.indexerKV.Len() < n*width || d.indexerGate.Len() < n*width {
+		return fmt.Errorf("cuda exact grouped: invalid indexer scratch")
+	}
+	if err := r.encodeF16PairOrderedBatch(l.indexerCompressorKV, l.indexerCompressorGate, input,
+		d.indexerKV.Slice(0, n*width), d.indexerGate.Slice(0, n*width), n); err != nil {
+		return fmt.Errorf("cuda exact grouped indexer compressor: %w", err)
+	}
+	return nil
+}
+
+func (r *cudaRuntime) bindExactGroupedCompressorRow(row *cudaTokenState, state *cudaSessionLayer, i, n int) error {
+	d := &r.batch.dense
+	w := state.attn.width
+	views := [...]struct {
+		dst *cuda.Slice[float32]
+		src cuda.Slice[float32]
+	}{
+		{&row.compressorKV, d.compressorKV.Slice(i*w, (i+1)*w)},
+		{&row.compressorGate, d.compressorGate.Slice(i*w, (i+1)*w)},
+	}
+	bind := func(dst *cuda.Slice[float32], src cuda.Slice[float32]) error {
+		if i != n-1 {
+			*dst = src
+			return nil
+		}
+		// The terminal row keeps the original request buffers and their
+		// addresses, which also belong to scalar decode and snapshots.
+		if dst.Len() < src.Len() {
+			return fmt.Errorf("cuda exact grouped: invalid scalar compressor scratch")
+		}
+		return dst.Slice(0, src.Len()).CopyDeviceToDeviceAsync(src, r.stream())
+	}
+	for _, view := range views {
+		if err := bind(view.dst, view.src); err != nil {
+			return err
+		}
+	}
+	if state.indexer.cap == 0 {
+		return nil
+	}
+	w = state.indexer.width
+	if err := bind(&row.indexerKV, d.indexerKV.Slice(i*w, (i+1)*w)); err != nil {
+		return err
+	}
+	return bind(&row.indexerGate, d.indexerGate.Slice(i*w, (i+1)*w))
+}
+
+func (r *cudaRuntime) encodeExactGroupedQKV(index, n int, qAttn cuda.Slice[byte], batchQAKV bool) error {
 	const attnPack = cudaWidth / 32 * 36
 	const queryPack = cudaQLoraWidth / 32 * 36
 	d := &r.batch.dense
+	l, a := &r.model.layers[index], &r.denseArtifacts[index]
+	if batchQAKV {
+		if err := r.encodeExactGroupedQ81(a.attnQA, qAttn, d.qLora.Slice(0, n*cudaQLoraWidth), cudaWidth, cudaQLoraWidth, n); err != nil {
+			return fmt.Errorf("cuda exact grouped Q-A: %w", err)
+		}
+		if err := r.encodeExactGroupedQ81(a.attnKV, qAttn, d.kvRaw.Slice(0, n*cudaKVWidth), cudaWidth, cudaKVWidth, n); err != nil {
+			return fmt.Errorf("cuda exact grouped KV: %w", err)
+		}
+	}
 	for i := range n {
 		row := cudaTokenState{
 			qLora: d.qLora.Slice(i*cudaQLoraWidth, (i+1)*cudaQLoraWidth),
 			kvRaw: d.kvRaw.Slice(i*cudaKVWidth, (i+1)*cudaKVWidth),
 			kvCur: d.kvCur.Slice(i*cudaKVWidth, (i+1)*cudaKVWidth),
 		}
-		if err := r.evalLayerQKVInputs(&row, index, qAttn.Slice(i*attnPack, (i+1)*attnPack)); err != nil {
+		var err error
+		if batchQAKV {
+			err = r.encodeRMSPair(row.qLora, l.attnQANorm, row.qLora, row.kvRaw, l.attnKVNorm, row.kvCur)
+		} else {
+			err = r.evalLayerQKVInputs(&row, index, qAttn.Slice(i*attnPack, (i+1)*attnPack))
+		}
+		if err != nil {
 			return fmt.Errorf("cuda exact grouped Q-B input row %d: %w", i, err)
 		}
 		if err := r.encodeQuantQ81(row.qLora, d.q81QLora.Slice(i*queryPack, (i+1)*queryPack), cudaQLoraWidth); err != nil {
 			return err
 		}
 	}
-	return r.encodeExactGroupedQ81(r.denseArtifacts[index].attnQB, d.q81QLora.Slice(0, n*queryPack),
+	return r.encodeExactGroupedQ81(a.attnQB, d.q81QLora.Slice(0, n*queryPack),
 		d.qHeads.Slice(0, n*cudaAttentionHeads), cudaQLoraWidth, cudaAttentionHeads, n)
 }
 
-func (r *cudaRuntime) restoreExactGroupedQueryBRow(s *cudaTokenState, i int) error {
+func (r *cudaRuntime) bindExactGroupedQueryBRow(s *cudaTokenState, i int, retainScalar bool) error {
 	const queryPack = cudaQLoraWidth / 32 * 36
 	d, stream := &r.batch.dense, r.stream()
-	for _, v := range [...]struct{ dst, src cuda.Slice[float32] }{
-		{s.qLora, d.qLora.Slice(i*cudaQLoraWidth, (i+1)*cudaQLoraWidth)},
-		{s.kvRaw, d.kvRaw.Slice(i*cudaKVWidth, (i+1)*cudaKVWidth)},
-		{s.kvCur, d.kvCur.Slice(i*cudaKVWidth, (i+1)*cudaKVWidth)},
-		{s.qHeads, d.qHeads.Slice(i*cudaAttentionHeads, (i+1)*cudaAttentionHeads)},
+	for _, v := range [...]struct {
+		dst *cuda.Slice[float32]
+		src cuda.Slice[float32]
+	}{
+		{&s.qLora, d.qLora.Slice(i*cudaQLoraWidth, (i+1)*cudaQLoraWidth)},
+		{&s.kvRaw, d.kvRaw.Slice(i*cudaKVWidth, (i+1)*cudaKVWidth)},
+		{&s.kvCur, d.kvCur.Slice(i*cudaKVWidth, (i+1)*cudaKVWidth)},
+		{&s.qHeads, d.qHeads.Slice(i*cudaAttentionHeads, (i+1)*cudaAttentionHeads)},
 	} {
+		if !retainScalar {
+			*v.dst = v.src
+			continue
+		}
 		if err := v.dst.CopyDeviceToDeviceAsync(v.src, stream); err != nil {
 			return err
 		}
+	}
+	if !retainScalar {
+		// Query B has consumed the packed LoRA input. Only the terminal
+		// row needs to preserve the scalar scratch contents.
+		return nil
 	}
 	return s.q80Input.Slice(0, queryPack).CopyDeviceToDeviceAsync(d.q81QLora.Slice(i*queryPack, (i+1)*queryPack), stream)
 }
