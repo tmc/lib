@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -40,6 +41,7 @@ func TestModuleDigests(t *testing.T) {
 			100*correlation, 100*correlation+50, correlation, module)
 	}
 	const resolution = `"module_resolution":{"attempts":3,"resolved":2,"no_driver":0,"no_runtime":0,"runtime_error":0,"driver_error":0,"unknown_module":1,"table_full":0,"seeded":1,"seed_failed":0}`
+	const graphModules = `"graph_modules":{"matched":3,"unbound":1,"missing":2,"table_full":1}`
 
 	tests := []struct {
 		name     string
@@ -54,13 +56,14 @@ func TestModuleDigests(t *testing.T) {
 			name:    "two variants of one kernel name",
 			modules: []string{module(22, "module-0000-id22.cubin", true), module(23, "module-0001-id23.cubin", true)},
 			kernels: []string{kernel(1, 22), kernel(2, 23), kernel(3, 22), kernel(4, 23)},
-			final:   `{"state":"collected","activity":4,` + resolution + `}`,
+			final:   `{"state":"collected","activity":4,` + resolution + "," + graphModules + `}`,
 			want: map[uint32]string{
 				1: sum("module-0000-id22.cubin"), 2: sum("module-0001-id23.cubin"),
 				3: sum("module-0000-id22.cubin"), 4: sum("module-0001-id23.cubin"),
 			},
 			wantJoin: captureModuleJoin{Kernels: 4, WithModule: 4, WithDigest: 4,
-				Resolution: &captureModuleResolution{Attempts: 3, Resolved: 2, UnknownModule: 1, Seeded: 1}},
+				Resolution:   &captureModuleResolution{Attempts: 3, Resolved: 2, UnknownModule: 1, Seeded: 1},
+				GraphModules: &captureGraphModules{Matched: 3, Unbound: 1, Missing: 2, TableFull: 1}},
 		},
 		{
 			name: "every reason a kernel has no digest",
@@ -115,13 +118,8 @@ func TestModuleDigests(t *testing.T) {
 			if metrics.moduleJoin == nil {
 				t.Fatal("no module join for a capture with modules")
 			}
-			if got := *metrics.moduleJoin; fmt.Sprint(got.Resolution) != fmt.Sprint(tt.wantJoin.Resolution) || got.Resolution != nil && *got.Resolution != *tt.wantJoin.Resolution {
-				t.Errorf("join resolution = %+v, want %+v", got.Resolution, tt.wantJoin.Resolution)
-			}
-			got := *metrics.moduleJoin
-			got.Resolution, tt.wantJoin.Resolution = nil, nil
-			if got != tt.wantJoin {
-				t.Errorf("join = %+v, want %+v", got, tt.wantJoin)
+			if !reflect.DeepEqual(*metrics.moduleJoin, tt.wantJoin) {
+				t.Errorf("join = %+v, want %+v", *metrics.moduleJoin, tt.wantJoin)
 			}
 			for _, m := range metrics.modules {
 				if m.Stored && m.SHA256 == "" && m.File != "module-0009-id26.cubin" {

@@ -136,6 +136,7 @@ type captureRecordPayload struct {
 	// ModuleResolution is absent from an agent that predates it and from
 	// one that ran without module capture.
 	ModuleResolution *captureModuleResolution `json:"module_resolution"`
+	GraphModules     *captureGraphModules     `json:"graph_modules"`
 	// APICalls is absent from an agent that kept every API record.
 	APICalls *captureAPICalls `json:"api_calls"`
 	// APICallbacks is absent, or null, unless the agent recorded every
@@ -1396,6 +1397,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 	var activity, validActivity, validGraphTrace, generation, targetRecordCount uint64
 	var terminal bool
 	var resolution *captureModuleResolution
+	var graphModules *captureGraphModules
 	for _, record := range recovered.Records {
 		state.records++
 		if record.Session != id || record.Generation == 0 {
@@ -1871,6 +1873,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				metrics.loss.BufferPool = bp
 			}
 			resolution = payload.ModuleResolution
+			graphModules = payload.GraphModules
 			metrics.apiCalls = metrics.apiCallSets.result(payload.APICalls)
 			metrics.argTotals = payload.Args
 			metrics.apiCallbackTotals = payload.APICallbacks
@@ -1947,12 +1950,13 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 		join := joinAPICallbacks(metrics.apiCallbackRecords, apis, metrics.apiCalls, metrics.apiCallbackTotals, metrics.apiCallbackDropped)
 		metrics.apiCallbacks = &join
 	}
-	// Module capture is on when the agent wrote a module or said how it
-	// resolved launches; only then is a missing digest a fact about the join
+	// Module capture is on when the agent wrote an image or reported
+	// its launch or graph binding accounting; only then is a missing digest a fact about the join
 	// rather than about a capture that never asked for modules.
-	if len(metrics.modules) > 0 || resolution != nil {
+	if len(metrics.modules) > 0 || resolution != nil || graphModules != nil {
 		join := stampModuleDigests(filepath.Dir(path), metrics.modules, activities)
 		join.Resolution = resolution
+		join.GraphModules = graphModules
 		metrics.moduleJoin = &join
 	}
 	workerList := make([]captureWorker, 0, len(workers))

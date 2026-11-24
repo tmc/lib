@@ -21,13 +21,14 @@ import (
 // Resolution is the producer's account of the handles it had to ask the
 // driver about, present when the producer reported one.
 type captureModuleJoin struct {
-	Kernels    uint64                   `json:"kernels"`
-	WithModule uint64                   `json:"with_module"`
-	WithDigest uint64                   `json:"with_digest"`
-	Unstored   uint64                   `json:"unstored,omitempty"`
-	Ambiguous  uint64                   `json:"ambiguous,omitempty"`
-	Unreadable uint64                   `json:"unreadable,omitempty"`
-	Resolution *captureModuleResolution `json:"resolution,omitempty"`
+	Kernels      uint64                   `json:"kernels"`
+	WithModule   uint64                   `json:"with_module"`
+	WithDigest   uint64                   `json:"with_digest"`
+	Unstored     uint64                   `json:"unstored,omitempty"`
+	Ambiguous    uint64                   `json:"ambiguous,omitempty"`
+	Unreadable   uint64                   `json:"unreadable,omitempty"`
+	Resolution   *captureModuleResolution `json:"resolution,omitempty"`
+	GraphModules *captureGraphModules     `json:"graph_modules,omitempty"`
 }
 
 // captureModuleResolution is the agent's module_resolution object from its
@@ -49,6 +50,15 @@ type captureModuleResolution struct {
 	SeedFailed    uint64 `json:"seed_failed"`
 }
 
+// captureGraphModules partitions kernel activity lookups by the recorded
+// node binding. TableFull counts rejected bindings, not activity records.
+type captureGraphModules struct {
+	Matched   uint64 `json:"matched"`
+	Unbound   uint64 `json:"unbound"`
+	Missing   uint64 `json:"missing"`
+	TableFull uint64 `json:"table_full"`
+}
+
 // add accumulates o into j, for a capture merged from several processes.
 func (j *captureModuleJoin) add(o *captureModuleJoin) {
 	if o == nil {
@@ -60,6 +70,15 @@ func (j *captureModuleJoin) add(o *captureModuleJoin) {
 	j.Unstored += o.Unstored
 	j.Ambiguous += o.Ambiguous
 	j.Unreadable += o.Unreadable
+	if g := o.GraphModules; g != nil {
+		if j.GraphModules == nil {
+			j.GraphModules = new(captureGraphModules)
+		}
+		j.GraphModules.Matched += g.Matched
+		j.GraphModules.Unbound += g.Unbound
+		j.GraphModules.Missing += g.Missing
+		j.GraphModules.TableFull += g.TableFull
+	}
 	if r := o.Resolution; r != nil {
 		if j.Resolution == nil {
 			j.Resolution = new(captureModuleResolution)

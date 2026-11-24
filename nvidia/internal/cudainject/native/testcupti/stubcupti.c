@@ -1360,7 +1360,16 @@ void cudaprof_test_graph_modules(int mutate) {
 		resource.resourceDescriptor = &clone;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED, &resource);
 	}
-	if (mutate) {
+	if (mutate == 2000) {
+		CUDA_KERNEL_NODE_PARAMS_v1 params = {.func = (CUfunction)(uintptr_t)901};
+		cuGraphKernelNodeSetParams_params set = {(CUgraphNode)(uintptr_t)301, &params};
+		CUresult success = CUDA_SUCCESS;
+		CUpti_CallbackData call = {0};
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionParams = &set;
+		call.functionReturnValue = &success;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams, &call);
+	} else if (mutate) {
 		CUpti_CallbackData call = {0}; call.callbackSite = CUPTI_API_ENTER;
 		subscriber_cb(subscriber_data, mutate >= 1000 ? CUPTI_CB_DOMAIN_RUNTIME_API : CUPTI_CB_DOMAIN_DRIVER_API, (CUpti_CallbackId)(mutate % 1000), &call);
 	}

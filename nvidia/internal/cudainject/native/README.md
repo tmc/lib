@@ -538,6 +538,14 @@ before they were decoded (`overwritten`), records that found none
 (`exit_misses`). Misses are counted only while module capture
 (`CUDAPROF_MODULES=1`) arms the launch callbacks.
 
+The finalized `graph_modules` object counts replay kernel lookups with a
+known module (`matched`), a node entry without a module (`unbound`), or no
+node entry (`missing`). Clone bookkeeping does not contribute to these
+counts. `table_full` counts binding insertions refused at capacity, and
+counts insertions independently of the number of replays. This object is
+absent when module capture is off. The capture status retains it under
+`module_join.graph_modules`.
+
 Under lazy loading (`CUDA_MODULE_LOADING=LAZY`, the default) a module loads
 inside the first launch of any of its kernels, so only that kernel's handle
 is bound by the load; the runtime's own lookups raise no callback at all.

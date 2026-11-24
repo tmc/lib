@@ -99,8 +99,9 @@ type finalizedRecord struct {
 
 	// LaunchSlots is the launch-slot table's accounting, and Windows the
 	// number of window records the producer wrote.
-	LaunchSlots launchSlots `json:"launch_slots"`
-	Windows     uint64      `json:"windows"`
+	LaunchSlots  launchSlots          `json:"launch_slots"`
+	GraphModules *graphModuleCoverage `json:"graph_modules"`
+	Windows      uint64               `json:"windows"`
 
 	// ModuleResolution counts the handles the producer resolved through the
 	// driver after its tables missed them, and how each ended.
@@ -4061,6 +4062,40 @@ func TestGraphModuleIdentity(t *testing.T) {
 				if k.ModuleID != want {
 					t.Errorf("node %d module=%d, want %d", k.GraphNodeID, k.ModuleID, want)
 				}
+			}
+		})
+	}
+}
+
+type graphModuleCoverage struct {
+	Matched   uint64 `json:"matched"`
+	Unbound   uint64 `json:"unbound"`
+	Missing   uint64 `json:"missing"`
+	TableFull uint64 `json:"table_full"`
+}
+
+func TestGraphModuleCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		defines []string
+		mode    string
+		want    graphModuleCoverage
+	}{
+		{name: "matched", mode: "0", want: graphModuleCoverage{Matched: 6}},
+		{name: "full", defines: []string{"-DGRAPH_MODULE_SLOTS=2"}, mode: "0", want: graphModuleCoverage{Matched: 3, Missing: 3, TableFull: 1}},
+		{name: "unbound", mode: "2000", want: graphModuleCoverage{Matched: 3, Unbound: 3}},
+		{name: "cleared table", mode: "521", want: graphModuleCoverage{Missing: 6}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flags := append(slices.Clone(cuda13Build), tc.defines...)
+			bin := controlBinary(t, flags...)
+			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1"}, "graph-modules", tc.mode)
+			if !status.Exited() || status.ExitStatus() != 0 {
+				t.Fatalf("status = %v", status)
+			}
+			c := only(t, captures)
+			if c.finalized == nil || c.finalized.GraphModules == nil || *c.finalized.GraphModules != tc.want {
+				t.Fatalf("finalized = %+v, want graph accounting %+v", c.finalized, tc.want)
 			}
 		})
 	}
