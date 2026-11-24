@@ -5,12 +5,30 @@
 # and no GPU.
 #
 # Usage: build.sh DIR
+#
+# With BUILD_PRINT_ROOT set, build.sh prints the module root it resolved
+# and exits.
 
 set -eu
 
-dir=${1:?usage: build.sh DIR}
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../../.." && pwd) # the nvidia module
+
+# root is the nearest directory above this script whose go.mod declares
+# the nvidia module, however deep the script sits in the tree.
+root=$here
+until grep -qx 'module github.com/tmc/lib/nvidia' "$root/go.mod" 2>/dev/null; do
+	if [ "$root" = / ]; then
+		echo "build.sh: no go.mod for module github.com/tmc/lib/nvidia above $here" >&2
+		exit 2
+	fi
+	root=$(dirname "$root")
+done
+if [ -n "${BUILD_PRINT_ROOT:-}" ]; then
+	echo "$root"
+	exit 0
+fi
+
+dir=${1:?usage: build.sh DIR}
 if [ -e "$dir" ]; then
 	echo "build.sh: $dir exists; give a new directory" >&2
 	exit 2
