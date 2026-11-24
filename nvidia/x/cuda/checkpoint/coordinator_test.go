@@ -404,3 +404,326 @@ func TestCoordinatorLivenessControls(t *testing.T) {
 		t.Fatalf("liveness controls failed: %v", err)
 	}
 }
+
+type fakeQuiescer struct {
+	events      *[]string
+	quiesceErr  error
+	resumeErr   error
+	lastQCtx    context.Context
+	lastRCtx    context.Context
+	lastRCtxErr error
+}
+
+func (f *fakeQuiescer) Quiesce(ctx context.Context, pid int) error {
+	f.lastQCtx = ctx
+	if f.events != nil {
+		*f.events = append(*f.events, "Quiesce")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return f.quiesceErr
+}
+
+func (f *fakeQuiescer) Resume(ctx context.Context, pid int) error {
+	f.lastRCtx = ctx
+	if ctx != nil {
+		f.lastRCtxErr = ctx.Err()
+	}
+	if f.events != nil {
+		*f.events = append(*f.events, "Resume")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return f.resumeErr
+}
+
+type tracingDriver struct {
+	*fakeDriver
+	events *[]string
+}
+
+func (d *tracingDriver) Lock(ctx context.Context, pid int, timeout time.Duration) error {
+	*d.events = append(*d.events, "Lock")
+	return d.fakeDriver.Lock(ctx, pid, timeout)
+}
+
+func (d *tracingDriver) Checkpoint(ctx context.Context, pid int) error {
+	*d.events = append(*d.events, "Checkpoint")
+	return d.fakeDriver.Checkpoint(ctx, pid)
+}
+
+func (d *tracingDriver) Restore(ctx context.Context, pid int, remap []DeviceMap) error {
+	*d.events = append(*d.events, "Restore")
+	return d.fakeDriver.Restore(ctx, pid, remap)
+}
+
+func (d *tracingDriver) Unlock(ctx context.Context, pid int) error {
+	*d.events = append(*d.events, "Unlock")
+	return d.fakeDriver.Unlock(ctx, pid)
+}
+
+func (d *tracingDriver) State(ctx context.Context, pid int) (State, error) {
+	*d.events = append(*d.events, "State")
+	return d.fakeDriver.State(ctx, pid)
+}
+
+func (d *tracingDriver) RestoreThreadID(ctx context.Context, pid int) (int, error) {
+	*d.events = append(*d.events, "RestoreThreadID")
+	return d.fakeDriver.RestoreThreadID(ctx, pid)
+}
+
+func TestCoordinatorCheckpointQuiesceFailClosed(t *testing.T) {
+	var events []string
+	drv := &tracingDriver{fakeDriver: newFakeDriver(StateRunning), events: &events}
+	qErr := errors.New("cupti subscriber busy")
+	q := &fakeQuiescer{events: &events, quiesceErr: qErr}
+
+	coord, err := NewCoordinator(drv)
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+	res, err := coord.Checkpoint(context.Background(), 1234, func(context.Context, int, int) error {
+		t.Errorf("dump must not run when Quiesce fails")
+		return nil
+	}, CheckpointOptions{Quiescer: q})
+	if !errors.Is(err, qErr) {
+		t.Fatalf("Checkpoint error = %v, want wrapped %v", err, qErr)
+	}
+	if res.FinalState != StateRunning || drv.state != StateRunning {
+		t.Errorf("final state = %s (drv=%s), want running", res.FinalState, drv.state)
+	}
+	wantEvents := []string{"State", "Quiesce"}
+	if !slices.Equal(events, wantEvents) {
+		t.Errorf("events = %v, want %v (must fail closed before Lock)", events, wantEvents)
+	}
+}
+
+func TestCoordinatorCheckpointQuiesceOrderAndRollback(t *testing.T) {
+	t.Run("success_quiesces_before_lock_without_resume", func(t *testing.T) {
+		var events []string
+		drv := &tracingDriver{fakeDriver: newFakeDriver(StateRunning), events: &events}
+		q := &fakeQuiescer{events: &events}
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		res, err := coord.Checkpoint(context.Background(), 1234, func(context.Context, int, int) error {
+			events = append(events, "Dump")
+			return nil
+		}, CheckpointOptions{Quiescer: q})
+		if err != nil {
+			t.Fatalf("Checkpoint: %v", err)
+		}
+		if res.FinalState != StateCheckpointed {
+			t.Errorf("FinalState = %s, want checkpointed", res.FinalState)
+		}
+		wantEvents := []string{"State", "Quiesce", "Lock", "Checkpoint", "RestoreThreadID", "Dump"}
+		if !slices.Equal(events, wantEvents) {
+			t.Errorf("events = %v, want %v", events, wantEvents)
+		}
+		if _, hasDeadline := q.lastQCtx.Deadline(); !hasDeadline {
+			t.Errorf("Quiesce context missing default deadline")
+		}
+	})
+
+	t.Run("lock_fails_resumes_with_detached_ctx", func(t *testing.T) {
+		var events []string
+		drv := &tracingDriver{fakeDriver: newFakeDriver(StateRunning), events: &events}
+		lockErr := errors.New("lock timed out")
+		drv.lockErr = lockErr
+		q := &fakeQuiescer{events: &events}
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		res, err := coord.Checkpoint(context.Background(), 1234, func(context.Context, int, int) error { return nil }, CheckpointOptions{Quiescer: q})
+		if !errors.Is(err, lockErr) {
+			t.Fatalf("error = %v, want wrapped %v", err, lockErr)
+		}
+		if res.FinalState != StateRunning {
+			t.Errorf("FinalState = %s, want running", res.FinalState)
+		}
+		wantEvents := []string{"State", "Quiesce", "Lock", "Resume"}
+		if !slices.Equal(events, wantEvents) {
+			t.Errorf("events = %v, want %v", events, wantEvents)
+		}
+	})
+
+	t.Run("dump_fails_canceled_ctx_rolls_back_and_resumes_joining_errors", func(t *testing.T) {
+		var events []string
+		drv := &tracingDriver{fakeDriver: newFakeDriver(StateRunning), events: &events}
+		resumeErr := errors.New("resume socket closed")
+		q := &fakeQuiescer{events: &events, resumeErr: resumeErr}
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		dumpErr := errors.New("criu dump failed")
+		res, err := coord.Checkpoint(ctx, 1234, func(context.Context, int, int) error {
+			cancel()
+			return dumpErr
+		}, CheckpointOptions{Quiescer: q, QuiesceTimeout: 2 * time.Second})
+		if !errors.Is(err, dumpErr) || !errors.Is(err, resumeErr) {
+			t.Fatalf("error = %v, want both dumpErr and resumeErr joined", err)
+		}
+		if res.FinalState != StateRunning || drv.state != StateRunning {
+			t.Errorf("final state = %s (drv=%s), want running", res.FinalState, drv.state)
+		}
+		wantEvents := []string{"State", "Quiesce", "Lock", "Checkpoint", "RestoreThreadID", "Restore", "Unlock", "Resume"}
+		if !slices.Equal(events, wantEvents) {
+			t.Errorf("events = %v, want %v", events, wantEvents)
+		}
+		if q.lastRCtxErr != nil {
+			t.Errorf("rollback Resume received canceled ctx: %v", q.lastRCtxErr)
+		}
+	})
+
+	t.Run("rollback_fails_does_not_resume", func(t *testing.T) {
+		var events []string
+		drv := &tracingDriver{fakeDriver: newFakeDriver(StateRunning), events: &events}
+		drv.restoreErr = errors.New("restore rollback failed")
+		q := &fakeQuiescer{events: &events}
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		res, err := coord.Checkpoint(context.Background(), 1234, func(context.Context, int, int) error {
+			return errors.New("dump failed")
+		}, CheckpointOptions{Quiescer: q})
+		if err == nil {
+			t.Fatalf("expected error")
+		}
+		if res.FinalState != StateCheckpointed {
+			t.Errorf("FinalState = %s, want checkpointed", res.FinalState)
+		}
+		if slices.Contains(events, "Resume") {
+			t.Errorf("Resume must not run when rollback left process in %s: events=%v", res.FinalState, events)
+		}
+	})
+}
+
+func TestCoordinatorRestoreQuiesceResume(t *testing.T) {
+	t.Run("resume_runs_after_unlock", func(t *testing.T) {
+		var events []string
+		drv := &tracingDriver{fakeDriver: newFakeDriver(StateCheckpointed), events: &events}
+		q := &fakeQuiescer{events: &events}
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		res, err := coord.Restore(context.Background(), 4321, nil, RestoreOptions{Quiescer: q})
+		if err != nil {
+			t.Fatalf("Restore: %v", err)
+		}
+		if res.FinalState != StateRunning {
+			t.Errorf("FinalState = %s, want running", res.FinalState)
+		}
+		wantEvents := []string{"State", "Restore", "Unlock", "Resume"}
+		if !slices.Equal(events, wantEvents) {
+			t.Errorf("events = %v, want %v", events, wantEvents)
+		}
+		if _, hasDeadline := q.lastRCtx.Deadline(); !hasDeadline {
+			t.Errorf("Resume context missing default deadline")
+		}
+	})
+
+	t.Run("unlock_fails_skips_resume", func(t *testing.T) {
+		var events []string
+		drv := &tracingDriver{fakeDriver: newFakeDriver(StateCheckpointed), events: &events}
+		drv.unlockErr = errors.New("unlock failed")
+		q := &fakeQuiescer{events: &events}
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		_, err = coord.Restore(context.Background(), 4321, nil, RestoreOptions{Quiescer: q})
+		if err == nil {
+			t.Fatalf("expected error")
+		}
+		if slices.Contains(events, "Resume") {
+			t.Errorf("Resume must not run when Unlock fails: events=%v", events)
+		}
+	})
+
+	t.Run("resume_error_returned_with_running_state", func(t *testing.T) {
+		var events []string
+		drv := &tracingDriver{fakeDriver: newFakeDriver(StateCheckpointed), events: &events}
+		resumeErr := errors.New("cupti restart failed")
+		q := &fakeQuiescer{events: &events, resumeErr: resumeErr}
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		res, err := coord.Restore(context.Background(), 4321, nil, RestoreOptions{Quiescer: q, ResumeTimeout: time.Second})
+		if !errors.Is(err, resumeErr) {
+			t.Fatalf("Restore error = %v, want wrapped %v", err, resumeErr)
+		}
+		if res.FinalState != StateRunning {
+			t.Errorf("FinalState = %s, want running", res.FinalState)
+		}
+	})
+
+	t.Run("negative_timeouts_rejected", func(t *testing.T) {
+		drv := newFakeDriver(StateRunning)
+		coord, err := NewCoordinator(drv)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		if _, err := coord.Checkpoint(context.Background(), 123, func(context.Context, int, int) error { return nil }, CheckpointOptions{QuiesceTimeout: -time.Second}); err == nil {
+			t.Errorf("negative QuiesceTimeout: expected error")
+		}
+		if _, err := coord.Restore(context.Background(), 123, nil, RestoreOptions{ResumeTimeout: -time.Second}); err == nil {
+			t.Errorf("negative ResumeTimeout: expected error")
+		}
+	})
+}
+
+func TestCoordinatorQuiesceLivenessControls(t *testing.T) {
+	ctx := context.Background()
+
+	// Planted: Quiesce fails -> Lock must NOT be called.
+	plantedDrv := newFakeDriver(StateRunning)
+	plantedCoord, err := NewCoordinator(plantedDrv)
+	if err != nil {
+		t.Fatalf("NewCoordinator(planted): %v", err)
+	}
+	_, plantedErr := plantedCoord.Checkpoint(ctx, 200, func(context.Context, int, int) error { return nil }, CheckpointOptions{
+		Quiescer: &fakeQuiescer{quiesceErr: errors.New("planted quiesce failure")},
+	})
+	plantedReported := 0
+	if plantedErr != nil && !slices.Contains(plantedDrv.calls, "Lock") {
+		plantedReported = 1
+	}
+
+	// Adjacent: Quiesce succeeds -> Lock MUST be called and Checkpoint completes.
+	adjDrv := newFakeDriver(StateRunning)
+	adjCoord, err := NewCoordinator(adjDrv)
+	if err != nil {
+		t.Fatalf("NewCoordinator(adjacent): %v", err)
+	}
+	adjRes, adjErr := adjCoord.Checkpoint(ctx, 201, func(context.Context, int, int) error { return nil }, CheckpointOptions{
+		Quiescer: &fakeQuiescer{},
+	})
+	adjReported := 0
+	if adjErr != nil || adjRes.FinalState != StateCheckpointed || !slices.Contains(adjDrv.calls, "Lock") {
+		adjReported = 1
+	}
+
+	if err := cudatest.Assert(
+		cudatest.Planted{
+			Site:     "Coordinator.Checkpoint fails closed before Lock when Quiesce fails",
+			Reported: plantedReported,
+			Ran:      true,
+		},
+		cudatest.Adjacent{
+			Site:     "Coordinator.Checkpoint proceeds to Lock when Quiesce succeeds",
+			Reported: adjReported,
+			Ran:      true,
+		},
+	); err != nil {
+		t.Fatalf("quiesce liveness controls failed: %v", err)
+	}
+}

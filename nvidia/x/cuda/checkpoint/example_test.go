@@ -137,3 +137,43 @@ func ExampleCoordinator_Checkpoint() {
 	// Output:
 	// pid=5678 restoreTID=4242 state=checkpointed
 }
+
+type exampleQuiescer struct{}
+
+func (exampleQuiescer) Quiesce(_ context.Context, pid int) error {
+	fmt.Printf("quiesce pid=%d\n", pid)
+	return nil
+}
+
+func (exampleQuiescer) Resume(_ context.Context, pid int) error {
+	fmt.Printf("resume pid=%d\n", pid)
+	return nil
+}
+
+func ExampleQuiescer() {
+	drv := &exampleDriver{state: checkpoint.StateRunning}
+	coord, err := checkpoint.NewCoordinator(drv)
+	if err != nil {
+		panic(err)
+	}
+	var q exampleQuiescer
+	if _, err := coord.Checkpoint(context.Background(), 9001, func(ctx context.Context, pid, restoreTID int) error {
+		fmt.Printf("dump pid=%d\n", pid)
+		return nil
+	}, checkpoint.CheckpointOptions{
+		Quiescer:       q,
+		QuiesceTimeout: 5 * time.Second,
+	}); err != nil {
+		panic(err)
+	}
+	if _, err := coord.Restore(context.Background(), 9001, nil, checkpoint.RestoreOptions{
+		Quiescer:      q,
+		ResumeTimeout: 5 * time.Second,
+	}); err != nil {
+		panic(err)
+	}
+	// Output:
+	// quiesce pid=9001
+	// dump pid=9001
+	// resume pid=9001
+}

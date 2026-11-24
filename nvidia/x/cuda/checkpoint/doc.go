@@ -3,11 +3,13 @@
 //
 // Checkpointing a CUDA process separates GPU state management from CPU
 // process-tree capture (such as CRIU). [Coordinator] drives the driver
-// lifecycle — locking CUDA API calls, checkpointing GPU memory into host
-// memory, invoking a caller-supplied dump hook while the process is quiescent,
-// and later restoring GPU memory (optionally remapping GPU UUIDs) and
-// unlocking execution — with deterministic rollback if an intermediate step
-// fails.
+// lifecycle — optionally quiescing in-process instrumentation via [Quiescer]
+// (for example over a Unix domain socket with [SocketQuiescer]), locking CUDA
+// API calls, checkpointing GPU memory into host memory, invoking a
+// caller-supplied dump hook while the process is quiescent, and later restoring
+// GPU memory (optionally remapping GPU UUIDs), unlocking execution, and
+// resuming instrumentation — with deterministic rollback if an intermediate
+// step fails.
 //
 // Two facts are kept apart throughout:
 //

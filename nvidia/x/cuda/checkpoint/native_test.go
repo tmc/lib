@@ -191,3 +191,37 @@ int main(void) {
 		t.Fatalf("worker sentinel verification failed after restore: %v", err)
 	}
 }
+
+// TestClientNativeCheckpointCUPTIQuiesce is the env-gated native qualification
+// skeleton comparing checkpoint behavior on a CUDA process with an active CUPTI
+// subscriber (negative control: driver lock/checkpoint expected to reject active
+// profiling) versus one quiesced before Lock and resumed after Unlock via
+// [SocketQuiescer] (positive control: checkpoint+restore preserves device memory
+// sentinel and resumes profiling cleanly).
+//
+// Never run on a GPU without user authorization and gpu-lock.
+func TestClientNativeCheckpointCUPTIQuiesce(t *testing.T) {
+	if err := requireNativeGate(os.Getenv); err != nil {
+		if errors.Is(err, cuda.ErrHardwarePending) {
+			t.Skip(err.Error())
+		}
+		t.Fatal(err)
+	}
+
+	nvcc, ver := cudatest.NVCC(t)
+	t.Logf("provenance: nvcc=%s version=%s nativeBuild=%v", nvcc, ver, nativeBuild)
+
+	t.Run("active_cupti_negative", func(t *testing.T) {
+		t.Skipf("native CUPTI negative-control child harness not yet authorized for GPU execution: %v", cuda.ErrHardwarePending)
+	})
+
+	t.Run("quiesced_cupti_positive", func(t *testing.T) {
+		// Expected flow once authorized on GPU host:
+		//   1. Launch instrumented CUDA child listening on a Unix quiesce socket.
+		//   2. Construct q, err := NewSocketQuiescer(sockPath).
+		//   3. Run coord.Checkpoint(ctx, pid, dump, CheckpointOptions{Quiescer: q}).
+		//   4. Run coord.Restore(ctx, pid, nil, RestoreOptions{Quiescer: q}).
+		//   5. Verify device memory sentinel and post-resume CUPTI activity records.
+		t.Skipf("native CUPTI quiesced-control child harness not yet authorized for GPU execution: %v", cuda.ErrHardwarePending)
+	})
+}

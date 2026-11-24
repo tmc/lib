@@ -22,7 +22,9 @@ type RestoreFunc func(ctx context.Context, pid int) error
 
 // CheckpointOptions configures [Coordinator.Checkpoint].
 type CheckpointOptions struct {
-	LockTimeout time.Duration // 0 means no driver lock timeout
+	LockTimeout    time.Duration // 0 means no driver lock timeout
+	Quiescer       Quiescer      // optional pre-lock instrumentation quiescer
+	QuiesceTimeout time.Duration // timeout for Quiesce/Resume; 0 uses DefaultQuiesceTimeout
 }
 
 // CheckpointResult reports the outcome of [Coordinator.Checkpoint].
@@ -34,7 +36,9 @@ type CheckpointResult struct {
 
 // RestoreOptions configures [Coordinator.Restore].
 type RestoreOptions struct {
-	DeviceMaps []DeviceMap // optional GPU UUID remapping
+	DeviceMaps    []DeviceMap   // optional GPU UUID remapping
+	Quiescer      Quiescer      // optional post-unlock instrumentation resumer
+	ResumeTimeout time.Duration // timeout for Resume; 0 uses DefaultQuiesceTimeout
 }
 
 // RestoreResult reports the outcome of [Coordinator.Restore].
@@ -60,12 +64,15 @@ func NewCoordinator(drv Driver) (*Coordinator, error) {
 	return &Coordinator{drv: drv}, nil
 }
 
-// Checkpoint locks pid, checkpoints its GPU memory, queries its restore thread
-// ID, and invokes dump. If Checkpoint, RestoreThreadID, or dump fails after
-// the process has been locked or checkpointed, Checkpoint attempts deterministic
-// rollback (Restore if checkpointed, then Unlock) using a detached context so
-// a live process is not left stranded, and joins any rollback error into the
-// returned error.
+// Checkpoint optionally quiesces in-process instrumentation via opts.Quiescer,
+// locks pid, checkpoints its GPU memory, queries its restore thread ID, and
+// invokes dump. If Quiesce fails, Checkpoint fails closed without calling
+// [Driver.Lock]. If Lock, Checkpoint, RestoreThreadID, or dump fails after
+// quiescing, locking, or checkpointing, Checkpoint attempts deterministic
+// rollback (Restore if checkpointed, Unlock if locked, and Resume if the
+// process returns to [StateRunning]) using a detached context so a live
+// process is not left stranded, and joins any rollback error into the returned
+// error.
 func (c *Coordinator) Checkpoint(ctx context.Context, pid int, dump DumpFunc, opts CheckpointOptions) (CheckpointResult, error) {
 	if c == nil || c.drv == nil {
 		return CheckpointResult{}, errors.New("checkpoint: uninitialized coordinator")
@@ -79,6 +86,9 @@ func (c *Coordinator) Checkpoint(ctx context.Context, pid int, dump DumpFunc, op
 	if _, err := encodeLockTimeout(opts.LockTimeout); err != nil {
 		return CheckpointResult{}, fmt.Errorf("checkpoint: %w", err)
 	}
+	if opts.QuiesceTimeout < 0 {
+		return CheckpointResult{}, fmt.Errorf("checkpoint: negative quiesce timeout %s", opts.QuiesceTimeout)
+	}
 	if err := checkContext(ctx, "coordinator checkpoint"); err != nil {
 		return CheckpointResult{}, err
 	}
@@ -91,32 +101,60 @@ func (c *Coordinator) Checkpoint(ctx context.Context, pid int, dump DumpFunc, op
 		return CheckpointResult{PID: pid, FinalState: state}, fmt.Errorf("checkpoint pid %d: state is %s, want running", pid, state)
 	}
 
+	if opts.Quiescer != nil {
+		qCtx, cancel := withQuiesceTimeout(ctx, opts.QuiesceTimeout)
+		err := opts.Quiescer.Quiesce(qCtx, pid)
+		cancel()
+		if err != nil {
+			return CheckpointResult{PID: pid, FinalState: state}, fmt.Errorf("checkpoint pid %d: quiesce: %w", pid, err)
+		}
+	}
+
 	if err := c.drv.Lock(ctx, pid, opts.LockTimeout); err != nil {
-		return CheckpointResult{PID: pid, FinalState: state}, fmt.Errorf("checkpoint pid %d: lock: %w", pid, err)
+		resumeErr := resumeDetached(ctx, opts.Quiescer, pid, opts.QuiesceTimeout)
+		return CheckpointResult{PID: pid, FinalState: state}, errors.Join(
+			fmt.Errorf("checkpoint pid %d: lock: %w", pid, err),
+			resumeErr,
+		)
 	}
 
 	if err := c.drv.Checkpoint(ctx, pid); err != nil {
 		finalState, rbErr := c.rollback(ctx, pid, false)
+		var resumeErr error
+		if finalState == StateRunning {
+			resumeErr = resumeDetached(ctx, opts.Quiescer, pid, opts.QuiesceTimeout)
+		}
 		return CheckpointResult{PID: pid, FinalState: finalState}, errors.Join(
 			fmt.Errorf("checkpoint pid %d: checkpoint: %w", pid, err),
 			rbErr,
+			resumeErr,
 		)
 	}
 
 	restoreTID, err := c.drv.RestoreThreadID(ctx, pid)
 	if err != nil {
 		finalState, rbErr := c.rollback(ctx, pid, true)
+		var resumeErr error
+		if finalState == StateRunning {
+			resumeErr = resumeDetached(ctx, opts.Quiescer, pid, opts.QuiesceTimeout)
+		}
 		return CheckpointResult{PID: pid, FinalState: finalState}, errors.Join(
 			fmt.Errorf("checkpoint pid %d: restore thread id: %w", pid, err),
 			rbErr,
+			resumeErr,
 		)
 	}
 
 	if err := dump(ctx, pid, restoreTID); err != nil {
 		finalState, rbErr := c.rollback(ctx, pid, true)
+		var resumeErr error
+		if finalState == StateRunning {
+			resumeErr = resumeDetached(ctx, opts.Quiescer, pid, opts.QuiesceTimeout)
+		}
 		return CheckpointResult{PID: pid, RestoreTID: restoreTID, FinalState: finalState}, errors.Join(
 			fmt.Errorf("checkpoint pid %d: dump: %w", pid, err),
 			rbErr,
+			resumeErr,
 		)
 	}
 
@@ -128,7 +166,9 @@ func (c *Coordinator) Checkpoint(ctx context.Context, pid int, dump DumpFunc, op
 }
 
 // Restore optionally invokes preRestore, verifies pid is in [StateCheckpointed],
-// restores GPU memory (applying opts.DeviceMaps if non-empty), and unlocks pid.
+// restores GPU memory (applying opts.DeviceMaps if non-empty), unlocks pid, and
+// optionally resumes in-process instrumentation via opts.Quiescer after
+// [Driver.Unlock] succeeds.
 func (c *Coordinator) Restore(ctx context.Context, pid int, preRestore RestoreFunc, opts RestoreOptions) (RestoreResult, error) {
 	if c == nil || c.drv == nil {
 		return RestoreResult{}, errors.New("checkpoint: uninitialized coordinator")
@@ -138,6 +178,9 @@ func (c *Coordinator) Restore(ctx context.Context, pid int, preRestore RestoreFu
 	}
 	if err := validateDeviceMaps(opts.DeviceMaps); err != nil {
 		return RestoreResult{}, fmt.Errorf("restore: %w", err)
+	}
+	if opts.ResumeTimeout < 0 {
+		return RestoreResult{}, fmt.Errorf("restore: negative resume timeout %s", opts.ResumeTimeout)
 	}
 	if err := checkContext(ctx, "coordinator restore"); err != nil {
 		return RestoreResult{}, err
@@ -163,6 +206,15 @@ func (c *Coordinator) Restore(ctx context.Context, pid int, preRestore RestoreFu
 
 	if err := c.drv.Unlock(ctx, pid); err != nil {
 		return RestoreResult{PID: pid, FinalState: StateLocked}, fmt.Errorf("restore pid %d: unlock: %w", pid, err)
+	}
+
+	if opts.Quiescer != nil {
+		rCtx, cancel := withQuiesceTimeout(ctx, opts.ResumeTimeout)
+		err := opts.Quiescer.Resume(rCtx, pid)
+		cancel()
+		if err != nil {
+			return RestoreResult{PID: pid, FinalState: StateRunning}, fmt.Errorf("restore pid %d: resume: %w", pid, err)
+		}
 	}
 
 	return RestoreResult{
