@@ -152,6 +152,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/iket/ring](obs/iket/ring/) | Package ring decodes device-side in-kernel %globaltimer event ring buffers. |
 | [obs/racedet](obs/racedet/) | Package racedet reports shared memory data races in CUDA kernels in one form, whichever engine found them. |
 | [obs/sanpatch](obs/sanpatch/) | Package sanpatch provides an in-process CUDA Compute Sanitizer device-patching oracle built on the Compute Sanitizer public API. |
+| [obs/straggler](obs/straggler/) | Package straggler detects slow and intermittent GPU stragglers across single and multi-node clusters without PyTorch or cgo. |
 | [obs/telemetry](obs/telemetry/) | Package telemetry provides GPU fleet telemetry, NVML/DCGM/nvidia-smi readers, XID error catalogs and log parsers, and Nsight Compute/Systems importers. |
 | [obs/tracedb](obs/tracedb/) | Package tracedb defines a zero-dependency interface, schema, and read-only SQL policy for storing and querying GPU traces and telemetry-review sessions in ClickHouse-compatible engines such as chDB. |
 | [obs/tracedb/chdbengine](obs/tracedb/chdbengine/) | Package chdbengine provides an isolated, zero-cgo purego adapter for libchdb (in-process ClickHouse) with pinned SHA-256 library verification, dedicated restricted ClickHouse RBAC user isolation (`tracedb_ro`), ClickHouse C++ AST classification, and a hard CUDA process isolation guard. |

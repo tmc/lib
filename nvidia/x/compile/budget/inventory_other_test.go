@@ -1040,8 +1040,9 @@ var miscSites = map[string]site{
 	"nvidia/x/nn/moe/mxfp8gemm/gemm.go":                 {n: 1, skip: "not built by any non-test code path: GroupedGEMM.Source has no caller outside mxfp8gemm's tests, which check its budget against their own census (x/nn/moe/mxfp8gemm/testdata/census, nvcc 13.0.88)"},
 	"nvidia/x/fabric/ncclx/internal/ginprobe/kernel.go": {n: 1, skip: "test-only: internal/ginprobe is imported only by nccldev/gin_native_test.go, which compiles and links it against NCCL's nccldev.h"},
 
-	"nvidia/x/fabric/nvl72/fanout.cu":    {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
-	"nvidia/x/fabric/ncclx/allreduce.go": {n: 4, units: []string{"rankgroup/allreduce"}},
+	"nvidia/x/fabric/nvl72/fanout.cu":         {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
+	"nvidia/x/fabric/ncclx/allreduce.go":      {n: 4, units: []string{"rankgroup/allreduce"}},
+	"nvidia/x/obs/straggler/stream_kernel.go": {n: 1, gap: "newly added streaming vector-add kernel (straggler_stream_add); pending census_gen.sh run on an nvcc host"},
 
 	"nvidia/x/cmd/cudalspmcp/doc.go":            {n: 2, skip: "not a kernel: in doc comments, not compiled"},
 	"nvidia/x/cmd/cudalspmcp/frontend.go":       {n: 3, skip: "not a kernel: in strings matching CUDA entry qualifiers, not compiled"},

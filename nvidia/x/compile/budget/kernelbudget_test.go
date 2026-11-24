@@ -218,6 +218,7 @@ func kernelFile(name string) bool {
 var gapKernels = map[string]int{
 	"nvidia/x/fabric": 1,
 	"nvidia/x/nn":     11,
+	"nvidia/x/obs":    1,
 	"nvidia/x/tile":   2,
 }
 
