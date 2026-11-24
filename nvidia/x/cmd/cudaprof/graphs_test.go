@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -243,10 +244,163 @@ func TestGraphsFlagErrors(t *testing.T) {
 		{"-per-process", "-rank", "TP0", pprofPath},
 		{"-window", "4000000:2000000", pprofPath},
 		{"-top", "-1", pprofPath},
+		{"-loop-range", "5:15:3", pprofPath},
+		{"-visit-anchor", "[", pprofPath},
+		{"-visit-anchor", "rmsnorm", "-loop-range", "5:5:3", pprofPath},
+		{"-visit-anchor", "rmsnorm", "-loop-range", "5:15:0", pprofPath},
+		{"-visit-anchor", "rmsnorm", "-loop-range", "bad", pprofPath},
 	}
 	for _, args := range cases {
 		if err := runGraphsCommand(args, &bytes.Buffer{}); err == nil {
 			t.Errorf("runGraphsCommand(%q) succeeded, want error", args)
+		}
+	}
+}
+
+// looped3xGraphCapture builds a single-rank .pprof capture with 2 replays of a
+// 40-visit looped 3x CUDA graph (5:15:3: prefix 0..4, layers 5..14 x 3 passes,
+// suffix 15..19), where Pass 2 is 1.25x faster than Pass 1 and Pass 3 is 1.333x faster.
+func looped3xGraphCapture(t *testing.T) string {
+	t.Helper()
+	const pid = 40
+	b := newProcessJournalBuilder(pid, 1)
+
+	for r := 0; r < 2; r++ {
+		corr := uint32(50 + r)
+		ts := uint64(1_000_000 + r*10_000_000)
+		b.append(wire.KindAPI, map[string]any{
+			"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuGraphLaunch),
+			"process_id": pid, "thread_id": 1, "correlation": corr, "start": ts, "end": ts + 2_000,
+		})
+		ts += 10_000
+		nodeID := uint64(1)
+		emit := func(name string, dur uint64) {
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": name,
+				"start": ts, "end": ts + dur, "device": 0, "stream": 7, "correlation": corr,
+				"graph_id": 42, "graph_node_id": nodeID,
+			})
+			nodeID++
+			ts += dur
+		}
+		for v := 0; v < 40; v++ {
+			var d0, d1, d2 uint64
+			switch {
+			case v < 5:
+				d0, d1, d2 = 20_000, 50_000, 30_000 // 100us/visit
+			case v < 15:
+				d0, d1, d2 = 20_000, 60_000, 40_000 // 120us/visit (Pass 1)
+			case v < 25:
+				d0, d1, d2 = 16_000, 48_000, 32_000 // 96us/visit (Pass 2, 1.25x)
+			case v < 35:
+				d0, d1, d2 = 15_000, 45_000, 30_000 // 90us/visit (Pass 3, 1.333x)
+			default:
+				d0, d1, d2 = 20_000, 50_000, 30_000 // 100us/visit
+			}
+			emit("fused_add_rmsnorm", d0)
+			emit("flash_attn_decode", d1)
+			emit("swiglu_mlp", d2)
+		}
+	}
+
+	files := map[string][]byte{
+		"capture.journal": b.finalize(),
+	}
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 1, "empty": 0,
+		"generations": []map[string]any{{
+			"process": pid, "generation": 1, "role": "target", "command": "sglang::scheduler_TP0",
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		}},
+	}
+	cap := testCapture(files, status)
+
+	path := filepath.Join(t.TempDir(), "looped3x.pprof")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestGraphsCLILooped3xPasses(t *testing.T) {
+	pprofPath := looped3xGraphCapture(t)
+
+	// 1. JSON output with -visit-anchor and -loop-range 5:15:3.
+	var buf bytes.Buffer
+	if err := runGraphsCommand([]string{"-visit-anchor", `^fused_add_rmsnorm$`, "-loop-range", "5:15:3", "-json", pprofPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand json: %v", err)
+	}
+	var got GraphReport
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, buf.String())
+	}
+	if got.VisitAnchor != `^fused_add_rmsnorm$` || got.LoopRange != "5:15:3" {
+		t.Fatalf("report headers = (%q, %q)", got.VisitAnchor, got.LoopRange)
+	}
+	if len(got.Ranks) != 1 || len(got.Ranks[0].Graphs) != 1 {
+		t.Fatalf("unexpected ranks/graphs: %+v", got.Ranks)
+	}
+	lp := got.Ranks[0].Graphs[0].LoopPasses
+	if lp == nil {
+		t.Fatalf("LoopPasses = nil")
+	}
+	if lp.MatchedReplays != 2 || lp.CompleteReplays != 2 || lp.MinVisits != 40 || lp.MaxVisits != 40 {
+		t.Fatalf("LoopPasses summary = %+v", lp)
+	}
+	if len(lp.Sections) != 5 {
+		t.Fatalf("len(Sections) = %d, want 5", len(lp.Sections))
+	}
+	if lp.Sections[0].Name != "Prefix" || lp.Sections[0].MeanReplayNanos != 500_000 || lp.Sections[0].Launches != 30 {
+		t.Errorf("Prefix = %+v", lp.Sections[0])
+	}
+	if lp.Sections[1].Name != "Pass 1" || lp.Sections[1].MeanReplayNanos != 1_200_000 || lp.Sections[1].Launches != 60 {
+		t.Errorf("Pass 1 = %+v", lp.Sections[1])
+	}
+	if lp.Sections[2].Name != "Pass 2" || lp.Sections[2].MeanReplayNanos != 960_000 || math.Abs(lp.Sections[2].SpeedupVsPass1-1.25) > 1e-6 {
+		t.Errorf("Pass 2 = %+v", lp.Sections[2])
+	}
+	if lp.Sections[3].Name != "Pass 3" || lp.Sections[3].MeanReplayNanos != 900_000 || math.Abs(lp.Sections[3].SpeedupVsPass1-4.0/3.0) > 1e-6 {
+		t.Errorf("Pass 3 = %+v", lp.Sections[3])
+	}
+	if lp.Sections[4].Name != "Suffix" || lp.Sections[4].MeanReplayNanos != 500_000 || lp.Sections[4].Launches != 30 {
+		t.Errorf("Suffix = %+v", lp.Sections[4])
+	}
+	if len(lp.PassComparisons) != 2 || lp.PassComparisons[0].Label != "Pass 2 vs Pass 1" || lp.PassComparisons[1].Label != "Pass 3 vs Pass 1" {
+		t.Errorf("PassComparisons = %+v", lp.PassComparisons)
+	}
+
+	// 2. Text output.
+	buf.Reset()
+	if err := runGraphsCommand([]string{"-visit-anchor", `^fused_add_rmsnorm$`, "-loop-range", "5:15:3", pprofPath}, &buf); err != nil {
+		t.Fatalf("runGraphsCommand text: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		`loop slicing: anchor "^fused_add_rmsnorm$", range 5:15:3`,
+		"40 visits/replay, 2/2 complete replay(s)",
+		"Prefix",
+		"Pass 1",
+		"Pass 2",
+		"Pass 3",
+		"Suffix",
+		"1.25x (-20.0%)",
+		"1.33x (-25.0%)",
+		"Pass 2 vs Pass 1",
+		"Pass 3 vs Pass 1",
+		"per-layer pass breakdown (mean ns/replay):",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
 		}
 	}
 }

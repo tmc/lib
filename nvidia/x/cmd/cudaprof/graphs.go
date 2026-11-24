@@ -15,7 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const graphsUsage = "usage: cudaprof graphs [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const graphsUsage = "usage: cudaprof graphs [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-visit-anchor RE [-loop-range START:END:PASSES]] [-top N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
 
 // GraphReport is the output of "cudaprof graphs".
 type GraphReport struct {
@@ -23,6 +23,8 @@ type GraphReport struct {
 	Window      string                    `json:"window,omitempty"`
 	WindowNanos int64                     `json:"window_nanos,omitempty"`
 	WindowCount int                       `json:"window_count,omitempty"`
+	VisitAnchor string                    `json:"visit_anchor,omitempty"`
+	LoopRange   string                    `json:"loop_range,omitempty"`
 	Ranks       []timeline.GraphBreakdown `json:"ranks"`
 }
 
@@ -32,13 +34,15 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		return fmt.Errorf("graphs: %w", err)
 	}
 	var (
-		wf           windowFlags
-		sel          rankSelector
-		perProcess   bool
-		top          int
-		jsonOut      bool
-		maxRecords   int64
-		journalBytes int64
+		wf              windowFlags
+		sel             rankSelector
+		perProcess      bool
+		top             int
+		visitAnchorSpec string
+		loopRangeSpec   string
+		jsonOut         bool
+		maxRecords      int64
+		journalBytes    int64
 	)
 	fs := flag.NewFlagSet("graphs", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -46,6 +50,8 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	sel.register(fs)
 	fs.BoolVar(&perProcess, "per-process", false, "report each process generation with device activity as its own rank")
 	fs.IntVar(&top, "top", 15, "maximum number of top interior kernels and NVTX/op groups to show per graph (0 for all)")
+	fs.StringVar(&visitAnchorSpec, "visit-anchor", "", "regular expression matching the first kernel of each layer visit inside a graph replay")
+	fs.StringVar(&loopRangeSpec, "loop-range", "", "looped layer range START:END:PASSES (e.g. 5:15:3 for layers [5,15) repeated 3 times; requires -visit-anchor)")
 	fs.BoolVar(&jsonOut, "json", false, "write the report as JSON")
 	fs.Int64Var(&maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
@@ -64,6 +70,28 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 	}
 	if top < 0 {
 		return fmt.Errorf("graphs: invalid -top %d", top)
+	}
+
+	var (
+		visitAnchor *regexp.Regexp
+		loopRange   *timeline.LoopRange
+	)
+	if loopRangeSpec != "" && visitAnchorSpec == "" {
+		return errors.New("graphs: -loop-range requires -visit-anchor")
+	}
+	if visitAnchorSpec != "" {
+		re, err := regexp.Compile(visitAnchorSpec)
+		if err != nil {
+			return fmt.Errorf("graphs: -visit-anchor: %w", err)
+		}
+		visitAnchor = re
+	}
+	if loopRangeSpec != "" {
+		lr, err := timeline.ParseLoopRange(loopRangeSpec)
+		if err != nil {
+			return fmt.Errorf("graphs: -loop-range: %w", err)
+		}
+		loopRange = &lr
 	}
 
 	set := map[string]bool{}
@@ -116,6 +144,8 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		Keep:         keep,
 		WindowNanos:  windowNanos,
 		Top:          top,
+		VisitAnchor:  visitAnchor,
+		LoopRange:    loopRange,
 		MaxRecords:   decMaxRecords,
 		JournalBytes: decJournalBytes,
 	}
@@ -130,6 +160,8 @@ func runGraphsCommand(rawArgs []string, stdout io.Writer) error {
 		Window:      windowLabel,
 		WindowNanos: windowNanos,
 		WindowCount: windowCount,
+		VisitAnchor: visitAnchorSpec,
+		LoopRange:   loopRangeSpec,
 		Ranks:       ranks,
 	}
 
@@ -208,6 +240,13 @@ func writeGraphReport(w io.Writer, r GraphReport) error {
 	if r.Window != "" {
 		fmt.Fprintf(w, "window %s: %d occurrence(s) covering %s (%d ns)\n", r.Window, r.WindowCount, formatNanosDuration(r.WindowNanos), r.WindowNanos)
 	}
+	if r.VisitAnchor != "" {
+		if r.LoopRange != "" {
+			fmt.Fprintf(w, "loop slicing: anchor %q, range %s\n", r.VisitAnchor, r.LoopRange)
+		} else {
+			fmt.Fprintf(w, "visit slicing: anchor %q\n", r.VisitAnchor)
+		}
+	}
 	for _, rk := range r.Ranks {
 		fmt.Fprintln(w)
 		header := "rank"
@@ -245,6 +284,9 @@ func writeGraphReport(w io.Writer, r GraphReport) error {
 			if g.ReplayNVTXPath != "" && g.AttributionStatus == timeline.GraphAttributionCaptureOutsideWindow {
 				fmt.Fprintf(w, "    replay NVTX: %s\n", g.ReplayNVTXPath)
 			}
+			if g.LoopPasses != nil {
+				writeGraphLoopPasses(w, g.LoopPasses)
+			}
 			if len(g.TopNVTXGroups) > 0 {
 				fmt.Fprintf(w, "    top NVTX/op groups (showing %d):\n", len(g.TopNVTXGroups))
 				tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
@@ -272,4 +314,105 @@ func writeGraphReport(w io.Writer, r GraphReport) error {
 		}
 	}
 	return nil
+}
+
+func writeGraphLoopPasses(w io.Writer, lp *timeline.GraphLoopPassBreakdown) {
+	visitsLabel := fmt.Sprintf("%d visits/replay", lp.MinVisits)
+	if lp.MinVisits != lp.MaxVisits {
+		visitsLabel = fmt.Sprintf("%d..%d visits/replay", lp.MinVisits, lp.MaxVisits)
+	}
+	if lp.LoopRange != nil {
+		fmt.Fprintf(w, "    looped passes (range %s, %s, %d/%d complete replay(s)):\n",
+			lp.LoopRange.String(), visitsLabel, lp.CompleteReplays, lp.MatchedReplays)
+	} else {
+		fmt.Fprintf(w, "    anchor visits (%s, %d matched replay(s)):\n", visitsLabel, lp.MatchedReplays)
+	}
+	if lp.PreAnchorLaunches > 0 {
+		fmt.Fprintf(w, "    pre-anchor kernels: %d launch(es), %s (%d ns)\n",
+			lp.PreAnchorLaunches, formatNanosDuration(lp.PreAnchorNanos), lp.PreAnchorNanos)
+	}
+	if len(lp.Sections) > 0 {
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+		fmt.Fprintln(tw, "      SECTION\tLAYERS\tVISITS\tLAUNCHES\tGPU%\tTOTAL_NS\tMEAN_REPLAY_NS\t  VS_PASS1")
+		for _, s := range lp.Sections {
+			layersStr := "-"
+			if s.LayerEnd > s.LayerStart {
+				layersStr = fmt.Sprintf("%d..%d", s.LayerStart, s.LayerEnd-1)
+			}
+			vsStr := "-"
+			if s.Kind == "pass" && s.SpeedupVsPass1 > 0 {
+				if s.Pass == 1 {
+					vsStr = "1.00x (baseline)"
+				} else {
+					vsStr = fmt.Sprintf("%.2fx (%+.1f%%)", s.SpeedupVsPass1, s.DeltaPctVsPass1)
+				}
+			}
+			fmt.Fprintf(tw, "      %s\t%s\t%d\t%d\t%.1f%%\t%d\t%d\t  %s\n",
+				s.Name, layersStr, s.VisitCount, s.Launches, s.GraphPct, s.TotalNanos, s.MeanReplayNanos, vsStr)
+		}
+		_ = tw.Flush()
+	}
+	if len(lp.PassComparisons) > 0 {
+		fmt.Fprintln(w, "    pass-over-pass speedup (L2 residency):")
+		for _, c := range lp.PassComparisons {
+			savedLabel := formatNanosDuration(c.SavedNanos)
+			if c.SavedNanos < 0 {
+				savedLabel = "-" + formatNanosDuration(-c.SavedNanos)
+			}
+			fmt.Fprintf(w, "      %s: %.2fx (%+.1f%%, saved %s/replay, mean %s vs %s)\n",
+				c.Label, c.Speedup, c.DeltaPct, savedLabel,
+				formatNanosDuration(c.PassMeanNanos), formatNanosDuration(c.BaseMeanNanos))
+		}
+	}
+	// Per-layer breakdown across looped passes.
+	if lp.LoopRange != nil {
+		var passSecs []timeline.GraphLoopSectionStat
+		for _, s := range lp.Sections {
+			if s.Kind == "pass" {
+				passSecs = append(passSecs, s)
+			}
+		}
+		if len(passSecs) > 0 {
+			byPassLayer := make(map[int]map[int]timeline.GraphLayerVisitStat, len(passSecs))
+			for _, ps := range passSecs {
+				m := make(map[int]timeline.GraphLayerVisitStat, len(ps.Layers))
+				for _, lv := range ps.Layers {
+					m[lv.Layer] = lv
+				}
+				byPassLayer[ps.Pass] = m
+			}
+			fmt.Fprintln(w, "    per-layer pass breakdown (mean ns/replay):")
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+			var hdr strings.Builder
+			hdr.WriteString("      LAYER")
+			for _, ps := range passSecs {
+				if ps.Pass == 1 {
+					fmt.Fprintf(&hdr, "\tPASS_%d", ps.Pass)
+				} else {
+					fmt.Fprintf(&hdr, "\tPASS_%d (VS_P1)", ps.Pass)
+				}
+			}
+			fmt.Fprintln(tw, hdr.String())
+			for layer := lp.LoopRange.Start; layer < lp.LoopRange.End; layer++ {
+				var row strings.Builder
+				fmt.Fprintf(&row, "      %d", layer)
+				base := byPassLayer[1][layer]
+				for _, ps := range passSecs {
+					lv, ok := byPassLayer[ps.Pass][layer]
+					if !ok {
+						row.WriteString("\t-")
+						continue
+					}
+					if ps.Pass == 1 || base.MeanReplayNanos <= 0 || lv.MeanReplayNanos <= 0 {
+						fmt.Fprintf(&row, "\t%d", lv.MeanReplayNanos)
+					} else {
+						sp := float64(base.MeanReplayNanos) / float64(lv.MeanReplayNanos)
+						fmt.Fprintf(&row, "\t%d (%.2fx)", lv.MeanReplayNanos, sp)
+					}
+				}
+				fmt.Fprintln(tw, row.String())
+			}
+			_ = tw.Flush()
+		}
+	}
 }

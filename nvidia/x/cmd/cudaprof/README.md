@@ -842,6 +842,23 @@ Each rank reports per-`GraphID` replay counts, total and mean GPU time per repla
 attribution coverage (`captured-in-window` vs `capture-outside-window` / `replay-only`),
 top attributed NVTX/op groups, and top interior kernels with their NVTX path.
 
+For looped models captured with `--graph-trace=node` (where NVTX markers do not
+fire during CUDA graph replay), pass `-visit-anchor` and `-loop-range` to slice
+each replay's ordered graph nodes into layer visits and compare per-pass cost
+(for example, measuring L2 residency speedup across Pass 1 vs Pass 2 vs Pass 3):
+
+```sh
+cudaprof graphs -rank TP0 -visit-anchor 'fused_add_rmsnorm' -loop-range 5:15:3 serve.pprof
+cudaprof graphs -per-process -visit-anchor '^rmsnorm_layer$' -loop-range 5:15:3 -json serve.pprof
+```
+
+`-visit-anchor` matches the first kernel of each layer visit (`0, 1, ..., V-1`).
+`-loop-range START:END:PASSES` (such as `5:15:3` for layers `[5, 15)` repeated
+3 times across 40 total visits) groups visits into `Prefix`, `Pass 1..N`, and
+`Suffix`, reporting total GPU time, mean per-replay time, kernel launch counts,
+per-layer breakdowns, and pass-over-pass speedups (`Pass 2 vs Pass 1`,
+`Pass 3 vs Pass 1`).
+
 ## Fleet
 
 `cudaprof fleet` aggregates multi-process TP captures across multiple trays so

@@ -2,6 +2,7 @@ package timeline
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -135,6 +136,16 @@ type GraphAnalysisOptions struct {
 	// Zero or negative returns all entries.
 	Top int
 
+	// VisitAnchor, when non-nil, slices each graph replay's ordered interior
+	// kernel executions into layer visits starting at every kernel whose name
+	// matches VisitAnchor.
+	VisitAnchor *regexp.Regexp
+
+	// LoopRange, when non-nil and valid (with VisitAnchor set), groups layer
+	// visits into Prefix, Pass 1..N, and Suffix sections and computes
+	// pass-over-pass speedups.
+	LoopRange *LoopRange
+
 	// MaxRecords and JournalBytes bound journal decoding in [AnalyzeGraphs].
 	// Zero uses the package defaults.
 	MaxRecords   int64
@@ -179,6 +190,7 @@ type GraphStat struct {
 	UnattributedCount     int                       `json:"unattributed_count"`
 	TopKernels            []GraphInteriorKernelStat `json:"top_kernels"`
 	TopNVTXGroups         []GraphNVTXGroupStat      `json:"top_nvtx_groups"`
+	LoopPasses            *GraphLoopPassBreakdown   `json:"loop_passes,omitempty"`
 }
 
 // GraphBreakdown summarizes all CUDA graphs for one rank (or capture).
@@ -853,6 +865,7 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			count      int
 			totalNanos int64
 		}
+		loopAcc *loopPassAccumulator
 	}
 
 	byGraph := make(map[uint32]*graphAgg)
@@ -887,6 +900,9 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 				count      int
 				totalNanos int64
 			}),
+		}
+		if opts.VisitAnchor != nil {
+			g.loopAcc = newLoopPassAccumulator(opts.VisitAnchor, opts.LoopRange)
 		}
 		byGraph[graphID] = g
 		return g
@@ -970,6 +986,9 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		g := ensureGraph(rk.journal, rk.graphID)
 		if rk.corr != 0 {
 			g.replayCorrs[journalCorrKey{rk.journal, rk.corr}] = true
+		}
+		if g.loopAcc != nil {
+			g.loopAcc.addReplay(acts)
 		}
 		for idx, a := range acts {
 			dur := a.End - a.Start
@@ -1116,6 +1135,7 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			UnattributedCount:     g.unattributedCount,
 			TopKernels:            topKernels,
 			TopNVTXGroups:         topGroups,
+			LoopPasses:            g.loopAcc.finalize(totalGPU),
 		}
 		out.Graphs = append(out.Graphs, stat)
 		out.TotalGraphs++
