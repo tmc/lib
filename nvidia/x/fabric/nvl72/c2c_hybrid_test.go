@@ -393,6 +393,14 @@ const c2cDoorbellMain = `
 #include <pthread.h>
 #include <sched.h>
 #include <thread>
+#include <unistd.h>
+// EG_CHECK_LAUNCH reports a failed launch or a failed wait on stderr, with
+// the step that failed, and exits nonzero. The worker may be spinning, so
+// it leaves with _exit.
+#define EG_CHECK_LAUNCH(step) do { cudaError_t e_ = cudaGetLastError(); \
+    if (e_ != cudaSuccess) { fprintf(stderr, "%s: %s\n", step, cudaGetErrorString(e_)); _exit(3); } } while (0)
+#define EG_CHECK_SYNC(step, err) do { if ((err) != cudaSuccess) { \
+    fprintf(stderr, "%s: %s\n", step, cudaGetErrorString(err)); _exit(3); } } while (0)
 // eg_c2c_probe chains the loads through the slot's zero SeqNo, so each
 // load's address waits for the previous load's value.
 __global__ void eg_c2c_probe(const unsigned long long* p, unsigned long long* out) {
@@ -436,8 +444,9 @@ int main(int argc, char** argv) {
     for (int i = 0; i < EG_C2C_ROUNDS * EG_C2C_COLS; ++i) x[i] = (float)((i * 7) % 13) - 6.0f;
     for (int i = 0; i < EG_C2C_ROWS * EG_C2C_COLS; ++i) w[i] = (float)((i * 5) % 11) * 0.125f;
     eg_c2c_probe<<<1, 1>>>(slot, probe);
+    EG_CHECK_LAUNCH("launch eg_c2c_probe");
     cudaError_t err = cudaDeviceSynchronize();
-    if (err != cudaSuccess) { printf("cuda %s\n", cudaGetErrorString(err)); return 3; }
+    EG_CHECK_SYNC("sync eg_c2c_probe", err);
     int rc = -1, wcpu = -1;
     std::thread worker([&] {
         if (cpu >= 0) {
@@ -450,9 +459,10 @@ int main(int argc, char** argv) {
         rc = eg_c2c_worker(slot, w);
     });
     c2c_doorbell<<<1, 32>>>(slot, x, y, lat, ysum, status);
+    EG_CHECK_LAUNCH("launch c2c_doorbell");
     err = cudaDeviceSynchronize();
+    EG_CHECK_SYNC("sync c2c_doorbell", err);
     worker.join();
-    if (err != cudaSuccess) { printf("cuda %s\n", cudaGetErrorString(err)); return 3; }
     printf("status %u\nrc %d\nworker_cpu %d\n", *status, rc, wcpu);
     eg_print("lat", lat);
     printf("probe %g\n", (double)probe[0] / EG_C2C_ROUNDS);
@@ -584,4 +594,52 @@ func ExampleDecideColdMoEPlacement() {
 	// Output:
 	// 1 tokens: cpu=true saved=36.0MB
 	// 64 tokens: cpu=false saved=0.0MB
+}
+
+// TestC2CDoorbellMainChecksLaunches checks that every kernel launch in the
+// native harness is followed by a cudaGetLastError check and every
+// cudaDeviceSynchronize result is checked, so a launch that fails (a build
+// for the wrong architecture, say) exits nonzero with the step on stderr
+// instead of leaving the worker to time out.
+func TestC2CDoorbellMainChecksLaunches(t *testing.T) {
+	src := c2cDoorbellMain
+	body := src[strings.Index(src, "int main("):]
+	launches := 0
+	for rest := body; ; {
+		i := strings.Index(rest, "<<<")
+		if i < 0 {
+			break
+		}
+		launches++
+		rest = rest[i+3:]
+		semi := strings.Index(rest, ";")
+		if semi < 0 || !strings.HasPrefix(strings.TrimSpace(rest[semi+1:]), "EG_CHECK_LAUNCH(") {
+			t.Errorf("launch %d is not followed by EG_CHECK_LAUNCH", launches)
+		}
+	}
+	if launches != 2 {
+		t.Errorf("found %d launches, want 2", launches)
+	}
+	syncs := 0
+	for rest := body; ; {
+		i := strings.Index(rest, "cudaDeviceSynchronize()")
+		if i < 0 {
+			break
+		}
+		syncs++
+		rest = rest[i:]
+		semi := strings.Index(rest, ";")
+		if !strings.HasPrefix(strings.TrimSpace(rest[semi+1:]), "EG_CHECK_SYNC(") {
+			t.Errorf("synchronize %d is not followed by EG_CHECK_SYNC", syncs)
+		}
+		rest = rest[semi:]
+	}
+	if syncs != launches {
+		t.Errorf("found %d synchronizes, want %d", syncs, launches)
+	}
+	for _, m := range []string{"#define EG_CHECK_LAUNCH", "#define EG_CHECK_SYNC"} {
+		if d := src[strings.Index(src, m):]; !strings.Contains(d[:strings.Index(d, "\n// eg_c2c_probe")], "stderr") || !strings.Contains(d[:strings.Index(d, "\n// eg_c2c_probe")], "_exit(3)") {
+			t.Errorf("%s does not print to stderr and exit nonzero", m)
+		}
+	}
 }

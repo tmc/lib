@@ -568,10 +568,12 @@ int main() {
     cudaMemcpy(bias, h_bias, sizeof h_bias, cudaMemcpyHostToDevice);
     cudaEvent_t a, b; cudaEventCreate(&a); cudaEventCreate(&b);
     native_router_launch(logits, bias, sel, w, counts, gather, offsets, work, status, 0);
+    { cudaError_t e = cudaGetLastError(); if (e != cudaSuccess) { fprintf(stderr, "launch native_router: %%s\n", cudaGetErrorString(e)); return 3; } }
     cudaEventRecord(a);
     native_router_launch(logits, bias, sel, w, counts, gather, offsets, work, status, 0);
+    { cudaError_t e = cudaGetLastError(); if (e != cudaSuccess) { fprintf(stderr, "launch native_router: %%s\n", cudaGetErrorString(e)); return 3; } }
     cudaEventRecord(b);
-    if (cudaDeviceSynchronize() != cudaSuccess) { printf("launch failed\n"); return 1; }
+    { cudaError_t e = cudaDeviceSynchronize(); if (e != cudaSuccess) { fprintf(stderr, "sync native_router: %%s\n", cudaGetErrorString(e)); return 3; } }
     float ms = 0; cudaEventElapsedTime(&ms, a, b);
     static int32_t hs[T * K], hc[E], ho[E + 1], hg[ROWS], hst; static float hw[T * K];
     cudaMemcpy(&hst, status, 4, cudaMemcpyDeviceToHost);
