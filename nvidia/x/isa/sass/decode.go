@@ -221,7 +221,7 @@ func tableForTarget(sm string) (*isaArchTable, Target, error) {
 	switch t.SM {
 	case 90:
 		tbl = &isaTableSM90
-	case 100:
+	case 100, 103:
 		tbl = &isaTableSM100
 	case 120, 121:
 		tbl = &isaTableSM120

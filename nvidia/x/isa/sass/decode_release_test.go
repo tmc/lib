@@ -59,7 +59,7 @@ func TestReleaseExcludesISATables(t *testing.T) {
 		sms     []string
 	}{
 		{"SM90", "isa_sm90.gen.go", &isaTableSM90, []string{"sm_90", "sm_90a"}},
-		{"SM100", "isa_sm100.gen.go", &isaTableSM100, []string{"sm_100", "sm_100a"}},
+		{"SM100", "isa_sm100.gen.go", &isaTableSM100, []string{"sm_100", "sm_100a", "sm_103", "sm_103a"}},
 		{"SM120", "isa_sm120.gen.go", &isaTableSM120, []string{"sm_120", "sm_121", "sm_121a"}},
 	} {
 		populated := tc.tbl.strBlob != "" || len(tc.tbl.dispatch) != 0 || len(tc.tbl.classes) != 0
