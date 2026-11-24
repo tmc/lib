@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
@@ -64,8 +66,8 @@ func TestResidentBlocks(t *testing.T) {
 		{"threads vary", "sm_121", launch(known(32), known(0), known(0), varies), nil, -1, "", "", "threads per block varies across launches"},
 		{"no dynamic", "sm_121", launch(known(32), known(0), unknown, known(256)), nil, -1, "", "", "dynamic shared memory unknown"},
 		{"no arch", "", launch(known(40), known(0), known(0), known(256)), nil, -1, "", "", "no device architecture"},
-		// sm_103's table is hand-entered: no device has confirmed it.
-		{"unprobed arch", "sm_103", launch(known(40), known(0), known(0), known(256)), nil, -1, "", "", "has not been probed"},
+		// sm_90's table is hand-entered: no device has confirmed it.
+		{"unprobed arch", "sm_90", launch(known(40), known(0), known(0), known(256)), nil, -1, "", "", "has not been probed"},
 		{"unknown arch", "sm_999", launch(known(40), known(0), known(0), known(256)), nil, -1, "", "", "sm_999"},
 	}
 	for _, tt := range tests {
@@ -98,6 +100,8 @@ func TestResidentBlocks(t *testing.T) {
 func TestCaptureArch(t *testing.T) {
 	for _, tt := range []struct{ prov, want string }{
 		{`{"arch":"sm_121"}`, "sm_121"},
+		{`{"arch":"sm_103a"}`, "sm_103"},
+		{`{"arch":"sm_103f"}`, "sm_103"},
 		{`{"compute_capability":"12.1"}`, "sm_121"},
 		{`{"compute_capability":"10.3","arch":"aarch64"}`, "sm_103"},
 		{`{"compute_capability":"12"}`, ""},
@@ -249,5 +253,169 @@ func TestCensusFile(t *testing.T) {
 	e, ok := census.lookup("CausalFlashAttentionDecode", "sm_121")
 	if !ok || e.registers != 40 || e.unit != "cudaattn/decode" || len(e.source) != 64 {
 		t.Errorf("CausalFlashAttentionDecode on sm_121 = %+v, %v; want 40 registers from cudaattn/decode", e, ok)
+	}
+}
+
+// registerGB300MaxQProbed registers the exact NVIDIA GB300 Max-Q sm_103
+// attributes probed on hardware (matching devicetable's devices.json schema)
+// and unregisters them when the test finishes.
+func registerGB300MaxQProbed(t *testing.T) {
+	t.Helper()
+	const raw = `{
+		"version": 1,
+		"device": {
+			"name": "NVIDIA GB300 Max-Q",
+			"compute_capability": "10.3",
+			"architecture": "sm_103"
+		},
+		"conditions": {
+			"host": "gpu-host",
+			"date": "2026-11-24T00:00:00Z",
+			"tool": "cmd/cudadevicetable",
+			"kernel_driver": "580.178.04"
+		},
+		"attributes": {
+			"clockRate": {"value": 2070000, "source": "probed", "instrument": "DevAttrClockRate"},
+			"globalMemoryBusWidth": {"value": 7936, "source": "probed", "instrument": "DevAttrGlobalMemoryBusWidth"},
+			"l2CacheSize": {"value": 135528448, "source": "probed", "instrument": "DevAttrL2CacheSize"},
+			"maxBlocksPerMultiprocessor": {"value": 32, "source": "probed", "instrument": "DevAttrMaxBlocksPerMultiprocessor"},
+			"maxRegistersPerBlock": {"value": 65536, "source": "probed", "instrument": "DevAttrMaxRegistersPerBlock"},
+			"maxRegistersPerMultiprocessor": {"value": 65536, "source": "probed", "instrument": "DevAttrMaxRegistersPerMultiprocessor"},
+			"maxSharedMemoryPerBlock": {"value": 49152, "source": "probed", "instrument": "DevAttrMaxSharedMemoryPerBlock"},
+			"maxSharedMemoryPerBlockOptin": {"value": 232448, "source": "probed", "instrument": "DevAttrMaxSharedMemoryPerBlockOptin"},
+			"maxSharedMemoryPerMultiprocessor": {"value": 233472, "source": "probed", "instrument": "DevAttrMaxSharedMemoryPerMultiprocessor"},
+			"maxThreadsPerBlock": {"value": 1024, "source": "probed", "instrument": "DevAttrMaxThreadsPerBlock"},
+			"maxThreadsPerMultiprocessor": {"value": 2048, "source": "probed", "instrument": "DevAttrMaxThreadsPerMultiprocessor"},
+			"memoryClockRate": {"value": 3996000, "source": "probed", "instrument": "DevAttrMemoryClockRate"},
+			"multiprocessorCount": {"value": 152, "source": "probed", "instrument": "DevAttrMultiprocessorCount"},
+			"pageableMemoryAccess": {"value": 1, "source": "probed", "instrument": "DevAttrPageableMemoryAccess"},
+			"pageableMemoryAccessUsesHostPageTables": {"value": 1, "source": "probed", "instrument": "DevAttrPageableMemoryAccessUsesHostPageTables"},
+			"reservedSharedMemoryPerBlock": {"value": 1024, "source": "probed", "instrument": "DevAttrReservedSharedMemoryPerBlock"},
+			"totalConstantMemory": {"value": 65536, "source": "probed", "instrument": "DevAttrTotalConstantMemory"},
+			"warpSize": {"value": 32, "source": "probed", "instrument": "DevAttrWarpSize"}
+		}
+	}`
+	f, err := devicetable.DecodeFacts([]byte(raw))
+	if err != nil {
+		t.Fatalf("DecodeFacts(GB300 Max-Q): %v", err)
+	}
+	if err := devicetable.Register(f); err != nil {
+		t.Fatalf("Register(GB300 Max-Q): %v", err)
+	}
+	t.Cleanup(func() { devicetable.Unregister(f) })
+}
+
+// TestResidentBlocksSM103Probed verifies that probed sm_103 / sm_103a / sm_103f
+// limits from devicetable eliminate blk/SM = unknown, compute exact limits for
+// 64 warps / 32 blocks / 65536 regs / 233472B smem per SM, and mark positive
+// block counts as TMEM upper bounds ("<=N").
+func TestResidentBlocksSM103Probed(t *testing.T) {
+	registerGB300MaxQProbed(t)
+
+	launch := func(regs, static, dynamic, threads uint32) cudaprof.Resources {
+		return cudaprof.Resources{
+			RegistersPerThread: known(regs),
+			StaticSharedBytes:  known(static),
+			DynamicSharedBytes: known(dynamic),
+			ThreadsPerBlock:    known(threads),
+		}
+	}
+	image := &sass.KernelResource{Name: "k", RegisterAllocation: sass.RegisterAllocationPresent, Registers: 32, StaticSharedMem: 9216}
+
+	tests := []struct {
+		name       string
+		arch       string
+		res        cudaprof.Resources
+		image      *sass.KernelResource
+		wantBlocks int
+		wantLimit  string
+		wantUpper  bool
+		wantCell   string
+	}{
+		// 256 threads (8 warps): 64/8 = 8 warps, 65536/(8*1024) = 8 regs -> <=8 (none).
+		{"sm_103 full warps", "sm_103", launch(32, 0, 0, 256), nil, 8, sass.LimitNone, true, "<=8"},
+		// 40 regs -> 1280 regs/warp -> 10240/block -> 65536/10240 = 6 -> <=6 (registers).
+		{"sm_103a register limited", "sm_103a", launch(40, 0, 0, 256), nil, 6, sass.LimitRegisters, true, "<=6"},
+		// 24 regs, 32 threads (1 warp): 32 blocks/SM cap -> <=32 (blocks).
+		{"sm_103f block limited", "sm_103f", launch(24, 0, 0, 32), nil, 32, sass.LimitBlocks, true, "<=32"},
+		// Module image: 9216 + 16384 = 25600B/block -> 233472/25600 = 9 -> <=9 (shared_memory).
+		{"gb300 shared memory limited", "gb300", launch(32, 8192, 16384, 128), image, 9, sass.LimitSharedMemory, true, "<=9"},
+		// 70 regs * 1024 threads exceeds 65536 regs/SM -> 0 (exact, not <=0).
+		{"sm_103a exceeds SM", "sm_103a", launch(70, 0, 0, 1024), nil, 0, sass.LimitRegisters, false, "0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &resourceResolver{arch: tt.arch}
+			out := KernelResources{Resources: tt.res}
+			if why := r.blocks(&out, "k", tt.image); why != "" {
+				t.Fatalf("blocks unknown: %s", why)
+			}
+			if out.BlocksPerSM == nil || *out.BlocksPerSM != tt.wantBlocks {
+				t.Errorf("BlocksPerSM = %v, want %d", out.BlocksPerSM, tt.wantBlocks)
+			}
+			if out.BlocksPerSMLimit != tt.wantLimit {
+				t.Errorf("BlocksPerSMLimit = %q, want %q", out.BlocksPerSMLimit, tt.wantLimit)
+			}
+			if out.BlocksPerSMUpperBound != tt.wantUpper {
+				t.Errorf("BlocksPerSMUpperBound = %v, want %v", out.BlocksPerSMUpperBound, tt.wantUpper)
+			}
+			if got := out.blocksCell(); got != tt.wantCell {
+				t.Errorf("blocksCell() = %q, want %q", got, tt.wantCell)
+			}
+		})
+	}
+}
+
+// TestResidentBlocksSM107DynamicTMEMUpperBound verifies that a dynamically
+// probed sm_107 architecture (whose TMEM column count is unmeasured, while
+// devicetable's target probe confirms tcgen05) computes blk/SM and sets
+// BlocksPerSMUpperBound=true ("<=N").
+func TestResidentBlocksSM107DynamicTMEMUpperBound(t *testing.T) {
+	probed := func(v int64, inst string) devicetable.Value {
+		return devicetable.Value{Value: v, Source: devicetable.Probed, Instrument: inst}
+	}
+	f := devicetable.Facts{
+		Version: devicetable.FactsVersion,
+		Device: devicetable.Identity{
+			Name:              "NVIDIA Rubin Test",
+			ComputeCapability: "10.7",
+			Architecture:      "sm_107",
+		},
+		Conditions: devicetable.Conditions{
+			Host: "rubin-host",
+			Date: time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC),
+			Tool: "cmd/cudadevicetable",
+		},
+		Attributes: map[string]devicetable.Value{
+			"multiprocessorCount":              probed(224, "DevAttrMultiprocessorCount"),
+			"maxThreadsPerBlock":               probed(1024, "DevAttrMaxThreadsPerBlock"),
+			"warpSize":                         probed(32, "DevAttrWarpSize"),
+			"maxThreadsPerMultiprocessor":      probed(1024, "DevAttrMaxThreadsPerMultiprocessor"),
+			"maxBlocksPerMultiprocessor":       probed(16, "DevAttrMaxBlocksPerMultiprocessor"),
+			"maxRegistersPerMultiprocessor":    probed(65536, "DevAttrMaxRegistersPerMultiprocessor"),
+			"maxSharedMemoryPerMultiprocessor": probed(328<<10, "DevAttrMaxSharedMemoryPerMultiprocessor"),
+			"maxSharedMemoryPerBlock":          probed(48<<10, "DevAttrMaxSharedMemoryPerBlock"),
+			"maxSharedMemoryPerBlockOptin":     probed(327<<10, "DevAttrMaxSharedMemoryPerBlockOptin"),
+		},
+	}
+	if err := devicetable.Register(f); err != nil {
+		t.Fatalf("Register(sm_107): %v", err)
+	}
+	t.Cleanup(func() { devicetable.Unregister(f) })
+
+	r := &resourceResolver{arch: "sm_107a"}
+	out := KernelResources{Resources: cudaprof.Resources{
+		RegistersPerThread: known(32),
+		StaticSharedBytes:  known(0),
+		DynamicSharedBytes: known(0),
+		ThreadsPerBlock:    known(256),
+	}}
+	if why := r.blocks(&out, "k", nil); why != "" {
+		t.Fatalf("blocks unknown: %s", why)
+	}
+	// 1024 threads/SM = 32 warps/SM; 256 threads/block = 8 warps -> 4 blocks/SM.
+	if out.BlocksPerSM == nil || *out.BlocksPerSM != 4 || !out.BlocksPerSMUpperBound || out.blocksCell() != "<=4" {
+		t.Errorf("sm_107a = blocks=%v upper=%v cell=%q, want 4, true, <=4", out.BlocksPerSM, out.BlocksPerSMUpperBound, out.blocksCell())
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"text/tabwriter"
 
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -29,12 +30,13 @@ const (
 // limit applied and not the register file alone, or nil with
 // BlocksPerSMUnknown saying why.
 type RegisterSide struct {
-	RegistersPerThread cudaprof.Resource `json:"registers_per_thread"`
-	ThreadsPerBlock    cudaprof.Resource `json:"threads_per_block"`
-	RegisterFile       *int64            `json:"registers_per_block"`
-	BlocksPerSM        *int              `json:"blocks_per_sm"`
-	BlocksPerSMLimit   string            `json:"blocks_per_sm_limit,omitempty"`
-	BlocksPerSMUnknown string            `json:"blocks_per_sm_unknown,omitempty"`
+	RegistersPerThread    cudaprof.Resource `json:"registers_per_thread"`
+	ThreadsPerBlock       cudaprof.Resource `json:"threads_per_block"`
+	RegisterFile          *int64            `json:"registers_per_block"`
+	BlocksPerSM           *int              `json:"blocks_per_sm"`
+	BlocksPerSMLimit      string            `json:"blocks_per_sm_limit,omitempty"`
+	BlocksPerSMUpperBound bool              `json:"blocks_per_sm_upper_bound,omitempty"`
+	BlocksPerSMUnknown    string            `json:"blocks_per_sm_unknown,omitempty"`
 	// Exceeds reports a block that holds more registers than one SM has:
 	// such a launch is refused by the driver.
 	Exceeds bool `json:"exceeds_sm,omitempty"`
@@ -94,11 +96,12 @@ func (s *CompareSide) measureResources(cap *cudaprof.Capture, inside []timeline.
 
 func registerSide(res KernelResources, perSM int) RegisterSide {
 	side := RegisterSide{
-		RegistersPerThread: res.RegistersPerThread,
-		ThreadsPerBlock:    res.ThreadsPerBlock,
-		BlocksPerSM:        res.BlocksPerSM,
-		BlocksPerSMLimit:   res.BlocksPerSMLimit,
-		BlocksPerSMUnknown: res.BlocksPerSMUnknown,
+		RegistersPerThread:    res.RegistersPerThread,
+		ThreadsPerBlock:       res.ThreadsPerBlock,
+		BlocksPerSM:           res.BlocksPerSM,
+		BlocksPerSMLimit:      res.BlocksPerSMLimit,
+		BlocksPerSMUpperBound: res.BlocksPerSMUpperBound,
+		BlocksPerSMUnknown:    res.BlocksPerSMUnknown,
 	}
 	r, t := res.RegistersPerThread, res.ThreadsPerBlock
 	if r.Known && !r.Varies && t.Known && !t.Varies {
@@ -120,9 +123,16 @@ func joinRegisters(b, t *CompareSide) *RegisterComparison {
 		return nil
 	}
 	c := &RegisterComparison{Ops: []CompareRegisters{}}
-	if b.arch != "" && b.arch == t.arch {
-		c.Arch, c.ArchBasis = b.arch, b.archBasis
-		if dev, err := sass.LookupProbedDevice(b.arch); err == nil {
+	bArch, tArch := b.arch, t.arch
+	if n := devicetable.Normalize(bArch); n != "" {
+		bArch = n
+	}
+	if n := devicetable.Normalize(tArch); n != "" {
+		tArch = n
+	}
+	if bArch != "" && bArch == tArch {
+		c.Arch, c.ArchBasis = bArch, b.archBasis
+		if dev, err := sass.LookupProbedDevice(bArch); err == nil {
 			c.RegistersPerSM = dev.MaxRegistersPerSM
 		}
 	}
@@ -196,6 +206,9 @@ func (c *RegisterComparison) write(w io.Writer) error {
 	blocks := func(s RegisterSide) string {
 		if s.BlocksPerSM == nil {
 			return "unknown"
+		}
+		if s.BlocksPerSMUpperBound {
+			return fmt.Sprintf("<=%d", *s.BlocksPerSM)
 		}
 		return strconv.Itoa(*s.BlocksPerSM)
 	}

@@ -41,9 +41,32 @@ type DeviceProperties struct {
 	// wrong in the way that reads as right. [LookupProbedDevice] refuses the
 	// unconfirmed rows for callers that cannot afford one.
 	//
-	// It is filled at startup from cudadevicetable, so it cannot be set by
-	// editing this file.
+	// It is filled dynamically from cudadevicetable when a probed record is
+	// present, so it cannot be set by editing this file.
 	Source string
+}
+
+// HasTMEM reports whether the architecture has Tensor Memory (tcgen05.alloc),
+// which caps resident blocks per SM independently of registers and shared
+// memory. It is true when TMEMColumnsPerSM > 0 or when devicetable's probed
+// target for the architecture supports tcgen05 (for example sm_107, whose
+// TMEM column count is not yet measured).
+func (d DeviceProperties) HasTMEM() bool {
+	if d.TMEMColumnsPerSM > 0 {
+		return true
+	}
+	base := devicetable.Normalize(d.Architecture)
+	if base == "" {
+		return false
+	}
+	for _, target := range []string{base + "a", base} {
+		if t, ok := devicetable.LookupTarget(target); ok {
+			if supported, err := t.Supports("tcgen05"); err == nil && supported {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Predefined device specifications for modern NVIDIA GPU architectures.
@@ -157,44 +180,216 @@ var knownArchitectures = map[string]DeviceProperties{
 	"gb10":    SM121,
 }
 
-// init records which architectures have a probed device behind them.
-// TestHandTableAgreesWithProbedDevices checks that the values themselves
-// match; this records that somebody looked.
-func init() {
-	for arch, dev := range knownArchitectures {
-		rec, ok := devicetable.Lookup(arch)
-		if !ok || rec.Probe == nil {
-			continue
-		}
-		dev.Source = fmt.Sprintf("%s (%s, %s)", rec.Probe.Device, rec.Probe.Host, rec.Probe.ProbedAt)
-		knownArchitectures[arch] = dev
+// canonicalArch resolves arch to its canonical base architecture ("sm_NNN"),
+// accepting known product aliases (e.g. "gb300") and valid CUDA feature
+// suffixes ("a" for architecture-specific, "f" for family-specific).
+func canonicalArch(arch string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(arch))
+	if norm == "" {
+		return "", false
 	}
+	if dev, ok := knownArchitectures[norm]; ok {
+		return dev.Architecture, true
+	}
+	s := strings.TrimPrefix(norm, "sm_")
+	if s == norm {
+		s = strings.TrimPrefix(norm, "sm")
+		if s == norm {
+			return "", false
+		}
+	}
+	if n := len(s); n >= 2 && (s[n-1] == 'a' || s[n-1] == 'f') {
+		s = s[:n-1]
+	}
+	if len(s) < 2 {
+		return "", false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return "", false
+		}
+	}
+	return "sm_" + s, true
+}
+
+func probeSource(p *devicetable.Probe) string {
+	if p == nil {
+		return ""
+	}
+	if p.Host != "" {
+		return fmt.Sprintf("%s (%s, %s)", p.Device, p.Host, p.ProbedAt)
+	}
+	return fmt.Sprintf("%s (%s)", p.Device, p.ProbedAt)
+}
+
+func probedAttrInt(rec devicetable.Architecture, name string) (int, error) {
+	v, err := rec.ProbedAttr(name)
+	if err != nil {
+		return 0, err
+	}
+	if v <= 0 {
+		return 0, fmt.Errorf("cudadevicetable: %s: %q is %d, want > 0", rec.Architecture, name, v)
+	}
+	return int(v), nil
+}
+
+// probedProperties constructs DeviceProperties from a probed devicetable
+// Architecture record. All 8 driver-exposed per-SM occupancy limits must be
+// present as probed attributes; non-driver-exposed fields (allocation
+// granularities, TMEM columns, cluster size) take any recorded attribute first,
+// then fallback / devicetable profile values, then CUDA defaults.
+func probedProperties(base string, rec devicetable.Architecture, fallback *DeviceProperties) (DeviceProperties, error) {
+	if rec.Probe == nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s has no probe record", base)
+	}
+	warpSize, err := probedAttrInt(rec, "warpSize")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing warpSize: %w", base, err)
+	}
+	maxThreadsPerBlock, err := probedAttrInt(rec, "maxThreadsPerBlock")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing maxThreadsPerBlock: %w", base, err)
+	}
+	maxThreadsPerSM, err := probedAttrInt(rec, "maxThreadsPerMultiprocessor")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing maxThreadsPerMultiprocessor: %w", base, err)
+	}
+	maxBlocksPerSM, err := probedAttrInt(rec, "maxBlocksPerMultiprocessor")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing maxBlocksPerMultiprocessor: %w", base, err)
+	}
+	maxRegistersPerSM, err := probedAttrInt(rec, "maxRegistersPerMultiprocessor")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing maxRegistersPerMultiprocessor: %w", base, err)
+	}
+	maxSharedPerSM, err := probedAttrInt(rec, "maxSharedMemoryPerMultiprocessor")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing maxSharedMemoryPerMultiprocessor: %w", base, err)
+	}
+	maxSharedPerBlock, err := probedAttrInt(rec, "maxSharedMemoryPerBlock")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing maxSharedMemoryPerBlock: %w", base, err)
+	}
+	maxSharedOptin, err := probedAttrInt(rec, "maxSharedMemoryPerBlockOptin")
+	if err != nil {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s probe missing maxSharedMemoryPerBlockOptin: %w", base, err)
+	}
+
+	dev := DeviceProperties{
+		Architecture:            base,
+		MaxThreadsPerBlock:      maxThreadsPerBlock,
+		WarpSize:                warpSize,
+		MaxWarpsPerSM:           maxThreadsPerSM / warpSize,
+		MaxBlocksPerSM:          maxBlocksPerSM,
+		MaxRegistersPerSM:       maxRegistersPerSM,
+		MaxSharedMemoryPerSM:    maxSharedPerSM,
+		MaxSharedMemoryPerBlock: maxSharedPerBlock,
+		MaxSharedMemoryOptin:    maxSharedOptin,
+		RegAllocationUnit:       256,
+		SmemAllocationUnit:      128,
+		Source:                  probeSource(rec.Probe),
+	}
+
+	if fallback != nil {
+		if fallback.RegAllocationUnit > 0 {
+			dev.RegAllocationUnit = fallback.RegAllocationUnit
+		}
+		if fallback.SmemAllocationUnit > 0 {
+			dev.SmemAllocationUnit = fallback.SmemAllocationUnit
+		}
+		dev.TMEMColumnsPerSM = fallback.TMEMColumnsPerSM
+		dev.MaxClusterSize = fallback.MaxClusterSize
+	} else {
+		// Consult devicetable profiles for fields no driver attribute exposes
+		// (TMEM size, cluster opt-in) on dynamically probed architectures.
+		const tmemColumnBytes = 128 * 4
+		for _, target := range []string{base + "a", base} {
+			p, perr := devicetable.LookupProfile(target)
+			if perr != nil {
+				continue
+			}
+			if p.TMEMPerSM.Known() && p.TMEMPerSM.Value > 0 {
+				dev.TMEMColumnsPerSM = int(p.TMEMPerSM.Value) / tmemColumnBytes
+			}
+			if p.ClusterSizeOptin.Known() && p.ClusterSizeOptin.Value > 0 {
+				dev.MaxClusterSize = int(p.ClusterSizeOptin.Value)
+			} else if p.ClusterSize.Known() && p.ClusterSize.Value > 0 {
+				dev.MaxClusterSize = int(p.ClusterSize.Value)
+			}
+			break
+		}
+	}
+
+	if v, ok := rec.Attr("regAllocationUnit"); ok && v.Value > 0 {
+		dev.RegAllocationUnit = int(v.Value)
+	}
+	if v, ok := rec.Attr("smemAllocationUnit"); ok && v.Value > 0 {
+		dev.SmemAllocationUnit = int(v.Value)
+	}
+	if v, ok := rec.Attr("tensorMemoryPerMultiprocessor"); ok && v.Value > 0 {
+		const tmemColumnBytes = 128 * 4
+		dev.TMEMColumnsPerSM = int(v.Value) / tmemColumnBytes
+	}
+	if v, ok := rec.Attr("clusterSizeOptin"); ok && v.Value > 0 {
+		dev.MaxClusterSize = int(v.Value)
+	} else if dev.MaxClusterSize == 0 {
+		if v, ok := rec.Attr("clusterSize"); ok && v.Value > 0 {
+			dev.MaxClusterSize = int(v.Value)
+		}
+	}
+
+	return dev, nil
 }
 
 // LookupProbedDevice returns device properties only for an architecture a real
-// device has been probed for. Use it where a wrong value would flow onward
-// silently -- an occupancy ceiling, a launch geometry, a headline ratio --
-// because it turns a plausible datasheet number into an error.
+// device has been probed for in cudadevicetable (either embedded in devices.json
+// or supplied at runtime via devicetable.Register / $CUDADEVICETABLE_FACTS).
+// Use it where a wrong value would flow onward silently -- an occupancy ceiling,
+// a launch geometry, a headline ratio -- because it turns a plausible datasheet
+// number into an error.
 //
 // [LookupDevice] remains the right call for advisory output, which is honest
 // about being advisory.
 func LookupProbedDevice(arch string) (DeviceProperties, error) {
-	dev, err := LookupDevice(arch)
-	if err != nil {
-		return DeviceProperties{}, err
+	base, ok := canonicalArch(arch)
+	if !ok {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: unknown architecture %q", arch)
 	}
-	if dev.Source == "" {
+	known, hasKnown := knownArchitectures[base]
+	var fb *DeviceProperties
+	if hasKnown {
+		fb = &known
+	}
+	if rec, ok := devicetable.Lookup(base); ok && rec.Probe != nil {
+		return probedProperties(base, rec, fb)
+	}
+	if hasKnown {
 		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: %s has not been probed: its properties are hand-entered and no device has confirmed them", arch)
 	}
-	return dev, nil
+	return DeviceProperties{}, fmt.Errorf("cudaoccupancy: unknown architecture %q", arch)
 }
 
 // LookupDevice returns device properties for the requested architecture string.
-// It accepts formats like "sm_90", "sm90", "sm_121a", "SM_80", etc.
+// It accepts formats like "sm_90", "sm90", "sm_103a", "sm_103f", "SM_80",
+// "gb300", etc., dynamically consuming any probed architecture from
+// cudadevicetable and falling back to predefined datasheet limits otherwise.
 func LookupDevice(arch string) (DeviceProperties, error) {
-	norm := strings.ToLower(strings.TrimSpace(arch))
-	if dev, ok := knownArchitectures[norm]; ok {
-		return dev, nil
+	base, ok := canonicalArch(arch)
+	if !ok {
+		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: unknown architecture %q", arch)
+	}
+	known, hasKnown := knownArchitectures[base]
+	var fb *DeviceProperties
+	if hasKnown {
+		fb = &known
+	}
+	if rec, ok := devicetable.Lookup(base); ok && rec.Probe != nil {
+		if dev, err := probedProperties(base, rec, fb); err == nil {
+			return dev, nil
+		}
+	}
+	if hasKnown {
+		return known, nil
 	}
 	return DeviceProperties{}, fmt.Errorf("cudaoccupancy: unknown architecture %q", arch)
 }

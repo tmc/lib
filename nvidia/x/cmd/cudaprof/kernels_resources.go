@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
@@ -105,8 +106,10 @@ func captureArch(cap *cudaprof.Capture) string {
 	if data, ok := cap.Files["capture-provenance.json"]; !ok || json.Unmarshal(data, &prov) != nil {
 		return ""
 	}
-	if strings.HasPrefix(prov.Arch, "sm_") {
-		return prov.Arch
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(prov.Arch)), "sm_") {
+		if norm := devicetable.Normalize(prov.Arch); norm != "" {
+			return norm
+		}
 	}
 	major, minor, ok := strings.Cut(prov.ComputeCapability, ".")
 	if !ok || major == "" || minor == "" {
@@ -348,7 +351,7 @@ func (r *resourceResolver) blocks(out *KernelResources, name string, elf *sass.K
 	}
 	blocks := rep.ActiveBlocks
 	out.BlocksPerSM, out.BlocksPerSMLimit, out.BlocksPerSMBasis = &blocks, rep.LimitingFactor, basis
-	out.BlocksPerSMUpperBound = dev.TMEMColumnsPerSM > 0
+	out.BlocksPerSMUpperBound = dev.HasTMEM() && blocks > 0
 	return ""
 }
 
@@ -412,10 +415,11 @@ func (c kernelCensus) lookup(name, arch string) (censusEntry, bool) {
 	if arch == "" {
 		return censusEntry{}, false
 	}
+	base := devicetable.Normalize(arch)
 	var found censusEntry
 	n := 0
 	for _, e := range c[name] {
-		if e.arch != arch && e.arch != arch+"a" {
+		if e.arch != arch && e.arch != arch+"a" && (base == "" || devicetable.Normalize(e.arch) != base) {
 			continue
 		}
 		if n > 0 && (e.registers != found.registers || e.source != found.source) {

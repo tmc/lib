@@ -114,7 +114,7 @@ func TestCaseCompareRegisters(t *testing.T) {
 
 	// A device with no probed table is unknown: no limit is assumed for it.
 	out.Reset()
-	if err := runCompareCommand([]string{"-json", "-arch", "sm_103", base, target}, &out); err != nil {
+	if err := runCompareCommand([]string{"-json", "-arch", "sm_90", base, target}, &out); err != nil {
 		t.Fatal(err)
 	}
 	c = Comparison{}
@@ -122,11 +122,96 @@ func TestCaseCompareRegisters(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reg := c.Registers; reg.RegistersPerSM != 0 || len(reg.Ops) != 4 {
-		t.Fatalf("sm_103: %d registers per SM, %d rows; want 0 and the 4 changed ops", reg.RegistersPerSM, len(reg.Ops))
+		t.Fatalf("sm_90: %d registers per SM, %d rows; want 0 and the 4 changed ops", reg.RegistersPerSM, len(reg.Ops))
 	}
 	for _, o := range c.Registers.Ops {
 		if o.Status != registersChanged || o.Target.BlocksPerSM != nil || o.Target.Exceeds {
-			t.Errorf("sm_103 %s: status %s, blocks %v, exceeds %v; want CHANGED with blocks unknown", o.Op, o.Status, o.Target.BlocksPerSM, o.Target.Exceeds)
+			t.Errorf("sm_90 %s: status %s, blocks %v, exceeds %v; want CHANGED with blocks unknown", o.Op, o.Status, o.Target.BlocksPerSM, o.Target.Exceeds)
+		}
+	}
+}
+
+// TestCaseCompareRegistersSM103Probed verifies compare_registers against probed
+// GB300 Max-Q sm_103 / sm_103a limits: 65536 regs/SM, 64 warps/SM, 32 blocks/SM,
+// EXCEEDS_SM / BLOCKS_DROPPED / BLOCKS_ROSE / CHANGED classification, and <=N
+// TMEM upper-bound rendering instead of "no probed device table holds sm_103".
+func TestCaseCompareRegistersSM103Probed(t *testing.T) {
+	registerGB300MaxQProbed(t)
+
+	dir := t.TempDir()
+	baseCap := registerCapture(
+		registerLaunch{"k1", 32, 256}, registerLaunch{"k2", 64, 512}, registerLaunch{"k3", 24, 32}, registerLaunch{"k4", 60, 1024},
+		registerLaunch{"k5", 40, 128}, registerLaunch{"k6", 0, 128}, registerLaunch{"k7", 16, 64})
+	baseCap.Files["capture-provenance.json"] = provenanceFile("sm_103a")
+	targetCap := registerCapture(
+		registerLaunch{"k1", 64, 256}, registerLaunch{"k2", 32, 512}, registerLaunch{"k3", 26, 32}, registerLaunch{"k4", 70, 1024},
+		registerLaunch{"k5", 40, 128}, registerLaunch{"k6", 0, 128})
+	targetCap.Files["capture-provenance.json"] = []byte(`{"compute_capability":"10.3"}`)
+	base := writeCaseCapture(t, dir, "base.pprof", baseCap)
+	target := writeCaseCapture(t, dir, "target.pprof", targetCap)
+
+	var out bytes.Buffer
+	if err := runCompareCommand([]string{"-json", base, target}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var c Comparison
+	if err := json.Unmarshal(out.Bytes(), &c); err != nil {
+		t.Fatal(err)
+	}
+	reg := c.Registers
+	if reg == nil {
+		t.Fatal("no register comparison")
+	}
+	if reg.Arch != "sm_103" || reg.RegistersPerSM != 65536 || reg.Unchanged != 1 || reg.Unrecorded != 1 {
+		t.Errorf("arch %s, %d registers per SM, %d unchanged, %d unrecorded; want sm_103, 65536, 1, 1", reg.Arch, reg.RegistersPerSM, reg.Unchanged, reg.Unrecorded)
+	}
+	type row struct {
+		op, status         string
+		baseFile, file     int64
+		baseBlocks, blocks int
+		baseUpper, upper   bool
+	}
+	want := []row{
+		{"k4", registersExceeds, 61440, 71680, 1, 0, true, false},
+		{"k1", registersDropped, 8192, 16384, 8, 4, true, true},
+		{"k2", registersRose, 32768, 16384, 2, 4, true, true},
+		{"k3", registersChanged, 768, 832, 32, 32, true, true},
+	}
+	if len(reg.Ops) != len(want) {
+		t.Fatalf("%d register rows, want %d: %+v", len(reg.Ops), len(want), reg.Ops)
+	}
+	for i, w := range want {
+		o := reg.Ops[i]
+		if o.Base.RegisterFile == nil || o.Target.RegisterFile == nil || o.Base.BlocksPerSM == nil || o.Target.BlocksPerSM == nil {
+			t.Errorf("row %d (%s) has an unknown: %+v", i, o.Op, o)
+			continue
+		}
+		got := row{o.Op, o.Status, *o.Base.RegisterFile, *o.Target.RegisterFile, *o.Base.BlocksPerSM, *o.Target.BlocksPerSM, o.Base.BlocksPerSMUpperBound, o.Target.BlocksPerSMUpperBound}
+		if got != w {
+			t.Errorf("row %d = %+v, want %+v", i, got, w)
+		}
+	}
+
+	var text bytes.Buffer
+	if err := runCompareCommand([]string{"-arch", "sm_103a", base, target}, &text); err != nil {
+		t.Fatal(err)
+	}
+	gotText := text.String()
+	if strings.Contains(gotText, "no probed device table holds") {
+		t.Errorf("unexpected unknown-table message in sm_103a compare output:\n%s", gotText)
+	}
+	for _, wantSub := range []string{
+		"sm_103 (from -arch) has 65536 registers per SM",
+		"<=1",
+		"<=8",
+		"<=4",
+		"<=2",
+		"<=32",
+		"EXCEEDS_SM",
+		"BLOCKS_DROPPED",
+	} {
+		if !strings.Contains(gotText, wantSub) {
+			t.Errorf("sm_103a compare text missing %q:\n%s", wantSub, gotText)
 		}
 	}
 }
