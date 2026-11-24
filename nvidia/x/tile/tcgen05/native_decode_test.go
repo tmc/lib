@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -412,7 +413,7 @@ func TestTCGen05DecodeNativeQualification(t *testing.T) {
 	if err := os.WriteFile(harnessCU, []byte(fx.deviceSource()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := nvccRun("-std=c++17", "-O2", "-arch="+devArch, harnessCU, "-o", harnessBin); err != nil {
+	if out, err := nvccRun(slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-o", harnessBin})...); err != nil {
 		t.Fatalf("nvcc decode harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, err, out)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)

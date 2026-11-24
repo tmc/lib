@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -419,7 +420,7 @@ func TestTMNativeQualification(t *testing.T) {
 		t.Fatal(err)
 	}
 	buildCtx := testdeadline.Context(t)
-	if out, err := testdeadline.Command(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, harnessCU, "-o", harnessBin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(buildCtx, nvcc, slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-o", harnessBin})...).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc device harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
 	runCtx, runCancel := context.WithTimeout(t.Context(), 10*time.Minute)
