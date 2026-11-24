@@ -177,3 +177,141 @@ func TestParseFleetArgsErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestFleetCommandSummaryDirAndSampleFile(t *testing.T) {
+	dir := t.TempDir()
+	jitters := []int64{-2000, -1000, 0, 1000, 2000}
+
+	var pprofA, pprofB []string
+	var sumDirsA, sumDirsB []string
+	var sampleFilesA, sampleFilesB []string
+
+	makeSummary := func(pprofPath, sumDir string) string {
+		t.Helper()
+		if err := writeSummaryDir(sumDir, captureOptions{Output: pprofPath}, &captureStatus{}); err != nil {
+			t.Fatalf("writeSummaryDir(%s): %v", sumDir, err)
+		}
+		samplePath := filepath.Join(sumDir, fleetSampleFileName)
+		if _, err := os.Stat(samplePath); err != nil {
+			t.Fatalf("missing %s: %v", samplePath, err)
+		}
+		return samplePath
+	}
+
+	for i, j := range jitters {
+		pa := writeFleetTestCapture(t, dir, fmt.Sprintf("a%d.pprof", i), 1_000_000, uint64(300_000+j), 50_000, 2)
+		pb := writeFleetTestCapture(t, dir, fmt.Sprintf("b%d.pprof", i), 1_000_000, uint64(240_000+j), 10_000, 2)
+		pprofA = append(pprofA, pa)
+		pprofB = append(pprofB, pb)
+
+		da := filepath.Join(dir, fmt.Sprintf("sum-a%d", i))
+		db := filepath.Join(dir, fmt.Sprintf("sum-b%d", i))
+		sumDirsA = append(sumDirsA, da)
+		sumDirsB = append(sumDirsB, db)
+		sampleFilesA = append(sampleFilesA, makeSummary(pa, da))
+		sampleFilesB = append(sampleFilesB, makeSummary(pb, db))
+	}
+
+	run := func(args []string) string {
+		t.Helper()
+		var out, errBuf bytes.Buffer
+		if err := runFleetCommand(args, &out, &errBuf); err != nil {
+			t.Fatalf("runFleetCommand(%q): %v", args, err)
+		}
+		return out.String()
+	}
+
+	// 1. Replica mode: .pprof vs --summary-dir vs direct fleet-sample.json must match identically.
+	wantReplicaJSON := run(append([]string{"-json"}, pprofA...))
+	if got := run(append([]string{"-json"}, sumDirsA...)); got != wantReplicaJSON {
+		t.Errorf("replica JSON from --summary-dir differs from .pprof:\ngot:\n%s\nwant:\n%s", got, wantReplicaJSON)
+	}
+	if got := run(append([]string{"-json"}, sampleFilesA...)); got != wantReplicaJSON {
+		t.Errorf("replica JSON from fleet-sample.json differs from .pprof:\ngot:\n%s\nwant:\n%s", got, wantReplicaJSON)
+	}
+	wantReplicaTable := run(pprofA)
+	if got := run(sumDirsA); got != wantReplicaTable {
+		t.Errorf("replica table from --summary-dir differs from .pprof:\ngot:\n%s\nwant:\n%s", got, wantReplicaTable)
+	}
+
+	// 2. A/B mode: .pprof vs --summary-dir vs direct fleet-sample.json must match identically.
+	wantABJSON := run([]string{"-json", "-a", strings.Join(pprofA, ","), "-b", strings.Join(pprofB, ",")})
+	if got := run([]string{"-json", "-a", strings.Join(sumDirsA, ","), "-b", strings.Join(sumDirsB, ",")}); got != wantABJSON {
+		t.Errorf("A/B JSON from --summary-dir differs from .pprof:\ngot:\n%s\nwant:\n%s", got, wantABJSON)
+	}
+	if got := run([]string{"-json", "-a", strings.Join(sampleFilesA, ","), "-b", strings.Join(sampleFilesB, ",")}); got != wantABJSON {
+		t.Errorf("A/B JSON from fleet-sample.json differs from .pprof:\ngot:\n%s\nwant:\n%s", got, wantABJSON)
+	}
+	wantABTable := run([]string{"-a", strings.Join(pprofA, ","), "-b", strings.Join(pprofB, ",")})
+	if got := run([]string{"-a", strings.Join(sumDirsA, ","), "-b", strings.Join(sumDirsB, ",")}); got != wantABTable {
+		t.Errorf("A/B table from --summary-dir differs from .pprof:\ngot:\n%s\nwant:\n%s", got, wantABTable)
+	}
+
+	// 3. Multi-window fleet-sample.json selection via -window.
+	winFile := filepath.Join(dir, "windows.txt")
+	if err := os.WriteFile(winFile, []byte("steady 2900000 5000000\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wantWinJSON := run([]string{
+		"-json",
+		"-window", "steady",
+		"-window-file", winFile,
+		"-a", strings.Join(pprofA[:3], ","),
+		"-b", strings.Join(pprofB[:3], ","),
+	})
+
+	// Populate a "steady" window entry in each fleet-sample.json from the .pprof reference.
+	var wantWinCmp advise.FleetCompareReport
+	if err := json.Unmarshal([]byte(wantWinJSON), &wantWinCmp); err != nil {
+		t.Fatalf("unmarshal wantWinJSON: %v", err)
+	}
+	attachWindow := func(samplePath string, ws advise.FleetSample) {
+		t.Helper()
+		raw, err := os.ReadFile(samplePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc fleetSampleFile
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc.Windows = map[string]advise.FleetSample{"steady": ws}
+		updated, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(samplePath, updated, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		attachWindow(sampleFilesA[i], wantWinCmp.A.Samples[i])
+		attachWindow(sampleFilesB[i], wantWinCmp.B.Samples[i])
+	}
+
+	if got := run([]string{
+		"-json",
+		"-window", "steady",
+		"-a", strings.Join(sumDirsA[:3], ","),
+		"-b", strings.Join(sumDirsB[:3], ","),
+	}); got != wantWinJSON {
+		t.Errorf("windowed A/B JSON from --summary-dir differs from .pprof:\ngot:\n%s\nwant:\n%s", got, wantWinJSON)
+	}
+
+	// Missing window returns a helpful error listing available windows.
+	var out, errBuf bytes.Buffer
+	err := runFleetCommand([]string{"-window", "nonexistent", sampleFilesA[0]}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), `window "nonexistent" not found`) || !strings.Contains(err.Error(), "steady") {
+		t.Errorf("missing window error = %v, want error naming missing and available windows", err)
+	}
+
+	// Bad schema version is rejected cleanly.
+	badPath := filepath.Join(dir, "bad-fleet-sample.json")
+	if err := os.WriteFile(badPath, []byte(`{"schema":"cudaprof.fleet-sample","version":999}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = runFleetCommand([]string{badPath}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "unsupported fleet-sample schema") {
+		t.Errorf("bad schema error = %v, want unsupported schema error", err)
+	}
+}

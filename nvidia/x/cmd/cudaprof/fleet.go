@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -107,30 +106,9 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	loadSamples := func(paths []string) ([]advise.FleetSample, error) {
 		samples := make([]advise.FleetSample, 0, len(paths))
 		for _, p := range paths {
-			abs, err := filepath.Abs(p)
+			sample, err := loadFleetSample(p, opts, limits, stderr)
 			if err != nil {
 				return nil, err
-			}
-			cap, err := readCapturePathLimits(abs, limits)
-			if err != nil {
-				return nil, fmt.Errorf("fleet: read capture %s: %w", p, err)
-			}
-			ranks, err := processRanks(cap, opts.rankPattern, stderr)
-			if err != nil {
-				return nil, fmt.Errorf("fleet: %s: %w", p, err)
-			}
-			if opts.window.spec != "" {
-				keep, err := processWindow(cap, opts.window, stderr)
-				if err != nil {
-					return nil, fmt.Errorf("fleet: %s: %w", p, err)
-				}
-				for i := range ranks {
-					ranks[i].Keep = keep
-				}
-			}
-			sample, err := advise.SummarizeFleetCapture(filepath.Base(p), ranks, opts.align)
-			if err != nil {
-				return nil, fmt.Errorf("fleet: %s: %w", p, err)
 			}
 			samples = append(samples, sample)
 		}

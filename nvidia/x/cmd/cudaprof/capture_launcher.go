@@ -459,8 +459,8 @@ type captureOptions struct {
 	// SummaryFile receives the controller summary; see captureSummary.
 	SummaryFile string
 	// SummaryDir, when set, receives compact JSON summaries (processes.json,
-	// kernels.json, advise.json) on finalize so text summaries can leave a Pod
-	// without pulling the full .pprof capture.
+	// kernels.json, advise.json, launches.json, fleet-sample.json) on finalize
+	// so text summaries can leave a Pod without pulling the full .pprof capture.
 	SummaryDir string
 	// termCh, when set, triggers controller-owned SIGTERM finalization:
 	// broadcast finalize to every live agent, wait for acknowledgements, stop

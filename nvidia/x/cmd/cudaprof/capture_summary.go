@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,6 +39,11 @@ import (
 const (
 	captureSummarySchema  = "cudaprof.capture-summary"
 	captureSummaryVersion = 1
+
+	fleetSampleSchema      = "cudaprof.fleet-sample"
+	fleetSampleVersion     = 1
+	fleetSampleFileName    = "fleet-sample.json"
+	maxSummaryFleetWindows = 32
 )
 
 // captureSummary is the document --summary writes.
@@ -242,8 +248,186 @@ func multiProcessKernelSummary(cap *obs_cudaprof.Capture, output string, copts c
 	return out
 }
 
-// writeSummaryDir writes processes.json, kernels.json, and advise.json into dir
-// so compact JSON summaries can leave a Pod without copying the full .pprof.
+// fleetSampleFile is the JSON document written to fleet-sample.json inside
+// --summary-dir so cudaprof fleet can aggregate trays in milliseconds without
+// re-decoding multi-hundred-MB .pprof captures.
+type fleetSampleFile struct {
+	Schema        string                        `json:"schema"`
+	Version       int                           `json:"version"`
+	Capture       string                        `json:"capture,omitempty"`
+	CaptureSHA256 string                        `json:"capture_sha256,omitempty"`
+	Align         advise.Alignment              `json:"align,omitempty"`
+	Sample        advise.FleetSample            `json:"sample"`
+	Windows       map[string]advise.FleetSample `json:"windows,omitempty"`
+	Error         string                        `json:"error,omitempty"`
+}
+
+func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts compareOptions) (fleetSampleFile, error) {
+	ranks, err := processRanks(cap, nil, io.Discard)
+	if err != nil {
+		return fleetSampleFile{}, err
+	}
+	sampleName := filepath.Base(output)
+	if sampleName == "" || sampleName == "." {
+		sampleName = "capture"
+	}
+	overall, err := advise.SummarizeFleetCapture(sampleName, ranks, advise.AlignClock)
+	if err != nil {
+		return fleetSampleFile{}, err
+	}
+	doc := fleetSampleFile{
+		Schema:  fleetSampleSchema,
+		Version: fleetSampleVersion,
+		Capture: output,
+		Align:   advise.AlignClock,
+		Sample:  overall,
+	}
+	if output != "" {
+		if sha, err := captureSHA256(output); err == nil {
+			doc.CaptureSHA256 = sha
+		}
+	}
+
+	decMaxRecords, decJournalBytes := decodeLimits(cap, copts.maxRecords, copts.journalBytes)
+	if journals, jerr := timeline.Journals(cap); jerr == nil {
+		if records, derr := timeline.Decode(journals, decMaxRecords, decJournalBytes); derr == nil {
+			if set, werr := captureWindows(captureExportStatus(cap), records, windowRequest{}); werr == nil {
+				names := set.Names()
+				if len(names) > 0 && len(names) <= maxSummaryFleetWindows {
+					windows := make(map[string]advise.FleetSample, len(names))
+					for _, wn := range names {
+						spec := wn.Name
+						sel, serr := set.Select(spec)
+						if serr != nil {
+							spec = wn.Source + ":" + wn.Name
+							sel, serr = set.Select(spec)
+							if serr != nil {
+								continue
+							}
+						}
+						wList := sel.Windows
+						keep := func(start, end uint64) bool {
+							for _, win := range wList {
+								if int64(start) >= win.Start && int64(end) <= win.End {
+									return true
+								}
+							}
+							return false
+						}
+						wRanks := make([]advise.Rank, len(ranks))
+						copy(wRanks, ranks)
+						for i := range wRanks {
+							wRanks[i].Keep = keep
+						}
+						if ws, serr := advise.SummarizeFleetCapture(sampleName, wRanks, advise.AlignClock); serr == nil {
+							windows[spec] = ws
+						}
+					}
+					if len(windows) > 0 {
+						doc.Windows = windows
+					}
+				}
+			}
+		}
+	}
+	return doc, nil
+}
+
+func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSample, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return advise.FleetSample{}, fmt.Errorf("fleet: read %s: %w", displayPath, err)
+	}
+	var doc fleetSampleFile
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return advise.FleetSample{}, fmt.Errorf("fleet: decode %s: %w", displayPath, err)
+	}
+	if doc.Error != "" {
+		return advise.FleetSample{}, fmt.Errorf("fleet: %s: %s", displayPath, doc.Error)
+	}
+	if doc.Schema != fleetSampleSchema || doc.Version != fleetSampleVersion {
+		return advise.FleetSample{}, fmt.Errorf("fleet: %s: unsupported fleet-sample schema %q version %d (want %q version %d)",
+			displayPath, doc.Schema, doc.Version, fleetSampleSchema, fleetSampleVersion)
+	}
+	if windowSpec == "" {
+		s := doc.Sample
+		if s.Name == "" {
+			s.Name = filepath.Base(displayPath)
+		}
+		return s, nil
+	}
+	if s, ok := doc.Windows[windowSpec]; ok {
+		if s.Name == "" {
+			s.Name = filepath.Base(displayPath)
+		}
+		return s, nil
+	}
+	if _, bare, ok := strings.Cut(windowSpec, ":"); ok {
+		if s, ok := doc.Windows[bare]; ok {
+			if s.Name == "" {
+				s.Name = filepath.Base(displayPath)
+			}
+			return s, nil
+		}
+	}
+	if len(doc.Windows) == 0 {
+		return advise.FleetSample{}, fmt.Errorf("fleet: %s: -window %q requested, but %s has no named windows", displayPath, windowSpec, fleetSampleFileName)
+	}
+	avail := make([]string, 0, len(doc.Windows))
+	for k := range doc.Windows {
+		avail = append(avail, k)
+	}
+	sort.Strings(avail)
+	return advise.FleetSample{}, fmt.Errorf("fleet: %s: window %q not found in %s (available: %s)", displayPath, windowSpec, fleetSampleFileName, strings.Join(avail, ", "))
+}
+
+// loadFleetSample loads one fleet input: a --summary-dir directory (resolving
+// fleet-sample.json), a direct fleet-sample.json file, or a .pprof capture.
+func loadFleetSample(p string, opts fleetOptions, limits obs_cudaprof.Limits, stderr io.Writer) (advise.FleetSample, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return advise.FleetSample{}, err
+	}
+	fi, err := os.Stat(abs)
+	if err != nil {
+		return advise.FleetSample{}, fmt.Errorf("fleet: read capture %s: %w", p, err)
+	}
+	if fi.IsDir() {
+		candidate := filepath.Join(abs, fleetSampleFileName)
+		if cfi, cerr := os.Stat(candidate); cerr == nil && !cfi.IsDir() {
+			return readFleetSampleFile(candidate, p, opts.window.spec)
+		}
+	} else if strings.HasSuffix(strings.ToLower(abs), ".json") {
+		return readFleetSampleFile(abs, p, opts.window.spec)
+	}
+
+	cap, err := readCapturePathLimits(abs, limits)
+	if err != nil {
+		return advise.FleetSample{}, fmt.Errorf("fleet: read capture %s: %w", p, err)
+	}
+	ranks, err := processRanks(cap, opts.rankPattern, stderr)
+	if err != nil {
+		return advise.FleetSample{}, fmt.Errorf("fleet: %s: %w", p, err)
+	}
+	if opts.window.spec != "" {
+		keep, err := processWindow(cap, opts.window, stderr)
+		if err != nil {
+			return advise.FleetSample{}, fmt.Errorf("fleet: %s: %w", p, err)
+		}
+		for i := range ranks {
+			ranks[i].Keep = keep
+		}
+	}
+	sample, err := advise.SummarizeFleetCapture(filepath.Base(p), ranks, opts.align)
+	if err != nil {
+		return advise.FleetSample{}, fmt.Errorf("fleet: %s: %w", p, err)
+	}
+	return sample, nil
+}
+
+// writeSummaryDir writes processes.json, kernels.json, advise.json,
+// launches.json, and fleet-sample.json into dir so compact JSON summaries can
+// leave a Pod without copying the full .pprof.
 func writeSummaryDir(dir string, opts captureOptions, status *captureStatus) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -270,17 +454,18 @@ func writeSummaryDir(dir string, opts captureOptions, status *captureStatus) err
 		cap, readErr = readCapturePathLimits(opts.Output, limits)
 	}
 
+	copts := compareOptions{
+		phase:           -1,
+		maxRecords:      opts.MaxJournalRecords,
+		allowUnresolved: true,
+		limits:          obs_cudaprof.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes},
+	}
+
 	// 2. kernels.json
 	var kernelsData []byte
 	if readErr != nil {
 		kernelsData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: readErr.Error()}, "", "  ")
 	} else {
-		copts := compareOptions{
-			phase:           -1,
-			maxRecords:      opts.MaxJournalRecords,
-			allowUnresolved: true,
-			limits:          obs_cudaprof.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes},
-		}
 		if kr, kerr := kernelReport(cap, regexp.MustCompile(""), copts, kernelOptions{sort: "time"}); kerr != nil {
 			if errors.Is(kerr, timeline.ErrMultiProcess) {
 				kernelsData, _ = json.MarshalIndent(multiProcessKernelSummary(cap, opts.Output, copts), "", "  ")
@@ -317,6 +502,45 @@ func writeSummaryDir(dir string, opts captureOptions, status *captureStatus) err
 	}
 	if err := writeFileAtomic(filepath.Join(dir, "advise.json"), adviseData); err != nil {
 		errs = append(errs, fmt.Errorf("advise.json: %w", err))
+	}
+
+	// 4. launches.json (per-rank graphed vs eager launch breakdown)
+	var launchesData []byte
+	if readErr != nil {
+		launchesData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: readErr.Error()}, "", "  ")
+	} else {
+		decMaxRecords, decJournalBytes := decodeLimits(cap, opts.MaxJournalRecords, 0)
+		launchOpts := timeline.LaunchOptions{
+			Top:          15,
+			MaxRecords:   decMaxRecords,
+			JournalBytes: decJournalBytes,
+		}
+		if ranks, lerr := analyzeLaunchRanks(cap, false, rankSelector{}, nil, launchOpts); lerr != nil {
+			launchesData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: lerr.Error()}, "", "  ")
+		} else {
+			launchesData, _ = json.MarshalIndent(LaunchReport{
+				Capture: opts.Output,
+				Ranks:   ranks,
+			}, "", "  ")
+		}
+	}
+	if err := writeFileAtomic(filepath.Join(dir, "launches.json"), append(launchesData, '\n')); err != nil {
+		errs = append(errs, fmt.Errorf("launches.json: %w", err))
+	}
+
+	// 5. fleet-sample.json (compact advise.FleetSample for fast cudaprof fleet)
+	var fleetData []byte
+	if readErr != nil {
+		fleetData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: readErr.Error()}, "", "  ")
+	} else {
+		if doc, ferr := buildFleetSampleSummary(cap, opts.Output, copts); ferr != nil {
+			fleetData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: ferr.Error()}, "", "  ")
+		} else {
+			fleetData, _ = json.MarshalIndent(doc, "", "  ")
+		}
+	}
+	if err := writeFileAtomic(filepath.Join(dir, fleetSampleFileName), append(fleetData, '\n')); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", fleetSampleFileName, err))
 	}
 
 	return errors.Join(errs...)

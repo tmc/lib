@@ -524,6 +524,45 @@ func TestCaptureSummaryDir(t *testing.T) {
 	if !json.Valid(advBytes) {
 		t.Fatalf("advise.json is not valid JSON:\n%s", advBytes)
 	}
+
+	// 5. launches.json (per-rank graphed vs eager launch breakdown)
+	launchBytes, err := os.ReadFile(filepath.Join(sumDir, "launches.json"))
+	if err != nil {
+		t.Fatalf("read launches.json: %v", err)
+	}
+	var lr LaunchReport
+	if err := json.Unmarshal(launchBytes, &lr); err != nil {
+		t.Fatalf("unmarshal launches.json: %v\n%s", err, launchBytes)
+	}
+	if len(lr.Ranks) != 2 {
+		t.Fatalf("launches.json ranks = %d, want 2:\n%s", len(lr.Ranks), launchBytes)
+	}
+	launchKernels := 0
+	for _, rk := range lr.Ranks {
+		launchKernels += rk.EagerKernels.Count + rk.GraphKernels.Count
+	}
+	if launchKernels != 4 {
+		t.Errorf("launches.json total kernels = %d, want 4:\n%s", launchKernels, launchBytes)
+	}
+
+	// 6. fleet-sample.json (compact advise.FleetSample with schema version)
+	fleetBytes, err := os.ReadFile(filepath.Join(sumDir, fleetSampleFileName))
+	if err != nil {
+		t.Fatalf("read %s: %v", fleetSampleFileName, err)
+	}
+	var fs fleetSampleFile
+	if err := json.Unmarshal(fleetBytes, &fs); err != nil {
+		t.Fatalf("unmarshal %s: %v\n%s", fleetSampleFileName, err, fleetBytes)
+	}
+	if fs.Error != "" {
+		t.Fatalf("%s reported error: %s", fleetSampleFileName, fs.Error)
+	}
+	if fs.Schema != fleetSampleSchema || fs.Version != fleetSampleVersion {
+		t.Errorf("%s schema=%q version=%d, want %q v%d", fleetSampleFileName, fs.Schema, fs.Version, fleetSampleSchema, fleetSampleVersion)
+	}
+	if fs.Sample.Ranks != 2 || fs.Sample.EagerKernels+fs.Sample.GraphedKernels != 4 || fs.Sample.WindowNanos <= 0 {
+		t.Errorf("%s sample = %+v, want 2 ranks, 4 kernels, positive window", fleetSampleFileName, fs.Sample)
+	}
 }
 
 // TestCaptureSIGTERM verifies that when the capture controller receives SIGTERM

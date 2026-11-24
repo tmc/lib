@@ -849,6 +849,15 @@ cudaprof fleet -rank-pattern 'TP\d+' -window waves -window-file windows.txt \
 	-b b0.pprof,b1.pprof,b2.pprof,b3.pprof,b4.pprof
 ```
 
+Inputs to `-a`, `-b`, and positional arguments may be `.pprof` captures,
+`capture --summary-dir` directories (which auto-resolve `fleet-sample.json`), or
+direct `fleet-sample.json` files. `capture --summary-dir DIR` writes
+`processes.json`, `kernels.json`, `advise.json`, `launches.json` (per-rank
+graphed vs eager launch breakdown), and `fleet-sample.json` (schema
+`cudaprof.fleet-sample` v1, including named window samples when present), so
+`cudaprof fleet` can aggregate trays in milliseconds without re-decoding full
+`.pprof` captures.
+
 `cudaprof advise -target gb300 run.pprof` models the captured step on
 another device from cudadevicetable's profiles: compute scaled by the
 memory bandwidth ratio, launch gaps and communication carried over. It

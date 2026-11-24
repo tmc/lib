@@ -1534,9 +1534,10 @@ Options:
                                 target's: the controller adds its status to it only
                                 under --json, and its headline only on a terminal
   --summary-dir <dir>           on finalize, write compact JSON summaries
-                                (processes.json, kernels.json, advise.json) into <dir>
-                                so small text summaries can leave a Pod without pulling
-                                the full .pprof capture
+                                (processes.json, kernels.json, advise.json,
+                                launches.json, fleet-sample.json) into <dir>
+                                so small text summaries can leave a Pod without
+                                pulling the full .pprof capture
   --exclude <kernel>            drop kernels whose name contains this substring from the
                                 projection (repeatable). The agent has already run, so this
                                 removes nothing from the capture: the totals above stay journal
