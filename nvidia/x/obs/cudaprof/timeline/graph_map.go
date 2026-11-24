@@ -375,8 +375,65 @@ func BuildGraphOriginMapFromRecords(records Records) *GraphOriginMap {
 	}
 
 	// Index explicit GraphLifecycle node creation events (when --graph-lifecycle was enabled).
+	// Template graph nodes are created during stream capture (SourceNodeID == 0)
+	// and cloned into executable graph nodes during instantiation (SourceNodeID != 0).
+	// Replayed kernel activities carry the cloned executable GraphNodeID, so we
+	// attribute template nodes at creation time and propagate along clone chains.
+	type lifecycleNodeKey struct {
+		journal string
+		nodeID  uint64
+	}
+	var journalRanges map[string][]Range
+	enclosingJournalNVTX := func(journal string, start, end int64) []string {
+		if len(records.Ranges) == 0 {
+			return nil
+		}
+		if journalRanges == nil {
+			journalRanges = make(map[string][]Range)
+			for _, rg := range records.Ranges {
+				if rg.End > rg.Start && rg.Name != "" {
+					journalRanges[rg.Journal] = append(journalRanges[rg.Journal], rg)
+				}
+			}
+			for j := range journalRanges {
+				slices.SortFunc(journalRanges[j], func(a, b Range) int {
+					return cmp.Or(
+						cmp.Compare(a.Start, b.Start),
+						cmp.Compare(b.End, a.End),
+					)
+				})
+			}
+		}
+		rgs := journalRanges[journal]
+		if len(rgs) == 0 {
+			return nil
+		}
+		var stack []string
+		for _, rg := range rgs {
+			if rg.Start > start {
+				break
+			}
+			if rg.End >= end {
+				stack = append(stack, rg.Name)
+			}
+		}
+		return stack
+	}
+
+	cloneParent := make(map[lifecycleNodeKey]uint64)
 	for _, e := range records.GraphLifecycle {
-		if e.NodeID == 0 || e.Start <= 0 || e.End < e.Start {
+		if e.NodeID == 0 {
+			continue
+		}
+		k := lifecycleNodeKey{e.Journal, e.NodeID}
+		if e.SourceNodeID != 0 && e.SourceNodeID != e.NodeID {
+			cloneParent[k] = e.SourceNodeID
+			continue
+		}
+		if e.Start <= 0 || e.End < e.Start {
+			continue
+		}
+		if len(m.byLifecycleID[k]) > 0 {
 			continue
 		}
 		probe := Call{
@@ -386,11 +443,26 @@ func BuildGraphOriginMapFromRecords(records Records) *GraphOriginMap {
 			Start:   e.Start,
 			End:     e.End,
 		}
-		if stack := enclosingNVTXStack(probe, records.Ranges, rIdx); len(stack) > 0 {
-			m.byLifecycleID[struct {
-				journal string
-				nodeID  uint64
-			}{e.Journal, e.NodeID}] = stack
+		stack := enclosingNVTXStack(probe, records.Ranges, rIdx)
+		if len(stack) == 0 {
+			stack = enclosingJournalNVTX(e.Journal, e.Start, e.End)
+		}
+		if len(stack) > 0 {
+			m.byLifecycleID[k] = stack
+		}
+	}
+	for k := range cloneParent {
+		cur := k
+		for depth := 0; depth < 16; depth++ {
+			parentID, ok := cloneParent[cur]
+			if !ok || parentID == 0 || parentID == cur.nodeID {
+				break
+			}
+			cur = lifecycleNodeKey{cur.journal, parentID}
+			if st := m.byLifecycleID[cur]; len(st) > 0 {
+				m.byLifecycleID[k] = st
+				break
+			}
 		}
 	}
 

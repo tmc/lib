@@ -152,6 +152,7 @@ var nativeKnobs = []nativeKnob{
 	// force; capture exports its own. The default is capture's: none.
 	{Name: "CUDAPROF_WINDOW_MS", Kind: "budget", Default: "0", Capability: "window_ms"},
 
+	{Name: "CUDAPROF_ANNOTATE_GRAPHS", Kind: "switch", Policy: "pin", Default: "0"},
 	// The agent reads API_ACTIVITY only when API_RECORDS is unset, and
 	// only "0" changes anything; API_RECORDS's mode says what it did.
 	{Name: "CUDAPROF_API_ACTIVITY", Kind: "switch", Policy: "refuse", Default: "1"},

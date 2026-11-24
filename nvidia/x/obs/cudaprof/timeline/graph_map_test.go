@@ -335,3 +335,75 @@ func TestMergeCaptureOriginsCrossGeneration(t *testing.T) {
 		t.Errorf("Graph 88 = %+v", g88)
 	}
 }
+
+func TestBuildGraphOriginMapClonedLifecycleAndPreRangeCapture(t *testing.T) {
+	// Simulates startup CUDA graph capture while cudaProfilerApi range is closed:
+	// - No BeginCapture/EndCapture API calls were recorded before cudaProfilerStart.
+	// - NVTX markers (model.layers.0, model.layers.0#2, model.layers.0#3) and
+	//   GraphLifecycle resource callbacks (GRAPHNODE_CREATED with template node IDs
+	//   4294967296..4294967298 and GRAPHNODE_CLONED with executable node IDs
+	//   8589934592..8589934594 after capture_end) were retained.
+	// - Lifecycle records carry Thread=0 (or a tid distinct from CUPTI marker's pthread id).
+	// - After cudaProfilerStart, the graph replays under NVTX "trinity:decode_graph"
+	//   carrying the cloned executable GraphNodeIDs 8589934592..8589934594.
+	records := Records{
+		Ranges: []Range{
+			{Journal: "j0", Process: 100, Thread: 929793824, Name: "graph_capture_58", Start: 1000, End: 5000},
+			{Journal: "j0", Process: 100, Thread: 929793824, Name: "model.layers.0", Start: 1100, End: 1900},
+			{Journal: "j0", Process: 100, Thread: 929793824, Name: "model.layers.0#2", Start: 2100, End: 2900},
+			{Journal: "j0", Process: 100, Thread: 929793824, Name: "model.layers.0#3", Start: 3100, End: 3900},
+			{Journal: "j0", Process: 100, Thread: 929793824, Name: "trinity:decode_graph", Start: 10000, End: 20000},
+		},
+		GraphLifecycle: []GraphEvent{
+			// Template node creations during capture (inside model.layers.0 / #2 / #3).
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 12, NodeID: 4294967296, Start: 1500, End: 1500},
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 12, NodeID: 4294967297, Start: 2500, End: 2500},
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 12, NodeID: 4294967298, Start: 3500, End: 3500},
+			// Executable node clones during cudaGraphInstantiate (after capture_end, outside layer NVTX ranges).
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 20, NodeID: 8589934592, SourceNodeID: 4294967296, Start: 6000, End: 6000},
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 20, NodeID: 8589934593, SourceNodeID: 4294967297, Start: 6100, End: 6100},
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 20, NodeID: 8589934594, SourceNodeID: 4294967298, Start: 6200, End: 6200},
+			// Subsequent resource lifecycle events on the executable nodes (SourceNodeID=0) inside outer range only:
+			// clone inheritance must still win over outer-only post-capture events.
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 14, NodeID: 8589934592, Start: 4500, End: 4500},
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 14, NodeID: 8589934593, Start: 4600, End: 4600},
+			{Journal: "j0", Domain: "resource", Kind: "resource", CallbackID: 14, NodeID: 8589934594, Start: 4700, End: 4700},
+		},
+		Calls: []Call{
+			{Journal: "j0", Process: 100, Thread: 929793824, Domain: "runtime", CallbackID: uint32(cupti.RuntimeCBIDCudaGraphLaunchV10000), Correlation: 500, Start: 11000, End: 11050},
+		},
+		Activities: []Activity{
+			{Journal: "j0", Subtype: "kernel", Name: "flash_fwd_kernel", Start: 12000, End: 13000, Correlation: 500, GraphID: 2, GraphNodeID: 8589934592},
+			{Journal: "j0", Subtype: "kernel", Name: "flash_fwd_kernel", Start: 13000, End: 14000, Correlation: 500, GraphID: 2, GraphNodeID: 8589934593},
+			{Journal: "j0", Subtype: "kernel", Name: "flash_fwd_kernel", Start: 14000, End: 15000, Correlation: 500, GraphID: 2, GraphNodeID: 8589934594},
+		},
+	}
+
+	got := AnalyzeRecordsGraphs(records, GraphAnalysisOptions{})
+	if got.TotalGraphs != 1 || got.CapturedInWindowCount != 1 || got.ReplayOnlyCount != 0 {
+		t.Fatalf("summary = %+v, want 1 graph (1 captured-in-window, 0 replay-only)", got)
+	}
+	gs := got.Graphs[0]
+	if gs.AttributionStatus != GraphAttributionCapturedInWindow {
+		t.Fatalf("AttributionStatus = %q, want %q", gs.AttributionStatus, GraphAttributionCapturedInWindow)
+	}
+	if gs.CapturedInWindowCount != 3 || gs.ReplayOnlyCount != 0 {
+		t.Fatalf("counts = captured %d replay-only %d, want 3 / 0", gs.CapturedInWindowCount, gs.ReplayOnlyCount)
+	}
+	paths := make(map[string]bool)
+	for _, k := range gs.TopKernels {
+		paths[k.NVTXPath] = true
+		if k.Source != KernelAttributionCaptureTime {
+			t.Errorf("kernel %+v source = %q, want %q", k, k.Source, KernelAttributionCaptureTime)
+		}
+	}
+	for _, want := range []string{
+		"graph_capture_58 > model.layers.0",
+		"graph_capture_58 > model.layers.0#2",
+		"graph_capture_58 > model.layers.0#3",
+	} {
+		if !paths[want] {
+			t.Errorf("missing attributed capture-time path %q; got %v", want, paths)
+		}
+	}
+}

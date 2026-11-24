@@ -1825,7 +1825,7 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	if o.Dependencies {
 		env = setCaptureEnv(env, "CUDAPROF_DEPENDENCIES", "1")
 	}
-	if o.GraphLifecycle {
+	if o.GraphLifecycle || ag.Active {
 		env = setCaptureEnv(env, "CUDAPROF_GRAPH_LIFECYCLE", "1")
 	}
 	// The agent reads this variable as "off only when it is exactly 0", so an
@@ -1876,6 +1876,7 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 // value the caller's environment carries cannot turn them on.
 func captureSwitchPins(o captureOptions) map[string]string {
 	return map[string]string{
+		"CUDAPROF_ANNOTATE_GRAPHS": onOff(resolveAnnotateGraphs(o).Active),
 		"CUDAPROF_MODULES":         "1",
 		"CUDAPROF_SIGTERM_RECHAIN": "1",
 		"CUDAPROF_ARGS":            onOff(o.Args),
@@ -1914,7 +1915,7 @@ func captureKnobSources(o captureOptions) map[string]string {
 		"CUDAPROF_GEMMS":            o.GEMMs,
 		"CUDAPROF_HW_TRACE":         o.hwTraceSet,
 		"CUDAPROF_DEPENDENCIES":     o.Dependencies,
-		"CUDAPROF_GRAPH_LIFECYCLE":  o.GraphLifecycle,
+		"CUDAPROF_GRAPH_LIFECYCLE":  o.GraphLifecycle || resolveAnnotateGraphs(o).Active,
 		"CUDAPROF_API_ACTIVITY":     o.apiActivitySet,
 		"CUDAPROF_API_RECORDS":      o.APIRecords != "",
 	}

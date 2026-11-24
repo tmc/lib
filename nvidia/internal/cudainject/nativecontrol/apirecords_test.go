@@ -41,6 +41,8 @@ type apiCallsTotals struct {
 // different generator, so a cbid the table gets wrong disagrees here.
 var referencedName = regexp.MustCompile(`^(Runtime|Driver)CBID(` +
 	`Cu(da)?(Graph)?Launch(Kernel|Cooperative|Grid|Ptsz|V[0-9]|$)|` +
+	`Cu(da)?Stream(Begin|End)Capture|` +
+	`Cu(da)?Graph(Instantiate|AddKernelNode|AddNode)|` +
 	`Cu(da|64)?Mem(cpy|set)|` +
 	`Cu(da)?(Event|Stream)(Synchronize|Query)(Ptsz|V[0-9]|$)|` +
 	`Cu(da)?StreamWaitEvent(Ptsz|V[0-9]|$)|` +

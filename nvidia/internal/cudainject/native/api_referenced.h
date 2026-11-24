@@ -77,10 +77,24 @@ static const uint16_t api_referenced_runtime[] = {
 	269, /* cudaLaunchCooperativeKernel_v9000 */
 	270, /* cudaLaunchCooperativeKernel_ptsz_v9000 */
 	272, /* cudaLaunchCooperativeKernelMultiDevice_v9000 */
+	289, /* cudaGraphAddKernelNode_v10000 */
+	310, /* cudaGraphInstantiate_v10000 */
 	311, /* cudaGraphLaunch_v10000 */
 	312, /* cudaGraphLaunch_ptsz_v10000 */
+	315, /* cudaStreamBeginCapture_v10000 */
+	316, /* cudaStreamBeginCapture_ptsz_v10000 */
+	319, /* cudaStreamEndCapture_v10000 */
+	320, /* cudaStreamEndCapture_ptsz_v10000 */
+	418, /* cudaGraphInstantiateWithFlags_v11040 */
 	430, /* cudaLaunchKernelExC_v11060 */
 	431, /* cudaLaunchKernelExC_ptsz_v11060 */
+	436, /* cudaGraphInstantiateWithParams_v12000 */
+	437, /* cudaGraphInstantiateWithParams_ptsz_v12000 */
+	443, /* cudaGraphInstantiate_v12000 */
+	445, /* cudaGraphAddNode_v12020 */
+	452, /* cudaStreamBeginCaptureToGraph_v12030 */
+	453, /* cudaStreamBeginCaptureToGraph_ptsz_v12030 */
+	460, /* cudaGraphAddNode_v12030 */
 	482, /* cudaMemcpyBatchAsync_v12080 */
 	483, /* cudaMemcpyBatchAsync_ptsz_v12080 */
 	484, /* cudaMemcpy3DBatchAsync_v12080 */
@@ -239,24 +253,46 @@ static const uint16_t api_referenced_driver[] = {
 	477, /* cuLaunchCooperativeKernel */
 	478, /* cuLaunchCooperativeKernel_ptsz */
 	480, /* cuLaunchCooperativeKernelMultiDevice */
+	495, /* cuStreamBeginCapture */
+	496, /* cuStreamBeginCapture_ptsz */
+	497, /* cuStreamEndCapture */
+	498, /* cuStreamEndCapture_ptsz */
+	502, /* cuGraphAddKernelNode */
+	513, /* cuGraphInstantiate */
 	514, /* cuGraphLaunch */
 	515, /* cuGraphLaunch_ptsz */
+	539, /* cuStreamBeginCapture_v2 */
+	540, /* cuStreamBeginCapture_v2_ptsz */
+	578, /* cuGraphInstantiate_v2 */
+	643, /* cuGraphInstantiateWithFlags */
 	652, /* cuLaunchKernelEx */
 	653, /* cuLaunchKernelEx_ptsz */
+	656, /* cuGraphInstantiateWithParams */
+	657, /* cuGraphInstantiateWithParams_ptsz */
+	689, /* cuGraphAddKernelNode_v2 */
+	712, /* cuGraphAddNode */
+	720, /* cuStreamBeginCaptureToGraph */
+	721, /* cuStreamBeginCaptureToGraph_ptsz */
+	723, /* cuGraphAddNode_v2 */
 	750, /* cuGreenCtxWaitEvent */
 	756, /* cuCtxWaitEvent */
 	776, /* cuMemcpyBatchAsync */
 	777, /* cuMemcpyBatchAsync_ptsz */
 	778, /* cuMemcpy3DBatchAsync */
 	779, /* cuMemcpy3DBatchAsync_ptsz */
+	783, /* cuStreamBeginCaptureToCig */
 	796, /* cuMemcpyBatchAsync_v2 */
 	797, /* cuMemcpyBatchAsync_v2_ptsz */
 	798, /* cuMemcpy3DBatchAsync_v2 */
 	799, /* cuMemcpy3DBatchAsync_v2_ptsz */
 	800, /* cuCtxSynchronize_v2 */
+	814, /* cuStreamBeginCaptureToCig_ptsz */
+	815, /* cuStreamEndCaptureToCig */
+	816, /* cuStreamEndCaptureToCig_ptsz */
 	837, /* cuMemcpyWithAttributesAsync */
 	838, /* cuMemcpyWithAttributesAsync_ptsz */
 	839, /* cuMemcpy3DWithAttributesAsync */
 	840, /* cuMemcpy3DWithAttributesAsync_ptsz */
+	863, /* cuGraphAddNode_v3 */
 };
 

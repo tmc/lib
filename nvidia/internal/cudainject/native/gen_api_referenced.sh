@@ -37,7 +37,7 @@ table() {
 		file=$dir/cupti_$(echo "$domain" | tr 'A-Z' 'a-z')_cbid.h
 		[ -f "$file" ] || { echo "gen_api_referenced.sh: missing $file" >&2; exit 1; }
 		sed -nE "s/^[[:space:]]*CUPTI_${domain}_TRACE_CBID_([A-Za-z0-9_]+)[[:space:]]*=[[:space:]]*([0-9]+),?.*/\2 \1/p" "$file"
-	done | grep -E ' (__)?cu(da)?(Graph)?Launch($|_|Kernel|Cooperative|Grid)| cu(da|64)?Mem(cpy|set)| cu(da)?(Event|Stream)(Synchronize|Query)($|_)| cu(da)?StreamWaitEvent($|_)| cuCtxSynchronize($|_)| cuda(Device|Thread|ExecutionCtx)Synchronize_| (cuCtx|cuGreenCtx|cudaExecutionCtx)WaitEvent($|_)' |
+	done | grep -E ' (__)?cu(da)?(Graph)?Launch($|_|Kernel|Cooperative|Grid)| cu(da)?Stream(Begin|End)Capture| cu(da)?Graph(Instantiate|AddKernelNode|AddNode)| cu(da|64)?Mem(cpy|set)| cu(da)?(Event|Stream)(Synchronize|Query)($|_)| cu(da)?StreamWaitEvent($|_)| cuCtxSynchronize($|_)| cuda(Device|Thread|ExecutionCtx)Synchronize_| (cuCtx|cuGreenCtx|cudaExecutionCtx)WaitEvent($|_)' |
 		sort -n -u
 }
 

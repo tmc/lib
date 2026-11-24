@@ -441,6 +441,7 @@ static int callback_registered;
 static CUpti_SubscriberHandle range_subscriber;
 static int graph_lifecycle_enabled;
 static int graph_lifecycle_requested;
+static int annotate_graphs_requested;
 static unsigned graph_runtime_replay_enabled;
 static int range_subscribed;
 
@@ -5731,7 +5732,7 @@ static void cudaprof_after_fork_child(void) {
    Teardown and capture-range gating share it because they want exactly the
    same operation; keeping one copy is what stops a kind from being added to
    the range path and forgotten in the teardown path. */
-static int set_activity_collection(int on) {
+static int set_activity_collection_mode(int on, int teardown) {
 	static const CUpti_ActivityKind owned[] = {
 		CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL,
 		CUPTI_ACTIVITY_KIND_KERNEL,
@@ -5751,14 +5752,24 @@ static int set_activity_collection(int on) {
 		&overhead_enabled, &graph_trace_enabled, &sync_enabled, &external_enabled,
 		&marker_enabled, &runtime_enabled, &driver_enabled, &um_enabled,
 	};
+	/* Keep NVTX markers enabled while a capture-range is closed when graph
+	   lifecycle or capture-only graph annotation is active, so startup CUDA
+	   graph captures before cudaProfilerStart retain their module NVTX labels.
+	   Finalization teardown still disables every kind including MARKER. */
+	int keep_markers = !teardown && (graph_lifecycle_requested || annotate_graphs_requested);
 	int failures = 0;
 	for (size_t i = 0; i < sizeof(owned) / sizeof(owned[0]); i++) {
 		if (!*flags[i]) continue;
+		if (!on && keep_markers && owned[i] == CUPTI_ACTIVITY_KIND_MARKER) continue;
 		CUptiResult r = on ? cuptiActivityEnable(owned[i]) : cuptiActivityDisable(owned[i]);
 		if (r != CUPTI_SUCCESS) failures++;
 	}
 	atomic_store(&collecting, on ? 1 : 0);
 	return failures;
+}
+
+static int set_activity_collection(int on) {
+	return set_activity_collection_mode(on, 0);
 }
 
 /* Records a capture-range edge. The consumer needs these to state what the
@@ -7578,7 +7589,7 @@ static void graph_lifecycle_resource(CUpti_CallbackId cbid, const void *cbdata) 
  if(g->originalNode) (void)cuptiGetGraphNodeId(g->originalNode,&source_node_id);
  uint64_t ts=now_ns();
  char payload[MAX_PAYLOAD];
- int n=snprintf(payload,sizeof(payload),"{\"kind\":\"graph_lifecycle\",\"timestamp_domain\":\"%s\",\"domain\":\"resource\",\"lifecycle_event\":\"resource\",\"callback_id\":%u,\"graph_handle\":%" PRIu64 ",\"executable_handle\":%" PRIu64 ",\"node_handle\":%" PRIu64 ",\"source_graph_handle\":%" PRIu64 ",\"source_node_handle\":%" PRIu64 ",\"node_id\":%" PRIu64 ",\"source_node_id\":%" PRIu64 ",\"start\":%" PRIu64 ",\"end\":%" PRIu64 "}",clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : "unknown",(unsigned)cbid,(uint64_t)(uintptr_t)g->graph,(uint64_t)(uintptr_t)g->graphExec,(uint64_t)(uintptr_t)g->node,(uint64_t)(uintptr_t)g->originalGraph,(uint64_t)(uintptr_t)g->originalNode,node_id,source_node_id,ts,ts);
+ int n=snprintf(payload,sizeof(payload),"{\"kind\":\"graph_lifecycle\",\"timestamp_domain\":\"%s\",\"domain\":\"resource\",\"lifecycle_event\":\"resource\",\"callback_id\":%u,\"process_id\":%" PRIu64 ",\"thread_id\":%" PRIu64 ",\"graph_handle\":%" PRIu64 ",\"executable_handle\":%" PRIu64 ",\"node_handle\":%" PRIu64 ",\"source_graph_handle\":%" PRIu64 ",\"source_node_handle\":%" PRIu64 ",\"node_id\":%" PRIu64 ",\"source_node_id\":%" PRIu64 ",\"start\":%" PRIu64 ",\"end\":%" PRIu64 "}",clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : "unknown",(unsigned)cbid,self_pid,thread_id(),(uint64_t)(uintptr_t)g->graph,(uint64_t)(uintptr_t)g->graphExec,(uint64_t)(uintptr_t)g->node,(uint64_t)(uintptr_t)g->originalGraph,(uint64_t)(uintptr_t)g->originalNode,node_id,source_node_id,ts,ts);
  if (n>0 && (size_t)n<sizeof(payload)) (void)queue_pending(KIND_API,ts,payload,(size_t)n);
 }
 
@@ -8842,6 +8853,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	const char *range_env = getenv("CUDAPROF_CAPTURE_RANGE");
 	const char *graph_env = getenv("CUDAPROF_GRAPH_LIFECYCLE");
 	graph_lifecycle_requested = graph_env != NULL && strcmp(graph_env,"1") == 0;
+	const char *annotate_env = getenv("CUDAPROF_ANNOTATE_GRAPHS");
+	annotate_graphs_requested = annotate_env != NULL && (strcmp(annotate_env, "1") == 0 || strcmp(annotate_env, "on") == 0 || strcmp(annotate_env, "true") == 0);
 	int range_global_requested = range_env != NULL && strcmp(range_env, "cudaProfilerApi:global") == 0;
 	int range_requested = range_global_requested || (range_env != NULL && strcmp(range_env, "cudaProfilerApi") == 0);
 	const char *finalize_env = getenv("CUDAPROF_FINALIZE");
@@ -9431,7 +9444,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		   ungated one is; a gated run already closed disables nothing, which
 		   CUPTI accepts and which set_activity_collection reports as zero
 		   failures because it skips kinds that were never enabled. */
-		if (set_activity_collection(0) != 0) flush_error = 1;
+		if (set_activity_collection_mode(0, 1) != 0) flush_error = 1;
 		/* Unsubscribing from inside a callback that this subscriber is
 		   dispatching asks CUPTI to retire a callback that has not returned,
 		   so a finalize on the stop edge leaves the subscription in place. It
