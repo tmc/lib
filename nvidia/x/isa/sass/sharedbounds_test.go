@@ -48,6 +48,23 @@ func TestCheckSharedBounds(t *testing.T) {
 			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedOutOfBounds},
 		},
 		{
+			name: "lane index from dual-destination LOP3",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   LOP3.LUT P0, R6, R0, 0x1f, RZ, 0xc0, !PT ;
+        /*0020*/                   ISETP.GT.U32.AND P0, PT, R6, 0xf, PT ;
+        /*0030*/              @!P0 S2R R8, SR_CgaCtaId ;
+        /*0040*/              @!P0 MOV R5, 0x400 ;
+        /*0050*/              @!P0 LEA R7, R8, R5, 0x18 ;
+        /*0060*/              @!P0 IMAD R7, R6, 0x4, R7 ;
+        /*0070*/              @!P0 LDS R5, [R7] ;
+        /*0080*/              @!P0 LDS R5, [R7+0x4] ;
+        /*0090*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: 0x440, BlockX: 512},
+			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedOutOfBounds},
+		},
+		{
 			name: "funnel shift with nonzero low word",
 			body: `
         /*0000*/                   S2R R0, SR_TID.X ;

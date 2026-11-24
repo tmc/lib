@@ -429,8 +429,8 @@ func isPredicateOperand(tok string) bool {
 	return ok && (r.Class == Pred || r.Class == UPred)
 }
 
-// value returns the 32-bit value inst writes to its first operand, if this
-// file models it.
+// value returns the 32-bit value inst writes to its first general-purpose
+// destination, if this file models it.
 func (s asyncState) value(inst Instruction) (sym, bool) {
 	base, mods, _ := strings.Cut(inst.Opcode, ".")
 	ops := splitOperands(inst.Operands)
@@ -519,8 +519,14 @@ func (s asyncState) value(inst Instruction) (sym, bool) {
 			return sym{terms: []term{{key: fmt.Sprintf("tid>>%d", sh), coef: 1, tidShift: uint(sh)}}}, true
 		}
 	case "LOP3", "ULOP3":
-		// LOP3.LUT d, a, imm, RZ, lut, !PT
-		if mods != "LUT" || len(src) < 4 || isPredicateOperand(ops[0]) {
+		// LOP3.LUT [p,] d, a, imm, RZ, lut, !PT
+		if isPredicateOperand(ops[0]) {
+			if len(ops) != 7 {
+				return sym{}, false
+			}
+			src = src[1:]
+		}
+		if mods != "LUT" || len(src) < 4 {
 			return sym{}, false
 		}
 		if c, ok := parseRegister(strings.TrimSpace(src[2])); !ok || !c.Sink() {
