@@ -34,9 +34,10 @@ type RowKernel struct {
 	Values  []RowValue
 	Outputs []RowTensor
 
-	// Threads, when > 0, is the block size of a kernel with D > 1024: 256,
-	// 512 or 1024, dividing D/2. Megakernel stages and skinny gemm tails run
-	// in their host kernel's blocks, so there zero means that block size.
+	// Threads, when > 0, is the block size of a kernel with D > 1024: a
+	// warp-aligned count in [192, 1024] dividing D/2. Megakernel stages and
+	// skinny gemm tails run in their host kernel's blocks, so there zero
+	// means that block size.
 	Threads int
 
 	// Cluster emits <Name>_cluster (an 8-CTA DSMEM cluster kernel launched
@@ -119,10 +120,10 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 	if !cIdent(k.Name) {
 		return nil, fmt.Errorf("row kernel: bad name %q", k.Name)
 	}
-	if k.D < 64 || k.D > 1024 && k.D%(256*2) != 0 || k.D <= 1024 && k.D%64 != 0 {
+	if k.D < 64 || k.D%64 != 0 || k.D > 1024 && RowThreads(k.D) == 0 {
 		return nil, fmt.Errorf("row kernel %s: unsupported width %d", k.Name, k.D)
 	}
-	if t := k.Threads; t != 0 && (k.D <= 1024 || t != 256 && t != 512 && t != 1024 || k.D%(2*t) != 0) {
+	if t := k.Threads; t != 0 && (k.D <= 1024 || t < 192 || t > 1024 || t%32 != 0 || k.D%(2*t) != 0) {
 		return nil, fmt.Errorf("row kernel %s: %d threads cannot hold rows of %d values", k.Name, t, k.D)
 	}
 	syms := make(map[string]rowSym)
@@ -285,15 +286,49 @@ func (t RowTensor) strides(d int) (gs, rs int) {
 }
 
 // RowThreads returns the block size of a row kernel over rows of d > 1024
-// values when Threads is zero: 256 threads, doubled up to 1024 while a thread
-// would hold more than 16 values and could hold an even number at twice the
-// threads. Rows of 8192 values take 512 threads, as ServeSwiGLUFP8 does.
+// values when Threads is zero. For multiples of 512 it starts at 256 threads
+// and doubles up to 1024 while a thread would hold more than 16 values and
+// could hold an even number at twice the threads (rows of 8192 take 512
+// threads, as ServeSwiGLUFP8 does). For other multiples of 64 above 1024 it
+// picks a warp-aligned block size in [192, 1024] dividing d/2, preferring
+// <= 16 values per thread, wider power-of-two vector chunks (up to 8), and
+// block sizes <= 512. It returns 0 if no valid block size exists.
 func RowThreads(d int) int {
-	t := 256
-	for t < 1024 && d/t > 16 && d%(4*t) == 0 {
-		t *= 2
+	if d <= 1024 || d%64 != 0 {
+		return 0
 	}
-	return t
+	if d%512 == 0 {
+		t := 256
+		for t < 1024 && d/t > 16 && d%(4*t) == 0 {
+			t *= 2
+		}
+		return t
+	}
+	bestT := 0
+	bestFit := false
+	bestVec := 0
+	bestOcc := false
+	for t := 192; t <= 1024; t += 32 {
+		if d%(2*t) != 0 {
+			continue
+		}
+		per := d / t
+		fit := per <= 16
+		vec := 8
+		for vec > per || per%vec != 0 {
+			vec /= 2
+		}
+		occ := t <= 512
+		better := bestT == 0 ||
+			fit != bestFit && fit ||
+			fit == bestFit && vec != bestVec && vec > bestVec ||
+			fit == bestFit && vec == bestVec && occ != bestOcc && occ ||
+			fit == bestFit && vec == bestVec && occ == bestOcc && t > bestT
+		if better {
+			bestT, bestFit, bestVec, bestOcc = t, fit, vec, occ
+		}
+	}
+	return bestT
 }
 
 // widest returns the size in bytes of k's widest row or column element.
@@ -308,8 +343,9 @@ func (k RowKernel) widest() int {
 }
 
 // geometry: threads per row, values per thread, contiguous chunk per thread.
-// A chunk is at most 8 values and 16 bytes of k's widest type, so a warp's
-// loads of an F32 row are 512 contiguous bytes, as float4 loads are.
+// A chunk is a power of two of at most 8 values and 16 bytes of k's widest
+// type, so a warp's loads of an F32 row are 512 contiguous bytes, as float4
+// loads are.
 func (k RowKernel) geometry() (threads, per, vec int) {
 	threads = 32
 	if k.D > 1024 {
@@ -319,8 +355,8 @@ func (k RowKernel) geometry() (threads, per, vec int) {
 		}
 	}
 	per = k.D / threads
-	vec = min(per, 8, 16/k.widest())
-	for per%vec != 0 {
+	vec = min(8, 16/k.widest())
+	for vec > per || per%vec != 0 {
 		vec /= 2
 	}
 	return threads, per, vec

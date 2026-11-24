@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 const (
@@ -536,5 +538,238 @@ func TestRowKernelInBlock(t *testing.T) {
 	}
 	if _, block := row.Grid(2); block[0] != 512 {
 		t.Errorf("standalone block = %d, want 512", block[0])
+	}
+}
+
+// TestRowKernelNonPow2Widths verifies RowKernel codegen, thread/VEC
+// invariants, and hostemu CPU execution parity across non-power-of-two widths
+// and warp counts (including PL20 D=1920), covering both sum and max
+// reductions as well as rejection of invalid widths and thread counts.
+func TestRowKernelNonPow2Widths(t *testing.T) {
+	tests := []struct {
+		name        string
+		d           int
+		threads     int // 0 means RowThreads(d)
+		dtype       DType
+		wantThreads int
+		wantPer     int
+		wantVec     int
+	}{
+		{"d1536_default_bf16", 1536, 0, BF16, 256, 6, 2},
+		{"d1536_t192_bf16", 1536, 192, BF16, 192, 8, 8},
+		{"d1536_t384_bf16", 1536, 384, BF16, 384, 4, 4},
+		{"d1920_default_bf16", 1920, 0, BF16, 480, 4, 4},
+		{"d1920_t192_bf16", 1920, 192, BF16, 192, 10, 2},
+		{"d1920_t320_bf16", 1920, 320, BF16, 320, 6, 2},
+		{"d1920_t480_f32", 1920, 480, F32, 480, 4, 4},
+		{"d2048_default_bf16", 2048, 0, BF16, 256, 8, 8},
+		{"d4096_default_bf16", 4096, 0, BF16, 256, 16, 8},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			const rows = 4
+			// Exercise BOTH a sum reduction (RMSNorm) and a max reduction
+			// (shifted negative values) in the same RowKernel so non-power-of-2
+			// warp counts in eg_block_combine<0> and eg_block_combine<1> are
+			// both proven accurate under cudahostemu's 0xff-filled shared mem.
+			k := RowKernel{
+				Name:    "res_rmsnorm_max_" + tt.name,
+				D:       tt.d,
+				Threads: tt.threads,
+				Inputs: []RowTensor{
+					{Name: "x", DType: tt.dtype, Kind: RowData},
+					{Name: "residual", DType: tt.dtype, Kind: RowData},
+					{Name: "w", DType: tt.dtype, Kind: ColVector},
+				},
+				Values: []RowValue{
+					{Name: "h", Body: MustLambda("(add $0 $1)"), Args: []string{"x", "residual"}},
+					{Name: "ss", Reduce: "sum", Body: MustLambda("(mul $0 $0)"), Args: []string{"h"}},
+					{Name: "y", Body: MustLambda(fmt.Sprintf("(mul (mul $0 (rsqrt (add (div $1 %d) 1e-6))) $2)", tt.d)), Args: []string{"h", "ss", "w"}},
+					{Name: "neg_max", Reduce: "max", Body: MustLambda("(sub (neg (abs $0)) 1.0)"), Args: []string{"y"}},
+				},
+				Outputs: []RowTensor{
+					{Name: "res_out", DType: tt.dtype, Kind: RowData, Value: "h"},
+					{Name: "norm_out", DType: tt.dtype, Kind: RowData, Value: "y"},
+					{Name: "row_max", DType: F32, Kind: RowScalar, Value: "neg_max"},
+				},
+			}
+			threads, per, vec := k.geometry()
+			if threads != tt.wantThreads || per != tt.wantPer || vec != tt.wantVec {
+				t.Fatalf("geometry() = (%d, %d, %d), want (%d, %d, %d)",
+					threads, per, vec, tt.wantThreads, tt.wantPer, tt.wantVec)
+			}
+			if threads%32 != 0 || threads > 1024 || threads*per != tt.d || per%vec != 0 || vec&(vec-1) != 0 {
+				t.Fatalf("broken invariants: D=%d threads=%d per=%d vec=%d", tt.d, threads, per, vec)
+			}
+			src, err := k.CUDA()
+			if err != nil {
+				t.Fatalf("CUDA() failed: %v", err)
+			}
+			wantDecl := fmt.Sprintf("PER = %d, VEC = %d, THREADS = %d;", per, vec, threads)
+			if !strings.Contains(src, wantDecl) {
+				t.Errorf("CUDA missing %q", wantDecl)
+			}
+			wantRed := fmt.Sprintf("__shared__ float eg_red[%d];", threads/32)
+			if !strings.Contains(src, wantRed) {
+				t.Errorf("CUDA missing %q", wantRed)
+			}
+
+			r := rand.New(rand.NewPCG(uint64(tt.d), uint64(tt.wantThreads)))
+			xVals := randVals(r, rows*tt.d, 1.5)
+			resVals := randVals(r, rows*tt.d, 1.5)
+			wVals := randVals(r, tt.d, 0.25)
+			for i := range wVals {
+				wVals[i] += 1.0
+			}
+			// Put a spike in the last warp's last column to catch any dropped
+			// trailing warp in eg_block_combine.
+			xVals[1*tt.d+tt.d-1] = 25.0
+			// Put a row with all zeros to verify eps stability and max=-1.0.
+			clear(xVals[2*tt.d : 3*tt.d])
+			clear(resVals[2*tt.d : 3*tt.d])
+
+			bufs := map[string]typed{
+				"x":        {tt.dtype, xVals},
+				"residual": {tt.dtype, resVals},
+				"w":        {tt.dtype, wVals},
+				"res_out":  {tt.dtype, make([]float64, rows*tt.d)},
+				"norm_out": {tt.dtype, make([]float64, rows*tt.d)},
+				"row_max":  {F32, make([]float64, rows)},
+			}
+			got, want := runRowKernel(t, k, rows, bufs)
+			for _, o := range k.Outputs {
+				agree(t, o.Name, o.DType, got[o.Name], want[o.Name])
+			}
+		})
+	}
+
+	// Confirm invalid widths and thread counts remain soundly rejected.
+	for _, tc := range []struct {
+		name    string
+		d       int
+		threads int
+		wantSub string
+	}{
+		{"too_small", 32, 0, "unsupported width"},
+		{"not_mult64_small", 96, 0, "unsupported width"},
+		{"not_mult64_wide", 1952, 0, "unsupported width"},
+		{"prime_warps_2368", 64 * 37, 0, "unsupported width"},
+		{"threads_unaligned", 1920, 200, "threads"},
+		{"threads_too_small", 1920, 160, "threads"},
+		{"threads_non_divisor", 1920, 256, "threads"},
+		{"threads_over_1024", 4096, 2048, "threads"},
+	} {
+		k := RowKernel{
+			Name:    "bad_" + tc.name,
+			D:       tc.d,
+			Threads: tc.threads,
+			Inputs:  []RowTensor{{Name: "x", DType: BF16, Kind: RowData}},
+			Values:  []RowValue{{Name: "y", Body: Identity, Args: []string{"x"}}},
+			Outputs: []RowTensor{{Name: "out", DType: BF16, Kind: RowData, Value: "y"}},
+		}
+		if _, err := k.CUDA(); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+			t.Errorf("%s (D=%d, Threads=%d): err = %v, want substring %q", tc.name, tc.d, tc.threads, err, tc.wantSub)
+		}
+	}
+}
+
+// TestEGraphPL20ResidualRMSNormD1920 compiles PL20 residual_add + RMSNorm (and
+// the EpilogueFP8Rules residual_add + RMSNorm + FP8 quant path) at D=1920 for
+// target sm_103a through the e-graph and verifies hostemu parity against Eval
+// and an independent FP64 reference.
+func TestEGraphPL20ResidualRMSNormD1920(t *testing.T) {
+	const (
+		rows = 4
+		dim  = 1920
+		eps  = float32(1e-6)
+	)
+	b := NewBuilder()
+	x := b.Input("x", BF16, rows, dim)
+	residual := b.Input("residual", BF16, rows, dim)
+	weight := b.Input("weight", BF16, dim)
+	root := b.ResidualRMSNorm(x, residual, weight, dim, eps)
+
+	expr, _, err := OptimizeRewrites(b.G, root)
+	if err != nil {
+		t.Fatalf("OptimizeRewrites: %v", err)
+	}
+	plan, err := CompileFor(expr, "pl20_egraph_res_rmsnorm", BF16, "sm_103a")
+	if err != nil {
+		t.Fatalf("CompileFor sm_103a: %v", err)
+	}
+	if len(plan.Kernels) != 1 || plan.Kernels[0].Row == nil {
+		t.Fatalf("expected 1 fused RowKernel, got %d kernels", len(plan.Kernels))
+	}
+	rk := plan.Kernels[0].Row
+	if rk.D != dim {
+		t.Fatalf("rk.D = %d, want %d", rk.D, dim)
+	}
+	threads, per, vec := rk.geometry()
+	if threads != 480 || per != 4 || vec != 4 {
+		t.Fatalf("rk.geometry() = (%d, %d, %d), want (480, 4, 4)", threads, per, vec)
+	}
+	if rk.CanCluster() {
+		t.Fatalf("D=1920 must not claim CanCluster")
+	}
+
+	r := rand.New(rand.NewPCG(1920, 103))
+	xVals := randVals(r, rows*dim, 1.5)
+	resVals := randVals(r, rows*dim, 1.5)
+	wVals := randVals(r, dim, 0.25)
+	for i := range wVals {
+		wVals[i] += 1.0
+	}
+	xVals[dim-1] = 18.0 // spike in final warp/column
+
+	bufs := map[string]typed{
+		"x":                           {BF16, xVals},
+		"residual":                    {BF16, resVals},
+		"weight":                      {BF16, wVals},
+		"pl20_egraph_res_rmsnorm_out": {BF16, make([]float64, rows*dim)},
+	}
+	got, want := runRowKernel(t, *rk, rows, bufs)
+	agree(t, "norm_out", BF16, got["pl20_egraph_res_rmsnorm_out"], want["pl20_egraph_res_rmsnorm_out"])
+
+	// Also verify the egraph.EpilogueFP8Rules -> LowerFP8Epilogue path at D=1920.
+	g := egraph.New()
+	addNode := g.Add(egraph.NewNode("add", g.Add(egraph.NewLeaf("h")), g.Add(egraph.NewLeaf("r"))))
+	normNode := g.Add(egraph.NewNode("rmsnorm", addNode, g.Add(egraph.NewLeaf("w")), g.Add(egraph.NewLeaf(1e-6))))
+	fp8Root := g.Add(egraph.NewNode("quant_fp8", normNode))
+	egraph.Saturate(g, egraph.EpilogueFP8Rules(), 0)
+	ceil, err := diag.LookupCeiling("sm_103a", diag.DeviceResident)
+	if err != nil {
+		ceil = diag.Ceiling{PeakMemoryGBps: 8000}
+	}
+	cost, err := egraph.NewEpilogueCost(g, diag.NewModelWithCeiling(ceil), 2000, 4, map[string]egraph.EpilogueTensor{
+		"h": {Shape: []int{rows, dim}, ElemBytes: 4},
+		"r": {Shape: []int{rows, dim}, ElemBytes: 4},
+		"w": {Shape: []int{dim}, ElemBytes: 2},
+	})
+	if err != nil {
+		t.Fatalf("NewEpilogueCost: %v", err)
+	}
+	extracted, _, err := egraph.ExtractBest(g, fp8Root, cost)
+	if err != nil {
+		t.Fatalf("ExtractBest: %v", err)
+	}
+	if extracted.Op != "fused_add_rmsnorm_fp8" {
+		t.Fatalf("extracted = %s, want fused_add_rmsnorm_fp8", extracted)
+	}
+	fp8k, err := LowerFP8Epilogue(extracted, "pl20_egraph_add_rmsnorm_fp8", dim)
+	if err != nil {
+		t.Fatalf("LowerFP8Epilogue D=1920: %v", err)
+	}
+	fp8Bufs := map[string]typed{
+		"x":     {F32, randVals(r, rows*dim, 1.0)},
+		"res":   {F32, randVals(r, rows*dim, 2.0)},
+		"w":     {BF16, wVals},
+		"x_out": {F32, make([]float64, rows*dim)},
+		"out":   {E4M3, make([]float64, rows*dim)},
+		"scale": {F32, make([]float64, rows)},
+	}
+	fp8Got, fp8Want := runRowKernel(t, fp8k, rows, fp8Bufs)
+	for _, o := range fp8k.Outputs {
+		agree(t, "fp8."+o.Name, o.DType, fp8Got[o.Name], fp8Want[o.Name])
 	}
 }
