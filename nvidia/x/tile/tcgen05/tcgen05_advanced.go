@@ -263,6 +263,38 @@ EG_DEV void eg_tcgen05_commit_cta2(uint64_t* mbar) {
 #endif
 }
 
+// eg_tcgen05_commit_bar_init initializes mbar for one arrival, that of a
+// tcgen05.commit, and makes the initialization visible to the async proxy.
+// One thread calls it before the CTA synchronizes.
+EG_DEV void eg_tcgen05_commit_bar_init(uint64_t* mbar) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;\n"
+                 "fence.mbarrier_init.release.cluster;"
+                 :: "r"((uint32_t)__cvta_generic_to_shared(mbar)) : "memory");
+#else
+    (void)mbar;
+#endif
+}
+
+// eg_tcgen05_commit_bar_wait returns once the phase of mbar with the given
+// parity has completed, which makes the tcgen05 operations the arriving
+// commit covers visible to the calling thread. All threads that read their
+// results call it.
+EG_DEV void eg_tcgen05_commit_bar_wait(uint64_t* mbar, uint32_t parity) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
+    const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
+    uint32_t done = 0;
+    while (!done) {
+        asm volatile("{\n.reg .pred p;\nmbarrier.try_wait.parity.shared::cta.b64 p, [%1], %2;\nselp.u32 %0, 1, 0, p;\n}"
+                     : "=r"(done) : "r"(s), "r"(parity) : "memory");
+    }
+    asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
+#else
+    (void)mbar;
+    (void)parity;
+#endif
+}
+
 // eg_tcgen05_sdesc returns the tcgen05 shared-memory matrix descriptor (no
 // swizzle) of the matrix at p with leading and stride byte offsets lbo and
 // sbo: the eg_wgmma_desc fields plus the version field, bits 46..48 = 0b001.
@@ -857,7 +889,9 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
     EG_TCGEN05_SHARED(uint32_t, slot_s, [1]);
     EG_TCGEN05_SHARED(uint64_t, mbar, [1]);
 
-    // 1. Allocate 128 accumulator columns (offset 0) then 32 scale columns (offset 128).
+    // 1. Initialize the commit barrier, then allocate 128 accumulator columns
+    //    (offset 0) and 32 scale columns (offset 128).
+    if (tid == 0) eg_tcgen05_commit_bar_init(&mbar[0]);
     if (warp == 0) {
         eg_tcgen05_alloc_cta1(tmem, &slot_d[0], 0u, 128u);
         eg_tcgen05_alloc_cta1(tmem, &slot_s[0], 128u, 32u);
@@ -881,6 +915,7 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
         eg_tcgen05_commit_cta1(&mbar[0]);
     }
     __syncthreads();
+    eg_tcgen05_commit_bar_wait(&mbar[0], 0);
 
     // 4. 4-warp 32-row partitioned tcgen05.ld epilogue.
     const int row = 32 * warp + lane;

@@ -437,3 +437,47 @@ func TestBlockScaledDescriptorVersion(t *testing.T) {
 		t.Errorf("eg_tcgen05_sdesc does not set descriptor bit 46:\n%s", body)
 	}
 }
+
+// TestBlockScaledWaitsForCommit checks that the block-scaled GEMM initializes
+// the mbarrier its tcgen05.commit arrives on before any thread can use it,
+// and that every thread waits on that barrier before reading the accumulator.
+// __syncthreads alone does not wait for the asynchronous MMA.
+func TestBlockScaledWaitsForCommit(t *testing.T) {
+	src, err := TCGen05BlockScaledGEMM{K: 128, ScaleVec4X: true}.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := src[strings.Index(src, "__global__"):]
+	pos := func(s string) int {
+		i := strings.Index(body, s)
+		if i < 0 {
+			t.Errorf("kernel lacks %q", s)
+		}
+		return i
+	}
+	init := pos("eg_tcgen05_commit_bar_init(&mbar[0]);")
+	firstSync := pos("__syncthreads();")
+	commit := pos("eg_tcgen05_commit_cta1(&mbar[0]);")
+	wait := pos("eg_tcgen05_commit_bar_wait(&mbar[0], 0);")
+	ld := pos("eg_tcgen05_ld_row(")
+	if t.Failed() {
+		return
+	}
+	if init > firstSync {
+		t.Errorf("mbarrier initialized after the first __syncthreads")
+	}
+	if !(commit < wait && wait < ld) {
+		t.Errorf("want commit < wait < tcgen05.ld, got offsets %d, %d, %d", commit, wait, ld)
+	}
+	for fn, wants := range map[string][]string{
+		"eg_tcgen05_commit_bar_init": {"mbarrier.init.shared::cta.b64", "fence.mbarrier_init.release.cluster"},
+		"eg_tcgen05_commit_bar_wait": {"mbarrier.try_wait.parity.shared::cta.b64", "tcgen05.fence::after_thread_sync"},
+	} {
+		arm := hwArm(t, TCGen05AdvancedPrelude, fn, hwGuard)
+		for _, w := range wants {
+			if !strings.Contains(arm, w) {
+				t.Errorf("%s hardware arm lacks %q:\n%s", fn, w, arm)
+			}
+		}
+	}
+}
