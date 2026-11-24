@@ -121,7 +121,13 @@ type RankTimeline struct {
 	// execution overlaps collectives. Their excess duration is wait, not
 	// compute cost.
 	WaitKernels []WaitKernelSummary `json:"wait_kernels,omitempty"`
+
+	// HostStraggler summarizes host-side causes of late collective arrivals
+	// aggregated across all ranks.
+	HostStraggler *HostStragglerSummary `json:"host_straggler,omitempty"`
 }
+
+type matchedCollective struct{ evs []timeline.Event }
 
 // AnalyzeRanks analyzes the captures of the ranks of one job together. It
 // reports how far apart the ranks enter their collectives, which rank the
@@ -185,8 +191,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 	}
 
 	// Match the k-th collective of each name across ranks.
-	type match struct{ evs []timeline.Event }
-	var matches []match
+	var matches []matchedCollective
 	tl := &RankTimeline{Alignment: align}
 	names := map[string]bool{}
 	for _, d := range data {
@@ -210,7 +215,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		}
 		tl.Unmatched += hi - lo
 		for k := 0; k < lo; k++ {
-			m := match{evs: make([]timeline.Event, len(data))}
+			m := matchedCollective{evs: make([]timeline.Event, len(data))}
 			for i, d := range data {
 				m.evs[i] = d.comm[n][k]
 			}
@@ -375,6 +380,11 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 	tl.WaitKernels = waitKernels
 	report.Items = append(report.Items, waitItems...)
 
+	if hsSummary, hsItem := analyzeHostStragglers(ranks, allStreams, matches, offsets, align); hsItem != nil {
+		tl.HostStraggler = hsSummary
+		report.Items = append(report.Items, *hsItem)
+	}
+
 	appendHostCadenceItems(sums, report)
 	appendOpaqueGraphItems(sums, report)
 
@@ -431,4 +441,5 @@ func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 		}
 		sb.WriteString("\n")
 	}
+	tl.HostStraggler.writeMarkdown(sb)
 }
