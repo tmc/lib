@@ -119,7 +119,8 @@ func evalTidMasked(s sym, t int64) (int64, bool) {
 	return v, true
 }
 
-// evalAndKey evaluates an and(X,M) atom whose X is c+k*tid, from its key.
+// evalAndKey evaluates an and(X,M) atom whose X is affine in tid or a
+// logical right shift of tid.
 func evalAndKey(key string, t int64) (int64, bool) {
 	inner, ok := strings.CutPrefix(key, "and(")
 	if !ok || !strings.HasSuffix(inner, ")") {
@@ -135,15 +136,33 @@ func evalAndKey(key string, t int64) (int64, bool) {
 		return 0, false
 	}
 	x := inner[:i]
-	// x is "%#x" of the constant, then "%+d*tid" for the one term.
+	if x == "" {
+		return 0, false
+	}
+	// x is "%#x" of the constant, then the signed coefficient and atom.
 	j := strings.IndexAny(x[1:], "+-")
-	if j < 0 || !strings.HasSuffix(x, "*tid") {
+	if j < 0 {
+		return 0, false
+	}
+	coeff, atom, ok := strings.Cut(x[j+1:], "*")
+	if !ok {
 		return 0, false
 	}
 	c, err1 := strconv.ParseInt(x[:j+1], 0, 64)
-	k, err2 := strconv.ParseInt(strings.TrimSuffix(x[j+1:], "*tid"), 10, 64)
+	k, err2 := strconv.ParseInt(coeff, 10, 64)
 	if err1 != nil || err2 != nil {
 		return 0, false
+	}
+	if atom != "tid" {
+		suffix, ok := strings.CutPrefix(atom, "tid>>")
+		if !ok {
+			return 0, false
+		}
+		shift, err := strconv.ParseUint(suffix, 10, 5)
+		if err != nil {
+			return 0, false
+		}
+		t = int64(uint32(t) >> shift)
 	}
 	return int64(uint32(c+k*t) & uint32(m)), true
 }

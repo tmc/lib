@@ -65,6 +65,23 @@ func TestCheckSharedBounds(t *testing.T) {
 			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedOutOfBounds},
 		},
 		{
+			name: "masked shifted thread index",
+			body: `
+        /*0000*/                   S2R R2, SR_TID.X ;
+        /*0010*/                   S2R R14, SR_CgaCtaId ;
+        /*0020*/                   MOV R9, 0x400 ;
+        /*0030*/                   SHF.R.U32.HI R7, RZ, 0x3, R2 ;
+        /*0040*/                   LOP3.LUT R7, R7, 0x1ffffffc, RZ, 0xc0, !PT ;
+        /*0050*/                   LEA R10, R14, R9, 0x18 ;
+        /*0060*/                   IADD3 R7, R7, R10, RZ ;
+        /*0070*/                   STS [R7], R6 ;
+        /*0080*/                   STS [R7+0x4], R6 ;
+        /*0090*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: 0x440, BlockX: 512},
+			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedOutOfBounds},
+		},
+		{
 			name: "funnel shift with nonzero low word",
 			body: `
         /*0000*/                   S2R R0, SR_TID.X ;
