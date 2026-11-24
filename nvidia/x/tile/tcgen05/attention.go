@@ -235,7 +235,9 @@ EG_DEV void eg_fa4_tma_load_kv_page(
     }
 }
 
-// eg_tmem_cp_scales_group stages UE4M3 block scales from shared memory to TMEM via tcgen05.cp.
+// eg_tmem_cp_scales_group stages UE4M3 block scales from shared memory to TMEM via
+// tcgen05.cp: the Q scales to scale_taddr and the K scales to scale_taddr + 16,
+// where eg_tmem_mma_s_nvfp4 reads them.
 template <int CTA_GROUP>
 EG_DEV void eg_tmem_cp_scales_group(
     float* local_tmem, uint32_t scale_taddr,
@@ -243,17 +245,21 @@ EG_DEV void eg_tmem_cp_scales_group(
     int q_rows_per_cta, int kv_rows, int k_blocks) {
 #ifdef __CUDA_ARCH__
     (void)local_tmem;
-    (void)local_k_scales;
     (void)q_rows_per_cta;
     (void)kv_rows;
     (void)k_blocks;
-    const uint64_t desc = eg_wgmma_desc(local_q_scales, 16, 128);
+    const uint64_t desc_q = eg_wgmma_desc(local_q_scales, 16, 128);
+    const uint64_t desc_k = eg_wgmma_desc(local_k_scales, 16, 128);
     if constexpr (CTA_GROUP == 2) {
         asm volatile("tcgen05.cp.cta_group::2.32x128b.warpx4 [%0], %1;"
-                     :: "r"(scale_taddr), "l"(desc) : "memory");
+                     :: "r"(scale_taddr), "l"(desc_q) : "memory");
+        asm volatile("tcgen05.cp.cta_group::2.32x128b.warpx4 [%0], %1;"
+                     :: "r"(scale_taddr + 16u), "l"(desc_k) : "memory");
     } else {
         asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
-                     :: "r"(scale_taddr), "l"(desc) : "memory");
+                     :: "r"(scale_taddr), "l"(desc_q) : "memory");
+        asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
+                     :: "r"(scale_taddr + 16u), "l"(desc_k) : "memory");
     }
 #else
     for (int cta = 0; cta < CTA_GROUP; ++cta) {
@@ -719,10 +725,16 @@ func (k TCGen05PagedAttention) TMEMTrace() []layout.TraceEvent {
 
 	for page := range pages {
 		if isNVFP4 {
-			events = append(events, layout.TraceEvent{
-				Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1,
-				CTAGroup: g, Offset: 192, Columns: 32, Rows: 128,
-			})
+			events = append(events,
+				layout.TraceEvent{
+					Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1,
+					CTAGroup: g, Offset: 192, Columns: 16, Rows: 128,
+				},
+				layout.TraceEvent{
+					Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1,
+					CTAGroup: g, Offset: 208, Columns: 16, Rows: 128,
+				},
+			)
 		}
 		events = append(events,
 			layout.TraceEvent{

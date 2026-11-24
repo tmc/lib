@@ -347,7 +347,7 @@ func ExampleTCGen05PagedAttention() {
 		err, sum.CTAs, sum.CTAGroup, sum.MMAs, sum.Copies,
 		strings.Contains(attn.CUDA(), "scale_vec::4X"))
 	// Output:
-	// err=<nil> ctas=2 group=2 mmas=4 copies=2 has_scale_vec_4x=true
+	// err=<nil> ctas=2 group=2 mmas=4 copies=4 has_scale_vec_4x=true
 }
 
 func ExampleTCGen05MLAPagedAttention() {
@@ -369,4 +369,29 @@ func ExampleTCGen05MLAPagedAttention() {
 		err, sum.CTAs, sum.CTAGroup, sum.MMAs, mla.Grid(), mla.Block())
 	// Output:
 	// err=<nil> ctas=1 group=1 mmas=6 grid=[1 1 1] block=[288 1 1]
+}
+
+// TestFA4CopiesBothScales checks that the FlashAttention-4 scale copy writes
+// the K scales to the TMEM column eg_tmem_mma_s_nvfp4 reads them from.
+// Without the K copy the MMA reads unwritten TMEM as its B scales.
+func TestFA4CopiesBothScales(t *testing.T) {
+	const guard = "#ifdef __CUDA_ARCH__"
+	mma := hwArm(t, fa4DevicePrelude, "eg_tmem_mma_s_nvfp4", guard)
+	if !strings.Contains(mma, "sfb_taddr = scale_taddr + 16u") {
+		t.Fatalf("eg_tmem_mma_s_nvfp4 no longer reads K scales at scale_taddr + 16u:\n%s", mma)
+	}
+	cp := hwArm(t, fa4DevicePrelude, "eg_tmem_cp_scales_group", guard)
+	if strings.Contains(cp, "(void)local_k_scales") {
+		t.Errorf("scale copy discards local_k_scales:\n%s", cp)
+	}
+	for _, want := range []string{"local_q_scales", "local_k_scales", "scale_taddr + 16u"} {
+		if !strings.Contains(cp, want) {
+			t.Errorf("scale copy hardware arm does not use %q:\n%s", want, cp)
+		}
+	}
+	for _, op := range []string{"tcgen05.cp.cta_group::1.32x128b.warpx4", "tcgen05.cp.cta_group::2.32x128b.warpx4"} {
+		if n := strings.Count(cp, op); n < 2 {
+			t.Errorf("scale copy issues %d %s sites, want one for Q and one for K", n, op)
+		}
+	}
 }
