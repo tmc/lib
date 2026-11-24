@@ -1,0 +1,33 @@
+//go:build linux
+
+package weightipc
+
+import (
+	"fmt"
+	"net"
+
+	"golang.org/x/sys/unix"
+)
+
+func peerUID(conn *net.UnixConn) (uint32, error) {
+	rc, err := conn.SyscallConn()
+	if err != nil {
+		return 0, fmt.Errorf("weightipc: syscall conn: %w", err)
+	}
+	var uid uint32
+	var sockErr error
+	if err := rc.Control(func(fd uintptr) {
+		cred, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		if err != nil {
+			sockErr = err
+			return
+		}
+		uid = cred.Uid
+	}); err != nil {
+		return 0, fmt.Errorf("weightipc: peercred control: %w", err)
+	}
+	if sockErr != nil {
+		return 0, fmt.Errorf("weightipc: SO_PEERCRED: %w", sockErr)
+	}
+	return uid, nil
+}
