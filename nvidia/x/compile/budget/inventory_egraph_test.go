@@ -198,7 +198,6 @@ const (
 var egraphSites = map[string]site{
 	"nvidia/x/cmd/eg/internal/egservecmd/kernel_stream.go": {n: 5, skip: "not a kernel: four strings.HasPrefix patterns in mutateCUDALinesForIteration and a comment; the simple trajectory's source is in nvidia/x/egraph/kernelstream"},
 	"nvidia/x/cmd/eg/internal/egservecmd/live_gpu.go":      {n: 1, skip: "not a kernel: the __global__ is in a strings.Contains test on candidate lines, not a kernel"},
-	"nvidia/x/cmd/eg/internal/egtunecmd/main.go":           {n: 1, skip: "not a kernel: the __global__ is in a regexp that parses kernel names, not a kernel"},
 
 	"nvidia/x/nn/attn/egraph_codegen.go": {n: 5, units: []string{
 		"egraph/tuner-add",

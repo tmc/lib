@@ -2,12 +2,15 @@ package egtunecmd
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
@@ -33,12 +36,14 @@ func TestEGTuneSubprocessHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestEGTuneBucketsColdAndWarmPGOCache(t *testing.T) {
+func TestEGTuneBucketsDryRunNoFakeCubin(t *testing.T) {
 	t.Setenv("EGTUNE_FORCE_STATIC_PTXAS", "1")
 	cacheDir := filepath.Join(t.TempDir(), "pgo-cache")
 
-	// 1. Cold run across -buckets 1,2,4,8 with -json and -pgo-cache-dir.
-	var coldOut, coldErr bytes.Buffer
+	// 1. Run across -buckets 1,2,4,8 with -json and -pgo-cache-dir.
+	// Without real GPU measurement and real ELF cubin compilation, egtune must
+	// report a dry run, never promote a winner, and never persist fake cubins.
+	var out, errBuf bytes.Buffer
 	code := run([]string{
 		"-arch", "sm_121a",
 		"-device", "NVIDIA GB10",
@@ -48,80 +53,144 @@ func TestEGTuneBucketsColdAndWarmPGOCache(t *testing.T) {
 		"-ptxas-loop",
 		"-pgo-cache-dir", cacheDir,
 		"-json",
-	}, &coldOut, &coldErr)
+	}, &out, &errBuf)
 	if code != 0 {
-		t.Fatalf("cold run exit %d: %s", code, coldErr.String())
+		t.Fatalf("dry run exit %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "ELF-CUBIN-EGTUNE") {
+		t.Fatalf("output contains fake ELF-CUBIN-EGTUNE placeholder:\n%s", out.String())
 	}
 
-	var coldResults []autotune.TuneJobResult
-	if err := json.Unmarshal(coldOut.Bytes(), &coldResults); err != nil {
-		t.Fatalf("unmarshal cold JSON: %v\n%s", err, coldOut.String())
+	var results []autotune.TuneJobResult
+	if err := json.Unmarshal(out.Bytes(), &results); err != nil {
+		t.Fatalf("unmarshal dry-run JSON: %v\n%s", err, out.String())
 	}
 	wantBuckets := []int{1, 2, 4, 8}
-	if len(coldResults) != len(wantBuckets) {
-		t.Fatalf("len(coldResults) = %d, want %d", len(coldResults), len(wantBuckets))
+	if len(results) != len(wantBuckets) {
+		t.Fatalf("len(results) = %d, want %d", len(results), len(wantBuckets))
 	}
 	for i, m := range wantBuckets {
-		r := coldResults[i]
+		r := results[i]
 		if r.Spec.BucketM != m {
-			t.Fatalf("coldResults[%d].Spec.BucketM = %d, want %d", i, r.Spec.BucketM, m)
+			t.Fatalf("results[%d].Spec.BucketM = %d, want %d", i, r.Spec.BucketM, m)
 		}
-		if r.CacheHit {
-			t.Fatalf("coldResults[%d] (M=%d) unexpected CacheHit=true", i, m)
+		if !r.DryRun {
+			t.Fatalf("results[%d] (M=%d) expected DryRun=true, got %+v", i, m, r)
 		}
-		if !r.CacheStored {
-			t.Fatalf("coldResults[%d] (M=%d) expected CacheStored=true", i, m)
+		if !strings.Contains(r.DryRunReason, "dry run") {
+			t.Fatalf("results[%d] (M=%d) expected DryRunReason mentioning dry run, got %q", i, m, r.DryRunReason)
 		}
-		if !r.Promoted || r.WinningSchedule == "" {
-			t.Fatalf("coldResults[%d] (M=%d) expected Promoted=true and WinningSchedule, got %+v", i, m, r)
+		if r.Promoted {
+			t.Fatalf("results[%d] (M=%d) unexpected Promoted=true in dry run: %+v", i, m, r)
 		}
-		if r.PTXASIterations < 2 || r.TotalSpillBytes != 0 {
-			t.Fatalf("coldResults[%d] (M=%d) expected PTXASIterations >= 2 and 0 spills, got iters=%d spills=%d",
-				i, m, r.PTXASIterations, r.TotalSpillBytes)
+		if r.WinningSchedule != "" {
+			t.Fatalf("results[%d] (M=%d) unexpected WinningSchedule=%q in dry run", i, m, r.WinningSchedule)
 		}
-		if !r.Proof.TokensMatched || r.Proof.HoldoutBlocks < 6 || r.Proof.HoldoutRatio <= 1.0 {
-			t.Fatalf("coldResults[%d] (M=%d) invalid promotion proof: %+v", i, m, r.Proof)
+		if r.CacheHit || r.CacheStored {
+			t.Fatalf("results[%d] (M=%d) unexpected cache flags CacheHit=%v CacheStored=%v", i, m, r.CacheHit, r.CacheStored)
+		}
+		if r.RegistersPerTh != 0 || r.PTXASIterations != 0 {
+			t.Fatalf("results[%d] (M=%d) fabricated ptxas stats without real ptxas: regs=%d iters=%d",
+				i, m, r.RegistersPerTh, r.PTXASIterations)
+		}
+		if r.Proof.CubinSHA256 != ([32]byte{}) {
+			t.Fatalf("results[%d] (M=%d) unexpected non-zero CubinSHA256 %x in dry run", i, m, r.Proof.CubinSHA256)
 		}
 	}
 
-	// Verify VerifiedPGOCache contains all 4 buckets on disk.
+	// Verify VerifiedPGOCache has zero persisted entries and no fake cubin bytes on disk.
 	cache := autotune.NewVerifiedPGOCache(cacheDir)
 	keys, err := cache.List()
 	if err != nil {
 		t.Fatalf("cache.List: %v", err)
 	}
-	if len(keys) != len(wantBuckets) {
-		t.Fatalf("len(cache.List()) = %d, want %d", len(keys), len(wantBuckets))
+	if len(keys) != 0 {
+		t.Fatalf("len(cache.List()) = %d, want 0 (dry run must not persist fake cubins)", len(keys))
+	}
+	_ = filepath.WalkDir(cacheDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr == nil && bytes.Contains(data, []byte("ELF-CUBIN-EGTUNE")) {
+			t.Errorf("persisted cache file %s contains fake ELF-CUBIN-EGTUNE bytes", path)
+		}
+		return nil
+	})
+}
+
+func TestEGTuneVerifiedELFCacheHit(t *testing.T) {
+	t.Setenv("EGTUNE_FORCE_STATIC_PTXAS", "1")
+	cacheDir := filepath.Join(t.TempDir(), "verified-cache")
+
+	spec := autotune.TuneJobSpec{
+		Arch:          "sm_121a",
+		Device:        "NVIDIA GB10",
+		DeviceSMs:     48,
+		DriverVersion: "580.173.02",
+		CUDAVersion:   "13.4",
+		BucketM:       1,
+		HiddenSize:    256,
+		InterSize:     512,
+		Heads:         4,
+		KVHeads:       2,
+		BeamWidth:     4,
+		CrossLayer:    true,
+		PTXASLoop:     true,
+		CacheDir:      cacheDir,
+	}.Norm()
+	key := spec.PGOCacheKey()
+	realELF := []byte("\x7fELF\x02\x01\x01\x33\x00\x00\x00\x00\x00\x00\x00\x00")
+	proof := autotune.PGOPromotionProof{
+		Key:            key,
+		CandidateName:  "verified_mega_m1",
+		CubinSHA256:    sha256.Sum256(realELF),
+		SourceSHA256:   sha256.Sum256([]byte("// verified")),
+		ScreenBlocks:   3,
+		HoldoutBlocks:  6,
+		ScreenRatio:    1.15,
+		HoldoutRatio:   1.12,
+		AANullRatio:    1.0,
+		OneSidedPValue: 0.015625,
+		TokensMatched:  true,
+		PromotedAt:     time.Now().UTC(),
+	}
+	cache := autotune.NewVerifiedPGOCache(cacheDir)
+	if err := cache.Store(key, proof, realELF); err != nil {
+		t.Fatalf("cache.Store: %v", err)
 	}
 
-	// 2. Warm run on the same -pgo-cache-dir: every bucket hits VerifiedPGOCache.
-	var warmOut, warmErr bytes.Buffer
-	code = run([]string{
+	var out, errBuf bytes.Buffer
+	code := run([]string{
 		"-arch", "sm_121a",
 		"-device", "NVIDIA GB10",
 		"-sms", "48",
-		"-buckets", "1,2,4,8",
+		"-buckets", "1",
 		"-cross-layer",
 		"-ptxas-loop",
 		"-pgo-cache-dir", cacheDir,
 		"-json",
-	}, &warmOut, &warmErr)
+	}, &out, &errBuf)
 	if code != 0 {
-		t.Fatalf("warm run exit %d: %s", code, warmErr.String())
+		t.Fatalf("cache-hit run exit %d: %s", code, errBuf.String())
 	}
 
-	var warmResults []autotune.TuneJobResult
-	if err := json.Unmarshal(warmOut.Bytes(), &warmResults); err != nil {
-		t.Fatalf("unmarshal warm JSON: %v\n%s", err, warmOut.String())
+	var results []autotune.TuneJobResult
+	if err := json.Unmarshal(out.Bytes(), &results); err != nil {
+		t.Fatalf("unmarshal cache-hit JSON: %v", err)
 	}
-	for i, m := range wantBuckets {
-		r := warmResults[i]
-		if !r.CacheHit || r.CacheStored || !r.Promoted {
-			t.Fatalf("warmResults[%d] (M=%d) = %+v, want CacheHit=true CacheStored=false Promoted=true", i, m, r)
-		}
-		if r.Proof.CubinSHA256 != coldResults[i].Proof.CubinSHA256 {
-			t.Fatalf("warmResults[%d] CubinSHA256 %x != cold %x", i, r.Proof.CubinSHA256, coldResults[i].Proof.CubinSHA256)
-		}
+	if len(results) != 1 {
+		t.Fatalf("len(results) = %d, want 1", len(results))
+	}
+	r := results[0]
+	if !r.CacheHit || r.CacheStored || !r.Promoted || r.DryRun {
+		t.Fatalf("unexpected cache-hit result: %+v", r)
+	}
+	if r.RegistersPerTh != 0 {
+		t.Fatalf("RegistersPerTh = %d, want 0 (must not fabricate 96 on cache hit)", r.RegistersPerTh)
+	}
+	if r.Proof.CubinSHA256 != proof.CubinSHA256 {
+		t.Fatalf("CubinSHA256 = %x, want %x", r.Proof.CubinSHA256, proof.CubinSHA256)
 	}
 }
 
@@ -129,7 +198,7 @@ func TestEGTuneSubprocessAndTextOutput(t *testing.T) {
 	t.Setenv("EGTUNE_FORCE_STATIC_PTXAS", "1")
 	cacheDir := filepath.Join(t.TempDir(), "subproc-cache")
 
-	// Cold run with -subprocess and human-readable text output.
+	// Dry run with -subprocess and human-readable text output.
 	var textOut, errBuf bytes.Buffer
 	code := run([]string{
 		"-buckets", "1,4",
@@ -141,16 +210,22 @@ func TestEGTuneSubprocessAndTextOutput(t *testing.T) {
 	}
 	outStr := textOut.String()
 	for _, want := range []string{
-		"bucket M=1 status=promoted",
-		"bucket M=4 status=promoted",
-		"cache_stored=true",
+		"bucket M=1 status=dry_run",
+		"bucket M=4 status=dry_run",
+		"cache_stored=false",
+		"dry run: no cubin compiled or measured on GPU; no winner promoted",
 	} {
 		if !strings.Contains(outStr, want) {
 			t.Errorf("text output missing %q:\n%s", want, outStr)
 		}
 	}
+	for _, forbid := range []string{"status=promoted", "ELF-CUBIN-EGTUNE"} {
+		if strings.Contains(outStr, forbid) {
+			t.Errorf("text output contains forbidden %q:\n%s", forbid, outStr)
+		}
+	}
 
-	// Warm run with -subprocess and -json.
+	// Subprocess run with -json.
 	var jsonOut bytes.Buffer
 	errBuf.Reset()
 	code = run([]string{
@@ -160,14 +235,22 @@ func TestEGTuneSubprocessAndTextOutput(t *testing.T) {
 		"-json",
 	}, &jsonOut, &errBuf)
 	if code != 0 {
-		t.Fatalf("subprocess warm json run exit %d: %s", code, errBuf.String())
+		t.Fatalf("subprocess json run exit %d: %s", code, errBuf.String())
 	}
-	var warm []autotune.TuneJobResult
-	if err := json.Unmarshal(jsonOut.Bytes(), &warm); err != nil {
-		t.Fatalf("unmarshal subprocess warm json: %v", err)
+	if strings.Contains(jsonOut.String(), "ELF-CUBIN-EGTUNE") {
+		t.Fatalf("subprocess json output contains fake ELF-CUBIN-EGTUNE:\n%s", jsonOut.String())
 	}
-	if len(warm) != 2 || !warm[0].CacheHit || !warm[1].CacheHit {
-		t.Fatalf("unexpected subprocess warm results: %+v", warm)
+	var res []autotune.TuneJobResult
+	if err := json.Unmarshal(jsonOut.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal subprocess json: %v", err)
+	}
+	if len(res) != 2 {
+		t.Fatalf("len(res) = %d, want 2", len(res))
+	}
+	for i, r := range res {
+		if !r.DryRun || r.Promoted || r.CacheHit || r.CacheStored || r.RegistersPerTh != 0 {
+			t.Fatalf("subprocess res[%d] = %+v, want DryRun=true Promoted=false CacheHit=false CacheStored=false RegistersPerTh=0", i, r)
+		}
 	}
 }
 

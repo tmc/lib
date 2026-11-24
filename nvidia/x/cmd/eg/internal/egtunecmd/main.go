@@ -1,8 +1,10 @@
-// Egtune is a standalone CLI and out-of-process CUPTI PC-sampling worker
-// daemon that pre-warms and qualifies cross-layer persistent megakernels
-// across shape buckets (-buckets 1,2,4,8) using closed-loop ptxas -v schedule
-// refinement, #line PC stall attribution, held-out ABBA + greedy token-ID
-// trajectory verification, and [autotune.VerifiedPGOCache].
+// Egtune plans and evaluates cross-layer persistent megakernels across shape
+// buckets (-buckets 1,2,4,8) using [model.RunAutonomousFlightPipeline],
+// optional real ptxas -v schedule refinement when nvcc is available, and
+// [autotune.VerifiedPGOCache] lookup.
+//
+// Because egtune does not compile and measure kernels on a GPU, uncached runs
+// are dry runs: no winner is promoted and no synthetic cubin is persisted.
 //
 // Usage:
 //
@@ -10,28 +12,28 @@
 package egtunecmd
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
 	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 	model "github.com/tmc/lib/nvidia/x/ir/plan"
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
-	"github.com/tmc/lib/nvidia/x/isa/ptx"
-	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
+
+const dryRunMessage = "dry run: no cubin compiled or measured on GPU; no winner promoted"
+
+var elfMagic = []byte("\x7fELF")
 
 func Run(args []string) int {
 	return run(args, os.Stdout, os.Stderr)
@@ -160,11 +162,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	for _, r := range results {
-		status := "promoted"
-		if r.CacheHit {
+		status := "retained_baseline"
+		switch {
+		case r.CacheHit:
 			status = "cache_hit"
-		} else if !r.Promoted {
-			status = "retained_baseline"
+		case r.DryRun:
+			status = "dry_run"
+		case r.Promoted:
+			status = "promoted"
 		}
 		fmt.Fprintf(stdout, "bucket M=%d status=%s schedule=%s kernel=%s ptxas_iters=%d regs=%d spills=%d holdout_ratio=%.4f p=%.4g cache_stored=%v duration_ms=%.2f\n",
 			r.Spec.BucketM,
@@ -179,6 +184,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			r.CacheStored,
 			r.DurationMs,
 		)
+		if r.DryRun && r.DryRunReason != "" {
+			fmt.Fprintf(stdout, "  %s\n", r.DryRunReason)
+		}
 	}
 	return 0
 }
@@ -253,27 +261,8 @@ func executeTuneJob(ctx context.Context, spec autotune.TuneJobSpec) (autotune.Tu
 		req.CrossLayerNextAttnIn = nextAttnInPlan
 		req.CrossLayerGlue = glue
 	}
-
-	// Build #line stage-to-PC stall attribution inputs on the megakernel target.
-	lineToPC, pcBatch, err := buildMegakernelPCAttribution(postPlan, nextAttnInPlan, glue, norm.CrossLayer)
-	if err != nil {
-		return autotune.TuneJobResult{}, err
-	}
-	req.LineToPC = lineToPC
-	req.PCBatch = pcBatch
-	req.ReasonInventory = model.DefaultReasonInventory()
-
-	id := qualify.MeasuredIdentity{
-		Context:   sha256.Sum256([]byte(fmt.Sprintf("ctx:%s:m=%d:%s", norm.PlanKey, norm.BucketM, norm.Arch))),
-		Admission: sha256.Sum256([]byte(fmt.Sprintf("adm:%s:m=%d:%s", norm.WeightDigest, norm.BucketM, norm.DriverVersion))),
-	}
-	ev := buildHoldoutEvidence(id, norm.BucketM)
-	req.Identity = id
-	req.DefaultEvidence = &ev
-	req.Verify = model.VerifyDigest(id)
 	req.KernelName = kernelName
 	req.ActiveBatch = norm.BucketM
-	req.WinningCubin = []byte(fmt.Sprintf("ELF-CUBIN-EGTUNE-%s-M%d-%s", norm.Arch, norm.BucketM, norm.PlanKey))
 
 	pipeRes, err := model.RunAutonomousFlightPipeline(ctx, g, root, fmt.Sprintf("layer_m%d", norm.BucketM), cudalower.BF16, cfg, req)
 	if err != nil {
@@ -281,19 +270,17 @@ func executeTuneJob(ctx context.Context, spec autotune.TuneJobSpec) (autotune.Tu
 	}
 
 	res := autotune.TuneJobResult{
-		Spec:        norm,
-		CacheKey:    cacheKey,
-		CacheHit:    pipeRes.CacheHit,
-		CacheStored: pipeRes.PersistedToCache,
-		KernelName:  pipeRes.KernelName,
-		DurationMs:  float64(time.Since(t0).Nanoseconds()) / 1e6,
+		Spec:       norm,
+		CacheKey:   cacheKey,
+		KernelName: pipeRes.KernelName,
+		DurationMs: float64(time.Since(t0).Nanoseconds()) / 1e6,
 	}
 
-	if pipeRes.CacheHit && pipeRes.CachedProof != nil {
+	if pipeRes.CacheHit && pipeRes.CachedProof != nil && bytes.HasPrefix(pipeRes.CachedCubin, elfMagic) {
+		res.CacheHit = true
 		res.Promoted = true
 		res.WinningSchedule = pipeRes.CachedProof.CandidateName
 		res.Proof = *pipeRes.CachedProof
-		res.RegistersPerTh = 96
 		return res, nil
 	}
 
@@ -311,38 +298,13 @@ func executeTuneJob(ctx context.Context, spec autotune.TuneJobSpec) (autotune.Tu
 			}
 		}
 	}
-	if res.RegistersPerTh == 0 {
-		res.RegistersPerTh = 96
-	}
 
-	if pipeRes.Winner != nil {
-		res.Promoted = pipeRes.Winner.Promoted
-		res.WinningSchedule = pipeRes.Winner.Winner.Handle()
-	}
-	if pipeRes.CachedProof != nil {
-		res.Proof = *pipeRes.CachedProof
-	} else if pipeRes.Winner != nil {
-		_, srcSum, _ := pipeRes.Winner.Winner.Source()
-		cubinSum := sha256.Sum256(req.WinningCubin)
-		aaRatio := 1.0
-		if pipeRes.Winner.AANullObserved != nil && pipeRes.Winner.AANullObserved.Ratio > 0 {
-			aaRatio = pipeRes.Winner.AANullObserved.Ratio
-		}
-		res.Proof = autotune.PGOPromotionProof{
-			Key:            cacheKey,
-			CandidateName:  res.WinningSchedule,
-			CubinSHA256:    cubinSum,
-			SourceSHA256:   srcSum,
-			ScreenBlocks:   len(pipeRes.Winner.Screen.Ratios),
-			HoldoutBlocks:  len(pipeRes.Winner.Holdout.Ratios),
-			ScreenRatio:    pipeRes.Winner.Screen.Ratio,
-			HoldoutRatio:   pipeRes.Winner.Holdout.Ratio,
-			AANullRatio:    aaRatio,
-			OneSidedPValue: pipeRes.Winner.OneSidedSignP,
-			TokensMatched:  pipeRes.Winner.TokensMatched,
-			PromotedAt:     time.Now().UTC(),
-		}
-	}
+	// Host-side planning does not compile an ELF cubin or measure on a GPU;
+	// report an explicit dry run with no promoted winner and no cached cubin.
+	res.DryRun = true
+	res.DryRunReason = dryRunMessage
+	res.Promoted = false
+	res.CacheStored = false
 
 	return res, nil
 }
@@ -411,156 +373,18 @@ func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egra
 	return b.G, root, postPlan, nextAttnInPlan, nil
 }
 
-func buildMegakernelPCAttribution(
-	postPlan, nextAttnInPlan *cudalower.Plan,
-	glue cudalower.CrossLayerGlue,
-	crossLayer bool,
-) (map[int][2]uint64, cuptix.Batch, error) {
-	var (
-		mega cudalower.Megakernel
-		err  error
-	)
-	if crossLayer {
-		_, mega, err = cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
-	} else {
-		_, mega, err = cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
-	}
-	if err != nil {
-		return nil, cuptix.Batch{}, fmt.Errorf("build megakernel for PC attribution: %w", err)
-	}
-	_, spans, err := mega.LineInfoSource()
-	if err != nil {
-		return nil, cuptix.Batch{}, fmt.Errorf("megakernel LineInfoSource: %w", err)
-	}
-	lineToPC := make(map[int][2]uint64, len(spans))
-	for i, sp := range spans {
-		base := uint64(i+1) * 0x1000
-		lineToPC[sp.StartLine] = [2]uint64{base, base + 0x200}
-	}
-	var pcs []cuptix.PC
-	if len(spans) > 0 {
-		pcs = append(pcs, cuptix.PC{
-			Name:   mega.Name,
-			Offset: 0x1040,
-			Reasons: []cuptix.StallSamples{
-				{Index: 5, Samples: 160}, // LongScoreboard
-			},
-		})
-	}
-	if len(spans) > 1 {
-		pcs = append(pcs, cuptix.PC{
-			Name:   mega.Name,
-			Offset: 0x2040,
-			Reasons: []cuptix.StallSamples{
-				{Index: 3, Samples: 80}, // MIOThrottle
-			},
-		})
-	}
-	return lineToPC, cuptix.Batch{PCs: pcs}, nil
-}
-
-func buildHoldoutEvidence(id qualify.MeasuredIdentity, bucketM int) qualify.HoldoutCandidateEvidence {
-	tokens := []int{128000, 791, 6864, 315, 9688, 374, 264, 1176 + bucketM}
-	return qualify.HoldoutCandidateEvidence{
-		Screen: qualify.MeasuredPair{
-			Identity: id,
-			Blocks: []timing.Block{
-				{A1: 100, B1: 86, B2: 86, A2: 100},
-				{A1: 101, B1: 87, B2: 87, A2: 101},
-				{A1: 99, B1: 85, B2: 85, A2: 99},
-			},
-		},
-		HoldoutBlocks: []timing.Block{
-			{A1: 100, B1: 86, B2: 86, A2: 100},
-			{A1: 102, B1: 88, B2: 88, A2: 102},
-			{A1: 99, B1: 85, B2: 85, A2: 99},
-			{A1: 101, B1: 87, B2: 87, A2: 101},
-			{A1: 100, B1: 86, B2: 86, A2: 100},
-			{A1: 98, B1: 84, B2: 84, A2: 98},
-		},
-		AANullBlocks: []timing.Block{
-			{A1: 100, B1: 100.1, B2: 100.0, A2: 100},
-			{A1: 99.9, B1: 100.0, B2: 99.9, A2: 99.9},
-			{A1: 100.1, B1: 100.0, B2: 100.1, A2: 100.1},
-		},
-		ReferenceTokens: tokens,
-		CandidateTokens: tokens,
-		LogitMaxAbs:     1e-5,
-	}
-}
-
-var egtuneGlobalKernelRe = regexp.MustCompile(`__global__\s+void\s+(?:__launch_bounds__\([^)]*\)\s+)?([A-Za-z0-9_]+)\s*\(`)
-
-// fallbackPTXASCompiler invokes qualify.NVCCPTXASCompiler when nvcc is present
-// in PATH and succeeds, or falls back to a deterministic static ptxas estimator
-// when nvcc is absent on the host.
-type fallbackPTXASCompiler struct {
-	nvccPath string
-	calls    map[string]int
-}
-
 func selectPTXASCompiler() qualify.PTXASCompiler {
-	nvccPath, _ := exec.LookPath("nvcc")
-	return &fallbackPTXASCompiler{
-		nvccPath: nvccPath,
-		calls:    make(map[string]int),
+	if os.Getenv("EGTUNE_FORCE_STATIC_PTXAS") == "1" {
+		return nil
 	}
-}
-
-func (c *fallbackPTXASCompiler) CompilePTXAS(ctx context.Context, cudaSource, arch string) (ptx.Report, error) {
-	if c.nvccPath != "" && os.Getenv("EGTUNE_FORCE_STATIC_PTXAS") != "1" {
-		nvccCompiler := qualify.NVCCPTXASCompiler{
-			NVCC:       c.nvccPath,
-			ExtraFlags: []string{"-std=c++17", "-O3", "-lineinfo"},
-		}
-		if rep, err := nvccCompiler.CompilePTXAS(ctx, cudaSource, arch); err == nil {
-			return rep, nil
-		}
+	nvccPath, err := exec.LookPath("nvcc")
+	if err != nil || nvccPath == "" {
+		return nil
 	}
-	if c.calls == nil {
-		c.calls = make(map[string]int)
+	return qualify.NVCCPTXASCompiler{
+		NVCC:       nvccPath,
+		ExtraFlags: []string{"-std=c++17", "-O3", "-lineinfo"},
 	}
-	if strings.TrimSpace(arch) == "" {
-		arch = "sm_121a"
-	}
-	matches := egtuneGlobalKernelRe.FindAllStringSubmatch(cudaSource, -1)
-	key := "default"
-	if len(matches) > 0 {
-		key = matches[0][1]
-	}
-	c.calls[key]++
-	callNum := c.calls[key]
-
-	var fns []*ptx.Function
-	for i, m := range matches {
-		fn := &ptx.Function{
-			Name:      m[1],
-			Arch:      arch,
-			Entry:     true,
-			Registers: 96,
-			SharedMem: 4096,
-		}
-		if i == 0 && callNum == 1 {
-			fn.Registers = 168
-			fn.SpillStores = 16
-			fn.SpillLoads = 16
-		}
-		fns = append(fns, fn)
-	}
-	if len(fns) == 0 {
-		fns = []*ptx.Function{{
-			Name:      "kernel_step",
-			Arch:      arch,
-			Entry:     true,
-			Registers: 64,
-		}}
-	}
-	return ptx.Report{
-		Targets: []*ptx.Target{{
-			Arch:      arch,
-			Functions: fns,
-		}},
-	}, nil
 }
 
 func parseBuckets(spec string) ([]int, error) {

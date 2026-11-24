@@ -141,6 +141,8 @@ type TuneJobResult struct {
 	CacheKey        PGOCacheKey       `json:"cache_key"`
 	CacheHit        bool              `json:"cache_hit"`
 	CacheStored     bool              `json:"cache_stored"`
+	DryRun          bool              `json:"dry_run,omitempty"`
+	DryRunReason    string            `json:"dry_run_reason,omitempty"`
 	Promoted        bool              `json:"promoted"`
 	WinningSchedule string            `json:"winning_schedule"`
 	KernelName      string            `json:"kernel_name"`
