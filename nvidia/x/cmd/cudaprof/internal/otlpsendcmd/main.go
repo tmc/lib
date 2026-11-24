@@ -132,10 +132,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		stepsMode   = fs.Bool("steps", false, "analyze multi-rank decode steps from .pprof capture(s) and emit tp.step.<N> / tp.step.<N>.<rank> OTLP spans")
 		align       = fs.String("align", "collective", "with -steps, cross-rank alignment: collective or clock")
 		rankPattern = fs.String("rank-pattern", "", "with -steps on a multi-process capture, regexp extracting each rank name from its process command line")
-		windowSpec  = fs.String("window", "", "with -steps, filter steps to `START:END` or named window and record it as the window span attribute")
-		windowFile  = fs.String("window-file", "", "with -steps -window, file of supplied windows")
-		autoWarmup  = fs.Bool("auto-warmup", false, "with -steps, automatically detect and exclude warm-up replays")
-		outPath     = fs.String("out", "", "with -steps, write generated spans as JSONL to `file` (skips HTTP POST when -endpoint is unset)")
+		windowSpec   = fs.String("window", "", "with -steps, filter steps to `START:END` or named window and record it as the window span attribute")
+		windowFile   = fs.String("window-file", "", "with -steps -window, file of supplied windows")
+		autoWarmup   = fs.Bool("auto-warmup", false, "with -steps, automatically detect and exclude warm-up replays")
+		journalBytes = fs.Int64("journal-bytes", 0, "with -steps, maximum decompressed bytes per journal (0 uses default or recorded bounds; negative is unlimited)")
+		maxRecords   = fs.Int64("max-records", 0, "with -steps, maximum journal records per journal (0 uses default or recorded bounds; negative is unlimited)")
+		outPath      = fs.String("out", "", "with -steps, write generated spans as JSONL to `file` (skips HTTP POST when -endpoint is unset)")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -150,12 +152,14 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		capPaths = append(capPaths, fs.Args()...)
 		spans, err := buildMultiRankStepSpans(capPaths, stepsModeOptions{
-			align:       *align,
-			rankPattern: *rankPattern,
-			windowSpec:  *windowSpec,
-			windowFile:  *windowFile,
-			autoWarmup:  *autoWarmup,
-			outPath:     *outPath,
+			align:        *align,
+			rankPattern:  *rankPattern,
+			windowSpec:   *windowSpec,
+			windowFile:   *windowFile,
+			autoWarmup:   *autoWarmup,
+			journalBytes: *journalBytes,
+			maxRecords:   *maxRecords,
+			outPath:      *outPath,
 		})
 		if err != nil {
 			return err

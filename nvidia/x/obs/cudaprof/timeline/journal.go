@@ -527,6 +527,21 @@ type recordPayload struct {
 	Log                string  `json:"log"`
 }
 
+// DecodeOptions configures [DecodeWithOptions]. Zero values select defaults
+// ([MaxRecords] and [obsprofcore.MaxCaptureInputBytes]); negative values
+// remove the corresponding bound.
+type DecodeOptions struct {
+	MaxRecords int64
+	MaxBytes   int64
+
+	// KeepActivity, when non-nil, filters device activities (kernels, memcpys,
+	// memsets) as they are decoded, dropping records for which it returns false
+	// so out-of-window records are not retained in memory. Graph replay
+	// envelopes remain intact so step numbering and warm-up detection are
+	// unaffected.
+	KeepActivity func(start, end uint64) bool
+}
+
 // Decode decodes every journal member, reading at most maxRecords records
 // and maxBytes decompressed bytes from each. A journal whose frames do not
 // decode to completion, or that never finalized, is refused: both leave a
@@ -535,10 +550,30 @@ type recordPayload struct {
 // admitted is a process that ran no CUDA (see [NoCUDA]), which has no
 // timeline to end.
 func Decode(journals map[string][]byte, maxRecords, maxBytes int64) (Records, error) {
-	return decodeJournals(journals, maxRecords, maxBytes, true)
+	return decodeJournals(journals, maxRecords, maxBytes, true, nil)
 }
 
-func decodeJournals(journals map[string][]byte, maxRecords, maxBytes int64, requireActivities bool) (Records, error) {
+// DecodeWithOptions is like [Decode] with explicit bounds and optional
+// streaming activity filtering.
+func DecodeWithOptions(journals map[string][]byte, opts DecodeOptions) (Records, error) {
+	maxRecords := opts.MaxRecords
+	switch {
+	case maxRecords == 0:
+		maxRecords = MaxRecords
+	case maxRecords < 0:
+		maxRecords = math.MaxUint32
+	}
+	maxBytes := opts.MaxBytes
+	switch {
+	case maxBytes == 0:
+		maxBytes = obsprofcore.MaxCaptureInputBytes
+	case maxBytes < 0:
+		maxBytes = math.MaxInt64
+	}
+	return decodeJournals(journals, maxRecords, maxBytes, true, opts.KeepActivity)
+}
+
+func decodeJournals(journals map[string][]byte, maxRecords, maxBytes int64, requireActivities bool, keep func(start, end uint64) bool) (Records, error) {
 	out := Records{
 		APIs:                 make(map[uint32]Span),
 		journalContextDevice: make(map[journalContext]uint32),
@@ -549,16 +584,19 @@ func decodeJournals(journals map[string][]byte, maxRecords, maxBytes int64, requ
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	var totalActivities int
 	for _, name := range names {
 		reader, compressed, err := openJournal(journals[name], maxBytes)
 		if err != nil {
 			return Records{}, fmt.Errorf("read journal %s: %w", name, err)
 		}
 		summary := Journal{Name: name, Compressed: compressed}
-		if err := decodeJournal(name, reader, maxRecords, &out, &summary); err != nil {
+		seen, err := decodeJournal(name, reader, maxRecords, keep, &out, &summary)
+		if err != nil {
 			_ = reader.Close()
 			return Records{}, err
 		}
+		totalActivities += seen
 		if err := reader.Close(); err != nil {
 			return Records{}, fmt.Errorf("close journal %s: %w", name, err)
 		}
@@ -568,10 +606,10 @@ func decodeJournals(journals map[string][]byte, maxRecords, maxBytes int64, requ
 		}
 		out.Journals = append(out.Journals, summary)
 	}
-	if requireActivities && len(out.Activities) == 0 {
+	if requireActivities && totalActivities == 0 {
 		return Records{}, errors.New("journals hold no valid activity records, so there is no device timeline to analyze")
 	}
-	if !requireActivities && len(out.Activities) == 0 && len(out.Calls) == 0 && len(out.GraphLifecycle) == 0 {
+	if !requireActivities && totalActivities == 0 && len(out.Calls) == 0 && len(out.GraphLifecycle) == 0 {
 		return Records{}, errors.New("journals hold no valid activity, host API, or graph lifecycle records")
 	}
 	// Resolution runs once every journal has been read, not per journal: the
@@ -755,7 +793,7 @@ func Measure(journals map[string][]byte) (records, size int64, err error) {
 	return records, size, nil
 }
 
-func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records, summary *Journal) error {
+func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(start, end uint64) bool, out *Records, summary *Journal) (int, error) {
 	limitsMaxRecords := uint32(math.MaxUint32)
 	if maxRecords > 0 && maxRecords < math.MaxUint32 {
 		limitsMaxRecords = uint32(maxRecords)
@@ -786,23 +824,24 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 	gemmIndex := make(map[uint64]int)
 	gemmLaunch := make(map[uint32]int)
 	firstActivity := len(out.Activities)
+	seenActivities := 0
 	for {
 		r, err := d.Next()
 		if err != nil {
 			switch {
 			case errors.Is(err, io.EOF):
 				if summary.Records == 0 {
-					return fmt.Errorf("journal %s is empty, so no device timeline was recorded", name)
+					return 0, fmt.Errorf("journal %s is empty, so no device timeline was recorded", name)
 				}
 				if !finalized {
 					if noCUDA.Proven() {
 						summary.NoCUDA = true
-						return nil
+						return 0, nil
 					}
-					return fmt.Errorf("journal %s decoded %d record(s) but never finalized, so the recorded timeline has no known end", name, summary.Records)
+					return 0, fmt.Errorf("journal %s decoded %d record(s) but never finalized, so the recorded timeline has no known end", name, summary.Records)
 				}
 				if stats := d.Stats(); stats.Gaps > 0 || stats.Dropped > 0 {
-					return fmt.Errorf("journal %s lost records (%d sequence gap(s), %d dropped), so activities the idle gaps would span are absent", name, stats.Gaps, stats.Dropped)
+					return 0, fmt.Errorf("journal %s lost records (%d sequence gap(s), %d dropped), so activities the idle gaps would span are absent", name, stats.Gaps, stats.Dropped)
 				}
 				for c, a := range apis {
 					out.APIs[c] = a
@@ -822,11 +861,11 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 					}
 				}
 				out.GEMMs = append(out.GEMMs, gemms...)
-				return nil
+				return seenActivities, nil
 			case errors.Is(err, io.ErrUnexpectedEOF):
-				return fmt.Errorf("journal %s is truncated after %d record(s): its final frame is incomplete, so the timeline ends at an unknown point", name, summary.Records)
+				return 0, fmt.Errorf("journal %s is truncated after %d record(s): its final frame is incomplete, so the timeline ends at an unknown point", name, summary.Records)
 			default:
-				return fmt.Errorf("decode journal %s after %d record(s): %w", name, summary.Records, err)
+				return 0, fmt.Errorf("decode journal %s after %d record(s): %w", name, summary.Records, err)
 			}
 		}
 		if first {
@@ -840,13 +879,13 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 		summary.Records++
 		var payload recordPayload
 		if len(r.Payload) > 0 && json.Unmarshal(r.Payload, &payload) != nil {
-			return fmt.Errorf("journal %s record %d is not a typed capture record", name, r.Sequence)
+			return 0, fmt.Errorf("journal %s record %d is not a typed capture record", name, r.Sequence)
 		}
 		noCUDA.Observe(r.Kind, payload.Subtype, r.Payload)
 		switch r.Kind {
 		case wire.KindActivity:
 			if payload.Dropped > 0 {
-				return fmt.Errorf("journal %s reports %d dropped record(s), so the timeline is missing activities", name, payload.Dropped)
+				return 0, fmt.Errorf("journal %s reports %d dropped record(s), so the timeline is missing activities", name, payload.Dropped)
 			}
 			// CUPTI_TIMESTAMP_UNKNOWN is zero, including for instantaneous NVTX
 			// markers. A contradictory valid=true does not supply a timestamp.
@@ -931,9 +970,6 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 			// be resolved through. First writer wins: a context belongs to
 			// one device for its lifetime, and a later disagreement is a
 			// reused id, not a migration.
-			if payload.GraphID != 0 {
-				out.GraphNodes++
-			}
 			if payload.Context != 0 {
 				jc := journalContext{name, payload.Context}
 				if _, ok := out.journalContextDevice[jc]; !ok {
@@ -942,6 +978,13 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 				if _, ok := out.contextDevice[payload.Context]; !ok {
 					out.contextDevice[payload.Context] = payload.Device
 				}
+			}
+			seenActivities++
+			if keep != nil && !keep(payload.Start, payload.End) {
+				continue
+			}
+			if payload.GraphID != 0 {
+				out.GraphNodes++
 			}
 			out.Activities = append(out.Activities, Activity{
 				Sequence:           r.Sequence,
@@ -970,10 +1013,10 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 			if payload.Kind == "memory_policy" {
 				var event MemoryPolicy
 				if err := json.Unmarshal(r.Payload, &event); err != nil {
-					return fmt.Errorf("decode memory policy record: %w", err)
+					return 0, fmt.Errorf("decode memory policy record: %w", err)
 				}
 				if event.Time < 0 {
-					return fmt.Errorf("invalid memory policy timestamp")
+					return 0, fmt.Errorf("invalid memory policy timestamp")
 				}
 				event.Journal, event.Sequence = name, r.Sequence
 				out.MemoryPolicies = append(out.MemoryPolicies, event)
@@ -982,7 +1025,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 			if payload.Kind == "dependency" {
 				var event DependencyEvent
 				if err := json.Unmarshal(r.Payload, &event); err != nil {
-					return fmt.Errorf("decode dependency record: %w", err)
+					return 0, fmt.Errorf("decode dependency record: %w", err)
 				}
 				event.Journal, event.Sequence = name, r.Sequence
 				out.Dependencies = append(out.Dependencies, event)
@@ -1031,7 +1074,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 					Metrics map[string]float64 `json:"metrics"`
 				}
 				if err := json.Unmarshal(r.Payload, &sample); err != nil {
-					return fmt.Errorf("decode pm sample record: %w", err)
+					return 0, fmt.Errorf("decode pm sample record: %w", err)
 				}
 				if sample.End < sample.Start || sample.End > math.MaxInt64 {
 					continue
@@ -1047,14 +1090,14 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 			case "pmsampling":
 				var ov PMSamplingOverhead
 				if err := json.Unmarshal(r.Payload, &ov); err != nil {
-					return fmt.Errorf("decode pm sampling summary: %w", err)
+					return 0, fmt.Errorf("decode pm sampling summary: %w", err)
 				}
 				out.PMSampling = MergePMSamplingOverhead(out.PMSampling, &ov)
 			}
 		case wire.KindFinalized:
 			finalized = true
 			if payload.Dropped > 0 {
-				return fmt.Errorf("journal %s finalized with %d dropped record(s), so the timeline is missing activities", name, payload.Dropped)
+				return 0, fmt.Errorf("journal %s finalized with %d dropped record(s), so the timeline is missing activities", name, payload.Dropped)
 			}
 		}
 	}

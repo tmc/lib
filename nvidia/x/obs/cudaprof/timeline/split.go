@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
@@ -34,11 +35,31 @@ type ProcessCapture struct {
 // Generations with no device activity, such as a launcher or a tokenizer, are
 // left out.
 func SplitProcesses(cap *obsprofcore.Capture) ([]ProcessCapture, error) {
+	return SplitProcessesLimits(cap, MaxRecords, obsprofcore.MaxCaptureInputBytes)
+}
+
+// SplitProcessesLimits is like [SplitProcesses], decoding each journal under
+// the given record and decompressed byte bounds. Zero bounds select defaults
+// ([MaxRecords] and [obsprofcore.MaxCaptureInputBytes]); negative bounds remove
+// the corresponding limit.
+func SplitProcessesLimits(cap *obsprofcore.Capture, maxRecords, maxBytes int64) ([]ProcessCapture, error) {
 	journals, err := Journals(cap)
 	if err != nil {
 		return nil, err
 	}
-	records, err := Decode(journals, MaxRecords, obsprofcore.MaxCaptureInputBytes)
+	switch {
+	case maxRecords == 0:
+		maxRecords = MaxRecords
+	case maxRecords < 0:
+		maxRecords = math.MaxUint32
+	}
+	switch {
+	case maxBytes == 0:
+		maxBytes = obsprofcore.MaxCaptureInputBytes
+	case maxBytes < 0:
+		maxBytes = math.MaxInt64
+	}
+	records, err := Decode(journals, maxRecords, maxBytes)
 	if err != nil {
 		return nil, err
 	}

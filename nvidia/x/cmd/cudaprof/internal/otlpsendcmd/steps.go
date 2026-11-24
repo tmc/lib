@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,12 +18,49 @@ import (
 )
 
 type stepsModeOptions struct {
-	align       string
-	rankPattern string
-	windowSpec  string
-	windowFile  string
-	autoWarmup  bool
-	outPath     string
+	align        string
+	rankPattern  string
+	windowSpec   string
+	windowFile   string
+	autoWarmup   bool
+	journalBytes int64
+	maxRecords   int64
+	outPath      string
+}
+
+func resolveDecodeLimits(cap *cudaprof.Capture, maxRecords, journalBytes int64) (int64, int64) {
+	var recMaxRecords, recJournalRecords, recJournalBytes int64
+	if cap != nil {
+		if data, ok := cap.Files["capture-status.json"]; ok && len(data) > 0 {
+			var env struct {
+				Status struct {
+					Limits *struct {
+						MaxRecords     int64 `json:"max_records"`
+						JournalRecords int64 `json:"journal_records"`
+						JournalBytes   int64 `json:"journal_bytes"`
+					} `json:"limits"`
+				} `json:"status"`
+			}
+			if json.Unmarshal(data, &env) == nil && env.Status.Limits != nil {
+				recMaxRecords = env.Status.Limits.MaxRecords
+				recJournalRecords = env.Status.Limits.JournalRecords
+				recJournalBytes = env.Status.Limits.JournalBytes
+			}
+		}
+	}
+	switch {
+	case maxRecords == 0:
+		maxRecords = max(int64(timeline.MaxRecords), recMaxRecords, recJournalRecords)
+	case maxRecords < 0:
+		maxRecords = math.MaxUint32
+	}
+	switch {
+	case journalBytes == 0:
+		journalBytes = max(int64(cudaprof.MaxCaptureInputBytes), recJournalBytes)
+	case journalBytes < 0:
+		journalBytes = math.MaxInt64
+	}
+	return maxRecords, journalBytes
 }
 
 func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.Span, error) {
@@ -49,19 +87,23 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		}
 	}
 
+	openLimits := cudaprof.Limits{Recorded: true}
 	var (
-		ranks      []advise.Rank
-		primaryCap *cudaprof.Capture
-		captureID  string
+		ranks        []advise.Rank
+		primaryCap   *cudaprof.Capture
+		captureID    string
+		maxRecords   int64
+		journalBytes int64
 	)
 	if len(paths) == 1 {
-		cap, err := cudaprof.Open(paths[0])
+		cap, err := cudaprof.OpenLimits(paths[0], openLimits)
 		if err != nil {
 			return nil, fmt.Errorf("otlpsend: open %s: %w", paths[0], err)
 		}
 		primaryCap = cap
+		maxRecords, journalBytes = resolveDecodeLimits(cap, opts.maxRecords, opts.journalBytes)
 		captureID = strings.TrimSuffix(filepath.Base(paths[0]), filepath.Ext(paths[0]))
-		ranks, err = splitCaptureRanks(cap, rankRE)
+		ranks, err = splitCaptureRanks(cap, rankRE, maxRecords, journalBytes)
 		if err != nil {
 			return nil, fmt.Errorf("otlpsend: %w", err)
 		}
@@ -69,38 +111,67 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		captureID = strings.TrimSuffix(filepath.Base(paths[0]), filepath.Ext(paths[0]))
 		ranks = make([]advise.Rank, 0, len(paths))
 		for _, p := range paths {
-			cap, err := cudaprof.Open(p)
+			cap, err := cudaprof.OpenLimits(p, openLimits)
 			if err != nil {
 				return nil, fmt.Errorf("otlpsend: open %s: %w", p, err)
 			}
 			if primaryCap == nil {
 				primaryCap = cap
 			}
+			rm, jb := resolveDecodeLimits(cap, opts.maxRecords, opts.journalBytes)
+			maxRecords = max(maxRecords, rm)
+			journalBytes = max(journalBytes, jb)
 			name := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
 			ranks = append(ranks, advise.Rank{Name: name, Capture: cap})
 		}
 	}
 
-	stepOpts := advise.StepOptions{
-		AutoWarmup: opts.autoWarmup,
-	}
-	report, err := advise.AnalyzeRankSteps(ranks, align, stepOpts)
-	if err != nil {
-		return nil, fmt.Errorf("otlpsend: %w", err)
-	}
-
 	windowLabel := strings.TrimSpace(opts.windowSpec)
+	var windows []cudaprof.LaunchWindow
 	if windowLabel != "" {
-		windows, err := resolveStepWindows(primaryCap, windowLabel, opts.windowFile)
+		var err error
+		windows, err = resolveStepWindows(primaryCap, windowLabel, opts.windowFile, maxRecords, journalBytes)
 		if err != nil {
 			return nil, fmt.Errorf("otlpsend: %w", err)
 		}
+		// When ranks share one clock (a single multi-process capture or
+		// clock-aligned captures), drop out-of-window records early during
+		// per-rank decoding so huge journals do not retain them in memory.
+		if len(windows) > 0 && (len(paths) == 1 || align == advise.AlignClock) {
+			keep := func(start, end uint64) bool {
+				for _, w := range windows {
+					if int64(start) >= w.Start && int64(end) <= w.End {
+						return true
+					}
+				}
+				return false
+			}
+			for i := range ranks {
+				ranks[i].Keep = keep
+			}
+		}
+	} else if opts.autoWarmup {
+		windowLabel = "steady"
+	}
+
+	stepOpts := advise.StepOptions{
+		AutoWarmup:   opts.autoWarmup,
+		MaxRecords:   maxRecords,
+		JournalBytes: journalBytes,
+	}
+	report, err := advise.AnalyzeRankSteps(ranks, align, stepOpts)
+	if err != nil {
+		if windowLabel != "" && strings.Contains(err.Error(), "no CUDA graph replays") || (windowLabel != "" && strings.Contains(err.Error(), "no decode steps matched")) {
+			return nil, fmt.Errorf("otlpsend: -window %q matched no decode steps", windowLabel)
+		}
+		return nil, fmt.Errorf("otlpsend: %w", err)
+	}
+
+	if len(windows) > 0 {
 		report.Steps = filterStepsByWindows(report.Steps, windows)
 		if len(report.Steps) == 0 {
 			return nil, fmt.Errorf("otlpsend: -window %q matched no decode steps", windowLabel)
 		}
-	} else if opts.autoWarmup {
-		windowLabel = "steady"
 	}
 
 	spans, err := report.OTLPSpans(&advise.RankStepOTLPOptions{
@@ -113,8 +184,8 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 	return spans, nil
 }
 
-func splitCaptureRanks(cap *cudaprof.Capture, pattern *regexp.Regexp) ([]advise.Rank, error) {
-	procs, err := timeline.SplitProcesses(cap)
+func splitCaptureRanks(cap *cudaprof.Capture, pattern *regexp.Regexp, maxRecords, journalBytes int64) ([]advise.Rank, error) {
+	procs, err := timeline.SplitProcessesLimits(cap, maxRecords, journalBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +292,7 @@ func isSingleTokenName(s string) bool {
 	return true
 }
 
-func resolveStepWindows(cap *cudaprof.Capture, spec, windowFile string) ([]cudaprof.LaunchWindow, error) {
+func resolveStepWindows(cap *cudaprof.Capture, spec, windowFile string, maxRecords, journalBytes int64) ([]cudaprof.LaunchWindow, error) {
 	if left, right, ok := strings.Cut(spec, ":"); ok && left != "" && right != "" {
 		s, err1 := strconv.ParseInt(left, 10, 64)
 		e, err2 := strconv.ParseInt(right, 10, 64)
@@ -244,14 +315,19 @@ func resolveStepWindows(cap *cudaprof.Capture, spec, windowFile string) ([]cudap
 		if err != nil {
 			return nil, fmt.Errorf("-window-file %s: %w", windowFile, err)
 		}
+		if sel, err := supplied.Select(spec); err == nil {
+			return sel.Windows, nil
+		}
 	}
 
 	var nvtxSet cudaprof.Set
 	if cap != nil {
 		if journals, err := timeline.Journals(cap); err == nil {
-			if recs, err := timeline.Decode(journals, timeline.MaxRecords, cudaprof.MaxCaptureInputBytes); err == nil {
-				nvtxSet = cudaprof.FromRanges(recs.Ranges)
+			recs, err := timeline.Decode(journals, maxRecords, journalBytes)
+			if err != nil {
+				return nil, err
 			}
+			nvtxSet = cudaprof.FromRanges(recs.Ranges)
 		}
 	}
 

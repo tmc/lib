@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
@@ -49,6 +50,15 @@ type StepOptions struct {
 	// PreferNVTX uses matching NVTX step ranges even when graph replay
 	// envelopes are also present.
 	PreferNVTX bool
+
+	// MaxRecords, when positive, overrides [timeline.MaxRecords] when decoding
+	// each rank's journal. A negative value removes the record limit.
+	MaxRecords int64
+
+	// JournalBytes, when positive, overrides the default decompressed journal
+	// byte limit when decoding each rank's journal. A negative value removes
+	// the byte limit.
+	JournalBytes int64
 }
 
 // RankStepMetrics is one rank's breakdown for a single decode step.
@@ -152,7 +162,7 @@ func AnalyzeRankSteps(ranks []Rank, align Alignment, opts StepOptions) (*RankSte
 		if r.Capture == nil {
 			return nil, fmt.Errorf("analyze rank steps: rank %s: nil capture", r.Name)
 		}
-		lr, err := loadRankSteps(r.Capture, pattern, opts.PreferNVTX)
+		lr, err := loadRankSteps(r.Capture, pattern, opts.PreferNVTX, r.Keep, opts.MaxRecords, opts.JournalBytes)
 		if err != nil {
 			return nil, fmt.Errorf("analyze rank steps: rank %s: %w", r.Name, err)
 		}
@@ -336,14 +346,19 @@ func (r *RankStepReport) Markdown() string {
 	return sb.String()
 }
 
-func loadRankSteps(cap *obsprofcore.Capture, nvtxPattern *regexp.Regexp, preferNVTX bool) (loadedRank, error) {
+func loadRankSteps(cap *obsprofcore.Capture, nvtxPattern *regexp.Regexp, preferNVTX bool, keep func(start, end uint64) bool, maxRecords, journalBytes int64) (loadedRank, error) {
 	out := loadedRank{
 		allComm: make(map[string][]timeline.Event),
 	}
 
 	// Try journal decode first: it preserves Graphs, Activities, Ranges, and APIs.
 	if journals, err := timeline.Journals(cap); err == nil {
-		if recs, err := timeline.Decode(journals, timeline.MaxRecords, obsprofcore.MaxCaptureInputBytes); err == nil {
+		recs, err := timeline.DecodeWithOptions(journals, timeline.DecodeOptions{
+			MaxRecords:   maxRecords,
+			MaxBytes:     journalBytes,
+			KeepActivity: keep,
+		})
+		if err == nil {
 			out.hasRecords = true
 			out.records = recs
 			out.opaque = len(recs.Graphs) > 0 && recs.GraphNodes == 0
@@ -399,6 +414,9 @@ func loadRankSteps(cap *obsprofcore.Capture, nvtxPattern *regexp.Regexp, preferN
 			}
 			return out, errors.New("no CUDA graph replays or matching NVTX step ranges found in journal")
 		}
+		if errors.Is(err, timeline.ErrJournalBytes) || errors.Is(err, wire.ErrRecordLimit) {
+			return out, err
+		}
 	}
 
 	// Fallback to timeline.Events(cap) for pprof/JSON captures with timestamps.
@@ -409,6 +427,9 @@ func loadRankSteps(cap *obsprofcore.Capture, nvtxPattern *regexp.Regexp, preferN
 	for _, evs := range streams {
 		for _, ev := range evs {
 			if ev.End <= ev.Start {
+				continue
+			}
+			if keep != nil && !keep(ev.Start, ev.End) {
 				continue
 			}
 			if ev.Subtype == "graph_trace" {

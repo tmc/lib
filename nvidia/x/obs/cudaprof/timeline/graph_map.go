@@ -330,7 +330,7 @@ func BuildGraphOriginMapWithLimits(cap *obsprofcore.Capture, maxRecords, journal
 	if journalBytes <= 0 {
 		journalBytes = obsprofcore.MaxCaptureInputBytes
 	}
-	records, err := decodeJournals(journals, maxRecords, journalBytes, false)
+	records, err := decodeJournals(journals, maxRecords, journalBytes, false, nil)
 	if err != nil {
 		return nil, err
 	}
