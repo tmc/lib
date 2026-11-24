@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-json] [replica.pprof...]"
+const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-json] [-html FILE] [replica.pprof...]"
 
 type fleetPathList []string
 
@@ -37,6 +37,7 @@ type fleetOptions struct {
 	rankPattern *regexp.Regexp
 	align       advise.Alignment
 	json        bool
+	htmlPath    string
 }
 
 func parseFleetArgs(rawArgs []string) (fleetOptions, cudaprof.Limits, error) {
@@ -60,6 +61,7 @@ func parseFleetArgs(rawArgs []string) (fleetOptions, cudaprof.Limits, error) {
 	fs.StringVar(&rankPat, "rank-pattern", "", "regexp naming each worker rank from its command line (first submatch or whole match)")
 	fs.StringVar(&align, "align", string(advise.AlignClock), "cross-rank alignment: clock or collective")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON report")
+	fs.StringVar(&opts.htmlPath, "html", "", "write standalone fleet dashboard HTML")
 
 	if err := fs.Parse(args); err != nil {
 		return fleetOptions{}, cudaprof.Limits{}, fmt.Errorf("%w\n%s", err, fleetUsage)
@@ -122,6 +124,11 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 
 	if len(opts.b) == 0 {
 		rep := advise.AnalyzeReplicas(samplesA)
+		if opts.htmlPath != "" {
+			if err := writeFleetHTMLFile(opts.htmlPath, fleetHTMLInput{Replica: &rep, Options: opts}); err != nil {
+				return fmt.Errorf("fleet: write HTML: %w", err)
+			}
+		}
 		if opts.json {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")
@@ -136,6 +143,11 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	cmp := advise.CompareFleets(samplesA, samplesB)
+	if opts.htmlPath != "" {
+		if err := writeFleetHTMLFile(opts.htmlPath, fleetHTMLInput{Compare: &cmp, Options: opts}); err != nil {
+			return fmt.Errorf("fleet: write HTML: %w", err)
+		}
+	}
 	if opts.json {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
