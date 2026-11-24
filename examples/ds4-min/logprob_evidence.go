@@ -207,6 +207,9 @@ func runLogprobEvidence(args []string, stdout, stderr io.Writer) error {
 	if *modelPath == "" || *specPath == "" || *outPath == "" {
 		return fmt.Errorf("logprob-evidence: -model, -spec, and -out are required")
 	}
+	if !validPrefillChunk(*prefillChunk) {
+		return fmt.Errorf("logprob-evidence: -prefill-chunk must be a multiple of 256 in [256,%d]", maxPrefillChunk)
+	}
 	rawSpec, err := os.ReadFile(*specPath)
 	if err != nil {
 		return fmt.Errorf("read spec: %w", err)
@@ -257,6 +260,9 @@ func runLogprobEvidence(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer func() { _ = closer.Close() }()
+	if err := configurePrefillChunk(sb, cfg.prefillChunk); err != nil {
+		return fmt.Errorf("logprob-evidence: %w", err)
+	}
 
 	s, err := newSession(sb, cfg.context, tok.stops)
 	if err != nil {

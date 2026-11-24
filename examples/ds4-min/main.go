@@ -800,7 +800,7 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 	if cfg.tokens <= 0 {
 		return config{}, errors.New("tokens must be positive")
 	}
-	if cfg.prefillChunk < 256 || cfg.prefillChunk > maxPrefillChunk || cfg.prefillChunk%256 != 0 {
+	if !validPrefillChunk(cfg.prefillChunk) {
 		return config{}, fmt.Errorf("prefill-chunk must be a multiple of 256 in [256,%d]", maxPrefillChunk)
 	}
 	if cfg.kvSave != "" && cfg.kvLoad != "" && cfg.kvSave == cfg.kvLoad {

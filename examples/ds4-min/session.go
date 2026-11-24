@@ -43,6 +43,10 @@ const previousPrefillChunk = 2048
 // It is the largest chunk the CUDA backend accepts.
 const maxPrefillChunk = 4096
 
+func validPrefillChunk(chunk int) bool {
+	return chunk >= 256 && chunk <= maxPrefillChunk && chunk%256 == 0
+}
+
 type prefillChunkSetter interface {
 	SetPrefillChunk(int) error
 }
@@ -51,8 +55,11 @@ func configurePrefillChunk(backend sessionBackend, chunk int) error {
 	if chunk == defaultPrefillChunk {
 		return nil
 	}
-	setter, ok := backend.(prefillChunkSetter)
-	if !ok {
+	setter, _ := backend.(prefillChunkSetter)
+	if owner, ok := backend.(interface{ requestPrefillChunkSetter() prefillChunkSetter }); setter == nil && ok {
+		setter = owner.requestPrefillChunkSetter()
+	}
+	if setter == nil {
 		if chunk == previousPrefillChunk {
 			return nil
 		}

@@ -203,3 +203,26 @@ func TestCUDASetPrefillChunk(t *testing.T) {
 		t.Fatalf("same chunk after batch allocation: %v", err)
 	}
 }
+
+func TestConfigurePrefillChunkUpdatesCUDARequest(t *testing.T) {
+	owner, request := new(cudaRuntime), new(cudaRuntime)
+	backend := &batchStateSessionBackend{
+		stateSessionBackend: &stateSessionBackend{
+			backend: &cudaStateAdapter{runtime: owner},
+			state:   &cudaRequestState{runtime: request},
+		},
+	}
+	if err := configurePrefillChunk(backend, 256); err != nil {
+		t.Fatal(err)
+	}
+	if got := request.prefillWidth(); got != 256 {
+		t.Fatalf("request width = %d, want 256", got)
+	}
+	if got := owner.prefillWidth(); got != defaultPrefillChunk {
+		t.Fatalf("owner width = %d, want %d", got, defaultPrefillChunk)
+	}
+	request.batch = new(cudaBatchResources)
+	if err := configurePrefillChunk(backend, 512); err == nil {
+		t.Fatal("changed chunk after request allocated batch resources")
+	}
+}

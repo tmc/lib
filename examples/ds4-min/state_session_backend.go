@@ -39,6 +39,14 @@ func newStateSessionBackend(backend dsv4.Backend, context int) (sessionBackend, 
 	return s, s, nil
 }
 
+func (s *stateSessionBackend) requestPrefillChunkSetter() prefillChunkSetter {
+	if s == nil {
+		return nil
+	}
+	setter, _ := s.state.(prefillChunkSetter)
+	return setter
+}
+
 func (s *stateSessionBackend) Reset() error {
 	if s == nil || s.closed || s.state == nil {
 		return dsv4.ErrClosed

@@ -264,6 +264,13 @@ type cudaRequestState struct {
 	lifecycleEpoch uint64
 }
 
+func (s *cudaRequestState) SetPrefillChunk(chunk int) error {
+	if s == nil || s.closed || s.runtime == nil || errors.Is(s.runtime.failed, dsv4.ErrClosed) {
+		return dsv4.ErrClosed
+	}
+	return s.runtime.SetPrefillChunk(chunk)
+}
+
 func (s *cudaRequestState) eval(token, position int) error {
 	return s.evalWithLogits(token, position, true)
 }

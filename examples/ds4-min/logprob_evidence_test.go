@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +58,19 @@ func TestScoreLogprobEvidenceSequence(t *testing.T) {
 	}
 	if _, err := json.Marshal(rec); err != nil {
 		t.Fatalf("marshal: %v", err)
+	}
+}
+
+func TestLogprobEvidenceRejectsInvalidPrefillChunk(t *testing.T) {
+	for _, width := range []string{"1", "128", "300", "4352"} {
+		t.Run(width, func(t *testing.T) {
+			err := runLogprobEvidence([]string{
+				"-model", "unused.gguf", "-spec", "unused.json", "-out", "unused.jsonl",
+				"-prefill-chunk", width,
+			}, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "-prefill-chunk must be a multiple of 256 in [256,4096]") {
+				t.Fatalf("runLogprobEvidence = %v, want invalid prefill chunk", err)
+			}
+		})
 	}
 }

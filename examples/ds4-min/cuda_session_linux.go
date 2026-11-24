@@ -741,7 +741,7 @@ func (r *cudaRuntime) EvalGreedy(token, position int) (int, error) {
 // resources are sized to it when the first batch runs, so it cannot change
 // after that.
 func (r *cudaRuntime) SetPrefillChunk(chunk int) error {
-	if chunk < 256 || chunk > cudaPrefillGroupWidth || chunk%256 != 0 {
+	if !validPrefillChunk(chunk) {
 		return fmt.Errorf("cuda runtime: prefill chunk %d is not a multiple of 256 in [256,%d]", chunk, cudaPrefillGroupWidth)
 	}
 	if r.batch != nil && chunk != r.prefillWidth() {
