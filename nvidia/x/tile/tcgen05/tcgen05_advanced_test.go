@@ -481,3 +481,58 @@ func TestBlockScaledWaitsForCommit(t *testing.T) {
 		}
 	}
 }
+
+// TestBlockScaledFences checks the fences the block-scaled GEMM needs around
+// its thread synchronizations: a proxy fence between the generic-proxy
+// shared-memory staging and the tcgen05.cp and tcgen05.mma that read it,
+// and tcgen05.fence::before_thread_sync / after_thread_sync around the
+// barriers that order tcgen05.alloc before use and tcgen05.ld before
+// tcgen05.dealloc.
+func TestBlockScaledFences(t *testing.T) {
+	src, err := TCGen05BlockScaledGEMM{K: 128, ScaleVec4X: true}.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := src[strings.Index(src, "__global__"):]
+	// inOrder reports whether each of seq occurs in body[from:to] in order.
+	inOrder := func(from, to string, seq ...string) bool {
+		i, j := strings.Index(body, from), strings.Index(body, to)
+		if i < 0 || j < i {
+			t.Fatalf("kernel lacks %q before %q", from, to)
+		}
+		s := body[i:j]
+		for _, x := range seq {
+			k := strings.Index(s, x)
+			if k < 0 {
+				return false
+			}
+			s = s[k+len(x):]
+		}
+		return true
+	}
+	const before, sync, after = "eg_tcgen05_fence_before();", "__syncthreads();", "eg_tcgen05_fence_after();"
+	if !inOrder("eg_tcgen05_alloc_cta1(tmem, &slot_s[0]", "const uint32_t d_taddr", before, sync, after) {
+		t.Error("tcgen05.alloc is not fenced before and after the CTA barrier")
+	}
+	if !inOrder("smem_b_scales[i] = b_scales[i];", "eg_tcgen05_cp_scales_32x128b(", "eg_fence_proxy_async();", sync, after) {
+		t.Error("shared-memory staging is not proxy-fenced and tcgen05-fenced before tcgen05.cp")
+	}
+	if !inOrder("eg_tcgen05_wait_ld();", "eg_tcgen05_dealloc_cta1(d_taddr", before, sync, after) {
+		t.Error("tcgen05.ld is not fenced before and after the barrier that precedes tcgen05.dealloc")
+	}
+	for fn, want := range map[string]string{
+		"eg_tcgen05_fence_before": "tcgen05.fence::before_thread_sync",
+		"eg_tcgen05_fence_after":  "tcgen05.fence::after_thread_sync",
+	} {
+		i := strings.Index(TCGen05AdvancedPrelude, "EG_DEV void "+fn+"() {")
+		if i < 0 {
+			t.Errorf("prelude does not define %s", fn)
+			continue
+		}
+		body := TCGen05AdvancedPrelude[i:]
+		body = body[:strings.Index(body, "\n}\n")]
+		if !strings.Contains(body, hwGuard) || !strings.Contains(body, want) {
+			t.Errorf("%s does not issue %q on hardware:\n%s", fn, want, body)
+		}
+	}
+}

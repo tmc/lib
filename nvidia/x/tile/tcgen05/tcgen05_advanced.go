@@ -263,6 +263,21 @@ EG_DEV void eg_tcgen05_commit_cta2(uint64_t* mbar) {
 #endif
 }
 
+// eg_tcgen05_fence_before and eg_tcgen05_fence_after order this thread's
+// tcgen05 operations around a thread synchronization: before_thread_sync
+// precedes the barrier, after_thread_sync follows it.
+EG_DEV void eg_tcgen05_fence_before() {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
+    asm volatile("tcgen05.fence::before_thread_sync;" ::: "memory");
+#endif
+}
+
+EG_DEV void eg_tcgen05_fence_after() {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
+    asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
+#endif
+}
+
 // eg_tcgen05_commit_bar_init initializes mbar for one arrival, that of a
 // tcgen05.commit, and makes the initialization visible to the async proxy.
 // One thread calls it before the CTA synchronizes.
@@ -896,7 +911,9 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
         eg_tcgen05_alloc_cta1(tmem, &slot_d[0], 0u, 128u);
         eg_tcgen05_alloc_cta1(tmem, &slot_s[0], 128u, 32u);
     }
+    eg_tcgen05_fence_before();
     __syncthreads();
+    eg_tcgen05_fence_after();
     const uint32_t d_taddr = slot_d[0];
     const uint32_t s_taddr = slot_s[0];
 
@@ -905,7 +922,14 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
     for (int i = tid; i < N * K_BYTES; i += 128) smem_b_packed[i] = b_packed[i];
     for (int i = tid; i < M * K_BLOCKS; i += 128) smem_a_scales[i] = a_scales[i];
     for (int i = tid; i < N * K_BLOCKS; i += 128) smem_b_scales[i] = b_scales[i];
+    // tcgen05.cp and tcgen05.mma read shared memory through the async proxy.
+    // The emulated path reads it with generic loads, and fence.proxy.async
+    // does not exist before sm_90, which the emulated harness may target.
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
+    eg_fence_proxy_async();
+#endif
     __syncthreads();
+    eg_tcgen05_fence_after();
 
     // 3. Single elected thread stages scales into TMEM via tcgen05.cp.cta_group::1.32x128b
     //    and issues block-scaled tcgen05.mma.
@@ -923,10 +947,12 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
         out[row * N + col] = eg_tcgen05_ld_row(tmem, warp, d_taddr + (uint32_t)col);
     }
     eg_tcgen05_wait_ld();
+    eg_tcgen05_fence_before();
     __syncthreads();
 
     // 5. Release TMEM allocations.
     if (warp == 0) {
+        eg_tcgen05_fence_after();
         eg_tcgen05_dealloc_cta1(d_taddr, 128u);
         eg_tcgen05_dealloc_cta1(s_taddr, 32u);
     }
