@@ -10,7 +10,7 @@ import (
 
 // encodeStageQKV consumes feature HC followed by all draft HC rows. Every
 // operand and temporary belongs to the consuming request; the target cache
-// and target HC are never scratch. Subsequent stages preserve feature HC.
+// and target HC are never scratch. A zero query slice prepares only K/V.
 // The owner must remain open through completion of the request stream.
 func (w *cudaDSparkWeights) encodeStageQKV(r *cudaRuntime, stage, position int, input, hcWork, low, queries, kv cuda.Slice[float32]) error {
 	if err := dsparkRequestOpen(r); err != nil {
@@ -20,7 +20,10 @@ func (w *cudaDSparkWeights) encodeStageQKV(r *cudaRuntime, stage, position int, 
 		return fmt.Errorf("cuda dspark QKV: missing owner or request")
 	}
 	rows := w.model.block + 1
-	if stage < 0 || stage >= w.model.stages || position < 0 || position > 2147483647-rows || input.Len() != rows*Flash.HC*Flash.Embed || hcWork.Len() != rows*2*Flash.Embed || low.Len() != Flash.QLoRA || queries.Len() != w.model.block*Flash.Heads*Flash.HeadDim || kv.Len() != rows*Flash.HeadDim {
+	queryWidth := Flash.Heads * Flash.HeadDim
+	queryRows := queries.Len() / queryWidth
+	if stage < 0 || stage >= w.model.stages || position < 0 || position > 2147483647-rows || input.Len() != rows*Flash.HC*Flash.Embed || hcWork.Len() != rows*2*Flash.Embed || low.Len() != Flash.QLoRA ||
+		queryRows > w.model.block || queries.Len()%queryWidth != 0 || kv.Len() != rows*Flash.HeadDim {
 		return fmt.Errorf("cuda dspark QKV: invalid stage or workspace shape")
 	}
 	name := func(suffix string) string { return fmt.Sprintf("mtp.%d.%s", stage, suffix) }
@@ -46,20 +49,11 @@ func (w *cudaDSparkWeights) encodeStageQKV(r *cudaRuntime, stage, position int, 
 		if err := r.cudaFoundation.encodeRMS(key, weights[4], key, 1, true); err != nil {
 			return err
 		}
-		if row == 0 {
-			continue // selected feature supplies KV, never a query
+		if row == 0 || row > queryRows {
+			continue // selected feature and unused suffix supply KV only
 		}
-		if err := w.encodeDense(r, name("attn_q_a.weight"), normalized, low); err != nil {
-			return err
-		}
-		if err := r.cudaFoundation.encodeRMS(low, weights[5], low, 1, true); err != nil {
-			return err
-		}
-		query := queries.Slice((row-1)*Flash.Heads*Flash.HeadDim, row*Flash.Heads*Flash.HeadDim)
-		if err := w.encodeDense(r, name("attn_q_b.weight"), low, query); err != nil {
-			return err
-		}
-		if err := r.cudaFoundation.encodeRMS(query, cudaModelTensor{}, query, Flash.Heads, false); err != nil {
+		query := queries.Slice((row-1)*queryWidth, row*queryWidth)
+		if err := w.encodeStageQuery(r, stage, normalized, low, query, weights[5]); err != nil {
 			return err
 		}
 	}
@@ -71,5 +65,23 @@ func (w *cudaDSparkWeights) encodeStageQKV(r *cudaRuntime, stage, position int, 
 	if err := w.encodeRope(r, kv.Slice(Flash.HeadDim, kv.Len()), 1, w.model.block, position, false); err != nil {
 		return err
 	}
-	return w.encodeRope(r, queries, Flash.Heads, w.model.block, position, false)
+	if queryRows == 0 {
+		return nil
+	}
+	return w.encodeRope(r, queries, Flash.Heads, queryRows, position, false)
+}
+
+// encodeStageQuery consumes a normalized HC row already staged by QKV.
+func (w *cudaDSparkWeights) encodeStageQuery(r *cudaRuntime, stage int, normalized, low, query cuda.Slice[float32], norm cudaModelTensor) error {
+	name := fmt.Sprintf("mtp.%d.attn_q_", stage)
+	if err := w.encodeDense(r, name+"a.weight", normalized, low); err != nil {
+		return err
+	}
+	if err := r.cudaFoundation.encodeRMS(low, norm, low, 1, true); err != nil {
+		return err
+	}
+	if err := w.encodeDense(r, name+"b.weight", low, query); err != nil {
+		return err
+	}
+	return r.cudaFoundation.encodeRMS(query, cudaModelTensor{}, query, Flash.Heads, false)
 }

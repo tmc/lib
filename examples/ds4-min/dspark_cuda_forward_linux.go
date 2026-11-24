@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
@@ -197,7 +198,16 @@ func (s *cudaDSparkForward) proposal(seed, count int, threshold float32) (tokens
 			s.trustedCaptures[slot] = nil
 		}
 	}
+	lazyFinalStage := dsparkConfidenceBeforeHead(threshold) && os.Getenv("DS4_CUDA_DSPARK_FINAL_STAGE_LAZY") == "1"
+	var prepareHeadRow func(int) error
 	for stage := range s.cache {
+		if lazyFinalStage && stage == len(s.cache)-1 {
+			prepareHeadRow, err = s.prepareFinalStage(r, stage, position, start, trusted)
+			if err != nil {
+				return nil, nil, err
+			}
+			break
+		}
 		if err := w.encodeStageQKV(r, stage, position, s.input, s.hcWork, s.qLow, s.query, s.kv); err != nil {
 			return nil, nil, err
 		}
@@ -224,7 +234,7 @@ func (s *cudaDSparkForward) proposal(seed, count int, threshold float32) (tokens
 	head.logits = head.logits.Slice(0, count*Flash.Vocab)
 	head.confidence = head.confidence.Slice(0, count)
 	head.proposal = head.proposal.Slice(0, count)
-	if err := w.encodeHead(r, s.output, seed, count, threshold, &head); err != nil {
+	if err := w.encodeHeadPrepared(r, s.output, seed, count, threshold, &head, prepareHeadRow); err != nil {
 		return nil, nil, err
 	}
 	if err := syncStream(r.stream()); err != nil {
@@ -255,6 +265,43 @@ func (s *cudaDSparkForward) proposal(seed, count int, threshold float32) (tokens
 		tokens = append(tokens, int(id))
 	}
 	return tokens, confidence[:length[0]], nil
+}
+
+// prepareFinalStage stores every K/V row before the head can prune any
+// query work. Final-stage draft queries share an immutable noncausal window.
+func (s *cudaDSparkForward) prepareFinalStage(r *cudaRuntime, stage, position, start, trusted int) (func(int) error, error) {
+	w := s.weights
+	if err := w.encodeStageQKV(r, stage, position, s.input, s.hcWork, s.qLow, s.query.Slice(0, 0), s.kv); err != nil {
+		return nil, err
+	}
+	if err := w.encodeStoreRaw(r, s.kv, s.cache[stage], s.capacity, position%s.capacity, w.model.block+1); err != nil {
+		return nil, err
+	}
+	norm, err := w.tensor(fmt.Sprintf("mtp.%d.attn_q_a_norm.weight", stage))
+	if err != nil {
+		return nil, err
+	}
+	headWidth := Flash.Heads * Flash.HeadDim
+	hcWidth := Flash.HC * Flash.Embed
+	return func(row int) error {
+		query := s.query.Slice(row*headWidth, (row+1)*headWidth)
+		heads := s.heads.Slice(row*headWidth, (row+1)*headWidth)
+		normalized := s.hcWork.Slice((2*row+3)*Flash.Embed, (2*row+4)*Flash.Embed)
+		if err := w.encodeStageQuery(r, stage, normalized, s.qLow, query, norm); err != nil {
+			return err
+		}
+		if err := w.encodeRope(r, query, Flash.Heads, 1, position+row, false); err != nil {
+			return err
+		}
+		if err := w.encodeNoncausal(r, stage, query, s.cache[stage], heads, s.capacity, start%s.capacity, trusted+w.model.block+1, 1); err != nil {
+			return err
+		}
+		afterAttn := s.afterAttn.Slice(row*hcWidth, (row+1)*hcWidth)
+		if err := w.encodeAttentionOutputRows(r, stage, position+row, row, s.input, heads, s.outLow, s.projection, afterAttn); err != nil {
+			return err
+		}
+		return s.ffn.encode(w, r, stage, afterAttn, s.output.Slice(row*hcWidth, (row+1)*hcWidth))
+	}, nil
 }
 
 func (s *cudaDSparkForward) close() error {

@@ -21,6 +21,12 @@ type cudaDSparkHeadWork struct {
 // schedules native kernels; no support/target CPU forward manufactures drafts.
 // Caller owns every workspace and checks status after request-stream sync.
 func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], previous, count int, threshold float32, a *cudaDSparkHeadWork) error {
+	return w.encodeHeadPrepared(r, hc, previous, count, threshold, a, nil)
+}
+
+// prepare publishes the current final-stage HC row just before the head reads
+// it. The confidence probe can stop the loop without preparing later rows.
+func (w *cudaDSparkWeights) encodeHeadPrepared(r *cudaRuntime, hc cuda.Slice[float32], previous, count int, threshold float32, a *cudaDSparkHeadWork, prepare func(int) error) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -49,7 +55,7 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 	out := cudaOutput{hcFn: values[0], hcScale: values[1], hcBase: values[2], norm: values[3], weight: r.model.output.weight}
 	quantizedHead := os.Getenv("DS4_CUDA_DSPARK_HEAD_Q81") == "1" &&
 		r.denseOutput.Len() != 0 && r.denseArtifactMatvecEnabled()
-	early := threshold > 0 && os.Getenv("DS4_CUDA_DSPARK_CONFIDENCE_BEFORE_HEAD") == "1"
+	early := dsparkConfidenceBeforeHead(threshold)
 	prefixRows := count
 	markov := func(row int) error {
 		return w.launchHead(r, "ds4_dspark_markov_row", uint32((w.model.rank+255)/256),
@@ -63,6 +69,11 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 		return w.encodeDense(r, name("confidence_head.proj.weight"), a.features, a.confidence.Slice(row, row+1))
 	}
 	for row := 0; row < count; row++ {
+		if prepare != nil {
+			if err := prepare(row); err != nil {
+				return err
+			}
+		}
 		hidden := a.hidden.Slice(row*Flash.Embed, (row+1)*Flash.Embed)
 		logits := a.logits.Slice(row*Flash.Vocab, (row+1)*Flash.Vocab)
 		if err := r.cudaFoundation.encodeOutputTransform(hc.Slice(row*Flash.HC*Flash.Embed, (row+1)*Flash.HC*Flash.Embed), out, a.mixed, logits, false); err != nil {
@@ -125,6 +136,10 @@ func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], p
 		}
 	}
 	return w.launchHead(r, "ds4_dspark_confidence_prefix", 1, a.confidence, a.length, a.status, uint32(prefixRows), threshold)
+}
+
+func dsparkConfidenceBeforeHead(threshold float32) bool {
+	return threshold > 0 && os.Getenv("DS4_CUDA_DSPARK_CONFIDENCE_BEFORE_HEAD") == "1"
 }
 
 func (w *cudaDSparkWeights) launchHead(r *cudaRuntime, name string, grid uint32, args ...any) error {

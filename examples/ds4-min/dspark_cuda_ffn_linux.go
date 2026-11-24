@@ -216,7 +216,9 @@ func (s *cudaDSparkFFN) encode(w *cudaDSparkWeights, r *cudaRuntime, stage int, 
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
-	if s == nil || s.closed || s.failed || w == nil || r == nil || r.cudaFoundation == nil || s.device != r.device || s.device != w.device || w.model == nil || w.model.block != 5 || stage < 0 || stage >= w.model.stages || input.Len() != w.model.block*16384 || output.Len() != input.Len() || input.Ptr() == 0 || output.Ptr() == 0 || dsparkDeviceOverlap(input.Ptr(), output.Ptr(), uint64(input.Len())*4) {
+	rows := input.Len() / 16384
+	if s == nil || s.closed || s.failed || w == nil || r == nil || r.cudaFoundation == nil || s.device != r.device || s.device != w.device || w.model == nil || w.model.block != 5 || stage < 0 || stage >= w.model.stages ||
+		rows < 1 || rows > w.model.block || input.Len()%16384 != 0 || output.Len() != input.Len() || input.Ptr() == 0 || output.Ptr() == 0 || dsparkDeviceOverlap(input.Ptr(), output.Ptr(), uint64(input.Len())*4) {
 		return fmt.Errorf("cuda dspark FFN: owner, stage or shape mismatch")
 	}
 	for _, span := range []struct {
@@ -250,7 +252,9 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
-	for row := 0; row < 5; row++ {
+	rows := input.Len() / 16384
+	pairs := rows * 6
+	for row := 0; row < rows; row++ {
 		if err := r.encodeHCPre(input.Slice(row*16384, (row+1)*16384), t[0], t[1], t[2], t[3], s.pre); err != nil {
 			return err
 		}
@@ -260,42 +264,42 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 			return err
 		}
 	}
-	if err := r.encodeQuantMMQ(s.norms, s.qShared, 4096, 4096, 5); err != nil {
+	if err := r.encodeQuantMMQ(s.norms, s.qShared, 4096, 4096, rows); err != nil {
 		return err
 	}
 	project := func(t cudaModelTensor, q cuda.Slice[byte], out cuda.Slice[float32]) error {
 		return r.withContext(func() error {
-			return cuda.RawKernel(s.mmqFn).Grid(uint32(t.dimensions[1]*5), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t.device, q, out, uint32(t.dimensions[0]), uint32(t.dimensions[1]), uint32(5))
+			return cuda.RawKernel(s.mmqFn).Grid(uint32(t.dimensions[1])*uint32(rows), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t.device, q, out, uint32(t.dimensions[0]), uint32(t.dimensions[1]), uint32(rows))
 		})
 	}
 	if err := project(t[4], s.qShared, s.logits); err != nil {
 		return err
 	}
-	if err := r.encodeQuantMMQ(s.norms, s.qInput, 4096, 4096, 5); err != nil {
+	if err := r.encodeQuantMMQ(s.norms, s.qInput, 4096, 4096, rows); err != nil {
 		return err
 	}
-	for row := 0; row < 5; row++ {
+	for row := 0; row < rows; row++ {
 		if err := r.encodeRouterBiased(s.logits.Slice(row*256, (row+1)*256), t[5], s.scores, s.ids.Slice(row*6, (row+1)*6), s.weights.Slice(row*6, (row+1)*6)); err != nil {
 			return err
 		}
 	}
 	if err := r.withContext(func() error {
-		return cuda.RawKernel(s.iqFn).Grid(30*2048, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[6].device, t[7].device, s.ids, s.qInput, s.gate, s.up, uint32(4096), uint32(2048), uint32(5), uint32(6), uint32(256))
+		return cuda.RawKernel(s.iqFn).Grid(uint32(pairs*2048), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[6].device, t[7].device, s.ids, s.qInput, s.gate, s.up, uint32(4096), uint32(2048), uint32(rows), uint32(6), uint32(256))
 	}); err != nil {
 		return err
 	}
 	if err := r.withContext(func() error {
-		return cuda.RawKernel(s.midFn).Grid(30*2048/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.gate, s.up, s.weights, s.mid, uint32(2048), uint32(30))
+		return cuda.RawKernel(s.midFn).Grid(uint32(pairs*2048/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.gate, s.up, s.weights, s.mid, uint32(2048), uint32(pairs))
 	}); err != nil {
 		return err
 	}
 	if err := r.withContext(func() error {
-		return cuda.RawKernel(s.quantD2Fn).Grid(30*2048/128, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(s.mid, s.qExperts, uint32(2048), uint32(30))
+		return cuda.RawKernel(s.quantD2Fn).Grid(uint32(pairs*2048/128), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(s.mid, s.qExperts, uint32(2048), uint32(pairs))
 	}); err != nil {
 		return err
 	}
 	if err := r.withContext(func() error {
-		return cuda.RawKernel(s.q2Fn).Grid(30*4096, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[8].device, s.ids, s.qExperts, s.down, uint32(2048), uint32(4096), uint32(30), uint32(256))
+		return cuda.RawKernel(s.q2Fn).Grid(uint32(pairs*4096), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[8].device, s.ids, s.qExperts, s.down, uint32(2048), uint32(4096), uint32(pairs), uint32(256))
 	}); err != nil {
 		return err
 	}
@@ -305,16 +309,17 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 	if err := project(t[10], s.qShared, s.sharedUp); err != nil {
 		return err
 	}
-	if err := r.encodeSwiGLU(s.sharedGate, s.sharedUp, s.sharedMid, 1); err != nil {
+	shared := rows * 2048
+	if err := r.encodeSwiGLU(s.sharedGate.Slice(0, shared), s.sharedUp.Slice(0, shared), s.sharedMid.Slice(0, shared), 1); err != nil {
 		return err
 	}
-	if err := r.encodeQuantMMQ(s.sharedMid, s.qShared, 2048, 2048, 5); err != nil {
+	if err := r.encodeQuantMMQ(s.sharedMid, s.qShared, 2048, 2048, rows); err != nil {
 		return err
 	}
 	if err := project(t[11], s.qShared, s.sharedOut); err != nil {
 		return err
 	}
-	for row := 0; row < w.model.block; row++ {
+	for row := 0; row < rows; row++ {
 		in, out := input.Slice(row*16384, (row+1)*16384), output.Slice(row*16384, (row+1)*16384)
 		if err := r.withContext(func() error {
 			return cuda.RawKernel(s.sumFn).Grid(16, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.down.Slice(row*6*4096, (row+1)*6*4096), s.sharedOut.Slice(row*4096, (row+1)*4096), s.sum, uint32(4096), uint32(6))

@@ -13,14 +13,21 @@ import (
 // Every workspace is private to this request and remains live through stream
 // completion. A failed enqueue invalidates the caller's partial proposal.
 func (w *cudaDSparkWeights) encodeAttentionOutput(r *cudaRuntime, stage, position int, input, heads, low, projection, output cuda.Slice[float32]) error {
+	return w.encodeAttentionOutputRows(r, stage, position, 0, input, heads, low, projection, output)
+}
+
+func (w *cudaDSparkWeights) encodeAttentionOutputRows(r *cudaRuntime, stage, position, first int, input, heads, low, projection, output cuda.Slice[float32]) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
 	if w == nil || r == nil || r.cudaFoundation == nil || w.model == nil || w.closed || r.device != w.device {
 		return fmt.Errorf("cuda dspark attention output: missing owner or request")
 	}
-	rows := w.model.block
-	if stage < 0 || stage >= w.model.stages || position < 0 || input.Len() != (rows+1)*Flash.HC*Flash.Embed || heads.Len() != rows*Flash.Heads*Flash.HeadDim || low.Len() != Flash.OutGroups*Flash.OutLoRA || projection.Len() != Flash.Embed || output.Len() != rows*Flash.HC*Flash.Embed {
+	width := Flash.HC * Flash.Embed
+	rows := output.Len() / width
+	if rows < 1 || rows > w.model.block || first < 0 || first > w.model.block-rows || output.Len()%width != 0 ||
+		stage < 0 || stage >= w.model.stages || position < 0 || input.Len() != (w.model.block+1)*width ||
+		heads.Len() != rows*Flash.Heads*Flash.HeadDim || low.Len() != Flash.OutGroups*Flash.OutLoRA || projection.Len() != Flash.Embed {
 		return fmt.Errorf("cuda dspark attention output: invalid workspace")
 	}
 	name := func(suffix string) string { return fmt.Sprintf("mtp.%d.%s", stage, suffix) }
@@ -46,8 +53,7 @@ func (w *cudaDSparkWeights) encodeAttentionOutput(r *cudaRuntime, stage, positio
 		if err := w.encodeDense(r, name("attn_output_b.weight"), low, projection); err != nil {
 			return err
 		}
-		width := Flash.HC * Flash.Embed
-		if err := r.cudaFoundation.encodeHCPost(input.Slice((row+1)*width, (row+2)*width), projection, weights[0], weights[1], weights[2], output.Slice(row*width, (row+1)*width)); err != nil {
+		if err := r.cudaFoundation.encodeHCPost(input.Slice((first+row+1)*width, (first+row+2)*width), projection, weights[0], weights[1], weights[2], output.Slice(row*width, (row+1)*width)); err != nil {
 			return err
 		}
 	}
