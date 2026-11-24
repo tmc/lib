@@ -14,7 +14,7 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `fleet`, `processes`, `launches`, `graphs`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `fleet`, `processes`, `launches`, `graphs`, `overhead`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
@@ -898,10 +898,27 @@ Inputs to `-a`, `-b`, and positional arguments may be `.pprof` captures,
 `capture --summary-dir` directories (which auto-resolve `fleet-sample.json`), or
 direct `fleet-sample.json` files. `capture --summary-dir DIR` writes
 `processes.json`, `kernels.json`, `advise.json`, `launches.json` (per-rank
-graphed vs eager launch breakdown), and `fleet-sample.json` (schema
-`cudaprof.fleet-sample` v1, including named window samples when present), so
+graphed vs eager launch breakdown), `fleet-sample.json` (schema
+`cudaprof.fleet-sample` v1, including named window samples when present), and
+`overhead.json` (per-rank and aggregate profiler overhead report), so
 `cudaprof fleet` can aggregate trays in milliseconds without re-decoding full
 `.pprof` captures.
+
+## Overhead
+
+```sh
+cudaprof overhead [-rank-pattern 'TP\d+'] [-json] run.pprof
+```
+
+Reports per-rank and aggregate profiler overhead from the capture's journals
+and `capture-status.json` (including lossy or partial captures that dropped
+records): graph trace mode (`node`, `graph`, `none`), total CUPTI records,
+capture duration, records/sec, dropped records and drop rate %, agent flush
+count and total/mean/max flush latency, activity buffer pool high-water fill
+and exhaustion counts, and profiler tax recommendations (for example,
+recommending `--graph-trace=graph` when per-rank record rates exceed 100k/s in
+`node` mode). `capture --summary-dir DIR` also writes this report to
+`overhead.json`.
 
 `cudaprof advise -target gb300 run.pprof` models the captured step on
 another device from cudadevicetable's profiles: compute scaled by the

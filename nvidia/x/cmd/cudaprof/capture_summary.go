@@ -426,8 +426,8 @@ func loadFleetSample(p string, opts fleetOptions, limits obs_cudaprof.Limits, st
 }
 
 // writeSummaryDir writes processes.json, kernels.json, advise.json,
-// launches.json, and fleet-sample.json into dir so compact JSON summaries can
-// leave a Pod without copying the full .pprof.
+// launches.json, fleet-sample.json, and overhead.json into dir so compact JSON
+// summaries can leave a Pod without copying the full .pprof.
 func writeSummaryDir(dir string, opts captureOptions, status *captureStatus) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -541,6 +541,21 @@ func writeSummaryDir(dir string, opts captureOptions, status *captureStatus) err
 	}
 	if err := writeFileAtomic(filepath.Join(dir, fleetSampleFileName), append(fleetData, '\n')); err != nil {
 		errs = append(errs, fmt.Errorf("%s: %w", fleetSampleFileName, err))
+	}
+
+	// 6. overhead.json (per-rank and aggregate profiler overhead report)
+	var overheadData []byte
+	if readErr != nil {
+		overheadData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: readErr.Error()}, "", "  ")
+	} else {
+		if rep, oerr := analyzeCaptureOverhead(cap, opts.Output, nil, opts.MaxJournalRecords, 0); oerr != nil {
+			overheadData, _ = json.MarshalIndent(summaryDirError{Capture: opts.Output, Error: oerr.Error()}, "", "  ")
+		} else {
+			overheadData, _ = json.MarshalIndent(rep, "", "  ")
+		}
+	}
+	if err := writeFileAtomic(filepath.Join(dir, "overhead.json"), append(overheadData, '\n')); err != nil {
+		errs = append(errs, fmt.Errorf("overhead.json: %w", err))
 	}
 
 	return errors.Join(errs...)
