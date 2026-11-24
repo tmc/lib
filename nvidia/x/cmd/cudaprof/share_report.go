@@ -252,6 +252,7 @@ type shareReportInput struct {
 }
 
 type shareReport struct {
+	MemoryTimeline     *advise.MemoryTimelineSummary
 	Title              string
 	Headline           string
 	SliceLabels        []string
@@ -605,6 +606,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 	}
 
 	return &shareReport{
+		MemoryTimeline:     advise.AnalyzeMemoryTimeline(decoded[0].records.MemoryTimeline, decoded[0].records.Ranges),
 		Title:              title,
 		Headline:           headline,
 		SliceLabels:        sliceLabels,
@@ -1664,6 +1666,59 @@ tr:last-child td{border-bottom:none}
     </div>
   </header>
 
+  {{if .MemoryTimeline}}
+  <section id="section-memory-timeline">
+    <h2>GPU memory timeline</h2>
+    <p>Peak live allocated: <strong>{{printf "%.2f" .MemoryTimeline.PeakLiveGiB}} GiB</strong> (reserved: {{printf "%.2f" .MemoryTimeline.PeakReservedGiB}} GiB, peak fragmentation: {{printf "%.2f" .MemoryTimeline.PeakFragmentGiB}} GiB).</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Category</th>
+          <th>Peak (GiB)</th>
+          <th>Final Live (GiB)</th>
+          <th>Share of Peak</th>
+          <th>Allocs</th>
+          <th>Frees</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .MemoryTimeline.Categories}}
+        <tr>
+          <td><code>{{.Category}}</code></td>
+          <td>{{printf "%.2f" .PeakGiB}}</td>
+          <td>{{printf "%.2f" .LiveGiB}}</td>
+          <td>{{printf "%.1f" .ShareOfPeak}}%</td>
+          <td>{{.AllocCount}}</td>
+          <td>{{.FreeCount}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{if .MemoryTimeline.DropPrefillBuckets}}
+    <h3>GiB freed by dropping N prefill graph buckets</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Drop N</th>
+          <th>GiB Freed</th>
+          <th>Remaining Graph Pools (GiB)</th>
+          <th>Dropped Buckets</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .MemoryTimeline.DropPrefillBuckets}}
+        <tr>
+          <td>{{.DropCount}}</td>
+          <td>{{printf "%.2f" .FreedGiB}}</td>
+          <td>{{printf "%.2f" .RemainingGraphGiB}}</td>
+          <td><code>{{join .DroppedBuckets ", "}}</code></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </section>
+  {{end}}
   <section id="section-step-timeline">
     <h2>One decode step to scale ({{.Timeline.StepDurText}}{{if gt (len .Timeline.Ranks) 1}} &middot; {{len .Timeline.Ranks}} ranks aligned{{end}})</h2>
     <div class="card">

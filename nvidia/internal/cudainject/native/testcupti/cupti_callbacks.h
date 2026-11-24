@@ -61,7 +61,18 @@ typedef enum {
 	CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_v10000 = 319,
 	CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_ptsz_v10000 = 320,
 	CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCaptureToGraph_v12030 = 452,
-	CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCaptureToGraph_ptsz_v12030 = 453
+	CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCaptureToGraph_ptsz_v12030 = 453,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMalloc_v3020 = 20,
+	CUPTI_RUNTIME_TRACE_CBID_cudaFree_v3020 = 22,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMallocAsync_v11020 = 373,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMallocAsync_ptsz_v11020 = 374,
+	CUPTI_RUNTIME_TRACE_CBID_cudaFreeAsync_v11020 = 375,
+	CUPTI_RUNTIME_TRACE_CBID_cudaFreeAsync_ptsz_v11020 = 376,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMemPoolTrimTo_v11020 = 377,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMemPoolCreate_v11020 = 383,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMemPoolDestroy_v11020 = 384,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMallocFromPoolAsync_v11020 = 391,
+	CUPTI_RUNTIME_TRACE_CBID_cudaMallocFromPoolAsync_ptsz_v11020 = 392
 } CUpti_runtime_api_trace_cbid_subset;
 
 typedef enum {
@@ -123,7 +134,16 @@ typedef enum {
 	CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadData = 678,
 	CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadFromFile = 679,
 	CUPTI_DRIVER_TRACE_CBID_cuLibraryGetKernel = 681,
-	CUPTI_DRIVER_TRACE_CBID_cuKernelGetFunction = 683
+	CUPTI_DRIVER_TRACE_CBID_cuKernelGetFunction = 683,
+	CUPTI_DRIVER_TRACE_CBID_cuMemAlloc = 29,
+	CUPTI_DRIVER_TRACE_CBID_cuMemFree = 33,
+	CUPTI_DRIVER_TRACE_CBID_cuMemAddressFree = 548,
+	CUPTI_DRIVER_TRACE_CBID_cuMemCreate = 549,
+	CUPTI_DRIVER_TRACE_CBID_cuMemRelease = 550,
+	CUPTI_DRIVER_TRACE_CBID_cuMemUnmap = 552,
+	CUPTI_DRIVER_TRACE_CBID_cuMemPoolTrimTo = 602,
+	CUPTI_DRIVER_TRACE_CBID_cuMemPoolCreate = 607,
+	CUPTI_DRIVER_TRACE_CBID_cuMemPoolDestroy = 608,
 } CUpti_driver_api_trace_cbid_subset;
 
 /* The resource callback ids module attribution follows. A module is announced
@@ -446,12 +466,39 @@ typedef cuGraphInstantiateWithParams_params cuGraphInstantiateWithParams_ptsz_pa
 typedef struct { CUgraphExec hGraph; CUstream hStream; } cuGraphLaunch_params;
 typedef struct { CUgraphExec hGraphExec; CUstream hStream; } cuGraphLaunch_ptsz_params;
 typedef uint64_t CUdeviceptr;
+typedef uint32_t CUdeviceptr_v1;
+typedef unsigned long long CUmemGenericAllocationHandle;
+typedef struct CUmemPoolHandle_st *CUmemoryPool;
+typedef CUmemoryPool cudaMemPool_t;
 typedef int CUmem_range_attribute;
 typedef int CUmem_advise;
 typedef struct {int type,id;} CUmemLocation;
 typedef struct {void *data;size_t dataSize;CUmem_range_attribute attribute;CUdeviceptr devPtr;size_t count;} cuMemRangeGetAttribute_params;
 typedef struct {CUdeviceptr devPtr;size_t count;CUmem_advise advice;CUmemLocation location;} cuMemAdvise_v2_params;
 typedef struct {CUdeviceptr devPtr;size_t count;CUmemLocation location;unsigned flags;CUstream hStream;} cuMemPrefetchAsync_v2_params;
+/* Driver memory timeline parameter blocks (generated_cuda_meta.h). */
+typedef struct {CUdeviceptr_v1 *dptr; unsigned int bytesize;} cuMemAlloc_params;
+typedef struct {CUdeviceptr_v1 dptr;} cuMemFree_params;
+typedef struct {CUmemGenericAllocationHandle *handle; size_t size; const void *prop; unsigned long long flags;} cuMemCreate_params;
+typedef struct {CUmemGenericAllocationHandle handle;} cuMemRelease_params;
+typedef struct {CUdeviceptr ptr; size_t size; size_t offset; CUmemGenericAllocationHandle handle; unsigned long long flags;} cuMemMap_params;
+typedef struct {CUdeviceptr ptr; size_t size;} cuMemUnmap_params;
+typedef struct {CUdeviceptr ptr; size_t size;} cuMemAddressFree_params;
+typedef struct {CUmemoryPool *pool; const void *poolProps;} cuMemPoolCreate_params;
+typedef struct {CUmemoryPool pool;} cuMemPoolDestroy_params;
+typedef struct {CUmemoryPool pool; size_t minBytesToKeep;} cuMemPoolTrimTo_params;
+typedef struct {CUstream hStream; int mode;} cuStreamBeginCapture_v2_params;
+/* Runtime memory timeline parameter blocks (generated_cuda_runtime_api_meta.h). */
+typedef struct {void **devPtr; size_t size;} cudaMalloc_v3020_params;
+typedef struct {void *devPtr;} cudaFree_v3020_params;
+typedef struct {void **devPtr; size_t size; CUstream hStream;} cudaMallocAsync_v11020_params;
+typedef struct {void **devPtr; size_t size; cudaMemPool_t memPool; CUstream stream;} cudaMallocFromPoolAsync_v11020_params;
+typedef struct {void *devPtr; CUstream hStream;} cudaFreeAsync_v11020_params;
+typedef struct {cudaMemPool_t *memPool; const void *poolProps;} cudaMemPoolCreate_v11020_params;
+typedef struct {cudaMemPool_t memPool;} cudaMemPoolDestroy_v11020_params;
+typedef struct {cudaMemPool_t memPool; size_t minBytesToKeep;} cudaMemPoolTrimTo_v11020_params;
+typedef struct {CUstream stream; int mode;} cudaStreamBeginCapture_v10000_params;
+typedef struct {CUstream stream; CUgraph *pGraph;} cudaStreamEndCapture_v10000_params;
 typedef struct { CUgraphExec hGraphExec; } cuGraphExecDestroy_params;
 typedef struct { CUgraph *phGraphClone; CUgraph originalGraph; } cuGraphClone_params;
 typedef struct { CUgraphNode *phGraphNode; CUgraph hGraph; const CUgraphNode *dependencies; size_t numDependencies; CUgraph childGraph; } cuGraphAddChildGraphNode_params;

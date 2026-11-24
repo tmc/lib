@@ -535,6 +535,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	auditCommunication(cap, report)
 	auditFabric(cap.Files["capture-status.json"], report)
 	auditKVCache(cap, report)
+	auditMemoryTimeline(cap, report)
 	auditRetainedTimeline(cap, report)
 	auditPMSampling(cap, report)
 

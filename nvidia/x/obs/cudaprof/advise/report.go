@@ -313,6 +313,11 @@ type Report struct {
 	// when KV-cache activity is present in the capture.
 	KVCache *KVCacheSummary `json:"kv_cache,omitempty"`
 
+	// MemoryTimeline summarizes GPU memory over time across weights, kv_cache,
+	// graph_pools, scratch, and fragmentation, including prefill graph bucket
+	// drop savings, when memory-timeline records are present in the capture.
+	MemoryTimeline *MemoryTimelineSummary `json:"memory_timeline,omitempty"`
+
 	// Cotenants is the foreign compute processes resident on the
 	// capture's GPUs, when [Report.AddCotenants] was given them.
 	Cotenants *cudaprof.Cotenants `json:"cotenants,omitempty"`
@@ -394,6 +399,9 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 	sb.WriteString(r.Validity.FormatMarkdown())
 	if r.ModuleCode != nil && (r.ModuleCode.SkippedByBudgetModules > 0 || r.ModuleCode.SkippedByFilterModules > 0) {
 		fmt.Fprintf(&sb, "> **Module code coverage:** %s.\n\n", capturefiles.DescribeModuleCodeAccounting(r.ModuleCode))
+	}
+	if r.MemoryTimeline != nil {
+		sb.WriteString(r.MemoryTimeline.FormatMarkdown())
 	}
 	// The caveats above are written before this return, not after it: a report
 	// with no findings on a capture that refused its source binding is not the

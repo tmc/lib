@@ -61,3 +61,31 @@ type MemoryPolicy struct {
 	Result          int32  `json:"policy_result"`
 	ResultKnown     bool   `json:"policy_result_known"`
 }
+
+// MemoryEvent records a GPU memory allocation, deallocation, virtual-memory
+// mapping, or memory-pool lifecycle operation observed when
+// CUDAPROF_MEMORY_TIMELINE=1 is enabled.
+type MemoryEvent struct {
+	Sequence        uint64 `json:"sequence"`
+	Journal         string `json:"journal"`
+	Process         uint32 `json:"process_id"`
+	Thread          uint32 `json:"thread_id"`
+	Correlation     uint32 `json:"correlation"`
+	Callback        uint32 `json:"callback_id"`
+	Context         uint32 `json:"context"`
+	TimestampDomain string `json:"timestamp_domain"`
+	Time            int64  `json:"start"`
+	Op              string `json:"op"`
+	API             string `json:"api"`
+	AllocKind       string `json:"alloc_kind"`
+	Bytes           uint64 `json:"bytes"`
+	Address         uint64 `json:"address"`
+	Handle          uint64 `json:"handle"`
+	Pool            uint64 `json:"pool"`
+	Stream          uint64 `json:"stream_handle"`
+	GraphCapture    bool   `json:"graph_capture"`
+	GraphID         uint64 `json:"graph_id"`
+	NVTXRange       string `json:"nvtx_range,omitempty"`
+	Result          int32  `json:"result"`
+	ResultKnown     bool   `json:"result_known"`
+}

@@ -1652,6 +1652,95 @@ void cudaprof_test_memory_policy(void) {
  subscriber_cb(subscriber_data,CUPTI_CB_DOMAIN_DRIVER_API,CUPTI_DRIVER_TRACE_CBID_cuMemPrefetchAsync_v2,&call);
 }
 
+static void mem_timeline_fire(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, CUpti_ApiCallbackSite site, const void *params, uint32_t corr, CUresult res) {
+	if (!subscriber_live || !subscriber_cb) return;
+	CUpti_CallbackData call = {0};
+	call.callbackSite = site;
+	call.functionParams = params;
+	call.functionReturnValue = &res;
+	call.correlationId = corr;
+	call.contextUid = 1;
+	subscriber_cb(subscriber_data, domain, cbid, &call);
+}
+
+void cudaprof_test_memory_timeline(void) {
+	if (!subscriber_live || !subscriber_cb) return;
+	uint32_t corr = 100;
+	CUstream s1 = (CUstream)(uintptr_t)0x7f0000001111ULL;
+	CUstream s2 = (CUstream)(uintptr_t)0x7f0000002222ULL;
+	CUmemoryPool dpool = (CUmemoryPool)(uintptr_t)0x3333;
+	cudaMemPool_t rpool = (cudaMemPool_t)(uintptr_t)0x4444;
+
+	/* 1. Sync driver & runtime allocations. */
+	CUdeviceptr dptr = 0x100000;
+	cuMemAlloc_v2_params drv_alloc = {&dptr, 16u << 20};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemAlloc_v2, CUPTI_API_EXIT, &drv_alloc, ++corr, 0);
+	cuMemFree_v2_params drv_free = {dptr};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemFree_v2, CUPTI_API_EXIT, &drv_free, ++corr, 0);
+
+	void *rptr = (void *)(uintptr_t)0x200000;
+	cudaMalloc_v3020_params rt_alloc = {&rptr, 8u << 20};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaMalloc_v3020, CUPTI_API_EXIT, &rt_alloc, ++corr, 0);
+	cudaFree_v3020_params rt_free = {rptr};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaFree_v3020, CUPTI_API_EXIT, &rt_free, ++corr, 0);
+
+	/* 2. Virtual Memory Management (VMM). */
+	CUdeviceptr vmm_va = 0x300000;
+	CUmemGenericAllocationHandle vmm_handle = 0x9001;
+	cuMemAddressReserve_params vmm_res = {&vmm_va, 64u << 20, 2u << 20, 0, 0};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemAddressReserve, CUPTI_API_EXIT, &vmm_res, ++corr, 0);
+	cuMemCreate_params vmm_create = {&vmm_handle, 32u << 20, NULL, 0};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemCreate, CUPTI_API_EXIT, &vmm_create, ++corr, 0);
+	cuMemMap_params vmm_map = {vmm_va, 32u << 20, 0, vmm_handle, 0};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemMap, CUPTI_API_EXIT, &vmm_map, ++corr, 0);
+	cuMemUnmap_params vmm_unmap = {vmm_va, 32u << 20};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemUnmap, CUPTI_API_EXIT, &vmm_unmap, ++corr, 0);
+	cuMemRelease_params vmm_rel = {vmm_handle};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemRelease, CUPTI_API_EXIT, &vmm_rel, ++corr, 0);
+	cuMemAddressFree_params vmm_afree = {vmm_va, 64u << 20};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemAddressFree, CUPTI_API_EXIT, &vmm_afree, ++corr, 0);
+
+	/* 3. Driver async & pool allocations, including one during CUDA Graph capture. */
+	cuMemPoolCreate_params dpool_create = {&dpool, NULL};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemPoolCreate, CUPTI_API_EXIT, &dpool_create, ++corr, 0);
+	CUdeviceptr aptr = 0x400000;
+	cuMemAllocAsync_params d_aalloc = {&aptr, 4u << 20, s1};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemAllocAsync, CUPTI_API_EXIT, &d_aalloc, ++corr, 0);
+
+	cuStreamBeginCapture_v2_params cap_begin = {s1, 0};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2, CUPTI_API_ENTER, &cap_begin, ++corr, 0);
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2, CUPTI_API_EXIT, &cap_begin, corr, 0);
+	CUdeviceptr gptr = 0x500000;
+	cuMemAllocFromPoolAsync_params d_palloc = {&gptr, 12u << 20, dpool, s1};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemAllocFromPoolAsync, CUPTI_API_EXIT, &d_palloc, ++corr, 0);
+	CUgraph graph_out = (CUgraph)(uintptr_t)0x7777;
+	cuStreamEndCapture_params cap_end = {s1, &graph_out};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture, CUPTI_API_EXIT, &cap_end, ++corr, 0);
+
+	cuMemFreeAsync_params d_afree = {aptr, s1};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemFreeAsync, CUPTI_API_EXIT, &d_afree, ++corr, 0);
+	cuMemPoolTrimTo_params d_trim = {dpool, 2u << 20};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemPoolTrimTo, CUPTI_API_EXIT, &d_trim, ++corr, 0);
+	cuMemPoolDestroy_params d_pdest = {dpool};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuMemPoolDestroy, CUPTI_API_EXIT, &d_pdest, ++corr, 0);
+
+	/* 4. Runtime async & pool allocations. */
+	cudaMemPoolCreate_v11020_params rpool_create = {&rpool, NULL};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaMemPoolCreate_v11020, CUPTI_API_EXIT, &rpool_create, ++corr, 0);
+	void *raptr = (void *)(uintptr_t)0x600000;
+	cudaMallocAsync_v11020_params r_aalloc = {&raptr, 6u << 20, s2};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaMallocAsync_v11020, CUPTI_API_EXIT, &r_aalloc, ++corr, 0);
+	void *rpptr = (void *)(uintptr_t)0x700000;
+	cudaMallocFromPoolAsync_v11020_params r_palloc = {&rpptr, 10u << 20, rpool, s2};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaMallocFromPoolAsync_v11020, CUPTI_API_EXIT, &r_palloc, ++corr, 0);
+	cudaFreeAsync_v11020_params r_afree = {raptr, s2};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaFreeAsync_v11020, CUPTI_API_EXIT, &r_afree, ++corr, 0);
+	cudaMemPoolTrimTo_v11020_params r_trim = {rpool, 1u << 20};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaMemPoolTrimTo_v11020, CUPTI_API_EXIT, &r_trim, ++corr, 0);
+	cudaMemPoolDestroy_v11020_params r_pdest = {rpool};
+	mem_timeline_fire(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaMemPoolDestroy_v11020, CUPTI_API_EXIT, &r_pdest, ++corr, 0);
+}
+
 void cudaprof_test_graph_child(void) {
  CUgraph child=(CUgraph)(uintptr_t)0x101,parent=(CUgraph)(uintptr_t)0x102,clone=(CUgraph)(uintptr_t)0x103;
  CUgraphNode node=(CUgraphNode)(uintptr_t)0x301;CUgraphExec exec=(CUgraphExec)(uintptr_t)0x201;

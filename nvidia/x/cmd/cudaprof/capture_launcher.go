@@ -353,9 +353,10 @@ type captureOptions struct {
 	// enabled, cuGraphLaunch has faulted inside libcuda for a CUDA-graph MLX
 	// workload on GB10. The launcher always exports CUDAPROF_MEMSETS, so a
 	// value inherited from the caller's environment cannot turn it on.
-	Memsets       bool
-	UnifiedMemory bool
-	MemoryPolicy  bool
+	Memsets        bool
+	UnifiedMemory  bool
+	MemoryPolicy   bool
+	MemoryTimeline bool
 	// PCSampling turns on the agent's program-counter sampler, which is what
 	// turns a capture into per-line counts. It is off by default because it is
 	// not free: measured on GB10 it costs 25-27 microseconds of host drain per
@@ -1040,6 +1041,12 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.MemoryPolicy = v
+		case "--memory-timeline", "-memory-timeline":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.MemoryTimeline = v
 		case "--unified-memory", "-unified-memory":
 			v, err := captureBool(name, value, hasValue)
 			if err != nil {
@@ -2057,6 +2064,7 @@ func captureSwitchPins(o captureOptions) map[string]string {
 		"CUDAPROF_MEMSETS":           onOff(o.Memsets),
 		"CUDAPROF_UNIFIED_MEMORY":    onOff(o.UnifiedMemory),
 		"CUDAPROF_MEMORY_POLICY":     onOff(o.MemoryPolicy),
+		"CUDAPROF_MEMORY_TIMELINE":   onOff(o.MemoryTimeline),
 		"CUDAPROF_METRICS":           metricsSwitch(o.metricsDir),
 	}
 }

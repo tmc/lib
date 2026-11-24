@@ -209,6 +209,7 @@ type ModuleImage struct {
 type Records struct {
 	UnifiedMemory  []UnifiedMemory
 	MemoryPolicies []MemoryPolicy
+	MemoryTimeline []MemoryEvent
 	Activities     []Activity
 	ModuleImages   []ModuleImage
 	// APIs holds the host API calls by correlation id. Their Device is zero
@@ -1078,6 +1079,18 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 				Module:             payload.ModuleID,
 			})
 		case wire.KindAPI:
+			if payload.Kind == "memory_timeline" {
+				var event MemoryEvent
+				if err := json.Unmarshal(r.Payload, &event); err != nil {
+					return 0, fmt.Errorf("decode memory timeline record: %w", err)
+				}
+				if event.Time < 0 {
+					return 0, fmt.Errorf("invalid memory timeline timestamp")
+				}
+				event.Journal, event.Sequence = name, r.Sequence
+				out.MemoryTimeline = append(out.MemoryTimeline, event)
+				continue
+			}
 			if payload.Kind == "memory_policy" {
 				var event MemoryPolicy
 				if err := json.Unmarshal(r.Payload, &event); err != nil {

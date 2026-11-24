@@ -9420,6 +9420,7 @@ static void track_graph_capture_callback(CUpti_CallbackDomain domain, CUpti_Call
 			(void)cuptiActivityDisable(CUPTI_ACTIVITY_KIND_MARKER);
 		}
 	}
+	mem_track_stream_capture(domain, cbid, data);
 }
 
 /* enable_graph_lifecycle_resource_callbacks enables only the graph-related
@@ -9447,7 +9448,7 @@ static int set_dormant_api_callbacks_locked(int want) {
 		if (set_cupti_domain(0, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API) != CUPTI_SUCCESS) failures++;
 		if (set_cupti_domain(0, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API) != CUPTI_SUCCESS) failures++;
 		failures += enable_profiler_range_triggers(NULL, NULL);
-		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled) {
+		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled || memory_timeline_requested) {
 			enable_stream_capture_callbacks(range_subscriber);
 		}
 		dormant_api_callbacks_armed = 0;
@@ -9497,6 +9498,9 @@ static int set_dormant_api_callbacks_locked(int want) {
 	}
 	if (memory_policy_requested && !driver_domain) {
 		enable_memory_policy(range_subscriber);
+	}
+	if (memory_timeline_requested) {
+		enable_memory_timeline(range_subscriber);
 	}
 	if (gemms_requested && !driver_domain) {
 		static const CUpti_CallbackId gemm_trace[] = {
@@ -9932,7 +9936,7 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 	const CUpti_CallbackData *data = cbdata;
 	if (dormant && !atomic_load_explicit(&range_draining, memory_order_relaxed)) {
 		if (resolving) return;
-		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled) {
+		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled || memory_timeline_requested) {
 			if (!enter_range_callback(&guarded)) goto done;
 			track_graph_capture_callback(domain, cbid, data);
 			if (capturing && modules_enabled && track_module_callback(domain, cbid, data)) goto done;
@@ -9952,10 +9956,11 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 		dependency_callback(domain, cbid, data);
 	/* Module tracking may consume a runtime graph-update callback. */
 	if (graph_args_enabled) graph_args_callback(domain, cbid, cbdata);
-	if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled)
+	if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled || memory_timeline_requested)
 		track_graph_capture_callback(domain, cbid, data);
 	if (modules_enabled && invalidate_runtime_graph(domain, cbid, data)) goto done;
 	if (memory_policy_enabled) memory_policy_callback(domain, cbid, data);
+	if (memory_timeline_enabled) memory_timeline_callback(domain, cbid, data);
 	if (graph_lifecycle_enabled) {
 		graph_lifecycle_callback(domain, cbid, data);
 		if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) graph_lifecycle_runtime_replay(cbid, data);
@@ -10632,6 +10637,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	activity_memory_size_query = fn_get_struct_size;
 	const char *memory_policy = getenv("CUDAPROF_MEMORY_POLICY");
 	memory_policy_requested = memory_policy != NULL && strcmp(memory_policy, "1") == 0;
+	const char *mt = getenv("CUDAPROF_MEMORY_TIMELINE");
+	memory_timeline_requested = mt != NULL && strcmp(mt, "1") == 0;
 	/* Resolve the range gate before enabling non-sticky activity kinds.
 
 	   If gating was asked for and cannot be established, collection stays ON
@@ -10730,7 +10737,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	plan_configure();
 	metrics_init();
 	int metrics_callbacks = metrics_requested && metrics_reason[0] == '\0';
-	if (metrics_callbacks || range_requested || stop_requested || modules_enabled || pcsampling_requested || pmsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || plan_requested || api_callbacks_requested) {
+	if (metrics_callbacks || range_requested || stop_requested || modules_enabled || pcsampling_requested || pmsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || memory_timeline_requested || sigterm_rechain || hw_trace_requested || args_requested || plan_requested || api_callbacks_requested) {
 		CUptiResult sub = CUPTI_SUCCESS;
 		if (!ablated[ABLATE_SUBSCRIBE] && !range_subscribed)
 			sub = cuptiSubscribe(&range_subscriber, range_callback, NULL);
@@ -10804,7 +10811,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 						record_cupti_failure("cuptiEnableCallback(graph resource)", gr);
 					}
 				}
-				if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled) {
+				if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled || memory_timeline_requested) {
 					enable_stream_capture_callbacks(range_subscriber);
 				}
 				if (crash_depth > 0) {
@@ -10865,7 +10872,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (sigterm_rechain) {
 				(void)set_cupti_callback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED);
 			}
-			if (graph_lifecycle_requested || annotate_graphs_requested || pmsampling_requested) {
+			if (graph_lifecycle_requested || annotate_graphs_requested || pmsampling_requested || memory_timeline_requested) {
 				enable_stream_capture_callbacks(range_subscriber);
 			}
 			if (metrics_callbacks) {
@@ -10901,6 +10908,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				}
 			}
 			if (memory_policy_requested) enable_memory_policy(range_subscriber);
+			if (memory_timeline_requested) enable_memory_timeline(range_subscriber);
 			if (dependency_requested) {
 				CUptiResult dr = set_cupti_domain(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API);
 				if (dr == CUPTI_SUCCESS) dependency_enabled = 1;
@@ -11155,7 +11163,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			}
 			} /* !dormant_active */
 			if (is_range_gated()) (void)set_activity_collection(0);
-			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && !pmsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested && !args_enabled && !api_callbacks_enabled) {
+			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && !pmsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !memory_timeline_enabled && !sigterm_rechain && !hw_trace_requested && !args_enabled && !api_callbacks_enabled) {
 				(void)cuptiUnsubscribe(range_subscriber);
 				range_subscribed = 0;
 			}

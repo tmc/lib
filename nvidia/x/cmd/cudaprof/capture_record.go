@@ -1543,6 +1543,7 @@ Options:
                                 correlate host stacks separately with perf
   --unified-memory             opt in to supported UM migration/fault tracing; native refusals retained
   --memory-policy              retain managed-range query/advice/prefetch request callbacks
+  --memory-timeline            opt in to GPU memory-over-time hooks (VMM, stream-ordered pools, sync allocs)
   --stacks                     enable instrumented Go/Python stack journals; requires target adapters
   --annotate-graphs[=mode]     capture-only Python module NVTX annotation during CUDA graph capture:
                                off by default. A bare flag or =on enables annotations.

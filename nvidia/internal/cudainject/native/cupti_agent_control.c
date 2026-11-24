@@ -730,6 +730,13 @@ int main(int argc, char **argv) {
         printf("{\"scenario\":\"memory\",\"offered\":%d}\n",offered);
         return 0;
     }
+	if (strcmp(scenario, "memory-timeline") == 0) {
+		extern void cudaprof_test_memory_timeline(void);
+		cudaprof_test_memory_timeline();
+		(void)cudaprof_test_offer_kernel(1);
+		printf("{\"scenario\":\"memory-timeline\"}\n");
+		return 0;
+	}
 	if (strcmp(scenario, "graph-modules") == 0) {
 		cudaprof_test_graph_modules(arg_uint(argc, argv, 2, 0));
 		int offered = cudaprof_test_offer_graph_replays(2, 3);

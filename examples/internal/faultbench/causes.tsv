@@ -24,6 +24,7 @@ advise	frame-size	-
 advise	geometry-unlabeled	-
 advise	gpr-cliff	-
 advise	gpr-limit	-
+advise	gpu-memory-breakdown	-
 advise	graph-replay-observed	-
 advise	grid-starvation	-
 advise	host-cost	lazy-capture

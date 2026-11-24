@@ -6,10 +6,8 @@
 #define CUDAPROF_TESTCUPTI_PLAN_H
 
 typedef int CUdevice;
-typedef struct CUmemPoolHandle_st *CUmemoryPool;
 typedef void (*CUhostFn)(void *userData);
 typedef void (*CUstreamCallback)(CUstream hStream, CUresult status, void *userData);
-typedef unsigned long long CUmemGenericAllocationHandle;
 typedef int CUfunction_attribute;
 typedef int CUfunc_cache;
 struct CUlaunchAttribute_st {
