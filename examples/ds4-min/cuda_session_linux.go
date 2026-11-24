@@ -1058,13 +1058,14 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 			}
 		}
 	}
+	orderedCompressor := readout == nil && r.disableGraphs && os.Getenv("DS4_CUDA_PREFILL_ORDERED_COMPRESSOR") == "1"
 	for layer := range r.model.layers {
 		started := r.power.start()
 		var layerErr error
 		if ordered {
 			layerErr = r.evalExactGroupedLayer(rows, layer, tokens, position, batchShared, opts)
 		} else {
-			layerErr = r.evalLayerBatch(rows, hc, layer, tokens, position)
+			layerErr = r.evalLayerBatch(rows, hc, layer, tokens, position, orderedCompressor)
 		}
 		if layerErr != nil {
 			return fmt.Errorf("cuda runtime: layer %d: %w", layer, layerErr)
@@ -1405,7 +1406,7 @@ func (r *cudaRuntime) ensureBatch(width int, allocate func() (*cudaBatchResource
 // evalLayerBatch carries the layer span for prefill. evalLayerState has
 // the decode one, and the projected tail both paths share has none, so
 // without this a prefill emits no layer intervals at all.
-func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index int, tokens []int, position int) error {
+func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index int, tokens []int, position int, orderedCompressor bool) error {
 	defer beginTracedLayer(index).end()
 	if len(base) != len(tokens) || len(hc) != len(tokens) || len(tokens) < 2 || len(tokens) > cudaPrefillGroupWidth {
 		return errors.New("cuda runtime: dense batch has invalid length")
@@ -1585,7 +1586,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 		// streams both weight pairs once; the pooling that consumes them stays in
 		// the token-ordered loop below.
 		if index >= 2 {
-			if err := r.evalBatchCompressor(rows, index); err != nil {
+			if err := r.evalBatchCompressor(rows, index, orderedCompressor); err != nil {
 				return err
 			}
 		}
@@ -2328,7 +2329,7 @@ func (r *cudaRuntime) evalBatchExperts(rows []cudaTokenState, index int) error {
 // adjacent, and pre writes each token's norm into the second half of its own
 // attnPre block, so the rows are gathered first; the gather moves one token's
 // activation where the launch it replaces reads the whole weight pair again.
-func (r *cudaRuntime) evalBatchCompressor(rows []cudaTokenState, index int) error {
+func (r *cudaRuntime) evalBatchCompressor(rows []cudaTokenState, index int, ordered bool) error {
 	l, state, d := &r.model.layers[index], &r.state.layers[index], &r.batch.dense
 	b := r.activeHCBatch()
 	return chunkRows(len(rows), cudaPrefillF16PairChunk, func(lo, hi int) error {
@@ -2349,7 +2350,7 @@ func (r *cudaRuntime) evalBatchCompressor(rows []cudaTokenState, index int) erro
 		// does, and it is faster, but the half activations lose bits the
 		// hand-written kernel keeps, so the two do not agree bit for bit.
 		pair := r.encodeF16PairOrderedBatch
-		if b != nil && !r.disableLibraryGEMM {
+		if b != nil && !r.disableLibraryGEMM && !ordered {
 			pair = func(wa, wb cudaModelTensor, in cuda.Slice[float32], outA, outB cuda.Slice[float32], n int) error {
 				return r.encodeF16PairGEMM(b.h.blas, wa, wb, in, d.pairHalf.Slice(0, n*cudaWidth), outA, outB, n)
 			}

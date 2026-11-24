@@ -113,6 +113,7 @@ var oracleGates = []oracleGate{
 	{"DS4_CUDA_MOE_D2R", "fused Direct-to-Register (D2R) MoE expert execution"},
 	{"DS4_CUDA_DISABLE_ATTN_HMMA", "attention tokentile HMMA path, off for width comparisons"},
 	{"DS4_CUDA_DISABLE_LIBRARY_GEMM", "cuBLAS compressor, router and HC projections, off for the hand-written and per-token arms"},
+	{"DS4_CUDA_PREFILL_ORDERED_COMPRESSOR", "use ordered F16 batch projections for attention and indexer compressors during graph-disabled prefill"},
 	{"DS4_CUDA_DISABLE_COMPRESSOR_BATCH", "group-at-once compressor pooling, off for the token-at-a-time arm"},
 	{"DS4_CUDA_DISABLE_ATTN_QKV_D2R", "tensor-core GEMM for attnQA/attnQB/attnKV, off for the matvec arm"},
 	{"DS4_CUDA_DISABLE_RAW_ATTENTION_BATCH", "group-at-once raw attention for layers 0 and 1, off for the token-at-a-time arm"},

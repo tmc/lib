@@ -170,7 +170,7 @@ func TestCUDARejectsInvalidInternalBatchLengths(t *testing.T) {
 	if err := r.evalBatch(make([]int, cudaPrefillGroupWidth+1), 0, false); err == nil {
 		t.Fatal("evalBatch accepted too many tokens")
 	}
-	if err := r.evalLayerBatch(nil, nil, 0, nil, 0); err == nil {
+	if err := r.evalLayerBatch(nil, nil, 0, nil, 0, false); err == nil {
 		t.Fatal("evalLayerBatch accepted missing rows")
 	}
 }
