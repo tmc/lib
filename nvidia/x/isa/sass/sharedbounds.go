@@ -256,6 +256,11 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 			}
 			lo, hi, why, ok := span(addr, 0, maxX-1)
 			if !ok {
+				if hi, bounded := f.countedSharedUpper(b, i, tok); bounded &&
+					hi+int64(w) <= lim.Bytes && hi+int64(w) <= top {
+					a.Verdict = SharedInBounds
+					return
+				}
 				a.Reason = "address " + why
 				return
 			}
