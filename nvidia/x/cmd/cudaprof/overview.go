@@ -119,7 +119,7 @@ func runOverview(args []string, out io.Writer) error {
 	if analysisErr == nil {
 		hostData = resolveOverviewHost(cap, records, *srcDir)
 	}
-	tl := buildOverviewTimelineWithHost(records, result.Overview, result.Submission, hostData)
+	tl := buildOverviewTimelineWithCapture(cap, records, result.Overview, result.Submission, hostData)
 	result.timeline = &tl
 	if *htmlPath != "" {
 		f, e := os.Create(*htmlPath)
@@ -408,7 +408,9 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 
   var ranks = DATA.ranks || [];
   var skewEvents = DATA.skew_events || [];
-  var LABEL_W = ranks.length >= 2 ? 196 : 168;
+  var streamsInit = DATA.streams || [];
+  var hasProcStreams = streamsInit.some(function(s) { return s && (s.process || s.process_name); });
+  var LABEL_W = (ranks.length >= 2 || hasProcStreams) ? 220 : 168;
   var AXIS_H = 26;
   var ROW_H = 22;
   var ROW_GAP = 4;
@@ -746,9 +748,14 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
     for (var sti = 0; sti < streams.length; sti++) {
       var st = streams[sti];
       var ky = y + sti * (ROW_H + ROW_GAP);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(4, ky, LABEL_W - 8, ROW_H);
+      ctx.clip();
       ctx.fillStyle = "#1e293b";
       ctx.font = "11px system-ui,sans-serif";
       ctx.fillText(st.label, 8, ky + ROW_H / 2);
+      ctx.restore();
 
       var ks = st.kernels || [];
       var idx = firstVisibleIndex(ks, viewStart);

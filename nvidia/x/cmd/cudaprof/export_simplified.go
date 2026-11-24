@@ -120,6 +120,8 @@ type simplifiedOpBurst struct {
 	family      string
 	unaligned   bool
 	device      uint32
+	process     uint64
+	journal     string
 	start, end  uint64
 	activeNs    uint64
 	kernelCount int
@@ -229,6 +231,9 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 				}
 			}
 		case trackDevice:
+			if pid := traceRecordPID(r); pid != 0 {
+				pidSignals.markCUDA(pid)
+			}
 			switch r.rec.Kind {
 			case cupti.ActivityKindSynchronization:
 				syncRecs = append(syncRecs, r)
@@ -251,6 +256,12 @@ func writeSimplifiedTrace(w io.Writer, cap *cudaprof.Capture, records []traceRec
 	pyWallSamples := collectSimplifiedPythonWallSamples(cap, stackSamples, origin)
 	for _, s := range pyWallSamples {
 		pidSignals.addSample(s)
+	}
+	procNames := captureProcessNames(cap)
+	for pid := range pidSignals.byPID {
+		if cmd := procNames.command(uint64(pid), 0); cmd != "" {
+			pidSignals.addName(pid, cmd)
+		}
 	}
 	procMap := pidSignals.resolve()
 	multiRank := resolveMultiRankFromTraceRecords(cap, records, procMap)
@@ -1897,10 +1908,11 @@ func coalesceSimplifiedOpBursts(computeRecs []indexedTraceRecord, recordGoAttr m
 			ft.topKernel = name
 		}
 
-		// Coalesce contiguous same-family kernels on the same device with gap < 1 ms.
+		// Coalesce contiguous same-family kernels on the same device and process with gap < 1 ms.
+		pid := uint64(traceRecordPID(r))
 		if len(bursts) > 0 {
 			last := &bursts[len(bursts)-1]
-			if last.family == fam && last.device == r.rec.DeviceID && r.rec.Start <= last.end+simplifiedCoalesceGapNs {
+			if last.family == fam && last.device == r.rec.DeviceID && last.process == pid && last.journal == r.journal && r.rec.Start <= last.end+simplifiedCoalesceGapNs {
 				if r.rec.End > last.end {
 					last.end = r.rec.End
 				}
@@ -1929,6 +1941,8 @@ func coalesceSimplifiedOpBursts(computeRecs []indexedTraceRecord, recordGoAttr m
 			family:      fam,
 			unaligned:   unaligned,
 			device:      r.rec.DeviceID,
+			process:     pid,
+			journal:     r.journal,
 			start:       r.rec.Start,
 			end:         r.rec.End,
 			activeNs:    dur,
@@ -1979,6 +1993,8 @@ func compactSimplifiedOpBursts(bursts []simplifiedOpBurst) []simplifiedOpBurst {
 		if len(out) > 0 {
 			last := &out[len(out)-1]
 			sameWindow := last.device == b.device &&
+				last.process == b.process &&
+				last.journal == b.journal &&
 				b.start <= last.end+simplifiedCoalesceGapNs &&
 				b.end-last.start <= targetChunkNs
 			if sameWindow {
@@ -2377,11 +2393,12 @@ func computeSimplifiedMultiRank(
 	if mr == nil || !mr.active() {
 		return nil, nil
 	}
+	rankAll := make(map[int][]rawInterval)
+	rankComm := make(map[int][]rawInterval)
+	rankComp := make(map[int][]rawInterval)
+	rankCounts := make(map[int]int)
+	rankCommCounts := make(map[int]int)
 	deviceAll := make(map[uint32][]rawInterval)
-	deviceComm := make(map[uint32][]rawInterval)
-	deviceComp := make(map[uint32][]rawInterval)
-	deviceCounts := make(map[uint32]int)
-	deviceCommCounts := make(map[uint32]int)
 
 	for _, r := range activeRecs {
 		if r.rec.End <= r.rec.Start || r.rec.Start < origin {
@@ -2389,6 +2406,9 @@ func computeSimplifiedMultiRank(
 		}
 		iv := rawInterval{start: int64(r.rec.Start - origin), end: int64(r.rec.End - origin)}
 		deviceAll[r.rec.DeviceID] = append(deviceAll[r.rec.DeviceID], iv)
+		if ridx, ok := mr.rankIndexFor(traceRecordPID(r), r.journal, r.rec.DeviceID); ok {
+			rankAll[ridx] = append(rankAll[ridx], iv)
+		}
 	}
 
 	var arrivals []collectiveArrival
@@ -2400,19 +2420,20 @@ func computeSimplifiedMultiRank(
 		relStart := int64(r.rec.Start - origin)
 		relEnd := int64(r.rec.End - origin)
 		iv := rawInterval{start: relStart, end: relEnd}
-		deviceCounts[r.rec.DeviceID]++
+		ridx, ok := mr.rankIndexFor(traceRecordPID(r), r.journal, r.rec.DeviceID)
+		if !ok {
+			continue
+		}
+		rankCounts[ridx]++
 
 		name := r.rec.DisplayName
 		if name == "" {
 			name = r.rec.Name
 		}
 		if isCollectiveKernelName(strings.ToLower(name)) {
-			deviceComm[r.rec.DeviceID] = append(deviceComm[r.rec.DeviceID], iv)
-			deviceCommCounts[r.rec.DeviceID]++
-			rankInfo, ok := mr.ByDevice[r.rec.DeviceID]
-			if !ok {
-				continue
-			}
+			rankComm[ridx] = append(rankComm[ridx], iv)
+			rankCommCounts[ridx]++
+			rankInfo := mr.Ranks[ridx]
 			arrivals = append(arrivals, collectiveArrival{
 				rank:   rankInfo.TPRank,
 				device: r.rec.DeviceID,
@@ -2423,11 +2444,11 @@ func computeSimplifiedMultiRank(
 				op:     collectiveOpShortName(name),
 			})
 		} else {
-			deviceComp[r.rec.DeviceID] = append(deviceComp[r.rec.DeviceID], iv)
+			rankComp[ridx] = append(rankComp[ridx], iv)
 		}
 	}
 
-	stats := computeRankStats(mr, int64(spanNs), deviceAll, deviceComm, deviceComp, deviceCounts, deviceCommCounts)
+	stats := computeRankStats(mr, int64(spanNs), rankAll, rankComm, rankComp, rankCounts, rankCommCounts)
 
 	deviceMerged := make(map[uint32][]rawInterval, len(deviceAll))
 	for dev, ivs := range deviceAll {
@@ -2505,17 +2526,19 @@ func writeSimplifiedMultiRankOpRollupTracks(
 	flowByCorr map[uint32]uint64,
 	matchedFlowIDs map[uint64]bool,
 ) error {
-	byDevice := make(map[uint32][]simplifiedOpBurst)
+	byRank := make(map[int][]simplifiedOpBurst)
 	for _, b := range bursts {
-		byDevice[b.device] = append(byDevice[b.device], b)
+		if idx, ok := mr.rankIndexFor(uint32(b.process), b.journal, b.device); ok {
+			byRank[idx] = append(byRank[idx], b)
+		}
 	}
-	for _, r := range mr.Ranks {
+	for idx, r := range mr.Ranks {
 		trackName := fmt.Sprintf("%s [%s]", simplifiedTrackOpRollup, r.Label)
 		uuid, err := allocTrack(trackName)
 		if err != nil {
 			return err
 		}
-		if err := writeSimplifiedOpRollupTrack(pw, uuid, byDevice[r.DeviceID], totalComputeNs, origin, flowByCorr, matchedFlowIDs); err != nil {
+		if err := writeSimplifiedOpRollupTrack(pw, uuid, byRank[idx], totalComputeNs, origin, flowByCorr, matchedFlowIDs); err != nil {
 			return err
 		}
 	}

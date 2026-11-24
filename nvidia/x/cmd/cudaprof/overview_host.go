@@ -963,6 +963,11 @@ func sortedProcessInfos(procMap map[uint32]hostProcessInfo) []hostProcessInfo {
 
 func collectProcessSignals(cap *cudaprof.Capture, records timeline.Records) *processSignalSet {
 	ps := newProcessSignalSet()
+	for _, j := range records.Journals {
+		if j.Process != 0 {
+			ps.markCUDA(uint32(j.Process))
+		}
+	}
 	for _, c := range records.Calls {
 		ps.markCUDA(c.Process)
 	}
@@ -977,7 +982,12 @@ func collectProcessSignals(cap *cudaprof.Capture, records timeline.Records) *pro
 			}
 		}
 	}
-	_ = cap
+	procNames := captureProcessNames(cap)
+	for pid := range ps.byPID {
+		if cmd := procNames.command(uint64(pid), 0); cmd != "" {
+			ps.addName(pid, cmd)
+		}
+	}
 	return ps
 }
 

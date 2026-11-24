@@ -85,11 +85,14 @@ type timelineScope struct {
 }
 
 type timelineStream struct {
-	Device  uint32           `json:"device"`
-	Stream  uint32           `json:"stream"`
-	TPRank  *int             `json:"tp_rank,omitempty"`
-	Label   string           `json:"label"`
-	Kernels []timelineKernel `json:"kernels"`
+	Device      uint32           `json:"device"`
+	Stream      uint32           `json:"stream"`
+	Process     uint32           `json:"process,omitempty"`
+	ProcessName string           `json:"process_name,omitempty"`
+	Journal     string           `json:"-"`
+	TPRank      *int             `json:"tp_rank,omitempty"`
+	Label       string           `json:"label"`
+	Kernels     []timelineKernel `json:"kernels"`
 }
 
 type timelineKernel struct {
@@ -125,18 +128,25 @@ type rawInterval struct {
 }
 
 type deviceStreamKey struct {
-	device uint32
-	stream uint32
+	process    uint64
+	generation uint64
+	journal    string
+	device     uint32
+	stream     uint32
 }
 
 // buildOverviewTimeline constructs a bounded, deterministic timeline model
 // from decoded journal records, overview report, and submission correlations.
 // Empty or refused captures yield an Empty timeline.
 func buildOverviewTimeline(records timeline.Records, report cudaprof.OverviewReport, links []timeline.Correlation) overviewTimeline {
-	return buildOverviewTimelineWithHost(records, report, links, nil)
+	return buildOverviewTimelineWithCapture(nil, records, report, links, nil)
 }
 
 func buildOverviewTimelineWithHost(records timeline.Records, report cudaprof.OverviewReport, links []timeline.Correlation, host *overviewHostData) overviewTimeline {
+	return buildOverviewTimelineWithCapture(nil, records, report, links, host)
+}
+
+func buildOverviewTimelineWithCapture(cap *cudaprof.Capture, records timeline.Records, report cudaprof.OverviewReport, links []timeline.Correlation, host *overviewHostData) overviewTimeline {
 	rawScopes := make([]timelineScope, 0, len(records.Ranges))
 	var minStart, maxEnd int64
 	hasTime := false
@@ -193,6 +203,31 @@ func buildOverviewTimelineWithHost(records timeline.Records, report cudaprof.Ove
 		})
 	}
 
+	journalProc := make(map[string]processKey, len(records.Journals))
+	for _, j := range records.Journals {
+		if j.Name != "" && j.Process != 0 {
+			journalProc[j.Name] = processKey{process: j.Process, generation: j.Generation}
+		}
+	}
+	type procIdent struct {
+		process    uint64
+		generation uint64
+		journal    string
+	}
+	activeProcs := make(map[procIdent]bool)
+	for _, a := range records.Activities {
+		if a.Start < 0 || a.End <= a.Start {
+			continue
+		}
+		if pk, ok := journalProc[a.Journal]; ok && pk.process != 0 {
+			activeProcs[procIdent{process: pk.process, generation: pk.generation}] = true
+		} else if a.Journal != "" {
+			activeProcs[procIdent{journal: a.Journal}] = true
+		}
+	}
+	multiProcess := len(activeProcs) > 1
+	procNames := captureProcessNames(cap)
+
 	deviceIntervals := make(map[uint32][]rawInterval)
 	streamMap := make(map[deviceStreamKey][]timelineKernel)
 	totalKernels := 0
@@ -215,6 +250,12 @@ func buildOverviewTimelineWithHost(records timeline.Records, report cudaprof.Ove
 			siteID = host.KernelSites[a.Name]
 		}
 		key := deviceStreamKey{device: a.Device, stream: a.Stream}
+		if multiProcess {
+			pk := journalProc[a.Journal]
+			key.process = pk.process
+			key.generation = pk.generation
+			key.journal = a.Journal
+		}
 		streamMap[key] = append(streamMap[key], timelineKernel{
 			Name:   a.Name,
 			Family: classifyOverviewKernelFamily(a.Subtype, a.Name),
@@ -237,13 +278,13 @@ func buildOverviewTimelineWithHost(records timeline.Records, report cudaprof.Ove
 		}
 	}
 
-	tl := finalizeOverviewTimeline(minStart, maxEnd, rawScopes, streamMap, deviceIntervals, totalKernels, batchCount, report, nvtxTokenJumps)
+	tl := finalizeOverviewTimeline(minStart, maxEnd, rawScopes, streamMap, deviceIntervals, totalKernels, batchCount, report, nvtxTokenJumps, multiProcess, procNames)
 	tl.attachHostData(host)
 	var mr *multiRankInfo
 	if host != nil && host.MultiRank != nil {
 		mr = host.MultiRank
-	} else if tl.MultiDevice {
-		mr = resolveMultiRankFromRecords(nil, records, nil)
+	} else if tl.MultiDevice || multiProcess {
+		mr = resolveMultiRankFromRecords(cap, records, nil)
 	}
 	if mr != nil && mr.active() {
 		tl.attachMultiRank(mr, records, links)
@@ -346,7 +387,7 @@ func buildOverviewTimelineFromResult(result overviewResult) overviewTimeline {
 		}
 	}
 
-	return finalizeOverviewTimeline(minStart, maxEnd, rawScopes, streamMap, deviceIntervals, totalKernels, batchCount, result.Overview, nvtxTokenJumps)
+	return finalizeOverviewTimeline(minStart, maxEnd, rawScopes, streamMap, deviceIntervals, totalKernels, batchCount, result.Overview, nvtxTokenJumps, false, processNameTable{})
 }
 
 func finalizeOverviewTimeline(
@@ -358,6 +399,8 @@ func finalizeOverviewTimeline(
 	batchCount int,
 	report cudaprof.OverviewReport,
 	nvtxTokenJumps []timelineTokenJump,
+	multiProcess bool,
+	procNames processNameTable,
 ) overviewTimeline {
 	span := maxEnd - origin
 	multiDevice := len(deviceIntervals) > 1
@@ -425,10 +468,46 @@ func finalizeOverviewTimeline(
 
 	// Build sorted stream list and downsample per stream if needed.
 	keys := make([]deviceStreamKey, 0, len(streamMap))
+	pidGens := make(map[uint64]map[uint64]bool)
 	for k := range streamMap {
 		keys = append(keys, k)
+		if multiProcess && k.process != 0 {
+			if pidGens[k.process] == nil {
+				pidGens[k.process] = make(map[uint64]bool)
+			}
+			pidGens[k.process][k.generation] = true
+		}
+	}
+	procLabelForKey := func(k deviceStreamKey) (display, label string) {
+		display = procNames.displayName(k.process, k.generation)
+		if display != "" {
+			return display, display
+		}
+		if k.process != 0 {
+			return "", formatProcessRankName(k.process, k.generation, len(pidGens[k.process]) > 1)
+		}
+		if k.journal != "" {
+			return "", k.journal
+		}
+		return "", fmt.Sprintf("GPU %d", k.device)
 	}
 	sort.Slice(keys, func(i, j int) bool {
+		if multiProcess {
+			_, li := procLabelForKey(keys[i])
+			_, lj := procLabelForKey(keys[j])
+			if li != lj {
+				return li < lj
+			}
+			if keys[i].process != keys[j].process {
+				return keys[i].process < keys[j].process
+			}
+			if keys[i].generation != keys[j].generation {
+				return keys[i].generation < keys[j].generation
+			}
+			if keys[i].journal != keys[j].journal {
+				return keys[i].journal < keys[j].journal
+			}
+		}
 		if keys[i].device != keys[j].device {
 			return keys[i].device < keys[j].device
 		}
@@ -468,15 +547,29 @@ func finalizeOverviewTimeline(
 			}
 		}
 		renderedKernels += len(ks)
-		label := fmt.Sprintf("GPU %d · Stream %d", k.device, k.stream)
-		if !multiDevice {
-			label = fmt.Sprintf("GPU Stream %d", k.stream)
+		var label, procName string
+		if multiProcess {
+			var procLabel string
+			procName, procLabel = procLabelForKey(k)
+			if multiDevice {
+				label = fmt.Sprintf("%s (GPU %d) · S%d", procLabel, k.device, k.stream)
+			} else {
+				label = fmt.Sprintf("%s · S%d", procLabel, k.stream)
+			}
+		} else {
+			label = fmt.Sprintf("GPU %d · Stream %d", k.device, k.stream)
+			if !multiDevice {
+				label = fmt.Sprintf("GPU Stream %d", k.stream)
+			}
 		}
 		streams = append(streams, timelineStream{
-			Device:  k.device,
-			Stream:  k.stream,
-			Label:   label,
-			Kernels: ks,
+			Device:      k.device,
+			Stream:      k.stream,
+			Process:     uint32(k.process),
+			ProcessName: procName,
+			Journal:     k.journal,
+			Label:       label,
+			Kernels:     ks,
 		})
 	}
 

@@ -141,6 +141,7 @@ func runExport(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	attachTraceProcessNames(cap, records)
 	var telemetry []capturePhaseEdge
 	if opts.telemetry {
 		telemetry, err = telemetryEdges(cap)
@@ -659,6 +660,7 @@ type traceRecord struct {
 	session       string
 	process       uint64
 	generation    uint64
+	processName   string
 	external      map[uint32]cuptix.ExternalMatch
 	stack         *cudaprof.StackRecord
 	sample        *cudaprof.StackSample
@@ -1279,16 +1281,55 @@ func assignTracks(records []traceRecord) ([]uint64, []string) {
 	return uuids, names
 }
 
+func attachTraceProcessNames(cap *cudaprof.Capture, records []traceRecord) {
+	names := captureProcessNames(cap)
+	if names.empty() {
+		return
+	}
+	for i := range records {
+		pid := records[i].process
+		if pid == 0 {
+			pid = uint64(records[i].rec.ProcessID)
+		}
+		if pid == 0 && records[i].kind != trackDevice {
+			pid = uint64(records[i].group[0])
+		}
+		if name := names.displayName(pid, records[i].generation); name != "" {
+			records[i].processName = name
+		}
+	}
+}
+
 func trackNameFor(t traceRecord, lane int, multiProcess bool) string {
+	if t.kind != trackDevice {
+		if t.processName != "" {
+			pid := t.process
+			if pid == 0 {
+				pid = uint64(t.group[0])
+			}
+			prefix := formatProcessTrackPrefix(t.processName, pid, t.generation)
+			var name string
+			switch t.kind {
+			case trackHost:
+				name = fmt.Sprintf("%s thread %d", prefix, t.group[1])
+			case trackNVTX:
+				name = fmt.Sprintf("nvtx %s thread %d", prefix, t.group[1])
+			case trackStackSample:
+				name = fmt.Sprintf("host stack samples %s thread %d", prefix, t.group[1])
+			}
+			if lane > 0 {
+				name += fmt.Sprintf(" (overlap %d)", lane)
+			}
+			return name
+		}
+		return trackName(t.kind, t.group, lane)
+	}
 	name := trackName(t.kind, t.group, lane)
-	if !multiProcess || t.kind != trackDevice {
+	if !multiProcess {
 		return name
 	}
-	if t.process != 0 {
-		if t.generation > 1 {
-			return fmt.Sprintf("pid %d gen %d %s", t.process, t.generation, name)
-		}
-		return fmt.Sprintf("pid %d %s", t.process, name)
+	if prefix := formatProcessTrackPrefix(t.processName, t.process, t.generation); prefix != "" {
+		return fmt.Sprintf("%s %s", prefix, name)
 	}
 	if t.journal != "" {
 		return fmt.Sprintf("%s %s", t.journal, name)

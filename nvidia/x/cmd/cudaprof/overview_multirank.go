@@ -26,16 +26,17 @@ const (
 
 // rankIdentity captures per-rank and GPU hardware identity for a TP/DP worker.
 type rankIdentity struct {
-	TPRank    int    `json:"tp_rank"`
-	LocalRank int    `json:"local_rank"`
-	WorldSize int    `json:"world_size"`
-	DeviceID  uint32 `json:"device_id"`
-	GPUUUID   string `json:"gpu_uuid,omitempty"`
-	PID       uint32 `json:"pid,omitempty"`
-	Journal   string `json:"journal,omitempty"`
-	Label     string `json:"label"`
-	hasRank   bool
-	hasDevice bool
+	TPRank      int    `json:"tp_rank"`
+	LocalRank   int    `json:"local_rank"`
+	WorldSize   int    `json:"world_size"`
+	DeviceID    uint32 `json:"device_id"`
+	GPUUUID     string `json:"gpu_uuid,omitempty"`
+	PID         uint32 `json:"pid,omitempty"`
+	Journal     string `json:"journal,omitempty"`
+	ProcessName string `json:"process_name,omitempty"`
+	Label       string `json:"label"`
+	hasRank     bool
+	hasDevice   bool
 }
 
 // multiRankInfo aggregates resolved per-rank identity keyed by device, PID,
@@ -67,6 +68,50 @@ func (m *multiRankInfo) rankForDevice(dev uint32) (rankIdentity, bool) {
 	}
 	r, ok := m.ByDevice[dev]
 	return r, ok
+}
+
+func (m *multiRankInfo) rankFor(pid uint32, journal string, dev uint32) (rankIdentity, bool) {
+	if m == nil {
+		return rankIdentity{}, false
+	}
+	if pid != 0 {
+		if r, ok := m.ByPID[pid]; ok {
+			return r, true
+		}
+	}
+	if journal != "" {
+		if r, ok := m.ByJournal[journal]; ok {
+			return r, true
+		}
+	}
+	r, ok := m.ByDevice[dev]
+	return r, ok
+}
+
+func (m *multiRankInfo) rankIndexFor(pid uint32, journal string, dev uint32) (int, bool) {
+	if m == nil {
+		return -1, false
+	}
+	if pid != 0 {
+		for i, r := range m.Ranks {
+			if r.PID == pid {
+				return i, true
+			}
+		}
+	}
+	if journal != "" {
+		for i, r := range m.Ranks {
+			if r.Journal == journal {
+				return i, true
+			}
+		}
+	}
+	for i, r := range m.Ranks {
+		if r.DeviceID == dev {
+			return i, true
+		}
+	}
+	return -1, false
 }
 
 // timelineRankStat holds per-rank GPU duty and exposed NVLink collective stats.
@@ -281,16 +326,18 @@ func resolveMultiRankFromTraceRecords(cap *cudaprof.Capture, records []traceReco
 }
 
 type multiRankBuilder struct {
-	worldSize     int
-	explicitRank  bool
-	byDevice      map[uint32]*rankIdentity
-	byPID         map[uint32]*rankIdentity
-	byJournal     map[string]*rankIdentity
-	deviceUUID    map[uint32]string
-	pidToDevice   map[uint32]uint32
-	journalToDev  map[string]uint32
-	observedDevs  map[uint32]bool
-	pendingMetas  []rankIdentity
+	worldSize    int
+	explicitRank bool
+	byDevice     map[uint32]*rankIdentity
+	byPID        map[uint32]*rankIdentity
+	byJournal    map[string]*rankIdentity
+	deviceUUID   map[uint32]string
+	pidToDevice  map[uint32]uint32
+	pidToJournal map[uint32]string
+	journalToDev map[string]uint32
+	devPIDs      map[uint32]map[uint32]bool
+	observedDevs map[uint32]bool
+	pendingMetas []rankIdentity
 }
 
 func newMultiRankBuilder() *multiRankBuilder {
@@ -300,7 +347,9 @@ func newMultiRankBuilder() *multiRankBuilder {
 		byJournal:    make(map[string]*rankIdentity),
 		deviceUUID:   make(map[uint32]string),
 		pidToDevice:  make(map[uint32]uint32),
+		pidToJournal: make(map[uint32]string),
 		journalToDev: make(map[string]uint32),
+		devPIDs:      make(map[uint32]map[uint32]bool),
 		observedDevs: make(map[uint32]bool),
 	}
 }
@@ -310,6 +359,15 @@ func (b *multiRankBuilder) observeDevice(dev uint32, pid uint32, journal string)
 	if pid != 0 {
 		if _, ok := b.pidToDevice[pid]; !ok {
 			b.pidToDevice[pid] = dev
+		}
+		if b.devPIDs[dev] == nil {
+			b.devPIDs[dev] = make(map[uint32]bool)
+		}
+		b.devPIDs[dev][pid] = true
+		if journal != "" {
+			if _, ok := b.pidToJournal[pid]; !ok {
+				b.pidToJournal[pid] = journal
+			}
 		}
 	}
 	if journal != "" {
@@ -372,6 +430,9 @@ func (b *multiRankBuilder) addRawMeta(rm rawRankMeta) {
 		b.applyEnvToIdentity(&id, rm.Env)
 	}
 	if rm.Command != "" {
+		if name := readableProcessName(rm.Command); name != "" {
+			id.ProcessName = name
+		}
 		b.applyTextToIdentity(&id, rm.Command)
 	}
 	if id.hasDevice && id.GPUUUID != "" {
@@ -597,6 +658,24 @@ func (b *multiRankBuilder) ingestCaptureMetadata(cap *cudaprof.Capture) {
 				})
 			}
 		}
+		// Also read process_completeness.generations (populated by f503516ee6
+		// with refreshed setproctitle command lines such as sglang::scheduler_TP0).
+		status := captureExportStatus(cap)
+		pc := status.ProcessCompleteness
+		if pc == nil {
+			pc = deriveProcessCompleteness(status)
+		}
+		if pc != nil {
+			for _, g := range pc.Generations {
+				if g.Process == 0 || g.Command == "" {
+					continue
+				}
+				b.addRawMeta(rawRankMeta{
+					PID:     uint32(g.Process),
+					Command: g.Command,
+				})
+			}
+		}
 	}
 }
 
@@ -622,6 +701,19 @@ func (b *multiRankBuilder) ingestProcessMap(procMap map[uint32]hostProcessInfo) 
 }
 
 func (b *multiRankBuilder) finalize() *multiRankInfo {
+	// Detect single-GPU (or shared-device) multi-process captures such as GB10 TP4,
+	// where multiple worker PIDs share the same device ID.
+	sharedDeviceMultiProcess := false
+	for _, pids := range b.devPIDs {
+		if len(pids) > 1 {
+			sharedDeviceMultiProcess = true
+			break
+		}
+	}
+	if sharedDeviceMultiProcess {
+		return b.finalizeSharedDeviceMultiProcess()
+	}
+
 	// Resolve any pending metadata records onto devices.
 	for _, m := range b.pendingMetas {
 		if !m.hasDevice {
@@ -668,6 +760,9 @@ func (b *multiRankBuilder) finalize() *multiRankInfo {
 			}
 			if m.Journal != "" && cur.Journal == "" {
 				cur.Journal = m.Journal
+			}
+			if m.ProcessName != "" && cur.ProcessName == "" {
+				cur.ProcessName = m.ProcessName
 			}
 		}
 		if cur.PID != 0 {
@@ -747,7 +842,11 @@ func (b *multiRankBuilder) finalize() *multiRankInfo {
 		if id.Journal == "" {
 			id.Journal = devToJournal[dev]
 		}
-		id.Label = formatRankLabel(id.TPRank, id.DeviceID)
+		if id.ProcessName != "" {
+			id.Label = fmt.Sprintf("%s (GPU %d)", id.ProcessName, id.DeviceID)
+		} else {
+			id.Label = formatRankLabel(id.TPRank, id.DeviceID)
+		}
 		info.Ranks = append(info.Ranks, id)
 		info.ByDevice[id.DeviceID] = id
 		if id.PID != 0 {
@@ -764,6 +863,157 @@ func (b *multiRankBuilder) finalize() *multiRankInfo {
 		}
 		return info.Ranks[i].DeviceID < info.Ranks[j].DeviceID
 	})
+	return info
+}
+
+func (b *multiRankBuilder) finalizeSharedDeviceMultiProcess() *multiRankInfo {
+	byPIDMeta := make(map[uint32]*rankIdentity)
+	byJournalMeta := make(map[string]*rankIdentity)
+	mergeMeta := func(dst *rankIdentity, m rankIdentity) {
+		if m.hasRank && !dst.hasRank {
+			dst.TPRank = m.TPRank
+			dst.LocalRank = m.LocalRank
+			dst.hasRank = true
+		}
+		if m.WorldSize > dst.WorldSize {
+			dst.WorldSize = m.WorldSize
+		}
+		if m.GPUUUID != "" && dst.GPUUUID == "" {
+			dst.GPUUUID = m.GPUUUID
+		}
+		if m.Journal != "" && dst.Journal == "" {
+			dst.Journal = m.Journal
+		}
+		if m.ProcessName != "" && dst.ProcessName == "" {
+			dst.ProcessName = m.ProcessName
+		}
+	}
+	for _, m := range b.pendingMetas {
+		if m.PID != 0 {
+			if cur := byPIDMeta[m.PID]; cur == nil {
+				cp := m
+				byPIDMeta[m.PID] = &cp
+			} else {
+				mergeMeta(cur, m)
+			}
+		}
+		if m.Journal != "" {
+			if cur := byJournalMeta[m.Journal]; cur == nil {
+				cp := m
+				byJournalMeta[m.Journal] = &cp
+			} else {
+				mergeMeta(cur, m)
+			}
+		}
+	}
+
+	type devPID struct {
+		dev uint32
+		pid uint32
+	}
+	var pairs []devPID
+	for dev, pids := range b.devPIDs {
+		for pid := range pids {
+			pairs = append(pairs, devPID{dev: dev, pid: pid})
+		}
+	}
+	if len(pairs) < 2 {
+		return nil
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].dev != pairs[j].dev {
+			return pairs[i].dev < pairs[j].dev
+		}
+		return pairs[i].pid < pairs[j].pid
+	})
+
+	worldSize := b.worldSize
+	if len(pairs) > worldSize {
+		worldSize = len(pairs)
+	}
+	multiDev := len(b.observedDevs) > 1
+
+	ranks := make([]rankIdentity, 0, len(pairs))
+	for idx, dp := range pairs {
+		id := rankIdentity{
+			DeviceID:  dp.dev,
+			PID:       dp.pid,
+			Journal:   b.pidToJournal[dp.pid],
+			GPUUUID:   b.deviceUUID[dp.dev],
+			hasDevice: true,
+		}
+		if m := byPIDMeta[dp.pid]; m != nil {
+			mergeMeta(&id, *m)
+		}
+		if id.Journal != "" {
+			if m := byJournalMeta[id.Journal]; m != nil {
+				mergeMeta(&id, *m)
+			}
+		}
+		if !id.hasRank {
+			id.TPRank = idx
+			id.LocalRank = idx
+		}
+		if id.WorldSize < worldSize {
+			id.WorldSize = worldSize
+		}
+		switch {
+		case id.ProcessName != "":
+			if multiDev {
+				id.Label = fmt.Sprintf("%s (GPU %d)", id.ProcessName, id.DeviceID)
+			} else {
+				id.Label = id.ProcessName
+			}
+		case id.hasRank:
+			if multiDev {
+				id.Label = formatRankLabel(id.TPRank, id.DeviceID)
+			} else {
+				id.Label = fmt.Sprintf("TP Rank %d (pid %d)", id.TPRank, id.PID)
+			}
+		default:
+			if multiDev {
+				id.Label = fmt.Sprintf("pid%d (GPU %d)", id.PID, id.DeviceID)
+			} else {
+				id.Label = fmt.Sprintf("pid%d", id.PID)
+			}
+		}
+		ranks = append(ranks, id)
+	}
+
+	sort.Slice(ranks, func(i, j int) bool {
+		if ranks[i].hasRank != ranks[j].hasRank {
+			return ranks[i].hasRank
+		}
+		if ranks[i].TPRank != ranks[j].TPRank {
+			return ranks[i].TPRank < ranks[j].TPRank
+		}
+		if ranks[i].ProcessName != ranks[j].ProcessName {
+			return ranks[i].ProcessName < ranks[j].ProcessName
+		}
+		if ranks[i].DeviceID != ranks[j].DeviceID {
+			return ranks[i].DeviceID < ranks[j].DeviceID
+		}
+		return ranks[i].PID < ranks[j].PID
+	})
+
+	info := &multiRankInfo{
+		WorldSize: worldSize,
+		Ranks:     ranks,
+		ByDevice:  make(map[uint32]rankIdentity, len(b.observedDevs)),
+		ByPID:     make(map[uint32]rankIdentity, len(ranks)),
+		ByJournal: make(map[string]rankIdentity, len(ranks)),
+	}
+	for _, id := range ranks {
+		if _, exists := info.ByDevice[id.DeviceID]; !exists {
+			info.ByDevice[id.DeviceID] = id
+		}
+		if id.PID != 0 {
+			info.ByPID[id.PID] = id
+		}
+		if id.Journal != "" {
+			info.ByJournal[id.Journal] = id
+		}
+	}
 	return info
 }
 
@@ -922,15 +1172,17 @@ func leadingInt(s string) (int, bool) {
 
 // computeRankStats computes per-rank GPU busy %, collective time, and exposed
 // (non-overlapped) NVLink collective % across the unified timeline span.
-func computeRankStats(mr *multiRankInfo, span int64, deviceAll, deviceComm, deviceComp map[uint32][]rawInterval, deviceCounts, deviceCommCounts map[uint32]int) []timelineRankStat {
+// Maps are keyed by rank index in mr.Ranks so both multi-GPU and shared-GPU
+// multi-process captures remain isolated per rank.
+func computeRankStats(mr *multiRankInfo, span int64, rankAll, rankComm, rankComp map[int][]rawInterval, rankCounts, rankCommCounts map[int]int) []timelineRankStat {
 	if mr == nil || !mr.active() {
 		return nil
 	}
 	out := make([]timelineRankStat, 0, len(mr.Ranks))
-	for _, r := range mr.Ranks {
-		allMerged := mergeRawIntervals(deviceAll[r.DeviceID])
-		commMerged := mergeRawIntervals(deviceComm[r.DeviceID])
-		compMerged := mergeRawIntervals(deviceComp[r.DeviceID])
+	for idx, r := range mr.Ranks {
+		allMerged := mergeRawIntervals(rankAll[idx])
+		commMerged := mergeRawIntervals(rankComm[idx])
+		compMerged := mergeRawIntervals(rankComp[idx])
 
 		var busyNs, commNs int64
 		for _, iv := range allMerged {
@@ -968,8 +1220,8 @@ func computeRankStats(mr *multiRankInfo, span int64, deviceAll, deviceComm, devi
 			CommNanos:      commNs,
 			ExposedCommNs:  exposedNs,
 			ExposedCommPct: exposedPct,
-			KernelCount:    deviceCounts[r.DeviceID],
-			CommCount:      deviceCommCounts[r.DeviceID],
+			KernelCount:    rankCounts[idx],
+			CommCount:      rankCommCounts[idx],
 		})
 	}
 	return out
@@ -1253,19 +1505,33 @@ func (tl *overviewTimeline) attachMultiRank(mr *multiRankInfo, records timeline.
 	if tl == nil || tl.Empty || mr == nil || !mr.active() {
 		return
 	}
-	tl.MultiDevice = true
+	distinctDevs := make(map[uint32]bool)
+	for _, r := range mr.Ranks {
+		distinctDevs[r.DeviceID] = true
+	}
+	if len(distinctDevs) > 1 {
+		tl.MultiDevice = true
+	}
 	tl.WorldSize = mr.WorldSize
 
-	streamsPerDev := make(map[uint32]int)
+	streamsPerRank := make(map[int]int)
 	for _, st := range tl.Streams {
-		streamsPerDev[st.Device]++
+		if idx, ok := mr.rankIndexFor(st.Process, st.Journal, st.Device); ok {
+			streamsPerRank[idx]++
+		}
 	}
 	for i := range tl.Streams {
 		st := &tl.Streams[i]
-		if r, ok := mr.ByDevice[st.Device]; ok {
+		if idx, ok := mr.rankIndexFor(st.Process, st.Journal, st.Device); ok {
+			r := mr.Ranks[idx]
 			tp := r.TPRank
 			st.TPRank = &tp
-			if streamsPerDev[st.Device] <= 1 {
+			if st.ProcessName == "" && r.ProcessName != "" {
+				st.ProcessName = r.ProcessName
+			}
+			if st.Process != 0 && !tl.MultiDevice {
+				st.Label = fmt.Sprintf("%s · S%d", r.Label, st.Stream)
+			} else if streamsPerRank[idx] <= 1 {
 				st.Label = r.Label
 			} else {
 				st.Label = fmt.Sprintf("%s · S%d", r.Label, st.Stream)
@@ -1283,17 +1549,28 @@ func (tl *overviewTimeline) attachMultiRank(mr *multiRankInfo, records timeline.
 		if ri != rj {
 			return ri < rj
 		}
+		if tl.Streams[i].Process != tl.Streams[j].Process {
+			return tl.Streams[i].Process < tl.Streams[j].Process
+		}
 		if tl.Streams[i].Device != tl.Streams[j].Device {
 			return tl.Streams[i].Device < tl.Streams[j].Device
 		}
 		return tl.Streams[i].Stream < tl.Streams[j].Stream
 	})
 
+	journalPID := make(map[string]uint32, len(records.Journals))
+	for _, j := range records.Journals {
+		if j.Name != "" && j.Process != 0 {
+			journalPID[j.Name] = uint32(j.Process)
+		}
+	}
+
+	rankAll := make(map[int][]rawInterval)
+	rankComm := make(map[int][]rawInterval)
+	rankComp := make(map[int][]rawInterval)
+	rankCounts := make(map[int]int)
+	rankCommCounts := make(map[int]int)
 	deviceAll := make(map[uint32][]rawInterval)
-	deviceComm := make(map[uint32][]rawInterval)
-	deviceComp := make(map[uint32][]rawInterval)
-	deviceCounts := make(map[uint32]int)
-	deviceCommCounts := make(map[uint32]int)
 	var arrivals []collectiveArrival
 
 	for i, a := range records.Activities {
@@ -1304,16 +1581,19 @@ func (tl *overviewTimeline) attachMultiRank(mr *multiRankInfo, records timeline.
 		relEnd := a.End - tl.OriginNanos
 		iv := rawInterval{start: relStart, end: relEnd}
 		deviceAll[a.Device] = append(deviceAll[a.Device], iv)
-		deviceCounts[a.Device]++
+
+		ridx, ok := mr.rankIndexFor(journalPID[a.Journal], a.Journal, a.Device)
+		if !ok {
+			continue
+		}
+		rankAll[ridx] = append(rankAll[ridx], iv)
+		rankCounts[ridx]++
 
 		fam := classifyOverviewKernelFamily(a.Subtype, a.Name)
 		if fam == "comm" {
-			deviceComm[a.Device] = append(deviceComm[a.Device], iv)
-			deviceCommCounts[a.Device]++
-			r, ok := mr.ByDevice[a.Device]
-			if !ok {
-				continue
-			}
+			rankComm[ridx] = append(rankComm[ridx], iv)
+			rankCommCounts[ridx]++
+			r := mr.Ranks[ridx]
 			nvtxScope := ""
 			if i < len(links) && links[i].Range >= 0 && links[i].Range < len(records.Ranges) {
 				nvtxScope = formatScopeLabel(records.Ranges[links[i].Range].Name)
@@ -1330,11 +1610,11 @@ func (tl *overviewTimeline) attachMultiRank(mr *multiRankInfo, records timeline.
 				refID:     overviewRefID(cudaprof.Reference{Journal: a.Journal, Kind: "activity", Index: i}),
 			})
 		} else {
-			deviceComp[a.Device] = append(deviceComp[a.Device], iv)
+			rankComp[ridx] = append(rankComp[ridx], iv)
 		}
 	}
 
-	tl.Ranks = computeRankStats(mr, tl.SpanNanos, deviceAll, deviceComm, deviceComp, deviceCounts, deviceCommCounts)
+	tl.Ranks = computeRankStats(mr, tl.SpanNanos, rankAll, rankComm, rankComp, rankCounts, rankCommCounts)
 
 	deviceMerged := make(map[uint32][]rawInterval, len(deviceAll))
 	for dev, ivs := range deviceAll {
