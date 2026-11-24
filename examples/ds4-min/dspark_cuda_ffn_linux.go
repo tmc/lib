@@ -32,6 +32,7 @@ type cudaDSparkFFN struct {
 	qInput, qExperts, qShared                            cuda.Slice[byte]
 	norms, sharedMid                                     cuda.Slice[float32]
 	module                                               driver.Module
+	hcPost                                               *cudaDSparkHCPost
 	mid                                                  cuda.Slice[float32]
 	iqFn, q2Fn, midFn, quantD2Fn                         driver.Function
 	sumFn                                                driver.Function
@@ -319,16 +320,29 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 	if err := project(t[11], s.qShared, s.sharedOut); err != nil {
 		return err
 	}
+	post := s.hcPost
+	if rows != w.model.block {
+		post = nil
+	}
 	for row := 0; row < rows; row++ {
+		sum := s.sum
+		if post != nil {
+			sum = post.block.Slice(row*4096, (row+1)*4096)
+		}
 		in, out := input.Slice(row*16384, (row+1)*16384), output.Slice(row*16384, (row+1)*16384)
 		if err := r.withContext(func() error {
-			return cuda.RawKernel(s.sumFn).Grid(16, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.down.Slice(row*6*4096, (row+1)*6*4096), s.sharedOut.Slice(row*4096, (row+1)*4096), s.sum, uint32(4096), uint32(6))
+			return cuda.RawKernel(s.sumFn).Grid(16, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.down.Slice(row*6*4096, (row+1)*6*4096), s.sharedOut.Slice(row*4096, (row+1)*4096), sum, uint32(4096), uint32(6))
 		}); err != nil {
 			return err
 		}
-		if err := r.encodeHCPost(in, s.sum, t[0], t[1], t[2], out); err != nil {
-			return err
+		if post == nil {
+			if err := r.encodeHCPost(in, sum, t[0], t[1], t[2], out); err != nil {
+				return err
+			}
 		}
+	}
+	if post != nil {
+		return post.encode(r, input, output, t[:3])
 	}
 	return nil
 }

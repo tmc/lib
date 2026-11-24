@@ -12,11 +12,11 @@ import (
 // emits draft-only HC rows. The preserved feature row stays with the caller.
 // Every workspace is private to this request and remains live through stream
 // completion. A failed enqueue invalidates the caller's partial proposal.
-func (w *cudaDSparkWeights) encodeAttentionOutput(r *cudaRuntime, stage, position int, input, heads, low, projection, output cuda.Slice[float32]) error {
-	return w.encodeAttentionOutputRows(r, stage, position, 0, input, heads, low, projection, output)
+func (w *cudaDSparkWeights) encodeAttentionOutput(r *cudaRuntime, stage, position int, input, heads, low, projection, output cuda.Slice[float32], post *cudaDSparkHCPost) error {
+	return w.encodeAttentionOutputRows(r, stage, position, 0, input, heads, low, projection, output, post)
 }
 
-func (w *cudaDSparkWeights) encodeAttentionOutputRows(r *cudaRuntime, stage, position, first int, input, heads, low, projection, output cuda.Slice[float32]) error {
+func (w *cudaDSparkWeights) encodeAttentionOutputRows(r *cudaRuntime, stage, position, first int, input, heads, low, projection, output cuda.Slice[float32], post *cudaDSparkHCPost) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -43,7 +43,13 @@ func (w *cudaDSparkWeights) encodeAttentionOutputRows(r *cudaRuntime, stage, pos
 		return err
 	}
 	groupWidth := Flash.Heads * Flash.HeadDim / Flash.OutGroups
+	if first != 0 || rows != w.model.block {
+		post = nil
+	}
 	for row := 0; row < rows; row++ {
+		if post != nil {
+			projection = post.block.Slice(row*Flash.Embed, (row+1)*Flash.Embed)
+		}
 		values := heads.Slice(row*Flash.Heads*Flash.HeadDim, (row+1)*Flash.Heads*Flash.HeadDim)
 		for group := 0; group < Flash.OutGroups; group++ {
 			if err := w.encodeDenseRange(r, name("attn_output_a.weight"), group*Flash.OutLoRA, Flash.OutLoRA, values.Slice(group*groupWidth, (group+1)*groupWidth), low.Slice(group*Flash.OutLoRA, (group+1)*Flash.OutLoRA)); err != nil {
@@ -53,9 +59,14 @@ func (w *cudaDSparkWeights) encodeAttentionOutputRows(r *cudaRuntime, stage, pos
 		if err := w.encodeDense(r, name("attn_output_b.weight"), low, projection); err != nil {
 			return err
 		}
-		if err := r.cudaFoundation.encodeHCPost(input.Slice((first+row+1)*width, (first+row+2)*width), projection, weights[0], weights[1], weights[2], output.Slice(row*width, (row+1)*width)); err != nil {
-			return err
+		if post == nil {
+			if err := r.cudaFoundation.encodeHCPost(input.Slice((first+row+1)*width, (first+row+2)*width), projection, weights[0], weights[1], weights[2], output.Slice(row*width, (row+1)*width)); err != nil {
+				return err
+			}
 		}
+	}
+	if post != nil {
+		return post.encode(r, input.Slice(width, (rows+1)*width), output, weights[:])
 	}
 	return nil
 }

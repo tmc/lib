@@ -85,6 +85,11 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 	if err != nil {
 		return nil, err
 	}
+	if r := target.runtime; r.major == 12 && r.minor == 1 && os.Getenv("DS4_CUDA_DSPARK_SUPPORT_HC_POST_SPLIT") == "1" {
+		if err := s.ffn.bindHCPost(r, s.arena, block); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -217,7 +222,7 @@ func (s *cudaDSparkForward) proposal(seed, count int, threshold float32) (tokens
 		if err := w.encodeNoncausal(r, stage, s.query, s.cache[stage], s.heads, s.capacity, start%s.capacity, trusted+w.model.block+1, w.model.block); err != nil {
 			return nil, nil, err
 		}
-		if err := w.encodeAttentionOutput(r, stage, position, s.input, s.heads, s.outLow, s.projection, s.afterAttn); err != nil {
+		if err := w.encodeAttentionOutput(r, stage, position, s.input, s.heads, s.outLow, s.projection, s.afterAttn, s.ffn.hcPost); err != nil {
 			return nil, nil, err
 		}
 		if err := s.ffn.encode(w, r, stage, s.afterAttn, s.output); err != nil {
@@ -297,7 +302,7 @@ func (s *cudaDSparkForward) prepareFinalStage(r *cudaRuntime, stage, position, s
 			return err
 		}
 		afterAttn := s.afterAttn.Slice(row*hcWidth, (row+1)*hcWidth)
-		if err := w.encodeAttentionOutputRows(r, stage, position+row, row, s.input, heads, s.outLow, s.projection, afterAttn); err != nil {
+		if err := w.encodeAttentionOutputRows(r, stage, position+row, row, s.input, heads, s.outLow, s.projection, afterAttn, nil); err != nil {
 			return err
 		}
 		return s.ffn.encode(w, r, stage, afterAttn, s.output.Slice(row*hcWidth, (row+1)*hcWidth))

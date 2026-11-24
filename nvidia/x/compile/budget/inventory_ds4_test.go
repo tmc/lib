@@ -653,6 +653,35 @@ func ds4DSparkUnits() []unit {
 			},
 		},
 		{
+			name:  "ds4-min/dspark-hc-post",
+			archs: []string{"sm_121"},
+			source: func() (string, error) {
+				return fmt.Sprintf("#include %q\n#include %q\n", ds4Package.str("cudaSourceRoot")+"cuda_probe.cu", ds4Package.str("dsparkHCPostHeader")), nil
+			},
+			nvrtc: &nvrtcProgram{
+				name: ds4Package.str("cudaSourceRoot") + "ds4_math.cu",
+				headers: func() (map[string]string, error) {
+					headers, err := ds4MathHeaders()
+					if err != nil {
+						return nil, err
+					}
+					split, err := ds4File("cuda_dspark_hc_post_split.cu")()
+					if err != nil {
+						return nil, err
+					}
+					headers[ds4Package.str("dsparkHCPostHeader")] = split
+					return headers, nil
+				},
+				options: shippedOptions(ds4Package, "cuda_runtime_linux.go", "cudaMathCompileOptions", ds4Package.str("cudaSourceRoot")+"ds4_math.cu"),
+			},
+			kernels: concatKernels(ds4ProbeKernels(), []kernel{
+				{entry: "ds4_hc_post_norm", block: 256, launcher: ds4Launch("dspark_cuda_hc_post_linux.go", "cudaDSparkHCPost.encode")},
+				{entry: "ds4_hc_post_mix", block: 256, launcher: ds4Launch("dspark_cuda_hc_post_linux.go", "cudaDSparkHCPost.encode")},
+				{entry: "ds4_hc_post_gate", block: 32, launcher: ds4Launch("dspark_cuda_hc_post_linux.go", "cudaDSparkHCPost.encode")},
+				{entry: "ds4_hc_post_residual", block: 256, launcher: ds4Launch("dspark_cuda_hc_post_linux.go", "cudaDSparkHCPost.encode")},
+			}),
+		},
+		{
 			name:   "ds4-min/dspark-ffn",
 			archs:  ds4PlainArchs,
 			source: ds4Join(ffnTables, ds4File("cuda_dspark_ffn.cu")),
@@ -720,6 +749,7 @@ var ds4Sites = map[string]site{
 	ds4 + "/cuda_dspark_dense.cu":             {n: 1, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_dspark_features.cu":          {n: 1, units: []string{"ds4-min/dspark-features"}},
 	ds4 + "/cuda_dspark_ffn.cu":               {n: 7, units: []string{"ds4-min/dspark-ffn"}},
+	ds4 + "/cuda_dspark_hc_post_split.cu":     {n: 4, units: []string{"ds4-min/dspark-hc-post"}},
 	ds4 + "/cuda_dspark_head.cu":              {n: 5, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_dspark_input.cu":             {n: 1, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_experts.cu":                  {n: 5, units: []string{"ds4-min/streaming-experts", "ds4-min/math"}},
@@ -733,7 +763,7 @@ var ds4Sites = map[string]site{
 	ds4 + "/cuda_flashvision.cu":              {n: 11, skip: ds4Dead("newFlashVisionEncoder", "cuda_flashvision_owner_linux.go:68")},
 	ds4 + "/cuda_hc.cu":                       {n: 11, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_moe_d2r.cu":                  {n: 14, units: []string{"ds4-min/math"}},
-	ds4 + "/cuda_probe.cu":                    {n: 25, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math"}},
+	ds4 + "/cuda_probe.cu":                    {n: 25, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math", "ds4-min/dspark-hc-post"}},
 	ds4 + "/cuda_q80_matvec.cu":               {n: 10, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_q80_quant.cu":                {n: 2, units: []string{"ds4-min/quant-q8-0"}},
 	ds4 + "/cuda_q81.cu":                      {n: 7, units: []string{"ds4-min/math"}},

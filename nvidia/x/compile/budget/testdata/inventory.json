@@ -13833,6 +13833,267 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_probe",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.probe",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_read_u16",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.probeModel",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_read_u8",
+		"arch": "sm_121",
+		"launcher": "none: launched only by cuda_runtime_linux_test.go",
+		"block": 0,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_q8_0_matvec",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_q8_0_matvec_one_barrier",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeQ80MatvecReduction",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_rms",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRMS",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_rms_pair",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRMSPair",
+		"block": 1024,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_f16_matvec",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeF16Matvec",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_hc_pre",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeHCPrePrecision",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_hc_post",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeHCPostPrecision",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_get_row_f16",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeEmbeddingRow",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_get_rows_f16",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeEmbeddingRows",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_rope_attention_raw",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRawAttention",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_raw_attention_prepare",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRawAttention",
+		"block": 512,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_raw_attention_eval",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRawAttention",
+		"block": 512,
+		"shared_mem": 512,
+		"declared_shared_mem": 512
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_router_hash",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRouterHash",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_router_biased",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRouterBiased",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_router_hash_batch",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRouterHashBatch",
+		"block": 1,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_router_biased_batch",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeRouterBiasedBatch",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_swiglu",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeSwiGLUSlots",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_sum_vectors",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeSumVectors",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_sum_routed_shared",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeSumRoutedShared",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_sum_routed_shared_batch",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeSumRoutedSharedBatch",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_argmax_f32_stage1",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeArgmaxF32",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_argmax_f32_stage2",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_runtime_linux.go cudaFoundation.encodeArgmaxF32",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_hc_post_norm",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/dspark_cuda_hc_post_linux.go cudaDSparkHCPost.encode",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_hc_post_mix",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/dspark_cuda_hc_post_linux.go cudaDSparkHCPost.encode",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_hc_post_gate",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/dspark_cuda_hc_post_linux.go cudaDSparkHCPost.encode",
+		"block": 32,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/dspark-hc-post",
+		"entry": "ds4_hc_post_residual",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/dspark_cuda_hc_post_linux.go cudaDSparkHCPost.encode",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "ds4-min/dspark-ffn",
 		"entry": "ds4_dspark_ffn_quant_d2s6",
 		"arch": "sm_90",

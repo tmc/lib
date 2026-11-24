@@ -27,7 +27,7 @@ func TestDSparkRequestClosingAdmission(t *testing.T) {
 		{"rope", func() error { return w.encodeRope(r, empty, 1, 1, 0, false) }},
 		{"cache", func() error { return w.encodeStoreRaw(r, empty, empty, 1, 0, 1) }},
 		{"qkv", func() error { return w.encodeStageQKV(r, 0, 0, empty, empty, empty, empty, empty) }},
-		{"attention-output", func() error { return w.encodeAttentionOutput(r, 0, 0, empty, empty, empty, empty, empty) }},
+		{"attention-output", func() error { return w.encodeAttentionOutput(r, 0, 0, empty, empty, empty, empty, empty, nil) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := test.call(); !errors.Is(err, dsv4.ErrClosed) {
