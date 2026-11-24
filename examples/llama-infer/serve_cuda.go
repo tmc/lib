@@ -934,7 +934,7 @@ func (s *serveStep) allocActivations(a *cuda.Arena) {
 	if s.hasHead() {
 		s.logits = cuda.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
 	}
-	s.partial = cuda.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+group+1))
+	s.partial = cuda.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+2*group))
 	s.io = cuda.AllocIn[int32](a, "serve-io", ioOut*R+R)
 	s.workspace = cuda.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
 }

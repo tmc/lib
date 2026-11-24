@@ -1137,18 +1137,16 @@ __device__ __forceinline__ void serve_nvfp4_decode_attention(
         return;
     }
 
-    // Multi-split: one shared base-2 shift across the group, converted to ln for ServeAttentionCombine.
-    float shift = NVFP4_NEG_INF;
-    #pragma unroll
-    for (int i = 0; i < 5; i++) {
-        for (int h = 0; h < group; h++) {
-            if (s_l[i][h] > 0.0f) shift = fmaxf(shift, s_m[i][h]);
-        }
-    }
-    float* pp = partial + ((long long)(blockIdx.y * kv_heads + kh) * splits + split) * (group * HD + group + 1);
+    // Multi-split: per-head base-2 shift, converted to ln for ServeAttentionCombine.
+    float* pp = partial + ((long long)(blockIdx.y * kv_heads + kh) * splits + split) * (group * HD + 2 * group);
     for (int idx = threadIdx.x; idx < group * HD; idx += 128) {
         const int h = idx / HD;
         const int d = idx % HD;
+        float shift = NVFP4_NEG_INF;
+        #pragma unroll
+        for (int i = 0; i < 5; i++) {
+            if (s_l[i][h] > 0.0f) shift = fmaxf(shift, s_m[i][h]);
+        }
         float a = 0.0f, sum = 0.0f;
         if (shift != NVFP4_NEG_INF) {
             #pragma unroll
@@ -1161,10 +1159,10 @@ __device__ __forceinline__ void serve_nvfp4_decode_attention(
             }
         }
         pp[idx] = a;
-        if (d == 0) pp[group * HD + h] = sum;
-    }
-    if (threadIdx.x == 0) {
-        pp[group * HD + group] = (shift == NVFP4_NEG_INF) ? -NVFP4_FLT_MAX : (shift * NVFP4_LN2);
+        if (d == 0) {
+            pp[group * HD + h] = sum;
+            pp[group * HD + group + h] = (shift == NVFP4_NEG_INF) ? -NVFP4_FLT_MAX : (shift * NVFP4_LN2);
+        }
     }
 }
 

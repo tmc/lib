@@ -543,7 +543,7 @@ func TestNVFP4KVAttentionMatchesHost(t *testing.T) {
 			recentDev := cuda.AllocIn[uint16](a, "recent", int(nvfp4KVRecentElems(slotsN, layers, kvH, hd)))
 			sinkDev := cuda.AllocIn[uint16](a, "sink", int(nvfp4KVSinkElems(slotsN, layers, kvH, hd)))
 			outDev := cuda.AllocIn[uint16](a, "out", nTok*qH*hd)
-			partialDev := cuda.AllocIn[float32](a, "partial", kvH*c.splits*(c.group*hd+c.group+1))
+			partialDev := cuda.AllocIn[float32](a, "partial", kvH*c.splits*(c.group*hd+2*c.group))
 			if err := a.Err(); err != nil {
 				t.Fatal(err)
 			}

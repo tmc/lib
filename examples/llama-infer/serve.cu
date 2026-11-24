@@ -664,7 +664,6 @@ __device__ __forceinline__ void serve_attention(const float* SERVE_RESTRICT qkv,
     // A worker is at least one lane, and workers*head_dim is 8*blockDim.x.
     __shared__ float s_m[128][G], s_l[128][G];
     __shared__ float s_acc[G * 8 * 128];
-    __shared__ float red[WARP];
     int kh = blockIdx.x, r = rows[blockIdx.y]; SERVE_PDL_WAIT()
     if (r < 0) return; SERVE_IKET_BEGIN(SERVE_IKET_DECODE_ATTENTION) SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_Q_SETUP)
     int slot = slots[r];
@@ -758,41 +757,37 @@ __device__ __forceinline__ void serve_attention(const float* SERVE_RESTRICT qkv,
         return;
     }
 
-    // Merge the workers under one shift for the whole group.
-    float local = -3.402823466e+38f;
+    // Merge the workers under a per-head shift so query heads with large
+    // score differences (e.g. Qwen2 QKV biases) cannot underflow one another.
     #pragma unroll
     for (int g = 0; g < G; g++) {
         if (sub == 0) {
             s_m[w][g] = m[g];
             s_l[w][g] = l[g];
         }
-        if (g < group) local = fmaxf(local, m[g]);
-    }
-    float shift = block_max(local, red);
-    #pragma unroll
-    for (int g = 0; g < G; g++) {
-        float c = __expf(m[g] - shift);
         #pragma unroll
-        for (int j = 0; j < 8; j++) s_acc[(w * G + g) * head_dim + sub * 8 + j] = acc[g][j] * c;
+        for (int j = 0; j < 8; j++) s_acc[(w * G + g) * head_dim + sub * 8 + j] = acc[g][j];
     }
     __syncthreads();
-    float* pp = partial + ((long long)(blockIdx.y * kv_heads + kh) * splits + blockIdx.z) * (group * head_dim + group + 1);
-    bf16* o = out + (long long)r * q_heads * head_dim + kh * group * head_dim;
+    float* pp = partial + ((long long)(blockIdx.y * kv_heads + kh) * splits + blockIdx.z) * (group * head_dim + 2 * group);
     for (int t = threadIdx.x; t < group * head_dim; t += blockDim.x) {
         int g = t / head_dim, d = t % head_dim;
+        float mg = s_m[0][g];
+        for (int i = 1; i < workers; i++) mg = fmaxf(mg, s_m[i][g]);
         float a = 0.0f, sum = 0.0f;
         for (int i = 0; i < workers; i++) {
-            a += s_acc[(i * G + g) * head_dim + d];
-            sum += s_l[i][g] * __expf(s_m[i][g] - shift);
+            if (s_l[i][g] > 0.0f) {
+                float c = __expf(s_m[i][g] - mg);
+                a += s_acc[(i * G + g) * head_dim + d] * c;
+                sum += s_l[i][g] * c;
+            }
         }
-        if (splits > 1) {
-            pp[t] = a;
-            if (d == 0) pp[group * head_dim + g] = sum;
-        } else {
-            o[t] = tobf(a / sum);
+        pp[t] = a;
+        if (d == 0) {
+            pp[group * head_dim + g] = sum;
+            pp[group * head_dim + group + g] = mg;
         }
-    }
-    if (splits > 1 && threadIdx.x == 0) pp[group * head_dim + group] = shift; SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // ServeAttention4 and ServeAttention8 serve groups of up to 4 and up to 8
@@ -823,21 +818,24 @@ extern "C" __global__ void ServeAttentionCombine(const float* SERVE_RESTRICT par
     int q_heads, int kv_heads, int head_dim, int splits) {
     int kh = blockIdx.x, r = rows[blockIdx.y]; SERVE_PDL_WAIT()
     if (r < 0) return; SERVE_IKET_BEGIN(SERVE_IKET_DECODE_ATTN_COMBINE)
-    int group = q_heads / kv_heads, stride = group * head_dim + group + 1;
+    int group = q_heads / kv_heads, stride = group * head_dim + 2 * group;
     const float* pp = partial + (long long)(blockIdx.y * kv_heads + kh) * splits * stride;
-    float shift = -3.402823466e+38f;
-    for (int z = 0; z < splits; z++) shift = fmaxf(shift, pp[z * stride + group * head_dim + group]);
     bf16* o = out + (long long)r * q_heads * head_dim + kh * group * head_dim;
     for (int t = threadIdx.x; t < group * head_dim; t += blockDim.x) {
         int g = t / head_dim;
+        float shift = -3.402823466e+38f;
+        for (int z = 0; z < splits; z++) shift = fmaxf(shift, pp[z * stride + group * head_dim + group + g]);
         float a = 0.0f, l = 0.0f;
         for (int z = 0; z < splits; z++) {
             const float* p = pp + z * stride;
-            float w = __expf(p[group * head_dim + group] - shift);
-            a += w * p[t];
-            l += w * p[group * head_dim + g];
+            float l_z = p[group * head_dim + g];
+            if (l_z > 0.0f) {
+                float w = __expf(p[group * head_dim + group + g] - shift);
+                a += w * p[t];
+                l += w * l_z;
+            }
         }
-        o[t] = tobf(a / l);
+        o[t] = tobf(l > 0.0f ? (a / l) : 0.0f);
     } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_END()
 }
 

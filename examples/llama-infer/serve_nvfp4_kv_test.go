@@ -555,7 +555,7 @@ func TestNVFP4KVHostEmuAttentionAndMutants(t *testing.T) {
 			recent := make([]byte, 2*int(nvfp4KVRecentElems(slotsN, layers, kvH, hd)))
 			sink := make([]byte, 2*int(nvfp4KVSinkElems(slotsN, layers, kvH, hd)))
 			outBuf := make([]byte, 2*nTok*qH*hd)
-			partial := make([]byte, 4*(tc.group*hd+tc.group+1))
+			partial := make([]byte, 4*(tc.group*hd+2*tc.group))
 			scale := float32(1.0 / math.Sqrt(float64(hd)))
 
 			launch := fmt.Sprintf(`
