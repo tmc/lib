@@ -33,7 +33,11 @@ type kernel struct {
 	// source scan cannot read. It is empty for CUDA C++ kernels.
 	waits  string
 	device string
-	emit   func(arch string) (src string, shared int, ok bool, err error)
+	// minToolkit is the oldest toolkit that can build the kernel, or the
+	// zero Version if the build is not known to need a newer one than the
+	// profile's.
+	minToolkit cudatool.Version
+	emit       func(arch string) (src string, shared int, ok bool, err error)
 }
 
 func blackwellDatacenter(arch string) bool {
@@ -71,6 +75,11 @@ func source(f func() (string, error), want func(string) bool) func(string) (stri
 // the rack kernel list. cudafabric bakes the size into the kernel.
 var fabricSizes = []int{16, 256, 4096, 32768}
 
+// fabricToolkit is the toolkit that builds cudafabric's PTX, which is
+// emitted as PTX ISA 9.5 (fabric_emit.go) and which the repository ties
+// to isaptx.PTXISAToolkit.
+var fabricToolkit = cudatool.V(13, 5)
+
 // fabricWaits is the declared wait census of a cudafabric kernel.
 const fabricWaits = "unbounded: the leader spins on mbarrier.try_wait for the fabric completion with no deadline (cudafabric emit.go, label WAIT)"
 
@@ -91,12 +100,13 @@ func kernels() []kernel {
 	for _, op := range []nvl72.Operation{nvl72.Put, nvl72.Get, nvl72.Reduce, nvl72.PullReduce} {
 		for _, n := range fabricSizes {
 			ks = append(ks, kernel{
-				name:     fmt.Sprintf("fabric_%s_%d", op, n),
-				source:   "nvidia/x/fabric/nvl72/fabric_emit.go",
-				launched: true,
-				ptx:      true,
-				waits:    fabricWaits,
-				emit:     fabric(op, n),
+				name:       fmt.Sprintf("fabric_%s_%d", op, n),
+				source:     "nvidia/x/fabric/nvl72/fabric_emit.go",
+				launched:   true,
+				ptx:        true,
+				waits:      fabricWaits,
+				minToolkit: fabricToolkit,
+				emit:       fabric(op, n),
 			})
 		}
 	}
@@ -164,6 +174,12 @@ func compileKernel(ctx context.Context, nvcc, dir string, k kernel, arch string,
 		return Compile{}, build{}, false
 	}
 	c := Compile{Kernel: k.name, Arch: arch, DynamicShared: shared}
+	if k.minToolkit.Valid() && err == nil {
+		if v, ok := nvccVersion(ctx, nvcc); ok && v.Compare(k.minToolkit) < 0 {
+			c.NotRun = fmt.Sprintf("requires toolkit %s, found %s", k.minToolkit, v)
+			return c, build{}, true
+		}
+	}
 	start := time.Now()
 	var b build
 	if err != nil {
@@ -173,6 +189,15 @@ func compileKernel(ctx context.Context, nvcc, dir string, k kernel, arch string,
 	}
 	c.Seconds = time.Since(start).Seconds()
 	return c, b, true
+}
+
+// nvccVersion returns the toolkit version nvcc reports.
+func nvccVersion(ctx context.Context, nvcc string) (cudatool.Version, bool) {
+	res, err := cudatool.Run(ctx, nvcc, "", nil, "--version")
+	if err != nil {
+		return cudatool.Version{}, false
+	}
+	return cudatool.ParseVersion(res.Stdout)
 }
 
 // compileOne compiles src in dir. It names files relative to dir, the

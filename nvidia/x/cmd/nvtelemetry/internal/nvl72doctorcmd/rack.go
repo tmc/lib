@@ -130,6 +130,10 @@ func checkKernel(ctx context.Context, dis sass.Disassembler, k kernel, arch stri
 	add := func(name, status, format string, args ...any) {
 		cs = append(cs, KernelCheck{name, status, fmt.Sprintf(format, args...)})
 	}
+	if c.NotRun != "" {
+		add("compile", "not_run", "%s", c.NotRun)
+		return cs
+	}
 	if c.Error != "" {
 		add("compile", "fail", "%s", c.Error)
 		return cs

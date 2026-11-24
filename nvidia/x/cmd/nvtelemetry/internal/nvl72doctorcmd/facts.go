@@ -155,6 +155,7 @@ type Compile struct {
 	Kernel        string  `json:"kernel"`
 	Arch          string  `json:"arch"`
 	Error         string  `json:"error,omitempty"`
+	NotRun        string  `json:"not_run,omitempty"` // why the kernel was not compiled
 	Entries       int     `json:"entries"`
 	MaxRegisters  int     `json:"max_registers"`
 	SpillBytes    int     `json:"spill_bytes"`

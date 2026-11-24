@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -167,6 +168,9 @@ func preflightCubins(dir string, devs []cudaDevice, driverVersion int, driverErr
 	}
 	loaded, refused, notRun := 0, 0, 0
 	for _, c := range m.Cubins {
+		if c.File == "" && slices.ContainsFunc(c.Checks, func(k KernelCheck) bool { return k.Name == "compile" && k.Status == "not_run" }) {
+			continue // the toolkit cannot build it; no cubin to load
+		}
 		image, err := os.ReadFile(filepath.Join(dir, c.File))
 		if err != nil {
 			fail("%s: %v", c.File, err)

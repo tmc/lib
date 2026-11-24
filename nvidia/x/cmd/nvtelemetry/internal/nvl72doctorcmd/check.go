@@ -215,6 +215,8 @@ func Evaluate(f Facts, p Profile) []Check {
 		name := "compile " + c.Kernel + " " + c.Arch
 		limit := sharedPerBlock[strings.TrimSuffix(c.Arch, "a")]
 		switch {
+		case c.NotRun != "":
+			add(name, "skip", "compiled", "not run: %s", c.NotRun)
 		case c.Error != "":
 			add(name, "fail", "compiled", "%s", c.Error)
 		case c.Entries == 0:
