@@ -218,7 +218,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	c.Target.Isolation = &targetIsolation
 	c.Partial = len(c.Base.Partial) > 0 || len(c.Target.Partial) > 0
 	if opts.htmlPath != "" && c.Partial {
-		return errors.New("compare: -html is refused for a PARTIAL comparison: -allow-partial figures are floors, and the HTML timeline would not show the same records; drop -html to read the text or JSON report")
+		return errors.New("compare: -html is refused for a PARTIAL comparison: records are missing, and the HTML timeline would not show the same records; drop -html to read the text or JSON report")
 	}
 	if opts.htmlPath != "" {
 		if err := writeCompareHTMLFile(opts.htmlPath, caps[0], caps[1], c, opts); err != nil {
@@ -237,12 +237,12 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	}
 	if err := c.OpsCheck.err(); err != nil {
 		if c.Partial {
-			return fmt.Errorf("compare: -ops-check: %w (the comparison is also PARTIAL: every figure is a floor)", err)
+			return fmt.Errorf("compare: -ops-check: %w (the comparison is also PARTIAL: missing records may skew its figures)", err)
 		}
 		return fmt.Errorf("compare: -ops-check: %w", err)
 	}
 	if c.Partial {
-		return &exitCodeError{Code: exitPartialCompare, Err: errors.New("compare: PARTIAL: a capture's records are incomplete; every figure is a floor")}
+		return &exitCodeError{Code: exitPartialCompare, Err: errors.New("compare: PARTIAL: a capture's records are incomplete and its figures may be skewed")}
 	}
 	return nil
 }
@@ -589,7 +589,7 @@ func (b stageBoundaries) order() []string {
 // integer nanoseconds; a delta is target minus base.
 type Comparison struct {
 	// Partial reports that -allow-partial read a capture whose records
-	// are incomplete. Its figures are floors, not totals, and the command
+	// are incomplete. Missing records can skew the figures, and the command
 	// exits with exitPartialCompare.
 	Partial  bool          `json:"partial,omitempty"`
 	Validity Validity      `json:"validity"`
@@ -2010,7 +2010,7 @@ func (c *Comparison) write(w io.Writer) error {
 func (c *Comparison) writeBody(w io.Writer) error {
 	b, t := c.Base, c.Target
 	if c.Partial {
-		fmt.Fprintln(w, "PARTIAL COMPARISON: records are missing from a capture, so every figure below is a floor and every delta may be an artifact of the loss")
+		fmt.Fprintln(w, "PARTIAL COMPARISON: missing records can skew figures such as idle time and deltas")
 		for _, r := range b.Partial {
 			fmt.Fprintf(w, "  base: %s\n", r)
 		}
