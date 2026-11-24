@@ -331,6 +331,48 @@ The interval is `target_end_monotonic_nanos` less the latest
 the rule: a process that finalizes on its way out of a crash also
 finalizes before it ends.
 
+### Tensor-parallel servers
+
+A multi-rank inference server (for example SGLang or vLLM with TP workers)
+spawns per-rank worker processes and its supervisor often shuts them down
+with SIGTERM followed by SIGKILL. Capture every rank cleanly by loading the
+agent only in CUDA processes, opening the profiler range across all ranks,
+and finalizing through the controller before stopping the supervisor:
+
+```sh
+cudaprof capture \
+	--inject-mode=cuda-injection \
+	--capture-range=cudaProfilerApi:global \
+	--finalize-request=/run/tp/finalize \
+	-o tp.pprof -- ./launch_tp_server &
+server_pid=$!
+
+# 1. Start profiling and drive steady-state load.
+curl -sf -X POST http://127.0.0.1:30000/start_profile
+run_benchmark
+curl -sf -X POST http://127.0.0.1:30000/stop_profile
+
+# 2. Finalize every rank's journal before supervisor SIGTERM/SIGKILL.
+cudaprof finalize /run/tp/finalize
+kill -TERM "$server_pid"
+wait "$server_pid"
+
+# 3. Verify every rank finalized and contributed kernel samples.
+cudaprof processes tp.pprof
+cudaprof coverage -expect-process PID0 -expect-process PID1 tp.pprof
+
+# 4. Inspect cross-rank skew, wait inside kernels, and host launch cadence.
+cudaprof advise -per-process tp.pprof
+```
+
+`--inject-mode=cuda-injection` avoids profiling non-CUDA launchers and
+helper processes. `--capture-range=cudaProfilerApi:global` propagates the
+profiler range across worker ranks, and `cudaprof finalize PATH` flushes
+CUPTI in every worker before the supervisor tears them down. With CUDA
+Graphs enabled, capture with `--graph-trace=node` so graph-captured
+collectives and compute nodes are recorded even though NVTX ranges inside a
+graph do not fire on replay.
+
 ### The controller summary
 
 stdout belongs to the target. `capture` adds its status to it only under

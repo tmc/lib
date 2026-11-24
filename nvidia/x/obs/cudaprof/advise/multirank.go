@@ -68,6 +68,25 @@ type RankSummary struct {
 	// MeanLateNanos is how far after the first rank this rank entered a
 	// matched collective, on average.
 	MeanLateNanos int64 `json:"mean_late_nanos"`
+
+	// HostLaunches is the number of retained host API launch calls on this rank.
+	HostLaunches int `json:"host_launches,omitempty"`
+
+	// HostLaunchRatePerSec is the host launch rate (launches/s) across this
+	// rank's retained host launch window.
+	HostLaunchRatePerSec float64 `json:"host_launch_rate_per_sec,omitempty"`
+
+	// HostLaunchGapMeanNanos and HostLaunchGapP95Nanos are the mean and p95
+	// host gap between successive launch API calls on this rank.
+	HostLaunchGapMeanNanos int64 `json:"host_launch_gap_mean_nanos,omitempty"`
+	HostLaunchGapP95Nanos  int64 `json:"host_launch_gap_p95_nanos,omitempty"`
+
+	// GraphNodes and GraphReplays count CUDA Graph node records and replay
+	// envelopes retained in this rank's journal. GraphsOpaque reports that
+	// only replay envelopes were recorded without individual node records.
+	GraphNodes   int  `json:"graph_nodes,omitempty"`
+	GraphReplays int  `json:"graph_replays,omitempty"`
+	GraphsOpaque bool `json:"graphs_opaque,omitempty"`
 }
 
 // RankTimeline is the cross-rank part of a multi-rank report.
@@ -90,6 +109,12 @@ type RankTimeline struct {
 	// Straggler is the rank that entered the most matched collectives last,
 	// or "" when no rank did so in a majority of them.
 	Straggler string `json:"straggler,omitempty"`
+
+	// WaitKernels lists non-collective kernels whose launch counts match across
+	// ranks, whose duration varies dramatically across ranks, and whose
+	// execution overlaps collectives. Their excess duration is wait, not
+	// compute cost.
+	WaitKernels []WaitKernelSummary `json:"wait_kernels,omitempty"`
 }
 
 // AnalyzeRanks analyzes the captures of the ranks of one job together. It
@@ -104,18 +129,27 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		return nil, fmt.Errorf("analyze ranks: unknown alignment %q", align)
 	}
 	type rankData struct {
-		streams map[uint32][]timeline.Event
-		comm    map[string][]timeline.Event // by kernel name, in start order
-		summary commSummary
-		hasComm bool
+		streams      map[uint32][]timeline.Event
+		comm         map[string][]timeline.Event // by kernel name, in start order
+		summary      commSummary
+		hasComm      bool
+		graphsOpaque bool
+		cadence      rankHostCadence
 	}
 	data := make([]rankData, len(ranks))
+	allStreams := make([]map[uint32][]timeline.Event, len(ranks))
 	for i, r := range ranks {
 		if r.Capture == nil {
 			return nil, fmt.Errorf("analyze ranks: rank %s: nil capture", r.Name)
 		}
-		streams, _ := timeline.Events(r.Capture)
-		d := rankData{streams: streams, comm: map[string][]timeline.Event{}}
+		streams, opaque := timeline.Events(r.Capture)
+		allStreams[i] = streams
+		d := rankData{
+			streams:      streams,
+			comm:         map[string][]timeline.Event{},
+			graphsOpaque: opaque,
+			cadence:      analyzeRankHostCadence(r.Capture, streams),
+		}
 		for _, evs := range streams {
 			for _, ev := range evs {
 				if ev.End > ev.Start && commKind(ev) != "" {
@@ -189,7 +223,18 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 	late := make([]int64, len(ranks))
 	for i, r := range ranks {
 		s := data[i].summary
-		sums[i] = RankSummary{Name: r.Name, OffsetNanos: offsets[i]}
+		c := data[i].cadence
+		sums[i] = RankSummary{
+			Name:                   r.Name,
+			OffsetNanos:            offsets[i],
+			HostLaunches:           c.launches,
+			HostLaunchRatePerSec:   c.ratePerSec,
+			HostLaunchGapMeanNanos: c.meanGapNanos,
+			HostLaunchGapP95Nanos:  c.p95GapNanos,
+			GraphNodes:             c.graphNodes,
+			GraphReplays:           c.graphReplays,
+			GraphsOpaque:           data[i].graphsOpaque,
+		}
 		if data[i].hasComm {
 			sums[i].SpanNanos = int64(s.span)
 			sums[i].ComputeNanos = int64(s.compute)
@@ -306,8 +351,16 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			NextMeasurement:          "re-capture every rank after the change and compare exposed communication per rank",
 		})
 	}
+	waitKernels, waitItems := analyzeWaitInKernel(ranks, allStreams, offsets)
+	tl.WaitKernels = waitKernels
+	report.Items = append(report.Items, waitItems...)
+
+	appendHostCadenceItems(sums, report)
+	appendOpaqueGraphItems(sums, report)
+
 	sort.SliceStable(report.Items, func(a, b int) bool {
-		return report.Items[a].DeviceTimeNanos > report.Items[b].DeviceTimeNanos
+		return max(report.Items[a].DeviceTimeNanos, report.Items[a].HostTimeNanos) >
+			max(report.Items[b].DeviceTimeNanos, report.Items[b].HostTimeNanos)
 	})
 	return report, nil
 }
@@ -320,10 +373,42 @@ func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 		fmt.Fprintf(sb, "; straggler %s", tl.Straggler)
 	}
 	sb.WriteString(".\n\n| rank | span ms | compute ms | comm ms | exposed ms | waited ms | last | mean late us |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	hasHostCadence := false
 	for _, r := range tl.Ranks {
+		if r.HostLaunches > 0 {
+			hasHostCadence = true
+		}
 		fmt.Fprintf(sb, "| %s | %.3f | %.3f | %.3f | %.3f | %.3f | %d | %.1f |\n",
 			r.Name, float64(r.SpanNanos)/1e6, float64(r.ComputeNanos)/1e6, float64(r.CommNanos)/1e6,
 			float64(r.ExposedCommNanos)/1e6, float64(r.WaitNanos)/1e6, r.Last, float64(r.MeanLateNanos)/1e3)
 	}
 	sb.WriteString("\n")
+	if hasHostCadence {
+		sb.WriteString("### Host launch cadence\n\n| rank | launches | rate/s | mean gap us | p95 gap us |\n|---|---:|---:|---:|---:|\n")
+		for _, r := range tl.Ranks {
+			if r.HostLaunches == 0 {
+				fmt.Fprintf(sb, "| %s | 0 | - | - | - |\n", r.Name)
+				continue
+			}
+			fmt.Fprintf(sb, "| %s | %d | %.1f | %.1f | %.1f |\n",
+				r.Name, r.HostLaunches, r.HostLaunchRatePerSec,
+				float64(r.HostLaunchGapMeanNanos)/1e3, float64(r.HostLaunchGapP95Nanos)/1e3)
+		}
+		sb.WriteString("\n")
+	}
+	if len(tl.WaitKernels) > 0 {
+		sb.WriteString("### Wait inside kernels\n\n| kernel | launches | fastest ms | slowest ms | spread | overlap ms |\n|---|---:|---:|---:|---:|---:|\n")
+		for _, w := range tl.WaitKernels {
+			launches := fmt.Sprintf("%d", w.MinLaunches)
+			if w.MinLaunches != w.MaxLaunches {
+				launches = fmt.Sprintf("%d-%d", w.MinLaunches, w.MaxLaunches)
+			}
+			fmt.Fprintf(sb, "| %s | %s | %.3f (%s) | %.3f (%s) | %.1fx | %.3f |\n",
+				cleanKernelName(w.Kernel), launches,
+				float64(w.MinSumNanos)/1e6, w.FastestRank,
+				float64(w.MaxSumNanos)/1e6, w.SlowestRank,
+				w.SpreadRatio, float64(w.OverlapNanos)/1e6)
+		}
+		sb.WriteString("\n")
+	}
 }
