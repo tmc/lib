@@ -62,7 +62,7 @@ func TestServeRoPEStoreFollowsLayout(t *testing.T) {
 	}
 	out := emuRun(t, hostemu.Program{
 		Source: b.String(),
-		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(8), 0, ServeRoPEStore, qkv, inv_freq, slots, pos, (const float*)nullptr, (const float*)nullptr, (const bf16*)nullptr, (const bf16*)nullptr, 1e-5f, kc, vc, %d, %d, %d, %d, %d, %d)",
+		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(8), 0, ServeRoPEStore, qkv, inv_freq, slots, pos, (const float*)nullptr, (const float*)nullptr, (const bf16*)nullptr, (const bf16*)nullptr, (const bf16*)nullptr, 1e-5f, kc, vc, %d, %d, %d, %d, %d, %d)",
 			len(slots), qHeads, l.Heads, l.HeadDim, l.Tokens, layer, l.Layers),
 		Buffers: []hostemu.Buffer{
 			{Name: "qkv", CType: "float", Data: float32Bytes(qkv)},

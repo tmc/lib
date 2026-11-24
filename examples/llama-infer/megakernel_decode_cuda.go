@@ -151,7 +151,7 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	}()
 
 	numLayers := len(s.layers)
-	const descWords = 8
+	const descWords = 9
 	m.layerDescs = cuda.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*descWords)
 	m.readyEpoch = cuda.AllocIn[uint64](a, "serve-mega-ready-epoch", 1)
 	m.profBuf = cuda.AllocIn[uint64](a, "serve-mega-prof-ns", serveMegaProfSlots)
@@ -171,10 +171,11 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 		hostDescs[base+1] = uint64(l.postNorm)
 		hostDescs[base+2] = uint64(l.qNorm)
 		hostDescs[base+3] = uint64(l.kNorm)
-		hostDescs[base+4] = uint64(l.qkv)
-		hostDescs[base+5] = uint64(l.o)
-		hostDescs[base+6] = uint64(l.gateUp)
-		hostDescs[base+7] = uint64(l.down)
+		hostDescs[base+4] = uint64(l.qkvBias)
+		hostDescs[base+5] = uint64(l.qkv)
+		hostDescs[base+6] = uint64(l.o)
+		hostDescs[base+7] = uint64(l.gateUp)
+		hostDescs[base+8] = uint64(l.down)
 	}
 	if err := m.layerDescs.CopyFromHost(hostDescs); err != nil {
 		return nil, fmt.Errorf("upload megakernel layer descriptors: %w", err)

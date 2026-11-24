@@ -328,11 +328,11 @@ int main() {
                 threadIdx = dim3{(unsigned)t, 0, 0};
                 if (mode == 0) {
                     ServeRoPEStore(qkv.data(), inv_freq.data(), (const int*)slots.data(), (const int*)pos.data(),
-                        nullptr, nullptr, qn, kn, eps, k_cache.data(), v_cache.data(),
+                        nullptr, nullptr, qn, kn, nullptr, eps, k_cache.data(), v_cache.data(),
                         q_heads, kv_heads, head_dim, max_seq, 0, 1);
                 } else if (slots[r] >= 0) {
                     long long base = ((long long)slots[r] * max_seq + pos[r]) * kv_dim;
-                    serve_mega_rope_kv(qkv.data() + (long long)r * qkv_dim, inv_freq.data(), qn, kn, eps,
+                    serve_mega_rope_kv(qkv.data() + (long long)r * qkv_dim, inv_freq.data(), qn, kn, nullptr, eps,
                         k_cache.data() + base, v_cache.data() + base, pos[r], q_heads, kv_heads, head_dim);
                 }
             });

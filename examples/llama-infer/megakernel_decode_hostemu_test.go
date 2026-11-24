@@ -33,7 +33,7 @@ const serveMegaEmuLaunch = `
     auto attn = bf((size_t)M * QH * HD, 0), act = bf((size_t)M * INTER, 0);
     std::vector<float> inv_freq(HD / 2, 1.0f), x((size_t)M * H, 0.0f), qkv((size_t)M * QKV, 0.0f);
     std::vector<int> tokens(M, 1), slots(M, 0), pos(M, 0), out_idx(M, 0);
-    ServeMegaLayerDesc desc{in_norm.data(), post_norm.data(), nullptr, nullptr, w_qkv.data(), w_o.data(), w_gate_up.data(), w_down.data()};
+    ServeMegaLayerDesc desc{in_norm.data(), post_norm.data(), nullptr, nullptr, nullptr, w_qkv.data(), w_o.data(), w_gate_up.data(), w_down.data()};
     const auto t0 = std::chrono::steady_clock::now();
     std::thread host([&] { %s });
     auto run = [&](auto launch) {
@@ -226,7 +226,7 @@ const serveMegaEmuRowsLaunch = `
         auto* p = &w[8 * l];
         const unsigned short* qn = qk_norm ? p[6].data() : nullptr;
         const unsigned short* kn = qk_norm ? p[7].data() : nullptr;
-        desc[l] = ServeMegaLayerDesc{p[0].data(), p[1].data(), qn, kn, p[2].data(), p[3].data(), p[4].data(), p[5].data()};
+        desc[l] = ServeMegaLayerDesc{p[0].data(), p[1].data(), qn, kn, nullptr, p[2].data(), p[3].data(), p[4].data(), p[5].data()};
     }
     const size_t cache = (size_t)SLOTS * LAYERS * MAXSEQ * KVH * HD;
     auto k_init = bf(cache, 0.5f, 70), v_init = bf(cache, 0.5f, 80);

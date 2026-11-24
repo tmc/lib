@@ -547,7 +547,7 @@ extern "C" __global__ void ServeRMSNorm(const float* SERVE_RESTRICT x, const int
 extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float* SERVE_RESTRICT inv_freq,
     const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
     const float* SERVE_RESTRICT x_scale, const float* SERVE_RESTRICT w_scale,
-    const bf16* SERVE_RESTRICT q_norm, const bf16* SERVE_RESTRICT k_norm, float eps,
+    const bf16* SERVE_RESTRICT q_norm, const bf16* SERVE_RESTRICT k_norm, const bf16* SERVE_RESTRICT qkv_bias, float eps,
     bf16* SERVE_RESTRICT k_cache, bf16* SERVE_RESTRICT v_cache,
     int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers) {
     int r = blockIdx.x;
@@ -563,10 +563,12 @@ extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float
         for (int h = wid; h < q_heads + kv_heads; h += nw) {
             float* v = row + h * head_dim;
             const bf16* nw_ptr = h < q_heads ? q_norm : k_norm;
+            const bf16* hb = qkv_bias ? qkv_bias + h * head_dim : nullptr;
             float ss = 0.0f;
             for (int d = lane; d < head_dim; d += WARP) {
                 float x = v[d];
                 if (w_scale) x *= sx * w_scale[h * head_dim + d];
+                if (hb) x += bf(hb[d]);
                 ss += x * x;
             }
             float rms = rsqrtf(warp_sum(ss) / head_dim + eps);
@@ -577,6 +579,10 @@ extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float
                 if (w_scale) {
                     a *= sx * w_scale[h * head_dim + i];
                     b *= sx * w_scale[h * head_dim + i + half];
+                }
+                if (hb) {
+                    a += bf(hb[i]);
+                    b += bf(hb[i + half]);
                 }
                 a *= rms * bf(nw_ptr[i]);
                 b *= rms * bf(nw_ptr[i + half]);
@@ -602,6 +608,11 @@ extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float
                 a *= sx * w_scale[h * head_dim + i];
                 b *= sx * w_scale[h * head_dim + i + half];
             }
+            if (qkv_bias) {
+                const bf16* hb = qkv_bias + h * head_dim;
+                a += bf(hb[i]);
+                b += bf(hb[i + half]);
+            }
             float ra = a * c - b * s, rb = b * c + a * s;
             if (h < q_heads) {
                 v[i] = ra;
@@ -614,10 +625,12 @@ extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float
         }
     } SERVE_IKET_SUB_END()
     const float* vrow = row + (q_heads + kv_heads) * head_dim;
-    const float* vw = w_scale ? w_scale + (q_heads + kv_heads) * head_dim : nullptr; SERVE_IKET_SUB_BEGIN(SERVE_IKET_ROPE_V_CACHE_STORE)
+    const float* vw = w_scale ? w_scale + (q_heads + kv_heads) * head_dim : nullptr;
+    const bf16* vbias = qkv_bias ? qkv_bias + (q_heads + kv_heads) * head_dim : nullptr; SERVE_IKET_SUB_BEGIN(SERVE_IKET_ROPE_V_CACHE_STORE)
     for (int t = threadIdx.x; t < kv_dim; t += blockDim.x) {
         float vt = vrow[t];
         if (vw) vt *= sx * vw[t];
+        if (vbias) vt += bf(vbias[t]);
         v_cache[base + t] = tobf(vt);
     } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }

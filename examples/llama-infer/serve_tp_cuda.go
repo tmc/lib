@@ -718,7 +718,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 						return err
 					}
 					if err := k(sr.k.RoPEStore).Grid(uint32(m), 1, 1).Block(256, 1, 1).
-						Launch(sr.qkv, sr.invFreq, slots, pos, noScale, noScale, l.qNorm, l.kNorm, cfg.RmsNormEps, sr.kCache, sr.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers); err != nil {
+						Launch(sr.qkv, sr.invFreq, slots, pos, noScale, noScale, l.qNorm, l.kNorm, l.qkvBias, cfg.RmsNormEps, sr.kCache, sr.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers); err != nil {
 						return err
 					}
 					if ms > 0 {

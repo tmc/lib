@@ -312,7 +312,7 @@ type serveStep struct {
 
 type serveLayer struct {
 	inNorm, postNorm                         driver.DevicePtr
-	qNorm, kNorm                             driver.DevicePtr
+	qNorm, kNorm, qkvBias                    driver.DevicePtr
 	qkv, o, gateUp, down                     driver.DevicePtr
 	qkvScale, oScale, gateUpScale, downScale driver.DevicePtr
 	// inMinW and postMinW are the smoothing floors of the two fp8
@@ -529,9 +529,29 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	default:
 		return nil, fmt.Errorf("serve step: got %d weight layers for range %s of %d", len(w.Layers), layerRange, cfg.NumHiddenLayers)
 	}
+	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
+	qkvDim := qDim + 2*kvDim
+	fp8Mode := w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8")
+	hasQKVBiases := false
 	for i, l := range srcLayers {
 		if l.QBias.Len() != 0 || l.KBias.Len() != 0 || l.VBias.Len() != 0 {
-			return nil, errors.New("serve step: projection biases are unsupported")
+			if fp8Mode || nvfp4KV {
+				return nil, errors.New("serve step: projection biases are unsupported with fp8 or nvfp4 kv")
+			}
+			for _, b := range []struct {
+				name string
+				s    WeightSlice
+				want int
+			}{
+				{"q_bias", l.QBias, qDim},
+				{"k_bias", l.KBias, kvDim},
+				{"v_bias", l.VBias, kvDim},
+			} {
+				if b.s.Len() != 0 && (b.s.Len() != b.want || b.s.DType() != WeightBF16) {
+					return nil, fmt.Errorf("serve step: layer %d: %s length %d dtype %v, want %d bfloat16", i, b.name, b.s.Len(), b.s.DType(), b.want)
+				}
+			}
+			hasQKVBiases = true
 		}
 		if cfg.QKNorm {
 			if l.QNorm.Len() != hd || l.KNorm.Len() != hd || l.QNorm.DType() != WeightBF16 || l.KNorm.DType() != WeightBF16 {
@@ -546,8 +566,6 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	prefillRows := max(snapshot.Prefill.ChunkRows, snapshot.Prefill.BurstPrefillTokens)
 	maxRows := serveStepAllocRows(snapshot)
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
-	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
-	qkvDim := qDim + 2*kvDim
 	kvLayout := cudakv.Layout{Codec: cudakv.BF16, Slots: slots, Layers: numLayers, Tokens: cfg.MaxSeqLen, Heads: cfg.NumKeyValueHeads, HeadDim: hd}
 	if err := kvLayout.Check(); err != nil {
 		return nil, fmt.Errorf("serve step: kv cache: %w", err)
@@ -650,10 +668,13 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	}
 	s.allocActivations(a)
 	var (
-		qkvW, guW           cuda.Slice[uint16]
+		qkvW, guW, qkvBias  cuda.Slice[uint16]
 		qkvFP8, oFP8, guFP8 cuda.Slice[byte]
 		downFP8, headFP8    cuda.Slice[byte]
 	)
+	if hasQKVBiases {
+		qkvBias = cuda.AllocIn[uint16](a, "serve-qkv-bias", numLayers*qkvDim)
+	}
 	// Weights uploaded adjacently are read in place; otherwise, as for
 	// tensor-parallel shards, the step copies them into its own buffers.
 	inPlace := serveProjectionsInPlace(srcLayers, qDim, kvDim, inter, h)
@@ -767,9 +788,33 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 			}
 		}
 		if !s.fp8 {
+			var qkvBiasPtr driver.DevicePtr
+			if hasQKVBiases && (l.QBias.Len() != 0 || l.KBias.Len() != 0 || l.VBias.Len() != 0) {
+				qb := qkvBias.Slice(i*qkvDim, (i+1)*qkvDim)
+				if l.QBias.Len() == 0 || l.KBias.Len() == 0 || l.VBias.Len() == 0 {
+					if err := qb.CopyFromHost(make([]uint16, qkvDim)); err != nil {
+						return nil, fmt.Errorf("serve step: layer %d: zero qkv bias: %w", i, err)
+					}
+				}
+				for _, bc := range []struct {
+					dst cuda.Slice[uint16]
+					src WeightSlice
+				}{
+					{qb.Slice(0, qDim), l.QBias},
+					{qb.Slice(qDim, qDim+kvDim), l.KBias},
+					{qb.Slice(qDim+kvDim, qkvDim), l.VBias},
+				} {
+					if bc.src.Len() != 0 {
+						if err := bc.dst.CopyDeviceToDevice(bc.src.half); err != nil {
+							return nil, fmt.Errorf("serve step: layer %d: copy qkv bias: %w", i, err)
+						}
+					}
+				}
+				qkvBiasPtr = qb.Ptr()
+			}
 			s.layers = append(s.layers, serveLayer{
 				inNorm: l.InputNorm.Ptr(), postNorm: l.PostNorm.Ptr(),
-				qNorm: l.QNorm.Ptr(), kNorm: l.KNorm.Ptr(),
+				qNorm: l.QNorm.Ptr(), kNorm: l.KNorm.Ptr(), qkvBias: qkvBiasPtr,
 				qkv: q.Ptr(), o: l.WO.Ptr(), gateUp: g.Ptr(), down: l.WDown.Ptr(),
 			})
 			continue
@@ -1997,7 +2042,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 					return s.launchNVFP4RoPEAndCommitV(k, m, slots, pos, xScale, wScale, qH, kvH, hd, i, layers)
 				}
 				return k(s.k.RoPEStore).Grid(uint32(m), 1, 1).Block(256, 1, 1).
-					Launch(s.qkv, s.invFreq, slots, pos, xScale, wScale, l.qNorm, l.kNorm, cfg.RmsNormEps, s.kCache, s.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers)
+					Launch(s.qkv, s.invFreq, slots, pos, xScale, wScale, l.qNorm, l.kNorm, l.qkvBias, cfg.RmsNormEps, s.kCache, s.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers)
 			}},
 		)
 		if ms > 0 {

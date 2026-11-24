@@ -39,7 +39,7 @@ var serveKernelEffects = map[string][]serveParamEffect{
 	"ServeQuantRowsBF16ToFP8": {{sR, true, false}, {sR, true, false}, {sR, true, false}, {}, {sRW, true, false}, {sRW, true, false}, {}, {}},
 	"ServeRMSNorm":            {{sR, true, false}, {sR, false, false}, {sR, true, false}, {sRW, true, false}, {}, {}},
 	"ServeRMSNormFP8":         {{sRW, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}, {sRW, true, false}, {sRW, true, false}, {}, {}},
-	"ServeRoPEStore":          {{sRW, true, false}, {sR, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}, {sRW, true, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}},
+	"ServeRoPEStore":          {{sRW, true, false}, {sR, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}, {sRW, true, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}},
 	"ServeScaleLogitsFP8":     {{sRW, true, false}, {sR, true, false}, {sR, true, false}, {}},
 	"ServeSwiGLU":             {{sR, true, false}, {sRW, true, false}, {}},
 	"ServeSwiGLUFP8":          {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sRW, true, false}, {sRW, true, false}, {}},

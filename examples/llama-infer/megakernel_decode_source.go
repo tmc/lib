@@ -114,6 +114,7 @@ struct ServeMegaLayerDesc {
     const mega_bf16* post_norm;
     const mega_bf16* q_norm;
     const mega_bf16* k_norm;
+    const mega_bf16* qkv_bias;
     const mega_bf16* w_qkv;
     const mega_bf16* w_o;
     const mega_bf16* w_gate_up;
@@ -602,6 +603,7 @@ __device__ __forceinline__ void serve_mega_rope_kv(
     const float* __restrict__ inv_freq,
     const mega_bf16* __restrict__ q_norm,
     const mega_bf16* __restrict__ k_norm,
+    const mega_bf16* __restrict__ qkv_bias,
     float eps,
     mega_bf16* __restrict__ k_cache_row,
     mega_bf16* __restrict__ v_cache_row,
@@ -619,17 +621,27 @@ __device__ __forceinline__ void serve_mega_rope_kv(
         for (int head = wid; head < q_heads + kv_heads; head += nw) {
             float* v = row + head * head_dim;
             const mega_bf16* nw_ptr = (head < q_heads) ? q_norm : k_norm;
+            const mega_bf16* hb = qkv_bias != nullptr ? qkv_bias + head * head_dim : nullptr;
             float ss = 0.0f;
             for (int d = lane; d < head_dim; d += MEGA_WARP) {
                 float x = v[d];
+                if (hb != nullptr) {
+                    x += mega_bf(hb[d]);
+                }
                 ss += x * x;
             }
             float rms = rsqrtf(mega_warp_sum(ss) / (float)head_dim + eps);
             for (int i = lane; i < half; i += MEGA_WARP) {
                 float s_val, c_val;
                 sincosf((float)p * inv_freq[i], &s_val, &c_val);
-                float a = v[i] * rms * mega_bf(nw_ptr[i]);
-                float b = v[i + half] * rms * mega_bf(nw_ptr[i + half]);
+                float a = v[i];
+                float b = v[i + half];
+                if (hb != nullptr) {
+                    a += mega_bf(hb[i]);
+                    b += mega_bf(hb[i + half]);
+                }
+                a *= rms * mega_bf(nw_ptr[i]);
+                b *= rms * mega_bf(nw_ptr[i + half]);
                 float ra = a * c_val - b * s_val;
                 float rb = b * c_val + a * s_val;
                 if (head < q_heads) {
@@ -652,6 +664,11 @@ __device__ __forceinline__ void serve_mega_rope_kv(
             float* v = row + head * head_dim;
             float a = v[i];
             float b = v[i + half];
+            if (qkv_bias != nullptr) {
+                const mega_bf16* hb = qkv_bias + head * head_dim;
+                a += mega_bf(hb[i]);
+                b += mega_bf(hb[i + half]);
+            }
             float ra = a * c_val - b * s_val;
             float rb = b * c_val + a * s_val;
             if (head < q_heads) {
@@ -665,8 +682,13 @@ __device__ __forceinline__ void serve_mega_rope_kv(
         }
     }
     const float* vrow = row + (q_heads + kv_heads) * head_dim;
+    const mega_bf16* vbias = qkv_bias != nullptr ? qkv_bias + (q_heads + kv_heads) * head_dim : nullptr;
     for (int t = threadIdx.x; t < kv_dim; t += blockDim.x) {
-        v_cache_row[t] = mega_tobf(vrow[t]);
+        float vv = vrow[t];
+        if (vbias != nullptr) {
+            vv += mega_bf(vbias[t]);
+        }
+        v_cache_row[t] = mega_tobf(vv);
     }
 }
 
@@ -764,7 +786,7 @@ __device__ __forceinline__ void serve_mega_run_layers(
                 int p = pos[r];
                 float* row = qkv_buf + (long long)r * qkv_dim;
                 long long base = (((long long)slot * layers + layer) * max_seq + p) * kv_dim;
-                serve_mega_rope_kv(row, inv_freq, desc.q_norm, desc.k_norm, eps, k_cache + base, v_cache + base, p, q_heads, kv_heads, head_dim);
+                serve_mega_rope_kv(row, inv_freq, desc.q_norm, desc.k_norm, desc.qkv_bias, eps, k_cache + base, v_cache + base, p, q_heads, kv_heads, head_dim);
             }
         }
         if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 4, &t_cursor)) return;
@@ -1492,7 +1514,6 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
     const int kv_dim = kv_heads * head_dim;
     const int qkv_dim = q_dim + 2 * kv_dim;
     const int group = q_heads / kv_heads;
-    const int half = head_dim / 2;
 
     unsigned long long t_cursor = 0ULL;
     if (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u) {
@@ -1527,30 +1548,7 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
                 int p = pos[r];
                 float* row = qkv_buf + (long long)r * qkv_dim;
                 long long base = (((long long)slot * layers + layer) * max_seq + p) * kv_dim;
-                int pairs = (q_heads + kv_heads) * half;
-                for (int t = threadIdx.x; t < pairs; t += blockDim.x) {
-                    int head = t / half;
-                    int i = t % half;
-                    float s_val, c_val;
-                    sincosf((float)p * inv_freq[i], &s_val, &c_val);
-                    float* v = row + head * head_dim;
-                    float a = v[i];
-                    float b = v[i + half];
-                    float ra = a * c_val - b * s_val;
-                    float rb = b * c_val + a * s_val;
-                    if (head < q_heads) {
-                        v[i] = ra;
-                        v[i + half] = rb;
-                    } else {
-                        int kh = head - q_heads;
-                        k_cache[base + kh * head_dim + i] = mega_tobf(ra);
-                        k_cache[base + kh * head_dim + i + half] = mega_tobf(rb);
-                    }
-                }
-                const float* vrow = row + (q_heads + kv_heads) * head_dim;
-                for (int t = threadIdx.x; t < kv_dim; t += blockDim.x) {
-                    v_cache[base + t] = mega_tobf(vrow[t]);
-                }
+                serve_mega_rope_kv(row, inv_freq, desc.q_norm, desc.k_norm, desc.qkv_bias, eps, k_cache + base, v_cache + base, p, q_heads, kv_heads, head_dim);
             }
         }
         if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, prof_ns, 4, &t_cursor)) return;
