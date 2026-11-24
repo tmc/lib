@@ -103,6 +103,9 @@ type captureRecordPayload struct {
 	Index                uint32            `json:"index"`
 	ToggleFailures       uint32            `json:"toggle_failures"`
 	FlushNanos           uint64            `json:"flush_nanos"`
+	TriggerPID           uint64            `json:"trigger_pid"`
+	TriggerTimestamp     uint64            `json:"trigger_timestamp"`
+	Global               bool              `json:"global"`
 	Dropped              uint64            `json:"dropped"`
 	// The finalized record carries the breakdown of what the producer lost.
 	// Dropped above is their sum, and a sum cannot be acted on: the mechanisms
@@ -196,6 +199,9 @@ type observeOptions struct {
 	// selection is the --processes choice of which child generations are
 	// part of the capture. The zero value selects them all.
 	selection processSelection
+	// globalRange is true when --capture-range=cudaProfilerApi:global ran.
+	globalRange  bool
+	globalPhases []globalRangeControllerPhase
 }
 
 func (o observeOptions) producerIdentity() producerIdentity {
@@ -399,6 +405,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	var selectedActivities []captureActivity
 	var selectedAPIs []captureAPI
 	var selectedPhaseEdges []capturePhaseEdge
+	var globalEdges []globalPhaseEdge
 	var workerProducers []contributingProducer
 	var workerActivities []captureActivity
 	var workerAPIs []captureAPI
@@ -472,6 +479,14 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 						workerProducers = append(workerProducers, contributingProducer{process: f.h.Process, revision: state.agentRevision, records: records.Records})
 						workerActivities = append(workerActivities, activities...)
 						workerAPIs = append(workerAPIs, apis...)
+						if len(metrics.globalPhaseEdges) > 0 {
+							unified := capabilityClocksUnified(state.capabilityData)
+							for _, ge := range metrics.globalPhaseEdges {
+								ge.Process = f.h.Process
+								ge.ClocksUnified = unified
+								globalEdges = append(globalEdges, ge)
+							}
+						}
 						workerDuration += metrics.duration
 						workerCopyBytes += metrics.copyBytes
 						workerExternal += metrics.external
@@ -610,6 +625,14 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		selected, selectedState, selectedMetrics, selectedRecords = f, state, metrics, records
 		selectedActivities, selectedAPIs = activities, apis
 		selectedPhaseEdges = selectedMetrics.phaseEdges
+		if len(selectedMetrics.globalPhaseEdges) > 0 {
+			unified := capabilityClocksUnified(selectedState.capabilityData)
+			for _, ge := range selectedMetrics.globalPhaseEdges {
+				ge.Process = f.h.Process
+				ge.ClocksUnified = unified
+				globalEdges = append(globalEdges, ge)
+			}
+		}
 	}
 	// Under cuda-injection a target that never initialized CUDA never loaded
 	// the agent, so it has no generation to say so. Its children's are the
@@ -731,7 +754,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 				result.FinalizeTrigger = targetObservedState.finalizeTrigger
 			}
 			result.Capability = stampProducerScope(stampProducer(targetObservedState.capabilityData, opts.producerIdentity()), targetObservedState.agentRevision, workerProducers)
-			result.NativeKnobMismatch = checkNativeKnobs(result.NativeKnobs, targetObservedState.capabilityData)
+			result.NativeKnobMismatch = checkCaptureNativeKnobs(result.NativeKnobs, targetObservedState.capabilityData)
 			result.DiagnosticKnobs = diagnosticKnobs(targetObservedState.capabilityData)
 			result.Diagnostic = len(result.DiagnosticKnobs) > 0
 			result.NVTX = checkNVTXInjection(result.NVTX, targetObservedState.capabilityData)
@@ -741,6 +764,11 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 				return result
 			}
 			result = mergeWorkers(result)
+			if opts.globalRange || hasGlobalCaptureRange(targetObservedState.capabilityData) || len(globalEdges) > 0 {
+				var canonicalEdges []capturePhaseEdge
+				result.GlobalRange, canonicalEdges = buildGlobalRangeSummary(globalEdges, opts.globalPhases)
+				result.PhaseReceipt = buildCapturePhaseReceipt(result, canonicalEdges, true)
+			}
 			if result.ActivityRecords > 0 {
 				result.Outcome, result.CaptureSuccess = captureOutcomeCollected, true
 			} else {
@@ -818,11 +846,21 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	// activity records above it may have come from several processes, each with
 	// its own agent. Say so when they are not the same producer.
 	result.Capability = stampProducerScope(result.Capability, selectedState.agentRevision, workerProducers)
-	result.NativeKnobMismatch = checkNativeKnobs(result.NativeKnobs, selectedState.capabilityData)
+	result.NativeKnobMismatch = checkCaptureNativeKnobs(result.NativeKnobs, selectedState.capabilityData)
 	result.DiagnosticKnobs = diagnosticKnobs(selectedState.capabilityData)
 	result.Diagnostic = len(result.DiagnosticKnobs) > 0
 	result.NVTX = checkNVTXInjection(result.NVTX, selectedState.capabilityData)
-	result.PhaseReceipt = buildPhaseReceipt(result, selectedPhaseEdges)
+	if opts.globalRange || hasGlobalCaptureRange(selectedState.capabilityData) || len(globalEdges) > 0 {
+		var canonicalEdges []capturePhaseEdge
+		result.GlobalRange, canonicalEdges = buildGlobalRangeSummary(globalEdges, opts.globalPhases)
+		if len(canonicalEdges) > 0 {
+			result.PhaseReceipt = buildCapturePhaseReceipt(result, canonicalEdges, true)
+		} else {
+			result.PhaseReceipt = buildCapturePhaseReceipt(result, selectedPhaseEdges, true)
+		}
+	} else {
+		result.PhaseReceipt = buildPhaseReceipt(result, selectedPhaseEdges)
+	}
 	if err := checkAgentPair(opts.producerIdentity(), nil, selectedState.agentRevision); err != nil {
 		result.Outcome = captureOutcomeInjection
 		result.CaptureError = err.Error()
@@ -1109,10 +1147,20 @@ func (s journalState) ranNoCUDA(records wire.Stats) bool {
 	}.Proven()
 }
 
+type globalPhaseEdge struct {
+	Edge             capturePhaseEdge
+	Process          uint64
+	TriggerPID       uint64
+	TriggerTimestamp uint64
+	Global           bool
+	ClocksUnified    bool
+}
+
 type journalMetrics struct {
 	duration, copyBytes, external, hostSamples uint64
 	loss                                       captureLoss
 	phaseEdges                                 []capturePhaseEdge
+	globalPhaseEdges                           []globalPhaseEdge
 	modules                                    []captureModule
 	moduleJoin                                 *captureModuleJoin
 	pcSamples                                  []capturePCSample
@@ -1524,7 +1572,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				continue
 			}
 			if payload.Subtype == "capture_range" {
-				metrics.phaseEdges = append(metrics.phaseEdges, capturePhaseEdge{
+				edge := capturePhaseEdge{
 					Sequence:       record.Sequence,
 					Timestamp:      record.Timestamp,
 					Edge:           payload.Edge,
@@ -1532,7 +1580,17 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 					Index:          payload.Index,
 					ToggleFailures: payload.ToggleFailures,
 					FlushNanos:     payload.FlushNanos,
-				})
+				}
+				metrics.phaseEdges = append(metrics.phaseEdges, edge)
+				if payload.Global || payload.TriggerPID != 0 {
+					metrics.globalPhaseEdges = append(metrics.globalPhaseEdges, globalPhaseEdge{
+						Edge:             edge,
+						Process:          uint64(targetPID),
+						TriggerPID:       payload.TriggerPID,
+						TriggerTimestamp: payload.TriggerTimestamp,
+						Global:           payload.Global,
+					})
+				}
 				continue
 			}
 			// device_active is the producer saying CUPTI asked it for a
@@ -1978,4 +2036,265 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 		return recovered.Stats, state, metrics, activities, apis, workerList, errJournalNotFinalized
 	}
 	return recovered.Stats, state, metrics, activities, apis, workerList, nil
+}
+
+func checkCaptureNativeKnobs(receipt map[string]nativeKnobValue, capability json.RawMessage) []string {
+	if v, ok := receipt["CUDAPROF_CAPTURE_RANGE"]; ok && v.Set && v.Value == captureRangeProfilerAPIGlobal {
+		copied := make(map[string]nativeKnobValue, len(receipt))
+		for k, val := range receipt {
+			copied[k] = val
+		}
+		v.Value = captureRangeProfilerAPI
+		copied["CUDAPROF_CAPTURE_RANGE"] = v
+		return checkNativeKnobs(copied, capability)
+	}
+	return checkNativeKnobs(receipt, capability)
+}
+
+func hasGlobalCaptureRange(capability json.RawMessage) bool {
+	if len(capability) == 0 {
+		return false
+	}
+	var c struct {
+		CaptureRange string `json:"capture_range"`
+	}
+	return json.Unmarshal(capability, &c) == nil && c.CaptureRange == captureRangeProfilerAPIGlobal
+}
+
+func capabilityClocksUnified(capability json.RawMessage) bool {
+	if len(capability) == 0 {
+		return false
+	}
+	var c struct {
+		ClocksUnified bool `json:"clocks_unified"`
+	}
+	return json.Unmarshal(capability, &c) == nil && c.ClocksUnified
+}
+
+func buildCapturePhaseReceipt(result captureResult, edges []capturePhaseEdge, global bool) *capturePhaseReceipt {
+	if !global || len(result.Capability) == 0 {
+		return buildPhaseReceipt(result, edges)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(result.Capability, &raw); err == nil {
+		if cr, _ := raw["capture_range"].(string); cr == captureRangeProfilerAPIGlobal {
+			raw["capture_range"] = captureRangeProfilerAPI
+			if normalized, err := json.Marshal(raw); err == nil {
+				result.Capability = normalized
+			}
+		}
+	}
+	return buildPhaseReceipt(result, edges)
+}
+
+func buildGlobalRangeSummary(edges []globalPhaseEdge, controllerPhases []globalRangeControllerPhase) (*captureGlobalRange, []capturePhaseEdge) {
+	if len(edges) == 0 && len(controllerPhases) == 0 {
+		return &captureGlobalRange{
+			Mode:         captureRangeProfilerAPIGlobal,
+			ClockAligned: false,
+			Reason:       "no global capture-range phases recorded",
+		}, nil
+	}
+	type phaseAccum struct {
+		phase        captureGlobalPhase
+		participants map[uint64]*captureGlobalPhaseParticipant
+		openMin      uint64
+		openMax      uint64
+		closeMin     uint64
+		closeMax     uint64
+		toggleFails  uint32
+	}
+	byIndex := make(map[uint32]*phaseAccum)
+	getPhase := func(idx uint32) *phaseAccum {
+		if p := byIndex[idx]; p != nil {
+			return p
+		}
+		p := &phaseAccum{
+			phase:        captureGlobalPhase{Index: idx},
+			participants: make(map[uint64]*captureGlobalPhaseParticipant),
+		}
+		byIndex[idx] = p
+		return p
+	}
+	for _, cp := range controllerPhases {
+		p := getPhase(cp.Index)
+		p.phase.OpenerPID = cp.OpenerPID
+		p.phase.CloserPID = cp.CloserPID
+		p.phase.OpenAPI = cp.OpenAPI
+		p.phase.CloseAPI = cp.CloseAPI
+		p.phase.OpenTimestamp = cp.OpenTimestamp
+		p.phase.CloseTimestamp = cp.CloseTimestamp
+	}
+	for _, ge := range edges {
+		if ge.Edge.Edge != "start" && ge.Edge.Edge != "stop" {
+			continue
+		}
+		p := getPhase(ge.Edge.Index)
+		part := p.participants[ge.Process]
+		if part == nil {
+			part = &captureGlobalPhaseParticipant{
+				Process:       ge.Process,
+				ClocksUnified: ge.ClocksUnified,
+			}
+			p.participants[ge.Process] = part
+		} else {
+			part.ClocksUnified = part.ClocksUnified && ge.ClocksUnified
+		}
+		part.ToggleFailures += ge.Edge.ToggleFailures
+		p.toggleFails += ge.Edge.ToggleFailures
+		switch ge.Edge.Edge {
+		case "start":
+			if part.OpenTimestamp == 0 || (ge.Edge.Timestamp != 0 && ge.Edge.Timestamp < part.OpenTimestamp) {
+				part.OpenTimestamp = ge.Edge.Timestamp
+			}
+			if ge.Edge.Timestamp != 0 {
+				if p.openMin == 0 || ge.Edge.Timestamp < p.openMin {
+					p.openMin = ge.Edge.Timestamp
+				}
+				if ge.Edge.Timestamp > p.openMax {
+					p.openMax = ge.Edge.Timestamp
+				}
+			}
+			if p.phase.OpenerPID == 0 && ge.TriggerPID != 0 {
+				p.phase.OpenerPID = ge.TriggerPID
+			}
+			if p.phase.OpenAPI == "" {
+				p.phase.OpenAPI = ge.Edge.API
+			}
+			if p.phase.OpenTimestamp == 0 {
+				if ge.TriggerTimestamp != 0 {
+					p.phase.OpenTimestamp = ge.TriggerTimestamp
+				} else if ge.TriggerPID != 0 && ge.Process == ge.TriggerPID {
+					p.phase.OpenTimestamp = ge.Edge.Timestamp
+				}
+			}
+		case "stop":
+			if ge.Edge.Timestamp > part.CloseTimestamp {
+				part.CloseTimestamp = ge.Edge.Timestamp
+			}
+			if ge.Edge.Timestamp != 0 {
+				if p.closeMin == 0 || ge.Edge.Timestamp < p.closeMin {
+					p.closeMin = ge.Edge.Timestamp
+				}
+				if ge.Edge.Timestamp > p.closeMax {
+					p.closeMax = ge.Edge.Timestamp
+				}
+			}
+			if p.phase.CloserPID == 0 && ge.TriggerPID != 0 {
+				p.phase.CloserPID = ge.TriggerPID
+			}
+			if p.phase.CloseAPI == "" {
+				p.phase.CloseAPI = ge.Edge.API
+			}
+			if p.phase.CloseTimestamp == 0 {
+				if ge.TriggerTimestamp != 0 {
+					p.phase.CloseTimestamp = ge.TriggerTimestamp
+				} else if ge.TriggerPID != 0 && ge.Process == ge.TriggerPID {
+					p.phase.CloseTimestamp = ge.Edge.Timestamp
+				}
+			}
+		}
+	}
+
+	indices := make([]uint32, 0, len(byIndex))
+	for idx := range byIndex {
+		indices = append(indices, idx)
+	}
+	sort.Slice(indices, func(i, j int) bool { return indices[i] < indices[j] })
+
+	summary := &captureGlobalRange{
+		Mode:         captureRangeProfilerAPIGlobal,
+		ClockAligned: len(indices) > 0,
+		Phases:       make([]captureGlobalPhase, 0, len(indices)),
+	}
+	var canonical []capturePhaseEdge
+	var seq uint64
+	for _, idx := range indices {
+		p := byIndex[idx]
+		if p.phase.OpenTimestamp == 0 {
+			p.phase.OpenTimestamp = p.openMin
+		}
+		if p.phase.CloseTimestamp == 0 {
+			p.phase.CloseTimestamp = p.closeMax
+		}
+		if p.phase.OpenTimestamp > 0 && p.phase.CloseTimestamp > p.phase.OpenTimestamp {
+			p.phase.DurationNanos = p.phase.CloseTimestamp - p.phase.OpenTimestamp
+		}
+		if p.openMax > p.openMin {
+			p.phase.MaxOpenSkewNanos = p.openMax - p.openMin
+		}
+		if p.closeMax > p.closeMin {
+			p.phase.MaxCloseSkewNanos = p.closeMax - p.closeMin
+		}
+		parts := make([]captureGlobalPhaseParticipant, 0, len(p.participants))
+		for _, part := range p.participants {
+			parts = append(parts, *part)
+		}
+		sort.Slice(parts, func(i, j int) bool { return parts[i].Process < parts[j].Process })
+		p.phase.Participants = parts
+
+		aligned := true
+		var alignReason string
+		if p.phase.OpenTimestamp == 0 || p.phase.CloseTimestamp == 0 || p.phase.CloseTimestamp <= p.phase.OpenTimestamp {
+			aligned = false
+			alignReason = "unclosed or invalid phase timestamps"
+		} else if len(parts) == 0 {
+			aligned = false
+			alignReason = "no participating processes recorded phase edges"
+		} else {
+			for _, part := range parts {
+				if !part.ClocksUnified {
+					aligned = false
+					alignReason = fmt.Sprintf("process %d clocks_unified is false", part.Process)
+					break
+				}
+				if part.OpenTimestamp == 0 || part.CloseTimestamp == 0 || part.CloseTimestamp <= part.OpenTimestamp {
+					aligned = false
+					alignReason = fmt.Sprintf("process %d has incomplete phase boundaries", part.Process)
+					break
+				}
+			}
+		}
+		p.phase.ClockAligned = aligned
+		p.phase.ClockAlignReason = alignReason
+		if !aligned {
+			summary.ClockAligned = false
+			if summary.Reason == "" {
+				summary.Reason = alignReason
+			}
+		}
+		summary.Phases = append(summary.Phases, p.phase)
+
+		openAPI := p.phase.OpenAPI
+		if openAPI == "" {
+			openAPI = "cudaProfilerStart"
+		}
+		closeAPI := p.phase.CloseAPI
+		if closeAPI == "" {
+			closeAPI = "cudaProfilerStop"
+		}
+		if p.phase.OpenTimestamp != 0 {
+			seq++
+			canonical = append(canonical, capturePhaseEdge{
+				Sequence:       seq,
+				Timestamp:      p.phase.OpenTimestamp,
+				Edge:           "start",
+				API:            openAPI,
+				Index:          p.phase.Index,
+				ToggleFailures: p.toggleFails,
+			})
+		}
+		if p.phase.CloseTimestamp != 0 {
+			seq++
+			canonical = append(canonical, capturePhaseEdge{
+				Sequence:       seq,
+				Timestamp:      p.phase.CloseTimestamp,
+				Edge:           "stop",
+				API:            closeAPI,
+				Index:          p.phase.Index,
+				ToggleFailures: p.toggleFails,
+			})
+		}
+	}
+	return summary, canonical
 }

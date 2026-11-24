@@ -261,6 +261,7 @@ static int output_is_socket;
 static _Atomic int output_failed;
 static uint64_t output_timeout_ns = 1000000000ull;
 static char worker_dir[PATH_MAX];
+static char transport_dir[PATH_MAX];
 static unsigned char session_id[16];
 static uint64_t generation;
 static uint64_t sequence = 1;
@@ -482,7 +483,20 @@ static pfn_get_result_string fn_get_result_string;
 #define RANGE_NONE 0
 #define RANGE_GATED 1
 #define RANGE_UNAVAILABLE 2
+#define RANGE_GATED_GLOBAL 3
 static int range_gated;
+static inline int is_range_gated(void) {
+	return range_gated == RANGE_GATED || range_gated == RANGE_GATED_GLOBAL;
+}
+#define RANGE_CONTROL_POLL_NANOS 5000000L
+#define RANGE_TRIGGER_WAIT_NANOS 1000000L
+#define RANGE_TRIGGER_WAIT_STEPS 50
+static char range_control_path[PATH_MAX];
+static int range_control_armed;
+static pthread_t range_controller;
+static pthread_mutex_t range_control_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t range_control_epoch;
+static atomic_uint range_trigger_seq;
 static atomic_int collecting;
 static atomic_uint range_opens;
 /* range_kinds_enabled is set once a range's start edge has enabled the
@@ -5692,6 +5706,8 @@ static void cudaprof_after_fork_child(void) {
 	/* The rendezvous names the parent's pid, and its thread stayed there. */
 	if (exit_rendezvous >= 0) { (void)close(exit_rendezvous); exit_rendezvous = -1; }
 	worker_dir[0] = '\0';
+	transport_dir[0] = '\0';
+	range_control_armed = 0;
 }
 
 /* set_activity_collection turns every kind this agent owns on or off in one
@@ -5743,6 +5759,14 @@ static void write_range_edge(const char *edge, const char *api, unsigned index, 
 	int n = snprintf(payload, sizeof(payload),
 		"{\"kind\":\"activity\",\"subtype\":\"capture_range\",\"edge\":\"%s\",\"api\":\"%s\",\"index\":%u,\"toggle_failures\":%d,\"flush_nanos\":%llu}",
 		edge, api, index, failures, (unsigned long long)flush_ns);
+	if (n > 0 && (size_t)n < sizeof(payload)) (void)write_record(KIND_ACTIVITY, ts, payload, (size_t)n);
+}
+
+static void write_range_edge_global(const char *edge, const char *api, unsigned index, int failures, uint64_t ts, uint64_t flush_ns, uint64_t trigger_pid, uint64_t trigger_ts) {
+	char payload[MAX_PAYLOAD];
+	int n = snprintf(payload, sizeof(payload),
+		"{\"kind\":\"activity\",\"subtype\":\"capture_range\",\"edge\":\"%s\",\"api\":\"%s\",\"index\":%u,\"toggle_failures\":%d,\"flush_nanos\":%llu,\"trigger_pid\":%llu,\"trigger_timestamp\":%llu,\"global\":true}",
+		edge, api, index, failures, (unsigned long long)flush_ns, (unsigned long long)trigger_pid, (unsigned long long)trigger_ts);
 	if (n > 0 && (size_t)n < sizeof(payload)) (void)write_record(KIND_ACTIVITY, ts, payload, (size_t)n);
 }
 
@@ -6386,7 +6410,7 @@ static void pcsampling_try_begin(CUcontext ctx, int defer_on_zero) {
 	   A later range re-enables the kinds with sampling on; whether CUPTI
 	   accepts that is unmeasured, and a refusal is counted in the edge's
 	   toggle_failures. */
-	if (range_gated == RANGE_GATED && !atomic_load(&range_kinds_enabled)) return;
+	if (is_range_gated() && !atomic_load(&range_kinds_enabled)) return;
 	pthread_mutex_lock(&pcsampling_init_mu);
 	if (pcsampling_running || pcsampling_context != NULL) {
 		if (ctx != pcsampling_context) record_cupti_failure("pc sampling covers the first context only", CUPTI_ERROR_NOT_SUPPORTED);
@@ -7157,6 +7181,126 @@ static void format_api_callbacks(char *buf, size_t size) {
 
 #include "cupti_metrics.h"
 
+/* Global capture-range coordination (--capture-range=cudaProfilerApi:global).
+   When any selected process calls cudaProfilerStart / cuProfilerStart (or Stop),
+   it writes a trigger file into the shared transport directory. The controller
+   broadcasts the open/close transition through range.control, and every live
+   agent polls that file (just like finalize.request) to toggle CUPTI activity
+   collection and emit a capture_range edge carrying the opener/closer PID. */
+static void write_global_range_trigger(int start, const char *api, uint64_t ts) {
+	if (transport_dir[0] == '\0') return;
+	unsigned seq = atomic_fetch_add(&range_trigger_seq, 1) + 1;
+	char tmp[PATH_MAX], dst[PATH_MAX];
+	if (snprintf(dst, sizeof(dst), "%s/range-trigger-%" PRIu64 "-%" PRIu64 "-%u.json",
+		transport_dir, self_pid, generation, seq) >= (int)sizeof(dst)) return;
+	if (snprintf(tmp, sizeof(tmp), "%s.tmp", dst) >= (int)sizeof(tmp)) return;
+	char buf[512];
+	int n = snprintf(buf, sizeof(buf),
+		"{\"action\":\"%s\",\"api\":\"%s\",\"pid\":%" PRIu64 ",\"generation\":%" PRIu64 ",\"seq\":%u,\"timestamp\":%" PRIu64 "}\n",
+		start ? "start" : "stop", api, self_pid, generation, seq, ts);
+	if (n <= 0 || (size_t)n >= sizeof(buf)) return;
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0) return;
+	size_t off = 0;
+	int ok = 1;
+	while (off < (size_t)n) {
+		ssize_t w = write(fd, buf + off, (size_t)n - off);
+		if (w < 0) {
+			if (errno == EINTR) continue;
+			ok = 0;
+			break;
+		}
+		off += (size_t)w;
+	}
+	if (close(fd) != 0) ok = 0;
+	if (!ok || rename(tmp, dst) != 0) (void)unlink(tmp);
+}
+
+static int poll_global_range_control(void) {
+	if (!range_control_armed || range_control_path[0] == '\0') return 0;
+	if (!atomic_load(&journal_ready) || atomic_load(&shutdown_started)) return 0;
+	pthread_mutex_lock(&range_control_mu);
+	int fd = open(range_control_path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		pthread_mutex_unlock(&range_control_mu);
+		return 0;
+	}
+	char buf[512];
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	(void)close(fd);
+	if (n <= 0) {
+		pthread_mutex_unlock(&range_control_mu);
+		return 0;
+	}
+	buf[n] = '\0';
+	uint64_t epoch = 0, trigger_pid = 0, trigger_ts = 0;
+	unsigned index = 0;
+	int open_state = -1;
+	char api[64] = "";
+	char *saveptr = NULL;
+	for (char *line = strtok_r(buf, "\n", &saveptr); line != NULL; line = strtok_r(NULL, "\n", &saveptr)) {
+		if (strncmp(line, "epoch=", 6) == 0) epoch = strtoull(line + 6, NULL, 10);
+		else if (strncmp(line, "state=", 6) == 0) {
+			if (strcmp(line + 6, "open") == 0) open_state = 1;
+			else if (strcmp(line + 6, "closed") == 0) open_state = 0;
+		} else if (strncmp(line, "index=", 6) == 0) index = (unsigned)strtoul(line + 6, NULL, 10);
+		else if (strncmp(line, "pid=", 4) == 0) trigger_pid = strtoull(line + 4, NULL, 10);
+		else if (strncmp(line, "ts=", 3) == 0) trigger_ts = strtoull(line + 3, NULL, 10);
+		else if (strncmp(line, "api=", 4) == 0) {
+			size_t alen = strlen(line + 4);
+			if (alen >= sizeof(api)) alen = sizeof(api) - 1;
+			memcpy(api, line + 4, alen);
+			api[alen] = '\0';
+		}
+	}
+	if (epoch == 0 || epoch <= range_control_epoch || open_state < 0) {
+		pthread_mutex_unlock(&range_control_mu);
+		return 0;
+	}
+	if (api[0] == '\0') {
+		const char *fallback = open_state ? "cudaProfilerStart" : "cudaProfilerStop";
+		memcpy(api, fallback, strlen(fallback) + 1);
+	}
+	atomic_fetch_add(&callback_active, 1);
+	if (!atomic_load(&shutdown_started)) {
+		int expected = open_state ? 0 : 1;
+		if (atomic_compare_exchange_strong(&collecting, &expected, open_state)) {
+			uint64_t ts = open_state ? 0 : now_ns();
+			uint64_t flush_ns = 0;
+			if (!open_state && hw_trace_requested) {
+				uint64_t t0 = now_ns();
+				hw_trace_drain_before_forced_flush();
+				flush_ns += now_ns() - t0;
+			}
+			int failures = set_activity_collection(open_state);
+			if (open_state) atomic_store(&range_kinds_enabled, 1);
+			if (!open_state) {
+				uint64_t t0 = now_ns();
+				(void)flush_all(0);
+				flush_ns += now_ns() - t0;
+			} else {
+				ts = now_ns();
+			}
+			write_range_edge_global(open_state ? "start" : "stop", api, index, failures, ts, flush_ns, trigger_pid, trigger_ts);
+		}
+		range_control_epoch = epoch;
+	}
+	atomic_fetch_sub(&callback_active, 1);
+	pthread_mutex_unlock(&range_control_mu);
+	return 1;
+}
+
+static void *range_control_worker(void *arg) {
+	(void)arg;
+	for (;;) {
+		struct timespec ts = {0, RANGE_CONTROL_POLL_NANOS};
+		nanosleep(&ts, NULL);
+		if (atomic_load(&finalize_started) || atomic_load(&shutdown_started)) return NULL;
+		if (!atomic_load(&journal_ready)) continue;
+		(void)poll_global_range_control();
+	}
+}
+
 static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
 	(void)userdata;
 	if (atomic_load(&shutdown_started)) return;
@@ -7396,6 +7540,16 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 			unsigned opens = atomic_load(&range_opens);
 			write_range_edge(start ? "redundant_start" : "redundant_stop", api, start && opens > 0 ? opens - 1 : opens, 0, now_ns(), 0);
 		}
+	} else if (range_gated == RANGE_GATED_GLOBAL) {
+		uint64_t ts = now_ns();
+		write_global_range_trigger(start, api, ts);
+		for (int step = 0; step < RANGE_TRIGGER_WAIT_STEPS; step++) {
+			if (atomic_load(&shutdown_started)) break;
+			(void)poll_global_range_control();
+			if (atomic_load(&collecting) == start) break;
+			struct timespec wait_ts = {0, RANGE_TRIGGER_WAIT_NANOS};
+			nanosleep(&wait_ts, NULL);
+		}
 	}
 	/* Every stop finalizes in this mode, including one the gate called
 	   redundant: the target asked to stop collecting, and the mode says that
@@ -7450,6 +7604,9 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 		}
 		output_is_socket = 1;
 	} else {
+		if (strlen(dir) < sizeof(transport_dir)) {
+			memcpy(transport_dir, dir, strlen(dir) + 1);
+		}
 		if (snprintf(worker_dir, sizeof(worker_dir), "%s/process-%" PRIu64 "-%" PRIu64, dir, self_pid, generation) >= (int)sizeof(worker_dir)) return;
 		if (mkdir(worker_dir, 0700) != 0 && errno != EEXIST) { worker_dir[0] = '\0'; return; }
 		if (snprintf(path, sizeof(path), "%s/capture.journal", worker_dir) >= (int)sizeof(path)) return;
@@ -7833,7 +7990,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	const char *range_env = getenv("CUDAPROF_CAPTURE_RANGE");
 	const char *graph_env = getenv("CUDAPROF_GRAPH_LIFECYCLE");
 	graph_lifecycle_requested = graph_env != NULL && strcmp(graph_env,"1") == 0;
-	int range_requested = range_env != NULL && strcmp(range_env, "cudaProfilerApi") == 0;
+	int range_global_requested = range_env != NULL && strcmp(range_env, "cudaProfilerApi:global") == 0;
+	int range_requested = range_global_requested || (range_env != NULL && strcmp(range_env, "cudaProfilerApi") == 0);
 	const char *finalize_env = getenv("CUDAPROF_FINALIZE");
 	int stop_requested = finalize_env != NULL && strcmp(finalize_env, "profiler-stop") == 0;
 	int exit_group_requested = finalize_env != NULL && strcmp(finalize_env, "exit-group") == 0;
@@ -8206,16 +8364,34 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			   unarmable Start costs it nothing. The two requests are therefore
 			   answered separately, and each says in the capability record
 			   whether it was met. */
-			if (range_requested) range_gated = opens_armed > 0 && closes_armed > 0 ? RANGE_GATED : RANGE_UNAVAILABLE;
+			if (range_requested) {
+				if (opens_armed > 0 && closes_armed > 0) {
+					if (range_global_requested) {
+						if (transport_dir[0] != '\0' &&
+							snprintf(range_control_path, sizeof(range_control_path), "%s/range.control", transport_dir) < (int)sizeof(range_control_path) &&
+							pthread_create(&range_controller, NULL, range_control_worker, NULL) == 0) {
+							(void)pthread_detach(range_controller);
+							range_control_armed = 1;
+							range_gated = RANGE_GATED_GLOBAL;
+						} else {
+							range_gated = RANGE_UNAVAILABLE;
+						}
+					} else {
+						range_gated = RANGE_GATED;
+					}
+				} else {
+					range_gated = RANGE_UNAVAILABLE;
+				}
+			}
 			if (stop_requested) finalize_mode = closes_armed > 0 ? FINALIZE_PROFILER_STOP : FINALIZE_UNAVAILABLE;
-			if (range_gated == RANGE_GATED) (void)set_activity_collection(0);
+			if (is_range_gated()) (void)set_activity_collection(0);
 			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested && !args_enabled && !api_callbacks_enabled) {
 				(void)cuptiUnsubscribe(range_subscriber);
 				range_subscribed = 0;
 			}
 		}
 	}
-	if (range_gated != RANGE_GATED) atomic_store(&collecting, 1);
+	if (!is_range_gated()) atomic_store(&collecting, 1);
 	gemm_probe();
 	configure_host_sampler();
 	/* An interval flush is the last resort for a target that cooperates with
@@ -8292,7 +8468,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (n > 0 && (size_t)n < sizeof(failure)) (void)write_record(KIND_FAILURE, now_ns(), failure, (size_t)n);
 		}
 	}
-	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"api_record_mode\":\"%s\",\"api_referenced_cbids\":{\"runtime\":%u,\"driver\":%u},\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"nvtx_injection\":\"%s\",\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"finalize_request\":%s,\"flush_interval_ms\":%ld,\"window_ms\":%ld,\"launch_slot_capacity\":%u,\"atfork_guard\":%s,\"buffer_bytes\":%u,\"buffer_count\":%d,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_requested ? "true" : "false", api_record_mode_name(), api_referenced_count[API_RUNTIME], api_referenced_count[API_DRIVER], (api_requested && driver_enabled) ? "true" : "false", (api_requested && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", nvtx_injection_state(), range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", finalize_request_armed ? "true" : "false", flush_interval_ms, window_ms, (unsigned)LAUNCH_SLOTS, atfork_guard ? "true" : "false", (unsigned)BUFFER_BYTES, buffer_count, DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
+	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"api_record_mode\":\"%s\",\"api_referenced_cbids\":{\"runtime\":%u,\"driver\":%u},\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"nvtx_injection\":\"%s\",\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"finalize_request\":%s,\"flush_interval_ms\":%ld,\"window_ms\":%ld,\"launch_slot_capacity\":%u,\"atfork_guard\":%s,\"buffer_bytes\":%u,\"buffer_count\":%d,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_requested ? "true" : "false", api_record_mode_name(), api_referenced_count[API_RUNTIME], api_referenced_count[API_DRIVER], (api_requested && driver_enabled) ? "true" : "false", (api_requested && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", nvtx_injection_state(), range_gated == RANGE_GATED_GLOBAL ? "cudaProfilerApi:global" : range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", finalize_request_armed ? "true" : "false", flush_interval_ms, window_ms, (unsigned)LAUNCH_SLOTS, atfork_guard ? "true" : "false", (unsigned)BUFFER_BYTES, buffer_count, DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
 	(void)write_record(KIND_BOOTSTRAP, now_ns(), bootstrap, strlen(bootstrap));
 	capability_len = append_memory_capability(capability, sizeof(capability), capability_len);
 	capability_len = append_dependency_capability(capability, sizeof(capability), capability_len);

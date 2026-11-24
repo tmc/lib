@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -547,11 +548,12 @@ const (
 )
 
 const (
-	captureRangeNone        = "none"
-	captureRangeProfilerAPI = "cudaProfilerApi"
-	finalizeExit            = "exit"
-	finalizeProfilerStop    = "profiler-stop"
-	finalizeExitGroup       = "exit-group"
+	captureRangeNone              = "none"
+	captureRangeProfilerAPI       = "cudaProfilerApi"
+	captureRangeProfilerAPIGlobal = "cudaProfilerApi:global"
+	finalizeExit                  = "exit"
+	finalizeProfilerStop          = "profiler-stop"
+	finalizeExitGroup             = "exit-group"
 )
 
 // captureResult records target termination beside capture status. A capture
@@ -711,6 +713,11 @@ type captureResult struct {
 	Activities               []captureActivity    `json:"activities,omitempty"`
 	LaunchManifest           json.RawMessage      `json:"launch_manifest,omitempty"`
 	PhaseReceipt             *capturePhaseReceipt `json:"phase_receipt,omitempty"`
+	// GlobalRange records cross-process capture-range coordination when
+	// --capture-range=cudaProfilerApi:global is active: which process opened
+	// and closed each phase, per-process edge timestamps, and whether phase
+	// boundaries are clock-aligned across participating processes.
+	GlobalRange *captureGlobalRange `json:"global_range,omitempty"`
 	// WallClock places the capture's CLOCK_MONOTONIC timestamps, the range
 	// edges among them, in wall time. It is nil where the controller has no
 	// CLOCK_MONOTONIC.
@@ -1084,8 +1091,8 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			i = next
-			if v != captureRangeNone && v != captureRangeProfilerAPI {
-				return o, fmt.Errorf("invalid capture range %q (%s or %s)", v, captureRangeNone, captureRangeProfilerAPI)
+			if v != captureRangeNone && v != captureRangeProfilerAPI && v != captureRangeProfilerAPIGlobal {
+				return o, fmt.Errorf("invalid capture range %q (%s, %s or %s)", v, captureRangeNone, captureRangeProfilerAPI, captureRangeProfilerAPIGlobal)
 			}
 			o.CaptureRange = v
 		case "--graph-trace", "-graph-trace":
@@ -1980,9 +1987,15 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	// A gated target writes capture-range edges, and each is given the GPU's
 	// clocks as the controller reads them. The GPU is opened before the
 	// target starts and followed only while it runs.
+	captureRangeEnv := lookupEnv(cmd.Env, "CUDAPROF_CAPTURE_RANGE")
+	globalRangeMode := captureRangeEnv == captureRangeProfilerAPIGlobal
 	var clocks *edgeClocks
-	if lookupEnv(cmd.Env, "CUDAPROF_CAPTURE_RANGE") == captureRangeProfilerAPI {
+	if captureRangeEnv == captureRangeProfilerAPI || globalRangeMode {
 		clocks = openEdgeClocks(o.openGPU)
+	}
+	var globalRange *globalRangeWatch
+	if globalRangeMode {
+		globalRange = startGlobalRangeWatch(dir, selection, log)
 	}
 	var isolationObserver *isolationWatch
 	if o.ObserveIsolation {
@@ -1991,6 +2004,9 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	result.WallClock = readWallClock()
 	captureAdmission, captureClockKnown := monotonicNanos()
 	if err := ctx.Err(); err != nil {
+		if globalRange != nil {
+			globalRange.stop()
+		}
 		if clocks != nil {
 			clocks.finish()
 		}
@@ -2009,6 +2025,9 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	watch := startSessionWatch(dir, o, selection, log)
 	if err := cmd.Start(); err != nil {
 		watch.stop()
+		if globalRange != nil {
+			globalRange.stop()
+		}
 		if clocks != nil {
 			clocks.finish()
 		}
@@ -2018,6 +2037,9 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		return result, fmt.Errorf("start capture target: %w", err)
 	}
 	result.State, result.TargetPID = captureStateSpawned, cmd.Process.Pid
+	if globalRange != nil {
+		globalRange.setTargetPID(cmd.Process.Pid)
+	}
 	result.IsolationBinding = obs_cudaprof.Binding{Session: session, Process: captureProcessIdentity(cmd.Process.Pid), Scope: "capture_process_lifetime"}
 	if captureClockKnown {
 		result.IsolationBinding.Window = obs_cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: int64(captureAdmission)}
@@ -2043,6 +2065,9 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 				result.TargetSignal = status.Signal().String()
 			}
+		}
+		if globalRange != nil {
+			globalRange.stop()
 		}
 		if clocks != nil {
 			clocks.finish()
@@ -2076,7 +2101,11 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	waitForChildWorkers(dir, session, cmd.Process.Pid, targetTermBySIGTERM, o.DrainTimeout)
 	selection.commands, result.FinalizeRequest = watch.stop()
-	observe := observeOptions{agentSearched: o.agentSearched, injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer, selection: selection}
+	var globalPhases []globalRangeControllerPhase
+	if globalRange != nil {
+		globalPhases = globalRange.stop()
+	}
+	observe := observeOptions{agentSearched: o.agentSearched, injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer, selection: selection, globalRange: globalRangeMode, globalPhases: globalPhases}
 	if goExit {
 		observe.goTarget = result.Target.Executable
 	}
@@ -2309,4 +2338,249 @@ func outputHoldsWork(path string) (string, bool) {
 		return "no activity records", false
 	}
 	return fmt.Sprintf("%.0f activity records", records), true
+}
+
+// captureGlobalRange records cross-process capture-range coordination for
+// --capture-range=cudaProfilerApi:global.
+type captureGlobalRange struct {
+	Mode         string               `json:"mode"`
+	ClockAligned bool                 `json:"clock_aligned"`
+	Reason       string               `json:"reason,omitempty"`
+	Phases       []captureGlobalPhase `json:"phases,omitempty"`
+}
+
+// captureGlobalPhase records one globally broadcast capture-range phase.
+type captureGlobalPhase struct {
+	Index             uint32                          `json:"index"`
+	OpenerPID         uint64                          `json:"opener_pid"`
+	CloserPID         uint64                          `json:"closer_pid,omitempty"`
+	OpenAPI           string                          `json:"open_api,omitempty"`
+	CloseAPI          string                          `json:"close_api,omitempty"`
+	OpenTimestamp     uint64                          `json:"open_timestamp,omitempty"`
+	CloseTimestamp    uint64                          `json:"close_timestamp,omitempty"`
+	DurationNanos     uint64                          `json:"duration_nanos,omitempty"`
+	ClockAligned      bool                            `json:"clock_aligned"`
+	ClockAlignReason  string                          `json:"clock_align_reason,omitempty"`
+	MaxOpenSkewNanos  uint64                          `json:"max_open_skew_nanos,omitempty"`
+	MaxCloseSkewNanos uint64                          `json:"max_close_skew_nanos,omitempty"`
+	Participants      []captureGlobalPhaseParticipant `json:"participants,omitempty"`
+}
+
+// captureGlobalPhaseParticipant records one process's observed boundaries for a
+// global capture-range phase.
+type captureGlobalPhaseParticipant struct {
+	Process        uint64 `json:"process"`
+	OpenTimestamp  uint64 `json:"open_timestamp,omitempty"`
+	CloseTimestamp uint64 `json:"close_timestamp,omitempty"`
+	ClocksUnified  bool   `json:"clocks_unified"`
+	ToggleFailures uint32 `json:"toggle_failures,omitempty"`
+}
+
+type globalRangeControllerPhase struct {
+	Index          uint32
+	OpenerPID      uint64
+	CloserPID      uint64
+	OpenAPI        string
+	CloseAPI       string
+	OpenTimestamp  uint64
+	CloseTimestamp uint64
+}
+
+type rangeTriggerEvent struct {
+	Action     string `json:"action"`
+	API        string `json:"api"`
+	PID        uint64 `json:"pid"`
+	Generation uint64 `json:"generation"`
+	Seq        uint32 `json:"seq"`
+	Timestamp  uint64 `json:"timestamp"`
+}
+
+// rangeControlFile is the transport-directory control file every agent polls
+// under --capture-range=cudaProfilerApi:global.
+func rangeControlFile(dir string) string { return filepath.Join(dir, "range.control") }
+
+const globalRangePollInterval = 2 * time.Millisecond
+
+// globalRangeWatch watches the transport directory for range-trigger-*.json
+// files emitted by any selected process and broadcasts open/close transitions
+// through range.control to every live agent.
+type globalRangeWatch struct {
+	dir       string
+	selection processSelection
+	log       io.Writer
+	stopc     chan struct{}
+	done      chan struct{}
+
+	mu        sync.Mutex
+	targetPID uint64
+	seen      map[string]bool
+	open      bool
+	index     uint32
+	epoch     uint64
+	phases    []globalRangeControllerPhase
+}
+
+func startGlobalRangeWatch(dir string, selection processSelection, log io.Writer) *globalRangeWatch {
+	w := &globalRangeWatch{
+		dir:       dir,
+		selection: selection,
+		log:       log,
+		stopc:     make(chan struct{}),
+		done:      make(chan struct{}),
+		seen:      make(map[string]bool),
+	}
+	go w.run()
+	return w
+}
+
+func (w *globalRangeWatch) setTargetPID(pid int) {
+	if w == nil || pid <= 0 {
+		return
+	}
+	w.mu.Lock()
+	w.targetPID = uint64(pid)
+	w.mu.Unlock()
+}
+
+func (w *globalRangeWatch) run() {
+	defer close(w.done)
+	tick := time.NewTicker(globalRangePollInterval)
+	defer tick.Stop()
+	for {
+		w.poll()
+		select {
+		case <-w.stopc:
+			w.poll()
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (w *globalRangeWatch) stop() []globalRangeControllerPhase {
+	if w == nil {
+		return nil
+	}
+	close(w.stopc)
+	<-w.done
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]globalRangeControllerPhase, len(w.phases))
+	copy(out, w.phases)
+	return out
+}
+
+func (w *globalRangeWatch) poll() {
+	entries, err := os.ReadDir(w.dir)
+	if err != nil {
+		return
+	}
+	type pendingTrigger struct {
+		name string
+		ev   rangeTriggerEvent
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	var pending []pendingTrigger
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "range-trigger-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if w.seen[name] {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(w.dir, name))
+		if err != nil {
+			continue
+		}
+		var ev rangeTriggerEvent
+		if err := json.Unmarshal(data, &ev); err != nil {
+			continue
+		}
+		w.seen[name] = true
+		pending = append(pending, pendingTrigger{name: name, ev: ev})
+	}
+	if len(pending) == 0 {
+		return
+	}
+	slices.SortFunc(pending, func(a, b pendingTrigger) int {
+		if a.ev.Timestamp != b.ev.Timestamp {
+			if a.ev.Timestamp < b.ev.Timestamp {
+				return -1
+			}
+			return 1
+		}
+		if a.ev.PID != b.ev.PID {
+			if a.ev.PID < b.ev.PID {
+				return -1
+			}
+			return 1
+		}
+		if a.ev.Seq != b.ev.Seq {
+			if a.ev.Seq < b.ev.Seq {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	for _, item := range pending {
+		ev := item.ev
+		isTarget := w.targetPID != 0 && ev.PID == w.targetPID
+		cmd := ""
+		if !isTarget && w.selection.needsCommands() {
+			cmd = processCommand(int(ev.PID))
+		}
+		if !w.selection.selects(isTarget, cmd) {
+			continue
+		}
+		switch ev.Action {
+		case "start":
+			if w.open {
+				continue
+			}
+			w.open = true
+			w.epoch++
+			api := ev.API
+			if api == "" {
+				api = "cudaProfilerStart"
+			}
+			w.phases = append(w.phases, globalRangeControllerPhase{
+				Index:         w.index,
+				OpenerPID:     ev.PID,
+				OpenAPI:       api,
+				OpenTimestamp: ev.Timestamp,
+			})
+			w.broadcast("open", w.index, ev.PID, api, ev.Timestamp)
+		case "stop":
+			if !w.open {
+				continue
+			}
+			w.open = false
+			w.epoch++
+			api := ev.API
+			if api == "" {
+				api = "cudaProfilerStop"
+			}
+			if len(w.phases) > 0 {
+				last := &w.phases[len(w.phases)-1]
+				last.CloserPID = ev.PID
+				last.CloseAPI = api
+				last.CloseTimestamp = ev.Timestamp
+			}
+			closedIndex := w.index
+			w.index++
+			w.broadcast("closed", closedIndex, ev.PID, api, ev.Timestamp)
+		}
+	}
+}
+
+func (w *globalRangeWatch) broadcast(state string, index uint32, pid uint64, api string, ts uint64) {
+	body := fmt.Sprintf("epoch=%d\nstate=%s\nindex=%d\npid=%d\napi=%s\nts=%d\n",
+		w.epoch, state, index, pid, api, ts)
+	if err := writeFileAtomic(rangeControlFile(w.dir), []byte(body)); err != nil && w.log != nil {
+		fmt.Fprintf(w.log, "cudaprof: global range broadcast: %v\n", err)
+	}
 }
