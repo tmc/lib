@@ -93,6 +93,13 @@ type RankSummary struct {
 	GraphNodes   int  `json:"graph_nodes,omitempty"`
 	GraphReplays int  `json:"graph_replays,omitempty"`
 	GraphsOpaque bool `json:"graphs_opaque,omitempty"`
+
+	// IKETSpinNanos and IKETTransferNanos are measured in-kernel spin/wait
+	// and active transfer/compute durations joined from per-rank IKET traces
+	// on collective kernels. Zero when no IKET records joined for this rank.
+	IKETSpinNanos     int64 `json:"iket_spin_nanos,omitempty"`
+	IKETTransferNanos int64 `json:"iket_transfer_nanos,omitempty"`
+	IKETLaunches      int   `json:"iket_launches,omitempty"`
 }
 
 // RankTimeline is the cross-rank part of a multi-rank report.
@@ -129,6 +136,10 @@ type RankTimeline struct {
 	// HostStraggler summarizes host-side causes of late collective arrivals
 	// aggregated across all ranks.
 	HostStraggler *HostStragglerSummary `json:"host_straggler,omitempty"`
+
+	// IKETCollective summarizes measured in-kernel spin vs active transfer
+	// durations joined from per-rank IKET traces across collective kernels.
+	IKETCollective *IKETCollectiveSummary `json:"iket_collective,omitempty"`
 }
 
 type matchedCollective struct{ evs []timeline.Event }
@@ -360,6 +371,13 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			NextMeasurement:          "per-rank NVTX ranges around each step's pre-collective work, captured on every rank",
 		})
 	}
+	iketSummary, iketItem := analyzeMultiRankIKET(ranks, allStreams, sums)
+	if iketSummary != nil {
+		tl.IKETCollective = iketSummary
+		if iketItem != nil {
+			report.Items = append(report.Items, *iketItem)
+		}
+	}
 	for i, s := range sums {
 		if s.ExposedCommNanos <= 0 || s.SpanNanos <= 0 {
 			continue
@@ -367,7 +385,10 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		pct := float64(s.ExposedCommNanos) / float64(s.SpanNanos) * 100
 		finding := fmt.Sprintf("Rank %s: %.3f ms of %.3f ms communication was exposed (%.1f%% of its %.3f ms span). Communication: %s.",
 			s.Name, float64(s.ExposedCommNanos)/1e6, float64(s.CommNanos)/1e6, pct, float64(s.SpanNanos)/1e6, data[i].summary.describeKernels())
-		if s.WaitNanos > 0 {
+		if s.IKETLaunches > 0 {
+			finding += fmt.Sprintf(" Measured IKET breakdown across %d collective launch(es): %.3f ms spin vs %.3f ms transfer (%.1f%% spin).",
+				s.IKETLaunches, float64(s.IKETSpinNanos)/1e6, float64(s.IKETTransferNanos)/1e6, iketSpinPct(s.IKETSpinNanos, s.IKETTransferNanos))
+		} else if s.WaitNanos > 0 {
 			finding += fmt.Sprintf(" %.3f ms of its time in matched collectives was waiting for the last rank, so at most %.3f ms of the exposed time was transfer.",
 				float64(s.WaitNanos)/1e6, float64(max(0, s.ExposedCommNanos-s.WaitNanos))/1e6)
 		}
@@ -454,4 +475,5 @@ func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 		sb.WriteString("\n")
 	}
 	tl.HostStraggler.writeMarkdown(sb)
+	tl.IKETCollective.writeMarkdown(sb)
 }

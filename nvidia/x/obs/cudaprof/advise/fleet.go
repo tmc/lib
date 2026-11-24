@@ -64,6 +64,11 @@ type FleetSample struct {
 	GraphedKernels   int     `json:"graphed_kernels,omitempty"`
 	EagerKernelRatio float64 `json:"eager_kernel_ratio"`
 
+	HasIKET        bool    `json:"has_iket,omitempty"`
+	IKETSpinMS     float64 `json:"iket_spin_ms,omitempty"`
+	IKETTransferMS float64 `json:"iket_transfer_ms,omitempty"`
+	IKETSpinPct    float64 `json:"iket_spin_pct,omitempty"`
+
 	Straggler string `json:"straggler,omitempty"`
 }
 
@@ -161,6 +166,12 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		for k, v := range tl.CollectiveByKernel {
 			sample.CollectiveByKernel[k] = v
 		}
+	}
+	if tl.IKETCollective != nil {
+		sample.HasIKET = true
+		sample.IKETSpinMS = float64(tl.IKETCollective.MeanSpinNanos) / 1e6
+		sample.IKETTransferMS = float64(tl.IKETCollective.MeanTransferNanos) / 1e6
+		sample.IKETSpinPct = tl.IKETCollective.SpinPct
 	}
 
 	var (
@@ -388,6 +399,18 @@ var fleetMetrics = []fleetMetricDef{
 	{
 		key: "eager_kernel_ratio", label: "eager kernel ratio", unit: "ratio",
 		extract: func(s FleetSample) (float64, bool) { return s.EagerKernelRatio, true },
+	},
+	{
+		key: "iket_spin_ms", label: "IKET spin", unit: "ms",
+		extract: func(s FleetSample) (float64, bool) { return s.IKETSpinMS, s.HasIKET },
+	},
+	{
+		key: "iket_transfer_ms", label: "IKET transfer", unit: "ms",
+		extract: func(s FleetSample) (float64, bool) { return s.IKETTransferMS, s.HasIKET },
+	},
+	{
+		key: "iket_spin_pct", label: "IKET spin share", unit: "%",
+		extract: func(s FleetSample) (float64, bool) { return s.IKETSpinPct, s.HasIKET },
 	},
 }
 
