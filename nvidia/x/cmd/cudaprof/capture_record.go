@@ -1554,8 +1554,8 @@ Options:
                                 CUDAPROF_ARGS_LAUNCH_BYTES; default 4096)
   --args-total-bytes <n>        argument bytes copied per capture (sets
                                 CUDAPROF_ARGS_TOTAL_BYTES; default 64 MiB)
-  --buffer-pool <n>             CUPTI activity buffers the agent may hold at once, 1 to 128
-                                (sets CUDAPROF_BUFFER_POOL; default 32). Every agent budget is
+  --buffer-pool <n>             CUPTI activity buffers the agent may hold at once, 1 to 256
+                                (sets CUDAPROF_BUFFER_POOL; default 64). Every agent budget is
                                 exported, at its flag's value or its default, never at a
                                 value inherited from the environment; the status lists every
                                 CUDAPROF_ knob the agent reads in native_knobs, and any

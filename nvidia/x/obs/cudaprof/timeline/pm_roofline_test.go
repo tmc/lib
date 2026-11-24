@@ -327,3 +327,69 @@ func TestAnalyzeGraphPMRooflineLooped3xPassDeltas(t *testing.T) {
 		t.Errorf("expected NodeRoofline entry tagged Section=Pass 2, Pass=2, Bottleneck=tensor-bound")
 	}
 }
+
+func TestAnalyzeGraphPMRooflineCrossJournalSameDevice(t *testing.T) {
+	// Rank 0 journal ("worker-tp0.journal") executes graph kernels on device 0,
+	// while rank 1 journal ("worker-tp1.journal") collected PM samples for device 0
+	// (and unrelated samples for device 1). Cross-journal join must match by DeviceID
+	// while still isolating device 1 samples from device 0 kernels.
+	rec := timeline.Records{
+		Activities: []timeline.Activity{
+			{
+				Journal: "worker-tp0.journal", Subtype: "kernel", Name: "gemm_bf16",
+				Device: 0, Stream: 1, Correlation: 10, GraphID: 7, GraphNodeID: 101,
+				Start: 10_000, End: 11_000,
+			},
+		},
+		PMSamples: []timeline.PMSample{
+			{
+				Journal: "worker-tp1.journal", Device: 0, Start: 10_000, End: 11_000,
+				Metrics: map[string]float64{
+					"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             82.0,
+					"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": 64.0,
+				},
+			},
+			{
+				Journal: "worker-tp1.journal", Device: 1, Start: 10_000, End: 11_000,
+				Metrics: map[string]float64{
+					"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             5.0,
+					"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": 1.0,
+				},
+			},
+		},
+	}
+
+	bd := timeline.AnalyzeRecordsGraphs(rec, timeline.GraphAnalysisOptions{
+		Roofline: true,
+	})
+	if len(bd.Graphs) != 1 || len(bd.Graphs[0].NodeRoofline) != 1 {
+		t.Fatalf("unexpected graphs/roofline: %+v", bd.Graphs)
+	}
+	nr := bd.Graphs[0].NodeRoofline[0]
+	if nr.SampleHits != 1 {
+		t.Fatalf("SampleHits = %d, want 1", nr.SampleHits)
+	}
+	if nr.SMActivePct == nil || math.Abs(nr.SMActivePct.Mean-82.0) > 1e-6 {
+		t.Fatalf("SMActivePct = %+v, want mean 82.0", nr.SMActivePct)
+	}
+	if nr.TensorPipePct == nil || math.Abs(nr.TensorPipePct.Mean-64.0) > 1e-6 {
+		t.Fatalf("TensorPipePct = %+v, want mean 64.0", nr.TensorPipePct)
+	}
+	if nr.Bottleneck != timeline.RooflineTensorBound {
+		t.Fatalf("Bottleneck = %q, want %q", nr.Bottleneck, timeline.RooflineTensorBound)
+	}
+
+	// Also verify opts.PMSamples supplies cross-journal PM samples when per-rank
+	// records themselves carry no PMSamples.
+	rankOnly := timeline.Records{Activities: rec.Activities}
+	bdOpt := timeline.AnalyzeRecordsGraphs(rankOnly, timeline.GraphAnalysisOptions{
+		Roofline:  true,
+		PMSamples: rec.PMSamples,
+	})
+	if bdOpt.PMSamples != len(rec.PMSamples) {
+		t.Fatalf("opts.PMSamples count = %d, want %d", bdOpt.PMSamples, len(rec.PMSamples))
+	}
+	if len(bdOpt.Graphs) != 1 || len(bdOpt.Graphs[0].NodeRoofline) != 1 || bdOpt.Graphs[0].NodeRoofline[0].SampleHits != 1 {
+		t.Fatalf("opts.PMSamples roofline join failed: %+v", bdOpt.Graphs)
+	}
+}

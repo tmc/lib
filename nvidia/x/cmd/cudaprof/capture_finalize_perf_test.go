@@ -8,6 +8,7 @@ import (
 	"time"
 
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // buildSyntheticMultiRankCapture creates a multi-rank captureResult with a
@@ -227,6 +228,93 @@ func BenchmarkFinalizeWrite(b *testing.B) {
 		outPath := filepath.Join(b.TempDir(), fmt.Sprintf("bench-%d.pprof", i))
 		if _, err := writeCapture(outPath, result, budget); err != nil {
 			b.Fatalf("writeCapture: %v", err)
+		}
+	}
+}
+
+func buildSyntheticPMSamples(n int, baseTS int64) []timeline.PMSample {
+	samples := make([]timeline.PMSample, n)
+	for i := range n {
+		start := baseTS + int64(i)*1000
+		samples[i] = timeline.PMSample{
+			Sequence: uint64(i + 1),
+			Device:   uint32(i % 4),
+			Start:    start,
+			End:      start + 1000,
+			Metrics: map[string]float64{
+				"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             float64(40 + i%50),
+				"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": float64(20 + i%60),
+				"nvlrx__bytes.sum.per_second":                                     float64(1e10 + float64(i%10)*1e9),
+				"nvltx__bytes.sum.per_second":                                     float64(1e10 + float64(i%10)*1e9),
+			},
+		}
+	}
+	return samples
+}
+
+func TestFinalizeHighVolumePMSamplingAndActivities(t *testing.T) {
+	const (
+		numActivities = 100_000
+		numPMSamples  = 200_000
+	)
+	activities := make([]captureActivity, numActivities)
+	const baseTS = uint64(1_000_000_000)
+	for i := range numActivities {
+		s := baseTS + uint64(i)*1000
+		activities[i] = captureActivity{
+			Subtype: "kernel",
+			Name:    "gemm_cutlass_sm100_fp8",
+			Valid:   true,
+			Start:   s,
+			End:     s + 500,
+			Device:  uint32(i % 4),
+		}
+	}
+	samples := buildSyntheticPMSamples(numPMSamples, int64(baseTS))
+	ov := &timeline.PMSamplingOverhead{
+		Requested:  true,
+		Active:     true,
+		IntervalUS: 50,
+		Samples:    numPMSamples,
+		Written:    numPMSamples,
+	}
+
+	start := time.Now()
+	summary := summarizeCapturePMSamplingSlices(samples, ov, activities[:numActivities/2], activities[numActivities/2:])
+	elapsed := time.Since(start)
+	if summary == nil {
+		t.Fatal("summary = nil")
+	}
+	if summary.Samples != numPMSamples {
+		t.Fatalf("Samples = %d, want %d", summary.Samples, numPMSamples)
+	}
+	if summary.AlignedSamples != numActivities {
+		t.Fatalf("AlignedSamples = %d, want %d", summary.AlignedSamples, numActivities)
+	}
+	if summary.SMActivePct == nil || summary.TensorPipePct == nil || summary.NVLinkThroughputGBps == nil {
+		t.Fatalf("missing summary metrics: %+v", summary)
+	}
+	t.Logf("summarizeCapturePMSamplingSlices(activities=%d, pmSamples=%d): elapsed=%s", numActivities, numPMSamples, elapsed)
+}
+
+func BenchmarkSummarizePMSamplingHighVolume(b *testing.B) {
+	activities := make([]captureActivity, 50_000)
+	const baseTS = uint64(1_000_000_000)
+	for i := range activities {
+		s := baseTS + uint64(i)*1000
+		activities[i] = captureActivity{
+			Subtype: "kernel",
+			Valid:   true,
+			Start:   s,
+			End:     s + 500,
+		}
+	}
+	samples := buildSyntheticPMSamples(100_000, int64(baseTS))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if s := summarizeCapturePMSamplingSlices(samples, nil, activities); s == nil || s.Samples != len(samples) {
+			b.Fatalf("unexpected summary: %+v", s)
 		}
 	}
 }

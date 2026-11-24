@@ -290,6 +290,16 @@ func loadCaptureOriginMaps(path string, limits cudaprof.Limits, maxRecords, jour
 }
 
 func analyzeGraphRanks(cap *cudaprof.Capture, perProcess bool, sel rankSelector, rankPattern *regexp.Regexp, opts timeline.GraphAnalysisOptions, captureByRank map[string]*timeline.GraphOriginMap) ([]timeline.GraphBreakdown, error) {
+	// When -roofline is active on a multi-process or rank-filtered capture,
+	// decode PM samples across all journals in cap once so each rank can join
+	// PM samples by DeviceID even when another rank collected them for that GPU.
+	if opts.Roofline && len(opts.PMSamples) == 0 && (perProcess || sel.active()) {
+		if journals, jerr := timeline.Journals(cap); jerr == nil && len(journals) > 1 {
+			if recs, derr := timeline.Decode(journals, opts.MaxRecords, opts.JournalBytes); derr == nil && len(recs.PMSamples) > 0 {
+				opts.PMSamples = recs.PMSamples
+			}
+		}
+	}
 	if !perProcess && sel.active() {
 		filtered, chosen, err := filterCaptureByRank(cap, sel)
 		if err != nil {

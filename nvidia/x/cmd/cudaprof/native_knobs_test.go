@@ -161,7 +161,7 @@ func TestCaptureBudgetsReachTheAgent(t *testing.T) {
 		queue   string
 		pool    string
 	}{
-		{"inherited", nil, "2048", "32"},
+		{"inherited", nil, "2048", "64"},
 		{"flags", map[string]string{"CUDAPROF_ARGS_QUEUE": "8", "CUDAPROF_BUFFER_POOL": "4"}, "8", "4"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,7 +243,7 @@ func TestCheckNativeKnobsNamesAMismatch(t *testing.T) {
 	receipt := nativeKnobReceipt(nil, pinNativeBudgets(nil, nil, nil), nil)
 	cap := []byte(`{"kind":"capability","arg_queue":2048,"buffer_count":16,"window_ms":0}`)
 	bad := checkNativeKnobs(receipt, cap)
-	if !slices.Equal(bad, []string{`CUDAPROF_BUFFER_POOL: exported "32", agent reports buffer_count 16`}) {
+	if !slices.Equal(bad, []string{`CUDAPROF_BUFFER_POOL: exported "64", agent reports buffer_count 16`}) {
 		t.Errorf("mismatches %q, want only the buffer pool", bad)
 	}
 }

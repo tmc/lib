@@ -80,23 +80,6 @@ func (r Records) PMSamplingSummary() *PMSamplingSummary {
 // (when present) and aggregates SM active, tensor pipe active, NVLink
 // throughput, and per-metric statistics.
 func SummarizePMSampling(samples []PMSample, activities []Activity, overhead *PMSamplingOverhead) *PMSamplingSummary {
-	if len(samples) == 0 && overhead == nil {
-		return nil
-	}
-	summary := &PMSamplingSummary{
-		Samples: len(samples),
-	}
-	if overhead != nil {
-		cp := *overhead
-		if len(overhead.Metrics) > 0 {
-			cp.Metrics = append([]string(nil), overhead.Metrics...)
-		}
-		summary.Overhead = &cp
-	}
-	if len(samples) == 0 {
-		return summary
-	}
-
 	var winStart, winEnd int64
 	hasWindow := false
 	for _, a := range activities {
@@ -115,43 +98,77 @@ func SummarizePMSampling(samples []PMSample, activities []Activity, overhead *PM
 			winEnd = a.End
 		}
 	}
+	return SummarizePMSamplingWindow(samples, winStart, winEnd, hasWindow, overhead)
+}
 
-	selected := make([]PMSample, 0, len(samples))
+// SummarizePMSamplingWindow aligns samples to the explicit [winStart, winEnd]
+// window (when hasWindow is true) without copying the activity or sample slices,
+// and aggregates SM active, tensor pipe active, NVLink throughput, and
+// per-metric statistics.
+func SummarizePMSamplingWindow(samples []PMSample, winStart, winEnd int64, hasWindow bool, overhead *PMSamplingOverhead) *PMSamplingSummary {
+	if len(samples) == 0 && overhead == nil {
+		return nil
+	}
+	summary := &PMSamplingSummary{
+		Samples: len(samples),
+	}
+	if overhead != nil {
+		cp := *overhead
+		if len(overhead.Metrics) > 0 {
+			cp.Metrics = append([]string(nil), overhead.Metrics...)
+		}
+		summary.Overhead = &cp
+	}
+	if len(samples) == 0 {
+		return summary
+	}
+
+	aligned := 0
 	if hasWindow {
 		summary.WindowStart = winStart
 		summary.WindowEnd = winEnd
-		for _, s := range samples {
-			if s.End >= winStart && s.Start <= winEnd {
-				selected = append(selected, s)
+		for i := range samples {
+			if samples[i].End >= winStart && samples[i].Start <= winEnd {
+				aligned++
 			}
 		}
 	}
-	summary.AlignedSamples = len(selected)
-	if len(selected) == 0 {
+	summary.AlignedSamples = aligned
+	useWindow := hasWindow && aligned > 0
+	sampleCap := aligned
+	if !useWindow {
 		// No sample overlapped the activity window (or no activities were
 		// present); summarize all retained samples while keeping AlignedSamples=0
 		// when a window existed so callers can see alignment coverage.
-		selected = samples
+		sampleCap = len(samples)
 		if !hasWindow {
 			summary.AlignedSamples = len(samples)
-			for i, s := range samples {
-				if i == 0 || s.Start < summary.WindowStart {
-					summary.WindowStart = s.Start
+			for i := range samples {
+				if i == 0 || samples[i].Start < summary.WindowStart {
+					summary.WindowStart = samples[i].Start
 				}
-				if i == 0 || s.End > summary.WindowEnd {
-					summary.WindowEnd = s.End
+				if i == 0 || samples[i].End > summary.WindowEnd {
+					summary.WindowEnd = samples[i].End
 				}
 			}
 		}
 	}
 
 	byMetric := make(map[string][]float64)
-	for _, s := range selected {
+	for i := range samples {
+		s := &samples[i]
+		if useWindow && (s.End < winStart || s.Start > winEnd) {
+			continue
+		}
 		for k, v := range s.Metrics {
 			if math.IsNaN(v) || math.IsInf(v, 0) {
 				continue
 			}
-			byMetric[k] = append(byMetric[k], v)
+			vals, ok := byMetric[k]
+			if !ok {
+				vals = make([]float64, 0, sampleCap)
+			}
+			byMetric[k] = append(vals, v)
 		}
 	}
 	names := make([]string, 0, len(byMetric))
@@ -162,7 +179,7 @@ func SummarizePMSampling(samples []PMSample, activities []Activity, overhead *PM
 
 	summary.Metrics = make([]PMMetricStat, 0, len(names))
 	for _, name := range names {
-		stat := computePMMetricStat(name, byMetric[name])
+		stat := computePMMetricStatInPlace(name, byMetric[name])
 		summary.Metrics = append(summary.Metrics, stat)
 		cp := stat
 		switch classifyPMMetric(name) {
@@ -214,21 +231,20 @@ func classifyPMMetric(name string) string {
 	}
 }
 
-func computePMMetricStat(name string, vals []float64) PMMetricStat {
-	cp := append([]float64(nil), vals...)
-	sort.Float64s(cp)
+func computePMMetricStatInPlace(name string, vals []float64) PMMetricStat {
+	sort.Float64s(vals)
 	var sum float64
-	for _, v := range cp {
+	for _, v := range vals {
 		sum += v
 	}
-	n := len(cp)
+	n := len(vals)
 	return PMMetricStat{
 		Name:    name,
 		Samples: n,
 		Mean:    sum / float64(n),
-		P50:     pmQuantile(cp, 0.50),
-		P95:     pmQuantile(cp, 0.95),
-		Max:     cp[n-1],
+		P50:     pmQuantile(vals, 0.50),
+		P95:     pmQuantile(vals, 0.95),
+		Max:     vals[n-1],
 	}
 }
 

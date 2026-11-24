@@ -62,3 +62,41 @@ func TestAnalyzeSurfacesPMSamplingSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzePMSamplingSinglePassHint(t *testing.T) {
+	b := obsjournaltest.NewWithCapability(map[string]any{
+		"kind":           "capability",
+		"activity":       true,
+		"clocks_unified": true,
+		"pm_sampling":    "requested",
+	})
+	b.Named("kernel", "cutlass_gemm", 10_000, 20_000, 1)
+	b.Append(wire.KindPMSample, map[string]any{
+		"kind":        "pmsampling",
+		"requested":   true,
+		"active":      false,
+		"interval_us": 100,
+		"samples":     0,
+		"written":     0,
+		"error":       "PM sampling metrics require single pass",
+	})
+
+	cap := obsjournaltest.Capture(map[string][]byte{"capture.journal": b.Finalize()}, obsjournaltest.CompleteStatus())
+	report, err := advise.Analyze(cap)
+	if err != nil {
+		t.Fatalf("advise.Analyze: %v", err)
+	}
+	var found *advise.Item
+	for i := range report.Items {
+		if report.Items[i].Rule == "pm-sampling-single-pass" {
+			found = &report.Items[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected pm-sampling-single-pass item in report, got %d items", len(report.Items))
+	}
+	if !strings.Contains(found.ActionableRecommendation, "lts__t_sector_hit_rate.pct") || !strings.Contains(found.ActionableRecommendation, "sm_103") {
+		t.Errorf("recommendation %q missing sm_103 lts__t_sector_hit_rate.pct guidance", found.ActionableRecommendation)
+	}
+}

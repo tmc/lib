@@ -1774,14 +1774,25 @@ cudaprof graphs -visit-anchor 'fused_add_rmsnorm' -loop-range 5:15:3 -roofline -
 ```
 
 With `-roofline`, each graph node's kernel execution intervals across all
-replays are statistically joined against `PMSample` intervals (weighted by
-overlap fraction or point-in-interval containment), reporting sample hit count,
-coverage, confidence, weighted mean/p50 SM active %, tensor pipe %, NVLink
-GB/s, optional DRAM/L2 metrics, and a bottleneck tag (`tensor-bound`,
+replays are statistically joined against `PMSample` intervals by `DeviceID`
+(including across journals when another rank collected PM samples for that GPU,
+weighted by overlap fraction or point-in-interval containment), reporting sample
+hit count, coverage, confidence, weighted mean/p50 SM active %, tensor pipe %,
+NVLink GB/s, optional DRAM/L2 metrics, and a bottleneck tag (`tensor-bound`,
 `sm-active`, `nvlink-bound`, `memory-or-latency-bound`, or `undersampled` when
 zero samples hit a short node). When looped passes are active, `PassRoofline`
 reports per-pass PM roofline sections and `Pass k vs Pass 1` SM/tensor/DRAM
 deltas to distinguish L2-resident passes from DRAM-bound passes.
+
+Note on `sm_103` single-pass PM sampling: `lts__t_sector_hit_rate.pct` requires
+multi-pass collection on `sm_103` and is rejected by single-pass CUPTI PM
+sampling. Use single-pass DRAM, SM, tensor, and NVLink counters instead
+(`sm__cycles_active.avg.pct_of_peak_sustained_elapsed`,
+`sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed`,
+`dram__throughput.avg.pct_of_peak_sustained_elapsed`,
+`nvlrx__bytes.sum.per_second`, `nvltx__bytes.sum.per_second`), and set
+`CUDAPROF_PM_BUFFER_MB` (default 128 MiB) if a custom metric set requires a
+larger counter-data buffer.
 
 ## Standalone Kernel Repro Harness
 

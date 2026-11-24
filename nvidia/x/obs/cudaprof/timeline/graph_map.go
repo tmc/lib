@@ -172,6 +172,11 @@ type GraphAnalysisOptions struct {
 	// GraphStat.PassRoofline.
 	Roofline bool
 
+	// PMSamples, when non-empty and Roofline is true, supplies cross-journal PM
+	// samples (for example, decoded from all ranks of a multi-process capture)
+	// to join by DeviceID against this rank's graph-node executions.
+	PMSamples []PMSample
+
 	// MaxRecords and JournalBytes bound journal decoding in [AnalyzeGraphs].
 	// Zero uses the package defaults.
 	MaxRecords   int64
@@ -1476,8 +1481,12 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 	})
 
 	var pmIdx *pmSampleIndex
+	pmSamples := records.PMSamples
+	if len(opts.PMSamples) > 0 {
+		pmSamples = opts.PMSamples
+	}
 	if opts.Roofline {
-		pmIdx = newPMSampleIndex(records.PMSamples)
+		pmIdx = newPMSampleIndex(pmSamples)
 	}
 
 	for _, rk := range rKeys {
@@ -1573,7 +1582,7 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 	}
 	out.UniqueGraphNodeCount = len(seenNodeIDs)
 	if opts.Roofline {
-		out.PMSamples = len(records.PMSamples)
+		out.PMSamples = len(pmSamples)
 	}
 
 	phaseAgg := map[Phase]*GraphPhaseSummary{

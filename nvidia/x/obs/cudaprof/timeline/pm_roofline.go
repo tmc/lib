@@ -285,9 +285,6 @@ func (acc *pmRooflineAccum) addActivity(a Activity, idx *pmSampleIndex) (hits in
 		if s.start > a.End {
 			break
 		}
-		if s.journal != "" && a.Journal != "" && s.journal != a.Journal {
-			continue
-		}
 		var weight float64
 		if s.end > s.start {
 			ovStart := max(a.Start, s.start)

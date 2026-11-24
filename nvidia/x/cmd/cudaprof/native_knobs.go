@@ -131,7 +131,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_TRANSPORT", Kind: "launcher"},
 	{Name: "CUDAPROF_STREAM", Kind: "launcher"},
 
-	{Name: "CUDAPROF_BUFFER_POOL", Kind: "budget", Default: "32", Capability: "buffer_count"},
+	{Name: "CUDAPROF_BUFFER_POOL", Kind: "budget", Default: "64", Capability: "buffer_count"},
 	{Name: "CUDAPROF_ARGS_QUEUE", Kind: "budget", Default: "2048", Capability: "arg_queue"},
 	{Name: "CUDAPROF_ARGS_LAUNCH_BYTES", Kind: "budget", Default: "4096", Capability: "arg_launch_bytes"},
 	{Name: "CUDAPROF_ARGS_TOTAL_BYTES", Kind: "budget", Default: "67108864", Capability: "arg_total_bytes"},
@@ -144,6 +144,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_PCSAMPLING_SCRATCH_BYTES", Kind: "budget", Default: "134217728"},
 	{Name: "CUDAPROF_PCSAMPLING_PCS", Kind: "budget", Default: "65536"},
 	{Name: "CUDAPROF_PCSAMPLING_TABLE_SLOTS", Kind: "budget", Default: "65536"},
+	{Name: "CUDAPROF_PM_BUFFER_MB", Kind: "budget", Default: "128"},
 	{Name: "CUDAPROF_PM_SAMPLING_INTERVAL_US", Kind: "budget", Default: "1000", Capability: "pm_sampling_interval_us"},
 	{Name: "CUDAPROF_STREAM_TIMEOUT_MS", Kind: "budget", Default: "1000"},
 	{Name: "CUDAPROF_FLUSH_INTERVAL_MS", Kind: "budget", Default: "0", Capability: "flush_interval_ms"},
@@ -306,7 +307,7 @@ var nativeBudgetFlags = []struct {
 	{"args-queue", "CUDAPROF_ARGS_QUEUE", 1, 65536},
 	{"args-launch-bytes", "CUDAPROF_ARGS_LAUNCH_BYTES", 1, 32764},
 	{"args-total-bytes", "CUDAPROF_ARGS_TOTAL_BYTES", 1, 1 << 40},
-	{"buffer-pool", "CUDAPROF_BUFFER_POOL", 1, 128},
+	{"buffer-pool", "CUDAPROF_BUFFER_POOL", 1, 256},
 }
 
 // parseNativeBudget checks a budget flag's value and stores it in flags.

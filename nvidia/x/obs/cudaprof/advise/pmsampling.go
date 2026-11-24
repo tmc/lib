@@ -9,6 +9,16 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
+// auditPMSampling summarizes periodic hardware PM sampling records and surfaces
+// collector loss or single-pass metric constraints.
+//
+// Note on sm_103 (Blackwell GB300) single-pass constraints:
+// lts__t_sector_hit_rate.pct requires multi-pass collection on sm_103 and is
+// rejected by CUPTI's single-pass PM sampling. Prefer single-pass counters such
+// as sm__cycles_active.avg.pct_of_peak_sustained_elapsed,
+// sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed,
+// dram__throughput.avg.pct_of_peak_sustained_elapsed,
+// nvlrx__bytes.sum.per_second, and nvltx__bytes.sum.per_second.
 func auditPMSampling(cap *obsprofcore.Capture, report *Report) {
 	if cap == nil || report == nil {
 		return
@@ -22,7 +32,22 @@ func auditPMSampling(cap *obsprofcore.Capture, report *Report) {
 		return
 	}
 	summary := records.PMSamplingSummary()
-	if summary == nil || summary.Samples == 0 {
+	if summary == nil {
+		return
+	}
+	if summary.Samples == 0 {
+		if ov := summary.Overhead; ov != nil && strings.Contains(strings.ToLower(ov.Error), "single pass") {
+			report.Items = append(report.Items, Item{
+				Rule:                     "pm-sampling-single-pass",
+				Severity:                 SeverityContext,
+				severityByKind:           true,
+				Category:                 CategoryCompute,
+				EvidenceLevel:            EvidenceObserved,
+				Finding:                  fmt.Sprintf("PM sampling collected 0 samples: %s", ov.Error),
+				ActionableRecommendation: "Remove multi-pass metrics (for example lts__t_sector_hit_rate.pct requires multi-pass on sm_103 and is rejected by single-pass PM sampling) and use single-pass DRAM, SM, tensor, and NVLink counters instead (sm__cycles_active.avg.pct_of_peak_sustained_elapsed, sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed, dram__throughput.avg.pct_of_peak_sustained_elapsed, nvlrx__bytes.sum.per_second, nvltx__bytes.sum.per_second).",
+				NextMeasurement:          "re-run capture with --pm-sampling using single-pass PM metrics",
+			})
+		}
 		return
 	}
 	var parts []string

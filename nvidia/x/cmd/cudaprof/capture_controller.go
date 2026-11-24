@@ -689,12 +689,17 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		result.PCSampling = mergePCSampling(result.PCSampling, workerPCSampling)
 		result.HWTrace = mergeHWTrace(result.HWTrace, workerHWTrace)
 		if len(workerPMSamples) > 0 || workerPMSampling != nil {
-			allPMSamples := append([]timeline.PMSample(nil), selectedMetrics.pmSamples...)
-			allPMSamples = append(allPMSamples, workerPMSamples...)
+			var allPMSamples []timeline.PMSample
+			switch {
+			case len(selectedMetrics.pmSamples) == 0:
+				allPMSamples = workerPMSamples
+			case len(workerPMSamples) == 0:
+				allPMSamples = selectedMetrics.pmSamples
+			default:
+				allPMSamples = append(selectedMetrics.pmSamples, workerPMSamples...)
+			}
 			mergedOverhead := timeline.MergePMSamplingOverhead(selectedMetrics.pmSampling, workerPMSampling)
-			allActs := append([]captureActivity(nil), result.Activities...)
-			allActs = append(allActs, workerActivities...)
-			result.PMSampling = summarizeCapturePMSampling(allPMSamples, allActs, mergedOverhead)
+			result.PMSampling = summarizeCapturePMSamplingSlices(allPMSamples, mergedOverhead, result.Activities, workerActivities)
 		}
 		if dedup := uint32(rawPCSamples - len(result.PCSamples)); dedup > 0 && result.PCSampling != nil && result.PCSampling.Written == result.PCSampling.Distinct {
 			if result.PCSampling.Distinct >= dedup {
@@ -963,21 +968,36 @@ func isNoCUDAHWTraceFallback(reason string) bool {
 }
 
 func summarizeCapturePMSampling(samples []timeline.PMSample, activities []captureActivity, overhead *timeline.PMSamplingOverhead) *timeline.PMSamplingSummary {
+	return summarizeCapturePMSamplingSlices(samples, overhead, activities)
+}
+
+func summarizeCapturePMSamplingSlices(samples []timeline.PMSample, overhead *timeline.PMSamplingOverhead, activitySlices ...[]captureActivity) *timeline.PMSamplingSummary {
 	if len(samples) == 0 && overhead == nil {
 		return nil
 	}
-	tlActs := make([]timeline.Activity, 0, len(activities))
-	for _, a := range activities {
-		if a.Start == 0 || a.End < a.Start || a.End > math.MaxInt64 {
-			continue
+	var winStart, winEnd int64
+	hasWindow := false
+	for _, activities := range activitySlices {
+		for i := range activities {
+			a := &activities[i]
+			if a.Start == 0 || a.End < a.Start || a.End > math.MaxInt64 {
+				continue
+			}
+			s, e := int64(a.Start), int64(a.End)
+			if !hasWindow {
+				winStart, winEnd = s, e
+				hasWindow = true
+				continue
+			}
+			if s < winStart {
+				winStart = s
+			}
+			if e > winEnd {
+				winEnd = e
+			}
 		}
-		tlActs = append(tlActs, timeline.Activity{
-			Device: a.Device,
-			Start:  int64(a.Start),
-			End:    int64(a.End),
-		})
 	}
-	return timeline.SummarizePMSampling(samples, tlActs, overhead)
+	return timeline.SummarizePMSamplingWindow(samples, winStart, winEnd, hasWindow, overhead)
 }
 
 func mergeHWTrace(dst, src *HWTraceSummary) *HWTraceSummary {
