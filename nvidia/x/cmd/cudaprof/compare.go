@@ -118,6 +118,9 @@ type compareOptions struct {
 	// autoOps aligns base and target kernels by module scope, graph ID, or
 	// collective boundary and synthesizes fusion combine groups.
 	autoOps bool
+	// htmlPath, when non-empty, writes a self-contained dual-timeline HTML
+	// comparison workbench to this path.
+	htmlPath string
 	// opsCheck reports how each line of the -ops file matched.
 	opsCheck        bool
 	stagesPath      string
@@ -208,6 +211,11 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	baseIsolation, targetIsolation := captureIsolation(caps[0]), captureIsolation(caps[1])
 	c.Base.Isolation = &baseIsolation
 	c.Target.Isolation = &targetIsolation
+	if opts.htmlPath != "" {
+		if err := writeCompareHTMLFile(opts.htmlPath, caps[0], caps[1], c, opts); err != nil {
+			return fmt.Errorf("compare: write HTML: %w", err)
+		}
+	}
 	if opts.json {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -224,7 +232,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	return nil
 }
 
-const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
+const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -240,6 +248,7 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	fs.IntVar(&opts.phase, "phase", -1, "index of the capture-range phase to compare, required when a capture has several")
 	fs.StringVar(&opts.opsPath, "ops", "", "file of `regex op` lines mapping kernel names to ops, or \"default\" for the built-in groups")
 	fs.BoolVar(&opts.autoOps, "auto-ops", false, "automatically align kernels by capture-time module scope, graph ID, or collective boundaries and synthesize fusion combine groups")
+	fs.StringVar(&opts.htmlPath, "html", "", "write a self-contained dual-timeline HTML comparison workbench to `FILE`")
 	fs.BoolVar(&opts.opsCheck, "ops-check", false, "report the kernels each -ops line won and matched, and fail when a line wins nothing")
 	fs.StringVar(&opts.stagesPath, "stages", "", "file of `regex stage` lines naming the boundaries of a repeating sequence of stages")
 	fs.BoolVar(&opts.stageEntries, "stage-entries", false, "also report each entry of each stage, in the order entered; refused when a stage's entry counts differ")
