@@ -94,7 +94,7 @@ func TestTCGen05BlockScaledGEMM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyTrace failed: %v", err)
 	}
-	if sum.CTAs != 1 || sum.CTAGroup != 1 || sum.MaxAllocatedColumns != 160 || sum.Copies != 1 || sum.MMAs != 1 || sum.Loads != 4 {
+	if sum.CTAs != 1 || sum.CTAGroup != 1 || sum.MaxAllocatedColumns != 160 || sum.Copies != 2 || sum.MMAs != 1 || sum.Loads != 4 {
 		t.Fatalf("unexpected trace summary: %+v", sum)
 	}
 
@@ -269,5 +269,55 @@ func TestTCGen05TMEMFlashAttention(t *testing.T) {
 				t.Fatalf("out[%d, %d] = %g, want %g (diff %g)", r, d, got[r*k.D+d], want, diff)
 			}
 		}
+	}
+}
+
+// hwGuard opens the hardware arm of the advanced prelude's device helpers.
+const hwGuard = "#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)"
+
+// hwArm returns the hardware arm of device function fn in src: the text
+// between the first guard after fn's definition and the #else that ends it.
+// The emulation arm is excluded because it models the result without
+// issuing the instructions under test.
+func hwArm(t *testing.T, src, fn, guard string) string {
+	t.Helper()
+	i := strings.Index(src, " "+fn+"(")
+	if i < 0 {
+		t.Fatalf("source has no definition of %s", fn)
+	}
+	rest := src[i:]
+	g := strings.Index(rest, guard)
+	if g < 0 {
+		t.Fatalf("%s has no hardware arm %q", fn, guard)
+	}
+	rest = rest[g+len(guard):]
+	e := strings.Index(rest, "\n#else")
+	if e < 0 {
+		t.Fatalf("%s hardware arm has no #else", fn)
+	}
+	return rest[:e]
+}
+
+// TestBlockScaledCopiesBothScales checks that the hardware arm of the scale
+// copy writes the B scales to the TMEM column the block-scaled MMA reads them
+// from. Without the B copy the MMA reads unwritten TMEM as its B scales.
+func TestBlockScaledCopiesBothScales(t *testing.T) {
+	cp := hwArm(t, TCGen05AdvancedPrelude, "eg_tcgen05_cp_scales_32x128b", hwGuard)
+	if strings.Contains(cp, "(void)smem_b_scales") {
+		t.Errorf("scale copy discards smem_b_scales:\n%s", cp)
+	}
+	for _, fn := range []string{"eg_tcgen05_mma_block_scale_nvfp4", "eg_tcgen05_mma_block_scale_nvfp4_4x"} {
+		mma := hwArm(t, TCGen05AdvancedPrelude, fn, hwGuard)
+		if !strings.Contains(mma, "sfb_taddr = scale_taddr + 16u") {
+			t.Fatalf("%s no longer reads B scales at scale_taddr + 16u:\n%s", fn, mma)
+		}
+	}
+	for _, want := range []string{"smem_a_scales", "smem_b_scales", "scale_taddr + 16u"} {
+		if !strings.Contains(cp, want) {
+			t.Errorf("scale copy hardware arm does not use %q:\n%s", want, cp)
+		}
+	}
+	if n := strings.Count(cp, "tcgen05.cp.cta_group::1.32x128b.warpx4"); n < 2 {
+		t.Errorf("scale copy issues %d tcgen05.cp sites, want one for A and one for B:\n%s", n, cp)
 	}
 }

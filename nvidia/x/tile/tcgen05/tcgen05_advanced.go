@@ -264,20 +264,24 @@ EG_DEV void eg_tcgen05_commit_cta2(uint64_t* mbar) {
 }
 
 // eg_tcgen05_cp_scales_32x128b copies staged UE4M3 block scales from shared
-// memory into dedicated TMEM columns at scale_taddr via tcgen05.cp.cta_group::1.32x128b.warpx4.
+// memory into dedicated TMEM columns via tcgen05.cp.cta_group::1.32x128b.warpx4:
+// the A scales to scale_taddr and the B scales to scale_taddr + 16, where the
+// block-scaled MMA helpers read them.
 EG_DEV void eg_tcgen05_cp_scales_32x128b(
     float* tmem, uint32_t scale_taddr,
     const uint8_t* smem_a_scales, const uint8_t* smem_b_scales,
     int m_rows, int n_cols, int k_blocks) {
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
     (void)tmem;
-    (void)smem_b_scales;
     (void)m_rows;
     (void)n_cols;
     (void)k_blocks;
-    const uint64_t desc = eg_wgmma_desc(smem_a_scales, 16, 128);
+    const uint64_t desc_a = eg_wgmma_desc(smem_a_scales, 16, 128);
+    const uint64_t desc_b = eg_wgmma_desc(smem_b_scales, 16, 128);
     asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
-                 :: "r"(scale_taddr), "l"(desc) : "memory");
+                 :: "r"(scale_taddr), "l"(desc_a) : "memory");
+    asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;"
+                 :: "r"(scale_taddr + 16u), "l"(desc_b) : "memory");
 #else
     for (int r = 0; r < m_rows; ++r) {
         for (int kb = 0; kb < k_blocks; ++kb) {
@@ -742,7 +746,8 @@ func (k TCGen05BlockScaledGEMM) TraceEvents() []layout.TraceEvent {
 	events := []layout.TraceEvent{
 		{Kind: layout.EventAlloc, CTA: 0, Warp: 0, ActiveThreads: 32, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
 		{Kind: layout.EventAlloc, CTA: 0, Warp: 0, ActiveThreads: 32, CTAGroup: 1, Offset: 128, Columns: 32, Rows: 128},
-		{Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 128, Columns: 32, Rows: 128},
+		{Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 128, Columns: 16, Rows: 128},
+		{Kind: layout.EventCp, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 144, Columns: 16, Rows: 128},
 		{Kind: layout.EventMMA, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128, HasScaleInTMEM: true, ScaleOffset: 128},
 		{Kind: layout.EventCommit, CTA: 0, Warp: 0, ActiveThreads: 1, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
 		{Kind: layout.EventWait, CTA: 0, Warp: 0, ActiveThreads: 32, CTAGroup: 1, Offset: 0, Columns: 128, Rows: 128},
