@@ -10,4 +10,7 @@
 //		log.Fatal(err)
 //	}
 //	fmt.Println(mf.SnapshotDir, mf.WeightsPaths)
+//
+// [SnapshotCache] stages snapshots and publishes revisions under an exclusive
+// file lock. [PlanEviction] plans removal of cached files shared by snapshots.
 package hfcache
