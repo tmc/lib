@@ -403,6 +403,15 @@ func writeLaunchReport(w io.Writer, r LaunchReport) error {
 		fmt.Fprintf(w, "  GPU kernels:\n")
 		fmt.Fprintf(w, "    graphed: %d kernels, %s (%d ns)\n", rk.GraphKernels.Count, formatNanosDuration(rk.GraphKernels.TotalNanos), rk.GraphKernels.TotalNanos)
 		fmt.Fprintf(w, "    eager:   %d kernels, %s (%d ns)\n", rk.EagerKernels.Count, formatNanosDuration(rk.EagerKernels.TotalNanos), rk.EagerKernels.TotalNanos)
+		if len(rk.Phases) > 0 {
+			fmt.Fprintf(w, "  phases:\n")
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+			fmt.Fprintln(tw, "    PHASE\tGRAPHED\tEAGER\tREPLAYS\t2SHOT_MEMCPY\tGPU_MS\t")
+			for _, p := range rk.Phases {
+				fmt.Fprintf(tw, "    %s\t%d\t%d\t%d\t%d\t%.3f\t\n", p.Phase, p.GraphedKernels, p.EagerKernels, p.GraphReplays, p.MemcpyAround2Shot, p.GPUMS)
+			}
+			_ = tw.Flush()
+		}
 		if len(rk.TopEagerKernels) > 0 {
 			fmt.Fprintf(w, "  top eager kernels (showing %d):\n", len(rk.TopEagerKernels))
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)

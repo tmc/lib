@@ -12,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // mixedLaunchCapture builds a multi-process .pprof capture with two TP ranks
@@ -218,6 +219,187 @@ func TestLaunchesFlagErrors(t *testing.T) {
 	for _, args := range cases {
 		if err := runLaunchesCommand(args, &bytes.Buffer{}); err == nil {
 			t.Errorf("runLaunchesCommand(%q) succeeded, want error", args)
+		}
+	}
+}
+
+func prefillDecodeCapture(t *testing.T, graphedPrefill bool) string {
+	t.Helper()
+	files := map[string][]byte{"capture.journal": newProcessJournalBuilder(10, 1).finalize()}
+	generations := []map[string]any{{
+		"process": 10, "generation": 1, "role": "target", "command": "python3 -m sglang.launch_server",
+		"state": "empty", "selected": true, "disposition": "finalized",
+	}}
+	for rank := uint64(0); rank < 2; rank++ {
+		pid := 30 + rank
+		b := newProcessJournalBuilder(pid, 1)
+
+		// 2 graphed decode replays (4 kernels each, 0 staging memcpys).
+		for rep := range 2 {
+			corr := uint32(10 + rep)
+			base := int64(2_000_000 + rep*500_000)
+			b.append(wire.KindAPI, map[string]any{
+				"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuGraphLaunch),
+				"process_id": uint32(pid), "thread_id": 1, "correlation": corr, "start": base, "end": base + 5_000,
+			})
+			for k, name := range []string{"BatchDecodeWithPagedKVCacheKernel", "nvjet_bf16_16x64_gemm", "rmsnorm_kernel", "custom_all_reduce_2shot_bf16"} {
+				ks := base + 10_000 + int64(k)*20_000
+				b.append(wire.KindActivity, map[string]any{
+					"kind": "activity", "subtype": "kernel", "valid": true, "name": name,
+					"start": ks, "end": ks + 20_000, "device": rank, "stream": 7, "correlation": corr, "graph_id": 7,
+				})
+			}
+		}
+
+		// Prefill window: either eager (20 eager launches + 4 staging memcpys)
+		// or breakable prefill graph (19 graphed + 1 eager, 0 staging memcpys).
+		if !graphedPrefill {
+			ts := int64(4_000_000)
+			for i := range 20 {
+				corr := uint32(100 + i)
+				name := "rmsnorm_kernel"
+				switch i % 5 {
+				case 0:
+					name = "fa4_prefill_fwd_kernel"
+				case 1:
+					name = "cutlass_gemm_128x256_bf16"
+				case 4:
+					name = "custom_all_reduce_2shot_bf16"
+					mcCorr := uint32(500 + i)
+					b.append(wire.KindAPI, map[string]any{
+						"kind": "api", "domain": "runtime", "callback_id": uint32(cupti.RuntimeCBIDCudaMemcpyAsyncV3020),
+						"process_id": uint32(pid), "thread_id": 1, "correlation": mcCorr, "start": ts - 5_000, "end": ts - 2_000,
+					})
+					b.append(wire.KindActivity, map[string]any{
+						"kind": "activity", "subtype": "memcpy", "valid": true, "name": "DtoD",
+						"start": ts - 2_000, "end": ts, "device": rank, "stream": 7, "correlation": mcCorr,
+					})
+				}
+				b.append(wire.KindAPI, map[string]any{
+					"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuLaunchKernel),
+					"process_id": uint32(pid), "thread_id": 1, "correlation": corr, "start": ts, "end": ts + 2_000,
+				})
+				b.append(wire.KindActivity, map[string]any{
+					"kind": "activity", "subtype": "kernel", "valid": true, "name": name,
+					"start": ts + 5_000, "end": ts + 45_000, "device": rank, "stream": 7, "correlation": corr,
+				})
+				ts += 60_000
+			}
+		} else {
+			b.append(wire.KindAPI, map[string]any{
+				"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuLaunchKernel),
+				"process_id": uint32(pid), "thread_id": 1, "correlation": 200, "start": 4_000_000, "end": 4_002_000,
+			})
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": "prefill_prepare_metadata",
+				"start": 4_005_000, "end": 4_025_000, "device": rank, "stream": 7, "correlation": 200,
+			})
+			b.append(wire.KindAPI, map[string]any{
+				"kind": "api", "domain": "driver", "callback_id": uint32(cupti.DriverCBIDCuGraphLaunch),
+				"process_id": uint32(pid), "thread_id": 1, "correlation": 201, "start": 4_050_000, "end": 4_055_000,
+			})
+			gts := int64(4_060_000)
+			for i := range 19 {
+				name := "rmsnorm_kernel"
+				switch i % 5 {
+				case 0:
+					name = "fa4_prefill_fwd_kernel"
+				case 1:
+					name = "cutlass_gemm_128x256_bf16"
+				case 4:
+					name = "custom_all_reduce_2shot_bf16"
+				}
+				b.append(wire.KindActivity, map[string]any{
+					"kind": "activity", "subtype": "kernel", "valid": true, "name": name,
+					"start": gts, "end": gts + 40_000, "device": rank, "stream": 7, "correlation": 201, "graph_id": 42,
+				})
+				gts += 40_000
+			}
+		}
+
+		files[fmt.Sprintf("worker-process-%d-1-capture.journal", pid)] = b.finalize()
+		generations = append(generations, map[string]any{
+			"process": pid, "generation": 1, "role": "child", "command": fmt.Sprintf("sglang::scheduler_TP%d", rank),
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		})
+	}
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true}
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 2, "empty": 1, "generations": generations,
+	}
+	cap := testCapture(files, status)
+	path := filepath.Join(t.TempDir(), fmt.Sprintf("prefill-decode-%v.pprof", graphedPrefill))
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLaunchesCLIPrefillDecodeSplitAndBreakableGraph(t *testing.T) {
+	eagerPath := prefillDecodeCapture(t, false)
+	graphedPath := prefillDecodeCapture(t, true)
+
+	runJSON := func(path string) LaunchReport {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := runLaunchesCommand([]string{"-per-process", "-rank-pattern", `TP\d+`, "-json", path}, &buf); err != nil {
+			t.Fatalf("runLaunchesCommand(%s): %v", path, err)
+		}
+		var rep LaunchReport
+		if err := json.Unmarshal(buf.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal %s: %v\n%s", path, err, buf.String())
+		}
+		return rep
+	}
+
+	eagerRep := runJSON(eagerPath)
+	graphedRep := runJSON(graphedPath)
+
+	if len(eagerRep.Ranks) != 2 || len(graphedRep.Ranks) != 2 {
+		t.Fatalf("rank counts = (%d, %d), want (2, 2)", len(eagerRep.Ranks), len(graphedRep.Ranks))
+	}
+	for i := range 2 {
+		ePF := eagerRep.Ranks[i].PhaseStats(timeline.PhasePrefill)
+		eDC := eagerRep.Ranks[i].PhaseStats(timeline.PhaseDecode)
+		gPF := graphedRep.Ranks[i].PhaseStats(timeline.PhasePrefill)
+		gDC := graphedRep.Ranks[i].PhaseStats(timeline.PhaseDecode)
+
+		if ePF.EagerKernels != 20 || ePF.GraphedKernels != 0 || ePF.GraphReplays != 0 || ePF.MemcpyAround2Shot != 4 {
+			t.Errorf("rank %d eager prefill = %+v, want eager=20 graphed=0 replays=0 memcpy=4", i, ePF)
+		}
+		if eDC.GraphedKernels != 8 || eDC.EagerKernels != 0 || eDC.GraphReplays != 2 || eDC.MemcpyAround2Shot != 0 {
+			t.Errorf("rank %d eager decode = %+v, want graphed=8 eager=0 replays=2 memcpy=0", i, eDC)
+		}
+		if gPF.EagerKernels != 1 || gPF.GraphedKernels != 19 || gPF.GraphReplays != 1 || gPF.MemcpyAround2Shot != 0 {
+			t.Errorf("rank %d graphed prefill = %+v, want eager=1 graphed=19 replays=1 memcpy=0", i, gPF)
+		}
+		if gDC.GraphedKernels != 8 || gDC.EagerKernels != 0 || gDC.GraphReplays != 2 || gDC.MemcpyAround2Shot != 0 {
+			t.Errorf("rank %d graphed decode = %+v, want graphed=8 eager=0 replays=2 memcpy=0", i, gDC)
+		}
+		dropPct := float64(ePF.EagerKernels-gPF.EagerKernels) * 100 / float64(ePF.EagerKernels)
+		if dropPct < 90.0 {
+			t.Errorf("rank %d eager prefill launch drop = %.1f%%, want >= 90%%", i, dropPct)
+		}
+	}
+
+	// Verify aligned text table output includes the phases section and columns.
+	var textBuf bytes.Buffer
+	if err := runLaunchesCommand([]string{"-rank", "TP0", eagerPath}, &textBuf); err != nil {
+		t.Fatalf("runLaunchesCommand text: %v", err)
+	}
+	out := textBuf.String()
+	for _, want := range []string{"phases:", "PHASE", "GRAPHED", "EAGER", "REPLAYS", "2SHOT_MEMCPY", "GPU_MS", "prefill", "decode"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
 		}
 	}
 }

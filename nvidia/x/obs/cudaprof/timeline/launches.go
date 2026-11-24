@@ -68,6 +68,7 @@ type LaunchBreakdown struct {
 	GraphKernels        KernelGroupSummary `json:"graph_kernels"`
 	EagerKernels        KernelGroupSummary `json:"eager_kernels"`
 	TopEagerKernels     []EagerKernelStat  `json:"top_eager_kernels"`
+	Phases              []PhaseLaunchStats `json:"phases,omitempty"`
 }
 
 func isLaunchAPIName(name string) bool {
@@ -277,6 +278,12 @@ func AnalyzeLaunches(records Records, opts LaunchOptions) LaunchBreakdown {
 	} else {
 		out.TopEagerKernels = []EagerKernelStat{}
 	}
+
+	phaseGraphCorrs := make(map[phaseCorrKey]bool, len(graphLaunchCorrs))
+	for k := range graphLaunchCorrs {
+		phaseGraphCorrs[phaseCorrKey{k.journal, k.corr}] = true
+	}
+	out.Phases = analyzeLaunchPhases(records, opts, phaseGraphCorrs, graphLaunchCalls)
 
 	return out
 }
