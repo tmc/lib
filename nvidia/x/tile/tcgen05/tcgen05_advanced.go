@@ -343,11 +343,13 @@ EG_DEV void eg_tcgen05_mma_cta2_f32(
 
 // eg_tcgen05_mma_block_scale_nvfp4 issues tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale
 // with instruction descriptor idesc, reading UE4M3 block scales previously
-// staged into TMEM at scale_taddr by tcgen05.cp.
+// staged into TMEM at scale_taddr by tcgen05.cp. It computes D = A * B^T, or
+// D += A * B^T when accumulate is nonzero; TMEM is not cleared on allocation,
+// so the first MMA of a tile must pass 0.
 EG_DEV void eg_tcgen05_mma_block_scale_nvfp4(
     float* tmem, uint32_t d_taddr, uint32_t scale_taddr,
     const uint8_t* smem_a_packed, const uint8_t* smem_b_packed,
-    int m_rows, int n_cols, int k_dim, uint32_t idesc) {
+    int m_rows, int n_cols, int k_dim, int accumulate, uint32_t idesc) {
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
     (void)tmem;
     (void)m_rows;
@@ -360,16 +362,16 @@ EG_DEV void eg_tcgen05_mma_block_scale_nvfp4(
     asm volatile(
         "{\n"
         ".reg .pred p;\n"
-        "setp.ne.b32 p, 1, 0;\n"
+        "setp.ne.b32 p, %6, 0;\n"
         "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::2X [%0], %1, %2, %3, [%4], [%5], p;\n"
-        "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr) : "memory");
+        "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr), "r"(accumulate) : "memory");
 #else
     (void)idesc;
     const int k_blocks = k_dim / 16;
     const int k_bytes = k_dim / 2;
     for (int r = 0; r < m_rows; ++r) {
         for (int n = 0; n < n_cols; ++n) {
-            float acc = tmem[r * 512 + d_taddr + n];
+            float acc = accumulate ? tmem[r * 512 + d_taddr + n] : 0.0f;
             for (int kb = 0; kb < k_blocks; ++kb) {
                 const float sa = tmem[r * 512 + scale_taddr + kb];
                 const float sb = tmem[n * 512 + scale_taddr + 16 + kb];
@@ -394,11 +396,12 @@ EG_DEV void eg_tcgen05_mma_block_scale_nvfp4(
 // eg_tcgen05_mma_block_scale_nvfp4_4x issues sm_103a (GB300 / B300)
 // tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::4X with
 // instruction descriptor idesc and E4M3 block scales (one per 16 FP4
-// elements) staged in TMEM.
+// elements) staged in TMEM. accumulate is as for
+// eg_tcgen05_mma_block_scale_nvfp4.
 EG_DEV void eg_tcgen05_mma_block_scale_nvfp4_4x(
     float* tmem, uint32_t d_taddr, uint32_t scale_taddr,
     const uint8_t* smem_a_packed, const uint8_t* smem_b_packed,
-    int m_rows, int n_cols, int k_dim, uint32_t idesc) {
+    int m_rows, int n_cols, int k_dim, int accumulate, uint32_t idesc) {
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
     (void)tmem;
     (void)m_rows;
@@ -411,16 +414,16 @@ EG_DEV void eg_tcgen05_mma_block_scale_nvfp4_4x(
     asm volatile(
         "{\n"
         ".reg .pred p;\n"
-        "setp.ne.b32 p, 1, 0;\n"
+        "setp.ne.b32 p, %6, 0;\n"
         "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::4X [%0], %1, %2, %3, [%4], [%5], p;\n"
-        "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr) : "memory");
+        "}" :: "r"(d_taddr), "l"(desc_a), "l"(desc_b), "r"(idesc), "r"(sfa_taddr), "r"(sfb_taddr), "r"(accumulate) : "memory");
 #else
     (void)idesc;
     const int k_blocks = k_dim / 16;
     const int k_bytes = k_dim / 2;
     for (int r = 0; r < m_rows; ++r) {
         for (int n = 0; n < n_cols; ++n) {
-            float acc = tmem[r * 512 + d_taddr + n];
+            float acc = accumulate ? tmem[r * 512 + d_taddr + n] : 0.0f;
             for (int kb = 0; kb < k_blocks; ++kb) {
                 const float sa = tmem[r * 512 + scale_taddr + kb];
                 const float sb = tmem[n * 512 + scale_taddr + 16 + kb];
@@ -840,7 +843,7 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
     //    and issues block-scaled tcgen05.mma.
     if (warp == 0 && eg_elect_one_sync()) {
         eg_tcgen05_cp_scales_32x128b(tmem, s_taddr, smem_a_scales, smem_b_scales, M, N, K_BLOCKS);
-        %s(tmem, d_taddr, s_taddr, smem_a_packed, smem_b_packed, M, N, K, IDESC);
+        %s(tmem, d_taddr, s_taddr, smem_a_packed, smem_b_packed, M, N, K, 0, IDESC);
         eg_tcgen05_commit_cta1(&mbar[0]);
     }
     __syncthreads();

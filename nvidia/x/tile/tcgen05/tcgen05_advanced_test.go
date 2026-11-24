@@ -321,3 +321,27 @@ func TestBlockScaledCopiesBothScales(t *testing.T) {
 		t.Errorf("scale copy issues %d tcgen05.cp sites, want one for A and one for B:\n%s", n, cp)
 	}
 }
+
+// TestBlockScaledFirstMMAOverwrites checks that the first block-scaled MMA of
+// the tile does not accumulate. tcgen05.alloc does not clear TMEM, so an
+// accumulating first MMA adds the product to whatever the columns held.
+func TestBlockScaledFirstMMAOverwrites(t *testing.T) {
+	for _, fn := range []string{"eg_tcgen05_mma_block_scale_nvfp4", "eg_tcgen05_mma_block_scale_nvfp4_4x"} {
+		mma := hwArm(t, TCGen05AdvancedPrelude, fn, hwGuard)
+		if strings.Contains(mma, "setp.ne.b32 p, 1, 0") {
+			t.Errorf("%s always accumulates (enable-input-d predicate is constant true):\n%s", fn, mma)
+		}
+		if !strings.Contains(mma, `"r"(accumulate)`) {
+			t.Errorf("%s does not take its enable-input-d predicate from accumulate:\n%s", fn, mma)
+		}
+	}
+	for _, k := range []TCGen05BlockScaledGEMM{{K: 64}, {K: 128, ScaleVec4X: true}} {
+		src, err := k.CUDA()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(src, "M, N, K, 0, IDESC);") {
+			t.Errorf("K=%d ScaleVec4X=%v: kernel does not issue its MMA with accumulate = 0", k.K, k.ScaleVec4X)
+		}
+	}
+}
