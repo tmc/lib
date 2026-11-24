@@ -2,6 +2,7 @@ package obsprofcore
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -403,9 +405,8 @@ func WriteLimits(w io.Writer, c *Capture, l Limits) error {
 		return err
 	}
 
-	p := c.Profile.Copy()
-	// Ensure profile does not already have capture comments
-	for _, comment := range p.Comments {
+	// Ensure profile does not already have capture comments.
+	for _, comment := range c.Profile.Comments {
 		if strings.HasPrefix(comment, "#cudaprof:capture:") {
 			return errors.New("cudacapture: profile already contains an embedded capture")
 		}
@@ -445,12 +446,46 @@ func WriteLimits(w io.Writer, c *Capture, l Limits) error {
 	if version == 3 {
 		prefix = captureV3Prefix
 	}
-	p.Comments = append(p.Comments,
-		captureBanner(c),
-		prefix+string(data),
-	)
+	// Construct a shallow wrapper profile so we append capture comments without
+	// mutating c.Profile.Comments and without paying for Profile.Copy()'s full
+	// protobuf marshal+unmarshal round-trip.
+	p := &profile.Profile{
+		SampleType:        c.Profile.SampleType,
+		DefaultSampleType: c.Profile.DefaultSampleType,
+		Sample:            c.Profile.Sample,
+		Mapping:           c.Profile.Mapping,
+		Location:          c.Profile.Location,
+		Function:          c.Profile.Function,
+		Comments: append(slices.Clone(c.Profile.Comments),
+			captureBanner(c),
+			prefix+string(data),
+		),
+		DropFrames:    c.Profile.DropFrames,
+		KeepFrames:    c.Profile.KeepFrames,
+		TimeNanos:     c.Profile.TimeNanos,
+		DurationNanos: c.Profile.DurationNanos,
+		PeriodType:    c.Profile.PeriodType,
+		Period:        c.Profile.Period,
+		DocURL:        c.Profile.DocURL,
+	}
 
-	return p.Write(w)
+	return writeProfileGzip(w, p)
+}
+
+// writeProfileGzip writes p as a gzip-compressed pprof protobuf using
+// gzip.BestSpeed. Captures embed already-compressed .journal.gz attachments
+// (base64-encoded inside the JSON comment), where gzip.DefaultCompression
+// spends minutes re-compressing incompressible bytes for negligible size gain.
+func writeProfileGzip(w io.Writer, p *profile.Profile) error {
+	gw, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
+	if err := p.WriteUncompressed(gw); err != nil {
+		_ = gw.Close()
+		return err
+	}
+	return gw.Close()
 }
 
 func captureBanner(c *Capture) string {
@@ -737,7 +772,7 @@ func WriteDirLimits(dir string, c *Capture, l Limits) error {
 	if err != nil {
 		return fmt.Errorf("cudacapture: create gpu.pprof: %w", err)
 	}
-	if err := c.Profile.Write(f); err != nil {
+	if err := writeProfileGzip(f, c.Profile); err != nil {
 		_ = f.Close()
 		_ = os.Remove(filepath.Join(dir, "gpu.pprof"))
 		return fmt.Errorf("cudacapture: write gpu.pprof: %w", err)

@@ -452,6 +452,46 @@ func labelExternalStacks(p *profile.Profile, activities []cudaprof.ActivityRecor
 			return nil, fmt.Errorf("decode normalized external stack sidecar: %w", err)
 		}
 	}
+	kinds := make(map[uint32]bool)
+	for i, index := range sampleRecords {
+		if index < 0 || index >= len(activities) || i >= len(p.Sample) {
+			return nil, fmt.Errorf("sample record index %d is out of range", index)
+		}
+		labels := p.Sample[i].Label
+		if len(labels["cupti.external.id"]) != 1 || len(labels["cupti.external.kind"]) != 1 {
+			continue
+		}
+		kind, err := strconv.ParseUint(labels["cupti.external.kind"][0], 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid external kind label: %w", err)
+		}
+		kinds[uint32(kind)] = true
+	}
+	hasLossComments := table.Losses > 0 || table.DiscardedRecords > 0 || table.DiscardedRecordsLowerBound
+	// Fast path: when no sample carries an external correlation ID, skip
+	// populating CorrelationTracker maps and avoid Profile.Copy() unless we
+	// have sidecar loss comments to append.
+	if len(kinds) == 0 {
+		if !hasLossComments {
+			return p, nil
+		}
+		out := p.Copy()
+		if table.Losses > 0 {
+			qualifier := "exact"
+			if table.LossesLowerBound {
+				qualifier = "lower bound"
+			}
+			out.Comments = append(out.Comments, fmt.Sprintf("cudaprof: external stack losses %s: %d", qualifier, table.Losses))
+		}
+		if table.DiscardedRecords > 0 || table.DiscardedRecordsLowerBound {
+			qualifier := "exact"
+			if table.DiscardedRecordsLowerBound {
+				qualifier = "lower bound"
+			}
+			out.Comments = append(out.Comments, fmt.Sprintf("cudaprof: discarded sidecar records %s: %d; not proven lost stacks", qualifier, table.DiscardedRecords))
+		}
+		return out, nil
+	}
 	trackers := make(map[uint64]*cudaprof.CorrelationTracker)
 	tracker := func(process uint64) *cudaprof.CorrelationTracker {
 		if trackers[process] == nil {
@@ -506,21 +546,6 @@ func labelExternalStacks(p *profile.Profile, activities []cudaprof.ActivityRecor
 		}
 	}
 	out := p.Copy()
-	kinds := make(map[uint32]bool)
-	for i, index := range sampleRecords {
-		if index < 0 || index >= len(activities) || i >= len(out.Sample) {
-			return nil, fmt.Errorf("sample record index %d is out of range", index)
-		}
-		labels := out.Sample[i].Label
-		if len(labels["cupti.external.id"]) != 1 || len(labels["cupti.external.kind"]) != 1 {
-			continue
-		}
-		kind, err := strconv.ParseUint(labels["cupti.external.kind"][0], 10, 32)
-		if err != nil {
-			return nil, fmt.Errorf("invalid external kind label: %w", err)
-		}
-		kinds[uint32(kind)] = true
-	}
 	// These are indexes of existing tracker results, not another join.
 	matched := make(map[[3]uint64]cudaprof.CorrelationJoin)
 	ambiguous := make(map[[3]uint64]cudaprof.AmbiguousCorrelation)

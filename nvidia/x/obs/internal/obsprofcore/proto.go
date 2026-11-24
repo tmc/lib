@@ -832,8 +832,12 @@ func (b *Builder) WriteGzip(w io.Writer) error {
 	}
 
 	// Gzip compress
-	gw := gzip.NewWriter(w)
+	gw, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
 	if _, err := gw.Write(body); err != nil {
+		_ = gw.Close()
 		return err
 	}
 	return gw.Close()

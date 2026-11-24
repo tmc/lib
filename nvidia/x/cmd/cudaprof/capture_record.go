@@ -13,10 +13,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -955,27 +957,68 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 	var omitted []captureOmittedFile
 	var stackSidecar stackSidecarRead
 	if result.ScratchDir != "" {
-		for _, a := range scratchAttachments(result.ScratchDir) {
+		rawAttachments := scratchAttachments(result.ScratchDir)
+		type attachmentOutcome struct {
+			kept    captureAttachment
+			omitted captureOmittedFile
+			isOmit  bool
+		}
+		outcomes := make([]attachmentOutcome, len(rawAttachments))
+		var journalIndices []int
+		for i, a := range rawAttachments {
 			if obs_cudaprof.IsJournalName(a.name) {
-				// A journal is embedded compressed, so the budget is applied
-				// to the compressed member rather than to the raw file.
-				encoded, err := compressJournal(a, budget.FileBytes)
-				if err != nil {
-					reason := fmt.Sprintf("compress capture journal: %v", err)
-					if errors.Is(err, obs_cudaprof.ErrJournalTooLarge) {
-						reason = fmt.Sprintf("compressed journal exceeds capture file budget of %d bytes", budget.FileBytes)
-					}
-					omitted = append(omitted, omitAttachment(a, reason))
-					continue
-				}
-				kept = append(kept, encoded)
+				journalIndices = append(journalIndices, i)
 				continue
 			}
 			if a.size > budget.FileBytes {
-				omitted = append(omitted, omitAttachment(a, fmt.Sprintf("exceeds capture file budget of %d bytes", budget.FileBytes)))
+				outcomes[i] = attachmentOutcome{
+					omitted: omitAttachment(a, fmt.Sprintf("exceeds capture file budget of %d bytes", budget.FileBytes)),
+					isOmit:  true,
+				}
 				continue
 			}
-			kept = append(kept, a)
+			outcomes[i] = attachmentOutcome{kept: a}
+		}
+		// Compress journals concurrently across workers while preserving the
+		// deterministic scratchAttachments order in kept/omitted.
+		if len(journalIndices) > 0 {
+			workers := min(len(journalIndices), max(1, runtime.GOMAXPROCS(0)))
+			jobs := make(chan int, len(journalIndices))
+			for _, idx := range journalIndices {
+				jobs <- idx
+			}
+			close(jobs)
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for idx := range jobs {
+						a := rawAttachments[idx]
+						encoded, err := compressJournal(a, budget.FileBytes)
+						if err != nil {
+							reason := fmt.Sprintf("compress capture journal: %v", err)
+							if errors.Is(err, obs_cudaprof.ErrJournalTooLarge) {
+								reason = fmt.Sprintf("compressed journal exceeds capture file budget of %d bytes", budget.FileBytes)
+							}
+							outcomes[idx] = attachmentOutcome{
+								omitted: omitAttachment(a, reason),
+								isOmit:  true,
+							}
+							continue
+						}
+						outcomes[idx] = attachmentOutcome{kept: encoded}
+					}
+				}()
+			}
+			wg.Wait()
+		}
+		for _, o := range outcomes {
+			if o.isOmit {
+				omitted = append(omitted, o.omitted)
+			} else {
+				kept = append(kept, o.kept)
+			}
 		}
 		var sidecarErr error
 		stackPath := filepath.Join(result.ScratchDir, obs_cudaprof.ExternalStacksName)
@@ -1019,15 +1062,18 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 	// Artifact publication must not initialize a CUDA context or substitute
 	// properties of this host for the device that produced these records.
 	provData := result.Capability
+	baseStatus := compactCaptureStatus(result)
+	if !result.keepScratch {
+		// The session directory is removed once this is written; a
+		// published capture must not name it.
+		baseStatus.ScratchDir = ""
+	}
 	var metadata []byte
 	for {
 		result.OmittedFiles = sortedOmissions(omitted)
-		status := compactCaptureStatus(result)
-		if !result.keepScratch {
-			// The session directory is removed once this is written; a
-			// published capture must not name it.
-			status.ScratchDir = ""
-		}
+		status := baseStatus
+		status.OmittedFiles = result.OmittedFiles
+		status.DetailedRecords = detailedRecordsDisposition(result)
 		var err error
 		metadata, err = json.Marshal(struct {
 			Status captureStatus `json:"status"`

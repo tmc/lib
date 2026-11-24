@@ -97,7 +97,10 @@ func CompressJournal(r io.Reader, limit int64) ([]byte, error) {
 		limit = MaxCaptureFileBytes
 	}
 	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		return nil, fmt.Errorf("cudacapture: compress journal: %w", err)
+	}
 	chunk := make([]byte, 1<<20)
 	for {
 		n, err := r.Read(chunk)

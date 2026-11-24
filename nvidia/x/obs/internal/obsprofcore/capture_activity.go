@@ -3,6 +3,7 @@ package obsprofcore
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -198,40 +199,77 @@ func nvtxName(m ActivityRecord) string {
 	return m.MarkerDomain + "/" + m.Name
 }
 
-// nvtxLabels returns the names of every range open on host thread (pid, tid)
-// at host time t, outermost first.
-//
-// An activity is attributed at one instant, its launch, so every activity
-// belongs to a well-defined set and the per-range times sum to the total
-// device time. Attributing by overlap with the device interval instead would
-// count one kernel under several ranges and make the parts sum to more than
-// the device ever spent.
-//
-// Every enclosing range is named, not just the innermost, so that focusing an
-// outer range in pprof also finds the work inside its nested children. The
-// innermost range is the last name.
-func nvtxLabels(ranges []nvtxRange, pid, tid uint32, t uint64) []string {
-	var open []nvtxRange
-	for _, r := range ranges {
-		if r.pid == pid && r.tid == tid && r.start <= t && t < r.end {
-			open = append(open, r)
-		}
-	}
-	if len(open) == 0 {
+// nvtxThreadKey identifies one host thread for NVTX range lookup.
+type nvtxThreadKey struct {
+	pid, tid uint32
+}
+
+// nvtxThreadRanges holds a single host thread's NVTX ranges sorted by
+// (start asc, end desc) together with prefixMaxEnd[i] = max_{j<=i} ranges[j].end.
+// That lets labels() binary-search for start <= t and stop scanning backwards
+// as soon as prefixMaxEnd[i] <= t, turning O(N_activities * N_ranges) into
+// O(N_activities * (log N_ranges + nesting_depth)).
+type nvtxThreadRanges struct {
+	ranges       []nvtxRange
+	prefixMaxEnd []uint64
+}
+
+type nvtxIndex map[nvtxThreadKey]nvtxThreadRanges
+
+func newNVTXIndex(ranges []nvtxRange) nvtxIndex {
+	if len(ranges) == 0 {
 		return nil
 	}
-	// Outermost first: an enclosing range opens no later than the range it
-	// encloses, and where two open together the longer one is the outer.
-	sort.SliceStable(open, func(i, j int) bool {
-		if open[i].start != open[j].start {
-			return open[i].start < open[j].start
-		}
-		return open[i].end > open[j].end
-	})
-	names := make([]string, 0, len(open))
-	for _, r := range open {
-		names = append(names, r.name)
+	byThread := make(map[nvtxThreadKey][]nvtxRange)
+	for _, r := range ranges {
+		k := nvtxThreadKey{pid: r.pid, tid: r.tid}
+		byThread[k] = append(byThread[k], r)
 	}
+	idx := make(nvtxIndex, len(byThread))
+	for k, rs := range byThread {
+		// Outermost first: an enclosing range opens no later than the range it
+		// encloses, and where two open together the longer one is the outer.
+		sort.SliceStable(rs, func(i, j int) bool {
+			if rs[i].start != rs[j].start {
+				return rs[i].start < rs[j].start
+			}
+			return rs[i].end > rs[j].end
+		})
+		prefixMax := make([]uint64, len(rs))
+		var maxEnd uint64
+		for i, r := range rs {
+			if r.end > maxEnd {
+				maxEnd = r.end
+			}
+			prefixMax[i] = maxEnd
+		}
+		idx[k] = nvtxThreadRanges{ranges: rs, prefixMaxEnd: prefixMax}
+	}
+	return idx
+}
+
+// labels returns the names of every range open on host thread (pid, tid) at
+// host time t, outermost first.
+func (idx nvtxIndex) labels(pid, tid uint32, t uint64) []string {
+	tr, ok := idx[nvtxThreadKey{pid: pid, tid: tid}]
+	if !ok || len(tr.ranges) == 0 {
+		return nil
+	}
+	// First index with start > t; all candidates have index < upper.
+	upper := sort.Search(len(tr.ranges), func(i int) bool {
+		return tr.ranges[i].start > t
+	})
+	var names []string
+	for i := upper - 1; i >= 0 && tr.prefixMaxEnd[i] > t; i-- {
+		if t < tr.ranges[i].end {
+			names = append(names, tr.ranges[i].name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	// Walking backwards reversed the (start asc, end desc) order; restore it.
+	slices.Reverse(names)
 	return names
 }
 
@@ -439,7 +477,7 @@ func BuildActivityProfile(session string, targetPID uint64, activities []Activit
 // than there are records, and which records were skipped is this function's
 // decision, not one a caller can safely re-derive.
 func BuildActivityProfileIndex(session string, targetPID uint64, activities []ActivityRecord, apis []APIRecord) (*profile.Profile, []int) {
-	var indices []int
+	indices := make([]int, 0, len(activities))
 	p := &profile.Profile{
 		SampleType: []*profile.ValueType{
 			{Type: "kernel_time", Unit: "nanoseconds"},
@@ -451,15 +489,22 @@ func BuildActivityProfileIndex(session string, targetPID uint64, activities []Ac
 		// a launch count and not a duration. Every consumer would otherwise
 		// have to remember -sample_index=0 to see device time.
 		DefaultSampleType: "kernel_time",
+		Sample:            make([]*profile.Sample, 0, len(activities)),
 	}
 	// NVTX ranges are paired once for the whole capture: the marker records
 	// that define them are interleaved with the device work they enclose, so
 	// the windows have to be known before any activity can be placed in them.
 	ranges := nvtxRanges(activities)
-	launches := newLaunchIndex(apis)
+	nvtxIdx := newNVTXIndex(ranges)
+	var launches launchIndex
+	if len(nvtxIdx) > 0 {
+		launches = newLaunchIndex(apis)
+	}
 	functions := make(map[string]*profile.Function)
+	locations := make(map[string]*profile.Location)
 	var nextFunctionID uint64 = 1
 	var nextLocationID uint64 = 1
+	targetPIDStr := strconv.FormatUint(targetPID, 10)
 	for recordIndex, activity := range activities {
 		if !activity.Valid {
 			continue
@@ -501,11 +546,15 @@ func BuildActivityProfileIndex(session string, targetPID uint64, activities []Ac
 			value[1] = int64(activity.End - activity.Start)
 			value[2] = int64(activity.Bytes)
 		}
+		pidStr := targetPIDStr
+		if activity.Process != 0 {
+			pidStr = strconv.FormatUint(activity.Process, 10)
+		}
 		labels := map[string][]string{
 			"subtype":             {activity.Subtype},
 			"name":                {activity.Name},
 			"session":             {session},
-			"pid":                 {strconv.FormatUint(targetPID, 10)},
+			"pid":                 {pidStr},
 			"device":              {strconv.FormatUint(uint64(activity.Device), 10)},
 			"context":             {strconv.FormatUint(uint64(activity.Context), 10)},
 			"stream":              {strconv.FormatUint(uint64(activity.Stream), 10)},
@@ -515,19 +564,16 @@ func BuildActivityProfileIndex(session string, targetPID uint64, activities []Ac
 			"submitted":           {strconv.FormatUint(activity.Submitted, 10)},
 			"copy_kind":           {strconv.FormatUint(uint64(activity.CopyKind), 10)},
 		}
-		if activity.Process != 0 {
-			labels["pid"] = []string{strconv.FormatUint(activity.Process, 10)}
-		}
 		// The NVTX ranges open around this activity's launch, outermost
 		// first. The label is absent rather than empty when the launch was
 		// inside none, so that pprof's -tagfocus separates "outside every
 		// range" from "inside a range whose name happens to be empty";
 		// nvtx_unassigned separates both from "launch not found". A capture
 		// with no ranges has nothing to assign and gets neither.
-		if len(ranges) > 0 {
+		if len(nvtxIdx) > 0 {
 			if call, reason := launches.launch(activity); reason != "" {
 				labels["nvtx_unassigned"] = []string{reason}
-			} else if names := nvtxLabels(ranges, call.ProcessID, call.ThreadID, call.Start); len(names) > 0 {
+			} else if names := nvtxIdx.labels(call.ProcessID, call.ThreadID, call.Start); len(names) > 0 {
 				labels["nvtx"] = names
 			}
 		}
@@ -548,9 +594,13 @@ func BuildActivityProfileIndex(session string, targetPID uint64, activities []Ac
 			functions[name] = fn
 			p.Function = append(p.Function, fn)
 		}
-		loc := &profile.Location{ID: nextLocationID, Address: 0, Line: []profile.Line{{Function: fn}}}
-		nextLocationID++
-		p.Location = append(p.Location, loc)
+		loc := locations[name]
+		if loc == nil {
+			loc = &profile.Location{ID: nextLocationID, Address: 0, Line: []profile.Line{{Function: fn}}}
+			nextLocationID++
+			locations[name] = loc
+			p.Location = append(p.Location, loc)
+		}
 		p.Sample = append(p.Sample, &profile.Sample{Value: value, Label: labels, Location: []*profile.Location{loc}})
 		indices = append(indices, recordIndex)
 	}
