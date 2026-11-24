@@ -334,6 +334,8 @@ func newCUDARuntimeWithOperations(path string, limit int, options cudaRuntimeOpt
 	r.disableDenseD2R = !cudaShipDenseD2R
 	r.disableAttentionHMMA = !cudaShipAttentionHMMA
 	r.disableRawAttentionBatch = os.Getenv("DS4_CUDA_DISABLE_RAW_ATTENTION_BATCH") == "1"
+	r.orderedPrefillKVNorm = foundation.major == 12 && foundation.minor == 1 &&
+		os.Getenv("DS4_CUDA_PREFILL_ORDERED_KV_NORM") == "1"
 	r.model, err = ops.bind(foundation)
 	if err != nil {
 		return nil, err
@@ -1614,7 +1616,11 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 		}
 		kvRawAll := d.kvRaw.Slice(0, n*cudaKVWidth)
 		kvCurAll := d.kvCur.Slice(0, n*cudaKVWidth)
-		if err := r.encodeRMS(kvRawAll, l.attnKVNorm, kvCurAll, n, true); err != nil {
+		if r.orderedPrefillKVNorm {
+			if err := r.encodeKVNormOrdered(kvRawAll, l.attnKVNorm, kvCurAll); err != nil {
+				return err
+			}
+		} else if err := r.encodeRMS(kvRawAll, l.attnKVNorm, kvCurAll, n, true); err != nil {
 			return fmt.Errorf("batch key/value norm: %w", err)
 		}
 		if err := r.dumpBatchQKVRows(qHeadsAll, cuda.Slice[float32]{}, kvCurAll, index, position, n, "Qnorm", "KVnorm"); err != nil {

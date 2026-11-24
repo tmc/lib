@@ -9,6 +9,25 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
+// encodeKVNormOrdered batches weighted KV rows in the scalar RMS order.
+func (r *cudaFoundation) encodeKVNormOrdered(x cuda.Slice[float32], weight cudaModelTensor, out cuda.Slice[float32]) error {
+	if x.Len() == 0 || x.Len()%cudaKVWidth != 0 || out.Len() != x.Len() ||
+		weight.device == 0 || weight.typeID != 0 || len(weight.dimensions) != 1 || weight.dimensions[0] != cudaKVWidth {
+		return fmt.Errorf("cuda: ordered KV RMS: invalid input or weights")
+	}
+	return r.withContext(func() error {
+		if err := r.loadMathKernels(); err != nil {
+			return err
+		}
+		rows := uint32(x.Len() / cudaKVWidth)
+		if err := cuda.RawKernel(r.kvRMSOrderedFn).Grid(rows, 1, 1).Block(512, 1, 1).On(r.stream()).
+			Launch(x, weight.device, out, rows); err != nil {
+			return fmt.Errorf("cuda: launch ordered KV RMS: %w", err)
+		}
+		return nil
+	})
+}
+
 type cudaCompressedState struct {
 	cache, stateKV, stateScore, pooled cuda.Slice[float32]
 	headDim, width, ratio, cap, n      int

@@ -117,6 +117,7 @@ var oracleGates = []oracleGate{
 	{"DS4_CUDA_DISABLE_COMPRESSOR_BATCH", "group-at-once compressor pooling, off for the token-at-a-time arm"},
 	{"DS4_CUDA_DISABLE_ATTN_QKV_D2R", "tensor-core GEMM for attnQA/attnQB/attnKV, off for the matvec arm"},
 	{"DS4_CUDA_DISABLE_RAW_ATTENTION_BATCH", "group-at-once raw attention for layers 0 and 1, off for the token-at-a-time arm"},
+	{"DS4_CUDA_PREFILL_ORDERED_KV_NORM", "use scalar-order weighted KV normalization in CUDA prefill batches on GB10"},
 	{"DS4_CUDA_DISABLE_CHUNKED_ARENA", "block-suballocated batch row arena, off for one driver allocation per buffer"},
 	{"DS4_CUDA_MOE_ARTIFACT_LAYERS", "how many layers repack their expert weights once at load instead of once per prefill group"},
 	{"DS4_CUDA_LOAD_TIME_ARTIFACTS", "C-compatible mode: build all derived CUDA weight layouts at load and release the source mapping"},

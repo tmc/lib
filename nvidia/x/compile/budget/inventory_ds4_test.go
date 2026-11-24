@@ -340,6 +340,7 @@ func ds4MathKernels() []kernel {
 		{entry: "ds4_q4_k_selected_q8_k_gather", block: 256, launcher: q4b("cudaFoundation.encodeQ4KDownGather")},
 
 		{entry: "ds4_fill_u32", block: 256, launcher: cmp("cudaFoundation.encodeFillU32")},
+		{entry: "ds4_kv_rms_ordered", block: 512, launcher: cmp("cudaFoundation.encodeKVNormOrdered")},
 		// head is 512 threads for attention and 128 for the indexer.
 		{entry: "ds4_compressor_pool", block: 512, launcher: cmp("cudaFoundation.encodeCompressor")},
 		{entry: "ds4_compressor_pool_batch", block: 512, launcher: cmp("cudaFoundation.encodeCompressorBatch")},
@@ -743,7 +744,7 @@ func ds4Dead(fn, at string) string {
 
 var ds4Sites = map[string]site{
 	ds4 + "/cuda_attention_hmma.cu":           {n: 5, units: []string{"ds4-min/math"}},
-	ds4 + "/cuda_compressed.cu":               {n: 25, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_compressed.cu":               {n: 26, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_dense_d2r.cu":                {n: 3, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_dspark_attention.cu":         {n: 3, units: []string{"ds4-min/dspark-math"}},
 	ds4 + "/cuda_dspark_dense.cu":             {n: 1, units: []string{"ds4-min/dspark-math"}},

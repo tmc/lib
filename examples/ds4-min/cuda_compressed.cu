@@ -1056,6 +1056,37 @@ extern "C" __global__ void ds4_attention_mixed_finalize(
   }
 }
 
+// Match the KV half of ds4_rms_pair. The padded scalar block's
+// upper sixteen warps contribute zero, so omit that reduction step.
+extern "C" __global__ __launch_bounds__(512) void ds4_kv_rms_ordered(
+    const float *x, const float *weight, float *out, unsigned int rows) {
+  if (blockDim.x != 512 || blockIdx.x >= rows) return;
+  const unsigned int tid = threadIdx.x;
+  const unsigned int lane = tid & 31u;
+  const unsigned int warp = tid >> 5u;
+  const unsigned long long offset = (unsigned long long)blockIdx.x * 512u;
+  const float v = x[offset + tid];
+  float sum = v * v;
+  #pragma unroll
+  for (unsigned int step = 16; step != 0; step >>= 1)
+    sum += __shfl_down_sync(0xffffffff, sum, step);
+
+  __shared__ float partial[16];
+  if (lane == 0) partial[warp] = sum;
+  __syncthreads();
+
+  __shared__ float inv;
+  if (warp == 0) {
+    float total = lane < 16 ? partial[lane] : 0.0f;
+    #pragma unroll
+    for (unsigned int step = 8; step != 0; step >>= 1)
+      total += __shfl_down_sync(0xffffffff, total, step);
+    if (lane == 0) inv = rsqrtf(total * 0.001953125f + 1.0e-6f);
+  }
+  __syncthreads();
+  out[offset + tid] = v * inv * weight[tid];
+}
+
 // ds4_attention_prepare_kv_row writes one token's key/value row to
 // token_out[32768:33280]: rotated, rounded to e4m3 per 64-wide block, then to
 // half. Call with 64 threads.

@@ -9676,6 +9676,33 @@
 	},
 	{
 		"unit": "ds4-min/math",
+		"entry": "ds4_kv_rms_ordered",
+		"arch": "sm_90",
+		"launcher": "examples/ds4-min/cuda_compressed_linux.go cudaFoundation.encodeKVNormOrdered",
+		"block": 512,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
+		"entry": "ds4_kv_rms_ordered",
+		"arch": "sm_100",
+		"launcher": "examples/ds4-min/cuda_compressed_linux.go cudaFoundation.encodeKVNormOrdered",
+		"block": 512,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
+		"entry": "ds4_kv_rms_ordered",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_compressed_linux.go cudaFoundation.encodeKVNormOrdered",
+		"block": 512,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/math",
 		"entry": "ds4_compressor_pool",
 		"arch": "sm_90",
 		"launcher": "examples/ds4-min/cuda_compressed_linux.go cudaFoundation.encodeCompressor",
