@@ -58,6 +58,10 @@ func analyzeWithPTX(cap *obsprofcore.Capture, source *obsevidence.EvidenceSource
 }
 
 func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceSource, ptx parsedPTX, maxTextBytes uint64) (*Report, error) {
+	return analyzeWithCodeSizeAndFilter(cap, source, ptx, maxTextBytes, nil)
+}
+
+func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.EvidenceSource, ptx parsedPTX, maxTextBytes uint64, kernelFilter map[string]bool) (*Report, error) {
 	if cap == nil {
 		return nil, errors.New("nil capture")
 	}
@@ -151,8 +155,44 @@ func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceS
 		resources = ptxasResources(capturePTXASReport(cap), archFromParsedPTX(cap, ptx))
 	}
 
+	if kernelFilter != nil {
+		if disasm != nil {
+			filteredFns := make([]*sass.Function, 0, len(disasm.Functions))
+			for _, fn := range disasm.Functions {
+				if kernelFilter[fn.Name] {
+					filteredFns = append(filteredFns, fn)
+				}
+			}
+			disasm = &sass.Disassembly{
+				Target:      disasm.Target,
+				Functions:   filteredFns,
+				PressureErr: disasm.PressureErr,
+			}
+		}
+		if len(resources) > 0 {
+			filteredRes := make([]kernelResource, 0, len(resources))
+			for _, r := range resources {
+				if kernelFilter[r.Name] {
+					filteredRes = append(filteredRes, r)
+				}
+			}
+			resources = filteredRes
+		}
+	}
+
 	ptxFile := ptx.file
 	ptxMod := ptx.module
+	if kernelFilter != nil && ptxMod != nil {
+		modCopy := *ptxMod
+		filteredKernels := make([]*isa_ptx.Kernel, 0, len(ptxMod.Kernels))
+		for _, k := range ptxMod.Kernels {
+			if kernelFilter[k.Name] {
+				filteredKernels = append(filteredKernels, k)
+			}
+		}
+		modCopy.Kernels = filteredKernels
+		ptxMod = &modCopy
+	}
 
 	// Precise float math, charged only where it costs local memory.
 	mathKernels, math := floatMathByKernel(disasm, ptxMod, ptxFile)
@@ -330,6 +370,7 @@ func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceS
 	arch := archFromParsedPTX(cap, ptx)
 	auditLDGAndTMA(arch, disasm, modules, report)
 	auditTensorPath(arch, disasm, modules, report)
+	auditArchFeatures(cap, arch, disasm, modules, resources, report)
 
 	// 3. PTX Architecture Audits (via x/cudaptx)
 	if mod := ptxMod; mod != nil {
@@ -467,6 +508,7 @@ func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceS
 	// 5. Under-subscribed Launch Audit (Single-Threaded & Sub-Warp-Per-SM Grids)
 	auditUnderSubscribedLaunchesWithPTX(cap, report, ptx)
 	auditLatencyBoundKernelsWithPTX(cap, report, ptx)
+	auditWaveQuantization(cap, report, resources, ptx)
 
 	// 6. Uncoalesced Memory Access Audit (SASS & PC Sampling & Remarks)
 	auditUncoalescedMemory(cap, report, disasm)

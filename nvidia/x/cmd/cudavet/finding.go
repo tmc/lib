@@ -10,6 +10,9 @@ import (
 const (
 	// SeverityError is a defect the check proved.
 	SeverityError = "error"
+	// SeverityWarning is a performance or architecture-feature gap that does
+	// not prove a correctness defect.
+	SeverityWarning = "warning"
 	// SeverityUnknown is a question the check could not decide. It is a
 	// gap in the analysis, not a defect, and does not fail a run.
 	SeverityUnknown = "unknown"
@@ -31,8 +34,11 @@ type Finding struct {
 
 func (f Finding) String() string {
 	s := f.Posn + ": " + f.Check + ": " + f.Message
-	if f.Severity == SeverityUnknown {
+	switch f.Severity {
+	case SeverityUnknown:
 		s += " (unknown)"
+	case SeverityWarning:
+		s += " (warning)"
 	}
 	return s
 }

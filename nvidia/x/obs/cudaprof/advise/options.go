@@ -26,6 +26,11 @@ type Options struct {
 	// records are always consulted first when empty; when set, provenance is
 	// recorded explicitly as "explicit -device override".
 	DeviceOverride string
+
+	// KernelFilter, when non-nil, restricts code, SASS, occupancy, and
+	// hardware-feature audits to the named kernels (for example, kernels
+	// dispatched inside a selected -window).
+	KernelFilter map[string]bool
 }
 
 // AnalyzeWithOptions runs [Analyze] with optional code-size threshold,
@@ -59,7 +64,7 @@ func AnalyzeWithOptions(cap *obsprofcore.Capture, opts Options) (*Report, error)
 	}
 	ptx := readPTX(cap)
 	ptx.deviceOverride = deviceOverride
-	report, err := analyzeWithCodeSize(cap, opts.Evidence, ptx, opts.MaxTextBytes)
+	report, err := analyzeWithCodeSizeAndFilter(cap, opts.Evidence, ptx, opts.MaxTextBytes, opts.KernelFilter)
 	if err != nil {
 		return nil, err
 	}

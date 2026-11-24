@@ -104,7 +104,7 @@ func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]in
 // within the same severity tier.
 func rulePriority(rule string) int {
 	switch rule {
-	case "tensor-pipe-starved", "narrow-ldg-loads", "no-tma-utmaldg", "spill", "gpr-limit":
+	case "tensor-pipe-starved", "arch-features-unused", "narrow-ldg-loads", "no-tma-utmaldg", "spill", "gpr-limit":
 		return 0
 	case "gpr-cliff", "occupancy", "tensor-path", "warp-mma-tcgen05", "warp-mma-wgmma":
 		return 2
@@ -180,8 +180,10 @@ var ruleNames = map[string]string{
 	"warp-mma-tcgen05":    "warp-level MMA where tcgen05 applies",
 	"warp-mma-wgmma":      "warp-level MMA where wgmma applies",
 	"fp4-dequant":         "FP4 decoded in registers",
-	"no-tma-utmaldg":      "raw LDG without TMA (UTMALDG)",
-	"narrow-ldg-loads":    "narrow 8/16-bit global loads (LDG)",
+	"no-tma-utmaldg":       "raw LDG without TMA (UTMALDG)",
+	"narrow-ldg-loads":     "narrow 8/16-bit global loads (LDG)",
+	"arch-features-unused": "unused target hardware features",
+	"wave-quantization":    "wave quantization underfill or tail loss",
 }
 
 // groupRules replaces the findings of each rule that fired more than once

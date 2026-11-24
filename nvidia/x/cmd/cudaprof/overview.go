@@ -43,6 +43,7 @@ type overviewResult struct {
 	Submission       []timeline.Correlation  `json:"submission_context"`
 	Raw              []overviewRawRecord     `json:"referenced_raw_records"`
 	Diagnostics      *overviewDiagnostics    `json:"diagnostics,omitempty"`
+	KernelFeatures   []kernelFeatureRow      `json:"kernel_features,omitempty"`
 	timeline         *overviewTimeline
 }
 
@@ -124,6 +125,7 @@ func runOverview(args []string, out io.Writer) error {
 	tl := buildOverviewTimelineWithCapture(cap, records, result.Overview, result.Submission, hostData)
 	result.timeline = &tl
 	result.Diagnostics = buildOverviewDiagnostics(cap, records, *maxRecords, *journalBytes)
+	result.KernelFeatures = buildKernelFeatureRows(cap)
 	if *htmlPath != "" {
 		f, e := os.Create(*htmlPath)
 		if e != nil {
@@ -334,6 +336,11 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 .diag-table th{background:#f8fafc;color:#334155;font-weight:600}
 .diag-num{text-align:right;font-variant-numeric:tabular-nums}
 .diag-list{margin:.35rem 0 0;padding-left:1.2rem;font-size:12px;color:#334155}
+.feat-section{margin:1.25rem 0 1.75rem;padding:.85rem 1rem;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb}
+.feat-pills{display:flex;flex-wrap:wrap;gap:.3rem}
+.feat-used{background:#dcfce7;color:#166534;border-color:#86efac}
+.feat-avail{background:#f1f5f9;color:#475569;border-color:#cbd5e1}
+.feat-unused{background:#fef3c7;color:#92400e;border-color:#fcd34d}
 </style>
 <h1>Token and operation overview</h1><p>Capture: <code>{{.Capture}}</code><br>SHA-256: <code>{{.SHA256}}</code><br>Timestamp domain: {{.Overview.TimestampDomain}}</p>
 <p class="gates">GPU isolation: <strong>{{.Isolation.State}}</strong>; {{.Isolation.Limits}}<br>Collector completeness: <strong>{{.Completeness}}</strong>; stationarity: {{.Stationarity}}; correctness: {{.Correctness}}. Summary generation establishes no causal attribution or workload qualification.</p>
@@ -416,6 +423,24 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
 {{end}}
 </section>
 {{template "diagnostics" .Diagnostics}}
+{{if .KernelFeatures}}
+<section class="feat-section" id="overview-arch-features">
+  <h2>Hardware feature audit</h2>
+  <table class="diag-table">
+    <tr><th>Kernel</th><th>SM</th><th>Used</th><th>Available</th><th>Unused</th><th>Evidence</th></tr>
+    {{range .KernelFeatures}}
+    <tr>
+      <td><code>{{.Kernel}}</code></td>
+      <td><code>{{.SM}}</code></td>
+      <td><div class="feat-pills">{{range .Used}}<span class="diag-badge feat-used">{{.}}</span>{{else}}&ndash;{{end}}</div></td>
+      <td><div class="feat-pills">{{range .Available}}<span class="diag-badge feat-avail">{{.}}</span>{{else}}&ndash;{{end}}</div></td>
+      <td><div class="feat-pills">{{range .Unused}}<span class="diag-badge feat-unused">{{.}}</span>{{else}}&ndash;{{end}}</div></td>
+      <td>{{if .Evidence}}<code>{{.Evidence}}</code>{{else}}&ndash;{{end}}</td>
+    </tr>
+    {{end}}
+  </table>
+</section>
+{{end}}
 <h2>Observed tokens</h2>{{$origin := .Timeline.OriginNanos}}{{range .BoundTokens}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
 <h2>Inferred kernel-marker intervals</h2><p>These are separate diagnostic intervals, with no observed delivery or materialization.</p>{{range .BoundInferred}}<details{{if .RelSpan.OK}} data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}"{{end}}><summary>{{.Journal}} {{.Phase}} token {{.Index}} [{{.Provenance}}]{{if .RelSpan.OK}} <button type="button" class="tl-zoom-link" data-rel-start="{{.RelSpan.Start}}" data-rel-end="{{.RelSpan.End}}">zoom</button>{{end}}</summary>{{template "metrics" .BoundMetrics}}<p>Delivered timestamp: {{with .Delivery}}{{.}}{{else}}unavailable{{end}}; host scope to delivery: {{with .DeliveryLatency}}{{.}} ns{{else}}unavailable{{end}}; termination: {{.EndReason}}</p><p>Unavailable: {{range .Availability}}{{.}}; {{end}}</p><p>Sources: {{template "refs" .BoundReferences}}{{if gt .OmittedReferences 0}}<em>+{{.OmittedReferences}} more in JSON</em>{{end}}</p><p>Work crossing host/inferred boundary: {{template "refs" .BoundCrossing}}{{if gt .OmittedCrossing 0}}<em>+{{.OmittedCrossing}} more in JSON</em>{{end}}</p><p>Observed host materialization-scope union (not GPU completion): {{range .MaterializationRanges}}{{.Journal}} {{.Start}}–{{.End}} ns; {{else}}unavailable{{end}}</p><p>Materialization sources: {{template "refs" .BoundMatRefs}}{{if gt .OmittedMatRefs 0}}<em>+{{.OmittedMatRefs}} more in JSON</em>{{end}}</p></details>{{else}}<p>No intervals with this provenance.</p>{{end}}
 <h2>Phase → token → layer → operation → activity</h2><p>Each parent computes unique contributing records; do not sum parents and children. Activity union intervals remain separate by device and journal.</p>{{template "node" .BoundHierarchy}}

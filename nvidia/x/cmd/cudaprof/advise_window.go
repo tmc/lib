@@ -3,16 +3,18 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
+	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-// analyzeAdviseWindow uses the same partition as kernels and compare. The
-// unscoped advise audits still read the original capture and cannot contribute
-// to a window report.
+// analyzeAdviseWindow uses the same partition as kernels and compare, and runs
+// code, SASS, occupancy, and hardware-feature audits scoped to the kernels
+// actually dispatched in the selected window.
 func analyzeAdviseWindow(cap *cudaprof.Capture, opts adviseOptions) (*advise.Report, error) {
 	w, err := opts.window.request(true)
 	if err != nil {
@@ -32,14 +34,20 @@ func analyzeAdviseWindow(cap *cudaprof.Capture, opts adviseOptions) (*advise.Rep
 		Validity:         advise.BuildValidity(cap),
 		SpanNanos:        s.WindowNanos,
 		CaptureWindows:   len(s.selection().Windows),
-		EvidenceGuidance: s.windowLine() + "\nWindow advice uses journal timing and launch records. Whole-capture profile and code audits are omitted.",
+		EvidenceGuidance: s.windowLine() + "\nWindow advice uses journal timing and launch records, with code, SASS, occupancy, and hardware-feature audits scoped to window-dispatched kernels.",
 	}
 	r.Items = append(r.Items, advise.Item{
 		Rule: "window-idle", Severity: advise.SeverityContext, Category: advise.CategoryDispatch, EvidenceLevel: advise.EvidenceObserved,
 		Finding:                  fmt.Sprintf("Selected window spans %d ns, with %d ns active, %d ns idle, and %d ns unresolved.", s.WindowNanos, s.BusyNanos, s.IdleNanos, s.UnresolvedNanos),
 		ActionableRecommendation: "Use cudaprof kernels to inspect the same window's launch and code tables.",
 	})
+	windowKernels := make(map[string]bool, len(k.Kernels))
+	windowTimes := make(map[string]int64, len(k.Kernels))
 	for _, st := range k.Kernels {
+		if st.Launches > 0 || st.ExclusiveNanos > 0 {
+			windowKernels[st.Kernel] = true
+			windowTimes[st.Kernel] += st.ExclusiveNanos
+		}
 		if st.ExclusiveNanos <= 0 || s.BusyNanos <= 0 {
 			continue
 		}
@@ -59,8 +67,105 @@ func analyzeAdviseWindow(cap *cudaprof.Capture, opts adviseOptions) (*advise.Rep
 			})
 		}
 	}
+
+	if len(windowKernels) > 0 {
+		scoped := windowScopedCapture(cap, windowKernels, windowTimes)
+		if sub, subErr := advise.AnalyzeWithOptions(scoped, advise.Options{
+			DeviceOverride: opts.device,
+			KernelFilter:   windowKernels,
+		}); subErr == nil && sub != nil {
+			for _, item := range sub.Items {
+				if windowScopedItemAllowed(item, windowKernels) {
+					r.Items = append(r.Items, item)
+				}
+			}
+		}
+	}
+
 	sortAdviseItemsBySeverity(r.Items)
 	return r, nil
+}
+
+// windowScopedCapture builds a shallow copy of cap whose Profile is restricted
+// to kernels dispatched in the selected window, preserving code/SASS/CUBIN
+// artifacts for kernel-scoped static and occupancy audits.
+func windowScopedCapture(cap *cudaprof.Capture, windowKernels map[string]bool, windowTimes map[string]int64) *cudaprof.Capture {
+	cp := *cap
+	if cap.Profile != nil {
+		filtered := make([]*profile.Sample, 0, len(cap.Profile.Sample))
+		for _, s := range cap.Profile.Sample {
+			if name := windowSampleKernel(s); name != "" && windowKernels[name] {
+				filtered = append(filtered, s)
+			}
+		}
+		if len(filtered) > 0 {
+			cp.Profile = &profile.Profile{SampleType: cap.Profile.SampleType, DefaultSampleType: cap.Profile.DefaultSampleType, Sample: filtered, Mapping: cap.Profile.Mapping, Location: cap.Profile.Location, Function: cap.Profile.Function, Comments: cap.Profile.Comments, TimeNanos: cap.Profile.TimeNanos, DurationNanos: cap.Profile.DurationNanos, PeriodType: cap.Profile.PeriodType, Period: cap.Profile.Period}
+			return &cp
+		}
+	}
+	// Synthesize a window-scoped timing profile so advise ranks kernel-scoped
+	// code/SASS/occupancy/feature findings by their window device time.
+	names := make([]string, 0, len(windowTimes))
+	for name, ns := range windowTimes {
+		if ns > 0 {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		p := &profile.Profile{
+			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+		}
+		for i, name := range names {
+			id := uint64(i + 1)
+			fn := &profile.Function{ID: id, Name: name}
+			loc := &profile.Location{ID: id, Line: []profile.Line{{Function: fn, Line: 1}}}
+			p.Function = append(p.Function, fn)
+			p.Location = append(p.Location, loc)
+			p.Sample = append(p.Sample, &profile.Sample{
+				Location: []*profile.Location{loc},
+				Value:    []int64{windowTimes[name]},
+				Label:    map[string][]string{"kernel": {name}},
+			})
+		}
+		cp.Profile = p
+	}
+	return &cp
+}
+
+func windowSampleKernel(s *profile.Sample) string {
+	if s == nil {
+		return ""
+	}
+	if len(s.Label["kernel"]) > 0 && s.Label["kernel"][0] != "" {
+		return s.Label["kernel"][0]
+	}
+	for _, loc := range s.Location {
+		for _, line := range loc.Line {
+			if line.Function != nil && line.Function.Name != "" {
+				return line.Function.Name
+			}
+		}
+	}
+	return ""
+}
+
+func windowScopedItemAllowed(item advise.Item, windowKernels map[string]bool) bool {
+	if item.Rule == "code-size" {
+		return false
+	}
+	if item.Location.Kernel != "" {
+		return windowKernels[item.Location.Kernel]
+	}
+	if len(item.Patterns) > 0 {
+		for _, p := range item.Patterns {
+			if p.Location.Kernel == "" || !windowKernels[p.Location.Kernel] {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // adviseCodeSizeThreshold is a screening threshold for retained ELF text.

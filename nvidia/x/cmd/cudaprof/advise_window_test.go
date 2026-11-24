@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestAdviseWindow(t *testing.T) {
 				t.Fatal("prologue kernel leaked into warmup report")
 			}
 		}
-		if !found || !strings.Contains(report.EvidenceGuidance, "Whole-capture profile and code audits are omitted") {
+		if !found || !strings.Contains(report.EvidenceGuidance, "scoped to window-dispatched kernels") {
 			t.Fatalf("report=%+v", report)
 		}
 	}
@@ -209,5 +210,71 @@ func TestAdviseCodeSizeDefault(t *testing.T) {
 				t.Fatalf("finding %q, want %q", found, tc.want)
 			}
 		})
+	}
+}
+
+func TestAdviseWindowScopedCodeAndFeatures(t *testing.T) {
+	j := newCaseJournal()
+	// Out-of-window kernel (in nvtx:prologue)
+	j.moduleNode("out_of_window_gemm", 7, 5, 1, 11, 1000*us, 800*us)
+	j.nvtx("prologue", 1000*us, 1800*us)
+	// In-window kernel (in nvtx:decode)
+	j.moduleNode("in_window_tile", 7, 6, 2, 12, 2000*us, 600*us)
+	j.nvtx("decode", 2000*us, 2600*us)
+
+	cap := j.capture(completeStatus())
+	cap.SystemInfo = &cudaprof.SystemInfo{SMArch: "sm_103", SMCount: 160}
+
+	var b strings.Builder
+	b.WriteString("\t.target sm_103\n")
+	for _, name := range []string{"out_of_window_gemm", "in_window_tile"} {
+		b.WriteString(".text." + name + ":\n")
+		pc := 0
+		for range 16 {
+			b.WriteString(fmt.Sprintf("        /*%04x*/                   LDG.E.128 R0, [R2] ;\n", pc))
+			pc += 16
+		}
+		for range 12 {
+			b.WriteString(fmt.Sprintf("        /*%04x*/                   STS.128 [R4], R0 ;\n", pc))
+			pc += 16
+		}
+		for range 32 {
+			b.WriteString(fmt.Sprintf("        /*%04x*/                   FFMA R6, R0, R1, R6 ;\n", pc))
+			pc += 16
+		}
+		b.WriteString(fmt.Sprintf("        /*%04x*/                   EXIT ;\n", pc))
+	}
+	cap.Files["kernel.sass"] = []byte(b.String())
+	cap.Code.SASS = "kernel.sass"
+
+	opts, err := parseAdviseArgs([]string{"-window", "nvtx:decode", "capture.pprof"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := analyzeAdviseWindow(cap, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var sawInWindowFeature, sawOutOfWindow bool
+	checkItem := func(it advise.Item) {
+		if it.Location.Kernel == "out_of_window_gemm" {
+			sawOutOfWindow = true
+		}
+		if it.Location.Kernel == "in_window_tile" && (it.Rule == "arch-features-unused" || it.Rule == "no-tma-utmaldg") {
+			sawInWindowFeature = true
+		}
+	}
+	for _, it := range report.Items {
+		checkItem(it)
+		for _, p := range it.Patterns {
+			checkItem(p)
+		}
+	}
+	if !sawInWindowFeature {
+		t.Fatalf("expected SASS/feature finding for in_window_tile under -window; items=%+v", report.Items)
+	}
+	if sawOutOfWindow {
+		t.Fatalf("out_of_window_gemm leaked into -window advise report; items=%+v", report.Items)
 	}
 }

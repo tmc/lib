@@ -33,6 +33,7 @@ var cubinChecks = []*cubinCheck{
 	{name: "barrier", doc: "a CTA barrier some threads of the block reach and others skip, or one that waits for more threads than the block has", sass: true, run: checkBarriers},
 	{name: "publish", doc: "a potential single-thread publication missing a CTA barrier before its fence", sass: true, run: checkPublish},
 	{name: "proxywait", doc: "potentially unordered accesses to bulk copy sources and destinations", sass: true, run: checkProxyWait},
+	{name: "features", doc: "unused target hardware features (TMA, tensor MMA, wide loads) in SASS", sass: true, run: checkFeatures},
 	{name: "equiv", doc: "bounded SASS equivalence against the -base listing or cubin"},
 }
 
@@ -87,6 +88,10 @@ func (u *kernelUnit) report(check, sev string, pc int64, format string, args ...
 
 func (u *kernelUnit) errorf(check string, pc int64, format string, args ...any) {
 	u.report(check, SeverityError, pc, format, args...)
+}
+
+func (u *kernelUnit) warnf(check string, pc int64, format string, args ...any) {
+	u.report(check, SeverityWarning, pc, format, args...)
 }
 
 func (u *kernelUnit) unknownf(check string, pc int64, format string, args ...any) {
@@ -378,5 +383,29 @@ func checkBarriers(u *kernelUnit) {
 		} else {
 			u.unknownf("barrier", int64(is.Address), "%s %s", is.Opcode, is.Reason)
 		}
+	}
+}
+
+func checkFeatures(u *kernelUnit) {
+	if u.fn == nil {
+		return
+	}
+	arch := u.target.String()
+	if u.target.SM == 0 && u.sm > 0 {
+		arch = fmt.Sprintf("sm_%d", u.sm)
+	}
+	if arch == "" {
+		return
+	}
+	smem := u.k.SharedBytes
+	if u.opts != nil && u.opts.DynSmem > 0 {
+		smem += int(u.opts.DynSmem)
+	}
+	rep := cudasass.AuditFeatures(arch, u.fn, cudasass.FeatureAuditOptions{
+		SharedMemBytes: smem,
+	})
+	for _, entry := range rep.Unused {
+		u.warnf("features", -1, "kernel %s on %s does not use %s (%s)",
+			u.k.Name, rep.SM, entry.Feature.Name, entry.Evidence)
 	}
 }
