@@ -43,8 +43,8 @@ func TestMultiRankCollectiveClassification(t *testing.T) {
 		if got := classifyOverviewKernelFamily("kernel", tc.kernel); got != tc.wantOverview {
 			t.Errorf("classifyOverviewKernelFamily(%q) = %q, want %q", tc.kernel, got, tc.wantOverview)
 		}
-		if got, _ := classifySimplifiedKernelFamily(tc.kernel); got != tc.wantSimplified {
-			t.Errorf("classifySimplifiedKernelFamily(%q) = %q, want %q", tc.kernel, got, tc.wantSimplified)
+		if got, _ := classifyExportKernelFamily(tc.kernel); got != tc.wantSimplified {
+			t.Errorf("classifyExportKernelFamily(%q) = %q, want %q", tc.kernel, got, tc.wantSimplified)
 		}
 	}
 }
