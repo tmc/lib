@@ -70,10 +70,20 @@ type FleetSample struct {
 	GraphedKernels   int     `json:"graphed_kernels,omitempty"`
 	EagerKernelRatio float64 `json:"eager_kernel_ratio"`
 
-	HasIKET        bool    `json:"has_iket,omitempty"`
-	IKETSpinMS     float64 `json:"iket_spin_ms,omitempty"`
-	IKETTransferMS float64 `json:"iket_transfer_ms,omitempty"`
-	IKETSpinPct    float64 `json:"iket_spin_pct,omitempty"`
+	HasIKET            bool               `json:"has_iket,omitempty"`
+	IKETSpinMS         float64            `json:"iket_spin_ms,omitempty"`
+	IKETTransferMS     float64            `json:"iket_transfer_ms,omitempty"`
+	IKETSpinPct        float64            `json:"iket_spin_pct,omitempty"`
+	RankIKETTransferMS map[string]float64 `json:"rank_iket_transfer_ms,omitempty"`
+	RankIKETSpinMS     map[string]float64 `json:"rank_iket_spin_ms,omitempty"`
+
+	ComputeByClass     map[string]float64            `json:"compute_by_class,omitempty"`
+	RankComputeByClass map[string]map[string]float64 `json:"rank_compute_by_class,omitempty"`
+
+	SMClockMHz      float64            `json:"sm_clock_mhz,omitempty"`
+	MemClockMHz     float64            `json:"mem_clock_mhz,omitempty"`
+	RankSMClockMHz  map[string]float64 `json:"rank_sm_clock_mhz,omitempty"`
+	RankMemClockMHz map[string]float64 `json:"rank_mem_clock_mhz,omitempty"`
 
 	BuildVersion   string `json:"build_version,omitempty"`
 	WindowName     string `json:"window_name,omitempty"`
@@ -183,21 +193,39 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		sample.IKETSpinMS = float64(tl.IKETCollective.MeanSpinNanos) / 1e6
 		sample.IKETTransferMS = float64(tl.IKETCollective.MeanTransferNanos) / 1e6
 		sample.IKETSpinPct = tl.IKETCollective.SpinPct
+		if len(tl.IKETCollective.Ranks) > 0 {
+			rankXfer := make(map[string]float64, len(tl.IKETCollective.Ranks))
+			rankSpin := make(map[string]float64, len(tl.IKETCollective.Ranks))
+			for _, rk := range tl.IKETCollective.Ranks {
+				if rk.JoinedLaunches > 0 || rk.SpinNanos > 0 || rk.TransferNanos > 0 {
+					rankXfer[rk.Rank] = float64(rk.TransferNanos) / 1e6
+					rankSpin[rk.Rank] = float64(rk.SpinNanos) / 1e6
+				}
+			}
+			if len(rankXfer) > 0 {
+				sample.RankIKETTransferMS = rankXfer
+				sample.RankIKETSpinMS = rankSpin
+			}
+		}
 	}
 
 	var (
-		hasBounds      bool
-		minStart       int64
-		maxEnd         int64
-		computeSum     int64
-		maxCompute     int64
-		waitSum        int64
-		maxWait        int64
-		exposedSum     int64
-		spanSum        int64
-		launchRateSum  float64
-		eagerKernels   int
-		graphedKernels int
+		hasBounds          bool
+		minStart           int64
+		maxEnd             int64
+		computeSum         int64
+		maxCompute         int64
+		waitSum            int64
+		maxWait            int64
+		exposedSum         int64
+		spanSum            int64
+		launchRateSum      float64
+		eagerKernels       int
+		graphedKernels     int
+		trayClassSum       = make(map[string]float64)
+		rankComputeByClass = make(map[string]map[string]float64)
+		rankPrimaryDev     = make([]uint32, len(ranks))
+		rankHasDev         = make([]bool, len(ranks))
 	)
 
 	for i, r := range ranks {
@@ -208,6 +236,8 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		var rankSpanMin, rankSpanMax int64
 		var rankHasEv bool
 		var computeIvs []interval
+		rankClassMS := make(map[string]float64)
+		devCounts := make(map[uint32]int)
 
 		for _, evs := range streams {
 			for _, ev := range evs {
@@ -237,11 +267,36 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 					} else {
 						eagerKernels++
 					}
+					cls := fleetKernelClass(ev)
+					durMS := float64(ev.End-ev.Start) / 1e6
+					rankClassMS[cls] += durMS
+					trayClassSum[cls] += durMS
+					devCounts[ev.Device]++
 					if commKind(ev) == "" {
 						computeIvs = append(computeIvs, interval{ev.Start, ev.End})
 					}
 				}
 			}
+		}
+
+		if len(rankClassMS) > 0 {
+			rankName := rs.Name
+			if rankName == "" {
+				rankName = r.Name
+			}
+			rankComputeByClass[rankName] = rankClassMS
+		}
+		if len(devCounts) > 0 {
+			var bestDev uint32
+			bestCount := -1
+			for dev, cnt := range devCounts {
+				if cnt > bestCount || (cnt == bestCount && dev < bestDev) {
+					bestDev = dev
+					bestCount = cnt
+				}
+			}
+			rankPrimaryDev[i] = bestDev
+			rankHasDev[i] = true
 		}
 
 		rankSpan := rs.SpanNanos
@@ -274,7 +329,18 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		sample.MaxRankComputeNanos = maxCompute
 		sample.MeanCollectiveWaitNanos = waitSum / n
 		sample.MaxCollectiveWaitNanos = maxWait
+		if len(trayClassSum) > 0 {
+			sample.ComputeByClass = make(map[string]float64, len(trayClassSum))
+			for cls, sum := range trayClassSum {
+				sample.ComputeByClass[cls] = sum / float64(n)
+			}
+		}
 	}
+	if len(rankComputeByClass) > 0 {
+		sample.RankComputeByClass = rankComputeByClass
+	}
+	sample.SMClockMHz, sample.MemClockMHz, sample.RankSMClockMHz, sample.RankMemClockMHz =
+		extractFleetClocks(ranks, tl.Ranks, rankPrimaryDev, rankHasDev)
 	if spanSum > 0 {
 		sample.ExposedCommPct = float64(exposedSum) / float64(spanSum) * 100
 	}

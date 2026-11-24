@@ -922,6 +922,19 @@ graphed vs eager launch breakdown), `fleet-sample.json` (schema
 `cudaprof fleet` can aggregate trays in milliseconds without re-decoding full
 `.pprof` captures.
 
+Pass `--diagnose-hardware` (in text or `-json` mode) to classify outlier trays
+and ranks directly from `--summary-dir` (`fleet-sample.json`) or `.pprof`
+captures into `workload-split-batch` (collective/step count mismatch excluded
+from the hardware baseline), `clock-cap` (slower `gemm`/`attention` corroborated
+by `phase_receipt` SM/memory clock drop), `nvlink-lane-suspect` (elevated
+collective or IKET transfer time, distinct from IKET spin wait),
+`host-or-other-slowdown` (slow tray/rank with normal compute classes and
+clocks), or `healthy`:
+
+```sh
+cudaprof fleet --diagnose-hardware sum-tray0 sum-tray1 sum-tray2 sum-tray3 sum-tray4
+```
+
 ## Overhead
 
 ```sh

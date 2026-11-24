@@ -457,3 +457,167 @@ func TestFleetCommandComparabilityGate(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetCommandDiagnoseHardware(t *testing.T) {
+	dir := t.TempDir()
+
+	writeSampleDir := func(tray string, s advise.FleetSample) string {
+		t.Helper()
+		sumDir := filepath.Join(dir, "sum-"+tray)
+		if err := os.MkdirAll(sumDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		doc := fleetSampleFile{
+			Schema:  fleetSampleSchema,
+			Version: fleetSampleVersion,
+			Sample:  s,
+		}
+		raw, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sumDir, fleetSampleFileName), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return sumDir
+	}
+
+	makeTray := func(name string) advise.FleetSample {
+		cls := func(g, a, c float64) map[string]float64 {
+			return map[string]float64{"gemm": g, "attention": a, "collective": c}
+		}
+		return advise.FleetSample{
+			Name:               name,
+			Ranks:              4,
+			Steps:              128,
+			Collectives:        6720,
+			CollectiveByKernel: map[string]int{"all_reduce_1shot_push_kernel": 6720},
+			WindowNanos:        100_000_000,
+			MeanRankComputeNanos: 55_000_000,
+			MaxRankComputeNanos:  56_000_000,
+			MeanCollectiveWaitNanos: 3_000_000,
+			HasIKET:            true,
+			IKETTransferMS:     2.0,
+			IKETSpinMS:         1.5,
+			RankIKETTransferMS: map[string]float64{"TP0": 2.0, "TP1": 2.0, "TP2": 2.0, "TP3": 2.0},
+			RankIKETSpinMS:     map[string]float64{"TP0": 1.5, "TP1": 1.5, "TP2": 1.5, "TP3": 1.5},
+			ComputeByClass:     cls(30, 15, 8),
+			RankComputeByClass: map[string]map[string]float64{
+				"TP0": cls(30, 15, 8),
+				"TP1": cls(30, 15, 8),
+				"TP2": cls(30, 15, 8),
+				"TP3": cls(30, 15, 8),
+			},
+			SMClockMHz:      1980,
+			MemClockMHz:     8000,
+			RankSMClockMHz:  map[string]float64{"TP0": 1980, "TP1": 1980, "TP2": 1980, "TP3": 1980},
+			RankMemClockMHz: map[string]float64{"TP0": 8000, "TP1": 8000, "TP2": 8000, "TP3": 8000},
+		}
+	}
+
+	// 1. Healthy trays + all 4 outlier buckets loaded purely from --summary-dir (no .pprof).
+	dpm01 := makeTray("dpm-01")
+	dpm02 := makeTray("dpm-02")
+	dpm03 := makeTray("dpm-03")
+
+	dpm16 := makeTray("dpm-16")
+	dpm16.Collectives = 11508
+	dpm16.CollectiveByKernel["all_reduce_1shot_push_kernel"] = 11508
+	dpm16.WindowNanos = 165_000_000
+	dpm16.ComputeByClass["gemm"] = 51.0
+
+	dpm05 := makeTray("dpm-05")
+	dpm05.Straggler = "TP1"
+	dpm05.RankSMClockMHz["TP1"] = 1400
+	dpm05.RankComputeByClass["TP1"]["gemm"] = 43.0
+	dpm05.ComputeByClass["gemm"] = 33.25
+
+	dpm08 := makeTray("dpm-08")
+	dpm08.IKETTransferMS = 3.5
+	dpm08.RankIKETTransferMS["TP2"] = 5.0
+	dpm08.ComputeByClass["collective"] = 11.5
+
+	dpm09 := makeTray("dpm-09")
+	dpm09.Straggler = "TP1"
+	dpm09.WindowNanos = 120_000_000
+	dpm09.IKETSpinMS = 4.2
+
+	sumDirs := []string{
+		writeSampleDir("dpm-01", dpm01),
+		writeSampleDir("dpm-02", dpm02),
+		writeSampleDir("dpm-03", dpm03),
+		writeSampleDir("dpm-16", dpm16),
+		writeSampleDir("dpm-05", dpm05),
+		writeSampleDir("dpm-08", dpm08),
+		writeSampleDir("dpm-09", dpm09),
+	}
+
+	// Text table output.
+	var out, errBuf bytes.Buffer
+	if err := runFleetCommand(append([]string{"--diagnose-hardware"}, sumDirs...), &out, &errBuf); err != nil {
+		t.Fatalf("fleet --diagnose-hardware: %v", err)
+	}
+	for _, want := range []string{
+		"Fleet hardware diagnosis (7 tray(s); 6 in baseline, 1 excluded: dpm-16)",
+		"workload-split-batch",
+		"clock-cap",
+		"nvlink-lane-suspect",
+		"host-or-other-slowdown",
+		"healthy",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("text output missing %q:\n%s", want, out.String())
+		}
+	}
+
+	// JSON output.
+	out.Reset()
+	errBuf.Reset()
+	if err := runFleetCommand(append([]string{"--diagnose-hardware", "-json"}, sumDirs...), &out, &errBuf); err != nil {
+		t.Fatalf("fleet --diagnose-hardware -json: %v", err)
+	}
+	var diag advise.FleetHardwareDiagnosis
+	if err := json.Unmarshal(out.Bytes(), &diag); err != nil {
+		t.Fatalf("unmarshal diagnose-hardware JSON: %v\n%s", err, out.String())
+	}
+	wantByTray := map[string]advise.HardwareDiagnosisKind{
+		"dpm-01": advise.HardwareDiagnosisHealthy,
+		"dpm-02": advise.HardwareDiagnosisHealthy,
+		"dpm-03": advise.HardwareDiagnosisHealthy,
+		"dpm-16": advise.HardwareDiagnosisWorkloadSplitBatch,
+		"dpm-05": advise.HardwareDiagnosisClockCap,
+		"dpm-08": advise.HardwareDiagnosisNVLinkLaneSuspect,
+		"dpm-09": advise.HardwareDiagnosisHostOrOther,
+	}
+	for _, f := range diag.Findings {
+		if f.Diagnosis != wantByTray[f.Tray] {
+			t.Errorf("JSON tray %s: got %q, want %q (detail: %s)", f.Tray, f.Diagnosis, wantByTray[f.Tray], f.Detail)
+		}
+	}
+
+	// 2. End-to-end summary-dir-only loading from writeSummaryDir (delete .pprof after writing summary-dir).
+	var pprofSumDirs []string
+	for i := 0; i < 3; i++ {
+		p := writeFleetTestCapture(t, dir, fmt.Sprintf("e2e-%d.pprof", i), 1_000_000, 300_000, 10_000, 2)
+		sd := filepath.Join(dir, fmt.Sprintf("e2e-sum-%d", i))
+		if err := writeSummaryDir(sd, captureOptions{Output: p}, &captureStatus{}); err != nil {
+			t.Fatalf("writeSummaryDir(%s): %v", sd, err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatalf("remove .pprof: %v", err)
+		}
+		pprofSumDirs = append(pprofSumDirs, sd)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if err := runFleetCommand(append([]string{"--diagnose-hardware", "-json"}, pprofSumDirs...), &out, &errBuf); err != nil {
+		t.Fatalf("summary-dir-only --diagnose-hardware: %v", err)
+	}
+	var e2eDiag advise.FleetHardwareDiagnosis
+	if err := json.Unmarshal(out.Bytes(), &e2eDiag); err != nil {
+		t.Fatalf("unmarshal e2e diagnose JSON: %v", err)
+	}
+	if e2eDiag.Trays != 3 || e2eDiag.Baseline.ComputeByClass["gemm"] <= 0 {
+		t.Errorf("expected populated ComputeByClass from summary-dir-only load, got %+v", e2eDiag.Baseline)
+	}
+}

@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-allow-incomparable] [-json] [-html FILE] [replica.pprof...]"
+const fleetUsage = "usage: cudaprof fleet [-a a1.pprof,a2.pprof,...] [-b b1.pprof,b2.pprof,...] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-allow-incomparable] [-diagnose-hardware] [-json] [-html FILE] [replica.pprof...]"
 
 type fleetPathList []string
 
@@ -37,6 +37,7 @@ type fleetOptions struct {
 	rankPattern       *regexp.Regexp
 	align             advise.Alignment
 	allowIncomparable bool
+	diagnoseHardware  bool
 	json              bool
 	htmlPath          string
 }
@@ -62,6 +63,7 @@ func parseFleetArgs(rawArgs []string) (fleetOptions, cudaprof.Limits, error) {
 	fs.StringVar(&rankPat, "rank-pattern", "", "regexp naming each worker rank from its command line (first submatch or whole match)")
 	fs.StringVar(&align, "align", string(advise.AlignClock), "cross-rank alignment: clock or collective")
 	fs.BoolVar(&opts.allowIncomparable, "allow-incomparable", false, "exit 0 even when captures fail comparability checks")
+	fs.BoolVar(&opts.diagnoseHardware, "diagnose-hardware", false, "diagnose per-tray and per-rank hardware vs workload slowdowns")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON report")
 	fs.StringVar(&opts.htmlPath, "html", "", "write standalone fleet dashboard HTML")
 
@@ -121,6 +123,25 @@ func runFleetCommand(rawArgs []string, stdout, stderr io.Writer) error {
 
 	samplesA, err := loadSamples(opts.a)
 	if err != nil {
+		return err
+	}
+
+	if opts.diagnoseHardware {
+		allSamples := samplesA
+		if len(opts.b) > 0 {
+			samplesB, err := loadSamples(opts.b)
+			if err != nil {
+				return err
+			}
+			allSamples = append(append([]advise.FleetSample(nil), samplesA...), samplesB...)
+		}
+		diag := advise.DiagnoseFleetHardware(allSamples)
+		if opts.json {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(diag)
+		}
+		_, err := io.WriteString(stdout, diag.Table())
 		return err
 	}
 
