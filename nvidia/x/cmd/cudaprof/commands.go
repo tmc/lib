@@ -211,6 +211,7 @@ To validate historical counter selections or compare collected receipts:
 
 To export, check, summarize, or query a timeline:
   cudaprof trace COMMAND [options]
+  cudaprof tracedb load [-format sql|ndjson] [-out FILE] <capture>
   cudaprof summary [-json] [-top N] [-max-records N] capture.pprof
 
 To render a 6-section Nsight Compute-depth report for a single CUDA kernel:
@@ -317,6 +318,7 @@ func commands() []command {
 	return allCommandsWithFolded([]command{
 		{name: "isolation", run: func(args []string) error { return runIsolationCommand(args[1:], os.Stdout) }},
 		{name: "trace", run: func(args []string) error { return runTraceCommand(args[1:]) }},
+		{name: "tracedb", usage: tracedbUsage, run: func(args []string) error { return runTraceDBCommand(args[1:], os.Stdout) }},
 		{name: "summary", usage: summaryUsage, run: func(args []string) error { return runTraceAlias("summary", args) }},
 		{name: "kernel", usage: kernelUsage, run: func(args []string) error { return runKernelCLI(args, os.Stdout) }},
 		{name: "counter-gemv", run: func(args []string) error { return runCounterGEMVCommand(args[1:]) }},
