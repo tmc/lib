@@ -36,6 +36,10 @@ func hasLaunchContract(raw string) bool {
 }
 
 func parseLaunchContracts(raw string, params []param) ([]launchContract, error) {
+	return parseKernelLaunchContracts(raw, params, false)
+}
+
+func parseKernelLaunchContracts(raw string, params []param, tile bool) ([]launchContract, error) {
 	byName := make(map[string]param)
 	for _, p := range params {
 		byName[p.cName] = p
@@ -58,7 +62,7 @@ func parseLaunchContracts(raw string, params []param) ([]launchContract, error) 
 			return nil, fmt.Errorf("launch contract %q: require >= or ==", text)
 		}
 		for _, expr := range []ast.Expr{b.X, b.Y} {
-			if err := validateContractExpr(expr, byName, 0); err != nil {
+			if err := validateContractExpr(expr, byName, tile, 0); err != nil {
 				return nil, fmt.Errorf("launch contract %q: %w", text, err)
 			}
 		}
@@ -67,13 +71,13 @@ func parseLaunchContracts(raw string, params []param) ([]launchContract, error) 
 	return out, nil
 }
 
-func validateContractExpr(e ast.Expr, params map[string]param, depth int) error {
+func validateContractExpr(e ast.Expr, params map[string]param, tile bool, depth int) error {
 	if depth > 16 {
 		return fmt.Errorf("expression exceeds depth limit")
 	}
 	switch e := e.(type) {
 	case *ast.ParenExpr:
-		return validateContractExpr(e.X, params, depth+1)
+		return validateContractExpr(e.X, params, tile, depth+1)
 	case *ast.BasicLit:
 		if e.Kind != token.INT {
 			break
@@ -99,8 +103,16 @@ func validateContractExpr(e ast.Expr, params map[string]param, depth int) error 
 		return nil
 	case *ast.SelectorExpr:
 		id, ok := e.X.(*ast.Ident)
-		if ok && (id.Name == "grid" || id.Name == "block") && (e.Sel.Name == "x" || e.Sel.Name == "y" || e.Sel.Name == "z") {
-			return nil
+		if ok && (e.Sel.Name == "x" || e.Sel.Name == "y" || e.Sel.Name == "z") {
+			if id.Name == "grid" {
+				return nil
+			}
+			if id.Name == "block" {
+				if tile {
+					return fmt.Errorf("block.%s is not allowed on __tile_global__ kernels (tile kernels have no SIMT block dimensions)", e.Sel.Name)
+				}
+				return nil
+			}
 		}
 	case *ast.CallExpr:
 		id, ok := e.Fun.(*ast.Ident)
@@ -122,10 +134,10 @@ func validateContractExpr(e ast.Expr, params map[string]param, depth int) error 
 		if e.Op != token.ADD && e.Op != token.MUL {
 			break
 		}
-		if err := validateContractExpr(e.X, params, depth+1); err != nil {
+		if err := validateContractExpr(e.X, params, tile, depth+1); err != nil {
 			return err
 		}
-		return validateContractExpr(e.Y, params, depth+1)
+		return validateContractExpr(e.Y, params, tile, depth+1)
 	}
 	return fmt.Errorf("unsupported expression")
 }

@@ -54,12 +54,25 @@ func (g *gen) doc(text string) {
 
 // generate returns the Go source of the binding of m and of its test.
 func generate(cfg *config, m *module) (src, test []byte, err error) {
+	outKind, err := resolveOutputKind(cfg, m)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := validateWitnessSchemas(m); err != nil {
 		return nil, nil, err
 	}
 	sum, err := sumFiles(cfg.dir, m.files)
 	if err != nil {
 		return nil, nil, err
+	}
+	mixed := outKind == "ptx-tileir"
+	var hasSIMT, hasTile bool
+	for _, k := range m.kernels {
+		if k.tile {
+			hasTile = true
+		} else {
+			hasSIMT = true
+		}
 	}
 	t := cfg.typeName
 	T := upperFirst(t) // for the names of functions about t
@@ -81,6 +94,10 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("dev *cuda.Device")
 	g.p("mod *cuda.Module")
 	g.p("raw driver.Module")
+	if mixed {
+		g.p("tileMod *cuda.Module")
+		g.p("tileRaw driver.Module")
+	}
 	g.p("unchecked atomic.Bool")
 	g.p("kernels [%d]*cuda.Kernel", len(m.kernels))
 	g.p("}")
@@ -98,9 +115,16 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("var %sKernels = [...]struct {", t)
 	g.p("name string")
 	g.p("cxx bool")
+	if mixed {
+		g.p("tile bool")
+	}
 	g.p("}{")
 	for _, k := range m.kernels {
-		g.p("{%q, %v},", k.name, k.cxx)
+		if mixed {
+			g.p("{%q, %v, %v},", k.name, k.cxx, k.tile)
+		} else {
+			g.p("{%q, %v},", k.name, k.cxx)
+		}
 	}
 	g.p("}")
 	g.p("")
@@ -124,11 +148,31 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("for _, k := range %sKernels {", t)
 	g.p("if k.cxx { exprs = append(exprs, k.name) }")
 	g.p("}")
+	useVirtualArch := outKind == "ptx" || outKind == "tileir" || outKind == "ptx-tileir"
+	if useVirtualArch {
+		g.p("if dev == nil { return nil, fmt.Errorf(\"nil device\") }")
+		g.p("major, minor, err := dev.ComputeCapability()")
+		g.p("if err != nil { return nil, err }")
+	}
 	g.p("o := []nvrtc.Option{")
 	g.p("nvrtc.WithName(%q),", cfg.file)
 	g.p("nvrtc.WithHeadersFS(%sFiles),", t)
 	g.p("nvrtc.WithNameExpressions(exprs...),")
-	g.p("nvrtc.WithDeviceArch(dev),")
+	if useVirtualArch {
+		g.p("nvrtc.WithArch(major, minor),")
+	} else {
+		g.p("nvrtc.WithDeviceArch(dev),")
+	}
+	switch outKind {
+	case "ptx":
+		g.p("nvrtc.WithOutput(nvrtc.OutputPTX),")
+	case "cubin":
+		g.p("nvrtc.WithOutput(nvrtc.OutputCUBIN),")
+	case "tileir":
+		g.p("nvrtc.WithOutput(nvrtc.OutputTileIR), // --tile-only")
+	case "ptx-tileir":
+		g.p("nvrtc.WithOutput(nvrtc.OutputPTXTileIR), // --enable-tile")
+	}
 	if len(cfg.defines) > 0 {
 		g.p("nvrtc.WithDefines(%s),", quoteList(cfg.defines))
 	}
@@ -162,7 +206,14 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("}")
 	g.p("")
 	g.p("func %s(dev *cuda.Device, cm *nvrtc.CompiledModule) (*%s, error) {", newName, t)
-	g.p("raw, err := cm.Load(dev)")
+	switch outKind {
+	case "auto":
+		g.p("raw, err := cm.Load(dev)")
+	case "ptx-tileir":
+		g.p("raw, err := cm.LoadOutput(dev, nvrtc.OutputPTX)")
+	default:
+		g.p("raw, err := cm.LoadOutput(dev, %s)", nvrtcOutputExpr(outKind))
+	}
 	g.p("if err != nil { return nil, fmt.Errorf(\"%s: %%w\", err) }", cfg.file)
 	g.p("mod, err := cuda.OwnModule(dev, raw)")
 	g.p("if err != nil {")
@@ -175,14 +226,49 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("})")
 	g.p("})")
 	g.p("}")
-	g.p("m := &%s{dev: dev, mod: mod, raw: raw}", t)
-	g.p("for i, k := range %sKernels {", t)
-	g.p("name := k.name")
-	g.p("if k.cxx { name, _ = cm.LoweredName(k.name) }")
-	g.p("if m.kernels[i], err = mod.Function(name); err != nil {")
-	g.p("return nil, %sCleanup(err, mod.Close)", t)
-	g.p("}")
-	g.p("}")
+	if mixed {
+		g.p("tileRaw, err := cm.LoadOutput(dev, nvrtc.OutputTileIR)")
+		g.p("if err != nil {")
+		g.p("return nil, %sCleanup(err, mod.Close)", t)
+		g.p("}")
+		g.p("tileMod, err := cuda.OwnModule(dev, tileRaw)")
+		g.p("if err != nil {")
+		g.p("tileUnloaded := false")
+		g.p("modClosed := false")
+		g.p("return nil, %sCleanup(err, func() error {", t)
+		g.p("var cerr error")
+		g.p("if !tileUnloaded {")
+		g.p("cerr = dev.WithContext(func() error {")
+		g.p("if err := tileRaw.Close(); err != nil { return err }")
+		g.p("tileUnloaded = true; return nil")
+		g.p("})")
+		g.p("}")
+		g.p("if !modClosed {")
+		g.p("if merr := mod.Close(); merr != nil { cerr = errors.Join(cerr, merr) } else { modClosed = true }")
+		g.p("}")
+		g.p("return cerr")
+		g.p("})")
+		g.p("}")
+		g.p("m := &%s{dev: dev, mod: mod, raw: raw, tileMod: tileMod, tileRaw: tileRaw}", t)
+		g.p("for i, k := range %sKernels {", t)
+		g.p("name := k.name")
+		g.p("if k.cxx { name, _ = cm.LoweredName(k.name) }")
+		g.p("target := mod")
+		g.p("if k.tile { target = tileMod }")
+		g.p("if m.kernels[i], err = target.Function(name); err != nil {")
+		g.p("return nil, %sCleanup(err, m.Close)", t)
+		g.p("}")
+		g.p("}")
+	} else {
+		g.p("m := &%s{dev: dev, mod: mod, raw: raw}", t)
+		g.p("for i, k := range %sKernels {", t)
+		g.p("name := k.name")
+		g.p("if k.cxx { name, _ = cm.LoweredName(k.name) }")
+		g.p("if m.kernels[i], err = mod.Function(name); err != nil {")
+		g.p("return nil, %sCleanup(err, mod.Close)", t)
+		g.p("}")
+		g.p("}")
+	}
 	g.p("return m, nil")
 	g.p("}")
 	g.p("")
@@ -207,7 +293,14 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("// Close unloads the module. Work that uses it must be complete.")
 	g.p("func (m *%s) Close() error {", t)
 	g.p("if m == nil { return nil }")
-	g.p("return m.mod.Close()")
+	if mixed {
+		g.p("var err error")
+		g.p("if m.tileMod != nil { err = errors.Join(err, m.tileMod.Close()) }")
+		g.p("if m.mod != nil { err = errors.Join(err, m.mod.Close()) }")
+		g.p("return err")
+	} else {
+		g.p("return m.mod.Close()")
+	}
 	g.p("}")
 	g.p("")
 	g.p("func (m *%s) launch(k int, stream *cuda.Stream, grid, block [3]uint32, sharedBytes uint32, args ...unsafe.Pointer) error {", t)
@@ -218,7 +311,7 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("if err != nil { return fmt.Errorf(\"%%s: %%w\", %sKernels[k].name, err) }", t)
 	g.p("return nil")
 	g.p("}")
-	g.launchHelpers(t)
+	g.launchHelpers(t, hasSIMT, hasTile)
 
 	for i, k := range m.kernels {
 		g.p("")
@@ -244,12 +337,28 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 			params = append([]string{"sharedBytes uint32"}, params...)
 			shared = "sharedBytes"
 		}
-		g.p("func (m *%s) %s(stream *cuda.Stream, grid, block [3]uint32, %s) error {", t, k.method, strings.Join(params, ", "))
+		paramList := ""
+		if len(params) > 0 {
+			paramList = ", " + strings.Join(params, ", ")
+		}
+		argList := ""
+		if len(args) > 0 {
+			argList = ", " + strings.Join(args, ", ")
+		}
+		if k.tile {
+			g.p("func (m *%s) %s(stream *cuda.Stream, grid [3]uint32%s) error {", t, k.method, paramList)
+		} else {
+			g.p("func (m *%s) %s(stream *cuda.Stream, grid, block [3]uint32%s) error {", t, k.method, paramList)
+		}
 		g.kernelChecks(t, k, i, shared)
 		if len(ptrs) > 0 {
 			g.p("ptrs := [...]driver.DevicePtr{%s}", strings.Join(ptrs, ", "))
 		}
-		g.p("return m.launch(%d, stream, grid, block, %s, %s)", i, shared, strings.Join(args, ", "))
+		if k.tile {
+			g.p("return m.launch(%d, stream, grid, [3]uint32{1, 1, 1}, %s%s)", i, shared, argList)
+		} else {
+			g.p("return m.launch(%d, stream, grid, block, %s%s)", i, shared, argList)
+		}
 		g.p("}")
 	}
 
@@ -327,8 +436,31 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	return src, test, err
 }
 
+func nvrtcOutputExpr(kind string) string {
+	switch kind {
+	case "ptx":
+		return "nvrtc.OutputPTX"
+	case "cubin":
+		return "nvrtc.OutputCUBIN"
+	case "tileir":
+		return "nvrtc.OutputTileIR"
+	case "ptx-tileir":
+		return "nvrtc.OutputPTXTileIR"
+	default:
+		return "nvrtc.OutputAuto"
+	}
+}
+
 // generateTest returns a test that checks the layouts against NVRTC's.
 func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, error) {
+	outKind, err := resolveOutputKind(cfg, m)
+	if err != nil {
+		return nil, err
+	}
+	if outKind == "tileir" {
+		return generateTileIRTest(cfg, m, compileName)
+	}
+	outputExpr := nvrtcOutputExpr(outKind)
 	T := upperFirst(cfg.typeName)
 	// A check compares the value of the C expression cExpr, described by
 	// name, with that of goExpr.
@@ -390,8 +522,8 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	g.p("var %sWitnessModuleLoader func(*testing.T, *cuda.Device, *nvrtc.CompiledModule) (*%s, nvrtc.OutputKind, error)", cfg.typeName, cfg.typeName)
 	g.p("func %sLoadWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtc.CompiledModule) (*%s, nvrtc.OutputKind, error) {", cfg.typeName, cfg.typeName)
 	g.p("t.Helper(); if loader := %sWitnessModuleLoader; loader != nil { return loader(t, dev, cm) }", cfg.typeName)
-	g.p("if %sWitnessCompilationObserver != nil { return nil, nvrtc.OutputAuto, fmt.Errorf(\"witness observer requires explicit module loader\") }", cfg.typeName)
-	g.p("m, err := %s(dev, cm); return m, nvrtc.OutputAuto, err", newName)
+	g.p("if %sWitnessCompilationObserver != nil { return nil, %s, fmt.Errorf(\"witness observer requires explicit module loader\") }", cfg.typeName, outputExpr)
+	g.p("m, err := %s(dev, cm); return m, %s, err", newName, outputExpr)
 	g.p("}")
 	if len(checks) == 0 {
 		if err := g.parameterWitness(cfg, m, compileName, newName); err != nil {

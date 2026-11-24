@@ -17,6 +17,8 @@ type config struct {
 	file          string // the CUDA source, relative to dir
 	dir           string // the package directory
 	output        string // the Go file, relative to dir
+	outputKind    string // auto, ptx, cubin, tileir, ptx-tileir
+	tile          bool   // enable CUDA 13.5 TileIR compilation
 	pkg           string
 	typeName      string
 	prefix        string
@@ -64,6 +66,8 @@ func newConfig(args []string) (*config, error) {
 	fs.StringVar(&cfg.typeName, "type", "", "Go type of the loaded module")
 	fs.StringVar(&cfg.prefix, "prefix", "", "prefix of the Go names of C structs")
 	fs.StringVar(&cfg.output, "o", "", "output `file` (default file.cu.gen.go)")
+	fs.StringVar(&cfg.outputKind, "output", "auto", "NVRTC output `format`: auto, ptx, cubin, tileir, or ptx-tileir")
+	fs.BoolVar(&cfg.tile, "tile", false, "enable CUDA 13.5 TileIR compilation (with -output=auto: tileir if only __tile_global__, else ptx-tileir)")
 	repeated("I", "include `dir`, repeatable", &cfg.includes)
 	repeated("D", "macro `name[=value]`, repeatable", &cfg.defines)
 	fs.StringVar(&cfg.std, "std", "", "C++ standard, such as c++20")
@@ -84,6 +88,14 @@ func newConfig(args []string) (*config, error) {
 	if fs.NArg() != 1 || cfg.typeName == "" {
 		fs.Usage()
 		return nil, flag.ErrHelp
+	}
+	switch cfg.outputKind {
+	case "auto", "ptx", "cubin", "tileir", "ptx-tileir":
+	default:
+		return nil, fmt.Errorf("invalid -output %q: want auto, ptx, cubin, tileir, or ptx-tileir", cfg.outputKind)
+	}
+	if cfg.tile && (cfg.outputKind == "ptx" || cfg.outputKind == "cubin") {
+		return nil, fmt.Errorf("-tile cannot combine with -output=%s; use -output=auto, tileir, or ptx-tileir", cfg.outputKind)
 	}
 	cfg.file = fs.Arg(0)
 	if cfg.output == "" {
@@ -143,4 +155,48 @@ func relative(dir, path string) (string, error) {
 // testName returns the name of the test file generated beside output.
 func testName(output string) string {
 	return strings.TrimSuffix(output, ".go") + "_test.go"
+}
+
+// resolveOutputKind resolves the NVRTC output format from cfg and the bound
+// kernels of m. When -output=auto and either -tile is set or any bound kernel
+// is __tile_global__, it resolves to "ptx-tileir" if any SIMT (__global__)
+// kernel is also bound, and "tileir" otherwise.
+func resolveOutputKind(cfg *config, m *module) (string, error) {
+	kind := cfg.outputKind
+	if kind == "" {
+		kind = "auto"
+	}
+	switch kind {
+	case "auto", "ptx", "cubin", "tileir", "ptx-tileir":
+	default:
+		return "", fmt.Errorf("invalid -output %q: want auto, ptx, cubin, tileir, or ptx-tileir", kind)
+	}
+	if cfg.tile && (kind == "ptx" || kind == "cubin") {
+		return "", fmt.Errorf("-tile cannot combine with -output=%s; use -output=auto, tileir, or ptx-tileir", kind)
+	}
+	var hasTile, hasSIMT bool
+	for _, k := range m.kernels {
+		if k.tile {
+			hasTile = true
+		} else {
+			hasSIMT = true
+		}
+	}
+	if kind == "auto" {
+		if cfg.tile || hasTile {
+			if hasSIMT {
+				return "ptx-tileir", nil
+			}
+			return "tileir", nil
+		}
+		return "auto", nil
+	}
+	if hasTile && (kind == "ptx" || kind == "cubin") {
+		for _, k := range m.kernels {
+			if k.tile {
+				return "", fmt.Errorf("kernel %s is __tile_global__ and requires -output=tileir or -output=ptx-tileir (got -output=%s)", k.name, kind)
+			}
+		}
+	}
+	return kind, nil
 }

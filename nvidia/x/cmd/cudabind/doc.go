@@ -6,13 +6,14 @@
 //
 // Cudabind parses the file with libclang in CUDA mode and writes a Go file
 // that embeds the source and the headers it includes, compiles them with
-// NVRTC when loaded, and has a typed method for each __global__ function
-// and a getter and setter for each __device__ or __constant__ variable.
+// NVRTC when loaded, and has a typed method for each __global__ or
+// __tile_global__ function and a getter and setter for each __device__ or
+// __constant__ variable.
 // It is meant for go:generate, run in the package directory:
 //
 //	//go:generate go run github.com/tmc/lib/nvidia/x/cmd/cudabind -type vecModule -I shim -std c++20 vec.cu
 //
-// For a kernel
+// For a SIMT kernel
 //
 //	__global__ void step(Env* envs, const float* actions, int n)
 //
@@ -20,6 +21,16 @@
 //
 //	func (m *vecModule) step(stream *cuda.Stream, grid, block [3]uint32,
 //		envs cuda.Slice[env], actions cuda.Slice[float32], n int32) error
+//
+// For a CUDA 13.5 TileIR kernel
+//
+//	__tile_global__ void gemm(const float* a, const float* b, float* c, int n)
+//
+// the module type gets a grid-only launch method (no SIMT block parameter;
+// launches with block = [3]uint32{1, 1, 1} under TileIR grid semantics):
+//
+//	func (m *tileModule) gemm(stream *cuda.Stream, grid [3]uint32,
+//		a cuda.Slice[float32], b cuda.Slice[float32], c cuda.Slice[float32], n int32) error
 //
 // C types map to Go types as follows. Integer and floating-point types map
 // to the Go types of the same size. __half, __nv_bfloat16 and other 16-bit
@@ -70,7 +81,12 @@
 // A contract compares nonnegative integer expressions with >= or ==. Expressions
 // support integer parameters, len(slice), grid.x/y/z, block.x/y/z, sharedBytes,
 // integer literals, parentheses, addition and multiplication. Arithmetic is
-// checked for overflow. Missing parameters, unsupported expressions and malformed
+// checked for overflow. On __tile_global__ kernels, block.x/y/z are rejected
+// because TileIR kernels have no user-specified SIMT block dimensions; grid.x/y/z,
+// len(slice), and integer parameters remain supported, and launch checks verify
+// nonzero grid dimensions, nonempty slice storage, and pointer alignment while
+// skipping SIMT block-dimension and thread-limit checks. Missing parameters,
+// unsupported expressions and malformed
 // declarations fail generation. Limits are 32 contracts, 1024 bytes per expression
 // and nesting depth 16. Empty slices are refused even when a count is zero; use a
 // caller-side zero-work branch. SetLaunchChecks(false) explicitly disables these
@@ -83,6 +99,11 @@
 //
 // The generated tests append witness kernels to the same compile helper as the
 // bound kernels, using the same source, embedded headers, defines and options.
+// Under -output=ptx-tileir (mixed SIMT and TileIR), SIMT ABI witness tests are
+// retained using nvrtc.OutputPTXTileIR (--enable-tile). Under pure
+// -output=tileir (--tile-only), no SIMT __global__ witness kernels are appended;
+// instead the generated test emits compile-time size, offset, alignment, and
+// static_assert checks compatible with --tile-only.
 // Device readback supplies aggregate sizes, field offsets and widths, declared
 // C alignments, and sentinel parameter bytes. Sizes and offsets are compared to
 // actual Go values. Alignment is compared to the binding's kernel.Schema
@@ -115,6 +136,10 @@
 //	-type name       Go type of the loaded module (required)
 //	-prefix p        prefix of the Go names of C structs
 //	-o file          output file (default file.cu.gen.go)
+//	-output format   NVRTC output format: auto, ptx, cubin, tileir, or ptx-tileir (default auto)
+//	-tile            enable CUDA 13.5 TileIR compilation; with -output=auto resolves to
+//	                 ptx-tileir when any SIMT (__global__) kernel is bound and tileir when
+//	                 only __tile_global__ kernels are bound (conflicts with -output=ptx/cubin)
 //	-I dir           include directory, repeatable
 //	-D name[=value]  macro definition, repeatable
 //	-std std         C++ standard, such as c++20

@@ -198,3 +198,106 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 	}
 	return nil
 }
+
+// generateTileIRTest emits a compile-time size/offset/alignment static-assert
+// test for pure TileIR (--tile-only) modules without appending SIMT __global__
+// witness kernels, which conflict with --tile-only.
+func generateTileIRTest(cfg *config, m *module, compileName string) ([]byte, error) {
+	t := cfg.typeName
+	T := upperFirst(t)
+	var g gen
+	g.header(cfg)
+
+	for ki, k := range m.kernels {
+		if len(k.params) > 64 {
+			return nil, fmt.Errorf("kernel %s exceeds 64 witness parameters", k.name)
+		}
+		for _, p := range k.params {
+			if p.width <= 0 || p.width > 4096 {
+				return nil, fmt.Errorf("kernel %s: parameter %s has unsupported witness width %d", k.name, p.cName, p.width)
+			}
+		}
+		if len(k.params) == 0 {
+			continue
+		}
+		g.p("func %sParameterSchema%d() (kernel.Schema, error) { return kernel.NewSchema(", t, ki)
+		for _, p := range k.params {
+			g.p("kernel.Param{Name:%q, Type:%q, ByteWidth:%d, Alignment:%d, IsPointer:%v},", p.cName, p.cType, p.width, p.abiAlignment, p.slice)
+		}
+		g.p(") }")
+	}
+
+	g.p("// %sStaticAssertSource returns C++ static_assert checks compatible with --tile-only.", t)
+	g.p("func %sStaticAssertSource() string { return `", t)
+	for _, r := range m.records {
+		hasNamed := false
+		for _, f := range r.fields {
+			if f.cName != "" {
+				hasNamed = true
+				g.p("static_assert(sizeof(((%s*)0)->%s) == %d, %q);", r.cName, f.cName, f.size, fmt.Sprintf("sizeof(%s.%s)", r.cName, f.cName))
+			}
+		}
+		if hasNamed {
+			g.p("static_assert(__is_trivially_constructible(%s) && __is_trivially_copyable(%s) && __is_standard_layout(%s), %q);", r.cName, r.cName, r.cName, "cudabind layout requires trivial default construction and standard layout")
+		}
+		g.p("static_assert(sizeof(%s) == %d, %q);", r.cName, r.size, "sizeof("+r.cName+")")
+		g.p("static_assert(alignof(%s) == %d, %q);", r.cName, r.align, "alignof("+r.cName+")")
+	}
+	for _, mt := range m.mapped {
+		g.p("static_assert(sizeof(%s) == %d, %q);", mt.cName, mt.typ.size, "sizeof("+mt.cName+")")
+		g.p("static_assert(alignof(%s) == %d, %q);", mt.cName, mt.align, "alignof("+mt.cName+")")
+	}
+	for _, k := range m.kernels {
+		for _, p := range k.params {
+			g.p("static_assert(sizeof(%s) == %d, %q);", p.cType, p.width, fmt.Sprintf("sizeof(%s argument %s)", k.name, p.cName))
+			g.p("static_assert(alignof(%s) == %d, %q);", p.cType, p.abiAlignment, fmt.Sprintf("alignof(%s argument %s)", k.name, p.cName))
+		}
+	}
+	for _, c := range m.consts {
+		if c.check && !c.float {
+			g.p("static_assert((long long)(%s) == %sLL, %q);", c.cName, c.value, c.cName)
+		}
+	}
+	g.p("` }")
+	g.p("")
+
+	g.p("// Test%sLayout verifies compile-time Go sizes, field offsets, parameter schemas,", T)
+	g.p("// and (under CUDABIND_NATIVE=1) NVRTC --tile-only static_assert compilation")
+	g.p("// without appending SIMT device witness kernels.")
+	g.p("func Test%sLayout(t *testing.T) {", T)
+	for _, r := range m.records {
+		g.p("if got := int64(unsafe.Sizeof(%s{})); got != %d { t.Fatalf(\"sizeof(%s) = %%d; want %d\", got) }", r.goName, r.size, r.cName, r.size)
+		for _, f := range r.fields {
+			if f.cName != "" {
+				g.p("if got := int64(unsafe.Offsetof(%s{}.%s)); got != %d { t.Fatalf(\"offsetof(%s, %s) = %%d; want %d\", got) }", r.goName, f.goName, f.off, r.cName, f.cName, f.off)
+				g.p("if got := int64(unsafe.Sizeof(%s{}.%s)); got != %d { t.Fatalf(\"sizeof(%s.%s) = %%d; want %d\", got) }", r.goName, f.goName, f.size, r.cName, f.cName, f.size)
+			}
+		}
+		g.p("if _, err := kernel.NewSchema(kernel.Param{Name:%q, Type:%q, ByteWidth:%d, Alignment:%d}); err != nil { t.Fatal(err) }", r.cName, r.cName, r.size, r.align)
+	}
+	for _, mt := range m.mapped {
+		g.p("if got := int64(unsafe.Sizeof(*new(%s))); got != %d { t.Fatalf(\"sizeof(%s) = %%d; want %d\", got) }", mt.typ.expr, mt.typ.size, mt.cName, mt.typ.size)
+		g.p("if _, err := kernel.NewSchema(kernel.Param{Name:%q, Type:%q, ByteWidth:%d, Alignment:%d}); err != nil { t.Fatal(err) }", mt.cName, mt.cName, mt.typ.size, mt.align)
+	}
+	for ki, k := range m.kernels {
+		if len(k.params) > 0 {
+			g.p("if _, err := %sParameterSchema%d(); err != nil { t.Fatal(err) }", t, ki)
+		}
+		for _, p := range k.params {
+			typ := p.typ
+			if p.slice {
+				typ = "driver.DevicePtr"
+			}
+			g.p("if got := int64(unsafe.Sizeof(*new(%s))); got != %d { t.Fatalf(\"sizeof(%s argument %s) = %%d; want %d\", got) }", typ, p.width, k.name, p.cName, p.width)
+		}
+	}
+	g.p("if os.Getenv(\"CUDABIND_NATIVE\") != \"1\" { return }")
+	g.p("if _, err := lock.Inherited(os.Getenv); err != nil { t.Fatal(err) }")
+	g.p("dev := cudatest.Require(t)")
+	g.p("t.Cleanup(func() { if err := dev.Close(); err != nil { t.Error(err) } })")
+	g.p("cm, err := %s(dev, %sStaticAssertSource())", compileName, t)
+	g.p("if err != nil { t.Fatal(err) }")
+	g.p("if len(cm.TileIR()) == 0 { t.Fatal(\"empty TileIR artifact\") }")
+	g.p("}")
+	return format(testName(cfg.output), g.Bytes())
+}

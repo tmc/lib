@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tmc/lib/nvidia/internal/libclang"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"go/token"
 	"go/types"
@@ -14,6 +15,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+)
+
+const (
+	// annotateAttr matches CXCursor_AnnotateAttr in libclang's Index.h.
+	annotateAttr   libclang.CursorKind = 406
+	tileGlobalAttr                     = "cudabind_tile_global"
 )
 
 // A module is what cudabind binds: the kernels and variables of a
@@ -31,6 +38,7 @@ type kernel struct {
 	name      string // C name, qualified for C++ linkage
 	method    string
 	cxx       bool // has C++ linkage, so is found by name expression
+	tile      bool // declared with CUDA 13.5 __tile_global__
 	decl      string
 	doc       string
 	params    []param
@@ -129,8 +137,20 @@ func parse(cfg *config) (*module, error) {
 		"-x", "cuda", "--cuda-device-only", "--cuda-gpu-arch=" + cfg.arch, "-nocudalib",
 		"-fparse-all-comments", "-Wno-unknown-cuda-version", "-resource-dir", res,
 	}
+	hasLocalToolkit := nvrtc.ToolkitIncludeDir() != ""
 	if p := os.Getenv("CUDA_PATH"); p != "" {
 		args = append(args, "--cuda-path="+p)
+	}
+	stubDir, err := writeParseStubs(!hasLocalToolkit)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(stubDir)
+	if !hasLocalToolkit {
+		args = append(args, "-nocudainc", "-include", filepath.Join(stubDir, "cudabind_cuda_stubs.h"))
+	}
+	if !hasDefine(cfg.defines, "__tile_global__") {
+		args = append(args, `-D__tile_global__=__attribute__((annotate("`+tileGlobalAttr+`"))) __global__`)
 	}
 	args = append(args, lib.DeviceParseArgs()...)
 	if cfg.std != "" {
@@ -142,6 +162,7 @@ func parse(cfg *config) (*module, error) {
 	for _, dir := range cfg.includes {
 		args = append(args, "-idirafter", filepath.Join(cfg.dir, dir))
 	}
+	args = append(args, "-idirafter", stubDir)
 	tu, err := lib.Parse(filepath.Join(cfg.dir, cfg.file), args)
 	if err != nil {
 		return nil, err
@@ -432,6 +453,7 @@ func (b *binder) kernel(c libclang.Cursor, name string) error {
 		name:   name,
 		method: b.funcName(c.Spelling()),
 		cxx:    c.Mangling() != c.Spelling(),
+		tile:   isTileGlobal(c),
 		doc:    docComment(c.RawComment(), c.Spelling()),
 		shared: slices.Contains(b.cfg.shared, name),
 	}
@@ -446,7 +468,7 @@ func (b *binder) kernel(c libclang.Cursor, name string) error {
 		"cuda", "driver", "unsafe", "fmt", "nvrtc"} {
 		used[name] = true
 	}
-	for _, suffix := range []string{"Required", "Count", "Arithmetic", "Extent", "Geometry"} {
+	for _, suffix := range []string{"Required", "Count", "Arithmetic", "Extent", "Geometry", "TileGeometry"} {
 		used[b.cfg.typeName+suffix] = true
 	}
 	var cparams []string
@@ -489,9 +511,13 @@ func (b *binder) kernel(c libclang.Cursor, name string) error {
 			p.cName = p.name
 		}
 	}
-	k.decl = fmt.Sprintf("__global__ void %s(%s)", c.Spelling(), strings.Join(cparams, ", "))
+	qualifier := "__global__"
+	if k.tile {
+		qualifier = "__tile_global__"
+	}
+	k.decl = fmt.Sprintf("%s void %s(%s)", qualifier, c.Spelling(), strings.Join(cparams, ", "))
 	var err error
-	if k.contracts, err = parseLaunchContracts(c.RawComment(), k.params); err != nil {
+	if k.contracts, err = parseKernelLaunchContracts(c.RawComment(), k.params, k.tile); err != nil {
 		return fmt.Errorf("kernel %s: %w", name, err)
 	}
 	b.m.kernels = append(b.m.kernels, k)
@@ -792,6 +818,131 @@ func fieldsOf(c libclang.Cursor) []libclang.Cursor {
 
 func hasAttr(c libclang.Cursor, kind libclang.CursorKind) bool {
 	return slices.ContainsFunc(c.Children(), func(k libclang.Cursor) bool { return k.Kind() == kind })
+}
+
+func isTileGlobal(c libclang.Cursor) bool {
+	return slices.ContainsFunc(c.Children(), func(k libclang.Cursor) bool {
+		return k.Kind() == annotateAttr && k.Spelling() == tileGlobalAttr
+	})
+}
+
+func hasDefine(defines []string, name string) bool {
+	for _, d := range defines {
+		if d == name || strings.HasPrefix(d, name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// writeParseStubs writes minimal parse-time CUDA 13.5 TileIR (and, when
+// includeBaseCUDA is true, core CUDA) header stubs into a temporary directory
+// outside the package directory. Because the directory is passed via -idirafter,
+// real toolkit headers and user -I shims always take precedence; because it is
+// outside cfg.dir, none of these stubs are treated as user declarations or
+// embedded in generated Go files.
+func writeParseStubs(includeBaseCUDA bool) (string, error) {
+	dir, err := os.MkdirTemp("", "cudabind-stubs-*")
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "cuda"), 0o700); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	const tileHeader = `#pragma once
+namespace cuda {
+namespace tiles {
+template <int...> struct shape {};
+template <typename T, typename Shape> struct tile {};
+} // namespace tiles
+} // namespace cuda
+#if !defined(CUDART_VERSION) || CUDART_VERSION < 12080
+#ifndef __CUDABIND_STUB_FP8_E8M0__
+#define __CUDABIND_STUB_FP8_E8M0__
+struct __nv_fp8_e8m0 { unsigned char __x; };
+#endif
+#ifndef __CUDABIND_STUB_FP4_E2M1__
+#define __CUDABIND_STUB_FP4_E2M1__
+struct __nv_fp4_e2m1 { unsigned char __x; };
+struct __nv_fp4x2_e2m1 { unsigned char __x; };
+#endif
+#endif
+`
+	files := map[string]string{
+		"cuda_tile.h": tileHeader,
+		filepath.Join("cuda", "tile"): tileHeader,
+		"cuda_fp16.h": `#pragma once
+struct alignas(2) __half { unsigned short __x; };
+struct alignas(4) __half2 { __half x; __half y; };
+`,
+		"cuda_bf16.h": `#pragma once
+struct alignas(2) __nv_bfloat16 { unsigned short __x; };
+struct alignas(4) __nv_bfloat162 { __nv_bfloat16 x; __nv_bfloat16 y; };
+`,
+		"cuda_fp8.h": `#pragma once
+struct __nv_fp8_e4m3 { unsigned char __x; };
+struct __nv_fp8_e5m2 { unsigned char __x; };
+#ifndef __CUDABIND_STUB_FP8_E8M0__
+#define __CUDABIND_STUB_FP8_E8M0__
+struct __nv_fp8_e8m0 { unsigned char __x; };
+#endif
+`,
+		"cuda_fp4.h": `#pragma once
+#ifndef __CUDABIND_STUB_FP4_E2M1__
+#define __CUDABIND_STUB_FP4_E2M1__
+struct __nv_fp4_e2m1 { unsigned char __x; };
+struct __nv_fp4x2_e2m1 { unsigned char __x; };
+#endif
+`,
+	}
+	if includeBaseCUDA {
+		files["cudabind_cuda_stubs.h"] = `#pragma once
+#define __global__ __attribute__((global))
+#define __device__ __attribute__((device))
+#define __host__ __attribute__((host))
+#define __constant__ __attribute__((constant))
+#define __shared__ __attribute__((shared))
+#define __forceinline__ __attribute__((always_inline)) inline
+#define __launch_bounds__(...)
+struct alignas(8) int2 { int x, y; };
+struct int3 { int x, y, z; };
+struct alignas(16) int4 { int x, y, z, w; };
+struct alignas(8) uint2 { unsigned int x, y; };
+struct uint3 { unsigned int x, y, z; };
+struct alignas(16) uint4 { unsigned int x, y, z, w; };
+struct alignas(8) float2 { float x, y; };
+struct float3 { float x, y, z; };
+struct alignas(16) float4 { float x, y, z, w; };
+struct alignas(16) double2 { double x, y; };
+struct double3 { double x, y, z; };
+struct alignas(16) double4 { double x, y, z, w; };
+struct dim3 { unsigned int x, y, z; };
+`
+		files["stdint.h"] = `#pragma once
+typedef signed char int8_t;
+typedef unsigned char uint8_t;
+typedef short int16_t;
+typedef unsigned short uint16_t;
+typedef int int32_t;
+typedef unsigned int uint32_t;
+typedef long long int64_t;
+typedef unsigned long long uint64_t;
+typedef long long intptr_t;
+typedef unsigned long long uintptr_t;
+`
+		files["stddef.h"] = `#pragma once
+typedef unsigned long long size_t;
+typedef long long ptrdiff_t;
+`
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 func location(c libclang.Cursor) string {

@@ -7,7 +7,7 @@ import (
 	"strconv"
 )
 
-func (g *gen) launchHelpers(t string) {
+func (g *gen) launchHelpers(t string, hasSIMT, hasTile bool) {
 	g.p("func %sRequired(name string, actual, required uint64, equal bool) error {", t)
 	g.p("if actual < required || equal && actual != required { return fmt.Errorf(\"%%s: actual %%d; this launch requires %%d\", name, actual, required) }; return nil")
 	g.p("}")
@@ -25,24 +25,34 @@ func (g *gen) launchHelpers(t string) {
 	g.p("if pointer == 0 { return fmt.Errorf(\"%%s has pointer 0; %%d elements require nonzero storage\", name, count) }")
 	g.p("return kernel.CheckPointerAlignment(name, pointer, alignment)")
 	g.p("}")
-	g.p("func %sGeometry(grid, block [3]uint32, shared uint32, deviceAttribute func(driver.DeviceAttribute) (int, error), kernelAttribute func(driver.FunctionAttribute) (int, error)) error {", t)
-	g.p("attrs := [...]driver.DeviceAttribute{driver.DevAttrMaxBlockDimX, driver.DevAttrMaxBlockDimY, driver.DevAttrMaxBlockDimZ}")
-	g.p("var threads uint64 = 1")
-	g.p("for i, d := range block {")
-	g.p("if grid[i] == 0 || d == 0 { return fmt.Errorf(\"grid/block dimension %%d has %%d/%%d; requires at least 1/1\", i, grid[i], d) }")
-	g.p("limit, err := deviceAttribute(attrs[i]); if err != nil { return fmt.Errorf(\"block limit: %%w\", err) }")
-	g.p("if limit < 1 || uint64(d) > uint64(limit) { return fmt.Errorf(\"block dimension %%d has %%d; maximum %%d\", i, d, limit) }")
-	g.p("threads, err = %sArithmetic(\"block\", threads, uint64(d), true); if err != nil { return err }", t)
-	g.p("}")
-	g.p("for _, limitSource := range []func() (int, error){func() (int,error) {return deviceAttribute(driver.DevAttrMaxThreadsPerBlock)}, func() (int,error) {return kernelAttribute(driver.FuncAttributeMaxThreadsPerBlock)}} {")
-	g.p("limit, err := limitSource(); if err != nil { return fmt.Errorf(\"thread limit: %%w\", err) }; if limit < 1 || threads > uint64(limit) { return fmt.Errorf(\"block has %%d threads; maximum %%d\", threads, limit) }")
-	g.p("}")
-	g.p("limit, err := deviceAttribute(driver.DevAttrMaxSharedMemoryPerBlockOptin); if err != nil { return fmt.Errorf(\"shared memory limit: %%w\", err) }")
-	g.p("static, err := kernelAttribute(driver.FuncAttributeSharedSizeBytes); if err != nil { return fmt.Errorf(\"static shared memory: %%w\", err) }")
-	g.p("if limit < 0 || static < 0 || uint64(shared)+uint64(static) > uint64(limit) { return fmt.Errorf(\"sharedBytes has %%d dynamic and %%d static bytes; maximum %%d\", shared, static, limit) }")
-	g.p("dynamic, err := kernelAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes); if err != nil { return fmt.Errorf(\"dynamic shared memory limit: %%w\", err) }")
-	g.p("if dynamic < 0 || uint64(shared) > uint64(dynamic) { return fmt.Errorf(\"sharedBytes has %%d bytes; configured maximum %%d\", shared, dynamic) }; return nil")
-	g.p("}")
+	if hasSIMT || !hasTile {
+		g.p("func %sGeometry(grid, block [3]uint32, shared uint32, deviceAttribute func(driver.DeviceAttribute) (int, error), kernelAttribute func(driver.FunctionAttribute) (int, error)) error {", t)
+		g.p("attrs := [...]driver.DeviceAttribute{driver.DevAttrMaxBlockDimX, driver.DevAttrMaxBlockDimY, driver.DevAttrMaxBlockDimZ}")
+		g.p("var threads uint64 = 1")
+		g.p("for i, d := range block {")
+		g.p("if grid[i] == 0 || d == 0 { return fmt.Errorf(\"grid/block dimension %%d has %%d/%%d; requires at least 1/1\", i, grid[i], d) }")
+		g.p("limit, err := deviceAttribute(attrs[i]); if err != nil { return fmt.Errorf(\"block limit: %%w\", err) }")
+		g.p("if limit < 1 || uint64(d) > uint64(limit) { return fmt.Errorf(\"block dimension %%d has %%d; maximum %%d\", i, d, limit) }")
+		g.p("threads, err = %sArithmetic(\"block\", threads, uint64(d), true); if err != nil { return err }", t)
+		g.p("}")
+		g.p("for _, limitSource := range []func() (int, error){func() (int,error) {return deviceAttribute(driver.DevAttrMaxThreadsPerBlock)}, func() (int,error) {return kernelAttribute(driver.FuncAttributeMaxThreadsPerBlock)}} {")
+		g.p("limit, err := limitSource(); if err != nil { return fmt.Errorf(\"thread limit: %%w\", err) }; if limit < 1 || threads > uint64(limit) { return fmt.Errorf(\"block has %%d threads; maximum %%d\", threads, limit) }")
+		g.p("}")
+		g.p("limit, err := deviceAttribute(driver.DevAttrMaxSharedMemoryPerBlockOptin); if err != nil { return fmt.Errorf(\"shared memory limit: %%w\", err) }")
+		g.p("static, err := kernelAttribute(driver.FuncAttributeSharedSizeBytes); if err != nil { return fmt.Errorf(\"static shared memory: %%w\", err) }")
+		g.p("if limit < 0 || static < 0 || uint64(shared)+uint64(static) > uint64(limit) { return fmt.Errorf(\"sharedBytes has %%d dynamic and %%d static bytes; maximum %%d\", shared, static, limit) }")
+		g.p("dynamic, err := kernelAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes); if err != nil { return fmt.Errorf(\"dynamic shared memory limit: %%w\", err) }")
+		g.p("if dynamic < 0 || uint64(shared) > uint64(dynamic) { return fmt.Errorf(\"sharedBytes has %%d bytes; configured maximum %%d\", shared, dynamic) }; return nil")
+		g.p("}")
+	}
+	if hasTile {
+		g.p("func %sTileGeometry(grid [3]uint32) error {", t)
+		g.p("for i, d := range grid {")
+		g.p("if d == 0 { return fmt.Errorf(\"grid dimension %%d has %%d; requires at least 1\", i, d) }")
+		g.p("}")
+		g.p("return nil")
+		g.p("}")
+	}
 }
 
 func (g *gen) kernelChecks(t string, k *kernel, index int, shared string) {
@@ -62,7 +72,11 @@ func (g *gen) kernelChecks(t string, k *kernel, index int, shared string) {
 		}
 	}
 	g.p("if m.dev == nil || m.kernels[%d] == nil { return fmt.Errorf(\"%s: closed module\") }", index, k.name)
-	g.p("if err := %sGeometry(grid, block, %s, m.dev.Attribute, m.kernels[%d].Attribute); err != nil { return err }", t, shared, index)
+	if k.tile {
+		g.p("if err := %sTileGeometry(grid); err != nil { return err }", t)
+	} else {
+		g.p("if err := %sGeometry(grid, block, %s, m.dev.Attribute, m.kernels[%d].Attribute); err != nil { return err }", t, shared, index)
+	}
 	g.p("}")
 }
 
