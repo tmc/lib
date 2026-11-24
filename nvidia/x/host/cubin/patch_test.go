@@ -112,6 +112,46 @@ func TestReplaceTextCapmerc(t *testing.T) {
 	}
 }
 
+func TestStripCapmercForDriver(t *testing.T) {
+	raw := readHex(t, kernelsSM121a)
+	withRelease := func(ver string) *File {
+		b := bytes.Clone(raw)
+		idx := bytes.Index(b, []byte("release "))
+		if idx < 0 {
+			t.Fatal("fixture missing .note.nv.tkinfo release string")
+		}
+		copy(b[idx+len("release "):idx+len("release ")+len(ver)], ver)
+		f, err := Parse(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+
+	// 13.0 cubin refused on driver 13050 without mutating f.
+	f130 := withRelease("13.0")
+	if maj, min, ok := f130.ToolkitVersion(); !ok || maj != 13 || min != 0 {
+		t.Fatalf("ToolkitVersion(13.0) = (%d, %d, %v)", maj, min, ok)
+	}
+	if names, err := f130.StripCapmercForDriver(13050, "capped"); !errors.Is(err, elfinspect.ErrCapmercStripUnsupported) || len(names) != 0 {
+		t.Fatalf("StripCapmercForDriver(13050) = %v, %v; want ErrCapmercStripUnsupported", names, err)
+	}
+	if f130.Section(".nv.capmerc.text.capped") == nil {
+		t.Fatal("StripCapmercForDriver mutated f despite refusal")
+	}
+
+	// 13.0 cubin allowed on driver 13000.
+	if names, err := f130.StripCapmercForDriver(13000, "capped"); err != nil || !slices.Equal(names, []string{".nv.capmerc.text.capped"}) {
+		t.Fatalf("StripCapmercForDriver(13000) = %v, %v; want [.nv.capmerc.text.capped]", names, err)
+	}
+
+	// 13.5 cubin allowed on driver 13050.
+	f135 := withRelease("13.5")
+	if names, err := f135.StripCapmercForDriver(13050, "capped"); err != nil || !slices.Equal(names, []string{".nv.capmerc.text.capped"}) {
+		t.Fatalf("StripCapmercForDriver(13.5 on 13050) = %v, %v; want [.nv.capmerc.text.capped]", names, err)
+	}
+}
+
 // TestReplaceTextIdentity checks that giving every kernel in the corpus
 // its own text back changes nothing but the stripped capmerc sections.
 func TestReplaceTextIdentity(t *testing.T) {

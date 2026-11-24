@@ -691,6 +691,57 @@ func (f *File) visitSymbolRefs(visit func(int) int) error {
 	return nil
 }
 
+// ToolkitVersion returns the CUDA toolkit (major, minor) recorded in f's
+// .note.nv.tkinfo, .note.nv.cuinfo, or legacy ABI v7 e_version.
+func (f *File) ToolkitVersion() (major, minor int, ok bool) {
+	for _, s := range f.Sections {
+		if s.Type == elf.SHT_NOTE && s.Name == ".note.nv.tkinfo" {
+			if maj, min, found := elfinspect.ParseTkinfoVersion(s.Data); found {
+				return maj, min, true
+			}
+		}
+	}
+	for _, s := range f.Sections {
+		if s.Type == elf.SHT_NOTE && s.Name == ".note.nv.cuinfo" {
+			if maj, min, found := elfinspect.ParseCuinfoVersion(s.Data); found {
+				return maj, min, true
+			}
+		}
+	}
+	if f.Header.Ident[elf.EI_ABIVERSION] == 7 && f.Header.Version >= 70 && f.Header.Version < 1000 {
+		return int(f.Header.Version / 10), int(f.Header.Version % 10), true
+	}
+	return 0, 0, false
+}
+
+// StripCapmercForDriver neutralizes matching .nv.capmerc.* sections like
+// [File.StripCapmerc], but refuses pre-13.5 cubins when driverVersion >= 13050
+// (returning an error wrapping [elfinspect.ErrCapmercStripUnsupported]) without
+// mutating f.
+func (f *File) StripCapmercForDriver(driverVersion int, kernels ...string) ([]string, error) {
+	hasMatch := false
+	for _, s := range f.Sections {
+		if !strings.HasPrefix(s.Name, elfinspect.CapmercPrefix) {
+			continue
+		}
+		if len(kernels) > 0 && !slices.ContainsFunc(kernels, func(k string) bool { return s.Name == elfinspect.CapmercTextPrefix+k }) {
+			continue
+		}
+		hasMatch = true
+		break
+	}
+	if !hasMatch {
+		return nil, nil
+	}
+	if driverVersion >= elfinspect.MinDriverCapmercCompatBug {
+		maj, min, ok := f.ToolkitVersion()
+		if err := elfinspect.CheckStripCapmercToolkit(maj, min, ok, driverVersion); err != nil {
+			return nil, err
+		}
+	}
+	return f.StripCapmerc(kernels...), nil
+}
+
 // StripCapmerc neutralizes the .nv.capmerc.* sections of the given
 // kernels, or of every kernel when none is given, as
 // [elfinspect.StripCapmerc] does: each becomes an SHT_NULL section with

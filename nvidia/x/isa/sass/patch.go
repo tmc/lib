@@ -266,7 +266,9 @@ func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchCon
 		}
 		return nil, fmt.Errorf("%w: %s size %#x < %#x", ErrMissingConstant0Offset, c0Name, gotLen, caveDescConstEnd)
 	}
-	f.StripCapmerc(kernelName)
+	if _, err := f.StripCapmercForDriver(elfinspect.ActiveDriverVersion(), kernelName); err != nil {
+		return nil, fmt.Errorf("cudasass: %w", err)
+	}
 	tx, err := f.Text(kernelName)
 	if err != nil {
 		return nil, fmt.Errorf("cudasass: %w", err)

@@ -530,7 +530,7 @@ func (a *Artifact) Load(dev *cuda.Device) (driver.Module, error) {
 				mod, loadErr = driver.ModuleLoadData(image.raw)
 			}
 		case KindCUBIN, KindTileIR:
-			mod, loadErr = driver.ModuleLoadData(image.raw)
+			mod, _, loadErr = cuda.LoadModuleDataChecked(image.raw)
 		}
 		runtime.KeepAlive(image)
 		return mod, loadErr

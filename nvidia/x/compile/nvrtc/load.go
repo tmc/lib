@@ -69,7 +69,11 @@ func (cm *CompiledModule) LoadOutputWithLog(dev *cuda.Device, kind OutputKind) (
 	runtime.KeepAlive(info)
 	runtime.KeepAlive(errors)
 	log.Info, log.Error = jitLogString(info), jitLogString(errors)
-	if err != nil {
+	if err == nil {
+		if jerr := cuda.CheckJITErrorLog(log.Error); jerr != nil {
+			err = fmt.Errorf("nvrtcx: load output %d: %w", kind, jerr)
+		}
+	} else {
 		if kind == OutputPTX {
 			err = ptxVersionError(cm.ptx, err)
 		}

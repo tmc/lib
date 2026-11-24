@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -206,5 +207,81 @@ func TestCapmercErrors(t *testing.T) {
 	binary.LittleEndian.PutUint16(elf32[40:], 52)
 	if _, _, err := StripCapmerc(elf32); err != nil {
 		t.Errorf("StripCapmerc(empty elf32) = %v, want nil", err)
+	}
+}
+
+func TestCubinToolkitVersionAndDriverGuard(t *testing.T) {
+	kern121 := readHexCubin(t, "testdata/cuobjdump/kernels_sm121a.cubin.hex")
+
+	maj, min, ok := CubinToolkitVersion(bytes.NewReader(kern121))
+	if !ok || maj < 12 {
+		t.Fatalf("CubinToolkitVersion(kernels_sm121a) = (%d, %d, %v), want >= 12.x", maj, min, ok)
+	}
+
+	// Clone fixture and patch its .note.nv.tkinfo release string to 13.0 vs 13.5
+	// to test both sides of the 13.5 boundary deterministically.
+	withRelease := func(base []byte, ver string) []byte {
+		out := bytes.Clone(base)
+		idx := bytes.Index(out, []byte("release "))
+		if idx < 0 {
+			t.Fatal("fixture missing .note.nv.tkinfo release string")
+		}
+		copy(out[idx+len("release "):idx+len("release ")+len(ver)], ver)
+		return out
+	}
+	cubin130 := withRelease(kern121, "13.0")
+	cubin135 := withRelease(kern121, "13.5")
+
+	if gotMaj, gotMin, ok := CubinToolkitVersion(bytes.NewReader(cubin130)); !ok || gotMaj != 13 || gotMin != 0 {
+		t.Fatalf("CubinToolkitVersion(13.0) = (%d, %d, %v), want (13, 0, true)", gotMaj, gotMin, ok)
+	}
+	if gotMaj, gotMin, ok := CubinToolkitVersion(bytes.NewReader(cubin135)); !ok || gotMaj != 13 || gotMin != 5 {
+		t.Fatalf("CubinToolkitVersion(13.5) = (%d, %d, %v), want (13, 5, true)", gotMaj, gotMin, ok)
+	}
+
+	cases := []struct {
+		name      string
+		cubin     []byte
+		driverVer int
+		wantErr   error
+	}{
+		{"13.0_on_13000_allowed", cubin130, 13000, nil},
+		{"13.0_on_13050_refused", cubin130, 13050, ErrCapmercStripUnsupported},
+		{"13.0_on_13060_refused", cubin130, 13060, ErrCapmercStripUnsupported},
+		{"13.5_on_13050_allowed", cubin135, 13050, nil},
+		{"13.0_on_unknown_driver_allowed", cubin130, 0, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stripped, secs, err := StripCapmercForDriver(tc.cubin, tc.driverVer, "capped")
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("StripCapmercForDriver err = %v, want %v", err, tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), "13.5") || !strings.Contains(err.Error(), "rebuild") {
+					t.Errorf("error message should direct caller to rebuild with 13.5: %v", err)
+				}
+				if stripped != nil || secs != nil {
+					t.Errorf("expected nil outputs on refusal, got len=%d secs=%d", len(stripped), len(secs))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("StripCapmercForDriver unexpected err: %v", err)
+			}
+			if len(secs) != 1 || secs[0].Kernel != "capped" {
+				t.Fatalf("stripped = %+v, want [capped]", secs)
+			}
+		})
+	}
+
+	// Verify active driver hook gates plain StripCapmerc as well.
+	SetDriverVersionFunc(func() int { return 13050 })
+	defer SetDriverVersionFunc(nil)
+	if _, _, err := StripCapmerc(cubin130, "capped"); !errors.Is(err, ErrCapmercStripUnsupported) {
+		t.Fatalf("StripCapmerc with active driver 13050: err = %v, want ErrCapmercStripUnsupported", err)
+	}
+	if _, _, err := StripCapmerc(cubin135, "capped"); err != nil {
+		t.Fatalf("StripCapmerc(13.5) with active driver 13050: unexpected err = %v", err)
 	}
 }

@@ -93,10 +93,13 @@ func (cm *CompiledModule) Load(dev *cuda.Device) (driver.Module, error) {
 		}
 		var cubinErr error
 		if len(cm.cubin) > 0 {
-			m, err := driver.ModuleLoadData(cm.cubin)
+			m, _, err := cuda.LoadModuleDataChecked(cm.cubin)
 			if err == nil {
 				mod = m
 				return nil
+			}
+			if m != 0 {
+				err = errors.Join(err, m.Close())
 			}
 			cubinErr = fmt.Errorf("load cubin: %w", err)
 			if cm.ptx == "" {

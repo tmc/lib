@@ -2,11 +2,11 @@ package lower
 
 import (
 	"bytes"
-	"debug/elf"
 	"fmt"
 	"math"
 	"strings"
 
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
@@ -85,7 +85,7 @@ func EstimateMatmulRegsPerCTA(m Matmul) int {
 // section. Stripping .nv.host breaks Tile IR host-side launch metadata and
 // runtime descriptor setup.
 func CheckCubinRetainsNVHost(cubin []byte) error {
-	ef, err := elf.NewFile(bytes.NewReader(cubin))
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return fmt.Errorf("tileirlower: parse cubin ELF: %w", err)
 	}
