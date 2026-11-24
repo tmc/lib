@@ -126,12 +126,146 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		streamIn  = fs.Bool("stream", false, "read jsonl line by line and post each batch as soon as it is full or -flush-interval passes, without waiting for EOF")
 		follow    = fs.Bool("follow", false, "with -in, keep reading at EOF (reopen a FIFO, poll a regular file) until interrupted; implies -stream")
 		interval  = fs.Duration("flush-interval", 500*time.Millisecond, "with -stream, post pending spans at least this often")
-		noRedact  = fs.Bool("no-redact", false, "send spans as read, without replacing host names, addresses and other identifiers")
-		redactKey = fs.String("redact-key", "", "file holding the key for redaction tokens, created if missing (default a new key per run)")
-		denyFile  = fs.String("deny", "", "file of terms, one per line, that refuse a span that holds one")
+		noRedact    = fs.Bool("no-redact", false, "send spans as read, without replacing host names, addresses and other identifiers")
+		redactKey   = fs.String("redact-key", "", "file holding the key for redaction tokens, created if missing (default a new key per run)")
+		denyFile    = fs.String("deny", "", "file of terms, one per line, that refuse a span that holds one")
+		stepsMode   = fs.Bool("steps", false, "analyze multi-rank decode steps from .pprof capture(s) and emit tp.step.<N> / tp.step.<N>.<rank> OTLP spans")
+		align       = fs.String("align", "collective", "with -steps, cross-rank alignment: collective or clock")
+		rankPattern = fs.String("rank-pattern", "", "with -steps on a multi-process capture, regexp extracting each rank name from its process command line")
+		windowSpec  = fs.String("window", "", "with -steps, filter steps to `START:END` or named window and record it as the window span attribute")
+		windowFile  = fs.String("window-file", "", "with -steps -window, file of supplied windows")
+		autoWarmup  = fs.Bool("auto-warmup", false, "with -steps, automatically detect and exclude warm-up replays")
+		outPath     = fs.String("out", "", "with -steps, write generated spans as JSONL to `file` (skips HTTP POST when -endpoint is unset)")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *stepsMode {
+		if *streamIn || *follow {
+			return errors.New("otlpsend: -steps cannot be combined with -stream or -follow")
+		}
+		var capPaths []string
+		if *inPath != "" {
+			capPaths = append(capPaths, *inPath)
+		}
+		capPaths = append(capPaths, fs.Args()...)
+		spans, err := buildMultiRankStepSpans(capPaths, stepsModeOptions{
+			align:       *align,
+			rankPattern: *rankPattern,
+			windowSpec:  *windowSpec,
+			windowFile:  *windowFile,
+			autoWarmup:  *autoWarmup,
+			outPath:     *outPath,
+		})
+		if err != nil {
+			return err
+		}
+		if *outPath != "" {
+			if err := writeSpansJSONLFile(*outPath, spans); err != nil {
+				return err
+			}
+			if strings.TrimSpace(*endpoint) == "" && strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")) == "" {
+				summary := sendSummary{
+					Endpoint:    *outPath,
+					ServiceName: *service,
+					Environment: *envName,
+					SpansSent:   len(spans),
+					SpansAccepted: len(spans),
+				}
+				traces := make(map[string]struct{})
+				for _, sp := range spans {
+					if sp.TraceID != "" {
+						traces[sp.TraceID] = struct{}{}
+					}
+					if k := sp.Attrs["span_kind"]; k == cudaprof.SpanKindStep || k == cudaprof.SpanKindPrefill {
+						summary.Steps++
+					}
+				}
+				for tid := range traces {
+					summary.TraceIDs = append(summary.TraceIDs, tid)
+				}
+				sort.Strings(summary.TraceIDs)
+				return json.NewEncoder(stdout).Encode(summary)
+			}
+		}
+
+		targetEndpoint := strings.TrimSpace(*endpoint)
+		if targetEndpoint == "" {
+			targetEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"))
+		}
+		if targetEndpoint == "" {
+			targetEndpoint = defaultTracesEndpoint
+		}
+		apiKey, err := resolveAPIKey(*keyFile)
+		if err != nil {
+			return err
+		}
+		var red *sys.Redactor
+		if !*noRedact {
+			key, err := sys.LoadKey(*redactKey)
+			if err != nil {
+				return fmt.Errorf("otlpsend: %w", err)
+			}
+			var deny []string
+			if *denyFile != "" {
+				if deny, err = sys.ReadDenyFile(*denyFile); err != nil {
+					return fmt.Errorf("otlpsend: %w", err)
+				}
+			}
+			if apiKey != "" {
+				deny = append(deny, apiKey)
+			}
+			red = sys.NewRedactor(key, sys.HostValues(), deny)
+		}
+		summary := sendSummary{
+			Endpoint:    targetEndpoint,
+			ServiceName: *service,
+			Environment: *envName,
+		}
+		resAttrs := map[string]any{}
+		if *envName != "" {
+			resAttrs["deployment.environment"] = *envName
+		}
+		s := &sender{
+			client:   &http.Client{Timeout: *timeout},
+			endpoint: targetEndpoint,
+			apiKey:   apiKey,
+			dataset:  *dataset,
+			timeout:  *timeout,
+			encOpts: &cudaprof.EncodeOptions{
+				ServiceName:   *service,
+				ScopeName:     *scope,
+				ResourceAttrs: resAttrs,
+			},
+			rebaseNow: *rebaseNow,
+			red:       red,
+			sum:       &summary,
+		}
+		step := *batchSize
+		if step <= 0 {
+			step = len(spans)
+		}
+		for start := 0; start < len(spans); start += step {
+			end := min(start+step, len(spans))
+			if err := s.send(ctx, spans[start:end]); err != nil {
+				return err
+			}
+		}
+		if red != nil {
+			summary.Redacted = red.Replaced()
+		}
+		summary.SpansAccepted = max(0, summary.SpansSent-summary.SpansRejected)
+		for tid := range s.traces {
+			summary.TraceIDs = append(summary.TraceIDs, tid)
+		}
+		sort.Strings(summary.TraceIDs)
+		if err := json.NewEncoder(stdout).Encode(summary); err != nil {
+			return err
+		}
+		if summary.SpansRejected > 0 {
+			return fmt.Errorf("otlpsend: %d spans rejected: %s", summary.SpansRejected, summary.RejectionError)
+		}
+		return nil
 	}
 	if *inPath == "" && fs.NArg() == 1 {
 		*inPath = fs.Arg(0)

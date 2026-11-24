@@ -115,7 +115,7 @@ To compare explicitly instrumented workload shapes:
   cudaprof shape-compare [-iteration-marker RE] base.pprof target.pprof
 
 To extract distinct kernel launch shapes with host callers and ELF/SASS metadata:
-  cudaprof extract-shapes [-top 10] [-o shapes.json] [-format json|table] capture.pprof
+  cudaprof extract-shapes [-top 10] [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-o shapes.json] [-format json|table] capture.pprof
 
 To collect separately replayed qualified controlled GEMV counters:
   cudaprof counter-gemv workload|collect -h

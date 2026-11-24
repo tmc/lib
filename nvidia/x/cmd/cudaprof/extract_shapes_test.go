@@ -395,3 +395,127 @@ func TestExtractShapesRealCaptureSmoke(t *testing.T) {
 		t.Errorf("table output missing header:\n%s", tableBuf.String())
 	}
 }
+
+func TestExtractShapesWindowAndRankFilters(t *testing.T) {
+	// Build a multi-process capture with TP0 (pid 4100) and TP1 (pid 4101),
+	// each running warmup kernels (1000..1500) and steady-state kernels (3000..4000).
+	buildRankJournal := func(pid uint64, steadyKernel string, gridX uint32) []byte {
+		b := newProcessJournalBuilder(pid, 1)
+		// Warmup kernel outside steady window.
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true,
+			"name": "warmup_init_kernel", "start": uint64(1000), "end": uint64(1500),
+			"stream": uint32(1), "grid_x": uint32(2), "grid_y": uint32(1), "grid_z": uint32(1),
+			"block_x": uint32(64), "block_y": uint32(1), "block_z": uint32(1),
+		})
+		// Steady-state kernel inside [2500, 4500].
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true,
+			"name": steadyKernel, "start": uint64(3000), "end": uint64(3800),
+			"stream": uint32(1), "grid_x": gridX, "grid_y": uint32(1), "grid_z": uint32(1),
+			"block_x": uint32(128), "block_y": uint32(1), "block_z": uint32(1),
+			"dynamic_shared_memory": uint32(4096),
+		})
+		return b.finalize()
+	}
+
+	status := map[string]any{
+		"status":       "complete",
+		"complete":     true,
+		"journal_mode": "cdw1",
+		"capability":   map[string]any{"clocks_unified": true},
+		"process_completeness": map[string]any{
+			"generations": []map[string]any{
+				{"process": 4100, "generation": 1, "role": "child", "selected": true, "command": "sglang::scheduler_TP0"},
+				{"process": 4101, "generation": 1, "role": "child", "selected": true, "command": "sglang::scheduler_TP1"},
+			},
+		},
+	}
+	cap := testCapture(map[string][]byte{
+		"worker-process-4100-1-capture.journal": buildRankJournal(4100, "moe_fused_gemm_tp0", 32),
+		"worker-process-4101-1-capture.journal": buildRankJournal(4101, "moe_fused_gemm_tp1", 64),
+	}, status)
+
+	dir := t.TempDir()
+	capPath := filepath.Join(dir, "tp2.pprof")
+	f, err := os.Create(capPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaprof.Write(f, cap); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	winFile := filepath.Join(dir, "windows.txt")
+	if err := os.WriteFile(winFile, []byte("steady 2500 4500\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Named -window + -window-file + -rank + -rank-pattern.
+	var buf bytes.Buffer
+	if err := runExtractShapesCommand([]string{
+		"-window", "steady",
+		"-window-file", winFile,
+		"-rank", "TP1",
+		"-rank-pattern", `TP\d+`,
+		capPath,
+	}, &buf); err != nil {
+		t.Fatalf("extract-shapes -window steady -rank TP1: %v", err)
+	}
+	var rep ExtractShapesReport
+	if err := json.Unmarshal(buf.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if rep.Rank != "TP1" || rep.Process != 4101 {
+		t.Errorf("rank/process = (%q, %d), want (TP1, 4101)", rep.Rank, rep.Process)
+	}
+	if rep.Window != "steady" || rep.WindowNanos != 2000 || rep.WindowCount != 1 {
+		t.Errorf("window = (%q, %d, %d), want (steady, 2000, 1)", rep.Window, rep.WindowNanos, rep.WindowCount)
+	}
+	if rep.TotalKernels != 1 || rep.TotalShapes != 1 || len(rep.Shapes) != 1 {
+		t.Fatalf("expected 1 filtered kernel/shape, got %+v", rep)
+	}
+	s := rep.Shapes[0]
+	if s.Kernel != "moe_fused_gemm_tp1" || s.Grid != [3]int{64, 1, 1} || s.Block != [3]int{128, 1, 1} || s.DynamicSmem != 4096 {
+		t.Errorf("unexpected shape: %+v", s)
+	}
+	// Verify no fabricated MoE scalar args appear in JSON.
+	raw := buf.String()
+	for _, forbidden := range []string{`"top_k"`, `"num_experts"`, `"moe_m"`} {
+		if strings.Contains(raw, forbidden) {
+			t.Errorf("JSON output must not fabricate MoE scalar field %s", forbidden)
+		}
+	}
+
+	// 2. Numeric START:END -window + -process PID.
+	buf.Reset()
+	if err := runExtractShapesCommand([]string{
+		"-window", "2500:4500",
+		"-process", "4100",
+		capPath,
+	}, &buf); err != nil {
+		t.Fatalf("extract-shapes -window 2500:4500 -process 4100: %v", err)
+	}
+	var rep2 ExtractShapesReport
+	if err := json.Unmarshal(buf.Bytes(), &rep2); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if rep2.Process != 4100 || len(rep2.Shapes) != 1 || rep2.Shapes[0].Kernel != "moe_fused_gemm_tp0" || rep2.Shapes[0].Grid != [3]int{32, 1, 1} {
+		t.Errorf("unexpected -process 4100 output: %+v", rep2)
+	}
+
+	// 3. Invalid combinations fail cleanly.
+	if err := runExtractShapesCommand([]string{"-process", "4100", "-rank", "TP0", capPath}, &buf); err == nil {
+		t.Error("expected error combining -process and -rank")
+	}
+	if err := runExtractShapesCommand([]string{"-rank", "TP9", capPath}, &buf); err == nil {
+		t.Error("expected error for unmatched -rank TP9")
+	}
+	if err := runExtractShapesCommand([]string{"-window", "5000:4000", capPath}, &buf); err == nil {
+		t.Error("expected error for inverted -window")
+	}
+}

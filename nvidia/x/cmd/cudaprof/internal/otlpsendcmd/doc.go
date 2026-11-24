@@ -64,4 +64,14 @@
 // The server opens a FIFO once per sampled step and blocks in that open
 // until otlpsend has the FIFO open for reading, so start otlpsend first and
 // keep it running; with a regular file the server never waits.
+//
+// # Multi-Rank Steps
+//
+// With -steps, otlpsend analyzes a multi-process capture (or two or more
+// per-rank captures) using [advise.AnalyzeRankSteps] and emits one parent
+// OTLP span ("tp.step.<N>") per matched decode step and one child span
+// ("tp.step.<N>.<rank>") per rank carrying compute time, collective wait
+// time, skew, straggler flag, window, and rank name. With -out FILE and no
+// -endpoint, the generated spans are written as JSONL without posting over
+// HTTP.
 package otlpsendcmd

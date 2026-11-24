@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	extractShapesUsage  = "usage: cudaprof extract-shapes [-top 10] [-o shapes.json] [-format json|table] capture.pprof"
+	extractShapesUsage  = "usage: cudaprof extract-shapes [-top 10] [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-o shapes.json] [-format json|table] capture.pprof"
 	extractShapesSchema = "cudaprof-shapes/v1"
 )
 
@@ -32,6 +32,11 @@ const (
 type ExtractShapesReport struct {
 	Schema           string           `json:"schema"`
 	Capture          string           `json:"capture,omitempty"`
+	Rank             string           `json:"rank,omitempty"`
+	Process          uint64           `json:"process,omitempty"`
+	Window           string           `json:"window,omitempty"`
+	WindowNanos      int64            `json:"window_nanos,omitempty"`
+	WindowCount      int              `json:"window_count,omitempty"`
 	TotalKernels     int              `json:"total_kernels"`
 	TotalShapes      int              `json:"total_shapes"`
 	TotalExclusiveNS int64            `json:"total_exclusive_ns"`
@@ -40,6 +45,11 @@ type ExtractShapesReport struct {
 
 // ExtractedShape describes one distinct kernel launch shape aggregated across a capture,
 // joined with CUDA Graph attribution, top host/Python caller, and ELF/SASS metadata.
+//
+// Only measured CUPTI launch geometry (grid, block, dynamic_smem) and ELF/CUPTI
+// resource metadata (regs, static_smem_bytes, text_bytes, frame_bytes) are
+// reported. Kernel-argument scalar dimensions (such as MoE M, E, N, K, top_k)
+// are absent from CUPTI activity records and are never inferred or fabricated.
 type ExtractedShape struct {
 	Kernel          string  `json:"kernel"`
 	Family          string  `json:"family"`
@@ -66,6 +76,8 @@ type extractShapesOptions struct {
 	maxRecords   int64
 	journalBytes int64
 	limits       cudaprof.Limits
+	window       windowFlags
+	rank         rankSelector
 }
 
 // runExtractShapesCommand implements "cudaprof extract-shapes".
@@ -86,6 +98,8 @@ func runExtractShapesCommand(rawArgs []string, stdout io.Writer) error {
 	fs.StringVar(&opts.format, "format", "json", "output format: json or table")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, "maximum journal records to decode (0 uses recorded bounds)")
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, "maximum decompressed bytes per journal (0 uses recorded bounds)")
+	opts.window.register(fs)
+	opts.rank.register(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, extractShapesUsage)
@@ -106,6 +120,12 @@ func runExtractShapesCommand(rawArgs []string, stdout io.Writer) error {
 	}
 	if opts.maxRecords < 0 || opts.journalBytes < 0 {
 		return errors.New("extract-shapes: negative decode limit")
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	opts.rank.noteSet(set, "")
+	if err := opts.rank.validate(""); err != nil {
+		return fmt.Errorf("extract-shapes: %w", err)
 	}
 
 	path, err := filepath.Abs(fs.Arg(0))
@@ -179,11 +199,38 @@ type elfKernelFacts struct {
 }
 
 func extractShapesFromCapture(cap *cudaprof.Capture, opts extractShapesOptions) (*ExtractShapesReport, error) {
+	maxRecords, maxBytes := decodeLimits(cap, opts.maxRecords, opts.journalBytes)
+
+	// Resolve -window against the full capture before rank filtering so
+	// cross-process NVTX, profiler, or -window-file windows select the same
+	// interval regardless of which rank pushed the markers.
+	var (
+		keep        func(start, end int64) bool
+		windowLabel string
+		windowNanos int64
+		windowCount int
+	)
+	if opts.window.spec != "" || opts.window.names != "" || opts.window.file != "" {
+		var err error
+		keep, windowLabel, windowNanos, windowCount, err = resolveLaunchWindow(cap, opts.window, maxRecords, maxBytes)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var chosen selectedRank
+	if opts.rank.active() {
+		var err error
+		cap, chosen, err = filterCaptureByRank(cap, opts.rank)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	journals, err := requireJournals(cap)
 	if err != nil {
 		return nil, err
 	}
-	maxRecords, maxBytes := decodeLimits(cap, opts.maxRecords, opts.journalBytes)
 	records, err := timeline.Decode(journals, maxRecords, maxBytes)
 	if err != nil {
 		return nil, err
@@ -219,6 +266,9 @@ func extractShapesFromCapture(cap *cudaprof.Capture, opts extractShapesOptions) 
 	indexed := make([]indexedActivity, 0, len(records.Activities))
 	for _, a := range records.Activities {
 		if a.End <= a.Start {
+			continue
+		}
+		if keep != nil && !keep(a.Start, a.End) {
 			continue
 		}
 		class := 2
@@ -368,6 +418,11 @@ func extractShapesFromCapture(cap *cudaprof.Capture, opts extractShapesOptions) 
 
 	return &ExtractShapesReport{
 		Schema:           extractShapesSchema,
+		Rank:             chosen.Label,
+		Process:          chosen.Process,
+		Window:           windowLabel,
+		WindowNanos:      windowNanos,
+		WindowCount:      windowCount,
 		TotalKernels:     totalKernels,
 		TotalShapes:      totalShapes,
 		TotalExclusiveNS: totalExclusiveNS,
