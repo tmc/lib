@@ -14,7 +14,7 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `compare-nsys`, `fleet`, `whatif`, `outliers`, `processes`, `launches`, `graphs`, `graph-lint`, `overhead`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `compare-nsys`, `fleet`, `whatif`, `outliers`, `repro-kernel`, `processes`, `launches`, `graphs`, `graph-lint`, `overhead`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
@@ -1781,3 +1781,26 @@ GB/s, optional DRAM/L2 metrics, and a bottleneck tag (`tensor-bound`,
 zero samples hit a short node). When looped passes are active, `PassRoofline`
 reports per-pass PM roofline sections and `Pass k vs Pass 1` SM/tensor/DRAM
 deltas to distinguish L2-resident passes from DRAM-bound passes.
+
+## Standalone Kernel Repro Harness
+
+`cudaprof repro-kernel` extracts a matching kernel's measured CUPTI launch
+geometry (grid, block, dynamic shared memory, registers, device architecture)
+and its embedded CUBIN (when present in the capture) into a self-contained
+directory ready for standalone Nsight Compute (`ncu`) profiling or autotuning:
+
+```sh
+cudaprof repro-kernel -kernel 'moe_gemm' -window steady -rank TP0 -out /tmp/repro-moe tp.pprof
+```
+
+The output directory contains:
+
+- `kernel.cubin` — extracted embedded CUBIN bytes (omitted when absent from the
+  capture, in which case `launch_config.json` sets `"cubin_missing": true` with
+  `--cubin <path>` instructions).
+- `launch_config.json` — measured CUPTI/ELF launch geometry, resource metadata,
+  and source capture provenance (scalar kernel arguments are never fabricated).
+- `repro.py` — zero-dependency Python 3 Driver API (`ctypes` + `libcuda.so`)
+  replay script using synthetic zero-initialized device buffers.
+- `run_ncu.sh` — ready-to-run `ncu --set full --kernel-name ...` wrapper
+  forwarding extra arguments (such as `--cubin <path>`) to `repro.py`.

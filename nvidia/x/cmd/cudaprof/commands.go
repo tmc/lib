@@ -117,6 +117,9 @@ To compare explicitly instrumented workload shapes:
 To extract distinct kernel launch shapes with host callers and ELF/SASS metadata:
   cudaprof extract-shapes [-top 10] [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-o shapes.json] [-format json|table] capture.pprof
 
+To generate a standalone Nsight Compute / autotune replay harness from a captured kernel's CUBIN and CUPTI launch config:
+  cudaprof repro-kernel -kernel RE -out DIR [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-iters N] [-warmup N] [-json] capture.pprof
+
 To collect separately replayed qualified controlled GEMV counters:
   cudaprof counter-gemv workload|collect -h
 
@@ -356,6 +359,7 @@ func commands() []command {
 		{name: "gemms", usage: gemmsUsage, run: runGEMMsCommand},
 		{name: "shape-compare", run: func(args []string) error { return runShapeCompareCommand(args[1:]) }},
 		{name: "extract-shapes", usage: extractShapesUsage, run: func(args []string) error { return runExtractShapesCommand(args[1:], os.Stdout) }},
+		{name: "repro-kernel", usage: reproKernelUsage, run: func(args []string) error { return runReproKernelCommand(args[1:], os.Stdout) }},
 		{name: "memory", run: func(args []string) error { return runMemoryCommand(args[1:]) }},
 		{name: "correlate", run: func(args []string) error { return runCorrelateCommand(args[1:]) }},
 		{name: "compare", run: func(args []string) error { return runCompareCommand(args[1:], os.Stdout) }},
