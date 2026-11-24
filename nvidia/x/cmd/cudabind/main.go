@@ -19,6 +19,7 @@ type config struct {
 	output        string // the Go file, relative to dir
 	outputKind    string // auto, ptx, cubin, tileir, ptx-tileir
 	tile          bool   // enable CUDA 13.5 TileIR compilation
+	cuptiTest     bool   // emit companion CUPTI step-attribution test file
 	pkg           string
 	typeName      string
 	prefix        string
@@ -68,6 +69,7 @@ func newConfig(args []string) (*config, error) {
 	fs.StringVar(&cfg.output, "o", "", "output `file` (default file.cu.gen.go)")
 	fs.StringVar(&cfg.outputKind, "output", "auto", "NVRTC output `format`: auto, ptx, cubin, tileir, or ptx-tileir")
 	fs.BoolVar(&cfg.tile, "tile", false, "enable CUDA 13.5 TileIR compilation (with -output=auto: tileir if only __tile_global__, else ptx-tileir)")
+	fs.BoolVar(&cfg.cuptiTest, "cuptitest", false, "emit companion CUPTI step-attribution and graph-node test file")
 	repeated("I", "include `dir`, repeatable", &cfg.includes)
 	repeated("D", "macro `name[=value]`, repeatable", &cfg.defines)
 	fs.StringVar(&cfg.std, "std", "", "C++ standard, such as c++20")
@@ -135,7 +137,19 @@ func run(cfg *config) error {
 	if err := os.WriteFile(filepath.Join(cfg.dir, cfg.output), src, 0o666); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(cfg.dir, testName(cfg.output)), test, 0o666)
+	if err := os.WriteFile(filepath.Join(cfg.dir, testName(cfg.output)), test, 0o666); err != nil {
+		return err
+	}
+	if cfg.cuptiTest {
+		cuptiTest, err := generateCuptiTest(cfg, m)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(cfg.dir, cuptiTestName(cfg.output)), cuptiTest, 0o666); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // relative returns path relative to dir, which must contain it, since the
@@ -155,6 +169,12 @@ func relative(dir, path string) (string, error) {
 // testName returns the name of the test file generated beside output.
 func testName(output string) string {
 	return strings.TrimSuffix(output, ".go") + "_test.go"
+}
+
+// cuptiTestName returns the name of the companion CUPTI attribution test file
+// generated beside output when -cuptitest is enabled.
+func cuptiTestName(output string) string {
+	return strings.TrimSuffix(output, ".go") + "_cuptitest_test.go"
 }
 
 // resolveOutputKind resolves the NVRTC output format from cfg and the bound

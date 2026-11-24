@@ -140,6 +140,10 @@
 //	-tile            enable CUDA 13.5 TileIR compilation; with -output=auto resolves to
 //	                 ptx-tileir when any SIMT (__global__) kernel is bound and tileir when
 //	                 only __tile_global__ kernels are bound (conflicts with -output=ptx/cubin)
+//	-cuptitest       emit a companion <outbase>_cuptitest_test.go with an offline
+//	                 SyntheticSession protocol-wiring attribution test and a live GPU
+//	                 node-mode CUDA Graph attribution test (DisableGraphNodeTracking: false,
+//	                 RequireGraphNodeAttribution: true) plus IKET and golden .pprof hooks
 //	-I dir           include directory, repeatable
 //	-D name[=value]  macro definition, repeatable
 //	-std std         C++ standard, such as c++20
