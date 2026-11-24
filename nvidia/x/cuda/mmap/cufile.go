@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // A FileDevice is a Device that can read a file into its own memory with no
@@ -61,6 +63,9 @@ func loadCuFile(ctx context.Context, dev Device, ranges []Range, opt Options) (m
 	if err != nil {
 		return "", "", fmt.Errorf("read transport counters: %w", err)
 	}
+	if opt.StrictDirect && !before.DirectPossible {
+		return "", "", fmt.Errorf("strict direct mode refused cufile with no direct path (%s): %w", before.Detail, cuda.ErrUnsupported)
+	}
 	files := make(map[string]DeviceFile)
 	defer func() {
 		for name, f := range files {
@@ -69,31 +74,37 @@ func loadCuFile(ctx context.Context, dev Device, ranges []Range, opt Options) (m
 			}
 		}
 	}()
-	for i, r := range ranges {
-		f := files[r.File]
-		if f == nil && r.Len > 0 {
-			f, err = fd.OpenFile(r.File)
-			if err != nil {
-				return "", "", fmt.Errorf("%s: open %s: %w", label(i, r), r.File, err)
-			}
-			files[r.File] = f
+	if bfd, ok := fd.(BatchFileDevice); ok && opt.BatchSize > 0 {
+		if err := loadCuFileBatch(ctx, bfd, ranges, opt, files); err != nil {
+			return "", "", err
 		}
-		for done := int64(0); done < r.Len; {
-			if err := ctx.Err(); err != nil {
-				return "", "", err
+	} else {
+		for i, r := range ranges {
+			f := files[r.File]
+			if f == nil && r.Len > 0 {
+				f, err = fd.OpenFile(r.File)
+				if err != nil {
+					return "", "", fmt.Errorf("%s: open %s: %w", label(i, r), r.File, err)
+				}
+				files[r.File] = f
 			}
-			want := min(r.Len-done, cuFileChunk)
-			n, err := f.ReadToDevice(want, r.Offset+done, r.Dst+done)
-			if err != nil {
-				return "", "", fmt.Errorf("%s: read %s at offset %d: %w", label(i, r), r.File, r.Offset+done, err)
+			for done := int64(0); done < r.Len; {
+				if err := ctx.Err(); err != nil {
+					return "", "", err
+				}
+				want := min(r.Len-done, cuFileChunk)
+				n, err := f.ReadToDevice(want, r.Offset+done, r.Dst+done)
+				if err != nil {
+					return "", "", fmt.Errorf("%s: read %s at offset %d: %w", label(i, r), r.File, r.Offset+done, err)
+				}
+				if n <= 0 || n > want {
+					return "", "", fmt.Errorf("%s: read %s at offset %d: got %d of %d bytes", label(i, r), r.File, r.Offset+done, n, want)
+				}
+				done += n
 			}
-			if n <= 0 || n > want {
-				return "", "", fmt.Errorf("%s: read %s at offset %d: got %d of %d bytes", label(i, r), r.File, r.Offset+done, n, want)
+			if opt.Progress != nil {
+				opt.Progress(i, r)
 			}
-			done += n
-		}
-		if opt.Progress != nil {
-			opt.Progress(i, r)
 		}
 	}
 	after, err := fd.Transport()
@@ -101,6 +112,9 @@ func loadCuFile(ctx context.Context, dev Device, ranges []Range, opt Options) (m
 		return "", "", fmt.Errorf("read transport counters: %w", err)
 	}
 	mode, evidence = classify(before, after)
+	if opt.StrictDirect && mode != "gds" {
+		return "", "", fmt.Errorf("strict direct mode refused cufile %s (%s): %w", mode, evidence, cuda.ErrUnsupported)
+	}
 	return "cufile " + mode, evidence, nil
 }
 

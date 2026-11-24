@@ -137,6 +137,14 @@ type Options struct {
 	// during the call. The CuFile backend reads into device memory and
 	// cannot inspect.
 	Inspect func(r Range, off int64, b []byte) error
+	// BatchSize is the maximum number of ops submitted per cuFile batch
+	// when Backend is CuFile and the device implements [BatchFileDevice].
+	// Zero uses sequential [DeviceFile.ReadToDevice] calls.
+	BatchSize int
+	// StrictDirect, when true with Backend CuFile, fails with
+	// [cuda.ErrUnsupported] if cuFile has no direct GDS path or falls back
+	// to POSIX compatibility mode.
+	StrictDirect bool
 
 	open func(name string, direct bool) (file, error) // for tests
 }
@@ -213,6 +221,9 @@ func (o *Options) defaults() error {
 	}
 	if o.Readers < 1 || o.Buffers < o.Readers || o.Windows < 2 {
 		return fmt.Errorf("need at least 1 reader, as many buffers as readers and 2 windows: have %d, %d, %d", o.Readers, o.Buffers, o.Windows)
+	}
+	if o.BatchSize < 0 {
+		return fmt.Errorf("batch size %d must not be negative", o.BatchSize)
 	}
 	return nil
 }
