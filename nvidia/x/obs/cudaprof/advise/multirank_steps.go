@@ -140,12 +140,28 @@ type loadedRank struct {
 	opaque     bool
 }
 
+type analyzedRankSteps struct {
+	report  *RankStepReport
+	loaded  []loadedRank
+	offsets []int64
+	perRank [][]rawStep
+	matched [][]int
+}
+
 // AnalyzeRankSteps breaks a multi-rank capture down by decode step (one CUDA
 // Graph replay per step, or NVTX step ranges when graphs allow). For each step
 // it computes per-rank span, busy, idle, collective wait, and arrived-last
 // straggler, then aggregates across steps to report p50/p95/p99 cross-rank
 // skew and per-rank straggler frequency.
 func AnalyzeRankSteps(ranks []Rank, align Alignment, opts StepOptions) (*RankStepReport, error) {
+	res, err := analyzeRankStepsInternal(ranks, align, opts)
+	if err != nil {
+		return nil, err
+	}
+	return res.report, nil
+}
+
+func analyzeRankStepsInternal(ranks []Rank, align Alignment, opts StepOptions) (*analyzedRankSteps, error) {
 	if len(ranks) < 2 {
 		return nil, errors.New("analyze rank steps: need at least two ranks")
 	}
@@ -212,7 +228,8 @@ func AnalyzeRankSteps(ranks []Rank, align Alignment, opts StepOptions) (*RankSte
 		steadyStart = unified.UnifiedSteadyStart
 	}
 
-	// Filter each rank's steps by SteadyStartNanos (in aligned clock coordinates).
+	// Filter each rank's steps by Keep window (raw coordinates) and
+	// SteadyStartNanos (aligned clock coordinates).
 	perRank := make([][]rawStep, len(ranks))
 	opaqueAny := false
 	for i := range ranks {
@@ -220,6 +237,9 @@ func AnalyzeRankSteps(ranks []Rank, align Alignment, opts StepOptions) (*RankSte
 			opaqueAny = true
 		}
 		for _, s := range loaded[i].steps {
+			if ranks[i].Keep != nil && (s.start < 0 || s.end < 0 || !ranks[i].Keep(uint64(s.start), uint64(s.end))) {
+				continue
+			}
 			if steadyStart > 0 && s.start+offsets[i] < steadyStart {
 				continue
 			}
@@ -312,7 +332,13 @@ func AnalyzeRankSteps(ranks []Rank, align Alignment, opts StepOptions) (*RankSte
 		report.Straggler = ranks[bestRank].Name
 	}
 
-	return report, nil
+	return &analyzedRankSteps{
+		report:  report,
+		loaded:  loaded,
+		offsets: offsets,
+		perRank: perRank,
+		matched: matchedIndices,
+	}, nil
 }
 
 // Markdown renders the per-step skew percentiles and per-rank straggler
@@ -386,7 +412,7 @@ func loadRankSteps(cap *obsprofcore.Capture, nvtxPattern *regexp.Regexp, preferN
 					CopyKind:    a.CopyKind,
 				}
 				allEvents = append(allEvents, ev)
-				if commKind(ev) != "" {
+				if commKind(ev) != "" && (keep == nil || keep(ev.Start, ev.End)) {
 					out.allComm[ev.Name] = append(out.allComm[ev.Name], ev)
 				}
 			}
@@ -444,7 +470,7 @@ func loadRankSteps(cap *obsprofcore.Capture, nvtxPattern *regexp.Regexp, preferN
 				continue
 			}
 			allEvents = append(allEvents, ev)
-			if commKind(ev) != "" {
+			if commKind(ev) != "" && (keep == nil || keep(ev.Start, ev.End)) {
 				out.allComm[ev.Name] = append(out.allComm[ev.Name], ev)
 			}
 		}

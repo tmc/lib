@@ -171,6 +171,9 @@ To measure tray-to-tray replica noise floors or A/B compare multi-tray TP fleets
 To run cause-aware cross-rank DAG counterfactual simulations:
   cudaprof whatif [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-remove-cause CAUSE] [-cause-rank RANK] [-remove-launch-gaps DURATION] [-speedup RE=PCT]... [-zero-skew] [-json] <capture.pprof | rank0.pprof rank1.pprof...>
 
+To autopsy top-K p99 outlier steps against same-GraphID medians with per-rank host cause attribution:
+  cudaprof outliers [-top N] [-window NAME [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-align clock|collective] [-auto-warmup] [-json] <capture.pprof | rank0.pprof rank1.pprof...>
+
 To inspect observed tokens and operation hierarchy:
   cudaprof overview [-html overview.html] [-iteration-marker RE] capture.pprof
 
@@ -370,6 +373,7 @@ func commands() []command {
 		{name: "qualify", run: func(args []string) error { return runQualifyCommand(args[1:], os.Stdout) }},
 		{name: "fleet", usage: fleetUsage, run: func(args []string) error { return runFleetCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "whatif", usage: whatifUsage, run: func(args []string) error { return runWhatIfCommand(args[1:], os.Stdout, os.Stderr) }},
+		{name: "outliers", usage: outliersUsage, run: func(args []string) error { return runOutliersCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "lines", usage: linesUsage, run: runLinesCommand},
 		{name: "effects", usage: effectsUsage, run: func(args []string) error { return runEffectsCommand(args[1:], os.Stdout) }},
 		{name: "certify", usage: certifyUsage, run: func(args []string) error { return runCertifyCommand(args[1:], os.Stdout, os.Stderr) }},
