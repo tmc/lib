@@ -112,6 +112,15 @@ type WhatIfReport struct {
 	ThroughputGainPct      BoundRange `json:"throughput_gain_pct"`
 	BoundsMethodology      string     `json:"bounds_methodology"`
 
+	// Optional speculative-decoding / per-step token metrics; populated only
+	// when accepted token counts are present in the capture's markers.
+	Steps                       int         `json:"steps,omitempty"`
+	AcceptedTokens              *int        `json:"accepted_tokens,omitempty"`
+	BaselineNSPerStep           *float64    `json:"baseline_ns_per_step,omitempty"`
+	PredictedNSPerStep          *BoundRange `json:"predicted_ns_per_step,omitempty"`
+	BaselineNSPerAcceptedToken  *float64    `json:"baseline_ns_per_accepted_token,omitempty"`
+	PredictedNSPerAcceptedToken *BoundRange `json:"predicted_ns_per_accepted_token,omitempty"`
+
 	BaselineMeanSkewNanos  int64      `json:"baseline_mean_skew_nanos"`
 	PredictedMeanSkewNanos BoundInt64 `json:"predicted_mean_skew_nanos"`
 
@@ -1022,7 +1031,7 @@ func SimulateWhatIf(ranks []Rank, align Alignment, scenario WhatIfScenario) (*Wh
 		}
 	}
 
-	return &WhatIfReport{
+	rep := &WhatIfReport{
 		Alignment:              align,
 		Scenario:               scenario,
 		RankCount:              len(ranks),
@@ -1041,7 +1050,56 @@ func SimulateWhatIf(ranks []Rank, align Alignment, scenario WhatIfScenario) (*Wh
 		Causes:                 causes,
 		Ranks:                  rankResults,
 		Warnings:               warnings,
-	}, nil
+	}
+
+	// Surface ns/accepted_token alongside ns/step when accepted token counts
+	// are present in rank NVTX markers (zero change when absent).
+	for _, r := range ranks {
+		if r.Capture == nil {
+			continue
+		}
+		journals, jerr := timeline.Journals(r.Capture)
+		if jerr != nil || len(journals) == 0 {
+			continue
+		}
+		recs, derr := timeline.Decode(journals, timeline.MaxRecords, 0)
+		if derr != nil || len(recs.Ranges) == 0 {
+			continue
+		}
+		var keepFn func(start, end int64) bool
+		if r.Keep != nil {
+			keep := r.Keep
+			keepFn = func(start, end int64) bool {
+				if start < 0 || end < start {
+					return false
+				}
+				return keep(uint64(start), uint64(end))
+			}
+		}
+		meta, steps := ExtractSpecMetadataFromRanges(recs.Ranges, keepFn)
+		if meta.AcceptedTokens != nil && *meta.AcceptedTokens > 0 {
+			acc := *meta.AcceptedTokens
+			rep.AcceptedTokens = &acc
+			basePerAcc := float64(baseSpan) / float64(acc)
+			rep.BaselineNSPerAcceptedToken = &basePerAcc
+			rep.PredictedNSPerAcceptedToken = &BoundRange{
+				Min: float64(optSpan) / float64(acc),
+				Max: float64(consSpan) / float64(acc),
+			}
+			if steps > 0 {
+				rep.Steps = steps
+				basePerStep := float64(baseSpan) / float64(steps)
+				rep.BaselineNSPerStep = &basePerStep
+				rep.PredictedNSPerStep = &BoundRange{
+					Min: float64(optSpan) / float64(steps),
+					Max: float64(consSpan) / float64(steps),
+				}
+			}
+			break
+		}
+	}
+
+	return rep, nil
 }
 
 func alignedFirstStart(m matchedCollective, offsets []int64) int64 {
@@ -1065,6 +1123,14 @@ func (r *WhatIfReport) Table() string {
 	fmt.Fprintf(&sb, "Predicted span:   [%.3f, %.3f] ms  (saved [%.3f, %.3f] ms)\n",
 		float64(r.PredictedSpanNanos.Min)/1e6, float64(r.PredictedSpanNanos.Max)/1e6,
 		float64(r.CriticalPathSavedNanos.Min)/1e6, float64(r.CriticalPathSavedNanos.Max)/1e6)
+	if r.BaselineNSPerStep != nil && r.PredictedNSPerStep != nil {
+		fmt.Fprintf(&sb, "ns/step:          %.1f -> [%.1f, %.1f] ns (%d steps)\n",
+			*r.BaselineNSPerStep, r.PredictedNSPerStep.Min, r.PredictedNSPerStep.Max, r.Steps)
+	}
+	if r.BaselineNSPerAcceptedToken != nil && r.PredictedNSPerAcceptedToken != nil && r.AcceptedTokens != nil {
+		fmt.Fprintf(&sb, "ns/accepted_tok:  %.1f -> [%.1f, %.1f] ns (%d accepted tokens)\n",
+			*r.BaselineNSPerAcceptedToken, r.PredictedNSPerAcceptedToken.Min, r.PredictedNSPerAcceptedToken.Max, *r.AcceptedTokens)
+	}
 	fmt.Fprintf(&sb, "Speedup:          [%.2fx, %.2fx]\n", r.Speedup.Min, r.Speedup.Max)
 	fmt.Fprintf(&sb, "Throughput gain:  [%+.1f%%, %+.1f%%]\n", r.ThroughputGainPct.Min, r.ThroughputGainPct.Max)
 	if r.BarrierCount > 0 {

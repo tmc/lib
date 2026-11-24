@@ -924,9 +924,10 @@ type CompareOp struct {
 	// BasePerStep and TargetPerStep divide each side's launches and
 	// summed time by its capture's step count, under -per-step, and
 	// PerStepRatio is the target's summed time per step over the base's.
-	BasePerStep   *cudaprof.PerStep `json:"base_per_step,omitempty"`
-	TargetPerStep *cudaprof.PerStep `json:"target_per_step,omitempty"`
-	PerStepRatio  *float64          `json:"per_step_ratio,omitempty"`
+	BasePerStep           *cudaprof.PerStep `json:"base_per_step,omitempty"`
+	TargetPerStep         *cudaprof.PerStep `json:"target_per_step,omitempty"`
+	PerStepRatio          *float64          `json:"per_step_ratio,omitempty"`
+	PerAcceptedTokenRatio *float64          `json:"per_accepted_token_ratio,omitempty"`
 
 	// LaunchCountChanged is set when the launch counts differ by a ratio
 	// of at least 1.5, or one of them is zero.
@@ -1469,13 +1470,22 @@ func perStepOps(ops []CompareOp, base, target *StepCount) error {
 		if err != nil {
 			return fmt.Errorf("base: %w", err)
 		}
+		if base.AcceptedTokens != nil && *base.AcceptedTokens > 0 {
+			b = b.WithAcceptedTokens(o.BaseSummedNanos, *base.AcceptedTokens)
+		}
 		t, err := cudaprof.Stat{Kernel: o.Op, Launches: o.TargetLaunches, SumNanos: o.TargetSummedNanos}.PerStep(target.Steps)
 		if err != nil {
 			return fmt.Errorf("target: %w", err)
 		}
+		if target.AcceptedTokens != nil && *target.AcceptedTokens > 0 {
+			t = t.WithAcceptedTokens(o.TargetSummedNanos, *target.AcceptedTokens)
+		}
 		o.BasePerStep, o.TargetPerStep = &b, &t
 		if o.Presence == "both" {
 			o.PerStepRatio = ratioOf(float64(o.TargetSummedNanos)*float64(base.Steps), float64(o.BaseSummedNanos)*float64(target.Steps))
+			if b.NSPerAcceptedToken != nil && t.NSPerAcceptedToken != nil {
+				o.PerAcceptedTokenRatio = ratioOf(*t.NSPerAcceptedToken, *b.NSPerAcceptedToken)
+			}
 		}
 	}
 	return nil
@@ -2100,17 +2110,29 @@ func (c *Comparison) writeRatios(w io.Writer) error {
 	fmt.Fprintln(w, "\ntime per launch, target over base. ratio: below 1 the target is faster per launch; launching more or fewer")
 	fmt.Fprintln(w, "times does not move it, and is priced in its own table below. only: the op ran in that capture alone, so it has no ratio.")
 	head1, head2 := "launches\t\tmean\t\t\tmedian\t\t\t", "base\ttarget\tbase\ttarget\tratio\tbase\ttarget\tratio\t"
+	hasAccTok := steps && ((c.Base.Steps.AcceptedTokens != nil && *c.Base.Steps.AcceptedTokens > 0) ||
+		(c.Target.Steps.AcceptedTokens != nil && *c.Target.Steps.AcceptedTokens > 0))
 	if steps {
 		fmt.Fprintf(w, "steps: base %d (%s), target %d (%s); /step divides summed ns by them, * marks a launch count that is not a multiple of the steps.\n",
 			c.Base.Steps.Steps, c.Base.Steps.Source, c.Target.Steps.Steps, c.Target.Steps.Source)
 		head1 += "launches/step\t\tns/step\t\t\t"
 		head2 += "base\ttarget\tbase\ttarget\tratio\t"
+		if hasAccTok {
+			head1 += "ns/acc_tok\t\t\t"
+			head2 += "base\ttarget\tratio\t"
+		}
 	}
 	ratio := func(r *float64) string {
 		if r == nil {
 			return "-"
 		}
 		return strconv.FormatFloat(*r, 'f', 3, 64)
+	}
+	accTokCell := func(p *cudaprof.PerStep) string {
+		if p == nil || p.NSPerAcceptedToken == nil {
+			return "-"
+		}
+		return strconv.FormatFloat(*p.NSPerAcceptedToken, 'f', 1, 64)
 	}
 	perStep := func(p *cudaprof.PerStep) (launches, ns string) {
 		launches = strconv.FormatFloat(p.Launches, 'g', 6, 64)
@@ -2129,6 +2151,9 @@ func (c *Comparison) writeRatios(w io.Writer) error {
 			bl, bn := perStep(o.BasePerStep)
 			tl, tn := perStep(o.TargetPerStep)
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t", bl, tl, bn, tn, ratio(o.PerStepRatio))
+			if hasAccTok {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t", accTokCell(o.BasePerStep), accTokCell(o.TargetPerStep), ratio(o.PerAcceptedTokenRatio))
+			}
 		}
 		only := map[string]string{"both": "-", "base_only": "base", "target_only": "target"}[o.Presence]
 		fmt.Fprintf(tw, "%s\t  %s\n", only, o.Op)

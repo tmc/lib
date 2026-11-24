@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // Qualify computes a pre-registered verdict for an A/B timing campaign from
@@ -320,8 +322,14 @@ type qualifyEntry struct {
 	Block            string          `json:"block"`
 	Arm              string          `json:"arm"`
 	Path             string          `json:"path"`
-	SteadyNanos      int64           `json:"steady_span_ns"`
-	WholeNanos       int64           `json:"whole_span_ns"`
+	SteadyNanos        int64    `json:"steady_span_ns"`
+	WholeNanos         int64    `json:"whole_span_ns"`
+	DraftTokens        *int     `json:"draft_tokens,omitempty"`
+	AcceptedTokens     *int     `json:"accepted_tokens,omitempty"`
+	SpecAlgo           string   `json:"spec_algo,omitempty"`
+	SpecStage          string   `json:"spec_stage,omitempty"`
+	NSPerStep          *float64 `json:"ns_per_step,omitempty"`
+	NSPerAcceptedToken *float64 `json:"ns_per_accepted_token,omitempty"`
 
 	// side is the capture partitioned as compare partitions it, when the
 	// campaign is broken down by op or stage.
@@ -419,6 +427,24 @@ func measureQualifyEntry(e *qualifyEntry, opts gapOptions, rules opRules, stages
 	e.SteadyNanos, e.WholeNanos, err = qualifySpan(e.Path, report)
 	if err != nil {
 		return err
+	}
+	if journals, jerr := timeline.Journals(cap); jerr == nil && len(journals) > 0 {
+		decMax, decBytes := decodeLimits(cap, opts.maxRecords, 0)
+		if recs, derr := timeline.Decode(journals, decMax, decBytes); derr == nil && len(recs.Ranges) > 0 {
+			meta, specSteps := advise.ExtractSpecMetadataFromRanges(recs.Ranges, nil)
+			e.DraftTokens = meta.DraftTokens
+			e.AcceptedTokens = meta.AcceptedTokens
+			e.SpecAlgo = meta.SpecAlgo
+			e.SpecStage = meta.SpecStage
+			if meta.AcceptedTokens != nil && *meta.AcceptedTokens > 0 {
+				v := float64(e.SteadyNanos) / float64(*meta.AcceptedTokens)
+				e.NSPerAcceptedToken = &v
+				if specSteps > 0 {
+					s := float64(e.SteadyNanos) / float64(specSteps)
+					e.NSPerStep = &s
+				}
+			}
+		}
 	}
 	if rules != nil || stages != nil {
 		warmup := opts
@@ -700,10 +726,26 @@ func mad(xs []float64) float64 {
 func (q *Qualification) write(w io.Writer) {
 	fmt.Fprintf(w, "cudaprof qualify: %d blocks, window: %s\n", len(q.Blocks), q.Window)
 	fmt.Fprintf(w, "executable per arm: %s; run order within blocks: %s\n\n", q.Identity, q.Order)
-	fmt.Fprintf(w, "%-6s %-4s %12s %12s  %s\n", "block", "arm", "steady ms", "whole ms", "capture")
+	hasAccTok := slices.ContainsFunc(q.Captures, func(e qualifyEntry) bool { return e.NSPerAcceptedToken != nil })
+	if hasAccTok {
+		fmt.Fprintf(w, "%-6s %-4s %12s %12s %12s %12s  %s\n", "block", "arm", "steady ms", "whole ms", "ns/step", "ns/acc_tok", "capture")
+	} else {
+		fmt.Fprintf(w, "%-6s %-4s %12s %12s  %s\n", "block", "arm", "steady ms", "whole ms", "capture")
+	}
 	for _, e := range q.Captures {
 		printIsolation(w, e.Isolation)
-		fmt.Fprintf(w, "%-6s %-4s %12.3f %12.3f  %s\n", e.Block, e.Arm, float64(e.SteadyNanos)/1e6, float64(e.WholeNanos)/1e6, e.Path)
+		if hasAccTok {
+			nsStep, nsAcc := "-", "-"
+			if e.NSPerStep != nil {
+				nsStep = fmt.Sprintf("%.1f", *e.NSPerStep)
+			}
+			if e.NSPerAcceptedToken != nil {
+				nsAcc = fmt.Sprintf("%.1f", *e.NSPerAcceptedToken)
+			}
+			fmt.Fprintf(w, "%-6s %-4s %12.3f %12.3f %12s %12s  %s\n", e.Block, e.Arm, float64(e.SteadyNanos)/1e6, float64(e.WholeNanos)/1e6, nsStep, nsAcc, e.Path)
+		} else {
+			fmt.Fprintf(w, "%-6s %-4s %12.3f %12.3f  %s\n", e.Block, e.Arm, float64(e.SteadyNanos)/1e6, float64(e.WholeNanos)/1e6, e.Path)
+		}
 	}
 	fmt.Fprintln(w)
 	q.writeHostLoad(w)

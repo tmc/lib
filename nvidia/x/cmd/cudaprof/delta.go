@@ -27,6 +27,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
@@ -351,9 +352,15 @@ type DeltaDecodeStep struct {
 	Median         DeltaDecodeMedian  `json:"median"`
 	OpsSumOverBusy float64            `json:"ops_sum_over_busy"`
 	StepBoundary   string             `json:"step_boundary,omitempty"`
-	Crosscheck     *DeltaCrosscheck   `json:"crosscheck_cudaprof_iterations,omitempty"`
-	Servebench     *DeltaServebench   `json:"servebench,omitempty"`
-	Uncaptured     *DeltaUncaptured   `json:"uncaptured,omitempty"`
+	Crosscheck         *DeltaCrosscheck `json:"crosscheck_cudaprof_iterations,omitempty"`
+	Servebench         *DeltaServebench `json:"servebench,omitempty"`
+	Uncaptured         *DeltaUncaptured `json:"uncaptured,omitempty"`
+	DraftTokens        *int             `json:"draft_tokens,omitempty"`
+	AcceptedTokens     *int             `json:"accepted_tokens,omitempty"`
+	SpecAlgo           string           `json:"spec_algo,omitempty"`
+	SpecStage          string           `json:"spec_stage,omitempty"`
+	NSPerStep          *float64         `json:"ns_per_step,omitempty"`
+	NSPerAcceptedToken *float64         `json:"ns_per_accepted_token,omitempty"`
 }
 
 type DeltaDecodeMedian struct {
@@ -1455,6 +1462,22 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 				GemmAllFiveMS: sumGemmOps(opMedian),
 				Ops:           opMedian,
 			},
+		}
+		if len(records.Ranges) > 0 && len(decSteps) > 0 {
+			winStart, winEnd := decSteps[0].Start, decSteps[len(decSteps)-1].End
+			meta, _ := advise.ExtractSpecMetadataFromRanges(records.Ranges, func(start, end int64) bool {
+				return end >= winStart && start <= winEnd
+			})
+			run.DecodeStep.DraftTokens = meta.DraftTokens
+			run.DecodeStep.AcceptedTokens = meta.AcceptedTokens
+			run.DecodeStep.SpecAlgo = meta.SpecAlgo
+			run.DecodeStep.SpecStage = meta.SpecStage
+			if meta.AcceptedTokens != nil && *meta.AcceptedTokens > 0 {
+				nsStep := wallMean
+				nsAcc := (wallMean * n) / float64(*meta.AcceptedTokens)
+				run.DecodeStep.NSPerStep = &nsStep
+				run.DecodeStep.NSPerAcceptedToken = &nsAcc
+			}
 		}
 	}
 

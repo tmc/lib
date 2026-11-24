@@ -1318,8 +1318,7 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 		journal             string
 		attributionStatus   string
 		replayNVTXPath      string
-		prefillScore        int
-		decodeScore         int
+		scores              phaseScores
 		replayCorrs         map[journalCorrKey]bool
 		zeroCorrEnvelopes   int
 		envelopeGPUNanos    int64
@@ -1348,15 +1347,7 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 	}
 
 	addPhaseScore := func(g *graphAgg, p Phase, weight int) {
-		if weight <= 0 {
-			return
-		}
-		switch p {
-		case PhasePrefill:
-			g.prefillScore += weight
-		case PhaseDecode:
-			g.decodeScore += weight
-		}
+		g.scores.add(p, weight)
 	}
 
 	byGraph := make(map[uint32]*graphAgg)
@@ -1586,10 +1577,13 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 	}
 
 	phaseAgg := map[Phase]*GraphPhaseSummary{
-		PhasePrefill: {Phase: PhasePrefill},
-		PhaseDecode:  {Phase: PhaseDecode},
-		PhaseMixed:   {Phase: PhaseMixed},
-		PhaseUnknown: {Phase: PhaseUnknown},
+		PhasePrefill:  {Phase: PhasePrefill},
+		PhaseDecode:   {Phase: PhaseDecode},
+		PhaseDraft:    {Phase: PhaseDraft},
+		PhaseVerify:   {Phase: PhaseVerify},
+		PhaseRollback: {Phase: PhaseRollback},
+		PhaseMixed:    {Phase: PhaseMixed},
+		PhaseUnknown:  {Phase: PhaseUnknown},
 	}
 
 	out.Graphs = make([]GraphStat, 0, len(byGraph))
@@ -1661,7 +1655,7 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			topGroups = topGroups[:opts.Top]
 		}
 
-		phase := classifyGraphPhase(g.prefillScore, g.decodeScore)
+		phase := classifyGraphPhase(g.scores)
 		ps := phaseAgg[phase]
 		ps.Graphs++
 		ps.Replays += replayCount
@@ -1711,11 +1705,10 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 			*phaseAgg[PhasePrefill],
 			*phaseAgg[PhaseDecode],
 		}
-		if phaseAgg[PhaseMixed].Graphs > 0 {
-			out.Phases = append(out.Phases, *phaseAgg[PhaseMixed])
-		}
-		if phaseAgg[PhaseUnknown].Graphs > 0 {
-			out.Phases = append(out.Phases, *phaseAgg[PhaseUnknown])
+		for _, p := range []Phase{PhaseDraft, PhaseVerify, PhaseRollback, PhaseMixed, PhaseUnknown} {
+			if phaseAgg[p].Graphs > 0 {
+				out.Phases = append(out.Phases, *phaseAgg[p])
+			}
 		}
 	}
 
@@ -1730,12 +1723,15 @@ func AnalyzeRecordsGraphs(records Records, opts GraphAnalysisOptions) GraphBreak
 	return out
 }
 
-func classifyGraphPhase(prefillScore, decodeScore int) Phase {
-	if prefillScore > 0 && decodeScore > 0 {
-		lo, hi := min(prefillScore, decodeScore), max(prefillScore, decodeScore)
+func classifyGraphPhase(scores phaseScores) Phase {
+	if scores.hasSpec() {
+		return scores.phase()
+	}
+	if scores.prefill > 0 && scores.decode > 0 {
+		lo, hi := min(scores.prefill, scores.decode), max(scores.prefill, scores.decode)
 		if lo*4 >= hi {
 			return PhaseMixed
 		}
 	}
-	return scoreToPhase(prefillScore, decodeScore)
+	return scoreToPhase(scores.prefill, scores.decode)
 }

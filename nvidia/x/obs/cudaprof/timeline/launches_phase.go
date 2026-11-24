@@ -13,10 +13,13 @@ import (
 type Phase string
 
 const (
-	PhasePrefill Phase = "prefill"
-	PhaseDecode  Phase = "decode"
-	PhaseMixed   Phase = "mixed"
-	PhaseUnknown Phase = "unknown"
+	PhasePrefill  Phase = "prefill"
+	PhaseDecode   Phase = "decode"
+	PhaseDraft    Phase = "draft"
+	PhaseVerify   Phase = "verify"
+	PhaseRollback Phase = "rollback"
+	PhaseMixed    Phase = "mixed"
+	PhaseUnknown  Phase = "unknown"
 )
 
 // PhaseLaunchStats summarizes graphed vs eager kernel execution, graph
@@ -108,18 +111,138 @@ func isAllReduceCollective(name string) bool {
 		strings.Contains(low, "cross_device_reduce")
 }
 
+// IsSpecTpSyncKernel reports whether name identifies a speculative-decoding
+// tensor-parallel synchronization / broadcast kernel (such as SpecTpSync).
+func IsSpecTpSyncKernel(name string) bool {
+	low := strings.ToLower(name)
+	if low == "" {
+		return false
+	}
+	return strings.Contains(low, "spectpsync") ||
+		strings.Contains(low, "spec_tp_sync") ||
+		strings.Contains(low, "spec_broadcast") ||
+		strings.Contains(low, "broadcast_spec") ||
+		strings.Contains(low, "spec_sync_tokens")
+}
+
+// ClassifySpecKernel classifies a kernel name into one of the speculative
+// decoding phases ([PhaseDraft], [PhaseVerify], [PhaseRollback]), or returns
+// "" if name does not carry a speculative-decoding signal.
+func ClassifySpecKernel(name string) Phase {
+	low := strings.ToLower(name)
+	if low == "" {
+		return ""
+	}
+	// Rollback kernels (check before generic draft/verify).
+	if strings.Contains(low, "rollback") ||
+		strings.Contains(low, "rewind_kv") ||
+		strings.Contains(low, "revert_kv") ||
+		strings.Contains(low, "free_spec_slots") ||
+		strings.Contains(low, "reject_tokens") ||
+		strings.Contains(low, "spec_reject") {
+		return PhaseRollback
+	}
+	// Verify kernels (tree verification, speculative sampling, SpecTpSync).
+	if strings.Contains(low, "verify_tree_greedy") ||
+		strings.Contains(low, "tree_speculative_sampling") ||
+		strings.Contains(low, "speculative_sampling") ||
+		strings.Contains(low, "verify_speculative") ||
+		strings.Contains(low, "target_verify") ||
+		strings.Contains(low, "eagle_verify") ||
+		strings.Contains(low, "spec_verify") ||
+		strings.Contains(low, "verify_tree") ||
+		IsSpecTpSyncKernel(low) {
+		return PhaseVerify
+	}
+	// Draft-model kernels.
+	if strings.Contains(low, "draft_model") ||
+		strings.Contains(low, "eagle_draft") ||
+		strings.Contains(low, "spec_draft") ||
+		strings.Contains(low, "draft_forward") ||
+		strings.Contains(low, "draft_decode") ||
+		strings.Contains(low, "draft_extend") ||
+		strings.Contains(low, "draft_head") ||
+		strings.Contains(low, "draft_lm_head") ||
+		strings.Contains(low, "mtp_draft") ||
+		strings.Contains(low, "medusa_head") ||
+		strings.Contains(low, "draft_tree") ||
+		strings.Contains(low, "build_tree_kernel") {
+		return PhaseDraft
+	}
+	return ""
+}
+
 // classifyNVTXRange extracts a phase hint from an NVTX range name, preferring
-// structured cudaprof:v1 metadata when present.
+// structured cudaprof:v1/v2 metadata when present.
 func classifyNVTXRange(name string) Phase {
-	if meta, err := obsprofcore.ParseRange(name); err == nil && meta.Phase != "" {
-		switch strings.ToLower(meta.Phase) {
-		case "prefill", "extend", "prompt":
-			return PhasePrefill
-		case "decode", "generation":
-			return PhaseDecode
+	if meta, err := obsprofcore.ParseRange(name); err == nil {
+		if meta.SpecStage != "" {
+			switch strings.ToLower(meta.SpecStage) {
+			case "draft":
+				return PhaseDraft
+			case "verify":
+				return PhaseVerify
+			case "rollback":
+				return PhaseRollback
+			}
+		}
+		if meta.Phase != "" {
+			switch strings.ToLower(meta.Phase) {
+			case "prefill", "extend", "prompt":
+				return PhasePrefill
+			case "decode", "generation":
+				return PhaseDecode
+			case "draft":
+				return PhaseDraft
+			case "verify":
+				return PhaseVerify
+			case "rollback":
+				return PhaseRollback
+			}
 		}
 	}
 	low := strings.ToLower(name)
+	// Check explicit speculative decoding NVTX markers (including SGLang
+	// markers such as sglang/draft_decode or sglang/target_verify) before
+	// generic prefill/decode markers so they are not swallowed as decode.
+	hasRollback := strings.Contains(low, "rollback") ||
+		strings.Contains(low, "rewind_kv") ||
+		strings.Contains(low, "revert_kv")
+	hasVerify := strings.Contains(low, "spec_verify") ||
+		strings.Contains(low, "eagle_verify") ||
+		strings.Contains(low, "target_verify") ||
+		strings.Contains(low, "verify_tree") ||
+		strings.Contains(low, "verify_step") ||
+		strings.Contains(low, "forward_verify") ||
+		strings.Contains(low, "speculative_verify")
+	hasDraft := strings.Contains(low, "spec_draft") ||
+		strings.Contains(low, "eagle_draft") ||
+		strings.Contains(low, "draft_model") ||
+		strings.Contains(low, "draft_extend") ||
+		strings.Contains(low, "draft_decode") ||
+		strings.Contains(low, "draft_step") ||
+		strings.Contains(low, "forward_draft")
+	specCount := 0
+	if hasRollback {
+		specCount++
+	}
+	if hasVerify {
+		specCount++
+	}
+	if hasDraft {
+		specCount++
+	}
+	if specCount == 1 {
+		switch {
+		case hasRollback:
+			return PhaseRollback
+		case hasVerify:
+			return PhaseVerify
+		case hasDraft:
+			return PhaseDraft
+		}
+	}
+
 	hasPrefill := strings.Contains(low, "prefill") ||
 		strings.Contains(low, "forward_extend") ||
 		strings.Contains(low, "context_phase") ||
@@ -143,6 +266,11 @@ func kernelPhaseSignal(a Activity) (Phase, int) {
 	low := strings.ToLower(a.Name)
 	if low == "" {
 		return "", 0
+	}
+
+	// Tier 0: explicit speculative decoding kernels (draft, verify, rollback).
+	if sp := ClassifySpecKernel(low); sp != "" {
+		return sp, 10
 	}
 
 	// Tier 1: explicit prefill / decode markers.
@@ -271,6 +399,57 @@ func nvtxPhaseForCall(c Call, ranges []Range) Phase {
 		}
 	}
 	return bestPhase
+}
+
+type phaseScores struct {
+	prefill  int
+	decode   int
+	draft    int
+	verify   int
+	rollback int
+}
+
+func (s *phaseScores) add(p Phase, w int) {
+	if w <= 0 {
+		return
+	}
+	switch p {
+	case PhasePrefill:
+		s.prefill += w
+	case PhaseDecode:
+		s.decode += w
+	case PhaseDraft:
+		s.draft += w
+	case PhaseVerify:
+		s.verify += w
+	case PhaseRollback:
+		s.rollback += w
+	}
+}
+
+func (s phaseScores) hasSpec() bool {
+	return s.draft > 0 || s.verify > 0 || s.rollback > 0
+}
+
+func (s phaseScores) phase() Phase {
+	if s.hasSpec() {
+		bestPhase := PhaseUnknown
+		bestScore := 0
+		if s.draft > bestScore {
+			bestScore = s.draft
+			bestPhase = PhaseDraft
+		}
+		if s.verify > bestScore {
+			bestScore = s.verify
+			bestPhase = PhaseVerify
+		}
+		if s.rollback > bestScore {
+			bestScore = s.rollback
+			bestPhase = PhaseRollback
+		}
+		return bestPhase
+	}
+	return scoreToPhase(s.prefill, s.decode)
 }
 
 func scoreToPhase(prefillScore, decodeScore int) Phase {
@@ -468,9 +647,12 @@ func analyzeLaunchPhases(
 	}
 
 	stats := map[Phase]*PhaseLaunchStats{
-		PhasePrefill: {Phase: PhasePrefill},
-		PhaseDecode:  {Phase: PhaseDecode},
-		PhaseUnknown: {Phase: PhaseUnknown},
+		PhasePrefill:  {Phase: PhasePrefill},
+		PhaseDecode:   {Phase: PhaseDecode},
+		PhaseDraft:    {Phase: PhaseDraft},
+		PhaseVerify:   {Phase: PhaseVerify},
+		PhaseRollback: {Phase: PhaseRollback},
+		PhaseUnknown:  {Phase: PhaseUnknown},
 	}
 
 	activityPhase := make(map[int]Phase, len(records.Activities))
@@ -478,38 +660,28 @@ func analyzeLaunchPhases(
 
 	// Classify each graph replay.
 	for _, rp := range replays {
-		var prefillScore, decodeScore int
+		var scores phaseScores
 		if rp.call != nil {
-			if p := nvtxPhaseForCall(*rp.call, records.Ranges); p == PhasePrefill {
-				prefillScore += 10
-			} else if p == PhaseDecode {
-				decodeScore += 10
+			if p := nvtxPhaseForCall(*rp.call, records.Ranges); p != "" {
+				scores.add(p, 10)
 			}
 		} else if rp.corr != 0 {
-			if p := nvtxByCorr[phaseCorrKey{rp.journal, rp.corr}]; p == PhasePrefill {
-				prefillScore += 10
-			} else if p == PhaseDecode {
-				decodeScore += 10
+			if p := nvtxByCorr[phaseCorrKey{rp.journal, rp.corr}]; p != "" {
+				scores.add(p, 10)
 			}
 		}
 		if rp.name != "" {
-			if p := classifyNVTXRange(rp.name); p == PhasePrefill {
-				prefillScore += 10
-			} else if p == PhaseDecode {
-				decodeScore += 10
+			if p := classifyNVTXRange(rp.name); p != "" {
+				scores.add(p, 10)
 			}
 		}
 		for _, idx := range rp.kernels {
 			a := records.Activities[idx]
 			if p, w := kernelPhaseSignal(a); w > 0 {
-				if p == PhasePrefill {
-					prefillScore += w
-				} else if p == PhaseDecode {
-					decodeScore += w
-				}
+				scores.add(p, w)
 			}
 		}
-		phase := scoreToPhase(prefillScore, decodeScore)
+		phase := scores.phase()
 		st := stats[phase]
 		if rp.countsAsReplay {
 			st.GraphReplays++
@@ -565,8 +737,7 @@ func analyzeLaunchPhases(
 			start, end   int64
 			nvtxPhase    Phase
 			strongKernel Phase
-			prefillScore int
-			decodeScore  int
+			scores       phaseScores
 			phase        Phase
 		}
 		var bursts []burst
@@ -611,26 +782,18 @@ func analyzeLaunchPhases(
 			}
 			if nvtxP != "" {
 				cur.nvtxPhase = nvtxP
-				if nvtxP == PhasePrefill {
-					cur.prefillScore += 10
-				} else if nvtxP == PhaseDecode {
-					cur.decodeScore += 10
-				}
+				cur.scores.add(nvtxP, 10)
 			}
 			if strongK != "" {
 				cur.strongKernel = strongK
 			}
 			if kWeight > 0 {
-				if kPhase == PhasePrefill {
-					cur.prefillScore += kWeight
-				} else if kPhase == PhaseDecode {
-					cur.decodeScore += kWeight
-				}
+				cur.scores.add(kPhase, kWeight)
 			}
 		}
 
 		for i := range bursts {
-			bursts[i].phase = scoreToPhase(bursts[i].prefillScore, bursts[i].decodeScore)
+			bursts[i].phase = bursts[i].scores.phase()
 		}
 
 		// Attribute unclassified eager bursts bracketed between prefill
@@ -834,9 +997,11 @@ func analyzeLaunchPhases(
 		*stats[PhasePrefill],
 		*stats[PhaseDecode],
 	}
-	u := stats[PhaseUnknown]
-	if u.GraphedKernels > 0 || u.EagerKernels > 0 || u.GraphReplays > 0 || u.MemcpyAround2Shot > 0 {
-		out = append(out, *u)
+	for _, p := range []Phase{PhaseDraft, PhaseVerify, PhaseRollback, PhaseUnknown} {
+		st := stats[p]
+		if st.GraphedKernels > 0 || st.EagerKernels > 0 || st.GraphReplays > 0 || st.MemcpyAround2Shot > 0 {
+			out = append(out, *st)
+		}
 	}
 	return out
 }

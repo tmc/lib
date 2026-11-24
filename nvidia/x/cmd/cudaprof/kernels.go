@@ -335,6 +335,9 @@ func kernelReport(cap *cudaprof.Capture, re *regexp.Regexp, opts compareOptions,
 			if err != nil {
 				return nil, err
 			}
+			if r.Steps.AcceptedTokens != nil && *r.Steps.AcceptedTokens > 0 {
+				per = per.WithAcceptedTokens(st.SumNanos, *r.Steps.AcceptedTokens)
+			}
 			k.PerStep = &per
 			if !per.Whole {
 				uneven++
@@ -444,9 +447,13 @@ func (r *KernelReport) write(w io.Writer) error {
 		fmt.Fprintln(w, "code: unknown for every kernel of the window: the capture holds no module image with a .text section for any of them.")
 	}
 	head := "launches\tsummed\texclusive\tmean\tmedian\tp90\tmin\tmax\t"
+	hasAccTok := r.Steps != nil && r.Steps.AcceptedTokens != nil && *r.Steps.AcceptedTokens > 0
 	if r.Steps != nil {
 		fmt.Fprintf(w, "steps: %d (%s); /step columns divide launches and summed ns by it.\n", r.Steps.Steps, r.Steps.Source)
 		head += "launches/step\tns/step\t"
+		if hasAccTok {
+			head += "ns/acc_tok\t"
+		}
 	}
 	order := "summed time; -sort launches ranks by launch count"
 	if r.Sort == "launches" {
@@ -472,6 +479,13 @@ func (r *KernelReport) write(w io.Writer) error {
 				mark = "*"
 			}
 			fmt.Fprintf(tw, "%s%s\t%s\t", strconv.FormatFloat(p.Launches, 'g', 6, 64), mark, strconv.FormatFloat(p.SumNanos, 'f', 1, 64))
+			if hasAccTok {
+				if p.NSPerAcceptedToken != nil {
+					fmt.Fprintf(tw, "%s\t", strconv.FormatFloat(*p.NSPerAcceptedToken, 'f', 1, 64))
+				} else {
+					fmt.Fprintf(tw, "-\t")
+				}
+			}
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t", k.Resources.RegistersPerThread, k.Resources.sharedCell(), k.Resources.blocksCell())
 		if code {
@@ -551,6 +565,9 @@ func (r *KernelReport) writeLedger(w io.Writer) error {
 		if p := k.PerStep; p != nil {
 			fmt.Fprintf(&b, " steps=%d launches_per_step=%s ns_per_step=%s", p.Steps,
 				strconv.FormatFloat(p.Launches, 'g', 6, 64), strconv.FormatFloat(p.SumNanos, 'f', 1, 64))
+			if p.NSPerAcceptedToken != nil {
+				fmt.Fprintf(&b, " ns_per_accepted_token=%s", strconv.FormatFloat(*p.NSPerAcceptedToken, 'f', 1, 64))
+			}
 		}
 		res := k.Resources
 		field := func(r cudaprof.Resource) string {

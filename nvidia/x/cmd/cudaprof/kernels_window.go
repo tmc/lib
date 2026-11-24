@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
@@ -213,10 +214,15 @@ func (l *WindowList) write(w io.Writer) error {
 }
 
 // A StepCount is the number of workload steps a window holds and where the
-// number came from.
+// number came from. Optional speculative decoding metadata is populated only
+// when present in the capture's markers.
 type StepCount struct {
-	Steps  int    `json:"steps"`
-	Source string `json:"source"`
+	Steps          int    `json:"steps"`
+	Source         string `json:"source"`
+	DraftTokens    *int   `json:"draft_tokens,omitempty"`
+	AcceptedTokens *int   `json:"accepted_tokens,omitempty"`
+	SpecAlgo       string `json:"spec_algo,omitempty"`
+	SpecStage      string `json:"spec_stage,omitempty"`
 }
 
 // countSteps resolves a -per-step value against the records inside sel:
@@ -288,6 +294,15 @@ func countSteps(spec string, sel cudaprof.WindowSelection, inside []timeline.Act
 	}
 	if steps.Steps == 0 {
 		return nil, fmt.Errorf("-per-step %s: the window holds no such step", spec)
+	}
+	if len(records.Ranges) > 0 {
+		meta, _ := advise.ExtractSpecMetadataFromRanges(records.Ranges, func(start, end int64) bool {
+			return sel.Place(start, end) == cudaprof.Inside
+		})
+		steps.DraftTokens = meta.DraftTokens
+		steps.AcceptedTokens = meta.AcceptedTokens
+		steps.SpecAlgo = meta.SpecAlgo
+		steps.SpecStage = meta.SpecStage
 	}
 	return steps, nil
 }

@@ -76,14 +76,18 @@ type RankStepMetrics struct {
 
 // StepBreakdown is the cross-rank breakdown for one matched decode step.
 type StepBreakdown struct {
-	Index       int               `json:"index"`
-	StepID      string            `json:"step_id,omitempty"`
-	Boundary    StepBoundary      `json:"boundary"`
-	SkewNanos   int64             `json:"skew_nanos"`
-	SkewBasis   string            `json:"skew_basis"`
-	Collectives int               `json:"collectives"`
-	Straggler   string            `json:"straggler,omitempty"`
-	Ranks       []RankStepMetrics `json:"ranks"`
+	Index          int               `json:"index"`
+	StepID         string            `json:"step_id,omitempty"`
+	Boundary       StepBoundary      `json:"boundary"`
+	SkewNanos      int64             `json:"skew_nanos"`
+	SkewBasis      string            `json:"skew_basis"`
+	Collectives    int               `json:"collectives"`
+	Straggler      string            `json:"straggler,omitempty"`
+	DraftTokens    *int              `json:"draft_tokens,omitempty"`
+	AcceptedTokens *int              `json:"accepted_tokens,omitempty"`
+	SpecAlgo       string            `json:"spec_algo,omitempty"`
+	SpecStage      string            `json:"spec_stage,omitempty"`
+	Ranks          []RankStepMetrics `json:"ranks"`
 }
 
 // RankStepSummary aggregates one rank's metrics across all matched steps.

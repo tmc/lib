@@ -38,6 +38,9 @@ type PerStep struct {
 	// Whole reports whether the launch count is a multiple of Steps. When it
 	// is false the kernel ran a different number of times in different steps.
 	Whole bool `json:"whole"`
+	// NSPerAcceptedToken is SumNanos divided by the window's accepted token
+	// count when speculative decoding accepted token counts are present.
+	NSPerAcceptedToken *float64 `json:"ns_per_accepted_token,omitempty"`
 }
 
 // PerStep divides s by a count of workload steps, which must be positive.
@@ -51,6 +54,17 @@ func (s Stat) PerStep(steps int) (PerStep, error) {
 		SumNanos: float64(s.SumNanos) / float64(steps),
 		Whole:    s.Launches%steps == 0,
 	}, nil
+}
+
+// WithAcceptedTokens returns a copy of p with NSPerAcceptedToken populated
+// when acceptedTokens is positive. When acceptedTokens <= 0, p is returned
+// unchanged so JSON output remains byte-identical when absent.
+func (p PerStep) WithAcceptedTokens(sumNanos int64, acceptedTokens int) PerStep {
+	if acceptedTokens > 0 {
+		v := float64(sumNanos) / float64(acceptedTokens)
+		p.NSPerAcceptedToken = &v
+	}
+	return p
 }
 
 // Kernels totals the kernel records of acts by key(name), or by name when key

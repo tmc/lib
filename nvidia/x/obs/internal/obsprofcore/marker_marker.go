@@ -53,6 +53,10 @@ type Metadata struct {
 	CacheLength     *int    `json:"cache_length,omitempty"`
 	Lookahead       *bool   `json:"lookahead,omitempty"`
 	Materialization *bool   `json:"materialization,omitempty"`
+	DraftTokens     *int    `json:"draft_tokens,omitempty"`
+	AcceptedTokens  *int    `json:"accepted_tokens,omitempty"`
+	SpecAlgo        string  `json:"spec_algo,omitempty"`
+	SpecStage       string  `json:"spec_stage,omitempty"`
 }
 
 // Encode validates m and returns an NVTX message.
@@ -121,7 +125,8 @@ func ParseMarker(message string) (Metadata, error) {
 			if version != 3 {
 				return m, fmt.Errorf("parse marker: unknown field %q", key)
 			}
-		case "phase", "token", "layer", "operation", "dtype", "cache_length", "lookahead", "materialization", "event":
+		case "phase", "token", "layer", "operation", "dtype", "cache_length", "lookahead", "materialization", "event",
+			"draft_tokens", "accepted_tokens", "spec_algo", "spec_stage":
 		default:
 			return m, fmt.Errorf("parse marker: unknown field %q", key)
 		}
@@ -197,8 +202,17 @@ func validateMarker(m Metadata) error {
 	if m.Event != "" && m.Event != "request_start" && m.Event != "request_end" && m.Token == nil {
 		return errors.New("marker event requires token")
 	}
-	if m.Phase != "prefill" && m.Phase != "decode" && !(m.Version == 2 && m.Phase == "cleanup") {
+	if m.Phase != "prefill" && m.Phase != "decode" && m.Phase != "draft" && m.Phase != "verify" && m.Phase != "rollback" && !(m.Version == 2 && m.Phase == "cleanup") {
 		return errors.New("marker phase is unsupported for this version")
+	}
+	if m.DraftTokens != nil && *m.DraftTokens < 0 {
+		return errors.New("marker draft_tokens must be nonnegative")
+	}
+	if m.AcceptedTokens != nil && *m.AcceptedTokens < 0 {
+		return errors.New("marker accepted_tokens must be nonnegative")
+	}
+	if m.SpecStage != "" && m.SpecStage != "draft" && m.SpecStage != "verify" && m.SpecStage != "rollback" {
+		return errors.New("marker spec_stage must be draft, verify or rollback")
 	}
 	if m.Token != nil && *m.Token < 0 {
 		return errors.New("marker token must be nonnegative")

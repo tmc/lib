@@ -13,9 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 const sglangUsage = `usage: cudaprof sglang [-url URL] [-endpoint PATH] [-model NAME] [-concurrency N] [-requests N] [-warmup N] [-max-tokens N] [-seed N] [-prompt TEXT] [-profile-endpoints=true] [-annotate-graphs auto|on|off] [-finalize-path PATH] [-finalize-timeout D] [-out-dir DIR] [-pprof PATH] [-base-pprof PATH] [-timeout D] [-json]
@@ -118,6 +121,7 @@ type sglangRunSummary struct {
 	BasePProfPath     string                `json:"base_pprof_path,omitempty"`
 	OverviewPath      string                `json:"overview_path,omitempty"`
 	ComparePath       string                `json:"compare_path,omitempty"`
+	SGLangMetrics     *advise.SGLangMetrics `json:"sglang_metrics,omitempty"`
 }
 
 func runSGLangCommand(args []string, stdout io.Writer) error {
@@ -305,11 +309,20 @@ func executeSGLangDriver(ctx context.Context, cfg sglangConfig, client *http.Cli
 		summary.ProfileStarted = true
 	}
 
-	// 3. Measured deterministic concurrent requests.
+	// 3. Scrape SGLang /metrics before and after the measured window (best-effort).
+	metricsBefore, hasBefore := scrapeSGLangPrometheusMetrics(ctx, client, cfg.URL+"/metrics")
+
+	// Measured deterministic concurrent requests.
 	wallStart := time.Now()
 	metrics, reqErr := runSGLangWorkload(ctx, client, cfg)
 	summary.WallTimeNanos = time.Since(wallStart).Nanoseconds()
 	summary.PerRequest = metrics
+
+	if metricsAfter, hasAfter := scrapeSGLangPrometheusMetrics(ctx, client, cfg.URL+"/metrics"); hasAfter {
+		if delta := diffSGLangPrometheusMetrics(metricsBefore, hasBefore, metricsAfter); !delta.Empty() {
+			summary.SGLangMetrics = delta
+		}
+	}
 
 	// 4. Stop profiling window (always attempt stop if start succeeded).
 	var stopErr error
@@ -669,4 +682,183 @@ func writeSGLangJSONFile(path string, v any) error {
 		return err
 	}
 	return os.WriteFile(path, buf.Bytes(), 0644)
+}
+
+// sglangPrometheusSnapshot holds raw parsed values from one SGLang /metrics scrape.
+type sglangPrometheusSnapshot struct {
+	specAcceptLength      float64
+	hasSpecAcceptLength   bool
+	specAcceptSum         float64
+	specAcceptCount       float64
+	hasSpecAcceptHist     bool
+	specAcceptRate        float64
+	hasSpecAcceptRate     bool
+	cachedTokensTotal     float64
+	hasCachedTokens       bool
+	promptTokensTotal     float64
+	hasPromptTokens       bool
+	seqTokensTotal        float64
+	hasSeqTokens          bool
+	genTokensTotal        float64
+	hasGenTokens          bool
+}
+
+func scrapeSGLangPrometheusMetrics(ctx context.Context, client *http.Client, metricsURL string) (sglangPrometheusSnapshot, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metricsURL, nil)
+	if err != nil {
+		return sglangPrometheusSnapshot{}, false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return sglangPrometheusSnapshot{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return sglangPrometheusSnapshot{}, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil || len(body) == 0 {
+		return sglangPrometheusSnapshot{}, false
+	}
+	return parseSGLangPrometheusMetrics(string(body))
+}
+
+// parseSGLangPrometheusMetrics parses SGLang Prometheus text exposition lines
+// for spec_accept_length, cached tokens, and prompt/seq/generation tokens.
+func parseSGLangPrometheusMetrics(text string) (sglangPrometheusSnapshot, bool) {
+	var snap sglangPrometheusSnapshot
+	var any bool
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, val, ok := parsePrometheusSampleLine(line)
+		if !ok {
+			continue
+		}
+		norm := normalizeSGLangMetricName(name)
+		switch norm {
+		case "spec_accept_length":
+			snap.specAcceptLength = val
+			snap.hasSpecAcceptLength = true
+			any = true
+		case "spec_accept_length_sum":
+			snap.specAcceptSum += val
+			snap.hasSpecAcceptHist = true
+			any = true
+		case "spec_accept_length_count":
+			snap.specAcceptCount += val
+			snap.hasSpecAcceptHist = true
+			any = true
+		case "spec_accept_rate":
+			snap.specAcceptRate = val
+			snap.hasSpecAcceptRate = true
+			any = true
+		case "cached_tokens_total", "cached_tokens":
+			snap.cachedTokensTotal += val
+			snap.hasCachedTokens = true
+			any = true
+		case "prompt_tokens_total", "prompt_tokens":
+			snap.promptTokensTotal += val
+			snap.hasPromptTokens = true
+			any = true
+		case "seq_tokens_total", "num_used_tokens":
+			snap.seqTokensTotal += val
+			snap.hasSeqTokens = true
+			any = true
+		case "generation_tokens_total", "generation_tokens":
+			snap.genTokensTotal += val
+			snap.hasGenTokens = true
+			any = true
+		}
+	}
+	return snap, any
+}
+
+func normalizeSGLangMetricName(name string) string {
+	low := strings.ToLower(name)
+	low = strings.TrimPrefix(low, "sglang:")
+	low = strings.TrimPrefix(low, "sglang_")
+	return low
+}
+
+func parsePrometheusSampleLine(line string) (name string, val float64, ok bool) {
+	// Format: metric_name{label="value",...} 123.45 [timestamp]
+	// or:     metric_name 123.45 [timestamp]
+	var rest string
+	if idx := strings.IndexByte(line, '{'); idx >= 0 {
+		name = strings.TrimSpace(line[:idx])
+		end := strings.IndexByte(line[idx:], '}')
+		if end < 0 {
+			return "", 0, false
+		}
+		rest = strings.TrimSpace(line[idx+end+1:])
+	} else {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return "", 0, false
+		}
+		name = fields[0]
+		rest = fields[1]
+	}
+	if name == "" || rest == "" {
+		return "", 0, false
+	}
+	valField := rest
+	if sp := strings.IndexAny(rest, " \t"); sp >= 0 {
+		valField = rest[:sp]
+	}
+	v, err := strconv.ParseFloat(valField, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	return name, v, true
+}
+
+func diffSGLangPrometheusMetrics(before sglangPrometheusSnapshot, hasBefore bool, after sglangPrometheusSnapshot) *advise.SGLangMetrics {
+	out := &advise.SGLangMetrics{}
+	counterDelta := func(b, a float64, bOK bool) float64 {
+		if !bOK {
+			return a
+		}
+		if a >= b {
+			return a - b
+		}
+		return a
+	}
+	if after.hasSpecAcceptHist {
+		dSum := counterDelta(before.specAcceptSum, after.specAcceptSum, hasBefore && before.hasSpecAcceptHist)
+		dCnt := counterDelta(before.specAcceptCount, after.specAcceptCount, hasBefore && before.hasSpecAcceptHist)
+		if dCnt > 0 {
+			v := dSum / dCnt
+			out.SpecAcceptLength = &v
+		}
+	}
+	if out.SpecAcceptLength == nil && after.hasSpecAcceptLength {
+		v := after.specAcceptLength
+		out.SpecAcceptLength = &v
+	}
+	if after.hasSpecAcceptRate {
+		v := after.specAcceptRate
+		out.SpecAcceptRate = &v
+	}
+	if after.hasCachedTokens {
+		v := counterDelta(before.cachedTokensTotal, after.cachedTokensTotal, hasBefore && before.hasCachedTokens)
+		out.CachedTokensDelta = &v
+	}
+	if after.hasPromptTokens {
+		v := counterDelta(before.promptTokensTotal, after.promptTokensTotal, hasBefore && before.hasPromptTokens)
+		out.PromptTokensDelta = &v
+	}
+	if after.hasSeqTokens {
+		v := counterDelta(before.seqTokensTotal, after.seqTokensTotal, hasBefore && before.hasSeqTokens)
+		out.SeqTokensDelta = &v
+	}
+	if after.hasGenTokens {
+		v := counterDelta(before.genTokensTotal, after.genTokensTotal, hasBefore && before.hasGenTokens)
+		out.GenTokensDelta = &v
+	}
+	return out
 }

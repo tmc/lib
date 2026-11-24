@@ -275,6 +275,9 @@ func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts com
 	if err != nil {
 		return fleetSampleFile{}, err
 	}
+	if overall.SGLangMetrics == nil && output != "" {
+		overall.SGLangMetrics = readSiblingSGLangMetrics(filepath.Dir(output))
+	}
 	doc := fleetSampleFile{
 		Schema:  fleetSampleSchema,
 		Version: fleetSampleVersion,
@@ -332,6 +335,29 @@ func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts com
 		}
 	}
 	return doc, nil
+}
+
+// readSiblingSGLangMetrics loads SGLang /metrics deltas from a sibling
+// sglang-run.json or sglang-metrics.json beside a capture if present.
+func readSiblingSGLangMetrics(dir string) *advise.SGLangMetrics {
+	if dir == "" {
+		return nil
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "sglang-metrics.json")); err == nil && len(data) > 0 {
+		var m advise.SGLangMetrics
+		if json.Unmarshal(data, &m) == nil && !m.Empty() {
+			return &m
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "sglang-run.json")); err == nil && len(data) > 0 {
+		var env struct {
+			SGLangMetrics *advise.SGLangMetrics `json:"sglang_metrics"`
+		}
+		if json.Unmarshal(data, &env) == nil && !env.SGLangMetrics.Empty() {
+			return env.SGLangMetrics
+		}
+	}
+	return nil
 }
 
 func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSample, error) {

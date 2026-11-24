@@ -89,6 +89,8 @@ type FleetSample struct {
 	WindowName     string `json:"window_name,omitempty"`
 	AnnotateGraphs bool   `json:"annotate_graphs,omitempty"`
 
+	SGLangMetrics *SGLangMetrics `json:"sglang_metrics,omitempty"`
+
 	Straggler string `json:"straggler,omitempty"`
 }
 
@@ -182,6 +184,7 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		Straggler:   tl.Straggler,
 	}
 	sample.BuildVersion, sample.AnnotateGraphs = extractFleetStatusMeta(ranks)
+	sample.SGLangMetrics = extractFleetSGLangMetrics(ranks)
 	if len(tl.CollectiveByKernel) > 0 {
 		sample.CollectiveByKernel = make(map[string]int, len(tl.CollectiveByKernel))
 		for k, v := range tl.CollectiveByKernel {
@@ -406,6 +409,29 @@ func extractFleetStatusMeta(ranks []Rank) (buildVersion string, annotateGraphs b
 		return buildVersion, annotateGraphs
 	}
 	return "", false
+}
+
+func extractFleetSGLangMetrics(ranks []Rank) *SGLangMetrics {
+	for _, r := range ranks {
+		if r.Capture == nil || len(r.Capture.Files) == 0 {
+			continue
+		}
+		if raw, ok := r.Capture.Files["sglang-metrics.json"]; ok && len(raw) > 0 {
+			var m SGLangMetrics
+			if json.Unmarshal(raw, &m) == nil && !m.Empty() {
+				return &m
+			}
+		}
+		if raw, ok := r.Capture.Files["sglang-run.json"]; ok && len(raw) > 0 {
+			var env struct {
+				SGLangMetrics *SGLangMetrics `json:"sglang_metrics"`
+			}
+			if json.Unmarshal(raw, &env) == nil && !env.SGLangMetrics.Empty() {
+				return env.SGLangMetrics
+			}
+		}
+	}
+	return nil
 }
 
 func applyStepMetrics(sample *FleetSample, ranks []Rank, stepReport *RankStepReport) {
