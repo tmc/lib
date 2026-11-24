@@ -155,3 +155,70 @@ func TestObserveCaptureSessionPMSamplingAndOverview(t *testing.T) {
 		t.Fatalf("overviewTimeline.PMSampling = %+v, want SM active mean 80.0", tl.PMSampling)
 	}
 }
+
+func TestObserveCaptureSessionPMSamplingPartialFallbackAndDegraded(t *testing.T) {
+	// Case 1: Single-GPU host (e.g. GB10) drops unsupported NVLink metrics and
+	// collects SM active + tensor pipe cleanly.
+	dir := t.TempDir()
+	pid := 5151
+	journalPath := filepath.Join(dir, "capture.journal")
+	appendRecords(t, journalPath, moduleSessionID(t), uint64(pid), 1, []wire.Record{
+		{Kind: wire.KindBootstrap, Timestamp: 100, Payload: []byte(`{"kind":"bootstrap","state":"bootstrapped"}`)},
+		{Kind: wire.KindCapability, Timestamp: 101, Payload: []byte(`{"kind":"capability","activity":true,"clocks_unified":true,"pm_sampling":"requested","pm_sampling_interval_us":1000}`)},
+		{Kind: wire.KindActivity, Timestamp: 1000, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"bf16_gemm","valid":true,"start":1000,"end":3000,"device":0,"stream":7,"correlation":1}`)},
+		{Kind: wire.KindPMSample, Timestamp: 1000, Payload: []byte(`{"kind":"pmsample","device":0,"start":1000,"end":2000,"metrics":{"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":42.5,"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed":35.0}}`)},
+		{Kind: wire.KindPMSample, Timestamp: 3100, Payload: []byte(`{"kind":"pmsampling","requested":true,"active":true,"interval_us":1000,"samples":1,"written":1,"dropped":0,"overflows":0,"decode_calls":1,"decode_nanos":50000,"collection_nanos":2000000,"metrics":["sm__cycles_active.avg.pct_of_peak_sustained_elapsed","sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed"],"error":""}`)},
+		{Kind: wire.KindFinalized, Timestamp: 3200, Payload: []byte(`{"state":"collected","trigger":"exit","activity":1,"dropped":0}`)},
+	})
+
+	_, _, metrics, activities, _, _, err := observeJournal(journalPath, moduleSession, pid, 0)
+	if err != nil {
+		t.Fatalf("observeJournal (partial fallback): %v", err)
+	}
+	sum := summarizeCapturePMSampling(metrics.pmSamples, activities, metrics.pmSampling)
+	if sum == nil {
+		t.Fatal("summarizeCapturePMSampling = nil, want non-nil")
+	}
+	if sum.Samples != 1 || sum.AlignedSamples != 1 {
+		t.Fatalf("Samples/AlignedSamples = %d/%d, want 1/1", sum.Samples, sum.AlignedSamples)
+	}
+	if sum.SMActivePct == nil || math.Abs(sum.SMActivePct.Mean-42.5) > 1e-6 {
+		t.Fatalf("SMActivePct = %+v, want mean 42.5", sum.SMActivePct)
+	}
+	if sum.TensorPipePct == nil || math.Abs(sum.TensorPipePct.Mean-35.0) > 1e-6 {
+		t.Fatalf("TensorPipePct = %+v, want mean 35.0", sum.TensorPipePct)
+	}
+	if sum.NVLinkThroughputGBps != nil {
+		t.Fatalf("NVLinkThroughputGBps = %v, want nil on single-GPU host", *sum.NVLinkThroughputGBps)
+	}
+	if sum.Overhead == nil || !sum.Overhead.Active || sum.Overhead.Error != "" {
+		t.Fatalf("Overhead = %+v, want active=true and empty error", sum.Overhead)
+	}
+
+	// Case 2: Unsupported metrics or busy PM hardware degrades gracefully with
+	// active=false and an error string while preserving collected kernel activity.
+	dir2 := t.TempDir()
+	journalPath2 := filepath.Join(dir2, "capture.journal")
+	appendRecords(t, journalPath2, moduleSessionID(t), uint64(pid+1), 1, []wire.Record{
+		{Kind: wire.KindBootstrap, Timestamp: 100, Payload: []byte(`{"kind":"bootstrap","state":"bootstrapped"}`)},
+		{Kind: wire.KindCapability, Timestamp: 101, Payload: []byte(`{"kind":"capability","activity":true,"clocks_unified":true,"pm_sampling":"requested","pm_sampling_interval_us":1000}`)},
+		{Kind: wire.KindActivity, Timestamp: 1000, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"bf16_gemm","valid":true,"start":1000,"end":3000,"device":0,"stream":7,"correlation":1}`)},
+		{Kind: wire.KindPMSample, Timestamp: 3100, Payload: []byte(`{"kind":"pmsampling","requested":true,"active":false,"interval_us":1000,"samples":0,"written":0,"dropped":0,"overflows":0,"decode_calls":0,"decode_nanos":0,"collection_nanos":0,"metrics":[],"error":"cuptiProfilerHostConfigAddMetrics failed (1)"}`)},
+		{Kind: wire.KindFinalized, Timestamp: 3200, Payload: []byte(`{"state":"collected","trigger":"exit","activity":1,"dropped":0}`)},
+	})
+
+	_, _, metrics2, activities2, _, _, err := observeJournal(journalPath2, moduleSession, pid+1, 0)
+	if err != nil {
+		t.Fatalf("observeJournal (degraded): %v", err)
+	}
+	sum2 := summarizeCapturePMSampling(metrics2.pmSamples, activities2, metrics2.pmSampling)
+	if sum2 == nil || sum2.Overhead == nil {
+		t.Fatalf("summarizeCapturePMSampling (degraded) = %+v, want overhead record", sum2)
+	}
+	if sum2.Overhead.Requested != true || sum2.Overhead.Active != false || sum2.Overhead.Error == "" {
+		t.Fatalf("degraded Overhead = %+v, want requested=true active=false non-empty error", sum2.Overhead)
+	}
+	if sum2.Samples != 0 {
+		t.Fatalf("degraded Samples = %d, want 0", sum2.Samples)
+	}
+}

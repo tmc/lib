@@ -6968,7 +6968,9 @@ static struct {
 static int pmsampling_requested;
 static int pmsampling_attempted;
 static int pmsampling_running;
-static int pmsampling_thread_started;
+static int pmsampling_was_active;
+static _Atomic int pmsampling_thread_started;
+static int pmsampling_atexit_registered;
 static uint32_t pmsampling_cupti_version;
 static uint64_t pmsampling_interval_us = PMSAMPLE_DEFAULT_INTERVAL_US;
 static char pmsampling_metric_names[PMSAMPLE_MAX_METRICS][PMSAMPLE_METRIC_NAME_MAX];
@@ -6979,6 +6981,7 @@ static const char *pmsampling_active_ptrs[PMSAMPLE_MAX_METRICS];
 static size_t pmsampling_active_count;
 static void *pmsampling_host_obj;
 static void *pmsampling_obj;
+static uint8_t *pmsampling_avail_img;
 static uint8_t *pmsampling_config_img;
 static size_t pmsampling_config_size;
 static uint8_t *pmsampling_counter_data;
@@ -7083,7 +7086,7 @@ static uint64_t pmsampling_align_ts(uint64_t raw_ts) {
 	return raw_ts + (uint64_t)pmsampling_clock_offset_ns;
 }
 
-static void pmsampling_drain_locked(void) {
+static void pmsampling_drain_locked(int reinit_after) {
 	if (!pmsampling_running || pmsampling_obj == NULL || pmsampling_host_obj == NULL || pmsampling_counter_data == NULL) {
 		return;
 	}
@@ -7175,13 +7178,15 @@ static void pmsampling_drain_locked(void) {
 				atomic_fetch_add(&pmsampling_dropped_samples, 1);
 			}
 		}
-		pm_counter_data_init_params reinit;
-		memset(&reinit, 0, sizeof(reinit));
-		reinit.structSize = offsetof(pm_counter_data_init_params, pCounterData) + sizeof(reinit.pCounterData);
-		reinit.pPmSamplingObject = pmsampling_obj;
-		reinit.counterDataSize = pmsampling_counter_data_size;
-		reinit.pCounterData = pmsampling_counter_data;
-		(void)pm_api.counter_data_init(&reinit);
+		if (reinit_after || dec.decodeStopReason == 1) {
+			pm_counter_data_init_params reinit;
+			memset(&reinit, 0, sizeof(reinit));
+			reinit.structSize = offsetof(pm_counter_data_init_params, pCounterData) + sizeof(reinit.pCounterData);
+			reinit.pPmSamplingObject = pmsampling_obj;
+			reinit.counterDataSize = pmsampling_counter_data_size;
+			reinit.pCounterData = pmsampling_counter_data;
+			(void)pm_api.counter_data_init(&reinit);
+		}
 		/* DecodeStopReason: 1 = COUNTER_DATA_FULL, 2 = END_OF_RECORDS */
 		if (dec.decodeStopReason != 1) break;
 	}
@@ -7196,10 +7201,39 @@ static void *pmsampling_worker_main(void *arg) {
 		nanosleep(&ts, NULL);
 		if (atomic_load(&pmsampling_stop) || atomic_load(&shutdown_started)) break;
 		pthread_mutex_lock(&pmsampling_mu);
-		pmsampling_drain_locked();
+		pmsampling_drain_locked(1);
 		pthread_mutex_unlock(&pmsampling_mu);
 	}
 	return NULL;
+}
+
+static void pmsampling_host_deinit_locked(void) {
+	if (pmsampling_host_obj != NULL && pm_api.host_deinit != NULL) {
+		pm_host_deinit_params deinit;
+		memset(&deinit, 0, sizeof(deinit));
+		deinit.structSize = offsetof(pm_host_deinit_params, pHostObject) + sizeof(deinit.pHostObject);
+		deinit.pHostObject = pmsampling_host_obj;
+		(void)pm_api.host_deinit(&deinit);
+		pmsampling_host_obj = NULL;
+	}
+}
+
+static CUptiResult pmsampling_host_init_locked(const char *chip_name) {
+	pmsampling_host_deinit_locked();
+	pm_host_init_params hinit;
+	memset(&hinit, 0, sizeof(hinit));
+	hinit.structSize = pmsampling_cupti_version >= 130200
+		? (offsetof(pm_host_init_params, pSinglePassMetricSetName) + sizeof(hinit.pSinglePassMetricSetName))
+		: (offsetof(pm_host_init_params, pHostObject) + sizeof(hinit.pHostObject));
+	hinit.profilerType = 1; /* CUPTI_PROFILER_TYPE_PM_SAMPLING */
+	hinit.pChipName = chip_name;
+	hinit.pCounterAvailabilityImage = pmsampling_avail_img;
+	CUptiResult r = pm_api.host_init(&hinit);
+	if (r != CUPTI_SUCCESS || hinit.pHostObject == NULL) {
+		return r != CUPTI_SUCCESS ? r : CUPTI_ERROR_UNKNOWN;
+	}
+	pmsampling_host_obj = hinit.pHostObject;
+	return CUPTI_SUCCESS;
 }
 
 static void pmsampling_cleanup_locked(void) {
@@ -7211,14 +7245,9 @@ static void pmsampling_cleanup_locked(void) {
 		(void)pm_api.disable(&dis);
 		pmsampling_obj = NULL;
 	}
-	if (pmsampling_host_obj != NULL && pm_api.host_deinit != NULL) {
-		pm_host_deinit_params deinit;
-		memset(&deinit, 0, sizeof(deinit));
-		deinit.structSize = offsetof(pm_host_deinit_params, pHostObject) + sizeof(deinit.pHostObject);
-		deinit.pHostObject = pmsampling_host_obj;
-		(void)pm_api.host_deinit(&deinit);
-		pmsampling_host_obj = NULL;
-	}
+	pmsampling_host_deinit_locked();
+	free(pmsampling_avail_img);
+	pmsampling_avail_img = NULL;
 	free(pmsampling_counter_data);
 	pmsampling_counter_data = NULL;
 	pmsampling_counter_data_size = 0;
@@ -7226,6 +7255,8 @@ static void pmsampling_cleanup_locked(void) {
 	pmsampling_config_img = NULL;
 	pmsampling_config_size = 0;
 }
+
+static void pmsampling_atexit(void);
 
 static void pmsampling_try_begin(void) {
 	if (!pmsampling_requested) return;
@@ -7278,26 +7309,27 @@ static void pmsampling_try_begin(void) {
 			}
 		}
 	}
-	pm_host_init_params hinit;
-	memset(&hinit, 0, sizeof(hinit));
-	hinit.structSize = pmsampling_cupti_version >= 130200
-		? (offsetof(pm_host_init_params, pSinglePassMetricSetName) + sizeof(hinit.pSinglePassMetricSetName))
-		: (offsetof(pm_host_init_params, pHostObject) + sizeof(hinit.pHostObject));
-	hinit.profilerType = 1; /* CUPTI_PROFILER_TYPE_PM_SAMPLING */
-	hinit.pChipName = chip.pChipName;
-	hinit.pCounterAvailabilityImage = avail_img;
-	r = pm_api.host_init(&hinit);
-	free(avail_img);
-	if (r != CUPTI_SUCCESS || hinit.pHostObject == NULL) {
+	/* Keep avail_img alive for the full lifetime of pmsampling_host_obj:
+	   cuptiProfilerHostInitialize retains the pCounterAvailabilityImage
+	   pointer rather than copying it, so freeing it early causes a
+	   use-after-free SIGSEGV inside libnvperf_host.so during
+	   cuptiProfilerHostConfigAddMetrics. Freed in pmsampling_cleanup_locked
+	   after cuptiProfilerHostDeinitialize. */
+	pmsampling_avail_img = avail_img;
+	r = pmsampling_host_init_locked(chip.pChipName);
+	if (r != CUPTI_SUCCESS) {
+		free(pmsampling_avail_img);
+		pmsampling_avail_img = NULL;
 		pmsampling_set_error("cuptiProfilerHostInitialize", r);
 		pthread_mutex_unlock(&pmsampling_mu);
 		return;
 	}
-	pmsampling_host_obj = hinit.pHostObject;
 
 	/* Try adding all requested metrics at once; if one metric (e.g. NVLink on
-	   a single-GPU host) is unsupported, fall back to adding them individually
-	   so the remaining metrics still collect cleanly. */
+	   a single-GPU host) is unsupported, re-initialize a clean host object
+	   (a failed cuptiProfilerHostConfigAddMetrics can leave pHostObject
+	   unusable for subsequent calls) and probe metrics individually so the
+	   supported subset still collects cleanly. */
 	pmsampling_active_count = 0;
 	pm_host_add_metrics_params add;
 	memset(&add, 0, sizeof(add));
@@ -7308,12 +7340,14 @@ static void pmsampling_try_begin(void) {
 	r = pm_api.host_add_metrics(&add);
 	if (r == CUPTI_SUCCESS) {
 		for (size_t i = 0; i < pmsampling_metric_count; i++) {
-			snprintf(pmsampling_active_names[i], sizeof(pmsampling_active_names[0]), "%s", pmsampling_metric_names[i]);
+			memcpy(pmsampling_active_names[i], pmsampling_metric_names[i], sizeof(pmsampling_active_names[0]));
+			pmsampling_active_names[i][sizeof(pmsampling_active_names[0]) - 1] = '\0';
 			pmsampling_active_ptrs[i] = pmsampling_active_names[i];
 		}
 		pmsampling_active_count = pmsampling_metric_count;
 	} else {
 		for (size_t i = 0; i < pmsampling_metric_count; i++) {
+			if (pmsampling_host_init_locked(chip.pChipName) != CUPTI_SUCCESS) break;
 			const char *one[1] = { pmsampling_metric_names[i] };
 			memset(&add, 0, sizeof(add));
 			add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
@@ -7321,9 +7355,27 @@ static void pmsampling_try_begin(void) {
 			add.ppMetricNames = one;
 			add.numMetrics = 1;
 			if (pm_api.host_add_metrics(&add) == CUPTI_SUCCESS) {
-				snprintf(pmsampling_active_names[pmsampling_active_count], sizeof(pmsampling_active_names[0]), "%s", pmsampling_metric_names[i]);
+				memcpy(pmsampling_active_names[pmsampling_active_count], pmsampling_metric_names[i], sizeof(pmsampling_active_names[0]));
+				pmsampling_active_names[pmsampling_active_count][sizeof(pmsampling_active_names[0]) - 1] = '\0';
 				pmsampling_active_ptrs[pmsampling_active_count] = pmsampling_active_names[pmsampling_active_count];
 				pmsampling_active_count++;
+			}
+		}
+		if (pmsampling_active_count > 0) {
+			CUptiResult hr = pmsampling_host_init_locked(chip.pChipName);
+			if (hr != CUPTI_SUCCESS) {
+				pmsampling_active_count = 0;
+				r = hr;
+			} else {
+				memset(&add, 0, sizeof(add));
+				add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
+				add.pHostObject = pmsampling_host_obj;
+				add.ppMetricNames = pmsampling_active_ptrs;
+				add.numMetrics = pmsampling_active_count;
+				r = pm_api.host_add_metrics(&add);
+				if (r != CUPTI_SUCCESS) {
+					pmsampling_active_count = 0;
+				}
 			}
 		}
 	}
@@ -7470,9 +7522,20 @@ static void pmsampling_try_begin(void) {
 	}
 	pmsampling_start_ns = now_ns();
 	pmsampling_running = 1;
+	pmsampling_was_active = 1;
 	atomic_store(&pmsampling_stop, 0);
 	if (pthread_create(&pmsampling_thread, NULL, pmsampling_worker_main, NULL) == 0) {
-		pmsampling_thread_started = 1;
+		atomic_store(&pmsampling_thread_started, 1);
+	}
+	/* Register an atexit handler AFTER libnvperf_host.so, libnvperf_target.so,
+	   libcupti.so, and libcudart.so have all been initialized. Because atexit
+	   is LIFO, pmsampling_atexit runs BEFORE those libraries' static
+	   destructors tear down their global state, preventing the background
+	   decode thread and cuptiPmSamplingDisable from racing with library
+	   teardown and corrupting the heap on exit. */
+	if (!pmsampling_atexit_registered) {
+		pmsampling_atexit_registered = 1;
+		(void)atexit(pmsampling_atexit);
 	}
 	pthread_mutex_unlock(&pmsampling_mu);
 }
@@ -7516,16 +7579,14 @@ static void pmsampling_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cb
 }
 
 static void stop_pmsampling_worker(void) {
-	if (!pmsampling_thread_started) return;
+	if (!atomic_exchange(&pmsampling_thread_started, 0)) return;
 	atomic_store(&pmsampling_stop, 1);
 	if (pthread_join(pmsampling_thread, NULL) != 0) atomic_store(&producer_failed, 1);
-	pmsampling_thread_started = 0;
 }
 
-static void flush_pmsampling(void) {
-	if (!pmsampling_requested) return;
+static void pmsampling_stop_and_drain_once(void) {
+	stop_pmsampling_worker();
 	pthread_mutex_lock(&pmsampling_mu);
-	int was_active = pmsampling_running;
 	if (pmsampling_running && pmsampling_obj != NULL) {
 		if (pm_api.stop != NULL) {
 			pm_stop_params sp;
@@ -7537,10 +7598,23 @@ static void flush_pmsampling(void) {
 		}
 		uint64_t end_ns = now_ns();
 		if (end_ns > pmsampling_start_ns) pmsampling_collection_nanos = end_ns - pmsampling_start_ns;
-		pmsampling_drain_locked();
+		pmsampling_drain_locked(0);
 		pmsampling_running = 0;
 		pmsampling_cleanup_locked();
 	}
+	pthread_mutex_unlock(&pmsampling_mu);
+}
+
+static void pmsampling_atexit(void) {
+	if (!pmsampling_requested) return;
+	pmsampling_stop_and_drain_once();
+}
+
+static void flush_pmsampling(void) {
+	if (!pmsampling_requested) return;
+	pmsampling_stop_and_drain_once();
+	pthread_mutex_lock(&pmsampling_mu);
+	int was_active = pmsampling_was_active;
 	char metrics_json[1024];
 	int mpos = snprintf(metrics_json, sizeof(metrics_json), "[");
 	for (size_t i = 0; i < pmsampling_active_count && mpos > 0 && (size_t)mpos < sizeof(metrics_json) - 4; i++) {
