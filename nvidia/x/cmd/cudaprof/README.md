@@ -14,7 +14,7 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `compare-nsys`, `fleet`, `processes`, `launches`, `graphs`, `overhead`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `compare-nsys`, `fleet`, `whatif`, `processes`, `launches`, `graphs`, `overhead`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
@@ -1709,3 +1709,23 @@ advice window or warmup filter does not restrict those counts. To inspect
 specific steps, list their exact NVTX scopes in the coverage input. Keep the
 whole-capture worker report when investigating whether a missing worker
 explains a gap in the selected steps.
+
+## What-If Counterfactuals
+
+`cudaprof whatif` builds a cross-rank happens-before DAG across ranks through
+matched collective barriers, feeds per-arrival host straggler cause attribution
+(`eager-launch`, `python-gc`, `ipc-wait`, `python-scheduler`, `os-sched-wait`,
+`sync-api`, `nvtx-range`, `unattributed`) into pre-collective host edges, and
+replays counterfactual scenarios:
+
+```sh
+cudaprof whatif -rank-pattern 'TP\d+' -remove-cause eager-launch tp.pprof
+cudaprof whatif -rank-pattern 'TP\d+' -remove-cause python-gc -cause-rank TP2 -speedup fa4_attention=30 tp.pprof
+cudaprof whatif -zero-skew -remove-launch-gaps 50us -json rank0.pprof rank1.pprof
+```
+
+Output reports honest `[min, max]` bounds for predicted span, speedup, and
+throughput gain rather than a single point estimate: the optimistic bound
+assumes full critical-path compression, while the conservative bound derates
+savings for residual overlap, dispatch overhead, memory-bandwidth contention,
+and SM clock interference.

@@ -486,9 +486,27 @@ func eagerLaunchIntervals(launches []hostTaggedSpan, winStart, winEnd int64) ([]
 }
 
 type arrivalAttribution struct {
-	lagNanos  int64
-	byCause   map[HostStragglerCauseKind]int64
-	nameNanos map[HostStragglerCauseKind]map[string]int64
+	lagNanos         int64
+	byCause          map[HostStragglerCauseKind]int64
+	byCauseIntervals map[HostStragglerCauseKind][]signedInterval
+	nameNanos        map[HostStragglerCauseKind]map[string]int64
+}
+
+func intersectSigned(a, b []signedInterval) []signedInterval {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	var out []signedInterval
+	for _, x := range a {
+		for _, y := range b {
+			lo := max(x.start, y.start)
+			hi := min(x.end, y.end)
+			if hi > lo {
+				out = append(out, signedInterval{start: lo, end: hi})
+			}
+		}
+	}
+	return unionSigned(out)
 }
 
 func attributeLateArrival(act rankHostActivity, winStart, winEnd int64, runqueueBudget *int64) (arrivalAttribution, bool) {
@@ -496,9 +514,10 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64, runqueue
 		return arrivalAttribution{}, false
 	}
 	attr := arrivalAttribution{
-		lagNanos:  winEnd - winStart,
-		byCause:   make(map[HostStragglerCauseKind]int64),
-		nameNanos: make(map[HostStragglerCauseKind]map[string]int64),
+		lagNanos:         winEnd - winStart,
+		byCause:          make(map[HostStragglerCauseKind]int64),
+		byCauseIntervals: make(map[HostStragglerCauseKind][]signedInterval),
+		nameNanos:        make(map[HostStragglerCauseKind]map[string]int64),
 	}
 	addName := func(kind HostStragglerCauseKind, name string, ns int64) {
 		if name == "" || ns <= 0 {
@@ -538,6 +557,7 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64, runqueue
 	}
 	if syncNs := overlapIntervals(remaining, syncUnion); syncNs > 0 {
 		attr.byCause[HostStragglerSyncAPI] = syncNs
+		attr.byCauseIntervals[HostStragglerSyncAPI] = append(attr.byCauseIntervals[HostStragglerSyncAPI], intersectSigned(remaining, syncUnion)...)
 		remaining = subtractSigned(remaining, syncUnion)
 	}
 
@@ -546,6 +566,7 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64, runqueue
 		eagerUnion, eagerNames := eagerLaunchIntervals(act.eagerLaunch, winStart, winEnd)
 		if eagerNs := overlapIntervals(remaining, eagerUnion); eagerNs > 0 {
 			attr.byCause[HostStragglerEagerLaunch] = eagerNs
+			attr.byCauseIntervals[HostStragglerEagerLaunch] = append(attr.byCauseIntervals[HostStragglerEagerLaunch], intersectSigned(remaining, eagerUnion)...)
 			for name, ns := range eagerNames {
 				addName(HostStragglerEagerLaunch, name, ns)
 			}
@@ -586,6 +607,7 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64, runqueue
 				if ov > 0 {
 					kind := classifyNVTXCause(rg.name)
 					attr.byCause[kind] += ov
+					attr.byCauseIntervals[kind] = append(attr.byCauseIntervals[kind], intersectSigned(remaining, iv)...)
 					addName(kind, rg.name, ov)
 					remaining = subtractSigned(remaining, iv)
 				}
@@ -604,11 +626,13 @@ func attributeLateArrival(act rankHostActivity, winStart, winEnd int64, runqueue
 				osWaitNs := min(unattrNs, *runqueueBudget)
 				*runqueueBudget -= osWaitNs
 				attr.byCause[HostStragglerOSSchedWait] += osWaitNs
+				attr.byCauseIntervals[HostStragglerOSSchedWait] = append(attr.byCauseIntervals[HostStragglerOSSchedWait], unattr...)
 				addName(HostStragglerOSSchedWait, "runqueue-wait", osWaitNs)
 				unattrNs -= osWaitNs
 			}
 			if unattrNs > 0 {
 				attr.byCause[HostStragglerUnattributed] += unattrNs
+				attr.byCauseIntervals[HostStragglerUnattributed] = append(attr.byCauseIntervals[HostStragglerUnattributed], unattr...)
 			}
 		}
 	}
