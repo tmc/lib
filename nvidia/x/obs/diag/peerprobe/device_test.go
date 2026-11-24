@@ -124,18 +124,35 @@ type gpu struct {
 	log    driver.DevicePtr
 	undo   []func() error // run in reverse with ctx current
 	peers  []func() error // peer access this side enabled, run with ctx current before any side closes
+
+	setCurrent func() error // makes ctx current; nil means ctx.SetCurrent
+}
+
+// makeCurrent makes g's context current on the calling thread.
+func (g *gpu) makeCurrent() error {
+	if g.setCurrent != nil {
+		return g.setCurrent()
+	}
+	return g.ctx.SetCurrent()
 }
 
 // disablePeers disables the peer access g enabled. It runs on both sides
 // before either closes: disabling access to a peer's context after that
 // context was released acts on a context that may be destroyed.
+//
+// The disable calls act on the current context, so if g's context cannot
+// be made current they are not run; the error is returned and the other
+// side still tears down.
 func (g *gpu) disablePeers() error {
 	if len(g.peers) == 0 {
 		return nil
 	}
 	var errs []error
 	if g.ctx != 0 {
-		errs = append(errs, g.ctx.SetCurrent())
+		if err := g.makeCurrent(); err != nil {
+			g.peers = nil
+			return fmt.Errorf("select context to disable peer access: %w", err)
+		}
 	}
 	for i := len(g.peers) - 1; i >= 0; i-- {
 		errs = append(errs, g.peers[i]())
@@ -164,7 +181,7 @@ func teardown(gs ...*gpu) error {
 func (g *gpu) close() error {
 	var errs []error
 	if g.ctx != 0 {
-		errs = append(errs, g.ctx.SetCurrent())
+		errs = append(errs, g.makeCurrent())
 	}
 	for i := len(g.undo) - 1; i >= 0; i-- {
 		errs = append(errs, g.undo[i]())
