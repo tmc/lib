@@ -270,18 +270,15 @@ __device__ SERVE_MEGA_NOINLINE void serve_mega_record_stop(unsigned int* abort_c
 // MEGA_ABORT_DEADLINE. After a stop the ready counter is mid-epoch and the
 // host must reset it before the next launch.
 //
-// The abort word is in mapped host memory, so every read of it is slow.
-// Thread 0 reads it once right after arriving, where the read overlaps the
-// wait, and while waiting checks it on every 64th poll only, so a stop is
-// noticed up to 64 polls late. The deadline, which costs only a read of
-// %globaltimer, is checked on every poll, so no CTA waits forever for a
-// peer that never arrives. Checking it only with the abort word let a
-// budget shorter than 64 polls go unnoticed: %globaltimer advances in
-// steps of about a microsecond, so a first-poll check alone did not
-// fire either. Each CTA stores the number of the barrier it
-// reaches into its arrival word without first reading the abort word; a CTA
-// that reaches the stop barrier after the stop is recorded as arrived. The
-// stop record is written out of line.
+// The abort word is in mapped host memory, so every read or write of it is
+// slow. On the uncontended fast path, CTAs other than CTA 0 neither read
+// nor write mapped host memory; CTA 0 writes its arrival count every 8
+// barriers (starting at barrier 1) as a heartbeat and polls the abort word
+// once every 8 barriers. While spinning on a barrier, every waiting CTA
+// checks %globaltimer against sync_budget_ns on every poll and checks the
+// abort word every 64th poll; on either stop condition it writes its
+// arrival count into MEGA_ABORT_CTA0 + blockIdx.x before returning, and
+// the first CTA to time out records the stop out of line.
 __device__ __forceinline__ bool serve_mega_grid_sync(
     unsigned long long* ready_epoch,
     unsigned int* abort_code,
@@ -306,10 +303,14 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
         if (threadIdx.x == 0u) {
             const unsigned int bar = s_stop[1] + 1u;
             s_stop[1] = bar;
-            vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
+            if (blockIdx.x == 0u && (bar & 7u) == 1u) {
+                vabort[MEGA_ABORT_CTA0] = bar;
+            }
             __threadfence();
             unsigned long long prev = atomicAdd(ready_epoch, 1ULL);
-            held = *vabort;
+            if (blockIdx.x == 0u && (bar & 7u) == 0u) {
+                held = *vabort;
+            }
             unsigned int cur_epoch = (unsigned int)(prev >> 32);
             unsigned int next_epoch = cur_epoch + 1u;
             unsigned int count = (unsigned int)(prev & 0xffffffffULL) + 1u;
@@ -322,9 +323,11 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
                 const unsigned long long t_wait0 = mega_globaltimer();
                 for (unsigned int spins = 1u; (unsigned int)(*vready >> 32) == cur_epoch; ++spins) {
                     if ((spins & 63u) == 0u && (stop = *vabort) != 0u) {
+                        vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
                         break;
                     }
                     if (mega_globaltimer() - t_wait0 > sync_budget_ns) {
+                        vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
                         serve_mega_record_stop(abort_code, ready_epoch, stage_slot, bar, cur_epoch);
                         stop = *vabort;
                         break;
@@ -334,9 +337,15 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
                 __threadfence();
             }
         }
+    } else if (threadIdx.x == 0u) {
+        const unsigned int bar = s_stop[1] + 1u;
+        s_stop[1] = bar;
+        if ((bar & 7u) == 0u) {
+            held = *vabort;
+        }
     }
     if (threadIdx.x == 0u) {
-        s_stop[0] = synced ? (stop != 0u ? stop : held) : *vabort;
+        s_stop[0] = stop != 0u ? stop : held;
     }
     __syncthreads();
     if (do_prof) {
@@ -724,52 +733,115 @@ __device__ __forceinline__ void serve_mega_run_layers(
                 const float* q_head = qkv_buf + (long long)r * qkv_dim + qh * head_dim;
                 long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim;
 
-                float q_reg[4];
-                float acc_reg[4];
-                #pragma unroll
-                for (int k = 0; k < 4; ++k) {
-                    int d = lane + k * MEGA_WARP;
-                    q_reg[k] = (d < head_dim) ? (q_head[d] * attn_scale) : 0.0f;
-                    acc_reg[k] = 0.0f;
-                }
+                const bool kv_vec8 = ((head_dim & 7) == 0) && head_dim > 0 && head_dim <= 128 &&
+                    mega_aligned16(k_cache) && mega_aligned16(v_cache);
                 float m_w = -3.402823466e+38f;
                 float l_w = 0.0f;
 
-                for (int t = wid; t <= p; t += warps_per_cta) {
-                    const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
-                    const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
-                    float dot = 0.0f;
-                    #pragma unroll
-                    for (int k = 0; k < 4; ++k) {
-                        int d = lane + k * MEGA_WARP;
-                        if (d < head_dim) {
-                            dot += q_reg[k] * mega_bf(kt[d]);
+                if (kv_vec8) {
+                    const int vec8 = head_dim >> 3;
+                    float q_reg[8];
+                    float acc_reg[8];
+                    if (lane < vec8) {
+                        const int d0 = lane << 3;
+                        #pragma unroll
+                        for (int j = 0; j < 8; ++j) {
+                            q_reg[j] = q_head[d0 + j] * attn_scale;
+                            acc_reg[j] = 0.0f;
                         }
                     }
-                    dot = mega_warp_sum(dot);
-                    float mn = fmaxf(m_w, dot);
-                    float c_scale = __expf(m_w - mn);
-                    float e_val = __expf(dot - mn);
-                    l_w = l_w * c_scale + e_val;
-                    m_w = mn;
-                    #pragma unroll
-                    for (int k = 0; k < 4; ++k) {
-                        int d = lane + k * MEGA_WARP;
-                        if (d < head_dim) {
-                            acc_reg[k] = acc_reg[k] * c_scale + e_val * mega_bf(vt[d]);
-                        }
-                    }
-                }
 
-                if (lane == 0) {
-                    s_m[wid] = m_w;
-                    s_l[wid] = l_w;
-                }
-                #pragma unroll
-                for (int k = 0; k < 4; ++k) {
-                    int d = lane + k * MEGA_WARP;
-                    if (d < head_dim) {
-                        s_acc[wid][d] = acc_reg[k];
+                    for (int t = wid; t <= p; t += warps_per_cta) {
+                        const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
+                        const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        float dot = 0.0f;
+                        if (lane < vec8) {
+                            uint4 ku = reinterpret_cast<const uint4*>(kt)[lane];
+                            dot += q_reg[0] * mega_bf_lo(ku.x);
+                            dot += q_reg[1] * mega_bf_hi(ku.x);
+                            dot += q_reg[2] * mega_bf_lo(ku.y);
+                            dot += q_reg[3] * mega_bf_hi(ku.y);
+                            dot += q_reg[4] * mega_bf_lo(ku.z);
+                            dot += q_reg[5] * mega_bf_hi(ku.z);
+                            dot += q_reg[6] * mega_bf_lo(ku.w);
+                            dot += q_reg[7] * mega_bf_hi(ku.w);
+                        }
+                        dot = mega_warp_sum(dot);
+                        float mn = fmaxf(m_w, dot);
+                        float c_scale = __expf(m_w - mn);
+                        float e_val = __expf(dot - mn);
+                        l_w = l_w * c_scale + e_val;
+                        m_w = mn;
+                        if (lane < vec8) {
+                            uint4 vu = reinterpret_cast<const uint4*>(vt)[lane];
+                            acc_reg[0] = acc_reg[0] * c_scale + e_val * mega_bf_lo(vu.x);
+                            acc_reg[1] = acc_reg[1] * c_scale + e_val * mega_bf_hi(vu.x);
+                            acc_reg[2] = acc_reg[2] * c_scale + e_val * mega_bf_lo(vu.y);
+                            acc_reg[3] = acc_reg[3] * c_scale + e_val * mega_bf_hi(vu.y);
+                            acc_reg[4] = acc_reg[4] * c_scale + e_val * mega_bf_lo(vu.z);
+                            acc_reg[5] = acc_reg[5] * c_scale + e_val * mega_bf_hi(vu.z);
+                            acc_reg[6] = acc_reg[6] * c_scale + e_val * mega_bf_lo(vu.w);
+                            acc_reg[7] = acc_reg[7] * c_scale + e_val * mega_bf_hi(vu.w);
+                        }
+                    }
+
+                    if (lane == 0) {
+                        s_m[wid] = m_w;
+                        s_l[wid] = l_w;
+                    }
+                    if (lane < vec8) {
+                        const int d0 = lane << 3;
+                        #pragma unroll
+                        for (int j = 0; j < 8; ++j) {
+                            s_acc[wid][d0 + j] = acc_reg[j];
+                        }
+                    }
+                } else {
+                    float q_reg[4];
+                    float acc_reg[4];
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        int d = lane + k * MEGA_WARP;
+                        q_reg[k] = (d < head_dim) ? (q_head[d] * attn_scale) : 0.0f;
+                        acc_reg[k] = 0.0f;
+                    }
+
+                    for (int t = wid; t <= p; t += warps_per_cta) {
+                        const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
+                        const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        float dot = 0.0f;
+                        #pragma unroll
+                        for (int k = 0; k < 4; ++k) {
+                            int d = lane + k * MEGA_WARP;
+                            if (d < head_dim) {
+                                dot += q_reg[k] * mega_bf(kt[d]);
+                            }
+                        }
+                        dot = mega_warp_sum(dot);
+                        float mn = fmaxf(m_w, dot);
+                        float c_scale = __expf(m_w - mn);
+                        float e_val = __expf(dot - mn);
+                        l_w = l_w * c_scale + e_val;
+                        m_w = mn;
+                        #pragma unroll
+                        for (int k = 0; k < 4; ++k) {
+                            int d = lane + k * MEGA_WARP;
+                            if (d < head_dim) {
+                                acc_reg[k] = acc_reg[k] * c_scale + e_val * mega_bf(vt[d]);
+                            }
+                        }
+                    }
+
+                    if (lane == 0) {
+                        s_m[wid] = m_w;
+                        s_l[wid] = l_w;
+                    }
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        int d = lane + k * MEGA_WARP;
+                        if (d < head_dim) {
+                            s_acc[wid][d] = acc_reg[k];
+                        }
                     }
                 }
                 __syncthreads();

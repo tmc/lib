@@ -1359,25 +1359,15 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	R := s.maxRows
 	s.stepSeq++
 	stepNum := s.stepSeq
-	stepLabel := fmt.Sprintf("step_%d", stepNum)
-	phase := "decode"
-	if sh.tiles || len(rows) > 1 {
-		phase = "prefill"
-	}
-	wave, hasWave := continuousbatch.WaveFromContext(ctx)
-	if hasWave && wave.Phase != "" {
-		phase = wave.Phase
-	}
-	if s.tracePhase != "" {
-		phase = s.tracePhase
-	}
-	s.lastWave = wave
-	s.lastHasWave = hasWave
-	s.lastStepLabel = stepLabel
-
-	labelPairs := []string{"step", stepLabel, "phase", phase}
-	if hasWave && wave.ID > 0 {
-		labelPairs = append(labelPairs, "wave", fmt.Sprintf("%d", wave.ID))
+	correlating := s.correlating()
+	var (
+		wave    continuousbatch.Wave
+		hasWave bool
+	)
+	if correlating || s.reqTrace != nil || s.iket != nil {
+		wave, hasWave = continuousbatch.WaveFromContext(ctx)
+		s.lastWave = wave
+		s.lastHasWave = hasWave
 	}
 	var (
 		out          []int32
@@ -1408,7 +1398,26 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	if s.runHook != nil {
 		return s.runHook(rows, outputs)
 	}
-	extID := obs_cudaprof.DoID(ctx, obs_cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
+	needHostClock := s.iket != nil || (s.reqTrace != nil && job != nil) || s.repro != nil
+	megaActive := s.megaShape(sh)
+	h2dLen := ioOut * R
+	switch {
+	case megaActive:
+		if sh.outputs > 0 {
+			h2dLen = ioOutputs*R + sh.outputs
+		} else {
+			h2dLen = ioPos*R + sh.rows
+		}
+	case sh.singles > 0:
+		h2dLen = ioSingle*R + sh.singles
+	case sh.tiles:
+		h2dLen = ioSingle * R
+	case sh.outputs > 0:
+		h2dLen = ioOutputs*R + sh.outputs
+	default:
+		h2dLen = ioPos*R + sh.rows
+	}
+	runBody := func(stepCtx context.Context) {
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
@@ -1452,23 +1461,25 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 					}
 				}
 			}
-			s.lastHostStartNs, _ = iket.MonotonicNanos()
+			if needHostClock {
+				s.lastHostStartNs, _ = iket.MonotonicNanos()
+			}
 			if measureHost {
 				t0 = time.Now()
 			}
-			if s.correlating() {
+			if correlating {
 				obs_cudaprof.DoOp(stepCtx, "io_h2d", func(context.Context) {
-					err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
+					err = s.io.Slice(0, h2dLen).CopyFromHostAsync(s.hostIO[:h2dLen], s.stream)
 				})
 			} else {
-				err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
+				err = s.io.Slice(0, h2dLen).CopyFromHostAsync(s.hostIO[:h2dLen], s.stream)
 			}
 			if err == nil && sh.sampled {
 				err = s.sampler.params.Slice(0, sh.outputs).CopyFromHostAsync(s.sampleHost[:sh.outputs], s.stream)
 			}
 			if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.tracingSettings().IKETEnabled) {
 
-				if s.correlating() {
+				if correlating {
 					obs_cudaprof.DoOp(stepCtx, "iket_reset", func(context.Context) {
 						_, err = s.iket.beginStep(s.runtimeSnapshot, s.traceStepID, s.stream)
 					})
@@ -1496,12 +1507,12 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			// run to its end for the others. Shutdown cancels the work
 			// context and so stops a running step at its next grid barrier.
 			disarm := func() {}
-			if err == nil && s.megaShape(sh) {
+			if err == nil && megaActive {
 				disarm = s.mega.abortWhenDone(ctx)
 			}
 			if err == nil {
 				if exec != nil {
-					if s.correlating() {
+					if correlating {
 						obs_cudaprof.DoOp(stepCtx, "graph_launch", func(context.Context) {
 							err = exec.Launch(s.stream)
 						})
@@ -1541,7 +1552,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 				t0 = time.Now()
 			}
 			if err == nil && sh.outputs > 0 {
-				if s.correlating() {
+				if correlating {
 					obs_cudaprof.DoOp(stepCtx, "io_d2h", func(context.Context) {
 						err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
 					})
@@ -1556,7 +1567,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if err == nil && s.stepLog != nil && s.evEnd != nil {
 				err = s.evEnd.Record(s.stream)
 			}
-			s.lastHostLaunchEndNs, _ = iket.MonotonicNanos()
+			if needHostClock {
+				s.lastHostLaunchEndNs, _ = iket.MonotonicNanos()
+			}
 			// A cancellable context makes Synchronize poll with a backoff that
 			// reaches milliseconds, a step's worth of latency. Submitted work
 			// cannot be cancelled anyway, so wait for it directly; a
@@ -1565,8 +1578,10 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			disarm()
 			// The raw reading lets the causal stitch measure NTP slew
 			// of CLOCK_MONOTONIC instead of budgeting for it.
-			s.lastHostEnd, _ = iket.ReadHostInstant()
-			s.lastHostEndNs = s.lastHostEnd.MonoNs
+			if needHostClock {
+				s.lastHostEnd, _ = iket.ReadHostInstant()
+				s.lastHostEndNs = s.lastHostEnd.MonoNs
+			}
 			err = errors.Join(err, syncErr)
 			if err == nil {
 				err = s.mega.takeAbort(sh.rows)
@@ -1586,7 +1601,29 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			}
 			return err
 		})
-	})
+	}
+	var extID uint64
+	if correlating {
+		stepLabel := fmt.Sprintf("step_%d", stepNum)
+		phase := "decode"
+		if sh.tiles || len(rows) > 1 {
+			phase = "prefill"
+		}
+		if hasWave && wave.Phase != "" {
+			phase = wave.Phase
+		}
+		if s.tracePhase != "" {
+			phase = s.tracePhase
+		}
+		s.lastStepLabel = stepLabel
+		labelPairs := []string{"step", stepLabel, "phase", phase}
+		if hasWave && wave.ID > 0 {
+			labelPairs = append(labelPairs, "wave", fmt.Sprintf("%d", wave.ID))
+		}
+		extID = obs_cudaprof.DoID(ctx, obs_cudaprof.Labels(labelPairs...), runBody)
+	} else {
+		runBody(ctx)
+	}
 	if extID == 0 {
 		extID = stepNum
 	}
