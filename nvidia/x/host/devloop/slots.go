@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -202,7 +201,7 @@ type CaptureShape struct {
 
 // ReferenceSpec binds a kernel slot to its golden reference implementation and parity tolerances.
 type ReferenceSpec struct {
-	Script       string  `json:"script"`
+	Script       string  `json:"script,omitempty"`
 	OpName       string  `json:"op_name"`
 	GoldenPath   string  `json:"golden_path,omitempty"`
 	GoldenSHA256 string  `json:"golden_sha256,omitempty"`
@@ -210,6 +209,9 @@ type ReferenceSpec struct {
 	RMSTol       float64 `json:"rms_tol,omitempty"`
 	ExactIndices bool    `json:"exact_indices"`
 }
+
+// KernelSlot is the canonical alias for SlotSpec.
+type KernelSlot = SlotSpec
 
 // SlotSpec is the canonical model-agnostic kernel slot descriptor for fast GPU hot-reload iteration.
 type SlotSpec struct {
@@ -252,6 +254,19 @@ func (s SlotSpec) HeldOutShapes() []CaptureShape {
 		}
 	}
 	return out
+}
+
+// AgentView returns a sanitized, read-only deep copy of SlotSpec safe for untrusted
+// agent consumption: held-out scorer shapes are stripped (only dev shapes remain) and
+// scorer-only oracle paths/digests (Reference.Script, Reference.GoldenPath,
+// Reference.GoldenSHA256) are redacted while preserving public tolerances and metadata.
+func (s SlotSpec) AgentView() SlotSpec {
+	cp := cloneSlotSpec(&s)
+	cp.Shapes = s.DevShapes()
+	cp.Reference.Script = ""
+	cp.Reference.GoldenPath = ""
+	cp.Reference.GoldenSHA256 = ""
+	return *cp
 }
 
 // SlotEditRequest submits a source and/or launch-config edit to a registered kernel slot.
@@ -354,9 +369,9 @@ type slotCompileCacheEntry struct {
 // SlotRegistry manages kernel slots loaded from *.slot.json + .cu descriptors or
 // registered programmatically via RegisterSlot, validates source & launch edits,
 // maintains a warm source/launch-config hash cache so launch-config-only tweaks skip
-// NVRTC recompilation, and integrates with Store for CAS, receipts, SSE, and sessions.
+// NVRTC recompilation, and shares a single authoritative Store and lock for CAS,
+// generation state, receipts, SSE, and sessions.
 type SlotRegistry struct {
-	mu              sync.Mutex
 	store           *Store
 	runID           string
 	slotsDir        string
@@ -368,18 +383,16 @@ type SlotRegistry struct {
 	tokens          *TokenStore
 	bus             *EventBus
 
-	nextGen      int64
-	nextReceipt  int64
 	slots        map[string]*SlotSpec
 	bySourceFile map[string]string
-	compileCache map[string]slotCompileCacheEntry // "slot:source_sha256" -> compiled artifact marker
+	compileCache map[string]slotCompileCacheEntry // "slot:source_sha256" -> compiled artifact marker (populated ONLY after compile OK)
 	launchCache  map[string]time.Time             // "slot:source_sha256:launch_sha256" -> cached config
 	receipts     []SlotEditReceipt
 }
 
-// NewSlotRegistry constructs a SlotRegistry and loads any <SlotsDir>/*.slot.json
-// descriptors paired with sibling .cu files. Additional slots may be registered
-// programmatically with RegisterSlot.
+// NewSlotRegistry constructs a SlotRegistry backed by a single authoritative Store
+// (using cfg.Store when provided, or creating a dedicated Store otherwise) and loads
+// any <SlotsDir>/*.slot.json descriptors paired with sibling .cu files.
 func NewSlotRegistry(cfg SlotRegistryConfig) (*SlotRegistry, error) {
 	podTier := cfg.PodTier
 	if podTier == "" && cfg.Store != nil {
@@ -393,44 +406,45 @@ func NewSlotRegistry(cfg SlotRegistryConfig) (*SlotRegistry, error) {
 	watchDir := strings.TrimSpace(cfg.WatchDir)
 	stateDir := strings.TrimSpace(cfg.StateDir)
 	tokens := cfg.Tokens
-	var bus *EventBus
-	var runID string
 	allowedInc := cfg.AllowedIncludes
 	maxSrc := cfg.MaxSourceBytes
 
-	if cfg.Store != nil {
-		if watchDir == "" {
-			watchDir = cfg.Store.watchDir
-		}
-		if stateDir == "" {
-			stateDir = cfg.Store.stateDir
-		}
-		if tokens == nil {
-			tokens = cfg.Store.tokens
-		}
-		bus = cfg.Store.Bus()
-		runID = cfg.Store.RunID()
-		if allowedInc == nil {
-			cfg.Store.mu.Lock()
-			allowedInc = append([]string(nil), cfg.Store.allowedIncludes...)
-			if maxSrc <= 0 {
-				maxSrc = cfg.Store.maxSourceBytes
-			}
-			cfg.Store.mu.Unlock()
+	store := cfg.Store
+	if store == nil {
+		var storeErr error
+		store, storeErr = newStoreWithOptions(StoreConfig{
+			WatchDir:        watchDir,
+			StateDir:        stateDir,
+			PodTier:         policy.Tier(),
+			AllowedIncludes: allowedInc,
+			MaxSourceBytes:  maxSrc,
+			Tokens:          tokens,
+		}, false)
+		if storeErr != nil {
+			return nil, storeErr
 		}
 	}
-	if bus == nil {
-		bus = NewEventBus(512)
+
+	store.mu.Lock()
+	if watchDir == "" {
+		watchDir = store.watchDir
 	}
-	if runID == "" {
-		runID = generateID("run")
+	if stateDir == "" {
+		stateDir = store.stateDir
+	}
+	if tokens == nil {
+		tokens = store.tokens
 	}
 	if allowedInc == nil {
-		allowedInc = append([]string(nil), DefaultAllowedIncludes...)
+		allowedInc = append([]string(nil), store.allowedIncludes...)
 	}
 	if maxSrc <= 0 {
-		maxSrc = DefaultMaxKernelSourceBytes
+		maxSrc = store.maxSourceBytes
 	}
+	bus := store.Bus()
+	runID := store.RunID()
+	store.mu.Unlock()
+
 	if stateDir != "" {
 		if err := os.MkdirAll(stateDir, 0o700); err != nil {
 			return nil, fmt.Errorf("devloop: create slot state dir: %w", err)
@@ -438,7 +452,7 @@ func NewSlotRegistry(cfg SlotRegistryConfig) (*SlotRegistry, error) {
 	}
 
 	reg := &SlotRegistry{
-		store:           cfg.Store,
+		store:           store,
 		runID:           runID,
 		slotsDir:        strings.TrimSpace(cfg.SlotsDir),
 		watchDir:        watchDir,
@@ -454,12 +468,30 @@ func NewSlotRegistry(cfg SlotRegistryConfig) (*SlotRegistry, error) {
 		launchCache:     make(map[string]time.Time),
 	}
 
+	store.mu.Lock()
+	store.registries = append(store.registries, reg)
+	store.mu.Unlock()
+
 	if reg.slotsDir != "" {
 		if err := reg.loadDir(reg.slotsDir); err != nil {
 			return nil, err
 		}
 	}
 	return reg, nil
+}
+
+// Store returns the authoritative Store backing this SlotRegistry.
+func (r *SlotRegistry) Store() *Store { return r.store }
+
+// RecordCompileResult records a compile outcome on the backing Store and, on success,
+// marks the generation's source hash as compiled in the warm compile cache.
+func (r *SlotRegistry) RecordCompileResult(genID int64, ok bool, compilerLog, ptxDiff, sassDiff string, durationMS int64) (*GenerationRecord, error) {
+	return r.store.RecordCompileResult(genID, ok, compilerLog, ptxDiff, sassDiff, durationMS)
+}
+
+// RecordPatched marks genID as actively serving on the backing Store and synchronizes slot state.
+func (r *SlotRegistry) RecordPatched(genID int64, durationMS int64) (*GenerationRecord, error) {
+	return r.store.RecordPatched(genID, durationMS)
 }
 
 // Bus returns the EventBus used for slot SSE notifications.
@@ -608,9 +640,22 @@ func (r *SlotRegistry) RegisterSlot(spec SlotSpec) error {
 
 	cp := cloneSlotSpec(&spec)
 
-	r.mu.Lock()
+	r.store.mu.Lock()
 	r.slots[cp.Name] = cp
 	r.bySourceFile[cp.SourceFile] = cp.Name
+	// Register/synchronize single authoritative SlotInfo in the backing Store under the same lock.
+	r.store.slots[cp.Name] = &SlotInfo{
+		Name:              cp.Name,
+		Signatures:        sigs,
+		CurrentGeneration: cp.CurrentGeneration,
+		ServingGeneration: cp.ServingGeneration,
+		SourceSHA256:      cp.SourceSHA256,
+		BaselineSource:    cp.BaselineSource,
+		CurrentSource:     cp.CurrentSource,
+	}
+	if cp.SourceFile != cp.Name {
+		r.store.slotAliases[cp.SourceFile] = cp.Name
+	}
 	// Seed warm cache with baseline source & launch config so launch-config-only tweaks
 	// immediately skip NVRTC recompilation.
 	r.compileCache[compileCacheKey(cp.Name, cp.SourceSHA256)] = slotCompileCacheEntry{
@@ -618,7 +663,7 @@ func (r *SlotRegistry) RegisterSlot(spec SlotSpec) error {
 		CachedAt:     now,
 	}
 	r.launchCache[launchCacheKey(cp.Name, cp.SourceSHA256, cp.LaunchConfigSHA256)] = now
-	r.mu.Unlock()
+	r.store.mu.Unlock()
 
 	return nil
 }
@@ -626,8 +671,8 @@ func (r *SlotRegistry) RegisterSlot(spec SlotSpec) error {
 // ListSlots returns sorted deep copies of all registered slots, optionally filtered by model.
 func (r *SlotRegistry) ListSlots(model string) []SlotSpec {
 	filter := strings.ToLower(strings.TrimSpace(model))
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
 
 	names := make([]string, 0, len(r.slots))
 	for name, spec := range r.slots {
@@ -644,14 +689,25 @@ func (r *SlotRegistry) ListSlots(model string) []SlotSpec {
 	return out
 }
 
+// AgentView returns sorted agent-safe views of all registered slots (optionally filtered
+// by model), excluding held-out shapes and scorer-only reference paths/digests.
+func (r *SlotRegistry) AgentView(model string) []SlotSpec {
+	slots := r.ListSlots(model)
+	out := make([]SlotSpec, len(slots))
+	for i, s := range slots {
+		out[i] = s.AgentView()
+	}
+	return out
+}
+
 // GetSlot returns a deep copy of a registered slot by canonical slot name (or unique source_file).
 func (r *SlotRegistry) GetSlot(name string) (*SlotSpec, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
 	if spec, ok := r.slots[name]; ok {
 		return cloneSlotSpec(spec), true
 	}
@@ -663,10 +719,21 @@ func (r *SlotRegistry) GetSlot(name string) (*SlotSpec, bool) {
 	return nil, false
 }
 
+// GetSlotAgentView returns an agent-safe view of a single registered slot, redacting
+// held-out shapes and scorer-only oracle paths/digests.
+func (r *SlotRegistry) GetSlotAgentView(name string) (*SlotSpec, bool) {
+	spec, ok := r.GetSlot(name)
+	if !ok {
+		return nil, false
+	}
+	view := spec.AgentView()
+	return &view, true
+}
+
 // Models returns the sorted unique list of model identifiers registered in the registry.
 func (r *SlotRegistry) Models() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
 	seen := make(map[string]struct{}, len(r.slots))
 	for _, spec := range r.slots {
 		seen[spec.Model] = struct{}{}
@@ -681,8 +748,8 @@ func (r *SlotRegistry) Models() []string {
 
 // Receipts returns up to limit most recent slot edit receipts.
 func (r *SlotRegistry) Receipts(limit int) []SlotEditReceipt {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
 	if limit <= 0 || limit >= len(r.receipts) {
 		out := make([]SlotEditReceipt, len(r.receipts))
 		for i, rc := range r.receipts {
@@ -724,8 +791,8 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 	if err := ValidateCompilerFlags(req.Flags); err != nil {
 		return nil, err
 	}
-	if req.ExpectedGeneration < 0 {
-		return nil, fmt.Errorf("%w: expected_generation must be >= 0", ErrInvalidSlotSpec)
+	if req.ExpectedGeneration < NoCAS {
+		return nil, fmt.Errorf("%w: expected_generation must be >= %d", ErrInvalidSlotSpec, NoCAS)
 	}
 
 	slotName := strings.TrimSpace(req.Slot)
@@ -749,7 +816,7 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 	}
 
 	// Snapshot baseline metadata for validation outside the lock.
-	r.mu.Lock()
+	r.store.mu.Lock()
 	resolvedName := slotName
 	spec, ok := r.slots[resolvedName]
 	if !ok {
@@ -759,7 +826,7 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 		}
 	}
 	if !ok {
-		r.mu.Unlock()
+		r.store.mu.Unlock()
 		return nil, fmt.Errorf("%w: %q", ErrSlotNotFound, slotName)
 	}
 	baselineSource := spec.BaselineSource
@@ -767,7 +834,7 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 	entryName := spec.Entry
 	fixedSig := spec.FixedSignature
 	bounds := spec.LaunchBounds
-	r.mu.Unlock()
+	r.store.mu.Unlock()
 
 	if req.LaunchConfig != nil {
 		if err := ValidateLaunchConfig(*req.LaunchConfig, bounds); err != nil {
@@ -793,11 +860,19 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 
 	startTime := time.Now().UTC()
 
-	r.mu.Lock()
+	r.store.mu.Lock()
 	spec, ok = r.slots[resolvedName]
 	if !ok {
-		r.mu.Unlock()
+		r.store.mu.Unlock()
 		return nil, fmt.Errorf("%w: %q", ErrSlotNotFound, slotName)
+	}
+	storeSlot := r.store.slots[resolvedName]
+	if storeSlot != nil {
+		// Ensure single source of truth from authoritative Store slot.
+		spec.CurrentGeneration = storeSlot.CurrentGeneration
+		spec.ServingGeneration = storeSlot.ServingGeneration
+		spec.CurrentSource = storeSlot.CurrentSource
+		spec.SourceSHA256 = storeSlot.SourceSHA256
 	}
 
 	nextSource := spec.CurrentSource
@@ -809,15 +884,15 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 		nextLaunch = *req.LaunchConfig
 	}
 	if err := ValidateLaunchConfig(nextLaunch, spec.LaunchBounds); err != nil {
-		r.mu.Unlock()
+		r.store.mu.Unlock()
 		return nil, err
 	}
 
 	nextSourceSHA := sha256Hex(nextSource)
 	nextLaunchSHA := nextLaunch.Digest()
 
-	// Compare-and-swap check on ExpectedGeneration.
-	if req.ExpectedGeneration > 0 && req.ExpectedGeneration != spec.CurrentGeneration {
+	// Compare-and-swap check on ExpectedGeneration (0 checks baseline gen 0; use NoCAS for unconditional).
+	if req.ExpectedGeneration != NoCAS && req.ExpectedGeneration != spec.CurrentGeneration {
 		now := time.Now().UTC()
 		dur := now.Sub(startTime).Milliseconds()
 		currentGen := spec.CurrentGeneration
@@ -825,7 +900,8 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 		model := spec.Model
 		kernelClass := spec.KernelClass
 
-		genID, recID := r.allocIDsLocked()
+		genID := r.store.allocGenLocked()
+		recID := r.store.allocReceiptIDLocked()
 		slotReceipt := SlotEditReceipt{
 			RunID:               r.runID,
 			GenerationID:        genID,
@@ -846,11 +922,9 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 			EndedAt:             now,
 			DurationMS:          dur,
 		}
-		_ = r.appendSlotReceiptLocked(slotReceipt)
-		if r.store != nil {
-			r.recordConflictInStoreLocked(genID, recID, spec.Name, actor, transport, effTier, nextSourceSHA, currentGen, servingGen, startTime, now, dur)
-		}
-		r.mu.Unlock()
+		slotRecErr := r.appendSlotReceiptLocked(slotReceipt)
+		storeRecErr := r.recordConflictInStoreLocked(genID, recID, spec.Name, actor, transport, effTier, nextSourceSHA, currentGen, servingGen, startTime, now, dur)
+		r.store.mu.Unlock()
 
 		r.bus.Publish(Event{
 			Type:         EventConflict,
@@ -865,7 +939,7 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 				"receipt_id":          recID,
 			},
 		})
-		return nil, &ConflictError{
+		ce := &ConflictError{
 			Slot:               spec.Name,
 			Actor:              actor,
 			ExpectedGeneration: req.ExpectedGeneration,
@@ -873,11 +947,14 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 			GenerationID:       genID,
 			ReceiptID:          recID,
 		}
+		if slotRecErr != nil || storeRecErr != nil {
+			return nil, errors.Join(ce, slotRecErr, storeRecErr)
+		}
+		return nil, ce
 	}
 
 	// Warm NVRTC compile / CUDA graph-patch cache check.
-	// If source_sha256 is already compiled for this slot, launch-config-only tweaks
-	// (or reverts to a previously compiled source) skip NVRTC recompilation entirely.
+	// Only sources verified as compiled (baseline or RecordCompileResult ok=true) are in compileCache.
 	_, sourceCached := r.compileCache[compileCacheKey(spec.Name, nextSourceSHA)]
 	_, fullCached := r.launchCache[launchCacheKey(spec.Name, nextSourceSHA, nextLaunchSHA)]
 	sourceChanged := nextSourceSHA != spec.SourceSHA256
@@ -889,12 +966,15 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 	prevSource := spec.CurrentSource
 	diff := UnifiedDiff(prevSource, nextSource, spec.SourceFile)
 
-	genID, recID := r.allocIDsLocked()
+	genID := r.store.allocGenLocked()
+	recID := r.store.allocReceiptIDLocked()
 	now := time.Now().UTC()
 
 	// Write source and launch_config atomically into watchDir when configured.
+	var cuPath string
+	var wroteCU bool
 	if r.watchDir != "" {
-		cuPath := filepath.Join(r.watchDir, spec.SourceFile)
+		cuPath = filepath.Join(r.watchDir, spec.SourceFile)
 		needWriteCU := sourceChanged
 		if !needWriteCU {
 			if _, statErr := os.Stat(cuPath); errors.Is(statErr, os.ErrNotExist) {
@@ -903,9 +983,10 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 		}
 		if needWriteCU {
 			if err := atomicWriteFile(cuPath, []byte(nextSource), 0o644); err != nil {
-				r.mu.Unlock()
+				r.store.mu.Unlock()
 				return nil, fmt.Errorf("devloop: write slot source %q: %w", spec.SourceFile, err)
 			}
+			wroteCU = true
 		}
 		launchPath := filepath.Join(r.watchDir, spec.Name+".launch.json")
 		launchBytes, err := json.MarshalIndent(slotLaunchDiskPayload{
@@ -923,30 +1004,17 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 			UpdatedAt:          now,
 		}, "", "  ")
 		if err != nil {
-			r.mu.Unlock()
+			r.store.mu.Unlock()
 			return nil, fmt.Errorf("devloop: marshal slot launch config %q: %w", spec.Name, err)
 		}
 		launchBytes = append(launchBytes, '\n')
 		if err := atomicWriteFile(launchPath, launchBytes, 0o644); err != nil {
-			r.mu.Unlock()
+			r.store.mu.Unlock()
 			return nil, fmt.Errorf("devloop: write slot launch config %q: %w", spec.Name, err)
 		}
 	}
 
 	dur := now.Sub(startTime).Milliseconds()
-
-	spec.CurrentGeneration = genID
-	spec.CurrentSource = nextSource
-	spec.SourceSHA256 = nextSourceSHA
-	spec.LaunchConfig = nextLaunch
-	spec.LaunchConfigSHA256 = nextLaunchSHA
-	spec.UpdatedAt = now
-
-	r.compileCache[compileCacheKey(spec.Name, nextSourceSHA)] = slotCompileCacheEntry{
-		SourceSHA256: nextSourceSHA,
-		CachedAt:     now,
-	}
-	r.launchCache[launchCacheKey(spec.Name, nextSourceSHA, nextLaunchSHA)] = now
 
 	slotReceipt := SlotEditReceipt{
 		RunID:               r.runID,
@@ -970,12 +1038,69 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 		EndedAt:             now,
 		DurationMS:          dur,
 	}
-	_ = r.appendSlotReceiptLocked(slotReceipt)
-
-	var sessEv *Event
-	if r.store != nil {
-		sessEv = r.recordEditInStoreLocked(genID, recID, spec, actor, transport, effTier, prevGen, diff, recompileSkipped, graphPatchOnly, cleanActsOn, startTime, now, dur)
+	if err := r.appendSlotReceiptLocked(slotReceipt); err != nil {
+		if wroteCU {
+			_ = atomicWriteFile(cuPath, []byte(prevSource), 0o644)
+		}
+		r.store.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist slot audit receipt: %w", err)
 	}
+
+	storeReceipt := Receipt{
+		RunID:               r.store.runID,
+		GenerationID:        genID,
+		ServingGenerationID: spec.ServingGeneration,
+		ReceiptID:           recID,
+		Actor:               actor,
+		Transport:           transport,
+		Tier:                effTier,
+		Operation:           OpSubmitKernel,
+		Slot:                spec.Name,
+		SourceSHA256:        nextSourceSHA,
+		Status:              StatusPending,
+		StartedAt:           startTime,
+		EndedAt:             now,
+		DurationMS:          dur,
+	}
+	if err := r.store.appendReceiptLocked(storeReceipt); err != nil {
+		if wroteCU {
+			_ = atomicWriteFile(cuPath, []byte(prevSource), 0o644)
+		}
+		r.store.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist store audit receipt: %w", err)
+	}
+
+	spec.CurrentGeneration = genID
+	spec.CurrentSource = nextSource
+	spec.SourceSHA256 = nextSourceSHA
+	spec.LaunchConfig = nextLaunch
+	spec.LaunchConfigSHA256 = nextLaunchSHA
+	spec.UpdatedAt = now
+
+	// Never poison compileCache while StatusPending; only record launchCache for already-compiled sources.
+	if sourceCached {
+		r.launchCache[launchCacheKey(spec.Name, nextSourceSHA, nextLaunchSHA)] = now
+	}
+
+	if storeSlot != nil {
+		storeSlot.CurrentGeneration = genID
+		storeSlot.CurrentSource = nextSource
+		storeSlot.SourceSHA256 = nextSourceSHA
+		if cuPath != "" {
+			storeSlot.Path = cuPath
+		}
+		storeSlot.History = append(storeSlot.History, GenerationSummary{
+			GenerationID: genID,
+			Status:       StatusPending,
+			Actor:        actor,
+			SourceSHA256: nextSourceSHA,
+			StartedAt:    startTime,
+			EndedAt:      now,
+			DurationMS:   dur,
+		})
+	}
+
+	sessEv := r.recordEditInStoreLocked(genID, recID, spec, actor, transport, effTier, prevGen, diff, recompileSkipped, graphPatchOnly, cleanActsOn, startTime, now, dur)
 
 	res := &SlotEditResult{
 		GenerationID:       genID,
@@ -1000,7 +1125,7 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 		EndedAt:            now,
 		DurationMS:         dur,
 	}
-	r.mu.Unlock()
+	r.store.mu.Unlock()
 
 	evData := map[string]any{
 		"model":                res.Model,
@@ -1032,21 +1157,53 @@ func (r *SlotRegistry) SubmitSlotEdit(ctx context.Context, req SlotEditRequest) 
 	return res, nil
 }
 
-// allocIDsLocked allocates a monotonic generation_id and receipt_id.
-// Caller holds r.mu. Lock order is strictly r.mu -> r.store.mu.
-func (r *SlotRegistry) allocIDsLocked() (int64, string) {
-	if r.store != nil {
-		r.store.mu.Lock()
-		genID := r.store.allocGenLocked()
-		recID := r.store.allocReceiptIDLocked()
-		r.store.mu.Unlock()
-		return genID, recID
+// syncSlotFromStoreLocked synchronizes SlotSpec state from authoritative Store SlotInfo.
+// Caller holds r.store.mu.
+func (r *SlotRegistry) syncSlotFromStoreLocked(slot *SlotInfo) {
+	if slot == nil {
+		return
 	}
-	r.nextGen++
-	r.nextReceipt++
-	return r.nextGen, fmt.Sprintf("rcpt-%s-%06d", r.runID, r.nextReceipt)
+	spec, ok := r.slots[slot.Name]
+	if !ok {
+		if canonical, mapped := r.bySourceFile[slot.Name]; mapped {
+			spec = r.slots[canonical]
+		}
+	}
+	if spec == nil {
+		return
+	}
+	spec.CurrentGeneration = slot.CurrentGeneration
+	spec.ServingGeneration = slot.ServingGeneration
+	spec.CurrentSource = slot.CurrentSource
+	spec.SourceSHA256 = slot.SourceSHA256
+	spec.UpdatedAt = time.Now().UTC()
 }
 
+// markCompiledLocked warms compileCache for a slot/source pair only after compile succeeds.
+// Caller holds r.store.mu.
+func (r *SlotRegistry) markCompiledLocked(slotName, sourceSHA string, at time.Time) {
+	if sourceSHA == "" {
+		return
+	}
+	canonical := slotName
+	if _, ok := r.slots[canonical]; !ok {
+		if mapped, exists := r.bySourceFile[slotName]; exists {
+			canonical = mapped
+		} else {
+			return
+		}
+	}
+	r.compileCache[compileCacheKey(canonical, sourceSHA)] = slotCompileCacheEntry{
+		SourceSHA256: sourceSHA,
+		CachedAt:     at,
+	}
+	if spec, ok := r.slots[canonical]; ok && spec.SourceSHA256 == sourceSHA {
+		r.launchCache[launchCacheKey(canonical, sourceSHA, spec.LaunchConfigSHA256)] = at
+	}
+}
+
+// recordConflictInStoreLocked records a CAS conflict generation and receipt on r.store.
+// Caller holds r.store.mu.
 func (r *SlotRegistry) recordConflictInStoreLocked(
 	genID int64,
 	recID, slotName, actor string,
@@ -1056,9 +1213,7 @@ func (r *SlotRegistry) recordConflictInStoreLocked(
 	currentGen, servingGen int64,
 	startTime, endTime time.Time,
 	durMS int64,
-) {
-	r.store.mu.Lock()
-	defer r.store.mu.Unlock()
+) error {
 	gen := &GenerationRecord{
 		GenerationID:     genID,
 		Slot:             slotName,
@@ -1076,7 +1231,7 @@ func (r *SlotRegistry) recordConflictInStoreLocked(
 	}
 	r.store.generations[genID] = gen
 	r.store.genOrder = append(r.store.genOrder, genID)
-	_ = r.store.appendReceiptLocked(Receipt{
+	return r.store.appendReceiptLocked(Receipt{
 		RunID:               r.store.runID,
 		GenerationID:        genID,
 		ServingGenerationID: servingGen,
@@ -1094,6 +1249,8 @@ func (r *SlotRegistry) recordConflictInStoreLocked(
 	})
 }
 
+// recordEditInStoreLocked records the GenerationRecord and links any open session attempt.
+// Caller holds r.store.mu (receipt has already been persisted).
 func (r *SlotRegistry) recordEditInStoreLocked(
 	genID int64,
 	recID string,
@@ -1108,9 +1265,6 @@ func (r *SlotRegistry) recordEditInStoreLocked(
 	startTime, endTime time.Time,
 	durMS int64,
 ) *Event {
-	r.store.mu.Lock()
-	defer r.store.mu.Unlock()
-
 	gen := &GenerationRecord{
 		GenerationID:     genID,
 		Slot:             spec.Name,
@@ -1131,27 +1285,10 @@ func (r *SlotRegistry) recordEditInStoreLocked(
 	r.store.generations[genID] = gen
 	r.store.genOrder = append(r.store.genOrder, genID)
 
-	_ = r.store.appendReceiptLocked(Receipt{
-		RunID:               r.store.runID,
-		GenerationID:        genID,
-		ServingGenerationID: spec.ServingGeneration,
-		ReceiptID:           recID,
-		Actor:               actor,
-		Transport:           transport,
-		Tier:                effTier,
-		Operation:           OpSubmitKernel,
-		Slot:                spec.Name,
-		SourceSHA256:        spec.SourceSHA256,
-		Status:              StatusPending,
-		StartedAt:           startTime,
-		EndedAt:             endTime,
-		DurationMS:          durMS,
-	})
-
 	sessEv := r.store.attachGenerationToOpenAttemptLocked(actor, gen)
 	if ref, ok := r.store.genAttempt[genID]; ok {
 		if st, ok := r.store.sessions[ref.sessionID]; ok {
-			if att, ok := st.attIndex[ref.attemptID]; ok && att.Result != nil {
+			if att, ok := st.attIndex[ref.attemptID]; ok && att.Open && att.Result != nil {
 				if att.Result.Stages == nil {
 					att.Result.Stages = make(map[string]any)
 				}
@@ -1176,26 +1313,31 @@ func (r *SlotRegistry) appendSlotReceiptLocked(rc SlotEditReceipt) error {
 		rc.Model = r.tokens.Redact(rc.Model)
 		rc.KernelClass = r.tokens.Redact(rc.KernelClass)
 	}
+	if r.stateDir != "" {
+		line, err := json.Marshal(rc)
+		if err != nil {
+			return err
+		}
+		if r.tokens != nil {
+			line = []byte(r.tokens.Redact(string(line)))
+		}
+		line = append(line, '\n')
+		receiptPath := filepath.Join(r.stateDir, "slot_receipts.jsonl")
+		f, err := os.OpenFile(receiptPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		_, writeErr := f.Write(line)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
 	r.receipts = append(r.receipts, rc)
-	if r.stateDir == "" {
-		return nil
-	}
-	line, err := json.Marshal(rc)
-	if err != nil {
-		return err
-	}
-	if r.tokens != nil {
-		line = []byte(r.tokens.Redact(string(line)))
-	}
-	line = append(line, '\n')
-	receiptPath := filepath.Join(r.stateDir, "slot_receipts.jsonl")
-	f, err := os.OpenFile(receiptPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(line)
-	return err
+	return nil
 }
 
 func (r *SlotRegistry) sanitize(raw string) string {

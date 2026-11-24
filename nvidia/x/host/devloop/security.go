@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -55,6 +56,12 @@ const (
 
 	// DefaultMaxLogBytes is the default Layer 5 compiler/runtime log cap (16 KiB).
 	DefaultMaxLogBytes = 16 * 1024
+
+	// DefaultMaxMutationBodyBytes is the default Layer 3 HTTP mutation body size cap (4 MiB).
+	DefaultMaxMutationBodyBytes int64 = 4 << 20
+
+	// DefaultContentSecurityPolicy is the strict zero-script, zero-CDN CSP set by HTTPGuard.
+	DefaultContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
 
 var (
@@ -228,18 +235,36 @@ func NewTokenStore(path string) (*TokenStore, error) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("devloop: create token dir: %w", err)
 		}
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, []byte(hexToken+"\n"), 0o600); err != nil {
-			return nil, fmt.Errorf("devloop: write token file: %w", err)
+		tmp, err := os.CreateTemp(dir, ".tokens-*.tmp")
+		if err != nil {
+			return nil, fmt.Errorf("devloop: create temp token file: %w", err)
 		}
-		if err := os.Chmod(tmp, 0o600); err != nil {
-			_ = os.Remove(tmp)
+		tmpName := tmp.Name()
+		cleanup := true
+		defer func() {
+			if cleanup {
+				_ = os.Remove(tmpName)
+			}
+		}()
+		if err := tmp.Chmod(0o600); err != nil {
+			_ = tmp.Close()
 			return nil, fmt.Errorf("devloop: chmod token file: %w", err)
 		}
-		if err := os.Rename(tmp, path); err != nil {
-			_ = os.Remove(tmp)
+		if _, err := tmp.Write([]byte(hexToken + "\n")); err != nil {
+			_ = tmp.Close()
+			return nil, fmt.Errorf("devloop: write token file: %w", err)
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return nil, fmt.Errorf("devloop: sync token file: %w", err)
+		}
+		if err := tmp.Close(); err != nil {
+			return nil, fmt.Errorf("devloop: close token file: %w", err)
+		}
+		if err := os.Rename(tmpName, path); err != nil {
 			return nil, fmt.Errorf("devloop: rename token file: %w", err)
 		}
+		cleanup = false
 		if err := os.Chmod(path, 0o600); err != nil {
 			return nil, fmt.Errorf("devloop: chmod final token file: %w", err)
 		}
@@ -405,10 +430,19 @@ type GuardConfig struct {
 	// SessionCookiePrefixes lists URL path prefixes where an HttpOnly HMAC session cookie
 	// is accepted for safe GET/HEAD reads. Defaults to []string{"/ui/"}.
 	SessionCookiePrefixes []string
-	// RejectAnyOriginOnMutations rejects any non-empty Origin header on mutations
-	// (even same-origin) when true. Cross-site Origin and cross-site/same-site Sec-Fetch-Site
-	// are ALWAYS rejected on mutations regardless of this setting.
+	// RejectAnyOriginOnMutations forces rejection of any non-empty Origin header on
+	// mutations (even same-origin). This behavior is now ON by default unless
+	// AllowSameOriginMutations is explicitly set to true (and RejectAnyOriginOnMutations is false).
+	// Cross-site Origin and cross-site/same-site Sec-Fetch-Site are ALWAYS rejected on mutations.
 	RejectAnyOriginOnMutations bool
+	// AllowSameOriginMutations explicitly opts in to permitting same-origin browser
+	// mutations on non-/mcp paths when RejectAnyOriginOnMutations is false.
+	AllowSameOriginMutations bool
+	// MaxMutationBodyBytes caps request body bytes on mutation methods via http.MaxBytesReader.
+	// Defaults to DefaultMaxMutationBodyBytes (4 MiB) when <= 0.
+	MaxMutationBodyBytes int64
+	// ContentSecurityPolicy overrides the strict default CSP header when non-empty.
+	ContentSecurityPolicy string
 }
 
 // AuthInfo carries verified Layer 2/3/4 authentication and tier metadata in request context.
@@ -443,29 +477,59 @@ func HTTPGuard(cfg GuardConfig) func(http.Handler) http.Handler {
 	}
 	allowedHosts := make(map[string]struct{})
 	allowedOrigins := make(map[string]struct{})
-	addHost := func(h string) {
+	addHost := func(h string, allowHTTPS bool) {
 		h = strings.ToLower(strings.TrimSpace(h))
 		if h == "" {
 			return
 		}
 		allowedHosts[h] = struct{}{}
 		allowedOrigins["http://"+h] = struct{}{}
+		if strings.HasSuffix(h, ":80") {
+			allowedOrigins["http://"+strings.TrimSuffix(h, ":80")] = struct{}{}
+		}
+		if allowHTTPS {
+			allowedOrigins["https://"+h] = struct{}{}
+			if strings.HasSuffix(h, ":443") {
+				allowedOrigins["https://"+strings.TrimSuffix(h, ":443")] = struct{}{}
+			}
+		}
 	}
 	if cfg.Port > 0 {
-		addHost(fmt.Sprintf("127.0.0.1:%d", cfg.Port))
-		addHost(fmt.Sprintf("localhost:%d", cfg.Port))
+		addHost(fmt.Sprintf("127.0.0.1:%d", cfg.Port), false)
+		addHost(fmt.Sprintf("localhost:%d", cfg.Port), false)
 	}
 	for _, h := range cfg.AllowedHosts {
-		addHost(h)
+		addHost(h, transport == TransportTailnet || !isLoopbackHost(h))
 	}
 
 	cookiePrefixes := cfg.SessionCookiePrefixes
 	if len(cookiePrefixes) == 0 {
 		cookiePrefixes = []string{"/ui/"}
 	}
+	rejectAnyOrigin := cfg.RejectAnyOriginOnMutations || !cfg.AllowSameOriginMutations
+	maxBodyBytes := cfg.MaxMutationBodyBytes
+	if maxBodyBytes <= 0 {
+		maxBodyBytes = DefaultMaxMutationBodyBytes
+	}
+	csp := strings.TrimSpace(cfg.ContentSecurityPolicy)
+	if csp == "" {
+		csp = DefaultContentSecurityPolicy
+	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Always set strict security response headers on guarded endpoints.
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Security-Policy", csp)
+
+			// 0. Canonicalize and validate URL path before any routing or prefix auth check.
+			cleanPath, okPath := validateAndCleanURLPath(r.URL)
+			if !okPath {
+				writeJSONError(w, http.StatusBadRequest, "invalid or non-canonical request path")
+				return
+			}
+
 			// 1. Exact Host header check (DNS rebinding guard).
 			host := strings.ToLower(strings.TrimSpace(r.Host))
 			if _, ok := allowedHosts[host]; !ok {
@@ -491,7 +555,7 @@ func HTTPGuard(cfg GuardConfig) func(http.Handler) http.Handler {
 				if actor == "" {
 					actor = "bearer"
 				}
-			} else if isSafeMethod(r.Method) && hasAnyPrefix(r.URL.Path, cookiePrefixes) {
+			} else if isSafeMethod(r.Method) && hasAnyPrefix(cleanPath, cookiePrefixes) {
 				if cookieActor, ok := cfg.Tokens.ValidateSessionCookie(r); ok {
 					authed = true
 					viaCookie = true
@@ -513,7 +577,7 @@ func HTTPGuard(cfg GuardConfig) func(http.Handler) http.Handler {
 			_, sameOrigin := allowedOrigins[strings.ToLower(origin)]
 			crossSiteOrigin := origin != "" && !sameOrigin
 			crossSiteFetch := secFetchSite != "" && secFetchSite != "none" && secFetchSite != "same-origin"
-			isMCPMutation := isMutation && strings.HasPrefix(r.URL.Path, "/mcp")
+			isMCPMutation := isMutation && strings.HasPrefix(cleanPath, "/mcp")
 
 			effTransport := transport
 			browserOrigin := false
@@ -524,22 +588,29 @@ func HTTPGuard(cfg GuardConfig) func(http.Handler) http.Handler {
 					writeJSONError(w, http.StatusForbidden, "cross-site browser request forbidden on mutation")
 					return
 				}
-			} else if origin != "" && (cfg.RejectAnyOriginOnMutations || isMCPMutation) {
+			} else if isMutation && origin != "" && (rejectAnyOrigin || isMCPMutation) {
 				browserOrigin = true
 				effTransport = TransportBrowser
-				if isMutation {
-					writeJSONError(w, http.StatusForbidden, "browser Origin header forbidden on mutation")
-					return
-				}
+				writeJSONError(w, http.StatusForbidden, "browser Origin header forbidden on mutation")
+				return
+			} else if origin != "" {
+				browserOrigin = true
 			}
 
-			// 4. Content-Type: application/json required on all mutations.
+			// 4. Content-Type: application/json and body size cap required on all mutations.
 			if isMutation {
 				ct := strings.TrimSpace(r.Header.Get("Content-Type"))
 				mediaType, _, err := mime.ParseMediaType(ct)
 				if err != nil || !strings.EqualFold(mediaType, "application/json") {
 					writeJSONError(w, http.StatusUnsupportedMediaType, "application/json Content-Type required")
 					return
+				}
+				if r.ContentLength > maxBodyBytes {
+					writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+					return
+				}
+				if r.Body != nil {
+					r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 				}
 			}
 
@@ -612,6 +683,54 @@ func hasAnyPrefix(p string, prefixes []string) bool {
 	return false
 }
 
+func isLoopbackHost(hostPort string) bool {
+	h := strings.ToLower(strings.TrimSpace(hostPort))
+	if strings.HasPrefix(h, "[::1]") {
+		return true
+	}
+	if idx := strings.LastIndexByte(h, ':'); idx >= 0 {
+		h = h[:idx]
+	}
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func validateAndCleanURLPath(u *url.URL) (string, bool) {
+	if u == nil {
+		return "", false
+	}
+	p := u.Path
+	if p == "" || !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	if strings.ContainsAny(p, "\\\x00\r\n") {
+		return "", false
+	}
+	trimmed := strings.TrimSuffix(p, "/")
+	if trimmed != "" {
+		for _, seg := range strings.Split(trimmed[1:], "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return "", false
+			}
+		}
+	} else if len(p) > 1 {
+		return "", false
+	}
+	if u.RawPath != "" {
+		lowerRaw := strings.ToLower(u.RawPath)
+		if strings.Contains(lowerRaw, "%2e") || strings.Contains(lowerRaw, "%2f") || strings.Contains(lowerRaw, "%5c") || strings.Contains(u.RawPath, "..") {
+			return "", false
+		}
+	}
+	cleaned := path.Clean(p)
+	if strings.HasSuffix(p, "/") && !strings.HasSuffix(cleaned, "/") {
+		cleaned += "/"
+	}
+	if cleaned != p {
+		return "", false
+	}
+	return cleaned, true
+}
+
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -635,10 +754,10 @@ func ValidateSlotName(slot string) error {
 	return nil
 }
 
-// ValidateSafeRelPath rejects empty, absolute, backslash, null-byte, or ".." traversal paths.
+// ValidateSafeRelPath rejects empty, absolute, backslash, null-byte, newline, or ".." traversal paths.
 func ValidateSafeRelPath(p string) error {
-	if p == "" || strings.ContainsRune(p, '\x00') {
-		return fmt.Errorf("%w: empty or null path", ErrUnsafePath)
+	if p == "" || strings.ContainsAny(p, "\x00\r\n") {
+		return fmt.Errorf("%w: empty or control-char path", ErrUnsafePath)
 	}
 	if strings.ContainsRune(p, '\\') || strings.HasPrefix(p, "/") || filepath.IsAbs(p) {
 		return fmt.Errorf("%w: absolute or backslash path %q", ErrUnsafePath, p)
@@ -699,30 +818,34 @@ func ValidateKernelSource(slot, source string, allowedIncludes []string, maxByte
 		}
 	}
 
-	stripped := stripCComments(source)
+	// Perform C/C++ translation phase 2 (splice backslash line continuations) BEFORE
+	// phase 3 (comment stripping) and preprocessor directive scanning so split directives
+	// like `#inc\` + `\nlude` or `#\` + `\r\ninclude` cannot evade validation.
+	stripped := stripCComments(spliceLineContinuations(source))
 	lines := strings.Split(stripped, "\n")
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "#") {
+		rest, isDir := stripDirectiveHash(line)
+		if !isDir {
 			continue
 		}
-		rest := strings.TrimSpace(trimmed[1:])
-		if !strings.HasPrefix(rest, "include") {
+		dirName, afterDir := splitLeadingIdent(rest)
+		switch dirName {
+		case "include_next":
+			return fmt.Errorf("%w: line %d: #include_next is forbidden", ErrInvalidKernelSource, i+1)
+		case "import":
+			return fmt.Errorf("%w: line %d: #import is forbidden", ErrInvalidKernelSource, i+1)
+		case "embed":
+			return fmt.Errorf("%w: line %d: #embed is forbidden", ErrInvalidKernelSource, i+1)
+		case "include":
+			// validated below
+		default:
 			continue
 		}
-		afterInc := rest[len("include"):]
-		if len(afterInc) > 0 && !unicode.IsSpace(rune(afterInc[0])) && afterInc[0] != '"' && afterInc[0] != '<' {
-			// Reject #include_next explicitly.
-			if strings.HasPrefix(rest, "include_next") {
-				return fmt.Errorf("%w: line %d: #include_next is forbidden", ErrInvalidKernelSource, i+1)
-			}
-			continue
-		}
-		target := strings.TrimSpace(afterInc)
+		target := strings.TrimSpace(afterDir)
 		if len(target) < 3 {
 			return fmt.Errorf("%w: line %d: malformed #include", ErrInvalidKernelSource, i+1)
 		}
-		var header string
+		var header, trailing string
 		switch target[0] {
 		case '"':
 			end := strings.IndexByte(target[1:], '"')
@@ -730,14 +853,19 @@ func ValidateKernelSource(slot, source string, allowedIncludes []string, maxByte
 				return fmt.Errorf("%w: line %d: unterminated #include", ErrInvalidKernelSource, i+1)
 			}
 			header = target[1 : 1+end]
+			trailing = strings.TrimSpace(target[2+end:])
 		case '<':
 			end := strings.IndexByte(target[1:], '>')
 			if end < 0 {
 				return fmt.Errorf("%w: line %d: unterminated #include", ErrInvalidKernelSource, i+1)
 			}
 			header = target[1 : 1+end]
+			trailing = strings.TrimSpace(target[2+end:])
 		default:
 			return fmt.Errorf("%w: line %d: macro or computed #include is forbidden", ErrInvalidKernelSource, i+1)
+		}
+		if trailing != "" {
+			return fmt.Errorf("%w: line %d: unexpected trailing tokens after #include", ErrInvalidKernelSource, i+1)
 		}
 
 		if err := ValidateSafeRelPath(header); err != nil {
@@ -1004,7 +1132,7 @@ type KernelSignature struct {
 // Preprocessor #define macro bodies (including backslash continuations) are skipped so macro
 // templates defining __global__ void NAME(...) are not misparsed as conflicting declarations.
 func ExtractCUDASignatures(source string) ([]KernelSignature, error) {
-	clean := stripPreprocessorDefines(stripCComments(source))
+	clean := stripPreprocessorDefines(stripCComments(spliceLineContinuations(source)))
 	var sigs []KernelSignature
 	seen := make(map[string]KernelSignature)
 
@@ -1113,6 +1241,9 @@ func VerifySignatureLock(baselineSource, candidateSource string) error {
 		if !ok {
 			return fmt.Errorf("%w: missing baseline kernel %q", ErrSignatureMismatch, name)
 		}
+		if b.ExternC != c.ExternC {
+			return fmt.Errorf("%w: kernel %q extern \"C\" linkage changed (%v -> %v)", ErrSignatureMismatch, name, b.ExternC, c.ExternC)
+		}
 		if b.Qualifier != c.Qualifier {
 			return fmt.Errorf("%w: kernel %q qualifier changed (%s -> %s)", ErrSignatureMismatch, name, b.Qualifier, c.Qualifier)
 		}
@@ -1137,6 +1268,10 @@ func VerifySignatureLock(baselineSource, candidateSource string) error {
 		if _, ok := baseMap[name]; !ok {
 			return fmt.Errorf("%w: unexpected new kernel entry %q", ErrSignatureMismatch, name)
 		}
+	}
+
+	if err := verifyPreprocessorSignatureLock(baselineSource, candidateSource, baseSigs); err != nil {
+		return err
 	}
 
 	return nil
@@ -1247,6 +1382,9 @@ func parseKernelAfterQualifier(src string, pos int, qual string, externC bool, t
 		canonical.WriteString("template<")
 		canonical.WriteString(tmplParams)
 		canonical.WriteString("> ")
+	}
+	if externC {
+		canonical.WriteString(`extern "C" `)
 	}
 	canonical.WriteString(qual)
 	canonical.WriteByte(' ')
@@ -1602,7 +1740,62 @@ func splitTopLevel(s string, sep byte) []string {
 	return parts
 }
 
+// spliceLineContinuations performs C/C++ translation phase 2 by joining physical lines
+// ending with a backslash followed by optional horizontal whitespace and \r\n or \n.
+func spliceLineContinuations(src string) string {
+	if !strings.ContainsRune(src, '\\') {
+		return src
+	}
+	var b strings.Builder
+	b.Grow(len(src))
+	n := len(src)
+	for i := 0; i < n; {
+		if src[i] == '\\' {
+			j := i + 1
+			for j < n && (src[j] == ' ' || src[j] == '\t') {
+				j++
+			}
+			if j < n && src[j] == '\r' && j+1 < n && src[j+1] == '\n' {
+				i = j + 2
+				continue
+			}
+			if j < n && src[j] == '\n' {
+				i = j + 1
+				continue
+			}
+		}
+		b.WriteByte(src[i])
+		i++
+	}
+	return b.String()
+}
+
+// stripDirectiveHash checks if line begins with a preprocessor directive prefix (# or digraph %:)
+// after optional leading whitespace, returning the remaining text after the prefix.
+func stripDirectiveHash(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "#") {
+		return strings.TrimSpace(trimmed[1:]), true
+	}
+	if strings.HasPrefix(trimmed, "%:") {
+		return strings.TrimSpace(trimmed[2:]), true
+	}
+	return "", false
+}
+
+func splitLeadingIdent(s string) (ident, rest string) {
+	if len(s) == 0 || !isIdentStart(s[0]) {
+		return "", s
+	}
+	i := 1
+	for i < len(s) && isIdentCont(s[i]) {
+		i++
+	}
+	return s[:i], s[i:]
+}
+
 // stripCComments strips // and /* */ comments while preserving newlines and string literals.
+// Per C/C++ translation phase 3, each block comment is replaced by a single space (plus any internal newlines).
 func stripCComments(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -1637,6 +1830,7 @@ func stripCComments(src string) string {
 			continue
 		}
 		if i+1 < n && src[i] == '/' && src[i+1] == '*' {
+			b.WriteByte(' ')
 			i += 2
 			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
 				if src[i] == '\n' {
@@ -1657,35 +1851,216 @@ func stripCComments(src string) string {
 	return b.String()
 }
 
-// stripPreprocessorDefines replaces #define directives (including backslash line continuations)
-// with empty lines so macro bodies containing __global__ / __tile_global__ templates are ignored
-// during kernel signature extraction.
+// stripPreprocessorDefines replaces #define directives with empty lines so baseline macro
+// templates defining __global__ / __tile_global__ helpers are not misparsed as top-level
+// kernel declarations. Assumes spliceLineContinuations has already been applied.
 func stripPreprocessorDefines(src string) string {
 	lines := strings.Split(src, "\n")
-	inDefine := false
 	for i, line := range lines {
-		trimmedRight := strings.TrimRight(line, " \t\r")
-		continues := strings.HasSuffix(trimmedRight, `\`)
-		if inDefine {
-			lines[i] = ""
-			if !continues {
-				inDefine = false
-			}
+		rest, isDir := stripDirectiveHash(line)
+		if !isDir {
 			continue
 		}
-		trimmedLeft := strings.TrimLeft(line, " \t")
-		if strings.HasPrefix(trimmedLeft, "#") {
-			rest := strings.TrimLeft(trimmedLeft[1:], " \t")
-			if strings.HasPrefix(rest, "define") {
-				after := rest[len("define"):]
-				if after == "" || after[0] == ' ' || after[0] == '\t' || after[0] == '\r' {
-					lines[i] = ""
-					inDefine = continues
-				}
-			}
+		dirName, _ := splitLeadingIdent(rest)
+		if dirName == "define" {
+			lines[i] = ""
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+type preprocessorDefine struct {
+	Name       string
+	Params     string
+	IsFuncLike bool
+	Body       string
+	Normalized string
+}
+
+func extractPreprocessorDirectives(src string) (defines []preprocessorDefine, undefs []string) {
+	clean := stripCComments(spliceLineContinuations(src))
+	for _, line := range strings.Split(clean, "\n") {
+		rest, isDir := stripDirectiveHash(line)
+		if !isDir {
+			continue
+		}
+		dirName, after := splitLeadingIdent(rest)
+		switch dirName {
+		case "define":
+			after = strings.TrimLeft(after, " \t\r")
+			name, tail := splitLeadingIdent(after)
+			if name == "" {
+				continue
+			}
+			var params string
+			var isFunc bool
+			var body string
+			if strings.HasPrefix(tail, "(") {
+				isFunc = true
+				end := findMatchingDelimiter(tail, 0, '(', ')')
+				if end > 0 {
+					params = strings.Join(strings.Fields(tail[1:end]), " ")
+					body = strings.TrimSpace(tail[end+1:])
+				} else {
+					body = strings.TrimSpace(tail)
+				}
+			} else {
+				body = strings.TrimSpace(tail)
+			}
+			norm := name
+			if isFunc {
+				norm += "(" + params + ")"
+			}
+			norm += "=" + strings.Join(strings.Fields(body), " ")
+			defines = append(defines, preprocessorDefine{
+				Name:       name,
+				Params:     params,
+				IsFuncLike: isFunc,
+				Body:       body,
+				Normalized: norm,
+			})
+		case "undef":
+			after = strings.TrimLeft(after, " \t\r")
+			name, _ := splitLeadingIdent(after)
+			if name != "" {
+				undefs = append(undefs, name)
+			}
+		}
+	}
+	return defines, undefs
+}
+
+func isReservedSignatureMacroName(name string) bool {
+	if isCTypeKeyword(name) {
+		return true
+	}
+	switch name {
+	case "__global__", "__tile_global__", "__device__", "__host__",
+		"__forceinline__", "__noinline__", "__launch_bounds__", "__cluster_dims__",
+		"__attribute__", "__declspec", "__restrict__", "__restrict", "restrict",
+		"extern", "template", "typename", "class", "struct", "enum", "union",
+		"typedef", "using", "namespace", "const", "volatile", "static", "inline",
+		"constexpr", "void", "auto", "alignas", "decltype", "sizeof", "return",
+		"if", "else", "for", "while", "do", "switch", "case", "default",
+		"break", "continue", "goto", "try", "catch", "throw", "new", "delete",
+		"true", "false", "nullptr", "NULL", "C":
+		return true
+	default:
+		return false
+	}
+}
+
+func collectSignatureIdentifiers(sigs []KernelSignature) map[string]struct{} {
+	ids := make(map[string]struct{})
+	addIdentsFromExpr := func(expr string) {
+		for _, tok := range tokenizeTypeExpr(expr) {
+			if isIdentWord(tok) {
+				ids[tok] = struct{}{}
+			}
+		}
+	}
+	for _, sig := range sigs {
+		if sig.Name != "" {
+			ids[sig.Name] = struct{}{}
+		}
+		addIdentsFromExpr(sig.ReturnType)
+		addIdentsFromExpr(sig.TemplateParams)
+		for _, p := range sig.Params {
+			addIdentsFromExpr(p.NormalizedType)
+			if p.Name != "" {
+				ids[p.Name] = struct{}{}
+			}
+		}
+	}
+	return ids
+}
+
+func bodyContainsKernelEntryTokens(body string) (string, bool) {
+	if strings.Contains(body, "##") {
+		return "##", true
+	}
+	n := len(body)
+	for i := 0; i < n; {
+		if isIdentStart(body[i]) {
+			j := i + 1
+			for j < n && isIdentCont(body[j]) {
+				j++
+			}
+			word := body[i:j]
+			switch word {
+			case "__global__", "__tile_global__", "extern":
+				return word, true
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return "", false
+}
+
+func countWordOccurrences(src, word string) int {
+	count := 0
+	for i := 0; i+len(word) <= len(src); i++ {
+		if matchWordAt(src, i, word) {
+			count++
+			i += len(word) - 1
+		}
+	}
+	return count
+}
+
+// verifyPreprocessorSignatureLock ensures candidateSource cannot use #define or #undef
+// to shadow C/CUDA qualifiers, types, or locked kernel identifiers, or synthesize hidden
+// __global__/__tile_global__/extern declarations.
+func verifyPreprocessorSignatureLock(baselineSource, candidateSource string, baseSigs []KernelSignature) error {
+	baseDefs, _ := extractPreprocessorDirectives(baselineSource)
+	candDefs, candUndefs := extractPreprocessorDirectives(candidateSource)
+
+	lockedIdents := collectSignatureIdentifiers(baseSigs)
+
+	baseDefNorms := make(map[string]struct{}, len(baseDefs))
+	baseKernelMacros := make(map[string]struct{})
+	for _, d := range baseDefs {
+		baseDefNorms[d.Normalized] = struct{}{}
+		if _, hasEntry := bodyContainsKernelEntryTokens(d.Body); hasEntry {
+			baseKernelMacros[d.Name] = struct{}{}
+		}
+	}
+
+	for _, d := range candDefs {
+		if isReservedSignatureMacroName(d.Name) {
+			return fmt.Errorf("%w: #define %q shadows reserved CUDA/C++ keyword or type", ErrSignatureMismatch, d.Name)
+		}
+		if _, locked := lockedIdents[d.Name]; locked {
+			return fmt.Errorf("%w: #define %q shadows locked kernel signature identifier", ErrSignatureMismatch, d.Name)
+		}
+		if _, sameAsBaseline := baseDefNorms[d.Normalized]; !sameAsBaseline {
+			if tok, bad := bodyContainsKernelEntryTokens(d.Body); bad {
+				return fmt.Errorf("%w: #define %q contains forbidden kernel-entry or token-pasting token %q", ErrSignatureMismatch, d.Name, tok)
+			}
+		}
+	}
+
+	for _, name := range candUndefs {
+		if isReservedSignatureMacroName(name) {
+			return fmt.Errorf("%w: #undef %q targets reserved CUDA/C++ keyword or type", ErrSignatureMismatch, name)
+		}
+		if _, locked := lockedIdents[name]; locked {
+			return fmt.Errorf("%w: #undef %q targets locked kernel signature identifier", ErrSignatureMismatch, name)
+		}
+	}
+
+	if len(baseKernelMacros) > 0 {
+		baseCode := stripPreprocessorDefines(stripCComments(spliceLineContinuations(baselineSource)))
+		candCode := stripPreprocessorDefines(stripCComments(spliceLineContinuations(candidateSource)))
+		for macroName := range baseKernelMacros {
+			if countWordOccurrences(candCode, macroName) > countWordOccurrences(baseCode, macroName) {
+				return fmt.Errorf("%w: candidate adds invocation of kernel-defining macro %q", ErrSignatureMismatch, macroName)
+			}
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1727,7 +2102,11 @@ func SanitizeLog(raw string, maxBytes int, secrets ...string) string {
 
 	const suffix = "\n...[truncated]"
 	if maxBytes <= len(suffix) {
-		return out[:maxBytes]
+		limit := maxBytes
+		for limit > 0 && !utf8.RuneStart(out[limit]) {
+			limit--
+		}
+		return out[:limit]
 	}
 	limit := maxBytes - len(suffix)
 	for limit > 0 && !utf8.RuneStart(out[limit]) {

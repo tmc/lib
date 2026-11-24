@@ -138,9 +138,7 @@ func buildCompareStackedBarSVG(base, target ProfileSummary) template.HTML {
 	fmt.Fprintf(&b, `<rect x="0" y="0" width="%d" height="%d" rx="8" fill="#0a101d" stroke="#233047"/>`, width, svgH)
 
 	drawRow := func(y int, label, sub string, ops []OpBreakdown, totalUs float64, badgeColor string) {
-		if len(label) > 22 {
-			label = label[:21] + "…"
-		}
+		label = truncateRunes(label, 22)
 		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#e6edf7" font-size="12" font-weight="600" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+13, html.EscapeString(label))
 		fmt.Fprintf(&b, `<text x="14" y="%d" fill="#94a3b8" font-size="10.5" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">%s</text>`, y+27, html.EscapeString(sub))
 		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" rx="5" fill="#131c2e" stroke="#233047"/>`, barX, y, barW, barH)
@@ -190,6 +188,20 @@ func buildCompareStackedBarSVG(base, target ProfileSummary) template.HTML {
 
 	b.WriteString(`</svg>`)
 	return template.HTML(b.String())
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return string(runes[:maxRunes-1]) + "…"
 }
 
 func buildSingleOpBarSVG(sum ProfileSummary) template.HTML {

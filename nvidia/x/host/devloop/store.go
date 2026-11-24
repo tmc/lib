@@ -66,6 +66,10 @@ var (
 	ErrConflict           = errors.New("devloop: compare-and-swap generation conflict")
 )
 
+// NoCAS disables compare-and-swap generation checking when passed as ExpectedGeneration.
+// ExpectedGeneration == 0 is a real CAS check expecting generation 0 (baseline), never a wildcard.
+const NoCAS int64 = -1
+
 // ConflictError is returned when SubmitEdit or Revert fails compare-and-swap on ExpectedGeneration.
 type ConflictError struct {
 	Slot               string `json:"slot"`
@@ -132,8 +136,9 @@ func NewEventBus(bufCap int) *EventBus {
 	}
 }
 
-// Publish assigns a monotonic Seq and UTC timestamp, appends to the ring buffer,
-// and delivers non-blockingly to all active subscribers.
+// Publish assigns a monotonic Seq and UTC timestamp, appends a deep-cloned event to
+// the ring buffer, and delivers independent deep-cloned copies non-blockingly to all
+// active subscribers so callers and subscribers can never race on Event.Data.
 func (b *EventBus) Publish(ev Event) Event {
 	b.mu.Lock()
 	b.nextSeq++
@@ -143,30 +148,33 @@ func (b *EventBus) Publish(ev Event) Event {
 	} else {
 		ev.At = ev.At.UTC()
 	}
+	stored := cloneEvent(ev)
 	if len(b.ring) < b.bufCap {
-		b.ring = append(b.ring, ev)
+		b.ring = append(b.ring, stored)
 	} else {
 		copy(b.ring, b.ring[1:])
-		b.ring[len(b.ring)-1] = ev
+		b.ring[len(b.ring)-1] = stored
 	}
 	for _, ch := range b.subs {
+		subEv := cloneEvent(stored)
 		select {
-		case ch <- ev:
+		case ch <- subEv:
 		default:
 			// Slow subscriber: drop rather than stall hot-reload publishers.
 		}
 	}
+	ret := cloneEvent(stored)
 	b.mu.Unlock()
-	return ev
+	return ret
 }
 
-// Subscribe returns all buffered events with Seq > sinceSeq, a live event channel,
+// Subscribe returns deep-cloned buffered events with Seq > sinceSeq, a live event channel,
 // and an idempotent cancel function.
 func (b *EventBus) Subscribe(sinceSeq uint64) (replay []Event, ch <-chan Event, cancel func()) {
 	b.mu.Lock()
 	for _, ev := range b.ring {
 		if ev.Seq > sinceSeq {
-			replay = append(replay, ev)
+			replay = append(replay, cloneEvent(ev))
 		}
 	}
 	b.nextSub++
@@ -189,18 +197,18 @@ func (b *EventBus) Subscribe(sinceSeq uint64) (replay []Event, ch <-chan Event, 
 	return replay, subCh, cancel
 }
 
-// Recent returns up to limit most recent events in chronological order.
+// Recent returns up to limit deep-cloned most recent events in chronological order.
 func (b *EventBus) Recent(limit int) []Event {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	if limit <= 0 || limit >= len(b.ring) {
-		out := make([]Event, len(b.ring))
-		copy(out, b.ring)
-		return out
+	start := 0
+	if limit > 0 && limit < len(b.ring) {
+		start = len(b.ring) - limit
 	}
-	start := len(b.ring) - limit
-	out := make([]Event, limit)
-	copy(out, b.ring[start:])
+	out := make([]Event, len(b.ring)-start)
+	for i, ev := range b.ring[start:] {
+		out[i] = cloneEvent(ev)
+	}
 	return out
 }
 
@@ -296,6 +304,14 @@ type SlotInfo struct {
 	History           []GenerationSummary `json:"history"`
 	BaselineSource    string              `json:"baseline_source"`
 	CurrentSource     string              `json:"current_source"`
+}
+
+// AgentView returns a sanitized read-only copy of SlotInfo safe for agent consumption,
+// stripping internal host filesystem paths.
+func (s SlotInfo) AgentView() SlotInfo {
+	cp := cloneSlotInfo(&s)
+	cp.Path = ""
+	return *cp
 }
 
 // ParityResult records correctness verification for a generation.
@@ -409,6 +425,8 @@ type Store struct {
 	nextGen      int64
 	nextReceipt  int64
 	slots        map[string]*SlotInfo
+	slotAliases  map[string]string // source_file -> canonical slot name
+	registries   []*SlotRegistry   // attached registries synchronized under s.mu
 	generations  map[int64]*GenerationRecord
 	genOrder     []int64
 	receipts     []Receipt
@@ -425,6 +443,10 @@ type activeAttemptRef struct {
 
 // NewStore creates a Store, validating its PodTier and scanning WatchDir if configured.
 func NewStore(cfg StoreConfig) (*Store, error) {
+	return newStoreWithOptions(cfg, true)
+}
+
+func newStoreWithOptions(cfg StoreConfig, scanWatchDir bool) (*Store, error) {
 	policy, err := NewTierPolicy(cfg.PodTier)
 	if err != nil {
 		return nil, err
@@ -462,13 +484,14 @@ func NewStore(cfg StoreConfig) (*Store, error) {
 		tokens:          cfg.Tokens,
 		bus:             NewEventBus(cfg.EventBufferSize),
 		slots:           make(map[string]*SlotInfo),
+		slotAliases:     make(map[string]string),
 		generations:     make(map[int64]*GenerationRecord),
 		sessions:        make(map[string]*sessionState),
 		activeAtt:       make(map[string]activeAttemptRef),
 		genAttempt:      make(map[int64]activeAttemptRef),
 	}
 
-	if cfg.WatchDir != "" {
+	if scanWatchDir && cfg.WatchDir != "" {
 		if err := s.ScanWatchDir(); err != nil {
 			return nil, err
 		}
@@ -577,15 +600,42 @@ func (s *Store) ListSlots() []SlotInfo {
 	return out
 }
 
-// GetSlot returns a snapshot of a single registered slot.
+// GetSlot returns a snapshot of a single registered slot (by canonical name or source file alias).
 func (s *Store) GetSlot(name string) (*SlotInfo, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	slot, ok := s.slots[name]
+	slot, _, ok := s.resolveSlotLocked(name)
 	if !ok {
 		return nil, false
 	}
 	return cloneSlotInfo(slot), true
+}
+
+func (s *Store) resolveSlotLocked(name string) (*SlotInfo, string, bool) {
+	if slot, ok := s.slots[name]; ok {
+		return slot, name, true
+	}
+	if canonical, ok := s.slotAliases[name]; ok {
+		if slot, exists := s.slots[canonical]; exists {
+			return slot, canonical, true
+		}
+	}
+	return nil, "", false
+}
+
+func (s *Store) syncRegistriesLocked(slot *SlotInfo) {
+	if slot == nil {
+		return
+	}
+	for _, reg := range s.registries {
+		reg.syncSlotFromStoreLocked(slot)
+	}
+}
+
+func (s *Store) markRegistriesCompiledLocked(slotName, sourceSHA string, at time.Time) {
+	for _, reg := range s.registries {
+		reg.markCompiledLocked(slotName, sourceSHA, at)
+	}
 }
 
 // StatusSnapshot returns an observe-tier overview of the Store.
@@ -625,6 +675,9 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 	if err := ValidateCompilerFlags(req.Flags); err != nil {
 		return nil, err
 	}
+	if req.ExpectedGeneration < NoCAS {
+		return nil, fmt.Errorf("%w: expected_generation %d must be >= %d", ErrConflict, req.ExpectedGeneration, NoCAS)
+	}
 
 	actor := strings.TrimSpace(req.Actor)
 	if actor == "" {
@@ -633,7 +686,7 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 
 	s.mu.Lock()
 	allowedInc := append([]string(nil), s.allowedIncludes...)
-	slot, ok := s.slots[req.Slot]
+	slot, resolvedName, ok := s.resolveSlotLocked(req.Slot)
 	if !ok {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %q", ErrSlotNotFound, req.Slot)
@@ -651,14 +704,14 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 	startTime := time.Now().UTC()
 
 	s.mu.Lock()
-	slot, ok = s.slots[req.Slot]
+	slot, resolvedName, ok = s.resolveSlotLocked(resolvedName)
 	if !ok {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %q", ErrSlotNotFound, req.Slot)
 	}
 
-	// Compare-and-swap check.
-	if req.ExpectedGeneration > 0 && req.ExpectedGeneration != slot.CurrentGeneration {
+	// Compare-and-swap check (ExpectedGeneration == 0 checks baseline gen 0; use NoCAS for unconditional).
+	if req.ExpectedGeneration != NoCAS && req.ExpectedGeneration != slot.CurrentGeneration {
 		genID := s.allocGenLocked()
 		recID := s.allocReceiptIDLocked()
 		now := time.Now().UTC()
@@ -667,7 +720,7 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 
 		gen := &GenerationRecord{
 			GenerationID:     genID,
-			Slot:             req.Slot,
+			Slot:             resolvedName,
 			Actor:            actor,
 			Transport:        transport,
 			Tier:             effTier,
@@ -692,21 +745,21 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 			Transport:           transport,
 			Tier:                effTier,
 			Operation:           OpConflict,
-			Slot:                req.Slot,
+			Slot:                resolvedName,
 			SourceSHA256:        sha,
 			Status:              StatusConflict,
 			StartedAt:           startTime,
 			EndedAt:             now,
 			DurationMS:          dur,
 		}
-		_ = s.appendReceiptLocked(receipt)
+		recErr := s.appendReceiptLocked(receipt)
 		currentGen := slot.CurrentGeneration
 		s.mu.Unlock()
 
 		s.bus.Publish(Event{
 			Type:         EventConflict,
 			Actor:        actor,
-			Slot:         req.Slot,
+			Slot:         resolvedName,
 			GenerationID: genID,
 			Data: map[string]any{
 				"expected_generation": req.ExpectedGeneration,
@@ -714,38 +767,69 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 				"receipt_id":          recID,
 			},
 		})
-		return nil, &ConflictError{
-			Slot:               req.Slot,
+		ce := &ConflictError{
+			Slot:               resolvedName,
 			Actor:              actor,
 			ExpectedGeneration: req.ExpectedGeneration,
 			CurrentGeneration:  currentGen,
 			GenerationID:       genID,
 			ReceiptID:          recID,
 		}
-	}
-
-	// CAS succeeded: write atomically to watchDir if configured.
-	if s.watchDir != "" {
-		targetPath := filepath.Join(s.watchDir, req.Slot)
-		if err := atomicWriteFile(targetPath, []byte(req.Source), 0o644); err != nil {
-			s.mu.Unlock()
-			return nil, fmt.Errorf("devloop: write slot %q: %w", req.Slot, err)
+		if recErr != nil {
+			return nil, errors.Join(ce, fmt.Errorf("devloop: persist conflict receipt: %w", recErr))
 		}
-		slot.Path = targetPath
+		return nil, ce
 	}
 
 	genID := s.allocGenLocked()
 	recID := s.allocReceiptIDLocked()
 	prevGen := slot.CurrentGeneration
 	prevSource := slot.CurrentSource
-	diff := UnifiedDiff(prevSource, req.Source, req.Slot)
+	diff := UnifiedDiff(prevSource, req.Source, resolvedName)
 	sha := sha256Hex(req.Source)
 	now := time.Now().UTC()
 	dur := now.Sub(startTime).Milliseconds()
 
+	receipt := Receipt{
+		RunID:               s.runID,
+		GenerationID:        genID,
+		ServingGenerationID: slot.ServingGeneration,
+		ReceiptID:           recID,
+		Actor:               actor,
+		Transport:           transport,
+		Tier:                effTier,
+		Operation:           OpSubmitKernel,
+		Slot:                resolvedName,
+		SourceSHA256:        sha,
+		Status:              StatusPending,
+		StartedAt:           startTime,
+		EndedAt:             now,
+		DurationMS:          dur,
+	}
+
+	// CAS succeeded: write atomically to watchDir if configured.
+	var targetPath string
+	if s.watchDir != "" {
+		targetPath = filepath.Join(s.watchDir, resolvedName)
+		if err := atomicWriteFile(targetPath, []byte(req.Source), 0o644); err != nil {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("devloop: write slot %q: %w", resolvedName, err)
+		}
+	}
+	if err := s.appendReceiptLocked(receipt); err != nil {
+		if targetPath != "" {
+			_ = atomicWriteFile(targetPath, []byte(prevSource), 0o644)
+		}
+		s.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist audit receipt: %w", err)
+	}
+	if targetPath != "" {
+		slot.Path = targetPath
+	}
+
 	gen := &GenerationRecord{
 		GenerationID:     genID,
-		Slot:             req.Slot,
+		Slot:             resolvedName,
 		Actor:            actor,
 		Transport:        transport,
 		Tier:             effTier,
@@ -775,24 +859,7 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 		EndedAt:      now,
 		DurationMS:   dur,
 	})
-
-	receipt := Receipt{
-		RunID:               s.runID,
-		GenerationID:        genID,
-		ServingGenerationID: slot.ServingGeneration,
-		ReceiptID:           recID,
-		Actor:               actor,
-		Transport:           transport,
-		Tier:                effTier,
-		Operation:           OpSubmitKernel,
-		Slot:                req.Slot,
-		SourceSHA256:        sha,
-		Status:              StatusPending,
-		StartedAt:           startTime,
-		EndedAt:             now,
-		DurationMS:          dur,
-	}
-	_ = s.appendReceiptLocked(receipt)
+	s.syncRegistriesLocked(slot)
 
 	sessEv := s.attachGenerationToOpenAttemptLocked(actor, gen)
 	genCopy := cloneGenerationRecord(gen)
@@ -801,7 +868,7 @@ func (s *Store) SubmitEdit(ctx context.Context, req SubmitRequest) (*GenerationR
 	s.bus.Publish(Event{
 		Type:         EventEditSubmitted,
 		Actor:        actor,
-		Slot:         req.Slot,
+		Slot:         resolvedName,
 		GenerationID: genID,
 		Data: map[string]any{
 			"source_sha256":     sha,
@@ -839,24 +906,10 @@ func (s *Store) RecordCompileResult(genID int64, ok bool, compilerLog, ptxDiff, 
 		evType = EventCompileError
 	}
 	recID := s.allocReceiptIDLocked()
-	gen.Status = status
-	gen.CompilerLog = sanitizedLog
-	if sanitizedPTX != "" {
-		gen.PTXDiff = sanitizedPTX
+	dur := durationMS
+	if dur <= 0 {
+		dur = now.Sub(gen.StartedAt).Milliseconds()
 	}
-	if sanitizedSASS != "" {
-		gen.SASSDiff = sanitizedSASS
-	}
-	gen.EndedAt = now
-	if durationMS > 0 {
-		gen.DurationMS = durationMS
-	} else {
-		gen.DurationMS = now.Sub(gen.StartedAt).Milliseconds()
-	}
-	gen.ReceiptID = recID
-
-	s.updateSlotHistoryLocked(slot, gen)
-
 	servingGen := int64(0)
 	if slot != nil {
 		servingGen = slot.ServingGeneration
@@ -875,9 +928,29 @@ func (s *Store) RecordCompileResult(genID int64, ok bool, compilerLog, ptxDiff, 
 		Status:              status,
 		StartedAt:           gen.StartedAt,
 		EndedAt:             now,
-		DurationMS:          gen.DurationMS,
+		DurationMS:          dur,
 	}
-	_ = s.appendReceiptLocked(receipt)
+	if err := s.appendReceiptLocked(receipt); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist compile receipt: %w", err)
+	}
+
+	gen.Status = status
+	gen.CompilerLog = sanitizedLog
+	if sanitizedPTX != "" {
+		gen.PTXDiff = sanitizedPTX
+	}
+	if sanitizedSASS != "" {
+		gen.SASSDiff = sanitizedSASS
+	}
+	gen.EndedAt = now
+	gen.DurationMS = dur
+	gen.ReceiptID = recID
+
+	s.updateSlotHistoryLocked(slot, gen)
+	if ok && gen.SourceSHA256 != "" {
+		s.markRegistriesCompiledLocked(gen.Slot, gen.SourceSHA256, now)
+	}
 	sessEv := s.syncLinkedAttemptLocked(gen)
 	genCopy := cloneGenerationRecord(gen)
 	s.mu.Unlock()
@@ -911,17 +984,10 @@ func (s *Store) RecordPatched(genID int64, durationMS int64) (*GenerationRecord,
 	slot := s.slots[gen.Slot]
 	now := time.Now().UTC()
 	recID := s.allocReceiptIDLocked()
-	gen.Status = StatusOK
-	gen.EndedAt = now
+	dur := gen.DurationMS
 	if durationMS > 0 {
-		gen.DurationMS = durationMS
+		dur = durationMS
 	}
-	gen.ReceiptID = recID
-	if slot != nil {
-		slot.ServingGeneration = genID
-		s.updateSlotHistoryLocked(slot, gen)
-	}
-
 	receipt := Receipt{
 		RunID:               s.runID,
 		GenerationID:        genID,
@@ -936,9 +1002,22 @@ func (s *Store) RecordPatched(genID int64, durationMS int64) (*GenerationRecord,
 		Status:              StatusOK,
 		StartedAt:           gen.StartedAt,
 		EndedAt:             now,
-		DurationMS:          gen.DurationMS,
+		DurationMS:          dur,
 	}
-	_ = s.appendReceiptLocked(receipt)
+	if err := s.appendReceiptLocked(receipt); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist patch receipt: %w", err)
+	}
+
+	gen.Status = StatusOK
+	gen.EndedAt = now
+	gen.DurationMS = dur
+	gen.ReceiptID = recID
+	if slot != nil {
+		slot.ServingGeneration = genID
+		s.updateSlotHistoryLocked(slot, gen)
+		s.syncRegistriesLocked(slot)
+	}
 	sessEv := s.syncLinkedAttemptLocked(gen)
 	genCopy := cloneGenerationRecord(gen)
 	s.mu.Unlock()
@@ -974,20 +1053,16 @@ func (s *Store) RecordParity(genID int64, parity ParityResult, durationMS int64)
 	slot := s.slots[gen.Slot]
 	now := time.Now().UTC()
 	recID := s.allocReceiptIDLocked()
-	pCopy := parity
-	gen.Parity = &pCopy
+	nextStatus := gen.Status
 	if !parity.Passed {
-		gen.Status = StatusParityFailed
+		nextStatus = StatusParityFailed
 	} else if gen.Status == StatusPending || gen.Status == StatusCompiling {
-		gen.Status = StatusOK
+		nextStatus = StatusOK
 	}
-	gen.EndedAt = now
+	dur := gen.DurationMS
 	if durationMS > 0 {
-		gen.DurationMS = durationMS
+		dur = durationMS
 	}
-	gen.ReceiptID = recID
-	s.updateSlotHistoryLocked(slot, gen)
-
 	servingGen := int64(0)
 	if slot != nil {
 		servingGen = slot.ServingGeneration
@@ -1003,12 +1078,24 @@ func (s *Store) RecordParity(genID int64, parity ParityResult, durationMS int64)
 		Operation:           OpParity,
 		Slot:                gen.Slot,
 		SourceSHA256:        gen.SourceSHA256,
-		Status:              gen.Status,
+		Status:              nextStatus,
 		StartedAt:           gen.StartedAt,
 		EndedAt:             now,
-		DurationMS:          gen.DurationMS,
+		DurationMS:          dur,
 	}
-	_ = s.appendReceiptLocked(receipt)
+	if err := s.appendReceiptLocked(receipt); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist parity receipt: %w", err)
+	}
+
+	pCopy := parity
+	gen.Parity = &pCopy
+	gen.Status = nextStatus
+	gen.EndedAt = now
+	gen.DurationMS = dur
+	gen.ReceiptID = recID
+	s.updateSlotHistoryLocked(slot, gen)
+
 	sessEv := s.syncLinkedAttemptLocked(gen)
 	genCopy := cloneGenerationRecord(gen)
 	s.mu.Unlock()
@@ -1062,15 +1149,10 @@ func (s *Store) RecordProfile(genID int64, profile ProfileResult, durationMS int
 
 	now := time.Now().UTC()
 	recID := s.allocReceiptIDLocked()
-	profCopy := profile
-	gen.Profile = &profCopy
-	gen.EndedAt = now
+	dur := gen.DurationMS
 	if durationMS > 0 {
-		gen.DurationMS = durationMS
+		dur = durationMS
 	}
-	gen.ReceiptID = recID
-	s.updateSlotHistoryLocked(slot, gen)
-
 	servingGen := int64(0)
 	if slot != nil {
 		servingGen = slot.ServingGeneration
@@ -1089,9 +1171,20 @@ func (s *Store) RecordProfile(genID int64, profile ProfileResult, durationMS int
 		Status:              gen.Status,
 		StartedAt:           gen.StartedAt,
 		EndedAt:             now,
-		DurationMS:          gen.DurationMS,
+		DurationMS:          dur,
 	}
-	_ = s.appendReceiptLocked(receipt)
+	if err := s.appendReceiptLocked(receipt); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist profile receipt: %w", err)
+	}
+
+	profCopy := profile
+	gen.Profile = &profCopy
+	gen.EndedAt = now
+	gen.DurationMS = dur
+	gen.ReceiptID = recID
+	s.updateSlotHistoryLocked(slot, gen)
+
 	sessEv := s.syncLinkedAttemptLocked(gen)
 	genCopy := cloneGenerationRecord(gen)
 	s.mu.Unlock()
@@ -1132,6 +1225,9 @@ func (s *Store) Revert(ctx context.Context, req RevertRequest) (*GenerationRecor
 	if !effTier.Valid() || effTier.Rank() < TierKernel.Rank() {
 		return nil, fmt.Errorf("%w: need %q, have %q", ErrTierInsufficient, TierKernel, effTier)
 	}
+	if req.ExpectedGeneration < NoCAS {
+		return nil, fmt.Errorf("%w: expected_generation %d must be >= %d", ErrConflict, req.ExpectedGeneration, NoCAS)
+	}
 	actor := strings.TrimSpace(req.Actor)
 	if actor == "" {
 		actor = "anonymous"
@@ -1139,13 +1235,13 @@ func (s *Store) Revert(ctx context.Context, req RevertRequest) (*GenerationRecor
 	startTime := time.Now().UTC()
 
 	s.mu.Lock()
-	slot, ok := s.slots[req.Slot]
+	slot, resolvedName, ok := s.resolveSlotLocked(req.Slot)
 	if !ok {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %q", ErrSlotNotFound, req.Slot)
 	}
 
-	if req.ExpectedGeneration > 0 && req.ExpectedGeneration != slot.CurrentGeneration {
+	if req.ExpectedGeneration != NoCAS && req.ExpectedGeneration != slot.CurrentGeneration {
 		genID := s.allocGenLocked()
 		recID := s.allocReceiptIDLocked()
 		now := time.Now().UTC()
@@ -1159,19 +1255,19 @@ func (s *Store) Revert(ctx context.Context, req RevertRequest) (*GenerationRecor
 			Transport:           transport,
 			Tier:                effTier,
 			Operation:           OpConflict,
-			Slot:                req.Slot,
+			Slot:                resolvedName,
 			Status:              StatusConflict,
 			StartedAt:           startTime,
 			EndedAt:             now,
 			DurationMS:          now.Sub(startTime).Milliseconds(),
 		}
-		_ = s.appendReceiptLocked(receipt)
+		recErr := s.appendReceiptLocked(receipt)
 		s.mu.Unlock()
 
 		s.bus.Publish(Event{
 			Type:         EventConflict,
 			Actor:        actor,
-			Slot:         req.Slot,
+			Slot:         resolvedName,
 			GenerationID: genID,
 			Data: map[string]any{
 				"expected_generation": req.ExpectedGeneration,
@@ -1179,14 +1275,18 @@ func (s *Store) Revert(ctx context.Context, req RevertRequest) (*GenerationRecor
 				"receipt_id":          recID,
 			},
 		})
-		return nil, &ConflictError{
-			Slot:               req.Slot,
+		ce := &ConflictError{
+			Slot:               resolvedName,
 			Actor:              actor,
 			ExpectedGeneration: req.ExpectedGeneration,
 			CurrentGeneration:  cur,
 			GenerationID:       genID,
 			ReceiptID:          recID,
 		}
+		if recErr != nil {
+			return nil, errors.Join(ce, fmt.Errorf("devloop: persist conflict receipt: %w", recErr))
+		}
+		return nil, ce
 	}
 
 	var restoredSource string
@@ -1194,33 +1294,62 @@ func (s *Store) Revert(ctx context.Context, req RevertRequest) (*GenerationRecor
 		restoredSource = slot.BaselineSource
 	} else {
 		targetGen, exists := s.generations[req.TargetGeneration]
-		if !exists || targetGen.Slot != req.Slot || targetGen.Source == "" {
+		if !exists || targetGen.Slot != resolvedName || targetGen.Source == "" {
 			s.mu.Unlock()
-			return nil, fmt.Errorf("%w: target generation %d for slot %q", ErrGenerationNotFound, req.TargetGeneration, req.Slot)
+			return nil, fmt.Errorf("%w: target generation %d for slot %q", ErrGenerationNotFound, req.TargetGeneration, resolvedName)
 		}
 		restoredSource = targetGen.Source
-	}
-
-	if s.watchDir != "" {
-		targetPath := filepath.Join(s.watchDir, req.Slot)
-		if err := atomicWriteFile(targetPath, []byte(restoredSource), 0o644); err != nil {
-			s.mu.Unlock()
-			return nil, fmt.Errorf("devloop: write reverted slot %q: %w", req.Slot, err)
-		}
-		slot.Path = targetPath
 	}
 
 	genID := s.allocGenLocked()
 	recID := s.allocReceiptIDLocked()
 	prevGen := slot.CurrentGeneration
-	diff := UnifiedDiff(slot.CurrentSource, restoredSource, req.Slot)
+	prevSource := slot.CurrentSource
+	diff := UnifiedDiff(prevSource, restoredSource, resolvedName)
 	sha := sha256Hex(restoredSource)
 	now := time.Now().UTC()
 	dur := now.Sub(startTime).Milliseconds()
 
+	receipt := Receipt{
+		RunID:                s.runID,
+		GenerationID:         genID,
+		ServingGenerationID:  genID,
+		ReceiptID:            recID,
+		Actor:                actor,
+		Transport:            transport,
+		Tier:                 effTier,
+		Operation:            OpRevert,
+		Slot:                 resolvedName,
+		SourceSHA256:         sha,
+		RestoredGenerationID: req.TargetGeneration,
+		Status:               StatusReverted,
+		StartedAt:            startTime,
+		EndedAt:              now,
+		DurationMS:           dur,
+	}
+
+	var targetPath string
+	if s.watchDir != "" {
+		targetPath = filepath.Join(s.watchDir, resolvedName)
+		if err := atomicWriteFile(targetPath, []byte(restoredSource), 0o644); err != nil {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("devloop: write reverted slot %q: %w", resolvedName, err)
+		}
+	}
+	if err := s.appendReceiptLocked(receipt); err != nil {
+		if targetPath != "" {
+			_ = atomicWriteFile(targetPath, []byte(prevSource), 0o644)
+		}
+		s.mu.Unlock()
+		return nil, fmt.Errorf("devloop: persist revert receipt: %w", err)
+	}
+	if targetPath != "" {
+		slot.Path = targetPath
+	}
+
 	gen := &GenerationRecord{
 		GenerationID:       genID,
-		Slot:               req.Slot,
+		Slot:               resolvedName,
 		Actor:              actor,
 		Transport:          transport,
 		Tier:               effTier,
@@ -1252,25 +1381,8 @@ func (s *Store) Revert(ctx context.Context, req RevertRequest) (*GenerationRecor
 		EndedAt:      now,
 		DurationMS:   dur,
 	})
+	s.syncRegistriesLocked(slot)
 
-	receipt := Receipt{
-		RunID:                s.runID,
-		GenerationID:         genID,
-		ServingGenerationID:  genID,
-		ReceiptID:            recID,
-		Actor:                actor,
-		Transport:            transport,
-		Tier:                 effTier,
-		Operation:            OpRevert,
-		Slot:                 req.Slot,
-		SourceSHA256:         sha,
-		RestoredGenerationID: req.TargetGeneration,
-		Status:               StatusReverted,
-		StartedAt:            startTime,
-		EndedAt:              now,
-		DurationMS:           dur,
-	}
-	_ = s.appendReceiptLocked(receipt)
 	sessEv := s.attachGenerationToOpenAttemptLocked(actor, gen)
 	genCopy := cloneGenerationRecord(gen)
 	s.mu.Unlock()
@@ -1278,7 +1390,7 @@ func (s *Store) Revert(ctx context.Context, req RevertRequest) (*GenerationRecor
 	s.bus.Publish(Event{
 		Type:         EventReverted,
 		Actor:        actor,
-		Slot:         req.Slot,
+		Slot:         resolvedName,
 		GenerationID: genID,
 		Data: map[string]any{
 			"restored_generation_id": req.TargetGeneration,
@@ -1360,26 +1472,31 @@ func (s *Store) appendReceiptLocked(r Receipt) error {
 		r.Actor = s.tokens.Redact(r.Actor)
 		r.Slot = s.tokens.Redact(r.Slot)
 	}
+	if s.stateDir != "" {
+		line, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		if s.tokens != nil {
+			line = []byte(s.tokens.Redact(string(line)))
+		}
+		line = append(line, '\n')
+		receiptPath := filepath.Join(s.stateDir, "receipts.jsonl")
+		f, err := os.OpenFile(receiptPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		_, writeErr := f.Write(line)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
 	s.receipts = append(s.receipts, r)
-	if s.stateDir == "" {
-		return nil
-	}
-	line, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	if s.tokens != nil {
-		line = []byte(s.tokens.Redact(string(line)))
-	}
-	line = append(line, '\n')
-	receiptPath := filepath.Join(s.stateDir, "receipts.jsonl")
-	f, err := os.OpenFile(receiptPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(line)
-	return err
+	return nil
 }
 
 func (s *Store) updateSlotHistoryLocked(slot *SlotInfo, gen *GenerationRecord) {
@@ -1446,15 +1563,55 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+func cloneEvent(ev Event) Event {
+	cp := ev
+	cp.Data = cloneMap(ev.Data)
+	return cp
+}
+
 func cloneMap(m map[string]any) map[string]any {
 	if len(m) == 0 {
 		return nil
 	}
 	out := make(map[string]any, len(m))
 	for k, v := range m {
-		out[k] = v
+		out[k] = cloneValue(v)
 	}
 	return out
+}
+
+func cloneValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		return cloneMap(tv)
+	case map[string]string:
+		if tv == nil {
+			return nil
+		}
+		cp := make(map[string]string, len(tv))
+		for k, val := range tv {
+			cp[k] = val
+		}
+		return cp
+	case []string:
+		if tv == nil {
+			return nil
+		}
+		cp := make([]string, len(tv))
+		copy(cp, tv)
+		return cp
+	case []any:
+		if tv == nil {
+			return nil
+		}
+		cp := make([]any, len(tv))
+		for i, elem := range tv {
+			cp[i] = cloneValue(elem)
+		}
+		return cp
+	default:
+		return v
+	}
 }
 
 func cloneSlotInfo(slot *SlotInfo) *SlotInfo {

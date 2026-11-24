@@ -678,10 +678,11 @@ func TestStoreCASConcurrencyLifecycleAndReceipts(t *testing.T) {
 
 	// Revert back to gen1 and verify restored_generation_id + watchDir file content.
 	revGen, err := store.Revert(context.Background(), RevertRequest{
-		Slot:             "rmsnorm.cu",
-		TargetGeneration: gen1.GenerationID,
-		Actor:            "agent:a1",
-		Transport:        TransportLoopback,
+		Slot:               "rmsnorm.cu",
+		TargetGeneration:   gen1.GenerationID,
+		ExpectedGeneration: winners[0].GenerationID,
+		Actor:              "agent:a1",
+		Transport:          TransportLoopback,
 	})
 	if err != nil {
 		t.Fatalf("Revert: %v", err)
@@ -818,10 +819,11 @@ func TestSessionTxtarNotebookProfilesAndReplay(t *testing.T) {
 		t.Fatalf("AttemptBegin 2 = (%q, %v), want 002", att2, err)
 	}
 	g2, err := store.SubmitEdit(context.Background(), SubmitRequest{
-		Slot:      "rmsnorm.cu",
-		Source:    optimizedRMSNormCU,
-		Actor:     "agent:a1",
-		Transport: TransportLoopback,
+		Slot:               "rmsnorm.cu",
+		Source:             optimizedRMSNormCU,
+		ExpectedGeneration: g1.GenerationID,
+		Actor:              "agent:a1",
+		Transport:          TransportLoopback,
 	})
 	if err != nil {
 		t.Fatalf("attempt 002 SubmitEdit: %v", err)
@@ -1211,10 +1213,11 @@ func TestAttemptActsOnPreEditLockEnforcement(t *testing.T) {
 		t.Fatalf("AttemptBegin 2: %v", err)
 	}
 	if _, err := store.Revert(context.Background(), RevertRequest{
-		Slot:             "rmsnorm.cu",
-		TargetGeneration: g1.GenerationID,
-		Actor:            "agent:a1",
-		Transport:        TransportLoopback,
+		Slot:               "rmsnorm.cu",
+		TargetGeneration:   g1.GenerationID,
+		ExpectedGeneration: g1.GenerationID,
+		Actor:              "agent:a1",
+		Transport:          TransportLoopback,
 	}); err != nil {
 		t.Fatalf("Revert: %v", err)
 	}

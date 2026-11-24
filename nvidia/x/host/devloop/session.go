@@ -42,6 +42,7 @@ var (
 	ErrInvalidHypothesis  = errors.New("devloop: invalid hypothesis status")
 	ErrInvalidFeedback    = errors.New("devloop: invalid feedback entry")
 	ErrActsOnAfterEdit    = errors.New("devloop: acts_on must be declared before an edit attaches to the attempt")
+	ErrAttemptClosed      = errors.New("devloop: attempt is closed and immutable")
 )
 
 // SessionBase records the immutable baseline metadata for a session notebook.
@@ -469,13 +470,13 @@ func (s *Store) SetAttemptActsOn(sessionID, actor, attemptID string, actsOn ...s
 		s.mu.Unlock()
 		return fmt.Errorf("%w: %q in session %q", ErrAttemptNotFound, attemptID, sessionID)
 	}
+	if !att.Open {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: %w: attempt %q in session %q is already closed", ErrAttemptClosed, ErrActsOnAfterEdit, attemptID, sessionID)
+	}
 	if att.editAttached || att.PatchDiff != "" || att.Source != "" || (att.Result != nil && att.Result.GenerationID > 0) {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: attempt %q in session %q already has an edit attached", ErrActsOnAfterEdit, attemptID, sessionID)
-	}
-	if !att.Open {
-		s.mu.Unlock()
-		return fmt.Errorf("%w: attempt %q in session %q is already closed", ErrActsOnAfterEdit, attemptID, sessionID)
 	}
 	att.ActsOn = cleanActsOn
 	if att.Result != nil {
@@ -514,6 +515,10 @@ func (s *Store) AttemptEnd(sessionID, actor, attemptID, note string) error {
 	if !ok {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: %q in session %q", ErrAttemptNotFound, attemptID, sessionID)
+	}
+	if !att.Open {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: attempt %q in session %q", ErrAttemptClosed, attemptID, sessionID)
 	}
 	att.Open = false
 	att.EndedAt = now
@@ -728,6 +733,24 @@ func (s *Store) AttachProfile(sessionID, attemptID, kind string, rawBytes []byte
 		relPath = filepath.ToSlash(filepath.Join("profiles", sha[:2], sha+".pb.gz"))
 	}
 
+	// Validate that session and attempt exist and are still open before writing profile bytes to disk.
+	s.mu.Lock()
+	st, ok := s.sessions[sessionID]
+	if !ok {
+		s.mu.Unlock()
+		return ProfileRef{}, fmt.Errorf("%w: %q", ErrSessionNotFound, sessionID)
+	}
+	att, ok := st.attIndex[attemptID]
+	if !ok {
+		s.mu.Unlock()
+		return ProfileRef{}, fmt.Errorf("%w: %q in session %q", ErrAttemptNotFound, attemptID, sessionID)
+	}
+	if !att.Open {
+		s.mu.Unlock()
+		return ProfileRef{}, fmt.Errorf("%w: attempt %q in session %q", ErrAttemptClosed, attemptID, sessionID)
+	}
+	s.mu.Unlock()
+
 	if s.stateDir != "" {
 		diskPath := filepath.Join(s.stateDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(diskPath), 0o700); err != nil {
@@ -749,15 +772,19 @@ func (s *Store) AttachProfile(sessionID, attemptID, kind string, rawBytes []byte
 	cleanSummary := s.sanitize(summaryText)
 
 	s.mu.Lock()
-	st, ok := s.sessions[sessionID]
+	st, ok = s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
 		return ProfileRef{}, fmt.Errorf("%w: %q", ErrSessionNotFound, sessionID)
 	}
-	att, ok := st.attIndex[attemptID]
+	att, ok = st.attIndex[attemptID]
 	if !ok {
 		s.mu.Unlock()
 		return ProfileRef{}, fmt.Errorf("%w: %q in session %q", ErrAttemptNotFound, attemptID, sessionID)
+	}
+	if !att.Open {
+		s.mu.Unlock()
+		return ProfileRef{}, fmt.Errorf("%w: attempt %q in session %q", ErrAttemptClosed, attemptID, sessionID)
 	}
 	att.Profiles = append(att.Profiles, ref)
 	if cleanSummary != "" {
@@ -1124,7 +1151,7 @@ func (s *Store) syncLinkedAttemptLocked(gen *GenerationRecord) *Event {
 		return nil
 	}
 	att, ok := st.attIndex[ref.attemptID]
-	if !ok {
+	if !ok || !att.Open {
 		return nil
 	}
 	att.editAttached = true
@@ -1184,20 +1211,49 @@ type TxtarFile struct {
 	Data []byte
 }
 
-// FormatTxtar formats files into standard `-- name --` txtar archive bytes.
+func isTxtarMarkerLine(line string) bool {
+	if !strings.HasPrefix(line, "-- ") || !strings.HasSuffix(line, " --") || len(line) <= 6 {
+		return false
+	}
+	return strings.TrimSpace(line[3:len(line)-3]) != ""
+}
+
+func isEscapedTxtarMarkerLine(line string) bool {
+	i := 0
+	for i < len(line) && line[i] == '\\' {
+		i++
+	}
+	return i > 0 && isTxtarMarkerLine(line[i:])
+}
+
+// FormatTxtar formats files into standard `-- name --` txtar archive bytes,
+// losslessly escaping any content line matching `-- name --` (or already backslash-escaped
+// marker lines) so embedded content cannot inject forged txtar file boundaries.
 func FormatTxtar(files []TxtarFile) []byte {
 	var b bytes.Buffer
 	for _, f := range files {
-		fmt.Fprintf(&b, "-- %s --\n", f.Name)
-		b.Write(f.Data)
-		if len(f.Data) == 0 || f.Data[len(f.Data)-1] != '\n' {
+		safeName := strings.ReplaceAll(strings.ReplaceAll(f.Name, "\r", ""), "\n", "")
+		fmt.Fprintf(&b, "-- %s --\n", safeName)
+		content := strings.ReplaceAll(string(f.Data), "\r\n", "\n")
+		if content == "" {
+			b.WriteByte('\n')
+			continue
+		}
+		trimmed := strings.TrimSuffix(content, "\n")
+		for _, line := range strings.Split(trimmed, "\n") {
+			if isTxtarMarkerLine(line) || isEscapedTxtarMarkerLine(line) {
+				b.WriteByte('\\')
+			}
+			b.WriteString(line)
 			b.WriteByte('\n')
 		}
 	}
 	return b.Bytes()
 }
 
-// ParseTxtar parses a standard `-- name --` txtar archive into ordered TxtarFile entries.
+// ParseTxtar parses a `-- name --` txtar archive into ordered TxtarFile entries,
+// validating every entry path with ValidateSafeRelPath and unescaping marker lines
+// escaped by FormatTxtar.
 func ParseTxtar(data []byte) ([]TxtarFile, error) {
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	var files []TxtarFile
@@ -1217,20 +1273,24 @@ func ParseTxtar(data []byte) ([]TxtarFile, error) {
 	}
 
 	for idx, line := range lines {
-		if strings.HasPrefix(line, "-- ") && strings.HasSuffix(line, " --") && len(line) > 6 {
+		if isTxtarMarkerLine(line) {
 			name := strings.TrimSpace(line[3 : len(line)-3])
-			if name != "" {
-				flush()
-				curName = name
-				inFile = true
-				continue
+			if err := ValidateSafeRelPath(name); err != nil {
+				return nil, fmt.Errorf("devloop: unsafe txtar entry name %q: %w", name, err)
 			}
+			flush()
+			curName = name
+			inFile = true
+			continue
 		}
 		if !inFile {
 			continue
 		}
 		if idx == len(lines)-1 && line == "" {
 			continue
+		}
+		if isEscapedTxtarMarkerLine(line) {
+			line = line[1:]
 		}
 		curBuf.WriteString(line)
 		curBuf.WriteByte('\n')

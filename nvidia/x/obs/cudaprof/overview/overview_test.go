@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/pprof/profile"
 )
@@ -280,4 +281,28 @@ func TestSummarizeDetectsUnmatchedAndConcurrentRaceSafety(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestRenderOverviewUTF8LabelTruncation(t *testing.T) {
+	base := ProfileSummary{
+		ID:             "base",
+		Name:           "aモデルα_ベースライン_プロファイル_最適化テスト",
+		StepUs:         2000,
+		SummedKernelUs: 1800,
+		Ops:            []OpBreakdown{{Op: "gemm", UsPerStep: 1800, SharePct: 100}},
+	}
+	target := ProfileSummary{
+		ID:             "target",
+		Name:           "x_kernel_αβγδεζηθικλμνξοπρστυφχψω",
+		StepUs:         1000,
+		SummedKernelUs: 900,
+		Ops:            []OpBreakdown{{Op: "gemm", UsPerStep: 900, SharePct: 100}},
+	}
+	htmlOut := RenderOverviewHTML(Compare(base, target))
+	if !utf8.ValidString(htmlOut) {
+		t.Fatalf("RenderOverviewHTML produced invalid UTF-8 after truncating multi-byte labels")
+	}
+	if !strings.Contains(htmlOut, "…") {
+		t.Fatalf("expected truncated label ellipsis in rendered SVG")
+	}
 }
