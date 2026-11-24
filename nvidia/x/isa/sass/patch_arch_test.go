@@ -37,20 +37,20 @@ func TestCheckPatchCubinArch(t *testing.T) {
 		if !errors.Is(err, cuda.ErrHardwarePending) {
 			t.Errorf("CheckPatchCubinArch(%q) = %v, want ErrHardwarePending", arch, err)
 		}
-		if err != nil && !strings.Contains(err.Error(), "SM103a") {
-			t.Errorf("CheckPatchCubinArch(%q) error %q should document SM103a verification gap", arch, err.Error())
+		if err != nil && !strings.Contains(err.Error(), "sm_103a silicon") {
+			t.Errorf("CheckPatchCubinArch(%q) error %q should document live sm_103a silicon qualification gap", arch, err.Error())
 		}
 		gaps := cudasass.PatchCubinArchGaps(arch)
-		if len(gaps) != 3 {
-			t.Errorf("PatchCubinArchGaps(%q) returned %d gaps (%v), want 3 remaining unverified gaps", arch, len(gaps), gaps)
+		if len(gaps) != 1 {
+			t.Errorf("PatchCubinArchGaps(%q) returned %d gaps (%v), want 1 remaining live-silicon gap", arch, len(gaps), gaps)
 		}
 		joined := strings.Join(gaps, "\n")
-		for _, wantSub := range []string{"DecodeControl/EncodeControl", "isaTableSM103", "RCudaAbs32Lo32=56"} {
+		for _, wantSub := range []string{"live sm_103a silicon execution", "cuModuleLoadData", "R_CUDA_ABS32_LO_32/HI_32"} {
 			if !strings.Contains(joined, wantSub) {
 				t.Errorf("PatchCubinArchGaps(%q) missing expected gap %q in:\n%s", arch, wantSub, joined)
 			}
 		}
-		for _, verifiedSub := range []string{"0x358", "displaced-entry opcode allowlist"} {
+		for _, verifiedSub := range []string{"0x358", "displaced-entry opcode allowlist", "DecodeControl/EncodeControl", "isaTableSM103", "RCudaAbs32Lo32=56"} {
 			if strings.Contains(joined, verifiedSub) {
 				t.Errorf("PatchCubinArchGaps(%q) still lists already-verified item %q in:\n%s", arch, verifiedSub, joined)
 			}
@@ -225,8 +225,8 @@ func TestSM103ACalibrationProbeSource(t *testing.T) {
 		}
 	}
 
-	// Confirm the remaining sm_103a gaps are still non-empty and fail-closed.
-	if gaps := cudasass.PatchCubinArchGaps(cudasass.SM103a); len(gaps) != 3 {
-		t.Errorf("PatchCubinArchGaps(SM103a) has %d gaps, want 3", len(gaps))
+	// Confirm the remaining sm_103a gap is narrowed to live silicon execution and fails closed.
+	if gaps := cudasass.PatchCubinArchGaps(cudasass.SM103a); len(gaps) != 1 {
+		t.Errorf("PatchCubinArchGaps(SM103a) has %d gaps, want 1", len(gaps))
 	}
 }

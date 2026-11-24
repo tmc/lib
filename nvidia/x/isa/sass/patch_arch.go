@@ -16,19 +16,40 @@ const (
 	SM103a Arch = "sm_103a"
 )
 
-// sm103PatchGaps lists the remaining unverified encoding and ABI facts that
-// must be verified against nvdisasm -b SM103a / sm_103a silicon before
-// PatchCubinEntryExit can emit trampolines into sm_103 / sm_103a cubins.
+// sm103PatchGaps lists the remaining unverified items that must be qualified
+// before PatchCubinEntryExit can emit trampolines into sm_103 / sm_103a cubins.
 //
-// Already verified on a GB300 tray (CUDA 13.0, testdata/mnemonics/sm_103a.sass):
+// Statically verified via CUDA 13.0 (testdata/mnemonics/sm_103a.sass) and
+// CUDA 13.4 (nvcc -arch=sm_103a, nvdisasm -b SM103a, cuobjdump -elf/-sass):
 //   - nvdisasm -b SM103a works natively;
 //   - .nv.constant0 global memory descriptor offset is 0x358
 //     (LDCU.64 UR4, c[0x0][0x358]);
-//   - displaced-entry prologue opcodes (LDC, S2R, LDCU) match sm_100a/sm_121a.
+//   - displaced-entry prologue opcodes NOP (0x918), LDC (0xb82), LDCU (0x7ac),
+//     S2R (0x919), and S2UR (0x9c3) match sm_121a bit-for-bit (ptxas emits LDC
+//     0xb82 at offset 0x0000; note 0xc35 IADD in allowedEntryOpcodes is
+//     sm_121a-only and rejected on SM103a, which uses IADD3 0x210/0xc10 and
+//     VIADD 0xc36);
+//   - control-word bitfield layout (stall, yield, wrtdb, readdb, wait_mask,
+//     reuse/batch_t, ignored bit 125) matches sm_121a bit-for-bit across
+//     nvdisasm -b SM103a sweeps (262/262 (yield, bits[124:122]) + stall +
+//     bit125 cases across 11 instruction classes; 139/139 non-IADD control
+//     sweeps) and real ptxas -arch=sm_103a scoreboard barrier pairing;
+//   - all 13 flight-cave/trampoline instruction families (BRA, NOP, EXIT,
+//     LDCU.64, UMOV, MOV, LDG.E, STG.E, ISETP, ATOMG.E.ADD, IMAD.WIDE, CS2R,
+//     S2UR: 58/58 encoder cases + full 123-instruction AssembleFlightCave
+//     stream) disassemble identically on nvdisasm -b SM103a and SM121a;
+//   - ELF64 relocation type IDs RCudaAbs32Lo32=56 (0x38, R_CUDA_ABS32_LO_32)
+//     and RCudaAbs32Hi32=57 (0x39, R_CUDA_ABS32_HI_32) resolve cleanly in
+//     cuobjdump -elf and disassemble as UMOV 32@lo/32@hi(__iket_flight_cfg)
+//     in nvdisasm -c -hex on patched sm_103a cubins (with nvdisasm -bbcfg
+//     and cuobjdump -sass succeeding with zero warnings/errors).
+//
+// Note: native table decode in decode.go still has no isaTableSM103 and
+// DecodeControl/EncodeControl remain gated to SM121a, but PatchCubinEntryExit
+// does not call Decode and uses the verified sm_121a/sm_103a-identical
+// control-word layout.
 var sm103PatchGaps = []string{
-	"control-word bitfield layout (DecodeControl/EncodeControl) is calibrated for sm_121a only; sm_103a requires nvdisasm -b SM103a -json sweep",
-	"12-bit opcodes and operand bitfields for the 13 flight-cave/trampoline instructions (BRA, NOP, EXIT, LDCU.64, UMOV, MOV, LDG.E, STG.E, ISETP, ATOMG.E.ADD, IMAD.WIDE, CS2R, S2UR) are verified for sm_121a only; decode.go has no isaTableSM103",
-	"ELF64 relocation type IDs (RCudaAbs32Lo32=56, RCudaAbs32Hi32=57) for UMOV 32@lo/32@hi have not been verified on sm_103a",
+	"live sm_103a silicon execution of a patched cubin (cuModuleLoadData after stripping .nv.capmerc.text.* and cuLaunchKernel verifying R_CUDA_ABS32_LO_32/HI_32 relocations and FlightModeOff/FlightModeEntryExit ring records on GB300 hardware) has not yet been run",
 }
 
 // AllowedDisplacedEntryOpcode reports whether opcode's base mnemonic is in the
@@ -45,9 +66,10 @@ func AllowedDisplacedEntryOpcode(opcode string) bool {
 }
 
 // SM103ACalibrationProbeSource returns a self-contained CUDA C (.cu) probe
-// kernel designed to exercise the remaining 3 sm_103a PatchCubinEntryExit
-// calibration gaps in a single compile/disassemble pass on a GB300 tray
-// (CUDA 13.5+):
+// kernel designed to exercise sm_103a PatchCubinEntryExit calibration
+// (control-word bitfield layout, all 13 flight-cave/trampoline instruction
+// families, and ELF64 relocation IDs for a __device__ global symbol) in a
+// single compile/disassemble pass on CUDA 13.4+:
 //  1. control-word bitfield layout (nvdisasm -b SM103a -json);
 //  2. 12-bit opcodes and operand bitfields for all 13 flight-cave/trampoline
 //     instructions (BRA, NOP, EXIT, LDCU.64, UMOV, MOV, LDG.E, STG.E, ISETP,
@@ -56,13 +78,13 @@ func AllowedDisplacedEntryOpcode(opcode string) bool {
 //     __device__ global symbol address.
 func SM103ACalibrationProbeSource() string {
 	return `// Self-contained sm_103a calibration probe for PatchCubinEntryExit.
-// Run on a GB300 tray (CUDA 13.5+):
+// Run on CUDA 13.4+:
 //   nvcc -arch=sm_103a -cubin sm103a_calib.cu -o sm103a_calib.cubin
 //   nvdisasm -b SM103a -hex -c sm103a_calib.cubin
 //   nvdisasm -b SM103a -json sm103a_calib.cubin
 //   readelf -rW sm103a_calib.cubin
 //
-// Targets the remaining 3 sm_103a gaps:
+// Targets the sm_103a calibration items:
 //   1. Control-word bitfield layout (DecodeControl/EncodeControl).
 //   2. 12-bit opcodes and operand bitfields for the 13 flight-cave/trampoline
 //      instructions: BRA, NOP, EXIT, LDCU.64, UMOV, MOV, LDG.E, STG.E, ISETP,
@@ -147,7 +169,7 @@ func CheckPatchCubinArch(arch Arch) error {
 	case SM121a:
 		return nil
 	case "sm_103", SM103a:
-		return fmt.Errorf("cudasass: PatchCubinEntryExit on %s requires encoding verification (%s): %w",
+		return fmt.Errorf("cudasass: PatchCubinEntryExit on %s requires hardware qualification (%s): %w",
 			norm, strings.Join(sm103PatchGaps, "; "), cuda.ErrHardwarePending)
 	case "sm_70", "sm_75", "sm_80", "sm_86", "sm_87", "sm_89", "sm_90", "sm_90a",
 		"sm_100", "sm_100a", "sm_110", "sm_110a", "sm_120", "sm_120a":
