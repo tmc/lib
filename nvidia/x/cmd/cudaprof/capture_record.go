@@ -1451,6 +1451,11 @@ Options:
                                capture_end so steady-state replays and eager paths pay zero overhead;
                                sets CUDAPROF_ANNOTATE_GRAPHS and records annotate_graphs in
                                capture-status.json
+  --run-id <id>                run identifier for joining captures, summaries, fleet, and OTLP
+                               (fallback: CUDAPROF_RUN_ID)
+  --harness-commit <sha>       load-test harness commit SHA (fallback: CUDAPROF_HARNESS_COMMIT)
+  --pod-uid <uid>              Kubernetes Pod UID (fallback: CUDAPROF_POD_UID, POD_UID)
+  --generation-id <id>         in-Pod restart generation index (fallback: CUDAPROF_GENERATION_ID)
   --memsets                     collect memset activity. Off by default: with it on,
                                 cuGraphLaunch has faulted inside libcuda for a CUDA-graph
                                 MLX workload on GB10. Without it a target's memsets are

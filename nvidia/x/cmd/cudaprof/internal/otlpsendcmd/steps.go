@@ -63,9 +63,80 @@ func resolveDecodeLimits(cap *cudaprof.Capture, maxRecords, journalBytes int64) 
 	return maxRecords, journalBytes
 }
 
-func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.Span, error) {
+type captureRunIdentity struct {
+	RunID         string `json:"run_id,omitempty"`
+	HarnessCommit string `json:"harness_commit,omitempty"`
+	PodUID        string `json:"pod_uid,omitempty"`
+	ProfilerMode  string `json:"profiler_mode,omitempty"`
+	GenerationID  string `json:"generation_id,omitempty"`
+}
+
+func readCaptureRunIdentity(cap *cudaprof.Capture, getenv func(string) string) captureRunIdentity {
+	var id captureRunIdentity
+	if cap != nil {
+		if data, ok := cap.Files["capture-status.json"]; ok && len(data) > 0 {
+			var env struct {
+				Status struct {
+					RunIdentity *captureRunIdentity `json:"run_identity"`
+				} `json:"status"`
+			}
+			if json.Unmarshal(data, &env) == nil && env.Status.RunIdentity != nil {
+				id = *env.Status.RunIdentity
+			}
+		}
+	}
+	id.RunID = strings.TrimSpace(id.RunID)
+	id.HarnessCommit = strings.TrimSpace(id.HarnessCommit)
+	id.PodUID = strings.TrimSpace(id.PodUID)
+	id.ProfilerMode = strings.TrimSpace(id.ProfilerMode)
+	id.GenerationID = strings.TrimSpace(id.GenerationID)
+	if getenv != nil {
+		if id.RunID == "" {
+			id.RunID = strings.TrimSpace(getenv("CUDAPROF_RUN_ID"))
+		}
+		if id.HarnessCommit == "" {
+			id.HarnessCommit = strings.TrimSpace(getenv("CUDAPROF_HARNESS_COMMIT"))
+		}
+		if id.PodUID == "" {
+			id.PodUID = strings.TrimSpace(getenv("CUDAPROF_POD_UID"))
+		}
+		if id.PodUID == "" {
+			id.PodUID = strings.TrimSpace(getenv("POD_UID"))
+		}
+		if id.ProfilerMode == "" {
+			id.ProfilerMode = strings.TrimSpace(getenv("CUDAPROF_PROFILER_MODE"))
+		}
+		if id.GenerationID == "" {
+			id.GenerationID = strings.TrimSpace(getenv("CUDAPROF_GENERATION_ID"))
+		}
+	}
+	return id
+}
+
+func applyRunIdentityResourceAttrs(dst map[string]any, id captureRunIdentity) {
+	if dst == nil {
+		return
+	}
+	if id.RunID != "" {
+		dst["run_id"] = id.RunID
+	}
+	if id.HarnessCommit != "" {
+		dst["harness_commit"] = id.HarnessCommit
+	}
+	if id.PodUID != "" {
+		dst["pod_uid"] = id.PodUID
+	}
+	if id.ProfilerMode != "" {
+		dst["profiler_mode"] = id.ProfilerMode
+	}
+	if id.GenerationID != "" {
+		dst["generation_id"] = id.GenerationID
+	}
+}
+
+func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.Span, captureRunIdentity, error) {
 	if len(paths) == 0 {
-		return nil, errors.New("otlpsend: -steps requires one multi-process capture or two or more rank captures")
+		return nil, captureRunIdentity{}, errors.New("otlpsend: -steps requires one multi-process capture or two or more rank captures")
 	}
 
 	var align advise.Alignment
@@ -75,7 +146,7 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 	case "clock":
 		align = advise.AlignClock
 	default:
-		return nil, fmt.Errorf("otlpsend: -align must be collective or clock, not %q", opts.align)
+		return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: -align must be collective or clock, not %q", opts.align)
 	}
 
 	var rankRE *regexp.Regexp
@@ -83,7 +154,7 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		var err error
 		rankRE, err = regexp.Compile(opts.rankPattern)
 		if err != nil {
-			return nil, fmt.Errorf("otlpsend: -rank-pattern: %w", err)
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: -rank-pattern: %w", err)
 		}
 	}
 
@@ -98,14 +169,14 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 	if len(paths) == 1 {
 		cap, err := cudaprof.OpenLimits(paths[0], openLimits)
 		if err != nil {
-			return nil, fmt.Errorf("otlpsend: open %s: %w", paths[0], err)
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: open %s: %w", paths[0], err)
 		}
 		primaryCap = cap
 		maxRecords, journalBytes = resolveDecodeLimits(cap, opts.maxRecords, opts.journalBytes)
 		captureID = strings.TrimSuffix(filepath.Base(paths[0]), filepath.Ext(paths[0]))
 		ranks, err = splitCaptureRanks(cap, rankRE, maxRecords, journalBytes)
 		if err != nil {
-			return nil, fmt.Errorf("otlpsend: %w", err)
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: %w", err)
 		}
 	} else {
 		captureID = strings.TrimSuffix(filepath.Base(paths[0]), filepath.Ext(paths[0]))
@@ -113,7 +184,7 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		for _, p := range paths {
 			cap, err := cudaprof.OpenLimits(p, openLimits)
 			if err != nil {
-				return nil, fmt.Errorf("otlpsend: open %s: %w", p, err)
+				return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: open %s: %w", p, err)
 			}
 			if primaryCap == nil {
 				primaryCap = cap
@@ -132,7 +203,7 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		var err error
 		windows, err = resolveStepWindows(primaryCap, windowLabel, opts.windowFile, maxRecords, journalBytes)
 		if err != nil {
-			return nil, fmt.Errorf("otlpsend: %w", err)
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: %w", err)
 		}
 		// When ranks share one clock (a single multi-process capture or
 		// clock-aligned captures), drop out-of-window records early during
@@ -162,15 +233,15 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 	report, err := advise.AnalyzeRankSteps(ranks, align, stepOpts)
 	if err != nil {
 		if windowLabel != "" && strings.Contains(err.Error(), "no CUDA graph replays") || (windowLabel != "" && strings.Contains(err.Error(), "no decode steps matched")) {
-			return nil, fmt.Errorf("otlpsend: -window %q matched no decode steps", windowLabel)
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: -window %q matched no decode steps", windowLabel)
 		}
-		return nil, fmt.Errorf("otlpsend: %w", err)
+		return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: %w", err)
 	}
 
 	if len(windows) > 0 {
 		report.Steps = filterStepsByWindows(report.Steps, windows)
 		if len(report.Steps) == 0 {
-			return nil, fmt.Errorf("otlpsend: -window %q matched no decode steps", windowLabel)
+			return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: -window %q matched no decode steps", windowLabel)
 		}
 	}
 
@@ -179,9 +250,9 @@ func buildMultiRankStepSpans(paths []string, opts stepsModeOptions) ([]cudaprof.
 		Window:    windowLabel,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("otlpsend: build step spans: %w", err)
+		return nil, captureRunIdentity{}, fmt.Errorf("otlpsend: build step spans: %w", err)
 	}
-	return spans, nil
+	return spans, readCaptureRunIdentity(primaryCap, os.Getenv), nil
 }
 
 func splitCaptureRanks(cap *cudaprof.Capture, pattern *regexp.Regexp, maxRecords, journalBytes int64) ([]advise.Rank, error) {

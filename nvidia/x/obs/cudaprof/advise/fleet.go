@@ -92,6 +92,12 @@ type FleetSample struct {
 	SGLangMetrics *SGLangMetrics        `json:"sglang_metrics,omitempty"`
 	PrefixCache   *PrefixCacheTelemetry `json:"prefix_cache,omitempty"`
 
+	RunID         string `json:"run_id,omitempty"`
+	HarnessCommit string `json:"harness_commit,omitempty"`
+	PodUID        string `json:"pod_uid,omitempty"`
+	ProfilerMode  string `json:"profiler_mode,omitempty"`
+	GenerationID  string `json:"generation_id,omitempty"`
+
 	Straggler string `json:"straggler,omitempty"`
 }
 
@@ -184,7 +190,7 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 		Collectives: tl.Collectives,
 		Straggler:   tl.Straggler,
 	}
-	sample.BuildVersion, sample.AnnotateGraphs = extractFleetStatusMeta(ranks)
+	applyFleetStatusMeta(&sample, ranks)
 	sample.SGLangMetrics = extractFleetSGLangMetrics(ranks)
 	if len(tl.CollectiveByKernel) > 0 {
 		sample.CollectiveByKernel = make(map[string]int, len(tl.CollectiveByKernel))
@@ -378,7 +384,7 @@ func SummarizeFleetCapture(name string, ranks []Rank, align Alignment) (FleetSam
 	return sample, nil
 }
 
-func extractFleetStatusMeta(ranks []Rank) (buildVersion string, annotateGraphs bool) {
+func applyFleetStatusMeta(sample *FleetSample, ranks []Rank) {
 	for _, r := range ranks {
 		if r.Capture == nil || len(r.Capture.Files) == 0 {
 			continue
@@ -398,6 +404,13 @@ func extractFleetStatusMeta(ranks []Rank) (buildVersion string, annotateGraphs b
 				AnnotateGraphs *struct {
 					Active bool `json:"active"`
 				} `json:"annotate_graphs"`
+				RunIdentity *struct {
+					RunID         string `json:"run_id"`
+					HarnessCommit string `json:"harness_commit"`
+					PodUID        string `json:"pod_uid"`
+					ProfilerMode  string `json:"profiler_mode"`
+					GenerationID  string `json:"generation_id"`
+				} `json:"run_identity"`
 			} `json:"status"`
 		}
 		if json.Unmarshal(raw, &envelope) != nil {
@@ -408,14 +421,20 @@ func extractFleetStatusMeta(ranks []Rank) (buildVersion string, annotateGraphs b
 			rev = strings.TrimSpace(envelope.Status.AgentIdentity.AgentRevision)
 		}
 		if rev != "" && !strings.EqualFold(rev, "unknown") {
-			buildVersion = rev
+			sample.BuildVersion = rev
 		}
 		if envelope.Status.AnnotateGraphs != nil && envelope.Status.AnnotateGraphs.Active {
-			annotateGraphs = true
+			sample.AnnotateGraphs = true
 		}
-		return buildVersion, annotateGraphs
+		if ri := envelope.Status.RunIdentity; ri != nil {
+			sample.RunID = strings.TrimSpace(ri.RunID)
+			sample.HarnessCommit = strings.TrimSpace(ri.HarnessCommit)
+			sample.PodUID = strings.TrimSpace(ri.PodUID)
+			sample.ProfilerMode = strings.TrimSpace(ri.ProfilerMode)
+			sample.GenerationID = strings.TrimSpace(ri.GenerationID)
+		}
+		return
 	}
-	return "", false
 }
 
 func extractFleetSGLangMetrics(ranks []Rank) *SGLangMetrics {
@@ -706,6 +725,11 @@ func checkReplicaComparability(scope string, samples []FleetSample) []Comparabil
 		issues = append(issues, issue)
 	}
 
+	// 0d. Profiler mode consistency: never mix profiled captures with unprofiled or different profiler modes.
+	if issue, ok := checkStringReplicaConsistency(scope, "profiler_mode", "profiler mode", "(unknown)", samples, func(s FleetSample) string { return s.ProfilerMode }); ok {
+		issues = append(issues, issue)
+	}
+
 	// 1. Decode-step count consistency (pair-relative tolerance).
 	hasSteps := false
 	for _, s := range samples {
@@ -802,6 +826,26 @@ func checkABComparability(a, b []FleetSample) []ComparabilityIssue {
 			Expected: dispA,
 			Observed: dispB,
 			Detail:   fmt.Sprintf("window name differs between A and B: A=%s vs B=%s", dispA, dispB),
+		})
+	}
+
+	// 0d. Refuse silently mixing different profiler modes (or profiled vs unprofiled) across A vs B.
+	pmA := modeString(a, func(s FleetSample) string { return s.ProfilerMode })
+	pmB := modeString(b, func(s FleetSample) string { return s.ProfilerMode })
+	if (pmA != "" || pmB != "") && pmA != pmB {
+		dispA, dispB := pmA, pmB
+		if dispA == "" {
+			dispA = "(unknown)"
+		}
+		if dispB == "" {
+			dispB = "(unknown)"
+		}
+		issues = append(issues, ComparabilityIssue{
+			Scope:    "A vs B",
+			Kind:     "profiler_mode",
+			Expected: dispA,
+			Observed: dispB,
+			Detail:   fmt.Sprintf("profiler mode differs between A and B: A=%s vs B=%s", dispA, dispB),
 		})
 	}
 

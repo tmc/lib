@@ -21,7 +21,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-const sglangUsage = `usage: cudaprof sglang [-url URL] [-endpoint PATH] [-model NAME] [-concurrency N] [-requests N] [-warmup N] [-max-tokens N] [-seed N] [-prompt TEXT] [-profile-endpoints=true] [-annotate-graphs auto|on|off] [-finalize-path PATH] [-finalize-timeout D] [-out-dir DIR] [-pprof PATH] [-base-pprof PATH] [-timeout D] [-json]
+const sglangUsage = `usage: cudaprof sglang [-url URL] [-endpoint PATH] [-model NAME] [-concurrency N] [-requests N] [-warmup N] [-max-tokens N] [-seed N] [-prompt TEXT] [-profile-endpoints=true] [-annotate-graphs auto|on|off] [-run-id ID] [-harness-commit SHA] [-pod-uid UID] [-generation-id ID] [-finalize-path PATH] [-finalize-timeout D] [-out-dir DIR] [-pprof PATH] [-base-pprof PATH] [-timeout D] [-json]
 
 Drive a warm SGLang server through a deterministic profiling window:
 
@@ -53,6 +53,7 @@ type sglangConfig struct {
 	Prompt           string
 	ProfileEndpoints bool
 	AnnotateGraphs   string
+	RunIdentity      RunIdentity
 	FinalizePath     string
 	FinalizeTimeout  time.Duration
 	OutDir           string
@@ -104,6 +105,7 @@ type sglangRunSummary struct {
 	Seed              int64                 `json:"seed"`
 	ProfileEndpoints  bool                   `json:"profile_endpoints"`
 	AnnotateGraphs    *captureAnnotateGraphs `json:"annotate_graphs,omitempty"`
+	RunIdentity       *RunIdentity           `json:"run_identity,omitempty"`
 	ProfileStarted    bool                   `json:"profile_started"`
 	ProfileStopped    bool                  `json:"profile_stopped"`
 	FinalizePath      string                `json:"finalize_path,omitempty"`
@@ -175,6 +177,10 @@ func parseSGLangFlags(args []string) (sglangConfig, bool, error) {
 	fs.StringVar(&cfg.Prompt, "prompt", defaultSGLangPrompt, "prompt text")
 	fs.BoolVar(&cfg.ProfileEndpoints, "profile-endpoints", true, "call /start_profile and /stop_profile")
 	fs.StringVar(&cfg.AnnotateGraphs, "annotate-graphs", annotateGraphsAuto, "capture-only CUDA graph module NVTX annotation mode (auto, on, or off)")
+	fs.StringVar(&cfg.RunIdentity.RunID, "run-id", "", "run identifier for joining captures, summaries, fleet, and OTLP (fallback: CUDAPROF_RUN_ID)")
+	fs.StringVar(&cfg.RunIdentity.HarnessCommit, "harness-commit", "", "load-test harness commit SHA (fallback: CUDAPROF_HARNESS_COMMIT)")
+	fs.StringVar(&cfg.RunIdentity.PodUID, "pod-uid", "", "Kubernetes Pod UID (fallback: CUDAPROF_POD_UID, POD_UID)")
+	fs.StringVar(&cfg.RunIdentity.GenerationID, "generation-id", "", "in-Pod restart generation index (fallback: CUDAPROF_GENERATION_ID)")
 	fs.StringVar(&cfg.FinalizePath, "finalize-path", "", "path to trigger cudaprof finalize after /stop_profile")
 	fs.DurationVar(&cfg.FinalizeTimeout, "finalize-timeout", 0, "wait up to this duration for finalize .done receipt (0 = trigger file only)")
 	fs.StringVar(&cfg.OutDir, "out-dir", "", "directory to write sglang-run.json and analysis outputs")
@@ -247,6 +253,7 @@ func validateSGLangConfig(cfg *sglangConfig) error {
 		return fmt.Errorf("sglang: %w", err)
 	}
 	cfg.AnnotateGraphs = mode
+	cfg.RunIdentity = resolveRunIdentity(cfg.RunIdentity, os.Getenv, deriveSGLangProfilerMode(*cfg, os.Getenv))
 	return nil
 }
 
@@ -278,6 +285,7 @@ func executeSGLangDriver(ctx context.Context, cfg sglangConfig, client *http.Cli
 		ag.Mode = annotateGraphsAuto
 		ag.Active = true
 	}
+	runID := resolveRunIdentity(cfg.RunIdentity, os.Getenv, deriveSGLangProfilerMode(cfg, os.Getenv))
 	summary := sglangRunSummary{
 		Schema:           sglangSummarySchema,
 		URL:              cfg.URL,
@@ -289,6 +297,7 @@ func executeSGLangDriver(ctx context.Context, cfg sglangConfig, client *http.Cli
 		Seed:             cfg.Seed,
 		ProfileEndpoints: cfg.ProfileEndpoints,
 		AnnotateGraphs:   &ag,
+		RunIdentity:      runID.orNil(),
 		FinalizePath:     cfg.FinalizePath,
 		PProfPath:        cfg.PProfPath,
 		BasePProfPath:    cfg.BasePProfPath,

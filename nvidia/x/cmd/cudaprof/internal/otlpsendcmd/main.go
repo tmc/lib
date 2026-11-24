@@ -151,7 +151,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			capPaths = append(capPaths, *inPath)
 		}
 		capPaths = append(capPaths, fs.Args()...)
-		spans, err := buildMultiRankStepSpans(capPaths, stepsModeOptions{
+		spans, runIdentity, err := buildMultiRankStepSpans(capPaths, stepsModeOptions{
 			align:        *align,
 			rankPattern:  *rankPattern,
 			windowSpec:   *windowSpec,
@@ -230,6 +230,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if *envName != "" {
 			resAttrs["deployment.environment"] = *envName
 		}
+		applyRunIdentityResourceAttrs(resAttrs, runIdentity)
 		s := &sender{
 			client:   &http.Client{Timeout: *timeout},
 			endpoint: targetEndpoint,

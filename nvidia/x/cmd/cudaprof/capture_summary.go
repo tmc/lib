@@ -74,6 +74,7 @@ type captureSummary struct {
 	// names in the status.
 	FinalizeRequest     *finalizeReceipt     `json:"finalize_request,omitempty"`
 	ProcessCompleteness *processCompleteness `json:"process_completeness,omitempty"`
+	RunIdentity         *RunIdentity         `json:"run_identity,omitempty"`
 	// Messages are the lines the controller would have written to stderr,
 	// in order, without their "cudaprof: " prefix.
 	Messages []string `json:"messages"`
@@ -256,6 +257,7 @@ type fleetSampleFile struct {
 	Version       int                           `json:"version"`
 	Capture       string                        `json:"capture,omitempty"`
 	CaptureSHA256 string                        `json:"capture_sha256,omitempty"`
+	RunIdentity   *RunIdentity                  `json:"run_identity,omitempty"`
 	Align         advise.Alignment              `json:"align,omitempty"`
 	Sample        advise.FleetSample            `json:"sample"`
 	Windows       map[string]advise.FleetSample `json:"windows,omitempty"`
@@ -278,12 +280,15 @@ func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts com
 	if overall.SGLangMetrics == nil && output != "" {
 		overall.SGLangMetrics = readSiblingSGLangMetrics(filepath.Dir(output))
 	}
+	runID := extractCaptureRunIdentity(cap)
+	applyRunIdentityToFleetSample(&overall, runID)
 	doc := fleetSampleFile{
-		Schema:  fleetSampleSchema,
-		Version: fleetSampleVersion,
-		Capture: output,
-		Align:   advise.AlignClock,
-		Sample:  overall,
+		Schema:      fleetSampleSchema,
+		Version:     fleetSampleVersion,
+		Capture:     output,
+		RunIdentity: runID,
+		Align:       advise.AlignClock,
+		Sample:      overall,
 	}
 	if output != "" {
 		if sha, err := captureSHA256(output); err == nil {
@@ -324,6 +329,7 @@ func buildFleetSampleSummary(cap *obs_cudaprof.Capture, output string, copts com
 						}
 						if ws, serr := advise.SummarizeFleetCapture(sampleName, wRanks, advise.AlignClock); serr == nil {
 							ws.WindowName = spec
+							applyRunIdentityToFleetSample(&ws, runID)
 							windows[spec] = ws
 						}
 					}
@@ -381,6 +387,7 @@ func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSamp
 		if s.Name == "" {
 			s.Name = filepath.Base(displayPath)
 		}
+		applyRunIdentityToFleetSample(&s, doc.RunIdentity)
 		return s, nil
 	}
 	if s, ok := doc.Windows[windowSpec]; ok {
@@ -390,6 +397,7 @@ func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSamp
 		if s.WindowName == "" {
 			s.WindowName = windowSpec
 		}
+		applyRunIdentityToFleetSample(&s, doc.RunIdentity)
 		return s, nil
 	}
 	if _, bare, ok := strings.Cut(windowSpec, ":"); ok {
@@ -400,6 +408,7 @@ func readFleetSampleFile(path, displayPath, windowSpec string) (advise.FleetSamp
 			if s.WindowName == "" {
 				s.WindowName = bare
 			}
+			applyRunIdentityToFleetSample(&s, doc.RunIdentity)
 			return s, nil
 		}
 	}
@@ -616,7 +625,7 @@ func buildCaptureSummary(opts captureOptions, status *captureStatus, messages []
 		s.Target = &summaryTarget{PID: status.TargetPID, ExitCode: status.TargetExitCode, Signal: status.TargetSignal}
 	}
 	s.ActivityRecords, s.DroppedRecords, s.FinalizeTrigger = status.ActivityRecords, status.DroppedRecords, status.FinalizeTrigger
-	s.FinalizeRequest, s.ProcessCompleteness = status.FinalizeRequest, status.ProcessCompleteness
+	s.FinalizeRequest, s.ProcessCompleteness, s.RunIdentity = status.FinalizeRequest, status.ProcessCompleteness, status.RunIdentity
 	return s
 }
 

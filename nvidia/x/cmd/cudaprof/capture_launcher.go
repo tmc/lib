@@ -543,6 +543,11 @@ type captureOptions struct {
 	// CUDAPROF_OUTPUT_DIGEST_FILE). It is read after the target exits and
 	// recorded as output_digest.
 	OutputDigestFile string
+
+	// RunIdentity carries run-level join keys (run_id, harness_commit,
+	// pod_uid, profiler_mode, generation_id) across captures, summaries,
+	// fleet samples, and OTLP traces.
+	RunIdentity RunIdentity
 }
 
 func (o captureOptions) producerIdentity() producerIdentity {
@@ -635,6 +640,7 @@ type captureResult struct {
 	ProcessCleanupScope string                 `json:"process_cleanup_scope,omitempty"`
 	StacksRequested     bool                   `json:"stacks_requested,omitempty"`
 	AnnotateGraphs      *captureAnnotateGraphs `json:"annotate_graphs,omitempty"`
+	RunIdentity         *RunIdentity           `json:"run_identity,omitempty"`
 	Isolation           *obs_cudaprof.Result   `json:"gpu_isolation,omitempty"`
 	IsolationBinding    obs_cudaprof.Binding `json:"isolation_binding"`
 	isolationRaw        []byte
@@ -1229,6 +1235,34 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.AnnotateGraphs = m
+		case "--run-id", "-run-id":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			o.RunIdentity.RunID = v
+		case "--harness-commit", "-harness-commit":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			o.RunIdentity.HarnessCommit = v
+		case "--pod-uid", "-pod-uid":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			o.RunIdentity.PodUID = v
+		case "--generation-id", "-generation-id":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			o.RunIdentity.GenerationID = v
 		case "--finalize", "-finalize":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1492,6 +1526,7 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 	if o.OutputDigestFile == "" {
 		o.OutputDigestFile = os.Getenv("CUDAPROF_OUTPUT_DIGEST_FILE")
 	}
+	o.RunIdentity = resolveRunIdentity(o.RunIdentity, os.Getenv, deriveCaptureProfilerMode(o))
 	if o.Inject == "" && !o.NoInject {
 		if env := os.Getenv("CUDAPROF_INJECT"); env != "" {
 			o.Inject = env
@@ -2048,7 +2083,12 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		outcome = captureOutcomeInjection
 	}
 	ag := resolveAnnotateGraphs(o)
-	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag}
+	getenv := os.Getenv
+	if o.Env != nil {
+		getenv = func(k string) string { return lookupEnv(o.Env, k) }
+	}
+	runID := resolveRunIdentity(o.RunIdentity, getenv, deriveCaptureProfilerMode(o))
+	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag, RunIdentity: runID.orNil()}
 	result.ProcessGroup = o.ProcessGroup
 	result.ProcessCleanupScope = "owned_process_group"
 	if o.ProcessGroup == "inherited" {

@@ -67,6 +67,7 @@ type capturePhaseReceipt struct {
 	OmittedEdges          uint64               `json:"omitted_edges,omitempty"`
 	Edges                 []capturePhaseEdge   `json:"edges,omitempty"`
 	GPUTelemetry          *gpuTelemetrySummary `json:"gpu_telemetry,omitempty"`
+	RunIdentity           *RunIdentity         `json:"run_identity,omitempty"`
 
 	// Phases carries one MEASURED receipt per qualified pair when the target
 	// opened the capture range more than once. The enclosing receipt stays
@@ -84,7 +85,7 @@ func buildPhaseReceipt(result captureResult, edges []capturePhaseEdge) *captureP
 	if len(edges) == 0 {
 		return nil
 	}
-	r := &capturePhaseReceipt{Status: "UNREAD"}
+	r := &capturePhaseReceipt{Status: "UNREAD", RunIdentity: result.RunIdentity}
 	if len(edges) > maxPhaseEdges {
 		r.OmittedEdges = uint64(len(edges) - maxPhaseEdges)
 		edges = edges[:maxPhaseEdges]
@@ -139,9 +140,9 @@ func buildPhaseReceipt(result captureResult, edges []capturePhaseEdge) *captureP
 		measured = append(measured, m)
 	}
 	if len(measured) == 1 {
-		edges, omitted := r.Edges, r.OmittedEdges
+		edges, omitted, runID := r.Edges, r.OmittedEdges, r.RunIdentity
 		*r = measured[0]
-		r.Edges, r.OmittedEdges = edges, omitted
+		r.Edges, r.OmittedEdges, r.RunIdentity = edges, omitted, runID
 		return r
 	}
 	// The pairs are individually well formed, so the edges are not invalid;
