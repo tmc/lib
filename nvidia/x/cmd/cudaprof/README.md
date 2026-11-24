@@ -14,7 +14,7 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `processes`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `processes`, `launches`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
@@ -806,6 +806,24 @@ determine whether a large text section creates instruction-cache pressure.
 Use `-code-size-bytes N` to choose a different threshold or
 `-code-size-bytes 0` to disable the screening. Unrecognized architectures
 require an explicit threshold.
+
+### Launch breakdown (graphed vs eager)
+
+`cudaprof launches` breaks down host launch API calls and GPU kernels inside vs
+outside CUDA graphs per rank within a named window (from `-window-file`, NVTX,
+or profiler ranges) or an explicit `start:end` nanosecond interval:
+
+```sh
+cudaprof launches -per-process -rank-pattern 'TP\d+' -window waves -window-file windows.txt -top 15 serve.pprof
+cudaprof launches -rank TP0 -window 2000000:4000000 -json serve.pprof
+```
+
+Each rank reports launch API calls by name (`cuGraphLaunch`, `cuLaunchKernel`,
+`cuLaunchKernelEx`, `cudaLaunchKernel`, ...), total launch calls/sec, graph
+replay count and fraction of launch calls, graphed vs eager kernel counts and
+total GPU time, and the top eager (non-graphed) kernels by launch count.
+Without `-rank-pattern`, ranks use refreshed `setproctitle` names when unique
+and fall back to `pidP`.
 
 `cudaprof advise -target gb300 run.pprof` models the captured step on
 another device from cudadevicetable's profiles: compute scaled by the

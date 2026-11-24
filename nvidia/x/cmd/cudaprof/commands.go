@@ -144,6 +144,7 @@ To capture a base, a target and a repeated-base control back to back, and compar
 
 To list each kernel's launches, time per launch (mean, median, min, max), resources and launch configurations in one capture:
   cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-ledger] [-templates] [-json] capture.pprof
+  cudaprof launches [-window NAME|START:END [-window-file FILE]] [-per-process] [-process PID | -rank NAME] [-rank-pattern RE] [-top N] [-json] capture.pprof
   cudaprof icache [-grep RE] [-json] capture.pprof
 
 To measure one named window of a capture (a profiler range, an NVTX range or a supplied window), so that
@@ -350,6 +351,7 @@ func commands() []command {
 		{name: "iterations", usage: iterationsUsage, run: func(args []string) error { return runIterationsCommand(args[1:], os.Stdout) }},
 		{name: "ab", run: func(args []string) error { return runABCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "kernels", run: func(args []string) error { return runKernelsCommand(args[1:], os.Stdout) }},
+		{name: "launches", run: func(args []string) error { return runLaunchesCommand(args[1:], os.Stdout) }},
 		{name: "icache", run: func(args []string) error { return runIcacheCommand(args[1:], os.Stdout) }},
 		{name: "slice", usage: sliceUsage, run: func(args []string) error { return runSliceCommand(args[1:], os.Stdout) }},
 		{name: "window-mark", run: func(args []string) error { return runWindowMarkCommand(args[1:], os.Stdout, monotonicNanos) }},
