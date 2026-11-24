@@ -823,7 +823,8 @@ cudaprof compare-nsys -rank-pattern 'TP\d+' -window 2000000:4000000 -json serve.
 It adapts to Nsight Systems 2025/2026 SQLite schema variations (`graphId`,
 `graphNodeId`, `CUPTI_ACTIVITY_KIND_RUNTIME`/`DRIVER`, `PROCESSES`,
 `TARGET_INFO_CUDA_DEVICE`, and `NVTX_EVENTS`) using the `sqlite3` CLI in
-read-only mode without cgo.
+read-only mode (falling back to `python3`'s stdlib `sqlite3` module when
+`sqlite3` is absent) without cgo.
 
 ### Launch breakdown (graphed vs eager)
 

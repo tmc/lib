@@ -25,8 +25,10 @@ import (
 const compareNsysUsage = "usage: cudaprof compare-nsys [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof report.sqlite"
 
 // nsysQueryFunc executes a read-only SQLite query against dbPath and returns
-// JSON-encoded rows (the output of "sqlite3 -readonly -batch -init /dev/null -json").
+// JSON-encoded rows (matching "sqlite3 -readonly -batch -init /dev/null -json").
 type nsysQueryFunc func(ctx context.Context, dbPath, sql string) ([]byte, error)
+
+type sqliteLookPathFunc func(file string) (string, error)
 
 // CompareNsysReport is the output of "cudaprof compare-nsys".
 type CompareNsysReport struct {
@@ -105,7 +107,7 @@ type CompareNsysStragglerDiff struct {
 }
 
 func runCompareNsysCommand(rawArgs []string, stdout io.Writer) error {
-	return runCompareNsysCommandWithQuery(context.Background(), rawArgs, stdout, defaultSQLiteQuery)
+	return runCompareNsysCommandWithQuery(context.Background(), rawArgs, stdout, nil)
 }
 
 func runCompareNsysCommandWithQuery(ctx context.Context, rawArgs []string, stdout io.Writer, queryFn nsysQueryFunc) error {
@@ -159,6 +161,13 @@ func runCompareNsysCommandWithQuery(ctx context.Context, rawArgs []string, stdou
 		return err
 	}
 
+	if queryFn == nil {
+		queryFn, err = resolveSQLiteQuery(ctx, exec.LookPath)
+		if err != nil {
+			return fmt.Errorf("compare-nsys: %w", err)
+		}
+	}
+
 	cap, err := readCapturePathLimits(capPath, limits)
 	if err != nil {
 		return fmt.Errorf("compare-nsys: read capture: %w", err)
@@ -192,9 +201,6 @@ func runCompareNsysCommandWithQuery(ctx context.Context, rawArgs []string, stdou
 		return fmt.Errorf("compare-nsys: cudaprof: %w", err)
 	}
 
-	if queryFn == nil {
-		queryFn = defaultSQLiteQuery
-	}
 	nsysRes, err := extractNsysCompareMetrics(ctx, queryFn, sqlitePath, rankPattern, windowLabel, nsysRange)
 	if err != nil {
 		return fmt.Errorf("compare-nsys: nsys: %w", err)
@@ -228,22 +234,81 @@ func runCompareNsysCommandWithQuery(ctx context.Context, rawArgs []string, stdou
 	return writeCompareNsysReport(stdout, report)
 }
 
-func defaultSQLiteQuery(ctx context.Context, dbPath, sql string) ([]byte, error) {
-	tool, err := exec.LookPath("sqlite3")
-	if err != nil {
-		return nil, fmt.Errorf("sqlite3 CLI not found in PATH: %w", err)
+const python3SQLiteQueryScript = `import json, os, pathlib, sqlite3, sys
+uri = pathlib.Path(os.path.abspath(sys.argv[1])).as_uri() + "?mode=ro"
+conn = sqlite3.connect(uri, uri=True)
+try:
+    conn.text_factory = lambda b: b.decode("utf-8", "replace")
+    cur = conn.execute(sys.argv[2])
+    cols = [d[0] for d in cur.description] if cur.description else []
+    rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+    json.dump(rows, sys.stdout, default=lambda v: v.decode("utf-8", "replace") if isinstance(v, (bytes, bytearray)) else str(v))
+finally:
+    conn.close()
+`
+
+func resolveSQLiteQuery(ctx context.Context, lookPath sqliteLookPathFunc) (nsysQueryFunc, error) {
+	if lookPath == nil {
+		lookPath = exec.LookPath
 	}
-	cmd := exec.CommandContext(ctx, tool, "-readonly", "-batch", "-init", "/dev/null", "-json", dbPath, sql)
-	cmd.WaitDelay = 500 * time.Millisecond
-	out, err := cmd.Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return nil, fmt.Errorf("sqlite3 query failed: %s", strings.TrimSpace(string(ee.Stderr)))
+	tool, sqliteErr := lookPath("sqlite3")
+	if sqliteErr == nil {
+		return sqlite3CLIQuery(tool), nil
+	}
+	pyTool, pyErr := lookPath("python3")
+	if pyErr != nil {
+		return nil, fmt.Errorf("neither sqlite3 CLI nor python3 is available in PATH (sqlite3: %v; python3: %v): install sqlite3 or python3 with stdlib sqlite3 support", sqliteErr, pyErr)
+	}
+	probe := exec.CommandContext(ctx, pyTool, "-I", "-c", "import json, pathlib, sqlite3")
+	probe.WaitDelay = 500 * time.Millisecond
+	if out, err := probe.CombinedOutput(); err != nil {
+		detail := strings.TrimSpace(string(out))
+		if detail != "" {
+			return nil, fmt.Errorf("sqlite3 CLI not found (%v) and python3 (%s) lacks a working sqlite3 module (%s): install sqlite3 or python3 with stdlib sqlite3 support", sqliteErr, pyTool, detail)
 		}
-		return nil, fmt.Errorf("sqlite3 query failed: %w", err)
+		return nil, fmt.Errorf("sqlite3 CLI not found (%v) and python3 (%s) sqlite3 check failed (%w): install sqlite3 or python3 with stdlib sqlite3 support", sqliteErr, pyTool, err)
 	}
-	return out, nil
+	return python3SQLiteQuery(pyTool), nil
+}
+
+func defaultSQLiteQuery(ctx context.Context, dbPath, sql string) ([]byte, error) {
+	fn, err := resolveSQLiteQuery(ctx, exec.LookPath)
+	if err != nil {
+		return nil, err
+	}
+	return fn(ctx, dbPath, sql)
+}
+
+func sqlite3CLIQuery(tool string) nsysQueryFunc {
+	return func(ctx context.Context, dbPath, sql string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, tool, "-readonly", "-batch", "-init", "/dev/null", "-json", dbPath, sql)
+		cmd.WaitDelay = 500 * time.Millisecond
+		out, err := cmd.Output()
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+				return nil, fmt.Errorf("sqlite3 query failed: %s", strings.TrimSpace(string(ee.Stderr)))
+			}
+			return nil, fmt.Errorf("sqlite3 query failed: %w", err)
+		}
+		return out, nil
+	}
+}
+
+func python3SQLiteQuery(pyTool string) nsysQueryFunc {
+	return func(ctx context.Context, dbPath, sql string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, pyTool, "-I", "-c", python3SQLiteQueryScript, dbPath, sql)
+		cmd.WaitDelay = 500 * time.Millisecond
+		out, err := cmd.Output()
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+				return nil, fmt.Errorf("python3 sqlite3 query failed: %s", strings.TrimSpace(string(ee.Stderr)))
+			}
+			return nil, fmt.Errorf("python3 sqlite3 query failed: %w", err)
+		}
+		return out, nil
+	}
 }
 
 // isAllReduceKernel reports whether a CUDA kernel name represents an all-reduce

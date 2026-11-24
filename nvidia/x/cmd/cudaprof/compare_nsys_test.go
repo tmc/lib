@@ -148,14 +148,22 @@ func buildCompareNsysCapture(t *testing.T) string {
 
 func execSQLiteScript(t *testing.T, dbPath, script string) {
 	t.Helper()
-	tool, err := exec.LookPath("sqlite3")
-	if err != nil {
-		t.Skip("sqlite3 CLI not available")
+	if tool, err := exec.LookPath("sqlite3"); err == nil {
+		cmd := exec.Command(tool, "-batch", "-init", "/dev/null", dbPath)
+		cmd.Stdin = strings.NewReader(script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3 init failed: %v\n%s", err, string(out))
+		}
+		return
 	}
-	cmd := exec.Command(tool, "-batch", "-init", "/dev/null", dbPath)
+	pyTool, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("neither sqlite3 CLI nor python3 available")
+	}
+	cmd := exec.Command(pyTool, "-I", "-c", "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.executescript(sys.stdin.read()); c.commit(); c.close()", dbPath)
 	cmd.Stdin = strings.NewReader(script)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("sqlite3 init failed: %v\n%s", err, string(out))
+		t.Fatalf("python3 sqlite3 init failed: %v\n%s", err, string(out))
 	}
 }
 
@@ -582,5 +590,142 @@ func TestCompareNsysUnitHelpers(t *testing.T) {
 	err := runCompareNsysCommandWithQuery(context.Background(), []string{pprofPath, "dummy.sqlite"}, &bytes.Buffer{}, emptyQuery)
 	if err == nil || !strings.Contains(err.Error(), "missing CUPTI_ACTIVITY_KIND_KERNEL") {
 		t.Errorf("err = %v, want missing CUPTI_ACTIVITY_KIND_KERNEL", err)
+	}
+}
+
+func TestCompareNsysPython3FallbackParity(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	pprofPath := buildCompareNsysCapture(t)
+	sqlitePath := buildNsysSQLite2026(t, true)
+	winFile := filepath.Join(t.TempDir(), "windows.txt")
+	if err := os.WriteFile(winFile, []byte("waves 2000000 5000000\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Force sqlite3 lookup to fail so resolveSQLiteQuery selects python3 fallback.
+	noSQLite3 := func(file string) (string, error) {
+		if file == "sqlite3" {
+			return "", exec.ErrNotFound
+		}
+		return exec.LookPath(file)
+	}
+	pyQuery, err := resolveSQLiteQuery(context.Background(), noSQLite3)
+	if err != nil {
+		t.Fatalf("resolveSQLiteQuery(python3 fallback): %v", err)
+	}
+
+	// Verify read-only URI mode rejects writes and does not create missing DBs.
+	if _, err := pyQuery(context.Background(), sqlitePath, "CREATE TABLE should_fail (x INTEGER);"); err == nil {
+		t.Fatalf("expected write query on read-only python3 sqlite3 connection to fail")
+	}
+	missingDB := filepath.Join(t.TempDir(), "does-not-exist.sqlite")
+	if _, err := pyQuery(context.Background(), missingDB, "SELECT 1;"); err == nil {
+		t.Fatalf("expected query on missing DB to fail")
+	}
+	if _, statErr := os.Stat(missingDB); !os.IsNotExist(statErr) {
+		t.Fatalf("read-only query created missing DB file %s", missingDB)
+	}
+
+	// Run both JSON and table modes via python3 fallback.
+	jsonArgs := []string{
+		"-window", "2000000:5000000",
+		"-rank-pattern", `TP\d+`,
+		"-json",
+		pprofPath, sqlitePath,
+	}
+	tableArgs := []string{
+		"-window", "waves",
+		"-window-file", winFile,
+		"-rank-pattern", `TP\d+`,
+		pprofPath, sqlitePath,
+	}
+
+	var pyJSON, pyTable bytes.Buffer
+	if err := runCompareNsysCommandWithQuery(context.Background(), jsonArgs, &pyJSON, pyQuery); err != nil {
+		t.Fatalf("python3 fallback (-json): %v", err)
+	}
+	if err := runCompareNsysCommandWithQuery(context.Background(), tableArgs, &pyTable, pyQuery); err != nil {
+		t.Fatalf("python3 fallback (table): %v", err)
+	}
+
+	// Validate python3 fallback report contents even if sqlite3 CLI is absent on host.
+	var pyRep CompareNsysReport
+	if err := json.Unmarshal(pyJSON.Bytes(), &pyRep); err != nil {
+		t.Fatalf("unmarshal python3 fallback json: %v\n%s", err, pyJSON.String())
+	}
+	if len(pyRep.Ranks) != 2 || !pyRep.Straggler.Agree || len(pyRep.NsysDevices) != 2 {
+		t.Fatalf("unexpected python3 fallback report: %+v", pyRep)
+	}
+	for _, want := range []string{"-20.0%", "-10.0%", "-8.9%", "[nsys: window applied]", "verdict:  agree"} {
+		if !strings.Contains(pyTable.String(), want) {
+			t.Errorf("python3 fallback table output missing %q:\n%s", want, pyTable.String())
+		}
+	}
+
+	// When sqlite3 CLI is also installed, verify byte-for-byte identical output.
+	if sqliteTool, err := exec.LookPath("sqlite3"); err == nil {
+		cliQuery := sqlite3CLIQuery(sqliteTool)
+		var cliJSON, cliTable bytes.Buffer
+		if err := runCompareNsysCommandWithQuery(context.Background(), jsonArgs, &cliJSON, cliQuery); err != nil {
+			t.Fatalf("sqlite3 CLI (-json): %v", err)
+		}
+		if err := runCompareNsysCommandWithQuery(context.Background(), tableArgs, &cliTable, cliQuery); err != nil {
+			t.Fatalf("sqlite3 CLI (table): %v", err)
+		}
+		if pyJSON.String() != cliJSON.String() {
+			t.Errorf("JSON output mismatch between python3 fallback and sqlite3 CLI:\n--- python3 ---\n%s\n--- sqlite3 ---\n%s", pyJSON.String(), cliJSON.String())
+		}
+		if pyTable.String() != cliTable.String() {
+			t.Errorf("table output mismatch between python3 fallback and sqlite3 CLI:\n--- python3 ---\n%s\n--- sqlite3 ---\n%s", pyTable.String(), cliTable.String())
+		}
+	}
+}
+
+func TestCompareNsysSQLiteFallbackErrors(t *testing.T) {
+	// 1. Neither sqlite3 nor python3 in PATH.
+	noneFound := func(file string) (string, error) {
+		return "", exec.ErrNotFound
+	}
+	_, err := resolveSQLiteQuery(context.Background(), noneFound)
+	if err == nil {
+		t.Fatal("resolveSQLiteQuery(noneFound) = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "sqlite3") || !strings.Contains(err.Error(), "python3") {
+		t.Errorf("error %q must name both sqlite3 and python3", err.Error())
+	}
+
+	// 2. sqlite3 absent and python3 lacks stdlib sqlite3 module.
+	fakePy := filepath.Join(t.TempDir(), "python3")
+	if err := os.WriteFile(fakePy, []byte("#!/bin/sh\necho \"ModuleNotFoundError: No module named '_sqlite3'\" >&2\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	brokenPy := func(file string) (string, error) {
+		if file == "python3" {
+			return fakePy, nil
+		}
+		return "", exec.ErrNotFound
+	}
+	_, err = resolveSQLiteQuery(context.Background(), brokenPy)
+	if err == nil {
+		t.Fatal("resolveSQLiteQuery(brokenPy) = nil, want error")
+	}
+	for _, want := range []string{"sqlite3", "python3", "_sqlite3"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+
+	// 3. Up-front failure in runCompareNsysCommand when PATH has neither tool
+	// (must fail before attempting to open the capture file).
+	t.Setenv("PATH", t.TempDir())
+	err = runCompareNsysCommand([]string{"/nonexistent/capture.pprof", "/nonexistent/report.sqlite"}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("runCompareNsysCommand with empty PATH = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "sqlite3") || !strings.Contains(err.Error(), "python3") {
+		t.Errorf("up-front error %q must name both sqlite3 and python3", err.Error())
 	}
 }
