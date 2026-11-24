@@ -146,11 +146,14 @@ func (r *cudalayerRuntime) applies(w *GPULayerWeights, batch int, prefill bool) 
 	if r == nil || w == nil || prefill || batch <= 0 || batch > r.capacity {
 		return false
 	}
-	return w.WQ.DType() == WeightF32 && w.QBias.Len() == 0 && w.KBias.Len() == 0 && w.VBias.Len() == 0
+	return w.WQ.DType() == WeightF32 && w.QBias.Len() == 0 && w.KBias.Len() == 0 && w.VBias.Len() == 0 && w.QNorm.Len() == 0 && w.KNorm.Len() == 0
 }
 
 // qkv runs the input norm and the Q, K and V projections for batch rows.
 func (r *cudalayerRuntime) qkv(launcher func(*cuda.Kernel) *cuda.Launcher, sp *GPUBatchScratchpad, w *GPULayerWeights, cfg *ModelConfig, batch int) error {
+	if err := cfg.refuseQKNorm("cudalayer"); err != nil {
+		return err
+	}
 	dim := cfg.HiddenSize
 	qDim := cfg.NumAttentionHeads * cfg.HeadDim()
 	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()

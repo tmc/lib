@@ -38,11 +38,12 @@ func preprocessCU(t *testing.T, src string, defines ...string) string {
 }
 
 // The pinned body is the whitespace-normalized C preprocessing output of
-// serve.cu as of its ServePrefillAttention128 change. A host preprocessor
-// defines no __CUDACC_VER_MAJOR__, so the body holds the sincospif branch.
-// This is a source control, not a CUDA compilation or native execution result.
+// serve.cu as of its ServePrefillAttention128 and QK-norm changes. A host
+// preprocessor defines no __CUDACC_VER_MAJOR__, so the body holds the sincospif
+// branch. This is a source control, not a CUDA compilation or native execution
+// result.
 func TestServeCUDefaultOffBody(t *testing.T) {
-	const want = "6ba7a7f7cfb3adf25ed0bf4efc0ea2291572ed4c35a426fafd65f1066aecf7ee"
+	const want = "2f58cb15fbd5d109059b3879bd7409e68fb769273080798c16689c3d0208bad7"
 	for _, defines := range [][]string{nil, {"CUDAPROFILE_DISABLE=1"}, {"CUDAPROFILE_DISABLE=1", "SERVE_IKET_NO_SUBSTAGES=1"}} {
 		body := preprocessServeCU(t, defines...)
 		got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(strings.Fields(body), " "))))

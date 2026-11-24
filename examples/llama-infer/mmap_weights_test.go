@@ -179,6 +179,52 @@ func TestLoadMappedRetainedModel(t *testing.T) {
 	}
 }
 
+func TestLoadMappedRetainedModelQKNorm(t *testing.T) {
+	// Qwen3 HeadDim=128 has 256-byte q_norm and k_norm vectors, so -mmap-pack
+	// aligns every tensor, including q_norm and k_norm, for zero-copy placement.
+	f := false
+	alignedModel := ModelConfig{
+		ModelType:         "qwen3",
+		HiddenSize:        256,
+		IntermediateSize:  512,
+		NumHiddenLayers:   2,
+		NumAttentionHeads: 4,
+		NumKeyValueHeads:  2,
+		ExplicitHeadDim:   128,
+		VocabSize:         128,
+		RmsNormEps:        1e-6,
+		RopeTheta:         1e6,
+		MaxSeqLen:         32,
+		TieWordEmbeddings: true,
+		AttentionBias:     &f,
+		QKNorm:            true,
+	}
+	stock := writeTestCheckpoint(t, "BF16", alignedModel)
+	packed := filepath.Join(t.TempDir(), "packed")
+	if err := writeAlignedCheckpoint(stock, packed); err != nil {
+		t.Fatal(err)
+	}
+	m, cfg, mc, err := loadMappedRetainedModel(packed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mc.Close()
+	if !cfg.QKNorm || cfg.HeadDim() != 128 {
+		t.Fatalf("cfg = %+v, want QKNorm=true HeadDim=128", cfg)
+	}
+	for i, l := range m.Layers {
+		if l.QNorm == nil || l.KNorm == nil || l.QNorm.Elems() != 128 || l.KNorm.Elems() != 128 {
+			t.Fatalf("layer %d: missing or wrong-sized QNorm/KNorm", i)
+		}
+		if _, ok := mc.placement(l.QNorm, WeightBF16); !ok {
+			t.Errorf("layer %d: 256-byte q_norm was not placed in mapping", i)
+		}
+		if _, ok := mc.placement(l.KNorm, WeightBF16); !ok {
+			t.Errorf("layer %d: 256-byte k_norm was not placed in mapping", i)
+		}
+	}
+}
+
 func TestBoolFlag(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	registerServingSettingsFlags(fs)

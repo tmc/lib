@@ -105,7 +105,7 @@ func (cfg *ModelConfig) projectionBias() bool {
 // the normalization and compute wrong attention without a sign of it.
 func (cfg *ModelConfig) refuseQKNorm(path string) error {
 	if cfg.QKNorm {
-		return fmt.Errorf("%s: qk_norm is not implemented; only the host reference forward normalizes query and key heads", path)
+		return fmt.Errorf("%s: qk_norm is not implemented; only the host reference forward and bfloat16 serveStep normalize query and key heads", path)
 	}
 	return nil
 }

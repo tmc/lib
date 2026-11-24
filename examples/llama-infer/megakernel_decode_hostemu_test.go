@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ const serveMegaEmuLaunch = `
     auto attn = bf((size_t)M * QH * HD, 0), act = bf((size_t)M * INTER, 0);
     std::vector<float> inv_freq(HD / 2, 1.0f), x((size_t)M * H, 0.0f), qkv((size_t)M * QKV, 0.0f);
     std::vector<int> tokens(M, 1), slots(M, 0), pos(M, 0), out_idx(M, 0);
-    ServeMegaLayerDesc desc{in_norm.data(), post_norm.data(), w_qkv.data(), w_o.data(), w_gate_up.data(), w_down.data()};
+    ServeMegaLayerDesc desc{in_norm.data(), post_norm.data(), nullptr, nullptr, w_qkv.data(), w_o.data(), w_gate_up.data(), w_down.data()};
     const auto t0 = std::chrono::steady_clock::now();
     std::thread host([&] { %s });
     auto run = [&](auto launch) {
@@ -218,10 +219,14 @@ const serveMegaEmuRowsLaunch = `
         w.push_back(bf(H, 1.0f, 10 + l)); w.push_back(bf(H, 1.0f, 20 + l));
         w.push_back(bf((size_t)QKV * H, 0.08f, 30 + l)); w.push_back(bf((size_t)H * QH * HD, 0.08f, 40 + l));
         w.push_back(bf((size_t)2 * INTER * H, 0.08f, 50 + l)); w.push_back(bf((size_t)H * INTER, 0.08f, 60 + l));
+        w.push_back(bf(HD, 1.25f, 90 + l)); w.push_back(bf(HD, 1.25f, 100 + l));
     }
+    const bool qk_norm = %d != 0;
     for (int l = 0; l < LAYERS; ++l) {
-        auto* p = &w[6 * l];
-        desc[l] = ServeMegaLayerDesc{p[0].data(), p[1].data(), p[2].data(), p[3].data(), p[4].data(), p[5].data()};
+        auto* p = &w[8 * l];
+        const unsigned short* qn = qk_norm ? p[6].data() : nullptr;
+        const unsigned short* kn = qk_norm ? p[7].data() : nullptr;
+        desc[l] = ServeMegaLayerDesc{p[0].data(), p[1].data(), qn, kn, p[2].data(), p[3].data(), p[4].data(), p[5].data()};
     }
     const size_t cache = (size_t)SLOTS * LAYERS * MAXSEQ * KVH * HD;
     auto k_init = bf(cache, 0.5f, 70), v_init = bf(cache, 0.5f, 80);
@@ -277,79 +282,104 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip(err)
 	}
-	for _, tc := range []struct{ m, head int }{{2, 0}, {5, 0}, {16, 0}, {17, 0}, {1, 1}, {5, 1}, {16, 1}} {
-		m, head := tc.m, tc.head
-		t.Run(fmt.Sprintf("m=%d/head=%d", m, head), func(t *testing.T) {
-			t.Parallel()
-			// The m=16 emulations take minutes on a loaded host; bound them by
-			// the test's deadline, not a fixed timeout.
-			ctx := testDeadlineContext(t)
-			const h = 64
-			out, err := hostemu.Run(ctx, t.TempDir(), hostemu.Program{
-				Source: "#include <cmath>\n#include <cstring>\n" + serveMegakernelSource,
-				Launch: fmt.Sprintf("#define HEAD %d\n", head) + fmt.Sprintf(serveMegaEmuRowsLaunch, m),
-				Buffers: []hostemu.Buffer{
-					{Name: "abort_word", CType: "unsigned int", Data: make([]byte, 4)},
-					{Name: "batch", CType: "unsigned short", Data: hostemu.Poison(m * h * 2)},
-					{Name: "single", CType: "unsigned short", Data: hostemu.Poison(m * h * 2)},
-					{Name: "head_tokens", CType: "int", Data: hostemu.Poison(m * 4)},
-					{Name: "ref_tokens", CType: "int", Data: hostemu.Poison(m * 4)},
-					{Name: "margin", CType: "float", Data: make([]byte, m*4)},
-				},
-			})
-			if ctx.Err() != nil {
-				t.Fatalf("m=%d head=%d: host emulation timed out before the go test deadline: %v", m, head, err)
+	t.Parallel()
+	runCase := func(t *testing.T, m, qkNorm, head int) []byte {
+		t.Helper()
+		// The m=16 emulations take minutes on a loaded host; bound them by
+		// the test's deadline, not a fixed timeout.
+		ctx := testDeadlineContext(t)
+		const h = 64
+		out, err := hostemu.Run(ctx, t.TempDir(), hostemu.Program{
+			Source: "#include <cmath>\n#include <cstring>\n" + serveMegakernelSource,
+			Launch: fmt.Sprintf("#define HEAD %d\n", head) + fmt.Sprintf(serveMegaEmuRowsLaunch, m, qkNorm),
+			Buffers: []hostemu.Buffer{
+				{Name: "abort_word", CType: "unsigned int", Data: make([]byte, 4)},
+				{Name: "batch", CType: "unsigned short", Data: hostemu.Poison(m * h * 2)},
+				{Name: "single", CType: "unsigned short", Data: hostemu.Poison(m * h * 2)},
+				{Name: "head_tokens", CType: "int", Data: hostemu.Poison(m * 4)},
+				{Name: "ref_tokens", CType: "int", Data: hostemu.Poison(m * 4)},
+				{Name: "margin", CType: "float", Data: make([]byte, m*4)},
+			},
+		})
+		if ctx.Err() != nil {
+			t.Fatalf("m=%d qkNorm=%d head=%d: host emulation timed out before the go test deadline: %v", m, qkNorm, head, err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		abort := binary.LittleEndian.Uint32(out["abort_word"])
+		if m > serveMegaMaxRows {
+			if abort != mega.AbortBadLaunch {
+				t.Fatalf("m=%d: abort word %d, want AbortBadLaunch (%d)", m, abort, mega.AbortBadLaunch)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			abort := binary.LittleEndian.Uint32(out["abort_word"])
-			if m > serveMegaMaxRows {
-				if abort != mega.AbortBadLaunch {
-					t.Fatalf("m=%d: abort word %d, want AbortBadLaunch (%d)", m, abort, mega.AbortBadLaunch)
-				}
-				for i := 0; i < m*h*2; i++ {
-					if out["batch"][i] != 0xff {
-						t.Fatalf("m=%d: refused launch wrote output byte %d", m, i)
-					}
-				}
-				return
-			}
-			if abort != 0 {
-				t.Fatalf("m=%d: abort word %d", m, abort)
-			}
-			batch, single := out["batch"], out["single"]
-			for r := range m {
-				row := func(b []byte) []byte { return b[r*h*2 : (r+1)*h*2] }
-				if !bytes.Equal(row(batch), row(single)) {
-					t.Fatalf("m=%d row %d: batched final norm differs from the one-row launch", m, r)
-				}
-				if bytes.Equal(row(batch), hostemu.Poison(h*2)) {
-					t.Fatalf("m=%d row %d: never written", m, r)
+			for i := 0; i < m*h*2; i++ {
+				if out["batch"][i] != 0xff {
+					t.Fatalf("m=%d: refused launch wrote output byte %d", m, i)
 				}
 			}
-			if m > 1 && bytes.Equal(batch[:h*2], batch[h*2:2*h*2]) {
-				t.Fatalf("m=%d: rows 0 and 1 are identical; the fixture cannot tell rows apart", m)
+			return nil
+		}
+		if abort != 0 {
+			t.Fatalf("m=%d qkNorm=%d: abort word %d", m, qkNorm, abort)
+		}
+		batch, single := out["batch"], out["single"]
+		for r := range m {
+			row := func(b []byte) []byte { return b[r*h*2 : (r+1)*h*2] }
+			if !bytes.Equal(row(batch), row(single)) {
+				t.Fatalf("m=%d qkNorm=%d row %d: batched final norm differs from the one-row launch", m, qkNorm, r)
 			}
-			if head == 0 {
-				return
+			if bytes.Equal(row(batch), hostemu.Poison(h*2)) {
+				t.Fatalf("m=%d qkNorm=%d row %d: never written", m, qkNorm, r)
 			}
+		}
+		if m > 1 && bytes.Equal(batch[:h*2], batch[h*2:2*h*2]) {
+			t.Fatalf("m=%d qkNorm=%d: rows 0 and 1 are identical; the fixture cannot tell rows apart", m, qkNorm)
+		}
+		if head != 0 {
 			distinct := map[int32]bool{}
 			for r := range m {
 				got := int32(binary.LittleEndian.Uint32(out["head_tokens"][4*r:]))
 				want := int32(binary.LittleEndian.Uint32(out["ref_tokens"][4*r:]))
 				margin := math.Float32frombits(binary.LittleEndian.Uint32(out["margin"][4*r:]))
 				if margin < 1e-4 {
-					t.Fatalf("m=%d row %d: reference top-2 margin %g is too small to compare float orders", m, r, margin)
+					t.Fatalf("m=%d qkNorm=%d row %d: reference top-2 margin %g is too small to compare float orders", m, qkNorm, r, margin)
 				}
 				if got != want {
-					t.Errorf("m=%d row %d: in-kernel head chose token %d, reference argmax %d (margin %g)", m, r, got, want, margin)
+					t.Errorf("m=%d qkNorm=%d row %d: in-kernel head chose token %d, reference argmax %d (margin %g)", m, qkNorm, r, got, want, margin)
 				}
 				distinct[got] = true
 			}
 			if m >= 5 && len(distinct) < 2 {
-				t.Errorf("m=%d: every row chose the same token; the fixture cannot tell rows apart", m)
+				t.Errorf("m=%d qkNorm=%d: every row chose the same token; the fixture cannot tell rows apart", m, qkNorm)
 			}
-		})
+		}
+		return batch
+	}
+	var mu sync.Mutex
+	saved := map[[2]int][]byte{}
+	t.Run("cases", func(t *testing.T) {
+		for _, tc := range []struct{ m, qkNorm, head int }{
+			{2, 0, 0}, {5, 0, 0}, {16, 0, 0}, {17, 0, 0},
+			{1, 0, 1}, {5, 0, 1}, {16, 0, 1},
+			{2, 1, 0}, {5, 1, 1}, {16, 1, 1},
+		} {
+			m, qkNorm, head := tc.m, tc.qkNorm, tc.head
+			t.Run(fmt.Sprintf("m=%d/qknorm=%d/head=%d", m, qkNorm, head), func(t *testing.T) {
+				t.Parallel()
+				b := runCase(t, m, qkNorm, head)
+				if b != nil {
+					mu.Lock()
+					saved[[2]int{m, qkNorm}] = b
+					mu.Unlock()
+				}
+			})
+		}
+	})
+	for _, m := range []int{2, 5, 16} {
+		noNorm, ok0 := saved[[2]int{m, 0}]
+		withNorm, ok1 := saved[[2]int{m, 1}]
+		if ok0 && ok1 && bytes.Equal(noNorm, withNorm) {
+			t.Fatalf("m=%d: q_norm/k_norm output equals nullptr output", m)
+		}
 	}
 }

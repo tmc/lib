@@ -26,6 +26,8 @@ type RetainedModel struct {
 type RetainedLayer struct {
 	InputNorm *RetainedTensor
 	PostNorm  *RetainedTensor
+	QNorm     *RetainedTensor
+	KNorm     *RetainedTensor
 	WQ        *RetainedTensor
 	WK        *RetainedTensor
 	WV        *RetainedTensor
@@ -85,6 +87,8 @@ func (m *RetainedModel) each(fn func(name string, t *RetainedTensor)) {
 		p := fmt.Sprintf("layers.%d.", i)
 		visit(p+"input_norm", l.InputNorm)
 		visit(p+"post_norm", l.PostNorm)
+		visit(p+"q_norm", l.QNorm)
+		visit(p+"k_norm", l.KNorm)
 		visit(p+"wq", l.WQ)
 		visit(p+"wk", l.WK)
 		visit(p+"wv", l.WV)
@@ -128,6 +132,8 @@ func (m *RetainedModel) Float32() *ModelWeights {
 		w.Layers[i] = LayerWeights{
 			InputNorm: decode(l.InputNorm),
 			PostNorm:  decode(l.PostNorm),
+			QNorm:     decode(l.QNorm),
+			KNorm:     decode(l.KNorm),
 			WQ:        decode(l.WQ),
 			WK:        decode(l.WK),
 			WV:        decode(l.WV),
@@ -196,6 +202,18 @@ func retainedFromCheckpoint(c *RetainedCheckpoint, cfg *ModelConfig, receipt Che
 			}
 			*f.dst = t
 		}
+		if cfg.QKNorm {
+			qnorm, err := get(p + "self_attn.q_norm.weight")
+			if err != nil {
+				return nil, err
+			}
+			knorm, err := get(p + "self_attn.k_norm.weight")
+			if err != nil {
+				return nil, err
+			}
+			m.Layers[i].QNorm = qnorm
+			m.Layers[i].KNorm = knorm
+		}
 		m.Layers[i].QBias = optional(p + "self_attn.q_proj.bias")
 		m.Layers[i].KBias = optional(p + "self_attn.k_proj.bias")
 		m.Layers[i].VBias = optional(p + "self_attn.v_proj.bias")
@@ -242,9 +260,6 @@ func retainedModelFrom(sw *safetensors.Sharded, src tensorSource, cfg *ModelConf
 	}
 	receipt, err := auditCheckpoint(cfg, metadata, "F32")
 	if err != nil {
-		return nil, err
-	}
-	if err := cfg.refuseQKNorm("retained model"); err != nil {
 		return nil, err
 	}
 

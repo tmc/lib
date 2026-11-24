@@ -539,12 +539,15 @@ extern "C" __global__ void ServeRMSNorm(const float* SERVE_RESTRICT x, const int
 
 // ServeRoPEStore rotates the query and key of every row in place, in the
 // half-split (rotate_half) convention, and stores the row's key and value
-// into its slot's cache at its position. qkv row r holds q_heads query heads
-// then kv_heads key heads then kv_heads value heads.
-// Grid: rows. Block: any.
+// into its slot's cache at its position. When q_norm and k_norm are non-null,
+// each query head and key head is RMS-normalized by its head_dim weights
+// before RoPE rotation. qkv row r holds q_heads query heads then kv_heads key
+// heads then kv_heads value heads.
+// Grid: rows. Block: a multiple of WARP.
 extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float* SERVE_RESTRICT inv_freq,
     const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
     const float* SERVE_RESTRICT x_scale, const float* SERVE_RESTRICT w_scale,
+    const bf16* SERVE_RESTRICT q_norm, const bf16* SERVE_RESTRICT k_norm, float eps,
     bf16* SERVE_RESTRICT k_cache, bf16* SERVE_RESTRICT v_cache,
     int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers) {
     int r = blockIdx.x;
@@ -555,24 +558,59 @@ extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float
     float sx = x_scale ? x_scale[r] : 1.0f;
     long long base = (((long long)slot * layers + layer) * max_seq + p) * kv_dim;
     int pairs = (q_heads + kv_heads) * half; SERVE_IKET_SUB_BEGIN(SERVE_IKET_ROPE_QK_ROTATE_STORE)
-    for (int t = threadIdx.x; t < pairs; t += blockDim.x) {
-        int h = t / half, i = t % half;
-        float s, c;
-        sincos_2pi(rope_turns((float)p, inv_freq[i]), &s, &c);
-        float* v = row + h * head_dim;
-        float a = v[i], b = v[i + half];
-        if (w_scale) {
-            a *= sx * w_scale[h * head_dim + i];
-            b *= sx * w_scale[h * head_dim + i + half];
+    if (q_norm && k_norm) {
+        int wid = threadIdx.x / WARP, lane = threadIdx.x % WARP, nw = blockDim.x / WARP;
+        for (int h = wid; h < q_heads + kv_heads; h += nw) {
+            float* v = row + h * head_dim;
+            const bf16* nw_ptr = h < q_heads ? q_norm : k_norm;
+            float ss = 0.0f;
+            for (int d = lane; d < head_dim; d += WARP) {
+                float x = v[d];
+                if (w_scale) x *= sx * w_scale[h * head_dim + d];
+                ss += x * x;
+            }
+            float rms = rsqrtf(warp_sum(ss) / head_dim + eps);
+            for (int i = lane; i < half; i += WARP) {
+                float s, c;
+                sincos_2pi(rope_turns((float)p, inv_freq[i]), &s, &c);
+                float a = v[i], b = v[i + half];
+                if (w_scale) {
+                    a *= sx * w_scale[h * head_dim + i];
+                    b *= sx * w_scale[h * head_dim + i + half];
+                }
+                a *= rms * bf(nw_ptr[i]);
+                b *= rms * bf(nw_ptr[i + half]);
+                float ra = a * c - b * s, rb = b * c + a * s;
+                if (h < q_heads) {
+                    v[i] = ra;
+                    v[i + half] = rb;
+                } else {
+                    int kh = h - q_heads;
+                    k_cache[base + kh * head_dim + i] = tobf(ra);
+                    k_cache[base + kh * head_dim + i + half] = tobf(rb);
+                }
+            }
         }
-        float ra = a * c - b * s, rb = b * c + a * s;
-        if (h < q_heads) {
-            v[i] = ra;
-            v[i + half] = rb;
-        } else {
-            int kh = h - q_heads;
-            k_cache[base + kh * head_dim + i] = tobf(ra);
-            k_cache[base + kh * head_dim + i + half] = tobf(rb);
+    } else {
+        for (int t = threadIdx.x; t < pairs; t += blockDim.x) {
+            int h = t / half, i = t % half;
+            float s, c;
+            sincos_2pi(rope_turns((float)p, inv_freq[i]), &s, &c);
+            float* v = row + h * head_dim;
+            float a = v[i], b = v[i + half];
+            if (w_scale) {
+                a *= sx * w_scale[h * head_dim + i];
+                b *= sx * w_scale[h * head_dim + i + half];
+            }
+            float ra = a * c - b * s, rb = b * c + a * s;
+            if (h < q_heads) {
+                v[i] = ra;
+                v[i + half] = rb;
+            } else {
+                int kh = h - q_heads;
+                k_cache[base + kh * head_dim + i] = tobf(ra);
+                k_cache[base + kh * head_dim + i + half] = tobf(rb);
+            }
         }
     } SERVE_IKET_SUB_END()
     const float* vrow = row + (q_heads + kv_heads) * head_dim;

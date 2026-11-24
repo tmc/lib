@@ -312,6 +312,7 @@ type serveStep struct {
 
 type serveLayer struct {
 	inNorm, postNorm                         driver.DevicePtr
+	qNorm, kNorm                             driver.DevicePtr
 	qkv, o, gateUp, down                     driver.DevicePtr
 	qkvScale, oScale, gateUpScale, downScale driver.DevicePtr
 	// inMinW and postMinW are the smoothing floors of the two fp8
@@ -528,9 +529,14 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	default:
 		return nil, fmt.Errorf("serve step: got %d weight layers for range %s of %d", len(w.Layers), layerRange, cfg.NumHiddenLayers)
 	}
-	for _, l := range srcLayers {
+	for i, l := range srcLayers {
 		if l.QBias.Len() != 0 || l.KBias.Len() != 0 || l.VBias.Len() != 0 {
 			return nil, errors.New("serve step: projection biases are unsupported")
+		}
+		if cfg.QKNorm {
+			if l.QNorm.Len() != hd || l.KNorm.Len() != hd || l.QNorm.DType() != WeightBF16 || l.KNorm.DType() != WeightBF16 {
+				return nil, fmt.Errorf("serve step: layer %d: q_norm/k_norm length %d/%d, want %d bfloat16", i, l.QNorm.Len(), l.KNorm.Len(), hd)
+			}
 		}
 	}
 	invFreq, err := cfg.RopeInvFreq()
@@ -763,6 +769,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		if !s.fp8 {
 			s.layers = append(s.layers, serveLayer{
 				inNorm: l.InputNorm.Ptr(), postNorm: l.PostNorm.Ptr(),
+				qNorm: l.QNorm.Ptr(), kNorm: l.KNorm.Ptr(),
 				qkv: q.Ptr(), o: l.WO.Ptr(), gateUp: g.Ptr(), down: l.WDown.Ptr(),
 			})
 			continue
@@ -1990,7 +1997,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 					return s.launchNVFP4RoPEAndCommitV(k, m, slots, pos, xScale, wScale, qH, kvH, hd, i, layers)
 				}
 				return k(s.k.RoPEStore).Grid(uint32(m), 1, 1).Block(256, 1, 1).
-					Launch(s.qkv, s.invFreq, slots, pos, xScale, wScale, s.kCache, s.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers)
+					Launch(s.qkv, s.invFreq, slots, pos, xScale, wScale, l.qNorm, l.kNorm, cfg.RmsNormEps, s.kCache, s.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers)
 			}},
 		)
 		if ms > 0 {

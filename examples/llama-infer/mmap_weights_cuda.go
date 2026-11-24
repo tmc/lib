@@ -17,12 +17,15 @@ import (
 // Registration refuses a device without coherent unified memory, and a
 // checkpoint none of whose tensors can be read in place is refused rather than
 // uploaded in full, since that would be an ordinary load under another name.
-func uploadMappedRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, mc *mappedCheckpoint, d WeightDType) (_ *GPUModelWeights, err error) {
+func uploadMappedRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, cfg *ModelConfig, mc *mappedCheckpoint, d WeightDType) (_ *GPUModelWeights, err error) {
 	defer func() {
-		if err != nil {
+		if err != nil && mc != nil {
 			err = errors.Join(err, mc.Close())
 		}
 	}()
+	if err := d.check(); err != nil {
+		return nil, err
+	}
 	if d == WeightF32 {
 		return nil, errors.New("mmap weights: f32 storage widens every weight; select the checkpoint's bf16 or f16 precision")
 	}
@@ -37,6 +40,9 @@ func uploadMappedRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *Retai
 	})
 	if !aligned {
 		return nil, fmt.Errorf("mmap weights: no tensor is %d-byte aligned in its file; repack the checkpoint with -mmap-pack", mmapWeightAlign)
+	}
+	if err := checkRetainedQKNorm(m, cfg, d, "mapped upload"); err != nil {
+		return nil, err
 	}
 	for name, mf := range mc.files {
 		if err := mf.Register(dev); err != nil {
@@ -72,7 +78,7 @@ func uploadMappedRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *Retai
 		}
 		return WeightSlice{dtype: d, elems: t.Elems(), half: half}, true, nil
 	}
-	w, err := uploadRetainedModel(dev, tracker, m, d, place)
+	w, err := uploadRetainedModel(dev, tracker, m, cfg, d, place)
 	if err != nil {
 		return nil, err
 	}

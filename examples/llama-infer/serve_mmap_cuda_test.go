@@ -264,7 +264,7 @@ func TestMmapWeightLoadABBA(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg = c
-			if w, err = uploadMappedRetainedModel(dev, nil, m, mc, WeightBF16); err != nil {
+			if w, err = uploadMappedRetainedModel(dev, nil, m, cfg, mc, WeightBF16); err != nil {
 				t.Fatal(err)
 			}
 		} else {

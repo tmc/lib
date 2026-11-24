@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -1532,5 +1533,409 @@ func TestServeMegakernelCooperativeNative(t *testing.T) {
 	}
 	if _, err := megaStep.run(ctx, rows, outputs); err != nil {
 		t.Fatalf("step at the real grid after the refusal: %v", err)
+	}
+}
+
+func TestServeQKNormDecodeParity(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" && os.Getenv("LLAMA_SERVE_IKET_NATIVE") != "1" {
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
+	}
+	if _, err := lock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
+	}
+
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatalf("cuda.NewDevice(0): %v", err)
+	}
+	defer dev.Close()
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatalf("ComputeCapability: %v", err)
+	}
+	drvVer, _ := driver.DriverGetVersion()
+	t.Logf("QKNORM_PROVENANCE sm=%d.%d driver_version=%d", major, minor, drvVer)
+
+	ctx := context.Background()
+
+	t.Run("SyntheticQwen3", func(t *testing.T) {
+		f := false
+		cfg := ModelConfig{
+			ModelType:         "qwen3",
+			HiddenSize:        256,
+			IntermediateSize:  512,
+			NumHiddenLayers:   2,
+			NumAttentionHeads: 4,
+			NumKeyValueHeads:  2,
+			ExplicitHeadDim:   128,
+			VocabSize:         64,
+			MaxSeqLen:         32,
+			RmsNormEps:        1e-6,
+			RopeTheta:         1e6,
+			TieWordEmbeddings: true,
+			AttentionBias:     &f,
+			QKNorm:            true,
+		}
+		hd := cfg.HeadDim()
+		hostW := GenerateDeterministicWeights(&cfg)
+		for l := range hostW.Layers {
+			for i := 0; i < hd; i++ {
+				hostW.Layers[l].QNorm[i] = 0.25 + 2.25*float32(math.Abs(math.Sin(float64(i*7+l*3+1))))
+				hostW.Layers[l].KNorm[i] = 0.25 + 2.25*float32(math.Abs(math.Cos(float64(i*11+l*5+2))))
+			}
+			for i := range hostW.Layers[l].WQ {
+				hostW.Layers[l].WQ[i] *= 6.0
+			}
+			for i := range hostW.Layers[l].WK {
+				hostW.Layers[l].WK[i] *= 6.0
+			}
+		}
+		roundSlice := func(in []float32) []float32 {
+			out := make([]float32, len(in))
+			for i, v := range in {
+				out[i] = bfloat16ToFloat32(float32ToBfloat16(v))
+			}
+			return out
+		}
+		refW := &ModelWeights{
+			EmbedTokens: roundSlice(hostW.EmbedTokens),
+			Norm:        roundSlice(hostW.Norm),
+			Layers:      make([]LayerWeights, cfg.NumHiddenLayers),
+		}
+		refW.LMHead = refW.EmbedTokens
+		for l := range hostW.Layers {
+			hw := hostW.Layers[l]
+			refW.Layers[l] = LayerWeights{
+				InputNorm: roundSlice(hw.InputNorm),
+				PostNorm:  roundSlice(hw.PostNorm),
+				WQ:        roundSlice(hw.WQ),
+				WK:        roundSlice(hw.WK),
+				WV:        roundSlice(hw.WV),
+				WO:        roundSlice(hw.WO),
+				QNorm:     roundSlice(hw.QNorm),
+				KNorm:     roundSlice(hw.KNorm),
+				WGate:     roundSlice(hw.WGate),
+				WUp:       roundSlice(hw.WUp),
+				WDown:     roundSlice(hw.WDown),
+			}
+		}
+
+		tracker := &cuda.Tracker{}
+		gpuW, err := UploadModelToGPUAs(dev, tracker, hostW, &cfg, WeightBF16)
+		if err != nil {
+			t.Fatalf("UploadModelToGPUAs: %v", err)
+		}
+		defer gpuW.Free()
+
+		t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
+		baseStep, err := newTestServeStep(t, dev, tracker, gpuW, cfg, serveMegaMaxRows)
+		if err != nil {
+			t.Fatalf("newTestServeStep(baseline): %v", err)
+		}
+		defer baseStep.close()
+		if err := baseStep.setScaleLogits(true); err != nil {
+			t.Fatalf("baseStep.setScaleLogits: %v", err)
+		}
+
+		t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
+		megaStep, err := newTestServeStep(t, dev, tracker, gpuW, cfg, serveMegaMaxRows)
+		if err != nil {
+			t.Fatalf("newTestServeStep(megakernel): %v", err)
+		}
+		defer megaStep.close()
+		if err := megaStep.setScaleLogits(true); err != nil {
+			t.Fatalf("megaStep.setScaleLogits: %v", err)
+		}
+		if megaStep.mega == nil {
+			t.Fatal("megaStep.mega is nil with LLAMA_SERVE_MEGAKERNEL=1")
+		}
+
+		cpuKV := NewKVCacheState(cfg.NumHiddenLayers, cfg.MaxSeqLen, cfg.NumKeyValueHeads*hd)
+		tok := int32(3)
+		for pos := 0; pos < 4; pos++ {
+			wantLogits := Forward(refW, &cfg, cpuKV, tok, pos)
+			wantTok := sampleArgmax(wantLogits)
+
+			rows := []serveRow{{token: tok, slot: 0, pos: pos}}
+			outs := []int{0}
+			gotBase, err := baseStep.run(ctx, rows, outs)
+			if err != nil {
+				t.Fatalf("baseStep.run(pos=%d): %v", pos, err)
+			}
+			gotMega, err := megaStep.run(ctx, rows, outs)
+			if err != nil {
+				t.Fatalf("megaStep.run(pos=%d): %v", pos, err)
+			}
+			if gotBase[0] != wantTok {
+				t.Fatalf("pos=%d: serveStep token=%d != CPU reference token=%d", pos, gotBase[0], wantTok)
+			}
+			if gotMega[0] != wantTok {
+				t.Fatalf("pos=%d: megakernel token=%d != CPU reference token=%d", pos, gotMega[0], wantTok)
+			}
+
+			baseLogits := make([]float32, cfg.VocabSize)
+			megaLogits := make([]float32, cfg.VocabSize)
+			if err := dev.WithContext(func() error {
+				if err := baseStep.logits.Slice(0, cfg.VocabSize).CopyToHost(baseLogits); err != nil {
+					return err
+				}
+				return megaStep.logits.Slice(0, cfg.VocabSize).CopyToHost(megaLogits)
+			}); err != nil {
+				t.Fatalf("CopyToHost(logits): %v", err)
+			}
+			for i, want := range wantLogits {
+				if d := math.Abs(float64(baseLogits[i] - want)); d > 5e-2*(1+math.Abs(float64(want))) {
+					t.Fatalf("pos=%d logit[%d]: serveStep=%g, CPU=%g (diff=%g)", pos, i, baseLogits[i], want, d)
+				}
+				if d := math.Abs(float64(megaLogits[i] - want)); d > 5e-2*(1+math.Abs(float64(want))) {
+					t.Fatalf("pos=%d logit[%d]: megakernel=%g, CPU=%g (diff=%g)", pos, i, megaLogits[i], want, d)
+				}
+			}
+			tok = wantTok
+		}
+
+		// Multi-row decode parity across M=4 and M=16 (serveMegaMaxRows).
+		for _, batchM := range []int{4, serveMegaMaxRows} {
+			rows := make([]serveRow, batchM)
+			outs := make([]int, batchM)
+			for r := 0; r < batchM; r++ {
+				rows[r] = serveRow{token: int32((r*7 + 5) % cfg.VocabSize), slot: r, pos: 0}
+				outs[r] = r
+			}
+			for step := 0; step < 3; step++ {
+				wantOut, err := baseStep.run(ctx, rows, outs)
+				if err != nil {
+					t.Fatalf("M=%d step=%d baseStep: %v", batchM, step, err)
+				}
+				gotOut, err := megaStep.run(ctx, rows, outs)
+				if err != nil {
+					t.Fatalf("M=%d step=%d megaStep: %v", batchM, step, err)
+				}
+				if !slices.Equal(gotOut, wantOut) {
+					t.Fatalf("M=%d step=%d tokens: mega=%v want=%v", batchM, step, gotOut, wantOut)
+				}
+				for r := 0; r < batchM; r++ {
+					rows[r].token = wantOut[r]
+					rows[r].pos++
+				}
+			}
+		}
+	})
+
+	if qwenPath := os.Getenv("LLAMA_QWEN3_MODEL_PATH"); qwenPath != "" {
+		t.Run("RealQwen3Checkpoint", func(t *testing.T) {
+			retained, mCfg, err := LoadRetainedModel(qwenPath)
+			if err != nil {
+				t.Fatalf("LoadRetainedModel(%q): %v", qwenPath, err)
+			}
+			if !mCfg.QKNorm {
+				t.Fatalf("%s: expected QKNorm=true, got false", qwenPath)
+			}
+			if mCfg.MaxSeqLen > 512 {
+				mCfg.MaxSeqLen = 512
+			}
+			tok, err := LoadHFTokenizer(filepath.Join(qwenPath, "tokenizer.json"))
+			if err != nil {
+				t.Fatalf("LoadHFTokenizer(%q): %v", qwenPath, err)
+			}
+			tracker := &cuda.Tracker{}
+			gpuW, err := UploadRetainedModelToGPUAs(dev, tracker, retained, mCfg, WeightBF16)
+			if err != nil {
+				t.Fatalf("UploadRetainedModelToGPUAs(%q): %v", qwenPath, err)
+			}
+			defer gpuW.Free()
+
+			t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
+			baseStep, err := newTestServeStep(t, dev, tracker, gpuW, *mCfg, 4)
+			if err != nil {
+				t.Fatalf("newTestServeStep(baseline): %v", err)
+			}
+			defer baseStep.close()
+			if err := baseStep.setScaleLogits(true); err != nil {
+				t.Fatalf("baseStep.setScaleLogits: %v", err)
+			}
+
+			t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
+			megaStep, err := newTestServeStep(t, dev, tracker, gpuW, *mCfg, 4)
+			if err != nil {
+				t.Fatalf("newTestServeStep(megakernel): %v", err)
+			}
+			defer megaStep.close()
+			if err := megaStep.setScaleLogits(true); err != nil {
+				t.Fatalf("megaStep.setScaleLogits: %v", err)
+			}
+			if megaStep.mega == nil {
+				t.Fatal("megaStep.mega is nil with LLAMA_SERVE_MEGAKERNEL=1")
+			}
+
+			prompt := "The first eight prime numbers in ascending order are 2, 3, 5,"
+			promptIDs, err := tok.Encode(prompt)
+			if err != nil {
+				t.Fatalf("Encode(%q): %v", prompt, err)
+			}
+			if len(promptIDs) < 4 {
+				t.Fatalf("encoded prompt too short: %v", promptIDs)
+			}
+
+			prefill := func(s *serveStep, slot int) (int32, int) {
+				rows := make([]serveRow, len(promptIDs))
+				for i, id := range promptIDs {
+					rows[i] = serveRow{token: id, slot: slot, pos: i}
+				}
+				out, err := s.run(ctx, rows, []int{len(promptIDs) - 1})
+				if err != nil {
+					t.Fatalf("prefill: %v", err)
+				}
+				return out[0], len(promptIDs)
+			}
+			readLogits := func(s *serveStep) []float32 {
+				host := make([]float32, mCfg.VocabSize)
+				if err := dev.WithContext(func() error {
+					return s.logits.Slice(0, mCfg.VocabSize).CopyToHost(host)
+				}); err != nil {
+					t.Fatalf("CopyToHost(logits): %v", err)
+				}
+				return host
+			}
+			top2Margin := func(logits []float32) float32 {
+				best1, best2 := float32(math.Inf(-1)), float32(math.Inf(-1))
+				for _, v := range logits {
+					if v > best1 {
+						best2 = best1
+						best1 = v
+					} else if v > best2 {
+						best2 = v
+					}
+				}
+				return best1 - best2
+			}
+
+			baseFirst, basePos := prefill(baseStep, 0)
+			megaFirst, _ := prefill(megaStep, 0)
+			if baseFirst != megaFirst {
+				t.Fatalf("prefill token mismatch: serveStep=%d megakernel=%d", baseFirst, megaFirst)
+			}
+
+			const decodeSteps = 24
+			tfMatches := 0
+			var maxLogitDiff, maxFlipMargin float32
+			curTok, curPos := baseFirst, basePos
+			for step := 0; step < decodeSteps; step++ {
+				row := []serveRow{{token: curTok, slot: 0, pos: curPos}}
+				wantOut, err := baseStep.run(ctx, row, []int{0})
+				if err != nil {
+					t.Fatalf("baseStep decode %d: %v", step, err)
+				}
+				gotOut, err := megaStep.run(ctx, row, []int{0})
+				if err != nil {
+					t.Fatalf("megaStep decode %d: %v", step, err)
+				}
+				bLogits := readLogits(baseStep)
+				mLogits := readLogits(megaStep)
+				for i := range bLogits {
+					if d := float32(math.Abs(float64(bLogits[i] - mLogits[i]))); d > maxLogitDiff {
+						maxLogitDiff = d
+					}
+				}
+				margin := top2Margin(bLogits)
+				if wantOut[0] == gotOut[0] {
+					tfMatches++
+				} else {
+					if margin > maxFlipMargin {
+						maxFlipMargin = margin
+					}
+					if margin > 0.25 {
+						t.Fatalf("step %d: non-near-tie token mismatch serveStep=%d megakernel=%d top2_margin=%.6f",
+							step, wantOut[0], gotOut[0], margin)
+					}
+				}
+				curTok = wantOut[0]
+				curPos++
+			}
+
+			// Autoregressive rollout on slot 1.
+			arBaseTok, arBasePos := prefill(baseStep, 1)
+			arMegaTok, arMegaPos := prefill(megaStep, 1)
+			arBaseSeq := make([]int32, 0, decodeSteps+1)
+			arMegaSeq := make([]int32, 0, decodeSteps+1)
+			arBaseSeq = append(arBaseSeq, arBaseTok)
+			arMegaSeq = append(arMegaSeq, arMegaTok)
+			arMatches := 0
+			for step := 0; step < decodeSteps; step++ {
+				bOut, err := baseStep.run(ctx, []serveRow{{token: arBaseTok, slot: 1, pos: arBasePos}}, []int{0})
+				if err != nil {
+					t.Fatalf("AR baseStep %d: %v", step, err)
+				}
+				mOut, err := megaStep.run(ctx, []serveRow{{token: arMegaTok, slot: 1, pos: arMegaPos}}, []int{0})
+				if err != nil {
+					t.Fatalf("AR megaStep %d: %v", step, err)
+				}
+				if bOut[0] == mOut[0] {
+					arMatches++
+				}
+				arBaseTok = bOut[0]
+				arBasePos++
+				arMegaTok = mOut[0]
+				arMegaPos++
+				arBaseSeq = append(arBaseSeq, arBaseTok)
+				arMegaSeq = append(arMegaSeq, arMegaTok)
+			}
+			baseText, _ := tok.Decode(arBaseSeq)
+			megaText, _ := tok.Decode(arMegaSeq)
+			t.Logf("QWEN3_REAL_PARITY model=%s layers=%d head_dim=%d steps=%d teacher_forced=%d/%d max_logit_diff=%.6f max_flip_margin=%.6f autoregressive=%d/%d base_text=%q mega_text=%q",
+				filepath.Base(qwenPath), mCfg.NumHiddenLayers, mCfg.HeadDim(), decodeSteps,
+				tfMatches, decodeSteps, maxLogitDiff, maxFlipMargin,
+				arMatches, decodeSteps, baseText, megaText)
+
+			// Positive control: zeroing q_norm/k_norm pointers in megakernel layer descriptors
+			// (eager mode on slot 2) must move logits and diverge from serveStep.
+			ctrlBaseTok, ctrlBasePos := prefill(baseStep, 2)
+			ctrlMegaTok, ctrlMegaPos := prefill(megaStep, 2)
+			wantCtrl, err := baseStep.run(ctx, []serveRow{{token: ctrlBaseTok, slot: 2, pos: ctrlBasePos}}, []int{0})
+			if err != nil {
+				t.Fatalf("control baseStep: %v", err)
+			}
+			cleanLogits := readLogits(baseStep)
+
+			const descWords = 8
+			savedDescs := make([]uint64, mCfg.NumHiddenLayers*descWords)
+			mutDescs := make([]uint64, mCfg.NumHiddenLayers*descWords)
+			if err := dev.WithContext(func() error {
+				if err := megaStep.mega.layerDescs.CopyToHost(savedDescs); err != nil {
+					return err
+				}
+				copy(mutDescs, savedDescs)
+				for i := 0; i < mCfg.NumHiddenLayers; i++ {
+					mutDescs[i*descWords+2] = 0
+					mutDescs[i*descWords+3] = 0
+				}
+				return megaStep.mega.layerDescs.CopyFromHost(mutDescs)
+			}); err != nil {
+				t.Fatalf("mutate layerDescs: %v", err)
+			}
+			megaStep.eager = true
+			gotMut, runErr := megaStep.run(ctx, []serveRow{{token: ctrlMegaTok, slot: 2, pos: ctrlMegaPos}}, []int{0})
+			megaStep.eager = false
+			if rerr := dev.WithContext(func() error {
+				return megaStep.mega.layerDescs.CopyFromHost(savedDescs)
+			}); rerr != nil {
+				t.Fatalf("restore layerDescs: %v", rerr)
+			}
+			if runErr != nil {
+				t.Fatalf("control megaStep: %v", runErr)
+			}
+			mutLogits := readLogits(megaStep)
+			var mutMaxDiff float32
+			for i := range cleanLogits {
+				if d := float32(math.Abs(float64(cleanLogits[i] - mutLogits[i]))); d > mutMaxDiff {
+					mutMaxDiff = d
+				}
+			}
+			t.Logf("QWEN3_QKNORM_POSITIVE_CONTROL clean_tok=%d no_qknorm_tok=%d max_logit_diff=%.6f", wantCtrl[0], gotMut[0], mutMaxDiff)
+			if mutMaxDiff < 1.0 || gotMut[0] == wantCtrl[0] {
+				t.Fatalf("omitting q_norm/k_norm on real Qwen3 checkpoint did not fire control: clean=%d mut=%d maxDiff=%.6f",
+					wantCtrl[0], gotMut[0], mutMaxDiff)
+			}
+		})
 	}
 }

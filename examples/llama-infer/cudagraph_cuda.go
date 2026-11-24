@@ -233,6 +233,9 @@ func (g *decodeGraph) step(
 	if pos < 0 || pos >= cfg.MaxSeqLen {
 		return 0, fmt.Errorf("cuda graph: position %d outside KV cache of %d positions", pos, cfg.MaxSeqLen)
 	}
+	if err := cfg.refuseQKNorm("cuda graph"); err != nil {
+		return 0, err
+	}
 	dev := sp.arena.Device()
 	if stream == nil {
 		stream = dev.DefaultStream()

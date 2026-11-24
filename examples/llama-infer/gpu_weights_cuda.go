@@ -186,7 +186,7 @@ func (w *GPUModelWeights) WeightBytes() int {
 	for i := range w.Layers {
 		l := &w.Layers[i]
 		for _, s := range []WeightSlice{
-			l.InputNorm, l.PostNorm, l.WQ, l.WK, l.WV,
+			l.InputNorm, l.PostNorm, l.QNorm, l.KNorm, l.WQ, l.WK, l.WV,
 			l.QBias, l.KBias, l.VBias, l.WO, l.WGate, l.WUp, l.WDown,
 		} {
 			n += s.Bytes()

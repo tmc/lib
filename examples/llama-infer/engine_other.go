@@ -730,7 +730,7 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		mc := mapped
 		mapped = nil
 		start := time.Now()
-		gpuWeights, err = uploadMappedRetainedModel(dev, memory, retained, mc, weightDType)
+		gpuWeights, err = uploadMappedRetainedModel(dev, memory, retained, &mCfg, mc, weightDType)
 		retained = nil
 		if err == nil {
 			log.Printf("mmap weights: %s in %v", gpuWeights.mmap, time.Since(start).Round(time.Microsecond))

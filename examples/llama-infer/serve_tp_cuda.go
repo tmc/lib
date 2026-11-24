@@ -57,6 +57,7 @@ func allocBF16WeightSlice(arena *cuda.Arena, name string, host []uint16) (Weight
 
 type tpHostLayerShard struct {
 	inNorm, postNorm  []uint16
+	qNorm, kNorm      []uint16
 	wq, wk, wv, wo    []uint16
 	wGate, wUp, wDown []uint16
 }
@@ -115,6 +116,12 @@ func tpExtractHostShard(w *GPUWeights, cfg ModelConfig, rank, tp int) (*tpHostWe
 		}
 		if hostLayers[i].postNorm, err = readBF16WeightSliceToHost(nil, l.PostNorm); err != nil {
 			return nil, fmt.Errorf("tpShardGPUWeights: layer %d post_norm: %w", i, err)
+		}
+		if hostLayers[i].qNorm, err = readBF16WeightSliceToHost(nil, l.QNorm); err != nil {
+			return nil, fmt.Errorf("tpShardGPUWeights: layer %d q_norm: %w", i, err)
+		}
+		if hostLayers[i].kNorm, err = readBF16WeightSliceToHost(nil, l.KNorm); err != nil {
+			return nil, fmt.Errorf("tpShardGPUWeights: layer %d k_norm: %w", i, err)
 		}
 		wqFull, err := readBF16WeightSliceToHost(nil, l.WQ)
 		if err != nil {
@@ -237,6 +244,12 @@ func tpUploadHostShard(hs *tpHostWeightsShard, rank int, dev *cuda.Device, track
 				return uerr
 			}
 			if gl.PostNorm, uerr = allocBF16WeightSlice(arena, "tp-post-norm", hl.postNorm); uerr != nil {
+				return uerr
+			}
+			if gl.QNorm, uerr = allocBF16WeightSlice(arena, "tp-q-norm", hl.qNorm); uerr != nil {
+				return uerr
+			}
+			if gl.KNorm, uerr = allocBF16WeightSlice(arena, "tp-k-norm", hl.kNorm); uerr != nil {
 				return uerr
 			}
 			if gl.WQ, uerr = allocBF16WeightSlice(stagingArena, "tp-wq", hl.wq); uerr != nil {
@@ -705,7 +718,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 						return err
 					}
 					if err := k(sr.k.RoPEStore).Grid(uint32(m), 1, 1).Block(256, 1, 1).
-						Launch(sr.qkv, sr.invFreq, slots, pos, noScale, noScale, sr.kCache, sr.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers); err != nil {
+						Launch(sr.qkv, sr.invFreq, slots, pos, noScale, noScale, l.qNorm, l.kNorm, cfg.RmsNormEps, sr.kCache, sr.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers); err != nil {
 						return err
 					}
 					if ms > 0 {

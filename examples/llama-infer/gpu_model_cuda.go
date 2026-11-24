@@ -16,6 +16,8 @@ import (
 type GPULayerWeights struct {
 	InputNorm WeightSlice
 	PostNorm  WeightSlice
+	QNorm     WeightSlice
+	KNorm     WeightSlice
 	WQ        WeightSlice
 	WK        WeightSlice
 	WV        WeightSlice
@@ -179,8 +181,19 @@ func UploadModelToGPUAs(dev *cuda.Device, tracker *cuda.Tracker, w *ModelWeights
 	if err := d.check(); err != nil {
 		return nil, err
 	}
-	if err := cfg.refuseQKNorm("cuda upload"); err != nil {
-		return nil, err
+	if cfg != nil && cfg.QKNorm {
+		if d != WeightBF16 {
+			return nil, cfg.refuseQKNorm(fmt.Sprintf("cuda %s upload", d))
+		}
+		if w == nil || len(w.Layers) != cfg.NumHiddenLayers {
+			return nil, fmt.Errorf("cuda upload: %d layers, config has %d", len(w.Layers), cfg.NumHiddenLayers)
+		}
+		hd := cfg.HeadDim()
+		for i, hw := range w.Layers {
+			if len(hw.QNorm) != hd || len(hw.KNorm) != hd {
+				return nil, fmt.Errorf("cuda upload: layer %d: q_norm/k_norm length %d/%d, want %d", i, len(hw.QNorm), len(hw.KNorm), hd)
+			}
+		}
 	}
 	arena := cuda.NewTrackedArena(dev, tracker)
 	committed := false
@@ -217,6 +230,15 @@ func UploadModelToGPUAs(dev *cuda.Device, tracker *cuda.Tracker, w *ModelWeights
 		if err != nil {
 			return nil, fmt.Errorf("upload layer %d post_norm: %w", i, err)
 		}
+		var qNorm, kNorm WeightSlice
+		if cfg.QKNorm {
+			if qNorm, err = upload(hw.QNorm); err != nil {
+				return nil, fmt.Errorf("upload layer %d q_norm: %w", i, err)
+			}
+			if kNorm, err = upload(hw.KNorm); err != nil {
+				return nil, fmt.Errorf("upload layer %d k_norm: %w", i, err)
+			}
+		}
 		qkv, err := uploadGroup(arena, d, hw.WQ, hw.WK, hw.WV)
 		if err != nil {
 			return nil, fmt.Errorf("upload layer %d wq, wk, wv: %w", i, err)
@@ -242,6 +264,8 @@ func UploadModelToGPUAs(dev *cuda.Device, tracker *cuda.Tracker, w *ModelWeights
 		layers[i] = GPULayerWeights{
 			InputNorm: inNorm,
 			PostNorm:  postNorm,
+			QNorm:     qNorm,
+			KNorm:     kNorm,
 			WQ:        wq,
 			WK:        wk,
 			WV:        wv,
@@ -380,6 +404,9 @@ func gpuForwardPassBody(
 	counter *cuda.Counter,
 ) error {
 	if err := gpuW.checkForward(); err != nil {
+		return err
+	}
+	if err := cfg.refuseQKNorm("cuda forward pass"); err != nil {
 		return err
 	}
 	headDim := cfg.HeadDim()

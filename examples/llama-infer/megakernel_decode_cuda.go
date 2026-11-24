@@ -128,7 +128,8 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	}()
 
 	numLayers := len(s.layers)
-	m.layerDescs = cuda.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*6)
+	const descWords = 8
+	m.layerDescs = cuda.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*descWords)
 	m.readyEpoch = cuda.AllocIn[uint64](a, "serve-mega-ready-epoch", 1)
 	m.profBuf = cuda.AllocIn[uint64](a, "serve-mega-prof-ns", serveMegaProfSlots)
 	m.headBest = cuda.AllocIn[uint64](a, "serve-mega-head-best", serveMegaMaxRows)
@@ -139,15 +140,17 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 		return nil, fmt.Errorf("allocate megakernel abort word: %w", err)
 	}
 
-	hostDescs := make([]uint64, numLayers*6)
+	hostDescs := make([]uint64, numLayers*descWords)
 	for i, l := range s.layers {
-		base := i * 6
+		base := i * descWords
 		hostDescs[base+0] = uint64(l.inNorm)
 		hostDescs[base+1] = uint64(l.postNorm)
-		hostDescs[base+2] = uint64(l.qkv)
-		hostDescs[base+3] = uint64(l.o)
-		hostDescs[base+4] = uint64(l.gateUp)
-		hostDescs[base+5] = uint64(l.down)
+		hostDescs[base+2] = uint64(l.qNorm)
+		hostDescs[base+3] = uint64(l.kNorm)
+		hostDescs[base+4] = uint64(l.qkv)
+		hostDescs[base+5] = uint64(l.o)
+		hostDescs[base+6] = uint64(l.gateUp)
+		hostDescs[base+7] = uint64(l.down)
 	}
 	if err := m.layerDescs.CopyFromHost(hostDescs); err != nil {
 		return nil, fmt.Errorf("upload megakernel layer descriptors: %w", err)

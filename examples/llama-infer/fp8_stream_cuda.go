@@ -273,5 +273,10 @@ func (w *GPUModelWeights) checkForward() error {
 	if w.tpSharded {
 		return errTPServeOnly
 	}
+	for _, l := range w.Layers {
+		if l.QNorm.Len() > 0 || l.KNorm.Len() > 0 {
+			return (&ModelConfig{QKNorm: true}).refuseQKNorm("cuda forward pass")
+		}
+	}
 	return nil
 }

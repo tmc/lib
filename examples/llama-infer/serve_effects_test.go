@@ -153,7 +153,7 @@ func traceServeLayer() *serveTrace {
 	embed, tokens, x, normX, qkv, invFreq, slots, pos := buf(), buf(), buf(), buf(), buf(), buf(), buf(), buf()
 	kCache, vCache, single, attn, partial, gu, act, logits, outIdx, outTokens := buf(), buf(), buf(), buf(), buf(), buf(), buf(), buf(), buf(), buf()
 	weight := func() driver.DevicePtr { next += 0x100000; return next }
-	inNorm, wqkv, wo, postNorm, wgu, wdown, norm, lmHead := weight(), weight(), weight(), weight(), weight(), weight(), weight(), weight()
+	inNorm, qNorm, kNorm, wqkv, wo, postNorm, wgu, wdown, norm, lmHead := weight(), weight(), weight(), weight(), weight(), weight(), weight(), weight(), weight(), weight()
 	var noRows serveBuffer
 
 	t := &serveTrace{}
@@ -162,7 +162,7 @@ func traceServeLayer() *serveTrace {
 	k("ServeEmbed", embed, tokens, x, i32)
 	k("ServeRMSNorm", x, noRows, inNorm, normX, i32, f32)
 	t.gemm(normX.ptr, wqkv, qkv.ptr, false)
-	k("ServeRoPEStore", qkv, invFreq, slots, pos, driver.DevicePtr(0), driver.DevicePtr(0), kCache, vCache, i32, i32, i32, i32, i32, i32)
+	k("ServeRoPEStore", qkv, invFreq, slots, pos, driver.DevicePtr(0), driver.DevicePtr(0), qNorm, kNorm, f32, kCache, vCache, i32, i32, i32, i32, i32, i32)
 	k("ServeAttention4", qkv, kCache, vCache, single, slots, pos, attn, partial, i32, i32, i32, i32, i32, i32, f32)
 	k("ServeAttentionCombine", partial, single, attn, i32, i32, i32, i32)
 	t.gemm(attn.ptr, wo, x.ptr, true)

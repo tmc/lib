@@ -198,6 +198,9 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 	if err := eng.weights.checkForward(); err != nil {
 		return nil, stats, err
 	}
+	if err := eng.mCfg.refuseQKNorm("cuda batch decode"); err != nil {
+		return nil, stats, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, stats, err
 	}

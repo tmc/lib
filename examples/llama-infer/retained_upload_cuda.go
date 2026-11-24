@@ -27,14 +27,40 @@ func UploadRetainedModelToGPU(dev *cuda.Device, tracker *cuda.Tracker, m *Retain
 // boundary. Either way the device holds exactly d.Bytes() bytes per weight, and
 // no float32 copy of the model is materialized for a half upload.
 func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, cfg *ModelConfig, d WeightDType) (*GPUModelWeights, error) {
-	return uploadRetainedModel(dev, tracker, m, d, nil)
+	return uploadRetainedModel(dev, tracker, m, cfg, d, nil)
+}
+
+func checkRetainedQKNorm(m *RetainedModel, cfg *ModelConfig, d WeightDType, kind string) error {
+	if cfg == nil || !cfg.QKNorm {
+		return nil
+	}
+	if d != WeightBF16 {
+		return cfg.refuseQKNorm(fmt.Sprintf("cuda %s %s", d, kind))
+	}
+	var layers int
+	if m != nil {
+		layers = len(m.Layers)
+	}
+	if m == nil || layers != cfg.NumHiddenLayers {
+		return fmt.Errorf("cuda %s: %d layers, config has %d", kind, layers, cfg.NumHiddenLayers)
+	}
+	hd := cfg.HeadDim()
+	for i, l := range m.Layers {
+		if l.QNorm == nil || l.KNorm == nil || l.QNorm.Elems() != hd || l.KNorm.Elems() != hd {
+			return fmt.Errorf("cuda %s: layer %d: missing or mismatched q_norm/k_norm (want %d elements)", kind, i, hd)
+		}
+	}
+	return nil
 }
 
 // uploadRetainedModel places every tensor of m on dev in dtype d. When place
 // is not nil it is offered each tensor first, and a tensor it places (ok true)
 // is not uploaded.
-func uploadRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, d WeightDType, place func(*RetainedTensor) (WeightSlice, bool, error)) (*GPUModelWeights, error) {
+func uploadRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, cfg *ModelConfig, d WeightDType, place func(*RetainedTensor) (WeightSlice, bool, error)) (*GPUModelWeights, error) {
 	if err := d.check(); err != nil {
+		return nil, err
+	}
+	if err := checkRetainedQKNorm(m, cfg, d, "retained upload"); err != nil {
 		return nil, err
 	}
 	arena := cuda.NewTrackedArena(dev, tracker)
@@ -86,6 +112,8 @@ func uploadRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedMod
 		}{
 			{&layers[i].InputNorm, "input_norm", l.InputNorm},
 			{&layers[i].PostNorm, "post_norm", l.PostNorm},
+			{&layers[i].QNorm, "q_norm", l.QNorm},
+			{&layers[i].KNorm, "k_norm", l.KNorm},
 			{&layers[i].QBias, "q_bias", l.QBias},
 			{&layers[i].KBias, "k_bias", l.KBias},
 			{&layers[i].VBias, "v_bias", l.VBias},
