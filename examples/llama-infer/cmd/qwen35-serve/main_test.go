@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -193,5 +194,29 @@ func TestHandleCompletionsSSEStopTokenHygiene(t *testing.T) {
 	}
 	if text.String() != "aa" || finishReason != "stop" {
 		t.Fatalf("got text=%q finish_reason=%q, want text=\"aa\" finish_reason=\"stop\"", text.String(), finishReason)
+	}
+}
+
+func TestExactReplayFlag(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "default"},
+		{name: "opt in", args: []string{"-exact-replay"}, want: true},
+		{name: "explicit on", args: []string{"-exact-replay=true"}, want: true},
+		{name: "explicit off", args: []string{"-exact-replay=false"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := flag.NewFlagSet(tt.name, flag.ContinueOnError)
+			exactReplay := exactReplayFlag(fs)
+			if err := fs.Parse(tt.args); err != nil {
+				t.Fatal(err)
+			}
+			if *exactReplay != tt.want {
+				t.Errorf("exact replay = %t, want %t", *exactReplay, tt.want)
+			}
+		})
 	}
 }

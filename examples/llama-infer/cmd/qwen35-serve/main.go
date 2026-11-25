@@ -2,6 +2,9 @@
 // hybrid Gated DeltaNet + full-attention checkpoints (such as
 // Qwen/Qwen3.8-27B-FP8 and RadixArk/Qwen3.8-27B-NVFP4) in either CLI -parity
 // mode or OpenAI-compatible continuous-batching -serve HTTP mode.
+//
+// Use -exact-replay to opt into the one-token reference path. It fixes the
+// reduction order across batch sizes at a substantial throughput cost.
 package main
 
 import (
@@ -42,6 +45,10 @@ type parityOutput struct {
 	CUDAGraph       bool       `json:"cuda_graph"`
 }
 
+func exactReplayFlag(flags *flag.FlagSet) *bool {
+	return flags.Bool("exact-replay", false, "Use the slower one-token reference for batch-independent replay")
+}
+
 func main() {
 	modelDir := flag.String("model", "", "Path to HuggingFace Qwen3.5/Qwen3.8 checkpoint directory")
 	modelName := flag.String("model-name", "", "Model name reported by /v1/models (default: basename of -model)")
@@ -54,7 +61,7 @@ func main() {
 	maxSeq := flag.Int("max-seq", 4096, "Max sequence length per slot")
 	device := flag.Int("device", 0, "CUDA device ordinal")
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
-	exactReplay := flag.Bool("exact-replay", true, "Use batch-independent one-token prefill and decode reductions")
+	exactReplay := exactReplayFlag(flag.CommandLine)
 	flag.Parse()
 
 	if *modelDir == "" || (!*parity && !*serve) {
