@@ -310,6 +310,8 @@ var ownerSites = []struct {
 	{ownerSite{"weights_stream.go", "allocWeight", libX + "cuda.Alloc", "allocator for allocAs"}, 2, "TestStreamModelWithErrors",
 		"allocAs returns a nonzero slice with its allocation error, and streamModelWith stores it in the weights " +
 			"its deferred free releases on error"},
+	{ownerSite{"device.go", "allocWeight", libX + "cuda.Alloc", "allocator for allocAs"}, 2, "TestAfmoeStreamRetainsFailedCleanup",
+		"allocAs returns a nonzero slice with its allocation error, and the AFMoE loader retains it until cleanup succeeds"},
 	{ownerSite{"weights_stream_test.go", "streamFake", "streamModelWith", "call"}, 1, "TestStreamModelWith",
 		"called with fake device operations, so nothing is allocated on a device"},
 	{ownerSite{"gpu_model.go", "NewGPUScratchpad", "newGPUScratchpadWith", "return"}, 1, "",
@@ -860,6 +862,15 @@ func mentions(n ast.Node, name string) bool {
 // inspected call into another form changes checked, not calls.
 type callCount struct{ calls, checked int }
 
+const afmoeOwnershipDir = "../../internal/afmoe"
+
+func ownershipSource(name string) string {
+	if _, err := os.Stat(name); errors.Is(err, os.ErrNotExist) {
+		return filepath.Join(afmoeOwnershipDir, name)
+	}
+	return name
+}
+
 // ownershipSources includes the native AFMoE package extracted from this
 // command. Keep the existing call census and mutation controls on both.
 func ownershipSources(dir, pattern string) ([]string, error) {
@@ -867,7 +878,7 @@ func ownershipSources(dir, pattern string) ([]string, error) {
 	if err != nil || dir != "." {
 		return paths, err
 	}
-	afmoe, err := filepath.Glob(filepath.Join("../../internal/afmoe", pattern))
+	afmoe, err := filepath.Glob(filepath.Join(afmoeOwnershipDir, pattern))
 	if err != nil {
 		return nil, err
 	}
@@ -951,10 +962,7 @@ func isExtra(problem string) bool { return strings.HasPrefix(problem, "extra.go:
 // package in which the first from in file is replaced by to.
 func rewriteScan(t *testing.T, check func(name, src string) (callCount, []string, error), file, from, to string, skip ...string) (map[string]callCount, []string) {
 	t.Helper()
-	b, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		b, err = os.ReadFile(filepath.Join("../../internal/afmoe", file))
-	}
+	b, err := os.ReadFile(ownershipSource(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1021,6 +1029,7 @@ var ownerCalls = map[string]callCount{
 	"egraph_iket.go":            {1, 0},
 	"egraph_iket_clock.go":      {1, 0},
 	"weights_stream.go":         {4, 0},
+	"device.go":                 {2, 0},
 	"weights_stream_test.go":    {1, 0},
 	"afmoe_moe_launch.go":       {1, 0},
 	"afmoe_native_test.go":      {1, 1},
@@ -1071,7 +1080,7 @@ func TestCallersReleaseReturnedOwners(t *testing.T) {
 	}
 	tests := testFuncs(t)
 	for _, s := range ownerSites {
-		if _, err := os.Stat(s.file); err != nil {
+		if _, err := os.Stat(ownershipSource(s.file)); err != nil {
 			t.Errorf("ownerSites lists %s: %v", s.file, err)
 		}
 		if s.test != "" && !tests[s.test] {
