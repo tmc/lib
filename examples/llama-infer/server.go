@@ -277,7 +277,7 @@ type TelemetryResponse struct {
 // TelemetryServer serves a live diagnostic dashboard for E-Graph and FlightRecorder telemetry.
 type TelemetryServer struct {
 	alternateTokenizer Tokenizer
-	chatPrompt         func([]ChatMessage) string
+	chatPrompt         func([]ChatMessage) (string, error)
 	engine             *ModelEngine
 	clusterNode        *IrohClusterNode
 	cfg                Config
@@ -442,9 +442,22 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	return s
 }
 
+func serveModelFamily(cfg Config, backend *modelFamilyBackend, chatPrompt func([]ChatMessage) (string, error)) error {
+	if cfg.HTTPAddr == "" {
+		cfg.HTTPAddr = ":8080"
+	}
+	server, err := newModelFamilyServer(cfg, backend, backend.tokenizer, chatPrompt, cfg.ServeSlots)
+	if err != nil {
+		return err
+	}
+	ctx, stop := notifyShutdown()
+	defer stop()
+	return serveTelemetry(ctx, cfg.HTTPAddr, server)
+}
+
 // newModelFamilyServer attaches an engine that owns its own checkpoint and
 // tokenizer to the same scheduler and HTTP surface used by the dense engine.
-func newModelFamilyServer(cfg Config, backend servingBackend, tokenizer Tokenizer, chatPrompt func([]ChatMessage) string, slots int) (*TelemetryServer, error) {
+func newModelFamilyServer(cfg Config, backend servingBackend, tokenizer Tokenizer, chatPrompt func([]ChatMessage) (string, error), slots int) (*TelemetryServer, error) {
 	server := NewTelemetryServer(nil, cfg)
 	server.continuousEngine = backend
 	if server.continuousInitErr == nil {
@@ -497,7 +510,9 @@ func (s *TelemetryServer) Close() error {
 			err = fmt.Errorf("close continuous scheduler: %w", cerr)
 		}
 	}
-	if s.continuousEngine != nil {
+	if backend, ok := s.continuousEngine.(*modelFamilyBackend); ok {
+		err = errors.Join(err, backend.close())
+	} else if s.continuousEngine != nil {
 		s.continuousEngine.Close()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)

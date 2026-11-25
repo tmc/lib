@@ -422,26 +422,10 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		defer e.endKVSession(reqCtx)
 	}
 
-	// Format prompt from messages
-	isLlama3 := strings.Contains(strings.ToLower(s.cfg.Name), "llama-3") || strings.Contains(strings.ToLower(s.cfg.Name), "llama3")
-	var promptBuilder strings.Builder
-	for _, m := range req.Messages {
-		if isLlama3 {
-			promptBuilder.WriteString(fmt.Sprintf("<|start_header_id|>%s<|end_header_id|>\n\n%s<|eot_id|>", m.Role, m.Content))
-		} else {
-			promptBuilder.WriteString(fmt.Sprintf("%s: %s\n", m.Role, m.Content))
-		}
-	}
-	if len(req.Messages) > 0 {
-		if isLlama3 {
-			promptBuilder.WriteString("<|start_header_id|>assistant<|end_header_id|>\n\n")
-		} else {
-			promptBuilder.WriteString("assistant: ")
-		}
-	}
-	prompt := promptBuilder.String()
-	if len(req.Messages) != 0 && s.chatPrompt != nil {
-		prompt = s.chatPrompt(req.Messages)
+	prompt, err := s.completionPrompt(req.Messages)
+	if err != nil {
+		writeInvalidRequest(w, "messages", err)
+		return
 	}
 	if prompt == "" {
 		prompt = req.Prompt
@@ -758,6 +742,31 @@ func finishReason(stopped bool, tokens, maxTokens int) string {
 		return "length"
 	}
 	return "stop"
+}
+
+func (s *TelemetryServer) completionPrompt(messages []ChatMessage) (string, error) {
+	if len(messages) == 0 {
+		return "", nil
+	}
+	if s.chatPrompt != nil {
+		return s.chatPrompt(messages)
+	}
+
+	isLlama3 := strings.Contains(strings.ToLower(s.cfg.Name), "llama-3") || strings.Contains(strings.ToLower(s.cfg.Name), "llama3")
+	var prompt strings.Builder
+	for _, m := range messages {
+		if isLlama3 {
+			fmt.Fprintf(&prompt, "<|start_header_id|>%s<|end_header_id|>\n\n%s<|eot_id|>", m.Role, m.Content)
+		} else {
+			fmt.Fprintf(&prompt, "%s: %s\n", m.Role, m.Content)
+		}
+	}
+	if isLlama3 {
+		prompt.WriteString("<|start_header_id|>assistant<|end_header_id|>\n\n")
+	} else {
+		prompt.WriteString("assistant: ")
+	}
+	return prompt.String(), nil
 }
 
 // tokenText returns the text a response shows for tok; see visibleText.

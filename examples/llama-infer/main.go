@@ -385,22 +385,21 @@ func main() {
 		log.Fatalf("llama-infer: %v", err)
 	}
 	switch family {
-	case modelQwen35, modelQwen35MoE:
+	case modelQwen35, modelQwen35MoE, modelAFMoE:
 		if !*serve {
-			log.Fatalf("llama-infer: Qwen3.5 checkpoints require -serve")
+			log.Fatalf("llama-infer: %s checkpoints require -serve", family)
 		}
-		outputLimit := 64
-		flag.Visit(func(f *flag.Flag) {
-			if f.Name == "gen-tokens" {
-				outputLimit = *genTokens
-			}
-		})
-		if err := runQwen35(*modelPath, *httpAddr, *maxSeqLenFlag, *serveSlots, outputLimit, maxSeqLenSet); err != nil {
+		if *serveCert != "" || *serveCertID != "" || logprobs != nil || *mmapPack != "" {
+			log.Fatalf("llama-infer: %s serving does not support certificate, logprob or mmap packing options", family)
+		}
+		run := runQwen35
+		if family == modelAFMoE {
+			run = runAFMoE
+		}
+		if err := run(*modelPath, *httpAddr, *maxSeqLenFlag, *serveSlots, maxSeqLenSet); err != nil {
 			log.Fatalf("llama-infer: %v", err)
 		}
 		return
-	case modelAFMoE:
-		log.Fatalf("llama-infer: AFMoE serving requires the AFMoE engine adapter")
 	}
 	if *precision == "" && *dtypeFlag != "" {
 		*precision = *dtypeFlag

@@ -4,11 +4,10 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/tmc/lib/examples/llama-infer/internal/qwen35"
+	"github.com/tmc/lib/hf/hftokenizer"
 )
 
 type qwen35Tokenizer struct{ *qwen35.Tokenizer }
@@ -17,7 +16,7 @@ func (t qwen35Tokenizer) Encode(text string) ([]int32, error) { return t.Tokeniz
 func (t qwen35Tokenizer) Decode(ids []int32) (string, error)  { return t.Tokenizer.Decode(ids), nil }
 func (t qwen35Tokenizer) IsSpecial(id int32) bool             { return t.IsStopToken(id) }
 
-func runQwen35(path, addr string, maxSeq, slots, maxTokens int, seqSet bool) error {
+func runQwen35(path, addr string, maxSeq, slots int, seqSet bool) error {
 	model, err := qwen35.LoadConfig(path)
 	if err != nil {
 		return err
@@ -40,26 +39,18 @@ func runQwen35(path, addr string, maxSeq, slots, maxTokens int, seqSet bool) err
 	if err != nil {
 		return err
 	}
-	backend := &modelFamilyBackend{engine: engine, tokenizer: qwen35Tokenizer{tokenizer}, used: make([]bool, slots), maxSeq: maxSeq}
-	if addr == "" {
-		addr = ":8080"
+	backend := &modelFamilyBackend{
+		engine: engine, tokenizer: qwen35Tokenizer{tokenizer}, used: make([]bool, slots), maxSeq: maxSeq,
+		closeEngine: func() error { engine.Close(); return nil },
 	}
-	cfg := Config{Name: filepath.Base(filepath.Clean(path)), ModelPath: path, MaxSeqLen: maxSeq, GenTokens: maxTokens, ServeSlots: slots, ServeMode: true, HTTPAddr: addr}
-	server, err := newModelFamilyServer(cfg, backend, backend.tokenizer, qwen35ChatPrompt, slots)
-	if err != nil {
-		return err
-	}
-	ctx, stop := notifyShutdown()
-	defer stop()
-	fmt.Fprintf(os.Stderr, "serving Qwen3.5 on %s\n", addr)
-	return serveTelemetry(ctx, addr, server)
+	cfg := Config{Name: filepath.Base(filepath.Clean(path)), ModelPath: path, MaxSeqLen: maxSeq, ServeSlots: slots, ServeMode: true, HTTPAddr: addr}
+	return serveModelFamily(cfg, backend, qwen35ChatPrompt)
 }
 
-func qwen35ChatPrompt(messages []ChatMessage) string {
-	var prompt strings.Builder
-	for _, msg := range messages {
-		fmt.Fprintf(&prompt, "<|im_start|>%s\n%s<|im_end|>\n", msg.Role, msg.Content)
+func qwen35ChatPrompt(messages []ChatMessage) (string, error) {
+	msgs := make([]hftokenizer.ChatMessage, len(messages))
+	for i, msg := range messages {
+		msgs[i] = hftokenizer.ChatMessage{Role: msg.Role, Content: msg.Content}
 	}
-	prompt.WriteString("<|im_start|>assistant\n")
-	return prompt.String()
+	return hftokenizer.RenderQwen35Chat(msgs, hftokenizer.ChatOptions{AddGenerationPrompt: true})
 }

@@ -18,20 +18,27 @@ type modelFamilyTokenizer interface {
 type modelBatchEngine interface {
 	PrefillBatch([]int32, [][]int32) ([]int32, error)
 	ForwardBatch([]int32, []int32, []int32, bool) ([]int32, [][]float32, error)
-	Close()
 }
 
 // modelFamilyBackend maps scheduler states to engine slots. The scheduler may
 // overlap prefill workers with decode, but the engine's scratch is shared.
 type modelFamilyBackend struct {
-	mu        sync.Mutex
-	engine    modelBatchEngine
-	tokenizer modelFamilyTokenizer
-	used      []bool
-	maxSeq    int
+	mu          sync.Mutex
+	engine      modelBatchEngine
+	closeEngine func() error
+	tokenizer   modelFamilyTokenizer
+	used        []bool
+	maxSeq      int
 }
 
-func (b *modelFamilyBackend) Close() { b.engine.Close() }
+func (b *modelFamilyBackend) Close() { _ = b.close() }
+
+func (b *modelFamilyBackend) close() error {
+	if b.closeEngine == nil {
+		return nil
+	}
+	return b.closeEngine()
+}
 
 func (b *modelFamilyBackend) Release(state *continuousbatch.State) {
 	b.mu.Lock()
