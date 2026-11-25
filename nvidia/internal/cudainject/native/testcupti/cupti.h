@@ -54,12 +54,22 @@ int cudaprof_test_fire_api(unsigned domain, unsigned cbid, unsigned site, const 
 int cudaprof_test_offer_kernel(uint32_t correlation);
 void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reasons, int only_not_issued);
 unsigned cudaprof_test_pcsampling_enable_calls(void);
+unsigned cudaprof_test_pcsampling_start_calls(void);
+unsigned cudaprof_test_pcsampling_stop_calls(void);
+int cudaprof_test_pcsampling_started(void);
 size_t cudaprof_test_pcsampling_configured_reasons(void);
 /* cudaprof_test_pcsampling_wait_drained waits up to timeout_ms for the
    producer to call cuptiPCSamplingGetData again after the call that handed
    it the stub's sample, and reports whether it did. The producer drains from
    one thread, so the later call means the earlier sample has been folded. */
 int cudaprof_test_pcsampling_wait_drained(unsigned timeout_ms);
+void cudaprof_test_configure_pmsampling(int enable);
+unsigned cudaprof_test_pmsampling_enable_calls(void);
+unsigned cudaprof_test_pmsampling_start_calls(void);
+unsigned cudaprof_test_pmsampling_stop_calls(void);
+unsigned cudaprof_test_pmsampling_disable_calls(void);
+int cudaprof_test_pmsampling_started(void);
+int cudaprof_test_pmsampling_enabled(void);
 int cudaprof_test_create_context(CUcontext ctx);
 int cudaprof_test_activate_context(CUcontext ctx, unsigned cbid);
 int cudaprof_test_launch_context(CUcontext ctx, unsigned domain, unsigned cbid);

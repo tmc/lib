@@ -50,6 +50,7 @@ const (
 	kindArgs        = 14
 	kindDiag        = 15
 	kindAPICallback = 16
+	kindPMSample    = 17
 )
 
 const sessionHex = "00112233445566778899aabbccddeeff"
@@ -203,11 +204,22 @@ type harnessResult struct {
 	InitRC      int `json:"init_rc"`
 	InitRCAgain int `json:"init_rc_again"`
 
-	// module-chains and pcsampling: how many API and resource callbacks the
-	// stub delivered to the producer, and how many PC sampling enables and
-	// stall reasons were configured.
+	// module-chains and pcsampling/pmsampling: how many API and resource
+	// callbacks the stub delivered to the producer, and how many PC/PM
+	// sampling enables, starts, stops, and stall reasons were observed.
 	Fired             int    `json:"fired"`
 	EnableCalls       uint   `json:"enable_calls"`
+	StartCalls        uint   `json:"start_calls"`
+	StopCalls         uint   `json:"stop_calls"`
+	DisableCalls      uint   `json:"disable_calls"`
+	EnabledBefore     int    `json:"enabled_before"`
+	EnabledAfterStart int    `json:"enabled_after_start"`
+	StartedBefore     int    `json:"started_before"`
+	StartedInBurst1   int    `json:"started_in_burst1"`
+	StartedBetween    int    `json:"started_between"`
+	StartedInBurst2   int    `json:"started_in_burst2"`
+	StartedAfter      int    `json:"started_after"`
+	EnabledAfter      int    `json:"enabled_after"`
 	ConfiguredReasons uint64 `json:"configured_reasons"`
 
 	// pcsampling-before-module only: whether the producer folded the
@@ -263,9 +275,28 @@ type pcSampleRecord struct {
 	Written  uint              `json:"pc_written"`
 	Folded   uint64            `json:"pc_folded"`
 	Total    uint64            `json:"pc_total"`
-	NonUser  uint64            `json:"pc_non_user"`
-	Dropped  uint64            `json:"pc_dropped"`
-	Unkeyed  uint64            `json:"pc_unkeyed"`
+	NonUser    uint64 `json:"pc_non_user"`
+	Dropped    uint64 `json:"pc_dropped"`
+	Unkeyed    uint64 `json:"pc_unkeyed"`
+	StartCalls uint64 `json:"pc_start_calls"`
+	StopCalls  uint64 `json:"pc_stop_calls"`
+	StartNanos uint64 `json:"pc_start_nanos"`
+	StopNanos  uint64 `json:"pc_stop_nanos"`
+}
+
+type pmSampleRecord struct {
+	Kind            string             `json:"kind"`
+	Requested       bool               `json:"requested"`
+	Active          bool               `json:"active"`
+	Samples         uint64             `json:"samples"`
+	Written         uint64             `json:"written"`
+	StartCalls      uint64             `json:"start_calls"`
+	StopCalls       uint64             `json:"stop_calls"`
+	StartNanos      uint64             `json:"start_nanos"`
+	StopNanos       uint64             `json:"stop_nanos"`
+	CollectionNanos uint64             `json:"collection_nanos"`
+	Metrics         map[string]float64 `json:"-"`
+	Error           string             `json:"error"`
 }
 
 // cuptiSuccess and cuptiErrorNotSupported are the stub CUPTI's values for
@@ -301,6 +332,7 @@ type capture struct {
 	hosts          []hostSampleRecord
 	modules        []moduleRecord
 	pcSamples      []pcSampleRecord
+	pmSamples      []pmSampleRecord
 	// moduleKernels are the module-chains scenario's kernel records.
 	moduleKernels []moduleKernel
 	windows       []windowRecord
@@ -782,6 +814,12 @@ func decode(t *testing.T, path, wantRevision string) capture {
 				t.Fatalf("pc sample payload %q: %v", r.Payload, err)
 			}
 			c.pcSamples = append(c.pcSamples, p)
+		case kindPMSample:
+			var p pmSampleRecord
+			if err := json.Unmarshal(r.Payload, &p); err != nil {
+				t.Fatalf("pm sample payload %q: %v", r.Payload, err)
+			}
+			c.pmSamples = append(c.pmSamples, p)
 		case kindAPI:
 			var e struct {
 				Kind            string
@@ -1617,7 +1655,7 @@ func TestCapabilityReportsProducerBounds(t *testing.T) {
 		t.Errorf("drain_batch = %d, want 256", c.capability.DrainBatch)
 	}
 	if c.capability.QueueCapacity != 2048 {
-		t.Errorf("queue_capacity = %d, want 2048: the fix is the batched drain, not a larger ring", c.capability.QueueCapacity)
+		t.Errorf("queue_capacity = %d, want 2048", c.capability.QueueCapacity)
 	}
 	// checkRetention reads this to tell a designed capacity drop from a
 	// defect. A build that stopped reporting it would decode as zero, which
@@ -4340,6 +4378,163 @@ func TestPCSamplingUnderCaptureRange(t *testing.T) {
 	if len(c.pcSamples) != 2 || c.pcSamples[0].Kind != "pcsample" || c.pcSamples[1].Kind != "pcsampling" {
 		t.Errorf("pcSamples = %+v, want 1 pcsample + 1 pcsampling summary", c.pcSamples)
 	}
+}
+
+// TestPCSamplingGatedBursts checks that under --capture-range, hardware PC
+// sampling stays stopped before the first range opens, starts on range open,
+// stops on range close (draining samples without disabling the context), and
+// restarts cleanly on a second burst.
+func TestPCSamplingGatedBursts(t *testing.T) {
+	bin := controlBinary(t, cuda13Build...)
+	env := []string{
+		"CUDAPROF_PCSAMPLING=1",
+		"CUDAPROF_MODULES=1",
+		"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi",
+	}
+	res, status, captures := runBuilt(t, bin, env, "pcsampling-range-bursts")
+	c := only(t, captures)
+	if !status.Exited() || status.ExitStatus() != 0 {
+		t.Fatalf("status=%v", status)
+	}
+	if len(c.failures) != 0 {
+		t.Fatalf("failures = %v, want none", c.failures)
+	}
+	if len(c.ranges) != 4 || c.ranges[0].Edge != "start" || c.ranges[1].Edge != "stop" || c.ranges[2].Edge != "start" || c.ranges[3].Edge != "stop" {
+		t.Fatalf("ranges = %+v, want 2 start/stop pairs", c.ranges)
+	}
+	for _, e := range c.ranges {
+		if e.ToggleFailures != 0 {
+			t.Errorf("%s edge toggle_failures = %d, want 0", e.Edge, e.ToggleFailures)
+		}
+	}
+	if res.StartedBefore != 0 || res.StartedInBurst1 != 1 || res.StartedBetween != 0 || res.StartedInBurst2 != 1 || res.StartedAfter != 0 {
+		t.Fatalf("started transitions = before:%d burst1:%d between:%d burst2:%d after:%d, want 0,1,0,1,0",
+			res.StartedBefore, res.StartedInBurst1, res.StartedBetween, res.StartedInBurst2, res.StartedAfter)
+	}
+	if res.EnableCalls != 1 || res.StartCalls != 2 || res.StopCalls != 2 {
+		t.Fatalf("calls = enable:%d start:%d stop:%d, want 1,2,2", res.EnableCalls, res.StartCalls, res.StopCalls)
+	}
+	if len(c.pcSamples) != 2 || c.pcSamples[0].Kind != "pcsample" || c.pcSamples[1].Kind != "pcsampling" {
+		t.Fatalf("pcSamples = %+v, want 1 folded pcsample + 1 pcsampling summary", c.pcSamples)
+	}
+	summary := c.pcSamples[1]
+	if summary.StartCalls != 2 || summary.StopCalls != 2 {
+		t.Errorf("summary start/stop calls = %d/%d, want 2/2", summary.StartCalls, summary.StopCalls)
+	}
+	if summary.Folded != 14 || summary.Total != 14 {
+		t.Errorf("summary folded/total = %d/%d, want 14/14 (7 per burst across 2 bursts)", summary.Folded, summary.Total)
+	}
+}
+
+// TestPMSamplingGatedBursts checks that under --capture-range, PM sampling
+// defers configuration until the first range open (after activity kinds are
+// enabled), starts on range open, stops and drains on range close without
+// disabling the PM object, restarts cleanly on a second burst, retries on the
+// first kernel launch if SetConfig fails on the initial deferred attempt, and
+// still starts immediately on context creation when ungated.
+func TestPMSamplingGatedBursts(t *testing.T) {
+	bin := controlBinary(t, cuda13Build...)
+	t.Run("gated two bursts", func(t *testing.T) {
+		env := []string{
+			"CUDAPROF_PM_SAMPLING=1",
+			"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi",
+		}
+		res, status, captures := runBuilt(t, bin, env, "pmsampling-range-bursts")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if len(c.failures) != 0 {
+			t.Fatalf("failures = %v, want none", c.failures)
+		}
+		if len(c.ranges) != 4 || c.ranges[0].Edge != "start" || c.ranges[1].Edge != "stop" || c.ranges[2].Edge != "start" || c.ranges[3].Edge != "stop" {
+			t.Fatalf("ranges = %+v, want 2 start/stop pairs", c.ranges)
+		}
+		if res.EnabledBefore != 0 || res.EnabledAfterStart != 0 || res.StartedBefore != 0 || res.StartedInBurst1 != 1 || res.StartedBetween != 0 || res.StartedInBurst2 != 1 || res.StartedAfter != 0 || res.EnabledAfter != 1 {
+			t.Fatalf("PM states = enabledBefore:%d enabledAfterStart:%d startedBefore:%d burst1:%d between:%d burst2:%d after:%d enabledAfter:%d, want 0,0,0,1,0,1,0,1",
+				res.EnabledBefore, res.EnabledAfterStart, res.StartedBefore, res.StartedInBurst1, res.StartedBetween, res.StartedInBurst2, res.StartedAfter, res.EnabledAfter)
+		}
+		if res.EnableCalls != 1 || res.StartCalls != 2 || res.StopCalls != 2 || res.DisableCalls != 0 {
+			t.Fatalf("PM calls before exit = enable:%d start:%d stop:%d disable:%d, want 1,2,2,0",
+				res.EnableCalls, res.StartCalls, res.StopCalls, res.DisableCalls)
+		}
+		var samples int
+		var summary *pmSampleRecord
+		for i := range c.pmSamples {
+			switch c.pmSamples[i].Kind {
+			case "pmsample":
+				samples++
+			case "pmsampling":
+				summary = &c.pmSamples[i]
+			}
+		}
+		if samples != 2 {
+			t.Fatalf("pmsample records = %d, want 2 (1 per burst)", samples)
+		}
+		if summary == nil {
+			t.Fatalf("missing pmsampling summary in %+v", c.pmSamples)
+		}
+		if !summary.Active || summary.Error != "" || summary.Samples != 2 || summary.Written != 2 || summary.StartCalls != 2 || summary.StopCalls != 2 {
+			t.Fatalf("summary = %+v, want active=true error='' samples=2 written=2 start_calls=2 stop_calls=2", *summary)
+		}
+	})
+
+	t.Run("ungated defers CONTEXT_CREATED SetConfig failure", func(t *testing.T) {
+		env := []string{
+			"CUDAPROF_PM_SAMPLING=1",
+			"CUDAPROF_TEST_PM_FAIL_SETCONFIG_ONCE=1",
+		}
+		res, status, captures := runBuilt(t, bin, env, "pmsampling-range-bursts", "ungated")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if len(c.failures) != 0 {
+			t.Fatalf("failures = %v, want none", c.failures)
+		}
+		if res.EnabledBefore != 0 || res.StartedBefore != 0 {
+			t.Fatalf("after CONTEXT_CREATED SetConfig failure: enabled:%d started:%d, want 0,0", res.EnabledBefore, res.StartedBefore)
+		}
+		if res.EnableCalls != 1 || res.DisableCalls != 1 {
+			t.Fatalf("PM calls = enable:%d disable:%d, want 1,1", res.EnableCalls, res.DisableCalls)
+		}
+		var summary *pmSampleRecord
+		for i := range c.pmSamples {
+			if c.pmSamples[i].Kind == "pmsampling" {
+				summary = &c.pmSamples[i]
+			}
+		}
+		if summary == nil || summary.Active || !strings.Contains(summary.Error, "cuptiPmSamplingSetConfig failed (999)") {
+			t.Fatalf("summary = %+v, want deferred SetConfig(999) error when no launch occurs", summary)
+		}
+	})
+
+	t.Run("ungated starts immediately", func(t *testing.T) {
+		env := []string{
+			"CUDAPROF_PM_SAMPLING=1",
+		}
+		res, status, captures := runBuilt(t, bin, env, "pmsampling-range-bursts", "ungated")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if res.EnabledBefore != 1 || res.StartedBefore != 1 {
+			t.Fatalf("ungated PM states = enabled:%d started:%d, want 1,1", res.EnabledBefore, res.StartedBefore)
+		}
+		if res.EnableCalls != 1 || res.StartCalls != 1 || res.StopCalls != 0 {
+			t.Fatalf("ungated PM calls before exit = enable:%d start:%d stop:%d, want 1,1,0",
+				res.EnableCalls, res.StartCalls, res.StopCalls)
+		}
+		var summary *pmSampleRecord
+		for i := range c.pmSamples {
+			if c.pmSamples[i].Kind == "pmsampling" {
+				summary = &c.pmSamples[i]
+			}
+		}
+		if summary == nil || !summary.Active || summary.Error != "" || summary.Samples != 1 || summary.StartCalls != 1 || summary.StopCalls != 1 {
+			t.Fatalf("ungated summary = %+v, want active=true error='' samples=1 start_calls=1 stop_calls=1", summary)
+		}
+	})
 }
 
 func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {

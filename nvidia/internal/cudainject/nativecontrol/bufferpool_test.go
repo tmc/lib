@@ -110,3 +110,25 @@ func TestBufferPoolSetting(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingRecordsSetting(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  int
+	}{
+		{"32", 32},
+		{"16384", 16384},
+		{"16385", 2048},
+	} {
+		t.Run(tt.value, func(t *testing.T) {
+			_, status, captures := runEnv(t, []string{"CUDAPROF_PENDING_RECORDS=" + tt.value}, "buffer-pool", "0", "10")
+			if status.ExitStatus() != 0 {
+				t.Fatalf("harness exited %v", status)
+			}
+			c := only(t, captures)
+			if c.capability.QueueCapacity != tt.want {
+				t.Errorf("queue_capacity = %d, want %d", c.capability.QueueCapacity, tt.want)
+			}
+		})
+	}
+}

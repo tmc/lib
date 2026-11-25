@@ -1128,6 +1128,9 @@ static int pcsampling_stub_enable_calls;
 static size_t pcsampling_stub_cached_reasons;
 static size_t pcsampling_stub_configured_reasons;
 static int pcsampling_stub_started;
+static int pcsampling_stub_drainable;
+static unsigned pcsampling_stub_start_calls;
+static unsigned pcsampling_stub_stop_calls;
 static atomic_int pcsampling_stub_launched;
 static size_t pcsampling_stub_emitted_pcs;
 static CUpti_PCSamplingData *pcsampling_stub_output_buf;
@@ -1144,6 +1147,9 @@ void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reason
 	pcsampling_stub_cached_reasons = 0;
 	pcsampling_stub_configured_reasons = 0;
 	pcsampling_stub_started = 0;
+	pcsampling_stub_drainable = 0;
+	pcsampling_stub_start_calls = 0;
+	pcsampling_stub_stop_calls = 0;
 	atomic_store(&pcsampling_stub_launched, 0);
 	pcsampling_stub_emitted_pcs = 0;
 	pcsampling_stub_output_buf = NULL;
@@ -1163,6 +1169,18 @@ int cudaprof_test_pcsampling_wait_drained(unsigned timeout_ms) {
 
 unsigned cudaprof_test_pcsampling_enable_calls(void) {
 	return (unsigned)pcsampling_stub_enable_calls;
+}
+
+unsigned cudaprof_test_pcsampling_start_calls(void) {
+	return pcsampling_stub_start_calls;
+}
+
+unsigned cudaprof_test_pcsampling_stop_calls(void) {
+	return pcsampling_stub_stop_calls;
+}
+
+int cudaprof_test_pcsampling_started(void) {
+	return pcsampling_stub_started;
 }
 
 size_t cudaprof_test_pcsampling_configured_reasons(void) {
@@ -1274,10 +1292,11 @@ CUptiResult cuptiPCSamplingEnable(CUpti_PCSamplingEnableParams *pParams) {
 CUptiResult cuptiPCSamplingDisable(CUpti_PCSamplingDisableParams *pParams) {
 	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (pParams == NULL || pParams->ctx == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
-	if (pcsampling_stub_started && atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
+	if ((pcsampling_stub_started || pcsampling_stub_drainable) && atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
 		pcsampling_stub_write_sample(pcsampling_stub_output_buf);
 	}
 	pcsampling_stub_started = 0;
+	pcsampling_stub_drainable = 0;
 	pcsampling_stub_state_allocated = 0;
 	return CUPTI_SUCCESS;
 }
@@ -1286,6 +1305,8 @@ CUptiResult cuptiPCSamplingStart(CUpti_PCSamplingStartParams *pParams) {
 	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (pParams == NULL || pParams->ctx == NULL || !pcsampling_stub_state_allocated) return CUPTI_ERROR_INVALID_PARAMETER;
 	pcsampling_stub_started = 1;
+	pcsampling_stub_drainable = 0;
+	pcsampling_stub_start_calls++;
 	pcsampling_stub_emitted_pcs = 0;
 	return CUPTI_SUCCESS;
 }
@@ -1293,6 +1314,11 @@ CUptiResult cuptiPCSamplingStart(CUpti_PCSamplingStartParams *pParams) {
 CUptiResult cuptiPCSamplingStop(CUpti_PCSamplingStopParams *pParams) {
 	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (pParams == NULL || pParams->ctx == NULL || !pcsampling_stub_started) return CUPTI_ERROR_INVALID_PARAMETER;
+	pcsampling_stub_started = 0;
+	pcsampling_stub_stop_calls++;
+	if (atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
+		pcsampling_stub_drainable = 1;
+	}
 	return CUPTI_SUCCESS;
 }
 
@@ -1301,11 +1327,15 @@ CUptiResult cuptiPCSamplingGetData(CUpti_PCSamplingGetDataParams *pParams) {
 	if (pParams == NULL || pParams->pcSamplingData == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
 	CUpti_PCSamplingData *d = (CUpti_PCSamplingData *)pParams->pcSamplingData;
 	unsigned call = atomic_fetch_add(&pcsampling_stub_getdata_calls, 1) + 1;
-	if (pcsampling_stub_started && atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
+	if ((pcsampling_stub_started || pcsampling_stub_drainable) && atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
 		pcsampling_stub_write_sample(d);
 		atomic_store(&pcsampling_stub_emit_call, call);
+		if (pcsampling_stub_emitted_pcs >= pcsampling_stub_target_pcs()) {
+			pcsampling_stub_drainable = 0;
+		}
 		return CUPTI_SUCCESS;
 	}
+	pcsampling_stub_drainable = 0;
 	d->totalNumPcs = 0;
 	d->totalSamples = 0;
 	d->droppedSamples = 0;
@@ -2329,4 +2359,370 @@ int cudaprof_test_fire_kernel_on(const char *symbol, uint32_t correlation, int r
 	if (!subscriber_live || subscriber_cb == NULL) return 1;
 	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, &data);
 	return 2;
+}
+
+/* PM sampling stub: models CUPTI 12.8+ PM sampling symbols resolved via dlsym.
+   Disabled by default (returns CUPTI_ERROR_NOT_SUPPORTED) unless enabled via
+   cudaprof_test_configure_pmsampling(1). */
+static int pmsampling_stub_mode;
+static int pmsampling_stub_enabled;
+static int pmsampling_stub_started;
+static unsigned pmsampling_stub_enable_calls;
+static unsigned pmsampling_stub_start_calls;
+static unsigned pmsampling_stub_stop_calls;
+static unsigned pmsampling_stub_disable_calls;
+static size_t pmsampling_stub_pending_samples;
+static uint64_t pmsampling_stub_ts = 1000000ull;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	size_t deviceIndex;
+	size_t counterAvailabilityImageSize;
+	uint8_t *pCounterAvailabilityImage;
+} stub_pm_counter_avail_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	int32_t profilerType;
+	const char *pChipName;
+	const uint8_t *pCounterAvailabilityImage;
+	void *pHostObject;
+	const char *pSinglePassMetricSetName;
+} stub_pm_host_init_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+} stub_pm_host_deinit_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	const char **ppMetricNames;
+	size_t numMetrics;
+} stub_pm_host_add_metrics_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	size_t configImageSize;
+} stub_pm_host_config_size_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	size_t configImageSize;
+	uint8_t *pConfigImage;
+} stub_pm_host_config_image_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	size_t configImageSize;
+	uint8_t *pConfigImage;
+	size_t numOfPasses;
+} stub_pm_host_num_passes_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pHostObject;
+	const uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	size_t rangeIndex;
+	const char **ppMetricNames;
+	size_t numMetrics;
+	double *pMetricValues;
+} stub_pm_host_eval_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	size_t deviceIndex;
+	void *pPmSamplingObject;
+} stub_pm_enable_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+} stub_pm_disable_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	size_t configSize;
+	const uint8_t *pConfig;
+	size_t hardwareBufferSize;
+	uint64_t samplingInterval;
+	int32_t triggerMode;
+	int32_t hwBufferAppendMode;
+} stub_pm_set_config_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	const char **pMetricNames;
+	size_t numMetrics;
+	uint32_t maxSamples;
+	size_t counterDataSize;
+} stub_pm_counter_data_size_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	size_t counterDataSize;
+	uint8_t *pCounterData;
+} stub_pm_counter_data_init_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+} stub_pm_start_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+} stub_pm_stop_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	int32_t decodeStopReason;
+	uint8_t overflow;
+} stub_pm_decode_data_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	const uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	size_t numTotalSamples;
+	size_t numPopulatedSamples;
+	size_t numCompletedSamples;
+} stub_pm_counter_data_info_params;
+
+typedef struct {
+	size_t structSize;
+	void *pPriv;
+	void *pPmSamplingObject;
+	const uint8_t *pCounterDataImage;
+	size_t counterDataImageSize;
+	size_t sampleIndex;
+	uint64_t startTimestamp;
+	uint64_t endTimestamp;
+} stub_pm_sample_info_params;
+
+typedef struct {
+	size_t completed;
+	uint64_t start_ts;
+	uint64_t end_ts;
+} stub_pm_counter_image;
+
+static int pmsampling_stub_host_token;
+static int pmsampling_stub_obj_token;
+static int pmsampling_stub_setconfig_failed_once;
+
+void cudaprof_test_configure_pmsampling(int enable) {
+	pmsampling_stub_mode = enable ? 1 : 0;
+	pmsampling_stub_enabled = 0;
+	pmsampling_stub_started = 0;
+	pmsampling_stub_enable_calls = 0;
+	pmsampling_stub_start_calls = 0;
+	pmsampling_stub_stop_calls = 0;
+	pmsampling_stub_disable_calls = 0;
+	pmsampling_stub_pending_samples = 0;
+	pmsampling_stub_setconfig_failed_once = 0;
+	pmsampling_stub_ts = 1000000ull;
+}
+
+unsigned cudaprof_test_pmsampling_enable_calls(void) { return pmsampling_stub_enable_calls; }
+unsigned cudaprof_test_pmsampling_start_calls(void) { return pmsampling_stub_start_calls; }
+unsigned cudaprof_test_pmsampling_stop_calls(void) { return pmsampling_stub_stop_calls; }
+unsigned cudaprof_test_pmsampling_disable_calls(void) { return pmsampling_stub_disable_calls; }
+int cudaprof_test_pmsampling_started(void) { return pmsampling_stub_started; }
+int cudaprof_test_pmsampling_enabled(void) { return pmsampling_stub_enabled; }
+
+CUptiResult cuptiPmSamplingGetCounterAvailability(stub_pm_counter_avail_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	p->counterAvailabilityImageSize = 16;
+	if (p->pCounterAvailabilityImage != NULL) {
+		memset(p->pCounterAvailabilityImage, 0x5a, 16);
+	}
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiProfilerHostInitialize(stub_pm_host_init_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	p->pHostObject = &pmsampling_stub_host_token;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiProfilerHostDeinitialize(stub_pm_host_deinit_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pHostObject != &pmsampling_stub_host_token) return CUPTI_ERROR_INVALID_PARAMETER;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiProfilerHostConfigAddMetrics(stub_pm_host_add_metrics_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pHostObject != &pmsampling_stub_host_token || p->numMetrics == 0) return CUPTI_ERROR_INVALID_PARAMETER;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiProfilerHostGetConfigImageSize(stub_pm_host_config_size_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pHostObject != &pmsampling_stub_host_token) return CUPTI_ERROR_INVALID_PARAMETER;
+	p->configImageSize = 32;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiProfilerHostGetConfigImage(stub_pm_host_config_image_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pHostObject != &pmsampling_stub_host_token || p->pConfigImage == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	memset(p->pConfigImage, 0x3c, p->configImageSize);
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiProfilerHostGetNumOfPasses(stub_pm_host_num_passes_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	p->numOfPasses = 1;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiProfilerHostEvaluateToGpuValues(stub_pm_host_eval_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pHostObject != &pmsampling_stub_host_token || p->pMetricValues == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	for (size_t i = 0; i < p->numMetrics; i++) {
+		p->pMetricValues[i] = 50.0 + (double)i;
+	}
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingEnable(stub_pm_enable_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	pmsampling_stub_enabled = 1;
+	pmsampling_stub_enable_calls++;
+	p->pPmSamplingObject = &pmsampling_stub_obj_token;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingDisable(stub_pm_disable_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pPmSamplingObject != &pmsampling_stub_obj_token || !pmsampling_stub_enabled) return CUPTI_ERROR_INVALID_PARAMETER;
+	pmsampling_stub_enabled = 0;
+	pmsampling_stub_started = 0;
+	pmsampling_stub_disable_calls++;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingSetConfig(stub_pm_set_config_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pPmSamplingObject != &pmsampling_stub_obj_token || !pmsampling_stub_enabled) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (!pmsampling_stub_setconfig_failed_once) {
+		const char *fail_once = getenv("CUDAPROF_TEST_PM_FAIL_SETCONFIG_ONCE");
+		if (fail_once != NULL && strcmp(fail_once, "1") == 0) {
+			pmsampling_stub_setconfig_failed_once = 1;
+			return CUPTI_ERROR_UNKNOWN;
+		}
+	}
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingGetCounterDataSize(stub_pm_counter_data_size_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pPmSamplingObject != &pmsampling_stub_obj_token || !pmsampling_stub_enabled) return CUPTI_ERROR_INVALID_PARAMETER;
+	p->counterDataSize = sizeof(stub_pm_counter_image);
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingCounterDataImageInitialize(stub_pm_counter_data_init_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pPmSamplingObject != &pmsampling_stub_obj_token || p->pCounterData == NULL || p->counterDataSize < sizeof(stub_pm_counter_image)) {
+		return CUPTI_ERROR_INVALID_PARAMETER;
+	}
+	memset(p->pCounterData, 0, p->counterDataSize);
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingStart(stub_pm_start_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pPmSamplingObject != &pmsampling_stub_obj_token || !pmsampling_stub_enabled || pmsampling_stub_started) {
+		return CUPTI_ERROR_INVALID_PARAMETER;
+	}
+	pmsampling_stub_started = 1;
+	pmsampling_stub_start_calls++;
+	pmsampling_stub_pending_samples = 1;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingStop(stub_pm_stop_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pPmSamplingObject != &pmsampling_stub_obj_token || !pmsampling_stub_started) {
+		return CUPTI_ERROR_INVALID_PARAMETER;
+	}
+	pmsampling_stub_started = 0;
+	pmsampling_stub_stop_calls++;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingDecodeData(stub_pm_decode_data_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pPmSamplingObject != &pmsampling_stub_obj_token || p->pCounterDataImage == NULL || p->counterDataImageSize < sizeof(stub_pm_counter_image)) {
+		return CUPTI_ERROR_INVALID_PARAMETER;
+	}
+	stub_pm_counter_image *img = (stub_pm_counter_image *)(void *)p->pCounterDataImage;
+	if (pmsampling_stub_pending_samples > 0) {
+		img->completed = pmsampling_stub_pending_samples;
+		img->start_ts = pmsampling_stub_ts;
+		img->end_ts = pmsampling_stub_ts + 1000ull;
+		pmsampling_stub_ts += 2000ull;
+		pmsampling_stub_pending_samples = 0;
+	} else {
+		img->completed = 0;
+	}
+	p->decodeStopReason = 2; /* END_OF_RECORDS */
+	p->overflow = 0;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingGetCounterDataInfo(stub_pm_counter_data_info_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pCounterDataImage == NULL || p->counterDataImageSize < sizeof(stub_pm_counter_image)) {
+		return CUPTI_ERROR_INVALID_PARAMETER;
+	}
+	const stub_pm_counter_image *img = (const stub_pm_counter_image *)(const void *)p->pCounterDataImage;
+	p->numTotalSamples = img->completed;
+	p->numPopulatedSamples = img->completed;
+	p->numCompletedSamples = img->completed;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiPmSamplingCounterDataGetSampleInfo(stub_pm_sample_info_params *p) {
+	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (p == NULL || p->pCounterDataImage == NULL || p->counterDataImageSize < sizeof(stub_pm_counter_image)) {
+		return CUPTI_ERROR_INVALID_PARAMETER;
+	}
+	const stub_pm_counter_image *img = (const stub_pm_counter_image *)(const void *)p->pCounterDataImage;
+	p->startTimestamp = img->start_ts;
+	p->endTimestamp = img->end_ts;
+	return CUPTI_SUCCESS;
 }

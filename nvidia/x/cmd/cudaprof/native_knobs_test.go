@@ -286,8 +286,8 @@ func TestNativeBudgetDefaultsMatchAgent(t *testing.T) {
 			compared++
 		}
 	}
-	if compared != 8 {
-		t.Errorf("compared %d defaults with the capability record, want 8", compared)
+	if compared != 9 {
+		t.Errorf("compared %d defaults with the capability record, want 9", compared)
 	}
 }
 

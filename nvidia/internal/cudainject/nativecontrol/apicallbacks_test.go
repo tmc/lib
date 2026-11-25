@@ -271,7 +271,7 @@ func checkAPICallbacksOff(t *testing.T, c capture, mode string) {
 // the ring refused as dropped, so offered = retained + dropped = calls and
 // the journal holds exactly the retained ones.
 func TestAPICallbacksOverflow(t *testing.T) {
-	const calls = 4096
+	const calls = 24576
 	bin := controlBinary(t, "-DADMIT_WAIT_NANOS=0")
 	result, status, captures := runBuilt(t, bin, []string{"CUDAPROF_API_CALLBACKS=all"}, "api-callbacks-flood", fmt.Sprint(calls))
 	if status.ExitStatus() != 0 || result.Fired != 2*calls {

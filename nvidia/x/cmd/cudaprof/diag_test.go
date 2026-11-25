@@ -307,7 +307,7 @@ func TestDiagSplitsByThread(t *testing.T) {
 func TestDiagNamesTheWaitingThread(t *testing.T) {
 	target := stubAgentTarget(t)
 	transport := t.TempDir()
-	cmd := exec.Command(target, "args-flood", "4", "3000", "800")
+	cmd := exec.Command(target, "args-flood", "8", "3000", "800")
 	cmd.Env = append(os.Environ(), "CUDAPROF_TRANSPORT="+transport, "CUDAPROF_SESSION=00112233445566778899aabbccddeeff",
 		"CUDAPROF_DIAG_TIMING=1", "CUDAPROF_ARGS=1", "CUDAPROF_TEST_DRAIN_DELAY_US=2000")
 	out, err := cmd.Output()

@@ -1728,7 +1728,7 @@ int main(int argc, char **argv) {
 		cudaprof_test_hold_drain(1);
 		size_t capacity = 0;
 		int offered = 0;
-		for (uint32_t c = 1; c <= 8192 && cudaprof_test_pending(&capacity) < capacity; c++) offered += cudaprof_test_offer_kernel(c);
+		for (uint32_t c = 1; c <= 65536 && cudaprof_test_pending(&capacity) < capacity; c++) offered += cudaprof_test_offer_kernel(c);
 		size_t full = cudaprof_test_pending(&capacity);
 		static unsigned delay_ms = 20;
 		pthread_t releaser;
@@ -1983,6 +1983,134 @@ int main(int argc, char **argv) {
 		fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0 /* API_ENTER */);
 		printf("{\"scenario\":\"pcsampling-range\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"configured_reasons\":%zu}\n",
 			offered, fired, cudaprof_test_pcsampling_enable_calls(), cudaprof_test_pcsampling_configured_reasons());
+		fflush(stdout);
+		return 0;
+	}
+
+	/* pcsampling-range-bursts exercises two capture-range bursts with PC
+	   sampling enabled, verifying that hardware PC sampling stays stopped while
+	   the range is closed, starts on burst 1 open, stops on burst 1 close, and
+	   restarts cleanly on burst 2 open without re-enabling the context. */
+	if (strcmp(scenario, "pcsampling-range-bursts") == 0) {
+		static const char image[16] = "\x7f" "ELF-test-cubin";
+		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
+		int fired = 0;
+
+		cudaprof_test_configure_pcsampling(0, 4, 0);
+		fired += cudaprof_test_create_context(ctx);
+		fired += cudaprof_test_load_module(22, image, sizeof image);
+		fired += cudaprof_test_activate_context(ctx, CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent);
+		int started_before = cudaprof_test_pcsampling_started();
+		fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, 1 /* API_EXIT */);
+		int started_in_burst1 = cudaprof_test_pcsampling_started();
+		fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		int offered = cudaprof_test_offer_kernel(2);
+		fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0 /* API_ENTER */);
+		int started_between = cudaprof_test_pcsampling_started();
+		fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, 1 /* API_EXIT */);
+		int started_in_burst2 = cudaprof_test_pcsampling_started();
+		fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		offered += cudaprof_test_offer_kernel(3);
+		fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0 /* API_ENTER */);
+		int started_after = cudaprof_test_pcsampling_started();
+		printf("{\"scenario\":\"pcsampling-range-bursts\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"start_calls\":%u,\"stop_calls\":%u,\"started_before\":%d,\"started_in_burst1\":%d,\"started_between\":%d,\"started_in_burst2\":%d,\"started_after\":%d}\n",
+			offered, fired,
+			cudaprof_test_pcsampling_enable_calls(),
+			cudaprof_test_pcsampling_start_calls(),
+			cudaprof_test_pcsampling_stop_calls(),
+			started_before, started_in_burst1, started_between, started_in_burst2, started_after);
+		fflush(stdout);
+		return 0;
+	}
+
+	/* pmsampling-range-bursts exercises PM sampling across two capture-range
+	   bursts (or ungated when arg 2 is "ungated"): under a capture range, PM
+	   sampling defers configuration until the first range open (after activity
+	   kinds are enabled), starts hardware collection on range open, stops on
+	   range close without tearing down the PM object, and restarts cleanly on
+	   burst 2. */
+	if (strcmp(scenario, "pmsampling-preexisting-graph-capture") == 0) {
+		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
+		CUstream stream = (CUstream)(uintptr_t)0x9000;
+		cuLaunchKernel_params launch = {.hStream = stream};
+		cudaprof_test_configure_pmsampling(1);
+		cudaprof_test_create_context(ctx);
+		cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT);
+		/* Model a capture which never delivered BeginCapture to the agent. */
+		cudaprof_test_set_capturing(stream, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+		if (!cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 1, 0)) return 2;
+		if (cudaprof_test_capture_queries() == 0 || cudaprof_test_capture_violations() != 0 ||
+		    cudaprof_test_pmsampling_enable_calls() != 0) return 3;
+		cudaprof_test_set_capturing(stream, CU_STREAM_CAPTURE_STATUS_NONE, 0);
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 2, 0);
+		if (cudaprof_test_pmsampling_enable_calls() != 1) return 4;
+		cudaprof_test_offer_kernel(1);
+		cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER);
+		printf("{\"scenario\":\"pmsampling-preexisting-graph-capture\"}\n");
+		return 0;
+	}
+	if (strcmp(scenario, "pmsampling-graph-capture") == 0) {
+		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
+		cudaprof_test_configure_pmsampling(1);
+		cudaprof_test_create_context(ctx);
+		cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT);
+		const unsigned begin = CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2;
+		const unsigned end = CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture;
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, begin, CUPTI_API_ENTER, NULL, 1, 0);
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, begin, CUPTI_API_EXIT, NULL, 1, 1);
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, begin, CUPTI_API_ENTER, NULL, 2, 0);
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, begin, CUPTI_API_EXIT, NULL, 2, 0);
+		cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		if (cudaprof_test_pmsampling_enable_calls() != 0) return 3;
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, end, CUPTI_API_EXIT, NULL, 3, 0);
+		cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		if (cudaprof_test_pmsampling_enable_calls() != 1) return 4;
+		cudaprof_test_offer_kernel(1);
+		cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER);
+		printf("{\"scenario\":\"pmsampling-graph-capture\"}\n");
+		return 0;
+	}
+	if (strcmp(scenario, "pmsampling-range-bursts") == 0) {
+		int ungated = argc > 2 && strcmp(argv[2], "ungated") == 0;
+		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
+		int fired = 0;
+
+		cudaprof_test_configure_pmsampling(1);
+		fired += cudaprof_test_create_context(ctx);
+		int enabled_before = cudaprof_test_pmsampling_enabled();
+		int enabled_after_start = enabled_before;
+		int started_before = cudaprof_test_pmsampling_started();
+		int started_in_burst1 = started_before;
+		int started_between = started_before;
+		int started_in_burst2 = started_before;
+		int started_after = started_before;
+		int offered = 0;
+		if (ungated) {
+			offered += cudaprof_test_offer_kernel(2);
+		} else {
+			fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, 1 /* API_EXIT */);
+			enabled_after_start = cudaprof_test_pmsampling_enabled();
+			started_in_burst1 = cudaprof_test_pmsampling_started();
+			fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+			if (!started_in_burst1) started_in_burst1 = cudaprof_test_pmsampling_started();
+			offered += cudaprof_test_offer_kernel(2);
+			fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0 /* API_ENTER */);
+			started_between = cudaprof_test_pmsampling_started();
+			fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, 1 /* API_EXIT */);
+			started_in_burst2 = cudaprof_test_pmsampling_started();
+			fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+			offered += cudaprof_test_offer_kernel(3);
+			fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0 /* API_ENTER */);
+			started_after = cudaprof_test_pmsampling_started();
+		}
+		int enabled_after = cudaprof_test_pmsampling_enabled();
+		printf("{\"scenario\":\"pmsampling-range-bursts\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"start_calls\":%u,\"stop_calls\":%u,\"disable_calls\":%u,\"enabled_before\":%d,\"enabled_after_start\":%d,\"started_before\":%d,\"started_in_burst1\":%d,\"started_between\":%d,\"started_in_burst2\":%d,\"started_after\":%d,\"enabled_after\":%d}\n",
+			offered, fired,
+			cudaprof_test_pmsampling_enable_calls(),
+			cudaprof_test_pmsampling_start_calls(),
+			cudaprof_test_pmsampling_stop_calls(),
+			cudaprof_test_pmsampling_disable_calls(),
+			enabled_before, enabled_after_start, started_before, started_in_burst1, started_between, started_in_burst2, started_after, enabled_after);
 		fflush(stdout);
 		return 0;
 	}
