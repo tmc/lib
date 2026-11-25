@@ -145,6 +145,9 @@ func adviseAgainstBase(report *advise.Report, target *cudaprof.Capture, path str
 		return fmt.Errorf("compare: %w", err)
 	}
 	c.Base.Capture, c.Target.Capture = basePath, path
+	if len(c.MissingWork) > 0 {
+		report.Items = append(append([]advise.Item(nil), c.MissingWork...), report.Items...)
+	}
 	report.RankAgainst(newAdviseBaseline(c, rules))
 	return nil
 }
@@ -304,8 +307,23 @@ func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *Del
 		}
 	}
 
+	baseFam, baseFamSteps := collectDeltaRunFamilies(baseRun)
+	targetFam, targetFamSteps := collectDeltaRunFamilies(targetRun)
+	var famDiff []FamilyCountDelta
+	if baseFamSteps > 0 && targetFamSteps > 0 {
+		famDiff = computeFamilyCountDiff(baseFam, targetFam, baseFamSteps, targetFamSteps)
+		crossEngine := baseRun.Engine != "" && targetRun.Engine != "" && baseRun.Engine != targetRun.Engine
+		missingWork := detectMissingWork(famDiff, baseFam, targetFam, baseFamSteps, targetFamSteps,
+			stepNs(baseRun.DecodeStep.WallMS), stepNs(targetRun.DecodeStep.WallMS), crossEngine)
+		if len(missingWork) > 0 {
+			deltaItems = append(missingWork, deltaItems...)
+		}
+	}
+
 	report.Items = append(deltaItems, report.Items...)
 	base := newDeltaAdviseBaseline(baseRun, targetRun, rules)
+	base.FamilyCountDiff = famDiff
+	base.baseFamSteps, base.targetFamSteps = baseFamSteps, targetFamSteps
 	report.RankAgainst(base)
 }
 
@@ -954,10 +972,13 @@ func populateNCURooflineMetrics(nr *DeltaNCURow, dev captureDevice) {
 // Without step records the kernel term is busy less copy time, a lower
 // bound on kernel-only time, and String says so.
 type deltaAdviseBaseline struct {
-	BaseRun   *DeltaCaptureRun   `json:"base"`
-	TargetRun *DeltaCaptureRun   `json:"target"`
-	OpDeltas  map[string]float64 `json:"op_deltas_ms_per_step"`
-	rules     opRules
+	BaseRun         *DeltaCaptureRun   `json:"base"`
+	TargetRun       *DeltaCaptureRun   `json:"target"`
+	OpDeltas        map[string]float64 `json:"op_deltas_ms_per_step"`
+	FamilyCountDiff []FamilyCountDelta `json:"family_count_diff,omitempty"`
+	rules           opRules
+	baseFamSteps    int
+	targetFamSteps  int
 
 	// kernelMS is each run's mean kernel-only busy time per steady step,
 	// [base, target]; kernelUnion reports whether it was measured.
@@ -1027,6 +1048,9 @@ func (b *deltaAdviseBaseline) String() string {
 		b.TargetRun.DecodeStep.IdleMS-b.BaseRun.DecodeStep.IdleMS)
 	if !b.kernelUnion {
 		sb.WriteString("note: no step records; the kernel term is busy less copy time, a lower bound on kernel-only time\n")
+	}
+	if len(b.FamilyCountDiff) > 0 {
+		_ = writeFamilyCountDiff(&sb, b.FamilyCountDiff, b.baseFamSteps, b.targetFamSteps)
 	}
 	return sb.String()
 }
@@ -1101,6 +1125,9 @@ func (b *adviseBaseline) String() string {
 		fmt.Fprintf(&sb, "note: %s\n", n)
 	}
 	sb.WriteString(b.c.identity())
+	if len(b.c.FamilyCountDiff) > 0 {
+		_ = writeFamilyCountDiff(&sb, b.c.FamilyCountDiff, compareSideSteps(b.c.Base), compareSideSteps(b.c.Target))
+	}
 	return sb.String()
 }
 

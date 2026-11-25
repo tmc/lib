@@ -353,8 +353,11 @@ func TestKernelWindowEnvelopes(t *testing.T) {
 	}
 	// The envelopes cover [b+10,b+510), of which argmax resolves 5 ns.
 	const note = "4 graph replay(s) covering 1980 ns are known only by their envelope"
-	if !strings.Contains(strings.Join(r.Coverage, "\n"), note) {
-		t.Errorf("coverage lacks %q:\n%s", note, strings.Join(r.Coverage, "\n"))
+	coverage := strings.Join(r.Coverage, "\n")
+	for _, want := range []string{note, "--graph-trace=node"} {
+		if !strings.Contains(coverage, want) {
+			t.Errorf("coverage lacks %q:\n%s", want, coverage)
+		}
 	}
 }
 

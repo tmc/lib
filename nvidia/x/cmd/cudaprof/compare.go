@@ -19,6 +19,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
@@ -641,6 +642,14 @@ type Comparison struct {
 	// -ops-check was given.
 	OpsCheck *OpsCheck `json:"ops_check,omitempty"`
 
+	// FamilyCountDiff compares per-step launch counts (and collective bytes
+	// when available) by semantic kernel family between base and target.
+	FamilyCountDiff []FamilyCountDelta `json:"family_count_diff,omitempty"`
+
+	// MissingWork holds any hard "missing-work" findings emitted when
+	// collective or major compute launches drop between base and target.
+	MissingWork []advise.Item `json:"missing_work,omitempty"`
+
 	// Cudaprof is the build that computed the comparison.
 	Cudaprof buildStamp `json:"cudaprof"`
 }
@@ -749,6 +758,7 @@ type CompareSide struct {
 	groups          map[string]*stageTotals
 	combines        []*combineTotals // by index of compareOptions.combines
 	autoScopes      []autoScopeSide
+	families        map[string]*familyTotals
 }
 
 // compareClocks is the GPU state read at a window's capture-range edges.
@@ -1068,6 +1078,10 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 	if b.Steps != nil && t.Steps != nil && b.Steps.Steps != t.Steps.Steps {
 		c.Notes = append(c.Notes, fmt.Sprintf("base holds %d steps and target %d: the totals compare different amounts of work, the per-step figures do not", b.Steps.Steps, t.Steps.Steps))
 	}
+	baseSteps, targetSteps := compareSideSteps(b), compareSideSteps(t)
+	c.FamilyCountDiff = computeFamilyCountDiff(b.families, t.families, baseSteps, targetSteps)
+	c.MissingWork = detectMissingWork(c.FamilyCountDiff, b.families, t.families, baseSteps, targetSteps,
+		b.WindowNanos/int64(baseSteps), t.WindowNanos/int64(targetSteps), false)
 	c.Replacements = pairReplacements(b.kernels, t.kernels, rules != nil)
 	c.Registers = joinRegisters(b, t)
 	for _, s := range []struct {
@@ -1167,6 +1181,8 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 	if b.UnresolvedNanos > 0 || t.UnresolvedNanos > 0 {
 		c.OpStatus = "UNREAD"
 		c.Ops = nil
+		c.FamilyCountDiff = nil
+		c.MissingWork = nil
 		c.Registers = nil
 		c.Replacements = nil
 		c.Groups = nil
@@ -1175,7 +1191,7 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 		c.Stages = nil
 		c.StageEntries = nil
 		c.UnmatchedShare = 0
-		c.Notes = append(c.Notes, "graph replay hides device time from the census: busy and its classes cover resolved records only")
+		c.Notes = append(c.Notes, "graph replay hides the kernel census and missing-work counts; capture with --graph-trace=node to compare kernel launches")
 	}
 	return c, nil
 }
@@ -1578,7 +1594,7 @@ func measureCompareSide(cap *cudaprof.Capture, rules opRules, stages stageBounda
 		}
 	}
 	if side.UnresolvedNanos > 0 && !opts.allowUnresolved {
-		return nil, fmt.Errorf("%d ns of graph replay in the window is covered by no resolved record, so the per-op census is hidden (graph trace mode %s); capture with --graph-trace=node or graphs disabled, or pass -allow-unresolved for window totals only", side.UnresolvedNanos, side.graphTraceModeString())
+		return nil, fmt.Errorf("%d ns of graph replay in the window has no kernel-node records, so the per-op census is hidden (graph trace mode %s); capture with --graph-trace=node or graphs disabled, or pass -allow-unresolved for window totals only", side.UnresolvedNanos, side.graphTraceModeString())
 	}
 	return side, nil
 }
@@ -1777,6 +1793,7 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 	s.ops = make(map[string]*opTotals)
 	s.launches = make(map[string]*opLaunches)
 	s.kernels = make(map[string]map[string]*opTotals)
+	s.families = make(map[string]*familyTotals)
 	used := make([]bool, len(rules))
 	cs := &combineSet{combines: opts.combines, functors: make(map[string]string)}
 	if len(opts.combines) > 0 {
@@ -1798,6 +1815,7 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 			continue
 		}
 		r := compareRecord{start: a.Start, end: a.End, class: class, combine: -1}
+		addFamilyActivity(s.families, a)
 		switch class {
 		case classKernel:
 			key := opKey(a.Name, opts.templates)
@@ -2033,6 +2051,12 @@ func (c *Comparison) writeBody(w io.Writer) error {
 		fmt.Fprintf(w, "note: %s\n", n)
 	}
 	fmt.Fprintf(w, "Validity:\n%s", c.Validity.FormatLines("  "))
+	for _, mw := range c.MissingWork {
+		fmt.Fprintf(w, "\nREAD FIRST [%s]: %s\n", mw.Rule, mw.Finding)
+		if mw.ActionableRecommendation != "" {
+			fmt.Fprintf(w, "  recommendation: %s\n", mw.ActionableRecommendation)
+		}
+	}
 	fmt.Fprintln(w)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
@@ -2092,6 +2116,9 @@ func (c *Comparison) writeBody(w io.Writer) error {
 		return err
 	}
 	if err := c.writeLaunches(w); err != nil {
+		return err
+	}
+	if err := writeFamilyCountDiff(w, c.FamilyCountDiff, compareSideSteps(b), compareSideSteps(t)); err != nil {
 		return err
 	}
 	if err := c.Registers.write(w); err != nil {

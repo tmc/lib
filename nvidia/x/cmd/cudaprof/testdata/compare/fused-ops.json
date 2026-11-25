@@ -259,6 +259,26 @@
 			"delta_per_launch_ns": -6
 		}
 	],
+	"family_count_diff": [
+		{
+			"family": "gemm",
+			"base_count": 4,
+			"target_count": 4,
+			"base_per_step": 4,
+			"target_per_step": 4,
+			"delta_per_step": 0,
+			"delta_pct": 0
+		},
+		{
+			"family": "norm",
+			"base_count": 16,
+			"target_count": 12,
+			"base_per_step": 16,
+			"target_per_step": 12,
+			"delta_per_step": -4,
+			"delta_pct": -25
+		}
+	],
 	"cudaprof": {
 		"module": "",
 		"revision": "",

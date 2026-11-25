@@ -121,6 +121,8 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	}
 
 	var baseInput *shareRankInput
+	var baseRanks []shareRankInput
+	var baseLabel string
 	if *basePath != "" {
 		absBase, err := filepath.Abs(*basePath)
 		if err != nil {
@@ -130,17 +132,35 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("report: read baseline %s: %w", *basePath, err)
 		}
-		baseInput = &shareRankInput{
-			Name:    cleanSliceLabel(*basePath),
-			Path:    *basePath,
-			SHA256:  captureFileSHA256(absBase),
-			Capture: baseCap,
+		baseLabel = cleanSliceLabel(*basePath)
+		baseSHA := captureFileSHA256(absBase)
+		if *perProcess {
+			if advBaseRanks, err := processRanks(baseCap, pattern, io.Discard); err == nil && len(advBaseRanks) >= 2 {
+				for _, ar := range advBaseRanks {
+					baseRanks = append(baseRanks, shareRankInput{
+						Name:    ar.Name,
+						Path:    *basePath,
+						SHA256:  baseSHA,
+						Capture: ar.Capture,
+					})
+				}
+			}
+		}
+		if len(baseRanks) == 0 {
+			baseInput = &shareRankInput{
+				Name:    baseLabel,
+				Path:    *basePath,
+				SHA256:  baseSHA,
+				Capture: baseCap,
+			}
 		}
 	}
 
 	rep, err := buildShareReport(shareReportInput{
 		Ranks:       ranks,
 		Base:        baseInput,
+		BaseRanks:   baseRanks,
+		BaseLabel:   baseLabel,
 		Align:       *align,
 		PerfettoURL: *perfettoURL,
 		SourcePaths: slicePaths,
@@ -216,6 +236,8 @@ type shareRankInput struct {
 type shareReportInput struct {
 	Ranks       []shareRankInput
 	Base        *shareRankInput
+	BaseRanks   []shareRankInput
+	BaseLabel   string
 	Align       string
 	PerfettoURL string
 	SourcePaths []string
@@ -240,6 +262,7 @@ type shareReport struct {
 	BusyPctDeltaText   string
 	TopFamilies        []shareFamilyRow
 	Families           []shareFamilyRow
+	GraphLevelNote     string
 	Timeline           shareStepTimeline
 	MultiRank          *shareMultiRankSummary
 	Findings           []shareAdviseFinding
@@ -362,16 +385,18 @@ type shareCaptureProvenance struct {
 }
 
 type decodedRank struct {
-	input     shareRankInput
-	records   timeline.Records
-	acts      []classifiedActivity
-	steps     []decodeStepWindow
-	stepNote  string
-	busyNanos int64
-	spanNanos int64
-	busyPct   float64
-	offsetNs  int64
-	journals  []string
+	input              shareRankInput
+	records            timeline.Records
+	acts               []classifiedActivity
+	steps              []decodeStepWindow
+	stepNote           string
+	busyNanos          int64
+	spanNanos          int64
+	busyPct            float64
+	offsetNs           int64
+	journals           []string
+	usedGraphEnvelopes bool
+	hasDecodeGraph     bool
 }
 
 type classifiedActivity struct {
@@ -452,57 +477,57 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 
 	// Aggregate step time, busy %, and per-family time/step across ranks (average per rank).
 	primary := decoded[0]
-	stepCount := len(primary.steps)
-	if stepCount < 1 {
-		stepCount = 1
-	}
-	stepTimeNs := medianStepDuration(primary.steps, primary.spanNanos)
-	tokensPerStep := 1
-	if len(primary.steps) > 0 && primary.steps[0].tokens > 0 {
-		tokensPerStep = primary.steps[0].tokens
-	}
+	targetSide := summarizeShareSide(decoded)
+	stepCount := targetSide.stepCount
+	stepTimeNs := targetSide.stepTimeNanos
+	tokensPerStep := targetSide.tokensPerStep
+	busyPct := targetSide.busyPct
+	famTotals, famCounts := targetSide.famTotals, targetSide.famCounts
 
-	var busySum float64
-	for _, dr := range decoded {
-		busySum += dr.busyPct
-	}
-	busyPct := busySum / float64(len(decoded))
-
-	famTotals, famCounts := aggregateFamilyStats(decoded, stepCount)
-
-	// Optional baseline comparison.
-	var baseStepNs int64
-	var baseBusyPct float64
-	var baseFamTotals map[string]int64
+	// Optional baseline comparison using the same decode and envelope-aware
+	// step-time aggregation as the target capture.
+	var baseSide shareSideSummary
 	hasBase := false
-	baseLabel := ""
-	if in.Base != nil {
-		baseLabel = in.Base.Name
-		bdr, bprov, bnotes, err := decodeRankSlice(*in.Base)
-		if err != nil {
-			return nil, fmt.Errorf("baseline %s: %w", in.Base.Name, err)
+	baseLabel := in.BaseLabel
+	baseInputs := in.BaseRanks
+	if len(baseInputs) == 0 && in.Base != nil {
+		baseInputs = []shareRankInput{*in.Base}
+	}
+	if len(baseInputs) > 0 {
+		if baseLabel == "" {
+			baseLabel = baseInputs[0].Name
+		}
+		baseDecoded := make([]decodedRank, 0, len(baseInputs))
+		for _, br := range baseInputs {
+			bdr, bprov, bnotes, err := decodeRankSlice(br)
+			if err != nil {
+				return nil, fmt.Errorf("baseline %s: %w", br.Name, err)
+			}
+			baseDecoded = append(baseDecoded, bdr)
+			bprov.Label = "baseline: " + bprov.Label
+			provenance = append(provenance, bprov)
+			caveats = append(caveats, bnotes...)
 		}
 		hasBase = true
-		bSteps := len(bdr.steps)
-		if bSteps < 1 {
-			bSteps = 1
-		}
-		baseStepNs = medianStepDuration(bdr.steps, bdr.spanNanos)
-		baseBusyPct = bdr.busyPct
-		baseFamTotals, _ = aggregateFamilyStats([]decodedRank{bdr}, bSteps)
-		bprov.Label = "baseline: " + bprov.Label
-		provenance = append(provenance, bprov)
-		caveats = append(caveats, bnotes...)
+		baseSide = summarizeShareSide(baseDecoded)
+	}
+	baseStepNs := baseSide.stepTimeNanos
+	baseBusyPct := baseSide.busyPct
+	baseFamTotals := baseSide.famTotals
+
+	graphLabel := targetSide.graphLabel
+	if !targetSide.usedGraphEnvelopes && hasBase && baseSide.usedGraphEnvelopes {
+		graphLabel = baseSide.graphLabel
 	}
 
 	// Build per-family rows sorted by time/step descending.
-	families := buildFamilyRows(famTotals, famCounts, baseFamTotals, hasBase)
+	families := buildFamilyRows(famTotals, famCounts, baseFamTotals, hasBase, graphLabel)
 	topN := min(3, len(families))
 	topFamilies := append([]shareFamilyRow(nil), families[:topN]...)
 
 	// Build representative one-decode-step to-scale SVG timeline (all ranks on one clock,
 	// grouped by layer, comm colored apart, waits attributed).
-	tl, layerMethod := buildShareStepTimeline(decoded, multiRank)
+	tl, layerMethod := buildShareStepTimeline(decoded, multiRank, graphLabel)
 
 	// Gather advise findings (demangled, 1 line each).
 	findings := collectShareFindings(decoded[0].input.Capture, rankAdvReport)
@@ -536,7 +561,15 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 		sliceLabels[i] = dr.input.Name
 	}
 
-	headline := buildHeadlineSentence(sliceLabels, stepTimeNs, busyPct, topFamilies, hasBase, baseLabel, stepDeltaText, multiRank)
+	var graphLevelNote string
+	switch {
+	case targetSide.usedGraphEnvelopes:
+		graphLevelNote = "Graph-level capture: per-kernel families need a node-level capture (--graph-trace=node)."
+	case hasBase && baseSide.usedGraphEnvelopes:
+		graphLevelNote = "Baseline is a graph-level capture: per-kernel family deltas need a node-level capture (--graph-trace=node)."
+	}
+
+	headline := buildHeadlineSentence(sliceLabels, stepTimeNs, busyPct, topFamilies, hasBase, baseLabel, stepDeltaText, multiRank, targetSide.usedGraphEnvelopes, hasBase && baseSide.usedGraphEnvelopes)
 
 	perfettoHref := "https://ui.perfetto.dev"
 	perfettoHint := "cudaprof export -open " + strings.Join(in.SourcePaths, " ")
@@ -581,6 +614,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 		BusyPctDeltaText:   busyDeltaText,
 		TopFamilies:        topFamilies,
 		Families:           families,
+		GraphLevelNote:     graphLevelNote,
 		Timeline:           tl,
 		MultiRank:          multiRank,
 		Findings:           findings,
@@ -649,6 +683,7 @@ func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []
 	ivs := make([]rawInterval, 0, len(rawActs))
 	var minStart, maxEnd int64
 	hasTime := false
+	hasDecodeGraph := false
 	for _, a := range rawActs {
 		if a.Start < 0 || a.End <= a.Start {
 			continue
@@ -668,11 +703,16 @@ func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []
 			}
 		}
 		rawName := a.Name
-		if a.Subtype == "graph_trace" && rawName == "" {
-			if a.GraphID != 0 {
-				rawName = fmt.Sprintf("cuda_graph_%d", a.GraphID)
-			} else {
-				rawName = "cuda_graph_replay"
+		if a.Subtype == "graph_trace" {
+			if strings.Contains(strings.ToLower(a.Name), "decode") {
+				hasDecodeGraph = true
+			}
+			if rawName == "" {
+				if a.GraphID != 0 {
+					rawName = fmt.Sprintf("cuda_graph_%d", a.GraphID)
+				} else {
+					rawName = "cuda_graph_replay"
+				}
 			}
 		}
 		dem := demangleKernelName(rawName)
@@ -730,15 +770,17 @@ func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []
 	}
 
 	return decodedRank{
-		input:     in,
-		records:   recs,
-		acts:      acts,
-		steps:     steps,
-		stepNote:  stepNote,
-		busyNanos: busyNs,
-		spanNanos: spanNs,
-		busyPct:   busyPct,
-		journals:  journalNames,
+		input:              in,
+		records:            recs,
+		acts:               acts,
+		steps:              steps,
+		stepNote:           stepNote,
+		busyNanos:          busyNs,
+		spanNanos:          spanNs,
+		busyPct:            busyPct,
+		journals:           journalNames,
+		usedGraphEnvelopes: usedGraphEnvelopes,
+		hasDecodeGraph:     hasDecodeGraph,
 	}, prov, notes, nil
 }
 
@@ -769,7 +811,17 @@ func detectDecodeSteps(recs timeline.Records, acts []classifiedActivity, minStar
 		return nvtxSteps, fmt.Sprintf("NVTX token/step ranges (%d steps)", len(nvtxSteps))
 	}
 
-	// 2. Repeating token-boundary kernels (e.g. sampling / argmax / logit).
+	// 2. CUDA graph replay envelopes in --graph-trace=graph mode (when per-node
+	// graph kernel records are absent). Prefer explicit graph envelopes over
+	// heuristic sampling-kernel spacing so stray eager kernels cannot collapse
+	// step duration.
+	if len(recs.Graphs) > 0 && recs.GraphNodes == 0 {
+		if graphSteps := graphEnvelopeSteps(recs.Graphs); len(graphSteps) > 0 {
+			return graphSteps, fmt.Sprintf("CUDA graph replay envelopes (%d steps)", len(graphSteps))
+		}
+	}
+
+	// 3. Repeating token-boundary kernels (e.g. sampling / argmax / logit).
 	var sampleStarts []int64
 	for _, a := range acts {
 		low := strings.ToLower(a.name)
@@ -796,27 +848,14 @@ func detectDecodeSteps(recs timeline.Records, acts []classifiedActivity, minStar
 		}
 	}
 
-	// 3. CUDA graph replay envelopes (e.g. --graph-trace=graph captures).
+	// 4. CUDA graph replay envelopes (fallback when mixed with node records).
 	if len(recs.Graphs) > 0 {
-		var graphSteps []decodeStepWindow
-		for i, g := range recs.Graphs {
-			if g.Start < 0 || g.End <= g.Start {
-				continue
-			}
-			graphSteps = append(graphSteps, decodeStepWindow{
-				start:  g.Start,
-				end:    g.End,
-				tokens: 1,
-				label:  fmt.Sprintf("graph step %d", i),
-			})
-		}
-		if len(graphSteps) > 0 {
-			sort.Slice(graphSteps, func(i, j int) bool { return graphSteps[i].start < graphSteps[j].start })
+		if graphSteps := graphEnvelopeSteps(recs.Graphs); len(graphSteps) > 0 {
 			return graphSteps, fmt.Sprintf("CUDA graph replay envelopes (%d steps)", len(graphSteps))
 		}
 	}
 
-	// 4. Fallback: entire active span is 1 decode step.
+	// 5. Fallback: entire active span is 1 decode step.
 	if maxEnd > minStart {
 		return []decodeStepWindow{{
 			start:  minStart,
@@ -826,6 +865,87 @@ func detectDecodeSteps(recs timeline.Records, acts []classifiedActivity, minStar
 		}}, "single captured window (1 step)"
 	}
 	return nil, "no timed device activity"
+}
+
+func graphEnvelopeSteps(graphs []timeline.Activity) []decodeStepWindow {
+	var graphSteps []decodeStepWindow
+	for i, g := range graphs {
+		if g.Start < 0 || g.End <= g.Start {
+			continue
+		}
+		graphSteps = append(graphSteps, decodeStepWindow{
+			start:  g.Start,
+			end:    g.End,
+			tokens: 1,
+			label:  fmt.Sprintf("graph step %d", i),
+		})
+	}
+	if len(graphSteps) > 0 {
+		sort.Slice(graphSteps, func(i, j int) bool { return graphSteps[i].start < graphSteps[j].start })
+	}
+	return graphSteps
+}
+
+type shareSideSummary struct {
+	stepCount          int
+	stepTimeNanos      int64
+	tokensPerStep      int
+	busyPct            float64
+	famTotals          map[string]int64
+	famCounts          map[string]int
+	usedGraphEnvelopes bool
+	graphLabel         string
+}
+
+func summarizeShareSide(decoded []decodedRank) shareSideSummary {
+	primary := decoded[0]
+	stepCount := len(primary.steps)
+	if stepCount < 1 {
+		stepCount = 1
+	}
+	stepTimeNs := medianStepDuration(primary.steps, primary.spanNanos)
+	tokensPerStep := 1
+	if len(primary.steps) > 0 && primary.steps[0].tokens > 0 {
+		tokensPerStep = primary.steps[0].tokens
+	}
+	var busySum float64
+	usedGraphEnvelopes := false
+	hasDecodeGraph := false
+	for _, dr := range decoded {
+		busySum += dr.busyPct
+		if dr.usedGraphEnvelopes {
+			usedGraphEnvelopes = true
+		}
+		if dr.hasDecodeGraph {
+			hasDecodeGraph = true
+		}
+	}
+	busyPct := busySum / float64(len(decoded))
+	graphLabel := "CUDA graph"
+	if hasDecodeGraph {
+		graphLabel = "decode graph"
+	}
+	famTotals, famCounts := aggregateFamilyStats(decoded, stepCount)
+	return shareSideSummary{
+		stepCount:          stepCount,
+		stepTimeNanos:      stepTimeNs,
+		tokensPerStep:      tokensPerStep,
+		busyPct:            busyPct,
+		famTotals:          famTotals,
+		famCounts:          famCounts,
+		usedGraphEnvelopes: usedGraphEnvelopes,
+		graphLabel:         graphLabel,
+	}
+}
+
+func shareFamilyDisplayName(family, graphLabel string) string {
+	if family == "cuda_graph" {
+		if graphLabel != "" {
+			return graphLabel
+		}
+		return "CUDA graph"
+	}
+	return family
 }
 
 func medianStepDuration(steps []decodeStepWindow, fallbackSpan int64) int64 {
@@ -863,7 +983,7 @@ func aggregateFamilyStats(decoded []decodedRank, stepCount int) (map[string]int6
 	return perStep, counts
 }
 
-func buildFamilyRows(perStep map[string]int64, counts map[string]int, basePerStep map[string]int64, hasBase bool) []shareFamilyRow {
+func buildFamilyRows(perStep map[string]int64, counts map[string]int, basePerStep map[string]int64, hasBase bool, graphLabel string) []shareFamilyRow {
 	var totalNs int64
 	for _, ns := range perStep {
 		totalNs += ns
@@ -885,7 +1005,7 @@ func buildFamilyRows(perStep map[string]int64, counts map[string]int, basePerSte
 			pct = float64(ns) * 100.0 / float64(totalNs)
 		}
 		row := shareFamilyRow{
-			Family:        fam,
+			Family:        shareFamilyDisplayName(fam, graphLabel),
 			Color:         kernelFamilyColor(fam),
 			TimePerStepNs: ns,
 			TimePerStep:   formatDurationNanos(ns),
@@ -970,7 +1090,7 @@ var layerIndexRe = regexp.MustCompile(`(?i)(?:layer|layers|block|decoder_layer|b
 // buildShareStepTimeline builds the proportional SVG timeline for ONE
 // representative decode step with all ranks on one aligned clock, grouped by
 // layer, comm colored apart, and collective waits attributed.
-func buildShareStepTimeline(decoded []decodedRank, mr *shareMultiRankSummary) (shareStepTimeline, string) {
+func buildShareStepTimeline(decoded []decodedRank, mr *shareMultiRankSummary, graphLabel string) (shareStepTimeline, string) {
 	const (
 		svgW       = 1000
 		labelW     = 112
@@ -1092,7 +1212,7 @@ func buildShareStepTimeline(decoded []decodedRank, mr *shareMultiRankSummary) (s
 				Height: laneH - 8,
 				Color:  kernelFamilyColor(a.family),
 				Family: a.family,
-				Title:  fmt.Sprintf("%s [%s] +%s (%s)", a.name, a.family, formatDurationNanos(a.start-alignedMin), formatDurationNanos(a.end-a.start)),
+				Title:  fmt.Sprintf("%s [%s] +%s (%s)", a.name, shareFamilyDisplayName(a.family, graphLabel), formatDurationNanos(a.start-alignedMin), formatDurationNanos(a.end-a.start)),
 			})
 		}
 
@@ -1135,7 +1255,7 @@ func buildShareStepTimeline(decoded []decodedRank, mr *shareMultiRankSummary) (s
 	for _, fam := range kernelFamilyOrder {
 		if usedFamilies[fam] {
 			legend = append(legend, shareLegendItem{
-				Family: fam,
+				Family: shareFamilyDisplayName(fam, graphLabel),
 				Color:  kernelFamilyColor(fam),
 			})
 		}
@@ -1414,6 +1534,8 @@ func buildHeadlineSentence(
 	baseLabel string,
 	stepDeltaText string,
 	mr *shareMultiRankSummary,
+	targetGraphLevel bool,
+	baseGraphLevel bool,
 ) string {
 	subject := strings.Join(slices, ", ")
 	if len(slices) > 3 {
@@ -1435,7 +1557,13 @@ func buildHeadlineSentence(
 	if mr != nil && mr.Straggler != "" && mr.MaxSkewNanos > 0 {
 		sentence += fmt.Sprintf("; max cross-rank skew %s (straggler: %s)", mr.MaxSkewText, mr.Straggler)
 	}
-	return sentence + "."
+	sentence += "."
+	if targetGraphLevel {
+		sentence += " Per-kernel families need a node-level capture (--graph-trace=node)."
+	} else if baseGraphLevel {
+		sentence += " Baseline lacks node-level detail; per-kernel family deltas need a node-level capture (--graph-trace=node)."
+	}
+	return sentence
 }
 
 var shareReportHTML = template.Must(template.New("share_report").Funcs(template.FuncMap{
@@ -1572,6 +1700,7 @@ tr:last-child td{border-bottom:none}
 
   <section id="section-families">
     <h2>Per-family breakdown</h2>
+    {{if .GraphLevelNote}}<p class="kpi-sub" style="margin:0 0 .65rem">{{.GraphLevelNote}}</p>{{end}}
     <table>
       <thead>
         <tr>

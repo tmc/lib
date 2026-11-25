@@ -171,7 +171,7 @@ func TestCompareSidePartition(t *testing.T) {
 			if got.UnrecordedConfigs != got.KernelCount {
 				t.Errorf("unrecorded configs = %d, want every kernel, %d", got.UnrecordedConfigs, got.KernelCount)
 			}
-			got.ops, got.launches, got.kernels, got.Clocks, got.UnrecordedConfigs = nil, nil, nil, nil, 0
+			got.ops, got.launches, got.kernels, got.families, got.Clocks, got.UnrecordedConfigs = nil, nil, nil, nil, nil, 0
 			got.resources, got.arch, got.archBasis = nil, "", ""
 			got.WindowNote, got.StartTimestamp, got.StopTimestamp = "", 0, 0
 			if tt.want.Window == "phase" {
@@ -302,6 +302,10 @@ func TestCompareAllowUnresolved(t *testing.T) {
 	if c.OpStatus != "UNREAD" || c.Ops != nil {
 		t.Errorf("op status %q with %d rows, want UNREAD and none", c.OpStatus, len(c.Ops))
 	}
+	if len(c.MissingWork) != 0 || len(c.FamilyCountDiff) != 0 {
+		t.Fatalf("opaque graph replay produced kernel census or missing-work findings")
+	}
+
 	if u := c.term("unresolved"); u.Base != 0 || u.Target != 600 {
 		t.Errorf("unresolved = %+v, want 0 -> 600", u)
 	}
@@ -309,7 +313,7 @@ func TestCompareAllowUnresolved(t *testing.T) {
 	if err := c.write(&out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"per-op: UNREAD", "unresolved", "Δkernel"} {
+	for _, want := range []string{"per-op: UNREAD", "unresolved", "Δkernel", "--graph-trace=node"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
@@ -1581,4 +1585,28 @@ func TestComparePartialHTMLAndOpsCheck(t *testing.T) {
 			t.Fatal("buildCompareSideTimeline returned empty lanes for a capture whose journals are refused")
 		}
 	})
+}
+
+func TestCompareOpaqueGraphRecaptureGuidance(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) {
+			recs := []rec{{subtype: "graph_trace", start: 1100, end: 1800, graphID: 1}}
+			if mixed {
+				recs = append(recs, rec{subtype: "kernel", name: "eager", start: 1000, end: 1050})
+			}
+			cap := compareCapture(recs, phaseStatus(1000, 2000))
+			path := filepath.Join(t.TempDir(), "graph.pprof")
+			var data bytes.Buffer
+			if err := cudaprof.Write(&data, cap); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := analyzeDeltaCapture("graph", path, nil, deltaOptions{}, "", nil, "")
+			if err == nil || !strings.Contains(err.Error(), "--graph-trace=node") {
+				t.Fatalf("analyzeDeltaCapture error = %v, want recapture guidance", err)
+			}
+		})
+	}
 }

@@ -110,7 +110,9 @@ func isEPPrepKernel(n string) bool {
 		strings.Contains(n, "preparecombine")
 }
 
-// commKindName classifies a kernel by its name.
+// CommKindName classifies a kernel by its name, returning the communication
+// mechanism ("NCCL", "NVSHMEM", "NVLink multicast", "EP dispatch",
+// "EP combine", or "collective") or "" when the kernel is not communication.
 //
 // The NCCL and NVSHMEM prefixes are the libraries' own. multimem and NVLS
 // name the NVLink SHARP multicast path, which is how cudacollective and the
@@ -122,7 +124,7 @@ func isEPPrepKernel(n string) bool {
 // catch kernels that fuse a collective into compute --
 // allreduce_residual_rmsnorm, gemm_allreduce -- which communicate whatever
 // else they do.
-func commKindName(name string) string {
+func CommKindName(name string) string {
 	n := strings.ToLower(name)
 	if n == "" || isEPPrepKernel(n) {
 		return ""
@@ -145,6 +147,8 @@ func commKindName(name string) string {
 	}
 	return ""
 }
+
+func commKindName(name string) string { return CommKindName(name) }
 
 // commSummary is how one device's timeline divides between communication
 // and compute.

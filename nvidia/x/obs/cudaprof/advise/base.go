@@ -95,6 +95,11 @@ func (r *Report) RankAgainst(base Baseline) {
 		if sa, sb := gapSection(a), gapSection(b); sa != sb {
 			return sa < sb
 		}
+		if gapSection(a) == gapReadFirst {
+			if pa, pb := itemPriority(a), itemPriority(b); pa != pb {
+				return pa < pb
+			}
+		}
 		return a.Gap != nil && b.Gap != nil && a.Gap.BoundNanos > b.Gap.BoundNanos
 	})
 }

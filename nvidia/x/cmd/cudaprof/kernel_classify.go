@@ -127,6 +127,7 @@ var kernelFamilyOrder = []string{
 	"activation",
 	"quant",
 	"memory",
+	"cuda_graph",
 	"other",
 }
 
@@ -155,6 +156,8 @@ func kernelFamilyColor(family string) string {
 		return "#4f46e5" // indigo
 	case "memory":
 		return "#64748b" // slate
+	case "cuda_graph":
+		return "#0891b2" // cyan
 	default:
 		return "#94a3b8" // muted gray
 	}
@@ -163,12 +166,15 @@ func kernelFamilyColor(family string) string {
 // classifyKernelFamily maps a CUDA activity subtype and kernel name (mangled
 // or demangled) into one of the 10 semantic LLM/CUDA families:
 // attention, gemm, comm, norm, moe, rope, kv_cache, activation, quant, memory,
-// or "other" as fallback.
+// cuda_graph (for graph-level replay envelopes), or "other" as fallback.
 //
 // Names are always demangled before matching so Itanium-mangled symbols such as
 // _ZN7cutlass..., _ZN7deep_ep..., _ZN10flashinfer..., _ZN2at6native... match
 // cleanly.
 func classifyKernelFamily(subtype, name string) string {
+	if subtype == "graph_trace" {
+		return "cuda_graph"
+	}
 	demangled := demangleKernelName(name)
 	low := strings.ToLower(demangled)
 
@@ -211,6 +217,7 @@ func classifyKernelFamily(subtype, name string) string {
 	if isAttnPaged ||
 		strings.Contains(low, "flash_attn") ||
 		strings.Contains(low, "flashattn") ||
+		strings.Contains(low, "flash_fwd") ||
 		strings.Contains(low, "fmha") ||
 		strings.Contains(low, "fa2_") || strings.Contains(low, "_fa2") ||
 		strings.Contains(low, "fa3_") || strings.Contains(low, "_fa3") ||

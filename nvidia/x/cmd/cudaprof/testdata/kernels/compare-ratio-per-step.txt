@@ -85,4 +85,8 @@ Overlap and launch order affect exclusive charges; these are not launch duration
   10000  10000  10000    9000   9000   9000  k1
       -      -      -    4000   4000   4000  k4
 
+per-step kernel counts by family (base 10 step(s), target 10 step(s)):
+  base  target  base/step  target/step  Δ/step      Δ%  family
+   115     135       11.5         13.5      +2  +17.4%  other
+
 registers, base -> target: 0 ops changed, 0 unchanged, 1 with registers not recorded. the captures do not record one device architecture (name it with -arch), so blk/SM is unknown and no op is checked against an SM.

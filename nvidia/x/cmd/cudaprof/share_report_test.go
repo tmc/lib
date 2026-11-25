@@ -164,6 +164,10 @@ func TestClassifyKernelFamilyCorpus(t *testing.T) {
 		{"kernel", "_ZN2at6native26unrolled_elementwise_kernelILi4E10FillKernelEEviT0_", "memory"},
 		{"kernel", "index_select_gather_transpose_kernel", "memory"},
 		{"kernel", "cat_kernel_contiguous_reduce_kernel", "memory"},
+
+		// cuda_graph (2)
+		{"graph_trace", "", "cuda_graph"},
+		{"graph_trace", "cuda_graph_42", "cuda_graph"},
 	}
 
 	if len(cases) < 40 {
@@ -421,6 +425,12 @@ func TestShareReportSingleSlice(t *testing.T) {
 	}
 	if len(rep.Timeline.Layers) < 2 {
 		t.Fatalf("Timeline.Layers = %d, want >= 2", len(rep.Timeline.Layers))
+	}
+	if rep.GraphLevelNote != "" {
+		t.Errorf("GraphLevelNote = %q, want empty for non-graph capture", rep.GraphLevelNote)
+	}
+	if strings.Contains(rep.Headline, "node-level capture") {
+		t.Errorf("Headline = %q, must not mention node-level capture for non-graph capture", rep.Headline)
 	}
 
 	var buf bytes.Buffer
@@ -751,6 +761,15 @@ func TestShareReportGraphTraceOnlySlice(t *testing.T) {
 	if rep.Timeline.StepDurationNs <= 0 || len(rep.Timeline.Ranks) == 0 || len(rep.Timeline.Ranks[0].Bars) == 0 {
 		t.Errorf("share report timeline missing graph_trace bars: dur=%d ranks=%d", rep.Timeline.StepDurationNs, len(rep.Timeline.Ranks))
 	}
+	if strings.Contains(rep.Headline, "led by other") {
+		t.Errorf("Headline = %q, must not say led by other", rep.Headline)
+	}
+	if !strings.Contains(rep.Headline, "led by CUDA graph (100.0%)") {
+		t.Errorf("Headline = %q, want CUDA graph (100.0%%)", rep.Headline)
+	}
+	if !strings.Contains(rep.Headline, "node-level capture") || !strings.Contains(rep.Headline, "--graph-trace=node") {
+		t.Errorf("Headline = %q, want note that per-kernel families need a node-level capture (--graph-trace=node)", rep.Headline)
+	}
 }
 
 func TestShareReportNearZeroBaselineDelta(t *testing.T) {
@@ -815,5 +834,221 @@ func TestShareReportNearZeroBaselineDelta(t *testing.T) {
 				t.Errorf("Headline = %q, want substring %q", rep.Headline, "(n/a vs base)")
 			}
 		})
+	}
+}
+
+func TestShareReportBaselineGraphTraceOnlySlices(t *testing.T) {
+	const us = int64(1_000)
+	const ms = int64(1_000_000)
+
+	makeGraphTraceCapture := func(stepDurNs int64, withStraySampling bool) *cudaprof.Capture {
+		b := newJournalBuilder()
+		for i := int64(0); i < 5; i++ {
+			st := 10*ms + i*3*ms
+			b.append(wire.KindActivity, map[string]any{
+				"kind":        "activity",
+				"subtype":     "graph_trace",
+				"name":        "",
+				"valid":       true,
+				"device":      0,
+				"context":     1,
+				"stream":      7,
+				"correlation": uint32(100 + i),
+				"graph_id":    42,
+				"start":       st,
+				"end":         st + stepDurNs,
+			})
+			if withStraySampling {
+				// Simulate two eager sampling kernels 2 us apart outside the graph;
+				// graph_trace envelopes must still govern step duration.
+				for j := int64(0); j < 2; j++ {
+					ks := st + stepDurNs + 5*us + j*2*us
+					b.append(wire.KindActivity, map[string]any{
+						"kind":        "activity",
+						"subtype":     "kernel",
+						"name":        "top_k_top_p_sampling_from_probs_kernel",
+						"valid":       true,
+						"device":      0,
+						"context":     1,
+						"stream":      7,
+						"correlation": uint32(200 + i*2 + j),
+						"start":       ks,
+						"end":         ks + us,
+					})
+				}
+			}
+		}
+		status := completeStatus()
+		status["capability"] = map[string]any{"graph_traces": true, "graph_trace_mode": "graph"}
+		return testCapture(map[string][]byte{
+			"capture.journal": b.finalize(),
+		}, status)
+	}
+
+	for _, tc := range []struct {
+		name              string
+		withStraySampling bool
+	}{
+		{name: "graph_trace_only", withStraySampling: false},
+		{name: "graph_trace_with_eager_sampling", withStraySampling: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseCap := makeGraphTraceCapture(2_600*us, tc.withStraySampling)   // 2.60 ms/step
+			targetCap := makeGraphTraceCapture(2_340*us, tc.withStraySampling) // 2.34 ms/step
+
+			rep, err := buildShareReport(shareReportInput{
+				Ranks: []shareRankInput{{Name: "target", Capture: targetCap}},
+				Base:  &shareRankInput{Name: "base", Capture: baseCap},
+			})
+			if err != nil {
+				t.Fatalf("buildShareReport: %v", err)
+			}
+			if !rep.HasBase {
+				t.Fatal("expected HasBase=true")
+			}
+			if rep.StepTimeNanos != 2_340*us {
+				t.Errorf("StepTimeNanos = %d, want %d", rep.StepTimeNanos, 2_340*us)
+			}
+			if rep.StepTimeDeltaNanos != -260*us {
+				t.Errorf("StepTimeDeltaNanos = %d, want %d", rep.StepTimeDeltaNanos, -260*us)
+			}
+			if !strings.Contains(rep.StepTimeDeltaText, "-10.0%") {
+				t.Errorf("StepTimeDeltaText = %q, want substring %q", rep.StepTimeDeltaText, "-10.0%")
+			}
+			if strings.Contains(rep.StepTimeDeltaText, "n/a") {
+				t.Errorf("StepTimeDeltaText = %q, must not be n/a", rep.StepTimeDeltaText)
+			}
+			if !strings.Contains(rep.Headline, "-10.0%") || strings.Contains(rep.Headline, "(n/a vs base)") {
+				t.Errorf("Headline = %q, want -10.0%% delta (not n/a)", rep.Headline)
+			}
+			if strings.Contains(rep.Headline, "led by other") {
+				t.Errorf("Headline = %q, must not say led by other", rep.Headline)
+			}
+			if !strings.Contains(rep.Headline, "led by CUDA graph (") {
+				t.Errorf("Headline = %q, want led by CUDA graph (...%%)", rep.Headline)
+			}
+			if !strings.Contains(rep.Headline, "node-level capture") || !strings.Contains(rep.Headline, "--graph-trace=node") {
+				t.Errorf("Headline = %q, want node-level capture note", rep.Headline)
+			}
+
+			var buf bytes.Buffer
+			if err := writeShareReportHTML(&buf, rep); err != nil {
+				t.Fatalf("writeShareReportHTML: %v", err)
+			}
+			html := buf.String()
+			if !strings.Contains(html, `-10.0%`) {
+				t.Errorf("rendered HTML missing -10.0%% delta")
+			}
+			if strings.Contains(html, `>n/a</span> vs base`) {
+				t.Errorf("rendered HTML KPI card printed n/a vs base")
+			}
+			if strings.Contains(html, "led by other") {
+				t.Errorf("rendered HTML must not say led by other")
+			}
+			if !strings.Contains(html, "CUDA graph") {
+				t.Errorf("rendered HTML missing CUDA graph label")
+			}
+			if !strings.Contains(html, "per-kernel families need a node-level capture (--graph-trace=node)") {
+				t.Errorf("rendered HTML missing node-level capture note")
+			}
+		})
+	}
+}
+
+func TestShareReportGraphLevelDecodeLabel(t *testing.T) {
+	const us = int64(1_000)
+	const ms = int64(1_000_000)
+
+	makeDecodeGraphCapture := func(graphDurNs int64) *cudaprof.Capture {
+		b := newJournalBuilder()
+		for i := int64(0); i < 4; i++ {
+			st := 10*ms + i*3*ms
+			b.append(wire.KindActivity, map[string]any{
+				"kind":        "activity",
+				"subtype":     "graph_trace",
+				"name":        "decode_graph_bs32",
+				"valid":       true,
+				"device":      0,
+				"context":     1,
+				"stream":      7,
+				"correlation": uint32(100 + i),
+				"graph_id":    7,
+				"start":       st,
+				"end":         st + graphDurNs,
+			})
+			// Small eager sampling kernel (~2.1% of total device time).
+			ks := st + graphDurNs + 5*us
+			b.append(wire.KindActivity, map[string]any{
+				"kind":        "activity",
+				"subtype":     "kernel",
+				"name":        "top_k_top_p_sampling_from_probs_kernel",
+				"valid":       true,
+				"device":      0,
+				"context":     1,
+				"stream":      7,
+				"correlation": uint32(200 + i),
+				"start":       ks,
+				"end":         ks + 50*us,
+			})
+		}
+		status := completeStatus()
+		status["capability"] = map[string]any{"graph_traces": true, "graph_trace_mode": "graph"}
+		return testCapture(map[string][]byte{
+			"capture.journal": b.finalize(),
+		}, status)
+	}
+
+	// Standalone decode graph capture.
+	targetCap := makeDecodeGraphCapture(2_340 * us)
+	rep, err := buildShareReport(shareReportInput{
+		Ranks: []shareRankInput{{Name: "fast", Capture: targetCap}},
+	})
+	if err != nil {
+		t.Fatalf("buildShareReport standalone: %v", err)
+	}
+	if strings.Contains(rep.Headline, "led by other") {
+		t.Errorf("standalone Headline = %q, must not say led by other", rep.Headline)
+	}
+	if !strings.Contains(rep.Headline, "led by decode graph (97.9%)") {
+		t.Errorf("standalone Headline = %q, want led by decode graph (97.9%%)", rep.Headline)
+	}
+	if !strings.Contains(rep.Headline, "Per-kernel families need a node-level capture (--graph-trace=node).") {
+		t.Errorf("standalone Headline = %q, want node-level capture note", rep.Headline)
+	}
+
+	// Comparison (-base) with decode graph captures.
+	baseCap := makeDecodeGraphCapture(2_600 * us)
+	cmpRep, err := buildShareReport(shareReportInput{
+		Ranks: []shareRankInput{{Name: "fast", Capture: targetCap}},
+		Base:  &shareRankInput{Name: "stock", Capture: baseCap},
+	})
+	if err != nil {
+		t.Fatalf("buildShareReport comparison: %v", err)
+	}
+	if strings.Contains(cmpRep.Headline, "led by other") {
+		t.Errorf("comparison Headline = %q, must not say led by other", cmpRep.Headline)
+	}
+	if !strings.Contains(cmpRep.Headline, "led by decode graph (97.9%)") {
+		t.Errorf("comparison Headline = %q, want led by decode graph (97.9%%)", cmpRep.Headline)
+	}
+	if !strings.Contains(cmpRep.Headline, "-10.0%") {
+		t.Errorf("comparison Headline = %q, want -10.0%% delta", cmpRep.Headline)
+	}
+	if !strings.Contains(cmpRep.Headline, "Per-kernel families need a node-level capture (--graph-trace=node).") {
+		t.Errorf("comparison Headline = %q, want node-level capture note", cmpRep.Headline)
+	}
+	var buf bytes.Buffer
+	if err := writeShareReportHTML(&buf, cmpRep); err != nil {
+		t.Fatalf("writeShareReportHTML: %v", err)
+	}
+	html := buf.String()
+	if strings.Contains(html, "led by other") {
+		t.Errorf("comparison HTML must not say led by other")
+	}
+	if !strings.Contains(html, "decode graph") {
+		t.Errorf("comparison HTML missing decode graph label")
+	}
+	if !strings.Contains(html, "per-kernel families need a node-level capture (--graph-trace=node)") {
+		t.Errorf("comparison HTML missing node-level capture note")
 	}
 }

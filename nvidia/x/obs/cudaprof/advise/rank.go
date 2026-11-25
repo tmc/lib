@@ -104,7 +104,7 @@ func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]in
 // within the same severity tier.
 func rulePriority(rule string) int {
 	switch rule {
-	case "tensor-pipe-starved", "arch-features-unused", "narrow-ldg-loads", "no-tma-utmaldg", "spill", "gpr-limit":
+	case "missing-work", "tensor-pipe-starved", "arch-features-unused", "narrow-ldg-loads", "no-tma-utmaldg", "spill", "gpr-limit":
 		return 0
 	case "gpr-cliff", "occupancy", "tensor-path", "warp-mma-tcgen05", "warp-mma-wgmma":
 		return 2

@@ -1128,6 +1128,26 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 			bestCount = cnt
 		}
 	}
+	// Match only kernel nodes of the same replay. Eager work, a node
+	// from a different journal, or another replay of the same graph does
+	// not establish this replay's launch census.
+	if len(records.Graphs) != 0 {
+		type replay struct {
+			journal            string
+			graph, correlation uint32
+		}
+		nodes := make(map[replay]bool)
+		for _, a := range records.Activities {
+			if a.Subtype == "kernel" && a.GraphID != 0 && a.Correlation != 0 {
+				nodes[replay{a.Journal, a.GraphID, a.Correlation}] = true
+			}
+		}
+		for _, g := range records.Graphs {
+			if !nodes[replay{g.Journal, g.GraphID, g.Correlation}] {
+				return nil, fmt.Errorf("capture contains graph replay envelopes without kernel records; recapture with --graph-trace=node")
+			}
+		}
+	}
 	rawActs := byPID[bestPID]
 	sort.SliceStable(rawActs, func(i, j int) bool {
 		if rawActs[i].Start != rawActs[j].Start {
