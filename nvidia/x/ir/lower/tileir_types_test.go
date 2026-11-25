@@ -331,9 +331,15 @@ func TestLowerMatmulMXFP8AndNVFP4(t *testing.T) {
 		if opCount(mod.Functions[0].Operations, "cuda_tile.mmaf_scaled", true) != 1 {
 			t.Fatalf("expected 1 cuda_tile.mmaf_scaled in loop")
 		}
-		// Check that the UE8M0 OOB pad constant 0x7f is emitted in the IR and parses back cleanly.
-		if !strings.Contains(mod.String(), `dense<"0x7f">`) {
-			t.Fatalf("expected UE8M0 OOB pad byte 0x7f in lowered IR:\n%s", mod.String())
+		// Check that scales load through tensor_view + partition_view (zero load_ptr_tko).
+		if got := opCount(mod.Functions[0].Operations, "cuda_tile.load_ptr_tko", true); got != 0 {
+			t.Fatalf("expected 0 load_ptr_tko, got %d:\n%s", got, mod.String())
+		}
+		if got := opCount(mod.Functions[0].Operations, "cuda_tile.make_tensor_view", true); got != 5 {
+			t.Fatalf("expected 5 make_tensor_view (A, B, C, SA, SB), got %d", got)
+		}
+		if got := opCount(mod.Functions[0].Operations, "cuda_tile.load_view_tko", true); got != 4 {
+			t.Fatalf("expected 4 load_view_tko (A, B, SA, SB), got %d", got)
 		}
 		if _, err := tileir.ParseString(mod.String()); err != nil {
 			t.Fatalf("ParseString(MXFP8): %v", err)
@@ -342,7 +348,7 @@ func TestLowerMatmulMXFP8AndNVFP4(t *testing.T) {
 		ks := m.K / spec.BlockSize
 		a := make([]uint8, m.M*m.K)
 		b := make([]uint8, m.K*m.N)
-		sa := make([]uint8, m.M*ks)
+		saRowMajor := make([]uint8, m.M*ks)
 		sb := make([]uint8, ks*m.N)
 		for i := range a {
 			a[i] = cuda.E4M3bits(float32((i*3+1)%7-3) * 0.5)
@@ -351,20 +357,28 @@ func TestLowerMatmulMXFP8AndNVFP4(t *testing.T) {
 			b[i] = cuda.E4M3bits(float32((i*5+2)%7-3) * 0.5)
 		}
 		scaleVals := []float32{0.5, 1.0, 2.0, 4.0}
-		for i := range sa {
-			sa[i] = cuda.E8M0bits(scaleVals[i%len(scaleVals)])
+		for i := range saRowMajor {
+			saRowMajor[i] = cuda.E8M0bits(scaleVals[i%len(scaleVals)])
 		}
 		for i := range sb {
 			sb[i] = cuda.E8M0bits(scaleVals[(i+1)%len(scaleVals)])
 		}
+		sbPadded := make([]uint8, ks*m.ScaleStrideB())
+		for row := range ks {
+			copy(sbPadded[row*m.ScaleStrideB():], sb[row*m.N:(row+1)*m.N])
+		}
+		sa, err := PackTransposedScaleA(saRowMajor, m.M, ks, m.ScaleStrideA())
+		if err != nil {
+			t.Fatalf("PackTransposedScaleA: %v", err)
+		}
 		c := make([]float32, m.M*m.N)
 		grid, _ := m.Grid()
 		if err := EvalBuffers(mod, grid, map[string]any{
-			"C": c, "A": a, "B": b, "SA": sa, "SB": sb,
+			"C": c, "A": a, "B": b, "SA": sa, "SB": sbPadded,
 		}); err != nil {
 			t.Fatalf("EvalBuffers: %v", err)
 		}
-		want := refMmaFScaled(1, m.M, m.K, m.N, ks, a, b, sa, sb, make([]float32, m.M*m.N), cuda.E4M3frombits, cuda.E8M0frombits)
+		want := refMmaFScaled(1, m.M, m.K, m.N, ks, a, b, saRowMajor, sb, make([]float32, m.M*m.N), cuda.E4M3frombits, cuda.E8M0frombits)
 		for i := range want {
 			if math.Abs(float64(c[i])-float64(want[i])) > 1e-4 {
 				t.Fatalf("C[%d] = %v, want %v", i, c[i], want[i])
@@ -388,14 +402,17 @@ func TestLowerMatmulMXFP8AndNVFP4(t *testing.T) {
 		if opCount(mod.Functions[0].Operations, "cuda_tile.mmaf_scaled", true) != 1 {
 			t.Fatalf("expected 1 cuda_tile.mmaf_scaled in loop")
 		}
-		if !strings.Contains(mod.String(), `dense<"0x38">`) {
-			t.Fatalf("expected UE4M3 OOB pad byte 0x38 in lowered IR:\n%s", mod.String())
+		if got := opCount(mod.Functions[0].Operations, "cuda_tile.load_ptr_tko", true); got != 0 {
+			t.Fatalf("expected 0 load_ptr_tko, got %d:\n%s", got, mod.String())
+		}
+		if got := opCount(mod.Functions[0].Operations, "cuda_tile.make_tensor_view", true); got != 5 {
+			t.Fatalf("expected 5 make_tensor_view (A, B, C, SA, SB), got %d", got)
 		}
 
 		ks := m.K / spec.BlockSize
 		a := make([]uint8, m.M*m.K)
 		b := make([]uint8, m.K*m.N)
-		sa := make([]uint8, m.M*ks)
+		saRowMajor := make([]uint8, m.M*ks)
 		sb := make([]uint8, ks*m.N)
 		for i := range a {
 			a[i] = cuda.E2M1bits(float32((i*3+1)%7-3) * 0.5)
@@ -403,21 +420,29 @@ func TestLowerMatmulMXFP8AndNVFP4(t *testing.T) {
 		for i := range b {
 			b[i] = cuda.E2M1bits(float32((i*5+2)%7-3) * 0.5)
 		}
-		for i := range sa {
-			sa[i] = cuda.E4M3bits(float32(i%3+1) * 0.5)
+		for i := range saRowMajor {
+			saRowMajor[i] = cuda.E4M3bits(float32(i%3+1) * 0.5)
 		}
 		for i := range sb {
 			sb[i] = cuda.E4M3bits(float32((i+1)%3+1) * 0.5)
+		}
+		sbPadded := make([]uint8, ks*m.ScaleStrideB())
+		for row := range ks {
+			copy(sbPadded[row*m.ScaleStrideB():], sb[row*m.N:(row+1)*m.N])
+		}
+		sa, err := PackTransposedScaleA(saRowMajor, m.M, ks, m.ScaleStrideA())
+		if err != nil {
+			t.Fatalf("PackTransposedScaleA: %v", err)
 		}
 		gs := float32(0.25)
 		c := make([]float32, m.M*m.N)
 		grid, _ := m.Grid()
 		if err := EvalBuffers(mod, grid, map[string]any{
-			"C": c, "A": a, "B": b, "SA": sa, "SB": sb, "GS": []float32{gs},
+			"C": c, "A": a, "B": b, "SA": sa, "SB": sbPadded, "GS": []float32{gs},
 		}); err != nil {
 			t.Fatalf("EvalBuffers: %v", err)
 		}
-		want := refMmaFScaled(1, m.M, m.K, m.N, ks, a, b, sa, sb, make([]float32, m.M*m.N), cuda.E2M1frombits, cuda.E4M3frombits)
+		want := refMmaFScaled(1, m.M, m.K, m.N, ks, a, b, saRowMajor, sb, make([]float32, m.M*m.N), cuda.E2M1frombits, cuda.E4M3frombits)
 		for i := range want {
 			wantGS := want[i] * gs
 			if math.Abs(float64(c[i])-float64(wantGS)) > 1e-4 {

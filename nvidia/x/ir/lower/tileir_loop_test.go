@@ -116,7 +116,7 @@ func TestLowerMatmulRuntimeK(t *testing.T) {
 				"C": c,
 				"A": a,
 				"B": b,
-				"K": []int64{int64(runtimeK)},
+				"K": []int32{int32(runtimeK)},
 			})
 			if err != nil {
 				t.Fatalf("EvalBuffers(K=%d): %v", runtimeK, err)

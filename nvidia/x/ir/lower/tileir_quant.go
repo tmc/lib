@@ -2,11 +2,26 @@ package lower
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
 )
+
+// QuantizeUE8M0 encodes a block scale factor into a UE8M0 biased exponent byte
+// strictly within [1, 254] (0x01..0xFE). Non-positive or subnormal inputs clamp
+// to 1 (never 0); NaN, +Inf, and >= 2^127 clamp to 254 (0xFE, 2^127), which is
+// confirmed non-zero on GB300 silicon and must never be flushed to zero.
+func QuantizeUE8M0(scale float32) uint8 {
+	if math.IsNaN(float64(scale)) || math.IsInf(float64(scale), 1) {
+		return 0xFE
+	}
+	if scale <= 0 {
+		return 1
+	}
+	return egraph.ClampUE8M0Exponent(ToUE8M0(scale))
+}
 
 // LowerQuantize lowers an explicit (quantize x) expression carrying a
 // [egraph.ScaleSpec] to a Tile IR module converting n FP32 elements to the

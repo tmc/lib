@@ -25,3 +25,10 @@ func Example() {
 	// true
 	// true
 }
+
+func ExampleSelectMatmulSchedule() {
+	mm := cudafuse.SelectMatmulSchedule("bf16", 1, 960, 3840, 152)
+	fmt.Printf("tile=%dx%dx%d swapAB=%v splitK=%d\n", mm.BM, mm.BN, mm.BK, mm.SwapAB, mm.SplitK)
+	// Output:
+	// tile=64x32x128 swapAB=true splitK=10
+}

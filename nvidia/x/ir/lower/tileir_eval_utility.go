@@ -64,14 +64,27 @@ func assert(c *call) ([]*tileValue, error) {
 // assume interprets assume: it returns its operand, after checking the
 // predicate, which a device does not: a false one is undefined there.
 // The predicates div_by, same_elements and bounded of a tile of integers
-// are interpreted, with their groups; those of a tile of pointers are not.
+// are interpreted, with their groups; div_by on a pointer tile or tensor
+// view validates the divisor and passes the value through.
 func assume(c *call) ([]*tileValue, error) {
-	if len(c.args) != 1 || c.args[0].typ == nil {
-		return nil, fmt.Errorf("assume needs one tile")
+	if len(c.args) != 1 {
+		return nil, fmt.Errorf("assume needs one operand")
 	}
 	x := c.args[0]
 	pred := tileAttr(c.op, "predicate")
-	if x.i == nil {
+	if x.ptr != nil || x.view != nil {
+		if strings.HasPrefix(pred, "div_by<") {
+			rest := strings.TrimSuffix(strings.TrimPrefix(pred, "div_by<"), ">")
+			num, _, _ := strings.Cut(rest, ",")
+			n, err := strconv.ParseUint(num, 10, 63)
+			if err != nil || n == 0 || n&(n-1) != 0 {
+				return nil, fmt.Errorf("assume: predicate %q is not interpreted", pred)
+			}
+			return []*tileValue{x}, nil
+		}
+		return nil, fmt.Errorf("assume %s of a pointer or tensor view is not interpreted", pred)
+	}
+	if x.typ == nil || x.i == nil {
 		return nil, fmt.Errorf("assume %s of a tile that is not of integers is not interpreted", pred)
 	}
 	shape := x.typ.Shape
