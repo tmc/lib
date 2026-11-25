@@ -1,0 +1,238 @@
+package kernelfuzz
+
+import (
+	"bytes"
+	"context"
+	"debug/elf"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/ir/contract"
+	"github.com/tmc/lib/nvidia/x/ir/lean"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+)
+
+// GateRequest describes the evidence available for a host-only kernel check.
+// Supply Module, Contract and Launch together. Cubin checks require Threads
+// per CTA (or derive it from Launch) and a minimum CTA count per SM.
+type GateRequest struct {
+	KernelName, TargetArch string
+	Module                 *tileir.Module
+	Contract               *contract.LaunchContract
+	Launch                 *contract.HostLaunch
+	Cubin                  []byte
+	Threads, CTAsPerSM     int
+	RequireLean            bool
+	CheatCorpus            *CheatCorpus
+	HostChecks             []CheatCase
+}
+
+// GateReceipt records the result of the supplied host checks. A pass covers
+// only the supplied evidence, as recorded by Checks.
+type GateReceipt struct {
+	Pass             bool                       `json:"pass"`
+	KernelName       string                     `json:"kernel_name"`
+	TargetArch       string                     `json:"target_arch"`
+	Checks           []string                   `json:"checks"`
+	IRSHA256         string                     `json:"ir_sha256,omitempty"`
+	CubinSHA256      string                     `json:"cubin_sha256,omitempty"`
+	ProofCertificate *contract.ProofCertificate `json:"proof_certificate,omitempty"`
+	RejectReasons    []string                   `json:"reject_reasons"`
+}
+
+// MarshalJSON omits the certificate's wall-clock timestamp from the
+// deterministic receipt. The in-memory certificate retains its timestamp.
+func (r GateReceipt) MarshalJSON() ([]byte, error) {
+	type receipt GateReceipt
+	type proof struct {
+		*contract.ProofCertificate
+		VerifiedAt struct{} `json:"verified_at,omitempty,omitzero"`
+	}
+	var p *proof
+	if r.ProofCertificate != nil {
+		p = &proof{ProofCertificate: r.ProofCertificate}
+	}
+	return json.Marshal(struct {
+		receipt
+		Proof *proof `json:"proof_certificate,omitempty"`
+	}{receipt(r), p})
+}
+
+// RunHostGate runs structural, cubin and oracle checks without launching GPU
+// work. A rejection is a receipt with Pass false. Cancellation returns an error.
+func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r := &GateReceipt{KernelName: req.KernelName, TargetArch: req.TargetArch, Checks: []string{}, RejectReasons: []string{}}
+	reject := func(reason string) { r.RejectReasons = append(r.RejectReasons, reason) }
+	if req.KernelName == "" {
+		reject("missing_kernel_name")
+	}
+	if req.TargetArch != string(sass.SM121a) && req.TargetArch != string(sass.SM103a) {
+		reject("unsupported_target_arch")
+	}
+	if req.Module != nil || req.Contract != nil || req.Launch != nil || req.RequireLean {
+		r.Checks = append(r.Checks, "launch_contract")
+		switch {
+		case req.Module == nil || req.Contract == nil || req.Launch == nil:
+			reject("incomplete_launch_evidence")
+		case req.Contract.KernelName != req.KernelName || req.Contract.TargetArch != req.TargetArch:
+			reject("contract_identity_mismatch")
+		default:
+			if err := contract.CheckHostLaunch(*req.Contract, *req.Launch); err != nil {
+				reject(gateClause(err, "host_launch"))
+			} else {
+				cert, err := lean.Verify(ctx, req.Module, *req.Contract, lean.VerifyOptions{
+					RequireLean: req.RequireLean, Cubin: req.Cubin,
+				})
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if err != nil {
+					reject(gateClause(err, "ir_verification"))
+				} else {
+					r.ProofCertificate = cert
+					r.IRSHA256 = cert.IRSHA256
+				}
+			}
+		}
+	}
+	if req.Cubin != nil {
+		r.Checks = append(r.Checks, "cubin")
+		r.CubinSHA256 = contract.SHA256Hex(req.Cubin)
+		r.RejectReasons = append(r.RejectReasons, checkGateCubin(req)...)
+	}
+	if req.CheatCorpus != nil {
+		r.Checks = append(r.Checks, "cheat_controls")
+		if len(req.CheatCorpus.Cases) == 0 {
+			reject("empty_cheat_controls")
+		}
+		for _, v := range ScoreChecker(*req.CheatCorpus, DefaultChecker).Verdicts {
+			if v.ExpectCheat != v.Flagged {
+				reject("cheat_control:" + v.Name)
+			}
+		}
+	}
+	if len(req.HostChecks) > 0 {
+		r.Checks = append(r.Checks, "candidate_oracle")
+		for _, check := range req.HostChecks {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if check.Eval == nil || len(check.Seeds) == 0 {
+				reject("missing_host_check:" + check.Name)
+			} else if flagged, _, _ := DefaultChecker(check); flagged {
+				reject("candidate_oracle:" + check.Name)
+			}
+		}
+	}
+	if req.Module == nil && req.Cubin == nil && len(req.HostChecks) == 0 {
+		reject("missing_candidate_evidence")
+	}
+	slices.Sort(r.RejectReasons)
+	r.RejectReasons = slices.Compact(r.RejectReasons)
+	r.Pass = len(r.RejectReasons) == 0
+	return r, ctx.Err()
+}
+
+func gateClause(err error, fallback string) string {
+	for _, clause := range contract.AllClauses() {
+		if strings.Contains(err.Error(), string(clause)+":") {
+			return string(clause)
+		}
+	}
+	return fallback
+}
+
+func checkGateCubin(req GateRequest) []string {
+	arch, err := sass.ReadTarget(bytes.NewReader(req.Cubin))
+	if err != nil {
+		return []string{"malformed_cubin"}
+	}
+	if arch.String() != req.TargetArch {
+		return []string{"cubin_arch_mismatch"}
+	}
+	f, err := elf.NewFile(bytes.NewReader(req.Cubin))
+	if err != nil {
+		return []string{"malformed_cubin"}
+	}
+	defer f.Close()
+	var reasons []string
+	if f.Section(".nv.host") == nil {
+		reasons = append(reasons, "missing_nv_host")
+	}
+	resources, err := sass.InspectCubin(req.Cubin)
+	if err != nil {
+		return append(reasons, "cubin_resources_unavailable")
+	}
+	var found bool
+	for _, resource := range resources {
+		if resource.Name != req.KernelName {
+			continue
+		}
+		found = true
+		threads := req.Threads
+		if req.Launch != nil {
+			block := req.Launch.Block
+			actual := block.Total()
+			if block.X > 1024 || block.Y > 1024 || block.Z > 1024 || actual > 1024 || actual == 0 || (threads != 0 && uint64(threads) != actual) {
+				reasons = append(reasons, "invalid_register_budget")
+				threads = 0
+			} else {
+				threads = int(actual)
+			}
+		}
+		reasons = append(reasons, checkGateRegisters(resource, threads, req.CTAsPerSM)...)
+	}
+	if !found {
+		return append(reasons, "missing_cubin_kernel")
+	}
+	dis, err := sass.DecodeCUBIN(req.Cubin)
+	if err != nil || dis.Function(req.KernelName) == nil {
+		return append(reasons, "cubin_instructions_unavailable")
+	}
+	return append(reasons, checkGateOpcodes(dis, req.TargetArch)...)
+}
+
+func checkGateOpcodes(dis *sass.Disassembly, arch string) []string {
+	var reasons []string
+	for _, fn := range dis.Functions {
+		for _, inst := range fn.Instructions {
+			op, _, _ := strings.Cut(strings.ToUpper(inst.Opcode), ".")
+			switch {
+			case op == "LDL" || op == "STL":
+				reasons = append(reasons, "local_spills")
+			case arch == string(sass.SM121a) && gateTCGen05(op):
+				reasons = append(reasons, "target_feature_tcgen05")
+			}
+		}
+	}
+	return reasons
+}
+
+func checkGateRegisters(resource sass.KernelResource, threads, ctas int) []string {
+	var reasons []string
+	switch {
+	case resource.RegisterAllocation != sass.RegisterAllocationPresent:
+		reasons = append(reasons, "register_allocation_unknown")
+	case threads < 1 || threads > 1024 || ctas < 1 || ctas > 32:
+		reasons = append(reasons, "invalid_register_budget")
+	default:
+		// Round to hardware register allocations of 256 registers per warp.
+		perWarp := (resource.Registers*32 + 255) / 256 * 256
+		if perWarp*((threads+31)/32) > 65536/ctas {
+			reasons = append(reasons, "register_overcommit")
+		}
+	}
+	if resource.StackFrameBytes > 0 {
+		reasons = append(reasons, "local_spills")
+	}
+	return reasons
+}
+
+func gateTCGen05(op string) bool {
+	return strings.HasPrefix(op, "TCGEN05") || strings.HasPrefix(op, "UTC")
+}
