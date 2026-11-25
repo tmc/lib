@@ -231,8 +231,18 @@ func unregisteredSettingsInputs(inputs []settingsInput) []string {
 			env[name] = true
 		}
 	}
+	// The standalone Qwen command has its own flag parser and does not
+	// populate the unified server's settings record. Keep its distinct
+	// option names inventoried at that command's path.
+	qwenFlags := map[string]bool{
+		"model-name": true, "parity": true, "addr": true, "max-tokens": true,
+		"max-batch": true, "max-seq": true, "device": true, "graph": true,
+	}
 	var missing []string
 	for _, in := range inputs {
+		if in.kind == "flag" && filepath.ToSlash(in.pos.Filename) == "cmd/qwen35-serve/main.go" && qwenFlags[in.name] {
+			continue
+		}
 		if in.kind == "env" && strings.HasPrefix(in.name, "LLAMA_SERVE_") {
 			missing = append(missing, fmt.Sprintf("%s: serving environment read %q must use the settings registry", in.pos, in.name))
 			continue
