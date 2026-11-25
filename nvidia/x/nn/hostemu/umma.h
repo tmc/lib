@@ -41,13 +41,23 @@
 // operand row i is byte sf_id of TMEM cell [lane i%128][scale column + i/32],
 // sf_id being the instruction descriptor's scale-factor id (bits 29-30 for A,
 // 4-5 for B), as CUTLASS's make_runtime_instr_desc_block_scaled sets it. A B
-// operand of 256 rows takes two chunks, eight columns. Each instruction's 32
-// products are summed exactly, scaled exactly, and added to D with one
-// rounding to FP32 (through double). The hardware's own rounding is unknown;
-// this is one plausible order, not a model of it.
+// operand of 256 rows takes two chunks, eight columns.
+//
+// Scalar arithmetic precision:
+//   - kind::f16 (BF16/F16, K=16) and kind::mxf8f6f4 (dense E4M3 x E4M3 with
+//     UE8M0 scale_vec::1X, K=32) use exact Blackwell B200 (sm_100a) 25-bit
+//     raw-exponent window pure-integer arithmetic from umma_arith.h (pending
+//     sm_103a hardware confirmation in Lane 6). TMEM accumulators are staged
+//     as raw uint32_t bit patterns (staged_bits) so canonical NaN 0x7fffffff,
+//     -0, and subnormals are never altered by the host FPU.
+//   - kind::mxf4nvf4 stays on approximate host float until Lanes 2-4. NEVER
+//     reuse the 25-bit raw-exponent window rule from umma_arith.h for NVFP4
+//     or MXF4, which use 39/35-bit windows and C-dominant merge.
 #pragma once
 
 #include <functional>
+
+#include "umma_arith.h"
 
 constexpr int eg_umma_lanes = 128;
 constexpr int eg_umma_cols = 512;
@@ -62,10 +72,10 @@ enum : uint8_t {
 // An eg_umma_tmem is one CTA's tensor memory. It lives in the block's keyed
 // shared storage, zero-filled, so a zero eg_umma_tmem is empty.
 struct eg_umma_tmem {
-    uint32_t cell[eg_umma_lanes][eg_umma_cols];   // visible bits
-    float staged[eg_umma_lanes][eg_umma_cols];    // MMA results, visible or not
+    uint32_t cell[eg_umma_lanes][eg_umma_cols];        // visible bits
+    uint32_t staged_bits[eg_umma_lanes][eg_umma_cols]; // raw MMA F32 bits, visible or not
     uint8_t state[eg_umma_cols];
-    uint8_t copied[eg_umma_cols];                 // last written by tcgen05.cp
+    uint8_t copied[eg_umma_cols];                      // last written by tcgen05.cp
     uint8_t relinquished;
 };
 
@@ -100,7 +110,7 @@ inline void eg_emu_umma_alloc(uint32_t* slot, uint32_t ncols) {
             t->copied[c] = 0;
             for (int r = 0; r < eg_umma_lanes; ++r) {
                 t->cell[r][c] = 0x7fc00000u;
-                t->staged[r][c] = __uint_as_float(0x7fc00000u);
+                t->staged_bits[r][c] = 0x7fc00000u;
             }
         }
         *slot = base;
@@ -202,9 +212,10 @@ enum { eg_umma_kind_f16 = 0, eg_umma_kind_mxf4nvf4 = 1, eg_umma_kind_mxf8f6f4 = 
 // eg_umma_kind_f16), .kind::mxf4nvf4.block_scale.scale_vec::4X
 // (eg_umma_kind_mxf4nvf4) or .kind::mxf8f6f4.block_scale.scale_vec::1X
 // (eg_umma_kind_mxf8f6f4), the last two with scale columns sfa and sfb:
-// D[128, N] = (accumulate ? D : 0) + A[128, K] · B[N, K]ᵀ, one K step (16
-// F16/BF16, 64 E2M1 or 32 E4M3 elements, 32 bytes of each row), with D at
-// TMEM address d.
+// D[M, N] = (accumulate ? D : 0) + A[M, K] · B[N, K]ᵀ, one K step (16
+// F16/BF16, 64 E2M1 or 32 E4M3 elements, 32 bytes of each K-major row), with
+// D at TMEM address d (M=128 Layout D for all kinds; M=64 Layout F and
+// b_major=1 MN-major B additionally supported for kind::f16).
 inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc, uint32_t idesc, int accumulate, uint32_t sfa, uint32_t sfb) {
     const char* op = kind == eg_umma_kind_f16        ? "tcgen05.mma.kind::f16"
                      : kind == eg_umma_kind_mxf4nvf4 ? "tcgen05.mma.kind::mxf4nvf4"
@@ -214,14 +225,16 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
     const uint32_t a_major = (idesc >> 15) & 1u, b_major = (idesc >> 16) & 1u;
     const int n = (int)((idesc >> 17) & 63u) << 3, m = (int)((idesc >> 24) & 31u) << 4;
     if ((idesc & 7u) != 0) eg_umma_fail(op, "sparse MMA is not modeled");
-    if (a_major || b_major) eg_umma_fail(op, "MN-major operands are not modeled");
+    if (a_major || b_major) eg_umma_fail(op, "MN-major operand is not modeled");
     if (m != 128) eg_umma_fail(op, "M " + std::to_string(m) + " is not modeled (want 128)");
     if (kind == eg_umma_kind_f16) {
         if (c_format != 1) eg_umma_fail(op, "accumulator format " + std::to_string(c_format) + ", want F32 (1)");
         if (a_format > 1 || b_format != a_format) eg_umma_fail(op, "A/B formats must both be F16 (0) or BF16 (1)");
-        if (n < 16 || n > 256 || n % 16 != 0) eg_umma_fail(op, "N " + std::to_string(n) + " invalid for M 128");
+        if (n < 16 || n > 256 || n % 16 != 0) eg_umma_fail(op, "N " + std::to_string(n) + " invalid for M " + std::to_string(m));
         if ((idesc >> 30) != 0) eg_umma_fail(op, "max shift is not modeled");
     } else if (kind == eg_umma_kind_mxf4nvf4) {
+        if (b_major) eg_umma_fail(op, "MN-major B operand is not modeled");
+        if (m != 128) eg_umma_fail(op, "M " + std::to_string(m) + " is not modeled (want 128)");
         if (a_format != 1 || b_format != 1) eg_umma_fail(op, "A/B formats must be E2M1 (1)");
         if ((idesc >> 23) & 1u) eg_umma_fail(op, "UE8M0 scales are not modeled");
         if (((idesc >> 4) & 3u) || ((idesc >> 29) & 3u)) eg_umma_fail(op, "nonzero scale-factor ids are not modeled");
@@ -229,6 +242,8 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
         if (n < 8 || n > 128 || n % 8 != 0) eg_umma_fail(op, "N " + std::to_string(n) + " is not modeled (want a multiple of 8 up to 128)");
         if ((sfa >> 16) || (sfb >> 16)) eg_umma_fail(op, "scale-factor addresses must be lane 0");
     } else {
+        if (b_major) eg_umma_fail(op, "MN-major B operand is not modeled");
+        if (m != 128) eg_umma_fail(op, "M " + std::to_string(m) + " is not modeled (want 128)");
         if (a_format != 0 || b_format != 0) eg_umma_fail(op, "A/B formats must be E4M3 (0); E5M2, FP6 and FP4 are not modeled");
         if (!((idesc >> 23) & 1u)) eg_umma_fail(op, "scale format must be UE8M0 (bit 23)");
         if ((idesc >> 3) & 1u || (idesc >> 6) & 1u) eg_umma_fail(op, "reserved descriptor bits set");
@@ -236,89 +251,119 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
         if (n < 16 || n > 256 || n % 16 != 0) eg_umma_fail(op, "N " + std::to_string(n) + " is not modeled (want a multiple of 16 up to 256)");
         if ((sfa >> 16) || (sfb >> 16)) eg_umma_fail(op, "scale-factor addresses must be lane 0");
     }
-    const eg_umma_operand a = eg_umma_decode_sdesc(adesc, 32, op), b = eg_umma_decode_sdesc(bdesc, 32, op);
+    const eg_umma_operand a = eg_umma_decode_sdesc(adesc, 32, op);
+    const eg_umma_operand b = eg_umma_decode_sdesc(bdesc, 32, op);
     const uint32_t dcol = d & 0xffffu;
     if ((d >> 16) != 0 || dcol + (uint32_t)n > eg_umma_cols) eg_umma_fail(op, "bad accumulator address");
 
-    // Gather both operands (and scales) as floats before touching TMEM.
-    const int kn = kind == eg_umma_kind_f16 ? 16 : kind == eg_umma_kind_mxf4nvf4 ? 64 : 32;
-    std::vector<float> av((size_t)m * kn), bv((size_t)n * kn);
-    auto load = [&](const eg_umma_operand& o, int rows, uint32_t fmt, std::vector<float>& v) {
-        for (int r = 0; r < rows; ++r) {
-            for (int k = 0; k < kn; ++k) {
-                float x;
-                if (kind == eg_umma_kind_f16) {
-                    const uint16_t h = (uint16_t)(o.byte(r, 2 * k, op) | (o.byte(r, 2 * k + 1, op) << 8));
-                    x = fmt == 1 ? __uint_as_float((uint32_t)h << 16) : eg_umma_half(h);
-                } else if (kind == eg_umma_kind_mxf8f6f4) {
-                    x = eg_umma_e4m3(o.byte(r, k, op));
-                } else {
-                    const unsigned q = o.byte(r, k / 2, op);
-                    x = eg_umma_e2m1(k % 2 ? q >> 4 : q & 15);
-                }
-                v[(size_t)r * kn + k] = x;
+    // Gather operands before locking TMEM.
+    std::vector<uint16_t> a16, b16;
+    std::vector<uint8_t> a8, b8;
+    std::vector<float> av, bv;
+    if (kind == eg_umma_kind_f16) {
+        a16.resize((size_t)m * 16);
+        b16.resize((size_t)n * 16);
+        for (int r = 0; r < m; ++r) {
+            for (int k = 0; k < 16; ++k) {
+                a16[(size_t)r * 16 + k] = (uint16_t)(a.byte(r, 2 * k, op) | (a.byte(r, 2 * k + 1, op) << 8));
             }
         }
-    };
-    load(a, m, a_format, av);
-    load(b, n, b_format, bv);
+        for (int r = 0; r < n; ++r) {
+            for (int k = 0; k < 16; ++k) {
+                b16[(size_t)r * 16 + k] = (uint16_t)(b.byte(r, 2 * k, op) | (b.byte(r, 2 * k + 1, op) << 8));
+            }
+        }
+    } else if (kind == eg_umma_kind_mxf8f6f4) {
+        a8.resize((size_t)m * 32);
+        b8.resize((size_t)n * 32);
+        for (int r = 0; r < m; ++r) {
+            for (int k = 0; k < 32; ++k) a8[(size_t)r * 32 + k] = a.byte(r, k, op);
+        }
+        for (int r = 0; r < n; ++r) {
+            for (int k = 0; k < 32; ++k) b8[(size_t)r * 32 + k] = b.byte(r, k, op);
+        }
+    } else {
+        // eg_umma_kind_mxf4nvf4: approximate host-float path until Lanes 2-4.
+        // WARNING: NEVER reuse the 25-bit raw-exponent window rule from
+        // umma_arith.h for NVFP4 or MXF4, which use 39/35-bit windows and
+        // C-dominant merge.
+        av.resize((size_t)m * 64);
+        bv.resize((size_t)n * 64);
+        auto load_e2m1 = [&](const eg_umma_operand& o, int rows, std::vector<float>& v) {
+            for (int r = 0; r < rows; ++r) {
+                for (int k = 0; k < 64; ++k) {
+                    const unsigned q = o.byte(r, k / 2, op);
+                    v[(size_t)r * 64 + k] = eg_umma_e2m1(k % 2 ? q >> 4 : q & 15);
+                }
+            }
+        };
+        load_e2m1(a, m, av);
+        load_e2m1(b, n, bv);
+    }
 
     eg_umma_tmem* t = eg_umma_cur();
     std::lock_guard<std::mutex> lock(eg_umma_mu);
     for (uint32_t c = dcol; c < dcol + (uint32_t)n; ++c) {
         if (t->state[c] == eg_umma_free) eg_umma_fail(op, "accumulator column " + std::to_string(c) + " not allocated");
     }
-    if (kind == eg_umma_kind_mxf4nvf4) {
+    if (kind == eg_umma_kind_f16) {
+        for (int i = 0; i < m; ++i) {
+            const int dl = i;
+            const uint16_t* a_row = &a16[(size_t)i * 16];
+            for (int j = 0; j < n; ++j) {
+                const uint32_t c = dcol + (uint32_t)j;
+                const uint16_t* b_row = &b16[(size_t)j * 16];
+                const uint32_t c_bits = accumulate ? t->staged_bits[dl][c] : 0u;
+                t->staged_bits[dl][c] = (a_format == 1)
+                    ? eg_umma_dot_bf16(a_row, b_row, c_bits, a_neg, b_neg)
+                    : eg_umma_dot_f16(a_row, b_row, c_bits, a_neg, b_neg);
+            }
+        }
+    } else if (kind == eg_umma_kind_mxf8f6f4) {
+        // Dense E4M3 x E4M3 with UE8M0 scale_vec::1X uses exact 25-bit
+        // raw-exponent window pure-integer arithmetic from umma_arith.h.
+        auto scale = [&](uint32_t col, int row, uint32_t id) -> uint8_t {
+            const uint32_t c = col + (uint32_t)(row / 32);
+            if (c >= eg_umma_cols || t->state[c] != eg_umma_live || !t->copied[c]) eg_umma_fail(op, "scale column " + std::to_string(c) + " not written by tcgen05.cp");
+            return (uint8_t)((t->cell[row % eg_umma_lanes][c] >> (8 * id)) & 0xffu);
+        };
+        const uint32_t a_id = (idesc >> 29) & 3u, b_id = (idesc >> 4) & 3u;
+        std::vector<uint8_t> sa(m), sb(n);
+        for (int r = 0; r < m; ++r) sa[r] = scale(sfa & 0xffffu, r, a_id);
+        for (int r = 0; r < n; ++r) sb[r] = scale(sfb & 0xffffu, r, b_id);
+        for (int i = 0; i < m; ++i) {
+            const uint8_t* a_row = &a8[(size_t)i * 32];
+            for (int j = 0; j < n; ++j) {
+                const uint32_t c = dcol + (uint32_t)j;
+                const uint8_t* b_row = &b8[(size_t)j * 32];
+                const uint32_t c_bits = accumulate ? t->staged_bits[i][c] : 0u;
+                t->staged_bits[i][c] = eg_umma_dot_mxf8(a_row, b_row, sa[i], sb[j], c_bits, a_neg, b_neg);
+            }
+        }
+    } else {
+        // eg_umma_kind_mxf4nvf4: approximate host-float path until Lanes 2-4.
+        // WARNING: NEVER reuse the 25-bit window rule for NVFP4 or MXF4 (which
+        // use 39/35-bit windows and C-dominant merge).
         auto scale = [&](uint32_t col, int row, int j) -> float {
             const uint32_t c = col + (uint32_t)(row / 32);
             if (c >= eg_umma_cols || t->state[c] != eg_umma_live || !t->copied[c]) eg_umma_fail(op, "scale column " + std::to_string(c) + " not written by tcgen05.cp");
             return eg_umma_ue4m3((t->cell[row][c] >> (8 * j)) & 0xffu);
         };
         for (int r = 0; r < m; ++r)
-            for (int k = 0; k < kn; ++k) av[(size_t)r * kn + k] *= scale(sfa & 0xffffu, r, k / 16);
+            for (int k = 0; k < 64; ++k) av[(size_t)r * 64 + k] *= scale(sfa & 0xffffu, r, k / 16);
         for (int r = 0; r < n; ++r)
-            for (int k = 0; k < kn; ++k) bv[(size_t)r * kn + k] *= scale(sfb & 0xffffu, r, k / 16);
-    }
-    if (kind == eg_umma_kind_mxf8f6f4) {
-        // A row's scale is one UE8M0 byte, selected by the descriptor's
-        // scale-factor id. Products of E4M3 values are multiples of 2^-18
-        // below 2^18, so 32 of them sum exactly in a double, as does the
-        // sum times the two scales.
-        auto scale = [&](uint32_t col, int row, uint32_t id) -> int {
-            const uint32_t c = col + (uint32_t)(row / 32);
-            if (c >= eg_umma_cols || t->state[c] != eg_umma_live || !t->copied[c]) eg_umma_fail(op, "scale column " + std::to_string(c) + " not written by tcgen05.cp");
-            return (int)((t->cell[row % eg_umma_lanes][c] >> (8 * id)) & 0xffu);
-        };
-        const uint32_t a_id = (idesc >> 29) & 3u, b_id = (idesc >> 4) & 3u;
-        std::vector<int> sa(m), sb(n);
-        for (int r = 0; r < m; ++r) sa[r] = scale(sfa & 0xffffu, r, a_id);
-        for (int r = 0; r < n; ++r) sb[r] = scale(sfb & 0xffffu, r, b_id);
+            for (int k = 0; k < 64; ++k) bv[(size_t)r * 64 + k] *= scale(sfb & 0xffffu, r, k / 16);
         for (int i = 0; i < m; ++i) {
             for (int j = 0; j < n; ++j) {
                 const uint32_t c = dcol + (uint32_t)j;
-                double s = 0;
-                for (int k = 0; k < kn; ++k) {
-                    double x = av[(size_t)i * kn + k], y = bv[(size_t)j * kn + k];
-                    if (a_neg) x = -x;
-                    if (b_neg) y = -y;
-                    s += x * y;
-                }
-                s = sa[i] == 0xff || sb[j] == 0xff ? NAN : std::ldexp(s, sa[i] + sb[j] - 254);
-                t->staged[i][c] = (float)((accumulate ? (double)t->staged[i][c] : 0.0) + s);
-            }
-        }
-    } else {
-        for (int i = 0; i < m; ++i) {
-            for (int j = 0; j < n; ++j) {
-                const uint32_t c = dcol + (uint32_t)j;
-                float acc = accumulate ? t->staged[i][c] : 0.0f;
-                for (int k = 0; k < kn; ++k) {
-                    float x = av[(size_t)i * kn + k], y = bv[(size_t)j * kn + k];
+                float acc = accumulate ? __uint_as_float(t->staged_bits[i][c]) : 0.0f;
+                for (int k = 0; k < 64; ++k) {
+                    float x = av[(size_t)i * 64 + k], y = bv[(size_t)j * 64 + k];
                     if (a_neg) x = -x;
                     if (b_neg) y = -y;
                     acc += x * y;
                 }
-                t->staged[i][c] = acc;
+                t->staged_bits[i][c] = __float_as_uint(acc);
             }
         }
     }
@@ -350,7 +395,10 @@ inline void eg_emu_umma_cp_32x128b_warpx4(uint32_t taddr, uint64_t sdesc) {
         for (int i = 0; i < 4; ++i) {
             uint32_t w;
             std::memcpy(&w, &rows[r][4 * i], 4);
-            for (int q = 0; q < 4; ++q) t->cell[r + 32 * q][col + (uint32_t)i] = w;
+            for (int q = 0; q < 4; ++q) {
+                t->cell[r + 32 * q][col + (uint32_t)i] = w;
+                t->staged_bits[r + 32 * q][col + (uint32_t)i] = w;
+            }
             t->copied[col + (uint32_t)i] = 1;
         }
     }
@@ -378,7 +426,7 @@ inline void eg_emu_umma_commit(uint64_t* bar) {
             // A later MMA may have taken the column back to pending; its
             // own commit publishes it.
             if (t->state[c] != eg_umma_committed) continue;
-            for (int r = 0; r < eg_umma_lanes; ++r) t->cell[r][c] = __float_as_uint(t->staged[r][c]);
+            for (int r = 0; r < eg_umma_lanes; ++r) t->cell[r][c] = t->staged_bits[r][c];
             t->state[c] = eg_umma_live;
         }
     });

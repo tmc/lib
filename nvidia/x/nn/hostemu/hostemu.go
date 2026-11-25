@@ -17,10 +17,11 @@ const (
 	Header     = "cudahostemu.h" // the emulator
 	SGLangMock = "sgl_mock.h"    // SGLang and tvm-ffi host mock; includes Header
 	UMMA       = "umma.h"        // tcgen05 descriptor-level MMA and TMEM; include after Header
+	UMMAArith  = "umma_arith.h"  // pure-integer tcgen05 UMMA scalar reference arithmetic; included by UMMA
 	MBarSem    = "mbarsem.h"     // mbarrier ordering qualifiers; Run includes it after Header
 )
 
-//go:embed cudahostemu.h sgl_mock.h umma.h mbarsem.h
+//go:embed cudahostemu.h sgl_mock.h umma.h umma_arith.h mbarsem.h
 var headers embed.FS
 
 // Source returns the text of the named header.
@@ -30,7 +31,7 @@ func Source(name string) ([]byte, error) {
 
 // WriteHeaders writes every header into dir, which must exist.
 func WriteHeaders(dir string) error {
-	for _, name := range []string{Header, SGLangMock, UMMA, MBarSem} {
+	for _, name := range []string{Header, SGLangMock, UMMA, UMMAArith, MBarSem} {
 		b, err := headers.ReadFile(name)
 		if err != nil {
 			return err

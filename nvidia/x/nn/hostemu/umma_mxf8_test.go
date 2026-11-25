@@ -2,11 +2,13 @@ package hostemu
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
-	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/tile/tcgen05/mmaarith"
 )
 
 // ummaMXF8Kernel issues two tcgen05.mma.kind::mxf8f6f4 K steps through
@@ -19,7 +21,7 @@ const ummaMXF8Kernel = `
 #include "umma.h"
 
 __global__ void mxf8_probe(const uint8_t* a, const uint8_t* b, const uint8_t* sfa, const uint8_t* sfb,
-                           uint32_t idesc, int n, int copy_sfb, float* out) {
+                           uint32_t idesc, int n, int copy_sfb, uint32_t* out) {
     unsigned char* smem = eg_emu_dynamic_smem();
     unsigned char* sa = smem;               // 128 rows x 64 bytes
     unsigned char* sb = smem + 8192;        // n rows x 64 bytes
@@ -61,7 +63,7 @@ __global__ void mxf8_probe(const uint8_t* a, const uint8_t* b, const uint8_t* sf
     for (int c = 0; c < n; c += 16) {
         uint32_t r[16];
         eg_emu_umma_ld(r, (uint32_t)(32 * warp) << 16 | (tm + (uint32_t)c), 16);
-        for (int j = 0; j < 16; ++j) out[(32 * warp + eg_emu_lane) * n + c + j] = __uint_as_float(r[j]);
+        for (int j = 0; j < 16; ++j) out[(32 * warp + eg_emu_lane) * n + c + j] = r[j];
     }
     __syncthreads();
     if (tid == 0) eg_emu_umma_dealloc(tm, 512);
@@ -143,7 +145,7 @@ func TestUMMAMXF8F6F4(t *testing.T) {
 					{Name: "b", CType: "uint8_t", Data: b},
 					{Name: "sfa", CType: "uint8_t", Data: sfa},
 					{Name: "sfb", CType: "uint8_t", Data: sfb},
-					{Name: "out", CType: "float", Data: Poison(4 * 128 * max(n, 16))},
+					{Name: "out", CType: "uint32_t", Data: Poison(4 * 128 * max(n, 16))},
 				},
 			})
 			if tt.wantFail != "" {
@@ -155,26 +157,28 @@ func TestUMMAMXF8F6F4(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := unpackF32Slice(res["out"])
-			sign := 1.0
-			if tt.idesc>>13&1 != 0 {
-				sign = -1
-			}
-			// The model: each K step's products summed exactly, scaled,
-			// and added to D with one rounding.
+			outBytes := res["out"]
+			negA := tt.idesc>>13&1 != 0
+			// Bit-exact verification against the Go reference mmaarith.MXF8Dot
+			// (Blackwell B200 25-bit raw-exponent window + RZ) across both K steps.
 			for m := range 128 {
 				for j := range n {
-					var acc float32
+					var acc uint32
 					for s := range 2 {
-						var sum float64
-						for k := 32 * s; k < 32*s+32; k++ {
-							sum += sign * float64(e4m3BitsToF32(a[m*64+k])) * float64(e4m3BitsToF32(b[j*64+k]))
+						var aStep, bStep [32]byte
+						copy(aStep[:], a[m*64+32*s:m*64+32*s+32])
+						copy(bStep[:], b[j*64+32*s:j*64+32*s+32])
+						if negA {
+							for k := range aStep {
+								aStep[k] ^= 0x80
+							}
 						}
-						sum = math.Ldexp(sum, int(sa[m][s])+int(sb[j][s])-254)
-						acc = float32(float64(acc) + sum)
+						acc = mmaarith.MXF8Dot(&aStep, &bStep, sa[m][s], sb[j][s], acc)
 					}
-					if g := got[m*n+j]; math.Float32bits(g) != math.Float32bits(acc) {
-						t.Fatalf("D[%d][%d] = %v, want %v", m, j, g, acc)
+					off := 4 * (m*n + j)
+					gotBits := binary.LittleEndian.Uint32(outBytes[off : off+4])
+					if gotBits != acc {
+						t.Fatalf("D[%d][%d] = 0x%08x, want 0x%08x", m, j, gotBits, acc)
 					}
 				}
 			}
