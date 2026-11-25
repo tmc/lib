@@ -36,6 +36,15 @@ type Options struct {
 	// parsed from a TSV file (<pattern>\t<family>). Rules are evaluated in file
 	// order before built-in kernel family classifiers.
 	FamilyMap *FamilyMap
+
+	// CalibrationLedger is an optional path to a user JSONL calibration ledger
+	// merged on top of the embedded seed ledger. When empty, the embedded seed
+	// ledger is used unless DisableCalibration is true.
+	CalibrationLedger string
+
+	// DisableCalibration disables calibration ledger attachment and ranking
+	// down-ranking (useful for invariance controls and A/B comparisons).
+	DisableCalibration bool
 }
 
 // AnalyzeWithOptions runs [Analyze] with optional code-size threshold,
@@ -67,9 +76,19 @@ func AnalyzeWithOptions(cap *obsprofcore.Capture, opts Options) (*Report, error)
 		}
 		deviceOverride = &p
 	}
+	var ledger *CalibrationLedger
+	if !opts.DisableCalibration {
+		var err error
+		ledger, err = LoadCalibrationLedger(opts.CalibrationLedger)
+		if err != nil {
+			return nil, fmt.Errorf("analyze: %w", err)
+		}
+	}
 	ptx := readPTX(cap)
 	ptx.deviceOverride = deviceOverride
 	ptx.familyMap = opts.FamilyMap
+	ptx.calibrationLedger = ledger
+	ptx.calibrationDisabled = opts.DisableCalibration
 	report, err := analyzeWithCodeSizeAndFilter(cap, opts.Evidence, ptx, opts.MaxTextBytes, opts.KernelFilter)
 	if err != nil {
 		return nil, err

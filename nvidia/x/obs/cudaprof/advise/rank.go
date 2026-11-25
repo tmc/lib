@@ -24,6 +24,10 @@ func finalizeAndRankFindings(report *Report, kernelTimes map[string]int64, total
 }
 
 func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]int64, totalTime int64, hasTiming bool) {
+	finalizeAndRankFindingsWithCalibration(report, kernelTimes, totalTime, hasTiming, nil, "")
+}
+
+func finalizeAndRankFindingsWithCalibration(report *Report, kernelTimes map[string]int64, totalTime int64, hasTiming bool, ledger *CalibrationLedger, targetArch string) {
 	if report == nil || len(report.Items) == 0 {
 		return
 	}
@@ -93,8 +97,12 @@ func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]in
 		item.Severity = SeverityContext
 	}
 
+	populatePredictedGains(report.Items)
+	attachCalibration(report, ledger, targetArch)
 	rankItems(report.Items)
 	report.Items = groupRules(report.Items)
+	populatePredictedGains(report.Items)
+	attachCalibration(report, ledger, targetArch)
 	rankItems(report.Items)
 }
 
@@ -149,14 +157,14 @@ func rankItems(items []Item) {
 		if a.Severity != b.Severity {
 			return severityRank(a.Severity) < severityRank(b.Severity)
 		}
-		if pa, pb := itemPriority(a), itemPriority(b); pa != pb {
+		if pa, pb := effectiveItemPriority(a), effectiveItemPriority(b); pa != pb {
 			return pa < pb
 		}
-		if ra, rb := max(a.DeviceTimeNanos, a.HostTimeNanos), max(b.DeviceTimeNanos, b.HostTimeNanos); ra != rb {
+		if ra, rb := float64(max(a.DeviceTimeNanos, a.HostTimeNanos))*itemDamping(a), float64(max(b.DeviceTimeNanos, b.HostTimeNanos))*itemDamping(b); ra != rb {
 			return ra > rb
 		}
-		if a.ShareOfProfile != b.ShareOfProfile {
-			return a.ShareOfProfile > b.ShareOfProfile
+		if sa, sb := a.ShareOfProfile*itemDamping(a), b.ShareOfProfile*itemDamping(b); sa != sb {
+			return sa > sb
 		}
 		if a.Category != b.Category {
 			return a.Category < b.Category

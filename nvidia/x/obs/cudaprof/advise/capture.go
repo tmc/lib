@@ -19,10 +19,12 @@ import (
 )
 
 type parsedPTX struct {
-	module         *isa_ptx.Module
-	file           string
-	deviceOverride *devicetable.Profile
-	familyMap      *FamilyMap
+	module              *isa_ptx.Module
+	file                string
+	deviceOverride      *devicetable.Profile
+	familyMap           *FamilyMap
+	calibrationLedger   *CalibrationLedger
+	calibrationDisabled bool
 }
 
 func readPTX(cap *obsprofcore.Capture) parsedPTX {

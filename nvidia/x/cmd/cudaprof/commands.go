@@ -94,7 +94,8 @@ To check where clock and global timer reads sit relative to the work they bracke
   cudaprof timers [-json] [-iket] capture.pprof|module.cubin|listing.sass...
 
 To view automated kernel optimization advice:
-  cudaprof advise [-e] [-limit N] capture.pprof
+  cudaprof advise [-e] [-limit N] [-calibration-ledger FILE] [-no-calibration] capture.pprof
+  cudaprof calibrate record|report [flags]
   cudaprof fuse-plan [-window NAME|START:END] [-rank NAME] [-rank-pattern RE] [-top N] [-json] capture.pprof
   cudaprof inspect --advise capture.pprof
 
@@ -363,6 +364,7 @@ func commands() []command {
 		{name: "view", aliases: []string{"web"}, run: runViewCommand},
 		{name: "coverage", usage: coverageUsage, run: func(args []string) error { return runCoverageCommand(args[1:], os.Stdout) }},
 		{name: "advise", usage: adviseUsage, run: func(args []string) error { return runAdviseCommand(args[1:]) }},
+		{name: "calibrate", usage: calibrateUsage, run: func(args []string) error { return runCalibrateCommand(args[1:], os.Stdout) }},
 		{name: "fuse-plan", usage: fusePlanUsage, run: func(args []string) error { return runFusePlanCommand(args[1:], os.Stdout) }},
 		{name: "advise-counters", usage: adviseCountersUsage, run: func(args []string) error { return runAdviseCountersCommand(args[1:], os.Stdin, os.Stdout) }},
 		{name: "gaps", run: func(args []string) error { return runGapsCommand(args[1:]) }},

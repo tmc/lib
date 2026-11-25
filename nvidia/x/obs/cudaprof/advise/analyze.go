@@ -556,7 +556,14 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	report.CompileOnly = cap.Profile == nil || len(cap.Profile.Sample) == 0
 	report.NoProfileSamples = report.CompileOnly
 	report.SampleOnly = !hasTiming && !report.CompileOnly
-	finalizeAndRankFindingsWithTiming(report, kernelTimes, totalTime, hasTiming)
+	var ledger *CalibrationLedger
+	if !ptx.calibrationDisabled {
+		ledger = ptx.calibrationLedger
+		if ledger == nil {
+			ledger = DefaultCalibrationLedger()
+		}
+	}
+	finalizeAndRankFindingsWithCalibration(report, kernelTimes, totalTime, hasTiming, ledger, archFromParsedPTX(cap, ptx))
 	classifyProfileShares(cap, report, source)
 	for _, item := range report.Items {
 		if item.EvidenceLevel == EvidenceSuspected || item.EvidenceLevel == EvidenceUnmeasured {

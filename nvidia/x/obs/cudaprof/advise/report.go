@@ -178,8 +178,10 @@ type Item struct {
 	// spent inside API calls, which no kernel profile holds. It is kept apart
 	// from DeviceTimeNanos so neither is read as the other, and the ranking
 	// orders a finding by the larger of the two.
-	HostTimeNanos  int64   `json:"host_time_nanos,omitempty"`
-	ShareOfProfile float64 `json:"share_of_profile,omitempty"`
+	HostTimeNanos    int64            `json:"host_time_nanos,omitempty"`
+	ShareOfProfile   float64          `json:"share_of_profile,omitempty"`
+	PredictedGainPct float64          `json:"predicted_gain_pct,omitempty"`
+	Calibration      *RuleCalibration `json:"calibration,omitempty"`
 
 	// Patterns are the findings in one kernel's code that a CategoryKernel
 	// item holds. They carry no time of their own: the kernel's time is the
@@ -303,6 +305,10 @@ type Report struct {
 	// ModuleCode records the capture's effective module code budget/filter and
 	// exact counts/bytes of stored vs skipped modules, when present in status.
 	ModuleCode *capturefiles.ModuleCodeAccounting `json:"module_code,omitempty"`
+
+	// RuleCalibration summarizes historical verdict accuracy for rules present
+	// in this report, keyed by rule_id.
+	RuleCalibration map[string]RuleCalibration `json:"rule_calibration,omitempty"`
 }
 
 // sampleOnlyCaveat names what PC sampling cannot see. Activity tracing is the

@@ -39,8 +39,10 @@ func runAdviseCommand(rawArgs []string) error {
 			return fmt.Errorf("advise: %w", err)
 		}
 		report, err := advise.AnalyzeWithOptions(cap, advise.Options{
-			DeviceOverride: opts.device,
-			FamilyMap:      opts.familyMap,
+			DeviceOverride:     opts.device,
+			FamilyMap:          opts.familyMap,
+			CalibrationLedger:  opts.calibrationLedger,
+			DisableCalibration: opts.noCalibration,
 		})
 		if err != nil {
 			return fmt.Errorf("analyze code: %w", err)
@@ -86,9 +88,11 @@ func runAdviseCommand(rawArgs []string) error {
 	}
 
 	report, err := advise.AnalyzeWithOptions(cap, advise.Options{
-		MaxTextBytes:   opts.codeSizeBytes,
-		DeviceOverride: opts.device,
-		FamilyMap:      opts.familyMap,
+		MaxTextBytes:       opts.codeSizeBytes,
+		DeviceOverride:     opts.device,
+		FamilyMap:          opts.familyMap,
+		CalibrationLedger:  opts.calibrationLedger,
+		DisableCalibration: opts.noCalibration,
 	})
 	if err != nil {
 		return fmt.Errorf("analyze capture: %w", err)
@@ -257,7 +261,7 @@ func printAdvice(report *advise.Report, opts adviseOptions) error {
 	return nil
 }
 
-const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-device PRODUCT] [-target sm_103a|gb300] [-family-map families.tsv] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] [-ep-distribution FILE] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] [-ep-distribution FILE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-device PRODUCT] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
+const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-device PRODUCT] [-target sm_103a|gb300] [-family-map families.tsv] [-calibration-ledger FILE] [-no-calibration] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] [-ep-distribution FILE] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] [-ep-distribution FILE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-device PRODUCT] [-calibration-ledger FILE] [-no-calibration] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
 
 type adviseOptions struct {
 	codeSizeBytes uint64
@@ -285,11 +289,13 @@ type adviseOptions struct {
 
 	// base, ops and phase select a comparison against a base capture, as
 	// compare's arguments of the same names do.
-	base          string
-	ops           string
-	familyMapPath string
-	familyMap     *advise.FamilyMap
-	phase         int
+	base              string
+	ops               string
+	familyMapPath     string
+	familyMap         *advise.FamilyMap
+	calibrationLedger string
+	noCalibration     bool
+	phase             int
 	window windowFlags
 	warmup *gapOptions
 
@@ -361,6 +367,13 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 			if err == nil && strings.TrimSpace(opts.familyMapPath) == "" {
 				err = errors.New("empty -family-map path")
 			}
+		case name == "calibration-ledger":
+			opts.calibrationLedger, err = value()
+			if err == nil && strings.TrimSpace(opts.calibrationLedger) == "" {
+				err = errors.New("empty -calibration-ledger path")
+			}
+		case !hasVal && name == "no-calibration":
+			opts.noCalibration = true
 		case name == "phase":
 			opts.phase, err = intValue()
 			if err == nil && opts.phase < 0 {
