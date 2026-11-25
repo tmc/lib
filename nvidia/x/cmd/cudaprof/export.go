@@ -42,6 +42,8 @@ import (
 // not be merged with a host trace taken from another clock.
 
 type exportOptions struct {
+	format               string
+	servingEventsPath    string
 	detail               string
 	outputBytes          int64
 	memoryBytes          int64
@@ -96,6 +98,9 @@ func runExport(ctx context.Context, args []string) error {
 			return nil
 		}
 		return err
+	}
+	if opts.format == "gpuvis" {
+		return runGPUVisExport(ctx, opts)
 	}
 	if opts.openPerfetto && isPerfettoTracePath(opts.capturePath) {
 		return servePerfettoTrace(ctx, perfettoServeOptions{
@@ -300,6 +305,7 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 		return exportOptions{}, err
 	}
 	opts := exportOptions{
+		format:               "perfetto",
 		limits:               limits,
 		summaryDomain:        "driver",
 		outputBytes:          defaultExportBytes,
@@ -319,6 +325,16 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 			arg += "=" + args[i]
 		}
 		switch {
+		case (arg == "-format" || arg == "--format") && i+1 < len(args):
+			i++
+			opts.format = args[i]
+		case strings.HasPrefix(arg, "-format="), strings.HasPrefix(arg, "--format="):
+			opts.format = arg[strings.Index(arg, "=")+1:]
+		case (arg == "-serving-events" || arg == "--serving-events") && i+1 < len(args):
+			i++
+			opts.servingEventsPath = args[i]
+		case strings.HasPrefix(arg, "-serving-events="), strings.HasPrefix(arg, "--serving-events="):
+			opts.servingEventsPath = arg[strings.Index(arg, "=")+1:]
 		case arg == "-detail" && i+1 < len(args):
 			i++
 			opts.detail = args[i]
@@ -510,13 +526,28 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 			return exportOptions{}, err
 		}
 	}
+	if opts.format == "" {
+		opts.format = "perfetto"
+	}
+	if opts.format != "perfetto" && opts.format != "gpuvis" {
+		return exportOptions{}, fmt.Errorf("invalid export format %q (expected perfetto or gpuvis)", opts.format)
+	}
+	if opts.servingEventsPath != "" && opts.format != "gpuvis" {
+		return exportOptions{}, errors.New("-serving-events requires -format gpuvis")
+	}
+	if opts.openPerfetto && opts.format == "gpuvis" {
+		return exportOptions{}, errors.New("-open is only supported with -format perfetto")
+	}
 	if opts.capturePath == "" {
-		return exportOptions{}, errors.New("usage: cudaprof export [-o out.pftrace] [-open] [--max-records=N] [--journal-bytes=N] capture.pprof")
+		return exportOptions{}, errors.New("usage: cudaprof export [-format perfetto|gpuvis] [-serving-events events.jsonl] [-o out] [-open] [--max-records=N] [--journal-bytes=N] capture.pprof")
 	}
 	if opts.outPath == "" {
-		if opts.openPerfetto && isPerfettoTracePath(opts.capturePath) {
+		switch {
+		case opts.format == "gpuvis":
+			opts.outPath = strings.TrimSuffix(opts.capturePath, ".pprof") + ".gpuvis.jsonl"
+		case opts.openPerfetto && isPerfettoTracePath(opts.capturePath):
 			opts.outPath = opts.capturePath
-		} else {
+		default:
 			opts.outPath = strings.TrimSuffix(opts.capturePath, ".pprof") + ".pftrace"
 		}
 	}
@@ -544,6 +575,8 @@ synchronization packet is emitted, so this trace must not be merged with a
 host trace taken from another clock.
 
 Options:
+  -format perfetto|gpuvis  output format: Perfetto trace (default) or gpuvis serving-observe NDJSON
+  -serving-events <path>   with -format gpuvis, merge an inference-observe NDJSON event stream
   -detail raw|compact|token|operation  summary detail (default raw)
   -max-tracks=N      combined track bound (default 100000)
   -max-summary-references=N  combined source reference bound (default 2000000)
