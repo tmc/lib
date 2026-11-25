@@ -534,9 +534,9 @@ func TestViewRefused(t *testing.T) {
 		{"memory_scope", 2, false, func(m *Module) {
 			op(m, 3).Attributes = "{memory_ordering_semantics = weak, memory_scope = device}"
 		}, `memory scope "device" of a weak view access`},
-		{"optimization_hints", 2, false, func(m *Module) {
-			op(m, 4).Attributes = "{memory_ordering_semantics = weak, optimization_hints = <{}>}"
-		}, "attribute representation optimization_hints"},
+		{"bad optimization_hints", 2, false, func(m *Module) {
+			op(m, 4).Attributes = "{memory_ordering_semantics = weak, optimization_hints = bad}"
+		}, "optimization_hints"},
 		{"relaxed load", 2, false, func(m *Module) { op(m, 3).Attributes = "{memory_ordering_semantics = relaxed}" }, `memory ordering "relaxed"`},
 		{"release store", 2, false, func(m *Module) { op(m, 4).Attributes = "{memory_ordering_semantics = release}" }, `memory ordering "release"`},
 		{"missing ordering", 2, false, func(m *Module) { op(m, 3).Attributes = "" }, `missing required attribute "memory_ordering_semantics"`},
@@ -1238,4 +1238,80 @@ func TestASTBytecodeInt8NotCapturedByF4(t *testing.T) {
 			{OpCode: "cuda_tile.return"},
 		},
 	}}})
+}
+
+func TestViewOptimizationHintsRoundTrip(t *testing.T) {
+	tests := []struct {
+		name      string
+		loadAttr  string
+		storeAttr string
+		wantLoad  string
+		wantStore string
+	}{
+		{
+			name:      "empty_braces",
+			loadAttr:  "{memory_ordering_semantics = weak, optimization_hints = <{}>}",
+			storeAttr: "{memory_ordering_semantics = weak, optimization_hints = <{}>}",
+			wantLoad:  "{memory_ordering_semantics = weak, optimization_hints = <>}",
+			wantStore: "{memory_ordering_semantics = weak, optimization_hints = <>}",
+		},
+		{
+			name:      "sm_103_load_hints",
+			loadAttr:  "{memory_ordering_semantics = weak, optimization_hints = <sm_103 = {latency = 4, allow_tma = true}>}",
+			storeAttr: "{memory_ordering_semantics = weak}",
+			wantLoad:  "{memory_ordering_semantics = weak, optimization_hints = <sm_103 = {allow_tma = true, latency = 4}>}",
+			wantStore: "{memory_ordering_semantics = weak}",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := viewCopy(2, false, PadZero)
+			ops := m.Functions[0].Operations
+			ops[3].Attributes = tt.loadAttr
+			ops[4].Attributes = tt.storeAttr
+
+			if err := m.CheckOpTable(); err != nil {
+				t.Fatalf("CheckOpTable: %v", err)
+			}
+			bc, err := m.EncodeBytecode()
+			if err != nil {
+				t.Fatalf("EncodeBytecode: %v", err)
+			}
+			bm, err := DecodeBytecodeBytes(bc)
+			if err != nil {
+				t.Fatalf("DecodeBytecodeBytes: %v", err)
+			}
+			if bm.Functions[0].BodyDecodeError != nil {
+				t.Fatalf("BodyDecodeError: %v", bm.Functions[0].BodyDecodeError)
+			}
+			dec := bm.ToModule()
+			if dec == nil {
+				t.Fatal("ToModule returned nil")
+			}
+			if got := dec.Functions[0].Operations[3].Attributes; got != tt.wantLoad {
+				t.Fatalf("decoded load attrs = %q, want %q", got, tt.wantLoad)
+			}
+			if got := dec.Functions[0].Operations[4].Attributes; got != tt.wantStore {
+				t.Fatalf("decoded store attrs = %q, want %q", got, tt.wantStore)
+			}
+			bc2, err := dec.EncodeBytecode()
+			if err != nil {
+				t.Fatalf("re-encode: %v", err)
+			}
+			if !bytes.Equal(bc, bc2) {
+				t.Fatal("re-encoded bytecode differs")
+			}
+			reparsed, err := ParseString(dec.String())
+			if err != nil {
+				t.Fatalf("ParseString: %v", err)
+			}
+			bc3, err := reparsed.EncodeBytecode()
+			if err != nil {
+				t.Fatalf("re-encode reparsed: %v", err)
+			}
+			if !bytes.Equal(bc, bc3) {
+				t.Fatal("re-parsed bytecode differs")
+			}
+		})
+	}
 }

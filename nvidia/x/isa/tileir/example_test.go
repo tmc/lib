@@ -86,3 +86,14 @@ cuda_tile.module @gemm {
 	// Output:
 	// Audit passed: true
 }
+
+func ExampleParseOptHints() {
+	hints, err := tileir.ParseOptHints("<sm_103 = {latency = 4, allow_tma = true}>")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(hints.String())
+
+	// Output:
+	// <sm_103 = {allow_tma = true, latency = 4}>
+}

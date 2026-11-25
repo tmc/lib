@@ -11,9 +11,9 @@ import (
 )
 
 var (
-	moduleRegex  = regexp.MustCompile(`cuda_tile\.module\s+@([a-zA-Z0-9_]+)`)
-	funcHeaderRe = regexp.MustCompile(`^(?:cuda_tile\.)?(entry|func)\s+@([a-zA-Z0-9_]+)\s*\((.*?)\)(?:\s*->\s*([^{]*?))?\s*(?:loc\(.*?\))?\s*(?:\{|$)`)
-	locDefRe     = regexp.MustCompile(`^#([a-zA-Z0-9_]+)\s*=\s*(.*)`)
+	moduleRegex      = regexp.MustCompile(`cuda_tile\.module\s+@([a-zA-Z0-9_]+)`)
+	funcHeaderHeadRe = regexp.MustCompile(`^(?:cuda_tile\.)?(entry|func)\s+@([a-zA-Z0-9_]+)\s*\(`)
+	locDefRe         = regexp.MustCompile(`^#([a-zA-Z0-9_]+)\s*=\s*(.*)`)
 	locRefRe     = regexp.MustCompile(`loc\(#([a-zA-Z0-9_]+)\)`)
 	inlineLocRe  = regexp.MustCompile(`loc\("([^"]+)"(?::(\d+)(?::(\d+))?)?\)`)
 	fusedLocRe   = regexp.MustCompile(`"([^"]+)"(?::(\d+)(?::(\d+))?)?`)
@@ -112,33 +112,26 @@ func parseLines(lines []string) (*Module, error) {
 
 		// Function entry header
 		if curFn == nil {
-			if m := funcHeaderRe.FindStringSubmatch(trimmed); len(m) > 2 {
-				kind := m[1]
-				name := m[2]
-				paramsRaw := m[3]
-				retRaw := ""
-				if len(m) > 4 {
-					retRaw = m[4]
-				}
-
+			if kind, name, paramsRaw, retRaw, optHints, locRef, openBrace, ok := parseFuncHeader(trimmed); ok {
 				curFn = &Function{
 					Name:      name,
 					Entry:     kind == "entry",
 					StartLine: lineNum,
+					OptHints:  optHints,
 				}
 				curFn.Params = parseParams(paramsRaw)
 				if retRaw != "" {
 					curFn.Returns = parseReturns(retRaw)
 				}
 
-				if locRef := locRefRe.FindStringSubmatch(trimmed); len(locRef) > 1 {
-					curFn.LocRef = locRef[1]
-					curFn.Loc = mod.Locations[locRef[1]]
+				if locRef != "" {
+					curFn.LocRef = locRef
+					curFn.Loc = mod.Locations[locRef]
 				}
 
 				curBlock = &Block{Name: "^bb0"}
 				curFn.Blocks = append(curFn.Blocks, curBlock)
-				if strings.Contains(trimmed, "{") {
+				if openBrace {
 					depth++
 				}
 				continue
@@ -189,6 +182,96 @@ func parseLines(lines []string) (*Module, error) {
 	resolveLocations(mod, rawLocDefs, files, subprograms)
 
 	return mod, nil
+}
+
+func parseFuncHeader(trimmed string) (kind, name, paramsRaw, retRaw, optHints, locRef string, openBrace, ok bool) {
+	loc := funcHeaderHeadRe.FindStringSubmatchIndex(trimmed)
+	if loc == nil {
+		return "", "", "", "", "", "", false, false
+	}
+	kind = trimmed[loc[2]:loc[3]]
+	name = trimmed[loc[4]:loc[5]]
+	paramStart := loc[1] // right after '('
+
+	depthParen, depthAngle, depthBrace := 1, 0, 0
+	paramEnd := -1
+	for i := paramStart; i < len(trimmed); i++ {
+		switch trimmed[i] {
+		case '(':
+			depthParen++
+		case ')':
+			depthParen--
+			if depthParen == 0 && depthAngle == 0 && depthBrace == 0 {
+				paramEnd = i
+			}
+		case '<':
+			depthAngle++
+		case '>':
+			if i > 0 && trimmed[i-1] == '-' {
+				continue
+			}
+			if depthAngle > 0 {
+				depthAngle--
+			}
+		case '{':
+			depthBrace++
+		case '}':
+			if depthBrace > 0 {
+				depthBrace--
+			}
+		}
+		if paramEnd >= 0 {
+			break
+		}
+	}
+	if paramEnd < 0 {
+		return "", "", "", "", "", "", false, false
+	}
+	paramsRaw = trimmed[paramStart:paramEnd]
+	rest := strings.TrimSpace(trimmed[paramEnd+1:])
+	if strings.HasSuffix(rest, "{") {
+		openBrace = true
+		rest = strings.TrimSpace(strings.TrimSuffix(rest, "{"))
+	}
+	if m := locRefRe.FindStringSubmatchIndex(rest); m != nil {
+		locRef = rest[m[2]:m[3]]
+		rest = strings.TrimSpace(rest[:m[0]] + " " + rest[m[1]:])
+	}
+	if m := inlineLocRe.FindStringSubmatchIndex(rest); m != nil {
+		rest = strings.TrimSpace(rest[:m[0]] + " " + rest[m[1]:])
+	}
+	if idx := strings.Index(rest, "optimization_hints"); idx >= 0 {
+		after := strings.TrimSpace(rest[idx+len("optimization_hints"):])
+		if eq, hasEq := strings.CutPrefix(after, "="); hasEq {
+			eq = strings.TrimSpace(eq)
+			if strings.HasPrefix(eq, "<") {
+				angle := 0
+				end := -1
+				for i := 0; i < len(eq); i++ {
+					switch eq[i] {
+					case '<':
+						angle++
+					case '>':
+						angle--
+						if angle == 0 {
+							end = i + 1
+						}
+					}
+					if end >= 0 {
+						break
+					}
+				}
+				if end > 0 {
+					optHints = eq[:end]
+					rest = strings.TrimSpace(rest[:idx] + " " + eq[end:])
+				}
+			}
+		}
+	}
+	if afterArrow, hasArrow := strings.CutPrefix(rest, "->"); hasArrow {
+		retRaw = strings.TrimSpace(afterArrow)
+	}
+	return kind, name, paramsRaw, retRaw, optHints, locRef, openBrace, true
 }
 
 func parseParams(raw string) []*Param {

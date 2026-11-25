@@ -111,6 +111,8 @@ type BytecodeFunction struct {
 	IsEntry        bool
 	IsPrivate      bool
 	HasOptHints    bool
+	OptHints       string
+	OptHintsBytes  []byte
 	LocIndex       int      // index of the function's list in the Debug section, or 0
 	Loc            Location // source location, if LocIndex is not 0
 	BodyBytes      []byte
@@ -332,6 +334,7 @@ func (bm *BytecodeModule) ToModule() *Module {
 			Entry:      bfn.IsEntry,
 			Operations: bfn.Operations,
 			Loc:        bfn.Loc,
+			OptHints:   bfn.OptHints,
 		}
 
 		// Reconstruct signature
@@ -691,22 +694,43 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 		if err != nil || location > uint64(int(^uint(0)>>1)) {
 			return nil, errors.New("invalid function location index")
 		}
+		var (
+			hasOptHints   bool
+			optHintsStr   string
+			optHintsBytes []byte
+		)
 		if form {
 			if flags&funcFormMask != 0 {
 				return nil, astUnsupported("function form 0x%x", flags&funcFormMask)
 			}
 			if flags&FuncKindKernel != 0 {
-				if !bytes.HasPrefix(payload[c.off:], emptyOptHints) {
-					return nil, astUnsupported("function optimization hints")
+				start := c.off
+				hints, err := decodeOptHintsSelfContained(&c, strTable, typeTable)
+				if err != nil {
+					return nil, err
 				}
-				c.off += len(emptyOptHints)
+				if len(hints) > 0 {
+					hasOptHints = true
+					optHintsStr = hints.String()
+					optHintsBytes = slices.Clone(payload[start:c.off])
+				}
 			}
 			if !bytes.HasPrefix(payload[c.off:], emptyArgAttrs) {
 				return nil, astUnsupported("function argument attributes")
 			}
 			c.off += len(emptyArgAttrs)
 		} else if flags&FuncHasOptHints != 0 {
-			return nil, astUnsupported("function optimization hints")
+			if flags&FuncKindKernel == 0 {
+				return nil, errors.New("optimization hints on non-kernel function")
+			}
+			start := c.off
+			hints, err := decodeOptHintsSelfContained(&c, strTable, typeTable)
+			if err != nil {
+				return nil, err
+			}
+			hasOptHints = true
+			optHintsStr = hints.String()
+			optHintsBytes = slices.Clone(payload[start:c.off])
 		}
 		length, err := c.uint()
 		if err != nil || length > uint64(len(payload)-c.off) {
@@ -718,7 +742,8 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 			Name: strTable[nameIndex], SignatureIndex: int(signatureIndex), Signature: sig,
 			EntryFlag: flags, IsEntry: flags&FuncKindKernel != 0,
 			IsPrivate: flags&FuncVisibilityPrivate != 0,
-			LocIndex:  int(location), BodyBytes: body,
+			HasOptHints: hasOptHints, OptHints: optHintsStr, OptHintsBytes: optHintsBytes,
+			LocIndex: int(location), BodyBytes: body,
 		}
 		if !astVersion(version) {
 			bfn.BodyDecodeError = astUnsupported("body version %s", version)
@@ -1224,18 +1249,32 @@ func encodeFunctionSection(fns []*BytecodeFunction, strTable []string, typeTable
 		if fn.EntryFlag&FuncKindKernel != 0 && len(signature.Results) != 0 {
 			return nil, fmt.Errorf("tileir: kernel function %s cannot return values", fn.Name)
 		}
-		if fn.EntryFlag&^byte(3) != 0 {
+		form := versionAtLeast(version, funcFormVersion)
+		allowedFlags := byte(FuncVisibilityPrivate | FuncKindKernel)
+		if !form && fn.EntryFlag&FuncKindKernel != 0 {
+			allowedFlags |= FuncHasOptHints
+		}
+		if fn.EntryFlag & ^allowedFlags != 0 {
 			return nil, astUnsupported("function flags for %s", fn.Name)
 		}
 		payload = appendVarInt(payload, uint64(nameIdx))
 		payload = appendVarInt(payload, uint64(fn.SignatureIndex))
 		payload = append(payload, fn.EntryFlag)
 		payload = appendVarInt(payload, uint64(fn.LocIndex))
-		if versionAtLeast(version, funcFormVersion) {
+		if form {
 			if fn.EntryFlag&FuncKindKernel != 0 {
-				payload = append(payload, emptyOptHints...)
+				if len(fn.OptHintsBytes) > 0 {
+					payload = append(payload, fn.OptHintsBytes...)
+				} else {
+					payload = append(payload, emptyOptHints...)
+				}
 			}
 			payload = append(payload, emptyArgAttrs...)
+		} else if fn.EntryFlag&FuncHasOptHints != 0 {
+			if len(fn.OptHintsBytes) == 0 {
+				return nil, astUnsupported("missing encoded optimization hints for %s", fn.Name)
+			}
+			payload = append(payload, fn.OptHintsBytes...)
 		}
 
 		bodyBytes := fn.BodyBytes

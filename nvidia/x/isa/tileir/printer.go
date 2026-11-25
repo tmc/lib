@@ -64,6 +64,9 @@ func (m *Module) WriteTo(w io.Writer) (int64, error) {
 		if len(fn.Returns) > 0 {
 			sig += fmt.Sprintf(" -> (%s)", strings.Join(fn.Returns, ", "))
 		}
+		if fn.OptHints != "" {
+			sig += " optimization_hints = " + fn.OptHints
+		}
 		sig += " {\n"
 		if err := writeStr(sig); err != nil {
 			return total, err

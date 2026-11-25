@@ -819,8 +819,7 @@ func checkStoreView(name string, result Type, operands, returns []Type) error {
 
 // checkViewAttrs refuses the memory orderings other than weak, each of
 // which requires a memory scope (CudaTile.cpp:4371-4397 at cuda-tile v13.5.0),
-// as the pointer operations do. The scope and the optimization hints have no
-// encoding here and are refused where attributes are written and read.
+// as the pointer operations do.
 func checkViewAttrs(attrs map[string]string, text string) error {
 	if ordering := attrs["memory_ordering_semantics"]; ordering != "weak" {
 		return astUnsupported("memory ordering %q of a view access", ordering)

@@ -366,8 +366,11 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			return nil, astUnsupported("nil, unnamed, or duplicate function")
 		}
 		names[fn.Name] = true
-		if fn.OptHints != "" || fn.LocRef != "" {
-			return nil, astUnsupported("function optimization hints or location reference")
+		if fn.LocRef != "" {
+			return nil, astUnsupported("function location reference")
+		}
+		if fn.OptHints != "" && !fn.Entry {
+			return nil, astUnsupported("optimization hints on non-entry function %s", fn.Name)
 		}
 		if len(fn.Blocks) > 1 {
 			return nil, astUnsupported("multiple function blocks")
@@ -431,6 +434,18 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 		bfn := &BytecodeFunction{Name: fn.Name, Signature: sig, SignatureIndex: registerType(&bm.Types, sig), IsEntry: fn.Entry, LocIndex: locIndex, Loc: fn.Loc}
 		if fn.Entry {
 			bfn.EntryFlag = FuncKindKernel
+			if fn.OptHints != "" {
+				hints, err := ParseOptHints(fn.OptHints)
+				if err != nil {
+					return nil, err
+				}
+				bfn.HasOptHints = true
+				bfn.OptHints = hints.String()
+				bfn.OptHintsBytes = encodeOptHintsSelfContained(nil, hints, bm)
+				if !versionAtLeast(version, funcFormVersion) {
+					bfn.EntryFlag |= FuncHasOptHints
+				}
+			}
 		}
 		registerString(&bm.Strings, fn.Name)
 		if len(fn.Operations) == 0 {
@@ -791,8 +806,8 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 		value, present := attrs[flag.Name]
 		if present {
 			// An optional attribute other than a unit is written after
-			// the flags with the others; only an enumeration is.
-			if _, enum := astEnums[flag.Name]; !spec.Attributes[flag.Index].Unit && !enum {
+			// the flags with the others.
+			if _, enum := astEnums[flag.Name]; !spec.Attributes[flag.Index].Unit && !enum && flag.Name != "optimization_hints" {
 				return nil, astUnsupported("attribute representation %s", flag.Name)
 			}
 			if spec.Attributes[flag.Index].Unit && value != "unit" {
@@ -859,6 +874,14 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 				return nil, astUnsupported("attribute %s must be a quoted string", a.Name)
 			}
 			body = appendVarInt(body, uint64(registerString(&bm.Strings, value)))
+			continue
+		}
+		if a.Name == "optimization_hints" {
+			hints, err := ParseOptHints(value)
+			if err != nil {
+				return nil, err
+			}
+			body = encodeOptHintsInline(body, hints, bm)
 			continue
 		}
 		if a.Name == "predicate" {
@@ -1237,7 +1260,7 @@ func (d *astDecoder) op() (*Operation, error) {
 		}
 		if a.Optional && !a.Unit {
 			if bit := slices.IndexFunc(spec.Flags, func(f flagBit) bool { return !f.Operand && f.Index == i }); bit >= 0 {
-				if _, enum := astEnums[a.Name]; flags&(1<<bit) != 0 && !enum {
+				if _, enum := astEnums[a.Name]; flags&(1<<bit) != 0 && !enum && a.Name != "optimization_hints" {
 					return nil, astUnsupported("attribute representation %s", a.Name)
 				}
 				if flags&(1<<bit) == 0 {
@@ -1281,6 +1304,14 @@ func (d *astDecoder) op() (*Operation, error) {
 				return nil, fmt.Errorf("tileir: invalid string index for %s", a.Name)
 			}
 			attrs = append(attrs, a.Name+" = "+strconv.Quote(d.strings[index]))
+			continue
+		}
+		if a.Name == "optimization_hints" {
+			hints, err := decodeOptHintsInline(c, d.strings, d.types)
+			if err != nil {
+				return nil, err
+			}
+			attrs = append(attrs, a.Name+" = "+hints.String())
 			continue
 		}
 		if a.Name == "predicate" {
