@@ -576,6 +576,9 @@ func (g CLCPersistentTileGEMM) CUDA() (string, error) {
         }
 
         if (tid == 0) {
+#ifdef EG_EMU
+            eg_emu_clc_record_tile(tile_idx);
+#endif
             eg_clc_wait(&clc_mbar, clc_phase);
             clc_phase ^= 1u;
             if (eg_clc_query_is_canceled(clc_response)) {

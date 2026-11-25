@@ -27,29 +27,20 @@ struct eg_emu_clc_mbar_state {
     int last_wait_parity = -1;
 };
 
-inline std::atomic<uint32_t> eg_emu_clc_active_ctas{0};
-inline std::atomic<uint32_t> eg_emu_clc_total_tiles{0};
-inline std::atomic<uint32_t> eg_emu_clc_next_tile{0};
+// One scheduler state per host-emulated launch. A reserved unit has
+// started, a canceled unit belongs to the requesting resident cluster.
+enum class eg_emu_clc_unit { pending, reserved, canceled };
+inline std::vector<eg_emu_clc_unit> eg_emu_clc_units;
+inline std::vector<unsigned> eg_emu_clc_tiles;
+inline unsigned eg_emu_clc_cluster_size;
+inline size_t eg_emu_clc_pending;
 inline std::atomic<int> eg_emu_clc_errors{0};
 
 inline std::mutex eg_emu_clc_mu;
 inline std::vector<std::string> eg_emu_clc_error_msgs;
 inline std::map<uint64_t*, eg_emu_clc_mbar_state> eg_emu_clc_mbars;
-
-// eg_emu_clc_init initializes the gigathread work queue for a persistent
-// kernel with active_ctas resident CTAs (0 .. active_ctas-1) and total_tiles
-// logical work tiles (resident CTAs steal active_ctas .. total_tiles-1).
-inline void eg_emu_clc_init(int active_ctas, int total_tiles) {
-    std::lock_guard<std::mutex> lock(eg_emu_clc_mu);
-    const uint32_t active = active_ctas > 0 ? static_cast<uint32_t>(active_ctas) : 0u;
-    const uint32_t total = total_tiles > 0 ? static_cast<uint32_t>(total_tiles) : 0u;
-    eg_emu_clc_active_ctas.store(active, std::memory_order_release);
-    eg_emu_clc_total_tiles.store(total, std::memory_order_release);
-    eg_emu_clc_next_tile.store(active, std::memory_order_release);
-    eg_emu_clc_errors.store(0, std::memory_order_release);
-    eg_emu_clc_error_msgs.clear();
-    eg_emu_clc_mbars.clear();
-}
+struct eg_emu_clc_peer { uint4* dst; uint64_t* bar; };
+inline std::vector<eg_emu_clc_peer> eg_emu_clc_peers;
 
 // eg_emu_clc_error_count returns the number of clusterlaunchcontrol hazard
 // violations observed since eg_emu_clc_init.
@@ -81,6 +72,110 @@ inline void eg_emu_clc_check() {
     std::_Exit(4);
 }
 
+// Kernels under coverage checking report each completed tile from its writer.
+inline void eg_emu_clc_record_tile(int tile) {
+    {
+        std::lock_guard<std::mutex> lock(eg_emu_clc_mu);
+        if (tile >= 0 && static_cast<size_t>(tile) < eg_emu_clc_tiles.size()) {
+            ++eg_emu_clc_tiles[tile];
+            return;
+        }
+    }
+    eg_emu_clc_record_error("eg_emu_clc_record_tile", "tile outside logical grid");
+}
+
+template <typename K, typename... Args>
+void eg_emu_clc_launch(dim3 grid, dim3 block, size_t smem, unsigned active,
+                      unsigned total, unsigned cluster, bool check_coverage,
+                      K kernel, Args... args) {
+    eg_emu_last_grid = grid;
+    gridDim = grid;
+    blockDim = block;
+    eg_emu_clc_cluster_size = cluster;
+    eg_emu_clc_units.assign(gridDim.x / cluster, eg_emu_clc_unit::pending);
+    eg_emu_clc_pending = active / cluster;
+    std::fill_n(eg_emu_clc_units.begin(), eg_emu_clc_pending, eg_emu_clc_unit::reserved);
+    eg_emu_clc_tiles.assign(total, 0);
+    eg_emu_clc_errors.store(0);
+    eg_emu_clc_error_msgs.clear();
+
+    for (size_t unit = 0; unit < eg_emu_clc_units.size(); ++unit) {
+        if (eg_emu_clc_units[unit] == eg_emu_clc_unit::canceled) continue;
+        eg_emu_clc_units[unit] = eg_emu_clc_unit::reserved;
+        eg_emu_clc_mbars.clear();
+        eg_emu_clc_peers.assign(cluster, {});
+        std::vector<dim3> ids;
+        for (unsigned rank = 0; rank < cluster; ++rank) {
+            ids.emplace_back(unsigned(unit * cluster + rank), 0, 0);
+        }
+        auto body = [&] { kernel(args...); };
+        eg_emu_run_group(ids, block, smem, false, -1, body);
+    }
+    if (check_coverage) {
+        for (unsigned tile = 0; tile < total; ++tile) {
+            if (eg_emu_clc_tiles[tile] == 1) continue;
+            const auto detail = std::string(eg_emu_clc_tiles[tile] == 0 ? "missing tile " : "duplicate tile ") +
+                std::to_string(tile) + " (writes=" + std::to_string(eg_emu_clc_tiles[tile]) + ")";
+            eg_emu_clc_record_error("eg_emu_clc_coverage", detail.c_str());
+            break;
+        }
+    }
+    eg_emu_clc_check();
+}
+
+inline uint4 eg_emu_clc_take_locked() {
+    while (eg_emu_clc_pending < eg_emu_clc_units.size()) {
+        const auto unit = eg_emu_clc_pending++;
+        if (eg_emu_clc_units[unit] == eg_emu_clc_unit::pending) {
+            eg_emu_clc_units[unit] = eg_emu_clc_unit::canceled;
+            return make_uint4(unsigned(unit * eg_emu_clc_cluster_size), 0u, 0u, 1u);
+        }
+    }
+    return make_uint4(0u, 0u, 0u, 0u);
+}
+
+inline bool eg_emu_clc_issue_locked(eg_emu_clc_peer peer, uint4 response) {
+    auto& st = eg_emu_clc_mbars[peer.bar];
+    if (st.issue_seq != st.wait_seq) return false;
+    *peer.dst = make_uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu);
+    st.dst = peer.dst;
+    st.response = response;
+    ++st.issue_seq;
+    return true;
+}
+
+// Register local storage in each CTA, then synchronize the cluster before
+// rank zero issues. Each peer waits on its own barrier and phase.
+inline void eg_emu_clc_register_peer(uint4* dst, uint64_t* bar) {
+    if (!dst || !bar || !eg_emu_in_cluster()) {
+        eg_emu_clc_record_error("eg_emu_clc_register_peer", "invalid peer registration");
+        return;
+    }
+    std::lock_guard<std::mutex> lock(eg_emu_clc_mu);
+    eg_emu_clc_peers[eg_emu_rank] = {dst, bar};
+}
+
+inline void eg_emu_clc_try_cancel_multicast() {
+    bool ok = eg_emu_in_cluster() && eg_emu_rank == 0;
+    if (ok) {
+        std::lock_guard<std::mutex> lock(eg_emu_clc_mu);
+        for (size_t i = 0; i < eg_emu_clc_peers.size(); ++i) {
+            const auto peer = eg_emu_clc_peers[i];
+            if (!peer.bar || !peer.dst) { ok = false; break; }
+            const auto& st = eg_emu_clc_mbars[peer.bar];
+            if (st.issue_seq != st.wait_seq) { ok = false; break; }
+            for (size_t j = 0; j < i; ++j) {
+                if (peer.bar == eg_emu_clc_peers[j].bar || peer.dst == eg_emu_clc_peers[j].dst) ok = false;
+            }
+        }
+        if (ok) {
+            const uint4 response = eg_emu_clc_take_locked();
+            for (const auto peer : eg_emu_clc_peers) eg_emu_clc_issue_locked(peer, response);
+        }
+    }
+    if (!ok) eg_emu_clc_record_error("eg_emu_clc_try_cancel_multicast", "invalid peer or unconsumed response");
+}
+
 // eg_emu_clc_try_cancel_async emulates
 // clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128.
 // It atomically steals the next uncancelled tile ID from the gigathread work
@@ -91,21 +186,16 @@ inline void eg_emu_clc_try_cancel_async(uint4* response_smem, uint64_t* mbar) {
         eg_emu_clc_record_error("eg_emu_clc_try_cancel_async", "null response_smem or mbar pointer");
         return;
     }
-    const uint32_t tile = eg_emu_clc_next_tile.fetch_add(1u, std::memory_order_acq_rel);
-    const uint32_t total = eg_emu_clc_total_tiles.load(std::memory_order_acquire);
-    uint4 real_resp;
-    if (tile < total) {
-        real_resp = make_uint4(tile, 0u, 0u, 1u);
-    } else {
-        real_resp = make_uint4(0u, 0u, 0u, 0u);
-    }
-    *response_smem = make_uint4(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu);
+    bool issued;
     {
         std::lock_guard<std::mutex> lock(eg_emu_clc_mu);
-        eg_emu_clc_mbar_state& st = eg_emu_clc_mbars[mbar];
-        st.dst = response_smem;
-        st.response = real_resp;
-        ++st.issue_seq;
+        auto& st = eg_emu_clc_mbars[mbar];
+        issued = st.issue_seq == st.wait_seq &&
+            eg_emu_clc_issue_locked({response_smem, mbar}, eg_emu_clc_take_locked());
+    }
+    if (!issued) {
+        eg_emu_clc_record_error("eg_emu_clc_try_cancel_async", "unconsumed response");
+        return;
     }
 
     if (eg_emu_cur_block) {
@@ -133,7 +223,9 @@ inline void eg_emu_clc_wait(uint64_t* mbar, int phase = 0) {
         auto it = eg_emu_clc_mbars.find(mbar);
         if (it == eg_emu_clc_mbars.end()) return 0;
         const eg_emu_clc_mbar_state& st = it->second;
-        if (st.issue_seq > st.wait_seq) return 1;
+        if (st.issue_seq > st.wait_seq) {
+            return unsigned(phase & 1) == ((st.issue_seq - 1) & 1) ? 1 : 3;
+        }
         if (st.issue_seq > 0 && st.last_wait_parity == (phase & 1)) return 2;
         return 0;
     };
@@ -141,7 +233,12 @@ inline void eg_emu_clc_wait(uint64_t* mbar, int phase = 0) {
         eg_emu_clc_record_error("eg_emu_clc_wait", "no eg_emu_clc_try_cancel_async can complete the wait");
         return;
     }
-    if (state() == 2) return;
+    const int ready = state();
+    if (ready == 2) return;
+    if (ready == 3) {
+        eg_emu_clc_record_error("eg_emu_clc_wait", "wrong mbarrier phase");
+        return;
+    }
 
     // Adversarial delay: wait until all other live threads in the block are
     // blocked (or up to a short bound) so any unsynchronized reader observes

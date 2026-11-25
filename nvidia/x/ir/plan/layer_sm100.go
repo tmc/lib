@@ -159,7 +159,7 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 					})
 				}
 			}
-			clcKernels, err := EmitLayerCLCKernels(base.Plan.Name, clcTiles, cfg)
+			clcKernels, err := emitLayerCLCKernels(base.Plan.Name, clcTiles, cfg, datacenterCLCTarget(opts.Device))
 			if err != nil {
 				return nil, err
 			}

@@ -102,3 +102,14 @@ func ExampleEmitSM100TCGen05Suite() {
 	// Output:
 	// 2 true true
 }
+
+func TestDatacenterCLCTarget(t *testing.T) {
+	for _, tt := range []struct{ device, target string }{
+		{"sm_100a", "sm_100a"}, {"GB300", "sm_103a"}, {"sm_103a", "sm_103a"},
+		{"sm_103f", "sm_103f"}, {"sm_90a", ""}, {"sm_121a", ""},
+	} {
+		if got := datacenterCLCTarget(tt.device); got != tt.target {
+			t.Errorf("target for %s = %q, want %q", tt.device, got, tt.target)
+		}
+	}
+}

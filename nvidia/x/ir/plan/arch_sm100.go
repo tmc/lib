@@ -6,6 +6,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 	"github.com/tmc/lib/nvidia/x/tile/tcgen05"
@@ -118,19 +119,43 @@ func ValidateExtendedArchConfig(ec ExtendedArchConfig) (ExtendedArchConfig, erro
 	return ExtendedArchConfig{Arch: cfg, Options: opts}, nil
 }
 
-// IsSM100ADevice reports whether device names a datacenter Blackwell (sm_100a) GPU.
+// IsSM100ADevice reports whether device selects the datacenter Blackwell suite.
 func IsSM100ADevice(device string) bool {
+	return datacenterCLCTarget(device) != ""
+}
+
+func datacenterCLCTarget(device string) string {
 	d := strings.ToLower(strings.TrimSpace(device))
-	return strings.Contains(d, "b200") ||
-		strings.Contains(d, "gb200") ||
-		strings.Contains(d, "b100") ||
-		strings.Contains(d, "sm_100")
+	if profile, err := devicetable.LookupDeviceName(d); err == nil {
+		d = profile.Target
+	}
+	spec, err := LookupArchTarget(d)
+	if err != nil || (spec.Family != FamilyBlackwellUltra_SM103 && spec.Family != FamilyBlackwellDC_SM100) {
+		return ""
+	}
+	switch spec.Target {
+	case "sm_100a", "sm_100f", "sm_103a", "sm_103f":
+	default:
+		return ""
+	}
+	probe := strings.TrimSuffix(spec.Target, "f") + "a"
+	if strings.HasSuffix(spec.Target, "a") {
+		probe = spec.Target
+	}
+	t, ok := devicetable.LookupTarget(probe)
+	if !ok {
+		return ""
+	}
+	if supported, err := t.Supports("clc"); err == nil && supported {
+		return spec.Target
+	}
+	return ""
 }
 
 // IsHopperOrBlackwellDevice reports whether device names a Hopper or Blackwell GPU.
 func IsHopperOrBlackwellDevice(device string) bool {
 	d := strings.ToLower(strings.TrimSpace(device))
-	return strings.Contains(d, "h200") ||
+	return IsSM100ADevice(device) || strings.Contains(d, "h200") ||
 		strings.Contains(d, "h100") ||
 		strings.Contains(d, "sm_90") ||
 		strings.Contains(d, "gb10") ||
@@ -145,11 +170,17 @@ func IsHopperOrBlackwellDevice(device string) bool {
 // SM100ACostCeiling returns the default roofline ceiling for a datacenter
 // Blackwell sm_100a device.
 func SM100ACostCeiling(dev string) diag.Ceiling {
-	// cudadevicetable lists sm_100a, so the lookup cannot fail;
-	// TestSM100ACostCeilingBandwidth pins its value.
-	bw, _ := targetMemoryGBps(ArchTargetSpec{ComputeMajor: 10, ComputeMinor: 0})
+	target := datacenterCLCTarget(dev)
+	if target == "" {
+		target = "sm_100a"
+	}
+	spec, _ := LookupArchTarget(target)
+	if profile, err := devicetable.LookupDeviceName(dev); err == nil {
+		spec.Product = profile.Product
+	}
+	bw, _ := targetMemoryGBps(spec)
 	return diag.Ceiling{
-		Architecture:      "sm_100a",
+		Architecture:      target,
 		Residency:         diag.DeviceResident,
 		Device:            dev,
 		PeakTFLOPS:        90.0,
@@ -296,6 +327,10 @@ type CLCTileSpec struct {
 // persistent work-stealing TileGEMM kernels for tiles (or a default projection
 // kernel when tiles is empty).
 func EmitLayerCLCKernels(planName string, tiles []CLCTileSpec, cfg ArchConfig) ([]string, error) {
+	return emitLayerCLCKernels(planName, tiles, cfg, "sm_100a")
+}
+
+func emitLayerCLCKernels(planName string, tiles []CLCTileSpec, cfg ArchConfig, target string) ([]string, error) {
 	var out []string
 	seen := make(map[string]bool)
 	for _, t := range tiles {
@@ -318,15 +353,15 @@ func EmitLayerCLCKernels(planName string, tiles []CLCTileSpec, cfg ArchConfig) (
 		}
 		seen[name] = true
 		clc := tcgen05.CLCPersistentTileGEMM{
-			Name:       name,
-			N:          nout,
-			K:          max(64, (t.K/64)*64),
-			BM:         64,
-			BN:         bn,
-			BK:         bk,
-			ActiveCTAs: 4,
-			Weight:     tcgen05.WeightFormat(t.Weight),
-			Out:        cuda.BF16,
+			Name:   name,
+			N:      nout,
+			K:      max(64, (t.K/64)*64),
+			BM:     64,
+			BN:     bn,
+			BK:     bk,
+			Target: target,
+			Weight: tcgen05.WeightFormat(t.Weight),
+			Out:    cuda.BF16,
 		}
 		src, err := clc.Source()
 		if err != nil {
@@ -337,15 +372,15 @@ func EmitLayerCLCKernels(planName string, tiles []CLCTileSpec, cfg ArchConfig) (
 	if len(out) == 0 {
 		nDim := max(64, (cfg.HiddenSize/64)*64)
 		clc := tcgen05.CLCPersistentTileGEMM{
-			Name:       planName + "_clc_tile_gemm",
-			N:          nDim,
-			K:          nDim,
-			BM:         64,
-			BN:         64,
-			BK:         64,
-			ActiveCTAs: 4,
-			Weight:     tcgen05.WeightFormat(cfg.WeightFormat()),
-			Out:        cuda.BF16,
+			Name:   planName + "_clc_tile_gemm",
+			N:      nDim,
+			K:      nDim,
+			BM:     64,
+			BN:     64,
+			BK:     64,
+			Target: target,
+			Weight: tcgen05.WeightFormat(cfg.WeightFormat()),
+			Out:    cuda.BF16,
 		}
 		src, err := clc.Source()
 		if err != nil {
