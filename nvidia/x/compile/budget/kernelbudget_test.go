@@ -182,14 +182,14 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), breakoutUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits())
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), breakoutUnits(), qwenUnits(), cudafuseUnits(), cmdUnits(), cudareduceUnits(), mtpUnits(), qwen35Units())
 }
 
 // sites returns the kernel sites, by path under root.
 func sites(t *testing.T) map[string]site {
 	t.Helper()
 	all := make(map[string]site)
-	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, mkGenSites(), exampleSmallSites, breakoutSites, cmdSites} {
+	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, mkGenSites(), exampleSmallSites, breakoutSites, cmdSites, qwen35Sites} {
 		for path, s := range m {
 			if _, ok := all[path]; ok {
 				t.Errorf("site %s listed twice", path)

@@ -1,0 +1,81 @@
+package budget
+
+import "github.com/tmc/lib/nvidia/x/compile/nvrtc"
+
+const qwen35Dir = "examples/llama-infer/internal/qwen35"
+
+func qwen35Units() []unit {
+	dense := goConst(qwen35Dir, "KernelSourceCUDA")
+	launch := qwen35Dir + "/engine_cuda.go"
+	kernels := []kernel{
+		{entry: "qwen35_f32_to_f16_pad8", block: 256, launcher: launch},
+		{entry: "qwen35_f32_to_bf16", block: 256, launcher: launch},
+		{entry: "qwen35_prefill_fp8_block", block: 128, launcher: launch},
+		{entry: "qwen35_dequant_fp8_block_to_bf16", block: 256, launcher: launch},
+		{entry: "qwen35_dequant_fp8_block_to_bf16_vector", block: 128, launcher: launch},
+		{entry: "qwen35_dequant_fp8_block_to_bf16_table", block: 128, launcher: launch},
+		{entry: "qwen35_dequant_fp8_tensor_to_bf16", block: 256, launcher: launch},
+		{entry: "qwen35_dequant_nvfp4_to_bf16", block: 256, launcher: launch},
+		{entry: "qwen35_embed_gather", block: 256, launcher: launch},
+		{entry: "qwen35_rmsnorm_gemma", block: 256, launcher: launch},
+		{entry: "qwen35_residual_add", block: 256, launcher: launch},
+		{entry: "qwen35_swiglu_mul", block: 256, launcher: launch},
+		{entry: "qwen35_gemv_fp8_block_b1", block: 128, launcher: launch},
+		{entry: "qwen35_gemv_fp8_block_b8", block: 64, launcher: launch},
+		{entry: "qwen35_gemv_fp8_tensor_b1", block: 128, launcher: launch},
+		{entry: "qwen35_gemv_fp8_tensor_b8", block: 64, launcher: launch},
+		{entry: "qwen35_gemv_nvfp4_b1", block: 128, launcher: launch},
+		{entry: "qwen35_gemv_nvfp4_b8", block: 64, launcher: launch},
+		{entry: "qwen35_gemv_bf16_b1", block: 128, launcher: launch},
+		{entry: "qwen35_gemv_bf16_b8", block: 64, launcher: launch},
+		{entry: "qwen35_gemv_bf16_f16_b8", block: 64, launcher: launch},
+		{entry: "qwen35_gemv_bf16_f16_small", block: 256, launcher: launch},
+		{entry: "qwen35_gemv_bf16_f16_small_pair", block: 256, launcher: launch},
+		{entry: "qwen35_gdn_conv1d_silu", block: 256, launcher: launch},
+		{entry: "qwen35_gdn_conv1d_silu_prefill", block: 256, launcher: launch},
+		{entry: "qwen35_gdn_recurrence_norm", block: 128, launcher: launch},
+		{entry: "qwen35_gdn_recurrence_norm_prefill", block: 128, launcher: launch},
+		{entry: "qwen35_attn_qk_norm_rope_kv", block: 256, launcher: launch},
+		{entry: "qwen35_attn_qk_norm_rope_kv_prefill", block: 256, launcher: launch},
+		{entry: "qwen35_attn_decode_gated", block: 256, launcher: launch},
+		{entry: "qwen35_attn_causal_prefill_gated", block: 256, launcher: launch},
+		{entry: "qwen35_argmax", block: 256, launcher: launch},
+	}
+	// The small BF16 projection launches use 32*batch threads, where
+	// NewEngine caps batch at eight. All other blocks are constant.
+	var out []unit
+	for _, variant := range []struct {
+		name    string
+		source  func() (string, error)
+		kernels []kernel
+		bf16    bool
+	}{
+		{"dense", dense, kernels, false},
+		{"dense-bf16-state", dense, kernels, true},
+	} {
+		out = append(out, unit{
+			name:    "qwen35/" + variant.name,
+			archs:   allArchs,
+			source:  variant.source,
+			kernels: variant.kernels,
+			nvrtc: &nvrtcProgram{
+				name:    "qwen35_kernels.cu",
+				headers: func() (map[string]string, error) { return nil, nil },
+				options: func(arch string) ([]nvrtc.Option, error) {
+					opts := []nvrtc.Option{nvrtc.WithName("qwen35_kernels.cu"), nvrtc.WithPhysicalArchTarget(arch),
+						nvrtc.WithIncludePaths("/usr/local/cuda-13.5/targets/sbsa-linux/include"),
+					}
+					if variant.bf16 {
+						opts = append(opts, nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
+					}
+					return opts, nil
+				},
+			},
+		})
+	}
+	return out
+}
+
+var qwen35Sites = map[string]site{
+	qwen35Dir + "/kernel_source.go": {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state"}},
+}
