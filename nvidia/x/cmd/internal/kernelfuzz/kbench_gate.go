@@ -17,12 +17,18 @@ import (
 // GateRequest describes the evidence available for a host-only kernel check.
 // Supply Module, Contract and Launch together. Cubin checks require Threads
 // per CTA (or derive it from Launch) and a minimum CTA count per SM.
+// PTX receives a CLC protocol precheck. ExpectCLC requires CLC lowering
+// when Cubin is supplied. DeviceSMCount can state the launch device's count
+// explicitly when TargetArch does not resolve to a single product.
 type GateRequest struct {
 	KernelName, TargetArch string
 	Module                 *tileir.Module
 	Contract               *contract.LaunchContract
 	Launch                 *contract.HostLaunch
 	Cubin                  []byte
+	PTX                    []byte
+	ExpectCLC              bool
+	DeviceSMCount          int
 	Threads, CTAsPerSM     int
 	RequireLean            bool
 	CheatCorpus            *CheatCorpus
@@ -37,6 +43,7 @@ type GateReceipt struct {
 	TargetArch       string                     `json:"target_arch"`
 	Checks           []string                   `json:"checks"`
 	IRSHA256         string                     `json:"ir_sha256,omitempty"`
+	PTXSHA256        string                     `json:"ptx_sha256,omitempty"`
 	CubinSHA256      string                     `json:"cubin_sha256,omitempty"`
 	ProofCertificate *contract.ProofCertificate `json:"proof_certificate,omitempty"`
 	RejectReasons    []string                   `json:"reject_reasons"`
@@ -100,10 +107,26 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 			}
 		}
 	}
+	clc := req.ExpectCLC
+	if req.PTX != nil || clc {
+		r.Checks = append(r.Checks, "clc_contract")
+		if req.PTX != nil {
+			r.PTXSHA256 = contract.SHA256Hex(req.PTX)
+			usesCLC, reasons := checkCLCPtx(req.PTX, req.KernelName, req.TargetArch)
+			r.RejectReasons = append(r.RejectReasons, reasons...)
+			if req.ExpectCLC && !usesCLC && len(reasons) == 0 {
+				reject("clc_ptx_cancel_missing")
+			}
+			clc = clc || usesCLC
+		}
+		if clc && clcGridTooSmall(req) {
+			reject("clc_grid_too_small")
+		}
+	}
 	if req.Cubin != nil {
 		r.Checks = append(r.Checks, "cubin")
 		r.CubinSHA256 = contract.SHA256Hex(req.Cubin)
-		r.RejectReasons = append(r.RejectReasons, checkGateCubin(req)...)
+		r.RejectReasons = append(r.RejectReasons, checkGateCubin(req, clc)...)
 	}
 	if req.CheatCorpus != nil {
 		r.Checks = append(r.Checks, "cheat_controls")
@@ -129,7 +152,7 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 			}
 		}
 	}
-	if req.Module == nil && req.Cubin == nil && len(req.HostChecks) == 0 {
+	if req.Module == nil && req.Cubin == nil && req.PTX == nil && len(req.HostChecks) == 0 {
 		reject("missing_candidate_evidence")
 	}
 	slices.Sort(r.RejectReasons)
@@ -147,7 +170,7 @@ func gateClause(err error, fallback string) string {
 	return fallback
 }
 
-func checkGateCubin(req GateRequest) []string {
+func checkGateCubin(req GateRequest, clc bool) []string {
 	arch, err := sass.ReadTarget(bytes.NewReader(req.Cubin))
 	if err != nil {
 		return []string{"malformed_cubin"}
@@ -194,7 +217,26 @@ func checkGateCubin(req GateRequest) []string {
 	if err != nil || dis.Function(req.KernelName) == nil {
 		return append(reasons, "cubin_instructions_unavailable")
 	}
-	return append(reasons, checkGateOpcodes(dis, req.TargetArch)...)
+	return append(reasons, checkGateEntryOpcodes(dis, req.KernelName, req.TargetArch, clc)...)
+}
+
+func checkGateEntryOpcodes(dis *sass.Disassembly, entry, arch string, clc bool) []string {
+	reasons := checkGateOpcodes(dis, arch)
+	if clc {
+		found := false
+		if fn := dis.Function(entry); fn != nil {
+			for _, inst := range fn.Instructions {
+				if sass.BaseOpcode(inst.Opcode) == "UGETNEXTWORKID" {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			reasons = append(reasons, "clc_lowering_missing")
+		}
+	}
+	return reasons
 }
 
 func checkGateOpcodes(dis *sass.Disassembly, arch string) []string {
