@@ -2226,6 +2226,7 @@ type BitMismatch struct {
 
 // Stage6ASummary summarizes Stage 6A preregistered direct comparison results.
 type Stage6ASummary struct {
+	RandomLayoutF         []LayoutFCapture  `json:"random_layout_f,omitempty"`
 	ObservedWords         map[string]string `json:"observed_words,omitempty"`
 	LayoutHashes          map[string]string `json:"layout_hashes,omitempty"`
 	PreregisteredSHA256   string            `json:"preregistered_sha256"`
@@ -2239,21 +2240,30 @@ type Stage6ASummary struct {
 	N256TwoChunkMismatch  int               `json:"n256_two_chunk_mismatches"`
 	Lane5DescCellsChecked int               `json:"lane5_desc_cells_checked"`
 	Lane5DescMismatch     int               `json:"lane5_desc_mismatches"`
+	Lane5HostEmuCells     int               `json:"lane5_hostemu_cells_checked,omitempty"`
 	Lane5HostEmuVerified  bool              `json:"lane5_hostemu_verified"`
 }
 
 // Stage6BDistStats records differential fuzzing totals for one (kind, distribution).
 type Stage6BDistStats struct {
-	Kind         string `json:"kind"`
-	Distribution string `json:"distribution"`
-	Tiles        int    `json:"tiles"`
-	DotsChecked  int64  `json:"dots_checked"`
-	Mismatches   int64  `json:"mismatches"`
+	HardwareSHA256  string       `json:"hardware_sha256,omitempty"`
+	ReferenceSHA256 string       `json:"reference_sha256,omitempty"`
+	Sample          []WordSample `json:"first_tile_sample,omitempty"`
+	Seed            uint64       `json:"seed"`
+	Kind            string       `json:"kind"`
+	Distribution    string       `json:"distribution"`
+	K               int          `json:"k,omitempty"`
+	Steps           int          `json:"steps,omitempty"`
+	Tiles           int          `json:"tiles"`
+	DotsChecked     int64        `json:"dots_checked"`
+	NonzeroC        int64        `json:"nonzero_c_steps,omitempty"`
+	Mismatches      int64        `json:"mismatches"`
 }
 
 // Stage6BSummary summarizes Stage 6B high-volume differential fuzzer results.
 type Stage6BSummary struct {
 	Seed            uint64             `json:"seed"`
+	Seeds           []uint64           `json:"seeds,omitempty"`
 	TilesPerDist    int                `json:"tiles_per_dist"`
 	TotalDots       int64              `json:"total_dots_checked"`
 	TotalMismatches int64              `json:"total_mismatches"`

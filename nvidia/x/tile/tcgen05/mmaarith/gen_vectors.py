@@ -10,6 +10,8 @@ Outputs (written relative to this script's directory):
       Deterministic boundary and randomized stress vectors produced by
       sf-tensor/tcgen05's Python models for BF16, F16, and MXF8 (E4M3/UE8M0).
       Every entry carries "provenance": "sftensor_model_prediction".
+  - testdata/mxf4_model_vectors.json
+      Directed and seeded MXF4 E2M1/UE8M0 predictions from the same model.
 
 Usage:
   SF_TENSOR_TCGEN05_DIR=/path/to/tcgen05 go generate ./x/tile/tcgen05/mmaarith
@@ -693,6 +695,65 @@ def _build_mxf8_model_vectors(DotProduct, make_model) -> list[dict]:
     return out
 
 
+def _build_mxf4_model_vectors(DotProduct, make_model) -> dict:
+    model = make_model("e2m1", scaling="ue8m0", kind="mxf4", scale_vec=2)
+    vectors = []
+    unit = (127, 127)
+
+    def pack(nibbles):
+        return bytes(a | (b << 4) for a, b in zip(nibbles[::2], nibbles[1::2])).hex()
+
+    def add(name, a, b, sa=unit, sb=unit, c=0):
+        case = DotProduct(tuple(a), tuple(b), c, sa, sb)
+        word = model.eval(case)
+        vectors.append(dict(name=name, a=pack(a), b=pack(b), scale_a=sa, scale_b=sb,
+                            c=_hex32(c), expected=_hex32(word)))
+        return case, word
+
+    zeros = [0] * 64
+    a = zeros.copy()
+    b = zeros.copy()
+    a[0], b[0] = 2, 2
+    a[32], b[32] = 9, 1
+
+    # The main group contributes 2**-140. Subtracting 2**-175 moves it
+    # just below an FP32 subnormal boundary. The hardware's group floor
+    # discards that term, so the result must stay at 0x00000200.
+    witness, word = add("subnormal-resum-drops-tiny-group", a, b, (57, 40), (57, 41))
+    floor = model.product_subnormal_group_floor_exp
+    model.product_subnormal_group_floor_exp = None
+    assert word == 0x200 and model.eval(witness) == 0x1ff
+    model.product_subnormal_group_floor_exp = floor
+    add("subnormal-resum-at-floor-keeps-group", a, b, (57, 41), (57, 41))
+    a[0] ^= 8
+    a[32] ^= 8
+    add("negative-subnormal-resum", a, b, (57, 40), (57, 41))
+
+    add("two-scale-blocks", [2] * 64, [2] * 64, (127, 129), unit)
+    add("mixed-nibbles-and-signs", list(range(16)) * 4, [6] * 64)
+    add("cancellation-with-c", [2, 10] * 32, [2] * 64, c=0x3f800001)
+    add("c-dominates-group", a, b, (127, 83), unit, 0x43000001)
+    add("positive-overflow", [7] * 64, [7] * 64, (254, 254), (254, 254))
+    add("underflow-to-zero", [9] * 64, [1] * 64, (0, 0), (0, 0))
+    add("negative-zero-c", zeros, zeros, c=0x80000000)
+    add("subnormal-c", zeros, zeros, c=0x80000001)
+    add("scale-nan-with-zero-operands", zeros, zeros, (127, 255), unit)
+    add("accumulator-nan", [2] * 64, [2] * 64, c=0x7fc01234)
+    add("accumulator-infinity", [2] * 64, [2] * 64, c=0xff800000)
+
+    rng = random.Random(0x103A4)
+    for i in range(32):
+        center, width = [(127, 8), (62, 3), (127, 127)][i % 3]
+        scales = lambda: tuple(rng.randint(center - width, center + width) for _ in range(2))
+        a = [rng.randrange(16) for _ in range(64)]
+        b = [rng.randrange(16) for _ in range(64)]
+        c = rng.choice([0, 0x80000000, rng.randrange(1 << 23), rng.getrandbits(32)])
+        add(f"random-{i:02d}", a, b, scales(), scales(), c)
+
+    return dict(schema_version=1, provenance="sftensor_model_prediction",
+                upstream_commit=UPSTREAM_COMMIT, vectors=vectors)
+
+
 def main() -> int:
     DotProduct, make_model, validation = _import_tcgen05()
     report = validation.validate()
@@ -727,6 +788,10 @@ def main() -> int:
         f"wrote {model_path.name} "
         f"(bf16={len(model_doc['bf16'])}, f16={len(model_doc['f16'])}, mxf8={len(model_doc['mxf8'])})"
     )
+    mxf4_path = testdata / "mxf4_model_vectors.json"
+    mxf4_doc = _build_mxf4_model_vectors(DotProduct, make_model)
+    mxf4_path.write_text(json.dumps(mxf4_doc, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {mxf4_path.name} ({len(mxf4_doc['vectors'])} vectors)")
     return 0
 
 

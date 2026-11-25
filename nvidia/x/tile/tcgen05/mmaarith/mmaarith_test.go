@@ -5,6 +5,7 @@
 package mmaarith
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -639,4 +640,51 @@ func TestNoHostFloatInImplementation(t *testing.T) {
 		}
 		return true
 	})
+}
+
+func TestMXF4ModelVectors(t *testing.T) {
+	var fixture struct {
+		Provenance string
+		Vectors    []struct {
+			Name              string
+			A, B, C, Expected string
+			ScaleA            [2]byte `json:"scale_a"`
+			ScaleB            [2]byte `json:"scale_b"`
+		}
+	}
+	data, err := os.ReadFile("testdata/mxf4_model_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.Provenance != "sftensor_model_prediction" || len(fixture.Vectors) != 46 {
+		t.Fatalf("unexpected MXF4 model fixture: %q, %d vectors", fixture.Provenance, len(fixture.Vectors))
+	}
+	for _, v := range fixture.Vectors {
+		t.Run(v.Name, func(t *testing.T) {
+			readOperand := func(s string) [32]byte {
+				t.Helper()
+				b, err := hex.DecodeString(s)
+				if err != nil || len(b) != 32 {
+					t.Fatalf("invalid MXF4 operand %q: %v", s, err)
+				}
+				return [32]byte(b)
+			}
+			readWord := func(s string) uint32 {
+				t.Helper()
+				word, err := strconv.ParseUint(s, 0, 32)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return uint32(word)
+			}
+			a, b := readOperand(v.A), readOperand(v.B)
+			c, want := readWord(v.C), readWord(v.Expected)
+			if got := MXF4Dot(&a, &b, v.ScaleA, v.ScaleB, c); got != want {
+				t.Errorf("MXF4Dot = %08x, want %08x", got, want)
+			}
+		})
+	}
 }

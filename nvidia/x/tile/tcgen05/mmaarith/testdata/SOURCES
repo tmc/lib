@@ -50,6 +50,24 @@ Files in this directory
    and full tile digests. The no-floor hypothesis measured 0x00000001.
    TestSM103ObservedWords checks both captures against the reference.
 
+5. mxf4_model_vectors.json
+   Provenance: sf-tensor MXF4 E2M1/UE8M0 scale_vec::2X predictions at d96b821.
+   Operands use 32 packed bytes with the first nibble in the low bits.
+   The directed cases cover the subnormal group re-sum and its cutoff,
+   including a witness whose result changes when the floor is disabled.
+   TestMXF4ModelVectors checks the generated words.
+
+6. sm103a_followup_observed.json
+   Provenance: sm103probe on NVIDIA GB300 with --mode=all --verify-hostemu
+   --chained --seed=1 --fuzz-seeds=3 --fuzz-tiles=1024 --arch=sm_103a.
+   Digests are SHA-256 over little-endian uint32 words in tile, row, column
+   order. For Layout F the row index is the TMEM lane index. Each chained
+   distribution has separate full hardware and Go reference digests and
+   four words from its first tile. Single-instruction MXF4 is also included.
+   TestSM103ChainedAndLayoutFObservedWords checks the full digest for each
+   Layout F tile, compares each chained digest pair, and regenerates the
+   inputs and reference words for every recorded sample.
+
 Regeneration
 ------------
 

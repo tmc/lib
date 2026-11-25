@@ -30,6 +30,14 @@ func ExampleMXF8Dot() {
 	fmt.Printf("%08x\n", mmaarith.MXF8Dot(&a, &a, 127, 127, 0))
 	// Output: 3f800000
 }
+
+func ExampleMXF4Dot() {
+	a := [32]byte{0x02} // E2M1 1 followed by 0
+	unit := [2]byte{127, 127}
+	fmt.Printf("%08x\n", mmaarith.MXF4Dot(&a, &a, unit, unit, 0))
+	// Output: 3f800000
+}
+
 func ExampleBF16GEMMSchedule() {
 	a := make([]uint16, 16)
 	a[0] = 0x3f80

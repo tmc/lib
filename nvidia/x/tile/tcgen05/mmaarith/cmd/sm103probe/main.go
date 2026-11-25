@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -35,22 +37,31 @@ func main() {
 	receiptPath := flag.String("receipt", "", "optional path to write JSON provenance & mismatch receipt (also prints summary to stdout)")
 	fuzzTiles := flag.Int("fuzz-tiles", 16, "number of 128x256 (32,768-dot) tiles per (kind, distribution) in Stage 6B")
 	seed := flag.Uint64("seed", 0x103a2026, "PRNG seed for Stage 6B differential fuzzing")
+	chained := flag.Bool("chained", false, "also fuzz chained K=960 and K=2880 in Stage 6B")
+	verifyHostEmu := flag.Bool("verify-hostemu", false, "compare random Layout F tiles on hostemu and hardware in Stage 6A")
+	fuzzSeeds := flag.Int("fuzz-seeds", 1, "number of deterministic Stage 6B seeds")
 	archOverride := flag.String("arch", "auto", "NVRTC physical target arch (auto, sm_103a, sm_100a)")
 	devOrdinal := flag.Int("device", 0, "CUDA device ordinal")
 	flag.Parse()
 
 	if *mode == "dump-cuda" {
-		fmt.Print(probe.SM103ProbeKernelsCUDA)
+		fmt.Print(probe.SM103ProbeKernelsCUDA + probe.ChainProbeCUDA)
 		return
 	}
 
-	if err := run(*mode, *preregPath, *receiptPath, *fuzzTiles, *seed, *archOverride, *devOrdinal); err != nil {
+	if err := run(*mode, *preregPath, *receiptPath, *fuzzTiles, *fuzzSeeds, *seed, *archOverride, *devOrdinal, *verifyHostEmu, *chained); err != nil {
 		fmt.Fprintf(os.Stderr, "sm103probe: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archOverride string, devOrdinal int) error {
+func run(mode, preregPath, receiptPath string, fuzzTiles, fuzzSeeds int, seed uint64, archOverride string, devOrdinal int, verifyHostEmu, chained bool) error {
+	if fuzzTiles < 1 || fuzzSeeds < 1 {
+		return fmt.Errorf("fuzz-tiles and fuzz-seeds must be positive")
+	}
+	if mode != "6a" && mode != "6b" && mode != "all" {
+		return fmt.Errorf("unknown mode %q", mode)
+	}
 	if err := driver.Load(""); err != nil {
 		return fmt.Errorf("CUDA driver unavailable (run on a GB300/B200 GPU pod): %w", err)
 	}
@@ -78,7 +89,7 @@ func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archO
 		prov.SMArch = targetArch
 	}
 
-	prog, err := nvrtc.CreateProgram(probe.SM103ProbeKernelsCUDA, "sm103_mmaarith_probe.cu")
+	prog, err := nvrtc.CreateProgram(probe.SM103ProbeKernelsCUDA+probe.ChainProbeCUDA, "sm103_mmaarith_probe.cu")
 	if err != nil {
 		return fmt.Errorf("nvrtc.CreateProgram: %w", err)
 	}
@@ -202,55 +213,43 @@ func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archO
 				}
 			}
 		}
+		if verifyHostEmu {
+			cases := layoutFCases()
+			if err := verifyLayoutF(context.Background(), cases); err != nil {
+				return err
+			}
+			for _, c := range cases {
+				got, err := launchLane5(dev, mod, c.probe, c.a, c.b)
+				if err != nil {
+					return err
+				}
+				if err := equalLayoutF(c, got); err != nil {
+					return err
+				}
+				s6a.Lane5HostEmuCells += len(got)
+				s6a.RandomLayoutF = append(s6a.RandomLayoutF, probe.LayoutFCapture{
+					Name: c.probe.Name, Seed: c.probe.Seed, Steps: c.probe.KSteps,
+					Words: len(got), SHA256: probe.HashUint32LE(got), Sample: probe.SampleWords(got),
+				})
+			}
+			s6a.Lane5HostEmuVerified = true
+		}
 		receipt.Stage6A = s6a
 	}
 
 	if mode == "6b" || mode == "all" {
-		if fuzzTiles < 1 {
-			fuzzTiles = 1
-		}
 		s6b := &probe.Stage6BSummary{Seed: seed, TilesPerDist: fuzzTiles}
-		const maxLog = 256
-		for di, dist := range probe.AllFuzzDists() {
-			for _, bf16 := range []bool{true, false} {
-				kind := "f16"
-				tag := uint64(0x0f160000)
-				if bf16 {
-					kind = "bf16"
-					tag = 0xbf160000
-				}
-				st := probe.Stage6BDistStats{Kind: kind, Distribution: string(dist), Tiles: fuzzTiles}
-				for ti := 0; ti < fuzzTiles; ti++ {
-					tile := probe.GenerateF16FuzzTile(seed^uint64(tag+uint64(di*1024+ti)), dist, bf16)
-					obs, err := launchF16(dev, mod, &tile)
-					if err != nil {
-						return err
-					}
-					tot, mm, recs := probe.CompareF16Tile("6b_fuzz", string(dist), ti, &tile, obs, maxLog-len(receipt.Mismatches))
-					st.DotsChecked += int64(tot)
-					st.Mismatches += int64(mm)
-					receipt.Mismatches = append(receipt.Mismatches, recs...)
-				}
-				s6b.PerDistribution = append(s6b.PerDistribution, st)
-				s6b.TotalDots += st.DotsChecked
-				s6b.TotalMismatches += st.Mismatches
+		for i := range fuzzSeeds {
+			runSeed := seed + uint64(i)
+			s6b.Seeds = append(s6b.Seeds, runSeed)
+			if err := runFuzz(dev, mod, s6b, &receipt.Mismatches, fuzzTiles, runSeed); err != nil {
+				return fmt.Errorf("fuzz seed %d: %w", runSeed, err)
 			}
-
-			st := probe.Stage6BDistStats{Kind: "mxf8", Distribution: string(dist), Tiles: fuzzTiles}
-			for ti := 0; ti < fuzzTiles; ti++ {
-				tile := probe.GenerateMXF8FuzzTile(seed^uint64(0xe4a30000+di*1024+ti), dist)
-				obs, err := launchMXF8(dev, mod, &tile)
-				if err != nil {
-					return err
+			if chained {
+				if err := runChainFuzz(dev, mod, s6b, &receipt.Mismatches, fuzzTiles, runSeed); err != nil {
+					return fmt.Errorf("chain seed %d: %w", runSeed, err)
 				}
-				tot, mm, recs := probe.CompareMXF8Tile("6b_fuzz", string(dist), ti, &tile, obs, maxLog-len(receipt.Mismatches))
-				st.DotsChecked += int64(tot)
-				st.Mismatches += int64(mm)
-				receipt.Mismatches = append(receipt.Mismatches, recs...)
 			}
-			s6b.PerDistribution = append(s6b.PerDistribution, st)
-			s6b.TotalDots += st.DotsChecked
-			s6b.TotalMismatches += st.Mismatches
 		}
 		receipt.Stage6B = s6b
 	}
@@ -270,6 +269,82 @@ func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archO
 	fmt.Print(string(outJSON))
 	if !receipt.Passed {
 		return fmt.Errorf("detected hardware bit mismatches (see JSON receipt)")
+	}
+	return nil
+}
+
+const maxFuzzSamples = 256
+
+func recordDistribution(s *probe.Stage6BSummary, st probe.Stage6BDistStats) {
+	s.PerDistribution = append(s.PerDistribution, st)
+	s.TotalDots += st.DotsChecked
+	s.TotalMismatches += st.Mismatches
+	fmt.Fprintf(os.Stderr, "fuzz: seed %d %s %s K=%d steps=%d: %d tiles, %d/%d mismatches\n",
+		st.Seed, st.Kind, st.Distribution, st.K, st.Steps, st.Tiles, st.Mismatches, st.DotsChecked)
+}
+
+type fuzzResult struct {
+	dots, misses int
+	samples      []probe.BitMismatch
+	err          error
+}
+
+func runFuzz(dev *cuda.Device, mod *cuda.Module, summary *probe.Stage6BSummary, samples *[]probe.BitMismatch, tiles int, seed uint64) error {
+	var device sync.Mutex
+	for di, dist := range probe.AllFuzzDists() {
+		for _, kind := range []string{"bf16", "f16", "mxf8"} {
+			st := probe.Stage6BDistStats{Kind: kind, Distribution: string(dist), Tiles: tiles, Seed: seed, Steps: 1}
+			check := func(ti int) fuzzResult {
+				const perTile = 8
+				switch kind {
+				case "mxf8":
+					tile := probe.GenerateMXF8FuzzTile(probe.TileSeed(seed, 0xe4a30000, di, ti), dist)
+					device.Lock()
+					obs, err := launchMXF8(dev, mod, &tile)
+					device.Unlock()
+					if err != nil {
+						return fuzzResult{err: err}
+					}
+					n, m, r := probe.CompareMXF8Tile("6b_fuzz", string(dist), ti, &tile, obs, perTile)
+					return fuzzResult{n, m, r, nil}
+				default:
+					tag := uint64(0x0f160000)
+					bf16 := kind == "bf16"
+					if bf16 {
+						tag = 0xbf160000
+					}
+					tile := probe.GenerateF16FuzzTile(probe.TileSeed(seed, tag, di, ti), dist, bf16)
+					device.Lock()
+					obs, err := launchF16(dev, mod, &tile)
+					device.Unlock()
+					if err != nil {
+						return fuzzResult{err: err}
+					}
+					n, m, r := probe.CompareF16Tile("6b_fuzz", string(dist), ti, &tile, obs, perTile)
+					return fuzzResult{n, m, r, nil}
+				}
+			}
+			const batchSize = 32
+			for start := 0; start < tiles; start += batchSize {
+				var results [batchSize]fuzzResult
+				n := min(batchSize, tiles-start)
+				var wg sync.WaitGroup
+				for i := range n {
+					wg.Go(func() { results[i] = check(start + i) })
+				}
+				wg.Wait()
+				for i, r := range results[:n] {
+					if r.err != nil {
+						return fmt.Errorf("%s %s tile %d: %w", kind, dist, start+i, r.err)
+					}
+					st.DotsChecked += int64(r.dots)
+					st.Mismatches += int64(r.misses)
+					keep := min(len(r.samples), max(0, maxFuzzSamples-len(*samples)))
+					*samples = append(*samples, r.samples[:keep]...)
+				}
+			}
+			recordDistribution(summary, st)
+		}
 	}
 	return nil
 }
