@@ -9,6 +9,7 @@ import (
 	"github.com/tmc/lib/egraphcore"
 	cudashape "github.com/tmc/lib/nvidia/x/host/shape"
 	cudair "github.com/tmc/lib/nvidia/x/ir/graph"
+	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 var (
@@ -31,6 +32,7 @@ var (
 	ErrUnalignedVectorAccess       = errors.New("egraph: unaligned vector memory access in rewrite")
 	ErrIncompatibleNumericalPolicy = errors.New("egraph: incompatible numerical policies in rewrite")
 	ErrIncompatibleScaleSpec       = errors.New("egraph: incompatible scale spec in rewrite")
+	ErrIncompatibleLayoutFact      = errors.New("egraph: incompatible layout fact in rewrite")
 	ErrMissingTypedMetadata        = errors.New("egraph: mandatory rewrite requires typed metadata")
 	ErrInvalidRewriteProof         = errors.New("egraph: rewrite proof precondition not met")
 )
@@ -121,7 +123,11 @@ func NewLegalAdapter(g *EGraph) *LegalAdapter {
 		a.metadataErr = err
 		return a
 	}
-	_, a.metadataErr = g.Facts().Register(scaleSpecSchema())
+	if _, err := g.Facts().Register(scaleSpecSchema()); err != nil {
+		a.metadataErr = err
+		return a
+	}
+	_, a.metadataErr = g.Facts().Register(layoutFactSchema())
 	return a
 }
 
@@ -268,6 +274,131 @@ func decodeScaleSpec(row []egraphcore.Value[Id]) (ScaleSpec, error) {
 	return spec, nil
 }
 
+func layoutFactSchema() egraphcore.Schema {
+	return egraphcore.Schema{
+		Name: "nvidia.layout_fact",
+		Columns: []egraphcore.Column{
+			{Kind: egraphcore.ClassValue},
+			{Kind: egraphcore.StringValue}, // CuTe
+			{Kind: egraphcore.Int64Value},  // AlignBytes
+			{Kind: egraphcore.Int64Value},  // Swizzle
+			{Kind: egraphcore.BoolValue},   // Transpose
+			{Kind: egraphcore.Int64Value},  // SplitK
+		},
+	}
+}
+
+func (a *LegalAdapter) layoutFactRelation() (*egraphcore.Relation[Id], error) {
+	if a == nil || a.g == nil {
+		return nil, fmt.Errorf("egraph: nil legal adapter")
+	}
+	if a.metadataErr != nil {
+		return nil, a.metadataErr
+	}
+	relation := a.g.Facts().Get("nvidia.layout_fact")
+	if relation == nil {
+		return nil, fmt.Errorf("egraph: layout fact relation is not registered")
+	}
+	return relation, nil
+}
+
+// SetLayoutFact records a validated LayoutFact for an e-class.
+func (a *LegalAdapter) SetLayoutFact(id Id, fact LayoutFact) error {
+	if err := fact.Validate(); err != nil {
+		return err
+	}
+	if _, err := a.layoutFactRelation(); err != nil {
+		return err
+	}
+	root := a.g.Find(id)
+	staged := a.g.Facts().Clone()
+	relation := staged.Get("nvidia.layout_fact")
+	rows, complete, err := relation.Query([]egraphcore.Filter[Id]{{Column: 0, Value: egraphcore.Class(root)}}, a.g.Find, nil)
+	if err != nil {
+		return fmt.Errorf("egraph: query layout fact for update: %w", err)
+	}
+	if !complete {
+		return fmt.Errorf("egraph: layout fact update query was incomplete")
+	}
+	for _, row := range rows {
+		if _, err := relation.Delete(row, a.g.Find); err != nil {
+			return fmt.Errorf("egraph: delete layout fact: %w", err)
+		}
+	}
+	if _, err := relation.Add(layoutFactValues(root, fact), a.g.Find); err != nil {
+		return fmt.Errorf("egraph: add layout fact: %w", err)
+	}
+	if err := a.g.Facts().ReplaceFrom(staged, nil); err != nil {
+		return fmt.Errorf("egraph: commit layout fact: %w", err)
+	}
+	return nil
+}
+
+// GetLayoutFact retrieves the LayoutFact for an e-class.
+func (a *LegalAdapter) GetLayoutFact(id Id) (LayoutFact, bool) {
+	fact, ok, _ := a.getLayoutFact(id)
+	return fact, ok
+}
+
+// GetLayoutFactChecked retrieves the LayoutFact for an e-class and reports
+// query or decoding errors separately from absent facts.
+func (a *LegalAdapter) GetLayoutFactChecked(id Id) (LayoutFact, bool, error) {
+	return a.getLayoutFact(id)
+}
+
+func (a *LegalAdapter) getLayoutFact(id Id) (LayoutFact, bool, error) {
+	relation, err := a.layoutFactRelation()
+	if err != nil {
+		return LayoutFact{}, false, err
+	}
+	rows, complete, err := relation.Query([]egraphcore.Filter[Id]{{Column: 0, Value: egraphcore.Class(a.g.Find(id))}}, a.g.Find, nil)
+	if err != nil {
+		return LayoutFact{}, false, fmt.Errorf("egraph: query layout fact: %w", err)
+	}
+	if !complete {
+		return LayoutFact{}, false, fmt.Errorf("egraph: layout fact query was incomplete")
+	}
+	if len(rows) == 0 {
+		return LayoutFact{}, false, nil
+	}
+	if len(rows) != 1 {
+		return LayoutFact{}, false, fmt.Errorf("egraph: multiple layout fact rows for class %d", a.g.Find(id))
+	}
+	fact, err := decodeLayoutFact(rows[0])
+	if err != nil {
+		return LayoutFact{}, false, fmt.Errorf("egraph: decode layout fact: %w", err)
+	}
+	return fact, true, nil
+}
+
+func layoutFactValues(id Id, fact LayoutFact) []egraphcore.Value[Id] {
+	return []egraphcore.Value[Id]{
+		egraphcore.Class[Id](id),
+		egraphcore.String[Id](fact.CuTe),
+		egraphcore.Int64[Id](int64(fact.AlignBytes)),
+		egraphcore.Int64[Id](int64(fact.Swizzle)),
+		egraphcore.Bool[Id](fact.Transpose),
+		egraphcore.Int64[Id](int64(fact.SplitK)),
+	}
+}
+
+func decodeLayoutFact(row []egraphcore.Value[Id]) (LayoutFact, error) {
+	if len(row) != 6 {
+		return LayoutFact{}, fmt.Errorf("egraph: invalid layout fact row")
+	}
+	fact := LayoutFact{
+		CuTe:       row[1].String,
+		AlignBytes: int(row[2].Int64),
+		Swizzle:    layout.Swizzle(row[3].Int64),
+		Transpose:  row[4].Bool,
+		SplitK:     int(row[5].Int64),
+	}
+	if err := fact.Validate(); err != nil {
+		return LayoutFact{}, err
+	}
+	return fact, nil
+}
+
 func (a *LegalAdapter) metadataRelation() (*egraphcore.Relation[Id], error) {
 	if a == nil || a.g == nil {
 		return nil, fmt.Errorf("egraph: nil legal adapter")
@@ -398,6 +529,18 @@ func (a *LegalAdapter) LegalUnion(id1, id2 Id) (Id, bool, error) {
 		return root1, false, fmt.Errorf("%w: %+v vs %+v", ErrIncompatibleScaleSpec, spec1, spec2)
 	}
 
+	lf1, hasLF1, err := a.getLayoutFact(root1)
+	if err != nil {
+		return root1, false, err
+	}
+	lf2, hasLF2, err := a.getLayoutFact(root2)
+	if err != nil {
+		return root1, false, err
+	}
+	if hasLF1 != hasLF2 || (hasLF1 && lf1 != lf2) {
+		return root1, false, fmt.Errorf("%w: %+v vs %+v", ErrIncompatibleLayoutFact, lf1, lf2)
+	}
+
 	trial := a.g.Clone()
 	newRoot, merged, err := trial.UnionChecked(root1, root2)
 	if err != nil {
@@ -423,6 +566,16 @@ func (a *LegalAdapter) LegalUnion(id1, id2 Id) (Id, bool, error) {
 			}
 			if hasSpec1 {
 				if err := trialAdapter.SetScaleSpec(newRoot, spec1); err != nil {
+					return newRoot, merged, err
+				}
+			}
+		}
+		if lrel, err := trialAdapter.layoutFactRelation(); err == nil {
+			if err := lrel.Recanonicalize(trial.Find); err != nil {
+				return newRoot, merged, fmt.Errorf("egraph: recanonicalize layout fact: %w", err)
+			}
+			if hasLF1 {
+				if err := trialAdapter.SetLayoutFact(newRoot, lf1); err != nil {
 					return newRoot, merged, err
 				}
 			}

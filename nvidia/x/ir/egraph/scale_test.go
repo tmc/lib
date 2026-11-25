@@ -276,3 +276,73 @@ func TestScaledTensorQuantizeAndDeviceScalar(t *testing.T) {
 		t.Fatalf("AddDeviceScalar: %v", err)
 	}
 }
+
+func TestQuantizeDequantizeNotIdentity(t *testing.T) {
+	// Lossy quantization: (dequantize (quantize x)) MUST NOT be rewritten or
+	// merged into x's e-class.
+	g := New()
+	x := g.Add(NewLeaf("x_bf16"))
+	mxSpec := ScaleSpecMXFP8(ScaleStorageFlat, ScaleVec1X)
+	q, err := AddQuantize(g, mxSpec, x)
+	if err != nil {
+		t.Fatalf("AddQuantize: %v", err)
+	}
+	dq, err := AddDequantize(g, mxSpec, q)
+	if err != nil {
+		t.Fatalf("AddDequantize: %v", err)
+	}
+
+	rules := append(AllTileRules(), LayoutViewRules()...)
+	Saturate(g, rules, 10)
+	if g.Find(dq) == g.Find(x) {
+		t.Fatalf("(dequantize (quantize x)) was illegally merged into x's e-class")
+	}
+
+	// LegalAdapter must also refuse merging BF16 source with quantized/dequantized class.
+	a := NewLegalAdapter(g)
+	shape, err := cudashape.New(16, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := TypedMetadata{
+		Shape:     shape,
+		DType:     cudair.BFloat16,
+		Layout:    cudashape.LayoutRowMajor,
+		Effect:    cudair.EffectReadOnly,
+		Alignment: 16,
+	}
+	if err := a.SetMetadata(x, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetMetadata(dq, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetScaleSpec(x, ScaleSpecBF16()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetScaleSpec(dq, mxSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.LegalUnion(x, dq); !errors.Is(err, ErrIncompatibleScaleSpec) {
+		t.Fatalf("LegalUnion(x, dequantize(quantize(x))) = %v, want ErrIncompatibleScaleSpec", err)
+	}
+}
+
+func TestClampUE8M0ExponentRange(t *testing.T) {
+	// UE8M0 quantization must stay in [1, 254] and never flush 254 to zero.
+	if got := ClampUE8M0Exponent(0); got != 1 {
+		t.Errorf("ClampUE8M0Exponent(0) = %d, want 1", got)
+	}
+	if got := ClampUE8M0Exponent(1); got != 1 {
+		t.Errorf("ClampUE8M0Exponent(1) = %d, want 1", got)
+	}
+	if got := ClampUE8M0Exponent(127); got != 127 {
+		t.Errorf("ClampUE8M0Exponent(127) = %d, want 127", got)
+	}
+	if got := ClampUE8M0Exponent(254); got != 254 {
+		t.Errorf("ClampUE8M0Exponent(254) = %d, want 254 (must never flush to 0)", got)
+	}
+	if got := ClampUE8M0Exponent(255); got != 254 {
+		t.Errorf("ClampUE8M0Exponent(255) = %d, want 254", got)
+	}
+}

@@ -74,6 +74,19 @@ func (d DType) OOBPadByte() byte {
 	}
 }
 
+// ClampUE8M0Exponent clamps a biased UE8M0 exponent byte into [1, 254]
+// (0x01..0xFE). Code 254 (2^127) is preserved as non-zero (confirmed non-zero
+// on GB300 silicon); 0 is lifted to 1 and 255 (NaN) is clamped to 254.
+func ClampUE8M0Exponent(code uint8) uint8 {
+	if code == 0 {
+		return 1
+	}
+	if code == 0xFF {
+		return 0xFE
+	}
+	return code
+}
+
 // ScaleStorage identifies how block scale factors are laid out in memory.
 type ScaleStorage uint8
 

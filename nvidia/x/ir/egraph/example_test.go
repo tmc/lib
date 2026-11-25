@@ -180,3 +180,24 @@ func ExampleShadowTuner() {
 	// candidate: fused_rmsnorm_gemv (block 256)
 	// promote Block(256): true
 }
+
+func ExampleSwapABRules() {
+	eg := egraph.New()
+	a := eg.Add(egraph.NewLeaf("a"))
+	b := eg.Add(egraph.NewLeaf("b"))
+	eg.Add(egraph.NewNode("matmul", a, b))
+
+	egraph.Saturate(eg, egraph.SwapABRules(), 4)
+	swapped := egraph.Pat("transpose",
+		egraph.Pat("matmul",
+			egraph.Pat("transpose", egraph.Pat("b")),
+			egraph.Pat("transpose", egraph.Pat("a")),
+		),
+	)
+	fmt.Println("eligible(1, 960):", egraph.SwapABEligible(1, 960))
+	fmt.Println("swapped present:", len(swapped.Search(eg)) > 0)
+
+	// Output:
+	// eligible(1, 960): true
+	// swapped present: true
+}
