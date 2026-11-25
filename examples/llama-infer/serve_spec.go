@@ -5,10 +5,37 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 	cudaspec "github.com/tmc/lib/nvidia/x/nn/spec"
 )
+
+// normalizeSpecPrecision returns the serving weight dtype ("bf16" or "fp8")
+// for speculative decoding given an explicit precision string and whether the
+// target engine holds prequantized FP8 weights.
+func normalizeSpecPrecision(precision string, weightsFP8 bool) string {
+	if weightsFP8 || strings.EqualFold(precision, "fp8") {
+		return "fp8"
+	}
+	return "bf16"
+}
+
+// specSettingsBootstrap returns the servesettings bootstrap map for a
+// single-slot speculative target or draft serveStep at the given precision.
+// FP8 steps use cuBLASLt FP8 CUDA graphs instead of the BF16 decode megakernel.
+func specSettingsBootstrap(precision string) map[string]any {
+	p := normalizeSpecPrecision(precision, false)
+	mega := p != "fp8"
+	return map[string]any{
+		"serve.weight_dtype":      p,
+		"serve.max_active":        1,
+		"serve.prefix_cache":      false,
+		"serve.cublaslt_autotune": false,
+		"serve.megakernel":        mega,
+		"serve.megakernel_head":   mega,
+	}
+}
 
 // serveVerifyRows is the most rows of a speculative step: the current
 // token and its drafts.

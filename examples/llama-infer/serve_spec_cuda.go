@@ -219,6 +219,7 @@ func newServeDraftModel(targetEngine *ModelEngine, draftPath string, draftK int)
 	if loaded.MaxSeqLen > 0 && loaded.MaxSeqLen < maxSeq {
 		maxSeq = loaded.MaxSeqLen
 	}
+	draftPrecision := normalizeSpecPrecision("", targetEngine != nil && targetEngine.weights != nil && targetEngine.weights.fp8)
 	draftCfg := Config{
 		Name:        filepath.Base(draftPath),
 		ModelPath:   draftPath,
@@ -232,7 +233,7 @@ func newServeDraftModel(targetEngine *ModelEngine, draftPath string, draftK int)
 		MaxSeqLen:   maxSeq,
 		Eps:         loaded.RmsNormEps,
 		RopeTheta:   loaded.RopeTheta,
-		Precision:   "bf16",
+		Precision:   draftPrecision,
 		BOSTokenID:  loaded.BOSTokenID,
 		EOSTokenID:  loaded.EOSTokenID,
 		EOSTokenIDs: loaded.EOSTokenIDs,
@@ -242,14 +243,7 @@ func newServeDraftModel(targetEngine *ModelEngine, draftPath string, draftK int)
 		return nil, fmt.Errorf("spec draft: load engine: %w", err)
 	}
 	draftMgr, err := servesettings.New(servesettings.Options{
-		Bootstrap: map[string]any{
-			"serve.weight_dtype":      "bf16",
-			"serve.max_active":        1,
-			"serve.prefix_cache":      false,
-			"serve.cublaslt_autotune": false,
-			"serve.megakernel":        true,
-			"serve.megakernel_head":   true,
-		},
+		Bootstrap: specSettingsBootstrap(draftPrecision),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("spec draft: settings: %w", err)
@@ -259,7 +253,7 @@ func newServeDraftModel(targetEngine *ModelEngine, draftPath string, draftK int)
 		return nil, fmt.Errorf("spec draft: serve step: %w", err)
 	}
 	// Pre-warm M=1 (normal draft step) and M=2 (full-acceptance catch-up)
-	// megakernel CUDA graphs on the draft model.
+	// CUDA graphs on the draft model (hits cache for FP8 warm shapes).
 	if !draftStep.eager {
 		if err := draftEng.dev.WithContext(func() error {
 			for _, m := range []int{1, 2} {
@@ -283,8 +277,9 @@ func newServeDraftModel(targetEngine *ModelEngine, draftPath string, draftK int)
 // CUDA serving backend and prints throughput and acceptance metrics.
 func runSpecCLICuda(ctx context.Context, eng *ModelEngine, cfg Config) error {
 	if eng.weights == nil || eng.weights.DType() != WeightBF16 {
-		return fmt.Errorf("spec-draft-path requires bf16 weights (got %s); pass -precision bf16", eng.weights.DType())
+		return fmt.Errorf("spec-draft-path requires bf16 or fp8 weights (got %s); pass -precision bf16 or -precision fp8", eng.weights.DType())
 	}
+	precision := normalizeSpecPrecision(cfg.Precision, eng.weights.fp8)
 	prompt := cfg.Prompt
 	if prompt == "" {
 		prompt = "The capital of France is"
@@ -294,14 +289,7 @@ func runSpecCLICuda(ctx context.Context, eng *ModelEngine, cfg Config) error {
 		maxTokens = 10
 	}
 	mgr, err := servesettings.New(servesettings.Options{
-		Bootstrap: map[string]any{
-			"serve.weight_dtype":      "bf16",
-			"serve.max_active":        1,
-			"serve.prefix_cache":      false,
-			"serve.cublaslt_autotune": false,
-			"serve.megakernel":        true,
-			"serve.megakernel_head":   true,
-		},
+		Bootstrap: specSettingsBootstrap(precision),
 	})
 	if err != nil {
 		return fmt.Errorf("spec cli settings: %w", err)
@@ -328,7 +316,7 @@ func runSpecCLICuda(ctx context.Context, eng *ModelEngine, cfg Config) error {
 	}
 	defer sched.Close()
 
-	fmt.Printf("--- Speculative Decoding (NVIDIA CUDA, draft=%s, K=%d) ---\n", filepath.Base(cfg.SpecDraftPath), cfg.SpecDraftK)
+	fmt.Printf("--- Speculative Decoding (NVIDIA CUDA, precision=%s, draft=%s, K=%d) ---\n", precision, filepath.Base(cfg.SpecDraftPath), cfg.SpecDraftK)
 	fmt.Printf("Prompt: %q\n", prompt)
 	tStart := time.Now()
 	stream, err := sched.Submit(ctx, continuousbatch.Request{

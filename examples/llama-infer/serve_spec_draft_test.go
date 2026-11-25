@@ -5,8 +5,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
+
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // fakeModelKV simulates a deterministic autoregressive model with an explicit
@@ -288,5 +291,135 @@ func TestDraftModelEOSAndMultiRequestReset(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Fatalf("request %d EOS parity mismatch:\ngot  = %v\nwant = %v", i, got, want)
 		}
+	}
+}
+
+func TestServeSpecFP8PrecisionAndBootstrap(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		precision  string
+		weightsFP8 bool
+		want       string
+		wantMega   bool
+	}{
+		{"bf16 default", "", false, "bf16", true},
+		{"bf16 explicit", "bf16", false, "bf16", true},
+		{"fp8 flag", "fp8", false, "fp8", false},
+		{"fp8 uppercase flag", "FP8", false, "fp8", false},
+		{"fp8 prequantized weights", "", true, "fp8", false},
+		{"fp8 weights override bf16", "bf16", true, "fp8", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeSpecPrecision(tc.precision, tc.weightsFP8)
+			if got != tc.want {
+				t.Fatalf("normalizeSpecPrecision(%q, %v) = %q, want %q", tc.precision, tc.weightsFP8, got, tc.want)
+			}
+			mgr, err := servesettings.New(servesettings.Options{
+				Bootstrap: specSettingsBootstrap(got),
+			})
+			if err != nil {
+				t.Fatalf("servesettings.New(%s): %v", got, err)
+			}
+			snap := mgr.Snapshot()
+			if snap.Model.WeightDType != tc.want {
+				t.Fatalf("WeightDType = %q, want %q", snap.Model.WeightDType, tc.want)
+			}
+			if snap.Compiler.Megakernel != tc.wantMega || snap.Compiler.MegakernelHead != tc.wantMega {
+				t.Fatalf("Megakernel=%v MegakernelHead=%v, want %v", snap.Compiler.Megakernel, snap.Compiler.MegakernelHead, tc.wantMega)
+			}
+			if tc.want == "fp8" {
+				// FP8 decode warm shapes must cover every draft/verify shape
+				// up to serveVerifyRows-1 without requiring eager fallback.
+				warm := make(map[serveShape]bool)
+				for _, sh := range fp8DecodeWarmShapes() {
+					warm[sh] = true
+				}
+				for _, k := range []int{1, 2, 4, 8, serveVerifyRows - 1} {
+					for _, sh := range specVerifyShapes(k) {
+						if !warm[sh] {
+							t.Fatalf("fp8DecodeWarmShapes missing spec verify shape %+v (k=%d)", sh, k)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// quantizeE4M3Approx simulates FP8 E4M3 per-row quantization noise on a logit
+// vector so the parity test exercises realistic FP8 argmax behavior alongside
+// exact KV rollback.
+func quantizeE4M3Approx(v float32) float32 {
+	if v == 0 {
+		return 0
+	}
+	sign := float32(1)
+	if v < 0 {
+		sign = -1
+		v = -v
+	}
+	// 3 mantissa bits -> 8 steps per power-of-two bin.
+	exp := math.Floor(math.Log2(float64(v)))
+	scale := math.Pow(2, exp-3)
+	q := math.Round(float64(v)/scale) * scale
+	return sign * float32(q)
+}
+
+func TestDraftModelFP8GreedyBitExactParity(t *testing.T) {
+	// Deterministic FP8-quantized target and draft models over a 32-token vocab
+	// where every output depends on the entire committed prefix.
+	scoreVocab := func(hist []int32, salt uint64) int32 {
+		bestTok := int32(0)
+		bestLogit := float32(math.Inf(-1))
+		for tok := int32(0); tok < 32; tok++ {
+			var h uint64 = 1469598103934665603 ^ salt
+			for _, x := range hist {
+				h ^= uint64(x) + 0x9e3779b97f4a7c15
+				h *= 1099511628211
+			}
+			h ^= uint64(tok) * 0xbf58476d1ce4e5b9
+			h *= 0x94d049bb133111eb
+			raw := float32(int64(h%2000)-1000) / 100.0
+			q := quantizeE4M3Approx(raw)
+			if q > bestLogit {
+				bestLogit = q
+				bestTok = tok
+			}
+		}
+		return bestTok
+	}
+	fp8TargetPredict := func(hist []int32) int32 {
+		return scoreVocab(hist, 0xF08F08)
+	}
+	fp8DraftMixed := func(hist []int32) int32 {
+		// Agree with FP8 target on ~60% of positions, disagree on ~40% to
+		// exercise partial acceptance, full acceptance, and full KV rollback.
+		if len(hist)%5 == 0 || len(hist)%7 == 0 {
+			return scoreVocab(hist, 0xD2AF7)
+		}
+		return fp8TargetPredict(hist)
+	}
+
+	prompt := []int32{2, 9, 17, 4, 23, 11, 6, 15}
+	isEOS := func(id int32) bool { return id == 31 }
+
+	for _, k := range []int{1, 2, 4, 5, 8} {
+		t.Run(fmt.Sprintf("FP8_K=%d", k), func(t *testing.T) {
+			refTarget := newFakeModelKV(fp8TargetPredict)
+			want := runTargetOnly(t, refTarget, prompt, 64, 0, isEOS)
+
+			specTarget := newFakeModelKV(fp8TargetPredict)
+			specDraft := newFakeModelKV(fp8DraftMixed)
+			drafter := newDraftModelDrafter(specDraft, k)
+
+			got := runSpeculative(t, specTarget, specDraft, drafter, 0, 1, prompt, 64, 0, isEOS)
+			if !slices.Equal(got, want) {
+				t.Fatalf("FP8 greedy parity mismatch (K=%d):\ngot  = %v\nwant = %v", k, got, want)
+			}
+			st := drafter.Stats()
+			if st.Steps == 0 || st.Drafted == 0 {
+				t.Fatalf("expected FP8 speculative steps, got %+v", st)
+			}
+		})
 	}
 }
