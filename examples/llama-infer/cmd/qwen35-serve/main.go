@@ -1,0 +1,629 @@
+// Command qwen35-serve runs pure-Go CUDA inference for Qwen3.5 / Qwen3.8
+// hybrid Gated DeltaNet + full-attention checkpoints (such as
+// Qwen/Qwen3.8-27B-FP8 and RadixArk/Qwen3.8-27B-NVFP4) in either CLI -parity
+// mode or OpenAI-compatible continuous-batching -serve HTTP mode.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tmc/lib/examples/llama-infer/internal/qwen35"
+)
+
+type topLogit struct {
+	TokenID int32   `json:"token_id"`
+	Token   string  `json:"token"`
+	Logit   float32 `json:"logit"`
+}
+
+type parityOutput struct {
+	Model           string     `json:"model"`
+	Prompt          string     `json:"prompt"`
+	PromptTokens    []int32    `json:"prompt_tokens"`
+	GeneratedTokens []int32    `json:"generated_tokens"`
+	Text            string     `json:"text"`
+	Top5Logits      []topLogit `json:"top5_logits"`
+	PrefillMS       float64    `json:"prefill_ms"`
+	PrefillTokS     float64    `json:"prefill_tok_s"`
+	DecodeMS        float64    `json:"decode_ms"`
+	DecodeTokS      float64    `json:"decode_tok_s"`
+	GPUWeightBytes  int64      `json:"gpu_weight_bytes"`
+	CUDAGraph       bool       `json:"cuda_graph"`
+}
+
+func main() {
+	modelDir := flag.String("model", "", "Path to HuggingFace Qwen3.5/Qwen3.8 checkpoint directory")
+	modelName := flag.String("model-name", "", "Model name reported by /v1/models (default: basename of -model)")
+	parity := flag.Bool("parity", false, "Run single-prompt greedy parity decode and emit JSON")
+	serve := flag.Bool("serve", false, "Run OpenAI-compatible HTTP server")
+	addr := flag.String("addr", ":8080", "HTTP listen address for -serve")
+	prompt := flag.String("prompt", "The capital of France is", "Prompt for -parity mode")
+	maxTokens := flag.Int("max-tokens", 32, "Max tokens to generate in -parity mode")
+	maxBatch := flag.Int("max-batch", 8, "Max concurrent slots (1..8)")
+	maxSeq := flag.Int("max-seq", 4096, "Max sequence length per slot")
+	device := flag.Int("device", 0, "CUDA device ordinal")
+	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
+	flag.Parse()
+
+	if *modelDir == "" || (!*parity && !*serve) {
+		fmt.Fprintln(os.Stderr, "usage: qwen35-serve -model <dir> (-parity [-prompt ...] [-max-tokens 32] | -serve [-addr :8080])")
+		os.Exit(2)
+	}
+	if *modelName == "" {
+		*modelName = filepath.Base(*modelDir)
+	}
+
+	tLoad := time.Now()
+	tok, err := qwen35.LoadTokenizer(*modelDir)
+	if err != nil {
+		log.Fatalf("load tokenizer: %v", err)
+	}
+	eng, err := qwen35.NewEngine(*modelDir, qwen35.EngineOptions{
+		DeviceOrdinal: *device,
+		MaxBatch:      *maxBatch,
+		MaxSeqLen:     *maxSeq,
+		UseCUDAGraph:  *useGraph,
+	})
+	if err != nil {
+		log.Fatalf("init engine: %v", err)
+	}
+	defer eng.Close()
+	log.Printf("loaded %s in %s (gpu_weights=%.2f GiB, graph=%v)",
+		*modelName, time.Since(tLoad).Round(time.Millisecond),
+		float64(eng.GPUWeightBytes())/(1024*1024*1024), *useGraph)
+
+	if *parity {
+		if err := runParity(eng, tok, *modelName, *prompt, *maxTokens, *useGraph); err != nil {
+			log.Fatalf("parity: %v", err)
+		}
+		return
+	}
+
+	srv := newBatchServer(eng, tok, *modelName, *maxBatch, *maxSeq)
+	go srv.loop()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", srv.handleHealth)
+	mux.HandleFunc("/v1/models", srv.handleModels)
+	mux.HandleFunc("/v1/completions", srv.handleCompletions)
+
+	log.Printf("listening on %s (max_batch=%d, max_seq=%d)", *addr, *maxBatch, *maxSeq)
+	if err := http.ListenAndServe(*addr, mux); err != nil {
+		log.Fatalf("http server: %v", err)
+	}
+}
+
+func runParity(eng *qwen35.Engine, tok *qwen35.Tokenizer, modelName, prompt string, maxTokens int, useGraph bool) error {
+	promptTokens := tok.Encode(prompt)
+	if len(promptTokens) == 0 {
+		return fmt.Errorf("prompt encoded to 0 tokens")
+	}
+
+	t0 := time.Now()
+	firstTok, firstLogits, err := eng.Prefill(0, promptTokens, true)
+	if err != nil {
+		return err
+	}
+	prefillDur := time.Since(t0)
+
+	top5 := extractTopK(firstLogits, tok, 5)
+	generated := []int32{firstTok}
+	pos := int32(len(promptTokens))
+
+	tDec := time.Now()
+	curTok := firstTok
+	for len(generated) < maxTokens {
+		if tok.IsStopToken(curTok) {
+			break
+		}
+		nexts, _, err := eng.ForwardBatch([]int32{curTok}, []int32{0}, []int32{pos}, false)
+		if err != nil {
+			return err
+		}
+		curTok = nexts[0]
+		generated = append(generated, curTok)
+		pos++
+	}
+	decodeDur := time.Since(tDec)
+
+	decodeSteps := len(generated) - 1
+	decodeTokS := 0.0
+	if decodeSteps > 0 && decodeDur.Seconds() > 0 {
+		decodeTokS = float64(decodeSteps) / decodeDur.Seconds()
+	}
+	prefillTokS := float64(len(promptTokens)) / prefillDur.Seconds()
+
+	out := parityOutput{
+		Model:           modelName,
+		Prompt:          prompt,
+		PromptTokens:    promptTokens,
+		GeneratedTokens: generated,
+		Text:            tok.Decode(generated),
+		Top5Logits:      top5,
+		PrefillMS:       float64(prefillDur.Microseconds()) / 1000.0,
+		PrefillTokS:     prefillTokS,
+		DecodeMS:        float64(decodeDur.Microseconds()) / 1000.0,
+		DecodeTokS:      decodeTokS,
+		GPUWeightBytes:  eng.GPUWeightBytes(),
+		CUDAGraph:       useGraph,
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+func extractTopK(logits []float32, tok *qwen35.Tokenizer, k int) []topLogit {
+	type pair struct {
+		id int32
+		v  float32
+	}
+	top := make([]pair, 0, k+1)
+	for i, v := range logits {
+		if len(top) < k || v > top[len(top)-1].v {
+			top = append(top, pair{id: int32(i), v: v})
+			sort.Slice(top, func(a, b int) bool { return top[a].v > top[b].v })
+			if len(top) > k {
+				top = top[:k]
+			}
+		}
+	}
+	res := make([]topLogit, len(top))
+	for i, p := range top {
+		res[i] = topLogit{
+			TokenID: p.id,
+			Token:   tok.Decode([]int32{p.id}),
+			Logit:   p.v,
+		}
+	}
+	return res
+}
+
+// ---------- Continuous-batching OpenAI HTTP server (C=1..8, SSE streaming) ----------
+
+type batchStepper interface {
+	PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
+	ForwardBatch(tokens, slots, positions []int32, wantLogits bool) ([]int32, [][]float32, error)
+}
+
+type completionRequest struct {
+	Model       string          `json:"model"`
+	Prompt      json.RawMessage `json:"prompt"`
+	MaxTokens   int             `json:"max_tokens"`
+	Temperature *float64        `json:"temperature"`
+	Stop        json.RawMessage `json:"stop"`
+	IgnoreEOS   bool            `json:"ignore_eos"`
+	Stream      bool            `json:"stream"`
+}
+
+type completionResponse struct {
+	ID      string             `json:"id"`
+	Object  string             `json:"object"`
+	Created int64              `json:"created"`
+	Model   string             `json:"model"`
+	Choices []completionChoice `json:"choices"`
+	Usage   completionUsage    `json:"usage"`
+}
+
+type completionChoice struct {
+	Text         string  `json:"text"`
+	Index        int     `json:"index"`
+	FinishReason *string `json:"finish_reason"`
+}
+
+type completionUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+type streamChunk struct {
+	ID      string             `json:"id"`
+	Object  string             `json:"object"`
+	Created int64              `json:"created"`
+	Model   string             `json:"model"`
+	Choices []completionChoice `json:"choices"`
+}
+
+type tokenEvent struct {
+	delta            string
+	finishReason     string
+	done             bool
+	promptTokens     int
+	completionTokens int
+	err              error
+}
+
+type pendingJob struct {
+	promptTokens []int32
+	maxTokens    int
+	ignoreEOS    bool
+	stops        []string
+	events       chan tokenEvent
+}
+
+type activeSlot struct {
+	slot        int32
+	job         *pendingJob
+	prefillIdx  int
+	pos         int32
+	lastTok     int32
+	generated   []int32
+	emittedText string
+}
+
+type batchServer struct {
+	eng            batchStepper
+	tok            *qwen35.Tokenizer
+	modelName      string
+	maxBatch       int
+	maxSeq         int
+	coalesceWindow time.Duration
+
+	mu     sync.Mutex
+	cond   *sync.Cond
+	queue  []*pendingJob
+	reqSeq uint64
+}
+
+func newBatchServer(eng batchStepper, tok *qwen35.Tokenizer, modelName string, maxBatch, maxSeq int) *batchServer {
+	s := &batchServer{
+		eng:            eng,
+		tok:            tok,
+		modelName:      modelName,
+		maxBatch:       maxBatch,
+		maxSeq:         maxSeq,
+		coalesceWindow: 2 * time.Millisecond,
+	}
+	s.cond = sync.NewCond(&s.mu)
+	return s
+}
+
+func (s *batchServer) enqueue(job *pendingJob) {
+	s.mu.Lock()
+	s.queue = append(s.queue, job)
+	s.cond.Signal()
+	s.mu.Unlock()
+}
+
+// loop runs unified continuous batching: both prefill and decode steps across
+// all active slots execute together in a single ForwardBatch(B) call so weight
+// matrices are read once per step for all B=1..maxBatch concurrent requests.
+func (s *batchServer) loop() {
+	slots := make([]*activeSlot, s.maxBatch)
+	for {
+		s.mu.Lock()
+		for len(s.queue) == 0 && countActive(slots) == 0 {
+			s.cond.Wait()
+		}
+		// When waking from idle with fewer than maxBatch queued requests,
+		// pause briefly so concurrent burst arrivals join the same B=maxBatch step.
+		if countActive(slots) == 0 && len(s.queue) > 0 && len(s.queue) < s.maxBatch && s.coalesceWindow > 0 {
+			s.mu.Unlock()
+			time.Sleep(s.coalesceWindow)
+			s.mu.Lock()
+		}
+		var newlyAdmitted []*activeSlot
+		for i := 0; i < s.maxBatch && len(s.queue) > 0; i++ {
+			if slots[i] != nil {
+				continue
+			}
+			job := s.queue[0]
+			s.queue = s.queue[1:]
+			as := &activeSlot{slot: int32(i), job: job}
+			slots[i] = as
+			newlyAdmitted = append(newlyAdmitted, as)
+		}
+		s.mu.Unlock()
+
+		// Prefill all newly admitted slots together in one packed cublasLt GEMM pass,
+		// emitting each request's first generated token immediately for low C=8 TTFT.
+		if len(newlyAdmitted) > 0 {
+			newSlots := make([]int32, len(newlyAdmitted))
+			newPrompts := make([][]int32, len(newlyAdmitted))
+			for i, as := range newlyAdmitted {
+				newSlots[i] = as.slot
+				newPrompts[i] = as.job.promptTokens
+			}
+			firstToks, err := s.eng.PrefillBatch(newSlots, newPrompts)
+			if err != nil {
+				for _, as := range newlyAdmitted {
+					as.job.events <- tokenEvent{done: true, err: err}
+					close(as.job.events)
+					slots[as.slot] = nil
+				}
+			} else {
+				for i, as := range newlyAdmitted {
+					as.pos = int32(len(as.job.promptTokens))
+					as.lastTok = firstToks[i]
+					s.handleGeneratedToken(slots, as, firstToks[i])
+				}
+			}
+		}
+
+		// Gather all active decoding slots into one batched ForwardBatch (MMA B=2..8).
+		var batch []*activeSlot
+		for _, as := range slots {
+			if as != nil {
+				batch = append(batch, as)
+			}
+		}
+		if len(batch) == 0 {
+			continue
+		}
+
+		toks := make([]int32, len(batch))
+		slotIDs := make([]int32, len(batch))
+		posIDs := make([]int32, len(batch))
+		for i, as := range batch {
+			toks[i] = as.lastTok
+			slotIDs[i] = as.slot
+			posIDs[i] = as.pos
+		}
+
+		nexts, _, err := s.eng.ForwardBatch(toks, slotIDs, posIDs, false)
+		if err != nil {
+			for _, as := range batch {
+				as.job.events <- tokenEvent{done: true, err: err}
+				close(as.job.events)
+				slots[as.slot] = nil
+			}
+			continue
+		}
+
+		for i, as := range batch {
+			as.pos++
+			as.lastTok = nexts[i]
+			s.handleGeneratedToken(slots, as, nexts[i])
+		}
+	}
+}
+
+func (s *batchServer) handleGeneratedToken(slots []*activeSlot, as *activeSlot, tok int32) {
+	// Stop-token hygiene: never emit <|im_end|> / <|endoftext|> text when stopping on EOS.
+	if !as.job.ignoreEOS && s.tok.IsStopToken(tok) {
+		as.job.events <- tokenEvent{
+			done:             true,
+			finishReason:     "stop",
+			promptTokens:     len(as.job.promptTokens),
+			completionTokens: len(as.generated),
+		}
+		close(as.job.events)
+		slots[as.slot] = nil
+		return
+	}
+
+	as.generated = append(as.generated, tok)
+	fullText := s.tok.Decode(as.generated)
+	reason := ""
+	done := false
+
+	if len(as.job.stops) > 0 {
+		for _, st := range as.job.stops {
+			if st != "" {
+				if idx := strings.Index(fullText, st); idx >= 0 {
+					fullText = fullText[:idx]
+					reason = "stop"
+					done = true
+					break
+				}
+			}
+		}
+	}
+	if !done && len(as.generated) >= as.job.maxTokens {
+		reason = "length"
+		done = true
+	}
+	if !done && int(as.pos) >= s.maxSeq-1 {
+		reason = "length"
+		done = true
+	}
+
+	// Emit valid UTF-8 delta (avoid splitting multi-byte UTF-8 unless done).
+	delta := ""
+	if len(fullText) > len(as.emittedText) {
+		cand := fullText[len(as.emittedText):]
+		if done || utf8.ValidString(cand) {
+			delta = cand
+			as.emittedText = fullText
+		}
+	}
+
+	if done {
+		if delta != "" {
+			as.job.events <- tokenEvent{delta: delta}
+		}
+		as.job.events <- tokenEvent{
+			done:             true,
+			finishReason:     reason,
+			promptTokens:     len(as.job.promptTokens),
+			completionTokens: len(as.generated),
+		}
+		close(as.job.events)
+		slots[as.slot] = nil
+		return
+	}
+	if delta != "" {
+		as.job.events <- tokenEvent{delta: delta}
+	}
+}
+
+func countActive(slots []*activeSlot) int {
+	n := 0
+	for _, s := range slots {
+		if s != nil {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *batchServer) nextReqID() string {
+	s.mu.Lock()
+	s.reqSeq++
+	id := fmt.Sprintf("cmpl-%d", s.reqSeq)
+	s.mu.Unlock()
+	return id
+}
+
+func (s *batchServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+func (s *batchServer) handleModels(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"object": "list",
+		"data": []map[string]any{
+			{"id": s.modelName, "object": "model"},
+		},
+	})
+}
+
+func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req completionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var promptStr string
+	if err := json.Unmarshal(req.Prompt, &promptStr); err != nil {
+		var arr []string
+		if err2 := json.Unmarshal(req.Prompt, &arr); err2 != nil || len(arr) == 0 {
+			http.Error(w, "prompt must be a string or non-empty string array", http.StatusBadRequest)
+			return
+		}
+		promptStr = arr[0]
+	}
+	var stops []string
+	if len(req.Stop) > 0 && string(req.Stop) != "null" {
+		var single string
+		if err := json.Unmarshal(req.Stop, &single); err == nil {
+			stops = []string{single}
+		} else {
+			_ = json.Unmarshal(req.Stop, &stops)
+		}
+	}
+	maxTok := req.MaxTokens
+	if maxTok <= 0 {
+		maxTok = 16
+	}
+	promptIDs := s.tok.Encode(promptStr)
+	if len(promptIDs) == 0 {
+		http.Error(w, "empty prompt", http.StatusBadRequest)
+		return
+	}
+
+	job := &pendingJob{
+		promptTokens: promptIDs,
+		maxTokens:    maxTok,
+		ignoreEOS:    req.IgnoreEOS,
+		stops:        stops,
+		events:       make(chan tokenEvent, 64),
+	}
+	s.enqueue(job)
+
+	id := s.nextReqID()
+	created := time.Now().Unix()
+
+	if req.Stream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		flusher, _ := w.(http.Flusher)
+
+		for ev := range job.events {
+			if ev.err != nil {
+				return
+			}
+			if !ev.done {
+				chunk := streamChunk{
+					ID:      id,
+					Object:  "text_completion",
+					Created: created,
+					Model:   s.modelName,
+					Choices: []completionChoice{{
+						Text:         ev.delta,
+						Index:        0,
+						FinishReason: nil,
+					}},
+				}
+				b, _ := json.Marshal(chunk)
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+				if flusher != nil {
+					flusher.Flush()
+				}
+				continue
+			}
+			reason := ev.finishReason
+			chunk := streamChunk{
+				ID:      id,
+				Object:  "text_completion",
+				Created: created,
+				Model:   s.modelName,
+				Choices: []completionChoice{{
+					Text:         "",
+					Index:        0,
+					FinishReason: &reason,
+				}},
+			}
+			b, _ := json.Marshal(chunk)
+			_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return
+	}
+
+	var textBuf strings.Builder
+	var finishReason string
+	var promptToks, compToks int
+	for ev := range job.events {
+		if ev.err != nil {
+			http.Error(w, ev.err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if ev.delta != "" {
+			textBuf.WriteString(ev.delta)
+		}
+		if ev.done {
+			finishReason = ev.finishReason
+			promptToks = ev.promptTokens
+			compToks = ev.completionTokens
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(completionResponse{
+		ID:      id,
+		Object:  "text_completion",
+		Created: created,
+		Model:   s.modelName,
+		Choices: []completionChoice{{
+			Text:         textBuf.String(),
+			Index:        0,
+			FinishReason: &finishReason,
+		}},
+		Usage: completionUsage{
+			PromptTokens:     promptToks,
+			CompletionTokens: compToks,
+			TotalTokens:      promptToks + compToks,
+		},
+	})
+}
