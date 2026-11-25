@@ -335,8 +335,8 @@ func TestLaunchersRefuseInheritedSwitches(t *testing.T) {
 			want = append(want, k.Name+`="7"`)
 		}
 	}
-	if len(want) != 18 {
-		t.Fatalf("%d refused switches, want 18", len(want))
+	if len(want) != 20 {
+		t.Fatalf("%d refused switches, want 20", len(want))
 	}
 	named := regexp.MustCompile(`CUDAPROF_[A-Z_]+="7"`)
 	for name, launch := range switchLaunchers(inheritedSwitches(""), captureOptions{}) {
@@ -441,8 +441,8 @@ func TestNativeSwitchDefaultsMatchAgent(t *testing.T) {
 			defaults = append(defaults, k.Name+"="+k.Default)
 		}
 	}
-	if len(defaults) != 29 {
-		t.Fatalf("%d switch defaults, want 29", len(defaults))
+	if len(defaults) != 31 {
+		t.Fatalf("%d switch defaults, want 31", len(defaults))
 	}
 	capability := func(extra []string) map[string]any {
 		dir := t.TempDir()
