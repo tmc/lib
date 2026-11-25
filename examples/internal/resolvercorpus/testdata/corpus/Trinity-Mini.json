@@ -3,7 +3,7 @@
   "revision": "cdb81e8130815fec299cccc8f8700004b8366e1e",
   "sha256": "fec7daf6fc95eebc83b7d3efcf1080b4e967e42d8fb2472dd5e5935d4317812f",
   "source": "transformers 5.2.0, src/transformers/models",
-  "config": "../../../../nvidia/llama-infer/testdata/afmoe-mini/config.json",
+  "config": "../../../afmoe/testdata/afmoe-mini/config.json",
   "facts": {
     "model_type": {"keys": ["model_type"], "want": "afmoe", "cite": "afmoe/configuration_afmoe.py:126"},
     "hidden": {"keys": ["hidden_size"], "want": 2048, "cite": "afmoe/modeling_afmoe.py:447"},

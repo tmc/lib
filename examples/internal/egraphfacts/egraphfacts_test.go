@@ -218,7 +218,7 @@ func TestCheckResolvedScore(t *testing.T) {
 // name: modelir v0.2.16 resolves none of its routing facts (see
 // TestAfmoeResolvedEquivalence in examples/nvidia/llama-infer).
 func TestFromConfigAFMoE(t *testing.T) {
-	_, err := FromConfig(readFile(t, "../../nvidia/llama-infer/testdata/afmoe-mini/config.json"))
+	_, err := FromConfig(readFile(t, "../afmoe/testdata/afmoe-mini/config.json"))
 	if err == nil || !strings.Contains(err.Error(), "route_scale") || !strings.Contains(err.Error(), "shared experts") {
 		t.Errorf("FromConfig(afmoe) = %v, want a refusal naming route_scale and shared experts", err)
 	}

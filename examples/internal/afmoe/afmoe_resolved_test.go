@@ -73,7 +73,7 @@ func readAfmoeFacts(data []byte) (map[string]any, error) {
 // facts needs modelir equal wherever parseAfmoeConfig is; the log lists
 // the rows where it is not.
 func TestAfmoeResolvedEquivalence(t *testing.T) {
-	entries, err := resolvercorpus.Load("../../internal/resolvercorpus/testdata/corpus")
+	entries, err := resolvercorpus.Load("../resolvercorpus/testdata/corpus")
 	if err != nil {
 		t.Fatal(err)
 	}
