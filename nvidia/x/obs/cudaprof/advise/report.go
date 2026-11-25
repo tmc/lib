@@ -318,6 +318,11 @@ type Report struct {
 	// drop savings, when memory-timeline records are present in the capture.
 	MemoryTimeline *MemoryTimelineSummary `json:"memory_timeline,omitempty"`
 
+	// InterGraphGap summarizes measured inter-graph gaps between consecutive
+	// CUDA Graph replays and their host-side breakdown (page faults,
+	// futex/epoll wakeups, NUMA migrations, runqueue preemption).
+	InterGraphGap *InterGraphGapSummary `json:"inter_graph_gap,omitempty"`
+
 	// Cotenants is the foreign compute processes resident on the
 	// capture's GPUs, when [Report.AddCotenants] was given them.
 	Cotenants *cudaprof.Cotenants `json:"cotenants,omitempty"`
@@ -402,6 +407,9 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 	}
 	if r.MemoryTimeline != nil {
 		sb.WriteString(r.MemoryTimeline.FormatMarkdown())
+	}
+	if r.InterGraphGap != nil {
+		sb.WriteString(r.InterGraphGap.FormatMarkdown())
 	}
 	// The caveats above are written before this return, not after it: a report
 	// with no findings on a capture that refused its source binding is not the

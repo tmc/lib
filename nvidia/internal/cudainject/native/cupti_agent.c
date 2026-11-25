@@ -5016,11 +5016,23 @@ static void gemm_launch(uint32_t correlation) {
    unit this agent forwards: converting here would bake sysconf(_SC_CLK_TCK)
    from the producing host into a number the consumer cannot re-derive, so the
    tick rate travels in the capability record instead. */
+#define HOST_SAMPLE_WCHAN_MAX 48
+
 struct host_thread {
 	uint64_t tid;
 	uint64_t utime_ticks;
 	uint64_t stime_ticks;
+	uint64_t minflt;
+	uint64_t majflt;
+	uint64_t vol_ctxt;
+	uint64_t nonvol_ctxt;
+	uint64_t runq_wait_ns;
+	int cpu;
 	char state;
+	uint8_t has_cpu;
+	uint8_t has_ctxt;
+	uint8_t has_schedstat;
+	char wchan[HOST_SAMPLE_WCHAN_MAX];
 };
 
 static int host_sample_hz;
@@ -5059,6 +5071,8 @@ static struct host_thread host_sample_threads[HOST_SAMPLE_MAX_THREADS];
  */
 static int parse_proc_stat(const char *buf, size_t len, struct host_thread *out) {
 	if (buf == NULL || out == NULL || len == 0) return -1;
+	memset(out, 0, sizeof(*out));
+	out->cpu = -1;
 	size_t i = 0;
 	while (i < len && buf[i] == ' ') i++;
 	if (i >= len || buf[i] < '0' || buf[i] > '9') return -1;
@@ -5076,53 +5090,177 @@ static int parse_proc_stat(const char *buf, size_t len, struct host_thread *out)
 	char state = buf[i];
 	if (!((state >= 'A' && state <= 'Z') || (state >= 'a' && state <= 'z'))) return -1;
 	i++;
-	/* utime and stime are the 11th and 12th fields after the state: ppid,
-	   pgrp, session, tty_nr, tpgid, flags, minflt, cminflt, majflt and
-	   cmajflt come between. tty_nr and tpgid are signed. */
-	const int skip = 10;
-	uint64_t times[2] = {0, 0};
-	for (int k = 0; k < skip + 2; k++) {
+	/* Fields after state (field 3):
+	   k=6:  field 10 (minflt)
+	   k=8:  field 12 (majflt)
+	   k=10: field 14 (utime)
+	   k=11: field 15 (stime)
+	   k=35: field 39 (processor / last CPU, optional if stat line is shorter). */
+	uint64_t minflt = 0, majflt = 0, utime = 0, stime = 0;
+	int cpu = -1;
+	uint8_t has_cpu = 0;
+	for (int k = 0; k < 36; k++) {
 		while (i < len && (buf[i] == ' ' || buf[i] == '\t')) i++;
+		if (i >= len || buf[i] == '\n' || buf[i] == '\r') {
+			if (k < 12) return -1;
+			break;
+		}
 		int negative = 0;
-		if (i < len && buf[i] == '-') { negative = 1; i++; }
-		if (i >= len || buf[i] < '0' || buf[i] > '9') return -1;
+		if (buf[i] == '-') { negative = 1; i++; }
+		if (i >= len || buf[i] < '0' || buf[i] > '9') {
+			if (k < 12) return -1;
+			break;
+		}
 		uint64_t v = 0;
 		for (; i < len && buf[i] >= '0' && buf[i] <= '9'; i++) {
-			if (v > (UINT64_MAX - (uint64_t)(buf[i] - '0')) / 10) return -1;
+			if (v > (UINT64_MAX - (uint64_t)(buf[i] - '0')) / 10) {
+				if (k < 12) return -1;
+				v = UINT64_MAX;
+				break;
+			}
 			v = v * 10 + (uint64_t)(buf[i] - '0');
 		}
-		if (k >= skip) {
+		if (k == 6) {
 			if (negative) return -1;
-			times[k - skip] = v;
+			minflt = v;
+		} else if (k == 8) {
+			if (negative) return -1;
+			majflt = v;
+		} else if (k == 10) {
+			if (negative) return -1;
+			utime = v;
+		} else if (k == 11) {
+			if (negative) return -1;
+			stime = v;
+		} else if (k == 35) {
+			if (!negative && v <= (uint64_t)INT_MAX) {
+				cpu = (int)v;
+				has_cpu = 1;
+			}
 		}
 	}
 	out->tid = tid;
 	out->state = state;
-	out->utime_ticks = times[0];
-	out->stime_ticks = times[1];
+	out->utime_ticks = utime;
+	out->stime_ticks = stime;
+	out->minflt = minflt;
+	out->majflt = majflt;
+	out->cpu = cpu;
+	out->has_cpu = has_cpu;
 	return 0;
 }
 
-/* Reads one task's stat file. Returns 0 on success, -1 if it could not be read
-   or did not parse -- a thread that exits between the directory scan and this
-   open is the ordinary case and is counted, not reported as a failure. */
-static int read_task_stat(const char *dir, const char *name, struct host_thread *out) {
-	char path[PATH_MAX];
-	if (snprintf(path, sizeof(path), "%s/%s/stat", dir, name) >= (int)sizeof(path)) return -1;
+static size_t read_small_proc_file(const char *path, char *buf, size_t cap) {
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) return -1;
-	char buf[1024];
+	if (fd < 0) return 0;
 	size_t n = 0;
 	for (;;) {
-		ssize_t m = read(fd, buf + n, sizeof(buf) - n);
+		ssize_t m = read(fd, buf + n, cap - n);
 		if (m < 0 && errno == EINTR) continue;
 		if (m <= 0) break;
 		n += (size_t)m;
-		if (n == sizeof(buf)) break;
+		if (n == cap) break;
 	}
 	(void)close(fd);
+	return n;
+}
+
+static void read_task_wchan(const char *dir, const char *name, struct host_thread *out) {
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/%s/wchan", dir, name) >= (int)sizeof(path)) return;
+	char buf[128];
+	size_t n = read_small_proc_file(path, buf, sizeof(buf));
+	if (n == 0) return;
+	size_t start = 0;
+	while (start < n && (buf[start] == ' ' || buf[start] == '\t' || buf[start] == '\n' || buf[start] == '\r')) start++;
+	size_t end = n;
+	while (end > start && (buf[end - 1] == ' ' || buf[end - 1] == '\t' || buf[end - 1] == '\n' || buf[end - 1] == '\r')) end--;
+	if (end <= start) return;
+	if (end - start == 1 && buf[start] == '0') return;
+	size_t dst = 0;
+	for (size_t i = start; i < end && dst + 1 < sizeof(out->wchan); i++) {
+		unsigned char c = (unsigned char)buf[i];
+		if (c < 0x20 || c > 0x7e || c == '"' || c == '\\') break;
+		out->wchan[dst++] = (char)c;
+	}
+	out->wchan[dst] = '\0';
+}
+
+static int parse_u64_after_prefix(const char *line, size_t len, const char *prefix, uint64_t *val) {
+	size_t plen = strlen(prefix);
+	if (len <= plen || memcmp(line, prefix, plen) != 0) return 0;
+	size_t i = plen;
+	while (i < len && (line[i] == ' ' || line[i] == '\t')) i++;
+	if (i >= len || line[i] < '0' || line[i] > '9') return 0;
+	uint64_t v = 0;
+	for (; i < len && line[i] >= '0' && line[i] <= '9'; i++) {
+		if (v > (UINT64_MAX - (uint64_t)(line[i] - '0')) / 10) return 0;
+		v = v * 10 + (uint64_t)(line[i] - '0');
+	}
+	*val = v;
+	return 1;
+}
+
+static void read_task_status(const char *dir, const char *name, struct host_thread *out) {
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/%s/status", dir, name) >= (int)sizeof(path)) return;
+	char buf[4096];
+	size_t n = read_small_proc_file(path, buf, sizeof(buf));
+	if (n == 0) return;
+	size_t i = 0;
+	while (i < n) {
+		size_t ls = i;
+		while (i < n && buf[i] != '\n') i++;
+		size_t llen = i - ls;
+		if (i < n && buf[i] == '\n') i++;
+		uint64_t v = 0;
+		if (parse_u64_after_prefix(buf + ls, llen, "voluntary_ctxt_switches:", &v)) {
+			out->vol_ctxt = v;
+			out->has_ctxt = 1;
+		} else if (parse_u64_after_prefix(buf + ls, llen, "nonvoluntary_ctxt_switches:", &v)) {
+			out->nonvol_ctxt = v;
+			out->has_ctxt = 1;
+		}
+	}
+}
+
+static void read_task_schedstat(const char *dir, const char *name, struct host_thread *out) {
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/%s/schedstat", dir, name) >= (int)sizeof(path)) return;
+	char buf[256];
+	size_t n = read_small_proc_file(path, buf, sizeof(buf));
+	if (n == 0) return;
+	size_t i = 0;
+	uint64_t vals[2] = {0, 0};
+	for (int k = 0; k < 2; k++) {
+		while (i < n && (buf[i] == ' ' || buf[i] == '\t')) i++;
+		if (i >= n || buf[i] < '0' || buf[i] > '9') return;
+		uint64_t v = 0;
+		for (; i < n && buf[i] >= '0' && buf[i] <= '9'; i++) {
+			if (v > (UINT64_MAX - (uint64_t)(buf[i] - '0')) / 10) return;
+			v = v * 10 + (uint64_t)(buf[i] - '0');
+		}
+		vals[k] = v;
+	}
+	out->runq_wait_ns = vals[1];
+	out->has_schedstat = 1;
+}
+
+/* Reads one task's stat file, plus optional sibling wchan/status/schedstat
+   files. Returns 0 on success, -1 if stat could not be read or did not parse
+   -- a thread that exits between the directory scan and this open is the
+   ordinary case and is counted, not reported as a failure. */
+static int read_task_stat(const char *dir, const char *name, struct host_thread *out) {
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/%s/stat", dir, name) >= (int)sizeof(path)) return -1;
+	char buf[1024];
+	size_t n = read_small_proc_file(path, buf, sizeof(buf));
 	if (n == 0) return -1;
-	return parse_proc_stat(buf, n, out);
+	if (parse_proc_stat(buf, n, out) != 0) return -1;
+	read_task_wchan(dir, name, out);
+	read_task_status(dir, name, out);
+	read_task_schedstat(dir, name, out);
+	return 0;
 }
 
 /* Emits one sample as one or more KIND_HOST records. A payload is capped at
@@ -5144,11 +5282,37 @@ static void emit_host_sample(uint64_t index, uint64_t wall, size_t n,
 		if (p < 0 || (size_t)p >= sizeof(payload)) return;
 		size_t first = i;
 		while (i < n) {
-			char entry[128];
-			int e = snprintf(entry, sizeof(entry), "%s{\"tid\":%" PRIu64 ",\"state\":\"%c\",\"utime_ticks\":%" PRIu64 ",\"stime_ticks\":%" PRIu64 "}",
-				i > first ? "," : "", host_sample_threads[i].tid, host_sample_threads[i].state,
-				host_sample_threads[i].utime_ticks, host_sample_threads[i].stime_ticks);
+			char entry[384];
+			const struct host_thread *th = &host_sample_threads[i];
+			int e = snprintf(entry, sizeof(entry),
+				"%s{\"tid\":%" PRIu64 ",\"state\":\"%c\",\"utime_ticks\":%" PRIu64 ",\"stime_ticks\":%" PRIu64 ",\"minflt\":%" PRIu64 ",\"majflt\":%" PRIu64,
+				i > first ? "," : "", th->tid, th->state,
+				th->utime_ticks, th->stime_ticks, th->minflt, th->majflt);
 			if (e < 0 || (size_t)e >= sizeof(entry)) { i++; overflowed++; continue; }
+			if (th->has_cpu) {
+				int w2 = snprintf(entry + e, sizeof(entry) - (size_t)e, ",\"cpu\":%d", th->cpu);
+				if (w2 < 0 || (size_t)(e + w2) >= sizeof(entry)) { i++; overflowed++; continue; }
+				e += w2;
+			}
+			if (th->wchan[0] != '\0') {
+				int w2 = snprintf(entry + e, sizeof(entry) - (size_t)e, ",\"wchan\":\"%s\"", th->wchan);
+				if (w2 < 0 || (size_t)(e + w2) >= sizeof(entry)) { i++; overflowed++; continue; }
+				e += w2;
+			}
+			if (th->has_ctxt) {
+				int w2 = snprintf(entry + e, sizeof(entry) - (size_t)e, ",\"vol_ctxt\":%" PRIu64 ",\"nonvol_ctxt\":%" PRIu64,
+					th->vol_ctxt, th->nonvol_ctxt);
+				if (w2 < 0 || (size_t)(e + w2) >= sizeof(entry)) { i++; overflowed++; continue; }
+				e += w2;
+			}
+			if (th->has_schedstat) {
+				int w2 = snprintf(entry + e, sizeof(entry) - (size_t)e, ",\"runq_wait_ns\":%" PRIu64, th->runq_wait_ns);
+				if (w2 < 0 || (size_t)(e + w2) >= sizeof(entry)) { i++; overflowed++; continue; }
+				e += w2;
+			}
+			if ((size_t)e + 1 >= sizeof(entry)) { i++; overflowed++; continue; }
+			entry[e++] = '}';
+			entry[e] = '\0';
 			if ((size_t)p + (size_t)e + HOST_SAMPLE_SUFFIX_RESERVE >= sizeof(payload)) break;
 			memcpy(payload + p, entry, (size_t)e);
 			p += e;

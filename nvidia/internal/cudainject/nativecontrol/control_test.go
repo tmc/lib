@@ -344,6 +344,7 @@ type capture struct {
 	dependencies   []timeline.DependencyEvent
 	syncs          []syncRecord
 	hosts          []hostSampleRecord
+	hostRaw        [][]byte
 	modules        []moduleRecord
 	pcSamples      []pcSampleRecord
 	pmSamples      []pmSampleRecord
@@ -895,6 +896,7 @@ func decode(t *testing.T, path, wantRevision string) capture {
 				t.Fatalf("host sample payload %q: %v", r.Payload, err)
 			}
 			c.hosts = append(c.hosts, h)
+			c.hostRaw = append(c.hostRaw, append([]byte(nil), r.Payload...))
 		case kindActivity:
 			// Only markers are decoded here. The high-volume scenarios offer
 			// millions of activity records and a JSON unmarshal per record

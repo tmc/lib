@@ -252,6 +252,7 @@ type shareReportInput struct {
 }
 
 type shareReport struct {
+	InterGraphGap      *advise.InterGraphGapSummary
 	MemoryTimeline     *advise.MemoryTimelineSummary
 	Title              string
 	Headline           string
@@ -606,6 +607,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 	}
 
 	return &shareReport{
+		InterGraphGap:      advise.AnalyzeInterGraphGap(decoded[0].records.Graphs, decoded[0].records.Activities, decoded[0].records.HostSamples),
 		MemoryTimeline:     advise.AnalyzeMemoryTimeline(decoded[0].records.MemoryTimeline, decoded[0].records.Ranges),
 		Title:              title,
 		Headline:           headline,
@@ -1666,6 +1668,38 @@ tr:last-child td{border-bottom:none}
     </div>
   </header>
 
+  {{if .InterGraphGap}}
+  <section id="section-intergraph-gap">
+    <h2>Inter-graph host gap breakdown</h2>
+    <p>Measured inter-graph gap: <strong>{{printf "%.2f" .InterGraphGap.TotalGapMs}} ms</strong> across {{.InterGraphGap.GapCount}} gaps ({{.InterGraphGap.ReplayCount}} CUDA Graph replays, {{printf "%.1f" .InterGraphGap.GapSharePct}}% of span; mean {{printf "%.1f" .InterGraphGap.MeanGapUs}} µs, p50 {{printf "%.1f" .InterGraphGap.P50GapUs}} µs, p95 {{printf "%.1f" .InterGraphGap.P95GapUs}} µs, max {{printf "%.1f" .InterGraphGap.MaxGapUs}} µs).</p>
+    {{if .InterGraphGap.MeasuredGapNegligible}}
+    <p>Inter-graph gap is negligible; no host-gap breakdown required.</p>
+    {{else if .InterGraphGap.Causes}}
+    <table>
+      <thead>
+        <tr>
+          <th>Cause</th>
+          <th>Attributed (ms)</th>
+          <th>Share</th>
+          <th>Gaps</th>
+          <th>Signal</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .InterGraphGap.Causes}}
+        <tr>
+          <td><code>{{.Kind}}</code></td>
+          <td>{{printf "%.2f" .AttributedMs}}</td>
+          <td>{{printf "%.1f" .SharePct}}%</td>
+          <td>{{.GapCount}}</td>
+          <td>{{.Detail}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </section>
+  {{end}}
   {{if .MemoryTimeline}}
   <section id="section-memory-timeline">
     <h2>GPU memory timeline</h2>

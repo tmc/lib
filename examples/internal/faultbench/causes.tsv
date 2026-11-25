@@ -40,6 +40,7 @@ advise	iket-sm-wave-imbalance	-
 advise	iket-unresolved-substage	-
 advise	iket-warp-skew	-
 advise	imad-wide	-
+advise	inter-graph-host-gap	lazy-capture,extra-sync
 advise	iteration-gate	-
 advise	iteration-graph-rebuild	lazy-capture
 advise	iteration-host-sync	extra-sync

@@ -245,6 +245,10 @@ type Records struct {
 	PMWindows  []PMWindow
 	PMSampling *PMSamplingOverhead
 
+	// HostSamples holds periodic /proc host-thread state snapshots recorded
+	// when the capture ran with CUDAPROF_HOST_SAMPLE.
+	HostSamples []HostSample
+
 	// Spans that explain idle rather than occupy the device. None of the
 	// three is in Activities: see the exclusions in decodeJournal.
 	Overheads []Span
@@ -1182,6 +1186,16 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 					return 0, fmt.Errorf("decode pm sampling summary: %w", err)
 				}
 				out.PMSampling = MergePMSamplingOverhead(out.PMSampling, &ov)
+			}
+		case wire.KindHost:
+			if payload.Kind == "host_sample" {
+				var hs HostSample
+				if err := json.Unmarshal(r.Payload, &hs); err != nil {
+					return 0, fmt.Errorf("decode host sample record: %w", err)
+				}
+				hs.Sequence = r.Sequence
+				hs.Journal = name
+				out.HostSamples = append(out.HostSamples, hs)
 			}
 		case wire.KindFinalized:
 			finalized = true

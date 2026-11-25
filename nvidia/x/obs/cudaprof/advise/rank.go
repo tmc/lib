@@ -197,6 +197,7 @@ var ruleNames = map[string]string{
 	"tensor-path":                 "tensor path",
 	"chain-fusion":                "repeated short-kernel chain",
 	"latency-bound":               "latency-bound grid",
+	"inter-graph-host-gap":        "inter-graph host gap breakdown",
 	"gpu-memory-breakdown":        "GPU memory breakdown and graph pool footprint",
 	"warp-mma-tcgen05":            "warp-level MMA where tcgen05 applies",
 	"warp-mma-wgmma":              "warp-level MMA where wgmma applies",
