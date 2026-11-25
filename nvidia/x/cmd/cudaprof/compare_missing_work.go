@@ -54,17 +54,26 @@ type familyTotals struct {
 // classifyActivityFamily assigns a device activity to a semantic kernel family
 // for per-step launch count and collective byte diffing. Non-peer memcpy and
 // memset records are excluded so kernel launch counts stay clean.
-func classifyActivityFamily(a timeline.Activity) (family string, commBytes uint64, label string, ok bool) {
+func classifyActivityFamily(a timeline.Activity, fm *advise.FamilyMap) (family string, commBytes uint64, label string, ok bool) {
 	switch a.Subtype {
 	case "kernel":
 		label = demangleKernelName(a.Name)
 		if label == "" {
 			label = "(unnamed)"
 		}
+		if fm != nil {
+			if fam, matched := fm.Lookup(a.Name, label); matched {
+				var cb uint64
+				if fam == "comm" {
+					cb = a.Bytes
+				}
+				return fam, cb, label, true
+			}
+		}
 		if advise.CommKindName(a.Name) != "" || advise.CommKindName(label) != "" {
 			return "comm", a.Bytes, label, true
 		}
-		fam := classifyKernelFamily(a.Subtype, a.Name)
+		fam := classifyKernelFamilyWithMap(a.Subtype, a.Name, fm)
 		if fam == "comm" {
 			return "comm", a.Bytes, label, true
 		}
@@ -72,7 +81,7 @@ func classifyActivityFamily(a timeline.Activity) (family string, commBytes uint6
 	case "memcpy":
 		isPeer := cupti.ActivityMemcpyKind(a.CopyKind) == cupti.ActivityMemcpyKindPtop ||
 			(a.HasPeerDevices && a.SrcDevice != a.DstDevice) ||
-			classifyKernelFamily(a.Subtype, a.Name) == "comm"
+			classifyKernelFamilyWithMap(a.Subtype, a.Name, fm) == "comm"
 		if !isPeer {
 			return "", 0, "", false
 		}
@@ -86,8 +95,8 @@ func classifyActivityFamily(a timeline.Activity) (family string, commBytes uint6
 	}
 }
 
-func addFamilyActivity(families map[string]*familyTotals, a timeline.Activity) {
-	fam, commBytes, label, ok := classifyActivityFamily(a)
+func addFamilyActivity(families map[string]*familyTotals, a timeline.Activity, fm *advise.FamilyMap) {
+	fam, commBytes, label, ok := classifyActivityFamily(a, fm)
 	if !ok {
 		return
 	}
@@ -123,8 +132,30 @@ func computeFamilyCountDiff(base, target map[string]*familyTotals, baseSteps, ta
 	if targetSteps < 1 {
 		targetSteps = 1
 	}
-	var out []FamilyCountDelta
+	seen := make(map[string]bool, len(kernelFamilyOrder))
+	ordered := make([]string, 0, len(kernelFamilyOrder))
 	for _, fam := range kernelFamilyOrder {
+		seen[fam] = true
+		ordered = append(ordered, fam)
+	}
+	var extra []string
+	for fam := range base {
+		if !seen[fam] {
+			seen[fam] = true
+			extra = append(extra, fam)
+		}
+	}
+	for fam := range target {
+		if !seen[fam] {
+			seen[fam] = true
+			extra = append(extra, fam)
+		}
+	}
+	sort.Strings(extra)
+	ordered = append(ordered, extra...)
+
+	var out []FamilyCountDelta
+	for _, fam := range ordered {
 		bf, tf := base[fam], target[fam]
 		var bc, tc int
 		var bb, tb uint64
@@ -355,7 +386,7 @@ func detectMissingWork(diff []FamilyCountDelta, base, target map[string]*familyT
 
 // collectDeltaRunFamilies aggregates per-step family counts and collective
 // bytes from a DeltaCaptureRun's steady decode steps.
-func collectDeltaRunFamilies(run *DeltaCaptureRun) (map[string]*familyTotals, int) {
+func collectDeltaRunFamilies(run *DeltaCaptureRun, fm *advise.FamilyMap) (map[string]*familyTotals, int) {
 	if run == nil || len(run.steadyDecodeIndices) == 0 || len(run.steps) == 0 {
 		return nil, 0
 	}
@@ -367,7 +398,7 @@ func collectDeltaRunFamilies(run *DeltaCaptureRun) (map[string]*familyTotals, in
 		}
 		steps++
 		for _, r := range run.steps[idx].WinRecords {
-			addFamilyActivity(families, r.act.Activity)
+			addFamilyActivity(families, r.act.Activity, fm)
 		}
 	}
 	if steps == 0 {

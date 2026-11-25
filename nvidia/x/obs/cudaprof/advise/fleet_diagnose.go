@@ -67,6 +67,15 @@ var computeBoundClasses = []string{"gemm", "attention"}
 // canonical hardware-diagnosis classes: collective, kv_write, kv_meta, kv_io,
 // moe, attention, gemm, elementwise, or other.
 func fleetKernelClass(ev timeline.Event) string {
+	return fleetKernelClassWithMap(ev, nil)
+}
+
+func fleetKernelClassWithMap(ev timeline.Event, fm *FamilyMap) string {
+	if fm != nil && strings.EqualFold(ev.Subtype, "kernel") {
+		if fam, ok := fm.Lookup(ev.Name); ok {
+			return fam
+		}
+	}
 	if commKind(ev) != "" {
 		return "collective"
 	}
@@ -80,6 +89,9 @@ func fleetKernelClass(ev timeline.Event) string {
 		return "moe"
 	case strings.Contains(n, "attention") || strings.Contains(n, "attn") ||
 		strings.Contains(n, "flash_fwd") || strings.Contains(n, "flash_bwd") ||
+		strings.Contains(n, "fa2_") || strings.Contains(n, "_fa2") ||
+		strings.Contains(n, "fa3_") || strings.Contains(n, "_fa3") ||
+		strings.Contains(n, "fa4_") || strings.Contains(n, "_fa4") ||
 		strings.Contains(n, "fmha") || strings.Contains(n, "sdpa") ||
 		strings.Contains(n, "mla_") || strings.Contains(n, "decode_mla"):
 		return "attention"
@@ -87,7 +99,8 @@ func fleetKernelClass(ev timeline.Event) string {
 		strings.Contains(n, "matvec") || strings.Contains(n, "gemv") ||
 		strings.Contains(n, "mul_mat") || strings.Contains(n, "nvjet") ||
 		strings.Contains(n, "cublas") || strings.Contains(n, "cutlass") ||
-		strings.Contains(n, "wgmma") || strings.Contains(n, "mma_") ||
+		strings.Contains(n, "tcgen05") || strings.Contains(n, "wgmma") ||
+		strings.Contains(n, "mma_") ||
 		strings.Contains(n, "fp8_blockwise") || strings.Contains(n, "marlin"):
 		return "gemm"
 	case isElementwise(ev) || isNormKernel(ev.Name) || isQuantKernel(ev.Name) ||

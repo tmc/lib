@@ -515,7 +515,7 @@ func TestAdviseBasePrefillPerToken(t *testing.T) {
 		t.Fatalf("prefill token grids %d, %d: want unequal and within 2x", bGrid, tGrid)
 	}
 	report := &advise.Report{}
-	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, rules, nil)
 
 	var n int
 	for _, item := range report.Items {
@@ -552,7 +552,7 @@ func TestAdviseBasePrefillWindowTerm(t *testing.T) {
 		return ns, tokens
 	}
 	report := &advise.Report{}
-	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, rules, nil)
 	var n, differs int
 	for _, item := range report.Items {
 		if item.Rule != "op-prefill-base" {
@@ -586,7 +586,7 @@ func TestAdviseBasePrefillWindowTerm(t *testing.T) {
 		}
 	}
 	report = &advise.Report{}
-	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, rules, nil)
 	var seen bool
 	for _, item := range report.Items {
 		if item.Rule == "op-prefill-base" && strings.HasPrefix(item.Finding, "attention_prefill ") {
@@ -603,7 +603,7 @@ func TestAdviseBasePrefillWindowTerm(t *testing.T) {
 	// Without step records the extrapolation is labelled.
 	targetRun.steps = nil
 	report = &advise.Report{}
-	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, rules, nil)
 	n = 0
 	for _, item := range report.Items {
 		if item.Rule != "op-prefill-base" {

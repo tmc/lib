@@ -31,6 +31,11 @@ type Options struct {
 	// hardware-feature audits to the named kernels (for example, kernels
 	// dispatched inside a selected -window).
 	KernelFilter map[string]bool
+
+	// FamilyMap supplies optional user-defined kernel-name-to-family rules
+	// parsed from a TSV file (<pattern>\t<family>). Rules are evaluated in file
+	// order before built-in kernel family classifiers.
+	FamilyMap *FamilyMap
 }
 
 // AnalyzeWithOptions runs [Analyze] with optional code-size threshold,

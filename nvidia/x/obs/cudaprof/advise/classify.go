@@ -56,6 +56,8 @@ func isElementwise(ev timeline.Event) bool {
 	if strings.Contains(name, "gemm") || strings.Contains(name, "matmul") ||
 		strings.Contains(name, "matvec") || strings.Contains(name, "gemv") ||
 		strings.Contains(name, "attention") || strings.Contains(name, "conv") ||
+		strings.Contains(name, "tcgen05") || strings.Contains(name, "fa4_") ||
+		strings.Contains(name, "_fa4") || strings.Contains(name, "moe_") ||
 		strings.Contains(name, "allreduce") || strings.Contains(name, "reduce") ||
 		strings.Contains(name, "reduction") || strings.Contains(name, "norm") ||
 		strings.Contains(name, "softmax") || strings.Contains(name, "gather") ||

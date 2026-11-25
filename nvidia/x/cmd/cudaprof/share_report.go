@@ -22,7 +22,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const reportUsage = `usage: cudaprof report -share [-base BASE.pprof] [-out FILE|-o FILE] [-align collective|clock] [-per-process [-rank-pattern RE]] [-perfetto URL_OR_PATH] SLICE...`
+const reportUsage = `usage: cudaprof report -share [-base BASE.pprof] [-family-map families.tsv] [-out FILE|-o FILE] [-align collective|clock] [-per-process [-rank-pattern RE]] [-perfetto URL_OR_PATH] SLICE...`
 
 func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	args, limits, err := parseReadLimits(rawArgs)
@@ -37,6 +37,7 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	}
 	share := fs.Bool("share", false, "render a self-contained shareable HTML report")
 	basePath := fs.String("base", "", "optional baseline slice (.pprof or capture dir) for delta comparison")
+	familyMapPath := fs.String("family-map", "", "optional TSV file (`pattern\\tfamily`) of extra kernel family rules (fallback: CUDAPROF_FAMILY_MAP)")
 	outPath := fs.String("out", "", "write HTML report to FILE (default: stdout)")
 	outShort := fs.String("o", "", "alias for -out")
 	align := fs.String("align", "collective", "cross-rank alignment: collective or clock")
@@ -64,6 +65,11 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	targetOut := *outPath
 	if targetOut == "" {
 		targetOut = *outShort
+	}
+
+	familyMap, err := advise.ReadFamilyMap(advise.ResolveFamilyMapPath(*familyMapPath))
+	if err != nil {
+		return fmt.Errorf("report: %w", err)
 	}
 
 	var pattern *regexp.Regexp
@@ -164,6 +170,7 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		Align:       *align,
 		PerfettoURL: *perfettoURL,
 		SourcePaths: slicePaths,
+		FamilyMap:   familyMap,
 	})
 	if err != nil {
 		return fmt.Errorf("report: %w", err)
@@ -241,6 +248,7 @@ type shareReportInput struct {
 	Align       string
 	PerfettoURL string
 	SourcePaths []string
+	FamilyMap   *advise.FamilyMap
 }
 
 type shareReport struct {
@@ -432,7 +440,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 	var provenance []shareCaptureProvenance
 
 	for _, r := range in.Ranks {
-		dr, prov, notes, err := decodeRankSlice(r)
+		dr, prov, notes, err := decodeRankSlice(r, in.FamilyMap)
 		if err != nil {
 			return nil, fmt.Errorf("rank %s: %w", r.Name, err)
 		}
@@ -499,7 +507,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 		}
 		baseDecoded := make([]decodedRank, 0, len(baseInputs))
 		for _, br := range baseInputs {
-			bdr, bprov, bnotes, err := decodeRankSlice(br)
+			bdr, bprov, bnotes, err := decodeRankSlice(br, in.FamilyMap)
 			if err != nil {
 				return nil, fmt.Errorf("baseline %s: %w", br.Name, err)
 			}
@@ -631,7 +639,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 	}, nil
 }
 
-func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []string, error) {
+func decodeRankSlice(in shareRankInput, fm *advise.FamilyMap) (decodedRank, shareCaptureProvenance, []string, error) {
 	if in.Capture == nil {
 		return decodedRank{}, shareCaptureProvenance{}, nil, errors.New("nil capture")
 	}
@@ -716,7 +724,7 @@ func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []
 			}
 		}
 		dem := demangleKernelName(rawName)
-		fam := classifyKernelFamily(a.Subtype, dem)
+		fam := classifyKernelFamilyWithMap(a.Subtype, dem, fm)
 		acts = append(acts, classifiedActivity{
 			rawName: rawName,
 			name:    dem,

@@ -396,7 +396,7 @@ func TestMissingWorkSteadyDeltaPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := &advise.Report{}
-	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, rules, nil)
 
 	if len(report.Items) == 0 || report.Items[0].Rule != "missing-work" || report.Items[0].Severity != advise.SeverityReadFirst {
 		t.Fatalf("top item = %+v, want missing-work SeverityReadFirst", report.Items)

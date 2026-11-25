@@ -168,6 +168,11 @@ type compareOptions struct {
 	// resolved from; see countSteps.
 	perStep string
 
+	// familyMapPath and familyMap hold optional user-supplied TSV kernel family
+	// rules (-family-map or CUDAPROF_FAMILY_MAP).
+	familyMapPath string
+	familyMap     *advise.FamilyMap
+
 	// rank selects a single process generation in kernels and in one side of
 	// compare; baseRank and targetRank hold compare's per-side selectors.
 	rank       rankSelector
@@ -190,6 +195,10 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	}
 	opts.combines = combines
 	stages, err := readStageBoundaries(opts.stagesPath)
+	if err != nil {
+		return fmt.Errorf("compare: %w", err)
+	}
+	opts.familyMap, err = advise.ReadFamilyMap(advise.ResolveFamilyMapPath(opts.familyMapPath))
 	if err != nil {
 		return fmt.Errorf("compare: %w", err)
 	}
@@ -255,7 +264,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 // comparison in its message.
 const exitPartialCompare = 3
 
-const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-allow-partial] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
+const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-family-map families.tsv] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-allow-partial] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -270,6 +279,7 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	fs.SetOutput(io.Discard)
 	fs.IntVar(&opts.phase, "phase", -1, "index of the capture-range phase to compare, required when a capture has several")
 	fs.StringVar(&opts.opsPath, "ops", "", "file of `regex op` lines mapping kernel names to ops, or \"default\" for the built-in groups")
+	fs.StringVar(&opts.familyMapPath, "family-map", "", "optional TSV file (`pattern\\tfamily`) of extra kernel family rules (fallback: CUDAPROF_FAMILY_MAP)")
 	fs.BoolVar(&opts.autoOps, "auto-ops", false, "automatically align kernels by capture-time module scope, graph ID, or collective boundaries and synthesize fusion combine groups")
 	fs.StringVar(&opts.htmlPath, "html", "", "write a self-contained dual-timeline HTML comparison workbench to `FILE`")
 	fs.BoolVar(&opts.opsCheck, "ops-check", false, "report the kernels each -ops line won and matched, and fail when a line wins nothing")
@@ -1815,7 +1825,7 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 			continue
 		}
 		r := compareRecord{start: a.Start, end: a.End, class: class, combine: -1}
-		addFamilyActivity(s.families, a)
+		addFamilyActivity(s.families, a, opts.familyMap)
 		switch class {
 		case classKernel:
 			key := opKey(a.Name, opts.templates)

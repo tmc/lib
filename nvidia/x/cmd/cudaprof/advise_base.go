@@ -135,12 +135,12 @@ func adviseAgainstBase(report *advise.Report, target *cudaprof.Capture, path str
 		if pErr == nil {
 			enrichRunEvidenceFromCapture(baseRun, base, basePath)
 			enrichRunEvidenceFromCapture(targetRun, target, path)
-			adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, deltaRules)
+			adviseSteadyDeltaAgainstBaseWithMap(report, baseRun, targetRun, deltaRules, opts.familyMap)
 			return nil
 		}
 	}
 
-	c, err := compareCaptures(base, target, rules, nil, compareOptions{phase: opts.phase, opsPath: opts.ops})
+	c, err := compareCaptures(base, target, rules, nil, compareOptions{phase: opts.phase, opsPath: opts.ops, familyMap: opts.familyMap})
 	if err != nil {
 		return fmt.Errorf("compare: %w", err)
 	}
@@ -174,7 +174,7 @@ func analyzeAdvisePair(basePath, path string, rules opRules, limits cudaprof.Lim
 	return baseRun, targetRun, nil
 }
 
-func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *DeltaCaptureRun, rules opRules) {
+func adviseSteadyDeltaAgainstBaseWithMap(report *advise.Report, baseRun, targetRun *DeltaCaptureRun, rules opRules, fm *advise.FamilyMap) {
 	demoteWholeCaptureIdleToHygiene(report, targetRun, true)
 
 	nSteps := int64(max(1, targetRun.DecodeStep.Steps))
@@ -307,8 +307,8 @@ func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *Del
 		}
 	}
 
-	baseFam, baseFamSteps := collectDeltaRunFamilies(baseRun)
-	targetFam, targetFamSteps := collectDeltaRunFamilies(targetRun)
+	baseFam, baseFamSteps := collectDeltaRunFamilies(baseRun, fm)
+	targetFam, targetFamSteps := collectDeltaRunFamilies(targetRun, fm)
 	var famDiff []FamilyCountDelta
 	if baseFamSteps > 0 && targetFamSteps > 0 {
 		famDiff = computeFamilyCountDiff(baseFam, targetFam, baseFamSteps, targetFamSteps)

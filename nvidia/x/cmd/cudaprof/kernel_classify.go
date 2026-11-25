@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ianlancetaylor/demangle"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 var mangledSymbolRe = regexp.MustCompile(`\b_Z[0-9A-Za-z_$.]+`)
@@ -172,6 +173,14 @@ func kernelFamilyColor(family string) string {
 // _ZN7cutlass..., _ZN7deep_ep..., _ZN10flashinfer..., _ZN2at6native... match
 // cleanly.
 func classifyKernelFamily(subtype, name string) string {
+	return classifyKernelFamilyWithMap(subtype, name, nil)
+}
+
+// classifyKernelFamilyWithMap classifies a CUDA activity subtype and kernel
+// name into a semantic family. When fm is non-nil, its rules are evaluated in
+// file order before built-in kernel heuristics (after graph_trace and
+// memcpy/memset subtype handling).
+func classifyKernelFamilyWithMap(subtype, name string, fm *advise.FamilyMap) string {
 	if subtype == "graph_trace" {
 		return "cuda_graph"
 	}
@@ -183,6 +192,12 @@ func classifyKernelFamily(subtype, name string) string {
 			return "comm"
 		}
 		return "memory"
+	}
+
+	if fm != nil {
+		if fam, ok := fm.Lookup(name, demangled); ok {
+			return fam
+		}
 	}
 
 	// 1. Communication / collectives (highest priority: fused comm+compute is comm).
@@ -221,6 +236,7 @@ func classifyKernelFamily(subtype, name string) string {
 		strings.Contains(low, "fmha") ||
 		strings.Contains(low, "fa2_") || strings.Contains(low, "_fa2") ||
 		strings.Contains(low, "fa3_") || strings.Contains(low, "_fa3") ||
+		strings.Contains(low, "fa4_") || strings.Contains(low, "_fa4") ||
 		strings.Contains(low, "sdpa") ||
 		strings.Contains(low, "decode_attention") ||
 		strings.Contains(low, "prefill_attention") ||
@@ -237,6 +253,13 @@ func classifyKernelFamily(subtype, name string) string {
 			!strings.Contains(low, "rotary") &&
 			!strings.Contains(low, "quant")) {
 		return "attention"
+	}
+
+	// 3b. Overlay MoE GEMMs (check before generic GEMM so moe_bf16_* and
+	// moe_lowbs_slots* stay in moe even if their suffix names gemm/tcgen05).
+	if strings.Contains(low, "moe_bf16_") ||
+		strings.Contains(low, "moe_lowbs_slots") {
+		return "moe"
 	}
 
 	// 4. GEMM / MatMul / Linear (check before quant so fp8_gemm / nvfp4_gemm /
@@ -295,6 +318,7 @@ func classifyKernelFamily(subtype, name string) string {
 		strings.Contains(low, "layernorm") ||
 		strings.Contains(low, "layer_norm") ||
 		strings.Contains(low, "fused_add_rms") ||
+		strings.Contains(low, "fused_dual_res_rms") ||
 		strings.Contains(low, "group_norm") ||
 		strings.Contains(low, "groupnorm") ||
 		strings.Contains(low, "qk_norm") ||
