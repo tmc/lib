@@ -84,7 +84,8 @@ extern "C" __global__ void qwen35_moe_nvfp4(
             acc = fmaf(sum, group ? scale.y : scale.x, acc);
         }
     }
-    float sum = warp_sum(acc) * global[expert];
+    // The E2M1 unpacker returns twice the representable FP4 value.
+    float sum = warp_sum(acc) * (global[expert] * 0.5f);
     if (lane == 0) y[(size_t)route * rows + row] = sum;
 }
 
