@@ -81,8 +81,12 @@ func splitTrinityText(s string) []string {
 			}
 			continue
 		}
-		script := trinityScript(r)
-		n := scanRun(s, 0, func(r rune) bool { return !unicode.IsDigit(r) && trinityScript(r) == script })
+		// Digits first isolates all Unicode numeric runs. The later
+		// decimal splits leave the remaining numeric spans intact.
+		number, script := isNumber(r), trinityScript(r)
+		n := scanRun(s, 0, func(r rune) bool {
+			return !unicode.IsDigit(r) && isNumber(r) == number && trinityScript(r) == script
+		})
 		out = splitTrinityWords(out, s[:n])
 		s = s[n:]
 	}
