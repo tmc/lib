@@ -117,6 +117,9 @@ func BindTraceLinks(tiers []PipelineTier) {
 			case tier.Language == "mlir-raw" || tier.Language == "mlir-clean":
 				if line.RawLine > 0 {
 					keys = append(keys, "raw:"+strconv.Itoa(line.RawLine))
+					if line.OperationLine > 0 {
+						keys = append(keys, "op:"+strconv.Itoa(line.OperationLine))
+					}
 				}
 				if tier.Language == "mlir-clean" && tier.FileName != line.ArtifactLocation.File {
 					if key := sourceLocationKey(SourceLocation{File: tier.FileName, Line: line.Num}); key != "" {
@@ -133,13 +136,14 @@ func BindTraceLinks(tiers []PipelineTier) {
 		}
 	}
 	idx := IndexSpills(tiers)
+	rollups := make(map[int]SpillRollup)
 	for _, tier := range tiers {
 		if tier.Language != "sass" {
 			continue
 		}
 		for i := range tier.Lines {
 			line := &tier.Lines[i]
-			if SpillKind(line.Opcode) == "" {
+			if line.Opcode == "" {
 				continue
 			}
 			pc, err := strconv.ParseUint(strings.TrimPrefix(line.Offset, "0x"), 16, 64)
@@ -154,7 +158,33 @@ func BindTraceLinks(tiers []PipelineTier) {
 				inst.InlinedFile, inst.InlinedLine = line.Locations[1].File, line.Locations[1].Line
 			}
 			trace := idx.Trace(line.Kernel, inst)
-			line.SpillTrace = &trace
+			line.SpillKind = SpillKind(line.Opcode)
+			if line.SpillKind != "" {
+				line.SpillTrace = &trace
+			}
+			if len(trace.Frames) > 0 {
+				line.Locations = trace.Frames
+			}
+			for _, origin := range trace.Origins {
+				r := rollups[origin.RawLine]
+				r.SASS++
+				switch line.SpillKind {
+				case "STL":
+					r.STL++
+				case "LDL":
+					r.LDL++
+				}
+				rollups[origin.RawLine] = r
+			}
+		}
+	}
+	for _, tier := range tiers {
+		if tier.Language != "mlir-raw" && tier.Language != "mlir-clean" {
+			continue
+		}
+		for i := range tier.Lines {
+			line := &tier.Lines[i]
+			line.Rollup = rollups[line.RawLine]
 		}
 	}
 }
@@ -187,21 +217,30 @@ func SpillKind(line string) string {
 	return ""
 }
 
+// SpillRollup counts instructions correlated to an MLIR operation.
+type SpillRollup struct {
+	SASS int `json:"sass,omitempty"`
+	STL  int `json:"stl,omitempty"`
+	LDL  int `json:"ldl,omitempty"`
+}
+
 // SpillOrigin describes a source-correlated candidate MLIR operation. More
 // than one operation can share the compiler's source line.
 type SpillOrigin struct {
 	RawLine   int              `json:"raw_line"`
 	CleanLine int              `json:"clean_line"`
 	Operation string           `json:"operation"`
+	Kernel    string           `json:"-"`
 	Source    []SourceLocation `json:"source,omitempty"`
 }
 
 // SpillTrace joins retained source coordinates with PTX and MLIR lines.
 // Missing locations leave the corresponding evidence empty.
 type SpillTrace struct {
-	SASSLine int           `json:"sass_line,omitempty"`
-	PTXLines []int         `json:"ptx_lines,omitempty"`
-	Origins  []SpillOrigin `json:"origins,omitempty"`
+	SASSLine int              `json:"sass_line,omitempty"`
+	PTXLines []int            `json:"ptx_lines,omitempty"`
+	Frames   []SourceLocation `json:"frames,omitempty"`
+	Origins  []SpillOrigin    `json:"origins,omitempty"`
 }
 
 // SpillIndex indexes one build's retained artifacts for repeated lookups.
@@ -219,6 +258,12 @@ func IndexSpills(tiers []PipelineTier) *SpillIndex {
 		mlirByKey: make(map[string][]SpillOrigin), sassByPC: make(map[string]map[uint64]int),
 	}
 	for _, tier := range tiers {
+		anchors := make(map[int]PipelineLine)
+		if tier.Language == "mlir-clean" {
+			for _, line := range tier.Lines {
+				anchors[line.RawLine] = line
+			}
+		}
 		for _, line := range tier.Lines {
 			switch tier.Language {
 			case "ptx":
@@ -235,7 +280,11 @@ func IndexSpills(tiers []PipelineTier) *SpillIndex {
 				if len(line.Locations) == 0 {
 					continue
 				}
-				origin := SpillOrigin{line.RawLine, line.Num, mlirBody(line.Text), line.Locations}
+				op := line
+				if a, ok := anchors[line.OperationLine]; ok {
+					op = a
+				}
+				origin := SpillOrigin{RawLine: op.RawLine, CleanLine: op.Num, Operation: mlirBody(op.Text), Kernel: op.Kernel, Source: op.Locations}
 				keys := append([]SourceLocation{line.ArtifactLocation}, line.Locations...)
 				if tier.FileName != "" && tier.FileName != line.ArtifactLocation.File {
 					keys = append(keys, SourceLocation{File: tier.FileName, Line: line.Num})
@@ -274,6 +323,9 @@ func (idx *SpillIndex) Trace(kernel string, inst sass.Instruction) SpillTrace {
 		ptxSeen[line.Num] = true
 		trace.PTXLines = append(trace.PTXLines, line.Num)
 		source = append(source, line.Locations...)
+		if len(trace.Frames) == 0 {
+			trace.Frames = line.Locations
+		}
 	}
 	if line, ok := idx.ptxByLine[inst.PTXLine]; ok && line.Kernel == kernel {
 		add(line)
@@ -284,13 +336,35 @@ func (idx *SpillIndex) Trace(kernel string, inst sass.Instruction) SpillTrace {
 			}
 		}
 	}
-	seen := make(map[int]bool)
+	// Prefer the innermost PTX frame when available. A shared outer callsite
+	// may be present on many operations and must not steal a precise match.
+	if len(trace.Frames) > 0 {
+		source = append(append([]SourceLocation(nil), trace.Frames...), source...)
+	}
 	for _, loc := range source {
-		for _, origin := range idx.mlirByKey[sourceLocationKey(loc)] {
-			if !seen[origin.RawLine] {
-				trace.Origins = append(trace.Origins, origin)
-				seen[origin.RawLine] = true
+		key := sourceLocationKey(loc)
+		if key == "" {
+			continue
+		}
+		var primary, fallback []SpillOrigin
+		seen := make(map[int]bool)
+		for _, origin := range idx.mlirByKey[key] {
+			if seen[origin.RawLine] || (origin.Kernel != "" && origin.Kernel != kernel) {
+				continue
 			}
+			seen[origin.RawLine] = true
+			if sourceLocationKey(origin.Source[0]) == key {
+				primary = append(primary, origin)
+			} else {
+				fallback = append(fallback, origin)
+			}
+		}
+		if len(primary) > 0 {
+			trace.Origins = primary
+			break
+		}
+		if len(fallback) > 0 && len(trace.Origins) == 0 {
+			trace.Origins = fallback
 		}
 	}
 	slices.Sort(trace.PTXLines)

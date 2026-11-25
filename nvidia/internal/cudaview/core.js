@@ -31,6 +31,102 @@ function spillTraceText(trace) {
   else if(trace.origins.length>1) lines.push('Multiple operations share these source locations');
   return lines;
 }
+function traceIndexFor(views) {
+  const index=new Map();
+  for (const view of views) view.lines.forEach((line,position)=>{
+    for (const key of line.trace_keys||[]) {
+      if (!index.has(key)) index.set(key,[]);
+      index.get(key).push({view,line,position});
+    }
+  });
+  return index;
+}
+
+function followTrace(source,line,views,index) {
+  const seen=new Set(), matches=new Map(), queue=[...(line.trace_keys||[])];
+  for (let i=0;i<queue.length;i++) {
+    const key=queue[i];
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const {view,line,position} of index.get(key)||[]) {
+      if (!matches.has(view)) matches.set(view,new Map());
+      const lines=matches.get(view);
+      if (lines.has(line)) continue;
+      lines.set(line,position);
+      queue.push(...(line.trace_keys||[]));
+    }
+  }
+  for (const view of views) {
+    const hits=matches.get(view);
+    view.traceMatches=hits?new Set(hits.keys()):null;
+    if (view!==source&&hits?.size) {
+      view.expectedScroll=Math.min(Math.max(0,view.element.scrollHeight-view.element.clientHeight),hits.values().next().value*18);
+      view.element.scrollTop=view.expectedScroll;
+    }
+  }
+  return matches;
+}
+
+function traceBreadcrumb(line,tier,matches) {
+  const crumb=document.getElementById('trace-breadcrumb'), parts=[], seen=new Set();
+  if (!crumb) return;
+  const frame=p=>p.file+':'+p.line+(p.col?':'+p.col:'');
+  const add=text=>{if(!seen.has(text)){parts.push(text);seen.add(text);}};
+  const frames=line.locations?.length?line.locations:line.spill_trace?.frames||[];
+  for (const p of frames) {
+    const text=frame(p);
+    parts.push(text);
+    seen.add(text);
+  }
+  for (const origin of line.spill_trace?.origins||[]) for (const p of origin.source||[]) add(frame(p));
+  for (const [view,hits] of matches) {
+    if (parts.length===0 && view.tier.language.startsWith('mlir')) {
+      for (const match of hits.keys()) for (const p of match.locations||[]) add(frame(p));
+    }
+  }
+  if (tier.language==='ptx') add('PTX:'+line.num);
+  for (const n of line.spill_trace?.ptx_lines||[]) add('PTX:'+n);
+  if (tier.language==='sass' && line.offset) add('SASS:'+formatPC(line.offset));
+  for (const [view,hits] of matches) {
+    const first=hits.keys().next().value;
+    if (view.tier.language==='ptx' && !parts.some(x=>x.startsWith('PTX:'))) add('PTX:'+first.num);
+    if (view.tier.language==='sass' && first.offset && !parts.some(x=>x.startsWith('SASS:'))) add('SASS:'+formatPC(first.offset));
+  }
+  crumb.textContent=parts.join(' → ');
+}
+function formatPC(offset) {return '0x'+offset.replace(/^0x/,'').padStart(4,'0');}
+
+function installSpillBar(viewFor,isSpill,refresh) {
+  const filter=document.getElementById('spill-filter'), prev=document.getElementById('prev-spill'), next=document.getElementById('next-spill');
+  let filtered=false;
+  function jump(step) {
+    const view=viewFor();
+    if (!view) return;
+    const indexes=view.lines.flatMap((line,i)=>isSpill(line)?[i]:[]);
+    if (!indexes.length) return;
+    const before=indexes.filter(i=>i<view.selected).length;
+    const after=indexes.findIndex(i=>i>view.selected);
+    const i=step<0?(before?indexes[before-1]:indexes.at(-1)):(after<0?indexes[0]:indexes[after]);
+    view.reveal?.();
+    view.go(i);
+  }
+  filter.onclick=()=>{filtered=!filtered;filter.setAttribute('aria-pressed',filtered);refresh();};
+  prev.onclick=()=>jump(-1);
+  next.onclick=()=>jump(1);
+  document.addEventListener('keydown',event=>{
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey ||
+        event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (event.key==='['||event.key===']') {event.preventDefault();jump(event.key==='['?-1:1);}
+  });
+  return {
+    filtered:()=>filtered,
+    update(count) {
+      filter.textContent='Spills ('+count+')';
+      filter.disabled=prev.disabled=next.disabled=count===0;
+    }
+  };
+}
+
 class Listing {
   constructor(element, group) {
     this.element = element; this.group = group; this.lines = []; this.selected = -1;
@@ -76,7 +172,10 @@ class Listing {
   }
   go(i) {
     if (i < 0 || i >= this.lines.length) return;
-    this.selected = i; this.element.scrollTop = i*18; this.onSelect?.(this.lines[i]); inspectLine(this.lines[i],this.tier); scheduleListings();
+    this.selected = i;
+    if (this.onSelect) this.expectedScroll=Math.min(Math.max(0,this.element.scrollHeight-this.element.clientHeight),i*18);
+    this.element.scrollTop = i*18;
+    this.onSelect?.(this.lines[i]); inspectLine(this.lines[i],this.tier); scheduleListings();
   }
   render() {
     const start = Math.max(0,Math.floor(this.element.scrollTop/18)-50);
@@ -94,6 +193,14 @@ class Listing {
       const number=document.createElement('div'); number.className='line-num'; number.textContent=l.num;
       const content=document.createElement('div'); content.className='line-content'; content.textContent=l.text;
       if (l.launch_kernel) {const launch=document.createElement('button');launch.className='badge-launch';launch.textContent='Launch: '+l.launch_kernel;launch.addEventListener('click',e=>{e.stopPropagation();onKernelChange(l.launch_kernel);});content.prepend(launch);}
+      if (l.rollup?.sass || l.added_spills) {
+        const badge=document.createElement('span');
+        badge.className='badge-reg spill-rollup';
+        const r=l.rollup||{};
+        badge.textContent=l.added_spills?'+'+l.added_spills+' spills':
+          [r.sass+' SASS',r.stl&&r.stl+' STL',r.ldl&&r.ldl+' LDL'].filter(Boolean).join(' · ');
+        content.prepend(badge);
+      }
       if (l.new_spill) {
         const badge=document.createElement('span');
         badge.className='badge-reg';

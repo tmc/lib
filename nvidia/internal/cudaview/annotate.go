@@ -48,7 +48,12 @@ func Annotate(tier *PipelineTier) {
 				line.SourceFile = sourceName(inst.Loc.File)
 				line.SourceLine = inst.Loc.Line
 				if inst.Loc.File != "" && inst.Loc.Line > 0 {
-					line.Locations = []SourceLocation{{inst.Loc.File, inst.Loc.Line, inst.Loc.Column}}
+					line.Locations = []SourceLocation{{File: inst.Loc.File, Line: inst.Loc.Line, Col: inst.Loc.Column}}
+				}
+				for _, frame := range inst.InlinedAt {
+					if frame.File != "" && frame.Line > 0 {
+						line.Locations = append(line.Locations, SourceLocation{File: frame.File, Line: frame.Line, Col: frame.Column, Frame: "caller"})
+					}
 				}
 				line.Opcode = inst.Opcode
 				line.Predicate = inst.Predicate
@@ -95,6 +100,7 @@ func Annotate(tier *PipelineTier) {
 			}
 			line.Kernel = e.kernel
 			line.Opcode = e.inst.Opcode
+			line.SpillKind = SpillKind(line.Opcode)
 			line.Predicate = e.inst.Predicate
 			line.Operands = e.inst.Operands
 			if e.inst.Encoding.Present() {

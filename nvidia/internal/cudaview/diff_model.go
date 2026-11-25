@@ -100,6 +100,8 @@ type StallShiftSummary struct {
 
 // DiffViewData is the data model passed to the differential web template and HTTP endpoints.
 type DiffViewData struct {
+	AddedSpills     []SpillDelta           `json:"added_spills"`
+	SpillContext    []PipelineTier         `json:"spill_context,omitempty"`
 	Title           string                 `json:"title"`
 	BaseCapture     string                 `json:"base_capture"`
 	TargetCapture   string                 `json:"target_capture"`
@@ -122,4 +124,27 @@ func (d *DiffViewData) ToJSON() template.JS {
 		return template.JS("{}")
 	}
 	return template.JS(b)
+}
+
+// SpillCounts records local loads and stores at one operation in one build.
+type SpillCounts struct {
+	STL         int      `json:"stl"`
+	LDL         int      `json:"ldl"`
+	PTXLines    []int    `json:"ptx_lines,omitempty"`
+	SASSLines   []int    `json:"sass_lines,omitempty"`
+	SASSOffsets []string `json:"sass_offsets,omitempty"`
+}
+
+// SpillDelta groups added local-memory instructions by their retained origin.
+// A missing MLIR coordinate indicates an unresolved or ambiguous origin.
+type SpillDelta struct {
+	Kernel        string      `json:"kernel"`
+	SourceFile    string      `json:"source_file,omitempty"`
+	SourceLine    int         `json:"source_line,omitempty"`
+	RawMLIRLine   int         `json:"raw_mlir_line,omitempty"`
+	CleanMLIRLine int         `json:"clean_mlir_line,omitempty"`
+	MLIROp        string      `json:"mlir_op,omitempty"`
+	Before        SpillCounts `json:"before"`
+	After         SpillCounts `json:"after"`
+	Added         SpillCounts `json:"added"`
 }

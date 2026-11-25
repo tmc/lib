@@ -25,30 +25,32 @@ type snapshot struct {
 // which lets identical lines share one index without encoding them to find
 // out.
 type snapshotLine struct {
-	Kernel       int     `json:"kernel_ref,omitempty"`
-	Predicate    string  `json:"predicate,omitempty"`
-	Operands     string  `json:"operands,omitempty"`
-	Encoding     string  `json:"encoding,omitempty"`
-	Num          int     `json:"num"`
-	Source       int     `json:"source,omitempty"`
-	Opcode       string  `json:"opcode,omitempty"`
-	Category     string  `json:"category,omitempty"`
-	Offset       string  `json:"offset,omitempty"`
-	StallPct     float64 `json:"stall_pct,omitempty"`
-	StallDoc     int     `json:"stall_doc,omitempty"`
-	Doc          int     `json:"doc,omitempty"`
-	RemarkBadge  string  `json:"remark_badge,omitempty"`
-	RemarkDoc    int     `json:"remark_doc,omitempty"`
-	LaunchKernel string  `json:"launch_kernel,omitempty"`
-	SemanticTag  string  `json:"semantic_tag,omitempty"`
-	SourceFile   int     `json:"file_ref,omitempty"`
-	SpillTrace   int     `json:"spill_ref,omitempty"`
-	TraceKeys    int     `json:"trace_ref,omitempty"`
-	Locations    int     `json:"location_ref,omitempty"`
-	RawLine      int     `json:"raw_line,omitempty"`
-	SourceLine   int     `json:"source_line,omitempty"`
-	Pressure     string  `json:"pressure,omitempty"`
-	PressureDoc  int     `json:"pressure_doc,omitempty"`
+	Kernel       int         `json:"kernel_ref,omitempty"`
+	Predicate    string      `json:"predicate,omitempty"`
+	Operands     string      `json:"operands,omitempty"`
+	Encoding     string      `json:"encoding,omitempty"`
+	Num          int         `json:"num"`
+	Source       int         `json:"source,omitempty"`
+	Opcode       string      `json:"opcode,omitempty"`
+	Category     string      `json:"category,omitempty"`
+	Offset       string      `json:"offset,omitempty"`
+	StallPct     float64     `json:"stall_pct,omitempty"`
+	StallDoc     int         `json:"stall_doc,omitempty"`
+	Doc          int         `json:"doc,omitempty"`
+	RemarkBadge  string      `json:"remark_badge,omitempty"`
+	RemarkDoc    int         `json:"remark_doc,omitempty"`
+	LaunchKernel string      `json:"launch_kernel,omitempty"`
+	SemanticTag  string      `json:"semantic_tag,omitempty"`
+	SourceFile   int         `json:"file_ref,omitempty"`
+	SpillTrace   int         `json:"spill_ref,omitempty"`
+	TraceKeys    int         `json:"trace_ref,omitempty"`
+	Locations    int         `json:"location_ref,omitempty"`
+	Rollup       SpillRollup `json:"rollup,omitzero"`
+	SpillKind    string      `json:"spill_kind,omitempty"`
+	RawLine      int         `json:"raw_line,omitempty"`
+	SourceLine   int         `json:"source_line,omitempty"`
+	Pressure     string      `json:"pressure,omitempty"`
+	PressureDoc  int         `json:"pressure_doc,omitempty"`
 }
 type snapshotTier struct {
 	Name     string   `json:"name"`
@@ -96,6 +98,8 @@ func makeSnapshot(data *PipelineViewData) snapshot {
 					SourceFile:   intern(l.SourceFile),
 					SourceLine:   l.SourceLine,
 					RawLine:      l.RawLine,
+					Rollup:       l.Rollup,
+					SpillKind:    l.SpillKind,
 					Pressure:     l.Pressure,
 					PressureDoc:  intern(l.PressureTooltip),
 				}

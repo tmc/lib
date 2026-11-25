@@ -527,7 +527,11 @@ select:focus, input[type="text"]:focus {
 <input id="rangeFrom" aria-label="First line" type="number" value="1" style="width:65px"><input id="rangeTo" aria-label="Last line" type="number" value="10" style="width:65px"><button onclick="copyRange()">Copy range</button><span id="searchStatus" role="status"></span>
 </div>
 <div id="analysisStatus" role="status">{{range .Diagnostics}}{{.}} {{end}}</div>
-<div id="spill-summary" role="status"></div>
+<div class="viewer-tools" aria-label="Spill navigation">
+<button id="spill-filter" aria-pressed="false">Spills (0)</button><button id="prev-spill">Prev Spill</button><button id="next-spill">Next Spill</button>
+<span id="spill-summary" role="status"></span>
+</div>
+<div id="trace-breadcrumb" class="viewer-tools" aria-live="polite"></div>
 <details><summary>Instruction inspector</summary><pre id="inspector">Select an instruction</pre></details>
 <details class="hier-panel" id="hierarchyPanel" open><summary>Memory hierarchy: <span id="hierarchyKernel"></span></summary><div id="hierarchyBody"></div></details>
 <main class="pipeline-container" id="pipelineGrid">

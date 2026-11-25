@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -154,13 +155,22 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 		KernelSummaries: make(map[string]cudaview.DiffSummary),
 	}
 
-	baseSpills := captureSpills(baseCap, baseFusion != nil)
-	targetSpills := captureSpills(targetCap, targetFusion != nil)
+	baseSpills, _ := captureSpills(baseCap, baseFusion != nil)
+	targetSpills, tiers := captureSpills(targetCap, targetFusion != nil)
+	data.AddedSpills = make([]cudaview.SpillDelta, 0)
+	if slices.ContainsFunc(tiers, func(t cudaview.PipelineTier) bool { return t.Language == "mlir-raw" }) {
+		for _, tier := range tiers {
+			if tier.Language != "sass" {
+				data.SpillContext = append(data.SpillContext, tier)
+			}
+		}
+	}
 
 	for _, fd := range diff.Functions {
 		data.Kernels = append(data.Kernels, fd.Name)
 		rows := alignInstructions(fd, baseStalls, targetStalls, basePressure, targetPressure)
 		newSpills := bindDiffSpills(rows, fd.Name, baseSpills, targetSpills)
+		data.AddedSpills = append(data.AddedSpills, summarizeAddedSpills(fd.Name, rows)...)
 		data.KernelRows[fd.Name] = rows
 
 		kSum := buildKernelSummary(fd, baseCap, targetCap)
@@ -414,9 +424,9 @@ func isLocalMemoryOpcode(op string) (bool, string) {
 	return kind != "", kind
 }
 
-func captureSpills(cap *cudaprof.Capture, sourceRefused bool) *cudaview.SpillIndex {
+func captureSpills(cap *cudaprof.Capture, sourceRefused bool) (*cudaview.SpillIndex, []cudaview.PipelineTier) {
 	if cap == nil {
-		return cudaview.IndexSpills(nil)
+		return cudaview.IndexSpills(nil), nil
 	}
 	var tiers []cudaview.PipelineTier
 	if raw, clean := cudaview.MLIRFiles(cap.Files, cap.Code.TileIR); raw != "" && !sourceRefused {
@@ -429,7 +439,8 @@ func captureSpills(cap *cudaprof.Capture, sourceRefused bool) *cudaview.SpillInd
 	if code, ok := capturefiles.SASS(cap); ok {
 		tiers = append(tiers, buildTier("SASS", cap.Code.SASS, "sass", string(code), nil, "", nil, nil, nil))
 	}
-	return cudaview.IndexSpills(tiers)
+	cudaview.BindTraceLinks(tiers)
+	return cudaview.IndexSpills(tiers), tiers
 }
 
 func bindDiffSpills(rows []cudaview.DiffRow, kernel string, baseline, candidate *cudaview.SpillIndex) int {
@@ -477,6 +488,102 @@ func bindDiffSpills(rows []cudaview.DiffRow, kernel string, baseline, candidate 
 		added++
 	}
 	return added
+}
+
+// summarizeAddedSpills includes before/after populations at each added
+// site. Ambiguous origins stay unresolved and are never multiplied.
+func summarizeAddedSpills(kernel string, rows []cudaview.DiffRow) []cudaview.SpillDelta {
+	type site struct {
+		file      string
+		line, raw int
+		op        string
+	}
+	identity := func(i *cudaview.DiffInstruction) (site, int) {
+		trace := i.SpillTrace
+		if trace != nil && len(trace.Origins) == 1 {
+			o := trace.Origins[0]
+			if len(o.Source) > 0 {
+				return site{o.Source[0].File, o.Source[0].Line, o.RawLine, o.Operation}, o.CleanLine
+			}
+		}
+		if i.SourceFile == "" && trace != nil && len(trace.Frames) > 0 {
+			return site{file: trace.Frames[0].File, line: trace.Frames[0].Line}, 0
+		}
+		return site{file: i.SourceFile, line: i.SourceLine}, 0
+	}
+	add := func(c *cudaview.SpillCounts, i *cudaview.DiffInstruction) {
+		switch i.LocalMemoryType {
+		case "STL":
+			c.STL++
+		case "LDL":
+			c.LDL++
+		}
+		if i.Offset != "" {
+			c.SASSOffsets = append(c.SASSOffsets, i.Offset)
+		}
+		if t := i.SpillTrace; t != nil {
+			c.PTXLines = append(c.PTXLines, t.PTXLines...)
+			if t.SASSLine > 0 {
+				c.SASSLines = append(c.SASSLines, t.SASSLine)
+			}
+		}
+	}
+	keys := make(map[site]int)
+	beforeKeys := make(map[site]int)
+	var out []cudaview.SpillDelta
+	for _, row := range rows {
+		if !row.NewSpill {
+			continue
+		}
+		k, clean := identity(row.Candidate)
+		n, ok := keys[k]
+		if !ok {
+			n = len(out)
+			keys[k] = n
+			if k.raw > 0 {
+				identity := k
+				identity.raw = 0
+				if _, ok := beforeKeys[identity]; ok {
+					beforeKeys[identity] = -1
+				} else {
+					beforeKeys[identity] = n
+				}
+			}
+			out = append(out, cudaview.SpillDelta{
+				Kernel: kernel, SourceFile: k.file, SourceLine: k.line, RawMLIRLine: k.raw, CleanMLIRLine: clean, MLIROp: k.op,
+			})
+		}
+		add(&out[n].Added, row.Candidate)
+	}
+	for _, row := range rows {
+		if i := row.Base; i != nil && i.IsLocalMemory {
+			k, _ := identity(i)
+			n, ok := keys[k]
+			if !ok && k.raw > 0 {
+				k.raw = 0
+				n, ok = beforeKeys[k]
+			}
+			if ok && n >= 0 {
+				add(&out[n].Before, i)
+			}
+		}
+		if i := row.Candidate; i != nil && i.IsLocalMemory {
+			k, _ := identity(i)
+			if n, ok := keys[k]; ok {
+				add(&out[n].After, i)
+			}
+		}
+	}
+
+	for i := range out {
+		for _, counts := range []*cudaview.SpillCounts{&out[i].Before, &out[i].After, &out[i].Added} {
+			slices.Sort(counts.PTXLines)
+			counts.PTXLines = slices.Compact(counts.PTXLines)
+			slices.Sort(counts.SASSLines)
+			counts.SASSLines = slices.Compact(counts.SASSLines)
+		}
+	}
+	return out
 }
 
 func spillSiteKey(inst *cudaview.DiffInstruction) string {

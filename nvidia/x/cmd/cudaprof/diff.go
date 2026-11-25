@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,11 +12,12 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/internal/cudaview"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-const diffUsage = "usage: cudaprof diff [--web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
+const diffUsage = "usage: cudaprof diff [--json | --web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
 	"  diff compares SASS disassembly, not time. To compare device time by kernel,\n" +
 	"  with launch counts and time per launch: cudaprof compare base.pprof target.pprof"
 
@@ -36,7 +38,7 @@ func runDiff(w io.Writer, rawArgs []string) error {
 		useColor = false
 	}
 
-	var explain bool
+	var explain, jsonOutput bool
 	var web bool
 	var httpAddr string
 	var htmlOut string
@@ -52,6 +54,8 @@ func runDiff(w io.Writer, rawArgs []string) error {
 			useColor = false
 		case arg == "--explain" || arg == "-explain":
 			explain = true
+		case arg == "--json" || arg == "-json":
+			jsonOutput = true
 		case arg == "--web" || arg == "-web":
 			web = true
 		case strings.HasPrefix(arg, "--http="):
@@ -114,6 +118,28 @@ func runDiff(w io.Writer, rawArgs []string) error {
 	}
 	if paired && (kernelFilter != "" || web || htmlOut != "" || explain) {
 		return errors.New("explicit kernel pairs require plain diff without --kernel, --web, --html or --explain")
+	}
+
+	if jsonOutput {
+		if paired || web || htmlOut != "" || explain {
+			return errors.New("--json cannot be combined with explicit pairs, --web, --html, or --explain")
+		}
+		data, err := buildDiffViewData(posArgs[0], posArgs[1], kernelFilter, limits)
+		if err != nil {
+			return err
+		}
+		if kernelFilter != "" {
+			kept := data.AddedSpills[:0]
+			for _, delta := range data.AddedSpills {
+				if delta.Kernel == kernelFilter {
+					kept = append(kept, delta)
+				}
+			}
+			data.AddedSpills = kept
+		}
+		return json.NewEncoder(w).Encode(struct {
+			AddedSpills []cudaview.SpillDelta `json:"added_spills"`
+		}{data.AddedSpills})
 	}
 
 	if web || htmlOut != "" {

@@ -12,6 +12,9 @@ hydrate(viewData);
 let activeData=viewData;
 let searchMatches=[],searchPosition=-1;
 let mainListings=[], traceIndex=new Map();
+let currentKernel='';
+const spillBar=installSpillBar(()=>mainListings.find(v=>v.tier.language==='sass'),l=>!!l.spill_kind,
+  ()=>onKernelChange(currentKernel));
 function onModuleChange(i) {
  activeData=i===0?viewData:viewData.modules[i].data;
  if (!activeData.tiers[0]?.lines) hydrate(activeData);
@@ -25,20 +28,17 @@ function inspectLine(l,t) { document.getElementById('inspector').textContent=t.f
 function toggleSyncScroll() {syncScroll=!syncScroll;document.getElementById('syncScrollBtn').textContent='Sync Scroll: '+(syncScroll?'ON':'OFF');}
 function showTab(i) {document.querySelectorAll('.tier-column').forEach((c,j)=>c.classList.toggle('tab-active',i===j));scheduleListings();}
 function onKernelChange(name) {
+  currentKernel=name;
   document.getElementById('kernelSelect').value=name;
   const tiers=activeData.kernel_tiers?.[name]||activeData.tiers;
-  tiers.forEach((t,i)=>{mainListings[i].set(t);document.querySelector('#tier-col-'+i+' .tier-filename').textContent=t.file_name||'not in capture';});
-  const spills=tiers.flatMap(t=>(t.lines||[]).filter(l=>l.spill_trace));
-  const related=spills.filter(l=>l.spill_trace.origins?.length).length;
+  tiers.forEach((t,i)=>{mainListings[i].set(spillBar.filtered()&&t.language==='sass'?{...t,lines:t.lines.filter(l=>l.spill_kind)}:t);document.querySelector('#tier-col-'+i+' .tier-filename').textContent=t.file_name||'not in capture';});
+  const spills=tiers.flatMap(t=>(t.lines||[]).filter(l=>l.spill_kind));
+  const related=spills.filter(l=>l.spill_trace?.origins?.length).length;
   document.getElementById('spill-summary').textContent=spills.length?
     spills.length+' local-memory instructions · '+related+' linked to MLIR':'';
-  traceIndex = new Map();
-  for (const view of mainListings) view.lines.forEach((line, index)=>{
-    for (const key of line.trace_keys||[]) {
-      if (!traceIndex.has(key)) traceIndex.set(key, []);
-      traceIndex.get(key).push({view,line,index});
-    }
-  });
+  spillBar.update(spills.length);
+  traceIndex=traceIndexFor(mainListings);
+  document.getElementById('trace-breadcrumb').textContent='';
   showTab(Math.max(0,tiers.findIndex(t=>t.lines.length)));
   document.getElementById('inspector').textContent='Select an instruction';
   searchMatches=[];searchPosition=-1;
@@ -68,27 +68,8 @@ async function copyRange() {
 // Walk the connected trace graph so an explicit SASS→PTX link and a
 // PTX→MLIR source link also work when starting from either end.
 function selectTrace(source,line) {
-  const seen=new Set(), matches=new Map(), queue=[...(line.trace_keys||[])];
-  for (let i=0;i<queue.length;i++) {
-    const key=queue[i];
-    if (seen.has(key)) continue;
-    seen.add(key);
-    for (const hit of traceIndex.get(key)||[]) {
-      if (!matches.has(hit.view)) matches.set(hit.view,new Map());
-      const lines=matches.get(hit.view);
-      if (lines.has(hit.line)) continue;
-      lines.set(hit.line,hit.index);
-      queue.push(...hit.line.trace_keys);
-    }
-  }
-  for (const view of mainListings) {
-    const hits=matches.get(view);
-    view.traceMatches=hits?new Set(hits.keys()):null;
-    if (view!==source&&hits?.size) {
-      view.expectedScroll=Math.min(Math.max(0,view.element.scrollHeight-view.element.clientHeight),hits.values().next().value*18);
-      view.element.scrollTop=view.expectedScroll;
-    }
-  }
+  const matches=followTrace(source,line,mainListings,traceIndex);
+  traceBreadcrumb(line,source.tier,matches);
 }
 
 function buildListings(tiers) {
@@ -108,7 +89,7 @@ function buildListings(tiers) {
     header.append(name,file); column.append(header,scroll); grid.append(column);
     const tab=document.createElement('button'); tab.className='btn'; tab.textContent=tier.name;
     tab.onclick=()=>showTab(i); tabs.append(tab); select.add(new Option(tier.name,i));
-    const view=new Listing(scroll,'main'); view.onSelect=line=>selectTrace(view,line);
+    const view=new Listing(scroll,'main'); view.reveal=()=>showTab(i); view.onSelect=line=>selectTrace(view,line);
     return view;
   });
 }

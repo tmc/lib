@@ -29,8 +29,11 @@ type PipelineLine struct {
 	RemarkTooltip    string             `json:"remark_tooltip,omitempty"`
 	LaunchKernel     string             `json:"launch_kernel,omitempty"`
 	SemanticTag      string             `json:"semantic_tag,omitempty"`
+	Rollup           SpillRollup        `json:"rollup,omitzero"`
+	SpillKind        string             `json:"spill_kind,omitempty"`
 	SpillTrace       *SpillTrace        `json:"spill_trace,omitempty"`
 	TraceKeys        []string           `json:"trace_keys,omitempty"`
+	OperationLine    int                `json:"operation_line,omitempty"`
 	RawLine          int                `json:"raw_line,omitempty"`
 	PTXLine          int                `json:"ptx_line,omitempty"`
 	Locations        []SourceLocation   `json:"locations,omitempty"`

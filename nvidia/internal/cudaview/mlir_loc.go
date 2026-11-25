@@ -12,9 +12,10 @@ import (
 // SourceLocation is a leaf in an MLIR location, in callee-before-caller or
 // fused operand order. File retains the path recorded by the compiler.
 type SourceLocation struct {
-	File string `json:"file"`
-	Line int    `json:"line"`
-	Col  int    `json:"col,omitempty"`
+	File  string `json:"file"`
+	Line  int    `json:"line"`
+	Col   int    `json:"col,omitempty"`
+	Frame string `json:"frame,omitempty"`
 }
 
 var mlirAlias = regexp.MustCompile(`^\s*(#loc[[:alnum:]_.$-]*)\s*=\s*loc\(`)
@@ -29,16 +30,19 @@ func MLIRFunctionName(line string) (string, bool) {
 }
 
 type mlirLocation struct {
-	first  int
-	last   int
-	points []SourceLocation
+	first   int
+	last    int
+	points  []SourceLocation
+	op      int
+	unknown bool
 }
 
 func mlirLocations(lines []string) ([]mlirLocation, []bool) {
 	aliases := make(map[string]string)
 	ambiguous := make(map[string]bool)
 	definition := make([]bool, len(lines))
-	for i, line := range lines {
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		m := mlirAlias.FindStringSubmatchIndex(line)
 		if m == nil {
 			continue
@@ -46,19 +50,32 @@ func mlirLocations(lines []string) ([]mlirLocation, []bool) {
 		name := line[m[2]:m[3]]
 		start := m[1] - 4
 		end := mlirBalanced(line, start+3, '(', ')')
-		if end <= 0 {
+		last := i
+		for end == 0 && last+1 < len(lines) && last-i < 128 && len(line) < 65536 {
+			if mlirAlias.MatchString(lines[last+1]) {
+				break
+			}
+			last++
+			line += " " + lines[last]
+			end = mlirBalanced(line, start+3, '(', ')')
+		}
+		if end == 0 {
 			continue
 		}
 		if _, exists := aliases[name]; exists {
 			ambiguous[name] = true
 		}
 		aliases[name] = line[start+4 : end-1]
+		for ; i < last; i++ {
+			definition[i] = true
+		}
 		definition[i] = true
 	}
 	for name := range ambiguous {
 		delete(aliases, name)
 	}
 	out := make([]mlirLocation, len(lines))
+	anchors := mlirOperationAnchors(lines, definition)
 	for i, line := range lines {
 		if definition[i] {
 			continue
@@ -68,10 +85,78 @@ func mlirLocations(lines []string) ([]mlirLocation, []bool) {
 			continue
 		}
 		p := mlirLocParser{aliases: aliases, visiting: make(map[string]bool), budget: 1024}
-		p.resolve(line[start+4:end-1], 0)
-		out[i] = mlirLocation{start, end, p.points}
+		if start == len(line)-len(strings.TrimLeft(line, " \t")) && i > 0 && !definition[i-1] {
+			anchors[i] = anchors[i-1]
+		}
+		body := strings.TrimSpace(line[start+4 : end-1])
+		p.resolve(body, 0, "")
+		out[i] = mlirLocation{first: start, last: end, points: p.points, op: anchors[i], unknown: body == "unknown"}
+		if a := anchors[i]; a < i && len(out[a].points) == 0 && len(p.points) > 0 {
+			out[a].points = p.points
+			out[a].op = a
+		}
 	}
 	return out, definition
+}
+
+// mlirOperationAnchors associates a trailing location on a closing line
+// with the operation that opened that group. Inner operations retain their
+// own locations. Aliases and quoted strings cannot open a group.
+func mlirOperationAnchors(lines []string, definitions []bool) []int {
+	type group struct {
+		close byte
+		line  int
+	}
+	var stack []group
+	out := make([]int, len(lines))
+	for i, line := range lines {
+		out[i] = i
+		if definitions[i] {
+			continue
+		}
+		start, end := mlirTrailingLoc(line)
+		if end != 0 {
+			line = line[:start]
+		}
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "!") || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		for j := 0; j < len(line); j++ {
+			if strings.HasPrefix(line[j:], "//") {
+				break
+			}
+			switch line[j] {
+			case '"':
+				end := mlirQuoteEnd(line, j)
+				if end == 0 {
+					j = len(line)
+				} else {
+					j = end - 1
+				}
+			case '(', '[', '{':
+				close := byte(')')
+				if line[j] == '[' {
+					close = ']'
+				} else if line[j] == '{' {
+					close = '}'
+				}
+				op := i
+				if out[i] != i {
+					op = out[i]
+				}
+				stack = append(stack, group{close, op})
+			case ')', ']', '}':
+				if n := len(stack); n > 0 && stack[n-1].close == line[j] {
+					if end != 0 || j == len(line)-1 || strings.TrimSpace(line[j+1:]) == "" {
+						out[i] = stack[n-1].line
+					}
+					stack = stack[:n-1]
+				}
+			}
+		}
+	}
+	return out
 }
 
 func mlirTrailingLoc(line string) (int, int) {
@@ -144,7 +229,7 @@ type mlirLocParser struct {
 	points   []SourceLocation
 }
 
-func (p *mlirLocParser) resolve(s string, depth int) {
+func (p *mlirLocParser) resolve(s string, depth int, frame string) {
 	if depth >= 64 || p.budget == 0 || len(p.points) >= 256 {
 		return
 	}
@@ -155,12 +240,20 @@ func (p *mlirLocParser) resolve(s string, depth int) {
 		body, ok := p.aliases[s]
 		if ok && !p.visiting[s] {
 			p.visiting[s] = true
-			p.resolve(body, depth+1)
+			p.resolve(body, depth+1, frame)
 			delete(p.visiting, s)
 		}
 	case strings.HasPrefix(s, "callsite("):
 		if end := mlirBalanced(s, 8, '(', ')'); end == len(s) {
-			mlirParts(s[9:end-1], " at ", func(part string) { p.resolve(part, depth+1) })
+			n := 0
+			mlirParts(s[9:end-1], " at ", func(part string) {
+				role := "callee"
+				if n > 0 {
+					role = "caller"
+				}
+				n++
+				p.resolve(part, depth+1, locationFrame(frame, role))
+			})
 		}
 	case strings.HasPrefix(s, "fused"):
 		s = strings.TrimSpace(s[len("fused"):])
@@ -173,7 +266,11 @@ func (p *mlirLocParser) resolve(s string, depth int) {
 		}
 		if strings.HasPrefix(s, "[") {
 			if end := mlirBalanced(s, 0, '[', ']'); end == len(s) {
-				mlirParts(s[1:end-1], ",", func(part string) { p.resolve(part, depth+1) })
+				n := 0
+				mlirParts(s[1:end-1], ",", func(part string) {
+					p.resolve(part, depth+1, locationFrame(frame, fmt.Sprintf("fused[%d]", n)))
+					n++
+				})
 			}
 		}
 	case strings.HasPrefix(s, `"`):
@@ -184,7 +281,7 @@ func (p *mlirLocParser) resolve(s string, depth int) {
 		tail := strings.TrimSpace(s[end:])
 		if strings.HasPrefix(tail, "(") {
 			if end := mlirBalanced(tail, 0, '(', ')'); end == len(tail) {
-				p.resolve(tail[1:end-1], depth+1)
+				p.resolve(tail[1:end-1], depth+1, frame)
 			}
 			return
 		}
@@ -196,9 +293,16 @@ func (p *mlirLocParser) resolve(s string, depth int) {
 		line, err1 := strconv.Atoi(coord[1])
 		col, err2 := strconv.Atoi(coord[2])
 		if err1 == nil && err2 == nil && line > 0 && col >= 0 {
-			p.points = append(p.points, SourceLocation{file, line, col})
+			p.points = append(p.points, SourceLocation{File: file, Line: line, Col: col, Frame: frame})
 		}
 	}
+}
+
+func locationFrame(parent, frame string) string {
+	if parent == "" {
+		return frame
+	}
+	return parent + "/" + frame
 }
 
 // mlirParts splits only at the outer level, keeping quoted metadata intact.
@@ -265,6 +369,9 @@ func MLIRTiers(file, text string) (PipelineTier, PipelineTier) {
 			line.RawLine = i + 1
 			line.Locations = loc.points
 			if len(loc.points) > 0 {
+				line.OperationLine = loc.op + 1
+			}
+			if len(loc.points) > 0 {
 				line.SourceFile = sourceName(loc.points[0].File)
 				line.SourceLine = loc.points[0].Line
 			}
@@ -279,6 +386,9 @@ func MLIRTiers(file, text string) (PipelineTier, PipelineTier) {
 		line.Num = len(clean.Lines) + 1
 		if loc.last != 0 {
 			label := "loc unresolved"
+			if loc.unknown {
+				label = "loc unknown"
+			}
 			if len(loc.points) > 0 {
 				point := loc.points[0]
 				label = fmt.Sprintf("%s:%d:%d", path.Base(point.File), point.Line, point.Col)

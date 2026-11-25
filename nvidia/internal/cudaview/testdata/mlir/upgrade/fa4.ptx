@@ -1,0 +1,20 @@
+.version 8.8
+.target sm_103a
+.address_size 64
+.file 1 "/build/attention/fa4.py"
+.file 2 "/build/attention/cute/mma.py"
+.file 3 "/build/attention/driver.py"
+.visible .entry fa4_fwd() {
+.reg .u32 %r<4>;
+.loc 3 9 3
+.loc 1 42 7, inlined_at 3 9 3
+.loc 2 118 11, inlined_at 1 42 7
+ld.global.u32 %r1, [%rd1];
+.loc 3 9 3
+ret;
+}
+.visible .entry fa4_bwd_epilogue() {
+.loc 1 98 5
+st.global.u32 [%rd1], %r1;
+ret;
+}

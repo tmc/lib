@@ -129,7 +129,7 @@ func runViewCommand(rawArgs []string) error {
 		if err := os.WriteFile(*htmlOut, buf.Bytes(), 0644); err != nil {
 			return fmt.Errorf("view: write HTML output: %w", err)
 		}
-		fmt.Printf("Wrote 5-tier pipeline report to %s (%d bytes)\n", *htmlOut, buf.Len())
+		fmt.Printf("Wrote %d-tier pipeline report to %s (%d bytes)\n", len(data.Tiers), *htmlOut, buf.Len())
 		return nil
 	}
 
@@ -146,7 +146,7 @@ func runViewCommand(rawArgs []string) error {
 		port = listener.Addr().String()
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%s", port)
-	fmt.Printf("Serving 5-tier GPU pipeline view at %s\n", url)
+	fmt.Printf("Serving %d-tier GPU pipeline view at %s\n", len(data.Tiers), url)
 	fmt.Printf("Tiers: Go -> CUDA C++ -> Tile IR -> PTX -> SASS\n")
 	fmt.Printf("Press Ctrl+C to stop.\n")
 

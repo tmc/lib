@@ -365,6 +365,12 @@ select:focus, input[type="text"]:focus {
 .code-row .line-num{width:65px;flex-shrink:0;}
 .code-row.selected{background:#244363;}
 #inspector{max-height:140px;overflow:auto;white-space:pre-wrap;}
+.spill-tools{display:flex;align-items:center;gap:6px;padding:6px 12px;flex-wrap:wrap;}
+#trace-breadcrumb{padding:4px 12px;overflow-wrap:anywhere;}
+.spill-context{display:flex;min-height:150px;height:24vh;overflow-x:auto;}
+.spill-context[hidden]{display:none;}
+.spill-context .panel{min-width:200px;}
+
 </style>
 </head>
 <body>
@@ -428,7 +434,12 @@ select:focus, input[type="text"]:focus {
   {{end}}
 </div>
 
-<button type="button" class="btn" id="next-spill" hidden>Next added local-memory instruction</button>
+<div class="spill-tools" aria-label="Spill navigation">
+<button type="button" class="btn" id="spill-filter" aria-pressed="false">Spills (0)</button>
+<button type="button" class="btn" id="prev-spill">Prev Spill</button>
+<button type="button" class="btn" id="next-spill">Next Spill</button>
+</div>
+<div id="trace-breadcrumb" aria-live="polite"></div>
 <details id="instruction-inspector"><summary>Instruction inspector</summary><pre id="inspector"></pre></details>
 <div class="diff-container">
   <!-- Baseline Panel -->
@@ -462,24 +473,43 @@ select:focus, input[type="text"]:focus {
   </div>
 </div>
 
+<section id="spill-context" class="spill-context" aria-label="Candidate source trace" hidden></section>
+
 <script id="diff-data" type="application/json">{{.ToJSON}}</script>
 
 <script>
 const diffData = JSON.parse(document.getElementById('diff-data').textContent);
 {{coreJS}}
-let changesOnly=false,filterQuery='',spillCursor=-1;
+let changesOnly=false,filterQuery='',activeKernel=diffData.active_kernel;
 const mainListings=[new Listing(document.getElementById('viewport-base'),'diff'),new Listing(document.getElementById('viewport-candidate'),'diff')];
 let activeRows=diffData.kernel_rows?.[diffData.active_kernel]||diffData.active_rows||[];
+const context=document.getElementById('spill-context');
+const traceListings=(diffData.spill_context||[]).map(tier=>{
+ const panel=document.createElement('div');panel.className='panel';
+ const title=document.createElement('div');title.className='panel-header';title.textContent=tier.name;
+ const scroll=document.createElement('div');scroll.className='code-viewport';
+ panel.append(title,scroll);context.append(panel);
+ return new Listing(scroll,'diff-source');
+});
+context.hidden=!traceListings.length;
+const linkedViews=[mainListings[1],...traceListings];
+let traceIndex=new Map();
+for(const view of linkedViews) view.onSelect=line=>{
+ const matches=followTrace(view,line,linkedViews,traceIndex);
+ traceBreadcrumb(line,view.tier,matches);
+};
+const spillBar=installSpillBar(()=>mainListings[1],line=>!!line.new_spill,applyRowFilters);
 function inspectLine(l,t){
  const trace=l.spill_trace;
  if(l.new_spill) document.getElementById('instruction-inspector').open=true;
  document.getElementById('inspector').textContent=[t.name+' '+l.text, l.pressure_tooltip, l.stall_tooltip, l.source_file ? l.source_file+':'+l.source_line : '',
    ...(trace?spillTraceText(trace):[])].filter(Boolean).join('\n');
- for(const v of mainListings)v.selected=v.lines.findIndex(x=>x.num===l.num);
+ if(t.language==='sass') for(const v of mainListings)v.selected=v.lines.findIndex(x=>x.num===l.num);
 }
 function toggleChangesOnly(){changesOnly=!changesOnly;applyRowFilters();}
 function onFilterChange(q){filterQuery=q.toLowerCase().trim();applyRowFilters();}
 function onKernelChange(k){
+  activeKernel=k;
   activeRows=diffData.kernel_rows[k]||[];
   applyRowFilters();
   const s=diffData.kernel_summaries?.[k];
@@ -496,13 +526,33 @@ function onKernelChange(k){
 }
 function renderKernelRows(rows){activeRows=rows;applyRowFilters();}
 function applyRowFilters(){
- const rows=activeRows.filter(r=>(!changesOnly||r.type!=='match')&&(!filterQuery||(r.base?.text||'').toLowerCase().includes(filterQuery)||(r.candidate?.text||'').toLowerCase().includes(filterQuery)));
- spillCursor=-1;
- const button=document.getElementById('next-spill'), hits=rows.flatMap((r,i)=>r.new_spill?[i]:[]);
- button.hidden=!hits.length;
- button.textContent='Added local-memory instructions ('+hits.length+')';
- button.onclick=()=>{spillCursor=(spillCursor+1)%hits.length;mainListings[1].go(hits[spillCursor]);};
- ['base','candidate'].forEach((side,i)=>mainListings[i].set({name:side,file_name:side,lines:rows.map(r=>({...r[side],num:r.num,text:(r.type==='match'?' ':r.type==='modify'?'~':side==='base'?'-':'+')+' '+(r[side]?.text||''),diff_type:r.type,new_spill:side==='candidate'&&r.new_spill}))}));
+ const filtered=activeRows.filter(r=>(!changesOnly||r.type!=='match')&&(!filterQuery||(r.base?.text||'').toLowerCase().includes(filterQuery)||(r.candidate?.text||'').toLowerCase().includes(filterQuery)));
+ const rows=spillBar.filtered()?filtered.filter(r=>r.new_spill):filtered;
+ spillBar.update(filtered.filter(r=>r.new_spill).length);
+ const keys=trace=>[
+   ...(trace?.origins||[]).map(o=>'raw:'+o.raw_line),
+   ...(trace?.ptx_lines||[]).map(n=>'ptx:'+activeKernel+':'+n),
+ ];
+ ['base','candidate'].forEach((side,i)=>{
+   mainListings[i].set({name:side,file_name:side,language:'sass',lines:rows.map(r=>({
+     ...r[side],num:r.num,text:(r.type==='match'?' ':r.type==='modify'?'~':side==='base'?'-':'+')+' '+(r[side]?.text||''),
+     diff_type:r.type,new_spill:side==='candidate'&&r.new_spill,
+     trace_keys:side==='candidate'?keys(r.candidate?.spill_trace):[],
+   }))});
+ });
+ const counts=new Map();
+ for(const delta of diffData.added_spills||[]) {
+   if(delta.kernel===activeKernel && delta.raw_mlir_line) {
+     counts.set(delta.raw_mlir_line,(counts.get(delta.raw_mlir_line)||0)+delta.added.stl+delta.added.ldl);
+   }
+ }
+ (diffData.spill_context||[]).forEach((tier,i)=>{
+   const lines=(tier.lines||[]).filter(l=>!l.kernel||l.kernel===activeKernel).map(l=>({...l,added_spills:counts.get(l.raw_line)}));
+   traceListings[i].set({...tier,lines});
+ });
+ traceIndex=traceIndexFor(linkedViews);
+ document.getElementById('trace-breadcrumb').textContent='';
+ document.getElementById('inspector').textContent='';
 }
 applyRowFilters();
 requestAnimationFrame(()=>requestAnimationFrame(()=>{document.documentElement.dataset.initialized='true';}));

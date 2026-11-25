@@ -1,0 +1,13 @@
+Function : fa4_fwd
+//## File ".nv_debug_ptx_txt", line 12
+/*0000*/ LDG.E R0, [R2];
+/*0010*/ STL.64 [R1], R0;
+/*0020*/ STL.64 [R1+0x8], R0;
+/*0030*/ LDL R4, [R1+0x8];
+//## File ".nv_debug_ptx_txt", line 14
+/*0040*/ EXIT;
+
+Function : fa4_bwd_epilogue
+//## File ".nv_debug_ptx_txt", line 18
+/*0000*/ STG.E [R2], R0;
+/*0010*/ EXIT;
