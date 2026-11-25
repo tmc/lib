@@ -997,7 +997,10 @@ func runHWMXF8Preregistered(t *testing.T, dev *cuda.Device, mod *cuda.Module, pr
 			obs := launchMXF8Tile(t, dev, mod, &tile)
 			for slot, p := range chunk {
 				col := colOf[slot]
-				want, _ := ParseHexU32(p.Expected)
+				want, err := MXF8CurrentWord(p)
+				if err != nil {
+					t.Fatal(err)
+				}
 				got := obs[slot*SM103ProbeTileN+col]
 				if got != want {
 					mismatches = append(mismatches, BitMismatch{
@@ -1018,7 +1021,7 @@ func runHWMXF8Preregistered(t *testing.T, dev *cuda.Device, mod *cuda.Module, pr
 						ANeg:           p.ANeg,
 						BNeg:           p.BNeg,
 						EnableD:        true,
-						Expected:       p.Expected,
+						Expected:       fmtU32(want),
 						Observed:       fmtU32(got),
 						Classification: "unclassified_inspect_sm103a_vs_sm100a_or_port_bug",
 					})

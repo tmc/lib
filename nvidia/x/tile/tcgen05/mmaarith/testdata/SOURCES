@@ -38,11 +38,17 @@ Files in this directory
                They are stored separately from b200_hardware_vectors.json and
                tested by separate Go test functions.
 
-Hardware Validation Status
---------------------------
+3. sm103a_preregistered.json and sm103a_mxf8_floor_preregistered.json
+   Provenance: hypotheses recorded before their GB300 runs.
+   The original no-floor MXF8 hypothesis predicts zero and is retained
+   byte for byte.
 
-- NVIDIA B200 (sm_100a): verified against frozen hardware result words above.
-- NVIDIA GB300 (sm_103a): hardware validation pending Lane 6.
+4. sm103a_observed.json and sm103a_mxf8_floor_observed.json
+   Provenance: sm103probe readings on NVIDIA GB300 (sm_103a).
+   Each capture binds to its input file by SHA-256 and records measured
+   scalar words. The main capture also records the Layout F sample words
+   and full tile digests. The no-floor hypothesis measured 0x00000001.
+   TestSM103ObservedWords checks both captures against the reference.
 
 Regeneration
 ------------

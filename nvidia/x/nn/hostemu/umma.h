@@ -30,8 +30,8 @@
 //
 // For .kind::f16, two additional FA4-emitted descriptor features are modeled
 // (matching frozen PL20 FA4 decode IDESC_QK=0x04100490u, IDESC_PV=0x04110490u;
-// both are unverified on sm_103a until Lane 6's hardware descriptor probe
-// confirms them byte-for-byte):
+// both verified byte-for-byte on GB300 sm_103a hardware in Lane 6 across
+// 40,960/40,960 TMEM cells including untouched Layout F sentinel lanes):
 //
 //   - M = 64 (cta_group::1, non-.ws, lane alignment 0): modeled per PTX ISA
 //     9.7.18.10.5 Layout F (4x1 half-utilized datapath), mapping logical row i
@@ -66,11 +66,13 @@
 //
 // Scalar arithmetic precision:
 //   - kind::f16 (BF16/F16, K=16) and kind::mxf8f6f4 (dense E4M3 x E4M3 with
-//     UE8M0 scale_vec::1X, K=32) use exact Blackwell B200 (sm_100a) 25-bit
-//     raw-exponent window pure-integer arithmetic from umma_arith.h (pending
-//     sm_103a hardware confirmation in Lane 6). TMEM accumulators are staged
-//     as raw uint32_t bit patterns (staged_bits) so canonical NaN 0x7fffffff,
-//     -0, and subnormals are never altered by the host FPU.
+//     UE8M0 scale_vec::1X, K=32) use exact Blackwell 25-bit raw-exponent window
+//     pure-integer arithmetic from umma_arith.h (including the -133 subnormal
+//     window floor for BF16 and MXF8; MXF8 floor measured on sm_103a, B200
+//     untested below -133; N=256 two-chunk B scale placement verified across
+//     131,072/131,072 dots on sm_103a). TMEM accumulators are staged as raw
+//     uint32_t bit patterns (staged_bits) so canonical NaN 0x7fffffff, -0, and
+//     subnormals are never altered by the host FPU.
 //   - kind::mxf4nvf4 stays on approximate host float until Lanes 2-4. NEVER
 //     reuse the 25-bit raw-exponent window rule from umma_arith.h for NVFP4
 //     or MXF4, which use 39/35-bit windows and C-dominant merge.

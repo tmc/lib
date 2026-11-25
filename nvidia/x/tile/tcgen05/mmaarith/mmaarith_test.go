@@ -176,8 +176,34 @@ func TestF16DotSFTensorModelVectors(t *testing.T) {
 
 func TestMXF8DotSFTensorModelVectors(t *testing.T) {
 	vf := loadVectorFile(t, "sftensor_model_vectors.json", "sftensor_model_prediction")
-	runMXF8Vectors(t, vf.MXF8, "sftensor_model_prediction")
-	t.Logf("verified %d sf-tensor MXF8 model prediction vectors", len(vf.MXF8))
+	var filtered []mxf8DotVector
+	sawKnownGap := false
+	for _, vec := range vf.MXF8 {
+		if vec.Name == "mxf8-no-minus133-window-clamp" {
+			// Upstream sf-tensor/tcgen05@d96b821 omits the -133 subnormal window
+			// floor for MXF8 (predicting 0x00000000). Real sm_103a hardware
+			// measured 0x00000001 and pinned the floor at exactly -133; B200 is
+			// untested in max_raw_exp < -133, so this is an upstream model gap
+			// until proven otherwise.
+			sawKnownGap = true
+			var a, b [32]byte
+			for i := 0; i < 32; i++ {
+				a[i] = parseHexU8(t, vec.A[i])
+				b[i] = parseHexU8(t, vec.B[i])
+			}
+			got := MXF8Dot(&a, &b, parseHexU8(t, vec.ScaleA), parseHexU8(t, vec.ScaleB), parseHexU32(t, vec.C))
+			if got != 0x00000001 {
+				t.Errorf("%s: got 0x%08x, want sm_103a hardware word 0x00000001", vec.Name, got)
+			}
+			continue
+		}
+		filtered = append(filtered, vec)
+	}
+	if !sawKnownGap {
+		t.Fatal("expected known upstream model gap vector mxf8-no-minus133-window-clamp")
+	}
+	runMXF8Vectors(t, filtered, "sftensor_model_prediction")
+	t.Logf("verified %d sf-tensor MXF8 model vectors (+1 known upstream -133 floor gap)", len(filtered))
 }
 
 // Direct bit-level edge-case unit tests.
@@ -507,13 +533,54 @@ func TestMXF8DotEdgeCases(t *testing.T) {
 			want:   0x7f800000, // 32 * 2^-18 * 2^254 = 2^241 -> +Inf
 		},
 		{
-			name: "no_minus133_clamp_below_minus133",
+			name: "minus133_clamp_below_minus133",
 			// scale_raw = -141; p0+p1 cancel at raw=-134; p2=+2^-149; p3=-2^-159.
-			// Without -133 clamp: q=-159, p3 survives, sum = 2^-149 - 2^-159 -> RZ 0.
+			// With -133 floor (measured on sm_103a; B200 untested below -133):
+			// q=-158 drops p3=-2^-159, leaving +2^-149 = 0x00000001.
 			a:      [32]byte{0x70, 0xf0, 0x18, 0x81},
 			b:      [32]byte{0x38, 0x38, 0x18, 0x01},
 			scaleA: 0x00,
 			scaleB: 0x71,
+			want:   0x00000001,
+		},
+		{
+			name:   "floor_boundary_m135_clamped",
+			a:      [32]byte{0x78, 0xf8, 0x70, 0x98},
+			b:      [32]byte{0x58, 0x58, 0x01, 0x01},
+			scaleA: 0x00,
+			scaleB: 0x6b,
+			want:   0x00000001,
+		},
+		{
+			name:   "floor_boundary_m134_clamped",
+			a:      [32]byte{0x78, 0xf8, 0x68, 0x98},
+			b:      [32]byte{0x58, 0x58, 0x01, 0x01},
+			scaleA: 0x00,
+			scaleB: 0x6c,
+			want:   0x00000001,
+		},
+		{
+			name:   "floor_boundary_m133_unclamped",
+			a:      [32]byte{0x78, 0xf8, 0x60, 0x98},
+			b:      [32]byte{0x58, 0x58, 0x01, 0x01},
+			scaleA: 0x00,
+			scaleB: 0x6d,
+			want:   0x00000000,
+		},
+		{
+			name:   "floor_boundary_m132_unclamped",
+			a:      [32]byte{0x78, 0xf8, 0x58, 0x98},
+			b:      [32]byte{0x58, 0x58, 0x01, 0x01},
+			scaleA: 0x00,
+			scaleB: 0x6e,
+			want:   0x00000000,
+		},
+		{
+			name:   "floor_boundary_m131_unclamped",
+			a:      [32]byte{0x78, 0xf8, 0x50, 0x98},
+			b:      [32]byte{0x58, 0x58, 0x01, 0x01},
+			scaleA: 0x00,
+			scaleB: 0x6f,
 			want:   0x00000000,
 		},
 		{

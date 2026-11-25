@@ -881,6 +881,38 @@ type SM103MXF8Probe struct {
 	Note         string   `json:"note,omitempty"`
 }
 
+// MXF8CurrentWord evaluates the current reference for a frozen MXF8 probe.
+func MXF8CurrentWord(p SM103MXF8Probe) (uint32, error) {
+	if len(p.A) != 32 || len(p.B) != 32 {
+		return 0, fmt.Errorf("%s: expected 32 elements per operand", p.Name)
+	}
+	var a, b [32]byte
+	for i := range a {
+		var err error
+		a[i], err = ParseHexU8(p.A[i])
+		if err != nil {
+			return 0, err
+		}
+		b[i], err = ParseHexU8(p.B[i])
+		if err != nil {
+			return 0, err
+		}
+	}
+	sa, err := ParseHexU8(p.ScaleA)
+	if err != nil {
+		return 0, err
+	}
+	sb, err := ParseHexU8(p.ScaleB)
+	if err != nil {
+		return 0, err
+	}
+	c, err := ParseHexU32(p.C)
+	if err != nil {
+		return 0, err
+	}
+	return EvalMXF8DotNeg(&a, &b, sa, sb, c, p.ANeg, p.BNeg), nil
+}
+
 // SM103SampleCell records a single preregistered (row/lane, col) output word.
 type SM103SampleCell struct {
 	RowOrLane int    `json:"row_or_lane"`
@@ -1340,6 +1372,9 @@ func BuildSM103Preregistered(b200JSON []byte) (*SM103PreregisteredFile, error) {
 		[32]byte{0x70, 0xf0, 0x18, 0x81}, [32]byte{0x38, 0x38, 0x18, 0x01},
 		0x00, 0x71, 0, 0, 141, 0, false, false,
 		"Proves MXF8 does NOT apply BF16 -133 window floor (yields 0x00000000)")
+	// Preserve the falsified preregistration byte for byte. The measured
+	// result and current model are checked against the hardware capture.
+	out.MXF8[len(out.MXF8)-1].Expected = "0x00000000"
 	addMXF8("mxf8-sfid3-chunk1-placement", "ue8m0_boundary",
 		allOne, allOne, 0x81, 0x7d, 3, 3, 255, 0x3f800000, false, false,
 		"Verifies sf_id=3 byte lane in B chunk 1 (col 255): 32*(2^2*2^-2)+1 = 33.0")
@@ -2146,10 +2181,10 @@ func EvalMXF8FuzzTile(tile *MXF8FuzzTile) []uint32 {
 // every GB300 / B200 run receipt JSON.
 type HardwareProvenance struct {
 	TimestampUTC        string `json:"timestamp_utc"`
-	Hostname            string `json:"hostname"`
+	Hostname            string `json:"hostname,omitempty"`
 	DeviceOrdinal       int    `json:"device_ordinal"`
 	DeviceName          string `json:"device_name"`
-	GPUUUID             string `json:"gpu_uuid"`
+	GPUUUID             string `json:"gpu_uuid,omitempty"`
 	DriverVersion       string `json:"driver_version"`
 	DriverVersionInt    int    `json:"driver_version_int"`
 	CUDAVersion         string `json:"cuda_version"`
@@ -2191,18 +2226,20 @@ type BitMismatch struct {
 
 // Stage6ASummary summarizes Stage 6A preregistered direct comparison results.
 type Stage6ASummary struct {
-	PreregisteredSHA256   string `json:"preregistered_sha256"`
-	BF16Checked           int    `json:"bf16_checked"`
-	BF16Mismatches        int    `json:"bf16_mismatches"`
-	F16Checked            int    `json:"f16_checked"`
-	F16Mismatches         int    `json:"f16_mismatches"`
-	MXF8Checked           int    `json:"mxf8_checked"`
-	MXF8Mismatches        int    `json:"mxf8_mismatches"`
-	N256TwoChunkDots      int    `json:"n256_two_chunk_dots"`
-	N256TwoChunkMismatch  int    `json:"n256_two_chunk_mismatches"`
-	Lane5DescCellsChecked int    `json:"lane5_desc_cells_checked"`
-	Lane5DescMismatch     int    `json:"lane5_desc_mismatches"`
-	Lane5HostEmuVerified  bool   `json:"lane5_hostemu_verified"`
+	ObservedWords         map[string]string `json:"observed_words,omitempty"`
+	LayoutHashes          map[string]string `json:"layout_hashes,omitempty"`
+	PreregisteredSHA256   string            `json:"preregistered_sha256"`
+	BF16Checked           int               `json:"bf16_checked"`
+	BF16Mismatches        int               `json:"bf16_mismatches"`
+	F16Checked            int               `json:"f16_checked"`
+	F16Mismatches         int               `json:"f16_mismatches"`
+	MXF8Checked           int               `json:"mxf8_checked"`
+	MXF8Mismatches        int               `json:"mxf8_mismatches"`
+	N256TwoChunkDots      int               `json:"n256_two_chunk_dots"`
+	N256TwoChunkMismatch  int               `json:"n256_two_chunk_mismatches"`
+	Lane5DescCellsChecked int               `json:"lane5_desc_cells_checked"`
+	Lane5DescMismatch     int               `json:"lane5_desc_mismatches"`
+	Lane5HostEmuVerified  bool              `json:"lane5_hostemu_verified"`
 }
 
 // Stage6BDistStats records differential fuzzing totals for one (kind, distribution).

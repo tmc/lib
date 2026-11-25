@@ -23,6 +23,15 @@ const (
 	// bf16MinWindowRawExp is the lowest raw exponent used to anchor the BF16
 	// accumulation window on Blackwell tcgen05 hardware.
 	bf16MinWindowRawExp = -133
+
+	// mxf8MinWindowRawExp is the lowest raw exponent used to anchor the
+	// kind::mxf8f6f4 (scale_vec::1X E4M3/UE8M0) accumulation window.
+	// Measured on GB300 (sm_103a) hardware via preregistered thermometer
+	// probes (distinct outputs for -134/-133/-132/-131); B200 (sm_100a) is
+	// untested in max_raw_exp < -133, so the absence of this floor in
+	// sf-tensor/tcgen05@d96b821 is an upstream model gap until proven
+	// otherwise.
+	mxf8MinWindowRawExp = -133
 )
 
 type fpClass uint8
@@ -367,6 +376,9 @@ func mxf8RawWindowDot32(
 	windowExp := maxProductRaw
 	if dc.mant != 0 && dc.rawExp > windowExp {
 		windowExp = dc.rawExp
+	}
+	if windowExp < mxf8MinWindowRawExp {
+		windowExp = mxf8MinWindowRawExp
 	}
 	quantumExp := windowExp - windowFracBits
 

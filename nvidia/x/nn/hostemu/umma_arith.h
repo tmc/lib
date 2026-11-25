@@ -77,6 +77,13 @@ inline constexpr int kRawWindowFracBits = 25;
 // tcgen05 hardware.
 inline constexpr int kBF16MinWindowRawExp = -133;
 
+// Lowest raw exponent used to anchor the kind::mxf8f6f4 (scale_vec::1X
+// E4M3/UE8M0) accumulation window. Measured on GB300 (sm_103a) hardware via
+// preregistered thermometer probes (-134/-133/-132/-131); B200 (sm_100a) is
+// untested in max_raw_exp < -133, so the missing floor in
+// sf-tensor/tcgen05@d96b821 is an upstream model gap until proven otherwise.
+inline constexpr int kMXF8MinWindowRawExp = -133;
+
 enum class FPClass : uint8_t {
     kFinite = 0,
     kPosInf = 1,
@@ -481,6 +488,9 @@ inline uint32_t mxf8_raw_window_dot32(
     int window_exp = max_product_raw;
     if (dc.mant != 0 && dc.raw_exp > window_exp) {
         window_exp = dc.raw_exp;
+    }
+    if (window_exp < kMXF8MinWindowRawExp) {
+        window_exp = kMXF8MinWindowRawExp;
     }
     const int quantum_exp = window_exp - kWindowFracBits;
 

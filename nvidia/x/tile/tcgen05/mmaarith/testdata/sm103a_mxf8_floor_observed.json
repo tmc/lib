@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "mode": "6a",
+  "provenance": {
+    "timestamp_utc": "2026-11-25T17:59:34Z",
+    "device_ordinal": 0,
+    "device_name": "NVIDIA GB300 Max-Q",
+    "driver_version": "580.178.04",
+    "driver_version_int": 13000,
+    "cuda_version": "13.0 (driver 13.0)",
+    "compute_capability": "10.3",
+    "sm_arch": "sm_103a",
+    "sm_clock_mhz": 2070,
+    "max_sm_clock_mhz": 2070,
+    "multiprocessor_count": 152,
+    "toolchain": "nvrtc-13.0"
+  },
+  "stage_6a": {
+    "observed_words": {
+      "mxf8-floor-boundary-m131": "0x00000000",
+      "mxf8-floor-boundary-m132": "0x00000000",
+      "mxf8-floor-boundary-m133": "0x00000000",
+      "mxf8-floor-boundary-m134": "0x00000001",
+      "mxf8-floor-boundary-m135": "0x00000001"
+    },
+    "preregistered_sha256": "b754f5f35fd4494d9f3560d92d77b7a6959eb0f1d1daddd91ae784b6674f4c90",
+    "bf16_checked": 0,
+    "bf16_mismatches": 0,
+    "f16_checked": 0,
+    "f16_mismatches": 0,
+    "mxf8_checked": 5,
+    "mxf8_mismatches": 0,
+    "n256_two_chunk_dots": 0,
+    "n256_two_chunk_mismatches": 0,
+    "lane5_desc_cells_checked": 0,
+    "lane5_desc_mismatches": 0,
+    "lane5_hostemu_verified": false
+  },
+  "mismatches": [],
+  "passed": true
+}

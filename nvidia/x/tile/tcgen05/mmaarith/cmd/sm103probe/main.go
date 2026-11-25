@@ -123,9 +123,13 @@ func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archO
 			return fmt.Errorf("unmarshal preregistered JSON: %w", err)
 		}
 		h := sha256.Sum256(raw)
-		s6a := &probe.Stage6ASummary{PreregisteredSHA256: hex.EncodeToString(h[:])}
+		s6a := &probe.Stage6ASummary{
+			PreregisteredSHA256: hex.EncodeToString(h[:]),
+			ObservedWords:       make(map[string]string),
+			LayoutHashes:        make(map[string]string),
+		}
 
-		mmBF16, err := runU16Preregistered(dev, mod, prereg.BF16, true)
+		mmBF16, err := runU16Preregistered(dev, mod, prereg.BF16, true, s6a.ObservedWords)
 		if err != nil {
 			return err
 		}
@@ -133,7 +137,7 @@ func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archO
 		s6a.BF16Mismatches = len(mmBF16)
 		receipt.Mismatches = append(receipt.Mismatches, mmBF16...)
 
-		mmF16, err := runU16Preregistered(dev, mod, prereg.F16, false)
+		mmF16, err := runU16Preregistered(dev, mod, prereg.F16, false, s6a.ObservedWords)
 		if err != nil {
 			return err
 		}
@@ -141,7 +145,7 @@ func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archO
 		s6a.F16Mismatches = len(mmF16)
 		receipt.Mismatches = append(receipt.Mismatches, mmF16...)
 
-		mmMXF8, err := runMXF8Preregistered(dev, mod, prereg.MXF8)
+		mmMXF8, err := runMXF8Preregistered(dev, mod, prereg.MXF8, s6a.ObservedWords)
 		if err != nil {
 			return err
 		}
@@ -166,6 +170,11 @@ func run(mode, preregPath, receiptPath string, fuzzTiles int, seed uint64, archO
 			obs, err := launchLane5(dev, mod, p, aVals, bVals)
 			if err != nil {
 				return err
+			}
+			s6a.LayoutHashes[p.Name] = probe.HashUint32LE(obs)
+			for _, cell := range p.SampleLanes {
+				key := fmt.Sprintf("%s/%d/%d", p.Name, cell.RowOrLane, cell.Col)
+				s6a.ObservedWords[key] = fmt.Sprintf("0x%08x", obs[cell.RowOrLane*p.N+cell.Col])
 			}
 			for i, exp := range expectedLanes {
 				s6a.Lane5DescCellsChecked++
@@ -278,19 +287,11 @@ func readPreregistered(p string) ([]byte, error) {
 }
 
 func collectProvenance(dev *cuda.Device, major, minor int) probe.HardwareProvenance {
-	host, _ := os.Hostname()
 	name, _ := dev.Name()
 	smCount, _ := dev.MultiprocessorCount()
 	clkKHz, _ := dev.Attribute(driver.DevAttrClockRate)
 	drvInt, _ := driver.DriverGetVersion()
 
-	uuidStr := "unknown"
-	if u, err := dev.Raw().Uuid(); err == nil {
-		b := u.Bytes
-		uuidStr = fmt.Sprintf("GPU-%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-			b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-			b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])
-	}
 	cudaVer := fmt.Sprintf("%d.%d", drvInt/1000, (drvInt%1000)/10)
 	toolchain := "nvrtc"
 	if nvMaj, nvMin, err := nvrtc.Version(); err == nil {
@@ -319,10 +320,8 @@ func collectProvenance(dev *cuda.Device, major, minor int) probe.HardwareProvena
 	}
 	return probe.HardwareProvenance{
 		TimestampUTC:        time.Now().UTC().Format(time.RFC3339),
-		Hostname:            host,
 		DeviceOrdinal:       dev.Ordinal(),
 		DeviceName:          name,
-		GPUUUID:             uuidStr,
 		DriverVersion:       drvStr,
 		DriverVersionInt:    drvInt,
 		CUDAVersion:         cudaVer,
@@ -495,7 +494,7 @@ func launchLane5(dev *cuda.Device, mod *cuda.Module, p probe.SM103Lane5DescProbe
 	return out, err
 }
 
-func runU16Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM103U16Probe, bf16 bool) ([]probe.BitMismatch, error) {
+func runU16Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM103U16Probe, bf16 bool, words map[string]string) ([]probe.BitMismatch, error) {
 	type negKey struct{ aNeg, bNeg bool }
 	groups := map[negKey][]probe.SM103U16Probe{}
 	var order []negKey
@@ -542,6 +541,7 @@ func runU16Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM10
 			for slot, p := range chunk {
 				want, _ := probe.ParseHexU32(p.Expected)
 				got := obs[slot*probe.SM103ProbeTileN+slot]
+				words[p.Name] = fmt.Sprintf("0x%08x", got)
 				if got != want {
 					mismatches = append(mismatches, probe.BitMismatch{
 						Stage:          "6a_preregistered",
@@ -557,7 +557,7 @@ func runU16Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM10
 						ANeg:           p.ANeg,
 						BNeg:           p.BNeg,
 						EnableD:        true,
-						Expected:       p.Expected,
+						Expected:       fmt.Sprintf("0x%08x", want),
 						Observed:       fmt.Sprintf("0x%08x", got),
 						Classification: "unclassified_inspect_sm103a_vs_sm100a_or_port_bug",
 					})
@@ -568,7 +568,7 @@ func runU16Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM10
 	return mismatches, nil
 }
 
-func runMXF8Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM103MXF8Probe) ([]probe.BitMismatch, error) {
+func runMXF8Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM103MXF8Probe, words map[string]string) ([]probe.BitMismatch, error) {
 	type groupKey struct {
 		aNeg, bNeg   bool
 		sfAID, sfBID uint8
@@ -650,8 +650,12 @@ func runMXF8Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM1
 			}
 			for slot, p := range chunk {
 				col := colOf[slot]
-				want, _ := probe.ParseHexU32(p.Expected)
+				want, err := probe.MXF8CurrentWord(p)
+				if err != nil {
+					return nil, fmt.Errorf("evaluate %s: %w", p.Name, err)
+				}
 				got := obs[slot*probe.SM103ProbeTileN+col]
+				words[p.Name] = fmt.Sprintf("0x%08x", got)
 				if got != want {
 					mismatches = append(mismatches, probe.BitMismatch{
 						Stage:          "6a_preregistered",
@@ -671,7 +675,7 @@ func runMXF8Preregistered(dev *cuda.Device, mod *cuda.Module, probes []probe.SM1
 						ANeg:           p.ANeg,
 						BNeg:           p.BNeg,
 						EnableD:        true,
-						Expected:       p.Expected,
+						Expected:       fmt.Sprintf("0x%08x", want),
 						Observed:       fmt.Sprintf("0x%08x", got),
 						Classification: "unclassified_inspect_sm103a_vs_sm100a_or_port_bug",
 					})
