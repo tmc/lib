@@ -72,7 +72,7 @@ func (d *fakeStepDevice) logStep(rec *serveStepRecord) {
 	d.logged = append(d.logged, rec)
 	d.mu.Unlock()
 }
-func (d *fakeStepDevice) speculate(context.Context, *continuousbatch.State, *continuousbatch.Result, time.Time, time.Duration) bool {
+func (d *fakeStepDevice) speculate(context.Context, []*continuousbatch.State, []continuousbatch.Result, []int, time.Time, time.Duration) bool {
 	return false
 }
 

@@ -1257,12 +1257,24 @@ func (s *serveStep) close() error {
 func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	n := len(rows)
 	if s.verifying {
-		if n < 1 || n > serveVerifyRows || len(outputs) != n {
+		if n < 1 || n > serveBatchVerifyRows || len(outputs) != n {
 			return serveShape{}, fmt.Errorf("serve verify: invalid row/output counts %d/%d", n, len(outputs))
 		}
+		var seenSlots uint64
 		for i, row := range rows {
-			if outputs[i] != i || row.slot != rows[0].slot || row.pos != rows[0].pos+i {
-				return serveShape{}, fmt.Errorf("serve verify: row %d is not a consecutive causal position", i)
+			if outputs[i] != i {
+				return serveShape{}, fmt.Errorf("serve verify: row %d output %d != %d", i, outputs[i], i)
+			}
+			if i > 0 && row.slot == rows[i-1].slot {
+				if row.pos != rows[i-1].pos+1 {
+					return serveShape{}, fmt.Errorf("serve verify: row %d is not a consecutive causal position", i)
+				}
+			} else if row.slot >= 0 && row.slot < 64 {
+				bit := uint64(1) << uint(row.slot)
+				if seenSlots&bit != 0 {
+					return serveShape{}, fmt.Errorf("serve verify: row %d re-enters slot %d non-contiguously", i, row.slot)
+				}
+				seenSlots |= bit
 			}
 		}
 	}

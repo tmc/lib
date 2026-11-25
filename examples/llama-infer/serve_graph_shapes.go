@@ -103,6 +103,23 @@ func specVerifyShapes(k int) []serveShape {
 	return shapes
 }
 
+// specBatchVerifyShapes returns the CUDA graph shapes needed to verify up to
+// slots concurrent speculative sequences with k drafts per sequence.
+func specBatchVerifyShapes(k, slots int) []serveShape {
+	if k <= 0 {
+		return nil
+	}
+	if slots < 1 {
+		slots = 1
+	}
+	maxRows := min(slots*(k+1), serveBatchVerifyRows)
+	var shapes []serveShape
+	for _, rows := range mega.PadWidths(maxRows) {
+		shapes = append(shapes, serveShape{rows: rows, outputs: rows, singles: rows})
+	}
+	return shapes
+}
+
 // fp8DecodeWarmShapes returns the power-of-two decode graph shapes captured
 // for FP8 serving steps when eager mode is disabled.
 func fp8DecodeWarmShapes() []serveShape {

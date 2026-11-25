@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
@@ -37,9 +38,50 @@ func specSettingsBootstrap(precision string) map[string]any {
 	}
 }
 
-// serveVerifyRows is the most rows of a speculative step: the current
-// token and its drafts.
-const serveVerifyRows = 16
+// specDraftSettingsBootstrap returns the servesettings bootstrap map for a
+// speculative draft serveStep with up to slots concurrent KV sequences.
+// Both BF16 and FP8 draft models use the unified M8/QK-norm megakernel unless
+// LLAMA_SPEC_DRAFT_MEGAKERNEL=0 is set.
+func specDraftSettingsBootstrap(precision string, slots int) map[string]any {
+	p := normalizeSpecPrecision(precision, false)
+	if slots < 1 {
+		slots = 1
+	}
+	if slots > serveBatchedSpecMaxSlots {
+		slots = serveBatchedSpecMaxSlots
+	}
+	mega := os.Getenv("LLAMA_SPEC_DRAFT_MEGAKERNEL") != "0"
+	return map[string]any{
+		"serve.weight_dtype":      p,
+		"serve.max_active":        slots,
+		"serve.prefix_cache":      false,
+		"serve.cublaslt_autotune": false,
+		"serve.megakernel":        mega,
+		"serve.megakernel_head":   mega,
+	}
+}
+
+const (
+	// serveVerifyRows is the most rows of a single-slot speculative step:
+	// the current token and its drafts.
+	serveVerifyRows = 16
+	// serveBatchedSpecMaxSlots is the maximum concurrent batch size C for
+	// batched speculative decoding in -serve.
+	serveBatchedSpecMaxSlots = 8
+	// serveBatchVerifyRows is the maximum total verify rows packed into one
+	// batched verification forward pass; it matches fp8DecodeWarmShapes().
+	serveBatchVerifyRows = serveDecodeRows
+)
+
+// draftBatchReq describes one active sequence participating in a batched
+// speculative draft step.
+type draftBatchReq struct {
+	slot    int
+	gen     uint64
+	current int32
+	pos     int
+	maxK    int
+}
 
 // A serveDrafter proposes the tokens a speculative step verifies, in place
 // of the n-gram history. A sequence is a slot and its generation; a row at
@@ -55,6 +97,21 @@ type serveDrafter interface {
 	// Verified reports that the speculative step just run accepted the
 	// first accepted drafts.
 	Verified(slot int, gen uint64, accepted int)
+}
+
+// A serveBatchDrafter extends serveDrafter to propose drafts for up to
+// MaxSlots concurrent sequences in a single batched draft loop.
+type serveBatchDrafter interface {
+	serveDrafter
+	// MaxSlots reports the maximum concurrent sequences the drafter's KV
+	// cache can track simultaneously.
+	MaxSlots() int
+	// DraftBatch proposes draft tokens for each request in reqs. A nil or
+	// empty entry means that sequence participates with 0 drafted tokens
+	// (current token only). Returning nil falls back to ordinary decoding.
+	DraftBatch(reqs []draftBatchReq) [][]int32
+	// Release frees any draft KV slot held by (slot, gen).
+	Release(slot int, gen uint64)
 }
 
 // serveSpecHistory contains only the prompt and committed target tokens.
@@ -148,4 +205,36 @@ func (d serveDrafterDevice) run(ctx context.Context, rows []serveRow, outputs []
 		d.drafter.Ran(rows, *d.speculating)
 	}
 	return next, err
+}
+
+// batchVerifyChunk is a half-open range of slots [slotStart, slotEnd) verified
+// together in a single target forward pass.
+type batchVerifyChunk struct {
+	slotStart int
+	slotEnd   int
+	rows      int
+}
+
+// planBatchVerifyChunks partitions per-slot verify row counts into contiguous
+// slot ranges whose sum of rows does not exceed maxRows.
+func planBatchVerifyChunks(counts []int, maxRows int) []batchVerifyChunk {
+	if len(counts) == 0 {
+		return nil
+	}
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	var chunks []batchVerifyChunk
+	start, sum := 0, 0
+	for i, c := range counts {
+		if sum > 0 && sum+c > maxRows {
+			chunks = append(chunks, batchVerifyChunk{slotStart: start, slotEnd: i, rows: sum})
+			start, sum = i, 0
+		}
+		sum += c
+	}
+	if start < len(counts) {
+		chunks = append(chunks, batchVerifyChunk{slotStart: start, slotEnd: len(counts), rows: sum})
+	}
+	return chunks
 }

@@ -430,7 +430,7 @@ func (d *ppTestUnsplitDevice) exec() (*serveStepExecStats, serveGraphWarmStats) 
 }
 func (d *ppTestUnsplitDevice) noteHost(int, time.Duration, time.Duration, time.Duration) {}
 func (d *ppTestUnsplitDevice) logStep(*serveStepRecord)                                  {}
-func (d *ppTestUnsplitDevice) speculate(context.Context, *continuousbatch.State, *continuousbatch.Result, time.Time, time.Duration) bool {
+func (d *ppTestUnsplitDevice) speculate(context.Context, []*continuousbatch.State, []continuousbatch.Result, []int, time.Time, time.Duration) bool {
 	return false
 }
 func (d *ppTestUnsplitDevice) run(ctx context.Context, rows []serveRow, outputs []int, sample []cudasample.SampleRowParams, plan *serveStepTrace) ([]int32, error) {

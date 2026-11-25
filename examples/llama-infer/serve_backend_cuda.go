@@ -144,7 +144,7 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	}
 	b.startAutotune(snapshot.Compiler)
 	if cfg.SpecDraftPath != "" {
-		dm, err := newServeDraftModel(engine, cfg.SpecDraftPath, cfg.SpecDraftK)
+		dm, err := newServeDraftModel(engine, cfg.SpecDraftPath, cfg.SpecDraftK, slots)
 		if err != nil {
 			b.Close()
 			return nil, err
@@ -153,7 +153,7 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		b.drafterClose = dm.Close
 		if !step.eager {
 			if err := engine.dev.WithContext(func() error {
-				for _, sh := range specVerifyShapes(dm.k) {
+				for _, sh := range specBatchVerifyShapes(dm.k, dm.MaxSlots()) {
 					if _, err := step.graph(sh); err != nil {
 						return err
 					}
@@ -337,6 +337,17 @@ func (d serveCUDADevice) noteHost(decode int, pack, detokenize, scheduler time.D
 
 func (d serveCUDADevice) logStep(rec *serveStepRecord) { d.b.step.stepLog.finishStep(rec) }
 
-func (d serveCUDADevice) speculate(ctx context.Context, state *continuousbatch.State, result *continuousbatch.Result, enter time.Time, schedGap time.Duration) bool {
-	return d.b.trySpeculate(ctx, state, result, enter, schedGap)
+func (b *serveBackend) Release(state *continuousbatch.State) {
+	if state != nil {
+		if seq, ok := state.KV.(serveSequence); ok {
+			if bd, ok := b.drafter.(serveBatchDrafter); ok {
+				bd.Release(seq.slot, seq.gen)
+			}
+		}
+	}
+	b.serveLoop.Release(state)
+}
+
+func (d serveCUDADevice) speculate(ctx context.Context, states []*continuousbatch.State, results []continuousbatch.Result, owners []int, enter time.Time, schedGap time.Duration) bool {
+	return d.b.trySpeculateBatch(ctx, states, results, owners, enter, schedGap)
 }

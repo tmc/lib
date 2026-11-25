@@ -715,7 +715,7 @@ func (d *dstDevice) logStep(rec *serveStepRecord) {
 	d.logged = append(d.logged, rec)
 }
 
-func (d *dstDevice) speculate(context.Context, *continuousbatch.State, *continuousbatch.Result, time.Time, time.Duration) bool {
+func (d *dstDevice) speculate(context.Context, []*continuousbatch.State, []continuousbatch.Result, []int, time.Time, time.Duration) bool {
 	return false
 }
 

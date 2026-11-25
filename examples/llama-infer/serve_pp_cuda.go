@@ -447,7 +447,7 @@ func (pp *servePPStep) exec() (*serveStepExecStats, serveGraphWarmStats) {
 }
 func (pp *servePPStep) noteHost(int, time.Duration, time.Duration, time.Duration) {}
 func (pp *servePPStep) logStep(*serveStepRecord)                                  {}
-func (pp *servePPStep) speculate(context.Context, *continuousbatch.State, *continuousbatch.Result, time.Time, time.Duration) bool {
+func (pp *servePPStep) speculate(context.Context, []*continuousbatch.State, []continuousbatch.Result, []int, time.Time, time.Duration) bool {
 	return false
 }
 

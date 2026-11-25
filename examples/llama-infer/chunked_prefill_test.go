@@ -142,7 +142,7 @@ func (d *fakePrefixStepDevice) exec() (*serveStepExecStats, serveGraphWarmStats)
 }
 func (d *fakePrefixStepDevice) noteHost(int, time.Duration, time.Duration, time.Duration) {}
 func (d *fakePrefixStepDevice) logStep(*serveStepRecord)                                  {}
-func (d *fakePrefixStepDevice) speculate(context.Context, *continuousbatch.State, *continuousbatch.Result, time.Time, time.Duration) bool {
+func (d *fakePrefixStepDevice) speculate(context.Context, []*continuousbatch.State, []continuousbatch.Result, []int, time.Time, time.Duration) bool {
 	return false
 }
 

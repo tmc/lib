@@ -40,7 +40,7 @@ func (d *ppBenchP1Device) exec() (*serveStepExecStats, serveGraphWarmStats) {
 }
 func (d *ppBenchP1Device) noteHost(int, time.Duration, time.Duration, time.Duration) {}
 func (d *ppBenchP1Device) logStep(*serveStepRecord)                                  {}
-func (d *ppBenchP1Device) speculate(context.Context, *continuousbatch.State, *continuousbatch.Result, time.Time, time.Duration) bool {
+func (d *ppBenchP1Device) speculate(context.Context, []*continuousbatch.State, []continuousbatch.Result, []int, time.Time, time.Duration) bool {
 	return false
 }
 

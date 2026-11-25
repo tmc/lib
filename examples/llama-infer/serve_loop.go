@@ -79,9 +79,9 @@ type stepDevice interface {
 	noteHost(decode int, pack, detokenize, scheduler time.Duration)
 	// logStep writes rec to the step log.
 	logStep(rec *serveStepRecord)
-	// speculate runs a speculative decode step for state if it can, and
-	// reports whether it did, filling result.
-	speculate(ctx context.Context, state *continuousbatch.State, result *continuousbatch.Result, enter time.Time, schedGap time.Duration) bool
+	// speculate runs a speculative decode step for states if it can, and
+	// reports whether it did, filling results[owners[i]] for each state.
+	speculate(ctx context.Context, states []*continuousbatch.State, results []continuousbatch.Result, owners []int, enter time.Time, schedGap time.Duration) bool
 }
 
 type serveStepExecStats struct {
@@ -908,7 +908,7 @@ func (l *serveLoop) DecodeBatch(ctx context.Context, states []*continuousbatch.S
 	if timed && !l.lastStepEnd.IsZero() {
 		schedGap = enter.Sub(l.lastStepEnd)
 	}
-	if len(owners) == 1 && l.dev.speculate(ctx, decodeStates[0], &results[owners[0]], enter, schedGap) {
+	if len(owners) >= 1 && l.dev.speculate(ctx, decodeStates, results, owners, enter, schedGap) {
 		if !owned {
 			l.stepMu.Unlock()
 		}
