@@ -67,9 +67,34 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 	// the same stream sees all writes; attention row j reads only <= pos+j.
 	// Use singleton attention, matching the normal decode kernel rather
 	// than changing to the tiled-prefill reduction for this short sequence.
-	b.step.verifying, b.speculating = true, true
-	target, rec, err := b.runRowsLocked(ctx, rows, states, enter, gap, false)
-	b.step.verifying, b.speculating = false, false
+	var (
+		target []int32
+		rec    *serveStepRecord
+		err    error
+	)
+	if b.step.fp8 && fp8SpecExactModeFromEnv() == fp8SpecExactSerial {
+		// Guaranteed bit-exact FP8 verification: run each row at M=1 with early
+		// stop on first draft mismatch so every token executes the exact M=1
+		// cuBLASLt graph.
+		target = make([]int32, len(rows))
+		b.speculating = true
+		for i := range rows {
+			var out []int32
+			out, rec, err = b.runRowsLocked(ctx, rows[i:i+1], states[i:i+1], enter, gap, false)
+			if err != nil {
+				break
+			}
+			target[i] = out[0]
+			if i < len(draft) && target[i] != draft[i] {
+				break
+			}
+		}
+		b.speculating = false
+	} else {
+		b.step.verifying, b.speculating = true, true
+		target, rec, err = b.runRowsLocked(ctx, rows, states, enter, gap, false)
+		b.step.verifying, b.speculating = false, false
+	}
 	if err != nil {
 		result.Err = fmt.Errorf("cuda spec verify: %w", err)
 		return true
@@ -119,6 +144,7 @@ func (b *serveBackend) setDrafter(d serveDrafter) {
 	b.drafter = d
 	if d != nil {
 		b.dev = serveDrafterDevice{stepDevice: b.dev, drafter: d, speculating: &b.speculating}
+		configureFP8SpecExact(b.step)
 	}
 }
 
