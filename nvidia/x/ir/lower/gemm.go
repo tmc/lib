@@ -354,6 +354,9 @@ func paramName(decl string) string {
 
 // checkTail checks that g.Tail can run in g's blocks over g's out.
 func (g SkinnyGEMM) checkTail() error {
+	if g.Tail.ReductionOrder == RowOrderFlashInfer0618 {
+		return fmt.Errorf("skinny gemm %s: tail %s: FlashInfer0618 reduction order cannot run as a skinny gemm tail", g.Name, g.Tail.Name)
+	}
 	t := g.Tail.inBlock(32 * g.Warps)
 	if t.Cluster || t.Slots > 0 {
 		return fmt.Errorf("skinny gemm %s: tail %s: cluster and slot row kernels cannot be tails", g.Name, t.Name)

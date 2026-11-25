@@ -286,9 +286,12 @@ func (k RowKernel) ffiStruct() (string, error) {
 			strings.Join(call, ",\n        "))
 	} else {
 		threads, _, _ := k.geometry()
-		if threads == 32 {
+		switch {
+		case k.ReductionOrder == RowOrderFlashInfer0618:
+			b.WriteString("    const dim3 grid(((unsigned)rows + 3) / 4), block(128);\n")
+		case threads == 32:
 			b.WriteString("    const dim3 grid(((unsigned)rows + 7) / 8), block(256);\n")
-		} else {
+		default:
 			fmt.Fprintf(&b, "    const dim3 grid((unsigned)rows), block(%d);\n", threads)
 		}
 		fmt.Fprintf(&b, "    LaunchKernel(grid, block, device.unwrap())(\n        detail::%s,\n        %s);\n",

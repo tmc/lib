@@ -1209,3 +1209,256 @@ func TestRowKernelPredicatedTailCanary(t *testing.T) {
 		})
 	}
 }
+
+// TestCompileForResidualRMSNormFlashInfer0618BF16 verifies stock-exact BF16
+// pre-norm + flashinfer 0.6.18 CuTe-DSL RMSNormKernel (`True_4_0`) lowering
+// across D=960, D=1920, D=2048, and D=3072 (PDL-ON and PDL-OFF):
+//   - 1 warp/row, 4 rows/block (block=128), 0 smem, 0 __syncthreads
+//   - exact non-FMA __fmul_rn + sequential __fadd_rn, ascending bfly 1,2,4,8,16
+//   - pow2 fmaf vs non-pow2 __fdiv_rn + __fadd_rn + rsqrt.approx.ftz.f32
+//   - strict Blackwell PDL weight prefetch before wait & dynamic loads after wait
+//   - hostemu bit-exact parity against an independent FlashInfer 0.6.18 BF16 model
+//     and NaN-poisoned OOB predicated-tail canaries.
+func TestCompileForResidualRMSNormFlashInfer0618BF16(t *testing.T) {
+	tests := []struct {
+		name      string
+		rows      int
+		dim       int
+		eps       float32
+		pdl       bool
+		wantBlocks int
+		wantPow2  bool
+	}{
+		{"pl20_d960_e1e5_pdl", 5, 960, 1e-5, true, 4, false},
+		{"pl20_d960_e1e5_nopdl", 5, 960, 1e-5, false, 4, false},
+		{"pl20_d960_e1e6_pdl", 3, 960, 1e-6, true, 4, false},
+		{"pl20_d1920_e1e5_pdl", 5, 1920, 1e-5, true, 8, false},
+		{"pl20_d1920_e1e6_nopdl", 4, 1920, 1e-6, false, 8, false},
+		{"d2048_e1e5_pdl", 4, 2048, 1e-5, true, 8, true},
+		{"d3072_e1e6_nopdl", 2, 3072, 1e-6, false, 12, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			b := NewBuilder()
+			x := b.Input("x", BF16, tt.rows, tt.dim)
+			residual := b.Input("residual", BF16, tt.rows, tt.dim)
+			weight := b.Input("weight", BF16, tt.dim)
+			root := b.ResidualRMSNormOutputsWithPrecision(x, residual, weight, tt.dim, tt.eps, BF16, SumPrecisionBF16)
+
+			expr, _, err := OptimizeRewrites(b.G, root)
+			if err != nil {
+				t.Fatalf("OptimizeRewrites: %v", err)
+			}
+			plan, err := CompileWithOptions(expr, "pl20_fi0618_add_rmsnorm", BF16, CompileOptions{
+				Target:         "sm_103a",
+				PDL:            tt.pdl,
+				SumPrecision:   SumPrecisionBF16,
+				ReductionOrder: RowOrderFlashInfer0618,
+			})
+			if err != nil {
+				t.Fatalf("CompileWithOptions: %v", err)
+			}
+			if len(plan.Kernels) != 1 || plan.Kernels[0].Row == nil {
+				t.Fatalf("expected 1 fused RowKernel, got %d kernels", len(plan.Kernels))
+			}
+			rk := plan.Kernels[0].Row
+			th, per, vec := rk.geometry()
+			if th != 32 || per != tt.wantBlocks*8 || vec != 8 {
+				t.Fatalf("geometry() = (%d, %d, %d), want (32, %d, 8)", th, per, vec, tt.wantBlocks*8)
+			}
+			grid, block := rk.Grid(tt.rows)
+			if grid[0] != (tt.rows+3)/4 || block[0] != 128 {
+				t.Fatalf("Grid(%d) = (%v, %v), want ([%d 1 1], [128 1 1])", tt.rows, grid, block, (tt.rows+3)/4)
+			}
+
+			src, err := plan.Source()
+			if err != nil {
+				t.Fatalf("plan.Source(): %v", err)
+			}
+			ksrc, err := rk.CUDA()
+			if err != nil {
+				t.Fatalf("rk.CUDA(): %v", err)
+			}
+			// Verify zero smem and zero __syncthreads in the emitted kernel.
+			if strings.Contains(ksrc, "__shared__") || strings.Contains(ksrc, "__syncthreads") || strings.Contains(ksrc, "eg_block_combine") {
+				t.Errorf("FlashInfer0618 kernel must have zero smem and zero __syncthreads:\n%s", ksrc)
+			}
+			// Verify ascending butterfly shuffle 1, 2, 4, 8, 16.
+			pos := -1
+			for _, off := range []int{1, 2, 4, 8, 16} {
+				needle := fmt.Sprintf("__shfl_xor_sync(0xffffffffu, acc, %d)", off)
+				idx := strings.Index(ksrc, needle)
+				if idx <= pos {
+					t.Errorf("missing or out-of-order ascending shuffle %q (idx=%d prev=%d)", needle, idx, pos)
+				}
+				pos = idx
+			}
+			if !strings.Contains(ksrc, "rsqrt.approx.ftz.f32") {
+				t.Errorf("missing inline PTX rsqrt.approx.ftz.f32")
+			}
+			if tt.wantPow2 {
+				if !strings.Contains(ksrc, "fmaf(acc,") {
+					t.Errorf("pow2 D=%d should use fmaf(acc, 1/D, eps)", tt.dim)
+				}
+			} else {
+				if !strings.Contains(ksrc, "__fadd_rn(__fdiv_rn(acc,") {
+					t.Errorf("non-pow2 D=%d should use __fadd_rn(__fdiv_rn(acc, D), eps)", tt.dim)
+				}
+			}
+			if tt.pdl {
+				wIdx := strings.Index(ksrc, "eg_ldg16(weight +")
+				waitIdx := strings.Index(ksrc, "eg_pdl_wait();")
+				xIdx := strings.Index(ksrc, "const uint16_t* px = x +")
+				rIdx := strings.Index(ksrc, "const uint16_t* pr = residual +")
+				trigIdx := strings.Index(ksrc, "eg_pdl_launch_dependents();")
+				if !(0 <= wIdx && wIdx < waitIdx && waitIdx < xIdx && waitIdx < rIdx && xIdx < trigIdx) {
+					t.Errorf("PDL ordering violation: w=%d wait=%d x=%d r=%d trig=%d", wIdx, waitIdx, xIdx, rIdx, trigIdx)
+				}
+				if !strings.Contains(src, "cudaLaunchAttributeProgrammaticStreamSerialization") {
+					t.Errorf("PDL launcher missing cudaLaunchAttributeProgrammaticStreamSerialization")
+				}
+			} else {
+				if strings.Contains(ksrc, "eg_pdl_wait()") || strings.Contains(ksrc, "eg_pdl_launch_dependents()") {
+					t.Errorf("non-PDL kernel unexpectedly contains PDL barrier")
+				}
+			}
+
+			// HostEmu parity + NaN-poisoned OOB tail canary check.
+			const tailGuard = 256
+			const canaryVal = 42.5
+			r := rand.New(rand.NewPCG(uint64(tt.dim), uint64(tt.rows)+618))
+			xVals := make([]float64, tt.rows*tt.dim+tailGuard)
+			resVals := make([]float64, tt.rows*tt.dim+tailGuard)
+			wVals := make([]float64, tt.dim+tailGuard)
+			for i := range xVals {
+				xVals[i] = math.NaN()
+				resVals[i] = math.NaN()
+			}
+			for i := range wVals {
+				wVals[i] = math.NaN()
+			}
+			for c := 0; c < tt.dim; c++ {
+				wVals[c] = float64(BF16.Round(float32(1.0 + r.NormFloat64()*0.2)))
+			}
+			for row := 0; row < tt.rows; row++ {
+				for c := 0; c < tt.dim; c++ {
+					xVals[row*tt.dim+c] = float64(BF16.Round(float32(r.NormFloat64() * 1.5)))
+					resVals[row*tt.dim+c] = float64(BF16.Round(float32(r.NormFloat64() * 1.5)))
+				}
+			}
+			// Edge rows: all zeros and final-column spike.
+			clear(xVals[1*tt.dim : 2*tt.dim])
+			clear(resVals[1*tt.dim : 2*tt.dim])
+			xVals[0*tt.dim+tt.dim-1] = 32.0
+
+			resOutInit := make([]float64, tt.rows*tt.dim+tailGuard)
+			normOutInit := make([]float64, tt.rows*tt.dim+tailGuard)
+			for i := range resOutInit {
+				resOutInit[i] = canaryVal
+				normOutInit[i] = canaryVal
+			}
+			bufs := map[string]typed{
+				"x":            {BF16, xVals},
+				"residual":     {BF16, resVals},
+				"weight":       {BF16, wVals},
+				"residual_out": {BF16, resOutInit},
+				"norm_out":     {BF16, normOutInit},
+			}
+			got, want := runRowKernel(t, *rk, tt.rows, bufs)
+			agree(t, "residual_out_vs_ref", BF16, got["residual_out"][:tt.rows*tt.dim], want["residual_out"][:tt.rows*tt.dim])
+			agree(t, "norm_out_vs_ref", BF16, got["norm_out"][:tt.rows*tt.dim], want["norm_out"][:tt.rows*tt.dim])
+
+			// Exact BF16 residual_out + exact FlashInfer 0.6.18 FP32 reduction check!
+			for row := 0; row < tt.rows; row++ {
+				var laneAcc [32]float32
+				hBF := make([]float32, tt.dim)
+				for c := 0; c < tt.dim; c++ {
+					h := BF16.Round(float32(xVals[row*tt.dim+c]) + float32(resVals[row*tt.dim+c]))
+					hBF[c] = h
+					if got["residual_out"][row*tt.dim+c] != float64(h) {
+						t.Fatalf("row %d col %d residual_out=%g want exact BF16 %g", row, c, got["residual_out"][row*tt.dim+c], h)
+					}
+				}
+				for lane := 0; lane < 32; lane++ {
+					var a float32
+					for blk := 0; blk < tt.wantBlocks; blk++ {
+						base := blk*256 + lane*8
+						if base >= tt.dim {
+							continue
+						}
+						for j := 0; j < 8; j++ {
+							v := hBF[base+j]
+							a = a + v*v
+						}
+					}
+					laneAcc[lane] = a
+				}
+				for _, off := range []int{1, 2, 4, 8, 16} {
+					var next [32]float32
+					for lane := 0; lane < 32; lane++ {
+						next[lane] = laneAcc[lane^off] + laneAcc[lane]
+					}
+					laneAcc = next
+				}
+				sumSq := laneAcc[0]
+				var denom float32
+				if tt.wantPow2 {
+					denom = float32(math.FMA(float64(sumSq), float64(1.0/float32(tt.dim)), float64(tt.eps)))
+				} else {
+					denom = sumSq/float32(tt.dim) + tt.eps
+				}
+				// Match cudahostemu.h's rsqrtf: 1.0f / std::sqrt(denom) in FP32.
+				rstd := float32(1.0) / float32(math.Sqrt(float64(denom)))
+				for c := 0; c < tt.dim; c++ {
+					wantNorm := float64(BF16.Round((hBF[c] * rstd) * float32(wVals[c])))
+					if got["norm_out"][row*tt.dim+c] != wantNorm {
+						t.Fatalf("row %d col %d norm_out=%g want exact %g", row, c, got["norm_out"][row*tt.dim+c], wantNorm)
+					}
+				}
+			}
+			// OOB trailing canaries untouched.
+			for idx := tt.rows * tt.dim; idx < len(resOutInit); idx++ {
+				if got["residual_out"][idx] != canaryVal || got["norm_out"][idx] != canaryVal {
+					t.Fatalf("OOB write past last row at idx %d: res=%g norm=%g", idx, got["residual_out"][idx], got["norm_out"][idx])
+				}
+			}
+		})
+	}
+
+	// Verify invalid FlashInfer0618 configurations on the root kernel are cleanly rejected.
+	t.Run("errors", func(t *testing.T) {
+		b := NewBuilder()
+		x := b.Input("x", BF16, 2, 960)
+		r := b.Input("residual", BF16, 2, 960)
+		w := b.Input("weight", BF16, 960)
+		// FP32 pre-norm graph rejected under RowOrderFlashInfer0618.
+		rootF32 := b.ResidualRMSNormOutputs(x, r, w, 960, 1e-5, BF16)
+		exprF32, err := Optimize(b.G, rootF32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CompileWithOptions(exprF32, "bad_f32_sum", BF16, CompileOptions{
+			Target:         "sm_103a",
+			ReductionOrder: RowOrderFlashInfer0618,
+		}); err == nil || !strings.Contains(err.Error(), "SumPrecisionBF16") {
+			t.Errorf("expected SumPrecisionBF16 error for FP32 pre-norm under FlashInfer0618, got %v", err)
+		}
+		// D > 3072 rejected on root kernel.
+		b2 := NewBuilder()
+		x2 := b2.Input("x", BF16, 2, 4096)
+		r2 := b2.Input("residual", BF16, 2, 4096)
+		w2 := b2.Input("weight", BF16, 4096)
+		rootWide := b2.ResidualRMSNormOutputsWithPrecision(x2, r2, w2, 4096, 1e-5, BF16, SumPrecisionBF16)
+		exprWide, err := Optimize(b2.G, rootWide)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CompileWithOptions(exprWide, "bad_wide", BF16, CompileOptions{
+			Target:         "sm_103a",
+			ReductionOrder: RowOrderFlashInfer0618,
+		}); err == nil || !strings.Contains(err.Error(), "3072") {
+			t.Errorf("expected D<=3072 error, got %v", err)
+		}
+	})
+}

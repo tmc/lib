@@ -30,3 +30,32 @@ func ExampleBuilder_ResidualRMSNormOutputs() {
 	// output: residual_out bf16 [2 64]
 	// output: norm_out bf16 [2 64]
 }
+
+func ExampleCompileWithOptions() {
+	b := lower.NewBuilder()
+	x := b.Input("x", lower.BF16, 4, 960)
+	residual := b.Input("residual", lower.BF16, 4, 960)
+	weight := b.Input("weight", lower.BF16, 960)
+	root := b.ResidualRMSNormOutputsWithPrecision(x, residual, weight, 960, 1e-5, lower.BF16, lower.SumPrecisionBF16)
+
+	expr, err := lower.Optimize(b.G, root)
+	if err != nil {
+		panic(err)
+	}
+	plan, err := lower.CompileWithOptions(expr, "add_norm_pdl", lower.BF16, lower.CompileOptions{
+		Target:         "sm_103a",
+		PDL:            true,
+		SumPrecision:   lower.SumPrecisionBF16,
+		ReductionOrder: lower.RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		panic(err)
+	}
+	rk := plan.Kernels[0].Row
+	grid, block := rk.Grid(4)
+	fmt.Println("pdl:", rk.PDL)
+	fmt.Println("grid:", grid, "block:", block)
+	// Output:
+	// pdl: true
+	// grid: [1 1 1] block: [128 1 1]
+}

@@ -354,6 +354,9 @@ func (p *Plan) Megakernel(name string) (Megakernel, error) {
 			outName = pk.Args[end-nOut : end]
 
 		case pk.Row != nil:
+			if pk.Row.ReductionOrder == RowOrderFlashInfer0618 {
+				return Megakernel{}, fmt.Errorf("megakernel %s: stage %d: FlashInfer0618 reduction order not supported in a megakernel stage", name, i)
+			}
 			rk := pk.Row.inBlock(256)
 			if rk.Cluster {
 				return Megakernel{}, fmt.Errorf("megakernel %s: stage %d: cluster row kernel not supported", name, i)

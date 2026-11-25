@@ -6,6 +6,51 @@ import (
 	"testing"
 )
 
+// TestTVMFFIFlashInfer0618Geometry is a regression test verifying that the
+// TVM-FFI wrapper launches RowOrderFlashInfer0618 kernels with grid((rows+3)/4),
+// block(128) matching __launch_bounds__(128) and Grid(rows), instead of
+// block(256) / (rows+7)/8.
+func TestTVMFFIFlashInfer0618Geometry(t *testing.T) {
+	b1 := NewBuilder()
+	x1 := b1.Input("x", BF16, 8, 960)
+	r1 := b1.Input("residual", BF16, 8, 960)
+	w1 := b1.Input("weight", BF16, 960)
+	root1 := b1.ResidualRMSNormOutputsWithPrecision(x1, r1, w1, 960, 1e-5, BF16, SumPrecisionBF16)
+	expr1, err := Optimize(b1.G, root1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan1, err := CompileWithOptions(expr1, "add_rmsnorm_fi0618", BF16, CompileOptions{
+		Target:         "sm_103a",
+		SumPrecision:   SumPrecisionBF16,
+		ReductionOrder: RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		rk   RowKernel
+	}{
+		{"add_rmsnorm", *plan1.Kernels[0].Row},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := SourceTVMFFI(tc.rk)
+			if err != nil {
+				t.Fatalf("SourceTVMFFI: %v", err)
+			}
+			wantLaunch := "const dim3 grid(((unsigned)rows + 3) / 4), block(128);"
+			if !strings.Contains(src, wantLaunch) {
+				t.Errorf("TVM-FFI wrapper missing %q:\n%s", wantLaunch, src)
+			}
+			if strings.Contains(src, "block(256)") || strings.Contains(src, "+ 7) / 8") {
+				t.Errorf("TVM-FFI wrapper emitted wrong 256-thread / 8-row launch for FlashInfer0618:\n%s", src)
+			}
+		})
+	}
+}
+
 // TestSkinnyGEMMTailD960Geometry is a regression test verifying that a D=960
 // BF16 RMSNorm skinny-GEMM tail uses the post-inBlock 32-thread (8 rows/block)
 // geometry instead of the standalone 128-thread geometry, and that a
@@ -48,6 +93,14 @@ func TestSkinnyGEMMTailD960Geometry(t *testing.T) {
 		t.Errorf("expected 8-rows-per-block tail loop for D=960 skinny-GEMM tail, got:\n%s", src)
 	}
 
+	// Nit 9: RowOrderFlashInfer0618 must be rejected explicitly as a tail.
+	fiTail := tail
+	fiTail.ReductionOrder = RowOrderFlashInfer0618
+	gFI := g
+	gFI.Tail = &fiTail
+	if _, err := gFI.CUDA(); err == nil || !strings.Contains(err.Error(), "FlashInfer0618") {
+		t.Errorf("expected explicit FlashInfer0618 tail error, got %v", err)
+	}
 }
 
 // TestMultiOutputPlanDownstreamConsumers is a regression test verifying that
@@ -110,6 +163,28 @@ func TestMultiOutputPlanDownstreamConsumers(t *testing.T) {
 	}
 	if !strings.Contains(megaCUDA, "uint16_t* __restrict__ residual_out") || !strings.Contains(megaCUDA, "uint16_t* __restrict__ norm_out") {
 		t.Errorf("Megakernel.CUDA missing residual_out or norm_out params:\n%s", megaCUDA)
+	}
+
+	// Nit 9: Plan.Megakernel must explicitly reject RowOrderFlashInfer0618.
+	bFI := NewBuilder()
+	xFI := bFI.Input("x", BF16, 4, 960)
+	rFI := bFI.Input("residual", BF16, 4, 960)
+	wFI := bFI.Input("weight", BF16, 960)
+	rootFI := bFI.ResidualRMSNormOutputsWithPrecision(xFI, rFI, wFI, 960, 1e-5, BF16, SumPrecisionBF16)
+	exprFI, err := Optimize(bFI.G, rootFI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planFI, err := CompileWithOptions(exprFI, "fi0618_plan", BF16, CompileOptions{
+		Target:         "sm_103a",
+		SumPrecision:   SumPrecisionBF16,
+		ReductionOrder: RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planFI.Megakernel("fi0618_mega"); err == nil || !strings.Contains(err.Error(), "FlashInfer0618") {
+		t.Errorf("expected explicit FlashInfer0618 megakernel error, got %v", err)
 	}
 
 	// 3. PlanArena must keep any temp that matches a non-final entry in
@@ -389,5 +464,128 @@ func TestStridedViewD960FallbackGeometry(t *testing.T) {
 				t.Errorf("strided D=960 maxDiff = %g > 2e-2", maxDiff)
 			}
 		})
+	}
+}
+
+// TestFlashInfer0618MixedPlanFallback is a regression test verifying that
+// CompileOptions{ReductionOrder: RowOrderFlashInfer0618} applies FI0618 only to
+// eligible RowKernels and falls back to RowOrderDefault for non-RMSNorm helper
+// kernels (such as SwiGLU / elementwise transforms) in the same plan.
+func TestFlashInfer0618MixedPlanFallback(t *testing.T) {
+	b := NewBuilder()
+	x := b.Input("x", BF16, 4, 960)
+	g := b.Input("gate", BF16, 4, 960)
+	wNorm := b.Input("w_norm", BF16, 960)
+	// Non-RMSNorm row kernel: SiLU(g) * x materialized as a BF16 temp via Slice,
+	// feeding an eligible D=960 BF16 RMSNorm row kernel in the same plan.
+	act := b.Cast(BF16, b.Map(MustLambda("(mul (mul $0 (div 1 (add 1 (exp (neg $0))))) $1)"), g, x))
+	norm := b.RMSNorm(b.Slice(act, 0, 960), wNorm, 960, 1e-5)
+
+	expr, err := Optimize(b.G, norm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := CompileWithOptions(expr, "mixed_fi0618", BF16, CompileOptions{
+		ReductionOrder: RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		t.Fatalf("mixed plan compile under RowOrderFlashInfer0618 failed: %v", err)
+	}
+	var sawDefaultRow, sawFI0618Row bool
+	for _, pk := range plan.Kernels {
+		if pk.Row == nil {
+			continue
+		}
+		if pk.Row.ReductionOrder == RowOrderFlashInfer0618 {
+			sawFI0618Row = true
+		} else if pk.Row.ReductionOrder == RowOrderDefault {
+			sawDefaultRow = true
+		}
+	}
+	if !sawDefaultRow {
+		t.Errorf("expected non-RMSNorm row kernel to fall back to RowOrderDefault")
+	}
+	if !sawFI0618Row {
+		t.Errorf("expected eligible D=960 BF16 RMSNorm row kernel to use RowOrderFlashInfer0618")
+	}
+}
+
+// TestSumPrecisionBF16Enforced is a regression test verifying that
+// CompileOptions.SumPrecision == SumPrecisionBF16 rejects an FP32-sum
+// ResidualRMSNormOutputs graph instead of silently ignoring the option.
+func TestSumPrecisionBF16Enforced(t *testing.T) {
+	b := NewBuilder()
+	x := b.Input("x", BF16, 4, 960)
+	r := b.Input("residual", BF16, 4, 960)
+	w := b.Input("weight", BF16, 960)
+	exprF32, err := Optimize(b.G, b.ResidualRMSNormOutputs(x, r, w, 960, 1e-5, BF16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompileWithOptions(exprF32, "mismatch_prec", BF16, CompileOptions{
+		SumPrecision: SumPrecisionBF16,
+	}); err == nil || !strings.Contains(err.Error(), "SumPrecisionBF16") {
+		t.Errorf("expected SumPrecisionBF16 mismatch error, got %v", err)
+	}
+
+	b2 := NewBuilder()
+	x2 := b2.Input("x", BF16, 4, 960)
+	r2 := b2.Input("residual", BF16, 4, 960)
+	w2 := b2.Input("weight", BF16, 960)
+	exprBF16, err := Optimize(b2.G, b2.ResidualRMSNormOutputsWithPrecision(x2, r2, w2, 960, 1e-5, BF16, SumPrecisionBF16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompileWithOptions(exprBF16, "match_prec", BF16, CompileOptions{
+		SumPrecision: SumPrecisionBF16,
+	}); err != nil {
+		t.Errorf("expected SumPrecisionBF16 to accept BF16-sum graph, got %v", err)
+	}
+}
+
+func TestPDLFlashInfer0618TempWeightLoadedAfterWait(t *testing.T) {
+	b := NewBuilder()
+	x := b.Input("x", BF16, 4, 64)
+	r := b.Input("residual", BF16, 4, 64)
+	weight := b.Input("weight", BF16, 64)
+	expr, err := Optimize(b.G, b.ResidualRMSNormOutputsWithPrecision(x, r, weight, 64, 1e-5, BF16, SumPrecisionBF16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := CompileWithOptions(expr, "fi0618_temp_weight", BF16, CompileOptions{
+		PDL:            true,
+		SumPrecision:   SumPrecisionBF16,
+		ReductionOrder: RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rk := plan.Kernels[0].Row
+	for i, in := range rk.Inputs {
+		if in.Kind == ColVector {
+			rk.Inputs[i].Dynamic = true
+		}
+	}
+	body, err := rk.body()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after, ok := strings.Cut(body, "eg_pdl_wait();")
+	if !ok || strings.Contains(before, "weight") || !strings.Contains(after, "weight") {
+		t.Errorf("want weight loaded after eg_pdl_wait only:\n%s", body)
+	}
+}
+
+func TestFlashInfer0618RejectsIneligibleRootRow(t *testing.T) {
+	b := NewBuilder()
+	x := b.Input("x", BF16, 4, 64)
+	expr, err := Optimize(b.G, b.Map(MustLambda("(add $0 $0)"), x))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompileWithOptions(expr, "fi0618_bad_root", BF16, CompileOptions{
+		ReductionOrder: RowOrderFlashInfer0618,
+	}); err == nil {
+		t.Fatal("ineligible root row kernel accepted FI0618")
 	}
 }

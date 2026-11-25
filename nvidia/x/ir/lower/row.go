@@ -62,11 +62,40 @@ type RowKernel struct {
 	// with cudaLaunchAttributeProgrammaticStreamSerialization = 1.
 	PDL bool
 
+	// SumPrecision records whether fused residual_add + RMSNorm uses FP32
+	// pre-norm sums (SumPrecisionF32, default) or BF16-rounded pre-norm sums
+	// (SumPrecisionBF16).
+	SumPrecision SumPrecision
+
+	// ReductionOrder selects the floating-point reduction and inv-RMS schedule.
+	// Zero (RowOrderDefault) keeps the standard RowKernel schedule;
+	// RowOrderFlashInfer0618 emits the exact flashinfer 0.6.18 CuTe-DSL
+	// RMSNormKernel (`True_4_0`) warp-per-row geometry and PTX order for
+	// D <= 3072 (BF16).
+	ReductionOrder RowReductionOrder
+
 	// inHostBlock marks a RowKernel embedded in another kernel's blocks
 	// (megakernel stage or skinny GEMM tail via inBlock), keeping D <= 1024
 	// on the 32-thread 8-rows-per-256-block schedule.
 	inHostBlock bool
 }
+
+// RowReductionOrder selects the floating-point reduction & inv-RMS schedule
+// emitted by [RowKernel].
+type RowReductionOrder uint8
+
+const (
+	// RowOrderDefault is the standard RowKernel schedule.
+	RowOrderDefault RowReductionOrder = iota
+	// RowOrderFlashInfer0618 emits the exact flashinfer 0.6.18 CuTe-DSL
+	// RMSNormKernel (`True_4_0`) schedule and PTX instruction order for
+	// BF16 rows with D <= 3072: 32 threads/row (1 warp/row), 4 rows/block
+	// (block=128, 0 smem, 0 __syncthreads), VEC=8 uint4 chunks with stride 256,
+	// non-FMA __fmul_rn + sequential __fadd_rn in (b, j) order, ascending
+	// shfl.sync.bfly.b32 (1, 2, 4, 8, 16), exact div.rn.f32 (non-pow2) or
+	// fmaf (pow2) inv-RMS + rsqrt.approx.ftz.f32.
+	RowOrderFlashInfer0618
+)
 
 // A RowKind says how a tensor is indexed by row r and column c.
 type RowKind uint8
@@ -142,7 +171,14 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 	if k.D < 64 || k.D%64 != 0 {
 		return nil, fmt.Errorf("row kernel %s: unsupported width %d", k.Name, k.D)
 	}
-	if t := k.Threads; t != 0 {
+	if k.ReductionOrder == RowOrderFlashInfer0618 {
+		if k.D < 64 || k.D > 3072 || k.D%64 != 0 {
+			return nil, fmt.Errorf("row kernel %s: FlashInfer0618 order requires 64 <= D <= 3072 (mult 64), got %d", k.Name, k.D)
+		}
+		if k.Threads != 0 || k.Cluster || k.Slots > 0 || k.inHostBlock {
+			return nil, fmt.Errorf("row kernel %s: FlashInfer0618 order requires plain standalone schedule with default Threads", k.Name)
+		}
+	} else if t := k.Threads; t != 0 {
 		if k.D <= 1024 {
 			return nil, fmt.Errorf("row kernel %s: %d threads cannot hold rows of %d values", k.Name, t, k.D)
 		}
@@ -293,6 +329,14 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 	}
 	if k.PDL && (k.Cluster || k.Slots > 0) {
 		return nil, fmt.Errorf("row kernel %s: PDL requires the plain schedule", k.Name)
+	}
+	if err := k.checkSumPrecision(syms); err != nil {
+		return nil, err
+	}
+	if k.ReductionOrder == RowOrderFlashInfer0618 {
+		if _, err := k.matchFlashInfer0618(syms); err != nil {
+			return nil, err
+		}
 	}
 	return syms, nil
 }
@@ -512,6 +556,13 @@ func (k RowKernel) alignedMaxVec() int {
 // (eg_u32x4 -> LDG.E.128 / STG.E.128) whenever aligned. When threads*per > D,
 // plain kernels predicate tail chunks with EG_COL(j) < D.
 func (k RowKernel) geometry() (threads, per, vec int) {
+	if k.ReductionOrder == RowOrderFlashInfer0618 {
+		if k.D < 64 || k.D > 3072 || k.D%64 != 0 || k.Threads != 0 || k.Cluster || k.Slots > 0 || k.inHostBlock {
+			return 0, 0, 0
+		}
+		numBlocks := (k.D + 255) / 256
+		return 32, numBlocks * 8, 8
+	}
 	maxVec := k.alignedMaxVec()
 	allowTail := k.Slots == 0 && !k.Cluster && !k.inHostBlock
 	if k.D <= 1024 {
@@ -542,6 +593,9 @@ func (k RowKernel) geometry() (threads, per, vec int) {
 
 // block returns the threads per block of k's plain kernel.
 func (k RowKernel) block() int {
+	if k.ReductionOrder == RowOrderFlashInfer0618 {
+		return 128
+	}
 	threads, _, _ := k.geometry()
 	if threads == 32 {
 		return 256
@@ -550,17 +604,24 @@ func (k RowKernel) block() int {
 }
 
 // inBlock returns k as it runs in another kernel's blocks of threads threads.
+// Embedded stages (megakernel stages and skinny-GEMM tails) do not launch
+// independently, so PDL is cleared; callers must reject RowOrderFlashInfer0618
+// before calling inBlock.
 func (k RowKernel) inBlock(threads int) RowKernel {
 	if k.Threads == 0 && k.D > 1024 {
 		k.Threads = threads
 	}
 	k.inHostBlock = true
 	k.PDL = false
+	k.ReductionOrder = RowOrderDefault
 	return k
 }
 
 // Grid returns the launch grid and block of k's plain kernel for rows rows.
 func (k RowKernel) Grid(rows int) (grid, block [3]int) {
+	if k.ReductionOrder == RowOrderFlashInfer0618 {
+		return [3]int{(rows + 3) / 4, 1, 1}, [3]int{128, 1, 1}
+	}
 	threads, _, _ := k.geometry()
 	if threads == 32 {
 		return [3]int{(rows + 7) / 8, 1, 1}, [3]int{256, 1, 1}
@@ -632,6 +693,9 @@ func (k RowKernel) body() (string, error) {
 	}
 	if k.Slots > 0 {
 		return k.slotBody(syms, 0)
+	}
+	if k.ReductionOrder == RowOrderFlashInfer0618 {
+		return k.flashInfer0618Body(syms)
 	}
 	threads, per, vec := k.geometry()
 	tail := threads*per > k.D
@@ -824,6 +888,10 @@ func (k RowKernel) Launcher() (string, error) {
 		return k.clusterLauncher(), nil
 	}
 	grid := func(b *strings.Builder) {
+		if k.ReductionOrder == RowOrderFlashInfer0618 {
+			b.WriteString("    const dim3 grid((rows + 3) / 4), block(128);\n")
+			return
+		}
 		threads, _, _ := k.geometry()
 		if threads == 32 {
 			b.WriteString("    const dim3 grid((rows + 7) / 8), block(256);\n")

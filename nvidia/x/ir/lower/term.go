@@ -166,6 +166,22 @@ func (b *Builder) ResidualRMSNorm(x, residual, weight egraph.Id, dim int, eps fl
 	return b.RMSNorm(res, weight, dim, eps)
 }
 
+// SumPrecision selects whether fused residual_add + RMSNorm normalizes the
+// unrounded FP32 sum (matching sgl_kernel.fused_add_rmsnorm) or the
+// BF16-rounded sum (matching stock unfused PyTorch/SGLang `res = residual + x`
+// followed by `sgl_kernel.rmsnorm(res, w, eps)`).
+type SumPrecision uint8
+
+const (
+	// SumPrecisionF32 normalizes the FP32 sum x + residual and rounds
+	// residual_out only on store (default, matching sgl_kernel.fused_add_rmsnorm).
+	SumPrecisionF32 SumPrecision = iota
+	// SumPrecisionBF16 rounds x + residual to BF16 before normalization,
+	// storing that exact BF16 sum as residual_out and normalizing the rounded
+	// BF16 value (matching stock unfused residual + x -> rmsnorm).
+	SumPrecisionBF16
+)
+
 // ResidualRMSNormOutputs adds a fused residual_add + RMSNorm term that emits
 // both residual_out (x + residual, rounded to resDType on store) and norm_out
 // (RMSNorm of the FP32 sum x + residual) from a single [RowKernel] when lowered
@@ -174,6 +190,23 @@ func (b *Builder) ResidualRMSNorm(x, residual, weight egraph.Id, dim int, eps fl
 // redundant pre-norm BF16 conversion instructions.
 func (b *Builder) ResidualRMSNormOutputs(x, residual, weight egraph.Id, dim int, eps float32, resDType DType) egraph.Id {
 	res := b.Map(MustLambda("(add $0 $1)"), x, residual)
+	norm := b.RMSNorm(res, weight, dim, eps)
+	return b.Outputs(
+		b.Output("residual_out", resDType, res),
+		b.Output("norm_out", 0, norm),
+	)
+}
+
+// ResidualRMSNormOutputsWithPrecision is [Builder.ResidualRMSNormOutputs] with
+// explicit control over pre-norm residual sum precision ([SumPrecisionF32] or
+// [SumPrecisionBF16]). With [SumPrecisionBF16], x + residual is rounded to BF16
+// before normalization so residual_out and the RMSNorm input share the exact
+// BF16-rounded sum of stock unfused `res = residual + x; rmsnorm(res, w, eps)`.
+func (b *Builder) ResidualRMSNormOutputsWithPrecision(x, residual, weight egraph.Id, dim int, eps float32, resDType DType, prec SumPrecision) egraph.Id {
+	if prec == SumPrecisionF32 {
+		return b.ResidualRMSNormOutputs(x, residual, weight, dim, eps, resDType)
+	}
+	res := b.Cast(BF16, b.Map(MustLambda("(add $0 $1)"), x, residual))
 	norm := b.RMSNorm(res, weight, dim, eps)
 	return b.Outputs(
 		b.Output("residual_out", resDType, res),

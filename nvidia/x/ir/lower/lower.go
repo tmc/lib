@@ -94,6 +94,13 @@ type CompileOptions struct {
 	// (griddepcontrol.wait / griddepcontrol.launch_dependents) on lowered
 	// [RowKernel]s.
 	PDL bool
+	// SumPrecision records the residual pre-norm precision expected by lowered
+	// [RowKernel]s (SumPrecisionF32 default, or SumPrecisionBF16 for stock-exact
+	// BF16 pre-norm rounding).
+	SumPrecision SumPrecision
+	// ReductionOrder selects the floating-point reduction & inv-RMS schedule
+	// emitted by lowered [RowKernel]s (RowOrderDefault or RowOrderFlashInfer0618).
+	ReductionOrder RowReductionOrder
 }
 
 // CompileFor is [Compile] for the GPU named by target, an nvcc -arch value
@@ -121,14 +128,16 @@ func CompileWithOptions(e *egraph.Expr, name string, out DType, opts CompileOpti
 		return nil, fmt.Errorf("compile %s: %w", name, err)
 	}
 	c := &compiler{
-		plan:   &Plan{Name: name},
-		inputs: make(map[string]bool),
-		done:   make(map[egraph.Id]string),
-		multi:  make(map[egraph.Id][]Tensor),
-		uses:   make(map[egraph.Id]int),
-		umma:   umma,
-		pdl:    opts.PDL,
-		quant:  make(map[string][2]Tensor),
+		plan:           &Plan{Name: name},
+		inputs:         make(map[string]bool),
+		done:           make(map[egraph.Id]string),
+		multi:          make(map[egraph.Id][]Tensor),
+		uses:           make(map[egraph.Id]int),
+		umma:           umma,
+		pdl:            opts.PDL,
+		sumPrecision:   opts.SumPrecision,
+		reductionOrder: opts.ReductionOrder,
+		quant:          make(map[string][2]Tensor),
 	}
 	c.countUses(e, make(map[egraph.Id]bool))
 	if e.Op == OpOutputs {
@@ -144,15 +153,17 @@ func CompileWithOptions(e *egraph.Expr, name string, out DType, opts CompileOpti
 }
 
 type compiler struct {
-	plan   *Plan
-	inputs map[string]bool
-	done   map[egraph.Id]string   // e-class → buffer holding it
-	multi  map[egraph.Id][]Tensor // e-class → buffers holding a multi-output op
-	uses   map[egraph.Id]int      // e-class → terms reading it
-	temps  int
-	umma   bool                 // lower gemms to UMMAGEMM where they fit
-	pdl    bool                 // opt-in PDL emission on lowered RowKernels
-	quant  map[string][2]Tensor // x → its NVFP4Quant outputs
+	plan           *Plan
+	inputs         map[string]bool
+	done           map[egraph.Id]string   // e-class → buffer holding it
+	multi          map[egraph.Id][]Tensor // e-class → buffers holding a multi-output op
+	uses           map[egraph.Id]int      // e-class → terms reading it
+	temps          int
+	umma           bool                 // lower gemms to UMMAGEMM where they fit
+	pdl            bool                 // opt-in PDL emission on lowered RowKernels
+	sumPrecision   SumPrecision         // optional pre-norm precision expectation for RowKernels
+	reductionOrder RowReductionOrder    // opt-in reduction/inv-RMS schedule on lowered RowKernels
+	quant          map[string][2]Tensor // x → its NVFP4Quant outputs
 }
 
 // UMMATarget reports whether target, an nvcc -arch value, has the tcgen05
@@ -605,6 +616,23 @@ func trim1(s []int) []int {
 	return s
 }
 
+func (c *compiler) checkRowKernel(k *RowKernel, allowFallback bool) error {
+	if allowFallback && c.reductionOrder == RowOrderFlashInfer0618 {
+		k.ReductionOrder = RowOrderDefault
+		if _, err := k.check(); err != nil {
+			return err
+		}
+		k.ReductionOrder = RowOrderFlashInfer0618
+		if _, err := k.check(); err != nil {
+			k.ReductionOrder = RowOrderDefault
+		}
+		return nil
+	}
+	k.ReductionOrder = c.reductionOrder
+	_, err := k.check()
+	return err
+}
+
 // rows lowers a map/reduce tree with out's shape to one RowKernel.
 func (c *compiler) rows(e *egraph.Expr, out Tensor) error {
 	if e.Op == OpOutput || e.Op == OpOutputs {
@@ -616,7 +644,7 @@ func (c *compiler) rows(e *egraph.Expr, out Tensor) error {
 	domain := out.Shape
 	d := domain[len(domain)-1]
 	nrows := size(domain) / d
-	k := &RowKernel{Name: c.plan.Name + "_" + out.Name, D: d, PDL: c.pdl}
+	k := &RowKernel{Name: c.plan.Name + "_" + out.Name, D: d, PDL: c.pdl, SumPrecision: c.sumPrecision}
 	rb := &rowBuilder{c: c, k: k, domain: domain, names: make(map[egraph.Id]string), bufs: make(map[string]bool)}
 	v, err := rb.value(e)
 	if err != nil {
@@ -630,7 +658,8 @@ func (c *compiler) rows(e *egraph.Expr, out Tensor) error {
 		return err
 	}
 	k.Outputs = append(k.Outputs, RowTensor{Name: out.Name, DType: out.DType, Kind: RowData, Value: v, Group: group, GroupStride: gs, RowStride: rs})
-	if _, err := k.check(); err != nil {
+	isTemp := out.Name != c.plan.Name+"_out"
+	if err := c.checkRowKernel(k, isTemp); err != nil {
 		return err
 	}
 	pk := PlanKernel{
@@ -718,7 +747,7 @@ func (c *compiler) emitOutputs(e *egraph.Expr, defaultOut DType) error {
 	if err != nil {
 		return err
 	}
-	k := &RowKernel{Name: c.plan.Name, D: d, PDL: c.pdl}
+	k := &RowKernel{Name: c.plan.Name, D: d, PDL: c.pdl, SumPrecision: c.sumPrecision}
 	rb := &rowBuilder{c: c, k: k, domain: domain, names: make(map[egraph.Id]string), bufs: make(map[string]bool)}
 	outs := make([]Tensor, len(items))
 	for i, it := range items {
@@ -752,7 +781,7 @@ func (c *compiler) emitOutputs(e *egraph.Expr, defaultOut DType) error {
 		}
 		outs[i] = it.tensor
 	}
-	if _, err := k.check(); err != nil {
+	if err := c.checkRowKernel(k, false); err != nil {
 		return err
 	}
 	pk := PlanKernel{
