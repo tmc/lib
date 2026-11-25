@@ -306,6 +306,8 @@ func (l captureLoss) retainedFraction() (float64, bool) {
 // captureOptions is the policy for one capture invocation. command contains
 // the target argv after the -- separator and is never interpreted by a shell.
 type captureOptions struct {
+	ParityChecksums        bool
+	GraphsOff              bool
 	ConfigFile             string
 	ProcessGroup           string // new (default) or inherited: caller owns group cleanup
 	CapturePlanFile        string
@@ -654,6 +656,7 @@ func resolveAnnotateGraphs(o captureOptions) captureAnnotateGraphs {
 // captureOutcomeTargetFailed, with capture_success false, because its records
 // stop where the target did.
 type captureResult struct {
+	ParityChecksums     bool                   `json:"parity_checksums,omitempty"`
 	ProcessGroup        string                 `json:"process_group,omitempty"`
 	ProcessCleanupScope string                 `json:"process_cleanup_scope,omitempty"`
 	StacksRequested     bool                   `json:"stacks_requested,omitempty"`
@@ -1318,6 +1321,22 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			}
 			o.Dormant = v
 			o.dormantSet = true
+		case "--graphs":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v != "off" {
+				return o, errors.New("--graphs accepts only off")
+			}
+			o.GraphsOff = true
+		case "--parity-checksums":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.ParityChecksums = v
 		case "--graph-trace", "-graph-trace":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1618,6 +1637,17 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 		}
 	}
 	o.command = append([]string(nil), args[i:]...)
+	if o.ParityChecksums {
+		o.GraphsOff = true
+		o.GraphTrace = graphTraceNode
+		if !o.Trace || o.NoInject {
+			return o, errors.New("--parity-checksums requires injected activity capture")
+		}
+	}
+	if o.GraphsOff && isSGLangTargetCommand(o.command) && !slices.Contains(o.command, "--disable-cuda-graph") {
+		o.command = append(o.command, "--disable-cuda-graph")
+	}
+
 	if o.Output != "" {
 		if _, err := os.Stat(o.Output); err == nil {
 			records, holds := outputHoldsWork(o.Output)
@@ -1889,6 +1919,13 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	env = setCaptureEnv(env, "CUDAPROF_TRANSPORT", dir)
 	// A nested file capture owns a new transport, even when its caller streams.
 	env = setCaptureEnv(env, "CUDAPROF_STREAM", "")
+	if o.GraphsOff {
+		env = setCaptureEnv(env, "CUDAPROF_GRAPHS", "off")
+	}
+	if o.ParityChecksums {
+		env = setCaptureEnv(env, "CUDA_LAUNCH_BLOCKING", "1")
+		env = setCaptureEnv(env, "CUDAPROF_PARITY_DIR", filepath.Join(dir, "parity"))
+	}
 	ag := resolveAnnotateGraphs(o)
 	pythonPathAdded := false
 	if o.Stacks {
@@ -2251,7 +2288,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	} else if o.GraphTrace != "" {
 		initialGraphTraceMode = string(o.GraphTrace)
 	}
-	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag, RunIdentity: runID.orNil(), GraphTraceMode: initialGraphTraceMode}
+	result := captureResult{ParityChecksums: o.ParityChecksums, Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag, RunIdentity: runID.orNil(), GraphTraceMode: initialGraphTraceMode}
 	result.ProcessGroup = o.ProcessGroup
 	result.ProcessCleanupScope = "owned_process_group"
 	if o.ProcessGroup == "inherited" {

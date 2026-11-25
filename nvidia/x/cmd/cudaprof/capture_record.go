@@ -684,6 +684,14 @@ func scratchAttachments(dir string) []captureAttachment {
 			}
 		}
 	}
+	if receipts, err := os.ReadDir(filepath.Join(dir, "parity")); err == nil {
+		for _, receipt := range receipts {
+			name := receipt.Name()
+			if strings.HasSuffix(name, ".json") {
+				add("parity-"+name, filepath.Join(dir, "parity", name))
+			}
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return found
@@ -1162,6 +1170,21 @@ func writeCaptureWithProgress(path string, result *captureResult, budget capture
 		}
 	}
 	payloadBytes += int64(len(metadata)) + int64(len(provData))
+	if result.ParityChecksums {
+		for _, a := range result.Activities {
+			if a.GraphID != 0 || a.GraphNodeID != 0 || a.Subtype == "graph_trace" {
+				return nil, errors.New("parity capture recorded graph execution; disable graphs in the target")
+			}
+		}
+		hasReceipt := false
+		for name := range attachments {
+			hasReceipt = hasReceipt || strings.HasPrefix(name, "parity-") && strings.HasSuffix(name, ".json")
+		}
+		if !hasReceipt {
+			return nil, errors.New("parity capture has no retained workload boundary receipts; target must write them to CUDAPROF_PARITY_DIR")
+		}
+	}
+
 	// The budget governs attachments. The status and provenance are written
 	// whatever their size, as the selection above already assumes, so the
 	// writer's limits are raised to admit them; otherwise a budget smaller
@@ -1517,6 +1540,9 @@ Options:
                                 in the capture status (finalize_request, source
                                 "timer"), and in <path>.done when --finalize-request
                                 is also given; SIGUSR1 still finalizes sooner
+  --graphs=off                  request eager execution in the target
+  --parity-checksums            enable eager launch blocking and retain workload boundary receipts
+                                (target writes per-rank JSON to CUDAPROF_PARITY_DIR)
   --graph-trace <mode>          how CUDA graph replays are traced: %[9]s (default), one
                                 envelope per replay and no records for the kernels inside it
                                 (CUPTI's GRAPH_TRACE kind, low overhead), or %[10]s, one

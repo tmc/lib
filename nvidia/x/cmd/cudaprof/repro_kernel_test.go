@@ -527,7 +527,7 @@ func TestReproKernelValidationAndDispatch(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"missing kernel", []string{"-out", "/tmp/x", "a.pprof"}, "-kernel regex is required"},
+		{"missing kernel", []string{"-out", "/tmp/x", "a.pprof"}, "specify one of -kernel or -launch-idx"},
 		{"missing out", []string{"-kernel", "foo", "a.pprof"}, "-out directory is required"},
 		{"bad regex", []string{"-kernel", "[unclosed", "-out", "/tmp/x", "a.pprof"}, "-kernel"},
 		{"bad iters", []string{"-kernel", "foo", "-out", "/tmp/x", "-iters", "0", "a.pprof"}, "-iters must be > 0"},

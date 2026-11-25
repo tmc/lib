@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,7 +24,7 @@ import (
 )
 
 const (
-	reproKernelUsage  = "usage: cudaprof repro-kernel -kernel RE -out DIR [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-iters N] [-warmup N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+	reproKernelUsage  = "usage: cudaprof repro-kernel (-kernel RE | -launch-idx N) -out DIR [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-process PID | -rank NAME] [-rank-pattern RE] [-iters N] [-warmup N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
 	reproKernelSchema = "cudaprof-repro-kernel/v1"
 
 	reproKernelMissingCUBINInstructions = "Pass --cubin /path/to/kernel.cubin to repro.py or run_ncu.sh (capture did not embed a CUBIN containing this kernel; re-capture with module images enabled or extract from the binary with cuobjdump -xelf)."
@@ -39,6 +40,7 @@ type ReproKernelParam struct {
 
 // ReproKernelSource describes the capture provenance of the selected kernel launch.
 type ReproKernelSource struct {
+	LaunchIndex    *int   `json:"launch_idx,omitempty"`
 	Capture        string `json:"capture,omitempty"`
 	Window         string `json:"window,omitempty"`
 	WindowNanos    int64  `json:"window_nanos,omitempty"`
@@ -92,6 +94,7 @@ type ReproKernelReport struct {
 }
 
 type reproKernelOptions struct {
+	launchIndex  *int
 	kernelRE     string
 	outDir       string
 	iters        int
@@ -117,7 +120,8 @@ func runReproKernelCommand(rawArgs []string, stdout io.Writer) error {
 	}
 	fs := flag.NewFlagSet("repro-kernel", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&opts.kernelRE, "kernel", "", "regular expression matching the target kernel symbol (required)")
+	fs.StringVar(&opts.kernelRE, "kernel", "", "regular expression matching the target kernel symbol")
+	launchIndex := fs.Int("launch-idx", -1, "select the exact zero-based launch index of a serial eager capture")
 	fs.StringVar(&opts.outDir, "out", "", "output directory for the standalone repro harness (required)")
 	fs.IntVar(&opts.iters, "iters", 20, "number of timed replay iterations")
 	fs.IntVar(&opts.warmup, "warmup", 5, "number of untimed warmup iterations")
@@ -139,8 +143,12 @@ func runReproKernelCommand(rawArgs []string, stdout io.Writer) error {
 	if fs.NArg() != 1 {
 		return errors.New(reproKernelUsage)
 	}
-	if opts.kernelRE == "" {
-		return errors.New("repro-kernel: -kernel regex is required")
+	if (opts.kernelRE == "") == (*launchIndex < 0) {
+		return errors.New("repro-kernel: specify one of -kernel or -launch-idx")
+	}
+	if *launchIndex >= 0 {
+		opts.launchIndex = launchIndex
+		opts.kernelRE = ".*"
 	}
 	if opts.outDir == "" {
 		return errors.New("repro-kernel: -out directory is required")
@@ -259,6 +267,20 @@ func buildReproKernelConfig(cap *cudaprof.Capture, capturePath string, kernelRE 
 		return nil, nil, decodeRemedy(cap, err, maxRecords, maxBytes)
 	}
 
+	var exactLaunch *parityLaunch
+	if opts.launchIndex != nil {
+		launches, err := orderedParityLaunches(cap, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		i := *opts.launchIndex
+		if i < 0 || i >= len(launches) {
+			return nil, nil, fmt.Errorf("launch index %d outside [0,%d)", i, len(launches))
+		}
+		exactLaunch = &launches[i]
+		records.Activities = []timeline.Activity{exactLaunch.Activity}
+	}
+
 	byKey := make(map[reproShapeKey]*reproShapeAccum)
 	matchedKernels := make(map[string]bool)
 	for _, a := range records.Activities {
@@ -375,9 +397,29 @@ func buildReproKernelConfig(cap *cudaprof.Capture, capturePath string, kernelRE 
 	cfg.DeviceArch = arch
 	cfg.DeviceArchBasis = archBasis
 
-	match, found := findCaptureCubin(cap, best.key.kernel, best.modules)
-	if !found && fullCap != cap {
-		match, found = findCaptureCubin(fullCap, best.key.kernel, best.modules)
+	var match cubinMatch
+	var found bool
+	if exactLaunch != nil {
+		cfg.Source.LaunchIndex = opts.launchIndex
+		cfg.Source.Process = exactLaunch.process
+		for _, name := range slices.Sorted(maps.Keys(fullCap.Files)) {
+			data := fullCap.Files[name]
+			if !strings.HasSuffix(name, ".cubin") || sha256Hex(data) != exactLaunch.image {
+				continue
+			}
+			if exact, _ := inspectCubinForKernel(name, data, best.key.kernel); exact != nil {
+				match, found = *exact, true
+				break
+			}
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("launch %d: exact cubin %s is unavailable", *opts.launchIndex, exactLaunch.image)
+		}
+	} else {
+		match, found = findCaptureCubin(cap, best.key.kernel, best.modules)
+		if !found && fullCap != cap {
+			match, found = findCaptureCubin(fullCap, best.key.kernel, best.modules)
+		}
 	}
 	if found {
 		sum := sha256.Sum256(match.data)
