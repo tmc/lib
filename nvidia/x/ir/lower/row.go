@@ -35,9 +35,10 @@ type RowKernel struct {
 	Outputs []RowTensor
 
 	// Threads, when > 0, is the block size of a kernel with D > 1024: a
-	// warp-aligned count in [192, 1024] dividing D/2. Megakernel stages and
-	// skinny gemm tails run in their host kernel's blocks, so there zero
-	// means that block size.
+	// warp-aligned count in [192, 1024] dividing D/2, or (for plain kernels)
+	// the minimal warp-aligned count covering D with 128-bit vector chunks
+	// and a predicated tail. Megakernel stages and skinny gemm tails run in
+	// their host kernel's blocks, so there zero means that block size.
 	Threads int
 
 	// Cluster emits <Name>_cluster (an 8-CTA DSMEM cluster kernel launched
@@ -133,11 +134,20 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 	if !cIdent(k.Name) {
 		return nil, fmt.Errorf("row kernel: bad name %q", k.Name)
 	}
-	if k.D < 64 || k.D%64 != 0 || k.D > 1024 && RowThreads(k.D) == 0 {
+	if k.D < 64 || k.D%64 != 0 {
 		return nil, fmt.Errorf("row kernel %s: unsupported width %d", k.Name, k.D)
 	}
-	if t := k.Threads; t != 0 && (k.D <= 1024 || t < 192 || t > 1024 || t%32 != 0 || k.D%(2*t) != 0) {
-		return nil, fmt.Errorf("row kernel %s: %d threads cannot hold rows of %d values", k.Name, t, k.D)
+	if t := k.Threads; t != 0 {
+		if k.D <= 1024 {
+			return nil, fmt.Errorf("row kernel %s: %d threads cannot hold rows of %d values", k.Name, t, k.D)
+		}
+		if th, _, _ := k.geometry(); th == 0 {
+			return nil, fmt.Errorf("row kernel %s: %d threads cannot hold rows of %d values", k.Name, t, k.D)
+		}
+	} else if k.D > 1024 {
+		if th, _, _ := k.geometry(); th == 0 {
+			return nil, fmt.Errorf("row kernel %s: unsupported width %d", k.Name, k.D)
+		}
 	}
 	syms := make(map[string]rowSym)
 	define := func(name string, s rowSym) error {
@@ -223,6 +233,9 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 		if t.Kind == RowData && (t.Offset%vec != 0 || gs%vec != 0 || rs%vec != 0 || t.Padded%vec != 0) {
 			return nil, fmt.Errorf("row kernel %s: %s offset and strides must be multiples of %d", k.Name, t.Name, vec)
 		}
+		if t.Kind == ColVector && t.Offset%vec != 0 {
+			return nil, fmt.Errorf("row kernel %s: %s offset must be a multiple of %d", k.Name, t.Name, vec)
+		}
 	}
 	for i := range k.Outputs {
 		o := &k.Outputs[i]
@@ -301,50 +314,123 @@ func (t RowTensor) strides(d int) (gs, rs int) {
 	return gs, rs
 }
 
-// RowThreads returns the block size of a row kernel over rows of d > 1024
-// values when Threads is zero. For multiples of 512 it starts at 256 threads
+// RowThreads returns the default block size of a row kernel over rows of
+// d > 1024 values (for 16-bit/8-bit data) when Threads is zero. For standard
+// multiples of 512 (>= 4096 or multiples of 2048) it starts at 256 threads
 // and doubles up to 1024 while a thread would hold more than 16 values and
-// could hold an even number at twice the threads (rows of 8192 take 512
-// threads, as ServeSwiGLUFP8 does). For other multiples of 64 above 1024 it
-// picks a warp-aligned block size in [192, 1024] dividing d/2, preferring
-// <= 16 values per thread, wider power-of-two vector chunks (up to 8), and
-// block sizes <= 512. It returns 0 if no valid block size exists.
+// could hold an even number at twice the threads. For other multiples of 64
+// above 1024 it prefers an exact warp-aligned block size achieving 8-element
+// vector chunks (e.g. 192 threads for D=1536), falling back to a minimal
+// warp-aligned block size with a predicated tail (e.g. 256 threads for D=1920
+// with 240 active threads and VEC=8). It returns 0 if d is unsupported.
 func RowThreads(d int) int {
 	if d <= 1024 || d%64 != 0 {
 		return 0
 	}
-	if d%512 == 0 {
+	t, _, _ := rowGeometryFor(d, 8, true)
+	return t
+}
+
+func maxPow2Div(per, maxVec int) int {
+	vec := maxVec
+	for vec > per || per%vec != 0 {
+		vec /= 2
+	}
+	return vec
+}
+
+func rowGeometryFor(d, maxVec int, allowTail bool) (threads, per, vec int) {
+	if d < 64 || d%64 != 0 {
+		return 0, 0, 0
+	}
+	if d <= 1024 {
+		per = d / 32
+		return 32, per, maxPow2Div(per, maxVec)
+	}
+	// Preserve classic power-of-two block sizes for standard wide multiples of 512.
+	if d%512 == 0 && (d >= 4096 || d%2048 == 0) {
 		t := 256
 		for t < 1024 && d/t > 16 && d%(4*t) == 0 {
 			t *= 2
 		}
-		return t
+		per = d / t
+		return t, per, maxPow2Div(per, maxVec)
 	}
-	bestT := 0
-	bestFit := false
+	// First prefer an exact unpredicated warp-aligned geometry achieving full
+	// vector width (vec == maxVec) with <= 16 values per thread.
+	bestT, bestPer := 0, 0
+	bestOcc, bestPow2 := false, false
+	for t := 192; t <= 1024; t += 32 {
+		if d%(t*maxVec) != 0 {
+			continue
+		}
+		p := d / t
+		if p > 16 {
+			continue
+		}
+		occ := t <= 512
+		pow2 := t&(t-1) == 0
+		better := bestT == 0 ||
+			occ != bestOcc && occ ||
+			occ == bestOcc && pow2 != bestPow2 && pow2 ||
+			occ == bestOcc && pow2 == bestPow2 && t > bestT
+		if better {
+			bestT, bestPer, bestOcc, bestPow2 = t, p, occ, pow2
+		}
+	}
+	if bestT != 0 {
+		return bestT, bestPer, maxVec
+	}
+	// Next, when predicated tail lanes are allowed and d is aligned to maxVec,
+	// pick a warp-aligned block size achieving full vector width (vec == maxVec)
+	// with zero entirely-idle warps ((t - 32)*per < d).
+	if allowTail && d%maxVec == 0 {
+		bestWaste := 0
+		bestFit := false
+		for p := maxVec; p <= 32; p += maxVec {
+			active := (d + p - 1) / p
+			t := ((active + 31) / 32) * 32
+			if t < 192 || t > 1024 || (t-32)*p >= d {
+				continue
+			}
+			fit := p <= 16
+			occ := t <= 512
+			pow2 := t&(t-1) == 0
+			waste := t*p - d
+			better := bestT == 0 ||
+				fit != bestFit && fit ||
+				fit == bestFit && occ != bestOcc && occ ||
+				fit == bestFit && occ == bestOcc && pow2 != bestPow2 && pow2 ||
+				fit == bestFit && occ == bestOcc && pow2 == bestPow2 && waste < bestWaste
+			if better {
+				bestT, bestPer, bestFit, bestOcc, bestPow2, bestWaste = t, p, fit, occ, pow2, waste
+			}
+		}
+		if bestT != 0 {
+			return bestT, bestPer, maxVec
+		}
+	}
+	// Fallback: exact unpredicated warp-aligned geometry with widest power-of-two vec.
 	bestVec := 0
-	bestOcc := false
+	bestFit := false
 	for t := 192; t <= 1024; t += 32 {
 		if d%(2*t) != 0 {
 			continue
 		}
-		per := d / t
-		fit := per <= 16
-		vec := 8
-		for vec > per || per%vec != 0 {
-			vec /= 2
-		}
+		p := d / t
+		fit := p <= 16
+		v := maxPow2Div(p, maxVec)
 		occ := t <= 512
 		better := bestT == 0 ||
 			fit != bestFit && fit ||
-			fit == bestFit && vec != bestVec && vec > bestVec ||
-			fit == bestFit && vec == bestVec && occ != bestOcc && occ ||
-			fit == bestFit && vec == bestVec && occ == bestOcc && t > bestT
+			fit == bestFit && v != bestVec && v > bestVec ||
+			fit == bestFit && v == bestVec && occ != bestOcc && occ ||
+			fit == bestFit && v == bestVec && occ == bestOcc && t > bestT
 		if better {
-			bestT, bestFit, bestVec, bestOcc = t, fit, vec, occ
+			bestT, bestPer, bestFit, bestVec, bestOcc = t, p, fit, v, occ
 		}
 	}
-	return bestT
+	return bestT, bestPer, bestVec
 }
 
 // widest returns the size in bytes of k's widest row or column element.
@@ -358,24 +444,59 @@ func (k RowKernel) widest() int {
 	return w
 }
 
-// geometry: threads per row, values per thread, contiguous chunk per thread.
-// A chunk is a power of two of at most 8 values and 16 bytes of k's widest
-// type, so a warp's loads of an F32 row are 512 contiguous bytes, as float4
-// loads are.
-func (k RowKernel) geometry() (threads, per, vec int) {
-	threads = 32
-	if k.D > 1024 {
-		threads = k.Threads
-		if threads == 0 {
-			threads = RowThreads(k.D)
+// alignedMaxVec returns the largest power-of-two vector width (in [2, 8], up
+// to 16 bytes of k's widest element) that divides every RowData operand's
+// offset, strides, and padding (and ColVector offsets), so strided views fall
+// back cleanly from VEC=8 to a narrower vector width while odd/unaligned
+// offsets are still rejected by check().
+func (k RowKernel) alignedMaxVec() int {
+	v := min(8, 16/k.widest())
+	for _, t := range append(append([]RowTensor(nil), k.Inputs...), k.Outputs...) {
+		switch t.Kind {
+		case RowData:
+			gs, rs := t.strides(k.D)
+			for v > 2 && (t.Offset%v != 0 || gs%v != 0 || rs%v != 0 || t.Padded%v != 0) {
+				v /= 2
+			}
+		case ColVector:
+			for v > 2 && t.Offset%v != 0 {
+				v /= 2
+			}
 		}
 	}
-	per = k.D / threads
-	vec = min(8, 16/k.widest())
-	for vec > per || per%vec != 0 {
-		vec /= 2
+	return v
+}
+
+// geometry: threads per row, values per thread, contiguous chunk per thread.
+// A chunk is a power of two of at most 8 values and 16 bytes of k's widest
+// type, so a warp's loads of an F32 or BF16 row use 128-bit transactions
+// (eg_u32x4 -> LDG.E.128 / STG.E.128) whenever aligned. When threads*per > D,
+// plain kernels predicate tail chunks with EG_COL(j) < D.
+func (k RowKernel) geometry() (threads, per, vec int) {
+	maxVec := k.alignedMaxVec()
+	if k.D <= 1024 {
+		per = k.D / 32
+		return 32, per, maxPow2Div(per, maxVec)
 	}
-	return threads, per, vec
+	allowTail := k.Slots == 0 && !k.Cluster
+	if t := k.Threads; t != 0 {
+		if t < 192 || t > 1024 || t%32 != 0 {
+			return 0, 0, 0
+		}
+		if k.D%(2*t) == 0 {
+			per = k.D / t
+			return t, per, maxPow2Div(per, maxVec)
+		}
+		if allowTail && k.D%maxVec == 0 {
+			chunks := (k.D/maxVec + t - 1) / t
+			per = chunks * maxVec
+			if (t-32)*per < k.D {
+				return t, per, maxVec
+			}
+		}
+		return 0, 0, 0
+	}
+	return rowGeometryFor(k.D, maxVec, allowTail)
 }
 
 // block returns the threads per block of k's plain kernel.
@@ -471,6 +592,7 @@ func (k RowKernel) body() (string, error) {
 		return k.slotBody(syms, 0)
 	}
 	threads, per, vec := k.geometry()
+	tail := threads*per > k.D
 	var b strings.Builder
 	if threads == 32 {
 		b.WriteString("    const int r = blockIdx.x * 8 + (threadIdx.x >> 5), lane = threadIdx.x & 31;\n    if (r >= rows) return;\n")
@@ -491,13 +613,20 @@ func (k RowKernel) body() (string, error) {
 			if in.Padded > 0 {
 				fmt.Fprintf(&b, "    float %s_v[PER] = {};\n    {\n        const %s* p = %s + %s;\n", in.Name, in.DType.cType(), in.buffer(), addr(in, fmt.Sprintf("r / %d", in.group())))
 				fmt.Fprintf(&b, "#pragma unroll\n        for (int j = 0; j < PER; j += VEC) if (EG_COL(j) < %d) eg_load<VEC>(p + EG_COL(j), &%s_v[j]);\n    }\n", in.Padded, in.Name)
+			} else if tail {
+				fmt.Fprintf(&b, "    float %s_v[PER];\n    {\n        const %s* p = %s + %s;\n", in.Name, in.DType.cType(), in.buffer(), addr(in, fmt.Sprintf("r / %d", in.group())))
+				fmt.Fprintf(&b, "#pragma unroll\n        for (int j = 0; j < PER; j += VEC) if (EG_COL(j) < %d) eg_load<VEC>(p + EG_COL(j), &%s_v[j]);\n    }\n", k.D, in.Name)
 			} else {
 				fmt.Fprintf(&b, "    float %s_v[PER];\n    {\n        const %s* p = %s + %s;\n", in.Name, in.DType.cType(), in.buffer(), addr(in, fmt.Sprintf("r / %d", in.group())))
 				b.WriteString("#pragma unroll\n        for (int j = 0; j < PER; j += VEC) eg_load<VEC>(p + EG_COL(j), &" + in.Name + "_v[j]);\n    }\n")
 			}
 		case ColVector:
 			fmt.Fprintf(&b, "    float %s_v[PER];\n", in.Name)
-			fmt.Fprintf(&b, "#pragma unroll\n    for (int j = 0; j < PER; j += VEC) eg_load<VEC>(%s + %d + EG_COL(j), &%s_v[j]);\n", in.buffer(), in.Offset, in.Name)
+			if tail {
+				fmt.Fprintf(&b, "#pragma unroll\n    for (int j = 0; j < PER; j += VEC) if (EG_COL(j) < %d) eg_load<VEC>(%s + %d + EG_COL(j), &%s_v[j]);\n", k.D, in.buffer(), in.Offset, in.Name)
+			} else {
+				fmt.Fprintf(&b, "#pragma unroll\n    for (int j = 0; j < PER; j += VEC) eg_load<VEC>(%s + %d + EG_COL(j), &%s_v[j]);\n", in.buffer(), in.Offset, in.Name)
+			}
 		case RowScalar:
 			fmt.Fprintf(&b, "    const float %s_s = %s;\n", in.Name, scalarLoad(in.DType, fmt.Sprintf("%s[%d + r / %d]", in.buffer(), in.Offset, in.group())))
 		case Scalar:
@@ -549,7 +678,11 @@ func (k RowKernel) body() (string, error) {
 				b.WriteString("    {\n        {\n")
 			}
 			fmt.Fprintf(&b, "            %s* p = %s + %s;\n", o.DType.cType(), o.Name, addr(o, group))
-			fmt.Fprintf(&b, "#pragma unroll\n            for (int j = 0; j < PER; j += VEC) eg_store<VEC>(p + EG_COL(j), &%s_v[j]);\n", o.Value)
+			if tail {
+				fmt.Fprintf(&b, "#pragma unroll\n            for (int j = 0; j < PER; j += VEC) if (EG_COL(j) < %d) eg_store<VEC>(p + EG_COL(j), &%s_v[j]);\n", k.D, o.Value)
+			} else {
+				fmt.Fprintf(&b, "#pragma unroll\n            for (int j = 0; j < PER; j += VEC) eg_store<VEC>(p + EG_COL(j), &%s_v[j]);\n", o.Value)
+			}
 			b.WriteString("        }\n    }\n")
 		}
 	}
@@ -586,11 +719,20 @@ func (k RowKernel) body() (string, error) {
 			if v.Reduce == "max" {
 				init, comb, warp = "-__uint_as_float(0x7f800000u)", "%s = fmaxf(%s, %s)", "eg_warp_max"
 			}
-			fmt.Fprintf(&b, "    float %s_s = %s;\n#pragma unroll\n    for (int j = 0; j < PER; ++j) ", v.Name, init)
-			if v.Reduce == "max" {
-				fmt.Fprintf(&b, comb+";\n", v.Name+"_s", v.Name+"_s", expr)
+			if tail {
+				fmt.Fprintf(&b, "    float %s_s = %s;\n#pragma unroll\n    for (int eg_c = 0; eg_c < PER; eg_c += VEC) if (EG_COL(eg_c) < %d) {\n#pragma unroll\n        for (int j = eg_c; j < eg_c + VEC; ++j) ", v.Name, init, k.D)
+				if v.Reduce == "max" {
+					fmt.Fprintf(&b, comb+";\n    }\n", v.Name+"_s", v.Name+"_s", expr)
+				} else {
+					fmt.Fprintf(&b, comb+";\n    }\n", v.Name+"_s", expr)
+				}
 			} else {
-				fmt.Fprintf(&b, comb+";\n", v.Name+"_s", expr)
+				fmt.Fprintf(&b, "    float %s_s = %s;\n#pragma unroll\n    for (int j = 0; j < PER; ++j) ", v.Name, init)
+				if v.Reduce == "max" {
+					fmt.Fprintf(&b, comb+";\n", v.Name+"_s", v.Name+"_s", expr)
+				} else {
+					fmt.Fprintf(&b, comb+";\n", v.Name+"_s", expr)
+				}
 			}
 			fmt.Fprintf(&b, "    %s_s = %s(%s_s);\n", v.Name, warp, v.Name)
 			if threads > 32 {
@@ -601,7 +743,11 @@ func (k RowKernel) body() (string, error) {
 				fmt.Fprintf(&b, "    %s_s = eg_block_combine<%d>(%s_s, eg_red);\n", v.Name, op, v.Name)
 			}
 		case syms[v.Name].vector:
-			fmt.Fprintf(&b, "    float %s_v[PER];\n#pragma unroll\n    for (int j = 0; j < PER; ++j) %s_v[j] = %s;\n", v.Name, v.Name, expr)
+			if tail {
+				fmt.Fprintf(&b, "    float %s_v[PER];\n#pragma unroll\n    for (int eg_c = 0; eg_c < PER; eg_c += VEC) if (EG_COL(eg_c) < %d) {\n#pragma unroll\n        for (int j = eg_c; j < eg_c + VEC; ++j) %s_v[j] = %s;\n    }\n", v.Name, k.D, v.Name, expr)
+			} else {
+				fmt.Fprintf(&b, "    float %s_v[PER];\n#pragma unroll\n    for (int j = 0; j < PER; ++j) %s_v[j] = %s;\n", v.Name, v.Name, expr)
+			}
 		default:
 			fmt.Fprintf(&b, "    const float %s_s = %s;\n", v.Name, expr)
 		}

@@ -549,21 +549,25 @@ func TestRowKernelNonPow2Widths(t *testing.T) {
 	tests := []struct {
 		name        string
 		d           int
-		threads     int // 0 means RowThreads(d)
+		threads     int // 0 means default geometry
 		dtype       DType
 		wantThreads int
 		wantPer     int
 		wantVec     int
+		wantTail    bool
 	}{
-		{"d1536_default_bf16", 1536, 0, BF16, 256, 6, 2},
-		{"d1536_t192_bf16", 1536, 192, BF16, 192, 8, 8},
-		{"d1536_t384_bf16", 1536, 384, BF16, 384, 4, 4},
-		{"d1920_default_bf16", 1920, 0, BF16, 480, 4, 4},
-		{"d1920_t192_bf16", 1920, 192, BF16, 192, 10, 2},
-		{"d1920_t320_bf16", 1920, 320, BF16, 320, 6, 2},
-		{"d1920_t480_f32", 1920, 480, F32, 480, 4, 4},
-		{"d2048_default_bf16", 2048, 0, BF16, 256, 8, 8},
-		{"d4096_default_bf16", 4096, 0, BF16, 256, 16, 8},
+		{"d1536_default_bf16", 1536, 0, BF16, 192, 8, 8, false},
+		{"d1536_t256_bf16", 1536, 256, BF16, 256, 6, 2, false},
+		{"d1536_t384_bf16", 1536, 384, BF16, 384, 4, 4, false},
+		{"d1920_default_bf16", 1920, 0, BF16, 256, 8, 8, true},
+		{"d1920_t480_bf16", 1920, 480, BF16, 480, 4, 4, false},
+		{"d1920_t192_bf16", 1920, 192, BF16, 192, 10, 2, false},
+		{"d1920_t320_bf16", 1920, 320, BF16, 320, 6, 2, false},
+		{"d1920_default_f32", 1920, 0, F32, 480, 4, 4, false},
+		{"d1920_t256_f32", 1920, 256, F32, 256, 8, 4, true},
+		{"d2048_default_bf16", 2048, 0, BF16, 256, 8, 8, false},
+		{"d2368_default_bf16", 64 * 37, 0, BF16, 320, 8, 8, true},
+		{"d4096_default_bf16", 4096, 0, BF16, 256, 16, 8, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -571,8 +575,8 @@ func TestRowKernelNonPow2Widths(t *testing.T) {
 			const rows = 4
 			// Exercise BOTH a sum reduction (RMSNorm) and a max reduction
 			// (shifted negative values) in the same RowKernel so non-power-of-2
-			// warp counts in eg_block_combine<0> and eg_block_combine<1> are
-			// both proven accurate under cudahostemu's 0xff-filled shared mem.
+			// warp counts and predicated tail lanes in eg_block_combine<0> and
+			// eg_block_combine<1> are both proven accurate under cudahostemu.
 			k := RowKernel{
 				Name:    "res_rmsnorm_max_" + tt.name,
 				D:       tt.d,
@@ -599,7 +603,11 @@ func TestRowKernelNonPow2Widths(t *testing.T) {
 				t.Fatalf("geometry() = (%d, %d, %d), want (%d, %d, %d)",
 					threads, per, vec, tt.wantThreads, tt.wantPer, tt.wantVec)
 			}
-			if threads%32 != 0 || threads > 1024 || threads*per != tt.d || per%vec != 0 || vec&(vec-1) != 0 {
+			tail := threads*per > tt.d
+			if tail != tt.wantTail {
+				t.Fatalf("tail = %v, want %v (D=%d threads=%d per=%d)", tail, tt.wantTail, tt.d, threads, per)
+			}
+			if threads%32 != 0 || threads > 1024 || threads*per < tt.d || (!tail && threads*per != tt.d) || (tail && (threads-32)*per >= tt.d) || per%vec != 0 || vec&(vec-1) != 0 {
 				t.Fatalf("broken invariants: D=%d threads=%d per=%d vec=%d", tt.d, threads, per, vec)
 			}
 			src, err := k.CUDA()
@@ -614,6 +622,13 @@ func TestRowKernelNonPow2Widths(t *testing.T) {
 			if !strings.Contains(src, wantRed) {
 				t.Errorf("CUDA missing %q", wantRed)
 			}
+			tailGuard := fmt.Sprintf("if (EG_COL(j) < %d)", tt.d)
+			if tail && !strings.Contains(src, tailGuard) {
+				t.Errorf("predicated tail kernel missing %q", tailGuard)
+			}
+			if !tail && strings.Contains(src, tailGuard) {
+				t.Errorf("exact unpredicated kernel unexpectedly contains %q", tailGuard)
+			}
 
 			r := rand.New(rand.NewPCG(uint64(tt.d), uint64(tt.wantThreads)))
 			xVals := randVals(r, rows*tt.d, 1.5)
@@ -622,12 +637,17 @@ func TestRowKernelNonPow2Widths(t *testing.T) {
 			for i := range wVals {
 				wVals[i] += 1.0
 			}
-			// Put a spike in the last warp's last column to catch any dropped
-			// trailing warp in eg_block_combine.
+			// Put a spike in the last active column to catch any dropped
+			// trailing warp or miscomputed tail predicate in eg_block_combine.
 			xVals[1*tt.d+tt.d-1] = 25.0
 			// Put a row with all zeros to verify eps stability and max=-1.0.
 			clear(xVals[2*tt.d : 3*tt.d])
 			clear(resVals[2*tt.d : 3*tt.d])
+			// Put an all-negative row so max reduction proves tail lanes contribute -inf, not 0.
+			for c := 0; c < tt.d; c++ {
+				xVals[3*tt.d+c] = -math.Abs(xVals[3*tt.d+c]) - 2.0
+				resVals[3*tt.d+c] = -math.Abs(resVals[3*tt.d+c]) - 2.0
+			}
 
 			bufs := map[string]typed{
 				"x":        {tt.dtype, xVals},
@@ -654,10 +674,10 @@ func TestRowKernelNonPow2Widths(t *testing.T) {
 		{"too_small", 32, 0, "unsupported width"},
 		{"not_mult64_small", 96, 0, "unsupported width"},
 		{"not_mult64_wide", 1952, 0, "unsupported width"},
-		{"prime_warps_2368", 64 * 37, 0, "unsupported width"},
+		{"too_wide_prime", 64 * 521, 0, "unsupported width"},
 		{"threads_unaligned", 1920, 200, "threads"},
 		{"threads_too_small", 1920, 160, "threads"},
-		{"threads_non_divisor", 1920, 256, "threads"},
+		{"threads_idle_warp", 1920, 288, "threads"},
 		{"threads_over_1024", 4096, 2048, "threads"},
 	} {
 		k := RowKernel{
@@ -706,8 +726,8 @@ func TestEGraphPL20ResidualRMSNormD1920(t *testing.T) {
 		t.Fatalf("rk.D = %d, want %d", rk.D, dim)
 	}
 	threads, per, vec := rk.geometry()
-	if threads != 480 || per != 4 || vec != 4 {
-		t.Fatalf("rk.geometry() = (%d, %d, %d), want (480, 4, 4)", threads, per, vec)
+	if threads != 256 || per != 8 || vec != 8 {
+		t.Fatalf("rk.geometry() = (%d, %d, %d), want (256, 8, 8)", threads, per, vec)
 	}
 	if rk.CanCluster() {
 		t.Fatalf("D=1920 must not claim CanCluster")
@@ -794,11 +814,12 @@ func TestCompileForResidualRMSNormMultiOutput(t *testing.T) {
 		wantVec   int
 		wantNames []string
 	}{
-		{"pl20_d1920_bf16", 4, 1920, BF16, BF16, BF16, false, 480, 4, 4, []string{"residual_out", "norm_out"}},
-		{"pl20_d1920_bf16_pdl", 4, 1920, BF16, BF16, BF16, true, 480, 4, 4, []string{"residual_out", "norm_out"}},
+		{"pl20_d1920_bf16", 4, 1920, BF16, BF16, BF16, false, 256, 8, 8, []string{"residual_out", "norm_out"}},
+		{"pl20_d1920_bf16_pdl", 4, 1920, BF16, BF16, BF16, true, 256, 8, 8, []string{"residual_out", "norm_out"}},
 		{"pl20_d1920_f32", 4, 1920, F32, F32, F32, false, 480, 4, 4, []string{"residual_out", "norm_out"}},
-		{"d1536_bf16_pdl", 4, 1536, BF16, BF16, BF16, true, 256, 6, 2, []string{"residual_out", "norm_out"}},
+		{"d1536_bf16_pdl", 4, 1536, BF16, BF16, BF16, true, 192, 8, 8, []string{"residual_out", "norm_out"}},
 		{"d2048_bf16", 4, 2048, BF16, BF16, BF16, false, 256, 8, 8, []string{"residual_out", "norm_out"}},
+		{"d4096_bf16_pdl", 4, 4096, BF16, BF16, BF16, true, 256, 16, 8, []string{"residual_out", "norm_out"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -854,9 +875,13 @@ func TestCompileForResidualRMSNormMultiOutput(t *testing.T) {
 			if err != nil {
 				t.Fatalf("plan.Source(): %v", err)
 			}
-			// Shared-subterm check: x + residual computed once, and residual_out stored before eg_block_combine.
+			// Shared-subterm check: x + residual computed once, no redundant pre-norm
+			// BF16 cast, and residual_out stored before eg_block_combine.
 			if got := strings.Count(src, "+ (in2_v[j])"); got != 1 {
 				t.Errorf("expected single residual add computation, found %d occurrences", got)
+			}
+			if strings.Contains(src, "eg_f32_to_bf16((v3_v[j]))") {
+				t.Errorf("unexpected redundant pre-norm BF16 cast in ResidualRMSNormOutputs")
 			}
 			resStoreIdx := strings.Index(src, "* p = residual_out +")
 			redIdx := strings.Index(src, "eg_block_combine<0>")
@@ -950,15 +975,13 @@ func TestCompileForResidualRMSNormMultiOutput(t *testing.T) {
 			agree(t, "residual_out_vs_eval", tt.resDType, got["residual_out"], roundAll(tt.resDType, evalOuts[0].Data))
 			agree(t, "norm_out_vs_eval", tt.outDType, got["norm_out"], roundAll(tt.outDType, evalOuts[1].Data))
 
-			// Independent FP64 SGLang-semantics check (for BF16 residual rounding).
+			// Independent FP64 sgl_kernel-semantics check: normalize FP32 (x + residual)
+			// and round residual_out to resDType only on store.
 			for row := 0; row < tt.rows; row++ {
 				var ss float64
 				hRow := make([]float64, tt.dim)
 				for c := 0; c < tt.dim; c++ {
 					h := xQ[row*tt.dim+c] + resQ[row*tt.dim+c]
-					if tt.resDType == BF16 {
-						h = float64(BF16.Round(float32(h)))
-					}
 					hRow[c] = h
 					ss += h * h
 				}
@@ -1046,4 +1069,136 @@ func TestCompileForResidualRMSNormMultiOutput(t *testing.T) {
 			t.Errorf("cluster+PDL err = %v, want PDL error", err)
 		}
 	})
+}
+
+// TestRowKernelPredicatedTailCanary proves under cudahostemu that predicated
+// tail threads (lanes with EG_COL(j) >= D) NEVER read out-of-bounds memory
+// (neither RowData nor ColVector) and NEVER write out-of-bounds memory, while
+// contributing exact neutral elements (0 for sum, -inf for max) to reductions.
+func TestRowKernelPredicatedTailCanary(t *testing.T) {
+	tests := []struct {
+		name      string
+		d         int
+		rowStride int // 0 means contiguous D; > D adds per-row canary guard gap
+		dtype     DType
+		pdl       bool
+		wantTh    int
+		wantPer   int
+		wantVec   int
+	}{
+		{"d1920_bf16_contiguous_pdl", 1920, 0, BF16, true, 256, 8, 8},
+		{"d1920_bf16_strided_gap", 1920, 2048, BF16, true, 256, 8, 8},
+		{"d2368_bf16_contiguous", 64 * 37, 0, BF16, false, 320, 8, 8},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			const (
+				rows      = 3
+				tailGuard = 256
+				canaryVal = 42.5
+			)
+			rs := tt.rowStride
+			if rs == 0 {
+				rs = tt.d
+			}
+			k := RowKernel{
+				Name: "tail_canary_" + tt.name,
+				D:    tt.d,
+				PDL:  tt.pdl,
+				Inputs: []RowTensor{
+					{Name: "x", DType: tt.dtype, Kind: RowData, RowStride: tt.rowStride},
+					{Name: "residual", DType: tt.dtype, Kind: RowData, RowStride: tt.rowStride},
+					{Name: "w", DType: tt.dtype, Kind: ColVector},
+				},
+				Values: []RowValue{
+					{Name: "h", Body: MustLambda("(add $0 $1)"), Args: []string{"x", "residual"}},
+					{Name: "ss", Reduce: "sum", Body: MustLambda("(mul $0 $0)"), Args: []string{"h"}},
+					{Name: "y", Body: MustLambda(fmt.Sprintf("(mul (mul $0 (rsqrt (add (div $1 %d) 1e-6))) $2)", tt.d)), Args: []string{"h", "ss", "w"}},
+					// Shift negative so an unpredicated 0.0 tail would corrupt the max!
+					{Name: "rmax", Reduce: "max", Body: MustLambda("(sub (neg (abs $0)) 5.0)"), Args: []string{"y"}},
+				},
+				Outputs: []RowTensor{
+					{Name: "res_out", DType: tt.dtype, Kind: RowData, Value: "h", RowStride: tt.rowStride},
+					{Name: "norm_out", DType: tt.dtype, Kind: RowData, Value: "y", RowStride: tt.rowStride},
+					{Name: "row_max", DType: F32, Kind: RowScalar, Value: "rmax"},
+				},
+			}
+			th, per, vec := k.geometry()
+			if th != tt.wantTh || per != tt.wantPer || vec != tt.wantVec || th*per <= tt.d {
+				t.Fatalf("geometry() = (%d, %d, %d), want predicated tail (%d, %d, %d)",
+					th, per, vec, tt.wantTh, tt.wantPer, tt.wantVec)
+			}
+
+			r := rand.New(rand.NewPCG(uint64(tt.d), 999))
+			bufLen := rows*rs + tailGuard
+			xVals := make([]float64, bufLen)
+			resVals := make([]float64, bufLen)
+			wVals := make([]float64, tt.d+tailGuard)
+			// Poison every out-of-bounds input element with NaN so any OOB read
+			// immediately poisons reductions or outputs.
+			for i := range xVals {
+				xVals[i] = math.NaN()
+				resVals[i] = math.NaN()
+			}
+			for i := range wVals {
+				wVals[i] = math.NaN()
+			}
+			for c := 0; c < tt.d; c++ {
+				wVals[c] = float64(tt.dtype.Round(float32(1.0 + r.NormFloat64()*0.2)))
+			}
+			for row := 0; row < rows; row++ {
+				for c := 0; c < tt.d; c++ {
+					xVals[row*rs+c] = float64(tt.dtype.Round(float32(r.NormFloat64() * 1.5)))
+					resVals[row*rs+c] = float64(tt.dtype.Round(float32(r.NormFloat64() * 1.5)))
+				}
+			}
+			// Row 2: strictly non-zero values so max < -5.0; any unpredicated 0.0 tail would yield 0.0!
+			for c := 0; c < tt.d; c++ {
+				xVals[2*rs+c] = float64(tt.dtype.Round(float32(2.0 + math.Abs(r.NormFloat64()))))
+				resVals[2*rs+c] = float64(tt.dtype.Round(float32(2.0 + math.Abs(r.NormFloat64()))))
+			}
+
+			resOutInit := make([]float64, bufLen)
+			normOutInit := make([]float64, bufLen)
+			for i := range resOutInit {
+				resOutInit[i] = canaryVal
+				normOutInit[i] = canaryVal
+			}
+
+			bufs := map[string]typed{
+				"x":        {tt.dtype, xVals},
+				"residual": {tt.dtype, resVals},
+				"w":        {tt.dtype, wVals},
+				"res_out":  {tt.dtype, resOutInit},
+				"norm_out": {tt.dtype, normOutInit},
+				"row_max":  {F32, make([]float64, rows)},
+			}
+			got, want := runRowKernel(t, k, rows, bufs)
+			// Verify in-bounds parity and that row_max is strictly <= -5.0 (no NaN, no 0.0 leak).
+			for row := 0; row < rows; row++ {
+				if math.IsNaN(got["row_max"][row]) || got["row_max"][row] > -5.0 {
+					t.Fatalf("row %d row_max = %g, want <= -5.0 (tail leaked into max reduction)", row, got["row_max"][row])
+				}
+				agree(t, fmt.Sprintf("res_out[r%d]", row), tt.dtype, got["res_out"][row*rs:row*rs+tt.d], want["res_out"][row*rs:row*rs+tt.d])
+				agree(t, fmt.Sprintf("norm_out[r%d]", row), tt.dtype, got["norm_out"][row*rs:row*rs+tt.d], want["norm_out"][row*rs:row*rs+tt.d])
+				// Verify per-row stride gap canaries (if any) are bit-for-bit untouched.
+				for c := tt.d; c < rs; c++ {
+					idx := row*rs + c
+					if got["res_out"][idx] != canaryVal || got["norm_out"][idx] != canaryVal {
+						t.Fatalf("OOB write in stride gap row %d col %d: res_out=%g norm_out=%g, want canary %g",
+							row, c, got["res_out"][idx], got["norm_out"][idx], canaryVal)
+					}
+				}
+			}
+			agree(t, "row_max", F32, got["row_max"], want["row_max"])
+			// Verify trailing canaries past the last row are bit-for-bit untouched.
+			for idx := rows * rs; idx < bufLen; idx++ {
+				if got["res_out"][idx] != canaryVal || got["norm_out"][idx] != canaryVal {
+					t.Fatalf("OOB write past last row at idx %d: res_out=%g norm_out=%g, want canary %g",
+						idx, got["res_out"][idx], got["norm_out"][idx], canaryVal)
+				}
+			}
+		})
+	}
 }

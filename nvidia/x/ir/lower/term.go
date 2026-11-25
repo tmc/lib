@@ -167,15 +167,13 @@ func (b *Builder) ResidualRMSNorm(x, residual, weight egraph.Id, dim int, eps fl
 }
 
 // ResidualRMSNormOutputs adds a fused residual_add + RMSNorm term that emits
-// both residual_out (x + residual) and norm_out (RMSNorm of residual_out) from
-// a single [RowKernel] when lowered by [Compile] / [CompileFor]. When resDType
-// is BF16 or E4M3, x + residual is rounded to resDType before normalization,
-// matching SGLang/FlashInfer fused_add_rmsnorm semantics.
+// both residual_out (x + residual, rounded to resDType on store) and norm_out
+// (RMSNorm of the FP32 sum x + residual) from a single [RowKernel] when lowered
+// by [Compile] / [CompileFor]. Normalizing the FP32 sum and rounding only on
+// the residual_out store matches sgl_kernel.fused_add_rmsnorm precision without
+// redundant pre-norm BF16 conversion instructions.
 func (b *Builder) ResidualRMSNormOutputs(x, residual, weight egraph.Id, dim int, eps float32, resDType DType) egraph.Id {
 	res := b.Map(MustLambda("(add $0 $1)"), x, residual)
-	if resDType == BF16 || resDType == E4M3 {
-		res = b.Cast(resDType, res)
-	}
 	norm := b.RMSNorm(res, weight, dim, eps)
 	return b.Outputs(
 		b.Output("residual_out", resDType, res),
