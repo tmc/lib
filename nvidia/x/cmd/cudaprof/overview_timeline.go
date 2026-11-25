@@ -246,9 +246,13 @@ func buildOverviewTimelineWithCapture(cap *cudaprof.Capture, records timeline.Re
 			parent = formatScopeLabel(records.Ranges[links[i].Range].Name)
 		}
 		refID := overviewRefID(cudaprof.Reference{Journal: a.Journal, Kind: "activity", Index: i})
+		demName := demangleKernelName(a.Name)
 		siteID := ""
 		if host != nil {
 			siteID = host.KernelSites[a.Name]
+			if siteID == "" {
+				siteID = host.KernelSites[demName]
+			}
 		}
 		key := deviceStreamKey{device: a.Device, stream: a.Stream}
 		if multiProcess {
@@ -258,8 +262,8 @@ func buildOverviewTimelineWithCapture(cap *cudaprof.Capture, records timeline.Re
 			key.journal = a.Journal
 		}
 		streamMap[key] = append(streamMap[key], timelineKernel{
-			Name:   a.Name,
-			Family: classifyOverviewKernelFamily(a.Subtype, a.Name),
+			Name:   demName,
+			Family: classifyOverviewKernelFamily(a.Subtype, demName),
 			Start:  a.Start,
 			End:    a.End,
 			Count:  1,
@@ -368,9 +372,10 @@ func buildOverviewTimelineFromResult(result overviewResult) overviewTimeline {
 			totalKernels++
 			deviceIntervals[0] = append(deviceIntervals[0], rawInterval{start: r.Start, end: r.End})
 			key := deviceStreamKey{device: 0, stream: 0}
+			demName := demangleKernelName(r.Name)
 			streamMap[key] = append(streamMap[key], timelineKernel{
-				Name:   r.Name,
-				Family: classifyOverviewKernelFamily("kernel", r.Name),
+				Name:   demName,
+				Family: classifyOverviewKernelFamily("kernel", demName),
 				Start:  r.Start,
 				End:    r.End,
 				Count:  1,
@@ -898,40 +903,66 @@ func coalesceKernels(ks []timelineKernel, budget int) []timelineKernel {
 	if step < 1 {
 		step = 1
 	}
-	cur := ks
+	type band struct {
+		k        timelineKernel
+		famNanos map[string]int64
+	}
+	dominantFamily := func(m map[string]int64, fallback string) string {
+		bestFam := fallback
+		var bestNs int64 = -1
+		for fam, ns := range m {
+			if fam == "other" && len(m) > 1 {
+				continue
+			}
+			if ns > bestNs || (ns == bestNs && fam < bestFam) {
+				bestNs = ns
+				bestFam = fam
+			}
+		}
+		return bestFam
+	}
+	cur := make([]band, len(ks))
+	for i, k := range ks {
+		dur := k.End - k.Start
+		if dur < 1 {
+			dur = 1
+		}
+		cur[i] = band{k: k, famNanos: map[string]int64{k.Family: dur}}
+	}
 	for len(cur) > budget {
-		out := make([]timelineKernel, 0, budget)
-		for _, k := range cur {
+		out := make([]band, 0, budget)
+		for _, b := range cur {
 			if len(out) == 0 {
-				out = append(out, k)
+				out = append(out, b)
 				continue
 			}
 			last := &out[len(out)-1]
-			gap := k.Start - last.End
-			mergedSpan := k.End - last.Start
+			gap := b.k.Start - last.k.End
+			mergedSpan := b.k.End - last.k.Start
 			if (gap < timelineSignificantGapNanos || step >= span) && mergedSpan <= step {
-				if k.End > last.End {
-					last.End = k.End
+				if b.k.End > last.k.End {
+					last.k.End = b.k.End
 				}
-				c := last.Count
+				c := last.k.Count
 				if c < 1 {
 					c = 1
 				}
-				kc := k.Count
+				kc := b.k.Count
 				if kc < 1 {
 					kc = 1
 				}
-				last.Count = c + kc
-				if last.Family != k.Family {
-					last.Family = "other"
+				last.k.Count = c + kc
+				for fam, ns := range b.famNanos {
+					last.famNanos[fam] += ns
 				}
-				if last.SiteID == "" && k.SiteID != "" {
-					last.SiteID = k.SiteID
+				last.k.Family = dominantFamily(last.famNanos, last.k.Family)
+				if last.k.SiteID == "" && b.k.SiteID != "" {
+					last.k.SiteID = b.k.SiteID
 				}
-				last.Name = fmt.Sprintf("%d kernels (%s)", last.Count, last.Family)
+				last.k.Name = fmt.Sprintf("%d kernels (%s)", last.k.Count, last.k.Family)
 				continue
 			}
-			out = append(out, k)
+			out = append(out, b)
 		}
 		cur = out
 		if len(cur) <= budget {
@@ -945,7 +976,11 @@ func coalesceKernels(ks []timelineKernel, budget int) []timelineKernel {
 			step = span
 		}
 	}
-	return cur
+	res := make([]timelineKernel, len(cur))
+	for i, b := range cur {
+		res[i] = b.k
+	}
+	return res
 }
 
 func classifyScopeKind(name string) string {
@@ -994,10 +1029,15 @@ func formatScopeLabel(name string) string {
 }
 
 func classifyOverviewKernelFamily(subtype, name string) string {
+	demangled := demangleKernelName(name)
 	if subtype == "memcpy" || subtype == "memset" {
+		low := strings.ToLower(demangled)
+		if strings.Contains(low, "peer") || strings.Contains(low, "ptop") || strings.Contains(low, "p2p") {
+			return "comm"
+		}
 		return "mem"
 	}
-	low := strings.ToLower(name)
+	low := strings.ToLower(demangled)
 	switch {
 	case isCollectiveKernelName(low):
 		return "comm"
@@ -1012,7 +1052,8 @@ func classifyOverviewKernelFamily(subtype, name string) string {
 		return "triton"
 	case strings.Contains(low, "gemm") || strings.Contains(low, "gemv") || strings.Contains(low, "matmul") ||
 		strings.Contains(low, "cublas") || strings.Contains(low, "cutlass") || strings.Contains(low, "nvjet") ||
-		strings.Contains(low, "xmma_gemm") || strings.Contains(low, "scaled_mm") || strings.Contains(low, "marlin") ||
+		strings.Contains(low, "xmma") || strings.Contains(low, "tcgen05") || strings.Contains(low, "wgmma") ||
+		strings.Contains(low, "scaled_mm") || strings.Contains(low, "marlin") ||
 		strings.Contains(low, "wgrad") || strings.Contains(low, "dgrad") || strings.Contains(low, "matvec"):
 		return "gemm"
 	case strings.Contains(low, "top_k") || strings.Contains(low, "topk") || strings.Contains(low, "top_p") ||
@@ -1031,6 +1072,21 @@ func classifyOverviewKernelFamily(subtype, name string) string {
 		strings.Contains(low, "scatter") || strings.Contains(low, "cast") || strings.Contains(low, "copy") ||
 		strings.Contains(low, "transpose") || strings.Contains(low, "concat") || strings.Contains(low, "elementwise") ||
 		strings.Contains(low, "quant") || strings.Contains(low, "dequant"):
+		return "elem"
+	}
+	// Map remaining semantic families so real LLM/MoE/CUDA kernels don't fall into "other".
+	switch classifyKernelFamily(subtype, demangled) {
+	case "comm":
+		return "comm"
+	case "attention":
+		return "attn"
+	case "gemm":
+		return "gemm"
+	case "norm", "rope":
+		return "norm"
+	case "activation":
+		return "sample"
+	case "moe", "kv_cache", "quant", "memory":
 		return "elem"
 	default:
 		return "other"
@@ -1158,7 +1214,7 @@ func boundNodeForHTML(n *cudaprof.OverviewNode) *htmlOverviewNode {
 	}
 	return &htmlOverviewNode{
 		Kind:              n.Kind,
-		Label:             n.Label,
+		Label:             demangleText(n.Label),
 		Provenance:        n.Provenance,
 		Metrics:           boundMetricsForHTML(n.Metrics),
 		References:        refs,
@@ -1193,8 +1249,16 @@ func boundTokensForHTML(origin int64, tokens []cudaprof.Token) []htmlOverviewTok
 // rows, keeping all ranges first and then the longest remaining records so
 // high-signal rows remain directly inspectable and clickable.
 func boundRawForHTML(raw []overviewRawRecord) ([]overviewRawRecord, int) {
+	demangleRows := func(in []overviewRawRecord) []overviewRawRecord {
+		out := make([]overviewRawRecord, len(in))
+		for i, r := range in {
+			r.Name = demangleKernelName(r.Name)
+			out[i] = r
+		}
+		return out
+	}
 	if len(raw) <= htmlMaxRawRows {
-		return raw, 0
+		return demangleRows(raw), 0
 	}
 	cp := make([]overviewRawRecord, len(raw))
 	copy(cp, raw)
@@ -1234,5 +1298,5 @@ func boundRawForHTML(raw []overviewRawRecord) ([]overviewRawRecord, int) {
 		}
 		return kept[i].Reference.Index < kept[j].Reference.Index
 	})
-	return kept, len(raw) - htmlMaxRawRows
+	return demangleRows(kept), len(raw) - htmlMaxRawRows
 }

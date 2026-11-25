@@ -166,6 +166,8 @@ type timelineSkewEvent struct {
 // custom NVLink / Multimem / NVLS / symmetric-memory collectives.
 func isCollectiveKernelName(low string) bool {
 	return strings.Contains(low, "nccl") ||
+		strings.Contains(low, "nvshmem") ||
+		strings.Contains(low, "deep_ep") ||
 		strings.Contains(low, "allreduce") ||
 		strings.Contains(low, "all_reduce") ||
 		strings.Contains(low, "allgather") ||
@@ -174,7 +176,20 @@ func isCollectiveKernelName(low string) bool {
 		strings.Contains(low, "reduce_scatter") ||
 		strings.Contains(low, "alltoall") ||
 		strings.Contains(low, "all_to_all") ||
+		strings.Contains(low, "all2all") ||
+		strings.Contains(low, "ep_dispatch") ||
+		strings.Contains(low, "ep_combine") ||
+		strings.Contains(low, "low_latency_dispatch") ||
+		strings.Contains(low, "low_latency_combine") ||
+		strings.Contains(low, "cached_notify_dispatch") ||
+		strings.Contains(low, "cached_notify_combine") ||
+		strings.Contains(low, "internode_ll") ||
+		strings.Contains(low, "a2a_dispatch") ||
+		strings.Contains(low, "a2a_combine") ||
 		strings.Contains(low, "custom_all_reduce") ||
+		strings.Contains(low, "custom_ar_") ||
+		strings.Contains(low, "2shot_pull") ||
+		strings.Contains(low, "two_shot") ||
 		strings.Contains(low, "cross_device_reduce") ||
 		strings.Contains(low, "multimem") ||
 		strings.Contains(low, "nvls") ||
@@ -1598,14 +1613,15 @@ func (tl *overviewTimeline) attachMultiRank(mr *multiRankInfo, records timeline.
 			if i < len(links) && links[i].Range >= 0 && links[i].Range < len(records.Ranges) {
 				nvtxScope = formatScopeLabel(records.Ranges[links[i].Range].Name)
 			}
+			demName := demangleKernelName(a.Name)
 			arrivals = append(arrivals, collectiveArrival{
 				rank:      r.TPRank,
 				device:    a.Device,
 				pid:       r.PID,
 				start:     relStart,
 				end:       relEnd,
-				name:      a.Name,
-				op:        collectiveOpShortName(a.Name),
+				name:      demName,
+				op:        collectiveOpShortName(demName),
 				nvtxScope: nvtxScope,
 				refID:     overviewRefID(cudaprof.Reference{Journal: a.Journal, Kind: "activity", Index: i}),
 			})

@@ -185,6 +185,9 @@ To autopsy top-K p99 outlier steps against same-GraphID medians with per-rank ho
 To inspect observed tokens and operation hierarchy:
   cudaprof overview [-html overview.html] [-iteration-marker RE] capture.pprof
 
+To render a self-contained shareable HTML performance report:
+  cudaprof report -share [-base BASE.pprof] [-out FILE|-o FILE] [-align collective|clock] [-per-process] [-perfetto URL_OR_PATH] SLICE...
+
 To summarize qualified operation matching and existing alignment receipts:
   cudaprof comparison-summary -h
 
@@ -315,6 +318,7 @@ func commands() []command {
 		{name: "kernel", usage: kernelUsage, run: func(args []string) error { return runKernelCLI(args, os.Stdout) }},
 		{name: "counter-gemv", run: func(args []string) error { return runCounterGEMVCommand(args[1:]) }},
 		{name: "overview", run: func(args []string) error { return runOverviewCommand(args[1:]) }},
+		{name: "report", usage: reportUsage, run: func(args []string) error { return runReportCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "comparison-summary", run: func(args []string) error { return runComparisonSummaryCommand(args[1:], os.Stdout) }},
 		{name: "manifest", usage: manifestUsage, run: func(args []string) error { return runManifestCommand(args[1:], os.Stdout) }},
 		{name: "campaign", run: func(args []string) error { return runCampaignCommand(args[1:], os.Stdout, os.Stderr) }},

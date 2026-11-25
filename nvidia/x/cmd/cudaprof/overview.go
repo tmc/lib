@@ -255,6 +255,7 @@ var overviewHTML = template.Must(template.New("overview").Funcs(template.FuncMap
 	"joinStr":        strings.Join,
 	"taxClass":       formatDiagTaxClass,
 	"metricsRelSpan": metricsRelSpan,
+	"demangle":       demangleText,
 }).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Token and operation overview</title>
 <style>
@@ -469,12 +470,12 @@ tr.tl-highlight,details.tl-highlight{background:#fef3c7 !important;outline:2px s
         {{end}}
       </div>
       {{if .HasHostStraggler}}
-      {{if .HostStraggler.Finding}}<p class="diag-finding">{{.HostStraggler.Finding}}</p>{{end}}
-      {{if .HostStraggler.Recommendation}}<p class="diag-rec">{{.HostStraggler.Recommendation}}</p>{{end}}
+      {{if .HostStraggler.Finding}}<p class="diag-finding">{{demangle .HostStraggler.Finding}}</p>{{end}}
+      {{if .HostStraggler.Recommendation}}<p class="diag-rec">{{demangle .HostStraggler.Recommendation}}</p>{{end}}
       {{if gt (len .HostStraggler.Summary.Causes) 0}}
       <table class="diag-table">
         <tr><th>Cause</th><th class="diag-num">Attributed lag</th><th class="diag-num">Share</th><th class="diag-num">Arrivals</th><th>Top names</th></tr>
-        {{range .HostStraggler.Summary.Causes}}<tr><td><code>{{.Kind}}</code></td><td class="diag-num">{{fmtNS .AttributedLagNanos}}</td><td class="diag-num">{{pct .SharePct}}</td><td class="diag-num">{{.ArrivalCount}}</td><td>{{if gt (len .TopNames) 0}}<code>{{joinStr .TopNames ", "}}</code>{{else}}&ndash;{{end}}</td></tr>{{end}}
+        {{range .HostStraggler.Summary.Causes}}<tr><td><code>{{.Kind}}</code></td><td class="diag-num">{{fmtNS .AttributedLagNanos}}</td><td class="diag-num">{{pct .SharePct}}</td><td class="diag-num">{{.ArrivalCount}}</td><td>{{if gt (len .TopNames) 0}}<code>{{demangle (joinStr .TopNames ", ")}}</code>{{else}}&ndash;{{end}}</td></tr>{{end}}
       </table>
       {{end}}
       {{if gt (len .HostStraggler.Summary.ByRank) 0}}
