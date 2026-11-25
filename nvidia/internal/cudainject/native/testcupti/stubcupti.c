@@ -2601,6 +2601,23 @@ typedef struct {
 static int pmsampling_stub_host_token;
 static int pmsampling_stub_obj_token;
 static int pmsampling_stub_setconfig_failed_once;
+static int pmsampling_stub_has_multipass;
+
+static int stub_csv_contains(const char *csv, const char *needle) {
+	if (csv == NULL || *csv == '\0' || needle == NULL || *needle == '\0') return 0;
+	size_t nlen = strlen(needle);
+	const char *p = csv;
+	while (*p != '\0') {
+		while (*p == ',' || *p == ' ' || *p == '\t') p++;
+		if (*p == '\0') break;
+		const char *start = p;
+		while (*p != '\0' && *p != ',' && *p != ' ' && *p != '\t') p++;
+		if ((size_t)(p - start) == nlen && memcmp(start, needle, nlen) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
 
 void cudaprof_test_configure_pmsampling(int enable) {
 	pmsampling_stub_mode = enable ? 1 : 0;
@@ -2635,6 +2652,7 @@ CUptiResult cuptiPmSamplingGetCounterAvailability(stub_pm_counter_avail_params *
 CUptiResult cuptiProfilerHostInitialize(stub_pm_host_init_params *p) {
 	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (p == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	pmsampling_stub_has_multipass = 0;
 	p->pHostObject = &pmsampling_stub_host_token;
 	return CUPTI_SUCCESS;
 }
@@ -2648,6 +2666,17 @@ CUptiResult cuptiProfilerHostDeinitialize(stub_pm_host_deinit_params *p) {
 CUptiResult cuptiProfilerHostConfigAddMetrics(stub_pm_host_add_metrics_params *p) {
 	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (p == NULL || p->pHostObject != &pmsampling_stub_host_token || p->numMetrics == 0) return CUPTI_ERROR_INVALID_PARAMETER;
+	const char *reject = getenv("CUDAPROF_TEST_PM_REJECT_METRICS");
+	const char *multipass = getenv("CUDAPROF_TEST_PM_MULTIPASS_METRICS");
+	for (size_t i = 0; i < p->numMetrics; i++) {
+		const char *name = p->ppMetricNames != NULL ? p->ppMetricNames[i] : NULL;
+		if (stub_csv_contains(reject, name)) {
+			return CUPTI_ERROR_INVALID_PARAMETER;
+		}
+		if (stub_csv_contains(multipass, name)) {
+			pmsampling_stub_has_multipass = 1;
+		}
+	}
 	return CUPTI_SUCCESS;
 }
 
@@ -2668,7 +2697,7 @@ CUptiResult cuptiProfilerHostGetConfigImage(stub_pm_host_config_image_params *p)
 CUptiResult cuptiProfilerHostGetNumOfPasses(stub_pm_host_num_passes_params *p) {
 	if (!pmsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (p == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
-	p->numOfPasses = 1;
+	p->numOfPasses = pmsampling_stub_has_multipass ? 2 : 1;
 	return CUPTI_SUCCESS;
 }
 

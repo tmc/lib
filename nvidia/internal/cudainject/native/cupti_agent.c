@@ -7870,6 +7870,95 @@ static int pmsampling_start_locked(int defer_on_error) {
 	return 0;
 }
 
+static const char *const pmsampling_l2_fallbacks[] = {
+	"lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
+	"lts__t_sector_hit_rate.pct",
+};
+
+static int pmsampling_is_l2_throughput_metric(const char *name) {
+	return name != NULL && strncmp(name, "lts__throughput", 15) == 0;
+}
+
+static int pmsampling_has_active_metric(const char *name) {
+	for (size_t i = 0; i < pmsampling_active_count; i++) {
+		if (strcmp(pmsampling_active_names[i], name) == 0) return 1;
+	}
+	return 0;
+}
+
+/* Re-initializes the profiler host object and builds a config image for the
+   supplied metric list, returning CUPTI_SUCCESS and setting *out_passes when
+   the config image builds cleanly. A failed call leaves pmsampling_config_img
+   NULL. */
+static CUptiResult pmsampling_build_config_locked(const char *chip_name,
+	const char **names, size_t count, size_t *out_passes, const char **out_op) {
+	*out_passes = 0;
+	free(pmsampling_config_img);
+	pmsampling_config_img = NULL;
+	pmsampling_config_size = 0;
+
+	CUptiResult r = pmsampling_host_init_locked(chip_name);
+	if (r != CUPTI_SUCCESS) {
+		*out_op = "cuptiProfilerHostInitialize";
+		return r;
+	}
+	pm_host_add_metrics_params add;
+	memset(&add, 0, sizeof(add));
+	add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
+	add.pHostObject = pmsampling_host_obj;
+	add.ppMetricNames = names;
+	add.numMetrics = count;
+	r = pm_api.host_add_metrics(&add);
+	if (r != CUPTI_SUCCESS) {
+		*out_op = "cuptiProfilerHostConfigAddMetrics";
+		return r;
+	}
+	pm_host_config_size_params csz;
+	memset(&csz, 0, sizeof(csz));
+	csz.structSize = offsetof(pm_host_config_size_params, configImageSize) + sizeof(csz.configImageSize);
+	csz.pHostObject = pmsampling_host_obj;
+	r = pm_api.host_config_size(&csz);
+	if (r != CUPTI_SUCCESS || csz.configImageSize == 0 || csz.configImageSize > (16u << 20)) {
+		*out_op = "cuptiProfilerHostGetConfigImageSize";
+		return r != CUPTI_SUCCESS ? r : CUPTI_ERROR_UNKNOWN;
+	}
+	pmsampling_config_img = calloc(1, csz.configImageSize);
+	if (pmsampling_config_img == NULL) {
+		*out_op = "alloc config image";
+		return CUPTI_ERROR_UNKNOWN;
+	}
+	pmsampling_config_size = csz.configImageSize;
+	pm_host_config_image_params cimg;
+	memset(&cimg, 0, sizeof(cimg));
+	cimg.structSize = offsetof(pm_host_config_image_params, pConfigImage) + sizeof(cimg.pConfigImage);
+	cimg.pHostObject = pmsampling_host_obj;
+	cimg.configImageSize = pmsampling_config_size;
+	cimg.pConfigImage = pmsampling_config_img;
+	r = pm_api.host_config_image(&cimg);
+	if (r != CUPTI_SUCCESS) {
+		free(pmsampling_config_img);
+		pmsampling_config_img = NULL;
+		pmsampling_config_size = 0;
+		*out_op = "cuptiProfilerHostGetConfigImage";
+		return r;
+	}
+	pm_host_num_passes_params passes;
+	memset(&passes, 0, sizeof(passes));
+	passes.structSize = offsetof(pm_host_num_passes_params, numOfPasses) + sizeof(passes.numOfPasses);
+	passes.configImageSize = pmsampling_config_size;
+	passes.pConfigImage = pmsampling_config_img;
+	r = pm_api.host_num_passes(&passes);
+	if (r != CUPTI_SUCCESS) {
+		free(pmsampling_config_img);
+		pmsampling_config_img = NULL;
+		pmsampling_config_size = 0;
+		*out_op = "cuptiProfilerHostGetNumOfPasses";
+		return r;
+	}
+	*out_passes = passes.numOfPasses;
+	return CUPTI_SUCCESS;
+}
+
 static void pmsampling_atexit(void);
 
 static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream stream, int ptsz) {
@@ -7953,20 +8042,16 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 		return;
 	}
 
-	/* Try adding all requested metrics at once; if one metric (e.g. NVLink on
-	   a single-GPU host) is unsupported, re-initialize a clean host object
-	   (a failed cuptiProfilerHostConfigAddMetrics can leave pHostObject
-	   unusable for subsequent calls) and probe metrics individually so the
-	   supported subset still collects cleanly. */
+	/* Try adding all requested metrics as a single-pass config first. If any
+	   metric is unsupported (e.g. NVLink on a single-GPU host) or pushes the
+	   config beyond one pass (e.g. lts__throughput on sm_103), build the
+	   largest single-pass subset greedily, trying fallback L2 metrics before
+	   dropping only the conflicting metric(s). */
 	pmsampling_active_count = 0;
-	pm_host_add_metrics_params add;
-	memset(&add, 0, sizeof(add));
-	add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
-	add.pHostObject = pmsampling_host_obj;
-	add.ppMetricNames = pmsampling_metric_ptrs;
-	add.numMetrics = pmsampling_metric_count;
-	r = pm_api.host_add_metrics(&add);
-	if (r == CUPTI_SUCCESS) {
+	size_t num_passes = 0;
+	const char *fail_op = "cuptiProfilerHostConfigAddMetrics";
+	r = pmsampling_build_config_locked(chip.pChipName, pmsampling_metric_ptrs, pmsampling_metric_count, &num_passes, &fail_op);
+	if (r == CUPTI_SUCCESS && num_passes == 1) {
 		for (size_t i = 0; i < pmsampling_metric_count; i++) {
 			memcpy(pmsampling_active_names[i], pmsampling_metric_names[i], sizeof(pmsampling_active_names[0]));
 			pmsampling_active_names[i][sizeof(pmsampling_active_names[0]) - 1] = '\0';
@@ -7974,88 +8059,70 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 		}
 		pmsampling_active_count = pmsampling_metric_count;
 	} else {
+		int saw_multipass = (r == CUPTI_SUCCESS && num_passes != 1);
 		for (size_t i = 0; i < pmsampling_metric_count; i++) {
-			if (pmsampling_host_init_locked(chip.pChipName) != CUPTI_SUCCESS) break;
-			const char *one[1] = { pmsampling_metric_names[i] };
-			memset(&add, 0, sizeof(add));
-			add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
-			add.pHostObject = pmsampling_host_obj;
-			add.ppMetricNames = one;
-			add.numMetrics = 1;
-			if (pm_api.host_add_metrics(&add) == CUPTI_SUCCESS) {
-				memcpy(pmsampling_active_names[pmsampling_active_count], pmsampling_metric_names[i], sizeof(pmsampling_active_names[0]));
-				pmsampling_active_names[pmsampling_active_count][sizeof(pmsampling_active_names[0]) - 1] = '\0';
+			if (pmsampling_active_count >= PMSAMPLE_MAX_METRICS) break;
+			if (pmsampling_has_active_metric(pmsampling_metric_names[i])) continue;
+			const char *trial[PMSAMPLE_MAX_METRICS];
+			for (size_t j = 0; j < pmsampling_active_count; j++) {
+				trial[j] = pmsampling_active_ptrs[j];
+			}
+			trial[pmsampling_active_count] = pmsampling_metric_names[i];
+			size_t trial_passes = 0;
+			const char *trial_op = fail_op;
+			CUptiResult tr = pmsampling_build_config_locked(chip.pChipName, trial, pmsampling_active_count + 1, &trial_passes, &trial_op);
+			if (tr == CUPTI_SUCCESS && trial_passes == 1) {
+				snprintf(pmsampling_active_names[pmsampling_active_count], sizeof(pmsampling_active_names[0]), "%s", pmsampling_metric_names[i]);
 				pmsampling_active_ptrs[pmsampling_active_count] = pmsampling_active_names[pmsampling_active_count];
 				pmsampling_active_count++;
+				continue;
 			}
-		}
-		if (pmsampling_active_count > 0) {
-			CUptiResult hr = pmsampling_host_init_locked(chip.pChipName);
-			if (hr != CUPTI_SUCCESS) {
-				pmsampling_active_count = 0;
-				r = hr;
-			} else {
-				memset(&add, 0, sizeof(add));
-				add.structSize = offsetof(pm_host_add_metrics_params, numMetrics) + sizeof(add.numMetrics);
-				add.pHostObject = pmsampling_host_obj;
-				add.ppMetricNames = pmsampling_active_ptrs;
-				add.numMetrics = pmsampling_active_count;
-				r = pm_api.host_add_metrics(&add);
-				if (r != CUPTI_SUCCESS) {
-					pmsampling_active_count = 0;
+			if (tr == CUPTI_SUCCESS && trial_passes != 1) {
+				saw_multipass = 1;
+			}
+			if (pmsampling_is_l2_throughput_metric(pmsampling_metric_names[i])) {
+				size_t nfb = sizeof(pmsampling_l2_fallbacks) / sizeof(pmsampling_l2_fallbacks[0]);
+				for (size_t f = 0; f < nfb; f++) {
+					const char *fb = pmsampling_l2_fallbacks[f];
+					if (pmsampling_has_active_metric(fb)) break;
+					trial[pmsampling_active_count] = fb;
+					trial_passes = 0;
+					tr = pmsampling_build_config_locked(chip.pChipName, trial, pmsampling_active_count + 1, &trial_passes, &trial_op);
+					if (tr == CUPTI_SUCCESS && trial_passes == 1) {
+						snprintf(pmsampling_active_names[pmsampling_active_count], sizeof(pmsampling_active_names[0]), "%s", fb);
+						pmsampling_active_ptrs[pmsampling_active_count] = pmsampling_active_names[pmsampling_active_count];
+						pmsampling_active_count++;
+						break;
+					}
+					if (tr == CUPTI_SUCCESS && trial_passes != 1) {
+						saw_multipass = 1;
+					}
 				}
 			}
 		}
-	}
-	if (pmsampling_active_count == 0) {
-		pmsampling_set_error("cuptiProfilerHostConfigAddMetrics", r);
-		pmsampling_cleanup_locked();
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
-	}
-	pm_host_config_size_params csz;
-	memset(&csz, 0, sizeof(csz));
-	csz.structSize = offsetof(pm_host_config_size_params, configImageSize) + sizeof(csz.configImageSize);
-	csz.pHostObject = pmsampling_host_obj;
-	r = pm_api.host_config_size(&csz);
-	if (r != CUPTI_SUCCESS || csz.configImageSize == 0 || csz.configImageSize > (16u << 20)) {
-		pmsampling_set_error("cuptiProfilerHostGetConfigImageSize", r);
-		pmsampling_cleanup_locked();
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
-	}
-	pmsampling_config_img = calloc(1, csz.configImageSize);
-	if (pmsampling_config_img == NULL) {
-		pmsampling_set_error("alloc config image", CUPTI_SUCCESS);
-		pmsampling_cleanup_locked();
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
-	}
-	pmsampling_config_size = csz.configImageSize;
-	pm_host_config_image_params cimg;
-	memset(&cimg, 0, sizeof(cimg));
-	cimg.structSize = offsetof(pm_host_config_image_params, pConfigImage) + sizeof(cimg.pConfigImage);
-	cimg.pHostObject = pmsampling_host_obj;
-	cimg.configImageSize = pmsampling_config_size;
-	cimg.pConfigImage = pmsampling_config_img;
-	r = pm_api.host_config_image(&cimg);
-	if (r != CUPTI_SUCCESS) {
-		pmsampling_set_error("cuptiProfilerHostGetConfigImage", r);
-		pmsampling_cleanup_locked();
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
-	}
-	pm_host_num_passes_params passes;
-	memset(&passes, 0, sizeof(passes));
-	passes.structSize = offsetof(pm_host_num_passes_params, numOfPasses) + sizeof(passes.numOfPasses);
-	passes.configImageSize = pmsampling_config_size;
-	passes.pConfigImage = pmsampling_config_img;
-	r = pm_api.host_num_passes(&passes);
-	if (r != CUPTI_SUCCESS || passes.numOfPasses != 1) {
-		pmsampling_set_error("PM sampling metrics require single pass", r);
-		pmsampling_cleanup_locked();
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
+		if (pmsampling_active_count == 0) {
+			if (saw_multipass) {
+				pmsampling_set_error("PM sampling metrics require single pass", CUPTI_SUCCESS);
+			} else {
+				pmsampling_set_error(fail_op, r);
+			}
+			pmsampling_cleanup_locked();
+			pthread_mutex_unlock(&pmsampling_mu);
+			return;
+		}
+		/* Rebuild the final config image for the exact accepted subset. */
+		num_passes = 0;
+		r = pmsampling_build_config_locked(chip.pChipName, pmsampling_active_ptrs, pmsampling_active_count, &num_passes, &fail_op);
+		if (r != CUPTI_SUCCESS || num_passes != 1) {
+			if (r == CUPTI_SUCCESS) {
+				pmsampling_set_error("PM sampling metrics require single pass", CUPTI_SUCCESS);
+			} else {
+				pmsampling_set_error(fail_op, r);
+			}
+			pmsampling_cleanup_locked();
+			pthread_mutex_unlock(&pmsampling_mu);
+			return;
+		}
 	}
 
 	/* Quiesce any in-flight GPU work before enabling and configuring PM

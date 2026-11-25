@@ -296,6 +296,7 @@ type pmSampleRecord struct {
 	StopNanos       uint64             `json:"stop_nanos"`
 	CollectionNanos uint64             `json:"collection_nanos"`
 	Metrics         map[string]float64 `json:"-"`
+	RawMetrics      json.RawMessage    `json:"metrics"`
 	Error           string             `json:"error"`
 }
 
@@ -4534,6 +4535,110 @@ func TestPMSamplingGatedBursts(t *testing.T) {
 		}
 		if summary == nil || !summary.Active || summary.Error != "" || summary.Samples != 1 || summary.StartCalls != 1 || summary.StopCalls != 1 {
 			t.Fatalf("ungated summary = %+v, want active=true error='' samples=1 start_calls=1 stop_calls=1", summary)
+		}
+	})
+
+	t.Run("sm_103 lts__throughput multipass falls back to single-pass L2 metric", func(t *testing.T) {
+		env := []string{
+			"CUDAPROF_PM_SAMPLING=1",
+			"CUDAPROF_PM_METRICS=sm__cycles_active.avg.pct_of_peak_sustained_elapsed,sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed,lts__throughput.avg.pct_of_peak_sustained_elapsed",
+			"CUDAPROF_TEST_PM_MULTIPASS_METRICS=lts__throughput.avg.pct_of_peak_sustained_elapsed",
+		}
+		_, status, captures := runBuilt(t, bin, env, "pmsampling-range-bursts", "ungated")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		var summary *pmSampleRecord
+		for i := range c.pmSamples {
+			if c.pmSamples[i].Kind == "pmsampling" {
+				summary = &c.pmSamples[i]
+			}
+		}
+		if summary == nil || !summary.Active || summary.Error != "" {
+			t.Fatalf("summary = %+v, want active=true and empty error", summary)
+		}
+		var metricNames []string
+		if err := json.Unmarshal(summary.RawMetrics, &metricNames); err != nil {
+			t.Fatalf("unmarshal summary metrics %s: %v", summary.RawMetrics, err)
+		}
+		var hasSM, hasFallbackL2, hasBadL2 bool
+		for _, m := range metricNames {
+			switch m {
+			case "sm__cycles_active.avg.pct_of_peak_sustained_elapsed":
+				hasSM = true
+			case "lts__t_sectors.avg.pct_of_peak_sustained_elapsed":
+				hasFallbackL2 = true
+			case "lts__throughput.avg.pct_of_peak_sustained_elapsed":
+				hasBadL2 = true
+			}
+		}
+		if !hasSM || !hasFallbackL2 || hasBadL2 {
+			t.Fatalf("accepted metrics = %v, want sm_active + fallback lts__t_sectors and without lts__throughput", metricNames)
+		}
+	})
+
+	t.Run("sm_103 lts__throughput rejected by AddMetrics falls back to single-pass L2 metric", func(t *testing.T) {
+		env := []string{
+			"CUDAPROF_PM_SAMPLING=1",
+			"CUDAPROF_PM_METRICS=sm__cycles_active.avg.pct_of_peak_sustained_elapsed,lts__throughput.avg.pct_of_peak_sustained_elapsed",
+			"CUDAPROF_TEST_PM_REJECT_METRICS=lts__throughput.avg.pct_of_peak_sustained_elapsed,lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
+		}
+		_, status, captures := runBuilt(t, bin, env, "pmsampling-range-bursts", "ungated")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		var summary *pmSampleRecord
+		for i := range c.pmSamples {
+			if c.pmSamples[i].Kind == "pmsampling" {
+				summary = &c.pmSamples[i]
+			}
+		}
+		if summary == nil || !summary.Active || summary.Error != "" {
+			t.Fatalf("summary = %+v, want active=true and empty error", summary)
+		}
+		var metricNames []string
+		if err := json.Unmarshal(summary.RawMetrics, &metricNames); err != nil {
+			t.Fatalf("unmarshal summary metrics %s: %v", summary.RawMetrics, err)
+		}
+		var hasHitRate bool
+		for _, m := range metricNames {
+			if m == "lts__t_sector_hit_rate.pct" {
+				hasHitRate = true
+			}
+		}
+		if !hasHitRate {
+			t.Fatalf("accepted metrics = %v, want fallback lts__t_sector_hit_rate.pct", metricNames)
+		}
+	})
+
+	t.Run("all L2 metrics multipass drops only L2 and keeps SM active", func(t *testing.T) {
+		env := []string{
+			"CUDAPROF_PM_SAMPLING=1",
+			"CUDAPROF_PM_METRICS=sm__cycles_active.avg.pct_of_peak_sustained_elapsed,lts__throughput.avg.pct_of_peak_sustained_elapsed",
+			"CUDAPROF_TEST_PM_MULTIPASS_METRICS=lts__throughput.avg.pct_of_peak_sustained_elapsed,lts__t_sectors.avg.pct_of_peak_sustained_elapsed,lts__t_sector_hit_rate.pct",
+		}
+		_, status, captures := runBuilt(t, bin, env, "pmsampling-range-bursts", "ungated")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		var summary *pmSampleRecord
+		for i := range c.pmSamples {
+			if c.pmSamples[i].Kind == "pmsampling" {
+				summary = &c.pmSamples[i]
+			}
+		}
+		if summary == nil || !summary.Active || summary.Error != "" {
+			t.Fatalf("summary = %+v, want active=true when non-L2 metrics fit in single pass", summary)
+		}
+		var metricNames []string
+		if err := json.Unmarshal(summary.RawMetrics, &metricNames); err != nil {
+			t.Fatalf("unmarshal summary metrics %s: %v", summary.RawMetrics, err)
+		}
+		if len(metricNames) != 1 || metricNames[0] != "sm__cycles_active.avg.pct_of_peak_sustained_elapsed" {
+			t.Fatalf("accepted metrics = %v, want only sm__cycles_active", metricNames)
 		}
 	})
 }
