@@ -602,7 +602,7 @@ Options:
   --max-records=N    maximum journal records to decode (default: the larger of
                      1048576 and what the capture records)
   --journal-bytes=N  maximum decompressed bytes per journal (default: the
-                     larger of 536870912 and what the capture records)
+                     larger of 2147483648 and what the capture records)
 `)
 }
 

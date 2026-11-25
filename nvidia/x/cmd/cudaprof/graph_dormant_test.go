@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/internal/cudainject/journal"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
@@ -58,6 +60,19 @@ func TestCaptureEnvironmentDormantPin(t *testing.T) {
 	env = captureEnvironment(captureOptions{Env: []string{}, Dormant: true}, "session", "dir")
 	if got := lookupEnv(env, "CUDAPROF_DORMANT"); got != "1" {
 		t.Errorf("with --dormant CUDAPROF_DORMANT = %q, want 1", got)
+	}
+	// Capture-range gating defaults dormant mode ON unless --dormant=false.
+	env = captureEnvironment(captureOptions{CaptureRange: captureRangeProfilerAPI}, "session", "dir")
+	if got := lookupEnv(env, "CUDAPROF_DORMANT"); got != "1" {
+		t.Errorf("with --capture-range=cudaProfilerApi CUDAPROF_DORMANT = %q, want 1", got)
+	}
+	env = captureEnvironment(captureOptions{CaptureRange: captureRangeProfilerAPIGlobal}, "session", "dir")
+	if got := lookupEnv(env, "CUDAPROF_DORMANT"); got != "1" {
+		t.Errorf("with --capture-range=cudaProfilerApi:global CUDAPROF_DORMANT = %q, want 1", got)
+	}
+	env = captureEnvironment(captureOptions{CaptureRange: captureRangeProfilerAPI, Dormant: false, dormantSet: true}, "session", "dir")
+	if got := lookupEnv(env, "CUDAPROF_DORMANT"); got != "0" {
+		t.Errorf("with --capture-range=cudaProfilerApi --dormant=false CUDAPROF_DORMANT = %q, want 0", got)
 	}
 }
 
@@ -419,5 +434,92 @@ func TestGraphTraceModeInStatusSummaryAndFleet(t *testing.T) {
 	}
 	if loaded.GraphTraceMode != "graph" {
 		t.Errorf("loaded FleetSample.GraphTraceMode = %q, want graph", loaded.GraphTraceMode)
+	}
+}
+
+// TestGraphTraceOnlyCaptureCompleteness verifies that a --graph-trace=graph
+// capture containing only graph_trace replay envelopes (no node-level kernel
+// records) counts graph_trace records in activity_records and finalizes as
+// collected/complete with a MEASURED phase receipt rather than injection-failed.
+func TestGraphTraceOnlyCaptureCompleteness(t *testing.T) {
+	dir := t.TempDir()
+	const sessionHex = "11223344556677889900aabbccddeeff"
+	var sid [16]byte
+	raw, err := hex.DecodeString(sessionHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(sid[:], raw)
+
+	gdir := filepath.Join(dir, "process-8100-1")
+	if err := os.MkdirAll(gdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.Create(filepath.Join(gdir, "capture.journal"), sid, journal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq uint64
+	add := func(kind uint16, ts uint64, payload string) {
+		seq++
+		if err := j.Append(wire.Record{
+			Kind:      kind,
+			Payload:   []byte(payload),
+			Sequence:  seq,
+			Timestamp: ts,
+			Identity:  wire.Identity{Session: sid, Process: 8100, Generation: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(wire.KindBootstrap, 100, `{"kind":"bootstrap"}`)
+	add(wire.KindCapability, 110, `{"kind":"capability","clocks_unified":true,"capture_range":"cudaProfilerApi","graph_traces":true,"graph_trace_mode":"graph","device_active_note":true}`)
+	add(wire.KindActivity, 120, `{"kind":"activity","subtype":"device_active"}`)
+	add(wire.KindActivity, 1000, `{"kind":"activity","subtype":"capture_range","edge":"start","api":"cudaProfilerStart","index":1}`)
+	add(wire.KindActivity, 1100, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":1100,"end":1500,"device":0,"context":1,"stream":2,"correlation":1,"graph_id":42}`)
+	add(wire.KindActivity, 1600, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":1600,"end":2100,"device":0,"context":1,"stream":2,"correlation":2,"graph_id":42}`)
+	add(wire.KindActivity, 2200, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":2200,"end":2600,"device":0,"context":1,"stream":2,"correlation":3,"graph_id":42}`)
+	add(wire.KindActivity, 3000, `{"kind":"activity","subtype":"capture_range","edge":"stop","api":"cudaProfilerStop","index":1}`)
+	add(wire.KindFinalized, 3100, `{"state":"collected","trigger":"exit","activity":3}`)
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hs, _ := json.Marshal(captureHandshake{
+		Protocol:       captureProtocolVersion,
+		Session:        sessionHex,
+		Process:        8100,
+		Generation:     1,
+		TransportReady: true,
+	})
+	if err := os.WriteFile(filepath.Join(gdir, "handshake.json"), hs, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := captureResult{
+		Protocol:   captureProtocolVersion,
+		Session:    sessionHex,
+		State:      captureStateFinalized,
+		TargetPID:  8100,
+		ScratchDir: dir,
+	}
+	res = observeCaptureSession(res, dir, sessionHex, observeOptions{injectionRequested: true})
+	if res.ActivityRecords != 3 {
+		t.Errorf("ActivityRecords = %d, want 3", res.ActivityRecords)
+	}
+	if res.Outcome != captureOutcomeCollected {
+		t.Errorf("Outcome = %q, want %q (err=%q)", res.Outcome, captureOutcomeCollected, res.CaptureError)
+	}
+	if !res.CaptureSuccess {
+		t.Errorf("CaptureSuccess = false, want true (outcome=%q err=%q)", res.Outcome, res.CaptureError)
+	}
+	if res.RunCompleteness != runComplete {
+		t.Errorf("RunCompleteness = %q, want %q", res.RunCompleteness, runComplete)
+	}
+	if res.PhaseReceipt == nil || res.PhaseReceipt.Status != "MEASURED" {
+		t.Errorf("PhaseReceipt = %+v, want Status=MEASURED", res.PhaseReceipt)
+	}
+	compact := compactCaptureStatus(res)
+	if compact.ActivityRecords != 3 || compact.ActivityKinds["graph_trace"] != 3 {
+		t.Errorf("compact status activity_records=%d graph_trace=%d, want 3/3", compact.ActivityRecords, compact.ActivityKinds["graph_trace"])
 	}
 }

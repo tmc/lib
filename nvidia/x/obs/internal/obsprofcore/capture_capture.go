@@ -30,7 +30,7 @@ const (
 	MaxCaptureFiles      = 4096
 	MaxCaptureFileBytes  = 64 << 20
 	MaxCaptureTotalBytes = 256 << 20
-	MaxCaptureInputBytes = 512 << 20
+	MaxCaptureInputBytes = 2 << 30
 )
 
 // Reserved filenames that cannot be attached as arbitrary data files.

@@ -13,6 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudainject/journal"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 func buildSliceTestCapture(t *testing.T) string {
@@ -298,5 +299,284 @@ func TestGraphTraceOnlyObserveAndSlice(t *testing.T) {
 	}
 	if _, err := readCapturePath(outPath); err != nil {
 		t.Fatalf("readCapturePath(sliced): %v", err)
+	}
+}
+
+func TestSlicePreservesProvenanceAndMetadata(t *testing.T) {
+	fullPath := buildSliceTestCapture(t)
+	fullCap, err := readCapturePath(fullPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantProv := []byte(`{"device":"NVIDIA H200","compute_capability":"9.0","arch":"sm_90","sm_count":132,"producer_extension":{"kept":true}}`)
+	wantManifest := []byte(`{"schema":"capture-manifest.v1","job":"gb300-proj-test"}`)
+	wantNVML := []byte(`{"samples":[{"power_w":420.5}]}`)
+	wantMeta := json.RawMessage(`{"workload":"decode-step","device":"NVIDIA H200"}`)
+
+	fullCap.Files["capture-provenance.json"] = wantProv
+	fullCap.Files["capture-manifest.json"] = wantManifest
+	fullCap.Files["nvml-telemetry.json"] = wantNVML
+	fullCap.Metadata = wantMeta
+	// Strip existing embedded capture comments before re-writing the modified fixture.
+	var userComments []string
+	for _, c := range fullCap.Profile.Comments {
+		if strings.HasPrefix(c, "#cudaprof:capture:") {
+			continue
+		}
+		userComments = append(userComments, c)
+	}
+	fullCap.Profile.Comments = userComments
+
+	outDir := t.TempDir()
+	enrichedPath := filepath.Join(outDir, "enriched.pprof")
+	f, err := os.Create(enrichedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := obs_cudaprof.WriteLimits(f, fullCap, obs_cudaprof.Limits{}); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Slice with -process 4200 and verify provenance, sidecars, metadata, and advise -target gb300.
+	slicedPath := filepath.Join(outDir, "sliced.pprof")
+	if err := runSliceCommand([]string{"-window", "nvtx:decode", "-process", "4200", "-o", slicedPath, enrichedPath}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("runSliceCommand: %v", err)
+	}
+	slicedCap, err := readCapturePath(slicedPath)
+	if err != nil {
+		t.Fatalf("readCapturePath(sliced): %v", err)
+	}
+	if !bytes.Equal(slicedCap.Files["capture-provenance.json"], wantProv) {
+		t.Errorf("capture-provenance.json = %q, want %q", slicedCap.Files["capture-provenance.json"], wantProv)
+	}
+	if !bytes.Equal(slicedCap.Files["capture-manifest.json"], wantManifest) {
+		t.Errorf("capture-manifest.json = %q, want %q", slicedCap.Files["capture-manifest.json"], wantManifest)
+	}
+	if !bytes.Equal(slicedCap.Files["nvml-telemetry.json"], wantNVML) {
+		t.Errorf("nvml-telemetry.json = %q, want %q", slicedCap.Files["nvml-telemetry.json"], wantNVML)
+	}
+	if !bytes.Equal(slicedCap.Metadata, wantMeta) {
+		t.Errorf("Metadata = %q, want %q", slicedCap.Metadata, wantMeta)
+	}
+
+	report, err := advise.Analyze(slicedCap)
+	if err != nil {
+		t.Fatalf("advise.Analyze(sliced): %v", err)
+	}
+	if err := report.ProjectTo(slicedCap, "gb300"); err != nil {
+		t.Fatalf("ProjectTo(gb300) on sliced capture: %v", err)
+	}
+	if report.Target == nil {
+		t.Fatal("ProjectTo(gb300) left report.Target nil")
+	}
+	if report.Target.Product != "GB300" || report.Target.SourceProduct != "H200" {
+		t.Errorf("ProjectTo(gb300) target=%q source=%q, want GB300 / H200", report.Target.Product, report.Target.SourceProduct)
+	}
+	if report.Target.SourceGBps <= 0 || report.Target.TargetGBps <= 0 {
+		t.Errorf("ProjectTo(gb300) bandwidths source=%v target=%v, want >0", report.Target.SourceGBps, report.Target.TargetGBps)
+	}
+
+	// Verify fallback when capture-provenance.json is absent from input Files
+	// but device provenance is present in capture-status.json capability.
+	delete(fullCap.Files, "capture-provenance.json")
+	fullCap.Metadata = nil
+	if statusRaw, ok := fullCap.Files["capture-status.json"]; ok {
+		var env map[string]map[string]any
+		if err := json.Unmarshal(statusRaw, &env); err == nil && env["status"] != nil {
+			env["status"]["capability"] = json.RawMessage(wantProv)
+			if updated, err := json.Marshal(env); err == nil {
+				fullCap.Files["capture-status.json"] = updated
+			}
+		}
+	}
+	noProvPath := filepath.Join(outDir, "no-prov.pprof")
+	f2, err := os.Create(noProvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := obs_cudaprof.WriteLimits(f2, fullCap, obs_cudaprof.Limits{}); err != nil {
+		f2.Close()
+		t.Fatal(err)
+	}
+	if err := f2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fallbackSliced := filepath.Join(outDir, "fallback-sliced.pprof")
+	if err := runSliceCommand([]string{"-window", "nvtx:decode", "-process", "4200", "-o", fallbackSliced, noProvPath}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("runSliceCommand(fallback): %v", err)
+	}
+	fallbackCap, err := readCapturePath(fallbackSliced)
+	if err != nil {
+		t.Fatalf("readCapturePath(fallback): %v", err)
+	}
+	if len(fallbackCap.Files["capture-provenance.json"]) == 0 {
+		t.Fatal("expected capture-provenance.json synthesized from capability when absent")
+	}
+	fallbackReport, err := advise.Analyze(fallbackCap)
+	if err != nil {
+		t.Fatalf("advise.Analyze(fallback): %v", err)
+	}
+	if err := fallbackReport.ProjectTo(fallbackCap, "gb300"); err != nil {
+		t.Fatalf("ProjectTo(gb300) on fallback sliced capture: %v", err)
+	}
+}
+
+func TestSliceGraphTraceOnlyCapture(t *testing.T) {
+	dir := t.TempDir()
+	const sessionHex = "abcdef0123456789abcdef0123456789"
+	var sid [16]byte
+	raw, _ := hex.DecodeString(sessionHex)
+	copy(sid[:], raw)
+
+	gdir := filepath.Join(dir, "process-5100-1")
+	if err := os.MkdirAll(gdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.Create(filepath.Join(gdir, "capture.journal"), sid, journal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq uint64
+	add := func(kind uint16, ts uint64, payload string) {
+		seq++
+		if err := j.Append(wire.Record{
+			Kind:      kind,
+			Payload:   []byte(payload),
+			Sequence:  seq,
+			Timestamp: ts,
+			Identity:  wire.Identity{Session: sid, Process: 5100, Generation: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(wire.KindBootstrap, 100, `{"kind":"bootstrap"}`)
+	add(wire.KindCapability, 110, `{"kind":"capability","clocks_unified":true,"capture_range":"cudaProfilerApi","graph_traces":true,"graph_trace_mode":"graph","device_active_note":true}`)
+	add(wire.KindActivity, 120, `{"kind":"activity","subtype":"device_active"}`)
+	add(wire.KindActivity, 500, `{"kind":"activity","subtype":"capture_range","edge":"start","api":"cudaProfilerStart","index":1}`)
+
+	// Warmup graph_trace outside [2000, 5000).
+	add(wire.KindActivity, 600, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":600,"end":900,"device":0,"context":1,"stream":2,"correlation":10,"graph_id":7}`)
+
+	// NVTX range "decode" spanning [2000, 5000) with two graph_trace envelopes and no node kernels.
+	add(wire.KindActivity, 2000, `{"kind":"activity","subtype":"marker","valid":true,"name":"decode","start":2000,"end":2000,"marker_id":1,"marker_flags":2,"process_id":5100,"thread_id":1}`)
+	add(wire.KindAPI, 2490, `{"kind":"api","domain":"runtime","name":"cudaGraphLaunch","correlation":100,"start":2490,"end":2495,"valid":true}`)
+	add(wire.KindActivity, 2500, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":2500,"end":3000,"device":0,"context":1,"stream":2,"correlation":100,"graph_id":7}`)
+	add(wire.KindAPI, 3490, `{"kind":"api","domain":"runtime","name":"cudaGraphLaunch","correlation":101,"start":3490,"end":3495,"valid":true}`)
+	add(wire.KindActivity, 3500, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":3500,"end":4100,"device":0,"context":1,"stream":2,"correlation":101,"graph_id":7}`)
+	add(wire.KindActivity, 5000, `{"kind":"activity","subtype":"marker","valid":true,"name":"decode","start":5000,"end":5000,"marker_id":1,"marker_flags":4,"process_id":5100,"thread_id":1}`)
+
+	// Cooldown graph_trace after 5000.
+	add(wire.KindActivity, 6000, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":6000,"end":6400,"device":0,"context":1,"stream":2,"correlation":200,"graph_id":7}`)
+	add(wire.KindActivity, 6500, `{"kind":"activity","subtype":"capture_range","edge":"stop","api":"cudaProfilerStop","index":1}`)
+	add(wire.KindFinalized, 7000, `{"state":"collected","trigger":"exit","activity":4}`)
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hs, _ := json.Marshal(captureHandshake{
+		Protocol:       captureProtocolVersion,
+		Session:        sessionHex,
+		Process:        5100,
+		Generation:     1,
+		TransportReady: true,
+	})
+	if err := os.WriteFile(filepath.Join(gdir, "handshake.json"), hs, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := captureResult{
+		Protocol:   captureProtocolVersion,
+		Session:    sessionHex,
+		State:      captureStateFinalized,
+		TargetPID:  5100,
+		ScratchDir: dir,
+	}
+	res = observeCaptureSession(res, dir, sessionHex, observeOptions{injectionRequested: true})
+	if !res.CaptureSuccess || res.Outcome != captureOutcomeCollected || res.RunCompleteness != runComplete {
+		t.Fatalf("graph_trace-only fixture not collected/complete: success=%v outcome=%q completeness=%q err=%q", res.CaptureSuccess, res.Outcome, res.RunCompleteness, res.CaptureError)
+	}
+	if res.ActivityRecords != 4 {
+		t.Fatalf("graph_trace-only ActivityRecords = %d, want 4", res.ActivityRecords)
+	}
+
+	outDir := t.TempDir()
+	fullPath := filepath.Join(outDir, "graph-only.pprof")
+	if _, err := writeCapture(fullPath, res, captureArtifactBudget{}); err != nil {
+		t.Fatal(err)
+	}
+	fullCap, err := readCapturePath(fullPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProv := []byte(`{"device":"NVIDIA GB10","compute_capability":"12.1","arch":"sm_121a"}`)
+	fullCap.Files["capture-provenance.json"] = wantProv
+	var userComments []string
+	for _, c := range fullCap.Profile.Comments {
+		if strings.HasPrefix(c, "#cudaprof:capture:") {
+			continue
+		}
+		userComments = append(userComments, c)
+	}
+	fullCap.Profile.Comments = userComments
+	enrichedPath := filepath.Join(outDir, "graph-only-prov.pprof")
+	f, err := os.Create(enrichedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := obs_cudaprof.WriteLimits(f, fullCap, obs_cudaprof.Limits{}); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		window string
+	}{
+		{name: "nvtx", window: "nvtx:decode"},
+		{name: "explicit", window: "2000..5000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			slicedPath := filepath.Join(outDir, "sliced-"+tc.name+".pprof")
+			var stdout bytes.Buffer
+			if err := runSliceCommand([]string{"-window", tc.window, "-o", slicedPath, enrichedPath}, &stdout); err != nil {
+				t.Fatalf("runSliceCommand(%s): %v", tc.window, err)
+			}
+			slicedCap, err := readCapturePath(slicedPath)
+			if err != nil {
+				t.Fatalf("readCapturePath(sliced): %v", err)
+			}
+			if !bytes.Equal(slicedCap.Files["capture-provenance.json"], wantProv) {
+				t.Errorf("capture-provenance.json = %q, want %q", slicedCap.Files["capture-provenance.json"], wantProv)
+			}
+			status, records, err := decodeSliceInput(slicedCap, 0, 0)
+			if err != nil {
+				t.Fatalf("decodeSliceInput(sliced): %v", err)
+			}
+			if status.ActivityRecords != 2 {
+				t.Errorf("sliced status.ActivityRecords = %d, want 2", status.ActivityRecords)
+			}
+			if status.Outcome != captureOutcomeCollected || !status.CaptureSuccess {
+				t.Errorf("sliced status outcome=%q success=%v, want collected/true", status.Outcome, status.CaptureSuccess)
+			}
+			if len(records.Activities) != 0 {
+				t.Errorf("sliced records.Activities = %d, want 0 (graph_trace-only)", len(records.Activities))
+			}
+			if len(records.Graphs) != 2 {
+				t.Fatalf("sliced records.Graphs = %d, want 2", len(records.Graphs))
+			}
+			if records.Graphs[0].Start != 2500 || records.Graphs[0].End != 3000 || records.Graphs[0].GraphID != 7 {
+				t.Errorf("sliced graph[0] = %+v, want start=2500 end=3000 graph_id=7", records.Graphs[0])
+			}
+			if records.Graphs[1].Start != 3500 || records.Graphs[1].End != 4100 || records.Graphs[1].GraphID != 7 {
+				t.Errorf("sliced graph[1] = %+v, want start=3500 end=4100 graph_id=7", records.Graphs[1])
+			}
+		})
 	}
 }

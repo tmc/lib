@@ -52,13 +52,13 @@ func isGzip(data []byte) bool {
 	return len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b
 }
 
-// Journal returns the raw journal bytes of the named member, decompressing a
-// member that was stored compressed. Readers should use it rather than
-// indexing Files by name, so captures written in either form open.
-func (c *Capture) Journal(name string) ([]byte, error) {
-	data, ok := c.Files[name]
-	if !ok {
-		return nil, fmt.Errorf("cudacapture: no capture journal %q", name)
+// ReadJournalLimit decodes raw journal bytes from data, decompressing when
+// named as compressed or carrying the gzip magic number, and enforces maxBytes
+// as the decompressed byte cap. A non-positive maxBytes uses
+// MaxCaptureInputBytes.
+func ReadJournalLimit(name string, data []byte, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = MaxCaptureInputBytes
 	}
 	// A member is compressed if its name says so or its bytes say so. The two
 	// tests catch different faults: the name alone misses gzip bytes stored
@@ -66,6 +66,9 @@ func (c *Capture) Journal(name string) ([]byte, error) {
 	// content is not gzip, which is corruption rather than a plain journal.
 	named := strings.HasSuffix(name, JournalGzipSuffix)
 	if !named && !isGzip(data) {
+		if int64(len(data)) > maxBytes {
+			return nil, fmt.Errorf("cudacapture: journal %q exceeds %d bytes decompressed", name, maxBytes)
+		}
 		return data, nil
 	}
 	if named && !isGzip(data) {
@@ -77,15 +80,39 @@ func (c *Capture) Journal(name string) ([]byte, error) {
 	}
 	defer zr.Close()
 	// The decompressed size is not bounded by the embedded size, so cap it at
-	// the same bound the package applies to any single decoded input.
-	out, err := io.ReadAll(io.LimitReader(zr, MaxCaptureInputBytes+1))
+	// maxBytes.
+	out, err := io.ReadAll(io.LimitReader(zr, maxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("cudacapture: read %s: %w", name, err)
 	}
-	if int64(len(out)) > MaxCaptureInputBytes {
-		return nil, fmt.Errorf("cudacapture: journal %q exceeds %d bytes decompressed", name, int64(MaxCaptureInputBytes))
+	if int64(len(out)) > maxBytes {
+		return nil, fmt.Errorf("cudacapture: journal %q exceeds %d bytes decompressed", name, maxBytes)
 	}
 	return out, nil
+}
+
+// ReadJournal decodes raw journal bytes from data using MaxCaptureInputBytes
+// as the decompressed byte cap.
+func ReadJournal(name string, data []byte) ([]byte, error) {
+	return ReadJournalLimit(name, data, MaxCaptureInputBytes)
+}
+
+// JournalLimit returns the raw journal bytes of the named member,
+// decompressing a member that was stored compressed and enforcing maxBytes as
+// the decompressed byte cap. A non-positive maxBytes uses MaxCaptureInputBytes.
+func (c *Capture) JournalLimit(name string, maxBytes int64) ([]byte, error) {
+	data, ok := c.Files[name]
+	if !ok {
+		return nil, fmt.Errorf("cudacapture: no capture journal %q", name)
+	}
+	return ReadJournalLimit(name, data, maxBytes)
+}
+
+// Journal returns the raw journal bytes of the named member, decompressing a
+// member that was stored compressed. Readers should use it rather than
+// indexing Files by name, so captures written in either form open.
+func (c *Capture) Journal(name string) ([]byte, error) {
+	return c.JournalLimit(name, MaxCaptureInputBytes)
 }
 
 // CompressJournal returns the gzip-compressed contents of r. It stops as soon

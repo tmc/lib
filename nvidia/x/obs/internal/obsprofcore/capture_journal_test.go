@@ -101,6 +101,46 @@ func TestJournalDecompressesGzipUnderPlainName(t *testing.T) {
 	}
 }
 
+func TestReadJournalLimit(t *testing.T) {
+	if MaxCaptureInputBytes < 2<<30 {
+		t.Fatalf("MaxCaptureInputBytes = %d, want >= 2 GiB", MaxCaptureInputBytes)
+	}
+	raw := bytes.Repeat([]byte("a"), 1024)
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadJournalLimit("capture.journal.gz", gz.Bytes(), 512); err == nil {
+		t.Fatal("ReadJournalLimit(512) succeeded for 1024-byte journal, want error")
+	}
+	got, err := ReadJournalLimit("capture.journal.gz", gz.Bytes(), 1024)
+	if err != nil {
+		t.Fatalf("ReadJournalLimit(1024): %v", err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("ReadJournalLimit(1024) len=%d, want %d", len(got), len(raw))
+	}
+	// Verify a >512 MiB custom limit is accepted without hitting any old 512 MiB cap.
+	got, err = ReadJournalLimit("capture.journal.gz", gz.Bytes(), 1<<30)
+	if err != nil {
+		t.Fatalf("ReadJournalLimit(1 GiB): %v", err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("ReadJournalLimit(1 GiB) len=%d, want %d", len(got), len(raw))
+	}
+	c := &Capture{Files: map[string][]byte{"capture.journal.gz": gz.Bytes()}}
+	if _, err := c.JournalLimit("capture.journal.gz", 512); err == nil {
+		t.Fatal("Capture.JournalLimit(512) succeeded for 1024-byte journal, want error")
+	}
+	if got, err := c.JournalLimit("capture.journal.gz", 1<<30); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("Capture.JournalLimit(1 GiB): err=%v len=%d", err, len(got))
+	}
+}
+
 // countingReader records how much of the stream was consumed.
 type countingReader struct {
 	io.Reader

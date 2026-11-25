@@ -190,7 +190,13 @@ func TestNativeSwitchRulesMatchAgent(t *testing.T) {
 			continue
 		}
 		t.Run(k.Name, func(t *testing.T) {
-			c := capability(k.Name + "=" + v)
+			extra := []string{k.Name + "=" + v}
+			if k.Name == "CUDAPROF_CAPTURE_RANGE" {
+				// Capture-range gating defaults dormant mode ON unless CUDAPROF_DORMANT=0;
+				// pass CUDAPROF_DORMANT=0 here to isolate the capture_range switch.
+				extra = append(extra, "CUDAPROF_DORMANT=0")
+			}
+			c := capability(extra...)
 			asked := nativeKnobReceipt(nil, pinNativeBudgets(pinNativeSwitches([]string{k.Name + "=" + v}, map[string]string{k.Name: v}), nil, nil), nil)
 			if bad := checkNativeKnobs(asked, c); len(bad) != 0 {
 				t.Errorf("exported and taken: mismatches %q", bad)

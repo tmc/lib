@@ -460,7 +460,10 @@ type captureOptions struct {
 	// Dormant arms the agent in dormant mode (CUDAPROF_DORMANT=1) when
 	// CaptureRange is cudaProfilerApi*, keeping high-rate driver/runtime API
 	// callbacks and activity kinds disabled until a capture range opens.
-	Dormant  bool
+	// When CaptureRange is cudaProfilerApi* and --dormant was not explicitly
+	// passed, dormant mode defaults ON.
+	Dormant    bool
+	dormantSet bool
 	Finalize string
 	// FinalizeRequest arms the controller-owned finalize: the path whose
 	// appearance, or a SIGUSR1 to the controller, finalizes every process
@@ -1227,6 +1230,7 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.Dormant = v
+			o.dormantSet = true
 		case "--graph-trace", "-graph-trace":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1927,6 +1931,20 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 // to ignore the variable simply writes no modules. Arguments, memsets,
 // unified memory and memory policy are opt-in and exported either way, so a
 // value the caller's environment carries cannot turn them on.
+// dormantActive reports whether dormant mode should be armed for o.
+// When capture-range gating is active and the caller did not explicitly pass
+// --dormant=false, dormant mode defaults ON to avoid paying hot launch
+// callback overhead while the capture range is closed.
+func (o captureOptions) dormantActive() bool {
+	if o.dormantSet {
+		return o.Dormant
+	}
+	if o.Dormant {
+		return true
+	}
+	return o.CaptureRange == captureRangeProfilerAPI || o.CaptureRange == captureRangeProfilerAPIGlobal
+}
+
 func captureSwitchPins(o captureOptions) map[string]string {
 	return map[string]string{
 		"CUDAPROF_ANNOTATE_GRAPHS": onOff(resolveAnnotateGraphs(o).Active),
@@ -1934,7 +1952,7 @@ func captureSwitchPins(o captureOptions) map[string]string {
 		"CUDAPROF_SIGTERM_RECHAIN": "1",
 		"CUDAPROF_ARGS":            onOff(o.Args),
 		"CUDAPROF_DIAG_TIMING":     onOff(o.DiagTiming),
-		"CUDAPROF_DORMANT":         onOff(o.Dormant),
+		"CUDAPROF_DORMANT":         onOff(o.dormantActive()),
 		"CUDAPROF_API_CALLBACKS":   apiCallbacksMode(o.APICallbacks),
 		"CUDAPROF_MEMSETS":         onOff(o.Memsets),
 		"CUDAPROF_UNIFIED_MEMORY":  onOff(o.UnifiedMemory),
@@ -1958,7 +1976,7 @@ func captureKnobSources(o captureOptions) map[string]string {
 	s := flagSources(captureBudgetFlags(o))
 	set := map[string]bool{
 		"CUDAPROF_CAPTURE_RANGE":    o.CaptureRange != "",
-		"CUDAPROF_DORMANT":          o.Dormant,
+		"CUDAPROF_DORMANT":          o.dormantSet || o.Dormant,
 		"CUDAPROF_FINALIZE":         o.Finalize != "",
 		"CUDAPROF_FINALIZE_REQUEST": o.finalizeArmed(),
 		"CUDAPROF_GRAPH_TRACE":      o.GraphTrace != "",

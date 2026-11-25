@@ -396,7 +396,7 @@ func TestReadLimitsAreExplicit(t *testing.T) {
 	if limits.FileBytes != 1<<20 || limits.TotalBytes != 512<<20 || limits.InputBytes != 0 {
 		t.Fatalf("limits = %+v", limits)
 	}
-	if _, limits, err := parseReadLimits([]string{"--capture-total-bytes=1073741824"}); err != nil || limits.InputBytes != 1<<30 {
+	if _, limits, err := parseReadLimits([]string{"--capture-total-bytes=4294967296"}); err != nil || limits.InputBytes != 4<<30 {
 		t.Fatalf("input bytes = %+v err=%v", limits, err)
 	}
 	for _, bad := range []string{"--capture-file-bytes=0", "--capture-total-bytes=-3", "--capture-file-bytes=x"} {
@@ -518,7 +518,7 @@ func TestStoredLimitsRoundTrip(t *testing.T) {
 // them is used as set and refused with the value that would decode it.
 func TestCompareUsesStoredLimits(t *testing.T) {
 	status := phaseStatus(1000, 2000)
-	status["limits"] = map[string]any{"max_records": 1 << 22, "journal_bytes": 1 << 30}
+	status["limits"] = map[string]any{"max_records": 1 << 22, "journal_bytes": 4 << 30}
 	cap := compareCapture([]rec{
 		{subtype: "kernel", name: "a", start: 1100, end: 1200},
 		{subtype: "kernel", name: "b", start: 1300, end: 1400},
@@ -528,8 +528,8 @@ func TestCompareUsesStoredLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if records, bytes := decodeLimits(cap, opts.maxRecords, opts.journalBytes); records != 1<<22 || bytes != 1<<30 {
-		t.Errorf("compare decodes under %d records, %d bytes; want the stored %d, %d", records, bytes, 1<<22, 1<<30)
+	if records, bytes := decodeLimits(cap, opts.maxRecords, opts.journalBytes); records != 1<<22 || bytes != 4<<30 {
+		t.Errorf("compare decodes under %d records, %d bytes; want the stored %d, %d", records, bytes, 1<<22, 4<<30)
 	}
 	if _, err := measureCompareSide(cap, nil, nil, opts); err != nil {
 		t.Fatalf("compare under stored limits: %v", err)

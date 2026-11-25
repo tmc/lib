@@ -289,6 +289,7 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 	})
 	referencedModules := make(map[uint32]bool)
 	hasKernelWithModule := false
+	var keptCapability []byte
 
 	budget := captureArtifactBudget{FileBytes: opts.limits.FileBytes, TotalBytes: opts.limits.TotalBytes}.effective()
 
@@ -321,12 +322,12 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 		}
 		stats.KeptJournals++
 		stats.KeptRecords += res.keptFrames
-		stats.KeptActivities += len(res.activities)
+		stats.KeptActivities += res.keptActivities
 		keptPIDs[jPID] = true
 		keptGenerations[[2]uint64{jPID, jGen}] = struct {
 			records  uint64
 			activity uint64
-		}{records: uint64(res.keptFrames), activity: uint64(len(res.activities))}
+		}{records: uint64(res.keptFrames), activity: uint64(res.keptActivities)}
 
 		keptActivities = append(keptActivities, res.activities...)
 		keptAPIs = append(keptAPIs, res.apis...)
@@ -337,6 +338,9 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 		for mid := range res.moduleIDs {
 			referencedModules[mid] = true
 			hasKernelWithModule = true
+		}
+		if len(keptCapability) == 0 && len(res.capability) > 0 {
+			keptCapability = res.capability
 		}
 
 		compressed, err := obs_cudaprof.CompressJournal(bytes.NewReader(res.encoded), budget.FileBytes)
@@ -374,6 +378,10 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 		if name == "capture-status.json" || obs_cudaprof.IsJournalName(name) {
 			continue
 		}
+		if name == "capture-provenance.json" {
+			newFiles[name] = data
+			continue
+		}
 		if strings.HasSuffix(name, ".cubin") {
 			if !keptCubins[name] {
 				continue
@@ -389,12 +397,20 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 		}
 		newFiles[name] = data
 	}
+	if _, ok := newFiles["capture-provenance.json"]; !ok {
+		switch {
+		case len(status.Capability) > 0:
+			newFiles["capture-provenance.json"] = status.Capability
+		case len(keptCapability) > 0:
+			newFiles["capture-provenance.json"] = keptCapability
+		}
+	}
 
 	// Update capture-status.json to reflect the sliced capture accurately.
 	slicedStatus := status
 	slicedStatus.Activities = keptActivities
 	slicedStatus.APIRecords = keptAPIs
-	slicedStatus.ActivityRecords = uint64(len(keptActivities))
+	slicedStatus.ActivityRecords = uint64(stats.KeptActivities)
 	slicedStatus.ActivityNanos = keptDuration
 	slicedStatus.CopyBytes = keptCopyBytes
 	slicedStatus.ExternalRecords = keptExternal
@@ -482,9 +498,27 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 
 	// Rebuild pprof profile from kept activities.
 	p, _ := obs_cudaprof.BuildActivityProfileIndex(slicedStatus.Session, uint64(slicedStatus.TargetPID), keptActivities, keptAPIs)
+	if cap.Profile != nil {
+		for _, comment := range cap.Profile.Comments {
+			if strings.HasPrefix(comment, "#cudaprof:capture:") ||
+				strings.HasPrefix(comment, "No source, PTX, CUBIN, or SASS code artifacts were captured;") ||
+				strings.HasPrefix(comment, "Embedded code artifacts:") {
+				continue
+			}
+			p.Comments = append(p.Comments, comment)
+		}
+	}
+	sysInfo := cap.SystemInfo
+	if sysInfo == nil {
+		sysInfo = status.SystemInfo
+	}
 	outCap := &obs_cudaprof.Capture{
 		Profile:         p,
-		SystemInfo:      cap.SystemInfo,
+		SystemInfo:      sysInfo,
+		Identity:        cap.Identity,
+		Metadata:        cap.Metadata,
+		Descriptors:     cap.Descriptors,
+		Observations:    cap.Observations,
 		Modules:         keptModules,
 		Code:            cap.Code,
 		CodeUnavailable: cap.CodeUnavailable,
@@ -603,6 +637,7 @@ type filteredJournal struct {
 	generation      uint64
 	skippedByPID    bool
 	keptFrames      int
+	keptActivities  int
 	totalActivities int
 	activities      []captureActivity
 	apis            []captureAPI
@@ -611,6 +646,7 @@ type filteredJournal struct {
 	external        uint64
 	hostSamples     uint64
 	moduleIDs       map[uint32]bool
+	capability      []byte
 }
 
 func filterJournalRecords(raw []byte, journalBytes, maxRecords int64, sel obs_cudaprof.WindowSelection, pids map[uint64]bool, fallbackPID uint64) (filteredJournal, error) {
@@ -660,7 +696,12 @@ func filterJournalRecords(raw []byte, journalBytes, maxRecords int64, sel obs_cu
 
 	for i, rec := range all {
 		switch rec.Kind {
-		case wire.KindBootstrap, wire.KindCapability, wire.KindModule, wire.KindWindow, wire.KindFinalized, wire.KindFailure:
+		case wire.KindCapability:
+			keepIdx[i] = true
+			if len(out.capability) == 0 && len(rec.Payload) > 0 {
+				out.capability = rec.Payload
+			}
+		case wire.KindBootstrap, wire.KindModule, wire.KindWindow, wire.KindFinalized, wire.KindFailure:
 			keepIdx[i] = true
 		case wire.KindActivity:
 			var p captureRecordPayload
@@ -670,6 +711,11 @@ func filterJournalRecords(raw []byte, journalBytes, maxRecords int64, sel obs_cu
 			switch p.Subtype {
 			case "device_active":
 				keepIdx[i] = true
+			case "capture_range":
+				ts := int64(rec.Timestamp)
+				if ts >= winMin && ts <= winMax {
+					keepIdx[i] = true
+				}
 			case "marker":
 				ts := int64(p.Start)
 				if ts == 0 {
@@ -680,6 +726,27 @@ func filterJournalRecords(raw []byte, journalBytes, maxRecords int64, sel obs_cu
 				}
 			case "external_correlation":
 				// Evaluated in pass 2 using keptCorr.
+			case "overhead", "sync", "unified_memory":
+				out.totalActivities++
+				if overlapsSelection(sel, int64(p.Start), int64(p.End)) {
+					keepIdx[i] = true
+					out.keptActivities++
+					if p.Correlation != 0 {
+						keptCorr[p.Correlation] = true
+					}
+					out.activities = append(out.activities, payloadToActivity(p, out.process))
+				}
+			case "graph_trace":
+				out.totalActivities++
+				if !overlapsSelection(sel, int64(p.Start), int64(p.End)) {
+					continue
+				}
+				keepIdx[i] = true
+				if p.Correlation != 0 {
+					keptCorr[p.Correlation] = true
+				}
+				out.keptActivities++
+				out.activities = append(out.activities, payloadToActivity(p, out.process))
 			default:
 				out.totalActivities++
 				if !overlapsSelection(sel, int64(p.Start), int64(p.End)) {
@@ -696,6 +763,7 @@ func filterJournalRecords(raw []byte, journalBytes, maxRecords int64, sel obs_cu
 					out.moduleIDs[p.ModuleID] = true
 				}
 				act := payloadToActivity(p, out.process)
+				out.keptActivities++
 				out.activities = append(out.activities, act)
 				if act.Valid && act.End >= act.Start {
 					out.duration += act.End - act.Start
@@ -761,7 +829,7 @@ func filterJournalRecords(raw []byte, journalBytes, maxRecords int64, sel obs_cu
 		rec.Sequence = seq
 		rec.Dropped = 0
 		if rec.Kind == wire.KindFinalized {
-			rec.Payload = rewriteFinalizedPayload(rec.Payload, uint64(len(out.activities)))
+			rec.Payload = rewriteFinalizedPayload(rec.Payload, uint64(out.keptActivities))
 		}
 		b, err := rec.MarshalBinary(limits)
 		if err != nil {

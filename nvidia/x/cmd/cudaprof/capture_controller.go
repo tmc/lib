@@ -1658,18 +1658,26 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				state.deviceActive = true
 				continue
 			}
-			// CUPTI overhead, the graph replay envelope and synchronization
-			// windows are carried like markers are: they reach the consumer
-			// intact, and they are counted as neither activity nor valid
-			// activity, because those two are counts of device work and none
-			// of these three is device work. An overhead interval is CUPTI's
-			// own cost, a sync window is the host waiting, and a graph trace
-			// spans the kernel records of the nodes it replayed -- counting
-			// that one would charge the same device time twice.
+			// CUPTI overhead, unified memory and synchronization windows are
+			// carried like markers are: they reach the consumer intact, and
+			// they are counted as neither activity nor valid activity, because
+			// those two are counts of device work and none of these three is
+			// device work.
+			//
+			// A graph_trace record IS device work: in --graph-trace=graph mode
+			// CUPTI suppresses per-node kernel records and emits one replay
+			// envelope per graph launch instead. Counting graph_trace in
+			// activity ensures graph-only captures publish non-zero
+			// activity_records and finalize as collected rather than
+			// injection-failed, while still excluding its span from
+			// metrics.duration so mixed captures do not charge replay time twice.
 			if payload.Subtype == "unified_memory" || payload.Subtype == "overhead" || payload.Subtype == "graph_trace" || payload.Subtype == "sync" {
 				valid := payload.Valid && payload.Start != 0 && payload.End >= payload.Start && payload.End-payload.Start <= math.MaxInt64
-				if payload.Subtype == "graph_trace" && valid {
-					validGraphTrace++
+				if payload.Subtype == "graph_trace" {
+					activity++
+					if valid {
+						validGraphTrace++
+					}
 				}
 				activities = append(activities, captureActivity{
 					Subtype:      payload.Subtype,
