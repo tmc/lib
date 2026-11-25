@@ -493,7 +493,15 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 	for _, f := range rep.PTXAS.Functions() {
 		key := entryKey(f.Name)
 		if g := frames[key]; g != nil {
-			t.Errorf("%s and %s: two functions with one name key %s", g.Name, f.Name, key)
+			if f.Entry || g.Entry || g.Name != f.Name {
+				t.Errorf("%s and %s: two functions with one name key %s", g.Name, f.Name, key)
+			}
+			// ptxas -v prints a shared __noinline__ device helper once per
+			// calling entry point; keep the worst frame/spill counts.
+			if f.StackFrame > g.StackFrame || f.SpillStores > g.SpillStores || f.SpillLoads > g.SpillLoads {
+				frames[key] = f
+			}
+			continue
 		}
 		frames[key] = f
 		b := BudgetOf(f)

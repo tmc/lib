@@ -181,20 +181,17 @@ func exMegakernelSource() (string, error) {
 }
 
 // exMegakernelExceptions are the serve megakernel's frames.
-// __launch_bounds__(256, 1) (megakernel_decode_source.go:847, since
-// 7d72f1567; it was (256, 3), an 80-register cap that spilled live values
-// across the 16 inlined row-count instantiations) leaves ptxas 254, 177
-// and 178 registers on sm_90a, sm_100a and sm_121a, and it spills nothing.
-// The frame is the sincosf of the RoPE store, whose Payne-Hanek slow path
-// reads its reduction words back at a run-time index: 32 bytes on sm_100a
-// and sm_121a, 40 on sm_90a. Recorded with nvcc 13.5.
+// __launch_bounds__(256, 1) for ServePersistentDecodeMegakernel and
+// __launch_bounds__(512, 1) for ServePersistentDecodeMegakernelM8 spill
+// nothing. The 32-byte frame on sm_90a, sm_100a and sm_121a is the sincosf
+// of the RoPE store, whose Payne-Hanek slow path reads its reduction words
+// back at a run-time index. Recorded with nvcc 13.5.
 func exMegakernelExceptions() map[string]exception {
 	why := "runtime-indexed local array: sincosf's Payne-Hanek reduction in the RoPE store, read back at a " +
-		"run-time index; no spills under __launch_bounds__(256, 1); known, not fixed in this lane"
-	const fn = "ServePersistentDecodeMegakernel"
-	return mergeExceptions(
-		exceptionsOn([]string{sm90a}, exception{frame: 40, why: why}, fn),
-		exceptionsOn([]string{sm100a, sm121a}, exception{frame: 32, why: why}, fn),
+		"run-time index; no spills under __launch_bounds__; known, not fixed in this lane"
+	return exceptionsOn(allArchs, exception{frame: 32, why: why},
+		"ServePersistentDecodeMegakernel",
+		"ServePersistentDecodeMegakernelM8",
 	)
 }
 
@@ -278,12 +275,29 @@ func exServeUnit(name string, defines ...string) unit {
 	for _, d := range defines {
 		flags = append(flags, "-D"+d)
 	}
+	const why = "head_dim=128 tiled prefill attention register pressure with zero-copy prefix block table; known, not fixed in this lane"
+	var ex map[string]exception
+	switch name {
+	case "ex-llama-infer/serve":
+		ex = mergeExceptions(
+			exceptionsOn([]string{sm90a}, exception{frame: 8, stores: 8, loads: 8, why: why}, "ServePrefillAttention128"),
+			exceptionsOn([]string{sm100a}, exception{frame: 24, stores: 20, loads: 20, why: why}, "ServePrefillAttention128"),
+		)
+	case "ex-llama-infer/serve-iket":
+		ex = mergeExceptions(
+			exceptionsOn([]string{sm90a}, exception{frame: 8, stores: 4, loads: 4, why: why}, "ServePrefillAttention128"),
+			exceptionsOn([]string{sm100a}, exception{frame: 8, stores: 8, loads: 8, why: why}, "ServePrefillAttention128"),
+		)
+	case "ex-llama-infer/serve-pdl":
+		ex = exceptionsOn([]string{sm90a}, exception{frame: 8, stores: 8, loads: 8, why: why}, "ServePrefillAttention128")
+	}
 	return unit{
-		name:    name,
-		archs:   allArchs,
-		flags:   flags,
-		source:  readFile(exLlama + "/serve.cu"),
-		kernels: exServeKernels(),
+		name:       name,
+		archs:      allArchs,
+		flags:      flags,
+		source:     readFile(exLlama + "/serve.cu"),
+		kernels:    exServeKernels(),
+		exceptions: ex,
 	}
 }
 
@@ -350,6 +364,10 @@ func exampleSmallUnits() []unit {
 				{entry: "ServeNVFP4DecodeAttention8_128", block: 128, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4DecodeAttention")},
 				{entry: "ServeNVFP4PrefillAttention64", block: 128, launcher: exLlamaLaunch("serve_nvfp4_kv_cuda.go", "(*serveStep).launchNVFP4PrefillAttention")},
 			},
+			exceptions: exceptionsOn([]string{sm121a}, exception{
+				frame: 16, stores: 12, loads: 12,
+				why: "per-head softmax shift register pressure in 8-head head_dim=128 NVFP4 decode attention; known, not fixed in this lane",
+			}, "ServeNVFP4DecodeAttention8_128"),
 		},
 		{
 			// newServeMegakernel, megakernel_decode_cuda.go:74, behind
@@ -366,6 +384,7 @@ func exampleSmallUnits() []unit {
 			source:      exMegakernelSource,
 			kernels: []kernel{
 				{entry: "ServePersistentDecodeMegakernel", block: exLlamaPackage.int("serveMegaThreads"), launcher: exLlamaLaunch("megakernel_decode_cuda.go", "(*serveMegakernel).ops")},
+				{entry: "ServePersistentDecodeMegakernelM8", block: exLlamaPackage.int("serveMegaThreadsM8"), launcher: exLlamaLaunch("megakernel_decode_cuda.go", "(*serveMegakernel).ops")},
 			},
 			exceptions: exMegakernelExceptions(),
 		},
@@ -500,7 +519,7 @@ var exampleSmallSites = map[string]site{
 	exLlama + "/cudagraph_cuda.go":                       {n: 2, units: []string{"ex-llama-infer/decode-graph-pos"}},
 	exLlama + "/forward.cu":                              {n: 10, units: []string{"ex-llama-infer/forward"}},
 	exLlama + "/fp8_kv.go":                               {n: 2, units: []string{"ex-llama-infer/fp8-kv"}},
-	exLlama + "/megakernel_decode_source.go":             {n: 1, units: []string{"ex-llama-infer/serve-megakernel"}},
+	exLlama + "/megakernel_decode_source.go":             {n: 2, units: []string{"ex-llama-infer/serve-megakernel"}},
 	exLlama + "/serve.cu":                                {n: 14, units: []string{"ex-llama-infer/serve", "ex-llama-infer/serve-iket", "ex-llama-infer/serve-iket-nosub", "ex-llama-infer/serve-pdl"}},
 	exLlama + "/serve_nvfp4_kv.cu":                       {n: 7, units: []string{"ex-llama-infer/serve-nvfp4-kv"}},
 	exLlama + "/serve_fault.go":                          {n: 1, skip: "not a kernel: the one __global__ is in the signature pattern serveFaultSource searches serve.cu for (serve_fault.go:74), not a definition"},

@@ -19476,6 +19476,33 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "ex-llama-infer/serve-megakernel",
+		"entry": "ServePersistentDecodeMegakernelM8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/megakernel_decode_cuda.go (*serveMegakernel).ops",
+		"block": 512,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-megakernel",
+		"entry": "ServePersistentDecodeMegakernelM8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/megakernel_decode_cuda.go (*serveMegakernel).ops",
+		"block": 512,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ex-llama-infer/serve-megakernel",
+		"entry": "ServePersistentDecodeMegakernelM8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/megakernel_decode_cuda.go (*serveMegakernel).ops",
+		"block": 512,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "ex-llama-infer/serve-gemm-ts",
 		"entry": "ServeGEMMTimestampTick",
 		"arch": "sm_90a",
