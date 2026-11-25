@@ -204,6 +204,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	auditElectedBulkCopies(report, disasm, modules)
 	auditSM121Codegen(report, disasm, modules, images)
 
+	auditCLC(cap, report, disasm, modules, launches, ptx)
 	if disasm != nil {
 		// No default: an occupancy figure computed for an architecture the
 		// capture does not name is another device's figure. The cliff

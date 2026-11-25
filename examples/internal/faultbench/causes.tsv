@@ -4,6 +4,8 @@ advise	capture-idle	lazy-capture,extra-sync
 advise	capture-incomplete	-
 advise	capture-lossy	-
 advise	chain-fusion	-
+advise	clc-misconfigured-grid	-
+advise	clc-wave-tail-candidate	-
 advise	code-size	-
 advise	counter-dram-rate	-
 advise	counter-grid-capacity	-

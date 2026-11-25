@@ -320,8 +320,8 @@ type Activity struct {
 	GraphNodeID uint64
 	Context     uint32
 	// RuntimeCorrelation is distinct from the driver correlation.
-	RuntimeCorrelation uint32
-	Grid, Block        [3]int
+	RuntimeCorrelation   uint32
+	Grid, Block, Cluster [3]int
 
 	// SharedMemory is a kernel's dynamic shared memory in bytes, or nil when
 	// the record does not carry it. Read only by compare.
@@ -522,6 +522,7 @@ type recordPayload struct {
 	SrcDeviceID        *uint32 `json:"src_device_id"`
 	DstDevice          *uint32 `json:"dst_device"`
 	DstDeviceID        *uint32 `json:"dst_device_id"`
+	Cluster            [3]int  `json:"cluster"`
 	GridX              uint32  `json:"grid_x"`
 	GridY              uint32  `json:"grid_y"`
 	GridZ              uint32  `json:"grid_z"`
@@ -1075,6 +1076,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 				Context:            payload.Context,
 				RuntimeCorrelation: payload.RuntimeCorrelation,
 				Grid:               [3]int{int(payload.GridX), int(payload.GridY), int(payload.GridZ)},
+				Cluster:            payload.Cluster,
 				Block:              [3]int{int(payload.BlockX), int(payload.BlockY), int(payload.BlockZ)},
 				SharedMemory:       payload.SharedMemory,
 				Registers:          payload.Registers,

@@ -60,18 +60,19 @@ func JournalEvents(cap *obsprofcore.Capture) (events []Event, graphsOpaque bool,
 			subtype = "kernel"
 		}
 		events = append(events, Event{
-			Journal:     a.Journal,
-			Device:      a.Device,
-			Subtype:     subtype,
-			Name:        a.Name,
-			Stream:      a.Stream,
-			DurationNs:  uint64(a.End - a.Start),
-			Start:       uint64(a.Start),
-			End:         uint64(a.End),
-			Correlation: a.Correlation,
-			GraphID:     a.GraphID,
+			Journal:        a.Journal,
+			Device:         a.Device,
+			Subtype:        subtype,
+			Name:           a.Name,
+			Stream:         a.Stream,
+			DurationNs:     uint64(a.End - a.Start),
+			Start:          uint64(a.Start),
+			End:            uint64(a.End),
+			Correlation:    a.Correlation,
+			GraphID:        a.GraphID,
 			Grid:           a.Grid,
 			Block:          a.Block,
+			Cluster:        a.Cluster,
 			CopyKind:       a.CopyKind,
 			Bytes:          a.Bytes,
 			SrcDevice:      a.SrcDevice,
@@ -163,6 +164,7 @@ type Event struct {
 	Buffer  string
 	Grid    [3]int
 	Block   [3]int
+	Cluster [3]int
 
 	// CopyKind is a memcpy's cupti.ActivityMemcpyKind, which says whether
 	// it crossed to a peer device; zero when the record does not say.

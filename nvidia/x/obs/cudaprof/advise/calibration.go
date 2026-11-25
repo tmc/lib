@@ -750,6 +750,8 @@ var defaultRuleExpectedGainPct = map[string]float64{
 	"ptx-mad-wide":                5.0,
 	"imad-wide":                   5.0,
 	"frame-size":                  10.0,
+	"clc-misconfigured-grid":      15.0,
+	"clc-wave-tail-candidate":     10.0,
 	"elected-bulk-copy":           10.0,
 	"kv-hicache-exposed":          15.0,
 	"iket-sm-wave-imbalance":      25.0,

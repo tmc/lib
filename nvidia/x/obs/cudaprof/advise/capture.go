@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,6 +231,7 @@ type launchRecord struct {
 	StreamID     uint32
 	BlockThreads int
 	GridBlocks   int
+	ClusterSize  int
 	Location     Location
 }
 
@@ -436,7 +438,16 @@ func parseLaunchesFromJSON(data []byte) []launchRecord {
 			continue
 		}
 
-		var bThreads, gBlocks int
+		var bThreads, gBlocks, cluster int
+		if dims, ok := m["cluster"].([]any); ok && len(dims) == 3 {
+			var shape [3]int
+			for i, v := range dims {
+				if n, ok := v.(float64); ok && n > 0 && n < float64(math.MaxInt) && n == math.Trunc(n) {
+					shape[i] = int(n)
+				}
+			}
+			cluster = clcDimensions(shape)
+		}
 		if t, ok := m["threads"].(float64); ok && t > 0 {
 			bThreads = int(t)
 		}
@@ -464,6 +475,7 @@ func parseLaunchesFromJSON(data []byte) []launchRecord {
 				Kernel:       kName,
 				BlockThreads: bThreads,
 				GridBlocks:   gBlocks,
+				ClusterSize:  cluster,
 				Location:     Location{Kernel: kName},
 			})
 		}
