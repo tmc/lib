@@ -6,6 +6,15 @@ const qwen35Dir = "examples/llama-infer/internal/qwen35"
 
 func qwen35Units() []unit {
 	dense := goConst(qwen35Dir, "KernelSourceCUDA")
+	moe := goConst(qwen35Dir, "MoEKernelSourceCUDA")
+	combined := func() (string, error) {
+		a, err := dense()
+		if err != nil {
+			return "", err
+		}
+		b, err := moe()
+		return a + b, err
+	}
 	launch := qwen35Dir + "/engine_cuda.go"
 	kernels := []kernel{
 		{entry: "qwen35_f32_to_f16_pad8", block: 256, launcher: launch},
@@ -43,6 +52,11 @@ func qwen35Units() []unit {
 	}
 	// The small BF16 projection launches use 32*batch threads, where
 	// NewEngine caps batch at eight. All other blocks are constant.
+	routed := append(append([]kernel(nil), kernels...),
+		kernel{entry: "qwen35_moe_route", block: 256, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
+		kernel{entry: "qwen35_moe_nvfp4", block: 128, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
+		kernel{entry: "qwen35_moe_combine", block: 256, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
+	)
 	var out []unit
 	for _, variant := range []struct {
 		name    string
@@ -52,6 +66,7 @@ func qwen35Units() []unit {
 	}{
 		{"dense", dense, kernels, false},
 		{"dense-bf16-state", dense, kernels, true},
+		{"moe", combined, routed, false},
 	} {
 		out = append(out, unit{
 			name:    "qwen35/" + variant.name,
@@ -77,5 +92,6 @@ func qwen35Units() []unit {
 }
 
 var qwen35Sites = map[string]site{
-	qwen35Dir + "/kernel_source.go": {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state"}},
+	qwen35Dir + "/kernel_source.go": {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe"}},
+	qwen35Dir + "/moe_source.go":    {n: 3, units: []string{"qwen35/moe"}},
 }
