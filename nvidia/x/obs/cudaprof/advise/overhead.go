@@ -112,6 +112,7 @@ type OverheadRank struct {
 	GraphTraces     uint64  `json:"graph_traces,omitempty"`
 	JournalBytes    int64   `json:"journal_bytes,omitempty"`
 	DurationNanos   int64   `json:"duration_nanos"`
+	DurationBasis   string  `json:"duration_basis,omitempty"`
 	RecordsPerSec   float64 `json:"records_per_sec"`
 
 	DroppedRecords uint64  `json:"dropped_records"`
@@ -376,6 +377,7 @@ func decodeJournalOverhead(name string, data []byte, maxRecords, maxBytes int64,
 		firstIdentity    = true
 		mixedIdentity    bool
 	)
+	var bootstrapTS, finalizedTS uint64
 
 	for {
 		r, err := dec.Next()
@@ -407,6 +409,10 @@ func decodeJournalOverhead(name string, data []byte, maxRecords, maxBytes int64,
 		}
 
 		switch r.Kind {
+		case wire.KindBootstrap:
+			if bootstrapTS == 0 {
+				bootstrapTS = r.Timestamp
+			}
 		case wire.KindCapability:
 			noCUDA.Observe(r.Kind, "", r.Payload)
 			if json.Unmarshal(r.Payload, &capRec) == nil {
@@ -475,6 +481,7 @@ func decodeJournalOverhead(name string, data []byte, maxRecords, maxBytes int64,
 		case wire.KindFinalized:
 			if json.Unmarshal(r.Payload, &finRec) == nil {
 				hasFin = true
+				finalizedTS = r.Timestamp
 			}
 		}
 	}
@@ -593,14 +600,20 @@ func decodeJournalOverhead(name string, data []byte, maxRecords, maxBytes int64,
 		rk.Flush.Source = "unmeasured"
 	}
 
-	// Duration and rate.
+	// Finalized callback and flush totals span the agent's lifetime. Use
+	// host timestamps for the same interval, since sparse GPU activity
+	// can occupy only a small fraction of capture wall time.
 	switch {
-	case maxActEnd > minActStart:
-		rk.DurationNanos = int64(maxActEnd - minActStart)
-	case maxRecTS > minRecTS:
-		rk.DurationNanos = int64(maxRecTS - minRecTS)
+	case rk.Flush.Source == "capture_range" && fallbackDurationNS > 0:
+		rk.DurationNanos, rk.DurationBasis = fallbackDurationNS, "phase_receipt"
+	case bootstrapTS > 0 && finalizedTS > bootstrapTS && finalizedTS-bootstrapTS <= math.MaxInt64:
+		rk.DurationNanos, rk.DurationBasis = int64(finalizedTS-bootstrapTS), "agent_wall"
 	case fallbackDurationNS > 0:
-		rk.DurationNanos = fallbackDurationNS
+		rk.DurationNanos, rk.DurationBasis = fallbackDurationNS, "phase_receipt"
+	case maxActEnd > minActStart && maxActEnd-minActStart <= math.MaxInt64:
+		rk.DurationNanos, rk.DurationBasis = int64(maxActEnd-minActStart), "device_span"
+	case maxRecTS > minRecTS && maxRecTS-minRecTS <= math.MaxInt64:
+		rk.DurationNanos, rk.DurationBasis = int64(maxRecTS-minRecTS), "journal_span"
 	}
 	if rk.DurationNanos > 0 && rk.TotalRecords > 0 {
 		rk.RecordsPerSec = float64(rk.TotalRecords) / (float64(rk.DurationNanos) / 1e9)
@@ -685,6 +698,9 @@ func overheadFromStatusOnly(status map[string]any) OverheadRank {
 	}
 	if pr, ok := status["phase_receipt"].(map[string]any); ok {
 		rk.DurationNanos = int64(jsonUint64(pr["duration_nanos"]))
+		if rk.DurationNanos > 0 {
+			rk.DurationBasis = "phase_receipt"
+		}
 	}
 	if rk.DurationNanos > 0 && rk.TotalRecords > 0 {
 		rk.RecordsPerSec = float64(rk.TotalRecords) / (float64(rk.DurationNanos) / 1e9)

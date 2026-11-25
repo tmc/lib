@@ -412,3 +412,47 @@ func TestAnalyzeOverheadFlushPctNotConflatedWithCallbacks(t *testing.T) {
 		}
 	}
 }
+
+func TestOverheadFlushUsesAgentWallTime(t *testing.T) {
+	const start, wall, flush, gpu = 1_000_000_000, 5_700_000_000, 174_000_000, 178_644_764
+	var journal bytes.Buffer
+	for i, frame := range []struct {
+		kind uint16
+		ts   uint64
+		data string
+	}{
+		{wire.KindBootstrap, start, `{"kind":"bootstrap"}`},
+		{wire.KindCapability, start + 1, `{"kind":"capability","graph_trace_mode":"graph"}`},
+		{wire.KindActivity, start + gpu, `{"subtype":"graph_trace","valid":true,"start":1000000000,"end":1178644764}`},
+		{wire.KindFinalized, start + wall, `{"state":"collected","activity":1,"flushes":12,"flush_nanos":174000000}`},
+	} {
+		r := wire.Record{Process: 701, Generation: 1, Sequence: uint64(i + 1), Kind: frame.kind, Timestamp: frame.ts, Payload: []byte(frame.data)}
+		if err := wire.Write(&journal, r, wire.Limits{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cap := obsjournaltest.Capture(map[string][]byte{"capture.journal": journal.Bytes()}, nil)
+	rep, err := AnalyzeOverhead(cap, OverheadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Ranks) != 1 {
+		t.Fatalf("ranks = %d, want 1", len(rep.Ranks))
+	}
+	rank := rep.Ranks[0]
+	want := 100 * float64(flush) / float64(wall)
+	if rank.DurationNanos != wall || rank.DurationBasis != "agent_wall" ||
+		math.Abs(rank.FlushTimePct-want) > 0.001 || math.Abs(rep.Summary.FlushMaxPct-want) > 0.001 {
+		t.Fatalf("duration = %d (%s), flush = %.3f%%, summary = %.3f%%, want %d (agent_wall), %.3f%%",
+			rank.DurationNanos, rank.DurationBasis, rank.FlushTimePct, rep.Summary.FlushMaxPct, wall, want)
+	}
+	var table bytes.Buffer
+	if err := FormatOverheadTable(&table, rep); err != nil {
+		t.Fatal(err)
+	}
+	if out := table.String(); !strings.Contains(out, "174.00 ms") ||
+		!strings.Contains(out, "5.700 s") || !strings.Contains(out, "3.1%") ||
+		strings.Contains(out, "97.4%") {
+		t.Fatalf("wrong flush attribution in table:\n%s", out)
+	}
+}
