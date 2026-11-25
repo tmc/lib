@@ -101,7 +101,7 @@ __attribute__((visibility("default"), used)) const char cudaprof_agent_revision[
 #define BUFFER_POOL_MAX 256
 #define CUDAPROF_STR(x) #x
 #define CUDAPROF_XSTR(x) CUDAPROF_STR(x)
-#define PENDING_RECORDS_DEFAULT 2048
+#define PENDING_RECORDS_DEFAULT 16384
 #define PENDING_RECORDS_MAX 16384
 static size_t pending_capacity = PENDING_RECORDS_DEFAULT;
 #define ENQUEUE_BATCH 128
@@ -920,7 +920,7 @@ static struct overhead_counter overhead_locks[OH_LOCKS];
 static _Atomic uint64_t overhead_flush_cpu_ns;
 static _Atomic int overhead_flush_cpu_measured;
 
-static unsigned overhead_active(void) {
+static unsigned collection_active(void) {
 	return !is_range_gated() || atomic_load_explicit(&collecting, memory_order_relaxed) ||
 		atomic_load_explicit(&range_draining, memory_order_relaxed);
 }
@@ -1059,12 +1059,49 @@ static void wait_pending_space_locked(void) {
 	while (waited > longest && !atomic_compare_exchange_weak(&queue_backpressure_max_nanos, &longest, waited)) { }
 }
 
+/* The ring is installed under pending_mu and kept for the rest of the
+   process. A nonempty queue therefore always has backing storage. */
+static int ensure_pending_ring_locked(void) {
+	if (pending == NULL) pending = calloc(pending_capacity, sizeof(*pending));
+	if (pending != NULL) return 0;
+	atomic_store(&producer_failed, 1);
+	return -1;
+}
+
+static int ensure_pending_ring(void) {
+	overhead_mutex_lock(&pending_mu, OH_PENDING);
+	int result = ensure_pending_ring_locked();
+	pthread_mutex_unlock(&pending_mu);
+	return result;
+}
+
+/* Before the first range, preserve metadata and diagnostics that are still
+   emitted while dormant without reserving a ring for them. */
+static int write_pending_direct(const struct pending_record *records, size_t count) {
+	for (size_t off = 0; off < count;) {
+		size_t n = count - off;
+		if (n > DRAIN_BATCH) n = DRAIN_BATCH;
+		if (write_batch(records, count, off, n) != 0) return -1;
+		off += n;
+	}
+	return 0;
+}
+
 /* queue_pending_batch admits a slice of already-counted records under one
    pending_mu acquisition and wakes drain_worker once, avoiding per-record
    mutex/condvar traffic during CUPTI buffer_completed bursts. */
 static int queue_pending_batch(const struct pending_record *records, size_t count) {
 	if (count == 0) return 0;
-	if (pending == NULL || lock_pending_mu() != 0) {
+	int err = lock_pending_mu();
+	if (err == 0 && pending == NULL && !collection_active()) {
+		pthread_mutex_unlock(&pending_mu);
+		return write_pending_direct(records, count);
+	}
+	if (err == 0 && ensure_pending_ring_locked() != 0) {
+		pthread_mutex_unlock(&pending_mu);
+		err = -1;
+	}
+	if (err != 0) {
 		for (size_t i = 0; i < count; i++) {
 			atomic_fetch_add(&dropped_count, 1);
 			atomic_fetch_add(&queue_dropped_count, 1);
@@ -1075,7 +1112,6 @@ static int queue_pending_batch(const struct pending_record *records, size_t coun
 		return -1;
 	}
 	size_t off = 0;
-	int err = 0;
 	while (off < count) {
 		if (pending_head - pending_tail >= pending_capacity) {
 			wait_pending_space_locked();
@@ -1131,7 +1167,7 @@ static int queue_pending(uint16_t kind, uint64_t timestamp, const char *payload,
 		if (b->count >= b->cap) return flush_enqueue_batch(b);
 		return 0;
 	}
-	/* Callback code must not block on transport I/O. It no longer can: every
+	/* Active callbacks do not write to the transport: every
 	   holder of this mutex does a bounded payload copy or a pair of index
 	   updates, and the drain releases it before its write. A brief spin
 	   absorbs the common contention, then admission waits rather than
@@ -1139,7 +1175,21 @@ static int queue_pending(uint16_t kind, uint64_t timestamp, const char *payload,
 	   for. queue_contention_dropped is retained in the finalized record for
 	   receipt continuity across producer versions and is now structurally
 	   zero. */
-	if (pending == NULL || lock_pending_mu() != 0) { atomic_fetch_add(&dropped_count, 1); atomic_fetch_add(&queue_dropped_count, 1); atomic_fetch_add(&queue_contention_dropped, 1); count_kind(dropped_by_kind, kind, 1); atomic_store(&producer_failed, 1); return -1; }
+	int err = lock_pending_mu();
+	if (err == 0 && pending == NULL && !collection_active()) {
+		pthread_mutex_unlock(&pending_mu);
+		struct pending_record record;
+		record.kind = kind;
+		record.timestamp = timestamp;
+		record.length = length;
+		memcpy(record.payload, payload, length);
+		return write_pending_direct(&record, 1);
+	}
+	if (err == 0 && ensure_pending_ring_locked() != 0) {
+		pthread_mutex_unlock(&pending_mu);
+		err = -1;
+	}
+	if (err != 0) { atomic_fetch_add(&dropped_count, 1); atomic_fetch_add(&queue_dropped_count, 1); atomic_fetch_add(&queue_contention_dropped, 1); count_kind(dropped_by_kind, kind, 1); atomic_store(&producer_failed, 1); return -1; }
 	if (pending_head - pending_tail >= pending_capacity) {
 		wait_pending_space_locked();
 	}
@@ -1173,6 +1223,12 @@ static void wake_drain(void) {
 /* Lets a control stop the drain between batches, so the args queue fills
    at a count it chooses. */
 static _Atomic int test_drain_held;
+static _Atomic unsigned test_dormant_flush_ticks;
+unsigned cudaprof_test_dormant_flush_ticks(void);
+unsigned cudaprof_test_dormant_flush_ticks(void) {
+	return atomic_load(&test_dormant_flush_ticks);
+}
+
 void cudaprof_test_hold_drain(int held);
 void cudaprof_test_hold_drain(int held) { atomic_store(&test_drain_held, held); }
 
@@ -1185,6 +1241,14 @@ size_t cudaprof_test_pending(size_t *capacity) {
 	pthread_mutex_unlock(&pending_mu);
 	*capacity = pending_capacity;
 	return n;
+}
+
+int cudaprof_test_pending_ring_allocated(void);
+int cudaprof_test_pending_ring_allocated(void) {
+	overhead_mutex_lock(&pending_mu, OH_PENDING);
+	int allocated = pending != NULL;
+	pthread_mutex_unlock(&pending_mu);
+	return allocated;
 }
 
 /* cudaprof_test_args_idle waits until the drain has taken everything in the
@@ -1493,6 +1557,9 @@ static void *flush_worker(void *arg) {
 		if (is_range_gated() &&
 		    !atomic_load_explicit(&collecting, memory_order_relaxed) &&
 		    !atomic_load_explicit(&range_draining, memory_order_relaxed)) {
+#ifdef CUDAPROF_TEST_HARNESS
+			atomic_fetch_add(&test_dormant_flush_ticks, 1);
+#endif
 			continue;
 		}
 		(void)flush_all(0);
@@ -5164,7 +5231,7 @@ static void CUPTIAPI buffer_requested(uint8_t **buffer, size_t *size, size_t *ma
 		buffer_requested_impl(buffer, size, max_records);
 		return;
 	}
-	unsigned active = overhead_active();
+	unsigned active = collection_active();
 	uint64_t began = now_ns();
 	buffer_requested_impl(buffer, size, max_records);
 	overhead_add(&overhead_callbacks[active][OH_REQUEST], began);
@@ -5298,7 +5365,7 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 		buffer_completed_impl(context, stream_id, buffer, size, valid_size);
 		return;
 	}
-	unsigned active = overhead_active();
+	unsigned active = collection_active();
 	uint64_t began = now_ns();
 	buffer_completed_impl(context, stream_id, buffer, size, valid_size);
 	overhead_add(&overhead_callbacks[active][OH_COMPLETE], began);
@@ -6153,7 +6220,7 @@ static int set_activity_collection_mode(int on, int teardown) {
 	   teardown still disables every kind including MARKER. */
 	int keep_markers = !teardown && (graph_lifecycle_requested || annotate_graphs_requested) &&
 		atomic_load_explicit(&in_graph_capture, memory_order_relaxed) > 0;
-	int failures = 0;
+	int failures = on && ensure_pending_ring() != 0;
 	if (dormant_active && range_subscribed && !teardown && on) {
 		failures += set_dormant_api_callbacks(1);
 	}
@@ -9725,7 +9792,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		range_callback_impl(userdata, domain, cbid, cbdata);
 		return;
 	}
-	unsigned active = overhead_active();
+	unsigned active = collection_active();
 	uint64_t began = now_ns();
 	range_callback_impl(userdata, domain, cbid, cbdata);
 	overhead_add(&overhead_callbacks[active][kind], began);
@@ -10100,8 +10167,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			(void)write_record(KIND_FAILURE, now_ns(), failure, strlen(failure));
 		}
 	}
-	pending = calloc(pending_capacity, sizeof(*pending));
-	if (pending == NULL || pthread_create(&worker, NULL, drain_worker, NULL) != 0) { free(pending); pending = NULL; close(journal_fd); journal_fd = -1; return; }
+	if (pthread_create(&worker, NULL, drain_worker, NULL) != 0) { close(journal_fd); journal_fd = -1; return; }
 	install_sigterm();
 	/* Unify the clocks before the first cuptiActivityEnable below. NVIDIA's
 	   documentation makes that an ordering requirement, not a preference:

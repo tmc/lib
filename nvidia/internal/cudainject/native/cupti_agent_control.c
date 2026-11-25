@@ -49,6 +49,8 @@ void *cudaprof_test_nvtx_init_arg(void);
 void cudaprof_test_hold_drain(int held);
 int cudaprof_test_args_idle(unsigned timeout_ms);
 size_t cudaprof_test_pending(size_t *capacity);
+int cudaprof_test_pending_ring_allocated(void);
+unsigned cudaprof_test_dormant_flush_ticks(void);
 int cudaprof_test_offer_kernel(uint32_t correlation);
 
 /* release_drain_after lets the drain go *(unsigned *)arg milliseconds
@@ -942,6 +944,30 @@ int main(int argc, char **argv) {
 		if (cudaprof_test_flush_delivered() == 0 || cudaprof_test_overhead_lock_wait() != 0) return 5;
 		if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 6;
 		printf("{\"scenario\":\"overhead-counters\"}\n");
+		return 0;
+	}
+	if (strcmp(scenario, "lazy-pending-ring") == 0) {
+		unsigned want_capacity = arg_uint(argc, argv, 2, 0);
+		if (cudaprof_test_pending_ring_allocated()) return 2;
+		if (cudaprof_test_hold_buffers(1) != 1) return 3;
+		cudaprof_test_release_held();
+		for (int i = 0; i < 1000 && cudaprof_test_dormant_flush_ticks() < 2; i++) {
+			struct timespec ts = {0, 1000000};
+			nanosleep(&ts, NULL);
+		}
+		if (cudaprof_test_dormant_flush_ticks() < 2 || cudaprof_test_pending_ring_allocated()) return 4;
+
+		int offered = 0;
+		if (want_capacity != 0) {
+			if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) return 5;
+			size_t capacity;
+			(void)cudaprof_test_pending(&capacity);
+			if (!cudaprof_test_pending_ring_allocated() || capacity != want_capacity) return 6;
+			offered = cudaprof_test_offer_kernels(1, 32);
+			if (offered != 32) return 7;
+		}
+		if (cudaprof_finalize() != 0 || cudaprof_test_pending_ring_allocated() != (want_capacity != 0)) return 8;
+		printf("{\"scenario\":\"lazy-pending-ring\",\"offered\":%d}\n", offered);
 		return 0;
 	}
 	/* buffer-pool H K: hold H buffers, as CUPTI does while its contexts fill

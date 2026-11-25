@@ -1,6 +1,7 @@
 package nativecontrol_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -118,7 +119,7 @@ func TestPendingRecordsSetting(t *testing.T) {
 	}{
 		{"32", 32},
 		{"16384", 16384},
-		{"16385", 2048},
+		{"16385", 16384},
 	} {
 		t.Run(tt.value, func(t *testing.T) {
 			_, status, captures := runEnv(t, []string{"CUDAPROF_PENDING_RECORDS=" + tt.value}, "buffer-pool", "0", "10")
@@ -128,6 +129,47 @@ func TestPendingRecordsSetting(t *testing.T) {
 			c := only(t, captures)
 			if c.capability.QueueCapacity != tt.want {
 				t.Errorf("queue_capacity = %d, want %d", c.capability.QueueCapacity, tt.want)
+			}
+		})
+	}
+}
+
+func TestLazyPendingRing(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		override     string
+		openCapacity int
+		wantCapacity int
+		wantRecords  uint64
+	}{
+		{"dormant", "", 0, 16384, 0},
+		{"default", "", 16384, 16384, 32},
+		{"override", "4096", 4096, 4096, 32},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := []string{
+				"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi",
+				"CUDAPROF_FLUSH_INTERVAL_MS=1",
+				"CUDAPROF_WINDOW_MS=5",
+				"CUDAPROF_PENDING_RECORDS=" + tt.override,
+			}
+			result, status, captures := runEnv(t, env, "lazy-pending-ring", strconv.Itoa(tt.openCapacity))
+			if status.ExitStatus() != 0 || result.Offered != tt.wantRecords {
+				t.Fatalf("harness exited %v with %d records offered, want exit 0 and %d records", status, result.Offered, tt.wantRecords)
+			}
+			c := only(t, captures)
+			if got := c.capability.QueueCapacity; got != tt.wantCapacity {
+				t.Errorf("queue_capacity = %d, want %d", got, tt.wantCapacity)
+			}
+			if c.finalized == nil {
+				t.Fatal("no finalized record")
+			}
+			if c.finalized.ByKind["window"].Retained == 0 {
+				t.Error("finalization did not retain a window")
+			}
+			k := c.finalized.ByKind["activity"]
+			if c.finalized.Dropped != 0 || k.Retained != tt.wantRecords {
+				t.Errorf("finalized with %d drops and %d retained activity records, want 0 drops and %d records", c.finalized.Dropped, k.Retained, tt.wantRecords)
 			}
 		})
 	}

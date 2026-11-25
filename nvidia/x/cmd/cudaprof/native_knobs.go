@@ -132,7 +132,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_STREAM", Kind: "launcher"},
 
 	{Name: "CUDAPROF_BUFFER_POOL", Kind: "budget", Default: "64", Capability: "buffer_count"},
-	{Name: "CUDAPROF_PENDING_RECORDS", Kind: "budget", Default: "2048", Capability: "queue_capacity"},
+	{Name: "CUDAPROF_PENDING_RECORDS", Kind: "budget", Default: "16384", Capability: "queue_capacity"},
 	{Name: "CUDAPROF_ARGS_QUEUE", Kind: "budget", Default: "2048", Capability: "arg_queue"},
 	{Name: "CUDAPROF_ARGS_LAUNCH_BYTES", Kind: "budget", Default: "4096", Capability: "arg_launch_bytes"},
 	{Name: "CUDAPROF_ARGS_TOTAL_BYTES", Kind: "budget", Default: "67108864", Capability: "arg_total_bytes"},

@@ -286,7 +286,7 @@ func TestAPICallbacksOverflow(t *testing.T) {
 		t.Errorf("finalized api_callbacks %+v, want %d runtime calls", fin.APICallbacks, calls)
 	}
 	k := fin.ByKind["api_callback"]
-	// The ring holds 2048; the drain may take one batch before the hold.
+	// The ring holds 16384; the drain may take one batch before the hold.
 	if k.Offered != calls || k.Retained+k.Dropped != k.Offered || k.Dropped < calls/4 {
 		t.Errorf("by_kind api_callback %+v, want %d offered, at least %d dropped, the rest retained", k, calls, calls/4)
 	}

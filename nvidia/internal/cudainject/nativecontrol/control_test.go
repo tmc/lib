@@ -1656,8 +1656,8 @@ func TestCapabilityReportsProducerBounds(t *testing.T) {
 	if c.capability.DrainBatch != 256 {
 		t.Errorf("drain_batch = %d, want 256", c.capability.DrainBatch)
 	}
-	if c.capability.QueueCapacity != 2048 {
-		t.Errorf("queue_capacity = %d, want 2048", c.capability.QueueCapacity)
+	if c.capability.QueueCapacity != 16384 {
+		t.Errorf("queue_capacity = %d, want 16384", c.capability.QueueCapacity)
 	}
 	// checkRetention reads this to tell a designed capacity drop from a
 	// defect. A build that stopped reporting it would decode as zero, which
