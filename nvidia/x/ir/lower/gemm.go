@@ -419,7 +419,7 @@ func (g SkinnyGEMM) CUDA() (string, error) {
 		hasTail = true
 		tailName = g.Tail.Name
 		tailParams = g.Tail.params()
-		tailThreads, _, _ = g.Tail.geometry()
+		tailThreads, _, _ = g.Tail.inBlock(32 * g.Warps).geometry()
 		tailCUDA, err = g.tailCUDA()
 		if err != nil {
 			return "", err

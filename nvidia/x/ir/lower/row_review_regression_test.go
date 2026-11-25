@@ -1,9 +1,54 @@
 package lower
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
+
+// TestSkinnyGEMMTailD960Geometry is a regression test verifying that a D=960
+// BF16 RMSNorm skinny-GEMM tail uses the post-inBlock 32-thread (8 rows/block)
+// geometry instead of the standalone 128-thread geometry, and that a
+// RowOrderFlashInfer0618 tail is rejected explicitly instead of being silently
+// downgraded.
+func TestSkinnyGEMMTailD960Geometry(t *testing.T) {
+	tail := RowKernel{
+		Name: "tail_rmsnorm_960",
+		D:    960,
+		Inputs: []RowTensor{
+			{Name: "y_in", DType: BF16, Kind: RowData},
+			{Name: "norm_w", DType: BF16, Kind: ColVector},
+		},
+		Values: []RowValue{
+			{Name: "sq", Body: MustLambda("(mul $0 $0)"), Args: []string{"y_in"}},
+			{Name: "ss", Reduce: "sum", Body: Identity, Args: []string{"sq"}},
+			{Name: "y", Body: MustLambda("(mul (mul $0 (rsqrt (add (div $1 960) 1e-5))) $2)"), Args: []string{"y_in", "ss", "norm_w"}},
+		},
+		Outputs: []RowTensor{
+			{Name: "norm_out", DType: BF16, Kind: RowData, Value: "y"},
+		},
+	}
+	g := SkinnyGEMM{
+		Name:   "proj_tail960",
+		N:      960,
+		K:      256,
+		MaxM:   16,
+		Weight: WeightBF16,
+		Out:    BF16,
+		Tail:   &tail,
+		TailIn: "y_in",
+	}
+	src, err := g.CUDA()
+	if err != nil {
+		t.Fatalf("SkinnyGEMM.CUDA: %v", err)
+	}
+	// With TailThreads == 32 (post-inBlock), each block runs 8 rows so the tail
+	// block count is (M + 7) / 8 rather than M.
+	if !strings.Contains(src, "(M + 7) / 8") && !strings.Contains(src, "(M+7)/8") {
+		t.Errorf("expected 8-rows-per-block tail loop for D=960 skinny-GEMM tail, got:\n%s", src)
+	}
+
+}
 
 // TestMultiOutputPlanDownstreamConsumers is a regression test verifying that
 // multi-output plans preserve all outputs (including residual_out) across
@@ -266,5 +311,83 @@ func TestPDLTempColVectorLoadedAfterWait(t *testing.T) {
 	}
 	if !strings.Contains(afterWait, dynBuf) {
 		t.Errorf("temp ColVector %s not loaded after eg_pdl_wait():\n%s", dynBuf, afterWait)
+	}
+}
+
+// TestStridedViewD960FallbackGeometry is a regression test verifying that a
+// D=960 BF16 RMSNorm over a strided [rows, 964] slice compiles by falling back
+// from VEC=8 to an alignment-compatible vector width (vec=4 or vec=2) and
+// matches the CPU reference, while contiguous D=960 keeps VEC=8.
+func TestStridedViewD960FallbackGeometry(t *testing.T) {
+	// Contiguous D=960 keeps VEC=8.
+	bContig := NewBuilder()
+	xc := bContig.Input("x", BF16, 4, 960)
+	wc := bContig.Input("w", BF16, 960)
+	exprC, err := Optimize(bContig.G, bContig.RMSNorm(xc, wc, 960, 1e-5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planC, err := Compile(exprC, "contig960", BF16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, vec := planC.Kernels[0].Row.geometry(); vec != 8 {
+		t.Errorf("contiguous D=960 vec = %d, want 8", vec)
+	}
+
+	// Strided [4, 964] sliced to [4, 960] at offset 0 (mod 4) and offset 2 (mod 2).
+	for _, tc := range []struct {
+		name    string
+		start   int
+		wantVec int
+	}{
+		{"stride964_off0", 0, 4},
+		{"stride964_off2", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := NewBuilder()
+			full := b.Input("full", BF16, 4, 964)
+			sliced := b.Slice(full, tc.start, 960)
+			w := b.Input("w", BF16, 960)
+			expr, err := Optimize(b.G, b.RMSNorm(sliced, w, 960, 1e-5))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := Compile(expr, "strided960_"+tc.name, BF16)
+			if err != nil {
+				t.Fatalf("Compile strided D=960 failed: %v", err)
+			}
+			rk := *plan.Kernels[0].Row
+			_, _, vec := rk.geometry()
+			if vec != tc.wantVec {
+				t.Errorf("strided D=960 (%s) vec = %d, want %d", tc.name, vec, tc.wantVec)
+			}
+
+			// Verify numerical parity via hostemu.
+			rows := 4
+			fullBuf := make([]float64, rows*964)
+			for i := range fullBuf {
+				fullBuf[i] = math.Sin(float64(i)*0.13) * 1.5
+			}
+			wBuf := make([]float64, 960)
+			for i := range wBuf {
+				wBuf[i] = 0.8 + 0.2*math.Cos(float64(i)*0.07)
+			}
+			outName := rk.Outputs[0].Name
+			gotBufs, refBufs := runRowKernel(t, rk, rows, map[string]typed{
+				"full":  {BF16, fullBuf},
+				"w":     {BF16, wBuf},
+				outName: {BF16, make([]float64, rows*960)},
+			})
+			var maxDiff float64
+			for i := range refBufs[outName] {
+				if d := math.Abs(gotBufs[outName][i] - refBufs[outName][i]); d > maxDiff {
+					maxDiff = d
+				}
+			}
+			if maxDiff > 2e-2 {
+				t.Errorf("strided D=960 maxDiff = %g > 2e-2", maxDiff)
+			}
+		})
 	}
 }

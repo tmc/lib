@@ -61,6 +61,11 @@ type RowKernel struct {
 	// eg_pdl_launch_dependents before exit) and launches via cudaLaunchKernelEx
 	// with cudaLaunchAttributeProgrammaticStreamSerialization = 1.
 	PDL bool
+
+	// inHostBlock marks a RowKernel embedded in another kernel's blocks
+	// (megakernel stage or skinny GEMM tail via inBlock), keeping D <= 1024
+	// on the 32-thread 8-rows-per-256-block schedule.
+	inHostBlock bool
 }
 
 // A RowKind says how a tensor is indexed by row r and column c.
@@ -345,7 +350,41 @@ func rowGeometryFor(d, maxVec int, allowTail bool) (threads, per, vec int) {
 	}
 	if d <= 1024 {
 		per = d / 32
-		return 32, per, maxPow2Div(per, maxVec)
+		vec = maxPow2Div(per, maxVec)
+		// For wide non-power-of-two widths <= 1024 (e.g. PL20 D=960 BF16) where
+		// the 32-thread warp schedule cannot achieve full 128-bit vector width
+		// (D=960 -> per=30, vec=2), unlock a multi-warp power-of-two predicated-tail
+		// block achieving full VEC=maxVec (e.g. D=960 BF16 -> 128t x 8 = 4 warps,
+		// 120 active x 8 + 8 predicated tail lanes -> LDG.E.128 / STG.E.128).
+		// Classic exact-128-bit widths (256, 512, 768, 1024) and per-head widths
+		// (64, 128) remain on the 32-thread warp-per-row schedule.
+		if allowTail && d%maxVec == 0 && vec < maxVec && d > 32*maxVec {
+			bestT, bestPer, bestWaste := 0, 0, 0
+			bestFit, bestOcc, bestPow2 := false, false, false
+			for p := maxVec; p <= 32; p += maxVec {
+				active := (d + p - 1) / p
+				t := ((active + 31) / 32) * 32
+				if t < 64 || t > 1024 || (t-32)*p >= d {
+					continue
+				}
+				fit := p <= 16
+				occ := t <= 512
+				pow2 := t&(t-1) == 0
+				waste := t*p - d
+				better := bestT == 0 ||
+					fit != bestFit && fit ||
+					fit == bestFit && occ != bestOcc && occ ||
+					fit == bestFit && occ == bestOcc && pow2 != bestPow2 && pow2 ||
+					fit == bestFit && occ == bestOcc && pow2 == bestPow2 && waste < bestWaste
+				if better {
+					bestT, bestPer, bestFit, bestOcc, bestPow2, bestWaste = t, p, fit, occ, pow2, waste
+				}
+			}
+			if bestT != 0 {
+				return bestT, bestPer, maxVec
+			}
+		}
+		return 32, per, vec
 	}
 	// Preserve classic power-of-two block sizes for standard wide multiples of 512.
 	if d%512 == 0 && (d >= 4096 || d%2048 == 0) {
@@ -474,11 +513,13 @@ func (k RowKernel) alignedMaxVec() int {
 // plain kernels predicate tail chunks with EG_COL(j) < D.
 func (k RowKernel) geometry() (threads, per, vec int) {
 	maxVec := k.alignedMaxVec()
+	allowTail := k.Slots == 0 && !k.Cluster && !k.inHostBlock
 	if k.D <= 1024 {
-		per = k.D / 32
-		return 32, per, maxPow2Div(per, maxVec)
+		if k.Threads != 0 {
+			return 0, 0, 0
+		}
+		return rowGeometryFor(k.D, maxVec, allowTail)
 	}
-	allowTail := k.Slots == 0 && !k.Cluster
 	if t := k.Threads; t != 0 {
 		if t < 192 || t > 1024 || t%32 != 0 {
 			return 0, 0, 0
@@ -513,6 +554,7 @@ func (k RowKernel) inBlock(threads int) RowKernel {
 	if k.Threads == 0 && k.D > 1024 {
 		k.Threads = threads
 	}
+	k.inHostBlock = true
 	k.PDL = false
 	return k
 }

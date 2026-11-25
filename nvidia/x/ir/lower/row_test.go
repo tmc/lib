@@ -556,6 +556,8 @@ func TestRowKernelNonPow2Widths(t *testing.T) {
 		wantVec     int
 		wantTail    bool
 	}{
+		{"d960_default_bf16", 960, 0, BF16, 128, 8, 8, true},
+		{"d960_default_f32", 960, 0, F32, 256, 4, 4, true},
 		{"d1536_default_bf16", 1536, 0, BF16, 192, 8, 8, false},
 		{"d1536_t256_bf16", 1536, 256, BF16, 256, 6, 2, false},
 		{"d1536_t384_bf16", 1536, 384, BF16, 384, 4, 4, false},
@@ -814,6 +816,9 @@ func TestCompileForResidualRMSNormMultiOutput(t *testing.T) {
 		wantVec   int
 		wantNames []string
 	}{
+		{"pl20_d960_bf16", 4, 960, BF16, BF16, BF16, false, 128, 8, 8, []string{"residual_out", "norm_out"}},
+		{"pl20_d960_bf16_pdl", 4, 960, BF16, BF16, BF16, true, 128, 8, 8, []string{"residual_out", "norm_out"}},
+		{"pl20_d960_f32", 4, 960, F32, F32, F32, false, 256, 4, 4, []string{"residual_out", "norm_out"}},
 		{"pl20_d1920_bf16", 4, 1920, BF16, BF16, BF16, false, 256, 8, 8, []string{"residual_out", "norm_out"}},
 		{"pl20_d1920_bf16_pdl", 4, 1920, BF16, BF16, BF16, true, 256, 8, 8, []string{"residual_out", "norm_out"}},
 		{"pl20_d1920_f32", 4, 1920, F32, F32, F32, false, 480, 4, 4, []string{"residual_out", "norm_out"}},
@@ -1086,6 +1091,8 @@ func TestRowKernelPredicatedTailCanary(t *testing.T) {
 		wantPer   int
 		wantVec   int
 	}{
+		{"d960_bf16_contiguous_pdl", 960, 0, BF16, true, 128, 8, 8},
+		{"d960_bf16_strided_gap", 960, 1024, BF16, true, 128, 8, 8},
 		{"d1920_bf16_contiguous_pdl", 1920, 0, BF16, true, 256, 8, 8},
 		{"d1920_bf16_strided_gap", 1920, 2048, BF16, true, 256, 8, 8},
 		{"d2368_bf16_contiguous", 64 * 37, 0, BF16, false, 320, 8, 8},
