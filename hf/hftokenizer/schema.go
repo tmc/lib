@@ -80,15 +80,15 @@ func parse(data []byte) (*Tokenizer, error) {
 		t.words = make(map[string]int32, len(m.Vocab))
 	}
 	var err error
-	if present(s.Normalizer) {
+	t.split, t.addPrefixSpace, err = parsePreTokenizer(s.PreTokenizer)
+	if err != nil {
+		return nil, err
+	}
+	if present(s.Normalizer) && !(t.split == splitTrinity && emptyNormalizerSequence(s.Normalizer)) {
 		if err := parseNormalizer(s.Normalizer); err != nil {
 			return nil, err
 		}
 		t.nfc = true
-	}
-	t.split, t.addPrefixSpace, err = parsePreTokenizer(s.PreTokenizer)
-	if err != nil {
-		return nil, err
 	}
 	var decoder byteLevel
 	if err := strictJSON(s.Decoder, &decoder); err != nil || decoder.Type != "ByteLevel" {
@@ -278,6 +278,12 @@ func parsePreTokenizerSequence(raw json.RawMessage) (splitKind, error) {
 			return 0, fmt.Errorf("member %d: %w", i, err)
 		}
 		kinds[i] = k
+	}
+	if len(kinds) == 7 && kinds[0] == "Digits" {
+		if err := parseTrinityPreTokenizer(parts); err != nil {
+			return 0, err
+		}
+		return splitTrinity, nil
 	}
 	if len(kinds) != 2 || kinds[0] != "Split" || kinds[1] != "ByteLevel" {
 		return 0, fmt.Errorf("unsupported members %q, want [Split ByteLevel]", kinds)

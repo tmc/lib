@@ -21,6 +21,7 @@ const (
 	splitQwen
 	splitQwen35
 	splitLlama
+	splitTrinity
 )
 
 // splitText implements the ordered alternatives of the supported patterns.
@@ -28,6 +29,9 @@ const (
 func splitText(text string, kind splitKind) []string {
 	if text == "" {
 		return nil
+	}
+	if kind == splitTrinity {
+		return splitTrinityText(text)
 	}
 	if kind == splitNone {
 		return []string{text}
