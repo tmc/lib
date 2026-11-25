@@ -475,18 +475,14 @@ func newModelFamilyServer(cfg Config, backend servingBackend, tokenizer Tokenize
 }
 
 func (s *TelemetryServer) handleModelMetrics(w http.ResponseWriter, r *http.Request) {
-	if s.alternateTokenizer == nil {
+	scheduler, ok := s.continuous.(*continuousbatch.Scheduler)
+	if !ok || s.alternateTokenizer == nil && s.prefixCacheEnabled() {
 		s.handlePrometheusMetrics(w, r)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	scheduler, ok := s.continuous.(*continuousbatch.Scheduler)
-	if !ok {
-		http.Error(w, "scheduler metrics unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	m := scheduler.Metrics()

@@ -63,4 +63,11 @@ func TestQwen35SharedServing(t *testing.T) {
 			t.Errorf("%s: status %d body %s, want status 200 containing %q", tt.path, res.Code, res.Body.String(), tt.want)
 		}
 	}
+	// The same scheduler metrics are available to the dense engine.
+	server.alternateTokenizer = nil
+	res := httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "llama_infer_generated_tokens_total ") {
+		t.Errorf("/metrics (dense scheduler): status %d body %s", res.Code, res.Body.String())
+	}
 }
