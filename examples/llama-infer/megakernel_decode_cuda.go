@@ -67,6 +67,7 @@ type serveMegakernel struct {
 	// head runs greedy steps' LM head and argmax inside the kernel,
 	// folding each row's best (logit, index) key into headBest.
 	head         bool
+	fp8          bool
 	headBest     cuda.Slice[uint64]
 	enableProf   bool
 	omitSync     int32
@@ -74,8 +75,12 @@ type serveMegakernel struct {
 }
 
 func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
-	compiled, err := nvrtc.Compile(serveMegakernelSource,
-		nvrtc.WithName("serve_megakernel.cu"),
+	name := "serve_megakernel.cu"
+	if s.fp8 {
+		name = "serve_megakernel_fp8.cu"
+	}
+	compiled, err := nvrtc.Compile(serveMegakernelSourceFor(s.fp8),
+		nvrtc.WithName(name),
 		nvrtc.WithDeviceArch(s.dev),
 	)
 	if err != nil {
@@ -143,6 +148,7 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 		gridM8:       gridM8,
 		arena:        a,
 		syncBudgetNs: serveMegaSyncBudget,
+		fp8:          s.fp8,
 	}
 	defer func() {
 		if resultErr != nil {
@@ -151,7 +157,10 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	}()
 
 	numLayers := len(s.layers)
-	const descWords = 9
+	descWords := 9
+	if s.fp8 {
+		descWords = 14
+	}
 	m.layerDescs = cuda.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*descWords)
 	m.readyEpoch = cuda.AllocIn[uint64](a, "serve-mega-ready-epoch", 1)
 	m.profBuf = cuda.AllocIn[uint64](a, "serve-mega-prof-ns", serveMegaProfSlots)
@@ -176,6 +185,13 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 		hostDescs[base+6] = uint64(l.o)
 		hostDescs[base+7] = uint64(l.gateUp)
 		hostDescs[base+8] = uint64(l.down)
+		if s.fp8 {
+			hostDescs[base+9] = uint64(l.qkvScale)
+			hostDescs[base+10] = uint64(l.oScale)
+			hostDescs[base+11] = uint64(l.gateUpScale)
+			hostDescs[base+12] = uint64(l.downScale)
+			hostDescs[base+13] = uint64(math.Float32bits(l.inMinW)) | (uint64(math.Float32bits(l.postMinW)) << 32)
+		}
 	}
 	if err := m.layerDescs.CopyFromHost(hostDescs); err != nil {
 		return nil, fmt.Errorf("upload megakernel layer descriptors: %w", err)
@@ -225,10 +241,10 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 	// The in-kernel head serves greedy steps only; a sampled step needs
 	// the logits, so it keeps the GEMM and the sampling launches.
 	head := m.head && mo > 0 && !sh.sampled
-	var lmHead, headBest, headOut driver.DevicePtr
+	var lmHead, headScale, headBest, headOut driver.DevicePtr
 	var headVocab int32
 	if head {
-		lmHead, headBest, headOut, headVocab = s.lmHead, m.headBest.Ptr(), outTokens.Ptr(), int32(cfg.VocabSize)
+		lmHead, headScale, headBest, headOut, headVocab = s.lmHead, s.headScale, m.headBest.Ptr(), outTokens.Ptr(), int32(cfg.VocabSize)
 	}
 
 	// The first time a shape runs, serveStep.graphFor captures this launch
@@ -251,11 +267,12 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 				// Cooperative, so the driver refuses a grid whose CTAs
 				// cannot all be resident instead of starting one whose
 				// grid barrier waits out its budget.
-				return k(launchFn).
+				launcher := k(launchFn).
 					Grid(ctas, 1, 1).
 					Block(threadsPerCTA, 1, 1).
-					WithCooperative(true).
-					Launch(
+					WithCooperative(true)
+				if m.fp8 {
+					return launcher.Launch(
 						s.embed,
 						tokens,
 						slots,
@@ -276,6 +293,7 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 						m.abort.DevicePtr(),
 						m.syncBudgetNs,
 						lmHead,
+						headScale,
 						headVocab,
 						headBest,
 						headOut,
@@ -293,6 +311,45 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 						m.omitSync,
 						m.omitResidual,
 					)
+				}
+				return launcher.Launch(
+					s.embed,
+					tokens,
+					slots,
+					pos,
+					outIdx,
+					m.layerDescs,
+					s.norm,
+					s.invFreq,
+					s.kCache,
+					s.vCache,
+					s.x,
+					s.qkv,
+					s.attn,
+					s.act,
+					s.normX,
+					m.readyEpoch,
+					profPtr,
+					m.abort.DevicePtr(),
+					m.syncBudgetNs,
+					lmHead,
+					headVocab,
+					headBest,
+					headOut,
+					int32(rows),
+					int32(mo),
+					int32(h),
+					int32(inter),
+					int32(qH),
+					int32(kvH),
+					int32(hd),
+					maxSeq,
+					layers,
+					cfg.RmsNormEps,
+					scale,
+					m.omitSync,
+					m.omitResidual,
+				)
 			},
 		},
 	}
@@ -301,14 +358,41 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 	}
 	vocab := cfg.VocabSize
 	headGEMMIdx := len(s.layers) * 4
-	ops = append(ops,
-		serveOp{"lm-head", func() error {
-			return s.gemmAt(headGEMMIdx, s.headP[mo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
-		}},
-		serveOp{"argmax", func() error {
-			return k(s.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).Launch(s.logits, driver.DevicePtr(0), outTokens, int32(vocab))
-		}},
-	)
+	if m.fp8 {
+		var noSlots cuda.Slice[int32]
+		ops = append(ops,
+			serveOp{"final-norm-quant", func() error {
+				return k(s.k.QuantRowsFP8).Grid(uint32(mo), 1, 1).Block(256, 1, 1).
+					Launch(s.normX, noSlots, driver.DevicePtr(0), float32(0), s.normXFP8, s.outScales, int32(h), float32(1))
+			}},
+			serveOp{"lm-head", func() error {
+				if err := s.gemmAt(headGEMMIdx, s.headP[mo], s.normXFP8.Ptr(), s.lmHead, s.logits.Ptr()); err != nil {
+					return err
+				}
+				if !s.scaleLogits {
+					return nil
+				}
+				return k(s.k.ScaleLogitsFP8).Grid(uint32((vocab/4+255)/256), uint32(mo), 1).Block(256, 1, 1).
+					Launch(s.logits, s.outScales, s.headScale, int32(vocab))
+			}},
+			serveOp{"argmax", func() error {
+				var wScale driver.DevicePtr
+				if !s.scaleLogits {
+					wScale = s.headScale
+				}
+				return k(s.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).Launch(s.logits, wScale, outTokens, int32(vocab))
+			}},
+		)
+	} else {
+		ops = append(ops,
+			serveOp{"lm-head", func() error {
+				return s.gemmAt(headGEMMIdx, s.headP[mo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
+			}},
+			serveOp{"argmax", func() error {
+				return k(s.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).Launch(s.logits, driver.DevicePtr(0), outTokens, int32(vocab))
+			}},
+		)
+	}
 	if sh.sampled {
 		ops = append(ops, s.sampleOps(mo, outTokens)...)
 	}

@@ -39,7 +39,7 @@ func assertTestServeStepSettings(t *testing.T, s *serveStep, w *GPUModelWeights,
 	if s.pdl != snapshot.Compiler.PDL {
 		t.Fatalf("native fixture pdl=%v want %v", s.pdl, snapshot.Compiler.PDL)
 	}
-	wantMega := snapshot.Compiler.Megakernel && !wantFP8 && snapshot.Model.TensorParallel <= 1 && s.tp == nil
+	wantMega := snapshot.Compiler.Megakernel && snapshot.Model.TensorParallel <= 1 && s.tp == nil
 	if (s.mega != nil) != wantMega {
 		t.Fatalf("native fixture megakernel=%v want %v", s.mega != nil, wantMega)
 	}

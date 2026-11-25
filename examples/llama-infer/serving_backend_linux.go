@@ -217,6 +217,12 @@ func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, sna
 	for i, layers := range []int{1, 1, 2} {
 		pw := *w
 		pw.Layers = w.Layers[:layers]
+		if w.fp8w != nil {
+			pf := *w.fp8w
+			pf.layout.layers = layers
+			pf.minW = w.fp8w.minW[:layers]
+			pw.fp8w = &pf
+		}
 		pc := cfg
 		pc.NumHiddenLayers = layers
 		pc.MaxSeqLen = min(cfg.MaxSeqLen, servingProbeSeq)

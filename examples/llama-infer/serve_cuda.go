@@ -874,7 +874,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 			return nil, fmt.Errorf("serve step: enable iket: %w", err)
 		}
 	}
-	if snapshot.Compiler.Megakernel && !s.fp8 && snapshot.Model.TensorParallel <= 1 && s.tp == nil && !s.isPartialLayers() {
+	if snapshot.Compiler.Megakernel && snapshot.Model.TensorParallel <= 1 && s.tp == nil && !s.isPartialLayers() {
 		if s.mega, err = newServeMegakernel(s); err != nil {
 			return nil, fmt.Errorf("serve step: megakernel: %w", err)
 		}
@@ -1962,7 +1962,7 @@ func (s *serveStep) launcher(fn *cuda.Kernel) *cuda.Launcher {
 
 // megaShape reports whether a step of shape sh runs as the megakernel.
 func (s *serveStep) megaShape(sh serveShape) bool {
-	return s.mega != nil && !s.fp8 && !s.nvfp4KV && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
+	return s.mega != nil && !s.nvfp4KV && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
 }
 
 // gemmRows returns the row count a bf16 projection multiply of a step of

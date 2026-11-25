@@ -383,3 +383,339 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 		}
 	}
 }
+
+// serveMegaEmuFP8Launch quantizes a two-layer toy model's projections to
+// float8_e4m3fn with SmoothQuant norm folding (min_w = 0.24 on layer 0,
+// min_w = 0.0 on layer 1), optional per-head QK-RMSNorm (QKNORM), and
+// per-row scales; runs either ServePersistentDecodeMegakernel (256 threads)
+// or ServePersistentDecodeMegakernelM8 (512 threads, USE_M8=1) at M rows
+// with in-kernel LM head and at 1 row per sequence; and compares against a
+// host float32 FP8 reference implementation.
+const serveMegaEmuFP8Launch = `
+    const int H = 64, INTER = 128, QH = 2, KVH = 1, HD = 32, LAYERS = 2, MAXSEQ = 8, SLOTS = 16, VOCAB = 32;
+    const int QKV = (QH + 2 * KVH) * HD, M = %d;
+    auto to_bf = [](float f) -> unsigned short {
+        unsigned u; std::memcpy(&u, &f, 4);
+        if ((u & 0x7f800000u) == 0x7f800000u) return (unsigned short)((u >> 16) | ((u & 0xffffu) ? 0x40u : 0u));
+        u += 0x7fffu + ((u >> 16) & 1u);
+        return (unsigned short)(u >> 16);
+    };
+    auto from_bf = [](unsigned short b) -> float {
+        unsigned u = (unsigned)b << 16;
+        float f; std::memcpy(&f, &u, 4);
+        return f;
+    };
+    auto to_fp8 = [](float f) -> unsigned char {
+        unsigned b; std::memcpy(&b, &f, 4);
+        unsigned char sign = (unsigned char)((b >> 24) & 0x80u);
+        b &= 0x7fffffffu;
+        if (b > 0x7f800000u) return sign | 0x7fu;
+        if (b >= 0x43e00000u) return sign | 0x7eu;
+        unsigned exp = b >> 23, mant = b & 0x7fffffu;
+        if (exp >= 121u) {
+            unsigned code = ((exp - 120u) << 3) | (mant >> 20);
+            unsigned rem = mant & 0xfffffu;
+            if (rem > 0x80000u || (rem == 0x80000u && (code & 1u))) code++;
+            return sign | (unsigned char)code;
+        }
+        unsigned shift = 141u - exp;
+        if (shift >= 25u) return sign;
+        unsigned full = mant | 0x800000u;
+        unsigned m = full >> shift;
+        unsigned rem = full & ((1u << shift) - 1u);
+        unsigned half = 1u << (shift - 1u);
+        if (rem > half || (rem == half && (m & 1u))) m++;
+        return sign | (unsigned char)m;
+    };
+    auto from_fp8 = [](unsigned char b) -> float {
+        unsigned sign = ((unsigned)(b & 0x80u)) << 24;
+        unsigned exp = (b >> 3) & 0xfu;
+        unsigned mant = b & 0x7u;
+        if (exp == 0u) {
+            if (mant == 0u) { float f; std::memcpy(&f, &sign, 4); return f; }
+            float v = (float)mant * 0.001953125f;
+            return sign ? -v : v;
+        }
+        unsigned bits = sign | ((exp + 120u) << 23) | (mant << 20);
+        float f; std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    auto bf = [&](size_t n, float scale, unsigned seed) {
+        std::vector<unsigned short> v(n);
+        for (size_t i = 0; i < n; ++i) {
+            v[i] = to_bf(scale * std::sin(0.37f * (float)i + (float)seed));
+        }
+        return v;
+    };
+    auto quant_rows = [&](const std::vector<unsigned short>& src, const std::vector<unsigned short>* col_norm, float min_w,
+                          int rows, int cols, std::vector<unsigned char>& dst, std::vector<float>& scales) {
+        dst.resize((size_t)rows * cols);
+        scales.resize(rows);
+        for (int r = 0; r < rows; ++r) {
+            float amax = 0.0f;
+            for (int c = 0; c < cols; ++c) {
+                float v = from_bf(src[(size_t)r * cols + c]);
+                if (col_norm && min_w > 0.0f) v *= std::max(std::fabs(from_bf((*col_norm)[c])), min_w);
+                amax = std::max(amax, std::fabs(v));
+            }
+            float max_v = std::max(amax, 1e-12f);
+            scales[r] = max_v * (1.0f / 448.0f);
+            float inv = 448.0f / max_v;
+            for (int c = 0; c < cols; ++c) {
+                float v = from_bf(src[(size_t)r * cols + c]);
+                if (col_norm && min_w > 0.0f) v *= std::max(std::fabs(from_bf((*col_norm)[c])), min_w);
+                dst[(size_t)r * cols + c] = to_fp8(v * inv);
+            }
+        }
+    };
+
+    auto embed = bf((size_t)VOCAB * H, 1.0f, 1), final_norm = bf(H, 1.0f, 2);
+    std::vector<std::vector<unsigned short>> norms(LAYERS * 4);
+    std::vector<std::vector<unsigned char>> qweights(LAYERS * 4);
+    std::vector<std::vector<float>> qscales(LAYERS * 4);
+    float layer_min_w[LAYERS] = {0.24f, 0.0f};
+    std::vector<ServeMegaLayerDesc> desc(LAYERS);
+    for (int l = 0; l < LAYERS; ++l) {
+        norms[4 * l + 0] = bf(H, 1.0f, 10 + l);
+        norms[4 * l + 1] = bf(H, 1.0f, 20 + l);
+        norms[4 * l + 2] = bf(HD, 1.0f, 110 + l);
+        norms[4 * l + 3] = bf(HD, 1.0f, 120 + l);
+        auto w_qkv = bf((size_t)QKV * H, 0.08f, 30 + l);
+        auto w_o = bf((size_t)H * QH * HD, 0.08f, 40 + l);
+        auto w_gu = bf((size_t)2 * INTER * H, 0.08f, 50 + l);
+        auto w_down = bf((size_t)H * INTER, 0.08f, 60 + l);
+        quant_rows(w_qkv, &norms[4 * l + 0], layer_min_w[l], QKV, H, qweights[4 * l + 0], qscales[4 * l + 0]);
+        quant_rows(w_o, nullptr, 0.0f, H, QH * HD, qweights[4 * l + 1], qscales[4 * l + 1]);
+        quant_rows(w_gu, &norms[4 * l + 1], layer_min_w[l], 2 * INTER, H, qweights[4 * l + 2], qscales[4 * l + 2]);
+        quant_rows(w_down, nullptr, 0.0f, H, INTER, qweights[4 * l + 3], qscales[4 * l + 3]);
+    }
+    for (int l = 0; l < LAYERS; ++l) {
+        desc[l] = ServeMegaLayerDesc{
+            norms[4 * l + 0].data(), norms[4 * l + 1].data(),
+            QKNORM ? norms[4 * l + 2].data() : nullptr,
+            QKNORM ? norms[4 * l + 3].data() : nullptr,
+            nullptr,
+            qweights[4 * l + 0].data(), qweights[4 * l + 1].data(),
+            qweights[4 * l + 2].data(), qweights[4 * l + 3].data(),
+            qscales[4 * l + 0].data(), qscales[4 * l + 1].data(),
+            qscales[4 * l + 2].data(), qscales[4 * l + 3].data(),
+            layer_min_w[l], layer_min_w[l]
+        };
+    }
+    auto lm_bf = bf((size_t)VOCAB * H, 0.5f, 90);
+    std::vector<unsigned char> lm_q;
+    std::vector<float> lm_s;
+    quant_rows(lm_bf, nullptr, 0.0f, VOCAB, H, lm_q, lm_s);
+
+    const size_t cache = (size_t)SLOTS * LAYERS * MAXSEQ * KVH * HD;
+    auto k_init = bf(cache, 0.5f, 70), v_init = bf(cache, 0.5f, 80);
+    std::vector<float> inv_freq(HD / 2);
+    for (int i = 0; i < HD / 2; ++i) inv_freq[i] = std::pow(10000.0f, -2.0f * i / HD);
+    std::vector<int> tokens(M), slots(M), pos(M), out_idx(M);
+    for (int r = 0; r < M; ++r) { tokens[r] = (5 * r + 3) %% VOCAB; slots[r] = r; pos[r] = r %% MAXSEQ; out_idx[r] = r; }
+    unsigned long long ready = 0;
+    std::vector<unsigned long long> best(16, ~0ull);
+    auto launch = [&](int m, bool use_m8, const int* tok, const int* sl, const int* ps, const int* oi, unsigned short* k, unsigned short* v, unsigned short* out, bool head) {
+        std::vector<float> x((size_t)m * H), qkv((size_t)m * QKV);
+        std::vector<unsigned short> attn((size_t)m * QH * HD), act((size_t)m * INTER);
+        if (use_m8) {
+            eg_emu_launch(dim3(1), dim3(512), 0, ServePersistentDecodeMegakernelM8,
+                embed.data(), tok, sl, ps, oi, desc.data(), final_norm.data(), inv_freq.data(), k, v,
+                x.data(), qkv.data(), attn.data(), act.data(), out, &ready, (unsigned long long*)nullptr, abort_word,
+                1000000000ull, head ? lm_q.data() : nullptr, head ? lm_s.data() : nullptr, head ? VOCAB : 0, best.data(), head_tokens,
+                m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+        } else {
+            eg_emu_launch(dim3(1), dim3(256), 0, ServePersistentDecodeMegakernel,
+                embed.data(), tok, sl, ps, oi, desc.data(), final_norm.data(), inv_freq.data(), k, v,
+                x.data(), qkv.data(), attn.data(), act.data(), out, &ready, (unsigned long long*)nullptr, abort_word,
+                1000000000ull, head ? lm_q.data() : nullptr, head ? lm_s.data() : nullptr, head ? VOCAB : 0, best.data(), head_tokens,
+                m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+        }
+    };
+    {
+        auto k = k_init, v = v_init;
+        launch(M, USE_M8 != 0, tokens.data(), slots.data(), pos.data(), out_idx.data(), k.data(), v.data(), batch, true);
+    }
+    for (int r = 0; r < M; ++r) {
+        auto k = k_init, v = v_init;
+        int zero = 0;
+        launch(1, false, &tokens[r], &slots[r], &pos[r], &zero, k.data(), v.data(), single + (size_t)r * H, false);
+    }
+
+    // Host FP8 reference forward pass (dequantized FP8 weights * scales, BF16 activations, SmoothQuant, optional QK-RMSNorm).
+    auto k_ref = k_init, v_ref = v_init;
+    auto rmsnorm_ref = [&](const std::vector<float>& xr, const std::vector<unsigned short>& wn, float min_w) {
+        float ss = 0.0f;
+        for (int c = 0; c < H; ++c) ss += xr[c] * xr[c];
+        float sc = 1.0f / std::sqrt(ss / (float)H + 1e-5f);
+        std::vector<unsigned short> out(H);
+        for (int c = 0; c < H; ++c) {
+            float w = from_bf(wn[c]);
+            float sx = min_w > 0.0f ? (w / std::max(std::fabs(w), min_w)) : w;
+            out[c] = to_bf(xr[c] * sc * sx);
+        }
+        return out;
+    };
+    auto linear_fp8_ref = [&](const std::vector<unsigned short>& x_bf, const std::vector<unsigned char>& w_q,
+                              const std::vector<float>& w_s, int in_d, int out_d) {
+        std::vector<float> y(out_d, 0.0f);
+        for (int o = 0; o < out_d; ++o) {
+            double acc = 0.0;
+            for (int c = 0; c < in_d; ++c) {
+                acc += (double)from_bf(x_bf[c]) * (double)from_fp8(w_q[(size_t)o * in_d + c]);
+            }
+            y[o] = (float)(acc * (double)w_s[o]);
+        }
+        return y;
+    };
+    for (int r = 0; r < M; ++r) {
+        std::vector<float> x(H);
+        for (int c = 0; c < H; ++c) x[c] = from_bf(embed[(size_t)tokens[r] * H + c]);
+        for (int l = 0; l < LAYERS; ++l) {
+            auto nx = rmsnorm_ref(x, norms[4 * l + 0], layer_min_w[l]);
+            auto qkv = linear_fp8_ref(nx, qweights[4 * l + 0], qscales[4 * l + 0], H, QKV);
+            int half = HD / 2;
+            size_t kv_off = (((size_t)slots[r] * LAYERS + l) * MAXSEQ + pos[r]) * KVH * HD;
+            for (int hd = 0; hd < QH + KVH; ++hd) {
+                float rms = 1.0f;
+                if (QKNORM) {
+                    float ss = 0.0f;
+                    for (int d = 0; d < HD; ++d) ss += qkv[hd * HD + d] * qkv[hd * HD + d];
+                    rms = 1.0f / std::sqrt(ss / (float)HD + 1e-5f);
+                }
+                const auto& qkn = (hd < QH) ? norms[4 * l + 2] : norms[4 * l + 3];
+                for (int i = 0; i < half; ++i) {
+                    float ang = (float)pos[r] * inv_freq[i];
+                    float s_v = std::sin(ang), c_v = std::cos(ang);
+                    float a = qkv[hd * HD + i], b = qkv[hd * HD + i + half];
+                    if (QKNORM) {
+                        a *= rms * from_bf(qkn[i]);
+                        b *= rms * from_bf(qkn[i + half]);
+                    }
+                    float ra = a * c_v - b * s_v, rb = b * c_v + a * s_v;
+                    if (hd < QH) { qkv[hd * HD + i] = ra; qkv[hd * HD + i + half] = rb; }
+                    else {
+                        int kh = hd - QH;
+                        k_ref[kv_off + kh * HD + i] = to_bf(ra);
+                        k_ref[kv_off + kh * HD + i + half] = to_bf(rb);
+                    }
+                }
+            }
+            for (int c = 0; c < KVH * HD; ++c) v_ref[kv_off + c] = to_bf(qkv[(QH + KVH) * HD + c]);
+            std::vector<unsigned short> attn(QH * HD);
+            int group = QH / KVH;
+            for (int qh = 0; qh < QH; ++qh) {
+                int kh = qh / group;
+                size_t kv_base = ((size_t)slots[r] * LAYERS + l) * MAXSEQ * KVH * HD + kh * HD;
+                std::vector<float> scores(pos[r] + 1);
+                float mx = -1e30f;
+                for (int t = 0; t <= pos[r]; ++t) {
+                    float dot = 0.0f;
+                    for (int d = 0; d < HD; ++d) dot += qkv[qh * HD + d] * 0.17677669f * from_bf(k_ref[kv_base + (size_t)t * KVH * HD + d]);
+                    scores[t] = dot;
+                    mx = std::max(mx, dot);
+                }
+                float lsum = 0.0f;
+                for (int t = 0; t <= pos[r]; ++t) { scores[t] = std::exp(scores[t] - mx); lsum += scores[t]; }
+                for (int d = 0; d < HD; ++d) {
+                    float acc = 0.0f;
+                    for (int t = 0; t <= pos[r]; ++t) acc += scores[t] * from_bf(v_ref[kv_base + (size_t)t * KVH * HD + d]);
+                    attn[qh * HD + d] = to_bf(acc / lsum);
+                }
+            }
+            auto o_out = linear_fp8_ref(attn, qweights[4 * l + 1], qscales[4 * l + 1], QH * HD, H);
+            for (int c = 0; c < H; ++c) x[c] += o_out[c];
+            auto pnx = rmsnorm_ref(x, norms[4 * l + 1], layer_min_w[l]);
+            auto gu = linear_fp8_ref(pnx, qweights[4 * l + 2], qscales[4 * l + 2], H, 2 * INTER);
+            std::vector<unsigned short> act(INTER);
+            for (int i = 0; i < INTER; ++i) {
+                float g = gu[i], u = gu[INTER + i];
+                act[i] = to_bf((g / (1.0f + std::exp(-g))) * u);
+            }
+            auto d_out = linear_fp8_ref(act, qweights[4 * l + 3], qscales[4 * l + 3], INTER, H);
+            for (int c = 0; c < H; ++c) x[c] += d_out[c];
+        }
+        auto fnx = rmsnorm_ref(x, final_norm, 0.0f);
+        float max_e = 0.0f;
+        for (int c = 0; c < H; ++c) {
+            float e = std::fabs(from_bf(batch[(size_t)r * H + c]) - from_bf(fnx[c]));
+            max_e = std::max(max_e, e);
+        }
+        max_err[r] = max_e;
+        auto logits = linear_fp8_ref(fnx, lm_q, lm_s, H, VOCAB);
+        int arg = 0;
+        for (int c = 1; c < VOCAB; ++c) if (logits[c] > logits[arg]) arg = c;
+        ref_tokens[r] = arg;
+    }
+`
+
+// TestServeMegakernelFP8HostEmuParity verifies that both
+// ServePersistentDecodeMegakernel (C=1, C=8) and ServePersistentDecodeMegakernelM8
+// (C=8, 512 threads) in FP8 (e4m3fn) weight-streaming mode match single-row
+// launches (bit-exact) and a host FP8 reference with and without QK-RMSNorm.
+func TestServeMegakernelFP8HostEmuParity(t *testing.T) {
+	if _, err := hostemu.Compiler(); err != nil {
+		t.Skip(err)
+	}
+	cases := []struct {
+		name   string
+		m      int
+		useM8  int
+		qkNorm int
+	}{
+		{name: "m=1/qknorm=0", m: 1, useM8: 0, qkNorm: 0},
+		{name: "m=8/qknorm=0", m: 8, useM8: 0, qkNorm: 0},
+		{name: "m=8/m8/qknorm=0", m: 8, useM8: 1, qkNorm: 0},
+		{name: "m=8/m8/qknorm=1", m: 8, useM8: 1, qkNorm: 1},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testDeadlineContext(t)
+			const h = 64
+			out, err := hostemu.Run(ctx, t.TempDir(), hostemu.Program{
+				Source: "#include <algorithm>\n#include <cmath>\n#include <cstring>\n" + serveMegakernelSourceFor(true),
+				Launch: fmt.Sprintf("#define USE_M8 %d\n#define QKNORM %d\n", tc.useM8, tc.qkNorm) + fmt.Sprintf(serveMegaEmuFP8Launch, tc.m),
+				Buffers: []hostemu.Buffer{
+					{Name: "abort_word", CType: "unsigned int", Data: make([]byte, 4)},
+					{Name: "batch", CType: "unsigned short", Data: hostemu.Poison(tc.m * h * 2)},
+					{Name: "single", CType: "unsigned short", Data: hostemu.Poison(tc.m * h * 2)},
+					{Name: "head_tokens", CType: "int", Data: hostemu.Poison(tc.m * 4)},
+					{Name: "ref_tokens", CType: "int", Data: hostemu.Poison(tc.m * 4)},
+					{Name: "max_err", CType: "float", Data: make([]byte, tc.m*4)},
+				},
+			})
+			if ctx.Err() != nil {
+				t.Fatalf("%s: host emulation timed out: %v", tc.name, err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if abort := binary.LittleEndian.Uint32(out["abort_word"]); abort != 0 {
+				t.Fatalf("%s: abort word %d", tc.name, abort)
+			}
+			batch, single := out["batch"], out["single"]
+			var worstErr float32
+			for r := range tc.m {
+				row := func(b []byte) []byte { return b[r*h*2 : (r+1)*h*2] }
+				if !bytes.Equal(row(batch), row(single)) {
+					t.Fatalf("%s row %d: batched FP8 final norm differs from one-row launch", tc.name, r)
+				}
+				e := math.Float32frombits(binary.LittleEndian.Uint32(out["max_err"][4*r:]))
+				if e > worstErr {
+					worstErr = e
+				}
+				if e > 5e-2 {
+					t.Errorf("%s row %d: max_err=%g exceeds 5e-2", tc.name, r, e)
+				}
+				got := int32(binary.LittleEndian.Uint32(out["head_tokens"][4*r:]))
+				want := int32(binary.LittleEndian.Uint32(out["ref_tokens"][4*r:]))
+				if got != want {
+					t.Errorf("%s row %d: FP8 megakernel token %d != reference token %d", tc.name, r, got, want)
+				}
+			}
+			t.Logf("%s: FP8 megakernel parity PASS (batch==single bit-exact, max_err=%.6g, %d/%d greedy tokens exact)", tc.name, worstErr, tc.m, tc.m)
+		})
+	}
+}
