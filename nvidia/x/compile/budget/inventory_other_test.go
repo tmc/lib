@@ -22,12 +22,12 @@ import (
 // llama-infer, cudalower, egraph and cuda lanes.
 
 func otherUnits() []unit {
-	return slices.Concat(tcgen05Units(), nvl72Units(), miscUnits())
+	return slices.Concat(tcgen05Units(), []unit{mmaarithProbeUnit()}, nvl72Units(), miscUnits())
 }
 
 var otherSites = func() map[string]site {
 	m := make(map[string]site)
-	for _, s := range []map[string]site{tcgen05Sites, nvl72Sites, miscSites} {
+	for _, s := range []map[string]site{tcgen05Sites, mmaarithSites, nvl72Sites, miscSites} {
 		maps.Copy(m, s)
 	}
 	return m
