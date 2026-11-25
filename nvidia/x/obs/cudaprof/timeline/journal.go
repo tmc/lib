@@ -180,10 +180,11 @@ func journals(cap *obsprofcore.Capture, whole bool) (map[string][]byte, error) {
 
 // Journal is one decoded capture journal member of the capture.
 type Journal struct {
-	Name       string `json:"name"`
-	Compressed bool   `json:"compressed"`
-	Bytes      int    `json:"bytes"`
-	Records    int    `json:"records"`
+	Name           string `json:"name"`
+	Compressed     bool   `json:"compressed"`
+	Bytes          int    `json:"bytes"`
+	Records        int    `json:"records"`
+	GraphTraceMode string `json:"graph_trace_mode,omitempty"`
 	// NoCUDA reports a journal that never finalized because its process ran
 	// no CUDA: it contributes nothing to the timeline, and it is listed so
 	// that nothing was set aside silently.
@@ -509,6 +510,7 @@ type rawSync struct {
 
 // recordPayload is the subset of a typed journal payload the decoder reads.
 type recordPayload struct {
+	GraphTraceMode string `json:"graph_trace_mode"`
 	memoryPayload
 	Kind               string  `json:"kind"`
 	Subtype            string  `json:"subtype"`
@@ -931,6 +933,8 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 				return 0, fmt.Errorf("journal %s record %d is not a module record", name, r.Sequence)
 			}
 			moduleImages = append(moduleImages, ModuleImage{Journal: name, ID: payload.ModuleID, SHA256: payload.ModuleSHA256})
+		case wire.KindCapability:
+			summary.GraphTraceMode = payload.GraphTraceMode
 		case wire.KindActivity:
 			if payload.Dropped > 0 {
 				return 0, fmt.Errorf("journal %s reports %d dropped record(s), so the timeline is missing activities", name, payload.Dropped)

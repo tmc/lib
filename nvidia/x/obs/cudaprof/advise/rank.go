@@ -122,7 +122,7 @@ func rulePriority(rule string) int {
 		return 3
 	case "spill", "gpr-limit":
 		return 4
-	case "wave-quantization", "latency-bound", "moe-1cta-gather", "short-context-splitkv":
+	case "wave-quantization", "latency-bound", "ingraph-idle-ceiling", "moe-1cta-gather", "short-context-splitkv":
 		return 5
 	case "tileir-occupancy-overcommit":
 		return 6

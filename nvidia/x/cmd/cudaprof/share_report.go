@@ -22,7 +22,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const reportUsage = `usage: cudaprof report -share [-base BASE.pprof] [-family-map families.tsv] [-out FILE|-o FILE] [-align collective|clock] [-per-process [-rank-pattern RE]] [-perfetto URL_OR_PATH] SLICE...`
+const reportUsage = `usage: cudaprof report [-share] [-base BASE.pprof] [-family-map families.tsv] [-out FILE|-o FILE] [-align collective|clock] [-per-process [-rank-pattern RE]] [-perfetto URL_OR_PATH] SLICE...`
 
 func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	args, limits, err := parseReadLimits(rawArgs)
@@ -38,7 +38,7 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 	share := fs.Bool("share", false, "render a self-contained shareable HTML report")
 	basePath := fs.String("base", "", "optional baseline slice (.pprof or capture dir) for delta comparison")
 	familyMapPath := fs.String("family-map", "", "optional TSV file (`pattern\\tfamily`) of extra kernel family rules (fallback: CUDAPROF_FAMILY_MAP)")
-	outPath := fs.String("out", "", "write HTML report to FILE (default: stdout)")
+	outPath := fs.String("out", "", "write report to FILE (default: stdout)")
 	outShort := fs.String("o", "", "alias for -out")
 	align := fs.String("align", "collective", "cross-rank alignment: collective or clock")
 	perProcess := fs.Bool("per-process", false, "split a multi-process capture into per-process ranks")
@@ -49,9 +49,6 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 			return nil
 		}
 		return err
-	}
-	if !*share {
-		return fmt.Errorf("report: -share is required\n%s", reportUsage)
 	}
 	if fs.NArg() == 0 {
 		return fmt.Errorf("report: at least one slice is required\n%s", reportUsage)
@@ -176,17 +173,21 @@ func runReportCommand(rawArgs []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("report: %w", err)
 	}
 
+	writeReport := writeShareReportText
+	if *share {
+		writeReport = writeShareReportHTML
+	}
 	if targetOut != "" {
 		f, err := os.Create(targetOut)
 		if err != nil {
 			return fmt.Errorf("report: create %s: %w", targetOut, err)
 		}
-		if err := errors.Join(writeShareReportHTML(f, rep), f.Close()); err != nil {
+		if err := errors.Join(writeReport(f, rep), f.Close()); err != nil {
 			return fmt.Errorf("report: write %s: %w", targetOut, err)
 		}
 		return nil
 	}
-	return writeShareReportHTML(stdout, rep)
+	return writeReport(stdout, rep)
 }
 
 func cleanSliceLabel(path string) string {
@@ -251,6 +252,77 @@ type shareReportInput struct {
 	FamilyMap   *advise.FamilyMap
 }
 
+type shareInGraphIdle struct {
+	Rank       string
+	Summary    timeline.InGraphIdleSummary
+	MeanStepMS *float64
+}
+
+func (r shareInGraphIdle) Description() string {
+	if r.Summary.Status != "measured" {
+		return r.Summary.Reason
+	}
+	ms, unit := r.Summary.StepIdleMS, "replay"
+	if r.MeanStepMS != nil {
+		ms, unit = *r.MeanStepMS, "step"
+	}
+	return fmt.Sprintf("%.3f ms/%s (%.2f%% of replay span; PDL/fusion/megakernel ceiling)", ms, unit, r.Summary.StepIdlePct)
+}
+
+func graphIdleForRank(rank decodedRank) shareInGraphIdle {
+	r := shareInGraphIdle{Rank: rank.input.Name, Summary: rank.records.InGraphIdle()}
+	if r.Summary.Status != "measured" || !strings.HasPrefix(rank.stepNote, "NVTX token/step ranges") {
+		return r
+	}
+	// Only divide by a step count when explicit, disjoint step ranges
+	// contain every observed replay without splitting any replay.
+	for i := 1; i < len(rank.steps); i++ {
+		if rank.steps[i-1].end > rank.steps[i].start {
+			return r
+		}
+	}
+	type replay struct {
+		journal                             string
+		device, context, graph, correlation uint32
+	}
+	belong := make(map[replay]int)
+	for _, a := range rank.records.Activities {
+		if a.GraphID == 0 || a.Correlation == 0 || a.End <= a.Start ||
+			(a.Subtype != "" && !strings.EqualFold(a.Subtype, "kernel")) {
+			continue
+		}
+		i := sort.Search(len(rank.steps), func(i int) bool { return rank.steps[i].end >= a.End })
+		if i == len(rank.steps) || rank.steps[i].start > a.Start {
+			return r
+		}
+		k := replay{a.Journal, a.Device, a.Context, a.GraphID, a.Correlation}
+		if old, ok := belong[k]; ok && old != i {
+			return r
+		}
+		belong[k] = i
+	}
+	if len(belong) != 0 {
+		ms := r.Summary.StepIdleMS * float64(len(belong)) / float64(len(rank.steps))
+		r.MeanStepMS = &ms
+	}
+	return r
+}
+
+func writeShareReportText(w io.Writer, rep *shareReport) error {
+	var b strings.Builder
+	fmt.Fprintln(&b, rep.Title)
+	fmt.Fprintln(&b, rep.Headline)
+	for _, r := range rep.InGraphIdle {
+		fmt.Fprintf(&b, "In-graph idle: %s [%s]\n", r.Description(), r.Rank)
+		for _, row := range r.Summary.Buckets {
+			fmt.Fprintf(&b, "  %s device %d %s graph %d: %.2f%%, %.3f ms/replay (%d replays)\n",
+				row.Journal, row.Device, row.BatchBucket, row.GraphID, row.IdlePct, float64(row.IdleMeanNS)/1e6, row.Replays)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 type shareReport struct {
 	InterGraphGap      *advise.InterGraphGapSummary
 	MemoryTimeline     *advise.MemoryTimelineSummary
@@ -273,6 +345,7 @@ type shareReport struct {
 	TopFamilies        []shareFamilyRow
 	Families           []shareFamilyRow
 	GraphLevelNote     string
+	InGraphIdle        []shareInGraphIdle
 	Timeline           shareStepTimeline
 	MultiRank          *shareMultiRankSummary
 	Findings           []shareAdviseFinding
@@ -606,6 +679,11 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 		title = fmt.Sprintf("%s (+%d ranks)", sliceLabels[0], len(sliceLabels)-1)
 	}
 
+	inGraphIdle := make([]shareInGraphIdle, 0, len(decoded))
+	for _, rank := range decoded {
+		inGraphIdle = append(inGraphIdle, graphIdleForRank(rank))
+	}
+
 	return &shareReport{
 		InterGraphGap:      advise.AnalyzeInterGraphGap(decoded[0].records.Graphs, decoded[0].records.Activities, decoded[0].records.HostSamples),
 		MemoryTimeline:     advise.AnalyzeMemoryTimeline(decoded[0].records.MemoryTimeline, decoded[0].records.Ranges),
@@ -628,6 +706,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 		TopFamilies:        topFamilies,
 		Families:           families,
 		GraphLevelNote:     graphLevelNote,
+		InGraphIdle:        inGraphIdle,
 		Timeline:           tl,
 		MultiRank:          multiRank,
 		Findings:           findings,
@@ -1803,6 +1882,13 @@ tr:last-child td{border-bottom:none}
 
   <section id="section-families">
     <h2>Per-family breakdown</h2>
+    {{range .InGraphIdle}}
+    <div class="kpi-sub"><strong>In-graph idle · {{.Rank}}</strong> {{.Description}}</div>
+    {{if .Summary.Buckets}}
+    <table><thead><tr><th>Journal</th><th>Device</th><th>Batch</th><th>Graph</th><th>Replays</th><th>Idle ns/replay</th><th>Idle %</th></tr></thead>
+    <tbody>{{range .Summary.Buckets}}<tr><td>{{.Journal}}</td><td>{{.Device}}</td><td>{{.BatchBucket}}</td><td>{{.GraphID}}</td><td>{{.Replays}}</td><td>{{.IdleMeanNS}}</td><td>{{printf "%.2f" .IdlePct}}</td></tr>{{end}}</tbody></table>
+    {{end}}
+    {{end}}
     {{if .GraphLevelNote}}<p class="kpi-sub" style="margin:0 0 .65rem">{{.GraphLevelNote}}</p>{{end}}
     <table>
       <thead>

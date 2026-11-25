@@ -532,6 +532,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	// 7a. Whole-capture duty cycle. This runs before the dominance audit so
 	// that an idle-dominated capture says so above every kernel-time finding.
 	auditDeviceDutyCycle(cap, report)
+	auditInGraphIdle(cap, report)
 	auditCommunication(cap, report)
 	auditFabric(cap.Files["capture-status.json"], report)
 	auditKVCache(cap, report)

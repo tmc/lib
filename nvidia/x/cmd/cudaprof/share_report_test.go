@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1050,5 +1051,69 @@ func TestShareReportGraphLevelDecodeLabel(t *testing.T) {
 	}
 	if !strings.Contains(html, "per-kernel families need a node-level capture (--graph-trace=node)") {
 		t.Errorf("comparison HTML missing node-level capture note")
+	}
+}
+
+func TestShareReportInGraphIdle(t *testing.T) {
+	b := newJournalBuilder()
+	b.append(wire.KindCapability, map[string]any{"kind": "capability", "graph_trace_mode": "node"})
+	for _, interval := range [][2]uint64{{100_000, 200_000}, {300_000, 400_000}} {
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "name": "work",
+			"valid": true, "graph_id": 7, "graph_node_id": 1,
+			"correlation": 11, "start": interval[0], "end": interval[1],
+		})
+	}
+	cap := testCapture(map[string][]byte{"capture.journal": b.finalize()}, completeStatus())
+	rep, err := buildShareReport(shareReportInput{Ranks: []shareRankInput{{Name: "rank0", Capture: cap}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, render := range []func(io.Writer, *shareReport) error{writeShareReportText, writeShareReportHTML} {
+		var out bytes.Buffer
+		if err := render(&out, rep); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "33.33%") || !strings.Contains(out.String(), "In-graph idle") {
+			t.Fatalf("report missing graph idle measurement")
+		}
+	}
+	adv, err := advise.Analyze(cap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range adv.Items {
+		if item.Rule == "ingraph-idle-ceiling" {
+			if !strings.Contains(item.Finding, "0.100 ms") {
+				t.Fatalf("idle finding = %q, want 0.100 ms", item.Finding)
+			}
+			return
+		}
+	}
+	t.Fatal("missing ingraph-idle-ceiling finding")
+}
+
+func TestShareReportInGraphIdlePerStep(t *testing.T) {
+	rank := decodedRank{
+		stepNote: "NVTX token/step ranges (1 steps)",
+		steps:    []decodeStepWindow{{start: 10, end: 1000}},
+		records: timeline.Records{
+			Journals: []timeline.Journal{{Name: "capture", GraphTraceMode: "node"}},
+			Activities: []timeline.Activity{
+				{Journal: "capture", GraphID: 1, Correlation: 1, Start: 10, End: 100},
+				{Journal: "capture", GraphID: 1, Correlation: 1, Start: 200, End: 300},
+				{Journal: "capture", GraphID: 1, Correlation: 2, Start: 500, End: 600},
+				{Journal: "capture", GraphID: 1, Correlation: 2, Start: 750, End: 900},
+			},
+		},
+	}
+	got := graphIdleForRank(rank)
+	if got.MeanStepMS == nil || *got.MeanStepMS != 250.0/1e6 {
+		t.Fatalf("mean step idle = %+v, want 250 ns", got)
+	}
+	rank.steps = []decodeStepWindow{{start: 10, end: 700}, {start: 700, end: 1000}}
+	got = graphIdleForRank(rank)
+	if got.MeanStepMS != nil || !strings.Contains(got.Description(), "ms/replay") {
+		t.Fatalf("split replay produced step measurement: %+v", got)
 	}
 }
