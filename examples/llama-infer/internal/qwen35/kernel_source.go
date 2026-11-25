@@ -1589,6 +1589,9 @@ extern "C" __global__ void qwen35_attn_decode_gated(
     size_t head_off   = (size_t)kvh * 256 + d;
 
     __shared__ float s_red[8];
+    // The next position may overwrite partials before other warps read
+    // this result. Its first block barrier protects the separate score.
+    __shared__ float s_score;
     int lane = d & 31;
     int warp = d >> 5;
 
@@ -1607,10 +1610,10 @@ extern "C" __global__ void qwen35_attn_decode_gated(
         if (warp == 0) {
             float tot = (lane < 8) ? s_red[lane] : 0.0f;
             tot = warp_sum(tot);
-            if (lane == 0) s_red[0] = tot;
+            if (lane == 0) s_score = tot;
         }
         __syncthreads();
-        float score = s_red[0];
+        float score = s_score;
 
         float m_new = fmaxf(m, score);
         float alpha = expf(m - m_new);
@@ -1653,6 +1656,9 @@ extern "C" __global__ void qwen35_attn_causal_prefill_gated(
     size_t head_off   = (size_t)kvh * 256 + d;
 
     __shared__ float s_red[8];
+    // The next position may overwrite partials before other warps read
+    // this result. Its first block barrier protects the separate score.
+    __shared__ float s_score;
     int lane = d & 31;
     int warp = d >> 5;
 
@@ -1671,10 +1677,10 @@ extern "C" __global__ void qwen35_attn_causal_prefill_gated(
         if (warp == 0) {
             float tot = (lane < 8) ? s_red[lane] : 0.0f;
             tot = warp_sum(tot);
-            if (lane == 0) s_red[0] = tot;
+            if (lane == 0) s_score = tot;
         }
         __syncthreads();
-        float score = s_red[0];
+        float score = s_score;
 
         float m_new = fmaxf(m, score);
         float alpha = expf(m - m_new);
