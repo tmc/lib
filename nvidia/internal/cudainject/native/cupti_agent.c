@@ -2034,7 +2034,11 @@ static unsigned module_omitted;
 static uint64_t module_total_bytes;
 static uint64_t module_file_limit = 16ull * 1024 * 1024;
 static uint64_t module_total_limit = 128ull * 1024 * 1024;
-static struct { uint32_t id; uint64_t size; } module_seen[MODULE_SEEN_MAX];
+static struct {
+	uint32_t id;
+	char image[65];
+	char ptx[65];
+} module_seen[MODULE_SEEN_MAX];
 static unsigned module_seen_count;
 /* module_unchecked counts the loads that arrived once module_seen was full.
    Each was written without a duplicate check, so a capture past the bound
@@ -2054,20 +2058,21 @@ static uint64_t env_bytes(const char *name, uint64_t fallback) {
 	return (uint64_t)n;
 }
 
-/* module_first_load reports whether an (id, size) pair has not been written
+/* module_first_load reports whether this module ID and code identity have not been written
    yet, recording it when it has not. A module loaded once per context arrives
    once per load with identical bytes, and writing every copy would multiply
    the capture by the context count for nothing. Past the table's bound every
    load counts as new: writing a duplicate costs size, where refusing a
    distinct module would cost correctness. *unchecked is set for such a load,
    so its record can say it may repeat an earlier one. */
-static int module_first_load(uint32_t id, uint64_t size, int *unchecked) {
+static int module_first_load(uint32_t id, const char *image, const char *ptx, int *unchecked) {
 	*unchecked = 0;
 	for (unsigned i = 0; i < module_seen_count; i++)
-		if (module_seen[i].id == id && module_seen[i].size == size) return 0;
+		if (module_seen[i].id == id && strcmp(module_seen[i].image, image) == 0 && strcmp(module_seen[i].ptx, ptx) == 0) return 0;
 	if (module_seen_count < MODULE_SEEN_MAX) {
 		module_seen[module_seen_count].id = id;
-		module_seen[module_seen_count].size = size;
+		memcpy(module_seen[module_seen_count].image, image, 65);
+		memcpy(module_seen[module_seen_count].ptx, ptx, 65);
 		module_seen_count++;
 	} else {
 		*unchecked = 1;
@@ -2132,6 +2137,88 @@ static void sha256_hex(const unsigned char *p, size_t n, char out[65]) {
 	out[64] = '\0';
 }
 
+/* Attribute a module to the first frame outside the CUDA driver after
+   traversing the driver's resource callback frames. */
+#ifdef __linux__
+struct module_caller {
+	int in_driver;
+	char *name;
+	size_t capacity;
+};
+
+static _Unwind_Reason_Code module_caller_frame(struct _Unwind_Context *frame, void *arg) {
+	struct module_caller *caller = arg;
+	uintptr_t pc = _Unwind_GetIP(frame);
+	Dl_info info;
+	if (pc == 0 || dladdr((void *)(pc - 1), &info) == 0 || info.dli_fname == NULL) return _URC_NO_REASON;
+	const char *name = strrchr(info.dli_fname, '/');
+	name = name == NULL ? info.dli_fname : name + 1;
+	if (strncmp(name, "libcuda.so", sizeof("libcuda.so") - 1) == 0) {
+		caller->in_driver = 1;
+		return _URC_NO_REASON;
+	}
+	if (!caller->in_driver || strncmp(name, "libcupti.so", sizeof("libcupti.so") - 1) == 0) return _URC_NO_REASON;
+	size_t n = strlen(name);
+	if (n >= caller->capacity) return _URC_END_OF_STACK;
+	/* Restrict the JSON field to ordinary ELF basenames. */
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)name[i];
+		if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') &&
+		    c != '-' && c != '.' && c != '_' && c != '+') return _URC_END_OF_STACK;
+	}
+	memcpy(caller->name, name, n + 1);
+	return _URC_END_OF_STACK;
+}
+#endif
+
+/* One driver load can issue several resource notifications. Retain the PTX
+   digest until the corresponding load exits; a missed read leaves it empty. */
+static _Thread_local char loading_ptx_digest[65];
+
+static void note_module_load_ptx(const void *image) {
+	loading_ptx_digest[0] = '\0';
+#ifdef __linux__
+	if (image == NULL) return;
+	const size_t limit = 16u * 1024u * 1024u;
+	unsigned char first[4096];
+	struct iovec local = {first, sizeof(first)};
+	struct iovec remote = {(void *)image, sizeof(first)};
+	ssize_t n = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+	if (n <= 0) return;
+	const unsigned char *nul = memchr(first, 0, (size_t)n);
+	size_t size = nul == NULL ? (size_t)n : (size_t)(nul - first);
+	/* ELF and fatbin inputs are binary, not NUL-terminated PTX. */
+	for (size_t i = 0; i < size; i++) {
+		if (first[i] < ' ' && first[i] != '\n' && first[i] != '\r' && first[i] != '\t') return;
+	}
+	if (memmem(first, size, ".version ", 9) == NULL || memmem(first, size, ".target ", 8) == NULL) return;
+	if (nul != NULL) {
+		sha256_hex(first, size, loading_ptx_digest);
+		return;
+	}
+	unsigned char *buf = malloc(limit);
+	if (buf == NULL) return;
+	memcpy(buf, first, size);
+	while (size < limit && (uintptr_t)image <= UINTPTR_MAX - size) {
+		size_t chunk = limit - size;
+		if (chunk > sizeof(first)) chunk = sizeof(first);
+		local = (struct iovec){buf + size, chunk};
+		remote = (struct iovec){(void *)((uintptr_t)image + size), chunk};
+		n = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+		if (n <= 0) break;
+		nul = memchr(buf + size, 0, (size_t)n);
+		if (nul != NULL) {
+			sha256_hex(buf, (size_t)(nul - buf), loading_ptx_digest);
+			break;
+		}
+		size += (size_t)n;
+	}
+	free(buf);
+#else
+	(void)image;
+#endif
+}
+
 /* write_module writes one cubin beside the journal and records what happened to
    it. A module the budget refuses is recorded with its size rather than
    dropped: "the target loaded no such module" and "the agent declined to keep
@@ -2141,18 +2228,17 @@ static void write_module(uint32_t module_id, const char *cubin, size_t size) {
 	const char *reason = "";
 	int omit = 0, unchecked;
 	unsigned seq;
+	/* Name every observed image, even when the storage budget omits it. */
+	char digest[65];
+	sha256_hex((const unsigned char *)cubin, size, digest);
 	pthread_mutex_lock(&module_mu);
-	if (!module_first_load(module_id, (uint64_t)size, &unchecked)) { pthread_mutex_unlock(&module_mu); return; }
+	if (!module_first_load(module_id, digest, loading_ptx_digest, &unchecked)) { pthread_mutex_unlock(&module_mu); return; }
 	if ((uint64_t)size > module_file_limit) { omit = 1; reason = "over per-module budget"; }
 	else if (module_total_bytes + (uint64_t)size > module_total_limit) { omit = 1; reason = "over total module budget"; }
 	seq = module_seq++;
 	if (omit) module_omitted++;
 	else module_total_bytes += (uint64_t)size;
 	pthread_mutex_unlock(&module_mu);
-	/* Hashed whatever the budget decided: an image too large to keep is
-	   still named, so a capture can say which code ran without carrying it. */
-	char digest[65];
-	sha256_hex((const unsigned char *)cubin, size, digest);
 
 	char name[64];
 	if (snprintf(name, sizeof(name), "module-%04u-id%" PRIu32 ".cubin", seq, module_id) >= (int)sizeof(name)) return;
@@ -2190,10 +2276,15 @@ static void write_module(uint32_t module_id, const char *cubin, size_t size) {
 	   record kind into one flat structure: an unprefixed "retained" or "size"
 	   would land on a field another kind already owns, and a type that
 	   disagrees fails the whole journal rather than this record. */
+	char library[256] = "";
+#ifdef __linux__
+	struct module_caller caller = {0, library, sizeof(library)};
+	_Unwind_Backtrace(module_caller_frame, &caller);
+#endif
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload),
-		"{\"kind\":\"module\",\"module_id\":%" PRIu32 ",\"module_size\":%zu,\"module_file\":\"%s\",\"module_stored\":%s,\"module_reason\":\"%s\",\"module_unchecked\":%s,\"module_sha256\":\"%s\"}",
-		module_id, size, omit ? "" : name, omit ? "false" : "true", reason, unchecked ? "true" : "false", digest);
+		"{\"kind\":\"module\",\"module_id\":%" PRIu32 ",\"module_size\":%zu,\"module_file\":\"%s\",\"module_stored\":%s,\"module_reason\":\"%s\",\"module_unchecked\":%s,\"module_sha256\":\"%s\",\"module_loading_library\":\"%s\",\"module_ptx_sha256\":\"%s\"}",
+		module_id, size, omit ? "" : name, omit ? "false" : "true", reason, unchecked ? "true" : "false", digest, library, loading_ptx_digest);
 	if (n > 0 && (size_t)n < sizeof(payload)) (void)write_record(KIND_MODULE, now_ns(), payload, (size_t)n);
 }
 
@@ -6723,7 +6814,17 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 	case CUPTI_DRIVER_TRACE_CBID_cuModuleLoadData:
 	case CUPTI_DRIVER_TRACE_CBID_cuModuleLoadDataEx:
 	case CUPTI_DRIVER_TRACE_CBID_cuModuleLoadFatBinary: {
-		if (data->callbackSite == CUPTI_API_ENTER) { loading_module_id = 0; return 1; }
+		if (data->callbackSite == CUPTI_API_ENTER) {
+			loading_module_id = 0;
+			const void *image = NULL;
+			if ((cbid == CUPTI_DRIVER_TRACE_CBID_cuModuleLoadData || cbid == CUPTI_DRIVER_TRACE_CBID_cuModuleLoadDataEx) && data->functionParams != NULL) {
+				/* These layouts both start with { CUmodule *, const void * }. */
+				memcpy(&image, (const char *)data->functionParams + sizeof(CUmodule *), sizeof(image));
+			}
+			note_module_load_ptx(image);
+			return 1;
+		}
+		loading_ptx_digest[0] = '\0';
 		uint32_t loaded = take_loaded_module();
 		if (data->functionParams == NULL) return 1;
 		/* Every load takes CUmodule* first, so one layout reads all four. */
@@ -6735,7 +6836,13 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 	case CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadFromFile: {
 		/* A library loaded lazily announces no module here; its kernels
 		   are bound when a later call loads it. */
-		if (data->callbackSite == CUPTI_API_ENTER) { loading_module_id = 0; return 1; }
+		if (data->callbackSite == CUPTI_API_ENTER) {
+			loading_module_id = 0;
+			const cuLibraryLoadData_params *p = data->functionParams;
+			note_module_load_ptx(cbid == CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadData && p != NULL ? p->code : NULL);
+			return 1;
+		}
+		loading_ptx_digest[0] = '\0';
 		uint32_t loaded = take_loaded_module();
 		if (data->functionParams == NULL) return 1;
 		/* Both take CUlibrary* first. */

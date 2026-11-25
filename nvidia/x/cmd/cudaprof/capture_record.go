@@ -1271,10 +1271,13 @@ func writeCaptureWithProgress(path string, result *captureResult, budget capture
 			return nil, err
 		}
 		c.Modules = append(c.Modules, obs_cudaprof.Module{
-			ID:          strings.TrimSuffix(a.name, ".cubin"),
-			DriverID:    m.ID,
-			ImageSHA256: m.SHA256,
-			Code:        obs_cudaprof.CodeFiles{CUBIN: a.name},
+			ID:             strings.TrimSuffix(a.name, ".cubin"),
+			DriverID:       m.ID,
+			ImageSHA256:    m.SHA256,
+			LoadingLibrary: m.LoadingLibrary,
+			PTXSHA256:      m.PTXSHA256,
+			LibraryVersion: librarySONAMEVersion(m.LoadingLibrary),
+			Code:           obs_cudaprof.CodeFiles{CUBIN: a.name},
 		})
 	}
 	attachUnits(c, result.Activities, attachments)

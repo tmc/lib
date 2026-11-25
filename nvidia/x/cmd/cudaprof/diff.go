@@ -17,7 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-const diffUsage = "usage: cudaprof diff [--json | --web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] [-stallmap file] [-limiter file] [-base-stallmap file] [-base-limiter file] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
+const diffUsage = "usage: cudaprof diff [--json | --web] [-http=addr] [--html=file] [--no-color] [--explain] [--provenance [--fail-on-drift[=lib|cubin|ptx|math|any]]] [--kernel=name | --base-kernel=name --target-kernel=name] [-stallmap file] [-limiter file] [-base-stallmap file] [-base-limiter file] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
 	"  diff compares SASS disassembly, not time. To compare device time by kernel,\n" +
 	"  with launch counts and time per launch: cudaprof compare base.pprof target.pprof"
 
@@ -51,6 +51,8 @@ func runDiff(w io.Writer, rawArgs []string) error {
 		"stallmap": &targetProfile.stallmap, "limiter": &targetProfile.limiter,
 		"base-stallmap": &baseProfile.stallmap, "base-limiter": &baseProfile.limiter,
 	}
+	var provenance bool
+	var failOnDrift string
 	posArgs := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -70,6 +72,18 @@ func runDiff(w io.Writer, rawArgs []string) error {
 			continue
 		}
 		switch {
+		case arg == "--provenance" || arg == "-provenance":
+			provenance = true
+		case arg == "--fail-on-drift" || arg == "-fail-on-drift":
+			provenance, failOnDrift = true, "any"
+		case strings.HasPrefix(arg, "--fail-on-drift=") || strings.HasPrefix(arg, "-fail-on-drift="):
+			provenance = true
+			_, failOnDrift, _ = strings.Cut(arg, "=")
+			switch failOnDrift {
+			case "lib", "cubin", "ptx", "math", "any":
+			default:
+				return fmt.Errorf("invalid --fail-on-drift mode %q", failOnDrift)
+			}
 		case arg == "--no-color" || arg == "-no-color":
 			useColor = false
 		case arg == "--explain" || arg == "-explain":
@@ -137,6 +151,12 @@ func runDiff(w io.Writer, rawArgs []string) error {
 	if hasProfile && !jsonOutput && htmlOut == "" && !web {
 		return errors.New("stallmap and limiter flags require --web, --html, or --json")
 	}
+	if provenance {
+		if paired || web || htmlOut != "" || explain || hasProfile {
+			return errors.New("--provenance requires plain diff")
+		}
+		return runProvenanceDiff(w, posArgs, kernelFilter, failOnDrift, jsonOutput, limits)
+	}
 
 	if paired && (baseKernel == "" || targetKernel == "") {
 		return errors.New("--base-kernel and --target-kernel must be supplied together")
@@ -189,13 +209,25 @@ func runDiff(w io.Writer, rawArgs []string) error {
 		return runDiffExplain(w, posArgs[0], posArgs[1], kernelFilter, limits)
 	}
 
+	provenanceDefault := !paired && strings.HasSuffix(strings.ToLower(posArgs[0]), ".pprof") &&
+		strings.HasSuffix(strings.ToLower(posArgs[1]), ".pprof")
 	baseDisasm, err := loadDisassembly(posArgs[0], limits)
 	if err != nil {
+		if provenanceDefault {
+			if provErr := runProvenanceDiff(w, posArgs, kernelFilter, "", false, limits); provErr == nil {
+				return nil
+			}
+		}
 		return fmt.Errorf("read base %s: %w", posArgs[0], err)
 	}
 
 	targetDisasm, err := loadDisassembly(posArgs[1], limits)
 	if err != nil {
+		if provenanceDefault {
+			if provErr := runProvenanceDiff(w, posArgs, kernelFilter, "", false, limits); provErr == nil {
+				return nil
+			}
+		}
 		return fmt.Errorf("read target %s: %w", posArgs[1], err)
 	}
 
@@ -219,7 +251,15 @@ func runDiff(w io.Writer, rawArgs []string) error {
 		return fmt.Errorf("diff: %w", err)
 	}
 
-	return printDiff(w, diff, kernelFilter, useColor)
+	if err := printDiff(w, diff, kernelFilter, useColor); err != nil {
+		return err
+	}
+	if provenanceDefault {
+		if err := runProvenanceDiff(w, posArgs, kernelFilter, "", false, limits); err != nil {
+			warnProvenanceUnavailable(err)
+		}
+	}
+	return nil
 }
 
 func isTerminal(f *os.File) bool {

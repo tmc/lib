@@ -96,6 +96,12 @@ type Module struct {
 	Name       string    `json:"name,omitempty"`
 	Code       CodeFiles `json:"code,omitempty"`
 
+	// LoadingLibrary identifies the caller of the module-load API, when the
+	// producer recorded it. It may differ from the path of the code image.
+	LoadingLibrary string `json:"loading_library,omitempty"`
+	LibraryVersion string `json:"library_version,omitempty"`
+	PTXSHA256      string `json:"ptx_sha256,omitempty"`
+
 	// DriverID is the number the driver gave this module, as CUPTI reports
 	// it. ID names the stored image and is unique across a merged capture;
 	// this is what a profile sample's "module_id" label carries, because

@@ -36,6 +36,8 @@ type captureRecordPayload struct {
 	ModuleStored         bool              `json:"module_stored"`
 	ModuleReason         string            `json:"module_reason"`
 	ModuleUnchecked      bool              `json:"module_unchecked"`
+	ModulePTXSHA256      string            `json:"module_ptx_sha256"`
+	ModuleLoadingLibrary string            `json:"module_loading_library"`
 	ModuleSHA256         string            `json:"module_sha256"`
 	PCFunction           string            `json:"pc_function"`
 	PCOffset             uint64            `json:"pc_offset"`
@@ -1391,13 +1393,15 @@ func foldPCSamples(samples []capturePCSample) []capturePCSample {
 // SHA256 is the digest of the loaded image, computed by the agent whether or
 // not the image was stored. An agent older than the field leaves it empty.
 type captureModule struct {
-	ID        uint32 `json:"module_id"`
-	Size      uint64 `json:"size"`
-	File      string `json:"file,omitempty"`
-	Stored    bool   `json:"stored"`
-	Reason    string `json:"reason,omitempty"`
-	Unchecked bool   `json:"unchecked,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
+	PTXSHA256      string `json:"ptx_sha256,omitempty"`
+	LoadingLibrary string `json:"loading_library,omitempty"`
+	ID             uint32 `json:"module_id"`
+	Size           uint64 `json:"size"`
+	File           string `json:"file,omitempty"`
+	Stored         bool   `json:"stored"`
+	Reason         string `json:"reason,omitempty"`
+	Unchecked      bool   `json:"unchecked,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
 }
 
 // errJournalNotFinalized reports a journal that decoded completely but whose
@@ -1903,13 +1907,15 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped or out-of-order module record")
 			}
 			metrics.modules = append(metrics.modules, captureModule{
-				ID:        payload.ModuleID,
-				Size:      payload.ModuleSize,
-				File:      payload.ModuleFile,
-				Stored:    payload.ModuleStored,
-				Reason:    payload.ModuleReason,
-				Unchecked: payload.ModuleUnchecked,
-				SHA256:    payload.ModuleSHA256,
+				ID:             payload.ModuleID,
+				Size:           payload.ModuleSize,
+				File:           payload.ModuleFile,
+				Stored:         payload.ModuleStored,
+				Reason:         payload.ModuleReason,
+				Unchecked:      payload.ModuleUnchecked,
+				SHA256:         payload.ModuleSHA256,
+				LoadingLibrary: payload.ModuleLoadingLibrary,
+				PTXSHA256:      payload.ModulePTXSHA256,
 			})
 		case wire.KindPCSample:
 			// PC samples and the sampler's own summary, gated like module
