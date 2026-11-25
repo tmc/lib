@@ -24,6 +24,7 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
 
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
@@ -113,7 +114,14 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	if opts.LaunchManifest {
 		result.LaunchManifest = buildLaunchManifest(result)
 	}
-	budget := captureArtifactBudget{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes}
+	budget := captureArtifactBudget{
+		FileBytes:            opts.CaptureFileBytes,
+		TotalBytes:           opts.CaptureTotalBytes,
+		ModuleCodeBudget:     opts.ModuleCodeBudget,
+		ModuleCodeMaxEntry:   opts.ModuleCodeMaxEntry,
+		ModuleFilter:         opts.ModuleFilter,
+		CaptureActiveModules: opts.CaptureActiveModules,
+	}
 	maxJournalRecords := opts.MaxJournalRecords
 	if result.planBudget != nil {
 		budget = budget.effective()
@@ -126,7 +134,7 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	result.recordLimits(maxJournalRecords, budget)
 	result.keepScratch = opts.KeepScratch
 	if opts.Output != "" {
-		omitted, err := writeCaptureWithProgress(opts.Output, result, budget, stderr)
+		omitted, err := writeCaptureWithProgress(opts.Output, &result, budget, stderr)
 		if err != nil {
 			// The session directories now hold the only copy of what the
 			// target recorded.
@@ -328,6 +336,9 @@ func projectionNotes(result captureResult) string {
 	}
 	if n := uncheckedModules(result.Modules); n > 0 {
 		fmt.Fprintf(&b, "  %d module load(s) arrived after the agent's table of seen modules was full and were kept without a duplicate check, so the module census may count one image more than once\n", n)
+	}
+	if mc := result.ModuleCode; mc != nil && (mc.SkippedByBudgetModules > 0 || mc.SkippedByFilterModules > 0) {
+		fmt.Fprintf(&b, "  module code coverage: %s\n", capturefiles.DescribeModuleCodeAccounting(mc))
 	}
 	if j := result.ModuleJoin; j != nil && j.WithDigest < j.Kernels {
 		fmt.Fprintf(&b, "  %d of %d kernel record(s) carry the digest of the module image they ran from (%d name a module; %s)\n",
@@ -927,10 +938,10 @@ func labelExternalCorrelation(p *profile.Profile, session string, targetPID uint
 var writeCaptureLimits = obs_cudaprof.WriteLimits
 
 func writeCapture(path string, result captureResult, budget captureArtifactBudget) ([]captureOmittedFile, error) {
-	return writeCaptureWithProgress(path, result, budget, nil)
+	return writeCaptureWithProgress(path, &result, budget, nil)
 }
 
-func writeCaptureWithProgress(path string, result captureResult, budget captureArtifactBudget, progress io.Writer) ([]captureOmittedFile, error) {
+func writeCaptureWithProgress(path string, result *captureResult, budget captureArtifactBudget, progress io.Writer) ([]captureOmittedFile, error) {
 	hb := startFinalizeHeartbeat(progress, "preparing attachments")
 	defer hb.stop()
 	// pprof sample values are signed int64. Keep the native uint64 in the
@@ -942,6 +953,7 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 			return nil, fmt.Errorf("activity %d copy bytes %d exceed pprof int64 range", i, activity.Bytes)
 		}
 	}
+	explicitModulePolicy := budget.ModuleCodeBudget > 0 || budget.ModuleCodeMaxEntry > 0 || budget.ModuleFilter != "" || budget.CaptureActiveModules
 	budget = budget.effective()
 	var maxRecords int64
 	if result.Limits != nil {
@@ -956,8 +968,18 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 	var kept []captureAttachment
 	var omitted []captureOmittedFile
 	var stackSidecar stackSidecarRead
+	var activeCubins map[string]bool
+	var moduleAccounting *capturefiles.ModuleCodeAccounting
 	if result.ScratchDir != "" {
 		rawAttachments := scratchAttachments(result.ScratchDir)
+		nonCubins, selectedCubins, activeMap, acc, err := selectModuleAttachments(rawAttachments, result, budget, explicitModulePolicy)
+		if err != nil {
+			return nil, err
+		}
+		activeCubins = activeMap
+		moduleAccounting = acc
+		rawAttachments = append(nonCubins, selectedCubins...)
+		sort.Slice(rawAttachments, func(i, j int) bool { return rawAttachments[i].name < rawAttachments[j].name })
 		type attachmentOutcome struct {
 			kept    captureAttachment
 			omitted captureOmittedFile
@@ -1040,7 +1062,7 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 	for _, a := range kept {
 		taken[a.name] = true
 	}
-	iket, iketRequested := iketSidecars(result, taken)
+	iket, iketRequested := iketSidecars(*result, taken)
 	for _, a := range iket {
 		if a.size > budget.FileBytes {
 			omitted = append(omitted, omitAttachment(a, fmt.Sprintf("IKET sidecar exceeds capture file budget of %d bytes", budget.FileBytes)))
@@ -1058,11 +1080,19 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 			kept = append(kept, a)
 		}
 	}
+	if moduleAccounting == nil && (len(result.Modules) > 0 || explicitModulePolicy) {
+		_, _, _, acc, err := selectModuleAttachments(nil, result, budget, explicitModulePolicy)
+		if err != nil {
+			return nil, err
+		}
+		moduleAccounting = acc
+	}
+	result.ModuleCode = moduleAccounting
 	// Retained producer capability is the only provenance available here.
 	// Artifact publication must not initialize a CUDA context or substitute
 	// properties of this host for the device that produced these records.
 	provData := result.Capability
-	baseStatus := compactCaptureStatus(result)
+	baseStatus := compactCaptureStatus(*result)
 	if !result.keepScratch {
 		// The session directory is removed once this is written; a
 		// published capture must not name it.
@@ -1073,7 +1103,8 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 		result.OmittedFiles = sortedOmissions(omitted)
 		status := baseStatus
 		status.OmittedFiles = result.OmittedFiles
-		status.DetailedRecords = detailedRecordsDisposition(result)
+		status.ModuleCode = moduleAccounting
+		status.DetailedRecords = detailedRecordsDisposition(*result)
 		var err error
 		metadata, err = json.Marshal(struct {
 			Status captureStatus `json:"status"`
@@ -1089,11 +1120,19 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 			break
 		}
 		// A journal holds the records every analysis reads, so the module
-		// images and other attachments go first.
+		// images and other attachments go first — and cold/unlaunched module
+		// images go before active/launched ones.
 		largest := -1
 		for i, a := range kept {
-			if !obs_cudaprof.IsJournalName(a.name) && (largest < 0 || a.size > kept[largest].size) {
+			if strings.HasSuffix(a.name, ".cubin") && !activeCubins[a.name] && (largest < 0 || a.size > kept[largest].size) {
 				largest = i
+			}
+		}
+		if largest < 0 {
+			for i, a := range kept {
+				if !obs_cudaprof.IsJournalName(a.name) && (largest < 0 || a.size > kept[largest].size) {
+					largest = i
+				}
 			}
 		}
 		if largest < 0 {
@@ -1104,6 +1143,7 @@ func writeCaptureWithProgress(path string, result captureResult, budget captureA
 				}
 			}
 		}
+		noteTotalBudgetOmittedCubin(moduleAccounting, kept[largest])
 		omitted = append(omitted, omitAttachment(kept[largest], fmt.Sprintf("exceeds capture total budget of %d bytes", budget.TotalBytes)))
 		kept = append(kept[:largest], kept[largest+1:]...)
 	}
@@ -1376,6 +1416,18 @@ Options:
                                 does not fit is omitted, which makes the capture unusable
                                 for cudaprof gaps
   --capture-total-bytes <N>     maximum bytes for the whole capture artifact (default %[3]d)
+  --module-code-budget <N>      maximum total bytes of embedded module CUBIN images
+                                (default 128MiB; accepts K/M/G suffixes; sets
+                                CUDAPROF_MODULE_TOTAL_BYTES). Hot/launched modules are
+                                retained ahead of cold modules when over budget
+  --module-code-max-entry <N>   maximum bytes for a single module CUBIN image (default:
+                                --capture-file-bytes; accepts K/M/G suffixes; sets
+                                CUDAPROF_MODULE_FILE_BYTES)
+  --module-filter <regex>       retain only module images whose launched kernels, ELF
+                                .text.<kernel> symbols, or module names match regex
+                                (alias: --code-kernel-filter)
+  --capture-active-modules-only retain only module images actually referenced by kernels
+                                launched in the capture window (deferred on finalize)
   --observe-isolation         sample GPU residency under an existing live gpu-lock; never acquire one
   --isolation-receipt FILE      retain a bounded parent observer v1 receipt; unbound stays unchecked
   --require-isolation          require sampled clear after retaining the capture

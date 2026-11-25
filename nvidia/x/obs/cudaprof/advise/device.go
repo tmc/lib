@@ -217,12 +217,12 @@ func deviceNameFromJSON(data []byte) string {
 }
 
 func findDeviceStringInMap(m map[string]any) string {
-	if s := findStringInMap(m, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName"); s != "" {
+	if s := directStringInMap(m, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName"); s != "" {
 		return s
 	}
 	for _, infoKey := range []string{"device_info", "deviceInfo", "gpu_info", "gpuInfo"} {
 		if sub, ok := m[infoKey].(map[string]any); ok {
-			if s := findStringInMap(sub, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName", "name"); s != "" {
+			if s := directStringInMap(sub, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName", "name"); s != "" {
 				return s
 			}
 		}
@@ -231,7 +231,7 @@ func findDeviceStringInMap(m map[string]any) string {
 		if list, ok := m[listKey].([]any); ok {
 			for _, item := range list {
 				if sub, ok := item.(map[string]any); ok {
-					if s := findStringInMap(sub, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName", "name"); s != "" {
+					if s := directStringInMap(sub, "device", "device_name", "deviceName", "gpu", "product", "gpu_name", "gpuName", "name"); s != "" {
 						return s
 					}
 				}
@@ -346,13 +346,22 @@ func productFromHostNode(host string) string {
 // captureProvenanceFiles are the capture files that may record device facts.
 var captureProvenanceFiles = []string{"capture-provenance.json", "capture-status.json", "status.json", "manifest.json", "provenance.json"}
 
-// findStringInMap returns the first non-empty string under one of keys in m
-// or, failing that, in a map nested in m (iterated in deterministic key order).
-func findStringInMap(m map[string]any, keys ...string) string {
+// directStringInMap returns the first non-empty string directly under one of
+// keys in m without recursing into nested maps.
+func directStringInMap(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
 			return strings.TrimSpace(s)
 		}
+	}
+	return ""
+}
+
+// findStringInMap returns the first non-empty string under one of keys in m
+// or, failing that, in a map nested in m (iterated in deterministic key order).
+func findStringInMap(m map[string]any, keys ...string) string {
+	if s := directStringInMap(m, keys...); s != "" {
+		return s
 	}
 	subKeys := make([]string, 0, len(m))
 	for k := range m {

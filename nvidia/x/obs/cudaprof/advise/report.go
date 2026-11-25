@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ianlancetaylor/demangle"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/diag/obsevidence"
 	// occupancyCaveat qualifies every recommendation derived from an occupancy or
@@ -298,6 +299,10 @@ type Report struct {
 	// Cotenants is the foreign compute processes resident on the
 	// capture's GPUs, when [Report.AddCotenants] was given them.
 	Cotenants *cudaprof.Cotenants `json:"cotenants,omitempty"`
+
+	// ModuleCode records the capture's effective module code budget/filter and
+	// exact counts/bytes of stored vs skipped modules, when present in status.
+	ModuleCode *capturefiles.ModuleCodeAccounting `json:"module_code,omitempty"`
 }
 
 // sampleOnlyCaveat names what PC sampling cannot see. Activity tracing is the
@@ -366,6 +371,9 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 		r.Ranks.writeRanks(&sb)
 	}
 	sb.WriteString(r.Validity.FormatMarkdown())
+	if r.ModuleCode != nil && (r.ModuleCode.SkippedByBudgetModules > 0 || r.ModuleCode.SkippedByFilterModules > 0) {
+		fmt.Fprintf(&sb, "> **Module code coverage:** %s.\n\n", capturefiles.DescribeModuleCodeAccounting(r.ModuleCode))
+	}
 	// The caveats above are written before this return, not after it: a report
 	// with no findings on a capture that refused its source binding is not the
 	// same as a clean report, and rendering them identically is how a refusal

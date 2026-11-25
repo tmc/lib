@@ -43,8 +43,10 @@ type Sample struct {
 // the other bases preserve Value. Total applies only to additive counters and
 // elapsed durations and requires an output unit ending in /op.
 //
-// Kind is counter, host-elapsed, device-elapsed, kernel-duration-sum, rate, or
-// ratio. Timing units are respectively ns/op, gpu-ns/op, and kernel-sum-ns/op.
+// Kind is counter, host-elapsed, device-elapsed, kernel-duration-sum, rate,
+// ratio, or delta. Timing units are respectively ns/op, gpu-ns/op, and
+// kernel-sum-ns/op. Delta permits signed finite relative values (such as
+// speedup-pct) with raw basis; all other kinds require nonnegative values.
 // These labels describe producer assertions, not validation of its instruments.
 type Measurement struct {
 	Unit  string   `json:"unit"`
@@ -136,10 +138,11 @@ func Write(w io.Writer, run Run) error {
 		if len(s.Measurements) == 0 {
 			return fmt.Errorf("benchfmt: %s has no measurements", s.Name)
 		}
-		units := make(map[string]bool)
+		ordered := SortMeasurements(s.Measurements)
+		units := make(map[string]bool, len(ordered))
 		var row strings.Builder
 		fmt.Fprintf(&row, "%s %d", s.Name, s.Operations)
-		for _, m := range s.Measurements {
+		for _, m := range ordered {
 			if units[m.Unit] {
 				return fmt.Errorf("benchfmt: duplicate unit %q", m.Unit)
 			}
@@ -148,11 +151,16 @@ func Write(w io.Writer, run Run) error {
 			if err != nil {
 				return fmt.Errorf("benchfmt: %s: %w", s.Name, err)
 			}
+			if value == 0 {
+				value = 0 // Avoid emitting -0.
+			}
 			fmt.Fprintf(&row, " %s %s", strconv.FormatFloat(value, 'g', -1, 64), m.Unit)
 		}
 		// A JSON comment retains original values and provenance without introducing
 		// file-level keys that would split C and Go into different benchstat tables.
-		data, err := json.Marshal(s)
+		sampleRecord := s
+		sampleRecord.Measurements = ordered
+		data, err := json.Marshal(sampleRecord)
 		if err != nil {
 			return fmt.Errorf("benchfmt: provenance: %w", err)
 		}
@@ -163,32 +171,35 @@ func Write(w io.Writer, run Run) error {
 }
 
 func measurementValue(s Sample, m Measurement) (float64, error) {
-	if !token(m.Unit) || m.Value == nil {
+	if !validUnit(m.Unit) || m.Value == nil {
 		return 0, fmt.Errorf("invalid unit or missing measurement value")
 	}
 	value := *m.Value
-	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, fmt.Errorf("invalid value for %s", m.Unit)
+	}
+	if m.Kind != KindDelta && value < 0 {
 		return 0, fmt.Errorf("invalid value for %s", m.Unit)
 	}
 	timing := false
 	switch m.Kind {
-	case "host-elapsed":
-		if m.Unit != "ns/op" {
+	case KindHostElapsed:
+		if m.Unit != UnitHostNS {
 			return 0, fmt.Errorf("host elapsed time requires ns/op")
 		}
 		timing = true
-	case "device-elapsed":
-		if m.Unit != "gpu-ns/op" {
+	case KindDeviceElapsed:
+		if m.Unit != UnitGPUNS {
 			return 0, fmt.Errorf("device elapsed time requires gpu-ns/op")
 		}
 		timing = true
-	case "kernel-duration-sum":
-		if m.Unit != "kernel-sum-ns/op" {
+	case KindKernelDurationSum:
+		if m.Unit != UnitKernelSumNS {
 			return 0, fmt.Errorf("kernel duration sum requires kernel-sum-ns/op")
 		}
 		timing = true
-	case "counter", "rate", "ratio":
-		if m.Unit == "ns/op" || m.Unit == "gpu-ns/op" || m.Unit == "kernel-sum-ns/op" {
+	case KindCounter, KindRate, KindRatio, KindDelta:
+		if m.Unit == UnitHostNS || m.Unit == UnitGPUNS || m.Unit == UnitKernelSumNS {
 			return 0, fmt.Errorf("reserved timing unit %s", m.Unit)
 		}
 	default:
@@ -197,23 +208,26 @@ func measurementValue(s Sample, m Measurement) (float64, error) {
 	if timing && value == 0 {
 		return 0, fmt.Errorf("unresolved zero timing for %s", m.Unit)
 	}
+	if err := validateCanonicalUnit(m, value); err != nil {
+		return 0, err
+	}
 	switch m.Basis {
-	case "total":
+	case BasisTotal:
 		if nonAdditiveUnit(m.Unit) {
 			return 0, fmt.Errorf("rate or ratio unit cannot be normalized per operation")
 		}
-		if m.Kind == "rate" || m.Kind == "ratio" || !strings.HasSuffix(m.Unit, "/op") {
+		if m.Kind == KindRate || m.Kind == KindRatio || m.Kind == KindDelta || !strings.HasSuffix(m.Unit, "/op") {
 			return 0, fmt.Errorf("total requires additive semantics and /op unit")
 		}
 		value /= float64(s.Operations)
-	case "per-operation":
+	case BasisPerOperation:
 		if nonAdditiveUnit(m.Unit) {
 			return 0, fmt.Errorf("rate or ratio unit cannot be normalized per operation")
 		}
-		if m.Kind == "rate" || m.Kind == "ratio" || !strings.HasSuffix(m.Unit, "/op") {
+		if m.Kind == KindRate || m.Kind == KindRatio || m.Kind == KindDelta || !strings.HasSuffix(m.Unit, "/op") {
 			return 0, fmt.Errorf("per-operation requires additive semantics and /op unit")
 		}
-	case "raw":
+	case BasisRaw:
 		if timing || strings.HasSuffix(m.Unit, "/op") {
 			return 0, fmt.Errorf("raw measurement cannot claim per-operation timing or counters")
 		}
@@ -224,6 +238,54 @@ func measurementValue(s Sample, m Measurement) (float64, error) {
 		return 0, fmt.Errorf("measurement normalization underflow")
 	}
 	return value, nil
+}
+
+func validateCanonicalUnit(m Measurement, value float64) error {
+	switch m.Unit {
+	case UnitTFLOPS, UnitGBPerSec:
+		if m.Kind != KindRate || m.Basis != BasisRaw {
+			return fmt.Errorf("%s requires kind %q and basis %q", m.Unit, KindRate, BasisRaw)
+		}
+	case UnitPctRoofline:
+		if m.Kind != KindRatio || m.Basis != BasisRaw {
+			return fmt.Errorf("%s requires kind %q and basis %q", m.Unit, KindRatio, BasisRaw)
+		}
+	case UnitOccupancyPct, UnitWaveEffPct, UnitSMBusyPct, UnitDRAMPct, UnitL2HitPct:
+		if m.Kind != KindRatio || m.Basis != BasisRaw {
+			return fmt.Errorf("%s requires kind %q and basis %q", m.Unit, KindRatio, BasisRaw)
+		}
+		if value > 100 {
+			return fmt.Errorf("%s percentage %g out of [0, 100] range", m.Unit, value)
+		}
+	case UnitBlocksPerSM:
+		if (m.Kind != KindCounter && m.Kind != KindRate) || m.Basis != BasisRaw {
+			return fmt.Errorf("%s requires kind %q or %q and basis %q", m.Unit, KindCounter, KindRate, BasisRaw)
+		}
+	case UnitRegsPerThread, UnitSmemBytes, UnitTMEMCols:
+		if m.Kind != KindCounter || m.Basis != BasisRaw {
+			return fmt.Errorf("%s requires kind %q and basis %q", m.Unit, KindCounter, BasisRaw)
+		}
+	case UnitMaxErr:
+		if (m.Kind != KindRatio && m.Kind != KindCounter) || m.Basis != BasisRaw {
+			return fmt.Errorf("%s requires kind %q or %q and basis %q", m.Unit, KindRatio, KindCounter, BasisRaw)
+		}
+	case UnitSpeedupPct:
+		if m.Kind != KindDelta || m.Basis != BasisRaw {
+			return fmt.Errorf("%s requires kind %q and basis %q", m.Unit, KindDelta, BasisRaw)
+		}
+	}
+	return nil
+}
+
+func validUnit(s string) bool {
+	if !token(s) {
+		return false
+	}
+	switch s[0] {
+	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '-', '.':
+		return false
+	}
+	return !strings.ContainsAny(s, "=:")
 }
 
 func token(s string) bool { return text(s) && strings.IndexFunc(s, unicode.IsSpace) < 0 }
@@ -246,7 +308,9 @@ func configKey(s string) bool {
 // units. The producer still has to substantiate its declared measurement kind.
 func nonAdditiveUnit(unit string) bool {
 	u := strings.ToLower(strings.TrimSuffix(unit, "/op"))
-	return u == "%" || u == "pct" || u == "percent" || u == "ratio" ||
-		strings.HasSuffix(u, "/s") || strings.HasSuffix(u, "-ratio") ||
-		strings.Contains(u, ".pct") || strings.HasPrefix(u, "pct_")
+	return u == "%" || u == "pct" || u == "percent" || u == "ratio" || u == "tflops" ||
+		u == "smem-b" || u == "tmem-cols" || u == "max-err" ||
+		strings.HasSuffix(u, "/s") || strings.HasSuffix(u, "/sm") || strings.HasSuffix(u, "/thr") ||
+		strings.HasSuffix(u, "-ratio") || strings.HasSuffix(u, "-pct") ||
+		strings.Contains(u, ".pct") || strings.HasPrefix(u, "pct_") || strings.HasPrefix(u, "pct-")
 }

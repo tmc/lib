@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -79,6 +80,9 @@ type KernelReport struct {
 	Edges []cudaprof.KernelStatEdge `json:"graph_edges,omitempty"`
 	// Code is the distinct code the window and its steps ran.
 	Code *KernelCodeReport `json:"code,omitempty"`
+	// ModuleCode records the capture's effective module code budget/filter and
+	// exact stored vs skipped counts/bytes, when recorded in capture status.
+	ModuleCode *capturefiles.ModuleCodeAccounting `json:"module_code,omitempty"`
 	// Arch is the architecture blocks per SM are computed for, and
 	// ArchBasis where it came from: "capture provenance", "module images"
 	// (what the code was built for) or "-arch". Both are empty when
@@ -375,14 +379,20 @@ func kernelReport(cap *cudaprof.Capture, re *regexp.Regexp, opts compareOptions,
 		return nil, err
 	}
 	r.Code = codeReport(inside, nodes, sel, records, kopts.perStep, codeOf)
-	r.Coverage = append(r.Coverage, r.coverage(stats, outside, uneven, records)...)
+	r.ModuleCode = capturefiles.ReadModuleCodeAccounting(cap)
+	r.Coverage = append(r.Coverage, r.coverage(cap, stats, outside, uneven, records)...)
 	return r, nil
 }
 
 // coverage says what the report's table does not show. stats is every
 // kernel of the window, whatever -grep kept.
-func (r *KernelReport) coverage(stats []cudaprof.Stat, outside, uneven int, records timeline.Records) []string {
+func (r *KernelReport) coverage(cap *cudaprof.Capture, stats []cudaprof.Stat, outside, uneven int, records timeline.Records) []string {
 	var notes []string
+	if mc := r.ModuleCode; mc != nil && (mc.SkippedByBudgetModules > 0 || mc.SkippedByFilterModules > 0) {
+		notes = append(notes, "module code coverage: "+capturefiles.DescribeModuleCodeAccounting(mc))
+	} else if missing := capturefiles.MissingModuleCode(cap); len(missing) > 0 {
+		notes = append(notes, "code not captured for "+capturefiles.DescribeMissingCode(missing))
+	}
 	s := r.Side
 	hidden, hiddenReplays := int64(0), 0
 	for _, g := range r.Graphs {

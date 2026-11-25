@@ -448,14 +448,17 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if len(opts.ranks) > 0 && (opts.base != "" || opts.iterationMarker != "" || opts.target != "") {
 		return opts, errors.New("-base, -iteration-marker and -target take one capture, not several ranks")
 	}
+	if len(opts.ranks) > 0 && !isCodeFile(opts.capture) && opts.device != "" {
+		return opts, errors.New("-device takes one capture, not several ranks")
+	}
 	if opts.rankPattern != nil && !opts.perProcess {
 		return opts, errors.New("-rank-pattern needs -per-process")
 	}
 	if opts.epDistribution != "" && len(opts.ranks) == 0 && !opts.perProcess {
 		return opts, errors.New("-ep-distribution requires multiple ranks or -per-process")
 	}
-	if opts.perProcess && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.warmup != nil || opts.phase >= 0) {
-		return opts, errors.New("-per-process takes one capture, without -base, -iteration-marker, -target, -phase or warmup selection")
+	if opts.perProcess && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.device != "" || opts.warmup != nil || opts.phase >= 0) {
+		return opts, errors.New("-per-process takes one capture, without -base, -iteration-marker, -target, -device, -phase or warmup selection")
 	}
 	if opts.perProcess && !alignSet {
 		// The processes of one capture share a host and its CUPTI clock.
@@ -473,8 +476,8 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if opts.window.spec == "" && (opts.window.names != "" || opts.window.file != "") {
 		return opts, errors.New("-name-windows and -window-file require -window")
 	}
-	if !opts.perProcess && opts.selectsWindow() && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "") {
-		return opts, errors.New("window and warmup selection require one capture without -base, -iteration-marker or -target")
+	if !opts.perProcess && opts.selectsWindow() && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.device != "") {
+		return opts, errors.New("window and warmup selection require one capture without -base, -iteration-marker, -target or -device")
 	}
 	if opts.base == "" && opts.ops != "" {
 		return opts, errors.New("-ops selects a comparison and needs -base")

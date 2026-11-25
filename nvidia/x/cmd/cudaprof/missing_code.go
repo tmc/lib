@@ -13,6 +13,10 @@ import (
 // pressure, control-flow graph or code-based advice, and the view would
 // otherwise read as if it had none to show.
 func reportMissingModuleCode(w io.Writer, cap *cudaprof.Capture) {
+	acc := capturefiles.ReadModuleCodeAccounting(cap)
+	if acc != nil && (acc.SkippedByBudgetModules > 0 || acc.SkippedByFilterModules > 0) {
+		fmt.Fprintf(w, "cudaprof: module code coverage: %s\n", capturefiles.DescribeModuleCodeAccounting(acc))
+	}
 	missing := capturefiles.MissingModuleCode(cap)
 	if len(missing) == 0 {
 		return
@@ -25,5 +29,5 @@ func reportMissingModuleCode(w io.Writer, cap *cudaprof.Capture) {
 			fmt.Fprintf(w, "cudaprof: %s\n", s)
 		}
 	}
-	fmt.Fprintf(w, "cudaprof: pressure, cfg, disasm and code-based advice cannot inspect those modules\n")
+	fmt.Fprintf(w, "cudaprof: pressure, cfg, disasm and code-based advice cannot inspect those modules (raise --module-code-budget / --module-code-max-entry, or pass --capture-active-modules-only / --module-filter)\n")
 }

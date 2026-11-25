@@ -72,7 +72,7 @@ func TestFinalizeHeartbeatProgressAndJSONStdout(t *testing.T) {
 
 	var writeStderr syncBuffer
 	outPath := filepath.Join(t.TempDir(), "slow.pprof")
-	if _, err := writeCaptureWithProgress(outPath, captureResult{Session: "hb-test"}, captureArtifactBudget{}, &writeStderr); err != nil {
+	if _, err := writeCaptureWithProgress(outPath, &captureResult{Session: "hb-test"}, captureArtifactBudget{}, &writeStderr); err != nil {
 		t.Fatalf("writeCaptureWithProgress: %v", err)
 	}
 	if !strings.Contains(writeStderr.String(), "cudaprof: finalize: writing pprof (") {

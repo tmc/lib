@@ -272,6 +272,7 @@ Additional profiling, tracing, benchmark, and qualification commands:
   cudaprof tracehost -pid P -library PATH -version V [flags]
   cudaprof cuptimetrics [-device N] [-additive] [-match SUBSTR] [-sets]
   cudaprof cuptibench-import [flags] [file...]
+  cudaprof bench-export [flags] [file...]
   cudaprof nsysgaps [flags] capture.sqlite
   cudaprof otlpsend [flags] [spans.jsonl]
   cudaprof requesttrace [flags]

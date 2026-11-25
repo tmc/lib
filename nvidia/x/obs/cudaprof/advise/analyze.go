@@ -564,16 +564,34 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 // see those kernels, and a short list of findings reads as a clean bill for
 // code no finding inspected.
 func auditMissingModuleCode(cap *obsprofcore.Capture, report *Report, kernelTimes map[string]int64, totalTime int64, hasTiming bool) {
+	report.ModuleCode = capturefiles.ReadModuleCodeAccounting(cap)
 	missing := capturefiles.MissingModuleCode(cap)
+	launches, launchErr := capturefiles.CountModuleLaunches(cap)
 	if len(missing) == 0 {
-		return
+		// If modules were skipped by filter rather than budget, only raise a
+		// missing-module-code finding when a skipped module actually ran
+		// captured kernel launches.
+		filtered := capturefiles.FilteredModuleCode(cap)
+		if len(filtered) == 0 || launchErr != nil || launches == nil || launches.Total == 0 {
+			return
+		}
+		var activeFiltered []capturefiles.MissingCode
+		for _, m := range filtered {
+			if m.Module != 0 && launches.ByModule[m.Module] > 0 {
+				activeFiltered = append(activeFiltered, m)
+			}
+		}
+		if len(activeFiltered) == 0 {
+			return
+		}
+		missing = activeFiltered
 	}
 	finding := "Code not captured for " + capturefiles.DescribeMissingCode(missing)
 	// Most loaded modules never run, so the census alone overstates what
 	// the findings below cannot see. Launches that name no module understate
 	// it instead, and the share below is then only a floor.
 	var unnamed bool
-	if launches, err := capturefiles.CountModuleLaunches(cap); err == nil {
+	if launchErr == nil {
 		if s := capturefiles.DescribeMissingLaunches(missing, launches); s != "" {
 			finding += ". " + strings.ToUpper(s[:1]) + s[1:]
 			unnamed = launches.Unnamed > 0
@@ -602,7 +620,7 @@ func auditMissingModuleCode(cap *obsprofcore.Capture, report *Report, kernelTime
 	item := Item{
 		Rule:     "missing-module-code",
 		Severity: SeverityReadFirst, severityByKind: true, Category: CategoryKernel, EvidenceLevel: EvidenceObserved,
-		ActionableRecommendation: "Raise CUDAPROF_MODULE_FILE_BYTES, --capture-file-bytes or --capture-total-bytes on the capture that loads these modules; code-based findings are incomplete for them.",
+		ActionableRecommendation: "Raise --module-code-budget / --module-code-max-entry (CUDAPROF_MODULE_TOTAL_BYTES / CUDAPROF_MODULE_FILE_BYTES), --capture-file-bytes or --capture-total-bytes, or narrow capture with --capture-active-modules-only or --module-filter; code-based findings are incomplete for them.",
 		NextMeasurement:          "rerun cudaprof advise after capturing the omitted module images",
 	}
 	switch {

@@ -178,3 +178,34 @@ func TestDeviceOverride_UnknownOrAmbiguousFailsClearly(t *testing.T) {
 		})
 	}
 }
+
+func TestDeviceNameFromJSON_NestedKeysDoNotShadowDeviceInfo(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "nested toolchain product does not shadow top-level device_info.name",
+			raw:  `{"toolchain":{"product":"cupti"},"device_info":{"name":"NVIDIA GB300 Max-Q"}}`,
+			want: "NVIDIA GB300 Max-Q",
+		},
+		{
+			name: "nested child device does not shadow top-level gpu_info.name",
+			raw:  `{"a_meta":{"device":"software"},"gpu_info":{"name":"NVIDIA B200"}}`,
+			want: "NVIDIA B200",
+		},
+		{
+			name: "direct top-level device wins over nested device_info",
+			raw:  `{"device":"NVIDIA GB10","device_info":{"name":"NVIDIA B200"}}`,
+			want: "NVIDIA GB10",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := deviceNameFromJSON([]byte(tc.raw)); got != tc.want {
+				t.Errorf("deviceNameFromJSON = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

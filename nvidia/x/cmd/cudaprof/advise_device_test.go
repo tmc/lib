@@ -191,3 +191,32 @@ func TestTraceInputLimitsAlignedToMaxCaptureInputBytes(t *testing.T) {
 		t.Errorf("trace check default input_bytes = %d, want %d", got, cudaprof.MaxCaptureInputBytes)
 	}
 }
+
+func TestAdviseCLI_DeviceRejectedInUnsupportedModes(t *testing.T) {
+	unsupported := []struct {
+		name string
+		args []string
+	}{
+		{"multi-rank", []string{"-device", "gb300", "rank0.pprof", "rank1.pprof"}},
+		{"per-process", []string{"-device", "gb300", "-per-process", "cap.pprof"}},
+		{"window", []string{"-device", "gb300", "-window", "decode", "cap.pprof"}},
+		{"warmup-ms", []string{"-device", "gb300", "-warmup-ms", "10", "cap.pprof"}},
+		{"warmup-until", []string{"-device", "gb300", "-warmup-until", "step", "cap.pprof"}},
+		{"phase-window", []string{"-device", "gb300", "-phase", "0", "cap.pprof"}},
+	}
+	for _, tc := range unsupported {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parseAdviseArgs(tc.args); err == nil {
+				t.Errorf("parseAdviseArgs(%v) succeeded, want error", tc.args)
+			}
+		})
+	}
+	// Multi-file code-only mode (e.g. .sass + ptxas report) still accepts -device.
+	opts, err := parseAdviseArgs([]string{"-device", "gb300", "kernels.sass", "kernels.ptxas.txt"})
+	if err != nil {
+		t.Fatalf("parseAdviseArgs(code files with -device) failed: %v", err)
+	}
+	if opts.device != "gb300" {
+		t.Errorf("opts.device = %q, want gb300", opts.device)
+	}
+}

@@ -27,6 +27,14 @@ const (
 	captureFileBytes  = 1 << 30
 	captureTotalBytes = 1 << 30
 	captureMaxRecords = 1 << 23
+	// defaultModuleCodeBudget bounds total module CUBIN bytes retained in a
+	// capture when --module-code-budget is unset (matches the agent default,
+	// 128 MiB).
+	defaultModuleCodeBudget = 128 << 20
+	// defaultModuleStageBytes is the scratch staging limit exported to the
+	// agent when --capture-active-modules-only or --module-filter defers module
+	// retention until finalize, so cold startup modules do not evict hot ones.
+	defaultModuleStageBytes = 2 << 30
 )
 
 // captureLimits records the bounds a capture was written under, and the sizes

@@ -44,8 +44,18 @@ splitting comparison rows by C/Go implementation or run identity.
 | `host-elapsed` | `ns/op` | `total`, `per-operation` |
 | `device-elapsed` | `gpu-ns/op` | `total`, `per-operation` |
 | `kernel-duration-sum` | `kernel-sum-ns/op` | `total`, `per-operation` |
-| `counter` | Exact unit; `/op` when normalized | `raw`, `total`, `per-operation` |
-| `rate`, `ratio` | Exact source unit | `raw` |
+| `counter` | Exact unit; `/op` when normalized (`blk/sm`, `regs/thr`, `smem-B`, `tmem-cols` require `raw`) | `raw`, `total`, `per-operation` |
+| `rate` | Exact source unit (`tflops`, `gb/s`) | `raw` |
+| `ratio` | Exact source unit (`pct-roofline`, `occ-pct`, `wave-eff-pct`, `sm-busy-pct`, `dram-pct`, `l2-hit-pct`, `max-err`) | `raw` |
+| `delta` | Signed finite relative unit (`speedup-pct`) | `raw` |
+
+Measurements within each row are emitted in deterministic canonical column order:
+timing (`ns/op`, `gpu-ns/op`, `kernel-sum-ns/op`), roofline (`tflops`, `gb/s`,
+`pct-roofline`), occupancy & SM resources (`blk/sm`, `occ-pct`, `wave-eff-pct`,
+`regs/thr`, `smem-B`, `tmem-cols`), hardware counters (`sm-busy-pct`, `dram-pct`,
+`l2-hit-pct`), comparison (`max-err`, `speedup-pct`), and then any custom units
+lexicographically. Missing optional metrics (`nil` pointers) are omitted and
+never fabricated as zero.
 
 `total` divides the source value by `operations`. `per-operation` and `raw`
 preserve the source value. `ns/op` specifically means the matching Go host

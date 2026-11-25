@@ -438,6 +438,21 @@ type captureOptions struct {
 	// content. Zero means captureTotalBytes. It is recorded as
 	// CaptureFileBytes is.
 	CaptureTotalBytes int64
+	// ModuleCodeBudget bounds total module CUBIN bytes retained in the capture
+	// (default defaultModuleCodeBudget, 128 MiB). Exported to the agent as
+	// CUDAPROF_MODULE_TOTAL_BYTES (or a higher staging cap when selective or
+	// active-module filtering defers retention until finalize).
+	ModuleCodeBudget int64
+	// ModuleCodeMaxEntry bounds a single module CUBIN image in bytes (default
+	// CaptureFileBytes). Exported to the agent as CUDAPROF_MODULE_FILE_BYTES.
+	ModuleCodeMaxEntry int64
+	// ModuleFilter is an optional regexp matching target kernel names, ELF
+	// .text.<kernel> symbols, or module file/ID names (--module-filter /
+	// --code-kernel-filter).
+	ModuleFilter string
+	// CaptureActiveModules retains only modules referenced by launched kernels
+	// in the capture window (--capture-active-modules-only).
+	CaptureActiveModules bool
 	// AllowPartial accepts a capture that omitted an attachment or holds a
 	// journal over MaxJournalRecords. Without it such a capture is still
 	// written, but the command exits nonzero naming the flags to rerun with.
@@ -464,7 +479,7 @@ type captureOptions struct {
 	// passed, dormant mode defaults ON.
 	Dormant    bool
 	dormantSet bool
-	Finalize string
+	Finalize   string
 	// FinalizeRequest arms the controller-owned finalize: the path whose
 	// appearance, or a SIGUSR1 to the controller, finalizes every process
 	// generation of the capture while the target keeps running. See
@@ -649,7 +664,7 @@ type captureResult struct {
 	AnnotateGraphs      *captureAnnotateGraphs `json:"annotate_graphs,omitempty"`
 	RunIdentity         *RunIdentity           `json:"run_identity,omitempty"`
 	Isolation           *obs_cudaprof.Result   `json:"gpu_isolation,omitempty"`
-	IsolationBinding    obs_cudaprof.Binding `json:"isolation_binding"`
+	IsolationBinding    obs_cudaprof.Binding   `json:"isolation_binding"`
 	isolationRaw        []byte
 	planBudget          *obs_cudaprof.CaptureBudget
 	// keepScratch says the session directory outlives the command, so a
@@ -672,8 +687,8 @@ type captureResult struct {
 	// timeline of each generation's finalize_monotonic_nanos. Zero when the
 	// system has no such clock.
 	TargetEndNanos       uint64   `json:"target_end_monotonic_nanos,omitempty"`
-	Cancelled         bool `json:"cancelled,omitempty"`
-	ControllerSIGTERM bool `json:"controller_sigterm,omitempty"`
+	Cancelled            bool     `json:"cancelled,omitempty"`
+	ControllerSIGTERM    bool     `json:"controller_sigterm,omitempty"`
 	TransportReady       bool     `json:"transport_ready"`
 	BootstrapSeen        bool     `json:"bootstrap_seen"`
 	CollectorFinalized   bool     `json:"collector_finalized"`
@@ -742,6 +757,9 @@ type captureResult struct {
 	// either absent here, meaning the target never loaded it, or present with
 	// Stored false, meaning the capture chose not to keep it.
 	Modules []captureModule `json:"modules,omitempty"`
+	// ModuleCode records the effective module code capture policy and exact
+	// counts/bytes of stored, skipped-by-filter, and skipped-by-budget modules.
+	ModuleCode *capturefiles.ModuleCodeAccounting `json:"module_code,omitempty"`
 	// ModuleJoin says how many kernel records carry the digest of the image
 	// they ran from, out of all kernel records, and why the rest do not. It
 	// is present when the capture collected modules.
@@ -871,17 +889,27 @@ type captureAPI = obs_cudaprof.APIRecord
 // digest so the capture is still written. A zero field means the capture
 // default, captureFileBytes or captureTotalBytes.
 type captureArtifactBudget struct {
-	FileBytes  int64
-	TotalBytes int64
+	FileBytes            int64
+	TotalBytes           int64
+	ModuleCodeBudget     int64
+	ModuleCodeMaxEntry   int64
+	ModuleFilter         string
+	CaptureActiveModules bool
 }
 
 // effective substitutes the package default for every unset field.
 func (b captureArtifactBudget) effective() captureArtifactBudget {
+	if b.ModuleCodeBudget <= 0 {
+		b.ModuleCodeBudget = defaultModuleCodeBudget
+	}
 	if b.FileBytes <= 0 {
-		b.FileBytes = captureFileBytes
+		b.FileBytes = max(captureFileBytes, b.ModuleCodeMaxEntry)
+	}
+	if b.ModuleCodeMaxEntry <= 0 {
+		b.ModuleCodeMaxEntry = b.FileBytes
 	}
 	if b.TotalBytes <= 0 {
-		b.TotalBytes = captureTotalBytes
+		b.TotalBytes = max(captureTotalBytes, b.ModuleCodeBudget)
 	}
 	return b
 }
@@ -1203,6 +1231,47 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, fmt.Errorf("invalid %s %q", name, v)
 			}
 			o.CaptureFileBytes = n
+		case "--module-code-budget", "-module-code-budget":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			n, err := parseByteSize(v)
+			if err != nil {
+				return o, fmt.Errorf("invalid %s %q", name, v)
+			}
+			o.ModuleCodeBudget = n
+		case "--module-code-max-entry", "-module-code-max-entry":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			n, err := parseByteSize(v)
+			if err != nil {
+				return o, fmt.Errorf("invalid %s %q", name, v)
+			}
+			o.ModuleCodeMaxEntry = n
+		case "--module-filter", "-module-filter", "--code-kernel-filter", "-code-kernel-filter":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v == "" {
+				return o, fmt.Errorf("invalid %s: pattern is empty", name)
+			}
+			if _, err := regexp.Compile(v); err != nil {
+				return o, fmt.Errorf("invalid %s %q: %w", name, v, err)
+			}
+			o.ModuleFilter = v
+		case "--capture-active-modules-only", "-capture-active-modules-only":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.CaptureActiveModules = v
 		case "--max-records", "-max-records":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1543,6 +1612,15 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 	}
 	if o.OutputDigestFile == "" {
 		o.OutputDigestFile = os.Getenv("CUDAPROF_OUTPUT_DIGEST_FILE")
+	}
+	if o.ModuleCodeBudget == 0 {
+		if raw := strings.TrimSpace(os.Getenv("CUDAPROF_MODULE_TOTAL_BYTES")); raw != "" {
+			n, err := parseByteSize(raw)
+			if err != nil {
+				return o, fmt.Errorf("invalid CUDAPROF_MODULE_TOTAL_BYTES %q: %w", raw, err)
+			}
+			o.ModuleCodeBudget = n
+		}
 	}
 	o.RunIdentity = resolveRunIdentity(o.RunIdentity, os.Getenv, deriveCaptureProfilerMode(o))
 	if o.Inject == "" && !o.NoInject {
@@ -2015,6 +2093,18 @@ func captureBudgetFlags(o captureOptions) map[string]string {
 	}
 	if o.PMSampling && o.PMSamplingIntervalUS > 0 {
 		flags["CUDAPROF_PM_SAMPLING_INTERVAL_US"] = strconv.FormatUint(o.PMSamplingIntervalUS, 10)
+	}
+	if o.ModuleCodeMaxEntry > 0 {
+		flags["CUDAPROF_MODULE_FILE_BYTES"] = strconv.FormatInt(o.ModuleCodeMaxEntry, 10)
+	}
+	if o.CaptureActiveModules || o.ModuleFilter != "" {
+		// Stage modules in temporary scratch above the default 128 MiB cap so
+		// cold startup modules do not evict hot/matching modules before
+		// finalization filters and enforces ModuleCodeBudget.
+		stage := max(int64(defaultModuleStageBytes), o.ModuleCodeBudget, o.CaptureTotalBytes)
+		flags["CUDAPROF_MODULE_TOTAL_BYTES"] = strconv.FormatInt(stage, 10)
+	} else if o.ModuleCodeBudget > 0 {
+		flags["CUDAPROF_MODULE_TOTAL_BYTES"] = strconv.FormatInt(o.ModuleCodeBudget, 10)
 	}
 	return flags
 }

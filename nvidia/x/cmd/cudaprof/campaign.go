@@ -860,7 +860,14 @@ func runCampaignJob(ctx context.Context, job campaignJob) error {
 	opts.Stdout, opts.Stderr, opts.Log, opts.Timeout = out, stderr, log, job.Timeout
 	opts.scratch = new(captureScratch)
 	result, runErr := runCapture(ctx, opts)
-	budget := captureArtifactBudget{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes}
+	budget := captureArtifactBudget{
+		FileBytes:            opts.CaptureFileBytes,
+		TotalBytes:           opts.CaptureTotalBytes,
+		ModuleCodeBudget:     opts.ModuleCodeBudget,
+		ModuleCodeMaxEntry:   opts.ModuleCodeMaxEntry,
+		ModuleFilter:         opts.ModuleFilter,
+		CaptureActiveModules: opts.CaptureActiveModules,
+	}
 	result.recordLimits(opts.MaxJournalRecords, budget)
 	result.keepScratch = opts.KeepScratch
 	if _, err := writeCapture(job.Capture, result, budget); err != nil {
