@@ -30,6 +30,7 @@ type prefixSnapshot struct {
 	v        [][]float32
 	bytes    int64
 	lastUsed time.Time
+	lastSeq  uint64
 }
 
 type prefixCache struct {
@@ -42,6 +43,7 @@ type prefixCache struct {
 	maxBytes    int64
 	maxItems    int
 	bytes       int64
+	clock       uint64
 	hits        int64
 	misses      int64
 	saved       int64
@@ -74,11 +76,18 @@ func (c *prefixCache) load(tokens []int32) (*prefixSnapshot, int, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if len(c.entries) == 0 {
+		c.misses++
+		return nil, 0, false
+	}
+
 	if c.radix != nil {
 		matchedCount, matchedBlocks, _ := c.radix.MatchPrefix(tokens)
 		if matchedCount > 0 && len(matchedBlocks) > 0 {
 			lastBlock := matchedBlocks[len(matchedBlocks)-1]
 			if entry, ok := c.blockMap[lastBlock]; ok && entry != nil {
+				c.clock++
+				entry.lastSeq = c.clock
 				entry.lastUsed = time.Now()
 				c.hits++
 				c.saved += int64(matchedCount)
@@ -87,11 +96,14 @@ func (c *prefixCache) load(tokens []int32) (*prefixSnapshot, int, bool) {
 		}
 	}
 
+	fullKey := prefixKey(tokens)
 	for count := len(tokens); count > 0; count-- {
-		entry := c.entries[prefixKey(tokens[:count])]
+		entry := c.entries[fullKey[:4*count]]
 		if entry == nil {
 			continue
 		}
+		c.clock++
+		entry.lastSeq = c.clock
 		entry.lastUsed = time.Now()
 		c.hits++
 		c.saved += int64(count)
@@ -113,7 +125,7 @@ func (c *prefixCache) evictLocked(key string, snap *prefixSnapshot) {
 }
 
 func (c *prefixCache) store(tokens []int32, snapshot *prefixSnapshot) {
-	if c == nil || len(tokens) == 0 || snapshot == nil || snapshot.bytes <= 0 || snapshot.bytes > c.maxBytes {
+	if c == nil || len(tokens) == 0 || snapshot == nil || snapshot.bytes <= 0 || c.maxItems <= 0 || c.maxBytes <= 0 || snapshot.bytes > c.maxBytes {
 		return
 	}
 	key := prefixKey(tokens)
@@ -126,15 +138,17 @@ func (c *prefixCache) store(tokens []int32, snapshot *prefixSnapshot) {
 		var oldestKey string
 		var oldest *prefixSnapshot
 		for candidateKey, candidate := range c.entries {
-			if oldest == nil || candidate.lastUsed.Before(oldest.lastUsed) {
+			if oldest == nil || candidate.lastSeq < oldest.lastSeq || (candidate.lastSeq == oldest.lastSeq && candidate.lastUsed.Before(oldest.lastUsed)) {
 				oldestKey, oldest = candidateKey, candidate
 			}
 		}
 		c.evictLocked(oldestKey, oldest)
 	}
-	if c.bytes+snapshot.bytes > c.maxBytes {
+	if len(c.entries) >= c.maxItems || c.bytes+snapshot.bytes > c.maxBytes {
 		return
 	}
+	c.clock++
+	snapshot.lastSeq = c.clock
 	snapshot.lastUsed = time.Now()
 	c.entries[key] = snapshot
 	c.bytes += snapshot.bytes

@@ -171,6 +171,9 @@ type serveLoop struct {
 	// policy, when set, chooses each step's prompt rows in place of the
 	// settings' admission rule.
 	policy continuousbatch.PolicySwitch
+	// prefillChunk, when > 0, caps prompt rows per step (overriding
+	// -serve-prefill-chunk) to bound prefill chunk size and ITL spikes.
+	prefillChunk int
 
 	// work is the loop's own context, cancelled by stop.
 	work     context.Context
@@ -462,15 +465,17 @@ func (l *serveLoop) newPrompt(req continuousbatch.PrefillRequest) (*servePrompt,
 
 // drain runs prefill-only steps while prompts are pending and no sequence
 // is decoding. Once one is, its decode steps take the rest. Its steps run
-// with the loop's work context, so only stop ends one early.
+// with the loop's work context, so only stop ends one early. Releasing stepMu
+// between steps lets concurrent decode steps or settings updates interleave at
+// chunk boundaries when bounded-chunk prefill is active.
 func (l *serveLoop) drain() {
-	l.stepMu.Lock()
-	defer l.stepMu.Unlock()
 	for {
+		l.stepMu.Lock()
 		l.mu.Lock()
 		idle := len(l.pending) > 0 && l.live == 0
 		l.mu.Unlock()
 		if !idle {
+			l.stepMu.Unlock()
 			return
 		}
 		var schedGap time.Duration
@@ -486,6 +491,7 @@ func (l *serveLoop) drain() {
 		if timed {
 			l.lastStepEnd = time.Now()
 		}
+		l.stepMu.Unlock()
 	}
 }
 
@@ -527,7 +533,9 @@ func (l *serveLoop) runRowsLocked(ctx context.Context, decode []serveRow, decode
 // step policy set, the settings' admission rule decides.
 func (l *serveLoop) planPrompts(snapshot *servesettings.Snapshot, decode []serveRow) (limit int, reason string, separate bool) {
 	limit, reason = servePromptRowLimit(snapshot, len(decode))
+	chunk := effectivePrefillChunk(l.prefillChunk)
 	if _, p := l.policy.Policy(); p == nil {
+		limit, reason = applyPrefillChunkLimit(limit, reason, chunk, len(decode))
 		return limit, reason, false
 	}
 	contextTokens := 0
@@ -544,20 +552,24 @@ func (l *serveLoop) planPrompts(snapshot *servesettings.Snapshot, decode []serve
 	}
 	l.mu.Unlock()
 	if pendingRows == 0 {
+		limit, reason = applyPrefillChunkLimit(limit, reason, chunk, len(decode))
 		return limit, reason, false
 	}
 	plan, name, err := l.policy.Plan(len(decode), contextTokens, pendingRows)
 	switch {
 	case name == "":
+		limit, reason = applyPrefillChunkLimit(limit, reason, chunk, len(decode))
 		return limit, reason, false
 	case err != nil:
-		return limit, "policy_error", false
+		limit, reason = applyPrefillChunkLimit(limit, "policy_error", chunk, len(decode))
+		return limit, reason, false
 	}
 	limit = plan.PromptRows
 	if len(decode) > 0 && !plan.Separate {
 		limit = min(limit, serveMixedRows-len(decode))
 	}
-	return max(0, limit), name + ":" + plan.Reason, plan.Separate
+	limit, reason = applyPrefillChunkLimit(max(0, limit), name+":"+plan.Reason, chunk, len(decode))
+	return limit, reason, plan.Separate
 }
 
 // stepLocked packs and runs one step: the decode rows, then, if prefill
@@ -723,7 +735,14 @@ func (l *serveLoop) stepLocked(ctx context.Context, decode []serveRow, decodeSta
 		done = append(done, pt.p)
 	}
 	// Finished prompts lead the queue, in the order they were taken.
-	l.pending = l.pending[len(done):]
+	if len(done) > 0 {
+		clear(l.pending[:len(done)])
+		if len(done) == len(l.pending) {
+			l.pending = l.pending[:0]
+		} else {
+			l.pending = l.pending[len(done):]
+		}
+	}
 	if timed {
 		for _, rem := range l.pending {
 			pendingRowsAfter += len(rem.tokens) - rem.next

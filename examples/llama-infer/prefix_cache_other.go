@@ -28,6 +28,7 @@ type prefixSnapshot struct {
 	v        [][]float32
 	bytes    int64
 	lastUsed time.Time
+	lastSeq  uint64
 }
 
 type prefixCache struct {
@@ -37,6 +38,7 @@ type prefixCache struct {
 	maxBytes int64
 	maxItems int
 	bytes    int64
+	clock    uint64
 	hits     int64
 	misses   int64
 	saved    int64
@@ -65,11 +67,18 @@ func (c *prefixCache) load(tokens []int32) (*prefixSnapshot, int, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if len(c.entries) == 0 {
+		c.misses++
+		return nil, 0, false
+	}
+	fullKey := prefixKey(tokens)
 	for count := len(tokens); count > 0; count-- {
-		entry := c.entries[prefixKey(tokens[:count])]
+		entry := c.entries[fullKey[:4*count]]
 		if entry == nil {
 			continue
 		}
+		c.clock++
+		entry.lastSeq = c.clock
 		entry.lastUsed = time.Now()
 		c.hits++
 		c.saved += int64(count)
@@ -80,29 +89,32 @@ func (c *prefixCache) load(tokens []int32) (*prefixSnapshot, int, bool) {
 }
 
 func (c *prefixCache) store(tokens []int32, snapshot *prefixSnapshot) {
-	if c == nil || len(tokens) == 0 || snapshot == nil || snapshot.bytes <= 0 || snapshot.bytes > c.maxBytes {
+	if c == nil || len(tokens) == 0 || snapshot == nil || snapshot.bytes <= 0 || c.maxItems <= 0 || c.maxBytes <= 0 || snapshot.bytes > c.maxBytes {
 		return
 	}
 	key := prefixKey(tokens)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if previous := c.entries[key]; previous != nil {
+		delete(c.entries, key)
 		c.bytes -= previous.bytes
 	}
 	for (len(c.entries) >= c.maxItems || c.bytes+snapshot.bytes > c.maxBytes) && len(c.entries) > 0 {
 		var oldestKey string
 		var oldest *prefixSnapshot
 		for candidateKey, candidate := range c.entries {
-			if oldest == nil || candidate.lastUsed.Before(oldest.lastUsed) {
+			if oldest == nil || candidate.lastSeq < oldest.lastSeq || (candidate.lastSeq == oldest.lastSeq && candidate.lastUsed.Before(oldest.lastUsed)) {
 				oldestKey, oldest = candidateKey, candidate
 			}
 		}
 		delete(c.entries, oldestKey)
 		c.bytes -= oldest.bytes
 	}
-	if c.bytes+snapshot.bytes > c.maxBytes {
+	if len(c.entries) >= c.maxItems || c.bytes+snapshot.bytes > c.maxBytes {
 		return
 	}
+	c.clock++
+	snapshot.lastSeq = c.clock
 	snapshot.lastUsed = time.Now()
 	c.entries[key] = snapshot
 	c.bytes += snapshot.bytes
