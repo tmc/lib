@@ -546,6 +546,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	chargeModules(kernelTimes, images)
 	hasTiming := hasDeviceTiming(cap)
 	if hasTiming {
+		auditNondeterministicAtomics(report, disasm, modules, ptxMod, kernelTimes, totalTime)
 		auditCodeSize(report, images, kernelTimes, unread, maxTextBytes)
 	}
 	auditKernelFamilyDominance(cap, report, kernelTimes, totalTime, hasTiming)

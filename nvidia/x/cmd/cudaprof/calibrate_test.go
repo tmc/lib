@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -165,5 +166,34 @@ func TestAdviseCalibrationFlagsAndExecution(t *testing.T) {
 	}
 	if len(repNoCal.RuleCalibration) != 0 {
 		t.Errorf("-no-calibration produced RuleCalibration: %+v", repNoCal.RuleCalibration)
+	}
+}
+
+func TestCalibrateIngestDeduplicatesScoreABBA(t *testing.T) {
+	dir := t.TempDir()
+	verdict := filepath.Join(dir, "verdict.json")
+	ledger := filepath.Join(dir, "calibration.jsonl")
+	data := []byte(`{"result":{"verdict":"PASS","outcome":"faster","median_speedup_pct":12,"mean_speedup_pct":8,"device_arch":"sm_90"}}`)
+	if err := os.WriteFile(verdict, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"ingest", "-ledger", ledger, "-verdict", verdict, "-rule", "spill", "-kernel", "test_kernel"}
+	var out bytes.Buffer
+	for range 2 {
+		if err := runCalibrateCommand(args, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry advise.CalibrationEntry
+	if err := json.Unmarshal(body, &entry); err != nil {
+		t.Fatalf("expected one ledger row: %v", err)
+	}
+	if entry.MeasuredGainPct != 12 || entry.RuleID != "spill" || entry.Kernel != "test_kernel" ||
+		!strings.Contains(out.String(), "already recorded") {
+		t.Fatalf("entry = %+v; output = %q", entry, out.String())
 	}
 }

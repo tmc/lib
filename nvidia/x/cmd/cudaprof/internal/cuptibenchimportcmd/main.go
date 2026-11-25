@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/calibrationcmd"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
 )
 
@@ -36,6 +37,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	)
 	fs := flag.NewFlagSet("cuptibench-import", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	var calibration calibrationcmd.Options
+	calibration.Flags(fs, "calibration-ledger")
 	fs.StringVar(&format, "format", "auto", "input JSON format: auto, benchfmt, or scoreabba")
 	fs.StringVar(&verdictPath, "verdict", "", "optional ScoreABBA verdict JSON file to merge with shape stats")
 	fs.StringVar(&resourcesPath, "resources", "", "optional kernel resources JSON file (KernelMetrics map or cudaprof kernels -json)")
@@ -76,7 +79,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 
 	if format == "benchfmt" {
-		if verdictPath != "" || resourcesPath != "" || slotFilter != "" {
+		if verdictPath != "" || resourcesPath != "" || slotFilter != "" || calibration.Enabled() {
 			return fmt.Errorf("cuptibench-import: -verdict, -resources, and -slot apply only to ScoreABBA input")
 		}
 		measured, err := benchfmt.Decode(input)
@@ -100,7 +103,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 
 	if resolvedFormat == "benchfmt" {
-		if verdictPath != "" || resourcesPath != "" || slotFilter != "" {
+		if verdictPath != "" || resourcesPath != "" || slotFilter != "" || calibration.Enabled() {
 			return fmt.Errorf("cuptibench-import: -verdict, -resources, and -slot apply only to ScoreABBA input")
 		}
 		measured, err := benchfmt.Decode(bytes.NewReader(data))
@@ -149,6 +152,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	measured, err := benchfmt.ConvertScoreABBA(receipt, opts)
 	if err != nil {
 		return err
+	}
+	if calibration.Enabled() {
+		verdict := receipt.Verdict
+		if opts.Verdict != nil {
+			verdict = opts.Verdict.Result
+		}
+		if _, _, err := calibration.AppendScoreABBA(verdict); err != nil {
+			return fmt.Errorf("cuptibench-import: calibrate verdict: %w", err)
+		}
 	}
 	return benchfmt.Write(stdout, measured)
 }

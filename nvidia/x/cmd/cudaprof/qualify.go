@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/calibrationcmd"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -83,6 +84,7 @@ const (
 )
 
 type qualifyOptions struct {
+	calibration      calibrationcmd.Options
 	requireIsolation bool
 	manifest         string
 	gaps             gapOptions
@@ -96,7 +98,7 @@ type qualifyOptions struct {
 	stagesPath       string
 }
 
-const qualifyUsage = "usage: cudaprof qualify (-warmup-until=RE | -warmup-ms=N) [-noise-multiplier=3] [-noise-floor-ms=1] [-violations=FILE [-violation-margin=2s] [-min-blocks=N]] [-ops ops.txt] [-stages stages.txt] [-max-records=N] [-json] manifest.txt"
+const qualifyUsage = "usage: cudaprof qualify (-warmup-until=RE | -warmup-ms=N) [-noise-multiplier=3] [-noise-floor-ms=1] [-violations=FILE [-violation-margin=2s] [-min-blocks=N]] [-ops ops.txt] [-stages stages.txt] [-max-records=N] [-calibration-ledger FILE (-rule ID | -rules IDs)] [-json] manifest.txt"
 
 // runQualifyCommand implements "cudaprof qualify".
 func runQualifyCommand(args []string, stdout io.Writer) error {
@@ -166,6 +168,11 @@ func runQualifyCommand(args []string, stdout io.Writer) error {
 			return fmt.Errorf("qualify: %w", err)
 		}
 	}
+	if opts.calibration.Enabled() && q.Verdict != verdictRefused {
+		if err := calibrateQualification(opts.calibration, q); err != nil {
+			return fmt.Errorf("qualify: calibrate verdict: %w", err)
+		}
+	}
 	if opts.json {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -184,12 +191,38 @@ func runQualifyCommand(args []string, stdout io.Writer) error {
 	return &exitCodeError{Code: 2, Err: fmt.Errorf("qualify: verdict %s: noise gate %s, sign gate %s", q.Verdict, q.NoiseGate, q.SignGate)}
 }
 
+func calibrateQualification(o calibrationcmd.Options, q *Qualification) error {
+	scored := q.scored()
+	var gains []float64
+	arch := scored[0].arch
+	for _, e := range scored {
+		if e.arch != arch {
+			return errors.New("scored captures disagree on target architecture")
+		}
+	}
+	for i := 0; i < len(scored); i += 4 {
+		c := float64(scored[i].SteadyNanos) + float64(scored[i+3].SteadyNanos)
+		g := float64(scored[i+1].SteadyNanos) + float64(scored[i+2].SteadyNanos)
+		if c <= 0 || g <= 0 {
+			return errors.New("scored captures lack positive steady duration")
+		}
+		gains = append(gains, 100*(c-g)/c)
+	}
+	id, err := calibrationcmd.VerdictID("qualify", q)
+	if err != nil {
+		return err
+	}
+	_, _, err = o.Append(id, arch, "qualify-auto", median(gains))
+	return err
+}
+
 // parseQualifyArgs returns options with an empty manifest and a nil error
 // when help was requested and printed.
 func parseQualifyArgs(args []string, stdout io.Writer) (qualifyOptions, error) {
 	var opts qualifyOptions
 	fs := flag.NewFlagSet("qualify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	opts.calibration.Flags(fs, "calibration-ledger")
 	fs.Float64Var(&opts.gaps.warmupMS, "warmup-ms", 0, "exclude the first `N` ms of each capture's device timeline")
 	fs.StringVar(&opts.gaps.warmupUntil, "warmup-until", "", "exclude everything before the first kernel matching `RE`")
 	fs.Float64Var(&opts.noiseMultiplier, "noise-multiplier", 3, "the noise gate passes when |effect| exceeds this many noise floors")
@@ -317,11 +350,12 @@ Options:
 
 // qualifyEntry is one capture of the campaign.
 type qualifyEntry struct {
-	requireIsolation bool
-	Isolation        cudaprof.Result `json:"gpu_isolation"`
-	Block            string          `json:"block"`
-	Arm              string          `json:"arm"`
-	Path             string          `json:"path"`
+	arch               string
+	requireIsolation   bool
+	Isolation          cudaprof.Result `json:"gpu_isolation"`
+	Block              string          `json:"block"`
+	Arm                string          `json:"arm"`
+	Path               string          `json:"path"`
 	SteadyNanos        int64    `json:"steady_span_ns"`
 	WholeNanos         int64    `json:"whole_span_ns"`
 	DraftTokens        *int     `json:"draft_tokens,omitempty"`
@@ -420,6 +454,7 @@ func measureQualifyEntry(e *qualifyEntry, opts gapOptions, rules opRules, stages
 		return fmt.Errorf("read capture %s: %w", e.Path, err)
 	}
 	e.Isolation = captureIsolation(cap)
+	e.arch = captureDeviceOf(cap).Arch
 	report, err := analyzeGaps(cap, opts)
 	if err != nil {
 		return fmt.Errorf("analyze %s: %w", e.Path, err)

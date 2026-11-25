@@ -505,22 +505,34 @@ func AppendCalibrationEntry(path string, e CalibrationEntry) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(norm)
+	f, err := openCalibrationLedgerForAppend(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return writeCalibrationEntry(f, norm)
+}
+
+func openCalibrationLedgerForAppend(path string) (*os.File, error) {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create calibration ledger directory: %w", err)
+		}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open calibration ledger %s: %w", path, err)
+	}
+	return f, nil
+}
+
+func writeCalibrationEntry(f *os.File, e CalibrationEntry) error {
+	data, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("marshal calibration entry: %w", err)
 	}
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("create calibration ledger directory: %w", err)
-		}
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("open calibration ledger %s: %w", path, err)
-	}
-	defer f.Close()
 	if _, err := f.Write(append(data, '\n')); err != nil {
-		return fmt.Errorf("write calibration ledger %s: %w", path, err)
+		return fmt.Errorf("write calibration ledger %s: %w", f.Name(), err)
 	}
 	return nil
 }

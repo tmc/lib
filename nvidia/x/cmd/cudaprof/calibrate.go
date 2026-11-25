@@ -7,14 +7,18 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/calibrationcmd"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
 )
 
 const calibrateUsage = `usage: cudaprof calibrate record -ledger FILE (-rule ID | -rules ID1,ID2,...) -predicted PCT (-before US -after US | -speedup X | -measured PCT) [-arch SM] [-kernel NAME] [-verdict ID] [-note TEXT]
+       cudaprof calibrate ingest -ledger FILE -verdict FILE (-rule ID | -rules ID1,ID2,...) [-advise FILE] [-kernel NAME]
        cudaprof calibrate report [-ledger FILE] [-arch SM] [-json]`
 
 func runCalibrateCommand(args []string, out io.Writer) error {
@@ -25,11 +29,50 @@ func runCalibrateCommand(args []string, out io.Writer) error {
 	switch args[0] {
 	case "record":
 		return runCalibrateRecord(args[1:], out)
+	case "ingest":
+		return runCalibrateIngest(args[1:], out)
 	case "report":
 		return runCalibrateReport(args[1:], out)
 	default:
 		return fmt.Errorf("unknown calibrate subcommand %q\n%s", args[0], calibrateUsage)
 	}
+}
+
+func runCalibrateIngest(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("calibrate ingest", flag.ContinueOnError)
+	fs.SetOutput(out)
+	var o calibrationcmd.Options
+	o.Flags(fs, "ledger")
+	var path string
+	fs.StringVar(&path, "verdict", "", "ScoreABBA verdict JSON")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 || path == "" || o.Ledger() == "" {
+		return errors.New("calibrate ingest requires -verdict and a ledger path")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	v, err := benchfmt.DecodeScoreABBAVerdict(f)
+	if err != nil {
+		return err
+	}
+	entry, appended, err := o.AppendScoreABBA(v.Result)
+	if err != nil {
+		return fmt.Errorf("calibrate ingest: %w", err)
+	}
+	action := "recorded"
+	if !appended {
+		action = "already recorded"
+	}
+	_, err = fmt.Fprintf(out, "%s calibration verdict %s\n", action, entry.VerdictID)
+	return err
 }
 
 func runCalibrateRecord(args []string, out io.Writer) error {

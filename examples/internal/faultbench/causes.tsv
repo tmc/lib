@@ -61,6 +61,7 @@ advise	moe-1cta-gather	-
 advise	narrow-ldg-loads	-
 advise	no-tcgen05-mma	-
 advise	no-tma-utmaldg	-
+advise	nondeterministic-float-atomic	-
 advise	occupancy	-
 advise	op-base	delayed-kernel
 advise	op-prefill-base	wrong-chunk

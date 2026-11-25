@@ -32,11 +32,12 @@ type DeterminismReport struct {
 // Reads of SR_CTAID (block index) are not tainted, so kernels that use
 // blockIdx to index disjoint output rows pass cleanly.
 func AuditDeterminism(fn *Function) DeterminismReport {
-	rep := DeterminismReport{Function: fn.Name, Pass: true}
+	rep := DeterminismReport{Pass: true}
 	if fn == nil {
 		return rep
 	}
 
+	rep.Function = fn.Name
 	tainted := make(map[Register]bool)
 	var sources []string
 
@@ -109,14 +110,20 @@ func AuditDeterminism(fn *Function) DeterminismReport {
 }
 
 func isFPAtomic(opcode string) bool {
-	base := BaseOpcode(opcode)
-	switch base {
+	parts := strings.Split(strings.ToUpper(opcode), ".")
+	switch parts[0] {
 	case "RED", "REDG", "ATOM", "ATOMG":
 	default:
 		return false
 	}
-	for _, mod := range []string{".F16", ".BF16", ".F32", ".F64", ".FP16", ".FP32"} {
-		if strings.Contains(opcode, mod) {
+	for _, mod := range parts[1:] {
+		if mod == "SHARED" {
+			return false
+		}
+	}
+	for _, mod := range parts[1:] {
+		switch mod {
+		case "F16", "F16X2", "BF16", "BF16X2", "F32", "F64", "FP16", "FP32", "FP64":
 			return true
 		}
 	}

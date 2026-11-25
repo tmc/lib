@@ -126,6 +126,8 @@ func rulePriority(rule string) int {
 		return 5
 	case "tileir-occupancy-overcommit":
 		return 6
+	case "nondeterministic-float-atomic":
+		return 7
 	case "gpr-cliff", "occupancy", "tensor-path", "warp-mma-wgmma":
 		return 20
 	default:
@@ -176,38 +178,39 @@ func rankItems(items []Item) {
 // ruleNames describes each groupable rule, for the finding that holds its
 // findings.
 var ruleNames = map[string]string{
-	"single-warp":                 "single-warp occupancy",
-	"imad-wide":                   "scalar address arithmetic (IMAD.WIDE)",
-	"fastmath":                    "precise float math with local memory",
-	"spill":                       "register spill",
-	"gpr-limit":                   "register limit",
-	"gpr-cliff":                   "register occupancy cliff",
-	"ugpr":                        "uniform register pressure",
-	"ptx-scalar-load":             "PTX scalar global load",
-	"ptx-mad-wide":                "PTX scalar address arithmetic",
-	"frame-size":                  "local stack frame",
-	"maxreg":                      "compiler register limit",
-	"occupancy":                   "theoretical occupancy",
-	"kernel-patterns":             "kernel code pattern",
-	"unmeasured-sequence":         "short-kernel sequence without timing",
-	"short-sequence":              "short-kernel sequence duty cycle",
-	"host-loop":                   "repeated host loop dispatch",
-	"round-trip":                  "intermediate tensor round-trip",
-	"shared-activation":           "shared activation load",
-	"tensor-path":                 "tensor path",
-	"chain-fusion":                "repeated short-kernel chain",
-	"latency-bound":               "latency-bound grid",
-	"inter-graph-host-gap":        "inter-graph host gap breakdown",
-	"gpu-memory-breakdown":        "GPU memory breakdown and graph pool footprint",
-	"warp-mma-tcgen05":            "warp-level MMA where tcgen05 applies",
-	"warp-mma-wgmma":              "warp-level MMA where wgmma applies",
-	"no-tcgen05-mma":              "missing tcgen05 MMA (UTCHMMA/UTCQMMA/UTCMMA)",
-	"fp4-dequant":                 "FP4 decoded in registers",
-	"no-tma-utmaldg":              "raw LDG without TMA (UTMALDG)",
-	"narrow-ldg-loads":            "narrow 8/16-bit global loads (LDG)",
-	"arch-features-unused":        "unused target hardware features",
-	"wave-quantization":           "wave quantization tail inefficiency",
-	"tileir-occupancy-overcommit": "Tile IR occupancy register over-commit",
+	"nondeterministic-float-atomic": "nondeterministic global float atomic",
+	"single-warp":                   "single-warp occupancy",
+	"imad-wide":                     "scalar address arithmetic (IMAD.WIDE)",
+	"fastmath":                      "precise float math with local memory",
+	"spill":                         "register spill",
+	"gpr-limit":                     "register limit",
+	"gpr-cliff":                     "register occupancy cliff",
+	"ugpr":                          "uniform register pressure",
+	"ptx-scalar-load":               "PTX scalar global load",
+	"ptx-mad-wide":                  "PTX scalar address arithmetic",
+	"frame-size":                    "local stack frame",
+	"maxreg":                        "compiler register limit",
+	"occupancy":                     "theoretical occupancy",
+	"kernel-patterns":               "kernel code pattern",
+	"unmeasured-sequence":           "short-kernel sequence without timing",
+	"short-sequence":                "short-kernel sequence duty cycle",
+	"host-loop":                     "repeated host loop dispatch",
+	"round-trip":                    "intermediate tensor round-trip",
+	"shared-activation":             "shared activation load",
+	"tensor-path":                   "tensor path",
+	"chain-fusion":                  "repeated short-kernel chain",
+	"latency-bound":                 "latency-bound grid",
+	"inter-graph-host-gap":          "inter-graph host gap breakdown",
+	"gpu-memory-breakdown":          "GPU memory breakdown and graph pool footprint",
+	"warp-mma-tcgen05":              "warp-level MMA where tcgen05 applies",
+	"warp-mma-wgmma":                "warp-level MMA where wgmma applies",
+	"no-tcgen05-mma":                "missing tcgen05 MMA (UTCHMMA/UTCQMMA/UTCMMA)",
+	"fp4-dequant":                   "FP4 decoded in registers",
+	"no-tma-utmaldg":                "raw LDG without TMA (UTMALDG)",
+	"narrow-ldg-loads":              "narrow 8/16-bit global loads (LDG)",
+	"arch-features-unused":          "unused target hardware features",
+	"wave-quantization":             "wave quantization tail inefficiency",
+	"tileir-occupancy-overcommit":   "Tile IR occupancy register over-commit",
 }
 
 // groupRules replaces the findings of each rule that fired more than once
