@@ -214,6 +214,27 @@ func (b *Builder) ResidualRMSNormOutputsWithPrecision(x, residual, weight egraph
 	)
 }
 
+// DualResidualRMSNormOutputs adds a fused 3-op transformer residual boundary
+// term matching stock unfused PL20/AFMoE2 semantics:
+//
+//	post         = bf16(RMSNorm(sub, wPost, dim, epsPost))
+//	residual_out = bf16(residual + post)
+//	norm_out     = RMSNorm(residual_out, wNext, dim, epsNext)
+//
+// Lowering with [CompileWithOptions] and [RowOrderFlashInfer0618] emits a
+// single warp-per-row (0 smem, 0 barriers, VEC=8 LDG.E.128/STG.E.128) kernel
+// matching stock flashinfer 0.6.18 CuTe-DSL RMSNormKernel + ATen BF16 add
+// bit-for-bit, replacing all 3 launches (post_norm + add + pre_norm) with 1.
+func (b *Builder) DualResidualRMSNormOutputs(sub, residual, wPost, wNext egraph.Id, dim int, epsPost, epsNext float32, resDType DType) egraph.Id {
+	post := b.Cast(BF16, b.RMSNorm(sub, wPost, dim, epsPost))
+	res := b.Cast(BF16, b.Map(MustLambda("(add $0 $1)"), residual, post))
+	norm := b.RMSNorm(res, wNext, dim, epsNext)
+	return b.Outputs(
+		b.Output("residual_out", resDType, res),
+		b.Output("norm_out", 0, norm),
+	)
+}
+
 // AttentionWithGate adds a [Builder.PagedAttention] term followed by
 // [Builder.RMSNormGate] so equality saturation ([Optimize]) rewrites the pair
 // into a single gated [PagedAttention] launch (PagedAttention{Gate: true}).

@@ -29,11 +29,31 @@ func TestTVMFFIFlashInfer0618Geometry(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	b2 := NewBuilder()
+	sub := b2.Input("sub", BF16, 8, 1920)
+	res := b2.Input("residual", BF16, 8, 1920)
+	wp := b2.Input("w_post", BF16, 1920)
+	wn := b2.Input("w_next", BF16, 1920)
+	root2 := b2.DualResidualRMSNormOutputs(sub, res, wp, wn, 1920, 1e-5, 1e-5, BF16)
+	expr2, err := Optimize(b2.G, root2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan2, err := CompileWithOptions(expr2, "dual_rmsnorm_fi0618", BF16, CompileOptions{
+		Target:         "sm_103a",
+		SumPrecision:   SumPrecisionBF16,
+		ReductionOrder: RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []struct {
 		name string
 		rk   RowKernel
 	}{
 		{"add_rmsnorm", *plan1.Kernels[0].Row},
+		{"dual_rmsnorm", *plan2.Kernels[0].Row},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src, err := SourceTVMFFI(tc.rk)
@@ -386,6 +406,58 @@ func TestPDLTempColVectorLoadedAfterWait(t *testing.T) {
 	}
 	if !strings.Contains(afterWait, dynBuf) {
 		t.Errorf("temp ColVector %s not loaded after eg_pdl_wait():\n%s", dynBuf, afterWait)
+	}
+
+	// Also verify RowOrderFlashInfer0618 does not prefetch a Dynamic weight
+	// (while still prefetching a static weight ahead of eg_pdl_wait()).
+	bFI := NewBuilder()
+	subFI := bFI.Input("sub", BF16, 4, 64)
+	resFI := bFI.Input("residual", BF16, 4, 64)
+	wpFI := bFI.Input("w_post", BF16, 64)
+	wnFI := bFI.Input("w_next", BF16, 64)
+	rootFI := bFI.DualResidualRMSNormOutputs(subFI, resFI, wpFI, wnFI, 64, 1e-5, 1e-5, BF16)
+	exprFI, err := Optimize(bFI.G, rootFI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planFI, err := CompileWithOptions(exprFI, "pdl_fi0618_dynw", BF16, CompileOptions{
+		PDL:            true,
+		SumPrecision:   SumPrecisionBF16,
+		ReductionOrder: RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		t.Fatalf("CompileWithOptions FI0618: %v", err)
+	}
+	for _, tc := range []struct {
+		static  string
+		dynamic string
+	}{
+		{static: "w_post", dynamic: "w_next"},
+		{static: "w_next", dynamic: "w_post"},
+	} {
+		t.Run(tc.dynamic, func(t *testing.T) {
+			rk := *planFI.Kernels[0].Row
+			rk.Inputs = append([]RowTensor(nil), rk.Inputs...)
+			for i, in := range rk.Inputs {
+				if in.Kind == ColVector && in.buffer() == tc.dynamic {
+					rk.Inputs[i].Dynamic = true
+				}
+			}
+			body, err := rk.body()
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, after, ok := strings.Cut(body, "eg_pdl_wait();")
+			if !ok {
+				t.Fatalf("missing eg_pdl_wait() in FI0618 kernel:\n%s", body)
+			}
+			if !strings.Contains(before, tc.static) {
+				t.Errorf("want static weight %s prefetched before eg_pdl_wait:\n%s", tc.static, before)
+			}
+			if strings.Contains(before, tc.dynamic) || !strings.Contains(after, tc.dynamic) {
+				t.Errorf("want dynamic weight %s loaded after eg_pdl_wait only:\n%s", tc.dynamic, body)
+			}
+		})
 	}
 }
 

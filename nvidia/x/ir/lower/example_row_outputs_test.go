@@ -31,6 +31,32 @@ func ExampleBuilder_ResidualRMSNormOutputs() {
 	// output: norm_out bf16 [2 64]
 }
 
+func ExampleBuilder_DualResidualRMSNormOutputs() {
+	b := lower.NewBuilder()
+	sub := b.Input("sub", lower.BF16, 2, 64)
+	residual := b.Input("residual", lower.BF16, 2, 64)
+	wPost := b.Input("w_post", lower.BF16, 64)
+	wNext := b.Input("w_next", lower.BF16, 64)
+	root := b.DualResidualRMSNormOutputs(sub, residual, wPost, wNext, 64, 1e-5, 1e-5, lower.BF16)
+
+	expr, err := lower.Optimize(b.G, root)
+	if err != nil {
+		panic(err)
+	}
+	plan, err := lower.CompileWithOptions(expr, "dual_res_norm", lower.BF16, lower.CompileOptions{
+		SumPrecision:   lower.SumPrecisionBF16,
+		ReductionOrder: lower.RowOrderFlashInfer0618,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("kernels:", len(plan.Kernels))
+	fmt.Println("fi0618:", plan.Kernels[0].Row.ReductionOrder == lower.RowOrderFlashInfer0618)
+	// Output:
+	// kernels: 1
+	// fi0618: true
+}
+
 func ExampleCompileWithOptions() {
 	b := lower.NewBuilder()
 	x := b.Input("x", lower.BF16, 4, 960)

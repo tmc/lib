@@ -1462,3 +1462,186 @@ func TestCompileForResidualRMSNormFlashInfer0618BF16(t *testing.T) {
 		}
 	})
 }
+
+func TestRowKernelFlashInfer0618DualResidual(t *testing.T) {
+	tests := []struct {
+		name       string
+		rows       int
+		dim        int
+		epsPost    float32
+		epsNext    float32
+		pdl        bool
+		wantBlocks int
+		wantPow2   bool
+	}{
+		{name: "D960_1e5_pdl", rows: 5, dim: 960, epsPost: 1e-5, epsNext: 1e-5, pdl: true, wantBlocks: 4, wantPow2: false},
+		{name: "D960_mixed_eps_nopdl", rows: 3, dim: 960, epsPost: 1e-5, epsNext: 1e-6, pdl: false, wantBlocks: 4, wantPow2: false},
+		{name: "D1920_1e6_pdl", rows: 5, dim: 1920, epsPost: 1e-6, epsNext: 1e-6, pdl: true, wantBlocks: 8, wantPow2: false},
+		{name: "D2048_pow2_nopdl", rows: 2, dim: 2048, epsPost: 1e-5, epsNext: 1e-5, pdl: false, wantBlocks: 8, wantPow2: true},
+	}
+
+	fi0618Step := func(xBF []float32, wVals []float64, dim, blocks int, eps float32, pow2 bool) []float32 {
+		var laneAcc [32]float32
+		for lane := 0; lane < 32; lane++ {
+			var a float32
+			for blk := 0; blk < blocks; blk++ {
+				base := blk*256 + lane*8
+				if base >= dim {
+					continue
+				}
+				for j := 0; j < 8; j++ {
+					v := xBF[base+j]
+					a = a + v*v
+				}
+			}
+			laneAcc[lane] = a
+		}
+		for _, off := range []int{1, 2, 4, 8, 16} {
+			var next [32]float32
+			for lane := 0; lane < 32; lane++ {
+				next[lane] = laneAcc[lane^off] + laneAcc[lane]
+			}
+			laneAcc = next
+		}
+		sumSq := laneAcc[0]
+		var denom float32
+		if pow2 {
+			denom = float32(math.FMA(float64(sumSq), float64(1.0/float32(dim)), float64(eps)))
+		} else {
+			denom = sumSq/float32(dim) + eps
+		}
+		rstd := float32(1.0) / float32(math.Sqrt(float64(denom)))
+		out := make([]float32, dim)
+		for c := 0; c < dim; c++ {
+			out[c] = BF16.Round((xBF[c] * rstd) * float32(wVals[c]))
+		}
+		return out
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := NewBuilder()
+			sub := b.Input("sub", BF16, tt.rows, tt.dim)
+			res := b.Input("residual", BF16, tt.rows, tt.dim)
+			wp := b.Input("w_post", BF16, tt.dim)
+			wn := b.Input("w_next", BF16, tt.dim)
+			root := b.DualResidualRMSNormOutputs(sub, res, wp, wn, tt.dim, tt.epsPost, tt.epsNext, BF16)
+			expr, rewrites, err := OptimizeRewrites(b.G, root)
+			if err != nil {
+				t.Fatalf("OptimizeRewrites: %v", err)
+			}
+			_ = rewrites
+			plan, err := CompileWithOptions(expr, "dualres_"+strings.ToLower(tt.name), BF16, CompileOptions{
+				Target:         "sm_103a",
+				PDL:            tt.pdl,
+				SumPrecision:   SumPrecisionBF16,
+				ReductionOrder: RowOrderFlashInfer0618,
+			})
+			if err != nil {
+				t.Fatalf("CompileWithOptions: %v", err)
+			}
+			if len(plan.Kernels) != 1 || plan.Kernels[0].Row == nil {
+				t.Fatalf("expected 1 fused RowKernel, got %d kernels", len(plan.Kernels))
+			}
+			src, err := plan.Source()
+			if err != nil {
+				t.Fatalf("Source: %v", err)
+			}
+			if !strings.Contains(src, fmt.Sprintf("constexpr int NUM_BLOCKS = %d;", tt.wantBlocks)) {
+				t.Errorf("missing NUM_BLOCKS=%d in source", tt.wantBlocks)
+			}
+			ksrc := src
+			if idx := strings.Index(src, "__global__"); idx >= 0 {
+				ksrc = src[idx:]
+			}
+			if strings.Contains(ksrc, "__shared__") || strings.Contains(ksrc, "__syncthreads(") {
+				t.Errorf("FlashInfer0618 3-op DualRes must use 0 smem and 0 __syncthreads")
+			}
+			if tt.wantPow2 && !strings.Contains(src, "fmaf(") {
+				t.Errorf("pow2 D=%d should emit fmaf inv-RMS", tt.dim)
+			}
+			if !tt.wantPow2 && !strings.Contains(src, "__fdiv_rn(") {
+				t.Errorf("non-pow2 D=%d should emit __fdiv_rn inv-RMS", tt.dim)
+			}
+			if tt.pdl {
+				if !strings.Contains(src, "eg_pdl_wait();") || !strings.Contains(src, "eg_pdl_launch_dependents();") {
+					t.Errorf("PDL kernel missing wait/launch_dependents")
+				}
+				waitIdx := strings.Index(src, "eg_pdl_wait();")
+				wpIdx := strings.Index(src, "wp_raw[b]")
+				wnIdx := strings.Index(src, "w_raw[b]")
+				if wpIdx < 0 || wnIdx < 0 || wpIdx > waitIdx || wnIdx > waitIdx {
+					t.Errorf("static weights wp_raw/w_raw must be prefetched before eg_pdl_wait()")
+				}
+			}
+
+			// Host-emulator bit-exact check with NaN-poisoned OOB tail canaries.
+			pad := 256
+			subVals := make([]float64, tt.rows*tt.dim+pad)
+			resVals := make([]float64, tt.rows*tt.dim+pad)
+			wpVals := make([]float64, tt.dim+pad)
+			wnVals := make([]float64, tt.dim+pad)
+			for i := range subVals {
+				if i < tt.rows*tt.dim {
+					subVals[i] = float64(BF16.Round(float32(math.Sin(float64(i)*0.13)*2.5 + 0.1)))
+					resVals[i] = float64(BF16.Round(float32(math.Cos(float64(i)*0.07)*1.7 - 0.2)))
+				} else {
+					subVals[i] = math.NaN()
+					resVals[i] = math.NaN()
+				}
+			}
+			for i := range wpVals {
+				if i < tt.dim {
+					wpVals[i] = float64(BF16.Round(float32(1.0 + 0.2*math.Sin(float64(i)*0.11))))
+					wnVals[i] = float64(BF16.Round(float32(1.0 + 0.15*math.Cos(float64(i)*0.17))))
+				} else {
+					wpVals[i] = math.NaN()
+					wnVals[i] = math.NaN()
+				}
+			}
+			const canaryVal = 42.5
+			resOutInit := make([]float64, tt.rows*tt.dim+pad)
+			normOutInit := make([]float64, tt.rows*tt.dim+pad)
+			for i := range resOutInit {
+				resOutInit[i] = canaryVal
+				normOutInit[i] = canaryVal
+			}
+			bufs := map[string]typed{
+				"sub":          {BF16, subVals},
+				"residual":     {BF16, resVals},
+				"w_post":       {BF16, wpVals},
+				"w_next":       {BF16, wnVals},
+				"residual_out": {BF16, resOutInit},
+				"norm_out":     {BF16, normOutInit},
+			}
+			got, want := runRowKernel(t, *plan.Kernels[0].Row, tt.rows, bufs)
+			agree(t, "residual_out_vs_ref", BF16, got["residual_out"][:tt.rows*tt.dim], want["residual_out"][:tt.rows*tt.dim])
+			agree(t, "norm_out_vs_ref", BF16, got["norm_out"][:tt.rows*tt.dim], want["norm_out"][:tt.rows*tt.dim])
+			for row := 0; row < tt.rows; row++ {
+				subRow := make([]float32, tt.dim)
+				for c := 0; c < tt.dim; c++ {
+					subRow[c] = float32(subVals[row*tt.dim+c])
+				}
+				postBF := fi0618Step(subRow, wpVals, tt.dim, tt.wantBlocks, tt.epsPost, tt.wantPow2)
+				resBF := make([]float32, tt.dim)
+				for c := 0; c < tt.dim; c++ {
+					resBF[c] = BF16.Round(float32(resVals[row*tt.dim+c]) + postBF[c])
+					if got["residual_out"][row*tt.dim+c] != float64(resBF[c]) {
+						t.Fatalf("row %d col %d residual_out=%g want exact %g", row, c, got["residual_out"][row*tt.dim+c], resBF[c])
+					}
+				}
+				normBF := fi0618Step(resBF, wnVals, tt.dim, tt.wantBlocks, tt.epsNext, tt.wantPow2)
+				for c := 0; c < tt.dim; c++ {
+					if got["norm_out"][row*tt.dim+c] != float64(normBF[c]) {
+						t.Fatalf("row %d col %d norm_out=%g want exact %g", row, c, got["norm_out"][row*tt.dim+c], normBF[c])
+					}
+				}
+			}
+			for idx := tt.rows * tt.dim; idx < len(resOutInit); idx++ {
+				if got["residual_out"][idx] != canaryVal || got["norm_out"][idx] != canaryVal {
+					t.Fatalf("OOB write past last row at idx %d: res=%g norm=%g", idx, got["residual_out"][idx], got["norm_out"][idx])
+				}
+			}
+		})
+	}
+}
