@@ -10,19 +10,22 @@ import (
 // Config holds the parsed text-model architecture and quantization metadata
 // from a HuggingFace Qwen3.5 / Qwen3.8 config.json.
 type Config struct {
-	ModelType             string
-	HiddenSize            int
-	IntermediateSize      int
-	NumHiddenLayers       int
-	NumAttentionHeads     int
-	NumKeyValueHeads      int
-	HeadDim               int
-	VocabSize             int
-	RMSNormEps            float32
-	MaxPositionEmbeddings int
-	BOSTokenID            int32
-	EOSTokenID            int32
-	TieWordEmbeddings     bool
+	ModelType              string
+	HiddenSize             int
+	IntermediateSize       int
+	NumExperts             int
+	ExpertsPerToken        int
+	ExpertIntermediateSize int
+	NumHiddenLayers        int
+	NumAttentionHeads      int
+	NumKeyValueHeads       int
+	HeadDim                int
+	VocabSize              int
+	RMSNormEps             float32
+	MaxPositionEmbeddings  int
+	BOSTokenID             int32
+	EOSTokenID             int32
+	TieWordEmbeddings      bool
 
 	// Hybrid layer schedule: each entry is "linear_attention" or "full_attention".
 	LayerTypes            []string
@@ -55,35 +58,39 @@ type QuantConfig struct {
 }
 
 type rawConfigJSON struct {
-	ModelType          string           `json:"model_type"`
-	TieWordEmbeddings  *bool            `json:"tie_word_embeddings"`
-	TextConfig         *rawTextConfig   `json:"text_config"`
-	QuantizationConfig *rawQuantConfig  `json:"quantization_config"`
+	ModelType          string          `json:"model_type"`
+	TieWordEmbeddings  *bool           `json:"tie_word_embeddings"`
+	TextConfig         *rawTextConfig  `json:"text_config"`
+	QuantizationConfig *rawQuantConfig `json:"quantization_config"`
 	// Fallback fields if config.json is text-only (no text_config wrapper).
 	rawTextConfig
 }
 
 type rawTextConfig struct {
-	ModelType             string   `json:"model_type"`
-	HiddenSize            int      `json:"hidden_size"`
-	IntermediateSize      int      `json:"intermediate_size"`
-	NumHiddenLayers       int      `json:"num_hidden_layers"`
-	NumAttentionHeads     int      `json:"num_attention_heads"`
-	NumKeyValueHeads      int      `json:"num_key_value_heads"`
-	HeadDim               int      `json:"head_dim"`
-	VocabSize             int      `json:"vocab_size"`
-	RMSNormEps            float64  `json:"rms_norm_eps"`
-	MaxPositionEmbeddings int      `json:"max_position_embeddings"`
-	BOSTokenID            int32    `json:"bos_token_id"`
-	EOSTokenID            int32    `json:"eos_token_id"`
-	TieWordEmbeddings     *bool    `json:"tie_word_embeddings"`
-	LayerTypes            []string `json:"layer_types"`
-	FullAttentionInterval int      `json:"full_attention_interval"`
-	AttnOutputGate        *bool    `json:"attn_output_gate"`
-	OutputGateType        string   `json:"output_gate_type"`
-	PartialRotaryFactor   float64  `json:"partial_rotary_factor"`
-	RopeTheta             float64  `json:"rope_theta"`
-	RopeParameters        *struct {
+	ModelType              string   `json:"model_type"`
+	HiddenSize             int      `json:"hidden_size"`
+	IntermediateSize       int      `json:"intermediate_size"`
+	NumExperts             int      `json:"num_experts"`
+	ExpertsPerToken        int      `json:"num_experts_per_tok"`
+	ExpertIntermediateSize int      `json:"moe_intermediate_size"`
+	SharedIntermediateSize int      `json:"shared_expert_intermediate_size"`
+	NumHiddenLayers        int      `json:"num_hidden_layers"`
+	NumAttentionHeads      int      `json:"num_attention_heads"`
+	NumKeyValueHeads       int      `json:"num_key_value_heads"`
+	HeadDim                int      `json:"head_dim"`
+	VocabSize              int      `json:"vocab_size"`
+	RMSNormEps             float64  `json:"rms_norm_eps"`
+	MaxPositionEmbeddings  int      `json:"max_position_embeddings"`
+	BOSTokenID             int32    `json:"bos_token_id"`
+	EOSTokenID             int32    `json:"eos_token_id"`
+	TieWordEmbeddings      *bool    `json:"tie_word_embeddings"`
+	LayerTypes             []string `json:"layer_types"`
+	FullAttentionInterval  int      `json:"full_attention_interval"`
+	AttnOutputGate         *bool    `json:"attn_output_gate"`
+	OutputGateType         string   `json:"output_gate_type"`
+	PartialRotaryFactor    float64  `json:"partial_rotary_factor"`
+	RopeTheta              float64  `json:"rope_theta"`
+	RopeParameters         *struct {
 		PartialRotaryFactor float64 `json:"partial_rotary_factor"`
 		RopeTheta           float64 `json:"rope_theta"`
 		MRopeSection        []int   `json:"mrope_section"`
@@ -124,32 +131,38 @@ func ParseConfig(data []byte) (*Config, error) {
 	}
 
 	cfg := &Config{
-		ModelType:             tc.ModelType,
-		HiddenSize:            tc.HiddenSize,
-		IntermediateSize:      tc.IntermediateSize,
-		NumHiddenLayers:       tc.NumHiddenLayers,
-		NumAttentionHeads:     tc.NumAttentionHeads,
-		NumKeyValueHeads:      tc.NumKeyValueHeads,
-		HeadDim:               tc.HeadDim,
-		VocabSize:             tc.VocabSize,
-		RMSNormEps:            float32(tc.RMSNormEps),
-		MaxPositionEmbeddings: tc.MaxPositionEmbeddings,
-		BOSTokenID:            tc.BOSTokenID,
-		EOSTokenID:            tc.EOSTokenID,
-		LayerTypes:            append([]string(nil), tc.LayerTypes...),
-		FullAttentionInterval: tc.FullAttentionInterval,
-		AttnOutputGate:        true,
-		OutputGateType:        tc.OutputGateType,
-		PartialRotaryFactor:   tc.PartialRotaryFactor,
-		RopeTheta:             tc.RopeTheta,
-		LinearConvKernelDim:   tc.LinearConvKernelDim,
-		LinearKeyHeadDim:      tc.LinearKeyHeadDim,
-		LinearNumKeyHeads:     tc.LinearNumKeyHeads,
-		LinearValueHeadDim:    tc.LinearValueHeadDim,
-		LinearNumValueHeads:   tc.LinearNumValueHeads,
+		ModelType:              tc.ModelType,
+		HiddenSize:             tc.HiddenSize,
+		IntermediateSize:       tc.IntermediateSize,
+		NumExperts:             tc.NumExperts,
+		ExpertsPerToken:        tc.ExpertsPerToken,
+		ExpertIntermediateSize: tc.ExpertIntermediateSize,
+		NumHiddenLayers:        tc.NumHiddenLayers,
+		NumAttentionHeads:      tc.NumAttentionHeads,
+		NumKeyValueHeads:       tc.NumKeyValueHeads,
+		HeadDim:                tc.HeadDim,
+		VocabSize:              tc.VocabSize,
+		RMSNormEps:             float32(tc.RMSNormEps),
+		MaxPositionEmbeddings:  tc.MaxPositionEmbeddings,
+		BOSTokenID:             tc.BOSTokenID,
+		EOSTokenID:             tc.EOSTokenID,
+		LayerTypes:             append([]string(nil), tc.LayerTypes...),
+		FullAttentionInterval:  tc.FullAttentionInterval,
+		AttnOutputGate:         true,
+		OutputGateType:         tc.OutputGateType,
+		PartialRotaryFactor:    tc.PartialRotaryFactor,
+		RopeTheta:              tc.RopeTheta,
+		LinearConvKernelDim:    tc.LinearConvKernelDim,
+		LinearKeyHeadDim:       tc.LinearKeyHeadDim,
+		LinearNumKeyHeads:      tc.LinearNumKeyHeads,
+		LinearValueHeadDim:     tc.LinearValueHeadDim,
+		LinearNumValueHeads:    tc.LinearNumValueHeads,
 	}
 	if cfg.ModelType == "" {
 		cfg.ModelType = raw.ModelType
+	}
+	if cfg.IsMoE() {
+		cfg.IntermediateSize = tc.SharedIntermediateSize
 	}
 	if tc.TieWordEmbeddings != nil {
 		cfg.TieWordEmbeddings = *tc.TieWordEmbeddings
@@ -219,11 +232,32 @@ func ParseConfig(data []byte) (*Config, error) {
 	return cfg, nil
 }
 
+// IsMoE reports whether the model uses routed and shared experts.
+func (c *Config) IsMoE() bool {
+	return c.ModelType == "qwen3_5_moe" || c.ModelType == "qwen3_5_moe_text"
+}
+
 // Validate checks that required architecture dimensions are consistent.
 func (c *Config) Validate() error {
 	if c.HiddenSize <= 0 || c.NumHiddenLayers <= 0 || c.VocabSize <= 0 {
 		return fmt.Errorf("qwen35: invalid dimensions hidden=%d layers=%d vocab=%d",
 			c.HiddenSize, c.NumHiddenLayers, c.VocabSize)
+	}
+	if c.IsMoE() {
+		if c.Quant.Method != "modelopt" || c.Quant.Algo != "NVFP4" {
+			return fmt.Errorf("qwen35: MoE needs a ModelOpt NVFP4 checkpoint")
+		}
+		if c.HeadDim != 256 || c.LinearKeyHeadDim != 128 || c.LinearValueHeadDim != 128 ||
+			c.LinearConvKernelDim != 4 || !c.AttnOutputGate {
+			return fmt.Errorf("qwen35: unsupported MoE attention dimensions")
+		}
+		if c.NumExperts < 1 || c.NumExperts > 256 || c.ExpertsPerToken < 1 ||
+			c.ExpertsPerToken > 8 || c.ExpertsPerToken > c.NumExperts ||
+			c.ExpertIntermediateSize <= 0 || c.ExpertIntermediateSize%32 != 0 ||
+			c.HiddenSize%32 != 0 || c.IntermediateSize <= 0 {
+			return fmt.Errorf("qwen35: unsupported MoE dimensions: experts=%d per token=%d hidden=%d expert=%d shared=%d",
+				c.NumExperts, c.ExpertsPerToken, c.HiddenSize, c.ExpertIntermediateSize, c.IntermediateSize)
+		}
 	}
 	if len(c.LayerTypes) != c.NumHiddenLayers {
 		return fmt.Errorf("qwen35: layer_types len %d != num_hidden_layers %d",

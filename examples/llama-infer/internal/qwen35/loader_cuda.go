@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -65,6 +66,7 @@ type GPULayerWeights struct {
 	GateProj GPUWeight
 	UpProj   GPUWeight
 	DownProj GPUWeight
+	MoE      *gpuMoEWeights
 }
 
 // GPUModelWeights holds all device-resident weights for a Qwen3.5 / Qwen3.8 model.
@@ -106,13 +108,15 @@ func (m *GPUModelWeights) Close() {
 		l.GateProj.Close()
 		l.UpProj.Close()
 		l.DownProj.Close()
+		l.MoE.close()
 	}
 }
 
 type uploadTask struct {
-	name string
-	loc  LocatedTensor
-	fn   func(raw []byte, loc LocatedTensor) error
+	stream func(*os.File, []byte) error
+	name   string
+	loc    LocatedTensor
+	fn     func(raw []byte, loc LocatedTensor) error
 }
 
 // LoadGPUWeights streams safetensors shards from modelDir directly into GPU
@@ -126,6 +130,15 @@ func LoadGPUWeights(dev *cuda.Device, cfg *Config, modelDir string) (*GPUModelWe
 	prefix := "model.language_model."
 	if _, ok := idx.Tensors[prefix+"embed_tokens.weight"]; !ok {
 		prefix = "model."
+	}
+
+	if cfg.IsMoE() {
+		if err := checkMoEDevice(dev); err != nil {
+			return nil, err
+		}
+		if err := checkMoEHostMemory(idx, prefix); err != nil {
+			return nil, err
+		}
 	}
 
 	w := &GPUModelWeights{
@@ -142,6 +155,32 @@ func LoadGPUWeights(dev *cuda.Device, cfg *Config, modelDir string) (*GPUModelWe
 		}
 		byShard[loc.Shard] = append(byShard[loc.Shard], uploadTask{name: name, loc: loc, fn: fn})
 		return nil
+	}
+
+	addStream := func(name string, fn func(*os.File, []byte) error) error {
+		loc, ok := idx.Tensors[name]
+		if !ok {
+			return fmt.Errorf("qwen35: missing tensor %q", name)
+		}
+		byShard[loc.Shard] = append(byShard[loc.Shard], uploadTask{name: name, loc: loc, stream: fn})
+		return nil
+	}
+
+	uploadBytes := func(name string, dst *cuda.Slice[byte]) error {
+		loc := idx.Tensors[name]
+		return addStream(name, func(f *os.File, scratch []byte) error {
+			sl, err := cuda.Alloc[byte](dev, int(loc.Entry.ByteLen()))
+			if err != nil {
+				return err
+			}
+			if err := copyTensorBytes(f, loc, sl, scratch); err != nil {
+				_ = sl.Close()
+				return err
+			}
+			*dst = sl
+			w.TotalBytes += int64(sl.SizeBytes())
+			return nil
+		})
 	}
 
 	uploadF32 := func(name string, dst *cuda.Slice[float32]) error {
@@ -306,40 +345,29 @@ func LoadGPUWeights(dev *cuda.Device, cfg *Config, modelDir string) (*GPUModelWe
 			dst.Format = QuantBF16
 			dst.Rows = rows
 			dst.Cols = cols
-			return addTask(wName, func(raw []byte, _ LocatedTensor) error {
-				sl, err := cuda.Alloc[byte](dev, len(raw))
-				if err != nil {
-					return err
-				}
-				if err := sl.CopyFromHost(raw); err != nil {
-					_ = sl.Close()
-					return err
-				}
-				dst.Data = sl
-				w.TotalBytes += int64(sl.SizeBytes())
-				return nil
-			})
+			return uploadBytes(wName, &dst.Data)
 
 		default:
 			return fmt.Errorf("qwen35: unsupported linear weight %q (dtype=%s)", wName, wLoc.Entry.DType)
 		}
 	}
 
-	// Register embedding tokens (BF16).
-	if err := addTask(prefix+"embed_tokens.weight", func(raw []byte, loc LocatedTensor) error {
-		if loc.Entry.DType != "BF16" {
-			return fmt.Errorf("embed_tokens: expected BF16, got %s", loc.Entry.DType)
-		}
-		n := len(raw) / 2
-		u16 := make([]uint16, n)
-		for i := 0; i < n; i++ {
-			u16[i] = uint16(raw[2*i]) | uint16(raw[2*i+1])<<8
-		}
-		sl, err := cuda.Alloc[uint16](dev, n)
+	// Copy the embedding bytes directly, then view the allocation as BF16.
+	embedName := prefix + "embed_tokens.weight"
+	embed := idx.Tensors[embedName]
+	if embed.Entry.DType != "BF16" {
+		return nil, fmt.Errorf("embed_tokens: expected BF16, got %s", embed.Entry.DType)
+	}
+	if err := addStream(embedName, func(f *os.File, scratch []byte) error {
+		sl, err := cuda.Alloc[uint16](dev, int(embed.Entry.ByteLen()/2))
 		if err != nil {
 			return err
 		}
-		if err := sl.CopyFromHost(u16); err != nil {
+		b, err := cuda.Reinterpret[byte](sl)
+		if err == nil {
+			err = copyTensorBytes(f, embed, b, scratch)
+		}
+		if err != nil {
 			_ = sl.Close()
 			return err
 		}
@@ -427,6 +455,13 @@ func LoadGPUWeights(dev *cuda.Device, cfg *Config, modelDir string) (*GPUModelWe
 		}
 
 		mlp := lp + "mlp."
+		if cfg.IsMoE() {
+			lw.MoE = new(gpuMoEWeights)
+			if err := planMoEWeights(dev, cfg, idx, mlp, lw.MoE, uploadLinear, addStream, &w.TotalBytes); err != nil {
+				return nil, err
+			}
+			mlp += "shared_expert."
+		}
 		if err := uploadLinear(mlp+"gate_proj", &lw.GateProj); err != nil {
 			return nil, err
 		}
@@ -440,6 +475,7 @@ func LoadGPUWeights(dev *cuda.Device, cfg *Config, modelDir string) (*GPUModelWe
 
 	// Stream each shard once, reusing one host scratch buffer.
 	var scratch []byte
+	streamScratch := make([]byte, 4<<20)
 	for _, shard := range idx.Shards {
 		tasks := byShard[shard]
 		if len(tasks) == 0 {
@@ -450,7 +486,18 @@ func LoadGPUWeights(dev *cuda.Device, cfg *Config, modelDir string) (*GPUModelWe
 			w.Close()
 			return nil, fmt.Errorf("qwen35: open shard %s: %w", shard, err)
 		}
+		sort.Slice(tasks, func(i, j int) bool {
+			return tasks[i].loc.Entry.DataOffsets[0] < tasks[j].loc.Entry.DataOffsets[0]
+		})
 		for _, t := range tasks {
+			if t.stream != nil {
+				if err := t.stream(f, streamScratch); err != nil {
+					_ = f.Close()
+					w.Close()
+					return nil, fmt.Errorf("qwen35: upload %s: %w", t.name, err)
+				}
+				continue
+			}
 			scratch, err = ReadTensorFrom(f, t.loc, scratch)
 			if err != nil {
 				_ = f.Close()

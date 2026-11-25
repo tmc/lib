@@ -359,3 +359,34 @@ func assertClose(t *testing.T, name string, got, want []float32, tol float64) {
 		}
 	}
 }
+
+func TestParseMoEConfig(t *testing.T) {
+	const config = `{
+	  "model_type": "qwen3_5_moe",
+	  "text_config": {
+	    "model_type": "qwen3_5_moe_text",
+	    "hidden_size": 3072, "num_hidden_layers": 48, "vocab_size": 248320,
+	    "num_attention_heads": 32, "num_key_value_heads": 2, "head_dim": 256,
+	    "linear_num_key_heads": 16, "linear_num_value_heads": 64,
+	    "linear_key_head_dim": 128, "linear_value_head_dim": 128,
+	    "num_experts": 256, "num_experts_per_tok": 8,
+	    "moe_intermediate_size": 1024, "shared_expert_intermediate_size": 1024
+	  },
+	  "quantization_config": {"quant_method": "modelopt", "quant_algo": "NVFP4"}
+	}`
+	c, err := ParseConfig([]byte(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.IsMoE() || c.NumExperts != 256 || c.ExpertsPerToken != 8 ||
+		c.IntermediateSize != 1024 || c.ExpertIntermediateSize != 1024 {
+		t.Fatalf("unexpected MoE config: %+v", c)
+	}
+	if c.NumLinearAttnLayers() != 36 || c.NumFullAttnLayers() != 12 {
+		t.Fatalf("unexpected layer schedule: %v", c.LayerTypes)
+	}
+	c.ExpertsPerToken++
+	if err := c.Validate(); err == nil {
+		t.Fatal("accepted routed top-k larger than kernel capacity")
+	}
+}

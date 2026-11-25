@@ -26,38 +26,39 @@ type EngineOptions struct {
 }
 
 type kernels struct {
-	f32ToF16Pad8           *cuda.Kernel
-	f32ToBF16              *cuda.Kernel
-	prefillFP8Block        *cuda.Kernel
-	dequantFP8BlockToBF16  *cuda.Kernel
-	dequantFP8BlockVector  *cuda.Kernel
-	dequantFP8BlockTable   *cuda.Kernel
-	dequantFP8TensorToBF16 *cuda.Kernel
-	dequantNVFP4ToBF16     *cuda.Kernel
-	embedGather            *cuda.Kernel
-	rmsnormGemma           *cuda.Kernel
-	residualAdd            *cuda.Kernel
-	swigluMul              *cuda.Kernel
-	gemvFP8BlockB1         *cuda.Kernel
-	gemvFP8BlockB8         *cuda.Kernel
-	gemvFP8TensorB1        *cuda.Kernel
-	gemvFP8TensorB8        *cuda.Kernel
-	gemvNVFP4B1            *cuda.Kernel
-	gemvNVFP4B8            *cuda.Kernel
-	gemvBF16B1             *cuda.Kernel
-	gemvBF16B8             *cuda.Kernel
-	gemvBF16F16B8          *cuda.Kernel
-	gemvBF16F16Small       *cuda.Kernel
-	gemvBF16F16SmallPair   *cuda.Kernel
-	gdnConv1DSiLU          *cuda.Kernel
-	gdnConv1DSiLUPrefill   *cuda.Kernel
-	gdnRecurrenceNorm      *cuda.Kernel
-	gdnRecurrencePrefill   *cuda.Kernel
-	attnQKNormRoPEKV       *cuda.Kernel
-	attnQKNormRoPEKVPref   *cuda.Kernel
-	attnDecodeGated        *cuda.Kernel
-	attnCausalPrefillGated *cuda.Kernel
-	argmax                 *cuda.Kernel
+	moeRoute, moeNVFP4, moeCombine *cuda.Kernel
+	f32ToF16Pad8                   *cuda.Kernel
+	f32ToBF16                      *cuda.Kernel
+	prefillFP8Block                *cuda.Kernel
+	dequantFP8BlockToBF16          *cuda.Kernel
+	dequantFP8BlockVector          *cuda.Kernel
+	dequantFP8BlockTable           *cuda.Kernel
+	dequantFP8TensorToBF16         *cuda.Kernel
+	dequantNVFP4ToBF16             *cuda.Kernel
+	embedGather                    *cuda.Kernel
+	rmsnormGemma                   *cuda.Kernel
+	residualAdd                    *cuda.Kernel
+	swigluMul                      *cuda.Kernel
+	gemvFP8BlockB1                 *cuda.Kernel
+	gemvFP8BlockB8                 *cuda.Kernel
+	gemvFP8TensorB1                *cuda.Kernel
+	gemvFP8TensorB8                *cuda.Kernel
+	gemvNVFP4B1                    *cuda.Kernel
+	gemvNVFP4B8                    *cuda.Kernel
+	gemvBF16B1                     *cuda.Kernel
+	gemvBF16B8                     *cuda.Kernel
+	gemvBF16F16B8                  *cuda.Kernel
+	gemvBF16F16Small               *cuda.Kernel
+	gemvBF16F16SmallPair           *cuda.Kernel
+	gdnConv1DSiLU                  *cuda.Kernel
+	gdnConv1DSiLUPrefill           *cuda.Kernel
+	gdnRecurrenceNorm              *cuda.Kernel
+	gdnRecurrencePrefill           *cuda.Kernel
+	attnQKNormRoPEKV               *cuda.Kernel
+	attnQKNormRoPEKVPref           *cuda.Kernel
+	attnDecodeGated                *cuda.Kernel
+	attnCausalPrefillGated         *cuda.Kernel
+	argmax                         *cuda.Kernel
 }
 
 // Engine executes Qwen3.5 / Qwen3.8 forward passes on a CUDA GPU with native
@@ -72,6 +73,7 @@ type Engine struct {
 	mod      *cuda.Module
 	k        kernels
 	weights  *GPUModelWeights
+	moe      moeScratch
 	mu       sync.Mutex
 	useGraph bool
 	graphs   map[int]*cudagraph.Exec
@@ -177,7 +179,11 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		kernelOptions = append(kernelOptions, nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
 		ssmElemBytes = 2
 	}
-	compiled, err := nvrtc.Compile(KernelSourceCUDA, kernelOptions...)
+	source := KernelSourceCUDA
+	if cfg.IsMoE() {
+		source += MoEKernelSourceCUDA
+	}
+	compiled, err := nvrtc.Compile(source, kernelOptions...)
 	if err != nil {
 		_ = lt.Close()
 		_ = stream.Close()
@@ -235,10 +241,11 @@ func (e *Engine) resolveKernels() error {
 		*dst = fn
 		return nil
 	}
-	entries := []struct {
+	type entry struct {
 		name string
 		dst  **cuda.Kernel
-	}{
+	}
+	entries := []entry{
 		{"qwen35_f32_to_f16_pad8", &e.k.f32ToF16Pad8},
 		{"qwen35_f32_to_bf16", &e.k.f32ToBF16},
 		{"qwen35_prefill_fp8_block", &e.k.prefillFP8Block},
@@ -272,6 +279,13 @@ func (e *Engine) resolveKernels() error {
 		{"qwen35_attn_causal_prefill_gated", &e.k.attnCausalPrefillGated},
 		{"qwen35_argmax", &e.k.argmax},
 	}
+	if e.cfg.IsMoE() {
+		entries = append(entries,
+			entry{"qwen35_moe_route", &e.k.moeRoute},
+			entry{"qwen35_moe_nvfp4", &e.k.moeNVFP4},
+			entry{"qwen35_moe_combine", &e.k.moeCombine},
+		)
+	}
 	for _, ent := range entries {
 		if err := lookup(ent.name, ent.dst); err != nil {
 			return err
@@ -284,6 +298,11 @@ func (e *Engine) allocScratchAndCaches(ssmElemBytes int) error {
 	c := e.cfg
 	mb := e.opts.MaxBatch
 	mc := maxPrefillChunk
+	if c.IsMoE() {
+		if err := e.allocMoEScratch(mc); err != nil {
+			return err
+		}
+	}
 	var err error
 
 	if e.dTokenIDs, err = cuda.Alloc[int32](e.dev, mb); err != nil {
@@ -493,6 +512,7 @@ func (e *Engine) Close() {
 		_ = g.Close()
 	}
 	e.weights.Close()
+	e.moe.close()
 	_ = e.dTokenIDs.Close()
 	_ = e.dSlotIDs.Close()
 	_ = e.dPosIDs.Close()
@@ -776,6 +796,11 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 		}
 		if err := e.launchLinear(&lw.DownProj, e.dMLPGate, e.dMixOut, batch, false); err != nil {
 			return err
+		}
+		if lw.MoE != nil {
+			if err := e.combineMoE(lw.MoE, e.dNormed, e.dMixOut, batch, false); err != nil {
+				return err
+			}
 		}
 		if err := e.k.residualAdd.Grid(uint32((totalH+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
 			e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(totalH),
@@ -1153,6 +1178,11 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 		}
 		if err := e.prefillLinear(&lw.DownProj, e.dPrefillGateM, e.dPrefillMixOut, M, false); err != nil {
 			return err
+		}
+		if lw.MoE != nil {
+			if err := e.combineMoE(lw.MoE, e.dPrefillNormed, e.dPrefillMixOut, M, true); err != nil {
+				return err
+			}
 		}
 		if err := e.k.residualAdd.Grid(uint32((totalH+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
 			e.dPrefillHidden.Ptr(), e.dPrefillMixOut.Ptr(), int32(totalH),
