@@ -22,6 +22,7 @@ type parsedPTX struct {
 	module         *isa_ptx.Module
 	file           string
 	deviceOverride *devicetable.Profile
+	familyMap      *FamilyMap
 }
 
 func readPTX(cap *obsprofcore.Capture) parsedPTX {
@@ -228,6 +229,33 @@ type launchRecord struct {
 	BlockThreads int
 	GridBlocks   int
 	Location     Location
+}
+
+// executedKernels returns the set of kernel names that actually executed in cap
+// according to runtime profile samples or activity JSON files. It returns an
+// empty map for compile-only / cubin-only captures with no runtime records.
+func executedKernels(cap *obsprofcore.Capture) map[string]bool {
+	executed := make(map[string]bool)
+	if cap == nil {
+		return executed
+	}
+	if cap.Profile != nil {
+		for _, s := range cap.Profile.Sample {
+			if kName := extractKernelNameFromSample(s); kName != "" {
+				executed[kName] = true
+			}
+		}
+	}
+	for _, name := range []string{"activities.json", "capture-status.json", "status.json", "trace.json"} {
+		if data, ok := cap.Files[name]; ok && len(data) > 0 {
+			for _, l := range parseLaunchesFromJSON(data) {
+				if l.Kernel != "" {
+					executed[l.Kernel] = true
+				}
+			}
+		}
+	}
+	return executed
 }
 
 func extractLaunches(cap *obsprofcore.Capture) []launchRecord {

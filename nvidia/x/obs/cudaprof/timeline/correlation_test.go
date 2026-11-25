@@ -3,6 +3,7 @@ package timeline
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/internal/obsjournaltest"
@@ -161,5 +162,76 @@ func TestRequestMetadataConflict(t *testing.T) {
 				t.Fatal("conflict ignored")
 			}
 		})
+	}
+}
+
+func TestCorrelationsGraphLifecycleLinearScale(t *testing.T) {
+	const n = 5000
+	ok := true
+	activities := make([]Activity, n)
+	calls := make([]Call, n)
+	events := make([]GraphEvent, 0, n+3)
+	events = append(events,
+		GraphEvent{Journal: "j", Domain: "driver", Kind: "create", Graph: 10, Success: &ok},
+		GraphEvent{Journal: "j", Domain: "driver", Kind: "instantiate", Graph: 10, Executable: 20, Success: &ok},
+	)
+	for i := range n {
+		corr := uint32(i + 1)
+		activities[i] = Activity{
+			Journal:     "j",
+			Subtype:     "kernel",
+			GraphID:     1,
+			Context:     1,
+			Correlation: corr,
+			Start:       int64(i * 100),
+			End:         int64(i*100 + 50),
+		}
+		calls[i] = Call{
+			Journal:     "j",
+			Domain:      "driver",
+			CallbackID:  514, // cuGraphLaunch
+			Process:     1,
+			Thread:      1,
+			Correlation: corr,
+			Start:       int64(i * 100),
+			End:         int64(i*100 + 10),
+		}
+		events = append(events, GraphEvent{
+			Journal:     "j",
+			Domain:      "driver",
+			Kind:        "replay",
+			Executable:  20,
+			Correlation: corr,
+			Success:     &ok,
+		})
+	}
+	// Duplicate correlation 1 to verify ambiguous detection is preserved.
+	events = append(events, events[2])
+	// Remove correlation 2's replay event to verify missing detection is preserved.
+	events[3].Correlation = 999999
+
+	start := time.Now()
+	got := Correlations(Records{
+		Activities:     activities,
+		Calls:          calls,
+		GraphLifecycle: events,
+	}, "driver")
+	elapsed := time.Since(start)
+	if elapsed > time.Second {
+		t.Fatalf("Correlations(%d activities x %d lifecycle events) took %v, want < 1s", n, len(events), elapsed)
+	}
+	if len(got) != n {
+		t.Fatalf("len(got) = %d, want %d", len(got), n)
+	}
+	if got[0].LifecycleStatus != "ambiguous" {
+		t.Errorf("got[0].LifecycleStatus = %q, want ambiguous", got[0].LifecycleStatus)
+	}
+	if got[1].LifecycleStatus != "missing" {
+		t.Errorf("got[1].LifecycleStatus = %q, want missing", got[1].LifecycleStatus)
+	}
+	for i := 2; i < n; i++ {
+		if got[i].LifecycleStatus != "matched" || got[i].Lifecycle == nil {
+			t.Fatalf("got[%d] lifecycle not matched: status=%q lifecycle=%+v", i, got[i].LifecycleStatus, got[i].Lifecycle)
+		}
 	}
 }

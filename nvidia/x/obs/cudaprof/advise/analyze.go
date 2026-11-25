@@ -368,9 +368,18 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	}
 
 	arch := archFromParsedPTX(cap, ptx)
-	auditLDGAndTMA(arch, disasm, modules, report)
-	auditTensorPath(arch, disasm, modules, report)
+	smemByKernel := make(map[string]int, len(resources))
+	for _, k := range resources {
+		smemByKernel[k.Name] = max(smemByKernel[k.Name], k.SharedMemBytes)
+	}
+	for name, dyn := range dynamicSharedByKernel(cap.Profile) {
+		smemByKernel[name] += dyn
+	}
+	executed := executedKernels(cap)
+	auditLDGAndTMA(arch, disasm, modules, smemByKernel, executed, ptx.familyMap, report)
+	auditTensorPath(arch, disasm, modules, smemByKernel, ptx.familyMap, report)
 	auditArchFeatures(cap, arch, disasm, modules, resources, report)
+	auditTileIROccupancyOvercommit(cap, arch, resources, launchesByKernel, remarks, report)
 
 	// 3. PTX Architecture Audits (via x/cudaptx)
 	if mod := ptxMod; mod != nil {
@@ -500,14 +509,14 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	auditCaptureStatus(cap, report)
 
 	// 3. CUBIN ELF Resource & Microarchitecture Occupancy Audit (via x/cudaoccupancy)
-	auditCUBINResourceOccupancyWithPTX(cap, report, resources, launchesByKernel, math, ptxTensorMemory(ptxMod), ptx)
+	activeBlocks := auditCUBINResourceOccupancyWithDisasm(cap, report, resources, launchesByKernel, math, ptxTensorMemory(ptxMod), ptx, disasm)
 
 	// 4. Launch Geometry Audits (Underpopulated Thread Block & SM Grid Starvation)
 	auditLaunchGeometryWithPTX(cap, report, ptx)
 
 	// 5. Under-subscribed Launch Audit (Single-Threaded & Sub-Warp-Per-SM Grids)
 	auditUnderSubscribedLaunchesWithPTX(cap, report, ptx)
-	auditLatencyBoundKernelsWithPTX(cap, report, ptx)
+	auditLatencyBoundKernelsWithOccupancy(cap, report, ptx, activeBlocks)
 	auditWaveQuantization(cap, report, resources, ptx)
 
 	// 6. Uncoalesced Memory Access Audit (SASS & PC Sampling & Remarks)

@@ -28,6 +28,23 @@ func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]in
 		return
 	}
 	clearNoRuntimeAttribution(report.Items, nil)
+
+	// Read first is earned by kind, never by cost. Demote non-kind ReadFirst
+	// findings (such as spill and gpr-limit) to Cost before folding kernel
+	// patterns so pattern ordering within a kernel uses rulePriority rather
+	// than stale ReadFirst severity.
+	for i := range report.Items {
+		item := &report.Items[i]
+		if item.Severity == SeverityReadFirst && !item.severityByKind {
+			item.Severity = SeverityCost
+		}
+		for j := range item.Patterns {
+			if p := &item.Patterns[j]; p.Severity == SeverityReadFirst && !p.severityByKind {
+				p.Severity = SeverityCost
+			}
+		}
+	}
+
 	report.Items = foldKernelPatterns(report.Items)
 	for i := range report.Items {
 		item := &report.Items[i]
@@ -49,24 +66,6 @@ func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]in
 				if kSamples > 0 {
 					item.ShareOfProfile = float64(kSamples) / float64(totalTime) * 100.0
 				}
-			}
-		}
-	}
-
-	// Read first is earned by kind, never by cost. The largest item in a list
-	// is still an item in the list: it tells the reader what to look at next,
-	// not that the report's own ordering is untrustworthy. Cost used to be
-	// able to buy the top tier, guarded only by a share floor, and the floor
-	// was a patch over the conflation -- it kept a 0.006 ms finding out of
-	// first place without making first place mean anything.
-	for i := range report.Items {
-		item := &report.Items[i]
-		if item.Severity == SeverityReadFirst && !item.severityByKind {
-			item.Severity = SeverityCost
-		}
-		for j := range item.Patterns {
-			if p := &item.Patterns[j]; p.Severity == SeverityReadFirst {
-				p.Severity = SeverityCost
 			}
 		}
 	}
@@ -99,17 +98,30 @@ func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]in
 	rankItems(report.Items)
 }
 
-// rulePriority ranks specific observed hardware/SASS findings above generic
-// capacity or heuristic causes (register occupancy cliff, generic tensor path)
-// within the same severity tier.
+// rulePriority ranks specific observed hardware/SASS root causes above
+// secondary symptoms and generic capacity or heuristic causes (register
+// occupancy cliff, theoretical occupancy, generic tensor path) within the
+// same severity tier.
 func rulePriority(rule string) int {
 	switch rule {
-	case "missing-work", "tensor-pipe-starved", "arch-features-unused", "narrow-ldg-loads", "no-tma-utmaldg", "spill", "gpr-limit":
+	case "missing-work":
 		return 0
-	case "gpr-cliff", "occupancy", "tensor-path", "warp-mma-tcgen05", "warp-mma-wgmma":
-		return 2
-	default:
+	case "no-tma-utmaldg":
 		return 1
+	case "narrow-ldg-loads":
+		return 2
+	case "tensor-pipe-starved", "arch-features-unused", "no-tcgen05-mma", "warp-mma-tcgen05":
+		return 3
+	case "spill", "gpr-limit":
+		return 4
+	case "wave-quantization", "latency-bound":
+		return 5
+	case "tileir-occupancy-overcommit":
+		return 6
+	case "gpr-cliff", "occupancy", "tensor-path", "warp-mma-wgmma":
+		return 20
+	default:
+		return 10
 	}
 }
 
@@ -118,9 +130,9 @@ func itemPriority(item Item) int {
 	if len(item.Patterns) == 0 {
 		return p
 	}
-	best := rulePriority(item.Patterns[0].Rule)
+	best := itemPriority(item.Patterns[0])
 	for _, pat := range item.Patterns[1:] {
-		if q := rulePriority(pat.Rule); q < best {
+		if q := itemPriority(pat); q < best {
 			best = q
 		}
 	}
@@ -177,13 +189,15 @@ var ruleNames = map[string]string{
 	"tensor-path":         "tensor path",
 	"chain-fusion":        "repeated short-kernel chain",
 	"latency-bound":       "latency-bound grid",
-	"warp-mma-tcgen05":    "warp-level MMA where tcgen05 applies",
-	"warp-mma-wgmma":      "warp-level MMA where wgmma applies",
-	"fp4-dequant":         "FP4 decoded in registers",
-	"no-tma-utmaldg":       "raw LDG without TMA (UTMALDG)",
-	"narrow-ldg-loads":     "narrow 8/16-bit global loads (LDG)",
-	"arch-features-unused": "unused target hardware features",
-	"wave-quantization":    "wave quantization underfill or tail loss",
+	"warp-mma-tcgen05":            "warp-level MMA where tcgen05 applies",
+	"warp-mma-wgmma":              "warp-level MMA where wgmma applies",
+	"no-tcgen05-mma":              "missing tcgen05 MMA (UTCHMMA/UTCQMMA/UTCMMA)",
+	"fp4-dequant":                 "FP4 decoded in registers",
+	"no-tma-utmaldg":              "raw LDG without TMA (UTMALDG)",
+	"narrow-ldg-loads":            "narrow 8/16-bit global loads (LDG)",
+	"arch-features-unused":        "unused target hardware features",
+	"wave-quantization":           "wave quantization tail inefficiency",
+	"tileir-occupancy-overcommit": "Tile IR occupancy register over-commit",
 }
 
 // groupRules replaces the findings of each rule that fired more than once

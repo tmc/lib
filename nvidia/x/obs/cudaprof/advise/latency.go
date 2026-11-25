@@ -11,7 +11,20 @@ import (
 	// grid-starvation context line is enough.
 )
 
-const latencyBoundSharePct = 5.0
+const (
+	// latencyBoundSharePct is the share of kernel time a kernel must hold before
+	// its launch geometry is reported as what bounds it. Below it the collapsed
+	// grid-starvation context line is enough.
+	latencyBoundSharePct = 5.0
+
+	// maxQuantWaves is the maximum number of waves where tail-wave quantization
+	// still causes a material fraction of SM idle time.
+	maxQuantWaves = 4
+
+	// waveTailMinEff is the minimum wave-fill efficiency (ctas / (waves * waveCap))
+	// below which multi-wave tail quantization is reported.
+	waveTailMinEff = 0.75
+)
 
 // kernelGeometry accumulates one kernel's launches.
 type kernelGeometry struct {
@@ -50,6 +63,10 @@ func auditLatencyBoundKernels(cap *obsprofcore.Capture, report *Report) {
 }
 
 func auditLatencyBoundKernelsWithPTX(cap *obsprofcore.Capture, report *Report, ptx parsedPTX) {
+	auditLatencyBoundKernelsWithOccupancy(cap, report, ptx, nil)
+}
+
+func auditLatencyBoundKernelsWithOccupancy(cap *obsprofcore.Capture, report *Report, ptx parsedPTX, activeBlocksByKernel map[string]int) {
 	sms, ok := captureSMCountWithPTX(cap, ptx)
 	if !ok || sms.n <= 0 {
 		return
@@ -101,6 +118,33 @@ func auditLatencyBoundKernelsWithPTX(cap *obsprofcore.Capture, report *Report, p
 		ctas := g.dominantCTAs()
 		if ctas == 0 {
 			continue
+		}
+		activeBlocks := activeBlocksByKernel[g.name]
+		if activeBlocks <= 0 {
+			activeBlocks = 1
+		}
+		waveCap := sms.n * activeBlocks
+		if ctas > waveCap {
+			waves := (ctas + waveCap - 1) / waveCap
+			tailEff := float64(ctas) / float64(waves*waveCap)
+			if waves <= maxQuantWaves && tailEff < waveTailMinEff {
+				tailCTAs := ctas % waveCap
+				if tailCTAs == 0 {
+					tailCTAs = waveCap
+				}
+				report.Items = append(report.Items, Item{
+					Rule:            "wave-quantization",
+					Severity:        SeverityCost,
+					Category:        CategoryArchitectureCompute,
+					EvidenceLevel:   EvidenceSuspected,
+					DeviceTimeNanos: int64(g.totalNs),
+					Location:        Location{Kernel: g.name},
+					Finding: fmt.Sprintf("Wave quantization tail inefficiency: kernel %q holds %.1f%% of kernel time (%.3f ms over %d launches) and launches %d CTAs across %d waves on %s (%d CTA/SM, wave capacity %d CTAs, tail wave %d/%d CTAs, %.1f%% wave efficiency)",
+						g.name, share, float64(g.totalNs)/1e6, g.launches, ctas, waves, sms.describe(), activeBlocks, waveCap, tailCTAs, waveCap, tailEff*100),
+					ActionableRecommendation: "Adjust tile M/N sizes or use split-K / persistent CTA scheduling so total CTAs fill complete waves across all SMs (for example multiples of 152 CTAs on GB300) instead of stranding SMs during a sparse tail wave.",
+					NextMeasurement:          "compare device time with split-K or adjusted tile geometry that raises wave efficiency above 75% and verify sm__cycles_active.avg",
+				})
+			}
 		}
 		var why string
 		switch {

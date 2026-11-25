@@ -16,8 +16,12 @@ func auditCUBINResourceOccupancy(cap *obsprofcore.Capture, report *Report, infos
 
 // auditCUBINResourceOccupancyWithPTX shares the invocation-local completed parse.
 func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report, infos []kernelResource, launchesByKernel map[string]launchRecord, math map[string]floatMath, tmem map[string]tensorMemory, ptx parsedPTX) {
+	auditCUBINResourceOccupancyWithDisasm(cap, report, infos, launchesByKernel, math, tmem, ptx, nil)
+}
+
+func auditCUBINResourceOccupancyWithDisasm(cap *obsprofcore.Capture, report *Report, infos []kernelResource, launchesByKernel map[string]launchRecord, math map[string]floatMath, tmem map[string]tensorMemory, ptx parsedPTX, disasm *sass.Disassembly) map[string]int {
 	if cap == nil || len(infos) == 0 {
-		return
+		return nil
 	}
 
 	arch := archFromParsedPTX(cap, ptx)
@@ -28,6 +32,7 @@ func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report
 	for _, k := range infos {
 		counts[k.Name]++
 	}
+	activeBlocks := make(map[string]int, len(infos))
 	for _, k := range infos {
 		threadsPerBlock := 128
 		assumed := ""
@@ -93,6 +98,9 @@ func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report
 			dyn, known = 0, false
 		}
 		rep := kRes.CalculateDevice(dev, threadsPerBlock, dyn)
+		if rep.ActiveBlocks > 0 {
+			activeBlocks[k.Name] = rep.ActiveBlocks
+		}
 		if rep.Occupancy < 1.0 {
 			warpsPerBlock := (threadsPerBlock + dev.WarpSize - 1) / dev.WarpSize
 			if warpsPerBlock <= 0 {
@@ -168,4 +176,5 @@ func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report
 			})
 		}
 	}
+	return activeBlocks
 }

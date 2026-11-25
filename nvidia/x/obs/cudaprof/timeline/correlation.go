@@ -80,6 +80,16 @@ func Correlations(records Records, domain string) []Correlation {
 	var parsed []rangeMetadata
 	contexts := make(map[int]rangeContext)
 	lifecycle := GraphLifecycle(records.GraphLifecycle)
+	var replayLifecycle map[key][]int
+	if len(records.GraphLifecycle) != 0 {
+		replayLifecycle = make(map[key][]int)
+		for j, e := range records.GraphLifecycle {
+			if e.Kind == "replay" && e.Correlation != 0 {
+				k := key{e.Journal, e.Correlation, e.Domain}
+				replayLifecycle[k] = append(replayLifecycle[k], j)
+			}
+		}
+	}
 	out := make([]Correlation, 0, len(records.Activities))
 	for i, a := range records.Activities {
 		m := Correlation{Activity: i, Call: -1, Range: -1, APIStatus: "missing", RangeStatus: "missing", MetadataStatus: "missing", Provenance: "unresolved"}
@@ -151,15 +161,13 @@ func Correlations(records Records, domain string) []Correlation {
 			m.LifecycleStatus = "unsupported"
 			if len(records.GraphLifecycle) != 0 {
 				m.LifecycleStatus = "missing"
-				var matches []int
 				callDomain := domain
 				if m.Call >= 0 {
 					callDomain = records.Calls[m.Call].Domain
 				}
-				for j, e := range records.GraphLifecycle {
-					if e.Journal == a.Journal && e.Domain == callDomain && e.Kind == "replay" && e.Correlation != 0 && e.Correlation == a.Correlation {
-						matches = append(matches, j)
-					}
+				var matches []int
+				if a.Correlation != 0 {
+					matches = replayLifecycle[key{a.Journal, a.Correlation, callDomain}]
 				}
 				if len(matches) > 1 {
 					m.LifecycleStatus = "ambiguous"

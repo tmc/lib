@@ -69,6 +69,7 @@ func AnalyzeWithOptions(cap *obsprofcore.Capture, opts Options) (*Report, error)
 	}
 	ptx := readPTX(cap)
 	ptx.deviceOverride = deviceOverride
+	ptx.familyMap = opts.FamilyMap
 	report, err := analyzeWithCodeSizeAndFilter(cap, opts.Evidence, ptx, opts.MaxTextBytes, opts.KernelFilter)
 	if err != nil {
 		return nil, err
