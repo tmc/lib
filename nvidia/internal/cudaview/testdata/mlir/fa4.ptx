@@ -1,0 +1,10 @@
+.version 8.8
+.target sm_103a
+.address_size 64
+.file 1 "/build/attention/fa4.py"
+.visible .entry fa4() {
+.loc 1 42 7
+ld.global.u32 %r0, [%rd0];
+.loc 1 43 1
+ret;
+}

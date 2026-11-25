@@ -428,7 +428,8 @@ select:focus, input[type="text"]:focus {
   {{end}}
 </div>
 
-<details><summary>Instruction inspector</summary><pre id="inspector"></pre></details>
+<button type="button" class="btn" id="next-spill" hidden>Next added local-memory instruction</button>
+<details id="instruction-inspector"><summary>Instruction inspector</summary><pre id="inspector"></pre></details>
 <div class="diff-container">
   <!-- Baseline Panel -->
   <div class="panel" id="panel-base">
@@ -466,10 +467,16 @@ select:focus, input[type="text"]:focus {
 <script>
 const diffData = JSON.parse(document.getElementById('diff-data').textContent);
 {{coreJS}}
-let changesOnly=false,filterQuery='';
+let changesOnly=false,filterQuery='',spillCursor=-1;
 const mainListings=[new Listing(document.getElementById('viewport-base'),'diff'),new Listing(document.getElementById('viewport-candidate'),'diff')];
 let activeRows=diffData.kernel_rows?.[diffData.active_kernel]||diffData.active_rows||[];
-function inspectLine(l,t){document.getElementById('inspector').textContent=t.name+' '+l.text+'\n'+[l.pressure_tooltip,l.stall_tooltip].filter(Boolean).join('\n');for(const v of mainListings)v.selected=v.lines.findIndex(x=>x.num===l.num);}
+function inspectLine(l,t){
+ const trace=l.spill_trace;
+ if(l.new_spill) document.getElementById('instruction-inspector').open=true;
+ document.getElementById('inspector').textContent=[t.name+' '+l.text, l.pressure_tooltip, l.stall_tooltip, l.source_file ? l.source_file+':'+l.source_line : '',
+   ...(trace?spillTraceText(trace):[])].filter(Boolean).join('\n');
+ for(const v of mainListings)v.selected=v.lines.findIndex(x=>x.num===l.num);
+}
 function toggleChangesOnly(){changesOnly=!changesOnly;applyRowFilters();}
 function onFilterChange(q){filterQuery=q.toLowerCase().trim();applyRowFilters();}
 function onKernelChange(k){
@@ -490,7 +497,12 @@ function onKernelChange(k){
 function renderKernelRows(rows){activeRows=rows;applyRowFilters();}
 function applyRowFilters(){
  const rows=activeRows.filter(r=>(!changesOnly||r.type!=='match')&&(!filterQuery||(r.base?.text||'').toLowerCase().includes(filterQuery)||(r.candidate?.text||'').toLowerCase().includes(filterQuery)));
- ['base','candidate'].forEach((side,i)=>mainListings[i].set({name:side,file_name:side,lines:rows.map(r=>({...r[side],num:r.num,text:(r.type==='match'?' ':r.type==='modify'?'~':side==='base'?'-':'+')+' '+(r[side]?.text||''),diff_type:r.type}))}));
+ spillCursor=-1;
+ const button=document.getElementById('next-spill'), hits=rows.flatMap((r,i)=>r.new_spill?[i]:[]);
+ button.hidden=!hits.length;
+ button.textContent='Added local-memory instructions ('+hits.length+')';
+ button.onclick=()=>{spillCursor=(spillCursor+1)%hits.length;mainListings[1].go(hits[spillCursor]);};
+ ['base','candidate'].forEach((side,i)=>mainListings[i].set({name:side,file_name:side,lines:rows.map(r=>({...r[side],num:r.num,text:(r.type==='match'?' ':r.type==='modify'?'~':side==='base'?'-':'+')+' '+(r[side]?.text||''),diff_type:r.type,new_spill:side==='candidate'&&r.new_spill}))}));
 }
 applyRowFilters();
 requestAnimationFrame(()=>requestAnimationFrame(()=>{document.documentElement.dataset.initialized='true';}));

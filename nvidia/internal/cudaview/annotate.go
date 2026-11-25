@@ -2,6 +2,7 @@ package cudaview
 
 import (
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
@@ -24,6 +25,15 @@ func Annotate(tier *PipelineTier) {
 			tier.Lines[i].SourceFile = sourceName(tier.FileName)
 			tier.Lines[i].SourceLine = tier.Lines[i].Num
 		}
+	case "mlir":
+		locs, _ := mlirLocations(strings.Split(text.String(), "\n"))
+		for i, loc := range locs {
+			if len(loc.points) > 0 {
+				tier.Lines[i].Locations = loc.points
+				tier.Lines[i].SourceFile = sourceName(loc.points[0].File)
+				tier.Lines[i].SourceLine = loc.points[0].Line
+			}
+		}
 	case "ptx":
 		module, err := ptx.ParseString(text.String())
 		if err != nil {
@@ -37,6 +47,9 @@ func Annotate(tier *PipelineTier) {
 				line := &tier.Lines[inst.Line-1]
 				line.SourceFile = sourceName(inst.Loc.File)
 				line.SourceLine = inst.Loc.Line
+				if inst.Loc.File != "" && inst.Loc.Line > 0 {
+					line.Locations = []SourceLocation{{inst.Loc.File, inst.Loc.Line, inst.Loc.Column}}
+				}
 				line.Opcode = inst.Opcode
 				line.Predicate = inst.Predicate
 				line.Operands = inst.Operands
@@ -71,6 +84,14 @@ func Annotate(tier *PipelineTier) {
 			line.SourceFile = sourceName(e.inst.SourceFile)
 			if e.inst.SourceFile != "" {
 				line.SourceLine = e.inst.SourceLine
+				line.Locations = []SourceLocation{{File: e.inst.SourceFile, Line: e.inst.SourceLine}}
+				if e.inst.InlinedFile != "" && e.inst.InlinedLine > 0 {
+					line.Locations = append(line.Locations, SourceLocation{File: e.inst.InlinedFile, Line: e.inst.InlinedLine})
+				}
+			}
+			line.PTXLine = e.inst.PTXLine
+			if line.Offset == "" {
+				line.Offset = "0x" + strconv.FormatUint(e.inst.Address, 16)
 			}
 			line.Kernel = e.kernel
 			line.Opcode = e.inst.Opcode

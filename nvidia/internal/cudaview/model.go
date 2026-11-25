@@ -12,27 +12,33 @@ type PipelineTier struct {
 
 // PipelineLine represents an annotated line in a pipeline tier.
 type PipelineLine struct {
-	Kernel          string             `json:"kernel,omitempty"`
-	Predicate       string             `json:"predicate,omitempty"`
-	Operands        string             `json:"operands,omitempty"`
-	Encoding        string             `json:"encoding,omitempty"`
-	Num             int                `json:"num"`
-	Text            string             `json:"text"`
-	Opcode          string             `json:"opcode,omitempty"`
-	Category        string             `json:"category,omitempty"`
-	Offset          string             `json:"offset,omitempty"`
-	StallPct        float64            `json:"stall_pct,omitempty"`
-	StallBreakdown  map[string]float64 `json:"stall_breakdown,omitempty"`
-	StallTooltip    string             `json:"stall_tooltip,omitempty"`
-	HoverDoc        string             `json:"hover_doc,omitempty"`
-	RemarkBadge     string             `json:"remark_badge,omitempty"`
-	RemarkTooltip   string             `json:"remark_tooltip,omitempty"`
-	LaunchKernel    string             `json:"launch_kernel,omitempty"`
-	SemanticTag     string             `json:"semantic_tag,omitempty"`
-	SourceFile      string             `json:"source_file,omitempty"`
-	SourceLine      int                `json:"source_line,omitempty"`
-	Pressure        string             `json:"pressure,omitempty"`
-	PressureTooltip string             `json:"pressure_tooltip,omitempty"`
+	Kernel           string             `json:"kernel,omitempty"`
+	Predicate        string             `json:"predicate,omitempty"`
+	Operands         string             `json:"operands,omitempty"`
+	Encoding         string             `json:"encoding,omitempty"`
+	Num              int                `json:"num"`
+	Text             string             `json:"text"`
+	Opcode           string             `json:"opcode,omitempty"`
+	Category         string             `json:"category,omitempty"`
+	Offset           string             `json:"offset,omitempty"`
+	StallPct         float64            `json:"stall_pct,omitempty"`
+	StallBreakdown   map[string]float64 `json:"stall_breakdown,omitempty"`
+	StallTooltip     string             `json:"stall_tooltip,omitempty"`
+	HoverDoc         string             `json:"hover_doc,omitempty"`
+	RemarkBadge      string             `json:"remark_badge,omitempty"`
+	RemarkTooltip    string             `json:"remark_tooltip,omitempty"`
+	LaunchKernel     string             `json:"launch_kernel,omitempty"`
+	SemanticTag      string             `json:"semantic_tag,omitempty"`
+	SpillTrace       *SpillTrace        `json:"spill_trace,omitempty"`
+	TraceKeys        []string           `json:"trace_keys,omitempty"`
+	RawLine          int                `json:"raw_line,omitempty"`
+	PTXLine          int                `json:"ptx_line,omitempty"`
+	Locations        []SourceLocation   `json:"locations,omitempty"`
+	ArtifactLocation SourceLocation     `json:"artifact_location,omitzero"`
+	SourceFile       string             `json:"source_file,omitempty"`
+	SourceLine       int                `json:"source_line,omitempty"`
+	Pressure         string             `json:"pressure,omitempty"`
+	PressureTooltip  string             `json:"pressure_tooltip,omitempty"`
 }
 
 // PipelineViewData is the data model passed to the web template and API endpoints.

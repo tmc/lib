@@ -139,12 +139,9 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 		return nil, fmt.Errorf("cudasass diff: %w", err)
 	}
 
-	// A source-fusion failure is discarded here deliberately: this view diffs
-	// SASS against SASS, and neither the instruction text nor the PC offsets it
-	// compares depend on the source binding that failed. The pipeline view,
-	// which does render the invalidated tiers, reports it.
-	baseStalls, _ := extractSASSStallMap(baseCap, nil)
-	targetStalls, _ := extractSASSStallMap(targetCap, nil)
+	// Code with a refused source binding can still be compared by instruction.
+	baseStalls, baseFusion := extractSASSStallMap(baseCap, nil)
+	targetStalls, targetFusion := extractSASSStallMap(targetCap, nil)
 
 	basePressure := extractPressureMap(baseDisasm)
 	targetPressure := extractPressureMap(targetDisasm)
@@ -157,12 +154,17 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 		KernelSummaries: make(map[string]cudaview.DiffSummary),
 	}
 
+	baseSpills := captureSpills(baseCap, baseFusion != nil)
+	targetSpills := captureSpills(targetCap, targetFusion != nil)
+
 	for _, fd := range diff.Functions {
 		data.Kernels = append(data.Kernels, fd.Name)
 		rows := alignInstructions(fd, baseStalls, targetStalls, basePressure, targetPressure)
+		newSpills := bindDiffSpills(rows, fd.Name, baseSpills, targetSpills)
 		data.KernelRows[fd.Name] = rows
 
 		kSum := buildKernelSummary(fd, baseCap, targetCap)
+		kSum.NewSpillSites = newSpills
 		data.KernelSummaries[fd.Name] = kSum
 	}
 
@@ -188,6 +190,7 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 
 	data.ActiveRows = data.KernelRows[data.ActiveKernel]
 	data.Summary = buildOverallSummary(diff, baseCap, targetCap, data.ActiveKernel)
+	data.Summary.NewSpillSites = data.KernelSummaries[data.ActiveKernel].NewSpillSites
 
 	return data, nil
 }
@@ -311,6 +314,8 @@ func convertInstruction(inst *sass.Instruction, kernelName string, stalls *sassS
 		Operands:   inst.Operands,
 		Raw:        inst.Raw,
 		SourceLine: inst.SourceLine,
+		SourceFile: inst.SourceFile,
+		PTXLine:    inst.PTXLine,
 		LiveGPR:    inst.LiveGPR,
 		LivePred:   inst.LivePred,
 		LiveUGPR:   inst.LiveUGPR,
@@ -405,24 +410,90 @@ func convertInstruction(inst *sass.Instruction, kernelName string, stalls *sassS
 }
 
 func isLocalMemoryOpcode(op string) (bool, string) {
-	trimmed := strings.TrimSpace(op)
-	fields := strings.Fields(trimmed)
-	for _, f := range fields {
-		clean := strings.TrimPrefix(f, "@")
-		clean = strings.TrimSuffix(clean, ";")
-		clean = strings.TrimPrefix(clean, "/*")
-		if strings.HasSuffix(clean, "*/") {
-			continue
+	kind := cudaview.SpillKind(op)
+	return kind != "", kind
+}
+
+func captureSpills(cap *cudaprof.Capture, sourceRefused bool) *cudaview.SpillIndex {
+	if cap == nil {
+		return cudaview.IndexSpills(nil)
+	}
+	var tiers []cudaview.PipelineTier
+	if raw, clean := cudaview.MLIRFiles(cap.Files, cap.Code.TileIR); raw != "" && !sourceRefused {
+		r, c := cudaview.MLIRListings(raw, string(cap.Files[raw]), clean, string(cap.Files[clean]))
+		tiers = append(tiers, r, c)
+	}
+	if ptx, name, err := capturefiles.PTX(cap); err == nil && !sourceRefused {
+		tiers = append(tiers, buildTier("PTX", name, "ptx", string(ptx), nil, "", nil, nil, nil))
+	}
+	if code, ok := capturefiles.SASS(cap); ok {
+		tiers = append(tiers, buildTier("SASS", cap.Code.SASS, "sass", string(code), nil, "", nil, nil, nil))
+	}
+	return cudaview.IndexSpills(tiers)
+}
+
+func bindDiffSpills(rows []cudaview.DiffRow, kernel string, baseline, candidate *cudaview.SpillIndex) int {
+	remaining := make(map[string]int)
+	bind := func(inst *cudaview.DiffInstruction, idx *cudaview.SpillIndex) {
+		if inst == nil || !inst.IsLocalMemory {
+			return
 		}
-		base := sass.BaseOpcode(clean)
-		switch base {
-		case "STL":
-			return true, "STL"
-		case "LDL":
-			return true, "LDL"
+		trace := idx.Trace(kernel, sass.Instruction{Address: inst.Address, SourceFile: inst.SourceFile, SourceLine: inst.SourceLine, PTXLine: inst.PTXLine})
+		inst.SpillTrace = &trace
+	}
+	for i := range rows {
+		row := &rows[i]
+		bind(row.Base, baseline)
+		bind(row.Candidate, candidate)
+		if key := spillSiteKey(row.Base); key != "" {
+			remaining[key]++
 		}
 	}
-	return false, ""
+	// Reserve existing sites for aligned matches before marking insertions.
+	for i := range rows {
+		row := &rows[i]
+		if row.Type == cudaview.DiffRowMatch {
+			if key := spillSiteKey(row.Candidate); remaining[key] > 0 {
+				remaining[key]--
+			}
+		}
+	}
+	added := 0
+	for i := range rows {
+		row := &rows[i]
+		inst := row.Candidate
+		if row.Type == cudaview.DiffRowMatch || inst == nil || !inst.IsLocalMemory {
+			continue
+		}
+		key := spillSiteKey(inst)
+		if remaining[key] > 0 {
+			remaining[key]--
+			continue
+		}
+		if key == "" && row.Base != nil && row.Base.LocalMemoryType == inst.LocalMemoryType {
+			continue
+		}
+		row.NewSpill = true
+		added++
+	}
+	return added
+}
+
+func spillSiteKey(inst *cudaview.DiffInstruction) string {
+	if inst == nil || !inst.IsLocalMemory {
+		return ""
+	}
+	if inst.SpillTrace != nil && len(inst.SpillTrace.Origins) == 1 {
+		origin := inst.SpillTrace.Origins[0]
+		if len(origin.Source) > 0 {
+			point := origin.Source[0]
+			return fmt.Sprintf("%s:%s:%d:%s", inst.LocalMemoryType, point.File, point.Line, origin.Operation)
+		}
+	}
+	if inst.SourceFile != "" && inst.SourceLine > 0 {
+		return fmt.Sprintf("%s:%s:%d", inst.LocalMemoryType, inst.SourceFile, inst.SourceLine)
+	}
+	return ""
 }
 
 func shortStallReason(reason string) string {

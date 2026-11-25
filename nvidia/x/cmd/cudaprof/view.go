@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -216,8 +217,9 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 	if tileFileName == "" {
 		tileFileName = "kernels.tileir"
 	}
+	rawMLIR, cleanMLIR := cudaview.MLIRFiles(cap.Files, tileFileName)
 	tileContent := ""
-	if tileBytes, ok := cap.Files[tileFileName]; ok {
+	if tileBytes, ok := cap.Files[tileFileName]; ok && tileFileName != rawMLIR {
 		if tileir.IsTileIRBytecode(tileBytes) {
 			if bm, err := tileir.DecodeBytecodeBytes(tileBytes); err == nil && bm != nil {
 				tileContent = bm.ToModule().String()
@@ -308,15 +310,31 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 		buildTier("PTX", ptxFileName, "ptx", ptxContent, nil, "", nil, kernelNames, nil),
 		buildTier("SASS", sassFileName, "sass", sassContent, stallMap, activeKernel, nil, kernelNames, pressureMap),
 	}
+	if rawMLIR != "" {
+		raw, clean := cudaview.MLIRListings(rawMLIR, string(cap.Files[rawMLIR]), cleanMLIR, string(cap.Files[cleanMLIR]))
+		tiers := append([]cudaview.PipelineTier(nil), data.Tiers[:2]...)
+		if tileContent != "" {
+			tiers = append(tiers, data.Tiers[2])
+		}
+		tiers = append(tiers, raw, clean)
+		data.Tiers = append(tiers, data.Tiers[3:]...)
+		data.Tiers = slices.DeleteFunc(data.Tiers, func(t cudaview.PipelineTier) bool { return len(t.Lines) == 0 })
+	}
 	if fusion != nil {
 		// The disassembly's line table is the binding that was refused, so
 		// the listing must not show it, as the diagnostic says it does not.
-		sass := data.Tiers[len(data.Tiers)-1].Lines
-		for i := range sass {
-			sass[i].SourceFile, sass[i].SourceLine = "", 0
+		for _, tier := range data.Tiers {
+			if tier.Language != "sass" {
+				continue
+			}
+			for i := range tier.Lines {
+				line := &tier.Lines[i]
+				line.SourceFile, line.SourceLine, line.PTXLine, line.Locations = "", 0, 0, nil
+			}
 		}
 	}
-	if goContent == "" && cuContent == "" && tileContent == "" && ptxContent == "" && sassContent == "" {
+	cudaview.BindTraceLinks(data.Tiers)
+	if rawMLIR == "" && goContent == "" && cuContent == "" && tileContent == "" && ptxContent == "" && sassContent == "" {
 		data.Diagnostics = append(data.Diagnostics, "this capture holds no source, Tile IR, PTX or SASS, so there is nothing to list; "+
 			"it records activity only (see cudaprof -top and cudaprof gaps), or its code was not bundled")
 	}
@@ -342,7 +360,7 @@ func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel st
 			switch {
 			case ok:
 				tiers[i].Lines = full.Lines[start:end]
-			case full.Language != "cuda":
+			case full.Language != "cuda" && full.Language != "mlir-raw" && full.Language != "mlir-clean":
 				tiers[i].Lines = nil
 			}
 		}
@@ -992,6 +1010,8 @@ func definedFunction(line, lang string) (name string, ok bool) {
 		}
 		name, _, _ = strings.Cut(fields[1], "(")
 		return name, true
+	case "mlir-raw", "mlir-clean":
+		return cudaview.MLIRFunctionName(line)
 	case "mlir", "tileir":
 		for _, prefix := range []string{"cuda_tile.entry @", "cuda_tile.func @"} {
 			if _, rest, found := strings.Cut(line, prefix); found {

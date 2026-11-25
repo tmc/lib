@@ -42,6 +42,10 @@ type snapshotLine struct {
 	LaunchKernel string  `json:"launch_kernel,omitempty"`
 	SemanticTag  string  `json:"semantic_tag,omitempty"`
 	SourceFile   int     `json:"file_ref,omitempty"`
+	SpillTrace   int     `json:"spill_ref,omitempty"`
+	TraceKeys    int     `json:"trace_ref,omitempty"`
+	Locations    int     `json:"location_ref,omitempty"`
+	RawLine      int     `json:"raw_line,omitempty"`
 	SourceLine   int     `json:"source_line,omitempty"`
 	Pressure     string  `json:"pressure,omitempty"`
 	PressureDoc  int     `json:"pressure_doc,omitempty"`
@@ -91,8 +95,18 @@ func makeSnapshot(data *PipelineViewData) snapshot {
 					SemanticTag:  l.SemanticTag,
 					SourceFile:   intern(l.SourceFile),
 					SourceLine:   l.SourceLine,
+					RawLine:      l.RawLine,
 					Pressure:     l.Pressure,
 					PressureDoc:  intern(l.PressureTooltip),
+				}
+				if l.SpillTrace != nil {
+					line.SpillTrace = intern(snapshotJSON(l.SpillTrace))
+				}
+				if len(l.TraceKeys) > 0 {
+					line.TraceKeys = intern(snapshotJSON(l.TraceKeys))
+				}
+				if len(l.Locations) > 0 {
+					line.Locations = intern(snapshotJSON(l.Locations))
 				}
 				index, ok := lines[line]
 				if !ok {

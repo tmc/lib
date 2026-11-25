@@ -25,6 +25,9 @@ type DiffInstruction struct {
 	Operands        string             `json:"operands,omitempty"`
 	Raw             string             `json:"raw,omitempty"`
 	Text            string             `json:"text,omitempty"`
+	SourceFile      string             `json:"source_file,omitempty"`
+	PTXLine         int                `json:"ptx_line,omitempty"`
+	SpillTrace      *SpillTrace        `json:"spill_trace,omitempty"`
 	SourceLine      int                `json:"source_line,omitempty"`
 	IsLocalMemory   bool               `json:"is_local_memory,omitempty"`
 	LocalMemoryType string             `json:"local_memory_type,omitempty"`
@@ -49,6 +52,7 @@ type DiffRow struct {
 	StallDelta     float64          `json:"stall_delta,omitempty"`
 	StallReason    string           `json:"stall_reason,omitempty"`
 	StallSummary   string           `json:"stall_summary,omitempty"`
+	NewSpill       bool             `json:"new_spill,omitempty"`
 	HasLocalMemory bool             `json:"has_local_memory,omitempty"`
 }
 
@@ -63,6 +67,7 @@ type DiffSummary struct {
 	BaseBranches       int                       `json:"base_branches"`
 	TargetBranches     int                       `json:"target_branches"`
 	BranchDelta        int                       `json:"branch_delta"`
+	NewSpillSites      int                       `json:"new_spill_sites,omitempty"`
 	LocalMemoryAdded   int                       `json:"local_memory_added"`
 	LocalMemoryRemoved int                       `json:"local_memory_removed"`
 	LocalMemoryDelta   int                       `json:"local_memory_delta"`

@@ -1,6 +1,9 @@
 function hydrate(data) {
  for (const line of data.lines || []) {
-  const t=data.sources;line.text=t[line.source||0];line.kernel=t[line.kernel_ref||0];line.source_file=t[line.file_ref||0];line.hover_doc=t[line.doc||0];line.pressure_tooltip=t[line.pressure_doc||0];line.stall_tooltip=t[line.stall_doc||0];line.remark_tooltip=t[line.remark_doc||0];
+  const t=data.sources;
+  line.spill_trace=line.spill_ref?JSON.parse(t[line.spill_ref]):null;
+  line.trace_keys=line.trace_ref?JSON.parse(t[line.trace_ref]):[];
+  line.locations=line.location_ref?JSON.parse(t[line.location_ref]):[];line.text=t[line.source||0];line.kernel=t[line.kernel_ref||0];line.source_file=t[line.file_ref||0];line.hover_doc=t[line.doc||0];line.pressure_tooltip=t[line.pressure_doc||0];line.stall_tooltip=t[line.stall_doc||0];line.remark_tooltip=t[line.remark_doc||0];
  }
  for (const tiers of [data.tiers,...Object.values(data.kernel_tiers||{})])
   for (const tier of tiers||[]) tier.lines=(tier.ranges||[]).flatMap(([start,end])=>data.lines.slice(start,end));
@@ -8,21 +11,35 @@ function hydrate(data) {
 hydrate(viewData);
 let activeData=viewData;
 let searchMatches=[],searchPosition=-1;
+let mainListings=[], traceIndex=new Map();
 function onModuleChange(i) {
  activeData=i===0?viewData:viewData.modules[i].data;
  if (!activeData.tiers[0]?.lines) hydrate(activeData);
  const select=document.getElementById('kernelSelect');select.replaceChildren(new Option('All Kernels',''));
  Object.keys(activeData.kernel_tiers||{}).forEach(k=>select.add(new Option(k,k)));
  document.getElementById('analysisStatus').textContent=(activeData.diagnostics||[]).join(' ');
+ buildListings(activeData.tiers);
  onKernelChange('');
 }
-function inspectLine(l,t) { document.getElementById('inspector').textContent=t.file_name+':'+l.num+'\n'+l.text+'\n'+[l.kernel, l.opcode, l.predicate, l.operands, l.encoding, l.source_file ? l.source_file+':'+l.source_line : '',l.hover_doc,l.pressure_tooltip,l.stall_tooltip,l.remark_tooltip].filter(Boolean).join('\n'); }
+function inspectLine(l,t) { document.getElementById('inspector').textContent=t.file_name+':'+l.num+'\n'+l.text+'\n'+[l.kernel, l.opcode, l.predicate, l.operands, l.encoding, l.source_file ? l.source_file+':'+l.source_line : '',l.raw_line && l.raw_line!==l.num ? 'Raw MLIR line '+l.raw_line : '',...(l.locations||[]).map(p=>p.file+':'+p.line+(p.col?':'+p.col:'')),l.hover_doc,l.pressure_tooltip,l.stall_tooltip,l.remark_tooltip,...(l.spill_trace?spillTraceText(l.spill_trace):[])].filter(Boolean).join('\n'); }
 function toggleSyncScroll() {syncScroll=!syncScroll;document.getElementById('syncScrollBtn').textContent='Sync Scroll: '+(syncScroll?'ON':'OFF');}
 function showTab(i) {document.querySelectorAll('.tier-column').forEach((c,j)=>c.classList.toggle('tab-active',i===j));scheduleListings();}
 function onKernelChange(name) {
   document.getElementById('kernelSelect').value=name;
   const tiers=activeData.kernel_tiers?.[name]||activeData.tiers;
   tiers.forEach((t,i)=>{mainListings[i].set(t);document.querySelector('#tier-col-'+i+' .tier-filename').textContent=t.file_name||'not in capture';});
+  const spills=tiers.flatMap(t=>(t.lines||[]).filter(l=>l.spill_trace));
+  const related=spills.filter(l=>l.spill_trace.origins?.length).length;
+  document.getElementById('spill-summary').textContent=spills.length?
+    spills.length+' local-memory instructions · '+related+' linked to MLIR':'';
+  traceIndex = new Map();
+  for (const view of mainListings) view.lines.forEach((line, index)=>{
+    for (const key of line.trace_keys||[]) {
+      if (!traceIndex.has(key)) traceIndex.set(key, []);
+      traceIndex.get(key).push({view,line,index});
+    }
+  });
+  showTab(Math.max(0,tiers.findIndex(t=>t.lines.length)));
   document.getElementById('inspector').textContent='Select an instruction';
   searchMatches=[];searchPosition=-1;
   renderHierarchy(name);
@@ -48,7 +65,54 @@ async function copyRange() {
   try{await navigator.clipboard.writeText(text);document.getElementById('searchStatus').textContent='Copied';}
   catch{document.getElementById('inspector').textContent=text;document.getElementById('searchStatus').textContent='Clipboard unavailable; copy inspector text';}
 }
-const mainListings=viewData.tiers.map((t,i)=>new Listing(document.getElementById('code-scroll-'+i),'main'));
+// Walk the connected trace graph so an explicit SASS→PTX link and a
+// PTX→MLIR source link also work when starting from either end.
+function selectTrace(source,line) {
+  const seen=new Set(), matches=new Map(), queue=[...(line.trace_keys||[])];
+  for (let i=0;i<queue.length;i++) {
+    const key=queue[i];
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const hit of traceIndex.get(key)||[]) {
+      if (!matches.has(hit.view)) matches.set(hit.view,new Map());
+      const lines=matches.get(hit.view);
+      if (lines.has(hit.line)) continue;
+      lines.set(hit.line,hit.index);
+      queue.push(...hit.line.trace_keys);
+    }
+  }
+  for (const view of mainListings) {
+    const hits=matches.get(view);
+    view.traceMatches=hits?new Set(hits.keys()):null;
+    if (view!==source&&hits?.size) {
+      view.expectedScroll=Math.min(Math.max(0,view.element.scrollHeight-view.element.clientHeight),hits.values().next().value*18);
+      view.element.scrollTop=view.expectedScroll;
+    }
+  }
+}
+
+function buildListings(tiers) {
+  for (const view of mainListings) view.destroy();
+  const grid=document.getElementById('pipelineGrid'), tabs=document.getElementById('tabBar');
+  const select=document.getElementById('listingSelect');
+  grid.replaceChildren(); tabs.replaceChildren(); select.replaceChildren();
+  mainListings=tiers.map((tier,i)=>{
+    const column=document.createElement('div'); column.id='tier-col-'+i; column.className='tier-column';
+    const header=document.createElement('div'); header.className='tier-header';
+    const name=document.createElement('div'); name.className='tier-name'; const dot=document.createElement('span');
+    const color={go:'go',cuda:'cuda',ptx:'ptx',sass:'sass'}[tier.language]||'tile';
+    dot.className='dot dot-'+color;
+    name.append(dot,document.createTextNode(tier.name));
+    const file=document.createElement('div'); file.className='tier-filename';
+    const scroll=document.createElement('div'); scroll.className='code-container'; scroll.id='code-scroll-'+i;
+    header.append(name,file); column.append(header,scroll); grid.append(column);
+    const tab=document.createElement('button'); tab.className='btn'; tab.textContent=tier.name;
+    tab.onclick=()=>showTab(i); tabs.append(tab); select.add(new Option(tier.name,i));
+    const view=new Listing(scroll,'main'); view.onSelect=line=>selectTrace(view,line);
+    return view;
+  });
+}
+buildListings(viewData.tiers);
 onKernelChange(viewData.active_kernel||'');
 showTab(Math.max(0,viewData.tiers.findIndex(t=>t.lines.length)));
 requestAnimationFrame(()=>requestAnimationFrame(()=>{document.documentElement.dataset.initialized='true';}));
