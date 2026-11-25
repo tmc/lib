@@ -30,3 +30,32 @@ func ExampleMXF8Dot() {
 	fmt.Printf("%08x\n", mmaarith.MXF8Dot(&a, &a, 127, 127, 0))
 	// Output: 3f800000
 }
+func ExampleBF16GEMMSchedule() {
+	a := make([]uint16, 16)
+	a[0] = 0x3f80
+	fmt.Printf("%08x\n", mmaarith.BF16GEMMSchedule(a, a, 1, 1, 16, 1)[0])
+	// Output: 3f800000
+}
+
+func ExampleBF16GEMMScheduleBK() {
+	a := make([]uint16, 64)
+	a[0], a[32] = 0x3f80, 0x3f80
+	fmt.Printf("%08x\n", mmaarith.BF16GEMMScheduleBK(a, a, 1, 1, 64, 32, 2)[0])
+	// Output: 40000000
+}
+
+func ExampleMXF8GEMMSchedule() {
+	a := make([]byte, 32)
+	a[0] = 0x38
+	unit := []byte{127}
+	fmt.Printf("%08x\n", mmaarith.MXF8GEMMSchedule(a, a, unit, unit, 1, 1, 32, 1)[0])
+	// Output: 3f800000
+}
+
+func ExampleMXF8GEMMScheduleBK() {
+	a := make([]byte, 128)
+	a[0], a[64] = 0x38, 0x38
+	unit := []byte{127, 127, 127, 127}
+	fmt.Printf("%08x\n", mmaarith.MXF8GEMMScheduleBK(a, a, unit, unit, 1, 1, 128, 64, 2)[0])
+	// Output: 40000000
+}
