@@ -625,10 +625,10 @@ func decodeJournals(journals map[string][]byte, maxRecords, maxBytes int64, requ
 		}
 		out.Journals = append(out.Journals, summary)
 	}
-	if requireActivities && totalActivities == 0 {
+	if requireActivities && totalActivities == 0 && len(out.Graphs) == 0 {
 		return Records{}, errors.New("journals hold no valid activity records, so there is no device timeline to analyze")
 	}
-	if !requireActivities && totalActivities == 0 && len(out.Calls) == 0 && len(out.GraphLifecycle) == 0 {
+	if !requireActivities && totalActivities == 0 && len(out.Graphs) == 0 && len(out.Calls) == 0 && len(out.GraphLifecycle) == 0 {
 		return Records{}, errors.New("journals hold no valid activity, host API, or graph lifecycle records")
 	}
 	// Resolution runs once every journal has been read, not per journal: the
@@ -966,6 +966,15 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 				out.Overheads = append(out.Overheads, Span{Start: int64(payload.Start), End: int64(payload.End)})
 				continue
 			case "graph_trace":
+				if payload.Context != 0 {
+					jc := journalContext{name, payload.Context}
+					if _, ok := out.journalContextDevice[jc]; !ok {
+						out.journalContextDevice[jc] = payload.Device
+					}
+					if _, ok := out.contextDevice[payload.Context]; !ok {
+						out.contextDevice[payload.Context] = payload.Device
+					}
+				}
 				out.Graphs = append(out.Graphs, Activity{
 					Sequence:    r.Sequence,
 					Journal:     name,

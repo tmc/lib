@@ -2086,7 +2086,11 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			metrics.pcSampling.Written -= dedup
 		}
 	}
-	recovered.Stats.Records = activity
+	if activity == 0 && validGraphTrace > 0 {
+		recovered.Stats.Records = validGraphTrace
+	} else {
+		recovered.Stats.Records = activity
+	}
 	// Argument capture is on when the agent wrote an args record or said
 	// what it copied; only then is a kernel without arguments a gap.
 	if metrics.argSets.launches != nil || metrics.argTotals != nil {

@@ -219,3 +219,84 @@ func TestSliceNamedWindowAndProcess(t *testing.T) {
 		t.Error("expected error when -o is omitted")
 	}
 }
+func TestGraphTraceOnlyObserveAndSlice(t *testing.T) {
+	dir := t.TempDir()
+	const sessionHex = "fedcba9876543210fedcba9876543210"
+	var sid [16]byte
+	raw, _ := hex.DecodeString(sessionHex)
+	copy(sid[:], raw)
+
+	const pid uint64 = 6161
+	const gen uint64 = 1
+	gdir := filepath.Join(dir, fmt.Sprintf("process-%d-%d", pid, gen))
+	if err := os.MkdirAll(gdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.Create(filepath.Join(gdir, "capture.journal"), sid, journal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq uint64
+	add := func(kind uint16, ts uint64, payload string) {
+		seq++
+		if err := j.Append(wire.Record{
+			Kind:      kind,
+			Payload:   []byte(payload),
+			Sequence:  seq,
+			Timestamp: ts,
+			Identity:  wire.Identity{Session: sid, Process: pid, Generation: gen},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(wire.KindBootstrap, 100, `{"kind":"bootstrap","state":"bootstrapped"}`)
+	add(wire.KindCapability, 101, `{"kind":"capability","activity":true,"graph_traces":true,"graph_trace_mode":"graph","clocks_unified":true}`)
+	add(wire.KindActivity, 1000, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":1000,"end":2000,"device":0,"context":1,"stream":7,"correlation":1,"graph_id":42}`)
+	add(wire.KindActivity, 2500, `{"kind":"activity","subtype":"graph_trace","name":"","valid":true,"start":2500,"end":3500,"device":0,"context":1,"stream":7,"correlation":2,"graph_id":42}`)
+	add(wire.KindFinalized, 4000, `{"state":"collected","trigger":"exit","activity":2,"dropped":0}`)
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hs, _ := json.Marshal(captureHandshake{
+		Protocol:       captureProtocolVersion,
+		Session:        sessionHex,
+		Process:        pid,
+		Generation:     gen,
+		TransportReady: true,
+	})
+	if err := os.WriteFile(filepath.Join(gdir, "handshake.json"), hs, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := captureResult{
+		Protocol:   captureProtocolVersion,
+		Session:    sessionHex,
+		State:      captureStateFinalized,
+		TargetPID:  int(pid),
+		ScratchDir: dir,
+	}
+	res = observeCaptureSession(res, dir, sessionHex, observeOptions{injectionRequested: true})
+	if !res.CaptureSuccess || res.RunCompleteness != runComplete {
+		t.Fatalf("graph_trace-only capture not complete: success=%v completeness=%q activity=%d err=%q",
+			res.CaptureSuccess, res.RunCompleteness, res.ActivityRecords, res.CaptureError)
+	}
+	if res.ActivityRecords != 2 {
+		t.Fatalf("ActivityRecords = %d, want 2", res.ActivityRecords)
+	}
+	if res.Outcome != "" && res.Outcome != "collected" {
+		t.Fatalf("Outcome = %q, want collected", res.Outcome)
+	}
+
+	inPath := filepath.Join(dir, "graph-only.pprof")
+	if _, err := writeCapture(inPath, res, captureArtifactBudget{}); err != nil {
+		t.Fatalf("writeCapture(graph_trace-only): %v", err)
+	}
+	outPath := filepath.Join(dir, "graph-only-sliced.pprof")
+	var outBuf bytes.Buffer
+	if err := runSliceCommand([]string{"-window", "1000..4000", "-o", outPath, inPath}, &outBuf); err != nil {
+		t.Fatalf("runSliceCommand(graph_trace-only): %v", err)
+	}
+	if _, err := readCapturePath(outPath); err != nil {
+		t.Fatalf("readCapturePath(sliced): %v", err)
+	}
+}
