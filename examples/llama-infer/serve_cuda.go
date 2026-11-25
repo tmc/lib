@@ -244,6 +244,7 @@ type serveStep struct {
 	qkvP, oP, guP, downP, headP map[int]*servePlan
 	iket                        *serveIKET
 	mega                        *serveMegakernel
+	exactFP8                    bool
 	// stepPlan is the generated step plan, set by serve.step_plan; its
 	// hash and each step's bucket are stamped on step spans.
 	stepPlan *serveStepPlan
@@ -1259,7 +1260,8 @@ func (s *serveStep) close() error {
 }
 
 // layout writes a step's rows and outputs to hostIO and returns its shape.
-func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
+func (s *serveStep) layout(rows []serveRow, outputs []int, exact ...exactFP8Wave) (serveShape, error) {
+	fixedM8 := len(exact) > 0 && exact[0].active
 	n := len(rows)
 	if s.verifying {
 		if n < 1 || n > serveBatchVerifyRows || len(outputs) != n {
@@ -1285,6 +1287,9 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	}
 	R := s.maxRows
 	m := mega.PadRows(n)
+	if fixedM8 {
+		m = exactFP8Width
+	}
 	io := func(i int) []int32 { return s.hostIO[i*R : (i+1)*R] }
 	tokens, slots, pos, outIdx, tiles, single := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioTiles), io(ioSingle)
 	for i := range m {
@@ -1303,7 +1308,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	nt, ns := 0, 0
 	var sequenceTokens uint64
 	tile := 0
-	if s.tiled && !s.verifying {
+	if s.tiled && !s.verifying && !fixedM8 {
 		tile = servePrefillTile
 	}
 	mega.Runs(n, tile, func(i int) bool {
@@ -1320,6 +1325,9 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	})
 	s.hostIO[ioTiles*R+R-1] = int32(nt)
 	sh := serveShapeForCounts(n, len(outputs), ns, nt > 0)
+	if fixedM8 {
+		sh.rows = exactFP8Width
+	}
 	sh.sequenceTokens = sequenceTokens
 	for i := ns; i < sh.singles; i++ {
 		single[i] = -1
@@ -1401,7 +1409,8 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		t0 = time.Now()
 		wallStart = t0
 	}
-	sh, err := s.layout(rows, outputs)
+	exactWave, _ := ctx.Value(exactFP8WaveKey{}).(exactFP8Wave)
+	sh, err := s.layout(rows, outputs, exactWave)
 	if err != nil {
 		return nil, err
 	}
@@ -1622,7 +1631,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 					s.runningStep = false
 				}
 			}
-			if err == nil {
+			if err == nil && (!exactWave.active || exactWave.final) {
 				err = s.flushPrefixStoresAsync()
 			}
 			if measureHost {

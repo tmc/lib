@@ -615,6 +615,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.pdl", false},
 		{"serve.megakernel", false},
 		{"serve.megakernel_head", false},
+		{"serve.fp8_exact", false},
 		{"serve.tune_cache_dir", ""},
 		{"serve.continual_autotune", false},
 		{"serve.continual_autotune_out", ""},

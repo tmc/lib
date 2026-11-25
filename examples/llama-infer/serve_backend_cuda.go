@@ -89,6 +89,19 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if err != nil {
 		return nil, err
 	}
+	if snapshot.Compiler.FP8Exact {
+		greenSplit, err := servesettings.ParseGreenSplit(snapshot.Scheduler.GreenDecodeSMs)
+		if err != nil {
+			return nil, errors.Join(err, step.close())
+		}
+		if !step.fp8 || step.mega == nil || step.mega.fnM8 == nil || !step.mega.head || step.nvfp4KV ||
+			step.tp != nil || slots > exactFP8Width || step.maxRows < exactFP8Width || cfg.Logprobs != nil ||
+			snapshot.Compiler.StepPlan || serveDescriptorOptionsFromFlags().enabled || !greenSplit.Off() ||
+			snapshot.Model.SpecNgram != 0 || snapshot.Model.SpecDraftPath != "" || cfg.SpecDraftPath != "" {
+			return nil, errors.Join(errors.New("serve fp8 exact requires FP8, M8 with the megakernel head, and at most eight slots without descriptors, logprobs, green contexts, or speculation"), step.close())
+		}
+		step.exactFP8 = true
+	}
 	step.logprobSink = cfg.Logprobs
 	green, err := openServeGreen(engine.dev, engine.memory, step, snapshot)
 	if err != nil {
@@ -190,7 +203,7 @@ func (b *serveBackend) initServeLoop(slots int, syncDetok bool) {
 // on the device: it does unless steps run as descriptors, which carry no
 // sampling parameters. Tensor-parallel steps sample full-vocabulary logits
 // on rank 0 with the same request parameters as single-rank steps.
-func (b *serveBackend) samples() bool { return b.desc == nil }
+func (b *serveBackend) samples() bool { return b.desc == nil && !b.step.exactFP8 }
 
 // tracesRequests reports whether the steps trace the requests that ask.
 func (b *serveBackend) tracesRequests() bool { return b.step.reqTrace != nil }
@@ -294,6 +307,12 @@ func (d serveCUDADevice) run(ctx context.Context, rows []serveRow, outputs []int
 	err := checkSampledStep(sample, b.desc != nil)
 	switch {
 	case err != nil:
+	case b.step.exactFP8:
+		if sample != nil {
+			err = errors.New("serve step: exact FP8 requires greedy serving")
+		} else {
+			next, err = b.step.runExactFP8(ctx, rows, outputs, plan)
+		}
 	case sample != nil:
 		next, err = b.step.runSampled(ctx, rows, outputs, sample, plan)
 	default:
@@ -351,5 +370,5 @@ func (b *serveBackend) Release(state *continuousbatch.State) {
 }
 
 func (d serveCUDADevice) speculate(ctx context.Context, states []*continuousbatch.State, results []continuousbatch.Result, owners []int, enter time.Time, schedGap time.Duration) bool {
-	return d.b.trySpeculateBatch(ctx, states, results, owners, enter, schedGap)
+	return !d.b.step.exactFP8 && d.b.trySpeculateBatch(ctx, states, results, owners, enter, schedGap)
 }

@@ -9,8 +9,12 @@ serve_prefix_cache_cuda.go serveBackend.queuePromptPrefixStores aad1249497633517
 serve_prefix_cache_cuda.go serveStep.abortPrefixStep b50a81236eae67ec
 serve_prefix_cache_cuda.go serveStep.flushPrefixRestoresAsync ab5adb0a4057e329
 serve_prefix_cache_cuda.go serveStep.flushPrefixStoresAsync d1d3926fdcd960c8
-serve_backend_cuda.go serveCUDADevice.run f9c595401ce82447
+serve_backend_cuda.go serveCUDADevice.run 6606191801cd3f1e
 serve_backend_cuda.go serveCUDADevice.preparePromptLocked 314f28f23c3f1a73
 serve_backend_cuda.go serveCUDADevice.queuePrefixStores 62e18b8008ca4922
 serve_prefix_cache_cuda.go serveBackend.resetSlotKV 7bf1f75107a0a9ae
-serve_cuda.go serveStep.runWith d50c2174a31b0bbd
+serve_cuda.go serveStep.runWith 489ff5f2f0dfe698
+# Exact FP8 computes the logical step in causal waves. A pre-store failure
+# still aborts pending stores; only the completed final wave may flush them.
+serve_fp8_exact.go exactFP8Waves ad250bd2a84f8afa
+serve_fp8_exact_cuda.go serveStep.runExactFP8 2f5492ecf673758c

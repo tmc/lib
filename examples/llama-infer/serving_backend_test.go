@@ -19,6 +19,7 @@ func TestCheckGenericServing(t *testing.T) {
 		{"step log", func(s *servesettings.Snapshot) { s.Tracing.StepLogPath = "steps.jsonl" }, "serve.step_log_path"},
 		{"step trace mode", func(s *servesettings.Snapshot) { s.Tracing.Mode, s.Tracing.Out = "step", "steps.jsonl" }, "serve.step_log_path"},
 		{"prefix cache", func(s *servesettings.Snapshot) { s.Prefill.PrefixCache = true }, "serve.prefix_cache"},
+		{"exact fp8", func(s *servesettings.Snapshot) { s.Compiler.FP8Exact = true }, "serve.fp8_exact"},
 		{"nvfp4 kv", func(s *servesettings.Snapshot) { s.Model.NVFP4KV = true }, "kv.nvfp4_enabled"},
 	}
 	for _, tt := range tests {

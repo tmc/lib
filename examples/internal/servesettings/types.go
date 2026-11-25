@@ -392,8 +392,10 @@ type Compiler struct {
 	// MegakernelHead, with Megakernel, also runs the LM head and greedy
 	// argmax of those steps inside the megakernel instead of a cuBLASLt
 	// GEMM and a separate argmax launch.
-	MegakernelHead bool   `json:"megakernel_head"`
-	TuneCacheDir   string `json:"tune_cache_dir"`
+	MegakernelHead bool `json:"megakernel_head"`
+	// FP8Exact runs greedy FP8 rows through one fixed-width M8 kernel.
+	FP8Exact     bool   `json:"fp8_exact"`
+	TuneCacheDir string `json:"tune_cache_dir"`
 	// ContinualAutotune runs one background round of gated autotuning of
 	// the live serving step; ContinualAutotuneOut, if set, receives the
 	// round's candidate lineage spans as JSONL.

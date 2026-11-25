@@ -17,6 +17,9 @@ const servingBatchWait = 10 * time.Millisecond
 func servingBatchWindow() (time.Duration, error) { return servingBatchWait, nil }
 
 func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (servingBackend, error) {
+	if cfg.Settings != nil && cfg.Settings.Snapshot().Compiler.FP8Exact {
+		return nil, errors.New("serve.fp8_exact requires the CUDA M8 backend")
+	}
 	if cfg.FlightRecorder.Dir != "" || cfg.Settings != nil && cfg.Settings.Snapshot().Compiler.FlightDir != "" {
 		return nil, errors.New("flight recording requires the CUDA bfloat16 serving backend")
 	}

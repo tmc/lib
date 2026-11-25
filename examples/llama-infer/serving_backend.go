@@ -30,6 +30,8 @@ func checkGenericServing(dtype WeightDType, s *servesettings.Snapshot) error {
 		return err
 	}
 	switch {
+	case s.Compiler.FP8Exact:
+		return fmt.Errorf("serve.fp8_exact requires the CUDA M8 backend, not %s", dtype)
 	case t.StepLogPath != "":
 		return fmt.Errorf("serve.step_log_path requires bfloat16 serving weights, not %s", dtype)
 	case s.Prefill.PrefixCache:
