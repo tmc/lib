@@ -35,7 +35,8 @@ func runQwen35(path, addr string, maxSeq, slots int, seqSet bool) error {
 	if err != nil {
 		return err
 	}
-	engine, err := qwen35.NewEngine(path, qwen35.EngineOptions{MaxBatch: slots, MaxSeqLen: maxSeq, UseCUDAGraph: true})
+	// Routed experts use managed memory and the qualified eager decode path.
+	engine, err := qwen35.NewEngine(path, qwen35.EngineOptions{MaxBatch: slots, MaxSeqLen: maxSeq, UseCUDAGraph: !model.IsMoE()})
 	if err != nil {
 		return err
 	}
