@@ -407,7 +407,8 @@ type captureOptions struct {
 	// buffer completions, admission waits and argument copies with their
 	// CLOCK_MONOTONIC times, exported as CUDAPROF_DIAG_TIMING. Off by
 	// default: it is a diagnostic, and its records cost journal bytes.
-	DiagTiming bool
+	DiagTiming       bool
+	OverheadCounters bool
 	// Budgets holds the agent budgets a flag set (--args-queue,
 	// --args-launch-bytes, --args-total-bytes, --buffer-pool), by variable
 	// name. Every other budget is exported at its default; none is taken
@@ -1128,6 +1129,12 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.Args = v
+		case "--overhead-counters":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.OverheadCounters = v
 		case "--diag-timing", "-diag-timing":
 			v, err := captureBool(name, value, hasValue)
 			if err != nil {
@@ -2025,17 +2032,18 @@ func (o captureOptions) dormantActive() bool {
 
 func captureSwitchPins(o captureOptions) map[string]string {
 	return map[string]string{
-		"CUDAPROF_ANNOTATE_GRAPHS": onOff(resolveAnnotateGraphs(o).Active),
-		"CUDAPROF_MODULES":         "1",
-		"CUDAPROF_SIGTERM_RECHAIN": "1",
-		"CUDAPROF_ARGS":            onOff(o.Args),
-		"CUDAPROF_DIAG_TIMING":     onOff(o.DiagTiming),
-		"CUDAPROF_DORMANT":         onOff(o.dormantActive()),
-		"CUDAPROF_API_CALLBACKS":   apiCallbacksMode(o.APICallbacks),
-		"CUDAPROF_MEMSETS":         onOff(o.Memsets),
-		"CUDAPROF_UNIFIED_MEMORY":  onOff(o.UnifiedMemory),
-		"CUDAPROF_MEMORY_POLICY":   onOff(o.MemoryPolicy),
-		"CUDAPROF_METRICS":         metricsSwitch(o.metricsDir),
+		"CUDAPROF_ANNOTATE_GRAPHS":   onOff(resolveAnnotateGraphs(o).Active),
+		"CUDAPROF_MODULES":           "1",
+		"CUDAPROF_SIGTERM_RECHAIN":   "1",
+		"CUDAPROF_ARGS":              onOff(o.Args),
+		"CUDAPROF_DIAG_TIMING":       onOff(o.DiagTiming),
+		"CUDAPROF_OVERHEAD_COUNTERS": onOff(o.OverheadCounters),
+		"CUDAPROF_DORMANT":           onOff(o.dormantActive()),
+		"CUDAPROF_API_CALLBACKS":     apiCallbacksMode(o.APICallbacks),
+		"CUDAPROF_MEMSETS":           onOff(o.Memsets),
+		"CUDAPROF_UNIFIED_MEMORY":    onOff(o.UnifiedMemory),
+		"CUDAPROF_MEMORY_POLICY":     onOff(o.MemoryPolicy),
+		"CUDAPROF_METRICS":           metricsSwitch(o.metricsDir),
 	}
 }
 
@@ -2053,22 +2061,23 @@ func metricsSwitch(dir string) string {
 func captureKnobSources(o captureOptions) map[string]string {
 	s := flagSources(captureBudgetFlags(o))
 	set := map[string]bool{
-		"CUDAPROF_CAPTURE_RANGE":    o.CaptureRange != "",
-		"CUDAPROF_DORMANT":          o.dormantSet || o.Dormant,
-		"CUDAPROF_FINALIZE":         o.Finalize != "",
-		"CUDAPROF_FINALIZE_REQUEST": o.finalizeArmed(),
-		"CUDAPROF_GRAPH_TRACE":      o.GraphTrace != "",
-		"CUDAPROF_PCSAMPLING":       o.PCSampling,
-		"CUDAPROF_PM_SAMPLING":      o.pmSamplingSet,
-		"CUDAPROF_PM_METRICS":       o.PMSampling,
-		"CUDAPROF_HOST_SAMPLE":      o.hostSampleSet,
-		"CUDAPROF_CRASH_TRACE":      o.CrashTrace > 0,
-		"CUDAPROF_GEMMS":            o.GEMMs,
-		"CUDAPROF_HW_TRACE":         o.hwTraceSet,
-		"CUDAPROF_DEPENDENCIES":     o.Dependencies,
-		"CUDAPROF_GRAPH_LIFECYCLE":  o.GraphLifecycle || resolveAnnotateGraphs(o).Active,
-		"CUDAPROF_API_ACTIVITY":     o.apiActivitySet,
-		"CUDAPROF_API_RECORDS":      o.APIRecords != "",
+		"CUDAPROF_CAPTURE_RANGE":     o.CaptureRange != "",
+		"CUDAPROF_DORMANT":           o.dormantSet || o.Dormant,
+		"CUDAPROF_OVERHEAD_COUNTERS": o.OverheadCounters,
+		"CUDAPROF_FINALIZE":          o.Finalize != "",
+		"CUDAPROF_FINALIZE_REQUEST":  o.finalizeArmed(),
+		"CUDAPROF_GRAPH_TRACE":       o.GraphTrace != "",
+		"CUDAPROF_PCSAMPLING":        o.PCSampling,
+		"CUDAPROF_PM_SAMPLING":       o.pmSamplingSet,
+		"CUDAPROF_PM_METRICS":        o.PMSampling,
+		"CUDAPROF_HOST_SAMPLE":       o.hostSampleSet,
+		"CUDAPROF_CRASH_TRACE":       o.CrashTrace > 0,
+		"CUDAPROF_GEMMS":             o.GEMMs,
+		"CUDAPROF_HW_TRACE":          o.hwTraceSet,
+		"CUDAPROF_DEPENDENCIES":      o.Dependencies,
+		"CUDAPROF_GRAPH_LIFECYCLE":   o.GraphLifecycle || resolveAnnotateGraphs(o).Active,
+		"CUDAPROF_API_ACTIVITY":      o.apiActivitySet,
+		"CUDAPROF_API_RECORDS":       o.APIRecords != "",
 	}
 	for k, ok := range set {
 		if ok {

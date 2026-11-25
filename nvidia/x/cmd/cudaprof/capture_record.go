@@ -692,7 +692,7 @@ func scratchAttachments(dir string) []captureAttachment {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "process-") {
 			continue
 		}
-		for _, name := range []string{"capture.journal", "handshake.json"} {
+		for _, name := range []string{"capture.journal", "handshake.json", "overhead-counters.json"} {
 			// Capture files use flat names. Keep the process/generation
 			// namespace in the basename so archives remain self-contained.
 			add("worker-"+entry.Name()+"-"+name, filepath.Join(dir, entry.Name(), name))
@@ -1625,6 +1625,7 @@ Options:
                                 admission, the capture is labelled diagnostic, and a campaign
                                 arm using it is UNQUALIFIED at best. off (the default) enables
                                 no extra callback
+  --overhead-counters           retain opt-in agent callback, flush CPU, and mutex attribution
   --diag-timing                 record the agent's own journal writes, CUPTI flushes, buffer
                                 completions, admission waits and argument copies with their
                                 CLOCK_MONOTONIC times (sets CUDAPROF_DIAG_TIMING); read them

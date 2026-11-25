@@ -167,6 +167,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_CAPTURE_RANGE", Kind: "switch", Policy: "refuse", Default: "none", Capability: "capture_range", Off: "none", on: onIf("CUDAPROF_CAPTURE_RANGE", "cudaProfilerApi")},
 	{Name: "CUDAPROF_CRASH_TRACE", Kind: "switch", Policy: "refuse", Default: "0", Capability: "crash_trace", Off: "off", on: onIfPositive("CUDAPROF_CRASH_TRACE")},
 	{Name: "CUDAPROF_DEPENDENCIES", Kind: "switch", Policy: "refuse", Default: "0", Capability: "dependencies", Off: "off", on: onIf("CUDAPROF_DEPENDENCIES", "1")},
+	{Name: "CUDAPROF_OVERHEAD_COUNTERS", Kind: "switch", Policy: "pin", Default: "0"},
 	{Name: "CUDAPROF_DIAG_TIMING", Kind: "switch", Policy: "pin", Default: "0", Capability: "diag_timing", Off: "off", on: onUnless("CUDAPROF_DIAG_TIMING", "", "0", "off")},
 	{Name: "CUDAPROF_DORMANT", Kind: "switch", Policy: "pin", Default: "0", Capability: "dormant", Off: "off", on: onIf("CUDAPROF_DORMANT", "1")},
 	// Only profiler-stop and exit-group change the finalizer.

@@ -379,8 +379,8 @@ func TestLaunchersPinSwitches(t *testing.T) {
 				t.Errorf("%s: receipt %s = %+v, want %q from the launcher, policy pin", name, k.Name, v, want)
 			}
 		}
-		if pinned != 12 {
-			t.Errorf("%d pinned switches, want 12", pinned)
+		if pinned != 13 {
+			t.Errorf("%d pinned switches, want 13", pinned)
 		}
 	}
 }
@@ -410,7 +410,7 @@ func TestLaunchersAcceptSwitchDefaultsAndFlags(t *testing.T) {
 		}
 	}
 	base = []string{"CUDAPROF_PCSAMPLING=7", "CUDAPROF_GRAPH_LIFECYCLE=7", "CUDAPROF_DEPENDENCIES=7"}
-	o, err := parseCaptureArgs([]string{"--pcsampling", "--graph-lifecycle", "--dependencies", "-o", "x", "--", "target"})
+	o, err := parseCaptureArgs([]string{"--pcsampling", "--graph-lifecycle", "--dependencies", "--overhead-counters", "-o", "x", "--", "target"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +418,7 @@ func TestLaunchersAcceptSwitchDefaultsAndFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("capture refused switches its flags set: %v", err)
 	}
-	for _, k := range []string{"CUDAPROF_PCSAMPLING", "CUDAPROF_GRAPH_LIFECYCLE", "CUDAPROF_DEPENDENCIES"} {
+	for _, k := range []string{"CUDAPROF_PCSAMPLING", "CUDAPROF_GRAPH_LIFECYCLE", "CUDAPROF_DEPENDENCIES", "CUDAPROF_OVERHEAD_COUNTERS"} {
 		if lookupEnv(env, k) != "1" || r[k].Source != "flag" {
 			t.Errorf("%s = %q, receipt %+v; want 1 from the flag", k, lookupEnv(env, k), r[k])
 		}
@@ -443,8 +443,8 @@ func TestNativeSwitchDefaultsMatchAgent(t *testing.T) {
 			defaults = append(defaults, k.Name+"="+k.Default)
 		}
 	}
-	if len(defaults) != 31 {
-		t.Fatalf("%d switch defaults, want 31", len(defaults))
+	if len(defaults) != 32 {
+		t.Fatalf("%d switch defaults, want 32", len(defaults))
 	}
 	capability := func(extra []string) map[string]any {
 		dir := t.TempDir()

@@ -907,12 +907,131 @@ struct pending_batch {
 };
 static _Thread_local struct pending_batch *active_enqueue_batch;
 
+/* Opt-in host attribution. Callback elapsed time is inclusive and may
+   overlap across threads; it is not a process wall-time partition. */
+enum overhead_domain {
+	OH_DRIVER, OH_RUNTIME, OH_RESOURCE, OH_NVTX, OH_SYNC, OH_REQUEST, OH_COMPLETE, OH_DOMAINS
+};
+enum overhead_lock { OH_PENDING, OH_JOURNAL, OH_LOCKS };
+struct overhead_counter { _Atomic uint64_t count, nanos; };
+static int overhead_counters_enabled;
+static struct overhead_counter overhead_callbacks[2][OH_DOMAINS];
+static struct overhead_counter overhead_locks[OH_LOCKS];
+static _Atomic uint64_t overhead_flush_cpu_ns;
+static _Atomic int overhead_flush_cpu_measured;
+
+static unsigned overhead_active(void) {
+	return !is_range_gated() || atomic_load_explicit(&collecting, memory_order_relaxed) ||
+		atomic_load_explicit(&range_draining, memory_order_relaxed);
+}
+
+static void overhead_add(struct overhead_counter *counter, uint64_t began) {
+	uint64_t ended = now_ns();
+	atomic_fetch_add_explicit(&counter->count, 1, memory_order_relaxed);
+	if (ended >= began) atomic_fetch_add_explicit(&counter->nanos, ended - began, memory_order_relaxed);
+}
+
+#ifdef CUDAPROF_TEST_HARNESS
+static _Atomic int overhead_test_contended;
+#endif
+
+static int overhead_mutex_lock(pthread_mutex_t *mu, enum overhead_lock lock) {
+	if (!overhead_counters_enabled) return pthread_mutex_lock(mu);
+	int rc = pthread_mutex_trylock(mu);
+	if (rc != EBUSY) return rc;
+	uint64_t began = now_ns();
+#ifdef CUDAPROF_TEST_HARNESS
+	atomic_store(&overhead_test_contended, 1);
+#endif
+	rc = pthread_mutex_lock(mu);
+	if (rc == 0) overhead_add(&overhead_locks[lock], began);
+	return rc;
+}
+
+static void dump_overhead_counters(void) {
+	if (!overhead_counters_enabled || worker_dir[0] == '\0') return;
+	char path[PATH_MAX];
+	int n = snprintf(path, sizeof(path), "%s/overhead-counters.json", worker_dir);
+	if (n < 0 || (size_t)n >= sizeof(path)) return;
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0) return;
+	FILE *out = fdopen(fd, "w");
+	if (out == NULL) { close(fd); return; }
+	static const char *const domains[OH_DOMAINS] = {
+		"driver_api", "runtime_api", "resource", "nvtx", "synchronize", "buffer_requested", "buffer_completed"
+	};
+	static const char *const locks[OH_LOCKS] = {"pending", "journal"};
+	fprintf(out, "{\"version\":1,\"callbacks\":{");
+	for (unsigned state = 0; state < 2; state++) {
+		fprintf(out, "%s\"%s\":{", state ? "," : "", state ? "active" : "dormant");
+		for (unsigned i = 0; i < OH_DOMAINS; i++) {
+			const struct overhead_counter *c = &overhead_callbacks[state][i];
+			fprintf(out, "%s\"%s\":{\"count\":%" PRIu64 ",\"elapsed_ns\":%" PRIu64 "}",
+				i ? "," : "", domains[i], atomic_load(&c->count), atomic_load(&c->nanos));
+		}
+		fputc('}', out);
+	}
+	fprintf(out, "},\"flush_thread_cpu_ns\":");
+	if (atomic_load(&overhead_flush_cpu_measured)) fprintf(out, "%" PRIu64, atomic_load(&overhead_flush_cpu_ns));
+	else fputs("null", out);
+	fputs(",\"lock_waits\":{", out);
+	for (unsigned i = 0; i < OH_LOCKS; i++) {
+		const struct overhead_counter *c = &overhead_locks[i];
+		fprintf(out, "%s\"%s\":{\"count\":%" PRIu64 ",\"elapsed_ns\":%" PRIu64 "}",
+			i ? "," : "", locks[i], atomic_load(&c->count), atomic_load(&c->nanos));
+	}
+	fputs("}}\n", out);
+	fclose(out);
+}
+
+#ifdef CUDAPROF_TEST_HARNESS
+struct overhead_test_lock {
+	pthread_mutex_t *mu;
+	enum overhead_lock kind;
+};
+
+static void *overhead_test_lock_worker(void *arg) {
+	struct overhead_test_lock *lock = arg;
+	overhead_mutex_lock(lock->mu, lock->kind);
+	pthread_mutex_unlock(lock->mu);
+	return NULL;
+}
+
+int cudaprof_test_overhead_lock_wait(void);
+int cudaprof_test_overhead_lock_wait(void) {
+	struct overhead_test_lock locks[] = {{&pending_mu, OH_PENDING}, {&journal_mu, OH_JOURNAL}};
+	for (unsigned k = 0; k < sizeof(locks) / sizeof(locks[0]); k++) {
+		struct overhead_test_lock *lock = &locks[k];
+		pthread_t waiter;
+		atomic_store(&overhead_test_contended, 0);
+		pthread_mutex_lock(lock->mu);
+		int rc = pthread_create(&waiter, NULL, overhead_test_lock_worker, lock);
+		if (rc != 0) { pthread_mutex_unlock(lock->mu); return rc; }
+		for (int i = 0; i < 1000 && !atomic_load(&overhead_test_contended); i++) {
+			struct timespec ts = {0, 1000000};
+			nanosleep(&ts, NULL);
+		}
+		pthread_mutex_unlock(lock->mu);
+		rc = pthread_join(waiter, NULL);
+		if (rc != 0) return rc;
+	}
+	return 0;
+}
+#endif
+
 static int lock_pending_mu(void) {
+	uint64_t began = 0;
 	for (unsigned attempt = 0; attempt < 64; attempt++) {
-		if (pthread_mutex_trylock(&pending_mu) == 0) return 0;
+		if (pthread_mutex_trylock(&pending_mu) == 0) {
+			if (began != 0) overhead_add(&overhead_locks[OH_PENDING], began);
+			return 0;
+		}
+		if (attempt == 0 && overhead_counters_enabled) began = now_ns();
 		sched_yield();
 	}
-	return pthread_mutex_lock(&pending_mu);
+	int rc = pthread_mutex_lock(&pending_mu);
+	if (rc == 0 && began != 0) overhead_add(&overhead_locks[OH_PENDING], began);
+	return rc;
 }
 
 static void wait_pending_space_locked(void) {
@@ -1045,7 +1164,7 @@ static int args_waiting(void) {
    1 takes pending_mu, which the drain holds until its wait releases it. */
 static void wake_drain(void) {
 	if (!atomic_load(&drain_idle)) return;
-	pthread_mutex_lock(&pending_mu);
+	overhead_mutex_lock(&pending_mu, OH_PENDING);
 	pthread_cond_signal(&pending_cond);
 	pthread_mutex_unlock(&pending_mu);
 }
@@ -1061,7 +1180,7 @@ void cudaprof_test_hold_drain(int held) { atomic_store(&test_drain_held, held); 
    *capacity to its size. */
 size_t cudaprof_test_pending(size_t *capacity);
 size_t cudaprof_test_pending(size_t *capacity) {
-	pthread_mutex_lock(&pending_mu);
+	overhead_mutex_lock(&pending_mu, OH_PENDING);
 	size_t n = pending_head - pending_tail;
 	pthread_mutex_unlock(&pending_mu);
 	*capacity = pending_capacity;
@@ -1102,7 +1221,7 @@ static void *drain_worker(void *arg) {
 			nanosleep(&ts, NULL);
 		}
 #endif
-		pthread_mutex_lock(&pending_mu);
+		overhead_mutex_lock(&pending_mu, OH_PENDING);
 		while (pending_head == pending_tail && !worker_stop) {
 			atomic_store(&drain_idle, 1);
 			if (args_waiting()) break;
@@ -1129,7 +1248,7 @@ static void *drain_worker(void *arg) {
 			}
 #endif
 			int err = write_batch(pending, pending_capacity, tail, n);
-			pthread_mutex_lock(&pending_mu);
+			overhead_mutex_lock(&pending_mu, OH_PENDING);
 			pending_tail = tail + n;
 			pthread_cond_broadcast(&pending_space_cond);
 			pthread_mutex_unlock(&pending_mu);
@@ -1192,7 +1311,7 @@ int cudaprof_test_wait_drain(uint64_t records, unsigned timeout_ms) {
 		deadline.tv_sec++;
 	}
 
-	pthread_mutex_lock(&pending_mu);
+	overhead_mutex_lock(&pending_mu, OH_PENDING);
 	while (atomic_load(&drain_records) < records) {
 		int err = pthread_cond_timedwait(&pending_space_cond, &pending_mu, &deadline);
 		if (err != 0) {
@@ -1322,6 +1441,25 @@ static void stop_window_worker(void) {
 	pthread_mutex_unlock(&flush_mu);
 	if (pthread_join(windower, NULL) != 0) atomic_store(&producer_failed, 1);
 	window_started = 0;
+}
+
+static void *flush_worker(void *arg);
+
+static void *overhead_flush_worker(void *arg) {
+#ifdef CLOCK_THREAD_CPUTIME_ID
+	struct timespec start, end;
+	int measured = overhead_counters_enabled && clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start) == 0;
+#endif
+	void *result = flush_worker(arg);
+#ifdef CLOCK_THREAD_CPUTIME_ID
+	if (measured && clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end) == 0) {
+		uint64_t began = (uint64_t)start.tv_sec * 1000000000ull + (uint64_t)start.tv_nsec;
+		uint64_t ended = (uint64_t)end.tv_sec * 1000000000ull + (uint64_t)end.tv_nsec;
+		atomic_store(&overhead_flush_cpu_ns, ended - began);
+		atomic_store(&overhead_flush_cpu_measured, 1);
+	}
+#endif
+	return result;
 }
 
 /* Flushes CUPTI every flush_interval_ms until finalization stops it. CUPTI
@@ -1582,7 +1720,7 @@ static int write_batch(const struct pending_record *ring, size_t capacity, size_
 	uint64_t retained[KIND_COUNT] = {0};
 	size_t iov = 0;
 	uint64_t began = now_ns();
-	pthread_mutex_lock(&journal_mu);
+	overhead_mutex_lock(&journal_mu, OH_JOURNAL);
 	/* Read the cumulative drop count under the journal lock, as the
 	   single-record path does. Sampling it outside would let a concurrent
 	   write_record publish a higher count first and leave this batch
@@ -1657,7 +1795,7 @@ static int write_record(uint16_t kind, uint64_t timestamp, const char *payload, 
 	memcpy(frame + WIRE_HEADER, payload, payload_len);
 	put32(frame + 68, crc32_ieee(frame, 68));
 	put32(frame + 72, crc32_ieee(frame + WIRE_HEADER, payload_len));
-	pthread_mutex_lock(&journal_mu);
+	overhead_mutex_lock(&journal_mu, OH_JOURNAL);
 	uint64_t locked = diag_enabled ? now_ns() : 0;
 	put64(frame + 44, sequence++);
 	put64(frame + 52, atomic_load(&dropped_count));
@@ -5019,7 +5157,20 @@ static void note_device_active(void) {
 	if (atomic_load(&journal_ready)) publish_device_active();
 }
 
+static void buffer_requested_impl(uint8_t **buffer, size_t *size, size_t *max_records);
+
 static void CUPTIAPI buffer_requested(uint8_t **buffer, size_t *size, size_t *max_records) {
+	if (!overhead_counters_enabled) {
+		buffer_requested_impl(buffer, size, max_records);
+		return;
+	}
+	unsigned active = overhead_active();
+	uint64_t began = now_ns();
+	buffer_requested_impl(buffer, size, max_records);
+	overhead_add(&overhead_callbacks[active][OH_REQUEST], began);
+}
+
+static void buffer_requested_impl(uint8_t **buffer, size_t *size, size_t *max_records) {
 	*buffer = NULL; *size = 0;
 	if (atomic_load(&shutdown_started)) { *max_records = 0; return; }
 	note_device_active();
@@ -5140,7 +5291,20 @@ static void release_batch_slots(struct pending_record *slots, int pool_idx) {
 	}
 }
 
+static void buffer_completed_impl(CUcontext context, uint32_t stream_id, uint8_t *buffer, size_t size, size_t valid_size);
+
 static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uint8_t *buffer, size_t size, size_t valid_size) {
+	if (!overhead_counters_enabled) {
+		buffer_completed_impl(context, stream_id, buffer, size, valid_size);
+		return;
+	}
+	unsigned active = overhead_active();
+	uint64_t began = now_ns();
+	buffer_completed_impl(context, stream_id, buffer, size, valid_size);
+	overhead_add(&overhead_callbacks[active][OH_COMPLETE], began);
+}
+
+static void buffer_completed_impl(CUcontext context, uint32_t stream_id, uint8_t *buffer, size_t size, size_t valid_size) {
 	uint64_t callback_began = now_ns();
 	atomic_fetch_add(&callback_active, 1);
 	if (atomic_load(&callbacks_closed)) {
@@ -9541,7 +9705,33 @@ static void *range_control_worker(void *arg) {
 	}
 }
 
+static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata);
+
 static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
+	if (!overhead_counters_enabled) {
+		range_callback_impl(userdata, domain, cbid, cbdata);
+		return;
+	}
+	enum overhead_domain kind = OH_DOMAINS;
+	switch (domain) {
+	case CUPTI_CB_DOMAIN_DRIVER_API: kind = OH_DRIVER; break;
+	case CUPTI_CB_DOMAIN_RUNTIME_API: kind = OH_RUNTIME; break;
+	case CUPTI_CB_DOMAIN_RESOURCE: kind = OH_RESOURCE; break;
+	case CUPTI_CB_DOMAIN_NVTX: kind = OH_NVTX; break;
+	case CUPTI_CB_DOMAIN_SYNCHRONIZE: kind = OH_SYNC; break;
+	default: break;
+	}
+	if (kind == OH_DOMAINS) {
+		range_callback_impl(userdata, domain, cbid, cbdata);
+		return;
+	}
+	unsigned active = overhead_active();
+	uint64_t began = now_ns();
+	range_callback_impl(userdata, domain, cbid, cbdata);
+	overhead_add(&overhead_callbacks[active][kind], began);
+}
+
+static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
 	(void)userdata;
 	if (atomic_load(&shutdown_started)) return;
 	if (domain == CUPTI_CB_DOMAIN_STATE) {
@@ -9872,6 +10062,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	/* Timing diagnostics: off unless asked for. Decided here, before the
 	   drain thread exists, so every thread sees one answer; the writer
 	   waits for journal_ready before its first record. */
+	const char *overhead_env = getenv("CUDAPROF_OVERHEAD_COUNTERS");
+	overhead_counters_enabled = overhead_env != NULL && strcmp(overhead_env, "1") == 0;
 	const char *diag_env = getenv("CUDAPROF_DIAG_TIMING");
 	diag_requested = diag_env != NULL && *diag_env != '\0' && strcmp(diag_env, "0") != 0 && strcmp(diag_env, "off") != 0;
 	if (diag_requested) {
@@ -10803,7 +10995,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 		if (end != flush_env && *end == '\0' && ms > 0) flush_interval_ms = ms;
 	}
 	if (flush_interval_ms > 0) {
-		if (pthread_create(&flusher, NULL, flush_worker, NULL) == 0) {
+		if (pthread_create(&flusher, NULL, overhead_counters_enabled ? overhead_flush_worker : flush_worker, NULL) == 0) {
 			flush_started = 1;
 		} else {
 			/* The capture still runs; it just holds its records until a
@@ -10966,7 +11158,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	   noted until now. */
 	stop_diag_worker();
 	diag_emit(1);
-	pthread_mutex_lock(&pending_mu); worker_stop = 1; pthread_cond_signal(&pending_cond); pthread_cond_broadcast(&pending_space_cond); pthread_mutex_unlock(&pending_mu);
+	overhead_mutex_lock(&pending_mu, OH_PENDING); worker_stop = 1; pthread_cond_signal(&pending_cond); pthread_cond_broadcast(&pending_space_cond); pthread_mutex_unlock(&pending_mu);
 	if (pthread_join(worker, NULL) != 0) atomic_store(&producer_failed, 1);
 	hw_trace_settle_before_finalize();
 	char hw_trace_json[768];
@@ -11027,6 +11219,9 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		module_seq - module_omitted, module_omitted, module_total_bytes, (unsigned)MODULE_SEEN_MAX, module_unchecked, resolution, pool, args, diag, callbacks,
 		atomic_load(&host_samples_taken), atomic_load(&host_sample_records),
 		atomic_load(&gemm_calls), atomic_load(&gemm_launches), atomic_load(&gemm_oversize), gemm_library, hw_trace_json, graph_modules_json);
+	/* Publish the sidecar before the finalized frame makes the capture
+	   eligible for packaging. The drain and periodic flushers have joined. */
+	dump_overhead_counters();
 	if (n < 0 || (size_t)n >= sizeof(payload) || write_record(KIND_FINALIZED, now_ns(), payload, (size_t)n) != 0) atomic_store(&producer_failed, 1);
 	if (!output_is_socket && fsync(journal_fd) != 0) atomic_store(&producer_failed, 1);
 	if (close(journal_fd) != 0) atomic_store(&producer_failed, 1);

@@ -392,6 +392,8 @@ static void race_admitted_hook(void) {
 	}
 }
 
+int cudaprof_test_overhead_lock_wait(void);
+
 int main(int argc, char **argv) {
 	if (!cudaprof_test_callbacks_registered()) {
 		fprintf(stderr, "producer did not register CUPTI callbacks; CUDAPROF_TRANSPORT/CUDAPROF_SESSION unset?\n");
@@ -923,6 +925,23 @@ int main(int argc, char **argv) {
 		cudaprof_test_release_held();
 		/* A later nonempty callback would mask a missed empty callback. */
 		printf("{\"scenario\":\"empty-buffer-drops\"}\n");
+		return 0;
+	}
+	if (strcmp(scenario, "overhead-counters") == 0) {
+		/* Exercise callbacks outside and inside an open profiler range. */
+		if (cudaprof_test_hold_buffers(1) != 1) return 2;
+		cudaprof_test_release_held();
+		if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) return 3;
+		if (cudaprof_test_hold_buffers(1) != 1) return 4;
+		cudaprof_test_release_held();
+		cudaprof_test_stage_for_flush(1, 0, 0);
+		for (int i = 0; i < 1000 && cudaprof_test_flush_delivered() == 0; i++) {
+			struct timespec ts = {0, 1000000};
+			nanosleep(&ts, NULL);
+		}
+		if (cudaprof_test_flush_delivered() == 0 || cudaprof_test_overhead_lock_wait() != 0) return 5;
+		if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 6;
+		printf("{\"scenario\":\"overhead-counters\"}\n");
 		return 0;
 	}
 	/* buffer-pool H K: hold H buffers, as CUPTI does while its contexts fill
