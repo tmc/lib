@@ -24,22 +24,22 @@ func normalizedFixture(op string, shape egraph.TileNormalizedProjection) *egraph
 }
 
 func TestNormalizedProjectionAdmission(t *testing.T) {
-	s := egraph.TileNormalizedProjection{2, 17, 65}
+	s := egraph.TileNormalizedProjection{M: 2, N: 17, K: 65}
 	for _, tc := range []struct {
 		name   string
 		change func(*egraph.Expr, *egraph.CodegenOptions)
 	}{
 		{"no shape", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = nil }},
-		{"zero K", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = egraph.TileNormalizedProjection{1, 1, 0} }},
+		{"zero K", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = egraph.TileNormalizedProjection{M: 1, N: 1, K: 0} }},
 		{"excessive K", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
-			e.Data = egraph.TileNormalizedProjection{1, 1, 1 << 20}
+			e.Data = egraph.TileNormalizedProjection{M: 1024, N: 1, K: 1 << 52}
 		}},
 		{"grid y limit", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
 			e.Data = egraph.TileNormalizedProjection{M: 65536, N: 1, K: 1}
 		}},
-		{"negative M", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = egraph.TileNormalizedProjection{-1, 1, 1} }},
+		{"negative M", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = egraph.TileNormalizedProjection{M: -1, N: 1, K: 1} }},
 		{"excessive size", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
-			e.Data = egraph.TileNormalizedProjection{1 << 20, 2, 1}
+			e.Data = egraph.TileNormalizedProjection{M: 1 << 20, N: 2, K: 1}
 		}},
 		{"dtype", func(_ *egraph.Expr, o *egraph.CodegenOptions) { o.Precision = "f16" }},
 		{"missing operand", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Children = e.Children[:3] }},
@@ -70,7 +70,7 @@ func TestNormalizedProjectionAdmission(t *testing.T) {
 }
 
 func TestNormalizedProjectionABISource(t *testing.T) {
-	s := egraph.TileNormalizedProjection{3, 65, 17}
+	s := egraph.TileNormalizedProjection{M: 3, N: 65, K: 17}
 	expr := normalizedFixture("tile_rmsnorm_qkv_split", s)
 	source, err := egraph.GenerateDeclarativeTile(expr, egraph.CodegenOptions{})
 	if err != nil {

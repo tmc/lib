@@ -3,7 +3,6 @@ package lower
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -153,7 +152,7 @@ func TestNormalizedProjectionAdmission(t *testing.T) {
 	}{
 		{"no shape", "", func(e *egraph.Expr) { e.Data = nil }},
 		{"zero K", "", func(e *egraph.Expr) { e.Data = egraph.TileNormalizedProjection{M: 1, N: 1, K: 0} }},
-		{"excessive K", "", func(e *egraph.Expr) { e.Data = egraph.TileNormalizedProjection{M: 1, N: 1, K: 1 << 20} }},
+		{"excessive K", "", func(e *egraph.Expr) { e.Data = egraph.TileNormalizedProjection{M: 1024, N: 1, K: 1 << 52} }},
 		{"grid y limit", "", func(e *egraph.Expr) { e.Data = egraph.TileNormalizedProjection{M: 65536, N: 1, K: 1} }},
 		{"negative M", "", func(e *egraph.Expr) { e.Data = egraph.TileNormalizedProjection{M: -1, N: 1, K: 1} }},
 		{"excessive size", "", func(e *egraph.Expr) { e.Data = egraph.TileNormalizedProjection{M: 1 << 20, N: 2, K: 1} }},
@@ -219,8 +218,21 @@ func TestNormalizedProjectionCausalOmissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			fn := mod.Functions[0]
+			var allOps []*tileir.Operation
+			var walkOps func([]*tileir.Operation)
+			walkOps = func(ops []*tileir.Operation) {
+				for _, op := range ops {
+					allOps = append(allOps, op)
+					for _, r := range op.Regions {
+						for _, blk := range r.Blocks {
+							walkOps(blk.Operations)
+						}
+					}
+				}
+			}
+			walkOps(fn.Operations)
 			defs := make(map[string]*tileir.Operation)
-			for _, op := range fn.Operations {
+			for _, op := range allOps {
 				for _, r := range op.Results {
 					defs[r] = op
 				}
@@ -240,9 +252,11 @@ func TestNormalizedProjectionCausalOmissions(t *testing.T) {
 			zero := ""
 			inv := ""
 			loads := make(map[string]string)
-			for _, op := range fn.Operations {
-				if op.OpCode == "cuda_tile.constant" && op.Attributes == "{value = 0}" && op.TypeVal.(*tileir.TileType).ElementType.Kind() == tileir.KindFloat32 {
-					zero = op.Results[0]
+			for _, op := range allOps {
+				if op.OpCode == "cuda_tile.constant" && (op.Attributes == "{value = 0}" || op.Attributes == "{value = 0.0}") {
+					if tt, ok := op.TypeVal.(*tileir.TileType); ok && len(tt.Shape) == 1 && tt.Shape[0] == 16 && tt.ElementType.Kind() == tileir.KindFloat32 {
+						zero = op.Results[0]
+					}
 				}
 				if op.OpCode == "cuda_tile.rsqrt" {
 					inv = op.Results[0]
@@ -261,29 +275,34 @@ func TestNormalizedProjectionCausalOmissions(t *testing.T) {
 				op.Attributes = "{value = 1.0}"
 				changed = true
 			case "elementwise rsqrt":
-				squares := make(map[string]string)
+				// Replace inv inside loop 2 with rsqrt(x*x).
 				for _, op := range fn.Operations {
-					if op.OpCode == "cuda_tile.mulf" && op.Operands[0] == op.Operands[1] {
-						squares[op.Operands[0]] = op.Results[0]
+					if op.OpCode != "cuda_tile.for" {
+						continue
 					}
-				}
-				var edited []*tileir.Operation
-				for _, op := range fn.Operations {
-					if op.OpCode == "cuda_tile.mulf" && op.Operands[1] == inv {
-						name := op.Results[0] + "_elementwise_inverse"
-						edited = append(edited, &tileir.Operation{OpCode: "cuda_tile.rsqrt", Results: []string{name}, Operands: []string{squares[op.Operands[0]]}, TypeVal: op.TypeVal})
-						op.Operands[1] = name
-						changed = true
+					blk := op.Regions[0].Blocks[0]
+					var edited []*tileir.Operation
+					for _, inner := range blk.Operations {
+						if inner.OpCode == "cuda_tile.mulf" && inner.Operands[1] == inv {
+							sqName := inner.Results[0] + "_sq"
+							rsqName := inner.Results[0] + "_elementwise_inverse"
+							edited = append(edited,
+								&tileir.Operation{OpCode: "cuda_tile.mulf", Results: []string{sqName}, Operands: []string{inner.Operands[0], inner.Operands[0]}, Attributes: "{rounding_mode = nearest_even}", TypeVal: inner.TypeVal},
+								&tileir.Operation{OpCode: "cuda_tile.rsqrt", Results: []string{rsqName}, Operands: []string{sqName}, TypeVal: inner.TypeVal},
+							)
+							inner.Operands[1] = rsqName
+							changed = true
+						}
+						edited = append(edited, inner)
 					}
-					edited = append(edited, op)
+					blk.Operations = edited
 				}
-				fn.Operations = edited
 			case "epsilon":
 				denom := defs[defs[inv].Operands[0]]
 				denom.Operands[1] = zero
 				changed = true
 			case "normalization weights", "projection weights":
-				for _, op := range fn.Operations {
+				for _, op := range allOps {
 					if op.OpCode == "cuda_tile.mulf" {
 						base := loads[op.Operands[1]]
 						if mutant == "normalization weights" && base == "%W_norm" || mutant == "projection weights" && (base == "%W_q" || base == "%W_k" || base == "%W_v") {
@@ -294,24 +313,25 @@ func TestNormalizedProjectionCausalOmissions(t *testing.T) {
 					}
 				}
 			case "first reduction tile":
-				mean := defs[defs[defs[inv].Operands[0]].Operands[0]]
-				sum := mean.Operands[0]
-				for k := s.K; k > 16; k-- {
-					sum = defs[sum].Operands[0]
-				}
-				mean.Operands[0] = sum
-				changed = true
-			case "wrong axis":
-				// Change X's row base to column*inputWidth. The pointer-formation
-				// check must reject even inactive addresses before dereference masks.
-				var col string
+				// Cap the first cuda_tile.for loop upper bound to 16 instead of K.
 				for _, op := range fn.Operations {
+					if op.OpCode == "cuda_tile.for" {
+						hi := defs[op.Operands[1]]
+						hi.Attributes = "{value = 16}"
+						changed = true
+						break
+					}
+				}
+			case "wrong axis":
+				// Change X's row base to col * K instead of row * K.
+				var col string
+				for _, op := range allOps {
 					if op.OpCode == "cuda_tile.cmpi" {
 						col = op.Operands[0]
 						break
 					}
 				}
-				for _, op := range fn.Operations {
+				for _, op := range allOps {
 					if op.OpCode == "cuda_tile.load_ptr_tko" && root(op.Operands[0]) == "%X" {
 						offset := defs[op.Operands[0]]
 						safe := defs[offset.Operands[1]]
@@ -337,21 +357,17 @@ func TestNormalizedProjectionCausalOmissions(t *testing.T) {
 					}
 				}
 			case "layout stride":
-				seen := make(map[*tileir.Operation]bool)
-				for _, op := range fn.Operations {
+				// Corrupt the weight stride nVec used in k * N + col inside loop 2.
+				for _, op := range allOps {
 					if op.OpCode == "cuda_tile.load_ptr_tko" && (root(op.Operands[0]) == "%W_q" || root(op.Operands[0]) == "%W_k" || root(op.Operands[0]) == "%W_v") {
 						offset := defs[op.Operands[0]]
 						safe := defs[offset.Operands[1]]
 						add := defs[safe.Operands[1]]
-						step := defs[add.Operands[0]]
-						if seen[step] {
-							continue
-						}
-						seen[step] = true
-						var k int
-						fmt.Sscanf(step.Attributes, "{value = %d}", &k)
-						step.Attributes = fmt.Sprintf("{value = %d}", k/s.N)
+						mul := defs[add.Operands[0]]
+						stride := defs[mul.Operands[1]]
+						stride.Attributes = "{value = 1}"
 						changed = true
+						break
 					}
 				}
 			case "split only Q":

@@ -208,8 +208,8 @@ func TestRMSNormReducesWholeRow(t *testing.T) {
 }
 
 // TestRowTilesCombine checks rows wider than one tile: each reduction is
-// one cuda_tile.reduce per tile, and dropping the combination of the
-// per-tile results must be caught.
+// one cuda_tile.for loop containing one cuda_tile.reduce, and dropping the
+// loop-carried combination of per-tile results must be caught.
 func TestRowTilesCombine(t *testing.T) {
 	for _, k := range []RowKernel{rmsNormKernel("rmsnorm_8192", 8192, 1e-5), softmaxKernel(5000)} {
 		t.Run(k.Name, func(t *testing.T) {
@@ -217,48 +217,49 @@ func TestRowTilesCombine(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var reduces []*tileir.Operation
+			var loops []*tileir.Operation
 			for _, op := range mod.Functions[0].Operations {
-				if op.OpCode == "cuda_tile.reduce" {
-					reduces = append(reduces, op)
+				if op.OpCode == "cuda_tile.for" {
+					loops = append(loops, op)
 				}
 			}
-			tiles := (k.D + maxLanes - 1) / maxLanes
 			nred := 0
 			for _, v := range k.Values {
 				if v.Reduce != "" {
 					nred++
 				}
 			}
-			if len(reduces) != tiles*nred {
-				t.Fatalf("%d reductions, want %d tiles x %d values", len(reduces), tiles, nred)
+			if got := opCount(mod.Functions[0].Operations, "cuda_tile.reduce", true); got != nred {
+				t.Fatalf("%d reductions, want %d looped reductions", got, nred)
+			}
+			if len(loops) != nred+1 {
+				t.Fatalf("%d cuda_tile.for loops, want %d (%d reductions + 1 store)", len(loops), nred+1, nred)
 			}
 			if _, err := evalRows(t, k, mod, 2); err != nil {
 				t.Fatal(err)
 			}
 
-			// Use the first tile's result where the combination's was used,
-			// in the last reduction, a sum. (Softmax's maximum only shifts
-			// its exponents, so dropping part of it changes nothing.)
+			// Drop the loop-carried combination in the last reduction loop (a sum):
+			// continue with the current tile's reduction result instead of addf(acc, r).
 			m := cloneModule(mod)
-			ops := m.Functions[0].Operations
-			first, second := reduces[len(reduces)-2].Results[0], reduces[len(reduces)-1].Results[0]
-			var comb string
-			for _, op := range ops {
-				if slices.Contains(op.Operands, first) && slices.Contains(op.Operands, second) {
-					comb = op.Results[0]
+			var redLoops []*tileir.Operation
+			for _, op := range m.Functions[0].Operations {
+				if op.OpCode == "cuda_tile.for" && opCount(op.Regions[0].Blocks[0].Operations, "cuda_tile.reduce", false) > 0 {
+					redLoops = append(redLoops, op)
 				}
 			}
-			if comb == "" {
-				t.Fatal("no op combines the first two reductions")
-			}
-			for _, op := range ops {
-				for i, o := range op.Operands {
-					if o == comb {
-						op.Operands[i] = first
-					}
+			lastBlk := redLoops[len(redLoops)-1].Regions[0].Blocks[0]
+			var tileRed string
+			for _, op := range lastBlk.Operations {
+				if op.OpCode == "cuda_tile.reduce" {
+					tileRed = op.Results[0]
 				}
 			}
+			if tileRed == "" {
+				t.Fatal("no cuda_tile.reduce in reduction loop")
+			}
+			term := lastBlk.Operations[len(lastBlk.Operations)-1]
+			term.Operands[0] = tileRed
 			if diff, err := evalRows(t, k, m, 2); err == nil {
 				t.Fatalf("mutant without the combination agrees with the reference (max |diff| %g)", diff)
 			}
@@ -648,11 +649,20 @@ func TestSwiGLURoundTrip(t *testing.T) {
 			// silu(up) * gate: swap the first two loads.
 			swapped := cloneModule(mod)
 			var loads []*tileir.Operation
-			for _, op := range swapped.Functions[0].Operations {
-				if op.OpCode == "cuda_tile.load_ptr_tko" {
-					loads = append(loads, op)
+			var findLoads func([]*tileir.Operation)
+			findLoads = func(ops []*tileir.Operation) {
+				for _, op := range ops {
+					if op.OpCode == "cuda_tile.load_ptr_tko" {
+						loads = append(loads, op)
+					}
+					for _, r := range op.Regions {
+						for _, blk := range r.Blocks {
+							findLoads(blk.Operations)
+						}
+					}
 				}
 			}
+			findLoads(swapped.Functions[0].Operations)
 			loads[0].Results[0], loads[1].Results[0] = loads[1].Results[0], loads[0].Results[0]
 			bad, err := swapped.EncodeBytecode()
 			if err != nil {

@@ -24,31 +24,32 @@ import (
 // M is in [1,65535] because rows map to CUDA grid y. Grid x must fit the
 // documented 24-bit Tile block ID range. Each float32 buffer byte extent
 // (four times its element count) must fit signed int64.
-// Finite unrolling admits K while 64+30*K <= 262144 operations; 30 is the
-// worst split recipe's operations per contraction term, with 64 reserved for
-// fixed setup/output operations. Generated source is also limited to 64 MiB.
-// These last two limits are explicit construction budgets, not compiler or
-// hardware limits. Runtime K and larger recipes require loop-region support.
+// Both the RMS sum-of-squares pass and the projection accumulation pass lower
+// to explicit loop regions over K (compile-time K or runtime K when RuntimeK
+// is set), with O(1) operations and no static unroll cap.
 // The reduction and projections visit all K positions in order, use float32
 // arithmetic, and preserve subnormals. Device rsqrt accuracy, compiler support
 // and numerical error require separate qualification. This reference lowering
 // makes no tensor-core or performance claim.
 type TileNormalizedProjection struct {
 	M, N, K int
+
+	// RuntimeK passes K as a runtime int64 kernel parameter instead of
+	// specializing K into the loop bounds. When RuntimeK is true, K may be 0.
+	RuntimeK bool
 }
 
 // Grid returns the exact launch grid or an error for an unsupported shape.
 func (s TileNormalizedProjection) Grid() ([3]uint32, error) {
 	const maxElements = int64(1<<63-1) / 4 // float32 byte extents also fit int64
-	if s.M < 1 || s.M > 65535 || s.N < 1 || s.K < 1 {
+	if s.M < 1 || s.M > 65535 || s.N < 1 || (!s.RuntimeK && s.K < 1) || (s.RuntimeK && s.K < 0) {
 		return [3]uint32{}, fmt.Errorf("egraph: normalized projection requires M in [1,65535] and positive N,K")
 	}
-	if int64(s.N) > 16*(1<<24-1) || int64(s.M) > maxElements/int64(s.K) ||
-		int64(s.N) > maxElements/int64(s.K) || int64(s.M) > maxElements/int64(s.N) {
+	if int64(s.N) > 16*(1<<24-1) || int64(s.M) > maxElements/int64(s.N) {
 		return [3]uint32{}, fmt.Errorf("egraph: normalized projection exceeds Tile block ID or signed 64-bit buffer byte extent range")
 	}
-	if s.K > (262144-64)/30 {
-		return [3]uint32{}, fmt.Errorf("egraph: normalized projection finite-unrolling budget exceeded: 64+30*K must be <= 262144 operations; runtime or larger K requires loop-region lowering")
+	if s.K > 0 && (int64(s.M) > maxElements/int64(s.K) || int64(s.N) > maxElements/int64(s.K)) {
+		return [3]uint32{}, fmt.Errorf("egraph: normalized projection exceeds Tile block ID or signed 64-bit buffer byte extent range")
 	}
 	return [3]uint32{uint32((s.N + 15) / 16), uint32(s.M), 1}, nil
 }
@@ -182,7 +183,11 @@ func normalizedProjectionSource(node *Expr, opts CodegenOptions) (string, error)
 		b.cpp["%"+n] = n
 	}
 	b.cpp["%eps"] = "eps"
-	b.source.WriteString(", float eps) {\n  namespace ct = ::cuda::tiles;\n")
+	if s.RuntimeK {
+		b.source.WriteString(", float eps, long long K) {\n  namespace ct = ::cuda::tiles;\n")
+	} else {
+		b.source.WriteString(", float eps) {\n  namespace ct = ::cuda::tiles;\n")
+	}
 	for _, n := range names {
 		one := b.emit([]string{"%" + n}, "")
 		bases[n] = b.emit([]string{one}, "")
@@ -210,61 +215,64 @@ func normalizedProjectionSource(node *Expr, opts CodegenOptions) (string, error)
 		return b.emit(nil, fmt.Sprintf("ct::full<ct::tile<float, ct::shape<16>>>(%.9ef)", n))
 	}
 	zero := constant(0)
+	floatOpExpr := func(call, a, c string) string {
+		return fmt.Sprintf("ct::%s(%s, %s, ct::round_ties_to_even_t{}, ct::preserve_subnormals_t{})", call, a, c)
+	}
 	floatOp := func(call, a, c string) string {
-		return b.emit(nil, fmt.Sprintf("ct::%s(%s, %s, ct::round_ties_to_even_t{}, ct::preserve_subnormals_t{})", call, b.c(a), b.c(c)))
+		return b.emit(nil, floatOpExpr(call, b.c(a), b.c(c)))
 	}
 	address := func(base, offset string) string {
 		safe := b.emit(nil, fmt.Sprintf("ct::select(%s, %s, %s)", b.c(valid), b.c(offset), b.c(zeroIndex)))
 		return b.emit(nil, b.c(bases[base])+" + "+b.c(safe))
 	}
-	load := func(base, offset string) string {
-		p := address(base, offset)
-		v := b.emit(nil, fmt.Sprintf("ct::load_masked(%s, %s, %s)", b.c(p), b.c(valid), b.c(zero)))
-		b.serial++ // the load's token
-		b.token = fmt.Sprintf("%%p%d", b.serial)
-		return v
-	}
+	kBoundExpr := fmt.Sprintf("%dll", s.K)
 	kWidth := index(int64(s.K))
-	rowBase := b.emit(nil, b.c(row)+" * "+b.c(kWidth))
-	xs := make([]string, s.K)
-	squares := zero
-	for k := 0; k < s.K; k++ {
-		ki := index(int64(k))
-		offset := b.emit(nil, b.c(rowBase)+" + "+b.c(ki))
-		xs[k] = load("X", offset)
-		squares = floatOp("add", squares, floatOp("mul", xs[k], xs[k]))
+	kFloatExpr := fmt.Sprintf("ct::full<ct::tile<float, ct::shape<16>>>(%.9ef)", float32(s.K))
+	if s.RuntimeK {
+		kBoundExpr = "K"
+		kWidth = b.emit(nil, "ct::full<ct::tile<long long, ct::shape<16>>>(K)")
+		kFloatExpr = "ct::full<ct::tile<float, ct::shape<16>>>(static_cast<float>(K))"
 	}
-	mean := floatOp("div", squares, constant(float32(s.K)))
+	rowBase := b.emit(nil, b.c(row)+" * "+b.c(kWidth))
+	squares := b.emit(nil, b.c(zero))
+	fmt.Fprintf(&b.source, "  for (auto k : ct::irange(0ll, %s)) {\n", kBoundExpr)
+	fmt.Fprintf(&b.source, "    auto k_vec = ct::full<ct::tile<long long, ct::shape<16>>>(k);\n")
+	fmt.Fprintf(&b.source, "    auto x_off = ct::select(%s, %s + k_vec, %s);\n", b.c(valid), b.c(rowBase), b.c(zeroIndex))
+	fmt.Fprintf(&b.source, "    auto x_val = ct::load_masked(%s + x_off, %s, %s);\n", b.c(bases["X"]), b.c(valid), b.c(zero))
+	fmt.Fprintf(&b.source, "    %s = %s;\n", b.c(squares), floatOpExpr("add", b.c(squares), floatOpExpr("mul", "x_val", "x_val")))
+	b.source.WriteString("  }\n")
+	kFloat := b.emit(nil, kFloatExpr)
+	mean := floatOp("div", squares, kFloat)
 	eps := vec("%eps")
 	denom := floatOp("add", mean, eps)
 	inv := b.emit(nil, "ct::rsqrt("+b.c(denom)+")")
+	nWidth := index(int64(s.N))
 	acc := make([]string, len(weights))
 	for j := range acc {
-		acc[j] = zero
+		acc[j] = b.emit(nil, b.c(zero))
 	}
-	for k, x := range xs {
-		ki := index(int64(k))
-		wn := load("W_norm", ki)
-		h := floatOp("mul", floatOp("mul", x, inv), wn)
-		weightBase := index(int64(k) * int64(s.N))
-		offset := b.emit(nil, b.c(weightBase)+" + "+b.c(col))
-		for j, w := range weights {
-			acc[j] = floatOp("add", acc[j], floatOp("mul", h, load(w, offset)))
-		}
+	fmt.Fprintf(&b.source, "  for (auto k : ct::irange(0ll, %s)) {\n", kBoundExpr)
+	fmt.Fprintf(&b.source, "    auto k_vec = ct::full<ct::tile<long long, ct::shape<16>>>(k);\n")
+	fmt.Fprintf(&b.source, "    auto x_off = ct::select(%s, %s + k_vec, %s);\n", b.c(valid), b.c(rowBase), b.c(zeroIndex))
+	fmt.Fprintf(&b.source, "    auto x_val = ct::load_masked(%s + x_off, %s, %s);\n", b.c(bases["X"]), b.c(valid), b.c(zero))
+	fmt.Fprintf(&b.source, "    auto wn_off = ct::select(%s, k_vec, %s);\n", b.c(valid), b.c(zeroIndex))
+	fmt.Fprintf(&b.source, "    auto wn_val = ct::load_masked(%s + wn_off, %s, %s);\n", b.c(bases["W_norm"]), b.c(valid), b.c(zero))
+	fmt.Fprintf(&b.source, "    auto h = %s;\n", floatOpExpr("mul", floatOpExpr("mul", "x_val", b.c(inv)), "wn_val"))
+	fmt.Fprintf(&b.source, "    auto w_off = ct::select(%s, k_vec * %s + %s, %s);\n", b.c(valid), b.c(nWidth), b.c(col), b.c(zeroIndex))
+	for j, w := range weights {
+		fmt.Fprintf(&b.source, "    auto w%d = ct::load_masked(%s + w_off, %s, %s);\n", j, b.c(bases[w]), b.c(valid), b.c(zero))
+		fmt.Fprintf(&b.source, "    %s = %s;\n", b.c(acc[j]), floatOpExpr("add", b.c(acc[j]), floatOpExpr("mul", "h", fmt.Sprintf("w%d", j))))
 	}
+	b.source.WriteString("  }\n")
 	out := acc[0]
 	if len(acc) == 3 {
 		out = floatOp("add", acc[0], floatOp("add", acc[1], acc[2]))
 	}
-	nWidth := index(int64(s.N))
 	outRow := b.emit(nil, b.c(row)+" * "+b.c(nWidth))
 	offset := b.emit(nil, b.c(outRow)+" + "+b.c(col))
 	p := address("Out", offset)
 	b.token = b.emit([]string{p}, "")
 	fmt.Fprintf(&b.source, "  ct::store_masked(%s, %s, %s);\n}\n", b.c(p), b.c(out), b.c(valid))
 	b.ops++ // return
-	if b.ops > 262144 || b.source.Len() > 64<<20 {
-		return "", fmt.Errorf("egraph: normalized projection generated operation or source byte budget exceeded")
-	}
 	return b.source.String(), nil
 }

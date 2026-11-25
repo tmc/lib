@@ -5,6 +5,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
 )
 
 // LowerNormalizedProjection lowers a normalized projection, an
@@ -14,10 +15,11 @@ import (
 // function, name. An empty name means "NormalizedProjection".
 //
 // The parameters are X, W_norm, the projection weights (W_proj, W_qkv, or
-// W_q, W_k and W_v), Out, and the scalar f32 eps; see
-// [egraph.TileNormalizedProjection] for the layout and launch grid. Each tile
-// block computes 16 columns of one row. The reduction and the projections
-// visit all K positions in order in FP32.
+// W_q, W_k and W_v), Out, the scalar f32 eps, and (when RuntimeK is set)
+// scalar i64 K; see [egraph.TileNormalizedProjection] for the layout and
+// launch grid. Each tile block computes 16 columns of one row. The
+// reduction and projection passes emit cuda_tile.for loops over K in FP32,
+// carrying accumulators and the memory token with no static unroll cap.
 func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, error) {
 	if e == nil {
 		return nil, fmt.Errorf("tileirlower: nil normalized projection")
@@ -60,108 +62,129 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 		}
 	}
 
-	const (
-		nearest = "{rounding_mode = nearest_even}"
-		noWrap  = "{overflow = no_signed_wrap}"
-		weak    = "{memory_ordering_semantics = weak}"
-	)
-	fn := &tileir.Function{Name: name, Entry: true}
-	serial := 0
-	next := func() string {
-		serial++
-		return fmt.Sprintf("%%p%d", serial)
-	}
-	emit := func(code string, typ tileir.Type, operands []string, attrs string) string {
-		v := next()
-		fn.Operations = append(fn.Operations, &tileir.Operation{
-			OpCode: "cuda_tile." + code, Results: []string{v}, TypeVal: typ, Operands: operands, Attributes: attrs,
-		})
-		return v
-	}
-
+	var b tilebuild.Builder
+	shape16 := []int64{16}
 	ptr := tileir.NewTile(nil, tileir.NewPointer(tileir.Float32))
-	vptr := tileir.NewTile([]int64{16}, tileir.NewPointer(tileir.Float32))
-	f := tileir.NewTile([]int64{16}, tileir.Float32)
-	i := tileir.NewTile([]int64{16}, tileir.Int64)
-	maskType := tileir.NewTile([]int64{16}, tileir.Int1)
+	vptr := tileir.NewTile(shape16, tileir.NewPointer(tileir.Float32))
+	f32x16 := tileir.NewTile(shape16, tileir.Float32)
+	i64x16 := tileir.NewTile(shape16, tileir.Int64)
+	mask16 := tileir.NewTile(shape16, tileir.Int1)
 	scalarI := tileir.NewTile(nil, tileir.Int64)
 	scalarF := tileir.NewTile(nil, tileir.Float32)
+
 	names := append([]string{"X", "W_norm"}, weights...)
 	names = append(names, "Out")
+	var params []*tileir.Param
 	for _, n := range names {
-		fn.Params = append(fn.Params, &tileir.Param{Name: "%" + n, TypeVal: ptr})
+		params = append(params, tilebuild.Param("%"+n, ptr))
 	}
-	fn.Params = append(fn.Params, &tileir.Param{Name: "%eps", TypeVal: scalarF})
-	bases := make(map[string]string)
-	for _, n := range names {
-		one := emit("reshape", tileir.NewTile([]int64{1}, ptr.ElementType), []string{"%" + n}, "")
-		bases[n] = emit("broadcast", vptr, []string{one}, "")
-	}
-	token := emit("make_token", tileir.Token, nil, "")
-	i32 := tileir.NewTile(nil, tileir.Int32)
-	fn.Operations = append(fn.Operations, &tileir.Operation{OpCode: "cuda_tile.get_tile_block_id", Results: []string{"%bx", "%by", "%bz"}, TypeVal: tileir.NewFunction(nil, []tileir.Type{i32, i32, i32})})
-	vec := func(v string, typ tileir.Type) string {
-		t := typ.(*tileir.TileType)
-		one := emit("reshape", tileir.NewTile([]int64{1}, t.ElementType), []string{v}, "")
-		return emit("broadcast", typ, []string{one}, "")
-	}
-	index := func(n int64) string { return emit("constant", i, nil, fmt.Sprintf("{value = %d}", n)) }
-	integer := func(code, a, c string) string { return emit(code, i, []string{a, c}, noWrap) }
-	zeroIndex := index(0)
-	row := vec(emit("exti", scalarI, []string{"%by"}, "{signedness = unsigned}"), i)
-	block := vec(emit("exti", scalarI, []string{"%bx"}, "{signedness = unsigned}"), i)
-	start := integer("muli", block, index(16))
-	col := integer("addi", start, emit("iota", i, nil, ""))
-	valid := emit("cmpi", maskType, []string{col, index(int64(s.N))}, "{comparison_predicate = less_than, signedness = unsigned}")
-	rowValid := emit("cmpi", maskType, []string{row, index(int64(s.M))}, "{comparison_predicate = less_than, signedness = unsigned}")
-	valid = emit("andi", maskType, []string{valid, rowValid}, "")
-	constant := func(n float32) string { return emit("constant", f, nil, fmt.Sprintf("{value = %g}", n)) }
-	zero := constant(0)
-	floatOp := func(code, a, c string) string { return emit(code, f, []string{a, c}, nearest) }
-	address := func(base, offset string) string {
-		safe := emit("select", i, []string{valid, offset, zeroIndex}, "")
-		return emit("offset", vptr, []string{bases[base], safe}, "")
-	}
-	load := func(base, offset string) string {
-		p := address(base, offset)
-		v := emit("load_ptr_tko", tileir.NewFunction(nil, []tileir.Type{f, tileir.Token}), []string{p, valid, zero, token}, weak)
-		token = next()
-		last := fn.Operations[len(fn.Operations)-1]
-		last.Results = append(last.Results, token)
-		return v
+	params = append(params, tilebuild.Param("%eps", scalarF))
+	if s.RuntimeK {
+		params = append(params, tilebuild.Param("%K", scalarI))
 	}
 
-	rowBase := integer("muli", row, index(int64(s.K)))
-	xs := make([]string, s.K)
-	squares := zero
-	for k := range s.K {
-		xs[k] = load("X", integer("addi", rowBase, index(int64(k))))
-		squares = floatOp("addf", squares, floatOp("mulf", xs[k], xs[k]))
+	bases := make(map[string]string, len(names))
+	for _, n := range names {
+		one := b.Reshape("%"+n, tileir.NewTile(shape1, ptr.ElementType))
+		bases[n] = b.Broadcast(one, vptr)
 	}
-	mean := floatOp("divf", squares, constant(float32(s.K)))
-	inv := emit("rsqrt", f, []string{floatOp("addf", mean, vec("%eps", f))}, "")
-	acc := make([]string, len(weights))
-	for j := range acc {
-		acc[j] = zero
+	tok := b.MakeToken()
+	bx, by, _ := b.BlockID()
+	vec := func(v string, ty *tileir.TileType) string {
+		one := b.Reshape(v, tileir.NewTile(shape1, ty.ElementType))
+		return b.Broadcast(one, ty)
 	}
-	for k, x := range xs {
-		h := floatOp("mulf", floatOp("mulf", x, inv), load("W_norm", index(int64(k))))
-		offset := integer("addi", index(int64(k)*int64(s.N)), col)
+	zeroIdx := b.ConstI64("zero", 0, shape16)
+	row := vec(b.ExtI(by, false, scalarI), i64x16)
+	block := vec(b.ExtI(bx, false, scalarI), i64x16)
+	start := b.BinaryI("muli", block, b.ConstI64("w16", 16, shape16), i64x16)
+	col := b.BinaryI("addi", start, b.Iota(16), i64x16)
+	validCol := b.CmpI("less_than", col, b.ConstI64("n", int64(s.N), shape16), false, shape16)
+	validRow := b.CmpI("less_than", row, b.ConstI64("m", int64(s.M), shape16), false, shape16)
+	valid := b.BitI("andi", validCol, validRow, mask16)
+	zero := b.ConstF32("zero", 0, shape16)
+
+	address := func(base, offset string) string {
+		safe := b.Select(valid, offset, zeroIdx, i64x16)
+		p := b.Name("ptr")
+		b.Emit([]string{p}, "offset", []string{bases[base], safe}, "", vptr)
+		return p
+	}
+
+	kScalar := "%K"
+	if !s.RuntimeK {
+		kScalar = b.ConstI64("k", int64(s.K), nil)
+	}
+	kVec := vec(kScalar, i64x16)
+	nVec := b.ConstI64("n", int64(s.N), shape16)
+	rowBase := b.BinaryI("muli", row, kVec, i64x16)
+	lo := b.ConstI64("lo", 0, nil)
+	step1 := b.ConstI64("step", 1, nil)
+
+	out1 := b.ForRange(lo, kScalar, step1, scalarI, false, []string{zero, tok}, []tileir.Type{f32x16, tileir.Token}, func(kv string, carried []string) {
+		sq, t := carried[0], carried[1]
+		kTile := vec(kv, i64x16)
+		xVal, t := b.LoadMasked(address("X", b.BinaryI("addi", rowBase, kTile, i64x16)), valid, zero, t, shape16)
+		sq = b.BinaryF("addf", sq, b.BinaryF("mulf", xVal, xVal, f32x16), f32x16)
+		b.Continue(sq, t)
+	})
+	squares, tok := out1[0], out1[1]
+
+	var kFloat string
+	if s.RuntimeK {
+		kFloat = vec(b.IToF(kScalar, true, scalarF), f32x16)
+	} else {
+		kFloat = b.ConstF32("kf", float32(s.K), shape16)
+	}
+	mean := b.BinaryF("divf", squares, kFloat, f32x16)
+	denom := b.BinaryF("addf", mean, vec("%eps", f32x16), f32x16)
+	inv := b.Rsqrt(denom, shape16)
+
+	initVals := make([]string, len(weights)+1)
+	initTypes := make([]tileir.Type, len(weights)+1)
+	for j := range weights {
+		initVals[j] = zero
+		initTypes[j] = f32x16
+	}
+	initVals[len(weights)] = tok
+	initTypes[len(weights)] = tileir.Token
+
+	out2 := b.ForRange(lo, kScalar, step1, scalarI, false, initVals, initTypes, func(kv string, carried []string) {
+		t := carried[len(weights)]
+		kTile := vec(kv, i64x16)
+		xVal, t := b.LoadMasked(address("X", b.BinaryI("addi", rowBase, kTile, i64x16)), valid, zero, t, shape16)
+		wnVal, t := b.LoadMasked(address("W_norm", kTile), valid, zero, t, shape16)
+		h := b.BinaryF("mulf", b.BinaryF("mulf", xVal, inv, f32x16), wnVal, f32x16)
+		wOff := b.BinaryI("addi", b.BinaryI("muli", kTile, nVec, i64x16), col, i64x16)
+		next := make([]string, len(weights)+1)
 		for j, w := range weights {
-			acc[j] = floatOp("addf", acc[j], floatOp("mulf", h, load(w, offset)))
+			wVal, t2 := b.LoadMasked(address(w, wOff), valid, zero, t, shape16)
+			t = t2
+			next[j] = b.BinaryF("addf", carried[j], b.BinaryF("mulf", h, wVal, f32x16), f32x16)
 		}
+		next[len(weights)] = t
+		b.Continue(next...)
+	})
+	tok = out2[len(weights)]
+
+	out := out2[0]
+	if len(weights) == 3 {
+		out = b.BinaryF("addf", out2[0], b.BinaryF("addf", out2[1], out2[2], f32x16), f32x16)
 	}
-	out := acc[0]
-	if len(acc) == 3 {
-		out = floatOp("addf", acc[0], floatOp("addf", acc[1], acc[2]))
+	outOff := b.BinaryI("addi", b.BinaryI("muli", row, nVec, i64x16), col, i64x16)
+	b.StoreMasked(address("Out", outOff), out, valid, tok)
+	b.Return()
+
+	mod := &tileir.Module{
+		Name:     "kernels",
+		Producer: "hoppertileir_normalized_projection",
+		Functions: []*tileir.Function{{
+			Name:       name,
+			Entry:      true,
+			Params:     params,
+			Operations: b.Ops(),
+		}},
 	}
-	offset := integer("addi", integer("muli", row, index(int64(s.N))), col)
-	emit("store_ptr_tko", tileir.Token, []string{address("Out", offset), out, valid, token}, weak)
-	fn.Operations = append(fn.Operations, &tileir.Operation{OpCode: "cuda_tile.return"})
-	if len(fn.Operations) > maxRowOps {
-		return nil, fmt.Errorf("tileirlower: normalized projection exceeds %d operations", maxRowOps)
-	}
-	mod := &tileir.Module{Name: "kernels", Producer: "hoppertileir_normalized_projection", Functions: []*tileir.Function{fn}}
 	if err := mod.CheckOpTable(); err != nil {
 		return nil, fmt.Errorf("tileirlower: %s: %w", e.Op, err)
 	}
