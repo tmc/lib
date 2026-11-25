@@ -723,7 +723,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 					}
 					if ms > 0 {
 						if err := k(sr.attention).Grid(uint32(kvH), uint32(ms), uint32(splits)).Block(serveAttentionThreads, 1, 1).
-							Launch(sr.qkv, sr.kCache, sr.vCache, single, slots, pos, sr.attn, sr.partial, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale); err != nil {
+							Launch(sr.qkv, sr.kCache, sr.vCache, single, slots, pos, sr.attn, sr.partial, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale, noScale, noScale, noScale, int32(0)); err != nil {
 							return err
 						}
 					}
@@ -735,7 +735,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 					}
 					if sh.tiles {
 						if err := k(sr.k.prefillAttentionFor(hd)).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
-							Launch(sr.qkv, sr.kCache, sr.vCache, slots, pos, tiles, ntiles, sr.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale); err != nil {
+							Launch(sr.qkv, sr.kCache, sr.vCache, slots, pos, tiles, ntiles, sr.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale, noScale, noScale, noScale, int32(0)); err != nil {
 							return err
 						}
 					}

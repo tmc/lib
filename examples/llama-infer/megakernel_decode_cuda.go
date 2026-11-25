@@ -264,6 +264,7 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		{
 			name: "megakernel-decode",
 			run: func() error {
+				kPool, vPool, blockTable, maxBlocks := s.prefixPoolArgs()
 				// Cooperative, so the driver refuses a grid whose CTAs
 				// cannot all be resident instead of starting one whose
 				// grid barrier waits out its budget.
@@ -310,6 +311,10 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 						scale,
 						m.omitSync,
 						m.omitResidual,
+						kPool,
+						vPool,
+						blockTable,
+						maxBlocks,
 					)
 				}
 				return launcher.Launch(
@@ -349,6 +354,10 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 					scale,
 					m.omitSync,
 					m.omitResidual,
+					kPool,
+					vPool,
+					blockTable,
+					maxBlocks,
 				)
 			},
 		},

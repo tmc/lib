@@ -277,6 +277,8 @@ func (d serveCUDADevice) queuePrefixStores(p *servePrompt, enabled bool) {
 
 func (d serveCUDADevice) endPrompt(p *servePrompt) { d.b.endKVSession(p.ctx) }
 
+func (d serveCUDADevice) releaseSlot(slot int) { d.b.releaseZeroCopySlot(slot) }
+
 func (b *serveBackend) endKVSession(ctx context.Context) {
 	if b.step != nil && b.step.prefixGPU != nil {
 		b.step.prefixGPU.state.endBranch(ctx)

@@ -1028,6 +1028,16 @@ func (s *serveStep) buildPlans(autotune bool) error {
 // setScaleLogits sets whether ServeScaleLogitsFP8 runs after the lm_head
 // projection. In FP8 mode s.logits holds x_scale[r]*w_scale[c]-scaled logits
 // only while it is on, so code that reads s.logits must turn it on first.
+// invalidateCapturedGraphs closes and deletes every captured CUDA graph on s.
+func (s *serveStep) invalidateCapturedGraphs() error {
+	var err error
+	for sh, e := range s.graphs {
+		err = errors.Join(err, e.Close())
+		delete(s.graphs, sh)
+	}
+	return err
+}
+
 // Changing it invalidates any captured graphs.
 func (s *serveStep) setScaleLogits(on bool) error {
 	if s.tp != nil {
@@ -1037,12 +1047,7 @@ func (s *serveStep) setScaleLogits(on bool) error {
 		return nil
 	}
 	s.scaleLogits = on
-	var err error
-	for sh, e := range s.graphs {
-		err = errors.Join(err, e.Close())
-		delete(s.graphs, sh)
-	}
-	return err
+	return s.invalidateCapturedGraphs()
 }
 
 // persistGateUp asks the L2 cache to keep the gate and up projections,
@@ -1507,6 +1512,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
+			if err := s.ensurePrefixPoolIfNeeded(); err != nil {
+				return err
+			}
 			if e := s.graphs[s.captureKey(sh)]; e != nil && s.faults.recapture(sh.rows) {
 				e.Close()
 				delete(s.graphs, s.captureKey(sh))
@@ -2063,8 +2071,9 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if s.nvfp4KV {
 					return s.launchNVFP4DecodeAttention(k, kvH, ms, splits, single, slots, pos, qH, i, layers, scale)
 				}
+				kPool, vPool, blockTable, maxBlocks := s.prefixPoolArgs()
 				return k(s.attention).Grid(uint32(kvH), uint32(ms), uint32(splits)).Block(serveAttentionThreads, 1, 1).
-					Launch(s.qkv, s.kCache, s.vCache, single, slots, pos, s.attn, s.partial, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale)
+					Launch(s.qkv, s.kCache, s.vCache, single, slots, pos, s.attn, s.partial, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale, kPool, vPool, blockTable, maxBlocks)
 			}})
 		}
 		if ms > 0 && splits > 1 {
@@ -2082,8 +2091,9 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if s.nvfp4KV {
 					return s.launchNVFP4PrefillAttention(k, kvH, m, slots, pos, tiles, ntiles, qH, i, layers, scale)
 				}
+				kPool, vPool, blockTable, maxBlocks := s.prefixPoolArgs()
 				return k(s.k.prefillAttentionFor(hd)).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
-					Launch(s.qkv, s.kCache, s.vCache, slots, pos, tiles, ntiles, s.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale)
+					Launch(s.qkv, s.kCache, s.vCache, slots, pos, tiles, ntiles, s.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale, kPool, vPool, blockTable, maxBlocks)
 			}})
 		}
 		if s.fp8 {

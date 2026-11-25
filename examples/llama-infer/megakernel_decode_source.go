@@ -1106,7 +1106,11 @@ __device__ __forceinline__ void serve_mega_run_layers(
     float eps,
     float attn_scale,
     int omit_sync,
-    int omit_residual
+    int omit_residual,
+    const mega_bf16* __restrict__ k_pool,
+    const mega_bf16* __restrict__ v_pool,
+    const int* __restrict__ block_table,
+    int max_blocks
 ) {
     const int warps_per_cta = blockDim.x / MEGA_WARP;
     const int total_warps = gridDim.x * warps_per_cta;
@@ -1187,9 +1191,13 @@ __device__ __forceinline__ void serve_mega_run_layers(
                 int kh = qh / group;
                 const float* q_head = qkv_buf + (long long)r * qkv_dim + qh * head_dim;
                 long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim;
+                const int* slot_bt = (block_table != nullptr && k_pool != nullptr && max_blocks > 0)
+                    ? (block_table + (long long)slot * max_blocks)
+                    : nullptr;
 
                 const bool kv_vec8 = ((head_dim & 7) == 0) && head_dim > 0 && head_dim <= 128 &&
-                    mega_aligned16(k_cache) && mega_aligned16(v_cache);
+                    mega_aligned16(k_cache) && mega_aligned16(v_cache) &&
+                    (slot_bt == nullptr || (mega_aligned16(k_pool) && mega_aligned16(v_pool)));
                 float m_w = -3.402823466e+38f;
                 float l_w = 0.0f;
 
@@ -1209,6 +1217,14 @@ __device__ __forceinline__ void serve_mega_run_layers(
                     for (int t = wid; t <= p; t += warps_per_cta) {
                         const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
                         const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        if (slot_bt != nullptr) {
+                            int pool_blk = slot_bt[t >> 4];
+                            if (pool_blk >= 0) {
+                                long long poff = (((long long)pool_blk * layers + layer) * 16 + (t & 15)) * kv_dim + kh * head_dim;
+                                kt = k_pool + poff;
+                                vt = v_pool + poff;
+                            }
+                        }
                         float dot = 0.0f;
                         if (lane < vec8) {
                             uint4 ku = reinterpret_cast<const uint4*>(kt)[lane];
@@ -1264,6 +1280,14 @@ __device__ __forceinline__ void serve_mega_run_layers(
                     for (int t = wid; t <= p; t += warps_per_cta) {
                         const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
                         const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        if (slot_bt != nullptr) {
+                            int pool_blk = slot_bt[t >> 4];
+                            if (pool_blk >= 0) {
+                                long long poff = (((long long)pool_blk * layers + layer) * 16 + (t & 15)) * kv_dim + kh * head_dim;
+                                kt = k_pool + poff;
+                                vt = v_pool + poff;
+                            }
+                        }
                         float dot = 0.0f;
                         #pragma unroll
                         for (int k = 0; k < 4; ++k) {
@@ -1432,7 +1456,11 @@ extern "C" __global__ void __launch_bounds__(256, 1) ServePersistentDecodeMegake
     float eps,
     float attn_scale,
     int omit_sync,
-    int omit_residual
+    int omit_residual,
+    const mega_bf16* __restrict__ k_pool,
+    const mega_bf16* __restrict__ v_pool,
+    const int* __restrict__ block_table,
+    int max_blocks
 ) {
     __shared__ float s_red[8];
     __shared__ float s_m[8];
@@ -1474,14 +1502,16 @@ extern "C" __global__ void __launch_bounds__(256, 1) ServePersistentDecodeMegake
     case N: \
         serve_mega_run_layers<N>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq, \
             k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, s_stop, lm_head, head_scale, vocab, head_best, out_tokens, \
-            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual); \
+            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual, \
+            k_pool, v_pool, block_table, max_blocks); \
         break;
 #else
 #define SERVE_MEGA_CASE(N) \
     case N: \
         serve_mega_run_layers<N>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq, \
             k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, s_stop, lm_head, vocab, head_best, out_tokens, \
-            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual); \
+            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual, \
+            k_pool, v_pool, block_table, max_blocks); \
         break;
 #endif
     switch (m) {
@@ -2317,7 +2347,11 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
     float eps,
     float attn_scale,
     int omit_sync,
-    int omit_residual
+    int omit_residual,
+    const mega_bf16* __restrict__ k_pool,
+    const mega_bf16* __restrict__ v_pool,
+    const int* __restrict__ block_table,
+    int max_blocks
 ) {
     __shared__ float s_red[16];
     __shared__ float s_m[4][16];
@@ -2417,6 +2451,9 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
                     int p = pos[r];
                     const float* q_head = qkv_buf + (long long)r * qkv_dim + (qh0 + g) * 64;
                     long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * 64;
+                    const int* slot_bt = (block_table != nullptr && k_pool != nullptr && max_blocks > 0)
+                        ? (block_table + (long long)slot * max_blocks)
+                        : nullptr;
                     float q_reg[8];
                     float acc_reg[8];
                     const int d0 = dl << 3;
@@ -2430,6 +2467,14 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
                     for (int t = wid; t <= p; t += warps_per_cta) {
                         const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
                         const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        if (slot_bt != nullptr) {
+                            int pool_blk = slot_bt[t >> 4];
+                            if (pool_blk >= 0) {
+                                long long poff = (((long long)pool_blk * layers + layer) * 16 + (t & 15)) * kv_dim + kh * 64;
+                                kt = k_pool + poff;
+                                vt = v_pool + poff;
+                            }
+                        }
                         uint4 ku = reinterpret_cast<const uint4*>(kt)[dl];
                         float dot = q_reg[0] * mega_bf_lo(ku.x);
                         dot = fmaf(q_reg[1], mega_bf_hi(ku.x), dot);
@@ -2508,6 +2553,9 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
                     int p = pos[r];
                     const float* q_head = qkv_buf + (long long)r * qkv_dim + (qh0 + g) * 128;
                     long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * 128;
+                    const int* slot_bt = (block_table != nullptr && k_pool != nullptr && max_blocks > 0)
+                        ? (block_table + (long long)slot * max_blocks)
+                        : nullptr;
                     float q_reg[8];
                     float acc_reg[8];
                     const int d0 = dl << 3;
@@ -2521,6 +2569,14 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
                     for (int t = wid; t <= p; t += warps_per_cta) {
                         const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
                         const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        if (slot_bt != nullptr) {
+                            int pool_blk = slot_bt[t >> 4];
+                            if (pool_blk >= 0) {
+                                long long poff = (((long long)pool_blk * layers + layer) * 16 + (t & 15)) * kv_dim + kh * 128;
+                                kt = k_pool + poff;
+                                vt = v_pool + poff;
+                            }
+                        }
                         uint4 ku = reinterpret_cast<const uint4*>(kt)[dl];
                         float dot = q_reg[0] * mega_bf_lo(ku.x);
                         dot = fmaf(q_reg[1], mega_bf_hi(ku.x), dot);
@@ -2593,6 +2649,9 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
                     int kh = qh / group;
                     const float* q_head = qkv_buf + (long long)r * qkv_dim + qh * head_dim;
                     long long kv_base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim;
+                    const int* slot_bt = (block_table != nullptr && k_pool != nullptr && max_blocks > 0)
+                        ? (block_table + (long long)slot * max_blocks)
+                        : nullptr;
 
                     float m_w = -3.402823466e+38f;
                     float l_w = 0.0f;
@@ -2608,6 +2667,14 @@ extern "C" __global__ void __launch_bounds__(512, 1) ServePersistentDecodeMegake
                     for (int t = wid; t <= p; t += warps_per_cta) {
                         const mega_bf16* kt = k_cache + kv_base + (long long)t * kv_dim;
                         const mega_bf16* vt = v_cache + kv_base + (long long)t * kv_dim;
+                        if (slot_bt != nullptr) {
+                            int pool_blk = slot_bt[t >> 4];
+                            if (pool_blk >= 0) {
+                                long long poff = (((long long)pool_blk * layers + layer) * 16 + (t & 15)) * kv_dim + kh * head_dim;
+                                kt = k_pool + poff;
+                                vt = v_pool + poff;
+                            }
+                        }
                         float dot = 0.0f;
                         #pragma unroll
                         for (int k = 0; k < 4; ++k) {

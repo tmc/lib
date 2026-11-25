@@ -23,15 +23,21 @@ type servingPrometheusPrefixMetrics interface {
 	servePrefixTokenCounters() (hitsTokens, totalTokens uint64, hitRate float64)
 }
 
+type servingPrometheusZeroCopyMetrics interface {
+	servePrefixZeroCopyCounters() (blocksShared, copyBytesAvoided uint64)
+}
+
 // servePrefixCacheState coordinates content-addressed 16-token block lookups,
 // LRU pool slot assignments, and atomic Prometheus token counters.
 type servePrefixCacheState struct {
-	cache         *cudakv.PrefixBlockCache
-	bytesPerBlock int64
-	hitsTokens    atomic.Uint64
-	totalTokens   atomic.Uint64
-	hitsPrompts   atomic.Uint64
-	missPrompts   atomic.Uint64
+	cache                *cudakv.PrefixBlockCache
+	bytesPerBlock        int64
+	hitsTokens           atomic.Uint64
+	totalTokens          atomic.Uint64
+	hitsPrompts          atomic.Uint64
+	missPrompts          atomic.Uint64
+	zerocopyBlocksShared atomic.Uint64
+	copyBytesAvoided     atomic.Uint64
 }
 
 func newServePrefixCacheState(capacity int, bytesPerBlock int64) *servePrefixCacheState {
@@ -53,14 +59,33 @@ func newServePrefixCacheState(capacity int, bytesPerBlock int64) *servePrefixCac
 // whichever tier matches more tokens (preferring L1 on ties for zero-copy
 // reuse), and records the prompt's token and hit/miss counters once.
 func (s *servePrefixCacheState) observePromptWithSlot(tokens []int32, slotCachedTokens int, enabled bool) (cachedTokens int, usePool bool, l2Match cudakv.PrefixBlockMatch) {
+	return s.observePromptSlot(tokens, slotCachedTokens, enabled, false)
+}
+
+// observePromptZeroCopyWithSlot behaves like observePromptWithSlot and, when
+// the L2 block pool wins, atomically pins the matched physical pool blocks
+// under the cache lock so zero-copy slot readers can reference them directly
+// until unpinBlocks is called.
+func (s *servePrefixCacheState) observePromptZeroCopyWithSlot(tokens []int32, slotCachedTokens int, enabled bool) (cachedTokens int, usePool bool, l2Match cudakv.PrefixBlockMatch) {
+	return s.observePromptSlot(tokens, slotCachedTokens, enabled, true)
+}
+
+func (s *servePrefixCacheState) observePromptSlot(tokens []int32, slotCachedTokens int, enabled, pinL2 bool) (cachedTokens int, usePool bool, l2Match cudakv.PrefixBlockMatch) {
 	if !enabled || s == nil || len(tokens) == 0 {
 		return 0, false, cudakv.PrefixBlockMatch{}
 	}
-	l2Match = s.cache.MatchPrompt(tokens)
+	if pinL2 {
+		l2Match = s.cache.MatchAndPinPrompt(tokens)
+	} else {
+		l2Match = s.cache.MatchPrompt(tokens)
+	}
 	cachedTokens = slotCachedTokens
 	if l2Match.CachedTokens > slotCachedTokens && len(l2Match.Blocks) > 0 {
 		cachedTokens = l2Match.CachedTokens
 		usePool = true
+	} else if pinL2 && len(l2Match.Blocks) > 0 {
+		// L1 in-place reuse won; release the L2 pins we just acquired.
+		s.cache.UnpinSlots(l2Match.Blocks)
 	}
 	s.totalTokens.Add(uint64(len(tokens)))
 	hits := cachedTokens
@@ -74,6 +99,32 @@ func (s *servePrefixCacheState) observePromptWithSlot(tokens []int32, slotCached
 		s.missPrompts.Add(1)
 	}
 	return cachedTokens, usePool, l2Match
+}
+
+func (s *servePrefixCacheState) unpinBlocks(poolSlots []int) {
+	if s == nil || len(poolSlots) == 0 {
+		return
+	}
+	s.cache.UnpinSlots(poolSlots)
+}
+
+func (s *servePrefixCacheState) recordZeroCopyHit(blocks int, bytesAvoided int64) {
+	if s == nil || blocks <= 0 {
+		return
+	}
+	s.zerocopyBlocksShared.Add(uint64(blocks))
+	if bytesAvoided > 0 {
+		s.copyBytesAvoided.Add(uint64(bytesAvoided))
+	} else if s.bytesPerBlock > 0 {
+		s.copyBytesAvoided.Add(uint64(blocks) * uint64(s.bytesPerBlock))
+	}
+}
+
+func (s *servePrefixCacheState) zeroCopyCounters() (blocksShared, copyBytesAvoided uint64) {
+	if s == nil {
+		return 0, 0
+	}
+	return s.zerocopyBlocksShared.Load(), s.copyBytesAvoided.Load()
 }
 
 func (s *servePrefixCacheState) storeBlocks(tokens []int32, upToTokens int) []cudakv.PrefixBlockWrite {
@@ -121,6 +172,8 @@ func (s *servePrefixCacheState) reset() {
 	s.totalTokens.Store(0)
 	s.hitsPrompts.Store(0)
 	s.missPrompts.Store(0)
+	s.zerocopyBlocksShared.Store(0)
+	s.copyBytesAvoided.Store(0)
 }
 
 func (s *TelemetryServer) prefixCacheEnabled() bool {
@@ -149,6 +202,16 @@ func (s *TelemetryServer) prefixTokenCounters() (hits, total uint64, rate float6
 	return s.prefixState.counters()
 }
 
+func (s *TelemetryServer) prefixZeroCopyCounters() (blocksShared, copyBytesAvoided uint64) {
+	if s == nil || !s.prefixCacheEnabled() {
+		return 0, 0
+	}
+	if src, ok := s.continuousEngine.(servingPrometheusZeroCopyMetrics); ok {
+		return src.servePrefixZeroCopyCounters()
+	}
+	return s.prefixState.zeroCopyCounters()
+}
+
 func (s *TelemetryServer) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request) {
 	if !s.prefixCacheEnabled() {
 		http.NotFound(w, r)
@@ -159,6 +222,7 @@ func (s *TelemetryServer) handlePrometheusMetrics(w http.ResponseWriter, r *http
 		return
 	}
 	hits, total, rate := s.prefixTokenCounters()
+	zcBlocks, zcBytes := s.prefixZeroCopyCounters()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	fmt.Fprintf(w, "# HELP prefix_cache_hits_tokens Total prompt tokens served from the 16-token block KV prefix cache.\n")
 	fmt.Fprintf(w, "# TYPE prefix_cache_hits_tokens counter\n")
@@ -169,4 +233,10 @@ func (s *TelemetryServer) handlePrometheusMetrics(w http.ResponseWriter, r *http
 	fmt.Fprintf(w, "# HELP prefix_cache_hit_rate Ratio of prompt tokens served from the prefix cache.\n")
 	fmt.Fprintf(w, "# TYPE prefix_cache_hit_rate gauge\n")
 	fmt.Fprintf(w, "prefix_cache_hit_rate %.6f\n", rate)
+	fmt.Fprintf(w, "# HELP prefix_cache_zerocopy_blocks_shared Total 16-token cached prefix KV blocks mapped zero-copy into slot block tables without device copy.\n")
+	fmt.Fprintf(w, "# TYPE prefix_cache_zerocopy_blocks_shared counter\n")
+	fmt.Fprintf(w, "prefix_cache_zerocopy_blocks_shared %d\n", zcBlocks)
+	fmt.Fprintf(w, "# HELP prefix_cache_copy_bytes_avoided Total KV cache bytes avoided copying via zero-copy shared prefix pages.\n")
+	fmt.Fprintf(w, "# TYPE prefix_cache_copy_bytes_avoided counter\n")
+	fmt.Fprintf(w, "prefix_cache_copy_bytes_avoided %d\n", zcBytes)
 }

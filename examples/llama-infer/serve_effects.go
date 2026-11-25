@@ -30,12 +30,12 @@ const (
 // the table from serve.cu.
 var serveKernelEffects = map[string][]serveParamEffect{
 	"ServeArgmax":             {{sR, true, false}, {sR, true, false}, {sRW, true, false}, {}},
-	"ServeAttention4":         {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sRW, true, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}, {}},
-	"ServeAttention8":         {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sRW, true, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}, {}},
+	"ServeAttention4":         {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sRW, true, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}, {}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}},
+	"ServeAttention8":         {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sRW, true, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}, {}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}},
 	"ServeAttentionCombine":   {{sR, true, false}, {sR, false, false}, {sRW, true, false}, {}, {}, {}, {}},
 	"ServeEmbed":              {{sR, false, false}, {sR, false, false}, {sRW, false, false}, {}},
-	"ServePrefillAttention":    {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}},
-	"ServePrefillAttention128": {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}},
+	"ServePrefillAttention":    {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}},
+	"ServePrefillAttention128": {{sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, false, false}, {sRW, true, false}, {}, {}, {}, {}, {}, {}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}},
 	"ServeQuantRowsBF16ToFP8": {{sR, true, false}, {sR, true, false}, {sR, true, false}, {}, {sRW, true, false}, {sRW, true, false}, {}, {}},
 	"ServeRMSNorm":            {{sR, true, false}, {sR, false, false}, {sR, true, false}, {sRW, true, false}, {}, {}},
 	"ServeRMSNormFP8":         {{sRW, true, false}, {sR, false, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {sR, true, false}, {}, {sRW, true, false}, {sRW, true, false}, {}, {}},

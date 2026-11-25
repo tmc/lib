@@ -42,7 +42,8 @@ const serveMegaEmuLaunch = `
             final_norm.data(), inv_freq.data(), k_cache.data(), v_cache.data(), x.data(), qkv.data(),
             attn.data(), act.data(), norm_x, ready, (unsigned long long*)nullptr, abort_word, %dull,
             (const unsigned short*)nullptr, 0, (unsigned long long*)nullptr, (int*)nullptr,
-            M, M, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+            M, M, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0,
+            (const unsigned short*)nullptr, (const unsigned short*)nullptr, (const int*)nullptr, 0);
     };
     %s
     host.join();
@@ -250,7 +251,8 @@ const serveMegaEmuRowsLaunch = `
             embed.data(), tok, sl, ps, oi, desc.data(), final_norm.data(), inv_freq.data(), k, v,
             x.data(), qkv.data(), attn.data(), act.data(), out, &ready, (unsigned long long*)nullptr, abort_word,
             1000000000ull, head ? lm.data() : nullptr, head ? VOCAB : 0, best.data(), head_tokens,
-            m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+            m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0,
+            (const unsigned short*)nullptr, (const unsigned short*)nullptr, (const int*)nullptr, 0);
     };
     {
         auto k = k_init, v = v_init;
@@ -523,13 +525,15 @@ const serveMegaEmuFP8Launch = `
                 embed.data(), tok, sl, ps, oi, desc.data(), final_norm.data(), inv_freq.data(), k, v,
                 x.data(), qkv.data(), attn.data(), act.data(), out, &ready, (unsigned long long*)nullptr, abort_word,
                 1000000000ull, head ? lm_q.data() : nullptr, head ? lm_s.data() : nullptr, head ? VOCAB : 0, best.data(), head_tokens,
-                m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+                m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0,
+                (const unsigned short*)nullptr, (const unsigned short*)nullptr, (const int*)nullptr, 0);
         } else {
             eg_emu_launch(dim3(1), dim3(256), 0, ServePersistentDecodeMegakernel,
                 embed.data(), tok, sl, ps, oi, desc.data(), final_norm.data(), inv_freq.data(), k, v,
                 x.data(), qkv.data(), attn.data(), act.data(), out, &ready, (unsigned long long*)nullptr, abort_word,
                 1000000000ull, head ? lm_q.data() : nullptr, head ? lm_s.data() : nullptr, head ? VOCAB : 0, best.data(), head_tokens,
-                m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+                m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0,
+                (const unsigned short*)nullptr, (const unsigned short*)nullptr, (const int*)nullptr, 0);
         }
     };
     {

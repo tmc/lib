@@ -163,7 +163,7 @@ func traceServeLayer() *serveTrace {
 	k("ServeRMSNorm", x, noRows, inNorm, normX, i32, f32)
 	t.gemm(normX.ptr, wqkv, qkv.ptr, false)
 	k("ServeRoPEStore", qkv, invFreq, slots, pos, driver.DevicePtr(0), driver.DevicePtr(0), qNorm, kNorm, driver.DevicePtr(0), f32, kCache, vCache, i32, i32, i32, i32, i32, i32)
-	k("ServeAttention4", qkv, kCache, vCache, single, slots, pos, attn, partial, i32, i32, i32, i32, i32, i32, f32)
+	k("ServeAttention4", qkv, kCache, vCache, single, slots, pos, attn, partial, i32, i32, i32, i32, i32, i32, f32, driver.DevicePtr(0), driver.DevicePtr(0), driver.DevicePtr(0), i32)
 	k("ServeAttentionCombine", partial, single, attn, i32, i32, i32, i32)
 	t.gemm(attn.ptr, wo, x.ptr, true)
 	k("ServeRMSNorm", x, noRows, postNorm, normX, i32, f32)

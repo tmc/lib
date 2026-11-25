@@ -103,6 +103,7 @@ type prefixSlotEntry struct {
 	tokens     []int32
 	lastUsed   uint64
 	lastAt     time.Time // lastUsed on the cache clock; zero without one
+	activeRefs int       // active zero-copy slot readers pinning this physical pool block
 }
 
 // PrefixBlockCache is a concurrency-safe, content-addressed cache of
@@ -232,6 +233,17 @@ func (c *PrefixBlockCache) ObservePrompt(tokens []int32, enabled bool) PrefixBlo
 // 64-bit hash H_b and its exact token slice; a mismatch or corruption at block
 // k stops matching at k while preserving blocks < k.
 func (c *PrefixBlockCache) MatchPrompt(tokens []int32) PrefixBlockMatch {
+	return c.matchPrompt(tokens, false)
+}
+
+// MatchAndPinPrompt behaves like MatchPrompt and atomically increments the
+// active reference count of every matched physical pool slot under the cache
+// lock, preventing LRU eviction or overwrite until the caller calls UnpinSlots.
+func (c *PrefixBlockCache) MatchAndPinPrompt(tokens []int32) PrefixBlockMatch {
+	return c.matchPrompt(tokens, true)
+}
+
+func (c *PrefixBlockCache) matchPrompt(tokens []int32, pin bool) PrefixBlockMatch {
 	if c == nil || len(tokens) == 0 {
 		return PrefixBlockMatch{}
 	}
@@ -267,6 +279,9 @@ func (c *PrefixBlockCache) MatchPrompt(tokens []int32) PrefixBlockMatch {
 			break
 		}
 		c.touchLocked(entry)
+		if pin {
+			entry.activeRefs++
+		}
 		blocks = append(blocks, slotIdx)
 		hashes = append(hashes, h)
 		parent = h
@@ -286,6 +301,56 @@ func (c *PrefixBlockCache) MatchPrompt(tokens []int32) PrefixBlockMatch {
 		CachedTokens: cachedTokens,
 		SuffixStart:  cachedTokens,
 	}
+}
+
+// UnpinSlots decrements the active zero-copy reader reference count for each
+// physical pool slot in poolSlots. When a slot's reference count reaches zero,
+// its cached entry remains resident for future hits and becomes eligible for
+// LRU eviction under memory pressure.
+func (c *PrefixBlockCache) UnpinSlots(poolSlots []int) {
+	if c == nil || len(poolSlots) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, slotIdx := range poolSlots {
+		if slotIdx < 0 || slotIdx >= len(c.slots) {
+			continue
+		}
+		if c.slots[slotIdx].activeRefs > 0 {
+			c.slots[slotIdx].activeRefs--
+		}
+	}
+}
+
+// ActiveRefs returns the number of active zero-copy readers pinning poolSlot.
+func (c *PrefixBlockCache) ActiveRefs(poolSlot int) int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if poolSlot < 0 || poolSlot >= len(c.slots) {
+		return 0
+	}
+	return c.slots[poolSlot].activeRefs
+}
+
+// PinnedSlots returns the number of physical pool slots currently pinned by at
+// least one active zero-copy reader.
+func (c *PrefixBlockCache) PinnedSlots() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for i := range c.slots {
+		if c.slots[i].activeRefs > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // StoreBlocks inserts complete blocks from tokens[0 : upToTokens] into the
@@ -331,7 +396,9 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 				}
 			}
 			delete(c.byHash, h)
-			entry.valid = false
+			if entry.activeRefs == 0 {
+				entry.valid = false
+			}
 		}
 
 		slotIdx := c.allocSlotLocked(pinned)
@@ -380,7 +447,7 @@ func (c *PrefixBlockCache) validParentLineage(entry *prefixSlotEntry, prevSlot i
 
 func (c *PrefixBlockCache) allocSlotLocked(pinned map[int]bool) int {
 	for i := range c.slots {
-		if !c.slots[i].valid && !pinned[i] {
+		if !c.slots[i].valid && !pinned[i] && c.slots[i].activeRefs == 0 {
 			return i
 		}
 	}
@@ -388,7 +455,7 @@ func (c *PrefixBlockCache) allocSlotLocked(pinned map[int]bool) int {
 		victim := -1
 		var oldest uint64
 		for i := range c.slots {
-			if pinned[i] {
+			if pinned[i] || c.slots[i].activeRefs > 0 {
 				continue
 			}
 			if victim == -1 || c.slots[i].lastUsed < oldest {
@@ -405,7 +472,7 @@ func (c *PrefixBlockCache) allocSlotLocked(pinned map[int]bool) int {
 	victim := -1
 	var first BlockState
 	for i := range c.slots {
-		if pinned[i] {
+		if pinned[i] || c.slots[i].activeRefs > 0 {
 			continue
 		}
 		st := c.blockStateLocked(i, now)
@@ -508,6 +575,8 @@ func (c *PrefixBlockCache) Reset() {
 		c.slots[i].lastUsed = 0
 		c.slots[i].lastAt = time.Time{}
 		clear(c.slots[i].tokens)
+		// Preserve activeRefs: any slot still pinned by an active zero-copy
+		// reader cannot be reallocated until UnpinSlots brings activeRefs to 0.
 	}
 	clear(c.byHash)
 	clear(c.branches)

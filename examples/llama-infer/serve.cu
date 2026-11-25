@@ -660,7 +660,9 @@ __device__ __forceinline__ void serve_attention(const float* SERVE_RESTRICT qkv,
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT rows, const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos, bf16* SERVE_RESTRICT out,
     float* SERVE_RESTRICT partial,
-    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale) {
+    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale,
+    const bf16* SERVE_RESTRICT k_pool, const bf16* SERVE_RESTRICT v_pool,
+    const int* SERVE_RESTRICT block_table, int max_blocks) {
     // A worker is at least one lane, and workers*head_dim is 8*blockDim.x.
     __shared__ float s_m[128][G], s_l[128][G];
     __shared__ float s_acc[G * 8 * 128];
@@ -687,7 +689,10 @@ __device__ __forceinline__ void serve_attention(const float* SERVE_RESTRICT qkv,
     }
     long long base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim + sub * 8;
     const bf16* kb = k_cache + base + (long long)lo * kv_dim;
-    const bf16* vb = v_cache + base + (long long)lo * kv_dim; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_DECODE_ATTN_Q_SETUP, len) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_KV_LOOP_SOFTMAX)
+    const bf16* vb = v_cache + base + (long long)lo * kv_dim;
+    const int* slot_bt = (block_table != nullptr && k_pool != nullptr && max_blocks > 0)
+        ? (block_table + (long long)slot * max_blocks)
+        : nullptr; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_DECODE_ATTN_Q_SETUP, len) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_KV_LOOP_SOFTMAX)
 
     // Every lane runs every iteration, so the shuffles see whole workers;
     // a position past n scores -inf and adds nothing.
@@ -696,8 +701,19 @@ __device__ __forceinline__ void serve_attention(const float* SERVE_RESTRICT qkv,
         bool ok = p < n;
         uint4 ku = make_uint4(0, 0, 0, 0), vu = ku;
         if (ok) {
-            ku = SERVE_LDG(reinterpret_cast<const uint4*>(kb + (long long)p * kv_dim));
-            vu = SERVE_LDG(reinterpret_cast<const uint4*>(vb + (long long)p * kv_dim));
+            const bf16* kp = kb + (long long)p * kv_dim;
+            const bf16* vp = vb + (long long)p * kv_dim;
+            if (slot_bt != nullptr) {
+                int pos_t = lo + p;
+                int pool_blk = slot_bt[pos_t >> 4];
+                if (pool_blk >= 0) {
+                    long long poff = (((long long)pool_blk * layers + layer) * 16 + (pos_t & 15)) * kv_dim + kh * head_dim + sub * 8;
+                    kp = k_pool + poff;
+                    vp = v_pool + poff;
+                }
+            }
+            ku = SERVE_LDG(reinterpret_cast<const uint4*>(kp));
+            vu = SERVE_LDG(reinterpret_cast<const uint4*>(vp));
         }
         float k[8] = {
             __uint_as_float(ku.x << 16), __uint_as_float(ku.x & 0xffff0000u),
@@ -796,16 +812,20 @@ extern "C" __global__ void __launch_bounds__(128) ServeAttention4(const float* S
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT rows, const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos, bf16* SERVE_RESTRICT out,
     float* SERVE_RESTRICT partial,
-    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale) {
-    serve_attention<4>(qkv, k_cache, v_cache, rows, slots, pos, out, partial, q_heads, kv_heads, head_dim, max_seq, layer, layers, scale);
+    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale,
+    const bf16* SERVE_RESTRICT k_pool, const bf16* SERVE_RESTRICT v_pool,
+    const int* SERVE_RESTRICT block_table, int max_blocks) {
+    serve_attention<4>(qkv, k_cache, v_cache, rows, slots, pos, out, partial, q_heads, kv_heads, head_dim, max_seq, layer, layers, scale, k_pool, v_pool, block_table, max_blocks);
 }
 
 extern "C" __global__ void __launch_bounds__(128) ServeAttention8(const float* SERVE_RESTRICT qkv,
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT rows, const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos, bf16* SERVE_RESTRICT out,
     float* SERVE_RESTRICT partial,
-    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale) {
-    serve_attention<8>(qkv, k_cache, v_cache, rows, slots, pos, out, partial, q_heads, kv_heads, head_dim, max_seq, layer, layers, scale);
+    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale,
+    const bf16* SERVE_RESTRICT k_pool, const bf16* SERVE_RESTRICT v_pool,
+    const int* SERVE_RESTRICT block_table, int max_blocks) {
+    serve_attention<8>(qkv, k_cache, v_cache, rows, slots, pos, out, partial, q_heads, kv_heads, head_dim, max_seq, layer, layers, scale, k_pool, v_pool, block_table, max_blocks);
 }
 
 // ServeAttentionCombine joins the splits ServeAttention4 or ServeAttention8
@@ -1007,13 +1027,25 @@ __device__ __forceinline__ unsigned cvt_bf2(float a, float b) {
 template <int PD, int PC>
 __device__ __forceinline__ void prefill_load(bf16 (*ks)[PD + 8], bf16 (*vs)[PD + 8],
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
+    const bf16* SERVE_RESTRICT k_pool, const bf16* SERVE_RESTRICT v_pool,
+    const int* SERVE_RESTRICT slot_bt, int layer, int layers, int kh_off,
     long long base, int kv_dim, int c0, int last) {
     for (int i = threadIdx.x; i < PC * PD / 8; i += blockDim.x) {
         int p = i / (PD / 8), d = i % (PD / 8) * 8;
-        bool ok = c0 + p <= last;
-        long long off = base + (long long)(ok ? c0 + p : 0) * kv_dim + d;
-        cp_async16(&ks[p][d], k_cache + off, ok);
-        cp_async16(&vs[p][d], v_cache + off, ok);
+        int pos_t = c0 + p;
+        bool ok = pos_t <= last;
+        const bf16* kp = k_cache + base + (long long)(ok ? pos_t : 0) * kv_dim + d;
+        const bf16* vp = v_cache + base + (long long)(ok ? pos_t : 0) * kv_dim + d;
+        if (ok && slot_bt != nullptr) {
+            int pool_blk = slot_bt[pos_t >> 4];
+            if (pool_blk >= 0) {
+                long long poff = (((long long)pool_blk * layers + layer) * 16 + (pos_t & 15)) * kv_dim + kh_off + d;
+                kp = k_pool + poff;
+                vp = v_pool + poff;
+            }
+        }
+        cp_async16(&ks[p][d], kp, ok);
+        cp_async16(&vs[p][d], vp, ok);
     }
     cp_async_commit();
 }
@@ -1023,7 +1055,9 @@ __device__ __forceinline__ void serve_prefill_attention(const float* SERVE_RESTR
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
     const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,
-    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale) {
+    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale,
+    const bf16* SERVE_RESTRICT k_pool, const bf16* SERVE_RESTRICT v_pool,
+    const int* SERVE_RESTRICT block_table, int max_blocks) {
     static constexpr int PS = PD + 8; // shared row stride, so that ldmatrix rows miss each other's banks
     __shared__ __align__(16) bf16 ks[2][PC][PS];
     __shared__ __align__(16) bf16 vs[2][PC][PS];
@@ -1070,12 +1104,16 @@ __device__ __forceinline__ void serve_prefill_attention(const float* SERVE_RESTR
     float ma = NEG_INF, mb = NEG_INF, la = 0.0f, lb = 0.0f; SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_PREFILL_ATTN_KV_CP_ASYNC_MMA)
 
     long long base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * PD;
+    const int* slot_bt = (block_table != nullptr && k_pool != nullptr && max_blocks > 0)
+        ? (block_table + (long long)slot * max_blocks)
+        : nullptr;
+    int kh_off = kh * PD;
     int chunks = last / PC + 1;
-    prefill_load<PD, PC>(ks[0], vs[0], k_cache, v_cache, base, kv_dim, 0, last);
+    prefill_load<PD, PC>(ks[0], vs[0], k_cache, v_cache, k_pool, v_pool, slot_bt, layer, layers, kh_off, base, kv_dim, 0, last);
     for (int c = 0; c < chunks; c++) {
         int c0 = c * PC, buf = c & 1;
         if (c + 1 < chunks) {
-            prefill_load<PD, PC>(ks[buf ^ 1], vs[buf ^ 1], k_cache, v_cache, base, kv_dim, c0 + PC, last);
+            prefill_load<PD, PC>(ks[buf ^ 1], vs[buf ^ 1], k_cache, v_cache, k_pool, v_pool, slot_bt, layer, layers, kh_off, base, kv_dim, c0 + PC, last);
             cp_async_wait<1>();
         } else {
             cp_async_wait<0>();
@@ -1170,16 +1208,20 @@ extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const fl
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
     const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,
-    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale) {
-    serve_prefill_attention<64, 64>(qkv, k_cache, v_cache, slots, pos, tiles, ntiles, out, q_heads, kv_heads, max_seq, layer, layers, scale);
+    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale,
+    const bf16* SERVE_RESTRICT k_pool, const bf16* SERVE_RESTRICT v_pool,
+    const int* SERVE_RESTRICT block_table, int max_blocks) {
+    serve_prefill_attention<64, 64>(qkv, k_cache, v_cache, slots, pos, tiles, ntiles, out, q_heads, kv_heads, max_seq, layer, layers, scale, k_pool, v_pool, block_table, max_blocks);
 }
 
 extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention128(const float* SERVE_RESTRICT qkv,
     const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
     const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,
-    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale) {
-    serve_prefill_attention<128, 32>(qkv, k_cache, v_cache, slots, pos, tiles, ntiles, out, q_heads, kv_heads, max_seq, layer, layers, scale);
+    int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale,
+    const bf16* SERVE_RESTRICT k_pool, const bf16* SERVE_RESTRICT v_pool,
+    const int* SERVE_RESTRICT block_table, int max_blocks) {
+    serve_prefill_attention<128, 32>(qkv, k_cache, v_cache, slots, pos, tiles, ntiles, out, q_heads, kv_heads, max_seq, layer, layers, scale, k_pool, v_pool, block_table, max_blocks);
 }
 
 typedef unsigned char fp8;

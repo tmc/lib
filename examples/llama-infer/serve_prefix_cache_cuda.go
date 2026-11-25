@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
@@ -90,10 +91,13 @@ type servePrefixGPU struct {
 	allocated        bool
 	remapRestoreSlot map[int]int
 
-	kPool     cuda.Slice[uint16]
-	vPool     cuda.Slice[uint16]
-	pairs     cuda.Slice[int32]
-	hostPairs []int32
+	kPool          cuda.Slice[uint16]
+	vPool          cuda.Slice[uint16]
+	pairs          cuda.Slice[int32]
+	hostPairs      []int32
+	blockTable     *serveZeroCopyBlockTable
+	devBlockTable  cuda.Slice[int32]
+	hostBlockTable []int32
 
 	pendingRestores []servePrefixBlockTransfer
 	pendingStores   []servePrefixBlockTransfer
@@ -106,7 +110,7 @@ func (s *serveStep) initPrefixCache(tracker *cuda.Tracker, eviction string) erro
 	hd := s.cfg.HeadDim()
 	kvDim := s.cfg.NumKeyValueHeads * hd
 	bytesPerBlock := int64(2) * int64(s.cfg.NumHiddenLayers) * int64(servePrefixBlockTokens) * int64(kvDim) * 2
-	maxBlocksPerSeq := max(1, s.cfg.MaxSeqLen/servePrefixBlockTokens)
+	maxBlocksPerSeq := max(1, (s.cfg.MaxSeqLen+servePrefixBlockTokens-1)/servePrefixBlockTokens)
 	maxPairsPerHalf := max(servePrefixPoolBlocks, s.slots*maxBlocksPerSeq)
 	s.prefixGPU = &servePrefixGPU{
 		state:           newServePrefixCacheState(servePrefixPoolBlocks, bytesPerBlock),
@@ -116,6 +120,7 @@ func (s *serveStep) initPrefixCache(tracker *cuda.Tracker, eviction string) erro
 		maxSeq:          s.cfg.MaxSeqLen,
 		kvDim:           kvDim,
 		maxPairsPerHalf: maxPairsPerHalf,
+		blockTable:      newServeZeroCopyBlockTable(s.slots, s.cfg.MaxSeqLen, servePrefixBlockTokens, bytesPerBlock),
 	}
 	if err := s.prefixGPU.state.setEvictionOrder(eviction); err != nil {
 		return fmt.Errorf("kv.prefix_eviction: %w", err)
@@ -148,20 +153,59 @@ func (s *serveStep) ensurePrefixPool() error {
 	a := cuda.NewTrackedArena(s.dev, pg.tracker)
 	poolElems := pg.poolBlocks * pg.layers * servePrefixBlockTokens * pg.kvDim
 	totalPairInts := 4 * pg.maxPairsPerHalf
+	btLen := pg.blockTable.tableLen()
 	pg.kPool = cuda.AllocIn[uint16](a, "serve-k-prefix-pool", poolElems)
 	pg.vPool = cuda.AllocIn[uint16](a, "serve-v-prefix-pool", poolElems)
 	pg.pairs = cuda.AllocIn[int32](a, "serve-prefix-pairs", totalPairInts)
+	pg.devBlockTable = cuda.AllocIn[int32](a, "serve-prefix-block-table", btLen)
 	if err := a.Err(); err != nil {
 		_ = a.Close()
 		_ = mod.Close()
 		return fmt.Errorf("allocate prefix cache pool: %w", err)
 	}
+	hostBT := make([]int32, btLen)
+	for i := range hostBT {
+		hostBT[i] = -1
+	}
+	if err := pg.devBlockTable.CopyFromHost(hostBT); err != nil {
+		_ = a.Close()
+		_ = mod.Close()
+		return fmt.Errorf("init prefix block table: %w", err)
+	}
 	pg.mod = mod
 	pg.copyKernel = fn
 	pg.arena = a
 	pg.hostPairs = make([]int32, totalPairInts)
+	pg.hostBlockTable = hostBT
 	pg.allocated = true
+	// Any CUDA graph captured before the prefix pool existed froze nil pool
+	// pointers; invalidate them so subsequent launches capture live pointers.
+	if err := s.invalidateCapturedGraphs(); err != nil {
+		return fmt.Errorf("invalidate graphs after prefix pool alloc: %w", err)
+	}
 	return nil
+}
+
+func (s *serveStep) ensurePrefixPoolIfNeeded() error {
+	pg := s.prefixGPU
+	if pg == nil || pg.allocated {
+		return nil
+	}
+	if len(pg.pendingRestores) > 0 || len(pg.pendingStores) > 0 || (pg.blockTable != nil && pg.blockTable.hasAnyMapped()) {
+		return s.ensurePrefixPool()
+	}
+	return nil
+}
+
+// prefixPoolArgs returns the device pointers and per-slot table width passed
+// to ServeAttention, ServePrefillAttention, and ServePersistentDecodeMegakernel
+// for zero-copy shared prefix KV reads.
+func (s *serveStep) prefixPoolArgs() (kPool, vPool, blockTable driver.DevicePtr, maxBlocks int32) {
+	pg := s.prefixGPU
+	if pg == nil || !pg.allocated || pg.blockTable == nil {
+		return 0, 0, 0, 0
+	}
+	return pg.kPool.Ptr(), pg.vPool.Ptr(), pg.devBlockTable.Ptr(), int32(pg.blockTable.maxBlocksPerSeq)
 }
 
 func (s *serveStep) closePrefixCache() error {
@@ -193,13 +237,26 @@ func (s *serveStep) abortPrefixStep() {
 	}
 }
 
-// flushPrefixRestoresAsync copies matched prefix KV blocks from the device
-// pool into active sequence slots on s.stream before prefill attention runs.
-// See the servePrefixGPU doc comment for the one-stream restore-before-store
-// ordering invariant.
+// flushPrefixRestoresAsync uploads any updated zero-copy prefix block table
+// mappings onto s.stream before prefill/decode attention runs, and launches
+// any legacy pendingRestores transfers if queued. Zero-copy hits populate the
+// block table without queueing any pool->slot copy kernels.
 func (s *serveStep) flushPrefixRestoresAsync() error {
 	pg := s.prefixGPU
-	if pg == nil || len(pg.pendingRestores) == 0 {
+	if pg == nil {
+		return nil
+	}
+	if pg.blockTable != nil && pg.blockTable.hasAnyMapped() {
+		if err := s.ensurePrefixPool(); err != nil {
+			return err
+		}
+	}
+	if pg.allocated && pg.blockTable != nil && pg.blockTable.snapshotIfDirty(pg.hostBlockTable) {
+		if err := pg.devBlockTable.CopyFromHostAsync(pg.hostBlockTable, s.stream); err != nil {
+			return fmt.Errorf("copy prefix block table: %w", err)
+		}
+	}
+	if len(pg.pendingRestores) == 0 {
 		return nil
 	}
 	defer func() { pg.pendingRestores = pg.pendingRestores[:0] }()
@@ -286,14 +343,21 @@ func (s *serveStep) launchPrefixTransfersAsync(transfers []servePrefixBlockTrans
 
 func (b *serveBackend) preparePromptPrefixLocked(p *servePrompt, enabled bool) {
 	p.prefixChecked = true
+	p.usedZeroCopyPrefix = false
+	if b.step != nil && b.step.prefixGPU != nil && b.step.prefixGPU.blockTable != nil {
+		if stale := b.step.prefixGPU.blockTable.releaseSlot(p.seq.slot); len(stale) > 0 {
+			b.step.prefixGPU.state.unpinBlocks(stale)
+		}
+	}
 	if !enabled || b.step == nil || b.step.prefixGPU == nil {
 		p.slotMatched = 0
 		b.slotKV.invalidateSlot(p.seq.slot)
 		return
 	}
-	b.step.prefixGPU.state.attachBranch(p.ctx, p.tokens)
+	pg := b.step.prefixGPU
+	pg.state.attachBranch(p.ctx, p.tokens)
 	slotCached := min(p.slotMatched, b.slotKV.matchedPrefix(p.seq.slot, p.tokens))
-	cachedTokens, usePool, match := b.step.prefixGPU.state.observePromptWithSlot(p.tokens, slotCached, true)
+	cachedTokens, usePool, match := pg.state.observePromptZeroCopyWithSlot(p.tokens, slotCached, true)
 	if cachedTokens <= 0 {
 		p.slotMatched = 0
 		b.slotKV.invalidateSlot(p.seq.slot)
@@ -304,35 +368,51 @@ func (b *serveBackend) preparePromptPrefixLocked(p *servePrompt, enabled bool) {
 		p.next = cachedTokens
 		return
 	}
+	// Zero-copy shared prefix KV pages: bind matched physical pool block IDs
+	// directly into the slot's block table without copying KV data.
 	p.slotMatched = 0
+	p.usedZeroCopyPrefix = true
 	b.slotKV.invalidateSlot(p.seq.slot)
-	pairs := make([]int32, 0, 2*len(match.Blocks))
-	for seqBlk, poolBlk := range match.Blocks {
-		if remap, ok := b.step.prefixGPU.remapRestoreSlot[seqBlk]; ok {
-			poolBlk = remap
-		}
-		pairs = append(pairs, int32(seqBlk), int32(poolBlk))
+	shared, bytesAvoided, prevPinned := pg.blockTable.mapPrefix(p.seq.slot, match.Blocks, pg.remapRestoreSlot)
+	if len(prevPinned) > 0 {
+		pg.state.unpinBlocks(prevPinned)
 	}
-	b.step.prefixGPU.pendingRestores = append(b.step.prefixGPU.pendingRestores, servePrefixBlockTransfer{
-		slot:  p.seq.slot,
-		pairs: pairs,
-	})
+	pg.state.recordZeroCopyHit(shared, bytesAvoided)
+	if b.step.repro != nil {
+		b.step.repro.shadow.Forget(p.seq.slot, 0, shared*servePrefixBlockTokens)
+	}
 	p.next = match.SuffixStart
+}
+
+func (b *serveBackend) releaseZeroCopySlot(slot int) {
+	if b == nil || b.step == nil || b.step.prefixGPU == nil || b.step.prefixGPU.blockTable == nil {
+		return
+	}
+	if released := b.step.prefixGPU.blockTable.releaseSlot(slot); len(released) > 0 {
+		b.step.prefixGPU.state.unpinBlocks(released)
+	}
 }
 
 func (b *serveBackend) queuePromptPrefixStores(p *servePrompt, enabled bool) {
 	if !enabled || b.step == nil || b.step.prefixGPU == nil {
 		return
 	}
-	writes := b.step.prefixGPU.state.storeBlocks(p.tokens, p.next)
+	pg := b.step.prefixGPU
+	writes := pg.state.storeBlocks(p.tokens, p.next)
 	if len(writes) == 0 {
 		return
 	}
 	pairs := make([]int32, 0, 2*len(writes))
 	for _, w := range writes {
+		if pg.blockTable != nil && pg.blockTable.isMapped(p.seq.slot, w.BlockIndex) {
+			continue
+		}
 		pairs = append(pairs, int32(w.BlockIndex), int32(w.PoolSlot))
 	}
-	b.step.prefixGPU.pendingStores = append(b.step.prefixGPU.pendingStores, servePrefixBlockTransfer{
+	if len(pairs) == 0 {
+		return
+	}
+	pg.pendingStores = append(pg.pendingStores, servePrefixBlockTransfer{
 		slot:  p.seq.slot,
 		pairs: pairs,
 	})
@@ -363,6 +443,13 @@ func (b *serveBackend) servePrefixTokenCounters() (hitsTokens, totalTokens uint6
 		return 0, 0, 0
 	}
 	return b.step.prefixGPU.state.counters()
+}
+
+func (b *serveBackend) servePrefixZeroCopyCounters() (blocksShared, copyBytesAvoided uint64) {
+	if b == nil || b.step == nil || b.step.prefixGPU == nil {
+		return 0, 0
+	}
+	return b.step.prefixGPU.state.zeroCopyCounters()
 }
 
 // corruptPrefixPoolSlotKV overwrites the GPU KV data stored in poolSlot with

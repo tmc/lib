@@ -241,9 +241,10 @@ type servePrompt struct {
 	next             int               // first position not yet computed
 	first            int32             // the token after the prompt, once done
 	firstLogprob     *logprob.Position // first's recorded log-probability, if any
-	slotMatched      int
-	prepareGen       uint64
-	prefixChecked    bool
+	slotMatched        int
+	usedZeroCopyPrefix bool
+	prepareGen         uint64
+	prefixChecked      bool
 	queuedAt         time.Time
 	admissionStepID  uint64
 	firstTokenStepID uint64
@@ -293,12 +294,22 @@ func (l *serveLoop) acquireForPrompt(tokens []int32, prefixCacheEnabled bool) (s
 	return serveSequence{slot: slot, gen: l.next}, matched, nil
 }
 
+// serveSlotReleaser is optionally implemented by a stepDevice that holds
+// per-slot device resources (such as zero-copy prefix block pins) to release
+// when a slot is returned to the free list.
+type serveSlotReleaser interface {
+	releaseSlot(slot int)
+}
+
 // release frees seq's slot. It reports whether seq held it.
 func (l *serveLoop) release(seq serveSequence) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.gen[seq.slot] != seq.gen {
 		return false
+	}
+	if r, ok := l.dev.(serveSlotReleaser); ok {
+		r.releaseSlot(seq.slot)
 	}
 	l.gen[seq.slot] = 0
 	l.free = append(l.free, seq.slot)
@@ -724,7 +735,7 @@ func (l *serveLoop) stepLocked(ctx context.Context, decode []serveRow, decodeSta
 			pt.p.first = next[j]
 			pt.p.firstLogprob = logprobAt(lps, j)
 			j++
-			if snapshot.Prefill.PrefixCache && snapshot.Generation == pt.p.prepareGen {
+			if snapshot.Prefill.PrefixCache && snapshot.Generation == pt.p.prepareGen && !pt.p.usedZeroCopyPrefix {
 				l.slotKV.commitPrompt(pt.p.seq.slot, pt.p.tokens)
 			} else {
 				l.slotKV.invalidateSlot(pt.p.seq.slot)
