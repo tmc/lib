@@ -201,3 +201,15 @@ func ExampleSwapABRules() {
 	// eligible(1, 960): true
 	// swapped present: true
 }
+
+func ExamplePDLEdgeSpec() {
+	spec := egraph.PDLEdgeSpec{
+		DepTensors:   []string{"act"},
+		PreambleWork: true,
+		BatchM:       16,
+	}
+	fmt.Println("valid:", spec.Validate() == nil)
+
+	// Output:
+	// valid: true
+}

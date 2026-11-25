@@ -230,6 +230,14 @@ type Matmul struct {
 
 	// RequireTMA enforces full TMA legality via CheckTMA during lowering.
 	RequireTMA bool
+
+	// PDLWait emits cuda_tile.gdc_wait_tko after preamble tensor_view and
+	// partition_view setup and before the first dependent load of A.
+	PDLWait bool
+
+	// PDLTrigger emits cuda_tile.gdc_launch_dependents_tko immediately after
+	// the final store (or atomic reduction) of C and before returning.
+	PDLTrigger bool
 }
 
 const maxUnrollMatmulOps = 1 << 18
@@ -1110,6 +1118,10 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 	acc0 := b.ConstF32("acc", 0, []int64{bm, bn})
 	bkScalar := b.ConstI32("bk", m.BK, nil)
 
+	if m.PDLWait {
+		tok = b.GridDependencyWait(tok)
+	}
+
 	hintArch := m.TargetArch
 	if hintArch == "" {
 		hintArch = "sm_103"
@@ -1356,6 +1368,9 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 		tok = out[0]
 	} else {
 		tok = emitTile(bx, by, bz, tok)
+	}
+	if m.PDLTrigger {
+		tok = b.GridDependencyLaunchDependents(tok)
 	}
 	if emitErr != nil {
 		return nil, emitErr

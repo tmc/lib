@@ -48,6 +48,12 @@ func TestNormalizedProjectionAdmission(t *testing.T) {
 		{"non-f32 spec OutputDType", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
 			e.Data = egraph.TileNormalizedProjection{M: 2, N: 17, K: 65, OutputDType: egraph.DTypeE4M3}
 		}},
+		{"PDLWait unsupported in C++", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
+			e.Data = egraph.TileNormalizedProjection{M: 2, N: 17, K: 65, PDLWait: true}
+		}},
+		{"PDLTrigger unsupported in C++", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
+			e.Data = egraph.TileNormalizedProjection{M: 2, N: 17, K: 65, PDLTrigger: true}
+		}},
 		{"missing operand", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Children = e.Children[:3] }},
 		{"composite operand", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
 			e.Children[0].Children = []*egraph.Expr{{Op: "nested"}}

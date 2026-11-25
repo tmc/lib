@@ -46,6 +46,14 @@ type TileNormalizedProjection struct {
 	// OutputDType optionally selects the storage element type of Out
 	// (0 means DType, or float32 when DType is 0).
 	OutputDType DType
+
+	// PDLWait emits cuda_tile.gdc_wait_tko after preamble address/base setup
+	// and before the first dependent load of X.
+	PDLWait bool
+
+	// PDLTrigger emits cuda_tile.gdc_launch_dependents_tko after the final
+	// store of Out and before returning.
+	PDLTrigger bool
 }
 
 // Grid returns the exact launch grid or an error for an unsupported shape.
@@ -153,6 +161,9 @@ func normalizedProjectionSource(node *Expr, opts CodegenOptions) (string, error)
 	}
 	if s.OutputDType != DTypeUnknown && s.OutputDType != DTypeF32 {
 		return "", fmt.Errorf("egraph: normalized projection C++ codegen supports only float32 OutputDType, got %s", s.OutputDType)
+	}
+	if s.PDLWait || s.PDLTrigger {
+		return "", fmt.Errorf("egraph: normalized projection C++ codegen does not support PDLWait/PDLTrigger")
 	}
 	weights := []string{"W_proj"}
 	if strings.HasSuffix(node.Op, "qkv") {

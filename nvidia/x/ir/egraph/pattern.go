@@ -416,6 +416,8 @@ func (p *Pattern) instantiateWithBudget(g *EGraph, s Subst, budget *egraphcore.W
 			n := NewNode(f.p.Op, f.children...)
 			if f.p.IsVar {
 				n.Data = f.p.Op
+			} else if f.p.HasData {
+				n.Data = f.p.Data
 			}
 			origin := "input"
 			if g.insertionOriginSet {

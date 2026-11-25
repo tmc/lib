@@ -163,6 +163,10 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	lo := b.ConstI64("lo", 0, nil)
 	step1 := b.ConstI64("step", 1, nil)
 
+	if s.PDLWait {
+		tok = b.GridDependencyWait(tok)
+	}
+
 	out1 := b.ForRange(lo, kScalar, step1, scalarI, false, []string{zero, tok}, []tileir.Type{f32x16, tileir.Token}, func(kv string, carried []string) {
 		sq, t := carried[0], carried[1]
 		kTile := vec(kv, i64x16)
@@ -217,7 +221,10 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 		out = b.FToF(out, tileir.NewTile(shape16, outElem))
 	}
 	outOff := b.BinaryI("addi", b.BinaryI("muli", row, nVec, i64x16), col, i64x16)
-	b.StoreMasked(address("Out", outOff), out, valid, tok)
+	tok = b.StoreMasked(address("Out", outOff), out, valid, tok)
+	if s.PDLTrigger {
+		tok = b.GridDependencyLaunchDependents(tok)
+	}
 	b.Return()
 
 	mod := &tileir.Module{
