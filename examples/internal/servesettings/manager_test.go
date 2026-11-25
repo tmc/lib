@@ -628,6 +628,11 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"cli.logprob_plant", ""},
 		{"serve.regime_reextract", false},
 		{"serve.max_alloc_rows", 512},
+		{"serve.spec_draft_path", ""},
+		{"serve.spec_draft_k", 4},
+		{"serve.prefill_chunk", 0},
+		{"compiler.spec_draft_megakernel", true},
+		{"compiler.fp8_spec_exact", "algo"},
 	}
 	if len(tests) != len(specs) {
 		t.Fatalf("default table covers %d keys, registry has %d", len(tests), len(specs))

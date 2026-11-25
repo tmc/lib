@@ -1,16 +1,16 @@
 # file function sha256[:8] of the source of each Go function the model and
 # isoServer mirror rather than call; see TestPrefixIsolationPins.
 serve_loop.go serveLoop.acquireForPrompt f1d01f77a7a9c0b9
-serve_loop.go serveLoop.release 0c611eea12d987f3
+serve_loop.go serveLoop.release 9212f528808350c1
 serve_loop.go serveLoop.finishPrompt bd8c207aa0f05dd5
-serve_loop.go serveLoop.stepLocked 11d27f9c83d128eb
-serve_prefix_cache_cuda.go serveBackend.preparePromptPrefixLocked 805f848d033502d9
-serve_prefix_cache_cuda.go serveBackend.queuePromptPrefixStores f8763b6f5a3f5ba0
+serve_loop.go serveLoop.stepLocked 4773bbfae8e12bd3
+serve_prefix_cache_cuda.go serveBackend.preparePromptPrefixLocked 98c3db635cf175dc
+serve_prefix_cache_cuda.go serveBackend.queuePromptPrefixStores aad1249497633517
 serve_prefix_cache_cuda.go serveStep.abortPrefixStep b50a81236eae67ec
-serve_prefix_cache_cuda.go serveStep.flushPrefixRestoresAsync c462988fb59fcb6c
+serve_prefix_cache_cuda.go serveStep.flushPrefixRestoresAsync ab5adb0a4057e329
 serve_prefix_cache_cuda.go serveStep.flushPrefixStoresAsync d1d3926fdcd960c8
 serve_backend_cuda.go serveCUDADevice.run f9c595401ce82447
 serve_backend_cuda.go serveCUDADevice.preparePromptLocked 314f28f23c3f1a73
 serve_backend_cuda.go serveCUDADevice.queuePrefixStores 62e18b8008ca4922
 serve_prefix_cache_cuda.go serveBackend.resetSlotKV 7bf1f75107a0a9ae
-serve_cuda.go serveStep.runWith b6786c7a0cb1d4e8
+serve_cuda.go serveStep.runWith d50c2174a31b0bbd

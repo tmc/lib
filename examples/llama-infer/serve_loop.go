@@ -480,30 +480,33 @@ func (l *serveLoop) newPrompt(req continuousbatch.PrefillRequest) (*servePrompt,
 // between steps lets concurrent decode steps or settings updates interleave at
 // chunk boundaries when bounded-chunk prefill is active.
 func (l *serveLoop) drain() {
-	for {
-		l.stepMu.Lock()
-		l.mu.Lock()
-		idle := len(l.pending) > 0 && l.live == 0
-		l.mu.Unlock()
-		if !idle {
-			l.stepMu.Unlock()
-			return
-		}
-		var schedGap time.Duration
-		enter := time.Now()
-		timed := l.dev.timed()
-		if timed && !l.lastStepEnd.IsZero() {
-			schedGap = enter.Sub(l.lastStepEnd)
-		}
-		_, rec, _ := l.runLocked(l.work, nil, nil, enter, schedGap)
-		if rec != nil {
-			l.dev.logStep(rec)
-		}
-		if timed {
-			l.lastStepEnd = time.Now()
-		}
-		l.stepMu.Unlock()
+	for l.drainStep() {
 	}
+}
+
+func (l *serveLoop) drainStep() bool {
+	l.stepMu.Lock()
+	defer l.stepMu.Unlock()
+	l.mu.Lock()
+	idle := len(l.pending) > 0 && l.live == 0
+	l.mu.Unlock()
+	if !idle {
+		return false
+	}
+	var schedGap time.Duration
+	enter := time.Now()
+	timed := l.dev.timed()
+	if timed && !l.lastStepEnd.IsZero() {
+		schedGap = enter.Sub(l.lastStepEnd)
+	}
+	_, rec, _ := l.runLocked(l.work, nil, nil, enter, schedGap)
+	if rec != nil {
+		l.dev.logStep(rec)
+	}
+	if timed {
+		l.lastStepEnd = time.Now()
+	}
+	return true
 }
 
 // runLocked runs one step: the decode rows, then as many pending prompt rows

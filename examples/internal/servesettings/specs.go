@@ -52,6 +52,8 @@ func restart(key, resource, field, flag, typ string, value any, bounds, reason s
 
 var settingSpecs = []Spec{
 	restart("serve.spec_ngram", "model", "SpecNgram", "spec-ngram", "int", 0, "0 off; 1..3 draft tokens", "prepares causal verification graphs at startup"),
+	restart("serve.spec_draft_path", "model", "SpecDraftPath", "spec-draft-path", "string", "", "path", "loads draft model weights for lossless greedy speculative decoding at startup"),
+	restart("serve.spec_draft_k", "model", "SpecDraftK", "spec-draft-k", "int", 4, "1..15", "sets draft tokens per speculative step at startup"),
 	restart("serve.slots", "model", "ServeSlots", "serve-slots", "int", 0, "0 auto; 1..64", "sizes the startup KV slot pool"),
 	live("serve.batch_wait_ms", "scheduler", "BatchWaitMS", "serve-batch-wait-ms", "float64", float64(0), "0..500", "ms", "live_next_step", "none"),
 	live("serve.burst_coalesce_ms", "scheduler", "BurstCoalesceMS", "serve-burst-coalesce-ms", "float64", float64(0), "0..500", "ms", "live_next_step", "none"),
@@ -66,6 +68,7 @@ var settingSpecs = []Spec{
 	live("serve.step_log_path", "tracing", "StepLogPath", "serve-step-log", "string", "", "path", "", "live_next_step", "none").testEnv("LLAMA_SERVE_STEP_LOG"),
 	live("serve.prompt_rows_per_step", "prefill", "PromptRowsPerStep", "serve-prompt-rows-per-step", "int", 512, "1..512; prompt rows within serveMixedRows total capacity", "rows", "live_next_step", "warm_before_activation"),
 	live("serve.prefill_rows", "prefill", "ChunkRows", "serve-prefill-rows", "int", 512, "64..4096", "rows", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_PREFILL_ROWS"),
+	restart("serve.prefill_chunk", "prefill", "PrefillChunk", "serve-prefill-chunk", "int", 0, "0 off; >=1", "caps prompt tokens per prefill step to interleave with active decode slots"),
 	live("serve.burst_prefill_tokens", "prefill", "BurstPrefillTokens", "serve-burst-prefill-tokens", "int", 512, "512..4096", "tokens", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_BURST_PREFILL_TOKENS"),
 	live("serve.untiled_prefill_attn", "prefill", "UntiledAttention", "serve-untiled", "bool", false, "false|true", "", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_UNTILED"),
 	live("serve.eager", "prefill", "Eager", "serve-eager", "bool", false, "false|true", "", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_EAGER"),
@@ -169,6 +172,8 @@ var settingSpecs = []Spec{
 	restart("serve.continual_autotune_out", "compiler", "ContinualAutotuneOut", "serve-continual-autotune-out", "string", "", "path; empty disables", "appends the autotune round's candidate lineage spans as JSONL"),
 	restart("serve.step_plan", "compiler", "StepPlan", "serve-step-plan", "bool", false, "false|true", "lowers the generated step plan of the startup shape set and stamps its hash on step spans"),
 	restart("serve.regime_reextract", "compiler", "RegimeReextract", "serve-regime-reextract", "bool", false, "false|true", "watches the request load and runs a gated autotune round when it leaves the calibrated regimes"),
+	restart("compiler.spec_draft_megakernel", "compiler", "SpecDraftMegakernel", "", "bool", true, "false|true", "selects megakernel execution for the speculative draft model at startup", "LLAMA_SPEC_DRAFT_MEGAKERNEL"),
+	restart("compiler.fp8_spec_exact", "compiler", "FP8SpecExact", "", "string", "algo", "algo|off|serial", "selects cuBLASLt FP8 speculative verification alignment mode at startup", "LLAMA_FP8_SPEC_EXACT"),
 	restart("serve.max_alloc_rows", "model", "MaxAllocRows", "serve-max-alloc-rows", "int", 512, "512..4096", "sizes step activation and IO allocation"),
 	restart("serve.logprobs", "server", "ServeLogprobs", "serve-logprobs", "string", "", "empty|raw|processed", "digests the checkpoint and allocates each serve step's logprob recorder at startup"),
 	restart("serve.logprob_log_path", "server", "ServeLogprobLog", "serve-logprob-log", "string", "", "path; empty off", "opens the per-step logprob log at startup"),

@@ -23,6 +23,11 @@ Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode 
 | Key | Resource.Field | Flag | Env | Type | Default | Range | Mutability | Graph Impact | Notes / Replaced Env |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `serve.spec_ngram` | `model.SpecNgram` | `-spec-ngram` | — | `int` | `0` | `0 off; 1..3 draft tokens` | `restart_only` | `startup` | Prepares causal verification graphs |
+| `serve.spec_draft_path` | `model.SpecDraftPath` | `-spec-draft-path` | — | `string` | `""` | `path` | `restart_only` | `startup` | Draft model directory for lossless greedy speculative decoding |
+| `serve.spec_draft_k` | `model.SpecDraftK` | `-spec-draft-k` | — | `int` | `4` | `1..15` | `restart_only` | `startup` | Draft tokens proposed per speculative step |
+| `serve.prefill_chunk` | `prefill.PrefillChunk` | `-serve-prefill-chunk` | — | `int` | `0` | `0 off; >=1` | `restart_only` | `startup` | Caps prompt tokens per prefill step to interleave with active decode slots |
+| `compiler.spec_draft_megakernel` | `compiler.SpecDraftMegakernel` | — | `LLAMA_SPEC_DRAFT_MEGAKERNEL` | `bool` | `true` | `false\|true` | `restart_only` | `startup` | Enables megakernel execution for the speculative draft model |
+| `compiler.fp8_spec_exact` | `compiler.FP8SpecExact` | — | `LLAMA_FP8_SPEC_EXACT` | `string` | `"algo"` | `algo\|off\|serial` | `restart_only` | `startup` | Selects cuBLASLt FP8 speculative verification alignment mode |
 | `serve.slots` | `model.ServeSlots` | `-serve-slots` | — | `int` | `0` | `0 auto; 1..64` | `restart_only` | `startup` | Sizes startup KV slot pool |
 | `serve.batch_wait_ms` | `scheduler.BatchWaitMS` | `-serve-batch-wait-ms` | — | `float64` | `0` | `0..500` | `live_next_step` | `none` | Scheduler gather window (ms) |
 | `serve.burst_coalesce_ms` | `scheduler.BurstCoalesceMS` | `-serve-burst-coalesce-ms` | — | `float64` | `0` | `0..500` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_BURST_COALESCE_MS` |

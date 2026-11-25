@@ -1441,6 +1441,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			return nil, err
 		}
 	}
+	if err := s.dev.WithContext(s.ensurePrefixPoolIfNeeded); err != nil {
+		return nil, err
+	}
 	if measureHost {
 		ht.pack = time.Since(t0)
 	}
@@ -1512,9 +1515,6 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
-			if err := s.ensurePrefixPoolIfNeeded(); err != nil {
-				return err
-			}
 			if e := s.graphs[s.captureKey(sh)]; e != nil && s.faults.recapture(sh.rows) {
 				e.Close()
 				delete(s.graphs, s.captureKey(sh))

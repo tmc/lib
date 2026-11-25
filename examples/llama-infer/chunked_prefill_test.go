@@ -112,7 +112,8 @@ type fakePrefixStepDevice struct {
 }
 
 func newFakePrefixStepDevice(slots, maxSeq, poolBlocks int, prefixOn bool) *fakePrefixStepDevice {
-	snap := defaultServeSettingsSnapshot()
+	snapCopy := *defaultServeSettingsSnapshot()
+	snap := &snapCopy
 	snap.Prefill.PrefixCache = prefixOn
 	slotKV := make([][]int32, slots)
 	for i := range slotKV {

@@ -98,6 +98,7 @@ type Prefill struct {
 	ChunkRows int    `json:"chunk_rows"`
 	// PromptRowsPerStep caps prompt rows within the mixed step's row capacity.
 	PromptRowsPerStep  int  `json:"prompt_rows_per_step"`
+	PrefillChunk       int  `json:"prefill_chunk"`
 	BurstPrefillTokens int  `json:"burst_prefill_tokens"`
 	UntiledAttention   bool `json:"untiled_attention"`
 	Eager              bool `json:"eager"`
@@ -208,6 +209,8 @@ func (s Sampling) Validate() error {
 
 type Model struct {
 	SpecNgram      int     `json:"spec_ngram"`
+	SpecDraftPath  string  `json:"spec_draft_path"`
+	SpecDraftK     int     `json:"spec_draft_k"`
 	ServeSlots     int     `json:"serve_slots"`
 	Version        string  `json:"version"`
 	Preset         string  `json:"preset"`
@@ -404,6 +407,10 @@ type Compiler struct {
 	// the load stays outside every calibrated regime, runs one gated
 	// autotune round shaped like that load; see serve_regime.go.
 	RegimeReextract bool `json:"regime_reextract"`
+	// SpecDraftMegakernel enables the persistent megakernel for the draft model.
+	SpecDraftMegakernel bool `json:"spec_draft_megakernel"`
+	// FP8SpecExact selects cuBLASLt FP8 verification alignment mode (algo|off|serial).
+	FP8SpecExact string `json:"fp8_spec_exact"`
 }
 
 func (c Compiler) Validate() error {

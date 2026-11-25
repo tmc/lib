@@ -124,7 +124,7 @@ func TestServeIKETSourceMap(t *testing.T) {
 		{"ServeRMSNorm", "rmsnorm", rmsnorm, "o4[threadIdx.x + k * blockDim.x] = o;", nil},
 		{"serve_attention", "decode_attn.kv_loop_softmax", attn, "d += __shfl_xor_sync(FULL, d, o);", []string{"int slot = slots[r];", "if (splits == 1) {"}},
 		// The merge stage ends in an early return and continues after it.
-		{"serve_attention", "decode_attn.merge_write", attn, "float shift = block_max(local, red);", []string{"d += __shfl_xor_sync(FULL, d, o);"}},
+		{"serve_attention", "decode_attn.merge_write", attn, "float* pp = partial +", []string{"d += __shfl_xor_sync(FULL, d, o);"}},
 	}
 	for _, tt := range tests {
 		r := serveStageRange(t, m, tt.function, tt.stage)
