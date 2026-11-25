@@ -1,0 +1,78 @@
+Upstream Source & Provenance
+============================
+
+Repository: https://github.com/sf-tensor/tcgen05
+Commit:     d96b82180ac9041c09295f3a6a3c2c4e592ddce6 (d96b821)
+License:    MIT License
+Copyright:  Copyright (c) 2026 San Francisco Tensor Company
+
+Files in this directory
+-----------------------
+
+1. b200_hardware_vectors.json
+   Provenance: "b200_hardware_frozen"
+   Source:     tcgen05_model/validation.py in github.com/sf-tensor/tcgen05@d96b821
+   Contents:   Frozen raw F32 result words captured on NVIDIA B200 (sm_100a)
+               hardware for:
+                 - kind::f16 BF16 (bf16-0, bf16-1, bf16-negative-zero,
+                   bf16-minimum-subnormal, bf16-nan, bf16-infinity,
+                   bf16-infinity-times-zero, bf16-low-payload-pretruncate;
+                   F32 container inputs pre-truncated to uint16 via word >> 16)
+                 - kind::f16 IEEE FP16 (f16-0, f16-1, f16-negative-zero,
+                   f16-minimum-subnormal, f16-nan, f16-infinity,
+                   f16-infinity-times-zero)
+                 - kind::mxf8f6f4 scale_vec::1X E4M3/UE8M0 (e4m3-0, e4m3-1,
+                   e4m3-negative-zero, e4m3-minimum-subnormal, e4m3-nan with
+                   unit UE8M0 0x7f/0x7f scales, mxf8f6f4-e4m3-1x-negative-zero,
+                   and mxf8f6f4-scale-nan adapted from E2M1 to E4M3 elements
+                   and verified against the upstream model)
+
+2. sftensor_model_vectors.json
+   Provenance: "sftensor_model_prediction"
+   Source:     Deterministic boundary and randomized stress vectors produced by
+               running github.com/sf-tensor/tcgen05@d96b821 Python models:
+                 - make_model("bf16")
+                 - make_model("f16")
+                 - make_model("e4m3", scaling="ue8m0", kind="mxf8f6f4", scale_vec=1)
+   Note:       These are software model predictions, NOT direct GPU captures.
+               They are stored separately from b200_hardware_vectors.json and
+               tested by separate Go test functions.
+
+Hardware Validation Status
+--------------------------
+
+- NVIDIA B200 (sm_100a): verified against frozen hardware result words above.
+- NVIDIA GB300 (sm_103a): hardware validation pending Lane 6.
+
+Regeneration
+------------
+
+Run from the nvidia module root (requires Python 3.10+ and sf-tensor/tcgen05
+on PYTHONPATH or at $SF_TENSOR_TCGEN05_DIR):
+
+    go generate ./x/tile/tcgen05/mmaarith
+
+Upstream MIT License Notice
+---------------------------
+
+MIT License
+
+Copyright (c) 2026 San Francisco Tensor Company
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
