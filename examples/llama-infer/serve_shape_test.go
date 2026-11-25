@@ -36,7 +36,7 @@ func TestCheckServeShape(t *testing.T) {
 		{"hidden past the norm registers", with(llama33_70BShape, func(c *ModelConfig) { c.HiddenSize, c.NumAttentionHeads, c.NumKeyValueHeads = 16384, 128, 16 }), true, "unsupported widths"},
 		{"group of 16", with(llama33_70BShape, func(c *ModelConfig) { c.NumKeyValueHeads = 4 }), true, "unsupported attention shape"},
 		{"qwen3 qk_norm bf16", with(llama32_1BShape, func(c *ModelConfig) { c.ExplicitHeadDim = 128; c.QKNorm = true }), false, ""},
-		{"qwen3 qk_norm fp8", with(llama32_1BShape, func(c *ModelConfig) { c.ExplicitHeadDim = 128; c.QKNorm = true }), true, "qk_norm is not implemented"},
+		{"qwen3 qk_norm fp8", with(llama32_1BShape, func(c *ModelConfig) { c.ExplicitHeadDim = 128; c.QKNorm = true }), true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkServeShape(tc.cfg, tc.fp8)

@@ -47,14 +47,16 @@ const (
 // from index 4, layer by layer in the order q, k, v, o, gate, up, down, and
 // then the LM head's.
 type fp8Layout struct {
-	layers, hidden, qDim, kvDim, inter, vocab int
+	layers, hidden, qDim, kvDim, headDim, inter, vocab int
+	qkNorm                                             bool
 }
 
 func newFP8Layout(cfg *ModelConfig) fp8Layout {
 	hd := cfg.HeadDim()
 	return fp8Layout{layers: cfg.NumHiddenLayers, hidden: cfg.HiddenSize,
 		qDim: cfg.NumAttentionHeads * hd, kvDim: cfg.NumKeyValueHeads * hd,
-		inter: cfg.IntermediateSize, vocab: cfg.VocabSize}
+		headDim: hd, inter: cfg.IntermediateSize, vocab: cfg.VocabSize,
+		qkNorm: cfg.QKNorm}
 }
 
 func (l fp8Layout) qkvRows() int { return l.qDim + 2*l.kvDim }
@@ -95,7 +97,11 @@ func (l fp8Layout) weightBytes() int {
 // residentBytes is the size of the embedding table and the norms in
 // bfloat16, which the device holds beside the layout.
 func (l fp8Layout) residentBytes() int {
-	return 2 * (l.vocab*l.hidden + l.hidden + 2*l.layers*l.hidden)
+	n := l.vocab*l.hidden + l.hidden + 2*l.layers*l.hidden
+	if l.qkNorm {
+		n += 2 * l.layers * l.headDim
+	}
+	return 2 * n
 }
 
 // An fp8Op moves one checkpoint tensor into the layout: rows output rows of
@@ -157,6 +163,8 @@ const (
 	fp8FinalNorm                       // [hidden]
 	fp8InputNorm                       // [hidden] per layer
 	fp8PostAttnNorm                    // [hidden] per layer
+	fp8QNorm                           // [head_dim] per layer, when QKNorm
+	fp8KNorm                           // [head_dim] per layer, when QKNorm
 )
 
 // An fp8Device is the device side of streamFP8Weights. The CUDA build
@@ -291,6 +299,11 @@ func streamFP8Weights(src fp8Source, cfg *ModelConfig, d fp8Device, smooth float
 		resident = append(resident,
 			residentTensor{p + "input_layernorm.weight", fp8InputNorm, i, l.hidden},
 			residentTensor{p + "post_attention_layernorm.weight", fp8PostAttnNorm, i, l.hidden})
+		if l.qkNorm {
+			resident = append(resident,
+				residentTensor{p + "self_attn.q_norm.weight", fp8QNorm, i, l.headDim},
+				residentTensor{p + "self_attn.k_norm.weight", fp8KNorm, i, l.headDim})
+		}
 	}
 	for _, r := range resident {
 		// The host buffer is read in each tensor's own dtype, so an F32

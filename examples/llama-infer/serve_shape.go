@@ -29,9 +29,6 @@ func checkServeShape(cfg ModelConfig, fp8 bool) error {
 	if !fp8 {
 		return nil
 	}
-	if err := cfg.refuseQKNorm("fp8 serving"); err != nil {
-		return err
-	}
 	qDim := cfg.NumAttentionHeads * hd
 	qkvDim := qDim + 2*cfg.NumKeyValueHeads*hd
 	if qDim%4 != 0 || qkvDim%4 != 0 || vocab <= 0 || vocab%4 != 0 {

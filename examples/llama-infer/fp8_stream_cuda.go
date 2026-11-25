@@ -32,9 +32,6 @@ func loadFP8Weights(dev *cuda.Device, tracker *cuda.Tracker, dir string, cfg *Mo
 	if err != nil {
 		return nil, receipt, err
 	}
-	if err := cfg.refuseQKNorm("fp8 serving"); err != nil {
-		return nil, receipt, err
-	}
 	if err := checkServeShape(*cfg, true); err != nil {
 		return nil, receipt, fmt.Errorf("fp8 serving: %w", err)
 	}
@@ -80,6 +77,10 @@ func loadFP8Weights(dev *cuda.Device, tracker *cuda.Tracker, dir string, cfg *Mo
 	for i := range w.Layers {
 		w.Layers[i].InputNorm = WeightSlice{dtype: WeightBF16, elems: d.inNorm[i].Len(), half: d.inNorm[i]}
 		w.Layers[i].PostNorm = WeightSlice{dtype: WeightBF16, elems: d.postNorm[i].Len(), half: d.postNorm[i]}
+		if cfg.QKNorm {
+			w.Layers[i].QNorm = WeightSlice{dtype: WeightBF16, elems: d.qNorm[i].Len(), half: d.qNorm[i]}
+			w.Layers[i].KNorm = WeightSlice{dtype: WeightBF16, elems: d.kNorm[i].Len(), half: d.kNorm[i]}
+		}
 	}
 	return w, receipt, nil
 }
@@ -98,6 +99,7 @@ type cudaFP8Device struct {
 	w                *fp8Weights
 	embed, norm      cuda.Slice[uint16]
 	inNorm, postNorm []cuda.Slice[uint16]
+	qNorm, kNorm     []cuda.Slice[uint16]
 
 	stageArena *cuda.Arena
 	stageBuf   cuda.Slice[uint16]
@@ -115,6 +117,10 @@ func (d *cudaFP8Device) allocWeights(l fp8Layout) error {
 	for range l.layers {
 		d.inNorm = append(d.inNorm, cuda.AllocIn[uint16](a, "input-norm", l.hidden))
 		d.postNorm = append(d.postNorm, cuda.AllocIn[uint16](a, "post-norm", l.hidden))
+		if l.qkNorm {
+			d.qNorm = append(d.qNorm, cuda.AllocIn[uint16](a, "q-norm", l.headDim))
+			d.kNorm = append(d.kNorm, cuda.AllocIn[uint16](a, "k-norm", l.headDim))
+		}
 	}
 	return a.Err()
 }
@@ -149,6 +155,10 @@ func (d *cudaFP8Device) putResident(t fp8Resident, layer, off int, bf16 []byte) 
 		s = d.inNorm[layer]
 	case fp8PostAttnNorm:
 		s = d.postNorm[layer]
+	case fp8QNorm:
+		s = d.qNorm[layer]
+	case fp8KNorm:
+		s = d.kNorm[layer]
 	}
 	return copyBytesTo(s.Slice(off, off+len(bf16)/2), bf16)
 }
@@ -231,6 +241,7 @@ func (s *serveStep) adoptFP8(w *GPUModelWeights) error {
 		base := 4 + i*l.layerScales()
 		s.layers = append(s.layers, serveLayer{
 			inNorm: gl.InputNorm.Ptr(), postNorm: gl.PostNorm.Ptr(),
+			qNorm: gl.QNorm.Ptr(), kNorm: gl.KNorm.Ptr(),
 			qkv: at(fp8QKV, i), o: at(fp8O, i), gateUp: at(fp8GateUp, i), down: at(fp8Down, i),
 			qkvScale:    scale(base),
 			oScale:      scale(base + l.qkvRows()),

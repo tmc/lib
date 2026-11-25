@@ -91,6 +91,8 @@ func (d *hostFP8Device) putResident(t fp8Resident, layer, off int, bf16 []byte) 
 	n := d.l.hidden
 	if t == fp8Embed {
 		n *= d.l.vocab
+	} else if t == fp8QNorm || t == fp8KNorm {
+		n = d.l.headDim
 	}
 	if d.resident[k] == nil {
 		d.resident[k] = make([]byte, 2*n)
@@ -594,5 +596,55 @@ func TestToBF16InPlace(t *testing.T) {
 	}
 	if b := bf16Bytes(vals...); !bytes.Equal(toBF16InPlace(b, safetensors.BF16), want) {
 		t.Error("BF16 values changed")
+	}
+}
+
+// TestFP8StreamQKNorm verifies that streamFP8Weights streams per-layer q_norm
+// and k_norm weights as resident BF16 tensors when cfg.QKNorm is true.
+func TestFP8StreamQKNorm(t *testing.T) {
+	model := qwen3Tiny()
+	dir := writeTestCheckpoint(t, "BF16", model)
+	cfg, err := LoadModelConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.QKNorm {
+		t.Fatalf("cfg.QKNorm = false, want true")
+	}
+	sw, err := safetensors.OpenSharded(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sw.Close()
+	dev := &hostFP8Device{}
+	if _, err := streamFP8Weights(sw, cfg, dev, 0.24); err != nil {
+		t.Fatalf("streamFP8Weights(QKNorm): %v", err)
+	}
+	hd := cfg.HeadDim()
+	for i := range cfg.NumHiddenLayers {
+		p := fmt.Sprintf("model.layers.%d.self_attn.", i)
+		for _, tc := range []struct {
+			name string
+			res  fp8Resident
+		}{
+			{p + "q_norm.weight", fp8QNorm},
+			{p + "k_norm.weight", fp8KNorm},
+		} {
+			got := dev.resident[[2]int{int(tc.res), i}]
+			if len(got) != 2*hd {
+				t.Fatalf("layer %d %s: got %d bytes, want %d", i, tc.name, len(got), 2*hd)
+			}
+			r, err := sw.TensorReader(tc.name)
+			if err != nil {
+				t.Fatalf("TensorReader(%s): %v", tc.name, err)
+			}
+			want, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatalf("ReadAll(%s): %v", tc.name, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("layer %d %s: bytes mismatch (%x != %x)", i, tc.name, got, want)
+			}
+		}
 	}
 }

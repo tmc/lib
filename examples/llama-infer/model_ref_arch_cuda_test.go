@@ -19,8 +19,8 @@ func TestCUDAPathsRefuseQwen3Facts(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = "qk_norm is not implemented"
-	if _, _, err := loadFP8Weights(nil, nil, dir, cfg); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("loadFP8Weights: err = %v, want %q", err, want)
+	if _, _, err := loadFP8Weights(nil, nil, dir, cfg); err == nil || !strings.Contains(err.Error(), "unsupported widths") {
+		t.Errorf("loadFP8Weights(tiny QKNorm): err = %v, want unsupported widths", err)
 	}
 	if _, err := UploadModelToGPUAs(nil, nil, GenerateDeterministicWeights(cfg), cfg, WeightF32); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("UploadModelToGPUAs(WeightF32): err = %v, want %q", err, want)
@@ -67,8 +67,8 @@ func TestCUDAPathsRefuseQwen3Facts(t *testing.T) {
 	if err := checkServeShape(serveCfg, false); err != nil {
 		t.Errorf("checkServeShape(bf16 QKNorm): unexpected error: %v", err)
 	}
-	if err := checkServeShape(serveCfg, true); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("checkServeShape(fp8 QKNorm): err = %v, want %q", err, want)
+	if err := checkServeShape(serveCfg, true); err != nil {
+		t.Errorf("checkServeShape(fp8 QKNorm): unexpected error: %v", err)
 	}
 	gpuMissing := &GPUModelWeights{
 		dtype:  WeightBF16,

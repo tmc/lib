@@ -821,6 +821,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		}
 		var sl serveLayer
 		sl.inNorm, sl.postNorm = l.InputNorm.Ptr(), l.PostNorm.Ptr()
+		sl.qNorm, sl.kNorm = l.QNorm.Ptr(), l.KNorm.Ptr()
 		sl.inMinW, sl.postMinW = serveFP8SmoothMinW, serveFP8SmoothMinW
 		err := dev.WithContext(func() error {
 			qDst := qkvFP8.Slice(i*qkvDim*h, (i+1)*qkvDim*h)
