@@ -380,6 +380,28 @@ func main() {
 	}
 	maxSeqLenSet := false
 	flag.Visit(func(f *flag.Flag) { maxSeqLenSet = maxSeqLenSet || f.Name == "max-seq-len" })
+	family, err := checkpointFamily(*modelPath)
+	if err != nil {
+		log.Fatalf("llama-infer: %v", err)
+	}
+	switch family {
+	case modelQwen35, modelQwen35MoE:
+		if !*serve {
+			log.Fatalf("llama-infer: Qwen3.5 checkpoints require -serve")
+		}
+		outputLimit := 64
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "gen-tokens" {
+				outputLimit = *genTokens
+			}
+		})
+		if err := runQwen35(*modelPath, *httpAddr, *maxSeqLenFlag, *serveSlots, outputLimit, maxSeqLenSet); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	case modelAFMoE:
+		log.Fatalf("llama-infer: AFMoE serving requires the AFMoE engine adapter")
+	}
 	if *precision == "" && *dtypeFlag != "" {
 		*precision = *dtypeFlag
 	}

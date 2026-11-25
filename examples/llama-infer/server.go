@@ -276,10 +276,12 @@ type TelemetryResponse struct {
 
 // TelemetryServer serves a live diagnostic dashboard for E-Graph and FlightRecorder telemetry.
 type TelemetryServer struct {
-	engine      *ModelEngine
-	clusterNode *IrohClusterNode
-	cfg         Config
-	mux         *http.ServeMux
+	alternateTokenizer Tokenizer
+	chatPrompt         func([]ChatMessage) string
+	engine             *ModelEngine
+	clusterNode        *IrohClusterNode
+	cfg                Config
+	mux                *http.ServeMux
 
 	historyMu sync.RWMutex
 	history   []GenerationRecord
@@ -438,6 +440,46 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	s.startSettingsSource()
 	s.routes()
 	return s
+}
+
+// newModelFamilyServer attaches an engine that owns its own checkpoint and
+// tokenizer to the same scheduler and HTTP surface used by the dense engine.
+func newModelFamilyServer(cfg Config, backend servingBackend, tokenizer Tokenizer, chatPrompt func([]ChatMessage) string, slots int) (*TelemetryServer, error) {
+	server := NewTelemetryServer(nil, cfg)
+	server.continuousEngine = backend
+	if server.continuousInitErr == nil {
+		server.continuous, server.continuousInitErr = newServingScheduler(backend, continuousbatch.Config{
+			Settings: server.settings, MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots,
+			BatchWait: servingBatchWait, ObserveAdmission: serveSchedulerAdmission, TokenBuffer: 1024,
+		})
+	}
+	if server.continuousInitErr != nil {
+		return nil, errors.Join(server.continuousInitErr, server.Close())
+	}
+	server.alternateTokenizer = tokenizer
+	server.chatPrompt = chatPrompt
+	return server, nil
+}
+
+func (s *TelemetryServer) handleModelMetrics(w http.ResponseWriter, r *http.Request) {
+	if s.alternateTokenizer == nil {
+		s.handlePrometheusMetrics(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	scheduler, ok := s.continuous.(*continuousbatch.Scheduler)
+	if !ok {
+		http.Error(w, "scheduler metrics unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	m := scheduler.Metrics()
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "# TYPE llama_infer_requests_completed_total counter\nllama_infer_requests_completed_total %d\n", m.Completed)
+	fmt.Fprintf(w, "# TYPE llama_infer_generated_tokens_total counter\nllama_infer_generated_tokens_total %d\n", m.Tokens)
 }
 
 // Close stops the continuous scheduler, ending the sequences it still holds,
@@ -696,7 +738,10 @@ func (s *TelemetryServer) routes() {
 	// GPU hardware FlightRecorder profile endpoint
 	s.mux.HandleFunc("/debug/pprof/gpu", s.handlePprof)
 	s.mux.HandleFunc("/debug/traces", s.handleTraceMetrics)
-	s.mux.HandleFunc("/metrics", s.handlePrometheusMetrics)
+	s.mux.HandleFunc("/metrics", s.handleModelMetrics)
+	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
 }
 
 // GraphPlan describes the small E-Graph expression used to select the active

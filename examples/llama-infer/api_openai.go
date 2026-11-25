@@ -440,6 +440,9 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		}
 	}
 	prompt := promptBuilder.String()
+	if len(req.Messages) != 0 && s.chatPrompt != nil {
+		prompt = s.chatPrompt(req.Messages)
+	}
 	if prompt == "" {
 		prompt = req.Prompt
 	}
@@ -759,10 +762,17 @@ func finishReason(stopped bool, tokens, maxTokens int) string {
 
 // tokenText returns the text a response shows for tok; see visibleText.
 func (s *TelemetryServer) tokenText(tok continuousbatch.Token) string {
-	if s.engine == nil {
-		return tok.Text
+	return visibleText(s.modelTokenizer(), tok.ID, tok.Text)
+}
+
+func (s *TelemetryServer) modelTokenizer() Tokenizer {
+	if s.alternateTokenizer != nil {
+		return s.alternateTokenizer
 	}
-	return visibleText(s.engine.tokenizer, tok.ID, tok.Text)
+	if s.engine != nil {
+		return s.engine.tokenizer
+	}
+	return nil
 }
 
 // visibleText returns the text a response shows for token id, decoded as
@@ -780,10 +790,11 @@ func visibleText(t Tokenizer, id int32, text string) string {
 // and reports the count. Without a tokenizer it estimates the count and
 // returns no IDs, leaving tokenization to the backend.
 func (s *TelemetryServer) promptTokens(prompt string) (int, []int32) {
-	if s.engine == nil || s.engine.tokenizer == nil {
+	tok := s.modelTokenizer()
+	if tok == nil {
 		return len(prompt) / 4, nil
 	}
-	ids, err := prefillTokens(s.cfg, s.engine.tokenizer, &continuousbatch.State{Prompt: prompt})
+	ids, err := prefillTokens(s.cfg, tok, &continuousbatch.State{Prompt: prompt})
 	if err != nil || len(ids) == 0 {
 		return len(prompt) / 4, nil
 	}
