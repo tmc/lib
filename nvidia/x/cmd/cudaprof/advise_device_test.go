@@ -149,6 +149,10 @@ func TestAdviseCLI_DeviceOverrideAndFallback(t *testing.T) {
 }
 
 func TestTraceInputLimitsAlignedToMaxCaptureInputBytes(t *testing.T) {
+	const wantMin = int64(2 << 30)
+	if cudaprof.MaxCaptureInputBytes < wantMin {
+		t.Fatalf("MaxCaptureInputBytes = %d, want >= %d", cudaprof.MaxCaptureInputBytes, wantMin)
+	}
 	limits := defaultTraceInputLimits()
 	if limits.InputBytes != cudaprof.MaxCaptureInputBytes {
 		t.Errorf("defaultTraceInputLimits().InputBytes = %d, want %d", limits.InputBytes, cudaprof.MaxCaptureInputBytes)
