@@ -860,11 +860,25 @@ func mentions(n ast.Node, name string) bool {
 // inspected call into another form changes checked, not calls.
 type callCount struct{ calls, checked int }
 
+// ownershipSources includes the native AFMoE package extracted from this
+// command. Keep the existing call census and mutation controls on both.
+func ownershipSources(dir, pattern string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, pattern))
+	if err != nil || dir != "." {
+		return paths, err
+	}
+	afmoe, err := filepath.Glob(filepath.Join("../../internal/afmoe", pattern))
+	if err != nil {
+		return nil, err
+	}
+	return append(paths, afmoe...), nil
+}
+
 // scanDir runs check on every .go file in dir except those named in skip,
 // whatever their build constraints, and returns the count check reports
 // for each file, omitting files with no calls, and the problems it reports.
 func scanDir(dir string, check func(name, src string) (callCount, []string, error), skip ...string) (map[string]callCount, []string, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	paths, err := ownershipSources(dir, "*.go")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -911,7 +925,7 @@ func countDiffs(got, want map[string]callCount) []string {
 func packageWith(t *testing.T, name, src string) string {
 	t.Helper()
 	dir := t.TempDir()
-	paths, err := filepath.Glob("*.go")
+	paths, err := ownershipSources(".", "*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -920,7 +934,7 @@ func packageWith(t *testing.T, name, src string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, p), b, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(p)), b, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -938,6 +952,9 @@ func isExtra(problem string) bool { return strings.HasPrefix(problem, "extra.go:
 func rewriteScan(t *testing.T, check func(name, src string) (callCount, []string, error), file, from, to string, skip ...string) (map[string]callCount, []string) {
 	t.Helper()
 	b, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		b, err = os.ReadFile(filepath.Join("../../internal/afmoe", file))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1015,7 +1032,7 @@ var ownerCalls = map[string]callCount{
 // _test.go files.
 func testFuncs(t *testing.T) map[string]bool {
 	t.Helper()
-	paths, err := filepath.Glob("*_test.go")
+	paths, err := ownershipSources(".", "*_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
