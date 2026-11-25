@@ -21,11 +21,32 @@
 //     phase complete.
 //   - tcgen05.ld from a warp outside the 32-lane quadrant it addresses is an
 //     error (warp w may access lanes [32*(w%4), 32*(w%4)+32)).
-//   - Descriptor fields the emulation does not model (MN-major operands,
-//     swizzles other than none and 128B, M other than 128, sparse or
-//     sub-byte scale ids) are errors, not silently misread.
+//   - Descriptor fields the emulation does not model (MN-major A, MN-major B
+//     for block-scaled kinds, swizzles other than none and 128B, M other than
+//     128 (or 64 for kind::f16), sparse or sub-byte scale ids) are errors, not
+//     silently misread.
 //
 // Errors print and exit with status 3, as the rest of cudahostemu does.
+//
+// For .kind::f16, two additional FA4-emitted descriptor features are modeled
+// (matching frozen PL20 FA4 decode IDESC_QK=0x04100490u, IDESC_PV=0x04110490u;
+// both are unverified on sm_103a until Lane 6's hardware descriptor probe
+// confirms them byte-for-byte):
+//
+//   - M = 64 (cta_group::1, non-.ws, lane alignment 0): modeled per PTX ISA
+//     9.7.18.10.5 Layout F (4x1 half-utilized datapath), mapping logical row i
+//     (0..63) to TMEM lane (i/16)*32 + (i%16): rows 0..15 -> lanes 0..15
+//     (Warp 0), 16..31 -> 32..47 (Warp 1), 32..47 -> 64..79 (Warp 2), and
+//     48..63 -> 96..111 (Warp 3). Lanes 16..31, 48..63, 80..95 and 112..127
+//     are untouched (remain NaN on freshly allocated TMEM). In FA4 decode,
+//     Warp 0 reads TMEM lanes 0..31 via tcgen05.ld.32x32b.x32, where lanes
+//     0..15 hold logical rows 0..15 (covering PL20 GQA=8 and any GQA <= 16).
+//   - b_major = 1 (MN-major B under SWIZZLE_NONE and SWIZZLE_128B): N is the
+//     contiguous leading dimension (16B core matrices or 128B swizzled rows,
+//     stepped across tiles by LBO) and K is the outer strided dimension (8 K
+//     rows per SBO step). Matches FA4 PV where V[64 tokens (K), 64 hd (N)]
+//     BF16 is TMA-loaded with SWIZZLE_128B (sbo=1024) and stepped across
+//     16-token K steps via desc_v0 + ks*128 (+2048B per step).
 //
 // The block-scaled scale-factor placement is a model, not a measurement:
 // tcgen05.cp.32x128b.warpx4 copies 32 rows of 16 bytes into lanes r, r+32,
@@ -139,12 +160,13 @@ inline void eg_emu_umma_dealloc(uint32_t taddr, uint32_t ncols) {
     }
 }
 
-// An eg_umma_operand decodes a K-major shared-memory matrix descriptor.
+// An eg_umma_operand decodes a shared-memory matrix descriptor (K-major via
+// byte(), or MN-major via byte_mn_major()).
 struct eg_umma_operand {
     uint32_t start, lbo, sbo;
     bool swizzle128;
 
-    // byte returns byte b of the K extent of row r.
+    // byte returns byte b of the K extent of row r (K-major operand).
     unsigned char byte(int r, int b, const char* op) const {
         uint32_t off;
         if (swizzle128) {
@@ -156,9 +178,26 @@ struct eg_umma_operand {
         if (off >= eg_emu_cur_block->smem.size()) eg_umma_fail(op, "descriptor addresses shared byte " + std::to_string(off) + ", outside dynamic shared memory");
         return eg_emu_dynamic_smem()[off];
     }
+
+    // byte_mn_major returns byte sub (0 <= sub < elem_bytes) of element
+    // (n_row, k_elem) of an MN-major operand (b_major == 1), where N is the
+    // contiguous leading dimension (16B core matrices or 128B swizzled rows,
+    // stepped by LBO) and K is the outer strided dimension (8 K-rows per SBO).
+    unsigned char byte_mn_major(int n_row, int k_elem, int elem_bytes, int sub, const char* op) const {
+        const uint32_t mn_b = (uint32_t)n_row * (uint32_t)elem_bytes + (uint32_t)sub;
+        uint32_t off;
+        if (swizzle128) {
+            off = start + (uint32_t)(k_elem / 8) * sbo + (mn_b / 128u) * lbo + (uint32_t)(k_elem % 8) * 128u + (mn_b % 128u);
+            off ^= ((off >> 7) & 7u) << 4;
+        } else {
+            off = start + (uint32_t)(k_elem / 8) * sbo + (mn_b / 16u) * lbo + (uint32_t)(k_elem % 8) * 16u + (mn_b % 16u);
+        }
+        if (off >= eg_emu_cur_block->smem.size()) eg_umma_fail(op, "descriptor addresses shared byte " + std::to_string(off) + ", outside dynamic shared memory");
+        return eg_emu_dynamic_smem()[off];
+    }
 };
 
-inline eg_umma_operand eg_umma_decode_sdesc(uint64_t d, int kbytes, const char* op) {
+inline eg_umma_operand eg_umma_decode_sdesc(uint64_t d, int lead_bytes, const char* op, bool mn_major = false) {
     eg_umma_operand o;
     o.start = (uint32_t)(d & 0x3fffu) << 4;
     o.lbo = (uint32_t)((d >> 16) & 0x3fffu) << 4;
@@ -172,7 +211,14 @@ inline eg_umma_operand eg_umma_decode_sdesc(uint64_t d, int kbytes, const char* 
         break;
     case 2:
         o.swizzle128 = true;
-        if (o.start % 128 + (uint32_t)kbytes > 128) eg_umma_fail(op, "128B-swizzled K step crosses its 128-byte row");
+        if (!mn_major) {
+            if (o.start % 128 + (uint32_t)lead_bytes > 128) eg_umma_fail(op, "128B-swizzled K step crosses its 128-byte row");
+        } else if (lead_bytes <= 128) {
+            if (o.start % 128 + (uint32_t)lead_bytes > 128) eg_umma_fail(op, "128B-swizzled MN tile crosses its 128-byte row");
+        } else {
+            if (o.start % 128 != 0) eg_umma_fail(op, "128B-swizzled multi-tile MN operand must be 128-byte aligned");
+            if (o.lbo % 128 != 0) eg_umma_fail(op, "128B-swizzled multi-tile MN operand LBO must be 128-byte aligned");
+        }
         break;
     default:
         eg_umma_fail(op, "shared descriptor layout type " + std::to_string(layout) + " is not modeled");
@@ -225,9 +271,9 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
     const uint32_t a_major = (idesc >> 15) & 1u, b_major = (idesc >> 16) & 1u;
     const int n = (int)((idesc >> 17) & 63u) << 3, m = (int)((idesc >> 24) & 31u) << 4;
     if ((idesc & 7u) != 0) eg_umma_fail(op, "sparse MMA is not modeled");
-    if (a_major || b_major) eg_umma_fail(op, "MN-major operand is not modeled");
-    if (m != 128) eg_umma_fail(op, "M " + std::to_string(m) + " is not modeled (want 128)");
+    if (a_major) eg_umma_fail(op, "MN-major A operand is not modeled");
     if (kind == eg_umma_kind_f16) {
+        if (m != 64 && m != 128) eg_umma_fail(op, "M " + std::to_string(m) + " is not modeled (want 64 or 128)");
         if (c_format != 1) eg_umma_fail(op, "accumulator format " + std::to_string(c_format) + ", want F32 (1)");
         if (a_format > 1 || b_format != a_format) eg_umma_fail(op, "A/B formats must both be F16 (0) or BF16 (1)");
         if (n < 16 || n > 256 || n % 16 != 0) eg_umma_fail(op, "N " + std::to_string(n) + " invalid for M " + std::to_string(m));
@@ -252,7 +298,7 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
         if ((sfa >> 16) || (sfb >> 16)) eg_umma_fail(op, "scale-factor addresses must be lane 0");
     }
     const eg_umma_operand a = eg_umma_decode_sdesc(adesc, 32, op);
-    const eg_umma_operand b = eg_umma_decode_sdesc(bdesc, 32, op);
+    const eg_umma_operand b = eg_umma_decode_sdesc(bdesc, b_major ? n * 2 : 32, op, b_major != 0);
     const uint32_t dcol = d & 0xffffu;
     if ((d >> 16) != 0 || dcol + (uint32_t)n > eg_umma_cols) eg_umma_fail(op, "bad accumulator address");
 
@@ -270,7 +316,9 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
         }
         for (int r = 0; r < n; ++r) {
             for (int k = 0; k < 16; ++k) {
-                b16[(size_t)r * 16 + k] = (uint16_t)(b.byte(r, 2 * k, op) | (b.byte(r, 2 * k + 1, op) << 8));
+                b16[(size_t)r * 16 + k] = b_major
+                    ? (uint16_t)(b.byte_mn_major(r, k, 2, 0, op) | (b.byte_mn_major(r, k, 2, 1, op) << 8))
+                    : (uint16_t)(b.byte(r, 2 * k, op) | (b.byte(r, 2 * k + 1, op) << 8));
             }
         }
     } else if (kind == eg_umma_kind_mxf8f6f4) {
@@ -307,8 +355,12 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
         if (t->state[c] == eg_umma_free) eg_umma_fail(op, "accumulator column " + std::to_string(c) + " not allocated");
     }
     if (kind == eg_umma_kind_f16) {
+        // Layout D (M=128): logical row i -> TMEM lane i.
+        // Layout F (M=64, cta_group::1, non-.ws, lane align 0): logical row i
+        // -> TMEM lane (i/16)*32 + (i%16) (16 lanes per 32-lane warp region).
+        auto d_lane = [&](int i) -> int { return m == 64 ? (i / 16) * 32 + (i % 16) : i; };
         for (int i = 0; i < m; ++i) {
-            const int dl = i;
+            const int dl = d_lane(i);
             const uint16_t* a_row = &a16[(size_t)i * 16];
             for (int j = 0; j < n; ++j) {
                 const uint32_t c = dcol + (uint32_t)j;
