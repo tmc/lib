@@ -101,8 +101,8 @@ func fill(s []float64, v float64) {
 	}
 }
 
-// eval64 evaluates l in float64. The bf16 and e4m3 operators still round to
-// their formats.
+// eval64 evaluates l in float64. The bf16, e4m3, and e5m2 operators still round
+// to their formats.
 func (l lambda) eval64(args []float64) float64 {
 	if l.root == nil {
 		return args[0]
@@ -161,6 +161,8 @@ func (n *tileLambdaNode) eval64(args []float64) float64 {
 		return float64(BF16.Round(float32(a)))
 	case "e4m3":
 		return float64(E4M3.Round(float32(a)))
+	case "e5m2":
+		return float64(E5M2.Round(float32(a)))
 	}
 	panic("unreachable: lambda operator " + n.op)
 }

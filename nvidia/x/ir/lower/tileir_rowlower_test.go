@@ -487,20 +487,19 @@ func TestVerifyRowReductions(t *testing.T) {
 }
 
 func TestLowerRowRefuses(t *testing.T) {
-	bf16 := rmsNormKernel("bf16_out", 64, 1e-5)
-	bf16.Outputs[0].DType = BF16
-	round := rmsNormKernel("round", 64, 1e-5)
-	round.Values[1].Body = MustLambda("(bf16 $0)")
-	round.Values[1].Args = []string{"x"}
-	for _, k := range []RowKernel{bf16, round} {
+	e2m1 := rmsNormKernel("e2m1_out", 64, 1e-5)
+	e2m1.Outputs[0].DType = E2M1
+	trig := rmsNormKernel("trig", 64, 1e-5)
+	trig.Values[1].Body = MustLambda("(cos $0)")
+	trig.Values[1].Args = []string{"x"}
+	for _, k := range []RowKernel{e2m1, trig} {
 		if _, err := LowerTileIR(PlanKernel{Row: &k}); err == nil {
 			t.Errorf("%s: LowerTileIR succeeded", k.Name)
 		}
 	}
-	if _, err := LowerTileIR(PlanKernel{Row: &bf16}); !errors.Is(err, ErrTileIRUnsupported) {
-		t.Errorf("bf16 output: %v, want ErrTileIRUnsupported", err)
+	if _, err := LowerTileIR(PlanKernel{Row: &e2m1}); !errors.Is(err, ErrTileIRUnsupported) {
+		t.Errorf("e2m1 output: %v, want ErrTileIRUnsupported", err)
 	}
-
 }
 
 // TestRowModuleRoundTrips checks that each row module's text parses with

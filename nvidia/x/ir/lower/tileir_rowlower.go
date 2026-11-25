@@ -90,15 +90,46 @@ func ptrF32x(shape []int64) *tileir.TileType {
 	return tileir.NewTile(shape, tileir.NewPointer(tileir.Float32))
 }
 
+func ptrOf(elem tileir.Type) *tileir.TileType {
+	return tileir.NewTile(nil, tileir.NewPointer(elem))
+}
+
+func ptrOfx(elem tileir.Type, shape []int64) *tileir.TileType {
+	return tileir.NewTile(shape, tileir.NewPointer(elem))
+}
+
+func rowElemType(dt DType) tileir.Type {
+	if dt == 0 || dt == F32 {
+		return tileir.Float32
+	}
+	if ty, ok := dt.TileIRType(); ok {
+		return ty
+	}
+	return tileir.Float32
+}
+
+func constZeroOf(b *tilebuild.Builder, elem tileir.Type, shape []int64) string {
+	if elem.Kind() == tileir.KindFloat32 {
+		return b.ConstF32("pad", 0, shape)
+	}
+	return b.Const("pad", elem, 0, shape)
+}
+
 func (lw *rowLowering) lower() error {
 	k, b := lw.k, &lw.b
+	paramElem := make(map[string]tileir.Type)
 	for _, o := range k.Outputs {
-		lw.params = append(lw.params, tilebuild.Param("%"+o.Name, ptrF32))
+		elem := rowElemType(o.DType)
+		name := "%" + o.Name
+		lw.params = append(lw.params, tilebuild.Param(name, ptrOf(elem)))
+		paramElem[name] = elem
 	}
 	for _, in := range k.Inputs {
 		name := "%" + in.BufferName()
 		if !slices.ContainsFunc(lw.params, func(p *tileir.Param) bool { return p.Name == name }) {
-			lw.params = append(lw.params, tilebuild.Param(name, ptrF32))
+			elem := rowElemType(in.DType)
+			lw.params = append(lw.params, tilebuild.Param(name, ptrOf(elem)))
+			paramElem[name] = elem
 		}
 	}
 
@@ -109,20 +140,32 @@ func (lw *rowLowering) lower() error {
 	rowBase := b.BinaryI("muli", row1, b.ConstI64("d", int64(k.D), shape1), i64x1)
 	base1 := make(map[string]string)
 	for _, p := range lw.params {
-		base1[p.Name] = b.Reshape(p.Name, ptrF32x(shape1))
+		base1[p.Name] = b.Reshape(p.Name, ptrOfx(paramElem[p.Name], shape1))
 	}
 
 	if int64(k.D) > lw.w {
-		return lw.lowerLooped(row1, rowBase, base1)
+		return lw.lowerLooped(row1, rowBase, base1, paramElem)
 	}
 
 	wide := []int64{lw.w}
 	i64w := tileir.NewTile(wide, tileir.Int64)
+	f32w := tileir.NewTile(wide, tileir.Float32)
 	ptr := func(param, idx string) string {
-		base := b.Broadcast(base1[param], ptrF32x(wide))
+		elem := paramElem[param]
+		base := b.Broadcast(base1[param], ptrOfx(elem, wide))
 		p := b.Name("ptr")
-		b.Emit([]string{p}, "offset", []string{base, idx}, "", ptrF32x(wide))
+		b.Emit([]string{p}, "offset", []string{base, idx}, "", ptrOfx(elem, wide))
 		return p
+	}
+	pads := make(map[tileir.TypeKind]string)
+	for _, in := range k.Inputs {
+		elem := paramElem["%"+in.BufferName()]
+		if _, ok := pads[elem.Kind()]; !ok {
+			pads[elem.Kind()] = constZeroOf(b, elem, wide)
+		}
+	}
+	padFor := func(elem tileir.Type) string {
+		return pads[elem.Kind()]
 	}
 	t := &rowTile{start: 0, env: make(map[string]string)}
 	lanes := b.Name("col")
@@ -130,21 +173,25 @@ func (lw *rowLowering) lower() error {
 	t.valid = b.Name("valid")
 	b.Emit([]string{t.valid}, "cmpi", []string{lanes, b.ConstI64("d", int64(k.D), wide)}, "{comparison_predicate = less_than, signedness = unsigned}", tileir.NewTile(wide, tileir.Int1))
 	t.rowCols = b.BinaryI("addi", b.Broadcast(rowBase, i64w), lanes, i64w)
-	pad := b.ConstF32("pad", 0, wide)
 	for _, in := range k.Inputs {
+		pname := "%" + in.BufferName()
+		elem := paramElem[pname]
 		var val string
 		switch in.Kind {
 		case RowData:
-			val, lw.tok = b.LoadMasked(ptr("%"+in.BufferName(), lw.masked(t, t.rowCols, in.Offset)), t.valid, pad, lw.tok, wide)
+			val, lw.tok = b.LoadMaskedOf(elem, ptr(pname, lw.masked(t, t.rowCols, in.Offset)), t.valid, padFor(elem), lw.tok, wide)
 		case ColVector:
-			val, lw.tok = b.LoadMasked(ptr("%"+in.BufferName(), lw.masked(t, lanes, in.Offset)), t.valid, pad, lw.tok, wide)
+			val, lw.tok = b.LoadMaskedOf(elem, ptr(pname, lw.masked(t, lanes, in.Offset)), t.valid, padFor(elem), lw.tok, wide)
 		case RowScalar:
 			idx := b.BinaryI("addi", b.Broadcast(row1, i64w), b.ConstI64("off", int64(in.Offset), wide), i64w)
-			val, lw.tok = b.Load(ptr("%"+in.BufferName(), idx), lw.tok, wide)
+			val, lw.tok = b.LoadOf(elem, ptr(pname, idx), lw.tok, wide)
 		case Scalar:
-			val, lw.tok = b.Load(ptr("%"+in.BufferName(), b.ConstI64("off", int64(in.Offset), wide)), lw.tok, wide)
+			val, lw.tok = b.LoadOf(elem, ptr(pname, b.ConstI64("off", int64(in.Offset), wide)), lw.tok, wide)
 		default:
 			return unsupported(k.Name, "RowTensor.Kind", "input %s has kind %d", in.Name, in.Kind)
+		}
+		if elem.Kind() != tileir.KindFloat32 {
+			val = b.FToF(val, f32w)
 		}
 		t.env[in.Name] = val
 	}
@@ -157,7 +204,7 @@ func (lw *rowLowering) lower() error {
 				return fmt.Errorf("tileValue %s: %w", v.Name, err)
 			}
 			red1 := b.Reshape(red, f32x1)
-			t.env[v.Name] = b.Broadcast(red1, tileir.NewTile(wide, tileir.Float32))
+			t.env[v.Name] = b.Broadcast(red1, f32w)
 			continue
 		}
 		val, err := lw.tileValue(t, v)
@@ -171,7 +218,12 @@ func (lw *rowLowering) lower() error {
 		if !ok {
 			return fmt.Errorf("unbound output tileValue %q", o.Value)
 		}
-		lw.tok = b.StoreMasked(ptr("%"+o.Name, lw.masked(t, t.rowCols, o.Offset)), val, t.valid, lw.tok)
+		pname := "%" + o.Name
+		elem := paramElem[pname]
+		if elem.Kind() != tileir.KindFloat32 {
+			val = b.FToF(val, tileir.NewTile(wide, elem))
+		}
+		lw.tok = b.StoreMasked(ptr(pname, lw.masked(t, t.rowCols, o.Offset)), val, t.valid, lw.tok)
 	}
 	b.Return()
 	return nil
@@ -180,7 +232,7 @@ func (lw *rowLowering) lower() error {
 // lowerLooped lowers a row wider than lw.w using cuda_tile.for loops over
 // 0, W, 2W, ... < D, carrying scalar reduction accumulators and the memory
 // token across iterations.
-func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string) error {
+func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string, paramElem map[string]tileir.Type) error {
 	k, b := lw.k, &lw.b
 	// Validate input kinds, value bindings, and output bindings upfront.
 	known := make(map[string]bool, len(k.Inputs)+len(k.Values))
@@ -220,13 +272,23 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 	step := b.ConstI64("step", lw.w, nil)
 	dWide := b.ConstI64("d", int64(k.D), wide)
 	rowBaseWide := b.Broadcast(rowBase, i64w)
-	pad := b.ConstF32("pad", 0, wide)
+	pads := make(map[tileir.TypeKind]string)
+	for _, in := range k.Inputs {
+		elem := paramElem["%"+in.BufferName()]
+		if _, ok := pads[elem.Kind()]; !ok {
+			pads[elem.Kind()] = constZeroOf(b, elem, wide)
+		}
+	}
+	padFor := func(elem tileir.Type) string {
+		return pads[elem.Kind()]
+	}
 	iotaW := b.Iota(lw.w)
 
 	ptr := func(param, idx string) string {
-		base := b.Broadcast(base1[param], ptrF32x(wide))
+		elem := paramElem[param]
+		base := b.Broadcast(base1[param], ptrOfx(elem, wide))
 		p := b.Name("ptr")
-		b.Emit([]string{p}, "offset", []string{base, idx}, "", ptrF32x(wide))
+		b.Emit([]string{p}, "offset", []string{base, idx}, "", ptrOfx(elem, wide))
 		return p
 	}
 
@@ -268,17 +330,22 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 			if !need[in.Name] {
 				continue
 			}
+			pname := "%" + in.BufferName()
+			elem := paramElem[pname]
 			var val string
 			switch in.Kind {
 			case RowData:
-				val, tok = b.LoadMasked(ptr("%"+in.BufferName(), lw.masked(t, t.rowCols, in.Offset)), t.valid, pad, tok, wide)
+				val, tok = b.LoadMaskedOf(elem, ptr(pname, lw.masked(t, t.rowCols, in.Offset)), t.valid, padFor(elem), tok, wide)
 			case ColVector:
-				val, tok = b.LoadMasked(ptr("%"+in.BufferName(), lw.masked(t, lanes, in.Offset)), t.valid, pad, tok, wide)
+				val, tok = b.LoadMaskedOf(elem, ptr(pname, lw.masked(t, lanes, in.Offset)), t.valid, padFor(elem), tok, wide)
 			case RowScalar:
 				idx := b.BinaryI("addi", b.Broadcast(row1, i64w), b.ConstI64("off", int64(in.Offset), wide), i64w)
-				val, tok = b.Load(ptr("%"+in.BufferName(), idx), tok, wide)
+				val, tok = b.LoadOf(elem, ptr(pname, idx), tok, wide)
 			case Scalar:
-				val, tok = b.Load(ptr("%"+in.BufferName(), b.ConstI64("off", int64(in.Offset), wide)), tok, wide)
+				val, tok = b.LoadOf(elem, ptr(pname, b.ConstI64("off", int64(in.Offset), wide)), tok, wide)
+			}
+			if elem.Kind() != tileir.KindFloat32 {
+				val = b.FToF(val, f32w)
 			}
 			t.env[in.Name] = val
 		}
@@ -352,7 +419,12 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 		}
 		for _, o := range k.Outputs {
 			val := t.env[o.Value]
-			nextTok = b.StoreMasked(ptr("%"+o.Name, lw.masked(t, t.rowCols, o.Offset)), val, t.valid, nextTok)
+			pname := "%" + o.Name
+			elem := paramElem[pname]
+			if elem.Kind() != tileir.KindFloat32 {
+				val = b.FToF(val, tileir.NewTile(wide, elem))
+			}
+			nextTok = b.StoreMasked(ptr(pname, lw.masked(t, t.rowCols, o.Offset)), val, t.valid, nextTok)
 		}
 		b.Continue(nextTok)
 	})

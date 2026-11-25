@@ -71,7 +71,7 @@ func TestLowerRefuses(t *testing.T) {
 			k.SlotIDs = "ids"
 			k.Inputs = append(k.Inputs, RowTensor{Name: "ids", DType: I32, Kind: RowScalar})
 		}), "RowKernel.Slots"},
-		{"bf16 output", row(func(k *RowKernel) { k.Outputs[0].DType = BF16 }), "RowTensor.DType"},
+		{"e2m1 output", row(func(k *RowKernel) { k.Outputs[0].DType = E2M1 }), "RowTensor.DType"},
 		{"group", row(func(k *RowKernel) { k.Inputs[0].Group = 2 }), "RowTensor.Group"},
 		{"row stride", row(func(k *RowKernel) { k.Inputs[0].RowStride = 512 }), "RowTensor.RowStride"},
 		{"padded", row(func(k *RowKernel) { k.Inputs[0].Padded = 100 }), "RowTensor.Padded"},

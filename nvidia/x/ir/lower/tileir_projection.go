@@ -62,10 +62,29 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 		}
 	}
 
+	inDT := s.DType
+	if inDT == egraph.DTypeUnknown {
+		inDT = egraph.DTypeF32
+	}
+	outDT := s.OutputDType
+	if outDT == egraph.DTypeUnknown {
+		outDT = inDT
+	}
+	inElem, err := projElemType(inDT)
+	if err != nil {
+		return nil, unsupported(e.Op, "TileNormalizedProjection.DType", "%v", err)
+	}
+	outElem, err := projElemType(outDT)
+	if err != nil {
+		return nil, unsupported(e.Op, "TileNormalizedProjection.OutputDType", "%v", err)
+	}
+
 	var b tilebuild.Builder
 	shape16 := []int64{16}
-	ptr := tileir.NewTile(nil, tileir.NewPointer(tileir.Float32))
-	vptr := tileir.NewTile(shape16, tileir.NewPointer(tileir.Float32))
+	ptrIn := tileir.NewTile(nil, tileir.NewPointer(inElem))
+	vptrIn := tileir.NewTile(shape16, tileir.NewPointer(inElem))
+	ptrOut := tileir.NewTile(nil, tileir.NewPointer(outElem))
+	vptrOut := tileir.NewTile(shape16, tileir.NewPointer(outElem))
 	f32x16 := tileir.NewTile(shape16, tileir.Float32)
 	i64x16 := tileir.NewTile(shape16, tileir.Int64)
 	mask16 := tileir.NewTile(shape16, tileir.Int1)
@@ -76,7 +95,11 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	names = append(names, "Out")
 	var params []*tileir.Param
 	for _, n := range names {
-		params = append(params, tilebuild.Param("%"+n, ptr))
+		p := ptrIn
+		if n == "Out" {
+			p = ptrOut
+		}
+		params = append(params, tilebuild.Param("%"+n, p))
 	}
 	params = append(params, tilebuild.Param("%eps", scalarF))
 	if s.RuntimeK {
@@ -85,8 +108,12 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 
 	bases := make(map[string]string, len(names))
 	for _, n := range names {
-		one := b.Reshape("%"+n, tileir.NewTile(shape1, ptr.ElementType))
-		bases[n] = b.Broadcast(one, vptr)
+		elem, vp := inElem, vptrIn
+		if n == "Out" {
+			elem, vp = outElem, vptrOut
+		}
+		one := b.Reshape("%"+n, tileir.NewTile(shape1, tileir.NewPointer(elem)))
+		bases[n] = b.Broadcast(one, vp)
 	}
 	tok := b.MakeToken()
 	bx, by, _ := b.BlockID()
@@ -103,12 +130,27 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	validRow := b.CmpI("less_than", row, b.ConstI64("m", int64(s.M), shape16), false, shape16)
 	valid := b.BitI("andi", validCol, validRow, mask16)
 	zero := b.ConstF32("zero", 0, shape16)
+	padIn := zero
+	if inElem.Kind() != tileir.KindFloat32 {
+		padIn = constZeroOf(&b, inElem, shape16)
+	}
 
 	address := func(base, offset string) string {
 		safe := b.Select(valid, offset, zeroIdx, i64x16)
 		p := b.Name("ptr")
-		b.Emit([]string{p}, "offset", []string{bases[base], safe}, "", vptr)
+		vp := vptrIn
+		if base == "Out" {
+			vp = vptrOut
+		}
+		b.Emit([]string{p}, "offset", []string{bases[base], safe}, "", vp)
 		return p
+	}
+	loadF32 := func(base, offset, t string) (string, string) {
+		v, t := b.LoadMaskedOf(inElem, address(base, offset), valid, padIn, t, shape16)
+		if inElem.Kind() != tileir.KindFloat32 {
+			v = b.FToF(v, f32x16)
+		}
+		return v, t
 	}
 
 	kScalar := "%K"
@@ -124,7 +166,7 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	out1 := b.ForRange(lo, kScalar, step1, scalarI, false, []string{zero, tok}, []tileir.Type{f32x16, tileir.Token}, func(kv string, carried []string) {
 		sq, t := carried[0], carried[1]
 		kTile := vec(kv, i64x16)
-		xVal, t := b.LoadMasked(address("X", b.BinaryI("addi", rowBase, kTile, i64x16)), valid, zero, t, shape16)
+		xVal, t := loadF32("X", b.BinaryI("addi", rowBase, kTile, i64x16), t)
 		sq = b.BinaryF("addf", sq, b.BinaryF("mulf", xVal, xVal, f32x16), f32x16)
 		b.Continue(sq, t)
 	})
@@ -152,13 +194,13 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	out2 := b.ForRange(lo, kScalar, step1, scalarI, false, initVals, initTypes, func(kv string, carried []string) {
 		t := carried[len(weights)]
 		kTile := vec(kv, i64x16)
-		xVal, t := b.LoadMasked(address("X", b.BinaryI("addi", rowBase, kTile, i64x16)), valid, zero, t, shape16)
-		wnVal, t := b.LoadMasked(address("W_norm", kTile), valid, zero, t, shape16)
+		xVal, t := loadF32("X", b.BinaryI("addi", rowBase, kTile, i64x16), t)
+		wnVal, t := loadF32("W_norm", kTile, t)
 		h := b.BinaryF("mulf", b.BinaryF("mulf", xVal, inv, f32x16), wnVal, f32x16)
 		wOff := b.BinaryI("addi", b.BinaryI("muli", kTile, nVec, i64x16), col, i64x16)
 		next := make([]string, len(weights)+1)
 		for j, w := range weights {
-			wVal, t2 := b.LoadMasked(address(w, wOff), valid, zero, t, shape16)
+			wVal, t2 := loadF32(w, wOff, t)
 			t = t2
 			next[j] = b.BinaryF("addf", carried[j], b.BinaryF("mulf", h, wVal, f32x16), f32x16)
 		}
@@ -170,6 +212,9 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	out := out2[0]
 	if len(weights) == 3 {
 		out = b.BinaryF("addf", out2[0], b.BinaryF("addf", out2[1], out2[2], f32x16), f32x16)
+	}
+	if outElem.Kind() != tileir.KindFloat32 {
+		out = b.FToF(out, tileir.NewTile(shape16, outElem))
 	}
 	outOff := b.BinaryI("addi", b.BinaryI("muli", row, nVec, i64x16), col, i64x16)
 	b.StoreMasked(address("Out", outOff), out, valid, tok)
@@ -189,4 +234,19 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 		return nil, fmt.Errorf("tileirlower: %s: %w", e.Op, err)
 	}
 	return mod, nil
+}
+
+func projElemType(dt egraph.DType) (tileir.Type, error) {
+	switch dt {
+	case egraph.DTypeF32:
+		return tileir.Float32, nil
+	case egraph.DTypeBF16:
+		return tileir.BFloat16, nil
+	case egraph.DTypeE4M3:
+		return tileir.Float8E4M3, nil
+	case egraph.DTypeE5M2:
+		return tileir.Float8E5M2, nil
+	default:
+		return nil, fmt.Errorf("unsupported normalized projection dtype %v", dt)
+	}
 }

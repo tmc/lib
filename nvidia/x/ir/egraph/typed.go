@@ -30,6 +30,7 @@ var (
 	// ErrUnalignedVectorAccess is returned when a vector load/store violates alignment preconditions.
 	ErrUnalignedVectorAccess       = errors.New("egraph: unaligned vector memory access in rewrite")
 	ErrIncompatibleNumericalPolicy = errors.New("egraph: incompatible numerical policies in rewrite")
+	ErrIncompatibleScaleSpec       = errors.New("egraph: incompatible scale spec in rewrite")
 	ErrMissingTypedMetadata        = errors.New("egraph: mandatory rewrite requires typed metadata")
 	ErrInvalidRewriteProof         = errors.New("egraph: rewrite proof precondition not met")
 )
@@ -116,7 +117,11 @@ func NewLegalAdapter(g *EGraph) *LegalAdapter {
 		a.metadataErr = fmt.Errorf("egraph: nil graph")
 		return a
 	}
-	_, a.metadataErr = g.Facts().Register(typedMetadataSchema())
+	if _, err := g.Facts().Register(typedMetadataSchema()); err != nil {
+		a.metadataErr = err
+		return a
+	}
+	_, a.metadataErr = g.Facts().Register(scaleSpecSchema())
 	return a
 }
 
@@ -130,6 +135,137 @@ func typedMetadataSchema() egraphcore.Schema {
 			{Kind: egraphcore.BoolValue}, {Kind: egraphcore.StringValue},
 		},
 	}
+}
+
+func scaleSpecSchema() egraphcore.Schema {
+	return egraphcore.Schema{
+		Name: "nvidia.scale_spec",
+		Columns: []egraphcore.Column{
+			{Kind: egraphcore.ClassValue},
+			{Kind: egraphcore.Int64Value}, // DataDType
+			{Kind: egraphcore.Int64Value}, // ScaleDType
+			{Kind: egraphcore.Int64Value}, // BlockSize
+			{Kind: egraphcore.Int64Value}, // Storage
+			{Kind: egraphcore.Int64Value}, // Vec
+			{Kind: egraphcore.BoolValue},  // HasGlobalScale
+			{Kind: egraphcore.Int64Value}, // AccumDType
+		},
+	}
+}
+
+func (a *LegalAdapter) scaleSpecRelation() (*egraphcore.Relation[Id], error) {
+	if a == nil || a.g == nil {
+		return nil, fmt.Errorf("egraph: nil legal adapter")
+	}
+	if a.metadataErr != nil {
+		return nil, a.metadataErr
+	}
+	relation := a.g.Facts().Get("nvidia.scale_spec")
+	if relation == nil {
+		return nil, fmt.Errorf("egraph: scale spec relation is not registered")
+	}
+	return relation, nil
+}
+
+// SetScaleSpec records a validated ScaleSpec for an e-class.
+func (a *LegalAdapter) SetScaleSpec(id Id, spec ScaleSpec) error {
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	if _, err := a.scaleSpecRelation(); err != nil {
+		return err
+	}
+	root := a.g.Find(id)
+	staged := a.g.Facts().Clone()
+	relation := staged.Get("nvidia.scale_spec")
+	rows, complete, err := relation.Query([]egraphcore.Filter[Id]{{Column: 0, Value: egraphcore.Class(root)}}, a.g.Find, nil)
+	if err != nil {
+		return fmt.Errorf("egraph: query scale spec for update: %w", err)
+	}
+	if !complete {
+		return fmt.Errorf("egraph: scale spec update query was incomplete")
+	}
+	for _, row := range rows {
+		if _, err := relation.Delete(row, a.g.Find); err != nil {
+			return fmt.Errorf("egraph: delete scale spec: %w", err)
+		}
+	}
+	if _, err := relation.Add(scaleSpecValues(root, spec), a.g.Find); err != nil {
+		return fmt.Errorf("egraph: add scale spec: %w", err)
+	}
+	if err := a.g.Facts().ReplaceFrom(staged, nil); err != nil {
+		return fmt.Errorf("egraph: commit scale spec: %w", err)
+	}
+	return nil
+}
+
+// GetScaleSpec retrieves the ScaleSpec for an e-class.
+func (a *LegalAdapter) GetScaleSpec(id Id) (ScaleSpec, bool) {
+	spec, ok, _ := a.getScaleSpec(id)
+	return spec, ok
+}
+
+// GetScaleSpecChecked retrieves the ScaleSpec for an e-class and reports query
+// or decoding errors separately from absent facts.
+func (a *LegalAdapter) GetScaleSpecChecked(id Id) (ScaleSpec, bool, error) {
+	return a.getScaleSpec(id)
+}
+
+func (a *LegalAdapter) getScaleSpec(id Id) (ScaleSpec, bool, error) {
+	relation, err := a.scaleSpecRelation()
+	if err != nil {
+		return ScaleSpec{}, false, err
+	}
+	rows, complete, err := relation.Query([]egraphcore.Filter[Id]{{Column: 0, Value: egraphcore.Class(a.g.Find(id))}}, a.g.Find, nil)
+	if err != nil {
+		return ScaleSpec{}, false, fmt.Errorf("egraph: query scale spec: %w", err)
+	}
+	if !complete {
+		return ScaleSpec{}, false, fmt.Errorf("egraph: scale spec query was incomplete")
+	}
+	if len(rows) == 0 {
+		return ScaleSpec{}, false, nil
+	}
+	if len(rows) != 1 {
+		return ScaleSpec{}, false, fmt.Errorf("egraph: multiple scale spec facts for class %d", a.g.Find(id))
+	}
+	spec, err := decodeScaleSpec(rows[0])
+	if err != nil {
+		return ScaleSpec{}, false, fmt.Errorf("egraph: decode scale spec: %w", err)
+	}
+	return spec, true, nil
+}
+
+func scaleSpecValues(id Id, spec ScaleSpec) []egraphcore.Value[Id] {
+	return []egraphcore.Value[Id]{
+		egraphcore.Class[Id](id),
+		egraphcore.Int64[Id](int64(spec.DataDType)),
+		egraphcore.Int64[Id](int64(spec.ScaleDType)),
+		egraphcore.Int64[Id](int64(spec.BlockSize)),
+		egraphcore.Int64[Id](int64(spec.Storage)),
+		egraphcore.Int64[Id](int64(spec.Vec)),
+		egraphcore.Bool[Id](spec.HasGlobalScale),
+		egraphcore.Int64[Id](int64(spec.AccumDType)),
+	}
+}
+
+func decodeScaleSpec(row []egraphcore.Value[Id]) (ScaleSpec, error) {
+	if len(row) != 8 {
+		return ScaleSpec{}, fmt.Errorf("egraph: invalid scale spec row")
+	}
+	spec := ScaleSpec{
+		DataDType:      DType(row[1].Int64),
+		ScaleDType:     DType(row[2].Int64),
+		BlockSize:      int(row[3].Int64),
+		Storage:        ScaleStorage(row[4].Int64),
+		Vec:            ScaleVec(row[5].Int64),
+		HasGlobalScale: row[6].Bool,
+		AccumDType:     DType(row[7].Int64),
+	}
+	if err := spec.Validate(); err != nil {
+		return ScaleSpec{}, err
+	}
+	return spec, nil
 }
 
 func (a *LegalAdapter) metadataRelation() (*egraphcore.Relation[Id], error) {
@@ -250,6 +386,18 @@ func (a *LegalAdapter) LegalUnion(id1, id2 Id) (Id, bool, error) {
 		return root1, false, err
 	}
 
+	spec1, hasSpec1, err := a.getScaleSpec(root1)
+	if err != nil {
+		return root1, false, err
+	}
+	spec2, hasSpec2, err := a.getScaleSpec(root2)
+	if err != nil {
+		return root1, false, err
+	}
+	if hasSpec1 != hasSpec2 || (hasSpec1 && spec1 != spec2) {
+		return root1, false, fmt.Errorf("%w: %+v vs %+v", ErrIncompatibleScaleSpec, spec1, spec2)
+	}
+
 	trial := a.g.Clone()
 	newRoot, merged, err := trial.UnionChecked(root1, root2)
 	if err != nil {
@@ -267,6 +415,16 @@ func (a *LegalAdapter) LegalUnion(id1, id2 Id) (Id, bool, error) {
 		if ok1 || ok2 {
 			if err := trialAdapter.SetMetadata(newRoot, mergedMetadata); err != nil {
 				return newRoot, merged, err
+			}
+		}
+		if srel, err := trialAdapter.scaleSpecRelation(); err == nil {
+			if err := srel.Recanonicalize(trial.Find); err != nil {
+				return newRoot, merged, fmt.Errorf("egraph: recanonicalize scale spec: %w", err)
+			}
+			if hasSpec1 {
+				if err := trialAdapter.SetScaleSpec(newRoot, spec1); err != nil {
+					return newRoot, merged, err
+				}
 			}
 		}
 	}

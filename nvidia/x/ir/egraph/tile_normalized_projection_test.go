@@ -42,6 +42,12 @@ func TestNormalizedProjectionAdmission(t *testing.T) {
 			e.Data = egraph.TileNormalizedProjection{M: 1 << 20, N: 2, K: 1}
 		}},
 		{"dtype", func(_ *egraph.Expr, o *egraph.CodegenOptions) { o.Precision = "f16" }},
+		{"non-f32 spec DType", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
+			e.Data = egraph.TileNormalizedProjection{M: 2, N: 17, K: 65, DType: egraph.DTypeBF16}
+		}},
+		{"non-f32 spec OutputDType", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
+			e.Data = egraph.TileNormalizedProjection{M: 2, N: 17, K: 65, OutputDType: egraph.DTypeE4M3}
+		}},
 		{"missing operand", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Children = e.Children[:3] }},
 		{"composite operand", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
 			e.Children[0].Children = []*egraph.Expr{{Op: "nested"}}

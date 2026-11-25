@@ -170,6 +170,7 @@ func New() *EGraph {
 		facts: egraphcore.NewFactStore[Id](),
 	}
 	_, _ = g.facts.Register(typedMetadataSchema())
+	_, _ = g.facts.Register(scaleSpecSchema())
 	return g
 }
 

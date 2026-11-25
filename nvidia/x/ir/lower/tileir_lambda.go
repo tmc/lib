@@ -25,7 +25,7 @@ type tileLambdaNode struct {
 var tileLambdaArity = map[string]int{
 	"add": 2, "sub": 2, "mul": 2, "div": 2, "max": 2, "min": 2,
 	"neg": 1, "abs": 1, "exp": 1, "log": 1, "sqrt": 1, "rsqrt": 1, "recip": 1,
-	"sigmoid": 1, "silu": 1, "cos": 1, "sin": 1, "bf16": 1, "e4m3": 1,
+	"sigmoid": 1, "silu": 1, "cos": 1, "sin": 1, "bf16": 1, "e4m3": 1, "e5m2": 1,
 }
 
 // parseTileLambda parses the source of a lambda, normally from
@@ -154,6 +154,12 @@ func emitLambda(b *tilebuild.Builder, l lambda, args []string, shape []int64) (s
 			return b.Sigmoid(kids[0], shape), nil
 		case "silu":
 			return b.SiLU(kids[0], shape), nil
+		case "bf16":
+			return b.FToF(b.FToF(kids[0], tileir.NewTile(shape, tileir.BFloat16)), ty), nil
+		case "e4m3":
+			return b.FToF(b.FToF(kids[0], tileir.NewTile(shape, tileir.Float8E4M3)), ty), nil
+		case "e5m2":
+			return b.FToF(b.FToF(kids[0], tileir.NewTile(shape, tileir.Float8E5M2)), ty), nil
 		default:
 			return "", fmt.Errorf("tileirlower: unsupported lambda op %q in TileIR lowering", n.op)
 		}

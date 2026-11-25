@@ -37,6 +37,15 @@ type TileNormalizedProjection struct {
 	// RuntimeK passes K as a runtime int64 kernel parameter instead of
 	// specializing K into the loop bounds. When RuntimeK is true, K may be 0.
 	RuntimeK bool
+
+	// DType optionally selects the storage element type of X, W_norm, and
+	// projection weights (0 or DTypeF32 means float32; DTypeBF16, DTypeE4M3,
+	// and DTypeE5M2 promote to FP32 for RMSNorm and projection accumulation).
+	DType DType
+
+	// OutputDType optionally selects the storage element type of Out
+	// (0 means DType, or float32 when DType is 0).
+	OutputDType DType
 }
 
 // Grid returns the exact launch grid or an error for an unsupported shape.
@@ -138,6 +147,12 @@ func normalizedProjectionSource(node *Expr, opts CodegenOptions) (string, error)
 	case "", "float", "float32", "f32":
 	default:
 		return "", fmt.Errorf("egraph: normalized projection supports only contiguous float32 buffers, got %q", opts.Precision)
+	}
+	if s.DType != DTypeUnknown && s.DType != DTypeF32 {
+		return "", fmt.Errorf("egraph: normalized projection C++ codegen supports only float32 DType, got %s", s.DType)
+	}
+	if s.OutputDType != DTypeUnknown && s.OutputDType != DTypeF32 {
+		return "", fmt.Errorf("egraph: normalized projection C++ codegen supports only float32 OutputDType, got %s", s.OutputDType)
 	}
 	weights := []string{"W_proj"}
 	if strings.HasSuffix(node.Op, "qkv") {

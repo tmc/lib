@@ -120,10 +120,19 @@ func checkRow(k RowKernel) error {
 	case k.Slots > 0:
 		return unsupported(k.Name, "RowKernel.Slots", "slot accumulation")
 	}
+	buffers := make(map[string]DType)
 	for _, t := range append(slices.Clone(k.Inputs), k.Outputs...) {
+		dt := t.DType
+		if dt == 0 {
+			dt = F32
+		}
+		if prev, ok := buffers[t.BufferName()]; ok && prev != dt {
+			return unsupported(k.Name, "RowTensor.DType", "buffer %s used with conflicting dtypes %v and %v", t.BufferName(), prev, dt)
+		}
+		buffers[t.BufferName()] = dt
 		switch {
-		case t.DType != 0 && t.DType != F32:
-			return unsupported(k.Name, "RowTensor.DType", "%s has dtype %v; only F32 lowers", t.Name, t.DType)
+		case dt != F32 && dt != BF16 && dt != E4M3 && dt != E5M2:
+			return unsupported(k.Name, "RowTensor.DType", "%s has dtype %v; only F32, BF16, E4M3 and E5M2 lower", t.Name, t.DType)
 		case t.Group > 1:
 			return unsupported(k.Name, "RowTensor.Group", "%s groups rows by %d", t.Name, t.Group)
 		case t.RowStride != 0 && t.RowStride != k.D:

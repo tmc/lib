@@ -60,6 +60,9 @@ func TestDTypeString(t *testing.T) {
 		{I32, "i32", 32},
 		{I64, "i64", 64},
 		{F16, "f16", 16},
+		{E5M2, "e5m2", 8},
+		{UE8M0, "ue8m0", 8},
+		{UE4M3, "ue4m3", 8},
 	}
 	if len(tests) != len(dtypeNames)-1 {
 		t.Fatalf("table covers %d DTypes, dtypeNames has %d", len(tests), len(dtypeNames)-1)

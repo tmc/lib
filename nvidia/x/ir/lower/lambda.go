@@ -16,7 +16,7 @@ import (
 //	add sub mul div max min        binary
 //	neg abs exp log sqrt rsqrt     unary
 //	recip sigmoid silu cos sin
-//	bf16 e4m3                      round to that storage type and back
+//	bf16 e4m3 e5m2                 round to that storage type and back
 //
 // Arithmetic is IEEE FP32 in the order written; exp, log, sigmoid, silu, cos
 // and sin may differ from CUDA's expf and friends by a few ulp.
@@ -36,7 +36,7 @@ type lambdaNode struct {
 var lambdaArity = map[string]int{
 	"add": 2, "sub": 2, "mul": 2, "div": 2, "max": 2, "min": 2,
 	"neg": 1, "abs": 1, "exp": 1, "log": 1, "sqrt": 1, "rsqrt": 1, "recip": 1,
-	"sigmoid": 1, "silu": 1, "cos": 1, "sin": 1, "bf16": 1, "e4m3": 1,
+	"sigmoid": 1, "silu": 1, "cos": 1, "sin": 1, "bf16": 1, "e4m3": 1, "e5m2": 1,
 }
 
 // Identity is the lambda $0.
@@ -183,6 +183,8 @@ func (n *lambdaNode) eval(args []float32) float32 {
 		return BF16.Round(a)
 	case "e4m3":
 		return E4M3.Round(a)
+	case "e5m2":
+		return E5M2.Round(a)
 	}
 	panic("unreachable: lambda operator " + n.op)
 }
@@ -192,56 +194,62 @@ func (l Lambda) CUDA(args ...string) (string, error) {
 	if len(args) < l.arity {
 		return "", fmt.Errorf("lambda %s needs %d operands, have %d", l, l.arity, len(args))
 	}
-	return l.root.cuda(args), nil
+	return l.root.cuda(args)
 }
 
-func (n *lambdaNode) cuda(args []string) string {
+func (n *lambdaNode) cuda(args []string) (string, error) {
 	switch n.op {
 	case "$":
-		return "(" + args[n.arg] + ")"
+		return "(" + args[n.arg] + ")", nil
 	case "#":
-		return floatLiteral(n.value)
+		return floatLiteral(n.value), nil
 	}
 	k := make([]string, len(n.kids))
 	for i, kid := range n.kids {
-		k[i] = kid.cuda(args)
+		s, err := kid.cuda(args)
+		if err != nil {
+			return "", err
+		}
+		k[i] = s
 	}
 	switch n.op {
 	case "add", "sub", "mul", "div":
 		sym := map[string]string{"add": "+", "sub": "-", "mul": "*", "div": "/"}[n.op]
-		return "(" + k[0] + " " + sym + " " + k[1] + ")"
+		return "(" + k[0] + " " + sym + " " + k[1] + ")", nil
 	case "max":
-		return "fmaxf(" + k[0] + ", " + k[1] + ")"
+		return "fmaxf(" + k[0] + ", " + k[1] + ")", nil
 	case "min":
-		return "fminf(" + k[0] + ", " + k[1] + ")"
+		return "fminf(" + k[0] + ", " + k[1] + ")", nil
 	case "neg":
-		return "(-" + k[0] + ")"
+		return "(-" + k[0] + ")", nil
 	case "abs":
-		return "fabsf(" + k[0] + ")"
+		return "fabsf(" + k[0] + ")", nil
 	case "exp":
-		return "expf(" + k[0] + ")"
+		return "expf(" + k[0] + ")", nil
 	case "log":
-		return "logf(" + k[0] + ")"
+		return "logf(" + k[0] + ")", nil
 	case "sqrt":
-		return "sqrtf(" + k[0] + ")"
+		return "sqrtf(" + k[0] + ")", nil
 	case "rsqrt":
-		return "rsqrtf(" + k[0] + ")"
+		return "rsqrtf(" + k[0] + ")", nil
 	case "recip":
-		return "(1.0f / " + k[0] + ")"
+		return "(1.0f / " + k[0] + ")", nil
 	case "sigmoid":
-		return "eg_sigmoid(" + k[0] + ")"
+		return "eg_sigmoid(" + k[0] + ")", nil
 	case "silu":
-		return "eg_silu(" + k[0] + ")"
+		return "eg_silu(" + k[0] + ")", nil
 	case "cos":
-		return "cosf(" + k[0] + ")"
+		return "cosf(" + k[0] + ")", nil
 	case "sin":
-		return "sinf(" + k[0] + ")"
+		return "sinf(" + k[0] + ")", nil
 	case "bf16":
-		return "eg_bf16_to_f32(eg_f32_to_bf16(" + k[0] + "))"
+		return "eg_bf16_to_f32(eg_f32_to_bf16(" + k[0] + "))", nil
 	case "e4m3":
-		return "eg_e4m3_to_f32(eg_f32x2_to_e4m3x2(" + k[0] + ", 0.0f) & 0xffu)"
+		return "eg_e4m3_to_f32(eg_f32x2_to_e4m3x2(" + k[0] + ", 0.0f) & 0xffu)", nil
+	case "e5m2":
+		return "", fmt.Errorf("lambda: e5m2 operator is not supported in CUDA C emission")
 	}
-	panic("unreachable: lambda operator " + n.op)
+	return "", fmt.Errorf("lambda: unsupported operator %q", n.op)
 }
 
 // Compose returns l with operand i replaced by inner, whose operands are
