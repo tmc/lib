@@ -1071,7 +1071,7 @@ func classifyOverviewKernelFamily(subtype, name string) string {
 	case strings.Contains(low, "reduce") || strings.Contains(low, "embed") || strings.Contains(low, "gather") ||
 		strings.Contains(low, "scatter") || strings.Contains(low, "cast") || strings.Contains(low, "copy") ||
 		strings.Contains(low, "transpose") || strings.Contains(low, "concat") || strings.Contains(low, "elementwise") ||
-		strings.Contains(low, "quant") || strings.Contains(low, "dequant"):
+		strings.Contains(stripTemplateArgs(low), "quant") || strings.Contains(stripTemplateArgs(low), "dequant"):
 		return "elem"
 	}
 	// Map remaining semantic families so real LLM/MoE/CUDA kernels don't fall into "other".

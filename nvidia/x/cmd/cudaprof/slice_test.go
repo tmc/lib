@@ -434,6 +434,14 @@ func TestSliceGraphTraceOnlyCapture(t *testing.T) {
 	copy(sid[:], raw)
 
 	gdir := filepath.Join(dir, "process-5100-1")
+	cubin := []byte("test cubin")
+	modDir := filepath.Join(gdir, "modules")
+	if err := os.MkdirAll(modDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "module-0001.cubin"), cubin, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(gdir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -457,6 +465,7 @@ func TestSliceGraphTraceOnlyCapture(t *testing.T) {
 	add(wire.KindBootstrap, 100, `{"kind":"bootstrap"}`)
 	add(wire.KindCapability, 110, `{"kind":"capability","clocks_unified":true,"capture_range":"cudaProfilerApi","graph_traces":true,"graph_trace_mode":"graph","device_active_note":true}`)
 	add(wire.KindActivity, 120, `{"kind":"activity","subtype":"device_active"}`)
+	add(wire.KindModule, 130, `{"kind":"module","module_id":1,"module_size":10,"module_stored":true,"module_file":"modules/module-0001.cubin"}`)
 	add(wire.KindActivity, 500, `{"kind":"activity","subtype":"capture_range","edge":"start","api":"cudaProfilerStart","index":1}`)
 
 	// Warmup graph_trace outside [2000, 5000).
@@ -559,6 +568,18 @@ func TestSliceGraphTraceOnlyCapture(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decodeSliceInput(sliced): %v", err)
 			}
+			if len(status.Modules) != 1 || !status.Modules[0].Stored {
+				t.Fatalf("graph-only slice lost module: %+v", status.Modules)
+			}
+			var gotCubin []byte
+			for name, data := range slicedCap.Files {
+				if strings.HasSuffix(name, "module-0001.cubin") {
+					gotCubin = data
+				}
+			}
+			if !bytes.Equal(gotCubin, cubin) {
+				t.Errorf("graph-only slice cubin = %q, want %q", gotCubin, cubin)
+			}
 			if status.ActivityRecords != 2 {
 				t.Errorf("sliced status.ActivityRecords = %d, want 2", status.ActivityRecords)
 			}
@@ -578,5 +599,112 @@ func TestSliceGraphTraceOnlyCapture(t *testing.T) {
 				t.Errorf("sliced graph[1] = %+v, want start=3500 end=4100 graph_id=7", records.Graphs[1])
 			}
 		})
+	}
+}
+
+func TestSlicePrunesUnreferencedCubins(t *testing.T) {
+	dir := t.TempDir()
+	const sessionHex = "11112222333344445555666677778888"
+	var sid [16]byte
+	raw, _ := hex.DecodeString(sessionHex)
+	copy(sid[:], raw)
+
+	gdir := filepath.Join(dir, "process-6100-1")
+	modDir := filepath.Join(gdir, "modules")
+	if err := os.MkdirAll(modDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "module-0001.cubin"), bytes.Repeat([]byte("A"), 2048), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "module-0002.cubin"), bytes.Repeat([]byte("B"), 4096), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "module-0003.cubin"), bytes.Repeat([]byte("C"), 4096), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	j, err := journal.Create(filepath.Join(gdir, "capture.journal"), sid, journal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq uint64
+	add := func(kind uint16, ts uint64, payload string) {
+		seq++
+		if err := j.Append(wire.Record{
+			Kind:      kind,
+			Payload:   []byte(payload),
+			Sequence:  seq,
+			Timestamp: ts,
+			Identity:  wire.Identity{Session: sid, Process: 6100, Generation: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(wire.KindBootstrap, 100, `{"kind":"bootstrap"}`)
+	add(wire.KindCapability, 110, `{"kind":"capability","clocks_unified":true,"modules":"collected","device_active_note":true}`)
+	add(wire.KindActivity, 120, `{"kind":"activity","subtype":"device_active"}`)
+	add(wire.KindModule, 130, `{"kind":"module","module_id":1,"module_size":2048,"module_stored":true,"module_file":"modules/module-0001.cubin"}`)
+	add(wire.KindModule, 131, `{"kind":"module","module_id":2,"module_size":4096,"module_stored":true,"module_file":"modules/module-0002.cubin"}`)
+	add(wire.KindModule, 132, `{"kind":"module","module_id":3,"module_size":4096,"module_stored":true,"module_file":"modules/module-0003.cubin"}`)
+	// Module 1 used outside window [2000, 4000).
+	add(wire.KindActivity, 500, `{"kind":"activity","subtype":"kernel","name":"warmup_k","valid":true,"start":500,"end":800,"device":0,"stream":1,"correlation":1,"module_id":1}`)
+	// Module 2 used inside window [2000, 4000).
+	add(wire.KindActivity, 2500, `{"kind":"activity","subtype":"kernel","name":"decode_k","valid":true,"start":2500,"end":3000,"device":0,"stream":1,"correlation":2,"module_id":2}`)
+	// Module 3 never used.
+	add(wire.KindFinalized, 5000, `{"state":"collected","trigger":"exit","activity":2}`)
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hs, _ := json.Marshal(captureHandshake{
+		Protocol:       captureProtocolVersion,
+		Session:        sessionHex,
+		Process:        6100,
+		Generation:     1,
+		TransportReady: true,
+	})
+	if err := os.WriteFile(filepath.Join(gdir, "handshake.json"), hs, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := captureResult{
+		Protocol:   captureProtocolVersion,
+		Session:    sessionHex,
+		State:      captureStateFinalized,
+		TargetPID:  6100,
+		ScratchDir: dir,
+	}
+	res = observeCaptureSession(res, dir, sessionHex, observeOptions{injectionRequested: true})
+	outDir := t.TempDir()
+	fullPath := filepath.Join(outDir, "full-cubins.pprof")
+	if _, err := writeCapture(fullPath, res, captureArtifactBudget{}); err != nil {
+		t.Fatal(err)
+	}
+	slicedPath := filepath.Join(outDir, "sliced-cubins.pprof")
+	if err := runSliceCommand([]string{"-window", "2000..4000", "-o", slicedPath, fullPath}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("runSliceCommand: %v", err)
+	}
+	slicedCap, err := readCapturePath(slicedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cubinFiles []string
+	for name := range slicedCap.Files {
+		if strings.HasSuffix(name, ".cubin") {
+			cubinFiles = append(cubinFiles, name)
+		}
+	}
+	if len(cubinFiles) != 1 || !strings.Contains(cubinFiles[0], "module-0002.cubin") {
+		t.Errorf("sliced cubin files = %v, want only module-0002.cubin", cubinFiles)
+	}
+	status, _, err := decodeSliceInput(slicedCap, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Modules) != 1 || status.Modules[0].ID != 2 {
+		t.Errorf("sliced status.Modules = %+v, want only module_id 2", status.Modules)
+	}
+	if status.ModuleCode != nil && status.ModuleCode.StoredModules != 1 {
+		t.Errorf("sliced status.ModuleCode.StoredModules = %d, want 1", status.ModuleCode.StoredModules)
 	}
 }

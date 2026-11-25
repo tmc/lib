@@ -358,20 +358,36 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 		return stats, fmt.Errorf("window %q matched no device activity records", opts.window.spec)
 	}
 
-	// Copy non-journal metadata files for kept processes.
+	// Prune unreferenced cubin/module attachment files so only modules
+	// referenced by kernels/launches inside the sliced window are kept.
 	var keptModules []obs_cudaprof.Module
 	keptCubins := make(map[string]bool)
+	keptModuleFiles := make(map[string]bool)
 	for _, mod := range cap.Modules {
 		if mod.Code.CUBIN != "" {
 			if pid, _, ok := parseWorkerPrefix(mod.Code.CUBIN); ok && len(pids) > 0 && !pids[pid] {
 				continue
 			}
-			if hasKernelWithModule && mod.DriverID != 0 && !referencedModules[mod.DriverID] {
+			if hasKernelWithModule && (mod.DriverID == 0 || !referencedModules[mod.DriverID]) {
 				continue
 			}
 			keptCubins[mod.Code.CUBIN] = true
+			keptModuleFiles[filepath.Base(mod.Code.CUBIN)] = true
+		} else if hasKernelWithModule && (mod.DriverID == 0 || !referencedModules[mod.DriverID]) {
+			continue
 		}
 		keptModules = append(keptModules, mod)
+	}
+	for _, m := range status.Modules {
+		if m.File != "" {
+			if pid, _, ok := parseWorkerPrefix(m.File); ok && len(pids) > 0 && !pids[pid] {
+				continue
+			}
+		}
+		if m.File != "" && (!hasKernelWithModule || m.ID != 0 && referencedModules[m.ID]) {
+			keptCubins[m.File] = true
+			keptModuleFiles[filepath.Base(m.File)] = true
+		}
 	}
 
 	for name, data := range cap.Files {
@@ -382,8 +398,11 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 			newFiles[name] = data
 			continue
 		}
-		if strings.HasSuffix(name, ".cubin") {
-			if !keptCubins[name] {
+		if strings.HasSuffix(name, ".cubin") || strings.HasPrefix(name, "modules/") {
+			if pid, _, ok := parseWorkerPrefix(name); ok && len(pids) > 0 && !pids[pid] {
+				continue
+			}
+			if !keptCubinMember(name, keptCubins, keptModuleFiles) {
 				continue
 			}
 			newFiles[name] = data
@@ -419,6 +438,40 @@ func sliceCapture(cap *obs_cudaprof.Capture, opts sliceOptions, pids map[uint64]
 	slicedStatus.RecordLoss = nil
 	slicedStatus.OmittedFiles = nil
 	slicedStatus.ScratchDir = ""
+
+	if len(slicedStatus.Modules) > 0 || slicedStatus.ModuleCode != nil {
+		var keptStatusMods []captureModule
+		var totalBytes, storedBytes int64
+		var storedCount int
+		for _, m := range slicedStatus.Modules {
+			if m.File != "" {
+				if pid, _, ok := parseWorkerPrefix(m.File); ok && len(pids) > 0 && !pids[pid] {
+					continue
+				}
+			}
+			if hasKernelWithModule && (m.ID == 0 || !referencedModules[m.ID]) {
+				continue
+			}
+			if m.Stored && m.File != "" && !keptCubins[m.File] && !keptModuleFiles[filepath.Base(m.File)] {
+				m.Stored = false
+			}
+			totalBytes += int64(m.Size)
+			if m.Stored {
+				storedCount++
+				storedBytes += int64(m.Size)
+			}
+			keptStatusMods = append(keptStatusMods, m)
+		}
+		slicedStatus.Modules = keptStatusMods
+		if slicedStatus.ModuleCode != nil {
+			mc := *slicedStatus.ModuleCode
+			mc.TotalModules = len(keptStatusMods)
+			mc.TotalBytes = totalBytes
+			mc.StoredModules = storedCount
+			mc.StoredBytes = storedBytes
+			slicedStatus.ModuleCode = &mc
+		}
+	}
 
 	if len(slicedStatus.WorkerGenerations) > 0 {
 		var workers []captureWorker
@@ -631,6 +684,23 @@ func parseWorkerPrefix(name string) (pid, generation uint64, ok bool) {
 	return p, g, err1 == nil && err2 == nil && p != 0
 }
 
+// keptCubinMember reports whether a capture Files member name (either
+// "modules/module-XXXX.cubin" or "worker-process-PID-GEN-module-XXXX.cubin")
+// corresponds to a module kept in the sliced window.
+func keptCubinMember(name string, keptCubins, keptBaseNames map[string]bool) bool {
+	if keptCubins[name] || keptBaseNames[filepath.Base(name)] {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(name, "worker-process-"); ok {
+		if _, rest, ok = strings.Cut(rest, "-"); ok {
+			if _, tail, ok := strings.Cut(rest, "-"); ok && keptBaseNames[tail] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type filteredJournal struct {
 	encoded         []byte
 	process         uint64
@@ -745,8 +815,12 @@ func filterJournalRecords(raw []byte, journalBytes, maxRecords int64, sel obs_cu
 				if p.Correlation != 0 {
 					keptCorr[p.Correlation] = true
 				}
+				act := payloadToActivity(p, out.process)
 				out.keptActivities++
-				out.activities = append(out.activities, payloadToActivity(p, out.process))
+				out.activities = append(out.activities, act)
+				if act.Valid && act.End >= act.Start {
+					out.duration += act.End - act.Start
+				}
 			default:
 				out.totalActivities++
 				if !overlapsSelection(sel, int64(p.Start), int64(p.End)) {

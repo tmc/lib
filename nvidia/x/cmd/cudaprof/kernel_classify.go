@@ -330,15 +330,18 @@ func classifyKernelFamily(subtype, name string) string {
 	}
 
 	// 9. Quantization / dequantization / scaling casts.
-	if strings.Contains(low, "quant") ||
-		strings.Contains(low, "dequant") ||
-		strings.Contains(low, "fp8") ||
-		strings.Contains(low, "nvfp4") ||
-		strings.Contains(low, "int8") ||
-		strings.Contains(low, "int4") ||
-		strings.Contains(low, "scale_cast") ||
-		strings.Contains(low, "e4m3") ||
-		strings.Contains(low, "e5m2") {
+	// Strip template arguments so enum/type parameters such as
+	// <MoeA2ACombineQuantMode::...> do not misclassify non-quant kernels.
+	lowBase := stripTemplateArgs(low)
+	if strings.Contains(lowBase, "quant") ||
+		strings.Contains(lowBase, "dequant") ||
+		strings.Contains(lowBase, "fp8") ||
+		strings.Contains(lowBase, "nvfp4") ||
+		strings.Contains(lowBase, "int8") ||
+		strings.Contains(lowBase, "int4") ||
+		strings.Contains(lowBase, "scale_cast") ||
+		strings.Contains(lowBase, "e4m3") ||
+		strings.Contains(lowBase, "e5m2") {
 		return "quant"
 	}
 
@@ -369,4 +372,31 @@ func classifyKernelFamily(subtype, name string) string {
 	}
 
 	return "other"
+}
+
+// stripTemplateArgs removes balanced C++ template argument lists (<...>) from s.
+func stripTemplateArgs(s string) string {
+	if !strings.ContainsRune(s, '<') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			depth++
+		case '>':
+			if depth > 0 {
+				depth--
+			} else {
+				b.WriteByte(s[i])
+			}
+		default:
+			if depth == 0 {
+				b.WriteByte(s[i])
+			}
+		}
+	}
+	return b.String()
 }

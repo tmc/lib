@@ -507,18 +507,28 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 	// Gather advise findings (demangled, 1 line each).
 	findings := collectShareFindings(decoded[0].input.Capture, rankAdvReport)
 
-	// Deltas vs baseline.
+	// Deltas vs baseline. Guard against missing or near-zero (< 0.01 ms)
+	// baseline step durations so division never produces absurd percentages.
+	const minBaselineStepNanos = 10_000
 	var stepDeltaNs int64
 	var stepDeltaPct float64
 	var stepDeltaText string
 	var busyDelta float64
 	var busyDeltaText string
-	if hasBase && baseStepNs > 0 {
-		stepDeltaNs = stepTimeNs - baseStepNs
-		stepDeltaPct = float64(stepDeltaNs) * 100.0 / float64(baseStepNs)
-		stepDeltaText = formatSignedDelta(stepDeltaNs, stepDeltaPct)
-		busyDelta = busyPct - baseBusyPct
-		busyDeltaText = fmt.Sprintf("%+.1f pp", busyDelta)
+	if hasBase {
+		if baseStepNs >= minBaselineStepNanos {
+			stepDeltaNs = stepTimeNs - baseStepNs
+			stepDeltaPct = float64(stepDeltaNs) * 100.0 / float64(baseStepNs)
+			stepDeltaText = formatSignedDelta(stepDeltaNs, stepDeltaPct)
+		} else {
+			stepDeltaText = "n/a"
+		}
+		if baseStepNs > 0 {
+			busyDelta = busyPct - baseBusyPct
+			busyDeltaText = fmt.Sprintf("%+.1f pp", busyDelta)
+		} else {
+			busyDeltaText = "n/a"
+		}
 	}
 
 	sliceLabels := make([]string, len(decoded))
@@ -526,7 +536,7 @@ func buildShareReport(in shareReportInput) (*shareReport, error) {
 		sliceLabels[i] = dr.input.Name
 	}
 
-	headline := buildHeadlineSentence(sliceLabels, stepTimeNs, busyPct, topFamilies, hasBase, baseLabel, stepDeltaNs, stepDeltaPct, multiRank)
+	headline := buildHeadlineSentence(sliceLabels, stepTimeNs, busyPct, topFamilies, hasBase, baseLabel, stepDeltaText, multiRank)
 
 	perfettoHref := "https://ui.perfetto.dev"
 	perfettoHint := "cudaprof export -open " + strings.Join(in.SourcePaths, " ")
@@ -610,15 +620,40 @@ func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []
 	}
 	sort.Strings(journalNames)
 
-	acts := make([]classifiedActivity, 0, len(recs.Activities))
-	ivs := make([]rawInterval, 0, len(recs.Activities))
+	rawActs := recs.Activities
+	usedGraphEnvelopes := false
+	if len(recs.Graphs) > 0 {
+		if recs.GraphNodes == 0 {
+			usedGraphEnvelopes = true
+			rawActs = append(append([]timeline.Activity(nil), recs.Activities...), recs.Graphs...)
+		} else {
+			resolvedGraphs := make(map[uint32]bool)
+			for _, a := range recs.Activities {
+				if a.GraphID != 0 {
+					resolvedGraphs[a.GraphID] = true
+				}
+			}
+			for _, g := range recs.Graphs {
+				if g.GraphID == 0 || !resolvedGraphs[g.GraphID] {
+					if !usedGraphEnvelopes {
+						rawActs = append([]timeline.Activity(nil), recs.Activities...)
+						usedGraphEnvelopes = true
+					}
+					rawActs = append(rawActs, g)
+				}
+			}
+		}
+	}
+
+	acts := make([]classifiedActivity, 0, len(rawActs))
+	ivs := make([]rawInterval, 0, len(rawActs))
 	var minStart, maxEnd int64
 	hasTime := false
-	for _, a := range recs.Activities {
+	for _, a := range rawActs {
 		if a.Start < 0 || a.End <= a.Start {
 			continue
 		}
-		if a.Subtype != "kernel" && a.Subtype != "memcpy" && a.Subtype != "memset" && a.Subtype != "" {
+		if a.Subtype != "kernel" && a.Subtype != "memcpy" && a.Subtype != "memset" && a.Subtype != "graph_trace" && a.Subtype != "" {
 			continue
 		}
 		if !hasTime {
@@ -632,10 +667,18 @@ func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []
 				maxEnd = a.End
 			}
 		}
-		dem := demangleKernelName(a.Name)
+		rawName := a.Name
+		if a.Subtype == "graph_trace" && rawName == "" {
+			if a.GraphID != 0 {
+				rawName = fmt.Sprintf("cuda_graph_%d", a.GraphID)
+			} else {
+				rawName = "cuda_graph_replay"
+			}
+		}
+		dem := demangleKernelName(rawName)
 		fam := classifyKernelFamily(a.Subtype, dem)
 		acts = append(acts, classifiedActivity{
-			rawName: a.Name,
+			rawName: rawName,
 			name:    dem,
 			family:  fam,
 			subtype: a.Subtype,
@@ -669,6 +712,9 @@ func decodeRankSlice(in shareRankInput) (decodedRank, shareCaptureProvenance, []
 	}
 
 	steps, stepNote := detectDecodeSteps(recs, acts, minStart, maxEnd)
+	if usedGraphEnvelopes {
+		notes = append(notes, fmt.Sprintf("%s: CUDA graph replays recorded as graph_trace envelopes (--graph-trace=graph); re-capture with --graph-trace=node for per-kernel breakdown", in.Name))
+	}
 	if len(acts) == 0 {
 		notes = append(notes, fmt.Sprintf("%s: no device kernel/memory activities recorded", in.Name))
 	}
@@ -750,7 +796,27 @@ func detectDecodeSteps(recs timeline.Records, acts []classifiedActivity, minStar
 		}
 	}
 
-	// 3. Fallback: entire active span is 1 decode step.
+	// 3. CUDA graph replay envelopes (e.g. --graph-trace=graph captures).
+	if len(recs.Graphs) > 0 {
+		var graphSteps []decodeStepWindow
+		for i, g := range recs.Graphs {
+			if g.Start < 0 || g.End <= g.Start {
+				continue
+			}
+			graphSteps = append(graphSteps, decodeStepWindow{
+				start:  g.Start,
+				end:    g.End,
+				tokens: 1,
+				label:  fmt.Sprintf("graph step %d", i),
+			})
+		}
+		if len(graphSteps) > 0 {
+			sort.Slice(graphSteps, func(i, j int) bool { return graphSteps[i].start < graphSteps[j].start })
+			return graphSteps, fmt.Sprintf("CUDA graph replay envelopes (%d steps)", len(graphSteps))
+		}
+	}
+
+	// 4. Fallback: entire active span is 1 decode step.
 	if maxEnd > minStart {
 		return []decodeStepWindow{{
 			start:  minStart,
@@ -1346,8 +1412,7 @@ func buildHeadlineSentence(
 	top []shareFamilyRow,
 	hasBase bool,
 	baseLabel string,
-	stepDeltaNs int64,
-	stepDeltaPct float64,
+	stepDeltaText string,
 	mr *shareMultiRankSummary,
 ) string {
 	subject := strings.Join(slices, ", ")
@@ -1364,8 +1429,8 @@ func buildHeadlineSentence(
 	}
 	sentence := fmt.Sprintf("%s runs %s/step at %.1f%% GPU busy, led by %s",
 		subject, formatDurationNanos(stepTimeNs), busyPct, topText)
-	if hasBase && baseLabel != "" {
-		sentence += fmt.Sprintf(" (%s vs %s)", formatSignedDelta(stepDeltaNs, stepDeltaPct), baseLabel)
+	if hasBase && baseLabel != "" && stepDeltaText != "" {
+		sentence += fmt.Sprintf(" (%s vs %s)", stepDeltaText, baseLabel)
 	}
 	if mr != nil && mr.Straggler != "" && mr.MaxSkewNanos > 0 {
 		sentence += fmt.Sprintf("; max cross-rank skew %s (straggler: %s)", mr.MaxSkewText, mr.Straggler)

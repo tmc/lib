@@ -39,6 +39,7 @@ void cudaprof_test_graph_modules(int mutate);
 int cudaprof_test_offer_kernels(uint32_t first, uint32_t count);
 int cudaprof_test_offer_api_calls(int driver, uint32_t first, uint32_t limit);
 int cudaprof_test_hold_buffers(unsigned n);
+void cudaprof_test_set_native_dropped(size_t dropped);
 void cudaprof_test_release_held(void);
 int InitializeInjection(void);
 int InitializeInjectionNvtx(void *p);
@@ -914,6 +915,14 @@ int main(int argc, char **argv) {
 		fflush(stdout);
 		free(plans);
 		free(ids);
+		return 0;
+	}
+	if (strcmp(scenario, "empty-buffer-drops") == 0) {
+		if (cudaprof_test_hold_buffers(1) != 1) return 2;
+		cudaprof_test_set_native_dropped(7);
+		cudaprof_test_release_held();
+		/* A later nonempty callback would mask a missed empty callback. */
+		printf("{\"scenario\":\"empty-buffer-drops\"}\n");
 		return 0;
 	}
 	/* buffer-pool H K: hold H buffers, as CUPTI does while its contexts fill

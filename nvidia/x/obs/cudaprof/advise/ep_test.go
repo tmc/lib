@@ -365,3 +365,61 @@ func TestAnalyzeRanksEPMeasuredP2PBytes(t *testing.T) {
 		t.Errorf("PeerBytes[0] = %+v, want 0->1 2097152", ep.PeerBytes[0])
 	}
 }
+
+func TestAnalyzeEPFlashInferTRTLLMAndProvenanceNote(t *testing.T) {
+	makeRankCapture := func(extraNS uint64) *obsprofcore.Capture {
+		var samples []*profile.Sample
+		start := uint64(1_000_000)
+		// Each step has PrepareDispatch (must NOT be counted), Dispatch,
+		// PrepareCombine (must NOT be counted), and Combine.
+		samples = append(samples,
+			microKernelSample("_ZN12tensorrt_llm7kernels7moe_a2a27moeA2APrepareDispatchKernelEv", 7, start, start+20_000, 1),
+			microKernelSample("_ZN12tensorrt_llm7kernels7moe_a2a20moeA2ADispatchKernelILi128EEEvPv", 7, start+30_000, start+230_000+extraNS, 2),
+			microKernelSample("_ZN12tensorrt_llm7kernels7moe_a2a26moeA2APrepareCombineKernelEv", 7, start+240_000+extraNS, start+260_000+extraNS, 3),
+			microKernelSample("_ZN12tensorrt_llm7kernels7moe_a2a19moeA2ACombineKernelILNS1_22MoeA2ACombineQuantModeE1ELi128EEEvPv", 7, start+270_000+extraNS, start+470_000+2*extraNS, 4),
+		)
+		return &obsprofcore.Capture{Profile: &profile.Profile{
+			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+			Sample:     samples,
+		}}
+	}
+	ranks := []Rank{
+		{Name: "rank0", Capture: makeRankCapture(0)},
+		{Name: "rank1", Capture: makeRankCapture(150_000)},
+	}
+	dist := &EPDistribution{
+		NumRanks:            2,
+		ExpertsPerRank:      2,
+		HiddenBytesPerToken: 14336,
+		Steps: []EPStepDistribution{
+			{Step: 0, TokensPerExpert: []int64{10, 10, 40, 40}},
+		},
+	}
+	report, err := AnalyzeRanksWithOptions(ranks, RankOptions{
+		Alignment:      AlignClock,
+		EPDistribution: dist,
+	})
+	if err != nil {
+		t.Fatalf("AnalyzeRanksWithOptions: %v", err)
+	}
+	ep := report.Ranks.EP
+	if ep == nil {
+		t.Fatal("expected RankTimeline.EP")
+	}
+	// PrepareDispatch and PrepareCombine must NOT be double-counted.
+	if ep.DispatchCollectives != 1 || ep.CombineCollectives != 1 {
+		t.Errorf("EP collectives = %d dispatch / %d combine, want 1/1 (PrepareDispatch/PrepareCombine must be excluded)", ep.DispatchCollectives, ep.CombineCollectives)
+	}
+	if ep.BytesProvenance != EPBytesEstimated {
+		t.Errorf("BytesProvenance = %q, want %q", ep.BytesProvenance, EPBytesEstimated)
+	}
+	for _, want := range []string{"FlashInfer/TRT-LLM/DeepEP", "NVLink P2P loads/stores", "MEMCPY2"} {
+		if !strings.Contains(ep.BytesProvenanceNote, want) {
+			t.Errorf("BytesProvenanceNote = %q, missing %q", ep.BytesProvenanceNote, want)
+		}
+	}
+	md := report.Markdown()
+	if !strings.Contains(md, "FlashInfer/TRT-LLM/DeepEP") || !strings.Contains(md, "MEMCPY2") {
+		t.Errorf("markdown report missing NVLink P2P MEMCPY2 provenance explanation:\n%s", md)
+	}
+}

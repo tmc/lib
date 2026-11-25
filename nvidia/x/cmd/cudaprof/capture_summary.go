@@ -763,7 +763,7 @@ func buildCaptureSummary(opts captureOptions, status *captureStatus, messages []
 		} else if opts.GraphTrace != "" {
 			s.GraphTraceMode = string(opts.GraphTrace)
 		} else {
-			s.GraphTraceMode = string(graphTraceNode)
+			s.GraphTraceMode = string(graphTraceGraph)
 		}
 	}
 	return s

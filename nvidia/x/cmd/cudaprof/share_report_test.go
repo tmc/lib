@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
@@ -653,5 +654,166 @@ func TestShareReportCLI(t *testing.T) {
 	// Verify lookupCommand dispatches "report".
 	if _, ok := lookupCommand("report"); !ok {
 		t.Fatal(`lookupCommand("report") returned false`)
+	}
+}
+
+func TestClassifyKernelFamilyFlashInferTRTLLMEP(t *testing.T) {
+	tests := []struct {
+		name string
+		want string
+	}{
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a19moeA2ACombineKernelILNS1_22MoeA2ACombineQuantModeE1ELi128EEEvPv",
+			want: "comm",
+		},
+		{
+			name: "tensorrt_llm::kernels::moe_a2a::moeA2ACombineKernel<tensorrt_llm::kernels::moe_a2a::MoeA2ACombineQuantMode::FP8>",
+			want: "comm",
+		},
+		{
+			name: "moeA2ACombineKernel<MoeA2ACombineQuantMode::NONE>",
+			want: "comm",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a20moeA2ADispatchKernelILi128EEEvPv",
+			want: "comm",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a29moeA2ASanitizeExpertIdsKernelEv",
+			want: "comm",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a27moeA2APrepareDispatchKernelEv",
+			want: "moe",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a26moeA2APrepareCombineKernelEv",
+			want: "moe",
+		},
+	}
+	for _, tc := range tests {
+		if got := classifyKernelFamily("kernel", tc.name); got != tc.want {
+			t.Errorf("classifyKernelFamily(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestShareReportGraphTraceOnlySlice(t *testing.T) {
+	b := newJournalBuilder()
+	const ms = int64(1_000_000)
+	// 5 CUDA graph replay envelopes of 8 ms each across a 50 ms span (80% busy),
+	// with no node-level kernel records (--graph-trace=graph).
+	for i := int64(0); i < 5; i++ {
+		st := (10 + i*10) * ms
+		b.append(wire.KindActivity, map[string]any{
+			"kind":        "activity",
+			"subtype":     "graph_trace",
+			"name":        "",
+			"valid":       true,
+			"device":      0,
+			"context":     1,
+			"stream":      7,
+			"correlation": uint32(100 + i),
+			"graph_id":    42,
+			"start":       st,
+			"end":         st + 8*ms,
+		})
+	}
+	status := completeStatus()
+	status["capability"] = map[string]any{"graph_traces": true, "graph_trace_mode": "graph"}
+	cap := testCapture(map[string][]byte{
+		"capture.journal": b.finalize(),
+	}, status)
+
+	advRep, err := advise.Analyze(cap)
+	if err != nil {
+		t.Fatalf("advise.Analyze(graph_trace-only): %v", err)
+	}
+	if advRep.SpanNanos <= 0 {
+		t.Errorf("advise SpanNanos = %d, want > 0", advRep.SpanNanos)
+	}
+
+	rep, err := buildShareReport(shareReportInput{
+		Ranks: []shareRankInput{{Name: "gb300-graph", Capture: cap}},
+	})
+	if err != nil {
+		t.Fatalf("buildShareReport(graph_trace-only): %v", err)
+	}
+	if rep.BusyPct <= 50.0 {
+		t.Errorf("share report BusyPct = %.2f%%, want > 50%%", rep.BusyPct)
+	}
+	if rep.StepTimeNanos <= 0 {
+		t.Errorf("share report StepTimeNanos = %d, want > 0", rep.StepTimeNanos)
+	}
+	if rep.StepCount != 5 {
+		t.Errorf("share report StepCount = %d, want 5", rep.StepCount)
+	}
+	if rep.Timeline.StepDurationNs <= 0 || len(rep.Timeline.Ranks) == 0 || len(rep.Timeline.Ranks[0].Bars) == 0 {
+		t.Errorf("share report timeline missing graph_trace bars: dur=%d ranks=%d", rep.Timeline.StepDurationNs, len(rep.Timeline.Ranks))
+	}
+}
+
+func TestShareReportNearZeroBaselineDelta(t *testing.T) {
+	const ms = int64(1_000_000)
+	targetCap := buildSyntheticDecodeCapture(t, 1001, 100*ms, 1.0, 0)
+
+	// Baseline 1: near-zero step time (1 us single kernel) must produce "n/a"
+	// instead of an absurd percentage like +146,893%.
+	nearZeroBuilder := newJournalBuilder()
+	nearZeroBuilder.append(wire.KindActivity, map[string]any{
+		"kind":        "activity",
+		"subtype":     "kernel",
+		"valid":       true,
+		"device_id":   0,
+		"stream_id":   7,
+		"name":        "tiny_kernel",
+		"correlation": uint32(1),
+		"start":       int64(10_000),
+		"end":         int64(11_000), // 1 us (< 0.01 ms guard)
+	})
+	nearZeroBase := testCapture(map[string][]byte{
+		"capture.journal": nearZeroBuilder.finalize(),
+	}, completeStatus())
+
+	// Baseline 2: zero-duration activity (0 ns step time) must also produce "n/a".
+	zeroBuilder := newJournalBuilder()
+	zeroBuilder.append(wire.KindActivity, map[string]any{
+		"kind":        "activity",
+		"subtype":     "kernel",
+		"name":        "zero_dur_kernel",
+		"valid":       true,
+		"device":      0,
+		"context":     1,
+		"stream":      7,
+		"correlation": uint32(1),
+		"start":       int64(10_000),
+		"end":         int64(10_000),
+	})
+	emptyBase := testCapture(map[string][]byte{
+		"capture.journal": zeroBuilder.finalize(),
+	}, completeStatus())
+
+	for _, tc := range []struct {
+		name string
+		base *cudaprof.Capture
+	}{
+		{name: "near_zero_1us", base: nearZeroBase},
+		{name: "empty_0ns", base: emptyBase},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rep, err := buildShareReport(shareReportInput{
+				Ranks: []shareRankInput{{Name: "target", Capture: targetCap}},
+				Base:  &shareRankInput{Name: "base", Capture: tc.base},
+			})
+			if err != nil {
+				t.Fatalf("buildShareReport: %v", err)
+			}
+			if rep.StepTimeDeltaText != "n/a" {
+				t.Errorf("StepTimeDeltaText = %q, want %q", rep.StepTimeDeltaText, "n/a")
+			}
+			if !strings.Contains(rep.Headline, "(n/a vs base)") {
+				t.Errorf("Headline = %q, want substring %q", rep.Headline, "(n/a vs base)")
+			}
+		})
 	}
 }

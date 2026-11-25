@@ -192,3 +192,68 @@ func TestAuditCommunicationDeepEP(t *testing.T) {
 		t.Errorf("exposed finding should distinguish EP dispatch and EP combine:\n%s", exposed.Finding)
 	}
 }
+
+func TestCommKindNameFlashInferTRTLLM(t *testing.T) {
+	tests := []struct {
+		name string
+		want string
+	}{
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a19moeA2ACombineKernelILNS1_22MoeA2ACombineQuantModeE1ELi128EEEvPv",
+			want: "EP combine",
+		},
+		{
+			name: "tensorrt_llm::kernels::moe_a2a::moeA2ACombineKernel<tensorrt_llm::kernels::moe_a2a::MoeA2ACombineQuantMode::FP8>",
+			want: "EP combine",
+		},
+		{
+			name: "moeA2ACombineKernel<MoeA2ACombineQuantMode::NONE>",
+			want: "EP combine",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a20moeA2ADispatchKernelILi128EEEvPv",
+			want: "EP dispatch",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a27moeA2APrepareDispatchKernelEv",
+			want: "",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a26moeA2APrepareCombineKernelEv",
+			want: "",
+		},
+		{
+			name: "moeA2APrepareDispatchKernel",
+			want: "",
+		},
+		{
+			name: "moeA2APrepareCombineKernel",
+			want: "",
+		},
+		{
+			name: "moe_alltoall_prepare_dispatch",
+			want: "",
+		},
+		{
+			name: "moe_alltoall_prepare_combine",
+			want: "",
+		},
+		{
+			name: "_ZN12tensorrt_llm7kernels7moe_a2a29moeA2ASanitizeExpertIdsKernelEv",
+			want: "EP dispatch",
+		},
+		{
+			name: "moeA2ASanitizeExpertIdsKernel",
+			want: "EP dispatch",
+		},
+		{
+			name: "tensorrt_llm::kernels::moe_a2a::sanitize_expert_ids",
+			want: "EP dispatch",
+		},
+	}
+	for _, tc := range tests {
+		if got := commKindName(tc.name); got != tc.want {
+			t.Errorf("commKindName(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

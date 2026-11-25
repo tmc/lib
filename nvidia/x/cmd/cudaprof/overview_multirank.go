@@ -165,6 +165,14 @@ type timelineSkewEvent struct {
 // collective / NVLink communication kernel, including NCCL and GB300/SGLang
 // custom NVLink / Multimem / NVLS / symmetric-memory collectives.
 func isCollectiveKernelName(low string) bool {
+	// Exclude metadata preparation kernels (e.g. moeA2APrepareDispatchKernel,
+	// moeA2APrepareCombineKernel) so they are not counted as collectives.
+	if strings.Contains(low, "prepare_dispatch") ||
+		strings.Contains(low, "prepare_combine") ||
+		strings.Contains(low, "preparedispatch") ||
+		strings.Contains(low, "preparecombine") {
+		return false
+	}
 	return strings.Contains(low, "nccl") ||
 		strings.Contains(low, "nvshmem") ||
 		strings.Contains(low, "deep_ep") ||
@@ -177,6 +185,10 @@ func isCollectiveKernelName(low string) bool {
 		strings.Contains(low, "alltoall") ||
 		strings.Contains(low, "all_to_all") ||
 		strings.Contains(low, "all2all") ||
+		strings.Contains(low, "moe_a2a") ||
+		strings.Contains(low, "moea2a") ||
+		strings.Contains(low, "moe_alltoall") ||
+		strings.Contains(low, "moealltoall") ||
 		strings.Contains(low, "ep_dispatch") ||
 		strings.Contains(low, "ep_combine") ||
 		strings.Contains(low, "low_latency_dispatch") ||
@@ -296,6 +308,13 @@ func resolveMultiRankFromRecords(cap *cudaprof.Capture, records timeline.Records
 		}
 		pid := journalPID[a.Journal]
 		b.observeDevice(a.Device, pid, a.Journal)
+	}
+	for _, g := range records.Graphs {
+		if g.Start < 0 || g.End <= g.Start {
+			continue
+		}
+		pid := journalPID[g.Journal]
+		b.observeDevice(g.Device, pid, g.Journal)
 	}
 	return b.finalize()
 }

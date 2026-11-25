@@ -61,10 +61,17 @@ func hasDelimitedPrefix(s, sub string) bool {
 }
 
 // epCommKind classifies expert-parallel inter-rank dispatch and combine
-// kernels (DeepEP intranode/internode/internode_ll, SGLang all-to-all MoE).
-// Local token-permutation kernels such as ds4_moe_expert_dispatch return "".
+// kernels (DeepEP intranode/internode/internode_ll, FlashInfer/TRT-LLM
+// moe_a2a / moe_alltoall, SGLang all-to-all MoE).
+// Local token-permutation kernels such as ds4_moe_expert_dispatch and metadata
+// preparation kernels such as moeA2APrepareDispatchKernel return "".
 func epCommKind(n string) string {
-	hasDispatch := strings.Contains(n, "dispatch")
+	if isEPPrepKernel(n) {
+		return ""
+	}
+	hasDispatch := strings.Contains(n, "dispatch") ||
+		strings.Contains(n, "sanitize_expert_ids") ||
+		strings.Contains(n, "sanitizeexpertids")
 	hasCombine := strings.Contains(n, "combine")
 	if !hasDispatch && !hasCombine {
 		return ""
@@ -78,6 +85,8 @@ func epCommKind(n string) string {
 		strings.Contains(n, "alltoall") ||
 		strings.Contains(n, "all_to_all") ||
 		strings.Contains(n, "all2all") ||
+		strings.Contains(n, "moe_a2a") ||
+		strings.Contains(n, "moea2a") ||
 		hasDelimitedPrefix(n, "a2a") ||
 		hasDelimitedPrefix(n, "ep_dispatch") ||
 		hasDelimitedPrefix(n, "ep_combine") ||
@@ -92,21 +101,33 @@ func epCommKind(n string) string {
 	return commKindEPCombine
 }
 
+// isEPPrepKernel reports whether n is a metadata preparation kernel
+// (PrepareDispatch / PrepareCombine) rather than an inter-rank collective.
+func isEPPrepKernel(n string) bool {
+	return strings.Contains(n, "prepare_dispatch") ||
+		strings.Contains(n, "prepare_combine") ||
+		strings.Contains(n, "preparedispatch") ||
+		strings.Contains(n, "preparecombine")
+}
+
 // commKindName classifies a kernel by its name.
 //
 // The NCCL and NVSHMEM prefixes are the libraries' own. multimem and NVLS
 // name the NVLink SHARP multicast path, which is how cudacollective and the
 // e-graph collective emitters spell it. Expert-parallel dispatch and combine
-// kernels (DeepEP, SGLang all-to-all MoE) are classified before generic
-// collective verbs so dispatch and combine stay distinguishable. The collective
-// verbs catch kernels that fuse a collective into compute --
+// kernels (DeepEP, FlashInfer/TRT-LLM moe_a2a, SGLang all-to-all MoE) are
+// classified before generic collective verbs so dispatch and combine stay
+// distinguishable, and metadata prep kernels (PrepareDispatch/PrepareCombine)
+// are excluded so collectives are not double-counted. The collective verbs
+// catch kernels that fuse a collective into compute --
 // allreduce_residual_rmsnorm, gemm_allreduce -- which communicate whatever
 // else they do.
 func commKindName(name string) string {
 	n := strings.ToLower(name)
-	switch {
-	case n == "":
+	if n == "" || isEPPrepKernel(n) {
 		return ""
+	}
+	switch {
 	case strings.Contains(n, "nccl"):
 		return "NCCL"
 	case strings.Contains(n, "nvshmem"):
@@ -194,10 +215,55 @@ func uncovered(x interval, cover []interval) uint64 {
 	return n
 }
 
+// resolvedGraphIDs returns the set of graph IDs that have at least one
+// resolved per-node activity record in streams.
+func resolvedGraphIDs(streams map[uint32][]timeline.Event) map[uint32]bool {
+	var resolved map[uint32]bool
+	for _, evs := range streams {
+		for _, ev := range evs {
+			if ev.GraphID != 0 && !strings.EqualFold(ev.Subtype, "graph_trace") {
+				if resolved == nil {
+					resolved = make(map[uint32]bool)
+				}
+				resolved[ev.GraphID] = true
+			}
+		}
+	}
+	return resolved
+}
+
+// summarizeRankActivity computes the total device span and busy union across
+// streams, counting graph_trace replay envelopes when per-node records for
+// that graph are absent (matching profileDutyCycle in duty.go).
+func summarizeRankActivity(streams map[uint32][]timeline.Event) (span, busy uint64) {
+	resolved := resolvedGraphIDs(streams)
+	var all []interval
+	var first, last uint64
+	haveFirst := false
+	for _, evs := range streams {
+		for _, ev := range evs {
+			graphTraceIsWork := ev.GraphID == 0 || !resolved[ev.GraphID]
+			if !deviceWorkSubtype(ev.Subtype, graphTraceIsWork) || ev.End <= ev.Start {
+				continue
+			}
+			all = append(all, interval{ev.Start, ev.End})
+			if !haveFirst || ev.Start < first {
+				first, haveFirst = ev.Start, true
+			}
+			last = max(last, ev.End)
+		}
+	}
+	if !haveFirst || last <= first {
+		return 0, 0
+	}
+	return last - first, total(union(all))
+}
+
 // summarizeCommunication divides a timeline between communication and
 // compute. It returns ok=false when the timeline holds no timed
 // communication.
 func summarizeCommunication(streams map[uint32][]timeline.Event) (commSummary, bool) {
+	resolved := resolvedGraphIDs(streams)
 	var comm, compute, all []interval
 	byName := map[string]*commKernel{}
 	type commEvent struct {
@@ -209,7 +275,8 @@ func summarizeCommunication(streams map[uint32][]timeline.Event) (commSummary, b
 	haveFirst := false
 	for _, evs := range streams {
 		for _, ev := range evs {
-			if !deviceWorkSubtype(ev.Subtype, true) || ev.End <= ev.Start {
+			graphTraceIsWork := ev.GraphID == 0 || !resolved[ev.GraphID]
+			if !deviceWorkSubtype(ev.Subtype, graphTraceIsWork) || ev.End <= ev.Start {
 				continue
 			}
 			iv := interval{ev.Start, ev.End}

@@ -136,7 +136,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_ARGS_QUEUE", Kind: "budget", Default: "2048", Capability: "arg_queue"},
 	{Name: "CUDAPROF_ARGS_LAUNCH_BYTES", Kind: "budget", Default: "4096", Capability: "arg_launch_bytes"},
 	{Name: "CUDAPROF_ARGS_TOTAL_BYTES", Kind: "budget", Default: "67108864", Capability: "arg_total_bytes"},
-	{Name: "CUDAPROF_DEVICE_BUFFER_MB", Kind: "budget", Default: "0"},
+	{Name: "CUDAPROF_DEVICE_BUFFER_MB", Kind: "budget", Default: "32"},
 	{Name: "CUDAPROF_HW_TRACE_BUFFER_MB", Kind: "budget", Default: "0"},
 	{Name: "CUDAPROF_MODULE_FILE_BYTES", Kind: "budget", Default: "16777216", Capability: "module_file_bytes"},
 	{Name: "CUDAPROF_MODULE_TOTAL_BYTES", Kind: "budget", Default: "134217728", Capability: "module_total_bytes"},
@@ -176,8 +176,8 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_FINALIZE_REQUEST", Kind: "switch", Policy: "pin", Default: "0", Capability: "finalize_request", on: onUnless("CUDAPROF_FINALIZE_REQUEST", "", "0")},
 	{Name: "CUDAPROF_GEMMS", Kind: "switch", Policy: "refuse", Default: "0", Capability: "gemms", Off: "off", on: onUnless("CUDAPROF_GEMMS", "0", "off")},
 	{Name: "CUDAPROF_GRAPH_LIFECYCLE", Kind: "switch", Policy: "refuse", Default: "0", Capability: "graph_lifecycle", Off: "off", on: onIf("CUDAPROF_GRAPH_LIFECYCLE", "1")},
-	// Only graph selects the replay envelope.
-	{Name: "CUDAPROF_GRAPH_TRACE", Kind: "switch", Policy: "refuse", Default: "node", Capability: "graph_trace_mode", Off: "node", on: onIf("CUDAPROF_GRAPH_TRACE", "graph")},
+	// Default is graph (replay envelope); only explicit node selects per-node kernel records.
+	{Name: "CUDAPROF_GRAPH_TRACE", Kind: "switch", Policy: "refuse", Default: "graph", Capability: "graph_trace_mode", Off: "graph", on: onIf("CUDAPROF_GRAPH_TRACE", "node")},
 	{Name: "CUDAPROF_HOST_SAMPLE", Kind: "switch", Policy: "refuse", Default: "0", Capability: "host_sample", Off: "off", on: onIfPositive("CUDAPROF_HOST_SAMPLE")},
 	// The agent reads the root only while it samples, and the refusal is
 	// the only rule: it may not be inherited at all.

@@ -74,7 +74,8 @@ func TestProcessRanks(t *testing.T) {
 		ranks    []string
 		wantErr  string
 	}{
-		{name: "by pid", commands: sglangCommands(), ranks: []string{"pid20", "pid21", "pid22", "pid23"}},
+		{name: "auto from cmdline TP", commands: sglangCommands(), ranks: []string{"TP0", "TP1", "TP2", "TP3"}},
+		{name: "auto from device ordinal", commands: map[uint64]string{20: "python3 -c spawn_main", 21: "python3 -c spawn_main", 22: "python3 -c spawn_main", 23: "python3 -c spawn_main"}, ranks: []string{"rank0", "rank1", "rank2", "rank3"}},
 		{name: "by pattern", commands: sglangCommands(), pattern: `TP\d+`, ranks: []string{"TP0", "TP1", "TP2", "TP3"}},
 		{name: "by submatch", commands: sglangCommands(), pattern: `TP(\d+)`, ranks: []string{"0", "1", "2", "3"}},
 		{name: "unmatched command", commands: map[uint64]string{20: "sglang::scheduler_TP0", 21: "python3 -c spawn_main", 22: "sglang::scheduler_TP2", 23: "sglang::scheduler_TP3"},
@@ -110,6 +111,80 @@ func TestProcessRanks(t *testing.T) {
 				t.Errorf("mapping does not bind pid 22 to device 2:\n%s", log.String())
 			}
 		})
+	}
+}
+
+func TestProcessRanksFallbackPIDWhenDevicesShared(t *testing.T) {
+	files := map[string][]byte{}
+	var generations []map[string]any
+	for i, pid := range []uint64{20, 21} {
+		b := newProcessJournalBuilder(pid, 1)
+		b.append(wire.KindActivity, map[string]any{
+			"kind": "activity", "subtype": "kernel", "valid": true, "name": "gemm_bf16_tn",
+			"start": uint64(1_000_000), "end": uint64(2_000_000), "device": uint32(0), "stream": 7, "correlation": uint32(i + 1),
+		})
+		files[fmt.Sprintf("worker-process-%d-1-capture.journal", pid)] = b.finalize()
+		generations = append(generations, map[string]any{
+			"process": pid, "generation": 1, "role": "child", "command": "python3 -c spawn_main",
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		})
+	}
+	status := completeStatus()
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 2, "generations": generations,
+	}
+	ranks, err := processRanks(testCapture(files, status), nil, &strings.Builder{})
+	if err != nil {
+		t.Fatalf("processRanks: %v", err)
+	}
+	if len(ranks) != 2 || ranks[0].Name != "pid20" || ranks[1].Name != "pid21" {
+		t.Errorf("ranks = [%q, %q], want [pid20, pid21]", ranks[0].Name, ranks[1].Name)
+	}
+}
+
+func TestAdviseProcessesGraphTraceSpan(t *testing.T) {
+	files := map[string][]byte{}
+	var generations []map[string]any
+	for rank := uint64(0); rank < 2; rank++ {
+		pid := 30 + rank
+		b := newProcessJournalBuilder(pid, 1)
+		for step := uint64(0); step < 3; step++ {
+			st := 1_000_000 + step*2_000_000
+			b.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "graph_trace", "valid": true, "name": "",
+				"start": st, "end": st + 1_500_000, "device": uint32(rank), "stream": 7,
+				"correlation": uint32(step + 1), "graph_id": uint32(9),
+			})
+		}
+		files[fmt.Sprintf("worker-process-%d-1-capture.journal", pid)] = b.finalize()
+		generations = append(generations, map[string]any{
+			"process": pid, "generation": 1, "role": "child", "command": fmt.Sprintf("sglang::scheduler_TP%d", rank),
+			"state": "finalized", "selected": true, "disposition": "finalized",
+		})
+	}
+	status := completeStatus()
+	status["capability"] = map[string]any{"clocks_unified": true, "graph_traces": true, "graph_trace_mode": "graph"}
+	status["process_completeness"] = map[string]any{
+		"schema": 1, "selection": "all", "complete": true, "finalized": 2, "generations": generations,
+	}
+	ranks, err := processRanks(testCapture(files, status), nil, &strings.Builder{})
+	if err != nil {
+		t.Fatalf("processRanks(graph_trace): %v", err)
+	}
+	if len(ranks) != 2 || ranks[0].Name != "TP0" || ranks[1].Name != "TP1" {
+		t.Fatalf("ranks = %+v, want TP0 and TP1", ranks)
+	}
+	rep, err := advise.AnalyzeRanks(ranks, advise.AlignClock)
+	if err != nil {
+		t.Fatalf("AnalyzeRanks(graph_trace): %v", err)
+	}
+	for _, rs := range rep.Ranks.Ranks {
+		if rs.SpanNanos != 5_500_000 {
+			t.Errorf("%s SpanNanos = %d, want 5500000", rs.Name, rs.SpanNanos)
+		}
+		if rs.ComputeNanos != 4_500_000 {
+			t.Errorf("%s ComputeNanos = %d, want 4500000", rs.Name, rs.ComputeNanos)
+		}
 	}
 }
 

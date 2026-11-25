@@ -324,8 +324,12 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 	m := &captureMetrics{Requested: spec, Source: "flag"}
 	request := flagMetricsRequest
 	if spec == "" {
-		m.Requested, m.Source = metricsDefault, "default"
-		request = defaultMetricsRequest
+		// Opt-in by default: CUPTI Range Profiler initialization + first
+		// icache probe triggers a ~0.4-1.6 s stall at t=1 s and installs
+		// per-launch callbacks. Callers opt in with --metrics=icache or
+		// --metrics=on.
+		m.Requested, m.Source, m.Reason = metricsOff, "default", "off"
+		return m, ""
 	}
 	if m.Requested == metricsOff {
 		m.Reason = "off"

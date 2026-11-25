@@ -70,6 +70,12 @@ func SplitProcessesLimits(cap *obsprofcore.Capture, maxRecords, maxBytes int64) 
 		}
 		devices[a.Journal][a.Device] = true
 	}
+	for _, g := range records.Graphs {
+		if devices[g.Journal] == nil {
+			devices[g.Journal] = map[uint32]bool{}
+		}
+		devices[g.Journal][g.Device] = true
+	}
 	var out []ProcessCapture
 	for _, j := range records.Journals {
 		name := j.Name

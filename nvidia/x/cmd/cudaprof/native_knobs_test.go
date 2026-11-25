@@ -128,6 +128,8 @@ func TestLaunchersPinBudgets(t *testing.T) {
 			switch v, ok := a.flags[k.Name]; {
 			case ok:
 				want, source = v, "flag"
+			case k.Name == "CUDAPROF_DEVICE_BUFFER_MB":
+				want = "32"
 			case k.Name == "CUDAPROF_WINDOW_MS":
 				want = a.window
 				if a.name != "capture" {

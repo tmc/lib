@@ -32,9 +32,24 @@ func JournalEvents(cap *obsprofcore.Capture) (events []Event, graphsOpaque bool,
 		return nil, false, err
 	}
 	acts := records.Activities
-	if len(records.Graphs) != 0 && records.GraphNodes == 0 {
-		graphsOpaque = true
-		acts = append(acts, records.Graphs...)
+	if len(records.Graphs) != 0 {
+		if records.GraphNodes == 0 {
+			graphsOpaque = true
+			acts = append(acts, records.Graphs...)
+		} else {
+			resolvedGraphs := make(map[graphOriginKey]bool)
+			for _, a := range records.Activities {
+				if a.GraphID != 0 {
+					resolvedGraphs[graphOriginKey{a.Journal, a.GraphID}] = true
+				}
+			}
+			for _, g := range records.Graphs {
+				if g.GraphID == 0 || !resolvedGraphs[graphOriginKey{g.Journal, g.GraphID}] {
+					graphsOpaque = true
+					acts = append(acts, g)
+				}
+			}
+		}
 	}
 	for _, a := range acts {
 		if a.End <= a.Start {

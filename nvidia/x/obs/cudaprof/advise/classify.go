@@ -19,7 +19,39 @@ func explicitDType(name string) string {
 	}
 }
 
+// stripTemplateArgs removes balanced C++ template argument lists (<...>) from s
+// so enum/type arguments such as <MoeA2ACombineQuantMode::...> do not trigger
+// substring classifiers meant for the kernel's base name.
+func stripTemplateArgs(s string) string {
+	if !strings.ContainsRune(s, '<') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			depth++
+		case '>':
+			if depth > 0 {
+				depth--
+			} else {
+				b.WriteByte(s[i])
+			}
+		default:
+			if depth == 0 {
+				b.WriteByte(s[i])
+			}
+		}
+	}
+	return b.String()
+}
+
 func isElementwise(ev timeline.Event) bool {
+	if commKindName(ev.Name) != "" {
+		return false
+	}
 	name := strings.ToLower(ev.Name)
 	if strings.Contains(name, "gemm") || strings.Contains(name, "matmul") ||
 		strings.Contains(name, "matvec") || strings.Contains(name, "gemv") ||
@@ -30,13 +62,14 @@ func isElementwise(ev timeline.Event) bool {
 		strings.Contains(name, "scatter") || strings.Contains(name, "scan") {
 		return false
 	}
+	base := stripTemplateArgs(name)
 	keywords := []string{
 		"swiglu", "silu", "gelu", "relu", "sigmoid", "tanh", "activation",
 		"quant", "quantize", "dequant", "pointwise", "elementwise",
 		"add", "mul", "scale", "bias", "dropout", "cast", "convert",
 	}
 	for _, kw := range keywords {
-		if strings.Contains(name, kw) {
+		if strings.Contains(base, kw) {
 			return true
 		}
 	}
@@ -52,11 +85,15 @@ func isNormKernel(name string) bool {
 }
 
 func isQuantKernel(name string) bool {
+	if commKindName(name) != "" {
+		return false
+	}
 	n := strings.ToLower(name)
 	if strings.Contains(n, "gemm") || strings.Contains(n, "gemv") || strings.Contains(n, "matvec") || strings.Contains(n, "matmul") {
 		return false
 	}
-	return strings.Contains(n, "quant") || strings.Contains(n, "quantize")
+	base := stripTemplateArgs(n)
+	return strings.Contains(base, "quant") || strings.Contains(base, "quantize")
 }
 
 func isGEMVKernel(name string) bool {
@@ -81,7 +118,10 @@ func cleanKernelName(name string) string {
 	name = strings.TrimSuffix(name, ".SASS")
 	name = strings.TrimSuffix(name, ".PTX")
 	name = strings.TrimSuffix(name, ".TILEIR")
-	nameLower := strings.ToLower(name)
+	if commKindName(name) != "" {
+		return name
+	}
+	nameLower := stripTemplateArgs(strings.ToLower(name))
 	switch {
 	case strings.Contains(nameLower, "swiglu"):
 		return "SwiGLU"

@@ -48,3 +48,25 @@ func TestAdvice_ElementwiseExcludesGEMV(t *testing.T) {
 		}
 	}
 }
+
+func TestMoeA2ACombineNotQuant(t *testing.T) {
+	kernels := []string{
+		"flashinfer::moe_a2a::moeA2ACombineKernel<bfloat16, MoeA2ACombineQuantMode::kFp8>",
+		"tensorrt_llm::kernels::moe_a2a::moeA2ACombineKernel<half, MoeA2ACombineQuantMode::kNone>",
+		"_ZN10flashinfer7moe_a2a19moeA2ACombineKernelI8__nv_fp8L22MoeA2ACombineQuantMode1EEEvPv",
+	}
+	for _, k := range kernels {
+		if got := commKindName(k); got != commKindEPCombine {
+			t.Errorf("commKindName(%q) = %q, want %q", k, got, commKindEPCombine)
+		}
+		if got := cleanKernelName(k); got == "quant" {
+			t.Errorf("cleanKernelName(%q) = %q, must not collapse EP combine to quant", k, got)
+		}
+		if isQuantKernel(k) {
+			t.Errorf("isQuantKernel(%q) = true, want false", k)
+		}
+		if fam, ok := classifyFusibleKernel(k); ok || fam == "quant" {
+			t.Errorf("classifyFusibleKernel(%q) = (%q, %v), want (\"\", false)", k, fam, ok)
+		}
+	}
+}

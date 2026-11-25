@@ -107,7 +107,7 @@ func TestDeviceOverride_AnalyzeWithOptionsAndProjectTo(t *testing.T) {
 		}
 	}
 	if !foundLatency {
-		t.Errorf("expected latency-bound finding with 1-CTA grid on 160-SM GB300 override")
+		t.Errorf("expected latency-bound finding with 1-CTA grid on 152-SM GB300 override")
 	}
 }
 

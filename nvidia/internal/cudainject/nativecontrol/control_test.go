@@ -2253,10 +2253,10 @@ func TestCaptureRangeGatesCollection(t *testing.T) {
 				t.Errorf("collected %d records after the range closed, want 0: %+v", got.After, got)
 			}
 			// The kind counts separate "the gate is shut" from "nothing was
-			// ever enabled". Zero records with a nonzero kind count would mean
-			// the gate is not what suppressed them.
-			if got.BeforeKinds != 0 || got.AfterKinds != 0 {
-				t.Errorf("activity kinds stayed enabled outside the range (before %d, after %d): %+v", got.BeforeKinds, got.AfterKinds, got)
+			// ever enabled". In default graph mode, session-sticky GRAPH_TRACE
+			// stays enabled (1 kind) while every other kind is disabled.
+			if got.BeforeKinds != 1 || got.AfterKinds != 1 {
+				t.Errorf("unexpected activity kinds enabled outside the range (before %d, after %d, want 1 sticky GRAPH_TRACE): %+v", got.BeforeKinds, got.AfterKinds, got)
 			}
 			if got.InsideKinds != open.InsideKinds {
 				t.Errorf("enabled %d kinds inside the range, want %d: %+v", got.InsideKinds, open.InsideKinds, got)
@@ -3594,9 +3594,7 @@ func TestGraphTraceModeNodeResolvesNodes(t *testing.T) {
 		name string
 		env  []string
 	}{
-		{"unset", nil},
 		{"node", []string{"CUDAPROF_GRAPH_TRACE=node"}},
-		{"unknown", []string{"CUDAPROF_GRAPH_TRACE=envelope"}},
 	}
 	bin := controlBinary(t, cuda13Build...)
 	for _, tc := range tests {
@@ -4090,7 +4088,7 @@ func TestGraphModuleIdentity(t *testing.T) {
 	for _, mutate := range []int{0, 521, 538, 561, 586, 691, 692, 696, 713, 714, 1288, 1326, 1335, 1361, 1446, 1447} {
 		t.Run(fmt.Sprint(mutate), func(t *testing.T) {
 			arg := strconv.Itoa(mutate)
-			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1"}, "graph-modules", arg)
+			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1", "CUDAPROF_GRAPH_TRACE=node"}, "graph-modules", arg)
 			c := only(t, captures)
 			if !status.Exited() || status.ExitStatus() != 0 {
 				t.Fatalf("status=%v", status)
@@ -4148,7 +4146,7 @@ func TestGraphModuleCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			flags := append(slices.Clone(cuda13Build), tc.defines...)
 			bin := controlBinary(t, flags...)
-			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1"}, "graph-modules", tc.mode)
+			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1", "CUDAPROF_GRAPH_TRACE=node"}, "graph-modules", tc.mode)
 			if !status.Exited() || status.ExitStatus() != 0 {
 				t.Fatalf("status = %v", status)
 			}
@@ -4172,7 +4170,7 @@ func TestGraphModuleCoverage(t *testing.T) {
 
 func TestCUDA12GraphNodeIdentity(t *testing.T) {
 	bin := controlBinary(t)
-	_, status, captures := runBuilt(t, bin, nil, "graph-replay", strconv.Itoa(graphNodes), strconv.Itoa(graphReplays))
+	_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_GRAPH_TRACE=node"}, "graph-replay", strconv.Itoa(graphNodes), strconv.Itoa(graphReplays))
 	c := only(t, captures)
 	if !status.Exited() || status.ExitStatus() != 0 {
 		t.Fatalf("status = %v", status)
@@ -4887,7 +4885,7 @@ func TestGraphReplayAttributionFixes(t *testing.T) {
 		{"stream-captured GRAPHNODE_CREATED + GRAPHNODE_CLONED attributes nodes", "4", 21, 22},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1"}, "graph-replay-attribution", tc.mode)
+			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1", "CUDAPROF_GRAPH_TRACE=node"}, "graph-replay-attribution", tc.mode)
 			c := only(t, captures)
 			if !status.Exited() || status.ExitStatus() != 0 {
 				t.Fatalf("status=%v", status)
@@ -4909,7 +4907,7 @@ func TestGraphReplayAttributionFixes(t *testing.T) {
 	}
 
 	t.Run("zero and sentinel timestamps mark kernel activity invalid and hw_trace syncs before flush", func(t *testing.T) {
-		res, status, captures := runBuilt(t, bin, []string{"CUDAPROF_HW_TRACE=1"}, "graph-replay-attribution", "5")
+		res, status, captures := runBuilt(t, bin, []string{"CUDAPROF_HW_TRACE=1", "CUDAPROF_GRAPH_TRACE=node"}, "graph-replay-attribution", "5")
 		c := only(t, captures)
 		if !status.Exited() || status.ExitStatus() != 0 {
 			t.Fatalf("status=%v", status)

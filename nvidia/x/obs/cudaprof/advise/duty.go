@@ -217,12 +217,13 @@ func deviceWorkSubtype(subtype string, graphTraceIsWork bool) bool {
 func profileDutyCycle(streams map[uint32][]timeline.Event) (pct float64, spanNs, busyNs uint64, ok bool) {
 	// Decided from the capture, not assumed: a replay envelope is redundant
 	// with its node records and is the only evidence of the replay without
-	// them. See deviceWorkSubtype.
-	graphTraceIsWork := true
+	// them. Track resolved graph IDs so graphs without per-node records still
+	// contribute their replay envelopes even if another graph has nodes.
+	resolvedGraphs := make(map[uint32]bool)
 	for _, evs := range streams {
 		for _, ev := range evs {
 			if ev.GraphID != 0 && !strings.EqualFold(ev.Subtype, "graph_trace") {
-				graphTraceIsWork = false
+				resolvedGraphs[ev.GraphID] = true
 			}
 		}
 	}
@@ -232,6 +233,7 @@ func profileDutyCycle(streams map[uint32][]timeline.Event) (pct float64, spanNs,
 	var haveFirst bool
 	for _, evs := range streams {
 		for _, ev := range evs {
+			graphTraceIsWork := ev.GraphID == 0 || !resolvedGraphs[ev.GraphID]
 			if !deviceWorkSubtype(ev.Subtype, graphTraceIsWork) {
 				continue
 			}

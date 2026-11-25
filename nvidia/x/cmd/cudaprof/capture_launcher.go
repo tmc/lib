@@ -502,7 +502,7 @@ type captureOptions struct {
 	// the target, write capture + status/summary, and exit 0.
 	termCh <-chan struct{}
 	// GraphTrace is how the agent traces CUDA graph replays, exported as
-	// CUDAPROF_GRAPH_TRACE. Empty leaves the agent's default, node mode.
+	// CUDAPROF_GRAPH_TRACE. Empty leaves the agent's default, graph mode.
 	GraphTrace graphTraceMode
 	// AnnotateGraphs controls capture-only Python module NVTX annotation during
 	// CUDA graph capture: "auto" (default: active for SGLang targets, off
@@ -2212,7 +2212,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		getenv = func(k string) string { return lookupEnv(o.Env, k) }
 	}
 	runID := resolveRunIdentity(o.RunIdentity, getenv, deriveCaptureProfilerMode(o))
-	initialGraphTraceMode := string(graphTraceNode)
+	initialGraphTraceMode := string(graphTraceGraph)
 	if o.NoInject {
 		initialGraphTraceMode = "off"
 	} else if o.GraphTrace != "" {
@@ -2258,7 +2258,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	// nothing.
 	if o.Inject != "" || o.metricsBackend != nil {
 		backend := o.metricsBackend
-		if backend == nil && o.Metrics != metricsOff {
+		if backend == nil && o.Metrics != "" && o.Metrics != metricsOff {
 			backend = cuptiMetrics{}
 		}
 		begin := time.Now()

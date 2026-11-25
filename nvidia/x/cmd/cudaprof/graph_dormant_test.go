@@ -143,10 +143,11 @@ func TestStubAgentDormantMode(t *testing.T) {
 	if rep.Subscribed != 1 {
 		t.Fatalf("subscribed = %d, want 1", rep.Subscribed)
 	}
-	// Before range opens: only MARKER activity kind is enabled; high-rate API
+	// Before range opens: only sticky GRAPH_TRACE is enabled (default mode is
+	// "graph"); MARKER is disabled while not in graph capture; high-rate API
 	// callbacks are OFF; RESOURCE and profiler-API triggers are ON.
 	if rep.BeforeKinds != 1 {
-		t.Errorf("before_kinds = %d, want 1 (capture-time MARKER only)", rep.BeforeKinds)
+		t.Errorf("before_kinds = %d, want 1 (sticky GRAPH_TRACE only; MARKER disabled while dormant)", rep.BeforeKinds)
 	}
 	if rep.BeforeDriverLaunch != 0 || rep.BeforeRuntimeLaunch != 0 || rep.BeforeRuntimeGraphLaunch != 0 {
 		t.Errorf("before high-rate callbacks enabled: driver=%d runtime=%d graph=%d, want all 0",
@@ -171,9 +172,9 @@ func TestStubAgentDormantMode(t *testing.T) {
 		t.Errorf("inside records = %d, want > 0", rep.Inside)
 	}
 	// After range closes: high-rate callbacks and activity kinds are disarmed
-	// again while RESOURCE and profiler-API triggers remain enabled.
+	// again while sticky GRAPH_TRACE, RESOURCE, and profiler-API triggers remain enabled.
 	if rep.AfterKinds != 1 {
-		t.Errorf("after_kinds = %d, want 1 (capture-time MARKER only)", rep.AfterKinds)
+		t.Errorf("after_kinds = %d, want 1 (sticky GRAPH_TRACE only; MARKER disabled while dormant)", rep.AfterKinds)
 	}
 	if rep.AfterDriverLaunch != 0 || rep.AfterRuntimeLaunch != 0 || rep.AfterRuntimeGraphLaunch != 0 {
 		t.Errorf("after high-rate callbacks still enabled: driver=%d runtime=%d graph=%d, want all 0",
@@ -195,8 +196,45 @@ func TestStubAgentDormantMode(t *testing.T) {
 	if !strings.Contains(string(state.capabilityData), `"dormant":"armed"`) {
 		t.Errorf("capability missing dormant:armed: %s", state.capabilityData)
 	}
-	if !strings.Contains(string(state.capabilityData), `"graph_trace_mode":"node"`) {
-		t.Errorf("capability missing graph_trace_mode:node: %s", state.capabilityData)
+	if !strings.Contains(string(state.capabilityData), `"graph_trace_mode":"graph"`) {
+		t.Errorf("capability missing default graph_trace_mode:graph: %s", state.capabilityData)
+	}
+
+	// Explicit opt-in CUDAPROF_GRAPH_TRACE=node: zero activity kinds enabled
+	// while dormant (neither GRAPH_TRACE nor MARKER when not in graph capture).
+	nodeDir := t.TempDir()
+	nodeCmd := exec.Command(target, "dormant", "1", "2", "4", "0", "1")
+	nodeCmd.Env = append(slices.Clone(base),
+		"CUDAPROF_TRANSPORT="+nodeDir,
+		"CUDAPROF_SESSION="+session,
+		"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi",
+		"CUDAPROF_DORMANT=1",
+		"CUDAPROF_GRAPH_TRACE=node",
+		"CUDAPROF_MODULES=1",
+		"CUDAPROF_GRAPH_LIFECYCLE=1",
+		"CUDAPROF_ANNOTATE_GRAPHS=1",
+	)
+	nodeOut, err := nodeCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("stub agent dormant node: %v\n%s", err, nodeOut)
+	}
+	var nodeRep dormantScenarioReport
+	if err := json.Unmarshal(nodeOut, &nodeRep); err != nil {
+		t.Fatalf("decode dormant node report %q: %v", nodeOut, err)
+	}
+	if nodeRep.BeforeKinds != 0 || nodeRep.AfterKinds != 0 {
+		t.Errorf("node mode dormant kinds: before=%d after=%d, want 0/0", nodeRep.BeforeKinds, nodeRep.AfterKinds)
+	}
+	nodeJournals, _ := filepath.Glob(filepath.Join(nodeDir, "*", "*.journal"))
+	if len(nodeJournals) != 1 {
+		t.Fatalf("node journals = %q, want 1", nodeJournals)
+	}
+	_, nodeState, _, _, _, _, err := observeJournal(nodeJournals[0], session, nodeCmd.Process.Pid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(nodeState.capabilityData), `"graph_trace_mode":"node"`) {
+		t.Errorf("node mode capability missing graph_trace_mode:node: %s", nodeState.capabilityData)
 	}
 }
 
@@ -282,14 +320,25 @@ func TestGraphTraceModeInStatusSummaryAndFleet(t *testing.T) {
 		want string
 	}{
 		{
-			name: "node",
+			name: "default_graph",
 			opts: captureOptions{
 				command:      []string{target, "sustained", "1", "1", "4", "0"},
 				NoInject:     true,
 				Stdout:       io.Discard,
 				DrainTimeout: time.Second,
 			},
-			want: "node", // stub agent writes capability with graph_trace_mode=node
+			want: "graph", // stub agent defaults to graph_trace_mode=graph
+		},
+		{
+			name: "node",
+			opts: captureOptions{
+				command:      []string{target, "sustained", "1", "1", "4", "0"},
+				NoInject:     true,
+				GraphTrace:   graphTraceNode,
+				Stdout:       io.Discard,
+				DrainTimeout: time.Second,
+			},
+			want: "node",
 		},
 		{
 			name: "graph",

@@ -75,7 +75,7 @@ func TestDeriveCaptureProfilerMode(t *testing.T) {
 		opts captureOptions
 		want string
 	}{
-		{name: "default_node", opts: captureOptions{}, want: profilerModeNode},
+		{name: "default_graph", opts: captureOptions{}, want: profilerModeGraph},
 		{name: "explicit_node", opts: captureOptions{GraphTrace: graphTraceNode}, want: profilerModeNode},
 		{name: "graph_mode", opts: captureOptions{GraphTrace: graphTraceGraph}, want: profilerModeGraph},
 		{name: "pm_sampling", opts: captureOptions{PMSampling: true}, want: profilerModePMSampling},

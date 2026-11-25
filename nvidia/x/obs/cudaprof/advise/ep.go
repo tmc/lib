@@ -698,10 +698,10 @@ func analyzeEP(ranks []Rank, allStreams []map[uint32][]timeline.Event, matches [
 		summary.BytesProvenanceNote = "Measured from CUPTI P2P memcpy activity records (CUPTI_ACTIVITY_KIND_MEMCPY2 / ActivityMemcpyPtoP4)."
 	case summary.HiddenBytesPerToken > 0 && summary.JoinedSteps > 0:
 		summary.BytesProvenance = EPBytesEstimated
-		summary.BytesProvenanceNote = "Estimated from joined tokens-per-expert * hidden_bytes_per_token; kernel-initiated DeepEP/NVSHMEM transfers do not emit CUPTI per-peer byte activity records (CUPTI_ACTIVITY_KIND_MEMCPY2 only covers explicit P2P memcpys)."
+		summary.BytesProvenanceNote = "Estimated from joined tokens-per-expert * hidden_bytes_per_token; FlashInfer/TRT-LLM/DeepEP kernels perform kernel-initiated NVLink P2P loads/stores which CUPTI MEMCPY2 does not observe (CUPTI_ACTIVITY_KIND_MEMCPY2 only covers explicit P2P memcpys), so bytes per peer are estimated from token counts rather than measured by MEMCPY2."
 	default:
 		summary.BytesProvenance = EPBytesUnavailable
-		summary.BytesProvenanceNote = "Unavailable: kernel-initiated DeepEP/NVSHMEM transfers do not emit CUPTI per-peer byte records (CUPTI_ACTIVITY_KIND_MEMCPY2 only covers explicit P2P memcpys), and hidden_bytes_per_token was not provided."
+		summary.BytesProvenanceNote = "Unavailable: FlashInfer/TRT-LLM/DeepEP kernels perform kernel-initiated NVLink P2P loads/stores which CUPTI MEMCPY2 does not observe (CUPTI_ACTIVITY_KIND_MEMCPY2 only covers explicit P2P memcpys), and hidden_bytes_per_token was not provided to estimate bytes per peer from token counts."
 	}
 
 	item := buildEPSkewItem(summary)
@@ -876,7 +876,11 @@ func (s *EPSummary) writeMarkdown(sb *strings.Builder) {
 		fmt.Fprintf(sb, "; cross-rank spread %.3f ms (baseline transfer %.3f ms)",
 			float64(s.TotalSpreadNanos)/1e6, float64(s.BaselineTransferNanos)/1e6)
 	}
-	fmt.Fprintf(sb, ". Bytes provenance: %s.\n\n", s.BytesProvenance)
+	if s.BytesProvenance != EPBytesMeasured && s.BytesProvenanceNote != "" {
+		fmt.Fprintf(sb, ". Bytes provenance: %s (%s)\n\n", s.BytesProvenance, s.BytesProvenanceNote)
+	} else {
+		fmt.Fprintf(sb, ". Bytes provenance: %s.\n\n", s.BytesProvenance)
+	}
 
 	sb.WriteString("| rank | dispatch ms | combine ms | total EP ms | tokens | load ratio | hottest expert | bytes/step |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, r := range s.Ranks {

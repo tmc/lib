@@ -157,36 +157,35 @@ func TestPrepareMetrics(t *testing.T) {
 		passes      string
 		dirs        []string // the chip directories written; STUB alone when nil
 	}{
-		{name: "default", backend: stubMetrics{}, source: "default", names: icache,
-			request: "sets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
+		{name: "default", backend: stubMetrics{}, source: "default", reason: "off"},
 		{name: "flag", backend: stubMetrics{passes: 2}, spec: "icache-l2", exclude: "^k[0-9]+$", source: "flag", names: metricSets["icache-l2"],
 			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\nexclude ^k[0-9]+$\n", passes: "passes 2\n"},
 		// Every chip gets its own directory, and a chip that lacks a
 		// counter gets the rest of them; a chip whose name could not be a
 		// directory gets none.
-		{name: "two chips", backend: stubMetrics{chips: []string{"A1", "B_2", "../C"}, lacks: map[string]bool{metricIDCMisses: true}, lacksOn: "B_2"}, source: "default",
+		{name: "two chips", backend: stubMetrics{chips: []string{"A1", "B_2", "../C"}, lacks: map[string]bool{metricIDCMisses: true}, lacksOn: "B_2"}, spec: "icache", source: "flag",
 			chip: "B_2", names: append(append([]string{}, icache[:3]...), icache[4:]...), unavailable: []string{metricIDCMisses},
-			request: "sets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n", dirs: []string{"A1", "B_2"}},
+			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n", dirs: []string{"A1", "B_2"}},
 		{name: "one chip of two", backend: stubMetrics{chips: []string{"A1", "B_2"}, lacks: map[string]bool{metricInstructions: true}, lacksOn: "A1"}, spec: metricInstructions, source: "flag",
 			chip: "B_2", names: []string{metricInstructions},
 			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n", dirs: []string{"B_2"}},
 		{name: "no chip of two", backend: stubMetrics{chips: []string{"A1", "B_2"}, lacks: map[string]bool{metricInstructions: true}}, spec: metricInstructions, source: "flag",
 			reason: "none of the 2 chips this CUPTI knows can be sampled as asked; for one: A1 offers none of the requested counters", unavailable: []string{metricInstructions}},
-		{name: "version unknown", backend: stubMetrics{verErr: errors.New("cupti: cannot open libcupti\ndetail")}, source: "default", reason: "CUPTI version unknown: cupti: cannot open libcupti"},
-		{name: "version zero", backend: stubMetrics{noVer: true}, source: "default", reason: "CUPTI version unknown: it reports none"},
-		{name: "no chips", backend: stubMetrics{chips: []string{}}, source: "default", reason: "no chip to configure counters for: the backend configures no chip"},
+		{name: "version unknown", backend: stubMetrics{verErr: errors.New("cupti: cannot open libcupti\ndetail")}, spec: "icache", source: "flag", reason: "CUPTI version unknown: cupti: cannot open libcupti"},
+		{name: "version zero", backend: stubMetrics{noVer: true}, spec: "icache", source: "flag", reason: "CUPTI version unknown: it reports none"},
+		{name: "no chips", backend: stubMetrics{chips: []string{}}, spec: "icache", source: "flag", reason: "no chip to configure counters for: the backend configures no chip"},
 		{name: "off", backend: stubMetrics{}, spec: "off", source: "flag", reason: "off"},
 		{name: "on", backend: stubMetrics{}, spec: "on", source: "flag", names: icache,
 			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n"},
 		{name: "bad spec", backend: stubMetrics{}, spec: "nonesuch", source: "flag", reason: `"nonesuch" is neither a named set (icache, icache-l2) nor a counter name`},
-		{name: "no backend", source: "default", reason: "no counter backend"},
-		{name: "no chip", backend: stubMetrics{chipErr: errors.New("cuda: no device\ndetail")}, source: "default", reason: "no chip to configure counters for: cuda: no device"},
-		{name: "one unavailable", backend: stubMetrics{lacks: map[string]bool{metricIDCMisses: true}}, source: "default",
+		{name: "no backend", spec: "icache", source: "flag", reason: "no counter backend"},
+		{name: "no chip", backend: stubMetrics{chipErr: errors.New("cuda: no device\ndetail")}, spec: "icache", source: "flag", reason: "no chip to configure counters for: cuda: no device"},
+		{name: "one unavailable", backend: stubMetrics{lacks: map[string]bool{metricIDCMisses: true}}, spec: "icache", source: "flag",
 			names: append(append([]string{}, icache[:3]...), icache[4:]...), unavailable: []string{metricIDCMisses},
-			request: "sets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
+			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n"},
 		{name: "none available", backend: stubMetrics{lacks: map[string]bool{metricInstructions: true}}, spec: metricInstructions, source: "flag",
 			reason: "STUB offers none of the requested counters", unavailable: []string{metricInstructions}},
-		{name: "clash", backend: stubMetrics{clash: true}, source: "default", reason: "counters do not configure together: too many passes"},
+		{name: "clash", backend: stubMetrics{clash: true}, spec: "icache", source: "flag", reason: "counters do not configure together: too many passes"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -418,35 +417,12 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 					t.Errorf("first %v of %v spent; want the 40 ms of setup in the first and not in the rest", time.Duration(m.FirstNanos), time.Duration(m.SpentNanos))
 				}
 			}},
-		{name: "default waits for its budget", steps: []string{"k0*50"},
-			reason: "no kernel was sampled within the request's budget; --metrics=on samples without waiting for it", kernels: map[string]kernel{"k0": {50, 0, "ok", ""}},
-			check: func(t *testing.T, m *captureMetrics) {
-				if m.Source != "default" || m.Processes[0].BudgetSkips != 49 {
-					t.Errorf("source %q, %d launches declined by the budget; want default and 49", m.Source, m.Processes[0].BudgetSkips)
-				}
-			}},
-		// A two-pass set needs 20 ms unspent before it starts, which 1% of
-		// 1.2 s is not. The agent learns the pass count with its chip, at
-		// the first launch one pass would have fitted, and declines then.
-		{name: "default with two passes after a second", steps: []string{"k0*3", "~1200", "k0*4"}, passes: 2, chip: "STUB",
-			reason: "no kernel was sampled within the request's budget; --metrics=on samples without waiting for it", kernels: map[string]kernel{"k0": {7, 0, "ok", ""}}},
-		// The same short run with --metrics=on is sampled from its second
-		// launch: on is the default set without the default's budget.
+		// --metrics=on opts in to the default icache set without budget delay.
 		{name: "on does not wait", steps: []string{"k0*50"}, spec: "on", sampled: 3,
 			kernels: map[string]kernel{"k0": {50, 3, "ok", ""}},
 			check: func(t *testing.T, m *captureMetrics) {
 				if m.Source != "flag" || m.Requested != metricsDefault || m.Processes[0].BudgetSkips != 0 {
 					t.Errorf("source %q, requested %q, %d launches declined by the budget; want flag, %s and 0", m.Source, m.Requested, m.Processes[0].BudgetSkips, metricsDefault)
-				}
-			}},
-		// 1.2 s in, 1% is 12 ms: room for a first set of each kernel, which
-		// needs 10 ms unspent, and for no second set, which needs twice
-		// that, so every kernel is sampled before any is sampled again.
-		{name: "default after a second", steps: []string{"k0*3", "~1200", "k0*3", "gemv*3"}, sampled: 2,
-			kernels: map[string]kernel{"k0": {6, 1, "ok", ""}, "gemv": {3, 1, "ok", ""}},
-			check: func(t *testing.T, m *captureMetrics) {
-				if got := m.Processes[0].BudgetSkips; got != 5 {
-					t.Errorf("%d launches declined by the budget, want 5", got)
 				}
 			}},
 	} {
@@ -725,8 +701,9 @@ func TestCaptureMetricsOffExportsZero(t *testing.T) {
 		name, spec, reason string
 		backend            metricsBackend
 	}{
+		{"default", "", "off", stubMetrics{}},
 		{"off", "off", "off", stubMetrics{}},
-		{"no chip", "", "no chip to configure counters for: no device", stubMetrics{chipErr: errors.New("no device")}},
+		{"no chip", "icache", "no chip to configure counters for: no device", stubMetrics{chipErr: errors.New("no device")}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			result, err := runCapture(t.Context(), captureOptions{

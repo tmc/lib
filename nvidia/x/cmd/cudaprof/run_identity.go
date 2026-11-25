@@ -88,10 +88,10 @@ func deriveCaptureProfilerMode(o captureOptions) string {
 	if o.PMSampling {
 		return profilerModePMSampling
 	}
-	if o.GraphTrace == graphTraceGraph {
-		return profilerModeGraph
+	if o.GraphTrace == graphTraceNode {
+		return profilerModeNode
 	}
-	return profilerModeNode
+	return profilerModeGraph
 }
 
 // deriveSGLangProfilerMode derives profiler_mode for the SGLang workload driver.

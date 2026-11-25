@@ -1515,11 +1515,12 @@ Options:
                                 "timer"), and in <path>.done when --finalize-request
                                 is also given; SIGUSR1 still finalizes sooner
   --graph-trace <mode>          how CUDA graph replays are traced: %[9]s (default), one
-                                kernel record per graph node carrying its graph and node
-                                ids, or %[10]s, one envelope per replay and no records for
-                                the kernels inside it (CUPTI's GRAPH_TRACE kind, cheaper to
-                                trace). The capture states the mode in effect as the agent
-                                capability's graph_trace_mode; sets CUDAPROF_GRAPH_TRACE
+                                envelope per replay and no records for the kernels inside it
+                                (CUPTI's GRAPH_TRACE kind, low overhead), or %[10]s, one
+                                kernel record per graph node carrying its graph and node ids
+                                (opt-in per-node attribution). The capture states the mode in
+                                effect as the agent capability's graph_trace_mode; sets
+                                CUDAPROF_GRAPH_TRACE
   --flush-interval <duration>   have the agent flush CUPTI's activity buffers this often, so a
                                 target that never finalizes still publishes records (sets
                                 CUDAPROF_FLUSH_INTERVAL_MS, whole milliseconds). Such a run
@@ -1689,7 +1690,7 @@ github.com/tmc/lib/nvidia/x/cuptirange owns range profiling with user replay;
 cuptimetrics lists the metrics a given chip offers.
 `, captureMaxRecords, captureFileBytes, captureTotalBytes,
 		captureRangeNone, captureRangeProfilerAPI, finalizeExit, finalizeProfilerStop, captureOutcomePartialRecovered,
-		graphTraceNode, graphTraceGraph, finalizeExitGroup)
+		graphTraceGraph, graphTraceNode, finalizeExitGroup)
 }
 
 type deviceProvenance struct {

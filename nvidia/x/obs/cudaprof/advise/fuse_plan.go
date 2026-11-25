@@ -520,6 +520,9 @@ func isFuseBarrier(ev fuseEvent) bool {
 }
 
 func isFuseCollectiveName(low string) bool {
+	if commKindName(low) != "" {
+		return true
+	}
 	return strings.Contains(low, "nccl") ||
 		strings.Contains(low, "allreduce") ||
 		strings.Contains(low, "all_reduce") ||
@@ -586,8 +589,9 @@ func classifyFusibleKernel(name string) (string, bool) {
 	}
 
 	// Quantization / dequantization kernels.
+	lowBase := stripTemplateArgs(low)
 	for _, kw := range []string{"dequant", "quantize", "quant", "fp8_scaled", "nvfp4", "block_scale"} {
-		if strings.Contains(low, kw) {
+		if strings.Contains(lowBase, kw) {
 			return "quant", true
 		}
 	}

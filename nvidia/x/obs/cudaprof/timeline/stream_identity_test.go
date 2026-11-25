@@ -197,3 +197,30 @@ func TestMultiProcessContextDeviceSyncResolution(t *testing.T) {
 		t.Errorf("sync nanos by device = %v, want map[0:500 1:1000]", byDev)
 	}
 }
+
+func TestJournalEventsGraphIDsAreLocalToJournal(t *testing.T) {
+	const nodeJournal = "worker-process-1001-1-capture.journal"
+	const envelopeJournal = "worker-process-1002-1-capture.journal"
+	nodes := obsjournaltest.NewProcess(1001, 1)
+	nodes.Append(wire.KindActivity, map[string]any{
+		"subtype": "kernel", "name": "kernel", "valid": true,
+		"start": 1000, "end": 2000, "graph_id": 7, "graph_node_id": 1,
+	})
+	envelope := obsjournaltest.NewProcess(1002, 1)
+	envelope.Append(wire.KindActivity, map[string]any{
+		"subtype": "graph_trace", "valid": true,
+		"start": 1000, "end": 2000, "graph_id": 7,
+	})
+	cap := &obsprofcore.Capture{Files: map[string][]byte{
+		nodeJournal: nodes.Finalize(), envelopeJournal: envelope.Finalize(),
+	}}
+	events, opaque, err := JournalEvents(cap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opaque || len(events) != 2 || !slices.ContainsFunc(events, func(e Event) bool {
+		return e.Journal == envelopeJournal && e.Subtype == "graph_trace"
+	}) {
+		t.Fatalf("JournalEvents = %+v, opaque %v, want node and opaque replay", events, opaque)
+	}
+}

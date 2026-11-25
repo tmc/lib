@@ -421,8 +421,8 @@ static int memset_enabled;
 static int overhead_enabled;
 static int graph_trace_enabled;
 /* graph_trace_mode is the graph trace mode the capability record reports:
-   "node", "graph" or "requested_unavailable". See graph_trace_requested. */
-static const char *graph_trace_mode = "node";
+   "graph" (default), "node" or "requested_unavailable". See graph_trace_requested. */
+static const char *graph_trace_mode = "graph";
 static int sync_enabled;
 static int external_enabled;
 static int marker_enabled;
@@ -1352,6 +1352,11 @@ static void *flush_worker(void *arg) {
 		   activity record ahead of them, and it refuses the whole journal for
 		   that. journal_ready is stored once both are down. */
 		if (!atomic_load(&journal_ready)) continue;
+		if (is_range_gated() &&
+		    !atomic_load_explicit(&collecting, memory_order_relaxed) &&
+		    !atomic_load_explicit(&range_draining, memory_order_relaxed)) {
+			continue;
+		}
 		(void)flush_all(0);
 	}
 }
@@ -4247,10 +4252,11 @@ static int append_overhead(const CUpti_ActivityOverhead *o) {
 }
 
 /* graph_trace_requested reports whether CUDAPROF_GRAPH_TRACE asks for graph
-   trace mode. Only "graph" does; unset, "node" or anything else is node mode. */
+   trace mode. Default is "graph" (replay envelope); only explicit "node"
+   switches to per-node kernel tracing. */
 static int graph_trace_requested(void) {
 	const char *v = getenv("CUDAPROF_GRAPH_TRACE");
-	return v != NULL && strcmp(v, "graph") == 0;
+	return v == NULL || *v == '\0' || strcmp(v, "node") != 0;
 }
 
 /* The graph replay envelope: one record per graph launch, spanning the whole
@@ -5110,6 +5116,30 @@ static void note_callback_latency(uint64_t began, uint64_t bytes, uint32_t recor
 
 #include "cupti_memory.h"
 
+#define BATCH_POOL_SLOTS 4
+static struct pending_record batch_pool[BATCH_POOL_SLOTS][ENQUEUE_BATCH];
+static atomic_int batch_pool_busy[BATCH_POOL_SLOTS];
+
+static struct pending_record *acquire_batch_slots(int *pool_idx) {
+	for (int i = 0; i < BATCH_POOL_SLOTS; i++) {
+		int expected = 0;
+		if (atomic_compare_exchange_strong(&batch_pool_busy[i], &expected, 1)) {
+			*pool_idx = i;
+			return batch_pool[i];
+		}
+	}
+	*pool_idx = -1;
+	return malloc(ENQUEUE_BATCH * sizeof(struct pending_record));
+}
+
+static void release_batch_slots(struct pending_record *slots, int pool_idx) {
+	if (pool_idx >= 0) {
+		atomic_store(&batch_pool_busy[pool_idx], 0);
+	} else {
+		free(slots);
+	}
+}
+
 static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uint8_t *buffer, size_t size, size_t valid_size) {
 	uint64_t callback_began = now_ns();
 	atomic_fetch_add(&callback_active, 1);
@@ -5136,15 +5166,29 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 		note_callback_latency(callback_began, 0, 0);
 		return;
 	}
+	/* Fast-path discard when dormant (outside an open capture range, not
+	   draining a closing range, and not capturing a CUDA graph): avoids
+	   per-buffer scratch allocation, record iteration, and CUPTI dropped-
+	   record queries for sticky GRAPH_TRACE buffers while dormant. */
+	if (is_range_gated() &&
+	     !atomic_load_explicit(&collecting, memory_order_relaxed) &&
+	     !atomic_load_explicit(&range_draining, memory_order_relaxed) &&
+	     atomic_load_explicit(&in_graph_capture, memory_order_relaxed) == 0) {
+		release_buffer(buffer);
+		atomic_fetch_sub(&callback_active, 1);
+		note_callback_latency(callback_began, valid_size, 0);
+		return;
+	}
 	end = begin + valid_size;
-	struct pending_record *batch_slots = malloc(ENQUEUE_BATCH * sizeof(*batch_slots));
+	int batch_pool_idx = -1;
+	struct pending_record *batch_slots = acquire_batch_slots(&batch_pool_idx);
 	struct pending_batch batch = {batch_slots, 0, batch_slots != NULL ? ENQUEUE_BATCH : 0};
 	struct pending_batch *prev_batch = active_enqueue_batch;
 	if (batch_slots != NULL) active_enqueue_batch = &batch;
 	CUpti_Activity *record = NULL;
-	CUptiResult next;
+	CUptiResult next = CUPTI_SUCCESS;
 	uint32_t decoded = 0;
-	while ((next = cuptiActivityGetNextRecord(buffer, valid_size, &record)) == CUPTI_SUCCESS && record != NULL) {
+	while (valid_size != 0 && (next = cuptiActivityGetNextRecord(buffer, valid_size, &record)) == CUPTI_SUCCESS && record != NULL) {
 		decoded++;
 		rp = (uintptr_t)record;
 		if (rp < begin || rp + sizeof(CUpti_Activity) < rp || rp + sizeof(CUpti_Activity) > end) {
@@ -5259,7 +5303,7 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 	if (batch_slots != NULL) {
 		(void)flush_enqueue_batch(&batch);
 		active_enqueue_batch = prev_batch;
-		free(batch_slots);
+		release_batch_slots(batch_slots, batch_pool_idx);
 	}
 	release_buffer(buffer);
 	(void)size;
@@ -5938,11 +5982,13 @@ static int set_activity_collection_mode(int on, int teardown) {
 		&overhead_enabled, &graph_trace_enabled, &sync_enabled, &external_enabled,
 		&marker_enabled, &runtime_enabled, &driver_enabled, &um_enabled,
 	};
-	/* Keep NVTX markers enabled while a capture-range is closed when graph
-	   lifecycle or capture-only graph annotation is active, so startup CUDA
-	   graph captures before cudaProfilerStart retain their module NVTX labels.
-	   Finalization teardown still disables every kind including MARKER. */
-	int keep_markers = !teardown && (graph_lifecycle_requested || annotate_graphs_requested);
+	/* Keep NVTX markers enabled while a capture-range is closed ONLY during
+	   active CUDA graph capture (in_graph_capture > 0), so startup graph
+	   captures retain their module NVTX labels without paying per-marker CUPTI
+	   activity overhead during steady-state dormant serving. Finalization
+	   teardown still disables every kind including MARKER. */
+	int keep_markers = !teardown && (graph_lifecycle_requested || annotate_graphs_requested) &&
+		atomic_load_explicit(&in_graph_capture, memory_order_relaxed) > 0;
 	int failures = 0;
 	if (dormant_active && range_subscribed && !teardown && on) {
 		failures += set_dormant_api_callbacks(1);
@@ -9095,11 +9141,32 @@ static void track_graph_capture_callback(CUpti_CallbackDomain domain, CUpti_Call
 	}
 	if (begin && data->callbackSite == CUPTI_API_EXIT &&
 	    data->functionReturnValue != NULL && *(const int *)data->functionReturnValue == 0) {
-		atomic_fetch_add_explicit(&in_graph_capture, 1, memory_order_relaxed);
+		int prev = atomic_fetch_add_explicit(&in_graph_capture, 1, memory_order_relaxed);
+		if (prev == 0 && dormant_active && marker_enabled && !atomic_load_explicit(&collecting, memory_order_relaxed)) {
+			(void)cuptiActivityEnable(CUPTI_ACTIVITY_KIND_MARKER);
+		}
 	} else if (end && data->callbackSite == CUPTI_API_EXIT) {
 		int cur = atomic_load_explicit(&in_graph_capture, memory_order_relaxed);
 		while (cur > 0 && !atomic_compare_exchange_weak_explicit(&in_graph_capture, &cur, cur - 1, memory_order_relaxed, memory_order_relaxed)) { }
+		if (cur == 1 && dormant_active && marker_enabled && !atomic_load_explicit(&collecting, memory_order_relaxed)) {
+			(void)cuptiActivityDisable(CUPTI_ACTIVITY_KIND_MARKER);
+		}
 	}
+}
+
+/* enable_graph_lifecycle_resource_callbacks enables only the graph-related
+   CUPTI_CB_DOMAIN_RESOURCE cbids handled by graph_lifecycle_resource (9..20,
+   22, 23), avoiding wholesale resource domain overhead while dormant. */
+static CUptiResult enable_graph_lifecycle_resource_callbacks(CUpti_SubscriberHandle sub) {
+	static const CUpti_CallbackId cbids[] = {
+		9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23,
+	};
+	CUptiResult first_err = CUPTI_SUCCESS;
+	for (size_t i = 0; i < sizeof(cbids) / sizeof(cbids[0]); i++) {
+		CUptiResult r = cuptiEnableCallback(1, sub, CUPTI_CB_DOMAIN_RESOURCE, cbids[i]);
+		if (r != CUPTI_SUCCESS && first_err == CUPTI_SUCCESS) first_err = r;
+	}
+	return first_err;
 }
 
 /* set_dormant_api_callbacks enables or disables high-rate driver and runtime
@@ -10103,13 +10170,13 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 		if (result == CUPTI_SUCCESS) overhead_enabled = 1;
 	}
 	/* Graph replays are traced one of two ways, and the reader chooses. In
-	   node mode, the default, GRAPH_TRACE stays off and every kernel node of
-	   a replay arrives as a kernel record carrying graphId and graphNodeId.
-	   In graph mode GRAPH_TRACE is enabled and CUPTI reports one envelope per
-	   replay instead, without the nodes inside it (see append_graph_trace):
-	   cheaper to trace, but the kernels in a replay are then invisible. A
-	   graph request CUPTI refuses leaves node mode in effect, and the
-	   capability record says the request went unmet. */
+	   graph mode, the default, GRAPH_TRACE is enabled and CUPTI reports one
+	   envelope per replay instead of per-node kernel records (see
+	   append_graph_trace), avoiding per-node graph instrumentation overhead.
+	   In node mode (CUDAPROF_GRAPH_TRACE=node), GRAPH_TRACE stays off so every
+	   kernel node of a replay arrives as a kernel record carrying graphId and
+	   graphNodeId. A graph request CUPTI refuses leaves node mode in effect,
+	   and the capability record says the request went unmet. */
 	if (graph_trace_requested()) {
 		graph_trace_mode = "requested_unavailable";
 		if (graph_trace_layout_ok) {
@@ -10119,6 +10186,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				graph_trace_mode = "graph";
 			}
 		}
+	} else {
+		graph_trace_mode = "node";
 	}
 	if (sync_layout_ok) {
 		result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_SYNCHRONIZATION);
@@ -10337,12 +10406,12 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				if (api_callbacks_requested) api_callbacks_enabled = 1;
 				if (dependency_requested) dependency_enabled = 1;
 				if (graph_lifecycle_requested) {
-					CUptiResult gr = cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE);
+					CUptiResult gr = enable_graph_lifecycle_resource_callbacks(range_subscriber);
 					if (gr == CUPTI_SUCCESS) {
 						graph_lifecycle_enabled = 1;
 						graph_runtime_replay_enabled = 3;
 					} else {
-						record_cupti_failure("cuptiEnableDomain(graph resource)", gr);
+						record_cupti_failure("cuptiEnableCallback(graph resource)", gr);
 					}
 				}
 				if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested) {
@@ -10370,7 +10439,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 					if (mr != CUPTI_SUCCESS) {
 						record_cupti_failure("cuptiEnableCallback(module loaded)", mr);
 						modules_enabled = 0;
-					} else {
+					} else if (!graph_trace_enabled) {
 						CUptiResult gcr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED);
 						if (gcr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node create)", gcr);
 						CUptiResult gr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED);
@@ -10586,10 +10655,12 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 					CUptiResult r = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, runtime_graph_updates[i]);
 					if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph update)", r);
 				}
-				CUptiResult gcr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED);
-				if (gcr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node create)", gcr);
-				CUptiResult gr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED);
-				if (gr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node clone)", gr);
+				if (!graph_trace_enabled) {
+					CUptiResult gcr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED);
+					if (gcr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node create)", gcr);
+					CUptiResult gr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED);
+					if (gr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node clone)", gr);
+				}
 				static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } module_trace[] = {
 					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphAddKernelNode},
 					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphAddKernelNode_v2},

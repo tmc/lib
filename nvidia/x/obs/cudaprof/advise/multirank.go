@@ -345,6 +345,10 @@ func AnalyzeRanksWithOptions(ranks []Rank, opts RankOptions) (*Report, error) {
 			sums[i].ComputeNanos = int64(s.compute)
 			sums[i].CommNanos = int64(s.comm)
 			sums[i].ExposedCommNanos = int64(s.exposed)
+		} else {
+			span, busy := summarizeRankActivity(data[i].streams)
+			sums[i].SpanNanos = int64(span)
+			sums[i].ComputeNanos = int64(busy)
 		}
 	}
 	var skewTotal int64

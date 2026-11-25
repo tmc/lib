@@ -1844,8 +1844,8 @@ func classifyExportKernelFamily(name string) (family string, unaligned bool) {
 		return "cuBLAS / CUTLASS GEMM", false
 	case strings.Contains(lower, "softmax") || strings.Contains(lower, "reduce"):
 		return "Reduce / Softmax", false
-	case strings.Contains(lower, "embed") || strings.Contains(lower, "cast") || strings.Contains(lower, "quant") ||
-		strings.Contains(lower, "dequant") || strings.Contains(lower, "pack") || strings.Contains(lower, "unpack") ||
+	case strings.Contains(lower, "embed") || strings.Contains(lower, "cast") || strings.Contains(stripTemplateArgs(lower), "quant") ||
+		strings.Contains(stripTemplateArgs(lower), "dequant") || strings.Contains(lower, "pack") || strings.Contains(lower, "unpack") ||
 		strings.Contains(lower, "copy") || strings.Contains(lower, "transpose") || strings.Contains(lower, "elementwise"):
 		return "Quant / Copy / Prep", false
 	case name == "":
