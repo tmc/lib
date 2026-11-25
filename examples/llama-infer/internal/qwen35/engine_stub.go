@@ -10,6 +10,7 @@ type EngineOptions struct {
 	MaxBatch      int
 	MaxSeqLen     int
 	UseCUDAGraph  bool
+	ExactReplay   bool
 }
 
 // Engine is a stub on platforms without CUDA driver support.
@@ -20,10 +21,16 @@ func NewEngine(_ string, _ EngineOptions) (*Engine, error) {
 	return nil, errors.New("qwen35: CUDA engine requires linux with NVIDIA driver")
 }
 
-func (e *Engine) Config() *Config                                                       { return nil }
-func (e *Engine) GPUWeightBytes() int64                                                 { return 0 }
-func (e *Engine) ResetSlot(int32) error                                                 { return errors.New("qwen35: unsupported platform") }
-func (e *Engine) Close()                                                                {}
-func (e *Engine) ForwardBatch(_, _, _ []int32, _ bool) ([]int32, [][]float32, error)    { return nil, nil, errors.New("qwen35: unsupported platform") }
-func (e *Engine) Prefill(_ int32, _ []int32, _ bool) (int32, []float32, error)          { return 0, nil, errors.New("qwen35: unsupported platform") }
-func (e *Engine) PrefillBatch(_ []int32, _ [][]int32) ([]int32, error)                  { return nil, errors.New("qwen35: unsupported platform") }
+func (e *Engine) Config() *Config       { return nil }
+func (e *Engine) GPUWeightBytes() int64 { return 0 }
+func (e *Engine) ResetSlot(int32) error { return errors.New("qwen35: unsupported platform") }
+func (e *Engine) Close()                {}
+func (e *Engine) ForwardBatch(_, _, _ []int32, _ bool) ([]int32, [][]float32, error) {
+	return nil, nil, errors.New("qwen35: unsupported platform")
+}
+func (e *Engine) Prefill(_ int32, _ []int32, _ bool) (int32, []float32, error) {
+	return 0, nil, errors.New("qwen35: unsupported platform")
+}
+func (e *Engine) PrefillBatch(_ []int32, _ [][]int32) ([]int32, error) {
+	return nil, errors.New("qwen35: unsupported platform")
+}

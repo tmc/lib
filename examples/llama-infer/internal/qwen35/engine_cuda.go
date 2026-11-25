@@ -22,7 +22,10 @@ type EngineOptions struct {
 	DeviceOrdinal int
 	MaxBatch      int  // max concurrent slots (1..8)
 	MaxSeqLen     int  // max sequence length per slot for full-attention KV cache
-	UseCUDAGraph  bool // capture & replay decode graphs per batch size B=1..MaxBatch
+	UseCUDAGraph  bool // capture & replay decode graphs
+
+	// ExactReplay runs prefill and decode through the same one-token kernels.
+	ExactReplay bool
 }
 
 type kernels struct {
@@ -885,12 +888,47 @@ func (e *Engine) ForwardBatch(tokens, slots, positions []int32, wantLogits bool)
 		return nil, nil, fmt.Errorf("qwen35: mismatched batch lengths tokens=%d slots=%d pos=%d",
 			len(tokens), len(slots), len(positions))
 	}
+	var seen uint8
 	for b := 0; b < batch; b++ {
+		if slots[b] < 0 || int(slots[b]) >= e.opts.MaxBatch {
+			return nil, nil, fmt.Errorf("qwen35: slot[%d]=%d out of range [0, %d)", b, slots[b], e.opts.MaxBatch)
+		}
+		bit := uint8(1) << slots[b]
+		if seen&bit != 0 {
+			return nil, nil, fmt.Errorf("qwen35: duplicate slot %d", slots[b])
+		}
+		seen |= bit
+		if tokens[b] < 0 || int(tokens[b]) >= e.cfg.VocabSize {
+			return nil, nil, fmt.Errorf("qwen35: token[%d]=%d out of range [0, %d)", b, tokens[b], e.cfg.VocabSize)
+		}
 		if positions[b] < 0 || int(positions[b]) >= e.opts.MaxSeqLen {
 			return nil, nil, fmt.Errorf("qwen35: pos[%d]=%d out of range [0, %d)", b, positions[b], e.opts.MaxSeqLen)
 		}
 	}
 
+	if e.opts.ExactReplay && batch > 1 {
+		out := make([]int32, batch)
+		var logits [][]float32
+		if wantLogits {
+			logits = make([][]float32, batch)
+		}
+		for i := range tokens {
+			one, row, err := e.forwardBatchLocked(tokens[i:i+1], slots[i:i+1], positions[i:i+1], wantLogits)
+			if err != nil {
+				return nil, nil, err
+			}
+			out[i] = one[0]
+			if wantLogits {
+				logits[i] = row[0]
+			}
+		}
+		return out, logits, nil
+	}
+	return e.forwardBatchLocked(tokens, slots, positions, wantLogits)
+}
+
+func (e *Engine) forwardBatchLocked(tokens, slots, positions []int32, wantLogits bool) ([]int32, [][]float32, error) {
+	batch := len(tokens)
 	if err := e.dTokenIDs.Slice(0, batch).CopyFromHostAsync(tokens, e.stream); err != nil {
 		return nil, nil, err
 	}
@@ -1198,8 +1236,11 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 // whose combined length fits in maxPrefillChunk), returning the first predicted
 // next token for each slot.
 func (e *Engine) PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error) {
-	if len(slots) != len(prompts) || len(slots) == 0 {
+	if len(slots) != len(prompts) || len(slots) == 0 || len(slots) > e.opts.MaxBatch {
 		return nil, fmt.Errorf("qwen35: invalid PrefillBatch len slots=%d prompts=%d", len(slots), len(prompts))
+	}
+	if e.opts.ExactReplay {
+		return e.prefillExactBatch(slots, prompts)
 	}
 	if len(slots) == 1 {
 		tok, _, err := e.Prefill(slots[0], prompts[0], false)
@@ -1297,6 +1338,14 @@ func (e *Engine) PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
 // attention kernels, returning the predicted next token after the final prompt
 // token (and optionally its logits).
 func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int32, []float32, error) {
+	if e.opts.ExactReplay {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err := e.validateExactPrompt(slot, promptTokens); err != nil {
+			return 0, nil, err
+		}
+		return e.prefillExactLocked(slot, promptTokens, wantLogits)
+	}
 	if len(promptTokens) == 0 {
 		return 0, nil, fmt.Errorf("qwen35: empty prompt")
 	}

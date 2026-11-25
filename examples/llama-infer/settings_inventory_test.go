@@ -236,7 +236,7 @@ func unregisteredSettingsInputs(inputs []settingsInput) []string {
 	// option names inventoried at that command's path.
 	qwenFlags := map[string]bool{
 		"model-name": true, "parity": true, "addr": true, "max-tokens": true,
-		"max-batch": true, "max-seq": true, "device": true, "graph": true,
+		"max-batch": true, "max-seq": true, "device": true, "graph": true, "exact-replay": true,
 	}
 	var missing []string
 	for _, in := range inputs {

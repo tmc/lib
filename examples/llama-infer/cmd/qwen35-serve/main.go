@@ -54,6 +54,7 @@ func main() {
 	maxSeq := flag.Int("max-seq", 4096, "Max sequence length per slot")
 	device := flag.Int("device", 0, "CUDA device ordinal")
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
+	exactReplay := flag.Bool("exact-replay", true, "Use batch-independent one-token prefill and decode reductions")
 	flag.Parse()
 
 	if *modelDir == "" || (!*parity && !*serve) {
@@ -74,6 +75,7 @@ func main() {
 		MaxBatch:      *maxBatch,
 		MaxSeqLen:     *maxSeq,
 		UseCUDAGraph:  *useGraph,
+		ExactReplay:   *exactReplay,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)
