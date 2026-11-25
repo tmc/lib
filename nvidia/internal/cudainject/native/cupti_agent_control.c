@@ -1913,6 +1913,22 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	if (strcmp(scenario, "memcpy2") == 0) {
+		uint32_t device = (uint32_t)arg_uint(argc, argv, 2, 0);
+		uint32_t src_dev = (uint32_t)arg_uint(argc, argv, 3, 0);
+		uint32_t dst_dev = (uint32_t)arg_uint(argc, argv, 4, 1);
+		uint64_t bytes = argc > 5 ? strtoull(argv[5], NULL, 10) : 1048576ULL;
+		const char *kname = argc > 6 && argv[6][0] != '\0' ? argv[6] : NULL;
+		int offered = 0;
+		if (kname != NULL) {
+			offered += cudaprof_test_offer_named_kernel(kname, device, 1000000ULL, 1200000ULL, 10);
+		}
+		offered += cudaprof_test_offer_memcpy2(device, src_dev, dst_dev, bytes, 1210000ULL, 1310000ULL, 11);
+		printf("{\"scenario\":\"memcpy2\",\"offered\":%d}\n", offered);
+		fflush(stdout);
+		return 0;
+	}
+
 	if (strcmp(scenario, "pcsampling") == 0) {
 		unsigned ready_after = arg_uint(argc, argv, 2, 0);
 		unsigned num_reasons = arg_uint(argc, argv, 3, 4);

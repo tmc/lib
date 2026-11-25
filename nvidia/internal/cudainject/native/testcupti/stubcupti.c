@@ -49,6 +49,7 @@ static size_t record_size(CUpti_ActivityKind kind) {
 	case CUPTI_ACTIVITY_KIND_KERNEL:
 	case CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL: n = sizeof(TEST_KERNEL_TYPE); break;
 	case CUPTI_ACTIVITY_KIND_MEMCPY: n = sizeof(CUpti_ActivityMemcpy6); break;
+	case CUPTI_ACTIVITY_KIND_MEMCPY2: n = sizeof(CUpti_ActivityMemcpyPtoP4); break;
 	case CUPTI_ACTIVITY_KIND_MEMSET: n = sizeof(CUpti_ActivityMemset4); break;
 	case CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER: n = sizeof(CUpti_ActivityUnifiedMemoryCounter3); break;
 	case CUPTI_ACTIVITY_KIND_OVERHEAD: n = sizeof(CUpti_ActivityOverhead); break;
@@ -140,6 +141,10 @@ CUptiResult cuptiActivityEnable(CUpti_ActivityKind kind) {
         const char *value=getenv("CUDAPROF_TEST_UM_ENABLE_RESULT");
         if(value!=NULL && strtol(value,NULL,10)!=0)return (CUptiResult)strtol(value,NULL,10);
     }
+	if (kind == CUPTI_ACTIVITY_KIND_MEMCPY2) {
+		const char *refuse = getenv("CUDAPROF_TEST_REFUSE_MEMCPY2");
+		if (refuse != NULL && *refuse != '\0' && strcmp(refuse, "0") != 0) return CUPTI_ERROR_NOT_SUPPORTED;
+	}
 	unsigned at = next_call_sequence();
 	unsigned unset = 0;
 	/* Only the FIRST enable matters: the requirement is that no record can be
@@ -400,6 +405,60 @@ int cudaprof_test_offer_kernel(uint32_t correlation) {
 	k->gridX = k->gridY = k->gridZ = 1;
 	k->blockX = 32;
 	k->blockY = k->blockZ = 1;
+	complete_cb(NULL, 7, buffer, size, n);
+	return 1;
+}
+
+int cudaprof_test_offer_named_kernel(const char *name, uint32_t device_id, uint64_t start, uint64_t end, uint32_t correlation) {
+	if (request_cb == NULL || complete_cb == NULL) return -1;
+	if (!kind_enabled(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) return 0;
+	uint8_t *buffer = NULL;
+	size_t size = 0, max_records = 0;
+	request_cb(&buffer, &size, &max_records);
+	size_t n = record_size(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
+	if (buffer == NULL || size < n) return 0;
+	TEST_KERNEL_TYPE *k = (TEST_KERNEL_TYPE *)buffer;
+	memset(k, 0, n);
+	k->kind = CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL;
+	k->name = name != NULL ? name : "cudaprof_module_kernel";
+	k->start = start;
+	k->end = end;
+	k->queued = start > 10 ? start - 10 : start;
+	k->submitted = start > 5 ? start - 5 : start;
+	k->deviceId = device_id;
+	k->contextId = 1;
+	k->streamId = 7;
+	k->correlationId = correlation;
+	k->gridX = k->gridY = k->gridZ = 1;
+	k->blockX = 32;
+	k->blockY = k->blockZ = 1;
+	complete_cb(NULL, 7, buffer, size, n);
+	return 1;
+}
+
+int cudaprof_test_offer_memcpy2(uint32_t device_id, uint32_t src_device_id, uint32_t dst_device_id, uint64_t bytes, uint64_t start, uint64_t end, uint32_t correlation) {
+	if (request_cb == NULL || complete_cb == NULL) return -1;
+	if (!kind_enabled(CUPTI_ACTIVITY_KIND_MEMCPY2)) return 0;
+	uint8_t *buffer = NULL;
+	size_t size = 0, max_records = 0;
+	request_cb(&buffer, &size, &max_records);
+	size_t n = record_size(CUPTI_ACTIVITY_KIND_MEMCPY2);
+	if (buffer == NULL || size < n) return 0;
+	CUpti_ActivityMemcpyPtoP4 *m2 = (CUpti_ActivityMemcpyPtoP4 *)buffer;
+	memset(m2, 0, n);
+	m2->kind = CUPTI_ACTIVITY_KIND_MEMCPY2;
+	m2->copyKind = CUPTI_ACTIVITY_MEMCPY_KIND_PTOP;
+	m2->bytes = bytes;
+	m2->start = start;
+	m2->end = end;
+	m2->deviceId = device_id;
+	m2->contextId = 1;
+	m2->streamId = 7;
+	m2->srcDeviceId = src_device_id;
+	m2->srcContextId = 1;
+	m2->dstDeviceId = dst_device_id;
+	m2->dstContextId = 2;
+	m2->correlationId = correlation;
 	complete_cb(NULL, 7, buffer, size, n);
 	return 1;
 }
@@ -994,6 +1053,9 @@ CUptiResult cuptiActivityGetStructSize(CUpti_ActivityKind kind, uint32_t flags, 
 	case CUPTI_ACTIVITY_KIND_MEMCPY:
 		*size = sizeof(CUpti_ActivityMemcpy6);
 		return CUPTI_SUCCESS;
+	case CUPTI_ACTIVITY_KIND_MEMCPY2:
+		*size = sizeof(CUpti_ActivityMemcpyPtoP4);
+		return CUPTI_SUCCESS;
 	case CUPTI_ACTIVITY_KIND_MEMSET:
 		*size = sizeof(CUpti_ActivityMemset4);
 		return CUPTI_SUCCESS;
@@ -1090,6 +1152,9 @@ CUptiResult cudaprof_test_mock_short_graph_trace_struct_size(CUpti_ActivityKind 
 		return CUPTI_SUCCESS;
 	case CUPTI_ACTIVITY_KIND_MEMCPY:
 		*size = sizeof(CUpti_ActivityMemcpy6);
+		return CUPTI_SUCCESS;
+	case CUPTI_ACTIVITY_KIND_MEMCPY2:
+		*size = sizeof(CUpti_ActivityMemcpyPtoP4);
 		return CUPTI_SUCCESS;
 	case CUPTI_ACTIVITY_KIND_MEMSET:
 		*size = sizeof(CUpti_ActivityMemset4);

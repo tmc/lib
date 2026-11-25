@@ -159,6 +159,14 @@ func readCodeCapture(paths []string) (*cudaprof.Capture, error) {
 
 // adviseRanks analyzes the captures of several ranks of one job together.
 func adviseRanks(opts adviseOptions, limits cudaprof.Limits) error {
+	var epDist *advise.EPDistribution
+	if opts.epDistribution != "" {
+		var err error
+		epDist, err = advise.ReadEPDistribution(opts.epDistribution)
+		if err != nil {
+			return fmt.Errorf("advise: %w", err)
+		}
+	}
 	var ranks []advise.Rank
 	for _, name := range append([]string{opts.capture}, opts.ranks...) {
 		path, err := filepath.Abs(name)
@@ -171,7 +179,10 @@ func adviseRanks(opts adviseOptions, limits cudaprof.Limits) error {
 		}
 		ranks = append(ranks, advise.Rank{Name: strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)), Capture: cap})
 	}
-	report, err := advise.AnalyzeRanks(ranks, opts.align)
+	report, err := advise.AnalyzeRanksWithOptions(ranks, advise.RankOptions{
+		Alignment:      opts.align,
+		EPDistribution: epDist,
+	})
 	if err != nil {
 		return fmt.Errorf("advise: %w", err)
 	}
@@ -181,6 +192,14 @@ func adviseRanks(opts adviseOptions, limits cudaprof.Limits) error {
 // adviseProcesses analyzes the process generations of one capture, such as
 // the tensor-parallel workers of a server, as the ranks of one job.
 func adviseProcesses(opts adviseOptions, limits cudaprof.Limits) error {
+	var epDist *advise.EPDistribution
+	if opts.epDistribution != "" {
+		var err error
+		epDist, err = advise.ReadEPDistribution(opts.epDistribution)
+		if err != nil {
+			return fmt.Errorf("advise: %w", err)
+		}
+	}
 	path, err := filepath.Abs(opts.capture)
 	if err != nil {
 		return err
@@ -202,7 +221,10 @@ func adviseProcesses(opts adviseOptions, limits cudaprof.Limits) error {
 			ranks[i].Keep = keep
 		}
 	}
-	report, err := advise.AnalyzeRanks(ranks, opts.align)
+	report, err := advise.AnalyzeRanksWithOptions(ranks, advise.RankOptions{
+		Alignment:      opts.align,
+		EPDistribution: epDist,
+	})
 	if err != nil {
 		return fmt.Errorf("advise: %w", err)
 	}
@@ -227,7 +249,7 @@ func printAdvice(report *advise.Report, opts adviseOptions) error {
 	return nil
 }
 
-const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-device PRODUCT] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-device PRODUCT] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
+const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-device PRODUCT] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE]] [-warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] [-ep-distribution FILE] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align clock|collective] -per-process [-rank-pattern RE] [-ep-distribution FILE] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-device PRODUCT] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
 
 type adviseOptions struct {
 	codeSizeBytes uint64
@@ -238,8 +260,9 @@ type adviseOptions struct {
 
 	// ranks are the captures after the first, which select a multi-rank
 	// analysis aligned by align.
-	ranks []string
-	align advise.Alignment
+	ranks          []string
+	align          advise.Alignment
+	epDistribution string
 
 	// perProcess analyzes each process generation of one capture as a
 	// rank, named by rankPattern when it is set.
@@ -390,6 +413,11 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 			v, err = value()
 			opts.align = advise.Alignment(v)
 			alignSet = true
+		case name == "ep-distribution":
+			opts.epDistribution, err = value()
+			if err == nil && opts.epDistribution == "" {
+				err = errors.New("empty -ep-distribution path")
+			}
 		case !hasVal && name == "per-process":
 			opts.perProcess = true
 		case name == "rank-pattern":
@@ -422,6 +450,9 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	}
 	if opts.rankPattern != nil && !opts.perProcess {
 		return opts, errors.New("-rank-pattern needs -per-process")
+	}
+	if opts.epDistribution != "" && len(opts.ranks) == 0 && !opts.perProcess {
+		return opts, errors.New("-ep-distribution requires multiple ranks or -per-process")
 	}
 	if opts.perProcess && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "" || opts.warmup != nil || opts.phase >= 0) {
 		return opts, errors.New("-per-process takes one capture, without -base, -iteration-marker, -target, -phase or warmup selection")

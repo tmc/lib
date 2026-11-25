@@ -175,6 +175,21 @@ type RankTimeline struct {
 	// ranks (without requiring IKET instrumentation), plus an IKET cross-check
 	// when IKETCollective is also present.
 	CommLatency *CommLatencySummary `json:"comm_latency,omitempty"`
+
+	// EP summarizes expert-parallel dispatch/combine timing, per-step token
+	// skew vs transfer/network spread, and per-peer byte provenance.
+	EP *EPSummary `json:"ep,omitempty"`
+}
+
+// RankOptions configures optional inputs to [AnalyzeRanksWithOptions].
+type RankOptions struct {
+	// Alignment puts the ranks' timelines on one clock. Zero defaults to
+	// [AlignCollective].
+	Alignment Alignment
+
+	// EPDistribution, when non-nil, joins per-step tokens-per-expert counts
+	// to matched EP dispatch and combine collectives.
+	EPDistribution *EPDistribution
 }
 
 type matchedCollective struct{ evs []timeline.Event }
@@ -184,6 +199,13 @@ type matchedCollective struct{ evs []timeline.Event }
 // others wait on, and each rank's exposed communication. The kernel findings
 // of each rank are [Analyze]'s to report, one capture at a time.
 func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
+	return AnalyzeRanksWithOptions(ranks, RankOptions{Alignment: align})
+}
+
+// AnalyzeRanksWithOptions analyzes the captures of the ranks of one job
+// together with optional sidecar inputs such as per-step EP token counts.
+func AnalyzeRanksWithOptions(ranks []Rank, opts RankOptions) (*Report, error) {
+	align := opts.Alignment
 	if len(ranks) < 2 {
 		return nil, errors.New("analyze ranks: need at least two ranks")
 	}
@@ -470,6 +492,12 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 		}
 	}
 	tl.CommLatency = analyzeCommLatency(ranks, matches, tl.IKETCollective)
+	if epSummary, epItem := analyzeEP(ranks, allStreams, matches, opts.EPDistribution); epSummary != nil {
+		tl.EP = epSummary
+		if epItem != nil {
+			report.Items = append(report.Items, *epItem)
+		}
+	}
 	for i, s := range sums {
 		if s.ExposedCommNanos <= 0 || s.SpanNanos <= 0 {
 			continue
@@ -586,4 +614,5 @@ func (tl *RankTimeline) writeRanks(sb *strings.Builder) {
 	tl.HostStraggler.writeMarkdown(sb)
 	tl.CommLatency.writeMarkdown(sb)
 	tl.IKETCollective.writeMarkdown(sb)
+	tl.EP.writeMarkdown(sb)
 }

@@ -32,13 +32,76 @@ func commKind(ev timeline.Event) string {
 	return commKindName(ev.Name)
 }
 
+const (
+	commKindEPDispatch = "EP dispatch"
+	commKindEPCombine  = "EP combine"
+)
+
+func isEPCommKind(kind string) bool {
+	return kind == commKindEPDispatch || kind == commKindEPCombine
+}
+
+// hasDelimitedPrefix reports whether sub appears in s not immediately preceded
+// by an ASCII letter. This accepts start-of-string, '_', ':', spaces, and
+// Itanium C++ mangling length digits (e.g. "12a2a_dispatch") while rejecting
+// accidental suffix hits such as "sleep_dispatch" for "ep_dispatch".
+func hasDelimitedPrefix(s, sub string) bool {
+	for off := 0; off < len(s); {
+		idx := strings.Index(s[off:], sub)
+		if idx < 0 {
+			return false
+		}
+		pos := off + idx
+		if pos == 0 || s[pos-1] < 'a' || s[pos-1] > 'z' {
+			return true
+		}
+		off = pos + 1
+	}
+	return false
+}
+
+// epCommKind classifies expert-parallel inter-rank dispatch and combine
+// kernels (DeepEP intranode/internode/internode_ll, SGLang all-to-all MoE).
+// Local token-permutation kernels such as ds4_moe_expert_dispatch return "".
+func epCommKind(n string) string {
+	hasDispatch := strings.Contains(n, "dispatch")
+	hasCombine := strings.Contains(n, "combine")
+	if !hasDispatch && !hasCombine {
+		return ""
+	}
+	isEP := strings.Contains(n, "deep_ep") ||
+		strings.Contains(n, "low_latency_dispatch") ||
+		strings.Contains(n, "low_latency_combine") ||
+		strings.Contains(n, "cached_notify_dispatch") ||
+		strings.Contains(n, "cached_notify_combine") ||
+		strings.Contains(n, "internode_ll") ||
+		strings.Contains(n, "alltoall") ||
+		strings.Contains(n, "all_to_all") ||
+		strings.Contains(n, "all2all") ||
+		hasDelimitedPrefix(n, "a2a") ||
+		hasDelimitedPrefix(n, "ep_dispatch") ||
+		hasDelimitedPrefix(n, "ep_combine") ||
+		hasDelimitedPrefix(n, "epdispatch") ||
+		hasDelimitedPrefix(n, "epcombine")
+	if !isEP {
+		return ""
+	}
+	if hasDispatch {
+		return commKindEPDispatch
+	}
+	return commKindEPCombine
+}
+
 // commKindName classifies a kernel by its name.
 //
 // The NCCL and NVSHMEM prefixes are the libraries' own. multimem and NVLS
 // name the NVLink SHARP multicast path, which is how cudacollective and the
-// e-graph collective emitters spell it. The collective verbs catch kernels
-// that fuse a collective into compute -- allreduce_residual_rmsnorm,
-// gemm_allreduce -- which communicate whatever else they do.
+// e-graph collective emitters spell it. Expert-parallel dispatch and combine
+// kernels (DeepEP, SGLang all-to-all MoE) are classified before generic
+// collective verbs so dispatch and combine stay distinguishable. The collective
+// verbs catch kernels that fuse a collective into compute --
+// allreduce_residual_rmsnorm, gemm_allreduce -- which communicate whatever
+// else they do.
 func commKindName(name string) string {
 	n := strings.ToLower(name)
 	switch {
@@ -50,6 +113,9 @@ func commKindName(name string) string {
 		return "NVSHMEM"
 	case strings.Contains(n, "multimem"), strings.Contains(n, "nvls"):
 		return "NVLink multicast"
+	}
+	if ep := epCommKind(n); ep != "" {
+		return ep
 	}
 	for _, verb := range []string{"allreduce", "all_reduce", "allgather", "all_gather", "reduce_scatter", "reducescatter", "alltoall", "all_to_all", "2shot_pull", "two_shot", "cross_device_reduce", "custom_ar_"} {
 		if strings.Contains(n, verb) {

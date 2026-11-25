@@ -29,6 +29,7 @@ typedef enum {
 	CUPTI_ACTIVITY_KIND_EXTERNAL_CORRELATION = 7,
 	CUPTI_ACTIVITY_KIND_MARKER = 12,
 	CUPTI_ACTIVITY_KIND_OVERHEAD = 17,
+	CUPTI_ACTIVITY_KIND_MEMCPY2 = 22,
  CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER = 25,
 	CUPTI_ACTIVITY_KIND_SYNCHRONIZATION = 38,
 	CUPTI_ACTIVITY_KIND_GRAPH_TRACE = 51,
@@ -116,12 +117,41 @@ typedef struct {
 	uint8_t isDeviceLaunched;
 } CUpti_ActivityKernel10;
 
+typedef enum {
+	CUPTI_ACTIVITY_MEMCPY_KIND_UNKNOWN = 0,
+	CUPTI_ACTIVITY_MEMCPY_KIND_PTOP = 10
+} CUpti_ActivityMemcpyKind;
+
 typedef struct {
 	CUpti_ActivityKind kind;
 	uint64_t start, end, bytes;
 	uint8_t copyKind;
 	uint32_t runtimeCorrelationId, deviceId, contextId, streamId, correlationId;
 } CUpti_ActivityMemcpy6;
+
+typedef struct {
+	CUpti_ActivityKind kind;
+	uint8_t copyKind;
+	uint8_t srcKind;
+	uint8_t dstKind;
+	uint8_t flags;
+	uint64_t bytes;
+	uint64_t start;
+	uint64_t end;
+	uint32_t deviceId;
+	uint32_t contextId;
+	uint32_t streamId;
+	uint32_t srcDeviceId;
+	uint32_t srcContextId;
+	uint32_t dstDeviceId;
+	uint32_t dstContextId;
+	uint32_t correlationId;
+	void *reserved0;
+	uint64_t graphNodeId;
+	uint32_t graphId;
+	uint32_t channelID;
+	uint32_t channelType;
+} CUpti_ActivityMemcpyPtoP4;
 
 /* Only the prefix cupti_agent.c reads. The real CUpti_ActivityMemset4 carries
    flags, memoryKind, graph attribution and channel fields after these; the

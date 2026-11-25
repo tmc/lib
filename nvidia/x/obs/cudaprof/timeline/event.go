@@ -55,9 +55,13 @@ func JournalEvents(cap *obsprofcore.Capture) (events []Event, graphsOpaque bool,
 			End:         uint64(a.End),
 			Correlation: a.Correlation,
 			GraphID:     a.GraphID,
-			Grid:        a.Grid,
-			Block:       a.Block,
-			CopyKind:    a.CopyKind,
+			Grid:           a.Grid,
+			Block:          a.Block,
+			CopyKind:       a.CopyKind,
+			Bytes:          a.Bytes,
+			SrcDevice:      a.SrcDevice,
+			DstDevice:      a.DstDevice,
+			HasPeerDevices: a.HasPeerDevices,
 		})
 	}
 	return events, graphsOpaque, nil
@@ -148,6 +152,17 @@ type Event struct {
 	// CopyKind is a memcpy's cupti.ActivityMemcpyKind, which says whether
 	// it crossed to a peer device; zero when the record does not say.
 	CopyKind uint8
+
+	// Bytes is a memcpy's transfer size in bytes; zero when unset.
+	Bytes uint64
+
+	// SrcDevice and DstDevice are a peer-to-peer memcpy's source and
+	// destination CUDA device IDs (CUPTI ActivityMemcpyPtoP4 /
+	// CUPTI_ACTIVITY_KIND_MEMCPY2). HasPeerDevices distinguishes device 0 from
+	// unset.
+	SrcDevice      uint32
+	DstDevice      uint32
+	HasPeerDevices bool
 }
 
 // An APICall is a host driver or runtime API call. Its timestamps describe the
@@ -392,6 +407,22 @@ func profileEvents(cap *obsprofcore.Capture) []Event {
 		if len(s.NumLabel["copy_kind"]) > 0 {
 			copyKind = uint8(s.NumLabel["copy_kind"][0])
 		}
+		var copyBytes uint64
+		if len(s.NumLabel["bytes"]) > 0 && s.NumLabel["bytes"][0] > 0 {
+			copyBytes = uint64(s.NumLabel["bytes"][0])
+		}
+		var srcDev, dstDev uint32
+		var hasSrc, hasDst bool
+		if len(s.NumLabel["src_device"]) > 0 && s.NumLabel["src_device"][0] >= 0 {
+			srcDev, hasSrc = uint32(s.NumLabel["src_device"][0]), true
+		} else if len(s.NumLabel["src_device_id"]) > 0 && s.NumLabel["src_device_id"][0] >= 0 {
+			srcDev, hasSrc = uint32(s.NumLabel["src_device_id"][0]), true
+		}
+		if len(s.NumLabel["dst_device"]) > 0 && s.NumLabel["dst_device"][0] >= 0 {
+			dstDev, hasDst = uint32(s.NumLabel["dst_device"][0]), true
+		} else if len(s.NumLabel["dst_device_id"]) > 0 && s.NumLabel["dst_device_id"][0] >= 0 {
+			dstDev, hasDst = uint32(s.NumLabel["dst_device_id"][0]), true
+		}
 
 		var grid, block [3]int
 		if len(s.Label["grid"]) > 0 {
@@ -403,21 +434,25 @@ func profileEvents(cap *obsprofcore.Capture) []Event {
 
 		if name != "" || subtype != "" {
 			events = append(events, Event{
-				Journal:     journal,
-				Device:      deviceID,
-				Subtype:     subtype,
-				Name:        name,
-				Stream:      streamID,
-				DurationNs:  durationNs,
-				Start:       startNs,
-				End:         endNs,
-				Correlation: correlation,
-				GraphID:     graphID,
-				Shape:       shape,
-				Buffer:      buffer,
-				Grid:        grid,
-				Block:       block,
-				CopyKind:    copyKind,
+				Journal:        journal,
+				Device:         deviceID,
+				Subtype:        subtype,
+				Name:           name,
+				Stream:         streamID,
+				DurationNs:     durationNs,
+				Start:          startNs,
+				End:            endNs,
+				Correlation:    correlation,
+				GraphID:        graphID,
+				Shape:          shape,
+				Buffer:         buffer,
+				Grid:           grid,
+				Block:          block,
+				CopyKind:       copyKind,
+				Bytes:          copyBytes,
+				SrcDevice:      srcDev,
+				DstDevice:      dstDev,
+				HasPeerDevices: hasSrc && hasDst,
 			})
 		}
 	}
@@ -494,6 +529,21 @@ func parseStreamEventsFromJSON(data []byte) []Event {
 		if k, ok := m["copy_kind"].(float64); ok && k > 0 {
 			ev.CopyKind = uint8(k)
 		}
+		if b, ok := m["bytes"].(float64); ok && b > 0 {
+			ev.Bytes = uint64(b)
+		}
+		var hasSrc, hasDst bool
+		if sd, ok := m["src_device"].(float64); ok && sd >= 0 {
+			ev.SrcDevice, hasSrc = uint32(sd), true
+		} else if sd, ok := m["src_device_id"].(float64); ok && sd >= 0 {
+			ev.SrcDevice, hasSrc = uint32(sd), true
+		}
+		if dd, ok := m["dst_device"].(float64); ok && dd >= 0 {
+			ev.DstDevice, hasDst = uint32(dd), true
+		} else if dd, ok := m["dst_device_id"].(float64); ok && dd >= 0 {
+			ev.DstDevice, hasDst = uint32(dd), true
+		}
+		ev.HasPeerDevices = hasSrc && hasDst
 		if d, ok := m["duration"].(float64); ok && d > 0 {
 			ev.DurationNs = uint64(d)
 		}

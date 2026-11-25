@@ -52,6 +52,8 @@ int cudaprof_test_load_module(uint32_t id, const void *cubin, size_t size);
    correlation id, which is what the producer joins a launch to. */
 int cudaprof_test_fire_api(unsigned domain, unsigned cbid, unsigned site, const void *params, uint32_t correlation);
 int cudaprof_test_offer_kernel(uint32_t correlation);
+int cudaprof_test_offer_named_kernel(const char *name, uint32_t device_id, uint64_t start, uint64_t end, uint32_t correlation);
+int cudaprof_test_offer_memcpy2(uint32_t device_id, uint32_t src_device_id, uint32_t dst_device_id, uint64_t bytes, uint64_t start, uint64_t end, uint32_t correlation);
 void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reasons, int only_not_issued);
 unsigned cudaprof_test_pcsampling_enable_calls(void);
 unsigned cudaprof_test_pcsampling_start_calls(void);

@@ -472,6 +472,7 @@ type capabilityRecord struct {
 	AtforkGuard        bool              `json:"atfork_guard"`
 	NVTXMarkers        bool              `json:"nvtx_markers"`
 	NVTXInjection      string            `json:"nvtx_injection"`
+	Memcpy2            bool              `json:"memcpy2"`
 	Memsets            bool              `json:"memsets"`
 	MemsetsRequested   bool              `json:"memsets_requested"`
 	Overheads          bool              `json:"overheads"`

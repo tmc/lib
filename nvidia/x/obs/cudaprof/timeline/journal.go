@@ -318,9 +318,12 @@ type Activity struct {
 	Registers          *uint32
 	StaticSharedMemory *uint32
 
-	// Set only for a memcpy, and read only by compare.
-	Bytes    uint64
-	CopyKind uint8
+	// Set only for a memcpy, and read only by compare / EP P2P accounting.
+	Bytes          uint64
+	CopyKind       uint8
+	SrcDevice      uint32
+	DstDevice      uint32
+	HasPeerDevices bool
 
 	// Module is the driver's id of the module a kernel ran from, or 0 when
 	// the record does not say. Read only by advise.
@@ -499,6 +502,10 @@ type recordPayload struct {
 	Stream             uint32  `json:"stream"`
 	Bytes              uint64  `json:"bytes"`
 	CopyKind           uint8   `json:"copy_kind"`
+	SrcDevice          *uint32 `json:"src_device"`
+	SrcDeviceID        *uint32 `json:"src_device_id"`
+	DstDevice          *uint32 `json:"dst_device"`
+	DstDeviceID        *uint32 `json:"dst_device_id"`
 	GridX              uint32  `json:"grid_x"`
 	GridY              uint32  `json:"grid_y"`
 	GridZ              uint32  `json:"grid_z"`
@@ -1014,6 +1021,19 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 			if payload.GraphID != 0 {
 				out.GraphNodes++
 			}
+			var srcDev, dstDev uint32
+			var hasPeer bool
+			srcPtr := payload.SrcDevice
+			if srcPtr == nil {
+				srcPtr = payload.SrcDeviceID
+			}
+			dstPtr := payload.DstDevice
+			if dstPtr == nil {
+				dstPtr = payload.DstDeviceID
+			}
+			if srcPtr != nil && dstPtr != nil {
+				srcDev, dstDev, hasPeer = *srcPtr, *dstPtr, true
+			}
 			out.Activities = append(out.Activities, Activity{
 				Sequence:           r.Sequence,
 				Journal:            name,
@@ -1035,6 +1055,9 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 				StaticSharedMemory: payload.StaticSharedMemory,
 				Bytes:              payload.Bytes,
 				CopyKind:           payload.CopyKind,
+				SrcDevice:          srcDev,
+				DstDevice:          dstDev,
+				HasPeerDevices:     hasPeer,
 				Module:             payload.ModuleID,
 			})
 		case wire.KindAPI:

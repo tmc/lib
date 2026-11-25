@@ -31,6 +31,44 @@ func TestCommKind(t *testing.T) {
 		{timeline.Event{Subtype: "kernel", Name: "gemm_bf16_tn"}, ""},
 		{timeline.Event{Subtype: "kernel", Name: "rmsnorm_reduce"}, ""},
 		{timeline.Event{Subtype: "kernel", Name: "ds4_moe_expert_dispatch"}, ""},
+
+		// DeepEP Itanium C++ mangled names.
+		{timeline.Event{Subtype: "kernel", Name: "_ZN7deep_ep9intranode8dispatchILi32ELb0EEEvPiiPKvS4_Pfi"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "_ZN7deep_ep9internode7combineILi64ELb1EEEvPvPKvPKfi"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "_ZN7deep_ep12internode_ll8dispatchILi128ELi32EEEvPvPKvPKlPiii"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "_ZN7deep_ep12internode_ll7combineILi128ELi32EEEvPvPKvPKfi"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "_ZN7deep_ep9intranode22cached_notify_dispatchILi32EEEvPKiPiS4_i"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "_ZN7deep_ep9internode21cached_notify_combineILi32EEEvPKiPiS4_i"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "_ZN7deep_ep9intranode15notify_dispatchILi32EEEvPKiPiS4_i"}, "EP dispatch"},
+
+		// DeepEP demangled and C-symbol names.
+		{timeline.Event{Subtype: "kernel", Name: "void deep_ep::intranode::dispatch<32, false>(int*, int, void const*)"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "void deep_ep::internode::combine<64, true>(void*, void const*)"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "deep_ep::internode_ll::dispatch<128, 32>()"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "deep_ep::internode_ll::combine<128, 32>()"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "low_latency_dispatch"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "low_latency_combine"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "cached_notify_dispatch"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "cached_notify_combine"}, "EP combine"},
+
+		// SGLang all-to-all MoE kernels (mangled and demangled).
+		{timeline.Event{Subtype: "kernel", Name: "_ZN6sglang3moe17alltoall_dispatchILi64EEEvPvPKvi"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "_ZN6sglang3moe16alltoall_combineILi64EEEvPvPKvi"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "sglang_moe_a2a_dispatch_bf16"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "sglang_moe_a2a_combine_bf16"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "moe_all_to_all_dispatch_kernel"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "moe_all_to_all_combine_kernel"}, "EP combine"},
+		{timeline.Event{Subtype: "kernel", Name: "ep_dispatch_kernel"}, "EP dispatch"},
+		{timeline.Event{Subtype: "kernel", Name: "ep_combine_kernel"}, "EP combine"},
+
+		// Negative local-MoE and lookalike cases must remain compute.
+		{timeline.Event{Subtype: "kernel", Name: "moe_align_block_size_kernel"}, ""},
+		{timeline.Event{Subtype: "kernel", Name: "fused_moe_kernel"}, ""},
+		{timeline.Event{Subtype: "kernel", Name: "moe_permute_tokens_dispatch"}, ""},
+		{timeline.Event{Subtype: "kernel", Name: "moe_unpermute_combine"}, ""},
+		{timeline.Event{Subtype: "kernel", Name: "local_moe_expert_combine"}, ""},
+		{timeline.Event{Subtype: "kernel", Name: "sleep_dispatch_kernel"}, ""},
+		{timeline.Event{Subtype: "kernel", Name: "step_combine_kernel"}, ""},
 	}
 	for _, tt := range tests {
 		if got := commKind(tt.ev); got != tt.want {
@@ -115,5 +153,42 @@ func TestAuditCommunication(t *testing.T) {
 	}
 	if !strings.Contains(idle.Finding, "peer wait, not an unexplained stall") {
 		t.Errorf("idle finding does not separate peer wait:\n%s", idle.Finding)
+	}
+}
+
+func TestAuditCommunicationDeepEP(t *testing.T) {
+	var samples []*profile.Sample
+	start := uint64(1_000_000)
+	for i := 0; i < 3; i++ {
+		samples = append(samples,
+			microKernelSample("gemm_bf16_tn", 7, start, start+200_000, 3*i+1),
+			microKernelSample("_ZN7deep_ep12internode_ll8dispatchILi128ELi32EEEvPvPKvPKlPiii", 7, start+250_000, start+550_000, 3*i+2),
+			microKernelSample("_ZN7deep_ep12internode_ll7combineILi128ELi32EEEvPvPKvPKfi", 7, start+600_000, start+900_000, 3*i+3),
+		)
+		start += 1_000_000
+	}
+	cap := &obsprofcore.Capture{Profile: &profile.Profile{
+		SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+		Sample:     samples,
+	}}
+	report, err := Analyze(cap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exposed *Item
+	for i := range report.Items {
+		if report.Items[i].Rule == "exposed-comm" {
+			exposed = &report.Items[i]
+			break
+		}
+	}
+	if exposed == nil {
+		t.Fatalf("expected exposed-comm finding for DeepEP dispatch/combine; items:\n%s", report.Markdown())
+	}
+	if exposed.DeviceTimeNanos != 1_800_000 {
+		t.Errorf("exposed = %d ns, want 1800000 ns", exposed.DeviceTimeNanos)
+	}
+	if !strings.Contains(exposed.Finding, "EP dispatch") || !strings.Contains(exposed.Finding, "EP combine") {
+		t.Errorf("exposed finding should distinguish EP dispatch and EP combine:\n%s", exposed.Finding)
 	}
 }
