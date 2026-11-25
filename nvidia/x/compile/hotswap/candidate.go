@@ -22,6 +22,7 @@ type preparedCandidate struct {
 	contract    Contract
 	compilation *Compilation
 	compileWall int64
+	cubinVet    *CubinVetReceipt
 }
 
 // prepareCandidate does only host work. It snapshots the selected version and
@@ -135,7 +136,11 @@ func (s *Service) prepareCandidate(ctx context.Context, name string, source Sour
 	if err := admitLoad(c); err != nil {
 		return nil, err
 	}
-	p := &preparedCandidate{name: name, state: state, source: source, digest: fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code))), signature: signature, contract: contract, compilation: c, compileWall: compileWall}
+	vetReceipt, err := s.vetCompilation(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	p := &preparedCandidate{name: name, state: state, source: source, digest: fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code))), signature: signature, contract: contract, compilation: c, compileWall: compileWall, cubinVet: vetReceipt}
 	s.mutations.RLock()
 	err = s.validateCandidate(p)
 	s.mutations.RUnlock()

@@ -32,6 +32,7 @@ type Report struct {
 
 	Device      *DeviceReport      `json:"device,omitempty"`
 	Compile     *CompileReport     `json:"compile,omitempty"`
+	CubinVet    *CubinVetReceipt   `json:"cubin_vet,omitempty"`
 	Correctness *CorrectnessReport `json:"correctness,omitempty"`
 	Timing      *TimingReport      `json:"timing,omitempty"`
 	Baseline    *TimingReport      `json:"baseline_timing,omitempty"`
@@ -198,6 +199,10 @@ func (r *Report) Text() string {
 		if log := strings.TrimSpace(c.Log); log != "" {
 			fmt.Fprintf(&b, "          compiler log:\n%s\n", log)
 		}
+	}
+	if v := r.CubinVet; v != nil {
+		fmt.Fprintf(&b, "cubin_vet %s (checks: %s, findings: %d)\n",
+			v.Status, strings.Join(v.Checks, ","), len(v.Findings))
 	}
 	if c := r.Correctness; c != nil {
 		fmt.Fprintf(&b, "oracle    %s\n", c.Reference)

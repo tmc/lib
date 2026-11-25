@@ -76,9 +76,10 @@ type Receipt struct {
 	RunID               string          `json:"run_id"`
 	GenerationID        int64           `json:"generation_id"`
 	ServingGenerationID int64           `json:"serving_generation_id"`
-	Rollback            *RollbackInfo   `json:"rollback,omitempty"`
-	CUDAProvenance      *CUDAProvenance `json:"cuda_provenance,omitempty"`
-	StageTimings        StageTimings    `json:"stage_timings"`
+	Rollback            *RollbackInfo    `json:"rollback,omitempty"`
+	CUDAProvenance      *CUDAProvenance  `json:"cuda_provenance,omitempty"`
+	CubinVet            *CubinVetReceipt `json:"cubin_vet,omitempty"`
+	StageTimings        StageTimings     `json:"stage_timings"`
 	Digests             Digests         `json:"digests"`
 	TimestampRFC3339    string          `json:"timestamp_rfc3339"`
 }

@@ -83,6 +83,11 @@ type Config struct {
 	ParityCheck func(ctx context.Context, gen int64) error
 	// PatchHook, if non-nil, applies a hot-patch for /patch requests.
 	PatchHook func(ctx context.Context, gen int64, req PatchRequest) error
+	// CubinVetter validates KernelPath before ApplyPatch stages or books a tray.
+	// When nil, [ExecCubinVetter] runs "cudavet cubin -checks features,headroom,resources -json".
+	CubinVetter CubinVetter
+	// SkipCubinVet opts out of automatic cubin vetting for synthetic test payloads.
+	SkipCubinVet bool
 	// MapsPathFunc overrides /proc/<pid>/maps lookup (primarily for testing).
 	MapsPathFunc func(pid int) string
 	// HTTPClient is used by /pull for http(s) URLs.
@@ -730,6 +735,48 @@ func (s *Supervisor) ApplyPatch(ctx context.Context, req PatchRequest) (Receipt,
 	timings := NewStageTimings()
 	t0 := time.Now()
 
+	var vetReceipt *CubinVetReceipt
+	if !s.cfg.SkipCubinVet && strings.TrimSpace(req.KernelPath) != "" {
+		vetter := s.cfg.CubinVetter
+		if vetter == nil {
+			vetter = ExecCubinVetter{}
+		}
+		checks := append([]string(nil), DefaultCubinVetChecks...)
+		var vetErr error
+		vetReceipt, vetErr = vetter.VetCubin(ctx, req.KernelPath, checks)
+		if vetReceipt != nil && len(vetReceipt.Checks) == 0 {
+			vetReceipt.Checks = checks
+		}
+		if vetErr == nil && vetReceipt != nil && len(vetReceipt.BlockingFindings()) > 0 {
+			vetReceipt.Status = "failed"
+			vetErr = &CubinVetError{
+				Receipt: vetReceipt,
+				Err:     fmt.Errorf("%d blocking finding(s)", len(vetReceipt.BlockingFindings())),
+			}
+		}
+		if vetErr != nil {
+			if vetReceipt == nil {
+				vetReceipt = &CubinVetReceipt{Status: "failed", Checks: checks}
+			} else if vetReceipt.Status == "" {
+				vetReceipt.Status = "failed"
+			}
+			s.mu.Lock()
+			gen := s.generationID
+			serving := s.servingGenerationID
+			s.mu.Unlock()
+			timings.TotalMS = DurationMS(time.Since(t0))
+			rcpt := s.buildReceipt(req.Who, "patch", "rejected", vetErr.Error(), gen, serving, nil, nil, timings, req.Digests)
+			rcpt.CubinVet = vetReceipt
+			s.emitReceipt(ctx, rcpt)
+			return rcpt, http.StatusUnprocessableEntity, vetErr
+		}
+		if vetReceipt == nil {
+			vetReceipt = &CubinVetReceipt{Status: "passed", Checks: checks}
+		} else if vetReceipt.Status == "" {
+			vetReceipt.Status = "passed"
+		}
+	}
+
 	s.mu.Lock()
 	s.generationID++
 	gen := s.generationID
@@ -743,6 +790,7 @@ func (s *Supervisor) ApplyPatch(ctx context.Context, req PatchRequest) (Receipt,
 	if err := s.writeGenerationStamp(gen); err != nil {
 		timings.TotalMS = DurationMS(time.Since(t0))
 		rcpt := s.buildReceipt(req.Who, "patch", "failed", err.Error(), gen, prevServing, nil, nil, timings, req.Digests)
+		rcpt.CubinVet = vetReceipt
 		s.emitReceipt(ctx, rcpt)
 		return rcpt, http.StatusInternalServerError, err
 	}
@@ -754,6 +802,7 @@ func (s *Supervisor) ApplyPatch(ctx context.Context, req PatchRequest) (Receipt,
 			timings.TotalMS = DurationMS(time.Since(t0))
 			rb := &RollbackInfo{Attempted: prevServing > 0, Restored: prevServing, Digest: lastDigest}
 			rcpt := s.buildReceipt(req.Who, "patch", "rolled_back", err.Error(), gen, prevServing, rb, nil, timings, req.Digests)
+			rcpt.CubinVet = vetReceipt
 			s.emitReceipt(ctx, rcpt)
 			return rcpt, http.StatusInternalServerError, err
 		}
@@ -771,6 +820,7 @@ func (s *Supervisor) ApplyPatch(ctx context.Context, req PatchRequest) (Receipt,
 			_ = s.writeGenerationStamp(prevServing)
 			timings.TotalMS = DurationMS(time.Since(t0))
 			rcpt := s.buildReceipt(req.Who, "patch", "rolled_back", err.Error(), gen, prevServing, rb, nil, timings, req.Digests)
+			rcpt.CubinVet = vetReceipt
 			s.emitReceipt(ctx, rcpt)
 			return rcpt, http.StatusConflict, err
 		}
@@ -782,6 +832,7 @@ func (s *Supervisor) ApplyPatch(ctx context.Context, req PatchRequest) (Receipt,
 
 	timings.TotalMS = DurationMS(time.Since(t0))
 	rcpt := s.buildReceipt(req.Who, "patch", "ok", "", gen, gen, nil, nil, timings, req.Digests)
+	rcpt.CubinVet = vetReceipt
 	s.emitReceipt(ctx, rcpt)
 	return rcpt, http.StatusOK, nil
 }

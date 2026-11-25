@@ -233,6 +233,7 @@ func cloneEventReport(r *Report) *Report {
 	}
 	c.Timing = cloneTiming(r.Timing)
 	c.Baseline = cloneTiming(r.Baseline)
+	c.CubinVet = cloneCubinVetReceipt(r.CubinVet)
 	if r.Replay != nil {
 		x := *r.Replay
 		x.Clock = strings.Clone(x.Clock)
@@ -362,6 +363,21 @@ func reportEventFits(s State, r *Report, limit int) bool {
 	}
 	if c := r.Compile; c != nil && !text(c.SourceSHA256, c.PTXSHA256, c.Log, c.Arch) {
 		return false
+	}
+	if v := r.CubinVet; v != nil {
+		if !text(v.Status, v.File, v.SHA256, v.Target) || !items(len(v.Checks), 16) || !items(len(v.Findings), 128) {
+			return false
+		}
+		for _, ck := range v.Checks {
+			if !text(ck) {
+				return false
+			}
+		}
+		for _, f := range v.Findings {
+			if !text(f.Posn, f.Check, f.Severity, f.Kernel, f.PC, f.Message) {
+				return false
+			}
+		}
 	}
 	if c := r.Correctness; c != nil && (!text(c.Reference, c.OutputPrefill) || !items(len(c.Trials), 128)) {
 		return false

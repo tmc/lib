@@ -85,6 +85,10 @@ func Classify(err error) (Outcome, bool) {
 	if errors.As(err, &refusal) {
 		return OutcomeContractViolation, true
 	}
+	var vetErr *CubinVetError
+	if errors.As(err, &vetErr) {
+		return OutcomeContractViolation, true
+	}
 	var res driver.Result
 	if !errors.As(err, &res) {
 		return OutcomeHarnessError, false

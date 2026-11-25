@@ -144,9 +144,14 @@ func (s *Service) Push(ctx context.Context, name string, source Source, label st
 		if errors.As(err, &preparation) {
 			result.State = preparation.state
 		}
+		var vetErr *CubinVetError
+		if errors.As(err, &vetErr) && vetErr.Receipt != nil {
+			result.Report.CubinVet = cloneCubinVetReceipt(vetErr.Receipt)
+		}
 		result.State.Label = label
 		return result, s.finishPush(result, err, false)
 	}
+	result.Report.CubinVet = cloneCubinVetReceipt(p.cubinVet)
 	result.State = p.state
 	result.State.Label = label
 	result.Selected = p.state

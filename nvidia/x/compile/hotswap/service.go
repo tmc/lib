@@ -57,9 +57,11 @@ type Service struct {
 	closed      bool
 	poison      error
 	checking    map[string]*pushCheck
-	watch       watchState
-	stages      stageRegistry
-	modules     moduleRegistry
+	watch        watchState
+	stages       stageRegistry
+	modules      moduleRegistry
+	cubinVetter  CubinVetter
+	skipCubinVet bool
 }
 
 type requestLease struct{ handle *lock.Handle }
@@ -314,6 +316,9 @@ func (s *Service) Register(ctx context.Context, name string, source Source, labe
 		return State{}, err
 	}
 	if err := admitLoad(c); err != nil {
+		return State{}, err
+	}
+	if _, err := s.vetCompilation(ctx, c); err != nil {
 		return State{}, err
 	}
 	s.mutations.Lock()

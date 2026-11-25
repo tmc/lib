@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -104,6 +106,52 @@ func TestCheckFeatures(t *testing.T) {
 		}
 		if len(u.findings) != 0 {
 			t.Fatalf("expected 0 findings on clean sm_121 kernel, got %+v", u.findings)
+		}
+	})
+}
+
+func TestCubinVetFeaturesHeadroomResources(t *testing.T) {
+	vec4 := "../testdata/thirdparty/triton_add_vec4.cubin.hex"
+
+	t.Run("clean cubin passes all three checks", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := runCubinVet([]string{"-json", "-checks", "features,headroom,resources", "-dyn-smem", "101376", vec4}, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+		}
+		var rep CubinVetReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal json: %v\n%s", err, stdout.String())
+		}
+		if !rep.OK {
+			t.Fatalf("rep.OK = false, want true: findings=%+v", rep.Findings)
+		}
+		if len(rep.Kernels) == 0 {
+			t.Fatal("expected at least one kernel in report")
+		}
+	})
+
+	t.Run("headroom violation fails closed with structured finding", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := runCubinVet([]string{"-json", "-checks", "features,headroom,resources", "-dyn-smem", "101377", vec4}, &stdout, &stderr)
+		if code != 1 {
+			t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+		}
+		var rep CubinVetReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal json: %v\n%s", err, stdout.String())
+		}
+		if rep.OK {
+			t.Fatal("rep.OK = true, want false")
+		}
+		var foundHeadroomErr bool
+		for _, f := range rep.Findings {
+			if f.Check == "headroom" && f.Severity == SeverityError {
+				foundHeadroomErr = true
+			}
+		}
+		if !foundHeadroomErr {
+			t.Fatalf("expected headroom error finding, got %+v", rep.Findings)
 		}
 	})
 }
