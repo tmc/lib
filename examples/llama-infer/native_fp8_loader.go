@@ -428,6 +428,37 @@ func LoadNativeQuantLayer(dir string, weightName string) (*NativeQuantLayer, err
 	return layer, nil
 }
 
+// DequantF32ToBF16 converts a float32 slice to IEEE-754 bfloat16 (round-to-nearest-even).
+func DequantF32ToBF16(src []float32) []uint16 {
+	out := make([]uint16, len(src))
+	for i, v := range src {
+		bits := math.Float32bits(v)
+		if (bits & 0x7FFFFFFF) > 0x7F800000 {
+			out[i] = uint16((bits >> 16) | 0x0040)
+			continue
+		}
+		roundBit := uint32(0x7FFF) + ((bits >> 16) & 1)
+		out[i] = uint16((bits + roundBit) >> 16)
+	}
+	return out
+}
+
+// LoadNativeQuantToBF16 loads a single native HF block-FP8, per-tensor FP8, or
+// NVFP4 weight tensor from dir, dequantizes it on CPU using the exact reference
+// scale formula, and packs the result into row-major BF16 (uint16) for
+// drop-in use by BF16 serving backends.
+func LoadNativeQuantToBF16(dir string, weightName string) ([]uint16, NativeQuantTensorSpec, error) {
+	layer, err := LoadNativeQuantLayer(dir, weightName)
+	if err != nil {
+		return nil, NativeQuantTensorSpec{}, err
+	}
+	f32, err := layer.DequantToF32()
+	if err != nil {
+		return nil, NativeQuantTensorSpec{}, err
+	}
+	return DequantF32ToBF16(f32), layer.Spec, nil
+}
+
 // DequantToF32 dequantizes l into a row-major float32 matrix of shape
 // [l.Spec.Rows, l.Spec.Cols] using the exact CPU reference formula.
 func (l *NativeQuantLayer) DequantToF32() ([]float32, error) {

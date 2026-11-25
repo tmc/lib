@@ -327,6 +327,21 @@ func TestNativeFP8NVFP4LoadAndDequant(t *testing.T) {
 			t.Errorf("fp8[%d]: got %g, want %g", i, gotFP8[i], w)
 		}
 	}
+
+	bf16, spec, err := LoadNativeQuantToBF16(dir, "model.layers.0.mlp.down_proj.weight")
+	if err != nil {
+		t.Fatalf("LoadNativeQuantToBF16: %v", err)
+	}
+	if spec.Rows != rows || spec.Cols != cols || len(bf16) != rows*cols {
+		t.Fatalf("bf16 len=%d spec=[%d,%d], want %d", len(bf16), spec.Rows, spec.Cols, rows*cols)
+	}
+	for i, b := range bf16 {
+		gotVal := math.Float32frombits(uint32(b) << 16)
+		if math.Abs(float64(gotVal-got[i])) > 1e-2 {
+			t.Errorf("bf16[%d]: got %g, want ~%g", i, gotVal, got[i])
+			break
+		}
+	}
 }
 
 func TestNativeFP8ValidationErrors(t *testing.T) {
