@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 func handleAOT(opts compileOptions, out compiledOutput) error {
@@ -13,14 +15,21 @@ func handleAOT(opts compileOptions, out compiledOutput) error {
 	if err != nil {
 		return fmt.Errorf("encode AOT plan: %w", err)
 	}
-	artifacts := []struct {
-		name string
-		data []byte
-	}{
+	artifacts := []aotArtifact{
 		{"kernels.cu", []byte(out.CUDASource)},
 		{"kernels_tvmffi.h", []byte(out.TVMFFISource)},
 		{"plan.json", append(plan, '\n')},
 	}
+	if opts.aotTileIR {
+		for _, m := range out.Buckets {
+			files, err := lowerAOTBucket(m, out.Layers[m].Plan)
+			if err != nil {
+				return err
+			}
+			artifacts = append(artifacts, files...)
+		}
+	}
+
 	if opts.aotCheck != "" {
 		for _, artifact := range artifacts {
 			path := filepath.Join(opts.aotCheck, artifact.name)
@@ -59,4 +68,24 @@ func handleAOT(opts compileOptions, out compiledOutput) error {
 		}
 	}
 	return nil
+}
+
+type aotArtifact struct {
+	name string
+	data []byte
+}
+
+func lowerAOTBucket(m int, plan *lower.Plan) ([]aotArtifact, error) {
+	mods, err := lower.LowerPlan(plan)
+	if err != nil {
+		return nil, fmt.Errorf("Tile IR export M=%d: %w", m, err)
+	}
+	artifacts := make([]aotArtifact, 0, len(mods))
+	for i, mod := range mods {
+		artifacts = append(artifacts, aotArtifact{
+			name: fmt.Sprintf("m%d-kernel%03d.tileir", m, i),
+			data: []byte(mod.String()),
+		})
+	}
+	return artifacts, nil
 }

@@ -18,6 +18,9 @@
 //	egcompile -facts facts.json -device "NVIDIA H200" -aot-out generated
 //	egcompile -facts facts.json -device "NVIDIA H200" -aot-check generated
 //
+// Use -deploy deploy.yaml to pin AOT compilation inputs in one file. Set
+// tileir: true in the manifest to require Tile IR for the entire bundle.
+//
 // Usage:
 //
 //	egcompile -facts facts.json -device "NVIDIA H200" [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json|instances | -aot-out dir | -aot-check dir] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
@@ -64,6 +67,7 @@ type compileOptions struct {
 	pgoCacheDir string
 	aotOut      string
 	aotCheck    string
+	aotTileIR   bool
 }
 
 type ptxasRefineSummary struct {
@@ -118,9 +122,10 @@ func Run(args []string) int {
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("egcompile", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+
 	factsPath := fs.String("facts", "", "path to a model facts JSON record")
 	device := fs.String("device", "", "target GPU product name, as nvidia-smi reports it (required unless -deploy is set)")
-	deployFile := fs.String("deploy", "", "path to deploy.yaml (or JSON) for deterministic AOT output")
+	deployPath := fs.String("deploy", "", "path to deploy.yaml (or JSON) for deterministic AOT output")
 	emitSpec := fs.String("emit", "", "comma-separated AOT artifact kinds to emit: cuda,tileir (default cuda,tileir)")
 	outDir := fs.String("o", "", "output directory for staged deterministic AOT artifacts")
 	binaryPack := fs.Bool("compile", false, "compile emitted sources to unqualified CUBIN artifacts")
@@ -155,14 +160,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if cfgFile == "" && fs.NArg() == 1 {
 		cfgFile = fs.Arg(0)
 	}
-	if cfgFile == "" || fs.NArg() > 1 {
+	if (*deployPath == "" && cfgFile == "") || fs.NArg() > 1 {
 		fs.Usage()
 		return 2
 	}
 	opts := compileOptions{
 		cfgFile:     cfgFile,
 		device:      *device,
-		deployFile:  strings.TrimSpace(*deployFile),
+		deployFile:  strings.TrimSpace(*deployPath),
 		emitSpec:    strings.TrimSpace(*emitSpec),
 		outDir:      strings.TrimSpace(*outDir),
 		check:       *check,
@@ -179,6 +184,35 @@ func run(args []string, stdout, stderr io.Writer) int {
 		pgoCacheDir: strings.TrimSpace(*pgoCacheDir),
 		aotOut:      *aotOut,
 		aotCheck:    *aotCheck,
+	}
+	if *deployPath != "" && (*aotOut != "" || *aotCheck != "" || cfgFile == "" && *outDir == "") {
+		opts.deployFile = ""
+		var conflict string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "deploy", "aot-out", "aot-check":
+			default:
+				conflict = f.Name
+			}
+		})
+		if !aot {
+			fmt.Fprintln(stderr, "egcompile: -deploy requires -aot-out or -aot-check")
+			return 2
+		}
+		if conflict != "" {
+			fmt.Fprintf(stderr, "egcompile: -deploy cannot be combined with -%s\n", conflict)
+			return 2
+		}
+		if fs.NArg() != 0 {
+			fmt.Fprintln(stderr, "egcompile: -deploy cannot be combined with a positional facts path")
+			return 2
+		}
+		d, err := readDeployment(*deployPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "egcompile: %v\n", err)
+			return 1
+		}
+		opts.cfgFile, opts.device, opts.mSpec, opts.seqLen, opts.aotTileIR = d.facts, d.device, d.buckets, d.seq, d.tileIR
 	}
 	if err := compileWithOptions(opts, stdout); err != nil {
 		fmt.Fprintf(stderr, "egcompile: %v\n", err)

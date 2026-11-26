@@ -1,0 +1,6 @@
+# Match the pinned public Llama facts fixture.
+facts: llama-3.2-1b-instruct.facts.json
+device: "NVIDIA H200"
+buckets: [1]
+sequence_length: 256
+tileir: false

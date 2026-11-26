@@ -36,3 +36,6 @@ jobs:
       - name: Run host CI gate
         working-directory: nvidia
         run: go run ./internal/cmd/hostgate
+      - name: Check deterministic e-graph AOT artifacts
+        working-directory: nvidia/x/cmd
+        run: go test ./eg/internal/egcompilecmd -run '^TestDeploymentGolden$'
