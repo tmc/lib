@@ -53,7 +53,6 @@ func TestM7PairedHybridTarget(t *testing.T) {
 	h, inter, vocab := c.HiddenSize, c.IntermediateSize, c.VocabSize
 	conv, gd := c.LinearConvDim(), c.LinearValueDim()
 	q, kv := c.NumAttentionHeads*c.HeadDim, c.NumKeyValueHeads*c.HeadDim
-	nLin, nFull := c.NumLinearAttnLayers(), c.NumFullAttnLayers()
 	rng := rand.New(rand.NewPCG(46, 71))
 	random := func() float32 { return (rng.Float32() - .5) * .4 }
 	floats := func(n int) cuda.Slice[float32] {
@@ -136,14 +135,25 @@ func TestM7PairedHybridTarget(t *testing.T) {
 		invariantCheck(t, e.dKCache.CopyFromHost(initialK))
 		invariantCheck(t, e.dVCache.CopyFromHost(initialV))
 	}
-	pos0 := []int32{1, 4, 7, 3, 8, 5, 9}
+	pos := []int32{1, 4, 7, 3, 8, 5, 9}
+	first := []int32{1, 12, 23, 34, 45, 56, 67}
+	testM7HybridTarget(t, [4]*Engine{r0, r1, p0, p1}, fp8, head, slotIDs, first, pos)
+}
+
+// testM7HybridTarget compares two complete target waves and mixed commit.
+func testM7HybridTarget(t *testing.T, engines [4]*Engine, fp8, head *cuda.Kernel, slotIDs, first, pos0 []int32) {
+	t.Helper()
+	const batch = 7
+	r0, r1, p0, p1 := engines[0], engines[1], engines[2], engines[3]
+	c, w, seq, stream := r0.cfg, r0.weights, r0.opts.MaxSeqLen, r0.stream
+	h, inter, vocab := c.HiddenSize, c.IntermediateSize, c.VocabSize
+	conv, kv := c.LinearConvDim(), c.NumKeyValueHeads*c.HeadDim
+	nLin, nFull := c.NumLinearAttnLayers(), c.NumFullAttnLayers()
 	pos1 := make([]int32, batch)
-	first, proposed := make([]int32, batch), make([]int32, batch)
 	for i := range pos0 {
 		pos1[i] = pos0[i] + 1
-		first[i] = int32(1 + i*11)
-		proposed[i] = int32(2 + i*13)
 	}
+	accepted := [batch]bool{true, false, false, true, false, false, true}
 	input := func(e *Engine, tokens, positions []int32) {
 		invariantCheck(t, e.dTokenIDs.Slice(0, batch).CopyFromHostAsync(tokens, stream))
 		invariantCheck(t, e.dPosIDs.Slice(0, batch).CopyFromHostAsync(positions, stream))
@@ -163,6 +173,13 @@ func TestM7PairedHybridTarget(t *testing.T) {
 	copyConv(r1, r0, 0, r0.dConvState.Len())
 	copySSM(r1, r0, 0, r0.dSSMState.Len())
 	copyKV(r1, r0, 0, r0.dKCache.Len())
+	invariantCheck(t, stream.Synchronize(context.Background()))
+	proposed := m7HybridRead(t, r0.dOutTokens.Slice(0, batch))
+	for row := range proposed {
+		if !accepted[row] {
+			proposed[row] = (proposed[row] + 1) % int32(vocab)
+		}
+	}
 	input(r1, proposed, pos1)
 	invariantCheck(t, r1.launchForwardGraphBody(batch))
 
@@ -299,8 +316,14 @@ func TestM7PairedHybridTarget(t *testing.T) {
 	ssm0, ssm1 := m7HybridRead(t, r0.dSSMState), m7HybridRead(t, r1.dSSMState)
 	k0, k1 := m7HybridRead(t, r0.dKCache), m7HybridRead(t, r1.dKCache)
 	v0, v1 := m7HybridRead(t, r0.dVCache), m7HybridRead(t, r1.dVCache)
-	// A fixed mixed mask exercises commit separately from synthetic logits.
-	for _, row := range []int{0, 3, 6} {
+	// Compare the actual first target decisions before selecting state.
+	for row := range accepted {
+		if keep := next0[row] == proposed[row]; keep != accepted[row] {
+			t.Fatalf("row %d: acceptance %t, want %t", row, keep, accepted[row])
+		}
+		if !accepted[row] {
+			continue
+		}
 		slot := int(slotIDs[row])
 		positions[row]++
 		tokens[row] = next1[row]
@@ -343,6 +366,7 @@ func TestM7PairedHybridTarget(t *testing.T) {
 	invariantCheck(t, p0.launchForwardGraphBody(batch))
 	invariantCheck(t, stream.Synchronize(context.Background()))
 	check(p0, r0)
+	t.Logf("packed width %d: two exact target waves, three accepts, four rejects, exact continuation", batch)
 }
 
 func m7HybridRead[T any](t *testing.T, d cuda.Slice[T]) []T {
