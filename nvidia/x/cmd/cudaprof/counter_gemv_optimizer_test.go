@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 func TestOptimizerGEMVOracle(t *testing.T) {
@@ -80,5 +82,19 @@ func TestOptimizerGEMVCompletionOrder(t *testing.T) {
 		if !errors.Is(err, syncErr) || !slices.Equal(events, want) {
 			t.Fatalf("emitter produced %v and %v, want %v and %v", events, err, want, syncErr)
 		}
+	}
+}
+
+func TestOptimizerGEMVRejectsForgedLock(t *testing.T) {
+	t.Setenv("GPU_LOCK_HELD", "1")
+	t.Setenv("GPU_LOCKDIR", filepath.Join(t.TempDir(), "absent-lock"))
+	out := filepath.Join(t.TempDir(), "digest")
+	args := []string{"optimizer", "-cubin", "missing.cubin", "-artifact-sha256s", "unused", "-output-digest-file", out}
+	var stdout bytes.Buffer
+	if err := runCounterGEMV(args, &stdout); !errors.Is(err, lock.ErrNotInherited) {
+		t.Fatalf("forged lease returned %v, want ErrNotInherited", err)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) || stdout.Len() != 0 {
+		t.Fatalf("forged lease produced output: %q, file error %v", &stdout, err)
 	}
 }

@@ -126,3 +126,10 @@ with `--finalize exit-group --capture-range none --stamp-device
 --observe-isolation --api-records=all --witness-device-completion`.
 Use `--metrics off` on timing captures. A separate diagnostic capture needs
 a supported single-pass counter request and exactly one sampled eager launch.
+
+For preload injection, build a dynamically linked Linux workload executable.
+The Linux arm64 build of this command with `CGO_ENABLED=0` uses an ELF
+interpreter through purego. Verify the actual executable's interpreter with
+`file` or `readelf -l` before using `--inject-mode preload`. An interpreter
+permits preload injection; confirm collector bootstrap and finalization in the
+retained capture.

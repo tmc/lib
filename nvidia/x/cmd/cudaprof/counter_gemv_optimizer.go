@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
 )
 
@@ -23,12 +24,23 @@ func runCounterGEMVOptimizer(o counterGEMVOptions, out io.Writer) (err error) {
 		_, err := io.WriteString(out, optimizerGEMVOutput(o, counterGEMVFloatHash(expected)))
 		return err
 	}
+	owner, err := lock.Inherited(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("counter-gemv optimizer: %w", err)
+	}
+	checkLease := func() error {
+		current, err := lock.Inherited(os.Getenv)
+		if err != nil {
+			return fmt.Errorf("counter-gemv optimizer: %w", err)
+		}
+		if current.String() != owner.String() {
+			return errors.New("counter-gemv optimizer: GPU lock owner changed")
+		}
+		return nil
+	}
 	image, err := readOptimizerGEMVCubin(o.cubin, o.artifactSHA256s)
 	if err != nil {
 		return err
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		return errors.New("counter-gemv optimizer: GPU_LOCK_HELD is unset; use one existing gpu-lock hold")
 	}
 	marker := os.Getenv(captureCompletionEnv)
 	finalize := os.Getenv("CUDAPROF_FINALIZE")
@@ -37,6 +49,9 @@ func runCounterGEMVOptimizer(o counterGEMVOptions, out io.Writer) (err error) {
 		return errors.New("counter-gemv optimizer: completion requires the current executable's NVTX marker and Go-compatible capture finalization")
 	}
 
+	if err := checkLease(); err != nil {
+		return err
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	dev, err := cuda.NewDevice(o.device)
@@ -67,11 +82,17 @@ func runCounterGEMVOptimizer(o counterGEMVOptions, out io.Writer) (err error) {
 	if err := errors.Join(err, w.close()); err != nil {
 		return err
 	}
+	if err := checkLease(); err != nil {
+		return err
+	}
 	if marker != "" {
 		if err := finishOptimizerGEMV(dev, marker, finalize); err != nil {
 			return err
 		}
 		terminal = true
+	}
+	if err := checkLease(); err != nil {
+		return err
 	}
 	line := optimizerGEMVOutput(o, w.expectedSHA)
 	if err := writeOptimizerGEMVDigest(o.outputDigest, line); err != nil {
