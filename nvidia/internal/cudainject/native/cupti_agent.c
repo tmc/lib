@@ -449,6 +449,7 @@ static const char *const ablation_env[ABLATE_COUNT] = {
 	[ABLATE_SUBSCRIBE] = "CUDAPROF_ABLATE_SUBSCRIBE",
 };
 static int ablated[ABLATE_COUNT];
+static const char *ablation_kernel_mode;
 
 static int ablation_allows_domain(CUpti_CallbackDomain domain) {
 	switch (domain) {
@@ -485,6 +486,14 @@ static int append_ablation_capability(char *buf, size_t cap, int len) {
 		if (n < 0) return n;
 		len = pos + n;
 		first = 0;
+	}
+	if (ablation_kernel_mode != NULL && len > 0 && (size_t)len < cap) {
+		int pos = len - (first ? 1 : 2);
+		int n = snprintf(buf + pos, cap - pos,
+		    first ? ",\"ablation\":{\"CUDAPROF_KERNEL_MODE\":\"%s\"}}" : ",\"CUDAPROF_KERNEL_MODE\":\"%s\"}}",
+		    ablation_kernel_mode);
+		if (n < 0) return n;
+		len = pos + n;
 	}
 	return len;
 }
@@ -10450,20 +10459,51 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 		}
 	}
 	configure_activity_attributes();
+	const char *kernel_mode_env = getenv("CUDAPROF_KERNEL_MODE");
+	int force_serial_kernel = 0;
+	int force_concurrent_kernel = 0;
+	if (kernel_mode_env != NULL && *kernel_mode_env != '\0') {
+		if (strcmp(kernel_mode_env, "serial") == 0) {
+			force_serial_kernel = 1;
+			ablation_kernel_mode = "serial";
+		} else if (strcmp(kernel_mode_env, "concurrent") == 0) {
+			force_concurrent_kernel = 1;
+			ablation_kernel_mode = "concurrent";
+		} else {
+			const char *failure = "{\"state\":\"producer_failure\",\"error\":\"invalid CUDAPROF_KERNEL_MODE\"}";
+			(void)write_record(KIND_FAILURE, now_ns(), failure, strlen(failure));
+		}
+	}
 	const char *kernel_mode = "concurrent_kernel";
 	if (!ablated[ABLATE_KERNEL]) {
-		result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
-		if (result != CUPTI_SUCCESS) {
-			CUptiResult legacy = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_KERNEL);
-			if (legacy != CUPTI_SUCCESS) {
-				record_cupti_failure("cuptiActivityEnable(CONCURRENT_KERNEL/KERNEL)", result);
+		if (force_serial_kernel) {
+			result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_KERNEL);
+			if (result != CUPTI_SUCCESS) {
+				record_cupti_failure("cuptiActivityEnable(KERNEL)", result);
 				write_handshake(NULL);
 				return;
 			}
 			kernel_mode = "legacy_kernel";
 			legacy_enabled = 1;
 		} else {
-			concurrent_enabled = 1;
+			result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
+			if (result != CUPTI_SUCCESS) {
+				if (force_concurrent_kernel) {
+					record_cupti_failure("cuptiActivityEnable(CONCURRENT_KERNEL)", result);
+					write_handshake(NULL);
+					return;
+				}
+				CUptiResult legacy = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_KERNEL);
+				if (legacy != CUPTI_SUCCESS) {
+					record_cupti_failure("cuptiActivityEnable(CONCURRENT_KERNEL/KERNEL)", result);
+					write_handshake(NULL);
+					return;
+				}
+				kernel_mode = "legacy_kernel";
+				legacy_enabled = 1;
+			} else {
+				concurrent_enabled = 1;
+			}
 		}
 	} else {
 		kernel_mode = "off";

@@ -145,6 +145,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_ABLATE_RUNTIME_CB", Kind: "ablation", Default: "1"},
 	{Name: "CUDAPROF_ABLATE_SUBSCRIBE", Kind: "ablation", Default: "1"},
 	{Name: "CUDAPROF_ABLATE_SYNCHRONIZATION", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_KERNEL_MODE", Kind: "ablation", Default: "concurrent"},
 
 	{Name: "CUDAPROF_SESSION", Kind: "launcher"},
 	{Name: "CUDAPROF_TRANSPORT", Kind: "launcher"},

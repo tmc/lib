@@ -23,14 +23,18 @@ func TestCUPTIAblation(t *testing.T) {
 			"CUDAPROF_GRAPH_LIFECYCLE=1",
 			"CUDAPROF_MEMSETS=1",
 			"CUDAPROF_PENDING_RECORDS=",
+			"CUDAPROF_KERNEL_MODE=" + settings["KERNEL_MODE"],
 		}
-		want := make(map[string]bool)
+		want := make(map[string]any)
 		for _, key := range keys {
 			name := "CUDAPROF_ABLATE_" + key
 			env = append(env, name+"="+settings[key])
 			if settings[key] == "0" {
 				want[name] = false
 			}
+		}
+		if km := settings["KERNEL_MODE"]; km == "concurrent" || km == "serial" {
+			want["CUDAPROF_KERNEL_MODE"] = km
 		}
 		noSubscriber := settings["SUBSCRIBE"] == "0"
 		if noSubscriber {
@@ -52,9 +56,9 @@ func TestCUPTIAblation(t *testing.T) {
 		}
 		c := only(t, captures)
 		var cap struct {
-			Ablation       map[string]bool `json:"ablation"`
-			KernelMode     string          `json:"kernel_mode"`
-			GraphTraceMode string          `json:"graph_trace_mode"`
+			Ablation       map[string]any `json:"ablation"`
+			KernelMode     string         `json:"kernel_mode"`
+			GraphTraceMode string         `json:"graph_trace_mode"`
 		}
 		if err := json.Unmarshal(c.capabilityJSON, &cap); err != nil {
 			t.Fatal(err)
@@ -64,6 +68,12 @@ func TestCUPTIAblation(t *testing.T) {
 		}
 		if settings["KERNEL"] == "0" && cap.KernelMode != "off" {
 			t.Errorf("kernel mode = %q, want off", cap.KernelMode)
+		}
+		if settings["KERNEL"] != "0" && settings["KERNEL_MODE"] == "serial" && cap.KernelMode != "legacy_kernel" {
+			t.Errorf("kernel mode = %q, want legacy_kernel", cap.KernelMode)
+		}
+		if settings["KERNEL"] != "0" && settings["KERNEL_MODE"] == "concurrent" && cap.KernelMode != "concurrent_kernel" {
+			t.Errorf("kernel mode = %q, want concurrent_kernel", cap.KernelMode)
 		}
 		if settings["GRAPH_TRACE"] == "0" && cap.GraphTraceMode != "node" {
 			t.Errorf("graph trace mode = %q, want node", cap.GraphTraceMode)
@@ -85,10 +95,12 @@ func TestCUPTIAblation(t *testing.T) {
 	}
 	t.Run("defaults", func(t *testing.T) { run(t, nil) })
 	t.Run("explicit-on", func(t *testing.T) { run(t, map[string]string{"KERNEL": "1"}) })
+	t.Run("kernel-mode-concurrent", func(t *testing.T) { run(t, map[string]string{"KERNEL_MODE": "concurrent"}) })
+	t.Run("kernel-mode-serial", func(t *testing.T) { run(t, map[string]string{"KERNEL_MODE": "serial"}) })
 	for _, key := range keys {
 		t.Run(key, func(t *testing.T) { run(t, map[string]string{key: "0"}) })
 	}
 	t.Run("combined", func(t *testing.T) {
-		run(t, map[string]string{"MEMCPY": "0", "SYNCHRONIZATION": "0", "DRIVER_CB": "0"})
+		run(t, map[string]string{"MEMCPY": "0", "SYNCHRONIZATION": "0", "DRIVER_CB": "0", "KERNEL_MODE": "serial"})
 	})
 }
