@@ -141,7 +141,7 @@ func TestServeTPGPUVisSource(t *testing.T) {
 			if test.publish {
 				s.publishOwned = true
 				code := serveTPGPUVisPublisherConfig{
-					CubinSHA256: m.SHA256, Source: in.Source, PTX: in.PTX, SASS: in.SASS, Period: 15, ReasonIDs: []uint32{1},
+					CubinSHA256: m.SHA256, Source: in.Source, PTX: in.PTX, SASS: in.SASS, Period: 15, ReasonIDs: []uint32{1}, Inventory: in.Inventory, Entry: p.Launch.Entry,
 				}
 				empty := in.Batch
 				empty.PCs, empty.TotalSamples, empty.RangeID = nil, 0, 0

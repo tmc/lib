@@ -50,12 +50,13 @@ type Config struct {
 	MMapWeights bool
 	Prompt      string
 	// HTTPAddr sets the optional address for the live telemetry HTTP server.
-	HTTPAddr           string
-	gpuvisHandler      http.Handler
-	tpGPUVisWindow     time.Duration
-	tpGPUVisToken      string
-	tpGPUVisProfileDir string
-	tpGPUVisPublish    bool
+	HTTPAddr                string
+	gpuvisHandler           http.Handler
+	tpGPUVisWindow          time.Duration
+	tpGPUVisToken           string
+	tpGPUVisProfileDir      string
+	tpGPUVisPublish         bool
+	tpGPUVisPublisherConfig string
 	// PeerAddr sets an optional peer node to join into the P2P inference mesh.
 	PeerAddr string
 	// NodeKeyPath stores the persistent Iroh node key. An empty path uses an
@@ -334,6 +335,12 @@ func findDefaultLlama2_13BPath() string {
 
 func main() {
 	startupMark("main")
+	if len(os.Args) > 1 && os.Args[1] == "prepare-tp-gpuvis-publisher" {
+		if err := runPrepareTPGPUVisPublisher(os.Args[2:]); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	}
 	modelSize := flag.String("model", "llama3.2-1b", "model size (tiny, llama3.2-1b, 1b, 8b, 13b)")
 	modelPath := flag.String("path", "", "path to model directory containing model.safetensors")
 	precision := flag.String("precision", "", "numeric precision (f32, f16, bf16, fp8; default: model preset)")
@@ -342,6 +349,7 @@ func main() {
 	genTokens := flag.Int("gen-tokens", 10, "tokens to generate in one-shot CLI mode; when explicitly passed, also sets HTTP serving serve.default_max_tokens (HTTP default is 64 when omitted)")
 	maxSeqLenFlag := flag.Int("max-seq-len", 2048, "maximum sequence length / KV cache context limit, up to the model's max_position_embeddings (0 uses all of it)")
 	fuseEGraph := flag.Bool("fuse-egraph", false, "enable E-Graph equality saturation (f16 uses discrete kernels)")
+	tpPublisherFile := flag.String("tp-gpuvis-publisher-config", "", "Prepared publisher.json path, defaults to the profile directory")
 	tpPublish := flag.Bool("tp-gpuvis-publish", false, "Collect one serialized rank-0 PC acquisition and publish it after the stock journal finalizes")
 	tpProfileDir := flag.String("tp-gpuvis-profile-dir", "", "Read rank-0 eager CUPTI acquisition and journal from a producer-owned directory")
 	tpGPUVis := flag.Duration("tp-gpuvis-window", 0, "Capture calibrated CUDA TP=2 GPUVis steps for this duration (requires LLAMA_GPUVIS_TOKEN)")
@@ -581,6 +589,9 @@ func main() {
 	if *serve && cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"
 	}
+	if *tpPublisherFile != "" && !*tpPublish {
+		log.Fatal("llama-infer: -tp-gpuvis-publisher-config requires -tp-gpuvis-publish")
+	}
 	if *tpPublish && *tpProfileDir == "" {
 		log.Fatal("llama-infer: -tp-gpuvis-publish requires -tp-gpuvis-profile-dir")
 	}
@@ -590,6 +601,7 @@ func main() {
 	if *tpGPUVis != 0 {
 		cfg.tpGPUVisProfileDir = *tpProfileDir
 		cfg.tpGPUVisPublish = *tpPublish
+		cfg.tpGPUVisPublisherConfig = *tpPublisherFile
 		if *tpGPUVis < 0 || *gpuvisBundle != "" || !cfg.ServeMode || runtime.GOOS != "linux" {
 			log.Fatal("llama-infer: -tp-gpuvis-window requires Linux serving, a positive duration and no retained bundle")
 		}

@@ -414,10 +414,10 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 			}
 			if cfg.tpGPUVisWindow != 0 {
 				tp, ok := backend.(interface {
-					mountTPGPUVis(string, time.Duration, string, bool) (http.Handler, error)
+					mountTPGPUVis(string, time.Duration, string, string, bool) (http.Handler, error)
 				})
 				if ok {
-					s.cfg.gpuvisHandler, s.continuousInitErr = tp.mountTPGPUVis(cfg.tpGPUVisToken, cfg.tpGPUVisWindow, cfg.tpGPUVisProfileDir, cfg.tpGPUVisPublish)
+					s.cfg.gpuvisHandler, s.continuousInitErr = tp.mountTPGPUVis(cfg.tpGPUVisToken, cfg.tpGPUVisWindow, cfg.tpGPUVisProfileDir, cfg.tpGPUVisPublisherConfig, cfg.tpGPUVisPublish)
 				} else {
 					s.continuousInitErr = errors.New("serving backend does not support TP GPUVis")
 				}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tmc/lib/nvidia/cupti"
@@ -13,15 +14,23 @@ import (
 )
 
 type serveTPGPUVisPublisherConfig struct {
-	CubinSHA256       string
-	Source, PTX, SASS []byte
-	Period            uint32
-	ReasonIDs         []uint32
+	Schema, Session, Device string
+	Rank, Ordinal           int
+	Entry, Module           string
+	Generation              uint64
+	DriverModule            uint32
+	CubinSHA256             string
+	Source, PTX, SASS       []byte
+	CodeSHA256              [3]string
+	Period                  uint32
+	ReasonIDs               []uint32
+	Inventory               cuptix.ReasonInventory
 }
 
 type serveTPGPUVisPending struct {
 	acquisition serveTPGPUVisAcquisition
 	cubinSHA256 string
+	entry       string
 }
 
 func tpGPUVisSerializedBatches(batches []cuptix.Batch, inventory cuptix.ReasonInventory, phase cuptix.PhaseManifest) ([]byte, []cuptix.PC, error) {
@@ -59,6 +68,10 @@ func tpGPUVisSerializedBatches(batches []cuptix.Batch, inventory cuptix.ReasonIn
 }
 
 func (s *serveTPGPUVisSource) sealReportedPhase(cfg serveTPGPUVisPublisherConfig, req cuptix.PhaseRequest, report cuptix.PhaseReport, start, end time.Time) error {
+	if cfg.Inventory.CUPTIVersion != report.Info.Inventory.CUPTIVersion ||
+		!slices.Equal(cfg.Inventory.Reasons, report.Info.Inventory.Reasons) {
+		return errors.New("actual CUPTI reason inventory differs from publisher configuration")
+	}
 	var raw []byte
 	for _, b := range report.Batches {
 		var err error
@@ -95,7 +108,7 @@ func (s *serveTPGPUVisSource) sealReportedPhase(cfg serveTPGPUVisPublisherConfig
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pending = &serveTPGPUVisPending{acquisition: i, cubinSHA256: cfg.CubinSHA256}
+	s.pending = &serveTPGPUVisPending{acquisition: i, cubinSHA256: cfg.CubinSHA256, entry: cfg.Entry}
 	return nil
 }
 
@@ -118,7 +131,7 @@ func (s *serveTPGPUVisSource) publishPending(p serveTPGPUVisPending) error {
 	if err != nil {
 		return err
 	}
-	if module.SHA256 != p.cubinSHA256 {
+	if module.SHA256 != p.cubinSHA256 || (p.entry != "" && launch.Identity.Entry != p.entry) {
 		return errors.New("TP GPUVis publisher code describes a different loaded CUBIN")
 	}
 	i.ModuleSequence = module.Sequence
@@ -141,14 +154,18 @@ func (s *serveTPGPUVisSource) publishPending(p serveTPGPUVisPending) error {
 }
 
 func writeTPGPUVisAcquisition(dir string, in serveTPGPUVisAcquisition) error {
-	b, err := json.Marshal(in)
+	return writeTPGPUVisJSON(dir, "acquisition.json", in)
+}
+
+func writeTPGPUVisJSON(dir, name string, value any) error {
+	b, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 	if len(b) > tpProfileFileLimit {
-		return errors.New("TP GPUVis acquisition exceeds the transport budget")
+		return fmt.Errorf("TP GPUVis %s exceeds the transport budget", name)
 	}
-	f, err := os.CreateTemp(dir, ".acquisition-*")
+	f, err := os.CreateTemp(dir, "."+name+"-*")
 	if err != nil {
 		return err
 	}
@@ -158,8 +175,8 @@ func writeTPGPUVisAcquisition(dir string, in serveTPGPUVisAcquisition) error {
 		return err
 	}
 	// Link publishes the complete file without replacing an existing owner.
-	if err := os.Link(f.Name(), filepath.Join(dir, "acquisition.json")); err != nil {
-		return fmt.Errorf("publish TP GPUVis acquisition: %w", err)
+	if err := os.Link(f.Name(), filepath.Join(dir, name)); err != nil {
+		return fmt.Errorf("publish TP GPUVis %s: %w", name, err)
 	}
 	return nil
 }

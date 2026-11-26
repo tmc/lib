@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
-func openTPGPUVisPublisher(dir string) (*serveTPGPUVisPublisherConfig, error) {
+func openTPGPUVisPublisher(dir, configPath string, source *serveTPGPUVisSource) (*serveTPGPUVisPublisherConfig, error) {
 	if pc, set := os.LookupEnv("CUDAPROF_PCSAMPLING"); set && pc != "0" && pc != "off" {
 		return nil, errors.New("TP GPUVis publisher requires stock PC sampling disabled")
 	}
@@ -31,7 +30,10 @@ func openTPGPUVisPublisher(dir string) (*serveTPGPUVisPublisherConfig, error) {
 	if _, err := os.Lstat(filepath.Join(dir, "acquisition.json")); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("TP GPUVis publisher requires an unused acquisition path")
 	}
-	data, err := readTPProfileFile(filepath.Join(dir, "publisher.json"))
+	if configPath == "" {
+		configPath = filepath.Join(dir, "publisher.json")
+	}
+	data, err := readTPProfileFile(configPath)
 	if err != nil {
 		return nil, err
 	}
@@ -39,10 +41,8 @@ func openTPGPUVisPublisher(dir string) (*serveTPGPUVisPublisherConfig, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("decode TP GPUVis publisher configuration: %w", err)
 	}
-	hash, err := hex.DecodeString(cfg.CubinSHA256)
-	if err != nil || len(hash) != 32 || len(cfg.Source) == 0 || len(cfg.PTX) == 0 || len(cfg.SASS) == 0 ||
-		cfg.Period < 5 || cfg.Period > 31 || len(cfg.ReasonIDs) == 0 || len(cfg.ReasonIDs) > 128 {
-		return nil, errors.New("TP GPUVis publisher requires a CUBIN digest, code artifacts and native sampling settings")
+	if err := cfg.validateBinding(source); err != nil {
+		return nil, err
 	}
 	return &cfg, nil
 }
@@ -52,8 +52,8 @@ func openTPGPUVisPublisher(dir string) (*serveTPGPUVisPublisherConfig, error) {
 // The one allowed attempt never repeats the inference launch.
 func (r *serveTPGPUVisRuntime) captureProfile(ctx context.Context, stream *cuda.Stream, launch func() error) error {
 	version, err := cupti.GetVersion()
-	if err != nil || version < 130000 || version >= 140000 || cuptix.SessionRuns() != 0 {
-		r.profile.fail(errors.Join(errors.New("TP GPUVis publisher requires an unused CUPTI 13.x PC sampling session"), err))
+	if err != nil || version != r.publisher.Inventory.CUPTIVersion || cuptix.SessionRuns() != 0 {
+		r.profile.fail(errors.Join(errors.New("TP GPUVis publisher requires a matching, unused CUPTI 13.x PC sampling session"), err))
 		return r.markProfileLaunch(launch)
 	}
 	devCtx, err := driver.CtxGetCurrent()

@@ -64,12 +64,33 @@ To finalize while serving continues, configure the injector with
 `CUDAPROF_FINALIZE_REQUEST` and create that request file after the acquisition
 has drained. A clean journal frame boundary alone does not establish closure.
 
-Pass `-tp-gpuvis-publish` to let serving collect and publish the acquisition.
-In the worker directory, provide `publisher.json` with `CubinSHA256`,
-base64-encoded `Source`, `PTX`, and `SASS`, a native sampling `Period`, and
-`ReasonIDs` from the target CUPTI reason inventory. Keep stock PC sampling,
-PM sampling and graph lifecycle callbacks disabled. The app makes one
-serialized sampling attempt around the first eligible rank-0 embedding
-launch under CUPTI 13.x. The authorized route publishes `acquisition.json`
-when the journal has finalized and the native launch, CUBIN and samples agree.
-A native refusal, unattributed samples or loss leaves the profile unavailable.
+Prepare the publisher configuration offline from a retained `cudaprof`
+capture and a JSON-encoded `cuptix.ReasonInventory` from the target CUDA
+device. The capture must contain the loaded `ServeEmbed` module generation
+with its CUDA source, PTX, CUBIN and SASS. Select the module by its recorded
+ID. Use the injector session of the planned serving run.
+
+```sh
+llama-infer prepare-tp-gpuvis-publisher \
+  -capture embedding.pprof -module "$MODULE_ID" -inventory inventory.json \
+  -session "$CUDAPROF_SESSION" -device "$RANK0_CUDA_ID" -ordinal "$RANK0_ORDINAL" \
+  -out-dir "$CONFIG_DIR"
+```
+
+`RANK0_CUDA_ID` uses `cuda:` followed by the 32 lowercase hexadecimal
+digits of the CUDA UUID. The output binds the configuration to that identity,
+the injector session and the retained module. The command uses no GPU and
+refuses to replace an existing `publisher.json`. If the serving image or
+native reason inventory has never been retained, collect those exact inputs
+before preparing the publisher. A source rebuild alone cannot establish
+which image the driver loaded.
+
+Pass `-tp-gpuvis-publish -tp-gpuvis-publisher-config "$CONFIG_DIR/publisher.json"`
+to let serving collect and publish the acquisition. When the configuration
+path is omitted, serving reads `publisher.json` from the profile directory.
+Keep stock PC sampling, PM sampling and graph lifecycle callbacks disabled.
+The app makes one serialized sampling attempt around the first eligible
+rank-0 embedding launch under matching CUPTI 13.x. The authorized route
+publishes `acquisition.json` when the journal has finalized and the native
+launch, CUBIN, reason inventory and samples agree. A native refusal,
+unattributed samples or loss leaves the profile unavailable.

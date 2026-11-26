@@ -32,15 +32,15 @@ type serveTPGPUVisRuntime struct {
 	sampler          serveTPGPUVisSampler
 }
 
-func (b *serveBackend) mountTPGPUVis(token string, window time.Duration, profileDir string, publish bool) (http.Handler, error) {
+func (b *serveBackend) mountTPGPUVis(token string, window time.Duration, profileDir, configPath string, publish bool) (http.Handler, error) {
 	tp := b.step.tp
 	if tp == nil {
 		return nil, errors.New("TP GPUVis requires CUDA tensor_parallel=2 serving")
 	}
-	return tp.mountGPUVis(token, window, profileDir, publish)
+	return tp.mountGPUVis(token, window, profileDir, configPath, publish)
 }
 
-func (tp *serveTPStep) mountGPUVis(token string, window time.Duration, profileDir string, publish bool) (_ http.Handler, err error) {
+func (tp *serveTPStep) mountGPUVis(token string, window time.Duration, profileDir, configPath string, publish bool) (_ http.Handler, err error) {
 	start, err := iket.MonotonicNanos()
 	if err != nil {
 		return nil, err
@@ -112,7 +112,7 @@ func (tp *serveTPStep) mountGPUVis(token string, window time.Duration, profileDi
 			return nil, err
 		}
 		if publish {
-			r.publisher, err = openTPGPUVisPublisher(profileDir)
+			r.publisher, err = openTPGPUVisPublisher(profileDir, configPath, r.profile)
 			if err != nil {
 				return nil, err
 			}
