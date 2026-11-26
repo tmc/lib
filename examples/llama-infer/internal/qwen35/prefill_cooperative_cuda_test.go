@@ -149,3 +149,28 @@ func TestCooperativeFencedDownPrefill(t *testing.T) {
 		}
 	}
 }
+
+func TestCooperativeFencedQKVPrefill(t *testing.T) {
+	opts := EngineOptions{PrefillFP8CooperativeFencedQKVCubin: "qkv-fenced.cubin"}
+	got := selectTilePrefill(opts, true, false, 121)
+	if !got.PrefillFP8MMA || got.PrefillTileFP8Wide || got.PrefillFP8CooperativeQKVCubin != "" ||
+		got.PrefillFP8CooperativeFencedGateCubin != "" || got.PrefillFP8CooperativeFencedDownCubin != "" ||
+		got.PrefillFP8CooperativeFencedQKVCubin != opts.PrefillFP8CooperativeFencedQKVCubin {
+		t.Fatalf("unexpected standalone fenced QKV options: %+v", got)
+	}
+	exact := opts
+	exact.ExactReplay = true
+	invariant := opts
+	invariant.BatchInvariant = true
+	for _, disabled := range []EngineOptions{
+		selectTilePrefill(opts, true, false, 120),
+		selectTilePrefill(opts, false, false, 121),
+		selectTilePrefill(opts, true, true, 121),
+		selectTilePrefill(exact, true, false, 121),
+		selectTilePrefill(invariant, true, false, 121),
+	} {
+		if disabled.PrefillFP8MMA || disabled.PrefillFP8CooperativeFencedQKVCubin != "" {
+			t.Fatalf("unexpected fenced QKV options in unsupported mode: %+v", disabled)
+		}
+	}
+}

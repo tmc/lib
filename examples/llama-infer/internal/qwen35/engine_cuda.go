@@ -59,6 +59,9 @@ type EngineOptions struct {
 	PrefillFP8CooperativeFencedDownCubin string
 	// PrefillFP8CooperativeQKVCubin selects the qualified DeltaNet QKV projection.
 	PrefillFP8CooperativeQKVCubin string
+	// PrefillFP8CooperativeFencedQKVCubin selects the DeltaNet QKV variant
+	// with explicit ordering across shared-memory proxies.
+	PrefillFP8CooperativeFencedQKVCubin string
 }
 
 type kernels struct {
@@ -206,7 +209,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if opts.BatchInvariant || opts.ExactReplay {
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), 0)
 	}
-	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide || opts.PrefillFP8CooperativeCubin != "" || opts.PrefillFP8CooperativeFencedGateCubin != "" || opts.PrefillFP8CooperativeDownCubin != "" || opts.PrefillFP8CooperativeFencedDownCubin != "" || opts.PrefillFP8CooperativeQKVCubin != ""
+	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide || opts.PrefillFP8CooperativeCubin != "" || opts.PrefillFP8CooperativeFencedGateCubin != "" || opts.PrefillFP8CooperativeDownCubin != "" || opts.PrefillFP8CooperativeFencedDownCubin != "" || opts.PrefillFP8CooperativeQKVCubin != "" || opts.PrefillFP8CooperativeFencedQKVCubin != ""
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
 	}
@@ -224,7 +227,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
 		}
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), major*10+minor)
-		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel && !opts.PrefillTileFP8Overlap && !opts.PrefillTileFP8Wide && opts.PrefillFP8CooperativeFencedGateCubin == "" && opts.PrefillFP8CooperativeDownCubin == "" && opts.PrefillFP8CooperativeFencedDownCubin == "" && opts.PrefillFP8CooperativeQKVCubin == "" {
+		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel && !opts.PrefillTileFP8Overlap && !opts.PrefillTileFP8Wide && opts.PrefillFP8CooperativeFencedGateCubin == "" && opts.PrefillFP8CooperativeDownCubin == "" && opts.PrefillFP8CooperativeFencedDownCubin == "" && opts.PrefillFP8CooperativeQKVCubin == "" && opts.PrefillFP8CooperativeFencedQKVCubin == "" {
 			log.Printf("qwen35: Tile IR prefill needs sm_121 dense block-FP8 and packed mode")
 		}
 		if opts.PrefillFP8MMA && major*10+minor < 89 {
@@ -341,8 +344,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 			return nil, err
 		}
 	}
-	if opts.PrefillFP8CooperativeQKVCubin != "" {
-		if err := e.prepareCooperativePrefill(&e.cooperativeQKVPrefill, opts.PrefillFP8CooperativeQKVCubin, cooperativeQKVDigest, cooperativeQKVShape); err != nil {
+	qkvPath, qkvDigest := opts.PrefillFP8CooperativeQKVCubin, cooperativeQKVDigest
+	if opts.PrefillFP8CooperativeFencedQKVCubin != "" {
+		qkvPath, qkvDigest = opts.PrefillFP8CooperativeFencedQKVCubin, cooperativeFencedQKVDigest
+	}
+	if qkvPath != "" {
+		if err := e.prepareCooperativePrefill(&e.cooperativeQKVPrefill, qkvPath, qkvDigest, cooperativeQKVShape); err != nil {
 			e.Close()
 			return nil, err
 		}
