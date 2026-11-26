@@ -17,12 +17,13 @@ var ErrUnsupportedOp = errors.New("lean: unsupported tileir operation")
 // ExportResult holds the deterministic Lean 4 module emitted from a Tile IR
 // entry function and its launch contract.
 type ExportResult struct {
-	KernelName   string
-	LeanSource   string
-	IRSHA256     string
-	Theorems     []string
-	OpCount      int
-	CFGNodeCount int
+	KernelName         string
+	LeanSource         string
+	IRSHA256           string
+	Theorems           []string
+	OpCount            int
+	CFGNodeCount       int
+	ObligationEvidence []contract.ObligationEvidence
 }
 
 // loweredOp is the normalized 1-to-1 IR operation used by both the Lean 4
@@ -107,7 +108,16 @@ var supportedOpKinds = map[string]string{
 // into a deterministic, self-contained Lean 4 source file with zero sorry.
 // Unsupported operations or invalid contracts fail closed.
 func ExportTileIR(mod *tileir.Module, c contract.LaunchContract) (*ExportResult, error) {
+	return exportTileIR(mod, c, nil)
+}
+
+func exportTileIR(mod *tileir.Module, c contract.LaunchContract, ptx []byte) (*ExportResult, error) {
 	m, err := lowerModule(mod, c)
+	if err != nil {
+		return nil, err
+	}
+
+	facts, err := inspectObligations(m, c, ptx)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +203,7 @@ func ExportTileIR(mod *tileir.Module, c contract.LaunchContract) (*ExportResult,
 		theorems = append(theorems, thmName)
 		fmt.Fprintf(&b, "theorem %s : %s = true := by decide\n", thmName, predExpr)
 	}
+	theorems = append(theorems, emitObligations(&b, facts)...)
 	if len(theorems) > 0 {
 		b.WriteString("\n")
 		for _, thm := range theorems {
@@ -201,13 +212,22 @@ func ExportTileIR(mod *tileir.Module, c contract.LaunchContract) (*ExportResult,
 	}
 	b.WriteString("\nend LibNvidiaVerify\n")
 
+	var evidence []contract.ObligationEvidence
+	for _, f := range facts {
+		kind := "structural"
+		if f.phase != nil {
+			kind = "event_model"
+		}
+		evidence = append(evidence, contract.ObligationEvidence{ID: f.id, Theorem: f.theorem, Kind: kind})
+	}
 	return &ExportResult{
-		KernelName:   m.KernelName,
-		LeanSource:   b.String(),
-		IRSHA256:     m.IRSHA256,
-		Theorems:     theorems,
-		OpCount:      len(m.Ops),
-		CFGNodeCount: m.BlockCount,
+		ObligationEvidence: evidence,
+		KernelName:         m.KernelName,
+		LeanSource:         b.String(),
+		IRSHA256:           m.IRSHA256,
+		Theorems:           theorems,
+		OpCount:            len(m.Ops),
+		CFGNodeCount:       m.BlockCount,
 	}, nil
 }
 

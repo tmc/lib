@@ -30,6 +30,9 @@ type VerifyOptions struct {
 
 	// Cubin optionally binds a compiled cubin digest into the certificate.
 	Cubin []byte
+
+	// PTX is the emitted entry whose instruction sites the obligations name.
+	PTX []byte
 }
 
 // CheckClauses runs the fail-closed structural obligation checker for every
@@ -170,7 +173,7 @@ func checkClause(m *loweredModel, c contract.LaunchContract, cl contract.Clause)
 // only if Lean 4 succeeds with zero sorryAx; otherwise it stamps
 // [contract.ProverStructural].
 func Verify(ctx context.Context, mod *tileir.Module, c contract.LaunchContract, opts VerifyOptions) (*contract.ProofCertificate, error) {
-	exported, err := ExportTileIR(mod, c)
+	exported, err := exportTileIR(mod, c, opts.PTX)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +188,24 @@ func Verify(ctx context.Context, mod *tileir.Module, c contract.LaunchContract, 
 		Clauses:    append([]contract.Clause(nil), c.Clauses...),
 		VerifiedAt: time.Now().UTC(),
 	}
+	if len(c.Assumptions) > 0 || len(c.Obligations) > 0 {
+		cert.ContractDigest, err = c.CanonicalDigest()
+		if err != nil {
+			return nil, err
+		}
+		cert.ModelVersion = obligationModel
+		cert.TheoremNames = exported.Theorems
+		cert.ObligationEvidence = append([]contract.ObligationEvidence(nil), exported.ObligationEvidence...)
+		cert.AxiomAllowlist = "unchecked"
+		for i := range cert.ObligationEvidence {
+			cert.ObligationEvidence[i].Kind = "structural"
+		}
+		cert.ArtifactDigest = exported.IRSHA256
+		if len(opts.PTX) > 0 {
+			cert.ArtifactDigest = contract.SHA256Hex(opts.PTX)
+		}
+	}
+
 	if len(opts.Cubin) > 0 {
 		cert.CubinSHA256 = contract.SHA256Hex(opts.Cubin)
 	}
@@ -210,7 +231,7 @@ func Verify(ctx context.Context, mod *tileir.Module, c contract.LaunchContract, 
 		return cert, nil
 	}
 
-	version, err := runLeanCheck(ctx, leanBin, exported.LeanSource)
+	version, err := runLeanCheck(ctx, leanBin, exported.LeanSource, exported.Theorems)
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +239,10 @@ func Verify(ctx context.Context, mod *tileir.Module, c contract.LaunchContract, 
 	cert.Prover = contract.ProverLean4
 	cert.ToolchainVersion = version
 	cert.ZeroSorryAx = true
+	if cert.AxiomAllowlist != "" {
+		cert.AxiomAllowlist = "passed"
+		cert.ObligationEvidence = exported.ObligationEvidence
+	}
 	return cert, nil
 }
 
@@ -228,7 +253,7 @@ func resolveLeanBinary(override string) (string, error) {
 	return exec.LookPath("lean")
 }
 
-func runLeanCheck(ctx context.Context, leanBin, source string) (string, error) {
+func runLeanCheck(ctx context.Context, leanBin, source string, theorems []string) (string, error) {
 	if strings.Contains(source, "sorry") {
 		return "", errors.New("lean: exported source contains forbidden sorry")
 	}
@@ -259,6 +284,37 @@ func runLeanCheck(ctx context.Context, leanBin, source string) (string, error) {
 	}
 	if strings.Contains(combined, "Lean.trustCompiler") {
 		return "", fmt.Errorf("lean: proof depends on untrusted compiler axiom:\n%s", strings.TrimSpace(combined))
+	}
+
+	const namespace = "'LibNvidiaVerify."
+	audited := make(map[string]bool)
+	for _, line := range strings.Split(combined, "\n") {
+		if !strings.HasPrefix(line, namespace) {
+			continue
+		}
+		name, status, ok := strings.Cut(strings.TrimPrefix(line, namespace), "' ")
+		if !ok {
+			continue
+		}
+		if status != "does not depend on any axioms" {
+			names, ok := strings.CutPrefix(status, "depends on axioms: [")
+			if !ok || !strings.HasSuffix(names, "]") {
+				return "", fmt.Errorf("lean: malformed axiom audit for %q", name)
+			}
+			for _, axiom := range strings.Split(strings.TrimSuffix(names, "]"), ",") {
+				switch strings.TrimSpace(axiom) {
+				case "propext", "Classical.choice", "Quot.sound":
+				default:
+					return "", fmt.Errorf("lean: axiom outside allowlist: %s", axiom)
+				}
+			}
+		}
+		audited[name] = true
+	}
+	for _, theorem := range theorems {
+		if !audited[theorem] {
+			return "", fmt.Errorf("lean: missing axiom audit for %q", theorem)
+		}
 	}
 
 	version := leanVersion(ctx, leanBin)

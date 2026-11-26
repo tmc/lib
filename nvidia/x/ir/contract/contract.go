@@ -205,15 +205,17 @@ func (t TensorDesc) Validate() error {
 // LaunchContract declares the launch configuration, tensor layouts, and formal
 // safety clauses for a single kernel entry point.
 type LaunchContract struct {
-	KernelName string       `json:"kernel_name"`
-	TargetArch string       `json:"target_arch"`
-	Grid       DimBounds    `json:"grid"`
-	Block      DimBounds    `json:"block"`
-	Cluster    DimBounds    `json:"cluster"`
-	TMEMCols   int          `json:"tmem_cols,omitempty"`
-	CTA2Group  bool         `json:"cta2_group,omitempty"`
-	Tensors    []TensorDesc `json:"tensors"`
-	Clauses    []Clause     `json:"clauses"`
+	KernelName  string       `json:"kernel_name"`
+	TargetArch  string       `json:"target_arch"`
+	Grid        DimBounds    `json:"grid"`
+	Block       DimBounds    `json:"block"`
+	Cluster     DimBounds    `json:"cluster"`
+	TMEMCols    int          `json:"tmem_cols,omitempty"`
+	CTA2Group   bool         `json:"cta2_group,omitempty"`
+	Tensors     []TensorDesc `json:"tensors"`
+	Clauses     []Clause     `json:"clauses"`
+	Assumptions []Assumption `json:"assumptions,omitempty"`
+	Obligations []Obligation `json:"obligations,omitempty"`
 }
 
 // HasClause reports whether c requires cl.
@@ -258,7 +260,7 @@ func (c LaunchContract) Validate() error {
 		}
 		seenTensors[td.Name] = true
 	}
-	return nil
+	return c.validateObligations()
 }
 
 // HostTensor describes a concrete runtime tensor argument passed at launch.
@@ -297,6 +299,16 @@ func CheckHostLaunch(c LaunchContract, launch HostLaunch) error {
 	if err := c.Grid.Contains("grid", launch.Grid); err != nil {
 		return fmt.Errorf("host launch: %w", err)
 	}
+	for _, o := range c.Obligations {
+		if o.CTAResidency != nil {
+			xy := uint64(launch.Grid.X) * uint64(launch.Grid.Y)
+			ctas := uint64(o.CTAResidency.CTAs)
+			if ctas%xy != 0 || ctas/xy != uint64(launch.Grid.Z) {
+				return fmt.Errorf("host launch: obligation %q requires a grid of %d CTAs, got %s", o.ID, ctas, launch.Grid)
+			}
+		}
+	}
+
 	if err := c.Block.Contains("block", launch.Block); err != nil {
 		return fmt.Errorf("host launch: %w", err)
 	}
