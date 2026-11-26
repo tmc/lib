@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -105,6 +106,7 @@ func TestDenseMTPReference(t *testing.T) {
 				Config: cfg, EmbedTokens: []float32{1, 0, 0, 1}, FinalNorm: []float32{0, 0},
 				LMHead: &CPUWeight{Format: QuantBF16, Rows: 2, Cols: 2, Data: mtpBF16(1, 0, 0, 1)},
 			}
+			setMTPTestTargetLayers(target)
 			prompt := []int32{0, 1}
 			state := NewCPUState(cfg, 9)
 			var logits []float32
@@ -141,6 +143,7 @@ func TestDenseMTPReference(t *testing.T) {
 				t.Fatalf("rewound logits: %v, %v, want %v", replayed, err, first)
 			}
 			if tc.fp8 {
+				checkMTPRejectState(t, w, target, prompt)
 				delete(idx.Tensors, layer+"self_attn.q_proj.weight_scale_inv")
 				if _, err := loadMTPWeights(cfg, idx); err == nil || !strings.Contains(err.Error(), "weight_scale_inv") {
 					t.Fatalf("missing FP8 scale: %v", err)
@@ -151,6 +154,70 @@ func TestDenseMTPReference(t *testing.T) {
 				t.Fatal("dense reference accepted routed MTP")
 			}
 		})
+	}
+}
+
+// The layers update their caches without disturbing the target's greedy
+// decision. This isolates rollback from numeric drift in the logits.
+func setMTPTestTargetLayers(m *CPUModel) {
+	cfg := m.Config
+	cfg.NumHiddenLayers = 2
+	cfg.LayerTypes = []string{"linear_attention", "full_attention"}
+	cfg.LinearConvKernelDim = 2
+	cfg.LinearKeyHeadDim = 1
+	cfg.LinearNumKeyHeads = 1
+	cfg.LinearValueHeadDim = 1
+	cfg.LinearNumValueHeads = 1
+	weight := func(rows, cols int, data ...float32) *CPUWeight {
+		return &CPUWeight{Format: QuantBF16, Rows: rows, Cols: cols, Data: mtpBF16(data...)}
+	}
+	zeros := weight(2, 2, 0, 0, 0, 0)
+	identity := weight(2, 2, 1, 0, 0, 1)
+	norm := []float32{0, 0}
+	m.Layers = []CPULayerWeights{
+		{
+			IsLinear: true, InputNorm: norm, PostNorm: norm,
+			InProjQKV: weight(3, 2, 1, 1, 1, 1, 1, 2),
+			InProjZ:   weight(1, 2, 1, 1), InProjA: weight(1, 2, 0, 0),
+			InProjB: weight(1, 2, 0, 0), Conv1DW: []float32{0, 1, 0, 1, 0, 1},
+			ALog: []float32{0}, DtBias: []float32{0}, LinearNorm: []float32{1},
+			OutProj: weight(2, 1, 0, 0), GateProj: zeros, UpProj: zeros, DownProj: zeros,
+		},
+		{
+			InputNorm: norm, PostNorm: norm, QNorm: norm, KNorm: norm,
+			QProj: identity, KProj: identity, VProj: identity, OProj: zeros,
+			GateProj: zeros, UpProj: zeros, DownProj: zeros,
+		},
+	}
+}
+
+func checkMTPRejectState(t *testing.T, w *CPUMTP, target *CPUModel, prompt []int32) {
+	t.Helper()
+	const count = 2
+	maxSeq := len(prompt) + count
+	state := NewCPUState(target.Config, maxSeq)
+	wantState := NewCPUState(target.Config, maxSeq)
+	draft, err := w.NewState(maxSeq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, accepted, err := w.greedy(target, state, draft, prompt, count)
+	if err != nil || accepted != 0 || !slices.Equal(got, []int32{1, 1}) {
+		t.Fatalf("rejected run = %v, accepted = %d, err = %v", got, accepted, err)
+	}
+	for pos, tok := range append(slices.Clone(prompt), got[0]) {
+		ForwardTokenCPU(target, wantState, tok, pos)
+	}
+	// The reject path returns the last known token without forwarding it.
+	// Every state buffer must therefore match ordinary forward through
+	// just the prompt and first known token.
+	if !reflect.DeepEqual(state.Linear, wantState.Linear) {
+		t.Errorf("rejected proposal changed committed recurrent buffers: got %+v, want %+v",
+			state.Linear[0], wantState.Linear[0])
+	}
+	if !reflect.DeepEqual(state.KV, wantState.KV) {
+		t.Errorf("rejected proposal changed committed KV buffers: got %+v, want %+v",
+			state.KV[0], wantState.KV[0])
 	}
 }
 

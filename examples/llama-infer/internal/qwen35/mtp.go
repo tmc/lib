@@ -241,15 +241,20 @@ func (w *CPUMTP) Greedy(target *CPUModel, prompt []int32, count int) ([]int32, i
 		len(target.EmbedTokens)/h < w.cfg.VocabSize {
 		return nil, 0, fmt.Errorf("qwen35: invalid target embedding or MTP head")
 	}
-	embedding := func(token int32) []float32 {
-		return target.EmbedTokens[int(token)*h : (int(token)+1)*h]
-	}
 	maxSeq := len(prompt) + count
 	draft, err := w.NewState(maxSeq)
 	if err != nil {
 		return nil, 0, err
 	}
 	state := NewCPUState(target.Config, maxSeq)
+	return w.greedy(target, state, draft, prompt, count)
+}
+
+func (w *CPUMTP) greedy(target *CPUModel, state *CPUState, draft *CPUMTPState, prompt []int32, count int) ([]int32, int, error) {
+	h := w.cfg.HiddenSize
+	embedding := func(token int32) []float32 {
+		return target.EmbedTokens[int(token)*h : (int(token)+1)*h]
+	}
 	var logits, hidden []float32
 	for pos, tok := range prompt {
 		if pos != 0 {
