@@ -285,6 +285,7 @@ type pendingJob struct {
 	promptTokens []int32
 	maxTokens    int
 	ignoreEOS    bool
+	nonGreedy    bool
 	stops        []string
 	events       chan tokenEvent
 }
@@ -295,12 +296,15 @@ type activeSlot struct {
 	prefillIdx  int
 	pos         int32
 	lastTok     int32
+	pending     bool
+	pendingTok  int32
 	generated   []int32
 	emittedText string
 }
 
 type batchServer struct {
 	eng            batchStepper
+	pair           pairedDecodeStep
 	tok            *qwen35.Tokenizer
 	modelName      string
 	maxBatch       int
@@ -338,6 +342,7 @@ func (s *batchServer) enqueue(job *pendingJob) {
 func (s *batchServer) loop() {
 	slots := make([]*activeSlot, s.maxBatch)
 	for {
+		s.drainPaired(slots)
 		s.mu.Lock()
 		for len(s.queue) == 0 && countActive(slots) == 0 {
 			s.cond.Wait()
@@ -407,7 +412,15 @@ func (s *batchServer) loop() {
 			posIDs[i] = as.pos
 		}
 
-		nexts, _, err := s.eng.ForwardBatch(toks, slotIDs, posIDs, false)
+		paired, used, err := s.tryPairedDecode(batch, toks, slotIDs, posIDs)
+		if err == nil && used {
+			s.emitPaired(slots, batch, paired)
+			continue
+		}
+		var nexts []int32
+		if err == nil {
+			nexts, _, err = s.eng.ForwardBatch(toks, slotIDs, posIDs, false)
+		}
 		if err != nil {
 			for _, as := range batch {
 				as.job.events <- tokenEvent{done: true, err: err}
@@ -418,9 +431,7 @@ func (s *batchServer) loop() {
 		}
 
 		for i, as := range batch {
-			as.pos++
-			as.lastTok = nexts[i]
-			s.handleGeneratedToken(slots, as, nexts[i])
+			s.emitDecoded(slots, as, nexts[i])
 		}
 	}
 }
@@ -567,6 +578,7 @@ func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) 
 		promptTokens: promptIDs,
 		maxTokens:    maxTok,
 		ignoreEOS:    req.IgnoreEOS,
+		nonGreedy:    req.Temperature != nil && *req.Temperature != 0,
 		stops:        stops,
 		events:       make(chan tokenEvent, 64),
 	}

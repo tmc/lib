@@ -1,0 +1,180 @@
+package main
+
+import (
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func pairedSchedulerFixture(t *testing.T) (*batchServer, []*activeSlot) {
+	t.Helper()
+	s := newBatchServer(&mockStepper{}, testTokenizer(t), "test", 8, 64)
+	slots := make([]*activeSlot, 8)
+	for i := range 7 {
+		job := &pendingJob{promptTokens: []int32{1}, maxTokens: 8, events: make(chan tokenEvent, 8)}
+		slots[i] = &activeSlot{slot: int32(i), job: job, pos: 12, generated: []int32{1}, emittedText: "a"}
+	}
+	return s, slots
+}
+
+func TestPairedSchedulerReleasesVerifiedTokensInOrder(t *testing.T) {
+	s, slots := pairedSchedulerFixture(t)
+	batch := slots[:7]
+	s.pair = func(_, _, _ []int32, stopOnEOS []bool) ([]pairedDecodeOutput, bool, error) {
+		if !slices.Equal(stopOnEOS, []bool{true, true, true, true, true, true, true}) {
+			t.Fatalf("unexpected EOS policy %v", stopOnEOS)
+		}
+		out := make([]pairedDecodeOutput, 7)
+		for i := range out {
+			out[i] = pairedDecodeOutput{first: 2, second: 1, hasSecond: i%2 == 0}
+		}
+		return out, true, nil
+	}
+	out, used, err := s.tryPairedDecode(batch, nil, nil, nil)
+	if err != nil || !used {
+		t.Fatalf("paired decode used=%v err=%v", used, err)
+	}
+	s.emitPaired(slots, batch, out)
+	for i, as := range batch {
+		if as.pos != 13 || as.lastTok != 2 || as.pending != (i%2 == 0) || len(as.job.events) != 1 {
+			t.Fatalf("slot %d: first release pos=%d last=%d pending=%v events=%d", i, as.pos, as.lastTok, as.pending, len(as.job.events))
+		}
+		if ev := <-as.job.events; ev.delta != "i" || ev.done {
+			t.Fatalf("slot %d: unexpected first event %+v", i, ev)
+		}
+	}
+	s.drainPaired(slots)
+	s.drainPaired(slots)
+	for i, as := range batch {
+		if as.pending {
+			t.Fatalf("slot %d still pending", i)
+		}
+		if i%2 == 1 {
+			if as.pos != 13 || as.lastTok != 2 || len(as.job.events) != 0 {
+				t.Fatalf("rejected slot %d advanced: pos=%d tok=%d events=%d", i, as.pos, as.lastTok, len(as.job.events))
+			}
+			continue
+		}
+		if as.pos != 14 || as.lastTok != 1 || len(as.job.events) != 1 {
+			t.Fatalf("accepted slot %d: pos=%d tok=%d events=%d", i, as.pos, as.lastTok, len(as.job.events))
+		}
+		if ev := <-as.job.events; ev.delta != "a" || ev.done {
+			t.Fatalf("slot %d: unexpected second event %+v", i, ev)
+		}
+	}
+}
+
+func TestPairedSchedulerDeclinesUnsupportedCohorts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*batchServer, []*activeSlot) []*activeSlot
+	}{
+		{"single", func(_ *batchServer, b []*activeSlot) []*activeSlot { return b[:1] }},
+		{"width-six", func(_ *batchServer, b []*activeSlot) []*activeSlot { return b[:6] }},
+		{"slot-capacity", func(s *batchServer, b []*activeSlot) []*activeSlot { s.maxBatch = 7; return b }},
+		{"pending", func(_ *batchServer, b []*activeSlot) []*activeSlot { b[0].pending = true; return b }},
+		{"sampling", func(_ *batchServer, b []*activeSlot) []*activeSlot { b[0].job.nonGreedy = true; return b }},
+		{"stop-text", func(_ *batchServer, b []*activeSlot) []*activeSlot { b[0].job.stops = []string{"stop"}; return b }},
+		{"budget", func(_ *batchServer, b []*activeSlot) []*activeSlot { b[0].job.maxTokens = 3; return b }},
+		{"context", func(s *batchServer, b []*activeSlot) []*activeSlot { b[0].pos = int32(s.maxSeq - 3); return b }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, slots := pairedSchedulerFixture(t)
+			s.pair = func(_, _, _ []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+				t.Fatal("unsupported cohort reached paired backend")
+				return nil, false, nil
+			}
+			b := tc.edit(s, slots[:7])
+			if _, used, err := s.tryPairedDecode(b, nil, nil, nil); used || err != nil {
+				t.Fatalf("used=%v err=%v", used, err)
+			}
+		})
+	}
+}
+
+func TestPairedSchedulerRequiresSingleStepAtEOS(t *testing.T) {
+	for _, second := range []bool{false, true} {
+		s, slots := pairedSchedulerFixture(t)
+		batch := slices.Clone(slots[:7])
+		s.pair = func(_, _, _ []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+			out := make([]pairedDecodeOutput, 7)
+			out[0] = pairedDecodeOutput{first: 10}
+			out[1] = pairedDecodeOutput{first: 1, second: 10, hasSecond: second}
+			return out, true, nil
+		}
+		out, used, err := s.tryPairedDecode(batch, nil, nil, nil)
+		if !used || (err != nil) != second {
+			t.Fatalf("used=%v err=%v for second=%v", used, err, second)
+		}
+		if second {
+			continue
+		}
+		s.emitPaired(slots, batch, out)
+		s.drainPaired(slots)
+		ev, ok := <-batch[0].job.events
+		if !ok || ev.delta != "" || !ev.done || ev.finishReason != "stop" || slots[0] != nil {
+			t.Fatalf("EOS leaked or did not finish: %+v", ev)
+		}
+		if _, ok := <-batch[0].job.events; ok {
+			t.Fatal("EOS did not close stream")
+		}
+	}
+}
+
+func TestPairedSchedulerBackendCanDecline(t *testing.T) {
+	s, slots := pairedSchedulerFixture(t)
+	s.pair = func(_, _, _ []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+		return nil, false, nil
+	}
+	if _, used, err := s.tryPairedDecode(slots[:7], nil, nil, nil); used || err != nil {
+		t.Fatalf("declined backend used=%v err=%v", used, err)
+	}
+}
+
+func TestBatchLoopDrainsPendingBeforeOrdinaryFallback(t *testing.T) {
+	stepper := &mockStepper{}
+	s := newBatchServer(stepper, testTokenizer(t), "test", 8, 64)
+	s.coalesceWindow = 0
+	var calls atomic.Int32
+	s.pair = func(tokens, slots, positions []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+		calls.Add(1)
+		out := make([]pairedDecodeOutput, len(tokens))
+		for i := range out {
+			out[i] = pairedDecodeOutput{first: 1, second: 1, hasSecond: i%2 == 0}
+		}
+		return out, true, nil
+	}
+	jobs := make([]*pendingJob, 7)
+	for i := range jobs {
+		jobs[i] = &pendingJob{promptTokens: []int32{1}, maxTokens: 5, events: make(chan tokenEvent, 8)}
+		s.enqueue(jobs[i])
+	}
+	go s.loop()
+	deadline := time.After(time.Second)
+	for row, job := range jobs {
+		var text string
+		var done tokenEvent
+		for {
+			select {
+			case ev, ok := <-job.events:
+				if !ok {
+					goto finished
+				}
+				text += ev.delta
+				if ev.done {
+					done = ev
+				}
+			case <-deadline:
+				t.Fatal("batch loop stalled")
+			}
+		}
+	finished:
+		if text != "aaaaa" || !done.done || done.finishReason != "length" || done.completionTokens != 5 || done.err != nil {
+			t.Fatalf("slot %d: text=%q final=%+v", row, text, done)
+		}
+	}
+	if calls.Load() != 1 || stepper.maxObservedBatch.Load() != 7 {
+		t.Fatalf("paired calls=%d ordinary max width=%d", calls.Load(), stepper.maxObservedBatch.Load())
+	}
+}
