@@ -104,16 +104,23 @@ func TestQwenMoEHost(t *testing.T) {
 	// Independent scalar oracle. Gate expert row 0 decodes from literal
 	// packed nibbles to [1,2] within the first unit-scale group and 1.5
 	// within the second half-scale group. A separate global scale is 2.
-	g := 2 * (1.0 + 2*2 + 1.5*0.5)
-	routed := g / (1 + math.Exp(-g))
-	shared := 2 / (1 + math.Exp(-1)) / (1 + math.Exp(2))
+	g := float32(2 * (1.0 + 2*2 + 1.5*0.5))
+	routed := g / (1 + float32(math.Exp(float64(-g))))
+	shared := float32(2) / (1 + float32(math.Exp(-1)))
+	sharedGate := float32(1) / (1 + float32(math.Exp(2)))
 	// Router logits [2,1,1] select experts 0 and 1 in checkpoint order.
 	// Their down matrices place the routed result in different rows.
-	p0 := math.Exp(2) / (math.Exp(2) + math.Exp(1))
-	want := []float64{p0*routed + 3*shared, (1-p0)*routed + 2*shared}
+	e1 := math.Exp(-1)
+	all := 1 + e1 + e1
+	s0, s1 := 1/all, e1/all
+	p0, p1 := float32(s0/(s0+s1)), float32(s1/(s0+s1))
+	want := []float32{
+		float32(p0*routed) + float32(sharedGate*(3*shared)),
+		float32(p1*routed) + float32(sharedGate*(2*shared)),
+	}
 	for i, v := range got {
 		if i < len(want) {
-			if math.Abs(float64(v)-want[i]) > 1e-6 {
+			if v != want[i] {
 				t.Errorf("row %d: got %g, want %g", i, v, want[i])
 			}
 		} else if v != 0 {
@@ -152,4 +159,56 @@ func ExampleBindQwenMoE() {
 	}
 	fmt.Println(len(out), out[0])
 	// Output: 64 0
+}
+
+func TestQwenMoERoutedRounding(t *testing.T) {
+	model, weights := qwenMoETestModel(), qwenMoETestWeights()
+	prefix := model.Layers[0].MLP.Experts.TensorPrefix
+	const scale = 32768
+	for expert := range 2 {
+		p := fmt.Sprintf("%s%d.down_proj.", prefix, expert)
+		w, s := weights[p+"weight"], weights[p+"weight_scale"]
+		clear(w.Data)
+		clear(s.Data)
+		w.Data[0] = []uint8{2, 10}[expert] // +1 and -1 in the same output row.
+		s.Data[0] = 0x38                   // Unit block scale.
+		binary.LittleEndian.PutUint32(weights[p+"weight_scale_2"].Data, math.Float32bits(scale))
+	}
+	const sharedDown = -4.65625 * scale // Exactly representable in BF16.
+	binary.LittleEndian.PutUint16(weights["shared.down"].Data, uint16(math.Float32bits(sharedDown)>>16))
+
+	bound, err := BindQwenMoE(model, 0, weights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := make([]float32, 64)
+	x[0] = 1
+	got, err := bound.Evaluate(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The sparse fixture reduces to two selected first-row expert
+	// outputs and one shared term. Evaluate the pinned O1 reference
+	// boundaries explicitly using scalar values, without the matrix
+	// reader, tensor unpacker, router sort or evaluator.
+	a, b := math.Exp(0), math.Exp(-1)
+	den := a + b + b // All three router logits [2, 1, 1].
+	top0, top1 := a/den, b/den
+	p0, p1 := top0/(top0+top1), top1/(top0+top1)
+	silu1 := float32(1) / (1 + float32(math.Exp(-1)))
+	silu2 := float32(2) / (1 + float32(math.Exp(-2)))
+	expert := float32(scale * silu2)
+	t0, t1 := float32(expert*float32(p0)), float32(-expert*float32(p1))
+	subtotal := float32(float64(t0) + float64(t1))
+	sigmoid := float32(1) / (1 + float32(math.Exp(2)))
+	shared := float32(sigmoid * (sharedDown * (2 * silu1)))
+	want := subtotal + shared
+	if got[0] != want {
+		t.Errorf("cancellation row: got %g (%#08x), want %g (%#08x)", got[0], math.Float32bits(got[0]), want, math.Float32bits(want))
+	}
+	wide := float32(p0*float64(expert) - p1*float64(expert) + float64(shared))
+	if wide == want {
+		t.Fatalf("oracle does not distinguish the widened accumulation: %g", wide)
+	}
 }
