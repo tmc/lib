@@ -250,6 +250,9 @@ func (m Matmul) norm() (Matmul, error) {
 	if m.M < 1 || m.N < 1 || (!m.RuntimeK && m.K < 1) || (m.RuntimeK && m.K < 0) {
 		return m, unsupported(m.Name, "Matmul.M", "shape %dx%dx%d", m.M, m.N, m.K)
 	}
+	if m.K > math.MaxInt32 {
+		return m, unsupported(m.Name, "Matmul.K", "K=%d exceeds the Tile IR i32 loop range", m.K)
+	}
 	if m.RuntimeK && m.Unroll {
 		return m, unsupported(m.Name, "Matmul.Unroll", "cannot statically unroll runtime K")
 	}
@@ -287,6 +290,15 @@ func (m Matmul) norm() (Matmul, error) {
 		if t < 1 || t&(t-1) != 0 || t > 1024 {
 			return m, unsupported(m.Name, "Matmul.BM", "tile %dx%dx%d is not powers of two up to 1024", m.BM, m.BN, m.BK)
 		}
+	}
+	tilesM, tilesN := m.tileCounts()
+	z := max(1, m.SplitK)
+	if m.PersistentCTA {
+		if tilesM > math.MaxInt32/tilesN/z {
+			return m, unsupported(m.Name, "Matmul.Grid", "%dx%dx%d work items exceed the persistent i32 range", tilesM, tilesN, z)
+		}
+	} else if err := checkMatmulGrid(m.Name, tilesM, tilesN, z); err != nil {
+		return m, err
 	}
 	if m.ScaleStrideM < 0 {
 		return m, unsupported(m.Name, "Matmul.ScaleStrideM", "negative scale stride M %d", m.ScaleStrideM)
@@ -495,9 +507,16 @@ func tmaLayoutElement(dt egraph.DType) (uint32, layout.ElementType, bool) {
 // When SwapAB is true, BM tiles N and BN tiles M.
 func (m Matmul) tileCounts() (tilesM, tilesN int) {
 	if m.SwapAB {
-		return (m.M + m.BN - 1) / m.BN, (m.N + m.BM - 1) / m.BM
+		return 1 + (m.M-1)/m.BN, 1 + (m.N-1)/m.BM
 	}
-	return (m.M + m.BM - 1) / m.BM, (m.N + m.BN - 1) / m.BN
+	return 1 + (m.M-1)/m.BM, 1 + (m.N-1)/m.BN
+}
+
+func checkMatmulGrid(name string, x, y, z int) error {
+	if x > math.MaxInt32 || y > 65535 || z > 65535 {
+		return unsupported(name, "Matmul.Grid", "%dx%dx%d exceeds CUDA grid limits", x, y, z)
+	}
+	return nil
 }
 
 // Grid returns the launch grid of m's module:
@@ -537,7 +556,7 @@ func (m Matmul) ReduceGrid() ([3]int, error) {
 		return [3]int{}, err
 	}
 	tilesM, tilesN := m.tileCounts()
-	return [3]int{tilesM, tilesN, 1}, nil
+	return [3]int{tilesM, tilesN, 1}, checkMatmulGrid(m.Name, tilesM, tilesN, 1)
 }
 
 // SplitKWorkspaceElements returns the number of float32 elements required in
@@ -1410,6 +1429,10 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 func LowerSplitKReduce(m Matmul) (*tileir.Module, error) {
 	m, err := m.norm()
 	if err != nil {
+		return nil, err
+	}
+	tilesM, tilesN := m.tileCounts()
+	if err := checkMatmulGrid(m.Name, tilesM, tilesN, 1); err != nil {
 		return nil, err
 	}
 	if m.SplitK <= 1 {
