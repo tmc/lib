@@ -49,6 +49,8 @@ type serveBackend struct {
 	// kernelSandbox.
 	sandboxMu sync.Mutex
 	sandbox   *kernelSandbox
+	// Protected by stepMu. Set only after shutdown reaches step cleanup.
+	samplerCleanupRetry bool
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
@@ -233,6 +235,14 @@ func (b *serveBackend) Close() {
 	closed := b.closed
 	b.mu.Unlock()
 	if closed {
+		b.stepMu.Lock()
+		defer b.stepMu.Unlock()
+		if b.samplerCleanupRetry {
+			if err := b.step.close(); err != nil {
+				fmt.Fprintln(os.Stderr, "serve backend sampler cleanup retry:", err)
+			}
+			b.samplerCleanupRetry = b.step.tp != nil && b.step.tp.gpuvis != nil && b.step.tp.gpuvis.sampler.close != nil
+		}
 		return
 	}
 	b.stop()
@@ -256,6 +266,7 @@ func (b *serveBackend) Close() {
 	}
 	if err := closeServeStep(b.green, b.step); err != nil {
 		fmt.Fprintln(os.Stderr, "serve backend close:", err)
+		b.samplerCleanupRetry = b.step != nil && b.step.tp != nil && b.step.tp.gpuvis != nil && b.step.tp.gpuvis.sampler.close != nil
 	}
 }
 

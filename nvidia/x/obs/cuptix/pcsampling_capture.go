@@ -152,10 +152,11 @@ type Info struct {
 // Session owns an exclusively coordinated PC collector. Its zero value is not
 // usable. Serialize method calls and keep the CUDA context alive through Close.
 type PCSamplingSession struct {
-	pending   func() error
-	core      *samplingSession
-	config    PCSamplingConfig
-	inventory ReasonInventory
+	pending       func() error
+	partialClosed bool
+	core          *samplingSession
+	config        PCSamplingConfig
+	inventory     ReasonInventory
 }
 
 // Start configures, verifies, enables and starts an explicit sampling range.
@@ -380,7 +381,14 @@ func (s *PCSamplingSession) Stop() error {
 // storage release.
 func (s *PCSamplingSession) Close() error {
 	if s != nil && s.pending != nil {
-		return s.pending()
+		if err := s.pending(); err != nil {
+			return err
+		}
+		s.pending = nil
+		s.partialClosed = true
+	}
+	if s != nil && s.partialClosed {
+		return nil
 	}
 	if s == nil || s.core == nil {
 		return errors.New("cuptipcsampling: invalid session")
@@ -522,8 +530,11 @@ func (s *PCSamplingSession) Handoff() error {
 
 // Info returns owned configuration and diagnostic metadata.
 func (s *PCSamplingSession) Info() Info {
-	if s == nil || s.core == nil {
+	if s == nil {
 		return Info{}
+	}
+	if s.core == nil {
+		return Info{Closed: s.partialClosed}
 	}
 	c := s.core.control
 	config := s.config

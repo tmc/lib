@@ -1214,6 +1214,9 @@ func (s *serveStep) close() error {
 	if s.tp != nil {
 		tp := s.tp
 		err = errors.Join(err, tp.closePeer())
+		if tp.gpuvis != nil && tp.gpuvis.sampler.close != nil {
+			return err
+		}
 		if tp.gpuvis == nil {
 			s.tp = nil
 		}

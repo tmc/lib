@@ -570,6 +570,9 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 	}
 	r0.mu.Lock()
 	defer r0.mu.Unlock()
+	if r := tp.gpuvis; r != nil && r.sampler.quarantined != nil {
+		return nil, r.sampler.quarantined
+	}
 
 	var (
 		ht          serveHostTiming
@@ -887,6 +890,9 @@ func (tp *serveTPStep) closePeer() error {
 			tp.group.SetObserver(nil)
 		}
 		if err := tp.gpuvis.close(); err != nil {
+			if tp.gpuvis.sampler.close != nil {
+				return err
+			}
 			errs = append(errs, err)
 		} else {
 			tp.gpuvis = nil

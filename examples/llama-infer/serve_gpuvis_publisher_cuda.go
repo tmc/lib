@@ -83,6 +83,14 @@ func (r *serveTPGPUVisRuntime) captureProfile(ctx context.Context, stream *cuda.
 		launchErr = r.markProfileLaunch(launch)
 		return launchErr
 	})
+	if session := report.PendingCleanup; session != nil {
+		blocked := r.sampler.quarantine(err, func() (bool, error) {
+			closeErr := r.devices[0].WithContext(session.Close)
+			return session.Info().Closed, closeErr
+		})
+		r.profile.fail(blocked)
+		return errors.Join(launchErr, blocked)
+	}
 	if err == nil {
 		err = r.profile.sealReportedPhase(*cfg, cuptix.PhaseRequest{Period: cfg.Period, MaxBatches: maxBatches}, report, start, time.Now())
 	}

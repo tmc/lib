@@ -694,3 +694,71 @@ func TestPhaseCaptureUnattributedJoinsWorkloadFailure(t *testing.T) {
 		t.Errorf("Unattributed = %v, want ErrNoUserPCs", report.Unattributed())
 	}
 }
+
+func TestPhaseCaptureRetainsPartialStartupCleanup(t *testing.T) {
+	startErr := errors.New("native start refused")
+	closeErr := errors.New("native disable failed")
+	for _, mode := range []string{"unsupported", "cleaned", "retained"} {
+		t.Run(mode, func(t *testing.T) {
+			calls := 0
+			s := &PCSamplingSession{pending: func() error {
+				calls++
+				if mode == "retained" && calls == 1 {
+					return closeErr
+				}
+				return nil
+			}}
+			r, err := capturePhase(t.Context(), 5, testPhaseConfig(), func(driver.Context, PCSamplingConfig) (*PCSamplingSession, error) {
+				if mode == "unsupported" {
+					return nil, startErr
+				}
+				return s, startErr
+			}, func() error { return nil }, func(context.Context) error {
+				t.Fatal("workload ran after startup refusal")
+				return nil
+			})
+			if !errors.Is(err, startErr) || (r.PendingCleanup != nil) != (mode == "retained") {
+				t.Fatalf("startup report = %+v, %v", r, err)
+			}
+			if mode != "retained" {
+				return
+			}
+			if !errors.Is(err, closeErr) || r.PendingCleanup != s || s.Info().Closed {
+				t.Fatalf("lost startup cleanup ownership: %+v, %v", r, err)
+			}
+			if err := s.Close(); err != nil || !s.Info().Closed {
+				t.Fatalf("retry did not release startup holder: %v", err)
+			}
+			if err := s.Close(); err != nil || calls != 2 {
+				t.Fatalf("released holder called native cleanup again: %d, %v", calls, err)
+			}
+		})
+	}
+}
+
+func TestPhaseCaptureRetainsFailedNativeDisable(t *testing.T) {
+	disableErr := errors.New("native disable failed")
+	api := testPublicControlAPI()
+	failed := true
+	api.disable = func(*cupti.PCSamplingDisableParams) error {
+		if failed {
+			return disableErr
+		}
+		return nil
+	}
+	workload := 0
+	r, err := capturePhase(t.Context(), 5, testPhaseConfig(), func(ctx driver.Context, cfg PCSamplingConfig) (*PCSamplingSession, error) {
+		return startSession(ctx, cfg, api, testPublicInventory, testPublicNames, testPublicOnePC)
+	}, func() error { return nil }, func(context.Context) error {
+		workload++
+		return nil
+	})
+	if !errors.Is(err, disableErr) || r.PendingCleanup == nil || r.Info.Closed || workload != 1 {
+		t.Fatalf("native cleanup report = %+v, workload %d, err %v", r, workload, err)
+	}
+	failed = false
+	_ = r.PendingCleanup.Close() // Earlier collection diagnostics are sticky.
+	if !r.PendingCleanup.Info().Closed {
+		t.Fatal("owner retry did not confirm native release")
+	}
+}

@@ -29,6 +29,7 @@ type serveTPGPUVisRuntime struct {
 	profile          *serveTPGPUVisSource
 	publisher        *serveTPGPUVisPublisherConfig
 	profileAttempted bool
+	sampler          serveTPGPUVisSampler
 }
 
 func (b *serveBackend) mountTPGPUVis(token string, window time.Duration, profileDir string, publish bool) (http.Handler, error) {
@@ -177,7 +178,11 @@ func (r *serveTPGPUVisRuntime) finish(tp *serveTPStep, stepErr error) {
 }
 
 func (r *serveTPGPUVisRuntime) close() error {
-	var errs []error
+	err := r.sampler.retry()
+	if r.sampler.close != nil {
+		return err
+	}
+	errs := []error{err}
 	for i, ts := range r.stamps {
 		if ts != nil {
 			// Module.Close synchronizes the owning context before unloading.

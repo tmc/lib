@@ -74,6 +74,11 @@ type PhaseReport struct {
 	WorkloadErr    error   // Error returned by the workload execution function
 	Canceled       bool    // True if the phase context was canceled
 	HardwareFull   bool    // True if hardware buffer overflow was reported
+
+	// PendingCleanup owns a session whose native cleanup did not finish.
+	// Keep its CUDA context and workload resources alive and retry Close.
+	// Info.Closed on the session confirms that native ownership was released.
+	PendingCleanup *PCSamplingSession `json:"-"`
 }
 
 // ErrNoUserPCs reports a capture in which CUPTI counted samples and returned
@@ -234,8 +239,9 @@ func (c *phaseController) recordBatch(b Batch) error {
 // 6. Consumer completion and final buffer drain.
 // 7. Session cleanup and release of native resources.
 //
-// Resources are strictly preserved while native collection or drain consumers
-// are active; cleanup retries if disable fails.
+// Resources are preserved while native collection or drain consumers are
+// active. If native cleanup remains unresolved, the caller owns
+// [PhaseReport.PendingCleanup] and must keep the CUDA context alive.
 //
 // A phase that counts samples and returns no PC record fails with
 // [ErrNoUserPCs], from the session's Close; the report still carries its
@@ -277,10 +283,8 @@ func capturePhase(
 	}
 	session, startErr := pc.starter(cuCtx, cfg.Config)
 	if startErr != nil {
-		if session != nil {
-			_ = session.Close()
-		}
-		return pc.report, fmt.Errorf("cuptipcsampling: start session: %w", startErr)
+		closeErr := pc.closeSession(session)
+		return pc.report, errors.Join(fmt.Errorf("cuptipcsampling: start session: %w", startErr), closeErr)
 	}
 	pc.session = session
 
@@ -297,8 +301,8 @@ func capturePhase(
 			return pc.recordBatch(b)
 		})
 		if dcErr != nil {
-			_ = session.Close()
-			return pc.report, fmt.Errorf("cuptipcsampling: start concurrent drain: %w", dcErr)
+			closeErr := pc.closeSession(session)
+			return pc.report, errors.Join(fmt.Errorf("cuptipcsampling: start concurrent drain: %w", dcErr), closeErr)
 		}
 	} else if cfg.Limits.PollInterval > 0 {
 		pollCtx, cancel := context.WithCancel(context.Background())
@@ -432,7 +436,7 @@ func capturePhase(
 	// Phase execution step 7: Session cleanup and release of native resources.
 	// Resources are not destroyed while native collection or consumer was active;
 	// Close disables native sampling and finalizes buffers.
-	closeErr := session.Close()
+	closeErr := pc.closeSession(session)
 
 	// Retrieve final batch if available.
 	if finalBatch, ok := session.Final(); ok {
@@ -489,6 +493,18 @@ func capturePhase(
 	}
 
 	return pc.report, errors.Join(combinedErr, pc.report.MetadataErr)
+}
+
+func (c *phaseController) closeSession(session *PCSamplingSession) error {
+	if session == nil {
+		return nil
+	}
+	err := session.Close()
+	c.report.Info = session.Info()
+	if !c.report.Info.Closed {
+		c.report.PendingCleanup = session
+	}
+	return err
 }
 
 func (c *phaseController) metadata(terminal bool) error {
