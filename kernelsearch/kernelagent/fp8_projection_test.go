@@ -1,11 +1,13 @@
 package kernelagent
 
 import (
+	"context"
 	"math"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 	"github.com/tmc/lib/nvidia/x/nn/ref"
 )
@@ -79,5 +81,24 @@ func TestScaledFP8GEMVCanaryBinding(t *testing.T) {
 				t.Fatal("binding lost logical family or module identity")
 			}
 		})
+	}
+}
+
+func TestScaledFP8GEMVGraphOwnership(t *testing.T) {
+	owner := &ScaledFP8GEMV{rows: 3, columns: 4}
+	if _, err := owner.args(FP8GEMVBuffers{}); err == nil {
+		t.Fatal("wrong buffer extents passed")
+	}
+	bound := &FP8GEMVGraph{owner: owner, exec: &graph.Exec{}, node: &graph.Node{}}
+	owner.bound = bound
+	forged := &FP8GEMVGraph{owner: owner, exec: bound.exec, node: bound.node}
+	if _, err := forged.Tune(context.Background(), GraphTrial{}, func(context.Context, func() error) (*logprob.Record, error) {
+		t.Error("unowned graph invoked verification")
+		return nil, nil
+	}); err == nil || forged.ready() || !bound.ready() {
+		t.Fatal("ready state accepted an unregistered graph")
+	}
+	if err := owner.Close(); err == nil {
+		t.Fatal("owner closed while its graph was bound")
 	}
 }

@@ -95,16 +95,34 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 	dormantY := allocGraphProjection[float32](t, dev, vocab)
 	checkNativeGraphErr(t, w.CopyFromHost(fp8))
 	checkNativeGraphErr(t, s.CopyFromHost(scales))
-	incLaunch, err := binding.Launcher(incumbent, stream)
+	badExtent := FP8GEMVBuffers{Input: x.Slice(0, width-1), Weights: w, Scales: s, Output: y}
+	if r, err := binding.Bind(stream, badExtent); err == nil || r != nil {
+		t.Fatal("registered FP8 owner bound mismatched input width")
+	}
+	resident, err := binding.Bind(stream, FP8GEMVBuffers{Input: x, Weights: w, Scales: s, Output: y})
+	if resident != nil {
+		t.Cleanup(func() { checkNativeGraphErr(t, resident.Close()) })
+	}
 	checkNativeGraphErr(t, err)
-	graphOwner, err := graph.New(dev)
+	if err := binding.Close(); err == nil {
+		t.Fatal("module owner closed with a resident graph")
+	}
+	rogueGraph, err := graph.New(dev)
 	checkNativeGraphErr(t, err)
-	t.Cleanup(func() { checkNativeGraphErr(t, graphOwner.Close()) })
-	node, err := graphOwner.AddLauncher(incLaunch, []any{x, w, s, y, int32(width), int32(vocab)})
+	t.Cleanup(func() { checkNativeGraphErr(t, rogueGraph.Close()) })
+	sameSize := cuda.RawKernel(candidate.Function).Grid(vocab, 1, 1).Block(128, 1, 1).On(stream)
+	rogueNode, err := rogueGraph.AddLauncher(sameSize, []any{x, w, s, y, int32(width), int32(vocab)})
 	checkNativeGraphErr(t, err)
-	exec, err := graphOwner.Instantiate()
+	rogueExec, err := rogueGraph.Instantiate()
 	checkNativeGraphErr(t, err)
-	t.Cleanup(func() { checkNativeGraphErr(t, exec.Close()) })
+	t.Cleanup(func() { checkNativeGraphErr(t, rogueExec.Close()) })
+	notBound := &FP8GEMVGraph{owner: binding, stream: stream, graph: rogueGraph, exec: rogueExec, node: rogueNode, current: incumbent}
+	if _, err := notBound.Tune(context.Background(), GraphTrial{Family: incumbent.Symbol}, func(context.Context, func() error) (*logprob.Record, error) {
+		t.Error("unrelated same-ABI node reached graph verification")
+		return nil, nil
+	}); err == nil || notBound.registered() {
+		t.Fatal("unrelated same-ABI node was admitted")
+	}
 	start, err := dev.NewEvent()
 	checkNativeGraphErr(t, err)
 	t.Cleanup(func() { checkNativeGraphErr(t, start.Close()) })
@@ -119,15 +137,11 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 		if err := ctx.Err(); err != nil {
 			return r, err
 		}
-		l, err := binding.Launcher(arms[module], stream)
-		if err != nil {
-			return r, err
-		}
 		defer func() { err = errors.Join(err, stream.Synchronize(context.Background())) }()
 		if err := start.Record(stream); err != nil {
 			return r, err
 		}
-		if err := l.Launch(dormantX, w, s, dormantY, int32(width), int32(vocab)); err != nil {
+		if err := binding.LaunchDormant(arms[module], stream, FP8GEMVBuffers{Input: dormantX, Weights: w, Scales: s, Output: dormantY}); err != nil {
 			return r, err
 		}
 		if err := stop.Record(stream); err != nil {
@@ -164,11 +178,11 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 	duration, err := initial.DurationFor(timing.TimingCUDAEvent)
 	checkNativeGraphErr(t, err)
 	quarantined := false
-	observe := func(ctx context.Context, expected FP8GEMVVariant) (*logprob.Record, error) {
+	observe := func(ctx context.Context, launch func() error, expected FP8GEMVVariant) (*logprob.Record, error) {
 		if quarantined {
 			return nil, errors.New("scaled FP8 graph quarantined")
 		}
-		logits, records, err := observeFP8GEMV(ctx, exec, stream, inputs, x, y)
+		logits, records, err := observeFP8GEMV(ctx, launch, stream, inputs, x, y)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +196,7 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 		out.Kernels = logprob.Kernels{"decode": {{Name: records[0].Name, ModuleSHA256: expected.Module}}}
 		return out, nil
 	}
-	_, err = observe(ctx, incumbent)
+	_, err = observe(ctx, resident.Launch, incumbent)
 	checkNativeGraphErr(t, err)
 	trial := GraphTrial{
 		Family: incumbent.Symbol, Workload: workload,
@@ -190,24 +204,19 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 		Rounds:  8, MinGain: 0.05, Timeout: 45 * time.Second,
 		Reference: graphProjectionRecord(seq, weightsRoot, "", reference),
 		Gate:      logprob.Gate{N: len(inputs), Threshold: 1e-12}, Measure: measure,
-		Quiesce: func(ctx context.Context, module string) (func(), error) {
-			if module != incumbent.Module {
-				return nil, errors.New("unexpected incumbent at FP8 projection boundary")
-			}
-			return func() {}, stream.Synchronize(ctx)
-		},
-		Verify: func(ctx context.Context) (*logprob.Record, error) { return observe(ctx, candidate) },
 		Quarantine: func(err error) {
 			quarantined = true
 			t.Errorf("scaled FP8 graph quarantined: %v", err)
 		},
 	}
-	decision, err := binding.Tune(ctx, exec, node, trial)
+	decision, err := resident.Tune(ctx, trial, func(ctx context.Context, launch func() error) (*logprob.Record, error) {
+		return observe(ctx, launch, candidate)
+	})
 	t.Logf("registered FP8 full-logits PASS both dormant arms; incumbent=%v candidate=%v retained=%t restored=%t logprob=%+v error=%v",
 		decision.Incumbent, decision.Candidate, decision.Retained, decision.RolledBack, decision.Logprob, err)
 	if err != nil && !decision.RolledBack && decision.Incumbent > 0 &&
 		float64(decision.Candidate) > float64(decision.Incumbent)*(1-trial.MinGain) {
-		_, err := observe(ctx, incumbent)
+		_, err := observe(ctx, resident.Launch, incumbent)
 		checkNativeGraphErr(t, err)
 		t.Log("performance veto left the incumbent graph unchanged")
 		return
@@ -216,11 +225,11 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 	if !decision.Retained || !decision.Logprob.Pass {
 		t.Fatal("registered FP8 variant was not retained after passing the canary")
 	}
-	_, err = observe(ctx, candidate)
+	_, err = observe(ctx, resident.Launch, candidate)
 	checkNativeGraphErr(t, err)
 }
 
-func observeFP8GEMV(ctx context.Context, exec *graph.Exec, stream *cuda.Stream, inputs [][]float32, x, y cuda.Slice[float32]) (logits [][]float32, records []cuptix.ActivityRecord, err error) {
+func observeFP8GEMV(ctx context.Context, launch func() error, stream *cuda.Stream, inputs [][]float32, x, y cuda.Slice[float32]) (logits [][]float32, records []cuptix.ActivityRecord, err error) {
 	session, err := cuptix.StartActivity(cuptix.ActivityConfig{
 		Kinds: []cupti.ActivityKind{cupti.ActivityKindConcurrentKernel}, BufferBytes: 1 << 20, MaxBuffers: 4, MaxRecords: 32,
 	})
@@ -235,7 +244,7 @@ func observeFP8GEMV(ctx context.Context, exec *graph.Exec, stream *cuda.Stream, 
 		if err := x.CopyFromHost(input); err != nil {
 			return nil, nil, err
 		}
-		if err := exec.Launch(stream); err != nil {
+		if err := launch(); err != nil {
 			return nil, nil, err
 		}
 		if err := stream.Synchronize(ctx); err != nil {
