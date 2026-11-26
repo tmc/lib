@@ -78,6 +78,10 @@ func qwen35Units() []unit {
 		kernel{entry: "qwen35_prefill_quantize_fp8", block: 128, launcher: qwen35Dir + "/prefill_fp8_cuda.go prefillFP8MMA"},
 		kernel{entry: "qwen35_prefill_block_fp8_mma", block: 256, launcher: qwen35Dir + "/prefill_fp8_cuda.go prefillFP8MMA"},
 	)
+	m7 := append(append([]kernel(nil), kernels...),
+		kernel{entry: "qwen35_m7_dual_fp8_probe", block: 64, launcher: qwen35Dir + "/m7_target_cuda.go launchPackedPair"},
+		kernel{entry: "qwen35_m7_dual_bf16_head_probe", block: 64, launcher: qwen35Dir + "/m7_target_cuda.go launchPackedPair"},
+	)
 	var out []unit
 	for _, variant := range []struct {
 		name    string
@@ -87,6 +91,7 @@ func qwen35Units() []unit {
 	}{
 		{"dense", dense, kernels, false},
 		{"dense-bf16-state", dense, kernels, true},
+		{"packed-m7", withSource("m7DualFP8ProbeCUDA", "m7DualBF16HeadProbeCUDA"), m7, true},
 		{"moe", withSource("MoEKernelSourceCUDA"), routed, false},
 		{"invariant", withSource("InvariantKernelSourceCUDA"), invariant, true},
 		{"prefill-fp8-mma", withSource("prefillFP8KernelSourceCUDA"), prefill, true},
@@ -117,9 +122,12 @@ func qwen35Units() []unit {
 }
 
 var qwen35Sites = map[string]site{
+	qwen35Dir + "/m7_dual_fp8_source.go":       {n: 1, units: []string{"qwen35/packed-m7"}},
+	qwen35Dir + "/m7_dual_bf16_head_source.go": {n: 1, units: []string{"qwen35/packed-m7"}},
+
 	qwen35Dir + "/prefill_fp8_source.go":     {n: 2, units: []string{"qwen35/prefill-fp8-mma"}},
 	qwen35Dir + "/invariant_source.go":       {n: 3, units: []string{"qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
 	qwen35Dir + "/invariant_nvfp4_source.go": {n: 1, units: []string{"qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
-	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/prefill-fp8-mma"}},
+	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/prefill-fp8-mma", "qwen35/packed-m7"}},
 	qwen35Dir + "/moe_source.go":             {n: 3, units: []string{"qwen35/moe", "qwen35/invariant-nvfp4-moe"}},
 }

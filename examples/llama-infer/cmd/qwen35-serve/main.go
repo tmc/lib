@@ -77,11 +77,15 @@ func main() {
 	prefillTileFP8Panel := flag.Bool("prefill-fp8-tile-panel", false, "Use experimental TMA Tile IR for validated packed block-FP8 shapes on GB10")
 	prefillTileFP8 := flag.Bool("prefill-fp8-tile", false, "Use Tile IR for large packed block-FP8 projections on GB10")
 	prefillFP8MMA := flag.Bool("prefill-fp8-mma", false, "Use dynamic FP8 activations for large packed prefill projections")
+	packedPair := flag.Bool("experimental-m7-pair", false, "Enable experimental dense 27B FP8 paired decode for seven active requests")
 	flag.Parse()
 
 	if *modelDir == "" || (!*parity && !*serve) {
 		fmt.Fprintln(os.Stderr, "usage: qwen35-serve -model <dir> (-parity [-prompt ...] [-max-tokens 32] | -serve [-addr :8080])")
 		os.Exit(2)
+	}
+	if *packedPair && (!*serve || *parity || *maxBatch != 8 || *exactReplay || *batchInvariant) {
+		log.Fatal("-experimental-m7-pair requires -serve -max-batch=8 with exact modes off")
 	}
 	if *modelName == "" {
 		*modelName = filepath.Base(*modelDir)
@@ -127,7 +131,36 @@ func main() {
 		return
 	}
 
-	srv := newBatchServer(eng, tok, *modelName, *maxBatch, *maxSeq)
+	var stepper batchStepper = eng
+	var owner qwen35.PackedM7
+	if *packedPair {
+		owner, err = qwen35.NewPackedM7(eng, *modelDir, tok.IsStopToken)
+		if err != nil {
+			log.Fatalf("init packed paired decoder: %v", err)
+		}
+		defer owner.Close()
+		stepper = owner
+	}
+	srv := newBatchServer(stepper, tok, *modelName, *maxBatch, *maxSeq)
+	if owner != nil {
+		srv.retireDraft = owner.RetireSlot
+		srv.pair = func(tokens, slots, positions []int32, stopOnEOS []bool) ([]pairedDecodeOutput, bool, error) {
+			out, used, err := owner.ForwardPair(tokens, slots, positions, stopOnEOS)
+			if !used || err != nil {
+				return nil, used, err
+			}
+			rows := make([]pairedDecodeOutput, len(out))
+			accepted := 0
+			for i, row := range out {
+				rows[i] = pairedDecodeOutput{row.First, row.Second, row.HasSecond}
+				if row.HasSecond {
+					accepted++
+				}
+			}
+			log.Printf("packed M7 decode width=%d committed_second=%d", len(rows), accepted)
+			return rows, true, nil
+		}
+	}
 	go srv.loop()
 
 	mux := http.NewServeMux()
@@ -339,6 +372,7 @@ type activeSlot struct {
 type batchServer struct {
 	eng            batchStepper
 	pair           pairedDecodeStep
+	retireDraft    func(int32)
 	tok            *qwen35.Tokenizer
 	modelName      string
 	maxBatch       int
@@ -378,7 +412,7 @@ func (s *batchServer) loop() {
 	for {
 		for _, as := range slots {
 			if as != nil && as.job.cancelled() {
-				retireSlot(slots, as)
+				s.retireSlot(slots, as)
 			}
 		}
 		s.drainPaired(slots)
@@ -430,7 +464,7 @@ func (s *batchServer) loop() {
 			if err != nil {
 				for _, as := range newlyAdmitted {
 					as.job.send(tokenEvent{done: true, err: err})
-					retireSlot(slots, as)
+					s.retireSlot(slots, as)
 				}
 			} else {
 				for i, as := range newlyAdmitted {
@@ -473,7 +507,7 @@ func (s *batchServer) loop() {
 		if err != nil {
 			for _, as := range batch {
 				as.job.send(tokenEvent{done: true, err: err})
-				retireSlot(slots, as)
+				s.retireSlot(slots, as)
 			}
 			continue
 		}
@@ -484,7 +518,10 @@ func (s *batchServer) loop() {
 	}
 }
 
-func retireSlot(slots []*activeSlot, as *activeSlot) {
+func (s *batchServer) retireSlot(slots []*activeSlot, as *activeSlot) {
+	if s.retireDraft != nil {
+		s.retireDraft(as.slot)
+	}
 	as.pending, as.pendingTok = false, 0
 	close(as.job.events)
 	slots[as.slot] = nil
@@ -492,7 +529,7 @@ func retireSlot(slots []*activeSlot, as *activeSlot) {
 
 func (s *batchServer) handleGeneratedToken(slots []*activeSlot, as *activeSlot, tok int32) {
 	if as.job.cancelled() {
-		retireSlot(slots, as)
+		s.retireSlot(slots, as)
 		return
 	}
 	// Stop-token hygiene: never emit <|im_end|> / <|endoftext|> text when stopping on EOS.
@@ -503,7 +540,7 @@ func (s *batchServer) handleGeneratedToken(slots []*activeSlot, as *activeSlot, 
 			promptTokens:     len(as.job.promptTokens),
 			completionTokens: len(as.generated),
 		})
-		retireSlot(slots, as)
+		s.retireSlot(slots, as)
 		return
 	}
 
@@ -553,11 +590,11 @@ func (s *batchServer) handleGeneratedToken(slots []*activeSlot, as *activeSlot, 
 			promptTokens:     len(as.job.promptTokens),
 			completionTokens: len(as.generated),
 		})
-		retireSlot(slots, as)
+		s.retireSlot(slots, as)
 		return
 	}
 	if delta != "" && !as.job.send(tokenEvent{delta: delta}) {
-		retireSlot(slots, as)
+		s.retireSlot(slots, as)
 	}
 }
 
