@@ -29,18 +29,19 @@ import (
 // campaign runs independent ABBA blocks; each launch gets an ordinary-process
 // control. Injection and collection overhead is end-to-end, not kernel causal.
 type campaignOptions struct {
-	domain   string
-	dir      string
-	commands [2][]string
-	blocks   int
-	timeout  time.Duration
-	marker   *regexp.Regexp
-	expect   [2]int
-	skip     int
-	expected string
-	stamps   map[string]string
-	run      func(context.Context, campaignJob) error
-	measure  func(string, int) (campaignMeasurement, error)
+	domain    string
+	dir       string
+	commands  [2][]string
+	blocks    int
+	timeout   time.Duration
+	marker    *regexp.Regexp
+	expect    [2]int
+	skip      int
+	expected  string
+	stamps    map[string]string
+	optimizer *optimizerCampaign
+	run       func(context.Context, campaignJob) error
+	measure   func(string, int) (campaignMeasurement, error)
 
 	// shape compares a block's paired steady windows; it returns an
 	// error wrapping errShapeUnqualified when the gate has nothing to
@@ -79,15 +80,16 @@ type campaignJob struct {
 }
 
 type campaignRun struct {
-	Isolation    *cudaprof.Result `json:"gpu_isolation,omitempty"`
-	Arm          string           `json:"arm"`
-	Profiled     bool             `json:"profiled"`
-	Command      []string         `json:"command"`
-	Stdout       string           `json:"stdout"`
-	Stderr       string           `json:"stderr"`
-	CollectorLog string           `json:"collector_log,omitempty"`
-	Capture      string           `json:"capture,omitempty"`
-	CaptureFlags []string         `json:"capture_flags,omitempty"`
+	Isolation     *cudaprof.Result `json:"gpu_isolation,omitempty"`
+	Arm           string           `json:"arm"`
+	Profiled      bool             `json:"profiled"`
+	Command       []string         `json:"command"`
+	Stdout        string           `json:"stdout"`
+	Stderr        string           `json:"stderr"`
+	CollectorLog  string           `json:"collector_log,omitempty"`
+	Capture       string           `json:"capture,omitempty"`
+	CaptureFlags  []string         `json:"capture_flags,omitempty"`
+	CaptureSHA256 string           `json:"capture_sha256,omitempty"`
 	// Diagnostic names the diagnostic switches the capture's agent
 	// reports; see diagnosticArms.
 	Diagnostic   []string             `json:"diagnostic,omitempty"`
@@ -121,16 +123,17 @@ type campaignInterval struct {
 }
 
 type campaignReport struct {
-	Isolation         cudaprof.Result   `json:"gpu_isolation"`
-	Domain            string            `json:"api_domain"`
-	Version           int               `json:"version"`
-	ExpectedSHA256    string            `json:"expected_output_sha256"`
-	ArtifactSHA256    map[string]string `json:"artifact_sha256"`
-	EnvironmentSHA256 string            `json:"environment_sha256"`
-	Marker            string            `json:"iteration_marker"`
-	ExpectedMarkers   [2]int            `json:"expected_markers"`
-	SkipIterations    int               `json:"skip_iterations"`
-	CaptureFlags      []string          `json:"capture_flags"`
+	OptimizerPlanSHA256 string            `json:"optimizer_plan_sha256,omitempty"`
+	Isolation           cudaprof.Result   `json:"gpu_isolation"`
+	Domain              string            `json:"api_domain"`
+	Version             int               `json:"version"`
+	ExpectedSHA256      string            `json:"expected_output_sha256"`
+	ArtifactSHA256      map[string]string `json:"artifact_sha256"`
+	EnvironmentSHA256   string            `json:"environment_sha256"`
+	Marker              string            `json:"iteration_marker"`
+	ExpectedMarkers     [2]int            `json:"expected_markers"`
+	SkipIterations      int               `json:"skip_iterations"`
+	CaptureFlags        []string          `json:"capture_flags"`
 	// ShapeGate is "nvtx" or "none" (-shape-gate). Stopped says why the
 	// campaign ran fewer blocks than planned: a shape gate that cannot be
 	// evaluated for the workload.
@@ -188,6 +191,11 @@ func runCampaignCommand(args []string, stdout, stderr io.Writer) error {
 	if os.Getenv("GPU_LOCK_HELD") == "" {
 		return errors.New("campaign: GPU_LOCK_HELD is unset; run under one existing gpu-lock hold")
 	}
+	return executeCampaign(o, stdout, stderr)
+}
+
+func executeCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
+	var err error
 	if o.self, err = os.Executable(); err != nil {
 		return err
 	}
@@ -200,22 +208,28 @@ func runCampaignCommand(args []string, stdout, stderr io.Writer) error {
 		return captureHarnessCheck(cap, revision)
 	}
 	o.run = runCampaignJob
-	o.measure = func(path string, arm int) (campaignMeasurement, error) {
-		cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
-		if err != nil {
-			return campaignMeasurement{}, err
-		}
-		if err := cudaprof.Require(captureIsolation(cap), false); err != nil {
-			return campaignMeasurement{}, err
-		}
-		_, records, err := decodeCompleteCapture(cap, 0, 0)
-		if err != nil {
-			return campaignMeasurement{Records: records}, err
-		}
-		return measureCampaign(records, o.domain, iteration.Options{Marker: o.marker, Expect: o.expect[arm], Skip: o.skip})
-	}
+	o.measure = o.measureCapture
 	o.shape = campaignShape(o.domain)
 	return runCampaign(o, stdout, stderr)
+}
+
+func (o *campaignOptions) measureCapture(path string, arm int) (campaignMeasurement, error) {
+	cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
+	if err != nil {
+		return campaignMeasurement{}, err
+	}
+	if err := cudaprof.Require(captureIsolation(cap), false); err != nil {
+		return campaignMeasurement{}, err
+	}
+	_, records, err := decodeCompleteCapture(cap, 0, 0)
+	if err != nil {
+		return campaignMeasurement{Records: records}, err
+	}
+	m, err := measureCampaign(records, o.domain, iteration.Options{Marker: o.marker, Expect: o.expect[arm], Skip: o.skip})
+	if err == nil && o.optimizer != nil {
+		m.hardware, err = o.optimizer.checkCapture(cap, m.Records, arm)
+	}
+	return m, err
 }
 
 // A campaignMeasurement is a profiled run's capture as the campaign
@@ -224,6 +238,7 @@ type campaignMeasurement struct {
 	Records     timeline.Records
 	WindowNanos int64
 	Iteration   *campaignIteration
+	hardware    optimizerHardware
 }
 
 // campaignIteration is a profiled run's iteration gate in the receipt:
@@ -474,6 +489,11 @@ func campaignArtifacts(o *campaignOptions) (map[string]string, error) {
 		}
 		out[[]string{"base_binary", "target_binary"}[i]] = h
 	}
+	if o.optimizer != nil {
+		if err := o.optimizer.checkArtifacts(out); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
@@ -531,6 +551,9 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 	r := campaignReport{Version: 1, Domain: o.domain, ExpectedSHA256: expected, ArtifactSHA256: artifacts, EnvironmentSHA256: hex.EncodeToString(envHash[:]), Marker: o.marker.String(), ExpectedMarkers: o.expect, SkipIterations: o.skip, CaptureFlags: o.flags, ArmCaptureFlags: campaignArmFlags(o.armFlags), ShapeGate: o.shapeGate,
 		Isolation: cudaprof.Evaluate(nil, "", cudaprof.Binding{}),
 		Limits:    "Campaign isolation is unchecked without a bound shared-hold receipt covering ordinary controls and all arms; contaminated profile evidence excludes the whole original block. ABBA block delivery uses retained steady device windows. Bootstrap is conditional on unverified exchangeability of independent blocks. Ordinary-process controls measure end-to-end launch/injection/collection overhead, not kernel causal overhead. Output hashes establish only equality to supplied expected bytes. GPU_LOCK_HELD is an inherited lock declaration, not proof of absence of other GPU users."}
+	if o.optimizer != nil {
+		r.OptimizerPlanSHA256 = o.optimizer.planDigest
+	}
 	if err := os.Mkdir(o.dir, 0700); err != nil {
 		return fmt.Errorf("campaign output: %w", err)
 	}
@@ -630,6 +653,9 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 					mode = 1
 				}
 				walls[pos][mode] = run.WallNanos
+				if profiled && err == nil && o.optimizer != nil {
+					run.CaptureSHA256, err = campaignHash(run.Capture)
+				}
 				if profiled && err == nil {
 					var m campaignMeasurement
 					m, err = o.measure(run.Capture, arm)
@@ -653,6 +679,9 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 							}
 						}
 					}
+				}
+				if profiled && err == nil && o.optimizer != nil {
+					err = checkCampaignFile(run.Capture, run.CaptureSHA256)
 				}
 				run.Outcome = runOutcome(err)
 				if errors.Is(err, errGateIndeterminate) {

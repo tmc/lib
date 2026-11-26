@@ -152,3 +152,59 @@ capture validation.
 
 Excluded blocks omit delivery and overhead effects rather than report zero.
 A qualified block's unavailable overhead arm is null, never a measured zero.
+
+## Optimizer proposals
+
+Build `cudaprof` and `cudavet` from compatible revisions. Materialize the
+proposal's candidate PTX and use `campaign_args` in the optimizer plan to
+specify the ordinary campaign flags. Supply `-stamp-file base_ptx=PATH` and
+`-stamp-file target_ptx=PATH`. Pass each PTX path as a separate argument in
+that arm's workload command. For preassembled workloads, retain both PTXs,
+add `base_cubin` and `target_cubin` stamps, and pass the corresponding
+cubin as a workload argument. The baseline cubin must match the plan.
+When the plan predates candidate assembly, the campaign freezes the
+candidate cubin digest before any launch.
+
+Use equal expected marker counts, at least six blocks, and the NVTX shape
+gate. A profiled run must retain GPU identity and enough module data to
+identify the loaded image of the planned kernel in its steady window.
+Start the campaign from an existing GPU lock.
+
+```sh
+cudaprof optimizer-campaign -native -plan plan.json
+```
+
+Export is host-only. Supply one external `cudaprof kernel -json` report
+attachment for each profiled trial in original A/B/B/A order. Use each
+trial's capture digest from `campaign.json` and SHA-256 of the exact report
+file. Relative report paths resolve beside the attachment manifest.
+The manifest has this shape, with one entry per profiled trial.
+
+```json
+{
+  "campaign_sha256": "<SHA-256 of campaign.json>",
+  "device_name": "<GPU model from the captures>",
+  "driver_version": "<driver version from the captures>",
+  "cuda_version": "<CUDA runtime version, or CUDA driver API version>",
+  "trials": [
+    {
+      "capture_sha256": "<SHA-256 of the matching profiled capture>",
+      "report": "<path to the matching kernel report>",
+      "report_sha256": "<SHA-256 of the exact report bytes>"
+    }
+  ]
+}
+```
+
+```sh
+cudaprof campaign-evidence -plan plan.json -campaign runs/campaign.json \
+    -reports reports.json > bench.json
+```
+
+Keep the plan's paths and executables accessible at export, including the
+output oracle and artifact stamps. The exporter reopens each capture to
+recover its timing and verify the measured image. The external collector
+supplies the association between each report and its capture. The exporter
+binds the supplied association and exact bytes. Pass `bench.json` and the
+original limiter report files to the optimizer evaluator, with reports in
+per-arm trial order.

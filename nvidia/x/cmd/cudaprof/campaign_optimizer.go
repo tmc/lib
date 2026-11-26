@@ -1,0 +1,404 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+)
+
+// Read only the public receipt fields consumed by this command. The command
+// also runs against plans produced by a separately built cudavet.
+type optimizerCampaignPlan struct {
+	BaselinePTX   string   `json:"baseline_ptx_sha256"`
+	BaselineCubin string   `json:"baseline_cubin_sha256"`
+	CandidatePTX  string   `json:"candidate_ptx"`
+	CampaignArgs  []string `json:"campaign_args"`
+	Candidate     struct {
+		Verdict string `json:"verdict"`
+		Stage1  struct {
+			Pass       bool   `json:"pass"`
+			PTX        string `json:"ptx_sha256"`
+			Cubin      string `json:"cubin_sha256"`
+			KernelName string `json:"kernel_name"`
+			TargetArch string `json:"target_arch"`
+		} `json:"stage1"`
+	} `json:"candidate"`
+}
+
+type optimizerCampaign struct {
+	planDigest string
+	artifacts  map[string]string
+	kernel     string
+}
+
+func campaignDigest(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+func (o *optimizerCampaign) checkArtifacts(actual map[string]string) error {
+	for role, digest := range o.artifacts {
+		if actual[role] != digest {
+			return fmt.Errorf("optimizer campaign: %s differs from the planned artifact", role)
+		}
+	}
+	return nil
+}
+
+func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("optimizer-campaign", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	planPath := fs.String("plan", "", "cudavet optimizer plan JSON with campaign_args")
+	native := fs.Bool("native", false, "execute the plan's commands under an existing gpu-lock hold")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if *planPath == "" || fs.NArg() != 0 {
+		return errors.New("optimizer campaign: supply -plan")
+	}
+	if !*native || os.Getenv("GPU_LOCK_HELD") == "" {
+		return errors.New("optimizer campaign: -native and an existing GPU_LOCK_HELD are required")
+	}
+	data, err := os.ReadFile(*planPath)
+	if err != nil {
+		return err
+	}
+	o, err := parseOptimizerCampaign(data, stdout)
+	if err != nil {
+		return err
+	}
+	return executeCampaign(o, stdout, stderr)
+}
+
+func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, error) {
+	var plan optimizerCampaignPlan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		return nil, fmt.Errorf("optimizer campaign plan: %w", err)
+	}
+	stage := plan.Candidate.Stage1
+	if plan.Candidate.Verdict != "pending_gpu" || !stage.Pass || stage.KernelName == "" || stage.TargetArch == "" ||
+		stage.PTX != campaignDigest([]byte(plan.CandidatePTX)) || plan.CandidatePTX == "" || len(plan.CampaignArgs) == 0 {
+		return nil, errors.New("optimizer campaign: need a pending host-audited plan with bound candidate PTX and campaign arguments")
+	}
+	o, err := parseCampaignArgs(plan.CampaignArgs, stdout)
+	if err != nil {
+		return nil, err
+	}
+	if o == nil || o.shapeGate != "nvtx" || o.blocks < 6 || o.expect[0] != o.expect[1] {
+		return nil, errors.New("optimizer campaign: need equal marker counts, an enabled shape gate and at least six blocks")
+	}
+	artifacts := map[string]string{"base_ptx": plan.BaselinePTX, "target_ptx": stage.PTX}
+	// Plans normally precede candidate assembly. A materialized candidate
+	// cubin may be stamped explicitly, while both retained PTXs remain bound.
+	bindCubin := o.stamps["base_cubin"] != "" || o.stamps["target_cubin"] != "" || stage.Cubin != ""
+	for i, arm := range []string{"base", "target"} {
+		role := arm + "_ptx"
+		if bindCubin {
+			role = arm + "_cubin"
+		}
+		path := o.stamps[role]
+		if path == "" || !slices.Contains(o.commands[i][1:], path) {
+			return nil, fmt.Errorf("optimizer campaign: %s must name an exact workload argument", role)
+		}
+		if _, err := os.Stat(path); err != nil {
+			return nil, err
+		}
+	}
+	if bindCubin {
+		artifacts["base_cubin"] = plan.BaselineCubin
+		if stage.Cubin != "" {
+			artifacts["target_cubin"] = stage.Cubin
+		}
+	}
+	for role, digest := range artifacts {
+		if len(digest) != sha256.Size*2 {
+			return nil, fmt.Errorf("optimizer campaign: missing %s digest in plan", role)
+		}
+	}
+	if bindCubin && stage.Cubin == "" {
+		role := "target_cubin"
+		digest, err := campaignHash(o.stamps[role])
+		if err != nil {
+			return nil, err
+		}
+		artifacts[role] = digest
+	}
+	o.optimizer = &optimizerCampaign{planDigest: campaignDigest(data), artifacts: artifacts, kernel: stage.KernelName}
+	if _, err := campaignArtifacts(o); err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+type optimizerHardware struct {
+	name, uuid, driver, cuda string
+}
+
+func (o *optimizerCampaign) checkCapture(cap *cudaprof.Capture, records timeline.Records, arm int) (optimizerHardware, error) {
+	h := optimizerHardware{}
+	info := cap.SystemInfo
+	if info == nil {
+		return h, errors.New("optimizer campaign: capture has no device, driver and CUDA provenance")
+	}
+	h = optimizerHardware{info.GPUName, info.UUID, info.DriverVersion, info.CUDARuntimeVersion}
+	if h.cuda == "" {
+		h.cuda = info.CUDADriverVersion
+	}
+	if h.name == "" || h.uuid == "" || h.driver == "" || h.cuda == "" {
+		return h, errors.New("optimizer campaign: incomplete capture hardware identity")
+	}
+
+	prefix := []string{"base_", "target_"}[arm]
+	ptx, cubin := o.artifacts[prefix+"ptx"], o.artifacts[prefix+"cubin"]
+	observed := false
+	for _, activity := range records.Activities {
+		if activity.Name != o.kernel || (activity.Subtype != "" && activity.Subtype != "kernel") {
+			continue
+		}
+		var module *cudaprof.Module
+		for i := range cap.Modules {
+			if activity.Module != 0 && cap.Modules[i].DriverID == activity.Module {
+				if module != nil {
+					return h, fmt.Errorf("optimizer campaign: ambiguous module %d for %s", activity.Module, o.kernel)
+				}
+				module = &cap.Modules[i]
+			}
+		}
+		if module == nil {
+			return h, fmt.Errorf("optimizer campaign: no captured module for %s", o.kernel)
+		}
+		switch {
+		case cubin != "" && module.ImageSHA256 == cubin:
+		case cubin == "" && (module.ImageSHA256 == ptx || len(cap.Files[module.Code.PTX]) > 0 && campaignDigest(cap.Files[module.Code.PTX]) == ptx):
+		default:
+			return h, fmt.Errorf("optimizer campaign: module for %s differs from the %s artifact", o.kernel, strings.TrimSuffix(prefix, "_"))
+		}
+		observed = true
+	}
+	if !observed {
+		return h, fmt.Errorf("optimizer campaign: no steady-window launches of %s", o.kernel)
+	}
+	return h, nil
+}
+
+// Each attachment is a claim by the external counter collector. Captures,
+// reports and the original campaign bytes are checked before export.
+type optimizerReportSet struct {
+	CampaignSHA256 string                 `json:"campaign_sha256"`
+	DeviceName     string                 `json:"device_name"`
+	DriverVersion  string                 `json:"driver_version"`
+	CUDAVersion    string                 `json:"cuda_version"`
+	Trials         []optimizerTrialReport `json:"trials"`
+}
+
+type optimizerTrialReport struct {
+	CaptureSHA256 string `json:"capture_sha256"`
+	Report        string `json:"report"`
+	ReportSHA256  string `json:"report_sha256"`
+}
+
+func runCampaignEvidence(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("campaign-evidence", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	campaign := fs.String("campaign", "", "optimizer campaign.json")
+	plan := fs.String("plan", "", "original optimizer plan JSON")
+	reports := fs.String("reports", "", "ordered trial report attachment JSON")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if *campaign == "" || *plan == "" || *reports == "" || fs.NArg() != 0 {
+		return errors.New("campaign evidence: supply -campaign, -plan and -reports")
+	}
+	return exportCampaignEvidence(*campaign, *plan, *reports, stdout, (*campaignOptions).measureCapture)
+}
+
+func checkCampaignFile(path, digest string) error {
+	actual, err := campaignHash(path)
+	if err != nil {
+		return err
+	}
+	if actual != digest {
+		return fmt.Errorf("campaign evidence: %s digest changed", path)
+	}
+	return nil
+}
+
+func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io.Writer, measure func(*campaignOptions, string, int) (campaignMeasurement, error)) error {
+	var campaign campaignReport
+	var plan optimizerCampaignPlan
+	var reports optimizerReportSet
+	digests := make(map[string]string)
+	var planBytes []byte
+	for _, file := range []struct {
+		path string
+		out  any
+	}{{campaignPath, &campaign}, {planPath, &plan}, {reportPath, &reports}} {
+		b, err := os.ReadFile(file.path)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, file.out); err != nil {
+			return fmt.Errorf("%s: %w", file.path, err)
+		}
+		digests[file.path] = campaignDigest(b)
+		if file.out == &plan {
+			planBytes = b
+		}
+	}
+	if campaign.Version != 1 || campaign.OptimizerPlanSHA256 != digests[planPath] ||
+		reports.CampaignSHA256 != digests[campaignPath] || campaign.Verdict == nil ||
+		campaign.Verdict.Verdict != diag.Complete || campaign.Interval == nil ||
+		campaign.Effect == nil || campaign.Effect.Status != diag.StatusMeasured ||
+		campaign.Diagnostic || campaign.ShapeGate != "nvtx" || campaign.Stopped != "" ||
+		campaign.Interval.Blocks != len(campaign.Blocks) || len(campaign.Blocks) < 6 {
+		return errors.New("campaign evidence: need a complete measured optimizer campaign bound to its plan and report set")
+	}
+	o, err := parseOptimizerCampaign(planBytes, io.Discard)
+	if err != nil {
+		return err
+	}
+	artifacts, err := campaignArtifacts(o)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(artifacts, campaign.ArtifactSHA256) || o.blocks != len(campaign.Blocks) ||
+		o.domain != campaign.Domain || o.marker.String() != campaign.Marker ||
+		o.expect != campaign.ExpectedMarkers || o.skip != campaign.SkipIterations {
+		return errors.New("campaign evidence: retained artifacts or campaign settings disagree with the plan")
+	}
+	if err := checkCampaignFile(o.expected, campaign.ExpectedSHA256); err != nil {
+		return err
+	}
+	stage := plan.Candidate.Stage1
+	if strings.TrimSpace(reports.DeviceName) == "" || strings.TrimSpace(reports.DriverVersion) == "" ||
+		strings.TrimSpace(reports.CUDAVersion) == "" || len(reports.Trials) != len(campaign.Blocks)*4 {
+		return errors.New("campaign evidence: need hardware identity and one report per profiled trial")
+	}
+	result := benchfmt.Run{Version: 1}
+	used := make(map[string]bool)
+	var hardware optimizerHardware
+	for i, block := range campaign.Blocks {
+		if block.Number != i+1 || len(block.Runs) != 8 || len(block.Excluded) != 0 || len(block.ShapeUnevaluable) != 0 || block.DeviceWindowEffectPct == nil {
+			return fmt.Errorf("campaign evidence: block %d is incomplete", i+1)
+		}
+		for j, run := range block.Runs {
+			position := j / 2
+			armIndex := 0
+			if position == 1 || position == 2 {
+				armIndex = 1
+			}
+			profiled := j%2 == 1
+			if position >= 2 {
+				profiled = !profiled
+			}
+			if run.Profiled != profiled || run.Arm != qualifyArms[position] ||
+				run.Outcome != diag.Passed || run.Failure != "" || run.OutputSHA256 != campaign.ExpectedSHA256 ||
+				!slices.Equal(run.Command, o.commands[armIndex]) {
+				return fmt.Errorf("campaign evidence: block %d run %d failed or is out of order", i+1, j+1)
+			}
+			if err := checkCampaignFile(run.Stdout, run.OutputSHA256); err != nil {
+				return err
+			}
+			if !profiled {
+				continue
+			}
+			trial := reports.Trials[len(result.Samples)]
+			if run.WindowNanos <= 0 || run.CaptureSHA256 == "" || run.CaptureSHA256 != trial.CaptureSHA256 {
+				return fmt.Errorf("campaign evidence: block %d run %d lacks a bound capture and device window", i+1, j+1)
+			}
+			if err := checkCampaignFile(run.Capture, trial.CaptureSHA256); err != nil {
+				return err
+			}
+			m, err := measure(o, run.Capture, armIndex)
+			if err != nil {
+				return fmt.Errorf("campaign evidence: decode trial capture: %w", err)
+			}
+			if len(result.Samples) == 0 {
+				hardware = m.hardware
+			}
+			if m.hardware != hardware || hardware.name != reports.DeviceName ||
+				hardware.driver != reports.DriverVersion || hardware.cuda != reports.CUDAVersion || hardware.uuid == "" {
+				return errors.New("campaign evidence: retained capture hardware disagrees between trials or with the report set")
+			}
+			if m.WindowNanos != run.WindowNanos {
+				return fmt.Errorf("campaign evidence: block %d run %d timing differs from retained capture", i+1, j+1)
+			}
+			if err := checkCampaignFile(run.Capture, trial.CaptureSHA256); err != nil {
+				return err
+			}
+			id, arm := "A", "base"
+			if position == 1 || position == 2 {
+				id, arm = "B", "target"
+			}
+			var report KernelProfileReport
+			path := trial.Report
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(filepath.Dir(reportPath), path)
+			}
+			if trial.Report == "" {
+				return errors.New("campaign evidence: missing limiter report path")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			digest := campaignDigest(data)
+			if digest != trial.ReportSHA256 || used[digest] {
+				return fmt.Errorf("campaign evidence: report %s has a changed or repeated digest", path)
+			}
+			used[digest] = true
+			if err := json.Unmarshal(data, &report); err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			if report.DeviceName != reports.DeviceName || report.Arch != stage.TargetArch ||
+				report.KernelName != stage.KernelName ||
+				report.Limiter == nil || report.Limiter.Kernel != report.KernelName {
+				return fmt.Errorf("campaign evidence: report %s has a mismatched device, target, kernel or limiter", path)
+			}
+			provenance := map[string]string{
+				"arm": id, "device_name": reports.DeviceName, "driver_version": reports.DriverVersion,
+				"cuda_version": reports.CUDAVersion, "device_uuid": hardware.uuid, "capture_sha256": trial.CaptureSHA256,
+				"limiter_report_sha256": digest, "campaign_sha256": reports.CampaignSHA256,
+				"optimizer_plan_sha256": digests[planPath], "output_sha256": run.OutputSHA256,
+				"report_set_sha256": digests[reportPath],
+				"binary_sha256":     campaign.ArtifactSHA256[arm+"_binary"],
+				"ptx_sha256":        campaign.ArtifactSHA256[arm+"_ptx"],
+			}
+			if cubin := campaign.ArtifactSHA256[arm+"_cubin"]; cubin != "" {
+				provenance["cubin_sha256"] = cubin
+			}
+			ns := float64(m.WindowNanos)
+			result.Samples = append(result.Samples, benchfmt.Sample{
+				Name: "Benchmark" + stage.KernelName, ID: fmt.Sprintf("block-%03d-%s", block.Number, run.Arm),
+				Source: "cudaprof campaign", Scope: "full", Operations: 1, Provenance: provenance,
+				Measurements: []benchfmt.Measurement{{Unit: "gpu-ns/op", Kind: "device-elapsed", Basis: "total", Value: &ns}},
+			})
+		}
+	}
+	if err := benchfmt.Write(io.Discard, result); err != nil {
+		return err
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(result)
+}

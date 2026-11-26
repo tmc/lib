@@ -200,6 +200,10 @@ To collect an interleaved correctness-gated campaign inside one GPU lock:
   cudaprof campaign -h
   cudaprof hillclimb -h
 
+To collect and export evidence for a host-audited optimizer proposal:
+  cudaprof optimizer-campaign -native -plan plan.json
+  cudaprof campaign-evidence -plan plan.json -campaign runs/campaign.json -reports reports.json
+
 To write the manifest campaign and ab preflight their binaries against:
   cudaprof manifest -revision REV file...
 
@@ -332,6 +336,8 @@ func commands() []command {
 		{name: "manifest", usage: manifestUsage, run: func(args []string) error { return runManifestCommand(args[1:], os.Stdout) }},
 		{name: "hillclimb", usage: hillclimbUsage, run: func(args []string) error { return runHillclimb(args[1:], os.Stdout, os.Stderr) }},
 		{name: "campaign", run: func(args []string) error { return runCampaignCommand(args[1:], os.Stdout, os.Stderr) }},
+		{name: "optimizer-campaign", run: func(args []string) error { return runOptimizerCampaign(args[1:], os.Stdout, os.Stderr) }},
+		{name: "campaign-evidence", run: func(args []string) error { return runCampaignEvidence(args[1:], os.Stdout, os.Stderr) }},
 		{name: "dependency", run: func(args []string) error { return runDependencyCommand(args[1:]) }},
 		{name: "probe", run: func(args []string) error { return runProbeCommand(args[1:]) }},
 		{name: "counter-receipt", run: func(args []string) error { return runCounterReceiptCommand(args[1:]) }},
