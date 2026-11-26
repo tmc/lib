@@ -58,7 +58,7 @@ func TestBatchInvariantProjectionBits(t *testing.T) {
 	stream, err := dev.NewStream()
 	invariantCheck(t, err)
 	t.Cleanup(func() { invariantCheck(t, stream.Close()) })
-	code, err := nvrtc.Compile(KernelSourceCUDA+InvariantKernelSourceCUDA, nvrtc.WithName("qwen35_kernels.cu"), nvrtc.WithDeviceArch(dev), nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
+	code, err := nvrtc.Compile(KernelSourceCUDA+InvariantKernelSourceCUDA+InvariantNVFP4KernelSourceCUDA, nvrtc.WithName("qwen35_kernels.cu"), nvrtc.WithDeviceArch(dev), nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
 	invariantCheck(t, err)
 	kind := nvrtc.OutputPTX
 	if len(code.CUBIN()) != 0 {
@@ -69,7 +69,9 @@ func TestBatchInvariantProjectionBits(t *testing.T) {
 	t.Cleanup(func() { invariantCheck(t, mod.Close()) })
 
 	const k, maxRows, maxBatch = 384, 145, 65
-	e := &Engine{cfg: &Config{}, opts: EngineOptions{BatchInvariant: true}, dev: dev, stream: stream, mod: mod}
+	cfg := new(Config)
+	cfg.Quant.Method = "modelopt"
+	e := &Engine{cfg: cfg, opts: EngineOptions{BatchInvariant: true}, dev: dev, stream: stream, mod: mod}
 	invariantCheck(t, e.resolveKernels())
 	e.dXF16 = invariantAllocation[uint16](t, dev, 8*k)
 	e.dInvariantX = invariantAllocation[uint16](t, dev, ((maxBatch+7)&^7)*k)
@@ -85,6 +87,7 @@ func TestBatchInvariantProjectionBits(t *testing.T) {
 	}{
 		{"block-fp8", QuantFP8Block, maxRows, false},
 		{"tensor-fp8", QuantFP8Tensor, maxRows, false},
+		{"nvfp4", QuantNVFP4, maxRows, false},
 		{"bf16-trunk", QuantBF16, maxRows, false},
 		{"bf16-small", QuantBF16, 48, false},
 		{"bf16-head", QuantBF16, maxRows, true},
@@ -93,7 +96,12 @@ func TestBatchInvariantProjectionBits(t *testing.T) {
 			rng := rand.New(rand.NewPCG(47, 122))
 			weight := GPUWeight{Format: spec.format, Rows: spec.rows, Cols: k, ScaleCols: k / 128, ScaleScalar: 0.00793}
 			data := make([]byte, spec.rows*k)
-			if spec.format == QuantBF16 {
+			if spec.format == QuantNVFP4 {
+				data = make([]byte, spec.rows*k/2)
+				for i := range data {
+					data[i] = byte(rng.IntN(256))
+				}
+			} else if spec.format == QuantBF16 {
 				data = make([]byte, spec.rows*k*2)
 				for i := 0; i < len(data); i += 2 {
 					v := math.Float32bits(float32(rng.NormFloat64() * 0.2))
@@ -112,6 +120,14 @@ func TestBatchInvariantProjectionBits(t *testing.T) {
 				scales := []float32{0.00513, 0.00191, 0.0096, 0.00003, 0.00219, 0.000502}
 				weight.BlockScales = invariantAllocation[float32](t, dev, len(scales))
 				invariantCheck(t, weight.BlockScales.CopyFromHost(scales))
+			}
+			if spec.format == QuantNVFP4 {
+				scales := make([]byte, spec.rows*k/16)
+				for i := range scales {
+					scales[i] = byte(rng.IntN(127))
+				}
+				weight.FP4Scales = invariantAllocation[byte](t, dev, len(scales))
+				invariantCheck(t, weight.FP4Scales.CopyFromHost(scales))
 			}
 			e.weights.LMHead = weight
 

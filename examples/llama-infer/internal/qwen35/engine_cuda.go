@@ -28,12 +28,13 @@ type EngineOptions struct {
 	ExactReplay bool
 
 	// BatchInvariant uses the same tensor-core reduction at every batch size.
-	// It is available for dense FP8 checkpoints.
+	// It is available for supported block-FP8 and NVFP4 checkpoints.
 	BatchInvariant bool
 }
 
 type kernels struct {
 	invPack, invPrefill, invSmall  *cuda.Kernel
+	invPrefillNVFP4                *cuda.Kernel
 	moeRoute, moeNVFP4, moeCombine *cuda.Kernel
 	f32ToF16Pad8                   *cuda.Kernel
 	f32ToBF16                      *cuda.Kernel
@@ -160,10 +161,13 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if opts.BatchInvariant && (opts.ExactReplay || cfg.IsMoE() || cfg.Quant.Method != "fp8" ||
-		cfg.Quant.WeightBlockSize != [2]int{128, 128} || !cfg.AttnOutputGate || cfg.HeadDim != 256 ||
+	blockFP8 := cfg.Quant.Method == "fp8" && cfg.Quant.WeightBlockSize == [2]int{128, 128}
+	nvfp4 := cfg.Quant.Method == "modelopt" &&
+		(cfg.Quant.Algo == "NVFP4" || cfg.Quant.Algo == "MIXED_PRECISION")
+	if opts.BatchInvariant && (opts.ExactReplay || (!blockFP8 && !nvfp4) ||
+		!cfg.AttnOutputGate || cfg.HeadDim != 256 ||
 		cfg.LinearKeyHeadDim != 128 || cfg.LinearValueHeadDim != 128 || cfg.LinearConvKernelDim != 4) {
-		return nil, fmt.Errorf("qwen35: batch-invariant mode requires a dense block-FP8 checkpoint and exact replay off")
+		return nil, fmt.Errorf("qwen35: batch-invariant mode requires a supported block-FP8 or NVFP4 checkpoint and exact replay off")
 	}
 	if err := cuda.Init(); err != nil {
 		return nil, fmt.Errorf("qwen35: cuda init: %w", err)
@@ -196,6 +200,9 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	source := KernelSourceCUDA
 	if opts.BatchInvariant {
 		source += InvariantKernelSourceCUDA
+		if nvfp4 {
+			source += InvariantNVFP4KernelSourceCUDA
+		}
 	}
 	if cfg.IsMoE() {
 		source += MoEKernelSourceCUDA
@@ -315,6 +322,9 @@ func (e *Engine) resolveKernels() error {
 			entry{"qwen35_invariant_prefill_mma", &e.k.invPrefill},
 			entry{"qwen35_invariant_prefill_small", &e.k.invSmall},
 		)
+	}
+	if e.opts.BatchInvariant && e.cfg.Quant.Method == "modelopt" {
+		entries = append(entries, entry{"qwen35_invariant_prefill_nvfp4", &e.k.invPrefillNVFP4})
 	}
 	for _, ent := range entries {
 		if err := lookup(ent.name, ent.dst); err != nil {

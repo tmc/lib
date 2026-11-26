@@ -62,7 +62,7 @@ func main() {
 	device := flag.Int("device", 0, "CUDA device ordinal")
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
-	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for dense block-FP8")
+	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
 	flag.Parse()
 
 	if *modelDir == "" || (!*parity && !*serve) {

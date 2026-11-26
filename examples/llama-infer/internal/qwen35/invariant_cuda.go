@@ -25,7 +25,7 @@ func validateInvariantWeights(c *Config, m *GPUModelWeights) error {
 		}
 		var tile int
 		switch w.Format {
-		case QuantFP8Block, QuantFP8Tensor:
+		case QuantFP8Block, QuantFP8Tensor, QuantNVFP4:
 			tile = 128
 		case QuantBF16:
 			tile = 64
@@ -39,6 +39,10 @@ func validateInvariantWeights(c *Config, m *GPUModelWeights) error {
 			w.BlockScales.Len() != (w.Rows+127)/128*w.ScaleCols) {
 			return fmt.Errorf("qwen35: %s projection block scales do not match its dimensions", p.name)
 		}
+		if w.Format == QuantNVFP4 && (w.Data.Len() != w.Rows*(w.Cols/2) ||
+			w.FP4Scales.Len() != w.Rows*(w.Cols/16)) {
+			return fmt.Errorf("qwen35: %s projection values or group scales do not match its dimensions", p.name)
+		}
 		return nil
 	}
 	h := c.HiddenSize
@@ -51,6 +55,12 @@ func validateInvariantWeights(c *Config, m *GPUModelWeights) error {
 			{&l.GateProj, "gate_proj", c.IntermediateSize, h},
 			{&l.UpProj, "up_proj", c.IntermediateSize, h},
 			{&l.DownProj, "down_proj", h, c.IntermediateSize},
+		}
+		if l.MoE != nil {
+			weights = append(weights,
+				projection{&l.MoE.router, "router", c.NumExperts, h},
+				projection{&l.MoE.sharedGate, "shared_expert_gate", 1, h},
+			)
 		}
 		if l.IsLinear {
 			v := c.LinearValueDim()
@@ -93,6 +103,12 @@ func (e *Engine) prefillInvariantLinear(w *GPUWeight, x, y cuda.Slice[float32], 
 	if w.Format == QuantBF16 && w.Rows <= 64 {
 		return e.k.invSmall.Grid(uint32(w.Rows), uint32((rows+7)/8), 1).Block(256, 1, 1).On(e.stream).Launch(
 			w.Data.Ptr(), e.dInvariantX.Ptr(), y.Ptr(), int32(w.Rows), int32(w.Cols), int32(rows),
+		)
+	}
+	if w.Format == QuantNVFP4 {
+		return e.k.invPrefillNVFP4.Grid(uint32((w.Rows+15)/16), uint32((rows+63)/64), 1).Block(256, 1, 1).On(e.stream).Launch(
+			w.Data.Ptr(), w.FP4Scales.Ptr(), w.ScaleScalar, e.dInvariantX.Ptr(), y.Ptr(),
+			int32(w.Rows), int32(w.Cols), int32(rows),
 		)
 	}
 	var format int32
