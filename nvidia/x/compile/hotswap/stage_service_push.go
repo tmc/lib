@@ -15,7 +15,20 @@ import (
 // checks native replay before publication, then calls the same application
 // Checker as kernels. A failed hook rolls back to the exact prior stage unless
 // KeepOnFailure. An unconfigured check never admits a candidate.
-func (s *Service) PushStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label string) (result *PushResult, err error) {
+func (s *Service) PushStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label string) (*PushResult, error) {
+	return s.pushStage(ctx, name, source, schema, label, "")
+}
+
+// PushQualifiedStage requires the rebuilt library to match the approved
+// SHA-256 before the candidate can be loaded or selected.
+func (s *Service) PushQualifiedStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label, expectedSHA256 string) (*PushResult, error) {
+	if !validStageSHA256(expectedSHA256) {
+		return nil, errors.New("push stage: invalid qualified artifact digest")
+	}
+	return s.pushStage(ctx, name, source, schema, label, expectedSHA256)
+}
+
+func (s *Service) pushStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label, expectedSHA256 string) (result *PushResult, err error) {
 	if ctx == nil || s == nil || s.loader == nil {
 		return nil, errors.New("push stage: service and context are required")
 	}
@@ -71,10 +84,14 @@ func (s *Service) PushStage(ctx context.Context, name string, source stage.Sourc
 		s.requests.RUnlock()
 		return result, s.finishPush(result, buildErr, false)
 	}
+	if expectedSHA256 != "" && artifact.SHA256() != expectedSHA256 {
+		s.requests.RUnlock()
+		return result, s.finishPush(result, errors.New("push stage: rebuilt artifact digest mismatch"), false)
+	}
 	var config CheckConfig
 	var marker *pushCheck
 	s.mutations.Lock()
-	err = s.pushStageLocked(ctx, name, source, schema, label, snapshot, prior, artifact, result, &config, &marker)
+	err = s.pushStageLocked(ctx, name, source, schema, label, snapshot, prior, artifact, expectedSHA256, result, &config, &marker)
 	s.mutations.Unlock()
 	s.requests.RUnlock()
 	defer func() {
@@ -113,7 +130,7 @@ func (s *Service) PushStage(ctx context.Context, name string, source stage.Sourc
 
 // pushStageLocked runs under both request and mutation gates. It releases the
 // request lease and all unpublished owners before any application Checker.
-func (s *Service) pushStageLocked(ctx context.Context, name string, source stage.Source, schema StageSpec, label string, snapshot State, prior *stageVersion, artifact *stage.Artifact, result *PushResult, config *CheckConfig, marker **pushCheck) (err error) {
+func (s *Service) pushStageLocked(ctx context.Context, name string, source stage.Source, schema StageSpec, label string, snapshot State, prior *stageVersion, artifact *stage.Artifact, expectedSHA256 string, result *PushResult, config *CheckConfig, marker **pushCheck) (err error) {
 	if err := s.available(); err != nil {
 		return err
 	}
@@ -212,7 +229,7 @@ func (s *Service) pushStageLocked(ctx context.Context, name string, source stage
 		s.stages.rollback[*marker] = struct{}{}
 	}
 	s.stages.next++
-	selected := State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, ConfigRevision: snapshot.ConfigRevision, Label: label, SourceDigest: artifact.SourceDigest()}
+	selected := State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, ConfigRevision: snapshot.ConfigRevision, Label: label, SourceDigest: artifact.SourceDigest(), ArtifactSHA256: expectedSHA256}
 	candidate.state = selected
 	e.versions[selected.Version] = candidate
 	e.current = candidate

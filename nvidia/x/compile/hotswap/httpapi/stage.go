@@ -21,6 +21,12 @@ type StageService interface {
 	RecordStageFixture(context.Context, string, hotswap.FixtureConfig) (*hotswap.Fixture, error)
 }
 
+// QualifiedStageService binds stage publication to an exact compiled library.
+type QualifiedStageService interface {
+	RegisterQualifiedStage(context.Context, string, *stage.Builder, stage.Source, hotswap.StageSpec, string, string) (hotswap.State, error)
+	PushQualifiedStage(context.Context, string, stage.Source, hotswap.StageSpec, string, string) (*hotswap.PushResult, error)
+}
+
 // StageBinding fixes one application-owned stage's compilation and context.
 // Builder, its generation directories and all named owners must remain live
 // until Handler.Close succeeds. BufferNames is in Schema.Buffers order. Stream
@@ -84,10 +90,12 @@ func copyStageBindings(bindings map[string]StageBinding, resources Resources) (m
 		if len(b.Qualifications) > 256 {
 			return nil, errors.New("httpapi: stage qualification limit exceeded")
 		}
+		qualified := make(map[string]bool, len(b.Qualifications))
 		for _, q := range b.Qualifications {
-			if q.sourceDigest == "" {
-				return nil, errors.New("httpapi: invalid stage qualification")
+			if q.sourceDigest == "" || q.artifactSHA256 == "" || qualified[q.sourceDigest] {
+				return nil, errors.New("httpapi: invalid or duplicate stage qualification")
 			}
+			qualified[q.sourceDigest] = true
 		}
 		b.Qualifications = slices.Clone(b.Qualifications)
 		b.Schema.Buffers = append([]hotswap.StageBuffer(nil), b.Schema.Buffers...)
@@ -135,9 +143,20 @@ func (h *Handler) callStage(ctx context.Context, method string, q Request) (resp
 		}
 		if binding.Qualifications != nil {
 			digest := stageSourceDigest(source)
-			if !slices.Contains(binding.Qualifications, StageQualification{sourceDigest: digest}) {
+			i := slices.IndexFunc(binding.Qualifications, func(q StageQualification) bool { return q.sourceDigest == digest })
+			if i < 0 {
 				return response, bad("stage source has no passing application qualification")
 			}
+			qualified, ok := service.(QualifiedStageService)
+			if !ok {
+				return response, bad("application does not support qualified stage publication")
+			}
+			sha256 := binding.Qualifications[i].artifactSHA256
+			if method == "register_stage" {
+				return state(qualified.RegisterQualifiedStage(ctx, q.Name, binding.Builder, source, schema, q.Label, sha256))
+			}
+			response.Push, err = qualified.PushQualifiedStage(ctx, q.Name, source, schema, q.Label, sha256)
+			return response, err
 		}
 		if method == "register_stage" {
 			return state(service.RegisterStage(ctx, q.Name, binding.Builder, source, schema, q.Label))

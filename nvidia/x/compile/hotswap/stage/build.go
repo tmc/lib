@@ -87,6 +87,15 @@ func (a *Artifact) Generation() uint64 {
 	return a.generation
 }
 
+// SHA256 returns the digest of the compiler's shared library bytes. Load
+// verifies the file still matches this digest before and after opening it.
+func (a *Artifact) SHA256() string {
+	if a == nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", a.digest)
+}
+
 // SourceDigest identifies the supplied stage body, independently of compiler
 // output. Build does not claim identity for external headers or loaded libraries.
 func (a *Artifact) SourceDigest() string {

@@ -31,6 +31,7 @@ type State struct {
 	Entry          string `json:"entry,omitempty"`
 	CUBINSHA256    string `json:"cubin_sha256,omitempty"`
 	ReceiptSHA256  string `json:"receipt_sha256,omitempty"`
+	ArtifactSHA256 string `json:",omitempty"`
 }
 
 // Service owns loaded kernel generations and submitted launches. Its zero

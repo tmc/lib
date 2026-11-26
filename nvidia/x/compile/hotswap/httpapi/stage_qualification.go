@@ -13,7 +13,8 @@ import (
 // Its zero value is invalid. The embedding application supplies qualifications
 // from its trusted receipt store.
 type StageQualification struct {
-	sourceDigest string
+	sourceDigest   string
+	artifactSHA256 string
 }
 
 // QualifyStage validates a passing receipt against the retained candidate
@@ -43,7 +44,7 @@ func QualifyStage(source stage.Source, candidate []byte, r *receipt.Receipt) (St
 	if !hasStatic {
 		return StageQualification{}, errors.New("httpapi: stage receipt has no static contract check")
 	}
-	return StageQualification{sourceDigest: stageSourceDigest(source)}, nil
+	return StageQualification{sourceDigest: stageSourceDigest(source), artifactSHA256: r.Candidate.SHA256}, nil
 }
 
 func stageSourceDigest(source stage.Source) string {

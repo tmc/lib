@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,6 +11,21 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/hotswap/stage"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
+
+type qualifiedStageTestService struct {
+	fakeStageService
+	digest string
+}
+
+func (s *qualifiedStageTestService) RegisterQualifiedStage(ctx context.Context, name string, b *stage.Builder, source stage.Source, spec hotswap.StageSpec, label, digest string) (hotswap.State, error) {
+	s.digest = digest
+	return s.RegisterStage(ctx, name, b, source, spec, label)
+}
+
+func (s *qualifiedStageTestService) PushQualifiedStage(ctx context.Context, name string, source stage.Source, spec hotswap.StageSpec, label, digest string) (*hotswap.PushResult, error) {
+	s.digest = digest
+	return s.PushStage(ctx, name, source, spec, label)
+}
 
 func TestStageQualification(t *testing.T) {
 	source := stage.Source{Code: "fixture source", Flags: []string{"-O1"}}
@@ -67,7 +83,7 @@ func TestStageQualification(t *testing.T) {
 		t.Fatal("restricted handler admitted a stage without a policy")
 	}
 	approvals := []StageQualification{q}
-	service := new(fakeStageService)
+	service := new(qualifiedStageTestService)
 	h, err := New(service, Resources{QualifiedStagesOnly: true, Stages: map[string]StageBinding{
 		"stage": {Builder: &stage.Builder{}, Schema: hotswap.StageSpec{HostOnly: true}, Flags: source.Flags, Qualifications: approvals},
 		"deny":  {Builder: &stage.Builder{}, Schema: hotswap.StageSpec{HostOnly: true}, Qualifications: []StageQualification{}},
@@ -105,6 +121,27 @@ func TestStageQualification(t *testing.T) {
 	for _, method := range []string{"register_stage", "push_stage"} {
 		if r, status := stageRequest(t, h, method, Request{Name: "stage", Label: "test", StageCode: source.Code}); status != http.StatusOK || r.Failure != nil {
 			t.Fatalf("%s rejected qualified source: %d %+v", method, status, r)
+		}
+	}
+	if service.digest != receipt.DigestBytes(candidate) {
+		t.Fatalf("publication received %q, want approved artifact sha256", service.digest)
+	}
+	legacy := new(fakeStageService)
+	legacyHandler, err := New(legacy, Resources{Stages: map[string]StageBinding{
+		"stage": {Builder: &stage.Builder{}, Schema: hotswap.StageSpec{HostOnly: true},
+			Flags: []string{"-O1"}, Qualifications: []StageQualification{q}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"register_stage", "push_stage"} {
+		if _, status := stageRequest(t, legacyHandler, method, Request{Name: "stage", Label: "test", StageCode: source.Code}); status != http.StatusBadRequest {
+			t.Fatalf("legacy service admitted qualified %s: %d", method, status)
+		}
+	}
+	for _, call := range legacy.calls {
+		if call != "Err" {
+			t.Fatalf("request reached unqualified mutation: %v", legacy.calls)
 		}
 	}
 }

@@ -179,9 +179,13 @@ Set `StageBinding.Qualifications` to the application-owned list of approved
 sources. A non-nil list restricts stage registration and pushes to exact
 matches. An empty list denies both operations. The check happens before the
 service receives the source, so HTTP callers cannot nominate their own
-receipts. The stage builder still compiles the source on a successful request.
-The qualification does not compare that rebuild's bytes or reproduce the
-receipt's correctness and timing checks.
+receipts. The stage builder recompiles the approved source and checks the resulting
+host shared library against the retained receipt artifact before it is
+loaded or selected. The receipt candidate must be the stage library itself.
+A cubin receipt does not identify a host stage library. Use a reproducible
+compiler configuration and protect the generation directory through load.
+The service validates the compiler output identity and ABI; correctness and
+timing remain evidence supplied by the trusted receipt store.
 
 Set `Resources.QualifiedStagesOnly` for an HTTP surface limited to qualified
 stage registration and pushes plus read-only endpoints. All stages must opt

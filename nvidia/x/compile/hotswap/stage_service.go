@@ -2,6 +2,7 @@ package hotswap
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -116,7 +117,28 @@ func (s *Service) stageDevice(spec StageSpec) (*cuda.Device, error) {
 // RegisterStage compiles C host glue before loading under a request lease.
 // Artifact layout is checked by the actual compiler witness, not invented PTX.
 // Retain builder's generation directory through successful Service.Close.
-func (s *Service) RegisterStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label string) (state State, err error) {
+func (s *Service) RegisterStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label string) (State, error) {
+	return s.registerStage(ctx, name, builder, source, spec, label, "")
+}
+
+// RegisterQualifiedStage requires the rebuilt stage library to match the
+// application-approved SHA-256 before the service loads it.
+func (s *Service) RegisterQualifiedStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label, sha256 string) (State, error) {
+	if !validStageSHA256(sha256) {
+		return State{}, errors.New("register stage: invalid qualified artifact digest")
+	}
+	return s.registerStage(ctx, name, builder, source, spec, label, sha256)
+}
+
+func validStageSHA256(digest string) bool {
+	if len(digest) != 64 {
+		return false
+	}
+	b, err := hex.DecodeString(digest)
+	return err == nil && digest == hex.EncodeToString(b)
+}
+
+func (s *Service) registerStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label, sha256 string) (state State, err error) {
 	if ctx == nil || s == nil || s.loader == nil || name == "" || builder == nil {
 		return State{}, errors.New("register stage: service, context, name and builder are required")
 	}
@@ -138,6 +160,9 @@ func (s *Service) RegisterStage(ctx context.Context, name string, builder *stage
 	a, err := builder.Build(ctx, source)
 	if err != nil {
 		return State{}, err
+	}
+	if sha256 != "" && a.SHA256() != sha256 {
+		return State{}, errors.New("register stage: rebuilt artifact digest mismatch")
 	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
@@ -168,7 +193,7 @@ func (s *Service) RegisterStage(ctx context.Context, name string, builder *stage
 		return State{}, errors.New("stage generation counter exhausted")
 	}
 	s.stages.next++
-	state = State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, Label: label, SourceDigest: a.SourceDigest()}
+	state = State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, Label: label, SourceDigest: a.SourceDigest(), ArtifactSHA256: sha256}
 	source.Flags = append([]string(nil), source.Flags...)
 	v := &stageVersion{state: state, spec: spec, builder: builder, artifact: a, library: library, source: source}
 	if s.stages.entries == nil {
