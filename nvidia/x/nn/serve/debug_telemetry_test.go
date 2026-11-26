@@ -202,4 +202,10 @@ func TestGPUVisTelemetrySource(t *testing.T) {
 	if snap.NCCL != nil || len(initial.NCCL.Submissions) != 0 {
 		t.Fatal("provider mutated the source capture or earlier snapshot")
 	}
+	wallOnly := sub
+	wallOnly.Start = wallOnly.Start.Round(0)
+	group.observe(wallOnly)
+	if got, err := provider(t.Context()); got != nil || err == nil {
+		t.Fatalf("malformed observation yielded %+v, %v", got, err)
+	}
 }

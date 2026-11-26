@@ -33,12 +33,19 @@ func GPUVisTelemetrySource(
 	var mu sync.Mutex
 	var submissions []ncclx.Submission
 	var dropped uint64
+	var invalid bool
 	group.SetObserver(func(s ncclx.Submission) {
 		if s.Device != calibration.DeviceOrdinal {
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		start, a := timelineTime(&calibration, s.Start)
+		end, b := timelineTime(&calibration, s.End)
+		if !a || !b || end < start || s.Rank < 0 {
+			invalid = true
+			return
+		}
 		if len(submissions) == maxSubmissions {
 			dropped++
 			return
@@ -54,11 +61,15 @@ func GPUVisTelemetrySource(
 			return nil, errors.New("serve: incompatible retained GPUVis capture")
 		}
 		mu.Lock()
+		if invalid {
+			mu.Unlock()
+			return nil, errors.New("serve: invalid observed GPUVis NCCL submission")
+		}
 		n := calibration
 		for _, sub := range submissions {
-			start, a := timelineTime(&n, sub.Start)
-			end, b := timelineTime(&n, sub.End)
-			if !a || !b || start < s.StartNs || end > s.EndNs || end < start {
+			start, _ := timelineTime(&n, sub.Start)
+			end, _ := timelineTime(&n, sub.End)
+			if start < s.StartNs || end > s.EndNs {
 				continue
 			}
 			n.Submissions = append(n.Submissions, sub)
