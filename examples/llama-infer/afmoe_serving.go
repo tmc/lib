@@ -18,7 +18,7 @@ type afmoeTokenizer struct {
 
 func (t afmoeTokenizer) IsStopToken(id int32) bool { return id == t.eos }
 
-func runAFMoE(path, addr string, maxSeq, slots int, seqSet bool) error {
+func runAFMoE(path, addr string, maxSeq, slots int, seqSet bool, precision string) error {
 	model, err := afmoe.LoadConfig(path)
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func runAFMoE(path, addr string, maxSeq, slots int, seqSet bool) error {
 	if len(eos) != 1 || eos[0] < 0 || int(eos[0]) >= model.VocabSize || !tokenizer.IsSpecial(eos[0]) {
 		return fmt.Errorf("afmoe tokenizer does not define <|im_end|> as one special token")
 	}
-	engine, err := afmoe.OpenWithOptions(path, 0, afmoe.Options{MaxContext: maxSeq, MaxBatch: slots})
+	engine, err := afmoe.OpenWithOptions(path, 0, afmoe.Options{MaxContext: maxSeq, MaxBatch: slots, Precision: precision})
 	if err != nil {
 		if engine != nil {
 			err = errors.Join(err, engine.Close())
@@ -55,7 +55,7 @@ func runAFMoE(path, addr string, maxSeq, slots int, seqSet bool) error {
 		engine: engine, tokenizer: afmoeTokenizer{tokenizer, eos[0]}, used: make([]bool, slots),
 		maxSeq: maxSeq, closeEngine: engine.Close,
 	}
-	cfg := Config{Name: filepath.Base(filepath.Clean(path)), ModelPath: path, MaxSeqLen: maxSeq, ServeSlots: slots, ServeMode: true, HTTPAddr: addr}
+	cfg := Config{Precision: precision, Name: filepath.Base(filepath.Clean(path)), ModelPath: path, MaxSeqLen: maxSeq, ServeSlots: slots, ServeMode: true, HTTPAddr: addr}
 	return serveModelFamily(cfg, backend, afmoeChatPrompt)
 }
 

@@ -17,6 +17,7 @@ type afmoeExpertTables struct {
 	hidden         int
 	intermediate   int
 	experts        int
+	fp8            bool
 	release        []func()
 	matrices       []afmoeMemoryRange
 }
@@ -42,7 +43,7 @@ func newAFMoEExpertTables(dev *cuda.Device, gate, up, down []deviceWeight, hidde
 	if experts < 1 || experts > afmoeMaxExperts || len(up) != experts || len(down) != experts {
 		return nil, fmt.Errorf("afmoe expert tables: require 1..%d matching gate, up and down matrices", afmoeMaxExperts)
 	}
-	t := &afmoeExpertTables{dev: dev, hidden: hidden, intermediate: intermediate, experts: experts}
+	t := &afmoeExpertTables{dev: dev, hidden: hidden, intermediate: intermediate, experts: experts, fp8: gate[0].dtype == weightFP8}
 	defer func() {
 		if err != nil {
 			if cerr := t.Close(); cerr != nil {
@@ -52,14 +53,25 @@ func newAFMoEExpertTables(dev *cuda.Device, gate, up, down []deviceWeight, hidde
 		}
 	}()
 	for i, item := range []struct {
-		weights []deviceWeight
-		dst     *cuda.Slice[uint64]
+		weights    []deviceWeight
+		dst        *cuda.Slice[uint64]
+		rows, cols int
 	}{
-		{gate, &t.gate}, {up, &t.up}, {down, &t.down},
+		{gate, &t.gate, intermediate, hidden}, {up, &t.up, intermediate, hidden}, {down, &t.down, hidden, intermediate},
 	} {
 		addresses := make([]uint64, experts)
 		for expert, w := range item.weights {
-			b, err := afmoeBF16Matrix(w, dev, hidden*intermediate)
+			var b cuda.Slice[uint8]
+			var err error
+			if t.fp8 {
+				b, err = fp8ExpertMatrix(w, dev, item.rows, item.cols)
+			} else {
+				var bf16 cuda.Slice[uint16]
+				bf16, err = afmoeBF16Matrix(w, dev, hidden*intermediate)
+				if err == nil {
+					b, err = cuda.Reinterpret[uint8](bf16)
+				}
+			}
 			if err != nil {
 				return nil, fmt.Errorf("afmoe expert tables: table %d expert %d: %w", i, expert, err)
 			}
@@ -187,6 +199,9 @@ type afmoeMoEBuffers struct {
 func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bias cuda.Slice[float32], sharedGate, sharedUp, sharedDown deviceWeight, b *afmoeMoEBuffers, topK int, normalize bool, epsilon, scale float32, wide bool, emit func(*cuda.Launcher, ...any) error) error {
 	if m == nil || m.mod == 0 || m.dev == nil || emit == nil || t == nil || b == nil {
 		return fmt.Errorf("afmoe emit moe: missing module, tables, buffers or emitter")
+	}
+	if t.fp8 != (m.fp8Module != 0) {
+		return fmt.Errorf("afmoe emit moe: expert storage does not match configured kernels")
 	}
 	experts := t.numExperts()
 	if m.dev != t.dev || t.dev == nil || t.hidden < 1 || t.intermediate < 1 || experts < 1 || experts > 128 || topK < 1 || topK > experts || !afmoeFinite(epsilon) || epsilon <= 0 || !afmoeFinite(scale) || scale <= 0 {

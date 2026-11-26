@@ -1512,6 +1512,114 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedGateUpFP8",
+		"arch": "sm_90a",
+		"launcher": "examples/internal/afmoe/afmoe_moe_launch.go emitMoE",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedGateUpFP8",
+		"arch": "sm_100a",
+		"launcher": "examples/internal/afmoe/afmoe_moe_launch.go emitMoE",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedGateUpFP8",
+		"arch": "sm_121a",
+		"launcher": "examples/internal/afmoe/afmoe_moe_launch.go emitMoE",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedDownFP8",
+		"arch": "sm_90a",
+		"launcher": "examples/internal/afmoe/afmoe_moe_launch.go emitMoE",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedDownFP8",
+		"arch": "sm_100a",
+		"launcher": "examples/internal/afmoe/afmoe_moe_launch.go emitMoE",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedDownFP8",
+		"arch": "sm_121a",
+		"launcher": "examples/internal/afmoe/afmoe_moe_launch.go emitMoE",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedGateUpTokensFP8",
+		"arch": "sm_90a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill.go emitMoETokens",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedGateUpTokensFP8",
+		"arch": "sm_100a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill.go emitMoETokens",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedGateUpTokensFP8",
+		"arch": "sm_121a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill.go emitMoETokens",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedDownTokensFP8",
+		"arch": "sm_90a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill.go emitMoETokens",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedDownTokensFP8",
+		"arch": "sm_100a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill.go emitMoETokens",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-moe-fp8",
+		"entry": "AFMoESelectedDownTokensFP8",
+		"arch": "sm_121a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill.go emitMoETokens",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "llama-infer/afmoe-mma",
 		"entry": "AFMoEMMALinear64",
 		"arch": "sm_90a",

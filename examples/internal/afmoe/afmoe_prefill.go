@@ -468,6 +468,9 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 	if m == nil || m.mod == 0 || m.dev == nil || emit == nil || t == nil || b == nil {
 		return fmt.Errorf("afmoe emit moe tokens: missing module, tables, buffers or emitter")
 	}
+	if t.fp8 != (m.fp8Module != 0) {
+		return fmt.Errorf("afmoe emit moe tokens: expert storage does not match configured kernels")
+	}
 	experts := t.numExperts()
 	if m.dev != t.dev || t.dev == nil || t.hidden < 1 || t.intermediate < 1 ||
 		experts < 1 || experts > afmoeMaxExperts ||
@@ -481,7 +484,10 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 	}
 	selectedGateFn, selectedDownFn := m.selectedGateTokensFn, m.selectedDownTokensFn
 	gateGridX, downGridX, routeGridZ := afmoeTiles(inter, afmoeTileRows/2), afmoeTiles(h, afmoeTileRows), uint32(1)
-	useInlineMMA := mma == nil && m.prefillMMA && afmoeCanUsePrefillMMA(experts, h, inter, tokens, topK) && m.selectedGateMMATokensFn != 0 && m.selectedDownMMATokensFn != 0
+	if t.fp8 {
+		gateGridX, downGridX = uint32(inter), uint32(h)
+	}
+	useInlineMMA := !t.fp8 && mma == nil && m.prefillMMA && afmoeCanUsePrefillMMA(experts, h, inter, tokens, topK) && m.selectedGateMMATokensFn != 0 && m.selectedDownMMATokensFn != 0
 	if useInlineMMA {
 		selectedGateFn, selectedDownFn = m.selectedGateMMATokensFn, m.selectedDownMMATokensFn
 		gateGridX, downGridX = uint32((inter+31)/32), uint32((h+31)/32)
@@ -576,7 +582,7 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 		{cuda.RawKernel(selectedGateFn).Grid(gateGridX, uint32(experts), routeGridZ).Block(128, 1, 1), []any{b.Input, t.gate, t.up, b.Offsets, b.Pairs, b.RoutedAct, int32(h), int32(inter), int32(topK), int32(experts)}},
 		{cuda.RawKernel(selectedDownFn).Grid(downGridX, uint32(experts), routeGridZ).Block(128, 1, 1), []any{b.RoutedAct, t.down, b.Offsets, b.Pairs, b.RoutedOut, int32(inter), int32(h), int32(experts)}},
 	}
-	if mma != nil && experts == 128 && afmoeMMATablesFit(t) && afmoeMMAFits(h, b.Input.Ptr(), matrices[1].Ptr(), matrices[2].Ptr()) &&
+	if !t.fp8 && mma != nil && experts == 128 && afmoeMMATablesFit(t) && afmoeMMAFits(h, b.Input.Ptr(), matrices[1].Ptr(), matrices[2].Ptr()) &&
 		afmoeMMAFits(inter, b.SharedAct.Ptr(), b.RoutedAct.Ptr(), matrices[3].Ptr()) {
 		shared = mma.sharedLaunches(matrices[1], matrices[2], matrices[3], b, h, inter, tokens)
 		routed = mma.routedLaunches(t, b, h, inter, topK, tokens)

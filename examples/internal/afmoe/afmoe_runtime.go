@@ -96,6 +96,11 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 	if d.moe, err = compileAFMoEMoEKernels(dev); err != nil {
 		return nil, err
 	}
+	if weights.fp8 {
+		if err := d.moe.loadFP8Experts(dev); err != nil {
+			return nil, err
+		}
+	}
 	if d.mma, err = compileAFMoEMMAModule(dev); err != nil {
 		return nil, err
 	}
@@ -191,12 +196,9 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 				ep := fmt.Sprintf("%smlp.experts.%d.", pre, expert)
 				for _, item := range []struct {
 					name string
-					n    int
 					dst  *deviceWeight
-				}{{"gate_proj.weight", inter * h, &gate[expert]}, {"up_proj.weight", inter * h, &up[expert]}, {"down_proj.weight", h * inter, &down[expert]}} {
-					if *item.dst, err = matrix(ep+item.name, item.n); err != nil {
-						return nil, err
-					}
+				}{{"gate_proj.weight", &gate[expert]}, {"up_proj.weight", &up[expert]}, {"down_proj.weight", &down[expert]}} {
+					*item.dst = weights.Tensors[ep+item.name]
 				}
 			}
 			if l.tables, err = newAFMoEExpertTables(dev, gate, up, down, h, inter); err != nil {
@@ -518,6 +520,10 @@ func validateAfmoeDeviceWeights(dev *cuda.Device, cfg *afmoeConfig, weights *afm
 			s, valid := w.buf.(cuda.Slice[float32])
 			if !valid || w.dtype != weightF32 || s.Ptr() == 0 || s.Device() != dev || s.Len() != n {
 				return fmt.Errorf("afmoe weights: invalid vector %s", spec.Name)
+			}
+		} else if weights.fp8 && routedExpert(spec.Name) {
+			if _, err := fp8ExpertMatrix(w, dev, spec.Shape[0], spec.Shape[1]); err != nil {
+				return fmt.Errorf("afmoe weights: %s: %w", spec.Name, err)
 			}
 		} else if _, err := afmoeBF16Matrix(w, dev, n); err != nil {
 			return fmt.Errorf("afmoe weights: %s: %w", spec.Name, err)

@@ -223,6 +223,18 @@ func llamaInferUnits() []unit {
 			},
 		},
 		{
+			name:   "llama-infer/afmoe-moe-fp8",
+			archs:  allArchs,
+			flags:  std17,
+			source: withHeader("afmoe_tile.cuh", tile, afmoeFile("afmoe_moe_fp8.cu")),
+			kernels: []kernel{
+				{entry: "AFMoESelectedGateUpFP8", block: 128, launcher: moe("emitMoE")},
+				{entry: "AFMoESelectedDownFP8", block: 128, launcher: moe("emitMoE")},
+				{entry: "AFMoESelectedGateUpTokensFP8", block: 128, launcher: prefill("emitMoETokens")},
+				{entry: "AFMoESelectedDownTokensFP8", block: 128, launcher: prefill("emitMoETokens")},
+			},
+		},
+		{
 			// compileAfmoeMMAModule, afmoe_mma.go:50-51, defines
 			// AFMOE_MMA_BK, _STAGES and _TOK from afmoe_mma.go:35-39. The
 			// launchers request afmoeMMASmem64 (55296) for AFMoEMMALinear64
@@ -339,6 +351,7 @@ var llamaInferSites = map[string]site{
 	afmoeDir + "/afmoe_dspark.cu":        {n: 3, skip: testOnly("afmoeDSparkSource (afmoeDSparkCU)")},
 	afmoeDir + "/afmoe_kv_ring.cu":       {n: 3, skip: testOnly("afmoeKVRingCUDA")},
 	afmoeDir + "/afmoe_mma.cu":           {n: 6, units: []string{"llama-infer/afmoe-mma"}},
+	afmoeDir + "/afmoe_moe_fp8.cu":       {n: 4, units: []string{"llama-infer/afmoe-moe-fp8"}},
 	afmoeDir + "/afmoe_moe.cu":           {n: 17, units: []string{"llama-infer/afmoe-moe"}},
 	afmoeDir + "/afmoe_nvlink_ep.cu":     {n: 4, skip: testOnly("afmoeNVLinkEPCUDA (AfmoeNVLinkEPCUDASource)")},
 	afmoeDir + "/afmoe_spec_graph.cu":    {n: 6, skip: testOnly("afmoeSpecGraphCUDA (AfmoeSpecGraphCUDA)")},

@@ -39,6 +39,9 @@ const pagedBlockSize = 16
 type Options struct {
 	MaxContext int
 	MaxBatch   int
+	// Precision is "bf16" (default) or "fp8". FP8 compresses routed
+	// experts while preserving BF16 storage for the rest of the model.
+	Precision string
 }
 
 // LoadConfig validates the model configuration without opening CUDA.
@@ -86,6 +89,11 @@ func OpenWithOptions(dir string, deviceID int, opt Options) (res *Engine, err er
 	if os.Getenv("LLAMA_AFMOE_NATIVE_ENABLE") != "1" {
 		return nil, fmt.Errorf("afmoe runtime is gated: set LLAMA_AFMOE_NATIVE_ENABLE=1 only after native conformance admission")
 	}
+	switch opt.Precision {
+	case "", "bf16", "fp8":
+	default:
+		return nil, fmt.Errorf("afmoe unsupported precision %q", opt.Precision)
+	}
 	serial, exact, mma, err := afmoePrefillEnv()
 	if err != nil {
 		return nil, err
@@ -124,7 +132,11 @@ func OpenWithOptions(dir string, deviceID int, opt Options) (res *Engine, err er
 	if err != nil {
 		return nil, fmt.Errorf("open afmoe CUDA device: %w", err)
 	}
-	e.weights, err = streamAfmoeWeights(e.device, ck, cfg)
+	if opt.Precision == "fp8" {
+		e.weights, err = streamAfmoeFP8Weights(e.device, ck, cfg)
+	} else {
+		e.weights, err = streamAfmoeWeights(e.device, ck, cfg)
+	}
 	if err != nil {
 		return nil, err
 	}

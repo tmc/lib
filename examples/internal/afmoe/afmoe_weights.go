@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/host/safetensors"
@@ -63,6 +64,7 @@ func checkAfmoeTensor(ck checkpoint, spec afmoeTensor) error {
 // kernels, preserving the original BF16 values exactly.
 type afmoeWeights struct {
 	Tensors map[string]deviceWeight
+	fp8     bool
 }
 
 func (w *afmoeWeights) Free() error {
@@ -91,7 +93,21 @@ func streamAfmoeWeights(dev *cuda.Device, ck checkpoint, cfg *afmoeConfig) (*afm
 		func(n int, dtype weightDType) (deviceWeight, error) { return allocWeight(dev, n, dtype) }, writeDevice)
 }
 
+func streamAfmoeFP8Weights(dev *cuda.Device, ck checkpoint, cfg *afmoeConfig) (*afmoeWeights, error) {
+	return streamAfmoeWeightsPrecision(ck, cfg.tensors(), make([]byte, streamChunk), make([]byte, 8<<20),
+		func(n int, dtype weightDType) (deviceWeight, error) { return allocWeight(dev, n, dtype) }, writeDevice)
+}
+
+func routedExpert(name string) bool {
+	return strings.Contains(name, ".mlp.experts.")
+}
+
 func streamAfmoeWeightsWith(ck checkpoint, specs []afmoeTensor, buf []byte,
+	alloc func(int, weightDType) (deviceWeight, error), write func(deviceBuffer, int, []byte) error) (*afmoeWeights, error) {
+	return streamAfmoeWeightsPrecision(ck, specs, buf, nil, alloc, write)
+}
+
+func streamAfmoeWeightsPrecision(ck checkpoint, specs []afmoeTensor, buf, fp8 []byte,
 	alloc func(int, weightDType) (deviceWeight, error),
 	write func(deviceBuffer, int, []byte) error) (res *afmoeWeights, err error) {
 	if ck == nil || len(specs) == 0 || len(buf) < 4 || alloc == nil || write == nil {
@@ -107,8 +123,16 @@ func streamAfmoeWeightsWith(ck checkpoint, specs []afmoeTensor, buf []byte,
 		if err := checkAfmoeTensor(ck, spec); err != nil {
 			return nil, err
 		}
+		if fp8 != nil && routedExpert(spec.Name) {
+			if len(spec.Shape) != 2 {
+				return nil, fmt.Errorf("afmoe FP8 tensor %s must be a matrix", spec.Name)
+			}
+			if _, err := fp8MatrixBytes(spec.Shape[0], spec.Shape[1]); err != nil {
+				return nil, fmt.Errorf("afmoe FP8 tensor %s: %w", spec.Name, err)
+			}
+		}
 	}
-	w := &afmoeWeights{Tensors: make(map[string]deviceWeight)}
+	w := &afmoeWeights{Tensors: make(map[string]deviceWeight), fp8: fp8 != nil}
 	defer func() {
 		if err != nil {
 			if cerr := w.Free(); cerr != nil {
@@ -132,7 +156,12 @@ func streamAfmoeWeightsWith(ck checkpoint, specs []afmoeTensor, buf []byte,
 		if len(spec.Shape) == 1 {
 			to = weightF32
 		}
-		tensor, aerr := alloc(n, to)
+		allocN := n
+		if fp8 != nil && routedExpert(spec.Name) {
+			to = weightFP8
+			allocN, _ = fp8MatrixBytes(spec.Shape[0], spec.Shape[1])
+		}
+		tensor, aerr := alloc(allocN, to)
 		w.Tensors[spec.Name] = tensor // Retain ownership even on partial allocation failure.
 		if aerr != nil {
 			return nil, fmt.Errorf("allocate afmoe tensor %s: %w", spec.Name, aerr)
@@ -146,6 +175,14 @@ func streamAfmoeWeightsWith(ck checkpoint, specs []afmoeTensor, buf []byte,
 		}
 		if r.Size() != int64(n)*2 {
 			return nil, fmt.Errorf("afmoe tensor %s: source length %d, want %d", spec.Name, r.Size(), int64(n)*2)
+		}
+		if to == weightFP8 {
+			if err := streamFP8Rows(r, spec.Shape[0], spec.Shape[1], buf, fp8, func(off int, b []byte) error {
+				return write(tensor.buf, off, b)
+			}); err != nil {
+				return nil, fmt.Errorf("upload afmoe FP8 tensor %s: %w", spec.Name, err)
+			}
+			continue
 		}
 		source := &afmoeReadCount{Reader: r}
 		expected := n * 2

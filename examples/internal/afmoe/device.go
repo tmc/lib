@@ -47,6 +47,7 @@ type weightDType string
 const (
 	weightF32  weightDType = "f32"
 	weightBF16 weightDType = "bf16"
+	weightFP8  weightDType = "fp8"
 )
 
 // A deviceBuffer is device memory a weight refers to. cudamem.Slice
@@ -102,6 +103,8 @@ func allocWeight(dev *cuda.Device, n int, dtype weightDType) (deviceWeight, erro
 		return allocAs(dtype, n, func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) })
 	case weightBF16:
 		return allocAs(dtype, n, func(n int) (cuda.Slice[uint16], error) { return cuda.Alloc[uint16](dev, n) })
+	case weightFP8:
+		return allocAs(dtype, n, func(n int) (cuda.Slice[uint8], error) { return cuda.Alloc[uint8](dev, n) })
 	}
 	return deviceWeight{}, fmt.Errorf("unknown weight dtype %q", dtype)
 }
@@ -122,6 +125,8 @@ func writeDevice(dst deviceBuffer, off int, b []byte) error {
 	var s cuda.Slice[byte]
 	var err error
 	switch d := dst.(type) {
+	case cuda.Slice[uint8]:
+		s = d
 	case cuda.Slice[uint16]:
 		s, err = cuda.Reinterpret[byte](d)
 	case cuda.Slice[float32]:

@@ -30,6 +30,7 @@ func afmoeCanUsePrefillMMA(experts, hidden, intermediate, tokens, topK int) bool
 // before launch.
 type afmoeMoEKernels struct {
 	mod            driver.Module
+	fp8Module      driver.Module
 	ptx            string
 	routerLinearFn driver.Function
 	routeFn        driver.Function
@@ -133,6 +134,12 @@ func (m *afmoeMoEKernels) Close() error {
 func (m *afmoeMoEKernels) close(closeModule func(*driver.Module) error) error {
 	if m == nil || m.mod == 0 {
 		return nil
+	}
+	if m.fp8Module != 0 {
+		if err := closeModule(&m.fp8Module); err != nil {
+			return fmt.Errorf("close afmoe FP8 moe module: %w", err)
+		}
+		m.fp8Module = 0
 	}
 	if err := closeModule(&m.mod); err != nil {
 		return fmt.Errorf("close afmoe moe module: %w", err)
