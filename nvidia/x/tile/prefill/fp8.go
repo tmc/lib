@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	tokenTile  = 64
-	weightTile = 16
-	dotTile    = 32
-	scaleGroup = 128
+	tokenTile      = 64
+	weightTile     = 16
+	panelOutputs   = 32
+	panelAlignment = 16
+	dotTile        = 32
+	scaleGroup     = 128
 )
 
 // BlockFP8 describes a static token-major prefill projection for sm_121a.
@@ -37,11 +39,20 @@ type BlockFP8 struct {
 
 // Grid returns the tile launch grid after checking the projection dimensions.
 func (p BlockFP8) Grid() ([3]int, error) {
+	return p.grid(weightTile)
+}
+
+// PanelGrid returns the launch geometry of PanelModule at the actual shape.
+func (p BlockFP8) PanelGrid() ([3]int, error) {
+	return p.grid(panelOutputs)
+}
+
+func (p BlockFP8) grid(outputs int) ([3]int, error) {
 	if p.Tokens < tokenTile || p.Outputs < 1 || p.Depth < scaleGroup || p.Depth%scaleGroup != 0 ||
 		p.Tokens > math.MaxInt32 || p.Outputs > math.MaxInt32 || p.Depth > math.MaxInt32 {
 		return [3]int{}, fmt.Errorf("prefill: unsupported block-FP8 shape %dx%dx%d", p.Tokens, p.Outputs, p.Depth)
 	}
-	g := [3]int{1 + (p.Tokens-1)/tokenTile, 1 + (p.Outputs-1)/weightTile, 1}
+	g := [3]int{1 + (p.Tokens-1)/tokenTile, 1 + (p.Outputs-1)/outputs, 1}
 	if g[0] > 1<<24-1 {
 		return [3]int{}, fmt.Errorf("prefill: token tile count %d exceeds Tile IR grid X limit", g[0])
 	}
@@ -56,18 +67,30 @@ func (p BlockFP8) Grid() ([3]int, error) {
 // products, multiplies the scales, and performs one float32 FMA into the
 // output accumulator. Hardware mmaf_scaled has different scale encodings.
 func (p BlockFP8) Module() (*tileir.Module, error) {
-	return p.module(false)
+	return p.module(false, false)
 }
 
 // DynamicModule lowers a projection with the same buffer layouts as Module
 // and a final int32 token count argument. Tokens is its admitted upper bound.
 // Activation scale rows are packed using the actual token count as the stride.
 func (p BlockFP8) DynamicModule() (*tileir.Module, error) {
-	return p.module(true)
+	return p.module(true, false)
 }
 
-func (p BlockFP8) module(dynamic bool) (*tileir.Module, error) {
-	if _, err := p.Grid(); err != nil {
+// PanelModule lowers a runtime-token projection with 32 output columns per
+// tile and whole K128 panel loads. The activation and weight base addresses
+// must be aligned to 16 bytes. The four K32 products and FP32 scale application
+// are the same as DynamicModule.
+func (p BlockFP8) PanelModule() (*tileir.Module, error) {
+	return p.module(true, true)
+}
+
+func (p BlockFP8) module(dynamic, panel bool) (*tileir.Module, error) {
+	outputs, depthTile := weightTile, dotTile
+	if panel {
+		outputs, depthTile = panelOutputs, scaleGroup
+	}
+	if _, err := p.grid(outputs); err != nil {
 		return nil, err
 	}
 	m, n, k := int64(p.Tokens), int64(p.Outputs), int64(p.Depth)
@@ -75,7 +98,7 @@ func (p BlockFP8) module(dynamic bool) (*tileir.Module, error) {
 	weightGroups := 1 + (n-1)/scaleGroup
 	f8, f32 := tileir.Float8E4M3, tileir.Float32
 	i32 := tileir.NewTile(nil, tileir.Int32)
-	acc := tileir.NewTile([]int64{weightTile, tokenTile}, f32)
+	acc := tileir.NewTile([]int64{int64(outputs), tokenTile}, f32)
 	var b tilebuild.Builder
 
 	view := func(ptr string, elem tileir.Type, rows, cols, stride, tr, tc int64, dyn ...string) (string, *tileir.PartitionViewType) {
@@ -90,35 +113,61 @@ func (p BlockFP8) module(dynamic bool) (*tileir.Module, error) {
 		tokenDim = []string{"%tokens"}
 		tokenStride = []string{"%tokens", "%tokens"}
 	}
-	x, xv := view("%x", f8, m, k, k, tokenTile, dotTile, tokenDim...)
-	w, wv := view("%w", f8, n, k, k, weightTile, dotTile)
+	xPtr, wPtr := "%x", "%w"
+	if panel {
+		ptr := tileir.NewTile(nil, tileir.NewPointer(f8))
+		xPtr = b.AssumeDivBy(xPtr, panelAlignment, ptr)
+		wPtr = b.AssumeDivBy(wPtr, panelAlignment, ptr)
+	}
+	x, xv := view(xPtr, f8, m, k, k, tokenTile, int64(depthTile), tokenDim...)
+	w, wv := view(wPtr, f8, n, k, k, int64(outputs), int64(depthTile))
 	xs, xsv := view("%xs", f32, groups, m, m, 1, tokenTile, tokenStride...)
 	ws, wsv := view("%ws", f32, weightGroups, groups, groups, 1, 1)
-	y, yv := view("%y", f32, m, n, n, tokenTile, weightTile, tokenDim...)
+	y, yv := view("%y", f32, m, n, n, tokenTile, int64(outputs), tokenDim...)
 
 	t, o, _ := b.BlockID()
 	zero := b.ConstI32("zero", 0, nil)
 	one := b.ConstI32("one", 1, nil)
 	end := b.ConstI32("groups", int(groups), nil)
-	dots := b.ConstI32("dots", scaleGroup/dotTile, nil)
-	subtiles := b.ConstI32("weight_subtiles", scaleGroup/weightTile, nil)
+	var dots string
+	if !panel {
+		dots = b.ConstI32("dots", scaleGroup/dotTile, nil)
+	}
+	subtiles := b.ConstI32("weight_subtiles", scaleGroup/outputs, nil)
 	wgroup := b.DivI(o, subtiles, false, i32)
 	init := b.ConstF32("acc", 0, acc.Shape)
 	tok := b.MakeToken()
 	loop := b.ForRange(zero, end, one, i32, false, []string{init, tok}, []tileir.Type{acc, tileir.Token}, func(g string, carried []string) {
-		k0 := b.BinaryI("muli", g, dots, i32)
 		partial := init
 		tok := carried[1]
-		for step := range scaleGroup / dotTile {
-			kstep := k0
-			if step != 0 {
-				kstep = b.BinaryI("addi", k0, b.ConstI32("step", step, nil), i32)
+		if panel {
+			// Absorb four load rounds into one K128 panel per operand.
+			// Make all four partial MMAs explicitly K32, as in DynamicModule.
+			wPanel, tw := b.LoadView(w, wv, []string{o, g}, tok)
+			xPanel, tx := b.LoadView(x, xv, []string{t, g}, tok)
+			w32 := tileir.NewTile([]int64{int64(outputs), dotTile}, f8)
+			x32 := tileir.NewTile([]int64{tokenTile, dotTile}, f8)
+			transpose := tileir.NewTile([]int64{dotTile, tokenTile}, f8)
+			for step := range scaleGroup / dotTile {
+				index := []string{zero, b.ConstI32("subtile", step, nil)}
+				wt := b.Extract(wPanel, index, w32)
+				xt := b.Permute(b.Extract(xPanel, index, x32), []int{1, 0}, transpose)
+				partial = b.MmaF(wt, xt, partial, acc)
 			}
-			wt, tw := b.LoadView(w, wv, []string{o, kstep}, tok)
-			xt, tx := b.LoadView(x, xv, []string{t, kstep}, tok)
-			xt = b.Permute(xt, []int{1, 0}, tileir.NewTile([]int64{dotTile, tokenTile}, f8))
-			partial = b.MmaF(wt, xt, partial, acc)
 			tok = b.JoinTokens(tw, tx)
+		} else {
+			k0 := b.BinaryI("muli", g, dots, i32)
+			for step := range scaleGroup / dotTile {
+				kstep := k0
+				if step != 0 {
+					kstep = b.BinaryI("addi", k0, b.ConstI32("step", step, nil), i32)
+				}
+				wt, tw := b.LoadView(w, wv, []string{o, kstep}, tok)
+				xt, tx := b.LoadView(x, xv, []string{t, kstep}, tok)
+				xt = b.Permute(xt, []int{1, 0}, tileir.NewTile([]int64{dotTile, tokenTile}, f8))
+				partial = b.MmaF(wt, xt, partial, acc)
+				tok = b.JoinTokens(tw, tx)
+			}
 		}
 		sx, tx := b.LoadView(xs, xsv, []string{g, t}, tok)
 		sw, tw := b.LoadView(ws, wsv, []string{wgroup, g}, tok)

@@ -22,26 +22,37 @@ type Program struct {
 	facts   elf.Kernel
 	shape   BlockFP8
 	dynamic bool
+	panel   bool
 }
 
 // Compile assembles the projection for compute capability 12.1. The options
 // configure tileiras, for example [tileir.WithPath]. Compile never opens a GPU.
 func (p BlockFP8) Compile(ctx context.Context, opts ...tileir.Option) (*Program, error) {
-	return p.compile(ctx, false, opts...)
+	return p.compile(ctx, false, false, opts...)
 }
 
 // CompileDynamic assembles DynamicModule. The resulting kernel can launch any
 // admitted token count from 64 up to Tokens with the same cubin.
 func (p BlockFP8) CompileDynamic(ctx context.Context, opts ...tileir.Option) (*Program, error) {
-	return p.compile(ctx, true, opts...)
+	return p.compile(ctx, true, false, opts...)
 }
 
-func (p BlockFP8) compile(ctx context.Context, dynamic bool, opts ...tileir.Option) (*Program, error) {
-	grid, err := p.Grid()
+// CompilePanel assembles PanelModule and checks the packed, aligned launch
+// contract. Its runtime-token ABI is the same as CompileDynamic.
+func (p BlockFP8) CompilePanel(ctx context.Context, opts ...tileir.Option) (*Program, error) {
+	return p.compile(ctx, true, true, opts...)
+}
+
+func (p BlockFP8) compile(ctx context.Context, dynamic, panel bool, opts ...tileir.Option) (*Program, error) {
+	outputs := weightTile
+	if panel {
+		outputs = panelOutputs
+	}
+	grid, err := p.grid(outputs)
 	if err != nil {
 		return nil, err
 	}
-	mod, err := p.module(dynamic)
+	mod, err := p.module(dynamic, panel)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +89,7 @@ func (p BlockFP8) compile(ctx context.Context, dynamic bool, opts ...tileir.Opti
 		if err != nil {
 			return nil, err
 		}
-		return &Program{cubin: result.CUBIN, config: cfg, facts: k, shape: p, dynamic: dynamic}, nil
+		return &Program{cubin: result.CUBIN, config: cfg, facts: k, shape: p, dynamic: dynamic, panel: panel}, nil
 	}
 	return nil, fmt.Errorf("prefill: cubin has no kernel %s", blockFP8Entry)
 }
@@ -170,6 +181,9 @@ func (k *Kernel) LaunchTokens(stream *cuda.Stream, tokens int, b Buffers) error 
 	}
 	if ranges[4], err = bufferRange("output", b.Output, k.dev, bounds[4], 4); err != nil {
 		return err
+	}
+	if k.program.panel && (ranges[0].start%panelAlignment != 0 || ranges[1].start%panelAlignment != 0) {
+		return fmt.Errorf("prefill: panel activations and weights must be %d-byte aligned", panelAlignment)
 	}
 	for i, a := range ranges {
 		for _, other := range ranges[:i] {

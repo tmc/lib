@@ -43,7 +43,7 @@ func TestBlockFP8(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Run(tc.name, func(t *testing.T) { checkBlockFP8(t, tc.BlockFP8, mod, false) })
+		t.Run(tc.name, func(t *testing.T) { checkBlockFP8(t, tc.BlockFP8, mod, false, tc.Grid) })
 	}
 }
 
@@ -56,11 +56,11 @@ func TestBlockFP8Dynamic(t *testing.T) {
 	for _, m := range []int{64, 65, 129} {
 		p := template
 		p.Tokens = m
-		t.Run(fmt.Sprint(m), func(t *testing.T) { checkBlockFP8(t, p, mod, true) })
+		t.Run(fmt.Sprint(m), func(t *testing.T) { checkBlockFP8(t, p, mod, true, p.Grid) })
 	}
 }
 
-func checkBlockFP8(t *testing.T, p prefill.BlockFP8, mod *tileir.Module, dynamic bool) {
+func checkBlockFP8(t *testing.T, p prefill.BlockFP8, mod *tileir.Module, dynamic bool, launchGrid func() ([3]int, error)) {
 	t.Helper()
 
 	code, err := mod.EncodeBytecode()
@@ -93,7 +93,7 @@ func checkBlockFP8(t *testing.T, p prefill.BlockFP8, mod *tileir.Module, dynamic
 	for i := range y {
 		y[i] = float32(math.NaN())
 	}
-	grid, err := p.Grid()
+	grid, err := launchGrid()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,4 +171,15 @@ func TestBlockFP8DynamicAssemble(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBlockFP8Panel(t *testing.T) {
+	template := prefill.BlockFP8{Tokens: 512, Outputs: 145, Depth: 5120}
+	mod, err := template.PanelModule()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := template
+	p.Tokens = 277
+	checkBlockFP8(t, p, mod, true, p.PanelGrid)
 }

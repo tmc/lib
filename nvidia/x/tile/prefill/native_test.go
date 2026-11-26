@@ -95,20 +95,7 @@ func checkNativePrefill(t *testing.T, dev *cuda.Device, stream *cuda.Stream, ker
 	t.Helper()
 
 	m, n, k := p.Tokens, p.Outputs, p.Depth
-	x, w := make([]uint8, m*k), make([]uint8, n*k)
-	xs, ws := make([]float32, k/128*m), make([]float32, ((n+127)/128)*(k/128))
-	for i := range x {
-		x[i] = cuda.E4M3bits(float32((i/117+13*i)%57-28) / 8)
-	}
-	for i := range w {
-		w[i] = cuda.E4M3bits(float32((i/91+7*i)%37-18) / 16)
-	}
-	for i := range xs {
-		xs[i] = float32((i%19)+1) / 57
-	}
-	for i := range ws {
-		ws[i] = float32((7*i%17)+1) / 11
-	}
+	x, w, xs, ws := nativeProjectionInputs(p)
 	const guard = 16
 	y := make([]float32, m*n+2*guard)
 	for i := range y {
@@ -168,6 +155,25 @@ func checkNativePrefill(t *testing.T, dev *cuda.Device, stream *cuda.Stream, ker
 		}
 	}
 	t.Logf("bitwise verified %d outputs with intact guards", m*n)
+}
+
+func nativeProjectionInputs(p BlockFP8) ([]uint8, []uint8, []float32, []float32) {
+	m, n, k := p.Tokens, p.Outputs, p.Depth
+	x, w := make([]uint8, m*k), make([]uint8, n*k)
+	xs, ws := make([]float32, k/128*m), make([]float32, ((n+127)/128)*(k/128))
+	for i := range x {
+		x[i] = cuda.E4M3bits(float32((i/117+13*i)%57-28) / 8)
+	}
+	for i := range w {
+		w[i] = cuda.E4M3bits(float32((i/91+7*i)%37-18) / 16)
+	}
+	for i := range xs {
+		xs[i] = float32((i%19)+1) / 57
+	}
+	for i := range ws {
+		ws[i] = float32((7*i%17)+1) / 11
+	}
+	return x, w, xs, ws
 }
 
 func upload[T uint8 | float32](t *testing.T, d *cuda.Device, src []T) cuda.Slice[T] {
