@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -135,6 +136,17 @@ func (s m7CheckpointState) require(t *testing.T, phase string, want m7Checkpoint
 }
 
 func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel, slots, first, pos0 []int32) {
+	runM7CheckpointPair(t, e, p1, fp8, head, slots, first, pos0, nil)
+}
+
+type m7CheckpointOutcome struct {
+	tokens, positions []int32
+	accepted          [7]bool
+	attempt, ordinary time.Duration
+}
+
+func runM7CheckpointPair(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel, slots, first, pos0, proposal []int32) m7CheckpointOutcome {
+
 	t.Helper()
 	const batch = 7
 	stream := e.stream
@@ -161,23 +173,32 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 			t.Fatalf("%s: greedy decisions differ", phase)
 		}
 	}
+	var ordinaryTime time.Duration
 	ordinary := func(tokens, positions []int32) output {
+		start := time.Now()
 		invariantCheck(t, e.dTokenIDs.Slice(0, batch).CopyFromHostAsync(tokens, stream))
 		invariantCheck(t, e.dPosIDs.Slice(0, batch).CopyFromHostAsync(positions, stream))
 		invariantCheck(t, e.launchForwardGraphBody(batch))
 		invariantCheck(t, stream.Synchronize(context.Background()))
-		return readOutput(e)
+		next := m7HybridRead(t, e.dOutTokens.Slice(0, batch))
+		ordinaryTime = time.Since(start)
+		return output{m7HybridRead(t, e.dLogits.Slice(0, batch*vocab)), m7HybridRead(t, e.dNormed.Slice(0, batch*h)), next}
 	}
 
 	initial := m7ReadCheckpointState(t, e)
 	wantOut0 := ordinary(first, pos0)
+	baseTime := ordinaryTime
 	want0 := m7ReadCheckpointState(t, e)
-	accepted := [batch]bool{true, false, false, true, false, false, true}
-	proposed := slices.Clone(wantOut0.next)
-	for row := range proposed {
-		if !accepted[row] {
+	proposed := proposal
+	if proposed == nil {
+		proposed = slices.Clone(wantOut0.next)
+		for _, row := range []int{1, 2, 4, 5} {
 			proposed[row] = (proposed[row] + 1) % int32(vocab)
 		}
+	}
+	var accepted [batch]bool
+	for row := range proposed {
+		accepted[row] = proposed[row] == wantOut0.next[row]
 	}
 	wantOut1 := ordinary(proposed, pos1)
 	want1 := m7ReadCheckpointState(t, e)
@@ -187,6 +208,7 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 	// Capture each entire layer before its shared bank advances, including
 	// idle slots, cached prefixes and rows the tentative wave may overwrite.
 	got0 := initial
+	startPair := time.Now()
 	pairedM7Hybrid(t, e, p1, fp8, head, first, proposed, pos0, pos1,
 		func(layer int) {
 			invariantCheck(t, stream.Synchronize(context.Background()))
@@ -207,6 +229,7 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 			}
 		},
 	)
+	pairTime := time.Since(startPair)
 	gotOut0, gotOut1 := readOutput(e), readOutput(p1)
 	checkOutput("first wave", gotOut0, wantOut0)
 	checkOutput("second wave", gotOut1, wantOut1)
@@ -214,6 +237,7 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 	m7ReadCheckpointState(t, e).require(t, "second wave", want1)
 
 	positions, tokens := slices.Clone(pos1), slices.Clone(wantOut0.next)
+	var rollbackTime time.Duration
 	for row, id := range slots {
 		slot := int(id)
 		if keep := gotOut0.next[row] == proposed[row]; keep != accepted[row] {
@@ -230,8 +254,10 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 			copy(want0.conv[cs:ce], want1.conv[cs:ce])
 			copy(want0.ssm[ss:se], want1.ssm[ss:se])
 		} else {
+			started := time.Now()
 			invariantCheck(t, e.dConvState.Slice(cs, ce).CopyFromHost(got0.conv[cs:ce]))
 			invariantCheck(t, e.dSSMState.Slice(ss, se).CopyFromHost(got0.ssm[ss:se]))
+			rollbackTime += time.Since(started)
 		}
 		for layer := 0; layer < nFull; layer++ {
 			k := ((slot*nFull+layer)*seq + int(pos1[row])) * kv
@@ -242,12 +268,18 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 				copy(want0.k[k:k+kv], want1.k[k:k+kv])
 				copy(want0.v[k:k+kv], want1.v[k:k+kv])
 			} else {
+				started := time.Now()
 				invariantCheck(t, e.dKCache.Slice(k, k+kv).CopyFromHost(got0.k[k:k+kv]))
 				invariantCheck(t, e.dVCache.Slice(k, k+kv).CopyFromHost(got0.v[k:k+kv]))
+				rollbackTime += time.Since(started)
 			}
 		}
 	}
 	m7ReadCheckpointState(t, e).require(t, "mixed commit", want0)
+	out := m7CheckpointOutcome{tokens, positions, accepted, pairTime + rollbackTime, baseTime}
+	if proposal != nil {
+		return out
+	}
 	gotThird := ordinary(tokens, positions)
 	gotThirdState := m7ReadCheckpointState(t, e)
 	want0.upload(t, e)
@@ -255,6 +287,7 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 	checkOutput("mixed continuation", gotThird, wantThird)
 	gotThirdState.require(t, "mixed continuation", m7ReadCheckpointState(t, e))
 	t.Log("packed M7: bitwise full vocabulary, two target waves, three accepts/four rejects and third continuation")
+	return out
 }
 
 // m7CheckpointScratch duplicates only transient decode scratch, without model

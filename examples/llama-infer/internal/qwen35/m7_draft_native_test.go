@@ -17,7 +17,78 @@ func TestM7BatchedFP8Draft(t *testing.T) {
 	if model == "" {
 		t.Skip("set QWEN35_M7_FP8_DRAFT_CHECKPOINT inside the checkpoint GPU lease")
 	}
-	const batch, slots, seq, rounds = 7, 8, 128, 16
+	const batch, seq, rounds = 7, 128, 16
+	ctx := context.Background()
+	f := newM7DraftFixture(t, model)
+	target, draft, stream := f.target, f.draft, f.target.stream
+	kv, h := target.cfg.NumKeyValueHeads*target.cfg.HeadDim, target.cfg.HiddenSize
+	slotIDs, lengths, tokens := f.slots, f.lengths, f.tokens
+	previous, advance := f.previous, f.advance
+
+	var latency []time.Duration
+	var hits [batch]int
+	for round := range rounds {
+		targetPos, draftPos := make([]int32, batch), make([]int32, batch)
+		for row, n := range lengths {
+			targetPos[row], draftPos[row] = int32(n+round), int32(n+round-1)
+		}
+		start := time.Now()
+		advance(tokens, draftPos, true)
+		invariantCheck(t, stream.Synchronize(ctx))
+		proposal := m7HybridRead(t, draft.dOutTokens.Slice(0, batch))
+		latency = append(latency, time.Since(start))
+		next, _, err := target.ForwardBatch(tokens, slotIDs, targetPos, false)
+		invariantCheck(t, err)
+		for row, pred := range proposal {
+			if pred == next[row] {
+				hits[row]++
+			}
+			// Prediction speculates no extra KV row. Detect any write ahead,
+			// including one that the next committed ordinary input could hide.
+			tail := (int(slotIDs[row])*seq + int(targetPos[row])) * kv
+			for _, cache := range []cuda.Slice[uint16]{draft.dKCache, draft.dVCache} {
+				if !slices.ContainsFunc(m7HybridRead(t, cache.Slice(tail-kv, tail)), func(v uint16) bool { return v != 0 }) {
+					t.Fatalf("round %d row %d: committed draft KV row is empty", round, row)
+				}
+				for _, v := range m7HybridRead(t, cache.Slice(tail, tail+kv)) {
+					if v != 0 {
+						t.Fatalf("round %d row %d: premature draft KV append", round, row)
+					}
+				}
+			}
+		}
+		t.Logf("round=%d packed-draft=%v target-next=%v draft-wall=%s", round, proposal, next, latency[len(latency)-1])
+		invariantCheck(t, previous.CopyDeviceToDeviceAsync(target.dNormed.Slice(0, batch*h), stream))
+		invariantCheck(t, stream.Synchronize(ctx))
+		tokens = next
+	}
+	for _, cache := range []cuda.Slice[uint16]{draft.dKCache, draft.dVCache} {
+		for _, v := range m7HybridRead(t, cache.Slice(4*seq*kv, 5*seq*kv)) {
+			if v != 0 {
+				t.Fatal("inactive draft slot changed")
+			}
+		}
+	}
+	accepted := 0
+	for _, n := range hits {
+		accepted += n
+	}
+	slices.Sort(latency[1:])
+	t.Logf("packed width=%d attempts=%d accepted=%d rejected=%d per-slot=%v median warm draft-wall=%s",
+		batch, batch*rounds, accepted, batch*rounds-accepted, hits, latency[1+(rounds-1)/2])
+}
+
+type m7DraftFixture struct {
+	target, draft *Engine
+	previous      cuda.Slice[float32]
+	slots, tokens []int32
+	lengths       []int
+	advance       func(tokens, positions []int32, predict bool)
+}
+
+func newM7DraftFixture(t *testing.T, model string) m7DraftFixture {
+	t.Helper()
+	const batch, slots, seq = 7, 8, 128
 	ctx := context.Background()
 	target, err := NewEngine(model, EngineOptions{MaxBatch: slots, MaxSeqLen: seq, PrefillFP8MMA: true})
 	invariantCheck(t, err)
@@ -192,55 +263,5 @@ func TestM7BatchedFP8Draft(t *testing.T) {
 	}
 	invariantCheck(t, stream.Synchronize(ctx))
 
-	var latency []time.Duration
-	var hits [batch]int
-	for round := range rounds {
-		targetPos, draftPos := make([]int32, batch), make([]int32, batch)
-		for row, n := range lengths {
-			targetPos[row], draftPos[row] = int32(n+round), int32(n+round-1)
-		}
-		start := time.Now()
-		advance(tokens, draftPos, true)
-		invariantCheck(t, stream.Synchronize(ctx))
-		proposal := m7HybridRead(t, draft.dOutTokens.Slice(0, batch))
-		latency = append(latency, time.Since(start))
-		next, _, err := target.ForwardBatch(tokens, slotIDs, targetPos, false)
-		invariantCheck(t, err)
-		for row, pred := range proposal {
-			if pred == next[row] {
-				hits[row]++
-			}
-			// Prediction speculates no extra KV row. Detect any write ahead,
-			// including one that the next committed ordinary input could hide.
-			tail := (int(slotIDs[row])*seq + int(targetPos[row])) * kv
-			for _, cache := range []cuda.Slice[uint16]{draft.dKCache, draft.dVCache} {
-				if !slices.ContainsFunc(m7HybridRead(t, cache.Slice(tail-kv, tail)), func(v uint16) bool { return v != 0 }) {
-					t.Fatalf("round %d row %d: committed draft KV row is empty", round, row)
-				}
-				for _, v := range m7HybridRead(t, cache.Slice(tail, tail+kv)) {
-					if v != 0 {
-						t.Fatalf("round %d row %d: premature draft KV append", round, row)
-					}
-				}
-			}
-		}
-		t.Logf("round=%d packed-draft=%v target-next=%v draft-wall=%s", round, proposal, next, latency[len(latency)-1])
-		invariantCheck(t, previous.CopyDeviceToDeviceAsync(target.dNormed.Slice(0, batch*h), stream))
-		invariantCheck(t, stream.Synchronize(ctx))
-		tokens = next
-	}
-	for _, cache := range []cuda.Slice[uint16]{draft.dKCache, draft.dVCache} {
-		for _, v := range m7HybridRead(t, cache.Slice(4*seq*kv, 5*seq*kv)) {
-			if v != 0 {
-				t.Fatal("inactive draft slot changed")
-			}
-		}
-	}
-	accepted := 0
-	for _, n := range hits {
-		accepted += n
-	}
-	slices.Sort(latency[1:])
-	t.Logf("packed width=%d attempts=%d accepted=%d rejected=%d per-slot=%v median warm draft-wall=%s",
-		batch, batch*rounds, accepted, batch*rounds-accepted, hits, latency[1+(rounds-1)/2])
+	return m7DraftFixture{target, draft, previous, slotIDs, tokens, lengths, advance}
 }
