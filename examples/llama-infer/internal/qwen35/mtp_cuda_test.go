@@ -51,7 +51,7 @@ func TestNativeDenseMTP(t *testing.T) {
 	}
 	arm := os.Getenv("QWEN35_MTP_NATIVE_ARM")
 	if arm != "plain" && arm != "mtp" && arm != "paired" {
-		t.Fatal("set QWEN35_MTP_NATIVE_ARM to plain, mtp, or paired (dense FP8 only)")
+		t.Fatal("set QWEN35_MTP_NATIVE_ARM to plain, mtp, or paired (supported dense checkpoints only)")
 	}
 	cfg, err := LoadConfig(model)
 	if err != nil {
@@ -71,6 +71,7 @@ func TestNativeDenseMTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
+	t.Logf("checkpoint_quant_method=%s algo=%s paired_active=%t", cfg.Quant.Method, cfg.Quant.Algo, e.mtpPair != nil)
 	prompts := [][]int32{
 		toks.Encode("The capital of France is"),
 		toks.Encode("Explain how CUDA graphs reduce launch overhead:"),

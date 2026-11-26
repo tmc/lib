@@ -4,6 +4,7 @@ package qwen35
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -19,6 +20,7 @@ func TestNativeMTPNVPairTargetBits(t *testing.T) {
 	c := mtpPairTestConfig()
 	// ModelOpt's packed widths must align with the B1 32-column vectors.
 	c.IntermediateSize = 544
+	c.Quant = QuantConfig{Method: "modelopt", Algo: "MIXED_PRECISION"}
 	e, p := newMTPPairEngineSource(t, c, 4, mtpNVPairKernelSourceCUDA)
 	p, err := p.withModelOpt(e.mod)
 	invariantCheck(t, err)
@@ -45,6 +47,17 @@ func testNativeMTPPairTarget(t *testing.T, e *Engine, p mtpPairProjections, proj
 		LMHead:    f.weight(QuantBF16, v, h),
 	}
 	t.Cleanup(func() { e.weights = nil }) // Individual fixture allocations own weights.
+	invariantCheck(t, validateMTPPairWeights(c, e.weights))
+	if c.Quant.Method == "modelopt" {
+		a := &e.weights.Layers[0].InProjA
+		format := a.Format
+		a.Format = QuantFP8Tensor
+		err := validateMTPPairWeights(c, e.weights)
+		a.Format = format
+		if err == nil || !strings.Contains(err.Error(), "DeltaNet A projection format") {
+			t.Fatalf("wrong ModelOpt format accepted: %v", err)
+		}
+	}
 	w, err := e.allocMTPPairWorkspace()
 	invariantCheck(t, err)
 	t.Cleanup(w.close)

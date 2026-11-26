@@ -26,6 +26,12 @@ func (e *Engine) initMTPPairedTarget() (*cudaMTPPairedTarget, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.cfg.Quant.Method == "modelopt" {
+		p, err = p.withModelOpt(e.mod)
+		if err != nil {
+			return nil, err
+		}
+	}
 	w, err := e.allocMTPPairWorkspace()
 	if err != nil {
 		return nil, err
@@ -33,39 +39,76 @@ func (e *Engine) initMTPPairedTarget() (*cudaMTPPairedTarget, error) {
 	return &cudaMTPPairedTarget{projections: p, work: w}, nil
 }
 
-func validateMTPPairWeights(w *GPUModelWeights) error {
-	check := func(p *GPUWeight) error {
-		r, c := p.Rows, p.Cols
-		if r <= 0 || c <= 0 || r > math.MaxInt32 || c > math.MaxInt32 || r > math.MaxInt/2/c {
-			return fmt.Errorf("invalid projection dimensions %dx%d", r, c)
+func validateMTPPairWeights(c *Config, w *GPUModelWeights) error {
+	modelOpt := c.Quant.Method == "modelopt"
+	type projection struct {
+		role       string
+		weight     *GPUWeight
+		rows, cols int
+		modelOpt   QuantFormat
+	}
+	check := func(p projection) error {
+		r, col := p.weight.Rows, p.weight.Cols
+		if r <= 0 || col <= 0 || r > math.MaxInt32 || col > math.MaxInt32 || r > math.MaxInt/2/col ||
+			r != p.rows || col != p.cols {
+			return fmt.Errorf("%s projection dimensions %dx%d, want %dx%d", p.role, r, col, p.rows, p.cols)
 		}
-		switch p.Format {
+		if modelOpt && p.weight.Format != p.modelOpt {
+			return fmt.Errorf("%s projection format %s, want %s", p.role, p.weight.Format, p.modelOpt)
+		}
+		switch p.weight.Format {
 		case QuantFP8Block:
-			sc := ceilDiv(c, 128)
-			if c%16 == 0 && p.ScaleCols == sc && p.Data.Len() == r*c &&
-				p.BlockScales.Len() == ceilDiv(r, 128)*sc {
+			sc := ceilDiv(col, 128)
+			if col%16 == 0 && p.weight.ScaleCols == sc && p.weight.Data.Len() == r*col &&
+				p.weight.BlockScales.Len() == ceilDiv(r, 128)*sc {
 				return nil
 			}
 		case QuantBF16:
-			if c%8 == 0 && p.Data.Len() == 2*r*c {
+			if col%8 == 0 && p.weight.Data.Len() == 2*r*col {
+				return nil
+			}
+		case QuantNVFP4, QuantFP8Tensor:
+			s := float64(p.weight.ScaleScalar)
+			if modelOpt && mtpNVPairLayout(p.weight.Format, r, col, p.weight.Data.Len(), p.weight.FP4Scales.Len()) &&
+				s > 0 && !math.IsNaN(s) && !math.IsInf(s, 0) {
 				return nil
 			}
 		}
-		return fmt.Errorf("incompatible %s projection %dx%d", p.Format, r, c)
+		return fmt.Errorf("incompatible %s %s projection %dx%d", p.role, p.weight.Format, r, col)
 	}
-	if err := check(&w.LMHead); err != nil {
-		return fmt.Errorf("qwen35: MTP pair head: %w", err)
+	h, m := c.HiddenSize, c.IntermediateSize
+	if err := check(projection{"head", &w.LMHead, c.VocabSize, h, QuantNVFP4}); err != nil {
+		return fmt.Errorf("qwen35: MTP pair: %w", err)
 	}
+	q, kv := c.NumAttentionHeads*c.HeadDim, c.NumKeyValueHeads*c.HeadDim
+	delta, value := c.LinearConvDim(), c.LinearValueDim()
 	for i := range w.Layers {
 		l := &w.Layers[i]
 		if l.MoE != nil {
 			return fmt.Errorf("qwen35: unsupported MTP pair routed layer %d", i)
 		}
-		attention := []*GPUWeight{&l.QProj, &l.KProj, &l.VProj, &l.OProj}
-		if l.IsLinear {
-			attention = []*GPUWeight{&l.InProjQKV, &l.InProjZ, &l.InProjA, &l.InProjB, &l.OutProj}
+		proj := []projection{
+			{"MLP gate", &l.GateProj, m, h, QuantNVFP4},
+			{"MLP up", &l.UpProj, m, h, QuantNVFP4},
+			{"MLP down", &l.DownProj, h, m, QuantNVFP4},
 		}
-		for _, p := range append(attention, &l.GateProj, &l.UpProj, &l.DownProj) {
+		if l.IsLinear {
+			proj = append(proj,
+				projection{"DeltaNet QKV", &l.InProjQKV, delta, h, QuantFP8Tensor},
+				projection{"DeltaNet Z", &l.InProjZ, value, h, QuantFP8Tensor},
+				projection{"DeltaNet A", &l.InProjA, c.LinearNumValueHeads, h, QuantBF16},
+				projection{"DeltaNet B", &l.InProjB, c.LinearNumValueHeads, h, QuantBF16},
+				projection{"DeltaNet out", &l.OutProj, h, value, QuantFP8Tensor},
+			)
+		} else {
+			proj = append(proj,
+				projection{"attention Q", &l.QProj, 2 * q, h, QuantFP8Tensor},
+				projection{"attention K", &l.KProj, kv, h, QuantFP8Tensor},
+				projection{"attention V", &l.VProj, kv, h, QuantFP8Tensor},
+				projection{"attention O", &l.OProj, h, q, QuantFP8Tensor},
+			)
+		}
+		for _, p := range proj {
 			if err := check(p); err != nil {
 				return fmt.Errorf("qwen35: MTP pair target layer %d: %w", i, err)
 			}

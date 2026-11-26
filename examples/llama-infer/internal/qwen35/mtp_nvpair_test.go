@@ -2,6 +2,7 @@ package qwen35
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +124,34 @@ func TestMTPModelOptB1Reference(t *testing.T) {
 	x1[16] = 4
 	if got := [2]float32{mtpModelOptB1Row(eight, 0, x0[:17]), mtpModelOptB1Row(eight, 0, x1[:17])}; got != [2]float32{6.375, -10.5} {
 		t.Errorf("tensor FP8 vector plus tail = %v, want [6.375 -10.5]", got)
+	}
+}
+
+func TestMTPPairModeAdmission(t *testing.T) {
+	fp8 := QuantConfig{Method: "fp8", WeightBlockSize: [2]int{128, 128}}
+	nvfp4 := QuantConfig{Method: "modelopt", Algo: "NVFP4"}
+	mixed := QuantConfig{Method: "modelopt", Algo: "MIXED_PRECISION"}
+	for _, tc := range []struct {
+		name, model string
+		quant       QuantConfig
+		mtp         bool
+		wantError   string
+	}{
+		{"dense FP8", "qwen3_5_text", fp8, true, ""},
+		{"dense NVFP4", "qwen3_5_text", nvfp4, true, ""},
+		{"dense mixed", "qwen3_5_text", mixed, true, ""},
+		{"routed still sequential", "qwen3_5_moe_text", nvfp4, true, "sequential MTP"},
+		{"pair needs draft", "qwen3_5_text", nvfp4, false, "requires MTP"},
+		{"unsupported precision", "qwen3_5_text", QuantConfig{}, true, "supported dense"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateMTPPairMode(&Config{ModelType: tc.model, Quant: tc.quant}, tc.mtp)
+			if tc.wantError == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("admission got %v, want %q", err, tc.wantError)
+			}
+		})
 	}
 }

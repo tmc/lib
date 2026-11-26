@@ -75,7 +75,7 @@ type EngineOptions struct {
 	// MTP enables the experimental one-slot dense native draft path.
 	MTP bool
 
-	// MTPPair lets dense block-FP8 MTP use the experimental paired target.
+	// MTPPair enables the experimental paired target for dense MTP.
 	MTPPair bool
 }
 
@@ -245,8 +245,10 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 			return nil, err
 		}
 	}
-	if opts.MTPPair && (!opts.MTP || cfg.IsMoE() || !blockFP8) {
-		return nil, fmt.Errorf("qwen35: MTP pair requires MTP and a dense block-FP8 checkpoint")
+	if opts.MTPPair {
+		if err := validateMTPPairMode(cfg, opts.MTP); err != nil {
+			return nil, err
+		}
 	}
 	if err := cuda.Init(); err != nil {
 		return nil, fmt.Errorf("qwen35: cuda init: %w", err)
@@ -301,6 +303,9 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	if opts.MTPPair {
 		source += mtpPairKernelSourceCUDA
+		if nvfp4 {
+			source += mtpNVPairKernelSourceCUDA
+		}
 	}
 	if opts.BatchInvariant {
 		source += InvariantKernelSourceCUDA
@@ -360,7 +365,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 
 	if opts.MTPPair {
-		if err := validateMTPPairWeights(weights); err != nil {
+		if err := validateMTPPairWeights(cfg, weights); err != nil {
 			e.Close()
 			return nil, err
 		}

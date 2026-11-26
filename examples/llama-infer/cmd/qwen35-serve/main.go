@@ -86,7 +86,7 @@ func main() {
 	prefillFP8RegisterRecurrenceCubin := flag.String("prefill-fp8-register-recurrence-cubin", "", "Path to the GB10 M277 DeltaNet recurrence cubin")
 	packedPair := flag.Bool("experimental-m7-pair", false, "Enable experimental dense 27B FP8 paired decode for seven active requests")
 	mtp := flag.Bool("mtp", false, "Enable experimental dense MTP-1 with one serving slot")
-	mtpPair := flag.Bool("mtp-pair", false, "Enable experimental two-token target verification for dense block-FP8 MTP")
+	mtpPair := flag.Bool("mtp-pair", false, "Enable experimental two-token verification for supported dense FP8 or NVFP4 MTP")
 	flag.Parse()
 	if *mtpPair && !*mtp {
 		fmt.Fprintln(os.Stderr, "qwen35-serve: -mtp-pair requires -mtp")

@@ -2,7 +2,7 @@ package qwen35
 
 // mtpNVPairKernelSourceCUDA extends KernelSourceCUDA and the dense pair
 // operators with the two additional formats in the ModelOpt target. It is
-// staged for qualification, outside the dense block-FP8 serving module.
+// compiled only for paired ModelOpt or its isolated native qualification.
 const mtpNVPairKernelSourceCUDA = `
 __device__ __forceinline__ void qwen35_mtp_pair_fp4_dot4(
     uint32_t nibs, float4 x0, float4 x1, float& a0, float& a1)
