@@ -204,7 +204,7 @@ func (k *Kernel) AuditArchitecture(target string) error {
 			if d.MinTarget == "" {
 				return fmt.Errorf("cudaptx: instruction %q (%s) has no audited target", inst.Opcode, d.Name)
 			}
-			if !architectureCompatible(target, d.MinTarget) {
+			if !instructionArchitectureCompatible(inst, target, d.MinTarget) {
 				return fmt.Errorf("cudaptx: kernel %q: instruction %q (%s) requires %s, target is %s", k.Name, inst.Opcode, d.Name, d.MinTarget, target)
 			}
 		}
@@ -212,11 +212,34 @@ func (k *Kernel) AuditArchitecture(target string) error {
 		if req == "" || req == "all" {
 			continue
 		}
-		if !architectureCompatible(target, req) {
+		if !instructionArchitectureCompatible(inst, target, req) {
 			return fmt.Errorf("cudaptx: kernel %q: instruction %q (%s) requires %s, target is %s", k.Name, inst.Opcode, inst.Mnemonic, req, target)
 		}
 	}
 	return nil
+}
+
+// These base tcgen05 forms have compiled sm_103a fixtures. Keep the
+// exception local to the instruction audit because an architecture-specific
+// a target does not imply general compatibility with other a targets.
+func instructionArchitectureCompatible(inst Instruction, target, req string) bool {
+	if architectureCompatible(target, req) {
+		return true
+	}
+	if target != "sm_103a" || req != "sm_100a" {
+		return false
+	}
+	opcode, ok := strings.CutPrefix(inst.Opcode, "tcgen05.")
+	if !ok {
+		return false
+	}
+	name, _, _ := strings.Cut(opcode, ".")
+	name, _, _ = strings.Cut(name, "::")
+	switch name {
+	case "alloc", "dealloc", "relinquish_alloc_permit", "cp", "commit", "fence", "ld", "st", "wait":
+		return true
+	}
+	return false
 }
 
 // architectureCompatible reports whether target meets or exceeds req architecture.
