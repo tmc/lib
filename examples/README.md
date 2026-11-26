@@ -63,3 +63,13 @@ The journal must end in a successful finalization record with zero losses.
 To finalize while serving continues, configure the injector with
 `CUDAPROF_FINALIZE_REQUEST` and create that request file after the acquisition
 has drained. A clean journal frame boundary alone does not establish closure.
+
+Pass `-tp-gpuvis-publish` to let serving collect and publish the acquisition.
+In the worker directory, provide `publisher.json` with `CubinSHA256`,
+base64-encoded `Source`, `PTX`, and `SASS`, a native sampling `Period`, and
+`ReasonIDs` from the target CUPTI reason inventory. Keep stock PC sampling,
+PM sampling and graph lifecycle callbacks disabled. The app makes one
+serialized sampling attempt around the first eligible rank-0 embedding
+launch under CUPTI 13.x. The authorized route publishes `acquisition.json`
+when the journal has finalized and the native launch, CUBIN and samples agree.
+A native refusal, unattributed samples or loss leaves the profile unavailable.

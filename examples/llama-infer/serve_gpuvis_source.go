@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -38,8 +39,11 @@ type serveTPGPUVisAcquisition struct {
 	Source, PTX, SASS []byte
 	Inventory         cuptix.ReasonInventory
 	Batch             cuptix.Batch
+	Batches           []cuptix.Batch
 	Phase             cuptix.PhaseManifest
 }
+
+var errTPJournalNotFinalized = errors.New("TP GPUVis journal has not finalized")
 
 type serveTPGPUVisSource struct {
 	dir      string
@@ -49,10 +53,12 @@ type serveTPGPUVisSource struct {
 	external uint64
 	identify func([]byte, int) (cuptix.CubinIdentity, error)
 
-	mu      sync.Mutex
-	launch  *serveTPGPUVisObservedLaunch
-	profile *serveTPGPUVisProfile
-	failure error
+	mu           sync.Mutex
+	launch       *serveTPGPUVisObservedLaunch
+	profile      *serveTPGPUVisProfile
+	failure      error
+	pending      *serveTPGPUVisPending
+	publishOwned bool
 }
 
 func newServeTPGPUVisSource(dir, session string, pid, external uint64, rank serveTPGPUVisRank) (*serveTPGPUVisSource, error) {
@@ -96,6 +102,7 @@ func (s *serveTPGPUVisSource) fail(err error) {
 	defer s.mu.Unlock()
 	if s.failure == nil {
 		s.failure = err
+		log.Printf("TP GPUVis profiling unavailable: %v", err)
 	}
 }
 
@@ -111,6 +118,12 @@ func (s *serveTPGPUVisSource) profiles(context.Context) ([]serveTPGPUVisProfile,
 func (s *serveTPGPUVisSource) load(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if s.publishOwned {
+		if s.pending != nil {
+			return s.publishPending(*s.pending)
+		}
+		return nil
 	}
 	b, err := readTPProfileFile(filepath.Join(s.dir, "acquisition.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -128,31 +141,17 @@ func (s *serveTPGPUVisSource) load(ctx context.Context) error {
 		in.StartNS != s.rank.StartNS || in.EndNS != s.rank.EndNS || in.Correlation == 0 || in.ModuleSequence == 0 {
 		return errors.New("incompatible TP GPUVis acquisition scope")
 	}
-	journal, err := cudaprof.ReadJournal(filepath.Join(s.dir, "capture.journal"), cudaprof.InjectLimits{
-		MaxRecords: 4096, MaxPayload: 16 << 10,
-	})
+	journal, err := s.readJournal()
 	if err != nil {
-		return err
-	}
-	if !journal.Complete || journal.Truncated || journal.Stats.Gaps != 0 || journal.Stats.Dropped != 0 {
-		return errors.New("incomplete or lossy TP GPUVis journal")
-	}
-	if err := requireTPGPUVisFinalization(journal.Records); err != nil {
 		return err
 	}
 	launch, module, err := s.launchInJournal(journal.Records, in)
 	if err != nil {
 		return err
 	}
-	if module.File == "" || !filepath.IsLocal(module.File) || filepath.Base(module.File) != module.File {
-		return errors.New("invalid TP GPUVis module filename")
-	}
-	cubin, err := readTPProfileFile(filepath.Join(s.dir, "modules", module.File))
+	cubin, err := s.readModule(module)
 	if err != nil {
 		return err
-	}
-	if len(cubin) != module.Size || fmt.Sprintf("%x", sha256.Sum256(cubin)) != module.SHA256 {
-		return errors.New("TP GPUVis retained module image mismatch")
 	}
 	p, err := s.buildProfile(in, launch.Identity, cubin)
 	if err != nil {
@@ -162,9 +161,36 @@ func (s *serveTPGPUVisSource) load(ctx context.Context) error {
 	return nil
 }
 
+func (s *serveTPGPUVisSource) readJournal() (cudaprof.Recovery, error) {
+	journal, err := cudaprof.ReadJournal(filepath.Join(s.dir, "capture.journal"), cudaprof.InjectLimits{
+		MaxRecords: 4096, MaxPayload: 16 << 10,
+	})
+	if err != nil {
+		return journal, err
+	}
+	if !journal.Complete || journal.Truncated || journal.Stats.Gaps != 0 || journal.Stats.Dropped != 0 {
+		return journal, errors.New("incomplete or lossy TP GPUVis journal")
+	}
+	return journal, requireTPGPUVisFinalization(journal.Records)
+}
+
+func (s *serveTPGPUVisSource) readModule(module serveTPGPUVisJournalModule) ([]byte, error) {
+	if module.File == "" || !filepath.IsLocal(module.File) || filepath.Base(module.File) != module.File {
+		return nil, errors.New("invalid TP GPUVis module filename")
+	}
+	cubin, err := readTPProfileFile(filepath.Join(s.dir, "modules", module.File))
+	if err != nil {
+		return nil, err
+	}
+	if len(cubin) != module.Size || fmt.Sprintf("%x", sha256.Sum256(cubin)) != module.SHA256 {
+		return nil, errors.New("TP GPUVis retained module image mismatch")
+	}
+	return cubin, nil
+}
+
 func requireTPGPUVisFinalization(records []cudaprof.InjectRecord) error {
 	if len(records) == 0 || records[len(records)-1].Kind != cudaprof.KindFinalized {
-		return errors.New("TP GPUVis journal has not finalized")
+		return errTPJournalNotFinalized
 	}
 	for _, r := range records[:len(records)-1] {
 		if r.Kind == cudaprof.KindFinalized {
@@ -196,11 +222,12 @@ func requireTPGPUVisFinalization(records []cudaprof.InjectRecord) error {
 }
 
 type serveTPGPUVisJournalModule struct {
-	ID     uint32 `json:"module_id"`
-	File   string `json:"module_file"`
-	Size   int    `json:"module_size"`
-	SHA256 string `json:"module_sha256"`
-	Stored bool   `json:"module_stored"`
+	Sequence, Stamp uint64 `json:"-"`
+	ID              uint32 `json:"module_id"`
+	File            string `json:"module_file"`
+	Size            int    `json:"module_size"`
+	SHA256          string `json:"module_sha256"`
+	Stored          bool   `json:"module_stored"`
 }
 
 func (s *serveTPGPUVisSource) launchInJournal(records []cudaprof.InjectRecord, in serveTPGPUVisAcquisition) (serveTPGPUVisObservedLaunch, serveTPGPUVisJournalModule, error) {
@@ -208,7 +235,7 @@ func (s *serveTPGPUVisSource) launchInJournal(records []cudaprof.InjectRecord, i
 	var module serveTPGPUVisJournalModule
 	var capability, link bool
 	var moduleCounts = make(map[uint32]int)
-	var moduleStamp uint64
+	modules := make(map[uint32]serveTPGPUVisJournalModule)
 	for _, r := range records {
 		if r.Identity != in.Identity || r.Kind == cudaprof.KindFailure {
 			return launch, module, errors.New("foreign or failed TP GPUVis journal generation")
@@ -260,14 +287,15 @@ func (s *serveTPGPUVisSource) launchInJournal(records []cudaprof.InjectRecord, i
 				return launch, module, err
 			}
 			moduleCounts[m.ID]++
-			if r.Sequence == in.ModuleSequence {
-				module, moduleStamp = m, r.Timestamp
-			}
+			m.Sequence, m.Stamp = r.Sequence, r.Timestamp
+			modules[m.ID] = m
 		}
 	}
 	a := launch.Activity
+	module = modules[a.ModuleID]
 	if !capability || !link || a.Correlation == 0 || !module.Stored ||
-		module.ID != a.ModuleID || moduleCounts[module.ID] != 1 || moduleStamp == 0 || moduleStamp > a.Start {
+		module.ID != a.ModuleID || moduleCounts[module.ID] != 1 || module.Stamp == 0 || module.Stamp > a.Start ||
+		(in.ModuleSequence != 0 && in.ModuleSequence != module.Sequence) {
 		return launch, module, errors.New("TP GPUVis launch lacks an exact clock, marker or loaded module")
 	}
 	a.ModuleSHA256 = module.SHA256
@@ -276,42 +304,43 @@ func (s *serveTPGPUVisSource) launchInJournal(records []cudaprof.InjectRecord, i
 		CaptureID: in.CaptureID, Device: in.Device, Rank: in.Rank, Ordinal: in.Ordinal,
 		CaptureStartNS: in.StartNS, CaptureEndNS: in.EndNS, LaunchStartNS: int64(a.Start), LaunchEndNS: int64(a.End), Clock: "host_monotonic_ns",
 		Process: a.Process, Context: a.Context, Stream: a.Stream, Correlation: a.Correlation, NativeStart: a.Start, NativeEnd: a.End,
-		Module: fmt.Sprintf("module-%d", module.ID), DriverModule: module.ID, Generation: in.ModuleSequence,
+		Module: fmt.Sprintf("module-%d", module.ID), DriverModule: module.ID, Generation: module.Sequence,
 		CubinSHA256: module.SHA256, Entry: a.Name,
 	}
 	return launch, module, nil
 }
 
 func (s *serveTPGPUVisSource) buildProfile(in serveTPGPUVisAcquisition, launch serveTPGPUVisLaunch, cubin []byte) (serveTPGPUVisProfile, error) {
-	b := in.Batch
-	if !b.Valid || b.CollectionMode != cupti.PcSamplingCollectionModeKernelSerialized || b.CUPTIVersion == 0 ||
-		b.CUPTIVersion != in.Inventory.CUPTIVersion || b.RangeID == 0 || len(b.PCs) == 0 || b.TotalSamples == 0 ||
-		b.RemainingPCs != 0 || b.DroppedSamples != 0 || b.HardwareBufferFull != 0 {
-		return serveTPGPUVisProfile{}, errors.New("TP GPUVis requires a complete serialized native PC batch")
+	batches := in.Batches
+	if len(batches) == 0 {
+		batches = []cuptix.Batch{in.Batch}
+	} else if in.Batch.Valid || len(in.Batch.PCs) != 0 || in.Batch.TotalSamples != 0 {
+		return serveTPGPUVisProfile{}, errors.New("TP GPUVis acquisition has two batch representations")
+	}
+	raw, allPCs, err := tpGPUVisSerializedBatches(batches, in.Inventory, in.Phase)
+	if err != nil {
+		return serveTPGPUVisProfile{}, err
 	}
 	phase := in.Phase
-	raw, err := b.AppendBinary(nil)
-	if err != nil || !phase.Complete || !phase.FinalDrain || !phase.PeriodVerified || phase.Batches != 1 ||
+	if !phase.Complete || !phase.FinalDrain || !phase.PeriodVerified || phase.Batches != len(batches) ||
 		phase.Cleanup != cuptix.CleanupReleased || phase.Coverage != cuptix.CoverageMeasured ||
 		phase.SessionFailed || phase.DrainLimited || phase.HardwareFull || phase.RemainingPCs != 0 ||
-		phase.LostSamples != 0 || phase.TotalSamples != b.TotalSamples || phase.NonUserSamples != b.NonUserSamples ||
-		phase.Named == 0 || phase.Unattributed != 0 || phase.Unreported != 0 ||
+		phase.LostSamples != 0 || phase.Named == 0 || phase.Unattributed != 0 || phase.Unreported != 0 ||
 		phase.NonUserSamples > phase.TotalSamples || phase.EligibleSamples != phase.TotalSamples-phase.NonUserSamples ||
-		phase.Named != phase.EligibleSamples ||
-		phase.RawSHA256 != sha256.Sum256(raw) {
+		phase.Named != phase.EligibleSamples || phase.RawSHA256 != sha256.Sum256(raw) {
 		return serveTPGPUVisProfile{}, errors.New("TP GPUVis native profile lacks a sealed loss-free phase")
 	}
 	cu, err := s.identify(cubin, tpProfileFileLimit)
 	if err != nil {
 		return serveTPGPUVisProfile{}, err
 	}
-	if cu.CRC == 0 || cu.CUPTIVersion != b.CUPTIVersion || fmt.Sprintf("%x", cu.SHA256) != launch.CubinSHA256 {
+	if cu.CRC == 0 || cu.CUPTIVersion != in.Inventory.CUPTIVersion || fmt.Sprintf("%x", cu.SHA256) != launch.CubinSHA256 {
 		return serveTPGPUVisProfile{}, errors.New("TP GPUVis native CUBIN identity mismatch")
 	}
 	var pcs []limiter.PCSample
-	for _, pc := range b.PCs {
+	for _, pc := range allPCs {
 		if pc.CRC != cu.CRC || pc.CorrelationID != launch.Correlation || pc.Name != launch.Entry ||
-			pc.FunctionIndex != b.PCs[0].FunctionIndex {
+			pc.FunctionIndex != allPCs[0].FunctionIndex {
 			return serveTPGPUVisProfile{}, errors.New("TP GPUVis PC row belongs to another launch or CUBIN")
 		}
 		counts := make(map[string]uint64, len(pc.Reasons))

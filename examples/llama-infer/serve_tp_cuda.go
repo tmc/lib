@@ -702,7 +702,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 					return k.Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(sr.embed, tokens, sr.x, int32(h))
 				}
 				if rank == 0 {
-					return tp.gpuvis.profileLaunch(launch)
+					return tp.gpuvis.profileLaunch(ctx, sr.stream, launch)
 				}
 				return launch()
 			}); err != nil {

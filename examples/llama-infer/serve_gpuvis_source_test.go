@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
@@ -22,11 +23,13 @@ import (
 
 func TestServeTPGPUVisSource(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		alter func(*serveTPGPUVisAcquisition, []cudaprof.InjectRecord)
-		fail  bool
+		name    string
+		alter   func(*serveTPGPUVisAcquisition, []cudaprof.InjectRecord)
+		fail    bool
+		publish bool
 	}{
 		{name: "exact"},
+		{name: "owner publishes sealed phase", publish: true},
 		{name: "aligned EOF without terminal", fail: true, alter: func(_ *serveTPGPUVisAcquisition, r []cudaprof.InjectRecord) {
 			r[4].Kind = cudaprof.KindActivity
 		}},
@@ -116,22 +119,54 @@ func TestServeTPGPUVisSource(t *testing.T) {
 			if test.alter != nil {
 				test.alter(&in, records)
 			}
-			var journal bytes.Buffer
-			for _, rec := range records {
-				if err := cudaprof.WriteRecord(&journal, rec, cudaprof.InjectLimits{}); err != nil {
+			writeJournal := func(records []cudaprof.InjectRecord) {
+				t.Helper()
+				var journal bytes.Buffer
+				for _, rec := range records {
+					if err := cudaprof.WriteRecord(&journal, rec, cudaprof.InjectLimits{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(owner, "capture.journal"), journal.Bytes(), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if err := os.Mkdir(filepath.Join(owner, "modules"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			for path, b := range map[string][]byte{
-				"capture.journal": journal.Bytes(), "modules/module.cubin": cubin, "acquisition.json": tpProfileJSON(t, in),
-			} {
-				if err := os.WriteFile(filepath.Join(owner, path), b, 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(owner, "modules", "module.cubin"), cubin, 0600); err != nil {
+				t.Fatal(err)
+			}
+			acquisition := filepath.Join(owner, "acquisition.json")
+			if test.publish {
+				s.publishOwned = true
+				code := serveTPGPUVisPublisherConfig{
+					CubinSHA256: m.SHA256, Source: in.Source, PTX: in.PTX, SASS: in.SASS, Period: 15, ReasonIDs: []uint32{1},
+				}
+				empty := in.Batch
+				empty.PCs, empty.TotalSamples, empty.RangeID = nil, 0, 0
+				report := cuptix.PhaseReport{
+					Info: cuptix.Info{Closed: true, Verified: true, Reads: 2, Inventory: in.Inventory,
+						Config: cuptix.PCSamplingConfig{Period: code.Period, ReasonIDs: code.ReasonIDs},
+						Effective: []cupti.PCSamplingConfigurationInfo{{AttributeType: cupti.PcSamplingConfigurationAttrTypeSamplingPeriod,
+							AttributeData: [3]uint64{uint64(code.Period)}}}},
+					Batches: []cuptix.Batch{in.Batch, empty}, TotalSamples: 3, PCRecords: 1, BatchesDrained: 2, FinalDrained: true,
+				}
+				now := time.Now()
+				if err := s.sealReportedPhase(code, cuptix.PhaseRequest{Period: code.Period, MaxBatches: 4}, report, now, now.Add(time.Second)); err != nil {
 					t.Fatal(err)
 				}
+				writeJournal(records[:len(records)-1])
+				if e, err := s.observe(t.Context(), read); err != nil || len(e.Launches) != 0 {
+					t.Fatalf("preterminal publisher = %+v, %v", e, err)
+				}
+				if _, err := os.Stat(acquisition); !os.IsNotExist(err) {
+					t.Fatalf("publisher exposed an unfinalized acquisition: %v", err)
+				}
+			} else if err := os.WriteFile(acquisition, tpProfileJSON(t, in), 0600); err != nil {
+				t.Fatal(err)
 			}
+			writeJournal(records)
 			e, err := s.observe(t.Context(), read)
 			if test.fail {
 				if err == nil || len(e.Launches) != 0 {
@@ -141,6 +176,19 @@ func TestServeTPGPUVisSource(t *testing.T) {
 			}
 			if err != nil || len(e.Launches) != 1 {
 				t.Fatalf("exact observed launch = %+v, %v", e, err)
+			}
+			if test.publish {
+				data, err := os.ReadFile(acquisition)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var saved serveTPGPUVisAcquisition
+				if err := json.Unmarshal(data, &saved); err != nil || len(saved.Batches) != 2 || saved.ModuleSequence != 2 || saved.Identity != id {
+					t.Fatalf("published acquisition: %+v, %v", saved, err)
+				}
+				if err := writeTPGPUVisAcquisition(owner, saved); err == nil {
+					t.Fatal("publisher overwrote an existing acquisition")
+				}
 			}
 			profiles, err := s.profiles(t.Context())
 			if err != nil {

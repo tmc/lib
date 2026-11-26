@@ -20,24 +20,26 @@ import (
 )
 
 type serveTPGPUVisRuntime struct {
-	stamps    [2]*serveTimestampBracket
-	arenas    [2]*cuda.Arena
-	devices   [2]*cuda.Device
-	recorders [2]*serveTPGPUVisRecorder
-	active    [2]bool
-	deadline  time.Time
-	profile   *serveTPGPUVisSource
+	stamps           [2]*serveTimestampBracket
+	arenas           [2]*cuda.Arena
+	devices          [2]*cuda.Device
+	recorders        [2]*serveTPGPUVisRecorder
+	active           [2]bool
+	deadline         time.Time
+	profile          *serveTPGPUVisSource
+	publisher        *serveTPGPUVisPublisherConfig
+	profileAttempted bool
 }
 
-func (b *serveBackend) mountTPGPUVis(token string, window time.Duration, profileDir string) (http.Handler, error) {
+func (b *serveBackend) mountTPGPUVis(token string, window time.Duration, profileDir string, publish bool) (http.Handler, error) {
 	tp := b.step.tp
 	if tp == nil {
 		return nil, errors.New("TP GPUVis requires CUDA tensor_parallel=2 serving")
 	}
-	return tp.mountGPUVis(token, window, profileDir)
+	return tp.mountGPUVis(token, window, profileDir, publish)
 }
 
-func (tp *serveTPStep) mountGPUVis(token string, window time.Duration, profileDir string) (_ http.Handler, err error) {
+func (tp *serveTPStep) mountGPUVis(token string, window time.Duration, profileDir string, publish bool) (_ http.Handler, err error) {
 	start, err := iket.MonotonicNanos()
 	if err != nil {
 		return nil, err
@@ -107,6 +109,13 @@ func (tp *serveTPStep) mountGPUVis(token string, window time.Duration, profileDi
 		r.profile, err = newServeTPGPUVisSource(profileDir, os.Getenv("CUDAPROF_SESSION"), uint64(os.Getpid()), binary.BigEndian.Uint64(key[:8]), ranks[0])
 		if err != nil {
 			return nil, err
+		}
+		if publish {
+			r.publisher, err = openTPGPUVisPublisher(profileDir)
+			if err != nil {
+				return nil, err
+			}
+			r.profile.publishOwned = true
 		}
 		baseRead := ranks[0].Read
 		ranks[0].Read = func(ctx context.Context) (serveTPGPUVisEvidence, error) {
@@ -197,10 +206,21 @@ func (r *serveTPGPUVisRuntime) close() error {
 	return errors.Join(errs...)
 }
 
-func (r *serveTPGPUVisRuntime) profileLaunch(launch func() error) error {
+func (r *serveTPGPUVisRuntime) profileLaunch(ctx context.Context, stream *cuda.Stream, launch func() error) error {
 	if r == nil || r.profile == nil || !r.active[0] {
 		return launch()
 	}
+	if r.publisher != nil {
+		if r.profileAttempted {
+			return launch()
+		}
+		r.profileAttempted = true
+		return r.captureProfile(ctx, stream, launch)
+	}
+	return r.markProfileLaunch(launch)
+}
+
+func (r *serveTPGPUVisRuntime) markProfileLaunch(launch func() error) error {
 	id := r.profile.external
 	if err := cupti.ActivityPushExternalCorrelationId(tpProfileExternalKind, id); err != nil {
 		r.profile.fail(err)
