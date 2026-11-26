@@ -29,6 +29,12 @@ import (
 var ErrIncompleteKernelReport = errors.New("cudaprof: incomplete kernel report")
 
 const kernelUsage = `usage: cudaprof kernel [-json] [-diff <base.json> | -hierarchy] <input.json>
+       cudaprof kernel trial -kernel NAME -arch ARCH -module-sha256 DIGEST DIAGNOSTIC_CAPTURE
+
+Use kernel trial to produce a JSON limiter report from a separate, isolated
+capture with exactly one eager single-pass range-counter sample. Its device
+interval is diagnostic evidence and cannot serve as clean campaign timing.
+PC sampling is excluded because this capture folds samples over the run.
 
 Render a 6-section Nsight Compute-depth report for a single CUDA kernel
 (Speed of Light, Memory Workload Analysis, Occupancy, Warp State & Stall
@@ -155,7 +161,8 @@ type KernelProfileReport struct {
 
 	// Limiter is the limiter verdict on the same counters and samples:
 	// what bounds the kernel and the changes that could move it.
-	Limiter *limiter.Verdict `json:"limiter,omitempty"`
+	Limiter       *limiter.Verdict      `json:"limiter,omitempty"`
+	TrialEvidence *trialLimiterEvidence `json:"trial_evidence,omitempty"`
 
 	Unavailable []string `json:"unavailable,omitempty"`
 }
@@ -1924,6 +1931,10 @@ func runKernelCLI(args []string, stdout io.Writer) error {
 	if len(args) == 0 || (len(args) == 1 && isHelpFlag(args[0])) {
 		_, err := io.WriteString(stdout, kernelUsage)
 		return err
+	}
+
+	if args[0] == "trial" {
+		return runTrialLimiter(args[1:], stdout)
 	}
 
 	fs := flag.NewFlagSet("cudaprof kernel", flag.ContinueOnError)
