@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
+	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
 )
 
 const (
@@ -146,4 +147,48 @@ func TestGeneratedNativePositiveReplay(t *testing.T) {
 		}
 	}
 	t.Fatal("positive control tape does not change its guarded output")
+}
+
+// checkGeneratedArmedRanges compares the instrumentation's device snapshot
+// with the actual allowlist for this launch. Access counts alone are also
+// reported in unarmed mode.
+func checkGeneratedArmedRanges(snap sanpatch.Tracker, allowed []sanpatch.Range) error {
+	var want sanpatch.Tracker
+	if len(allowed) == 0 {
+		return fmt.Errorf("sanpatch differential launch would be unarmed")
+	}
+	if err := want.SetRanges(allowed...); err != nil {
+		return err
+	}
+	if snap.RangeCount != want.RangeCount || snap.Ranges != want.Ranges {
+		return fmt.Errorf("sanpatch allowlist mismatch: device count %d, expected %d; device ranges %v, expected %v",
+			snap.RangeCount, want.RangeCount, snap.Ranges, allowed)
+	}
+	return nil
+}
+
+func TestGeneratedNativeArmedRanges(t *testing.T) {
+	a := sanpatch.Range{Lo: 16, Hi: 24}
+	b := sanpatch.Range{Lo: 32, Hi: 40}
+	for _, tt := range []struct {
+		name              string
+		observed, allowed []sanpatch.Range
+		ok                bool
+	}{
+		{"clean", []sanpatch.Range{a, b}, []sanpatch.Range{a, b}, true},
+		{"positive", []sanpatch.Range{a}, []sanpatch.Range{a}, true},
+		{"unarmed", nil, []sanpatch.Range{a, b}, false},
+		{"stale positive allowlist", []sanpatch.Range{a}, []sanpatch.Range{a, b}, false},
+		{"wrong range", []sanpatch.Range{b}, []sanpatch.Range{a}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			snap := sanpatch.Tracker{Accesses: 3}
+			if err := snap.SetRanges(tt.observed...); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkGeneratedArmedRanges(snap, tt.allowed); (err == nil) != tt.ok {
+				t.Fatalf("allowlist validation = %v, want accepted %t", err, tt.ok)
+			}
+		})
+	}
 }

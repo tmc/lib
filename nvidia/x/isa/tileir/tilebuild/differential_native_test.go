@@ -57,6 +57,7 @@ type generatedNativeReceipt struct {
 	Observed       map[string][]uint32     `json:"observed,omitempty"`
 	ModulesPatched int                     `json:"modules_patched"`
 	PatchErrors    int                     `json:"patch_errors"`
+	ArmedRanges    uint32                  `json:"armed_ranges"`
 	Accesses       uint64                  `json:"accesses"`
 	Violations     uint64                  `json:"violations"`
 	Control        *generatedNativeControl `json:"positive_control,omitempty"`
@@ -130,11 +131,12 @@ func TestGeneratedNativeDifferential(t *testing.T) {
 		if err := json.Unmarshal(body, &r); err != nil {
 			t.Fatal(err)
 		}
-		if r.Status != "passed" || r.Tape != hexTape || r.Target != target || r.Lease != lease.String() ||
-			(r.Control != nil) != run.positive {
+		if r.Status != "passed" || r.Tape != hexTape || r.Target != target || r.Lease != lease.String() || r.ArmedRanges == 0 ||
+			r.Accesses == 0 || r.Violations != 0 || (r.Control != nil) != run.positive {
 			t.Fatalf("%s tape %s: unexpected receipt %s", run.name, hexTape, body)
 		}
-		if r.Control != nil && (r.Control.Accesses == 0 || r.Control.ArmedRanges == 0 || r.Control.Violations == 0 || !r.Control.Unchanged ||
+		if r.Control != nil && (r.Control.Accesses == 0 || r.Control.ArmedRanges == 0 || r.Control.ArmedRanges+1 != r.ArmedRanges ||
+			r.Control.Violations == 0 || !r.Control.Unchanged ||
 			r.Control.First.Size == 0 || !r.Control.Guard.Contains(r.Control.First.Addr, r.Control.First.Size)) {
 			t.Fatalf("%s: invalid sanpatch detection receipt %s", run.name, body)
 		}
@@ -334,7 +336,11 @@ func launchGenerated(oracle *sanpatch.Oracle, image []byte, name string, cfg cud
 		if err := fn.LaunchKernelEx(&driver.LaunchConfig{GridDim: driver.Dims(cfg.Grid.X, cfg.Grid.Y, cfg.Grid.Z), BlockDim: cfg.Block, HStream: stream}, args); err != nil {
 			return sanpatch.Tracker{}, err
 		}
-		return oracle.Snapshot(rawCtx, stream)
+		snap, err := oracle.Snapshot(rawCtx, stream)
+		if err != nil {
+			return snap, err
+		}
+		return snap, checkGeneratedArmedRanges(snap, allowed)
 	}
 	if positive {
 		i, err := generatedControlOutput(replay)
@@ -355,9 +361,6 @@ func launchGenerated(oracle *sanpatch.Oracle, image []byte, name string, cfg cud
 			return fmt.Errorf("sanpatch positive control: %w", err)
 		}
 		c.Accesses, c.Violations, c.ArmedRanges = snap.Accesses, snap.Violations, snap.RangeCount
-		if snap.RangeCount != uint32(len(allowed)) || !slices.Equal(snap.Ranges[:len(allowed)], allowed) {
-			return fmt.Errorf("sanpatch positive control: observed allowlist differs from the armed ranges")
-		}
 		c.First, _ = snap.Violation()
 		if err := sanpatch.CheckLiveness(oracle.Stats()); err != nil {
 			return err
@@ -385,6 +388,7 @@ func launchGenerated(oracle *sanpatch.Oracle, image []byte, name string, cfg cud
 	}
 
 	stats := oracle.Stats()
+	r.ArmedRanges = snap.RangeCount
 	r.ModulesPatched, r.PatchErrors, r.Accesses, r.Violations = stats.ModulesPatched, stats.PatchErrors, snap.Accesses, snap.Violations
 	if err := sanpatch.CheckLiveness(stats); err != nil {
 		return err
