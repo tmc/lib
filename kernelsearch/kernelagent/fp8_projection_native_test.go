@@ -99,11 +99,31 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 	if r, err := binding.Bind(stream, badExtent); err == nil || r != nil {
 		t.Fatal("registered FP8 owner bound mismatched input width")
 	}
+	other, err := cuda.NewDevice(0)
+	checkNativeGraphErr(t, err)
+	t.Cleanup(func() { checkNativeGraphErr(t, other.Close()) })
+	ox := allocGraphProjection[float32](t, other, width)
+	ow := allocGraphProjection[byte](t, other, len(fp8))
+	otherScales := allocGraphProjection[float32](t, other, vocab)
+	oy := allocGraphProjection[float32](t, other, vocab)
+	for _, buffers := range []FP8GEMVBuffers{
+		{Input: ox, Weights: w, Scales: s, Output: y},
+		{Input: x, Weights: ow, Scales: s, Output: y},
+		{Input: x, Weights: w, Scales: otherScales, Output: y},
+		{Input: x, Weights: w, Scales: s, Output: oy},
+	} {
+		if r, err := binding.Bind(stream, buffers); err == nil || r != nil {
+			t.Fatal("registered FP8 owner bound another device's buffer")
+		}
+	}
 	resident, err := binding.Bind(stream, FP8GEMVBuffers{Input: x, Weights: w, Scales: s, Output: y})
 	if resident != nil {
 		t.Cleanup(func() { checkNativeGraphErr(t, resident.Close()) })
 	}
 	checkNativeGraphErr(t, err)
+	if err := x.Close(); !errors.Is(err, cuda.ErrInUse) {
+		t.Fatalf("bound graph did not retain input allocation: %v", err)
+	}
 	if err := binding.Close(); err == nil {
 		t.Fatal("module owner closed with a resident graph")
 	}

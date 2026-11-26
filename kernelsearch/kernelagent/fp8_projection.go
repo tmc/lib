@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
@@ -40,6 +41,7 @@ type ScaledFP8GEMV struct {
 	variants      [2]FP8GEMVVariant
 	modules       [2]*cuda.Module
 	bound         *FP8GEMVGraph
+	dormant       atomic.Int64
 }
 
 // PrepareScaledFP8GEMV compiles the registered ScaledFP8GEMV and one
@@ -155,8 +157,9 @@ func (g *ScaledFP8GEMV) Variants() (FP8GEMVVariant, FP8GEMVVariant) {
 }
 
 // FP8GEMVBuffers holds the exact prepared input vector, row-major FP8
-// matrix, row scales and output vector. The caller must keep them alive for
-// all launches and must not change input data until its launch completes.
+// matrix, row scales and output vector. Bind retains their allocations until
+// graph closure. LaunchDormant retains them until stream completion. The
+// caller must not change input data until its launch completes.
 type FP8GEMVBuffers struct {
 	Input          cuda.Slice[float32]
 	Weights        cuda.Slice[byte]
@@ -188,6 +191,32 @@ func (g *ScaledFP8GEMV) args(b FP8GEMVBuffers) ([]any, error) {
 	return []any{b.Input, b.Weights, b.Scales, b.Output, int32(g.columns), int32(g.rows)}, nil
 }
 
+func (g *ScaledFP8GEMV) borrowArgs(b FP8GEMVBuffers) ([]any, func(), error) {
+	args, err := g.args(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	if g.device == nil || b.Input.Device() != g.device || b.Weights.Device() != g.device ||
+		b.Scales.Device() != g.device || b.Output.Device() != g.device {
+		return nil, nil, fmt.Errorf("kernelagent: FP8 projection buffer belongs to a different CUDA device")
+	}
+	var releases []func()
+	release := func() {
+		for _, done := range releases {
+			done()
+		}
+	}
+	for _, borrow := range [...]func(*cuda.Device) (func(), error){b.Input.Borrow, b.Weights.Borrow, b.Scales.Borrow, b.Output.Borrow} {
+		done, err := borrow(g.device)
+		if err != nil {
+			release()
+			return nil, nil, err
+		}
+		releases = append(releases, done)
+	}
+	return args, release, nil
+}
+
 func (g *ScaledFP8GEMV) launcher(v FP8GEMVVariant, stream *cuda.Stream) *cuda.Launcher {
 	return cuda.RawKernel(v.Function).Grid(g.rows, 1, 1).Block(g.block, 1, 1).On(stream)
 }
@@ -208,28 +237,37 @@ func (g *ScaledFP8GEMV) LaunchDormant(v FP8GEMVVariant, stream *cuda.Stream, b F
 	if stream == nil || stream.Device() != g.device || !g.owns(v) {
 		return fmt.Errorf("kernelagent: unowned FP8 projection variant or stream")
 	}
-	args, err := g.args(b)
-	if err != nil {
-		return err
-	}
 	if !nativeLease() {
 		return timing.ErrHardwareLockRequired
 	}
-	return g.launcher(v, stream).Launch(args...)
+	args, release, err := g.borrowArgs(b)
+	if err != nil {
+		return err
+	}
+	// A native error may report an earlier asynchronous launch failure.
+	// Let the stream release these borrows only after confirmed completion.
+	g.dormant.Add(1)
+	err = g.launcher(v, stream).Launch(args...)
+	stream.AddCleanup(func() {
+		release()
+		g.dormant.Add(-1)
+	})
+	return err
 }
 
 // FP8GEMVGraph is the one resident executable built by a prepared owner.
 // Launch and Tune serialize enqueues, and Tune drains earlier launches before
 // mutating the node. The zero value is unusable. Do not copy a binding.
 type FP8GEMVGraph struct {
-	mu          sync.Mutex
-	owner       *ScaledFP8GEMV
-	stream      *cuda.Stream
-	graph       *graph.Graph
-	node        *graph.Node
-	exec        *graph.Exec
-	current     FP8GEMVVariant
-	quarantined bool
+	mu             sync.Mutex
+	owner          *ScaledFP8GEMV
+	stream         *cuda.Stream
+	graph          *graph.Graph
+	node           *graph.Node
+	exec           *graph.Exec
+	current        FP8GEMVVariant
+	quarantined    bool
+	releaseBuffers func()
 }
 
 // Bind creates the owner's exact incumbent node and executable. Caller-supplied
@@ -245,16 +283,16 @@ func (g *ScaledFP8GEMV) Bind(stream *cuda.Stream, b FP8GEMVBuffers) (*FP8GEMVGra
 		g.mu.Unlock()
 		return nil, fmt.Errorf("kernelagent: invalid FP8 projection graph binding")
 	}
-	args, err := g.args(b)
-	if err != nil {
-		g.mu.Unlock()
-		return nil, err
-	}
 	if !nativeLease() {
 		g.mu.Unlock()
 		return nil, timing.ErrHardwareLockRequired
 	}
-	r := &FP8GEMVGraph{owner: g, stream: stream, current: g.variants[0]}
+	args, release, err := g.borrowArgs(b)
+	if err != nil {
+		g.mu.Unlock()
+		return nil, err
+	}
+	r := &FP8GEMVGraph{owner: g, stream: stream, current: g.variants[0], releaseBuffers: release}
 	g.bound = r
 	g.mu.Unlock()
 	r.graph, err = graph.New(g.device)
@@ -324,6 +362,9 @@ func (r *FP8GEMVGraph) Tune(ctx context.Context, trial GraphTrial, verify func(c
 		if module != r.current.Module {
 			return nil, fmt.Errorf("kernelagent: FP8 projection incumbent changed")
 		}
+		if !nativeLease() {
+			return nil, timing.ErrHardwareLockRequired
+		}
 		if err := r.stream.Synchronize(ctx); err != nil {
 			return nil, err
 		}
@@ -353,7 +394,9 @@ func (r *FP8GEMVGraph) Tune(ctx context.Context, trial GraphTrial, verify func(c
 			scope.Lock()
 			active = false
 			scope.Unlock()
-			if drainErr := r.stream.Synchronize(context.Background()); drainErr != nil {
+			if drainErr := drainFP8GEMVCanary(nativeLease, func() error {
+				return r.stream.Synchronize(context.Background())
+			}); drainErr != nil {
 				// Completion of the canary's last launch is unproven.
 				trial.Quarantine(drainErr)
 				result, err = nil, errors.Join(err, drainErr)
@@ -377,7 +420,15 @@ func (r *FP8GEMVGraph) Tune(ctx context.Context, trial GraphTrial, verify func(c
 	return out, err
 }
 
+func drainFP8GEMVCanary(lease func() bool, drain func() error) error {
+	if !lease() {
+		return timing.ErrHardwareLockRequired
+	}
+	return drain()
+}
+
 // Close drains and closes the owner-created graph before releasing its binding.
+// After a lease loss it leaves binding ownership intact for a guarded retry.
 func (r *FP8GEMVGraph) Close() error {
 	if r == nil {
 		return nil
@@ -386,6 +437,9 @@ func (r *FP8GEMVGraph) Close() error {
 	defer r.mu.Unlock()
 	if !r.registered() {
 		return nil
+	}
+	if (r.exec != nil || r.graph != nil) && !nativeLease() {
+		return timing.ErrHardwareLockRequired
 	}
 	if r.exec != nil {
 		if err := r.stream.Synchronize(context.Background()); err != nil {
@@ -401,6 +455,10 @@ func (r *FP8GEMVGraph) Close() error {
 			return err
 		}
 		r.graph = nil
+	}
+	if r.releaseBuffers != nil {
+		r.releaseBuffers()
+		r.releaseBuffers = nil
 	}
 	r.owner.mu.Lock()
 	r.owner.bound = nil
@@ -433,8 +491,8 @@ func bindFP8GEMVCanary(record *logprob.Record, incumbent, candidate FP8GEMVVaria
 	return &bound, nil
 }
 
-// Close releases both variant modules. It refuses while the bound graph
-// remains open. The caller must also drain any dormant launches first.
+// Close releases both variant modules after the bound graph is closed and
+// every dormant launch is drained.
 func (g *ScaledFP8GEMV) Close() error {
 	if g == nil {
 		return nil
@@ -443,6 +501,12 @@ func (g *ScaledFP8GEMV) Close() error {
 	defer g.mu.Unlock()
 	if g.bound != nil {
 		return fmt.Errorf("kernelagent: FP8 graph remains bound")
+	}
+	if g.dormant.Load() != 0 {
+		return fmt.Errorf("kernelagent: FP8 dormant launches remain pending")
+	}
+	if (g.modules[0] != nil || g.modules[1] != nil) && !nativeLease() {
+		return timing.ErrHardwareLockRequired
 	}
 	var err error
 	for i, module := range g.modules {

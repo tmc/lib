@@ -2,12 +2,14 @@ package kernelagent
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 	"github.com/tmc/lib/nvidia/x/nn/ref"
 )
@@ -100,5 +102,16 @@ func TestScaledFP8GEMVGraphOwnership(t *testing.T) {
 	}
 	if err := owner.Close(); err == nil {
 		t.Fatal("owner closed while its graph was bound")
+	}
+}
+
+func TestScaledFP8GEMVCanaryDrainNeedsLease(t *testing.T) {
+	drained := false
+	drain := func() error { drained = true; return nil }
+	if err := drainFP8GEMVCanary(func() bool { return false }, drain); !errors.Is(err, timing.ErrHardwareLockRequired) || drained {
+		t.Fatalf("lease loss drained the stream: %v", err)
+	}
+	if err := drainFP8GEMVCanary(func() bool { return true }, drain); err != nil || !drained {
+		t.Fatalf("lease did not permit drain: %v", err)
 	}
 }
