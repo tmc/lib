@@ -340,6 +340,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		requestScheduler: newRequestSlotScheduler(1),
 		prefixState:      newServePrefixCacheState(servePrefixPoolBlocks, 0),
 	}
+	s.cfg.tpGPUVisToken = ""
 	// Slot sizing measures the devices the serve step will use, and which
 	// those are depends on the settings, so measure with provisional ones.
 	var release func()
@@ -383,6 +384,10 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	if s.settings != nil && slotErr == nil {
 		s.settings.SetTransition(hostSettingsTransitionForCapacity(slots))
 	}
+	if cfg.tpGPUVisWindow != 0 && s.continuousInitErr == nil &&
+		(engine == nil || s.settings.Snapshot().Model.TensorParallel != 2 || servePDEnabled(s.settings.Snapshot())) {
+		s.continuousInitErr = errors.New("TP GPUVis requires the CUDA tensor_parallel=2 backend")
+	}
 	schedulerConfig := continuousbatch.Config{Settings: s.settings, MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, ObserveAdmission: serveSchedulerAdmission, TokenBuffer: 1024, PrefillWorkers: 4}
 	if engine != nil && s.continuousInitErr == nil && servePDEnabled(s.settings.Snapshot()) {
 		router, backend, err := newServePDRouterFor(engine, cfg, slots, s.settings, schedulerConfig)
@@ -407,10 +412,28 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 					return s
 				}
 			}
+			if cfg.tpGPUVisWindow != 0 {
+				tp, ok := backend.(interface {
+					mountTPGPUVis(string, time.Duration) (http.Handler, error)
+				})
+				if ok {
+					s.cfg.gpuvisHandler, s.continuousInitErr = tp.mountTPGPUVis(cfg.tpGPUVisToken, cfg.tpGPUVisWindow)
+				} else {
+					s.continuousInitErr = errors.New("serving backend does not support TP GPUVis")
+				}
+				if s.continuousInitErr != nil {
+					backend.Close()
+					s.routes()
+					return s
+				}
+			}
 			startupMark("serve_settings")
 			scheduler, err := newServingScheduler(backend, schedulerConfig)
 			if err != nil {
 				s.continuousInitErr = fmt.Errorf("initialize continuous serving scheduler: %w", err)
+				if cfg.tpGPUVisWindow != 0 {
+					s.cfg.gpuvisHandler = nil
+				}
 				if backend != nil {
 					backend.Close()
 				}
@@ -524,7 +547,7 @@ func (s *TelemetryServer) Close() error {
 // closes srv so its scheduler and serving backend release device state.
 func serveTelemetry(ctx context.Context, addr string, srv *TelemetryServer) error {
 	if err := srv.continuousInitErr; err != nil {
-		if !errors.Is(err, errServingBackendUnavailable) {
+		if srv.cfg.tpGPUVisWindow != 0 || !errors.Is(err, errServingBackendUnavailable) {
 			return errors.Join(err, srv.Close())
 		}
 		fmt.Fprintf(os.Stderr, "continuous serving unavailable; using serial serving: %v\n", err)

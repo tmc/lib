@@ -360,6 +360,7 @@ type serveTPStep struct {
 	downNoAccumP [2]map[int]*servePlan
 	syncEvents   [2]driver.Event
 	shardedCfg   ModelConfig
+	gpuvis       *serveTPGPUVisRuntime
 }
 
 func newServeTPStepWithSettingsIKET(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (*serveStep, error) {
@@ -662,6 +663,9 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 
 	var gpuMs float64
 	err = tp.group.Do(func() error {
+		if tp.gpuvis != nil {
+			tp.gpuvis.begin(tp)
+		}
 		if r0.stepLog != nil && r0.evStart != nil {
 			if err := r0.dev.WithContext(func() error {
 				return r0.evStart.Record(r0.stream)
@@ -816,6 +820,9 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 			}
 		}
 
+		if tp.gpuvis != nil {
+			tp.gpuvis.end(tp)
+		}
 		for _, sr := range tp.ranks {
 			if err := sr.stream.Synchronize(context.Background()); err != nil {
 				return err
@@ -837,6 +844,9 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 		}
 		return nil
 	})
+	if tp.gpuvis != nil {
+		tp.gpuvis.finish(tp, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("serve tp=2 step: %w", err)
 	}
@@ -866,6 +876,23 @@ func (tp *serveTPStep) closePeer() error {
 		return nil
 	}
 	var errs []error
+	if tp.gpuvis != nil {
+		if tp.group != nil {
+			tp.group.SetObserver(nil)
+		}
+		if err := tp.gpuvis.close(); err != nil {
+			errs = append(errs, err)
+		} else {
+			tp.gpuvis = nil
+		}
+	}
+	if tp.group == nil {
+		if tp.ownedDev1 != nil {
+			errs = append(errs, tp.ownedDev1.Close())
+			tp.ownedDev1 = nil
+		}
+		return errors.Join(errs...)
+	}
 	for r := range 2 {
 		devR := tp.group.Device(r)
 		for _, p := range tp.oNoAccumP[r] {

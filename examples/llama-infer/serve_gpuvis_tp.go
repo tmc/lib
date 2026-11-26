@@ -120,6 +120,13 @@ func newServeTPGPUVis(token string, group interface{ SetObserver(func(ncclx.Subm
 				invalidTopology[s.Rank].Store(true)
 				return
 			}
+			rank := ranks[s.Rank]
+			start := hostAnchor.Add(time.Duration(rank.StartNS - hostNS))
+			end := hostAnchor.Add(time.Duration(rank.EndNS - hostNS))
+			if s.Start != s.Start.Round(0) && s.End != s.End.Round(0) && !s.End.Before(s.Start) &&
+				(s.Start.Before(start) || s.End.After(end)) {
+				return
+			}
 			observers[s.Rank].observe(s)
 		}
 	})

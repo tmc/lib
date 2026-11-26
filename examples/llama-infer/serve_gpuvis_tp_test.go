@@ -87,6 +87,10 @@ func TestServeTPGPUVis(t *testing.T) {
 
 	now := time.Now()
 	sub := ncclx.Submission{Rank: 0, Device: 7, Start: now, End: now.Add(time.Microsecond)}
+	outside := sub
+	outside.Start = outside.Start.Add(2 * time.Minute)
+	outside.End = outside.End.Add(2 * time.Minute)
+	group.observe(outside)
 	group.observe(sub)
 	group.observe(sub)
 	sub.Rank = 1
@@ -139,5 +143,18 @@ func TestServeTPGPUVis(t *testing.T) {
 	evidence[1].CaptureID = evidence[0].CaptureID
 	if w := request("GET", "1", "Bearer secret"); w.Code != 503 {
 		t.Fatalf("foreign capture evidence returned %d", w.Code)
+	}
+}
+
+func TestServeTPGPUVisRequiresTPBackend(t *testing.T) {
+	app := NewTelemetryServer(nil, Config{tpGPUVisWindow: time.Second, tpGPUVisToken: "token"})
+	t.Cleanup(func() { _ = app.Close() })
+	if app.continuousInitErr == nil {
+		t.Fatal("accepted TP capture without a CUDA TP backend")
+	}
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, httptest.NewRequest("GET", serveGPUVisPath+"?rank=0", nil))
+	if w.Code != 404 {
+		t.Fatalf("unavailable TP capture route returned %d", w.Code)
 	}
 }

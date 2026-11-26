@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
@@ -49,8 +50,10 @@ type Config struct {
 	MMapWeights bool
 	Prompt      string
 	// HTTPAddr sets the optional address for the live telemetry HTTP server.
-	HTTPAddr      string
-	gpuvisHandler http.Handler
+	HTTPAddr       string
+	gpuvisHandler  http.Handler
+	tpGPUVisWindow time.Duration
+	tpGPUVisToken  string
 	// PeerAddr sets an optional peer node to join into the P2P inference mesh.
 	PeerAddr string
 	// NodeKeyPath stores the persistent Iroh node key. An empty path uses an
@@ -337,6 +340,7 @@ func main() {
 	genTokens := flag.Int("gen-tokens", 10, "tokens to generate in one-shot CLI mode; when explicitly passed, also sets HTTP serving serve.default_max_tokens (HTTP default is 64 when omitted)")
 	maxSeqLenFlag := flag.Int("max-seq-len", 2048, "maximum sequence length / KV cache context limit, up to the model's max_position_embeddings (0 uses all of it)")
 	fuseEGraph := flag.Bool("fuse-egraph", false, "enable E-Graph equality saturation (f16 uses discrete kernels)")
+	tpGPUVis := flag.Duration("tp-gpuvis-window", 0, "Capture calibrated CUDA TP=2 GPUVis steps for this duration (requires LLAMA_GPUVIS_TOKEN)")
 	gpuvisBundle := flag.String("gpuvis-retained-bundle", "", "Mount /debug/gpuvis from a calibrated IKET bundle with gpuvis_capture.json (requires LLAMA_GPUVIS_TOKEN)")
 	httpAddr := flag.String("http", "", "HTTP address to serve live telemetry dashboard (e.g. :8080)")
 	peerAddr := flag.String("peer", "", "peer HTTP address to join into P2P inference mesh (e.g. gpu-host:8080)")
@@ -573,6 +577,16 @@ func main() {
 	if *serve && cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"
 	}
+	if *tpGPUVis != 0 {
+		if *tpGPUVis < 0 || *gpuvisBundle != "" || !cfg.ServeMode || runtime.GOOS != "linux" {
+			log.Fatal("llama-infer: -tp-gpuvis-window requires Linux serving, a positive duration and no retained bundle")
+		}
+		cfg.tpGPUVisWindow = *tpGPUVis
+		cfg.tpGPUVisToken = os.Getenv("LLAMA_GPUVIS_TOKEN")
+		if cfg.tpGPUVisToken == "" {
+			log.Fatal("llama-infer: -tp-gpuvis-window requires LLAMA_GPUVIS_TOKEN")
+		}
+	}
 	if *gpuvisBundle != "" {
 		if cfg.HTTPAddr == "" {
 			log.Fatal("llama-infer: -gpuvis-retained-bundle requires HTTP serving")
@@ -588,8 +602,12 @@ func main() {
 	if cfg.ServeMode || cfg.HTTPAddr != "" {
 		// Check the settings before loading weights. The server builds
 		// its own once free device memory is known.
-		if _, err := newRuntimeSettings(cfg); err != nil {
+		settings, err := newRuntimeSettings(cfg)
+		if err != nil {
 			log.Fatalf("serving settings: %v", err)
+		}
+		if cfg.tpGPUVisWindow != 0 && settings.Snapshot().Model.TensorParallel != 2 {
+			log.Fatal("llama-infer: -tp-gpuvis-window requires tensor_parallel=2")
 		}
 	}
 

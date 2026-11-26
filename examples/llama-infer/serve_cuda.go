@@ -1213,8 +1213,10 @@ func (s *serveStep) close() error {
 	}
 	if s.tp != nil {
 		tp := s.tp
-		s.tp = nil
 		err = errors.Join(err, tp.closePeer())
+		if tp.gpuvis == nil {
+			s.tp = nil
+		}
 	}
 	if s.reqTrace != nil {
 		err = errors.Join(err, s.reqTrace.close())

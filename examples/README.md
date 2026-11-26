@@ -39,3 +39,12 @@ The capture manifest has this shape:
 
 Use a bundle from a trusted capture producer. The route reads the retained
 archive at startup and exports that capture's GPU timeline.
+
+On Linux CUDA serving with tensor parallelism set to two, pass
+`-tp-gpuvis-window 30s` to record a finite live capture. Use the same bearer
+token and select `GET /debug/gpuvis?rank=0` or `?rank=1`. Each rank reports
+its CUDA device UUID, calibrated TP step spans, and host launch intervals
+observed by the rank group. The route retains the capture after the window
+ends. The ring keeps the newest 1,024 complete step pairs per rank and
+reports overwritten records. The NCCL observer retains up to 8,192 host
+launch intervals per rank and reports later in-window submissions as dropped.
