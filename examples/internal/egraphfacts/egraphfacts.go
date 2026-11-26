@@ -1,7 +1,8 @@
 // Package egraphfacts builds the [modelfacts.Model] record that the egraph
-// frontend lowers from a Hugging Face config.json, through modelir.
+// frontend lowers from a Hugging Face config.json.
 //
-// [FromConfig] parses the config with [config.Parse], resolves it with
+// For the modelir-based mappings, [FromConfig] parses the config with
+// [config.Parse], resolves it with
 // [modelir.Resolve], and copies the resolved architecture into the record.
 // It fails closed: a config is refused unless every key in it is either
 // carried by modelir's resolved view or known not to change a decoder
@@ -20,6 +21,10 @@
 // the fields, but nothing fills them. FromConfig reads rope_scaling from
 // the raw config instead, accepting the linear and llama3 types with
 // exactly their keys, and refuses any other type or key.
+//
+// The pinned NVIDIA Qwen3.5 checkpoint uses a dedicated text graph mapping.
+// For text tokens the three multimodal RoPE positions coincide. The graph
+// describes only the decoder layers, with no vision encoder or MTP head.
 package egraphfacts
 
 import (
@@ -204,8 +209,8 @@ func ropeScaling(v json.RawMessage) (*modelfacts.RoPEScaling, error) {
 // torch_dtype to dtype.
 var dtypeKeys = []string{"torch_dtype", "dtype"}
 
-// FromConfig returns the model facts for the Hugging Face config.json in
-// data, or an error naming why modelir's view of it is not enough.
+// FromConfig returns decoder layer facts for a supported Hugging Face
+// config.json or an error naming the missing facts or invalid input.
 func FromConfig(data []byte) (*modelfacts.Model, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -216,11 +221,7 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 		return nil, fmt.Errorf("egraphfacts: config has no model_type")
 	}
 	if modelType == "qwen3_5_moe" {
-		inventory, err := Qwen35InventoryFromConfig(data)
-		if err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("egraphfacts: %s has %d text layers; executable facts require GDN convolution and recurrent state, packed query/output-gate projection, multimodal RoPE, shared-expert gating, and mixed NVFP4/BF16 projections", inventory.Repository, len(inventory.AttentionKinds))
+		return qwen35FromConfig(data)
 	}
 	if what, ok := unexpressed[modelType]; ok {
 		return nil, fmt.Errorf("egraphfacts: model type %s needs %s, which modelir does not resolve", modelType, what)
