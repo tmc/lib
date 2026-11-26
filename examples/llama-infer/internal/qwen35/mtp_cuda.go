@@ -16,9 +16,6 @@ type cudaMTP struct {
 	layer                     GPULayerWeights
 	k, v                      cuda.Slice[uint16]
 	concat, previous          cuda.Slice[float32]
-	savedConv                 cuda.Slice[float32]
-	savedSSM                  cuda.Slice[byte]
-	savedK, savedV            cuda.Slice[uint16]
 	totalBytes                int64
 	next                      int32 // absolute target position; -1 until prefilled
 }
@@ -91,22 +88,10 @@ func (e *Engine) loadCUDAMTP(modelDir string) (_ *cudaMTP, err error) {
 			return nil, err
 		}
 	}
-	for _, dst := range []*cuda.Slice[uint16]{&m.savedK, &m.savedV} {
-		*dst, err = cuda.Alloc[uint16](e.dev, e.cfg.NumFullAttnLayers()*width)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if m.concat, err = cuda.Alloc[float32](e.dev, 2*e.cfg.HiddenSize); err != nil {
 		return nil, err
 	}
 	if m.previous, err = cuda.Alloc[float32](e.dev, e.cfg.HiddenSize); err != nil {
-		return nil, err
-	}
-	if m.savedConv, err = cuda.Alloc[float32](e.dev, e.convSlotStride); err != nil {
-		return nil, err
-	}
-	if m.savedSSM, err = cuda.Alloc[byte](e.dev, e.ssmSlotBytes); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -133,24 +118,19 @@ func (m *cudaMTP) close() {
 	}
 	for _, buf := range []cuda.Slice[float32]{
 		m.embeddingNorm, m.hiddenNorm, m.finalNorm, m.layer.InputNorm, m.layer.PostNorm,
-		m.layer.QNorm, m.layer.KNorm, m.concat, m.previous, m.savedConv,
+		m.layer.QNorm, m.layer.KNorm, m.concat, m.previous,
 	} {
 		_ = buf.Close()
 	}
-	for _, buf := range []cuda.Slice[uint16]{m.k, m.v, m.savedK, m.savedV} {
+	for _, buf := range []cuda.Slice[uint16]{m.k, m.v} {
 		_ = buf.Close()
 	}
-	_ = m.savedSSM.Close()
 }
 
 func (e *Engine) mtpNorm(in, gains, out cuda.Slice[float32]) error {
 	return e.k.rmsnormGemma.Grid(1, 1, 1).Block(256, 1, 1).On(e.stream).Launch(
 		in.Ptr(), gains.Ptr(), out.Ptr(), int32(e.cfg.HiddenSize), e.cfg.RMSNormEps,
 	)
-}
-
-func (e *Engine) saveMTPTargetHidden() error {
-	return e.mtp.previous.CopyDeviceToDeviceAsync(e.dNormed.Slice(0, e.cfg.HiddenSize), e.stream)
 }
 
 func (e *Engine) seedMTPChunk(tokens []int32, start int) error {
@@ -238,40 +218,6 @@ func (e *Engine) runMTPLocked(token, draftPos int32, predict bool) (int32, error
 	return out[0], nil
 }
 
-// mtpTargetState copies only state changed by a target decode at pos. The
-// copies and verify step use the same stream.
-func (e *Engine) mtpTargetState(pos int, restore bool) error {
-	m := e.mtp
-	if err := copyMTPState(e.stream, m.savedConv, e.dConvState, restore); err != nil {
-		return err
-	}
-	if err := copyMTPState(e.stream, m.savedSSM, e.dSSMState, restore); err != nil {
-		return err
-	}
-	width := e.cfg.NumKeyValueHeads * e.cfg.HeadDim
-	for layer := range e.cfg.NumFullAttnLayers() {
-		start := (layer*e.opts.MaxSeqLen + pos) * width
-		off := layer * width
-		if err := copyMTPState(e.stream, m.savedK.Slice(off, off+width), e.dKCache.Slice(start, start+width), restore); err != nil {
-			return err
-		}
-		if err := copyMTPState(e.stream, m.savedV.Slice(off, off+width), e.dVCache.Slice(start, start+width), restore); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func copyMTPState[T byte | uint16 | float32](stream *cuda.Stream, saved, state cuda.Slice[T], restore bool) error {
-	if state.Len() == 0 {
-		return nil
-	}
-	if restore {
-		return state.CopyDeviceToDeviceAsync(saved, stream)
-	}
-	return saved.CopyDeviceToDeviceAsync(state, stream)
-}
-
 // ForwardMTP consumes the previous output token at position and returns
 // one or two exact target tokens. When allowPair is false only one token
 // is returned. Prefill or ResetSlot invalidates any earlier request state.
@@ -286,51 +232,17 @@ func (e *Engine) ForwardMTP(token, slot, position int32, allowPair bool) ([]int3
 	// The caller must prefill again if any in-flight CUDA step errors.
 	m.next = -1
 	pair := allowPair && int(position)+1 < e.opts.MaxSeqLen
-	guess, err := e.runMTPLocked(token, position-1, pair)
-	if err != nil {
-		return nil, err
-	}
-	once, _, err := e.forwardBatchLocked([]int32{token}, []int32{slot}, []int32{position}, false)
-	if err != nil {
-		return nil, err
-	}
-	if err := e.saveMTPTargetHidden(); err != nil {
-		return nil, err
-	}
-	var twice []int32
-	if pair {
-		if err := e.mtpTargetState(int(position+1), false); err != nil {
-			return nil, err
-		}
-		candidate, _, err := e.forwardBatchLocked([]int32{guess}, []int32{slot}, []int32{position + 1}, false)
+	target := func(tok, pos int32) (int32, error) {
+		next, _, err := e.forwardBatchRememberLocked([]int32{tok}, []int32{slot}, []int32{pos}, false, m.previous)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
-		if guess == once[0] {
-			h := e.cfg.HiddenSize
-			// Keep the candidate's hidden row across draft scratch reuse.
-			hidden := e.dPrefillNormed.Slice(0, h)
-			if err := hidden.CopyDeviceToDeviceAsync(e.dNormed.Slice(0, h), e.stream); err != nil {
-				return nil, err
-			}
-			if _, err := e.runMTPLocked(guess, position, false); err != nil {
-				return nil, err
-			}
-			if err := m.previous.CopyDeviceToDeviceAsync(hidden, e.stream); err != nil {
-				return nil, err
-			}
-			twice = candidate
-		} else if err := e.mtpTargetState(int(position+1), true); err != nil {
-			return nil, err
-		}
+		return next[0], nil
 	}
-	if err := e.stream.Synchronize(context.Background()); err != nil {
+	out, err := verifyMTPPair(token, position, pair, e.runMTPLocked, target)
+	if err != nil {
 		return nil, err
 	}
-	m.next = position + 1
-	if len(twice) != 0 {
-		m.next++
-		return append(once, twice[0]), nil
-	}
-	return once, nil
+	m.next = position + int32(len(out))
+	return out, nil
 }

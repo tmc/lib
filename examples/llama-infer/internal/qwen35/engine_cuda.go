@@ -1202,6 +1202,12 @@ func (e *Engine) ForwardBatch(tokens, slots, positions []int32, wantLogits bool)
 }
 
 func (e *Engine) forwardBatchLocked(tokens, slots, positions []int32, wantLogits bool) ([]int32, [][]float32, error) {
+	return e.forwardBatchRememberLocked(tokens, slots, positions, wantLogits, cuda.Slice[float32]{})
+}
+
+// forwardBatchRememberLocked retains the final normalized row for the MTP
+// draft on the same stream as the ordinary decode and output copy.
+func (e *Engine) forwardBatchRememberLocked(tokens, slots, positions []int32, wantLogits bool, hidden cuda.Slice[float32]) ([]int32, [][]float32, error) {
 	batch := len(tokens)
 	if err := e.dTokenIDs.Slice(0, batch).CopyFromHostAsync(tokens, e.stream); err != nil {
 		return nil, nil, err
@@ -1227,6 +1233,11 @@ func (e *Engine) forwardBatchLocked(tokens, slots, positions []int32, wantLogits
 		}
 	}
 
+	if hidden.Len() != 0 {
+		if err := hidden.CopyDeviceToDeviceAsync(e.dNormed.Slice(0, hidden.Len()), e.stream); err != nil {
+			return nil, nil, err
+		}
+	}
 	outTokens := make([]int32, batch)
 	if err := e.dOutTokens.Slice(0, batch).CopyToHostAsync(outTokens, e.stream); err != nil {
 		return nil, nil, err
@@ -1655,14 +1666,8 @@ func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int
 		if err := e.resetSlotLocked(slot); err != nil {
 			return 0, nil, err
 		}
-		toks, logits, err := e.forwardBatchLocked(promptTokens, []int32{slot}, []int32{0}, wantLogits)
+		toks, logits, err := e.forwardBatchRememberLocked(promptTokens, []int32{slot}, []int32{0}, wantLogits, e.mtp.previous)
 		if err != nil {
-			return 0, nil, err
-		}
-		if err := e.saveMTPTargetHidden(); err != nil {
-			return 0, nil, err
-		}
-		if err := e.stream.Synchronize(context.Background()); err != nil {
 			return 0, nil, err
 		}
 		e.mtp.next = 1
