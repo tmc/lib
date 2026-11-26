@@ -65,6 +65,38 @@ func compareInvariantState(t *testing.T, name string, got, want invariantState) 
 	}
 }
 
+type invariantRoute struct {
+	logits, weights []float32
+	experts         []int32
+}
+
+func snapshotInvariantRoute(t *testing.T, e *Engine, row int) invariantRoute {
+	t.Helper()
+	if !e.cfg.IsMoE() {
+		return invariantRoute{}
+	}
+	invariantCheck(t, e.stream.Synchronize(context.Background()))
+	n, top := e.cfg.NumExperts, e.cfg.ExpertsPerToken
+	r := invariantRoute{
+		logits:  make([]float32, n),
+		weights: make([]float32, top),
+		experts: make([]int32, top),
+	}
+	invariantCheck(t, e.moe.router.Slice(row*n, (row+1)*n).CopyToHost(r.logits))
+	invariantCheck(t, e.moe.weights.Slice(row*top, (row+1)*top).CopyToHost(r.weights))
+	invariantCheck(t, e.moe.experts.Slice(row*top, (row+1)*top).CopyToHost(r.experts))
+	return r
+}
+
+func compareInvariantRoute(t *testing.T, got, want invariantRoute) {
+	t.Helper()
+	compareInvariantFloats(t, "router logits", got.logits, want.logits)
+	compareInvariantFloats(t, "route weights", got.weights, want.weights)
+	if !slices.Equal(got.experts, want.experts) {
+		t.Fatalf("route expert IDs %v, want %v", got.experts, want.experts)
+	}
+}
+
 func prefillInvariantSplit(t *testing.T, e *Engine, prompt, other []int32, cut int) {
 	t.Helper()
 	e.mu.Lock()
@@ -111,6 +143,7 @@ func TestBatchInvariantContinuationBits(t *testing.T) {
 	_, _, err = e.Prefill(0, prompt, false)
 	invariantCheck(t, err)
 	wantState := snapshotInvariantState(t, e, 0, len(prompt))
+	wantRoute := snapshotInvariantRoute(t, e, len(prompt)-1)
 
 	invariantCheck(t, e.ResetSlot(1))
 	for pos := range prompt {
@@ -118,20 +151,24 @@ func TestBatchInvariantContinuationBits(t *testing.T) {
 		invariantCheck(t, err)
 	}
 	compareInvariantState(t, "one-token prefix", snapshotInvariantState(t, e, 1, len(prompt)), wantState)
+	compareInvariantRoute(t, snapshotInvariantRoute(t, e, 0), wantRoute)
 
 	teachers := []int32{123, 456, 789}
 	wantLogits := make([][]float32, len(teachers))
 	wantTokens := make([]int32, len(teachers))
+	wantRoutes := make([]invariantRoute, len(teachers))
 	for i, token := range teachers {
 		tokens, logits, err := e.ForwardBatch([]int32{token}, []int32{0}, []int32{int32(len(prompt) + i)}, true)
 		invariantCheck(t, err)
 		wantLogits[i], wantTokens[i] = logits[0], tokens[0]
+		wantRoutes[i] = snapshotInvariantRoute(t, e, 0)
 	}
 
 	for _, cut := range []int{1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129} {
 		prefillInvariantSplit(t, e, prompt, other, cut)
 		gotState := snapshotInvariantState(t, e, 1, len(prompt))
 		compareInvariantState(t, fmt.Sprintf("cut %d", cut), gotState, wantState)
+		compareInvariantRoute(t, snapshotInvariantRoute(t, e, len(prompt)-cut-1), wantRoute)
 		for i, token := range teachers {
 			tokens, logits, err := e.ForwardBatch(
 				[]int32{1001, token}, []int32{2, 1},
@@ -142,8 +179,13 @@ func TestBatchInvariantContinuationBits(t *testing.T) {
 				t.Fatalf("cut %d step %d: token %d, want %d", cut, i, tokens[1], wantTokens[i])
 			}
 			compareInvariantFloats(t, "continuation logits", logits[1], wantLogits[i])
+			compareInvariantRoute(t, snapshotInvariantRoute(t, e, 1), wantRoutes[i])
 		}
 	}
 	t.Logf("one-token prefix and 13 cuts passed, %d bytes SSM, %d live K/V pairs, and %d logits per step",
 		len(wantState.ssm), len(wantState.k), len(wantLogits[0]))
+	if e.cfg.IsMoE() {
+		t.Logf("last-layer MoE route exact, %d router logits and %d ordered expert IDs and weights per checked position",
+			len(wantRoute.logits), len(wantRoute.experts))
+	}
 }
