@@ -520,6 +520,10 @@ func TestServeIKETRecalibration(t *testing.T) {
 	// which steps are stitched with it in place.
 	type anchor struct{ fromNs, uncertaintyNs uint64 }
 	anchors := []anchor{{0, base}}
+	// pairErr holds each step's host-end pairing error, keyed by its
+	// CLOCK_MONOTONIC reading: the time between the two monotonic reads
+	// around the raw one, which grows when the thread is preempted there.
+	pairErr := make(map[uint64]uint64)
 	rows := []serveRow{{token: 42, slot: 0, pos: 16}}
 	deadline := time.Now().Add(12 * time.Second)
 	n := 0
@@ -532,6 +536,7 @@ func TestServeIKETRecalibration(t *testing.T) {
 			anchors = append(anchors, anchor{step.lastHostEndNs, c.UncertaintyNs})
 			t.Logf("calibration %d at step %d: uncertainty %d ns, min round trip %d ns", len(anchors)-1, n, c.UncertaintyNs, c.MinRoundTripNs)
 		}
+		pairErr[step.lastHostEnd.MonoNs] = step.lastHostEnd.ErrNs
 		n++
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -559,20 +564,24 @@ func TestServeIKETRecalibration(t *testing.T) {
 	}
 	// For each decode step, its uncertainty and the limit for the anchors
 	// the session held when the step was stitched.
-	type stepBound struct{ u, limit, worst uint64 }
+	type stepBound struct{ u, limit, worst, errNs uint64 }
 	var steps []stepBound
 	for _, s := range spans {
 		if s.Name != "llama_infer.step.decode" {
 			continue
 		}
 		end := attr(s, "host.end_ns")
+		errNs, ok := pairErr[end]
+		if !ok {
+			t.Fatalf("decode span host.end_ns %d matches no step's host end reading", end)
+		}
 		var worst uint64
 		for _, a := range anchors {
 			if a.fromNs <= end {
 				worst = max(worst, a.uncertaintyNs)
 			}
 		}
-		steps = append(steps, stepBound{attr(s, "step.device_to_host_gap_uncertainty_ns"), serveRecalLateLimitNs(worst), worst})
+		steps = append(steps, stepBound{attr(s, "step.device_to_host_gap_uncertainty_ns"), serveRecalLateLimitNs(worst, errNs), worst, errNs})
 	}
 	if len(steps) < n/2 {
 		t.Fatalf("%d decode spans for %d steps", len(steps), n)
@@ -581,30 +590,33 @@ func TestServeIKETRecalibration(t *testing.T) {
 	byU := func(a, b stepBound) int { return cmp.Compare(a.u, b.u) }
 	byMargin := func(a, b stepBound) int { return cmp.Compare(int64(a.u-a.limit), int64(b.u-b.limit)) }
 	closest := slices.MaxFunc(late, byMargin)
-	t.Logf("base uncertainty %d ns; step uncertainty first %d ns, max %d ns, max over the last 6 s %d ns, last %d ns; closest to its limit %d ns of %d ns (worst anchor %d ns)",
-		base, steps[0].u, slices.MaxFunc(steps, byU).u, slices.MaxFunc(late, byU).u, steps[len(steps)-1].u, closest.u, closest.limit, closest.worst)
+	t.Logf("base uncertainty %d ns; step uncertainty first %d ns, max %d ns, max over the last 6 s %d ns, last %d ns; closest to its limit %d ns of %d ns (worst anchor %d ns, pairing error %d ns)",
+		base, steps[0].u, slices.MaxFunc(steps, byU).u, slices.MaxFunc(late, byU).u, steps[len(steps)-1].u, closest.u, closest.limit, closest.worst, closest.errNs)
 	if closest.u > closest.limit {
-		t.Fatalf("step uncertainty over the last 6 s %d ns, want <= %d ns for anchors of up to %d ns uncertainty", closest.u, closest.limit, closest.worst)
+		t.Fatalf("step uncertainty over the last 6 s %d ns, want <= %d ns for anchors of up to %d ns uncertainty and a %d ns pairing error", closest.u, closest.limit, closest.worst, closest.errNs)
 	}
 }
 
 // serveRecalLateLimitNs bounds the device-to-host gap uncertainty of a step
 // stitched against session anchors of at most worstNs uncertainty, from 2 s
-// on. Budgeting 100 ppm from an anchor up to 5 s back would allow 500 us.
-// With the slew measured and the device rate fitted against
-// CLOCK_MONOTONIC_RAW, the bound is the anchor's own uncertainty, the fitted
-// rate's error (2*worstNs across the 2 s between the first two anchors)
-// extrapolated up to 5 s to the next anchor, the 0.5 ppm rate floor over
-// those 5 s, and 10 us for the measured slew and the pairing of host clock
-// readings.
-func serveRecalLateLimitNs(worstNs uint64) uint64 {
+// on, whose host end reading had pairing error errNs. Budgeting 100 ppm from
+// an anchor up to 5 s back would allow 500 us. With the slew measured and
+// the device rate fitted against CLOCK_MONOTONIC_RAW, the bound is the
+// anchor's own uncertainty, the fitted rate's error (2*worstNs across the
+// 2 s between the first two anchors) extrapolated up to 5 s to the next
+// anchor, and the 0.5 ppm rate floor over those 5 s. On top of that come the
+// pairing error, twice: once as itself and once in the measured slew, since
+// the raw reading is known only to within errNs of the monotonic one. The
+// residual covers the slew itself and the anchor's pairing error, each
+// under 1 us on the GB10.
+func serveRecalLateLimitNs(worstNs, errNs uint64) uint64 {
 	const (
 		leverNs       = 2_000_000_000
 		extrapolateNs = 5_000_000_000
 		floorNs       = 2_500
-		slackNs       = 10_000
+		residualNs    = 3_000
 	)
-	return worstNs + 2*worstNs*extrapolateNs/leverNs + floorNs + slackNs
+	return worstNs + 2*worstNs*extrapolateNs/leverNs + floorNs + 2*errNs + residualNs
 }
 
 func TestServeIKETDrainAndOTLP(t *testing.T) {
