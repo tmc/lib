@@ -184,24 +184,26 @@ func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel
 	initial.upload(t, e)
 
 	// The initial host slices become the candidate first-step state.
-	// Each first wave is captured before the shared device bank advances.
+	// Capture each entire layer before its shared bank advances, including
+	// idle slots, cached prefixes and rows the tentative wave may overwrite.
 	got0 := initial
 	pairedM7Hybrid(t, e, p1, fp8, head, first, proposed, pos0, pos1,
 		func(layer int) {
 			invariantCheck(t, stream.Synchronize(context.Background()))
 			cw, sw := e.convSlotStride/nLin, e.ssmSlotBytes/nLin
-			for _, slot := range slots {
-				co, so := (int(slot)*nLin+layer)*cw, (int(slot)*nLin+layer)*sw
+			for slot := range e.opts.MaxBatch {
+				co, so := (slot*nLin+layer)*cw, (slot*nLin+layer)*sw
 				invariantCheck(t, e.dConvState.Slice(co, co+cw).CopyToHost(got0.conv[co:co+cw]))
 				invariantCheck(t, e.dSSMState.Slice(so, so+sw).CopyToHost(got0.ssm[so:so+sw]))
 			}
 		},
 		func(layer int) {
 			invariantCheck(t, stream.Synchronize(context.Background()))
-			for row, slot := range slots {
-				i := ((int(slot)*nFull+layer)*seq + int(pos0[row])) * kv
-				invariantCheck(t, e.dKCache.Slice(i, i+kv).CopyToHost(got0.k[i:i+kv]))
-				invariantCheck(t, e.dVCache.Slice(i, i+kv).CopyToHost(got0.v[i:i+kv]))
+			for slot := range e.opts.MaxBatch {
+				i := (slot*nFull + layer) * seq * kv
+				j := i + seq*kv
+				invariantCheck(t, e.dKCache.Slice(i, j).CopyToHost(got0.k[i:j]))
+				invariantCheck(t, e.dVCache.Slice(i, j).CopyToHost(got0.v[i:j]))
 			}
 		},
 	)
