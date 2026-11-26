@@ -13,18 +13,20 @@ import (
 )
 
 const (
-	cooperativeFencedQKVDigest  = "8d08c3a1756e155a2b033dd29125abc9f04fc40d135f9346fd01a380d1c7e64b"
-	cooperativeFencedDownDigest = "d0b2c8f24b14e1c1f2454c3e25917592e0933f784c058e188a07d84384d6b16d"
-	cooperativeFencedGateDigest = "c721db617244baa4f1cd8e1c3ea085168c6378bf98790a11e3ec3de654f28968"
-	cooperativePrefillDigest    = "98e851054f912bec5b2fe4b0e79d8a2f3ef09878bf1a248cfb8d9291bfe8ebc1"
-	cooperativeQKVDigest        = "a6cc0497ba7c05388e8f112d70ff9b4160e4f1b684e1e19182cb9d7e552f9381"
-	cooperativeDownDigest       = "2c8880223c3ed630eda0b5212d5a5c5b4d6562bfe3aea6420d998dabfce96c89"
+	cooperativeFencedOutputDigest = "63f00259e5f3d12be4dd226f30b6817201f3d98c324c3fe054ee66328b85d8da"
+	cooperativeFencedQKVDigest    = "8d08c3a1756e155a2b033dd29125abc9f04fc40d135f9346fd01a380d1c7e64b"
+	cooperativeFencedDownDigest   = "d0b2c8f24b14e1c1f2454c3e25917592e0933f784c058e188a07d84384d6b16d"
+	cooperativeFencedGateDigest   = "c721db617244baa4f1cd8e1c3ea085168c6378bf98790a11e3ec3de654f28968"
+	cooperativePrefillDigest      = "98e851054f912bec5b2fe4b0e79d8a2f3ef09878bf1a248cfb8d9291bfe8ebc1"
+	cooperativeQKVDigest          = "a6cc0497ba7c05388e8f112d70ff9b4160e4f1b684e1e19182cb9d7e552f9381"
+	cooperativeDownDigest         = "2c8880223c3ed630eda0b5212d5a5c5b4d6562bfe3aea6420d998dabfce96c89"
 )
 
 var (
-	cooperativeQKVShape  = tileProjection{10240, 5120}
-	cooperativeGateShape = tileProjection{17408, 5120}
-	cooperativeDownShape = tileProjection{5120, 17408}
+	cooperativeOutputShape = tileProjection{5120, 6144}
+	cooperativeQKVShape    = tileProjection{10240, 5120}
+	cooperativeGateShape   = tileProjection{17408, 5120}
+	cooperativeDownShape   = tileProjection{5120, 17408}
 )
 
 type cooperativePrefill struct {
@@ -105,6 +107,12 @@ func (e *Engine) prepareCooperativePrefill(p *cooperativePrefill, path, digest s
 				layers = []*GPUWeight{&l.DownProj}
 			case cooperativeQKVShape:
 				layers = []*GPUWeight{&l.InProjQKV}
+			case cooperativeOutputShape:
+				if l.IsLinear {
+					layers = []*GPUWeight{&l.OutProj}
+				} else {
+					layers = []*GPUWeight{&l.OProj}
+				}
 			}
 			for _, w := range layers {
 				if !cooperativeWeight(w, shape) {

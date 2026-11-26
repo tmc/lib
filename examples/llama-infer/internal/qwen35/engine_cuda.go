@@ -62,6 +62,9 @@ type EngineOptions struct {
 	// PrefillFP8CooperativeFencedQKVCubin selects the DeltaNet QKV variant
 	// with explicit ordering across shared-memory proxies.
 	PrefillFP8CooperativeFencedQKVCubin string
+	// PrefillFP8CooperativeFencedOutputCubin selects the qualified 6144-wide
+	// DeltaNet and full-attention output projection.
+	PrefillFP8CooperativeFencedOutputCubin string
 }
 
 type kernels struct {
@@ -146,29 +149,29 @@ type Engine struct {
 	dXF16    cuda.Slice[uint16]  // [8, max(HiddenSize, IntermediateSize, ValueDim)] for MMA B=2..8
 
 	// Prefill scratch buffers (chunked at M <= maxPrefillChunk).
-	dInvariantX                                                       cuda.Slice[uint16]
-	dPrefillXFP8                                                      cuda.Slice[uint8]
-	dPrefillXFP8Scale                                                 cuda.Slice[float32]
-	dDeqW                                                             cuda.Slice[uint16] // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
-	tilePrefill                                                       tilePrefill
-	cooperativePrefill, cooperativeDownPrefill, cooperativeQKVPrefill cooperativePrefill
-	dPrefillXBF16                                                     cuda.Slice[uint16]  // [maxPrefillChunk, IntermediateSize]
-	dPrefillTokens                                                    cuda.Slice[int32]   // [maxPrefillChunk]
-	dPrefillHidden                                                    cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
-	dPrefillNormed                                                    cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
-	dPrefillMixOut                                                    cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
-	dPrefillQKV                                                       cuda.Slice[float32] // [maxPrefillChunk, max(ConvDim, QProjOut)]
-	dPrefillZ                                                         cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
-	dPrefillA                                                         cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
-	dPrefillB                                                         cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
-	dPrefillGDNOut                                                    cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
-	dPrefillQ                                                         cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
-	dPrefillGate                                                      cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
-	dPrefillK                                                         cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
-	dPrefillV                                                         cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
-	dPrefillAttn                                                      cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
-	dPrefillGateM                                                     cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
-	dPrefillUpM                                                       cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
+	dInvariantX                                                                                 cuda.Slice[uint16]
+	dPrefillXFP8                                                                                cuda.Slice[uint8]
+	dPrefillXFP8Scale                                                                           cuda.Slice[float32]
+	dDeqW                                                                                       cuda.Slice[uint16] // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
+	tilePrefill                                                                                 tilePrefill
+	cooperativePrefill, cooperativeDownPrefill, cooperativeQKVPrefill, cooperativeOutputPrefill cooperativePrefill
+	dPrefillXBF16                                                                               cuda.Slice[uint16]  // [maxPrefillChunk, IntermediateSize]
+	dPrefillTokens                                                                              cuda.Slice[int32]   // [maxPrefillChunk]
+	dPrefillHidden                                                                              cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
+	dPrefillNormed                                                                              cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
+	dPrefillMixOut                                                                              cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
+	dPrefillQKV                                                                                 cuda.Slice[float32] // [maxPrefillChunk, max(ConvDim, QProjOut)]
+	dPrefillZ                                                                                   cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
+	dPrefillA                                                                                   cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
+	dPrefillB                                                                                   cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
+	dPrefillGDNOut                                                                              cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
+	dPrefillQ                                                                                   cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
+	dPrefillGate                                                                                cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
+	dPrefillK                                                                                   cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
+	dPrefillV                                                                                   cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
+	dPrefillAttn                                                                                cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
+	dPrefillGateM                                                                               cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
+	dPrefillUpM                                                                                 cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
 
 	// Per-slot persistent caches.
 	dConvState cuda.Slice[float32] // [MaxBatch, NumLin, ConvDim, 3]
@@ -209,7 +212,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if opts.BatchInvariant || opts.ExactReplay {
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), 0)
 	}
-	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide || opts.PrefillFP8CooperativeCubin != "" || opts.PrefillFP8CooperativeFencedGateCubin != "" || opts.PrefillFP8CooperativeDownCubin != "" || opts.PrefillFP8CooperativeFencedDownCubin != "" || opts.PrefillFP8CooperativeQKVCubin != "" || opts.PrefillFP8CooperativeFencedQKVCubin != ""
+	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide || opts.PrefillFP8CooperativeCubin != "" || opts.PrefillFP8CooperativeFencedGateCubin != "" || opts.PrefillFP8CooperativeDownCubin != "" || opts.PrefillFP8CooperativeFencedDownCubin != "" || opts.PrefillFP8CooperativeQKVCubin != "" || opts.PrefillFP8CooperativeFencedQKVCubin != "" || opts.PrefillFP8CooperativeFencedOutputCubin != ""
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
 	}
@@ -227,7 +230,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
 		}
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), major*10+minor)
-		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel && !opts.PrefillTileFP8Overlap && !opts.PrefillTileFP8Wide && opts.PrefillFP8CooperativeFencedGateCubin == "" && opts.PrefillFP8CooperativeDownCubin == "" && opts.PrefillFP8CooperativeFencedDownCubin == "" && opts.PrefillFP8CooperativeQKVCubin == "" && opts.PrefillFP8CooperativeFencedQKVCubin == "" {
+		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel && !opts.PrefillTileFP8Overlap && !opts.PrefillTileFP8Wide && opts.PrefillFP8CooperativeFencedGateCubin == "" && opts.PrefillFP8CooperativeDownCubin == "" && opts.PrefillFP8CooperativeFencedDownCubin == "" && opts.PrefillFP8CooperativeQKVCubin == "" && opts.PrefillFP8CooperativeFencedQKVCubin == "" && opts.PrefillFP8CooperativeFencedOutputCubin == "" {
 			log.Printf("qwen35: Tile IR prefill needs sm_121 dense block-FP8 and packed mode")
 		}
 		if opts.PrefillFP8MMA && major*10+minor < 89 {
@@ -350,6 +353,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	if qkvPath != "" {
 		if err := e.prepareCooperativePrefill(&e.cooperativeQKVPrefill, qkvPath, qkvDigest, cooperativeQKVShape); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
+	if opts.PrefillFP8CooperativeFencedOutputCubin != "" {
+		if err := e.prepareCooperativePrefill(&e.cooperativeOutputPrefill, opts.PrefillFP8CooperativeFencedOutputCubin, cooperativeFencedOutputDigest, cooperativeOutputShape); err != nil {
 			e.Close()
 			return nil, err
 		}
@@ -665,9 +674,9 @@ func (e *Engine) Close() {
 	for _, g := range e.graphs {
 		_ = g.Close()
 	}
-	if e.cooperativePrefill.module != nil || e.cooperativeDownPrefill.module != nil || e.cooperativeQKVPrefill.module != nil {
+	if e.cooperativePrefill.module != nil || e.cooperativeDownPrefill.module != nil || e.cooperativeQKVPrefill.module != nil || e.cooperativeOutputPrefill.module != nil {
 		_ = e.stream.Synchronize(context.Background())
-		for _, p := range []*cooperativePrefill{&e.cooperativePrefill, &e.cooperativeDownPrefill, &e.cooperativeQKVPrefill} {
+		for _, p := range []*cooperativePrefill{&e.cooperativePrefill, &e.cooperativeDownPrefill, &e.cooperativeQKVPrefill, &e.cooperativeOutputPrefill} {
 			if p.module != nil {
 				_ = p.module.Close()
 				*p = cooperativePrefill{}

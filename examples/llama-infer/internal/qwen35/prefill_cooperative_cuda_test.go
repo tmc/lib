@@ -174,3 +174,32 @@ func TestCooperativeFencedQKVPrefill(t *testing.T) {
 		}
 	}
 }
+
+func TestCooperativeFencedOutputPrefill(t *testing.T) {
+	opts := EngineOptions{PrefillFP8CooperativeFencedOutputCubin: "output-fenced.cubin"}
+	got := selectTilePrefill(opts, true, false, 121)
+	if !got.PrefillFP8MMA || got.PrefillTileFP8Wide || got.PrefillFP8CooperativeFencedQKVCubin != "" ||
+		got.PrefillFP8CooperativeFencedGateCubin != "" || got.PrefillFP8CooperativeFencedDownCubin != "" ||
+		got.PrefillFP8CooperativeFencedOutputCubin != opts.PrefillFP8CooperativeFencedOutputCubin {
+		t.Fatalf("unexpected standalone fenced output options: %+v", got)
+	}
+	exact := opts
+	exact.ExactReplay = true
+	invariant := opts
+	invariant.BatchInvariant = true
+	for _, disabled := range []EngineOptions{
+		selectTilePrefill(opts, true, false, 120),
+		selectTilePrefill(opts, false, false, 121),
+		selectTilePrefill(opts, true, true, 121),
+		selectTilePrefill(exact, true, false, 121),
+		selectTilePrefill(invariant, true, false, 121),
+	} {
+		if disabled.PrefillFP8MMA || disabled.PrefillFP8CooperativeFencedOutputCubin != "" {
+			t.Fatalf("unexpected fenced output options in unsupported mode: %+v", disabled)
+		}
+	}
+	out := GPUWeight{Rows: 5120, Cols: 6144, ScaleCols: 48, Format: QuantFP8Block}
+	if !cooperativeWeight(&out, cooperativeOutputShape) || cooperativeWeight(&out, cooperativeDownShape) {
+		t.Fatal("output projection admitted on the wrong route")
+	}
+}

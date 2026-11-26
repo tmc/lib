@@ -65,6 +65,7 @@ func main() {
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
+	cooperativeFencedOutputCubin := flag.String("prefill-fp8-cooperative-fenced-output-cubin", "", "Path to the GB10 cooperative DeltaNet and attention output projection cubin")
 	cooperativeFencedQKVCubin := flag.String("prefill-fp8-cooperative-fenced-deltanet-qkv-cubin", "", "Path to the GB10 cooperative DeltaNet QKV cubin with explicit shared-slot proxy fences")
 	cooperativeQKVCubin := flag.String("prefill-fp8-cooperative-deltanet-qkv-cubin", "", "Path to the qualified GB10 cooperative DeltaNet QKV cubin")
 	cooperativeFencedDownCubin := flag.String("prefill-fp8-cooperative-fenced-down-cubin", "", "Path to the GB10 cooperative Down cubin with explicit shared-slot proxy fences")
@@ -92,23 +93,24 @@ func main() {
 		log.Fatalf("load tokenizer: %v", err)
 	}
 	eng, err := qwen35.NewEngine(*modelDir, qwen35.EngineOptions{
-		DeviceOrdinal:                        *device,
-		MaxBatch:                             *maxBatch,
-		MaxSeqLen:                            *maxSeq,
-		UseCUDAGraph:                         *useGraph,
-		ExactReplay:                          *exactReplay,
-		BatchInvariant:                       *batchInvariant,
-		PrefillFP8MMA:                        *prefillFP8MMA,
-		PrefillTileFP8:                       *prefillTileFP8,
-		PrefillTileFP8Panel:                  *prefillTileFP8Panel,
-		PrefillTileFP8Overlap:                *prefillTileFP8Overlap,
-		PrefillTileFP8Wide:                   *prefillTileFP8Wide,
-		PrefillFP8CooperativeCubin:           *cooperativePrefillCubin,
-		PrefillFP8CooperativeFencedGateCubin: *cooperativeFencedGateCubin,
-		PrefillFP8CooperativeDownCubin:       *cooperativeDownCubin,
-		PrefillFP8CooperativeFencedDownCubin: *cooperativeFencedDownCubin,
-		PrefillFP8CooperativeQKVCubin:        *cooperativeQKVCubin,
-		PrefillFP8CooperativeFencedQKVCubin:  *cooperativeFencedQKVCubin,
+		DeviceOrdinal:                          *device,
+		MaxBatch:                               *maxBatch,
+		MaxSeqLen:                              *maxSeq,
+		UseCUDAGraph:                           *useGraph,
+		ExactReplay:                            *exactReplay,
+		BatchInvariant:                         *batchInvariant,
+		PrefillFP8MMA:                          *prefillFP8MMA,
+		PrefillTileFP8:                         *prefillTileFP8,
+		PrefillTileFP8Panel:                    *prefillTileFP8Panel,
+		PrefillTileFP8Overlap:                  *prefillTileFP8Overlap,
+		PrefillTileFP8Wide:                     *prefillTileFP8Wide,
+		PrefillFP8CooperativeCubin:             *cooperativePrefillCubin,
+		PrefillFP8CooperativeFencedGateCubin:   *cooperativeFencedGateCubin,
+		PrefillFP8CooperativeDownCubin:         *cooperativeDownCubin,
+		PrefillFP8CooperativeFencedDownCubin:   *cooperativeFencedDownCubin,
+		PrefillFP8CooperativeQKVCubin:          *cooperativeQKVCubin,
+		PrefillFP8CooperativeFencedQKVCubin:    *cooperativeFencedQKVCubin,
+		PrefillFP8CooperativeFencedOutputCubin: *cooperativeFencedOutputCubin,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)
