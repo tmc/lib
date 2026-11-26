@@ -11,6 +11,11 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
 )
 
+const (
+	generatedPositiveTape = ""
+	generatedOutputPoison = 0xdeadbeef
+)
+
 var nativeGeneratedTapes = [][]byte{
 	{},
 	{3, 1, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8},
@@ -66,7 +71,7 @@ func generatedLaunchInputs(p *tilebuild.GeneratedProgram) [][]uint32 {
 				words[j] = uint32(buf[j])
 			}
 			if param.Output {
-				words[j] = 0xdeadbeef
+				words[j] = generatedOutputPoison
 			}
 		}
 		out[i] = words
@@ -101,4 +106,44 @@ func TestGeneratedNativeReplay(t *testing.T) {
 			t.Fatal("accepted untouched device outputs")
 		}
 	}
+}
+
+// generatedControlOutput identifies a physically allocated output with a
+// host-proven write: the correct result differs from the initialized guard.
+func generatedControlOutput(replay generatedReplay) (int, error) {
+	for i, p := range replay.program.Params {
+		want := replay.want[p.Name]
+		if !p.Output || len(want) != p.Elements {
+			continue
+		}
+		for _, word := range want {
+			if word != generatedOutputPoison {
+				return i, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("no output write on positive control tape")
+}
+
+func TestGeneratedNativePositiveReplay(t *testing.T) {
+	replay, err := replayGenerated([]byte(generatedPositiveTape), tileir.DefaultBytecodeVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, err := generatedControlOutput(replay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := generatedLaunchInputs(replay.program)
+	guard := initial[i]
+	if len(initial) < 2 || len(guard) == 0 {
+		t.Fatal("positive control must retain armed inputs and an allocated guard")
+	}
+	name := replay.program.Params[i].Name
+	for j, want := range replay.want[name] {
+		if guard[j] != want {
+			return
+		}
+	}
+	t.Fatal("positive control tape does not change its guarded output")
 }

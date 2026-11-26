@@ -29,28 +29,39 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
 )
 
+type generatedNativeControl struct {
+	Output      string             `json:"output"`
+	Guard       sanpatch.Range     `json:"allocated_guard"`
+	Accesses    uint64             `json:"accesses"`
+	ArmedRanges uint32             `json:"armed_ranges"`
+	Violations  uint64             `json:"violations"`
+	First       sanpatch.Violation `json:"first_violation"`
+	Unchanged   bool               `json:"guard_unchanged"`
+}
+
 type generatedNativeReceipt struct {
-	Tape           string              `json:"tape_hex"`
-	Target         string              `json:"target"`
-	Lease          string              `json:"lease"`
-	Assembler      string              `json:"tileiras,omitempty"`
-	Compiler       string              `json:"nvcc,omitempty"`
-	Bytecode       string              `json:"bytecode_version,omitempty"`
-	BytecodeHash   string              `json:"bytecode_sha256,omitempty"`
-	CubinHash      string              `json:"cubin_sha256,omitempty"`
-	PatchHash      string              `json:"patch_cubin_sha256,omitempty"`
-	Device         string              `json:"device,omitempty"`
-	Driver         int                 `json:"driver_version,omitempty"`
-	Grid           [3]int              `json:"grid"`
-	Block          [3]int              `json:"block"`
-	Expected       map[string][]uint32 `json:"expected,omitempty"`
-	Observed       map[string][]uint32 `json:"observed,omitempty"`
-	ModulesPatched int                 `json:"modules_patched"`
-	PatchErrors    int                 `json:"patch_errors"`
-	Accesses       uint64              `json:"accesses"`
-	Violations     uint64              `json:"violations"`
-	Detail         string              `json:"detail,omitempty"`
-	Status         string              `json:"status"`
+	Tape           string                  `json:"tape_hex"`
+	Target         string                  `json:"target"`
+	Lease          string                  `json:"lease"`
+	Assembler      string                  `json:"tileiras,omitempty"`
+	Compiler       string                  `json:"nvcc,omitempty"`
+	Bytecode       string                  `json:"bytecode_version,omitempty"`
+	BytecodeHash   string                  `json:"bytecode_sha256,omitempty"`
+	CubinHash      string                  `json:"cubin_sha256,omitempty"`
+	PatchHash      string                  `json:"patch_cubin_sha256,omitempty"`
+	Device         string                  `json:"device,omitempty"`
+	Driver         int                     `json:"driver_version,omitempty"`
+	Grid           [3]int                  `json:"grid"`
+	Block          [3]int                  `json:"block"`
+	Expected       map[string][]uint32     `json:"expected,omitempty"`
+	Observed       map[string][]uint32     `json:"observed,omitempty"`
+	ModulesPatched int                     `json:"modules_patched"`
+	PatchErrors    int                     `json:"patch_errors"`
+	Accesses       uint64                  `json:"accesses"`
+	Violations     uint64                  `json:"violations"`
+	Control        *generatedNativeControl `json:"positive_control,omitempty"`
+	Detail         string                  `json:"detail,omitempty"`
+	Status         string                  `json:"status"`
 }
 
 // TestGeneratedNativeDifferential assembles the exact Tile IR bytecode scored by
@@ -80,12 +91,21 @@ func TestGeneratedNativeDifferential(t *testing.T) {
 		}
 		tapes = [][]byte{tape}
 	}
+	type nativeRun struct {
+		name, tape string
+		positive   bool
+	}
+	runs := []nativeRun{{name: "sanpatch-positive", tape: generatedPositiveTape, positive: true}}
 	for i, tape := range tapes {
-		path := filepath.Join(dest, fmt.Sprintf("case-%d.json", i))
-		hexTape := hex.EncodeToString(tape)
+		runs = append(runs, nativeRun{name: fmt.Sprintf("case-%d", i), tape: hex.EncodeToString(tape)})
+	}
+	for _, run := range runs {
+		path := filepath.Join(dest, run.name+".json")
+		hexTape := run.tape
 		ctx, cancel := context.WithTimeout(testdeadline.Context(t), 90*time.Second)
 		cmd := testdeadline.Command(ctx, os.Args[0], "-test.run=^TestGeneratedNativeChild$")
-		cmd.Env = append(os.Environ(), "TILEIR_NATIVE_CHILD="+path, "TILEIR_NATIVE_TAPE="+hexTape)
+		cmd.Env = append(os.Environ(), "TILEIR_NATIVE_CHILD="+path, "TILEIR_NATIVE_TAPE="+hexTape,
+			fmt.Sprintf("TILEIR_NATIVE_CONTROL=%t", run.positive))
 		output, err := cmd.CombinedOutput()
 		timedOut := ctx.Err() != nil
 		cancel()
@@ -100,7 +120,7 @@ func TestGeneratedNativeDifferential(t *testing.T) {
 					t.Fatal(writeErr)
 				}
 			}
-			t.Fatalf("tape %x, receipt %s: %v\n%s", tape, path, err, output)
+			t.Fatalf("%s tape %s, receipt %s: %v\n%s", run.name, hexTape, path, err, output)
 		}
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -110,10 +130,15 @@ func TestGeneratedNativeDifferential(t *testing.T) {
 		if err := json.Unmarshal(body, &r); err != nil {
 			t.Fatal(err)
 		}
-		if r.Status != "passed" || r.Tape != hexTape || r.Target != target {
-			t.Fatalf("tape %x: unexpected receipt %s", tape, body)
+		if r.Status != "passed" || r.Tape != hexTape || r.Target != target || r.Lease != lease.String() ||
+			(r.Control != nil) != run.positive {
+			t.Fatalf("%s tape %s: unexpected receipt %s", run.name, hexTape, body)
 		}
-		t.Logf("tape %x passed: %s", tape, path)
+		if r.Control != nil && (r.Control.Accesses == 0 || r.Control.ArmedRanges == 0 || r.Control.Violations == 0 || !r.Control.Unchanged ||
+			r.Control.First.Size == 0 || !r.Control.Guard.Contains(r.Control.First.Addr, r.Control.First.Size)) {
+			t.Fatalf("%s: invalid sanpatch detection receipt %s", run.name, body)
+		}
+		t.Logf("%s tape %s passed: %s", run.name, hexTape, path)
 	}
 }
 
@@ -129,7 +154,12 @@ func TestGeneratedNativeChild(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if err := runGeneratedNative(testdeadline.Context(t), t.TempDir(), &r); err != nil {
+	positive := os.Getenv("TILEIR_NATIVE_CONTROL") == "true"
+	if positive && r.Tape != generatedPositiveTape {
+		r.Detail = "positive control requires the fixed tape"
+		t.Fatal(r.Detail)
+	}
+	if err := runGeneratedNative(testdeadline.Context(t), t.TempDir(), &r, positive); err != nil {
 		r.Detail = err.Error()
 		t.Fatal(err)
 	}
@@ -144,7 +174,7 @@ func writeGeneratedReceipt(path string, r generatedNativeReceipt) error {
 	return os.WriteFile(path, append(b, '\n'), 0600)
 }
 
-func runGeneratedNative(ctx context.Context, dir string, r *generatedNativeReceipt) error {
+func runGeneratedNative(ctx context.Context, dir string, r *generatedNativeReceipt, positive bool) error {
 	if r.Target != "sm_103" && r.Target != "sm_121" || len(r.Tape) > 8192 {
 		return fmt.Errorf("invalid native target or tape length")
 	}
@@ -256,11 +286,11 @@ func runGeneratedNative(ctx context.Context, dir string, r *generatedNativeRecei
 		return fmt.Errorf("ordinal zero has capability %s, want %s", got, r.Target)
 	}
 	return dev.WithContext(func() error {
-		return launchGenerated(oracle, res.CUBIN, fn, cfg, replay, r)
+		return launchGenerated(oracle, res.CUBIN, fn, cfg, replay, r, positive)
 	})
 }
 
-func launchGenerated(oracle *sanpatch.Oracle, image []byte, name string, cfg cuda.Config, replay generatedReplay, r *generatedNativeReceipt) error {
+func launchGenerated(oracle *sanpatch.Oracle, image []byte, name string, cfg cuda.Config, replay generatedReplay, r *generatedNativeReceipt, positive bool) error {
 	mod, err := driver.ModuleLoadData(image)
 	if err != nil {
 		return err
@@ -297,16 +327,63 @@ func launchGenerated(oracle *sanpatch.Oracle, image []byte, name string, cfg cud
 		args[i] = unsafe.Pointer(&ptrs[i])
 		ranges[i] = sanpatch.Range{Lo: uint64(p), Hi: uint64(p) + uint64(n)}
 	}
-	if err := oracle.SetRanges(ranges...); err != nil {
-		return err
+	launch := func(allowed []sanpatch.Range) (sanpatch.Tracker, error) {
+		if err := oracle.SetRanges(allowed...); err != nil {
+			return sanpatch.Tracker{}, err
+		}
+		if err := fn.LaunchKernelEx(&driver.LaunchConfig{GridDim: driver.Dims(cfg.Grid.X, cfg.Grid.Y, cfg.Grid.Z), BlockDim: cfg.Block, HStream: stream}, args); err != nil {
+			return sanpatch.Tracker{}, err
+		}
+		return oracle.Snapshot(rawCtx, stream)
 	}
-	if err := fn.LaunchKernelEx(&driver.LaunchConfig{GridDim: driver.Dims(cfg.Grid.X, cfg.Grid.Y, cfg.Grid.Z), BlockDim: cfg.Block, HStream: stream}, args); err != nil {
-		return err
+	if positive {
+		i, err := generatedControlOutput(replay)
+		if err != nil {
+			return err
+		}
+		c := &generatedNativeControl{Output: replay.program.Params[i].Name, Guard: ranges[i]}
+		r.Control = c
+
+		// The cubin and launch are unchanged. Deny just the output's logical
+		// range and retain the entire physical allocation as a sentinel guard.
+		allowed := slices.Delete(slices.Clone(ranges), i, i+1)
+		if len(allowed) == 0 {
+			return fmt.Errorf("sanpatch positive control would be unarmed")
+		}
+		snap, err := launch(allowed)
+		if err != nil {
+			return fmt.Errorf("sanpatch positive control: %w", err)
+		}
+		c.Accesses, c.Violations, c.ArmedRanges = snap.Accesses, snap.Violations, snap.RangeCount
+		if snap.RangeCount != uint32(len(allowed)) || !slices.Equal(snap.Ranges[:len(allowed)], allowed) {
+			return fmt.Errorf("sanpatch positive control: observed allowlist differs from the armed ranges")
+		}
+		c.First, _ = snap.Violation()
+		if err := sanpatch.CheckLiveness(oracle.Stats()); err != nil {
+			return err
+		}
+		if c.Violations == 0 || c.First.Size == 0 || !c.Guard.Contains(c.First.Addr, c.First.Size) {
+			return fmt.Errorf("sanpatch positive control: expected a violation wholly inside %s guard, got %+v", c.Output, c)
+		}
+		got := make([]uint32, len(initial[i]))
+		if err := ptrs[i].CopyToHost(got); err != nil {
+			return err
+		}
+		c.Unchanged = slices.Equal(got, initial[i])
+		if !c.Unchanged {
+			return fmt.Errorf("sanpatch positive control: blocked output guard changed")
+		}
+		for i, p := range ptrs {
+			if err := p.CopyFromHost(initial[i]); err != nil {
+				return err
+			}
+		}
 	}
-	snap, err := oracle.Snapshot(rawCtx, stream)
+	snap, err := launch(ranges)
 	if err != nil {
 		return err
 	}
+
 	stats := oracle.Stats()
 	r.ModulesPatched, r.PatchErrors, r.Accesses, r.Violations = stats.ModulesPatched, stats.PatchErrors, snap.Accesses, snap.Violations
 	if err := sanpatch.CheckLiveness(stats); err != nil {
