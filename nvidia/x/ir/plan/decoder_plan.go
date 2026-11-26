@@ -1,0 +1,122 @@
+package plan
+
+import (
+	"fmt"
+
+	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
+)
+
+// DecoderPlan identifies physical layers and their execution visits in order.
+// The plan does not bind checkpoint tensors or allocate per-visit cache state.
+type DecoderPlan struct {
+	Layers []DecoderLayerPlan `json:"layers"`
+	Visits []DecoderVisit     `json:"visits"`
+}
+
+// DecoderLayerPlan records the available lowering for one physical layer.
+// Unsupported is set when the current layer compiler cannot honor its facts.
+type DecoderLayerPlan struct {
+	ABI         DecoderLayerABI `json:"abi"`
+	Layer       int             `json:"layer"`
+	Config      *ArchConfig     `json:"config,omitempty"`
+	Unsupported string          `json:"unsupported,omitempty"`
+}
+
+// DecoderLayerABI holds model storage and position semantics independently
+// of the legacy architecture serialization. The strings use graph.Model's
+// storage format names.
+type DecoderLayerABI struct {
+	Weights string          `json:"weights"`
+	KVCache string          `json:"kv_cache"`
+	RoPE    modelfacts.RoPE `json:"rope"`
+}
+
+// DecoderVisit identifies a physical layer's execution in the schedule.
+// StateSlot identifies mutable cache state independently of shared layer code.
+type DecoderVisit struct {
+	Index      int `json:"index"`
+	Layer      int `json:"layer"`
+	Occurrence int `json:"occurrence"`
+	StateSlot  int `json:"state_slot"`
+}
+
+// DecoderPlanFromFacts plans individual layers without requiring them to
+// share one configuration. A nil visitLayers uses physical layer order.
+// Explicit visits index m.Layers and may refer to the same layer repeatedly.
+func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan, error) {
+	if m == nil {
+		return nil, fmt.Errorf("decoder plan: no model facts")
+	}
+	if err := m.Validate(); err != nil {
+		return nil, fmt.Errorf("decoder plan: %w", err)
+	}
+	if visitLayers == nil {
+		visitLayers = make([]int, len(m.Layers))
+		for i := range visitLayers {
+			visitLayers[i] = i
+		}
+	}
+	if len(visitLayers) == 0 {
+		return nil, fmt.Errorf("decoder plan: no visits")
+	}
+	p := &DecoderPlan{
+		Layers: make([]DecoderLayerPlan, len(m.Layers)),
+		Visits: make([]DecoderVisit, len(visitLayers)),
+	}
+	counts := make([]int, len(m.Layers))
+	for i, layer := range visitLayers {
+		if layer < 0 || layer >= len(m.Layers) {
+			return nil, fmt.Errorf("decoder plan: visit %d selects layer %d outside [0, %d)", i, layer, len(m.Layers))
+		}
+		p.Visits[i] = DecoderVisit{Index: i, Layer: layer, Occurrence: counts[layer], StateSlot: i}
+		counts[layer]++
+	}
+	for i, l := range m.Layers {
+		p.Layers[i].Layer = i
+		rope := l.RoPE
+		if rope.Scaling != nil {
+			scaling := *rope.Scaling
+			rope.Scaling = &scaling
+		}
+		p.Layers[i].ABI = DecoderLayerABI{Weights: m.Weights, KVCache: m.KVCache, RoPE: rope}
+		layer := *m
+		layer.Layers = []modelfacts.Layer{l}
+		cfg, err := ArchConfigFromFacts(&layer)
+		if err != nil {
+			p.Layers[i].Unsupported = err.Error()
+			continue
+		}
+		p.Layers[i].Config = &cfg
+	}
+	return p, nil
+}
+
+// CheckDecoderPlan verifies that the planned visits can be lowered with the
+// current complete decoder semantics. The layer-only compiler does not apply
+// RoPE and is therefore insufficient for any supported attention facts today.
+func CheckDecoderPlan(p *DecoderPlan) error {
+	if p == nil || len(p.Visits) == 0 {
+		return fmt.Errorf("check decoder plan: no visits")
+	}
+	counts := make([]int, len(p.Layers))
+	for i, v := range p.Visits {
+		if v.Index != i || v.StateSlot != i || v.Layer < 0 || v.Layer >= len(p.Layers) || v.Occurrence != counts[v.Layer] {
+			return fmt.Errorf("check decoder plan: invalid visit %+v", v)
+		}
+		counts[v.Layer]++
+		l := p.Layers[v.Layer]
+		if l.Layer != v.Layer || l.Config == nil || l.Unsupported != "" {
+			return fmt.Errorf("check decoder plan: visit %d layer %d unsupported: %s", i, v.Layer, l.Unsupported)
+		}
+	}
+	v := p.Visits[0]
+	i := v.Index
+	abi := p.Layers[v.Layer].ABI
+	if abi.Weights != "bf16" && abi.Weights != "nvfp4" {
+		return fmt.Errorf("check decoder plan: visit %d layer %d: weights format %q unsupported", i, v.Layer, abi.Weights)
+	}
+	if abi.KVCache != "e4m3" {
+		return fmt.Errorf("check decoder plan: visit %d layer %d: cache format %q unsupported; attention requires e4m3", i, v.Layer, abi.KVCache)
+	}
+	return fmt.Errorf("check decoder plan: visit %d layer %d: RoPE lowering unavailable", i, v.Layer)
+}
