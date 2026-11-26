@@ -93,6 +93,10 @@ func buildTrialLimiterReport(cap *cudaprof.Capture, captureSHA, kernel, arch, mo
 	if cuda == "" {
 		return nil, errors.New("trial report requires captured CUDA version")
 	}
+	baseArch := func(a string) string { return strings.TrimRight(a, "af") }
+	if info.SMArch != "" && baseArch(info.SMArch) != baseArch(arch) {
+		return nil, errors.New("diagnostic device architecture differs from the module target")
+	}
 	if isolation.Receipt == nil || !slices.Contains(isolation.Receipt.Binding.GPUs, info.UUID) {
 		return nil, errors.New("diagnostic isolation does not bind the captured GPU")
 	}

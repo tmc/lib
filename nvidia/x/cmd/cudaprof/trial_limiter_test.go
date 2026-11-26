@@ -123,3 +123,14 @@ func TestTrialLimiterRejectsAmbiguousEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestTrialLimiterStampDeviceFlag(t *testing.T) {
+	o, err := parseCaptureArgs([]string{"--stamp-device", "--", "runner"})
+	if err != nil || !o.StampDevice {
+		t.Fatalf("device stamp not selected: %v", err)
+	}
+	o, err = parseCaptureArgs([]string{"--", "runner"})
+	if err != nil || o.StampDevice {
+		t.Fatalf("device stamp selected by default: %v", err)
+	}
+}

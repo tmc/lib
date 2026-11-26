@@ -28,6 +28,7 @@ import (
 
 	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // runCaptureCommand is the command-level adapter for the launcher foundation.
@@ -70,6 +71,13 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	if opts.Log == nil {
 		opts.Log = stderr
 	}
+	var systemInfo *diag.SystemInfo
+	if opts.StampDevice {
+		systemInfo, err = singleCaptureDevice()
+		if err != nil {
+			return nil, fmt.Errorf("stamp capture device: %w", err)
+		}
+	}
 	// An output that holds no activity records does not block its own retry.
 	// The removal happens before the target runs, not at publication time:
 	// writeCaptureStatus publishes with os.Link precisely so a concurrent
@@ -108,6 +116,9 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	}
 	opts.scratch = new(captureScratch)
 	result, runErr := runCaptureWithPlan(ctx, opts, runCapture)
+	if systemInfo != nil {
+		result.SystemInfo = systemInfo
+	}
 	stampOutputDigest(&result, digestPath, digestBefore)
 	stampCaptureIKETRequest(&result, iketSpec, iketFromFlag)
 	attachCaptureIsolation(&result, opts.IsolationReceipt)
@@ -1423,6 +1434,8 @@ Options:
                                 the capture with status 2 when it fails
   --skip-iterations <N>         warm-up iterations the gate excludes (default 1)
   --expect-markers <N>          the number of times the marker must fire
+  --stamp-device                record the identity of the sole CUDA-visible GPU
+                                and the CUDA and NVIDIA driver versions
   --stamp-env <names>           record the values of these environment variables in the
                                 capture, comma separated, exact names or a NAME* prefix.
                                 The capture always records a digest of the target's whole

@@ -422,6 +422,7 @@ type captureOptions struct {
 	IsolationReceipt string
 	ObserveIsolation bool
 	RequireIsolation bool
+	StampDevice      bool
 	NoInject         bool
 	JSON             bool
 	// KeepScratch leaves the session directories in place after the command
@@ -1213,6 +1214,8 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, fmt.Errorf("invalid %s %q (1 to %d)", name, v, maxCrashTrace)
 			}
 			o.CrashTrace = n
+		case "--stamp-device":
+			o.StampDevice = true
 		case "--observe-isolation":
 			o.ObserveIsolation = true
 		case "--require-isolation":
