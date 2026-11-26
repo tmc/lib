@@ -1,5 +1,7 @@
 package qwen35
 
+import "github.com/tmc/lib/nvidia/x/nn/spec"
+
 // verifyMTPPair keeps both caches at a verified prefix. The draft callback
 // appends a known token at its shifted draft position. The target callback
 // consumes that token using ordinary target arithmetic and remembers its
@@ -17,7 +19,7 @@ func verifyMTPPair(token, position int32, pair bool,
 	if err != nil {
 		return nil, err
 	}
-	if !pair || guess != next {
+	if !pair || spec.VerifyGreedy([]int32{next}, []int32{guess}).AcceptedCount == 0 {
 		return []int32{next}, nil
 	}
 	if _, err := draft(next, position, false); err != nil {

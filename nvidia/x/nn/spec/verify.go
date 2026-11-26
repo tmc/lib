@@ -13,7 +13,9 @@ type VerificationResult struct {
 }
 
 // VerifyGreedy performs greedy speculative verification against top predictions of target model.
-// targetPredictions must have length len(draftTokens) + 1.
+// Supply one target prediction per draft token, plus an optional bonus
+// prediction. Without a bonus prediction, an entirely accepted draft
+// returns BonusToken -1 and TotalEmitted equal to AcceptedCount.
 func VerifyGreedy(targetPredictions []int32, draftTokens []int32) VerificationResult {
 	var accepted []int32
 	for i, draftTok := range draftTokens {

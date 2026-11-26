@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/nn/spec"
 )
 
 type cudaMTPPairedTarget struct {
@@ -238,7 +239,7 @@ func (e *Engine) verifyMTPPairTargetLocked(p mtpPairProjections, w mtpPairWorksp
 	if err := e.stream.Synchronize(context.Background()); err != nil {
 		return nil, err
 	}
-	if next[0] == tokens[1] {
+	if spec.VerifyGreedy(next[:], tokens[1:]).AcceptedCount == 1 {
 		return next[:], nil
 	}
 	for _, s := range deltaState {
