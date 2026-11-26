@@ -178,6 +178,7 @@ func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, er
 	// cubin may be stamped explicitly, while both retained PTXs remain bound.
 	bindCubin := o.stamps["base_cubin"] != "" || o.stamps["target_cubin"] != "" || stage.Cubin != ""
 	var normalized [2][]string
+	var artifactIndex [2]int
 	for i, arm := range []string{"base", "target"} {
 		role := arm + "_ptx"
 		if bindCubin {
@@ -192,6 +193,7 @@ func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, er
 		for j := 1; j < len(normalized[i]); j++ {
 			if normalized[i][j] == path {
 				normalized[i][j] = ""
+				artifactIndex[i] = j
 				count++
 			}
 		}
@@ -202,9 +204,18 @@ func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, er
 			return nil, err
 		}
 	}
-	if !slices.Equal(normalized[0], normalized[1]) || !slices.Equal(o.captureFlags(0), o.captureFlags(1)) {
+	if artifactIndex[0] != artifactIndex[1] || !slices.Equal(normalized[0], normalized[1]) || !slices.Equal(o.captureFlags(0), o.captureFlags(1)) {
 		return nil, errors.New("optimizer campaign: arms must use the same command and capture flags, with only the artifact argument changed")
 	}
+	captureArgs := append(o.captureFlags(0), "-o", filepath.Join(o.dir, "preflight.pprof"), "--")
+	capture, err := parseCaptureArgs(append(captureArgs, o.commands[0]...))
+	if err != nil {
+		return nil, err
+	}
+	if capture.Metrics != metricsOff || capture.PCSampling || capture.PMSampling {
+		return nil, errors.New("optimizer campaign: timing captures require --metrics off and no PC or PM sampling")
+	}
+
 	if bindCubin {
 		artifacts["base_cubin"] = plan.BaselineCubin
 		if stage.Cubin != "" {

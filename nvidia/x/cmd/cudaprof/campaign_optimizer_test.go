@@ -47,7 +47,7 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		"-stamp-file", "base_ptx=" + base, "-stamp-file", "target_ptx=" + target,
 		"-blocks", "6", "-domain", "driver", "-iteration-marker", "boundary",
 		"-base-expect-markers", "3", "-target-expect-markers", "3", "-skip-iterations", "0",
-		"--", "--inject", o.agent,
+		"--", "--inject", o.agent, "--metrics", "off",
 	}
 	marshal := func(v any) []byte {
 		t.Helper()

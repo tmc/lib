@@ -167,7 +167,8 @@ When the plan predates candidate assembly, the campaign freezes the
 candidate cubin digest before any launch.
 
 Use equal expected marker counts, at least six blocks, and the NVTX shape
-gate. A profiled run must retain GPU identity and enough module data to
+gate. Use `--metrics off` for timing and leave PC and PM sampling disabled.
+A profiled run must retain GPU identity and enough module data to
 identify the loaded image of the planned kernel in its steady window.
 Start the campaign from an existing GPU lock with exactly one
 CUDA-visible GPU. The optimizer verifies the inherited owner before and

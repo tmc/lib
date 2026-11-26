@@ -222,9 +222,13 @@ func (o *campaignOptions) measureCapture(path string, arm int) (campaignMeasurem
 	if err := cudaprof.Require(captureIsolation(cap), false); err != nil {
 		return campaignMeasurement{}, err
 	}
-	_, records, err := decodeCompleteCapture(cap, 0, 0)
+	status, records, err := decodeCompleteCapture(cap, 0, 0)
 	if err != nil {
 		return campaignMeasurement{Records: records}, err
+	}
+	if o.optimizer != nil && (status.Metrics == nil || status.Metrics.Requested != metricsOff ||
+		status.Metrics.Sampled != 0 || status.Metrics.Sets != 0) {
+		return campaignMeasurement{}, errors.New("optimizer campaign: timing capture did not attest disabled counter sampling")
 	}
 	m, err := measureCampaign(records, o.domain, iteration.Options{Marker: o.marker, Expect: o.expect[arm], Skip: o.skip})
 	if err == nil && o.optimizer != nil {
