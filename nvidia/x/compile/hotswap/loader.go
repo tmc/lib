@@ -2,6 +2,7 @@ package hotswap
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -136,7 +137,7 @@ func (l *NVRTCLoader) Load(ctx context.Context, c *Compilation) (Kernel, error) 
 	if module == nil {
 		return nil, err
 	}
-	result := &nativeKernel{module: module, dev: l.dev, signature: sig}
+	result := &nativeKernel{module: module, dev: l.dev, signature: sig, entry: c.Entry, cubinSHA256: fmt.Sprintf("%x", sha256.Sum256(c.native.CUBIN()))}
 	if err != nil {
 		return result, err
 	}
@@ -148,10 +149,12 @@ func (l *NVRTCLoader) Load(ctx context.Context, c *Compilation) (Kernel, error) 
 }
 
 type nativeKernel struct {
-	module    *cuda.Module
-	function  *cuda.Kernel
-	dev       *cuda.Device
-	signature cuda.Signature
+	cubinSHA256 string
+	entry       string
+	module      *cuda.Module
+	function    *cuda.Kernel
+	dev         *cuda.Device
+	signature   cuda.Signature
 }
 
 func (k *nativeKernel) Raw() driver.Function {

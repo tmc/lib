@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/compile/hotswap/stage"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
@@ -13,15 +15,17 @@ import (
 // Its zero value is invalid. The embedding application supplies qualifications
 // from its trusted receipt store.
 type StageQualification struct {
-	sourceDigest   string
-	artifactSHA256 string
+	sourceDigest    string
+	artifactSHA256  string
+	kernelArtifacts []hotswap.StageKernelArtifact
 }
 
 // QualifyStage validates a passing receipt against the retained candidate
 // artifact and binds it to the supplied stage source. The caller attests that
 // source and artifact correspond. This check does not reproduce compilation,
-// timings or correctness.
-func QualifyStage(source stage.Source, candidate []byte, r *receipt.Receipt) (StageQualification, error) {
+// timings or correctness. For a native stage, the caller also supplies the
+// approved CUBIN digest and entry for each named function.
+func QualifyStage(source stage.Source, candidate []byte, r *receipt.Receipt, kernels ...hotswap.StageKernelArtifact) (StageQualification, error) {
 	if source.Code == "" || len(candidate) == 0 || r == nil {
 		return StageQualification{}, errors.New("httpapi: stage qualification requires source, candidate artifact and receipt")
 	}
@@ -44,7 +48,7 @@ func QualifyStage(source stage.Source, candidate []byte, r *receipt.Receipt) (St
 	if !hasStatic {
 		return StageQualification{}, errors.New("httpapi: stage receipt has no static contract check")
 	}
-	return StageQualification{sourceDigest: stageSourceDigest(source), artifactSHA256: r.Candidate.SHA256}, nil
+	return StageQualification{sourceDigest: stageSourceDigest(source), artifactSHA256: r.Candidate.SHA256, kernelArtifacts: slices.Clone(kernels)}, nil
 }
 
 func stageSourceDigest(source stage.Source) string {

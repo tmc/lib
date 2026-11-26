@@ -102,14 +102,23 @@ func (f *fakeService) Close(context.Context) error { f.mark("Close"); return nil
 func TestExportedServiceEndpoints(t *testing.T) {
 	typ := reflect.TypeOf((*hotswap.Service)(nil))
 	endpoints := Endpoints()
-	if len(endpoints)+1 != typ.NumMethod() {
-		t.Fatalf("endpoints %d methods %d", len(endpoints), typ.NumMethod())
-	}
+	exposed := 0
 	for i := 0; i < typ.NumMethod(); i++ {
-		// PushWithAdmission is server policy on push, not a separate endpoint.
-		if typ.Method(i).Name != "PushWithAdmission" && endpoints[typ.Method(i).Name] == "" {
-			t.Errorf("missing endpoint for %s", typ.Method(i).Name)
+		name := typ.Method(i).Name
+		if name == "PushWithAdmission" || name == "RegisterQualifiedStage" || name == "PushQualifiedStage" {
+			// The regular stage routes resolve application-owned qualifications.
+			if endpoints[name] != "" {
+				t.Errorf("qualified method has a separate endpoint: %s", name)
+			}
+			continue
 		}
+		exposed++
+		if endpoints[name] == "" {
+			t.Errorf("missing endpoint for %s", name)
+		}
+	}
+	if len(endpoints) != exposed {
+		t.Fatalf("endpoints %d exposed methods %d", len(endpoints), exposed)
 	}
 	delete(endpoints, "Push")
 	if Endpoints()["Push"] == "" {

@@ -17,12 +17,12 @@ type qualifiedStageTestService struct {
 	digest string
 }
 
-func (s *qualifiedStageTestService) RegisterQualifiedStage(ctx context.Context, name string, b *stage.Builder, source stage.Source, spec hotswap.StageSpec, label, digest string) (hotswap.State, error) {
+func (s *qualifiedStageTestService) RegisterQualifiedStage(ctx context.Context, name string, b *stage.Builder, source stage.Source, spec hotswap.StageSpec, label, digest string, kernels ...hotswap.StageKernelArtifact) (hotswap.State, error) {
 	s.digest = digest
 	return s.RegisterStage(ctx, name, b, source, spec, label)
 }
 
-func (s *qualifiedStageTestService) PushQualifiedStage(ctx context.Context, name string, source stage.Source, spec hotswap.StageSpec, label, digest string) (*hotswap.PushResult, error) {
+func (s *qualifiedStageTestService) PushQualifiedStage(ctx context.Context, name string, source stage.Source, spec hotswap.StageSpec, label, digest string, kernels ...hotswap.StageKernelArtifact) (*hotswap.PushResult, error) {
 	s.digest = digest
 	return s.PushStage(ctx, name, source, spec, label)
 }
@@ -61,6 +61,16 @@ func TestStageQualification(t *testing.T) {
 	q, err := QualifyStage(source, candidate, r)
 	if err != nil {
 		t.Fatal(err)
+	}
+	kernel := hotswap.StageKernelArtifact{Function: "compute", CUBINSHA256: receipt.DigestBytes([]byte("test cubin")), Entry: "entry"}
+	kernelPins := []hotswap.StageKernelArtifact{kernel}
+	bound, err := QualifyStage(source, candidate, r, kernelPins...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kernelPins[0] = hotswap.StageKernelArtifact{}
+	if len(bound.kernelArtifacts) != 1 || bound.kernelArtifacts[0] != kernel {
+		t.Fatal("qualification aliases caller-owned pins")
 	}
 	if _, err := QualifyStage(source, []byte("other bytes"), r); err == nil {
 		t.Fatal("accepted different candidate bytes")

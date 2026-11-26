@@ -693,7 +693,12 @@ func (s *Service) Close(ctx context.Context) error {
 		}
 		s.closing = s.retainCleanup(lease)
 		s.closing.adopt(s.graphs)
-		s.closing.collect = func() error { return errors.Join(s.table.close(), s.modules.close()) }
+		s.closing.collect = func() error {
+			if err := s.closeStageDependencies(); err != nil {
+				return err
+			}
+			return errors.Join(s.table.close(), s.modules.close())
+		}
 	}
 	err := s.closing.Close()
 	s.observeError(err)

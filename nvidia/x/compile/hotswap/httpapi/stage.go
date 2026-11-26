@@ -23,8 +23,8 @@ type StageService interface {
 
 // QualifiedStageService binds stage publication to an exact compiled library.
 type QualifiedStageService interface {
-	RegisterQualifiedStage(context.Context, string, *stage.Builder, stage.Source, hotswap.StageSpec, string, string) (hotswap.State, error)
-	PushQualifiedStage(context.Context, string, stage.Source, hotswap.StageSpec, string, string) (*hotswap.PushResult, error)
+	RegisterQualifiedStage(context.Context, string, *stage.Builder, stage.Source, hotswap.StageSpec, string, string, ...hotswap.StageKernelArtifact) (hotswap.State, error)
+	PushQualifiedStage(context.Context, string, stage.Source, hotswap.StageSpec, string, string, ...hotswap.StageKernelArtifact) (*hotswap.PushResult, error)
 }
 
 // StageBinding fixes one application-owned stage's compilation and context.
@@ -41,7 +41,7 @@ type StageBinding struct {
 	Flags       []string
 
 	// Qualifications, when non-nil, restrict register_stage and push_stage
-	// to exact source and compile settings approved by the application.
+	// to the exact source, library and named function artifacts approved by the application.
 	// An empty non-nil slice admits neither operation.
 	Qualifications []StageQualification
 }
@@ -151,11 +151,11 @@ func (h *Handler) callStage(ctx context.Context, method string, q Request) (resp
 			if !ok {
 				return response, bad("application does not support qualified stage publication")
 			}
-			sha256 := binding.Qualifications[i].artifactSHA256
+			qf := binding.Qualifications[i]
 			if method == "register_stage" {
-				return state(qualified.RegisterQualifiedStage(ctx, q.Name, binding.Builder, source, schema, q.Label, sha256))
+				return state(qualified.RegisterQualifiedStage(ctx, q.Name, binding.Builder, source, schema, q.Label, qf.artifactSHA256, slices.Clone(qf.kernelArtifacts)...))
 			}
-			response.Push, err = qualified.PushQualifiedStage(ctx, q.Name, source, schema, q.Label, sha256)
+			response.Push, err = qualified.PushQualifiedStage(ctx, q.Name, source, schema, q.Label, qf.artifactSHA256, slices.Clone(qf.kernelArtifacts)...)
 			return response, err
 		}
 		if method == "register_stage" {

@@ -182,8 +182,13 @@ service receives the source, so HTTP callers cannot nominate their own
 receipts. The stage builder recompiles the approved source and checks the resulting
 host shared library against the retained receipt artifact before it is
 loaded or selected. The receipt candidate must be the stage library itself.
-A cubin receipt does not identify a host stage library. Use a reproducible
-compiler configuration and protect the generation directory through load.
+Use a reproducible compiler configuration and protect the generation
+directory through load. For a native stage, pass one StageKernelArtifact
+to QualifyStage for each named function. Its CUBIN SHA-256 and entry must
+match the registered kernel at publication. The stage version retains those
+specific loaded kernels, so an independent kernel update leaves the stage
+available until a new qualified pair is selected. A revert restores the
+prior stage library and its retained kernels.
 The service validates the compiler output identity and ABI; correctness and
 timing remain evidence supplied by the trusted receipt store.
 

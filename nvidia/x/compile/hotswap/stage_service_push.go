@@ -16,19 +16,21 @@ import (
 // Checker as kernels. A failed hook rolls back to the exact prior stage unless
 // KeepOnFailure. An unconfigured check never admits a candidate.
 func (s *Service) PushStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label string) (*PushResult, error) {
-	return s.pushStage(ctx, name, source, schema, label, "")
+	return s.pushStage(ctx, name, source, schema, label, stageQualification{})
 }
 
 // PushQualifiedStage requires the rebuilt library to match the approved
-// SHA-256 before the candidate can be loaded or selected.
-func (s *Service) PushQualifiedStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label, expectedSHA256 string) (*PushResult, error) {
-	if !validStageSHA256(expectedSHA256) {
-		return nil, errors.New("push stage: invalid qualified artifact digest")
+// SHA-256 before the candidate can be loaded or selected. The selected version
+// retains the capture of the approved named kernel generations.
+func (s *Service) PushQualifiedStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label, expectedSHA256 string, kernels ...StageKernelArtifact) (*PushResult, error) {
+	qualification, err := qualifyStage(schema, expectedSHA256, kernels)
+	if err != nil {
+		return nil, fmt.Errorf("push stage: %w", err)
 	}
-	return s.pushStage(ctx, name, source, schema, label, expectedSHA256)
+	return s.pushStage(ctx, name, source, schema, label, qualification)
 }
 
-func (s *Service) pushStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label, expectedSHA256 string) (result *PushResult, err error) {
+func (s *Service) pushStage(ctx context.Context, name string, source stage.Source, schema StageSpec, label string, qualification stageQualification) (result *PushResult, err error) {
 	if ctx == nil || s == nil || s.loader == nil {
 		return nil, errors.New("push stage: service and context are required")
 	}
@@ -84,14 +86,14 @@ func (s *Service) pushStage(ctx context.Context, name string, source stage.Sourc
 		s.requests.RUnlock()
 		return result, s.finishPush(result, buildErr, false)
 	}
-	if expectedSHA256 != "" && artifact.SHA256() != expectedSHA256 {
+	if qualification.library != "" && artifact.SHA256() != qualification.library {
 		s.requests.RUnlock()
 		return result, s.finishPush(result, errors.New("push stage: rebuilt artifact digest mismatch"), false)
 	}
 	var config CheckConfig
 	var marker *pushCheck
 	s.mutations.Lock()
-	err = s.pushStageLocked(ctx, name, source, schema, label, snapshot, prior, artifact, expectedSHA256, result, &config, &marker)
+	err = s.pushStageLocked(ctx, name, source, schema, label, snapshot, prior, artifact, qualification, result, &config, &marker)
 	s.mutations.Unlock()
 	s.requests.RUnlock()
 	defer func() {
@@ -130,7 +132,7 @@ func (s *Service) pushStage(ctx context.Context, name string, source stage.Sourc
 
 // pushStageLocked runs under both request and mutation gates. It releases the
 // request lease and all unpublished owners before any application Checker.
-func (s *Service) pushStageLocked(ctx context.Context, name string, source stage.Source, schema StageSpec, label string, snapshot State, prior *stageVersion, artifact *stage.Artifact, expectedSHA256 string, result *PushResult, config *CheckConfig, marker **pushCheck) (err error) {
+func (s *Service) pushStageLocked(ctx context.Context, name string, source stage.Source, schema StageSpec, label string, snapshot State, prior *stageVersion, artifact *stage.Artifact, qualification stageQualification, result *PushResult, config *CheckConfig, marker **pushCheck) (err error) {
 	if err := s.available(); err != nil {
 		return err
 	}
@@ -157,9 +159,6 @@ func (s *Service) pushStageLocked(ctx context.Context, name string, source stage
 	if err := s.stageFixtureAvailable(name, schema, settings, *config); err != nil {
 		return err
 	}
-	if err := s.stageFunctionsAvailable(schema); err != nil {
-		return err
-	}
 	requiredGenerations := uint64(1)
 	if config.Checker != nil && !config.KeepOnFailure {
 		requiredGenerations++
@@ -180,13 +179,20 @@ func (s *Service) pushStageLocked(ctx context.Context, name string, source stage
 	if err != nil {
 		return err
 	}
+	dependencies, err := s.bindStageFunctions(schema, qualification)
+	if err != nil {
+		return err
+	}
 	library, err := stage.Load(artifact)
 	cleanup.adopt(library)
+	if dependencies != nil {
+		cleanup.adopt(dependencies)
+	}
 	if err != nil {
 		return err
 	}
 	source.Flags = append([]string(nil), source.Flags...)
-	candidate := &stageVersion{spec: schema, builder: prior.builder, artifact: artifact, library: library, source: source}
+	candidate := &stageVersion{dependencies: dependencies, spec: schema, builder: prior.builder, artifact: artifact, library: library, source: source}
 	if f := config.Fixture; f != nil {
 		dev, err := s.stageDevice(schema)
 		if err != nil {
@@ -229,7 +235,7 @@ func (s *Service) pushStageLocked(ctx context.Context, name string, source stage
 		s.stages.rollback[*marker] = struct{}{}
 	}
 	s.stages.next++
-	selected := State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, ConfigRevision: snapshot.ConfigRevision, Label: label, SourceDigest: artifact.SourceDigest(), ArtifactSHA256: expectedSHA256}
+	selected := State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, ConfigRevision: snapshot.ConfigRevision, Label: label, SourceDigest: artifact.SourceDigest(), ArtifactSHA256: qualification.library}
 	candidate.state = selected
 	e.versions[selected.Version] = candidate
 	e.current = candidate
@@ -242,8 +248,8 @@ func (s *Service) pushStageLocked(ctx context.Context, name string, source stage
 }
 
 // RevertStage selects the retained original stage and advances Generation.
-// Stage functions are repinned on each new invocation; an existing fixture
-// keeps its exact recorded baseline function generations until it closes.
+// Qualified stage versions retain their own named kernel generations. An
+// unqualified stage selects current named kernels on each invocation.
 func (s *Service) RevertStage(ctx context.Context, name, label string) (State, error) {
 	if ctx == nil || s == nil {
 		return State{}, errors.New("revert stage: service and context are required")

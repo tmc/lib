@@ -40,12 +40,13 @@ type StageSpec struct {
 }
 
 type stageVersion struct {
-	state    State
-	spec     StageSpec
-	builder  *stage.Builder
-	artifact *stage.Artifact
-	library  *stage.Library
-	source   stage.Source
+	dependencies *stageDependencies
+	state        State
+	spec         StageSpec
+	builder      *stage.Builder
+	artifact     *stage.Artifact
+	library      *stage.Library
+	source       stage.Source
 }
 
 type stageEntry struct {
@@ -118,16 +119,18 @@ func (s *Service) stageDevice(spec StageSpec) (*cuda.Device, error) {
 // Artifact layout is checked by the actual compiler witness, not invented PTX.
 // Retain builder's generation directory through successful Service.Close.
 func (s *Service) RegisterStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label string) (State, error) {
-	return s.registerStage(ctx, name, builder, source, spec, label, "")
+	return s.registerStage(ctx, name, builder, source, spec, label, stageQualification{})
 }
 
 // RegisterQualifiedStage requires the rebuilt stage library to match the
-// application-approved SHA-256 before the service loads it.
-func (s *Service) RegisterQualifiedStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label, sha256 string) (State, error) {
-	if !validStageSHA256(sha256) {
-		return State{}, errors.New("register stage: invalid qualified artifact digest")
+// application-approved SHA-256 before the service loads it. It retains the
+// approved CUBIN and entry for each named function until service close.
+func (s *Service) RegisterQualifiedStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label, sha256 string, kernels ...StageKernelArtifact) (State, error) {
+	qualification, err := qualifyStage(spec, sha256, kernels)
+	if err != nil {
+		return State{}, fmt.Errorf("register stage: %w", err)
 	}
-	return s.registerStage(ctx, name, builder, source, spec, label, sha256)
+	return s.registerStage(ctx, name, builder, source, spec, label, qualification)
 }
 
 func validStageSHA256(digest string) bool {
@@ -138,7 +141,7 @@ func validStageSHA256(digest string) bool {
 	return err == nil && digest == hex.EncodeToString(b)
 }
 
-func (s *Service) registerStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label, sha256 string) (state State, err error) {
+func (s *Service) registerStage(ctx context.Context, name string, builder *stage.Builder, source stage.Source, spec StageSpec, label string, qualification stageQualification) (state State, err error) {
 	if ctx == nil || s == nil || s.loader == nil || name == "" || builder == nil {
 		return State{}, errors.New("register stage: service, context, name and builder are required")
 	}
@@ -161,7 +164,7 @@ func (s *Service) registerStage(ctx context.Context, name string, builder *stage
 	if err != nil {
 		return State{}, err
 	}
-	if sha256 != "" && a.SHA256() != sha256 {
+	if qualification.library != "" && a.SHA256() != qualification.library {
 		return State{}, errors.New("register stage: rebuilt artifact digest mismatch")
 	}
 	s.mutations.Lock()
@@ -175,17 +178,21 @@ func (s *Service) registerStage(ctx context.Context, name string, builder *stage
 	if exists {
 		return State{}, errors.New("register stage: name already exists")
 	}
-	if err := s.stageFunctionsAvailable(spec); err != nil {
-		return State{}, err
-	}
 	lease, err := s.acquireStage(ctx, name, spec)
 	if err != nil {
 		return State{}, err
 	}
 	cleanup := s.retainCleanup(lease)
 	defer func() { err = errors.Join(err, cleanup.Close()); s.observeError(err) }()
+	dependencies, err := s.bindStageFunctions(spec, qualification)
+	if err != nil {
+		return State{}, err
+	}
 	library, err := stage.Load(a)
 	cleanup.adopt(library)
+	if dependencies != nil {
+		cleanup.adopt(dependencies)
+	}
 	if err != nil {
 		return State{}, err
 	}
@@ -193,9 +200,9 @@ func (s *Service) registerStage(ctx context.Context, name string, builder *stage
 		return State{}, errors.New("stage generation counter exhausted")
 	}
 	s.stages.next++
-	state = State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, Label: label, SourceDigest: a.SourceDigest(), ArtifactSHA256: sha256}
+	state = State{Name: name, Kind: "stage", Generation: s.stages.next, Version: s.stages.next, Label: label, SourceDigest: a.SourceDigest(), ArtifactSHA256: qualification.library}
 	source.Flags = append([]string(nil), source.Flags...)
-	v := &stageVersion{state: state, spec: spec, builder: builder, artifact: a, library: library, source: source}
+	v := &stageVersion{dependencies: dependencies, state: state, spec: spec, builder: builder, artifact: a, library: library, source: source}
 	if s.stages.entries == nil {
 		s.stages.entries = make(map[string]*stageEntry)
 	}
@@ -225,27 +232,40 @@ func (s *Service) acquireStage(ctx context.Context, name string, spec StageSpec)
 	return lease, err
 }
 
-// The caller holds the mutation gate, so an inspected kernel cannot disappear
-// before its actual pin is obtained by a stage call.
-func (s *Service) stageFunctionsAvailable(spec StageSpec) error {
+// bindStageFunctions checks the current owners under the mutation gate and
+// retains pins for a qualified stage before releasing the table lock.
+func (s *Service) bindStageFunctions(spec StageSpec, qualification stageQualification) (*stageDependencies, error) {
 	dev, err := s.stageDevice(spec)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.table.mu.RLock()
 	defer s.table.mu.RUnlock()
-	for _, f := range spec.Functions {
+	var dependencies stageDependencies
+	for i, f := range spec.Functions {
 		e := s.table.entries[f.Kernel]
 		if s.table.closed || e == nil || e.current.Load() == nil || e.current.Load().retired {
-			return fmt.Errorf("stage function %s references an unavailable kernel %s", f.Name, f.Kernel)
+			return nil, fmt.Errorf("stage function %s references an unavailable kernel %s", f.Name, f.Kernel)
 		}
 		g := e.current.Load()
 		owner, ok := g.owner.(*nativeKernel)
 		if !ok || owner == nil || owner.dev != dev || g.function == 0 {
-			return fmt.Errorf("stage function %s has no actual kernel owner for the device", f.Name)
+			return nil, fmt.Errorf("stage function %s has no actual kernel owner for the device", f.Name)
+		}
+		if qualification.library != "" {
+			if err := checkStageKernelArtifact(qualification.kernels[i], owner); err != nil {
+				return nil, err
+			}
+			dependencies.pins = append(dependencies.pins, &generationPin{table: &s.table, gen: g})
 		}
 	}
-	return nil
+	if len(dependencies.pins) == 0 {
+		return nil, nil
+	}
+	for _, pin := range dependencies.pins {
+		pin.gen.pins.Add(1)
+	}
+	return &dependencies, nil
 }
 
 // StageLaunch supplies retained named device buffers and the owning stream.
@@ -422,21 +442,12 @@ func (c *stageCallable) Launch(cfg cuda.Config, args ...any) error {
 		buffers = append(buffers, stage.Buffer{Name: &name[0], Pointer: uint64(ptr), Bytes: uint64(b.Bytes)})
 	}
 	var functions []stage.Function
-	if len(c.functions) == 0 {
-		for _, binding := range c.version.spec.Functions {
-			p, _, err := c.service.table.pin(binding.Kernel)
-			if err != nil {
-				return errors.Join(err, c.releaseFunctions())
-			}
-			c.functions = append(c.functions, p)
-		}
+	pins, err := c.functionPins()
+	if err != nil {
+		return err
 	}
 	for i, binding := range c.version.spec.Functions {
-		p := c.functions[i]
-		owner, ok := p.gen.owner.(*nativeKernel)
-		if !ok || owner == nil || owner.dev != c.dev || p.gen.function == 0 {
-			return errors.Join(errors.New("stage function is not a pinned kernel of the actual device"), c.releaseFunctions())
-		}
+		p := pins[i]
 		name := append([]byte(binding.Name), 0)
 		names = append(names, name)
 		functions = append(functions, stage.Function{Name: &name[0], Handle: uintptr(p.gen.function)})
@@ -455,6 +466,31 @@ func (c *stageCallable) Launch(cfg cuda.Config, args ...any) error {
 	return c.dev.WithContext(func() error {
 		return cfg.Stream.WithHandle(func(h driver.Stream) error { stream = h; return invoke() })
 	})
+}
+
+// functionPins returns the exact owners used to populate this launch's context.
+// Qualified versions own these pins. Other calls own their per-request pins.
+func (c *stageCallable) functionPins() ([]*generationPin, error) {
+	pins := c.version.dependencies
+	if pins != nil {
+		return pins.pins, nil
+	}
+	if len(c.functions) == 0 {
+		for _, binding := range c.version.spec.Functions {
+			p, _, err := c.service.table.pin(binding.Kernel)
+			if err != nil {
+				return nil, errors.Join(err, c.releaseFunctions())
+			}
+			c.functions = append(c.functions, p)
+		}
+	}
+	for _, p := range c.functions {
+		owner, ok := p.gen.owner.(*nativeKernel)
+		if !ok || owner == nil || owner.dev != c.dev || p.gen.function == 0 {
+			return nil, errors.Join(errors.New("stage function is not a pinned kernel of the actual device"), c.releaseFunctions())
+		}
+	}
+	return c.functions, nil
 }
 
 func (c *stageCallable) Wait(ctx context.Context, stream *cuda.Stream) error {
@@ -539,6 +575,21 @@ func (s *Service) closeStages() error {
 		for _, v := range e.versions {
 			if err := v.library.Close(); err != nil {
 				return err
+			}
+		}
+	}
+	return nil
+}
+
+// closeStageDependencies runs after all calls and libraries close, under the
+// final device lease and before the kernel table closes.
+func (s *Service) closeStageDependencies() error {
+	for _, e := range s.stages.entries {
+		for _, v := range e.versions {
+			if v.dependencies != nil {
+				if err := v.dependencies.Close(); err != nil {
+					return err
+				}
 			}
 		}
 	}
