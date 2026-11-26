@@ -219,7 +219,13 @@ func categoryFootprint(regions []Region, dynamic bool) int64 {
 	return max
 }
 
+// alignUp returns the least multiple of a that is >= v. It reports false if
+// v is negative, a is not positive, or the result overflows int64. Plan.Add
+// passes only non-negative offsets and positive alignments.
 func alignUp(v, a int64) (int64, bool) {
+	if v < 0 || a <= 0 {
+		return 0, false
+	}
 	rem := v % a
 	if rem == 0 {
 		return v, true

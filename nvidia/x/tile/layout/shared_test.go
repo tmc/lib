@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -144,5 +145,32 @@ func TestStagedCopyFixtureRefusesUnmeasuredRubin(t *testing.T) {
 		if _, err := StagedCopyFixtureSource(target, 8); err == nil {
 			t.Errorf("StagedCopyFixtureSource(%q) succeeded, want refusal", target)
 		}
+	}
+}
+
+func TestAlignUp(t *testing.T) {
+	tests := []struct {
+		name   string
+		v, a   int64
+		want   int64
+		wantOK bool
+	}{
+		{"zero", 0, 4, 0, true},
+		{"aligned", 8, 4, 8, true},
+		{"round_up", 5, 4, 8, true},
+		{"align_one", 7, 1, 7, true},
+		{"max_aligned", math.MaxInt64 - 7, 8, math.MaxInt64 - 7, true},
+		{"overflow", math.MaxInt64 - 2, 4, 0, false},
+		{"negative_value", -3, 4, 0, false},
+		{"zero_alignment", 8, 0, 0, false},
+		{"negative_alignment", 8, -4, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := alignUp(tt.v, tt.a)
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("alignUp(%d, %d) = %d, %v, want %d, %v", tt.v, tt.a, got, ok, tt.want, tt.wantOK)
+			}
+		})
 	}
 }
