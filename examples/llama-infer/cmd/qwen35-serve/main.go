@@ -62,6 +62,7 @@ func main() {
 	device := flag.Int("device", 0, "CUDA device ordinal")
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
+	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for dense block-FP8")
 	flag.Parse()
 
 	if *modelDir == "" || (!*parity && !*serve) {
@@ -78,11 +79,12 @@ func main() {
 		log.Fatalf("load tokenizer: %v", err)
 	}
 	eng, err := qwen35.NewEngine(*modelDir, qwen35.EngineOptions{
-		DeviceOrdinal: *device,
-		MaxBatch:      *maxBatch,
-		MaxSeqLen:     *maxSeq,
-		UseCUDAGraph:  *useGraph,
-		ExactReplay:   *exactReplay,
+		DeviceOrdinal:  *device,
+		MaxBatch:       *maxBatch,
+		MaxSeqLen:      *maxSeq,
+		UseCUDAGraph:   *useGraph,
+		ExactReplay:    *exactReplay,
+		BatchInvariant: *batchInvariant,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)

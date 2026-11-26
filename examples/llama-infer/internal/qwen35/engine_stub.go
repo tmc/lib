@@ -6,11 +6,12 @@ import "errors"
 
 // EngineOptions configures a CUDA Qwen3.5 inference engine.
 type EngineOptions struct {
-	DeviceOrdinal int
-	MaxBatch      int
-	MaxSeqLen     int
-	UseCUDAGraph  bool
-	ExactReplay   bool
+	DeviceOrdinal  int
+	MaxBatch       int
+	MaxSeqLen      int
+	UseCUDAGraph   bool
+	ExactReplay    bool
+	BatchInvariant bool
 }
 
 // Engine is a stub on platforms without CUDA driver support.

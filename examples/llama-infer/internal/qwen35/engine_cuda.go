@@ -26,6 +26,10 @@ type EngineOptions struct {
 
 	// ExactReplay runs prefill and decode through the same one-token kernels.
 	ExactReplay bool
+
+	// BatchInvariant uses the same tensor-core reduction at every batch size.
+	// It is available for dense FP8 checkpoints.
+	BatchInvariant bool
 }
 
 type kernels struct {
@@ -154,6 +158,10 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opts.BatchInvariant && (opts.ExactReplay || cfg.IsMoE() || cfg.Quant.Method != "fp8" ||
+		cfg.Quant.WeightBlockSize != [2]int{128, 128}) {
+		return nil, fmt.Errorf("qwen35: batch-invariant mode requires a dense block-FP8 checkpoint and exact replay off")
+	}
 	if err := cuda.Init(); err != nil {
 		return nil, fmt.Errorf("qwen35: cuda init: %w", err)
 	}
@@ -227,6 +235,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		return nil, err
 	}
 	e.weights = weights
+	if opts.BatchInvariant {
+		if err := validateInvariantWeights(weights); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
 
 	if err := e.allocScratchAndCaches(ssmElemBytes); err != nil {
 		e.Close()
@@ -645,7 +659,7 @@ func (e *Engine) launchLinearMMA(w *GPUWeight, y cuda.Slice[float32], batch int)
 
 func (e *Engine) launchDeltaProjections(lw *GPULayerWeights, batch int) error {
 	a, b := &lw.InProjA, &lw.InProjB
-	if batch > 1 && a.Format == QuantBF16 && b.Format == QuantBF16 &&
+	if (batch > 1 || e.opts.BatchInvariant) && a.Format == QuantBF16 && b.Format == QuantBF16 &&
 		a.Rows == b.Rows && a.Rows <= 64 && a.Cols == b.Cols && a.Cols%2 == 0 {
 		return e.k.gemvBF16F16SmallPair.Grid(uint32(a.Rows), 1, 1).Block(uint32(32*batch), 1, 1).On(e.stream).Launch(
 			a.Data.Ptr(), b.Data.Ptr(), e.dXF16.Ptr(), e.dA.Ptr(), e.dB.Ptr(),
@@ -659,7 +673,7 @@ func (e *Engine) launchDeltaProjections(lw *GPULayerWeights, batch int) error {
 }
 
 func (e *Engine) launchLinear(w *GPUWeight, x, y cuda.Slice[float32], batch int, reuseXF16 bool) error {
-	if batch == 1 {
+	if batch == 1 && !e.opts.BatchInvariant {
 		return e.launchLinearB1(w, x, y)
 	}
 	if !reuseXF16 {
@@ -829,12 +843,17 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 
 func (e *Engine) launchDecodeLMHead(batch int) error {
 	w := &e.weights.LMHead
-	if batch == 1 || w.Format != QuantBF16 {
+	if batch == 1 && !e.opts.BatchInvariant || w.Format != QuantBF16 {
 		return e.launchLinear(w, e.dNormed, e.dLogits, batch, false)
 	}
 	// All layer projections have finished, so the head can use the MMA
 	// activation scratch in BF16 instead of F16.
 	n := batch * w.Cols
+	if e.opts.BatchInvariant && batch < 8 {
+		if err := e.dXF16.Slice(n, 8*w.Cols).MemsetAsync(0, e.stream); err != nil {
+			return err
+		}
+	}
 	if err := e.k.f32ToBF16.Grid(uint32((n+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
 		e.dNormed.Ptr(), e.dXF16.Ptr(), int32(n),
 	); err != nil {
