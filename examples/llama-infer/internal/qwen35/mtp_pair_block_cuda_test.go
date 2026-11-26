@@ -26,6 +26,9 @@ func requireNativeMTPPair(t *testing.T) {
 
 func newMTPPairEngine(t *testing.T, cfg *Config, stateBytes int) (*Engine, mtpPairProjections) {
 	t.Helper()
+	if cfg.NumLinearAttnLayers() == 0 || cfg.NumFullAttnLayers() == 0 || cfg.LinearValueDim() == 0 {
+		t.Fatal("pair block fixture needs nonempty hybrid scratch")
+	}
 	dev, err := cuda.NewDevice(0)
 	invariantCheck(t, err)
 	e := &Engine{dev: dev, cfg: cfg, opts: EngineOptions{MaxBatch: 2, MaxSeqLen: 4}}
@@ -54,10 +57,14 @@ func newMTPPairEngine(t *testing.T, cfg *Config, stateBytes int) (*Engine, mtpPa
 func mtpPairTestConfig() *Config {
 	return &Config{
 		HiddenSize: 512, IntermediateSize: 528, VocabSize: 32,
-		NumHiddenLayers: 1, LayerTypes: []string{"full_attention"},
+		// Allocate real hybrid scratch even when a test launches only
+		// one block. The device allocator rejects zero-sized buffers.
+		NumHiddenLayers: 2, LayerTypes: []string{"linear_attention", "full_attention"},
 		NumAttentionHeads: 2, NumKeyValueHeads: 1, HeadDim: 256,
 		AttnOutputGate: true, PartialRotaryFactor: 0.5, RopeTheta: 10000,
-		RMSNormEps: 1e-6,
+		RMSNormEps: 1e-6, LinearConvKernelDim: 4,
+		LinearKeyHeadDim: 128, LinearValueHeadDim: 128,
+		LinearNumKeyHeads: 1, LinearNumValueHeads: 2,
 	}
 }
 

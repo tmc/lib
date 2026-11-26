@@ -21,11 +21,8 @@ func TestNativeMTPPairDeltaNetBits(t *testing.T) {
 	} {
 		t.Run(tc.format.String(), func(t *testing.T) {
 			c := mtpPairTestConfig()
-			c.NumHiddenLayers = 2
-			c.LayerTypes = []string{"linear_attention", "linear_attention"}
-			c.LinearConvKernelDim = 4
-			c.LinearKeyHeadDim, c.LinearValueHeadDim = 128, 128
-			c.LinearNumKeyHeads, c.LinearNumValueHeads = 1, 2
+			c.NumHiddenLayers = 3
+			c.LayerTypes = []string{"linear_attention", "linear_attention", "full_attention"}
 			e, p := newMTPPairEngine(t, c, tc.stateBytes)
 			testMTPPairDelta(t, e, p, tc.format, tc.stateBytes)
 		})

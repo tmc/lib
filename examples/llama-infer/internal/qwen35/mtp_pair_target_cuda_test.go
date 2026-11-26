@@ -10,11 +10,6 @@ import (
 func TestNativeMTPPairTargetBits(t *testing.T) {
 	requireNativeMTPPair(t)
 	c := mtpPairTestConfig()
-	c.NumHiddenLayers = 2
-	c.LayerTypes = []string{"linear_attention", "full_attention"}
-	c.LinearConvKernelDim = 4
-	c.LinearKeyHeadDim, c.LinearValueHeadDim = 128, 128
-	c.LinearNumKeyHeads, c.LinearNumValueHeads = 1, 2
 	e, p := newMTPPairEngine(t, c, 2)
 	f := newMTPPairBlockFixture(t, e)
 	h, v := c.HiddenSize, c.VocabSize
