@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda/graph"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
@@ -113,5 +114,16 @@ func TestScaledFP8GEMVCanaryDrainNeedsLease(t *testing.T) {
 	}
 	if err := drainFP8GEMVCanary(func() bool { return true }, drain); err != nil || !drained {
 		t.Fatalf("lease did not permit drain: %v", err)
+	}
+}
+
+func TestScaledFP8GEMVCaptureAdmission(t *testing.T) {
+	if err := checkFP8Capture(driver.StreamCaptureStatusNone); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []driver.StreamCaptureStatus{driver.StreamCaptureStatusActive, driver.StreamCaptureStatusInvalidated, 77} {
+		if err := checkFP8Capture(status); !errors.Is(err, errFP8GEMVCapture) {
+			t.Errorf("capture status %s passed or returned wrong error: %v", status, err)
+		}
 	}
 }

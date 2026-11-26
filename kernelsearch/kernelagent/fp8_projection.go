@@ -23,6 +23,8 @@ import (
 const fp8GEMVSpec = "quant/scaled_fp8_gemv"
 const fp8GEMVCandidate = "ScaledFP8GEMVBitScale"
 
+var errFP8GEMVCapture = errors.New("kernelagent: FP8 projection stream is capturing")
+
 // FP8GEMVVariant binds a compiled variant to its actual CUDA symbol.
 type FP8GEMVVariant struct {
 	Symbol string
@@ -227,7 +229,8 @@ func (g *ScaledFP8GEMV) owns(v FP8GEMVVariant) bool {
 }
 
 // LaunchDormant enqueues one variant on typed private buffers. The caller
-// measures and drains the stream and keeps the owner alive until completion.
+// measures and drains the stream. The caller must not begin or end capture,
+// or perform raw stream operations, concurrently with this call.
 func (g *ScaledFP8GEMV) LaunchDormant(v FP8GEMVVariant, stream *cuda.Stream, b FP8GEMVBuffers) error {
 	if g == nil {
 		return fmt.Errorf("kernelagent: nil FP8 projection owner")
@@ -244,10 +247,23 @@ func (g *ScaledFP8GEMV) LaunchDormant(v FP8GEMVVariant, stream *cuda.Stream, b F
 	if err != nil {
 		return err
 	}
+	params, err := cuda.PackArgs(args...)
+	if err != nil {
+		release()
+		return err
+	}
+	attempted := false
+	err = withUncapturedFP8Stream(stream, func(raw driver.Stream) error {
+		attempted = true
+		g.dormant.Add(1)
+		return v.Function.LaunchKernel(driver.Dims(g.rows, 1, 1), driver.Dims(g.block, 1, 1), 0, raw, params)
+	})
+	if !attempted {
+		release()
+		return err
+	}
 	// A native error may report an earlier asynchronous launch failure.
 	// Let the stream release these borrows only after confirmed completion.
-	g.dormant.Add(1)
-	err = g.launcher(v, stream).Launch(args...)
 	stream.AddCleanup(func() {
 		release()
 		g.dormant.Add(-1)
@@ -271,8 +287,9 @@ type FP8GEMVGraph struct {
 }
 
 // Bind creates the owner's exact incumbent node and executable. Caller-supplied
-// graphs, functions and integer dimensions never enter this boundary. On a
-// construction error a returned binding owns pending cleanup.
+// graphs, functions and integer dimensions never enter this boundary. The
+// stream must not be captured or used through raw bindings concurrently
+// with this graph. On construction error a returned binding owns cleanup.
 func (g *ScaledFP8GEMV) Bind(stream *cuda.Stream, b FP8GEMVBuffers) (*FP8GEMVGraph, error) {
 	if g == nil {
 		return nil, fmt.Errorf("kernelagent: nil FP8 projection owner")
@@ -286,6 +303,10 @@ func (g *ScaledFP8GEMV) Bind(stream *cuda.Stream, b FP8GEMVBuffers) (*FP8GEMVGra
 	if !nativeLease() {
 		g.mu.Unlock()
 		return nil, timing.ErrHardwareLockRequired
+	}
+	if err := checkFP8Stream(stream); err != nil {
+		g.mu.Unlock()
+		return nil, err
 	}
 	args, release, err := g.borrowArgs(b)
 	if err != nil {
@@ -337,7 +358,48 @@ func (r *FP8GEMVGraph) Launch() error {
 	if !nativeLease() {
 		return timing.ErrHardwareLockRequired
 	}
+	return r.launchUncaptured()
+}
+
+func (r *FP8GEMVGraph) launchUncaptured() error {
+	if err := checkFP8Stream(r.stream); err != nil {
+		return err
+	}
 	return r.exec.Launch(r.stream)
+}
+
+func (r *FP8GEMVGraph) drainUncaptured(ctx context.Context) error {
+	if err := checkFP8Stream(r.stream); err != nil {
+		return err
+	}
+	return r.stream.Synchronize(ctx)
+}
+
+func checkFP8Stream(stream *cuda.Stream) error {
+	return withUncapturedFP8Stream(stream, func(driver.Stream) error { return nil })
+}
+
+func withUncapturedFP8Stream(stream *cuda.Stream, fn func(driver.Stream) error) error {
+	dev := stream.Device()
+	return stream.WithHandle(func(raw driver.Stream) error {
+		return dev.WithContext(func() error {
+			status, err := raw.IsCapturing()
+			if err != nil {
+				return fmt.Errorf("kernelagent: query FP8 projection stream capture: %w", err)
+			}
+			if err := checkFP8Capture(status); err != nil {
+				return err
+			}
+			return fn(raw)
+		})
+	})
+}
+
+func checkFP8Capture(status driver.StreamCaptureStatus) error {
+	if status != driver.StreamCaptureStatusNone {
+		return fmt.Errorf("%w: %s", errFP8GEMVCapture, status)
+	}
+	return nil
 }
 
 // Tune evaluates the registered edit on this exact binding. Tune owns the
@@ -365,7 +427,7 @@ func (r *FP8GEMVGraph) Tune(ctx context.Context, trial GraphTrial, verify func(c
 		if !nativeLease() {
 			return nil, timing.ErrHardwareLockRequired
 		}
-		if err := r.stream.Synchronize(ctx); err != nil {
+		if err := r.drainUncaptured(ctx); err != nil {
 			return nil, err
 		}
 		return func() {}, nil
@@ -388,14 +450,14 @@ func (r *FP8GEMVGraph) Tune(ctx context.Context, trial GraphTrial, verify func(c
 			if !active || ctx.Err() != nil || !nativeLease() {
 				return fmt.Errorf("kernelagent: FP8 projection canary launch unavailable")
 			}
-			return r.exec.Launch(r.stream)
+			return r.launchUncaptured()
 		}
 		defer func() {
 			scope.Lock()
 			active = false
 			scope.Unlock()
 			if drainErr := drainFP8GEMVCanary(nativeLease, func() error {
-				return r.stream.Synchronize(context.Background())
+				return r.drainUncaptured(context.Background())
 			}); drainErr != nil {
 				// Completion of the canary's last launch is unproven.
 				trial.Quarantine(drainErr)
@@ -442,7 +504,7 @@ func (r *FP8GEMVGraph) Close() error {
 		return timing.ErrHardwareLockRequired
 	}
 	if r.exec != nil {
-		if err := r.stream.Synchronize(context.Background()); err != nil {
+		if err := r.drainUncaptured(context.Background()); err != nil {
 			return err
 		}
 		if err := r.exec.Close(); err != nil {

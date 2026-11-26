@@ -127,6 +127,24 @@ func TestNativeScaledFP8GEMVTuning(t *testing.T) {
 	if err := binding.Close(); err == nil {
 		t.Fatal("module owner closed with a resident graph")
 	}
+	var dormantCapture, residentCapture error
+	captured, err := graph.Capture(stream, func() {
+		dormantCapture = binding.LaunchDormant(candidate, stream, FP8GEMVBuffers{Input: dormantX, Weights: w, Scales: s, Output: dormantY})
+		residentCapture = resident.Launch()
+	})
+	if captured != nil {
+		t.Cleanup(func() { checkNativeGraphErr(t, captured.Close()) })
+	}
+	checkNativeGraphErr(t, err)
+	if !errors.Is(dormantCapture, errFP8GEMVCapture) || !errors.Is(residentCapture, errFP8GEMVCapture) {
+		t.Fatalf("capture admission dormant=%v resident=%v", dormantCapture, residentCapture)
+	}
+	capturedNodes, err := captured.Nodes()
+	checkNativeGraphErr(t, err)
+	if len(capturedNodes) != 0 || binding.dormant.Load() != 0 {
+		t.Fatalf("capture rejection retained nodes or dormant work: %d/%d", len(capturedNodes), binding.dormant.Load())
+	}
+	t.Log("capture rejected dormant and resident enqueues without adding a node")
 	rogueGraph, err := graph.New(dev)
 	checkNativeGraphErr(t, err)
 	t.Cleanup(func() { checkNativeGraphErr(t, rogueGraph.Close()) })
