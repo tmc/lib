@@ -115,8 +115,8 @@ func (p BlockFP8) Module() (*tileir.Module, error) {
 
 	ptr8 := tileir.NewTile(nil, tileir.NewPointer(f8))
 	ptr32 := tileir.NewTile(nil, tileir.NewPointer(f32))
-	mod := &tileir.Module{Name: "block_fp8_prefill", Functions: []*tileir.Function{{
-		Name: "block_fp8_prefill", Entry: true,
+	mod := &tileir.Module{Name: blockFP8Entry, Functions: []*tileir.Function{{
+		Name: blockFP8Entry, Entry: true,
 		Params: []*tileir.Param{
 			tilebuild.Param("%x", ptr8), tilebuild.Param("%w", ptr8),
 			tilebuild.Param("%xs", ptr32), tilebuild.Param("%ws", ptr32), tilebuild.Param("%y", ptr32),

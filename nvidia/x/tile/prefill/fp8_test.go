@@ -127,15 +127,7 @@ func TestBlockFP8Assemble(t *testing.T) {
 	}
 	for _, tc := range shapes {
 		t.Run(tc.name, func(t *testing.T) {
-			mod, err := tc.Module()
-			if err != nil {
-				t.Fatal(err)
-			}
-			code, err := mod.EncodeBytecode()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tileir.Assemble(t.Context(), code, tileir.WithPath(path), tileir.WithArch(12, 1)); err != nil {
+			if _, err := tc.Compile(t.Context(), tileir.WithPath(path)); err != nil {
 				t.Fatal(err)
 			}
 		})
