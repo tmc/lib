@@ -35,7 +35,7 @@ func TestCooperativePrefillSelection(t *testing.T) {
 
 func TestCooperativePrefillShapeAndArtifact(t *testing.T) {
 	valid := GPUWeight{Rows: 17408, Cols: 5120, ScaleCols: 40, Format: QuantFP8Block}
-	if !cooperativeWeight(&valid) {
+	if !cooperativeWeight(&valid, cooperativeGateShape) {
 		t.Fatal("qualified shape was rejected")
 	}
 	for _, bad := range []GPUWeight{
@@ -44,11 +44,34 @@ func TestCooperativePrefillShapeAndArtifact(t *testing.T) {
 		{Rows: 17408, Cols: 5120, ScaleCols: 39, Format: QuantFP8Block},
 		{Rows: 17408, Cols: 5120, ScaleCols: 40, Format: QuantBF16},
 	} {
-		if cooperativeWeight(&bad) {
+		if cooperativeWeight(&bad, cooperativeGateShape) {
 			t.Fatalf("accepted unqualified weight: %+v", bad)
 		}
 	}
-	if err := verifyCooperativePrefill([]byte("wrong artifact")); err == nil {
+	if err := verifyCooperativePrefill([]byte("wrong artifact"), cooperativePrefillDigest); err == nil {
 		t.Fatal("accepted unqualified cubin")
+	}
+}
+
+func TestCooperativeDownPrefill(t *testing.T) {
+	opts := EngineOptions{PrefillFP8CooperativeDownCubin: "down.cubin"}
+	enabled := selectTilePrefill(opts, true, false, 121)
+	if !enabled.PrefillFP8MMA || enabled.PrefillTileFP8Wide || enabled.PrefillFP8CooperativeDownCubin != opts.PrefillFP8CooperativeDownCubin {
+		t.Fatalf("unexpected cooperative down options: %+v", enabled)
+	}
+	for _, disabled := range []EngineOptions{
+		selectTilePrefill(opts, true, false, 120),
+		selectTilePrefill(opts, false, false, 121),
+		selectTilePrefill(opts, true, true, 121),
+		selectTilePrefill(EngineOptions{PrefillFP8CooperativeDownCubin: "down.cubin", ExactReplay: true}, true, false, 121),
+		selectTilePrefill(EngineOptions{PrefillFP8CooperativeDownCubin: "down.cubin", BatchInvariant: true}, true, false, 121),
+	} {
+		if disabled.PrefillFP8MMA || disabled.PrefillFP8CooperativeDownCubin != "" {
+			t.Fatalf("unexpected cooperative down options: %+v", disabled)
+		}
+	}
+	down := GPUWeight{Rows: 5120, Cols: 17408, ScaleCols: 136, Format: QuantFP8Block}
+	if !cooperativeWeight(&down, cooperativeDownShape) || cooperativeWeight(&down, cooperativeGateShape) {
+		t.Fatal("down projection admitted on the wrong route")
 	}
 }

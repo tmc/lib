@@ -12,38 +12,46 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-const cooperativePrefillDigest = "98e851054f912bec5b2fe4b0e79d8a2f3ef09878bf1a248cfb8d9291bfe8ebc1"
+const (
+	cooperativePrefillDigest = "98e851054f912bec5b2fe4b0e79d8a2f3ef09878bf1a248cfb8d9291bfe8ebc1"
+	cooperativeDownDigest    = "2c8880223c3ed630eda0b5212d5a5c5b4d6562bfe3aea6420d998dabfce96c89"
+)
+
+var (
+	cooperativeGateShape = tileProjection{17408, 5120}
+	cooperativeDownShape = tileProjection{5120, 17408}
+)
 
 type cooperativePrefill struct {
+	shape  tileProjection
 	module *cuda.Module
 	kernel *cuda.Kernel
 	x      *driver.TensorMap
 	weight map[driver.DevicePtr]*driver.TensorMap
 }
 
-func verifyCooperativePrefill(image []byte) error {
+func verifyCooperativePrefill(image []byte, digest string) error {
 	got := fmt.Sprintf("%x", sha256.Sum256(image))
-	if got != cooperativePrefillDigest {
-		return fmt.Errorf("cooperative prefill cubin SHA256 %s, want %s", got, cooperativePrefillDigest)
+	if got != digest {
+		return fmt.Errorf("cooperative prefill cubin SHA256 %s, want %s", got, digest)
 	}
 	return nil
 }
 
-func cooperativeWeight(w *GPUWeight) bool {
+func cooperativeWeight(w *GPUWeight, shape tileProjection) bool {
 	key, ok := tileShape(w)
-	return ok && key == (tileProjection{17408, 5120})
+	return ok && key == shape
 }
 
-func cooperativeTensorMap(ptr driver.DevicePtr, rows uint64) (*driver.TensorMap, error) {
+func cooperativeTensorMap(ptr driver.DevicePtr, rows, depth uint64) (*driver.TensorMap, error) {
 	if ptr == 0 || uint64(ptr)%16 != 0 {
 		return nil, fmt.Errorf("unaligned cooperative prefill tensor base")
 	}
 	m := driver.NewTensorMap()
-	dims := [2]uint64{5120, rows}
-	stride := uint64(5120)
+	dims := [2]uint64{depth, rows}
 	box, step := [2]uint32{128, 64}, [2]uint32{1, 1}
 	if err := driver.TensorMapEncodeTiled(m, driver.TensorMapDataTypeUint8, 2, ptr,
-		&dims[0], &stride, &box[0], &step[0],
+		&dims[0], &depth, &box[0], &step[0],
 		driver.TensorMapInterleaveNone, driver.TensorMapSwizzle128B,
 		driver.TensorMapL2PromotionNone, driver.TensorMapFloatOobFillNone); err != nil {
 		return nil, err
@@ -51,16 +59,15 @@ func cooperativeTensorMap(ptr driver.DevicePtr, rows uint64) (*driver.TensorMap,
 	return m, nil
 }
 
-func (e *Engine) prepareCooperativePrefill() error {
-	path := e.opts.PrefillFP8CooperativeCubin
+func (e *Engine) prepareCooperativePrefill(p *cooperativePrefill, path, digest string, shape tileProjection) error {
+	p.shape = shape
 	image, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read cooperative prefill cubin: %w", err)
 	}
-	if err := verifyCooperativePrefill(image); err != nil {
+	if err := verifyCooperativePrefill(image, digest); err != nil {
 		return err
 	}
-	p := &e.cooperativePrefill
 	p.module, err = cuda.LoadModule(e.dev, image)
 	if err != nil {
 		return fmt.Errorf("load cooperative prefill cubin: %w", err)
@@ -77,18 +84,22 @@ func (e *Engine) prepareCooperativePrefill() error {
 		if residency < 1 {
 			return fmt.Errorf("cooperative prefill admits no resident CTA")
 		}
-		if e.dPrefillXFP8.Len() < panelPrefillTokens*5120 {
+		if e.dPrefillXFP8.Len() < panelPrefillTokens*shape.cols {
 			return fmt.Errorf("cooperative prefill activation scratch is too small")
 		}
-		p.x, err = cooperativeTensorMap(e.dPrefillXFP8.Ptr(), panelPrefillTokens)
+		p.x, err = cooperativeTensorMap(e.dPrefillXFP8.Ptr(), panelPrefillTokens, uint64(shape.cols))
 		if err != nil {
 			return fmt.Errorf("encode cooperative prefill activation map: %w", err)
 		}
 		p.weight = make(map[driver.DevicePtr]*driver.TensorMap)
 		for i := range e.weights.Layers {
 			l := &e.weights.Layers[i]
-			for _, w := range []*GPUWeight{&l.GateProj, &l.UpProj} {
-				if !cooperativeWeight(w) {
+			layers := []*GPUWeight{&l.GateProj, &l.UpProj}
+			if shape == cooperativeDownShape {
+				layers = []*GPUWeight{&l.DownProj}
+			}
+			for _, w := range layers {
+				if !cooperativeWeight(w, shape) {
 					continue
 				}
 				if w.Data.Len() < w.Rows*w.Cols || w.BlockScales.Len() < (w.Rows/128)*w.ScaleCols {
@@ -98,21 +109,21 @@ func (e *Engine) prepareCooperativePrefill() error {
 				if p.weight[ptr] != nil {
 					continue
 				}
-				m, err := cooperativeTensorMap(ptr, uint64(w.Rows))
+				m, err := cooperativeTensorMap(ptr, uint64(w.Rows), uint64(w.Cols))
 				if err != nil {
 					return fmt.Errorf("encode cooperative prefill layer %d weight map: %w", i, err)
 				}
 				p.weight[ptr] = m
 			}
 		}
-		log.Printf("qwen35: cooperative prefill ready for %d weights, %d CTAs/SM, cubin %s",
-			len(p.weight), residency, cooperativePrefillDigest)
+		log.Printf("qwen35: cooperative prefill ready for %d weights at %dx%d, %d CTAs/SM, cubin %s",
+			len(p.weight), shape.rows, shape.cols, residency, digest)
 		return nil
 	})
 }
 
 func (p *cooperativePrefill) weightMap(w *GPUWeight, tokens int) *driver.TensorMap {
-	if p.kernel == nil || tokens != panelPrefillTokens || !cooperativeWeight(w) {
+	if p.kernel == nil || tokens != panelPrefillTokens || !cooperativeWeight(w, p.shape) {
 		return nil
 	}
 	return p.weight[w.Data.Ptr()]

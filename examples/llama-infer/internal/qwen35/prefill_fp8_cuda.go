@@ -14,11 +14,12 @@ func (e *Engine) prefillFP8MMA(w *GPUWeight, x, y cuda.Slice[float32], tokens in
 	); err != nil {
 		return err
 	}
-	if wm := e.cooperativePrefill.weightMap(w, tokens); wm != nil {
-		p := &e.cooperativePrefill
-		return p.kernel.Grid(5, 272, 1).Block(256, 1, 1).On(e.stream).Launch(
-			wm, p.x, w.BlockScales, e.dPrefillXFP8Scale, y,
-		)
+	for _, p := range []*cooperativePrefill{&e.cooperativePrefill, &e.cooperativeDownPrefill} {
+		if wm := p.weightMap(w, tokens); wm != nil {
+			return p.kernel.Grid(5, uint32(p.shape.rows/64), 1).Block(256, 1, 1).On(e.stream).Launch(
+				wm, p.x, w.BlockScales, e.dPrefillXFP8Scale, y,
+			)
+		}
 	}
 	if kernel := e.tilePrefill.kernel(w, tokens); kernel != nil {
 		return kernel.LaunchTokens(e.stream, tokens, prefill.Buffers{
