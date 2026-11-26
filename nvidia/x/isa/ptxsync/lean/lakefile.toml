@@ -1,0 +1,9 @@
+name = "ptxsync"
+defaultTargets = ["ptxsyncmodel"]
+
+[[lean_lib]]
+name = "PTXSync"
+
+[[lean_exe]]
+name = "ptxsyncmodel"
+root = "Main"

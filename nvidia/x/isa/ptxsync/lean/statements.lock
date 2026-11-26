@@ -1,0 +1,3 @@
+PTXSync.checked_agreement	1083679237	∀ {prog : List PTXSync.Step} {arrivals : List Nat},   PTXSync.check prog = some arrivals →     arrivals ≠ [] ∧ PTXSync.Runs prog arrivals ∧ ∀ (other : List Nat), PTXSync.Runs prog other → other = arrivals
+PTXSync.runs_schedule	2479882487	∀ {prog : List PTXSync.Step} {arrivals : List Nat}, PTXSync.Runs prog arrivals → PTXSync.schedule prog = some arrivals
+PTXSync.schedule_sound	933424219	∀ {prog : List PTXSync.Step} {arrivals : List Nat}, PTXSync.schedule prog = some arrivals → PTXSync.Runs prog arrivals
