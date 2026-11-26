@@ -3,6 +3,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,14 +44,25 @@ func TestCUDAPathsRefuseQwen3Facts(t *testing.T) {
 	if _, err := UploadRetainedModelToGPUAs(nil, nil, &retainedMissing, cfg, WeightBF16); err == nil || !strings.Contains(err.Error(), "q_norm/k_norm") {
 		t.Errorf("UploadRetainedModelToGPUAs(missing KNorm): err = %v, want q_norm/k_norm refusal", err)
 	}
-	mappedModel, mappedCfg, mc, err := loadMappedRetainedModel(dir)
+	// A mapped upload refuses a checkpoint none of whose tensors it can map
+	// before it reads QK-norm facts, so the mapped calls read -mmap-pack
+	// output stored in the precision they map.
+	packed := func(dtype string) string {
+		t.Helper()
+		dst := filepath.Join(t.TempDir(), "packed")
+		if err := writeAlignedCheckpoint(writeTestCheckpoint(t, dtype, model), dst); err != nil {
+			t.Fatal(err)
+		}
+		return dst
+	}
+	mappedModel, mappedCfg, mc, err := loadMappedRetainedModel(packed("F16"))
 	if err != nil {
 		t.Fatalf("loadMappedRetainedModel: %v", err)
 	}
 	if _, err := uploadMappedRetainedModel(nil, nil, mappedModel, mappedCfg, mc, WeightF16); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("uploadMappedRetainedModel(WeightF16): err = %v, want %q", err, want)
 	}
-	mappedModel2, mappedCfg2, mc2, err := loadMappedRetainedModel(dir)
+	mappedModel2, mappedCfg2, mc2, err := loadMappedRetainedModel(packed("BF16"))
 	if err != nil {
 		t.Fatalf("loadMappedRetainedModel(2): %v", err)
 	}
