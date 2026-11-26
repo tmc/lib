@@ -16,6 +16,7 @@ type EngineOptions struct {
 	PrefillTileFP8        bool
 	PrefillTileFP8Panel   bool
 	PrefillTileFP8Overlap bool
+	PrefillTileFP8Wide    bool
 }
 
 // Engine is a stub on platforms without CUDA driver support.

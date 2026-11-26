@@ -90,9 +90,13 @@ func (p BlockFP8) module(dynamic, panel bool) (*tileir.Module, error) {
 }
 
 func (p BlockFP8) moduleWithOverlap(dynamic, panel, overlap bool) (*tileir.Module, error) {
+	return p.moduleWithPanelWidth(dynamic, panel, overlap, panelOutputs)
+}
+
+func (p BlockFP8) moduleWithPanelWidth(dynamic, panel, overlap bool, width int) (*tileir.Module, error) {
 	outputs, depthTile := weightTile, dotTile
 	if panel {
-		outputs, depthTile = panelOutputs, scaleGroup
+		outputs, depthTile = width, scaleGroup
 	}
 	if _, err := p.grid(outputs); err != nil {
 		return nil, err

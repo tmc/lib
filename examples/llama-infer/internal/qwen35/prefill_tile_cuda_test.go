@@ -126,15 +126,18 @@ func TestSelectTileOverlapPrefill(t *testing.T) {
 		{"exact replay", true, false, false, true, 121, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			opts := EngineOptions{
-				PrefillTileFP8Overlap: true,
-				BatchInvariant:        test.invariant,
-				ExactReplay:           test.replay,
-			}
-			got := selectTilePrefill(opts, test.fp8, test.moe, test.sm)
-			if got.PrefillTileFP8Overlap != test.want || got.PrefillFP8MMA != test.want ||
-				got.PrefillTileFP8Panel || got.PrefillTileFP8 {
-				t.Fatalf("selectTilePrefill = %+v, want overlap and groupwise fallback %t", got, test.want)
+			for _, wide := range []bool{false, true} {
+				opts := EngineOptions{
+					PrefillTileFP8Wide:    wide,
+					PrefillTileFP8Overlap: !wide,
+					BatchInvariant:        test.invariant,
+					ExactReplay:           test.replay,
+				}
+				got := selectTilePrefill(opts, test.fp8, test.moe, test.sm)
+				if got.PrefillTileFP8Overlap != (!wide && test.want) || got.PrefillTileFP8Wide != (wide && test.want) || got.PrefillFP8MMA != test.want ||
+					got.PrefillTileFP8Panel || got.PrefillTileFP8 {
+					t.Fatalf("selectTilePrefill = %+v, want overlap and groupwise fallback %t", got, test.want)
+				}
 			}
 		})
 	}

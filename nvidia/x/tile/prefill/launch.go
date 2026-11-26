@@ -49,20 +49,30 @@ func (p BlockFP8) CompileOverlap(ctx context.Context, opts ...tileir.Option) (*P
 	return p.compileWithOverlap(ctx, true, true, true, opts...)
 }
 
+// CompileWideOverlap assembles the staged K128 panel with 64 output
+// columns per CTA. Buffers follow the CompileOverlap contract.
+func (p BlockFP8) CompileWideOverlap(ctx context.Context, opts ...tileir.Option) (*Program, error) {
+	return p.compileWithPanelWidth(ctx, true, true, true, 64, opts...)
+}
+
 func (p BlockFP8) compile(ctx context.Context, dynamic, panel bool, opts ...tileir.Option) (*Program, error) {
 	return p.compileWithOverlap(ctx, dynamic, panel, false, opts...)
 }
 
 func (p BlockFP8) compileWithOverlap(ctx context.Context, dynamic, panel, overlap bool, opts ...tileir.Option) (*Program, error) {
+	return p.compileWithPanelWidth(ctx, dynamic, panel, overlap, panelOutputs, opts...)
+}
+
+func (p BlockFP8) compileWithPanelWidth(ctx context.Context, dynamic, panel, overlap bool, width int, opts ...tileir.Option) (*Program, error) {
 	outputs := weightTile
 	if panel {
-		outputs = panelOutputs
+		outputs = width
 	}
 	grid, err := p.grid(outputs)
 	if err != nil {
 		return nil, err
 	}
-	mod, err := p.moduleWithOverlap(dynamic, panel, overlap)
+	mod, err := p.moduleWithPanelWidth(dynamic, panel, overlap, width)
 	if err != nil {
 		return nil, err
 	}

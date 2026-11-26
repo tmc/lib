@@ -65,6 +65,7 @@ func main() {
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
+	prefillTileFP8Wide := flag.Bool("prefill-fp8-tile-wide", false, "Use staged TMA prefill with wider tiles for the validated 17408-column projection on GB10")
 	prefillTileFP8Overlap := flag.Bool("prefill-fp8-tile-overlap", false, "Use experimental staged TMA Tile IR for validated packed block-FP8 shapes on GB10")
 	prefillTileFP8Panel := flag.Bool("prefill-fp8-tile-panel", false, "Use experimental TMA Tile IR for validated packed block-FP8 shapes on GB10")
 	prefillTileFP8 := flag.Bool("prefill-fp8-tile", false, "Use Tile IR for large packed block-FP8 projections on GB10")
@@ -95,6 +96,7 @@ func main() {
 		PrefillTileFP8:        *prefillTileFP8,
 		PrefillTileFP8Panel:   *prefillTileFP8Panel,
 		PrefillTileFP8Overlap: *prefillTileFP8Overlap,
+		PrefillTileFP8Wide:    *prefillTileFP8Wide,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)
