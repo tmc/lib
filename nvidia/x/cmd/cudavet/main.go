@@ -194,6 +194,10 @@ func main() {
 			os.Exit(runGateVet(os.Args[2:], os.Stdout, os.Stderr))
 		case "oracle", "reduction-oracle":
 			os.Exit(runReductionOracle(os.Args[2:], os.Stdout, os.Stderr))
+		case "candidate-gate":
+			os.Exit(runGate(os.Args[2:], os.Stdout, os.Stderr))
+		case "litmus":
+			os.Exit(runLitmus(os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 	as, args, err := selectChecks(analyzers, os.Args[1:])

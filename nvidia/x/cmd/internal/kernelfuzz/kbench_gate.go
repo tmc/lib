@@ -55,6 +55,7 @@ type GateReceipt struct {
 	AssumptionIDs    []string                   `json:"assumption_ids,omitempty"`
 	SpillDelta       *GateSpillDelta            `json:"spill_delta,omitempty"`
 	ProofCertificate *contract.ProofCertificate `json:"proof_certificate,omitempty"`
+	RejectDetails    []string                   `json:"reject_details,omitempty"`
 	RejectReasons    []string                   `json:"reject_reasons"`
 }
 
@@ -112,6 +113,7 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 			c := *req.Contract
 			if err := contract.CheckHostLaunch(c, *req.Launch); err != nil {
 				reject(gateClause(err, "host_launch"))
+				r.RejectDetails = append(r.RejectDetails, err.Error())
 				break
 			}
 			digest, err := c.CanonicalDigest()
@@ -141,6 +143,9 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 					reject("lean_axiom_audit")
 				default:
 					reject(gateClause(err, "ir_verification"))
+					if !strings.Contains(err.Error(), "verification failed:") {
+						r.RejectDetails = append(r.RejectDetails, err.Error())
+					}
 				}
 			} else if reason := checkGateCertificate(cert, c, ir, artifact, req.Cubin, req.RequireLean); reason != "" {
 				reject(reason)

@@ -201,3 +201,23 @@ The landing review measured 407 launch sites in the NVIDIA module and found
 no usable recorded ELF layouts for them. All 407 remained unvalidated.
 The kernel census link count and the launch ABI validation count measure
 different things.
+
+## Host candidate gate and PTX litmus corpus
+
+`cudavet candidate-gate -ptx candidate.ptx -json` checks a single PTX entry. Use
+`-kernel` when the input has multiple entries. To check a Tile IR launch
+contract, supply `-ir`, `-contract`, and `-launch` together. Add `-lean`
+to require an audited Lean certificate, and `-baseline-sass` and `-sass`
+to compare local-memory instructions in the named entry.
+
+`cudavet candidate-gate -request candidate.json -json` accepts the same inputs through
+a JSON manifest. The keys are `kernel`, `arch`, `ir`, `contract`, `launch`,
+`ptx`, `sass`, `baseline_sass`, `cubin`, `lean`, `waive_spills`,
+`expect_clc`, `cheat_controls`, `device_sms`, `threads`, and `ctas_per_sm`.
+Relative paths resolve from the request file. The gate exits 0 on pass, 1
+on rejection, and 2 on usage or input errors.
+
+`cudavet litmus -family all -count 2 -out corpus -json` generates a
+deterministic PTX corpus and a manifest. Use `-seed` for corpus sampling
+and `-arch` to set the PTX target. The command audits the emitted PTX on
+the host. Keep cases marked `protocol_valid: false` as checker controls.

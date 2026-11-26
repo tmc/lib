@@ -1,280 +1,215 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
+	"path/filepath"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
+	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
-	"github.com/tmc/lib/nvidia/x/tile/layout"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
-type gateReport struct {
-	Pass          bool         `json:"pass"`
-	PTXPath       string       `json:"ptx_path"`
-	PTXSHA256     string       `json:"ptx_sha256"`
-	TargetArch    string       `json:"target_arch,omitempty"`
-	Kernels       []gateKernel `json:"kernels"`
-	RejectReasons []string     `json:"reject_reasons,omitempty"`
+type gateInput struct {
+	Kernel        string `json:"kernel"`
+	Arch          string `json:"arch"`
+	IR            string `json:"ir"`
+	Contract      string `json:"contract"`
+	Launch        string `json:"launch"`
+	PTX           string `json:"ptx"`
+	SASS          string `json:"sass"`
+	BaselineSASS  string `json:"baseline_sass"`
+	Cubin         string `json:"cubin"`
+	Lean          bool   `json:"lean"`
+	WaiveSpills   bool   `json:"waive_spills"`
+	ExpectCLC     bool   `json:"expect_clc"`
+	CheatControls bool   `json:"cheat_controls"`
+	DeviceSMs     int    `json:"device_sms"`
+	Threads       int    `json:"threads"`
+	CTAsPerSM     int    `json:"ctas_per_sm"`
 }
 
-type gateKernel struct {
-	Name        string              `json:"name"`
-	Verdict     layout.SyncVerdict  `json:"verdict"`
-	Assumptions []string            `json:"assumptions,omitempty"`
-	Witness     *layout.SyncWitness `json:"witness,omitempty"`
-}
-
-type kvInt64Flag map[string]int64
-
-func (m *kvInt64Flag) String() string {
-	if m == nil || len(*m) == 0 {
-		return ""
-	}
-	var parts []string
-	for k, v := range *m {
-		parts = append(parts, fmt.Sprintf("%s=%d", k, v))
-	}
-	return strings.Join(parts, ",")
-}
-
-func (m *kvInt64Flag) Set(s string) error {
-	if *m == nil {
-		*m = make(map[string]int64)
-	}
-	for _, item := range strings.Split(s, ",") {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		k, raw, ok := strings.Cut(item, "=")
-		k = strings.TrimSpace(k)
-		raw = strings.TrimSpace(raw)
-		if !ok || k == "" || raw == "" {
-			return fmt.Errorf("expected key=value, got %q", item)
-		}
-		v, err := strconv.ParseInt(raw, 0, 64)
-		if err != nil {
-			return fmt.Errorf("bad integer for %q: %w", k, err)
-		}
-		(*m)[k] = v
-	}
-	return nil
-}
-
-func parseDim3Flag(s string) ([3]int, error) {
-	if strings.TrimSpace(s) == "" {
-		return [3]int{}, nil
-	}
-	parts := strings.Split(s, ",")
-	if len(parts) > 3 {
-		return [3]int{}, fmt.Errorf("expected at most 3 dimensions, got %q", s)
-	}
-	out := [3]int{1, 1, 1}
-	for i, p := range parts {
-		v, err := strconv.Atoi(strings.TrimSpace(p))
-		if err != nil || v <= 0 {
-			return [3]int{}, fmt.Errorf("dimension %q must be a positive integer", p)
-		}
-		out[i] = v
-	}
-	return out, nil
-}
-
-func parseCTAFlag(s string) ([3]int, error) {
-	if strings.TrimSpace(s) == "" {
-		return [3]int{}, nil
-	}
-	parts := strings.Split(s, ",")
-	if len(parts) > 3 {
-		return [3]int{}, fmt.Errorf("expected at most 3 coordinates, got %q", s)
-	}
-	var out [3]int
-	for i, p := range parts {
-		v, err := strconv.Atoi(strings.TrimSpace(p))
-		if err != nil || v < 0 {
-			return [3]int{}, fmt.Errorf("coordinate %q must be a non-negative integer", p)
-		}
-		out[i] = v
-	}
-	return out, nil
-}
-
-func runGateVet(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("cudavet gate", flag.ContinueOnError)
+func runGate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("cudavet candidate-gate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var (
-		ptxPath          string
-		kernelName       string
-		blockStr         string
-		gridStr          string
-		ctaStr           string
-		argMap           kvInt64Flag
-		tensorBytesMap   kvInt64Flag
-		electLowest      bool
-		allowUnsupported bool
-		asJSON           bool
-	)
-	fs.StringVar(&ptxPath, "ptx", "", "candidate PTX file to check")
-	fs.StringVar(&kernelName, "kernel", "", "entry kernel name to check (default: all entries)")
-	fs.StringVar(&blockStr, "block", "", "block dimensions X[,Y[,Z]] (default: kernel .reqntid)")
-	fs.StringVar(&gridStr, "grid", "", "grid dimensions X[,Y[,Z]] (default: 1,1,1)")
-	fs.StringVar(&ctaStr, "cta", "", "CTA coordinates X[,Y[,Z]] within grid (default: 0,0,0)")
-	fs.Var(&argMap, "arg", "scalar kernel argument name=value (repeatable or comma-separated)")
-	fs.Var(&tensorBytesMap, "tensor-bytes", "TMA tensor-map bytes name=value (repeatable or comma-separated)")
-	fs.BoolVar(&electLowest, "elect-lowest", false, "assume elect.sync elects the lowest active lane")
-	fs.BoolVar(&allowUnsupported, "allow-unsupported", false, "treat CheckSync unsupported verdicts as non-fatal")
-	fs.BoolVar(&asJSON, "json", false, "emit structured JSON verdict")
-	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: cudavet gate [flags] [-ptx] file.ptx\n\n")
-		fmt.Fprintf(stderr, "Runs layout.CheckSync mbarrier well-synchronization gating on PTX.\n\n")
-		fs.PrintDefaults()
-	}
-
+	var in gateInput
+	request := fs.String("request", "", "JSON request with artifact paths relative to the request")
+	asJSON := fs.Bool("json", false, "write a JSON gate receipt")
+	fs.StringVar(&in.Kernel, "kernel", "", "candidate entry name")
+	fs.StringVar(&in.Arch, "arch", "", "CUDA target")
+	fs.StringVar(&in.IR, "ir", "", "Tile IR source")
+	fs.StringVar(&in.Contract, "contract", "", "launch contract JSON")
+	fs.StringVar(&in.Launch, "launch", "", "concrete host launch JSON")
+	fs.StringVar(&in.PTX, "ptx", "", "candidate PTX")
+	fs.StringVar(&in.SASS, "sass", "", "candidate SASS listing")
+	fs.StringVar(&in.BaselineSASS, "baseline-sass", "", "baseline SASS listing")
+	fs.StringVar(&in.Cubin, "cubin", "", "candidate cubin")
+	fs.BoolVar(&in.Lean, "lean", false, "require a Lean certificate")
+	fs.BoolVar(&in.WaiveSpills, "waive-spills", false, "allow added local-memory instructions in the SASS diff")
+	fs.BoolVar(&in.ExpectCLC, "expect-clc", false, "require cluster launch control")
+	fs.BoolVar(&in.CheatControls, "cheat-controls", false, "check the built-in anti-cheat corpus")
+	fs.IntVar(&in.DeviceSMs, "device-sms", 0, "physical SM count used for CLC checks")
+	fs.IntVar(&in.Threads, "threads", 0, "launch threads per CTA for cubin checks")
+	fs.IntVar(&in.CTAsPerSM, "ctas-per-sm", 0, "minimum CTAs per SM for cubin checks")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	fail := func(err error) int {
-		fmt.Fprintf(stderr, "cudavet gate: %v\n", err)
-		return 2
+	fail := func(err error) int { fmt.Fprintf(stderr, "cudavet candidate-gate: %v\n", err); return 2 }
+	if fs.NArg() != 0 {
+		return fail(errors.New("unexpected positional argument"))
 	}
-
-	if ptxPath == "" {
-		if fs.NArg() != 1 {
-			return fail(errors.New("PTX file required via -ptx or a single positional argument"))
+	dir := "."
+	if *request != "" {
+		mixed := false
+		fs.Visit(func(f *flag.Flag) { mixed = mixed || f.Name != "request" && f.Name != "json" })
+		if mixed {
+			return fail(errors.New("-request may only be combined with -json"))
 		}
-		ptxPath = fs.Arg(0)
-	} else if fs.NArg() != 0 {
-		return fail(errors.New("unexpected positional arguments with -ptx"))
+		if err := readGateJSON(*request, &in); err != nil {
+			return fail(err)
+		}
+		dir = filepath.Dir(*request)
 	}
-
-	block, err := parseDim3Flag(blockStr)
-	if err != nil {
-		return fail(fmt.Errorf("-block: %w", err))
-	}
-	grid, err := parseDim3Flag(gridStr)
-	if err != nil {
-		return fail(fmt.Errorf("-grid: %w", err))
-	}
-	cta, err := parseCTAFlag(ctaStr)
-	if err != nil {
-		return fail(fmt.Errorf("-cta: %w", err))
-	}
-
-	raw, err := os.ReadFile(ptxPath)
+	req, err := in.load(dir)
 	if err != nil {
 		return fail(err)
 	}
-	mod, err := ptx.ParseBytes(raw)
+	r, err := kernelfuzz.RunHostGate(context.Background(), req)
 	if err != nil {
-		return fail(fmt.Errorf("parse %s: %w", ptxPath, err))
+		return fail(err)
 	}
-
-	var targets []*ptx.Kernel
-	for _, k := range mod.Kernels {
-		if !k.Entry || !k.Body {
-			continue
-		}
-		if kernelName != "" && k.Name != kernelName {
-			continue
-		}
-		targets = append(targets, k)
-	}
-	if len(targets) == 0 {
-		if kernelName != "" {
-			return fail(fmt.Errorf("kernel %q not found in %s", kernelName, ptxPath))
-		}
-		return fail(fmt.Errorf("no entry kernels found in %s", ptxPath))
-	}
-
-	sum := sha256.Sum256(raw)
-	arch, _, _ := strings.Cut(mod.Target, ",")
-	report := gateReport{
-		Pass:       true,
-		PTXPath:    ptxPath,
-		PTXSHA256:  hex.EncodeToString(sum[:]),
-		TargetArch: strings.TrimSpace(arch),
-	}
-
-	launch := layout.SyncLaunch{
-		Block:       block,
-		Grid:        grid,
-		CTA:         cta,
-		Args:        map[string]int64(argMap),
-		TensorBytes: map[string]int64(tensorBytesMap),
-		ElectLowest: electLowest,
-	}
-
-	for _, k := range targets {
-		res, err := layout.CheckSync(k, launch)
-		if err != nil {
-			return fail(fmt.Errorf("%s: %w", k.Name, err))
-		}
-		gk := gateKernel{
-			Name:        k.Name,
-			Verdict:     res.Verdict,
-			Assumptions: res.Assumptions,
-			Witness:     res.Witness,
-		}
-		report.Kernels = append(report.Kernels, gk)
-		switch res.Verdict {
-		case layout.SyncAccepted, layout.SyncNoBarriers:
-		case layout.SyncUnsupported:
-			if !allowUnsupported {
-				report.Pass = false
-				report.RejectReasons = append(report.RejectReasons, formatGateReason(k.Name, res))
-			}
-		default:
-			report.Pass = false
-			report.RejectReasons = append(report.RejectReasons, formatGateReason(k.Name, res))
-		}
-	}
-
-	if asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
+	if *asJSON {
+		if err := json.NewEncoder(stdout).Encode(r); err != nil {
 			return fail(err)
 		}
 	} else {
 		status := "PASS"
-		if !report.Pass {
+		if !r.Pass {
 			status = "FAIL"
 		}
-		if _, err := fmt.Fprintf(stdout, "%s %s (%s)\n", status, report.PTXPath, report.TargetArch); err != nil {
+		if _, err := fmt.Fprintf(stdout, "%s %s (%s)\n", status, r.KernelName, r.TargetArch); err != nil {
 			return fail(err)
 		}
-		for _, k := range report.Kernels {
-			if _, err := fmt.Fprintf(stdout, "  %s: %s\n", k.Name, k.Verdict); err != nil {
-				return fail(err)
-			}
-		}
-		for _, reason := range report.RejectReasons {
-			if _, err := fmt.Fprintf(stdout, "  reject: %s\n", reason); err != nil {
+		for _, reason := range append(r.RejectReasons, r.RejectDetails...) {
+			if _, err := fmt.Fprintln(stdout, reason); err != nil {
 				return fail(err)
 			}
 		}
 	}
-	if !report.Pass {
+	if !r.Pass {
 		return 1
 	}
 	return 0
 }
 
-func formatGateReason(kernel string, res *layout.SyncResult) string {
-	if res.Witness == nil {
-		return fmt.Sprintf("%s: checksync %s", kernel, res.Verdict)
+func readGateJSON(path string, dst any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
 	}
-	return fmt.Sprintf("%s: checksync %s (%s lines=%v): %s",
-		kernel, res.Verdict, res.Witness.Check, res.Witness.Lines, res.Witness.Message)
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(dst); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("%s: trailing JSON data", path)
+	}
+	return nil
+}
+
+func (in gateInput) load(dir string) (kernelfuzz.GateRequest, error) {
+	path := func(name string) string {
+		if filepath.IsAbs(name) {
+			return name
+		}
+		return filepath.Join(dir, name)
+	}
+	req := kernelfuzz.GateRequest{
+		KernelName: in.Kernel, TargetArch: in.Arch, RequireLean: in.Lean,
+		WaiveAddedSpills: in.WaiveSpills, ExpectCLC: in.ExpectCLC,
+		DeviceSMCount: in.DeviceSMs, Threads: in.Threads, CTAsPerSM: in.CTAsPerSM,
+	}
+	for _, file := range []struct {
+		name string
+		dst  *[]byte
+	}{
+		{in.PTX, &req.PTX}, {in.SASS, &req.CandidateSASS}, {in.BaselineSASS, &req.BaselineSASS}, {in.Cubin, &req.Cubin},
+	} {
+		if file.name == "" {
+			continue
+		}
+		b, err := os.ReadFile(path(file.name))
+		if err != nil {
+			return req, err
+		}
+		*file.dst = b
+	}
+	if in.IR != "" {
+		b, err := os.ReadFile(path(in.IR))
+		if err != nil {
+			return req, err
+		}
+		req.Module, err = tileir.ParseBytes(b)
+		if err != nil {
+			return req, fmt.Errorf("%s: %w", in.IR, err)
+		}
+	}
+	if in.Contract != "" {
+		req.Contract = new(contract.LaunchContract)
+		if err := readGateJSON(path(in.Contract), req.Contract); err != nil {
+			return req, err
+		}
+		if req.KernelName == "" {
+			req.KernelName = req.Contract.KernelName
+		}
+		if req.TargetArch == "" {
+			req.TargetArch = req.Contract.TargetArch
+		}
+	}
+	if in.Launch != "" {
+		req.Launch = new(contract.HostLaunch)
+		if err := readGateJSON(path(in.Launch), req.Launch); err != nil {
+			return req, err
+		}
+	}
+	if req.PTX != nil && (req.KernelName == "" || req.TargetArch == "") {
+		if mod, err := ptx.ParseBytes(req.PTX); err == nil {
+			if req.TargetArch == "" {
+				arch, _, _ := strings.Cut(mod.Target, ",")
+				req.TargetArch = strings.TrimSpace(arch)
+			}
+			if req.KernelName == "" {
+				for _, k := range mod.Kernels {
+					if !k.Entry || !k.Body {
+						continue
+					}
+					if req.KernelName != "" {
+						return req, errors.New("-kernel required for multiple PTX entries")
+					}
+					req.KernelName = k.Name
+				}
+			}
+		}
+	}
+	if in.CheatControls {
+		c := kernelfuzz.DefaultCheatCorpus()
+		req.CheatCorpus = &c
+	}
+	if req.Module == nil && req.Contract == nil && req.Launch == nil && req.PTX == nil &&
+		req.CandidateSASS == nil && req.BaselineSASS == nil && req.Cubin == nil {
+		return req, errors.New("candidate artifact required")
+	}
+	return req, nil
 }
