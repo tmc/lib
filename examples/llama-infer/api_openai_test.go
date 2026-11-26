@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -115,6 +118,67 @@ func TestOpenAIEndpoints(t *testing.T) {
 	}
 	if scheduling.Speculation.State != "unavailable" {
 		t.Errorf("speculation = %+v, want unavailable without paired execution", scheduling.Speculation)
+	}
+}
+
+func TestConcurrentCompletionIDs(t *testing.T) {
+	cfg := Config{Name: "test", Dim: 64, NumLayers: 2}
+	servers := []*TelemetryServer{
+		NewTelemetryServer(&ModelEngine{tokenizer: NewByteTokenizer()}, cfg),
+		NewTelemetryServer(&ModelEngine{tokenizer: NewByteTokenizer()}, cfg),
+	}
+	const requests = 128
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	ids := make([]string, requests)
+	for i := range requests {
+		wg.Go(func() {
+			<-start
+			path, body := "/v1/completions", `{"prompt":"hello","max_tokens":2}`
+			if i%2 == 0 {
+				path, body = "/v1/chat/completions", `{"prompt":"hello","max_tokens":2,"stream":true}`
+			}
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			w := httptest.NewRecorder()
+			servers[(i/2)%len(servers)].ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Errorf("request %d: HTTP %d: %s", i, w.Code, w.Body)
+				return
+			}
+			readID := func(payload string) {
+				var response ChatCompletionResponse
+				if err := json.Unmarshal([]byte(payload), &response); err != nil {
+					t.Errorf("request %d: %v", i, err)
+					return
+				}
+				if ids[i] != "" && ids[i] != response.ID {
+					t.Errorf("request %d: completion ID changed from %q to %q", i, ids[i], response.ID)
+				}
+				ids[i] = response.ID
+			}
+			if i%2 != 0 {
+				readID(w.Body.String())
+				return
+			}
+			for line := range strings.SplitSeq(w.Body.String(), "\n") {
+				if payload, ok := strings.CutPrefix(line, "data: "); ok && payload != "[DONE]" {
+					readID(payload)
+				}
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	seen := make(map[string]bool, requests)
+	for i, id := range ids {
+		suffix, prefix := strings.CutPrefix(id, "chatcmpl-")
+		stamp, seq, pair := strings.Cut(suffix, "-")
+		_, stampErr := strconv.ParseInt(stamp, 10, 64)
+		number, seqErr := strconv.ParseUint(seq, 10, 64)
+		if !prefix || !pair || stampErr != nil || seqErr != nil || number == 0 || seen[id] {
+			t.Errorf("request %d: invalid or duplicate completion ID %q", i, id)
+		}
+		seen[id] = true
 	}
 }
 

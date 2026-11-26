@@ -16,8 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -281,10 +283,9 @@ type batchServer struct {
 	maxSeq         int
 	coalesceWindow time.Duration
 
-	mu     sync.Mutex
-	cond   *sync.Cond
-	queue  []*pendingJob
-	reqSeq uint64
+	mu    sync.Mutex
+	cond  *sync.Cond
+	queue []*pendingJob
 }
 
 func newBatchServer(eng batchStepper, tok *qwen35.Tokenizer, modelName string, maxBatch, maxSeq int) *batchServer {
@@ -479,12 +480,10 @@ func countActive(slots []*activeSlot) int {
 	return n
 }
 
+var completionSeq atomic.Uint64
+
 func (s *batchServer) nextReqID() string {
-	s.mu.Lock()
-	s.reqSeq++
-	id := fmt.Sprintf("cmpl-%d", s.reqSeq)
-	s.mu.Unlock()
-	return id
+	return "cmpl-" + strconv.FormatUint(completionSeq.Add(1), 10)
 }
 
 func (s *batchServer) handleHealth(w http.ResponseWriter, _ *http.Request) {

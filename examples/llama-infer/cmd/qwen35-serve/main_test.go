@@ -67,6 +67,29 @@ func testTokenizer(t *testing.T) *qwen35.Tokenizer {
 	return tok
 }
 
+func TestConcurrentCompletionIDs(t *testing.T) {
+	servers := [2]batchServer{}
+	const requests = 256
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	ids := make([]string, requests)
+	for i := range requests {
+		wg.Go(func() {
+			<-start
+			ids[i] = servers[i%len(servers)].nextReqID()
+		})
+	}
+	close(start)
+	wg.Wait()
+	seen := make(map[string]bool, requests)
+	for i, id := range ids {
+		if !strings.HasPrefix(id, "cmpl-") || seen[id] {
+			t.Errorf("request %d: invalid or duplicate completion ID %q", i, id)
+		}
+		seen[id] = true
+	}
+}
+
 func TestHandleCompletionsSSEAndBatching(t *testing.T) {
 	stepper := &mockStepper{}
 	srv := newBatchServer(stepper, testTokenizer(t), "test-qwen35", 8, 64)
@@ -87,6 +110,7 @@ func TestHandleCompletionsSSEAndBatching(t *testing.T) {
 	}
 
 	var chunks []string
+	var streamID string
 	var sawDone bool
 	var finishReason string
 	sc := bufio.NewScanner(resp.Body)
@@ -104,6 +128,10 @@ func TestHandleCompletionsSSEAndBatching(t *testing.T) {
 		if err := json.Unmarshal([]byte(payload), &ch); err != nil {
 			t.Fatalf("unmarshal chunk %q: %v", payload, err)
 		}
+		if !strings.HasPrefix(ch.ID, "cmpl-") || (streamID != "" && streamID != ch.ID) {
+			t.Fatalf("unexpected chunk ID %q, previous %q", ch.ID, streamID)
+		}
+		streamID = ch.ID
 		if len(ch.Choices) != 1 {
 			t.Fatalf("expected 1 choice, got %d", len(ch.Choices))
 		}
