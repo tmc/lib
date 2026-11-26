@@ -8,6 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
 func TestVetTritonCubinExample(t *testing.T) {
@@ -29,8 +32,22 @@ func TestVetTritonCubinExample(t *testing.T) {
 	if !strings.Contains(v.MisalignedControl, "LDG.E.128 at add_kernel+0x120") {
 		t.Fatalf("misaligned_control = %q, want LDG.E.128 at add_kernel+0x120", v.MisalignedControl)
 	}
-	if v.SASSParity != "equal" {
-		t.Fatalf("sass_parity = %q, want equal", v.SASSParity)
+	// Parity compares the .sass listing with a native decode, which needs
+	// the generated ISA tables.
+	defaultCubin, _, err := resolvePaths("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultRaw, err := readCubin(defaultCubin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantParity := kernelcheck.NoSASSReference
+	if _, err := sass.DecodeCUBINFunction(defaultRaw, v.Kernel); err == nil {
+		wantParity = "equal"
+	}
+	if v.SASSParity != wantParity {
+		t.Fatalf("sass_parity = %q, want %q", v.SASSParity, wantParity)
 	}
 	if !strings.HasPrefix(v.DeviceParity, "hardware-pending") {
 		t.Fatalf("device_parity = %q, want hardware-pending on host run", v.DeviceParity)

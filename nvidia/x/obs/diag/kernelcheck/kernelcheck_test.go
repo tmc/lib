@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
@@ -173,8 +174,14 @@ func TestCheckStaticContractAndControls(t *testing.T) {
 	if !res.Facts.EncodingsVerified || !res.Facts.ContractComplete || !res.Facts.LaunchOK {
 		t.Fatalf("unexpected addk flags: %+v (diags=%v)", res.Facts, res.Diagnostics)
 	}
-	if res.Target != "sm_121a" || res.Facts.SASSParity != "equal" {
-		t.Fatalf("unexpected target/parity: target=%q parity=%q", res.Target, res.Facts.SASSParity)
+	// Parity compares the listing with a native decode, which needs the
+	// generated ISA tables.
+	wantParity := kernelcheck.NoSASSReference
+	if _, err := sass.DecodeCUBINFunction(rtCubin, "addk"); err == nil {
+		wantParity = "equal"
+	}
+	if res.Target != "sm_121a" || res.Facts.SASSParity != wantParity {
+		t.Fatalf("unexpected target/parity: target=%q parity=%q, want sm_121a and %q", res.Target, res.Facts.SASSParity, wantParity)
 	}
 
 	// 2. Alignment control on scale4 (16B LDG.E.128 on param 0):

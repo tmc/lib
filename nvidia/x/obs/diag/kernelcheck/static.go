@@ -66,13 +66,20 @@ func (c Checker) CheckStaticFiles(cubinPath, sassPath, kernel string, launch rec
 }
 
 // decodeFunction decodes one kernel natively. Tests replace it to reach
-// the nvdisasm path on a host with native ISA tables.
+// the nvdisasm path, and to drop the parity reference, on a host with
+// native ISA tables.
 var decodeFunction = sass.DecodeCUBINFunction
+
+// NoSASSReference is the SASSParity of a check that has no second
+// listing to compare the kernel's SASS with: one given no .sass listing,
+// or one whose cubin cannot be decoded natively.
+const NoSASSReference = "no reference"
 
 // CheckStatic verifies cubin's ELF .nv.info kernel entry, 16-byte instruction
 // encodings, 6-clause SASS effect contract, EIATTR_REQNTID block shape, pointer
 // alignment at launch.ParamOffset, planted 4-byte misalignment control, and
-// bounded SASS equivalence.
+// bounded SASS equivalence of sassText with a native decode of the kernel.
+// Without sassText or a native decode, Facts.SASSParity is [NoSASSReference].
 //
 // Only the checked kernel is disassembled: natively from its .text section,
 // or else by nvdisasm restricted to its function symbol, so the cost does not
@@ -259,15 +266,17 @@ func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launc
 		misalignedSummary = "caught (" + misaligned[0] + ")"
 	}
 
-	otherFn := fn
+	// SASS parity compares the supplied listing with a native decode of the
+	// same kernel. Without both there is nothing to compare it with: fn
+	// against itself is equal whatever the cubin holds.
+	parity := NoSASSReference
 	if sassText != "" {
-		if nativeDis, nErr := sass.DecodeCUBINFunction(cubin, k.Name); nErr == nil {
+		if nativeDis, nErr := decodeFunction(cubin, k.Name); nErr == nil {
 			if nf := nativeDis.Function(k.Name); nf != nil {
-				otherFn = nf
+				parity = sass.CompareEquiv(fn, nf).Verdict.String()
 			}
 		}
 	}
-	eqRes := sass.CompareEquiv(fn, otherFn)
 
 	targetStr := contract.Target.String()
 	if targetStr == "" {
@@ -292,7 +301,7 @@ func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launc
 			EncodingsVerified: true,
 			ContractComplete:  contractComplete,
 			LaunchOK:          launchOK,
-			SASSParity:        eqRes.Verdict.String(),
+			SASSParity:        parity,
 			MisalignedControl: misalignedSummary,
 		},
 		Args:        args,

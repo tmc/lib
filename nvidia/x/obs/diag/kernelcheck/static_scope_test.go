@@ -58,9 +58,9 @@ func TestCheckStaticScoped(t *testing.T) {
 				continue
 			}
 			// With native tables, the whole-listing check compares the listing
-			// against a native decode while the scoped check is the native
-			// decode, so SASSParity measures different pairs. Without them,
-			// both compare a listing with itself and every field must agree.
+			// against a native decode while the scoped check, which is the
+			// native decode, has no reference. Without them, neither has a
+			// reference and every field must agree.
 			if native {
 				want.Facts.SASSParity, got.Facts.SASSParity = "", ""
 			}
