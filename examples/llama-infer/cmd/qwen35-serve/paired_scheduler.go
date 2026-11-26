@@ -18,20 +18,54 @@ func (s *batchServer) tryPairedDecode(batch []*activeSlot, tokens, slots, positi
 	}
 	stopOnEOS := make([]bool, len(batch))
 	for i, as := range batch {
-		if as.pending || as.job.nonGreedy || len(as.job.stops) != 0 ||
+		if as.job.cancelled() || as.pending || as.job.nonGreedy || len(as.job.stops) != 0 ||
 			as.job.maxTokens-len(as.generated) < 3 || int(as.pos)+2 >= s.maxSeq-1 {
 			return nil, false, nil
 		}
 		stopOnEOS[i] = !as.job.ignoreEOS
 	}
-	permitSecond := func() bool {
+	eligible := func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return !s.stopping && len(s.queue) == 0
+		if s.stopping || len(s.queue) != 0 {
+			return false
+		}
+		for _, as := range batch {
+			if as.job.cancelled() {
+				return false
+			}
+		}
+		return true
 	}
-	if !permitSecond() {
+	if !eligible() {
 		return nil, false, nil
 	}
+
+	// Seal the second-state decision once, after verification. Jobs arriving
+	// before the seal cause a first-only commit. Intake after the seal waits
+	// until the paired step returns. The scheduler then publishes both
+	// committed outputs before admitting any new job.
+	var checked, sealed bool
+	permitSecond := func() bool {
+		if checked {
+			return sealed
+		}
+		checked = true
+		if !s.reserveAdmission(nil) {
+			return false
+		}
+		if !eligible() {
+			s.releaseAdmission()
+			return false
+		}
+		sealed = true
+		return true
+	}
+	defer func() {
+		if sealed {
+			s.releaseAdmission()
+		}
+	}()
 	out, used, err := s.pair(tokens, slots, positions, stopOnEOS, permitSecond)
 	if err != nil || !used {
 		return nil, used, err
@@ -45,6 +79,9 @@ func (s *batchServer) tryPairedDecode(batch []*activeSlot, tokens, slots, positi
 		if stopOnEOS[i] && (s.tok.IsStopToken(row.first) || row.hasSecond && s.tok.IsStopToken(row.second)) {
 			terminal = true
 		}
+	}
+	if paired && !sealed {
+		return nil, true, fmt.Errorf("paired decode returned a second token without sealing admission")
 	}
 	if terminal && paired {
 		return nil, true, fmt.Errorf("paired decode returned a second token for a terminating cohort")

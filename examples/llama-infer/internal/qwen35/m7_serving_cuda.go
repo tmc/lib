@@ -35,7 +35,7 @@ type packedSeedPrompt struct {
 
 // NewPackedM7 opens the experimental dense block-FP8 packed M7 runtime.
 // It leaves the ordinary model routes available for unsupported widths.
-func NewPackedM7(base *Engine, model string, isStop func(int32) bool) (_ PackedM7, err error) {
+func NewPackedM7(base *Engine, model string, isStop func(int32) bool) (owner PackedM7, err error) {
 	c := base.cfg
 	if base.opts.MaxBatch != 8 || base.opts.ExactReplay || base.opts.BatchInvariant || isStop == nil ||
 		c.IsMoE() || c.Quant.Method != "fp8" || c.Quant.WeightBlockSize != [2]int{128, 128} ||
@@ -66,7 +66,12 @@ func NewPackedM7(base *Engine, model string, isStop func(int32) bool) (_ PackedM
 	p := &packedM7{base: base, isStop: isStop}
 	defer func() {
 		if err != nil {
-			p.Close()
+			if closeErr := p.Close(); closeErr != nil {
+				// Preserve ownership so the caller cannot free the base
+				// CUDA engine after a failed initialization drain.
+				owner = p
+				err = errors.Join(err, closeErr)
+			}
 		}
 	}()
 	code, err := nvrtc.Compile(KernelSourceCUDA+m7DualFP8ProbeCUDA+m7DualBF16HeadProbeCUDA,

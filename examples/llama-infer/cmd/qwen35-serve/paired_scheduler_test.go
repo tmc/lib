@@ -25,7 +25,10 @@ func pairedSchedulerFixture(t *testing.T) (*batchServer, []*activeSlot) {
 func TestPairedSchedulerReleasesVerifiedTokensInOrder(t *testing.T) {
 	s, slots := pairedSchedulerFixture(t)
 	batch := slots[:7]
-	s.pair = func(_, _, _ []int32, stopOnEOS []bool, _ func() bool) ([]pairedDecodeOutput, bool, error) {
+	s.pair = func(_, _, _ []int32, stopOnEOS []bool, permit func() bool) ([]pairedDecodeOutput, bool, error) {
+		if !permit() {
+			t.Fatal("expected a sealed cohort")
+		}
 		if !slices.Equal(stopOnEOS, []bool{true, true, true, true, true, true, true}) {
 			t.Fatalf("unexpected EOS policy %v", stopOnEOS)
 		}
@@ -141,7 +144,10 @@ func TestBatchLoopDrainsPendingBeforeOrdinaryFallback(t *testing.T) {
 	s := newBatchServer(stepper, testTokenizer(t), "test", 8, 64)
 	s.coalesceWindow = 0
 	var calls atomic.Int32
-	s.pair = func(tokens, slots, positions []int32, _ []bool, _ func() bool) ([]pairedDecodeOutput, bool, error) {
+	s.pair = func(tokens, slots, positions []int32, _ []bool, permit func() bool) ([]pairedDecodeOutput, bool, error) {
+		if !permit() {
+			return nil, false, nil
+		}
 		calls.Add(1)
 		out := make([]pairedDecodeOutput, len(tokens))
 		for i := range out {
@@ -238,9 +244,6 @@ func TestQueuedCancelledCompletionDoesNotWaitForAdmission(t *testing.T) {
 func TestLateAdmissionSuppressesSecondStep(t *testing.T) {
 	s, slots := pairedSchedulerFixture(t)
 	s.pair = func(_, _, _ []int32, _ []bool, permit func() bool) ([]pairedDecodeOutput, bool, error) {
-		if !permit() {
-			t.Fatal("empty queue denied the pair")
-		}
 		s.enqueue(&pendingJob{events: make(chan tokenEvent)})
 		if permit() {
 			t.Fatal("intervening admission allowed second commit")
@@ -285,10 +288,10 @@ func TestServerShutdownJoinsInflightModelStep(t *testing.T) {
 	if s.enqueue(job) {
 		t.Fatal("server admitted requests after shutdown")
 	}
-	select {
-	case <-s.stopped:
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.waitStopped(expired); err == nil {
 		t.Fatal("scheduler joined before the model step completed")
-	default:
 	}
 	close(m.release)
 	select {
@@ -298,5 +301,130 @@ func TestServerShutdownJoinsInflightModelStep(t *testing.T) {
 	}
 	if _, ok := <-job.events; ok {
 		t.Fatal("scheduler did not close in-flight request")
+	}
+}
+
+func TestPairedAdmissionFenceSerializesAfterDecision(t *testing.T) {
+	s, slots := pairedSchedulerFixture(t)
+	enqueued := make(chan bool, 1)
+	s.pair = func(_, _, _ []int32, _ []bool, permit func() bool) ([]pairedDecodeOutput, bool, error) {
+		if !permit() {
+			t.Fatal("empty live cohort did not seal")
+		}
+		select {
+		case <-s.admission:
+			t.Fatal("HTTP admission remained open after seal")
+		default:
+		}
+		go func() { enqueued <- s.enqueue(&pendingJob{events: make(chan tokenEvent)}) }()
+		select {
+		case <-enqueued:
+			t.Fatal("request entered the queue during second-state commit")
+		default:
+		}
+		if !permit() {
+			t.Fatal("second decision was sampled more than once")
+		}
+		out := make([]pairedDecodeOutput, 7)
+		out[0] = pairedDecodeOutput{first: 1, second: 2, hasSecond: true}
+		return out, true, nil
+	}
+	batch := slices.Clone(slots[:7])
+	out, used, err := s.tryPairedDecode(batch, nil, nil, nil)
+	if !used || err != nil {
+		t.Fatalf("sealed pair used=%v err=%v", used, err)
+	}
+	s.emitPaired(slots, batch, out)
+	select {
+	case ok := <-enqueued:
+		if !ok {
+			t.Fatal("post-commit request was lost")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("admission fence did not reopen")
+	}
+	s.drainPaired(slots)
+	if slots[0].pending || slots[0].pos != 14 {
+		t.Fatal("second output was not published before the next admission")
+	}
+}
+
+func TestCancelAroundSecondCommitKeepsSlotOwnership(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		s, slots := pairedSchedulerFixture(t)
+		batch := slices.Clone(slots[:7])
+		cancelled := make(chan struct{})
+		batch[3].job.done = cancelled
+		s.pair = func(_, _, _ []int32, _ []bool, permit func() bool) ([]pairedDecodeOutput, bool, error) {
+			if before {
+				close(cancelled)
+			}
+			if permit() == before {
+				t.Fatalf("second decision ignored cancellation before=%v", before)
+			}
+			if !before {
+				close(cancelled)
+				if !permit() {
+					t.Fatal("cancellation changed a sealed device commit")
+				}
+			}
+			if slots[3] != batch[3] {
+				t.Fatal("slot recycled while device work was in flight")
+			}
+			out := make([]pairedDecodeOutput, 7)
+			for i := range out {
+				out[i] = pairedDecodeOutput{first: 1, second: 2, hasSecond: !before}
+			}
+			return out, true, nil
+		}
+		out, used, err := s.tryPairedDecode(batch, nil, nil, nil)
+		if !used || err != nil {
+			t.Fatalf("cancelled cohort used=%v err=%v", used, err)
+		}
+		s.emitPaired(slots, batch, out)
+		s.drainPaired(slots)
+		if slots[3] != nil || batch[3].pending {
+			t.Fatal("cancelled slot or pending token remains live")
+		}
+		if ev, ok := <-batch[3].job.events; ok {
+			t.Fatalf("cancelled slot emitted %+v", ev)
+		}
+		wantPos := int32(14)
+		if before {
+			wantPos = 13
+		}
+		if slots[2].pos != wantPos {
+			t.Fatalf("surviving slot pos=%d, want %d", slots[2].pos, wantPos)
+		}
+	}
+}
+
+func TestShutdownClosesIntakeWhilePairIsSealed(t *testing.T) {
+	s, slots := pairedSchedulerFixture(t)
+	s.pair = func(_, _, _ []int32, _ []bool, permit func() bool) ([]pairedDecodeOutput, bool, error) {
+		if !permit() {
+			t.Fatal("cohort did not seal")
+		}
+		s.stopLoop()
+		if s.enqueue(&pendingJob{events: make(chan tokenEvent)}) {
+			t.Fatal("shutdown admitted a request behind the fence")
+		}
+		if !permit() {
+			t.Fatal("shutdown changed the already sealed decision")
+		}
+		return make([]pairedDecodeOutput, 7), true, nil
+	}
+	finished := make(chan error, 1)
+	go func() {
+		_, _, err := s.tryPairedDecode(slots[:7], nil, nil, nil)
+		finished <- err
+	}()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown blocked behind paired CUDA commit")
 	}
 }

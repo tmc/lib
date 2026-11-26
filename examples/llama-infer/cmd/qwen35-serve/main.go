@@ -131,13 +131,17 @@ func main() {
 	}
 	var owner qwen35.PackedM7
 	var serveErr error
+	joined := true
 	defer func() {
-		if owner == nil {
-			eng.Close()
-		} else if err := owner.Close(); err == nil {
-			eng.Close()
-		} else {
-			serveErr = errors.Join(serveErr, err)
+		// The supervisor owns teardown if the scheduler cannot join.
+		if joined {
+			if owner == nil {
+				eng.Close()
+			} else if err := owner.Close(); err == nil {
+				eng.Close()
+			} else {
+				serveErr = errors.Join(serveErr, err)
+			}
 		}
 		if serveErr != nil {
 			log.Print(serveErr)
@@ -151,7 +155,7 @@ func main() {
 
 	if *parity {
 		if err := runParity(eng, tok, *modelName, *prompt, *maxTokens, *useGraph); err != nil {
-			log.Fatalf("parity: %v", err)
+			serveErr = fmt.Errorf("parity: %w", err)
 		}
 		return
 	}
@@ -160,7 +164,8 @@ func main() {
 	if *packedPair {
 		owner, err = qwen35.NewPackedM7(eng, *modelDir, tok.IsStopToken)
 		if err != nil {
-			log.Fatalf("init packed paired decoder: %v", err)
+			serveErr = fmt.Errorf("init packed paired decoder: %w", err)
+			return
 		}
 		stepper = owner
 	}
@@ -193,6 +198,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	server := &http.Server{Addr: *addr, Handler: mux}
+	joined = false
 	go srv.loop()
 	listened := make(chan error, 1)
 	go func() { listened <- server.ListenAndServe() }()
@@ -210,7 +216,11 @@ func main() {
 		serveErr = errors.Join(serveErr, fmt.Errorf("http shutdown: %w", err))
 		_ = server.Close()
 	}
-	<-srv.stopped
+	if err := srv.waitStopped(drain); err != nil {
+		serveErr = errors.Join(serveErr, err)
+		return
+	}
+	joined = true
 }
 
 func runParity(eng *qwen35.Engine, tok *qwen35.Tokenizer, modelName, prompt string, maxTokens int, useGraph bool) error {
@@ -425,12 +435,13 @@ type batchServer struct {
 	maxSeq         int
 	coalesceWindow time.Duration
 
-	mu       sync.Mutex
-	cond     *sync.Cond
-	queue    []*pendingJob
-	stopping bool
-	stop     chan struct{}
-	stopped  chan struct{}
+	mu        sync.Mutex
+	cond      *sync.Cond
+	queue     []*pendingJob
+	stopping  bool
+	stop      chan struct{}
+	stopped   chan struct{}
+	admission chan struct{}
 }
 
 func newBatchServer(eng batchStepper, tok *qwen35.Tokenizer, modelName string, maxBatch, maxSeq int) *batchServer {
@@ -443,15 +454,36 @@ func newBatchServer(eng batchStepper, tok *qwen35.Tokenizer, modelName string, m
 		coalesceWindow: 2 * time.Millisecond,
 		stop:           make(chan struct{}),
 		stopped:        make(chan struct{}),
+		admission:      make(chan struct{}, 1),
 	}
+	s.releaseAdmission()
 	s.cond = sync.NewCond(&s.mu)
 	return s
 }
 
+func (s *batchServer) reserveAdmission(cancel <-chan struct{}) bool {
+	select {
+	case <-s.stop:
+		return false
+	case <-cancel:
+		return false
+	case <-s.admission:
+		return true
+	}
+}
+
+func (s *batchServer) releaseAdmission() {
+	s.admission <- struct{}{}
+}
+
 func (s *batchServer) enqueue(job *pendingJob) bool {
+	if !s.reserveAdmission(job.done) {
+		return false
+	}
+	defer s.releaseAdmission()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopping {
+	if s.stopping || job.cancelled() {
 		return false
 	}
 	job.serverDone = s.stop
@@ -467,6 +499,20 @@ func (s *batchServer) stopLoop() {
 		s.stopping = true
 		close(s.stop)
 		s.cond.Broadcast()
+	}
+}
+
+func (s *batchServer) waitStopped(ctx context.Context) error {
+	select {
+	case <-s.stopped:
+		return nil
+	default:
+	}
+	select {
+	case <-s.stopped:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("decode scheduler did not stop: %w", ctx.Err())
 	}
 }
 
@@ -761,7 +807,9 @@ func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) 
 		events:       make(chan tokenEvent, 64),
 	}
 	if !s.enqueue(job) {
-		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		if !job.cancelled() {
+			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		}
 		return
 	}
 
