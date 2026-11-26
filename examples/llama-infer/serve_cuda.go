@@ -1447,8 +1447,11 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			return nil, err
 		}
 	}
-	if err := s.dev.WithContext(s.ensurePrefixPoolIfNeeded); err != nil {
-		return nil, err
+	// runHook replaces device execution and has no device to bind.
+	if s.runHook == nil {
+		if err := s.dev.WithContext(s.ensurePrefixPoolIfNeeded); err != nil {
+			return nil, err
+		}
 	}
 	if measureHost {
 		ht.pack = time.Since(t0)
