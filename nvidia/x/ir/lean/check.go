@@ -15,6 +15,9 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
+// ErrAxiomAudit reports that a Lean proof did not pass the axiom audit.
+var ErrAxiomAudit = errors.New("lean: axiom audit")
+
 // VerifyOptions configures how [Verify] checks a Tile IR module and stamps a
 // [contract.ProofCertificate].
 type VerifyOptions struct {
@@ -27,6 +30,9 @@ type VerifyOptions struct {
 
 	// LeanPath overrides PATH lookup for the lean binary.
 	LeanPath string
+
+	// BindContract emits v2 certificate metadata even for a v1 contract.
+	BindContract bool
 
 	// Cubin optionally binds a compiled cubin digest into the certificate.
 	Cubin []byte
@@ -188,7 +194,7 @@ func Verify(ctx context.Context, mod *tileir.Module, c contract.LaunchContract, 
 		Clauses:    append([]contract.Clause(nil), c.Clauses...),
 		VerifiedAt: time.Now().UTC(),
 	}
-	if len(c.Assumptions) > 0 || len(c.Obligations) > 0 {
+	if opts.BindContract || len(c.Assumptions) > 0 || len(c.Obligations) > 0 {
 		cert.ContractDigest, err = c.CanonicalDigest()
 		if err != nil {
 			return nil, err
@@ -255,7 +261,7 @@ func resolveLeanBinary(override string) (string, error) {
 
 func runLeanCheck(ctx context.Context, leanBin, source string, theorems []string) (string, error) {
 	if strings.Contains(source, "sorry") {
-		return "", errors.New("lean: exported source contains forbidden sorry")
+		return "", fmt.Errorf("%w: exported source contains forbidden sorry", ErrAxiomAudit)
 	}
 
 	dir, err := os.MkdirTemp("", "lib-nvidia-lean-*")
@@ -280,10 +286,10 @@ func runLeanCheck(ctx context.Context, leanBin, source string, theorems []string
 
 	combined := stdout.String() + "\n" + stderr.String()
 	if strings.Contains(combined, "sorryAx") {
-		return "", fmt.Errorf("lean: proof depends on forbidden sorryAx axiom:\n%s", strings.TrimSpace(combined))
+		return "", fmt.Errorf("%w: proof depends on forbidden sorryAx axiom:\n%s", ErrAxiomAudit, strings.TrimSpace(combined))
 	}
 	if strings.Contains(combined, "Lean.trustCompiler") {
-		return "", fmt.Errorf("lean: proof depends on untrusted compiler axiom:\n%s", strings.TrimSpace(combined))
+		return "", fmt.Errorf("%w: proof depends on untrusted compiler axiom:\n%s", ErrAxiomAudit, strings.TrimSpace(combined))
 	}
 
 	const namespace = "'LibNvidiaVerify."
@@ -299,13 +305,13 @@ func runLeanCheck(ctx context.Context, leanBin, source string, theorems []string
 		if status != "does not depend on any axioms" {
 			names, ok := strings.CutPrefix(status, "depends on axioms: [")
 			if !ok || !strings.HasSuffix(names, "]") {
-				return "", fmt.Errorf("lean: malformed axiom audit for %q", name)
+				return "", fmt.Errorf("%w: malformed axiom audit for %q", ErrAxiomAudit, name)
 			}
 			for _, axiom := range strings.Split(strings.TrimSuffix(names, "]"), ",") {
 				switch strings.TrimSpace(axiom) {
 				case "propext", "Classical.choice", "Quot.sound":
 				default:
-					return "", fmt.Errorf("lean: axiom outside allowlist: %s", axiom)
+					return "", fmt.Errorf("%w: axiom outside allowlist: %s", ErrAxiomAudit, axiom)
 				}
 			}
 		}
@@ -313,7 +319,7 @@ func runLeanCheck(ctx context.Context, leanBin, source string, theorems []string
 	}
 	for _, theorem := range theorems {
 		if !audited[theorem] {
-			return "", fmt.Errorf("lean: missing axiom audit for %q", theorem)
+			return "", fmt.Errorf("%w: missing axiom audit for %q", ErrAxiomAudit, theorem)
 		}
 	}
 

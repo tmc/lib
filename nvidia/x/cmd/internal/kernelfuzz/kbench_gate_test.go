@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/sasstest"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -283,4 +285,127 @@ func buildMXFP8PDLMatmulModule(t *testing.T, includeWait bool, alignedSA bool) (
 		Clauses: contract.AllClauses(),
 	}
 	return mod, c
+}
+
+func TestHostGateV2(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		want string
+	}{
+		{"valid", ""},
+		{"dropped-wait", "ir_verification"},
+		{"unbacked-residency", "host_launch"},
+		{"dangling-premise", "host_launch"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mod, c := buildBF16MatmulModule(t)
+			site := func(i int) contract.Site { return contract.Site{PTXEntry: c.KernelName, PC: &i} }
+			c.Assumptions = []contract.Assumption{
+				{ID: "resident", Kind: "required_coresidency", Target: c.TargetArch, Rationale: "test premise",
+					Params: contract.AssumptionParams{ResidentCTAs: 2}},
+				{ID: "fair", Kind: "extension_fairness", Target: c.TargetArch, Rationale: "test premise"},
+			}
+			c.Obligations = []contract.Obligation{
+				{ID: "phase", Kind: "mbarrier_phase", MBarrierPhase: &contract.MBarrierPhase{
+					Init: site(0), Arrive: site(1), Wait: site(2), Barrier: "bar", Scope: "cta", Arrivals: 1,
+				}},
+				{ID: "residency", Kind: "cta_residency", AssumptionIDs: []string{"resident", "fair"}, CTAResidency: &contract.CTAResidency{
+					CTAs: 4, Waits: []contract.CTAWait{{Waiter: 0, Producer: 1}},
+				}},
+			}
+			const wait = "mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %done, [bar], 0;"
+			src := ".version 9.4\n.target " + c.TargetArch + "\n.address_size 64\n.visible .entry " + c.KernelName + `() {
+				.shared .align 8 .b64 bar;
+				.reg .b64 %state;
+				.reg .pred %done;
+				mbarrier.init.shared::cta.b64 [bar], 1;
+				mbarrier.arrive.release.cta.shared::cta.b64 %state, [bar];
+				` + wait + `
+				ret;
+			}`
+			switch tt.name {
+			case "dropped-wait":
+				src = strings.ReplaceAll(src, wait, "")
+			case "unbacked-residency":
+				c.Obligations[1].AssumptionIDs = []string{"fair"}
+			case "dangling-premise":
+				c.Obligations[1].AssumptionIDs = []string{"missing"}
+			}
+			if tt.want == "" {
+				if _, err := exec.LookPath("lean"); err != nil {
+					t.Skip("Lean unavailable")
+				}
+			}
+			req := GateRequest{KernelName: c.KernelName, TargetArch: c.TargetArch, Module: mod,
+				Contract: &c, Launch: gateLaunch(c), PTX: []byte(src), RequireLean: tt.want == ""}
+			r, err := RunHostGate(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.want != "" {
+				if r.Pass || r.ProofCertificate != nil || !slices.Equal(r.RejectReasons, []string{tt.want}) {
+					t.Fatalf("got %+v, want %q", r, tt.want)
+				}
+				return
+			}
+			digest, err := c.CanonicalDigest()
+			if err != nil || !r.Pass || r.ContractDigest != digest ||
+				!slices.Equal(r.AssumptionIDs, []string{"fair", "resident"}) || r.ProofCertificate == nil {
+				t.Fatalf("incomplete gate receipt: %+v, %v", r, err)
+			}
+			cert := *r.ProofCertificate
+			if !cert.ZeroSorryAx || cert.AxiomAllowlist != "passed" || cert.ContractDigest != digest ||
+				cert.ArtifactDigest != r.PTXSHA256 {
+				t.Fatalf("unbound Lean evidence: %+v", cert)
+			}
+			ir := []byte(mod.String())
+			for _, test := range []struct {
+				change func(*contract.ProofCertificate)
+				want   string
+			}{
+				{func(c *contract.ProofCertificate) { c.ContractDigest = strings.Repeat("0", 64) }, "lean_certificate_binding"},
+				{func(c *contract.ProofCertificate) { c.ArtifactDigest = strings.Repeat("0", 64) }, "lean_certificate_binding"},
+				{func(c *contract.ProofCertificate) { c.AxiomAllowlist = "failed" }, "lean_axiom_audit"},
+				{func(c *contract.ProofCertificate) { c.ZeroSorryAx = false }, "lean_axiom_audit"},
+			} {
+				mutant := cert
+				test.change(&mutant)
+				if got := checkGateCertificate(&mutant, c, ir, req.PTX, nil, true); got != test.want {
+					t.Errorf("certificate check = %q, want %q", got, test.want)
+				}
+			}
+		})
+	}
+}
+
+func TestHostGateSpillDelta(t *testing.T) {
+
+	empty := sasstest.Listing("k", "EXIT")
+	spill := sasstest.Listing("k", "STL", "LDL", "EXIT")
+	shared := sasstest.Listing("k", "STS", "LDS", "EXIT")
+	for _, tt := range []struct {
+		name, base, candidate, reject string
+		waive                         bool
+		added                         int
+	}{
+		{"added", empty, spill, "spill_regression", false, 2},
+		{"waived", empty, spill, "", true, 2},
+		{"unchanged", spill, spill, "", false, 0},
+		{"shared", empty, shared, "", false, 0},
+		{"removed", spill, empty, "", false, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := GateRequest{KernelName: "k", TargetArch: "sm_103a", BaselineSASS: []byte(tt.base),
+				CandidateSASS: []byte(tt.candidate), WaiveAddedSpills: tt.waive}
+			r, err := RunHostGate(t.Context(), req)
+			if err != nil || r.Pass != (tt.reject == "") || (tt.reject != "" && !slices.Equal(r.RejectReasons, []string{tt.reject})) {
+				t.Fatalf("RunHostGate = %+v, %v, want %q", r, err, tt.reject)
+			}
+			d := r.SpillDelta
+			if d == nil || d.AddedSpills != tt.added || d.AddedSTL != tt.added/2 || d.AddedLDL != tt.added/2 ||
+				d.Waived != tt.waive || d.CandidateSHA256 != contract.SHA256Hex(req.CandidateSASS) {
+				t.Fatalf("unexpected spill delta %+v", d)
+			}
+		})
+	}
 }

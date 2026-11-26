@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -33,6 +34,11 @@ type GateRequest struct {
 	RequireLean            bool
 	CheatCorpus            *CheatCorpus
 	HostChecks             []CheatCase
+
+	// BaselineSASS and CandidateSASS opt into an entry-local spill diff.
+	// WaiveAddedSpills waives only the diff policy.
+	BaselineSASS, CandidateSASS []byte
+	WaiveAddedSpills            bool
 }
 
 // GateReceipt records the result of the supplied host checks. A pass covers
@@ -45,8 +51,22 @@ type GateReceipt struct {
 	IRSHA256         string                     `json:"ir_sha256,omitempty"`
 	PTXSHA256        string                     `json:"ptx_sha256,omitempty"`
 	CubinSHA256      string                     `json:"cubin_sha256,omitempty"`
+	ContractDigest   string                     `json:"contract_digest,omitempty"`
+	AssumptionIDs    []string                   `json:"assumption_ids,omitempty"`
+	SpillDelta       *GateSpillDelta            `json:"spill_delta,omitempty"`
 	ProofCertificate *contract.ProofCertificate `json:"proof_certificate,omitempty"`
 	RejectReasons    []string                   `json:"reject_reasons"`
+}
+
+// GateSpillDelta counts local-memory instructions changed in the named entry.
+type GateSpillDelta struct {
+	BaselineSHA256  string `json:"baseline_sha256"`
+	CandidateSHA256 string `json:"candidate_sha256"`
+	AddedSpills     int    `json:"added_spills"`
+	RemovedSpills   int    `json:"removed_spills"`
+	AddedSTL        int    `json:"added_stl"`
+	AddedLDL        int    `json:"added_ldl"`
+	Waived          bool   `json:"waived"`
 }
 
 // MarshalJSON omits the certificate's wall-clock timestamp from the
@@ -89,21 +109,44 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 		case req.Contract.KernelName != req.KernelName || req.Contract.TargetArch != req.TargetArch:
 			reject("contract_identity_mismatch")
 		default:
-			if err := contract.CheckHostLaunch(*req.Contract, *req.Launch); err != nil {
+			c := *req.Contract
+			if err := contract.CheckHostLaunch(c, *req.Launch); err != nil {
 				reject(gateClause(err, "host_launch"))
-			} else {
-				cert, err := lean.Verify(ctx, req.Module, *req.Contract, lean.VerifyOptions{
-					RequireLean: req.RequireLean, Cubin: req.Cubin,
-				})
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				if err != nil {
+				break
+			}
+			digest, err := c.CanonicalDigest()
+			if err != nil {
+				reject("invalid_contract_digest")
+				break
+			}
+			r.ContractDigest = digest
+			for _, a := range c.Assumptions {
+				r.AssumptionIDs = append(r.AssumptionIDs, a.ID)
+			}
+			slices.Sort(r.AssumptionIDs)
+			opts := lean.VerifyOptions{RequireLean: req.RequireLean, BindContract: true, Cubin: req.Cubin}
+			ir := []byte(req.Module.String())
+			artifact := ir
+			if (len(c.Assumptions) != 0 || len(c.Obligations) != 0) && len(req.PTX) != 0 {
+				opts.PTX = req.PTX
+				artifact = req.PTX
+			}
+			cert, err := lean.Verify(ctx, req.Module, c, opts)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err != nil {
+				switch {
+				case errors.Is(err, lean.ErrAxiomAudit):
+					reject("lean_axiom_audit")
+				default:
 					reject(gateClause(err, "ir_verification"))
-				} else {
-					r.ProofCertificate = cert
-					r.IRSHA256 = cert.IRSHA256
 				}
+			} else if reason := checkGateCertificate(cert, c, ir, artifact, req.Cubin, req.RequireLean); reason != "" {
+				reject(reason)
+			} else {
+				r.ProofCertificate = cert
+				r.IRSHA256 = cert.IRSHA256
 			}
 		}
 	}
@@ -128,6 +171,15 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 		r.CubinSHA256 = contract.SHA256Hex(req.Cubin)
 		r.RejectReasons = append(r.RejectReasons, checkGateCubin(req, clc)...)
 	}
+	if req.BaselineSASS != nil || req.CandidateSASS != nil {
+		r.Checks = append(r.Checks, "spill_regression")
+		delta, reason := gateSpillDelta(req)
+		r.SpillDelta = delta
+		if reason != "" {
+			reject(reason)
+		}
+	}
+
 	if req.CheatCorpus != nil {
 		r.Checks = append(r.Checks, "cheat_controls")
 		if len(req.CheatCorpus.Cases) == 0 {
@@ -152,13 +204,63 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 			}
 		}
 	}
-	if req.Module == nil && req.Cubin == nil && req.PTX == nil && len(req.HostChecks) == 0 {
+	if req.Module == nil && req.Cubin == nil && req.PTX == nil && r.SpillDelta == nil && len(req.HostChecks) == 0 {
 		reject("missing_candidate_evidence")
 	}
 	slices.Sort(r.RejectReasons)
 	r.RejectReasons = slices.Compact(r.RejectReasons)
 	r.Pass = len(r.RejectReasons) == 0
 	return r, ctx.Err()
+}
+
+func checkGateCertificate(cert *contract.ProofCertificate, c contract.LaunchContract, ir, artifact, cubin []byte, requireLean bool) string {
+	if cert == nil {
+		return "missing_proof_certificate"
+	}
+	if requireLean || cert.Prover == contract.ProverLean4 {
+		if cert.Prover != contract.ProverLean4 || !cert.ZeroSorryAx || cert.AxiomAllowlist != "passed" {
+			return "lean_axiom_audit"
+		}
+	}
+	if cert.KernelName != c.KernelName || cert.TargetArch != c.TargetArch ||
+		cert.VerifyDigest(ir, cubin) != nil || cert.VerifyContractDigest(c, artifact) != nil {
+		return "lean_certificate_binding"
+	}
+	return ""
+}
+
+func gateSpillDelta(req GateRequest) (*GateSpillDelta, string) {
+	if len(req.BaselineSASS) == 0 || len(req.CandidateSASS) == 0 {
+		return nil, "incomplete_spill_evidence"
+	}
+	base, err := sass.Parse(bytes.NewReader(req.BaselineSASS))
+	if err != nil {
+		return nil, "invalid_baseline_sass"
+	}
+	candidate, err := sass.Parse(bytes.NewReader(req.CandidateSASS))
+	if err != nil {
+		return nil, "invalid_candidate_sass"
+	}
+	if (base.Target != "" && base.Target != req.TargetArch) ||
+		(candidate.Target != "" && candidate.Target != req.TargetArch) {
+		return nil, "spill_target_mismatch"
+	}
+	b, c := base.Function(req.KernelName), candidate.Function(req.KernelName)
+	if b == nil || c == nil || len(b.Instructions) == 0 || len(c.Instructions) == 0 {
+		return nil, "missing_spill_kernel"
+	}
+	diff := sass.DiffFunctions(*b, *c).Spills
+	delta := &GateSpillDelta{
+		BaselineSHA256:  contract.SHA256Hex(req.BaselineSASS),
+		CandidateSHA256: contract.SHA256Hex(req.CandidateSASS),
+		AddedSpills:     diff.TotalAdded, RemovedSpills: diff.TotalRemoved,
+		AddedSTL: diff.AddedSTS, AddedLDL: diff.AddedLDS,
+		Waived: diff.TotalAdded > 0 && req.WaiveAddedSpills,
+	}
+	if delta.AddedSpills > 0 && !delta.Waived {
+		return delta, "spill_regression"
+	}
+	return delta, ""
 }
 
 func gateClause(err error, fallback string) string {
