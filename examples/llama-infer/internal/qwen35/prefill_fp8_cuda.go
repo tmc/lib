@@ -14,7 +14,7 @@ func (e *Engine) prefillFP8MMA(w *GPUWeight, x, y cuda.Slice[float32], tokens in
 	); err != nil {
 		return err
 	}
-	if kernel := e.tilePrefill.kernels[tileProjection{w.Rows, w.Cols}]; kernel != nil {
+	if kernel := e.tilePrefill.kernel(w, tokens); kernel != nil {
 		return kernel.LaunchTokens(e.stream, tokens, prefill.Buffers{
 			Activations: e.dPrefillXFP8, Weights: w.Data,
 			ActivationScales: e.dPrefillXFP8Scale, WeightScales: w.BlockScales, Output: y,

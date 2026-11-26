@@ -1104,7 +1104,7 @@ func (e *Engine) prefillLinear(w *GPUWeight, xF32, yF32 cuda.Slice[float32], M i
 	case QuantFP8Block:
 		// For up to two token tiles, rereading FP8 weights costs less
 		// memory traffic than materializing BF16 for cuBLASLt.
-		if M <= 64 && w.Cols%64 == 0 {
+		if e.tilePrefill.useLegacy(w, M) {
 			return e.k.prefillFP8Block.Grid(uint32((w.Rows+15)/16), uint32((M+31)/32), 1).Block(128, 1, 1).On(e.stream).Launch(
 				w.Data.Ptr(), w.BlockScales.Ptr(), e.dPrefillXBF16.Ptr(), yF32.Ptr(),
 				int32(w.Rows), int32(w.Cols), int32(w.ScaleCols), int32(M),

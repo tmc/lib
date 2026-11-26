@@ -5,6 +5,8 @@ package qwen35
 import (
 	"slices"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/tile/prefill"
 )
 
 func TestSelectTilePrefill(t *testing.T) {
@@ -45,5 +47,24 @@ func TestTilePrefillShapes(t *testing.T) {
 	want := []tileProjection{{5120, 17408}, {145, 256}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got prepared shapes %v, want %v", got, want)
+	}
+}
+
+func TestTilePrefillBoundary(t *testing.T) {
+	w := &GPUWeight{Format: QuantFP8Block, Rows: 145, Cols: 256, ScaleCols: 2}
+	prepared := &prefill.Kernel{}
+	with := tilePrefill{kernels: map[tileProjection]*prefill.Kernel{{145, 256}: prepared}}
+	for _, p := range []*tilePrefill{{}, &with} {
+		for _, m := range []int{63, 64, 65} {
+			tile := p == &with && m >= 64
+			legacy := m <= 64 && !tile
+			if (p.kernel(w, m) != nil) != tile || p.useLegacy(w, m) != legacy {
+				t.Errorf("prepared=%v M=%d: got tile=%v legacy=%v, want %v %v", p == &with, m, p.kernel(w, m) != nil, p.useLegacy(w, m), tile, legacy)
+			}
+		}
+	}
+	absent := &GPUWeight{Format: QuantFP8Block, Rows: 144, Cols: 256, ScaleCols: 2}
+	if !with.useLegacy(absent, 64) || with.kernel(absent, 64) != nil {
+		t.Fatal("M64 missing shape must retain legacy dispatch")
 	}
 }

@@ -30,6 +30,11 @@ func selectTilePrefill(opts EngineOptions, blockFP8, moe bool, sm int) EngineOpt
 	return opts
 }
 
+func tileShape(w *GPUWeight) (tileProjection, bool) {
+	key := tileProjection{w.Rows, w.Cols}
+	return key, w.Format == QuantFP8Block && w.Cols >= 128 && w.Cols%128 == 0 && w.ScaleCols == w.Cols/128
+}
+
 func tilePrefillShapes(weights *GPUModelWeights) []tileProjection {
 	seen := make(map[tileProjection]bool)
 	var shapes []tileProjection
@@ -39,17 +44,28 @@ func tilePrefillShapes(weights *GPUModelWeights) []tileProjection {
 			&l.InProjQKV, &l.InProjZ, &l.InProjA, &l.InProjB, &l.OutProj,
 			&l.QProj, &l.KProj, &l.VProj, &l.OProj, &l.GateProj, &l.UpProj, &l.DownProj,
 		} {
-			if w.Format != QuantFP8Block || w.Cols < 128 || w.Cols%128 != 0 || w.ScaleCols != w.Cols/128 {
-				continue
-			}
-			key := tileProjection{w.Rows, w.Cols}
-			if !seen[key] {
+			if key, ok := tileShape(w); ok && !seen[key] {
 				seen[key] = true
 				shapes = append(shapes, key)
 			}
 		}
 	}
 	return shapes
+}
+
+func (p *tilePrefill) kernel(w *GPUWeight, tokens int) *prefill.Kernel {
+	if tokens < 64 || tokens > maxPrefillChunk {
+		return nil
+	}
+	key, ok := tileShape(w)
+	if !ok {
+		return nil
+	}
+	return p.kernels[key]
+}
+
+func (p *tilePrefill) useLegacy(w *GPUWeight, tokens int) bool {
+	return tokens <= 64 && w.Cols%64 == 0 && p.kernel(w, tokens) == nil
 }
 
 func (e *Engine) prepareTilePrefill() {

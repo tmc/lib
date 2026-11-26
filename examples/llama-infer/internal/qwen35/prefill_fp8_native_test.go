@@ -10,12 +10,30 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/tile/prefill"
 )
 
 func TestPackedFP8MMA(t *testing.T) {
 	if os.Getenv("QWEN35_FP8_PREFILL_PROBE") != "1" {
 		t.Skip("set QWEN35_FP8_PREFILL_PROBE=1 inside the GPU lease")
 	}
+	runPackedFP8MMA(t, false)
+}
+
+func TestTilePrefillBoundaryNative(t *testing.T) {
+	if os.Getenv("QWEN35_TILE_PREFILL_PROBE") != "1" {
+		t.Skip("set QWEN35_TILE_PREFILL_PROBE=1 under gpu-lock")
+	}
+	if _, err := lock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("gpu-lock required: %v", err)
+	}
+	runPackedFP8MMA(t, true)
+}
+
+func runPackedFP8MMA(t *testing.T, useTile bool) {
+	t.Helper()
 	invariantCheck(t, cuda.Init())
 	dev, err := cuda.NewDevice(0)
 	invariantCheck(t, err)
@@ -76,9 +94,28 @@ func TestPackedFP8MMA(t *testing.T) {
 		}
 	}
 	invariantCheck(t, dx.CopyFromHost(input))
-	for _, n := range []int{1, 7, 8, 9, 16, 17, 64, 65, 127, 128, 129, tokens} {
+	counts := []int{1, 7, 8, 9, 16, 17, 64, 65, 127, 128, 129, tokens}
+	if useTile {
+		counts = []int{64, 65}
+		p := prefill.BlockFP8{Tokens: maxPrefillChunk, Outputs: rows, Depth: cols}
+		program, err := p.CompileDynamic(t.Context(), tileir.WithPath(os.Getenv("TILEIR_FP8_PREFILL_ASSEMBLER")))
+		invariantCheck(t, err)
+		kernel, err := program.Load(dev)
+		invariantCheck(t, err)
+		e.tilePrefill.kernels = map[tileProjection]*prefill.Kernel{{rows, cols}: kernel}
+		t.Cleanup(e.tilePrefill.close)
+		// Only quantization and Tile IR are available after this point.
+		// A successful prefillLinear therefore witnesses the actual route.
+		e.k.prefillFP8Block = nil
+		e.k.prefillMMAFP8 = nil
+	}
+	for _, n := range counts {
 		t.Run(fmt.Sprintf("tokens-%d", n), func(t *testing.T) {
-			invariantCheck(t, e.prefillFP8MMA(w, dx, dy, n))
+			if useTile {
+				invariantCheck(t, e.prefillLinear(w, dx, dy, n, true))
+			} else {
+				invariantCheck(t, e.prefillFP8MMA(w, dx, dy, n))
+			}
 			invariantCheck(t, stream.Synchronize(context.Background()))
 			got := make([]float32, n*rows)
 			invariantCheck(t, dy.Slice(0, len(got)).CopyToHost(got))
