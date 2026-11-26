@@ -23,15 +23,15 @@ func runAFMoE(path, addr string, maxSeq, slots int, seqSet bool) error {
 	if err != nil {
 		return err
 	}
-	maxSeq, err = contextLength(maxSeq, model.MaxSeqLen, seqSet)
+	if slots == 0 {
+		slots = 1
+	}
+	if slots < 1 || slots > afmoe.MaxBatch {
+		return fmt.Errorf("afmoe: -serve-slots must be in 1..%d", afmoe.MaxBatch)
+	}
+	maxSeq, err = contextLength(maxSeq, model.ContextLimit(slots), seqSet)
 	if err != nil {
 		return err
-	}
-	if slots == 0 {
-		slots = afmoe.MaxBatch
-	}
-	if slots != afmoe.MaxBatch {
-		return fmt.Errorf("afmoe: -serve-slots must be %d", afmoe.MaxBatch)
 	}
 	tokenizer, err := LoadHFTokenizer(filepath.Join(path, "tokenizer.json"))
 	if err != nil {
@@ -44,7 +44,7 @@ func runAFMoE(path, addr string, maxSeq, slots int, seqSet bool) error {
 	if len(eos) != 1 || eos[0] < 0 || int(eos[0]) >= model.VocabSize || !tokenizer.IsSpecial(eos[0]) {
 		return fmt.Errorf("afmoe tokenizer does not define <|im_end|> as one special token")
 	}
-	engine, err := afmoe.Open(path, 0, maxSeq)
+	engine, err := afmoe.OpenWithOptions(path, 0, afmoe.Options{MaxContext: maxSeq, MaxBatch: slots})
 	if err != nil {
 		if engine != nil {
 			err = errors.Join(err, engine.Close())

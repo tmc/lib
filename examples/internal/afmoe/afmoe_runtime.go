@@ -227,10 +227,10 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 
 func (d *afmoeDecoder) initDecodeGraph() error {
 	g, err := graph.New(d.dev)
+	d.decodeGraph = g
 	if err != nil {
 		return fmt.Errorf("afmoe decode graph: %w", err)
 	}
-	d.decodeGraph = g
 	var prev []*graph.Node
 	emit := func(l *cuda.Launcher, args ...any) error {
 		node, err := g.AddLauncher(l, args, prev...)
@@ -244,10 +244,10 @@ func (d *afmoeDecoder) initDecodeGraph() error {
 		return fmt.Errorf("afmoe decode graph build: %w", err)
 	}
 	exec, err := g.Instantiate()
+	d.decodeExec = exec
 	if err != nil {
 		return fmt.Errorf("afmoe decode graph instantiate: %w", err)
 	}
-	d.decodeExec = exec
 	return nil
 }
 
@@ -650,7 +650,7 @@ func (d *afmoeDecoder) buildPagedDecodeGraph(batch, blockSize, blockTableStride 
 	}
 	g, err := graph.New(d.dev)
 	if err != nil {
-		return nil, nil, fmt.Errorf("afmoe paged decode graph B=%d: %w", batch, err)
+		return g, nil, fmt.Errorf("afmoe paged decode graph B=%d: %w", batch, err)
 	}
 	var prev []*graph.Node
 	emit := func(l *cuda.Launcher, args ...any) error {
@@ -662,17 +662,11 @@ func (d *afmoeDecoder) buildPagedDecodeGraph(batch, blockSize, blockTableStride 
 		return nil
 	}
 	if err := d.emitBatchedPagedDecodeStep(batch, blockSize, blockTableStride, emit); err != nil {
-		if derr := g.Close(); derr != nil {
-			return nil, nil, errors.Join(err, derr)
-		}
-		return nil, nil, fmt.Errorf("afmoe paged decode graph build B=%d: %w", batch, err)
+		return g, nil, fmt.Errorf("afmoe paged decode graph build B=%d: %w", batch, err)
 	}
 	exec, err := g.Instantiate()
 	if err != nil {
-		if derr := g.Close(); derr != nil {
-			return nil, nil, errors.Join(err, derr)
-		}
-		return nil, nil, fmt.Errorf("afmoe paged decode graph instantiate B=%d: %w", batch, err)
+		return g, exec, fmt.Errorf("afmoe paged decode graph instantiate B=%d: %w", batch, err)
 	}
 	return g, exec, nil
 }
@@ -777,11 +771,11 @@ func newAfmoePagedBatchDecodeSession(dec *afmoeDecoder, blockSize, maxBlocksPerS
 	}()
 	for _, b := range captureBuckets {
 		g, exec, gerr := dec.buildPagedDecodeGraph(b, blockSize, maxBlocksPerSeq)
+		s.graphs[b] = g
+		s.execs[b] = exec
 		if gerr != nil {
 			return nil, gerr
 		}
-		s.graphs[b] = g
-		s.execs[b] = exec
 	}
 	return s, nil
 }
@@ -801,7 +795,9 @@ func (s *afmoePagedBatchDecodeSession) Close() error {
 	}
 	var err error
 	if s.dec != nil && !s.dec.closed && s.dec.dev != nil {
-		err = errors.Join(err, s.dec.drain())
+		if err := s.dec.drain(); err != nil {
+			return errors.Join(errReleasesHeld, err)
+		}
 	}
 	for b, exec := range s.execs {
 		if exec != nil {
@@ -811,6 +807,9 @@ func (s *afmoePagedBatchDecodeSession) Close() error {
 				delete(s.execs, b)
 			}
 		}
+	}
+	if err != nil {
+		return err
 	}
 	for b, g := range s.graphs {
 		if g != nil {
@@ -882,12 +881,35 @@ func (s *afmoePagedBatchDecodeSession) exportTables(seqIDs []string, stride int)
 // (allowing mixed prompt lengths), and returns the first greedy decoded token
 // after each sequence's final prompt token.
 func (s *afmoePagedBatchDecodeSession) PrefillSequences(seqIDs []string, prompts [][]int32) ([]int32, error) {
+	return s.prefillSequences(seqIDs, prompts, true)
+}
+
+func (s *afmoePagedBatchDecodeSession) freeSequences(ids []string) {
+	for _, id := range ids {
+		if h, ok := s.seqIDMap[id]; ok {
+			s.cache.FreeSequence(h)
+			delete(s.seqIDMap, id)
+			delete(s.seqLengths, id)
+		}
+	}
+}
+
+func (s *afmoePagedBatchDecodeSession) prefillSequences(seqIDs []string, prompts [][]int32, reset bool) (_ []int32, err error) {
 	if s == nil || s.dec == nil || len(seqIDs) == 0 || len(seqIDs) != len(prompts) || len(seqIDs) > afmoeMaxPagedBatch {
 		return nil, fmt.Errorf("afmoe paged prefill: invalid batch %d", len(seqIDs))
 	}
-	if err := s.clearAllSequences(); err != nil {
-		return nil, err
+	if reset {
+		if err := s.clearAllSequences(); err != nil {
+			return nil, err
+		}
+	} else {
+		s.freeSequences(seqIDs)
 	}
+	defer func() {
+		if err != nil {
+			s.freeSequences(seqIDs)
+		}
+	}()
 	batch := len(seqIDs)
 	maxLen := 0
 	for b, p := range prompts {
