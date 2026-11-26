@@ -12,6 +12,7 @@ type EngineOptions struct {
 	UseCUDAGraph   bool
 	ExactReplay    bool
 	BatchInvariant bool
+	PrefillFP8MMA  bool
 }
 
 // Engine is a stub on platforms without CUDA driver support.

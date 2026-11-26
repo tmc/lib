@@ -1,0 +1,19 @@
+//go:build !darwin && !tpu
+
+package qwen35
+
+import "github.com/tmc/lib/nvidia/x/cuda"
+
+func (e *Engine) prefillFP8MMA(w *GPUWeight, x, y cuda.Slice[float32], tokens int) error {
+	groups := w.Cols / 128
+	if err := e.k.prefillQuantFP8.Grid(uint32(groups), uint32((tokens+3)/4), 1).Block(128, 1, 1).On(e.stream).Launch(
+		x.Ptr(), e.dPrefillXFP8.Ptr(), e.dPrefillXFP8Scale.Ptr(), int32(w.Cols), int32(tokens),
+	); err != nil {
+		return err
+	}
+	// Neighboring token tiles reuse the same compressed weight rows from cache.
+	return e.k.prefillMMAFP8.Grid(uint32((tokens+127)/128), uint32((w.Rows+15)/16), 1).Block(256, 1, 1).On(e.stream).Launch(
+		w.Data.Ptr(), w.BlockScales.Ptr(), e.dPrefillXFP8.Ptr(), e.dPrefillXFP8Scale.Ptr(), y.Ptr(),
+		int32(w.Rows), int32(w.Cols), int32(tokens),
+	)
+}

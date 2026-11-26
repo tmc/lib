@@ -65,6 +65,7 @@ func main() {
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
+	prefillFP8MMA := flag.Bool("prefill-fp8-mma", false, "Use dynamic FP8 activations for large packed prefill projections")
 	flag.Parse()
 
 	if *modelDir == "" || (!*parity && !*serve) {
@@ -87,6 +88,7 @@ func main() {
 		UseCUDAGraph:   *useGraph,
 		ExactReplay:    *exactReplay,
 		BatchInvariant: *batchInvariant,
+		PrefillFP8MMA:  *prefillFP8MMA,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)

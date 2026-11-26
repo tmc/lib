@@ -30,9 +30,14 @@ type EngineOptions struct {
 	// BatchInvariant uses the same tensor-core reduction at every batch size.
 	// It is available for supported block-FP8 and NVFP4 checkpoints.
 	BatchInvariant bool
+
+	// PrefillFP8MMA uses dynamically scaled FP8 activations on large packed
+	// block-FP8 projections. Exact modes retain their established arithmetic.
+	PrefillFP8MMA bool
 }
 
 type kernels struct {
+	prefillQuantFP8, prefillMMAFP8 *cuda.Kernel
 	invPack, invPrefill, invSmall  *cuda.Kernel
 	invPrefillNVFP4                *cuda.Kernel
 	moeRoute, moeNVFP4, moeCombine *cuda.Kernel
@@ -113,25 +118,27 @@ type Engine struct {
 	dXF16    cuda.Slice[uint16]  // [8, max(HiddenSize, IntermediateSize, ValueDim)] for MMA B=2..8
 
 	// Prefill scratch buffers (chunked at M <= maxPrefillChunk).
-	dInvariantX    cuda.Slice[uint16]
-	dDeqW          cuda.Slice[uint16]  // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
-	dPrefillXBF16  cuda.Slice[uint16]  // [maxPrefillChunk, IntermediateSize]
-	dPrefillTokens cuda.Slice[int32]   // [maxPrefillChunk]
-	dPrefillHidden cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
-	dPrefillNormed cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
-	dPrefillMixOut cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
-	dPrefillQKV    cuda.Slice[float32] // [maxPrefillChunk, max(ConvDim, QProjOut)]
-	dPrefillZ      cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
-	dPrefillA      cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
-	dPrefillB      cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
-	dPrefillGDNOut cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
-	dPrefillQ      cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
-	dPrefillGate   cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
-	dPrefillK      cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
-	dPrefillV      cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
-	dPrefillAttn   cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
-	dPrefillGateM  cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
-	dPrefillUpM    cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
+	dInvariantX       cuda.Slice[uint16]
+	dPrefillXFP8      cuda.Slice[uint8]
+	dPrefillXFP8Scale cuda.Slice[float32]
+	dDeqW             cuda.Slice[uint16]  // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
+	dPrefillXBF16     cuda.Slice[uint16]  // [maxPrefillChunk, IntermediateSize]
+	dPrefillTokens    cuda.Slice[int32]   // [maxPrefillChunk]
+	dPrefillHidden    cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
+	dPrefillNormed    cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
+	dPrefillMixOut    cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
+	dPrefillQKV       cuda.Slice[float32] // [maxPrefillChunk, max(ConvDim, QProjOut)]
+	dPrefillZ         cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
+	dPrefillA         cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
+	dPrefillB         cuda.Slice[float32] // [maxPrefillChunk, NumVHeads]
+	dPrefillGDNOut    cuda.Slice[float32] // [maxPrefillChunk, ValueDim]
+	dPrefillQ         cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
+	dPrefillGate      cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
+	dPrefillK         cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
+	dPrefillV         cuda.Slice[float32] // [maxPrefillChunk, NumKeyValueHeads * HeadDim]
+	dPrefillAttn      cuda.Slice[float32] // [maxPrefillChunk, NumAttentionHeads * HeadDim]
+	dPrefillGateM     cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
+	dPrefillUpM       cuda.Slice[float32] // [maxPrefillChunk, IntermediateSize]
 
 	// Per-slot persistent caches.
 	dConvState cuda.Slice[float32] // [MaxBatch, NumLin, ConvDim, 3]
@@ -169,12 +176,27 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		cfg.LinearKeyHeadDim != 128 || cfg.LinearValueHeadDim != 128 || cfg.LinearConvKernelDim != 4) {
 		return nil, fmt.Errorf("qwen35: batch-invariant mode requires a supported block-FP8 or NVFP4 checkpoint and exact replay off")
 	}
+	opts.PrefillFP8MMA = opts.PrefillFP8MMA && !opts.BatchInvariant && !opts.ExactReplay
+	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
+		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
+	}
 	if err := cuda.Init(); err != nil {
 		return nil, fmt.Errorf("qwen35: cuda init: %w", err)
 	}
 	dev, err := cuda.NewDevice(opts.DeviceOrdinal)
 	if err != nil {
 		return nil, fmt.Errorf("qwen35: cuda device %d: %w", opts.DeviceOrdinal, err)
+	}
+	if opts.PrefillFP8MMA {
+		major, minor, err := dev.ComputeCapability()
+		if err != nil {
+			_ = dev.Close()
+			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
+		}
+		if major*10+minor < 89 {
+			_ = dev.Close()
+			return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires compute capability 8.9 or later")
+		}
 	}
 	stream, err := dev.NewStream()
 	if err != nil {
@@ -193,11 +215,14 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		nvrtc.WithDeviceArch(dev),
 	}
 	ssmElemBytes := 4
-	if cfg.Quant.Method == "fp8" && cfg.Quant.WeightBlockSize == [2]int{128, 128} {
+	if blockFP8 {
 		kernelOptions = append(kernelOptions, nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
 		ssmElemBytes = 2
 	}
 	source := KernelSourceCUDA
+	if opts.PrefillFP8MMA {
+		source += prefillFP8KernelSourceCUDA
+	}
 	if opts.BatchInvariant {
 		source += InvariantKernelSourceCUDA
 		if nvfp4 {
@@ -326,6 +351,12 @@ func (e *Engine) resolveKernels() error {
 	if e.opts.BatchInvariant && e.cfg.Quant.Method == "modelopt" {
 		entries = append(entries, entry{"qwen35_invariant_prefill_nvfp4", &e.k.invPrefillNVFP4})
 	}
+	if e.opts.PrefillFP8MMA {
+		entries = append(entries,
+			entry{"qwen35_prefill_quantize_fp8", &e.k.prefillQuantFP8},
+			entry{"qwen35_prefill_block_fp8_mma", &e.k.prefillMMAFP8},
+		)
+	}
 	for _, ent := range entries {
 		if err := lookup(ent.name, ent.dst); err != nil {
 			return err
@@ -430,6 +461,14 @@ func (e *Engine) allocScratchAndCaches(ssmElemBytes int) error {
 	// Prefill scratch buffers.
 	if e.opts.BatchInvariant {
 		if e.dInvariantX, err = cuda.Alloc[uint16](e.dev, mc*maxInDim); err != nil {
+			return err
+		}
+	}
+	if e.opts.PrefillFP8MMA {
+		if e.dPrefillXFP8, err = cuda.Alloc[uint8](e.dev, mc*maxInDim); err != nil {
+			return err
+		}
+		if e.dPrefillXFP8Scale, err = cuda.Alloc[float32](e.dev, mc*((maxInDim+127)/128)); err != nil {
 			return err
 		}
 	}
@@ -582,6 +621,8 @@ func (e *Engine) Close() {
 	_ = e.dDeqW.Close()
 	_ = e.dInvariantX.Close()
 	_ = e.dPrefillXBF16.Close()
+	_ = e.dPrefillXFP8.Close()
+	_ = e.dPrefillXFP8Scale.Close()
 	_ = e.dPrefillTokens.Close()
 	_ = e.dPrefillHidden.Close()
 	_ = e.dPrefillNormed.Close()
@@ -1051,6 +1092,9 @@ func (e *Engine) prefillLinear(w *GPUWeight, xF32, yF32 cuda.Slice[float32], M i
 				w.Data.Ptr(), w.BlockScales.Ptr(), e.dPrefillXBF16.Ptr(), yF32.Ptr(),
 				int32(w.Rows), int32(w.Cols), int32(w.ScaleCols), int32(M),
 			)
+		}
+		if e.opts.PrefillFP8MMA && w.Cols%128 == 0 && w.ScaleCols == w.Cols/128 {
+			return e.prefillFP8MMA(w, xF32, yF32, M)
 		}
 		if w.Cols%128 == 0 && w.Rows >= 128 && (w.Rows+127)/128 <= 65535 {
 			if err := e.k.dequantFP8BlockTable.Grid(uint32(w.Cols/128), uint32((w.Rows+127)/128), 1).Block(128, 1, 1).On(e.stream).Launch(
