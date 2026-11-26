@@ -33,6 +33,7 @@ type EngineOptions struct {
 }
 
 type kernels struct {
+	invPack, invPrefill, invSmall  *cuda.Kernel
 	moeRoute, moeNVFP4, moeCombine *cuda.Kernel
 	f32ToF16Pad8                   *cuda.Kernel
 	f32ToBF16                      *cuda.Kernel
@@ -111,6 +112,7 @@ type Engine struct {
 	dXF16    cuda.Slice[uint16]  // [8, max(HiddenSize, IntermediateSize, ValueDim)] for MMA B=2..8
 
 	// Prefill scratch buffers (chunked at M <= maxPrefillChunk).
+	dInvariantX    cuda.Slice[uint16]
 	dDeqW          cuda.Slice[uint16]  // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
 	dPrefillXBF16  cuda.Slice[uint16]  // [maxPrefillChunk, IntermediateSize]
 	dPrefillTokens cuda.Slice[int32]   // [maxPrefillChunk]
@@ -191,6 +193,9 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		ssmElemBytes = 2
 	}
 	source := KernelSourceCUDA
+	if opts.BatchInvariant {
+		source += InvariantKernelSourceCUDA
+	}
 	if cfg.IsMoE() {
 		source += MoEKernelSourceCUDA
 	}
@@ -303,6 +308,13 @@ func (e *Engine) resolveKernels() error {
 			entry{"qwen35_moe_combine", &e.k.moeCombine},
 		)
 	}
+	if e.opts.BatchInvariant {
+		entries = append(entries,
+			entry{"qwen35_invariant_pack_f16", &e.k.invPack},
+			entry{"qwen35_invariant_prefill_mma", &e.k.invPrefill},
+			entry{"qwen35_invariant_prefill_small", &e.k.invSmall},
+		)
+	}
 	for _, ent := range entries {
 		if err := lookup(ent.name, ent.dst); err != nil {
 			return err
@@ -405,6 +417,11 @@ func (e *Engine) allocScratchAndCaches(ssmElemBytes int) error {
 	}
 
 	// Prefill scratch buffers.
+	if e.opts.BatchInvariant {
+		if e.dInvariantX, err = cuda.Alloc[uint16](e.dev, mc*maxInDim); err != nil {
+			return err
+		}
+	}
 	maxLayerW := c.IntermediateSize * c.HiddenSize
 	if qkvDim*c.HiddenSize > maxLayerW {
 		maxLayerW = qkvDim * c.HiddenSize
@@ -552,6 +569,7 @@ func (e *Engine) Close() {
 	_ = e.dLogits.Close()
 	_ = e.dXF16.Close()
 	_ = e.dDeqW.Close()
+	_ = e.dInvariantX.Close()
 	_ = e.dPrefillXBF16.Close()
 	_ = e.dPrefillTokens.Close()
 	_ = e.dPrefillHidden.Close()
@@ -998,6 +1016,9 @@ func (e *Engine) forwardBatchLocked(tokens, slots, positions []int32, wantLogits
 // ---------- Batched cublasLt Tensor-Core Prefill (chunked at M <= 128) ----------
 
 func (e *Engine) prefillLinear(w *GPUWeight, xF32, yF32 cuda.Slice[float32], M int, reuseXBF16 bool) error {
+	if e.opts.BatchInvariant {
+		return e.prefillInvariantLinear(w, xF32, yF32, M, reuseXBF16)
+	}
 	if !reuseXBF16 {
 		n := M * w.Cols
 		if err := e.k.f32ToBF16.Grid(uint32((n+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
@@ -1333,7 +1354,11 @@ func (e *Engine) PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
 	); err != nil {
 		return nil, err
 	}
-	if err := e.launchLinear(&e.weights.LMHead, e.dNormed, e.dLogits, k, false); err != nil {
+	if e.opts.BatchInvariant {
+		if err := e.launchDecodeLMHead(k); err != nil {
+			return nil, err
+		}
+	} else if err := e.launchLinear(&e.weights.LMHead, e.dNormed, e.dLogits, k, false); err != nil {
 		return nil, err
 	}
 	if err := e.k.argmax.Grid(uint32(k), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
@@ -1420,7 +1445,11 @@ func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int
 	); err != nil {
 		return 0, nil, err
 	}
-	if err := e.launchLinearB1(&e.weights.LMHead, e.dNormed, e.dLogits); err != nil {
+	if e.opts.BatchInvariant {
+		if err := e.launchDecodeLMHead(1); err != nil {
+			return 0, nil, err
+		}
+	} else if err := e.launchLinearB1(&e.weights.LMHead, e.dNormed, e.dLogits); err != nil {
 		return 0, nil, err
 	}
 	if err := e.k.argmax.Grid(1, 1, 1).Block(256, 1, 1).On(e.stream).Launch(
