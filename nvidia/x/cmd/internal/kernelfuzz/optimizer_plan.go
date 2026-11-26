@@ -21,6 +21,7 @@ type OptimizerPlan struct {
 	BaselineCubinSHA256 string         `json:"baseline_cubin_sha256,omitempty"`
 	BaselinePTXSHA256   string         `json:"baseline_ptx_sha256"`
 	KernelReportSHA256  string         `json:"kernel_report_sha256"`
+	SteeringSHA256      string         `json:"steering_sha256,omitempty"`
 	StallMapSHA256      string         `json:"stall_map_sha256,omitempty"`
 	HotLine             *stallmap.Line `json:"hot_line,omitempty"`
 	CandidatePTX        string         `json:"candidate_ptx"`
@@ -33,7 +34,21 @@ type OptimizerPlan struct {
 // baseline cubin binds stall-map source locations when the map is supplied.
 // The caller supplies the cubin compiled from the baseline PTX.
 func ProposeOptimizerCandidate(ctx context.Context, baseline GateRequest, report, stalls, baselineCubin []byte, maxRegisters int, campaignArgs []string) (*OptimizerPlan, error) {
-	if maxRegisters < 1 || maxRegisters > 255 {
+	return proposeOptimizerCandidate(ctx, baseline, report, stalls, baselineCubin, nil, maxRegisters, campaignArgs)
+}
+
+// ProposeSteeredOptimizerCandidate selects an explicitly authorized budget
+// for the hottest validated source site. It refuses absent or ambiguous
+// evidence and never estimates a register budget from sample counts.
+func ProposeSteeredOptimizerCandidate(ctx context.Context, baseline GateRequest, report, stalls, baselineCubin, steering []byte, campaignArgs []string) (*OptimizerPlan, error) {
+	if len(steering) == 0 {
+		return nil, fmt.Errorf("register steering evidence is empty")
+	}
+	return proposeOptimizerCandidate(ctx, baseline, report, stalls, baselineCubin, steering, 0, campaignArgs)
+}
+
+func proposeOptimizerCandidate(ctx context.Context, baseline GateRequest, report, stalls, baselineCubin, steering []byte, maxRegisters int, campaignArgs []string) (*OptimizerPlan, error) {
+	if steering == nil && (maxRegisters < 1 || maxRegisters > 255) {
 		return nil, fmt.Errorf("register budget must be in [1,255]")
 	}
 	if baseline.Cubin != nil || baseline.CandidateSASS != nil {
@@ -76,8 +91,8 @@ func ProposeOptimizerCandidate(ctx context.Context, baseline GateRequest, report
 	if len(baselineCubin) > 0 {
 		p.BaselineCubinSHA256 = contract.SHA256Hex(baselineCubin)
 	}
+	var m stallmap.Map
 	if stalls != nil {
-		var m stallmap.Map
 		if err := json.Unmarshal(stalls, &m); err != nil {
 			return nil, fmt.Errorf("decode stall map: %w", err)
 		}
@@ -109,6 +124,14 @@ func ProposeOptimizerCandidate(ctx context.Context, baseline GateRequest, report
 			return nil, fmt.Errorf("duplicate PTX entry %q", baseline.KernelName)
 		}
 		found = true
+		if steering != nil {
+			selected, err := selectSteeredRegisterBudget(p, &m, ast, fn, baselineCubin, steering)
+			if err != nil {
+				return nil, err
+			}
+			maxRegisters, p.MaxRegisters = selected, selected
+			p.SteeringSHA256 = contract.SHA256Hex(steering)
+		}
 		var budget *ptxast.Directive
 		for _, a := range fn.Attrs {
 			if a.Name != ".maxnreg" {

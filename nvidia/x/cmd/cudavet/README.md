@@ -260,3 +260,35 @@ within each profiler arm, a changed limiter, and reductions in duration and
 the original limiter score beyond the profiler repeats' noise. The ledger
 records consumed report digests, the comparison, and baseline actions. Use
 `-best -optimizer` to select only entries that passed this promotion check.
+
+### Source-bound register steering
+
+`cudavet evaluate propose` can select a register budget for the uniquely hot
+source line of an eager kernel. Pass `-steering binding.json` with `-stall-map`
+and `-baseline-cubin`. The binding names the exact PTX, CUBIN, limiter report
+and stall-map bytes. Write it from the retained compiler and capture
+provenance for the experiment, with an explicitly approved cap per source
+site:
+
+```json
+{
+  "baseline_ptx_sha256": "<64 lowercase hex digits>",
+  "baseline_cubin_sha256": "<64 lowercase hex digits>",
+  "kernel_report_sha256": "<64 lowercase hex digits>",
+  "stall_map_sha256": "<64 lowercase hex digits>",
+  "register_budgets": [
+    {"file": "gemv.cu", "line": 17, "max_registers": 48}
+  ]
+}
+```
+
+The limiter must recommend raising occupancy. The selected site's stall
+samples exclude issued work and must agree with the retained map's PC records and resolve to a PTX
+entry instruction through its `.file` and `.loc` records. The authorized cap
+must lower the compiled allocation. Missing budgets, tied or obscured
+hotspots and mismatched inputs stop the proposal. The file attests how the
+PTX, CUBIN and source attribution were produced. The proposal checks the
+retained bytes, image geometry and source references. Compile and audit
+the generated candidate CUBIN before measuring it. The selected cap is
+a proposal for measurement, since the assembler can introduce spills.
+Use `-max-registers` for an explicitly selected entry-wide cap.

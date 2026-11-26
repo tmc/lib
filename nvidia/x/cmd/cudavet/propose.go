@@ -17,13 +17,14 @@ func runPropose(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("cudavet evaluate propose", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: cudavet evaluate propose -request FILE -kernel-report FILE -max-registers N [options] [-- campaign flags]")
+		fmt.Fprintln(stderr, "Usage: cudavet evaluate propose -request FILE -kernel-report FILE (-max-registers N | -steering FILE) [options] [-- campaign flags]")
 		fmt.Fprintln(stderr, "Writes a JSON plan with candidate PTX. Compile the PTX, collect ABBA evidence, and pass the plan to evaluate -optimizer -plan.")
 		fs.PrintDefaults()
 	}
 	request := fs.String("request", "", "baseline host gate JSON request")
 	reportPath := fs.String("kernel-report", "", "baseline cudaprof kernel JSON")
 	maxRegisters := fs.Int("max-registers", 0, "candidate PTX register budget")
+	steeringPath := fs.String("steering", "", "input-bound source-site register budgets, requires -stall-map and -baseline-cubin")
 	stallPath := fs.String("stall-map", "", "optional baseline stall map JSON")
 	cubinPath := fs.String("baseline-cubin", "", "optional retained baseline cubin, required with -stall-map")
 	if err := fs.Parse(args); err != nil {
@@ -33,8 +34,11 @@ func runPropose(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fail := func(err error) int { fmt.Fprintf(stderr, "cudavet evaluate propose: %v\n", err); return 2 }
-	if *request == "" || *reportPath == "" || *maxRegisters == 0 || (*stallPath != "" && *cubinPath == "") {
-		return fail(errors.New("use -request, -kernel-report, and -max-registers; -stall-map requires -baseline-cubin"))
+	var manualBudget bool
+	fs.Visit(func(f *flag.Flag) { manualBudget = manualBudget || f.Name == "max-registers" })
+	if *request == "" || *reportPath == "" || manualBudget == (*steeringPath != "") ||
+		(*stallPath != "" && *cubinPath == "") || (*steeringPath != "" && *stallPath == "") {
+		return fail(errors.New("use -request and -kernel-report with either -max-registers or -steering; steering requires -stall-map and -baseline-cubin"))
 	}
 	var in gateInput
 	if err := readGateJSON(*request, &in); err != nil {
@@ -61,7 +65,16 @@ func runPropose(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 	}
-	p, err := kernelfuzz.ProposeOptimizerCandidate(context.Background(), req, report, stalls, cubin, *maxRegisters, fs.Args())
+	var p *kernelfuzz.OptimizerPlan
+	if *steeringPath == "" {
+		p, err = kernelfuzz.ProposeOptimizerCandidate(context.Background(), req, report, stalls, cubin, *maxRegisters, fs.Args())
+	} else {
+		steering, readErr := os.ReadFile(*steeringPath)
+		if readErr != nil {
+			return fail(readErr)
+		}
+		p, err = kernelfuzz.ProposeSteeredOptimizerCandidate(context.Background(), req, report, stalls, cubin, steering, fs.Args())
+	}
 	if err != nil {
 		return fail(err)
 	}
