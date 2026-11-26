@@ -89,6 +89,9 @@ func compareOptimizerReports(e *OptimizerEvidence, stage1 *GateReceipt, stage2 *
 	}
 	e.ArtifactKey, e.CandidateArtifactSHA256 = artifactKey, artifactDigest
 	for i, sample := range run.Samples {
+		if _, claimsCubin := sample.Provenance["cubin_sha256"]; claimsCubin && artifactKey != "cubin_sha256" {
+			return fmt.Errorf("trial %d claims executed cubin bytes but the host gate did not check a candidate cubin", i+1)
+		}
 		arm := 0
 		reports, digests := baseline, e.BaselineReports
 		if sample.Provenance["arm"] == "B" {

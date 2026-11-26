@@ -32,6 +32,8 @@ func TestEvaluateOptimizer(t *testing.T) {
 		{"missing-validity", RejectedLimiter, "capture validity"},
 		{"unbound-report", RejectedLimiter, "matching limiter report digest"},
 		{"unbound-artifact", RejectedLimiter, "checked candidate artifact digest"},
+		{"unaudited-baseline-cubin", RejectedLimiter, "did not check a candidate cubin"},
+		{"unaudited-candidate-cubin", RejectedLimiter, "did not check a candidate cubin"},
 		{"unbound-baseline", RejectedLimiter, "consistent baseline artifact digest"},
 		{"mixed-baseline", RejectedLimiter, "consistent baseline artifact digest"},
 		{"timing-regression", RejectedRegression, "did not improve"},
@@ -133,6 +135,9 @@ func TestEvaluateOptimizer(t *testing.T) {
 				if arm == "B" && tc.name != "unbound-artifact" {
 					prov["ptx_sha256"] = contract.SHA256Hex(req.PTX)
 				}
+				if tc.name == "unaudited-baseline-cubin" && arm == "A" || tc.name == "unaudited-candidate-cubin" && arm == "B" {
+					prov["cubin_sha256"] = contract.SHA256Hex([]byte("distinct alleged image"))
+				}
 				if tc.name == "unbound-report" && arm == "B" {
 					delete(prov, "limiter_report_sha256")
 				}
@@ -215,6 +220,11 @@ func TestEvaluateOptimizer(t *testing.T) {
 					}
 				}
 				check("")
+				run.Samples[1].Provenance["cubin_sha256"] = contract.SHA256Hex([]byte("another cubin"))
+				check("checked candidate artifact digest")
+				delete(run.Samples[1].Provenance, "cubin_sha256")
+				check("checked candidate artifact digest")
+				run.Samples[1].Provenance["cubin_sha256"] = stage1.CubinSHA256
 				delete(run.Samples[0].Provenance, "ptx_sha256")
 				check("does not match proposed PTX digest")
 			}
