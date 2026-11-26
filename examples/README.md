@@ -59,3 +59,7 @@ correlation and module record sequence, the loaded image's source/PTX/SASS,
 and a sealed, loss-free serialized CUPTI PC batch and reason inventory.
 The stock injection agent writes aggregate PC rows, so this feature requires
 a separate serialized acquisition producer for those per-launch records.
+The journal must end in a successful finalization record with zero losses.
+To finalize while serving continues, configure the injector with
+`CUDAPROF_FINALIZE_REQUEST` and create that request file after the acquisition
+has drained. A clean journal frame boundary alone does not establish closure.

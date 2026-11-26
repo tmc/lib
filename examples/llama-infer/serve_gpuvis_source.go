@@ -137,6 +137,9 @@ func (s *serveTPGPUVisSource) load(ctx context.Context) error {
 	if !journal.Complete || journal.Truncated || journal.Stats.Gaps != 0 || journal.Stats.Dropped != 0 {
 		return errors.New("incomplete or lossy TP GPUVis journal")
 	}
+	if err := requireTPGPUVisFinalization(journal.Records); err != nil {
+		return err
+	}
 	launch, module, err := s.launchInJournal(journal.Records, in)
 	if err != nil {
 		return err
@@ -156,6 +159,39 @@ func (s *serveTPGPUVisSource) load(ctx context.Context) error {
 		return err
 	}
 	s.launch, s.profile = &launch, &p
+	return nil
+}
+
+func requireTPGPUVisFinalization(records []cudaprof.InjectRecord) error {
+	if len(records) == 0 || records[len(records)-1].Kind != cudaprof.KindFinalized {
+		return errors.New("TP GPUVis journal has not finalized")
+	}
+	for _, r := range records[:len(records)-1] {
+		if r.Kind == cudaprof.KindFinalized {
+			return errors.New("TP GPUVis journal has multiple final records")
+		}
+	}
+	var final struct {
+		State      string  `json:"state"`
+		Activity   *uint64 `json:"activity"`
+		Dropped    *uint64 `json:"dropped"`
+		Native     *uint64 `json:"native_dropped"`
+		Queue      *uint64 `json:"queue_dropped"`
+		Oversize   *uint64 `json:"queue_oversize_dropped"`
+		Contention *uint64 `json:"queue_contention_dropped"`
+		Capacity   *uint64 `json:"queue_capacity_dropped"`
+	}
+	if err := json.Unmarshal(records[len(records)-1].Payload, &final); err != nil {
+		return fmt.Errorf("decode TP GPUVis finalization: %w", err)
+	}
+	if final.State != "collected" || final.Activity == nil || *final.Activity == 0 {
+		return errors.New("TP GPUVis journal did not finalize with activity")
+	}
+	for _, count := range []*uint64{final.Dropped, final.Native, final.Queue, final.Oversize, final.Contention, final.Capacity} {
+		if count == nil || *count != 0 {
+			return errors.New("TP GPUVis journal final losses were unknown or nonzero")
+		}
+	}
 	return nil
 }
 

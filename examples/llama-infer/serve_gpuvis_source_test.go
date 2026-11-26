@@ -27,6 +27,21 @@ func TestServeTPGPUVisSource(t *testing.T) {
 		fail  bool
 	}{
 		{name: "exact"},
+		{name: "aligned EOF without terminal", fail: true, alter: func(_ *serveTPGPUVisAcquisition, r []cudaprof.InjectRecord) {
+			r[4].Kind = cudaprof.KindActivity
+		}},
+		{name: "terminal producer failure", fail: true, alter: func(_ *serveTPGPUVisAcquisition, r []cudaprof.InjectRecord) {
+			r[4].Payload = bytes.Replace(r[4].Payload, []byte("collected"), []byte("producer_failure"), 1)
+		}},
+		{name: "terminal missing native loss", fail: true, alter: func(_ *serveTPGPUVisAcquisition, r []cudaprof.InjectRecord) {
+			r[4].Payload = bytes.Replace(r[4].Payload, []byte(`"native_dropped":0,`), nil, 1)
+		}},
+		{name: "terminal native loss", fail: true, alter: func(_ *serveTPGPUVisAcquisition, r []cudaprof.InjectRecord) {
+			r[4].Payload = bytes.Replace(r[4].Payload, []byte(`"native_dropped":0`), []byte(`"native_dropped":1`), 1)
+		}},
+		{name: "terminal malformed", fail: true, alter: func(_ *serveTPGPUVisAcquisition, r []cudaprof.InjectRecord) {
+			r[4].Payload = []byte(`{"state":"collected","dropped":"0"}`)
+		}},
 		{name: "stock PC aggregate", fail: true, alter: func(in *serveTPGPUVisAcquisition, _ []cudaprof.InjectRecord) {
 			in.Batch.CollectionMode = cupti.PcSamplingCollectionModeContinuous
 		}},
@@ -75,6 +90,7 @@ func TestServeTPGPUVisSource(t *testing.T) {
 				{Kind: cudaprof.KindModule, Timestamp: 90, Payload: tpProfileJSON(t, m)},
 				{Kind: cudaprof.KindExternal, Payload: []byte(`{"external_kind":5,"external_id":1,"correlation":10}`)},
 				{Kind: cudaprof.KindActivity, Timestamp: 110, Payload: tpProfileJSON(t, o.Activity)},
+				{Kind: cudaprof.KindFinalized, Timestamp: 121, Payload: []byte(`{"state":"collected","activity":1,"dropped":0,"native_dropped":0,"queue_dropped":0,"queue_oversize_dropped":0,"queue_contention_dropped":0,"queue_capacity_dropped":0}`)},
 			}
 			in := serveTPGPUVisAcquisition{
 				Identity: id, CaptureID: rank.CaptureID, Device: rank.Device, Rank: rank.Rank, Ordinal: rank.Ordinal,
