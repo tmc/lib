@@ -44,7 +44,7 @@ func testNativeMTPPairTarget(t *testing.T, e *Engine, p mtpPairProjections, proj
 			f.delta(c, proj, mlp), f.attention(c, proj, mlp),
 		},
 		FinalNorm: f.norm(h),
-		LMHead:    f.weight(QuantBF16, v, h),
+		LMHead:    f.weight(head, v, h),
 	}
 	t.Cleanup(func() { e.weights = nil }) // Individual fixture allocations own weights.
 	invariantCheck(t, validateMTPPairWeights(c, e.weights))
