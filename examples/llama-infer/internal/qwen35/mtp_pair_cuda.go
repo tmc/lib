@@ -4,12 +4,13 @@ package qwen35
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type mtpPairProjections struct {
-	fp8, bf16 *cuda.Kernel
+	fp8, bf16, nvfp4, fp8Tensor *cuda.Kernel
 }
 
 func resolveMTPPairProjections(mod *cuda.Module) (mtpPairProjections, error) {
@@ -22,6 +23,18 @@ func resolveMTPPairProjections(mod *cuda.Module) (mtpPairProjections, error) {
 		return mtpPairProjections{}, err
 	}
 	return mtpPairProjections{fp8: fp8, bf16: bf16}, nil
+}
+
+// withModelOpt resolves the optional formats for mixed-target probes.
+func (p mtpPairProjections) withModelOpt(mod *cuda.Module) (mtpPairProjections, error) {
+	var err error
+	if p.nvfp4, err = mod.Function("qwen35_mtp_pair_nvfp4"); err != nil {
+		return mtpPairProjections{}, err
+	}
+	if p.fp8Tensor, err = mod.Function("qwen35_mtp_pair_fp8_tensor"); err != nil {
+		return mtpPairProjections{}, err
+	}
+	return p, nil
 }
 
 func (p mtpPairProjections) project(stream *cuda.Stream, w *GPUWeight, in, out cuda.Slice[float32]) error {
@@ -50,6 +63,24 @@ func (p mtpPairProjections) project(stream *cuda.Stream, w *GPUWeight, in, out c
 		return p.bf16.Grid(grid, 1, 1).Block(128, 1, 1).On(stream).Launch(
 			w.Data.Ptr(), x0.Ptr(), x1.Ptr(), y0.Ptr(), y1.Ptr(), int32(r), int32(c),
 		)
+	case QuantNVFP4, QuantFP8Tensor:
+		if !mtpNVPairLayout(w.Format, r, c, w.Data.Len(), w.FP4Scales.Len()) ||
+			w.ScaleScalar <= 0 || math.IsNaN(float64(w.ScaleScalar)) || math.IsInf(float64(w.ScaleScalar), 0) {
+			return fmt.Errorf("qwen35: invalid ModelOpt MTP pair projection %s", w.Format)
+		}
+		if w.Format == QuantNVFP4 && p.nvfp4 != nil {
+			return p.nvfp4.Grid(grid, 1, 1).Block(128, 1, 1).On(stream).Launch(
+				w.Data.Ptr(), w.FP4Scales.Ptr(), w.ScaleScalar,
+				x0.Ptr(), x1.Ptr(), y0.Ptr(), y1.Ptr(), int32(r), int32(c),
+			)
+		}
+		if w.Format == QuantFP8Tensor && p.fp8Tensor != nil {
+			return p.fp8Tensor.Grid(grid, 1, 1).Block(128, 1, 1).On(stream).Launch(
+				w.Data.Ptr(), w.ScaleScalar, x0.Ptr(), x1.Ptr(), y0.Ptr(), y1.Ptr(),
+				int32(r), int32(c),
+			)
+		}
+		return fmt.Errorf("qwen35: ModelOpt MTP pair projection %s is not bound", w.Format)
 	default:
 		return fmt.Errorf("qwen35: unsupported MTP pair projection format %v", w.Format)
 	}

@@ -11,6 +11,23 @@ func TestNativeMTPPairTargetBits(t *testing.T) {
 	requireNativeMTPPair(t)
 	c := mtpPairTestConfig()
 	e, p := newMTPPairEngine(t, c, 2)
+	testNativeMTPPairTarget(t, e, p, QuantFP8Block, QuantFP8Block, QuantBF16)
+}
+
+func TestNativeMTPNVPairTargetBits(t *testing.T) {
+	requireNativeMTPPair(t)
+	c := mtpPairTestConfig()
+	// ModelOpt's packed widths must align with the B1 32-column vectors.
+	c.IntermediateSize = 544
+	e, p := newMTPPairEngineSource(t, c, 4, mtpNVPairKernelSourceCUDA)
+	p, err := p.withModelOpt(e.mod)
+	invariantCheck(t, err)
+	testNativeMTPPairTarget(t, e, p, QuantFP8Tensor, QuantNVFP4, QuantNVFP4)
+}
+
+func testNativeMTPPairTarget(t *testing.T, e *Engine, p mtpPairProjections, proj, mlp, head QuantFormat) {
+	t.Helper()
+	c := e.cfg
 	f := newMTPPairBlockFixture(t, e)
 	h, v := c.HiddenSize, c.VocabSize
 	embedding := make([]uint16, h*v)
@@ -22,7 +39,7 @@ func TestNativeMTPPairTargetBits(t *testing.T) {
 	e.weights = &GPUModelWeights{
 		EmbedTokens: embed,
 		Layers: []GPULayerWeights{
-			f.delta(c, QuantFP8Block), f.attention(c, QuantFP8Block),
+			f.delta(c, proj, mlp), f.attention(c, proj, mlp),
 		},
 		FinalNorm: f.norm(h),
 		LMHead:    f.weight(QuantBF16, v, h),

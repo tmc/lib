@@ -26,6 +26,11 @@ func requireNativeMTPPair(t *testing.T) {
 
 func newMTPPairEngine(t *testing.T, cfg *Config, stateBytes int) (*Engine, mtpPairProjections) {
 	t.Helper()
+	return newMTPPairEngineSource(t, cfg, stateBytes, "")
+}
+
+func newMTPPairEngineSource(t *testing.T, cfg *Config, stateBytes int, extra string) (*Engine, mtpPairProjections) {
+	t.Helper()
 	if cfg.NumLinearAttnLayers() == 0 || cfg.NumFullAttnLayers() == 0 || cfg.LinearValueDim() == 0 {
 		t.Fatal("pair block fixture needs nonempty hybrid scratch")
 	}
@@ -39,7 +44,7 @@ func newMTPPairEngine(t *testing.T, cfg *Config, stateBytes int) (*Engine, mtpPa
 	if stateBytes == 2 {
 		opts = append(opts, nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
 	}
-	code, err := nvrtc.Compile(KernelSourceCUDA+mtpPairKernelSourceCUDA, opts...)
+	code, err := nvrtc.Compile(KernelSourceCUDA+mtpPairKernelSourceCUDA+extra, opts...)
 	invariantCheck(t, err)
 	kind := nvrtc.OutputPTX
 	if len(code.CUBIN()) != 0 {
@@ -113,6 +118,23 @@ func newMTPPairBlockFixture(t *testing.T, e *Engine) mtpPairBlockFixture {
 			}
 			w.BlockScales = invariantAllocation[float32](t, e.dev, len(scales))
 			invariantCheck(t, w.BlockScales.CopyFromHost(scales))
+		} else if format == QuantFP8Tensor {
+			for i := range data {
+				data[i] = byte(rng.IntN(48)+24) | byte(rng.IntN(2)<<7)
+			}
+			w.ScaleScalar = 0.125
+		} else if format == QuantNVFP4 {
+			data = make([]byte, r*c/2)
+			for i := range data {
+				data[i] = byte(rng.IntN(256))
+			}
+			scales := make([]byte, r*c/16)
+			for i := range scales {
+				scales[i] = byte(rng.IntN(24) + 24)
+			}
+			w.FP4Scales = invariantAllocation[byte](t, e.dev, len(scales))
+			invariantCheck(t, w.FP4Scales.CopyFromHost(scales))
+			w.ScaleScalar = 0.125
 		} else {
 			data = make([]byte, r*c*2)
 			for i, v := range values(r * c) {
@@ -126,7 +148,7 @@ func newMTPPairBlockFixture(t *testing.T, e *Engine) mtpPairBlockFixture {
 	return mtpPairBlockFixture{values: values, norm: norm, weight: weight}
 }
 
-func (f mtpPairBlockFixture) attention(c *Config, format QuantFormat) GPULayerWeights {
+func (f mtpPairBlockFixture) attention(c *Config, format, mlp QuantFormat) GPULayerWeights {
 	h, inter := c.HiddenSize, c.IntermediateSize
 	q, kv := c.NumAttentionHeads*c.HeadDim, c.NumKeyValueHeads*c.HeadDim
 	norm := f.norm
@@ -134,7 +156,7 @@ func (f mtpPairBlockFixture) attention(c *Config, format QuantFormat) GPULayerWe
 	return GPULayerWeights{
 		InputNorm: norm(h), PostNorm: norm(h), QNorm: norm(c.HeadDim), KNorm: norm(c.HeadDim),
 		QProj: weight(2*q, h), KProj: weight(kv, h), VProj: weight(kv, h), OProj: weight(h, q),
-		GateProj: weight(inter, h), UpProj: weight(inter, h), DownProj: weight(h, inter),
+		GateProj: f.weight(mlp, inter, h), UpProj: f.weight(mlp, inter, h), DownProj: f.weight(mlp, h, inter),
 	}
 }
 
@@ -144,7 +166,7 @@ func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format 
 	values := f.values
 	c := e.cfg
 	h, kv := c.HiddenSize, c.NumKeyValueHeads*c.HeadDim
-	weights := f.attention(c, format)
+	weights := f.attention(c, format, format)
 	lw := &weights
 	x0, x1, replacement := values(h), values(h), values(h)
 	initialK, initialV := make([]uint16, e.dKCache.Len()), make([]uint16, e.dVCache.Len())
