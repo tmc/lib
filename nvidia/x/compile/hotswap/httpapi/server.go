@@ -79,7 +79,7 @@ func New(service Service, resources Resources) (*Handler, error) {
 	if resources.ReplayLimits != nil {
 		limits = *resources.ReplayLimits
 	}
-	copy := Resources{Arguments: make(map[string][]string), Checkers: make(map[string]hotswap.Checker), Buffers: cloneMap(resources.Buffers), Streams: cloneMap(resources.Streams), Graphs: cloneMap(resources.Graphs), ReplayLimits: &limits, AllowKeepOnFailure: resources.AllowKeepOnFailure}
+	copy := Resources{Arguments: make(map[string][]string), Checkers: make(map[string]hotswap.Checker), Buffers: cloneMap(resources.Buffers), Streams: cloneMap(resources.Streams), Graphs: cloneMap(resources.Graphs), ReplayLimits: &limits, AllowKeepOnFailure: resources.AllowKeepOnFailure, QualifiedStagesOnly: resources.QualifiedStagesOnly}
 	if resources.AdmissionGate != nil {
 		gate := *resources.AdmissionGate
 		copy.AdmissionGate = &gate
@@ -124,6 +124,13 @@ func New(service Service, resources Resources) (*Handler, error) {
 	copy.Stages, err = copyStageBindings(resources.Stages, copy)
 	if err != nil {
 		return nil, err
+	}
+	if copy.QualifiedStagesOnly {
+		for _, binding := range copy.Stages {
+			if binding.Qualifications == nil {
+				return nil, errors.New("httpapi: restricted handler requires qualifications for every stage")
+			}
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	idle := make(chan struct{})
@@ -171,6 +178,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/v1/") || !known {
 		http.NotFound(w, r)
 		return
+	}
+	if h.resources.QualifiedStagesOnly {
+		switch endpoint {
+		case "register_stage", "push_stage", "status", "list", "versions", "waiting", "err", "events":
+		default:
+			http.NotFound(w, r)
+			return
+		}
 	}
 	if endpoint == "events" {
 		if r.Method != http.MethodGet {

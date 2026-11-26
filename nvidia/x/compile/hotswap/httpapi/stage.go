@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
@@ -32,6 +33,11 @@ type StageBinding struct {
 	Stream      string
 	CUDA        bool
 	Flags       []string
+
+	// Qualifications, when non-nil, restrict register_stage and push_stage
+	// to exact source and compile settings approved by the application.
+	// An empty non-nil slice admits neither operation.
+	Qualifications []StageQualification
 }
 
 func copyStageBindings(bindings map[string]StageBinding, resources Resources) (map[string]StageBinding, error) {
@@ -75,6 +81,15 @@ func copyStageBindings(bindings map[string]StageBinding, resources Resources) (m
 				seen[f.Name] = true
 			}
 		}
+		if len(b.Qualifications) > 256 {
+			return nil, errors.New("httpapi: stage qualification limit exceeded")
+		}
+		for _, q := range b.Qualifications {
+			if q.sourceDigest == "" {
+				return nil, errors.New("httpapi: invalid stage qualification")
+			}
+		}
+		b.Qualifications = slices.Clone(b.Qualifications)
 		b.Schema.Buffers = append([]hotswap.StageBuffer(nil), b.Schema.Buffers...)
 		b.Schema.Functions = append([]hotswap.StageFunction(nil), b.Schema.Functions...)
 		b.BufferNames = append([]string(nil), b.BufferNames...)
@@ -117,6 +132,12 @@ func (h *Handler) callStage(ctx context.Context, method string, q Request) (resp
 	case "register_stage", "push_stage":
 		if source.Code == "" || len(source.Code) > 1<<20 || len(q.Args) != 0 || len(q.Buffers) != 0 || q.Stream != "" {
 			return response, bad("stage source required without client launch bindings")
+		}
+		if binding.Qualifications != nil {
+			digest := stageSourceDigest(source)
+			if !slices.Contains(binding.Qualifications, StageQualification{sourceDigest: digest}) {
+				return response, bad("stage source has no passing application qualification")
+			}
 		}
 		if method == "register_stage" {
 			return state(service.RegisterStage(ctx, q.Name, binding.Builder, source, schema, q.Label))

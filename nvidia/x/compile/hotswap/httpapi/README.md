@@ -165,3 +165,26 @@ While the gate is enabled, HTTP paths that can bypass admission or change
 launch or check policy are unavailable. Register the original kernel,
 configure its checks, and manage stage and version selection through the
 application. Revert can still select the application-owned original.
+
+### Stage qualification
+
+An embedding application can construct a `StageQualification` from a known
+stage source, retained candidate bytes, and its trusted kernel receipt.
+`QualifyStage` checks the receipt's PASS verdict, candidate digest, and
+applicable standard check definitions, including the required static contract
+check. The application attests that the bytes correspond to that source and
+build configuration.
+
+Set `StageBinding.Qualifications` to the application-owned list of approved
+sources. A non-nil list restricts stage registration and pushes to exact
+matches. An empty list denies both operations. The check happens before the
+service receives the source, so HTTP callers cannot nominate their own
+receipts. The stage builder still compiles the source on a successful request.
+The qualification does not compare that rebuild's bytes or reproduce the
+receipt's correctness and timing checks.
+
+Set `Resources.QualifiedStagesOnly` for an HTTP surface limited to qualified
+stage registration and pushes plus read-only endpoints. All stages must opt
+in. General source mutation, watch, and version selection or rollback routes
+remain outside this surface. Applications using the unrestricted handler
+retain their existing rollback behavior.

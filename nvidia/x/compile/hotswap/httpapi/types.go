@@ -66,6 +66,9 @@ type Resources struct {
 	// Stages fixes each stage's builder, schema and named launch resources.
 	// All owners remain live until Handler.Close succeeds.
 	Stages map[string]StageBinding
+	// QualifiedStagesOnly serves qualified stage registration and pushes plus
+	// read-only status endpoints. Every stage must opt into qualifications.
+	QualifiedStagesOnly bool
 	// ReplayLimits bounds the replay policy a client requests in set_check,
 	// record_fixture and record_stage_fixture, since that policy judges the
 	// client's own pushes. Each tolerance is clamped to at most the limit's,
