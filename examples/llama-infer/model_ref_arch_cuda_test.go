@@ -19,8 +19,8 @@ func TestCUDAPathsRefuseQwen3Facts(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = "qk_norm is not implemented"
-	if _, _, err := loadFP8Weights(nil, nil, dir, cfg); err == nil || !strings.Contains(err.Error(), "unsupported widths") {
-		t.Errorf("loadFP8Weights(tiny QKNorm): err = %v, want unsupported widths", err)
+	if _, _, err := loadFP8Weights(nil, nil, dir, cfg); err == nil || !strings.Contains(err.Error(), "unsupported attention shape") {
+		t.Errorf("loadFP8Weights(tiny QKNorm): err = %v, want unsupported attention shape", err)
 	}
 	if _, err := UploadModelToGPUAs(nil, nil, GenerateDeterministicWeights(cfg), cfg, WeightF32); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("UploadModelToGPUAs(WeightF32): err = %v, want %q", err, want)
