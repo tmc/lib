@@ -215,6 +215,13 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 	if err := json.Unmarshal(raw["model_type"], &modelType); err != nil || modelType == "" {
 		return nil, fmt.Errorf("egraphfacts: config has no model_type")
 	}
+	if modelType == "qwen3_5_moe" {
+		inventory, err := Qwen35InventoryFromConfig(data)
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("egraphfacts: %s has %d text layers; executable facts require GDN convolution and recurrent state, packed query/output-gate projection, multimodal RoPE, shared-expert gating, and mixed NVFP4/BF16 projections", inventory.Repository, len(inventory.AttentionKinds))
+	}
 	if what, ok := unexpressed[modelType]; ok {
 		return nil, fmt.Errorf("egraphfacts: model type %s needs %s, which modelir does not resolve", modelType, what)
 	}
