@@ -40,8 +40,9 @@ The PTX thread-count directive supplies the threads per CTA. Addresses are direc
 
 `CheckProtocol` accepts only those shapes. It reports UNKNOWN on
 unresolved state, participant, identity, phase, extent, or scope.
-These Go checks are **TESTED** with source mutations. They are outside
-the Lean model below. The ordering rules come from the
+The mbarrier and async-copy Go checks are **TESTED** with source
+mutations. The grid-publication checker has a separate model and tested
+tie described below. The ordering rules come from the
 [NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html).
 
 ## Model and checking
@@ -66,7 +67,35 @@ PTXSYNC_LEAN="$PWD/x/isa/ptxsync/lean/.lake/build/bin/ptxsyncmodel" \
 ```
 
 The standalone Lean project uses Lean 4.35.0 and core only.
-The axiom audit recorded only `propext` for all three theorems.
+The original schedule theorems use only `propext`.
 The Go/Lean tie rejects substitutions that raise the barrier bound
 to 17 or lower it to 15. The statement lock pins the three theorem
 signatures.
+
+
+## Grid publication model
+
+**MODELED + TESTED.** The model operates on a projection of the
+fixed publisher and subscriber paths. Its Boolean check is equivalent
+to the predicate requiring distinct flag and payload names, a supported
+GPU-scoped release form and acquire on the same flag, the value-one
+test using the acquired register, and a positive guard on the read of
+the same payload. Its second theorem shows that an acquire supplying
+the value for that guard observed the publication. The theorem's
+exhaustive flag origins are an initial zero and the single publisher.
+
+The flag and payload must designate disjoint scalar global objects.
+Each entry runs once with one CTA and one thread on the same GPU. The
+flag initially holds zero. No other agent accesses these objects during
+the protocol. The checked source shape supplies the register and
+predicate links. The PTX memory model supplies release/acquire ordering
+once the read-from edge is known. The Lean model does not establish the
+PTX parser or Go projection for arbitrary input, runtime launch
+configuration, progress, or SASS behavior.
+
+`TestLeanPublication` compares independent PTX and model fixtures for
+three supported release forms and twelve changes to order, scope,
+identity, values, or guard dataflow. The same test detects a Go mutation
+that accepts a negative guard and one that rejects an acquire-release
+exchange. The theorem lock includes both publication theorems. Their
+axiom audit recorded only `propext` and `Quot.sound`.
