@@ -159,3 +159,47 @@ func TestGPUVisTelemetryDistinguishesMissingNCCLFromEmpty(t *testing.T) {
 		t.Fatalf("missing collection represented as observed: %+v", missing.OtherData)
 	}
 }
+
+type submissionGroup struct {
+	observe func(ncclx.Submission)
+}
+
+func (g *submissionGroup) SetObserver(fn func(ncclx.Submission)) { g.observe = fn }
+
+func TestGPUVisTelemetrySource(t *testing.T) {
+	snap := telemetrySnapshot(t)
+	calibration := *snap.NCCL
+	sub := calibration.Submissions[0]
+	calibration.Submissions = nil
+	snap.NCCL = nil
+	group := new(submissionGroup)
+	provider, err := GPUVisTelemetrySource(group, calibration, 1, func(context.Context) (*GPUVisSnapshot, error) {
+		return snap, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := provider(t.Context())
+	if err != nil || initial.NCCL == nil || len(initial.NCCL.Submissions) != 0 {
+		t.Fatalf("initial = %+v, %v", initial, err)
+	}
+	foreign := sub
+	foreign.Device++
+	group.observe(foreign)
+	group.observe(sub)
+	group.observe(sub)
+	got, err := provider(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, err := got.Timeline()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tl.OtherData["nccl_submission_count"] != "1" || tl.OtherData["nccl_dropped_submission_count"] != "1" {
+		t.Fatalf("unexpected count metadata: %v", tl.OtherData)
+	}
+	if snap.NCCL != nil || len(initial.NCCL.Submissions) != 0 {
+		t.Fatal("provider mutated the source capture or earlier snapshot")
+	}
+}

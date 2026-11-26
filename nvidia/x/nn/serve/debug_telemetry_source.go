@@ -1,0 +1,72 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+)
+
+// GPUVisTelemetrySource attaches a bounded NCCL submission collector to a
+// group and combines it with the owner's retained, calibrated IKET capture.
+//
+// The owner installs the observer before starting group launches and keeps it
+// installed for the capture. The group must have no concurrent launches while
+// installing or replacing an observer. The calibration and retained snapshot
+// must describe the same capture and the same clock axis. The snapshot
+// callback supplies the ring and any profiler evidence, with NCCL left nil. The
+// collector counts loss across the capture, even for an earlier retained window.
+func GPUVisTelemetrySource(
+	group interface{ SetObserver(func(ncclx.Submission)) },
+	calibration GPUVisNCCL,
+	maxSubmissions int,
+	snapshot func(context.Context) (*GPUVisSnapshot, error),
+) (func(context.Context) (*GPUVisSnapshot, error), error) {
+	if group == nil || snapshot == nil || maxSubmissions <= 0 ||
+		calibration.CaptureID == "" || calibration.Device == "" || calibration.DeviceOrdinal < 0 ||
+		calibration.HostAnchor == calibration.HostAnchor.Round(0) || calibration.TimelineAnchorNs < 0 ||
+		calibration.UncertaintyNs < 0 || len(calibration.Submissions) != 0 || calibration.Dropped != 0 {
+		return nil, errors.New("serve: incomplete GPUVis telemetry source")
+	}
+	calibration.Submissions = nil
+	var mu sync.Mutex
+	var submissions []ncclx.Submission
+	var dropped uint64
+	group.SetObserver(func(s ncclx.Submission) {
+		if s.Device != calibration.DeviceOrdinal {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(submissions) == maxSubmissions {
+			dropped++
+			return
+		}
+		submissions = append(submissions, s)
+	})
+	return func(ctx context.Context) (*GPUVisSnapshot, error) {
+		s, err := snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if s == nil || s.NCCL != nil || s.CaptureID != calibration.CaptureID || s.Device != calibration.Device {
+			return nil, errors.New("serve: incompatible retained GPUVis capture")
+		}
+		mu.Lock()
+		n := calibration
+		for _, sub := range submissions {
+			start, a := timelineTime(&n, sub.Start)
+			end, b := timelineTime(&n, sub.End)
+			if !a || !b || start < s.StartNs || end > s.EndNs || end < start {
+				continue
+			}
+			n.Submissions = append(n.Submissions, sub)
+		}
+		n.Dropped = dropped
+		mu.Unlock()
+		out := *s
+		out.NCCL = &n
+		return &out, nil
+	}, nil
+}

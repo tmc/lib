@@ -37,6 +37,8 @@ type GPUVisNCCL struct {
 	HostAnchor                      time.Time
 	TimelineAnchorNs, UncertaintyNs int64
 	Submissions                     []ncclx.Submission
+	// Dropped counts observed submissions discarded at the retention limit.
+	Dropped uint64
 }
 
 // GPUVisKernel associates capture-level profiler evidence with the exact
@@ -77,6 +79,7 @@ func (s *GPUVisSnapshot) Timeline() (*iket.GPUVisTimeline, error) {
 	t.OtherData["capture_end_ns"] = strconv.FormatInt(s.EndNs, 10)
 	if s.NCCL != nil {
 		t.OtherData["nccl_submission_count"] = strconv.Itoa(len(s.NCCL.Submissions))
+		t.OtherData["nccl_dropped_submission_count"] = strconv.FormatUint(s.NCCL.Dropped, 10)
 	}
 
 	// GPU events use nonnegative process IDs. Separate host and evidence
@@ -144,7 +147,7 @@ func validCubinDigest(s string) bool {
 
 func (s *GPUVisSnapshot) ncclEvents(pid int) ([]iket.GPUVisEvent, error) {
 	n := s.NCCL
-	if n.CaptureID != s.CaptureID || n.Device != s.Device || n.DeviceOrdinal < 0 || n.HostAnchor.IsZero() ||
+	if n.CaptureID != s.CaptureID || n.Device != s.Device || n.DeviceOrdinal < 0 || n.HostAnchor == n.HostAnchor.Round(0) ||
 		n.TimelineAnchorNs < s.StartNs || n.TimelineAnchorNs > s.EndNs || n.UncertaintyNs < 0 {
 		return nil, errors.New("serve: incompatible GPUVis NCCL clock anchor")
 	}
@@ -165,7 +168,7 @@ func (s *GPUVisSnapshot) ncclEvents(pid int) ([]iket.GPUVisEvent, error) {
 }
 
 func timelineTime(n *GPUVisNCCL, host time.Time) (int64, bool) {
-	if host.IsZero() {
+	if host == host.Round(0) {
 		return 0, false
 	}
 	delta := int64(host.Sub(n.HostAnchor))
