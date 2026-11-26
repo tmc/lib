@@ -119,20 +119,26 @@ func newMTPPairBlockFixture(t *testing.T, e *Engine) mtpPairBlockFixture {
 	return mtpPairBlockFixture{values: values, norm: norm, weight: weight}
 }
 
-func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format QuantFormat) {
-	t.Helper()
-	f := newMTPPairBlockFixture(t, e)
-	values, norm := f.values, f.norm
-	weight := func(r, c int) GPUWeight { return f.weight(format, r, c) }
-
-	c := e.cfg
+func (f mtpPairBlockFixture) attention(c *Config, format QuantFormat) GPULayerWeights {
 	h, inter := c.HiddenSize, c.IntermediateSize
 	q, kv := c.NumAttentionHeads*c.HeadDim, c.NumKeyValueHeads*c.HeadDim
-	lw := &GPULayerWeights{
+	norm := f.norm
+	weight := func(r, col int) GPUWeight { return f.weight(format, r, col) }
+	return GPULayerWeights{
 		InputNorm: norm(h), PostNorm: norm(h), QNorm: norm(c.HeadDim), KNorm: norm(c.HeadDim),
 		QProj: weight(2*q, h), KProj: weight(kv, h), VProj: weight(kv, h), OProj: weight(h, q),
 		GateProj: weight(inter, h), UpProj: weight(inter, h), DownProj: weight(h, inter),
 	}
+}
+
+func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format QuantFormat) {
+	t.Helper()
+	f := newMTPPairBlockFixture(t, e)
+	values := f.values
+	c := e.cfg
+	h, kv := c.HiddenSize, c.NumKeyValueHeads*c.HeadDim
+	weights := f.attention(c, format)
+	lw := &weights
 	x0, x1, replacement := values(h), values(h), values(h)
 	initialK, initialV := make([]uint16, e.dKCache.Len()), make([]uint16, e.dVCache.Len())
 	for i := range initialK {

@@ -32,15 +32,12 @@ func TestNativeMTPPairDeltaNetBits(t *testing.T) {
 	}
 }
 
-func testMTPPairDelta(t *testing.T, e *Engine, p mtpPairProjections, format QuantFormat, stateBytes int) {
-	t.Helper()
-	f := newMTPPairBlockFixture(t, e)
-	values, norm := f.values, f.norm
-	weight := func(r, c int) GPUWeight { return f.weight(format, r, c) }
-	c := e.cfg
+func (f mtpPairBlockFixture) delta(c *Config, format QuantFormat) GPULayerWeights {
 	h, inter := c.HiddenSize, c.IntermediateSize
 	conv, val, heads := c.LinearConvDim(), c.LinearValueDim(), c.LinearNumValueHeads
-	lw := &GPULayerWeights{
+	norm := f.norm
+	weight := func(r, col int) GPUWeight { return f.weight(format, r, col) }
+	return GPULayerWeights{
 		IsLinear: true, InputNorm: norm(h), PostNorm: norm(h),
 		InProjQKV: weight(conv, h), InProjZ: weight(val, h),
 		InProjA: f.weight(QuantBF16, heads, h), InProjB: f.weight(QuantBF16, heads, h),
@@ -48,6 +45,16 @@ func testMTPPairDelta(t *testing.T, e *Engine, p mtpPairProjections, format Quan
 		LinearNorm: norm(c.LinearValueHeadDim), OutProj: weight(h, val),
 		GateProj: weight(inter, h), UpProj: weight(inter, h), DownProj: weight(h, inter),
 	}
+}
+
+func testMTPPairDelta(t *testing.T, e *Engine, p mtpPairProjections, format QuantFormat, stateBytes int) {
+	t.Helper()
+	f := newMTPPairBlockFixture(t, e)
+	values := f.values
+	c := e.cfg
+	h := c.HiddenSize
+	weights := f.delta(c, format)
+	lw := &weights
 	x0, x1, replacement := values(h), values(h), values(h)
 	initialConv := values(e.dConvState.Len())
 	initialSSM := make([]byte, e.dSSMState.Len())
