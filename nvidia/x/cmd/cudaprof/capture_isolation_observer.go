@@ -95,10 +95,11 @@ func (w *isolationWatch) finish(result *captureResult) {
 		b.Window = cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: int64(phase.StartTimestamp), End: int64(phase.StopTimestamp)}
 		b.Scope = "capture_phase"
 	}
-	// Process termination alone cannot prove completion of every followed or
-	// orphaned GPU context. This deliberately remains false.
-	b.CompletionKnown = false
-	if len(w.receipt.Devices) == 1 {
+	// Process termination alone does not prove GPU completion.
+	b.CompletionKnown = result.CompletionWitness != nil && result.SystemInfo != nil && b.Scope == "capture_process_lifetime"
+	if b.CompletionKnown {
+		b.GPUs = []string{result.SystemInfo.UUID}
+	} else if len(w.receipt.Devices) == 1 {
 		b.GPUs = []string{w.receipt.Devices[0].GPU}
 	} else {
 		b.GPUs = nil

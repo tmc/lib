@@ -417,14 +417,16 @@ type captureOptions struct {
 	// --args-launch-bytes, --args-total-bytes, --buffer-pool), by variable
 	// name. Every other budget is exported at its default; none is taken
 	// from the caller's environment. See nativeKnobs.
-	Budgets          map[string]string
-	RequireComplete  bool
-	IsolationReceipt string
-	ObserveIsolation bool
-	RequireIsolation bool
-	StampDevice      bool
-	NoInject         bool
-	JSON             bool
+	Budgets           map[string]string
+	RequireComplete   bool
+	IsolationReceipt  string
+	ObserveIsolation  bool
+	RequireIsolation  bool
+	StampDevice       bool
+	WitnessCompletion bool
+	deviceStamp       *diag.SystemInfo
+	NoInject          bool
+	JSON              bool
 	// KeepScratch leaves the session directories in place after the command
 	// has published or failed, and names them on stderr.
 	KeepScratch bool
@@ -848,11 +850,13 @@ type captureResult struct {
 	NativeKnobMismatch []string                   `json:"native_knob_mismatch,omitempty"`
 	// NVTX says whether the target's NVTX ranges reach the agent; see
 	// nvtxInjection. It is absent when no agent was injected.
-	NVTX         *nvtxInjection     `json:"nvtx_injection,omitempty"`
-	SystemInfo   *diag.SystemInfo   `json:"system_info,omitempty"`
-	Target       *targetEnvironment `json:"target_environment,omitempty"`
-	CaptureError string             `json:"capture_error,omitempty"`
-	ScratchDir   string             `json:"scratch_dir,omitempty"`
+	NVTX              *nvtxInjection     `json:"nvtx_injection,omitempty"`
+	CompletionWitness *captureCompletion `json:"completion_witness,omitempty"`
+	CompletionError   string             `json:"completion_witness_error,omitempty"`
+	SystemInfo        *diag.SystemInfo   `json:"system_info,omitempty"`
+	Target            *targetEnvironment `json:"target_environment,omitempty"`
+	CaptureError      string             `json:"capture_error,omitempty"`
+	ScratchDir        string             `json:"scratch_dir,omitempty"`
 }
 
 // HWTraceSummary records whether CUPTI Hardware Event System (HES) kernel
@@ -1216,6 +1220,8 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			o.CrashTrace = n
 		case "--stamp-device":
 			o.StampDevice = true
+		case "--witness-device-completion":
+			o.WitnessCompletion = true
 		case "--observe-isolation":
 			o.ObserveIsolation = true
 		case "--require-isolation":
@@ -1715,6 +1721,10 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 		} else if fi.IsDir() {
 			return o, fmt.Errorf("injection library is a directory: %s", o.Inject)
 		}
+	}
+	if o.WitnessCompletion && (!o.StampDevice || !o.ObserveIsolation || o.NoInject || !o.Trace || !o.APIActivity ||
+		!o.FollowChildren || o.APIRecords != "all" || o.CaptureRange != "" && o.CaptureRange != captureRangeNone) {
+		return o, errors.New("--witness-device-completion requires --stamp-device, --observe-isolation, --api-records=all and full injected activity capture")
 	}
 	if o.ObserveIsolation && o.IsolationReceipt != "" {
 		return o, fmt.Errorf("--observe-isolation and --isolation-receipt select different observers; use one")
@@ -2317,7 +2327,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	} else if o.GraphTrace != "" {
 		initialGraphTraceMode = string(o.GraphTrace)
 	}
-	result := captureResult{ParityChecksums: o.ParityChecksums, Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag, RunIdentity: runID.orNil(), GraphTraceMode: initialGraphTraceMode}
+	result := captureResult{SystemInfo: o.deviceStamp, ParityChecksums: o.ParityChecksums, Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks, AnnotateGraphs: &ag, RunIdentity: runID.orNil(), GraphTraceMode: initialGraphTraceMode}
 	result.ProcessGroup = o.ProcessGroup
 	result.ProcessCleanupScope = "owned_process_group"
 	if o.ProcessGroup == "inherited" {
@@ -2383,6 +2393,16 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		result.Target.Executable = &executableIdentity{Path: o.command[0], Error: cmd.Err.Error()}
 	} else {
 		result.Target.Executable = identifyTarget(cmd.Path, o.command, cmd.Env, o.Dir)
+	}
+	if o.WitnessCompletion {
+		name := completionMarker(session, result.Target.Executable.SHA256)
+		if name == "" {
+			return result, errors.New("completion witness requires a stamped target executable")
+		}
+		cmd.Env = setCaptureEnv(cmd.Env, captureCompletionEnv, name)
+		target := stampTargetEnvironment(o.command, o.Dir, cmd.Env, o.StampEnv)
+		target.Executable = result.Target.Executable
+		result.Target = target
 	}
 	if o.Inject != "" {
 		result.Target.Agent = identifyExecutable(o.Inject)
@@ -2586,6 +2606,14 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	result = observeCaptureSession(result, dir, session, observe)
 	hb.stop()
+	if o.WitnessCompletion && waitErr == nil {
+		witness, err := captureCompletionWitness(&result)
+		if err != nil {
+			result.CompletionError = err.Error()
+		} else {
+			result.CompletionWitness = witness
+		}
+	}
 	result.Activities = result.Metrics.collect(result.Activities)
 	if isolationObserver != nil {
 		isolationObserver.finish(&result)

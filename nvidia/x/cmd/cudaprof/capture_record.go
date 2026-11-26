@@ -115,10 +115,8 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 		opts.termCh = termCh
 	}
 	opts.scratch = new(captureScratch)
+	opts.deviceStamp = systemInfo
 	result, runErr := runCaptureWithPlan(ctx, opts, runCapture)
-	if systemInfo != nil {
-		result.SystemInfo = systemInfo
-	}
 	stampOutputDigest(&result, digestPath, digestBefore)
 	stampCaptureIKETRequest(&result, iketSpec, iketFromFlag)
 	attachCaptureIsolation(&result, opts.IsolationReceipt)
@@ -1434,6 +1432,13 @@ Options:
                                 the capture with status 2 when it fails
   --skip-iterations <N>         warm-up iterations the gate excludes (default 1)
   --expect-markers <N>          the number of times the marker must fire
+  --witness-device-completion   with --stamp-device, --observe-isolation and
+                                --api-records=all, give the target a
+                                CUDAPROF_COMPLETION_MARKER value. After its
+                                final successful CUDA context or device sync, emit
+                                that exact value with nvtxMarkA on the same thread.
+                                The controller also verifies the CUPTI sync and
+                                all device work before qualifying completion.
   --stamp-device                record the identity of the sole CUDA-visible GPU
                                 and the CUDA and NVIDIA driver versions
   --stamp-env <names>           record the values of these environment variables in the
