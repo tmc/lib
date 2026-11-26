@@ -105,7 +105,8 @@ type Layer struct {
 
 	// Q, K, V and O are the attention projections. Q is
 	// [Heads·HeadDim, hidden], K and V [KVHeads·HeadDim, hidden], and O
-	// [hidden, Heads·HeadDim].
+	// [hidden, Heads·HeadDim]. With Attention.OutputGate, Q instead
+	// has two consecutive HeadDim segments per head (query, then gate).
 	Q Projection `json:"q"`
 	K Projection `json:"k"`
 	V Projection `json:"v"`
@@ -120,6 +121,11 @@ type Layer struct {
 	Residual float64 `json:"residual"`
 
 	MLP MLP `json:"mlp"`
+
+	// Kind selects the decoder mixer. The empty kind is [LayerAttention].
+	// GatedDeltaNet is populated only for [LayerGatedDeltaNet].
+	Kind          LayerKind      `json:"kind,omitempty"`
+	GatedDeltaNet *GatedDeltaNet `json:"gated_delta_net,omitempty"`
 }
 
 // A Norm is an RMSNorm over the last axis:
@@ -194,7 +200,7 @@ type Attention struct {
 	// means unlimited.
 	SlidingWindow int `json:"sliding_window,omitempty"`
 	// OutputGate reports a sigmoid gate on the attention output, computed
-	// from the layer input.
+	// from the second segment of each head in the packed Q projection.
 	OutputGate bool `json:"output_gate,omitempty"`
 	// Softcap bounds each scaled score s as Softcap·tanh(s/Softcap); 0
 	// means none.
@@ -236,6 +242,9 @@ type MLP struct {
 	Up           Projection `json:"up"`
 	Down         Projection `json:"down"`
 	Experts      *Experts   `json:"experts,omitempty"`
+	// SharedExpertGate is an optional scalar projection [1, hidden]. Its
+	// sigmoid multiplies the shared branch before it joins the routed output.
+	SharedExpertGate *Projection `json:"shared_expert_gate,omitempty"`
 }
 
 // Experts describes a routed mixture of experts. Gate, Up and Down of the
@@ -271,6 +280,11 @@ type Experts struct {
 	// scoring and expert output combination ("f32", "bf16", "f16").
 	RouterDType  string `json:"router_dtype,omitempty"`
 	CombineDType string `json:"combine_dtype,omitempty"`
+	// WeightFormat overrides Model.Weights for the routed experts.
+	WeightFormat string `json:"weight_format,omitempty"`
+	// TensorPrefix precedes the decimal expert index and dot in numbered
+	// checkpoint keys. An empty prefix leaves the binding to the consumer.
+	TensorPrefix string `json:"tensor_prefix,omitempty"`
 }
 
 // The selection bias placement modes for Experts.SelectionBiasOn.
@@ -459,11 +473,29 @@ func validateVisits(numLayers int, visits []Visit) error {
 }
 
 func (l *Layer) validate() error {
-	switch {
-	case l.Heads <= 0 || l.KVHeads <= 0 || l.HeadDim <= 0:
-		return fmt.Errorf("heads %d, kv heads %d and head dim %d must be positive", l.Heads, l.KVHeads, l.HeadDim)
-	case l.Heads%l.KVHeads != 0:
-		return fmt.Errorf("%d kv heads do not divide %d heads", l.KVHeads, l.Heads)
+	switch l.DecoderKind() {
+	case LayerAttention:
+		if l.GatedDeltaNet != nil {
+			return errors.New("attention layer has gated delta net facts")
+		}
+	case LayerGatedDeltaNet:
+		if l.GatedDeltaNet == nil {
+			return errors.New("gated delta net layer has no mixer facts")
+		}
+		if l.Heads != 0 || l.KVHeads != 0 || l.HeadDim != 0 || l.QKNorm != nil ||
+			l.Q != (Projection{}) || l.K != (Projection{}) || l.V != (Projection{}) || l.O != (Projection{}) ||
+			l.RoPE != (RoPE{}) || l.Attention != (Attention{}) {
+			return errors.New("gated delta net layer has full attention facts")
+		}
+	default:
+		return fmt.Errorf("unknown decoder kind %q", l.Kind)
+	}
+	if l.DecoderKind() == LayerAttention {
+		if err := l.validateAttention(); err != nil {
+			return err
+		}
+	} else if err := l.GatedDeltaNet.validate(); err != nil {
+		return err
 	}
 	norms := map[string]*Norm{"attn norm": &l.AttnNorm, "post attn norm": l.PostAttnNorm, "mlp norm": &l.MLPNorm, "post mlp norm": l.PostMLPNorm}
 	if l.QKNorm != nil {
@@ -480,6 +512,52 @@ func (l *Layer) validate() error {
 		if n.DType != "" && !slices.Contains(ComputeDTypes, n.DType) {
 			return fmt.Errorf("%s dtype %q is not one of %q", name, n.DType, ComputeDTypes)
 		}
+	}
+	if !(l.Residual > 0) {
+		return fmt.Errorf("residual multiplier %v must be positive", l.Residual)
+	}
+	mlp := l.MLP
+	if !slices.Contains(Activations, mlp.Activation) {
+		return fmt.Errorf("mlp activation %q is not one of %q", mlp.Activation, Activations)
+	}
+	dense := mlp.Gate.Weight != "" || mlp.Up.Weight != "" || mlp.Down.Weight != ""
+	if dense && (mlp.Gate.Weight == "" || mlp.Up.Weight == "" || mlp.Down.Weight == "" || mlp.Intermediate <= 0) {
+		return errors.New("mlp needs gate, up and down weights and a positive intermediate size")
+	}
+	if p := mlp.SharedExpertGate; p != nil && (!dense || mlp.Experts == nil || p.Weight == "") {
+		return errors.New("shared expert gate needs a weight, routed experts and a shared branch")
+	}
+	if e := mlp.Experts; e != nil {
+		switch {
+		case e.Count <= 0 || e.TopK <= 0 || e.TopK > e.Count || e.Intermediate <= 0 || e.Router == "":
+			return fmt.Errorf("experts %d top %d intermediate %d router %q are inconsistent", e.Count, e.TopK, e.Intermediate, e.Router)
+		case e.WeightFormat != "" && !slices.Contains(Formats, e.WeightFormat):
+			return fmt.Errorf("unsupported expert weight format %q", e.WeightFormat)
+		case e.Score != ScoreSoftmax && e.Score != ScoreSigmoid:
+			return fmt.Errorf("expert score %q is not softmax or sigmoid", e.Score)
+		case !(e.Scale > 0) || math.IsInf(e.Scale, 0):
+			return fmt.Errorf("expert scale %v must be positive", e.Scale)
+		case !(e.NormalizeEps >= 0) || math.IsInf(e.NormalizeEps, 0):
+			return fmt.Errorf("expert normalize_eps %v must be finite and not negative", e.NormalizeEps)
+		case e.RouterDType != "" && !slices.Contains(ComputeDTypes, e.RouterDType):
+			return fmt.Errorf("expert router_dtype %q is not one of %q", e.RouterDType, ComputeDTypes)
+		case e.CombineDType != "" && !slices.Contains(ComputeDTypes, e.CombineDType):
+			return fmt.Errorf("expert combine_dtype %q is not one of %q", e.CombineDType, ComputeDTypes)
+		case e.SelectionBiasOn != "" && e.SelectionBiasOn != SelectionBiasScores && e.SelectionBiasOn != SelectionBiasLogits:
+			return fmt.Errorf("expert selection_bias_on %q is not %q or %q", e.SelectionBiasOn, SelectionBiasScores, SelectionBiasLogits)
+		}
+	} else if !dense {
+		return errors.New("mlp has neither dense weights nor experts")
+	}
+	return nil
+}
+
+func (l *Layer) validateAttention() error {
+	switch {
+	case l.Heads <= 0 || l.KVHeads <= 0 || l.HeadDim <= 0:
+		return fmt.Errorf("heads %d, kv heads %d and head dim %d must be positive", l.Heads, l.KVHeads, l.HeadDim)
+	case l.Heads%l.KVHeads != 0:
+		return fmt.Errorf("%d kv heads do not divide %d heads", l.KVHeads, l.Heads)
 	}
 	for _, p := range []struct {
 		name string
@@ -524,37 +602,6 @@ func (l *Layer) validate() error {
 	}
 	if c := l.Attention.Softcap; !(c >= 0) || math.IsInf(c, 0) {
 		return fmt.Errorf("attention softcap %v must be finite and not negative", c)
-	}
-	if !(l.Residual > 0) {
-		return fmt.Errorf("residual multiplier %v must be positive", l.Residual)
-	}
-	mlp := l.MLP
-	if !slices.Contains(Activations, mlp.Activation) {
-		return fmt.Errorf("mlp activation %q is not one of %q", mlp.Activation, Activations)
-	}
-	dense := mlp.Gate.Weight != "" || mlp.Up.Weight != "" || mlp.Down.Weight != ""
-	if dense && (mlp.Gate.Weight == "" || mlp.Up.Weight == "" || mlp.Down.Weight == "" || mlp.Intermediate <= 0) {
-		return errors.New("mlp needs gate, up and down weights and a positive intermediate size")
-	}
-	if e := mlp.Experts; e != nil {
-		switch {
-		case e.Count <= 0 || e.TopK <= 0 || e.TopK > e.Count || e.Intermediate <= 0 || e.Router == "":
-			return fmt.Errorf("experts %d top %d intermediate %d router %q are inconsistent", e.Count, e.TopK, e.Intermediate, e.Router)
-		case e.Score != ScoreSoftmax && e.Score != ScoreSigmoid:
-			return fmt.Errorf("expert score %q is not softmax or sigmoid", e.Score)
-		case !(e.Scale > 0) || math.IsInf(e.Scale, 0):
-			return fmt.Errorf("expert scale %v must be positive", e.Scale)
-		case !(e.NormalizeEps >= 0) || math.IsInf(e.NormalizeEps, 0):
-			return fmt.Errorf("expert normalize_eps %v must be finite and not negative", e.NormalizeEps)
-		case e.RouterDType != "" && !slices.Contains(ComputeDTypes, e.RouterDType):
-			return fmt.Errorf("expert router_dtype %q is not one of %q", e.RouterDType, ComputeDTypes)
-		case e.CombineDType != "" && !slices.Contains(ComputeDTypes, e.CombineDType):
-			return fmt.Errorf("expert combine_dtype %q is not one of %q", e.CombineDType, ComputeDTypes)
-		case e.SelectionBiasOn != "" && e.SelectionBiasOn != SelectionBiasScores && e.SelectionBiasOn != SelectionBiasLogits:
-			return fmt.Errorf("expert selection_bias_on %q is not %q or %q", e.SelectionBiasOn, SelectionBiasScores, SelectionBiasLogits)
-		}
-	} else if !dense {
-		return errors.New("mlp has neither dense weights nor experts")
 	}
 	return nil
 }

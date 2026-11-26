@@ -175,6 +175,15 @@ func TestLayerCapsHold(t *testing.T) {
 			*m = *capsExperts()
 			return nil
 		}},
+		{path: "layers.mlp.shared_expert_gate", base: moe, edit: func(m *modelfacts.Model) error {
+			l := &m.Layers[0].MLP
+			l.Intermediate = 128
+			l.Gate.Weight, l.Up.Weight, l.Down.Weight = "gate", "up", "down"
+			l.SharedExpertGate = &modelfacts.Projection{Weight: "shared_gate"}
+			return nil
+		}},
+		{path: "layers.mlp.experts.weight_format", base: moe, val: "nvfp4"},
+		{path: "layers.mlp.experts.tensor_prefix", base: moe, val: "experts."},
 		{path: "layers.mlp.experts.count", base: moe, val: 64},
 		{path: "layers.mlp.experts.top_k", base: moe, val: 4},
 		{path: "layers.mlp.experts.intermediate", base: moe, val: 256},
@@ -196,6 +205,19 @@ func TestLayerCapsHold(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+	m := dense()
+	m.Layers[0].Kind = modelfacts.LayerAttention
+	if err := layerCaps.Check(m); err != nil {
+		t.Fatalf("explicit attention rejected: %v", err)
+	}
+	m.Layers[0].Kind = modelfacts.LayerGatedDeltaNet
+	m.Layers[0].GatedDeltaNet = &modelfacts.GatedDeltaNet{}
+	for _, path := range []string{"layers.kind", "layers.gated_delta_net"} {
+		tested[path] = true
+		if err := layerCaps.Check(m); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("unsupported %s: got %v", path, err)
+		}
 	}
 	for p := range layerCaps.Fields {
 		if !tested[p] {

@@ -144,9 +144,11 @@ var layerCaps = &modelfacts.Caps{
 		"visits.layer":   modelfacts.Only(),
 		"visits.kv_slot": modelfacts.Only(),
 
-		"layers.heads":    modelfacts.Lower(),
-		"layers.kv_heads": modelfacts.Lower(),
-		"layers.head_dim": modelfacts.Lower(),
+		"layers.kind":            modelfacts.Only(modelfacts.LayerKind(""), modelfacts.LayerAttention),
+		"layers.gated_delta_net": modelfacts.Only(),
+		"layers.heads":           modelfacts.Lower(),
+		"layers.kv_heads":        modelfacts.Lower(),
+		"layers.head_dim":        modelfacts.Lower(),
 
 		"layers.attn_norm.weight":      modelfacts.Lower(),
 		"layers.attn_norm.eps":         modelfacts.Lower(),
@@ -222,6 +224,9 @@ var layerCaps = &modelfacts.Caps{
 		"layers.mlp.experts.scale":             modelfacts.Lower(),
 		"layers.mlp.experts.router_dtype":      modelfacts.Only(""),
 		"layers.mlp.experts.combine_dtype":     modelfacts.Only(""),
+		"layers.mlp.shared_expert_gate":        modelfacts.Only(),
+		"layers.mlp.experts.weight_format":     modelfacts.Only(""),
+		"layers.mlp.experts.tensor_prefix":     modelfacts.Only(""),
 	},
 }
 

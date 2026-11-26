@@ -2,6 +2,7 @@ package plan
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
@@ -137,6 +138,15 @@ func TestArchCapsHold(t *testing.T) {
 			}
 			return nil
 		}},
+		{path: "layers.mlp.shared_expert_gate", base: smallMoE, edit: func(m *modelfacts.Model) error {
+			l := &m.Layers[0].MLP
+			l.Intermediate = 128
+			l.Gate.Weight, l.Up.Weight, l.Down.Weight = "gate", "up", "down"
+			l.SharedExpertGate = &modelfacts.Projection{Weight: "shared_gate"}
+			return nil
+		}},
+		{path: "layers.mlp.experts.weight_format", base: smallMoE, val: "nvfp4"},
+		{path: "layers.mlp.experts.tensor_prefix", base: smallMoE, val: "experts."},
 		{path: "layers.mlp.experts.count", base: smallMoE, val: 64},
 		{path: "layers.mlp.experts.top_k", base: smallMoE, val: 4},
 		{path: "layers.mlp.experts.intermediate", base: smallMoE, val: 256},
@@ -160,6 +170,19 @@ func TestArchCapsHold(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+	m := dense()
+	m.Layers[0].Kind = modelfacts.LayerAttention
+	if err := archCaps.Check(m); err != nil {
+		t.Fatalf("explicit attention rejected: %v", err)
+	}
+	m.Layers[0].Kind = modelfacts.LayerGatedDeltaNet
+	m.Layers[0].GatedDeltaNet = &modelfacts.GatedDeltaNet{}
+	for _, path := range []string{"layers.kind", "layers.gated_delta_net"} {
+		tested[path] = true
+		if err := archCaps.Check(m); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("unsupported %s: got %v", path, err)
+		}
 	}
 	for p := range archCaps.Fields {
 		if !tested[p] {
