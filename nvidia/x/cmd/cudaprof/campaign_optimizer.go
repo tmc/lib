@@ -14,6 +14,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
@@ -43,6 +46,8 @@ type optimizerCampaign struct {
 	planDigest string
 	artifacts  map[string]string
 	kernel     string
+	checkLease func() error
+	systemInfo *diag.SystemInfo
 }
 
 func campaignDigest(data []byte) string {
@@ -73,8 +78,12 @@ func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
 	if *planPath == "" || fs.NArg() != 0 {
 		return errors.New("optimizer campaign: supply -plan")
 	}
-	if !*native || os.Getenv("GPU_LOCK_HELD") == "" {
+	if !*native {
 		return errors.New("optimizer campaign: -native and an existing GPU_LOCK_HELD are required")
+	}
+	owner, err := lock.Inherited(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("optimizer campaign: %w", err)
 	}
 	data, err := os.ReadFile(*planPath)
 	if err != nil {
@@ -84,7 +93,67 @@ func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	o.optimizer.checkLease = func() error {
+		current, err := lock.Inherited(os.Getenv)
+		if err == nil && current.String() != owner.String() {
+			err = errors.New("GPU lock owner changed")
+		}
+		return err
+	}
+	if err := o.optimizer.checkLease(); err != nil {
+		return err
+	}
+	o.optimizer.systemInfo, err = optimizerSystemInfo()
+	if err != nil {
+		return fmt.Errorf("optimizer campaign device identity: %w", err)
+	}
 	return executeCampaign(o, stdout, stderr)
+}
+
+// Query the sole CUDA-visible GPU by driver ordinal. Using that device's
+// UUID avoids an independent NVML index when visibility remaps a device.
+func optimizerSystemInfo() (*diag.SystemInfo, error) {
+	if err := driver.Init(0); err != nil {
+		return nil, err
+	}
+	count, err := driver.DeviceGetCount()
+	if err != nil {
+		return nil, err
+	}
+	if count != 1 {
+		return nil, fmt.Errorf("need exactly one CUDA-visible GPU, got %d", count)
+	}
+	dev, err := driver.DeviceGet(0)
+	if err != nil {
+		return nil, err
+	}
+	name, err := dev.Name()
+	if err != nil {
+		return nil, err
+	}
+	uuid, err := dev.Uuid()
+	if err != nil {
+		return nil, err
+	}
+	cuda, err := driver.DriverGetVersion()
+	if err != nil {
+		return nil, err
+	}
+	if err := nvml.Init(); err != nil {
+		return nil, err
+	}
+	defer nvml.Shutdown()
+	version, err := nvml.SystemGetDriverVersion()
+	if err != nil {
+		return nil, err
+	}
+	u := uuid.Bytes
+	return &diag.SystemInfo{
+		GPUName:           name,
+		UUID:              fmt.Sprintf("GPU-%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:16]),
+		DriverVersion:     version,
+		CUDADriverVersion: fmt.Sprintf("%d.%d", cuda/1000, cuda%1000/10),
+	}, nil
 }
 
 func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, error) {
@@ -108,18 +177,33 @@ func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, er
 	// Plans normally precede candidate assembly. A materialized candidate
 	// cubin may be stamped explicitly, while both retained PTXs remain bound.
 	bindCubin := o.stamps["base_cubin"] != "" || o.stamps["target_cubin"] != "" || stage.Cubin != ""
+	var normalized [2][]string
 	for i, arm := range []string{"base", "target"} {
 		role := arm + "_ptx"
 		if bindCubin {
 			role = arm + "_cubin"
 		}
 		path := o.stamps[role]
-		if path == "" || !slices.Contains(o.commands[i][1:], path) {
+		if path == "" {
+			return nil, fmt.Errorf("optimizer campaign: missing %s stamp", role)
+		}
+		normalized[i] = slices.Clone(o.commands[i])
+		count := 0
+		for j := 1; j < len(normalized[i]); j++ {
+			if normalized[i][j] == path {
+				normalized[i][j] = ""
+				count++
+			}
+		}
+		if count != 1 {
 			return nil, fmt.Errorf("optimizer campaign: %s must name an exact workload argument", role)
 		}
 		if _, err := os.Stat(path); err != nil {
 			return nil, err
 		}
+	}
+	if !slices.Equal(normalized[0], normalized[1]) || !slices.Equal(o.captureFlags(0), o.captureFlags(1)) {
+		return nil, errors.New("optimizer campaign: arms must use the same command and capture flags, with only the artifact argument changed")
 	}
 	if bindCubin {
 		artifacts["base_cubin"] = plan.BaselineCubin
@@ -171,6 +255,9 @@ func (o *optimizerCampaign) checkCapture(cap *cudaprof.Capture, records timeline
 	for _, activity := range records.Activities {
 		if activity.Name != o.kernel || (activity.Subtype != "" && activity.Subtype != "kernel") {
 			continue
+		}
+		if uint64(activity.Device) != uint64(info.GPUIndex) {
+			return h, fmt.Errorf("optimizer campaign: unexpected device ordinal %d for %s", activity.Device, o.kernel)
 		}
 		var module *cudaprof.Module
 		for i := range cap.Modules {

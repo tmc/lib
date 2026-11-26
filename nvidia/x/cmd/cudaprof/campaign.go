@@ -77,6 +77,7 @@ type campaignJob struct {
 	Capture, Stdout, Stderr, CollectorLog string
 	Flags                                 []string
 	Timeout                               time.Duration
+	SystemInfo                            *diag.SystemInfo
 }
 
 type campaignRun struct {
@@ -573,6 +574,11 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 		return fmt.Errorf("campaign: %w", err)
 	}
 	check := func() error {
+		if o.optimizer != nil && o.optimizer.checkLease != nil {
+			if err := o.optimizer.checkLease(); err != nil {
+				return failedCheck("GPU lease", err)
+			}
+		}
 		now, err := campaignArtifacts(o)
 		if err != nil {
 			return failedCheck("artifact", err)
@@ -633,7 +639,11 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 				if err == nil {
 					ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 					start := time.Now()
-					err = o.run(ctx, campaignJob{Command: run.Command, Capture: run.Capture, Stdout: run.Stdout, Stderr: run.Stderr, CollectorLog: run.CollectorLog, Flags: run.CaptureFlags, Timeout: o.timeout})
+					job := campaignJob{Command: run.Command, Capture: run.Capture, Stdout: run.Stdout, Stderr: run.Stderr, CollectorLog: run.CollectorLog, Flags: run.CaptureFlags, Timeout: o.timeout}
+					if profiled && o.optimizer != nil {
+						job.SystemInfo = o.optimizer.systemInfo
+					}
+					err = o.run(ctx, job)
 					run.WallNanos = time.Since(start).Nanoseconds()
 					cancel()
 					if err == nil {
@@ -889,6 +899,9 @@ func runCampaignJob(ctx context.Context, job campaignJob) error {
 	opts.Stdout, opts.Stderr, opts.Log, opts.Timeout = out, stderr, log, job.Timeout
 	opts.scratch = new(captureScratch)
 	result, runErr := runCapture(ctx, opts)
+	if result.SystemInfo == nil {
+		result.SystemInfo = job.SystemInfo
+	}
 	budget := captureArtifactBudget{
 		FileBytes:            opts.CaptureFileBytes,
 		TotalBytes:           opts.CaptureTotalBytes,

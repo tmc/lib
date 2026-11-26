@@ -57,6 +57,16 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		}
 		return data
 	}
+	for i, arg := range plan.CampaignArgs {
+		if arg == "true "+target {
+			plan.CampaignArgs[i] = arg + " changed-input"
+			if _, err := parseOptimizerCampaign(marshal(plan), io.Discard); err == nil ||
+				!strings.Contains(err.Error(), "same command") {
+				t.Fatalf("different workload: %v", err)
+			}
+			plan.CampaignArgs[i] = arg
+		}
+	}
 	planBytes := marshal(plan)
 	planPath := write("plan.json", planBytes)
 	parsed, err := parseOptimizerCampaign(planBytes, io.Discard)
@@ -178,10 +188,11 @@ func TestOptimizerCampaignNativeOptIn(t *testing.T) {
 	}{
 		{"held", []string{"-plan", "nonexistent"}},
 		{"", []string{"-plan", "nonexistent", "-native"}},
+		{"1", []string{"-plan", "nonexistent", "-native"}},
 	} {
 		t.Setenv("GPU_LOCK_HELD", tt.lock)
 		err := runOptimizerCampaign(tt.args, io.Discard, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "existing GPU_LOCK_HELD") {
+		if err == nil || !strings.Contains(err.Error(), "GPU_LOCK_HELD") {
 			t.Errorf("lock %q, args %q: error = %v", tt.lock, tt.args, err)
 		}
 	}

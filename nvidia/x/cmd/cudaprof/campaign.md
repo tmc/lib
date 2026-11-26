@@ -159,7 +159,8 @@ Build `cudaprof` and `cudavet` from compatible revisions. Materialize the
 proposal's candidate PTX and use `campaign_args` in the optimizer plan to
 specify the ordinary campaign flags. Supply `-stamp-file base_ptx=PATH` and
 `-stamp-file target_ptx=PATH`. Pass each PTX path as a separate argument in
-that arm's workload command. For preassembled workloads, retain both PTXs,
+that arm's workload command. Both arms use identical workload and capture
+arguments apart from the artifact path. For preassembled workloads, retain both PTXs,
 add `base_cubin` and `target_cubin` stamps, and pass the corresponding
 cubin as a workload argument. The baseline cubin must match the plan.
 When the plan predates candidate assembly, the campaign freezes the
@@ -168,7 +169,9 @@ candidate cubin digest before any launch.
 Use equal expected marker counts, at least six blocks, and the NVTX shape
 gate. A profiled run must retain GPU identity and enough module data to
 identify the loaded image of the planned kernel in its steady window.
-Start the campaign from an existing GPU lock.
+Start the campaign from an existing GPU lock with exactly one
+CUDA-visible GPU. The optimizer verifies the inherited owner before and
+after each launch.
 
 ```sh
 cudaprof optimizer-campaign -native -plan plan.json
