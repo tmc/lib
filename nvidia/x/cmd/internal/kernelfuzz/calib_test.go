@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/fuzztape"
+	"github.com/tmc/fuzztape/stats"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
@@ -285,7 +286,13 @@ func TestCalibK1GridResetRace(t *testing.T) {
 
 	// 5. fuzztape/model Machine passes cleanly on fixed K1.
 	mFix := NewK1ModelMachine(wFix, cfg, nil)
+	ops, rep := stats.Wrap(mFix.Ops)
+	mFix.Ops = ops
 	mFix.Run(t, 25)
+	rep.Log(t)
+	if missing := rep.Missing(); len(missing) > 0 && !t.Failed() {
+		t.Errorf("ops never applied: %v (applied/rejected: %s)", missing, rep)
+	}
 }
 
 // TestCalibK2GridResetPartial verifies K2 calibration (first K blocks ordered
