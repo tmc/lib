@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -484,8 +485,9 @@ func countTraceStageRanges(tr *iket.Trace) map[string]int {
 // TestServeIKETRecalibration runs decode steps for 12 s with IKET OTLP
 // export on and checks that serve recalibrates (at 2 s, then every 5 s), that
 // every step's causal stitch passes, and that the bound applied over the
-// last 6 s stays near the calibration-time uncertainty rather than growing
-// at 100 ppm. It logs what each recalibration cost on the host path.
+// last 6 s stays within a few times the uncertainty of the calibrations it
+// is stitched against rather than growing at 100 ppm. It logs what each
+// recalibration cost on the host path.
 func TestServeIKETRecalibration(t *testing.T) {
 	settings := *defaultServeSettingsSnapshot()
 	settings.Tracing.IKETEnabled = true
@@ -512,12 +514,23 @@ func TestServeIKETRecalibration(t *testing.T) {
 	if _, err := step.run(context.Background(), prefill, []int{15}); err != nil {
 		t.Fatalf("prefill step: %v", err)
 	}
+	// An anchor's uncertainty is half its best round trip, which depends on
+	// the core the calibration ran on (about 13.5 us on a GB10 Cortex-X925,
+	// 23 us on a Cortex-A725), so record each anchor and the host time from
+	// which steps are stitched with it in place.
+	type anchor struct{ fromNs, uncertaintyNs uint64 }
+	anchors := []anchor{{0, base}}
 	rows := []serveRow{{token: 42, slot: 0, pos: 16}}
 	deadline := time.Now().Add(12 * time.Second)
 	n := 0
 	for time.Now().Before(deadline) {
 		if _, err := step.run(context.Background(), rows, []int{0}); err != nil {
 			t.Fatalf("decode step %d: %v", n, err)
+		}
+		if step.iket.recal.count == len(anchors) {
+			c, _ := step.iket.clocks.At(step.lastHostEndNs)
+			anchors = append(anchors, anchor{step.lastHostEndNs, c.UncertaintyNs})
+			t.Logf("calibration %d at step %d: uncertainty %d ns, min round trip %d ns", len(anchors)-1, n, c.UncertaintyNs, c.MinRoundTripNs)
 		}
 		n++
 		time.Sleep(200 * time.Millisecond)
@@ -537,28 +550,61 @@ func TestServeIKETRecalibration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSpansJSONL: %v", err)
 	}
-	var us []int64
+	attr := func(s cudaprof.Span, key string) uint64 {
+		v, err := strconv.ParseUint(fmt.Sprint(s.Attrs[key]), 10, 64)
+		if err != nil {
+			t.Fatalf("decode span %s %v: %v", key, s.Attrs[key], err)
+		}
+		return v
+	}
+	// For each decode step, its uncertainty and the limit for the anchors
+	// the session held when the step was stitched.
+	type stepBound struct{ u, limit, worst uint64 }
+	var steps []stepBound
 	for _, s := range spans {
 		if s.Name != "llama_infer.step.decode" {
 			continue
 		}
-		u, err := strconv.ParseInt(fmt.Sprint(s.Attrs["step.device_to_host_gap_uncertainty_ns"]), 10, 64)
-		if err != nil {
-			t.Fatalf("decode span uncertainty %v: %v", s.Attrs["step.device_to_host_gap_uncertainty_ns"], err)
+		end := attr(s, "host.end_ns")
+		var worst uint64
+		for _, a := range anchors {
+			if a.fromNs <= end {
+				worst = max(worst, a.uncertaintyNs)
+			}
 		}
-		us = append(us, u)
+		steps = append(steps, stepBound{attr(s, "step.device_to_host_gap_uncertainty_ns"), serveRecalLateLimitNs(worst), worst})
 	}
-	if len(us) < n/2 {
-		t.Fatalf("%d decode spans for %d steps", len(us), n)
+	if len(steps) < n/2 {
+		t.Fatalf("%d decode spans for %d steps", len(steps), n)
 	}
-	late := slices.Max(us[len(us)/2:])
-	t.Logf("base uncertainty %d ns; step uncertainty first %d ns, max %d ns, max over the last 6 s %d ns, last %d ns", base, us[0], slices.Max(us), late, us[len(us)-1])
-	// Budgeting 100 ppm from an anchor up to 5 s back allows 500 us. With
-	// the slew measured and the device rate fitted (from 2 s on), the bound
-	// is a few times the base.
-	if late > int64(base)+50_000 {
-		t.Fatalf("max step uncertainty over the last 6 s %d ns, want <= base %d ns + 50 us", late, base)
+	late := steps[len(steps)/2:]
+	byU := func(a, b stepBound) int { return cmp.Compare(a.u, b.u) }
+	byMargin := func(a, b stepBound) int { return cmp.Compare(int64(a.u-a.limit), int64(b.u-b.limit)) }
+	closest := slices.MaxFunc(late, byMargin)
+	t.Logf("base uncertainty %d ns; step uncertainty first %d ns, max %d ns, max over the last 6 s %d ns, last %d ns; closest to its limit %d ns of %d ns (worst anchor %d ns)",
+		base, steps[0].u, slices.MaxFunc(steps, byU).u, slices.MaxFunc(late, byU).u, steps[len(steps)-1].u, closest.u, closest.limit, closest.worst)
+	if closest.u > closest.limit {
+		t.Fatalf("step uncertainty over the last 6 s %d ns, want <= %d ns for anchors of up to %d ns uncertainty", closest.u, closest.limit, closest.worst)
 	}
+}
+
+// serveRecalLateLimitNs bounds the device-to-host gap uncertainty of a step
+// stitched against session anchors of at most worstNs uncertainty, from 2 s
+// on. Budgeting 100 ppm from an anchor up to 5 s back would allow 500 us.
+// With the slew measured and the device rate fitted against
+// CLOCK_MONOTONIC_RAW, the bound is the anchor's own uncertainty, the fitted
+// rate's error (2*worstNs across the 2 s between the first two anchors)
+// extrapolated up to 5 s to the next anchor, the 0.5 ppm rate floor over
+// those 5 s, and 10 us for the measured slew and the pairing of host clock
+// readings.
+func serveRecalLateLimitNs(worstNs uint64) uint64 {
+	const (
+		leverNs       = 2_000_000_000
+		extrapolateNs = 5_000_000_000
+		floorNs       = 2_500
+		slackNs       = 10_000
+	)
+	return worstNs + 2*worstNs*extrapolateNs/leverNs + floorNs + slackNs
 }
 
 func TestServeIKETDrainAndOTLP(t *testing.T) {
