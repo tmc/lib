@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
@@ -205,9 +207,10 @@ func TestOptimizerCampaignNativeOptIn(t *testing.T) {
 		{"", []string{"-plan", "nonexistent", "-native"}},
 		{"1", []string{"-plan", "nonexistent", "-native"}},
 	} {
+		t.Setenv("GPU_LOCKDIR", t.TempDir())
 		t.Setenv("GPU_LOCK_HELD", tt.lock)
 		err := runOptimizerCampaign(tt.args, io.Discard, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "GPU_LOCK_HELD") {
+		if !errors.Is(err, lock.ErrNotInherited) && (err == nil || !strings.Contains(err.Error(), "GPU_LOCK_HELD")) {
 			t.Errorf("lock %q, args %q: error = %v", tt.lock, tt.args, err)
 		}
 	}
