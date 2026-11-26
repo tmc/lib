@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
 )
 
-func TestHillClimbCommand(t *testing.T) {
+func TestEvaluateCommand(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, s string) string {
 		t.Helper()
@@ -33,7 +33,7 @@ func TestHillClimbCommand(t *testing.T) {
 	run := func(want int, args ...string) kernelfuzz.HillClimbEntry {
 		t.Helper()
 		var out, errs bytes.Buffer
-		status := runHillClimb(append([]string{"-ledger", ledger, "-json"}, args...), &out, &errs)
+		status := runEvaluate(append([]string{"-ledger", ledger, "-json"}, args...), &out, &errs)
 		if status != want {
 			t.Fatalf("exit %d, want %d. stdout=%s stderr=%s", status, want, &out, &errs)
 		}

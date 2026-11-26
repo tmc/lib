@@ -222,9 +222,9 @@ deterministic PTX corpus and a manifest. Use `-seed` for corpus sampling
 and `-arch` to set the PTX target. The command audits the emitted PTX on
 the host. Keep cases marked `protocol_valid: false` as checker controls.
 
-## Hill-climbing ledger
+## Candidate evaluation ledger
 
-`cudavet hillclimb -ledger candidates.jsonl -request candidate.json -json`
+`cudavet evaluate -ledger candidates.jsonl -request candidate.json -json`
 runs the same host gate and appends a candidate attempt. A candidate that
 passes the host gate without a GPU receipt is recorded as `pending_gpu`.
 

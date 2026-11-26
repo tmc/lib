@@ -196,8 +196,8 @@ func main() {
 			os.Exit(runReductionOracle(os.Args[2:], os.Stdout, os.Stderr))
 		case "candidate-gate":
 			os.Exit(runGate(os.Args[2:], os.Stdout, os.Stderr))
-		case "hillclimb":
-			os.Exit(runHillClimb(os.Args[2:], os.Stdout, os.Stderr))
+		case "evaluate", "hillclimb":
+			os.Exit(runEvaluate(os.Args[2:], os.Stdout, os.Stderr))
 		case "litmus":
 			os.Exit(runLitmus(os.Args[2:], os.Stdout, os.Stderr))
 		}

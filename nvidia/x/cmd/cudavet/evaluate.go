@@ -14,8 +14,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
 )
 
-func runHillClimb(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("cudavet hillclimb", flag.ContinueOnError)
+func runEvaluate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("cudavet evaluate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("ledger", "", "append-only JSONL ledger")
 	request := fs.String("request", "", "host gate JSON request")
@@ -32,7 +32,7 @@ func runHillClimb(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	fail := func(err error) int { fmt.Fprintf(stderr, "cudavet hillclimb: %v\n", err); return 2 }
+	fail := func(err error) int { fmt.Fprintf(stderr, "cudavet evaluate: %v\n", err); return 2 }
 	if fs.NArg() != 0 || *path == "" || (*best && (*request != "" || *gpuPath != "" || *comparePath != "" || *advisePath != "" || *parent != "")) ||
 		(!*best && *request == "") {
 		return fail(errors.New("use -ledger with either -best or -request"))
