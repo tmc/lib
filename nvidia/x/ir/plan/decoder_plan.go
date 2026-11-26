@@ -29,6 +29,7 @@ type DecoderLayerABI struct {
 	Weights string          `json:"weights"`
 	KVCache string          `json:"kv_cache"`
 	RoPE    modelfacts.RoPE `json:"rope"`
+	State   DecoderStateABI `json:"state"`
 }
 
 // DecoderVisit identifies a physical layer's execution in the schedule.
@@ -78,7 +79,11 @@ func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan,
 			scaling := *rope.Scaling
 			rope.Scaling = &scaling
 		}
-		p.Layers[i].ABI = DecoderLayerABI{Weights: m.Weights, KVCache: m.KVCache, RoPE: rope}
+		state, err := stateABI(m, l)
+		if err != nil {
+			return nil, fmt.Errorf("decoder plan: layer %d: %w", i, err)
+		}
+		p.Layers[i].ABI = DecoderLayerABI{Weights: m.Weights, KVCache: m.KVCache, RoPE: rope, State: state}
 		layer := *m
 		layer.Layers = []modelfacts.Layer{l}
 		cfg, err := ArchConfigFromFacts(&layer)
