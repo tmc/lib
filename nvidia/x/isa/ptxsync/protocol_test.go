@@ -57,6 +57,8 @@ func gridExchangePTX(sem string) string {
 		".reg .b32 %old; atom."+sem+".gpu.global.exch.b32 %old, [flag], 1;", 1)
 }
 
+var copyPremises = ProtocolPremises{SingleCTA: true, ExclusiveDestination: true}
+
 func TestCheckProtocol(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -73,7 +75,11 @@ func TestCheckProtocol(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, err := CheckProtocol([]byte(header+tt.ptx), tt.kind, tt.entries...)
+			var premises ProtocolPremises
+			if tt.kind == SharedAsyncCopy {
+				premises = copyPremises
+			}
+			r, err := CheckProtocol([]byte(header+tt.ptx), tt.kind, premises, tt.entries...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,6 +90,29 @@ func TestCheckProtocol(t *testing.T) {
 				if line <= 0 {
 					t.Errorf("line = %d, want source location", line)
 				}
+			}
+		})
+	}
+}
+
+func TestSharedAsyncCopyRequiresLaunchPremises(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		premises ProtocolPremises
+		reason   string
+	}{
+		{"neither", ProtocolPremises{}, "one-CTA launch premise"},
+		{"no CTA count", ProtocolPremises{ExclusiveDestination: true}, "one-CTA launch premise"},
+		{"no exclusive writer", ProtocolPremises{SingleCTA: true}, "exclusive global destination premise"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := CheckProtocol([]byte(header+proxyPTX), SharedAsyncCopy, tt.premises, "single")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Status != Unknown || len(r.Lines) != 0 ||
+				r.Finding.Line <= 0 || !strings.Contains(r.Finding.Reason, tt.reason) {
+				t.Fatalf("report = %+v, want UNKNOWN containing %q", r, tt.reason)
 			}
 		})
 	}
@@ -125,9 +154,11 @@ func TestProtocolMutations(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			source := mbarrierPTX
 			entries := []string{"single"}
+			var premises ProtocolPremises
 			switch tt.kind {
 			case SharedAsyncCopy:
 				source = proxyPTX
+				premises = copyPremises
 			case GridPublication:
 				source = gridPTX
 				entries = []string{"publish", "subscribe"}
@@ -136,7 +167,7 @@ func TestProtocolMutations(t *testing.T) {
 				t.Fatal("mutation does not match source")
 			}
 			source = strings.Replace(source, tt.before, tt.after, 1)
-			r, err := CheckProtocol([]byte(header+source), tt.kind, entries...)
+			r, err := CheckProtocol([]byte(header+source), tt.kind, premises, entries...)
 			if err != nil {
 				t.Fatal(err)
 			}

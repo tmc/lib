@@ -28,7 +28,9 @@ The general `Check` entry point reports those cases as diagnostics.
 instruction path is straight-line, with an explicit `.reqntid 1,1,1`.
 The source must be legal for its target with ordinary instruction
 progress. The named objects must be exclusive to the selected
-participants. Addresses are direct symbols with no offset.
+participants. For `SharedAsyncCopy`, the caller must attest to one CTA
+and no competing global destination writer through `ProtocolPremises`.
+The PTX thread-count directive supplies the threads per CTA. Addresses are direct symbols with no offset.
 
 | Idiom | Checked property |
 | --- | --- |

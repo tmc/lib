@@ -23,6 +23,17 @@ const (
 	GridPublication
 )
 
+// ProtocolPremises contains caller attestations about a launch and its
+// environment. The checker cannot infer these facts from PTX.
+type ProtocolPremises struct {
+	// SingleCTA attests that the async-copy entry is launched as one CTA.
+	SingleCTA bool
+	// ExclusiveDestination attests that no other thread, launch, or
+	// host operation can write the global copy destination while the
+	// async-copy entry is running.
+	ExclusiveDestination bool
+}
+
 // ProtocolReport is the result of checking one recognized idiom. On a
 // checked result Lines gives the protocol instruction lines in order;
 // for GridPublication the publisher precedes the subscriber.
@@ -35,7 +46,8 @@ type ProtocolReport struct {
 // CheckProtocol checks the named entry or pair of entries. All entries
 // must have .reqntid 1,1,1 and be straight-line. The caller supplies
 // legal PTX for the target, normal progress, and exclusive access to
-// named objects by the selected participants. GridPublication further
+// named objects by the selected participants. SharedAsyncCopy requires
+// both explicit launch premises. GridPublication further
 // assumes the flag is initially zero, the two entries run once with one
 // CTA each, and the CTAs run on the same GPU. Its guarantee is conditional on observing the release,
 // regardless of whether or when the subscriber observes it.
@@ -43,7 +55,7 @@ type ProtocolReport struct {
 // The result applies to protocol shape and ordering, not memory
 // allocation, launch admission, or arbitrary kernel safety. A result
 // of Unknown has no safety implication.
-func CheckProtocol(source []byte, kind Protocol, entries ...string) (ProtocolReport, error) {
+func CheckProtocol(source []byte, kind Protocol, premises ProtocolPremises, entries ...string) (ProtocolReport, error) {
 	want := 1
 	switch kind {
 	case CTAMBarrier, SharedAsyncCopy:
@@ -92,7 +104,14 @@ func CheckProtocol(source []byte, kind Protocol, entries ...string) (ProtocolRep
 	case CTAMBarrier:
 		return checkCTAMBarrier(paths[0]), nil
 	case SharedAsyncCopy:
-		return checkSharedAsyncCopy(paths[0]), nil
+		p := paths[0]
+		if !premises.SingleCTA {
+			return protocolUnknown(p.line, "async copy requires a one-CTA launch premise"), nil
+		}
+		if !premises.ExclusiveDestination {
+			return protocolUnknown(p.line, "async copy requires an exclusive global destination premise"), nil
+		}
+		return checkSharedAsyncCopy(p), nil
 	default:
 		return checkGridPublication(paths[0], paths[1], globals), nil
 	}
