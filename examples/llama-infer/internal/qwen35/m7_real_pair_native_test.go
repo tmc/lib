@@ -14,9 +14,17 @@ import (
 )
 
 func TestM7RealDraftPairedCheckpoint(t *testing.T) {
-	model := os.Getenv("QWEN35_M7_REAL_PAIR_CHECKPOINT")
+	testM7RealDraftPairedCheckpoint(t, os.Getenv("QWEN35_M7_REAL_PAIR_CHECKPOINT"), false)
+}
+
+func TestM7RealDraftDeviceState(t *testing.T) {
+	testM7RealDraftPairedCheckpoint(t, os.Getenv("QWEN35_M7_DEVICE_STATE_CHECKPOINT"), true)
+}
+
+func testM7RealDraftPairedCheckpoint(t *testing.T, model string, deviceState bool) {
+	t.Helper()
 	if model == "" {
-		t.Skip("set QWEN35_M7_REAL_PAIR_CHECKPOINT inside the checkpoint GPU lease")
+		t.Skip("set the matching M7 checkpoint variable inside the GPU lease")
 	}
 	const batch, rounds = 7, 8
 	ctx := context.Background()
@@ -47,6 +55,11 @@ func TestM7RealDraftPairedCheckpoint(t *testing.T) {
 	t.Logf("target pair extra scratch=%d bytes", scratch)
 	for _, dst := range []*Engine{e, p1} {
 		invariantCheck(t, dst.dSlotIDs.Slice(0, batch).CopyFromHost(f.slots))
+	}
+	var saved *m7DevicePairState
+	if deviceState {
+		saved = newM7DevicePairState(t, e)
+		t.Logf("device-state save bank=%d bytes", saved.bytes())
 	}
 	positions := make([]int32, batch)
 	for row, n := range f.lengths {
@@ -94,7 +107,12 @@ func TestM7RealDraftPairedCheckpoint(t *testing.T) {
 		draftTime := time.Since(start)
 		checkWrites(beforeDraft, draftPos, [batch]bool{true, true, true, true, true, true, true})
 
-		out := runM7CheckpointPair(t, e, p1, fp8, head, f.slots, tokens, positions, proposal)
+		var out m7CheckpointOutcome
+		if saved == nil {
+			out = runM7CheckpointPair(t, e, p1, fp8, head, f.slots, tokens, positions, proposal)
+		} else {
+			out = runM7CheckedDevicePair(t, e, p1, fp8, head, saved, f.slots, tokens, positions, proposal)
+		}
 		accepted := 0
 		beforeCommit := snapshot()
 		for row, slot := range f.slots {
@@ -157,6 +175,6 @@ func TestM7RealDraftPairedCheckpoint(t *testing.T) {
 	}
 	slices.Sort(attempt)
 	slices.Sort(ordinary)
-	t.Logf("real M7 attempts=%d accepted=%d rejected=%d mixed-rounds=%d per-slot=%v warm diagnostic-attempt=%s ordinary=%s",
-		rounds*batch, total, rounds*batch-total, mixed, hits, attempt[len(attempt)/2], ordinary[len(ordinary)/2])
+	t.Logf("real M7 attempts=%d accepted=%d rejected=%d mixed-rounds=%d per-slot=%v warm diagnostic-attempt=%s ordinary=%s device-state=%t",
+		rounds*batch, total, rounds*batch-total, mixed, hits, attempt[len(attempt)/2], ordinary[len(ordinary)/2], deviceState)
 }
