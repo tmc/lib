@@ -65,6 +65,10 @@ func testM7RealDraftPairedCheckpoint(t *testing.T, model string, deviceState boo
 	for row, n := range f.lengths {
 		positions[row] = int32(n)
 	}
+	var ready packedDraftPositions
+	if !ready.seed(f.slots, positions) {
+		t.Fatal("failed to bind the rebuilt draft sequence positions")
+	}
 	tokens := f.tokens
 	type sample struct{ draft, pair, commit, ordinary time.Duration }
 	stats := make([]sample, 0, rounds)
@@ -95,6 +99,9 @@ func testM7RealDraftPairedCheckpoint(t *testing.T, model string, deviceState boo
 		}
 	}
 	for round := range rounds {
+		if !ready.ready(f.slots, positions) {
+			t.Fatal("stale draft positions before pair")
+		}
 		draftPos := make([]int32, batch)
 		for row, pos := range positions {
 			draftPos[row] = pos - 1
@@ -155,6 +162,9 @@ func testM7RealDraftPairedCheckpoint(t *testing.T, model string, deviceState boo
 		checkWrites(beforeCommit, positions, out.accepted)
 		if accepted > 0 && accepted < batch {
 			mixed++
+		}
+		if !ready.advance(f.slots, positions, out.accepted) || !ready.ready(f.slots, out.positions) {
+			t.Fatal("mixed commit left draft and target positions misaligned")
 		}
 		tokens, positions = out.tokens, out.positions
 		stats = append(stats, sample{draftTime, out.attempt, commitTime, out.ordinary})

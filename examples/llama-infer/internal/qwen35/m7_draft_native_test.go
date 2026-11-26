@@ -184,47 +184,10 @@ func newM7DraftFixture(t *testing.T, model string) m7DraftFixture {
 		invariantCheck(t, target.k.rmsnormGemma.Grid(count, 1, 1).Block(256, 1, 1).On(stream).Launch(
 			in.Ptr(), gains.Ptr(), out.Ptr(), int32(h), c.RMSNormEps))
 	}
-	residual := func() {
-		invariantCheck(t, draft.k.residualAdd.Grid((uint32(batch*h)+255)/256, 1, 1).Block(256, 1, 1).On(stream).Launch(
-			draft.dHidden.Ptr(), draft.dMixOut.Ptr(), int32(batch*h)))
-	}
+	runtime := &packedDraftCUDA{decoder: draft, layer: l, fusion: fusion, embedNorm: embedNorm,
+		hiddenNorm: hiddenNorm, finalNorm: finalNorm, concat: concat, previous: previous}
 	advance := func(tokens, pos []int32, predict bool) {
-		invariantCheck(t, draft.dTokenIDs.Slice(0, batch).CopyFromHostAsync(tokens, stream))
-		invariantCheck(t, draft.dPosIDs.Slice(0, batch).CopyFromHostAsync(pos, stream))
-		invariantCheck(t, draft.k.embedGather.Grid((uint32(h)+255)/256, batch, 1).Block(256, 1, 1).On(stream).Launch(
-			draft.weights.EmbedTokens.Ptr(), draft.dTokenIDs.Ptr(), draft.dHidden.Ptr(), int32(h), int32(batch)))
-		for row := range batch {
-			rms(draft.dHidden.Slice(row*h, (row+1)*h), embedNorm, concat.Slice(2*row*h, (2*row+1)*h), 1)
-			rms(previous.Slice(row*h, (row+1)*h), hiddenNorm, concat.Slice((2*row+1)*h, (2*row+2)*h), 1)
-		}
-		invariantCheck(t, draft.launchLinear(&fusion, concat, draft.dHidden, batch, false))
-		rms(draft.dHidden, l.InputNorm, draft.dNormed, batch)
-		invariantCheck(t, draft.launchLinear(&l.QProj, draft.dNormed, draft.dQKV, batch, false))
-		invariantCheck(t, draft.launchLinear(&l.KProj, draft.dNormed, draft.dK, batch, true))
-		invariantCheck(t, draft.launchLinear(&l.VProj, draft.dNormed, draft.dV, batch, true))
-		invariantCheck(t, draft.k.attnQKNormRoPEKV.Grid(uint32(c.NumAttentionHeads+c.NumKeyValueHeads), batch, 1).Block(256, 1, 1).On(stream).Launch(
-			draft.dQKV.Ptr(), draft.dK.Ptr(), draft.dV.Ptr(), l.QNorm.Ptr(), l.KNorm.Ptr(), draft.dQ.Ptr(), draft.dGate.Ptr(),
-			draft.dKCache.Ptr(), draft.dVCache.Ptr(), draft.dSlotIDs.Ptr(), draft.dPosIDs.Ptr(),
-			int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads), int32(1), int32(0), int32(seq),
-			int32(c.RotaryDim()), float32(c.RopeTheta), c.RMSNormEps))
-		if !predict {
-			return
-		}
-		invariantCheck(t, draft.k.attnDecodeGated.Grid(uint32(c.NumAttentionHeads), batch, 1).Block(256, 1, 1).On(stream).Launch(
-			draft.dQ.Ptr(), draft.dGate.Ptr(), draft.dKCache.Ptr(), draft.dVCache.Ptr(), draft.dAttnOut.Ptr(), draft.dSlotIDs.Ptr(), draft.dPosIDs.Ptr(),
-			int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads), int32(1), int32(0), int32(seq)))
-		invariantCheck(t, draft.launchLinear(&l.OProj, draft.dAttnOut, draft.dMixOut, batch, false))
-		residual()
-		rms(draft.dHidden, l.PostNorm, draft.dNormed, batch)
-		invariantCheck(t, draft.launchLinear(&l.GateProj, draft.dNormed, draft.dMLPGate, batch, false))
-		invariantCheck(t, draft.launchLinear(&l.UpProj, draft.dNormed, draft.dMLPUp, batch, true))
-		invariantCheck(t, draft.launchSwiGLU(draft.dMLPGate, draft.dMLPUp, batch*inter))
-		invariantCheck(t, draft.launchLinear(&l.DownProj, draft.dMLPGate, draft.dMixOut, batch, false))
-		residual()
-		rms(draft.dHidden, finalNorm, draft.dNormed, batch)
-		invariantCheck(t, draft.launchDecodeLMHead(batch))
-		invariantCheck(t, draft.k.argmax.Grid(batch, 1, 1).Block(256, 1, 1).On(stream).Launch(
-			draft.dLogits.Ptr(), draft.dOutTokens.Ptr(), int32(vocab)))
+		invariantCheck(t, runtime.advance(tokens, pos, predict))
 	}
 
 	lengths := []int{37, 42, 39, 40, 36, 41, 42}
