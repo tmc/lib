@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
@@ -10,6 +11,8 @@ import (
 
 // GPUVisTelemetrySource attaches a bounded NCCL submission collector to a
 // group and combines it with the owner's retained, calibrated IKET capture.
+// It observes host Group.Launch API intervals, including failures before
+// enqueue. The observer has no device completion or collective-level signal.
 //
 // The owner installs the observer before starting group launches and keeps it
 // installed for the capture. The group must have no concurrent launches while
@@ -66,7 +69,12 @@ func GPUVisTelemetrySource(
 			return nil, errors.New("serve: invalid observed GPUVis NCCL submission")
 		}
 		n := calibration
-		for _, sub := range submissions {
+		observed := slices.Clone(submissions)
+		n.Dropped = dropped
+		mu.Unlock()
+
+		n.Submissions = observed[:0]
+		for _, sub := range observed {
 			start, _ := timelineTime(&n, sub.Start)
 			end, _ := timelineTime(&n, sub.End)
 			if start < s.StartNs || end > s.EndNs {
@@ -74,8 +82,7 @@ func GPUVisTelemetrySource(
 			}
 			n.Submissions = append(n.Submissions, sub)
 		}
-		n.Dropped = dropped
-		mu.Unlock()
+		clear(observed[len(n.Submissions):])
 		out := *s
 		out.NCCL = &n
 		return &out, nil
