@@ -4,7 +4,6 @@ package ptxast_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/replayartifact"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
@@ -23,16 +23,22 @@ import (
 )
 
 type litmusNativeReceipt struct {
-	Replay      ptxast.LitmusReplay `json:"replay"`
-	Target      string              `json:"requested_target"`
-	Lease       string              `json:"lease"`
-	Assembler   string              `json:"ptxas,omitempty"`
-	CubinDigest string              `json:"cubin_sha256,omitempty"`
-	Device      string              `json:"device,omitempty"`
-	Driver      int                 `json:"driver_version,omitempty"`
-	Observed    []uint32            `json:"observed,omitempty"`
-	Status      string              `json:"status"`
-	Detail      string              `json:"detail,omitempty"`
+	ArtifactDir string                        `json:"artifact_dir,omitempty"`
+	Artifacts   map[string]replayartifact.Ref `json:"artifacts,omitempty"`
+	Replay      ptxast.LitmusReplay           `json:"replay"`
+	Target      string                        `json:"requested_target"`
+	Lease       string                        `json:"lease"`
+	Assembler   string                        `json:"ptxas,omitempty"`
+	CubinDigest string                        `json:"cubin_sha256,omitempty"`
+	litmusObservation
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type litmusObservation struct {
+	Device   string   `json:"device,omitempty"`
+	Driver   int      `json:"driver_version,omitempty"`
+	Observed []uint32 `json:"observed,omitempty"`
 }
 
 // TestLitmusNative requires the repository GPU lease, CUDA ptxas, exactly the
@@ -58,7 +64,8 @@ func TestLitmusNative(t *testing.T) {
 				t.Fatalf("invalid native seed %d: %v", seed, err)
 			}
 			r := litmusNativeReceipt{Replay: base, Target: target, Lease: lease.String(), Status: "failed"}
-			work := t.TempDir()
+			scratch := t.TempDir()
+			stem := fmt.Sprintf("%s-%d", base.Family, seed)
 			// Child executes one kernel. Contain a stuck device wait to this
 			// process and stop the suite after a timeout or launch failure.
 			ctx, cancel := context.WithTimeout(testdeadline.Context(t), 45*time.Second)
@@ -68,29 +75,38 @@ func TestLitmusNative(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				path := filepath.Join(folder, fmt.Sprintf("%s-%d.json", base.Family, seed))
+				path := filepath.Join(folder, stem+".json")
 				if err := os.WriteFile(path, append(body, '\n'), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
+			defer write()
 			// This template uses cta_group::2 tensor memory, absent on GB10.
 			if target == "sm_121a" && base.Family == "tcgen05" {
 				r.Status, r.Detail = "unsupported", "cta_group::2 tensor memory requires the sm_10x architecture"
-				write()
 				return
 			}
 			r.Replay, err = ptxast.BuildLitmusReplay(seed, target)
 			if err != nil {
 				r.Replay, r.Detail = base, err.Error()
-				write()
 				t.Fatal(err)
 			}
-			addr := filepath.Join(work, "case.ptx")
-			cubin := filepath.Join(work, "case.cubin")
+			r.ArtifactDir = stem + ".artifacts"
+			work := filepath.Join(folder, r.ArtifactDir)
+			if err := os.Mkdir(work, 0700); err != nil {
+				t.Fatal(err)
+			}
+			source, err := replayartifact.Write(work, "case.ptx", []byte(r.Replay.PTX))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if source.SHA256 != r.Replay.PTXDigest {
+				t.Fatal("retained PTX digest differs from replay")
+			}
+			r.Artifacts = map[string]replayartifact.Ref{"ptx": source}
+			addr := filepath.Join(work, source.File)
+			cubin := filepath.Join(scratch, "case.cubin")
 			result := filepath.Join(work, "device.json")
-			if err := os.WriteFile(addr, []byte(r.Replay.PTX), 0600); err != nil {
-				t.Fatal(err)
-			}
 			version, err := testdeadline.Command(ctx, "ptxas", "--version").CombinedOutput()
 			r.Assembler = strings.TrimSpace(string(version))
 			if err == nil {
@@ -104,7 +120,11 @@ func TestLitmusNative(t *testing.T) {
 				var image []byte
 				image, err = os.ReadFile(cubin)
 				if err == nil {
-					r.CubinDigest = fmt.Sprintf("%x", sha256.Sum256(image))
+					ref, err := replayartifact.Write(work, "case.cubin", image)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.Artifacts["cubin"], r.CubinDigest = ref, ref.SHA256
 					cmd := testdeadline.Command(ctx, os.Args[0], "-test.run=^TestLitmusNativeChild$")
 					cmd.Env = append(os.Environ(), "PTX_LITMUS_CHILD="+work, "PTX_LITMUS_SEED="+strconv.FormatUint(seed, 10), "PTX_LITMUS_CUBIN_SHA256="+r.CubinDigest)
 					out, childErr := cmd.CombinedOutput()
@@ -117,7 +137,15 @@ func TestLitmusNative(t *testing.T) {
 				var body []byte
 				body, err = os.ReadFile(result)
 				if err == nil {
-					err = json.Unmarshal(body, &r)
+					err = json.Unmarshal(body, &r.litmusObservation)
+				}
+			}
+			if err == nil {
+				for _, ref := range r.Artifacts {
+					if _, checkErr := replayartifact.Read(work, ref); checkErr != nil {
+						err = checkErr
+						break
+					}
 				}
 			}
 			if err == nil {
@@ -131,7 +159,6 @@ func TestLitmusNative(t *testing.T) {
 					r.Status = "timeout"
 				}
 			}
-			write()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,16 +185,13 @@ func TestLitmusNativeChild(t *testing.T) {
 		t.Fatalf("invalid native seed %d: %v", seed, err)
 	}
 	// Verify that the input and assembled image match the parent receipt.
-	input, err := os.ReadFile(filepath.Join(work, "case.ptx"))
+	input, err := replayartifact.Read(work, replayartifact.Ref{File: "case.ptx", SHA256: replay.PTXDigest})
 	if err != nil || string(input) != replay.PTX {
 		t.Fatalf("replay input mismatch: %v", err)
 	}
-	image, err := os.ReadFile(filepath.Join(work, "case.cubin"))
+	image, err := replayartifact.Read(work, replayartifact.Ref{File: "case.cubin", SHA256: os.Getenv("PTX_LITMUS_CUBIN_SHA256")})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(image)) != os.Getenv("PTX_LITMUS_CUBIN_SHA256") {
-		t.Fatal("cubin digest mismatch")
 	}
 	if err := driver.Load(""); err != nil {
 		t.Fatal(err)
@@ -200,11 +224,7 @@ func TestLitmusNativeChild(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(struct {
-		Device   string   `json:"device"`
-		Driver   int      `json:"driver_version"`
-		Observed []uint32 `json:"observed"`
-	}{name, version, got})
+	body, err := json.Marshal(litmusObservation{Device: name, Driver: version, Observed: got})
 	if err != nil {
 		t.Fatal(err)
 	}

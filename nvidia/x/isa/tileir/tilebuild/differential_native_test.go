@@ -5,7 +5,6 @@ package tilebuild_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/internal/cudatool"
+	"github.com/tmc/lib/nvidia/internal/replayartifact"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
@@ -40,29 +40,31 @@ type generatedNativeControl struct {
 }
 
 type generatedNativeReceipt struct {
-	Tape           string                  `json:"tape_hex"`
-	Target         string                  `json:"target"`
-	Lease          string                  `json:"lease"`
-	Assembler      string                  `json:"tileiras,omitempty"`
-	Compiler       string                  `json:"nvcc,omitempty"`
-	Bytecode       string                  `json:"bytecode_version,omitempty"`
-	BytecodeHash   string                  `json:"bytecode_sha256,omitempty"`
-	CubinHash      string                  `json:"cubin_sha256,omitempty"`
-	PatchHash      string                  `json:"patch_cubin_sha256,omitempty"`
-	Device         string                  `json:"device,omitempty"`
-	Driver         int                     `json:"driver_version,omitempty"`
-	Grid           [3]int                  `json:"grid"`
-	Block          [3]int                  `json:"block"`
-	Expected       map[string][]uint32     `json:"expected,omitempty"`
-	Observed       map[string][]uint32     `json:"observed,omitempty"`
-	ModulesPatched int                     `json:"modules_patched"`
-	PatchErrors    int                     `json:"patch_errors"`
-	ArmedRanges    uint32                  `json:"armed_ranges"`
-	Accesses       uint64                  `json:"accesses"`
-	Violations     uint64                  `json:"violations"`
-	Control        *generatedNativeControl `json:"positive_control,omitempty"`
-	Detail         string                  `json:"detail,omitempty"`
-	Status         string                  `json:"status"`
+	ArtifactDir    string                        `json:"artifact_dir,omitempty"`
+	Artifacts      map[string]replayartifact.Ref `json:"artifacts,omitempty"`
+	Tape           string                        `json:"tape_hex"`
+	Target         string                        `json:"target"`
+	Lease          string                        `json:"lease"`
+	Assembler      string                        `json:"tileiras,omitempty"`
+	Compiler       string                        `json:"nvcc,omitempty"`
+	Bytecode       string                        `json:"bytecode_version,omitempty"`
+	BytecodeHash   string                        `json:"bytecode_sha256,omitempty"`
+	CubinHash      string                        `json:"cubin_sha256,omitempty"`
+	PatchHash      string                        `json:"patch_cubin_sha256,omitempty"`
+	Device         string                        `json:"device,omitempty"`
+	Driver         int                           `json:"driver_version,omitempty"`
+	Grid           [3]int                        `json:"grid"`
+	Block          [3]int                        `json:"block"`
+	Expected       map[string][]uint32           `json:"expected,omitempty"`
+	Observed       map[string][]uint32           `json:"observed,omitempty"`
+	ModulesPatched int                           `json:"modules_patched"`
+	PatchErrors    int                           `json:"patch_errors"`
+	ArmedRanges    uint32                        `json:"armed_ranges"`
+	Accesses       uint64                        `json:"accesses"`
+	Violations     uint64                        `json:"violations"`
+	Control        *generatedNativeControl       `json:"positive_control,omitempty"`
+	Detail         string                        `json:"detail,omitempty"`
+	Status         string                        `json:"status"`
 }
 
 // TestGeneratedNativeDifferential assembles the exact Tile IR bytecode scored by
@@ -116,6 +118,9 @@ func TestGeneratedNativeDifferential(t *testing.T) {
 			if timedOut {
 				r.Status = "timeout"
 			}
+			if info, statErr := os.Lstat(filepath.Join(dest, run.name+".artifacts")); statErr == nil && info.IsDir() {
+				r.ArtifactDir = run.name + ".artifacts"
+			}
 			if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
 				if writeErr := writeGeneratedReceipt(path, r); writeErr != nil {
 					t.Fatal(writeErr)
@@ -134,6 +139,18 @@ func TestGeneratedNativeDifferential(t *testing.T) {
 		if r.Status != "passed" || r.Tape != hexTape || r.Target != target || r.Lease != lease.String() || r.ArmedRanges == 0 ||
 			r.Accesses == 0 || r.Violations != 0 || (r.Control != nil) != run.positive {
 			t.Fatalf("%s tape %s: unexpected receipt %s", run.name, hexTape, body)
+		}
+		if r.ArtifactDir != run.name+".artifacts" || len(r.Artifacts) != 3 {
+			t.Fatalf("%s: incomplete artifact receipt", run.name)
+		}
+		for role, hash := range map[string]string{"tileir": r.BytecodeHash, "cubin": r.CubinHash, "sanpatch_cubin": r.PatchHash} {
+			ref := r.Artifacts[role]
+			if ref.SHA256 != hash {
+				t.Fatalf("%s: %s receipt digest mismatch", run.name, role)
+			}
+			if _, err := replayartifact.Read(filepath.Join(dest, r.ArtifactDir), ref); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if r.Control != nil && (r.Control.Accesses == 0 || r.Control.ArmedRanges == 0 || r.Control.ArmedRanges+1 != r.ArmedRanges ||
 			r.Control.Violations == 0 || !r.Control.Unchanged ||
@@ -161,7 +178,7 @@ func TestGeneratedNativeChild(t *testing.T) {
 		r.Detail = "positive control requires the fixed tape"
 		t.Fatal(r.Detail)
 	}
-	if err := runGeneratedNative(testdeadline.Context(t), t.TempDir(), &r, positive); err != nil {
+	if err := runGeneratedNative(testdeadline.Context(t), t.TempDir(), path, &r, positive); err != nil {
 		r.Detail = err.Error()
 		t.Fatal(err)
 	}
@@ -176,7 +193,7 @@ func writeGeneratedReceipt(path string, r generatedNativeReceipt) error {
 	return os.WriteFile(path, append(b, '\n'), 0600)
 }
 
-func runGeneratedNative(ctx context.Context, dir string, r *generatedNativeReceipt, positive bool) error {
+func runGeneratedNative(ctx context.Context, dir, path string, r *generatedNativeReceipt, positive bool) error {
 	if r.Target != "sm_103" && r.Target != "sm_121" || len(r.Tape) > 8192 {
 		return fmt.Errorf("invalid native target or tape length")
 	}
@@ -203,21 +220,43 @@ func runGeneratedNative(ctx context.Context, dir string, r *generatedNativeRecei
 		return err
 	}
 	r.Grid, r.Expected = replay.program.Grid, replay.want
-	r.BytecodeHash = fmt.Sprintf("%x", sha256.Sum256(replay.bytecode))
-	res, err := tileir.Assemble(ctx, replay.bytecode, tileir.WithGPUName(r.Target))
+	r.ArtifactDir = strings.TrimSuffix(filepath.Base(path), ".json") + ".artifacts"
+	artifactPath := filepath.Join(filepath.Dir(path), r.ArtifactDir)
+	if err := os.Mkdir(artifactPath, 0700); err != nil {
+		return err
+	}
+	r.Artifacts = make(map[string]replayartifact.Ref)
+	retain := func(role, name string, data []byte) ([]byte, string, error) {
+		ref, err := replayartifact.Write(artifactPath, name, data)
+		if err != nil {
+			return nil, "", err
+		}
+		r.Artifacts[role] = ref
+		retained, err := replayartifact.Read(artifactPath, ref)
+		return retained, ref.SHA256, err
+	}
+	var bytecode, image []byte
+	bytecode, r.BytecodeHash, err = retain("tileir", "case.tilebc", replay.bytecode)
 	if err != nil {
 		return err
 	}
-	r.CubinHash = fmt.Sprintf("%x", sha256.Sum256(res.CUBIN))
+	res, err := tileir.Assemble(ctx, bytecode, tileir.WithGPUName(r.Target))
+	if err != nil {
+		return err
+	}
+	image, r.CubinHash, err = retain("cubin", "case.cubin", res.CUBIN)
+	if err != nil {
+		return err
+	}
 	fn := replay.program.Module.Functions[0].Name
-	info, err := kernel.ParseCUBIN(res.CUBIN)
+	info, err := kernel.ParseCUBIN(image)
 	if err != nil {
 		return err
 	}
 	if info.Arch != r.Target || !slices.Contains(info.Symbols, fn) {
 		return fmt.Errorf("cubin target %q or entry %q differs from replay", info.Arch, fn)
 	}
-	f, err := cudaelf.OpenCubin(bytes.NewReader(res.CUBIN))
+	f, err := cudaelf.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		return err
 	}
@@ -257,7 +296,10 @@ func runGeneratedNative(ctx context.Context, dir string, r *generatedNativeRecei
 	if err != nil {
 		return err
 	}
-	r.PatchHash = fmt.Sprintf("%x", sha256.Sum256(patch))
+	patch, r.PatchHash, err = retain("sanpatch_cubin", "sanpatch.cubin", patch)
+	if err != nil {
+		return err
+	}
 	// Subscribe before any CUDA call so the oracle observes module loading.
 	oracle, err := sanpatch.Install(sanpatch.Config{PatchCubin: patch})
 	if err != nil {
@@ -288,7 +330,7 @@ func runGeneratedNative(ctx context.Context, dir string, r *generatedNativeRecei
 		return fmt.Errorf("ordinal zero has capability %s, want %s", got, r.Target)
 	}
 	return dev.WithContext(func() error {
-		return launchGenerated(oracle, res.CUBIN, fn, cfg, replay, r, positive)
+		return launchGenerated(oracle, image, fn, cfg, replay, r, positive)
 	})
 }
 

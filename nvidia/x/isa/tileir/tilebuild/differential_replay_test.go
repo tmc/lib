@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/replayartifact"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
@@ -190,5 +193,43 @@ func TestGeneratedNativeArmedRanges(t *testing.T) {
 				t.Fatalf("allowlist validation = %v, want accepted %t", err, tt.ok)
 			}
 		})
+	}
+}
+
+func TestGeneratedNativeRetainedReplay(t *testing.T) {
+	tape := nativeGeneratedTapes[1]
+	version := tileir.DefaultBytecodeVersion
+	replay, err := replayGenerated(tape, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ref, err := replayartifact.Write(dir, "case.tilebc", replay.bytecode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := replayartifact.Read(dir, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, replay.bytecode) {
+		t.Fatal("retained Tile IR differs from tape replay")
+	}
+	module, err := tileir.DecodeBytecodeBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := generatedOutputs(replay.program, module.ToModule(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := compareGeneratedOutputs(replay.program, replay.want, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ref.File), append(data, 0), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replayartifact.Read(dir, ref); err == nil {
+		t.Fatal("tampered Tile IR accepted")
 	}
 }
