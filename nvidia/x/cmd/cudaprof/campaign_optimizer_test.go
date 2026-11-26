@@ -174,6 +174,21 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		}
 	}
 
+	originalCapture := campaign.Blocks[0].Runs[3].CaptureSHA256
+	originalCampaignSHA := reports.CampaignSHA256
+	campaign.Blocks[0].Runs[3].CaptureSHA256 = reports.Trials[0].CaptureSHA256
+	reports.Trials[1].CaptureSHA256 = reports.Trials[0].CaptureSHA256
+	modified := marshal(campaign)
+	write(filepath.Join("runs", "campaign.json"), modified)
+	reports.CampaignSHA256 = campaignDigest(modified)
+	write("reports.json", marshal(reports))
+	if data, err := export(); len(data) != 0 || err == nil || !strings.Contains(err.Error(), "repeats a retained capture") {
+		t.Fatalf("reused capture exported %d bytes, error %v", len(data), err)
+	}
+	write(filepath.Join("runs", "campaign.json"), out.Bytes())
+	reports.CampaignSHA256 = originalCampaignSHA
+	reports.Trials[1].CaptureSHA256 = originalCapture
+
 	reports.Trials[0], reports.Trials[1] = reports.Trials[1], reports.Trials[0]
 	write("reports.json", marshal(reports))
 	if data, err := export(); len(data) != 0 || err == nil || !strings.Contains(err.Error(), "bound capture") {

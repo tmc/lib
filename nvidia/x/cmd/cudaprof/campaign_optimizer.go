@@ -393,7 +393,8 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 		return errors.New("campaign evidence: need hardware identity and one report per profiled trial")
 	}
 	result := benchfmt.Run{Version: 1}
-	used := make(map[string]bool)
+	usedReports := make(map[string]bool)
+	usedCaptures := make(map[string]bool)
 	var hardware optimizerHardware
 	for i, block := range campaign.Blocks {
 		if block.Number != i+1 || len(block.Runs) != 8 || len(block.Excluded) != 0 || len(block.ShapeUnevaluable) != 0 || block.DeviceWindowEffectPct == nil {
@@ -424,6 +425,10 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 			if run.WindowNanos <= 0 || run.CaptureSHA256 == "" || run.CaptureSHA256 != trial.CaptureSHA256 {
 				return fmt.Errorf("campaign evidence: block %d run %d lacks a bound capture and device window", i+1, j+1)
 			}
+			if usedCaptures[trial.CaptureSHA256] {
+				return fmt.Errorf("campaign evidence: block %d run %d repeats a retained capture", i+1, j+1)
+			}
+			usedCaptures[trial.CaptureSHA256] = true
 			if err := checkCampaignFile(run.Capture, trial.CaptureSHA256); err != nil {
 				return err
 			}
@@ -461,10 +466,10 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 				return err
 			}
 			digest := campaignDigest(data)
-			if digest != trial.ReportSHA256 || used[digest] {
+			if digest != trial.ReportSHA256 || usedReports[digest] {
 				return fmt.Errorf("campaign evidence: report %s has a changed or repeated digest", path)
 			}
-			used[digest] = true
+			usedReports[digest] = true
 			if err := json.Unmarshal(data, &report); err != nil {
 				return fmt.Errorf("%s: %w", path, err)
 			}
