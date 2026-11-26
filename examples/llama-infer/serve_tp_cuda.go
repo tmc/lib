@@ -694,11 +694,17 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 			ht.h2d = time.Since(t0)
 			t0 = time.Now()
 		}
-		for _, sr := range tp.ranks {
+		for rank, sr := range tp.ranks {
 			if err := sr.dev.WithContext(func() error {
 				tokens := sr.io.Slice(ioTokens*R, (ioTokens+1)*R)
 				k := cuda.OwnedKernel(sr.k.Embed).On(sr.stream)
-				return k.Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(sr.embed, tokens, sr.x, int32(h))
+				launch := func() error {
+					return k.Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(sr.embed, tokens, sr.x, int32(h))
+				}
+				if rank == 0 {
+					return tp.gpuvis.profileLaunch(launch)
+				}
+				return launch()
 			}); err != nil {
 				return err
 			}

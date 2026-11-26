@@ -3,13 +3,18 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"time"
 
+	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
@@ -21,17 +26,18 @@ type serveTPGPUVisRuntime struct {
 	recorders [2]*serveTPGPUVisRecorder
 	active    [2]bool
 	deadline  time.Time
+	profile   *serveTPGPUVisSource
 }
 
-func (b *serveBackend) mountTPGPUVis(token string, window time.Duration) (http.Handler, error) {
+func (b *serveBackend) mountTPGPUVis(token string, window time.Duration, profileDir string) (http.Handler, error) {
 	tp := b.step.tp
 	if tp == nil {
 		return nil, errors.New("TP GPUVis requires CUDA tensor_parallel=2 serving")
 	}
-	return tp.mountGPUVis(token, window)
+	return tp.mountGPUVis(token, window, profileDir)
 }
 
-func (tp *serveTPStep) mountGPUVis(token string, window time.Duration) (_ http.Handler, err error) {
+func (tp *serveTPStep) mountGPUVis(token string, window time.Duration, profileDir string) (_ http.Handler, err error) {
 	start, err := iket.MonotonicNanos()
 	if err != nil {
 		return nil, err
@@ -92,6 +98,21 @@ func (tp *serveTPStep) mountGPUVis(token string, window time.Duration) (_ http.H
 			return nil, err
 		}
 		ranks[i].Read = r.recorders[i].read
+	}
+	if profileDir != "" {
+		if ranks[0].Ordinal == ranks[1].Ordinal {
+			return nil, errors.New("TP GPUVis eager profiling requires distinct rank devices")
+		}
+		key := sha256.Sum256([]byte(ranks[0].CaptureID))
+		r.profile, err = newServeTPGPUVisSource(profileDir, os.Getenv("CUDAPROF_SESSION"), uint64(os.Getpid()), binary.BigEndian.Uint64(key[:8]), ranks[0])
+		if err != nil {
+			return nil, err
+		}
+		baseRead := ranks[0].Read
+		ranks[0].Read = func(ctx context.Context) (serveTPGPUVisEvidence, error) {
+			return r.profile.observe(ctx, baseRead)
+		}
+		ranks[0].ReadProfiles = r.profile.profiles
 	}
 	h, err := newServeTPGPUVis(token, tp.group, ranks, 8192)
 	if err != nil {
@@ -174,4 +195,21 @@ func (r *serveTPGPUVisRuntime) close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (r *serveTPGPUVisRuntime) profileLaunch(launch func() error) error {
+	if r == nil || r.profile == nil || !r.active[0] {
+		return launch()
+	}
+	id := r.profile.external
+	if err := cupti.ActivityPushExternalCorrelationId(tpProfileExternalKind, id); err != nil {
+		r.profile.fail(err)
+		return launch()
+	}
+	err := launch()
+	got, markErr := cupti.ActivityPopExternalCorrelationId(tpProfileExternalKind)
+	if markErr != nil || got != id {
+		r.profile.fail(errors.Join(errors.New("TP GPUVis launch marker was not released"), markErr))
+	}
+	return err
 }

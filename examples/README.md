@@ -48,3 +48,14 @@ observed by the rank group. The route retains the capture after the window
 ends. The ring keeps the newest 1,024 complete step pairs per rank and
 reports overwritten records. The NCCL observer retains up to 8,192 host
 launch intervals per rank and reports later in-window submissions as dropped.
+
+For a rank-0 eager embedding profile on separate rank devices, optionally
+pass `-tp-gpuvis-profile-dir` pointing at the injection worker directory.
+The serving process uses its `CUDAPROF_SESSION` and adds an external CUPTI
+correlation marker to those launches. The reader uses the worker's
+`capture.journal` and `modules/` image store. An acquisition owner must
+atomically publish `acquisition.json` with the same capture scope, launch
+correlation and module record sequence, the loaded image's source/PTX/SASS,
+and a sealed, loss-free serialized CUPTI PC batch and reason inventory.
+The stock injection agent writes aggregate PC rows, so this feature requires
+a separate serialized acquisition producer for those per-launch records.

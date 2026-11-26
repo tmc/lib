@@ -1,0 +1,318 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+)
+
+const (
+	tpProfileExternalKind = cupti.ExternalCorrelationKindCustom2
+	tpProfileFileLimit    = 64 << 20
+)
+
+// serveTPGPUVisAcquisition is one retained native serialized PC acquisition.
+// It is published atomically by its owner after closing and draining CUPTI.
+// The stock agent's aggregate PC wire records cannot produce this input.
+type serveTPGPUVisAcquisition struct {
+	Identity          cudaprof.InjectIdentity
+	CaptureID, Device string
+	Rank, Ordinal     int
+	StartNS, EndNS    int64
+	Correlation       uint32
+	ModuleSequence    uint64
+	Source, PTX, SASS []byte
+	Inventory         cuptix.ReasonInventory
+	Batch             cuptix.Batch
+	Phase             cuptix.PhaseManifest
+}
+
+type serveTPGPUVisSource struct {
+	dir      string
+	rank     serveTPGPUVisRank
+	session  [16]byte
+	pid      uint64
+	external uint64
+	identify func([]byte, int) (cuptix.CubinIdentity, error)
+
+	mu      sync.Mutex
+	launch  *serveTPGPUVisObservedLaunch
+	profile *serveTPGPUVisProfile
+	failure error
+}
+
+func newServeTPGPUVisSource(dir, session string, pid, external uint64, rank serveTPGPUVisRank) (*serveTPGPUVisSource, error) {
+	s := &serveTPGPUVisSource{
+		dir: dir, rank: rank, pid: pid, external: external, identify: cuptix.IdentifyCubin,
+	}
+	b, err := hex.DecodeString(session)
+	if err != nil || len(b) != len(s.session) || pid == 0 || external == 0 || rank.Rank != 0 {
+		return nil, errors.New("TP GPUVis source requires a session, process and rank-0 launch marker")
+	}
+	copy(s.session[:], b)
+	if s.session == [16]byte{} {
+		return nil, errors.New("TP GPUVis source requires a nonzero session")
+	}
+	return s, nil
+}
+
+func (s *serveTPGPUVisSource) observe(ctx context.Context, read func(context.Context) (serveTPGPUVisEvidence, error)) (serveTPGPUVisEvidence, error) {
+	e, err := read(ctx)
+	if err != nil {
+		return e, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failure != nil {
+		return e, s.failure
+	}
+	if s.launch == nil {
+		if err := s.load(ctx); err != nil {
+			return e, err
+		}
+	}
+	if s.launch != nil {
+		e.Launches = []serveTPGPUVisObservedLaunch{*s.launch}
+	}
+	return e, nil
+}
+
+func (s *serveTPGPUVisSource) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failure == nil {
+		s.failure = err
+	}
+}
+
+func (s *serveTPGPUVisSource) profiles(context.Context) ([]serveTPGPUVisProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.profile == nil {
+		return nil, nil
+	}
+	return []serveTPGPUVisProfile{*s.profile}, nil
+}
+
+func (s *serveTPGPUVisSource) load(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b, err := readTPProfileFile(filepath.Join(s.dir, "acquisition.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var in serveTPGPUVisAcquisition
+	if err := json.Unmarshal(b, &in); err != nil {
+		return fmt.Errorf("decode TP GPUVis acquisition: %w", err)
+	}
+	if in.Identity.Session != s.session || in.Identity.Process != s.pid || in.Identity.Generation == 0 ||
+		in.CaptureID != s.rank.CaptureID || in.Device != s.rank.Device || in.Rank != s.rank.Rank || in.Ordinal != s.rank.Ordinal ||
+		in.StartNS != s.rank.StartNS || in.EndNS != s.rank.EndNS || in.Correlation == 0 || in.ModuleSequence == 0 {
+		return errors.New("incompatible TP GPUVis acquisition scope")
+	}
+	journal, err := cudaprof.ReadJournal(filepath.Join(s.dir, "capture.journal"), cudaprof.InjectLimits{
+		MaxRecords: 4096, MaxPayload: 16 << 10,
+	})
+	if err != nil {
+		return err
+	}
+	if !journal.Complete || journal.Truncated || journal.Stats.Gaps != 0 || journal.Stats.Dropped != 0 {
+		return errors.New("incomplete or lossy TP GPUVis journal")
+	}
+	launch, module, err := s.launchInJournal(journal.Records, in)
+	if err != nil {
+		return err
+	}
+	if module.File == "" || !filepath.IsLocal(module.File) || filepath.Base(module.File) != module.File {
+		return errors.New("invalid TP GPUVis module filename")
+	}
+	cubin, err := readTPProfileFile(filepath.Join(s.dir, "modules", module.File))
+	if err != nil {
+		return err
+	}
+	if len(cubin) != module.Size || fmt.Sprintf("%x", sha256.Sum256(cubin)) != module.SHA256 {
+		return errors.New("TP GPUVis retained module image mismatch")
+	}
+	p, err := s.buildProfile(in, launch.Identity, cubin)
+	if err != nil {
+		return err
+	}
+	s.launch, s.profile = &launch, &p
+	return nil
+}
+
+type serveTPGPUVisJournalModule struct {
+	ID     uint32 `json:"module_id"`
+	File   string `json:"module_file"`
+	Size   int    `json:"module_size"`
+	SHA256 string `json:"module_sha256"`
+	Stored bool   `json:"module_stored"`
+}
+
+func (s *serveTPGPUVisSource) launchInJournal(records []cudaprof.InjectRecord, in serveTPGPUVisAcquisition) (serveTPGPUVisObservedLaunch, serveTPGPUVisJournalModule, error) {
+	var launch serveTPGPUVisObservedLaunch
+	var module serveTPGPUVisJournalModule
+	var capability, link bool
+	var moduleCounts = make(map[uint32]int)
+	var moduleStamp uint64
+	for _, r := range records {
+		if r.Identity != in.Identity || r.Kind == cudaprof.KindFailure {
+			return launch, module, errors.New("foreign or failed TP GPUVis journal generation")
+		}
+		switch r.Kind {
+		case cudaprof.KindCapability:
+			var c struct {
+				Unified bool   `json:"clocks_unified"`
+				Clock   string `json:"cupti_clock"`
+			}
+			if err := json.Unmarshal(r.Payload, &c); err != nil || capability || !c.Unified || c.Clock != "monotonic" {
+				return launch, module, errors.New("TP GPUVis journal lacks unified CLOCK_MONOTONIC")
+			}
+			capability = true
+		case cudaprof.KindExternal:
+			var x struct {
+				Kind        uint32 `json:"external_kind"`
+				ID          uint64 `json:"external_id"`
+				Correlation uint32 `json:"correlation"`
+			}
+			if err := json.Unmarshal(r.Payload, &x); err != nil {
+				return launch, module, err
+			}
+			if x.Correlation == in.Correlation && x.Kind == uint32(tpProfileExternalKind) {
+				if link || x.ID != s.external {
+					return launch, module, errors.New("ambiguous or foreign TP GPUVis launch marker")
+				}
+				link = true
+			}
+		case cudaprof.KindActivity:
+			var a cudaprof.ActivityRecord
+			if err := json.Unmarshal(r.Payload, &a); err != nil {
+				return launch, module, err
+			}
+			if a.Subtype != "kernel" || a.Correlation != in.Correlation {
+				continue
+			}
+			if launch.Activity.Correlation != 0 || !a.Valid || int64(a.Device) != int64(in.Ordinal) || a.Context == 0 ||
+				a.GraphID != 0 || a.GraphNodeID != 0 || a.ModuleID == 0 || a.Name == "" ||
+				a.Start != r.Timestamp || a.Start < uint64(in.StartNS) || a.End > uint64(in.EndNS) || a.End <= a.Start ||
+				(a.Process != 0 && a.Process != s.pid) {
+				return launch, module, errors.New("ambiguous or invalid eager TP GPUVis launch")
+			}
+			a.Process = s.pid
+			launch.Activity = a
+		case cudaprof.KindModule:
+			var m serveTPGPUVisJournalModule
+			if err := json.Unmarshal(r.Payload, &m); err != nil {
+				return launch, module, err
+			}
+			moduleCounts[m.ID]++
+			if r.Sequence == in.ModuleSequence {
+				module, moduleStamp = m, r.Timestamp
+			}
+		}
+	}
+	a := launch.Activity
+	if !capability || !link || a.Correlation == 0 || !module.Stored ||
+		module.ID != a.ModuleID || moduleCounts[module.ID] != 1 || moduleStamp == 0 || moduleStamp > a.Start {
+		return launch, module, errors.New("TP GPUVis launch lacks an exact clock, marker or loaded module")
+	}
+	a.ModuleSHA256 = module.SHA256
+	launch.Activity = a
+	launch.Identity = serveTPGPUVisLaunch{
+		CaptureID: in.CaptureID, Device: in.Device, Rank: in.Rank, Ordinal: in.Ordinal,
+		CaptureStartNS: in.StartNS, CaptureEndNS: in.EndNS, LaunchStartNS: int64(a.Start), LaunchEndNS: int64(a.End), Clock: "host_monotonic_ns",
+		Process: a.Process, Context: a.Context, Stream: a.Stream, Correlation: a.Correlation, NativeStart: a.Start, NativeEnd: a.End,
+		Module: fmt.Sprintf("module-%d", module.ID), DriverModule: module.ID, Generation: in.ModuleSequence,
+		CubinSHA256: module.SHA256, Entry: a.Name,
+	}
+	return launch, module, nil
+}
+
+func (s *serveTPGPUVisSource) buildProfile(in serveTPGPUVisAcquisition, launch serveTPGPUVisLaunch, cubin []byte) (serveTPGPUVisProfile, error) {
+	b := in.Batch
+	if !b.Valid || b.CollectionMode != cupti.PcSamplingCollectionModeKernelSerialized || b.CUPTIVersion == 0 ||
+		b.CUPTIVersion != in.Inventory.CUPTIVersion || b.RangeID == 0 || len(b.PCs) == 0 || b.TotalSamples == 0 ||
+		b.RemainingPCs != 0 || b.DroppedSamples != 0 || b.HardwareBufferFull != 0 {
+		return serveTPGPUVisProfile{}, errors.New("TP GPUVis requires a complete serialized native PC batch")
+	}
+	phase := in.Phase
+	raw, err := b.AppendBinary(nil)
+	if err != nil || !phase.Complete || !phase.FinalDrain || !phase.PeriodVerified || phase.Batches != 1 ||
+		phase.Cleanup != cuptix.CleanupReleased || phase.Coverage != cuptix.CoverageMeasured ||
+		phase.SessionFailed || phase.DrainLimited || phase.HardwareFull || phase.RemainingPCs != 0 ||
+		phase.LostSamples != 0 || phase.TotalSamples != b.TotalSamples || phase.NonUserSamples != b.NonUserSamples ||
+		phase.Named == 0 || phase.Unattributed != 0 || phase.Unreported != 0 ||
+		phase.NonUserSamples > phase.TotalSamples || phase.EligibleSamples != phase.TotalSamples-phase.NonUserSamples ||
+		phase.Named != phase.EligibleSamples ||
+		phase.RawSHA256 != sha256.Sum256(raw) {
+		return serveTPGPUVisProfile{}, errors.New("TP GPUVis native profile lacks a sealed loss-free phase")
+	}
+	cu, err := s.identify(cubin, tpProfileFileLimit)
+	if err != nil {
+		return serveTPGPUVisProfile{}, err
+	}
+	if cu.CRC == 0 || cu.CUPTIVersion != b.CUPTIVersion || fmt.Sprintf("%x", cu.SHA256) != launch.CubinSHA256 {
+		return serveTPGPUVisProfile{}, errors.New("TP GPUVis native CUBIN identity mismatch")
+	}
+	var pcs []limiter.PCSample
+	for _, pc := range b.PCs {
+		if pc.CRC != cu.CRC || pc.CorrelationID != launch.Correlation || pc.Name != launch.Entry ||
+			pc.FunctionIndex != b.PCs[0].FunctionIndex {
+			return serveTPGPUVisProfile{}, errors.New("TP GPUVis PC row belongs to another launch or CUBIN")
+		}
+		counts := make(map[string]uint64, len(pc.Reasons))
+		for _, reason := range pc.Reasons {
+			name := in.Inventory.Lookup(reason.Index)
+			if name == "" {
+				return serveTPGPUVisProfile{}, errors.New("TP GPUVis PC row lacks a native reason")
+			}
+			counts[name] += uint64(reason.Samples)
+		}
+		pcs = append(pcs, limiter.PCSample{Function: launch.Entry, Offset: pc.Offset, Stalls: counts})
+	}
+	dis, err := sass.ParseString(string(in.SASS))
+	if err != nil {
+		return serveTPGPUVisProfile{}, err
+	}
+	m, err := stallmap.Build(launch.Entry, pcs, dis.Function(launch.Entry), cubin)
+	if err != nil || m.TotalSamples != phase.Named || m.UnknownSamples != 0 {
+		return serveTPGPUVisProfile{}, errors.New("TP GPUVis PC rows did not resolve against the retained disassembly")
+	}
+	f := cudaprof.CodeFiles{Source: "kernel.cu", PTX: "kernel.ptx", SASS: "kernel.sass", CUBIN: "kernel.cubin"}
+	code := &cudaprof.Capture{
+		Files:   map[string][]byte{f.Source: in.Source, f.PTX: in.PTX, f.SASS: in.SASS, f.CUBIN: cubin},
+		Modules: []cudaprof.Module{{ID: launch.Module, DriverID: launch.DriverModule, ImageSHA256: launch.CubinSHA256, Generation: launch.Generation, Code: f}},
+	}
+	return serveTPGPUVisProfile{Launch: launch, Code: code, StallMap: m}, nil
+}
+
+func readTPProfileFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, tpProfileFileLimit+1))
+	if len(b) > tpProfileFileLimit {
+		return nil, errors.New("TP GPUVis evidence file exceeds limit")
+	}
+	return b, err
+}

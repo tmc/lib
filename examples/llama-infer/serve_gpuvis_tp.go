@@ -186,7 +186,7 @@ func (rank serveTPGPUVisRank) snapshot(ctx context.Context) (*nnserve.GPUVisSnap
 		}
 	}
 	var kernels []nnserve.GPUVisKernel
-	if rank.ReadProfiles != nil {
+	if rank.ReadProfiles != nil && len(e.Launches) > 0 {
 		profiles, err := rank.ReadProfiles(ctx)
 		if err != nil {
 			return nil, err
