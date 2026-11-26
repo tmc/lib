@@ -170,10 +170,20 @@ func checkRow(k RowKernel) error {
 			return unsupported(k.Name, "RowTensor.Kind", "output %s has kind %d; only RowData lowers", o.Name, o.Kind)
 		}
 	}
+	vectors := make(map[string]bool, len(k.Inputs)+len(k.Values))
+	for _, in := range k.Inputs {
+		vectors[in.Name] = in.Kind == RowData || in.Kind == ColVector
+	}
 	for _, v := range k.Values {
+		for _, arg := range v.Args {
+			if name, pair := strings.CutPrefix(arg, "~"); pair && (k.D%2 != 0 || !vectors[name]) {
+				return unsupported(k.Name, "RowValue.Args", "tileValue %s pair %q needs a preceding vector and even width", v.Name, arg)
+			}
+		}
 		if v.Reduce != "" && v.Reduce != "sum" && v.Reduce != "max" {
 			return unsupported(k.Name, "RowValue.Reduce", "%q", v.Reduce)
 		}
+		vectors[v.Name] = v.Reduce == ""
 	}
 	return nil
 }

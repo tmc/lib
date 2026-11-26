@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
@@ -75,6 +76,7 @@ type rowLowering struct {
 type rowTile struct {
 	start   int64
 	rowCols string            // tile<Wxi64>: row*D + column
+	cols    string            // tile<Wxi64>: column within the row
 	valid   string            // tile<Wxi1>: column < D
 	env     map[string]string // input or tileValue name -> tile<Wxf32>
 }
@@ -172,6 +174,7 @@ func (lw *rowLowering) lower() error {
 	b.Emit([]string{lanes}, "iota", nil, "", i64w)
 	t.valid = b.Name("valid")
 	b.Emit([]string{t.valid}, "cmpi", []string{lanes, b.ConstI64("d", int64(k.D), wide)}, "{comparison_predicate = less_than, signedness = unsigned}", tileir.NewTile(wide, tileir.Int1))
+	t.cols = lanes
 	t.rowCols = b.BinaryI("addi", b.Broadcast(rowBase, i64w), lanes, i64w)
 	for _, in := range k.Inputs {
 		pname := "%" + in.BufferName()
@@ -247,7 +250,11 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 	valByName := make(map[string]RowValue, len(k.Values))
 	for _, v := range k.Values {
 		for _, a := range v.Args {
-			if !known[a] {
+			if a == "col" || a == "sgn" {
+				continue
+			}
+			name := strings.TrimPrefix(a, "~")
+			if !known[name] {
 				return unsupported(k.Name, "RowValue.Args", "tileValue %s argument %q is not an input or earlier tileValue", v.Name, a)
 			}
 		}
@@ -307,7 +314,7 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 			}
 			if v, ok := valByName[name]; ok {
 				for _, a := range v.Args {
-					visit(a)
+					visit(strings.TrimPrefix(a, "~"))
 				}
 			}
 		}
@@ -325,7 +332,7 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 		valid := b.Name("valid")
 		b.Emit([]string{valid}, "cmpi", []string{lanes, dWide}, "{comparison_predicate = less_than, signedness = unsigned}", i1w)
 		rowCols := b.BinaryI("addi", rowBaseWide, lanes, i64w)
-		t := &rowTile{rowCols: rowCols, valid: valid, env: make(map[string]string)}
+		t := &rowTile{rowCols: rowCols, cols: lanes, valid: valid, env: make(map[string]string)}
 		for _, in := range k.Inputs {
 			if !need[in.Name] {
 				continue
@@ -449,11 +456,30 @@ func (lw *rowLowering) masked(t *rowTile, idx string, off int) string {
 
 // tileValue emits v's body on tile t.
 func (lw *rowLowering) tileValue(t *rowTile, v RowValue) (string, error) {
+	b := &lw.b
+	wide := []int64{lw.w}
+	f32 := tileir.NewTile(wide, tileir.Float32)
+	i64 := tileir.NewTile(wide, tileir.Int64)
 	args := make([]string, len(v.Args))
 	for i, a := range v.Args {
-		ssa, ok := t.env[a]
+		switch a {
+		case "col":
+			args[i] = b.IToF(t.cols, false, f32)
+			continue
+		case "sgn":
+			zero, one := b.ConstI64("zero", 0, wide), b.ConstI64("one", 1, wide)
+			parity := b.BitI("andi", t.cols, one, i64)
+			even := b.CmpI("equal", parity, zero, false, wide)
+			args[i] = b.Select(even, b.ConstF32("minus", -1, wide), b.ConstF32("plus", 1, wide), f32)
+			continue
+		}
+		name, pair := strings.CutPrefix(a, "~")
+		ssa, ok := t.env[name]
 		if !ok {
 			return "", unsupported(lw.k.Name, "RowValue.Args", "tileValue %s argument %q is not an input or earlier tileValue", v.Name, a)
+		}
+		if pair {
+			ssa = lw.pair(ssa, f32)
 		}
 		args[i] = ssa
 	}
@@ -462,6 +488,20 @@ func (lw *rowLowering) tileValue(t *rowTile, v RowValue) (string, error) {
 		return "", fmt.Errorf("tileValue %s: %w", v.Name, err)
 	}
 	return val, nil
+}
+
+// pair swaps columns (0,1), (2,3), and so on within the current tile.
+// Tile strides and paired-row widths are even, so a pair cannot cross
+// a tile boundary or include a masked lane.
+func (lw *rowLowering) pair(x string, dst *tileir.TileType) string {
+	b := &lw.b
+	matrix := tileir.NewTile([]int64{lw.w / 2, 2}, tileir.Float32)
+	column := tileir.NewTile([]int64{lw.w / 2, 1}, tileir.Float32)
+	t := b.Reshape(x, matrix)
+	zero, one := b.ConstI32("zero", 0, nil), b.ConstI32("one", 1, nil)
+	even := b.Extract(t, []string{zero, zero}, column)
+	odd := b.Extract(t, []string{zero, one}, column)
+	return b.Reshape(b.Cat(odd, even, 1, matrix), dst)
 }
 
 // reduce folds v over columns 0 through D-1 and returns a tile<f32>: one
