@@ -1524,6 +1524,7 @@ var loadCalls = map[string]callCount{
 	"afmoe_core_gpu.go":               {2, 2},
 	"afmoe_moe_kernels.go":            {2, 2},
 	"afmoe_fp8_gpu.go":                {2, 2},
+	"afmoe_prefill_lt.go":             {2, 2},
 	"afmoe_mma.go":                    {2, 2},
 	"afmoe_decode_gpu.go":             {2, 2},
 	"afmoe_route_native_test.go":      {2, 2},

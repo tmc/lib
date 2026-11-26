@@ -164,7 +164,7 @@ func (d *afmoeDecoder) prefillTile(tokens []int32, start int, sample bool) (int3
 			}
 			// K and V are projected straight into these positions' cache rows.
 			keys, values := l.keys.Slice(start*kv, (start+m)*kv), l.values.Slice(start*kv, (start+m)*kv)
-			if err := d.linear4Tokens([4]deviceWeight{l.q, l.k, l.v, l.gate}, normed, [4]cuda.Slice[float32]{query, keys, values, gate}, [4]int{q, kv, kv, q}, h, m, emit); err != nil {
+			if err := d.linear4Prefill([4]deviceWeight{l.q, l.k, l.v, l.gate}, normed, [4]cuda.Slice[float32]{query, keys, values, gate}, [4]int{q, kv, kv, q}, h, m, emit); err != nil {
 				return err
 			}
 			window := 0
@@ -180,7 +180,7 @@ func (d *afmoeDecoder) prefillTile(tokens []int32, start int, sample bool) (int3
 				return err
 			}
 			projected := buf("projected", h)
-			if err := d.linearTokens(l.o, attention, projected, h, q, m, emit); err != nil {
+			if err := d.linearPrefill(l.o, attention, projected, h, q, m, emit); err != nil {
 				return err
 			}
 			if err := addNorm(projected, l.postAttn, l.preMLP); err != nil {

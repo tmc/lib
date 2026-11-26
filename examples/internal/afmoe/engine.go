@@ -146,6 +146,13 @@ func OpenWithOptions(dir string, deviceID int, opt Options) (res *Engine, err er
 	}
 	e.decoder.moe.prefillMMA = mma == "1"
 	e.decoder.exactPrefill = exact == "1" || mma == "0"
+	if e.weights.fp8 && batch == 1 && !e.decoder.exactPrefill {
+		width := max(cfg.HiddenSize, cfg.NumAttentionHeads*cfg.HeadDim())
+		e.decoder.lt, err = newAfmoePrefillLT(e.device, e.decoder.tile*width)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if batch > 1 {
 		blocks := (context + pagedBlockSize - 1) / pagedBlockSize
 		buckets := make([]int, batch)

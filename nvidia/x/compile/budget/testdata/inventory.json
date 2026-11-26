@@ -1620,6 +1620,60 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "llama-infer/afmoe-prefill-lt",
+		"entry": "AFMoEPrefillPackBF16",
+		"arch": "sm_90a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill_lt.go packInput",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-prefill-lt",
+		"entry": "AFMoEPrefillPackBF16",
+		"arch": "sm_100a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill_lt.go packInput",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-prefill-lt",
+		"entry": "AFMoEPrefillPackBF16",
+		"arch": "sm_121a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill_lt.go packInput",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-prefill-lt",
+		"entry": "AFMoEPrefillRoundBF16",
+		"arch": "sm_90a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill_lt.go project",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-prefill-lt",
+		"entry": "AFMoEPrefillRoundBF16",
+		"arch": "sm_100a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill_lt.go project",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "llama-infer/afmoe-prefill-lt",
+		"entry": "AFMoEPrefillRoundBF16",
+		"arch": "sm_121a",
+		"launcher": "examples/internal/afmoe/afmoe_prefill_lt.go project",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "llama-infer/afmoe-mma",
 		"entry": "AFMoEMMALinear64",
 		"arch": "sm_90a",

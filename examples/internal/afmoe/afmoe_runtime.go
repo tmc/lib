@@ -45,6 +45,7 @@ type afmoeDecoder struct {
 	// prefill runs the CUDA-core kernels instead, which reproduce forward
 	// bit for bit.
 	mma          *afmoeMMAModule
+	lt           *afmoePrefillLT
 	exactPrefill bool
 
 	// dec and decScratch hold the fused decode-step kernels and their
@@ -353,6 +354,10 @@ func (d *afmoeDecoder) Close() error {
 		}
 		d.decodeGraph = nil
 	}
+	if err := d.lt.Close(); err != nil {
+		return errors.Join(errReleasesHeld, fmt.Errorf("close AFMoE cuBLASLt prefill: %w", err))
+	}
+	d.lt = nil
 	var err error
 	for i := range d.layers {
 		l := &d.layers[i]
@@ -731,11 +736,11 @@ func (d *afmoeDecoder) stepPagedDecode(tokens, seqLens, blockTable []int32, batc
 	return out, err
 }
 
-// afmoePagedBatchDecodeSession manages a *cudakv.PagedCache and optional
-// per-bucket captured CUDA graphs for batched paged decode on an *afmoeDecoder.
+// afmoePagedBatchDecodeSession maps logical sequences to the decoder's
+// device-resident KV blocks and owns its per-bucket CUDA graphs.
 type afmoePagedBatchDecodeSession struct {
 	dec             *afmoeDecoder
-	cache           *cudakv.PagedCache
+	cache           *cudakv.BlockAllocator
 	blockSize       int
 	maxBlocksPerSeq int
 	seqLengths      map[string]int
@@ -753,10 +758,7 @@ func newAfmoePagedBatchDecodeSession(dec *afmoeDecoder, blockSize, maxBlocksPerS
 	if numBlocks < 1 {
 		return nil, fmt.Errorf("afmoe paged session: context %d smaller than blockSize %d", dec.context, blockSize)
 	}
-	cache, err := cudakv.NewTestPagedCache(1, dec.cfg.NumKeyValueHeads, dec.cfg.HeadDim(), blockSize, numBlocks)
-	if err != nil {
-		return nil, err
-	}
+	cache := cudakv.NewBlockAllocator(blockSize, numBlocks)
 	s := &afmoePagedBatchDecodeSession{
 		dec:             dec,
 		cache:           cache,
@@ -826,12 +828,8 @@ func (s *afmoePagedBatchDecodeSession) Close() error {
 			}
 		}
 	}
-	if s.cache != nil {
-		if cerr := s.cache.Close(); cerr != nil {
-			err = errors.Join(err, cerr)
-		} else {
-			s.cache = nil
-		}
+	if err == nil {
+		s.cache = nil
 	}
 	return err
 }
@@ -870,7 +868,7 @@ func (s *afmoePagedBatchDecodeSession) exportTables(seqIDs []string, stride int)
 		if !ok {
 			return nil, nil, fmt.Errorf("afmoe paged session: missing handle for %q", id)
 		}
-		blocks := s.cache.BlockTable(h)
+		blocks := s.cache.Table(h)
 		if len(blocks) > s.maxBlocksPerSeq {
 			return nil, nil, fmt.Errorf("afmoe paged session: sequence %q has %d blocks > max %d", id, len(blocks), s.maxBlocksPerSeq)
 		}
@@ -883,7 +881,7 @@ func (s *afmoePagedBatchDecodeSession) exportTables(seqIDs []string, stride int)
 }
 
 // PrefillSequences resets the paged KV pool, populates physical pages in
-// s.cache (*cudakv.PagedCache) across all layers for each sequence's prompt
+// the decoder KV pool across all layers for each sequence's prompt
 // (allowing mixed prompt lengths), and returns the first greedy decoded token
 // after each sequence's final prompt token.
 func (s *afmoePagedBatchDecodeSession) PrefillSequences(seqIDs []string, prompts [][]int32) ([]int32, error) {
@@ -923,7 +921,7 @@ func (s *afmoePagedBatchDecodeSession) prefillSequences(seqIDs []string, prompts
 			return nil, fmt.Errorf("afmoe paged prefill: invalid prompt length %d for sequence %d", len(p), b)
 		}
 		h := s.seqHandle(seqIDs[b])
-		if err := s.cache.AllocSequence(h, 0); err != nil {
+		if err := s.cache.AllocSequence(h, nil, 0); err != nil {
 			return nil, err
 		}
 		s.seqLengths[seqIDs[b]] = 0
@@ -966,7 +964,7 @@ func (s *afmoePagedBatchDecodeSession) prefillSequences(seqIDs []string, prompts
 	return firstTokens, nil
 }
 
-// DecodeStep appends one token per sequence in s.cache (*cudakv.PagedCache)
+// DecodeStep appends one token per sequence in the KV pool
 // and executes one batched paged decode step across all layers, returning the
 // greedy sampled next token for each sequence.
 func (s *afmoePagedBatchDecodeSession) DecodeStep(seqIDs []string, tokens []int32, useGraph bool) ([]int32, error) {

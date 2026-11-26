@@ -235,6 +235,16 @@ func llamaInferUnits() []unit {
 			},
 		},
 		{
+			name:   "llama-infer/afmoe-prefill-lt",
+			archs:  allArchs,
+			flags:  std17,
+			source: afmoeFile("afmoe_prefill_lt.cu"),
+			kernels: []kernel{
+				{entry: "AFMoEPrefillPackBF16", block: 256, launcher: afmoeLaunch("afmoe_prefill_lt.go", "packInput")},
+				{entry: "AFMoEPrefillRoundBF16", block: 256, launcher: afmoeLaunch("afmoe_prefill_lt.go", "project")},
+			},
+		},
+		{
 			// compileAfmoeMMAModule, afmoe_mma.go:50-51, defines
 			// AFMOE_MMA_BK, _STAGES and _TOK from afmoe_mma.go:35-39. The
 			// launchers request afmoeMMASmem64 (55296) for AFMoEMMALinear64
@@ -352,6 +362,7 @@ var llamaInferSites = map[string]site{
 	afmoeDir + "/afmoe_kv_ring.cu":       {n: 3, skip: testOnly("afmoeKVRingCUDA")},
 	afmoeDir + "/afmoe_mma.cu":           {n: 6, units: []string{"llama-infer/afmoe-mma"}},
 	afmoeDir + "/afmoe_moe_fp8.cu":       {n: 4, units: []string{"llama-infer/afmoe-moe-fp8"}},
+	afmoeDir + "/afmoe_prefill_lt.cu":    {n: 2, units: []string{"llama-infer/afmoe-prefill-lt"}},
 	afmoeDir + "/afmoe_moe.cu":           {n: 17, units: []string{"llama-infer/afmoe-moe"}},
 	afmoeDir + "/afmoe_nvlink_ep.cu":     {n: 4, skip: testOnly("afmoeNVLinkEPCUDA (AfmoeNVLinkEPCUDASource)")},
 	afmoeDir + "/afmoe_spec_graph.cu":    {n: 6, skip: testOnly("afmoeSpecGraphCUDA (AfmoeSpecGraphCUDA)")},

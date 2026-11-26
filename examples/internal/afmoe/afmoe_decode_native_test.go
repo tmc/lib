@@ -1200,7 +1200,7 @@ func TestAFMoEBatchedPagedDecodeParityAndBuckets(t *testing.T) {
 				id := fmt.Sprintf("bench-b%d-s%d", B, b)
 				bSeqIDs[b] = id
 				seqLen := 33 + ((b * 11) % 32) // mixed lengths in [33, 64] (3..4 blocks of 16)
-				if err := sess.cache.AllocSequence(sess.seqHandle(id), seqLen); err != nil {
+				if err := sess.cache.AllocSequence(sess.seqHandle(id), nil, seqLen); err != nil {
 					return err
 				}
 				sess.seqLengths[id] = seqLen

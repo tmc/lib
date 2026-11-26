@@ -1,6 +1,11 @@
 package afmoe
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+)
 
 func TestServingShape(t *testing.T) {
 	cfg := Config{MaxSeqLen: maxNativeContext}
@@ -34,5 +39,30 @@ func TestSlotIDs(t *testing.T) {
 	ids, err := e.slotIDs([]int32{7, 0, 2})
 	if err != nil || len(ids) != 3 || ids[0] != "7" || ids[1] != "0" || ids[2] != "2" {
 		t.Fatalf("slotIDs = %v, %v", ids, err)
+	}
+}
+
+func TestPagedSlotReusePreservesOtherSequence(t *testing.T) {
+	s := afmoePagedBatchDecodeSession{
+		cache: cudakv.NewBlockAllocator(16, 6), maxBlocksPerSeq: 3,
+		seqLengths: make(map[string]int), seqIDMap: make(map[string]int64),
+	}
+	for _, id := range []string{"0", "1"} {
+		if err := s.cache.AllocSequence(s.seqHandle(id), nil, 17); err != nil {
+			t.Fatal(err)
+		}
+		s.seqLengths[id] = 17
+	}
+	want, lengths, err := s.exportTables([]string{"1"}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.freeSequences([]string{"0"})
+	if err := s.cache.AllocSequence(s.seqHandle("0"), nil, 33); err != nil {
+		t.Fatal(err)
+	}
+	got, gotLengths, err := s.exportTables([]string{"1"}, 3)
+	if err != nil || !slices.Equal(got, want) || !slices.Equal(gotLengths, lengths) {
+		t.Fatalf("surviving sequence changed: table %v, lengths %v, error %v", got, gotLengths, err)
 	}
 }

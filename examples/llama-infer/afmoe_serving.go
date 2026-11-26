@@ -23,6 +23,9 @@ func runAFMoE(path, addr string, maxSeq, slots int, seqSet bool, precision strin
 	if err != nil {
 		return err
 	}
+	if precision == "" {
+		precision = "bf16"
+	}
 	if slots == 0 {
 		slots = 1
 	}
