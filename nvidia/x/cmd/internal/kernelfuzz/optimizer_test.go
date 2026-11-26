@@ -12,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
 )
 
@@ -22,6 +23,8 @@ func TestEvaluateOptimizer(t *testing.T) {
 		reason string
 	}{
 		{"relieved", Accepted, ""},
+		{"proposal-feedback", Accepted, ""},
+		{"proposal-wrong-baseline", RejectedLimiter, "does not match proposed baseline"},
 		{"still-limited", RejectedLimiter, "changed limiter"},
 		{"missing-signal", RejectedLimiter, "comparable measurements"},
 		{"missing-report", RejectedLimiter, "matching limiter report digest"},
@@ -37,6 +40,10 @@ func TestEvaluateOptimizer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := hillRequest("ret;")
 			var baseline, candidate [][]byte
+			var plan *OptimizerPlan
+			planTest := strings.HasPrefix(tc.name, "proposal-")
+			basePTXSHA256 := contract.SHA256Hex([]byte("baseline PTX identity"))
+			wantBase := limiter.MemoryBandwidth
 			run := benchfmt.Run{Version: 1}
 			for i, ns := range []float64{200, 100, 101, 201} {
 				arm := string("ABBA"[i])
@@ -63,7 +70,18 @@ func TestEvaluateOptimizer(t *testing.T) {
 						Contention:       advise.ValidityContention{Status: "uncontended"},
 					}
 				}
-				v, err := limiter.Diagnose(limiter.Input{Kernel: "k", Device: device, Arch: req.TargetArch, Metrics: metrics})
+				input := limiter.Input{Kernel: "k", Device: device, Arch: req.TargetArch, Metrics: metrics}
+				if planTest {
+					metrics["dram__throughput.avg.pct_of_peak_sustained_elapsed"] = 5
+					metrics["sm__warps_active.avg.pct_of_peak_sustained_active"] = 85
+					if arm == "A" {
+						metrics["sm__warps_active.avg.pct_of_peak_sustained_active"] = 8
+						metrics["smsp__issue_active.avg.pct_of_peak_sustained_active"] = 10
+						input.Stalls = map[string]uint64{"long_scoreboard": 800, "selected": 100}
+					}
+					wantBase = limiter.Occupancy
+				}
+				v, err := limiter.Diagnose(input)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -77,12 +95,37 @@ func TestEvaluateOptimizer(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if planTest && i == 0 {
+					cubin := []byte("retained cubin fixture")
+					m := stallmap.Map{Schema: stallmap.Schema, Kernel: "k", Arch: req.TargetArch,
+						CubinSHA256: contract.SHA256Hex(cubin), Lines: []stallmap.Line{{Samples: 10}, {Samples: 90}}}
+					stalls, err := json.Marshal(m)
+					if err != nil {
+						t.Fatal(err)
+					}
+					plan, err = ProposeOptimizerCandidate(t.Context(), req, report, stalls, cubin, 48, []string{"-manifest", "experiment.json"})
+					if err != nil || plan.Candidate.Verdict != PendingGPU || !strings.Contains(plan.CandidatePTX, ".maxnreg 48") ||
+						plan.HotLine == nil || plan.HotLine.Samples != 90 || plan.CampaignArgs[1] != "experiment.json" {
+						t.Fatalf("proposal: %+v, %v", plan, err)
+					}
+					parent, err := EvaluateCandidate(t.Context(), req, nil)
+					if err != nil || parent.CandidateID != plan.Candidate.ParentID || parent.CandidateID == plan.Candidate.CandidateID {
+						t.Fatalf("proposal parent: %+v, %v", parent, err)
+					}
+					if _, err := plan.Evaluate(t.Context(), req, nil, nil, nil, nil); err == nil {
+						t.Fatal("proposal accepted a different PTX request")
+					}
+					if tc.name == "proposal-feedback" {
+						basePTXSHA256 = contract.SHA256Hex(req.PTX)
+					}
+					req.PTX = []byte(plan.CandidatePTX)
+				}
 				prov := map[string]string{
 					"arm": arm, "device_name": "test device", "driver_version": "580.1", "cuda_version": "13.0",
 					"limiter_report_sha256": contract.SHA256Hex(report),
 				}
 				if arm == "A" && tc.name != "unbound-baseline" {
-					prov["ptx_sha256"] = contract.SHA256Hex([]byte("baseline PTX identity"))
+					prov["ptx_sha256"] = basePTXSHA256
 					if i == 3 && tc.name == "mixed-baseline" {
 						prov["ptx_sha256"] = contract.SHA256Hex([]byte("different baseline PTX identity"))
 					}
@@ -115,13 +158,19 @@ func TestEvaluateOptimizer(t *testing.T) {
 				bench = []byte("malformed")
 			}
 			e, err := EvaluateOptimizerCandidate(t.Context(), req, bench, nil, baseline, candidate)
+			if plan != nil {
+				e, err = plan.Evaluate(t.Context(), req, bench, nil, baseline, candidate)
+				if err == nil && e.ParentID != plan.Candidate.ParentID {
+					t.Fatalf("feedback parent = %q, want %q", e.ParentID, plan.Candidate.ParentID)
+				}
+			}
 			if err != nil || e.Verdict != tc.want || !strings.Contains(e.Reason, tc.reason) {
 				t.Fatalf("got %s (%s), want %s (%s): %v", e.Verdict, e.Reason, tc.want, tc.reason, err)
 			}
-			if tc.want == Accepted && (e.Optimizer.Comparison.Base != limiter.MemoryBandwidth ||
+			if tc.want == Accepted && (e.Optimizer.Comparison.Base != wantBase ||
 				e.Optimizer.Comparison.Candidate != limiter.Issue || len(e.Optimizer.BaselineActions) == 0 ||
 				e.Optimizer.CandidateArtifactSHA256 != contract.SHA256Hex(req.PTX) ||
-				e.Optimizer.BaselineArtifactSHA256 != contract.SHA256Hex([]byte("baseline PTX identity"))) {
+				e.Optimizer.BaselineArtifactSHA256 != basePTXSHA256) {
 				t.Fatalf("missing comparison or actions: %+v", e.Optimizer)
 			}
 			path := filepath.Join(t.TempDir(), "ledger.jsonl")

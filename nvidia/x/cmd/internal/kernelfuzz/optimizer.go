@@ -28,6 +28,8 @@ type OptimizerEvidence struct {
 	CandidateReports        []string            `json:"candidate_reports,omitempty"`
 	Comparison              *limiter.Comparison `json:"comparison,omitempty"`
 	BaselineActions         []limiter.Action    `json:"baseline_actions,omitempty"`
+	PlannedBaselineSHA256   string              `json:"planned_baseline_sha256,omitempty"`
+	PlannedBaselineLimiter  limiter.Limiter     `json:"planned_baseline_limiter,omitempty"`
 }
 
 // EvaluateOptimizerCandidate adds a limiter promotion check to the ordinary
@@ -252,6 +254,11 @@ func optimizerQualified(e *OptimizerEvidence, stage1 *GateReceipt) bool {
 		e.ArtifactKey != key || e.CandidateArtifactSHA256 != digest ||
 		!isSHA256(e.BaselineArtifactSHA256) || !isSHA256(e.CandidateArtifactSHA256) {
 		return false
+	}
+	if e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != "" {
+		if e.PlannedBaselineLimiter != e.Comparison.Base || e.PlannedBaselineSHA256 != e.BaselineArtifactSHA256 {
+			return false
+		}
 	}
 	seen := map[string]bool{}
 	for _, digest := range slices.Concat(e.BaselineReports, e.CandidateReports) {

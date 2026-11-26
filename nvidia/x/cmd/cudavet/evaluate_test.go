@@ -103,6 +103,32 @@ func TestEvaluateCommand(t *testing.T) {
 			}
 		})
 	}
+	t.Run("proposal", func(t *testing.T) {
+		report := write("occupancy.json", `{
+			"kernel_name":"k","arch":"sm_103a","limiter":{
+				"kernel":"k","limiter":"occupancy","confidence":0.65,
+				"scores":[{"limiter":"occupancy","score":0.55}],
+				"evidence":[{"name":"duration","unit":"ns","value":200}],
+				"actions":[{"id":"raise-occupancy","relieves":"occupancy"}]
+			}
+		}`)
+		var out, errs bytes.Buffer
+		status := runEvaluate([]string{"propose", "-request", req, "-kernel-report", report, "-max-registers", "48",
+			"--", "-manifest", "actual-campaign.json"}, &out, &errs)
+		if status != 0 {
+			t.Fatalf("proposal exit %d: %s", status, &errs)
+		}
+		p := write("plan.json", out.String())
+		var plan kernelfuzz.OptimizerPlan
+		if err := readGateJSON(p, &plan); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Candidate.ParentID != pending.CandidateID || plan.Candidate.Verdict != kernelfuzz.PendingGPU ||
+			len(plan.CampaignArgs) != 2 || plan.CampaignArgs[1] != "actual-campaign.json" {
+			t.Fatalf("unexpected plan: %+v", plan)
+		}
+		run(2, "-request", req, "-optimizer", "-plan", p, "-cudaprof-compare", report)
+	})
 	t.Run("optimizer", func(t *testing.T) {
 		run(1, "-best", "-optimizer")
 		run(2, "-request", req, "-optimizer", "-gpu-receipt", fast)

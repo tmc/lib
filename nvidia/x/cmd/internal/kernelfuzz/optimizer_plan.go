@@ -1,0 +1,184 @@
+package kernelfuzz
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/ir/contract"
+	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
+)
+
+// OptimizerPlan is a host-audited proposal. CampaignArgs are operator-supplied
+// cudaprof campaign arguments for the materialized candidate, retained as data.
+type OptimizerPlan struct {
+	Action              limiter.Action `json:"action"`
+	MaxRegisters        int            `json:"max_registers"`
+	BaselineCubinSHA256 string         `json:"baseline_cubin_sha256,omitempty"`
+	BaselinePTXSHA256   string         `json:"baseline_ptx_sha256"`
+	KernelReportSHA256  string         `json:"kernel_report_sha256"`
+	StallMapSHA256      string         `json:"stall_map_sha256,omitempty"`
+	HotLine             *stallmap.Line `json:"hot_line,omitempty"`
+	CandidatePTX        string         `json:"candidate_ptx"`
+	Candidate           HillClimbEntry `json:"candidate"`
+	CampaignArgs        []string       `json:"campaign_args,omitempty"`
+}
+
+// ProposeOptimizerCandidate instantiates an occupancy action as a register
+// budget on the named PTX entry and runs the candidate's host gate. The
+// baseline cubin binds stall-map source locations when the map is supplied.
+// The caller supplies the cubin compiled from the baseline PTX.
+func ProposeOptimizerCandidate(ctx context.Context, baseline GateRequest, report, stalls, baselineCubin []byte, maxRegisters int, campaignArgs []string) (*OptimizerPlan, error) {
+	if maxRegisters < 1 || maxRegisters > 255 {
+		return nil, fmt.Errorf("register budget must be in [1,255]")
+	}
+	if baseline.Cubin != nil || baseline.CandidateSASS != nil {
+		return nil, fmt.Errorf("proposal requires PTX and must be qualified with newly compiled SASS or cubin")
+	}
+	base, err := EvaluateCandidate(ctx, baseline, nil)
+	if err != nil {
+		return nil, err
+	}
+	if base.Verdict != PendingGPU {
+		return nil, fmt.Errorf("baseline host gate: %s", base.Reason)
+	}
+	var profile struct {
+		Kernel  string           `json:"kernel_name"`
+		Arch    string           `json:"arch"`
+		Limiter *limiter.Verdict `json:"limiter"`
+	}
+	if err := json.Unmarshal(report, &profile); err != nil {
+		return nil, fmt.Errorf("decode kernel report: %w", err)
+	}
+	if profile.Kernel != baseline.KernelName || profile.Arch != baseline.TargetArch || profile.Limiter == nil || profile.Limiter.Kernel != baseline.KernelName {
+		return nil, fmt.Errorf("kernel report does not name the baseline entry and target")
+	}
+	if err := validateOptimizerVerdict(profile.Limiter); err != nil {
+		return nil, err
+	}
+	p := &OptimizerPlan{
+		MaxRegisters: maxRegisters, BaselinePTXSHA256: contract.SHA256Hex(baseline.PTX),
+		KernelReportSHA256: contract.SHA256Hex(report), CampaignArgs: append([]string(nil), campaignArgs...),
+	}
+	for _, a := range profile.Limiter.Actions {
+		if a.ID == "raise-occupancy" && a.Relieves == profile.Limiter.Limiter {
+			p.Action = a
+			break
+		}
+	}
+	if p.Action.ID == "" {
+		return nil, fmt.Errorf("kernel report does not recommend raise-occupancy")
+	}
+	if len(baselineCubin) > 0 {
+		p.BaselineCubinSHA256 = contract.SHA256Hex(baselineCubin)
+	}
+	if stalls != nil {
+		var m stallmap.Map
+		if err := json.Unmarshal(stalls, &m); err != nil {
+			return nil, fmt.Errorf("decode stall map: %w", err)
+		}
+		if len(baselineCubin) == 0 || m.Schema != stallmap.Schema || m.Kernel != baseline.KernelName ||
+			(m.Arch != "" && m.Arch != baseline.TargetArch) || m.CubinSHA256 != contract.SHA256Hex(baselineCubin) || m.UnknownSamples != 0 {
+			return nil, fmt.Errorf("stall map does not match retained baseline cubin")
+		}
+		p.StallMapSHA256 = contract.SHA256Hex(stalls)
+		for _, line := range m.Lines {
+			if line.Samples > 0 && (p.HotLine == nil || line.Samples > p.HotLine.Samples) {
+				p.HotLine = &line
+			}
+		}
+	}
+	ast, err := ptxast.Parse(baseline.PTX)
+	if err != nil {
+		return nil, err
+	}
+	if ast.Target() != baseline.TargetArch {
+		return nil, fmt.Errorf("baseline PTX target %q does not match %q", ast.Target(), baseline.TargetArch)
+	}
+	found := false
+	for _, d := range ast.Decls {
+		fn, ok := d.(*ptxast.Func)
+		if !ok || !fn.Entry || fn.Name != baseline.KernelName || fn.Body == nil {
+			continue
+		}
+		if found {
+			return nil, fmt.Errorf("duplicate PTX entry %q", baseline.KernelName)
+		}
+		found = true
+		var budget *ptxast.Directive
+		for _, a := range fn.Attrs {
+			if a.Name != ".maxnreg" {
+				continue
+			}
+			if budget != nil {
+				return nil, fmt.Errorf("duplicate .maxnreg on %q", fn.Name)
+			}
+			budget = a
+		}
+		if budget == nil {
+			budget = &ptxast.Directive{Name: ".maxnreg"}
+			fn.Attrs = append(fn.Attrs, budget)
+		} else {
+			current, err := strconv.Atoi(strings.TrimSpace(budget.Args))
+			if err != nil || current <= maxRegisters {
+				return nil, fmt.Errorf("proposed register budget must lower the existing .maxnreg")
+			}
+		}
+		budget.Args = strconv.Itoa(maxRegisters)
+	}
+	if !found {
+		return nil, fmt.Errorf("missing PTX entry %q", baseline.KernelName)
+	}
+	p.CandidatePTX, err = CheckPTXRoundTrip(ast)
+	if err != nil {
+		return nil, fmt.Errorf("audit proposed PTX: %w", err)
+	}
+	candidate := baseline
+	candidate.PTX = []byte(p.CandidatePTX)
+	p.Candidate, err = EvaluateCandidate(ctx, candidate, nil)
+	if err != nil {
+		return nil, err
+	}
+	p.Candidate.ParentID = base.CandidateID
+	return p, nil
+}
+
+// Evaluate checks feedback for the proposed candidate and records its parent.
+// A cubin result also requires the baseline cubin retained at proposal time.
+func (p *OptimizerPlan) Evaluate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte) (HillClimbEntry, error) {
+	proposed := req
+	proposed.Cubin, proposed.CandidateSASS = nil, nil
+	id, err := candidateID(proposed)
+	if err != nil {
+		return HillClimbEntry{}, err
+	}
+	if p.Candidate.CandidateID != id || p.Candidate.Stage1 == nil || p.Candidate.Verdict != PendingGPU ||
+		p.Action.ID != "raise-occupancy" || !knownLimiter(p.Action.Relieves) ||
+		!isSHA256(p.BaselinePTXSHA256) || !isSHA256(p.Candidate.ParentID) || p.CandidatePTX == "" || contract.SHA256Hex([]byte(p.CandidatePTX)) != p.Candidate.Stage1.PTXSHA256 ||
+		contract.SHA256Hex(req.PTX) != p.Candidate.Stage1.PTXSHA256 ||
+		p.Candidate.Stage1.KernelName != req.KernelName || p.Candidate.Stage1.TargetArch != req.TargetArch {
+		return HillClimbEntry{}, fmt.Errorf("evaluation request does not match optimizer proposal")
+	}
+	e, err := EvaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate)
+	if err != nil {
+		return e, err
+	}
+	e.ParentID = p.Candidate.ParentID
+	if e.Optimizer != nil {
+		want := p.BaselinePTXSHA256
+		if e.Optimizer.ArtifactKey == "cubin_sha256" {
+			want = p.BaselineCubinSHA256
+		}
+		e.Optimizer.PlannedBaselineSHA256 = want
+		e.Optimizer.PlannedBaselineLimiter = p.Action.Relieves
+		if e.Verdict == Accepted && !optimizerQualified(e.Optimizer, e.Stage1) {
+			e.Verdict = RejectedLimiter
+			e.Reason = "optimizer feedback does not match proposed baseline artifact and limiter"
+		}
+	}
+	return e, nil
+}

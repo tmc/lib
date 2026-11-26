@@ -16,6 +16,9 @@ import (
 )
 
 func runEvaluate(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "propose" {
+		return runPropose(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("cudavet evaluate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("ledger", "", "append-only JSONL ledger")
@@ -24,6 +27,7 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	comparePath := fs.String("cudaprof-compare", "", "cudaprof compare or ordered benchfmt JSON")
 	advisePath := fs.String("cudaprof-advise", "", "optional cudaprof advise JSON")
 
+	plan := fs.String("plan", "", "optimizer proposal JSON (binds feedback and parent)")
 	optimizer := fs.Bool("optimizer", false, "require limiter movement for promotion")
 	var baselinePaths, candidatePaths []string
 	fs.Func("baseline-kernel-report", "baseline cudaprof kernel JSON, repeat in trial order", func(path string) error {
@@ -55,6 +59,9 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 
 	if len(baselinePaths)+len(candidatePaths) > 0 && (!*optimizer || *comparePath == "") {
 		return fail(errors.New("kernel reports require -optimizer and -cudaprof-compare"))
+	}
+	if *plan != "" && (!*optimizer || *best || *parent != "" || *comparePath == "") {
+		return fail(errors.New("-plan requires -optimizer and -cudaprof-compare and supplies the parent ID"))
 	}
 	if *optimizer && *gpuPath != "" {
 		return fail(errors.New("-optimizer requires ordered benchfmt JSON via -cudaprof-compare"))
@@ -114,7 +121,18 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return fail(err)
 			}
-			e, err = kernelfuzz.EvaluateOptimizerCandidate(context.Background(), req, compare, advice, baseline, candidate)
+			if *plan == "" {
+				e, err = kernelfuzz.EvaluateOptimizerCandidate(context.Background(), req, compare, advice, baseline, candidate)
+			} else {
+				var p *kernelfuzz.OptimizerPlan
+				if err := readGateJSON(*plan, &p); err != nil {
+					return fail(err)
+				}
+				if p == nil {
+					return fail(errors.New("optimizer plan must be a JSON object"))
+				}
+				e, err = p.Evaluate(context.Background(), req, compare, advice, baseline, candidate)
+			}
 			if err != nil {
 				return fail(err)
 			}
@@ -130,7 +148,9 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		e.ParentID = *parent
+		if *plan == "" {
+			e.ParentID = *parent
+		}
 		now := time.Now().UTC()
 		e.Timestamp = &now
 		e, err = kernelfuzz.AppendLedgerEntry(*path, e)
