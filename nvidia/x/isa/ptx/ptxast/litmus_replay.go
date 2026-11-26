@@ -21,13 +21,24 @@ type LitmusReplay struct {
 	PTXDigest      string              `json:"ptx_sha256"`
 	InitialState   map[string][]uint32 `json:"initial_state"`
 	AllowedOutputs [][]uint32          `json:"allowed_outputs,omitempty"`
+	CLCWitness     bool                `json:"clc_witness,omitempty"`
 	ProtocolValid  bool                `json:"protocol_valid"`
 }
 
 // BuildLitmusReplay reconstructs and audits the template for a specific
 // target. An empty target preserves the template's original target.
 func BuildLitmusReplay(seed uint64, target string) (LitmusReplay, error) {
-	c, err := ReplayLitmus(seed)
+	return buildLitmusReplay(seed, target, false)
+}
+
+// BuildCLCWitnessReplay adds a success counter to a CLC tape's bounded launch.
+// A zero counter is a valid exact-once result with no observed cancellation.
+func BuildCLCWitnessReplay(seed uint64, target string) (LitmusReplay, error) {
+	return buildLitmusReplay(seed, target, true)
+}
+
+func buildLitmusReplay(seed uint64, target string, clcWitness bool) (LitmusReplay, error) {
+	c, err := replayLitmus(seed, clcWitness)
 	if err != nil {
 		return LitmusReplay{}, err
 	}
@@ -61,7 +72,7 @@ func BuildLitmusReplay(seed uint64, target string) (LitmusReplay, error) {
 	out := LitmusReplay{
 		Seed: c.Seed, Family: c.Family, Target: c.Target, LaunchShape: c.LaunchShape,
 		PTX: c.PTX, PTXDigest: c.PTXDigest, InitialState: c.InitialState,
-		ProtocolValid: c.ProtocolValid,
+		ProtocolValid: c.ProtocolValid, CLCWitness: clcWitness,
 	}
 	if !out.ProtocolValid {
 		return out, nil
@@ -79,7 +90,15 @@ func BuildLitmusReplay(seed uint64, target string) (LitmusReplay, error) {
 		for i := range counts {
 			counts[i] = 1
 		}
-		out.AllowedOutputs = [][]uint32{counts}
+		if clcWitness {
+			// Each successful CTA can cancel at most one CTA and is
+			// itself never cancelled. Thus the pairs cannot exceed grid/2.
+			for n := uint32(0); n <= c.LaunchShape.Grid/2; n++ {
+				out.AllowedOutputs = append(out.AllowedOutputs, append(slices.Clone(counts), n))
+			}
+		} else {
+			out.AllowedOutputs = [][]uint32{counts}
+		}
 	case "tcgen05":
 		words := make([]uint32, len(c.InitialState["out"]))
 		for i := range words {
@@ -95,7 +114,7 @@ func BuildLitmusReplay(seed uint64, target string) (LitmusReplay, error) {
 // CheckOutput evaluates an observation using a regenerated replay oracle.
 // Caller-edited replay metadata cannot change the set of allowed outcomes.
 func (r LitmusReplay) CheckOutput(got []uint32) error {
-	canonical, err := BuildLitmusReplay(r.Seed, r.Target)
+	canonical, err := buildLitmusReplay(r.Seed, r.Target, r.CLCWitness)
 	if err != nil {
 		return err
 	}
@@ -115,4 +134,28 @@ func (r LitmusReplay) CheckOutput(got []uint32) error {
 		}
 	}
 	return fmt.Errorf("%s seed %d: observed %v, allowed %v", r.Family, r.Seed, got, canonical.AllowedOutputs)
+}
+
+// CLCObservation reports exact-once logical completion and whether a
+// successful hardware cancellation was observed in the supplied output.
+type CLCObservation struct {
+	Completed     uint32 `json:"completed"`
+	Cancellations uint32 `json:"cancellations"`
+	Coverage      string `json:"cancellation_coverage"`
+}
+
+// ObserveCLC validates a witnessed replay and classifies its cancellation
+// coverage independently of exact-once completion.
+func (r LitmusReplay) ObserveCLC(got []uint32) (CLCObservation, error) {
+	if !r.CLCWitness {
+		return CLCObservation{}, fmt.Errorf("litmus replay has no CLC witness")
+	}
+	if err := r.CheckOutput(got); err != nil {
+		return CLCObservation{}, err
+	}
+	obs := CLCObservation{Completed: r.LaunchShape.Grid, Cancellations: got[len(got)-1], Coverage: "unmeasured"}
+	if obs.Cancellations > 0 {
+		obs.Coverage = "witnessed"
+	}
+	return obs, nil
 }

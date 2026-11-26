@@ -30,6 +30,7 @@ type litmusNativeReceipt struct {
 	Lease       string                        `json:"lease"`
 	Assembler   string                        `json:"ptxas,omitempty"`
 	CubinDigest string                        `json:"cubin_sha256,omitempty"`
+	CLC         *ptxast.CLCObservation        `json:"clc,omitempty"`
 	litmusObservation
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
@@ -86,7 +87,7 @@ func TestLitmusNative(t *testing.T) {
 				r.Status, r.Detail = "unsupported", "cta_group::2 tensor memory requires the sm_10x architecture"
 				return
 			}
-			r.Replay, err = ptxast.BuildLitmusReplay(seed, target)
+			r.Replay, err = nativeLitmusReplay(seed, target)
 			if err != nil {
 				r.Replay, r.Detail = base, err.Error()
 				t.Fatal(err)
@@ -149,7 +150,17 @@ func TestLitmusNative(t *testing.T) {
 				}
 			}
 			if err == nil {
-				err = r.Replay.CheckOutput(r.Observed)
+				if r.Replay.CLCWitness {
+					var obs ptxast.CLCObservation
+					obs, err = r.Replay.ObserveCLC(r.Observed)
+					if err == nil {
+						r.CLC = &obs
+						t.Logf("CLC exact-once completions: %d, cancellation coverage: %s (%d)",
+							obs.Completed, obs.Coverage, obs.Cancellations)
+					}
+				} else {
+					err = r.Replay.CheckOutput(r.Observed)
+				}
 			}
 			if err == nil {
 				r.Status = "passed"
@@ -169,6 +180,13 @@ func TestLitmusNative(t *testing.T) {
 	}
 }
 
+func nativeLitmusReplay(seed uint64, target string) (ptxast.LitmusReplay, error) {
+	if seed == 2 {
+		return ptxast.BuildCLCWitnessReplay(seed, target)
+	}
+	return ptxast.BuildLitmusReplay(seed, target)
+}
+
 func TestLitmusNativeChild(t *testing.T) {
 	work := os.Getenv("PTX_LITMUS_CHILD")
 	if os.Getenv("PTX_LITMUS_NATIVE") != "1" || work == "" {
@@ -180,7 +198,7 @@ func TestLitmusNativeChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := os.Getenv("PTX_LITMUS_ARCH")
-	replay, err := ptxast.BuildLitmusReplay(seed, target)
+	replay, err := nativeLitmusReplay(seed, target)
 	if err != nil || !replay.ProtocolValid {
 		t.Fatalf("invalid native seed %d: %v", seed, err)
 	}

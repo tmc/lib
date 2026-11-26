@@ -41,6 +41,10 @@ func GenerateLitmus(tape Tape) (LitmusCase, error) {
 
 // ReplayLitmus reconstructs a litmus case from its recorded seed.
 func ReplayLitmus(seed uint64) (LitmusCase, error) {
+	return replayLitmus(seed, false)
+}
+
+func replayLitmus(seed uint64, clcWitness bool) (LitmusCase, error) {
 	var raw [8]byte
 	binary.LittleEndian.PutUint64(raw[:], seed)
 	tape := NewBytesTape(raw[:])
@@ -104,6 +108,16 @@ func ReplayLitmus(seed uint64) (LitmusCase, error) {
 		c.ObservationSlots = []string{"out[logical_cta] for every physical CTA index"}
 		c.Oracle = "every logical CTA count is exactly 1"
 		body = litmusCLC
+		if clcWitness {
+			// The success branch already has an acquire-witnessed response
+			// and credits the cancelled CTA. Count only that branch.
+			const tail = "DONE:\n"
+			marker := fmt.Sprintf("\tadd.u64 %%off, %%out, %d;\n\tred.relaxed.gpu.global.add.u32 [%%off], 1;\n",
+				4*c.LaunchShape.Grid)
+			body = strings.Replace(body, tail, marker+tail, 1)
+			c.InitialState["out"] = append(c.InitialState["out"], 0)
+			c.ObservationSlots = append(c.ObservationSlots, "successful one-shot cancellations")
+		}
 	case 3:
 		c.Family = "tcgen05"
 		c.Target = []string{"sm_100a", "sm_103a"}[tape.IntN(2)]
@@ -114,6 +128,9 @@ func ReplayLitmus(seed uint64) (LitmusCase, error) {
 		c.sentinel = sentinel
 		c.Oracle = fmt.Sprintf("first 64 words are %d; next 64 words are %d", sentinel, sentinel+1)
 		body = strings.ReplaceAll(litmusTCGen05, "SENTINEL", strconv.FormatUint(uint64(sentinel), 10))
+	}
+	if clcWitness && c.Family != "clc" {
+		return LitmusCase{}, fmt.Errorf("seed %d is not a CLC litmus", seed)
 	}
 	src := ".version 9.4\n.target " + c.Target + "\n.address_size 64\n" + body
 	mod, err := Parse([]byte(src))

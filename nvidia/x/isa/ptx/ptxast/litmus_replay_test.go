@@ -2,9 +2,12 @@ package ptxast
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/replayartifact"
@@ -99,4 +102,92 @@ func TestLitmusRetainedReplay(t *testing.T) {
 	if _, err := replayartifact.Read(dir, ref); err == nil {
 		t.Fatal("tampered PTX accepted")
 	}
+}
+
+func TestCLCWitnessReplay(t *testing.T) {
+	for _, target := range []string{"sm_103a", "sm_121a"} {
+		t.Run(target, func(t *testing.T) {
+			const seed = 2
+			base, err := BuildLitmusReplay(seed, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			witness, err := BuildCLCWitnessReplay(seed, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if witness.LaunchShape != base.LaunchShape || len(witness.InitialState["out"]) != len(base.InitialState["out"])+1 ||
+				witness.PTXDigest == base.PTXDigest {
+				t.Fatal("success witness did not preserve launch shape and extend the output")
+			}
+			q := strings.Index(witness.PTX, "query_cancel.get_first_ctaid")
+			marker := strings.LastIndex(witness.PTX, "red.relaxed.gpu.global.add.u32")
+			done := strings.LastIndex(witness.PTX, "DONE:")
+			if q < 0 || marker <= q || done <= marker || strings.Count(witness.PTX, "red.relaxed.gpu.global.add.u32") != 3 {
+				t.Fatalf("success witness not placed inside cancellation branch:\n%s", witness.PTX)
+			}
+			raw, err := json.Marshal(witness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var replay LitmusReplay
+			if err := json.Unmarshal(raw, &replay); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				out  []uint32
+				want string
+			}{
+				{[]uint32{1, 1, 0}, "unmeasured"},
+				{[]uint32{1, 1, 1}, "witnessed"},
+				{[]uint32{1, 1, 2}, ""},
+				{[]uint32{0, 2, 1}, ""},
+				{[]uint32{1, 1}, ""},
+			} {
+				got, err := replay.ObserveCLC(tc.out)
+				if tc.want == "" {
+					if err == nil {
+						t.Errorf("accepted invalid observation %v", tc.out)
+					}
+				} else if err != nil || got.Coverage != tc.want || got.Completed != 2 || got.Cancellations != tc.out[2] {
+					t.Errorf("observe %v: %+v, %v", tc.out, got, err)
+				}
+			}
+			replay.CLCWitness = false
+			if err := replay.CheckOutput([]uint32{1, 1}); err == nil {
+				t.Fatal("accepted replay with stripped witness metadata")
+			}
+			if _, err := base.ObserveCLC([]uint32{1, 1}); err == nil {
+				t.Fatal("legacy exact-once replay counted as witnessed cancellation")
+			}
+		})
+	}
+	if _, err := BuildCLCWitnessReplay(1, "sm_103a"); err == nil {
+		t.Fatal("accepted non-CLC seed")
+	}
+}
+
+func ExampleBuildCLCWitnessReplay() {
+	replay, err := BuildCLCWitnessReplay(2, "sm_103a")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(replay.LaunchShape.Grid, len(replay.InitialState["out"]))
+	// Output: 2 3
+}
+
+func ExampleLitmusReplay_ObserveCLC() {
+	replay, err := BuildCLCWitnessReplay(2, "sm_103a")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	observation, err := replay.ObserveCLC([]uint32{1, 1, 0})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(observation.Completed, observation.Coverage)
+	// Output: 2 unmeasured
 }
