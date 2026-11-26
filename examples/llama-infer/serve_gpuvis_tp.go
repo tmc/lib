@@ -28,6 +28,10 @@ type serveTPGPUVisRank struct {
 	Calibration       iket.ClockCalibration
 	KernelNames       map[uint32]string
 	Read              func(context.Context) (serveTPGPUVisEvidence, error)
+
+	// ReadProfiles supplies acquisitions from the profiler owner. A phase-only
+	// recorder leaves it nil until the live launch owner emits launch evidence.
+	ReadProfiles func(context.Context) ([]serveTPGPUVisProfile, error)
 }
 
 type serveTPGPUVisEvidence struct {
@@ -35,7 +39,7 @@ type serveTPGPUVisEvidence struct {
 	CaptureID, Device string
 	Clock             string
 	Ring              []byte
-	Kernels           []nnserve.GPUVisKernel
+	Launches          []serveTPGPUVisObservedLaunch
 }
 
 type serveTPGPUVisObserver struct{ observe func(ncclx.Submission) }
@@ -181,8 +185,19 @@ func (rank serveTPGPUVisRank) snapshot(ctx context.Context) (*nnserve.GPUVisSnap
 			return nil, errors.New("inconsistent TP GPUVis ring sequence")
 		}
 	}
+	var kernels []nnserve.GPUVisKernel
+	if rank.ReadProfiles != nil {
+		profiles, err := rank.ReadProfiles(ctx)
+		if err != nil {
+			return nil, err
+		}
+		kernels, err = rank.bindProfiles(e.Launches, profiles)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &nnserve.GPUVisSnapshot{
 		Ring: ring, CaptureID: rank.CaptureID, Device: rank.Device, StartNs: rank.StartNS, EndNs: rank.EndNS,
-		Kernels: e.Kernels,
+		Kernels: kernels,
 	}, nil
 }
