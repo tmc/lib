@@ -22,7 +22,7 @@ import (
 // as decoder position buffers. The facts record has no context ceiling.
 const maxRoPEPosition = math.MaxInt32
 
-var qkRoPETableName = regexp.MustCompile(`^rope_(cos|sin)_[qk]\.[^.]+$`)
+var qkRoPEArtifactName = regexp.MustCompile(`^(rope_(cos|sin)_[qk]\.[^.]+|[qk]-kernel[0-9]+\.tileir)$`)
 
 type qkRoPEReceipt struct {
 	Version     int               `json:"version"`
@@ -47,6 +47,7 @@ type qkRoPEStage struct {
 	Output        lower.Tensor   `json:"output"`
 	TableEncoding string         `json:"table_encoding"`
 	Tables        []string       `json:"tables"`
+	TileIR        []qkTileLaunch `json:"tileir,omitempty"`
 }
 
 func runQKRoPE(args []string, stderr io.Writer) int {
@@ -57,6 +58,7 @@ func runQKRoPE(args []string, stderr io.Writer) int {
 	positionSpec := fs.String("positions", "", "comma-separated token positions, in input row order")
 	out := fs.String("aot-out", "", "write artifacts to a new directory")
 	check := fs.String("aot-check", "", "compare artifacts with an existing directory")
+	withTileIR := fs.Bool("tileir", false, "include executable Tile IR and its launch bindings")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -64,7 +66,7 @@ func runQKRoPE(args []string, stderr io.Writer) int {
 		return 2
 	}
 	if *facts == "" || *positionSpec == "" || (*out == "") == (*check == "") || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: eg compile qk-rope -facts facts.json [-layer index] -positions 0,1 {-aot-out dir | -aot-check dir}")
+		fmt.Fprintln(stderr, "usage: eg compile qk-rope -facts facts.json [-layer index] -positions 0,1 [-tileir] {-aot-out dir | -aot-check dir}")
 		return 2
 	}
 	var positions []int
@@ -76,9 +78,9 @@ func runQKRoPE(args []string, stderr io.Writer) int {
 		}
 		positions = append(positions, p)
 	}
-	artifacts, err := qkRoPEArtifacts(*facts, *layer, positions)
+	artifacts, err := qkRoPEArtifacts(*facts, *layer, positions, *withTileIR)
 	if err == nil {
-		err = publishAOT(compileOptions{aotOut: *out, aotCheck: *check}, artifacts, qkRoPETableName.MatchString)
+		err = publishAOT(compileOptions{aotOut: *out, aotCheck: *check}, artifacts, qkRoPEArtifactName.MatchString)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "egcompile: qk-rope: %v\n", err)
@@ -87,7 +89,7 @@ func runQKRoPE(args []string, stderr io.Writer) int {
 	return 0
 }
 
-func qkRoPEArtifacts(path string, layer int, positions []int) ([]aotArtifact, error) {
+func qkRoPEArtifacts(path string, layer int, positions []int, withTileIR bool) ([]aotArtifact, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read model facts: %w", err)
@@ -145,12 +147,21 @@ func qkRoPEArtifacts(path string, layer int, positions []int) ([]aotArtifact, er
 			aotArtifact{cosName + ".f32le", cosData},
 			aotArtifact{sinName + ".f32le", sinData},
 		)
-		receipt.Stages = append(receipt.Stages, qkRoPEStage{
+		stageReceipt := qkRoPEStage{
 			Name: stage.Name, Entry: p.Name + "_run", Heads: heads,
 			Inputs: p.Inputs, Weights: stage.Weights, Temporaries: p.Temps, Output: p.Output,
 			TableEncoding: "float32_little_endian_row_major",
 			Tables:        []string{cosName + ".f32le", sinName + ".f32le"},
-		})
+		}
+		if withTileIR {
+			files, launches, err := qkTileArtifacts(stage.Name, p)
+			if err != nil {
+				return nil, fmt.Errorf("export %s Tile IR: %w", stage.Name, err)
+			}
+			artifacts = append(artifacts, files...)
+			stageReceipt.TileIR = launches
+		}
+		receipt.Stages = append(receipt.Stages, stageReceipt)
 	}
 	if len(receipt.Stages) != 2 {
 		return nil, fmt.Errorf("imported layer did not provide both q and k stages")

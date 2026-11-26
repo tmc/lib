@@ -55,3 +55,9 @@ The outputs share the same interleaved position layout within each
 attention head. The stages cover projection and rotary embedding through
 the existing BF16 model importer. They stop before cache writes and
 attention.
+
+Add `-tileir` to both commands to include one Tile IR module per planned
+kernel. The staged receipt lists their entries, exact tile-block grids,
+and bindings from entry parameters to plan tensors. Apply the bindings
+and execute the launches in receipt order. The CUDA launch geometry is
+specific to the CUDA source.
