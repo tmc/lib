@@ -20,4 +20,8 @@
 // adapter. It provides no hardware, performance, or native qualification.
 // Native promotion is refused with [ErrPlanAssociationUnavailable] until a
 // compiler adapter can authenticate a search executable against a plan.
+//
+// [TuneGraphNode] evaluates one owner-bound resident node with dormant
+// timing and a held-out logprob canary. It calls the graph owner's
+// quiescence boundary before installing or restoring the CUDA function.
 package kernelagent
