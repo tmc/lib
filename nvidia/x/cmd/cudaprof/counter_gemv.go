@@ -30,17 +30,22 @@ type counterGEMVOptions struct {
 	implementation, selection, arm, metrics string
 	passes                                  uint
 	token                                   int
+	cubin, artifactSHA256s, outputDigest    string
+	oracle                                  bool
 }
 
 func runCounterGEMVCommand(args []string) error { return runCounterGEMV(args, os.Stdout) }
 func runCounterGEMV(args []string, out io.Writer) (err error) {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" {
-		fmt.Fprintln(out, "Usage: cudaprof counter-gemv workload|collect [options]")
+		fmt.Fprintln(out, "Usage: cudaprof counter-gemv workload|collect|optimizer [options]")
 		return nil
 	}
 	o, err := parseCounterGEMV(args[0], args[1:], out)
 	if err != nil || o == nil {
 		return err
+	}
+	if o.operation == "optimizer" {
+		return runCounterGEMVOptimizer(*o, out)
 	}
 	if os.Getenv("GPU_LOCK_HELD") == "" {
 		return errors.New("counter-gemv: GPU_LOCK_HELD is unset; use one existing gpu-lock hold")
@@ -83,7 +88,7 @@ func runCounterGEMV(args []string, out io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, dev.Close()) }()
-	workload, err := newCounterGEMV(dev, *o)
+	workload, err := newCounterGEMV(dev, *o, nil)
 	if err != nil {
 		return err
 	}
@@ -160,23 +165,30 @@ type counterGEMVControl struct {
 }
 
 func parseCounterGEMV(operation string, args []string, out io.Writer) (*counterGEMVOptions, error) {
-	if operation != "workload" && operation != "collect" {
+	if operation != "workload" && operation != "collect" && operation != "optimizer" {
 		return nil, fmt.Errorf("counter-gemv: unknown operation %q", operation)
 	}
-	o := &counterGEMVOptions{operation: operation}
+	o := &counterGEMVOptions{operation: operation, implementation: "simple", arm: "base", passes: 16}
 	fs := flag.NewFlagSet("counter-gemv "+operation, flag.ContinueOnError)
 	fs.SetOutput(out)
 	fs.Usage = func() { fmt.Fprintf(out, "Usage: cudaprof counter-gemv %s [options]\n", operation); fs.PrintDefaults() }
 	fs.IntVar(&o.device, "device", 0, "CUDA device ordinal")
 	fs.IntVar(&o.rows, "rows", 128, "matrix rows (1 to 1024)")
 	fs.IntVar(&o.cols, "cols", 256, "matrix columns (1 to 8192)")
-	fs.StringVar(&o.implementation, "implementation", "simple", "simple or unroll, with the same operation and geometry")
 	fs.IntVar(&o.iterations, "iterations", 4, "ordinary workload marker count (2 to 1024)")
-	fs.StringVar(&o.selection, "selection", "", "qualified counter-receipt select JSON (required for collect)")
-	fs.StringVar(&o.arm, "arm", "base", "historical base or target launch")
-	fs.IntVar(&o.token, "token", 0, "exact selected token index")
-	fs.StringVar(&o.metrics, "metrics", "", "comma-separated native metrics (required for collect)")
-	fs.UintVar(&o.passes, "max-passes", 16, "maximum user replay passes (1 to 64)")
+	if operation == "optimizer" {
+		fs.StringVar(&o.cubin, "cubin", "", "audited CUDA ELF cubin")
+		fs.StringVar(&o.artifactSHA256s, "artifact-sha256s", "", "both allowed cubin digests, comma separated")
+		fs.StringVar(&o.outputDigest, "output-digest-file", "", "write the verified stdout SHA256 to this file")
+		fs.BoolVar(&o.oracle, "oracle", false, "write expected stdout on the host without CUDA")
+	} else {
+		fs.StringVar(&o.implementation, "implementation", "simple", "simple or unroll, with the same operation and geometry")
+		fs.StringVar(&o.selection, "selection", "", "qualified counter-receipt select JSON (required for collect)")
+		fs.StringVar(&o.arm, "arm", "base", "historical base or target launch")
+		fs.IntVar(&o.token, "token", 0, "exact selected token index")
+		fs.StringVar(&o.metrics, "metrics", "", "comma-separated native metrics (required for collect)")
+		fs.UintVar(&o.passes, "max-passes", 16, "maximum user replay passes (1 to 64)")
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, nil
@@ -185,6 +197,12 @@ func parseCounterGEMV(operation string, args []string, out io.Writer) (*counterG
 	}
 	if fs.NArg() != 0 || o.device < 0 || o.rows < 1 || o.rows > 1024 || o.cols < 1 || o.cols > 8192 || o.rows*o.cols > 4<<20 || o.iterations < 2 || o.iterations > 1024 || o.token < 0 || o.token >= 1024 || o.passes == 0 || o.passes > 64 || o.implementation != "simple" && o.implementation != "unroll" || o.arm != "base" && o.arm != "target" {
 		return nil, errors.New("counter-gemv: invalid workload or replay bounds")
+	}
+	if operation == "optimizer" {
+		if o.oracle && (o.cubin != "" || o.artifactSHA256s != "" || o.outputDigest != "") ||
+			!o.oracle && (o.cubin == "" || o.artifactSHA256s == "" || o.outputDigest == "") || o.device != 0 {
+			return nil, errors.New("counter-gemv optimizer: use -oracle, or bind -cubin, -artifact-sha256s and -output-digest-file on device 0")
+		}
 	}
 	if operation == "collect" {
 		if o.selection == "" || o.metrics == "" {
@@ -258,29 +276,40 @@ func counterGEMVFloatHash(values ...[]float32) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
-func newCounterGEMV(dev *cuda.Device, o counterGEMVOptions) (w *counterGEMVWorkload, err error) {
+func newCounterGEMV(dev *cuda.Device, o counterGEMVOptions, image []byte) (w *counterGEMVWorkload, err error) {
 	w = &counterGEMVWorkload{dev: dev, o: o}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, w.close())
 		}
 	}()
-	source := "#define UNROLL 0\n" + counterGEMVSource
-	if o.implementation == "unroll" {
-		source = "#define UNROLL 1\n" + counterGEMVSource
-	}
-	digest := sha256.Sum256([]byte(source))
-	w.sourceSHA = hex.EncodeToString(digest[:])
 	w.matrix, w.vector, w.expected = counterGEMVInputs(o.rows, o.cols)
 	w.inputSHA = counterGEMVFloatHash(w.matrix, w.vector)
 	w.expectedSHA = counterGEMVFloatHash(w.expected)
-	cm, err := nvrtc.Compile(source, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
-	if err != nil {
-		return w, err
-	}
-	module, err := cm.Load(dev)
-	if err != nil {
-		return w, err
+	var module driver.Module
+	if image == nil {
+		source := "#define UNROLL 0\n" + counterGEMVSource
+		if o.implementation == "unroll" {
+			source = "#define UNROLL 1\n" + counterGEMVSource
+		}
+		digest := sha256.Sum256([]byte(source))
+		w.sourceSHA = hex.EncodeToString(digest[:])
+		cm, err := nvrtc.Compile(source, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
+		if err != nil {
+			return w, err
+		}
+		module, err = cm.Load(dev)
+		if err != nil {
+			return w, err
+		}
+	} else {
+		if err := dev.WithContext(func() error {
+			var err error
+			module, err = driver.ModuleLoadData(image)
+			return err
+		}); err != nil {
+			return w, err
+		}
 	}
 	w.closeModule = func() error { return dev.WithContext(module.Close) }
 	if err = dev.WithContext(func() error { var e error; w.fn, e = module.Function("cudaprof_gemv"); return e }); err != nil {

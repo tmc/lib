@@ -103,3 +103,26 @@ cd nvidia
 go test ./x/cudaprof/counters ./x/cuptirange ./x/cmd/cudaprof \
   -run 'TestCollect|TestReplayWitness|TestNativeReplayRange|TestCounterGEMV|TestDirectLaunchGeometry|TestKernelReplayGeometryWitness|ExampleCollect'
 ```
+
+## Optimizer campaign workload
+
+Use a host-audited CUDA cubin containing `cudaprof_gemv` with the ABI shown by
+`counterGEMVSource`. Keep each arm's PTX and cubin with the optimizer plan and
+campaign artifact stamps. Pass the same two allowed SHA-256 digests and options
+to both arms. The only command argument that differs is the path to the cubin.
+
+```sh
+"$C" counter-gemv optimizer -oracle > "$D/expected.txt"
+"$C" counter-gemv optimizer -cubin "$D/base.cubin" \
+  -artifact-sha256s "$BASE_CUBIN_SHA,$TARGET_CUBIN_SHA" \
+  -output-digest-file "$D/output.sha256"
+```
+
+Repeat the same dimensions and iteration count for the CPU oracle and both GPU
+arms. The workload validates each poisoned output against the CPU result and
+writes the digest of its verified stdout to the output witness file. Pass that
+file to capture with `--output-digest-file`. For completion evidence, capture
+with `--finalize exit-group --capture-range none --stamp-device
+--observe-isolation --api-records=all --witness-device-completion`.
+Use `--metrics off` on timing captures. A separate diagnostic capture needs
+a supported single-pass counter request and exactly one sampled eager launch.
