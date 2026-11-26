@@ -83,6 +83,18 @@ CUptiResult cuptiActivityRegisterCallbacks(CUpti_BuffersCallbackRequestFunc requ
    offset no field names. So the stub numbers the calls as they arrive and the
    control reads the two numbers back. A control that only asked "was it
    registered" would pass on the broken order. */
+static _Atomic unsigned attribute_calls;
+
+CUptiResult cuptiActivitySetAttribute(int attr, size_t *size, void *value) {
+	(void)attr;
+	(void)size;
+	(void)value;
+	atomic_fetch_add(&attribute_calls, 1);
+	return CUPTI_SUCCESS;
+}
+
+unsigned cudaprof_test_attribute_calls(void) { return atomic_load(&attribute_calls); }
+
 static _Atomic unsigned call_sequence;
 static _Atomic unsigned timestamp_registered_at;
 static _Atomic unsigned first_enable_at;

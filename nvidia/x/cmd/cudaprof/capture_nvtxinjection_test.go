@@ -214,6 +214,7 @@ func TestCaptureStatusCarriesTheAgentsNVTXAccount(t *testing.T) {
 		Env:          []string{"PATH=" + os.Getenv("PATH"), "NVTX_INJECTION64_PATH=/elsewhere/libcupti.so.13"},
 		Inject:       target,
 		InjectMode:   injectModeCUDA,
+		Markers:      "1",
 		Stdout:       io.Discard,
 		DrainTimeout: time.Second,
 	})

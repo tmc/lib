@@ -20,6 +20,7 @@ func TestCUPTIAblation(t *testing.T) {
 			"CUDAPROF_DORMANT=1",
 			"CUDAPROF_API_CALLBACKS=all",
 			"CUDAPROF_API_RECORDS=all",
+			"CUDAPROF_MARKERS=1",
 			"CUDAPROF_GRAPH_LIFECYCLE=1",
 			"CUDAPROF_MEMSETS=1",
 			"CUDAPROF_PENDING_RECORDS=",
@@ -103,4 +104,96 @@ func TestCUPTIAblation(t *testing.T) {
 	t.Run("combined", func(t *testing.T) {
 		run(t, map[string]string{"MEMCPY": "0", "SYNCHRONIZATION": "0", "DRIVER_CB": "0", "KERNEL_MODE": "serial"})
 	})
+}
+
+func TestGraphModeDefaults(t *testing.T) {
+	for _, tt := range []struct {
+		name, graph, markers, driver, annotate, records, domain string
+		wantMarkers, wantDriver                                 bool
+	}{
+		{"implicit", "", "", "", "", "", "runtime", false, false},
+		{"graph-driver-range", "graph", "", "", "", "", "driver", false, false},
+		{"explicit", "graph", "1", "1", "", "", "runtime", true, true},
+		{"feature-opt-ins", "graph", "", "", "1", "all", "driver", true, true},
+		{"node", "node", "", "", "", "", "runtime", true, true},
+		{"node-opt-out", "node", "0", "0", "", "", "runtime", false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, status, captures := runEnv(t, []string{
+				"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi", "CUDAPROF_DORMANT=1",
+				"CUDAPROF_GRAPH_TRACE=" + tt.graph, "CUDAPROF_MARKERS=" + tt.markers,
+				"CUDAPROF_DRIVER_ACTIVITY=" + tt.driver, "CUDAPROF_ANNOTATE_GRAPHS=" + tt.annotate,
+				"CUDAPROF_API_RECORDS=" + tt.records,
+			}, "ablation", tt.domain)
+			if status.ExitStatus() != 0 || len(r.Calls) != 15 || r.Cycles != 2 {
+				t.Fatalf("range harness exited %v: %+v", status, r)
+			}
+			c := only(t, captures)
+			if len(c.ranges) != 4 || c.finalized == nil {
+				t.Fatalf("range evidence lost: edges=%v finalized=%v", c.ranges, c.finalized)
+			}
+			var cap struct {
+				Markers bool `json:"nvtx_markers"`
+				Driver  bool `json:"driver_api"`
+				Runtime bool `json:"runtime_api"`
+			}
+			if err := json.Unmarshal(c.capabilityJSON, &cap); err != nil {
+				t.Fatal(err)
+			}
+			if cap.Markers != tt.wantMarkers || cap.Driver != tt.wantDriver || !cap.Runtime ||
+				(r.Calls[8] > 0) != tt.wantMarkers || (r.Calls[9] > 0) != tt.wantDriver {
+				t.Fatalf("capability %+v, activity calls %v", cap, r.Calls)
+			}
+		})
+	}
+}
+
+func TestCUPTIAblationInitProbes(t *testing.T) {
+	for _, tt := range []struct {
+		key   string
+		calls []bool
+	}{
+		{"", []bool{true, true, true, true, true}},
+		{"INIT", []bool{false, false, false, false, false}},
+		{"CLOCK_UNIFY", []bool{true, false, true, true, true}},
+		{"INIT_ATTRIBUTES", []bool{true, true, false, true, true}},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			env := []string{"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi", "CUDAPROF_DORMANT=1", "CUDAPROF_ABLATE_INIT=1", "CUDAPROF_ABLATE_CLOCK_UNIFY=1", "CUDAPROF_ABLATE_INIT_ATTRIBUTES=1"}
+			if tt.key != "" {
+				env = append(env, "CUDAPROF_ABLATE_"+tt.key+"=0")
+			}
+			r, status, captures := runEnv(t, env, "init-probe")
+			if status.ExitStatus() != 0 || len(r.Calls) != len(tt.calls) {
+				t.Fatalf("probe exited %v: %+v", status, r)
+			}
+			for i, want := range tt.calls {
+				if (r.Calls[i] > 0) != want {
+					t.Errorf("call counts %v, want activity mask %v", r.Calls, tt.calls)
+				}
+			}
+			c := only(t, captures)
+			if c.finalized == nil || (tt.key == "INIT" && r.RingAfter != 0) {
+				t.Fatalf("finalized=%v, ring=%d", c.finalized, r.RingAfter)
+			}
+			var cap struct {
+				Ablation map[string]bool `json:"ablation"`
+			}
+			if err := json.Unmarshal(c.capabilityJSON, &cap); err != nil {
+				t.Fatal(err)
+			}
+			if tt.key == "INIT" {
+				if r.FinalizeRC != -1 || c.finalized.State != "init_ablated" {
+					t.Fatalf("preload control reported %+v", c.finalized)
+				}
+			} else if r.FinalizeRC != 0 {
+				t.Fatalf("finalize returned %d", r.FinalizeRC)
+			}
+			if tt.key != "" {
+				if value, ok := cap.Ablation["CUDAPROF_ABLATE_"+tt.key]; !ok || value {
+					t.Fatalf("ablation receipt %+v", cap)
+				}
+			}
+		})
+	}
 }

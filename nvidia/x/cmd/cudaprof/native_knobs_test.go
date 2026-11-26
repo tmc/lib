@@ -498,3 +498,35 @@ func TestNativeSwitchDefaultsMatchAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeKnobsGraphActivityFlags(t *testing.T) {
+	argv := []string{"--markers", "--driver-activity", "-o", "x", "--", "target"}
+	o, err := parseCaptureArgs(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, env, err := switchLaunchers(nil, o)["capture"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"CUDAPROF_MARKERS", "CUDAPROF_DRIVER_ACTIVITY"} {
+		if lookupEnv(env, k) != "1" || receipt[k].Source != "flag" {
+			t.Errorf("capture: %s = %q with receipt %+v", k, lookupEnv(env, k), receipt[k])
+		}
+	}
+	for _, tt := range []struct{ kind, endpoint string }{{"record", "--dir"}, {"stream", "--socket"}} {
+		raw, err := parseRawArgs(tt.kind, []string{tt.endpoint, "out", "-inject", "agent.so", "--markers", "--driver-activity", "--", "target"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		launch, err := raw.launch(nil, "out", "agent.so")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"CUDAPROF_MARKERS", "CUDAPROF_DRIVER_ACTIVITY"} {
+			if lookupEnv(launch.env, k) != "1" || launch.knobs[k].Source != "flag" {
+				t.Errorf("%s: %s = %q with receipt %+v", tt.kind, k, lookupEnv(launch.env, k), launch.knobs[k])
+			}
+		}
+	}
+}

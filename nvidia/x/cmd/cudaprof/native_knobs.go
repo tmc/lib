@@ -134,6 +134,9 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_ABLATE_DRIVER_CB", Kind: "ablation", Default: "1"},
 	{Name: "CUDAPROF_ABLATE_EXTERNAL_CORRELATION", Kind: "ablation", Default: "1"},
 	{Name: "CUDAPROF_ABLATE_GRAPH_TRACE", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_INIT", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_CLOCK_UNIFY", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_INIT_ATTRIBUTES", Kind: "ablation", Default: "1"},
 	{Name: "CUDAPROF_ABLATE_KERNEL", Kind: "ablation", Default: "1"},
 	{Name: "CUDAPROF_ABLATE_MARKER", Kind: "ablation", Default: "1"},
 	{Name: "CUDAPROF_ABLATE_MEMCPY", Kind: "ablation", Default: "1"},
@@ -191,6 +194,7 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_DIAG_TIMING", Kind: "switch", Policy: "pin", Default: "0", Capability: "diag_timing", Off: "off", on: onUnless("CUDAPROF_DIAG_TIMING", "", "0", "off")},
 	{Name: "CUDAPROF_DORMANT", Kind: "switch", Policy: "pin", Default: "0", Capability: "dormant", Off: "off", on: onIf("CUDAPROF_DORMANT", "1")},
 	// Only profiler-stop and exit-group change the finalizer.
+	{Name: "CUDAPROF_DRIVER_ACTIVITY", Kind: "switch", Policy: "refuse", Default: "auto"},
 	{Name: "CUDAPROF_FINALIZE", Kind: "switch", Policy: "refuse", Default: "exit", Capability: "finalize", Off: "exit", on: onIf("CUDAPROF_FINALIZE", "profiler-stop", "exit-group")},
 	// The path of the file whose appearance finalizes the journal; 0 and
 	// empty are off. capture exports the path under --finalize-request.
@@ -214,6 +218,7 @@ var nativeKnobs = []nativeKnob{
 	// The value is the request directory capture prepared; record and
 	// stream prepare none and export 0.
 	{Name: "CUDAPROF_METRICS", Kind: "switch", Policy: "pin", Default: "0", on: onUnless("CUDAPROF_METRICS", "", "0", "off")},
+	{Name: "CUDAPROF_MARKERS", Kind: "switch", Policy: "refuse", Default: "auto"},
 	{Name: "CUDAPROF_MEMSETS", Kind: "switch", Policy: "pin", Default: "0", Capability: "memsets_requested", on: onIf("CUDAPROF_MEMSETS", "1")},
 	{Name: "CUDAPROF_MODULES", Kind: "switch", Policy: "pin", Default: "0", Capability: "modules", Off: "off", on: onUnless("CUDAPROF_MODULES", "0", "off")},
 	{Name: "CUDAPROF_PCSAMPLING", Kind: "switch", Policy: "refuse", Default: "0", Capability: "pc_sampling", Off: "off", on: onUnless("CUDAPROF_PCSAMPLING", "", "0", "off")},

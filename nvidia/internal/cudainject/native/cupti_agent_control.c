@@ -50,6 +50,7 @@ void cudaprof_test_hold_drain(int held);
 int cudaprof_test_args_idle(unsigned timeout_ms);
 size_t cudaprof_test_pending(size_t *capacity);
 int cudaprof_test_pending_ring_allocated(void);
+unsigned cudaprof_test_attribute_calls(void);
 unsigned cudaprof_test_activity_enable_calls(CUpti_ActivityKind kind);
 unsigned cudaprof_test_callback_enable_calls(CUpti_CallbackDomain domain);
 unsigned cudaprof_test_subscribe_calls(void);
@@ -400,6 +401,14 @@ static void race_admitted_hook(void) {
 int cudaprof_test_overhead_lock_wait(void);
 
 int main(int argc, char **argv) {
+	if (argc > 1 && strcmp(argv[1], "init-probe") == 0) {
+		int registered = cudaprof_test_callbacks_registered();
+		int finalize = cudaprof_finalize();
+		printf("{\"scenario\":\"init-probe\",\"calls\":[%d,%u,%u,%u,%u],\"finalize_rc\":%d,\"ring_after\":%d}\n",
+			registered, cudaprof_test_timestamp_registered_at(), cudaprof_test_attribute_calls(),
+			cudaprof_test_first_enable_at(), cudaprof_test_subscribe_calls(), finalize, cudaprof_test_pending_ring_allocated());
+		return 0;
+	}
 	if (!cudaprof_test_callbacks_registered()) {
 		fprintf(stderr, "producer did not register CUPTI callbacks; CUDAPROF_TRANSPORT/CUDAPROF_SESSION unset?\n");
 		return 2;
@@ -965,9 +974,10 @@ int main(int argc, char **argv) {
 		int ring_before = cudaprof_test_pending_ring_allocated();
 		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCapture_v10000, CUPTI_API_EXIT, NULL, 1, 0);
 		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_v10000, CUPTI_API_EXIT, NULL, 2, 0);
+		int use_driver = argc > 2 && strcmp(argv[2], "driver") == 0;
 		unsigned cycles = 0;
 		for (int i = 0; i < 2; i++) {
-			if (cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000, CUPTI_API_EXIT)) {
+			if (!use_driver && cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000, CUPTI_API_EXIT)) {
 				if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000, CUPTI_API_ENTER)) return 2;
 			} else if (cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) {
 				if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 3;

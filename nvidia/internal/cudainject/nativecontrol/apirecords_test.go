@@ -155,7 +155,7 @@ func TestAPIRecordsKeepOnlyReferenced(t *testing.T) {
 		"runtime": uint32(cupti.RuntimeCBIDSize) + 8,
 		"driver":  uint32(cupti.DriverCBIDSize) + 8,
 	}
-	result, status, captures := runEnv(t, []string{"CUDAPROF_WINDOW_MS=10"}, "api-records",
+	result, status, captures := runEnv(t, []string{"CUDAPROF_WINDOW_MS=10", "CUDAPROF_DRIVER_ACTIVITY=1"}, "api-records",
 		strconv.FormatUint(uint64(limits["runtime"]), 10), strconv.FormatUint(uint64(limits["driver"]), 10), "150")
 	var offered uint64
 	for _, limit := range limits {
@@ -273,7 +273,7 @@ func TestAPIRecordModes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, status, captures := runEnv(t, tt.env, "api-records", strconv.Itoa(limit), strconv.Itoa(limit), "0")
+			result, status, captures := runEnv(t, append([]string{"CUDAPROF_GRAPH_TRACE=node"}, tt.env...), "api-records", strconv.Itoa(limit), strconv.Itoa(limit), "0")
 			if status.ExitStatus() != 0 {
 				t.Fatalf("harness exited %v", status)
 			}

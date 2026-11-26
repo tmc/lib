@@ -22,18 +22,20 @@ const nativeKnobsFile = "native-knobs.json"
 // the target. Neither reads journals, converts profiles, nor validates a
 // target's recording after exit. The consumer owns that work and its cost.
 type rawOptions struct {
-	kind       string
-	endpoint   string
-	inject     string
-	injectMode string
-	modules    string
-	modulesSet bool
-	windowMS   int
-	windowSet  bool
-	apiRecords string
-	args       string
-	diagTiming string
-	apiCalls   string
+	kind                          string
+	endpoint                      string
+	inject                        string
+	injectMode                    string
+	modules                       string
+	modulesSet                    bool
+	windowMS                      int
+	windowSet                     bool
+	apiRecords                    string
+	args                          string
+	diagTiming                    string
+	apiCalls                      string
+	markers, driverActivity       bool
+	markersSet, driverActivitySet bool
 	// budgets holds the agent budgets a flag set; every other budget is
 	// exported at its default. See nativeKnobs.
 	budgets map[string]string
@@ -67,6 +69,8 @@ func parseRawArgs(kind string, args []string) (rawOptions, error) {
 			return parseNativeBudget(o.budgets, b.flag, v)
 		})
 	}
+	f.BoolVar(&o.markers, "markers", false, "enable NVTX marker activity in graph mode")
+	f.BoolVar(&o.driverActivity, "driver-activity", false, "enable CUPTI driver API activity in graph mode")
 	f.StringVar(&o.apiCalls, "api-callbacks", "off", "all records every runtime and driver API call through the callback API (kind 16), a diagnostic configuration whose overhead is not the default's: off or all")
 	f.StringVar(&o.diagTiming, "diag-timing", "off", "CLOCK_MONOTONIC spans of the agent's journal writes, flushes, buffer completions, admission waits and argument copies (kind 15; read with cudaprof diag): off or on")
 	f.Usage = func() {
@@ -89,6 +93,8 @@ func parseRawArgs(kind string, args []string) (rawOptions, error) {
 	f.Visit(func(v *flag.Flag) {
 		o.modulesSet = o.modulesSet || v.Name == "modules"
 		o.windowSet = o.windowSet || v.Name == "window-ms"
+		o.markersSet = o.markersSet || v.Name == "markers"
+		o.driverActivitySet = o.driverActivitySet || v.Name == "driver-activity"
 	})
 	o.command = append([]string(nil), f.Args()...)
 	switch {
@@ -253,6 +259,14 @@ func (o rawOptions) launch(base []string, endpoint, agent string) (rawLaunch, er
 		"CUDAPROF_API_CALLBACKS": apiCallbacksMode(o.apiCalls),
 	})
 	env = pinNativeBudgets(env, o.budgets, map[string]string{"CUDAPROF_WINDOW_MS": strconv.Itoa(windowMS)})
+	if o.markersSet {
+		env = setCaptureEnv(env, "CUDAPROF_MARKERS", onOff(o.markers))
+		sources["CUDAPROF_MARKERS"] = "flag"
+	}
+	if o.driverActivitySet {
+		env = setCaptureEnv(env, "CUDAPROF_DRIVER_ACTIVITY", onOff(o.driverActivity))
+		sources["CUDAPROF_DRIVER_ACTIVITY"] = "flag"
+	}
 	if o.apiRecords != "" {
 		env = setCaptureEnv(env, "CUDAPROF_API_RECORDS", o.apiRecords)
 		sources["CUDAPROF_API_RECORDS"] = "flag"

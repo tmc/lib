@@ -75,7 +75,7 @@ func TestCapabilityReportsNVTXInjection(t *testing.T) {
 					env = append(env, kv)
 				}
 			}
-			_, _, captures := runBuilt(t, bin, append(env, tt.env...), "sustained", "1", "1", "8", "0")
+			_, _, captures := runBuilt(t, bin, append(append(env, tt.env...), "CUDAPROF_MARKERS=1"), "sustained", "1", "1", "8", "0")
 			c := only(t, captures)
 			if !c.capability.NVTXMarkers {
 				t.Fatal("nvtx_markers false: marker activity was never enabled, so nvtx_injection would be about nothing")

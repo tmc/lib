@@ -1625,6 +1625,8 @@ Options:
                                 admission, the capture is labelled diagnostic, and a campaign
                                 arm using it is UNQUALIFIED at best. off (the default) enables
                                 no extra callback
+  --markers                     enable NVTX marker activity in graph mode
+  --driver-activity             enable CUPTI driver API activity in graph mode
   --overhead-counters           retain opt-in agent callback, flush CPU, and mutex attribution
   --diag-timing                 record the agent's own journal writes, CUPTI flushes, buffer
                                 completions, admission waits and argument copies with their

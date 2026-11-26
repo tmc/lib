@@ -407,8 +407,9 @@ type captureOptions struct {
 	// buffer completions, admission waits and argument copies with their
 	// CLOCK_MONOTONIC times, exported as CUDAPROF_DIAG_TIMING. Off by
 	// default: it is a diagnostic, and its records cost journal bytes.
-	DiagTiming       bool
-	OverheadCounters bool
+	DiagTiming              bool
+	OverheadCounters        bool
+	Markers, DriverActivity string
 	// Budgets holds the agent budgets a flag set (--args-queue,
 	// --args-launch-bytes, --args-total-bytes, --buffer-pool), by variable
 	// name. Every other budget is exported at its default; none is taken
@@ -1129,6 +1130,16 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.Args = v
+		case "--markers", "--driver-activity":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			if name == "--markers" {
+				o.Markers = onOff(v)
+			} else {
+				o.DriverActivity = onOff(v)
+			}
 		case "--overhead-counters":
 			v, err := captureBool(name, value, hasValue)
 			if err != nil {
@@ -1922,6 +1933,11 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	if o.GraphTrace != "" {
 		env = setCaptureEnv(env, "CUDAPROF_GRAPH_TRACE", string(o.GraphTrace))
 	}
+	for k, v := range map[string]string{"CUDAPROF_MARKERS": o.Markers, "CUDAPROF_DRIVER_ACTIVITY": o.DriverActivity} {
+		if v != "" {
+			env = setCaptureEnv(env, k, v)
+		}
+	}
 	env = pinNativeSwitches(env, captureSwitchPins(o))
 	// The agents watch a file in the transport directory, which every
 	// process of the capture already shares, not the caller's path: the
@@ -2063,6 +2079,8 @@ func captureKnobSources(o captureOptions) map[string]string {
 	set := map[string]bool{
 		"CUDAPROF_CAPTURE_RANGE":     o.CaptureRange != "",
 		"CUDAPROF_DORMANT":           o.dormantSet || o.Dormant,
+		"CUDAPROF_MARKERS":           o.Markers != "",
+		"CUDAPROF_DRIVER_ACTIVITY":   o.DriverActivity != "",
 		"CUDAPROF_OVERHEAD_COUNTERS": o.OverheadCounters,
 		"CUDAPROF_FINALIZE":          o.Finalize != "",
 		"CUDAPROF_FINALIZE_REQUEST":  o.finalizeArmed(),

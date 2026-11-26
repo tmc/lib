@@ -2086,7 +2086,7 @@ func TestShortMemcpyActivityLayoutIsRejected(t *testing.T) {
 // would no longer identify a pair. That ambiguity is real in CUPTI too; this
 // control is about the producer's transcription, not about resolving it.
 func TestNVTXMarkersArriveAsPairs(t *testing.T) {
-	_, _, captures := run(t, "sustained", "1", "1", "8", "0", "0", "4")
+	_, _, captures := runEnv(t, []string{"CUDAPROF_MARKERS=1"}, "sustained", "1", "1", "8", "0", "0", "4")
 	c := only(t, captures)
 	if !c.capability.NVTXMarkers {
 		t.Fatal("capability reports nvtx_markers = false: the producer never enabled CUPTI_ACTIVITY_KIND_MARKER, so every assertion below would be about an empty set")

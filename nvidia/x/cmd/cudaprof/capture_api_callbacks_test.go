@@ -44,14 +44,15 @@ func TestCaptureAPICallbacksEndToEnd(t *testing.T) {
 	for _, tt := range tests {
 		t.Run("api-records="+tt.apiRecords, func(t *testing.T) {
 			result, err := runCapture(t.Context(), captureOptions{
-				command:      []string{target, "api-callbacks"},
-				Env:          []string{"PATH=" + os.Getenv("PATH")},
-				NoInject:     true,
-				Args:         true,
-				APIRecords:   tt.apiRecords,
-				APICallbacks: "all",
-				Stdout:       io.Discard,
-				DrainTimeout: time.Second,
+				command:        []string{target, "api-callbacks"},
+				Env:            []string{"PATH=" + os.Getenv("PATH")},
+				NoInject:       true,
+				Args:           true,
+				APIRecords:     tt.apiRecords,
+				DriverActivity: "1",
+				APICallbacks:   "all",
+				Stdout:         io.Discard,
+				DrainTimeout:   time.Second,
 			})
 			if err != nil {
 				t.Fatal(err)
