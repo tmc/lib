@@ -226,11 +226,11 @@ func TestOptimizerCaptureImage(t *testing.T) {
 	delete(o.artifacts, "target_cubin")
 	cap.Files = map[string][]byte{"candidate.ptx": ptx}
 	cap.Modules[0].Code.PTX = "candidate.ptx"
-	if _, err := o.checkCapture(cap, records, 1); err != nil {
-		t.Fatalf("captured PTX: %v", err)
-	}
-	cap.Files["candidate.ptx"] = []byte("wrong PTX")
 	if _, err := o.checkCapture(cap, records, 1); err == nil {
-		t.Fatal("wrong PTX accepted")
+		t.Fatal("detached PTX accepted as loaded image")
+	}
+	cap.Modules[0].ImageSHA256 = campaignDigest(ptx)
+	if _, err := o.checkCapture(cap, records, 1); err != nil {
+		t.Fatalf("captured PTX image digest: %v", err)
 	}
 }

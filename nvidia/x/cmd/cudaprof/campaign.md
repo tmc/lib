@@ -164,7 +164,8 @@ arguments apart from the artifact path. For preassembled workloads, retain both 
 add `base_cubin` and `target_cubin` stamps, and pass the corresponding
 cubin as a workload argument. The baseline cubin must match the plan.
 When the plan predates candidate assembly, the campaign freezes the
-candidate cubin digest before any launch.
+candidate cubin digest before any launch. Use a preassembled cubin when
+the capture cannot identify the exact PTX bytes as the loaded image.
 
 Use equal expected marker counts, at least six blocks, and the NVTX shape
 gate. Use `--metrics off` for timing and leave PC and PM sampling disabled.

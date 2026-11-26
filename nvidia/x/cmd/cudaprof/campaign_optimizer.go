@@ -284,7 +284,7 @@ func (o *optimizerCampaign) checkCapture(cap *cudaprof.Capture, records timeline
 		}
 		switch {
 		case cubin != "" && module.ImageSHA256 == cubin:
-		case cubin == "" && (module.ImageSHA256 == ptx || len(cap.Files[module.Code.PTX]) > 0 && campaignDigest(cap.Files[module.Code.PTX]) == ptx):
+		case cubin == "" && module.ImageSHA256 == ptx:
 		default:
 			return h, fmt.Errorf("optimizer campaign: module for %s differs from the %s artifact", o.kernel, strings.TrimSuffix(prefix, "_"))
 		}
