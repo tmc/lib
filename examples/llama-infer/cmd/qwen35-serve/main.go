@@ -312,6 +312,18 @@ func (j *pendingJob) send(ev tokenEvent) bool {
 	}
 }
 
+func (j *pendingJob) receive() (tokenEvent, bool) {
+	if j.cancelled() {
+		return tokenEvent{}, false
+	}
+	select {
+	case <-j.done:
+		return tokenEvent{}, false
+	case ev, ok := <-j.events:
+		return ev, ok
+	}
+}
+
 type activeSlot struct {
 	slot        int32
 	job         *pendingJob
@@ -381,17 +393,21 @@ func (s *batchServer) loop() {
 			time.Sleep(s.coalesceWindow)
 			s.mu.Lock()
 		}
+		// Sweep all queued requests even when every physical slot is busy.
+		live := s.queue[:0]
+		for _, job := range s.queue {
+			if job.cancelled() {
+				close(job.events)
+			} else {
+				live = append(live, job)
+			}
+		}
+		clear(s.queue[len(live):])
+		s.queue = live
 		var newlyAdmitted []*activeSlot
 		for i := 0; i < s.maxBatch && len(s.queue) > 0; i++ {
 			if slots[i] != nil {
 				continue
-			}
-			for len(s.queue) > 0 && s.queue[0].cancelled() {
-				close(s.queue[0].events)
-				s.queue = s.queue[1:]
-			}
-			if len(s.queue) == 0 {
-				break
 			}
 			job := s.queue[0]
 			s.queue = s.queue[1:]
@@ -634,7 +650,11 @@ func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Connection", "keep-alive")
 		flusher, _ := w.(http.Flusher)
 
-		for ev := range job.events {
+		for {
+			ev, ok := job.receive()
+			if !ok {
+				return
+			}
 			if ev.err != nil {
 				return
 			}
@@ -675,13 +695,16 @@ func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) 
 				flusher.Flush()
 			}
 		}
-		return
 	}
 
 	var textBuf strings.Builder
 	var finishReason string
 	var promptToks, compToks int
-	for ev := range job.events {
+	for {
+		ev, ok := job.receive()
+		if !ok {
+			break
+		}
 		if ev.err != nil {
 			http.Error(w, ev.err.Error(), http.StatusInternalServerError)
 			return
@@ -696,6 +719,9 @@ func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	if job.cancelled() {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(completionResponse{
 		ID:      id,

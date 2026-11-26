@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -206,5 +210,27 @@ func TestPairedCancellationDiscardsPendingAndUnblocksSlot(t *testing.T) {
 	}
 	if ev, ok := <-as.job.events; ok {
 		t.Fatalf("cancelled pending token leaked: %+v", ev)
+	}
+}
+
+func TestQueuedCancelledCompletionDoesNotWaitForAdmission(t *testing.T) {
+	for _, body := range []string{
+		`{"prompt":"Hi","stream":false}`,
+		`{"prompt":"Hi","stream":true}`,
+	} {
+		s := newBatchServer(&mockStepper{}, testTokenizer(t), "test", 8, 64)
+		ctx, cancel := context.WithCancel(context.Background())
+		req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body)).WithContext(ctx)
+		finished := make(chan struct{})
+		go func() {
+			s.handleCompletions(httptest.NewRecorder(), req)
+			close(finished)
+		}()
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(time.Second):
+			t.Fatal("cancelled handler waited for a scheduler that had never started")
+		}
 	}
 }
