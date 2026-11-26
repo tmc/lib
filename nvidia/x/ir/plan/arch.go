@@ -190,6 +190,7 @@ var archCaps = &modelfacts.Caps{
 		"layers.attention.scale":          modelfacts.Only(0.125),
 		"layers.attention.scale_expr":     modelfacts.Only(),
 		"layers.attention.sliding_window": modelfacts.Only(0),
+		"layers.attention.packed_q_gate":  modelfacts.Only(false),
 		"layers.attention.output_gate":    modelfacts.Lower(),
 		"layers.attention.softcap":        modelfacts.Only(0.0),
 		"layers.attention.sinks":          modelfacts.Only(""),

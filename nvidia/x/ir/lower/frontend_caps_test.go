@@ -159,6 +159,13 @@ func TestLayerCapsHold(t *testing.T) {
 		{path: "layers.attention.scale", base: dense, val: 0.1},
 		{path: "layers.attention.scale_expr", base: dense, val: &modelfacts.QScaleExpr{Kind: modelfacts.QScaleLog1pPos, DType: "f32", Bias: 1, Scale: 0.1}},
 		{path: "layers.attention.sliding_window", base: dense, val: 128},
+		{path: "layers.attention.packed_q_gate", base: dense, edit: func(m *modelfacts.Model) error {
+			for i := range m.Layers {
+				a := &m.Layers[i].Attention
+				a.OutputGate, a.PackedQGate = true, true
+			}
+			return nil
+		}},
 		{path: "layers.attention.output_gate", base: dense, val: true},
 		{path: "layers.attention.softcap", base: dense, val: 30.0},
 		{path: "layers.attention.sinks", base: dense, val: "sinks"},

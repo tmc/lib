@@ -105,7 +105,7 @@ type Layer struct {
 
 	// Q, K, V and O are the attention projections. Q is
 	// [Heads·HeadDim, hidden], K and V [KVHeads·HeadDim, hidden], and O
-	// [hidden, Heads·HeadDim]. With Attention.OutputGate, Q instead
+	// [hidden, Heads·HeadDim]. With Attention.PackedQGate, Q instead
 	// has two consecutive HeadDim segments per head (query, then gate).
 	Q Projection `json:"q"`
 	K Projection `json:"k"`
@@ -200,7 +200,7 @@ type Attention struct {
 	// means unlimited.
 	SlidingWindow int `json:"sliding_window,omitempty"`
 	// OutputGate reports a sigmoid gate on the attention output, computed
-	// from the second segment of each head in the packed Q projection.
+	// from the layer input.
 	OutputGate bool `json:"output_gate,omitempty"`
 	// Softcap bounds each scaled score s as Softcap·tanh(s/Softcap); 0
 	// means none.
@@ -208,6 +208,9 @@ type Attention struct {
 	// Sinks names a [Heads] tensor of per-head logits that join each
 	// softmax denominator without contributing a value; empty for none.
 	Sinks string `json:"sinks,omitempty"`
+	// PackedQGate stores the gate projection in the second segment of
+	// each head in Q instead of a separately bound projection.
+	PackedQGate bool `json:"packed_q_gate,omitempty"`
 }
 
 // QScaleExpr describes a typed position-dependent pre-attention Q multiplier.
@@ -599,6 +602,9 @@ func (l *Layer) validateAttention() error {
 		case se.Scale == 0 && se.ScaleParam == "":
 			return errors.New("attention scale_expr requires non-zero scale or scale_param")
 		}
+	}
+	if l.Attention.PackedQGate && !l.Attention.OutputGate {
+		return errors.New("packed query gate requires an attention output gate")
 	}
 	if c := l.Attention.Softcap; !(c >= 0) || math.IsInf(c, 0) {
 		return fmt.Errorf("attention softcap %v must be finite and not negative", c)

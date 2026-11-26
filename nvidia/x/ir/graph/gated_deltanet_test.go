@@ -45,7 +45,7 @@ func TestQwen35HybridFacts(t *testing.T) {
 				K: Norm{Weight: prefix + "self_attn.k_norm.weight", Eps: 1e-6, Offset: 1},
 			}
 			layer.RoPE = RoPE{Theta: 1e7, RotaryDim: 64}
-			layer.Attention = Attention{Scale: 1.0 / 16, OutputGate: true}
+			layer.Attention = Attention{Scale: 1.0 / 16, OutputGate: true, PackedQGate: true}
 		} else {
 			layer.Kind = LayerGatedDeltaNet
 			layer.GatedDeltaNet = &GatedDeltaNet{
@@ -113,4 +113,21 @@ func TestGatedDeltaRejectsBadLayout(t *testing.T) {
 	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "gated delta net layer has full attention facts") {
 		t.Fatalf("mixed facts not rejected: %v", err)
 	}
+}
+
+func ExampleGatedDeltaNet_Layout() {
+	g := GatedDeltaNet{KeyHeads: 16, ValueHeads: 64, KeyHeadDim: 128, ValueHeadDim: 128, ConvKernel: 4}
+	cache, err := g.Layout()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(cache.ConvHistory, cache.RecurrentState)
+	// Output: [12288 3] [64 128 128]
+}
+
+func ExampleLayer_DecoderKind() {
+	var layer Layer
+	fmt.Println(layer.DecoderKind())
+	// Output: attention
 }
