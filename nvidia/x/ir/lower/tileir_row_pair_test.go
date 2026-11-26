@@ -85,3 +85,56 @@ func TestLowerTileIRRowPairRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestLowerTileIRPairedReduction(t *testing.T) {
+	const rows, offset = 2, 3
+	for _, width := range []int{6, maxLanes + 2} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			k := PlanKernel{Rows: rows, Row: &RowKernel{
+				Name: "paired_sum", D: width,
+				Inputs: []RowTensor{
+					{Name: "x", Kind: RowData, DType: F32},
+					{Name: "cv", Kind: ColVector, DType: F32, Offset: offset},
+				},
+				Outputs: []RowTensor{{Name: "out", Kind: RowData, DType: F32, Value: "total"}},
+				Values: []RowValue{{
+					Name: "total", Reduce: "sum", Args: []string{"~x", "sgn", "cv"},
+					Body: MustLambda("(add (mul $0 $1) $2)"),
+				}},
+			}}
+			mod, err := LowerTileIR(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			grid, err := k.TileIRGrid()
+			if err != nil {
+				t.Fatal(err)
+			}
+			in, cv, out := make([]float32, rows*width), make([]float32, width+offset), make([]float32, rows*width+1)
+			for i := range in {
+				in[i] = float32(i + 4)
+			}
+			for i := range cv {
+				cv[i] = float32(i % 7)
+			}
+			out[rows*width] = 99
+			if err := EvalGrid(mod, grid, map[string][]float32{"x": in, "cv": cv, "out": out}); err != nil {
+				t.Fatal(err)
+			}
+			for row := range rows {
+				var want float32
+				for col := range width {
+					want += float32(2*(col&1)-1)*in[row*width+(col^1)] + cv[offset+col]
+				}
+				for col := range width {
+					if got := out[row*width+col]; got != want {
+						t.Fatalf("row %d col %d = %v, want sum %v", row, col, got, want)
+					}
+				}
+			}
+			if out[rows*width] != 99 {
+				t.Fatal("store beyond the final pair")
+			}
+		})
+	}
+}

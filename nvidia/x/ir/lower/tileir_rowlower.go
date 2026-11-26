@@ -304,8 +304,9 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 	deps := func(roots []string, scalars map[string]string) map[string]bool {
 		need := make(map[string]bool)
 		var visit func(name string)
-		visit = func(name string) {
-			if need[name] {
+		visit = func(arg string) {
+			name := strings.TrimPrefix(arg, "~")
+			if name == "col" || name == "sgn" || need[name] {
 				return
 			}
 			need[name] = true
@@ -314,7 +315,7 @@ func (lw *rowLowering) lowerLooped(row1, rowBase string, base1 map[string]string
 			}
 			if v, ok := valByName[name]; ok {
 				for _, a := range v.Args {
-					visit(strings.TrimPrefix(a, "~"))
+					visit(a)
 				}
 			}
 		}
