@@ -176,8 +176,12 @@ check. The application attests that the bytes correspond to that source and
 build configuration.
 
 Set `StageBinding.Qualifications` to the application-owned list of approved
-sources. A non-nil list restricts stage registration and pushes to exact
-matches. An empty list denies both operations. The check happens before the
+sources and artifacts. A non-nil list restricts stage registration and pushes
+to exact matches. When multiple approvals share source and flags, the caller
+must provide the application's `StageQualification.ID()` in the
+`stage_qualification` request field. The ID binds the supplied stage receipt,
+source and application-approved kernel artifacts and selects only from the
+configured list. An empty list denies both operations. The check happens before the
 service receives the source, so HTTP callers cannot nominate their own
 receipts. The stage builder recompiles the approved source and checks the resulting
 host shared library against the retained receipt artifact before it is

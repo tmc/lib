@@ -100,27 +100,28 @@ type Buffer struct {
 // Request is the bounded JSON request shared by endpoints. An endpoint checks
 // required fields before calling its corresponding service method.
 type Request struct {
-	Name          string                  `json:"name,omitempty"`
-	Label         string                  `json:"label,omitempty"`
-	Source        hotswap.Source          `json:"source,omitempty"`
-	PTX           string                  `json:"ptx,omitempty"`
-	Receipt       json.RawMessage         `json:"receipt,omitempty"`
-	StageCode     string                  `json:"stage_code,omitempty"`
-	Version       uint64                  `json:"version,omitempty"`
-	Flags         []string                `json:"flags,omitempty"`
-	Geometry      *hotswap.LaunchGeometry `json:"geometry,omitempty"`
-	Paths         *hotswap.WatchPaths     `json:"paths,omitempty"`
-	Checker       string                  `json:"checker,omitempty"`
-	Fixture       string                  `json:"fixture,omitempty"`
-	Policy        *hotswap.ReplayPolicy   `json:"policy,omitempty"`
-	KeepOnFailure bool                    `json:"keep_on_failure,omitempty"`
-	Stream        string                  `json:"stream,omitempty"`
-	Graph         string                  `json:"graph,omitempty"`
-	Args          []Argument              `json:"args,omitempty"`
-	Buffers       []Buffer                `json:"buffers,omitempty"`
-	Outputs       []hotswap.FixtureOutput `json:"outputs,omitempty"`
-	Watch         hotswap.WatchConfig     `json:"watch,omitempty"`
-	Handle        string                  `json:"handle,omitempty"`
+	Name               string                  `json:"name,omitempty"`
+	Label              string                  `json:"label,omitempty"`
+	Source             hotswap.Source          `json:"source,omitempty"`
+	PTX                string                  `json:"ptx,omitempty"`
+	Receipt            json.RawMessage         `json:"receipt,omitempty"`
+	StageCode          string                  `json:"stage_code,omitempty"`
+	Version            uint64                  `json:"version,omitempty"`
+	Flags              []string                `json:"flags,omitempty"`
+	Geometry           *hotswap.LaunchGeometry `json:"geometry,omitempty"`
+	Paths              *hotswap.WatchPaths     `json:"paths,omitempty"`
+	Checker            string                  `json:"checker,omitempty"`
+	Fixture            string                  `json:"fixture,omitempty"`
+	Policy             *hotswap.ReplayPolicy   `json:"policy,omitempty"`
+	KeepOnFailure      bool                    `json:"keep_on_failure,omitempty"`
+	Stream             string                  `json:"stream,omitempty"`
+	Graph              string                  `json:"graph,omitempty"`
+	Args               []Argument              `json:"args,omitempty"`
+	Buffers            []Buffer                `json:"buffers,omitempty"`
+	Outputs            []hotswap.FixtureOutput `json:"outputs,omitempty"`
+	Watch              hotswap.WatchConfig     `json:"watch,omitempty"`
+	Handle             string                  `json:"handle,omitempty"`
+	StageQualification string                  `json:"stage_qualification,omitempty"`
 }
 
 // Failure preserves a service failure without turning a failed check into a

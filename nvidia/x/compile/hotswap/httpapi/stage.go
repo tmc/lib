@@ -9,6 +9,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/compile/hotswap/stage"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
 // StageService is the optional host-stage extension of Service. An application
@@ -92,10 +93,10 @@ func copyStageBindings(bindings map[string]StageBinding, resources Resources) (m
 		}
 		qualified := make(map[string]bool, len(b.Qualifications))
 		for _, q := range b.Qualifications {
-			if q.sourceDigest == "" || q.artifactSHA256 == "" || qualified[q.sourceDigest] {
+			if !receipt.ValidDigest(q.id) || q.sourceDigest == "" || q.artifactSHA256 == "" || qualified[q.id] {
 				return nil, errors.New("httpapi: invalid or duplicate stage qualification")
 			}
-			qualified[q.sourceDigest] = true
+			qualified[q.id] = true
 		}
 		b.Qualifications = slices.Clone(b.Qualifications)
 		b.Schema.Buffers = append([]hotswap.StageBuffer(nil), b.Schema.Buffers...)
@@ -143,20 +144,31 @@ func (h *Handler) callStage(ctx context.Context, method string, q Request) (resp
 		}
 		if binding.Qualifications != nil {
 			digest := stageSourceDigest(source)
-			i := slices.IndexFunc(binding.Qualifications, func(q StageQualification) bool { return q.sourceDigest == digest })
-			if i < 0 {
-				return response, bad("stage source has no passing application qualification")
+			var qf StageQualification
+			for _, approval := range binding.Qualifications {
+				if approval.sourceDigest != digest || (q.StageQualification != "" && approval.id != q.StageQualification) {
+					continue
+				}
+				if qf.id != "" {
+					return response, bad("stage source matches multiple qualifications; select one by ID")
+				}
+				qf = approval
+			}
+			if qf.id == "" {
+				return response, bad("stage source has no matching application qualification")
 			}
 			qualified, ok := service.(QualifiedStageService)
 			if !ok {
 				return response, bad("application does not support qualified stage publication")
 			}
-			qf := binding.Qualifications[i]
 			if method == "register_stage" {
 				return state(qualified.RegisterQualifiedStage(ctx, q.Name, binding.Builder, source, schema, q.Label, qf.artifactSHA256, slices.Clone(qf.kernelArtifacts)...))
 			}
 			response.Push, err = qualified.PushQualifiedStage(ctx, q.Name, source, schema, q.Label, qf.artifactSHA256, slices.Clone(qf.kernelArtifacts)...)
 			return response, err
+		}
+		if q.StageQualification != "" {
+			return response, bad("stage qualification selection requires an application allowlist")
 		}
 		if method == "register_stage" {
 			return state(service.RegisterStage(ctx, q.Name, binding.Builder, source, schema, q.Label))

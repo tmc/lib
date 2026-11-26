@@ -27,9 +27,7 @@ func (s *qualifiedStageTestService) PushQualifiedStage(ctx context.Context, name
 	return s.PushStage(ctx, name, source, spec, label)
 }
 
-func TestStageQualification(t *testing.T) {
-	source := stage.Source{Code: "fixture source", Flags: []string{"-O1"}}
-	candidate := []byte("candidate fixture")
+func stageTestReceipt(candidate []byte) *receipt.Receipt {
 	correct := &receipt.Correctness{
 		Workload: "k", Reference: "reference",
 		Input:     receipt.InputSpec{Generator: "input", N: 128, DType: "f32"},
@@ -58,6 +56,13 @@ func TestStageQualification(t *testing.T) {
 			Name: name, DefinitionDigest: digest, Tool: "fixture", ToolSHA256: receipt.DigestBytes([]byte("tool")), Verdict: receipt.Pass,
 		})
 	}
+	return r
+}
+
+func TestStageQualification(t *testing.T) {
+	source := stage.Source{Code: "fixture source", Flags: []string{"-O1"}}
+	candidate := []byte("candidate fixture")
+	r := stageTestReceipt(candidate)
 	q, err := QualifyStage(source, candidate, r)
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +76,12 @@ func TestStageQualification(t *testing.T) {
 	kernelPins[0] = hotswap.StageKernelArtifact{}
 	if len(bound.kernelArtifacts) != 1 || bound.kernelArtifacts[0] != kernel {
 		t.Fatal("qualification aliases caller-owned pins")
+	}
+	alternate := kernel
+	alternate.CUBINSHA256 = receipt.DigestBytes([]byte("another CUBIN"))
+	other, err := QualifyStage(source, candidate, r, alternate)
+	if err != nil || other.ID() == bound.ID() {
+		t.Fatalf("changed CUBIN retained the same approval ID: %q, %v", other.ID(), err)
 	}
 	if _, err := QualifyStage(source, []byte("other bytes"), r); err == nil {
 		t.Fatal("accepted different candidate bytes")

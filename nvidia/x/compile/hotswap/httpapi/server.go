@@ -296,7 +296,7 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, request *Request) err
 // whole body allowance.
 func withinFieldLimits(q *Request) bool {
 	if len(q.Args) > 256 || len(q.Buffers) > 256 || len(q.Outputs) > 256 || len(q.Flags) > 64 ||
-		len(q.Label) > 256 || len(q.Source.Code) > 8<<20 || len(q.PTX) > 8<<20 || len(q.StageCode) > 1<<20 ||
+		len(q.StageQualification) > 71 || len(q.Label) > 256 || len(q.Source.Code) > 8<<20 || len(q.PTX) > 8<<20 || len(q.StageCode) > 1<<20 ||
 		len(q.Name) > 256 || len(q.Stream) > 256 || len(q.Graph) > 256 ||
 		len(q.Checker) > 256 || len(q.Fixture) > 256 || len(q.Handle) > 256 ||
 		len(q.Receipt) > 64<<10 || len(q.Source.Flags) > 64 || len(q.Source.Entry) > 256 || len(q.Source.Filename) > 4096 {
@@ -351,6 +351,9 @@ func (h *Handler) adopt(id string, owner retained) {
 }
 
 func (h *Handler) call(ctx context.Context, method string, q Request) (response Response, err error) {
+	if q.StageQualification != "" && method != "register_stage" && method != "push_stage" {
+		return response, bad("qualification selection requires stage registration or push")
+	}
 	if isStageMethod(method) {
 		return h.callStage(ctx, method, q)
 	}

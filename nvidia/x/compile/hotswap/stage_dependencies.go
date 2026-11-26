@@ -3,10 +3,12 @@ package hotswap
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // StageKernelArtifact identifies the CUBIN and entry point approved for one
-// named function in a qualified stage's context.
+// named function in a qualified stage's context. CUBINSHA256 accepts 64
+// lowercase hexadecimal digits with an optional "sha256:" prefix.
 type StageKernelArtifact struct {
 	Function    string
 	CUBINSHA256 string
@@ -19,6 +21,7 @@ type stageQualification struct {
 }
 
 func qualifyStage(spec StageSpec, digest string, kernels []StageKernelArtifact) (stageQualification, error) {
+	digest = strings.TrimPrefix(digest, "sha256:")
 	if !validStageSHA256(digest) {
 		return stageQualification{}, errors.New("invalid qualified artifact digest")
 	}
@@ -31,6 +34,7 @@ func qualifyStage(spec StageSpec, digest string, kernels []StageKernelArtifact) 
 	}
 	byName := make(map[string]StageKernelArtifact, len(kernels))
 	for _, k := range kernels {
+		k.CUBINSHA256 = strings.TrimPrefix(k.CUBINSHA256, "sha256:")
 		if k.Function == "" || !validStageSHA256(k.CUBINSHA256) || k.Entry == "" || byName[k.Function].Function != "" {
 			return stageQualification{}, fmt.Errorf("invalid or duplicate qualified kernel artifact for %q", k.Function)
 		}
