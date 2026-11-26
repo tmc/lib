@@ -117,17 +117,22 @@ func evaluateTiming(e HillClimbEntry, stage2 *GPUReceipt) HillClimbEntry {
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 
 func candidateID(req GateRequest) (string, error) {
+	var ptxDigest string
+	if req.PTX != nil {
+		ptxDigest = contract.SHA256Hex(req.PTX)
+	}
+	return candidateIDWithPTX(req, ptxDigest)
+}
+
+func candidateIDWithPTX(req GateRequest, ptxDigest string) (string, error) {
 	// Hash a versioned tuple with typed fields so artifact boundaries and
 	// formats remain part of the candidate identity.
 	key := struct {
 		Version                                        int
 		Kernel, Target, IR, PTX, SASS, Cubin, Contract string
-	}{Version: 1, Kernel: req.KernelName, Target: req.TargetArch}
+	}{Version: 1, Kernel: req.KernelName, Target: req.TargetArch, PTX: ptxDigest}
 	if req.Module != nil {
 		key.IR = contract.SHA256Hex([]byte(req.Module.String()))
-	}
-	if req.PTX != nil {
-		key.PTX = contract.SHA256Hex(req.PTX)
 	}
 	if req.CandidateSASS != nil {
 		key.SASS = contract.SHA256Hex(req.CandidateSASS)

@@ -24,7 +24,7 @@ func TestEvaluateOptimizer(t *testing.T) {
 	}{
 		{"relieved", Accepted, ""},
 		{"proposal-feedback", Accepted, ""},
-		{"proposal-wrong-baseline", RejectedLimiter, "does not match proposed baseline"},
+		{"proposal-wrong-baseline", RejectedLimiter, "does not match proposed PTX digest"},
 		{"still-limited", RejectedLimiter, "changed limiter"},
 		{"missing-signal", RejectedLimiter, "comparable measurements"},
 		{"missing-report", RejectedLimiter, "matching limiter report digest"},
@@ -159,6 +159,11 @@ func TestEvaluateOptimizer(t *testing.T) {
 			}
 			e, err := EvaluateOptimizerCandidate(t.Context(), req, bench, nil, baseline, candidate)
 			if plan != nil {
+				relabeled := *plan
+				relabeled.Candidate.ParentID = contract.SHA256Hex([]byte("unrelated parent"))
+				if _, err := relabeled.Evaluate(t.Context(), req, bench, nil, baseline, candidate); err == nil || !strings.Contains(err.Error(), "parent") {
+					t.Fatalf("relabeled proposal: %v", err)
+				}
 				e, err = plan.Evaluate(t.Context(), req, bench, nil, baseline, candidate)
 				if err == nil && e.ParentID != plan.Candidate.ParentID {
 					t.Fatalf("feedback parent = %q, want %q", e.ParentID, plan.Candidate.ParentID)
@@ -184,6 +189,34 @@ func TestEvaluateOptimizer(t *testing.T) {
 			_, ok := BestAccepted(entries)
 			if ok != (tc.want == Accepted) {
 				t.Fatalf("best selected=%t for %s", ok, tc.want)
+			}
+			if tc.name == "proposal-feedback" {
+				stage1 := *e.Stage1
+				stage1.CubinSHA256 = contract.SHA256Hex([]byte("candidate cubin fixture"))
+				for _, sample := range run.Samples {
+					sample.Provenance["cubin_sha256"] = plan.BaselineCubinSHA256
+					if sample.Provenance["arm"] == "B" {
+						sample.Provenance["cubin_sha256"] = stage1.CubinSHA256
+					}
+				}
+				check := func(wantErr string) {
+					t.Helper()
+					buf, err := json.Marshal(run)
+					if err != nil {
+						t.Fatal(err)
+					}
+					evidence := *e.Optimizer
+					evidence.BenchSHA256 = contract.SHA256Hex(buf)
+					evidence.BaselineArtifactSHA256 = ""
+					evidence.PlannedBaselineSHA256 = plan.BaselineCubinSHA256
+					err = compareOptimizerReports(&evidence, &stage1, e.Stage2, buf, baseline, candidate)
+					if wantErr == "" && err != nil || wantErr != "" && (err == nil || !strings.Contains(err.Error(), wantErr)) {
+						t.Fatalf("cubin feedback: %v, want %q", err, wantErr)
+					}
+				}
+				check("")
+				delete(run.Samples[0].Provenance, "ptx_sha256")
+				check("does not match proposed PTX digest")
 			}
 			if tc.want == Accepted {
 				entries[0].Optimizer.CandidateArtifactSHA256 = contract.SHA256Hex([]byte("other candidate"))

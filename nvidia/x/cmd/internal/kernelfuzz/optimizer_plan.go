@@ -156,29 +156,24 @@ func (p *OptimizerPlan) Evaluate(ctx context.Context, req GateRequest, bench, ad
 	if err != nil {
 		return HillClimbEntry{}, err
 	}
+	parent, err := candidateIDWithPTX(proposed, p.BaselinePTXSHA256)
+	if err != nil {
+		return HillClimbEntry{}, err
+	}
+	if p.Candidate.ParentID != parent {
+		return HillClimbEntry{}, fmt.Errorf("optimizer proposal parent does not match the baseline identity")
+	}
 	if p.Candidate.CandidateID != id || p.Candidate.Stage1 == nil || p.Candidate.Verdict != PendingGPU ||
 		p.Action.ID != "raise-occupancy" || !knownLimiter(p.Action.Relieves) ||
-		!isSHA256(p.BaselinePTXSHA256) || !isSHA256(p.Candidate.ParentID) || p.CandidatePTX == "" || contract.SHA256Hex([]byte(p.CandidatePTX)) != p.Candidate.Stage1.PTXSHA256 ||
+		!isSHA256(p.BaselinePTXSHA256) || p.CandidatePTX == "" || contract.SHA256Hex([]byte(p.CandidatePTX)) != p.Candidate.Stage1.PTXSHA256 ||
 		contract.SHA256Hex(req.PTX) != p.Candidate.Stage1.PTXSHA256 ||
 		p.Candidate.Stage1.KernelName != req.KernelName || p.Candidate.Stage1.TargetArch != req.TargetArch {
 		return HillClimbEntry{}, fmt.Errorf("evaluation request does not match optimizer proposal")
 	}
-	e, err := EvaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate)
+	e, err := evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, p)
 	if err != nil {
 		return e, err
 	}
-	e.ParentID = p.Candidate.ParentID
-	if e.Optimizer != nil {
-		want := p.BaselinePTXSHA256
-		if e.Optimizer.ArtifactKey == "cubin_sha256" {
-			want = p.BaselineCubinSHA256
-		}
-		e.Optimizer.PlannedBaselineSHA256 = want
-		e.Optimizer.PlannedBaselineLimiter = p.Action.Relieves
-		if e.Verdict == Accepted && !optimizerQualified(e.Optimizer, e.Stage1) {
-			e.Verdict = RejectedLimiter
-			e.Reason = "optimizer feedback does not match proposed baseline artifact and limiter"
-		}
-	}
+	e.ParentID = parent
 	return e, nil
 }

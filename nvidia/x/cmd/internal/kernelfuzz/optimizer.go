@@ -28,6 +28,7 @@ type OptimizerEvidence struct {
 	CandidateReports        []string            `json:"candidate_reports,omitempty"`
 	Comparison              *limiter.Comparison `json:"comparison,omitempty"`
 	BaselineActions         []limiter.Action    `json:"baseline_actions,omitempty"`
+	PlannedBaselinePTX      string              `json:"planned_baseline_ptx_sha256,omitempty"`
 	PlannedBaselineSHA256   string              `json:"planned_baseline_sha256,omitempty"`
 	PlannedBaselineLimiter  limiter.Limiter     `json:"planned_baseline_limiter,omitempty"`
 }
@@ -36,6 +37,10 @@ type OptimizerEvidence struct {
 // host and ABBA gates. Reports are raw cudaprof kernel JSON documents, in
 // per-arm trial order. A nil bench records a pending attempt.
 func EvaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte) (HillClimbEntry, error) {
+	return evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, nil)
+}
+
+func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte, plan *OptimizerPlan) (HillClimbEntry, error) {
 	entry, err := EvaluateCandidate(ctx, req, nil)
 	if err != nil || entry.Verdict != PendingGPU || bench == nil {
 		return entry, err
@@ -49,6 +54,15 @@ func EvaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, adv
 		return entry, nil
 	}
 	entry.Optimizer = &OptimizerEvidence{BenchSHA256: contract.SHA256Hex(bench)}
+	if plan != nil {
+		want := plan.BaselinePTXSHA256
+		if entry.Stage1.CubinSHA256 != "" {
+			want = plan.BaselineCubinSHA256
+		}
+		entry.Optimizer.PlannedBaselinePTX = plan.BaselinePTXSHA256
+		entry.Optimizer.PlannedBaselineSHA256 = want
+		entry.Optimizer.PlannedBaselineLimiter = plan.Action.Relieves
+	}
 	for _, report := range baseline {
 		entry.Optimizer.BaselineReports = append(entry.Optimizer.BaselineReports, contract.SHA256Hex(report))
 	}
@@ -89,6 +103,18 @@ func compareOptimizerReports(e *OptimizerEvidence, stage1 *GateReceipt, stage2 *
 				return fmt.Errorf("trial %d lacks a consistent baseline artifact digest (%s)", i+1, artifactKey)
 			}
 			e.BaselineArtifactSHA256 = digest
+		}
+		if e.PlannedBaselinePTX != "" {
+			want := e.PlannedBaselinePTX
+			if arm == 1 {
+				want = stage1.PTXSHA256
+			}
+			if sample.Provenance["ptx_sha256"] != want {
+				return fmt.Errorf("trial %d does not match proposed PTX digest", i+1)
+			}
+			if arm == 0 && e.BaselineArtifactSHA256 != e.PlannedBaselineSHA256 {
+				return fmt.Errorf("trial %d does not match proposed baseline artifact digest", i+1)
+			}
 		}
 		j := len(arms[arm])
 		if j >= len(reports) || digests[j] != sample.Provenance["limiter_report_sha256"] || seen[digests[j]] {
@@ -145,6 +171,9 @@ func compareOptimizerReports(e *OptimizerEvidence, stage1 *GateReceipt, stage2 *
 	if !finite(e.Comparison.Speedup) {
 		e.Comparison = nil
 		return fmt.Errorf("limiter comparison overflowed")
+	}
+	if e.PlannedBaselineLimiter != "" && e.Comparison.Base != e.PlannedBaselineLimiter {
+		return fmt.Errorf("feedback does not match proposed baseline limiter")
 	}
 	if !optimizerQualified(e, stage1) {
 		return fmt.Errorf("limiter evidence must agree within both arms and show a faster kernel with a changed limiter and baseline score relief beyond noise")
@@ -255,8 +284,8 @@ func optimizerQualified(e *OptimizerEvidence, stage1 *GateReceipt) bool {
 		!isSHA256(e.BaselineArtifactSHA256) || !isSHA256(e.CandidateArtifactSHA256) {
 		return false
 	}
-	if e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != "" {
-		if e.PlannedBaselineLimiter != e.Comparison.Base || e.PlannedBaselineSHA256 != e.BaselineArtifactSHA256 {
+	if e.PlannedBaselinePTX != "" || e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != "" {
+		if !isSHA256(e.PlannedBaselinePTX) || e.PlannedBaselineLimiter != e.Comparison.Base || e.PlannedBaselineSHA256 != e.BaselineArtifactSHA256 {
 			return false
 		}
 	}
