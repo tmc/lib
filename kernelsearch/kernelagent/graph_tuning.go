@@ -34,8 +34,9 @@ type GraphKernel struct {
 // exclude serving and graph mutation until its release callback runs.
 // Verify runs only the held-out sequence on the updated graph, waits for all
 // its launches even if canceled, and records the module actually executed.
-// Quarantine disables serving on a graph whose restore failed. The owner
-// keeps both function modules alive until the graph no longer needs them.
+// Quarantine disables serving if the incumbent cannot be restored. The
+// owner keeps both function modules alive until the graph no longer needs
+// them.
 type GraphTrial struct {
 	Family, Workload string
 	Profile          limiter.Input
@@ -165,7 +166,13 @@ func runGraphTrial(ctx context.Context, incumbent, candidate GraphKernel, t Grap
 			return
 		}
 		// The canary has drained. Restore even after caller cancellation.
-		if restoreErr := swap(incumbent); restoreErr != nil {
+		var restoreErr error
+		if lease() {
+			restoreErr = swap(incumbent)
+		} else {
+			restoreErr = timing.ErrHardwareLockRequired
+		}
+		if restoreErr != nil {
 			restoreErr = fmt.Errorf("kernelagent: restore graph incumbent: %w", restoreErr)
 			t.Quarantine(restoreErr)
 			err = errors.Join(err, restoreErr)

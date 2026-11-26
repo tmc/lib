@@ -38,7 +38,7 @@ func TestGraphTuning(t *testing.T) {
 		{name: "logprob rollback", rejectLogprob: true, message: "logprob gate", want: []string{"quiesce", "candidate", "verify", "incumbent", "release"}},
 		{name: "misattributed graph rollback", wrongModule: true, message: "module mismatch", want: []string{"quiesce", "candidate", "verify", "incumbent", "release"}},
 		{name: "cancellation rollback", canceled: true, cause: context.Canceled, want: []string{"quiesce", "candidate", "verify", "incumbent", "release"}},
-		{name: "lost lease rollback", loseLease: true, cause: timing.ErrHardwareLockRequired, want: []string{"quiesce", "candidate", "verify", "incumbent", "release"}},
+		{name: "lost lease quarantine", loseLease: true, cause: timing.ErrHardwareLockRequired, want: []string{"quiesce", "candidate", "verify", "quarantine", "release"}},
 		{name: "restore failure quarantine", rejectLogprob: true, restoreBad: true, cause: fault, want: []string{"quiesce", "candidate", "verify", "incumbent", "quarantine", "release"}},
 	}
 	for _, tc := range tests {
@@ -102,7 +102,11 @@ func TestGraphTuning(t *testing.T) {
 				},
 				Quarantine: func(err error) {
 					events = append(events, "quarantine")
-					if !locked || !errors.Is(err, fault) {
+					cause := fault
+					if tc.loseLease {
+						cause = timing.ErrHardwareLockRequired
+					}
+					if !locked || !errors.Is(err, cause) {
 						t.Errorf("quarantine outside graph boundary or without restore fault: %v", err)
 					}
 				},
@@ -150,7 +154,7 @@ func TestGraphTuning(t *testing.T) {
 			if decision.Retained != retain || decision.RolledBack != (slices.Contains(tc.want, "incumbent") && !tc.restoreBad) {
 				t.Errorf("unexpected decision: %+v", decision)
 			}
-			if retain || tc.restoreBad {
+			if retain || tc.restoreBad || tc.loseLease {
 				if current != next {
 					t.Error("wrong live module after trial")
 				}
