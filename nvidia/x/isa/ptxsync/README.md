@@ -40,9 +40,8 @@ The PTX thread-count directive supplies the threads per CTA. Addresses are direc
 
 `CheckProtocol` accepts only those shapes. It reports UNKNOWN on
 unresolved state, participant, identity, phase, extent, or scope.
-The mbarrier Go check is **TESTED** with source mutations. The
-async-copy and grid-publication checkers have separate models and
-tested ties described below. The ordering rules come from the
+Each finite matcher has a separate model and tested tie described
+below. The ordering rules come from the
 [NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html).
 
 ## Model and checking
@@ -124,3 +123,28 @@ order. The tie detects permissive acceptance of a generic fence in
 place of the proxy fence and restrictive rejection of a hexadecimal
 spelling of zero. The axiom audit recorded only `propext` and
 `Quot.sound` for the async-copy theorem.
+
+
+## Mbarrier lifetime model
+
+**MODELED + TESTED.** The Lean model relates a fresh object to one
+initialization with an expected count of one, a synchronous arrival
+that creates an opaque token, and a test on the same object with that
+token. Its theorem proves that acceptance supplies the explicit
+one-thread CTA condition and a valid traversal of this abstract
+lifetime. The model tracks token identity, with no assumption about
+its bit representation.
+
+Each CTA has one thread and its own properly aligned shared object.
+The object starts fresh, with no competing access or tracked async
+transaction. The tested instruction consumes the phase identity from
+the unchanged register defined by the immediately preceding arrival.
+The PTX ISA supplies instruction and memory semantics. The model
+covers one phase and does not infer a wait result, useful progress,
+reuse, or safety once another operation invalidates the object.
+
+`TestLeanMBarrier` includes two accepted constant spellings and nine
+negative cases spanning participant count, lifetime, object identity,
+and stale or clobbered tokens. The tie detects acceptance of a
+foreign token and rejection of a hexadecimal spelling of one. The axiom
+audit recorded only `propext` and `Quot.sound` for the mbarrier theorem.

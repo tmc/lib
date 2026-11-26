@@ -1,6 +1,7 @@
 import PTXSync
 import PTXSync.Publication
 import PTXSync.AsyncCopy
+import PTXSync.MBarrier
 
 open PTXSync
 
@@ -35,7 +36,25 @@ def asyncCopyFromArgs (args : List String) : Option AsyncCopy.Pattern := do
       ← wait.toNat?, steps.map parseCopyStep⟩
   | _ => none
 
+def parseMBarrierOpcode : String → MBarrier.Opcode
+  | "initialize" => .initialize
+  | "arrive" => .arrive
+  | "test" => .test
+  | "invalidate" => .invalidate
+  | _ => .unsupported
+
+def mbarrierFromArgs (args : List String) : Option MBarrier.Pattern := do
+  match args with
+  | oneThread :: initialized :: expected :: arrived :: issued :: tested :: read :: ops =>
+    return ⟨oneThread == "yes", initialized, ← expected.toNat?, arrived, issued,
+      tested, read, ops.map parseMBarrierOpcode⟩
+  | _ => none
+
 def main (args : List String) : IO Unit := do
+  if let "mbarrier" :: tail := args then
+    let accepted := (mbarrierFromArgs tail).any MBarrier.check
+    IO.println (if accepted then "CHECKED" else "UNKNOWN")
+    return
   if let "async-copy" :: tail := args then
     let accepted := (asyncCopyFromArgs tail).any AsyncCopy.check
     IO.println (if accepted then "CHECKED" else "UNKNOWN")
