@@ -64,7 +64,7 @@ func ParseConfig(data []byte) (Config, error) {
 		c.AttentiveCorrectionSourceLayer = d.AttentiveCorrection.SourceLayer
 		c.AttentiveCorrectionBlockKeys, c.AttentiveCorrectionBlockMode = d.AttentiveCorrection.BlockKeys, d.AttentiveCorrection.BlockMode
 		c.AttentiveCorrectionBlockKVIn = d.AttentiveCorrection.BlockKVIn
-		c.EnableConfidenceHead, c.ConfidenceOnPrenormHidden = true, true
+		// The B6 export omits the training-only confidence projection.
 		c.TieWordEmbeddings = t.TieWordEmbeddings
 	} else if err := decode(data, &c); err != nil {
 		return Config{}, fmt.Errorf("dfly: read training config: %w", err)
@@ -79,7 +79,8 @@ func (c Config) validate() error {
 	if c.ModelType != "dfly2" || c.ModelArch != "dflash" || c.LayerArch != "dflash" || c.AttentionType != "dsv41_mla" ||
 		c.DraftMLPType != "moe" || c.MoERouterScoreFunc != "sqrtsoftplus" || c.MTPFusion != "slot0" ||
 		!c.MoERouterEnableExpertBias || !c.RouteNorm || !c.SharedExpertSwigluClamp || c.NumSharedExperts != 1 ||
-		!c.EnableHiddenCorrection || !c.AttentiveCorrection || !c.EnableConfidenceHead || !c.ConfidenceOnPrenormHidden ||
+		!c.EnableHiddenCorrection || !c.AttentiveCorrection ||
+		(!c.exported && (!c.EnableConfidenceHead || !c.ConfidenceOnPrenormHidden)) ||
 		c.CausalBlock || c.TieWordEmbeddings || c.MarkovRank != 0 || c.ConfidenceHeadWithMarkov ||
 		c.DSABackend != "torch" && c.DSABackend != "auto" ||
 		c.AttentiveCorrectionBlockKeys && c.AttentiveCorrectionBlockMode != "gated" || !c.AttentiveCorrectionBlockKeys && c.AttentiveCorrectionBlockMode != "shared" || c.AttentiveCorrectionBlockKVIn != "hidden_embed" {

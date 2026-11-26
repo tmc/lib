@@ -70,6 +70,9 @@ func NewSpecDecoder(model *Model, target VerifyTarget, anchor, position int, opt
 	var confidence float32
 	if opts.MinConfidence != nil {
 		confidence = *opts.MinConfidence
+		if confidence > 0 && !model.c.EnableConfidenceHead {
+			return nil, fmt.Errorf("dfly: checkpoint has no confidence head")
+		}
 		if !(confidence >= 0 && confidence <= 1) {
 			return nil, fmt.Errorf("dfly: invalid confidence threshold")
 		}

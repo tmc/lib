@@ -8,20 +8,21 @@ import (
 	st "github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
-// Model holds decoded FP32 training weights for CPU inference.
+// Model holds FP32 dense weights and optional packed experts for CPU inference.
 type Model struct {
-	c Config
-	w map[string][]float32
+	c      Config
+	w      map[string][]float32
+	packed map[string][]packedExpert
 }
 
-// NewModel decodes a training checkpoint into a CPU model.
+// NewModel materializes a checkpoint into a CPU model.
 func NewModel(cp *Checkpoint) (*Model, error) {
 	if cp == nil {
 		return nil, fmt.Errorf("dfly: nil checkpoint")
 	}
 	c := cp.Config
 	if c.exported {
-		return nil, fmt.Errorf("dfly: CPU forward requires FP32 training weights")
+		return loadExport(cp)
 	}
 	spec, err := c.specs()
 	if err != nil {
@@ -102,7 +103,11 @@ func (m *Model) forwardBlock(t TargetState, block Block, attentive bool, next fu
 	var logits []float32
 	if next == nil {
 		out = Result{Logits: make([]float32, b*c.VocabSize), Confidence: make([]float32, b),
-			Correction: make([]float32, b*h), Fusion: make([]float32, b*h)}
+			Correction: make([]float32, b*h), Fusion: make([]float32, b*h),
+			Hidden: make([]float32, b*h), PrenormHidden: make([]float32, b*h), CorrectedHidden: make([]float32, b*h)}
+		if !c.EnableConfidenceHead {
+			out.Confidence = nil
+		}
 	} else {
 		logits = make([]float32, c.VocabSize)
 	}
@@ -172,7 +177,10 @@ func (m *Model) forwardBlock(t TargetState, block Block, attentive bool, next fu
 	}
 	previous := block.Anchor
 	for i, row := range collapsed {
-		confidence := dot(w["confidence_head.proj.weight"], row) + w["confidence_head.proj.bias"][0]
+		var confidence float32
+		if c.EnableConfidenceHead {
+			confidence = dot(w["confidence_head.proj.weight"], row) + w["confidence_head.proj.bias"][0]
+		}
 		hidden := rms(row, w["final_norm.weight"], c.RMSNormEps)
 		if next == nil {
 			previous = block.Previous[i]
@@ -206,11 +214,16 @@ func (m *Model) forwardBlock(t TargetState, block Block, attentive bool, next fu
 			y := hidden[j] + delta[j]
 			if next == nil {
 				out.Correction[i*h+j] = y - hidden[j]
+				out.Hidden[i*h+j] = hidden[j]
+				out.PrenormHidden[i*h+j] = row[j]
+				out.CorrectedHidden[i*h+j] = y
 			}
 			delta[j] = y
 		}
 		if next == nil {
-			out.Confidence[i] = confidence
+			if c.EnableConfidenceHead {
+				out.Confidence[i] = confidence
+			}
 			logits = out.Logits[i*c.VocabSize : (i+1)*c.VocabSize]
 		}
 		if err := t.LMHead(logits, delta); err != nil {
@@ -507,11 +520,16 @@ func (m *Model) moe(p string, x []float32) []float32 {
 	slices.Sort(ids)
 	out := make([]float32, h)
 	for _, i := range ids {
-		start, end := i*h*f, (i+1)*h*f
-		g := w[p+"experts_gate_proj.weight"][start:end]
-		u := w[p+"experts_up_proj.weight"][start:end]
-		d := w[p+"experts_down_proj.weight"][start:end]
-		y := swiglu(g, u, d, x, float32(c.SwigluLimit))
+		var y []float32
+		if experts := m.packed[p]; experts != nil {
+			y = experts[i].forward(x, float32(c.SwigluLimit))
+		} else {
+			start, end := i*h*f, (i+1)*h*f
+			g := w[p+"experts_gate_proj.weight"][start:end]
+			u := w[p+"experts_up_proj.weight"][start:end]
+			d := w[p+"experts_down_proj.weight"][start:end]
+			y = swiglu(g, u, d, x, float32(c.SwigluLimit))
+		}
 		weight := score[i] / (sum + 1e-20) * float32(c.RouterScalingFactor)
 		for j, v := range y {
 			out[j] += weight * v

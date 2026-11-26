@@ -24,7 +24,9 @@ type Block struct {
 	Previous         []int
 }
 
-// Result holds row-major FP32 results in draft slot order.
+// Result holds row-major FP32 results in draft slot order. Confidence is nil
+// when the checkpoint has no confidence projection.
 type Result struct {
 	Logits, Confidence, Correction, Fusion []float32
+	Hidden, PrenormHidden, CorrectedHidden []float32
 }
