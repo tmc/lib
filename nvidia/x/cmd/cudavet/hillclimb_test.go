@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/sasstest"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
 )
 
 func TestHillClimbCommand(t *testing.T) {
@@ -59,4 +61,52 @@ func TestHillClimbCommand(t *testing.T) {
 		t.Fatalf("accepted %+v best %+v", accepted, best)
 	}
 	run(2, "-request", filepath.Join(dir, "missing.json"))
+
+	advice := write("advice.json", `{"items":[{"rule":"launch_gap","finding":"Launch gaps dominate."}]}`)
+	for _, tc := range []struct {
+		name    string
+		values  [4]float64
+		request string
+		exit    int
+		verdict string
+	}{
+		{"fast", [4]float64{200, 100, 110, 220}, req, 0, kernelfuzz.Accepted},
+		{"inconsistent", [4]float64{200, 100, 240, 220}, req, 1, kernelfuzz.RejectedInconsistent},
+		{"regression", [4]float64{100, 200, 220, 110}, req, 1, kernelfuzz.RejectedRegression},
+		{"host-reject", [4]float64{200, 100, 110, 220}, bad, 1, kernelfuzz.RejectedHostGate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bench := benchfmt.Run{Version: 1}
+			for i, ns := range tc.values {
+				bench.Samples = append(bench.Samples, benchfmt.Sample{
+					Name: "BenchmarkKernel", ID: fmt.Sprint(i), Source: "capture.json", Operations: 1, Scope: "isolated",
+					Provenance:   map[string]string{"arm": string("ABBA"[i]), "device_name": "test device", "driver_version": "580.1", "cuda_version": "13.0"},
+					Measurements: []benchfmt.Measurement{{Unit: "gpu-ns/op", Value: &ns, Basis: "per-operation", Kind: "device-elapsed"}},
+				})
+			}
+			data, err := json.Marshal(bench)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := write(tc.name+".json", string(data))
+			e := run(tc.exit, "-request", tc.request, "-cudaprof-compare", path, "-cudaprof-advise", advice)
+			if e.Verdict != tc.verdict {
+				t.Fatalf("verdict %s, want %s", e.Verdict, tc.verdict)
+			}
+			if tc.name == "fast" && (e.Stage2 == nil || len(e.Stage2.AdviseTopCauses) != 1 || e.Stage2.AdviseTopCauses[0] != "launch_gap: Launch gaps dominate.") {
+				t.Fatalf("missing imported finding: %+v", e.Stage2)
+			}
+			if tc.name == "host-reject" && e.Stage2 != nil {
+				t.Fatal("host rejection should discard timing")
+			}
+		})
+	}
+	compare := write("compare.json", `{"base":{"device":"test device"},"target":{"device":"test device"},"ops":[{"op":"k","base_median_ns":100,"target_median_ns":50}]}`)
+	plain := run(1, "-request", req, "-cudaprof-compare", compare)
+	if plain.Verdict != kernelfuzz.RejectedInconsistent || plain.Stage2 == nil || plain.Stage2.CandidateMedianNs != 50 || plain.Stage2.SpeedupPct != 50 {
+		t.Fatalf("unexpected plain comparison: %+v", plain)
+	}
+	run(2, "-request", req, "-gpu-receipt", fast, "-cudaprof-compare", compare)
+	run(2, "-request", req, "-cudaprof-advise", advice)
+
 }

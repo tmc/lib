@@ -233,3 +233,13 @@ The receipt uses `baseline_median_ns`, `candidate_median_ns`, and
 `abba_consistent`. The evaluator accepts an improvement only after the host
 gate passes and both medians are positive. Use `-best` with `-ledger` to
 read the accepted entry with the lowest candidate median.
+
+Use `-cudaprof-compare` in place of `-gpu-receipt` to import either
+`cudaprof compare -json -ops default` or a benchfmt version 1 JSON run. A two-capture
+compare report supplies operation medians only, so it cannot qualify an
+acceptance. For benchfmt, retain samples in A/B/B/A order with A for baseline
+and B for candidate. Each sample's `provenance` supplies `arm`, `device_name`,
+`driver_version`, and `cuda_version`. Use one workload and scope with
+`device-elapsed` measurements. Both pairs in each quartet must agree with
+the median direction. `-cudaprof-advise` optionally attaches the first five
+distinct rule findings from `cudaprof advise -json`.

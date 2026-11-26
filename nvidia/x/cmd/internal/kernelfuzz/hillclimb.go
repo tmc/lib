@@ -22,6 +22,7 @@ type GPUReceipt struct {
 	CandidateMedianNs float64  `json:"candidate_median_ns"`
 	SpeedupPct        float64  `json:"speedup_pct"`
 	ABBAConsistent    bool     `json:"abba_consistent"`
+	ConsistencyNote   string   `json:"consistency_note,omitempty"`
 	DeviceName        string   `json:"device_name,omitempty"`
 	DriverVersion     string   `json:"driver_version,omitempty"`
 	CUDAVersion       string   `json:"cuda_version,omitempty"`
@@ -83,16 +84,21 @@ func EvaluateCandidate(ctx context.Context, req GateRequest, stage2 *GPUReceipt)
 	if !finite(c) {
 		gpu.CandidateMedianNs = 0
 	}
+	if finite(b) && finite(c) && b > 0 && c > 0 {
+		if pct := 100 * (1 - c/b); finite(pct) {
+			gpu.SpeedupPct = pct
+		}
+	}
 	e.Stage2 = &gpu
 	switch {
 	case !gpu.ABBAConsistent:
 		e.Verdict, e.Reason = RejectedInconsistent, "A/B/B/A timing is inconsistent"
+		if gpu.ConsistencyNote != "" {
+			e.Reason = gpu.ConsistencyNote
+		}
 	case !finite(b) || !finite(c) || b <= 0 || c <= 0:
 		e.Verdict, e.Reason = RejectedInconsistent, "GPU medians must be finite and positive"
 	default:
-		if pct := 100 * (1 - c/b); finite(pct) {
-			gpu.SpeedupPct = pct
-		}
 		if c >= b {
 			e.Verdict, e.Reason = RejectedRegression, "candidate median did not improve"
 		} else {
