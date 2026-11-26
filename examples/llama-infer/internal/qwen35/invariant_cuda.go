@@ -39,9 +39,13 @@ func validateInvariantWeights(c *Config, m *GPUModelWeights) error {
 			w.BlockScales.Len() != (w.Rows+127)/128*w.ScaleCols) {
 			return fmt.Errorf("qwen35: %s projection block scales do not match its dimensions", p.name)
 		}
-		if w.Format == QuantNVFP4 && (w.Data.Len() != w.Rows*(w.Cols/2) ||
-			w.FP4Scales.Len() != w.Rows*(w.Cols/16)) {
-			return fmt.Errorf("qwen35: %s projection values or group scales do not match its dimensions", p.name)
+		if w.Format == QuantNVFP4 {
+			if c.Quant.Method != "modelopt" {
+				return fmt.Errorf("qwen35: batch-invariant NVFP4 %s projection requires a ModelOpt checkpoint", p.name)
+			}
+			if w.Data.Len() != w.Rows*(w.Cols/2) || w.FP4Scales.Len() != w.Rows*(w.Cols/16) {
+				return fmt.Errorf("qwen35: %s projection values or group scales do not match its dimensions", p.name)
+			}
 		}
 		return nil
 	}
