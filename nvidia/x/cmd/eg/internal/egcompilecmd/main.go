@@ -120,6 +120,9 @@ func Run(args []string) int {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 && args[0] == "qk-rope" {
+		return runQKRoPE(args[1:], stderr)
+	}
 	fs := flag.NewFlagSet("egcompile", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -144,6 +147,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	aotCheck := fs.String("aot-check", "", "compare regenerated AOT artifacts with an existing directory")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json (-device name | -deploy deploy.yaml -o dir [-emit cuda,tileir] [-check]) [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-aot-out dir | -aot-check dir] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
+		fmt.Fprintln(stderr, "       eg compile qk-rope -h")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

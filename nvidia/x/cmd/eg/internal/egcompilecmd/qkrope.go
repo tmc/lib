@@ -1,0 +1,158 @@
+package egcompilecmd
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/ir/graph"
+	"github.com/tmc/lib/nvidia/x/ir/lower"
+)
+
+type qkRoPEReceipt struct {
+	Version     int               `json:"version"`
+	Scope       string            `json:"scope"`
+	FactsSHA256 string            `json:"facts_sha256"`
+	Layer       int               `json:"layer"`
+	Positions   []int             `json:"positions"`
+	RoPE        graph.RoPE        `json:"rope"`
+	Layout      string            `json:"output_layout"`
+	Stages      []qkRoPEStage     `json:"stages"`
+	SHA256      map[string]string `json:"artifact_sha256"`
+}
+
+type qkRoPEStage struct {
+	Name          string         `json:"name"`
+	Entry         string         `json:"entry"`
+	Heads         int            `json:"heads"`
+	Inputs        []lower.Tensor `json:"inputs"`
+	Weights       []lower.Weight `json:"weights"`
+	Temporaries   []lower.Tensor `json:"temporaries"`
+	Output        lower.Tensor   `json:"output"`
+	TableEncoding string         `json:"table_encoding"`
+	Tables        []string       `json:"tables"`
+}
+
+func runQKRoPE(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("eg compile qk-rope", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	facts := fs.String("facts", "", "path to a model facts JSON record")
+	layer := fs.Int("layer", 0, "physical decoder layer index")
+	positionSpec := fs.String("positions", "", "comma-separated token positions, in input row order")
+	out := fs.String("aot-out", "", "write artifacts to a new directory")
+	check := fs.String("aot-check", "", "compare artifacts with an existing directory")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if *facts == "" || *positionSpec == "" || (*out == "") == (*check == "") || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: eg compile qk-rope -facts facts.json [-layer index] -positions 0,1 {-aot-out dir | -aot-check dir}")
+		return 2
+	}
+	var positions []int
+	for _, s := range strings.Split(*positionSpec, ",") {
+		p, err := strconv.Atoi(strings.TrimSpace(s))
+		if err != nil || p < 0 {
+			fmt.Fprintf(stderr, "egcompile: invalid token position %q\n", s)
+			return 2
+		}
+		positions = append(positions, p)
+	}
+	artifacts, err := qkRoPEArtifacts(*facts, *layer, positions)
+	if err == nil {
+		err = publishAOT(compileOptions{aotOut: *out, aotCheck: *check}, artifacts)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "egcompile: qk-rope: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func qkRoPEArtifacts(path string, layer int, positions []int) ([]aotArtifact, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read model facts: %w", err)
+	}
+	m, err := graph.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode model facts: %w", err)
+	}
+	imported, err := lower.ImportLayer(m, layer, len(positions))
+	if err != nil {
+		return nil, err
+	}
+	facts := &m.Layers[layer]
+	receipt := qkRoPEReceipt{
+		Version: 1, Scope: "q_k_projections_and_rotary_embedding",
+		FactsSHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
+		Layer:       layer, Positions: positions, RoPE: facts.RoPE,
+		Layout: "token_head_column_interleaved", SHA256: make(map[string]string),
+	}
+	var artifacts []aotArtifact
+	for _, stage := range imported.Stages {
+		heads := facts.Heads
+		switch stage.Name {
+		case "q":
+		case "k":
+			heads = facts.KVHeads
+		default:
+			continue
+		}
+		p, err := lower.Compile(stage.Expr, "stage_"+stage.Name, stage.Out)
+		if err != nil {
+			return nil, fmt.Errorf("compile %s: %w", stage.Name, err)
+		}
+		source, err := p.Source()
+		if err != nil {
+			return nil, fmt.Errorf("emit %s CUDA: %w", stage.Name, err)
+		}
+		js, err := json.MarshalIndent(p, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("encode %s plan: %w", stage.Name, err)
+		}
+		cos, sin := lower.RoPETables(facts, heads, positions)
+		cosName, sinName := "rope_cos_"+stage.Name, "rope_sin_"+stage.Name
+		artifacts = append(artifacts,
+			aotArtifact{stage.Name + ".cu", []byte(source)},
+			aotArtifact{stage.Name + ".plan.json", append(js, '\n')},
+			aotArtifact{cosName + ".f32le", encodeRoPETable(cos.Data)},
+			aotArtifact{sinName + ".f32le", encodeRoPETable(sin.Data)},
+		)
+		receipt.Stages = append(receipt.Stages, qkRoPEStage{
+			Name: stage.Name, Entry: p.Name + "_run", Heads: heads,
+			Inputs: p.Inputs, Weights: stage.Weights, Temporaries: p.Temps, Output: p.Output,
+			TableEncoding: "float32_little_endian_row_major",
+			Tables:        []string{cosName + ".f32le", sinName + ".f32le"},
+		})
+	}
+	if len(receipt.Stages) != 2 {
+		return nil, fmt.Errorf("imported layer did not provide both q and k stages")
+	}
+	for _, a := range artifacts {
+		receipt.SHA256[a.name] = fmt.Sprintf("%x", sha256.Sum256(a.data))
+	}
+	js, err := json.MarshalIndent(receipt, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode qk-rope receipt: %w", err)
+	}
+	return append(artifacts, aotArtifact{"stage.json", append(js, '\n')}), nil
+}
+
+func encodeRoPETable(values []float64) []byte {
+	data := make([]byte, 0, 4*len(values))
+	for _, v := range values {
+		data = binary.LittleEndian.AppendUint32(data, math.Float32bits(float32(v)))
+	}
+	return data
+}

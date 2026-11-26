@@ -31,3 +31,25 @@ The current plan lowerer supports row kernels within its supported dtype and ope
 an error before writing a bundle when a requested kernel cannot be
 lowered. The Llama fixture exercises a mixed plan, so Tile IR export is
 disabled there.
+
+## Staged Q/K rotary projection
+
+From `nvidia/x/cmd`, generate only the Q and K projections for the chosen
+physical layer and token positions.
+
+```sh
+go run ./eg compile qk-rope -facts eg/internal/egcompilecmd/testdata/llama-3.2-1b-instruct.facts.json -layer 0 -positions 0,37 -aot-out qk-generated
+go run ./eg compile qk-rope -facts eg/internal/egcompilecmd/testdata/llama-3.2-1b-instruct.facts.json -layer 0 -positions 0,37 -aot-check qk-generated
+```
+
+The receipt records the input facts hash, token positions in input row
+order, and each stage's arguments, launch entry, and weight row
+permutation. Supply BF16 activations from the preceding attention
+normalization and map checkpoint weights to their listed leaves. The
+rotary cosine and sine files contain row-major little-endian float32
+values with the shapes in the input tensors. Each generated CUDA source
+includes an inline launch function for use in its own translation unit.
+The outputs share the same interleaved position layout within each
+attention head. The stages cover projection and rotary embedding through
+the existing BF16 model importer. They stop before cache writes and
+attention.

@@ -33,6 +33,10 @@ func handleAOT(opts compileOptions, out compiledOutput) error {
 		}
 	}
 
+	return publishAOT(opts, artifacts)
+}
+
+func publishAOT(opts compileOptions, artifacts []aotArtifact) error {
 	if opts.aotCheck != "" {
 		expected := make(map[string]bool, len(artifacts))
 		for _, artifact := range artifacts {
