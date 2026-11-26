@@ -3,10 +3,13 @@ package dfly
 import (
 	"bytes"
 	"encoding/json"
+	"math"
+
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	st "github.com/tmc/lib/nvidia/x/host/safetensors"
 )
@@ -134,5 +137,81 @@ func TestStrictConfigAndHeader(t *testing.T) {
 	if cp, err := Open(c, p); err == nil {
 		cp.Close()
 		t.Fatal("accepted wrong tensor shape")
+	}
+}
+
+// Run on a host with the verified B6 checkpoint mounted locally.
+func TestRealExportCheckpoint(t *testing.T) {
+	path := os.Getenv("DFLY_EXPORT_DIR")
+	if path == "" {
+		t.Skip("set DFLY_EXPORT_DIR to the verified B6 export")
+	}
+	data, err := os.ReadFile(filepath.Join(path, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := ParseConfig(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	cp, err := Open(c, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	openTime := time.Since(start)
+	specs, err := c.specs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := make(map[st.Dtype]int)
+	var bytes int64
+	for _, s := range specs {
+		counts[s.dtype]++
+		n := int64(s.dtype.Size())
+		for _, d := range s.shape {
+			n *= int64(d)
+		}
+		bytes += n
+	}
+	if len(specs) != 2392 || bytes != 8847248264 {
+		t.Fatalf("found %d tensors and %d payload bytes", len(specs), bytes)
+	}
+	t.Logf("open=%s tensors=%d payload_bytes=%d dtypes=%v", openTime, len(specs), bytes, counts)
+	for _, tc := range []struct {
+		name  string
+		dtype st.Dtype
+	}{
+		{"model.final_norm.weight", st.BF16},
+		{"model.layers.0.attn.attn_sink", st.F32},
+		{"model.layers.0.ffn.experts.0.w1.weight", st.I8},
+		{"model.layers.0.ffn.experts.0.w1.scale", st.F8E8M0},
+	} {
+		start := time.Now()
+		x, err := cp.Tensor(tc.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x.Dtype != tc.dtype || len(x.Data) == 0 {
+			t.Fatalf("%s: dtype %s, bytes %d", tc.name, x.Dtype, len(x.Data))
+		}
+		if x.Dtype == st.F32 || x.Dtype == st.BF16 {
+			values, err := st.DecodeFloat32(x.Dtype, x.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nonzero := false
+			for _, v := range values {
+				if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+					t.Fatalf("%s: non-finite value", tc.name)
+				}
+				nonzero = nonzero || v != 0
+			}
+			if !nonzero {
+				t.Fatalf("%s: all zero values", tc.name)
+			}
+		}
+		t.Logf("read=%s tensor=%s dtype=%s shape=%v bytes=%d", time.Since(start), tc.name, x.Dtype, x.Shape, len(x.Data))
 	}
 }
