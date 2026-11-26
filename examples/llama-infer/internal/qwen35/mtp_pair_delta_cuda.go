@@ -41,7 +41,7 @@ func (e *Engine) launchMTPPairDelta(p mtpPairProjections, lw *GPULayerWeights, l
 	n := c.NumLinearAttnLayers()
 	if lw == nil || !lw.IsLinear || lw.MoE != nil || c.LinearConvKernelDim != 4 ||
 		c.LinearKeyHeadDim != 128 || c.LinearValueHeadDim != 128 ||
-		e.opts.MaxBatch < 2 || layer < 0 || layer >= n || slot < 0 || int(slot) >= e.opts.MaxBatch {
+		e.dTokenIDs.Len() < 2 || layer < 0 || layer >= n || slot < 0 || int(slot) >= e.opts.MaxBatch {
 		return state, fmt.Errorf("qwen35: invalid DeltaNet MTP pair")
 	}
 	convWidth := e.convSlotStride / n

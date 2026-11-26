@@ -91,7 +91,7 @@ func (e *Engine) launchMTPPairAttention(p mtpPairProjections, lw *GPULayerWeight
 	n := c.NumFullAttnLayers()
 	width := c.NumKeyValueHeads * c.HeadDim
 	if lw == nil || lw.IsLinear || lw.MoE != nil || !c.AttnOutputGate || c.HeadDim != 256 ||
-		e.opts.MaxBatch < 2 || layer < 0 || layer >= n || slot < 0 || int(slot) >= e.opts.MaxBatch ||
+		e.dTokenIDs.Len() < 2 || layer < 0 || layer >= n || slot < 0 || int(slot) >= e.opts.MaxBatch ||
 		first < 0 || int(first) >= e.opts.MaxSeqLen-1 || savedK.Len() != width || savedV.Len() != width {
 		return state, fmt.Errorf("qwen35: invalid full-attention MTP pair")
 	}

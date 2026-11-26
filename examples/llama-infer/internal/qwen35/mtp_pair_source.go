@@ -1,8 +1,7 @@
 package qwen35
 
 // mtpPairKernelSourceCUDA contains candidate two-token operators. This is an
-// extension of KernelSourceCUDA. The serving path does not select them until
-// a causal two-token target verifier is available.
+// extension of KernelSourceCUDA for the explicit paired-target option.
 const mtpPairKernelSourceCUDA = `
 __device__ __forceinline__ void qwen35_mtp_pair_dot4(
     float2 w0, float2 w1, float4 x0, float4 x1,

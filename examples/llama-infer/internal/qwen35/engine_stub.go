@@ -28,6 +28,7 @@ type EngineOptions struct {
 	PrefillFP8CooperativeFencedOutputCubin string
 	PrefillFP8CooperativeFencedInputCubin  string
 	MTP                                    bool
+	MTPPair                                bool
 }
 
 // Engine is a stub on platforms without CUDA driver support.

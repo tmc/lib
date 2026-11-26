@@ -5,9 +5,74 @@ package qwen35
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
+
+type cudaMTPPairedTarget struct {
+	projections mtpPairProjections
+	work        mtpPairWorkspace
+}
+
+func (p *cudaMTPPairedTarget) close() {
+	if p != nil {
+		p.work.close()
+	}
+}
+
+func (e *Engine) initMTPPairedTarget() (*cudaMTPPairedTarget, error) {
+	p, err := resolveMTPPairProjections(e.mod)
+	if err != nil {
+		return nil, err
+	}
+	w, err := e.allocMTPPairWorkspace()
+	if err != nil {
+		return nil, err
+	}
+	return &cudaMTPPairedTarget{projections: p, work: w}, nil
+}
+
+func validateMTPPairWeights(w *GPUModelWeights) error {
+	check := func(p *GPUWeight) error {
+		r, c := p.Rows, p.Cols
+		if r <= 0 || c <= 0 || r > math.MaxInt32 || c > math.MaxInt32 || r > math.MaxInt/2/c {
+			return fmt.Errorf("invalid projection dimensions %dx%d", r, c)
+		}
+		switch p.Format {
+		case QuantFP8Block:
+			sc := ceilDiv(c, 128)
+			if c%16 == 0 && p.ScaleCols == sc && p.Data.Len() == r*c &&
+				p.BlockScales.Len() == ceilDiv(r, 128)*sc {
+				return nil
+			}
+		case QuantBF16:
+			if c%8 == 0 && p.Data.Len() == 2*r*c {
+				return nil
+			}
+		}
+		return fmt.Errorf("incompatible %s projection %dx%d", p.Format, r, c)
+	}
+	if err := check(&w.LMHead); err != nil {
+		return fmt.Errorf("qwen35: MTP pair head: %w", err)
+	}
+	for i := range w.Layers {
+		l := &w.Layers[i]
+		if l.MoE != nil {
+			return fmt.Errorf("qwen35: unsupported MTP pair routed layer %d", i)
+		}
+		attention := []*GPUWeight{&l.QProj, &l.KProj, &l.VProj, &l.OProj}
+		if l.IsLinear {
+			attention = []*GPUWeight{&l.InProjQKV, &l.InProjZ, &l.InProjA, &l.InProjB, &l.OutProj}
+		}
+		for _, p := range append(attention, &l.GateProj, &l.UpProj, &l.DownProj) {
+			if err := check(p); err != nil {
+				return fmt.Errorf("qwen35: MTP pair target layer %d: %w", i, err)
+			}
+		}
+	}
+	return nil
+}
 
 // mtpPairWorkspace owns the device copies needed to retire a tentative
 // target-token evaluation across all layers. It does not own target or
@@ -56,7 +121,7 @@ func (e *Engine) verifyMTPPairTargetLocked(p mtpPairProjections, w mtpPairWorksp
 	slot, pos int32, tokens [2]int32,
 ) ([]int32, error) {
 	c := e.cfg
-	if e.opts.MaxBatch < 2 || e.opts.BatchInvariant || c.IsMoE() ||
+	if e.dTokenIDs.Len() < 2 || e.opts.BatchInvariant || c.IsMoE() ||
 		slot < 0 || int(slot) >= e.opts.MaxBatch || pos < 0 || int(pos) >= e.opts.MaxSeqLen-1 ||
 		e.weights == nil || len(e.weights.Layers) != c.NumHiddenLayers || len(c.LayerTypes) != c.NumHiddenLayers {
 		return nil, fmt.Errorf("qwen35: invalid dense MTP target pair")
@@ -147,4 +212,39 @@ func (e *Engine) verifyMTPPairTargetLocked(p mtpPairProjections, w mtpPairWorksp
 		return nil, err
 	}
 	return next[:1], nil
+}
+
+// finishMTPPairedLocked verifies a draft proposal after the draft has
+// already consumed the known input. Only acceptance appends the second
+// draft row. It also retains the next context's target hidden row.
+func (e *Engine) finishMTPPairedLocked(token, slot, position, guess int32) ([]int32, error) {
+	p := e.mtpPair
+	out, err := e.verifyMTPPairTargetLocked(p.projections, p.work, slot, position, [2]int32{token, guess})
+	if err != nil {
+		return nil, err
+	}
+	h := e.cfg.HiddenSize
+	previous := e.mtp.previous
+	if err := previous.CopyDeviceToDeviceAsync(e.dNormed.Slice(0, h), e.stream); err != nil {
+		return nil, err
+	}
+	if len(out) == 2 {
+		// Draft execution reuses the target scratch. Preserve token one's
+		// verified hidden row until its draft cache append is complete.
+		hidden := e.dPrefillNormed.Slice(0, h)
+		if err := hidden.CopyDeviceToDeviceAsync(e.dNormed.Slice(h, h*2), e.stream); err != nil {
+			return nil, err
+		}
+		if _, err := e.runMTPLocked(guess, position, false); err != nil {
+			return nil, err
+		}
+		if err := previous.CopyDeviceToDeviceAsync(hidden, e.stream); err != nil {
+			return nil, err
+		}
+	}
+	if err := e.stream.Synchronize(context.Background()); err != nil {
+		return nil, err
+	}
+	e.mtp.next = position + int32(len(out))
+	return out, nil
 }

@@ -209,7 +209,7 @@ func (e *Engine) runMTPLocked(token, draftPos int32, predict bool) (int32, error
 		return 0, err
 	}
 	var out [1]int32
-	if err := e.dOutTokens.CopyToHostAsync(out[:], e.stream); err != nil {
+	if err := e.dOutTokens.Slice(0, 1).CopyToHostAsync(out[:], e.stream); err != nil {
 		return 0, err
 	}
 	if err := e.stream.Synchronize(context.Background()); err != nil {
@@ -232,6 +232,13 @@ func (e *Engine) ForwardMTP(token, slot, position int32, allowPair bool) ([]int3
 	// The caller must prefill again if any in-flight CUDA step errors.
 	m.next = -1
 	pair := allowPair && int(position)+1 < e.opts.MaxSeqLen
+	if pair && e.mtpPair != nil {
+		guess, err := e.runMTPLocked(token, position-1, true)
+		if err != nil {
+			return nil, err
+		}
+		return e.finishMTPPairedLocked(token, slot, position, guess)
+	}
 	target := func(tok, pos int32) (int32, error) {
 		next, _, err := e.forwardBatchRememberLocked([]int32{tok}, []int32{slot}, []int32{pos}, false, m.previous)
 		if err != nil {

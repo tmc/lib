@@ -74,6 +74,9 @@ type EngineOptions struct {
 
 	// MTP enables the experimental one-slot dense native draft path.
 	MTP bool
+
+	// MTPPair lets dense block-FP8 MTP use the experimental paired target.
+	MTPPair bool
 }
 
 type kernels struct {
@@ -129,6 +132,7 @@ type Engine struct {
 	weights  *GPUModelWeights
 	moe      moeScratch
 	mtp      *cudaMTP
+	mtpPair  *cudaMTPPairedTarget
 	mu       sync.Mutex
 	useGraph bool
 	graphs   map[int]*cudagraph.Exec
@@ -241,6 +245,9 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 			return nil, err
 		}
 	}
+	if opts.MTPPair && (!opts.MTP || cfg.IsMoE() || !blockFP8) {
+		return nil, fmt.Errorf("qwen35: MTP pair requires MTP and a dense block-FP8 checkpoint")
+	}
 	if err := cuda.Init(); err != nil {
 		return nil, fmt.Errorf("qwen35: cuda init: %w", err)
 	}
@@ -291,6 +298,9 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	source := KernelSourceCUDA
 	if opts.PrefillFP8MMA {
 		source += prefillFP8KernelSourceCUDA
+	}
+	if opts.MTPPair {
+		source += mtpPairKernelSourceCUDA
 	}
 	if opts.BatchInvariant {
 		source += InvariantKernelSourceCUDA
@@ -349,6 +359,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		}
 	}
 
+	if opts.MTPPair {
+		if err := validateMTPPairWeights(weights); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
 	if err := e.allocScratchAndCaches(ssmElemBytes); err != nil {
 		e.Close()
 		return nil, err
@@ -406,6 +422,13 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	if opts.MTP {
 		e.mtp, err = e.loadCUDAMTP(modelDir)
+		if err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
+	if opts.MTPPair {
+		e.mtpPair, err = e.initMTPPairedTarget()
 		if err != nil {
 			e.Close()
 			return nil, err
@@ -497,6 +520,10 @@ func (e *Engine) resolveKernels() error {
 func (e *Engine) allocScratchAndCaches(ssmElemBytes int) error {
 	c := e.cfg
 	mb := e.opts.MaxBatch
+	decodeRows := mb
+	if e.opts.MTPPair {
+		decodeRows = max(decodeRows, 2)
+	}
 	mc := maxPrefillChunk
 	if c.IsMoE() {
 		if err := e.allocMoEScratch(mc); err != nil {
@@ -505,26 +532,26 @@ func (e *Engine) allocScratchAndCaches(ssmElemBytes int) error {
 	}
 	var err error
 
-	if e.dTokenIDs, err = cuda.Alloc[int32](e.dev, mb); err != nil {
+	if e.dTokenIDs, err = cuda.Alloc[int32](e.dev, decodeRows); err != nil {
 		return err
 	}
-	if e.dSlotIDs, err = cuda.Alloc[int32](e.dev, mb); err != nil {
+	if e.dSlotIDs, err = cuda.Alloc[int32](e.dev, decodeRows); err != nil {
 		return err
 	}
-	if e.dPosIDs, err = cuda.Alloc[int32](e.dev, mb); err != nil {
+	if e.dPosIDs, err = cuda.Alloc[int32](e.dev, decodeRows); err != nil {
 		return err
 	}
-	if e.dOutTokens, err = cuda.Alloc[int32](e.dev, mb); err != nil {
+	if e.dOutTokens, err = cuda.Alloc[int32](e.dev, decodeRows); err != nil {
 		return err
 	}
 
-	if e.dHidden, err = cuda.Alloc[float32](e.dev, mb*c.HiddenSize); err != nil {
+	if e.dHidden, err = cuda.Alloc[float32](e.dev, decodeRows*c.HiddenSize); err != nil {
 		return err
 	}
-	if e.dNormed, err = cuda.Alloc[float32](e.dev, mb*c.HiddenSize); err != nil {
+	if e.dNormed, err = cuda.Alloc[float32](e.dev, decodeRows*c.HiddenSize); err != nil {
 		return err
 	}
-	if e.dMixOut, err = cuda.Alloc[float32](e.dev, mb*c.HiddenSize); err != nil {
+	if e.dMixOut, err = cuda.Alloc[float32](e.dev, decodeRows*c.HiddenSize); err != nil {
 		return err
 	}
 
@@ -544,43 +571,43 @@ func (e *Engine) allocScratchAndCaches(ssmElemBytes int) error {
 		maxInDim = c.NumAttentionHeads * c.HeadDim
 	}
 
-	if e.dQKV, err = cuda.Alloc[float32](e.dev, mb*qkvDim); err != nil {
+	if e.dQKV, err = cuda.Alloc[float32](e.dev, decodeRows*qkvDim); err != nil {
 		return err
 	}
-	if e.dZ, err = cuda.Alloc[float32](e.dev, mb*c.LinearValueDim()); err != nil {
+	if e.dZ, err = cuda.Alloc[float32](e.dev, decodeRows*c.LinearValueDim()); err != nil {
 		return err
 	}
-	if e.dA, err = cuda.Alloc[float32](e.dev, mb*c.LinearNumValueHeads); err != nil {
+	if e.dA, err = cuda.Alloc[float32](e.dev, decodeRows*c.LinearNumValueHeads); err != nil {
 		return err
 	}
-	if e.dB, err = cuda.Alloc[float32](e.dev, mb*c.LinearNumValueHeads); err != nil {
+	if e.dB, err = cuda.Alloc[float32](e.dev, decodeRows*c.LinearNumValueHeads); err != nil {
 		return err
 	}
-	if e.dGDNOut, err = cuda.Alloc[float32](e.dev, mb*c.LinearValueDim()); err != nil {
+	if e.dGDNOut, err = cuda.Alloc[float32](e.dev, decodeRows*c.LinearValueDim()); err != nil {
 		return err
 	}
-	if e.dQ, err = cuda.Alloc[float32](e.dev, mb*c.NumAttentionHeads*c.HeadDim); err != nil {
+	if e.dQ, err = cuda.Alloc[float32](e.dev, decodeRows*c.NumAttentionHeads*c.HeadDim); err != nil {
 		return err
 	}
-	if e.dGate, err = cuda.Alloc[float32](e.dev, mb*c.NumAttentionHeads*c.HeadDim); err != nil {
+	if e.dGate, err = cuda.Alloc[float32](e.dev, decodeRows*c.NumAttentionHeads*c.HeadDim); err != nil {
 		return err
 	}
-	if e.dK, err = cuda.Alloc[float32](e.dev, mb*c.NumKeyValueHeads*c.HeadDim); err != nil {
+	if e.dK, err = cuda.Alloc[float32](e.dev, decodeRows*c.NumKeyValueHeads*c.HeadDim); err != nil {
 		return err
 	}
-	if e.dV, err = cuda.Alloc[float32](e.dev, mb*c.NumKeyValueHeads*c.HeadDim); err != nil {
+	if e.dV, err = cuda.Alloc[float32](e.dev, decodeRows*c.NumKeyValueHeads*c.HeadDim); err != nil {
 		return err
 	}
-	if e.dAttnOut, err = cuda.Alloc[float32](e.dev, mb*c.NumAttentionHeads*c.HeadDim); err != nil {
+	if e.dAttnOut, err = cuda.Alloc[float32](e.dev, decodeRows*c.NumAttentionHeads*c.HeadDim); err != nil {
 		return err
 	}
-	if e.dMLPGate, err = cuda.Alloc[float32](e.dev, mb*c.IntermediateSize); err != nil {
+	if e.dMLPGate, err = cuda.Alloc[float32](e.dev, decodeRows*c.IntermediateSize); err != nil {
 		return err
 	}
-	if e.dMLPUp, err = cuda.Alloc[float32](e.dev, mb*c.IntermediateSize); err != nil {
+	if e.dMLPUp, err = cuda.Alloc[float32](e.dev, decodeRows*c.IntermediateSize); err != nil {
 		return err
 	}
-	if e.dLogits, err = cuda.Alloc[float32](e.dev, mb*c.VocabSize); err != nil {
+	if e.dLogits, err = cuda.Alloc[float32](e.dev, decodeRows*c.VocabSize); err != nil {
 		return err
 	}
 	if e.dXF16, err = cuda.Alloc[uint16](e.dev, 8*maxInDim); err != nil {
@@ -746,6 +773,7 @@ func (e *Engine) Close() {
 		e.prefillRegisterRecurrence = nil
 	}
 	e.tilePrefill.close()
+	e.mtpPair.close()
 	e.mtp.close()
 	e.weights.Close()
 	e.moe.close()
