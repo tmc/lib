@@ -194,7 +194,7 @@ int stage(struct stage_ctx *ctx) {
 	must(run("after-independent-kernel-update", 0, baseline, oldKernel, 1064))
 	held, err := submit(0)
 	must(err)
-	if held.complete || !errors.Is(held.call.version.library.Close(), stage.ErrPinned) {
+	if held.complete || held.call.pin == nil || oldKernel.pins.Load() == 0 {
 		t.Fatal("previous request lost its pending library pin")
 	}
 	_, err = svc.SetCheck("stage", CheckConfig{Checker: func(_ context.Context, selected State) error {
@@ -210,6 +210,9 @@ int stage(struct stage_ctx *ctx) {
 		t.Fatal("approved replacement was not selected")
 	}
 	must(observe("prior-request-drained-after-publication", held, 0, baseline, oldKernel, 1064))
+	if !held.complete || held.call.pin != nil || held.cleanup.lease != nil {
+		t.Fatal("prior request did not release its call pin and lease after completion")
+	}
 	must(run("after-publication", 1, candidate, newKernel, 2128))
 
 	refusal := errors.New("deliberate checker rollback")
