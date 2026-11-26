@@ -3,24 +3,51 @@ package lower
 import (
 	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
-// LowerTileIR lowers the kernel set in k to a module with one entry function
-// named after it. Only row kernels lower, and only those whose tensors are
-// FP32 and whose reductions are sums or maxima. Any other kernel, or a row
-// kernel using a feature the lowering does not express, is refused with an
-// [*UnsupportedError] naming the cudalower field responsible.
+// LowerTileIR lowers a supported plan kernel to a module with one entry
+// function. Unsupported semantic features return an [*UnsupportedError]
+// naming the field responsible. Plain BF16 projections use the Tile IR
+// matmul schedule, independent of the CUDA launch geometry.
 func LowerTileIR(k PlanKernel) (*tileir.Module, error) {
-	if k.Row == nil {
+	switch {
+	case k.Row != nil:
+		if err := checkRow(*k.Row); err != nil {
+			return nil, err
+		}
+		return lowerRow(*k.Row)
+	case k.GEMM != nil, k.Tile != nil, k.MMA != nil, k.UMMA != nil:
+		return lowerPlanProjection(k)
+	default:
 		return nil, refuseKind(k)
 	}
-	if err := checkRow(*k.Row); err != nil {
-		return nil, err
+}
+
+// TileIRGrid returns the tile-block grid for a kernel lowered with
+// [LowerTileIR]. The CUDA grid returned by [PlanKernel.Launch] may differ.
+func (k PlanKernel) TileIRGrid() ([3]int, error) {
+	switch {
+	case k.Row != nil:
+		if err := checkRow(*k.Row); err != nil {
+			return [3]int{}, err
+		}
+		if k.Rows <= 0 {
+			return [3]int{}, unsupported(k.Row.Name, "PlanKernel.Rows", "requires a positive row count")
+		}
+		return [3]int{k.Rows, 1, 1}, nil
+	case k.GEMM != nil, k.Tile != nil, k.MMA != nil, k.UMMA != nil:
+		spec, err := planProjectionMatmul(k)
+		if err != nil {
+			return [3]int{}, err
+		}
+		return spec.Grid()
+	default:
+		return [3]int{}, refuseKind(k)
 	}
-	return lowerRow(*k.Row)
 }
 
 // LowerPlan lowers every kernel of p with [LowerTileIR]. The result has
@@ -67,6 +94,9 @@ func LowerMegakernel(m *Megakernel) (*tileir.Module, error) {
 		return nil, unsupported(m.Name, "Megakernel.Stages", "%d stages; inter-stage barriers have no Tile IR operations", len(m.Stages))
 	}
 	st := m.Stages[0]
+	if st.Kernel.GEMM != nil || st.Kernel.Tile != nil || st.Kernel.MMA != nil || st.Kernel.UMMA != nil {
+		return nil, unsupported(m.Name, "Megakernel.Stages", "projection stages use a separate Tile IR launch")
+	}
 	mod, err := LowerTileIR(st.Kernel)
 	if err != nil {
 		return nil, fmt.Errorf("megakernel %s stage %s: %w", m.Name, st.Name, err)
@@ -75,17 +105,9 @@ func LowerMegakernel(m *Megakernel) (*tileir.Module, error) {
 	return mod, nil
 }
 
-// refuseKind returns the error for a k with no row kernel set.
+// refuseKind diagnoses a plan kernel kind without a Tile IR lowering.
 func refuseKind(k PlanKernel) error {
 	switch {
-	case k.GEMM != nil:
-		return unsupported(k.GEMM.Name, "PlanKernel.GEMM", "no Tile IR lowering expresses N, K and the output index in operations")
-	case k.Tile != nil:
-		return unsupported(k.Tile.Name, "PlanKernel.Tile", "no Tile IR lowering expresses N, K and the output index in operations")
-	case k.MMA != nil:
-		return unsupported(k.MMA.Name, "PlanKernel.MMA", "skinny MMA GEMM")
-	case k.UMMA != nil:
-		return unsupported(k.UMMA.Name, "PlanKernel.UMMA", "UMMA GEMM")
 	case k.Quant != nil:
 		return unsupported(k.Quant.Name, "PlanKernel.Quant", "NVFP4 quantization")
 	case k.RoPE != nil:

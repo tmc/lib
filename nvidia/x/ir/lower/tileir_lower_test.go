@@ -105,7 +105,7 @@ func TestLowerPlan(t *testing.T) {
 		t.Fatalf("got %d modules, want modules for %s and %s in order", len(mods), norm.Name, glu.Name)
 	}
 
-	// A plan compiled from an egraph term has a GEMM, which has no lowering.
+	// A plan compiled from an egraph term can combine a projection and row work.
 	b := NewBuilder()
 	x := b.Input("x", BF16, 4, 256)
 	w := b.Input("w", BF16, 64, 256)
@@ -121,8 +121,21 @@ func TestLowerPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mods, err := LowerPlan(compiled); !errors.Is(err, ErrTileIRUnsupported) || mods != nil {
-		t.Fatalf("LowerPlan(compiled) = %d modules, %v; want nil, ErrTileIRUnsupported", len(mods), err)
+	foundGEMM := false
+	for _, k := range compiled.Kernels {
+		if k.GEMM != nil {
+			k.GEMM.FaultSkip = true
+			foundGEMM = true
+			break
+		}
+	}
+	if !foundGEMM {
+		t.Fatal("expected a skinny GEMM")
+	}
+	mods, err = LowerPlan(compiled)
+	var ue *UnsupportedError
+	if mods != nil || !errors.As(err, &ue) || ue.Field != "SkinnyGEMM.FaultSkip" {
+		t.Fatalf("LowerPlan with unsupported projection = %d modules, %v", len(mods), err)
 	}
 }
 
