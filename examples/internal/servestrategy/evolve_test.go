@@ -589,9 +589,11 @@ func TestEvolveFuzztapeInvariants(t *testing.T) {
 		},
 		MaxOps: 3,
 	}
+	// Each run applies about two ops. Under -race, 8 runs left one of the
+	// three ops undrawn often enough to fail runAllOps by chance; 16 do not.
 	runs := 20
 	if raceEnabled {
-		runs = 8
+		runs = 16
 	}
-	m.Run(t, runs)
+	runAllOps(t, m, runs)
 }

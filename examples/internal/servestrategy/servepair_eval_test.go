@@ -522,9 +522,7 @@ func TestServepairEvaluatorFuzztapeFaults(t *testing.T) {
 		},
 		MaxOps: 3,
 	}
-	runs := 10
-	if raceEnabled {
-		runs = 4
-	}
-	m.Run(t, runs)
+	// Each run applies about three ops. The 4 runs once used under -race
+	// left one of the three undrawn often enough to fail runAllOps by chance.
+	runAllOps(t, m, 10)
 }

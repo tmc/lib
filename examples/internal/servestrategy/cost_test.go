@@ -121,7 +121,7 @@ func TestCachedTokensWithinIdeal(t *testing.T) {
 		},
 		MaxOps: 24,
 	}
-	m.Run(t, 300)
+	runAllOps(t, m, 300)
 }
 
 // TestPriceUnpriced checks that each setting the cost model cannot

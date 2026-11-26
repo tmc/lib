@@ -211,7 +211,7 @@ func TestGraphMatchesBruteForce(t *testing.T) {
 		),
 		MaxOps: 2,
 	}
-	m.Run(t, 12)
+	runAllOps(t, m, 12)
 }
 
 func ruleNames(rs []Rule) []string {

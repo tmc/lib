@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tmc/fuzztape"
+	"github.com/tmc/fuzztape/stats"
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 )
 
@@ -373,8 +374,15 @@ func dstSchedMachine(name string) fuzztape.Machine[*dstSchedSystem] {
 // TestServeDSTScheduler runs the scheduler machine. Under -race it is
 // also the unscheduled race check of serveLoop and the scheduler.
 func TestServeDSTScheduler(t *testing.T) {
+	m := dstSchedMachine("FuzzServeDSTScheduler")
+	ops, rep := stats.Wrap(m.Ops)
+	m.Ops = ops
 	dstCovered()
-	dstSchedMachine("FuzzServeDSTScheduler").Run(t, 200)
+	m.Run(t, 200)
+	rep.Log(t)
+	if missing := rep.Missing(); len(missing) > 0 && !t.Failed() {
+		t.Errorf("ops never applied: %v (applied/rejected: %s)", missing, rep)
+	}
 	cov := dstCovered()
 	t.Logf("coverage: %v", cov)
 	for _, line := range dstOutcomeTable() {
