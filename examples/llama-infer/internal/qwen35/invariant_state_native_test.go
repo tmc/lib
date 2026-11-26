@@ -5,6 +5,7 @@ package qwen35
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -50,6 +51,17 @@ func compareInvariantFloats(t *testing.T, name string, got, want []float32) {
 		if g != w {
 			t.Fatalf("%s[%d] = %08x, want %08x", name, i, g, w)
 		}
+	}
+}
+
+func compareInvariantState(t *testing.T, name string, got, want invariantState) {
+	t.Helper()
+	compareInvariantFloats(t, name+" conv", got.conv, want.conv)
+	ssm := bytes.Equal(got.ssm, want.ssm)
+	k := slices.Equal(got.k, want.k)
+	v := slices.Equal(got.v, want.v)
+	if !ssm || !k || !v {
+		t.Fatalf("%s: state differs (ssm=%t k=%t v=%t)", name, ssm, k, v)
 	}
 }
 
@@ -100,6 +112,13 @@ func TestBatchInvariantContinuationBits(t *testing.T) {
 	invariantCheck(t, err)
 	wantState := snapshotInvariantState(t, e, 0, len(prompt))
 
+	invariantCheck(t, e.ResetSlot(1))
+	for pos := range prompt {
+		_, _, err := e.ForwardBatch(prompt[pos:pos+1], []int32{1}, []int32{int32(pos)}, false)
+		invariantCheck(t, err)
+	}
+	compareInvariantState(t, "one-token prefix", snapshotInvariantState(t, e, 1, len(prompt)), wantState)
+
 	teachers := []int32{123, 456, 789}
 	wantLogits := make([][]float32, len(teachers))
 	wantTokens := make([]int32, len(teachers))
@@ -112,13 +131,7 @@ func TestBatchInvariantContinuationBits(t *testing.T) {
 	for _, cut := range []int{1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129} {
 		prefillInvariantSplit(t, e, prompt, other, cut)
 		gotState := snapshotInvariantState(t, e, 1, len(prompt))
-		compareInvariantFloats(t, "conv", gotState.conv, wantState.conv)
-		if !bytes.Equal(gotState.ssm, wantState.ssm) ||
-			!slices.Equal(gotState.k, wantState.k) || !slices.Equal(gotState.v, wantState.v) {
-			t.Fatalf("cut %d: state differs (ssm=%t k=%t v=%t)", cut,
-				bytes.Equal(gotState.ssm, wantState.ssm),
-				slices.Equal(gotState.k, wantState.k), slices.Equal(gotState.v, wantState.v))
-		}
+		compareInvariantState(t, fmt.Sprintf("cut %d", cut), gotState, wantState)
 		for i, token := range teachers {
 			tokens, logits, err := e.ForwardBatch(
 				[]int32{1001, token}, []int32{2, 1},
@@ -131,6 +144,6 @@ func TestBatchInvariantContinuationBits(t *testing.T) {
 			compareInvariantFloats(t, "continuation logits", logits[1], wantLogits[i])
 		}
 	}
-	t.Logf("13 cuts passed, %d bytes SSM, %d live K/V pairs, and %d logits per step",
+	t.Logf("one-token prefix and 13 cuts passed, %d bytes SSM, %d live K/V pairs, and %d logits per step",
 		len(wantState.ssm), len(wantState.k), len(wantLogits[0]))
 }
