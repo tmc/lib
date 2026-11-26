@@ -248,3 +248,59 @@ func TestExactReplayFlag(t *testing.T) {
 		})
 	}
 }
+
+type mtpTestStep func(token, slot, position int32, pair bool) ([]int32, error)
+
+func (f mtpTestStep) ForwardMTP(token, slot, position int32, pair bool) ([]int32, error) {
+	return f(token, slot, position, pair)
+}
+
+func TestMTPServerStep(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		maxTokens  int
+		maxSeq     int
+		result     []int32
+		wantPair   bool
+		wantTokens string
+		wantFinish string
+		wantError  bool
+	}{
+		{"verified pair", 3, 64, []int32{1, 1}, true, "aa", "", false},
+		{"EOS first", 3, 64, []int32{10, 1}, true, "", "stop", false},
+		{"EOS second", 3, 64, []int32{1, 10}, true, "a", "stop", false},
+		{"token budget", 1, 64, []int32{1}, false, "a", "length", false},
+		{"sequence budget", 3, 4, []int32{1}, false, "a", "length", false},
+		{"invalid pair", 1, 64, []int32{1, 1}, false, "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newBatchServer(nil, testTokenizer(t), "test", 1, tc.maxSeq)
+			srv.mtp = mtpTestStep(func(token, slot, position int32, pair bool) ([]int32, error) {
+				if token != 1 || slot != 0 || position != 2 || pair != tc.wantPair {
+					t.Fatalf("unexpected MTP call (%d, %d, %d, %t)", token, slot, position, pair)
+				}
+				return tc.result, nil
+			})
+			job := &pendingJob{maxTokens: tc.maxTokens, events: make(chan tokenEvent, 8)}
+			slot := &activeSlot{slot: 0, lastTok: 1, pos: 2, job: job}
+			slots := []*activeSlot{slot}
+			srv.stepMTP(slots, slot)
+			if slots[0] != nil {
+				close(job.events)
+			}
+			var text, finish string
+			var stepErr error
+			for ev := range job.events {
+				text += ev.delta
+				if ev.done {
+					finish = ev.finishReason
+					stepErr = ev.err
+				}
+			}
+			if text != tc.wantTokens || finish != tc.wantFinish || (stepErr != nil) != tc.wantError {
+				t.Fatalf("response = %q, %q, %v, want %q, %q, error=%t",
+					text, finish, stepErr, tc.wantTokens, tc.wantFinish, tc.wantError)
+			}
+		})
+	}
+}

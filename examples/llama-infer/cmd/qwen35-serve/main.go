@@ -85,7 +85,12 @@ func main() {
 	prefillFP8Fuse := flag.Bool("prefill-fp8-fuse", false, "Fuse and reuse activation quantization for dense M277 FP8 prefill")
 	prefillFP8RegisterRecurrenceCubin := flag.String("prefill-fp8-register-recurrence-cubin", "", "Path to the GB10 M277 DeltaNet recurrence cubin")
 	packedPair := flag.Bool("experimental-m7-pair", false, "Enable experimental dense 27B FP8 paired decode for seven active requests")
+	mtp := flag.Bool("mtp", false, "Enable experimental dense MTP-1 with one serving slot")
 	flag.Parse()
+	if *mtp && (!*serve || *parity || *maxBatch != 1 || *exactReplay || *batchInvariant) {
+		fmt.Fprintln(os.Stderr, "qwen35-serve: -mtp requires -serve -max-batch=1 and both exact modes off")
+		os.Exit(2)
+	}
 
 	if *modelDir == "" || (!*parity && !*serve) {
 		fmt.Fprintln(os.Stderr, "usage: qwen35-serve -model <dir> (-parity [-prompt ...] [-max-tokens 32] | -serve [-addr :8080])")
@@ -125,6 +130,7 @@ func main() {
 		PrefillFP8CooperativeFencedQKVCubin:    *cooperativeFencedQKVCubin,
 		PrefillFP8CooperativeFencedOutputCubin: *cooperativeFencedOutputCubin,
 		PrefillFP8CooperativeFencedInputCubin:  *cooperativeFencedInputCubin,
+		MTP:                                    *mtp,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)
@@ -188,6 +194,9 @@ func main() {
 			log.Printf("packed M7 decode width=%d committed_second=%d", len(rows), accepted)
 			return rows, true, nil
 		}
+	}
+	if *mtp {
+		srv.mtp = eng
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", srv.handleHealth)
@@ -310,6 +319,10 @@ func extractTopK(logits []float32, tok *qwen35.Tokenizer, k int) []topLogit {
 
 // ---------- Continuous-batching OpenAI HTTP server (C=1..8, SSE streaming) ----------
 
+type mtpStepper interface {
+	ForwardMTP(token, slot, position int32, allowPair bool) ([]int32, error)
+}
+
 type batchStepper interface {
 	PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
 	ForwardBatch(tokens, slots, positions []int32, wantLogits bool) ([]int32, [][]float32, error)
@@ -429,6 +442,7 @@ type batchServer struct {
 	eng            batchStepper
 	pair           pairedDecodeStep
 	retireDraft    func(int32)
+	mtp            mtpStepper
 	tok            *qwen35.Tokenizer
 	modelName      string
 	maxBatch       int
@@ -616,6 +630,11 @@ func (s *batchServer) loop() {
 			continue
 		}
 
+		if s.mtp != nil {
+			s.stepMTP(slots, batch[0])
+			continue
+		}
+
 		toks := make([]int32, len(batch))
 		slotIDs := make([]int32, len(batch))
 		posIDs := make([]int32, len(batch))
@@ -655,6 +674,32 @@ func (s *batchServer) retireSlot(slots []*activeSlot, as *activeSlot) {
 	as.pending, as.pendingTok = false, 0
 	close(as.job.events)
 	slots[as.slot] = nil
+}
+
+func (s *batchServer) stepMTP(slots []*activeSlot, as *activeSlot) {
+	pair := as.job.maxTokens-len(as.generated) > 1 && int(as.pos)+1 < s.maxSeq-1
+	tokens, err := s.mtp.ForwardMTP(as.lastTok, as.slot, as.pos, pair)
+	limit := 1
+	if pair {
+		limit = 2
+	}
+	if err == nil && (len(tokens) == 0 || len(tokens) > limit) {
+		err = fmt.Errorf("qwen35: invalid MTP output count %d", len(tokens))
+	}
+	if err != nil {
+		as.job.events <- tokenEvent{done: true, err: err}
+		close(as.job.events)
+		slots[as.slot] = nil
+		return
+	}
+	for _, tok := range tokens {
+		as.pos++
+		as.lastTok = tok
+		s.handleGeneratedToken(slots, as, tok)
+		if slots[as.slot] == nil {
+			return
+		}
+	}
 }
 
 func (s *batchServer) handleGeneratedToken(slots []*activeSlot, as *activeSlot, tok int32) {

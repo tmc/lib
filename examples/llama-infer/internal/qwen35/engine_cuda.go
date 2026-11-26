@@ -71,6 +71,9 @@ type EngineOptions struct {
 	PrefillFP8CooperativeFencedOutputCubin string
 	// PrefillFP8CooperativeFencedInputCubin selects the GB10 packed Q/K/V and DeltaNet Z module.
 	PrefillFP8CooperativeFencedInputCubin string
+
+	// MTP enables the experimental one-slot dense native draft path.
+	MTP bool
 }
 
 type kernels struct {
@@ -125,6 +128,7 @@ type Engine struct {
 	k        kernels
 	weights  *GPUModelWeights
 	moe      moeScratch
+	mtp      *cudaMTP
 	mu       sync.Mutex
 	useGraph bool
 	graphs   map[int]*cudagraph.Exec
@@ -231,6 +235,11 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
+	}
+	if opts.MTP {
+		if err := validateCUDAOptionsMTP(cfg, opts); err != nil {
+			return nil, err
+		}
 	}
 	if err := cuda.Init(); err != nil {
 		return nil, fmt.Errorf("qwen35: cuda init: %w", err)
@@ -391,6 +400,13 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	if opts.PrefillFP8RegisterRecurrenceCubin != "" {
 		if err := e.preparePrefillRegisterRecurrence(opts.PrefillFP8RegisterRecurrenceCubin); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
+	if opts.MTP {
+		e.mtp, err = e.loadCUDAMTP(modelDir)
+		if err != nil {
 			e.Close()
 			return nil, err
 		}
@@ -679,6 +695,9 @@ func (e *Engine) GPUWeightBytes() int64 {
 	if e.weights == nil {
 		return 0
 	}
+	if e.mtp != nil {
+		return e.weights.TotalBytes + e.mtp.totalBytes
+	}
 	return e.weights.TotalBytes
 }
 
@@ -692,6 +711,9 @@ func (e *Engine) ResetSlot(slot int32) error {
 func (e *Engine) resetSlotLocked(slot int32) error {
 	if slot < 0 || int(slot) >= e.opts.MaxBatch {
 		return fmt.Errorf("qwen35: slot %d out of range [0, %d)", slot, e.opts.MaxBatch)
+	}
+	if e.mtp != nil {
+		e.mtp.next = -1
 	}
 	s := int(slot)
 	if err := e.dConvState.Slice(s*e.convSlotStride, (s+1)*e.convSlotStride).MemsetAsync(0, e.stream); err != nil {
@@ -724,6 +746,7 @@ func (e *Engine) Close() {
 		e.prefillRegisterRecurrence = nil
 	}
 	e.tilePrefill.close()
+	e.mtp.close()
 	e.weights.Close()
 	e.moe.close()
 	_ = e.dTokenIDs.Close()
@@ -896,7 +919,6 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 	numLin := c.NumLinearAttnLayers()
 	numFull := c.NumFullAttnLayers()
 	convDim := c.LinearConvDim()
-	rotDim := c.RotaryDim()
 
 	// 1. Embedding gather.
 	if err := e.k.embedGather.Grid(uint32((h+255)/256), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
@@ -951,39 +973,7 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 			}
 			linIdx++
 		} else {
-			if err := e.launchLinear(&lw.QProj, e.dNormed, e.dQKV, batch, false); err != nil {
-				return err
-			}
-			// Reuse e.dXF16 across k_proj and v_proj (same dNormed input!).
-			if err := e.launchLinear(&lw.KProj, e.dNormed, e.dK, batch, true); err != nil {
-				return err
-			}
-			if err := e.launchLinear(&lw.VProj, e.dNormed, e.dV, batch, true); err != nil {
-				return err
-			}
-			if err := e.k.attnQKNormRoPEKV.Grid(uint32(c.NumAttentionHeads+c.NumKeyValueHeads), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
-				e.dQKV.Ptr(), e.dK.Ptr(), e.dV.Ptr(),
-				lw.QNorm.Ptr(), lw.KNorm.Ptr(),
-				e.dQ.Ptr(), e.dGate.Ptr(),
-				e.dKCache.Ptr(), e.dVCache.Ptr(),
-				e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
-				int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads),
-				int32(numFull), int32(fullIdx), int32(e.opts.MaxSeqLen),
-				int32(rotDim), float32(c.RopeTheta), c.RMSNormEps,
-			); err != nil {
-				return err
-			}
-			if err := e.k.attnDecodeGated.Grid(uint32(c.NumAttentionHeads), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
-				e.dQ.Ptr(), e.dGate.Ptr(),
-				e.dKCache.Ptr(), e.dVCache.Ptr(),
-				e.dAttnOut.Ptr(),
-				e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
-				int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads),
-				int32(numFull), int32(fullIdx), int32(e.opts.MaxSeqLen),
-			); err != nil {
-				return err
-			}
-			if err := e.launchLinear(&lw.OProj, e.dAttnOut, e.dMixOut, batch, false); err != nil {
+			if err := e.launchDecodeAttention(lw, batch, numFull, fullIdx, e.dKCache, e.dVCache); err != nil {
 				return err
 			}
 			fullIdx++
@@ -997,35 +987,7 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 			return err
 		}
 
-		// Post-attention Gemma-RMSNorm + SwiGLU MLP.
-		if err := e.k.rmsnormGemma.Grid(uint32(batch), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dHidden.Ptr(), lw.PostNorm.Ptr(), e.dNormed.Ptr(),
-			int32(h), c.RMSNormEps,
-		); err != nil {
-			return err
-		}
-		if err := e.launchLinear(&lw.GateProj, e.dNormed, e.dMLPGate, batch, false); err != nil {
-			return err
-		}
-		// Reuse e.dXF16 for up_proj!
-		if err := e.launchLinear(&lw.UpProj, e.dNormed, e.dMLPUp, batch, true); err != nil {
-			return err
-		}
-		totalInter := batch * c.IntermediateSize
-		if err := e.launchSwiGLU(e.dMLPGate, e.dMLPUp, totalInter); err != nil {
-			return err
-		}
-		if err := e.launchLinear(&lw.DownProj, e.dMLPGate, e.dMixOut, batch, false); err != nil {
-			return err
-		}
-		if lw.MoE != nil {
-			if err := e.combineMoE(lw.MoE, e.dNormed, e.dMixOut, batch, false); err != nil {
-				return err
-			}
-		}
-		if err := e.k.residualAdd.Grid(uint32((totalH+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(totalH),
-		); err != nil {
+		if err := e.launchDecodeMLP(lw, batch); err != nil {
 			return err
 		}
 	}
@@ -1043,6 +1005,92 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 	return e.k.argmax.Grid(uint32(batch), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
 		e.dLogits.Ptr(), e.dOutTokens.Ptr(), int32(c.VocabSize),
 	)
+}
+
+func (e *Engine) launchDecodeQKV(lw *GPULayerWeights, batch, numFull, fullIdx int, kcache, vcache cuda.Slice[uint16]) error {
+	c := e.cfg
+	if err := e.launchLinear(&lw.QProj, e.dNormed, e.dQKV, batch, false); err != nil {
+		return err
+	}
+	// Reuse e.dXF16 across k_proj and v_proj (same dNormed input!).
+	if err := e.launchLinear(&lw.KProj, e.dNormed, e.dK, batch, true); err != nil {
+		return err
+	}
+	if err := e.launchLinear(&lw.VProj, e.dNormed, e.dV, batch, true); err != nil {
+		return err
+	}
+	if err := e.k.attnQKNormRoPEKV.Grid(uint32(c.NumAttentionHeads+c.NumKeyValueHeads), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
+		e.dQKV.Ptr(), e.dK.Ptr(), e.dV.Ptr(),
+		lw.QNorm.Ptr(), lw.KNorm.Ptr(),
+		e.dQ.Ptr(), e.dGate.Ptr(),
+		kcache.Ptr(), vcache.Ptr(),
+		e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
+		int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads),
+		int32(numFull), int32(fullIdx), int32(e.opts.MaxSeqLen),
+		int32(c.RotaryDim()), float32(c.RopeTheta), c.RMSNormEps,
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (e *Engine) launchDecodeAttention(lw *GPULayerWeights, batch, numFull, fullIdx int, kcache, vcache cuda.Slice[uint16]) error {
+	if err := e.launchDecodeQKV(lw, batch, numFull, fullIdx, kcache, vcache); err != nil {
+		return err
+	}
+	c := e.cfg
+	if err := e.k.attnDecodeGated.Grid(uint32(c.NumAttentionHeads), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
+		e.dQ.Ptr(), e.dGate.Ptr(),
+		kcache.Ptr(), vcache.Ptr(),
+		e.dAttnOut.Ptr(),
+		e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
+		int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads),
+		int32(numFull), int32(fullIdx), int32(e.opts.MaxSeqLen),
+	); err != nil {
+		return err
+	}
+	if err := e.launchLinear(&lw.OProj, e.dAttnOut, e.dMixOut, batch, false); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (e *Engine) launchDecodeMLP(lw *GPULayerWeights, batch int) error {
+	c := e.cfg
+	h := c.HiddenSize
+	totalH := batch * h
+	// Post-attention Gemma-RMSNorm + SwiGLU MLP.
+	if err := e.k.rmsnormGemma.Grid(uint32(batch), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+		e.dHidden.Ptr(), lw.PostNorm.Ptr(), e.dNormed.Ptr(),
+		int32(h), c.RMSNormEps,
+	); err != nil {
+		return err
+	}
+	if err := e.launchLinear(&lw.GateProj, e.dNormed, e.dMLPGate, batch, false); err != nil {
+		return err
+	}
+	// Reuse e.dXF16 for up_proj!
+	if err := e.launchLinear(&lw.UpProj, e.dNormed, e.dMLPUp, batch, true); err != nil {
+		return err
+	}
+	totalInter := batch * c.IntermediateSize
+	if err := e.launchSwiGLU(e.dMLPGate, e.dMLPUp, totalInter); err != nil {
+		return err
+	}
+	if err := e.launchLinear(&lw.DownProj, e.dMLPGate, e.dMixOut, batch, false); err != nil {
+		return err
+	}
+	if lw.MoE != nil {
+		if err := e.combineMoE(lw.MoE, e.dNormed, e.dMixOut, batch, false); err != nil {
+			return err
+		}
+	}
+	if err := e.k.residualAdd.Grid(uint32((totalH+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+		e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(totalH),
+	); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (e *Engine) launchDecodeLMHead(batch int) error {
@@ -1102,6 +1150,9 @@ func (e *Engine) getOrCaptureGraph(batch int) (*cudagraph.Exec, error) {
 func (e *Engine) ForwardBatch(tokens, slots, positions []int32, wantLogits bool) ([]int32, [][]float32, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.mtp != nil {
+		return nil, nil, fmt.Errorf("qwen35: MTP decode requires ForwardMTP")
+	}
 
 	batch := len(tokens)
 	if batch == 0 || batch > e.opts.MaxBatch {
@@ -1595,6 +1646,31 @@ func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int
 	if len(promptTokens) == 0 {
 		return 0, nil, fmt.Errorf("qwen35: empty prompt")
 	}
+	if e.mtp != nil && len(promptTokens) == 1 {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err := e.validateExactPrompt(slot, promptTokens); err != nil {
+			return 0, nil, err
+		}
+		if err := e.resetSlotLocked(slot); err != nil {
+			return 0, nil, err
+		}
+		toks, logits, err := e.forwardBatchLocked(promptTokens, []int32{slot}, []int32{0}, wantLogits)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := e.saveMTPTargetHidden(); err != nil {
+			return 0, nil, err
+		}
+		if err := e.stream.Synchronize(context.Background()); err != nil {
+			return 0, nil, err
+		}
+		e.mtp.next = 1
+		if wantLogits {
+			return toks[0], logits[0], nil
+		}
+		return toks[0], nil, nil
+	}
 	if len(promptTokens) == 1 {
 		if err := e.ResetSlot(slot); err != nil {
 			return 0, nil, err
@@ -1613,6 +1689,11 @@ func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	if e.mtp != nil {
+		if err := e.validateExactPrompt(slot, promptTokens); err != nil {
+			return 0, nil, err
+		}
+	}
 	if len(promptTokens) > e.opts.MaxSeqLen {
 		return 0, nil, fmt.Errorf("qwen35: prompt len %d exceeds max_seq %d", len(promptTokens), e.opts.MaxSeqLen)
 	}
@@ -1634,6 +1715,11 @@ func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int
 			startPos: start,
 		}}); err != nil {
 			return 0, nil, err
+		}
+		if e.mtp != nil {
+			if err := e.seedMTPChunk(chunk, start); err != nil {
+				return 0, nil, err
+			}
 		}
 		lastChunkLen = len(chunk)
 	}
@@ -1673,6 +1759,9 @@ func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int
 	}
 	if err := e.stream.Synchronize(context.Background()); err != nil {
 		return 0, nil, err
+	}
+	if e.mtp != nil {
+		e.mtp.next = int32(len(promptTokens))
 	}
 	return outTok[0], logits, nil
 }

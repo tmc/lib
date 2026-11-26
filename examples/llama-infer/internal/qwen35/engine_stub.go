@@ -27,6 +27,7 @@ type EngineOptions struct {
 	PrefillFP8CooperativeFencedQKVCubin    string
 	PrefillFP8CooperativeFencedOutputCubin string
 	PrefillFP8CooperativeFencedInputCubin  string
+	MTP                                    bool
 }
 
 // Engine is a stub on platforms without CUDA driver support.
@@ -48,5 +49,10 @@ func (e *Engine) Prefill(_ int32, _ []int32, _ bool) (int32, []float32, error) {
 	return 0, nil, errors.New("qwen35: unsupported platform")
 }
 func (e *Engine) PrefillBatch(_ []int32, _ [][]int32) ([]int32, error) {
+	return nil, errors.New("qwen35: unsupported platform")
+}
+
+// ForwardMTP reports the unavailable CUDA backend.
+func (e *Engine) ForwardMTP(_, _, _ int32, _ bool) ([]int32, error) {
 	return nil, errors.New("qwen35: unsupported platform")
 }
