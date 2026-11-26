@@ -1,0 +1,85 @@
+//go:build !darwin && !tpu
+
+package qwen35
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/tile/prefill"
+)
+
+type tileProjection struct{ rows, cols int }
+
+type tilePrefill struct {
+	kernels map[tileProjection]*prefill.Kernel
+}
+
+// selectTilePrefill isolates the packed route from exact modes, MoE and
+// other checkpoint formats. A request that Tile IR cannot service leaves
+// the user's original groupwise option intact.
+func selectTilePrefill(opts EngineOptions, blockFP8, moe bool, sm int) EngineOptions {
+	if opts.BatchInvariant || opts.ExactReplay {
+		opts.PrefillFP8MMA = false
+		opts.PrefillTileFP8 = false
+		return opts
+	}
+	opts.PrefillTileFP8 = opts.PrefillTileFP8 && blockFP8 && !moe && sm == 121
+	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillTileFP8
+	return opts
+}
+
+func tilePrefillShapes(weights *GPUModelWeights) []tileProjection {
+	seen := make(map[tileProjection]bool)
+	var shapes []tileProjection
+	for i := range weights.Layers {
+		l := &weights.Layers[i]
+		for _, w := range []*GPUWeight{
+			&l.InProjQKV, &l.InProjZ, &l.InProjA, &l.InProjB, &l.OutProj,
+			&l.QProj, &l.KProj, &l.VProj, &l.OProj, &l.GateProj, &l.UpProj, &l.DownProj,
+		} {
+			if w.Format != QuantFP8Block || w.Cols < 128 || w.Cols%128 != 0 || w.ScaleCols != w.Cols/128 {
+				continue
+			}
+			key := tileProjection{w.Rows, w.Cols}
+			if !seen[key] {
+				seen[key] = true
+				shapes = append(shapes, key)
+			}
+		}
+	}
+	return shapes
+}
+
+func (e *Engine) prepareTilePrefill() {
+	shapes := tilePrefillShapes(e.weights)
+	e.tilePrefill.kernels = make(map[tileProjection]*prefill.Kernel, len(shapes))
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	for _, key := range shapes {
+		p := prefill.BlockFP8{Tokens: maxPrefillChunk, Outputs: key.rows, Depth: key.cols}
+		program, err := p.CompileDynamic(ctx)
+		if err == nil {
+			var kernel *prefill.Kernel
+			kernel, err = program.Load(e.dev)
+			if err == nil {
+				e.tilePrefill.kernels[key] = kernel
+			}
+		}
+		if err != nil {
+			log.Printf("qwen35: Tile IR prefill %dx%d uses groupwise CUDA fallback: %v", key.rows, key.cols, err)
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	log.Printf("qwen35: Tile IR prefill ready for %d/%d projection shapes", len(e.tilePrefill.kernels), len(shapes))
+}
+
+func (p *tilePrefill) close() {
+	for _, kernel := range p.kernels {
+		_ = kernel.Close()
+	}
+	clear(p.kernels)
+}

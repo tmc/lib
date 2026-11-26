@@ -2,7 +2,10 @@
 
 package qwen35
 
-import "github.com/tmc/lib/nvidia/x/cuda"
+import (
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/tile/prefill"
+)
 
 func (e *Engine) prefillFP8MMA(w *GPUWeight, x, y cuda.Slice[float32], tokens int) error {
 	groups := w.Cols / 128
@@ -10,6 +13,12 @@ func (e *Engine) prefillFP8MMA(w *GPUWeight, x, y cuda.Slice[float32], tokens in
 		x.Ptr(), e.dPrefillXFP8.Ptr(), e.dPrefillXFP8Scale.Ptr(), int32(w.Cols), int32(tokens),
 	); err != nil {
 		return err
+	}
+	if kernel := e.tilePrefill.kernels[tileProjection{w.Rows, w.Cols}]; kernel != nil {
+		return kernel.LaunchTokens(e.stream, tokens, prefill.Buffers{
+			Activations: e.dPrefillXFP8, Weights: w.Data,
+			ActivationScales: e.dPrefillXFP8Scale, WeightScales: w.BlockScales, Output: y,
+		})
 	}
 	// Neighboring token tiles reuse the same compressed weight rows from cache.
 	return e.k.prefillMMAFP8.Grid(uint32((tokens+127)/128), uint32((w.Rows+15)/16), 1).Block(256, 1, 1).On(e.stream).Launch(

@@ -5,6 +5,7 @@ package qwen35
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
 
 	rawcublaslt "github.com/tmc/lib/nvidia/cublaslt"
@@ -34,6 +35,10 @@ type EngineOptions struct {
 	// PrefillFP8MMA uses dynamically scaled FP8 activations on large packed
 	// block-FP8 projections. Exact modes retain their established arithmetic.
 	PrefillFP8MMA bool
+
+	// PrefillTileFP8 opts into Tile IR for packed block-FP8 projections.
+	// Missing prepared kernels use groupwise CUDA prefill.
+	PrefillTileFP8 bool
 }
 
 type kernels struct {
@@ -121,7 +126,8 @@ type Engine struct {
 	dInvariantX       cuda.Slice[uint16]
 	dPrefillXFP8      cuda.Slice[uint8]
 	dPrefillXFP8Scale cuda.Slice[float32]
-	dDeqW             cuda.Slice[uint16]  // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
+	dDeqW             cuda.Slice[uint16] // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
+	tilePrefill       tilePrefill
 	dPrefillXBF16     cuda.Slice[uint16]  // [maxPrefillChunk, IntermediateSize]
 	dPrefillTokens    cuda.Slice[int32]   // [maxPrefillChunk]
 	dPrefillHidden    cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
@@ -176,7 +182,10 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		cfg.LinearKeyHeadDim != 128 || cfg.LinearValueHeadDim != 128 || cfg.LinearConvKernelDim != 4) {
 		return nil, fmt.Errorf("qwen35: batch-invariant mode requires a supported block-FP8 or NVFP4 checkpoint and exact replay off")
 	}
-	opts.PrefillFP8MMA = opts.PrefillFP8MMA && !opts.BatchInvariant && !opts.ExactReplay
+	if opts.BatchInvariant || opts.ExactReplay {
+		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), 0)
+	}
+	requestedTile := opts.PrefillTileFP8
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
 	}
@@ -187,13 +196,17 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("qwen35: cuda device %d: %w", opts.DeviceOrdinal, err)
 	}
-	if opts.PrefillFP8MMA {
+	if opts.PrefillFP8MMA || requestedTile {
 		major, minor, err := dev.ComputeCapability()
 		if err != nil {
 			_ = dev.Close()
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
 		}
-		if major*10+minor < 89 {
+		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), major*10+minor)
+		if requestedTile && !opts.PrefillTileFP8 {
+			log.Printf("qwen35: Tile IR prefill needs sm_121 dense block-FP8 and packed mode")
+		}
+		if opts.PrefillFP8MMA && major*10+minor < 89 {
 			_ = dev.Close()
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires compute capability 8.9 or later")
 		}
@@ -283,6 +296,9 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if err := e.allocScratchAndCaches(ssmElemBytes); err != nil {
 		e.Close()
 		return nil, err
+	}
+	if opts.PrefillTileFP8 {
+		e.prepareTilePrefill()
 	}
 	return e, nil
 }
@@ -595,6 +611,7 @@ func (e *Engine) Close() {
 	for _, g := range e.graphs {
 		_ = g.Close()
 	}
+	e.tilePrefill.close()
 	e.weights.Close()
 	e.moe.close()
 	_ = e.dTokenIDs.Close()
