@@ -1,0 +1,179 @@
+//go:build linux && !tpu
+
+package qwen35
+
+import (
+	"context"
+	"encoding/binary"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
+)
+
+func TestNativeMTPPairAttentionBits(t *testing.T) {
+	if os.Getenv("QWEN35_MTP_PAIR_NATIVE") != "1" {
+		t.Skip("set QWEN35_MTP_PAIR_NATIVE=1 inside the GPU lease")
+	}
+	if os.Getenv("GPU_LOCK_HELD") == "" {
+		t.Fatal("native MTP attention needs gpu-lock")
+	}
+	dev, err := cuda.NewDevice(0)
+	invariantCheck(t, err)
+	e := &Engine{
+		dev: dev,
+		cfg: &Config{
+			HiddenSize: 512, IntermediateSize: 528, VocabSize: 32,
+			NumHiddenLayers: 1, LayerTypes: []string{"full_attention"},
+			NumAttentionHeads: 2, NumKeyValueHeads: 1, HeadDim: 256,
+			AttnOutputGate: true, PartialRotaryFactor: 0.5, RopeTheta: 10000,
+			RMSNormEps: 1e-6,
+		},
+		opts: EngineOptions{MaxBatch: 2, MaxSeqLen: 4},
+	}
+	t.Cleanup(e.Close)
+	e.stream, err = dev.NewStream()
+	invariantCheck(t, err)
+	code, err := nvrtc.Compile(KernelSourceCUDA+mtpPairKernelSourceCUDA,
+		nvrtc.WithName("qwen35_mtp_pair.cu"), nvrtc.WithDeviceArch(dev))
+	invariantCheck(t, err)
+	kind := nvrtc.OutputPTX
+	if len(code.CUBIN()) != 0 {
+		kind = nvrtc.OutputCUBIN
+	}
+	e.mod, _, err = code.LoadOwnedOutput(dev, kind)
+	invariantCheck(t, err)
+	invariantCheck(t, e.resolveKernels())
+	invariantCheck(t, e.allocScratchAndCaches(4))
+	p, err := resolveMTPPairProjections(e.mod)
+	invariantCheck(t, err)
+
+	for _, format := range []QuantFormat{QuantFP8Block, QuantBF16} {
+		t.Run(format.String(), func(t *testing.T) {
+			testMTPPairAttention(t, e, p, format)
+		})
+	}
+}
+
+func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format QuantFormat) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(16, 29))
+	values := func(n int) []float32 {
+		x := make([]float32, n)
+		for i := range x {
+			x[i] = float32(rng.IntN(2049)-1024) / 2048
+		}
+		return x
+	}
+	norm := func(n int) cuda.Slice[float32] {
+		d := invariantAllocation[float32](t, e.dev, n)
+		invariantCheck(t, d.CopyFromHost(values(n)))
+		return d
+	}
+	weight := func(r, c int) GPUWeight {
+		w := GPUWeight{Format: format, Rows: r, Cols: c}
+		data := make([]byte, r*c)
+		if format == QuantFP8Block {
+			for i := range data {
+				data[i] = byte(rng.IntN(48)+24) | byte(rng.IntN(2)<<7)
+			}
+			w.ScaleCols = ceilDiv(c, 128)
+			scales := make([]float32, ceilDiv(r, 128)*w.ScaleCols)
+			for i := range scales {
+				scales[i] = float32(rng.IntN(7)+1) / 64
+			}
+			w.BlockScales = invariantAllocation[float32](t, e.dev, len(scales))
+			invariantCheck(t, w.BlockScales.CopyFromHost(scales))
+		} else {
+			data = make([]byte, r*c*2)
+			for i, v := range values(r * c) {
+				binary.LittleEndian.PutUint16(data[2*i:], F32ToBF16(v))
+			}
+		}
+		w.Data = invariantAllocation[byte](t, e.dev, len(data))
+		invariantCheck(t, w.Data.CopyFromHost(data))
+		return w
+	}
+
+	c := e.cfg
+	h, inter := c.HiddenSize, c.IntermediateSize
+	q, kv := c.NumAttentionHeads*c.HeadDim, c.NumKeyValueHeads*c.HeadDim
+	lw := &GPULayerWeights{
+		InputNorm: norm(h), PostNorm: norm(h), QNorm: norm(c.HeadDim), KNorm: norm(c.HeadDim),
+		QProj: weight(2*q, h), KProj: weight(kv, h), VProj: weight(kv, h), OProj: weight(h, q),
+		GateProj: weight(inter, h), UpProj: weight(inter, h), DownProj: weight(h, inter),
+	}
+	x0, x1, replacement := values(h), values(h), values(h)
+	initialK, initialV := make([]uint16, e.dKCache.Len()), make([]uint16, e.dVCache.Len())
+	for i := range initialK {
+		initialK[i] = F32ToBF16(values(1)[0])
+		initialV[i] = F32ToBF16(values(1)[0])
+	}
+	reset := func() {
+		invariantCheck(t, e.dKCache.CopyFromHost(initialK))
+		invariantCheck(t, e.dVCache.CopyFromHost(initialV))
+	}
+	cache := func() (k, v []uint16) {
+		k = make([]uint16, e.dKCache.Len())
+		v = make([]uint16, e.dVCache.Len())
+		invariantCheck(t, e.dKCache.CopyToHost(k))
+		invariantCheck(t, e.dVCache.CopyToHost(v))
+		return k, v
+	}
+	requireCache := func(phase string, wantK, wantV []uint16) {
+		k, v := cache()
+		if !slices.Equal(k, wantK) || !slices.Equal(v, wantV) {
+			t.Fatalf("%s cache differs from ordinary B1", phase)
+		}
+	}
+	b1 := func(input []float32, pos int32) []float32 {
+		invariantCheck(t, e.dHidden.Slice(0, h).CopyFromHostAsync(input, e.stream))
+		invariantCheck(t, e.dSlotIDs.Slice(0, 1).CopyFromHostAsync([]int32{1}, e.stream))
+		invariantCheck(t, e.dPosIDs.Slice(0, 1).CopyFromHostAsync([]int32{pos}, e.stream))
+		invariantCheck(t, e.k.rmsnormGemma.Grid(1, 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+			e.dHidden.Ptr(), lw.InputNorm.Ptr(), e.dNormed.Ptr(), int32(h), c.RMSNormEps,
+		))
+		invariantCheck(t, e.launchDecodeAttention(lw, 1, 1, 0, e.dKCache, e.dVCache))
+		invariantCheck(t, e.k.residualAdd.Grid(uint32(ceilDiv(h, 256)), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+			e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(h),
+		))
+		invariantCheck(t, e.launchDecodeMLP(lw, 1))
+		out := make([]float32, h)
+		invariantCheck(t, e.dHidden.Slice(0, h).CopyToHostAsync(out, e.stream))
+		invariantCheck(t, e.stream.Synchronize(context.Background()))
+		return out
+	}
+	const first = 1
+	reset()
+	wantFirst := b1(x0, first)
+	firstK, firstV := cache()
+	wantSecond := b1(x1, first+1)
+	bothK, bothV := cache()
+	reset()
+	b1(x0, first)
+	wantReplacement := b1(replacement, first+1)
+	newK, newV := cache()
+	reset()
+
+	savedK := invariantAllocation[uint16](t, e.dev, kv)
+	savedV := invariantAllocation[uint16](t, e.dev, kv)
+	invariantCheck(t, e.dHidden.CopyFromHostAsync(append(slices.Clone(x0), x1...), e.stream))
+	state, err := e.launchMTPPairAttention(p, lw, 0, 1, first, savedK, savedV)
+	invariantCheck(t, err)
+	out := make([]float32, 2*h)
+	invariantCheck(t, e.dHidden.CopyToHostAsync(out, e.stream))
+	invariantCheck(t, e.stream.Synchronize(context.Background()))
+	compareProjectionRow(t, out[:h], wantFirst, 2, 0)
+	compareProjectionRow(t, out[h:], wantSecond, 2, 1)
+	requireCache("accepted", bothK, bothV)
+
+	invariantCheck(t, state.reject(e.stream))
+	invariantCheck(t, e.stream.Synchronize(context.Background()))
+	requireCache("rejected", firstK, firstV)
+	next := b1(replacement, first+1)
+	compareProjectionRow(t, next, wantReplacement, 1, 0)
+	requireCache("replacement", newK, newV)
+}

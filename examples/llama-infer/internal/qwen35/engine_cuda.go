@@ -1008,7 +1008,6 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 }
 
 func (e *Engine) launchDecodeQKV(lw *GPULayerWeights, batch, numFull, fullIdx int, kcache, vcache cuda.Slice[uint16]) error {
-	c := e.cfg
 	if err := e.launchLinear(&lw.QProj, e.dNormed, e.dQKV, batch, false); err != nil {
 		return err
 	}
@@ -1019,6 +1018,11 @@ func (e *Engine) launchDecodeQKV(lw *GPULayerWeights, batch, numFull, fullIdx in
 	if err := e.launchLinear(&lw.VProj, e.dNormed, e.dV, batch, true); err != nil {
 		return err
 	}
+	return e.launchDecodeQKStore(lw, batch, numFull, fullIdx, kcache, vcache)
+}
+
+func (e *Engine) launchDecodeQKStore(lw *GPULayerWeights, batch, numFull, fullIdx int, kcache, vcache cuda.Slice[uint16]) error {
+	c := e.cfg
 	if err := e.k.attnQKNormRoPEKV.Grid(uint32(c.NumAttentionHeads+c.NumKeyValueHeads), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
 		e.dQKV.Ptr(), e.dK.Ptr(), e.dV.Ptr(),
 		lw.QNorm.Ptr(), lw.KNorm.Ptr(),
@@ -1038,6 +1042,13 @@ func (e *Engine) launchDecodeAttention(lw *GPULayerWeights, batch, numFull, full
 	if err := e.launchDecodeQKV(lw, batch, numFull, fullIdx, kcache, vcache); err != nil {
 		return err
 	}
+	if err := e.launchDecodeAttentionMix(batch, numFull, fullIdx, kcache, vcache); err != nil {
+		return err
+	}
+	return e.launchLinear(&lw.OProj, e.dAttnOut, e.dMixOut, batch, false)
+}
+
+func (e *Engine) launchDecodeAttentionMix(batch, numFull, fullIdx int, kcache, vcache cuda.Slice[uint16]) error {
 	c := e.cfg
 	if err := e.k.attnDecodeGated.Grid(uint32(c.NumAttentionHeads), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
 		e.dQ.Ptr(), e.dGate.Ptr(),
@@ -1047,9 +1058,6 @@ func (e *Engine) launchDecodeAttention(lw *GPULayerWeights, batch, numFull, full
 		int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads),
 		int32(numFull), int32(fullIdx), int32(e.opts.MaxSeqLen),
 	); err != nil {
-		return err
-	}
-	if err := e.launchLinear(&lw.OProj, e.dAttnOut, e.dMixOut, batch, false); err != nil {
 		return err
 	}
 	return nil
