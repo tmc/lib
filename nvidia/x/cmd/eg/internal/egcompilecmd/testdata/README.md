@@ -47,7 +47,9 @@ order, and each stage's arguments, launch entry, and weight row
 permutation. Supply BF16 activations from the preceding attention
 normalization and map checkpoint weights to their listed leaves. The
 rotary cosine and sine files contain row-major little-endian float32
-values with the shapes in the input tensors. Each generated CUDA source
+values with the shapes in the input tensors. Token positions use the
+nonnegative signed 32-bit ABI range. The model facts do not record a
+deployment-specific context limit. Each generated CUDA source
 includes an inline launch function for use in its own translation unit.
 The outputs share the same interleaved position layout within each
 attention head. The stages cover projection and rotary embedding through

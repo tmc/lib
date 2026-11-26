@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/ir/graph"
 )
 
 func TestQKRoPEArtifacts(t *testing.T) {
@@ -39,7 +41,7 @@ func TestQKRoPEArtifacts(t *testing.T) {
 	if err := json.Unmarshal(read("stage.json"), &receipt); err != nil {
 		t.Fatal(err)
 	}
-	if receipt.Scope != "q_k_projections_and_rotary_embedding" || receipt.Layout != "token_head_column_interleaved" || len(receipt.Stages) != 2 || len(receipt.SHA256) != 8 {
+	if receipt.Scope != "q_k_projections_and_rotary_embedding" || receipt.Layout != "token_head_column_interleaved" || receipt.PositionMax != math.MaxInt32 || len(receipt.Stages) != 2 || len(receipt.SHA256) != 8 {
 		t.Fatalf("unexpected receipt: %+v", receipt)
 	}
 	sourceFacts, err := os.ReadFile(facts)
@@ -88,6 +90,22 @@ func TestQKRoPEArtifacts(t *testing.T) {
 			}
 		}
 	}
+	if err := os.WriteFile(filepath.Join(artifactDir, "review.txt"), []byte("review"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	invoke("-aot-check", 0)
+	stale := "rope_cos_k.f64le"
+	stalePath := filepath.Join(artifactDir, stale)
+	if err := os.WriteFile(stalePath, []byte("stale table"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	invoke("-aot-check", 1)
+	if !strings.Contains(errOut.String(), "unexpected staged artifact") || !strings.Contains(errOut.String(), stale) {
+		t.Fatalf("expected stale stage table drift: %s", &errOut)
+	}
+	if err := os.Remove(stalePath); err != nil {
+		t.Fatal(err)
+	}
 	name := "rope_sin_q.f32le"
 	if err := os.WriteFile(filepath.Join(artifactDir, name), []byte("tampered"), 0o644); err != nil {
 		t.Fatal(err)
@@ -99,10 +117,40 @@ func TestQKRoPEArtifacts(t *testing.T) {
 }
 
 func TestQKRoPERequiresPositions(t *testing.T) {
-	for _, pos := range []string{"", "-1", "0,,1"} {
+	for _, pos := range []string{"", "-1", "0,,1", "2147483648", "9007199254740992,9007199254740993"} {
 		var errOut bytes.Buffer
 		if got := run([]string{"qk-rope", "-facts", "unused", "-positions", pos, "-aot-out", "unused"}, &bytes.Buffer{}, &errOut); got != 2 {
 			t.Errorf("positions %q exit %d, want 2: %s", pos, got, &errOut)
 		}
+	}
+}
+
+func TestQKRoPERejectsNonfiniteTables(t *testing.T) {
+	data, err := os.ReadFile("testdata/llama-3.2-1b-instruct.facts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := graph.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Layers[0].RoPE.Theta = 0.01
+	m.Layers[0].RoPE.Scaling = &graph.RoPEScaling{Type: graph.ScalingLinear, Factor: math.SmallestNonzeroFloat64}
+	data, err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	facts, out := filepath.Join(dir, "facts.json"), filepath.Join(dir, "out")
+	if err := os.WriteFile(facts, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	args := []string{"qk-rope", "-facts", facts, "-positions", "2147483647", "-aot-out", out}
+	if got := run(args, &bytes.Buffer{}, &stderr); got != 1 || !strings.Contains(stderr.String(), "nonfinite") {
+		t.Fatalf("nonfinite table returned status %d: %s", got, &stderr)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("partial stage bundle created for nonfinite tables: %v", err)
 	}
 }

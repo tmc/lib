@@ -33,10 +33,10 @@ func handleAOT(opts compileOptions, out compiledOutput) error {
 		}
 	}
 
-	return publishAOT(opts, artifacts)
+	return publishAOT(opts, artifacts, nil)
 }
 
-func publishAOT(opts compileOptions, artifacts []aotArtifact) error {
+func publishAOT(opts compileOptions, artifacts []aotArtifact, stageOwned func(string) bool) error {
 	if opts.aotCheck != "" {
 		expected := make(map[string]bool, len(artifacts))
 		for _, artifact := range artifacts {
@@ -62,8 +62,15 @@ func publishAOT(opts compileOptions, artifacts []aotArtifact) error {
 			return fmt.Errorf("list AOT artifacts: %w", err)
 		}
 		for _, entry := range entries {
-			if name := entry.Name(); !expected[name] && tileIRArtifactName.MatchString(name) {
+			name := entry.Name()
+			if expected[name] {
+				continue
+			}
+			if tileIRArtifactName.MatchString(name) {
 				return fmt.Errorf("AOT artifact drift: unexpected Tile IR artifact %s", filepath.Join(opts.aotCheck, name))
+			}
+			if stageOwned != nil && stageOwned(name) {
+				return fmt.Errorf("AOT artifact drift: unexpected staged artifact %s", filepath.Join(opts.aotCheck, name))
 			}
 		}
 		return nil
