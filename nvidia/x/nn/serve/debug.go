@@ -1,65 +1,75 @@
 package serve
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"net/http"
 
-	"github.com/tmc/lib/nvidia/x/compile/hotswap"
-	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
-	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
-	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
-// A DebugSnapshot describes the serving backend's active generation and
-// observations. The provider is responsible for matching samples and verdicts
-// to the kernel generation they describe.
-type DebugSnapshot struct {
-	Active   *hotswap.State       `json:"active,omitempty"`
-	Timeline *iket.GPUVisTimeline `json:"timeline,omitempty"`
-	Limiter  *limiter.Verdict     `json:"limiter,omitempty"`
-	Stallmap *stallmap.Map        `json:"stallmap,omitempty"`
+// DebugRoutes configures optional serving diagnostics and hot-swap routes.
+// Authorize must authenticate and authorize each debug request. GPUVis supplies
+// a decoded flight ring snapshot that is safe to read for the request's lifetime.
+// Hotswap supplies the application's handler. Configure its receipt policy
+// before mounting it. The caller owns its lifecycle.
+type DebugRoutes struct {
+	Authorize func(*http.Request) bool
+	GPUVis    func(context.Context) (*iket.FlightRingSnapshot, error)
+	Hotswap   http.Handler
 }
 
-// DebugHandlers selects the optional serving debug routes. Applications that
-// expose these routes outside a trusted listener should authenticate them
-// with their HTTP middleware.
-type DebugHandlers struct {
-	// GPUVis reads a fresh snapshot from the serving backend for each GET.
-	GPUVis func(context.Context) (*DebugSnapshot, error)
-
-	// HotSwap serves the admission-gated httpapi handler. The server
-	// forwards POST /debug/hotswap to /v1/push.
-	HotSwap *httpapi.Handler
-}
-
-// SetDebugHandlers configures debug routes before Handler builds the mux.
-func (s *Server) SetDebugHandlers(h DebugHandlers) { s.debug = h }
-
-func (h DebugHandlers) mount(mux *http.ServeMux) {
-	if h.GPUVis != nil {
-		mux.HandleFunc("GET /debug/gpuvis", func(w http.ResponseWriter, r *http.Request) {
+// HandlerWithDebug serves the usual inference routes and the configured debug
+// routes. Authorize wraps /debug/gpuvis and /debug/hotswap. The existing
+// /debug/trace.pftrace route keeps its original behavior, so deployments that
+// expose it must retain their existing authorization boundary. The hot-swap
+// handler receives requests with /debug/hotswap stripped.
+func (s *Server) HandlerWithDebug(routes DebugRoutes) (http.Handler, error) {
+	mux := s.mux()
+	if routes.GPUVis == nil && routes.Hotswap == nil {
+		return mux, nil
+	}
+	if routes.Authorize == nil {
+		return nil, errors.New("serve: debug routes require authorization")
+	}
+	authorize := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
-			snapshot, err := h.GPUVis(r.Context())
-			if err != nil || snapshot == nil {
-				http.Error(w, "gpuvis snapshot unavailable", http.StatusServiceUnavailable)
+			if !routes.Authorize(r) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
-			body, err := json.Marshal(snapshot)
-			if err != nil {
-				http.Error(w, "cannot encode gpuvis snapshot", http.StatusInternalServerError)
+			next.ServeHTTP(w, r)
+		})
+	}
+	if routes.GPUVis != nil {
+		mux.Handle("/debug/gpuvis", authorize(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			snap, err := routes.GPUVis(r.Context())
+			if err != nil || snap == nil {
+				http.Error(w, "GPUVis snapshot unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			var b bytes.Buffer
+			if err := iket.ExportGPUVisTimeline(&b, snap); err != nil {
+				http.Error(w, "GPUVis export failed", http.StatusInternalServerError)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Write(body)
-		})
+			_, _ = b.WriteTo(w)
+		})))
 	}
-	if h.HotSwap != nil && h.HotSwap.HasAdmissionGate() {
-		mux.HandleFunc("POST /debug/hotswap", func(w http.ResponseWriter, r *http.Request) {
-			request := r.Clone(r.Context())
-			request.URL.Path, request.URL.RawPath = "/v1/push", ""
-			h.HotSwap.ServeHTTP(w, request)
-		})
+	if routes.Hotswap != nil {
+		// Handle the base path explicitly so ServeMux does not send an
+		// authorization-free trailing-slash redirect.
+		const prefix = "/debug/hotswap"
+		mux.Handle(prefix, authorize(http.NotFoundHandler()))
+		mux.Handle(prefix+"/", authorize(http.StripPrefix(prefix, routes.Hotswap)))
 	}
+	return mux, nil
 }

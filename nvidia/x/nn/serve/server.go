@@ -77,12 +77,17 @@ func (s *Server) SetFlightRecorder(fr *cudaprof.FlightRecorder) {
 // Handler returns the http.Handler serving API routes.
 // Chat completion requests must contain one JSON value in at most 1 MiB.
 func (s *Server) Handler() http.Handler {
+	mux := s.mux()
+	s.debug.mount(mux)
+	return mux
+}
+
+func (s *Server) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", s.handleChatCompletions)
 	mux.HandleFunc("/v1/models", s.handleModels)
 	mux.HandleFunc("/metrics", s.handleMetrics)
 	mux.HandleFunc("/debug/trace.pftrace", s.handlePerfettoTrace)
-	s.debug.mount(mux)
 	return mux
 }
 
