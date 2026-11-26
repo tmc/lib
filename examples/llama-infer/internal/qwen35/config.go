@@ -17,6 +17,7 @@ type Config struct {
 	ExpertsPerToken        int
 	ExpertIntermediateSize int
 	NumHiddenLayers        int
+	MTPNumHiddenLayers     int
 	NumAttentionHeads      int
 	NumKeyValueHeads       int
 	HeadDim                int
@@ -75,6 +76,7 @@ type rawTextConfig struct {
 	ExpertIntermediateSize int      `json:"moe_intermediate_size"`
 	SharedIntermediateSize int      `json:"shared_expert_intermediate_size"`
 	NumHiddenLayers        int      `json:"num_hidden_layers"`
+	MTPNumHiddenLayers     int      `json:"mtp_num_hidden_layers"`
 	NumAttentionHeads      int      `json:"num_attention_heads"`
 	NumKeyValueHeads       int      `json:"num_key_value_heads"`
 	HeadDim                int      `json:"head_dim"`
@@ -138,6 +140,7 @@ func ParseConfig(data []byte) (*Config, error) {
 		ExpertsPerToken:        tc.ExpertsPerToken,
 		ExpertIntermediateSize: tc.ExpertIntermediateSize,
 		NumHiddenLayers:        tc.NumHiddenLayers,
+		MTPNumHiddenLayers:     tc.MTPNumHiddenLayers,
 		NumAttentionHeads:      tc.NumAttentionHeads,
 		NumKeyValueHeads:       tc.NumKeyValueHeads,
 		HeadDim:                tc.HeadDim,

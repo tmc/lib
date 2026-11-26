@@ -401,6 +401,11 @@ func SwiGLUMLPStep(cfg *Config, lw *CPULayerWeights, x []float32) []float32 {
 // ForwardTokenCPU runs a complete single-token forward pass through m and
 // returns logits [VocabSize].
 func ForwardTokenCPU(m *CPUModel, st *CPUState, tokenID int32, pos int) []float32 {
+	logits, _ := forwardTokenCPU(m, st, tokenID, pos)
+	return logits
+}
+
+func forwardTokenCPU(m *CPUModel, st *CPUState, tokenID int32, pos int) (logits, hidden []float32) {
 	cfg := m.Config
 	h := cfg.HiddenSize
 	x := make([]float32, h)
@@ -428,7 +433,7 @@ func ForwardTokenCPU(m *CPUModel, st *CPUState, tokenID int32, pos int) []float3
 	}
 
 	RMSNormGemma(normed, x, m.FinalNorm, cfg.RMSNormEps)
-	logits := make([]float32, cfg.VocabSize)
+	logits = make([]float32, cfg.VocabSize)
 	m.LMHead.MatVec(logits, normed)
-	return logits
+	return logits, normed
 }
