@@ -140,7 +140,7 @@ func TestMTPPairModeAdmission(t *testing.T) {
 		{"dense FP8", "qwen3_5_text", fp8, true, ""},
 		{"dense NVFP4", "qwen3_5_text", nvfp4, true, ""},
 		{"dense mixed", "qwen3_5_text", mixed, true, ""},
-		{"routed still sequential", "qwen3_5_moe_text", nvfp4, true, "sequential MTP"},
+		{"routed refused", "qwen3_5_moe_text", nvfp4, true, "requires a dense checkpoint"},
 		{"pair needs draft", "qwen3_5_text", nvfp4, false, "requires MTP"},
 		{"unsupported precision", "qwen3_5_text", QuantConfig{}, true, "supported dense"},
 	} {
