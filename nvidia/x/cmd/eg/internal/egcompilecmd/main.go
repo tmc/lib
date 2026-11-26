@@ -12,9 +12,15 @@
 //	egraph-facts config.json > facts.json
 //	egcompile -facts facts.json -device "NVIDIA GB10"
 //
+// Use -aot-out to generate the CUDA source, TVM-FFI header, and JSON plan
+// together. A CI job can regenerate and compare the files with -aot-check:
+//
+//	egcompile -facts facts.json -device "NVIDIA H200" -aot-out generated
+//	egcompile -facts facts.json -device "NVIDIA H200" -aot-check generated
+//
 // Usage:
 //
-//	egcompile -facts facts.json -device "NVIDIA H200" [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
+//	egcompile -facts facts.json -device "NVIDIA H200" [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json|instances | -aot-out dir | -aot-check dir] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
 package egcompilecmd
 
 import (
@@ -56,6 +62,8 @@ type compileOptions struct {
 	ptxasLoop   bool
 	crossLayer  bool
 	pgoCacheDir string
+	aotOut      string
+	aotCheck    string
 }
 
 type ptxasRefineSummary struct {
@@ -127,11 +135,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ptxasLoop := fs.Bool("ptxas-loop", false, "enable closed-loop ptxas -v schedule refinement")
 	crossLayer := fs.Bool("cross-layer", false, "build cross-layer persistent megakernel fusing post-attention with next-layer QKV")
 	pgoCacheDir := fs.String("pgo-cache-dir", "", "path to verified PGO cache directory to inspect/report")
+	aotOut := fs.String("aot-out", "", "write CUDA, TVM-FFI, and plan artifacts to a new directory")
+	aotCheck := fs.String("aot-check", "", "compare regenerated AOT artifacts with an existing directory")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json (-device name | -deploy deploy.yaml -o dir [-emit cuda,tileir] [-check]) [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
+		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json (-device name | -deploy deploy.yaml -o dir [-emit cuda,tileir] [-check]) [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-aot-out dir | -aot-check dir] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	aot := *aotOut != "" || *aotCheck != ""
+	formatSet := false
+	fs.Visit(func(f *flag.Flag) { formatSet = formatSet || f.Name == "format" })
+	if (*aotOut != "" && *aotCheck != "") || (aot && formatSet) {
+		fmt.Fprintln(stderr, "egcompile: -aot-out, -aot-check, and -format are mutually exclusive")
 		return 2
 	}
 	cfgFile := strings.TrimSpace(*factsPath)
@@ -160,6 +177,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		ptxasLoop:   *ptxasLoop,
 		crossLayer:  *crossLayer,
 		pgoCacheDir: strings.TrimSpace(*pgoCacheDir),
+		aotOut:      *aotOut,
+		aotCheck:    *aotCheck,
 	}
 	if err := compileWithOptions(opts, stdout); err != nil {
 		fmt.Fprintf(stderr, "egcompile: %v\n", err)
@@ -349,6 +368,9 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 		bundle.CUDASource += cudaExtra.String()
 	}
 
+	if opts.aotOut != "" || opts.aotCheck != "" {
+		return handleAOT(opts, out)
+	}
 	switch strings.ToLower(strings.TrimSpace(opts.format)) {
 	case "cuda":
 		_, err = io.WriteString(stdout, bundle.CUDASource)
