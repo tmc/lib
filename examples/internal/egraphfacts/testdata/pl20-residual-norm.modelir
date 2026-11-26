@@ -1,0 +1,102 @@
+(modelir 7
+  (program 1
+    (record modelir.Program
+      (Version "3")
+      (Target "")
+      (Entry "residual_norm")
+      (Functions (list
+        (record modelir.Function
+          (Name "residual_norm")
+          (Inputs (list
+            (record modelir.Value
+              (Name "residual")
+              (Type (record modelir.TensorType
+                (DType "bf16")
+                (Shape (list
+                  1
+                  960))
+                (Object ""))))
+            (record modelir.Value
+              (Name "branch")
+              (Type (record modelir.TensorType
+                (DType "bf16")
+                (Shape (list
+                  1
+                  960))
+                (Object ""))))
+            (record modelir.Value
+              (Name "norm_weight")
+              (Type (record modelir.TensorType
+                (DType "fp32")
+                (Shape (list
+                  960))
+                (Object ""))))))
+          (States nil)
+          (Consts nil)
+          (Ops (list
+            (record modelir.Op
+              (Outputs (list
+                (record modelir.Value
+                  (Name "sum")
+                  (Type (record modelir.TensorType
+                    (DType "bf16")
+                    (Shape (list
+                      1
+                      960))
+                    (Object ""))))))
+              (Name "add")
+              (Inputs (list
+                "residual"
+                "branch"))
+              (Attrs ""))
+            (record modelir.Op
+              (Outputs (list
+                (record modelir.Value
+                  (Name "sum_fp32")
+                  (Type (record modelir.TensorType
+                    (DType "fp32")
+                    (Shape (list
+                      1
+                      960))
+                    (Object ""))))))
+              (Name "cast")
+              (Inputs (list
+                "sum"))
+              (Attrs "dtype=fp32"))
+            (record modelir.Op
+              (Outputs (list
+                (record modelir.Value
+                  (Name "norm_fp32")
+                  (Type (record modelir.TensorType
+                    (DType "fp32")
+                    (Shape (list
+                      1
+                      960))
+                    (Object ""))))))
+              (Name "rmsnorm")
+              (Inputs (list
+                "sum_fp32"
+                "norm_weight"))
+              (Attrs "eps=1e-5"))
+            (record modelir.Op
+              (Outputs (list
+                (record modelir.Value
+                  (Name "norm")
+                  (Type (record modelir.TensorType
+                    (DType "bf16")
+                    (Shape (list
+                      1
+                      960))
+                    (Object ""))))))
+              (Name "cast")
+              (Inputs (list
+                "norm_fp32"))
+              (Attrs "dtype=bf16"))))
+          (Returns (list
+            "sum"
+            "norm"))
+          (Annotations nil))))
+      (Weights nil)
+      (Meta (map
+        ("provenance" "handoff-derived substrate")
+        ("provenance_handoff_sha256" "beff35159ab374125f4a7010217b3796ebdde7317a00bf776d4cea77f4cb3b43"))))))
