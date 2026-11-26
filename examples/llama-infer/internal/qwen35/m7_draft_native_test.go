@@ -59,6 +59,7 @@ func TestM7BatchedFP8Draft(t *testing.T) {
 		}
 		t.Logf("round=%d packed-draft=%v target-next=%v draft-wall=%s", round, proposal, next, latency[len(latency)-1])
 		invariantCheck(t, previous.CopyDeviceToDeviceAsync(target.dNormed.Slice(0, batch*h), stream))
+		f.remember()
 		invariantCheck(t, stream.Synchronize(ctx))
 		tokens = next
 	}
@@ -84,6 +85,7 @@ type m7DraftFixture struct {
 	slots, tokens []int32
 	lengths       []int
 	advance       func(tokens, positions []int32, predict bool)
+	remember      func()
 }
 
 func newM7DraftFixture(t *testing.T, model string) m7DraftFixture {
@@ -171,10 +173,11 @@ func newM7DraftFixture(t *testing.T, model string) m7DraftFixture {
 	draft.dVCache = invariantAllocation[uint16](t, dev, slots*seq*kv)
 	concat := invariantAllocation[float32](t, dev, batch*2*h)
 	previous := invariantAllocation[float32](t, dev, batch*h)
+	history := invariantAllocation[float32](t, dev, slots*h)
 	invariantCheck(t, draft.dKCache.MemsetAsync(0, stream))
 	invariantCheck(t, draft.dVCache.MemsetAsync(0, stream))
 	t.Logf("draft added bytes=%d weights=%d decode-scratch=%d", weightBytes+scratchBytes+
-		int(draft.dKCache.SizeBytes()+draft.dVCache.SizeBytes()+concat.SizeBytes()+previous.SizeBytes()), weightBytes, scratchBytes)
+		int(draft.dKCache.SizeBytes()+draft.dVCache.SizeBytes()+concat.SizeBytes()+previous.SizeBytes()+history.SizeBytes()), weightBytes, scratchBytes)
 
 	slotIDs := []int32{5, 3, 0, 7, 6, 1, 2}
 	for _, e := range []*Engine{target, draft} {
@@ -185,9 +188,9 @@ func newM7DraftFixture(t *testing.T, model string) m7DraftFixture {
 			in.Ptr(), gains.Ptr(), out.Ptr(), int32(h), c.RMSNormEps))
 	}
 	runtime := &packedDraftCUDA{decoder: draft, layer: l, fusion: fusion, embedNorm: embedNorm,
-		hiddenNorm: hiddenNorm, finalNorm: finalNorm, concat: concat, previous: previous}
+		hiddenNorm: hiddenNorm, finalNorm: finalNorm, concat: concat, previous: previous, history: history}
 	advance := func(tokens, pos []int32, predict bool) {
-		invariantCheck(t, runtime.advance(tokens, pos, predict))
+		invariantCheck(t, runtime.advance(tokens, slotIDs, pos, predict))
 	}
 
 	lengths := []int{37, 42, 39, 40, 36, 41, 42}
@@ -224,7 +227,10 @@ func newM7DraftFixture(t *testing.T, model string) m7DraftFixture {
 		invariantCheck(t, draft.dKCache.Slice(last, last+kv).MemsetAsync(0, stream))
 		invariantCheck(t, draft.dVCache.Slice(last, last+kv).MemsetAsync(0, stream))
 	}
+	remember := func() { invariantCheck(t, runtime.remember(slotIDs)) }
+	remember()
 	invariantCheck(t, stream.Synchronize(ctx))
 
-	return m7DraftFixture{target, draft, previous, slotIDs, tokens, lengths, advance}
+	return m7DraftFixture{target: target, draft: draft, previous: previous,
+		slots: slotIDs, tokens: tokens, lengths: lengths, advance: advance, remember: remember}
 }

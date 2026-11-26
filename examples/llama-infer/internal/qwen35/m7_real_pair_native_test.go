@@ -157,6 +157,7 @@ func testM7RealDraftPairedCheckpoint(t *testing.T, model string, deviceState boo
 				invariantCheck(t, draft.dVCache.Slice(last, last+kv).MemsetAsync(0, stream))
 			}
 		}
+		f.remember()
 		invariantCheck(t, stream.Synchronize(ctx))
 		commitTime := time.Since(start)
 		checkWrites(beforeCommit, positions, out.accepted)

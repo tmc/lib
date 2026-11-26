@@ -4,6 +4,7 @@ package qwen35
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -12,9 +13,10 @@ import (
 // m7DevicePairState holds first-wave state and the KV rows at the tentative
 // offsets. Both logical waves use the same live target state.
 type m7DevicePairState struct {
-	conv cuda.Slice[float32]
-	ssm  cuda.Slice[byte]
-	k, v cuda.Slice[uint16]
+	conv   cuda.Slice[float32]
+	ssm    cuda.Slice[byte]
+	k, v   cuda.Slice[uint16]
+	failed error
 }
 
 func allocM7DevicePairState(e *Engine) (_ *m7DevicePairState, err error) {
@@ -56,7 +58,10 @@ func (s *m7DevicePairState) bytes() int {
 // caller's cohort. It cannot be followed by ordinary fallback.
 func (s *m7DevicePairState) step(e, p1 *Engine, fp8, head *cuda.Kernel, slots, tokens, positions, proposal []int32,
 	terminal func(row int, token int32) bool,
-) (packedPairDecision, error) {
+) (_ packedPairDecision, err error) {
+	if s.failed != nil {
+		return packedPairDecision{}, s.failed
+	}
 	const batch = packedPairWidth
 	if len(slots) != batch || !validPackedDraftSlots(slots, positions) || len(tokens) != batch || len(proposal) != batch {
 		return packedPairDecision{}, fmt.Errorf("invalid packed target cohort")
@@ -86,6 +91,17 @@ func (s *m7DevicePairState) step(e, p1 *Engine, fp8, head *cuda.Kernel, slots, t
 		}
 		return nil
 	}
+	// Fail closed after the first enqueue. Drain before the scheduler may
+	// recycle a slot; a failed drain makes this runtime unusable.
+	defer func() {
+		if err == nil {
+			return
+		}
+		if drainErr := stream.Synchronize(context.Background()); drainErr != nil {
+			s.failed = fmt.Errorf("packed target stream cannot be reused: %w", drainErr)
+			err = errors.Join(err, s.failed)
+		}
+	}()
 	for _, wave := range []*Engine{e, p1} {
 		if err := wave.dSlotIDs.Slice(0, batch).CopyFromHostAsync(slots, stream); err != nil {
 			return packedPairDecision{}, err

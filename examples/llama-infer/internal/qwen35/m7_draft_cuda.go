@@ -13,22 +13,38 @@ type packedDraftCUDA struct {
 	layer                            GPULayerWeights
 	fusion                           GPUWeight
 	embedNorm, hiddenNorm, finalNorm cuda.Slice[float32]
-	concat, previous                 cuda.Slice[float32]
+	concat, previous, history        cuda.Slice[float32]
 }
 
 // advance appends the verified input to the draft cache. In prediction mode
 // it also writes one proposal per row, using the target's shared vocabulary.
-func (d *packedDraftCUDA) advance(tokens, pos []int32, predict bool) error {
+func (d *packedDraftCUDA) advance(tokens, slots, pos []int32, predict bool) error {
 	draft, l := d.decoder, &d.layer
 	c, stream := draft.cfg, draft.stream
 	batch := len(tokens)
-	if batch == 0 || batch > draft.opts.MaxBatch || len(pos) != batch {
+	if batch == 0 || batch > draft.opts.MaxBatch || len(pos) != batch || len(slots) != batch {
 		return fmt.Errorf("invalid packed draft batch")
 	}
 	h, inter, vocab := c.HiddenSize, c.IntermediateSize, c.VocabSize
-	for row := range tokens {
+	var seen [8]bool
+	for row, slot := range slots {
+		if slot < 0 || int(slot) >= draft.opts.MaxBatch || int(slot) >= len(seen) || seen[slot] {
+			return fmt.Errorf("invalid physical draft slot in row %d", row)
+		}
+		seen[slot] = true
 		if tokens[row] < 0 || int(tokens[row]) >= vocab || pos[row] < 0 || int(pos[row]) >= draft.opts.MaxSeqLen {
 			return fmt.Errorf("invalid draft token or position in row %d", row)
+		}
+	}
+	if err := draft.dSlotIDs.Slice(0, batch).CopyFromHostAsync(slots, stream); err != nil {
+		return err
+	}
+	if predict {
+		for row, slot := range slots {
+			pos := int(slot) * h
+			if err := d.previous.Slice(row*h, (row+1)*h).CopyDeviceToDeviceAsync(d.history.Slice(pos, pos+h), stream); err != nil {
+				return err
+			}
 		}
 	}
 	fusion := &d.fusion
@@ -124,6 +140,19 @@ func (d *packedDraftCUDA) advance(tokens, pos []int32, predict bool) error {
 	if err := draft.k.argmax.Grid(uint32(batch), 1, 1).Block(256, 1, 1).On(stream).Launch(
 		draft.dLogits.Ptr(), draft.dOutTokens.Ptr(), int32(vocab)); err != nil {
 		return err
+	}
+	return nil
+}
+
+// remember publishes selected target hidden rows under their physical slot
+// identity. Predict gathers them in its current lane order.
+func (d *packedDraftCUDA) remember(slots []int32) error {
+	h := d.decoder.cfg.HiddenSize
+	for row, slot := range slots {
+		pos := int(slot) * h
+		if err := d.history.Slice(pos, pos+h).CopyDeviceToDeviceAsync(d.previous.Slice(row*h, (row+1)*h), d.decoder.stream); err != nil {
+			return err
+		}
 	}
 	return nil
 }
