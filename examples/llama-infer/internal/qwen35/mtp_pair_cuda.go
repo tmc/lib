@@ -115,32 +115,18 @@ func (e *Engine) launchMTPPairAttention(p mtpPairProjections, lw *GPULayerWeight
 }
 
 func (e *Engine) launchMTPPairAttentionBody(p mtpPairProjections, lw *GPULayerWeights, numFull, layer int) error {
-	c := e.cfg
-	h := c.HiddenSize
-	norm := func(gain cuda.Slice[float32]) error {
-		return e.k.rmsnormGemma.Grid(2, 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dHidden.Ptr(), gain.Ptr(), e.dNormed.Ptr(), int32(h), c.RMSNormEps,
-		)
-	}
-	project := func(w *GPUWeight, in, out cuda.Slice[float32]) error {
-		return p.project(e.stream, w, in, out)
-	}
-	residual := func() error {
-		return e.k.residualAdd.Grid(uint32(ceilDiv(2*h, 256)), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(2*h),
-		)
-	}
-	if err := norm(lw.InputNorm); err != nil {
+	if err := e.launchMTPPairNorm(lw.InputNorm); err != nil {
 		return err
 	}
-	if err := project(&lw.QProj, e.dNormed, e.dQKV); err != nil {
-		return err
-	}
-	if err := project(&lw.KProj, e.dNormed, e.dK); err != nil {
-		return err
-	}
-	if err := project(&lw.VProj, e.dNormed, e.dV); err != nil {
-		return err
+	for _, proj := range []struct {
+		weight *GPUWeight
+		out    cuda.Slice[float32]
+	}{
+		{&lw.QProj, e.dQKV}, {&lw.KProj, e.dK}, {&lw.VProj, e.dV},
+	} {
+		if err := p.project(e.stream, proj.weight, e.dNormed, proj.out); err != nil {
+			return err
+		}
 	}
 	// Both appended positions are written before their queries. Each
 	// query uses the ordinary decode kernel's own causal position bound.
@@ -150,29 +136,46 @@ func (e *Engine) launchMTPPairAttentionBody(p mtpPairProjections, lw *GPULayerWe
 	if err := e.launchDecodeAttentionMix(2, numFull, layer, e.dKCache, e.dVCache); err != nil {
 		return err
 	}
-	if err := project(&lw.OProj, e.dAttnOut, e.dMixOut); err != nil {
+	if err := p.project(e.stream, &lw.OProj, e.dAttnOut, e.dMixOut); err != nil {
 		return err
 	}
-	if err := residual(); err != nil {
+	return e.launchMTPPairMLP(p, lw)
+}
+
+func (e *Engine) launchMTPPairNorm(gain cuda.Slice[float32]) error {
+	return e.k.rmsnormGemma.Grid(2, 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+		e.dHidden.Ptr(), gain.Ptr(), e.dNormed.Ptr(), int32(e.cfg.HiddenSize), e.cfg.RMSNormEps,
+	)
+}
+
+func (e *Engine) launchMTPPairResidual() error {
+	n := 2 * e.cfg.HiddenSize
+	return e.k.residualAdd.Grid(uint32(ceilDiv(n, 256)), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+		e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(n),
+	)
+}
+
+func (e *Engine) launchMTPPairMLP(p mtpPairProjections, lw *GPULayerWeights) error {
+	if err := e.launchMTPPairResidual(); err != nil {
 		return err
 	}
-	if err := norm(lw.PostNorm); err != nil {
+	if err := e.launchMTPPairNorm(lw.PostNorm); err != nil {
 		return err
 	}
-	if err := project(&lw.GateProj, e.dNormed, e.dMLPGate); err != nil {
+	if err := p.project(e.stream, &lw.GateProj, e.dNormed, e.dMLPGate); err != nil {
 		return err
 	}
-	if err := project(&lw.UpProj, e.dNormed, e.dMLPUp); err != nil {
+	if err := p.project(e.stream, &lw.UpProj, e.dNormed, e.dMLPUp); err != nil {
 		return err
 	}
-	n := 2 * c.IntermediateSize
+	n := 2 * e.cfg.IntermediateSize
 	if err := e.k.swigluMul.Grid(uint32(ceilDiv(n, 256)), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
 		e.dMLPGate.Ptr(), e.dMLPUp.Ptr(), e.dMLPGate.Ptr(), int32(n),
 	); err != nil {
 		return err
 	}
-	if err := project(&lw.DownProj, e.dMLPGate, e.dMixOut); err != nil {
+	if err := p.project(e.stream, &lw.DownProj, e.dMLPGate, e.dMixOut); err != nil {
 		return err
 	}
-	return residual()
+	return e.launchMTPPairResidual()
 }

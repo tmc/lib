@@ -918,7 +918,6 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 	h := c.HiddenSize
 	numLin := c.NumLinearAttnLayers()
 	numFull := c.NumFullAttnLayers()
-	convDim := c.LinearConvDim()
 
 	// 1. Embedding gather.
 	if err := e.k.embedGather.Grid(uint32((h+255)/256), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
@@ -952,20 +951,8 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 			if err := e.launchDeltaProjections(lw, batch); err != nil {
 				return err
 			}
-			if err := e.k.gdnConv1DSiLU.Grid(uint32((convDim+255)/256), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
-				e.dQKV.Ptr(), e.dConvState.Ptr(), lw.Conv1DW.Ptr(), e.dSlotIDs.Ptr(),
-				int32(numLin), int32(linIdx), int32(convDim), int32(batch),
-			); err != nil {
-				return err
-			}
-			if err := e.k.gdnRecurrenceNorm.Grid(uint32(c.LinearNumValueHeads), uint32(batch), 1).Block(128, 1, 1).On(e.stream).Launch(
-				e.dQKV.Ptr(), e.dZ.Ptr(), e.dA.Ptr(), e.dB.Ptr(),
-				lw.ALog.Ptr(), lw.DtBias.Ptr(), lw.LinearNorm.Ptr(),
-				e.dSSMState.Ptr(), e.dGDNOut.Ptr(), e.dSlotIDs.Ptr(),
-				int32(numLin), int32(linIdx),
-				int32(c.LinearNumKeyHeads), int32(c.LinearNumValueHeads),
-				c.RMSNormEps,
-			); err != nil {
+			if err := e.launchDecodeDeltaState(lw, batch, numLin, linIdx, e.dSlotIDs,
+				e.dQKV, e.dZ, e.dA, e.dB, e.dGDNOut); err != nil {
 				return err
 			}
 			if err := e.launchLinear(&lw.OutProj, e.dGDNOut, e.dMixOut, batch, false); err != nil {
@@ -1005,6 +992,30 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 	return e.k.argmax.Grid(uint32(batch), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
 		e.dLogits.Ptr(), e.dOutTokens.Ptr(), int32(c.VocabSize),
 	)
+}
+
+func (e *Engine) launchDecodeDeltaState(lw *GPULayerWeights, batch, numLin, linIdx int,
+	slots cuda.Slice[int32], qkv, z, a, b, out cuda.Slice[float32],
+) error {
+	c := e.cfg
+	convDim := c.LinearConvDim()
+	if err := e.k.gdnConv1DSiLU.Grid(uint32((convDim+255)/256), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
+		qkv.Ptr(), e.dConvState.Ptr(), lw.Conv1DW.Ptr(), slots.Ptr(),
+		int32(numLin), int32(linIdx), int32(convDim), int32(batch),
+	); err != nil {
+		return err
+	}
+	if err := e.k.gdnRecurrenceNorm.Grid(uint32(c.LinearNumValueHeads), uint32(batch), 1).Block(128, 1, 1).On(e.stream).Launch(
+		qkv.Ptr(), z.Ptr(), a.Ptr(), b.Ptr(),
+		lw.ALog.Ptr(), lw.DtBias.Ptr(), lw.LinearNorm.Ptr(),
+		e.dSSMState.Ptr(), out.Ptr(), slots.Ptr(),
+		int32(numLin), int32(linIdx),
+		int32(c.LinearNumKeyHeads), int32(c.LinearNumValueHeads),
+		c.RMSNormEps,
+	); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (e *Engine) launchDecodeQKV(lw *GPULayerWeights, batch, numFull, fullIdx int, kcache, vcache cuda.Slice[uint16]) error {

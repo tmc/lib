@@ -14,31 +14,29 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-func TestNativeMTPPairAttentionBits(t *testing.T) {
+func requireNativeMTPPair(t *testing.T) {
+	t.Helper()
 	if os.Getenv("QWEN35_MTP_PAIR_NATIVE") != "1" {
 		t.Skip("set QWEN35_MTP_PAIR_NATIVE=1 inside the GPU lease")
 	}
 	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("native MTP attention needs gpu-lock")
+		t.Fatal("native MTP pair block needs gpu-lock")
 	}
+}
+
+func newMTPPairEngine(t *testing.T, cfg *Config, stateBytes int) (*Engine, mtpPairProjections) {
+	t.Helper()
 	dev, err := cuda.NewDevice(0)
 	invariantCheck(t, err)
-	e := &Engine{
-		dev: dev,
-		cfg: &Config{
-			HiddenSize: 512, IntermediateSize: 528, VocabSize: 32,
-			NumHiddenLayers: 1, LayerTypes: []string{"full_attention"},
-			NumAttentionHeads: 2, NumKeyValueHeads: 1, HeadDim: 256,
-			AttnOutputGate: true, PartialRotaryFactor: 0.5, RopeTheta: 10000,
-			RMSNormEps: 1e-6,
-		},
-		opts: EngineOptions{MaxBatch: 2, MaxSeqLen: 4},
-	}
+	e := &Engine{dev: dev, cfg: cfg, opts: EngineOptions{MaxBatch: 2, MaxSeqLen: 4}}
 	t.Cleanup(e.Close)
 	e.stream, err = dev.NewStream()
 	invariantCheck(t, err)
-	code, err := nvrtc.Compile(KernelSourceCUDA+mtpPairKernelSourceCUDA,
-		nvrtc.WithName("qwen35_mtp_pair.cu"), nvrtc.WithDeviceArch(dev))
+	opts := []nvrtc.Option{nvrtc.WithName("qwen35_mtp_pair.cu"), nvrtc.WithDeviceArch(dev)}
+	if stateBytes == 2 {
+		opts = append(opts, nvrtc.WithDefines("QWEN35_GDN_STATE_BF16"))
+	}
+	code, err := nvrtc.Compile(KernelSourceCUDA+mtpPairKernelSourceCUDA, opts...)
 	invariantCheck(t, err)
 	kind := nvrtc.OutputPTX
 	if len(code.CUBIN()) != 0 {
@@ -47,10 +45,25 @@ func TestNativeMTPPairAttentionBits(t *testing.T) {
 	e.mod, _, err = code.LoadOwnedOutput(dev, kind)
 	invariantCheck(t, err)
 	invariantCheck(t, e.resolveKernels())
-	invariantCheck(t, e.allocScratchAndCaches(4))
+	invariantCheck(t, e.allocScratchAndCaches(stateBytes))
 	p, err := resolveMTPPairProjections(e.mod)
 	invariantCheck(t, err)
+	return e, p
+}
 
+func mtpPairTestConfig() *Config {
+	return &Config{
+		HiddenSize: 512, IntermediateSize: 528, VocabSize: 32,
+		NumHiddenLayers: 1, LayerTypes: []string{"full_attention"},
+		NumAttentionHeads: 2, NumKeyValueHeads: 1, HeadDim: 256,
+		AttnOutputGate: true, PartialRotaryFactor: 0.5, RopeTheta: 10000,
+		RMSNormEps: 1e-6,
+	}
+}
+
+func TestNativeMTPPairAttentionBits(t *testing.T) {
+	requireNativeMTPPair(t)
+	e, p := newMTPPairEngine(t, mtpPairTestConfig(), 4)
 	for _, format := range []QuantFormat{QuantFP8Block, QuantBF16} {
 		t.Run(format.String(), func(t *testing.T) {
 			testMTPPairAttention(t, e, p, format)
@@ -58,7 +71,13 @@ func TestNativeMTPPairAttentionBits(t *testing.T) {
 	}
 }
 
-func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format QuantFormat) {
+type mtpPairBlockFixture struct {
+	values func(int) []float32
+	norm   func(int) cuda.Slice[float32]
+	weight func(QuantFormat, int, int) GPUWeight
+}
+
+func newMTPPairBlockFixture(t *testing.T, e *Engine) mtpPairBlockFixture {
 	t.Helper()
 	rng := rand.New(rand.NewPCG(16, 29))
 	values := func(n int) []float32 {
@@ -73,7 +92,7 @@ func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format 
 		invariantCheck(t, d.CopyFromHost(values(n)))
 		return d
 	}
-	weight := func(r, c int) GPUWeight {
+	weight := func(format QuantFormat, r, c int) GPUWeight {
 		w := GPUWeight{Format: format, Rows: r, Cols: c}
 		data := make([]byte, r*c)
 		if format == QuantFP8Block {
@@ -97,6 +116,14 @@ func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format 
 		invariantCheck(t, w.Data.CopyFromHost(data))
 		return w
 	}
+	return mtpPairBlockFixture{values: values, norm: norm, weight: weight}
+}
+
+func testMTPPairAttention(t *testing.T, e *Engine, p mtpPairProjections, format QuantFormat) {
+	t.Helper()
+	f := newMTPPairBlockFixture(t, e)
+	values, norm := f.values, f.norm
+	weight := func(r, c int) GPUWeight { return f.weight(format, r, c) }
 
 	c := e.cfg
 	h, inter := c.HiddenSize, c.IntermediateSize
