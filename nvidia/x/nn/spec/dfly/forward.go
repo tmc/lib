@@ -73,10 +73,16 @@ func (m *Model) Forward(t TargetState, block Block) (Result, error) {
 }
 
 func (m *Model) forward(t TargetState, block Block, attentive bool) (Result, error) {
+	return m.forwardBlock(t, block, attentive, nil)
+}
+
+// next receives the corrected logits and returns the previous token for the
+// next slot. A negative token ends correction.
+func (m *Model) forwardBlock(t TargetState, block Block, attentive bool, next func([]float32, float32) int) (Result, error) {
 	c, w := m.c, m.w
 	b, h := c.BlockSize, c.HiddenSize
 	if t == nil || block.Position < 0 || block.Position > c.MaxPositionEmbeddings-b ||
-		block.Anchor < 0 || block.Anchor >= c.VocabSize || len(block.Previous) != b {
+		block.Anchor < 0 || block.Anchor >= c.VocabSize || next == nil && len(block.Previous) != b {
 		return Result{}, fmt.Errorf("dfly: invalid draft block")
 	}
 	for _, token := range block.Previous {
@@ -92,8 +98,14 @@ func (m *Model) forward(t TargetState, block Block, attentive bool) (Result, err
 	if err := t.Normalize(norm, final); err != nil {
 		return Result{}, fmt.Errorf("dfly: normalize target hidden: %w", err)
 	}
-	out := Result{Logits: make([]float32, b*c.VocabSize), Confidence: make([]float32, b),
-		Correction: make([]float32, b*h), Fusion: make([]float32, b*h)}
+	var out Result
+	var logits []float32
+	if next == nil {
+		out = Result{Logits: make([]float32, b*c.VocabSize), Confidence: make([]float32, b),
+			Correction: make([]float32, b*h), Fusion: make([]float32, b*h)}
+	} else {
+		logits = make([]float32, c.VocabSize)
+	}
 	var collapsed, streams [][]float32
 	for i := 0; i < b; i++ {
 		token := c.MaskTokenID
@@ -108,8 +120,11 @@ func (m *Model) forward(t TargetState, block Block, attentive bool) (Result, err
 			z := append(rms(x, w["mtp_fusion.enorm.weight"], c.RMSNormEps), rms(norm, w["mtp_fusion.hnorm.weight"], c.RMSNormEps)...)
 			f := linear(w["mtp_fusion.eh_proj.weight"], z)
 			for j := range f {
-				out.Fusion[j] = f[j] * w["mtp_fusion.gate"][j]
-				x[j] += out.Fusion[j]
+				fusion := f[j] * w["mtp_fusion.gate"][j]
+				x[j] += fusion
+				if next == nil {
+					out.Fusion[j] = fusion
+				}
 			}
 		}
 		s := make([]float32, h*c.HCMult)
@@ -150,25 +165,31 @@ func (m *Model) forward(t TargetState, block Block, attentive bool) (Result, err
 	}
 	const p = "hidden_correction."
 	const a = p + "attention."
-	hidden, correctionInput, blockKeys := make([][]float32, b), make([][]float32, b), make([][]float32, b)
-	for i, x := range collapsed {
-		out.Confidence[i] = dot(w["confidence_head.proj.weight"], x) + w["confidence_head.proj.bias"][0]
-		hidden[i] = rms(x, w["final_norm.weight"], c.RMSNormEps)
-		emb := make([]float32, h)
-		if err := t.Embed(emb, block.Previous[i]); err != nil {
-			return Result{}, fmt.Errorf("dfly: embed correction slot %d: %w", i, err)
-		}
-		correctionInput[i] = append(rms(hidden[i], w[p+"hidden_norm.weight"], c.RMSNormEps), rms(emb, w[p+"embed_norm.weight"], c.RMSNormEps)...)
-		if attentive && c.AttentiveCorrectionBlockKeys {
-			blockKeys[i] = rms(linear(w[a+"kv_in.weight"], correctionInput[i]), w[a+"kv_norm.weight"], c.RMSNormEps)
-			m.rope(blockKeys[i], block.Position+i, false)
-		}
-	}
+	blockKeys := make([][]float32, b)
 	l := c.AttentiveCorrectionSourceLayer
 	if l < 0 {
 		l += len(sources)
 	}
-	for i, x := range correctionInput {
+	previous := block.Anchor
+	for i, row := range collapsed {
+		confidence := dot(w["confidence_head.proj.weight"], row) + w["confidence_head.proj.bias"][0]
+		hidden := rms(row, w["final_norm.weight"], c.RMSNormEps)
+		if next == nil {
+			previous = block.Previous[i]
+		}
+		emb := make([]float32, h)
+		if err := t.Embed(emb, previous); err != nil {
+			return Result{}, fmt.Errorf("dfly: embed correction slot %d: %w", i, err)
+		}
+		x := append(rms(hidden, w[p+"hidden_norm.weight"], c.RMSNormEps), rms(emb, w[p+"embed_norm.weight"], c.RMSNormEps)...)
+		if attentive && c.AttentiveCorrectionBlockKeys {
+			blockKeys[i] = rms(linear(w[a+"kv_in.weight"], x), w[a+"kv_norm.weight"], c.RMSNormEps)
+			m.rope(blockKeys[i], block.Position+i, false)
+		}
+		// Slot zero contributes a causal correction key but is not a proposal.
+		if next != nil && i == 0 {
+			continue
+		}
 		delta := swiglu(w[p+"gate_proj.weight"], w[p+"up_proj.weight"], w[p+"down_proj.weight"], x, 0)
 		if attentive {
 			q := m.query(a, "q_in", x)
@@ -182,12 +203,24 @@ func (m *Model) forward(t TargetState, block Block, attentive bool) (Result, err
 			}
 		}
 		for j := range delta {
-			y := hidden[i][j] + delta[j]
-			out.Correction[i*h+j] = y - hidden[i][j]
+			y := hidden[j] + delta[j]
+			if next == nil {
+				out.Correction[i*h+j] = y - hidden[j]
+			}
 			delta[j] = y
 		}
-		if err := t.LMHead(out.Logits[i*c.VocabSize:(i+1)*c.VocabSize], delta); err != nil {
+		if next == nil {
+			out.Confidence[i] = confidence
+			logits = out.Logits[i*c.VocabSize : (i+1)*c.VocabSize]
+		}
+		if err := t.LMHead(logits, delta); err != nil {
 			return Result{}, fmt.Errorf("dfly: project draft slot %d: %w", i, err)
+		}
+		if next != nil {
+			previous = next(logits, confidence)
+			if previous < 0 {
+				break
+			}
 		}
 	}
 	return out, nil
