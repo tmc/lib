@@ -6,15 +6,20 @@ const qwen35Dir = "examples/llama-infer/internal/qwen35"
 
 func qwen35Units() []unit {
 	dense := goConst(qwen35Dir, "KernelSourceCUDA")
-	withSource := func(name string) func() (string, error) {
-		extra := goConst(qwen35Dir, name)
+	withSource := func(names ...string) func() (string, error) {
 		return func() (string, error) {
-			a, err := dense()
+			source, err := dense()
 			if err != nil {
 				return "", err
 			}
-			b, err := extra()
-			return a + b, err
+			for _, name := range names {
+				extra, err := goConst(qwen35Dir, name)()
+				if err != nil {
+					return "", err
+				}
+				source += extra
+			}
+			return source, nil
 		}
 	}
 
@@ -65,6 +70,10 @@ func qwen35Units() []unit {
 		kernel{entry: "qwen35_invariant_prefill_mma", block: 256, launcher: qwen35Dir + "/invariant_cuda.go prefillInvariantLinear"},
 		kernel{entry: "qwen35_invariant_prefill_small", block: 256, launcher: qwen35Dir + "/invariant_cuda.go prefillInvariantLinear"},
 	)
+	nvfp4 := append(append([]kernel(nil), invariant...),
+		kernel{entry: "qwen35_invariant_prefill_nvfp4", block: 256, launcher: qwen35Dir + "/invariant_cuda.go prefillInvariantLinear"},
+	)
+	nvfp4MoE := append(append([]kernel(nil), nvfp4...), routed[len(kernels):]...)
 	var out []unit
 	for _, variant := range []struct {
 		name    string
@@ -76,6 +85,8 @@ func qwen35Units() []unit {
 		{"dense-bf16-state", dense, kernels, true},
 		{"moe", withSource("MoEKernelSourceCUDA"), routed, false},
 		{"invariant", withSource("InvariantKernelSourceCUDA"), invariant, true},
+		{"invariant-nvfp4", withSource("InvariantKernelSourceCUDA", "InvariantNVFP4KernelSourceCUDA"), nvfp4, false},
+		{"invariant-nvfp4-moe", withSource("InvariantKernelSourceCUDA", "InvariantNVFP4KernelSourceCUDA", "MoEKernelSourceCUDA"), nvfp4MoE, false},
 	} {
 		out = append(out, unit{
 			name:    "qwen35/" + variant.name,
@@ -101,7 +112,8 @@ func qwen35Units() []unit {
 }
 
 var qwen35Sites = map[string]site{
-	qwen35Dir + "/invariant_source.go": {n: 3, units: []string{"qwen35/invariant"}},
-	qwen35Dir + "/kernel_source.go":    {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant"}},
-	qwen35Dir + "/moe_source.go":       {n: 3, units: []string{"qwen35/moe"}},
+	qwen35Dir + "/invariant_source.go":       {n: 3, units: []string{"qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
+	qwen35Dir + "/invariant_nvfp4_source.go": {n: 1, units: []string{"qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
+	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
+	qwen35Dir + "/moe_source.go":             {n: 3, units: []string{"qwen35/moe", "qwen35/invariant-nvfp4-moe"}},
 }
