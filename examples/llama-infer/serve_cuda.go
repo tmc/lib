@@ -1383,10 +1383,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	defer s.mu.Unlock()
 	if !s.logprobsInit {
 		s.logprobsInit = true
-		s.logprobsErr = s.dev.WithContext(func() (err error) {
-			s.logprobs, err = newServeLogprobs(s)
-			return err
-		})
+		s.logprobs, s.logprobsErr = newServeLogprobs(s)
 	}
 	if s.logprobsErr != nil {
 		return nil, fmt.Errorf("serve step: %w", s.logprobsErr)

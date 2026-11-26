@@ -54,7 +54,8 @@ type serveRowLogprob struct {
 }
 
 // newServeLogprobs returns the recorder of s, or nil when -serve-logprobs
-// is off. The caller holds the device context.
+// is off. It binds s's device context only to allocate the recorder, so a
+// step with -serve-logprobs off does not touch the device here.
 func newServeLogprobs(s *serveStep) (*serveLogprobs, error) {
 	mode := logprob.Mode(*serveLogprobMode)
 	switch mode {
@@ -73,8 +74,11 @@ func newServeLogprobs(s *serveStep) (*serveLogprobs, error) {
 		return nil, errors.New("-serve-logprobs: megakernel serving is not supported")
 	}
 	lp := &serveLogprobs{mode: mode, vocab: s.cfg.VocabSize, sink: s.logprobSink}
-	lp.stats = cuda.AllocIn[uint32](s.arena, "serve-logprob-stats", serveOutputRows*cudasample.SampleStatWords)
-	if err := s.arena.Err(); err != nil {
+	err := s.dev.WithContext(func() error {
+		lp.stats = cuda.AllocIn[uint32](s.arena, "serve-logprob-stats", serveOutputRows*cudasample.SampleStatWords)
+		return s.arena.Err()
+	})
+	if err != nil {
 		return nil, fmt.Errorf("-serve-logprobs: %w", err)
 	}
 	return lp, nil
