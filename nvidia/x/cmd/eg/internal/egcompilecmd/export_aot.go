@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/tmc/lib/nvidia/x/ir/lower"
 )
+
+var tileIRArtifactName = regexp.MustCompile(`^m[0-9]+-kernel[0-9]+\.tileir$`)
 
 func handleAOT(opts compileOptions, out compiledOutput) error {
 	plan, err := json.MarshalIndent(out, "", "  ")
@@ -31,7 +34,9 @@ func handleAOT(opts compileOptions, out compiledOutput) error {
 	}
 
 	if opts.aotCheck != "" {
+		expected := make(map[string]bool, len(artifacts))
 		for _, artifact := range artifacts {
+			expected[artifact.name] = true
 			path := filepath.Join(opts.aotCheck, artifact.name)
 			info, err := os.Lstat(path)
 			if err != nil {
@@ -46,6 +51,15 @@ func handleAOT(opts compileOptions, out compiledOutput) error {
 			}
 			if !bytes.Equal(got, artifact.data) {
 				return fmt.Errorf("AOT artifact drift: %s differs from regenerated output", path)
+			}
+		}
+		entries, err := os.ReadDir(opts.aotCheck)
+		if err != nil {
+			return fmt.Errorf("list AOT artifacts: %w", err)
+		}
+		for _, entry := range entries {
+			if name := entry.Name(); !expected[name] && tileIRArtifactName.MatchString(name) {
+				return fmt.Errorf("AOT artifact drift: unexpected Tile IR artifact %s", filepath.Join(opts.aotCheck, name))
 			}
 		}
 		return nil

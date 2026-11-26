@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/ir/plan"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
@@ -37,6 +38,8 @@ func TestDeploymentGolden(t *testing.T) {
 		}
 		fmt.Fprintf(&digests, "%x  %s\n", sha256.Sum256(data), name)
 	}
+	data := checkAOTTileIR(t)
+	fmt.Fprintf(&digests, "%x  %s\n", sha256.Sum256(data), "m3-kernel000.tileir")
 	golden := "testdata/deploy.sha256"
 	if *refreshAOTFixture {
 		if err := os.WriteFile(golden, digests.Bytes(), 0o644); err != nil {
@@ -64,6 +67,8 @@ func TestReadDeployment(t *testing.T) {
 		{"duplicate key", valid + "facts: other.json\n", "unique deployment key"},
 		{"unknown key", valid + "tp: 4\n", `unknown deployment key "tp"`},
 		{"scalar buckets", valid + "buckets: 16\n", "buckets must be a list"},
+		{"missing bucket", valid + "buckets: [1, , 16]\n", "empty bucket in list"},
+		{"duplicate buckets", valid + "buckets: [1, 01]\n", "duplicate M bucket 1"},
 		{"invalid sequence length", valid + "sequence_length: 0\n", "sequence length must be positive"},
 		{"invalid boolean", valid + "tileir: yes\n", "tileir must be true or false"},
 	} {
@@ -99,17 +104,39 @@ func TestDeployRejectsUnsupportedTileIR(t *testing.T) {
 	}
 }
 
-func TestLowerAOTBucket(t *testing.T) {
+func checkAOTTileIR(t *testing.T) []byte {
+	t.Helper()
 	row := &lower.RowKernel{
 		Name: "identity", D: 32,
 		Inputs:  []lower.RowTensor{{Name: "src", Kind: lower.RowData, DType: lower.F32}},
 		Outputs: []lower.RowTensor{{Name: "dst", Kind: lower.RowData, DType: lower.F32, Value: "src"}},
 	}
-	files, err := lowerAOTBucket(3, &lower.Plan{Kernels: []lower.PlanKernel{{Row: row}}})
-	if err != nil || len(files) != 1 || files[0].name != "m3-kernel000.tileir" {
-		t.Fatalf("lowered files %v: %v", files, err)
+	bundle := compiledOutput{MultiBucketBundle: &plan.MultiBucketBundle{
+		Buckets: []int{3},
+		Layers:  map[int]*plan.CompiledLayer{3: {Plan: &lower.Plan{Kernels: []lower.PlanKernel{{Row: row}}}}},
+	}}
+	dir := filepath.Join(t.TempDir(), "row")
+	if err := handleAOT(compileOptions{aotOut: dir, aotTileIR: true}, bundle); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := tileir.ParseBytes(files[0].data); err != nil {
-		t.Fatalf("parse generated Tile IR: %v\n%s", err, files[0].data)
+	data, err := os.ReadFile(filepath.Join(dir, "m3-kernel000.tileir"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, err := tileir.ParseBytes(data); err != nil {
+		t.Fatalf("parse generated Tile IR: %v\n%s", err, data)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "review.txt"), []byte("reviewed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := handleAOT(compileOptions{aotCheck: dir, aotTileIR: true}, bundle); err != nil {
+		t.Fatalf("check current Tile IR: %v", err)
+	}
+	if err := handleAOT(compileOptions{aotCheck: dir}, bundle); err == nil || !strings.Contains(err.Error(), "unexpected Tile IR artifact") {
+		t.Fatalf("check with stale Tile IR: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "m3-kernel000.tileir")); err != nil {
+		t.Fatalf("check removed the stale artifact: %v", err)
+	}
+	return data
 }

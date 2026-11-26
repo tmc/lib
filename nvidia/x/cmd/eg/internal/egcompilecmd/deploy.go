@@ -62,7 +62,7 @@ func readDeployment(path string) (deployment, error) {
 					err = fmt.Errorf("buckets must be a list such as [1, 16]")
 				} else {
 					d.buckets = strings.TrimSuffix(value, "]")
-					_, err = parseBuckets(d.buckets)
+					err = checkDeploymentBuckets(d.buckets)
 				}
 			case "sequence_length":
 				d.seq, err = strconv.Atoi(value)
@@ -96,4 +96,22 @@ func readDeployment(path string) (deployment, error) {
 		d.facts = filepath.Join(filepath.Dir(path), d.facts)
 	}
 	return d, nil
+}
+
+func checkDeploymentBuckets(spec string) error {
+	buckets, err := parseBuckets(spec)
+	if err != nil {
+		return err
+	}
+	if len(buckets) != 1+strings.Count(spec, ",") {
+		return fmt.Errorf("empty bucket in list")
+	}
+	seen := make(map[int]bool, len(buckets))
+	for _, m := range buckets {
+		if seen[m] {
+			return fmt.Errorf("duplicate M bucket %d", m)
+		}
+		seen[m] = true
+	}
+	return nil
 }

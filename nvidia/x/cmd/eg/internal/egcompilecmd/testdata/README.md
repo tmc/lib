@@ -11,8 +11,9 @@ go run ./eg compile -deploy eg/internal/egcompilecmd/testdata/deploy.yaml -aot-c
 
 Generation writes CUDA source, a TVM-FFI header, and the JSON plan to a
 new directory. Checking regenerates the artifacts and compares the bytes
-with the existing directory. Review expected fixture changes after
-refreshing the checked-in SHA-256 digests.
+with the existing directory. Stale Tile IR files named by the compiler
+fail the check. Review expected fixture changes after refreshing the
+checked-in SHA-256 digests for the Llama bundle and a synthetic row kernel.
 
 ```sh
 go generate ./eg/internal/egcompilecmd
