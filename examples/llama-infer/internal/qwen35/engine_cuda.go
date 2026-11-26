@@ -161,7 +161,8 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		return nil, err
 	}
 	if opts.BatchInvariant && (opts.ExactReplay || cfg.IsMoE() || cfg.Quant.Method != "fp8" ||
-		cfg.Quant.WeightBlockSize != [2]int{128, 128}) {
+		cfg.Quant.WeightBlockSize != [2]int{128, 128} || !cfg.AttnOutputGate || cfg.HeadDim != 256 ||
+		cfg.LinearKeyHeadDim != 128 || cfg.LinearValueHeadDim != 128 || cfg.LinearConvKernelDim != 4) {
 		return nil, fmt.Errorf("qwen35: batch-invariant mode requires a dense block-FP8 checkpoint and exact replay off")
 	}
 	if err := cuda.Init(); err != nil {
@@ -241,7 +242,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	e.weights = weights
 	if opts.BatchInvariant {
-		if err := validateInvariantWeights(weights); err != nil {
+		if err := validateInvariantWeights(cfg, weights); err != nil {
 			e.Close()
 			return nil, err
 		}
@@ -1282,6 +1283,11 @@ func (e *Engine) PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
 	if e.opts.ExactReplay {
 		return e.prefillExactBatch(slots, prompts)
 	}
+	if e.opts.BatchInvariant {
+		if err := e.validateBatchPrompts(slots, prompts); err != nil {
+			return nil, err
+		}
+	}
 	if len(slots) == 1 {
 		tok, _, err := e.Prefill(slots[0], prompts[0], false)
 		if err != nil {
@@ -1382,6 +1388,11 @@ func (e *Engine) PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
 // attention kernels, returning the predicted next token after the final prompt
 // token (and optionally its logits).
 func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int32, []float32, error) {
+	if e.opts.BatchInvariant {
+		if err := e.validateExactPrompt(slot, promptTokens); err != nil {
+			return 0, nil, err
+		}
+	}
 	if e.opts.ExactReplay {
 		e.mu.Lock()
 		defer e.mu.Unlock()

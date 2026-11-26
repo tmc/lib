@@ -19,19 +19,26 @@ func (e *Engine) validateExactPrompt(slot int32, prompt []int32) error {
 	return nil
 }
 
-func (e *Engine) prefillExactBatch(slots []int32, prompts [][]int32) ([]int32, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *Engine) validateBatchPrompts(slots []int32, prompts [][]int32) error {
 	var seen uint8
 	for i, slot := range slots {
 		if err := e.validateExactPrompt(slot, prompts[i]); err != nil {
-			return nil, err
+			return err
 		}
 		bit := uint8(1) << slot
 		if seen&bit != 0 {
-			return nil, fmt.Errorf("qwen35: duplicate slot %d", slot)
+			return fmt.Errorf("qwen35: duplicate slot %d", slot)
 		}
 		seen |= bit
+	}
+	return nil
+}
+
+func (e *Engine) prefillExactBatch(slots []int32, prompts [][]int32) ([]int32, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.validateBatchPrompts(slots, prompts); err != nil {
+		return nil, err
 	}
 
 	out := make([]int32, len(slots))

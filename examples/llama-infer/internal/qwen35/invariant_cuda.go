@@ -8,10 +8,20 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-func validateInvariantWeights(m *GPUModelWeights) error {
-	check := func(w *GPUWeight) error {
+func validateInvariantWeights(c *Config, m *GPUModelWeights) error {
+	type projection struct {
+		w          *GPUWeight
+		name       string
+		rows, cols int
+	}
+	check := func(p projection) error {
+		w := p.w
+		if w.Rows != p.rows || w.Cols != p.cols {
+			return fmt.Errorf("qwen35: %s projection dimensions %dx%d, want %dx%d",
+				p.name, w.Rows, w.Cols, p.rows, p.cols)
+		}
 		if w.Rows <= 0 || w.Cols <= 0 {
-			return fmt.Errorf("qwen35: invalid projection dimensions %dx%d", w.Rows, w.Cols)
+			return fmt.Errorf("qwen35: invalid %s projection dimensions %dx%d", p.name, w.Rows, w.Cols)
 		}
 		var tile int
 		switch w.Format {
@@ -20,26 +30,50 @@ func validateInvariantWeights(m *GPUModelWeights) error {
 		case QuantBF16:
 			tile = 64
 		default:
-			return fmt.Errorf("qwen35: batch-invariant projection format %v unsupported", w.Format)
+			return fmt.Errorf("qwen35: batch-invariant %s projection format %v unsupported", p.name, w.Format)
 		}
 		if w.Cols%tile != 0 {
-			return fmt.Errorf("qwen35: projection width %d is not a multiple of %d", w.Cols, tile)
+			return fmt.Errorf("qwen35: %s projection width %d is not a multiple of %d", p.name, w.Cols, tile)
+		}
+		if w.Format == QuantFP8Block && (w.ScaleCols != w.Cols/128 ||
+			w.BlockScales.Len() != (w.Rows+127)/128*w.ScaleCols) {
+			return fmt.Errorf("qwen35: %s projection block scales do not match its dimensions", p.name)
 		}
 		return nil
 	}
-	if err := check(&m.LMHead); err != nil {
-		return fmt.Errorf("lm_head: %w", err)
+	h := c.HiddenSize
+	if err := check(projection{&m.LMHead, "lm_head", c.VocabSize, h}); err != nil {
+		return err
 	}
 	for i := range m.Layers {
 		l := &m.Layers[i]
-		weights := []*GPUWeight{&l.GateProj, &l.UpProj, &l.DownProj}
-		if l.IsLinear {
-			weights = append(weights, &l.InProjQKV, &l.InProjZ, &l.InProjA, &l.InProjB, &l.OutProj)
-		} else {
-			weights = append(weights, &l.QProj, &l.KProj, &l.VProj, &l.OProj)
+		weights := []projection{
+			{&l.GateProj, "gate_proj", c.IntermediateSize, h},
+			{&l.UpProj, "up_proj", c.IntermediateSize, h},
+			{&l.DownProj, "down_proj", h, c.IntermediateSize},
 		}
-		for _, w := range weights {
-			if err := check(w); err != nil {
+		if l.IsLinear {
+			v := c.LinearValueDim()
+			n := c.LinearNumValueHeads
+			weights = append(weights,
+				projection{&l.InProjQKV, "in_proj_qkv", c.LinearConvDim(), h},
+				projection{&l.InProjZ, "in_proj_z", v, h},
+				projection{&l.InProjA, "in_proj_a", n, h},
+				projection{&l.InProjB, "in_proj_b", n, h},
+				projection{&l.OutProj, "out_proj", h, v},
+			)
+		} else {
+			q := c.NumAttentionHeads * c.HeadDim
+			kv := c.NumKeyValueHeads * c.HeadDim
+			weights = append(weights,
+				projection{&l.QProj, "q_proj", 2 * q, h},
+				projection{&l.KProj, "k_proj", kv, h},
+				projection{&l.VProj, "v_proj", kv, h},
+				projection{&l.OProj, "o_proj", h, q},
+			)
+		}
+		for _, p := range weights {
+			if err := check(p); err != nil {
 				return fmt.Errorf("layer %d: %w", i, err)
 			}
 		}
