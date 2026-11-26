@@ -98,3 +98,28 @@ func TestCooperativeQKVPrefill(t *testing.T) {
 		t.Fatal("QKV projection admitted on the wrong route")
 	}
 }
+
+func TestCooperativeFencedGatePrefill(t *testing.T) {
+	opts := EngineOptions{PrefillFP8CooperativeFencedGateCubin: "gate-fenced.cubin"}
+	got := selectTilePrefill(opts, true, false, 121)
+	if !got.PrefillFP8MMA || got.PrefillTileFP8Wide || got.PrefillFP8CooperativeCubin != "" ||
+		got.PrefillFP8CooperativeDownCubin != "" || got.PrefillFP8CooperativeQKVCubin != "" ||
+		got.PrefillFP8CooperativeFencedGateCubin != opts.PrefillFP8CooperativeFencedGateCubin {
+		t.Fatalf("unexpected standalone fenced Gate/Up options: %+v", got)
+	}
+	exact := opts
+	exact.ExactReplay = true
+	invariant := opts
+	invariant.BatchInvariant = true
+	for _, disabled := range []EngineOptions{
+		selectTilePrefill(opts, true, false, 120),
+		selectTilePrefill(opts, false, false, 121),
+		selectTilePrefill(opts, true, true, 121),
+		selectTilePrefill(exact, true, false, 121),
+		selectTilePrefill(invariant, true, false, 121),
+	} {
+		if disabled.PrefillFP8MMA || disabled.PrefillFP8CooperativeFencedGateCubin != "" {
+			t.Fatalf("unexpected fenced Gate/Up options in unsupported mode: %+v", disabled)
+		}
+	}
+}
