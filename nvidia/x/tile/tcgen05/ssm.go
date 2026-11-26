@@ -122,6 +122,7 @@ func (s SSMChunkSchedule) sharedBytes() int {
 }
 
 // TMEMColumns returns the TMEM allocation width of the kernel.
+// It is 0 if the width exceeds [MaxTMEMColumnsPerSM].
 func (s SSMChunkSchedule) TMEMColumns() uint32 { return allocColumns(s.columns()) }
 
 // SharedBytes returns the dynamic shared memory the kernel needs, or 0 if s

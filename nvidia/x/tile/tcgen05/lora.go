@@ -267,6 +267,7 @@ func (s SegmentedLoRASchedule) sharedBytes() int {
 
 // TMEMColumns returns the TMEM allocation width: the base tile plus the
 // shrink intermediate.
+// It is 0 if the width exceeds [MaxTMEMColumnsPerSM].
 func (s SegmentedLoRASchedule) TMEMColumns() uint32 { return allocColumns(s.TileN + s.rankCols()) }
 
 // SharedBytes returns the dynamic shared memory the kernel needs, or 0 if s

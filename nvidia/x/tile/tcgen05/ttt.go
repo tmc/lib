@@ -118,6 +118,7 @@ func (s TTTSchedule) columns() int {
 }
 
 // TMEMColumns returns the TMEM allocation width of the kernel.
+// It is 0 if the width exceeds [MaxTMEMColumnsPerSM].
 func (s TTTSchedule) TMEMColumns() uint32 { return allocColumns(s.columns()) }
 
 func (s TTTSchedule) sharedBytes() int {

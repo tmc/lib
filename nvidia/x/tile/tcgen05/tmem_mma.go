@@ -271,8 +271,12 @@ func checkTMTarget(what, target string) error {
 	return fmt.Errorf("%s: unsupported target %q (want sm_100a, sm_103a, sm_107a or an f variant)", what, target)
 }
 
-// allocColumns returns the power-of-two TMEM allocation width covering cols.
+// allocColumns returns the power-of-two TMEM allocation width covering cols,
+// at least 32, or 0 if cols exceeds MaxTMEMColumnsPerSM.
 func allocColumns(cols int) uint32 {
+	if cols > MaxTMEMColumnsPerSM {
+		return 0
+	}
 	n := uint32(32)
 	for int(n) < cols {
 		n <<= 1

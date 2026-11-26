@@ -461,6 +461,7 @@ func (a JaggedAttention) SharedBytes() int {
 }
 
 // TMEMColumns returns the TMEM allocation width: S then O.
+// It is 0 if the width exceeds [MaxTMEMColumnsPerSM].
 func (a JaggedAttention) TMEMColumns() uint32 {
 	return allocColumns(jaggedKVTile + a.MRoPE.HeadDim)
 }
