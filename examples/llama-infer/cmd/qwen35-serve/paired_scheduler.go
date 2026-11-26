@@ -5,7 +5,7 @@ import "fmt"
 // pairedDecodeStep may decline before changing state. A successful step commits
 // one or two inputs per slot. If any result would terminate the cohort, the
 // backend must commit only the first input for every slot.
-type pairedDecodeStep func(tokens, slots, positions []int32, stopOnEOS []bool) ([]pairedDecodeOutput, bool, error)
+type pairedDecodeStep func(tokens, slots, positions []int32, stopOnEOS []bool, permitSecond func() bool) ([]pairedDecodeOutput, bool, error)
 
 type pairedDecodeOutput struct {
 	first, second int32
@@ -24,7 +24,15 @@ func (s *batchServer) tryPairedDecode(batch []*activeSlot, tokens, slots, positi
 		}
 		stopOnEOS[i] = !as.job.ignoreEOS
 	}
-	out, used, err := s.pair(tokens, slots, positions, stopOnEOS)
+	permitSecond := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.stopping && len(s.queue) == 0
+	}
+	if !permitSecond() {
+		return nil, false, nil
+	}
+	out, used, err := s.pair(tokens, slots, positions, stopOnEOS, permitSecond)
 	if err != nil || !used {
 		return nil, used, err
 	}

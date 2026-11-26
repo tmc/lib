@@ -12,7 +12,7 @@ type PackedPairOutput struct {
 type PackedM7 interface {
 	PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
 	ForwardBatch(tokens, slots, positions []int32, wantLogits bool) ([]int32, [][]float32, error)
-	ForwardPair(tokens, slots, positions []int32, stopOnEOS []bool) ([]PackedPairOutput, bool, error)
+	ForwardPair(tokens, slots, positions []int32, stopOnEOS []bool, permitSecond func() bool) ([]PackedPairOutput, bool, error)
 	RetireSlot(int32)
-	Close()
+	Close() error
 }

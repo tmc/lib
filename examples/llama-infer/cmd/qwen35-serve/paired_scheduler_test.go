@@ -25,7 +25,7 @@ func pairedSchedulerFixture(t *testing.T) (*batchServer, []*activeSlot) {
 func TestPairedSchedulerReleasesVerifiedTokensInOrder(t *testing.T) {
 	s, slots := pairedSchedulerFixture(t)
 	batch := slots[:7]
-	s.pair = func(_, _, _ []int32, stopOnEOS []bool) ([]pairedDecodeOutput, bool, error) {
+	s.pair = func(_, _, _ []int32, stopOnEOS []bool, _ func() bool) ([]pairedDecodeOutput, bool, error) {
 		if !slices.Equal(stopOnEOS, []bool{true, true, true, true, true, true, true}) {
 			t.Fatalf("unexpected EOS policy %v", stopOnEOS)
 		}
@@ -85,7 +85,7 @@ func TestPairedSchedulerDeclinesUnsupportedCohorts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, slots := pairedSchedulerFixture(t)
-			s.pair = func(_, _, _ []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+			s.pair = func(_, _, _ []int32, _ []bool, _ func() bool) ([]pairedDecodeOutput, bool, error) {
 				t.Fatal("unsupported cohort reached paired backend")
 				return nil, false, nil
 			}
@@ -101,7 +101,7 @@ func TestPairedSchedulerRequiresSingleStepAtEOS(t *testing.T) {
 	for _, second := range []bool{false, true} {
 		s, slots := pairedSchedulerFixture(t)
 		batch := slices.Clone(slots[:7])
-		s.pair = func(_, _, _ []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+		s.pair = func(_, _, _ []int32, _ []bool, _ func() bool) ([]pairedDecodeOutput, bool, error) {
 			out := make([]pairedDecodeOutput, 7)
 			out[0] = pairedDecodeOutput{first: 10}
 			out[1] = pairedDecodeOutput{first: 1, second: 10, hasSecond: second}
@@ -128,7 +128,7 @@ func TestPairedSchedulerRequiresSingleStepAtEOS(t *testing.T) {
 
 func TestPairedSchedulerBackendCanDecline(t *testing.T) {
 	s, slots := pairedSchedulerFixture(t)
-	s.pair = func(_, _, _ []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+	s.pair = func(_, _, _ []int32, _ []bool, _ func() bool) ([]pairedDecodeOutput, bool, error) {
 		return nil, false, nil
 	}
 	if _, used, err := s.tryPairedDecode(slots[:7], nil, nil, nil); used || err != nil {
@@ -141,7 +141,7 @@ func TestBatchLoopDrainsPendingBeforeOrdinaryFallback(t *testing.T) {
 	s := newBatchServer(stepper, testTokenizer(t), "test", 8, 64)
 	s.coalesceWindow = 0
 	var calls atomic.Int32
-	s.pair = func(tokens, slots, positions []int32, _ []bool) ([]pairedDecodeOutput, bool, error) {
+	s.pair = func(tokens, slots, positions []int32, _ []bool, _ func() bool) ([]pairedDecodeOutput, bool, error) {
 		calls.Add(1)
 		out := make([]pairedDecodeOutput, len(tokens))
 		for i := range out {
@@ -232,5 +232,71 @@ func TestQueuedCancelledCompletionDoesNotWaitForAdmission(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("cancelled handler waited for a scheduler that had never started")
 		}
+	}
+}
+
+func TestLateAdmissionSuppressesSecondStep(t *testing.T) {
+	s, slots := pairedSchedulerFixture(t)
+	s.pair = func(_, _, _ []int32, _ []bool, permit func() bool) ([]pairedDecodeOutput, bool, error) {
+		if !permit() {
+			t.Fatal("empty queue denied the pair")
+		}
+		s.enqueue(&pendingJob{events: make(chan tokenEvent)})
+		if permit() {
+			t.Fatal("intervening admission allowed second commit")
+		}
+		return make([]pairedDecodeOutput, 7), true, nil
+	}
+	if _, used, err := s.tryPairedDecode(slots[:7], nil, nil, nil); !used || err != nil {
+		t.Fatalf("expected first-state commit, used=%v err=%v", used, err)
+	}
+	if _, used, err := s.tryPairedDecode(slots[:7], nil, nil, nil); used || err != nil {
+		t.Fatalf("queued request must decline pair: used=%v err=%v", used, err)
+	}
+}
+
+type shutdownStepper struct {
+	mockStepper
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (m *shutdownStepper) PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error) {
+	close(m.entered)
+	<-m.release
+	return m.mockStepper.PrefillBatch(slots, prompts)
+}
+
+func TestServerShutdownJoinsInflightModelStep(t *testing.T) {
+	m := &shutdownStepper{entered: make(chan struct{}), release: make(chan struct{})}
+	s := newBatchServer(m, testTokenizer(t), "test", 8, 64)
+	s.coalesceWindow = 0
+	job := &pendingJob{promptTokens: []int32{1}, maxTokens: 8, events: make(chan tokenEvent, 1)}
+	if !s.enqueue(job) {
+		t.Fatal("server refused before shutdown")
+	}
+	go s.loop()
+	select {
+	case <-m.entered:
+	case <-time.After(time.Second):
+		t.Fatal("prefill did not start")
+	}
+	s.stopLoop()
+	if s.enqueue(job) {
+		t.Fatal("server admitted requests after shutdown")
+	}
+	select {
+	case <-s.stopped:
+		t.Fatal("scheduler joined before the model step completed")
+	default:
+	}
+	close(m.release)
+	select {
+	case <-s.stopped:
+	case <-time.After(time.Second):
+		t.Fatal("scheduler did not join")
+	}
+	if _, ok := <-job.events; ok {
+		t.Fatal("scheduler did not close in-flight request")
 	}
 }

@@ -102,13 +102,19 @@ func NewPackedM7(base *Engine, model string, isStop func(int32) bool) (_ PackedM
 	return p, nil
 }
 
-func (p *packedM7) Close() {
+func (p *packedM7) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.base == nil {
-		return
+		return nil
 	}
-	_ = p.base.stream.Synchronize(context.Background())
+	if p.failed != nil {
+		return p.failed
+	}
+	if err := p.base.stream.Synchronize(context.Background()); err != nil {
+		p.failed = fmt.Errorf("qwen35: quarantined paired engine: %w", err)
+		return p.failed
+	}
 	if p.draft != nil {
 		p.draft.close()
 	}
@@ -125,6 +131,7 @@ func (p *packedM7) Close() {
 	}
 	p.base = nil
 	p.failed = errors.New("qwen35: packed M7 runtime is closed")
+	return nil
 }
 
 func (p *packedM7) forget(slots []int32) {
@@ -316,7 +323,7 @@ func (p *packedM7) finish(slots, positions, proposal []int32, out packedPairDeci
 	return stream.Synchronize(context.Background())
 }
 
-func (p *packedM7) ForwardPair(tokens, slots, positions []int32, stopOnEOS []bool) ([]PackedPairOutput, bool, error) {
+func (p *packedM7) ForwardPair(tokens, slots, positions []int32, stopOnEOS []bool, permitSecond func() bool) ([]PackedPairOutput, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.failed != nil {
@@ -359,7 +366,9 @@ func (p *packedM7) ForwardPair(tokens, slots, positions []int32, stopOnEOS []boo
 	if err := p.draft.decoder.dOutTokens.Slice(0, len(slots)).CopyToHost(proposal); err != nil {
 		return nil, true, p.fail(slots, err)
 	}
-	term := func(row int, token int32) bool { return stopOnEOS[row] && p.isStop(token) }
+	term := func(row int, token int32) bool {
+		return permitSecond != nil && !permitSecond() || stopOnEOS[row] && p.isStop(token)
+	}
 	out, err := p.save.step(p.base, p.second, p.fp8, p.head, slots, tokens, positions, proposal, term)
 	if err != nil {
 		return nil, true, p.fail(slots, err)

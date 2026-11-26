@@ -8,18 +8,22 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -119,7 +123,22 @@ func main() {
 	if err != nil {
 		log.Fatalf("init engine: %v", err)
 	}
-	defer eng.Close()
+	var owner qwen35.PackedM7
+	var serveErr error
+	defer func() {
+		if owner == nil {
+			eng.Close()
+		} else if err := owner.Close(); err == nil {
+			eng.Close()
+		} else {
+			serveErr = errors.Join(serveErr, err)
+		}
+		if serveErr != nil {
+			log.Print(serveErr)
+			os.Exit(1)
+		}
+	}()
+
 	log.Printf("loaded %s in %s (gpu_weights=%.2f GiB, graph=%v)",
 		*modelName, time.Since(tLoad).Round(time.Millisecond),
 		float64(eng.GPUWeightBytes())/(1024*1024*1024), *useGraph)
@@ -132,20 +151,18 @@ func main() {
 	}
 
 	var stepper batchStepper = eng
-	var owner qwen35.PackedM7
 	if *packedPair {
 		owner, err = qwen35.NewPackedM7(eng, *modelDir, tok.IsStopToken)
 		if err != nil {
 			log.Fatalf("init packed paired decoder: %v", err)
 		}
-		defer owner.Close()
 		stepper = owner
 	}
 	srv := newBatchServer(stepper, tok, *modelName, *maxBatch, *maxSeq)
 	if owner != nil {
 		srv.retireDraft = owner.RetireSlot
-		srv.pair = func(tokens, slots, positions []int32, stopOnEOS []bool) ([]pairedDecodeOutput, bool, error) {
-			out, used, err := owner.ForwardPair(tokens, slots, positions, stopOnEOS)
+		srv.pair = func(tokens, slots, positions []int32, stopOnEOS []bool, permitSecond func() bool) ([]pairedDecodeOutput, bool, error) {
+			out, used, err := owner.ForwardPair(tokens, slots, positions, stopOnEOS, permitSecond)
 			if !used || err != nil {
 				return nil, used, err
 			}
@@ -161,17 +178,33 @@ func main() {
 			return rows, true, nil
 		}
 	}
-	go srv.loop()
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", srv.handleHealth)
 	mux.HandleFunc("/v1/models", srv.handleModels)
 	mux.HandleFunc("/v1/completions", srv.handleCompletions)
 
 	log.Printf("listening on %s (max_batch=%d, max_seq=%d)", *addr, *maxBatch, *maxSeq)
-	if err := http.ListenAndServe(*addr, mux); err != nil {
-		log.Fatalf("http server: %v", err)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	server := &http.Server{Addr: *addr, Handler: mux}
+	go srv.loop()
+	listened := make(chan error, 1)
+	go func() { listened <- server.ListenAndServe() }()
+	select {
+	case <-ctx.Done():
+	case err := <-listened:
+		if !errors.Is(err, http.ErrServerClosed) {
+			serveErr = fmt.Errorf("http server: %w", err)
+		}
 	}
+	srv.stopLoop()
+	drain, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if err := server.Shutdown(drain); err != nil {
+		serveErr = errors.Join(serveErr, fmt.Errorf("http shutdown: %w", err))
+		_ = server.Close()
+	}
+	<-srv.stopped
 }
 
 func runParity(eng *qwen35.Engine, tok *qwen35.Tokenizer, modelName, prompt string, maxTokens int, useGraph bool) error {
@@ -315,6 +348,7 @@ type tokenEvent struct {
 }
 
 type pendingJob struct {
+	serverDone   <-chan struct{}
 	done         <-chan struct{}
 	promptTokens []int32
 	maxTokens    int
@@ -328,6 +362,8 @@ func (j *pendingJob) cancelled() bool {
 	select {
 	case <-j.done:
 		return true
+	case <-j.serverDone:
+		return true
 	default:
 		return false
 	}
@@ -340,6 +376,8 @@ func (j *pendingJob) send(ev tokenEvent) bool {
 	select {
 	case <-j.done:
 		return false
+	case <-j.serverDone:
+		return false
 	case j.events <- ev:
 		return true
 	}
@@ -351,6 +389,8 @@ func (j *pendingJob) receive() (tokenEvent, bool) {
 	}
 	select {
 	case <-j.done:
+		return tokenEvent{}, false
+	case <-j.serverDone:
 		return tokenEvent{}, false
 	case ev, ok := <-j.events:
 		return ev, ok
@@ -379,9 +419,12 @@ type batchServer struct {
 	maxSeq         int
 	coalesceWindow time.Duration
 
-	mu    sync.Mutex
-	cond  *sync.Cond
-	queue []*pendingJob
+	mu       sync.Mutex
+	cond     *sync.Cond
+	queue    []*pendingJob
+	stopping bool
+	stop     chan struct{}
+	stopped  chan struct{}
 }
 
 func newBatchServer(eng batchStepper, tok *qwen35.Tokenizer, modelName string, maxBatch, maxSeq int) *batchServer {
@@ -392,16 +435,33 @@ func newBatchServer(eng batchStepper, tok *qwen35.Tokenizer, modelName string, m
 		maxBatch:       maxBatch,
 		maxSeq:         maxSeq,
 		coalesceWindow: 2 * time.Millisecond,
+		stop:           make(chan struct{}),
+		stopped:        make(chan struct{}),
 	}
 	s.cond = sync.NewCond(&s.mu)
 	return s
 }
 
-func (s *batchServer) enqueue(job *pendingJob) {
+func (s *batchServer) enqueue(job *pendingJob) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return false
+	}
+	job.serverDone = s.stop
 	s.queue = append(s.queue, job)
 	s.cond.Signal()
-	s.mu.Unlock()
+	return true
+}
+
+func (s *batchServer) stopLoop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.stopping {
+		s.stopping = true
+		close(s.stop)
+		s.cond.Broadcast()
+	}
 }
 
 // loop runs unified continuous batching: both prefill and decode steps across
@@ -409,6 +469,20 @@ func (s *batchServer) enqueue(job *pendingJob) {
 // matrices are read once per step for all B=1..maxBatch concurrent requests.
 func (s *batchServer) loop() {
 	slots := make([]*activeSlot, s.maxBatch)
+	defer func() {
+		for _, as := range slots {
+			if as != nil {
+				s.retireSlot(slots, as)
+			}
+		}
+		s.mu.Lock()
+		for _, job := range s.queue {
+			close(job.events)
+		}
+		s.queue = nil
+		s.mu.Unlock()
+		close(s.stopped)
+	}()
 	for {
 		for _, as := range slots {
 			if as != nil && as.job.cancelled() {
@@ -417,7 +491,7 @@ func (s *batchServer) loop() {
 		}
 		s.drainPaired(slots)
 		s.mu.Lock()
-		for len(s.queue) == 0 && countActive(slots) == 0 {
+		for !s.stopping && len(s.queue) == 0 && countActive(slots) == 0 {
 			s.cond.Wait()
 		}
 		// When waking from idle with fewer than maxBatch queued requests,
@@ -426,6 +500,10 @@ func (s *batchServer) loop() {
 			s.mu.Unlock()
 			time.Sleep(s.coalesceWindow)
 			s.mu.Lock()
+		}
+		if s.stopping {
+			s.mu.Unlock()
+			return
 		}
 		// Sweep all queued requests even when every physical slot is busy.
 		live := s.queue[:0]
@@ -676,7 +754,10 @@ func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) 
 		stops:        stops,
 		events:       make(chan tokenEvent, 64),
 	}
-	s.enqueue(job)
+	if !s.enqueue(job) {
+		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+		return
+	}
 
 	id := s.nextReqID()
 	created := time.Now().Unix()

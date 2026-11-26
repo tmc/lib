@@ -38,7 +38,7 @@ func TestPackedM7FailedDrainQuarantinesEveryEntryPoint(t *testing.T) {
 	if _, _, err := p.ForwardBatch(nil, nil, nil, false); !errors.Is(err, failed) {
 		t.Fatalf("ordinary decode error %v", err)
 	}
-	if _, used, err := p.ForwardPair(nil, nil, nil, nil); !used || !errors.Is(err, failed) {
+	if _, used, err := p.ForwardPair(nil, nil, nil, nil, nil); !used || !errors.Is(err, failed) {
 		t.Fatalf("paired decode used=%v err=%v", used, err)
 	}
 }
