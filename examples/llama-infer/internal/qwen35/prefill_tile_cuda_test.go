@@ -110,3 +110,32 @@ func TestTilePanelPrefillShapes(t *testing.T) {
 		t.Fatal("panel mode must retain the legacy cutoff at M64")
 	}
 }
+
+func TestSelectTileOverlapPrefill(t *testing.T) {
+	for _, test := range []struct {
+		name                        string
+		fp8, moe, invariant, replay bool
+		sm                          int
+		want                        bool
+	}{
+		{"dense GB10", true, false, false, false, 121, true},
+		{"MoE", true, true, false, false, 121, false},
+		{"NVFP4", false, false, false, false, 121, false},
+		{"other architecture", true, false, false, false, 120, false},
+		{"batch invariant", true, false, true, false, 121, false},
+		{"exact replay", true, false, false, true, 121, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			opts := EngineOptions{
+				PrefillTileFP8Overlap: true,
+				BatchInvariant:        test.invariant,
+				ExactReplay:           test.replay,
+			}
+			got := selectTilePrefill(opts, test.fp8, test.moe, test.sm)
+			if got.PrefillTileFP8Overlap != test.want || got.PrefillFP8MMA != test.want ||
+				got.PrefillTileFP8Panel || got.PrefillTileFP8 {
+				t.Fatalf("selectTilePrefill = %+v, want overlap and groupwise fallback %t", got, test.want)
+			}
+		})
+	}
+}

@@ -28,12 +28,14 @@ func selectTilePrefill(opts EngineOptions, blockFP8, moe bool, sm int) EngineOpt
 		opts.PrefillFP8MMA = false
 		opts.PrefillTileFP8 = false
 		opts.PrefillTileFP8Panel = false
+		opts.PrefillTileFP8Overlap = false
 		return opts
 	}
 	available := blockFP8 && !moe && sm == 121
 	opts.PrefillTileFP8 = opts.PrefillTileFP8 && available
 	opts.PrefillTileFP8Panel = opts.PrefillTileFP8Panel && available
-	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillTileFP8 || opts.PrefillTileFP8Panel
+	opts.PrefillTileFP8Overlap = opts.PrefillTileFP8Overlap && available
+	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap
 	return opts
 }
 
@@ -84,12 +86,15 @@ func (p *tilePrefill) useLegacy(w *GPUWeight, tokens int) bool {
 func (e *Engine) prepareTilePrefill() {
 	shapes := tilePrefillShapes(e.weights)
 	tokens := maxPrefillChunk
-	e.tilePrefill.panel = e.opts.PrefillTileFP8Panel
+	e.tilePrefill.panel = e.opts.PrefillTileFP8Panel || e.opts.PrefillTileFP8Overlap
 	mode := "baseline"
 	if e.tilePrefill.panel {
 		shapes = tilePanelPrefillShapes(e.weights)
 		tokens = panelPrefillTokens
 		mode = "TMA panel"
+		if e.opts.PrefillTileFP8Overlap {
+			mode = "TMA overlap"
+		}
 	}
 	e.tilePrefill.kernels = make(map[tileProjection]*prefill.Kernel, len(shapes))
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -99,6 +104,9 @@ func (e *Engine) prepareTilePrefill() {
 		compile := p.CompileDynamic
 		if e.tilePrefill.panel {
 			compile = p.CompilePanel
+		}
+		if e.opts.PrefillTileFP8Overlap {
+			compile = p.CompileOverlap
 		}
 		program, err := compile(ctx)
 		if err == nil {

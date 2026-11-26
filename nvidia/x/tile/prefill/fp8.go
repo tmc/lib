@@ -86,6 +86,10 @@ func (p BlockFP8) PanelModule() (*tileir.Module, error) {
 }
 
 func (p BlockFP8) module(dynamic, panel bool) (*tileir.Module, error) {
+	return p.moduleWithOverlap(dynamic, panel, false)
+}
+
+func (p BlockFP8) moduleWithOverlap(dynamic, panel, overlap bool) (*tileir.Module, error) {
 	outputs, depthTile := weightTile, dotTile
 	if panel {
 		outputs, depthTile = panelOutputs, scaleGroup
@@ -137,43 +141,88 @@ func (p BlockFP8) module(dynamic, panel bool) (*tileir.Module, error) {
 	wgroup := b.DivI(o, subtiles, false, i32)
 	init := b.ConstF32("acc", 0, acc.Shape)
 	tok := b.MakeToken()
-	loop := b.ForRange(zero, end, one, i32, false, []string{init, tok}, []tileir.Type{acc, tileir.Token}, func(g string, carried []string) {
-		partial := init
-		tok := carried[1]
-		if panel {
-			// Absorb four load rounds into one K128 panel per operand.
-			// Make all four partial MMAs explicitly K32, as in DynamicModule.
-			wPanel, tw := b.LoadView(w, wv, []string{o, g}, tok)
-			xPanel, tx := b.LoadView(x, xv, []string{t, g}, tok)
-			w32 := tileir.NewTile([]int64{int64(outputs), dotTile}, f8)
-			x32 := tileir.NewTile([]int64{tokenTile, dotTile}, f8)
-			transpose := tileir.NewTile([]int64{dotTile, tokenTile}, f8)
+	var loop []string
+	if !overlap {
+		loop = b.ForRange(zero, end, one, i32, false, []string{init, tok}, []tileir.Type{acc, tileir.Token}, func(g string, carried []string) {
+			partial := init
+			tok := carried[1]
+			if panel {
+				// Absorb four load rounds into one K128 panel per operand.
+				// Make all four partial MMAs explicitly K32, as in DynamicModule.
+				wPanel, tw := b.LoadView(w, wv, []string{o, g}, tok)
+				xPanel, tx := b.LoadView(x, xv, []string{t, g}, tok)
+				w32 := tileir.NewTile([]int64{int64(outputs), dotTile}, f8)
+				x32 := tileir.NewTile([]int64{tokenTile, dotTile}, f8)
+				transpose := tileir.NewTile([]int64{dotTile, tokenTile}, f8)
+				for step := range scaleGroup / dotTile {
+					index := []string{zero, b.ConstI32("subtile", step, nil)}
+					wt := b.Extract(wPanel, index, w32)
+					xt := b.Permute(b.Extract(xPanel, index, x32), []int{1, 0}, transpose)
+					partial = b.MmaF(wt, xt, partial, acc)
+				}
+				tok = b.JoinTokens(tw, tx)
+			} else {
+				k0 := b.BinaryI("muli", g, dots, i32)
+				for step := range scaleGroup / dotTile {
+					kstep := k0
+					if step != 0 {
+						kstep = b.BinaryI("addi", k0, b.ConstI32("step", step, nil), i32)
+					}
+					wt, tw := b.LoadView(w, wv, []string{o, kstep}, tok)
+					xt, tx := b.LoadView(x, xv, []string{t, kstep}, tok)
+					xt = b.Permute(xt, []int{1, 0}, tileir.NewTile([]int64{dotTile, tokenTile}, f8))
+					partial = b.MmaF(wt, xt, partial, acc)
+					tok = b.JoinTokens(tw, tx)
+				}
+			}
+			sx, tx := b.LoadView(xs, xsv, []string{g, t}, tok)
+			sw, tw := b.LoadView(ws, wsv, []string{wgroup, g}, tok)
+			scale := b.BinaryF("mulf", b.Broadcast(sw, acc), b.Broadcast(sx, acc), acc)
+			b.Continue(b.FMA(partial, scale, carried[0], acc), b.JoinTokens(tx, tw))
+		})
+	} else {
+		wPanelType, xPanelType := wv.TileType(), xv.TileType()
+		w32 := tileir.NewTile([]int64{int64(outputs), dotTile}, f8)
+		x32 := tileir.NewTile([]int64{tokenTile, dotTile}, f8)
+		transpose := tileir.NewTile([]int64{dotTile, tokenTile}, f8)
+		load := func(g, tok string) (string, string, string, string) {
+			wt, tw := b.LoadView(w, wv, []string{o, g}, tok)
+			xt, tx := b.LoadView(x, xv, []string{t, g}, tok)
+			return wt, xt, tw, tx
+		}
+		dot := func(g, wt, xt, sum, tok string) (string, string, string) {
+			sx, tx := b.LoadView(xs, xsv, []string{g, t}, tok)
+			sw, tw := b.LoadView(ws, wsv, []string{wgroup, g}, tok)
+			partial := init
 			for step := range scaleGroup / dotTile {
 				index := []string{zero, b.ConstI32("subtile", step, nil)}
-				wt := b.Extract(wPanel, index, w32)
-				xt := b.Permute(b.Extract(xPanel, index, x32), []int{1, 0}, transpose)
-				partial = b.MmaF(wt, xt, partial, acc)
+				wsub := b.Extract(wt, index, w32)
+				xsub := b.Permute(b.Extract(xt, index, x32), []int{1, 0}, transpose)
+				partial = b.MmaF(wsub, xsub, partial, acc)
 			}
-			tok = b.JoinTokens(tw, tx)
-		} else {
-			k0 := b.BinaryI("muli", g, dots, i32)
-			for step := range scaleGroup / dotTile {
-				kstep := k0
-				if step != 0 {
-					kstep = b.BinaryI("addi", k0, b.ConstI32("step", step, nil), i32)
-				}
-				wt, tw := b.LoadView(w, wv, []string{o, kstep}, tok)
-				xt, tx := b.LoadView(x, xv, []string{t, kstep}, tok)
-				xt = b.Permute(xt, []int{1, 0}, tileir.NewTile([]int64{dotTile, tokenTile}, f8))
-				partial = b.MmaF(wt, xt, partial, acc)
-				tok = b.JoinTokens(tw, tx)
-			}
+			scale := b.BinaryF("mulf", b.Broadcast(sw, acc), b.Broadcast(sx, acc), acc)
+			return b.FMA(partial, scale, sum, acc), tx, tw
 		}
-		sx, tx := b.LoadView(xs, xsv, []string{g, t}, tok)
-		sw, tw := b.LoadView(ws, wsv, []string{wgroup, g}, tok)
-		scale := b.BinaryF("mulf", b.Broadcast(sw, acc), b.Broadcast(sx, acc), acc)
-		b.Continue(b.FMA(partial, scale, carried[0], acc), b.JoinTokens(tx, tw))
-	})
+		last := b.ConstI32("last_group", int(groups)-1, nil)
+		wt, xt, tw, tx := load(zero, tok)
+		ready := b.JoinTokens(tw, tx)
+		if groups > 1 {
+			// Issue the successor load before computing the current group.
+			// Peel the final group so every prefetched panel is consumed.
+			next := b.ForRange(zero, last, one, i32, false, []string{init, wt, xt, ready},
+				[]tileir.Type{acc, wPanelType, xPanelType, tileir.Token}, func(g string, carried []string) {
+					nextGroup := b.BinaryI("addi", g, one, i32)
+					wNext, xNext, tw, tx := load(nextGroup, carried[3])
+					sum, tsx, tsw := dot(g, carried[1], carried[2], carried[0], carried[3])
+					b.Continue(sum, wNext, xNext, b.JoinTokens(tw, tx, tsx, tsw))
+				})
+			sum, tsx, tsw := dot(last, next[1], next[2], next[0], next[3])
+			loop = []string{sum, b.JoinTokens(tsx, tsw)}
+		} else {
+			sum, tsx, tsw := dot(last, wt, xt, init, ready)
+			loop = []string{sum, b.JoinTokens(tsx, tsw)}
+		}
+	}
 	out := b.Permute(loop[0], []int{1, 0}, yv.TileType())
 	b.StoreView(y, out, []string{t, o}, loop[1])
 	store := b.Ops()[b.Len()-1]

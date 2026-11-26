@@ -6,15 +6,16 @@ import "errors"
 
 // EngineOptions configures a CUDA Qwen3.5 inference engine.
 type EngineOptions struct {
-	DeviceOrdinal       int
-	MaxBatch            int
-	MaxSeqLen           int
-	UseCUDAGraph        bool
-	ExactReplay         bool
-	BatchInvariant      bool
-	PrefillFP8MMA       bool
-	PrefillTileFP8      bool
-	PrefillTileFP8Panel bool
+	DeviceOrdinal         int
+	MaxBatch              int
+	MaxSeqLen             int
+	UseCUDAGraph          bool
+	ExactReplay           bool
+	BatchInvariant        bool
+	PrefillFP8MMA         bool
+	PrefillTileFP8        bool
+	PrefillTileFP8Panel   bool
+	PrefillTileFP8Overlap bool
 }
 
 // Engine is a stub on platforms without CUDA driver support.

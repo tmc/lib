@@ -43,6 +43,8 @@ type EngineOptions struct {
 	// PrefillTileFP8Panel uses the experimental TMA projection for the
 	// measured packed shape. Other shapes use groupwise CUDA prefill.
 	PrefillTileFP8Panel bool
+	// PrefillTileFP8Overlap uses loop-carried TMA staging on the same shapes.
+	PrefillTileFP8Overlap bool
 }
 
 type kernels struct {
@@ -189,7 +191,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if opts.BatchInvariant || opts.ExactReplay {
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), 0)
 	}
-	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel
+	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
 	}
@@ -207,7 +209,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
 		}
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), major*10+minor)
-		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel {
+		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel && !opts.PrefillTileFP8Overlap {
 			log.Printf("qwen35: Tile IR prefill needs sm_121 dense block-FP8 and packed mode")
 		}
 		if opts.PrefillFP8MMA && major*10+minor < 89 {
@@ -301,7 +303,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
-	if opts.PrefillTileFP8 || opts.PrefillTileFP8Panel {
+	if opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap {
 		e.prepareTilePrefill()
 	}
 	return e, nil

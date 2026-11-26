@@ -43,7 +43,17 @@ func (p BlockFP8) CompilePanel(ctx context.Context, opts ...tileir.Option) (*Pro
 	return p.compile(ctx, true, true, opts...)
 }
 
+// CompileOverlap assembles the K128 panel with a loop-carried successor
+// load. It uses the same launch and buffer requirements as CompilePanel.
+func (p BlockFP8) CompileOverlap(ctx context.Context, opts ...tileir.Option) (*Program, error) {
+	return p.compileWithOverlap(ctx, true, true, true, opts...)
+}
+
 func (p BlockFP8) compile(ctx context.Context, dynamic, panel bool, opts ...tileir.Option) (*Program, error) {
+	return p.compileWithOverlap(ctx, dynamic, panel, false, opts...)
+}
+
+func (p BlockFP8) compileWithOverlap(ctx context.Context, dynamic, panel, overlap bool, opts ...tileir.Option) (*Program, error) {
 	outputs := weightTile
 	if panel {
 		outputs = panelOutputs
@@ -52,7 +62,7 @@ func (p BlockFP8) compile(ctx context.Context, dynamic, panel bool, opts ...tile
 	if err != nil {
 		return nil, err
 	}
-	mod, err := p.module(dynamic, panel)
+	mod, err := p.moduleWithOverlap(dynamic, panel, overlap)
 	if err != nil {
 		return nil, err
 	}
