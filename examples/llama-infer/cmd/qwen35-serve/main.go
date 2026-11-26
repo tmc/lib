@@ -66,6 +66,7 @@ func main() {
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
 	cooperativeQKVCubin := flag.String("prefill-fp8-cooperative-deltanet-qkv-cubin", "", "Path to the qualified GB10 cooperative DeltaNet QKV cubin")
+	cooperativeFencedDownCubin := flag.String("prefill-fp8-cooperative-fenced-down-cubin", "", "Path to the GB10 cooperative Down cubin with explicit shared-slot proxy fences")
 	cooperativeDownCubin := flag.String("prefill-fp8-cooperative-down-cubin", "", "Path to the qualified GB10 cooperative down-projection cubin")
 	cooperativeFencedGateCubin := flag.String("prefill-fp8-cooperative-fenced-gate-cubin", "", "Path to the GB10 cooperative Gate/Up cubin with explicit shared-slot proxy fences")
 	cooperativePrefillCubin := flag.String("prefill-fp8-cooperative-cubin", "", "Path to the qualified GB10 cooperative block-FP8 prefill cubin")
@@ -104,6 +105,7 @@ func main() {
 		PrefillFP8CooperativeCubin:           *cooperativePrefillCubin,
 		PrefillFP8CooperativeFencedGateCubin: *cooperativeFencedGateCubin,
 		PrefillFP8CooperativeDownCubin:       *cooperativeDownCubin,
+		PrefillFP8CooperativeFencedDownCubin: *cooperativeFencedDownCubin,
 		PrefillFP8CooperativeQKVCubin:        *cooperativeQKVCubin,
 	})
 	if err != nil {

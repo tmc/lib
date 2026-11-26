@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	cooperativeFencedDownDigest = "d0b2c8f24b14e1c1f2454c3e25917592e0933f784c058e188a07d84384d6b16d"
 	cooperativeFencedGateDigest = "c721db617244baa4f1cd8e1c3ea085168c6378bf98790a11e3ec3de654f28968"
 	cooperativePrefillDigest    = "98e851054f912bec5b2fe4b0e79d8a2f3ef09878bf1a248cfb8d9291bfe8ebc1"
 	cooperativeQKVDigest        = "a6cc0497ba7c05388e8f112d70ff9b4160e4f1b684e1e19182cb9d7e552f9381"

@@ -123,3 +123,29 @@ func TestCooperativeFencedGatePrefill(t *testing.T) {
 		}
 	}
 }
+
+func TestCooperativeFencedDownPrefill(t *testing.T) {
+	opts := EngineOptions{PrefillFP8CooperativeFencedDownCubin: "down-fenced.cubin"}
+	got := selectTilePrefill(opts, true, false, 121)
+	if !got.PrefillFP8MMA || got.PrefillTileFP8Wide || got.PrefillFP8CooperativeCubin != "" ||
+		got.PrefillFP8CooperativeDownCubin != "" || got.PrefillFP8CooperativeQKVCubin != "" ||
+		got.PrefillFP8CooperativeFencedGateCubin != "" ||
+		got.PrefillFP8CooperativeFencedDownCubin != opts.PrefillFP8CooperativeFencedDownCubin {
+		t.Fatalf("unexpected standalone fenced Down options: %+v", got)
+	}
+	exact := opts
+	exact.ExactReplay = true
+	invariant := opts
+	invariant.BatchInvariant = true
+	for _, disabled := range []EngineOptions{
+		selectTilePrefill(opts, true, false, 120),
+		selectTilePrefill(opts, false, false, 121),
+		selectTilePrefill(opts, true, true, 121),
+		selectTilePrefill(exact, true, false, 121),
+		selectTilePrefill(invariant, true, false, 121),
+	} {
+		if disabled.PrefillFP8MMA || disabled.PrefillFP8CooperativeFencedDownCubin != "" {
+			t.Fatalf("unexpected fenced Down options in unsupported mode: %+v", disabled)
+		}
+	}
+}

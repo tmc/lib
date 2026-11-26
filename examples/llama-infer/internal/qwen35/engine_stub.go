@@ -20,6 +20,7 @@ type EngineOptions struct {
 	PrefillFP8CooperativeCubin           string
 	PrefillFP8CooperativeFencedGateCubin string
 	PrefillFP8CooperativeDownCubin       string
+	PrefillFP8CooperativeFencedDownCubin string
 	PrefillFP8CooperativeQKVCubin        string
 }
 
