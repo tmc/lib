@@ -25,6 +25,10 @@ func TestResolveNumPhysicalExperts(t *testing.T) {
 		{name: "invalid_routed", numRouted: 0, numRedundant: 4, epSize: 4, wantErr: true},
 		{name: "negative_redundant", numRouted: 8, numRedundant: -1, epSize: 4, wantErr: true},
 		{name: "invalid_ep_size", numRouted: 8, numRedundant: 2, epSize: 0, wantErr: true},
+		{name: "max_int_aligned", numRouted: math.MaxInt, numRedundant: 0, epSize: 1, want: math.MaxInt},
+		{name: "max_int_minus_3_aligned", numRouted: math.MaxInt - 3, numRedundant: 0, epSize: 4, want: math.MaxInt - 3},
+		{name: "round_up_overflows", numRouted: math.MaxInt - 1, numRedundant: 0, epSize: 4, wantErr: true},
+		{name: "sum_overflows", numRouted: math.MaxInt, numRedundant: 1, epSize: 1, wantErr: true},
 	}
 
 	for _, tc := range tests {

@@ -38,7 +38,7 @@ type EPLBPlacement struct {
 
 // ResolveNumPhysicalExperts returns the total number of physical experts by
 // adding numRedundantExperts to numRoutedExperts and rounding up to the next
-// multiple of epSize.
+// multiple of epSize. It returns an error if the result does not fit in an int.
 func ResolveNumPhysicalExperts(numRoutedExperts, numRedundantExperts, epSize int) (int, error) {
 	if numRoutedExperts <= 0 {
 		return 0, fmt.Errorf("cudamoe: numRoutedExperts %d must be positive", numRoutedExperts)
@@ -49,10 +49,16 @@ func ResolveNumPhysicalExperts(numRoutedExperts, numRedundantExperts, epSize int
 	if epSize <= 0 {
 		return 0, fmt.Errorf("cudamoe: epSize %d must be positive", epSize)
 	}
+	if numRedundantExperts > math.MaxInt-numRoutedExperts {
+		return 0, fmt.Errorf("cudamoe: numRoutedExperts %d + numRedundantExperts %d overflows int", numRoutedExperts, numRedundantExperts)
+	}
 	total := numRoutedExperts + numRedundantExperts
-	rem := total % epSize
-	if rem != 0 {
-		total += epSize - rem
+	if rem := total % epSize; rem != 0 {
+		pad := epSize - rem
+		if total > math.MaxInt-pad {
+			return 0, fmt.Errorf("cudamoe: %d physical experts rounded up to a multiple of epSize %d overflows int", total, epSize)
+		}
+		total += pad
 	}
 	return total, nil
 }
