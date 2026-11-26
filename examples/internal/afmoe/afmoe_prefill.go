@@ -63,12 +63,12 @@ func afmoePrefillIntSlicesForExperts(s cuda.Slice[int32], routes, experts int) (
 }
 
 // afmoePrefillIntSlices splits s, of afmoePrefillInts for tile positions,
-// for a step of tokens positions with routes routes.
-func afmoePrefillIntSlices(s cuda.Slice[int32], tile, tokens, routes int) (token, ids, pairs, offsets, prompt cuda.Slice[int32]) {
-	n := s.Len()
-	experts := max(n-tile-(1+2*routes)-1, 128)
+// for a step of tokens positions with routes routes. The routing bucket
+// shape comes from the model rather than from unused tile capacity.
+func afmoePrefillIntSlices(s cuda.Slice[int32], tile, tokens, routes, experts int) (token, ids, pairs, offsets, prompt cuda.Slice[int32]) {
 	token, ids, pairs, offsets = afmoePrefillIntSlicesForExperts(s, routes, experts)
-	return token, ids, pairs, offsets, s.Slice(n-tile, n-tile+tokens)
+	promptStart := s.Len() - tile
+	return token, ids, pairs, offsets, s.Slice(promptStart, promptStart+tokens)
 }
 
 // prefill runs the prompt at positions 0..len(prompt)-1 and returns the
@@ -111,7 +111,7 @@ func (d *afmoeDecoder) prefillTile(tokens []int32, start int, sample bool) (int3
 		buf := func(name string, width int) cuda.Slice[float32] { return d.f32["tokens_"+name].Slice(0, m*width) }
 		x, normed, post := buf("x", h), buf("norm", h), buf("post", h)
 		query, gate, attention, mlp := buf("q", q), buf("gate", q), buf("attention", q), buf("mlp", h)
-		token, ids, pairs, offsets, prompt := afmoePrefillIntSlices(d.tokenInts, d.tile, m, m*k)
+		token, ids, pairs, offsets, prompt := afmoePrefillIntSlices(d.tokenInts, d.tile, m, m*k, c.NumExperts)
 		// Without exactPrefill, prefill fuses launches into the
 		// bit-identical kernels of the decode step: one embedding launch,
 		// the query and key norms with RoPE, and each norm, residual and

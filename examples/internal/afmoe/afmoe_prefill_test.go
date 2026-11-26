@@ -580,3 +580,25 @@ func TestAFMoEPrefillSequenceKVIsolationAndRollback(t *testing.T) {
 		t.Fatal("snapshotAFMoEHostKV aliased caller slice")
 	}
 }
+
+func TestPartialPrefillTileOffsets(t *testing.T) {
+	const tile, topK = 32, 8
+	for _, experts := range []int{128, 256} {
+		cfg := &afmoeConfig{NumExperts: experts, NumExpertsPerTok: topK}
+		scratch, ok := fakeDeviceSliceLen[int32](0x1000, afmoePrefillInts(cfg, tile))
+		if !ok {
+			t.Fatal("could not make synthetic scratch")
+		}
+		for _, tokens := range []int{1, 15, tile} {
+			routes := tokens * topK
+			token, ids, pairs, offsets, prompt := afmoePrefillIntSlices(scratch, tile, tokens, routes, experts)
+			if token.Len() != 1 || ids.Len() != routes || pairs.Len() != routes || offsets.Len() != experts+1 || prompt.Len() != tokens {
+				t.Fatalf("experts=%d tokens=%d: lengths %d/%d/%d/%d/%d", experts, tokens,
+					token.Len(), ids.Len(), pairs.Len(), offsets.Len(), prompt.Len())
+			}
+			if uintptr(offsets.Ptr())+offsets.SizeBytes() > uintptr(prompt.Ptr()) {
+				t.Fatalf("experts=%d tokens=%d: offsets overlap prompt", experts, tokens)
+			}
+		}
+	}
+}

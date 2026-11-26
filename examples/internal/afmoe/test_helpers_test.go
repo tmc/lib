@@ -23,11 +23,13 @@ func fakeDeviceSliceLen[T any](p driver.DevicePtr, n int) (cuda.Slice[T], bool) 
 	if !ok {
 		return s, false
 	}
-	f := reflect.ValueOf(&s).Elem().FieldByName("len")
-	if !f.IsValid() || f.Kind() != reflect.Int {
-		return s, false
+	for _, field := range []string{"len", "cap"} {
+		f := reflect.ValueOf(&s).Elem().FieldByName(field)
+		if !f.IsValid() || f.Kind() != reflect.Int {
+			return s, false
+		}
+		reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetInt(int64(n))
 	}
-	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetInt(int64(n))
 	return s, s.Ptr() == p && s.Len() == n
 }
 
