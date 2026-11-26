@@ -13,10 +13,10 @@ import (
 type Status uint8
 
 const (
-	// Unknown means the checker has not established a barrier schedule.
+	// Unknown means the check has not established its stated property.
 	Unknown Status = iota
-	// Checked means a finite, thread-independent full-CTA barrier schedule
-	// was established, assuming legal PTX and ordinary instruction progress.
+	// Checked means the check established its stated property under
+	// that check's documented assumptions.
 	Checked
 )
 

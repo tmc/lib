@@ -20,8 +20,27 @@ phase, arrival, and wait analysis. Async copy and proxy fences need
 alias and completion analysis. Scoped atomics and fences need the scope,
 address, reader/writer, and publication ordering proved together. The
 presence of an acquire or release mnemonic alone is insufficient.
-Those cases are diagnostics only. See the
-[NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-bar-barrier).
+The general `Check` entry point reports those cases as diagnostics.
+
+## Finite protocol checks
+
+`CheckProtocol` recognizes three finite idioms. Each participant's
+instruction path is straight-line, with an explicit `.reqntid 1,1,1`.
+The source must be legal for its target with ordinary instruction
+progress. The named objects must be exclusive to the selected
+participants. Addresses are direct symbols with no offset.
+
+| Idiom | Checked property |
+| --- | --- |
+| `CTAMBarrier` | A single, initially uninitialized local shared object is initialized to one arrival. The same thread makes that arrival and tests its returned primary-phase token against the same object. It has no async transactions or subsequent phase. The matcher does not require later code to act on wait success. |
+| `SharedAsyncCopy` | A 16-byte shared store precedes a generic-to-async proxy fence for shared CTA memory. The bulk copy uses the named shared source and a separate named global destination. A group commit and full wait follow the copy. The check covers completion for the issuing thread. |
+| `GridPublication` | A publisher stores a scalar payload, then publishes a one-shot flag at GPU scope with a release store or an exchange that includes release semantics. A subscriber acquires the same flag at GPU scope and reads the payload only when its test observes publication. The flag starts at zero. Each entry runs once with one CTA on the same GPU. The payload check is conditional on observation and gives no scheduling or progress guarantee. |
+
+`CheckProtocol` accepts only those shapes. It reports UNKNOWN on
+unresolved state, participant, identity, phase, extent, or scope.
+These Go checks are **TESTED** with source mutations. They are outside
+the Lean model below. The ordering rules come from the
+[NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html).
 
 ## Model and checking
 
