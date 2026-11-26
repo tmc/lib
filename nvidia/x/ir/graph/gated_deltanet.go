@@ -24,9 +24,12 @@ func (l Layer) DecoderKind() LayerKind {
 
 // GatedDeltaNet describes a causal depthwise convolution followed by the
 // recurrent gated delta rule. Its inputs are the normalized residual stream.
-// QKV packs Q, K and V consecutively. Each key head is repeated over a
-// contiguous group of value heads. Q and K use L2 normalization, and Q
-// is scaled by the inverse square root of KeyHeadDim.
+// QKV packs Q, K and V consecutively. Each channel uses its own
+// convolution filter over the current token and preceding history, with
+// missing earlier tokens treated as zero. The convolution is followed by
+// SiLU before Q and K are L2-normalized and Q is scaled by the inverse
+// square root of KeyHeadDim. Each key head is repeated over a contiguous
+// group of value heads.
 //
 // The beta gate is sigmoid(B(x)). With a := A(x), the state decay is
 // exp(-exp(ALog)*softplus(a+DTBias)). OutputNorm normalizes each recurrent
