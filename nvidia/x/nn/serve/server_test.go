@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	nnserve "github.com/tmc/lib/nvidia/x/nn/serve"
@@ -76,6 +79,73 @@ func TestServerStreamingSSE(t *testing.T) {
 	body := w.Body.String()
 	if !strings.Contains(body, "data: ") || !strings.Contains(body, "[DONE]") {
 		t.Errorf("expected SSE streaming chunks in body:\n%s", body)
+	}
+}
+
+func TestServerConcurrentCompletionIDs(t *testing.T) {
+	handlers := [2]http.Handler{
+		nnserve.New(&mockEngine{}, "test").Handler(),
+		nnserve.New(&mockEngine{}, "test").Handler(),
+	}
+	const requests = 128
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	ids := make([]string, requests)
+	for i := range requests {
+		wg.Go(func() {
+			<-start
+			stream := i%2 == 0
+			payload := fmt.Sprintf(`{"messages":[{"role":"user","content":"Hi"}],"stream":%t}`, stream)
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+			w := httptest.NewRecorder()
+			handlers[(i/2)%len(handlers)].ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Errorf("request %d: HTTP %d: %s", i, w.Code, w.Body)
+				return
+			}
+			if !stream {
+				var resp nnserve.ChatCompletionResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+					t.Errorf("request %d: %v", i, err)
+					return
+				}
+				ids[i] = resp.ID
+				return
+			}
+			var chunks int
+			for line := range strings.SplitSeq(w.Body.String(), "\n") {
+				data, ok := strings.CutPrefix(line, "data: ")
+				if !ok || data == "[DONE]" {
+					continue
+				}
+				var chunk nnserve.ChatCompletionChunk
+				if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+					t.Errorf("request %d: %v", i, err)
+					return
+				}
+				if chunks > 0 && chunk.ID != ids[i] {
+					t.Errorf("request %d: stream ID changed from %q to %q", i, ids[i], chunk.ID)
+				}
+				ids[i] = chunk.ID
+				chunks++
+			}
+			if chunks != 4 {
+				t.Errorf("request %d: got %d chunks, want 4", i, chunks)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	seen := make(map[uint64]bool, requests)
+	for i, id := range ids {
+		suffix, hasPrefix := strings.CutPrefix(id, "chatcmpl-")
+		_, sequence, hasSequence := strings.Cut(suffix, "-")
+		n, err := strconv.ParseUint(sequence, 10, 64)
+		if !hasPrefix || !hasSequence || err != nil || n == 0 || seen[n] {
+			t.Errorf("request %d: invalid or duplicate completion ID %q", i, id)
+		}
+		seen[n] = true
 	}
 }
 

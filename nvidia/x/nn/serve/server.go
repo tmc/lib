@@ -146,6 +146,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var completionSeq atomic.Uint64
+
+func nextCompletionID() string {
+	return fmt.Sprintf("chatcmpl-%d-%d", time.Now().UnixNano(), completionSeq.Add(1))
+}
+
 func (s *Server) handleStreaming(w http.ResponseWriter, r *http.Request, req ChatCompletionRequest) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -159,7 +165,7 @@ func (s *Server) handleStreaming(w http.ResponseWriter, r *http.Request, req Cha
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	reqID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
+	reqID := nextCompletionID()
 	tokenChan := make(chan string, 32)
 	errChan := make(chan error, 1)
 
@@ -261,7 +267,7 @@ func (s *Server) handleNonStreaming(w http.ResponseWriter, r *http.Request, req 
 	atomic.AddUint64(&s.chunksTotal, uint64(chunkCount))
 
 	resp := ChatCompletionResponse{
-		ID:      fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
+		ID:      nextCompletionID(),
 		Object:  "chat.completion",
 		Created: time.Now().Unix(),
 		Model:   s.modelName,
