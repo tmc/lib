@@ -17,20 +17,31 @@ const blockFP8Entry = "block_fp8_prefill"
 // Program is an offline-assembled projection and its compiler-required launch
 // geometry. A Program may be loaded independently on multiple devices.
 type Program struct {
-	cubin  []byte
-	config cuda.Config
-	facts  elf.Kernel
-	shape  BlockFP8
+	cubin   []byte
+	config  cuda.Config
+	facts   elf.Kernel
+	shape   BlockFP8
+	dynamic bool
 }
 
 // Compile assembles the projection for compute capability 12.1. The options
 // configure tileiras, for example [tileir.WithPath]. Compile never opens a GPU.
 func (p BlockFP8) Compile(ctx context.Context, opts ...tileir.Option) (*Program, error) {
+	return p.compile(ctx, false, opts...)
+}
+
+// CompileDynamic assembles DynamicModule. The resulting kernel can launch any
+// admitted token count from 64 up to Tokens with the same cubin.
+func (p BlockFP8) CompileDynamic(ctx context.Context, opts ...tileir.Option) (*Program, error) {
+	return p.compile(ctx, true, opts...)
+}
+
+func (p BlockFP8) compile(ctx context.Context, dynamic bool, opts ...tileir.Option) (*Program, error) {
 	grid, err := p.Grid()
 	if err != nil {
 		return nil, err
 	}
-	mod, err := p.Module()
+	mod, err := p.module(dynamic)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +78,7 @@ func (p BlockFP8) Compile(ctx context.Context, opts ...tileir.Option) (*Program,
 		if err != nil {
 			return nil, err
 		}
-		return &Program{cubin: result.CUBIN, config: cfg, facts: k, shape: p}, nil
+		return &Program{cubin: result.CUBIN, config: cfg, facts: k, shape: p, dynamic: dynamic}, nil
 	}
 	return nil, fmt.Errorf("prefill: cubin has no kernel %s", blockFP8Entry)
 }
@@ -124,10 +135,25 @@ type Buffers struct {
 // the stream has finished all uses, including replays if this launch was
 // captured in a graph.
 func (k *Kernel) Launch(stream *cuda.Stream, b Buffers) error {
+	if k == nil || k.program == nil {
+		return errors.New("prefill: launch requires a loaded kernel")
+	}
+	return k.LaunchTokens(stream, k.program.shape.Tokens, b)
+}
+
+// LaunchTokens sets the actual token count for a dynamic kernel. Static
+// kernels accept only their compiled token count. The buffer lifetime
+// requirement is the same as for Launch.
+func (k *Kernel) LaunchTokens(stream *cuda.Stream, tokens int, b Buffers) error {
 	if k == nil || k.entry == nil || stream == nil || stream.Device() != k.dev {
 		return errors.New("prefill: launch requires a loaded kernel and a stream on its device")
 	}
-	bounds := k.program.shape.elements()
+	p := k.program.shape
+	if tokens < tokenTile || tokens > p.Tokens || !k.program.dynamic && tokens != p.Tokens {
+		return fmt.Errorf("prefill: token count %d outside compiled projection", tokens)
+	}
+	p.Tokens = tokens
+	bounds := p.elements()
 	var ranges [5]deviceRange
 	var err error
 	if ranges[0], err = bufferRange("activations", b.Activations, k.dev, bounds[0], 1); err != nil {
@@ -152,7 +178,13 @@ func (k *Kernel) Launch(stream *cuda.Stream, b Buffers) error {
 			}
 		}
 	}
-	return k.entry.Config(k.program.config).On(stream).Launch(b.Activations, b.Weights, b.ActivationScales, b.WeightScales, b.Output)
+	cfg := k.program.config
+	args := []any{b.Activations, b.Weights, b.ActivationScales, b.WeightScales, b.Output}
+	if k.program.dynamic {
+		cfg.Grid.X = uint32(1 + (tokens-1)/tokenTile)
+		args = append(args, int32(tokens))
+	}
+	return k.entry.Config(cfg).On(stream).Launch(args...)
 }
 
 func (p BlockFP8) elements() [5]uint64 {

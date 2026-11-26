@@ -56,6 +56,17 @@ func (p BlockFP8) Grid() ([3]int, error) {
 // products, multiplies the scales, and performs one float32 FMA into the
 // output accumulator. Hardware mmaf_scaled has different scale encodings.
 func (p BlockFP8) Module() (*tileir.Module, error) {
+	return p.module(false)
+}
+
+// DynamicModule lowers a projection with the same buffer layouts as Module
+// and a final int32 token count argument. Tokens is its admitted upper bound.
+// Activation scale rows are packed using the actual token count as the stride.
+func (p BlockFP8) DynamicModule() (*tileir.Module, error) {
+	return p.module(true)
+}
+
+func (p BlockFP8) module(dynamic bool) (*tileir.Module, error) {
 	if _, err := p.Grid(); err != nil {
 		return nil, err
 	}
@@ -67,17 +78,23 @@ func (p BlockFP8) Module() (*tileir.Module, error) {
 	acc := tileir.NewTile([]int64{weightTile, tokenTile}, f32)
 	var b tilebuild.Builder
 
-	view := func(ptr string, elem tileir.Type, rows, cols, tr, tc int64) (string, *tileir.PartitionViewType) {
-		tv := &tileir.TensorViewType{Shape: []int64{rows, cols}, Strides: []int64{cols, 1}, ElementType: elem}
+	view := func(ptr string, elem tileir.Type, rows, cols, stride, tr, tc int64, dyn ...string) (string, *tileir.PartitionViewType) {
+		tv := &tileir.TensorViewType{Shape: []int64{rows, cols}, Strides: []int64{stride, 1}, ElementType: elem}
 		pv := &tileir.PartitionViewType{View: tv, TileShape: []int64{tr, tc}, Padding: tileir.PadZero}
-		return b.MakePartitionView(b.MakeTensorView(ptr, tv, nil), pv), pv
+		return b.MakePartitionView(b.MakeTensorView(ptr, tv, dyn), pv), pv
 	}
 
-	x, xv := view("%x", f8, m, k, tokenTile, dotTile)
-	w, wv := view("%w", f8, n, k, weightTile, dotTile)
-	xs, xsv := view("%xs", f32, groups, m, 1, tokenTile)
-	ws, wsv := view("%ws", f32, weightGroups, groups, 1, 1)
-	y, yv := view("%y", f32, m, n, tokenTile, weightTile)
+	var tokenDim, tokenStride []string
+	if dynamic {
+		m = tileir.DynamicDim
+		tokenDim = []string{"%tokens"}
+		tokenStride = []string{"%tokens", "%tokens"}
+	}
+	x, xv := view("%x", f8, m, k, k, tokenTile, dotTile, tokenDim...)
+	w, wv := view("%w", f8, n, k, k, weightTile, dotTile)
+	xs, xsv := view("%xs", f32, groups, m, m, 1, tokenTile, tokenStride...)
+	ws, wsv := view("%ws", f32, weightGroups, groups, groups, 1, 1)
+	y, yv := view("%y", f32, m, n, n, tokenTile, weightTile, tokenDim...)
 
 	t, o, _ := b.BlockID()
 	zero := b.ConstI32("zero", 0, nil)
@@ -115,14 +132,17 @@ func (p BlockFP8) Module() (*tileir.Module, error) {
 
 	ptr8 := tileir.NewTile(nil, tileir.NewPointer(f8))
 	ptr32 := tileir.NewTile(nil, tileir.NewPointer(f32))
+	params := []*tileir.Param{
+		tilebuild.Param("%x", ptr8), tilebuild.Param("%w", ptr8),
+		tilebuild.Param("%xs", ptr32), tilebuild.Param("%ws", ptr32), tilebuild.Param("%y", ptr32),
+	}
+	if dynamic {
+		params = append(params, tilebuild.Param("%tokens", i32))
+	}
 	mod := &tileir.Module{Name: blockFP8Entry, Functions: []*tileir.Function{{
-		Name: blockFP8Entry, Entry: true,
-		Params: []*tileir.Param{
-			tilebuild.Param("%x", ptr8), tilebuild.Param("%w", ptr8),
-			tilebuild.Param("%xs", ptr32), tilebuild.Param("%ws", ptr32), tilebuild.Param("%y", ptr32),
-		},
-		Operations: b.Ops(),
+		Name: blockFP8Entry, Entry: true, Params: params, Operations: b.Ops(),
 	}}}
+
 	hazards, shapes := mod.Verify()
 	// The last store has no in-kernel consumers. CUDA entry returns do
 	// not take a token, and the caller orders consumers after kernel
