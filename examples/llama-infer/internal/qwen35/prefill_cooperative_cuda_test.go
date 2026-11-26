@@ -75,3 +75,26 @@ func TestCooperativeDownPrefill(t *testing.T) {
 		t.Fatal("down projection admitted on the wrong route")
 	}
 }
+
+func TestCooperativeQKVPrefill(t *testing.T) {
+	opts := EngineOptions{PrefillFP8CooperativeQKVCubin: "qkv.cubin"}
+	enabled := selectTilePrefill(opts, true, false, 121)
+	if !enabled.PrefillFP8MMA || enabled.PrefillTileFP8Wide || enabled.PrefillFP8CooperativeQKVCubin != opts.PrefillFP8CooperativeQKVCubin {
+		t.Fatalf("unexpected cooperative QKV options: %+v", enabled)
+	}
+	for _, disabled := range []EngineOptions{
+		selectTilePrefill(opts, true, false, 120),
+		selectTilePrefill(opts, false, false, 121),
+		selectTilePrefill(opts, true, true, 121),
+		selectTilePrefill(EngineOptions{PrefillFP8CooperativeQKVCubin: "qkv.cubin", ExactReplay: true}, true, false, 121),
+		selectTilePrefill(EngineOptions{PrefillFP8CooperativeQKVCubin: "qkv.cubin", BatchInvariant: true}, true, false, 121),
+	} {
+		if disabled.PrefillFP8MMA || disabled.PrefillFP8CooperativeQKVCubin != "" {
+			t.Fatalf("unexpected cooperative QKV options: %+v", disabled)
+		}
+	}
+	qkv := GPUWeight{Rows: 10240, Cols: 5120, ScaleCols: 40, Format: QuantFP8Block}
+	if !cooperativeWeight(&qkv, cooperativeQKVShape) || cooperativeWeight(&qkv, cooperativeGateShape) || cooperativeWeight(&qkv, cooperativeDownShape) {
+		t.Fatal("QKV projection admitted on the wrong route")
+	}
+}

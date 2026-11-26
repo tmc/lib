@@ -14,10 +14,12 @@ import (
 
 const (
 	cooperativePrefillDigest = "98e851054f912bec5b2fe4b0e79d8a2f3ef09878bf1a248cfb8d9291bfe8ebc1"
+	cooperativeQKVDigest     = "a6cc0497ba7c05388e8f112d70ff9b4160e4f1b684e1e19182cb9d7e552f9381"
 	cooperativeDownDigest    = "2c8880223c3ed630eda0b5212d5a5c5b4d6562bfe3aea6420d998dabfce96c89"
 )
 
 var (
+	cooperativeQKVShape  = tileProjection{10240, 5120}
 	cooperativeGateShape = tileProjection{17408, 5120}
 	cooperativeDownShape = tileProjection{5120, 17408}
 )
@@ -95,8 +97,11 @@ func (e *Engine) prepareCooperativePrefill(p *cooperativePrefill, path, digest s
 		for i := range e.weights.Layers {
 			l := &e.weights.Layers[i]
 			layers := []*GPUWeight{&l.GateProj, &l.UpProj}
-			if shape == cooperativeDownShape {
+			switch shape {
+			case cooperativeDownShape:
 				layers = []*GPUWeight{&l.DownProj}
+			case cooperativeQKVShape:
+				layers = []*GPUWeight{&l.InProjQKV}
 			}
 			for _, w := range layers {
 				if !cooperativeWeight(w, shape) {

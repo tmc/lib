@@ -65,6 +65,7 @@ func main() {
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
+	cooperativeQKVCubin := flag.String("prefill-fp8-cooperative-deltanet-qkv-cubin", "", "Path to the qualified GB10 cooperative DeltaNet QKV cubin")
 	cooperativeDownCubin := flag.String("prefill-fp8-cooperative-down-cubin", "", "Path to the qualified GB10 cooperative down-projection cubin")
 	cooperativePrefillCubin := flag.String("prefill-fp8-cooperative-cubin", "", "Path to the qualified GB10 cooperative block-FP8 prefill cubin")
 	prefillTileFP8Wide := flag.Bool("prefill-fp8-tile-wide", false, "Use staged TMA prefill with wider tiles for the validated 17408-column projection on GB10")
@@ -101,6 +102,7 @@ func main() {
 		PrefillTileFP8Wide:             *prefillTileFP8Wide,
 		PrefillFP8CooperativeCubin:     *cooperativePrefillCubin,
 		PrefillFP8CooperativeDownCubin: *cooperativeDownCubin,
+		PrefillFP8CooperativeQKVCubin:  *cooperativeQKVCubin,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)
