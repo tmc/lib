@@ -41,6 +41,8 @@ func TestM7DualFP8Projection(t *testing.T) {
 	pair, err := mod.Function("qwen35_m7_dual_fp8_probe")
 	invariantCheck(t, err)
 
+	t.Run("delta-state-banks", func(t *testing.T) { testM7DeltaBanks(t, e, pair) })
+
 	for _, shape := range []struct{ rows, cols int }{{1, 128}, {145, 256}, {143, 384}, {17408, 5120}} {
 		t.Run(fmt.Sprintf("%dx%d", shape.rows, shape.cols), func(t *testing.T) {
 			const batch = 7
