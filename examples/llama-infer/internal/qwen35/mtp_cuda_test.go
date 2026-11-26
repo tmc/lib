@@ -25,8 +25,8 @@ func TestCUDAOptionsMTP(t *testing.T) {
 		t.Fatal("accepted routed block-FP8 draft")
 	}
 	moe.Quant = QuantConfig{Method: "modelopt", Algo: "NVFP4"}
-	if err := validateCUDAOptionsMTP(&moe, opts); err != nil {
-		t.Fatalf("routed NVFP4 draft: %v", err)
+	if err := validateCUDAOptionsMTP(&moe, opts); err == nil {
+		t.Fatal("accepted routed NVFP4 draft")
 	}
 	for _, bad := range []EngineOptions{
 		{MaxBatch: 2, MaxSeqLen: 32},

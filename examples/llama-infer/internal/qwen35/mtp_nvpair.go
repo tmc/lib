@@ -30,7 +30,7 @@ func validateMTPPairMode(c *Config, mtp bool) error {
 		return fmt.Errorf("qwen35: MTP pair requires MTP")
 	}
 	if c.IsMoE() {
-		return fmt.Errorf("qwen35: MTP pair does not support routed checkpoints; use sequential MTP")
+		return fmt.Errorf("qwen35: MTP pair requires a dense checkpoint")
 	}
 	blockFP8 := c.Quant.Method == "fp8" && c.Quant.WeightBlockSize == [2]int{128, 128}
 	modelOpt := c.Quant.Method == "modelopt" &&
