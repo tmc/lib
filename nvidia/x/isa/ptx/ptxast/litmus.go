@@ -29,6 +29,8 @@ type LitmusCase struct {
 	Oracle           string
 	PTXDigest        string
 	ProtocolValid    bool
+	pollWriter       bool
+	sentinel         uint32
 }
 
 // GenerateLitmus selects a protocol template from a separate tape stream.
@@ -57,10 +59,12 @@ func ReplayLitmus(seed uint64) (LitmusCase, error) {
 		c.ObservationSlots = []string{"observed_flag", "exhausted"}
 		c.Oracle = "(1,0) or (0,1)"
 		scope := []string{"cta", "gpu", "sys"}[tape.IntN(3)]
+		c.pollWriter = true
 		store, load, writer := "relaxed", "relaxed", "st.ORDER.SCOPE.global.u32 [%flag], 1;"
 		switch tape.IntN(3) {
 		case 1:
 			writer = ""
+			c.pollWriter = false
 			c.Oracle = "(0,1)"
 		case 2:
 			store, load = "release", "acquire"
@@ -107,6 +111,7 @@ func ReplayLitmus(seed uint64) (LitmusCase, error) {
 		c.InitialState = map[string][]uint32{"out": make([]uint32, 128)}
 		c.ObservationSlots = []string{"out[thread] after commit and load wait", "out[64+thread] after store and load waits"}
 		sentinel := uint32(1 + tape.IntN(65535))
+		c.sentinel = sentinel
 		c.Oracle = fmt.Sprintf("first 64 words are %d; next 64 words are %d", sentinel, sentinel+1)
 		body = strings.ReplaceAll(litmusTCGen05, "SENTINEL", strconv.FormatUint(uint64(sentinel), 10))
 	}
