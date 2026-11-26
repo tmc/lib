@@ -160,6 +160,12 @@ type kindCounts struct {
 
 // harnessResult is the single JSON line cupti_agent_control.c prints.
 type harnessResult struct {
+	Calls      []uint `json:"calls"`
+	RingBefore int    `json:"ring_before"`
+	RingAfter  int    `json:"ring_after"`
+	Cycles     int    `json:"cycles"`
+
+
 	Scenario      string `json:"scenario"`
 	Threads       int    `json:"threads"`
 	Buffers       int    `json:"buffers"`

@@ -192,7 +192,9 @@ func TestArgsQueueNeverWaits(t *testing.T) {
 	// diag records) from turning the flood's intentional ring backpressure into
 	// capacity drops; checkRetention in control_test.go covers the 100 ms default.
 	bin := controlBinary(t, "-DADMIT_WAIT_NANOS=10000000000L")
-	result, status, captures := runBuilt(t, bin, diagEnv, "args-flood", "6", "3000", "1500")
+	// Keep this backpressure fixture independent of the production ring size.
+	env := append([]string{"CUDAPROF_PENDING_RECORDS=2048"}, diagEnv...)
+	result, status, captures := runBuilt(t, bin, env, "args-flood", "6", "3000", "1500")
 	if status.ExitStatus() != 0 {
 		t.Fatalf("harness exited %v", status)
 	}

@@ -44,7 +44,7 @@ func TestNativeKnobsMatchAgent(t *testing.T) {
 			t.Errorf("%s is listed twice", k.Name)
 		}
 		table[k.Name] = true
-		if k.Kind != "launcher" && k.Kind != "budget" && k.Kind != "switch" {
+		if k.Kind != "launcher" && k.Kind != "budget" && k.Kind != "switch" && k.Kind != "ablation" {
 			t.Errorf("%s has kind %q", k.Name, k.Kind)
 		}
 		if k.Kind == "budget" && k.Default == "" {
@@ -78,6 +78,19 @@ func TestNativeKnobsMatchAgent(t *testing.T) {
 
 // inheritedBudgets is a caller's environment that sets every budget to a
 // value no launcher default has.
+func TestNativeKnobsAblationReceipt(t *testing.T) {
+	const knob = "CUDAPROF_ABLATE_GRAPH_TRACE"
+	base := []string{knob + "=0"}
+	env := pinNativeSwitches(base, nil)
+	receipt := nativeKnobReceipt(base, env, nil)
+	if got := receipt[knob]; got.Value != "0" || got.Source != "inherited" {
+		t.Fatalf("ablation receipt = %+v", got)
+	}
+	if got := checkNativeKnobs(receipt, []byte(`{"graph_trace_mode":"node"}`)); len(got) != 0 {
+		t.Errorf("graph trace ablation reported as a mismatch: %v", got)
+	}
+}
+
 func inheritedBudgets() []string {
 	var env []string
 	for _, k := range nativeKnobs {

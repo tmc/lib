@@ -101,6 +101,10 @@ static unsigned next_call_sequence(void) { return atomic_fetch_add(&call_sequenc
    that passed. */
 #define TEST_MAX_ACTIVITY_KINDS 128
 static _Atomic int enabled_kinds[TEST_MAX_ACTIVITY_KINDS];
+static _Atomic unsigned activity_enable_calls[TEST_MAX_ACTIVITY_KINDS];
+unsigned cudaprof_test_activity_enable_calls(CUpti_ActivityKind kind) {
+	return atomic_load(&activity_enable_calls[kind]);
+}
 
 static int kind_enabled(CUpti_ActivityKind kind) {
 	if ((unsigned)kind >= TEST_MAX_ACTIVITY_KINDS) return 0;
@@ -132,6 +136,7 @@ unsigned cudaprof_test_nvtx_inits(int version) { return atomic_load(&nvtx_inits[
 void *cudaprof_test_nvtx_init_arg(void) { return atomic_load(&nvtx_init_arg); }
 
 CUptiResult cuptiActivityEnable(CUpti_ActivityKind kind) {
+	if ((unsigned)kind < TEST_MAX_ACTIVITY_KINDS) atomic_fetch_add(&activity_enable_calls[kind], 1);
 	/* CUDAPROF_TEST_PCSAMPLING_REFUSES_KERNEL models what lane 87 measured on
 	   an L4: enabling CONCURRENT_KERNEL on a context whose PC sampling is
 	   already enabled is refused. */
@@ -206,8 +211,15 @@ static unsigned enabled_cbid_count;
 /* Domains enabled whole by cuptiEnableDomain, indexed by domain. */
 #define TEST_MAX_DOMAINS 8
 static int enabled_domains[TEST_MAX_DOMAINS];
+static _Atomic unsigned callback_enable_calls[TEST_MAX_DOMAINS];
+static _Atomic unsigned subscribe_calls;
+unsigned cudaprof_test_callback_enable_calls(CUpti_CallbackDomain domain) {
+	return atomic_load(&callback_enable_calls[domain]);
+}
+unsigned cudaprof_test_subscribe_calls(void) { return atomic_load(&subscribe_calls); }
 
 CUptiResult cuptiSubscribe(CUpti_SubscriberHandle *subscriber, CUpti_CallbackFunc callback, void *userdata) {
+	atomic_fetch_add(&subscribe_calls, 1);
 	if (subscriber == NULL || callback == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (subscriber_live) return CUPTI_ERROR_MAX_LIMIT_REACHED;
 	subscriber_cb = callback;
@@ -254,6 +266,7 @@ static int refuses_cbid(unsigned cbid) {
 }
 
 CUptiResult cuptiEnableCallback(uint32_t enable, CUpti_SubscriberHandle subscriber, CUpti_CallbackDomain domain, CUpti_CallbackId cbid) {
+	if (enable && (unsigned)domain < TEST_MAX_DOMAINS) atomic_fetch_add(&callback_enable_calls[domain], 1);
 	if (!subscriber_live || subscriber != (CUpti_SubscriberHandle)&subscriber_live) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (enable && refuses_cbid((unsigned)cbid)) return CUPTI_ERROR_INVALID_PARAMETER;
 	for (unsigned i = 0; i < enabled_cbid_count; i++) {
@@ -271,6 +284,7 @@ CUptiResult cuptiEnableCallback(uint32_t enable, CUpti_SubscriberHandle subscrib
 }
 
 CUptiResult cuptiEnableDomain(uint32_t enable, CUpti_SubscriberHandle subscriber, CUpti_CallbackDomain domain) {
+	if (enable && (unsigned)domain < TEST_MAX_DOMAINS) atomic_fetch_add(&callback_enable_calls[domain], 1);
 	if (!subscriber_live || subscriber != (CUpti_SubscriberHandle)&subscriber_live) return CUPTI_ERROR_INVALID_PARAMETER;
 	if ((unsigned)domain >= TEST_MAX_DOMAINS) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (enable && getenv("CUDAPROF_TEST_REFUSE_DOMAINS") != NULL) return CUPTI_ERROR_INVALID_PARAMETER;

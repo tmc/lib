@@ -27,6 +27,7 @@ import (
 //     against the capability record then names the knob.
 //   - A switch turns a kind of collection on or off. Each switch has a
 //     Policy, and no launcher passes an inherited value through silently.
+//   - Ablations pass through the environment and are recorded in the capture.
 //
 // A switch with policy "pin" is exported by every launcher: the flag's value
 // when one was given and Default otherwise, so an inherited value never
@@ -68,7 +69,7 @@ import (
 // on or off; it returns the mode the agent runs in.
 type nativeKnob struct {
 	Name       string
-	Kind       string // "launcher", "budget" or "switch"
+	Kind       string // "launcher", "budget", "switch" or "ablation"
 	Policy     string // a switch's: "pin" or "refuse"
 	Default    string
 	Capability string
@@ -127,6 +128,24 @@ func agentAPIRecordMode(env envLookup) string {
 }
 
 var nativeKnobs = []nativeKnob{
+	// Ablations are passed through by launcher profiles. Only "0" overrides
+	// the native policy, and the native capability records each override.
+	{Name: "CUDAPROF_ABLATE_DRIVER_ACTIVITY", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_DRIVER_CB", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_EXTERNAL_CORRELATION", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_GRAPH_TRACE", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_KERNEL", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_MARKER", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_MEMCPY", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_MEMCPY2", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_MEMSET", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_OVERHEAD", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_RESOURCE_CB", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_RUNTIME_ACTIVITY", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_RUNTIME_CB", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_SUBSCRIBE", Kind: "ablation", Default: "1"},
+	{Name: "CUDAPROF_ABLATE_SYNCHRONIZATION", Kind: "ablation", Default: "1"},
+
 	{Name: "CUDAPROF_SESSION", Kind: "launcher"},
 	{Name: "CUDAPROF_TRANSPORT", Kind: "launcher"},
 	{Name: "CUDAPROF_STREAM", Kind: "launcher"},
@@ -177,8 +196,12 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_FINALIZE_REQUEST", Kind: "switch", Policy: "pin", Default: "0", Capability: "finalize_request", on: onUnless("CUDAPROF_FINALIZE_REQUEST", "", "0")},
 	{Name: "CUDAPROF_GEMMS", Kind: "switch", Policy: "refuse", Default: "0", Capability: "gemms", Off: "off", on: onUnless("CUDAPROF_GEMMS", "0", "off")},
 	{Name: "CUDAPROF_GRAPH_LIFECYCLE", Kind: "switch", Policy: "refuse", Default: "0", Capability: "graph_lifecycle", Off: "off", on: onIf("CUDAPROF_GRAPH_LIFECYCLE", "1")},
-	// Default is graph (replay envelope); only explicit node selects per-node kernel records.
-	{Name: "CUDAPROF_GRAPH_TRACE", Kind: "switch", Policy: "refuse", Default: "graph", Capability: "graph_trace_mode", Off: "graph", on: onIf("CUDAPROF_GRAPH_TRACE", "node")},
+	// Default is graph (replay envelope); node mode or ablation exposes per-node kernel records.
+	{Name: "CUDAPROF_GRAPH_TRACE", Kind: "switch", Policy: "refuse", Default: "graph", Capability: "graph_trace_mode", Off: "graph", on: func(env envLookup) bool {
+		requested, _ := env("CUDAPROF_GRAPH_TRACE")
+		ablation, _ := env("CUDAPROF_ABLATE_GRAPH_TRACE")
+		return requested == "node" || ablation == "0"
+	}},
 	{Name: "CUDAPROF_HOST_SAMPLE", Kind: "switch", Policy: "refuse", Default: "0", Capability: "host_sample", Off: "off", on: onIfPositive("CUDAPROF_HOST_SAMPLE")},
 	// The agent reads the root only while it samples, and the refusal is
 	// the only rule: it may not be inherited at all.

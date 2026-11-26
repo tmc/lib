@@ -50,6 +50,9 @@ void cudaprof_test_hold_drain(int held);
 int cudaprof_test_args_idle(unsigned timeout_ms);
 size_t cudaprof_test_pending(size_t *capacity);
 int cudaprof_test_pending_ring_allocated(void);
+unsigned cudaprof_test_activity_enable_calls(CUpti_ActivityKind kind);
+unsigned cudaprof_test_callback_enable_calls(CUpti_CallbackDomain domain);
+unsigned cudaprof_test_subscribe_calls(void);
 unsigned cudaprof_test_dormant_flush_ticks(void);
 int cudaprof_test_offer_kernel(uint32_t correlation);
 
@@ -944,6 +947,50 @@ int main(int argc, char **argv) {
 		if (cudaprof_test_flush_delivered() == 0 || cudaprof_test_overhead_lock_wait() != 0) return 5;
 		if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 6;
 		printf("{\"scenario\":\"overhead-counters\"}\n");
+		return 0;
+	}
+	if (strcmp(scenario, "ablation") == 0) {
+		static const CUpti_ActivityKind kinds[] = {
+			CUPTI_ACTIVITY_KIND_GRAPH_TRACE,
+			CUPTI_ACTIVITY_KIND_MEMCPY,
+			CUPTI_ACTIVITY_KIND_MEMCPY2,
+			CUPTI_ACTIVITY_KIND_MEMSET,
+			CUPTI_ACTIVITY_KIND_SYNCHRONIZATION,
+			CUPTI_ACTIVITY_KIND_OVERHEAD,
+			CUPTI_ACTIVITY_KIND_EXTERNAL_CORRELATION,
+			CUPTI_ACTIVITY_KIND_MARKER,
+			CUPTI_ACTIVITY_KIND_DRIVER,
+			CUPTI_ACTIVITY_KIND_RUNTIME,
+		};
+		int ring_before = cudaprof_test_pending_ring_allocated();
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCapture_v10000, CUPTI_API_EXIT, NULL, 1, 0);
+		cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_v10000, CUPTI_API_EXIT, NULL, 2, 0);
+		unsigned cycles = 0;
+		for (int i = 0; i < 2; i++) {
+			if (cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000, CUPTI_API_EXIT)) {
+				if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000, CUPTI_API_ENTER)) return 2;
+			} else if (cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) {
+				if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 3;
+			} else {
+				break;
+			}
+			cycles++;
+		}
+		/* Activity-only captures allocate on their first queued record. */
+		if (!cudaprof_test_subscribed() && cudaprof_test_offer_kernels(1, 1) != 1) return 4;
+		size_t capacity;
+		(void)cudaprof_test_pending(&capacity);
+		printf("{\"scenario\":\"ablation\",\"ring_before\":%d,\"ring_after\":%d,\"capacity\":%zu,\"cycles\":%u,\"calls\":[%u",
+			ring_before, cudaprof_test_pending_ring_allocated(), capacity, cycles,
+			cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL) +
+			cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_KERNEL));
+		for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+			printf(",%u", cudaprof_test_activity_enable_calls(kinds[i]));
+		printf(",%u,%u,%u,%u]}\n",
+			cudaprof_test_callback_enable_calls(CUPTI_CB_DOMAIN_DRIVER_API),
+			cudaprof_test_callback_enable_calls(CUPTI_CB_DOMAIN_RUNTIME_API),
+			cudaprof_test_callback_enable_calls(CUPTI_CB_DOMAIN_RESOURCE),
+			cudaprof_test_subscribe_calls());
 		return 0;
 	}
 	if (strcmp(scenario, "lazy-pending-ring") == 0) {
