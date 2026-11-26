@@ -178,3 +178,33 @@ func TestBatchLoopDrainsPendingBeforeOrdinaryFallback(t *testing.T) {
 		t.Fatalf("paired calls=%d ordinary max width=%d", calls.Load(), stepper.maxObservedBatch.Load())
 	}
 }
+
+func TestPairedCancellationDiscardsPendingAndUnblocksSlot(t *testing.T) {
+	s, slots := pairedSchedulerFixture(t)
+	as := slots[5]
+	cancelled := make(chan struct{})
+	as.job.done = cancelled
+	as.pending, as.pendingTok = true, 2
+	as.job.events = make(chan tokenEvent, 1)
+	as.job.events <- tokenEvent{delta: "earlier"}
+	finished := make(chan struct{})
+	go func() {
+		s.drainPaired(slots)
+		close(finished)
+	}()
+	close(cancelled)
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled reader left the coordinator blocked on a full channel")
+	}
+	if slots[5] != nil || as.pending {
+		t.Fatal("cancelled slot was not retired")
+	}
+	if ev := <-as.job.events; ev.delta != "earlier" {
+		t.Fatalf("got event %+v", ev)
+	}
+	if ev, ok := <-as.job.events; ok {
+		t.Fatalf("cancelled pending token leaked: %+v", ev)
+	}
+}

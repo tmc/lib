@@ -282,12 +282,34 @@ type tokenEvent struct {
 }
 
 type pendingJob struct {
+	done         <-chan struct{}
 	promptTokens []int32
 	maxTokens    int
 	ignoreEOS    bool
 	nonGreedy    bool
 	stops        []string
 	events       chan tokenEvent
+}
+
+func (j *pendingJob) cancelled() bool {
+	select {
+	case <-j.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (j *pendingJob) send(ev tokenEvent) bool {
+	if j.cancelled() {
+		return false
+	}
+	select {
+	case <-j.done:
+		return false
+	case j.events <- ev:
+		return true
+	}
 }
 
 type activeSlot struct {
@@ -342,6 +364,11 @@ func (s *batchServer) enqueue(job *pendingJob) {
 func (s *batchServer) loop() {
 	slots := make([]*activeSlot, s.maxBatch)
 	for {
+		for _, as := range slots {
+			if as != nil && as.job.cancelled() {
+				retireSlot(slots, as)
+			}
+		}
 		s.drainPaired(slots)
 		s.mu.Lock()
 		for len(s.queue) == 0 && countActive(slots) == 0 {
@@ -358,6 +385,13 @@ func (s *batchServer) loop() {
 		for i := 0; i < s.maxBatch && len(s.queue) > 0; i++ {
 			if slots[i] != nil {
 				continue
+			}
+			for len(s.queue) > 0 && s.queue[0].cancelled() {
+				close(s.queue[0].events)
+				s.queue = s.queue[1:]
+			}
+			if len(s.queue) == 0 {
+				break
 			}
 			job := s.queue[0]
 			s.queue = s.queue[1:]
@@ -379,9 +413,8 @@ func (s *batchServer) loop() {
 			firstToks, err := s.eng.PrefillBatch(newSlots, newPrompts)
 			if err != nil {
 				for _, as := range newlyAdmitted {
-					as.job.events <- tokenEvent{done: true, err: err}
-					close(as.job.events)
-					slots[as.slot] = nil
+					as.job.send(tokenEvent{done: true, err: err})
+					retireSlot(slots, as)
 				}
 			} else {
 				for i, as := range newlyAdmitted {
@@ -423,9 +456,8 @@ func (s *batchServer) loop() {
 		}
 		if err != nil {
 			for _, as := range batch {
-				as.job.events <- tokenEvent{done: true, err: err}
-				close(as.job.events)
-				slots[as.slot] = nil
+				as.job.send(tokenEvent{done: true, err: err})
+				retireSlot(slots, as)
 			}
 			continue
 		}
@@ -436,17 +468,26 @@ func (s *batchServer) loop() {
 	}
 }
 
+func retireSlot(slots []*activeSlot, as *activeSlot) {
+	as.pending, as.pendingTok = false, 0
+	close(as.job.events)
+	slots[as.slot] = nil
+}
+
 func (s *batchServer) handleGeneratedToken(slots []*activeSlot, as *activeSlot, tok int32) {
+	if as.job.cancelled() {
+		retireSlot(slots, as)
+		return
+	}
 	// Stop-token hygiene: never emit <|im_end|> / <|endoftext|> text when stopping on EOS.
 	if !as.job.ignoreEOS && s.tok.IsStopToken(tok) {
-		as.job.events <- tokenEvent{
+		as.job.send(tokenEvent{
 			done:             true,
 			finishReason:     "stop",
 			promptTokens:     len(as.job.promptTokens),
 			completionTokens: len(as.generated),
-		}
-		close(as.job.events)
-		slots[as.slot] = nil
+		})
+		retireSlot(slots, as)
 		return
 	}
 
@@ -488,20 +529,19 @@ func (s *batchServer) handleGeneratedToken(slots []*activeSlot, as *activeSlot, 
 
 	if done {
 		if delta != "" {
-			as.job.events <- tokenEvent{delta: delta}
+			as.job.send(tokenEvent{delta: delta})
 		}
-		as.job.events <- tokenEvent{
+		as.job.send(tokenEvent{
 			done:             true,
 			finishReason:     reason,
 			promptTokens:     len(as.job.promptTokens),
 			completionTokens: len(as.generated),
-		}
-		close(as.job.events)
-		slots[as.slot] = nil
+		})
+		retireSlot(slots, as)
 		return
 	}
-	if delta != "" {
-		as.job.events <- tokenEvent{delta: delta}
+	if delta != "" && !as.job.send(tokenEvent{delta: delta}) {
+		retireSlot(slots, as)
 	}
 }
 
@@ -575,6 +615,7 @@ func (s *batchServer) handleCompletions(w http.ResponseWriter, r *http.Request) 
 	}
 
 	job := &pendingJob{
+		done:         r.Context().Done(),
 		promptTokens: promptIDs,
 		maxTokens:    maxTok,
 		ignoreEOS:    req.IgnoreEOS,
