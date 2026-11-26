@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"path"
 	"strconv"
@@ -95,9 +96,10 @@ func selectSteeredRegisterBudget(plan *OptimizerPlan, m *stallmap.Map, ast *ptxa
 
 func validateSteeringHotspot(m *stallmap.Map, size uint64) (*stallmap.Line, error) {
 	type samples struct {
-		count  uint64
-		stalls uint64
-		pcs    map[uint64]bool
+		count    uint64
+		stalls   uint64
+		pcs      map[uint64]bool
+		byReason map[string]uint64
 	}
 	sites := map[steeringSite]samples{}
 	offsets := map[uint64]bool{}
@@ -128,6 +130,10 @@ func validateSteeringHotspot(m *stallmap.Map, size uint64) (*stallmap.Line, erro
 		v := sites[key]
 		if v.pcs == nil {
 			v.pcs = map[uint64]bool{}
+			v.byReason = map[string]uint64{}
+		}
+		for reason, count := range pc.Stalls {
+			v.byReason[reason] += count
 		}
 		v.pcs[pc.Offset] = true
 		v.count += pc.Samples
@@ -144,6 +150,16 @@ func validateSteeringHotspot(m *stallmap.Map, size uint64) (*stallmap.Line, erro
 		v, ok := sites[key]
 		if !ok || v.count != l.Samples {
 			return nil, fmt.Errorf("stall-map line totals disagree with PC samples")
+		}
+		if !maps.Equal(l.Stalls, v.byReason) {
+			return nil, fmt.Errorf("stall-map line reasons disagree with PC samples")
+		}
+		l.Top = ""
+		var topCount uint64
+		for reason, count := range v.byReason {
+			if reason != "selected" && count > 0 && (count > topCount || count == topCount && reason < l.Top) {
+				l.Top, topCount = reason, count
+			}
 		}
 		for _, pc := range l.PCs {
 			if !v.pcs[pc] {

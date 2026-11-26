@@ -54,6 +54,7 @@ func TestSteeredOptimizerUsesHotspot(t *testing.T) {
 		{"source tie", 50, 50, true, 0, "tied"},
 		{"no site budget", 90, 10, true, 0, "no authorized register budget"},
 		{"inconsistent PC list", 90, 10, true, 0, "unknown or duplicate PC"},
+		{"inconsistent line reasons", 90, 10, true, 0, "line reasons disagree"},
 		{"wrong PTX digest", 90, 10, false, 0, "does not bind"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,6 +74,13 @@ func TestSteeredOptimizerUsesHotspot(t *testing.T) {
 			}
 			if tt.name == "inconsistent PC list" {
 				m.Lines[0].PCs = []uint64{16}
+			}
+			for i, pc := range m.PCs {
+				m.Lines[i].Stalls = pc.Stalls
+				m.Lines[i].Top = "untrusted summary"
+			}
+			if tt.name == "inconsistent line reasons" {
+				m.Lines[0].Stalls = map[string]uint64{"barrier": tt.first}
 			}
 			stalls, err := json.Marshal(m)
 			if err != nil {
@@ -103,7 +111,7 @@ func TestSteeredOptimizerUsesHotspot(t *testing.T) {
 				t.Fatal(err)
 			}
 			if p.MaxRegisters != tt.wantBudget || p.Candidate.Verdict != PendingGPU ||
-				p.SteeringSHA256 != contract.SHA256Hex(policy) ||
+				p.SteeringSHA256 != contract.SHA256Hex(policy) || p.HotLine.Top != "long_scoreboard" ||
 				!strings.Contains(p.CandidatePTX, fmt.Sprintf(".maxnreg %d", tt.wantBudget)) {
 				t.Fatalf("unexpected steered plan: %+v", p)
 			}
