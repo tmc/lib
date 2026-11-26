@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,8 +15,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -103,57 +102,11 @@ func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
 	if err := o.optimizer.checkLease(); err != nil {
 		return err
 	}
-	o.optimizer.systemInfo, err = optimizerSystemInfo()
+	o.optimizer.systemInfo, err = singleCaptureDevice()
 	if err != nil {
 		return fmt.Errorf("optimizer campaign device identity: %w", err)
 	}
 	return executeCampaign(o, stdout, stderr)
-}
-
-// Query the sole CUDA-visible GPU by driver ordinal. Using that device's
-// UUID avoids an independent NVML index when visibility remaps a device.
-func optimizerSystemInfo() (*diag.SystemInfo, error) {
-	if err := driver.Init(0); err != nil {
-		return nil, err
-	}
-	count, err := driver.DeviceGetCount()
-	if err != nil {
-		return nil, err
-	}
-	if count != 1 {
-		return nil, fmt.Errorf("need exactly one CUDA-visible GPU, got %d", count)
-	}
-	dev, err := driver.DeviceGet(0)
-	if err != nil {
-		return nil, err
-	}
-	name, err := dev.Name()
-	if err != nil {
-		return nil, err
-	}
-	uuid, err := dev.Uuid()
-	if err != nil {
-		return nil, err
-	}
-	cuda, err := driver.DriverGetVersion()
-	if err != nil {
-		return nil, err
-	}
-	if err := nvml.Init(); err != nil {
-		return nil, err
-	}
-	defer nvml.Shutdown()
-	version, err := nvml.SystemGetDriverVersion()
-	if err != nil {
-		return nil, err
-	}
-	u := uuid.Bytes
-	return &diag.SystemInfo{
-		GPUName:           name,
-		UUID:              fmt.Sprintf("GPU-%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:16]),
-		DriverVersion:     version,
-		CUDADriverVersion: fmt.Sprintf("%d.%d", cuda/1000, cuda%1000/10),
-	}, nil
 }
 
 func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, error) {
@@ -307,9 +260,10 @@ type optimizerReportSet struct {
 }
 
 type optimizerTrialReport struct {
-	CaptureSHA256 string `json:"capture_sha256"`
-	Report        string `json:"report"`
-	ReportSHA256  string `json:"report_sha256"`
+	DiagnosticCapture string `json:"diagnostic_capture"`
+	CaptureSHA256     string `json:"capture_sha256"`
+	Report            string `json:"report"`
+	ReportSHA256      string `json:"report_sha256"`
 }
 
 func runCampaignEvidence(args []string, stdout, stderr io.Writer) error {
@@ -395,6 +349,7 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 	result := benchfmt.Run{Version: 1}
 	usedReports := make(map[string]bool)
 	usedCaptures := make(map[string]bool)
+	usedDiagnostics := make(map[string]bool)
 	var hardware optimizerHardware
 	for i, block := range campaign.Blocks {
 		if block.Number != i+1 || len(block.Runs) != 8 || len(block.Excluded) != 0 || len(block.ShapeUnevaluable) != 0 || block.DeviceWindowEffectPct == nil {
@@ -478,11 +433,38 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 				report.Limiter == nil || report.Limiter.Kernel != report.KernelName {
 				return fmt.Errorf("campaign evidence: report %s has a mismatched device, target, kernel or limiter", path)
 			}
+			module := campaign.ArtifactSHA256[arm+"_cubin"]
+			if module == "" {
+				module = campaign.ArtifactSHA256[arm+"_ptx"]
+			}
+			if trial.DiagnosticCapture == "" {
+				return errors.New("campaign evidence: missing diagnostic capture path")
+			}
+			diagnosticPath := trial.DiagnosticCapture
+			if !filepath.IsAbs(diagnosticPath) {
+				diagnosticPath = filepath.Join(filepath.Dir(reportPath), diagnosticPath)
+			}
+			diagnostic, diagnosticSHA, err := readAlignmentCapture(diagnosticPath, cudaprof.Limits{})
+			if err != nil {
+				return fmt.Errorf("campaign evidence: read diagnostic capture: %w", err)
+			}
+			if usedDiagnostics[diagnosticSHA] || diagnosticSHA == trial.CaptureSHA256 {
+				return errors.New("campaign evidence: a diagnostic capture must be distinct for each timing trial")
+			}
+			usedDiagnostics[diagnosticSHA] = true
+			recomputed, err := buildTrialLimiterReport(diagnostic, diagnosticSHA, stage.KernelName, stage.TargetArch, module)
+			if err != nil {
+				return fmt.Errorf("campaign evidence: verify diagnostic capture: %w", err)
+			}
+			if err := verifyOptimizerTrial(&report, recomputed, m, run, campaign.ArtifactSHA256[arm+"_binary"]); err != nil {
+				return fmt.Errorf("campaign evidence: block %d run %d: %w", i+1, j+1, err)
+			}
 			provenance := map[string]string{
 				"arm": id, "device_name": reports.DeviceName, "driver_version": reports.DriverVersion,
 				"cuda_version": reports.CUDAVersion, "device_uuid": hardware.uuid, "capture_sha256": trial.CaptureSHA256,
 				"limiter_report_sha256": digest, "campaign_sha256": reports.CampaignSHA256,
-				"optimizer_plan_sha256": digests[planPath], "output_sha256": run.OutputSHA256,
+				"diagnostic_capture_sha256": diagnosticSHA,
+				"optimizer_plan_sha256":     digests[planPath], "output_sha256": run.OutputSHA256,
 				"report_set_sha256": digests[reportPath],
 				"binary_sha256":     campaign.ArtifactSHA256[arm+"_binary"],
 				"ptx_sha256":        campaign.ArtifactSHA256[arm+"_ptx"],
@@ -504,4 +486,38 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(result)
+}
+
+func verifyOptimizerTrial(report, recomputed *KernelProfileReport, timing campaignMeasurement, run campaignRun, binary string) error {
+	got, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	want, err := json.Marshal(recomputed)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return errors.New("limiter report differs from the report rebuilt from the diagnostic capture")
+	}
+	e := recomputed.TrialEvidence
+	if e == nil || e.BinarySHA256 != binary || !slices.Equal(e.Command, run.Command) ||
+		e.OutputDigest != run.OutputSHA256 || e.DeviceUUID != timing.hardware.uuid ||
+		e.DriverVersion != timing.hardware.driver || e.CUDAVersion != timing.hardware.cuda {
+		return errors.New("diagnostic capture differs from timing command, binary, output or hardware")
+	}
+	matched := false
+	for _, activity := range timing.Records.Activities {
+		if activity.Name != report.KernelName || (activity.Subtype != "" && activity.Subtype != "kernel") {
+			continue
+		}
+		if activity.Grid != e.Grid || activity.Block != e.Block {
+			return errors.New("diagnostic launch geometry differs from timing launches")
+		}
+		matched = true
+	}
+	if !matched {
+		return errors.New("diagnostic kernel absent from timing launches")
+	}
+	return nil
 }

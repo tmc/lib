@@ -179,10 +179,23 @@ after each launch.
 cudaprof optimizer-campaign -native -plan plan.json
 ```
 
-Export is host-only. Supply one external `cudaprof kernel -json` report
-attachment for each profiled trial in original A/B/B/A order. Use each
-trial's capture digest from `campaign.json` and SHA-256 of the exact report
-file. Relative report paths resolve beside the attachment manifest.
+Export is host-only. For each profiled timing trial retain a distinct,
+isolated diagnostic capture of the same command, device, launch geometry,
+and loaded image with single-pass counters. The diagnostic workload must
+write a fresh SHA-256 of its deterministic output through the capture's
+`--output-digest-file`, matching the timing workload's stdout oracle.
+Use `--stamp-device` to retain device identity. The diagnostic capture
+requires a bound isolation receipt with known completion and device UUID.
+Produce the matched report with `cudaprof kernel trial`:
+
+```sh
+cudaprof kernel trial -kernel KERNEL -arch TARGET -module-sha256 MODULE_SHA \
+    diagnostic.pprof > limiter.json
+```
+
+List captures and reports in original A/B/B/A order. Use the timing
+capture digest from `campaign.json` and SHA-256 of the exact report file.
+Relative paths resolve beside the attachment manifest.
 The manifest has this shape, with one entry per profiled trial.
 
 ```json
@@ -193,7 +206,8 @@ The manifest has this shape, with one entry per profiled trial.
   "cuda_version": "<CUDA runtime version, or CUDA driver API version>",
   "trials": [
     {
-      "capture_sha256": "<SHA-256 of the matching profiled capture>",
+      "capture_sha256": "<SHA-256 of the matching timing capture>",
+      "diagnostic_capture": "<path to the corresponding counter capture>",
       "report": "<path to the matching kernel report>",
       "report_sha256": "<SHA-256 of the exact report bytes>"
     }
@@ -208,8 +222,8 @@ cudaprof campaign-evidence -plan plan.json -campaign runs/campaign.json \
 
 Keep the plan's paths and executables accessible at export, including the
 output oracle and artifact stamps. The exporter reopens each capture to
-recover its timing and verify the measured image. The external collector
-supplies the association between each report and its capture. The exporter
-binds the supplied association and exact bytes. Pass `bench.json` and the
-original limiter report files to the optimizer evaluator, with reports in
-per-arm trial order.
+recover its timing and verify the measured image. It rebuilds each
+limiter report from its retained diagnostic capture and compares the
+command, executable, output digest, device and launch geometry against
+the timing run. Pass `bench.json` and the original limiter report files
+to the optimizer evaluator, with reports in per-arm trial order.

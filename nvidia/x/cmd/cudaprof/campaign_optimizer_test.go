@@ -29,19 +29,10 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		}
 		return path
 	}
-	basePTX := []byte("reference")
-	targetPTX := []byte("candidate")
+	basePTX := []byte(".version 9.4\n.target sm_103a\n.address_size 64\n.visible .entry k() { ret; }")
 	base := write("base.ptx", basePTX)
-	target := write("target.ptx", targetPTX)
-	var plan optimizerCampaignPlan
-	plan.BaselinePTX = campaignDigest(basePTX)
-	plan.CandidatePTX = string(targetPTX)
-	plan.Candidate.Verdict = "pending_gpu"
-	plan.Candidate.Stage1.Pass = true
-	plan.Candidate.Stage1.PTX = campaignDigest(targetPTX)
-	plan.Candidate.Stage1.KernelName = "gemv"
-	plan.Candidate.Stage1.TargetArch = "sm_103a"
-	plan.CampaignArgs = []string{
+	target := filepath.Join(root, "target.ptx")
+	args := []string{
 		"-o", o.dir, "-manifest", o.manifest,
 		"-base", "true " + base, "-target", "true " + target,
 		"-expected-output", o.expected,
@@ -59,23 +50,50 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		}
 		return data
 	}
-	for i, arg := range plan.CampaignArgs {
+	seed, err := BuildKernelReport(KernelReportInput{
+		KernelName: "k", DeviceName: "fixture GPU", Arch: "sm_103a",
+		Counters: map[string]float64{
+			"gpu__time_duration.sum":                              120,
+			"dram__throughput.avg.pct_of_peak_sustained_elapsed":  5,
+			"smsp__issue_active.avg.pct_of_peak_sustained_active": 10,
+			"sm__warps_active.avg.pct_of_peak_sustained_active":   8,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := kernelfuzz.ProposeOptimizerCandidate(t.Context(), kernelfuzz.GateRequest{
+		KernelName: "k", TargetArch: "sm_103a", PTX: basePTX,
+	}, marshal(seed), nil, nil, 64, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetPTX := []byte(proposal.CandidatePTX)
+	write("target.ptx", targetPTX)
+	for i, arg := range proposal.CampaignArgs {
 		if arg == "true "+target {
-			plan.CampaignArgs[i] = arg + " changed-input"
-			if _, err := parseOptimizerCampaign(marshal(plan), io.Discard); err == nil ||
+			proposal.CampaignArgs[i] = arg + " changed-input"
+			if _, err := parseOptimizerCampaign(marshal(proposal), io.Discard); err == nil ||
 				!strings.Contains(err.Error(), "same command") {
 				t.Fatalf("different workload: %v", err)
 			}
-			plan.CampaignArgs[i] = arg
+			proposal.CampaignArgs[i] = arg
 		}
 	}
-	planBytes := marshal(plan)
+	planBytes := marshal(proposal)
 	planPath := write("plan.json", planBytes)
 	parsed, err := parseOptimizerCampaign(planBytes, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	o.commands, o.stamps, o.optimizer = parsed.commands, parsed.stamps, parsed.optimizer
+	o.measure = func(_ string, arm int) (campaignMeasurement, error) {
+		return campaignMeasurement{
+			WindowNanos: int64(100 - 10*arm),
+			Records: timeline.Records{Activities: []timeline.Activity{{Name: "k", Subtype: "kernel",
+				Grid: [3]int{8, 1, 1}, Block: [3]int{32, 1, 1}}}},
+		}, nil
+	}
 
 	run := o.run
 	o.run = func(ctx context.Context, j campaignJob) error {
@@ -101,6 +119,7 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		DriverVersion: "fixture driver", CUDAVersion: "fixture CUDA",
 	}
 	var firstCapture string
+	var baseline, candidate [][]byte
 	for _, block := range campaign.Blocks {
 		for _, run := range block.Runs {
 			if !run.Profiled {
@@ -109,21 +128,69 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 			if firstCapture == "" {
 				firstCapture = run.Capture
 			}
-			data := marshal(map[string]any{
-				"arch": "sm_103a", "device_name": reports.DeviceName, "kernel_name": "gemv",
-				"limiter":         map[string]any{"kernel": "gemv"},
-				"fixture_capture": run.CaptureSHA256,
+			arm := 0
+			if run.Arm == "G1" || run.Arm == "G2" {
+				arm = 1
+			}
+			i := len(reports.Trials)
+			cap, _ := trialCapture(t, func(activity map[string]any, m *captureMetrics) {
+				activity["end"] = 150 + []int{110, 60}[arm] + i
+				m.Names = []string{
+					"dram__throughput.avg.pct_of_peak_sustained_elapsed",
+					"smsp__issue_active.avg.pct_of_peak_sustained_active",
+					"sm__warps_active.avg.pct_of_peak_sustained_active",
+				}
+				m.Kernels[0].Sets[0].Values = [2][]float64{{5, 10, 8}, {5, 95, 85}}[arm]
 			})
+			cap.SystemInfo.GPUName = reports.DeviceName
+			cap.SystemInfo.DriverVersion = reports.DriverVersion
+			cap.SystemInfo.CUDADriverVersion = reports.CUDAVersion
+			artifact := [2][]byte{basePTX, targetPTX}[arm]
+			cap.Files[cap.Modules[0].Code.CUBIN] = artifact
+			cap.Modules[0].ImageSHA256 = campaignDigest(artifact)
+
+			var envelope map[string]json.RawMessage
+			var status map[string]json.RawMessage
+			if err := json.Unmarshal(cap.Files["capture-status.json"], &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(envelope["status"], &status); err != nil {
+				t.Fatal(err)
+			}
+			status["target_environment"] = marshal(targetEnvironment{
+				Command: run.Command, Executable: &executableIdentity{SHA256: campaign.ArtifactSHA256["base_binary"]},
+			})
+			status["output_digest"] = marshal(run.OutputSHA256)
+			status["modules"] = marshal([]captureModule{{ID: 12, Stored: true, SHA256: cap.Modules[0].ImageSHA256, File: "module.cubin"}})
+			envelope["status"] = marshal(status)
+			cap.Files["capture-status.json"] = marshal(envelope)
+			var archive bytes.Buffer
+			if err := cudaprof.Write(&archive, cap); err != nil {
+				t.Fatal(err)
+			}
+			capturePath := write(filepath.Base(run.Capture)+".diagnostic", archive.Bytes())
+			var report bytes.Buffer
+			if err := runKernelCLI([]string{"kernel", "trial", "-kernel", "k", "-arch", "sm_103a",
+				"-module-sha256", cap.Modules[0].ImageSHA256, capturePath}, &report); err != nil {
+				t.Fatalf("trial %d producer: %v", i+1, err)
+			}
+			data := report.Bytes()
+			if arm == 0 {
+				baseline = append(baseline, data)
+			} else {
+				candidate = append(candidate, data)
+			}
 			path := write(filepath.Base(run.Capture)+".json", data)
 			reports.Trials = append(reports.Trials, optimizerTrialReport{
 				CaptureSHA256: run.CaptureSHA256, Report: filepath.Base(path), ReportSHA256: campaignDigest(data),
+				DiagnosticCapture: filepath.Base(capturePath),
 			})
 		}
 	}
 	manifest := write("reports.json", marshal(reports))
 	measure := func(_ *campaignOptions, path string, arm int) (campaignMeasurement, error) {
 		m, err := o.measure(path, arm)
-		m.hardware = optimizerHardware{reports.DeviceName, "fixture-uuid", reports.DriverVersion, reports.CUDAVersion}
+		m.hardware = optimizerHardware{reports.DeviceName, "GPU-test", reports.DriverVersion, reports.CUDAVersion}
 		return m, err
 	}
 	export := func() ([]byte, error) {
@@ -144,23 +211,32 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 	}
 	for i, sample := range evidence.Samples {
 		id := []string{"A", "B", "B", "A"}[i%4]
-		wantPTX := plan.BaselinePTX
+		wantPTX := proposal.BaselinePTXSHA256
 		if id == "B" {
-			wantPTX = plan.Candidate.Stage1.PTX
+			wantPTX = proposal.Candidate.Stage1.PTXSHA256
 		}
 		if p := sample.Provenance; p["arm"] != id || p["ptx_sha256"] != wantPTX ||
 			p["limiter_report_sha256"] != reports.Trials[i].ReportSHA256 ||
 			p["capture_sha256"] != reports.Trials[i].CaptureSHA256 ||
-			p["campaign_sha256"] != reports.CampaignSHA256 {
+			p["campaign_sha256"] != reports.CampaignSHA256 || p["diagnostic_capture_sha256"] == "" {
 			t.Errorf("trial %d wrong provenance: %v", i, p)
 		}
 	}
-	got, err := kernelfuzz.ImportCudaprofReceipt(data, nil, "gemv")
-	if err != nil || !got.ABBAConsistent || got.BaselineMedianNs != 100 || got.CandidateMedianNs != 110 {
+	got, err := kernelfuzz.ImportCudaprofReceipt(data, nil, "k")
+	if err != nil || !got.ABBAConsistent || got.BaselineMedianNs != 100 || got.CandidateMedianNs != 90 {
 		t.Fatalf("import = %+v, %v", got, err)
 	}
 
-	for _, path := range []string{firstCapture, filepath.Join(root, reports.Trials[0].Report), base} {
+	entry, err := proposal.Evaluate(t.Context(), kernelfuzz.GateRequest{
+		KernelName: "k", TargetArch: "sm_103a", PTX: targetPTX,
+	}, data, nil, baseline, candidate)
+	if err != nil || entry.Verdict != kernelfuzz.Accepted || entry.ParentID != proposal.Candidate.ParentID {
+		t.Fatalf("promotion = %+v, %v", entry, err)
+	}
+
+	for _, path := range []string{firstCapture, filepath.Join(root, reports.Trials[0].Report),
+		base} {
+
 		old, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -175,6 +251,30 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	firstReport := reports.Trials[0].Report
+	var changedReport KernelProfileReport
+	if err := json.Unmarshal(baseline[0], &changedReport); err != nil {
+		t.Fatal(err)
+	}
+	changedReport.TrialEvidence.DeviceNanos++
+	changed := marshal(changedReport)
+	write(firstReport, changed)
+	reports.Trials[0].ReportSHA256 = campaignDigest(changed)
+	write("reports.json", marshal(reports))
+	if data, err := export(); len(data) != 0 || err == nil || !strings.Contains(err.Error(), "differs from the report rebuilt") {
+		t.Fatalf("rehashed modified report exported %d bytes, error %v", len(data), err)
+	}
+	write(firstReport, baseline[0])
+	reports.Trials[0].ReportSHA256 = campaignDigest(baseline[0])
+
+	originalDiagnostic := reports.Trials[0].DiagnosticCapture
+	reports.Trials[0].DiagnosticCapture = reports.Trials[1].DiagnosticCapture
+	write("reports.json", marshal(reports))
+	if data, err := export(); len(data) != 0 || err == nil {
+		t.Fatalf("misbound diagnostic exported %d bytes, error %v", len(data), err)
+	}
+	reports.Trials[0].DiagnosticCapture = originalDiagnostic
 
 	originalCapture := campaign.Blocks[0].Runs[3].CaptureSHA256
 	originalCampaignSHA := reports.CampaignSHA256
