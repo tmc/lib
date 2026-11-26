@@ -62,17 +62,20 @@ func TestLowerTileIRRowPairRefusals(t *testing.T) {
 		width int
 		kind  RowKind
 		arg   string
+		value []RowValue
 	}{
-		{"odd width", 3, RowData, "~x"},
-		{"scalar pair", 4, Scalar, "~x"},
-		{"unknown pair", 4, RowData, "~unknown"},
+		{"odd width", 3, RowData, "~x", nil},
+		{"scalar pair", 4, Scalar, "~x", nil},
+		{"unknown pair", 4, RowData, "~unknown", nil},
+		{"literal pair", 4, RowData, "~v", []RowValue{{Name: "v", Body: MustLambda("1")}}},
+		{"scalar expression pair", 4, Scalar, "~v", []RowValue{{Name: "v", Args: []string{"x"}, Body: MustLambda("(add $0 1)")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k := RowKernel{
 				Name: "pair", D: tc.width,
 				Inputs:  []RowTensor{{Name: "x", Kind: tc.kind, DType: F32}},
 				Outputs: []RowTensor{{Name: "out", Kind: RowData, DType: F32, Value: "y"}},
-				Values:  []RowValue{{Name: "y", Args: []string{tc.arg}, Body: Identity}},
+				Values:  append(tc.value, RowValue{Name: "y", Args: []string{tc.arg}, Body: Identity}),
 			}
 			_, err := LowerTileIR(PlanKernel{Row: &k})
 			var ue *UnsupportedError

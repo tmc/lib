@@ -175,15 +175,18 @@ func checkRow(k RowKernel) error {
 		vectors[in.Name] = in.Kind == RowData || in.Kind == ColVector
 	}
 	for _, v := range k.Values {
+		vector := false
 		for _, arg := range v.Args {
-			if name, pair := strings.CutPrefix(arg, "~"); pair && (k.D%2 != 0 || !vectors[name]) {
+			name, pair := strings.CutPrefix(arg, "~")
+			if pair && (k.D%2 != 0 || !vectors[name]) {
 				return unsupported(k.Name, "RowValue.Args", "tileValue %s pair %q needs a preceding vector and even width", v.Name, arg)
 			}
+			vector = vector || arg == "col" || arg == "sgn" || vectors[name]
 		}
 		if v.Reduce != "" && v.Reduce != "sum" && v.Reduce != "max" {
 			return unsupported(k.Name, "RowValue.Reduce", "%q", v.Reduce)
 		}
-		vectors[v.Name] = v.Reduce == ""
+		vectors[v.Name] = v.Reduce == "" && vector
 	}
 	return nil
 }
