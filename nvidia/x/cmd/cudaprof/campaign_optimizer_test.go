@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"debug/elf"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,8 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
@@ -32,12 +36,16 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 	basePTX := []byte(".version 9.4\n.target sm_103a\n.address_size 64\n.visible .entry k() { ret; }")
 	base := write("base.ptx", basePTX)
 	target := filepath.Join(root, "target.ptx")
+	baseImage, targetImage := optimizerCampaignCubins(t)
+	baseModule := write("base.cubin", baseImage)
+	targetModule := write("target.cubin", targetImage)
 	args := []string{
 		"-o", o.dir, "-manifest", o.manifest,
-		"-base", "true " + base, "-target", "true " + target,
+		"-base", "true " + baseModule, "-target", "true " + targetModule,
 		"-expected-output", o.expected,
 		"-stamp-file", "source=" + o.expected, "-stamp-file", "input=" + o.expected,
 		"-stamp-file", "base_ptx=" + base, "-stamp-file", "target_ptx=" + target,
+		"-stamp-file", "base_cubin=" + baseModule, "-stamp-file", "target_cubin=" + targetModule,
 		"-blocks", "6", "-domain", "driver", "-iteration-marker", "boundary",
 		"-base-expect-markers", "3", "-target-expect-markers", "3", "-skip-iterations", "0",
 		"--", "--inject", o.agent, "--metrics", "off",
@@ -64,14 +72,14 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 	}
 	proposal, err := kernelfuzz.ProposeOptimizerCandidate(t.Context(), kernelfuzz.GateRequest{
 		KernelName: "k", TargetArch: "sm_103a", PTX: basePTX,
-	}, marshal(seed), nil, nil, 64, args)
+	}, marshal(seed), nil, baseImage, 64, args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	targetPTX := []byte(proposal.CandidatePTX)
 	write("target.ptx", targetPTX)
 	for i, arg := range proposal.CampaignArgs {
-		if arg == "true "+target {
+		if arg == "true "+targetModule {
 			proposal.CampaignArgs[i] = arg + " changed-input"
 			if _, err := parseOptimizerCampaign(marshal(proposal), io.Discard); err == nil ||
 				!strings.Contains(err.Error(), "same command") {
@@ -87,24 +95,50 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.commands, o.stamps, o.optimizer = parsed.commands, parsed.stamps, parsed.optimizer
-	o.measure = func(_ string, arm int) (campaignMeasurement, error) {
-		return campaignMeasurement{
-			WindowNanos: int64(100 - 10*arm),
-			Records: timeline.Records{Activities: []timeline.Activity{{Name: "k", Subtype: "kernel",
-				Grid: [3]int{8, 1, 1}, Block: [3]int{32, 1, 1}}}},
-		}, nil
-	}
-
+	o.measure = o.measureCapture
+	const gpu, device, driver, cuda = "GPU-test", "fixture GPU", "fixture driver", "fixture CUDA"
+	hardware := &cudaprof.SystemInfo{UUID: gpu, GPUName: device, DriverVersion: driver, CUDADriverVersion: cuda}
 	run := o.run
+	sequence := 0
 	o.run = func(ctx context.Context, j campaignJob) error {
 		if err := run(ctx, j); err != nil {
 			return err
 		}
-		if j.Capture != "" {
-			return os.WriteFile(j.Capture, []byte(filepath.Base(j.Capture)), 0600)
+		if j.Capture == "" {
+			return nil
 		}
-		return nil
+		sequence++
+		arm := 0
+		if j.Command[1] == targetModule {
+			arm = 1
+		}
+		journal := newProcessJournalBuilder(123, 2)
+		for i := range 3 {
+			at := 100 + sequence + i*(50-5*arm)
+			journal.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "name": "boundary", "valid": true,
+				"start": at, "end": at + 1, "correlation": 2*i + 1,
+			})
+			journal.append(wire.KindActivity, map[string]any{
+				"kind": "activity", "subtype": "kernel", "name": "k", "valid": true,
+				"start": at + 1, "end": at + 20, "correlation": 2*i + 2, "module_id": 12,
+				"grid_x": 8, "grid_y": 1, "grid_z": 1, "block_x": 32, "block_y": 1, "block_z": 1,
+			})
+		}
+		image := [2][]byte{baseImage, targetImage}[arm]
+		status := completeStatus()
+		status["metrics"] = &captureMetrics{Requested: metricsOff}
+		cap := testCapture(map[string][]byte{"capture.journal": journal.finalize(), "workload.cubin": image}, status)
+		cap.SystemInfo = hardware
+		cap.Modules = []cudaprof.Module{{ID: "workload", DriverID: 12, ImageSHA256: campaignDigest(image),
+			Code: cudaprof.CodeFiles{CUBIN: "workload.cubin"}}}
+		var archive bytes.Buffer
+		if err := cudaprof.Write(&archive, cap); err != nil {
+			return err
+		}
+		return os.WriteFile(j.Capture, archive.Bytes(), 0600)
 	}
+
 	var out bytes.Buffer
 	if err := runCampaign(o, &out, io.Discard); err != nil {
 		t.Fatal(err)
@@ -115,8 +149,8 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 	}
 	campaignPath := filepath.Join(o.dir, "campaign.json")
 	reports := optimizerReportSet{
-		CampaignSHA256: campaignDigest(out.Bytes()), DeviceName: "fixture GPU",
-		DriverVersion: "fixture driver", CUDAVersion: "fixture CUDA",
+		CampaignSHA256: campaignDigest(out.Bytes()), DeviceName: device,
+		DriverVersion: driver, CUDAVersion: cuda,
 	}
 	var firstCapture string
 	var baseline, candidate [][]byte
@@ -145,7 +179,7 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 			cap.SystemInfo.GPUName = reports.DeviceName
 			cap.SystemInfo.DriverVersion = reports.DriverVersion
 			cap.SystemInfo.CUDADriverVersion = reports.CUDAVersion
-			artifact := [2][]byte{basePTX, targetPTX}[arm]
+			artifact := [2][]byte{baseImage, targetImage}[arm]
 			cap.Files[cap.Modules[0].Code.CUBIN] = artifact
 			cap.Modules[0].ImageSHA256 = campaignDigest(artifact)
 
@@ -188,16 +222,13 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		}
 	}
 	manifest := write("reports.json", marshal(reports))
-	measure := func(_ *campaignOptions, path string, arm int) (campaignMeasurement, error) {
-		m, err := o.measure(path, arm)
-		m.hardware = optimizerHardware{reports.DeviceName, "GPU-test", reports.DriverVersion, reports.CUDAVersion}
-		return m, err
-	}
 	export := func() ([]byte, error) {
 		var out bytes.Buffer
-		err := exportCampaignEvidence(campaignPath, planPath, manifest, &out, measure)
+		err := runCampaignEvidence([]string{"-campaign", campaignPath, "-plan", planPath,
+			"-reports", manifest}, &out, io.Discard)
 		return out.Bytes(), err
 	}
+
 	data, err := export()
 	if err != nil {
 		t.Fatal(err)
@@ -212,10 +243,12 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 	for i, sample := range evidence.Samples {
 		id := []string{"A", "B", "B", "A"}[i%4]
 		wantPTX := proposal.BaselinePTXSHA256
+		wantCubin := campaignDigest(baseImage)
 		if id == "B" {
 			wantPTX = proposal.Candidate.Stage1.PTXSHA256
+			wantCubin = campaignDigest(targetImage)
 		}
-		if p := sample.Provenance; p["arm"] != id || p["ptx_sha256"] != wantPTX ||
+		if p := sample.Provenance; p["arm"] != id || p["ptx_sha256"] != wantPTX || p["cubin_sha256"] != wantCubin ||
 			p["limiter_report_sha256"] != reports.Trials[i].ReportSHA256 ||
 			p["capture_sha256"] != reports.Trials[i].CaptureSHA256 ||
 			p["campaign_sha256"] != reports.CampaignSHA256 || p["diagnostic_capture_sha256"] == "" {
@@ -227,16 +260,43 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 		t.Fatalf("import = %+v, %v", got, err)
 	}
 
-	entry, err := proposal.Evaluate(t.Context(), kernelfuzz.GateRequest{
-		KernelName: "k", TargetArch: "sm_103a", PTX: targetPTX,
-	}, data, nil, baseline, candidate)
-	if err != nil || entry.Verdict != kernelfuzz.Accepted || entry.ParentID != proposal.Candidate.ParentID {
-		t.Fatalf("promotion = %+v, %v", entry, err)
+	request := kernelfuzz.GateRequest{KernelName: "k", TargetArch: "sm_103a", PTX: targetPTX, Threads: 32, CTAsPerSM: 1}
+	entry, err := proposal.Evaluate(t.Context(), request, data, nil, baseline, candidate)
+	if err != nil || entry.Verdict != kernelfuzz.RejectedLimiter ||
+		!strings.Contains(entry.Reason, "host gate did not check a candidate cubin") {
+		t.Fatalf("promotion with unchecked image = %+v, %v", entry, err)
 	}
+	t.Run("checked cubin promotion", func(t *testing.T) {
+		if _, err := sass.DecodeCUBIN(targetImage); errors.Is(err, sass.ErrNoISATables) {
+			t.Skip("generate SM100 SASS decoder tables to run the cubin host gate")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		baseGate, err := kernelfuzz.RunHostGate(t.Context(), kernelfuzz.GateRequest{
+			KernelName: "k", TargetArch: "sm_103a", PTX: basePTX, Cubin: baseImage, Threads: 32, CTAsPerSM: 1,
+		})
+		if err != nil || !baseGate.Pass {
+			t.Fatalf("baseline cubin gate = %+v, %v", baseGate, err)
+		}
+
+		request.Cubin = targetImage
+		entry, err := proposal.Evaluate(t.Context(), request, data, nil, baseline, candidate)
+		if err != nil || entry.Verdict != kernelfuzz.Accepted || entry.ParentID != proposal.Candidate.ParentID ||
+			entry.Optimizer.ArtifactKey != "cubin_sha256" ||
+			entry.Optimizer.BaselineArtifactSHA256 != campaignDigest(baseImage) ||
+			entry.Optimizer.CandidateArtifactSHA256 != campaignDigest(targetImage) {
+			t.Fatalf("promotion = %+v, %v", entry, err)
+		}
+		request.Cubin = baseImage
+		entry, err = proposal.Evaluate(t.Context(), request, data, nil, baseline, candidate)
+		if err != nil || entry.Verdict != kernelfuzz.RejectedLimiter ||
+			!strings.Contains(entry.Reason, "checked candidate artifact digest") {
+			t.Fatalf("promotion with swapped image = %+v, %v", entry, err)
+		}
+	})
 
 	for _, path := range []string{firstCapture, filepath.Join(root, reports.Trials[0].Report),
-		base} {
-
+		base, target, baseModule, targetModule} {
 		old, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -296,6 +356,39 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 	if data, err := export(); len(data) != 0 || err == nil || !strings.Contains(err.Error(), "bound capture") {
 		t.Fatalf("reordered trials exported %d bytes, error %v", len(data), err)
 	}
+}
+
+// The checked-in NVIDIA cubin supplies the real target, text and resource
+// sections. A test-only section name stands in for host ABI metadata, which
+// is absent from the fixture. These images are never loaded on a GPU.
+func optimizerCampaignCubins(t *testing.T) ([]byte, []byte) {
+	t.Helper()
+	raw, err := os.ReadFile("../../isa/sass/testdata/target-13.5-sm_103a.cubin.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := hex.DecodeString(strings.Join(strings.Fields(string(raw)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := elf.NewFile(bytes.NewReader(image))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	names := f.Section(".shstrtab")
+	if names == nil {
+		t.Fatal("NVIDIA fixture has no section names")
+	}
+	table := image[names.Offset : names.Offset+names.Size]
+	note := []byte(".note.nv.cuinfo\x00")
+	i := bytes.Index(table, note)
+	if i < 0 {
+		t.Fatal("NVIDIA fixture has no cuinfo section")
+	}
+	clear(table[i : i+len(note)])
+	copy(table[i:], ".nv.host")
+	return image, append(bytes.Clone(image), 1)
 }
 
 func TestOptimizerCampaignNativeOptIn(t *testing.T) {
