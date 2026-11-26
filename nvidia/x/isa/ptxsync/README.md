@@ -40,9 +40,9 @@ The PTX thread-count directive supplies the threads per CTA. Addresses are direc
 
 `CheckProtocol` accepts only those shapes. It reports UNKNOWN on
 unresolved state, participant, identity, phase, extent, or scope.
-The mbarrier and async-copy Go checks are **TESTED** with source
-mutations. The grid-publication checker has a separate model and tested
-tie described below. The ordering rules come from the
+The mbarrier Go check is **TESTED** with source mutations. The
+async-copy and grid-publication checkers have separate models and
+tested ties described below. The ordering rules come from the
 [NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html).
 
 ## Model and checking
@@ -99,3 +99,28 @@ identity, values, or guard dataflow. The same test detects a Go mutation
 that accepts a negative guard and one that rejects an acquire-release
 exchange. The theorem lock includes both publication theorems. Their
 axiom audit recorded only `propext` and `Quot.sound`.
+
+
+## Async-copy model
+
+**MODELED + TESTED.** The abstract trace moves from empty to staged,
+fenced, issued, committed, and completed. The Lean theorem proves
+that acceptance supplies both launch attestations, identical shared
+object identity, the 16-byte extent, a wait limit of zero groups, and
+a valid traversal of those transitions. The accepted steps are a
+fixed sequence of one issuing thread.
+
+The source-level claim requires legal PTX, valid aligned and distinct
+source and destination objects, one CTA with one thread, no
+competing accesses, and normal progress. The runtime attestations
+supply facts absent from the source. The interpretation of store,
+proxy fence, and bulk-group operations comes from the PTX ISA. The
+Lean theorem does not establish those hardware effects.
+
+`TestLeanAsyncCopy` compares independent PTX and model fixtures for
+the complete protocol, an equivalent wait literal, and eight changes
+to launch premises, fencing, object identity, extent, or completion
+order. The tie detects permissive acceptance of a generic fence in
+place of the proxy fence and restrictive rejection of a hexadecimal
+spelling of zero. The axiom audit recorded only `propext` and
+`Quot.sound` for the async-copy theorem.

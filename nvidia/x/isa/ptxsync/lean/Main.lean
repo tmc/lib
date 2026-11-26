@@ -1,5 +1,6 @@
 import PTXSync
 import PTXSync.Publication
+import PTXSync.AsyncCopy
 
 open PTXSync
 
@@ -19,7 +20,26 @@ def publicationFromArgs (args : List String) : Option Publication.Pattern := do
       predicate, readGuard, guardPredicate, readPayload⟩
   | _ => none
 
+def parseCopyStep : String → AsyncCopy.Step
+  | "store" => .store
+  | "shared-proxy-fence" => .sharedProxyFence
+  | "bulk-copy" => .bulkCopy
+  | "commit" => .commit
+  | "full-wait" => .fullWait
+  | _ => .unsupported
+
+def asyncCopyFromArgs (args : List String) : Option AsyncCopy.Pattern := do
+  match args with
+  | oneCTA :: exclusive :: stored :: copied :: bytes :: wait :: steps =>
+    return ⟨oneCTA == "yes", exclusive == "yes", stored, copied, ← bytes.toNat?,
+      ← wait.toNat?, steps.map parseCopyStep⟩
+  | _ => none
+
 def main (args : List String) : IO Unit := do
+  if let "async-copy" :: tail := args then
+    let accepted := (asyncCopyFromArgs tail).any AsyncCopy.check
+    IO.println (if accepted then "CHECKED" else "UNKNOWN")
+    return
   if let "publication" :: tail := args then
     let accepted := (publicationFromArgs tail).any Publication.check
     IO.println (if accepted then "CHECKED" else "UNKNOWN")
