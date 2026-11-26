@@ -25,6 +25,7 @@ const (
 	BOOL   Dtype = "BOOL"
 	U8     Dtype = "U8"
 	I8     Dtype = "I8"
+	F8E8M0 Dtype = "F8_E8M0"
 	F8E4M3 Dtype = "F8_E4M3"
 	F8E5M2 Dtype = "F8_E5M2"
 	I16    Dtype = "I16"
@@ -50,7 +51,7 @@ const maxHead = 100 << 20
 // Size returns the size of one element in bytes, or 0 if d is not a known dtype.
 func (d Dtype) Size() int {
 	switch d {
-	case BOOL, U8, I8, F8E4M3, F8E5M2:
+	case BOOL, U8, I8, F8E4M3, F8E5M2, F8E8M0:
 		return 1
 	case I16, U16, F16, BF16:
 		return 2

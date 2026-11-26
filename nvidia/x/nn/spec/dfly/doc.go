@@ -1,3 +1,3 @@
-// Package dfly defines DeepSeek V4.1 DFly2 speculative drafter pairing
-// contracts and pre-device target compatibility checks.
+// Package dfly reads DFly2 drafter checkpoints and checks their compatibility
+// with a paired DeepSeek V4.1 target before device execution.
 package dfly
