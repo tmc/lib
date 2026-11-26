@@ -38,4 +38,4 @@ jobs:
         run: go run ./internal/cmd/hostgate
       - name: Check deterministic e-graph AOT artifacts
         working-directory: nvidia/x/cmd
-        run: go test ./eg/internal/egcompilecmd -run '^TestDeploymentGolden$'
+        run: go test ./eg/internal/egcompilecmd -run '^Test(Deployment|ResidualNorm)Golden$'

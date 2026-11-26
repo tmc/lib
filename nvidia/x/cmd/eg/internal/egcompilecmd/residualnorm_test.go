@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -19,8 +20,48 @@ import (
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
+//go:generate go test -run ^TestResidualNormGolden$ -refresh-residual-norm-golden
+
+const residualNormModelIR = "../../../../../../examples/internal/egraphfacts/testdata/pl20-residual-norm.modelir"
+
+var refreshResidualNormGolden = flag.Bool("refresh-residual-norm-golden", false, "refresh the PL20 residual norm artifact digests")
+
+func TestResidualNormGolden(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	var stderr bytes.Buffer
+	if rc := run([]string{"residual-norm", "-modelir", residualNormModelIR, "-aot-out", out}, &bytes.Buffer{}, &stderr); rc != 0 {
+		t.Fatalf("export residual norm: status %d: %s", rc, &stderr)
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var digests bytes.Buffer
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(out, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&digests, "%x  %s\n", sha256.Sum256(data), entry.Name())
+	}
+	const golden = "testdata/pl20-residual-norm.sha256"
+	if *refreshResidualNormGolden {
+		if err := os.WriteFile(golden, digests.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(digests.Bytes(), want) {
+		t.Fatalf("PL20 residual norm artifact drift\ngot:\n%swant:\n%s", &digests, want)
+	}
+}
+
 func TestResidualNormAOT(t *testing.T) {
-	fixture := "../../../../../../examples/internal/egraphfacts/testdata/pl20-residual-norm.modelir"
+	fixture := residualNormModelIR
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out")
 	invoke := func(path, flag, dest string, want int) string {
