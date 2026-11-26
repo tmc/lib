@@ -52,8 +52,9 @@ type campaignOptions struct {
 	// flags are the capture flags of every profiled run, and armFlags
 	// each command's own, appended to them: a profiler configuration
 	// compared as the A/B's change, such as --args on the target alone.
-	flags    []string
-	armFlags [2][]string
+	flags            []string
+	armFlags         [2][]string
+	requireIsolation [2]bool
 
 	// manifest binds the binaries to a source revision; agent is the
 	// capture flags' injection library and self this cudaprof. harness
@@ -219,7 +220,7 @@ func (o *campaignOptions) measureCapture(path string, arm int) (campaignMeasurem
 	if err != nil {
 		return campaignMeasurement{}, err
 	}
-	if err := cudaprof.Require(captureIsolation(cap), false); err != nil {
+	if err := cudaprof.Require(captureIsolation(cap), o.requireIsolation[arm]); err != nil {
 		return campaignMeasurement{}, err
 	}
 	status, records, err := decodeCompleteCapture(cap, 0, 0)
@@ -456,6 +457,7 @@ func parseCampaignArgs(args []string, stdout io.Writer) (*campaignOptions, error
 		if o.agent != "" && capture.Inject != o.agent {
 			return nil, fmt.Errorf("campaign: the arms inject different agents, %s and %s", o.agent, capture.Inject)
 		}
+		o.requireIsolation[i] = capture.RequireIsolation
 		o.agent = capture.Inject
 	}
 	return o, nil
@@ -874,6 +876,10 @@ func campaignBootstrap(effects []float64) campaignInterval {
 }
 
 func runCampaignJob(ctx context.Context, job campaignJob) error {
+	return runCampaignJobWithCapture(ctx, job, runCapture)
+}
+
+func runCampaignJobWithCapture(ctx context.Context, job campaignJob, capture func(context.Context, captureOptions) (captureResult, error)) error {
 	out, err := os.OpenFile(job.Stdout, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -902,9 +908,16 @@ func runCampaignJob(ctx context.Context, job campaignJob) error {
 	}
 	opts.Stdout, opts.Stderr, opts.Log, opts.Timeout = out, stderr, log, job.Timeout
 	opts.scratch = new(captureScratch)
-	result, runErr := runCapture(ctx, opts)
-	if result.SystemInfo == nil {
-		result.SystemInfo = job.SystemInfo
+	opts.deviceStamp = job.SystemInfo
+	if opts.StampDevice && opts.deviceStamp == nil {
+		opts.deviceStamp, err = singleCaptureDevice()
+		if err != nil {
+			return fmt.Errorf("stamp campaign device: %w", err)
+		}
+	}
+	result, runErr := capture(ctx, opts)
+	if opts.RequireIsolation || opts.IsolationReceipt != "" {
+		attachCaptureIsolation(&result, opts.IsolationReceipt)
 	}
 	budget := captureArtifactBudget{
 		FileBytes:            opts.CaptureFileBytes,
@@ -930,6 +943,9 @@ func runCampaignJob(ctx context.Context, job campaignJob) error {
 	}
 	if !result.CaptureSuccess {
 		return fmt.Errorf("capture unsuccessful: %s: %s", result.Outcome, result.CaptureError)
+	}
+	if opts.RequireIsolation {
+		return cudaprof.Require(*result.Isolation, true)
 	}
 	return nil
 }
