@@ -145,9 +145,9 @@ func testM7HybridTarget(t *testing.T, engines [4]*Engine, fp8, head *cuda.Kernel
 	t.Helper()
 	const batch = 7
 	r0, r1, p0, p1 := engines[0], engines[1], engines[2], engines[3]
-	c, w, seq, stream := r0.cfg, r0.weights, r0.opts.MaxSeqLen, r0.stream
-	h, inter, vocab := c.HiddenSize, c.IntermediateSize, c.VocabSize
-	conv, kv := c.LinearConvDim(), c.NumKeyValueHeads*c.HeadDim
+	c, seq, stream := r0.cfg, r0.opts.MaxSeqLen, r0.stream
+	h, vocab := c.HiddenSize, c.VocabSize
+	kv := c.NumKeyValueHeads * c.HeadDim
 	nLin, nFull := c.NumLinearAttnLayers(), c.NumFullAttnLayers()
 	pos1 := make([]int32, batch)
 	for i := range pos0 {
@@ -183,108 +183,19 @@ func testM7HybridTarget(t *testing.T, engines [4]*Engine, fp8, head *cuda.Kernel
 	input(r1, proposed, pos1)
 	invariantCheck(t, r1.launchForwardGraphBody(batch))
 
-	input(p0, first, pos0)
-	input(p1, proposed, pos1)
-	both := []*Engine{p0, p1}
-	norm := func(e *Engine, w cuda.Slice[float32]) {
-		invariantCheck(t, e.k.rmsnormGemma.Grid(batch, 1, 1).Block(256, 1, 1).On(stream).Launch(
-			e.dHidden.Ptr(), w.Ptr(), e.dNormed.Ptr(), int32(h), c.RMSNormEps))
-	}
-	residual := func(e *Engine) {
-		invariantCheck(t, e.k.residualAdd.Grid((uint32(batch*h)+255)/256, 1, 1).Block(256, 1, 1).On(stream).Launch(
-			e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(batch*h)))
-	}
-	dual := func(w *GPUWeight, src0, src1, dst0, dst1 cuda.Slice[float32], convert bool) {
-		if convert {
-			invariantCheck(t, p0.convertXF32ToF16Pad8(src0, w.Cols, batch))
-			invariantCheck(t, p1.convertXF32ToF16Pad8(src1, w.Cols, batch))
+	pairedM7Hybrid(t, p0, p1, fp8, head, first, proposed, pos0, pos1, func(lin int) {
+		for _, slot := range slotIDs {
+			cw, sw := p0.convSlotStride/nLin, p0.ssmSlotBytes/nLin
+			cs, ss := (int(slot)*nLin+lin)*cw, (int(slot)*nLin+lin)*sw
+			copyConv(p1, p0, cs, cs+cw)
+			copySSM(p1, p0, ss, ss+sw)
 		}
-		invariantCheck(t, fp8.Grid(uint32((w.Rows+31)/32), 1, 1).Block(64, 1, 1).On(stream).Launch(
-			w.Data.Ptr(), w.BlockScales.Ptr(), p0.dXF16.Ptr(), p1.dXF16.Ptr(), dst0.Ptr(), dst1.Ptr(),
-			int32(w.Rows), int32(w.Cols), int32(w.ScaleCols)))
-	}
-	for _, e := range both {
-		invariantCheck(t, e.k.embedGather.Grid((uint32(h)+255)/256, batch, 1).Block(256, 1, 1).On(stream).Launch(
-			w.EmbedTokens.Ptr(), e.dTokenIDs.Ptr(), e.dHidden.Ptr(), int32(h), int32(batch)))
-	}
-	lin, full := 0, 0
-	for i := range w.Layers {
-		l := &w.Layers[i]
-		for _, e := range both {
-			norm(e, l.InputNorm)
+	}, func(full int) {
+		for row, slot := range slotIDs {
+			start := ((int(slot)*nFull+full)*seq + int(pos0[row])) * kv
+			copyKV(p1, p0, start, start+kv)
 		}
-		if l.IsLinear {
-			dual(&l.InProjQKV, p0.dNormed, p1.dNormed, p0.dQKV, p1.dQKV, true)
-			dual(&l.InProjZ, p0.dNormed, p1.dNormed, p0.dZ, p1.dZ, false)
-			for _, e := range both {
-				invariantCheck(t, e.launchDeltaProjections(l, batch))
-				invariantCheck(t, e.k.gdnConv1DSiLU.Grid((uint32(conv)+255)/256, batch, 1).Block(256, 1, 1).On(stream).Launch(
-					e.dQKV.Ptr(), e.dConvState.Ptr(), l.Conv1DW.Ptr(), e.dSlotIDs.Ptr(),
-					int32(nLin), int32(lin), int32(conv), int32(batch)))
-				invariantCheck(t, e.k.gdnRecurrenceNorm.Grid(uint32(c.LinearNumValueHeads), batch, 1).Block(128, 1, 1).On(stream).Launch(
-					e.dQKV.Ptr(), e.dZ.Ptr(), e.dA.Ptr(), e.dB.Ptr(), l.ALog.Ptr(), l.DtBias.Ptr(), l.LinearNorm.Ptr(),
-					e.dSSMState.Ptr(), e.dGDNOut.Ptr(), e.dSlotIDs.Ptr(), int32(nLin), int32(lin),
-					int32(c.LinearNumKeyHeads), int32(c.LinearNumValueHeads), c.RMSNormEps))
-				if e == p0 {
-					for _, slot := range slotIDs {
-						cw, sw := e.convSlotStride/nLin, e.ssmSlotBytes/nLin
-						cs, ss := (int(slot)*nLin+lin)*cw, (int(slot)*nLin+lin)*sw
-						copyConv(p1, p0, cs, cs+cw)
-						copySSM(p1, p0, ss, ss+sw)
-					}
-				}
-			}
-			dual(&l.OutProj, p0.dGDNOut, p1.dGDNOut, p0.dMixOut, p1.dMixOut, true)
-			lin++
-		} else {
-			dual(&l.QProj, p0.dNormed, p1.dNormed, p0.dQKV, p1.dQKV, true)
-			dual(&l.KProj, p0.dNormed, p1.dNormed, p0.dK, p1.dK, false)
-			dual(&l.VProj, p0.dNormed, p1.dNormed, p0.dV, p1.dV, false)
-			for _, e := range both {
-				invariantCheck(t, e.k.attnQKNormRoPEKV.Grid(uint32(c.NumAttentionHeads+c.NumKeyValueHeads), batch, 1).Block(256, 1, 1).On(stream).Launch(
-					e.dQKV.Ptr(), e.dK.Ptr(), e.dV.Ptr(), l.QNorm.Ptr(), l.KNorm.Ptr(), e.dQ.Ptr(), e.dGate.Ptr(),
-					e.dKCache.Ptr(), e.dVCache.Ptr(), e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
-					int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads), int32(nFull), int32(full), int32(seq),
-					int32(c.RotaryDim()), float32(c.RopeTheta), c.RMSNormEps))
-				invariantCheck(t, e.k.attnDecodeGated.Grid(uint32(c.NumAttentionHeads), batch, 1).Block(256, 1, 1).On(stream).Launch(
-					e.dQ.Ptr(), e.dGate.Ptr(), e.dKCache.Ptr(), e.dVCache.Ptr(), e.dAttnOut.Ptr(), e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
-					int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads), int32(nFull), int32(full), int32(seq)))
-				if e == p0 {
-					for row, slot := range slotIDs {
-						start := ((int(slot)*nFull+full)*seq + int(pos0[row])) * kv
-						copyKV(p1, p0, start, start+kv)
-					}
-				}
-			}
-			dual(&l.OProj, p0.dAttnOut, p1.dAttnOut, p0.dMixOut, p1.dMixOut, true)
-			full++
-		}
-		for _, e := range both {
-			residual(e)
-			norm(e, l.PostNorm)
-		}
-		dual(&l.GateProj, p0.dNormed, p1.dNormed, p0.dMLPGate, p1.dMLPGate, true)
-		dual(&l.UpProj, p0.dNormed, p1.dNormed, p0.dMLPUp, p1.dMLPUp, false)
-		for _, e := range both {
-			invariantCheck(t, e.launchSwiGLU(e.dMLPGate, e.dMLPUp, batch*inter))
-		}
-		dual(&l.DownProj, p0.dMLPGate, p1.dMLPGate, p0.dMixOut, p1.dMixOut, true)
-		for _, e := range both {
-			residual(e)
-		}
-	}
-	for _, e := range both {
-		norm(e, w.FinalNorm)
-		n := batch * h
-		invariantCheck(t, e.k.f32ToBF16.Grid(uint32((n+255)/256), 1, 1).Block(256, 1, 1).On(stream).Launch(
-			e.dNormed.Ptr(), e.dXF16.Ptr(), int32(n)))
-	}
-	invariantCheck(t, head.Grid(uint32((vocab+31)/32), 1, 1).Block(64, 1, 1).On(stream).Launch(
-		w.LMHead.Data.Ptr(), p0.dXF16.Ptr(), p1.dXF16.Ptr(), p0.dLogits.Ptr(), p1.dLogits.Ptr(), int32(vocab), int32(h)))
-	for _, e := range both {
-		invariantCheck(t, e.k.argmax.Grid(batch, 1, 1).Block(256, 1, 1).On(stream).Launch(e.dLogits.Ptr(), e.dOutTokens.Ptr(), int32(vocab)))
-	}
-	invariantCheck(t, stream.Synchronize(context.Background()))
+	})
 
 	check := func(got, want *Engine) []int32 {
 		t.Helper()
@@ -367,6 +278,118 @@ func testM7HybridTarget(t *testing.T, engines [4]*Engine, fp8, head *cuda.Kernel
 	invariantCheck(t, stream.Synchronize(context.Background()))
 	check(p0, r0)
 	t.Logf("packed width %d: two exact target waves, three accepts, four rejects, exact continuation", batch)
+}
+
+// pairedM7Hybrid runs two layer-major waves. The callbacks either copy the
+// first state to a distinct bank or snapshot it before shared-bank reuse.
+func pairedM7Hybrid(t *testing.T, p0, p1 *Engine, fp8, head *cuda.Kernel, first, proposed, pos0, pos1 []int32,
+	firstDelta, firstKV func(int),
+) {
+	t.Helper()
+	const batch = 7
+	c, w, seq, stream := p0.cfg, p0.weights, p0.opts.MaxSeqLen, p0.stream
+	h, inter, vocab := c.HiddenSize, c.IntermediateSize, c.VocabSize
+	conv := c.LinearConvDim()
+	nLin, nFull := c.NumLinearAttnLayers(), c.NumFullAttnLayers()
+	input := func(e *Engine, ts, ps []int32) {
+		invariantCheck(t, e.dTokenIDs.Slice(0, batch).CopyFromHostAsync(ts, stream))
+		invariantCheck(t, e.dPosIDs.Slice(0, batch).CopyFromHostAsync(ps, stream))
+	}
+
+	input(p0, first, pos0)
+	input(p1, proposed, pos1)
+	both := []*Engine{p0, p1}
+	norm := func(e *Engine, w cuda.Slice[float32]) {
+		invariantCheck(t, e.k.rmsnormGemma.Grid(batch, 1, 1).Block(256, 1, 1).On(stream).Launch(
+			e.dHidden.Ptr(), w.Ptr(), e.dNormed.Ptr(), int32(h), c.RMSNormEps))
+	}
+	residual := func(e *Engine) {
+		invariantCheck(t, e.k.residualAdd.Grid((uint32(batch*h)+255)/256, 1, 1).Block(256, 1, 1).On(stream).Launch(
+			e.dHidden.Ptr(), e.dMixOut.Ptr(), int32(batch*h)))
+	}
+	dual := func(w *GPUWeight, src0, src1, dst0, dst1 cuda.Slice[float32], convert bool) {
+		if convert {
+			invariantCheck(t, p0.convertXF32ToF16Pad8(src0, w.Cols, batch))
+			invariantCheck(t, p1.convertXF32ToF16Pad8(src1, w.Cols, batch))
+		}
+		invariantCheck(t, fp8.Grid(uint32((w.Rows+31)/32), 1, 1).Block(64, 1, 1).On(stream).Launch(
+			w.Data.Ptr(), w.BlockScales.Ptr(), p0.dXF16.Ptr(), p1.dXF16.Ptr(), dst0.Ptr(), dst1.Ptr(),
+			int32(w.Rows), int32(w.Cols), int32(w.ScaleCols)))
+	}
+	for _, e := range both {
+		invariantCheck(t, e.k.embedGather.Grid((uint32(h)+255)/256, batch, 1).Block(256, 1, 1).On(stream).Launch(
+			w.EmbedTokens.Ptr(), e.dTokenIDs.Ptr(), e.dHidden.Ptr(), int32(h), int32(batch)))
+	}
+	lin, full := 0, 0
+	for i := range w.Layers {
+		l := &w.Layers[i]
+		for _, e := range both {
+			norm(e, l.InputNorm)
+		}
+		if l.IsLinear {
+			dual(&l.InProjQKV, p0.dNormed, p1.dNormed, p0.dQKV, p1.dQKV, true)
+			dual(&l.InProjZ, p0.dNormed, p1.dNormed, p0.dZ, p1.dZ, false)
+			for _, e := range both {
+				invariantCheck(t, e.launchDeltaProjections(l, batch))
+				invariantCheck(t, e.k.gdnConv1DSiLU.Grid((uint32(conv)+255)/256, batch, 1).Block(256, 1, 1).On(stream).Launch(
+					e.dQKV.Ptr(), e.dConvState.Ptr(), l.Conv1DW.Ptr(), e.dSlotIDs.Ptr(),
+					int32(nLin), int32(lin), int32(conv), int32(batch)))
+				invariantCheck(t, e.k.gdnRecurrenceNorm.Grid(uint32(c.LinearNumValueHeads), batch, 1).Block(128, 1, 1).On(stream).Launch(
+					e.dQKV.Ptr(), e.dZ.Ptr(), e.dA.Ptr(), e.dB.Ptr(), l.ALog.Ptr(), l.DtBias.Ptr(), l.LinearNorm.Ptr(),
+					e.dSSMState.Ptr(), e.dGDNOut.Ptr(), e.dSlotIDs.Ptr(), int32(nLin), int32(lin),
+					int32(c.LinearNumKeyHeads), int32(c.LinearNumValueHeads), c.RMSNormEps))
+				if e == p0 {
+					firstDelta(lin)
+				}
+			}
+			dual(&l.OutProj, p0.dGDNOut, p1.dGDNOut, p0.dMixOut, p1.dMixOut, true)
+			lin++
+		} else {
+			dual(&l.QProj, p0.dNormed, p1.dNormed, p0.dQKV, p1.dQKV, true)
+			dual(&l.KProj, p0.dNormed, p1.dNormed, p0.dK, p1.dK, false)
+			dual(&l.VProj, p0.dNormed, p1.dNormed, p0.dV, p1.dV, false)
+			for _, e := range both {
+				invariantCheck(t, e.k.attnQKNormRoPEKV.Grid(uint32(c.NumAttentionHeads+c.NumKeyValueHeads), batch, 1).Block(256, 1, 1).On(stream).Launch(
+					e.dQKV.Ptr(), e.dK.Ptr(), e.dV.Ptr(), l.QNorm.Ptr(), l.KNorm.Ptr(), e.dQ.Ptr(), e.dGate.Ptr(),
+					e.dKCache.Ptr(), e.dVCache.Ptr(), e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
+					int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads), int32(nFull), int32(full), int32(seq),
+					int32(c.RotaryDim()), float32(c.RopeTheta), c.RMSNormEps))
+				invariantCheck(t, e.k.attnDecodeGated.Grid(uint32(c.NumAttentionHeads), batch, 1).Block(256, 1, 1).On(stream).Launch(
+					e.dQ.Ptr(), e.dGate.Ptr(), e.dKCache.Ptr(), e.dVCache.Ptr(), e.dAttnOut.Ptr(), e.dSlotIDs.Ptr(), e.dPosIDs.Ptr(),
+					int32(c.NumAttentionHeads), int32(c.NumKeyValueHeads), int32(nFull), int32(full), int32(seq)))
+				if e == p0 {
+					firstKV(full)
+				}
+			}
+			dual(&l.OProj, p0.dAttnOut, p1.dAttnOut, p0.dMixOut, p1.dMixOut, true)
+			full++
+		}
+		for _, e := range both {
+			residual(e)
+			norm(e, l.PostNorm)
+		}
+		dual(&l.GateProj, p0.dNormed, p1.dNormed, p0.dMLPGate, p1.dMLPGate, true)
+		dual(&l.UpProj, p0.dNormed, p1.dNormed, p0.dMLPUp, p1.dMLPUp, false)
+		for _, e := range both {
+			invariantCheck(t, e.launchSwiGLU(e.dMLPGate, e.dMLPUp, batch*inter))
+		}
+		dual(&l.DownProj, p0.dMLPGate, p1.dMLPGate, p0.dMixOut, p1.dMixOut, true)
+		for _, e := range both {
+			residual(e)
+		}
+	}
+	for _, e := range both {
+		norm(e, w.FinalNorm)
+		n := batch * h
+		invariantCheck(t, e.k.f32ToBF16.Grid(uint32((n+255)/256), 1, 1).Block(256, 1, 1).On(stream).Launch(
+			e.dNormed.Ptr(), e.dXF16.Ptr(), int32(n)))
+	}
+	invariantCheck(t, head.Grid(uint32((vocab+31)/32), 1, 1).Block(64, 1, 1).On(stream).Launch(
+		w.LMHead.Data.Ptr(), p0.dXF16.Ptr(), p1.dXF16.Ptr(), p0.dLogits.Ptr(), p1.dLogits.Ptr(), int32(vocab), int32(h)))
+	for _, e := range both {
+		invariantCheck(t, e.k.argmax.Grid(batch, 1, 1).Block(256, 1, 1).On(stream).Launch(e.dLogits.Ptr(), e.dOutTokens.Ptr(), int32(vocab)))
+	}
+	invariantCheck(t, stream.Synchronize(context.Background()))
 }
 
 func m7HybridRead[T any](t *testing.T, d cuda.Slice[T]) []T {

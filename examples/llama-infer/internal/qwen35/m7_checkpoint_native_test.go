@@ -4,7 +4,9 @@ package qwen35
 
 import (
 	"context"
+	"math"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
@@ -80,28 +82,181 @@ func TestM7PairedFP8Checkpoint(t *testing.T) {
 	invariantCheck(t, err)
 	invariantCheck(t, e.dSlotIDs.Slice(0, len(slotIDs)).CopyFromHost(slotIDs))
 
-	var replicaBytes int
-	replica := func() *Engine {
-		r := &Engine{dev: e.dev, stream: e.stream, cfg: c, opts: e.opts, weights: e.weights, k: e.k,
-			convSlotStride: e.convSlotStride, ssmSlotBytes: e.ssmSlotBytes}
-		replicaBytes += m7CheckpointScratch(t, r, e)
-		invariantCheck(t, r.dSlotIDs.Slice(0, len(slotIDs)).CopyFromHost(slotIDs))
-		return r
-	}
-	r1, p0, p1 := replica(), replica(), replica()
-	for _, r := range []*Engine{p0, p1} {
-		invariantCheck(t, r.dConvState.CopyDeviceToDeviceAsync(e.dConvState, e.stream))
-		invariantCheck(t, r.dSSMState.CopyDeviceToDeviceAsync(e.dSSMState, e.stream))
-		invariantCheck(t, r.dKCache.CopyDeviceToDeviceAsync(e.dKCache, e.stream))
-		invariantCheck(t, r.dVCache.CopyDeviceToDeviceAsync(e.dVCache, e.stream))
-	}
-	t.Logf("model weights=%d bytes; three decode-only replicas=%d bytes; prefill tokens=277 slots=7; vocab=%d",
-		e.GPUWeightBytes(), replicaBytes, c.VocabSize)
-	testM7HybridTarget(t, [4]*Engine{e, r1, p0, p1}, fp8, head, slotIDs, first, lengths)
+	// Both phases share the one device state bank. The second logical
+	// wave needs its own activations and logits, not duplicated history.
+	p1 := &Engine{dev: e.dev, stream: e.stream, cfg: c, opts: e.opts, weights: e.weights, k: e.k,
+		convSlotStride: e.convSlotStride, ssmSlotBytes: e.ssmSlotBytes,
+		dConvState: e.dConvState, dSSMState: e.dSSMState, dKCache: e.dKCache, dVCache: e.dVCache}
+	scratch := m7CheckpointScratch(t, p1, e)
+	invariantCheck(t, p1.dSlotIDs.Slice(0, len(slotIDs)).CopyFromHost(slotIDs))
+	t.Logf("model weights=%d bytes; second decode scratch=%d bytes; single shared state bank; prefill tokens=277 slots=7; vocab=%d",
+		e.GPUWeightBytes(), scratch, c.VocabSize)
+	testM7CheckpointBounded(t, e, p1, fp8, head, slotIDs, first, lengths)
 }
 
-// m7CheckpointScratch duplicates only decode scratch and state. It does not
-// load the model again or allocate the engine's full prefill workspace.
+type m7CheckpointState struct {
+	conv []float32
+	ssm  []byte
+	k, v []uint16
+}
+
+func m7ReadCheckpointState(t *testing.T, e *Engine) m7CheckpointState {
+	t.Helper()
+	return m7CheckpointState{m7HybridRead(t, e.dConvState), m7HybridRead(t, e.dSSMState),
+		m7HybridRead(t, e.dKCache), m7HybridRead(t, e.dVCache)}
+}
+
+func (s m7CheckpointState) upload(t *testing.T, e *Engine) {
+	t.Helper()
+	invariantCheck(t, e.dConvState.CopyFromHost(s.conv))
+	invariantCheck(t, e.dSSMState.CopyFromHost(s.ssm))
+	invariantCheck(t, e.dKCache.CopyFromHost(s.k))
+	invariantCheck(t, e.dVCache.CopyFromHost(s.v))
+}
+
+func m7CompareCheckpointBits(t *testing.T, phase string, a, b []float32) {
+	t.Helper()
+	if len(a) != len(b) {
+		t.Fatalf("%s: length %d, want %d", phase, len(a), len(b))
+	}
+	for i, v := range a {
+		if math.Float32bits(v) != math.Float32bits(b[i]) {
+			t.Fatalf("%s[%d]: %08x vs %08x", phase, i, math.Float32bits(v), math.Float32bits(b[i]))
+		}
+	}
+}
+
+func (s m7CheckpointState) require(t *testing.T, phase string, want m7CheckpointState) {
+	t.Helper()
+	m7CompareCheckpointBits(t, phase+" convolution", s.conv, want.conv)
+	if !slices.Equal(s.ssm, want.ssm) || !slices.Equal(s.k, want.k) || !slices.Equal(s.v, want.v) {
+		t.Fatalf("%s: BF16 recurrence or KV differs", phase)
+	}
+}
+
+func testM7CheckpointBounded(t *testing.T, e, p1 *Engine, fp8, head *cuda.Kernel, slots, first, pos0 []int32) {
+	t.Helper()
+	const batch = 7
+	stream := e.stream
+	c := e.cfg
+	nLin, nFull, kv := c.NumLinearAttnLayers(), c.NumFullAttnLayers(), c.NumKeyValueHeads*c.HeadDim
+	seq, h, vocab := e.opts.MaxSeqLen, c.HiddenSize, c.VocabSize
+	pos1 := make([]int32, batch)
+	for row, pos := range pos0 {
+		pos1[row] = pos + 1
+	}
+	type output struct {
+		logits, hidden []float32
+		next           []int32
+	}
+	readOutput := func(k *Engine) output {
+		return output{m7HybridRead(t, k.dLogits.Slice(0, batch*vocab)), m7HybridRead(t, k.dNormed.Slice(0, batch*h)),
+			m7HybridRead(t, k.dOutTokens.Slice(0, batch))}
+	}
+	checkOutput := func(phase string, got, want output) {
+		t.Helper()
+		m7CompareCheckpointBits(t, phase+" logits", got.logits, want.logits)
+		m7CompareCheckpointBits(t, phase+" hidden", got.hidden, want.hidden)
+		if !slices.Equal(got.next, want.next) {
+			t.Fatalf("%s: greedy decisions differ", phase)
+		}
+	}
+	ordinary := func(tokens, positions []int32) output {
+		invariantCheck(t, e.dTokenIDs.Slice(0, batch).CopyFromHostAsync(tokens, stream))
+		invariantCheck(t, e.dPosIDs.Slice(0, batch).CopyFromHostAsync(positions, stream))
+		invariantCheck(t, e.launchForwardGraphBody(batch))
+		invariantCheck(t, stream.Synchronize(context.Background()))
+		return readOutput(e)
+	}
+
+	initial := m7ReadCheckpointState(t, e)
+	wantOut0 := ordinary(first, pos0)
+	want0 := m7ReadCheckpointState(t, e)
+	accepted := [batch]bool{true, false, false, true, false, false, true}
+	proposed := slices.Clone(wantOut0.next)
+	for row := range proposed {
+		if !accepted[row] {
+			proposed[row] = (proposed[row] + 1) % int32(vocab)
+		}
+	}
+	wantOut1 := ordinary(proposed, pos1)
+	want1 := m7ReadCheckpointState(t, e)
+	initial.upload(t, e)
+
+	// The initial host slices become the candidate first-step state.
+	// Each first wave is captured before the shared device bank advances.
+	got0 := initial
+	pairedM7Hybrid(t, e, p1, fp8, head, first, proposed, pos0, pos1,
+		func(layer int) {
+			invariantCheck(t, stream.Synchronize(context.Background()))
+			cw, sw := e.convSlotStride/nLin, e.ssmSlotBytes/nLin
+			for _, slot := range slots {
+				co, so := (int(slot)*nLin+layer)*cw, (int(slot)*nLin+layer)*sw
+				invariantCheck(t, e.dConvState.Slice(co, co+cw).CopyToHost(got0.conv[co:co+cw]))
+				invariantCheck(t, e.dSSMState.Slice(so, so+sw).CopyToHost(got0.ssm[so:so+sw]))
+			}
+		},
+		func(layer int) {
+			invariantCheck(t, stream.Synchronize(context.Background()))
+			for row, slot := range slots {
+				i := ((int(slot)*nFull+layer)*seq + int(pos0[row])) * kv
+				invariantCheck(t, e.dKCache.Slice(i, i+kv).CopyToHost(got0.k[i:i+kv]))
+				invariantCheck(t, e.dVCache.Slice(i, i+kv).CopyToHost(got0.v[i:i+kv]))
+			}
+		},
+	)
+	gotOut0, gotOut1 := readOutput(e), readOutput(p1)
+	checkOutput("first wave", gotOut0, wantOut0)
+	checkOutput("second wave", gotOut1, wantOut1)
+	got0.require(t, "first wave", want0)
+	m7ReadCheckpointState(t, e).require(t, "second wave", want1)
+
+	positions, tokens := slices.Clone(pos1), slices.Clone(wantOut0.next)
+	for row, id := range slots {
+		slot := int(id)
+		if keep := gotOut0.next[row] == proposed[row]; keep != accepted[row] {
+			t.Fatalf("slot %d: unexpected draft match %t", slot, keep)
+		}
+		cs, ce := slot*e.convSlotStride, (slot+1)*e.convSlotStride
+		ss, se := slot*e.ssmSlotBytes, (slot+1)*e.ssmSlotBytes
+		if slices.Equal(want0.conv[cs:ce], want1.conv[cs:ce]) || slices.Equal(want0.ssm[ss:se], want1.ssm[ss:se]) {
+			t.Fatalf("slot %d: recurrent fixture cannot distinguish second wave", slot)
+		}
+		if accepted[row] {
+			positions[row]++
+			tokens[row] = wantOut1.next[row]
+			copy(want0.conv[cs:ce], want1.conv[cs:ce])
+			copy(want0.ssm[ss:se], want1.ssm[ss:se])
+		} else {
+			invariantCheck(t, e.dConvState.Slice(cs, ce).CopyFromHost(got0.conv[cs:ce]))
+			invariantCheck(t, e.dSSMState.Slice(ss, se).CopyFromHost(got0.ssm[ss:se]))
+		}
+		for layer := 0; layer < nFull; layer++ {
+			k := ((slot*nFull+layer)*seq + int(pos1[row])) * kv
+			if slices.Equal(want0.k[k:k+kv], want1.k[k:k+kv]) || slices.Equal(want0.v[k:k+kv], want1.v[k:k+kv]) {
+				t.Fatalf("slot %d layer %d: KV fixture cannot distinguish tentative write", slot, layer)
+			}
+			if accepted[row] {
+				copy(want0.k[k:k+kv], want1.k[k:k+kv])
+				copy(want0.v[k:k+kv], want1.v[k:k+kv])
+			} else {
+				invariantCheck(t, e.dKCache.Slice(k, k+kv).CopyFromHost(got0.k[k:k+kv]))
+				invariantCheck(t, e.dVCache.Slice(k, k+kv).CopyFromHost(got0.v[k:k+kv]))
+			}
+		}
+	}
+	m7ReadCheckpointState(t, e).require(t, "mixed commit", want0)
+	gotThird := ordinary(tokens, positions)
+	gotThirdState := m7ReadCheckpointState(t, e)
+	want0.upload(t, e)
+	wantThird := ordinary(tokens, positions)
+	checkOutput("mixed continuation", gotThird, wantThird)
+	gotThirdState.require(t, "mixed continuation", m7ReadCheckpointState(t, e))
+	t.Log("packed M7: bitwise full vocabulary, two target waves, three accepts/four rejects and third continuation")
+}
+
+// m7CheckpointScratch duplicates only transient decode scratch, without model
+// weights, KV, recurrent state, or any prefill buffers.
 func m7CheckpointScratch(t *testing.T, r, e *Engine) int {
 	t.Helper()
 	var total int
@@ -111,7 +266,6 @@ func m7CheckpointScratch(t *testing.T, r, e *Engine) int {
 		{&r.dGDNOut, &e.dGDNOut}, {&r.dQ, &e.dQ}, {&r.dGate, &e.dGate},
 		{&r.dK, &e.dK}, {&r.dV, &e.dV}, {&r.dAttnOut, &e.dAttnOut},
 		{&r.dMLPGate, &e.dMLPGate}, {&r.dMLPUp, &e.dMLPUp}, {&r.dLogits, &e.dLogits},
-		{&r.dConvState, &e.dConvState},
 	} {
 		*p.dst = invariantAllocation[float32](t, r.dev, p.src.Len())
 		total += 4 * p.src.Len()
@@ -122,12 +276,6 @@ func m7CheckpointScratch(t *testing.T, r, e *Engine) int {
 		*p.dst = invariantAllocation[int32](t, r.dev, p.src.Len())
 		total += 4 * p.src.Len()
 	}
-	for _, p := range []struct{ dst, src *cuda.Slice[uint16] }{
-		{&r.dXF16, &e.dXF16}, {&r.dKCache, &e.dKCache}, {&r.dVCache, &e.dVCache},
-	} {
-		*p.dst = invariantAllocation[uint16](t, r.dev, p.src.Len())
-		total += 2 * p.src.Len()
-	}
-	r.dSSMState = invariantAllocation[byte](t, r.dev, e.dSSMState.Len())
-	return total + r.dSSMState.Len()
+	r.dXF16 = invariantAllocation[uint16](t, r.dev, e.dXF16.Len())
+	return total + 2*e.dXF16.Len()
 }
