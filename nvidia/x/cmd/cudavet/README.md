@@ -243,3 +243,20 @@ and B for candidate. Each sample's `provenance` supplies `arm`, `device_name`,
 `device-elapsed` measurements. Both pairs in each quartet must agree with
 the median direction. `-cudaprof-advise` optionally attaches the first five
 distinct rule findings from `cudaprof advise -json`.
+
+Pass `-optimizer` to require the kernel profiler to show that the bottleneck
+moved before promoting a candidate. Supply the ordered benchfmt JSON via
+`-cudaprof-compare` and one original `cudaprof kernel -json` report for each
+sample via repeated `-baseline-kernel-report` and
+`-candidate-kernel-report` flags, in the corresponding arm's trial order.
+Record the SHA-256 digest of each report as `limiter_report_sha256` in its
+sample's provenance. Each candidate sample must also record the checked
+cubin digest as `cubin_sha256`, or the checked PTX digest as `ptx_sha256`
+when no cubin is supplied. Each baseline sample must carry the same
+baseline artifact digest under that key.
+
+Promotion requires the host gate and A/B/B/A timing checks plus agreement
+within each profiler arm, a changed limiter, and reductions in duration and
+the original limiter score beyond the profiler repeats' noise. The ledger
+records consumed report digests, the comparison, and baseline actions. Use
+`-best -optimizer` to select only entries that passed this promotion check.

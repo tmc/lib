@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
+	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
 )
 
@@ -23,7 +24,8 @@ func TestEvaluateCommand(t *testing.T) {
 		}
 		return p
 	}
-	write("k.ptx", ".version 9.4\n.target sm_103a\n.address_size 64\n.visible .entry k() { ret; }\n")
+	ptx := ".version 9.4\n.target sm_103a\n.address_size 64\n.visible .entry k() { ret; }\n"
+	write("k.ptx", ptx)
 	write("base.sass", sasstest.Listing("k", "EXIT"))
 	write("spill.sass", sasstest.Listing("k", "STL", "EXIT"))
 	req := write("request.json", `{"ptx":"k.ptx"}`)
@@ -101,6 +103,46 @@ func TestEvaluateCommand(t *testing.T) {
 			}
 		})
 	}
+	t.Run("optimizer", func(t *testing.T) {
+		run(1, "-best", "-optimizer")
+		run(2, "-request", req, "-optimizer", "-gpu-receipt", fast)
+		noReports := run(1, "-request", req, "-optimizer", "-cudaprof-compare", filepath.Join(dir, "fast.json"))
+		if noReports.Verdict != kernelfuzz.RejectedLimiter {
+			t.Fatalf("expected limiter rejection without reports, got %+v", noReports)
+		}
+
+		var flags []string
+		bench := benchfmt.Run{Version: 1}
+		for i, ns := range []float64{200, 109, 110, 201} {
+			arm := string("ABBA"[i])
+			mode, flag, dram := "memory-bandwidth", "-baseline-kernel-report", 0.95
+			if arm == "B" {
+				mode, flag, dram = "issue", "-candidate-kernel-report", 0.30
+			}
+			report := fmt.Sprintf(`{"kernel_name":"k","device_name":"test device","arch":"sm_103a",
+				"validity":{"liveness_controls":{"passed":2},"contention":{"status":"uncontended"}},
+				"limiter":{"kernel":"k","limiter":%q,"confidence":0.8,"scores":[{"limiter":"memory-bandwidth","score":%g},{"limiter":"issue","score":0.8}],
+				"evidence":[{"name":"duration","value":%g,"unit":"ns"},{"name":"dram_bandwidth","basis":"counter-peak","unit":"%%","value":%g}]}}`,
+				mode, dram, ns, dram*100)
+			flags = append(flags, flag, write(fmt.Sprintf("report-%d.json", i), report))
+			bench.Samples = append(bench.Samples, benchfmt.Sample{
+				Name: "BenchmarkKernel", ID: fmt.Sprint(i), Source: "capture.json", Operations: 1, Scope: "isolated",
+				Provenance: map[string]string{"arm": arm, "device_name": "test device", "driver_version": "580.1", "cuda_version": "13.0",
+					"limiter_report_sha256": contract.SHA256Hex([]byte(report)), "ptx_sha256": contract.SHA256Hex([]byte(ptx))},
+				Measurements: []benchfmt.Measurement{{Unit: "gpu-ns/op", Value: &ns, Basis: "per-operation", Kind: "device-elapsed"}},
+			})
+		}
+		data, err := json.Marshal(bench)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := run(0, append([]string{"-request", req, "-optimizer", "-cudaprof-compare", write("optimizer.json", string(data))}, flags...)...)
+		best := run(0, "-best", "-optimizer")
+		if got.Optimizer == nil || !got.Optimizer.Comparison.LimiterChanged || got.Attempt != best.Attempt {
+			t.Fatalf("optimizer acceptance or best mismatch: %+v and %+v", got, best)
+		}
+	})
+
 	compare := write("compare.json", `{"base":{"device":"test device"},"target":{"device":"test device"},"ops":[{"op":"k","base_median_ns":100,"target_median_ns":50}]}`)
 	plain := run(1, "-request", req, "-cudaprof-compare", compare)
 	if plain.Verdict != kernelfuzz.RejectedInconsistent || plain.Stage2 == nil || plain.Stage2.CandidateMedianNs != 50 || plain.Stage2.SpeedupPct != 50 {

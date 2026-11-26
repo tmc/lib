@@ -32,15 +32,16 @@ type GPUReceipt struct {
 // HillClimbEntry records one attempt. Attempt counts submissions of the same
 // candidate, including a later submission with GPU evidence.
 type HillClimbEntry struct {
-	CandidateID string       `json:"candidate_id"`
-	ParentID    string       `json:"parent_id,omitempty"`
-	Attempt     uint64       `json:"attempt,omitempty"`
-	Timestamp   *time.Time   `json:"timestamp,omitempty"`
-	TargetArch  string       `json:"target_arch"`
-	Stage1      *GateReceipt `json:"stage1"`
-	Stage2      *GPUReceipt  `json:"stage2,omitempty"`
-	Verdict     string       `json:"verdict"`
-	Reason      string       `json:"reason"`
+	CandidateID string             `json:"candidate_id"`
+	ParentID    string             `json:"parent_id,omitempty"`
+	Attempt     uint64             `json:"attempt,omitempty"`
+	Timestamp   *time.Time         `json:"timestamp,omitempty"`
+	TargetArch  string             `json:"target_arch"`
+	Stage1      *GateReceipt       `json:"stage1"`
+	Stage2      *GPUReceipt        `json:"stage2,omitempty"`
+	Optimizer   *OptimizerEvidence `json:"optimizer,omitempty"`
+	Verdict     string             `json:"verdict"`
+	Reason      string             `json:"reason"`
 }
 
 const (
@@ -49,6 +50,7 @@ const (
 	Accepted             = "accepted"
 	RejectedRegression   = "rejected_regression"
 	RejectedInconsistent = "rejected_inconsistent"
+	RejectedLimiter      = "rejected_limiter"
 )
 
 // EvaluateCandidate runs the host gate before considering a GPU receipt.
@@ -68,9 +70,13 @@ func EvaluateCandidate(ctx context.Context, req GateRequest, stage2 *GPUReceipt)
 		e.Reason = strings.Join(stage1.RejectReasons, ", ")
 		return e, nil
 	}
+	return evaluateTiming(e, stage2), nil
+}
+
+func evaluateTiming(e HillClimbEntry, stage2 *GPUReceipt) HillClimbEntry {
 	if stage2 == nil {
 		e.Verdict, e.Reason = PendingGPU, "GPU receipt required"
-		return e, nil
+		return e
 	}
 	gpu := *stage2
 	gpu.AdviseTopCauses = append([]string(nil), stage2.AdviseTopCauses...)
@@ -105,7 +111,7 @@ func EvaluateCandidate(ctx context.Context, req GateRequest, stage2 *GPUReceipt)
 			e.Verdict, e.Reason = Accepted, "candidate median improved"
 		}
 	}
-	return e, nil
+	return e
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -247,7 +253,11 @@ func validateLedgerEntry(e HillClimbEntry) error {
 			return nil
 		}
 	case Accepted:
-		if e.Stage1.Pass && faster(e.Stage2) {
+		if e.Stage1.Pass && faster(e.Stage2) && (e.Optimizer == nil || optimizerQualified(e.Optimizer, e.Stage1)) {
+			return nil
+		}
+	case RejectedLimiter:
+		if e.Stage1.Pass && faster(e.Stage2) && e.Optimizer != nil && !optimizerQualified(e.Optimizer, e.Stage1) {
 			return nil
 		}
 	case RejectedRegression:
@@ -273,7 +283,8 @@ func faster(g *GPUReceipt) bool { return validGPU(g) && g.CandidateMedianNs < g.
 func BestAccepted(entries []HillClimbEntry) (HillClimbEntry, bool) {
 	var best HillClimbEntry
 	for _, e := range entries {
-		if e.Verdict != Accepted || e.Stage1 == nil || !e.Stage1.Pass || !faster(e.Stage2) {
+		if e.Verdict != Accepted || e.Stage1 == nil || !e.Stage1.Pass || !faster(e.Stage2) ||
+			(e.Optimizer != nil && !optimizerQualified(e.Optimizer, e.Stage1)) {
 			continue
 		}
 		if best.Stage2 == nil || e.Stage2.CandidateMedianNs < best.Stage2.CandidateMedianNs ||

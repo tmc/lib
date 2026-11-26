@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
@@ -23,6 +24,16 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	comparePath := fs.String("cudaprof-compare", "", "cudaprof compare or ordered benchfmt JSON")
 	advisePath := fs.String("cudaprof-advise", "", "optional cudaprof advise JSON")
 
+	optimizer := fs.Bool("optimizer", false, "require limiter movement for promotion")
+	var baselinePaths, candidatePaths []string
+	fs.Func("baseline-kernel-report", "baseline cudaprof kernel JSON, repeat in trial order", func(path string) error {
+		baselinePaths = append(baselinePaths, path)
+		return nil
+	})
+	fs.Func("candidate-kernel-report", "candidate cudaprof kernel JSON, repeat in trial order", func(path string) error {
+		candidatePaths = append(candidatePaths, path)
+		return nil
+	})
 	parent := fs.String("parent", "", "parent candidate ID")
 	best := fs.Bool("best", false, "print the lowest accepted median")
 	asJSON := fs.Bool("json", false, "print a JSON entry")
@@ -42,11 +53,21 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 		return fail(errors.New("use -gpu-receipt or -cudaprof-compare with optional -cudaprof-advise"))
 	}
 
+	if len(baselinePaths)+len(candidatePaths) > 0 && (!*optimizer || *comparePath == "") {
+		return fail(errors.New("kernel reports require -optimizer and -cudaprof-compare"))
+	}
+	if *optimizer && *gpuPath != "" {
+		return fail(errors.New("-optimizer requires ordered benchfmt JSON via -cudaprof-compare"))
+	}
+
 	var e kernelfuzz.HillClimbEntry
 	if *best {
 		es, err := kernelfuzz.ReadLedger(*path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fail(err)
+		}
+		if *optimizer {
+			es = slices.DeleteFunc(es, func(e kernelfuzz.HillClimbEntry) bool { return e.Optimizer == nil })
 		}
 		var ok bool
 		e, ok = kernelfuzz.BestAccepted(es)
@@ -71,25 +92,41 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 				return fail(errors.New("GPU receipt must be a JSON object"))
 			}
 		}
+		var compare, advice []byte
 		if *comparePath != "" {
-			compare, err := os.ReadFile(*comparePath)
+			compare, err = os.ReadFile(*comparePath)
 			if err != nil {
 				return fail(err)
 			}
-			var advice []byte
 			if *advisePath != "" {
 				advice, err = os.ReadFile(*advisePath)
 				if err != nil {
 					return fail(err)
 				}
 			}
-			gpu, err = kernelfuzz.ImportCudaprofReceipt(compare, advice, req.KernelName)
+		}
+		if *optimizer {
+			baseline, err := readKernelReports(baselinePaths)
 			if err != nil {
 				return fail(err)
 			}
+			candidate, err := readKernelReports(candidatePaths)
+			if err != nil {
+				return fail(err)
+			}
+			e, err = kernelfuzz.EvaluateOptimizerCandidate(context.Background(), req, compare, advice, baseline, candidate)
+			if err != nil {
+				return fail(err)
+			}
+		} else {
+			if compare != nil {
+				gpu, err = kernelfuzz.ImportCudaprofReceipt(compare, advice, req.KernelName)
+				if err != nil {
+					return fail(err)
+				}
+			}
+			e, err = kernelfuzz.EvaluateCandidate(context.Background(), req, gpu)
 		}
-
-		e, err = kernelfuzz.EvaluateCandidate(context.Background(), req, gpu)
 		if err != nil {
 			return fail(err)
 		}
@@ -114,4 +151,16 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func readKernelReports(paths []string) ([][]byte, error) {
+	var reports [][]byte
+	for _, path := range paths {
+		report, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		reports = append(reports, report)
+	}
+	return reports, nil
 }
