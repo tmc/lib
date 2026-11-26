@@ -439,14 +439,13 @@ extern "C" __global__ void qwen35_residual_add(
 }
 
 extern "C" __global__ void qwen35_swiglu_mul(
-    const float* __restrict__ gate,
+    float* __restrict__ gate,
     const float* __restrict__ up,
-    float* __restrict__ out,
     int n)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx < n) {
-        out[idx] = silu_f32(gate[idx]) * up[idx];
+        gate[idx] = silu_f32(gate[idx]) * up[idx];
     }
 }
 

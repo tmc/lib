@@ -723,6 +723,13 @@ func (e *Engine) convertXF32ToF16Pad8(x cuda.Slice[float32], cols, batch int) er
 	)
 }
 
+// launchSwiGLU replaces gate in place. Up must be a disjoint buffer.
+func (e *Engine) launchSwiGLU(gate, up cuda.Slice[float32], n int) error {
+	return e.k.swigluMul.Grid(uint32((n+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+		gate.Ptr(), up.Ptr(), int32(n),
+	)
+}
+
 func (e *Engine) launchLinearB1(w *GPUWeight, x, y cuda.Slice[float32]) error {
 	gridX := uint32((w.Rows + 3) / 4)
 	switch w.Format {
@@ -935,9 +942,7 @@ func (e *Engine) launchForwardGraphBody(batch int) error {
 			return err
 		}
 		totalInter := batch * c.IntermediateSize
-		if err := e.k.swigluMul.Grid(uint32((totalInter+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dMLPGate.Ptr(), e.dMLPUp.Ptr(), e.dMLPGate.Ptr(), int32(totalInter),
-		); err != nil {
+		if err := e.launchSwiGLU(e.dMLPGate, e.dMLPUp, totalInter); err != nil {
 			return err
 		}
 		if err := e.launchLinear(&lw.DownProj, e.dMLPGate, e.dMixOut, batch, false); err != nil {
@@ -1363,9 +1368,7 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 			return err
 		}
 		totalInter := M * c.IntermediateSize
-		if err := e.k.swigluMul.Grid(uint32((totalInter+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dPrefillGateM.Ptr(), e.dPrefillUpM.Ptr(), e.dPrefillGateM.Ptr(), int32(totalInter),
-		); err != nil {
+		if err := e.launchSwiGLU(e.dPrefillGateM, e.dPrefillUpM, totalInter); err != nil {
 			return err
 		}
 		if err := e.prefillLinear(&lw.DownProj, e.dPrefillGateM, e.dPrefillMixOut, M, false); err != nil {

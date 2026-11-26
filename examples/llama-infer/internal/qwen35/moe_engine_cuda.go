@@ -85,9 +85,7 @@ func (e *Engine) combineMoE(w *gpuMoEWeights, normed, sharedOut cuda.Slice[float
 		return err
 	}
 	n := routes * c.ExpertIntermediateSize
-	if err := e.k.swigluMul.Grid(uint32((n+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-		s.gate.Ptr(), s.up.Ptr(), s.gate.Ptr(), int32(n),
-	); err != nil {
+	if err := e.launchSwiGLU(s.gate, s.up, n); err != nil {
 		return err
 	}
 	if err := project(&w.down, s.gate, s.down, c.HiddenSize, c.ExpertIntermediateSize, 1); err != nil {
