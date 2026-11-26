@@ -39,6 +39,10 @@ type EngineOptions struct {
 	// PrefillTileFP8 opts into Tile IR for packed block-FP8 projections.
 	// Missing prepared kernels use groupwise CUDA prefill.
 	PrefillTileFP8 bool
+
+	// PrefillTileFP8Panel uses the experimental TMA projection for the
+	// measured packed shape. Other shapes use groupwise CUDA prefill.
+	PrefillTileFP8Panel bool
 }
 
 type kernels struct {
@@ -185,7 +189,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if opts.BatchInvariant || opts.ExactReplay {
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), 0)
 	}
-	requestedTile := opts.PrefillTileFP8
+	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
 	}
@@ -203,7 +207,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
 		}
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), major*10+minor)
-		if requestedTile && !opts.PrefillTileFP8 {
+		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel {
 			log.Printf("qwen35: Tile IR prefill needs sm_121 dense block-FP8 and packed mode")
 		}
 		if opts.PrefillFP8MMA && major*10+minor < 89 {
@@ -297,7 +301,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
-	if opts.PrefillTileFP8 {
+	if opts.PrefillTileFP8 || opts.PrefillTileFP8Panel {
 		e.prepareTilePrefill()
 	}
 	return e, nil

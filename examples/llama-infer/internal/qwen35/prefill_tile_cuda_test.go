@@ -68,3 +68,45 @@ func TestTilePrefillBoundary(t *testing.T) {
 		t.Fatal("M64 missing shape must retain legacy dispatch")
 	}
 }
+
+func TestSelectTilePanelPrefill(t *testing.T) {
+	opts := EngineOptions{PrefillTileFP8Panel: true}
+	if have := selectTilePrefill(opts, true, false, 121); !have.PrefillTileFP8Panel || !have.PrefillFP8MMA || have.PrefillTileFP8 {
+		t.Fatalf("panel requires groupwise fallback but leaves ordinary Tile off: %+v", have)
+	}
+	if have := selectTilePrefill(opts, true, false, 100); have.PrefillTileFP8Panel || have.PrefillFP8MMA {
+		t.Fatalf("unqualified device enabled panel prefill: %+v", have)
+	}
+	for _, exact := range []EngineOptions{
+		{PrefillTileFP8Panel: true, PrefillTileFP8: true, PrefillFP8MMA: true, BatchInvariant: true},
+		{PrefillTileFP8Panel: true, PrefillTileFP8: true, PrefillFP8MMA: true, ExactReplay: true},
+	} {
+		if have := selectTilePrefill(exact, true, false, 121); have.PrefillTileFP8Panel || have.PrefillTileFP8 || have.PrefillFP8MMA {
+			t.Fatalf("exact mode enabled packed prefill: %+v", have)
+		}
+	}
+}
+
+func TestTilePanelPrefillShapes(t *testing.T) {
+	weight := func(n, k int) GPUWeight {
+		return GPUWeight{Format: QuantFP8Block, Rows: n, Cols: k, ScaleCols: k / 128}
+	}
+	m := &GPUModelWeights{Layers: []GPULayerWeights{
+		{KProj: weight(1024, 5120), QProj: weight(5120, 5120), GateProj: weight(17408, 5120)},
+		{VProj: weight(1024, 5120), DownProj: weight(5120, 17408), OProj: weight(5120, 4096)},
+	}}
+	if got, want := tilePanelPrefillShapes(m), []tileProjection{{5120, 5120}, {1024, 5120}, {17408, 5120}}; !slices.Equal(got, want) {
+		t.Fatalf("got prepared panel shapes %v, want %v", got, want)
+	}
+	k := &prefill.Kernel{}
+	p := tilePrefill{panel: true, kernels: map[tileProjection]*prefill.Kernel{{5120, 5120}: k}}
+	w := &m.Layers[0].QProj
+	for _, tokens := range []int{63, 64, 65, 276, 277, 278, 512} {
+		if got := p.kernel(w, tokens) == k; got != (tokens == 277) {
+			t.Errorf("M=%d prepared panel=%t", tokens, got)
+		}
+	}
+	if !p.useLegacy(w, 64) {
+		t.Fatal("panel mode must retain the legacy cutoff at M64")
+	}
+}

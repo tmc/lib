@@ -65,6 +65,7 @@ func main() {
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
+	prefillTileFP8Panel := flag.Bool("prefill-fp8-tile-panel", false, "Use experimental TMA Tile IR for validated packed block-FP8 shapes on GB10")
 	prefillTileFP8 := flag.Bool("prefill-fp8-tile", false, "Use Tile IR for large packed block-FP8 projections on GB10")
 	prefillFP8MMA := flag.Bool("prefill-fp8-mma", false, "Use dynamic FP8 activations for large packed prefill projections")
 	flag.Parse()
@@ -83,14 +84,15 @@ func main() {
 		log.Fatalf("load tokenizer: %v", err)
 	}
 	eng, err := qwen35.NewEngine(*modelDir, qwen35.EngineOptions{
-		DeviceOrdinal:  *device,
-		MaxBatch:       *maxBatch,
-		MaxSeqLen:      *maxSeq,
-		UseCUDAGraph:   *useGraph,
-		ExactReplay:    *exactReplay,
-		BatchInvariant: *batchInvariant,
-		PrefillFP8MMA:  *prefillFP8MMA,
-		PrefillTileFP8: *prefillTileFP8,
+		DeviceOrdinal:       *device,
+		MaxBatch:            *maxBatch,
+		MaxSeqLen:           *maxSeq,
+		UseCUDAGraph:        *useGraph,
+		ExactReplay:         *exactReplay,
+		BatchInvariant:      *batchInvariant,
+		PrefillFP8MMA:       *prefillFP8MMA,
+		PrefillTileFP8:      *prefillTileFP8,
+		PrefillTileFP8Panel: *prefillTileFP8Panel,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)

@@ -5,6 +5,7 @@ package qwen35
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/tile/prefill"
@@ -12,7 +13,10 @@ import (
 
 type tileProjection struct{ rows, cols int }
 
+const panelPrefillTokens = 277
+
 type tilePrefill struct {
+	panel   bool
 	kernels map[tileProjection]*prefill.Kernel
 }
 
@@ -23,10 +27,13 @@ func selectTilePrefill(opts EngineOptions, blockFP8, moe bool, sm int) EngineOpt
 	if opts.BatchInvariant || opts.ExactReplay {
 		opts.PrefillFP8MMA = false
 		opts.PrefillTileFP8 = false
+		opts.PrefillTileFP8Panel = false
 		return opts
 	}
-	opts.PrefillTileFP8 = opts.PrefillTileFP8 && blockFP8 && !moe && sm == 121
-	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillTileFP8
+	available := blockFP8 && !moe && sm == 121
+	opts.PrefillTileFP8 = opts.PrefillTileFP8 && available
+	opts.PrefillTileFP8Panel = opts.PrefillTileFP8Panel && available
+	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillTileFP8 || opts.PrefillTileFP8Panel
 	return opts
 }
 
@@ -53,8 +60,14 @@ func tilePrefillShapes(weights *GPUModelWeights) []tileProjection {
 	return shapes
 }
 
+func tilePanelPrefillShapes(weights *GPUModelWeights) []tileProjection {
+	return slices.DeleteFunc(tilePrefillShapes(weights), func(p tileProjection) bool {
+		return p.cols != 5120 || p.rows != 1024 && p.rows != 5120 && p.rows != 17408
+	})
+}
+
 func (p *tilePrefill) kernel(w *GPUWeight, tokens int) *prefill.Kernel {
-	if tokens < 64 || tokens > maxPrefillChunk {
+	if tokens < 64 || tokens > maxPrefillChunk || p.panel && tokens != panelPrefillTokens {
 		return nil
 	}
 	key, ok := tileShape(w)
@@ -70,12 +83,24 @@ func (p *tilePrefill) useLegacy(w *GPUWeight, tokens int) bool {
 
 func (e *Engine) prepareTilePrefill() {
 	shapes := tilePrefillShapes(e.weights)
+	tokens := maxPrefillChunk
+	e.tilePrefill.panel = e.opts.PrefillTileFP8Panel
+	mode := "baseline"
+	if e.tilePrefill.panel {
+		shapes = tilePanelPrefillShapes(e.weights)
+		tokens = panelPrefillTokens
+		mode = "TMA panel"
+	}
 	e.tilePrefill.kernels = make(map[tileProjection]*prefill.Kernel, len(shapes))
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	for _, key := range shapes {
-		p := prefill.BlockFP8{Tokens: maxPrefillChunk, Outputs: key.rows, Depth: key.cols}
-		program, err := p.CompileDynamic(ctx)
+		p := prefill.BlockFP8{Tokens: tokens, Outputs: key.rows, Depth: key.cols}
+		compile := p.CompileDynamic
+		if e.tilePrefill.panel {
+			compile = p.CompilePanel
+		}
+		program, err := compile(ctx)
 		if err == nil {
 			var kernel *prefill.Kernel
 			kernel, err = program.Load(e.dev)
@@ -90,7 +115,7 @@ func (e *Engine) prepareTilePrefill() {
 			break
 		}
 	}
-	log.Printf("qwen35: Tile IR prefill ready for %d/%d projection shapes", len(e.tilePrefill.kernels), len(shapes))
+	log.Printf("qwen35: Tile IR prefill ready for %d/%d projection shapes (%s)", len(e.tilePrefill.kernels), len(shapes), mode)
 }
 
 func (p *tilePrefill) close() {
