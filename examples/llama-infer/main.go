@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,7 +49,8 @@ type Config struct {
 	MMapWeights bool
 	Prompt      string
 	// HTTPAddr sets the optional address for the live telemetry HTTP server.
-	HTTPAddr string
+	HTTPAddr      string
+	gpuvisHandler http.Handler
 	// PeerAddr sets an optional peer node to join into the P2P inference mesh.
 	PeerAddr string
 	// NodeKeyPath stores the persistent Iroh node key. An empty path uses an
@@ -335,6 +337,7 @@ func main() {
 	genTokens := flag.Int("gen-tokens", 10, "tokens to generate in one-shot CLI mode; when explicitly passed, also sets HTTP serving serve.default_max_tokens (HTTP default is 64 when omitted)")
 	maxSeqLenFlag := flag.Int("max-seq-len", 2048, "maximum sequence length / KV cache context limit, up to the model's max_position_embeddings (0 uses all of it)")
 	fuseEGraph := flag.Bool("fuse-egraph", false, "enable E-Graph equality saturation (f16 uses discrete kernels)")
+	gpuvisBundle := flag.String("gpuvis-retained-bundle", "", "Mount /debug/gpuvis from a calibrated IKET bundle with gpuvis_capture.json (requires LLAMA_GPUVIS_TOKEN)")
 	httpAddr := flag.String("http", "", "HTTP address to serve live telemetry dashboard (e.g. :8080)")
 	peerAddr := flag.String("peer", "", "peer HTTP address to join into P2P inference mesh (e.g. gpu-host:8080)")
 	nodeKeyPath := flag.String("node-key", defaultNodeKeyPath(), "path to persistent Iroh node key")
@@ -569,6 +572,15 @@ func main() {
 
 	if *serve && cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"
+	}
+	if *gpuvisBundle != "" {
+		if cfg.HTTPAddr == "" {
+			log.Fatal("llama-infer: -gpuvis-retained-bundle requires HTTP serving")
+		}
+		cfg.gpuvisHandler, err = openServeGPUVis(*gpuvisBundle, os.Getenv("LLAMA_GPUVIS_TOKEN"))
+		if err != nil {
+			log.Fatalf("llama-infer: GPUVis: %v", err)
+		}
 	}
 	if err := validateServeTPFlag(flag.CommandLine, cfg.ServeMode, cfg.HTTPAddr); err != nil {
 		log.Fatalf("llama-infer: %v", err)

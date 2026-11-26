@@ -718,6 +718,9 @@ func (scheduler *requestSlotScheduler) snapshot() RequestQueueTelemetry {
 }
 
 func (s *TelemetryServer) routes() {
+	if s.cfg.gpuvisHandler != nil {
+		s.mux.Handle(serveGPUVisPath, s.cfg.gpuvisHandler)
+	}
 	for _, path := range []string{"/debug/settings", "/debug/runtime", "/debug/config_dump"} {
 		s.mux.Handle(path, http.HandlerFunc(s.handleSettings))
 	}
