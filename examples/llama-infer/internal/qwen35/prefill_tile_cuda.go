@@ -30,13 +30,17 @@ func selectTilePrefill(opts EngineOptions, blockFP8, moe bool, sm int) EngineOpt
 		opts.PrefillTileFP8Panel = false
 		opts.PrefillTileFP8Overlap = false
 		opts.PrefillTileFP8Wide = false
+		opts.PrefillFP8CooperativeCubin = ""
 		return opts
 	}
 	available := blockFP8 && !moe && sm == 121
 	opts.PrefillTileFP8 = opts.PrefillTileFP8 && available
 	opts.PrefillTileFP8Panel = opts.PrefillTileFP8Panel && available
 	opts.PrefillTileFP8Overlap = opts.PrefillTileFP8Overlap && available
-	opts.PrefillTileFP8Wide = opts.PrefillTileFP8Wide && available
+	if !available {
+		opts.PrefillFP8CooperativeCubin = ""
+	}
+	opts.PrefillTileFP8Wide = available && (opts.PrefillTileFP8Wide || opts.PrefillFP8CooperativeCubin != "")
 	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide
 	return opts
 }

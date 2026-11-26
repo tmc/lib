@@ -1,0 +1,54 @@
+//go:build !darwin && !tpu
+
+package qwen35
+
+import "testing"
+
+func TestCooperativePrefillSelection(t *testing.T) {
+	const path = "cooperative.cubin"
+	for _, test := range []struct {
+		name                                      string
+		sm                                        int
+		denseFP8, moe, invariant, replay, enabled bool
+	}{
+		{"dense GB10", 121, true, false, false, false, true},
+		{"other architecture", 120, true, false, false, false, false},
+		{"routed", 121, true, true, false, false, false},
+		{"NVFP4", 121, false, false, false, false, false},
+		{"invariant", 121, true, false, true, false, false},
+		{"exact replay", 121, true, false, false, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			opts := EngineOptions{PrefillFP8CooperativeCubin: path, BatchInvariant: test.invariant, ExactReplay: test.replay}
+			got := selectTilePrefill(opts, test.denseFP8, test.moe, test.sm)
+			wantPath := ""
+			if test.enabled {
+				wantPath = path
+			}
+			if got.PrefillFP8CooperativeCubin != wantPath ||
+				got.PrefillTileFP8Wide != test.enabled || got.PrefillFP8MMA != test.enabled {
+				t.Fatalf("selectTilePrefill = %+v, want cooperative cubin %q", got, wantPath)
+			}
+		})
+	}
+}
+
+func TestCooperativePrefillShapeAndArtifact(t *testing.T) {
+	valid := GPUWeight{Rows: 17408, Cols: 5120, ScaleCols: 40, Format: QuantFP8Block}
+	if !cooperativeWeight(&valid) {
+		t.Fatal("qualified shape was rejected")
+	}
+	for _, bad := range []GPUWeight{
+		{Rows: 1024, Cols: 5120, ScaleCols: 40, Format: QuantFP8Block},
+		{Rows: 5120, Cols: 17408, ScaleCols: 136, Format: QuantFP8Block},
+		{Rows: 17408, Cols: 5120, ScaleCols: 39, Format: QuantFP8Block},
+		{Rows: 17408, Cols: 5120, ScaleCols: 40, Format: QuantBF16},
+	} {
+		if cooperativeWeight(&bad) {
+			t.Fatalf("accepted unqualified weight: %+v", bad)
+		}
+	}
+	if err := verifyCooperativePrefill([]byte("wrong artifact")); err == nil {
+		t.Fatal("accepted unqualified cubin")
+	}
+}

@@ -65,6 +65,7 @@ func main() {
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
+	cooperativePrefillCubin := flag.String("prefill-fp8-cooperative-cubin", "", "Path to the qualified GB10 cooperative block-FP8 prefill cubin")
 	prefillTileFP8Wide := flag.Bool("prefill-fp8-tile-wide", false, "Use staged TMA prefill with wider tiles for the validated 17408-column projection on GB10")
 	prefillTileFP8Overlap := flag.Bool("prefill-fp8-tile-overlap", false, "Use experimental staged TMA Tile IR for validated packed block-FP8 shapes on GB10")
 	prefillTileFP8Panel := flag.Bool("prefill-fp8-tile-panel", false, "Use experimental TMA Tile IR for validated packed block-FP8 shapes on GB10")
@@ -86,17 +87,18 @@ func main() {
 		log.Fatalf("load tokenizer: %v", err)
 	}
 	eng, err := qwen35.NewEngine(*modelDir, qwen35.EngineOptions{
-		DeviceOrdinal:         *device,
-		MaxBatch:              *maxBatch,
-		MaxSeqLen:             *maxSeq,
-		UseCUDAGraph:          *useGraph,
-		ExactReplay:           *exactReplay,
-		BatchInvariant:        *batchInvariant,
-		PrefillFP8MMA:         *prefillFP8MMA,
-		PrefillTileFP8:        *prefillTileFP8,
-		PrefillTileFP8Panel:   *prefillTileFP8Panel,
-		PrefillTileFP8Overlap: *prefillTileFP8Overlap,
-		PrefillTileFP8Wide:    *prefillTileFP8Wide,
+		DeviceOrdinal:              *device,
+		MaxBatch:                   *maxBatch,
+		MaxSeqLen:                  *maxSeq,
+		UseCUDAGraph:               *useGraph,
+		ExactReplay:                *exactReplay,
+		BatchInvariant:             *batchInvariant,
+		PrefillFP8MMA:              *prefillFP8MMA,
+		PrefillTileFP8:             *prefillTileFP8,
+		PrefillTileFP8Panel:        *prefillTileFP8Panel,
+		PrefillTileFP8Overlap:      *prefillTileFP8Overlap,
+		PrefillTileFP8Wide:         *prefillTileFP8Wide,
+		PrefillFP8CooperativeCubin: *cooperativePrefillCubin,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)
