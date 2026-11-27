@@ -1,6 +1,10 @@
 package cudaview
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+)
 
 // PipelineTier represents one stage in the Go -> CUDA C++ -> Tile IR -> PTX -> SASS compilation hierarchy.
 type PipelineTier struct {
@@ -21,6 +25,7 @@ type PipelineLine struct {
 	Opcode           string             `json:"opcode,omitempty"`
 	Category         string             `json:"category,omitempty"`
 	Offset           string             `json:"offset,omitempty"`
+	StallDelta       *float64           `json:"stall_delta,omitempty"`
 	StallPct         float64            `json:"stall_pct,omitempty"`
 	StallBreakdown   map[string]float64 `json:"stall_breakdown,omitempty"`
 	StallTooltip     string             `json:"stall_tooltip,omitempty"`
@@ -46,6 +51,7 @@ type PipelineLine struct {
 
 // PipelineViewData is the data model passed to the web template and API endpoints.
 type PipelineViewData struct {
+	Limiter       *limiter.Verdict          `json:"limiter,omitempty"`
 	Diagnostics   []string                  `json:"diagnostics,omitempty"`
 	Modules       []PipelineModule          `json:"-"`
 	Title         string                    `json:"title"`

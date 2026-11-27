@@ -371,6 +371,29 @@ select:focus, input[type="text"]:focus {
 .spill-context[hidden]{display:none;}
 .spill-context .panel{min-width:200px;}
 
+.limiter-banner {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  background: #1a2635;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.limiter-banner strong { color: #88d3ff; }
+.limiter-banner .limiter-actions { color: var(--text-muted); }
+.badge-reg.stall-sample-badge {
+  color: #ffdfb2;
+  border-color: #a36e36;
+  background: linear-gradient(90deg, #a06032 var(--stall-heat), #38291e var(--stall-heat));
+}
+.badge-reg.stall-delta-badge {
+  color: #bfe1ff;
+  border-color: #487ea6;
+  background: #20374e;
+}
 </style>
 </head>
 <body>
@@ -392,6 +415,21 @@ select:focus, input[type="text"]:focus {
     <button class="btn" id="btn-changes" onclick="toggleChangesOnly()">Changes Only</button>
   </div>
 </header>
+{{if or .BaseLimiter .TargetLimiter .LimiterComparison}}
+<section class="limiter-banner" aria-label="Limiter verdict">
+  <strong>Limiter verdict</strong>
+  {{with .LimiterComparison}}
+  <span class="limiter-shift">{{.Base}} → {{.Candidate}}</span>
+  {{with .BaseLimiter}}{{if .Name}}<span>Baseline limiter score Δ {{printf "%+.3f" .Delta}}</span>{{end}}{{end}}
+  {{if gt .Speedup 0.0}}<span>{{printf "%.2f" .Speedup}}× speedup</span>{{end}}
+  {{range .Notes}}<span class="limiter-actions">{{.}}</span>{{end}}
+  {{end}}
+  {{with .BaseLimiter}}<span>Base {{.Kernel}} · {{.Limiter}} · confidence {{printf "%.2f" .Confidence}}</span>
+  {{range $i, $a := .Actions}}{{if lt $i 3}}<span class="limiter-actions" title="{{$a.Text}}">{{$a.ID}}</span>{{end}}{{end}}{{end}}
+  {{with .TargetLimiter}}<span>Candidate {{.Kernel}} · {{.Limiter}} · confidence {{printf "%.2f" .Confidence}}</span>
+  {{range $i, $a := .Actions}}{{if lt $i 3}}<span class="limiter-actions" title="{{$a.Text}}">{{$a.ID}}</span>{{end}}{{end}}{{end}}
+</section>
+{{end}}
 
 <div class="summary-bar">
   {{$s := .Summary}}
@@ -537,6 +575,7 @@ function applyRowFilters(){
    mainListings[i].set({name:side,file_name:side,language:'sass',lines:rows.map(r=>({
      ...r[side],num:r.num,text:(r.type==='match'?' ':r.type==='modify'?'~':side==='base'?'-':'+')+' '+(r[side]?.text||''),
      diff_type:r.type,new_spill:side==='candidate'&&r.new_spill,
+     stall_delta:side==='candidate'&&(r.stall_delta_known||r.stall_delta)?(r.stall_delta||0):undefined,
      trace_keys:side==='candidate'?keys(r.candidate?.spill_trace):[],
    }))});
  });

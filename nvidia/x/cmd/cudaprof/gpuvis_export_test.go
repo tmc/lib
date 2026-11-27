@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"os"
@@ -748,6 +750,12 @@ func TestGPUVisExportRealSGLangCopilotSample(t *testing.T) {
 
 func writeGPUVisTestCaptureFile(t *testing.T, dir string) string {
 	t.Helper()
+	path := filepath.Join(dir, "capture.pprof")
+	writeTestCaptureFile(t, path, gpuvisJournalCapture())
+	return path
+}
+
+func gpuvisJournalCapture() *cudaprof.Capture {
 	b := newJournalBuilder()
 	b.traceActivity("kernel", "decode_gemm", 0, 7, 1764000000049000000, 1764000000065000000, 1)
 	b.traceActivity("graph_trace", "", 0, 7, 1764000000048000000, 1764000000066500000, 1)
@@ -763,12 +771,164 @@ func writeGPUVisTestCaptureFile(t *testing.T, dir string) string {
 	})
 	journal := b.finalize()
 
-	capPath := filepath.Join(dir, "capture.pprof")
 	prov, _ := json.Marshal(map[string]any{"device": "NVIDIA GB10", "arch": "sm_121a"})
-	cap := testCapture(map[string][]byte{
+	return testCapture(map[string][]byte{
 		"capture.journal":         journal,
 		"capture-provenance.json": prov,
 	}, completeStatus())
-	writeTestCaptureFile(t, capPath, cap)
-	return capPath
+}
+
+func TestGPUVisExportDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	capturePath := writeGPUVisTestCaptureFile(t, dir)
+	captureBytes, err := os.ReadFile(capturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(captureBytes)
+	wantSHA := hex.EncodeToString(digest[:])
+	stallPath := filepath.Join(dir, "stallmap.json")
+	limiterPath := filepath.Join(dir, "limiter.json")
+	mismatchPath := filepath.Join(dir, "mismatch.json")
+	servingPath := filepath.Join(dir, "serving.jsonl")
+	outPath := filepath.Join(dir, "out.jsonl")
+	for path, data := range map[string]string{
+		stallPath:    `{"schema":"cudaprof-stallmap/v1","kernel":"fused_decode","total_samples":12,"unlocated_samples":0,"unknown_samples":0,"reasons":[{"reason":"long_scoreboard","samples":12}],"pcs":[{"offset":0,"opcode":"LDG.E","line":2,"file":"decode.py","samples":2,"stalls":{"long_scoreboard":2},"top":"long_scoreboard"},{"offset":16,"opcode":"FFMA","line":2,"file":"decode.py","samples":10,"stalls":{"long_scoreboard":10},"top":"long_scoreboard"}],"lines":[{"file":"decode.py","line":2,"samples":12,"stalls":{"long_scoreboard":12},"top":"long_scoreboard","pcs":[0,16]}]}`,
+		limiterPath:  `{"kernel":"fused_decode","limiter":"latency","confidence":0.8,"scores":[],"evidence":[],"actions":[{"id":"hide-latency","text":"Increase eligible warps."}]}`,
+		mismatchPath: `{"kernel":"other_decode","limiter":"latency","confidence":0.8}`,
+		servingPath:  `{"v":0,"type":"hello","t_ns":1000,"engine":"sglang","coverage":{"requests":true},"config":{"page_size":1,"cudaprof":{"existing":true}}}` + "\n",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, test := range []struct {
+		name                                string
+		args                                []string
+		wantStall, wantLimiter, wantServing bool
+	}{
+		{"no diagnostics", nil, false, false, false},
+		{"stallmap only", []string{"-stallmap", stallPath}, true, false, false},
+		{"limiter only", []string{"--limiter=" + limiterPath}, false, true, false},
+		{"serving merge", []string{"--stallmap=" + stallPath, "-limiter", limiterPath, "-serving-events", servingPath}, true, true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := append([]string{"-format", "gpuvis", "-o", outPath, capturePath}, test.args...)
+			if err := runExportCommand(args); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(outPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			line, _, _ := bytes.Cut(raw, []byte("\n"))
+			var hello struct {
+				Engine string `json:"engine"`
+				Config struct {
+					PageSize int `json:"page_size"`
+					Cudaprof struct {
+						gpuvisDiagnostics
+						Existing bool `json:"existing"`
+					} `json:"cudaprof"`
+				} `json:"config"`
+			}
+			if err := json.Unmarshal(line, &hello); err != nil {
+				t.Fatal(err)
+			}
+			profile := hello.Config.Cudaprof
+			var sha string
+			if test.wantStall || test.wantLimiter {
+				sha = wantSHA
+			}
+			if profile.CaptureSHA256 != sha {
+				t.Fatalf("capture SHA-256 = %q, want %q", profile.CaptureSHA256, sha)
+			}
+			if (profile.Stallmap != nil) != test.wantStall || (profile.Limiter != nil) != test.wantLimiter {
+				t.Fatalf("wrong attachment disposition: %s", line)
+			}
+			if m := profile.Stallmap; m != nil {
+				if m.Schema != "cudaprof-stallmap/v1" || m.Kernel != "fused_decode" || m.TotalSamples != 12 || m.CubinMatch != "unverified" ||
+					len(m.Reasons) != 1 || m.Reasons[0].Reason != "long_scoreboard" || len(m.HotPCs) != 2 ||
+					m.HotPCs[0].Offset != 16 || m.HotPCs[0].Stalls["long_scoreboard"] != 10 {
+					t.Fatalf("wrong stall summary: %+v", m)
+				}
+			}
+			if v := profile.Limiter; v != nil {
+				if v.Kernel != "fused_decode" || v.Confidence != 0.8 || len(v.Actions) != 1 || v.Actions[0].ID != "hide-latency" {
+					t.Fatalf("wrong verdict: %+v", v)
+				}
+			}
+			if test.wantServing && (hello.Engine != "sglang" || hello.Config.PageSize != 1 || !profile.Existing) {
+				t.Fatalf("serving hello config lost: %s", line)
+			}
+		})
+	}
+
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"wrong format", []string{"-format", "perfetto", "-stallmap", stallPath}, "require -format gpuvis"},
+		{"missing path", []string{"-format", "gpuvis", "-limiter="}, "requires a JSON path"},
+		{"missing verdict", []string{"-format", "gpuvis", "-limiter", filepath.Join(dir, "missing.json")}, "limiter"},
+		{"wrong stall schema", []string{"-format", "gpuvis", "-stallmap", limiterPath}, "stallmap"},
+		{"mismatched kernels", []string{"-format", "gpuvis", "-stallmap", stallPath, "-limiter", mismatchPath}, "differs from limiter kernel"},
+		{"output aliases input", []string{"-format", "gpuvis", "-stallmap", stallPath, "-o", stallPath}, "input"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := runExportCommand(append(append([]string{"-o", outPath}, test.args...), capturePath))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestGPUVisExportStallmapCubinBinding(t *testing.T) {
+	dir := t.TempDir()
+	cap := gpuvisJournalCapture()
+	cap.Code.CUBIN = "retained.cubin"
+	cap.Files[cap.Code.CUBIN] = []byte("fixture image bytes")
+	input := filepath.Join(dir, "with-cubin.pprof")
+	writeTestCaptureFile(t, input, cap)
+
+	digest := sha256.Sum256(cap.Files[cap.Code.CUBIN])
+	for _, tt := range []struct {
+		name   string
+		digest string
+		want   string
+	}{
+		{"matched", hex.EncodeToString(digest[:]), ""},
+		{"wrong image", strings.Repeat("f", 64), "CUBIN"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stallPath := filepath.Join(dir, "stallmap.json")
+			data := `{"schema":"cudaprof-stallmap/v1","kernel":"decode_gemm","cubin_sha256":"` + tt.digest +
+				`","total_samples":1,"pcs":[{"offset":0,"opcode":"FFMA","samples":1,"stalls":{"selected":1}}]}`
+			if err := os.WriteFile(stallPath, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out.jsonl")
+			err := runExportCommand([]string{"-format", "gpuvis", "-stallmap", stallPath, "-o", out, input})
+			if tt.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("error = %v, want %q", err, tt.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hello, _, _ := bytes.Cut(raw, []byte("\n"))
+			if !bytes.Contains(hello, []byte(`"cubin_match":"matched_capture"`)) {
+				t.Fatalf("hello did not record match: %s", hello)
+			}
+		})
+	}
 }

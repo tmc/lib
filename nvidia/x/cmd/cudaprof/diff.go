@@ -17,7 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-const diffUsage = "usage: cudaprof diff [--json | --web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
+const diffUsage = "usage: cudaprof diff [--json | --web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] [-stallmap file] [-limiter file] [-base-stallmap file] [-base-limiter file] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
 	"  diff compares SASS disassembly, not time. To compare device time by kernel,\n" +
 	"  with launch counts and time per launch: cudaprof compare base.pprof target.pprof"
 
@@ -46,9 +46,29 @@ func runDiff(w io.Writer, rawArgs []string) error {
 	var kernelFilter string
 	var baseKernel, targetKernel string
 	var paired bool
+	var baseProfile, targetProfile viewProfilePaths
+	profileFlags := map[string]*string{
+		"stallmap": &targetProfile.stallmap, "limiter": &targetProfile.limiter,
+		"base-stallmap": &baseProfile.stallmap, "base-limiter": &baseProfile.limiter,
+	}
 	posArgs := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if dest := profileFlags[name]; dest != nil && strings.HasPrefix(arg, "-") {
+			if !hasValue {
+				if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
+					return errors.New("flag needs an argument: " + arg)
+				}
+				i++
+				value = args[i]
+			}
+			if value == "" {
+				return errors.New("flag needs a non-empty argument: " + arg)
+			}
+			*dest = value
+			continue
+		}
 		switch {
 		case arg == "--no-color" || arg == "-no-color":
 			useColor = false
@@ -113,6 +133,11 @@ func runDiff(w io.Writer, rawArgs []string) error {
 		return errors.New(diffUsage)
 	}
 
+	hasProfile := baseProfile != (viewProfilePaths{}) || targetProfile != (viewProfilePaths{})
+	if hasProfile && !jsonOutput && htmlOut == "" && !web {
+		return errors.New("stallmap and limiter flags require --web, --html, or --json")
+	}
+
 	if paired && (baseKernel == "" || targetKernel == "") {
 		return errors.New("--base-kernel and --target-kernel must be supplied together")
 	}
@@ -124,7 +149,7 @@ func runDiff(w io.Writer, rawArgs []string) error {
 		if paired || web || htmlOut != "" || explain {
 			return errors.New("--json cannot be combined with explicit pairs, --web, --html, or --explain")
 		}
-		data, err := buildDiffViewData(posArgs[0], posArgs[1], kernelFilter, limits)
+		data, err := buildProfiledDiffViewData(posArgs[0], posArgs[1], kernelFilter, limits, baseProfile, targetProfile)
 		if err != nil {
 			return err
 		}
@@ -137,6 +162,9 @@ func runDiff(w io.Writer, rawArgs []string) error {
 			}
 			data.AddedSpills = kept
 		}
+		if hasProfile {
+			return json.NewEncoder(w).Encode(data)
+		}
 		return json.NewEncoder(w).Encode(struct {
 			AddedSpills []cudaview.SpillDelta `json:"added_spills"`
 		}{data.AddedSpills})
@@ -144,14 +172,16 @@ func runDiff(w io.Writer, rawArgs []string) error {
 
 	if web || htmlOut != "" {
 		return runDiffWeb(DiffWebOptions{
-			BaseFile:     posArgs[0],
-			TargetFile:   posArgs[1],
-			KernelFilter: kernelFilter,
-			HTTPAddr:     httpAddr,
-			HTMLOut:      htmlOut,
-			NoBrowser:    noBrowser,
-			Limits:       limits,
-			Writer:       w,
+			BaseFile:      posArgs[0],
+			TargetFile:    posArgs[1],
+			KernelFilter:  kernelFilter,
+			HTTPAddr:      httpAddr,
+			HTMLOut:       htmlOut,
+			NoBrowser:     noBrowser,
+			Limits:        limits,
+			Writer:        w,
+			BaseProfile:   baseProfile,
+			TargetProfile: targetProfile,
 		})
 	}
 

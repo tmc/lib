@@ -2,8 +2,10 @@ package cudaview
 
 import (
 	"encoding/json"
-	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"html/template"
+
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 )
 
 // DiffRowType specifies the relationship between baseline and candidate instructions in a diff row.
@@ -45,15 +47,16 @@ type DiffInstruction struct {
 
 // DiffRow represents a single aligned comparison row between baseline and candidate.
 type DiffRow struct {
-	Num            int              `json:"num"`
-	Type           DiffRowType      `json:"type"`
-	Base           *DiffInstruction `json:"base,omitempty"`
-	Candidate      *DiffInstruction `json:"candidate,omitempty"`
-	StallDelta     float64          `json:"stall_delta,omitempty"`
-	StallReason    string           `json:"stall_reason,omitempty"`
-	StallSummary   string           `json:"stall_summary,omitempty"`
-	NewSpill       bool             `json:"new_spill,omitempty"`
-	HasLocalMemory bool             `json:"has_local_memory,omitempty"`
+	StallDeltaKnown bool             `json:"stall_delta_known,omitempty"`
+	Num             int              `json:"num"`
+	Type            DiffRowType      `json:"type"`
+	Base            *DiffInstruction `json:"base,omitempty"`
+	Candidate       *DiffInstruction `json:"candidate,omitempty"`
+	StallDelta      float64          `json:"stall_delta,omitempty"`
+	StallReason     string           `json:"stall_reason,omitempty"`
+	StallSummary    string           `json:"stall_summary,omitempty"`
+	NewSpill        bool             `json:"new_spill,omitempty"`
+	HasLocalMemory  bool             `json:"has_local_memory,omitempty"`
 }
 
 // DiffSummary contains high-level differential statistics between two captures.
@@ -100,17 +103,20 @@ type StallShiftSummary struct {
 
 // DiffViewData is the data model passed to the differential web template and HTTP endpoints.
 type DiffViewData struct {
-	AddedSpills     []SpillDelta           `json:"added_spills"`
-	SpillContext    []PipelineTier         `json:"spill_context,omitempty"`
-	Title           string                 `json:"title"`
-	BaseCapture     string                 `json:"base_capture"`
-	TargetCapture   string                 `json:"target_capture"`
-	Kernels         []string               `json:"kernels"`
-	ActiveKernel    string                 `json:"active_kernel"`
-	KernelRows      map[string][]DiffRow   `json:"kernel_rows"`
-	ActiveRows      []DiffRow              `json:"active_rows"`
-	Summary         DiffSummary            `json:"summary"`
-	KernelSummaries map[string]DiffSummary `json:"kernel_summaries"`
+	BaseLimiter       *limiter.Verdict       `json:"base_limiter,omitempty"`
+	TargetLimiter     *limiter.Verdict       `json:"target_limiter,omitempty"`
+	LimiterComparison *limiter.Comparison    `json:"limiter_comparison,omitempty"`
+	AddedSpills       []SpillDelta           `json:"added_spills"`
+	SpillContext      []PipelineTier         `json:"spill_context,omitempty"`
+	Title             string                 `json:"title"`
+	BaseCapture       string                 `json:"base_capture"`
+	TargetCapture     string                 `json:"target_capture"`
+	Kernels           []string               `json:"kernels"`
+	ActiveKernel      string                 `json:"active_kernel"`
+	KernelRows        map[string][]DiffRow   `json:"kernel_rows"`
+	ActiveRows        []DiffRow              `json:"active_rows"`
+	Summary           DiffSummary            `json:"summary"`
+	KernelSummaries   map[string]DiffSummary `json:"kernel_summaries"`
 }
 
 // ToJSON serializes DiffViewData to JavaScript-safe JSON for offline viewing.

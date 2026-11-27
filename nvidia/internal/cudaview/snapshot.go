@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"io"
 	"sort"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 )
 
 // snapshot interns source text and annotated lines. Kernel selections refer to
 // the same data as full listings; no source text is repeated in an export.
 type snapshot struct {
+	Limiter      *limiter.Verdict           `json:"limiter,omitempty"`
 	Diagnostics  []string                   `json:"diagnostics,omitempty"`
 	Modules      []moduleSnapshot           `json:"modules,omitempty"`
 	Sources      []string                   `json:"sources"`
@@ -60,7 +63,7 @@ type snapshotTier struct {
 }
 
 func makeSnapshot(data *PipelineViewData) snapshot {
-	s := snapshot{Diagnostics: data.Diagnostics, ActiveKernel: data.ActiveKernel, KernelTiers: make(map[string][]snapshotTier), Hierarchy: data.Hierarchy}
+	s := snapshot{Limiter: data.Limiter, Diagnostics: data.Diagnostics, ActiveKernel: data.ActiveKernel, KernelTiers: make(map[string][]snapshotTier), Hierarchy: data.Hierarchy}
 	texts := make(map[string]int)
 	intern := func(text string) int {
 		if n, ok := texts[text]; ok {

@@ -44,6 +44,8 @@ import (
 type exportOptions struct {
 	format               string
 	servingEventsPath    string
+	stallmapPath         string
+	limiterPath          string
 	detail               string
 	outputBytes          int64
 	memoryBytes          int64
@@ -335,6 +337,23 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 			opts.servingEventsPath = args[i]
 		case strings.HasPrefix(arg, "-serving-events="), strings.HasPrefix(arg, "--serving-events="):
 			opts.servingEventsPath = arg[strings.Index(arg, "=")+1:]
+		case arg == "-stallmap" || arg == "--stallmap" || arg == "-limiter" || arg == "--limiter",
+			strings.HasPrefix(arg, "-stallmap="), strings.HasPrefix(arg, "--stallmap="),
+			strings.HasPrefix(arg, "-limiter="), strings.HasPrefix(arg, "--limiter="):
+			flag, path, assigned := strings.Cut(arg, "=")
+			if !assigned && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				path = args[i]
+			}
+			if path == "" {
+				return exportOptions{}, fmt.Errorf("%s requires a JSON path", flag)
+			}
+			switch strings.TrimLeft(flag, "-") {
+			case "stallmap":
+				opts.stallmapPath = path
+			case "limiter":
+				opts.limiterPath = path
+			}
 		case arg == "-detail" && i+1 < len(args):
 			i++
 			opts.detail = args[i]
@@ -535,6 +554,9 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 	if opts.servingEventsPath != "" && opts.format != "gpuvis" {
 		return exportOptions{}, errors.New("-serving-events requires -format gpuvis")
 	}
+	if (opts.stallmapPath != "" || opts.limiterPath != "") && opts.format != "gpuvis" {
+		return exportOptions{}, errors.New("-stallmap and -limiter require -format gpuvis")
+	}
 	if opts.openPerfetto && opts.format == "gpuvis" {
 		return exportOptions{}, errors.New("-open is only supported with -format perfetto")
 	}
@@ -577,6 +599,8 @@ host trace taken from another clock.
 Options:
   -format perfetto|gpuvis  output format: Perfetto trace (default) or gpuvis serving-observe NDJSON
   -serving-events <path>   with -format gpuvis, merge an inference-observe NDJSON event stream
+  -stallmap <path>        with -format gpuvis, attach a cudaprof-stallmap/v1 summary
+  -limiter <path>         with -format gpuvis, attach a limiter verdict
   -detail raw|compact|token|operation  summary detail (default raw)
   -max-tracks=N      combined track bound (default 100000)
   -max-summary-references=N  combined source reference bound (default 2000000)

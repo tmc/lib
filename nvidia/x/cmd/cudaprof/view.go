@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -28,9 +30,11 @@ import (
 	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
 )
 
-const viewUsage = "usage: cudaprof view [-http addr] [-html file] [-no-browser] [-diff candidate.pprof] [kernel] [capture.pprof]"
+const viewUsage = "usage: cudaprof view [-http addr] [-html file] [-no-browser] [-stallmap file] [-limiter file] [-diff candidate.pprof] [kernel] [capture.pprof]"
 
 func runViewCommand(rawArgs []string) error {
 	args, limits, err := parseReadLimits(rawArgs)
@@ -52,6 +56,11 @@ func runViewCommand(rawArgs []string) error {
 	noBrowser := fs.Bool("no-browser", false, "do not open a browser")
 	fs.BoolVar(noBrowser, "no_browser", false, "alias for -no-browser, as the pprof web view spells it")
 	diffPath := fs.String("diff", "", "compare the capture with this candidate")
+	var baseProfile, targetProfile viewProfilePaths
+	fs.StringVar(&targetProfile.stallmap, "stallmap", "", "PC stall map for the displayed capture or diff candidate")
+	fs.StringVar(&targetProfile.limiter, "limiter", "", "limiter verdict for the displayed capture or diff candidate")
+	fs.StringVar(&baseProfile.stallmap, "base-stallmap", "", "PC stall map for the diff baseline")
+	fs.StringVar(&baseProfile.limiter, "base-limiter", "", "limiter verdict for the diff baseline")
 	// Flags may follow the capture, as in "cudaprof view x.pprof -html=x.html".
 	var posArgs []string
 	for {
@@ -71,8 +80,21 @@ func runViewCommand(rawArgs []string) error {
 		args = fs.Args()[1:]
 	}
 
+	if *diffPath == "" && baseProfile != (viewProfilePaths{}) {
+		return errors.New("view: -base-stallmap and -base-limiter require -diff")
+	}
 	if *diffPath == "" && isArtifactViewArgs(posArgs) {
-		return cudaviewcmd.RunArtifacts(posArgs, *httpAddr, *htmlOut, os.Stdout)
+		if targetProfile == (viewProfilePaths{}) {
+			return cudaviewcmd.RunArtifacts(posArgs, *httpAddr, *htmlOut, os.Stdout)
+		}
+		data, err := cudaview.ReadArtifacts(posArgs)
+		if err != nil {
+			return fmt.Errorf("view: %w", err)
+		}
+		if err := attachViewProfile(data, nil, targetProfile); err != nil {
+			return fmt.Errorf("view: %w", err)
+		}
+		return servePipelineView(data, *httpAddr, *htmlOut, *noBrowser)
 	}
 
 	var kernel, capturePath string
@@ -92,14 +114,16 @@ func runViewCommand(rawArgs []string) error {
 
 	if *diffPath != "" {
 		return runDiffWeb(DiffWebOptions{
-			BaseFile:     capturePath,
-			TargetFile:   *diffPath,
-			KernelFilter: kernel,
-			HTTPAddr:     *httpAddr,
-			HTMLOut:      *htmlOut,
-			NoBrowser:    *noBrowser,
-			Limits:       limits,
-			Writer:       os.Stdout,
+			BaseFile:      capturePath,
+			TargetFile:    *diffPath,
+			KernelFilter:  kernel,
+			HTTPAddr:      *httpAddr,
+			HTMLOut:       *htmlOut,
+			NoBrowser:     *noBrowser,
+			Limits:        limits,
+			Writer:        os.Stdout,
+			BaseProfile:   baseProfile,
+			TargetProfile: targetProfile,
 		})
 	}
 
@@ -118,26 +142,33 @@ func runViewCommand(rawArgs []string) error {
 		return fmt.Errorf("view: build pipeline data: %w", err)
 	}
 
+	if err := attachViewProfile(data, cap, targetProfile); err != nil {
+		return fmt.Errorf("view: %w", err)
+	}
+	return servePipelineView(data, *httpAddr, *htmlOut, *noBrowser)
+}
+
+func servePipelineView(data *cudaview.PipelineViewData, httpAddr, htmlOut string, noBrowser bool) error {
 	// Static HTML export mode. The NVRTC panel needs the live server to
 	// compile, so the exported page does not offer it.
-	if *htmlOut != "" {
+	if htmlOut != "" {
 		data.Recompile = nil
 		var buf bytes.Buffer
 		if err := cudaview.Render(&buf, data); err != nil {
 			return fmt.Errorf("view: render HTML: %w", err)
 		}
-		if err := os.WriteFile(*htmlOut, buf.Bytes(), 0644); err != nil {
+		if err := os.WriteFile(htmlOut, buf.Bytes(), 0644); err != nil {
 			return fmt.Errorf("view: write HTML output: %w", err)
 		}
-		fmt.Printf("Wrote %d-tier pipeline report to %s (%d bytes)\n", len(data.Tiers), *htmlOut, buf.Len())
+		fmt.Printf("Wrote %d-tier pipeline report to %s (%d bytes)\n", len(data.Tiers), htmlOut, buf.Len())
 		return nil
 	}
 
 	// Interactive HTTP Server mode
 	handler := newPipelineServerHandler(data)
-	listener, err := net.Listen("tcp", *httpAddr)
+	listener, err := net.Listen("tcp", httpAddr)
 	if err != nil {
-		return fmt.Errorf("view: listen on %s: %w", *httpAddr, err)
+		return fmt.Errorf("view: listen on %s: %w", httpAddr, err)
 	}
 	defer listener.Close()
 
@@ -150,7 +181,7 @@ func runViewCommand(rawArgs []string) error {
 	fmt.Printf("Tiers: Go -> CUDA C++ -> Tile IR -> PTX -> SASS\n")
 	fmt.Printf("Press Ctrl+C to stop.\n")
 
-	if !*noBrowser {
+	if !noBrowser {
 		openBrowser(url)
 	}
 
@@ -160,6 +191,168 @@ func runViewCommand(rawArgs []string) error {
 		WriteTimeout: 15 * time.Second,
 	}
 	return server.Serve(listener)
+}
+
+type viewProfilePaths struct {
+	stallmap string
+	limiter  string
+}
+
+func readViewProfile(paths viewProfilePaths) (*stallmap.Map, *limiter.Verdict, error) {
+	var stalls *stallmap.Map
+	var verdict *limiter.Verdict
+	if paths.stallmap != "" {
+		f, err := os.Open(paths.stallmap)
+		if err != nil {
+			return nil, nil, fmt.Errorf("stallmap %q: %w", paths.stallmap, err)
+		}
+		defer f.Close()
+		stalls, err = cudaview.ReadStallmap(f)
+		if err != nil {
+			return nil, nil, fmt.Errorf("stallmap %q: %w", paths.stallmap, err)
+		}
+	}
+	if paths.limiter != "" {
+		f, err := os.Open(paths.limiter)
+		if err != nil {
+			return nil, nil, fmt.Errorf("limiter %q: %w", paths.limiter, err)
+		}
+		defer f.Close()
+		verdict, err = cudaview.ReadLimiter(f)
+		if err != nil {
+			return nil, nil, fmt.Errorf("limiter %q: %w", paths.limiter, err)
+		}
+	}
+	if stalls != nil && verdict != nil && stalls.Kernel != verdict.Kernel {
+		return nil, nil, fmt.Errorf("stallmap kernel %q differs from limiter kernel %q", stalls.Kernel, verdict.Kernel)
+	}
+	return stalls, verdict, nil
+}
+
+func cubinDigest(cap *cudaprof.Capture, name, fallback string) string {
+	if data := cap.Files[name]; len(data) > 0 {
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
+	return fallback
+}
+
+// verifyStallmapCubin checks a sidecar's image digest against the capture
+// when it has enough information to identify the retained image. The result
+// is false when the digest or relevant capture identity was unavailable.
+func verifyStallmapCubin(cap *cudaprof.Capture, m *stallmap.Map) (bool, error) {
+	if cap == nil || m == nil || m.CubinSHA256 == "" {
+		return false, nil
+	}
+	if len(cap.Modules) == 0 {
+		actual := cubinDigest(cap, cap.Code.CUBIN, "")
+		if actual == "" {
+			return false, nil
+		}
+		if !strings.EqualFold(actual, m.CubinSHA256) {
+			return false, fmt.Errorf("stallmap CUBIN digest differs from capture CUBIN for %q", m.Kernel)
+		}
+		return true, nil
+	}
+	known, missing := false, false
+	for _, mod := range cap.Modules {
+		names := cubinFunctions(cap.Files[mod.Code.CUBIN])
+		if len(names) != 0 && !slices.Contains(names, m.Kernel) {
+			continue
+		}
+		actual := cubinDigest(cap, mod.Code.CUBIN, mod.ImageSHA256)
+		if strings.EqualFold(actual, m.CubinSHA256) {
+			return true, nil
+		}
+		if actual == "" {
+			missing = true
+		} else {
+			known = true
+		}
+	}
+	if known && !missing {
+		return false, fmt.Errorf("stallmap CUBIN digest differs from capture modules for %q", m.Kernel)
+	}
+	return false, nil
+}
+
+func attachViewProfile(data *cudaview.PipelineViewData, cap *cudaprof.Capture, paths viewProfilePaths) error {
+	stalls, verdict, err := readViewProfile(paths)
+	if err != nil {
+		return err
+	}
+	if stalls == nil && verdict == nil {
+		return nil
+	}
+	kernel := ""
+	if verdict != nil {
+		kernel = verdict.Kernel
+	}
+	if stalls != nil {
+		kernel = stalls.Kernel
+	}
+	root := data
+	var moduleIndex int
+	if len(root.Modules) > 0 {
+		var matching, unverified []int
+		for i, mod := range root.Modules {
+			if !slices.Contains(mod.Data.Kernels, kernel) {
+				continue
+			}
+			cm := cap.Modules[i]
+			if stalls != nil && stalls.CubinSHA256 != "" {
+				if actual := cubinDigest(cap, cm.Code.CUBIN, cm.ImageSHA256); actual != "" {
+					if strings.EqualFold(actual, stalls.CubinSHA256) {
+						matching = append(matching, i)
+					}
+					continue
+				}
+			}
+			unverified = append(unverified, i)
+		}
+		if len(matching) == 0 {
+			matching = unverified
+		}
+		switch len(matching) {
+		case 0:
+			return fmt.Errorf("profile kernel %q matches no capture module with the specified CUBIN", kernel)
+		case 1:
+			moduleIndex = matching[0]
+			data = root.Modules[moduleIndex].Data
+		default:
+			return fmt.Errorf("profile kernel %q is ambiguous across capture modules", kernel)
+		}
+	} else if _, err := verifyStallmapCubin(cap, stalls); err != nil {
+		return err
+	}
+	if len(data.Kernels) > 0 && !slices.Contains(data.Kernels, kernel) {
+		return fmt.Errorf("profile kernel %q is absent from the listing", kernel)
+	}
+	if stalls != nil {
+		if err := cudaview.BindStallmap(data.Tiers, stalls); err != nil {
+			return fmt.Errorf("bind stallmap %q: %w", paths.stallmap, err)
+		}
+	}
+	data.Limiter = verdict
+	if data.ActiveKernel == "" || data.ActiveKernel == kernel {
+		data.ActiveKernel = kernel
+		if data != root {
+			// The first module is rendered at page load. Move the profiled
+			// module there and keep the remaining modules in their order.
+			modules := root.Modules
+			first := *root
+			first.Modules = nil
+			modules[0].Data = &first
+			selected := modules[moduleIndex]
+			copy(modules[1:moduleIndex+1], modules[:moduleIndex])
+			selected.Data = root
+			modules[0] = selected
+			*root = *data
+			root.Modules = modules
+			root.Recompile = first.Recompile
+		}
+	}
+	return nil
 }
 
 func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel string) (*cudaview.PipelineViewData, error) {

@@ -436,6 +436,30 @@ select:focus, input[type="text"]:focus {
 .hier-why {font-size:10px; color:var(--text-muted); font-style:italic;}
 .hier-regions {grid-column:2 / 4; border-collapse:collapse; font-family:"SFMono-Regular",Consolas,Menlo,monospace; font-size:11px; color:var(--text-primary);}
 .hier-regions th, .hier-regions td {padding:1px 8px; border-bottom:1px solid var(--border-color); text-align:left; color:var(--text-primary);}
+.limiter-banner {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  background: #1a2635;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.limiter-banner[hidden] { display: none; }
+.limiter-banner strong { color: #88d3ff; }
+.limiter-banner .limiter-actions { color: var(--text-muted); }
+.badge-reg.stall-sample-badge {
+  color: #ffdfb2;
+  border-color: #a36e36;
+  background: linear-gradient(90deg, #a06032 var(--stall-heat), #38291e var(--stall-heat));
+}
+.badge-reg.stall-delta-badge {
+  color: #bfe1ff;
+  border-color: #487ea6;
+  background: #20374e;
+}
 </style>
 </head>
 <body>
@@ -463,6 +487,15 @@ select:focus, input[type="text"]:focus {
     {{if .Recompile}}<button class="btn" id="nvrtcToggleBtn" onclick="toggleNVRTCPanel()">NVRTC Flags</button>{{end}}
   </div>
 </header>
+<section id="limiter-banner" class="limiter-banner" aria-label="Limiter verdict"{{if not .Limiter}} hidden{{end}}>
+{{with .Limiter}}
+  <strong>Limiter verdict</strong>
+  <span>{{.Kernel}} · {{.Limiter}} · confidence {{printf "%.2f" .Confidence}}</span>
+  {{range $i, $action := .Actions}}{{if lt $i 3}}
+  <span class="limiter-actions" title="{{$action.Text}}">{{$action.ID}}</span>
+  {{end}}{{end}}
+{{end}}
+</section>
 
 {{if .Recompile}}
 <section class="nvrtc-panel" id="nvrtcPanel" hidden>

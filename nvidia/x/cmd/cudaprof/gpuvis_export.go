@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,10 +12,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
@@ -61,6 +65,73 @@ type gpuvisHelloEvent struct {
 	GPUIDs        []int               `json:"gpu_ids,omitempty"`
 	Coverage      gpuvisHelloCoverage `json:"coverage"`
 	Config        map[string]any      `json:"config,omitempty"`
+}
+
+type gpuvisDiagnostics struct {
+	CaptureSHA256 string                 `json:"capture_sha256,omitempty"`
+	RunID         string                 `json:"run_id,omitempty"`
+	GenerationID  string                 `json:"generation_id,omitempty"`
+	Stallmap      *gpuvisStallmapSummary `json:"stallmap,omitempty"`
+	Limiter       *limiter.Verdict       `json:"limiter,omitempty"`
+}
+
+type gpuvisStallmapSummary struct {
+	Schema           string            `json:"schema"`
+	Kernel           string            `json:"kernel"`
+	Device           string            `json:"device,omitempty"`
+	Arch             string            `json:"arch,omitempty"`
+	CubinSHA256      string            `json:"cubin_sha256,omitempty"`
+	CubinMatch       string            `json:"cubin_match"`
+	TotalSamples     uint64            `json:"total_samples"`
+	UnlocatedSamples uint64            `json:"unlocated_samples"`
+	UnknownSamples   uint64            `json:"unknown_samples"`
+	Reasons          []stallmap.Reason `json:"reasons"`
+	HotPCs           []stallmap.PC     `json:"hot_pcs"`
+}
+
+func summarizeGPUVisStallmap(m *stallmap.Map) *gpuvisStallmapSummary {
+	// Keep only the hottest 16 sampled instructions in the hello event.
+	// Equal counts follow offset order; unresolved samples still contribute
+	// to coverage and reason totals and retain their empty opcode.
+	const hotPCCount = 16
+	hot := make([]stallmap.PC, 0, hotPCCount+1)
+	counts := make(map[string]uint64)
+	for _, pc := range m.PCs {
+		if pc.Samples == 0 {
+			continue
+		}
+		for reason, count := range pc.Stalls {
+			counts[reason] += count
+		}
+		i, _ := slices.BinarySearchFunc(hot, pc, func(a, b stallmap.PC) int {
+			if c := cmp.Compare(b.Samples, a.Samples); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Offset, b.Offset)
+		})
+		if i < hotPCCount {
+			hot = slices.Insert(hot, i, pc)
+			hot = hot[:min(len(hot), hotPCCount)]
+		}
+	}
+	reasons := make([]stallmap.Reason, 0, len(counts))
+	for reason, samples := range counts {
+		if samples != 0 {
+			reasons = append(reasons, stallmap.Reason{Reason: reason, Samples: samples})
+		}
+	}
+	slices.SortFunc(reasons, func(a, b stallmap.Reason) int {
+		if c := cmp.Compare(b.Samples, a.Samples); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Reason, b.Reason)
+	})
+	return &gpuvisStallmapSummary{
+		Schema: m.Schema, Kernel: m.Kernel, Device: m.Device, Arch: m.Arch,
+		CubinSHA256: m.CubinSHA256, TotalSamples: m.TotalSamples,
+		UnlocatedSamples: m.UnlocatedSamples, UnknownSamples: m.UnknownSamples,
+		Reasons: reasons, HotPCs: hot,
+	}
 }
 
 type gpuvisStepIter struct {
@@ -151,7 +222,7 @@ func runGPUVisExport(ctx context.Context, opts exportOptions) error {
 	if err != nil {
 		return fmt.Errorf("resolve capture path %s: %w", opts.capturePath, err)
 	}
-	cap, _, err := readAlignmentCapture(path, opts.limits)
+	cap, captureSHA256, err := readAlignmentCapture(path, opts.limits)
 	if err != nil {
 		return fmt.Errorf("read capture %s: %w", opts.capturePath, err)
 	}
@@ -192,6 +263,30 @@ func runGPUVisExport(ctx context.Context, opts exportOptions) error {
 		inputs = append(inputs, servingAbs)
 	}
 
+	m, verdict, err := readViewProfile(viewProfilePaths{stallmap: opts.stallmapPath, limiter: opts.limiterPath})
+	if err != nil {
+		return fmt.Errorf("read GPUVis diagnostics: %w", err)
+	}
+	diagnostics := gpuvisDiagnostics{CaptureSHA256: captureSHA256, Limiter: verdict}
+	if id := extractCaptureRunIdentity(cap); id != nil {
+		diagnostics.RunID, diagnostics.GenerationID = id.RunID, id.GenerationID
+	}
+	if m != nil {
+		matched, err := verifyStallmapCubin(cap, m)
+		if err != nil {
+			return fmt.Errorf("stallmap %q: %w", opts.stallmapPath, err)
+		}
+		diagnostics.Stallmap = summarizeGPUVisStallmap(m)
+		diagnostics.Stallmap.CubinMatch = "unverified"
+		if matched {
+			diagnostics.Stallmap.CubinMatch = "matched_capture"
+		}
+		inputs = append(inputs, opts.stallmapPath)
+	}
+	if verdict != nil {
+		inputs = append(inputs, opts.limiterPath)
+	}
+
 	var stats gpuvisExportStats
 	err = atomicExport(opts.outPath, inputs, opts.outputBytes, func(w io.Writer) error {
 		var sr io.Reader
@@ -199,7 +294,7 @@ func runGPUVisExport(ctx context.Context, opts exportOptions) error {
 			sr = bytes.NewReader(servingData)
 		}
 		var exportErr error
-		stats, exportErr = exportGPUVisNDJSON(w, cap, decoded, sr)
+		stats, exportErr = exportGPUVisNDJSON(w, cap, decoded, sr, diagnostics)
 		return exportErr
 	})
 	if err != nil {
@@ -213,7 +308,7 @@ func runGPUVisExport(ctx context.Context, opts exportOptions) error {
 // exportGPUVisNDJSON converts a cudaprof capture and decoded timeline records
 // (plus an optional inference-observe NDJSON stream) into inference-observe
 // NDJSON written to w.
-func exportGPUVisNDJSON(w io.Writer, cap *cudaprof.Capture, decoded timeline.Records, servingEvents io.Reader) (gpuvisExportStats, error) {
+func exportGPUVisNDJSON(w io.Writer, cap *cudaprof.Capture, decoded timeline.Records, servingEvents io.Reader, diagnostics ...gpuvisDiagnostics) (gpuvisExportStats, error) {
 	if w == nil {
 		return gpuvisExportStats{}, errors.New("gpuvis export: nil writer")
 	}
@@ -270,7 +365,7 @@ func exportGPUVisNDJSON(w io.Writer, cap *cudaprof.Capture, decoded timeline.Rec
 	}
 	gpuIDs := collectGPUIDs(gpuSteps, gpuTicks, dev.Name != "")
 
-	helloBytes, engineName, err := buildMergedHello(originNs, dev, buildVersion, gpuIDs, len(gpuSteps) > 0, len(gpuTicks) > 0, serving)
+	helloBytes, engineName, err := buildMergedHello(originNs, dev, buildVersion, gpuIDs, len(gpuSteps) > 0, len(gpuTicks) > 0, serving, diagnostics...)
 	if err != nil {
 		return gpuvisExportStats{}, fmt.Errorf("marshal hello: %w", err)
 	}
@@ -425,7 +520,11 @@ func exportGPUVisNDJSON(w io.Writer, cap *cudaprof.Capture, decoded timeline.Rec
 // serving hello is present, all its fields (engine_version, config, instances,
 // label, replay, gpus, gpu_ids, coverage) are preserved and augmented with
 // cudaprof coverage and device metadata.
-func buildMergedHello(originNs int64, dev captureDevice, buildVersion string, gpuIDs []int, hasSteps, hasGPU bool, serving parsedServingStream) ([]byte, string, error) {
+func buildMergedHello(originNs int64, dev captureDevice, buildVersion string, gpuIDs []int, hasSteps, hasGPU bool, serving parsedServingStream, diagnostics ...gpuvisDiagnostics) ([]byte, string, error) {
+	var diagnostic *gpuvisDiagnostics
+	if len(diagnostics) > 0 && (diagnostics[0].Stallmap != nil || diagnostics[0].Limiter != nil) {
+		diagnostic = &diagnostics[0]
+	}
 	if len(serving.helloRaw) == 0 {
 		var cfg map[string]any
 		if dev.Name != "" || dev.Arch != "" {
@@ -436,6 +535,12 @@ func buildMergedHello(originNs int64, dev captureDevice, buildVersion string, gp
 			if dev.Arch != "" {
 				cfg["arch"] = dev.Arch
 			}
+		}
+		if diagnostic != nil {
+			if cfg == nil {
+				cfg = make(map[string]any)
+			}
+			cfg["cudaprof"] = diagnostic
 		}
 		hello := gpuvisHelloEvent{
 			V:             0,
@@ -491,7 +596,7 @@ func buildMergedHello(originNs int64, dev captureDevice, buildVersion string, gp
 	obj["coverage"] = cov
 
 	// Preserve existing config and enrich with cudaprof GPU/arch if absent.
-	if dev.Name != "" || dev.Arch != "" {
+	if dev.Name != "" || dev.Arch != "" || diagnostic != nil {
 		cfg, ok := obj["config"].(map[string]any)
 		if !ok || cfg == nil {
 			cfg = map[string]any{}
@@ -505,6 +610,31 @@ func buildMergedHello(originNs int64, dev captureDevice, buildVersion string, gp
 			if _, exists := cfg["arch"]; !exists {
 				cfg["arch"] = dev.Arch
 			}
+		}
+		if diagnostic != nil {
+			profile, ok := cfg["cudaprof"].(map[string]any)
+			if !ok {
+				if cfg["cudaprof"] != nil {
+					return nil, "", errors.New("serving hello config.cudaprof is not an object")
+				}
+				profile = make(map[string]any)
+			}
+			if diagnostic.CaptureSHA256 != "" {
+				profile["capture_sha256"] = diagnostic.CaptureSHA256
+			}
+			if diagnostic.RunID != "" {
+				profile["run_id"] = diagnostic.RunID
+			}
+			if diagnostic.GenerationID != "" {
+				profile["generation_id"] = diagnostic.GenerationID
+			}
+			if diagnostic.Stallmap != nil {
+				profile["stallmap"] = diagnostic.Stallmap
+			}
+			if diagnostic.Limiter != nil {
+				profile["limiter"] = diagnostic.Limiter
+			}
+			cfg["cudaprof"] = profile
 		}
 		obj["config"] = cfg
 	}

@@ -22,25 +22,29 @@ import (
 	"github.com/tmc/lib/nvidia/internal/capturefiles"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
 )
 
 // DiffWebOptions configures the differential web viewer server or HTML exporter.
 type DiffWebOptions struct {
-	BaseFile     string
-	TargetFile   string
-	KernelFilter string
-	HTTPAddr     string
-	HTMLOut      string
-	NoBrowser    bool
-	Limits       cudaprof.Limits
-	Writer       io.Writer
+	BaseFile      string
+	TargetFile    string
+	KernelFilter  string
+	HTTPAddr      string
+	HTMLOut       string
+	NoBrowser     bool
+	Limits        cudaprof.Limits
+	Writer        io.Writer
+	BaseProfile   viewProfilePaths
+	TargetProfile viewProfilePaths
 }
 
 func runDiffWeb(opts DiffWebOptions) error {
 	if opts.Writer == nil {
 		opts.Writer = os.Stdout
 	}
-	data, err := buildDiffViewData(opts.BaseFile, opts.TargetFile, opts.KernelFilter, opts.Limits)
+	data, err := buildProfiledDiffViewData(opts.BaseFile, opts.TargetFile, opts.KernelFilter, opts.Limits, opts.BaseProfile, opts.TargetProfile)
 	if err != nil {
 		return fmt.Errorf("diff view: %w", err)
 	}
@@ -95,6 +99,10 @@ func runDiffWeb(opts DiffWebOptions) error {
 }
 
 func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudaprof.Limits) (*cudaview.DiffViewData, error) {
+	return buildProfiledDiffViewData(baseFile, targetFile, kernelFilter, limits, viewProfilePaths{}, viewProfilePaths{})
+}
+
+func buildProfiledDiffViewData(baseFile, targetFile, kernelFilter string, limits cudaprof.Limits, basePaths, targetPaths viewProfilePaths) (*cudaview.DiffViewData, error) {
 	baseAbs, err := filepath.Abs(baseFile)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base path: %w", err)
@@ -144,6 +152,46 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 	baseStalls, baseFusion := extractSASSStallMap(baseCap, nil)
 	targetStalls, targetFusion := extractSASSStallMap(targetCap, nil)
 
+	baseMap, baseVerdict, err := readViewProfile(basePaths)
+	if err != nil {
+		return nil, fmt.Errorf("base: %w", err)
+	}
+	targetMap, targetVerdict, err := readViewProfile(targetPaths)
+	if err != nil {
+		return nil, fmt.Errorf("candidate: %w", err)
+	}
+	for _, side := range []struct {
+		name    string
+		disasm  *sass.Disassembly
+		cap     *cudaprof.Capture
+		profile *stallmap.Map
+		verdict *limiter.Verdict
+		stalls  **sassStallMap
+	}{
+		{"base", baseDisasm, baseCap, baseMap, baseVerdict, &baseStalls},
+		{"candidate", targetDisasm, targetCap, targetMap, targetVerdict, &targetStalls},
+	} {
+		if side.verdict != nil {
+			if _, err := exactDiffFunction(side.disasm, side.verdict.Kernel); err != nil {
+				return nil, fmt.Errorf("%s limiter: %w", side.name, err)
+			}
+		}
+		if side.profile != nil {
+			overlay, err := externalDiffStalls(side.cap, side.disasm, side.profile)
+			if err != nil {
+				return nil, fmt.Errorf("%s stallmap: %w", side.name, err)
+			}
+			if current := *side.stalls; current != nil {
+				kernel := side.profile.Kernel
+				current.byKernelPC[kernel] = overlay.byKernelPC[kernel]
+				current.kernelTotals[kernel] = overlay.kernelTotals[kernel]
+				current.hasStalls = current.hasStalls || overlay.hasStalls
+			} else {
+				*side.stalls = overlay
+			}
+		}
+	}
+
 	basePressure := extractPressureMap(baseDisasm)
 	targetPressure := extractPressureMap(targetDisasm)
 
@@ -155,10 +203,29 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 		KernelSummaries: make(map[string]cudaview.DiffSummary),
 	}
 
+	data.BaseLimiter, data.TargetLimiter = baseVerdict, targetVerdict
+	if baseVerdict != nil && targetVerdict != nil {
+		data.LimiterComparison, err = limiter.Compare([]*limiter.Verdict{baseVerdict}, []*limiter.Verdict{targetVerdict})
+		if err != nil {
+			return nil, fmt.Errorf("compare limiter verdicts: %w", err)
+		}
+	}
+
 	baseSpills, _ := captureSpills(baseCap, baseFusion != nil)
 	targetSpills, tiers := captureSpills(targetCap, targetFusion != nil)
+	if targetMap != nil && !slices.ContainsFunc(tiers, func(t cudaview.PipelineTier) bool { return t.Language == "sass" }) {
+		// Standalone SASS paths already have a verified instruction binding.
+		// No source listing was retained with them.
+		tiers = nil
+	}
+	if targetMap != nil && len(tiers) > 0 {
+		if err := cudaview.BindStallmap(tiers, targetMap); err != nil {
+			return nil, fmt.Errorf("candidate source stallmap: %w", err)
+		}
+	}
+
 	data.AddedSpills = make([]cudaview.SpillDelta, 0)
-	if slices.ContainsFunc(tiers, func(t cudaview.PipelineTier) bool { return t.Language == "mlir-raw" }) {
+	if targetMap != nil || slices.ContainsFunc(tiers, func(t cudaview.PipelineTier) bool { return t.Language == "mlir-raw" }) {
 		for _, tier := range tiers {
 			if tier.Language != "sass" {
 				data.SpillContext = append(data.SpillContext, tier)
@@ -169,6 +236,25 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 	for _, fd := range diff.Functions {
 		data.Kernels = append(data.Kernels, fd.Name)
 		rows := alignInstructions(fd, baseStalls, targetStalls, basePressure, targetPressure)
+		baseMeasured := baseMap != nil && fd.Name == baseMap.Kernel
+		targetMeasured := targetMap != nil && fd.Name == targetMap.Kernel
+		if baseMeasured || targetMeasured {
+			comparable := baseMeasured && targetMeasured && baseMap.TotalSamples > 0 && targetMap.TotalSamples > 0
+			for i := range rows {
+				row := &rows[i]
+				row.StallDeltaKnown = comparable
+				if !comparable {
+					row.StallDelta, row.StallReason, row.StallSummary = 0, "", ""
+				} else if row.StallSummary == "" {
+					row.StallSummary = "0.0 pp"
+				} else {
+					row.StallSummary = strings.TrimSuffix(row.StallSummary, "%") + " pp"
+				}
+			}
+			if comparable {
+				bindDiffSourceStalls(tiers, targetSpills, fd.Name, rows)
+			}
+		}
 		newSpills := bindDiffSpills(rows, fd.Name, baseSpills, targetSpills)
 		data.AddedSpills = append(data.AddedSpills, summarizeAddedSpills(fd.Name, rows)...)
 		data.KernelRows[fd.Name] = rows
@@ -182,6 +268,18 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 		return nil, errors.New("no GPU kernels found in disassembly diff")
 	}
 
+	if kernelFilter == "" {
+		switch {
+		case targetMap != nil:
+			kernelFilter = targetMap.Kernel
+		case targetVerdict != nil:
+			kernelFilter = targetVerdict.Kernel
+		case baseMap != nil:
+			kernelFilter = baseMap.Kernel
+		case baseVerdict != nil:
+			kernelFilter = baseVerdict.Kernel
+		}
+	}
 	if kernelFilter != "" {
 		found := false
 		for _, k := range data.Kernels {
@@ -203,6 +301,93 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudapro
 	data.Summary.NewSpillSites = data.KernelSummaries[data.ActiveKernel].NewSpillSites
 
 	return data, nil
+}
+
+func externalDiffStalls(cap *cudaprof.Capture, disasm *sass.Disassembly, m *stallmap.Map) (*sassStallMap, error) {
+	fn, err := exactDiffFunction(disasm, m.Kernel)
+	if err != nil {
+		return nil, err
+	}
+	if cap != nil && len(cap.Modules) > 0 {
+		// Diff's disassembly is the capture's selected Code, not every
+		// retained module. A digest from another module does not identify it.
+		local := *cap
+		local.Modules = nil
+		cap = &local
+	}
+	if _, err := verifyStallmapCubin(cap, m); err != nil {
+		return nil, err
+	}
+	if m.TotalSamples > math.MaxInt64 {
+		return nil, fmt.Errorf("sample count for %q exceeds the report limit", m.Kernel)
+	}
+	byPC := make(map[uint64]*pcStallInfo)
+	opcode := make(map[uint64]string, len(fn.Instructions))
+	for _, inst := range fn.Instructions {
+		opcode[inst.Address] = inst.Opcode
+	}
+	for _, pc := range m.PCs {
+		// Missing opcodes describe offsets absent from the disassembly.
+		if pc.Opcode == "" {
+			continue
+		}
+		address := fn.BaseAddress + pc.Offset
+		if address < fn.BaseAddress || !strings.EqualFold(opcode[address], pc.Opcode) {
+			return nil, fmt.Errorf("kernel %q PC %#x opcode %q differs from retained SASS", m.Kernel, pc.Offset, pc.Opcode)
+		}
+		info := &pcStallInfo{breakdown: make(map[string]int64)}
+		for reason, count := range pc.Stalls {
+			if reason != "selected" {
+				info.breakdown[reason] = int64(count)
+				info.totalStalls += int64(count)
+			}
+		}
+		byPC[address] = info
+	}
+	return &sassStallMap{
+		hasStalls:    m.TotalSamples != 0,
+		byKernelPC:   map[string]map[uint64]*pcStallInfo{m.Kernel: byPC},
+		kernelTotals: map[string]int64{m.Kernel: int64(m.TotalSamples)},
+	}, nil
+}
+
+// bindDiffSourceStalls maps aligned instruction deltas to retained candidate
+// sources. A deleted instruction has no candidate source. An ambiguous MLIR
+// trace is left untouched rather than multiplying the same samples.
+func bindDiffSourceStalls(tiers []cudaview.PipelineTier, index *cudaview.SpillIndex, kernel string, rows []cudaview.DiffRow) {
+	ptx := make(map[int]float64)
+	raw := make(map[int]float64)
+	for _, row := range rows {
+		inst := row.Candidate
+		if !row.StallDeltaKnown || inst == nil {
+			continue
+		}
+		if inst.StallPct == 0 && (row.Base == nil || row.Base.StallPct == 0) {
+			continue
+		}
+		trace := index.Trace(kernel, sass.Instruction{Address: inst.Address, PTXLine: inst.PTXLine, SourceFile: inst.SourceFile, SourceLine: inst.SourceLine})
+		for _, line := range trace.PTXLines {
+			ptx[line] += row.StallDelta
+		}
+		if len(trace.Origins) == 1 {
+			raw[trace.Origins[0].RawLine] += row.StallDelta
+		}
+	}
+	for _, tier := range tiers {
+		for i := range tier.Lines {
+			line := &tier.Lines[i]
+			switch tier.Language {
+			case "ptx":
+				if delta, ok := ptx[line.Num]; ok && line.Kernel == kernel {
+					line.StallDelta = &delta
+				}
+			case "mlir-raw", "mlir-clean":
+				if delta, ok := raw[line.RawLine]; ok {
+					line.StallDelta = &delta
+				}
+			}
+		}
+	}
 }
 
 func alignInstructions(fd sass.FunctionDiff, baseStalls, targetStalls *sassStallMap, basePressure, targetPressure map[string]map[uint64]sass.RegisterPressure) []cudaview.DiffRow {

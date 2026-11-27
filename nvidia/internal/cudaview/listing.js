@@ -27,8 +27,27 @@ function onModuleChange(i) {
 function inspectLine(l,t) { document.getElementById('inspector').textContent=t.file_name+':'+l.num+'\n'+l.text+'\n'+[l.kernel, l.opcode, l.predicate, l.operands, l.encoding, l.source_file ? l.source_file+':'+l.source_line : '',l.raw_line && l.raw_line!==l.num ? 'Raw MLIR line '+l.raw_line : '',...(l.locations||[]).map(p=>p.file+':'+p.line+(p.col?':'+p.col:'')),l.hover_doc,l.pressure_tooltip,l.stall_tooltip,l.remark_tooltip,...(l.spill_trace?spillTraceText(l.spill_trace):[])].filter(Boolean).join('\n'); }
 function toggleSyncScroll() {syncScroll=!syncScroll;document.getElementById('syncScrollBtn').textContent='Sync Scroll: '+(syncScroll?'ON':'OFF');}
 function showTab(i) {document.querySelectorAll('.tier-column').forEach((c,j)=>c.classList.toggle('tab-active',i===j));scheduleListings();}
+function renderLimiterBanner(kernel) {
+  const banner=document.getElementById('limiter-banner');
+  const verdict=activeData.limiter;
+  banner.hidden=!verdict || !!(kernel && verdict.kernel!==kernel);
+  if (banner.hidden) return;
+  const label=document.createElement('strong');
+  label.textContent='Limiter verdict';
+  const summary=document.createElement('span');
+  summary.textContent=verdict.kernel+' · '+verdict.limiter+' · confidence '+verdict.confidence.toFixed(2);
+  banner.replaceChildren(label,summary);
+  for (const action of (verdict.actions||[]).slice(0,3)) {
+    const item=document.createElement('span');
+    item.className='limiter-actions';
+    item.textContent=action.id;
+    item.title=action.text;
+    banner.append(item);
+  }
+}
 function onKernelChange(name) {
   currentKernel=name;
+  renderLimiterBanner(name);
   document.getElementById('kernelSelect').value=name;
   const tiers=activeData.kernel_tiers?.[name]||activeData.tiers;
   tiers.forEach((t,i)=>{mainListings[i].set(spillBar.filtered()&&t.language==='sass'?{...t,lines:t.lines.filter(l=>l.spill_kind)}:t);document.querySelector('#tier-col-'+i+' .tier-filename').textContent=t.file_name||'not in capture';});

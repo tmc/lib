@@ -207,6 +207,21 @@ class Listing {
         badge.textContent='+'+l.local_memory_type;
         content.prepend(badge);
       }
+      if (Number.isFinite(l.stall_pct) && l.stall_pct > 0) {
+        const heat=document.createElement('span');
+        heat.className='badge-reg stall-sample-badge';
+        heat.textContent=l.stall_pct.toFixed(2)+'% stall';
+        heat.title=l.stall_tooltip||'Share of kernel PC samples';
+        heat.style.setProperty('--stall-heat',Math.min(l.stall_pct,100)+'%');
+        content.prepend(heat);
+      }
+      if (Number.isFinite(l.stall_delta)) {
+        const delta=document.createElement('span');
+        delta.className='badge-reg stall-delta-badge';
+        delta.textContent=(l.stall_delta>0?'+':'')+l.stall_delta.toFixed(2)+' pp';
+        delta.title='Candidate minus baseline share of kernel PC samples';
+        content.prepend(delta);
+      }
       if (l.pressure) {const badge=document.createElement('span');badge.className='badge-reg';badge.textContent=l.pressure;content.prepend(badge);}
       content.title=[l.hover_doc,l.pressure_tooltip,l.stall_tooltip,l.remark_tooltip].filter(Boolean).join('\n');
       row.append(number,content);
