@@ -18,18 +18,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-type continuityObservation struct {
-	Phase         string
-	State         State
-	StagePath     string
-	KernelVersion uint64
-	CUBINSHA256   string
-	Entry         string
-	Function      uint64
-	OutputSHA256  string
-	First, Last   uint32
-}
-
 // TestNativeQualifiedStageContinuity exercises real library and kernel owners
 // on a dedicated device. See the inherited-lease dispatch gate.
 func TestNativeQualifiedStageContinuity(t *testing.T) {
@@ -47,6 +35,22 @@ func TestNativeQualifiedStageContinuity(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
+	// The frame's mapping receipt is written by a later-registered cleanup.
+	// Verify the final retained packet after that receipt is available.
+	t.Cleanup(func() {
+		if t.Failed() {
+			return
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer root.Close()
+		if err := verifyContinuityPacket(root); err != nil {
+			t.Error(err)
+		}
+	})
 	const n = 256
 	f := publicNativeFrameNew(t, filepath.Join(dir, "frame"), n)
 	svc := f.service
@@ -240,22 +244,14 @@ int stage(struct stage_ctx *ctx) {
 	must(proof.Close())
 	mappings, err := nativereceipt.Read(mappingsPath)
 	must(err)
-	var mapped stageNativeReceipt
-	mapped.Process = f.process
-	for _, o := range observations {
-		mapped.Observations = append(mapped.Observations, stageNativeObservation{
-			Artifact: o.StagePath, ArtifactSHA256: o.State.ArtifactSHA256, SourceSHA256: o.State.SourceDigest,
-		})
-	}
-	must(validateStageNativeMappings(mapped, mappings))
+	must(validateContinuityMappings(f.process, observations, mappings))
 	must(f.close())
-	must(publicWriteJSON(filepath.Join(dir, "continuity.json"), struct {
-		Scope                           string
-		ApprovedStages                  map[string]string
-		Observations                    []continuityObservation
-		Published, RolledBack, Reverted State
-		Cleanup                         bool
-	}{"real-cuda stage requests and retained owners", map[string]string{
-		baseline.artifact.Path(): baseline.artifact.SHA256(), candidate.artifact.Path(): candidate.artifact.SHA256(),
-	}, observations, result.Selected, rollback.Selected, reverted, true}))
+	must(publicWriteJSON(filepath.Join(dir, "continuity.json"), continuityReceipt{
+		Scope: "real-cuda stage requests and retained owners", Process: f.process,
+		ApprovedStages: map[string]string{
+			baseline.artifact.Path(): baseline.artifact.SHA256(), candidate.artifact.Path(): candidate.artifact.SHA256(),
+		},
+		Observations: observations, Published: result.Selected, RolledBack: rollback.Selected, Reverted: reverted,
+		PriorOwnerHeld: true, PriorOwnerReleased: true, Cleanup: true,
+	}))
 }
