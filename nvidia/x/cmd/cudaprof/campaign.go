@@ -94,13 +94,14 @@ type campaignRun struct {
 	CaptureSHA256 string           `json:"capture_sha256,omitempty"`
 	// Diagnostic names the diagnostic switches the capture's agent
 	// reports; see diagnosticArms.
-	Diagnostic   []string             `json:"diagnostic,omitempty"`
-	WallNanos    int64                `json:"wall_ns"`
-	WindowNanos  int64                `json:"window_ns,omitempty"`
-	Iteration    *campaignIteration   `json:"iteration,omitempty"`
-	OutputSHA256 string               `json:"output_sha256,omitempty"`
-	Outcome      diag.EvidenceOutcome `json:"outcome"`
-	Failure      string               `json:"failure,omitempty"`
+	Diagnostic   []string                  `json:"diagnostic,omitempty"`
+	HostWindow   *cudaprof.IsolationWindow `json:"host_window,omitempty"`
+	WallNanos    int64                     `json:"wall_ns"`
+	WindowNanos  int64                     `json:"window_ns,omitempty"`
+	Iteration    *campaignIteration        `json:"iteration,omitempty"`
+	OutputSHA256 string                    `json:"output_sha256,omitempty"`
+	Outcome      diag.EvidenceOutcome      `json:"outcome"`
+	Failure      string                    `json:"failure,omitempty"`
 }
 
 type campaignBlock struct {
@@ -125,6 +126,8 @@ type campaignInterval struct {
 }
 
 type campaignReport struct {
+	WindowProcess       *cudaprof.Process `json:"window_process,omitempty"`
+	WindowGPU           string            `json:"window_gpu,omitempty"`
 	OptimizerPlanSHA256 string            `json:"optimizer_plan_sha256,omitempty"`
 	Isolation           cudaprof.Result   `json:"gpu_isolation"`
 	Domain              string            `json:"api_domain"`
@@ -560,6 +563,13 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 		Limits:    "Campaign isolation is unchecked without a bound shared-hold receipt covering ordinary controls and all arms; contaminated profile evidence excludes the whole original block. ABBA block delivery uses retained steady device windows. Bootstrap is conditional on unverified exchangeability of independent blocks. Ordinary-process controls measure end-to-end launch/injection/collection overhead, not kernel causal overhead. Output hashes establish only equality to supplied expected bytes. GPU_LOCK_HELD is an inherited lock declaration, not proof of absence of other GPU users."}
 	if o.optimizer != nil {
 		r.OptimizerPlanSHA256 = o.optimizer.planDigest
+		p := captureProcessIdentity(os.Getpid())
+		if p.Start != "" {
+			r.WindowProcess = &p
+		}
+		if o.optimizer.systemInfo != nil {
+			r.WindowGPU = o.optimizer.systemInfo.UUID
+		}
 	}
 	if err := os.Mkdir(o.dir, 0700); err != nil {
 		return fmt.Errorf("campaign output: %w", err)
@@ -649,7 +659,16 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 					if profiled && o.optimizer != nil {
 						job.SystemInfo = o.optimizer.systemInfo
 					}
+					var began int64
+					if o.optimizer != nil {
+						began = optimizerWindowNow()
+					}
 					err = o.run(ctx, job)
+					if began > 0 {
+						if ended := optimizerWindowNow(); ended > began {
+							run.HostWindow = &cudaprof.IsolationWindow{Domain: optimizerWindowClock, Start: began, End: ended}
+						}
+					}
 					run.WallNanos = time.Since(start).Nanoseconds()
 					cancel()
 					if err == nil {

@@ -203,6 +203,8 @@ To collect an interleaved correctness-gated campaign inside one GPU lock:
 To collect and export evidence for a host-audited optimizer proposal:
   cudaprof optimizer-campaign -native -plan plan.json
   cudaprof campaign-evidence -plan plan.json -campaign runs/campaign.json -reports reports.json
+  cudaprof window-run RECEIPT GPU_UUID -- cudaprof optimizer-campaign -native -plan FILE
+  cudaprof window-verify CAMPAIGN RECEIPT GPU_UUID
 
 To write the manifest campaign and ab preflight their binaries against:
   cudaprof manifest -revision REV file...
@@ -339,6 +341,8 @@ func commands() []command {
 		{name: "manifest", usage: manifestUsage, run: func(args []string) error { return runManifestCommand(args[1:], os.Stdout) }},
 		{name: "hillclimb", usage: hillclimbUsage, run: func(args []string) error { return runHillclimb(args[1:], os.Stdout, os.Stderr) }},
 		{name: "campaign", run: func(args []string) error { return runCampaignCommand(args[1:], os.Stdout, os.Stderr) }},
+		{name: "window-run", usage: optimizerWindowRunUsage, run: func(args []string) error { return runOptimizerWindow(args[1:], os.Stdin, os.Stdout, os.Stderr) }},
+		{name: "window-verify", usage: optimizerWindowVerifyUsage, run: func(args []string) error { return runVerifyOptimizerWindow(args[1:], os.Stdout) }},
 		{name: "optimizer-campaign", usage: optimizerCampaignUsage, run: func(args []string) error { return runOptimizerCampaign(args[1:], os.Stdout, os.Stderr) }},
 		{name: "campaign-evidence", usage: campaignEvidenceUsage, run: func(args []string) error { return runCampaignEvidence(args[1:], os.Stdout, os.Stderr) }},
 		{name: "dependency", run: func(args []string) error { return runDependencyCommand(args[1:]) }},
