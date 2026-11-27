@@ -83,6 +83,7 @@ func main() {
 	prefillTileFP8 := flag.Bool("prefill-fp8-tile", false, "Use Tile IR for large packed block-FP8 projections on GB10")
 	prefillFP8MMA := flag.Bool("prefill-fp8-mma", false, "Use dynamic FP8 activations for large packed prefill projections")
 	prefillFP8Fuse := flag.Bool("prefill-fp8-fuse", false, "Fuse and reuse activation quantization for dense M277 FP8 prefill")
+	prefillFP8RegisterRecurrenceCubin := flag.String("prefill-fp8-register-recurrence-cubin", "", "Path to the GB10 M277 DeltaNet recurrence cubin")
 	packedPair := flag.Bool("experimental-m7-pair", false, "Enable experimental dense 27B FP8 paired decode for seven active requests")
 	flag.Parse()
 
@@ -111,6 +112,7 @@ func main() {
 		BatchInvariant:                         *batchInvariant,
 		PrefillFP8MMA:                          *prefillFP8MMA,
 		PrefillFP8Fuse:                         *prefillFP8Fuse,
+		PrefillFP8RegisterRecurrenceCubin:      *prefillFP8RegisterRecurrenceCubin,
 		PrefillTileFP8:                         *prefillTileFP8,
 		PrefillTileFP8Panel:                    *prefillTileFP8Panel,
 		PrefillTileFP8Overlap:                  *prefillTileFP8Overlap,

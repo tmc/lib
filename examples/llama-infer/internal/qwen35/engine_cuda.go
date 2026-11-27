@@ -37,6 +37,8 @@ type EngineOptions struct {
 	PrefillFP8MMA bool
 	// PrefillFP8Fuse fuses activation preparation for dense M277 prefill.
 	PrefillFP8Fuse bool
+	// PrefillFP8RegisterRecurrenceCubin opts into the GB10 M277 DeltaNet module.
+	PrefillFP8RegisterRecurrenceCubin string
 
 	// PrefillTileFP8 opts into Tile IR for packed block-FP8 projections.
 	// Missing prepared kernels use groupwise CUDA prefill.
@@ -159,6 +161,8 @@ type Engine struct {
 	dDeqW                                                                                                                cuda.Slice[uint16] // [maxLayerWeightElems] BF16 on-the-fly dequant scratch
 	tilePrefill                                                                                                          tilePrefill
 	cooperativePrefill, cooperativeDownPrefill, cooperativeQKVPrefill, cooperativeOutputPrefill, cooperativeInputPrefill cooperativePrefill
+	prefillRecurrenceModule                                                                                              *cuda.Module
+	prefillRegisterRecurrence                                                                                            *cuda.Kernel
 	dPrefillXBF16                                                                                                        cuda.Slice[uint16]  // [maxPrefillChunk, IntermediateSize]
 	dPrefillTokens                                                                                                       cuda.Slice[int32]   // [maxPrefillChunk]
 	dPrefillHidden                                                                                                       cuda.Slice[float32] // [maxPrefillChunk, HiddenSize]
@@ -220,6 +224,11 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if opts.PrefillFP8Fuse && (!opts.PrefillFP8MMA || opts.BatchInvariant || opts.ExactReplay) {
 		return nil, fmt.Errorf("qwen35: fused FP8 prefill requires FP8 MMA and both exact modes off")
 	}
+	if opts.PrefillFP8RegisterRecurrenceCubin != "" && (!opts.PrefillFP8Fuse || !blockFP8 || cfg.IsMoE() ||
+		cfg.HiddenSize != 5120 || cfg.LinearKeyHeadDim != 128 || cfg.LinearValueHeadDim != 128 ||
+		cfg.LinearNumKeyHeads != 16 || cfg.LinearNumValueHeads != 48) {
+		return nil, fmt.Errorf("qwen35: register recurrence requires fused prefill and the dense 27B block-FP8 layout")
+	}
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
 	}
@@ -235,6 +244,10 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		if err != nil {
 			_ = dev.Close()
 			return nil, fmt.Errorf("qwen35: FP8 MMA prefill compute capability: %w", err)
+		}
+		if opts.PrefillFP8RegisterRecurrenceCubin != "" && major*10+minor != 121 {
+			_ = dev.Close()
+			return nil, fmt.Errorf("qwen35: register recurrence requires sm_121")
 		}
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), major*10+minor)
 		if requestedTile && !opts.PrefillTileFP8 && !opts.PrefillTileFP8Panel && !opts.PrefillTileFP8Overlap && !opts.PrefillTileFP8Wide && opts.PrefillFP8CooperativeFencedGateCubin == "" && opts.PrefillFP8CooperativeDownCubin == "" && opts.PrefillFP8CooperativeFencedDownCubin == "" && opts.PrefillFP8CooperativeQKVCubin == "" && opts.PrefillFP8CooperativeFencedQKVCubin == "" && opts.PrefillFP8CooperativeFencedOutputCubin == "" && opts.PrefillFP8CooperativeFencedInputCubin == "" {
@@ -372,6 +385,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	if opts.PrefillFP8CooperativeFencedInputCubin != "" {
 		if err := e.prepareCooperativePrefill(&e.cooperativeInputPrefill, opts.PrefillFP8CooperativeFencedInputCubin, cooperativeFencedInputDigest, cooperativeInputShape); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
+	if opts.PrefillFP8RegisterRecurrenceCubin != "" {
+		if err := e.preparePrefillRegisterRecurrence(opts.PrefillFP8RegisterRecurrenceCubin); err != nil {
 			e.Close()
 			return nil, err
 		}
@@ -697,6 +716,12 @@ func (e *Engine) Close() {
 				*p = cooperativePrefill{}
 			}
 		}
+	}
+	if e.prefillRecurrenceModule != nil {
+		_ = e.stream.Synchronize(context.Background())
+		_ = e.prefillRecurrenceModule.Close()
+		e.prefillRecurrenceModule = nil
+		e.prefillRegisterRecurrence = nil
 	}
 	e.tilePrefill.close()
 	e.weights.Close()
@@ -1288,6 +1313,10 @@ type prefillSeg struct {
 
 func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) error {
 	M := len(allTokens)
+	recurrence := e.k.gdnRecurrencePrefill
+	if M == panelPrefillTokens && e.prefillRegisterRecurrence != nil {
+		recurrence = e.prefillRegisterRecurrence
+	}
 	c := e.cfg
 	h := c.HiddenSize
 	numLin := c.NumLinearAttnLayers()
@@ -1339,7 +1368,7 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 				); err != nil {
 					return err
 				}
-				if err := e.k.gdnRecurrencePrefill.Grid(uint32(c.LinearNumValueHeads), 1, 1).Block(128, 1, 1).On(e.stream).Launch(
+				if err := recurrence.Grid(uint32(c.LinearNumValueHeads), 1, 1).Block(128, 1, 1).On(e.stream).Launch(
 					qkvS.Ptr(), zS.Ptr(), aS.Ptr(), bS.Ptr(),
 					lw.ALog.Ptr(), lw.DtBias.Ptr(), lw.LinearNorm.Ptr(),
 					e.dSSMState.Ptr(), outS.Ptr(),

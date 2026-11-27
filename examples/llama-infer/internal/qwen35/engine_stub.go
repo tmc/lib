@@ -14,6 +14,7 @@ type EngineOptions struct {
 	BatchInvariant                         bool
 	PrefillFP8MMA                          bool
 	PrefillFP8Fuse                         bool
+	PrefillFP8RegisterRecurrenceCubin      string
 	PrefillTileFP8                         bool
 	PrefillTileFP8Panel                    bool
 	PrefillTileFP8Overlap                  bool
