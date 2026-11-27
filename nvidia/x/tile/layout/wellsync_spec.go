@@ -130,16 +130,19 @@ func (x svalue) slice(idx []int) svalue {
 	return vector(x.kind, x.sym, len(idx), func(i int) int64 { return x.v[idx[i]] })
 }
 
+const clusterBarID int64 = -1000
+
 type specializer struct {
-	k        *ptx.Kernel
-	l        SyncLaunch
-	labels   map[string]int
-	params   map[string]bool
-	roles    []specRole
-	work     []*walker
-	elect    bool // an elect.sync result was used
-	maxLoop  int
-	maxSteps int
+	k            *ptx.Kernel
+	l            SyncLaunch
+	labels       map[string]int
+	params       map[string]bool
+	roles        []specRole
+	work         []*walker
+	elect        bool // an elect.sync result was used
+	clusterModel bool // cta_group::2, multicast::cluster, or barrier.cluster was modeled on local CTA
+	maxLoop      int
+	maxSteps     int
 }
 
 type walker struct {
@@ -155,7 +158,7 @@ type walker struct {
 	waitSig string // the operands of the pending try_wait
 }
 
-func specialize(k *ptx.Kernel, l SyncLaunch) ([]specRole, bool, error) {
+func specialize(k *ptx.Kernel, l SyncLaunch) ([]specRole, []string, error) {
 	s := &specializer{
 		k:        k,
 		l:        l,
@@ -187,10 +190,17 @@ func specialize(k *ptx.Kernel, l SyncLaunch) ([]specRole, bool, error) {
 		w := s.work[len(s.work)-1]
 		s.work = s.work[:len(s.work)-1]
 		if err := w.run(); err != nil {
-			return nil, false, err
+			return nil, nil, err
 		}
 	}
-	return s.roles, s.elect, nil
+	var assumptions []string
+	if s.elect {
+		assumptions = append(assumptions, "elect.sync elects the lowest lane of its member mask")
+	}
+	if s.clusterModel {
+		assumptions = append(assumptions, "cta_group::2, multicast::cluster, and barrier.cluster are checked on the local CTA mbarrier")
+	}
+	return s.roles, assumptions, nil
 }
 
 func (s *specializer) newRole(parent int, threads []int) int {
@@ -706,11 +716,11 @@ func (w *walker) protocol(inst ptx.Instruction) (done, handled bool, err error) 
 		w.kill(inst)
 		return false, true, nil
 	case strings.HasPrefix(op, "cp.async.bulk") && strings.Contains(op, "mbarrier::complete_tx"):
-		if strings.Contains(op, ".multicast") || strings.Contains(op, "shared::cluster.shared::cta") {
-			return true, true, w.fail(inst, "multicast or cluster-to-cluster bulk copy is outside the model")
+		if strings.Contains(op, "shared::cluster.shared::cta") {
+			return true, true, w.fail(inst, "cluster-to-cluster bulk copy is outside the model")
 		}
-		if strings.Contains(op, ".cta_group::2") {
-			return true, true, w.fail(inst, "cta_group::2 bulk copy is outside the model")
+		if strings.Contains(op, ".multicast") || strings.Contains(op, ".cta_group::2") {
+			w.s.clusterModel = true
 		}
 		return update(func() (specOp, error) {
 			var barOp string
@@ -742,17 +752,34 @@ func (w *walker) protocol(inst ptx.Instruction) (done, handled bool, err error) 
 			bar, err := w.barrier(inst, barOp)
 			return specOp{kind: opCopy, bar: bar, dx: -bytes}, err
 		})
+	case strings.HasPrefix(op, "clusterlaunchcontrol.try_cancel") && strings.Contains(op, "mbarrier::complete_tx"):
+		if strings.Contains(op, ".multicast") {
+			w.s.clusterModel = true
+		}
+		return update(func() (specOp, error) {
+			if err := need(2); err != nil {
+				return specOp{}, err
+			}
+			bar, err := w.barrier(inst, ops[1])
+			return specOp{kind: opCopy, bar: bar, dx: -16}, err
+		})
+	case strings.HasPrefix(op, "clusterlaunchcontrol.query_cancel"):
+		w.kill(inst)
+		return false, true, nil
 	case strings.HasPrefix(op, "cp.async.mbarrier"), strings.HasPrefix(op, "st.async"), strings.HasPrefix(op, "red.async"), strings.HasPrefix(op, "clusterlaunchcontrol"):
 		return true, true, w.fail(inst, "asynchronous mbarrier notification form is outside the model")
 	case strings.HasPrefix(op, "tcgen05.mma"), strings.HasPrefix(op, "tcgen05.cp"), strings.HasPrefix(op, "tcgen05.shift"):
 		if strings.Contains(op, ".cta_group::2") {
-			return true, true, w.fail(inst, "cta_group::2 tcgen05 operation is outside the model")
+			w.s.clusterModel = true
 		}
 		w.emit(specOp{kind: opMMA, line: inst.Line, opcode: op})
 		return false, true, nil
 	case strings.HasPrefix(op, "tcgen05.commit"):
-		if !strings.Contains(op, "mbarrier::arrive::one") || strings.Contains(op, ".multicast") || strings.Contains(op, ".cta_group::2") {
+		if !strings.Contains(op, "mbarrier::arrive::one") {
 			return true, true, w.fail(inst, "tcgen05.commit form is outside the model")
+		}
+		if strings.Contains(op, ".multicast") || strings.Contains(op, ".cta_group::2") {
+			w.s.clusterModel = true
 		}
 		return update(func() (specOp, error) {
 			if err := need(1); err != nil {
@@ -777,6 +804,15 @@ func (w *walker) protocol(inst ptx.Instruction) (done, handled bool, err error) 
 		}
 		w.emit(specOp{kind: opBarSync, line: inst.Line, opcode: op, barID: id, barN: n, occ: w.occ[id]})
 		w.occ[id]++
+		return false, true, nil
+	case strings.HasPrefix(op, "barrier.cluster.arrive"):
+		w.s.clusterModel = true
+		return false, true, nil
+	case strings.HasPrefix(op, "barrier.cluster.wait"):
+		w.s.clusterModel = true
+		n := int64(w.s.l.Block[0] * w.s.l.Block[1] * w.s.l.Block[2])
+		w.emit(specOp{kind: opBarSync, line: inst.Line, opcode: op, barID: clusterBarID, barN: n, occ: w.occ[clusterBarID]})
+		w.occ[clusterBarID]++
 		return false, true, nil
 	case strings.HasPrefix(op, "bar.warp.sync"):
 		return w.warpSync(inst, ops)

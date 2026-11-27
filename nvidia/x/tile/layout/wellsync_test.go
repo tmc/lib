@@ -289,6 +289,159 @@ func TestCheckSyncInvalidLaunch(t *testing.T) {
 	}
 }
 
+func TestCheckSyncCLCAndCTA2(t *testing.T) {
+	// Well-synchronized CLC try_cancel loop: thread 0 issues expect_tx(16) and
+	// try_cancel, waits on parity, flips parity, and bar.sync 0 separates
+	// iterations so the next try_cancel cannot race with the previous wait.
+	clcGood := `.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry clc_loop(.param .u32 iters)
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<4>;
+	.reg .b128 %q<2>;
+	.shared .align 8 .u64 mbar;
+	.shared .align 16 .b8 resp[16];
+	ld.param.u32 %r1, [iters];
+	mov.u32 %r2, %tid.x;
+	setp.eq.u32 %p1, %r2, 0;
+	@!%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [mbar], 1;
+$L_init_done:
+	bar.sync 0;
+	mov.u32 %r3, 0;
+	mov.u32 %r4, 0;
+$L_loop:
+	setp.ge.s32 %p2, %r3, %r1;
+	@%p2 bra $L_done;
+	@!%p1 bra $L_after_issue;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [mbar], 16;
+	clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [resp], [mbar];
+$L_after_issue:
+	@!%p1 bra $L_after_wait;
+$L_wait:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [mbar], %r4;
+	@!%p3 bra $L_wait;
+	clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 %p3, %q1;
+	xor.b32 %r4, %r4, 1;
+$L_after_wait:
+	bar.sync 0;
+	add.s32 %r3, %r3, 1;
+	bra $L_loop;
+$L_done:
+	ret;
+}
+`
+	m, err := ptx.ParseString(clcGood)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := CheckSync(m.Kernels[0], SyncLaunch{Block: [3]int{64, 1, 1}, Args: map[string]int64{"iters": 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != SyncAccepted {
+		t.Fatalf("clcGood: %s %+v, want accepted", r.Verdict, r.Witness)
+	}
+
+	// Negative CLC test: missing expect_tx (16 bytes completed without expect_tx)
+	// drives the transaction counter out of bounds / fails simulation.
+	clcNoExpect := strings.Replace(clcGood, "\tmbarrier.arrive.expect_tx.shared::cta.b64 _, [mbar], 16;\n", "\tmbarrier.arrive.shared::cta.b64 _, [mbar];\n", 1)
+	m, err = ptx.ParseString(clcNoExpect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = CheckSync(m.Kernels[0], SyncLaunch{Block: [3]int{64, 1, 1}, Args: map[string]int64{"iters": 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != SyncRejected {
+		t.Fatalf("clcNoExpect: %s %+v, want rejected", r.Verdict, r.Witness)
+	}
+
+	// Well-synchronized cta_group::2 + TMA multicast::cluster + tcgen05.commit
+	// with barrier.cluster.{arrive,wait} and bar.warp.sync before commit.
+	cta2Good := `.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry cta2_umma(.param .u64 tmap_b)
+{
+	.reg .pred %p<5>;
+	.reg .b16 %rs<2>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<4>;
+	.shared .align 8 .u64 full;
+	.shared .align 8 .u64 done;
+	.shared .align 128 .b8 smem_b[16384];
+	mov.u32 %r1, %tid.x;
+	setp.eq.u32 %p1, %r1, 0;
+	@!%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [full], 1;
+	mbarrier.init.shared::cta.b64 [done], 1;
+$L_init_done:
+	barrier.cluster.arrive.aligned;
+	barrier.cluster.wait.aligned;
+	@!%p1 bra $L_after_tma;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [full], 16384;
+	mov.u32 %r2, 0;
+	mov.u16 %rs1, 3;
+	cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes.multicast::cluster [smem_b], [tmap_b, {%r2, %r2}], [full], %rs1;
+$L_after_tma:
+	setp.lt.u32 %p2, %r1, 32;
+	@!%p2 bra $L_after_mma;
+$L_wait_full:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [full], 0;
+	@!%p3 bra $L_wait_full;
+	bar.warp.sync 0xffffffff;
+	@!%p1 bra $L_after_mma;
+	tcgen05.mma.cta_group::2.kind::f16 [%r2], %rd1, %rd2, %r2, %p1;
+	tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [done], %rs1;
+$L_after_mma:
+$L_wait_done:
+	mbarrier.try_wait.parity.shared::cta.b64 %p4, [done], 0;
+	@!%p4 bra $L_wait_done;
+	barrier.cluster.arrive.aligned;
+	barrier.cluster.wait.aligned;
+	ret;
+}
+`
+	m, err = ptx.ParseString(cta2Good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := SyncLaunch{
+		Block:       [3]int{64, 1, 1},
+		Grid:        [3]int{2, 1, 1},
+		TensorBytes: map[string]int64{"tmap_b": 16384},
+	}
+	r, err = CheckSync(m.Kernels[0], launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != SyncAccepted {
+		t.Fatalf("cta2Good: %s %+v, want accepted", r.Verdict, r.Witness)
+	}
+	if len(r.Assumptions) == 0 || !strings.Contains(r.Assumptions[0], "cta_group::2") {
+		t.Fatalf("cta2Good: assumptions = %v, want cta_group::2 local-CTA assumption", r.Assumptions)
+	}
+
+	// Negative cta_group::2 test: missing mbarrier.init on done.
+	cta2NoInit := strings.Replace(cta2Good, "\tmbarrier.init.shared::cta.b64 [done], 1;\n", "", 1)
+	m, err = ptx.ParseString(cta2NoInit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = CheckSync(m.Kernels[0], launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != SyncRejected || r.Witness == nil || !strings.Contains(r.Witness.Message, "used before mbarrier.init") {
+		t.Fatalf("cta2NoInit: %s %+v, want rejected (used before mbarrier.init)", r.Verdict, r.Witness)
+	}
+}
+
 // TestMinIdeal checks the minimum-cut search against enumeration of every
 // ideal of random partial orders.
 func TestMinIdeal(t *testing.T) {

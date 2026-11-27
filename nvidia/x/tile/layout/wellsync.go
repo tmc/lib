@@ -178,7 +178,7 @@ func CheckSync(k *ptx.Kernel, l SyncLaunch) (*SyncResult, error) {
 			return nil, fmt.Errorf("check sync: CTA %v outside grid %v", l.CTA, l.Grid)
 		}
 	}
-	roles, elect, err := specialize(k, l)
+	roles, assumptions, err := specialize(k, l)
 	if err != nil {
 		var se *specError
 		if errors.As(err, &se) {
@@ -190,10 +190,7 @@ func CheckSync(k *ptx.Kernel, l SyncLaunch) (*SyncResult, error) {
 		return nil, err
 	}
 	g := newSyncGraph(roles)
-	r := &SyncResult{Roles: g.roles, Events: g.events}
-	if elect {
-		r.Assumptions = append(r.Assumptions, "elect.sync elects the lowest lane of its member mask")
-	}
+	r := &SyncResult{Roles: g.roles, Events: g.events, Assumptions: assumptions}
 	if w := g.matchBarSync(l); w != nil {
 		r.Verdict, r.Witness = SyncUnsupported, w
 		return r, nil
@@ -408,7 +405,9 @@ func (g *syncGraph) matchBarSync(l SyncLaunch) *SyncWitness {
 		n, have := g.bsyncN[k], int64(g.bsyncT[k])
 		if n < 0 || have != n {
 			what := fmt.Sprintf("bar.sync %d", k[0])
-			if k[0] <= -1024 {
+			if k[0] == clusterBarID {
+				what = "barrier.cluster.wait"
+			} else if k[0] <= -1024 {
 				what = fmt.Sprintf("shfl.sync of warp %d", -1024-k[0])
 			} else if k[0] < 0 {
 				what = fmt.Sprintf("bar.warp.sync of warp %d", -1-k[0])

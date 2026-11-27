@@ -61,7 +61,7 @@ func TestCheckSyncCorpus(t *testing.T) {
 		launch  SyncLaunch
 		kernels map[string]want
 	}{
-		"ptxprobe/clc.ptx":             {probe, map[string]want{"probe": unsupported(12, "notification form")}},
+		"ptxprobe/clc.ptx":             {probe, map[string]want{"probe": unsupported(12, "not a resolved shared symbol")}},
 		"ptxprobe/cpasyncmbarrier.ptx": {probe, map[string]want{"probe": unsupported(10, "notification form")}},
 		"ptxprobe/fenceproxyasync.ptx": {probe, map[string]want{"probe": {SyncNoBarriers, 0, ""}}},
 		"ptxprobe/mbarrier.ptx":        {probe, map[string]want{"probe": unsupported(13, "not a resolved shared symbol")}},
@@ -69,12 +69,12 @@ func TestCheckSyncCorpus(t *testing.T) {
 		"ptxprobe/tma.ptx":             {probe, map[string]want{"probe": unsupported(16, "tensor map %rd1")}},
 		"ptxprobe/tmagather4.ptx":      {probe, map[string]want{"probe": unsupported(15, "tensor map %rd1")}},
 		"ptxprobe/tmaim2col.ptx":       {probe, map[string]want{"probe": unsupported(18, "tensor map %rd1")}},
-		"ptxprobe/tmamulticast.ptx":    {probe, map[string]want{"probe": unsupported(24, "multicast")}},
-		// umma commits to mbar, which it never initializes.
+		"ptxprobe/tmamulticast.ptx":    {probe, map[string]want{"probe": unsupported(24, "tensor map %rd1")}},
+		// umma commits to mbar, which it never initializes (both cta_group::1 and cta_group::2).
 		"testdata/tcgen05.cta1.sm_100a.ptx":      {cta1, map[string]want{"umma": {SyncRejected, 74, "used before mbarrier.init"}}},
-		"testdata/tcgen05.cta2.mxf4.sm_100a.ptx": {cta2, map[string]want{"umma": unsupported(64, "cta_group::2")}},
-		"testdata/tcgen05.cta2.mxf4.sm_103a.ptx": {cta2, map[string]want{"umma": unsupported(64, "cta_group::2")}},
-		"testdata/tcgen05.cta2.sm_100a.ptx":      {cta2, map[string]want{"umma": unsupported(64, "cta_group::2")}},
+		"testdata/tcgen05.cta2.mxf4.sm_100a.ptx": {cta2, map[string]want{"umma": {SyncRejected, 90, "used before mbarrier.init"}}},
+		"testdata/tcgen05.cta2.mxf4.sm_103a.ptx": {cta2, map[string]want{"umma": {SyncRejected, 90, "used before mbarrier.init"}}},
+		"testdata/tcgen05.cta2.sm_100a.ptx":      {cta2, map[string]want{"umma": {SyncRejected, 78, "used before mbarrier.init"}}},
 		"tensor/umma_nvfp4.sm_103a.ptx":          {ummaLaunch, map[string]want{umma[:len(umma)-len("_param_")]: {SyncAccepted, 0, ""}}},
 		"golden/cta-1cta.sm_80.ptx":              {mega(1), map[string]want{"dag_worker": unsupported(142, "depends on data"), "ordinary_task": {SyncNoBarriers, 0, ""}}},
 		"golden/cta-1cta.sm_90.ptx":              {mega(1), map[string]want{"dag_worker": unsupported(142, "depends on data"), "ordinary_task": {SyncNoBarriers, 0, ""}}},
