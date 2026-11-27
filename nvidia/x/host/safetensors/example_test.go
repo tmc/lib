@@ -158,3 +158,26 @@ func ExampleEncodeHeader() {
 	fmt.Println(len(h), len(h)%64)
 	// Output: 128 0
 }
+
+func ExampleOpenShardedIndex() {
+	dir, err := os.MkdirTemp("", "safetensors-example-")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	err = safetensors.WriteFile(filepath.Join(dir, "weights.safetensors"), []safetensors.Tensor{
+		{Name: "gain", Dtype: safetensors.F32, Shape: []int{2}, Data: make([]byte, 8)},
+	}, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	index := []byte(`{"weight_map":{"gain":"weights.safetensors"}}`)
+	checkpoint, err := safetensors.OpenShardedIndex(dir, index)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer checkpoint.Close()
+	info, _ := checkpoint.Info("gain")
+	fmt.Println(info.Dtype, info.Shape)
+	// Output: F32 [2]
+}

@@ -37,6 +37,12 @@ func OpenSharded(dir string) (*Sharded, error) {
 	if err != nil {
 		return nil, fmt.Errorf("safetensors: %w", err)
 	}
+	return OpenShardedIndex(dir, index)
+}
+
+// OpenShardedIndex opens a sharded checkpoint using the supplied index
+// bytes. Use it when the caller has already read and verified the index.
+func OpenShardedIndex(dir string, index []byte) (*Sharded, error) {
 	var idx struct {
 		WeightMap map[string]string `json:"weight_map"`
 	}
@@ -54,6 +60,7 @@ func OpenSharded(dir string) (*Sharded, error) {
 		}
 		f := s.files[shard]
 		if f == nil {
+			var err error
 			f, err = Open(filepath.Join(dir, shard))
 			if err != nil {
 				s.Close()
