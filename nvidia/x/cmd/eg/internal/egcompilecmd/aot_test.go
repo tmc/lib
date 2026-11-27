@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
+	"github.com/tmc/lib/nvidia/x/ir/lower"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
@@ -258,11 +259,84 @@ func TestAOTDeterministicAndDriftGate(t *testing.T) {
 		"tileir/resid_rms_norm_fp32.tileir",
 	}
 	for _, rel := range wantFiles {
-		b1, ok1 := tree1[rel]
-		b2, ok2 := tree2[rel]
-		if !ok1 || !ok2 {
+		if _, ok := tree1[rel]; !ok {
 			t.Fatalf("missing expected artifact %s", rel)
 		}
+	}
+	checkPL20Plan(t, checkPackTree(t, dir, tree1, tree2), tree1)
+	checkAOTDrift(t, factsPath, deployPath, out1)
+}
+
+func TestAOTQwenDenseShapes(t *testing.T) {
+	dir := t.TempDir()
+	model := pl20Facts()
+	model.Hidden, model.Vocab = 5120, 248320
+	model.Weights, model.WeightFormat = "bf16", nil
+	model.EmbedScale, model.Visits = nil, nil
+	model.Layers = model.Layers[:1]
+	l := &model.Layers[0]
+	l.Heads, l.KVHeads, l.HeadDim = 24, 4, 256
+	l.RoPE.RotaryDim = 64
+	l.Attention.Scale = 1 / math.Sqrt(float64(l.HeadDim))
+	l.AttnNorm.DType, l.AttnNorm.Offset = "bf16", 1
+	l.MLP.Intermediate = 17408
+	model.MTP = &modelfacts.MTP{
+		InputProjection: modelfacts.Projection{Weight: "mtp.fc.weight"},
+		Layers:          []modelfacts.Layer{*l},
+	}
+	factsPath := filepath.Join(dir, "qwen.facts.json")
+	writeFacts(t, factsPath, model)
+	deployPath := filepath.Join(dir, "deploy.yaml")
+	deploy := strings.NewReplacer("tp: 4", "tp: 1", "ep: 4", "ep: 1", "[1, 2, 4, 8, 16, 32]", "[1, 6]").Replace(pl20DeployYAML)
+	if err := os.WriteFile(deployPath, []byte(deploy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var trees [2]map[string][]byte
+	for i := range trees {
+		out := filepath.Join(dir, fmt.Sprint(i))
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-facts", factsPath, "-deploy", deployPath, "-emit", "cuda,tileir", "-o", out}, &stdout, &stderr); code != 0 {
+			t.Fatalf("compile exit %d: %s", code, &stderr)
+		}
+		var err error
+		trees[i], err = readTree(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := checkPackTree(t, dir, trees[0], trees[1])
+	want := map[string][3]int{
+		"layer_00_m6_qkv":         {6, 8192, 5120},
+		"mtp_layer_00_m6_qkv":     {6, 8192, 5120},
+		"mtp_m6_input_projection": {6, 5120, 10240},
+	}
+	for _, v := range plan.Variants {
+		if v.Collective != nil || v.WeightDType == "mxfp8" {
+			t.Errorf("unexpected TP or MXFP8 variant: %s", v.Name)
+		}
+		if shape, ok := want[v.Name]; ok {
+			if v.Shape == nil || *v.Shape != shape || v.CUDAPath == "" || v.TileIRPath == "" {
+				t.Fatalf("invalid variant: %+v", v)
+			}
+			delete(want, v.Name)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing variants: %v", want)
+	}
+}
+
+func checkPackTree(t *testing.T, dir string, tree1, tree2 map[string][]byte) aotPlan {
+	t.Helper()
+	if len(tree1) != len(tree2) {
+		t.Fatalf("file count mismatch: %d vs %d", len(tree1), len(tree2))
+	}
+	for rel, b1 := range tree1 {
+		b2, ok := tree2[rel]
+		if !ok {
+			t.Fatalf("second pack missing %s", rel)
+		}
+
 		if !bytes.Equal(b1, b2) {
 			t.Errorf("artifact %s differs across two independent host runs", rel)
 		}
@@ -275,18 +349,48 @@ func TestAOTDeterministicAndDriftGate(t *testing.T) {
 			}
 		}
 		if strings.HasSuffix(rel, ".tileir") {
-			if _, err := tileir.ParseString(string(b1)); err != nil {
-				t.Errorf("artifact %s failed tileir.ParseString: %v", rel, err)
+			mod, err := tileir.ParseString(string(b1))
+			if err != nil {
+				t.Fatalf("parse %s: %v", rel, err)
+			}
+			version := tileir.DefaultBytecodeVersion
+			if strings.HasSuffix(rel, "_gemm_multimem_epilogue.tileir") || strings.HasSuffix(rel, "_multimem_allreduce.tileir") {
+				version = lower.TileIRMultimemVersion
+			}
+			wire, err := mod.EncodeBytecodeVersion(version)
+			if err != nil {
+				t.Fatalf("encode %s: %v", rel, err)
+			}
+			if _, err := tileir.DecodeBytecodeBytes(wire); err != nil {
+				t.Fatalf("decode %s: %v", rel, err)
 			}
 		}
 	}
 
-	// 2. Verify plan.json stamps both BF16-weight positive control and FP32-weight PL20 variant
-	//    with exact matching SHA-256s and distinct outputs.
 	var plan aotPlan
 	if err := json.Unmarshal(tree1["plan.json"], &plan); err != nil {
-		t.Fatalf("unmarshal plan.json: %v", err)
+		t.Fatal(err)
 	}
+	for _, v := range plan.Variants {
+		var r aotSourceReceipt
+		if err := json.Unmarshal(tree1[v.ReceiptPath], &r); err != nil {
+			t.Fatalf("receipt %s: %v", v.ReceiptPath, err)
+		}
+		if r.PlanSHA256 != sha256Hex(tree1["plan.json"]) || r.Target != plan.Device.Target || r.Variant != v.Name || len(r.Sources) == 0 || r.Launch.Entry == "" {
+			t.Fatalf("invalid receipt %s: %+v", v.ReceiptPath, r)
+		}
+		for _, a := range r.Sources {
+			if b, ok := tree1[a.Path]; !ok || a.SHA256 != sha256Hex(b) || a.Bytes != len(b) || a.Variant != v.Name {
+				t.Fatalf("receipt %s has invalid source %+v", v.ReceiptPath, a)
+			}
+		}
+	}
+	return plan
+}
+
+func checkPL20Plan(t *testing.T, plan aotPlan, tree1 map[string][]byte) {
+	t.Helper()
+
 	if plan.Device.Target != "sm_103a" {
 		t.Errorf("plan.Device.Target = %q, want sm_103a", plan.Device.Target)
 	}
@@ -296,10 +400,16 @@ func TestAOTDeterministicAndDriftGate(t *testing.T) {
 	if len(plan.Visits) != 40 || plan.Model.Hidden != 960 {
 		t.Errorf("plan visits=%d hidden=%d, want 40, 960", len(plan.Visits), plan.Model.Hidden)
 	}
-	if len(plan.Variants) != 2 {
-		t.Fatalf("plan variants = %d, want 2", len(plan.Variants))
+	lookup := make(map[string]variantPlan)
+	for _, v := range plan.Variants {
+		lookup[v.Name] = v
 	}
-	bf16Var, fp32Var := plan.Variants[0], plan.Variants[1]
+	for _, name := range []string{"layer_00_m1_add_rmsnorm_qkv", "layer_01_m1_grouped_matmul_mxfp8", "tp_m1_gemm_multimem_epilogue", "tp_m1_multimem_allreduce", "tp_m1_gin_put_signal"} {
+		if _, ok := lookup[name]; !ok {
+			t.Errorf("missing variant %s", name)
+		}
+	}
+	bf16Var, fp32Var := lookup["resid_rms_norm_bf16"], lookup["resid_rms_norm_fp32"]
 	if bf16Var.Name != "resid_rms_norm_bf16" || bf16Var.WeightDType != "bf16" {
 		t.Errorf("unexpected bf16 variant: %+v", bf16Var)
 	}
@@ -319,6 +429,10 @@ func TestAOTDeterministicAndDriftGate(t *testing.T) {
 		}
 	}
 
+}
+
+func checkAOTDrift(t *testing.T, factsPath, deployPath, out1 string) {
+	t.Helper()
 	// 3. -check passes on clean output.
 	{
 		var stdout, stderr bytes.Buffer
@@ -354,26 +468,22 @@ func TestAOTDeterministicAndDriftGate(t *testing.T) {
 	}
 	_ = os.Remove(extraPath)
 
-	// 5. -check fails loudly when any generated file is mutated.
-	cuPath := filepath.Join(out1, "cuda", "resid_rms_norm_fp32.cu")
-	orig, err := os.ReadFile(cuPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cuPath, append(orig, []byte("// drift\n")...), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	{
+	for _, rel := range []string{"cuda/resid_rms_norm_fp32.cu", "receipts/resid_rms_norm_fp32.kernelreceipt.json"} {
+		path := filepath.Join(out1, rel)
+		orig, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(slices.Clone(orig), 'x'), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		var stdout, stderr bytes.Buffer
-		code := run([]string{
-			"-facts", factsPath,
-			"-deploy", deployPath,
-			"-emit", "cuda,tileir",
-			"-o", out1,
-			"-check",
-		}, &stdout, &stderr)
-		if code == 0 || !strings.Contains(stderr.String(), "modified file cuda/resid_rms_norm_fp32.cu") {
-			t.Fatalf("-check with mutated file: exit=%d stderr=%q, want failure naming modified file", code, stderr.String())
+		code := run([]string{"-facts", factsPath, "-deploy", deployPath, "-emit", "cuda,tileir", "-o", out1, "-check"}, &stdout, &stderr)
+		if code == 0 || !strings.Contains(stderr.String(), "modified file "+rel) {
+			t.Fatalf("-check after modifying %s: exit=%d stderr=%q", rel, code, stderr.String())
+		}
+		if err := os.WriteFile(path, orig, 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

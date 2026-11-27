@@ -91,6 +91,10 @@ func TestLayerCapsHold(t *testing.T) {
 		{path: "hidden", base: dense, val: 512},
 		{path: "vocab", base: dense, val: 32000},
 		{path: "weights", base: dense, val: "nvfp4"},
+		{path: "mtp", base: dense, edit: func(m *modelfacts.Model) error {
+			m.MTP = &modelfacts.MTP{InputProjection: modelfacts.Projection{Weight: "mtp.fc"}, Layers: m.Layers}
+			return nil
+		}},
 		{path: "weight_format", base: dense, val: &modelfacts.FormatSpec{Format: "bf16"}},
 		{path: "kv_cache", base: dense, val: "e4m3"},
 		{path: "embed_scale", base: dense, val: &modelfacts.EmbedScale{Kind: modelfacts.EmbedScaleSqrtHidden}},

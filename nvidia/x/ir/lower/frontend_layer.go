@@ -137,6 +137,7 @@ var layerCaps = &modelfacts.Caps{
 		// not say how its cache is stored.
 		"weights":        modelfacts.Only("bf16"),
 		"weight_format":  modelfacts.Only(),
+		"mtp":            modelfacts.Only(),
 		"kv_cache":       modelfacts.Only("bf16"),
 		"embed_scale":    modelfacts.Ignore("a layer has no embedding or output head"),
 		"visits.ordinal": modelfacts.Only(),

@@ -144,6 +144,7 @@ var archCaps = &modelfacts.Caps{
 		// E4M3 weights compile as BF16, and with an E4M3 cache fail to.
 		"weights":        modelfacts.Only("bf16", "nvfp4"),
 		"weight_format":  modelfacts.Only(),
+		"mtp":            modelfacts.Only(),
 		"kv_cache":       modelfacts.Ignore("owed: the compiled attention reads an E4M3 cache whatever the record says"),
 		"embed_scale":    modelfacts.Ignore("the compiled layer has no embedding or output head"),
 		"visits.ordinal": modelfacts.Only(),

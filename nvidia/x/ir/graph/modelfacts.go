@@ -33,6 +33,16 @@ type Model struct {
 	// binding each execution ordinal to a physical layer and a unique KV
 	// cache slot. When empty, Layers run once in order with KV slot == layer.
 	Visits []Visit `json:"visits,omitempty"`
+	// MTP describes an optional multi-token prediction head. Its layers are
+	// independent of the main decoder's execution schedule and KV slots.
+	MTP *MTP `json:"mtp,omitempty"`
+}
+
+// MTP describes a head that projects concatenated token embeddings and
+// decoder states from 2*Hidden to Hidden before a stack of decoder layers.
+type MTP struct {
+	InputProjection Projection `json:"input_projection"`
+	Layers          []Layer    `json:"layers"`
 }
 
 // A Visit binds one step of a model's execution schedule to a physical layer
@@ -69,8 +79,8 @@ const (
 
 // The scale dtypes and layouts recognized in FormatSpec.
 var (
-	ScaleDTypes  = []string{"ue8m0", "e4m3", "f32"}
-	ScaleLayouts = []string{"row_major", "tcgen05_128x4", "blocked_32x4"}
+	ScaleDTypes   = []string{"ue8m0", "e4m3", "f32"}
+	ScaleLayouts  = []string{"row_major", "tcgen05_128x4", "blocked_32x4"}
 	ComputeDTypes = []string{"f32", "bf16", "f16"}
 )
 
@@ -349,6 +359,16 @@ func (m *Model) Validate() error {
 	}
 	if err := validateVisits(len(m.Layers), m.Visits); err != nil {
 		return fmt.Errorf("modelfacts: %w", err)
+	}
+	if mtp := m.MTP; mtp != nil {
+		if mtp.InputProjection.Weight == "" || len(mtp.Layers) == 0 {
+			return errors.New("modelfacts: mtp requires an input projection weight and layers")
+		}
+		for i := range mtp.Layers {
+			if err := mtp.Layers[i].validate(); err != nil {
+				return fmt.Errorf("modelfacts: mtp layer %d: %w", i, err)
+			}
+		}
 	}
 	return nil
 }
