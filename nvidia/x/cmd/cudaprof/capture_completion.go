@@ -1,17 +1,17 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const captureCompletionEnv = "CUDAPROF_COMPLETION_MARKER"
+const captureCompletionEnv = cudaprof.CompletionMarkerEnv
 
 // captureCompletion binds a workload's explicit final marker to the
 // synchronized CUDA context and the process whose raw records describe it.
@@ -28,11 +28,7 @@ type captureCompletion struct {
 }
 
 func completionMarker(session, binary string) string {
-	if session == "" || !trialDigest(binary) {
-		return ""
-	}
-	token := sha256.Sum256([]byte("cudaprof-device-completion/v1\x00" + session + "\x00" + binary))
-	return fmt.Sprintf("cudaprof:device-complete:%x", token)
+	return cudaprof.CompletionMarker(session, binary)
 }
 
 // captureCompletionWitness uses raw capture records, before sampler

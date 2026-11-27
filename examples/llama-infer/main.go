@@ -343,6 +343,13 @@ func findDefaultLlama2_13BPath() string {
 
 func main() {
 	startupMark("main")
+	if len(os.Args) > 1 && os.Args[1] == "batch-argmax-campaign" {
+		if err := runBatchArgmaxCampaign(os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "retain-tp-gpuvis" {
 		if err := runRetainTPGPUVis(context.Background(), os.Args[2:], os.Stdout); err != nil {
 			log.Fatalf("llama-infer: %v", err)

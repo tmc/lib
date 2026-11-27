@@ -22,6 +22,10 @@ const batchArgmaxSlot = "llama-batch-argmax"
 
 func init() { batchArgmaxCUDAAvailable = runtime.GOOS == "linux" }
 
+func batchArgmaxServingSource(code string) hotswap.Source {
+	return hotswap.Source{Code: code, Filename: "llama_forward.cu", Entry: argmaxEntry}
+}
+
 func startBatchArgmax(ctx context.Context, eng *ModelEngine, cfg Config) (_ *batchArgmaxControl, retErr error) {
 	if eng == nil {
 		return nil, errors.New("BatchArgmax deployment requires a CUDA engine")
@@ -129,7 +133,7 @@ func startBatchArgmax(ctx context.Context, eng *ModelEngine, cfg Config) (_ *bat
 		}
 	}()
 
-	stock := hotswap.Source{Code: ForwardKernelsCUDA, Filename: "llama_forward.cu", Entry: argmaxEntry}
+	stock := batchArgmaxServingSource(ForwardKernelsCUDA)
 	control.kernels[0], err = service.Register(ctx, batchArgmaxSlot, stock, "baseline")
 	if err != nil {
 		return nil, err
@@ -166,9 +170,7 @@ func startBatchArgmax(ctx context.Context, eng *ModelEngine, cfg Config) (_ *bat
 	}, "verify selected receipt and CUBIN"); err != nil {
 		return nil, err
 	}
-	pushed, err := service.PushWithAdmission(ctx, batchArgmaxSlot, hotswap.Source{
-		Code: d.CandidateSource, Filename: "llama_forward.cu", Entry: argmaxEntry,
-	}, "candidate", admit)
+	pushed, err := service.PushWithAdmission(ctx, batchArgmaxSlot, batchArgmaxServingSource(d.CandidateSource), "candidate", admit)
 	if err != nil {
 		return nil, err
 	}
