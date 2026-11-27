@@ -34,6 +34,9 @@ type SGLangConfig struct {
 	// ProfileDir is where a profile goes when StartProfile names no directory.
 	ProfileDir string
 
+	// Debug enables optional diagnostic and hot-swap HTTP routes.
+	Debug DebugHandlers
+
 	// Tracer records a span per generation request. It may be nil.
 	Tracer *otlp.Tracer
 }

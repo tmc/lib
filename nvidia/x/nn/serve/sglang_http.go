@@ -29,6 +29,7 @@ import (
 // and /stop_profile also accept GET.
 func (s *SGLangServer) HTTP() http.Handler {
 	mux := http.NewServeMux()
+	s.cfg.Debug.mount(mux)
 	mux.HandleFunc("POST /generate", s.httpGenerate)
 	mux.HandleFunc("GET /health", s.httpHealth)
 	mux.HandleFunc("GET /health_generate", s.httpHealthGenerate)

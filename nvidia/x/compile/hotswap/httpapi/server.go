@@ -64,6 +64,14 @@ func New(service Service, resources Resources) (*Handler, error) {
 	if service == nil || reflect.ValueOf(service).Kind() == reflect.Pointer && reflect.ValueOf(service).IsNil() {
 		return nil, errors.New("httpapi: nil service")
 	}
+	if resources.AdmissionGate != nil {
+		if resources.AdmissionGate.Authorize == nil || resources.AdmissionGate.LaunchContract == nil {
+			return nil, errors.New("httpapi: admission requires a receipt authorizer and application launch contract")
+		}
+		if _, ok := service.(admittingService); !ok {
+			return nil, errors.New("httpapi: service cannot enforce candidate admission")
+		}
+	}
 	if len(resources.Checkers)+len(resources.Buffers)+len(resources.Streams)+len(resources.Graphs)+len(resources.Arguments)+len(resources.Stages) > 4096 {
 		return nil, errors.New("httpapi: resource limit exceeded")
 	}
@@ -72,6 +80,10 @@ func New(service Service, resources Resources) (*Handler, error) {
 		limits = *resources.ReplayLimits
 	}
 	copy := Resources{Arguments: make(map[string][]string), Checkers: make(map[string]hotswap.Checker), Buffers: cloneMap(resources.Buffers), Streams: cloneMap(resources.Streams), Graphs: cloneMap(resources.Graphs), ReplayLimits: &limits, AllowKeepOnFailure: resources.AllowKeepOnFailure}
+	if resources.AdmissionGate != nil {
+		gate := *resources.AdmissionGate
+		copy.AdmissionGate = &gate
+	}
 	for name, kinds := range resources.Arguments {
 		if !validName(name) || len(kinds) > 256 {
 			return nil, errors.New("httpapi: invalid argument binding")
@@ -133,7 +145,11 @@ func failure(err error) *Failure {
 		return nil
 	}
 	out, _ := hotswap.Classify(err)
-	return &Failure{Message: err.Error(), Outcome: out, Poisoned: errors.Is(err, hotswap.ErrPoisoned)}
+	f := &Failure{Message: err.Error(), Outcome: out, Poisoned: errors.Is(err, hotswap.ErrPoisoned)}
+	if errors.Is(err, hotswap.ErrAdmission) {
+		f.Code = "admission_rejected"
+	}
+	return f
 }
 
 func writeResponse(w http.ResponseWriter, status int, response Response) {
@@ -206,6 +222,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		malformed(w, err)
 		return
 	}
+	if err := h.guardedEndpoint(endpoint); err != nil {
+		writeResponse(w, http.StatusUnprocessableEntity, Response{RequestLabel: request.Label, Failure: failure(err)})
+		return
+	}
 	if endpoint == "watch" {
 		h.watch(ctx, w, request)
 		return
@@ -221,7 +241,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		response.Failure.Outcome = response.Push.Report.Outcome
 	}
 	status := http.StatusOK
-	if errors.Is(err, hotswap.ErrPoisoned) {
+	if errors.Is(err, hotswap.ErrAdmission) {
+		status = http.StatusUnprocessableEntity
+	} else if errors.Is(err, hotswap.ErrPoisoned) {
 		status = http.StatusServiceUnavailable
 	}
 	writeResponse(w, status, response)
@@ -262,7 +284,7 @@ func withinFieldLimits(q *Request) bool {
 		len(q.Label) > 256 || len(q.Source.Code) > 8<<20 || len(q.StageCode) > 1<<20 ||
 		len(q.Name) > 256 || len(q.Stream) > 256 || len(q.Graph) > 256 ||
 		len(q.Checker) > 256 || len(q.Fixture) > 256 || len(q.Handle) > 256 ||
-		len(q.Source.Flags) > 64 || len(q.Source.Entry) > 256 || len(q.Source.Filename) > 4096 {
+		len(q.Receipt) > 64<<10 || len(q.Source.Flags) > 64 || len(q.Source.Entry) > 256 || len(q.Source.Filename) > 4096 {
 		return false
 	}
 	if q.Paths != nil && (len(q.Paths.SourceFile) > 4096 || len(q.Paths.Directories) > 64) {
@@ -344,6 +366,14 @@ func (h *Handler) call(ctx context.Context, method string, q Request) (response 
 	case "register":
 		return state(h.service.Register(ctx, q.Name, q.Source, q.Label))
 	case "push":
+		if gate := h.resources.AdmissionGate; gate != nil {
+			admit, err := gate.prepare(ctx, q)
+			if err != nil {
+				return response, err
+			}
+			response.Push, err = h.service.(admittingService).PushWithAdmission(ctx, q.Name, q.Source, q.Label, admit)
+			return response, err
+		}
 		response.Push, err = h.service.Push(ctx, q.Name, q.Source, q.Label)
 		return response, err
 	case "select":

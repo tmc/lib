@@ -194,6 +194,7 @@ To summarize qualified operation matching and existing alignment receipts:
 
 To collect an interleaved correctness-gated campaign inside one GPU lock:
   cudaprof campaign -h
+  cudaprof hillclimb -h
 
 To write the manifest campaign and ab preflight their binaries against:
   cudaprof manifest -revision REV file...
@@ -323,6 +324,7 @@ func commands() []command {
 		{name: "report", usage: reportUsage, run: func(args []string) error { return runReportCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "comparison-summary", run: func(args []string) error { return runComparisonSummaryCommand(args[1:], os.Stdout) }},
 		{name: "manifest", usage: manifestUsage, run: func(args []string) error { return runManifestCommand(args[1:], os.Stdout) }},
+		{name: "hillclimb", usage: hillclimbUsage, run: func(args []string) error { return runHillclimb(args[1:], os.Stdout, os.Stderr) }},
 		{name: "campaign", run: func(args []string) error { return runCampaignCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "dependency", run: func(args []string) error { return runDependencyCommand(args[1:]) }},
 		{name: "probe", run: func(args []string) error { return runProbeCommand(args[1:]) }},

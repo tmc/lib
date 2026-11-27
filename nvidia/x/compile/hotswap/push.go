@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
 // PushResult identifies the checked candidate and the final selected code.
@@ -126,6 +127,16 @@ func (s *Service) replayLease(ctx context.Context, name string) (io.Closer, erro
 // Failed drain/cleanup retains candidate, fixture and lease for Close retry.
 // Unconfigured checks are refused; no timing falls back to host wall time.
 func (s *Service) Push(ctx context.Context, name string, source Source, label string) (*PushResult, error) {
+	return s.push(ctx, name, source, label, nil)
+}
+
+// PushWithAdmission runs admit after host compilation and ABI validation and
+// before acquiring a GPU lease. Nil has the same behavior as Push.
+func (s *Service) PushWithAdmission(ctx context.Context, name string, source Source, label string, admit CandidateAdmission) (*PushResult, error) {
+	return s.push(ctx, name, source, label, admit)
+}
+
+func (s *Service) push(ctx context.Context, name string, source Source, label string, admit CandidateAdmission) (*PushResult, error) {
 	if ctx == nil || s == nil || s.loader == nil {
 		return nil, errors.New("push kernel: service and context are required")
 	}
@@ -149,6 +160,9 @@ func (s *Service) Push(ctx context.Context, name string, source Source, label st
 			result.Report.CubinVet = cloneCubinVetReceipt(vetErr.Receipt)
 		}
 		result.State.Label = label
+		if admit != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrPoisoned) {
+			err = fmt.Errorf("%w: %w", ErrAdmission, err)
+		}
 		return result, s.finishPush(result, err, false)
 	}
 	result.Report.CubinVet = cloneCubinVetReceipt(p.cubinVet)
@@ -158,6 +172,21 @@ func (s *Service) Push(ctx context.Context, name string, source Source, label st
 	ptxDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(p.compilation.PTX)))
 	result.Report.Compile.PTXSHA256, result.Report.Compile.PTXBytes = ptxDigest, len(p.compilation.PTX)
 	result.Report.Compile.WallNanos = p.compileWall
+	if admit == nil {
+		p.cubinSHA256 = compilationDigest(p.compilation)
+	} else {
+		image, err := p.compilation.CUBIN()
+		if err == nil {
+			p.cubinSHA256 = receipt.DigestBytes(image)
+			p.receiptSHA256, err = admit(ctx, AdmissionCandidate{Baseline: p.state, Geometry: p.geometry, Entry: p.compilation.Entry, CUBIN: image})
+			if err == nil && !receipt.ValidDigest(p.receiptSHA256) {
+				err = errors.New("invalid admitted receipt identity")
+			}
+		}
+		if err != nil {
+			return result, s.finishPush(result, fmt.Errorf("%w: %w", ErrAdmission, err), false)
+		}
+	}
 	checking, config, err := s.pushGPU(ctx, p, label, result)
 	// The hook may panic or exit its goroutine. Release the CPU rollback pin
 	// and checking marker after normal reporting and on every unwind path.
@@ -196,6 +225,9 @@ func (s *Service) pushGPU(ctx context.Context, p *preparedCandidate, label strin
 		}
 	}()
 	if err := s.validateCandidate(p); err != nil {
+		if p.receiptSHA256 != "" && !errors.Is(err, ErrPoisoned) {
+			err = fmt.Errorf("%w: %w", ErrAdmission, err)
+		}
 		return nil, config, err
 	}
 	if err := s.mutationAvailable(p.name, nil); err != nil {
@@ -292,7 +324,7 @@ func (s *Service) pushGPU(ctx context.Context, p *preparedCandidate, label strin
 	if err := s.validateCandidate(p); err != nil {
 		return checking, config, err
 	}
-	candidate := &generation{digest: p.digest, flags: p.source.Flags, signature: p.signature, contract: p.contract, function: kernel.Raw(), owner: kernel}
+	candidate := &generation{digest: p.digest, entry: p.compilation.Entry, cubinSHA256: p.cubinSHA256, receiptSHA256: p.receiptSHA256, flags: p.source.Flags, signature: p.signature, contract: p.contract, function: kernel.Raw(), owner: kernel}
 	patch, err := s.graphs.prepare(p.name, candidate)
 	if patch != nil {
 		cleanup.owners = nil // The patch owns the unpublished kernel on abort.
@@ -306,7 +338,7 @@ func (s *Service) pushGPU(ctx context.Context, p *preparedCandidate, label strin
 		return checking, config, err
 	}
 	patch.published() // Immediate ownership marker, before any fallible step.
-	state := State{Name: p.name, Kind: "kernel", Generation: stamp.revision, Version: stamp.version, ConfigRevision: p.state.ConfigRevision, Label: label, SourceDigest: p.digest, CompilerKey: p.compilation.Key}
+	state := State{Name: p.name, Kind: "kernel", Generation: stamp.revision, Version: stamp.version, ConfigRevision: p.state.ConfigRevision, Label: label, SourceDigest: p.digest, CompilerKey: p.compilation.Key, Entry: candidate.entry, CUBINSHA256: candidate.cubinSHA256, ReceiptSHA256: candidate.receiptSHA256}
 	s.mu.Lock()
 	s.states[p.name] = state
 	s.versionKeys[candidate] = p.compilation.Key

@@ -154,6 +154,7 @@ func (s *Service) selectRetainedChecking(ctx context.Context, name string, versi
 	state.Version = stamp.version
 	state.SourceDigest = target.digest
 	state.CompilerKey = s.versionKeys[target]
+	state.Entry, state.CUBINSHA256, state.ReceiptSHA256 = target.entry, target.cubinSHA256, target.receiptSHA256
 	state.Label = label
 	s.states[name] = state
 	s.mu.Unlock()

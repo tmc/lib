@@ -17,15 +17,18 @@ var errGenerationPinned = errors.New("kernel generation is pinned")
 // A generation owns one loaded module. Fields other than pins and retired
 // are immutable after publication. The table lock protects retired and owner.
 type generation struct {
-	version   uint64
-	digest    string
-	flags     []string
-	signature cuda.Signature
-	contract  Contract
-	function  driver.Function
-	owner     io.Closer
-	pins      atomic.Int64
-	retired   bool
+	version       uint64
+	digest        string
+	entry         string
+	cubinSHA256   string
+	receiptSHA256 string
+	flags         []string
+	signature     cuda.Signature
+	contract      Contract
+	function      driver.Function
+	owner         io.Closer
+	pins          atomic.Int64
+	retired       bool
 }
 
 type kernelEntry struct {

@@ -56,6 +56,7 @@ type Server struct {
 	engine         Engine
 	modelName      string
 	flightRecorder *cudaprof.FlightRecorder
+	debug          DebugHandlers
 	requestsTotal  uint64
 	chunksTotal    uint64
 }
@@ -81,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/models", s.handleModels)
 	mux.HandleFunc("/metrics", s.handleMetrics)
 	mux.HandleFunc("/debug/trace.pftrace", s.handlePerfettoTrace)
+	s.debug.mount(mux)
 	return mux
 }
 

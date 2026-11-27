@@ -28,6 +28,9 @@ type State struct {
 	Label          string
 	SourceDigest   string
 	CompilerKey    string
+	Entry          string `json:"entry,omitempty"`
+	CUBINSHA256    string `json:"cubin_sha256,omitempty"`
+	ReceiptSHA256  string `json:"receipt_sha256,omitempty"`
 }
 
 // Service owns loaded kernel generations and submitted launches. Its zero
@@ -359,13 +362,13 @@ func (s *Service) Register(ctx context.Context, name string, source Source, labe
 		return State{}, errors.New("register kernel: missing loaded function")
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code)))
-	g := &generation{digest: digest, flags: source.Flags, signature: sig, contract: contract, function: k.Raw(), owner: k}
+	g := &generation{digest: digest, entry: c.Entry, cubinSHA256: compilationDigest(c), flags: source.Flags, signature: sig, contract: contract, function: k.Raw(), owner: k}
 	stamp, err := s.table.publish(name, g, 0)
 	if err != nil {
 		return State{}, err
 	}
 	cleanup.owners = nil // The generation table now owns the kernel.
-	state = State{Name: name, Kind: "kernel", Generation: stamp.revision, Version: stamp.version, Label: label, SourceDigest: digest, CompilerKey: c.Key}
+	state = State{Name: name, Kind: "kernel", Generation: stamp.revision, Version: stamp.version, Label: label, SourceDigest: digest, CompilerKey: c.Key, Entry: g.entry, CUBINSHA256: g.cubinSHA256}
 	s.mu.Lock()
 	s.states[name] = state
 	s.versionKeys[g] = c.Key

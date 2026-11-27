@@ -140,3 +140,26 @@ cannot record native replay fixtures.
 The host lifecycle test compiles and loads actual CPU-only C glue. Synthetic
 native-dispatch tests cover serialization and refusal, not GPU execution or
 native resource qualification.
+
+## Receipt admission
+
+Set `Resources.AdmissionGate` to require receipt admission on `POST /v1/push`.
+Include the `kernelreceipt/v0` object as the request's `receipt` field.
+The application configures `Authorize` to trust only digests of receipts
+produced by its qualification process. The digest hashes the canonical
+`Receipt.MarshalIndent` encoding, so transport whitespace does not affect it.
+The application also supplies the launch contract for the exact active state
+through `LaunchContract`.
+
+A receipt must pass parity and paired timing, and its speedup confidence
+interval must lie above 1×. The handler checks it against the active kernel
+and the exact newly compiled CUBIN. The service reruns host ABI and static
+checks before taking a GPU lease, then uses its configured replay or checker
+during the existing push lifecycle. A stale baseline or admission refusal
+returns HTTP 422 with `failure.code` set to `admission_rejected`. A selected
+version retains the accepted `receipt_sha256` in its state.
+
+While the gate is enabled, HTTP paths that can bypass admission or change
+launch or check policy are unavailable. Register the original kernel,
+configure its checks, and manage stage and version selection through the
+application. Revert can still select the application-owned original.

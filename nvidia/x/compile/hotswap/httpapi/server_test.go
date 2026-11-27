@@ -102,11 +102,12 @@ func (f *fakeService) Close(context.Context) error { f.mark("Close"); return nil
 func TestExportedServiceEndpoints(t *testing.T) {
 	typ := reflect.TypeOf((*hotswap.Service)(nil))
 	endpoints := Endpoints()
-	if len(endpoints) != typ.NumMethod() {
+	if len(endpoints)+1 != typ.NumMethod() {
 		t.Fatalf("endpoints %d methods %d", len(endpoints), typ.NumMethod())
 	}
 	for i := 0; i < typ.NumMethod(); i++ {
-		if endpoints[typ.Method(i).Name] == "" {
+		// PushWithAdmission is server policy on push, not a separate endpoint.
+		if typ.Method(i).Name != "PushWithAdmission" && endpoints[typ.Method(i).Name] == "" {
 			t.Errorf("missing endpoint for %s", typ.Method(i).Name)
 		}
 	}

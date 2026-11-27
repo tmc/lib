@@ -52,6 +52,9 @@ type Graph struct {
 // concurrent buffer writes until Handler.Close succeeds. Checkers implement the
 // application's reference policy; a transport never invents a correctness hook.
 type Resources struct {
+	// AdmissionGate requires trusted receipts on push. Nil leaves the
+	// application's existing admission behavior unchanged.
+	AdmissionGate *AdmissionGate
 	// Arguments fixes each kernel's application-declared argument kinds.
 	// PTX integer storage alone does not prove scalar versus pointer intent.
 	// Launch and RecordFixture fail closed without this binding.
@@ -97,6 +100,7 @@ type Request struct {
 	Name          string                  `json:"name,omitempty"`
 	Label         string                  `json:"label,omitempty"`
 	Source        hotswap.Source          `json:"source,omitempty"`
+	Receipt       json.RawMessage         `json:"receipt,omitempty"`
 	StageCode     string                  `json:"stage_code,omitempty"`
 	Version       uint64                  `json:"version,omitempty"`
 	Flags         []string                `json:"flags,omitempty"`
@@ -116,8 +120,10 @@ type Request struct {
 }
 
 // Failure preserves a service failure without turning a failed check into a
-// transport success. Non-poisoning service failures have HTTP status 200.
+// transport success. Admission refusals use HTTP 422; other non-poisoning
+// service failures use 200.
 type Failure struct {
+	Code     string          `json:"code,omitempty"`
 	Message  string          `json:"message"`
 	Outcome  hotswap.Outcome `json:"outcome"`
 	Poisoned bool            `json:"poisoned,omitempty"`

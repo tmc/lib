@@ -32,6 +32,7 @@ type Compilation struct {
 	Dependencies []kernel.Dependency
 	native       *nvrtc.CompiledModule
 	entry        string
+	image        []byte
 	loader       *NVRTCLoader
 }
 

@@ -14,15 +14,18 @@ import (
 // preparedCandidate owns no loaded module. Push must validate its snapshot
 // again under the mutation lock before loading or publishing the candidate.
 type preparedCandidate struct {
-	name        string
-	state       State
-	source      Source
-	digest      string
-	signature   cuda.Signature
-	contract    Contract
-	compilation *Compilation
-	compileWall int64
-	cubinVet    *CubinVetReceipt
+	name          string
+	state         State
+	source        Source
+	digest        string
+	signature     cuda.Signature
+	contract      Contract
+	compilation   *Compilation
+	compileWall   int64
+	cubinVet      *CubinVetReceipt
+	cubinSHA256   string
+	receiptSHA256 string
+	geometry      *LaunchGeometry
 }
 
 // prepareCandidate does only host work. It snapshots the selected version and
@@ -54,6 +57,10 @@ func (s *Service) prepareCandidate(ctx context.Context, name string, source Sour
 	state, ok := s.states[name]
 	settings := s.settings[name]
 	settings.flags = append([]string(nil), settings.flags...)
+	if settings.geometry != nil {
+		geometry := *settings.geometry
+		settings.geometry = &geometry
+	}
 	s.mu.Unlock()
 	if !ok {
 		s.mutations.RUnlock()
@@ -140,7 +147,7 @@ func (s *Service) prepareCandidate(ctx context.Context, name string, source Sour
 	if err != nil {
 		return nil, err
 	}
-	p := &preparedCandidate{name: name, state: state, source: source, digest: fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code))), signature: signature, contract: contract, compilation: c, compileWall: compileWall, cubinVet: vetReceipt}
+	p := &preparedCandidate{name: name, state: state, source: source, digest: fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code))), signature: signature, contract: contract, compilation: c, compileWall: compileWall, cubinVet: vetReceipt, geometry: settings.geometry}
 	s.mutations.RLock()
 	err = s.validateCandidate(p)
 	s.mutations.RUnlock()
