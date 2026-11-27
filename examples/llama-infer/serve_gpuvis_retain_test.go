@@ -79,8 +79,12 @@ func TestRetainTPGPUVis(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("retention error = %v, want %s", err, tt.want)
 				}
-				if _, err := os.Stat(opts.out); !os.IsNotExist(err) {
-					t.Fatalf("failed attempt retained a partial archive: %v", err)
+				if _, err := os.Stat(filepath.Join(opts.out, "receipt.json")); !os.IsNotExist(err) {
+					t.Fatalf("failed attempt published a receipt: %v", err)
+				}
+				partial, err := os.ReadFile(filepath.Join(opts.out, "timeline.json"))
+				if err != nil || !bytes.Equal(partial, raw) {
+					t.Fatalf("failed attempt lost retained diagnostics: %v", err)
 				}
 				return
 			}

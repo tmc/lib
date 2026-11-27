@@ -43,6 +43,7 @@ func runRetainTPGPUVis(ctx context.Context, args []string, out io.Writer) error 
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Retain one finalized rank-0 GPUVis acquisition after the serving request and CUPTI finalization.")
 		fmt.Fprintln(fs.Output(), "Supply LLAMA_GPUVIS_TOKEN in the environment. Use each receipt's exact timeline SHA-256 with pair-tp-gpuvis.")
+		fmt.Fprintln(fs.Output(), "An incomplete directory has no receipt. Preserve it for review and use a new destination for a retry.")
 		fs.PrintDefaults()
 	}
 	var opts retainTPGPUVisOptions
@@ -93,14 +94,8 @@ func retainTPGPUVis(ctx context.Context, opts retainTPGPUVisOptions, token strin
 	if err := os.Mkdir(opts.out, 0700); err != nil {
 		return receipt, err
 	}
-	// A receipt is written last. Until then the directory is this attempt's
-	// staging area, and a failed attempt removes only that new directory.
-	complete := false
-	defer func() {
-		if !complete {
-			_ = os.RemoveAll(opts.out)
-		}
-	}()
+	// The receipt marks publication. Leave incomplete data for review and
+	// never re-resolve the operator's destination for recursive deletion.
 	receipt = retainedTPGPUVisReceipt{
 		Schema: "llama-infer-tp-gpuvis-retention/v1", Mode: opts.mode, Timeline: "timeline.json",
 		JournalDir: "producer", Files: make(map[string]string),
@@ -176,7 +171,6 @@ func retainTPGPUVis(ctx context.Context, opts retainTPGPUVisOptions, token strin
 	if err := writeTPGPUVisJSON(opts.out, "receipt.json", receipt); err != nil {
 		return receipt, err
 	}
-	complete = true
 	return receipt, nil
 }
 
