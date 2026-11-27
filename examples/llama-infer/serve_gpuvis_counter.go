@@ -80,8 +80,21 @@ func verifyTPGPUVisRangePlan(dir, session, digest string, report cudaprof.Native
 	if plan.sha256() != digest {
 		return nil, errors.New("prepared counter plan differs from the startup plan digest")
 	}
-	if plan != nil && (report.Chip != plan.Chip || report.CUPTI != plan.CUPTIVersion) {
+	if plan == nil {
+		return nil, nil
+	}
+	if report.Chip != plan.Chip || report.CUPTI != plan.CUPTIVersion {
 		return nil, errors.New("counter report differs from the prepared chip or CUPTI version")
+	}
+	if report.InputsSHA256 == nil {
+		return nil, errors.New("native counter report does not attest the consumed request and config bytes")
+	}
+	want := cudaprof.NativeCounterInputs{
+		Request: plan.Files["request.txt"], ChipRequest: plan.Files[filepath.Join(plan.Chip, "request.txt")],
+		Names: plan.Files[filepath.Join(plan.Chip, "names.txt")], Config: plan.Files[filepath.Join(plan.Chip, "config.bin")],
+	}
+	if *report.InputsSHA256 != want {
+		return nil, errors.New("native counter input bytes differ from the startup plan")
 	}
 	return plan, nil
 }

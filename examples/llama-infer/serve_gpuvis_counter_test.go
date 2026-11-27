@@ -160,8 +160,18 @@ func TestReadTPGPUVisRangePlan(t *testing.T) {
 	if plan, err := readTPGPUVisRangePlan(dir, session); err != nil || plan != nil {
 		t.Fatalf("legacy request = %+v, %v", plan, err)
 	}
-	want := writeTPGPUVisTestRangePlan(t, dir, session, "GB203", 130202)
+	want, inputs := writeTPGPUVisTestRangePlan(t, dir, session, "GB203", 130202)
 	report := cudaprof.NativeCounterReport{Chip: "GB203", CUPTI: 130202}
+	if _, err := verifyTPGPUVisRangePlan(dir, session, want, report); err == nil {
+		t.Fatal("accepted prepared plan with unknown consumed inputs")
+	}
+	bad := inputs
+	bad.Config = bad.Names
+	report.InputsSHA256 = &bad
+	if _, err := verifyTPGPUVisRangePlan(dir, session, want, report); err == nil {
+		t.Fatal("accepted different consumed config")
+	}
+	report.InputsSHA256 = &inputs
 	got, err := verifyTPGPUVisRangePlan(dir, session, want, report)
 	if err != nil || got == nil || got.sha256() != want {
 		t.Fatalf("prepared request = %+v, %v", got, err)
@@ -191,7 +201,7 @@ func TestReadTPGPUVisRangePlan(t *testing.T) {
 	}
 }
 
-func writeTPGPUVisTestRangePlan(t *testing.T, dir, session, chip string, version uint32) string {
+func writeTPGPUVisTestRangePlan(t *testing.T, dir, session, chip string, version uint32) (string, cudaprof.NativeCounterInputs) {
 	t.Helper()
 	if err := os.Mkdir(filepath.Join(dir, chip), 0700); err != nil {
 		t.Fatal(err)
@@ -212,5 +222,8 @@ func writeTPGPUVisTestRangePlan(t *testing.T, dir, session, chip string, version
 	if err := os.WriteFile(filepath.Join(dir, "plan.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+	return fmt.Sprintf("%x", sha256.Sum256(data)), cudaprof.NativeCounterInputs{
+		Request: plan.Files["request.txt"], ChipRequest: plan.Files[filepath.Join(chip, "request.txt")],
+		Names: plan.Files[filepath.Join(chip, "names.txt")], Config: plan.Files[filepath.Join(chip, "config.bin")],
+	}
 }

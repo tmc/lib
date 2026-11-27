@@ -128,6 +128,11 @@ static int metrics_poisoned;
 static char metrics_poisoned_by[160];
 static uint64_t metrics_retained;
 static size_t metrics_config_size;
+/* Digests of the buffers this process actually read, before text parsing. */
+static struct {
+	char request[65], chip_request[65], names[65], config[65];
+	int ready;
+} metrics_inputs;
 static char *metrics_names_buf;
 static const char *metrics_names[METRICS_NAMES_MAX];
 static size_t metrics_names_count;
@@ -242,12 +247,13 @@ static void metrics_refuse_callbacks(CUptiResult r) { metrics_refuse_result("cup
 /* metrics_request reads "key value" lines from path under the request
    directory. An unknown key is refused: a controller newer than this agent
    asked for something it cannot do. */
-static int metrics_request(const char *relative) {
+static int metrics_request(const char *relative, char digest[65]) {
 	char path[PATH_MAX + 96];
 	size_t size = 0;
 	snprintf(path, sizeof(path), "%s/%s", metrics_out, relative);
 	char *request = metrics_read_file(path, 1u << 16, &size);
 	if (request == NULL) { metrics_refuse("request unreadable"); return 0; }
+	sha256_hex((const unsigned char *)request, size, digest);
 	int ok = 1;
 	for (char *p = request, *end = request + size; ok && p < end;) {
 		char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -277,7 +283,7 @@ static int metrics_request(const char *relative) {
    configuration waits for the chip. */
 static void metrics_init(void) {
 	if (!metrics_directory()) return;
-	if (!metrics_request("request.txt")) return;
+	if (!metrics_request("request.txt", metrics_inputs.request)) return;
 	if (metrics_sets_wanted == 0 || metrics_gap == 0) { metrics_refuse("request has a zero set count or gap"); return; }
 	*(void **)(&fn_profiler_initialize) = dlsym(RTLD_DEFAULT, "cuptiProfilerInitialize");
 	*(void **)(&fn_chip_name) = dlsym(RTLD_DEFAULT, "cuptiDeviceGetChipName");
@@ -322,10 +328,12 @@ static int metrics_chip_load(int device) {
 	snprintf(path, sizeof(path), "%s/%s/config.bin", metrics_out, metrics_chip);
 	metrics_config = metrics_read_file(path, 16u << 20, &metrics_config_size);
 	if (metrics_config == NULL) { metrics_refuse("the controller wrote no configuration for this chip"); return 0; }
+	sha256_hex(metrics_config, metrics_config_size, metrics_inputs.config);
 	size_t names_size = 0;
 	snprintf(path, sizeof(path), "%s/%s/names.txt", metrics_out, metrics_chip);
 	metrics_names_buf = metrics_read_file(path, 1u << 16, &names_size);
 	if (metrics_names_buf == NULL) { metrics_refuse("metric names unreadable"); return 0; }
+	sha256_hex((const unsigned char *)metrics_names_buf, names_size, metrics_inputs.names);
 	for (char *p = metrics_names_buf, *end = metrics_names_buf + names_size; p < end;) {
 		char *nl = memchr(p, '\n', (size_t)(end - p));
 		if (nl != NULL) *nl = '\0';
@@ -338,8 +346,9 @@ static int metrics_chip_load(int device) {
 	}
 	if (metrics_names_count == 0) { metrics_refuse("no metric names"); return 0; }
 	snprintf(path, sizeof(path), "%s/request.txt", metrics_chip);
-	if (!metrics_request(path)) return 0;
+	if (!metrics_request(path, metrics_inputs.chip_request)) return 0;
 	if (metrics_passes == 0 || metrics_passes > METRICS_PASSES_MAX) { metrics_refuse("pass count out of range"); return 0; }
+	metrics_inputs.ready = metrics_passes == 1;
 	return 1;
 }
 
@@ -1093,6 +1102,12 @@ static void metrics_json_string(FILE *f, const char *s) {
 	fputc('"', f);
 }
 
+static void metrics_write_inputs(FILE *f) {
+	if (metrics_inputs.ready)
+		fprintf(f, ",\"inputs_sha256\":{\"request\":\"%s\",\"chip_request\":\"%s\",\"names\":\"%s\",\"config\":\"%s\"}",
+		        metrics_inputs.request, metrics_inputs.chip_request, metrics_inputs.names, metrics_inputs.config);
+}
+
 /* metrics_finish closes the profiler and writes what was collected. It runs
    in finalization, after callbacks have closed. */
 static void metrics_finish(void) {
@@ -1154,6 +1169,7 @@ static void metrics_finish(void) {
 	fprintf(f, ",\"profiler_poisoned\":");
 	metrics_json_string(f, metrics_poisoned_by);
 	fprintf(f, ",\"retained_images\":%" PRIu64, metrics_retained);
+	metrics_write_inputs(f);
 	fprintf(f, ",\"kernels\":[");
 	int first = 1;
 	for (uint32_t i = 0; metrics_table != NULL && i < METRICS_KERNELS; i++) {

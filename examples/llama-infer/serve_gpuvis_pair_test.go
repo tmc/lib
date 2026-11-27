@@ -217,10 +217,13 @@ func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device strin
 	args := map[string]any{"kernel": tpPublisherEntry, "cubin_sha256": moduleSHA}
 	if counters {
 		const version = 130202
+		var inputs cudaprof.NativeCounterInputs
+		proof.RangePlanSHA256, inputs = writeTPGPUVisTestRangePlan(t, dir, hex.EncodeToString(sid[:]), "STUB", version)
 		native := tpProfileJSON(t, map[string]any{
 			"version": 1, "passes": 1, "pid": id.Process, "generation": id.Generation, "chip": "STUB", "cupti_version": version,
 			"reason": "", "profiler_poisoned": "", "starts": 1, "sampled_ids_truncated": false, "sampled_correlation_ids": []uint32{10},
-			"kernels": []any{map[string]any{"index": 0, "name": tpPublisherEntry}},
+			"inputs_sha256": inputs,
+			"kernels":       []any{map[string]any{"index": 0, "name": tpPublisherEntry}},
 			"sets": []any{map[string]any{"image": 2, "kernel": 0, "passes": 1, "ranges": 1,
 				"launch": map[string]uint32{"context_id": 2, "correlation_id": 10}}},
 		})
@@ -234,7 +237,6 @@ func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device strin
 		binary.LittleEndian.PutUint64(image[48:], 1)
 		replacePairTPGPUVisFile(t, base+"-2.cdi", image)
 		idx := uint32(2)
-		proof.RangePlanSHA256 = writeTPGPUVisTestRangePlan(t, dir, hex.EncodeToString(sid[:]), "STUB", version)
 		proof.CounterImage = &idx
 		proof.CounterImageSHA256 = fmt.Sprintf("%x", sha256.Sum256(image))
 		proof.ReceiptSHA256 = fmt.Sprintf("%x", sha256.Sum256(native))

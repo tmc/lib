@@ -3,6 +3,7 @@ package cudaprof
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,16 @@ type NativeCounterReport struct {
 	Chip            string
 	CUPTI           uint32
 	Sets            []NativeCounterSet
+	InputsSHA256    *NativeCounterInputs // Nil when the collector did not attest the input bytes.
+}
+
+// NativeCounterInputs identifies the exact request and plan bytes read by
+// the collector. Text files are hashed before the collector parses them.
+type NativeCounterInputs struct {
+	Request     string `json:"request"`
+	ChipRequest string `json:"chip_request"`
+	Names       string `json:"names"`
+	Config      string `json:"config"`
 }
 
 type agentMetrics struct {
@@ -46,8 +57,9 @@ type agentMetrics struct {
 		Kernel uint32 `json:"kernel"`
 		Ranges uint64 `json:"ranges"`
 	} `json:"sets"`
-	Sampled   []uint64 `json:"sampled_correlation_ids"`
-	Truncated bool     `json:"sampled_ids_truncated"`
+	Sampled   []uint64        `json:"sampled_correlation_ids"`
+	Truncated bool            `json:"sampled_ids_truncated"`
+	Inputs    json.RawMessage `json:"inputs_sha256"`
 }
 
 type agentSetEvidence struct {
@@ -107,7 +119,7 @@ func agentSetEvidenceFor(data []byte, a agentMetrics) []agentSetEvidence {
 	run := metricEvidenceKeys(data, []string{
 		"version", "passes", "pid", "generation", "chip", "cupti_version", "reason",
 		"profiler_poisoned", "starts", "sampled_ids_truncated", "sampled_correlation_ids", "kernels", "sets",
-	})
+	}, "inputs_sha256")
 	if run == nil {
 		return nil
 	}
@@ -178,6 +190,22 @@ func ParseNativeCounterReport(data []byte) (NativeCounterReport, error) {
 		}
 	}
 	report := NativeCounterReport{PID: a.PID, Generation: a.Generation, Chip: a.Chip, CUPTI: a.CUPTI}
+	if len(a.Inputs) != 0 {
+		if metricEvidenceKeys(a.Inputs, []string{"request", "chip_request", "names", "config"}) == nil {
+			return NativeCounterReport{}, errors.New("ambiguous or incomplete native counter input digests")
+		}
+		var inputs NativeCounterInputs
+		if err := json.Unmarshal(a.Inputs, &inputs); err != nil {
+			return NativeCounterReport{}, err
+		}
+		for _, digest := range []string{inputs.Request, inputs.ChipRequest, inputs.Names, inputs.Config} {
+			b, err := hex.DecodeString(digest)
+			if err != nil || len(b) != 32 || digest != strings.ToLower(digest) || digest == strings.Repeat("0", 64) {
+				return NativeCounterReport{}, errors.New("invalid native counter input digest")
+			}
+		}
+		report.InputsSHA256 = &inputs
+	}
 	for i, e := range evidence {
 		s := a.Sets[i]
 		if launch := e.Launch; e.Passes == 1 && s.Ranges == 1 && images[s.Image] == 1 &&
