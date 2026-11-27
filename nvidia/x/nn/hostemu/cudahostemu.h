@@ -564,6 +564,7 @@ struct eg_emu_block {
     // releases a warp sync subtracts the lanes it releases.
     int waiting_named = 0, waiting_sync = 0, waiting_mbar = 0;
     std::atomic<int> delaying{0}, warp_stalled{0}, cluster_stalled{0};
+    int lagging = 0;  // threads held by eg_emu_mbar_lag
     // Threads in a spin wait (eg_emu_spin_until), each with the condition
     // it waits for, keyed by an address on the waiting thread's stack.
     std::map<const void*, std::function<bool()>> spins;
@@ -732,7 +733,7 @@ inline void eg_emu_wake_delayers() {
 // eg_emu_quiescent reports whether no thread of b can run until a delayed
 // mbarrier wait returns. b->bar_mu must be held.
 inline bool eg_emu_quiescent(eg_emu_block* b) {
-    return b->waiting_named + b->waiting_sync + b->waiting_mbar + b->delaying +
+    return b->waiting_named + b->waiting_sync + b->waiting_mbar + b->delaying + b->lagging +
                b->warp_stalled.load() + b->cluster_stalled.load() + (int)b->spins.size() >= b->live_threads;
 }
 
@@ -2097,6 +2098,31 @@ inline int64_t eg_emu_mbar_parity_phase(const eg_emu_mbar& m, int phase_parity, 
     return (m.phase & 1) == phase_parity ? m.phase : m.phase - 1;
 }
 
+// eg_emu_mbar_lag, under EG_EMU_LAG_LANE=L, holds lane L of every warp at
+// the start of each parity wait until every other thread of b is blocked
+// in a barrier or wait (or has exited), so the wait picks its phase as
+// late as a scheduler could make it: a lane that reaches a parity wait
+// after its warp's other lanes have let the barrier complete twice blocks
+// on a phase that has not begun. lock holds b->bar_mu. It does nothing on
+// the fiber engine.
+inline void eg_emu_mbar_lag(std::unique_lock<std::mutex>& lock, eg_emu_block* b) {
+#ifdef EG_EMU_LAG_LANE
+    if (eg_emu_lane != EG_EMU_LAG_LANE || (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode)) return;
+    ++b->lagging;
+    eg_emu_release_delayers(b);
+    while (b->delaying > 0 || b->waiting_named + b->waiting_sync + b->waiting_mbar + b->warp_stalled.load() +
+                                      b->cluster_stalled.load() + (int)b->spins.size() + b->lagging <
+                                  b->live_threads) {
+        eg_emu_release_delayers(b);
+        b->mbar_cv.wait_for(lock, std::chrono::microseconds(200));
+    }
+    --b->lagging;
+#else
+    (void)lock;
+    (void)b;
+#endif
+}
+
 // eg_emu_mbar_wait is a loop on mbarrier.try_wait.parity: it returns once
 // the phase with parity phase_parity (the current phase, if its parity is
 // phase_parity, else the one before it) has completed.
@@ -2105,6 +2131,7 @@ inline void eg_emu_mbar_wait(uint64_t* bar, int phase_parity) {
     if (phase_parity != 0 && phase_parity != 1) eg_emu_mbar_fail("%s: phase parity %d is not 0 or 1", op, phase_parity);
     eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
     std::unique_lock<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar_lag(lock, b);
     eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
     eg_emu_mbar_await(lock, b, m, eg_emu_mbar_parity_phase(m, phase_parity, op), false);
 }

@@ -26,7 +26,10 @@
 // satisfied wait returns only once no other thread of the block can run, so
 // a producer that refills a stage before its consumers release it shows up
 // too; EG_EMU_SYNC_MBAR, as a macro or environment variable, turns that
-// model off. The rest of the mbarrier instructions are there too
+// model off. EG_EMU_LAG_LANE=L, as a macro, holds lane L of every warp at
+// each parity wait until the rest of the block is blocked, so a lane that
+// releases a stage before its warp's other lanes have waited on it shows
+// up as a deadlock. The rest of the mbarrier instructions are there too
 // (eg_emu_mbar_*: arrive with a count, arrive_drop, .noComplete,
 // expect_tx, complete_tx, waits on an arrival's state, a bounded
 // try_wait, pending_count and inval), as are the shared::cluster forms

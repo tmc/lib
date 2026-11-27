@@ -355,3 +355,86 @@ __global__ void k(const float* in, float* early, float* late) {
 		})
 	}
 }
+
+// lagSrc is the release order of a warp-specialized MMA warp: every lane
+// of warp 1 waits on full[s], and lane 0 releases the stage on empty[s].
+// With FIX 0 lane 0 releases before the warp's __syncwarp, so the
+// producer (thread 0) may refill the stage, completing full[s] again,
+// before a slower lane has begun its wait; with S stages and more than S
+// steps that lane then waits on a phase that never completes, as
+// SentryWard reported for the BF16 UMMA GEMM. FIX 1 releases after the
+// __syncwarp.
+const lagSrc = `
+constexpr int S = 2, KT = 4;
+__global__ void k(int* out) {
+    uint64_t* const full = reinterpret_cast<uint64_t*>(eg_emu_dynamic_smem());
+    uint64_t* const empty = full + S;
+    const int tid = threadIdx.x, warp = tid / 32, lane = tid % 32;
+    if (tid == 0)
+        for (int s = 0; s < S; ++s) {
+            eg_emu_mbar_init(&full[s], 1);
+            eg_emu_mbar_init(&empty[s], 1);
+        }
+    __syncthreads();
+    if (warp == 0) {
+        for (int kt = 0; lane == 0 && kt < KT; ++kt) {
+            const int s = kt % S;
+            if (kt >= S) eg_emu_mbar_wait(&empty[s], (kt / S - 1) & 1);
+            eg_emu_mbar_arrive(&full[s]);
+        }
+        return;
+    }
+    for (int kt = 0; kt < KT; ++kt) {
+        const int s = kt % S;
+        eg_emu_mbar_wait(&full[s], (kt / S) & 1);
+#if FIX
+        __syncwarp();
+        if (lane == 0) eg_emu_mbar_arrive(&empty[s]);
+#else
+        if (lane == 0) eg_emu_mbar_arrive(&empty[s]);
+        __syncwarp();
+#endif
+    }
+    out[lane] = KT;
+}`
+
+// TestMBarrierLagLane checks that EG_EMU_LAG_LANE, which holds one lane of
+// each warp at every parity wait until the rest of the block is blocked,
+// exposes a release that precedes the warp's other lanes' waits: the
+// release before __syncwarp deadlocks, and the one after it runs.
+func TestMBarrierLagLane(t *testing.T) {
+	tests := []struct {
+		name    string
+		flags   []string
+		wantErr string
+	}{
+		{"release before syncwarp, lane 1 lags", []string{"-DFIX=0", "-DEG_EMU_LAG_LANE=1"}, "deadlock"},
+		{"release after syncwarp, lane 1 lags", []string{"-DFIX=1", "-DEG_EMU_LAG_LANE=1"}, ""},
+		{"release before syncwarp, no lag", []string{"-DFIX=0"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res, err := Run(testdeadline.Context(t), t.TempDir(), Program{
+				Source:  lagSrc,
+				Flags:   tt.flags,
+				Launch:  "eg_emu_launch(dim3(1), dim3(64), 64, k, out)",
+				Buffers: []Buffer{{"out", "int", make([]byte, 4*32)}},
+			})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Run error = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			for i := 0; i < 32; i++ {
+				if v := binary.LittleEndian.Uint32(res["out"][4*i:]); v != 4 {
+					t.Fatalf("out[%d] = %d, want 4", i, v)
+				}
+			}
+		})
+	}
+}
