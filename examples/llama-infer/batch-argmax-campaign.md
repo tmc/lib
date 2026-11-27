@@ -121,3 +121,28 @@ optimizer attempt before signing deployment authorization.
 cudavet evaluate deployment-authorization "${ledger_seal[@]}" \
   -kernel-receipt "$WORK/kernel-review/kernelreceipt.json"
 ```
+
+## Prepare the exact serving stage
+
+Use the deployment reviewer’s canonical kernel receipt and compiler pins
+on the same Linux architecture and with the compiler and CUDA toolkit
+intended for serving. This step compiles the production stage wrapper
+twice, keeps both generations and compiler logs, and emits the digest only
+when the shared-object bytes agree. It does not load either library.
+
+```sh
+llama-infer prepare-batch-argmax-stage \
+  -kernel-receipt "$WORK/kernel-review/kernelreceipt.json" \
+  -kernel-receipt-sha256 "$REVIEWED_KERNEL_RECEIPT_SHA" \
+  -compiler "$REVIEWED_STAGE_CC" -compiler-sha256 "$REVIEWED_STAGE_CC_SHA" \
+  -cuda-toolkit "$REVIEWED_CUDA_TOOLKIT" -build-dir "$STAGE_BUILD_DIRECTORY" \
+  > "$WORK/stage-build.json"
+```
+
+Review the output and use its `vocab_size`, `stage_sha256`, `stage_compiler`,
+`stage_build_directory`, and `cuda_toolkit` in the production v2 manifest.
+Both pins use the `sha256:` prefix. Keep the same pinned kernel receipt and
+an independently signed optimizer deployment authorization for that receipt.
+The preparation JSON records direct compiler, CUDA header and link stub
+inputs and exact stage bytes. Serving rebuilds the wrapper and rechecks the
+digest and the ABI witness during admission.

@@ -343,6 +343,12 @@ func findDefaultLlama2_13BPath() string {
 
 func main() {
 	startupMark("main")
+	if len(os.Args) > 1 && os.Args[1] == "prepare-batch-argmax-stage" {
+		if err := runPrepareBatchArgmaxStage(context.Background(), os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "batch-argmax-receipt" {
 		if err := runBatchArgmaxReceipt(context.Background(), os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			log.Fatalf("llama-infer: %v", err)
