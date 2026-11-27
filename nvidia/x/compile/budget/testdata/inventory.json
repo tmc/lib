@@ -6930,6 +6930,24 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "tcgen05/umma-block-fp8",
+		"entry": "w20_block_fp8",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/tile/tcgen05/blockfp8_test.go TestBlockFP8LagLane",
+		"block": 128,
+		"shared_mem": 26624,
+		"declared_shared_mem": 26624
+	},
+	{
+		"unit": "tcgen05/umma-block-nvfp4",
+		"entry": "_Z24umma_nvfp4_exact_prefilli14CUtensorMap_stS_S_S_PKfPf",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/tile/tcgen05/umma_nvfp4_test.go TestUMMANVFP4LagLane",
+		"block": 128,
+		"shared_mem": 83968,
+		"declared_shared_mem": 83968
+	},
+	{
 		"unit": "mmaarith/probe",
 		"entry": "probe_f16_mma",
 		"arch": "sm_100a",

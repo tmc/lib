@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
@@ -22,7 +23,7 @@ import (
 // llama-infer, cudalower, egraph and cuda lanes.
 
 func otherUnits() []unit {
-	return slices.Concat(tcgen05Units(), []unit{mmaarithProbeUnit()}, nvl72Units(), miscUnits())
+	return slices.Concat(tcgen05Units(), blockScaledUMMAUnits(), []unit{mmaarithProbeUnit()}, nvl72Units(), miscUnits())
 }
 
 var otherSites = func() map[string]site {
@@ -32,6 +33,34 @@ var otherSites = func() map[string]site {
 	}
 	return m
 }()
+
+func blockScaledUMMAUnits() []unit {
+	f8 := tile_tcgen05.BlockFP8GEMM{Name: "w20_block_fp8", N: 192, K: 384}
+	f4 := tile_tcgen05.BlockNVFP4GEMM{Name: "umma_nvfp4_exact_prefill", N: 128, K: 768}
+	source := func(cuda func() (string, error)) func() (string, error) {
+		return func() (string, error) {
+			s, err := cuda()
+			if err != nil {
+				return "", err
+			}
+			return nvrtc.Prelude + s, nil
+		}
+	}
+	return []unit{
+		{
+			name: "tcgen05/umma-block-fp8", archs: []string{sm100a}, flags: tcgen05Flags,
+			source: source(f8.CUDA),
+			kernels: []kernel{{entry: f8.Name, block: 128, smem: f8.SharedBytes(), declared: f8.SharedBytes(),
+				launcher: "nvidia/x/tile/tcgen05/blockfp8_test.go TestBlockFP8LagLane"}},
+		},
+		{
+			name: "tcgen05/umma-block-nvfp4", archs: []string{sm100a}, flags: tcgen05Flags,
+			source: source(f4.CUDA),
+			kernels: []kernel{{entry: "_Z24umma_nvfp4_exact_prefilli14CUtensorMap_stS_S_S_PKfPf", block: 128, smem: f4.SharedBytes(), declared: f4.SharedBytes(),
+				launcher: "nvidia/x/tile/tcgen05/umma_nvfp4_test.go TestUMMANVFP4LagLane"}},
+		},
+	}
+}
 
 // The tcgen05 emitters write CUDA C++ for callers to compile; the package
 // compiles nothing itself. Shipping callers are the e-graph lowerings
@@ -389,6 +418,7 @@ func tcgen05Units() []unit {
 }
 
 var tcgen05Sites = map[string]site{
+	"nvidia/x/tile/tcgen05/blockfp8.go":          {n: 1, units: []string{"tcgen05/umma-block-fp8"}},
 	"nvidia/x/tile/tcgen05/attention.go":         {n: 2, units: []string{"tcgen05/paged_attention_sm100", "tcgen05/paged_attention_sm103", "tcgen05/mla_paged_attention_sm100", "tcgen05/mla_paged_attention_sm103"}},
 	"nvidia/x/tile/tcgen05/clc.go":               {n: 1, units: []string{"tcgen05/clc_tile_gemm"}},
 	"nvidia/x/tile/tcgen05/dynsparse.go":         {n: 1, units: []string{"tcgen05/dynsparse_swiglu"}},
