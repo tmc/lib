@@ -61,15 +61,17 @@ func TestSkeletonWellSynchronized(t *testing.T) {
 
 // TestUMMABF16WellSynchronized runs layout.CheckSync on the BF16 UMMA GEMM
 // of TestUMMABF16ExactHostEmu (prefill: N 256, K 192, BN 128, 2 stages, so
-// 3 K tiles) and on two repairs. The PTX in testdata/wellsync is nvcc 13.0
-// -arch=sm_100a output for the CUDA that CUDALowerUMMAGEMMOpts.CUDA emits;
-// the repairs edit that CUDA by hand.
+// 3 K tiles), on two hand repairs of it, and on the kernel the fixed
+// generator emits. The PTX in testdata/wellsync is nvcc 13.0 -arch=sm_100a
+// output, frozen.
 //
-// In the emitted kernel all 32 lanes of the MMA warp wait on full[s], then
-// lane 0 commits to empty[s] before __syncwarp (cudalower_umma.go:380-423).
-// The commit lets the producer refill the stage, so with more K tiles than
-// stages full[s] can complete its next phase before a lagging lane's wait
-// issues; that lane then sees the parity it waits for two phases later.
+// umma_bf16_prefill.ptx is the kernel as CUDALowerUMMAGEMMOpts.CUDA used to
+// emit it: all 32 lanes of the MMA warp wait on full[s], then lane 0 commits
+// to empty[s] before __syncwarp. The commit lets the producer refill the
+// stage, so with more K tiles than stages full[s] can complete its next
+// phase before a lagging lane's wait issues; that lane then sees the parity
+// it waits for two phases later. The fixed generator emits the __syncwarp
+// before lane 0's block (umma_bf16_prefill_emitted.ptx).
 func TestUMMABF16WellSynchronized(t *testing.T) {
 	const p = "_Z23umma_bf16_exact_prefilli14CUtensorMap_stS_Pf_param_"
 	launch := layout.SyncLaunch{
@@ -93,6 +95,9 @@ func TestUMMABF16WellSynchronized(t *testing.T) {
 		// Lane 0 commits after __syncwarp, so every lane's wait precedes
 		// the refill.
 		{"umma_bf16_prefill_syncwarp.ptx", layout.SyncAccepted, nil},
+		// CUDALowerUMMAGEMMOpts.CUDA output with the fix: __syncwarp
+		// after the full[s] wait, before lane 0's MMAs and commit.
+		{"umma_bf16_prefill_emitted.ptx", layout.SyncAccepted, nil},
 	}
 	for _, tt := range tests {
 		src, err := os.ReadFile("testdata/wellsync/" + tt.file)
