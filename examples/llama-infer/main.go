@@ -342,6 +342,13 @@ func findDefaultLlama2_13BPath() string {
 
 func main() {
 	startupMark("main")
+	if len(os.Args) > 1 && os.Args[1] == "retain-tp-gpuvis" {
+		if err := runRetainTPGPUVis(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "pair-tp-gpuvis" {
 		if err := runPairTPGPUVis(os.Args[2:], os.Stdout); err != nil {
 			log.Fatalf("llama-infer: %v", err)
@@ -364,7 +371,7 @@ func main() {
 	maxSeqLenFlag := flag.Int("max-seq-len", 2048, "maximum sequence length / KV cache context limit, up to the model's max_position_embeddings (0 uses all of it)")
 	fuseEGraph := flag.Bool("fuse-egraph", false, "enable E-Graph equality saturation (f16 uses discrete kernels)")
 	tpPublisherFile := flag.String("tp-gpuvis-publisher-config", "", "Prepared publisher.json path, defaults to the profile directory")
-	tpPublish := flag.Bool("tp-gpuvis-publish", false, "Collect one serialized rank-0 PC acquisition and publish it after the stock journal finalizes")
+	tpPublish := flag.Bool("tp-gpuvis-publish", false, "Publish the configured rank-0 PC or counter acquisition after the CUPTI journal finalizes")
 	tpProfileDir := flag.String("tp-gpuvis-profile-dir", "", "Read rank-0 eager CUPTI acquisition and journal from a producer-owned directory")
 	tpGPUVis := flag.Duration("tp-gpuvis-window", 0, "Capture calibrated CUDA TP=2 GPUVis steps for this duration (requires LLAMA_GPUVIS_TOKEN)")
 	gpuvisBundle := flag.String("gpuvis-retained-bundle", "", "Mount /debug/gpuvis from a calibrated IKET bundle with gpuvis_capture.json (requires LLAMA_GPUVIS_TOKEN)")

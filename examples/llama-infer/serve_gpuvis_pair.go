@@ -26,7 +26,9 @@ type pairedTPGPUVisRun struct {
 	TimelineSHA256 string              `json:"timeline_sha256"`
 	// Timeline is JSON-equivalent to the source and may be compacted. The
 	// digest pins the exact original bytes read from the retained file.
-	Timeline json.RawMessage `json:"timeline"`
+	Timeline     json.RawMessage `json:"timeline"`
+	moduleFile   string
+	counterImage *uint32
 }
 
 type pairedTPGPUVisReport struct {
@@ -207,7 +209,7 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 	if err != nil {
 		return pairedTPGPUVisRun{}, err
 	}
-	return pairedTPGPUVisRun{Launch: id, TimelineSHA256: digest, Timeline: bytes.TrimSpace(raw)}, nil
+	return pairedTPGPUVisRun{Launch: id, TimelineSHA256: digest, Timeline: bytes.TrimSpace(raw), moduleFile: module.File, counterImage: r.CounterImage}, nil
 }
 
 func (s *serveTPGPUVisSource) verifyPairedTPGPUVisPC(key serveTPGPUVisAcquisition, r serveTPGPUVisLaunchReceipt, cubin []byte, published *stallmap.Map) error {
