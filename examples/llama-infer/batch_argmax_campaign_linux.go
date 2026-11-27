@@ -13,6 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
@@ -28,12 +31,12 @@ import (
 func init() { batchArgmaxCampaignNative = runBatchArgmaxCampaignCUDA }
 
 func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (err error) {
-	owner, err := lock.Inherited(os.Getenv)
+	owner, err := batchArgmaxCampaignLease()
 	if err != nil {
 		return fmt.Errorf("BatchArgmax campaign: %w", err)
 	}
 	checkLease := func() error {
-		current, err := lock.Inherited(os.Getenv)
+		current, err := batchArgmaxCampaignLease()
 		if err != nil {
 			return err
 		}
@@ -72,7 +75,12 @@ func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (er
 		return err
 	}
 	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	var preserveContext bool
+	defer func() {
+		if !preserveContext {
+			runtime.UnlockOSThread()
+		}
+	}()
 	n, err := cuda.DeviceCount()
 	if err != nil {
 		return err
@@ -98,7 +106,13 @@ func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (er
 		return errors.New("BatchArgmax campaign device differs from the requested UUID")
 	}
 	if o.prepare != "" {
-		return compileBatchArgmaxCampaign(dev, visible, o, candidate, checkLease, out)
+		return compileBatchArgmaxCampaign(dev, visible, o, candidate, checkLease, func() error {
+			if err := dev.Close(); err != nil {
+				return err
+			}
+			terminal = true
+			return nil
+		}, out)
 	}
 	var got [2]int32
 	if err := dev.WithContext(func() error {
@@ -123,11 +137,18 @@ func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (er
 		nvtx.Mark(marker)
 		// CUDA context release would appear after the completion boundary.
 		terminal = true
+		preserveContext = true
 		if finalize == "profiler-stop" {
 			if err := driver.ProfilerStop(); err != nil {
 				return err
 			}
 		}
+	}
+	if !terminal {
+		if err := dev.Close(); err != nil {
+			return err
+		}
+		terminal = true
 	}
 	if err := checkLease(); err != nil {
 		return err
@@ -140,12 +161,50 @@ func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (er
 	return err
 }
 
-func batchArgmaxExecutableDigest() (string, error) {
-	path, err := os.Executable()
+func batchArgmaxCampaignLease() (lock.Owner, error) {
+	owner, err := lock.Inherited(os.Getenv)
 	if err != nil {
-		return "", err
+		return lock.Owner{}, err
 	}
-	f, err := os.Open(path)
+	pgid, err := syscall.Getpgid(0)
+	if err != nil || pgid <= 0 || owner.PGID != pgid {
+		return lock.Owner{}, errors.New("GPU lease group differs from the BatchArgmax campaign")
+	}
+	if !batchArgmaxLeaseAncestor(os.Getppid(), owner.PID, batchArgmaxParentPID) {
+		return lock.Owner{}, errors.New("GPU lease holder is not an ancestor of the BatchArgmax campaign")
+	}
+	return owner, nil
+}
+
+func batchArgmaxLeaseAncestor(parent, holder int, next func(int) int) bool {
+	for range 128 {
+		if parent <= 1 {
+			return false
+		}
+		if parent == holder {
+			return true
+		}
+		parent = next(parent)
+	}
+	return false
+}
+
+func batchArgmaxParentPID(pid int) int {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "status"))
+	if err != nil {
+		return 0
+	}
+	for line := range strings.Lines(string(data)) {
+		if field, ok := strings.CutPrefix(line, "PPid:"); ok {
+			parent, _ := strconv.Atoi(strings.TrimSpace(field))
+			return parent
+		}
+	}
+	return 0
+}
+
+func batchArgmaxExecutableDigest() (string, error) {
+	f, err := os.Open("/proc/self/exe")
 	if err != nil {
 		return "", err
 	}
@@ -168,15 +227,19 @@ func launchBatchArgmaxCampaign(dev *cuda.Device, image []byte, vocab int, tokens
 		return err
 	}
 	input, err := cuda.Alloc[float32](dev, vocab)
+	if input.Ptr() != 0 {
+		defer func() { err = errors.Join(err, input.Close()) }()
+	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, input.Close()) }()
 	result, err := cuda.Alloc[int32](dev, 1)
+	if result.Ptr() != 0 {
+		defer func() { err = errors.Join(err, result.Close()) }()
+	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, result.Close()) }()
 
 	launch := batchArgmaxLaunchContract()
 	a := make([]float32, vocab)
@@ -217,7 +280,7 @@ func launchBatchArgmaxCampaign(dev *cuda.Device, image []byte, vocab int, tokens
 	return nil
 }
 
-func compileBatchArgmaxCampaign(dev *cuda.Device, uuid string, o batchArgmaxCampaignOptions, candidate []byte, checkLease func() error, out io.Writer) error {
+func compileBatchArgmaxCampaign(dev *cuda.Device, uuid string, o batchArgmaxCampaignOptions, candidate []byte, checkLease, closeDevice func() error, out io.Writer) error {
 	loader, err := hotswap.NewNVRTCLoader(dev)
 	if err != nil {
 		return err
@@ -285,6 +348,12 @@ func compileBatchArgmaxCampaign(dev *cuda.Device, uuid string, o batchArgmaxCamp
 	}
 	if r.Artifacts[0].CUBIN == r.Artifacts[1].CUBIN || r.Artifacts[0].Target != r.Artifacts[1].Target {
 		return errors.New("BatchArgmax campaign compilation requires distinct CUBINs for one exact target")
+	}
+	if err := checkLease(); err != nil {
+		return err
+	}
+	if err := closeDevice(); err != nil {
+		return err
 	}
 	if err := checkLease(); err != nil {
 		return err
