@@ -52,7 +52,7 @@ type serveTPGPUVisSource struct {
 	pid              uint64
 	external         uint64
 	identify         func([]byte, int) (cuptix.CubinIdentity, error)
-	evaluateCounters func(string, string, cudaprof.NativeCounterReport, cudaprof.NativeCounterSet) (map[string]float64, error)
+	evaluateCounters func(string, string, cudaprof.NativeCounterReport, cudaprof.NativeCounterSet) (map[string]float64, string, error)
 
 	mu           sync.Mutex
 	launch       *serveTPGPUVisObservedLaunch
@@ -325,23 +325,23 @@ func (s *serveTPGPUVisSource) joinJournal(records []cudaprof.InjectRecord, in se
 	launch.Identity = serveTPGPUVisLaunch{
 		CaptureID: in.CaptureID, Device: in.Device, Rank: in.Rank, Ordinal: in.Ordinal,
 		CaptureStartNS: in.StartNS, CaptureEndNS: in.EndNS, LaunchStartNS: int64(a.Start), LaunchEndNS: int64(a.End), Clock: "host_monotonic_ns",
-		Process: a.Process, Context: a.Context, Stream: a.Stream, Correlation: a.Correlation, NativeStart: a.Start, NativeEnd: a.End,
+		Session: hex.EncodeToString(in.Identity.Session[:]), Process: a.Process, ProcessGeneration: in.Identity.Generation, Context: a.Context, Stream: a.Stream, Correlation: a.Correlation, NativeStart: a.Start, NativeEnd: a.End,
 		Module: fmt.Sprintf("module-%d", module.ID), DriverModule: module.ID, Generation: module.Sequence,
 		CubinSHA256: module.SHA256, Entry: a.Name,
 	}
 	return launch, module, nil
 }
 
-func (s *serveTPGPUVisSource) buildProfile(in serveTPGPUVisAcquisition, launch serveTPGPUVisLaunch, cubin []byte) (serveTPGPUVisProfile, error) {
+func tpGPUVisPCSamples(in serveTPGPUVisAcquisition) ([]cuptix.PC, error) {
 	batches := in.Batches
 	if len(batches) == 0 {
 		batches = []cuptix.Batch{in.Batch}
 	} else if in.Batch.Valid || len(in.Batch.PCs) != 0 || in.Batch.TotalSamples != 0 {
-		return serveTPGPUVisProfile{}, errors.New("TP GPUVis acquisition has two batch representations")
+		return nil, errors.New("TP GPUVis acquisition has two batch representations")
 	}
 	raw, allPCs, err := tpGPUVisSerializedBatches(batches, in.Inventory, in.Phase)
 	if err != nil {
-		return serveTPGPUVisProfile{}, err
+		return nil, err
 	}
 	phase := in.Phase
 	if !phase.Complete || !phase.FinalDrain || !phase.PeriodVerified || phase.Batches != len(batches) ||
@@ -350,7 +350,15 @@ func (s *serveTPGPUVisSource) buildProfile(in serveTPGPUVisAcquisition, launch s
 		phase.LostSamples != 0 || phase.Named == 0 || phase.Unattributed != 0 || phase.Unreported != 0 ||
 		phase.NonUserSamples > phase.TotalSamples || phase.EligibleSamples != phase.TotalSamples-phase.NonUserSamples ||
 		phase.Named != phase.EligibleSamples || phase.RawSHA256 != sha256.Sum256(raw) {
-		return serveTPGPUVisProfile{}, errors.New("TP GPUVis native profile lacks a sealed loss-free phase")
+		return nil, errors.New("TP GPUVis native profile lacks a sealed loss-free phase")
+	}
+	return allPCs, nil
+}
+
+func (s *serveTPGPUVisSource) buildProfile(in serveTPGPUVisAcquisition, launch serveTPGPUVisLaunch, cubin []byte) (serveTPGPUVisProfile, error) {
+	allPCs, err := tpGPUVisPCSamples(in)
+	if err != nil {
+		return serveTPGPUVisProfile{}, err
 	}
 	cu, err := s.identify(cubin, tpProfileFileLimit)
 	if err != nil {
@@ -380,10 +388,22 @@ func (s *serveTPGPUVisSource) buildProfile(in serveTPGPUVisAcquisition, launch s
 		return serveTPGPUVisProfile{}, err
 	}
 	m, err := stallmap.Build(launch.Entry, pcs, dis.Function(launch.Entry), cubin)
-	if err != nil || m.TotalSamples != phase.Named || m.UnknownSamples != 0 {
+	if err != nil || m.TotalSamples != in.Phase.Named || m.UnknownSamples != 0 {
 		return serveTPGPUVisProfile{}, errors.New("TP GPUVis PC rows did not resolve against the retained disassembly")
 	}
-	return serveTPGPUVisProfile{Launch: launch, Code: tpGPUVisCode(in, launch, cubin), StallMap: m}, nil
+	receipt, err := tpGPUVisPCReceiptDigest(in)
+	if err != nil {
+		return serveTPGPUVisProfile{}, err
+	}
+	return serveTPGPUVisProfile{Launch: launch, Code: tpGPUVisCode(in, launch, cubin), StallMap: m, ReceiptSHA256: receipt}, nil
+}
+
+func tpGPUVisPCReceiptDigest(in serveTPGPUVisAcquisition) (string, error) {
+	data, err := json.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 func tpGPUVisCode(in serveTPGPUVisAcquisition, launch serveTPGPUVisLaunch, cubin []byte) *cudaprof.Capture {

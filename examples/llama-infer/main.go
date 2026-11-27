@@ -339,6 +339,13 @@ func findDefaultLlama2_13BPath() string {
 
 func main() {
 	startupMark("main")
+	if len(os.Args) > 1 && os.Args[1] == "pair-tp-gpuvis" {
+		if err := runPairTPGPUVis(os.Args[2:], os.Stdout); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "prepare-tp-gpuvis-publisher" {
 		if err := runPrepareTPGPUVisPublisher(os.Args[2:]); err != nil {
 			log.Fatalf("llama-infer: %v", err)

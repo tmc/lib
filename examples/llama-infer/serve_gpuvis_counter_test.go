@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -114,12 +115,12 @@ func TestTPGPUVisCounterRequestJoin(t *testing.T) {
 				t.Fatal(err)
 			}
 			var evaluated int
-			s.evaluateCounters = func(_, _ string, _ cudaprof.NativeCounterReport, got cudaprof.NativeCounterSet) (map[string]float64, error) {
+			s.evaluateCounters = func(_, _ string, _ cudaprof.NativeCounterReport, got cudaprof.NativeCounterSet) (map[string]float64, string, error) {
 				evaluated++
 				if got.Image != set.Image || got.ContextID != set.ContextID || got.CorrelationID != set.CorrelationID {
 					t.Fatalf("unexpected set evaluated %+v", got)
 				}
-				return map[string]float64{"smsp__issue_active.avg.pct_of_peak_sustained_active": 82}, nil
+				return map[string]float64{"smsp__issue_active.avg.pct_of_peak_sustained_active": 82}, fmt.Sprintf("%064x", 1), nil
 			}
 			var journal bytes.Buffer
 			write := func(record cudaprof.InjectRecord) {

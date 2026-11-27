@@ -1,0 +1,220 @@
+//go:build !tpu
+
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+)
+
+func TestPairTPGPUVis(t *testing.T) {
+	const device = "cuda:0102030405060708090a0b0c0d0e0f00"
+	cubin := []byte("host fixture bytes")
+	pc := writePairTPGPUVisFixture(t, false, "pc-run", device, 1, cubin)
+	counters := writePairTPGPUVisFixture(t, true, "counter-run", device, 2, cubin)
+	run := func(pc, counters pairTPGPUVisFixture) (pairedTPGPUVisReport, error) {
+		var out bytes.Buffer
+		err := runPairTPGPUVis([]string{
+			"-pc-timeline", pc.timeline, "-pc-journal-dir", pc.dir,
+			"-counter-timeline", counters.timeline, "-counter-journal-dir", counters.dir, "-counter-metrics-dir", counters.dir,
+		}, &out)
+		var report pairedTPGPUVisReport
+		if err == nil {
+			err = json.Unmarshal(out.Bytes(), &report)
+		}
+		return report, err
+	}
+	got, err := run(pc, counters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PC.Launch.CaptureID != "pc-run" || got.Counters.Launch.CaptureID != "counter-run" ||
+		got.PC.Launch.Session == got.Counters.Launch.Session || got.PC.Launch.Process != got.Counters.Launch.Process ||
+		got.PC.Launch.Correlation != got.Counters.Launch.Correlation || got.CubinSHA256 != fmt.Sprintf("%x", sha256.Sum256(cubin)) ||
+		got.PC.Launch.LaunchStartNS == got.Counters.Launch.LaunchStartNS || got.Device != device || got.Entry != tpPublisherEntry {
+		t.Fatalf("paired run or artifact identities changed: %+v", got)
+	}
+	for _, retained := range []pairedTPGPUVisRun{got.PC, got.Counters} {
+		var timeline struct {
+			TraceEvents []json.RawMessage `json:"traceEvents"`
+		}
+		if err := json.Unmarshal(retained.Timeline, &timeline); err != nil || len(timeline.TraceEvents) != 3 ||
+			!bytes.Contains(timeline.TraceEvents[0], []byte(`"cat":"host,nccl"`)) ||
+			!bytes.Contains(timeline.TraceEvents[1], []byte(`"name":"TP step"`)) {
+			t.Fatalf("timeline observations changed: %+v, %v", timeline, err)
+		}
+	}
+	for _, tt := range []struct {
+		name  string
+		right pairTPGPUVisFixture
+		want  string
+	}{
+		{"same session", writePairTPGPUVisFixture(t, true, "counter-same-session", device, 1, cubin), "distinct"},
+		{"same capture", writePairTPGPUVisFixture(t, true, "pc-run", device, 2, cubin), "distinct"},
+		{"foreign UUID", writePairTPGPUVisFixture(t, true, "counter-device", "cuda:0202030405060708090a0b0c0d0e0f00", 3, cubin), "different device"},
+		{"foreign CUBIN", writePairTPGPUVisFixture(t, true, "counter-other-cubin", device, 3, []byte("foreign CUBIN")), "different device UUID"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := run(pc, tt.right); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("pair error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	saved, err := os.ReadFile(counters.timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := bytes.Replace(saved, []byte(`"launch_evidence":{`), []byte(`"stripped":{`), 1)
+	replacePairTPGPUVisFile(t, counters.timeline, missing)
+	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "lacks producer") {
+		t.Fatalf("missing provenance error = %v", err)
+	}
+	replacePairTPGPUVisFile(t, counters.timeline, saved)
+	imagePath := filepath.Join(counters.dir, "metrics-7-2-2.cdi")
+	image, err := os.ReadFile(imagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image[len(image)-1] ^= 1
+	replacePairTPGPUVisFile(t, imagePath, image)
+	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "counter image bytes differ") {
+		t.Fatalf("substituted retained counter image error = %v", err)
+	}
+	image[len(image)-1] ^= 1
+	replacePairTPGPUVisFile(t, imagePath, image)
+	replacePairTPGPUVisFile(t, filepath.Join(counters.dir, "modules", "serve.cubin"), []byte("changed bytes"))
+	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "module image mismatch") {
+		t.Fatalf("substituted retained CUBIN error = %v", err)
+	}
+}
+
+type pairTPGPUVisFixture struct{ timeline, dir string }
+
+func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device string, session byte, cubin []byte) pairTPGPUVisFixture {
+	t.Helper()
+	dir := t.TempDir()
+	sid := [16]byte{session}
+	id := cudaprof.InjectIdentity{Session: sid, Process: 7, Generation: uint64(session)}
+	launchStart := uint64(110 + session)
+	moduleSHA := fmt.Sprintf("%x", sha256.Sum256(cubin))
+	rank := serveTPGPUVisRank{CaptureID: capture, Device: device, Ordinal: 4, StartNS: 100, EndNS: 200}
+	key := sha256.Sum256([]byte(capture))
+	marker := binary.BigEndian.Uint64(key[:8])
+	source, err := newServeTPGPUVisSource(dir, hex.EncodeToString(sid[:]), id.Process, marker, rank)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "modules"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	replacePairTPGPUVisFile(t, filepath.Join(dir, "modules", "serve.cubin"), cubin)
+	activity := cudaprof.ActivityRecord{
+		Subtype: "kernel", Name: tpPublisherEntry, Valid: true, Device: 4, Context: 2, Stream: 3,
+		Correlation: 10, ModuleID: 5, Start: launchStart, End: launchStart + 2,
+	}
+	records := []cudaprof.InjectRecord{
+		{Kind: cudaprof.KindCapability, Timestamp: 10, Payload: []byte(`{"clocks_unified":true,"cupti_clock":"monotonic"}`)},
+		{Kind: cudaprof.KindModule, Timestamp: 90, Payload: tpProfileJSON(t,
+			serveTPGPUVisJournalModule{ID: 5, File: "serve.cubin", Size: len(cubin), SHA256: moduleSHA, Stored: true})},
+		{Kind: cudaprof.KindExternal, Payload: tpProfileJSON(t, map[string]any{
+			"external_kind": tpProfileExternalKind, "external_id": marker, "correlation": 10,
+		})},
+		{Kind: cudaprof.KindActivity, Timestamp: launchStart, Payload: tpProfileJSON(t, activity)},
+		{Kind: cudaprof.KindFinalized, Timestamp: 130, Payload: []byte(`{"state":"collected","activity":1,"dropped":0,"native_dropped":0,"queue_dropped":0,"queue_oversize_dropped":0,"queue_contention_dropped":0,"queue_capacity_dropped":0}`)},
+	}
+	var rawJournal bytes.Buffer
+	for i := range records {
+		records[i].Identity, records[i].Sequence = id, uint64(i+1)
+		if err := cudaprof.WriteRecord(&rawJournal, records[i], cudaprof.InjectLimits{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replacePairTPGPUVisFile(t, filepath.Join(dir, "capture.journal"), rawJournal.Bytes())
+	in := serveTPGPUVisAcquisition{
+		Identity: id, CaptureID: capture, Device: device, Ordinal: rank.Ordinal, StartNS: 100, EndNS: 200, Correlation: 10, ModuleSequence: 2,
+	}
+	launch, _, err := source.launchInJournal(records, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := serveTPGPUVisLaunchReceipt{Schema: tpGPUVisLaunchReceiptSchema, Launch: launch.Identity}
+	args := map[string]any{"kernel": tpPublisherEntry, "cubin_sha256": moduleSHA}
+	if counters {
+		const version = 130202
+		native := tpProfileJSON(t, map[string]any{
+			"version": 1, "passes": 1, "pid": id.Process, "generation": id.Generation, "chip": "STUB", "cupti_version": version,
+			"reason": "", "profiler_poisoned": "", "starts": 1, "sampled_ids_truncated": false, "sampled_correlation_ids": []uint32{10},
+			"kernels": []any{map[string]any{"index": 0, "name": tpPublisherEntry}},
+			"sets": []any{map[string]any{"image": 2, "kernel": 0, "passes": 1, "ranges": 1,
+				"launch": map[string]uint32{"context_id": 2, "correlation_id": 10}}},
+		})
+		base := filepath.Join(dir, fmt.Sprintf("metrics-7-%d", id.Generation))
+		replacePairTPGPUVisFile(t, base+".json", native)
+		image := make([]byte, 57)
+		copy(image, "CUDAPCDI")
+		binary.LittleEndian.PutUint32(image[8:], 1)
+		binary.LittleEndian.PutUint32(image[12:], version)
+		copy(image[16:], "STUB")
+		binary.LittleEndian.PutUint64(image[48:], 1)
+		replacePairTPGPUVisFile(t, base+"-2.cdi", image)
+		idx := uint32(2)
+		proof.CounterImage = &idx
+		proof.CounterImageSHA256 = fmt.Sprintf("%x", sha256.Sum256(image))
+		proof.ReceiptSHA256 = fmt.Sprintf("%x", sha256.Sum256(native))
+		args["limiter"] = &limiter.Verdict{Kernel: tpPublisherEntry}
+	} else {
+		in.Inventory = cuptix.ReasonInventory{CUPTIVersion: 130202, Reasons: []cuptix.StallReason{{Index: 1, Name: "selected"}}}
+		in.Batch = cuptix.Batch{
+			Valid: true, CUPTIVersion: 130202, CollectionMode: cupti.PcSamplingCollectionModeKernelSerialized, RangeID: 1, TotalSamples: 3,
+			PCs: []cuptix.PC{{CRC: 321, FunctionIndex: 5, CorrelationID: 10, Name: tpPublisherEntry,
+				Reasons: []cuptix.StallSamples{{Index: 1, Samples: 3}}}},
+		}
+		raw, err := in.Batch.AppendBinary(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Phase = cuptix.PhaseManifest{Complete: true, FinalDrain: true, PeriodVerified: true, Batches: 1,
+			Cleanup: cuptix.CleanupReleased, Coverage: cuptix.CoverageMeasured,
+			TotalSamples: 3, EligibleSamples: 3, Named: 3, RawSHA256: sha256.Sum256(raw)}
+		proof.ReceiptSHA256, err = tpGPUVisPCReceiptDigest(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacePairTPGPUVisFile(t, filepath.Join(dir, "acquisition.json"), tpProfileJSON(t, in))
+		args["stallmap"] = &stallmap.Map{Schema: stallmap.Schema, Kernel: tpPublisherEntry, CubinSHA256: moduleSHA, TotalSamples: 3}
+	}
+	args["launch_evidence"] = proof
+	timeline := filepath.Join(dir, "timeline.json")
+	replacePairTPGPUVisFile(t, timeline, tpProfileJSON(t, iket.GPUVisTimeline{
+		Format:    iket.GPUVisTimelineFormat,
+		OtherData: map[string]string{"capture_id": capture, "device": device, "capture_start_ns": "100", "capture_end_ns": "200"},
+		TraceEvents: []iket.GPUVisEvent{
+			{Name: "NCCL submission", Cat: "host,nccl", Ph: "X", Ts: float64(launchStart + 5)},
+			{Name: "TP step", Cat: "gpu", Ph: "X", Ts: float64(launchStart - 5)},
+			{Name: "kernel_profile", Cat: "profiler,capture_evidence", Ph: "M", Args: args},
+		},
+	}))
+	return pairTPGPUVisFixture{timeline: timeline, dir: dir}
+}
+
+func replacePairTPGPUVisFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

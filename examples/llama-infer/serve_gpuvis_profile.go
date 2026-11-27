@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 
 	nnserve "github.com/tmc/lib/nvidia/x/nn/serve"
@@ -18,7 +19,8 @@ type serveTPGPUVisLaunch struct {
 	CaptureStartNS, CaptureEndNS int64
 	LaunchStartNS, LaunchEndNS   int64
 	Clock                        string
-	Process                      uint64
+	Session                      string
+	Process, ProcessGeneration   uint64
 	Context, Stream, Correlation uint32
 	Graph                        uint32
 	Node, NativeStart, NativeEnd uint64
@@ -39,10 +41,23 @@ type serveTPGPUVisObservedLaunch struct {
 // same run. Code is the producer's retained loaded-module capture. Profile
 // payloads must be immutable while a snapshot is being exported.
 type serveTPGPUVisProfile struct {
-	Launch   serveTPGPUVisLaunch
-	Code     *cudaprof.Capture
-	StallMap *stallmap.Map
-	Limiter  *limiter.Verdict
+	Launch             serveTPGPUVisLaunch
+	Code               *cudaprof.Capture
+	StallMap           *stallmap.Map
+	Limiter            *limiter.Verdict
+	ReceiptSHA256      string
+	CounterImage       *uint32
+	CounterImageSHA256 string
+}
+
+const tpGPUVisLaunchReceiptSchema = "llama-infer-tp-gpuvis-launch/v1"
+
+type serveTPGPUVisLaunchReceipt struct {
+	CounterImageSHA256 string              `json:"counter_image_sha256,omitempty"`
+	Schema             string              `json:"schema"`
+	Launch             serveTPGPUVisLaunch `json:"launch"`
+	ReceiptSHA256      string              `json:"receipt_sha256"`
+	CounterImage       *uint32             `json:"counter_image,omitempty"`
 }
 
 func (rank serveTPGPUVisRank) bindProfiles(launches []serveTPGPUVisObservedLaunch, profiles []serveTPGPUVisProfile) ([]nnserve.GPUVisKernel, error) {
@@ -89,10 +104,24 @@ func (rank serveTPGPUVisRank) bindProfiles(launches []serveTPGPUVisObservedLaunc
 		if v := profile.Limiter; v != nil && v.Kernel != id.Entry {
 			return nil, fmt.Errorf("TP GPUVis profile %d limiter disagrees with the observed launch", i)
 		}
-		kernels = append(kernels, nnserve.GPUVisKernel{
+		kernel := nnserve.GPUVisKernel{
 			CaptureID: id.CaptureID, Device: id.Device, CubinSHA256: id.CubinSHA256,
 			StallMap: profile.StallMap, Limiter: profile.Limiter,
-		})
+		}
+		if profile.ReceiptSHA256 != "" {
+			if !tpPublisherHex(id.Session, 16) || id.ProcessGeneration == 0 || !tpPublisherHex(profile.ReceiptSHA256, 32) {
+				return nil, fmt.Errorf("TP GPUVis profile %d lacks native receipt identity", i)
+			}
+			receipt, err := json.Marshal(serveTPGPUVisLaunchReceipt{
+				Schema: tpGPUVisLaunchReceiptSchema, Launch: id,
+				ReceiptSHA256: profile.ReceiptSHA256, CounterImage: profile.CounterImage, CounterImageSHA256: profile.CounterImageSHA256,
+			})
+			if err != nil {
+				return nil, err
+			}
+			kernel.LaunchEvidence = receipt
+		}
+		kernels = append(kernels, kernel)
 	}
 	return kernels, nil
 }

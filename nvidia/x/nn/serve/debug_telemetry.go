@@ -2,6 +2,7 @@ package serve
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -49,6 +50,8 @@ type GPUVisKernel struct {
 	CaptureID, Device, CubinSHA256 string
 	StallMap                       *stallmap.Map
 	Limiter                        *limiter.Verdict
+	// LaunchEvidence is optional provenance supplied and validated by the producer.
+	LaunchEvidence json.RawMessage
 }
 
 // Timeline returns an IKET GPUVis timeline with matching host submissions and
@@ -129,6 +132,12 @@ func (s *GPUVisSnapshot) Timeline() (*iket.GPUVisTimeline, error) {
 		}
 		if evidence.Limiter != nil {
 			args["limiter"] = evidence.Limiter
+		}
+		if len(evidence.LaunchEvidence) != 0 {
+			if !json.Valid(evidence.LaunchEvidence) {
+				return nil, fmt.Errorf("serve: invalid GPUVis launch provenance %d", i)
+			}
+			args["launch_evidence"] = evidence.LaunchEvidence
 		}
 		t.TraceEvents = append(t.TraceEvents, iket.GPUVisEvent{
 			Name: "kernel_profile", Cat: "profiler,capture_evidence", Ph: "M", Pid: evidencePID, Tid: i, Args: args,

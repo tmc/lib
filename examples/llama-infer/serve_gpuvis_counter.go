@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,7 +59,7 @@ func (s *serveTPGPUVisSource) publishCounter(req serveTPGPUVisCounterRequest) er
 	if _, err := cudaprof.VerifyModule(code, launch.Identity.Module, launch.Identity.CubinSHA256, []string{req.config.Entry}); err != nil {
 		return err
 	}
-	metrics, err := s.evaluateCounters(req.dir, base, report, set)
+	metrics, imageSHA, err := s.evaluateCounters(req.dir, base, report, set)
 	if err != nil {
 		return err
 	}
@@ -66,7 +67,10 @@ func (s *serveTPGPUVisSource) publishCounter(req serveTPGPUVisCounterRequest) er
 	if err != nil {
 		return err
 	}
-	profile := serveTPGPUVisProfile{Launch: launch.Identity, Code: code, Limiter: v}
+	profile := serveTPGPUVisProfile{
+		Launch: launch.Identity, Code: code, Limiter: v,
+		ReceiptSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), CounterImage: &set.Image, CounterImageSHA256: imageSHA,
+	}
 	if _, err := s.rank.bindProfiles([]serveTPGPUVisObservedLaunch{launch}, []serveTPGPUVisProfile{profile}); err != nil {
 		return err
 	}
@@ -133,35 +137,35 @@ func (s *serveTPGPUVisSource) joinCounterReport(records []cudaprof.InjectRecord,
 
 // evaluateTPGPUMetrics regenerates the injector's exact single-pass
 // configuration before loading its trusted native image into CUPTI.
-func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet) (metrics map[string]float64, err error) {
+func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet) (metrics map[string]float64, imageSHA string, err error) {
 	chip := report.Chip
 	if chip == "" || len(chip) > 31 || strings.Trim(chip, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
-		return nil, errors.New("invalid counter chip name")
+		return nil, "", errors.New("invalid counter chip name")
 	}
 	version, err := cupti.GetVersion()
 	if err != nil || version != report.CUPTI {
-		return nil, errors.Join(errors.New("counter evaluator requires the collecting CUPTI version"), err)
+		return nil, "", errors.Join(errors.New("counter evaluator requires the collecting CUPTI version"), err)
 	}
 	path := filepath.Join(dir, chip)
 	b, err := readTPProfileFile(filepath.Join(path, "names.txt"))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	names := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	if len(names) == 0 || len(names) > 128 {
-		return nil, errors.New("invalid counter metric inventory")
+		return nil, "", errors.New("invalid counter metric inventory")
 	}
 	config, err := readTPProfileFile(filepath.Join(path, "config.bin"))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	data, err := readTPProfileFile(fmt.Sprintf("%s-%d.cdi", base, set.Image))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	imageChip, imageVersion, image, err := cudaprof.ParseNativeCounterImage(data)
 	if err != nil || imageChip != chip || imageVersion != version {
-		return nil, errors.Join(errors.New("counter image does not match the native report"), err)
+		return nil, "", errors.Join(errors.New("counter image does not match the native report"), err)
 	}
 	plan, err := cuptix.NewPlan(chip, nil, names, 16<<20)
 	defer func() {
@@ -171,27 +175,27 @@ func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cuda
 		}
 	}()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	actual, passes := plan.Configuration()
 	if passes != 1 || !bytes.Equal(actual, config) {
-		return nil, errors.New("counter configuration does not match the collecting one-pass plan")
+		return nil, "", errors.New("counter configuration does not match the collecting one-pass plan")
 	}
 	values, err := plan.Evaluate(image, 0)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	metrics = make(map[string]float64, len(values))
 	for i, value := range values {
 		if value < 0 || names[i] == "" {
-			return nil, errors.New("counter values or names are invalid")
+			return nil, "", errors.New("counter values or names are invalid")
 		}
 		if _, duplicate := metrics[names[i]]; duplicate {
-			return nil, errors.New("duplicate counter name")
+			return nil, "", errors.New("duplicate counter name")
 		}
 		metrics[names[i]] = value
 	}
-	return metrics, nil
+	return metrics, fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 // closeCounterPlan retries cleanup of host profiler state before server exit.
