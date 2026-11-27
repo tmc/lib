@@ -17,17 +17,18 @@ import (
 // OptimizerPlan is a host-audited proposal. CampaignArgs are operator-supplied
 // cudaprof campaign arguments for the materialized candidate, retained as data.
 type OptimizerPlan struct {
-	Action              limiter.Action `json:"action"`
-	MaxRegisters        int            `json:"max_registers"`
-	BaselineCubinSHA256 string         `json:"baseline_cubin_sha256,omitempty"`
-	BaselinePTXSHA256   string         `json:"baseline_ptx_sha256"`
-	KernelReportSHA256  string         `json:"kernel_report_sha256"`
-	SteeringSHA256      string         `json:"steering_sha256,omitempty"`
-	StallMapSHA256      string         `json:"stall_map_sha256,omitempty"`
-	HotLine             *stallmap.Line `json:"hot_line,omitempty"`
-	CandidatePTX        string         `json:"candidate_ptx"`
-	Candidate           HillClimbEntry `json:"candidate"`
-	CampaignArgs        []string       `json:"campaign_args,omitempty"`
+	Action                limiter.Action `json:"action"`
+	MaxRegisters          int            `json:"max_registers"`
+	BaselineCubinSHA256   string         `json:"baseline_cubin_sha256,omitempty"`
+	BaselinePTXSHA256     string         `json:"baseline_ptx_sha256"`
+	KernelReportSHA256    string         `json:"kernel_report_sha256"`
+	SteeringSHA256        string         `json:"steering_sha256,omitempty"`
+	StallMapSHA256        string         `json:"stall_map_sha256,omitempty"`
+	HotLine               *stallmap.Line `json:"hot_line,omitempty"`
+	CandidatePTX          string         `json:"candidate_ptx"`
+	Candidate             HillClimbEntry `json:"candidate"`
+	CompilerReceiptSHA256 string         `json:"compiler_receipt_sha256,omitempty"`
+	CampaignArgs          []string       `json:"campaign_args,omitempty"`
 }
 
 // ProposeOptimizerCandidate instantiates an occupancy action as a register
@@ -214,6 +215,11 @@ func (p *OptimizerPlan) evaluate(ctx context.Context, req GateRequest, bench, ad
 		contract.SHA256Hex(req.PTX) != p.Candidate.Stage1.PTXSHA256 ||
 		p.Candidate.Stage1.KernelName != req.KernelName || p.Candidate.Stage1.TargetArch != req.TargetArch {
 		return HillClimbEntry{}, fmt.Errorf("evaluation request does not match optimizer proposal")
+	}
+	if p.CompilerReceiptSHA256 != "" &&
+		(!isSHA256(p.CompilerReceiptSHA256) || !isSHA256(p.Candidate.Stage1.CubinSHA256) ||
+			len(req.Cubin) == 0 || p.Candidate.Stage1.CubinSHA256 != contract.SHA256Hex(req.Cubin)) {
+		return HillClimbEntry{}, fmt.Errorf("evaluation CUBIN differs from the compiler-bound proposal")
 	}
 	e, err := evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, p, proof)
 	if err != nil {

@@ -27,11 +27,12 @@ import (
 // Read only the public receipt fields consumed by this command. The command
 // also runs against plans produced by a separately built cudavet.
 type optimizerCampaignPlan struct {
-	BaselinePTX   string   `json:"baseline_ptx_sha256"`
-	BaselineCubin string   `json:"baseline_cubin_sha256"`
-	CandidatePTX  string   `json:"candidate_ptx"`
-	CampaignArgs  []string `json:"campaign_args"`
-	Candidate     struct {
+	BaselinePTX     string   `json:"baseline_ptx_sha256"`
+	BaselineCubin   string   `json:"baseline_cubin_sha256"`
+	CompilerReceipt string   `json:"compiler_receipt_sha256"`
+	CandidatePTX    string   `json:"candidate_ptx"`
+	CampaignArgs    []string `json:"campaign_args"`
+	Candidate       struct {
 		Verdict string `json:"verdict"`
 		Stage1  struct {
 			Pass       bool   `json:"pass"`
@@ -142,6 +143,12 @@ func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, er
 		return nil, errors.New("optimizer campaign: need equal marker counts, an enabled shape gate and at least six blocks")
 	}
 	artifacts := map[string]string{"base_ptx": plan.BaselinePTX, "target_ptx": stage.PTX}
+	if plan.CompilerReceipt != "" {
+		if !trialDigest(plan.CompilerReceipt) || !trialDigest(stage.Cubin) || o.stamps["compiler_receipt"] == "" {
+			return nil, errors.New("optimizer campaign: compiler-bound candidate requires the compiler receipt stamp and exact CUBIN")
+		}
+		artifacts["compiler_receipt"] = plan.CompilerReceipt
+	}
 	// Plans normally precede candidate assembly. A materialized candidate
 	// cubin may be stamped explicitly, while both retained PTXs remain bound.
 	bindCubin := o.stamps["base_cubin"] != "" || o.stamps["target_cubin"] != "" || stage.Cubin != ""
@@ -179,6 +186,9 @@ func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, er
 	capture, err := parseCaptureArgs(append(captureArgs, o.commands[0]...))
 	if err != nil {
 		return nil, err
+	}
+	if stage.KernelName == "BatchArgmax" && capture.ProcessGroup != "inherited" {
+		return nil, errors.New("BatchArgmax optimizer campaign requires --process-group=inherited under the externally owned GPU lease")
 	}
 	if capture.Metrics != metricsOff || capture.PCSampling || capture.PMSampling {
 		return nil, errors.New("optimizer campaign: timing captures require --metrics off and no PC or PM sampling")

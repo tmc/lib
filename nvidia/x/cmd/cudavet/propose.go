@@ -28,6 +28,9 @@ func runPropose(args []string, stdout, stderr io.Writer) int {
 	steeringPath := fs.String("steering", "", "input-bound source-site register budgets, requires -stall-map and -baseline-cubin")
 	stallPath := fs.String("stall-map", "", "optional baseline stall map JSON")
 	cubinPath := fs.String("baseline-cubin", "", "optional retained baseline cubin, required with -stall-map")
+	compilerPTX := fs.String("compiled-candidate-ptx", "", "original NVRTC candidate PTX matching the normalized register-only proposal")
+	compilerCubin := fs.String("compiled-candidate-cubin", "", "exact CUBIN from the same compiler receipt")
+	compilerReceipt := fs.String("compiler-receipt", "", "retained BatchArgmax compilation receipt")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -78,6 +81,21 @@ func runPropose(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		return fail(err)
+	}
+	if *compilerPTX != "" || *compilerCubin != "" || *compilerReceipt != "" {
+		if *compilerPTX == "" || *compilerCubin == "" || *compilerReceipt == "" || len(cubin) == 0 {
+			return fail(errors.New("compiler linkage requires -compiled-candidate-ptx, -compiled-candidate-cubin, -compiler-receipt and -baseline-cubin"))
+		}
+		data := make([][]byte, 3)
+		for i, path := range []string{*compilerPTX, *compilerCubin, *compilerReceipt} {
+			data[i], err = os.ReadFile(path)
+			if err != nil {
+				return fail(err)
+			}
+		}
+		if err := p.BindCompiledCandidate(context.Background(), req, data[0], data[1], data[2]); err != nil {
+			return fail(err)
+		}
 	}
 	if err := json.NewEncoder(stdout).Encode(p); err != nil {
 		return fail(err)

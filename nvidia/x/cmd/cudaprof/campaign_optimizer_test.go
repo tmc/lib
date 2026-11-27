@@ -89,6 +89,32 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 	}
 	planBytes := marshal(proposal)
 	planPath := write("plan.json", planBytes)
+	t.Run("compiler witness and inherited group", func(t *testing.T) {
+		var plan optimizerCampaignPlan
+		if err := json.Unmarshal(planBytes, &plan); err != nil {
+			t.Fatal(err)
+		}
+		stage := &plan.Candidate.Stage1
+		stage.KernelName, stage.Cubin = "BatchArgmax", campaignDigest(targetImage)
+		witness := []byte("compiler receipt bytes")
+		path := write("compiler.json", witness)
+		plan.CompilerReceipt = campaignDigest(witness)
+		if _, err := parseOptimizerCampaign(marshal(plan), io.Discard); err == nil || !strings.Contains(err.Error(), "requires the compiler receipt stamp") {
+			t.Fatalf("missing compiler stamp: %v", err)
+		}
+		plan.CampaignArgs = append([]string{"-stamp-file", "compiler_receipt=" + path}, plan.CampaignArgs...)
+		if _, err := parseOptimizerCampaign(marshal(plan), io.Discard); err == nil || !strings.Contains(err.Error(), "--process-group=inherited") {
+			t.Fatalf("default capture group: %v", err)
+		}
+		plan.CampaignArgs = append(plan.CampaignArgs, "--process-group=inherited")
+		if _, err := parseOptimizerCampaign(marshal(plan), io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		write("compiler.json", []byte("different bytes"))
+		if _, err := parseOptimizerCampaign(marshal(plan), io.Discard); err == nil || !strings.Contains(err.Error(), "compiler_receipt differs") {
+			t.Fatalf("changed compiler witness: %v", err)
+		}
+	})
 	parsed, err := parseOptimizerCampaign(planBytes, io.Discard)
 	if err != nil {
 		t.Fatal(err)
