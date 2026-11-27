@@ -521,6 +521,7 @@ func (m *captureMetrics) closePlans() {
 type agentMetrics struct {
 	Version      int    `json:"version"`
 	Passes       uint32 `json:"passes"`
+	CUPTI        uint32 `json:"cupti_version"`
 	PID          uint64 `json:"pid"`
 	Generation   uint64 `json:"generation"`
 	Reason       string `json:"reason"`
@@ -555,14 +556,103 @@ type agentMetrics struct {
 		Kernel uint32 `json:"kernel"`
 		Ranges uint64 `json:"ranges"`
 		Nanos  uint64 `json:"ns"`
-		Passes uint32 `json:"passes"`
-		Launch *struct {
-			ContextID     uint32 `json:"context_id"`
-			CorrelationID uint32 `json:"correlation_id"`
-		} `json:"launch"`
 	} `json:"sets"`
 	Sampled   []uint64 `json:"sampled_correlation_ids"`
 	Truncated bool     `json:"sampled_ids_truncated"`
+}
+
+type agentSetEvidence struct {
+	Passes uint32 `json:"passes"`
+	Launch *struct {
+		ContextID     uint32 `json:"context_id"`
+		CorrelationID uint32 `json:"correlation_id"`
+	} `json:"launch"`
+}
+
+// metricEvidenceKeys checks that the identity fields of an object are
+// explicit, canonical, and unique. The legacy report decoder separately
+// retains counters for display when identity cannot be established.
+func metricEvidenceKeys(data []byte, required []string, optional ...string) map[string]json.RawMessage {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	fields := make(map[string]json.RawMessage)
+	for d.More() {
+		tok, err := d.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok {
+			return nil
+		}
+		var value json.RawMessage
+		if err := d.Decode(&value); err != nil {
+			return nil
+		}
+		for _, keys := range [][]string{required, optional} {
+			for _, name := range keys {
+				if !strings.EqualFold(key, name) {
+					continue
+				}
+				if key != name || fields[name] != nil || bytes.Equal(value, []byte("null")) {
+					return nil
+				}
+				fields[name] = value
+			}
+		}
+	}
+	if _, err := d.Token(); err != nil {
+		return nil
+	}
+	for _, name := range required {
+		if fields[name] == nil {
+			return nil
+		}
+	}
+	return fields
+}
+
+// agentSetEvidenceFor verifies selectors before interpreting the optional
+// launch details. An ambiguous selector can misidentify a sibling set, so
+// the report cannot provide identity evidence when any selector is malformed.
+func agentSetEvidenceFor(data []byte, a agentMetrics) []agentSetEvidence {
+	run := metricEvidenceKeys(data, []string{
+		"version", "passes", "pid", "generation", "chip", "cupti_version", "reason",
+		"profiler_poisoned", "starts", "sampled_ids_truncated", "sampled_correlation_ids", "kernels", "sets",
+	})
+	if run == nil {
+		return nil
+	}
+	var kernels, sets []json.RawMessage
+	if err := json.Unmarshal(run["kernels"], &kernels); err != nil || len(kernels) != len(a.Kernels) {
+		return nil
+	}
+	if err := json.Unmarshal(run["sets"], &sets); err != nil || len(sets) != len(a.Sets) {
+		return nil
+	}
+	index := make(map[uint32]bool, len(kernels))
+	for i, raw := range kernels {
+		k := a.Kernels[i]
+		if metricEvidenceKeys(raw, []string{"index", "name"}) == nil || k.Name == "" || index[k.Index] {
+			return nil
+		}
+		index[k.Index] = true
+	}
+	evidence := make([]agentSetEvidence, len(sets))
+	for i, raw := range sets {
+		fields := metricEvidenceKeys(raw, []string{"image", "kernel", "ranges"}, "passes", "launch")
+		if fields == nil || !index[a.Sets[i].Kernel] {
+			return nil
+		}
+		if launch := fields["launch"]; launch != nil {
+			if fields["passes"] == nil || metricEvidenceKeys(launch, []string{"context_id", "correlation_id"}) == nil {
+				return nil
+			}
+			if err := json.Unmarshal(raw, &evidence[i]); err != nil {
+				return nil
+			}
+		}
+	}
+	return evidence
 }
 
 // A metricsSetAside is what a capture left out of its projection because
@@ -766,21 +856,27 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 				}
 			}
 		}
+		var evidence []agentSetEvidence
+		if a.Version == 1 && a.Passes == 1 && a.PID != 0 && a.Generation != 0 && a.Reason == "" && a.Poisoned == "" &&
+			a.Chip != "" && a.Chip == m.Chip && a.CUPTI == m.cupti && !a.Truncated && a.Starts == uint64(len(a.Sampled)) &&
+			filepath.Base(path) == fmt.Sprintf("metrics-%d-%d.json", a.PID, a.Generation) {
+			evidence = agentSetEvidenceFor(data, a)
+		}
 		samples := make(map[uint64]int)
 		images := make(map[uint32]int)
 		claims := make(map[uint32]int)
-		for _, id := range a.Sampled {
-			samples[id]++
-		}
-		for _, s := range a.Sets {
-			images[s.Image]++
-			if s.Launch != nil {
-				claims[s.Launch.CorrelationID]++
+		if evidence != nil {
+			for _, id := range a.Sampled {
+				samples[id]++
+			}
+			for i, e := range evidence {
+				images[a.Sets[i].Image]++
+				if e.Launch != nil {
+					claims[e.Launch.CorrelationID]++
+				}
 			}
 		}
-		nativeReport := a.Version == 1 && a.Passes == 1 && a.PID != 0 && a.Generation != 0 && a.Reason == "" && a.Poisoned == "" &&
-			!a.Truncated && filepath.Base(path) == fmt.Sprintf("metrics-%d-%d.json", a.PID, a.Generation)
-		for _, s := range a.Sets {
+		for i, s := range a.Sets {
 			km := index[s.Kernel]
 			if km == nil {
 				continue
@@ -792,10 +888,12 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			if v, ok := advise.L2FabricRatio(m.Names, set.Values); ok && set.Error == "" {
 				set.FabricRatio = &v
 			}
-			if launch := s.Launch; nativeReport && set.Error == "" && s.Passes == 1 && s.Ranges == 1 &&
-				images[s.Image] == 1 && launch != nil && launch.ContextID != 0 && launch.CorrelationID != 0 &&
-				samples[uint64(launch.CorrelationID)] == 1 && claims[launch.CorrelationID] == 1 {
-				set.Launch = &metricLaunch{Generation: a.Generation, ContextID: launch.ContextID, CorrelationID: launch.CorrelationID}
+			if evidence != nil && set.Error == "" && s.Ranges == 1 && images[s.Image] == 1 {
+				e := evidence[i]
+				if launch := e.Launch; e.Passes == 1 && launch != nil && launch.ContextID != 0 && launch.CorrelationID != 0 &&
+					samples[uint64(launch.CorrelationID)] == 1 && claims[launch.CorrelationID] == 1 {
+					set.Launch = &metricLaunch{Generation: a.Generation, ContextID: launch.ContextID, CorrelationID: launch.CorrelationID}
+				}
 			}
 			km.Sets = append(km.Sets, set)
 			p.Sets++

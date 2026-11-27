@@ -1520,6 +1520,7 @@ func TestCollectMetricSetLaunchIdentity(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		change func(report, first, second map[string]any, images map[int][]byte)
+		raw    func([]byte) []byte
 		want   []uint32
 	}{
 		{name: "two completed sets, intervening failed sample", want: []uint32{11, 19}},
@@ -1543,9 +1544,40 @@ func TestCollectMetricSetLaunchIdentity(t *testing.T) {
 		}, want: []uint32{0, 19}},
 		{name: "missing sample", change: func(report, _, _ map[string]any, _ map[int][]byte) {
 			report["sampled_correlation_ids"] = []uint64{15, 19}
+			report["starts"] = 2
 		}, want: []uint32{0, 19}},
 		{name: "truncated sample list", change: func(report, _, _ map[string]any, _ map[int][]byte) {
 			report["sampled_ids_truncated"] = true
+		}, want: []uint32{0, 0}},
+		{name: "absent zero image selector", change: func(_, first, _ map[string]any, _ map[int][]byte) {
+			delete(first, "image")
+		}, want: []uint32{0, 0}},
+		{name: "absent zero kernel selector", change: func(_, first, _ map[string]any, _ map[int][]byte) {
+			delete(first, "kernel")
+		}, want: []uint32{0, 0}},
+		{name: "null zero image selector", change: func(_, first, _ map[string]any, _ map[int][]byte) {
+			first["image"] = nil
+		}, want: []uint32{0, 0}},
+		{name: "poison status absent", change: func(report, _, _ map[string]any, _ map[int][]byte) {
+			delete(report, "profiler_poisoned")
+		}, want: []uint32{0, 0}},
+		{name: "duplicate image selector key", raw: func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"image":0`), []byte(`"image":1,"image":0`), 1)
+		}, want: []uint32{0, 0}},
+		{name: "case alias for kernel selector", raw: func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"kernel":0`), []byte(`"KERNEL":0`), 1)
+		}, want: []uint32{0, 0}},
+		{name: "nested case alias", raw: func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"context_id":2`), []byte(`"Context_ID":3,"context_id":2`), 1)
+		}, want: []uint32{0, 0}},
+		{name: "nested launch is not an object", change: func(_, first, _ map[string]any, _ map[int][]byte) {
+			first["launch"] = "bad"
+		}, want: []uint32{0, 0}},
+		{name: "duplicate report guard", raw: func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"sampled_ids_truncated":false`), []byte(`"sampled_ids_truncated":true,"sampled_ids_truncated":false`), 1)
+		}, want: []uint32{0, 0}},
+		{name: "duplicate kernel definition selector", raw: func(b []byte) []byte {
+			return bytes.Replace(b, []byte(`"index":0`), []byte(`"index":1,"index":0`), 1)
 		}, want: []uint32{0, 0}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1557,6 +1589,7 @@ func TestCollectMetricSetLaunchIdentity(t *testing.T) {
 				"launch": map[string]uint32{"context_id": 2, "correlation_id": 19}}
 			report := map[string]any{
 				"launches": 4, "starts": 3, "passes": 1, "sampled_correlation_ids": []uint64{11, 15, 19},
+				"chip": "STUB", "cupti_version": stubCUPTI, "reason": "", "profiler_poisoned": "", "sampled_ids_truncated": false,
 				"kernels": []map[string]any{{"index": 0, "name": "k0", "launches": 4, "state": "ok"}},
 				"sets":    []map[string]any{first, second},
 			}
@@ -1565,12 +1598,29 @@ func TestCollectMetricSetLaunchIdentity(t *testing.T) {
 				test.change(report, first, second, images)
 			}
 			writeAgentMetrics(t, dir, 10, report, images)
+			if test.raw != nil {
+				path := filepath.Join(dir, "metrics-10-7.json")
+				original, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data := test.raw(original)
+				if bytes.Equal(data, original) {
+					t.Fatal("fixture mutation did not change the report")
+				}
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			m.collect(nil)
 			if len(m.Kernels) != 1 || len(m.Kernels[0].Sets) != len(test.want) {
 				t.Fatalf("collected %+v", m.Kernels)
 			}
 			for i, want := range test.want {
 				set := m.Kernels[0].Sets[i]
+				if test.name != "invalid image" && (set.Error != "" || len(set.Values) != 1) {
+					t.Fatalf("set %d lost displayable counter values: %+v", i, set)
+				}
 				if want == 0 {
 					if set.Launch != nil {
 						t.Fatalf("set %d has ambiguous launch identity %+v", i, set.Launch)
