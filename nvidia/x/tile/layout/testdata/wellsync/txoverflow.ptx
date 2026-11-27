@@ -1,0 +1,35 @@
+// TxOverflow: two unordered announcements of 600000 bytes can be pending
+// at once, beyond the 2^20-1 an mbarrier holds.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry txoverflow()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	bar.sync 0;
+	setp.eq.u32 %p2, %r1, 0;
+	@%p2 bra $L_t0;
+	setp.eq.u32 %p2, %r1, 32;
+	@%p2 bra $L_t32;
+	setp.ne.u32 %p2, %r1, 64;
+	@%p2 bra $L_done;
+	mbarrier.complete_tx.shared::cta.b64 [bar], 600000;
+	bra.uni $L_done;
+$L_t32:
+	mbarrier.expect_tx.shared::cta.b64 [bar], 600000;
+	bra.uni $L_done;
+$L_t0:
+	mbarrier.expect_tx.shared::cta.b64 [bar], 600000;
+$L_done:
+	ret;
+}

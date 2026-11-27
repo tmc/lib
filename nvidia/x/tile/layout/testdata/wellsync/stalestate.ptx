@@ -1,0 +1,48 @@
+// StaleState: thread 32 arrives on a count-1 barrier and waits on the
+// state token of its arrival, while thread 64, ordered after the arrival
+// by bar.sync 1 but not after the wait, completes the next phase. A
+// schedule that runs thread 64 first leaves the token expired; thread 64
+// first passes through a spare barrier, so the reference schedule does not.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry stalestate()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<4>;
+	.shared .align 8 .b64 bar;
+	.shared .align 8 .b64 spare;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+	mbarrier.init.shared::cta.b64 [spare], 1;
+$L_init_done:
+	bar.sync 0;
+	setp.lt.u32 %p1, %r1, 32;
+	@%p1 bra $L_done;
+	setp.eq.u32 %p2, %r1, 32;
+	setp.eq.u32 %p3, %r1, 64;
+	@!%p2 bra $L_sync;
+	mbarrier.arrive.shared::cta.b64 %rd1, [bar];
+$L_sync:
+	bar.sync 1, 64;
+	@%p3 bra $L_next;
+	@!%p2 bra $L_done;
+$L_wait:
+	mbarrier.try_wait.shared::cta.b64 %p4, [bar], %rd1;
+	@!%p4 bra $L_wait;
+	bra.uni $L_done;
+$L_next:
+	mbarrier.arrive.shared::cta.b64 _, [spare];
+$L_spare:
+	mbarrier.try_wait.parity.shared::cta.b64 %p5, [spare], 0;
+	@!%p5 bra $L_spare;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+$L_done:
+	ret;
+}

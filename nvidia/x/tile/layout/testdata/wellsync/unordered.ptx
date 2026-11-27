@@ -1,0 +1,27 @@
+// Unordered: threads 32 and 64 each arrive once on a count-1 barrier
+// with nothing ordering them, so either arrival can be in phase 0.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry unordered()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	bar.sync 0;
+	setp.eq.u32 %p2, %r1, 32;
+	setp.eq.u32 %p3, %r1, 64;
+	or.pred %p2, %p2, %p3;
+	@!%p2 bra $L_done;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+$L_done:
+	ret;
+}

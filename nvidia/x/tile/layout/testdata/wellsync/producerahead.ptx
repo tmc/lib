@@ -1,0 +1,37 @@
+// ProducerAhead: thread 0 arrives on bar twice without waiting for the
+// consumer, thread 32, to observe phase 0. The consumer's parity-0 wait can
+// then issue after phase 1 completes and observe phase 1 instead.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry producerahead()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	bar.sync 0;
+	setp.eq.u32 %p2, %r1, 32;
+	@%p2 bra $L_consumer;
+	setp.ne.u32 %p2, %r1, 0;
+	@%p2 bra $L_done;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+	bra.uni $L_done;
+$L_consumer:
+$L_w0:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [bar], 0;
+	@!%p3 bra $L_w0;
+$L_w1:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [bar], 1;
+	@!%p3 bra $L_w1;
+$L_done:
+	ret;
+}

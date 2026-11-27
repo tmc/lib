@@ -1,0 +1,36 @@
+// OpenZero: phase 0 of bar does not complete in the reference schedule,
+// but the updates of threads 32 and 64 alone balance it: in another
+// schedule it completes before thread 0's complete_tx.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry openzero()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	bar.sync 0;
+	setp.eq.u32 %p2, %r1, 0;
+	@%p2 bra $L_t0;
+	setp.eq.u32 %p2, %r1, 32;
+	@%p2 bra $L_t32;
+	setp.ne.u32 %p2, %r1, 64;
+	@%p2 bra $L_done;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 50;
+	bra.uni $L_done;
+$L_t32:
+	mbarrier.expect_tx.shared::cta.b64 [bar], 50;
+	bra.uni $L_done;
+$L_t0:
+	mbarrier.complete_tx.shared::cta.b64 [bar], 50;
+$L_done:
+	ret;
+}

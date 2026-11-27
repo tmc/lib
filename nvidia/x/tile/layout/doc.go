@@ -18,7 +18,9 @@
 // hardware evidence, [NewPlan] and [HazardMatrix] plan non-overlapping per-CTA
 // shared-memory regions, [Header] embeds cooperative block collectives, and
 // [ValidatePTX] and [NewBarrierTracker] verify mbarrier transaction and
-// phase-parity protocols.
+// phase-parity protocols in straight-line code. [CheckSync] specializes a
+// kernel with branches and loops for a fixed launch and checks that its
+// mbarriers are well-synchronized.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.

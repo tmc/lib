@@ -61,9 +61,9 @@ func (t *BarrierTracker) ValidateKernel(k *ptx.Kernel) ([]ValidationError, error
 	t.Reset()
 	var violations []ValidationError
 
-	// The parsed instruction list does not retain labels. It cannot prove a
+	// This analysis reads the instructions in order and cannot follow a
 	// branch target or backedge, including the loops produced by EmitWaitLoop.
-	// Report those protocols as unsupported rather than trusting label spelling.
+	// Report those protocols as unsupported; CheckSync follows control flow.
 	hasBarrierOps := false
 	for _, inst := range k.Instructions {
 		if protocolOpcode(inst.Opcode) {

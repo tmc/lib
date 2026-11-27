@@ -1,0 +1,38 @@
+// EarlyWait: thread 64 waits for phase 1 of bar while nothing orders its
+// wait after phase 0, so in another schedule it observes phase -1 and
+// returns at once. It first arrives on spare, so that the reference
+// schedule issues its wait after phase 0 completes.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry earlywait()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+	.shared .align 8 .b64 spare;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+	mbarrier.init.shared::cta.b64 [spare], 2;
+$L_init_done:
+	bar.sync 0;
+	setp.eq.u32 %p2, %r1, 64;
+	@%p2 bra $L_waiter;
+	setp.ne.u32 %p2, %r1, 32;
+	@%p2 bra $L_done;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+	bra.uni $L_done;
+$L_waiter:
+	mbarrier.arrive.shared::cta.b64 _, [spare];
+$L_w1:
+	mbarrier.try_wait.parity.shared::cta.b64 %p3, [bar], 1;
+	@!%p3 bra $L_w1;
+$L_done:
+	ret;
+}

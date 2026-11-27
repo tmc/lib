@@ -1,0 +1,29 @@
+// EarlyInval: thread 0 invalidates bar while thread 32 may still arrive.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry earlyinval()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	bar.sync 0;
+	setp.eq.u32 %p2, %r1, 0;
+	@%p2 bra $L_inval;
+	setp.ne.u32 %p2, %r1, 32;
+	@%p2 bra $L_done;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+	bra.uni $L_done;
+$L_inval:
+	mbarrier.inval.shared::cta.b64 [bar];
+$L_done:
+	ret;
+}

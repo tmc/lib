@@ -1,0 +1,67 @@
+// A two-stage ring: thread 0 copies stage i%2 with cp.async.bulk, and warp 1
+// waits for it and releases it with one arrival per thread.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry ring(
+	.param .u32 ring_n,
+	.param .u64 ring_src
+)
+.reqntid 64, 1, 1
+{
+	.reg .pred %p<6>;
+	.reg .b32 %r<20>;
+	.reg .b64 %rd<4>;
+	.shared .align 8 .b64 full[2];
+	.shared .align 8 .b64 empty[2];
+	.shared .align 128 .b8 buf[8192];
+
+	ld.param.u32 %r1, [ring_n];
+	ld.param.u64 %rd1, [ring_src];
+	mov.u32 %r2, %tid.x;
+	setp.ne.u32 %p1, %r2, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [full], 1;
+	mbarrier.init.shared::cta.b64 [full+8], 1;
+	mbarrier.init.shared::cta.b64 [empty], 32;
+	mbarrier.init.shared::cta.b64 [empty+8], 32;
+$L_init_done:
+	bar.sync 0;
+	shr.u32 %r3, %r2, 5;
+	mov.u32 %r4, 0;
+$L_loop:
+	setp.ge.u32 %p2, %r4, %r1;
+	@%p2 bra $L_done;
+	and.b32 %r5, %r4, 1;
+	shr.u32 %r6, %r4, 1;
+	and.b32 %r6, %r6, 1;
+	mov.u32 %r7, full;
+	mad.lo.u32 %r7, %r5, 8, %r7;
+	mov.u32 %r8, empty;
+	mad.lo.u32 %r8, %r5, 8, %r8;
+	mov.u32 %r9, buf;
+	mad.lo.u32 %r9, %r5, 4096, %r9;
+	setp.ne.u32 %p3, %r2, 0;
+	@%p3 bra $L_consumer;
+	xor.b32 %r10, %r6, 1;
+$L_wait_empty:
+	mbarrier.try_wait.parity.shared::cta.b64 %p4, [%r8], %r10;
+	@!%p4 bra $L_wait_empty;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [%r7], 4096;
+	cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r9], [%rd1], 4096, [%r7];
+	bra.uni $L_next;
+$L_consumer:
+	setp.ne.u32 %p3, %r3, 1;
+	@%p3 bra $L_next;
+$L_wait_full:
+	mbarrier.try_wait.parity.shared::cta.b64 %p5, [%r7], %r6;
+	@!%p5 bra $L_wait_full;
+	ld.shared.b32 %r11, [%r9];
+	mbarrier.arrive.shared::cta.b64 _, [%r8];
+$L_next:
+	add.u32 %r4, %r4, 1;
+	bra.uni $L_loop;
+$L_done:
+	ret;
+}

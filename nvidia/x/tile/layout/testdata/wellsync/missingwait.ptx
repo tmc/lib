@@ -1,0 +1,96 @@
+// MissingWait (SentryWard Section 6.1): the running example without the
+// epilogue's wait on mma_done. It is well-synchronized; the race it causes
+// between the MMA and the epilogue's tcgen05.ld is outside this check.
+//
+// The running example of SentryWard (arXiv 2611.33817, Figure 1): one CTA
+// of 128 threads computes a 128x128 tile of A*B over K/64 iterations.
+// Thread 0 produces tiles with TMA, thread 32 consumes them with tcgen05.mma,
+// and every thread reads its row of the accumulator in the epilogue.
+// Barriers: full (both tiles landed), empty (the MMA has read them) and
+// mma_done (the last MMA finished).
+.version 8.8
+.target sm_100a
+.address_size 64
+
+.visible .entry gemm(
+	.param .u32 gemm_K,
+	.param .align 64 .b8 gemm_tmA[128],
+	.param .align 64 .b8 gemm_tmB[128],
+	.param .u64 gemm_C
+)
+.reqntid 128, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<24>;
+	.reg .b64 %rd<8>;
+	.shared .align 8 .b64 full;
+	.shared .align 8 .b64 empty;
+	.shared .align 8 .b64 mma_done;
+	.shared .align 128 .b8 sA[16384];
+	.shared .align 128 .b8 sB[16384];
+	.shared .align 4 .b32 tmem_slot;
+
+	ld.param.u32 %r1, [gemm_K];
+	shr.u32 %r2, %r1, 6;
+	sub.u32 %r5, %r2, 1;
+	mov.u32 %r3, %tid.x;
+	setp.ne.u32 %p1, %r3, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [full], 1;
+	mbarrier.init.shared::cta.b64 [empty], 1;
+	mbarrier.init.shared::cta.b64 [mma_done], 1;
+	fence.mbarrier_init.release.cluster;
+$L_init_done:
+	bar.sync 0;
+	ld.shared.b32 %r20, [tmem_slot];
+	mov.b64 %rd1, gemm_tmA;
+	mov.b64 %rd2, gemm_tmB;
+	mov.b64 %rd3, 0;
+	mov.b64 %rd4, 0;
+	mov.b32 %r10, 0;
+	mov.u32 %r4, 0;
+$L_loop:
+	setp.ge.u32 %p2, %r4, %r2;
+	@%p2 bra $L_epilogue;
+	setp.ne.u32 %p3, %r3, 0;
+	@%p3 bra $L_consumer;
+	add.u32 %r6, %r4, 1;
+	and.b32 %r6, %r6, 1;
+$L_wait_empty:
+	mbarrier.try_wait.parity.shared::cta.b64 %p4, [empty], %r6;
+	@!%p4 bra $L_wait_empty;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [full], 32768;
+	shl.b32 %r7, %r4, 6;
+	mov.u32 %r8, 0;
+	cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [sA], [%rd1, {%r7, %r8}], [full];
+	cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [sB], [%rd2, {%r8, %r7}], [full];
+	bra.uni $L_next;
+$L_consumer:
+	setp.ne.u32 %p3, %r3, 32;
+	@%p3 bra $L_next;
+	and.b32 %r9, %r4, 1;
+$L_wait_full:
+	mbarrier.try_wait.parity.shared::cta.b64 %p5, [full], %r9;
+	@!%p5 bra $L_wait_full;
+	setp.ne.u32 %p6, %r4, 0;
+	tcgen05.mma.cta_group::1.kind::f16 [%r20], %rd3, %rd4, %r10, %p6;
+	setp.eq.u32 %p7, %r4, %r5;
+	@%p7 bra $L_last;
+	tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [empty];
+	bra.uni $L_next;
+$L_last:
+	tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [mma_done];
+$L_next:
+	add.u32 %r4, %r4, 1;
+	bra.uni $L_loop;
+$L_epilogue:
+	shl.b32 %r11, %r3, 16;
+	add.u32 %r12, %r20, %r11;
+	tcgen05.ld.sync.aligned.32x32b.x1.b32 {%r13}, [%r12];
+	tcgen05.wait::ld.sync.aligned;
+	ld.param.u64 %rd5, [gemm_C];
+	mul.wide.u32 %rd6, %r3, 4;
+	add.s64 %rd7, %rd5, %rd6;
+	st.global.b32 [%rd7], %r13;
+	ret;
+}

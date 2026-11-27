@@ -1,0 +1,24 @@
+// NoSync: thread 32 arrives on bar without the bar.sync that would order
+// it after thread 0 initializes bar.
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry nosync()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	setp.ne.u32 %p2, %r1, 32;
+	@%p2 bra $L_done;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+$L_done:
+	ret;
+}
