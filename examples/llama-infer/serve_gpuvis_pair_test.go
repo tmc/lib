@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +18,6 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
-	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
@@ -29,10 +29,11 @@ func TestPairTPGPUVis(t *testing.T) {
 	counters := writePairTPGPUVisFixture(t, true, "counter-run", device, 2, cubin)
 	run := func(pc, counters pairTPGPUVisFixture) (pairedTPGPUVisReport, error) {
 		var out bytes.Buffer
-		err := runPairTPGPUVis([]string{
-			"-pc-timeline", pc.timeline, "-pc-journal-dir", pc.dir,
-			"-counter-timeline", counters.timeline, "-counter-journal-dir", counters.dir, "-counter-metrics-dir", counters.dir,
-		}, &out)
+		err := pairTPGPUVis([]string{
+			"-pc-timeline", pc.timeline, "-pc-timeline-sha256", pc.sha256, "-pc-journal-dir", pc.dir,
+			"-counter-timeline", counters.timeline, "-counter-timeline-sha256", counters.sha256,
+			"-counter-journal-dir", counters.dir, "-counter-metrics-dir", counters.dir,
+		}, &out, pairTestCubinIdentity)
 		var report pairedTPGPUVisReport
 		if err == nil {
 			err = json.Unmarshal(out.Bytes(), &report)
@@ -46,10 +47,19 @@ func TestPairTPGPUVis(t *testing.T) {
 	if got.PC.Launch.CaptureID != "pc-run" || got.Counters.Launch.CaptureID != "counter-run" ||
 		got.PC.Launch.Session == got.Counters.Launch.Session || got.PC.Launch.Process != got.Counters.Launch.Process ||
 		got.PC.Launch.Correlation != got.Counters.Launch.Correlation || got.CubinSHA256 != fmt.Sprintf("%x", sha256.Sum256(cubin)) ||
-		got.PC.Launch.LaunchStartNS == got.Counters.Launch.LaunchStartNS || got.Device != device || got.Entry != tpPublisherEntry {
+		got.PC.Launch.LaunchStartNS == got.Counters.Launch.LaunchStartNS || got.Device != device || got.Entry != tpPublisherEntry ||
+		got.PC.TimelineSHA256 != pc.sha256 || got.Counters.TimelineSHA256 != counters.sha256 {
 		t.Fatalf("paired run or artifact identities changed: %+v", got)
 	}
+	unpinned := pc
+	unpinned.sha256 = ""
+	if _, err := run(unpinned, counters); err == nil || !strings.Contains(err.Error(), "independent SHA-256 pins") {
+		t.Fatalf("missing timeline pin error = %v", err)
+	}
 	for _, retained := range []pairedTPGPUVisRun{got.PC, got.Counters} {
+		if fmt.Sprintf("%x", sha256.Sum256(retained.Timeline)) == retained.TimelineSHA256 {
+			t.Fatal("embedded compact JSON mistaken for the exact retained bytes")
+		}
 		var timeline struct {
 			TraceEvents []json.RawMessage `json:"traceEvents"`
 		}
@@ -79,9 +89,19 @@ func TestPairTPGPUVis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	edited := bytes.Replace(saved, []byte(`"confidence":0`), []byte(`"confidence":0.9`), 1)
+	if bytes.Equal(saved, edited) {
+		t.Fatal("limiter edit did not affect the fixture")
+	}
+	replacePairTPGPUVisFile(t, counters.timeline, edited)
+	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "differs from its SHA-256 pin") {
+		t.Fatalf("edited limiter error = %v", err)
+	}
 	missing := bytes.Replace(saved, []byte(`"launch_evidence":{`), []byte(`"stripped":{`), 1)
 	replacePairTPGPUVisFile(t, counters.timeline, missing)
-	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "lacks producer") {
+	stripped := counters
+	stripped.sha256 = fmt.Sprintf("%x", sha256.Sum256(missing))
+	if _, err := run(pc, stripped); err == nil || !strings.Contains(err.Error(), "lacks producer") {
 		t.Fatalf("missing provenance error = %v", err)
 	}
 	replacePairTPGPUVisFile(t, counters.timeline, saved)
@@ -101,9 +121,40 @@ func TestPairTPGPUVis(t *testing.T) {
 	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "module image mismatch") {
 		t.Fatalf("substituted retained CUBIN error = %v", err)
 	}
+	pcSaved, err := os.ReadFile(pc.timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPC := bytes.Replace(pcSaved, []byte(`"samples":3`), []byte(`"samples":4`), 1)
+	if bytes.Equal(pcSaved, badPC) {
+		t.Fatal("PC edit did not affect the fixture")
+	}
+	replacePairTPGPUVisFile(t, pc.timeline, badPC)
+	if _, err := readPairedTPGPUVisRun(pc.timeline, pc.sha256, pc.dir, "", pairTestCubinIdentity); err == nil || !strings.Contains(err.Error(), "differs from its SHA-256 pin") {
+		t.Fatalf("edited PC timeline error = %v", err)
+	}
+	if _, err := readPairedTPGPUVisRun(pc.timeline, fmt.Sprintf("%x", sha256.Sum256(badPC)), pc.dir, "", pairTestCubinIdentity); err == nil || !strings.Contains(err.Error(), "stall map differs") {
+		t.Fatalf("re-pinned edited PC weights error = %v", err)
+	}
+	replacePairTPGPUVisFile(t, pc.timeline, pcSaved)
+	wrongCRC := func(data []byte, limit int) (cuptix.CubinIdentity, error) {
+		id, err := pairTestCubinIdentity(data, limit)
+		id.CRC++
+		return id, err
+	}
+	if _, err := readPairedTPGPUVisRun(pc.timeline, pc.sha256, pc.dir, "", wrongCRC); err == nil || !strings.Contains(err.Error(), "PC row belongs to another launch or CUBIN") {
+		t.Fatalf("reopened CUDA ELF CRC mismatch error = %v", err)
+	}
 }
 
-type pairTPGPUVisFixture struct{ timeline, dir string }
+type pairTPGPUVisFixture struct{ timeline, dir, sha256 string }
+
+func pairTestCubinIdentity(data []byte, _ int) (cuptix.CubinIdentity, error) {
+	if len(data) == 0 {
+		return cuptix.CubinIdentity{}, errors.New("missing fixture CUBIN")
+	}
+	return cuptix.CubinIdentity{CRC: 321, CUPTIVersion: 130202, SHA256: sha256.Sum256(data)}, nil
+}
 
 func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device string, session byte, cubin []byte) pairTPGPUVisFixture {
 	t.Helper()
@@ -178,10 +229,12 @@ func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device strin
 		proof.ReceiptSHA256 = fmt.Sprintf("%x", sha256.Sum256(native))
 		args["limiter"] = &limiter.Verdict{Kernel: tpPublisherEntry}
 	} else {
+		_, fixture := serveTPGPUVisProfileFixture(t, rank)
+		in.SASS = bytes.ReplaceAll(fixture.Code.Files[fixture.Code.Modules[0].Code.SASS], []byte("fill"), []byte(tpPublisherEntry))
 		in.Inventory = cuptix.ReasonInventory{CUPTIVersion: 130202, Reasons: []cuptix.StallReason{{Index: 1, Name: "selected"}}}
 		in.Batch = cuptix.Batch{
 			Valid: true, CUPTIVersion: 130202, CollectionMode: cupti.PcSamplingCollectionModeKernelSerialized, RangeID: 1, TotalSamples: 3,
-			PCs: []cuptix.PC{{CRC: 321, FunctionIndex: 5, CorrelationID: 10, Name: tpPublisherEntry,
+			PCs: []cuptix.PC{{CRC: 321, Offset: fixture.StallMap.PCs[0].Offset, FunctionIndex: 5, CorrelationID: 10, Name: tpPublisherEntry,
 				Reasons: []cuptix.StallSamples{{Index: 1, Samples: 3}}}},
 		}
 		raw, err := in.Batch.AppendBinary(nil)
@@ -196,11 +249,16 @@ func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device strin
 			t.Fatal(err)
 		}
 		replacePairTPGPUVisFile(t, filepath.Join(dir, "acquisition.json"), tpProfileJSON(t, in))
-		args["stallmap"] = &stallmap.Map{Schema: stallmap.Schema, Kernel: tpPublisherEntry, CubinSHA256: moduleSHA, TotalSamples: 3}
+		source.identify = pairTestCubinIdentity
+		profile, err := source.buildProfile(in, launch.Identity, cubin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args["stallmap"] = profile.StallMap
 	}
 	args["launch_evidence"] = proof
 	timeline := filepath.Join(dir, "timeline.json")
-	replacePairTPGPUVisFile(t, timeline, tpProfileJSON(t, iket.GPUVisTimeline{
+	rawTimeline := tpProfileJSON(t, iket.GPUVisTimeline{
 		Format:    iket.GPUVisTimelineFormat,
 		OtherData: map[string]string{"capture_id": capture, "device": device, "capture_start_ns": "100", "capture_end_ns": "200"},
 		TraceEvents: []iket.GPUVisEvent{
@@ -208,8 +266,10 @@ func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device strin
 			{Name: "TP step", Cat: "gpu", Ph: "X", Ts: float64(launchStart - 5)},
 			{Name: "kernel_profile", Cat: "profiler,capture_evidence", Ph: "M", Args: args},
 		},
-	}))
-	return pairTPGPUVisFixture{timeline: timeline, dir: dir}
+	})
+	rawTimeline = append(rawTimeline, '\n')
+	replacePairTPGPUVisFile(t, timeline, rawTimeline)
+	return pairTPGPUVisFixture{timeline: timeline, dir: dir, sha256: fmt.Sprintf("%x", sha256.Sum256(rawTimeline))}
 }
 
 func replacePairTPGPUVisFile(t *testing.T, path string, data []byte) {

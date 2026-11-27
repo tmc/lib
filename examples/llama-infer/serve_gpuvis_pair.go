@@ -10,19 +10,23 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/stallmap"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 type pairedTPGPUVisRun struct {
 	Launch         serveTPGPUVisLaunch `json:"launch"`
 	TimelineSHA256 string              `json:"timeline_sha256"`
-	Timeline       json.RawMessage     `json:"timeline"`
+	// Timeline is JSON-equivalent to the source and may be compacted. The
+	// digest pins the exact original bytes read from the retained file.
+	Timeline json.RawMessage `json:"timeline"`
 }
 
 type pairedTPGPUVisReport struct {
@@ -35,10 +39,22 @@ type pairedTPGPUVisReport struct {
 }
 
 func runPairTPGPUVis(args []string, out io.Writer) error {
+	return pairTPGPUVis(args, out, cuptix.IdentifyCubin)
+}
+
+func pairTPGPUVis(args []string, out io.Writer, identify func([]byte, int) (cuptix.CubinIdentity, error)) error {
 	fs := flag.NewFlagSet("pair-tp-gpuvis", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Pair retained GPUVis runs; pin the exact original timeline bytes when saving each run.")
+		fmt.Fprintln(fs.Output(), "The report embeds JSON-equivalent timelines which may be compacted.")
+		fmt.Fprintln(fs.Output(), "PC verification requires the collecting CUPTI version for the CUBIN CRC query.")
+		fs.PrintDefaults()
+	}
 	pcTimeline := fs.String("pc-timeline", "", "original rank-0 PC GPUVis timeline JSON")
+	pcSHA := fs.String("pc-timeline-sha256", "", "SHA-256 of original PC timeline recorded when retained")
 	pcJournal := fs.String("pc-journal-dir", "", "producer directory containing the PC journal, modules and acquisition")
 	counterTimeline := fs.String("counter-timeline", "", "original rank-0 counter GPUVis timeline JSON")
+	counterSHA := fs.String("counter-timeline-sha256", "", "SHA-256 of original counter timeline recorded when retained")
 	counterJournal := fs.String("counter-journal-dir", "", "producer directory containing the counter journal and modules")
 	counterMetrics := fs.String("counter-metrics-dir", "", "producer directory containing the native counter report and image")
 	if err := fs.Parse(args); err != nil {
@@ -50,11 +66,14 @@ func runPairTPGPUVis(args []string, out io.Writer) error {
 	if fs.NArg() != 0 || *pcTimeline == "" || *pcJournal == "" || *counterTimeline == "" || *counterJournal == "" || *counterMetrics == "" {
 		return errors.New("pair-tp-gpuvis requires both timelines, both producer journal directories and the counter metrics directory")
 	}
-	pc, err := readPairedTPGPUVisRun(*pcTimeline, *pcJournal, "")
+	if !tpPublisherHex(*pcSHA, 32) || !tpPublisherHex(*counterSHA, 32) {
+		return errors.New("pair-tp-gpuvis requires independent SHA-256 pins for both retained timelines")
+	}
+	pc, err := readPairedTPGPUVisRun(*pcTimeline, *pcSHA, *pcJournal, "", identify)
 	if err != nil {
 		return fmt.Errorf("PC run: %w", err)
 	}
-	counter, err := readPairedTPGPUVisRun(*counterTimeline, *counterJournal, *counterMetrics)
+	counter, err := readPairedTPGPUVisRun(*counterTimeline, *counterSHA, *counterJournal, *counterMetrics, identify)
 	if err != nil {
 		return fmt.Errorf("counter run: %w", err)
 	}
@@ -71,10 +90,13 @@ func runPairTPGPUVis(args []string, out io.Writer) error {
 	})
 }
 
-func readPairedTPGPUVisRun(timeline, dir, metricsDir string) (pairedTPGPUVisRun, error) {
+func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify func([]byte, int) (cuptix.CubinIdentity, error)) (pairedTPGPUVisRun, error) {
 	raw, err := readTPProfileFile(timeline)
 	if err != nil {
 		return pairedTPGPUVisRun{}, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
+		return pairedTPGPUVisRun{}, errors.New("original GPUVis timeline differs from its SHA-256 pin")
 	}
 	var t struct {
 		Format      string            `json:"format"`
@@ -172,22 +194,24 @@ func readPairedTPGPUVisRun(timeline, dir, metricsDir string) (pairedTPGPUVisRun,
 	if launch.Identity != id {
 		return pairedTPGPUVisRun{}, errors.New("GPUVis launch differs from its finalized producer journal")
 	}
-	if _, err := source.readModule(module); err != nil {
+	cubin, err := source.readModule(module)
+	if err != nil {
 		return pairedTPGPUVisRun{}, err
 	}
 	if metricsDir == "" {
-		err = verifyPairedTPGPUVisPC(dir, in, r, event.StallMap.TotalSamples)
+		source.identify = identify
+		err = source.verifyPairedTPGPUVisPC(in, r, cubin, event.StallMap)
 	} else {
 		err = verifyPairedTPGPUVisCounter(metricsDir, r)
 	}
 	if err != nil {
 		return pairedTPGPUVisRun{}, err
 	}
-	return pairedTPGPUVisRun{Launch: id, TimelineSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), Timeline: bytes.TrimSpace(raw)}, nil
+	return pairedTPGPUVisRun{Launch: id, TimelineSHA256: digest, Timeline: bytes.TrimSpace(raw)}, nil
 }
 
-func verifyPairedTPGPUVisPC(dir string, key serveTPGPUVisAcquisition, r serveTPGPUVisLaunchReceipt, samples uint64) error {
-	raw, err := readTPProfileFile(filepath.Join(dir, "acquisition.json"))
+func (s *serveTPGPUVisSource) verifyPairedTPGPUVisPC(key serveTPGPUVisAcquisition, r serveTPGPUVisLaunchReceipt, cubin []byte, published *stallmap.Map) error {
+	raw, err := readTPProfileFile(filepath.Join(s.dir, "acquisition.json"))
 	if err != nil {
 		return err
 	}
@@ -202,17 +226,15 @@ func verifyPairedTPGPUVisPC(dir string, key serveTPGPUVisAcquisition, r serveTPG
 	if digest != r.ReceiptSHA256 || in.Identity != key.Identity || in.CaptureID != key.CaptureID ||
 		in.Device != key.Device || in.Rank != key.Rank || in.Ordinal != key.Ordinal ||
 		in.StartNS != key.StartNS || in.EndNS != key.EndNS || in.Correlation != key.Correlation ||
-		in.ModuleSequence != key.ModuleSequence || in.Phase.Named != samples {
+		in.ModuleSequence != key.ModuleSequence {
 		return errors.New("PC acquisition does not match the GPUVis receipt")
 	}
-	pcs, err := tpGPUVisPCSamples(in)
+	profile, err := s.buildProfile(in, r.Launch, cubin)
 	if err != nil {
 		return err
 	}
-	for _, pc := range pcs {
-		if pc.CRC == 0 || pc.CRC != pcs[0].CRC || pc.FunctionIndex != pcs[0].FunctionIndex || pc.CorrelationID != key.Correlation || pc.Name != r.Launch.Entry {
-			return errors.New("PC acquisition includes data from another launch or entry")
-		}
+	if !reflect.DeepEqual(profile.StallMap, published) {
+		return errors.New("GPUVis stall map differs from the sealed PC capture and reopened CUBIN")
 	}
 	return nil
 }
