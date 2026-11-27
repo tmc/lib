@@ -200,9 +200,7 @@ func (e *Engine) launchMTPPairMLP(p mtpPairProjections, lw *GPULayerWeights) err
 		return err
 	}
 	n := 2 * e.cfg.IntermediateSize
-	if err := e.k.swigluMul.Grid(uint32(ceilDiv(n, 256)), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-		e.dMLPGate.Ptr(), e.dMLPUp.Ptr(), e.dMLPGate.Ptr(), int32(n),
-	); err != nil {
+	if err := e.launchSwiGLU(e.dMLPGate, e.dMLPUp, n); err != nil {
 		return err
 	}
 	if err := p.project(e.stream, &lw.DownProj, e.dMLPGate, e.dMixOut); err != nil {
