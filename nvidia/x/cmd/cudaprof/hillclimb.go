@@ -207,16 +207,16 @@ func evaluateHillclimb(o hillclimbOptions, launch receipt.LaunchContract, check 
 	if err != nil {
 		return reject("invalid_kernel_receipt", err.Error())
 	}
-	canonical, err := r.MarshalIndent()
-	if err != nil {
-		return reject("invalid_kernel_receipt", err.Error())
-	}
-	result.ReceiptSHA256 = receipt.DigestBytes(canonical)
 	if r.Baseline.SHA256 != base || r.Candidate.SHA256 != candidate ||
 		r.Baseline.Kernel != o.kernel || r.Candidate.Kernel != o.kernel ||
 		!reflect.DeepEqual(r.Baseline.Launch, launch) || !reflect.DeepEqual(r.Candidate.Launch, launch) {
 		return reject("receipt_identity_mismatch", "receipt does not bind both checked artifacts and their launch contract")
 	}
+	canonical, err := r.MarshalIndent()
+	if err != nil {
+		return reject("invalid_kernel_receipt", err.Error())
+	}
+	result.ReceiptSHA256 = receipt.DigestBytes(canonical)
 	if r.Verdict != receipt.Pass || r.Correctness == nil || r.Correctness.Mismatches != 0 || r.Timing == nil ||
 		r.Timing.MedianSpeedup <= 1 || r.Timing.CI95[0] <= 1 || r.Timing.CandidateMedianUs >= r.Timing.BaselineMedianUs ||
 		r.Timing.OrderRandomization != receipt.OrderInterleavedPCG64 {

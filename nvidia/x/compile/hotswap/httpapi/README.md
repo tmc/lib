@@ -218,7 +218,9 @@ and independently trusted pin.
 
 The last row containing a receipt's digest controls that receipt. A later
 refusal with the digest revokes approval. A Stage 1 refusal has no receipt
-digest, so it cannot identify an earlier approval. The authorizer only
+digest. An evaluation whose receipt describes a different kernel, artifact
+pair or launch contract also carries no receipt digest. Those rows cannot
+identify or revoke an earlier approval. The authorizer only
 recognizes receipt identities. The admission gate separately checks the
 receipt against the selected baseline, candidate bytes and application
 launch contract.

@@ -57,6 +57,7 @@ func TestHillclimbPromotionAuthorizesHTTPAdmission(t *testing.T) {
 		base: writeImage("baseline", baseline), candidate: writeImage("candidate", candidate),
 	}
 	badImage := writeImage("malformed", []byte("not an ELF image"))
+	otherImage := writeImage("different-candidate", append(bytes.Clone(candidate), 1))
 	launch := kernelcheck.DefaultLaunchParams().LaunchContract()
 	evidence := hillclimbFixture(t, launch)
 	r, err := receipt.Parse(evidence.Receipt)
@@ -99,11 +100,13 @@ func TestHillclimbPromotionAuthorizesHTTPAdmission(t *testing.T) {
 		name, image, reason string
 		stage               int
 		equalWall           bool
+		admits              bool
 	}{
-		{"static refusal", badImage, "candidate_static_rejected", 1, false},
-		{"equal wall", o.candidate, "wall_time_not_improved", 2, true},
-		{"promotion", o.candidate, "", 2, false},
-		{"revoked after restart", o.candidate, "wall_time_not_improved", 2, true},
+		{name: "static refusal", image: badImage, reason: "candidate_static_rejected", stage: 1},
+		{name: "equal wall", image: o.candidate, reason: "wall_time_not_improved", stage: 2, equalWall: true},
+		{name: "promotion", image: o.candidate, stage: 2, admits: true},
+		{name: "wrong artifact does not revoke", image: otherImage, reason: "receipt_identity_mismatch", stage: 2, admits: true},
+		{name: "revoked after restart", image: o.candidate, reason: "wall_time_not_improved", stage: 2, equalWall: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := o
@@ -119,8 +122,12 @@ func TestHillclimbPromotionAuthorizesHTTPAdmission(t *testing.T) {
 			if decision.Stage != tc.stage || decision.DeadEnd != tc.reason || decision.Promoted != (tc.reason == "") {
 				t.Fatalf("decision = %+v, want stage %d and reason %q", decision, tc.stage, tc.reason)
 			}
-			if tc.stage == 2 && decision.ReceiptSHA256 != receiptID {
-				t.Fatalf("decision receipt = %q, want %q", decision.ReceiptSHA256, receiptID)
+			wantReceipt := receiptID
+			if tc.stage == 1 || tc.reason == "receipt_identity_mismatch" {
+				wantReceipt = ""
+			}
+			if decision.ReceiptSHA256 != wantReceipt {
+				t.Fatalf("decision receipt = %q, want %q", decision.ReceiptSHA256, wantReceipt)
 			}
 			if err := appendHillclimb(opts, decision); err != nil {
 				t.Fatal(err)
@@ -153,6 +160,8 @@ func TestHillclimbPromotionAuthorizesHTTPAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The fake loader uses symbolic code, not executable CUBINs.
+			hotswap.ConfigureCubinVet(s, hotswap.CubinVetConfig{Skip: true})
 			closeService := s.Close
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -212,7 +221,7 @@ func TestHillclimbPromotionAuthorizesHTTPAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !decision.Promoted {
+			if !tc.admits {
 				if w.Code != http.StatusUnprocessableEntity || response.Failure == nil ||
 					response.Failure.Code != "admission_rejected" || !strings.Contains(response.Failure.Message, "not promoted in the pinned snapshot") ||
 					active != prior || loader.compiles != 1 || len(loader.loaded) != 1 {
@@ -233,7 +242,7 @@ func TestHillclimbPromotionAuthorizesHTTPAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := bytes.Split(bytes.TrimSuffix(journal, []byte("\n")), []byte("\n"))
-	if len(rows) != 4 {
+	if len(rows) != 5 {
 		t.Fatalf("ledger has %d decisions", len(rows))
 	}
 	var promoted struct {
