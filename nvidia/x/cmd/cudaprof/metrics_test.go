@@ -1515,3 +1515,73 @@ func TestFabricCounterAvailability(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectMetricSetLaunchIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(report, first, second map[string]any, images map[int][]byte)
+		want   []uint32
+	}{
+		{name: "two completed sets, intervening failed sample", want: []uint32{11, 19}},
+		{name: "legacy set", change: func(_, first, _ map[string]any, _ map[int][]byte) {
+			delete(first, "launch")
+		}, want: []uint32{0, 19}},
+		{name: "multiple passes", change: func(_, first, _ map[string]any, _ map[int][]byte) {
+			first["passes"] = 2
+		}, want: []uint32{0, 19}},
+		{name: "invalid image", change: func(_, _, _ map[string]any, images map[int][]byte) {
+			images[0] = []byte("incomplete")
+		}, want: []uint32{0, 19}},
+		{name: "duplicate image", change: func(_, _, second map[string]any, _ map[int][]byte) {
+			second["image"] = 0
+		}, want: []uint32{0, 0}},
+		{name: "duplicate claim", change: func(_, first, second map[string]any, _ map[int][]byte) {
+			second["launch"] = first["launch"]
+		}, want: []uint32{0, 0}},
+		{name: "duplicate sample", change: func(report, _, _ map[string]any, _ map[int][]byte) {
+			report["sampled_correlation_ids"] = []uint64{11, 11, 19}
+		}, want: []uint32{0, 19}},
+		{name: "missing sample", change: func(report, _, _ map[string]any, _ map[int][]byte) {
+			report["sampled_correlation_ids"] = []uint64{15, 19}
+		}, want: []uint32{0, 19}},
+		{name: "truncated sample list", change: func(report, _, _ map[string]any, _ map[int][]byte) {
+			report["sampled_ids_truncated"] = true
+		}, want: []uint32{0, 0}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			m := &captureMetrics{dir: dir, plan: &stubPlan{names: []string{"a"}}, Names: []string{"a"}, Chip: "STUB", cupti: stubCUPTI}
+			first := map[string]any{"image": 0, "kernel": 0, "ranges": 1, "passes": 1,
+				"launch": map[string]uint32{"context_id": 2, "correlation_id": 11}}
+			second := map[string]any{"image": 1, "kernel": 0, "ranges": 1, "passes": 1,
+				"launch": map[string]uint32{"context_id": 2, "correlation_id": 19}}
+			report := map[string]any{
+				"launches": 4, "starts": 3, "passes": 1, "sampled_correlation_ids": []uint64{11, 15, 19},
+				"kernels": []map[string]any{{"index": 0, "name": "k0", "launches": 4, "state": "ok"}},
+				"sets":    []map[string]any{first, second},
+			}
+			images := map[int][]byte{0: stubImage(7), 1: stubImage(9)}
+			if test.change != nil {
+				test.change(report, first, second, images)
+			}
+			writeAgentMetrics(t, dir, 10, report, images)
+			m.collect(nil)
+			if len(m.Kernels) != 1 || len(m.Kernels[0].Sets) != len(test.want) {
+				t.Fatalf("collected %+v", m.Kernels)
+			}
+			for i, want := range test.want {
+				set := m.Kernels[0].Sets[i]
+				if want == 0 {
+					if set.Launch != nil {
+						t.Fatalf("set %d has ambiguous launch identity %+v", i, set.Launch)
+					}
+					continue
+				}
+				if set.PID != 10 || set.Launch == nil ||
+					*set.Launch != (metricLaunch{Generation: 7, ContextID: 2, CorrelationID: want}) {
+					t.Fatalf("set %d launch = %+v (PID %d)", i, set.Launch, set.PID)
+				}
+			}
+		})
+	}
+}

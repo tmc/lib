@@ -95,6 +95,8 @@ struct metrics_set {
 	uint32_t kernel;
 	uint32_t passes;
 	uint64_t ranges;
+	uint32_t context_uid;
+	uint32_t correlation_id;
 	uint64_t ns;
 	uint8_t *image;
 };
@@ -176,7 +178,8 @@ static uint64_t metrics_locked_at;   /* metrics_launches when it last advanced *
 /* The sample in progress. One at a time: the profiler is per context. */
 static int metrics_open;
 static uint64_t metrics_open_tid;
-static uint64_t metrics_open_corr;
+static uint32_t metrics_open_corr;
+static uint32_t metrics_open_context_uid;
 static uint32_t metrics_open_kernel;
 static uint64_t metrics_open_ns;
 static int metrics_open_dirty;
@@ -501,11 +504,11 @@ static struct metrics_kernel *metrics_kernel_for(const char *name) {
 
 /* metrics_stop ends the open sample. Called with metrics_mu held, on the
    thread that opened it, after the launch has returned. */
-static void metrics_stop(int launch_failed) {
+static void metrics_stop(int launch_failed, int matched_context_and_status) {
 	struct metrics_kernel *k = &metrics_table[metrics_open_kernel];
 	int was = resolving;
 	resolving = 1;
-	(void)fn_metrics_ctx_sync();
+	int synchronized = fn_metrics_ctx_sync() == 0;
 	CUpti_RangeProfiler_Stop_Params stop;
 	memset(&stop, 0, sizeof(stop));
 	stop.structSize = METRICS_SIZE(CUpti_RangeProfiler_Stop_Params, isAllPassSubmitted);
@@ -584,6 +587,13 @@ static void metrics_stop(int launch_failed) {
 	s->kernel = metrics_open_kernel;
 	s->passes = metrics_passes;
 	s->ranges = info.numTotalRanges;
+	/* A replayed set describes multiple executions. Preserve a launch
+	   identity only when this image came from one verified callback pair. */
+	if (metrics_passes == 1 && matched_context_and_status && synchronized &&
+	    metrics_open_context_uid != 0 && metrics_open_corr != 0) {
+		s->context_uid = metrics_open_context_uid;
+		s->correlation_id = metrics_open_corr;
+	}
 	s->ns = spent;
 	s->image = k->image;
 	k->image = NULL;
@@ -594,7 +604,7 @@ static void metrics_stop(int launch_failed) {
 /* metrics_start opens a sample around the launch whose entry callback this
    is. Called with metrics_mu held. It returns with the profiler started or
    with nothing changed but the kernel's state. */
-static void metrics_start(struct metrics_kernel *k, uint64_t corr) {
+static void metrics_start(struct metrics_kernel *k, uint32_t corr, uint32_t context_uid) {
 	int was = resolving;
 	resolving = 1;
 	uint64_t begin = now_ns();
@@ -613,7 +623,7 @@ static void metrics_start(struct metrics_kernel *k, uint64_t corr) {
 		if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerCounterDataImageInitialize", r); resolving = was; return; }
 		k->pass = 0;
 	}
-	(void)fn_metrics_ctx_sync();
+	int synchronized = fn_metrics_ctx_sync() == 0;
 	CUpti_RangeProfiler_SetConfig_Params config;
 	memset(&config, 0, sizeof(config));
 	config.structSize = METRICS_SIZE(CUpti_RangeProfiler_SetConfig_Params, targetNestingLevel);
@@ -659,6 +669,7 @@ static void metrics_start(struct metrics_kernel *k, uint64_t corr) {
 	metrics_open = 1;
 	metrics_open_tid = thread_id();
 	metrics_open_corr = corr;
+	metrics_open_context_uid = synchronized ? context_uid : 0;
 	metrics_open_kernel = (uint32_t)(k - metrics_table);
 	metrics_open_ns = begin;
 	metrics_open_dirty = 0;
@@ -962,7 +973,9 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 		if (metrics_open && metrics_open_tid == thread_id() && metrics_open_corr == data->correlationId) {
 			int failed = data->functionReturnValue != NULL && *(const int *)data->functionReturnValue != 0;
 			if (metrics_capture_abandoned()) metrics_drop();
-			else metrics_stop(failed);
+			else metrics_stop(failed, data->context == metrics_ctx &&
+			                  data->contextUid == metrics_open_context_uid &&
+			                  data->functionReturnValue != NULL);
 			metrics_release();
 		}
 		pthread_mutex_unlock(&metrics_mu);
@@ -1062,7 +1075,7 @@ static void metrics_launch(CUpti_CallbackId cbid, const CUpti_CallbackData *data
 		/* The pass count came with the chip's configuration. */
 		if (metrics_over_budget(k, now)) { metrics_budget_skips++; goto out; }
 	}
-	metrics_start(k, data->correlationId);
+	metrics_start(k, data->correlationId, data->context == metrics_ctx ? data->contextUid : 0);
 out:
 	/* A sample that started keeps the admission until it stops. */
 	if (admitted && !metrics_open) metrics_release();
@@ -1104,7 +1117,7 @@ static void metrics_finish(void) {
 	for (uint32_t i = 0; i < metrics_done_count; i++) {
 		snprintf(path, sizeof(path), "%s/metrics-%" PRIu64 "-%" PRIu64 "-%u.cdi", metrics_out, self_pid, generation, i);
 		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-		if (fd < 0) continue;
+		if (fd < 0) { metrics_done[i].ranges = 0; continue; }
 		struct metrics_image_header header;
 		memset(&header, 0, sizeof(header));
 		memcpy(header.magic, "CUDAPCDI", 8);
@@ -1124,8 +1137,8 @@ static void metrics_finish(void) {
 			if (n <= 0) { if (n < 0 && errno == EINTR) continue; break; }
 			put += (size_t)n;
 		}
-		(void)close(fd);
-		if (headed > 0 && put == metrics_image_size) written++;
+		int closed = close(fd) == 0;
+		if (headed > 0 && put == metrics_image_size && closed) written++;
 		else metrics_done[i].ranges = 0;
 	}
 	snprintf(path, sizeof(path), "%s/metrics-%" PRIu64 "-%" PRIu64 ".json", metrics_out, self_pid, generation);
@@ -1163,7 +1176,11 @@ static void metrics_finish(void) {
 	}
 	fprintf(f, "],\"sets\":[");
 	for (uint32_t i = 0; i < metrics_done_count; i++) {
-		fprintf(f, "%s{\"image\":%u,\"kernel\":%u,\"passes\":%u,\"ranges\":%" PRIu64 ",\"ns\":%" PRIu64 "}", i ? "," : "", i, metrics_done[i].kernel, metrics_done[i].passes, metrics_done[i].ranges, metrics_done[i].ns);
+		const struct metrics_set *s = &metrics_done[i];
+		fprintf(f, "%s{\"image\":%u,\"kernel\":%u,\"passes\":%u,\"ranges\":%" PRIu64 ",\"ns\":%" PRIu64, i ? "," : "", i, s->kernel, s->passes, s->ranges, s->ns);
+		if (s->ranges == 1 && s->correlation_id != 0)
+			fprintf(f, ",\"launch\":{\"context_id\":%u,\"correlation_id\":%u}", s->context_uid, s->correlation_id);
+		fputc('}', f);
 	}
 	fprintf(f, "],\"sampled_correlation_ids\":[");
 	for (uint32_t i = 0; i < metrics_flagged_count; i++) fprintf(f, "%s%" PRIu64, i ? "," : "", metrics_flagged[i]);

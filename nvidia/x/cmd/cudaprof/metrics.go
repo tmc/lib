@@ -302,6 +302,16 @@ type kernelMetrics struct {
 }
 
 // metricSet is one complete set of counter values for one kernel.
+// metricLaunch retains the native callback identity for a single-pass
+// counter image. This is scoped to the set's PID and this generation.
+// The same correlation can include a profiler-internal activity. Match
+// the workload activity and its module independently.
+type metricLaunch struct {
+	Generation    uint64 `json:"generation"`
+	ContextID     uint32 `json:"context_id"`
+	CorrelationID uint32 `json:"correlation_id"`
+}
+
 type metricSet struct {
 	// FabricRatio is absent unless all three sector counters were evaluated.
 	FabricRatio *float64 `json:"l2_fabric_ratio,omitempty"`
@@ -309,6 +319,7 @@ type metricSet struct {
 	PID    uint64    `json:"pid"`
 	Values []float64 `json:"values,omitempty"`
 	Nanos  uint64    `json:"ns"`
+	Launch *metricLaunch `json:"launch,omitempty"`
 	// Error says why Values is absent: the image did not evaluate.
 	Error string `json:"error,omitempty"`
 }
@@ -509,6 +520,7 @@ func (m *captureMetrics) closePlans() {
 // agentMetrics is the agent's metrics-PID-GENERATION.json.
 type agentMetrics struct {
 	Version      int    `json:"version"`
+	Passes       uint32 `json:"passes"`
 	PID          uint64 `json:"pid"`
 	Generation   uint64 `json:"generation"`
 	Reason       string `json:"reason"`
@@ -543,6 +555,11 @@ type agentMetrics struct {
 		Kernel uint32 `json:"kernel"`
 		Ranges uint64 `json:"ranges"`
 		Nanos  uint64 `json:"ns"`
+		Passes uint32 `json:"passes"`
+		Launch *struct {
+			ContextID     uint32 `json:"context_id"`
+			CorrelationID uint32 `json:"correlation_id"`
+		} `json:"launch"`
 	} `json:"sets"`
 	Sampled   []uint64 `json:"sampled_correlation_ids"`
 	Truncated bool     `json:"sampled_ids_truncated"`
@@ -749,6 +766,20 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 				}
 			}
 		}
+		samples := make(map[uint64]int)
+		images := make(map[uint32]int)
+		claims := make(map[uint32]int)
+		for _, id := range a.Sampled {
+			samples[id]++
+		}
+		for _, s := range a.Sets {
+			images[s.Image]++
+			if s.Launch != nil {
+				claims[s.Launch.CorrelationID]++
+			}
+		}
+		nativeReport := a.Version == 1 && a.Passes == 1 && a.PID != 0 && a.Generation != 0 && a.Reason == "" && a.Poisoned == "" &&
+			!a.Truncated && filepath.Base(path) == fmt.Sprintf("metrics-%d-%d.json", a.PID, a.Generation)
 		for _, s := range a.Sets {
 			km := index[s.Kernel]
 			if km == nil {
@@ -760,6 +791,11 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			}
 			if v, ok := advise.L2FabricRatio(m.Names, set.Values); ok && set.Error == "" {
 				set.FabricRatio = &v
+			}
+			if launch := s.Launch; nativeReport && set.Error == "" && s.Passes == 1 && s.Ranges == 1 &&
+				images[s.Image] == 1 && launch != nil && launch.ContextID != 0 && launch.CorrelationID != 0 &&
+				samples[uint64(launch.CorrelationID)] == 1 && claims[launch.CorrelationID] == 1 {
+				set.Launch = &metricLaunch{Generation: a.Generation, ContextID: launch.ContextID, CorrelationID: launch.CorrelationID}
 			}
 			km.Sets = append(km.Sets, set)
 			p.Sets++
