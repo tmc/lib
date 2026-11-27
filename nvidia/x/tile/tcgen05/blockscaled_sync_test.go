@@ -19,6 +19,7 @@ var emitBlockScaled = flag.String("emit-block-scaled-umma", "", "write the CUDA 
 func TestBlockScaledUMMACheckSync(t *testing.T) {
 	const f8 = "w20_block_fp8_param_"
 	const f4 = "_Z24umma_nvfp4_exact_prefilli14CUtensorMap_stS_S_S_PKfPf_param_"
+	const f4e8 = "_Z23umma_nvfp4_e8m0_prefilli14CUtensorMap_stS_S_S_PKfPf_param_"
 	for _, tc := range []struct {
 		name   string
 		cuda   func() (string, error)
@@ -27,6 +28,7 @@ func TestBlockScaledUMMACheckSync(t *testing.T) {
 	}{
 		{"blockfp8", (BlockFP8GEMM{Name: "w20_block_fp8", N: 192, K: 384}).CUDA, "d5b13c7a94ad1a62cebb17894e80eeda88536c71b11af0ffaecc1a0898063f40", layout.SyncLaunch{Block: [3]int{128, 1, 1}, Grid: [3]int{3, 2, 1}, Args: map[string]int64{f8 + "0": 129}}},
 		{"nvfp4", (BlockNVFP4GEMM{Name: "umma_nvfp4_exact_prefill", N: 128, K: 768}).CUDA, "1ddec2e3fb69387a6216471b85acf96cba5ae9070ff0a27a5e9388790142ca21", layout.SyncLaunch{Block: [3]int{128, 1, 1}, Grid: [3]int{1, 2, 1}, Args: map[string]int64{f4 + "0": 129}, TensorBytes: map[string]int64{f4 + "1": 16384, f4 + "2": 16384, f4 + "3": 2048, f4 + "4": 2048}}},
+		{"nvfp4e8", (BlockNVFP4GEMM{Name: "umma_nvfp4_e8m0_prefill", N: 128, K: 768, UE8M0: true}).CUDA, "f81ccb9d40605ce75abcd12138bb07dba67a07e42970de783de9f68203df8c71", layout.SyncLaunch{Block: [3]int{128, 1, 1}, Grid: [3]int{1, 2, 1}, Args: map[string]int64{f4e8 + "0": 129}, TensorBytes: map[string]int64{f4e8 + "1": 16384, f4e8 + "2": 16384, f4e8 + "3": 2048, f4e8 + "4": 2048}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cuda, err := tc.cuda()

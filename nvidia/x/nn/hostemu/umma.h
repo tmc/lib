@@ -284,7 +284,6 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
         if (b_major) eg_umma_fail(op, "MN-major B operand is not modeled");
         if (m != 128) eg_umma_fail(op, "M " + std::to_string(m) + " is not modeled (want 128)");
         if (a_format != 1 || b_format != 1) eg_umma_fail(op, "A/B formats must be E2M1 (1)");
-        if ((idesc >> 23) & 1u) eg_umma_fail(op, "UE8M0 scales are not modeled");
         if (((idesc >> 4) & 3u) || ((idesc >> 29) & 3u)) eg_umma_fail(op, "nonzero scale-factor ids are not modeled");
         if (idesc >> 31) eg_umma_fail(op, "K 96 is not modeled");
         if (n < 8 || n > 128 || n % 8 != 0) eg_umma_fail(op, "N " + std::to_string(n) + " is not modeled (want a multiple of 8 up to 128)");
@@ -398,10 +397,13 @@ inline void eg_emu_umma_mma(int kind, uint32_t d, uint64_t adesc, uint64_t bdesc
         // eg_umma_kind_mxf4nvf4: approximate host-float path until Lanes 2-4.
         // WARNING: NEVER reuse the 25-bit window rule for NVFP4 or MXF4 (which
         // use 39/35-bit windows and C-dominant merge).
+        const bool ue8m0 = (idesc >> 23) & 1u;
         auto scale = [&](uint32_t col, int row, int j) -> float {
             const uint32_t c = col + (uint32_t)(row / 32);
             if (c >= eg_umma_cols || t->state[c] != eg_umma_live || !t->copied[c]) eg_umma_fail(op, "scale column " + std::to_string(c) + " not written by tcgen05.cp");
-            return eg_umma_ue4m3((t->cell[row][c] >> (8 * j)) & 0xffu);
+            const unsigned code = (t->cell[row][c] >> (8 * j)) & 0xffu;
+            if (ue8m0) return code == 0xffu ? NAN : std::ldexp(1.0f, (int)code - 127);
+            return eg_umma_ue4m3(code);
         };
         for (int r = 0; r < m; ++r)
             for (int k = 0; k < 64; ++k) av[(size_t)r * 64 + k] *= scale(sfa & 0xffffu, r, k / 16);

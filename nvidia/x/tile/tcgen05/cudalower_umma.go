@@ -301,6 +301,10 @@ static inline cudaError_t eg_umma_tmap_2d(eg_tmap* map, const void* base, int el
 
 // CUDA returns the kernel source without [Prelude].
 func (g CUDALowerUMMAGEMMOpts) CUDA() (string, error) {
+	return g.cuda(false)
+}
+
+func (g CUDALowerUMMAGEMMOpts) cuda(ue8m0 bool) (string, error) {
 	fp4 := g.Weight == clWeightNVFP4
 	nq := g.nq()
 	var b strings.Builder
@@ -312,7 +316,11 @@ func (g CUDALowerUMMAGEMMOpts) CUDA() (string, error) {
 	fmt.Fprintf(&b, "\n// %s: tcgen05 %s GEMM, %v, N=%d K=%d, 128x%d accumulator, %d stages.\n", g.Name, form, g.Weight, g.N, g.K, nq, g.Stages)
 	fmt.Fprintf(&b, "__global__ void __launch_bounds__(128) %s(\n    %s) {\n", g.Name, strings.Join(g.Params, ",\n    "))
 	fmt.Fprintf(&b, "    constexpr int N = %d, S = %d, KT = %d, NQ = %d, TCOLS = %d;\n", g.N, g.Stages, g.K/g.kStep(), nq, g.tmemCols())
-	fmt.Fprintf(&b, "    constexpr uint32_t IDESC = %#xu;\n", g.idesc())
+	idesc := g.idesc()
+	if ue8m0 {
+		idesc |= 1 << 23
+	}
+	fmt.Fprintf(&b, "    constexpr uint32_t IDESC = %#xu;\n", idesc)
 	b.WriteString("    constexpr uint32_t A_BYTES = 128 * 128, B_BYTES = NQ * 128;\n")
 	if fp4 {
 		b.WriteString("    constexpr uint32_t SFA_BYTES = 128 * 16, SFB_BYTES = NQ * 16;\n")

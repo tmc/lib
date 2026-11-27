@@ -3,11 +3,14 @@ package tcgen05
 import "fmt"
 
 // BlockNVFP4GEMM emits an SM100a GEMM for row-major packed E2M1 operands,
-// unsigned E4M3 scales per 16 K elements, and row-major FP32 output. The
+// unsigned E4M3 or E8M0 scales per 16 K elements, and row-major FP32 output. The
 // E2M1 low nibble is the even K element.
 type BlockNVFP4GEMM struct {
 	Name string
 	N, K int
+
+	// UE8M0 selects unsigned exponent-only scales. The default is UE4M3.
+	UE8M0 bool
 }
 
 func (g BlockNVFP4GEMM) opts() CUDALowerUMMAGEMMOpts {
@@ -35,5 +38,5 @@ func (g BlockNVFP4GEMM) CUDA() (string, error) {
 	if !cIdent(g.Name) || g.N <= 0 || g.N%128 != 0 || g.K <= 0 || g.K%256 != 0 {
 		return "", fmt.Errorf("block NVFP4 gemm: invalid kernel name %q or shape N=%d K=%d", g.Name, g.N, g.K)
 	}
-	return g.opts().CUDA()
+	return g.opts().cuda(g.UE8M0)
 }

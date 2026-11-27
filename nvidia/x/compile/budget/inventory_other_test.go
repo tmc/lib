@@ -37,6 +37,7 @@ var otherSites = func() map[string]site {
 func blockScaledUMMAUnits() []unit {
 	f8 := tile_tcgen05.BlockFP8GEMM{Name: "w20_block_fp8", N: 192, K: 384}
 	f4 := tile_tcgen05.BlockNVFP4GEMM{Name: "umma_nvfp4_exact_prefill", N: 128, K: 768}
+	f4e8 := tile_tcgen05.BlockNVFP4GEMM{Name: "umma_nvfp4_e8m0_prefill", N: 128, K: 768, UE8M0: true}
 	source := func(cuda func() (string, error)) func() (string, error) {
 		return func() (string, error) {
 			s, err := cuda()
@@ -57,6 +58,12 @@ func blockScaledUMMAUnits() []unit {
 			name: "tcgen05/umma-block-nvfp4", archs: []string{sm100a}, flags: tcgen05Flags,
 			source: source(f4.CUDA),
 			kernels: []kernel{{entry: "_Z24umma_nvfp4_exact_prefilli14CUtensorMap_stS_S_S_PKfPf", block: 128, smem: f4.SharedBytes(), declared: f4.SharedBytes(),
+				launcher: "nvidia/x/tile/tcgen05/umma_nvfp4_test.go TestUMMANVFP4LagLane"}},
+		},
+		{
+			name: "tcgen05/umma-block-nvfp4-ue8m0", archs: []string{sm100a}, flags: tcgen05Flags,
+			source: source(f4e8.CUDA),
+			kernels: []kernel{{entry: "_Z23umma_nvfp4_e8m0_prefilli14CUtensorMap_stS_S_S_PKfPf", block: 128, smem: f4e8.SharedBytes(), declared: f4e8.SharedBytes(),
 				launcher: "nvidia/x/tile/tcgen05/umma_nvfp4_test.go TestUMMANVFP4LagLane"}},
 		},
 	}

@@ -5,9 +5,9 @@ TMEM. After four K=32 steps it applies the original FP32 product of
 A's per-row scale and B's 128×128 scale, then proceeds to the next
 K block. This preserves FP32 scales that UE8M0 cannot represent.
 
-The NVFP4 entry instantiates the existing staged UMMA lowering for
-E2M1 operands and UE4M3 scales for every 16 K elements. Three K tiles
-exercise a wrap of the two-stage ring. The tests compare both emitted
+The NVFP4 entries instantiate the existing staged UMMA lowering for
+E2M1 operands and UE4M3 or UE8M0 scales for every 16 K elements. Three K tiles
+exercise a wrap of the two-stage ring. The tests compare the emitted
 kernels against separate scalar GEMMs under EG_EMU_LAG_LANE=1.
 
 Generate the CUDA from the package test using
@@ -21,6 +21,6 @@ against the same launch dimensions. It also requires rejection when
 the compiled kernel omits its commits.
 
 CheckSync checks mbarrier phase assignment and synchronization within
-a CTA. The assumptions-free result applies to these two compiled launch
+a CTA. The assumptions-free result applies to these compiled launch
 fixtures. The host emulator checks execution and lagged wait behavior
 on those inputs. Neither is a device execution measurement.
