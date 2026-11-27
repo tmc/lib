@@ -77,6 +77,7 @@ func qwen35Units() []unit {
 	prefill := append(append([]kernel(nil), kernels...),
 		kernel{entry: "qwen35_prefill_quantize_fp8", block: 128, launcher: qwen35Dir + "/prefill_fp8_cuda.go prefillFP8MMA"},
 		kernel{entry: "qwen35_prefill_swiglu_quantize_fp8", block: 128, launcher: qwen35Dir + "/prefill_fp8_cuda.go prefillSwiGLUFP8"},
+		kernel{entry: "qwen35_prefill_norm_quantize_fp8", block: 256, launcher: qwen35Dir + "/prefill_fp8_cuda.go prefillNormProjection"},
 		kernel{entry: "qwen35_prefill_block_fp8_mma", block: 256, launcher: qwen35Dir + "/prefill_fp8_cuda.go prefillFP8MMA"},
 	)
 	m7 := append(append([]kernel(nil), kernels...),
@@ -126,7 +127,7 @@ var qwen35Sites = map[string]site{
 	qwen35Dir + "/m7_dual_fp8_source.go":       {n: 1, units: []string{"qwen35/packed-m7"}},
 	qwen35Dir + "/m7_dual_bf16_head_source.go": {n: 1, units: []string{"qwen35/packed-m7"}},
 
-	qwen35Dir + "/prefill_fp8_source.go":     {n: 3, units: []string{"qwen35/prefill-fp8-mma"}},
+	qwen35Dir + "/prefill_fp8_source.go":     {n: 4, units: []string{"qwen35/prefill-fp8-mma"}},
 	qwen35Dir + "/invariant_source.go":       {n: 3, units: []string{"qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
 	qwen35Dir + "/invariant_nvfp4_source.go": {n: 1, units: []string{"qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
 	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/prefill-fp8-mma", "qwen35/packed-m7"}},

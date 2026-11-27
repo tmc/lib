@@ -52,6 +52,52 @@ extern "C" __global__ void qwen35_prefill_swiglu_quantize_fp8(
     qwen35_quantize_prefill_fp8(v, output, scales, offset, group, token, tokens, lane);
 }
 
+extern "C" __global__ void qwen35_prefill_norm_quantize_fp8(
+    float* __restrict__ hidden, const float* __restrict__ gain,
+    const float* __restrict__ residual,
+    float* __restrict__ normed, uint16_t* __restrict__ bf16,
+    uint8_t* __restrict__ fp8, float* __restrict__ scales, int cols, int tokens, float eps, int add_residual)
+{
+    int token = blockIdx.x;
+    size_t offset = (size_t)token * cols;
+    int lane = threadIdx.x & 31;
+    int warp = threadIdx.x >> 5;
+    float* x = hidden + offset;
+    float ss = 0.0f;
+    for (int i = threadIdx.x; i < cols; i += 256) {
+        float v = x[i];
+        if (add_residual) {
+            v += residual[offset + i];
+            x[i] = v;
+        }
+        ss += v * v;
+    }
+    ss = warp_sum(ss);
+    __shared__ float sums[8];
+    if (lane == 0) sums[warp] = ss;
+    __syncthreads();
+    if (warp == 0) {
+        float sum = warp_sum(lane < 8 ? sums[lane] : 0.0f);
+        if (lane == 0) sums[0] = rsqrtf(sum / (float)cols + eps);
+    }
+    __syncthreads();
+    float inv = sums[0];
+    for (int group = warp; group < cols / 128; group += 8) {
+        int i = group * 128 + lane * 4;
+        float4 in = *reinterpret_cast<const float4*>(x + i);
+        float4 w = *reinterpret_cast<const float4*>(gain + i);
+        float4 v = make_float4(in.x * inv * (1.0f + w.x), in.y * inv * (1.0f + w.y),
+                              in.z * inv * (1.0f + w.z), in.w * inv * (1.0f + w.w));
+        size_t dst = offset + i;
+        *reinterpret_cast<float4*>(normed + dst) = v;
+        bf16[dst] = f32_to_bf16(v.x);
+        bf16[dst+1] = f32_to_bf16(v.y);
+        bf16[dst+2] = f32_to_bf16(v.z);
+        bf16[dst+3] = f32_to_bf16(v.w);
+        qwen35_quantize_prefill_fp8(v, fp8, scales, dst, group, token, tokens, lane);
+    }
+}
+
 struct Qwen35FP8Tile {
     float r0t0 = 0, r0t1 = 0, r1t0 = 0, r1t1 = 0;
 };

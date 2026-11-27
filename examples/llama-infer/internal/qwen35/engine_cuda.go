@@ -72,42 +72,42 @@ type EngineOptions struct {
 }
 
 type kernels struct {
-	prefillQuantFP8, prefillMMAFP8, prefillSwiGLUQuantFP8 *cuda.Kernel
-	invPack, invPrefill, invSmall                         *cuda.Kernel
-	invPrefillNVFP4                                       *cuda.Kernel
-	moeRoute, moeNVFP4, moeCombine                        *cuda.Kernel
-	f32ToF16Pad8                                          *cuda.Kernel
-	f32ToBF16                                             *cuda.Kernel
-	prefillFP8Block                                       *cuda.Kernel
-	dequantFP8BlockToBF16                                 *cuda.Kernel
-	dequantFP8BlockVector                                 *cuda.Kernel
-	dequantFP8BlockTable                                  *cuda.Kernel
-	dequantFP8TensorToBF16                                *cuda.Kernel
-	dequantNVFP4ToBF16                                    *cuda.Kernel
-	embedGather                                           *cuda.Kernel
-	rmsnormGemma                                          *cuda.Kernel
-	residualAdd                                           *cuda.Kernel
-	swigluMul                                             *cuda.Kernel
-	gemvFP8BlockB1                                        *cuda.Kernel
-	gemvFP8BlockB8                                        *cuda.Kernel
-	gemvFP8TensorB1                                       *cuda.Kernel
-	gemvFP8TensorB8                                       *cuda.Kernel
-	gemvNVFP4B1                                           *cuda.Kernel
-	gemvNVFP4B8                                           *cuda.Kernel
-	gemvBF16B1                                            *cuda.Kernel
-	gemvBF16B8                                            *cuda.Kernel
-	gemvBF16F16B8                                         *cuda.Kernel
-	gemvBF16F16Small                                      *cuda.Kernel
-	gemvBF16F16SmallPair                                  *cuda.Kernel
-	gdnConv1DSiLU                                         *cuda.Kernel
-	gdnConv1DSiLUPrefill                                  *cuda.Kernel
-	gdnRecurrenceNorm                                     *cuda.Kernel
-	gdnRecurrencePrefill                                  *cuda.Kernel
-	attnQKNormRoPEKV                                      *cuda.Kernel
-	attnQKNormRoPEKVPref                                  *cuda.Kernel
-	attnDecodeGated                                       *cuda.Kernel
-	attnCausalPrefillGated                                *cuda.Kernel
-	argmax                                                *cuda.Kernel
+	prefillQuantFP8, prefillMMAFP8, prefillSwiGLUQuantFP8, prefillNormQuantFP8 *cuda.Kernel
+	invPack, invPrefill, invSmall                                              *cuda.Kernel
+	invPrefillNVFP4                                                            *cuda.Kernel
+	moeRoute, moeNVFP4, moeCombine                                             *cuda.Kernel
+	f32ToF16Pad8                                                               *cuda.Kernel
+	f32ToBF16                                                                  *cuda.Kernel
+	prefillFP8Block                                                            *cuda.Kernel
+	dequantFP8BlockToBF16                                                      *cuda.Kernel
+	dequantFP8BlockVector                                                      *cuda.Kernel
+	dequantFP8BlockTable                                                       *cuda.Kernel
+	dequantFP8TensorToBF16                                                     *cuda.Kernel
+	dequantNVFP4ToBF16                                                         *cuda.Kernel
+	embedGather                                                                *cuda.Kernel
+	rmsnormGemma                                                               *cuda.Kernel
+	residualAdd                                                                *cuda.Kernel
+	swigluMul                                                                  *cuda.Kernel
+	gemvFP8BlockB1                                                             *cuda.Kernel
+	gemvFP8BlockB8                                                             *cuda.Kernel
+	gemvFP8TensorB1                                                            *cuda.Kernel
+	gemvFP8TensorB8                                                            *cuda.Kernel
+	gemvNVFP4B1                                                                *cuda.Kernel
+	gemvNVFP4B8                                                                *cuda.Kernel
+	gemvBF16B1                                                                 *cuda.Kernel
+	gemvBF16B8                                                                 *cuda.Kernel
+	gemvBF16F16B8                                                              *cuda.Kernel
+	gemvBF16F16Small                                                           *cuda.Kernel
+	gemvBF16F16SmallPair                                                       *cuda.Kernel
+	gdnConv1DSiLU                                                              *cuda.Kernel
+	gdnConv1DSiLUPrefill                                                       *cuda.Kernel
+	gdnRecurrenceNorm                                                          *cuda.Kernel
+	gdnRecurrencePrefill                                                       *cuda.Kernel
+	attnQKNormRoPEKV                                                           *cuda.Kernel
+	attnQKNormRoPEKVPref                                                       *cuda.Kernel
+	attnDecodeGated                                                            *cuda.Kernel
+	attnCausalPrefillGated                                                     *cuda.Kernel
+	argmax                                                                     *cuda.Kernel
 }
 
 // Engine executes Qwen3.5 / Qwen3.8 forward passes on a CUDA GPU with native
@@ -447,6 +447,7 @@ func (e *Engine) resolveKernels() error {
 		entries = append(entries,
 			entry{"qwen35_prefill_quantize_fp8", &e.k.prefillQuantFP8},
 			entry{"qwen35_prefill_swiglu_quantize_fp8", &e.k.prefillSwiGLUQuantFP8},
+			entry{"qwen35_prefill_norm_quantize_fp8", &e.k.prefillNormQuantFP8},
 			entry{"qwen35_prefill_block_fp8_mma", &e.k.prefillMMAFP8},
 		)
 	}
@@ -1313,15 +1314,8 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 	for i := 0; i < c.NumHiddenLayers; i++ {
 		lw := &e.weights.Layers[i]
 
-		if err := e.k.rmsnormGemma.Grid(uint32(M), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dPrefillHidden.Ptr(), lw.InputNorm.Ptr(), e.dPrefillNormed.Ptr(),
-			int32(h), c.RMSNormEps,
-		); err != nil {
-			return err
-		}
-
 		if lw.IsLinear {
-			if err := e.prefillLinear(&lw.InProjQKV, e.dPrefillNormed, e.dPrefillQKV, M, false); err != nil {
+			if err := e.prefillNormProjection(&lw.InProjQKV, lw.InputNorm, e.dPrefillQKV, M, false); err != nil {
 				return err
 			}
 			if err := e.prefillLinearInput(&lw.InProjZ, e.dPrefillNormed, e.dPrefillZ, M, true, &lw.InProjQKV); err != nil {
@@ -1361,7 +1355,7 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 			}
 			linIdx++
 		} else {
-			if err := e.prefillLinear(&lw.QProj, e.dPrefillNormed, e.dPrefillQKV, M, false); err != nil {
+			if err := e.prefillNormProjection(&lw.QProj, lw.InputNorm, e.dPrefillQKV, M, false); err != nil {
 				return err
 			}
 			if err := e.prefillLinearInput(&lw.KProj, e.dPrefillNormed, e.dPrefillK, M, true, &lw.QProj); err != nil {
@@ -1407,19 +1401,8 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 		}
 
 		totalH := M * h
-		if err := e.k.residualAdd.Grid(uint32((totalH+255)/256), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dPrefillHidden.Ptr(), e.dPrefillMixOut.Ptr(), int32(totalH),
-		); err != nil {
-			return err
-		}
 
-		if err := e.k.rmsnormGemma.Grid(uint32(M), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
-			e.dPrefillHidden.Ptr(), lw.PostNorm.Ptr(), e.dPrefillNormed.Ptr(),
-			int32(h), c.RMSNormEps,
-		); err != nil {
-			return err
-		}
-		if err := e.prefillLinear(&lw.GateProj, e.dPrefillNormed, e.dPrefillGateM, M, false); err != nil {
+		if err := e.prefillNormProjection(&lw.GateProj, lw.PostNorm, e.dPrefillGateM, M, true); err != nil {
 			return err
 		}
 		if err := e.prefillLinearInput(&lw.UpProj, e.dPrefillNormed, e.dPrefillUpM, M, true, &lw.GateProj); err != nil {
