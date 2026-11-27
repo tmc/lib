@@ -9,7 +9,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
 )
 
-// GPUVisTelemetrySource attaches a bounded NCCL submission collector to a
+// GPUVisTelemetrySource attaches a bounded host submission collector to a
 // group and combines it with the owner's retained, calibrated IKET capture.
 // It observes host Group.Launch API intervals, including failures before
 // enqueue. The observer has no device completion or collective-level signal.
@@ -66,7 +66,7 @@ func GPUVisTelemetrySource(
 		mu.Lock()
 		if invalid {
 			mu.Unlock()
-			return nil, errors.New("serve: invalid observed GPUVis NCCL submission")
+			return nil, errors.New("serve: invalid observed GPUVis host submission")
 		}
 		n := calibration
 		observed := slices.Clone(submissions)

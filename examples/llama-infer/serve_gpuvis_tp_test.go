@@ -87,7 +87,7 @@ func TestServeTPGPUVis(t *testing.T) {
 	}
 
 	now := time.Now()
-	sub := ncclx.Submission{Rank: 0, Device: 7, Start: now, End: now.Add(time.Microsecond)}
+	sub := ncclx.Submission{Rank: 0, Device: 7, Transport: ncclx.TransportCUDAPeer, Operation: ncclx.AllReduceResidual, Start: now, End: now.Add(time.Microsecond)}
 	outside := sub
 	outside.Start = outside.Start.Add(2 * time.Minute)
 	outside.End = outside.End.Add(2 * time.Minute)
@@ -107,7 +107,7 @@ func TestServeTPGPUVis(t *testing.T) {
 		}
 		m := tl.OtherData
 		if m["capture_id"] != ranks[i].CaptureID || m["device"] != "physical-7" || m["overwritten"] != "1" ||
-			m["nccl_submission_count"] != "1" || m["nccl_dropped_submission_count"] != fmt.Sprint(1-i) {
+			m["host_submission_count"] != "1" || m["host_dropped_submission_count"] != fmt.Sprint(1-i) {
 			t.Fatalf("rank %d: metadata %v", i, m)
 		}
 		var gpu, hostSpan, profile bool
@@ -115,7 +115,7 @@ func TestServeTPGPUVis(t *testing.T) {
 			switch e.Cat {
 			case "gpu,flight_record":
 				gpu = gpu || (e.Name == "TP step" && e.Dur == float64(i+1) && e.Ts == float64(host+uint64(i+1)*1_000)/1000)
-			case "host,nccl":
+			case "host,cuda_peer":
 				hostSpan = hostSpan || (e.Tid == i && e.Dur == 1)
 			case "profiler,capture_evidence":
 				profile = profile || (e.Ph == "M" && e.Ts == 0 && e.Args["kernel"] == "fill" && e.Args["cubin_sha256"] == digest)

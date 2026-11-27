@@ -3,7 +3,6 @@ package ncclx
 import (
 	"errors"
 	"fmt"
-	"time"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -290,12 +289,13 @@ func (g *Group) use(r int) error {
 // Launch enqueues fn on rank r's stream. Arguments may be
 // [driver.DevicePtr], int32, uint32, float32 or [Pointers]. It must run
 // inside [Group.Do].
-func (g *Group) Launch(r int, fn driver.Function, grid, block [3]uint32, smem uint32, args ...any) (err error) {
-	if g.observer != nil && r >= 0 && r < g.Size() {
-		start := time.Now()
-		defer func() {
-			g.observer(Submission{Rank: r, Device: g.Device(r).Ordinal(), Start: start, End: time.Now(), Err: err})
-		}()
+func (g *Group) Launch(r int, fn driver.Function, grid, block [3]uint32, smem uint32, args ...any) error {
+	return g.launch(r, TransportCUDAKernel, "", fn, grid, block, smem, args...)
+}
+
+func (g *Group) launch(r int, transport SubmissionTransport, operation Operation, fn driver.Function, grid, block [3]uint32, smem uint32, args ...any) (err error) {
+	if finish := g.beginSubmission(r, transport, operation); finish != nil {
+		defer func() { finish(err) }()
 	}
 	if err := g.use(r); err != nil {
 		return err

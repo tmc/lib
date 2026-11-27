@@ -40,7 +40,7 @@ func telemetrySnapshot(t *testing.T) *GPUVisSnapshot {
 		NCCL: &GPUVisNCCL{
 			CaptureID: "capture1", Device: "device1", DeviceOrdinal: 1, HostAnchor: anchor, TimelineAnchorNs: 1000, UncertaintyNs: 5,
 			Submissions: []ncclx.Submission{
-				{Rank: 3, Device: 1, Start: anchor.Add(250), End: anchor.Add(500)},
+				{Rank: 3, Device: 1, Transport: ncclx.TransportLibNCCL, Operation: ncclx.AllReduce, Start: anchor.Add(250), End: anchor.Add(500)},
 			},
 		},
 		Kernels: []GPUVisKernel{{
@@ -101,7 +101,7 @@ func TestGPUVisTelemetryRoute(t *testing.T) {
 					counts[e.Name]++
 				}
 			case "NCCL submission":
-				if e.Ph == "X" && e.Ts == 1.25 && e.Dur == 0.25 && e.Tid == 3 {
+				if e.Ph == "X" && e.Ts == 1.25 && e.Dur == 0.25 && e.Tid == 3 && e.Args["transport"] == "libnccl" && e.Args["operation"] == "all_reduce" {
 					counts[e.Name]++
 				}
 			case "kernel_profile":
@@ -143,11 +143,11 @@ func TestGPUVisTelemetryRefusesUnrelatedEvidence(t *testing.T) {
 	}
 }
 
-func TestGPUVisTelemetryDistinguishesMissingNCCLFromEmpty(t *testing.T) {
+func TestGPUVisTelemetryDistinguishesMissingSubmissionsFromEmpty(t *testing.T) {
 	s := telemetrySnapshot(t)
 	s.NCCL.Submissions = nil
 	empty, err := s.Timeline()
-	if err != nil || empty.OtherData["nccl_submission_count"] != "0" {
+	if err != nil || empty.OtherData["host_submission_count"] != "0" {
 		t.Fatalf("successful empty collection: %+v, %v", empty, err)
 	}
 	s.NCCL = nil
@@ -155,7 +155,7 @@ func TestGPUVisTelemetryDistinguishesMissingNCCLFromEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := missing.OtherData["nccl_submission_count"]; ok {
+	if _, ok := missing.OtherData["host_submission_count"]; ok {
 		t.Fatalf("missing collection represented as observed: %+v", missing.OtherData)
 	}
 }
@@ -196,7 +196,7 @@ func TestGPUVisTelemetrySource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tl.OtherData["nccl_submission_count"] != "1" || tl.OtherData["nccl_dropped_submission_count"] != "1" {
+	if tl.OtherData["nccl_submission_count"] != "1" || tl.OtherData["host_dropped_submission_count"] != "1" {
 		t.Fatalf("unexpected count metadata: %v", tl.OtherData)
 	}
 	if snap.NCCL != nil || len(initial.NCCL.Submissions) != 0 {
@@ -208,4 +208,27 @@ func TestGPUVisTelemetrySource(t *testing.T) {
 	if got, err := provider(t.Context()); got != nil || err == nil {
 		t.Fatalf("malformed observation yielded %+v, %v", got, err)
 	}
+}
+
+func TestGPUVisTelemetryPeerTransport(t *testing.T) {
+	s := telemetrySnapshot(t)
+	s.NCCL.Submissions[0].Transport = ncclx.TransportCUDAPeer
+	s.NCCL.Submissions[0].Operation = ncclx.AllReduceResidual
+	tl, err := s.Timeline()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tl.OtherData["nccl_submission_count"]; ok {
+		t.Fatal("CUDA peer submission counted as a libNCCL call")
+	}
+	if tl.OtherData["host_submission_count"] != "1" {
+		t.Fatal("missing observed host submission")
+	}
+	for _, e := range tl.TraceEvents {
+		if e.Name == "CUDA peer submission" && e.Cat == "host,cuda_peer" && e.Tid == 3 &&
+			e.Args["transport"] == ncclx.TransportCUDAPeer && e.Args["operation"] == ncclx.AllReduceResidual {
+			return
+		}
+	}
+	t.Fatal("missing CUDA peer transport evidence")
 }

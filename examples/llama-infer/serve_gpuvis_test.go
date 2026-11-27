@@ -144,7 +144,7 @@ func TestServeGPUVisComposesObserver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group.observe(ncclx.Submission{Device: 1, Rank: 2, Start: host.Add(1_200), End: host.Add(1_700)})
+	group.observe(ncclx.Submission{Device: 1, Rank: 2, Transport: ncclx.TransportCUDAPeer, Operation: ncclx.AllReduceResidual, Start: host.Add(1_200), End: host.Add(1_700)})
 	h, err := newServeGPUVis("app-secret", provider)
 	if err != nil {
 		t.Fatal(err)
@@ -159,13 +159,13 @@ func TestServeGPUVisComposesObserver(t *testing.T) {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 	tl, err := iket.DecodeGPUVisTimeline(w.Body)
-	if err != nil || tl.OtherData["nccl_submission_count"] != "1" {
+	if err != nil || tl.OtherData["host_submission_count"] != "1" {
 		t.Fatalf("timeline %+v, %v", tl, err)
 	}
 	for _, e := range tl.TraceEvents {
-		if e.Cat == "host,nccl" && e.Tid == 2 && e.Ts == 2.2 && e.Dur == 0.5 {
+		if e.Cat == "host,cuda_peer" && e.Args["transport"] == "cuda_peer_kernel" && e.Tid == 2 && e.Ts == 2.2 && e.Dur == 0.5 {
 			return
 		}
 	}
-	t.Fatal("missing observed NCCL submission")
+	t.Fatal("missing observed CUDA peer submission")
 }

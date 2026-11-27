@@ -247,12 +247,22 @@ extern "C" __global__ void rankgroup_allreduce_bf16_residual(const rg_bf16* resi
 type DeviceAllReduce struct {
 	g                 *Group
 	peerEnabled       bool
+	transport         SubmissionTransport
 	forceHostFallback bool
 	mods              map[*cuda.Device]driver.Module
 	fns               []driver.Function // rankgroup_allreduce_f32 by rank
 	f32ResFns         []driver.Function // rankgroup_allreduce_f32_residual by rank
 	bf16Fns           []driver.Function // rankgroup_allreduce_bf16 by rank
 	bf16ResFns        []driver.Function // rankgroup_allreduce_bf16_residual by rank
+}
+
+func deviceCollectiveTransport(g *Group) SubmissionTransport {
+	for rank, dev := range g.devs {
+		if rank > 0 && dev.Ordinal() != g.Device(0).Ordinal() {
+			return TransportCUDAPeer
+		}
+	}
+	return TransportCUDAKernel
 }
 
 // NewDeviceAllReduce enables peer access when possible and compiles the
@@ -266,6 +276,7 @@ func NewDeviceAllReduce(g *Group) (_ *DeviceAllReduce, err error) {
 	}
 	d := &DeviceAllReduce{
 		g:                 g,
+		transport:         deviceCollectiveTransport(g),
 		peerEnabled:       peerOK,
 		forceHostFallback: os.Getenv("RANKGROUP_P2P") == "0",
 		mods:              make(map[*cuda.Device]driver.Module),
@@ -349,7 +360,7 @@ func (d *DeviceAllReduce) AllReduce(send, recv []driver.DevicePtr, n int) error 
 	const threads = 256
 	blocks := uint32(min((n+threads-1)/threads, 4*g.SMs(0)))
 	for r := range g.Size() {
-		if err := g.Launch(r, d.fns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, in, recv[r], int32(g.Size()), int32(n)); err != nil {
+		if err := g.launch(r, d.transport, AllReduce, d.fns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, in, recv[r], int32(g.Size()), int32(n)); err != nil {
 			return err
 		}
 	}
@@ -377,7 +388,7 @@ func (d *DeviceAllReduce) AllReduceResidual(residual, send, recv []driver.Device
 	const threads = 256
 	blocks := uint32(min((n+threads-1)/threads, 4*g.SMs(0)))
 	for r := range g.Size() {
-		if err := g.Launch(r, d.f32ResFns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, residual[r], in, recv[r], int32(g.Size()), int32(n)); err != nil {
+		if err := g.launch(r, d.transport, AllReduceResidual, d.f32ResFns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, residual[r], in, recv[r], int32(g.Size()), int32(n)); err != nil {
 			return err
 		}
 	}
@@ -405,7 +416,7 @@ func (d *DeviceAllReduce) AllReduceBF16(send, recv []driver.DevicePtr, n int) er
 	const threads = 256
 	blocks := uint32(min((n+threads-1)/threads, 4*g.SMs(0)))
 	for r := range g.Size() {
-		if err := g.Launch(r, d.bf16Fns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, in, recv[r], int32(g.Size()), int32(n)); err != nil {
+		if err := g.launch(r, d.transport, AllReduce, d.bf16Fns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, in, recv[r], int32(g.Size()), int32(n)); err != nil {
 			return err
 		}
 	}
@@ -433,7 +444,7 @@ func (d *DeviceAllReduce) AllReduceBF16Residual(residual, send, recv []driver.De
 	const threads = 256
 	blocks := uint32(min((n+threads-1)/threads, 4*g.SMs(0)))
 	for r := range g.Size() {
-		if err := g.Launch(r, d.bf16ResFns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, residual[r], in, recv[r], int32(g.Size()), int32(n)); err != nil {
+		if err := g.launch(r, d.transport, AllReduceResidual, d.bf16ResFns[r], [3]uint32{blocks, 1, 1}, [3]uint32{threads, 1, 1}, 0, residual[r], in, recv[r], int32(g.Size()), int32(n)); err != nil {
 			return err
 		}
 	}
@@ -652,7 +663,14 @@ func (a *NCCLAllReduce) AllReduce(send, recv []driver.DevicePtr, n int) error {
 	}
 	var errs []error
 	for r, c := range a.comms {
-		if err := c.AllReduce(send[r], recv[r], uint(n), nccl.Float32, nccl.Sum, g.Stream(r)); err != nil {
+		// Record the real rank-local NCCL API interval. GroupEnd may
+		// submit deferred work; this interval does not describe it.
+		finish := g.beginSubmission(r, TransportLibNCCL, AllReduce)
+		err := c.AllReduce(send[r], recv[r], uint(n), nccl.Float32, nccl.Sum, g.Stream(r))
+		if finish != nil {
+			finish(err)
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("rankgroup: rank %d nccl all-reduce: %w", r, err))
 		}
 	}

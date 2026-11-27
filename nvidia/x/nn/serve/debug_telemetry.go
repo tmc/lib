@@ -27,7 +27,8 @@ type GPUVisSnapshot struct {
 	Kernels        []GPUVisKernel
 }
 
-// GPUVisNCCL describes host submission intervals, using an anchor measured by
+// GPUVisNCCL describes host submission intervals for the observed transport,
+// including peer kernels and libNCCL, using an anchor measured by
 // the provider on both the host and the IKET timeline. HostAnchor and the
 // submissions must share the same process clock. Uncertainty is an upper
 // bound supplied by the provider, in nanoseconds.
@@ -78,8 +79,17 @@ func (s *GPUVisSnapshot) Timeline() (*iket.GPUVisTimeline, error) {
 	t.OtherData["capture_start_ns"] = strconv.FormatInt(s.StartNs, 10)
 	t.OtherData["capture_end_ns"] = strconv.FormatInt(s.EndNs, 10)
 	if s.NCCL != nil {
-		t.OtherData["nccl_submission_count"] = strconv.Itoa(len(s.NCCL.Submissions))
-		t.OtherData["nccl_dropped_submission_count"] = strconv.FormatUint(s.NCCL.Dropped, 10)
+		t.OtherData["host_submission_count"] = strconv.Itoa(len(s.NCCL.Submissions))
+		t.OtherData["host_dropped_submission_count"] = strconv.FormatUint(s.NCCL.Dropped, 10)
+		ncclCount := 0
+		for _, sub := range s.NCCL.Submissions {
+			if sub.Transport == ncclx.TransportLibNCCL {
+				ncclCount++
+			}
+		}
+		if ncclCount != 0 {
+			t.OtherData["nccl_submission_count"] = strconv.Itoa(ncclCount)
+		}
 	}
 
 	// GPU events use nonnegative process IDs. Separate host and evidence
@@ -149,19 +159,32 @@ func (s *GPUVisSnapshot) ncclEvents(pid int) ([]iket.GPUVisEvent, error) {
 	n := s.NCCL
 	if n.CaptureID != s.CaptureID || n.Device != s.Device || n.DeviceOrdinal < 0 || n.HostAnchor == n.HostAnchor.Round(0) ||
 		n.TimelineAnchorNs < s.StartNs || n.TimelineAnchorNs > s.EndNs || n.UncertaintyNs < 0 {
-		return nil, errors.New("serve: incompatible GPUVis NCCL clock anchor")
+		return nil, errors.New("serve: incompatible GPUVis host submission clock anchor")
 	}
-	events := []iket.GPUVisEvent{{Name: "process_name", Ph: "M", Pid: pid, Args: map[string]any{"name": "NCCL host submissions"}}}
+	events := []iket.GPUVisEvent{{Name: "process_name", Ph: "M", Pid: pid, Args: map[string]any{"name": "Host submissions"}}}
 	for i, sub := range n.Submissions {
 		start, a := timelineTime(n, sub.Start)
 		end, b := timelineTime(n, sub.End)
 		if !a || !b || start < s.StartNs || end > s.EndNs || end < start || sub.Rank < 0 || sub.Device != n.DeviceOrdinal {
-			return nil, fmt.Errorf("serve: NCCL submission %d is outside the capture or has invalid identity", i)
+			return nil, fmt.Errorf("serve: host submission %d is outside the capture or has invalid identity", i)
+		}
+		name, category := "Host submission", "host"
+		switch sub.Transport {
+		case ncclx.TransportCUDAPeer:
+			name, category = "CUDA peer submission", "host,cuda_peer"
+		case ncclx.TransportLibNCCL:
+			name, category = "NCCL submission", "host,nccl"
+		case ncclx.TransportCUDAKernel:
+			name, category = "CUDA kernel submission", "host,cuda_kernel"
+		case "":
+		default:
+			return nil, fmt.Errorf("serve: host submission %d has invalid transport %q", i, sub.Transport)
 		}
 		events = append(events, iket.GPUVisEvent{
-			Name: "NCCL submission", Cat: "host,nccl", Ph: "X", Pid: pid, Tid: sub.Rank,
+			Name: name, Cat: category, Ph: "X", Pid: pid, Tid: sub.Rank,
 			Ts: float64(start) / 1000, Dur: float64(end-start) / 1000,
-			Args: map[string]any{"rank": sub.Rank, "device_ordinal": sub.Device, "failed": sub.Err != nil, "clock_uncertainty_ns": n.UncertaintyNs},
+			Args: map[string]any{"rank": sub.Rank, "device_ordinal": sub.Device, "transport": sub.Transport,
+				"operation": sub.Operation, "failed": sub.Err != nil, "clock_uncertainty_ns": n.UncertaintyNs},
 		})
 	}
 	return events, nil
