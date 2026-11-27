@@ -201,3 +201,24 @@ stage registration and pushes plus read-only endpoints. All stages must opt
 in. General source mutation, watch, and version selection or rollback routes
 remain outside this surface. Applications using the unrestricted handler
 retain their existing rollback behavior.
+
+Use separate handlers for kernel receipt admission and the qualified-stage
+surface. An embedding server can mount both under the same authorization
+policy.
+
+To restore approvals after restart, seal the completed evaluation ledger as
+a snapshot and retain its SHA-256 in a separate trusted deployment
+configuration. Open the snapshot at startup and pass the reader, configured
+pin and served cohort to `NewPromotionAuthorizer`. Use the resulting policy
+as `AdmissionGate.Authorize`. A ledger or digest supplied by the HTTP caller
+does not convey approval. Treat a missing pin, mismatch, incomplete final
+row, or invalid row as a startup error. The provider retains the decisions
+read at startup. To publish a different approval set, install a new snapshot
+and independently trusted pin.
+
+The last row containing a receipt's digest controls that receipt. A later
+refusal with the digest revokes approval. A Stage 1 refusal has no receipt
+digest, so it cannot identify an earlier approval. The authorizer only
+recognizes receipt identities. The admission gate separately checks the
+receipt against the selected baseline, candidate bytes and application
+launch contract.
