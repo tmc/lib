@@ -188,6 +188,9 @@ func AppendLedgerEntry(path string, entry HillClimbEntry) (HillClimbEntry, error
 			entry.Attempt = old.Attempt + 1
 		}
 	}
+	if entry.Verdict == Accepted && !optimizerSiteQualified(entry.Optimizer) {
+		return HillClimbEntry{}, errors.New("planned optimizer acceptance requires verified site window evidence")
+	}
 	if err := validateLedgerEntry(entry); err != nil {
 		return HillClimbEntry{}, err
 	}
@@ -289,7 +292,7 @@ func BestAccepted(entries []HillClimbEntry) (HillClimbEntry, bool) {
 	var best HillClimbEntry
 	for _, e := range entries {
 		if e.Verdict != Accepted || e.Stage1 == nil || !e.Stage1.Pass || !faster(e.Stage2) ||
-			(e.Optimizer != nil && !optimizerQualified(e.Optimizer, e.Stage1)) {
+			(e.Optimizer != nil && (!optimizerQualified(e.Optimizer, e.Stage1) || !optimizerSiteQualified(e.Optimizer))) {
 			continue
 		}
 		if best.Stage2 == nil || e.Stage2.CandidateMedianNs < best.Stage2.CandidateMedianNs ||

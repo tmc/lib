@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/windowattest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
@@ -72,7 +74,9 @@ const campaignEvidenceUsage = `usage: cudaprof campaign-evidence -plan FILE -cam
 
 Export ordered benchfmt JSON for cudavet evaluate -optimizer -plan FILE
 -cudaprof-compare FILE. Supply the original plan, campaign.json, and the
-ordered diagnostic capture and kernel report attachments in reports.json.`
+ordered diagnostic capture and kernel report attachments in reports.json.
+For planned promotion, supply -window-verifier, -window-verifier-sha256,
+-window-receipt and -window-gpu from the independent site observer.`
 
 func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("optimizer-campaign", flag.ContinueOnError)
@@ -283,6 +287,8 @@ func runCampaignEvidence(args []string, stdout, stderr io.Writer) error {
 	campaign := fs.String("campaign", "", "optimizer campaign.json")
 	plan := fs.String("plan", "", "original optimizer plan JSON")
 	reports := fs.String("reports", "", "ordered trial report attachment JSON")
+	var window windowattest.Options
+	window.Flags(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -292,7 +298,7 @@ func runCampaignEvidence(args []string, stdout, stderr io.Writer) error {
 	if *campaign == "" || *plan == "" || *reports == "" || fs.NArg() != 0 {
 		return errors.New("campaign evidence: supply -campaign, -plan and -reports")
 	}
-	return exportCampaignEvidence(*campaign, *plan, *reports, stdout, (*campaignOptions).measureCapture)
+	return exportCampaignEvidence(*campaign, *plan, *reports, stdout, (*campaignOptions).measureCapture, window)
 }
 
 func checkCampaignFile(path, digest string) error {
@@ -306,12 +312,12 @@ func checkCampaignFile(path, digest string) error {
 	return nil
 }
 
-func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io.Writer, measure func(*campaignOptions, string, int) (campaignMeasurement, error)) error {
+func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io.Writer, measure func(*campaignOptions, string, int) (campaignMeasurement, error), window windowattest.Options) error {
 	var campaign campaignReport
 	var plan optimizerCampaignPlan
 	var reports optimizerReportSet
 	digests := make(map[string]string)
-	var planBytes []byte
+	var planBytes, campaignBytes []byte
 	for _, file := range []struct {
 		path string
 		out  any
@@ -327,6 +333,9 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 		if file.out == &plan {
 			planBytes = b
 		}
+		if file.out == &campaign {
+			campaignBytes = b
+		}
 	}
 	if campaign.Version != 1 || campaign.OptimizerPlanSHA256 != digests[planPath] ||
 		reports.CampaignSHA256 != digests[campaignPath] || campaign.Verdict == nil ||
@@ -335,6 +344,14 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 		campaign.Diagnostic || campaign.ShapeGate != "nvtx" || campaign.Stopped != "" ||
 		campaign.Interval.Blocks != len(campaign.Blocks) || len(campaign.Blocks) < 6 {
 		return errors.New("campaign evidence: need a complete measured optimizer campaign bound to its plan and report set")
+	}
+	var independent windowattest.Evidence
+	if window.Requested() {
+		var err error
+		independent, err = windowattest.Verify(context.Background(), window, campaignBytes, planBytes)
+		if err != nil {
+			return err
+		}
 	}
 	o, err := parseOptimizerCampaign(planBytes, io.Discard)
 	if err != nil {
@@ -480,6 +497,10 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 				"binary_sha256":     campaign.ArtifactSHA256[arm+"_binary"],
 				"ptx_sha256":        campaign.ArtifactSHA256[arm+"_ptx"],
 			}
+			if b := independent.Binding(); b.Valid() {
+				provenance["site_window_receipt_sha256"] = b.ReceiptSHA256
+				provenance["site_window_verifier_sha256"] = b.VerifierSHA256
+			}
 			if cubin := campaign.ArtifactSHA256[arm+"_cubin"]; cubin != "" {
 				provenance["cubin_sha256"] = cubin
 			}
@@ -489,6 +510,11 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 				Source: "cudaprof campaign", Scope: "full", Operations: 1, Provenance: provenance,
 				Measurements: []benchfmt.Measurement{{Unit: "gpu-ns/op", Kind: "device-elapsed", Basis: "total", Value: &ns}},
 			})
+		}
+	}
+	if independent.Binding().Valid() {
+		if err := independent.CheckBench(result); err != nil {
+			return err
 		}
 	}
 	if err := benchfmt.Write(io.Discard, result); err != nil {

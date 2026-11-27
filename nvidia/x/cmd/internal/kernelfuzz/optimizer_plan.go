@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/windowattest"
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
@@ -173,6 +174,27 @@ func proposeOptimizerCandidate(ctx context.Context, baseline GateRequest, report
 // Evaluate checks feedback for the proposed candidate and records its parent.
 // A cubin result also requires the baseline cubin retained at proposal time.
 func (p *OptimizerPlan) Evaluate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte) (HillClimbEntry, error) {
+	return p.evaluate(ctx, req, bench, advice, baseline, candidate, windowattest.Evidence{})
+}
+
+// EvaluateOptimizerPlanWithSiteWindow evaluates the exact original proposal
+// bytes against the independently verified campaign. Missing proof leaves a
+// host-passing proposal pending rather than allowing it to promote.
+func EvaluateOptimizerPlanWithSiteWindow(ctx context.Context, data []byte, req GateRequest, bench, advice []byte, baseline, candidate [][]byte, proof windowattest.Evidence) (HillClimbEntry, error) {
+	if b := proof.Binding(); b.Valid() && b.PlanSHA256 != contract.SHA256Hex(data) {
+		return HillClimbEntry{}, fmt.Errorf("optimizer plan bytes differ from the independently verified plan")
+	}
+	var p *OptimizerPlan
+	if err := json.Unmarshal(data, &p); err != nil {
+		return HillClimbEntry{}, err
+	}
+	if p == nil {
+		return HillClimbEntry{}, fmt.Errorf("optimizer plan must be a JSON object")
+	}
+	return p.evaluate(ctx, req, bench, advice, baseline, candidate, proof)
+}
+
+func (p *OptimizerPlan) evaluate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte, proof windowattest.Evidence) (HillClimbEntry, error) {
 	proposed := req
 	proposed.Cubin, proposed.CandidateSASS = nil, nil
 	id, err := candidateID(proposed)
@@ -193,7 +215,7 @@ func (p *OptimizerPlan) Evaluate(ctx context.Context, req GateRequest, bench, ad
 		p.Candidate.Stage1.KernelName != req.KernelName || p.Candidate.Stage1.TargetArch != req.TargetArch {
 		return HillClimbEntry{}, fmt.Errorf("evaluation request does not match optimizer proposal")
 	}
-	e, err := evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, p)
+	e, err := evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, p, proof)
 	if err != nil {
 		return e, err
 	}

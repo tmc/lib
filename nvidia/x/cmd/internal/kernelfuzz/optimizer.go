@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/windowattest"
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
@@ -20,30 +21,51 @@ import (
 // check. Digests bind the consumed bytes, while provenance comes from the
 // producer of the benchmark samples.
 type OptimizerEvidence struct {
-	BenchSHA256             string              `json:"bench_sha256"`
-	ArtifactKey             string              `json:"artifact_key,omitempty"`
-	BaselineArtifactSHA256  string              `json:"baseline_artifact_sha256,omitempty"`
-	CandidateArtifactSHA256 string              `json:"candidate_artifact_sha256,omitempty"`
-	BaselineReports         []string            `json:"baseline_reports,omitempty"`
-	CandidateReports        []string            `json:"candidate_reports,omitempty"`
-	Comparison              *limiter.Comparison `json:"comparison,omitempty"`
-	BaselineActions         []limiter.Action    `json:"baseline_actions,omitempty"`
-	PlannedBaselinePTX      string              `json:"planned_baseline_ptx_sha256,omitempty"`
-	PlannedBaselineSHA256   string              `json:"planned_baseline_sha256,omitempty"`
-	PlannedBaselineLimiter  limiter.Limiter     `json:"planned_baseline_limiter,omitempty"`
+	BenchSHA256             string                `json:"bench_sha256"`
+	ArtifactKey             string                `json:"artifact_key,omitempty"`
+	BaselineArtifactSHA256  string                `json:"baseline_artifact_sha256,omitempty"`
+	CandidateArtifactSHA256 string                `json:"candidate_artifact_sha256,omitempty"`
+	BaselineReports         []string              `json:"baseline_reports,omitempty"`
+	CandidateReports        []string              `json:"candidate_reports,omitempty"`
+	Comparison              *limiter.Comparison   `json:"comparison,omitempty"`
+	BaselineActions         []limiter.Action      `json:"baseline_actions,omitempty"`
+	PlannedBaselinePTX      string                `json:"planned_baseline_ptx_sha256,omitempty"`
+	PlannedBaselineSHA256   string                `json:"planned_baseline_sha256,omitempty"`
+	PlannedBaselineLimiter  limiter.Limiter       `json:"planned_baseline_limiter,omitempty"`
+	SiteWindow              *windowattest.Binding `json:"site_window,omitempty"`
 }
 
 // EvaluateOptimizerCandidate adds a limiter promotion check to the ordinary
 // host and ABBA gates. Reports are raw cudaprof kernel JSON documents, in
 // per-arm trial order. A nil bench records a pending attempt.
 func EvaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte) (HillClimbEntry, error) {
-	return evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, nil)
+	return evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, nil, windowattest.Evidence{})
 }
 
-func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte, plan *OptimizerPlan) (HillClimbEntry, error) {
+func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte, plan *OptimizerPlan, proof windowattest.Evidence) (HillClimbEntry, error) {
 	entry, err := EvaluateCandidate(ctx, req, nil)
 	if err != nil || entry.Verdict != PendingGPU || bench == nil {
 		return entry, err
+	}
+	run, err := benchfmt.Decode(bytes.NewReader(bench))
+	if err != nil {
+		return HillClimbEntry{}, err
+	}
+	if plan != nil {
+		if !proof.Binding().Valid() {
+			entry.Reason = "independent site window verification required for planned optimizer promotion"
+			return entry, nil
+		}
+		if err := proof.CheckBench(run); err != nil {
+			return HillClimbEntry{}, err
+		}
+	} else {
+		for _, sample := range run.Samples {
+			if sample.Source == "cudaprof campaign" || sample.Provenance["optimizer_plan_sha256"] != "" || sample.Provenance["site_window_receipt_sha256"] != "" ||
+				sample.Provenance["site_window_verifier_sha256"] != "" {
+				return HillClimbEntry{}, fmt.Errorf("campaign benchmark requires the planned optimizer and site window path")
+			}
+		}
 	}
 	stage2, err := ImportCudaprofReceipt(bench, advice, req.KernelName)
 	if err != nil {
@@ -55,6 +77,8 @@ func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, adv
 	}
 	entry.Optimizer = &OptimizerEvidence{BenchSHA256: contract.SHA256Hex(bench)}
 	if plan != nil {
+		b := proof.Binding()
+		entry.Optimizer.SiteWindow = &b
 		want := plan.BaselinePTXSHA256
 		if entry.Stage1.CubinSHA256 != "" {
 			want = plan.BaselineCubinSHA256
@@ -69,18 +93,13 @@ func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, adv
 	for _, report := range candidate {
 		entry.Optimizer.CandidateReports = append(entry.Optimizer.CandidateReports, contract.SHA256Hex(report))
 	}
-	if err := compareOptimizerReports(entry.Optimizer, entry.Stage1, entry.Stage2, bench, baseline, candidate); err != nil {
+	if err := compareOptimizerReports(entry.Optimizer, entry.Stage1, entry.Stage2, run, baseline, candidate); err != nil {
 		entry.Verdict, entry.Reason = RejectedLimiter, err.Error()
 	}
 	return entry, nil
 }
 
-func compareOptimizerReports(e *OptimizerEvidence, stage1 *GateReceipt, stage2 *GPUReceipt, bench []byte, baseline, candidate [][]byte) error {
-	run, err := benchfmt.Decode(bytes.NewReader(bench))
-	if err != nil {
-		return err
-	}
-
+func compareOptimizerReports(e *OptimizerEvidence, stage1 *GateReceipt, stage2 *GPUReceipt, run benchfmt.Run, baseline, candidate [][]byte) error {
 	var arms [2][]*limiter.Verdict
 	seen := map[string]bool{}
 	artifactKey, artifactDigest := checkedArtifact(stage1)
@@ -166,10 +185,11 @@ func compareOptimizerReports(e *OptimizerEvidence, stage1 *GateReceipt, stage2 *
 			}
 		}
 	}
-	e.Comparison, err = limiter.Compare(arms[0], arms[1])
+	comparison, err := limiter.Compare(arms[0], arms[1])
 	if err != nil {
 		return err
 	}
+	e.Comparison = comparison
 	e.BaselineActions = arms[0][0].Actions
 	if !finite(e.Comparison.Speedup) {
 		e.Comparison = nil
@@ -300,6 +320,17 @@ func optimizerQualified(e *OptimizerEvidence, stage1 *GateReceipt) bool {
 		seen[digest] = true
 	}
 	return true
+}
+
+func optimizerSiteQualified(e *OptimizerEvidence) bool {
+	if e == nil {
+		return true
+	}
+	planned := e.PlannedBaselinePTX != "" || e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != ""
+	if planned {
+		return e.SiteWindow != nil && e.SiteWindow.Valid()
+	}
+	return e.SiteWindow == nil
 }
 
 func isSHA256(s string) bool {

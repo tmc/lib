@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/windowattest"
 )
 
 func runEvaluate(args []string, stdout, stderr io.Writer) int {
@@ -34,6 +35,9 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 
 	plan := fs.String("plan", "", "optimizer proposal JSON (binds feedback and parent)")
 	optimizer := fs.Bool("optimizer", false, "require limiter movement for promotion")
+	windowCampaign := fs.String("window-campaign", "", "exact campaign JSON verified against independent site receipt")
+	var window windowattest.Options
+	window.Flags(fs)
 	var baselinePaths, candidatePaths []string
 	fs.Func("baseline-kernel-report", "baseline cudaprof kernel JSON, repeat in trial order", func(path string) error {
 		baselinePaths = append(baselinePaths, path)
@@ -67,6 +71,9 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	}
 	if *plan != "" && (!*optimizer || *best || *parent != "" || *comparePath == "") {
 		return fail(errors.New("-plan requires -optimizer and -cudaprof-compare and supplies the parent ID"))
+	}
+	if (window.Requested() || *windowCampaign != "") && (*plan == "" || !window.Requested() || *windowCampaign == "") {
+		return fail(errors.New("site window flags require -plan and -window-campaign plus the independent verifier inputs"))
 	}
 	if *optimizer && *gpuPath != "" {
 		return fail(errors.New("-optimizer requires ordered benchfmt JSON via -cudaprof-compare"))
@@ -129,14 +136,26 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 			if *plan == "" {
 				e, err = kernelfuzz.EvaluateOptimizerCandidate(context.Background(), req, compare, advice, baseline, candidate)
 			} else {
-				var p *kernelfuzz.OptimizerPlan
-				if err := readGateJSON(*plan, &p); err != nil {
+				rawPlan, err := os.ReadFile(*plan)
+				if err != nil {
 					return fail(err)
 				}
-				if p == nil {
-					return fail(errors.New("optimizer plan must be a JSON object"))
+				ctx := context.Background()
+				var proof windowattest.Evidence
+				if window.Requested() {
+					rawCampaign, err := os.ReadFile(*windowCampaign)
+					if err != nil {
+						return fail(err)
+					}
+					proof, err = windowattest.Verify(ctx, window, rawCampaign, rawPlan)
+					if err != nil {
+						return fail(err)
+					}
 				}
-				e, err = p.Evaluate(context.Background(), req, compare, advice, baseline, candidate)
+				e, err = kernelfuzz.EvaluateOptimizerPlanWithSiteWindow(ctx, rawPlan, req, compare, advice, baseline, candidate, proof)
+				if err != nil {
+					return fail(err)
+				}
 			}
 			if err != nil {
 				return fail(err)

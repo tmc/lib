@@ -23,8 +23,8 @@ func TestEvaluateOptimizer(t *testing.T) {
 		reason string
 	}{
 		{"relieved", Accepted, ""},
-		{"proposal-feedback", Accepted, ""},
-		{"proposal-wrong-baseline", RejectedLimiter, "does not match proposed PTX digest"},
+		{"proposal-feedback", PendingGPU, "independent site window"},
+		{"proposal-wrong-baseline", PendingGPU, "independent site window"},
 		{"still-limited", RejectedLimiter, "changed limiter"},
 		{"missing-signal", RejectedLimiter, "comparable measurements"},
 		{"missing-report", RejectedLimiter, "matching limiter report digest"},
@@ -163,6 +163,7 @@ func TestEvaluateOptimizer(t *testing.T) {
 				bench = []byte("malformed")
 			}
 			e, err := EvaluateOptimizerCandidate(t.Context(), req, bench, nil, baseline, candidate)
+			legacy := e
 			if plan != nil {
 				relabeled := *plan
 				relabeled.Candidate.ParentID = contract.SHA256Hex([]byte("unrelated parent"))
@@ -196,6 +197,38 @@ func TestEvaluateOptimizer(t *testing.T) {
 				t.Fatalf("best selected=%t for %s", ok, tc.want)
 			}
 			if tc.name == "proposal-feedback" {
+				run.Samples[0].Provenance["optimizer_plan_sha256"] = contract.SHA256Hex([]byte("plan"))
+				marked, err := json.Marshal(run)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := EvaluateOptimizerCandidate(t.Context(), req, marked, nil, baseline, candidate); err == nil || !strings.Contains(err.Error(), "requires the planned optimizer") {
+					t.Fatalf("campaign escaped through legacy evaluation: %v", err)
+				}
+				delete(run.Samples[0].Provenance, "optimizer_plan_sha256")
+				old := legacy
+				old.Attempt = 1
+				old.Optimizer.PlannedBaselinePTX = plan.BaselinePTXSHA256
+				old.Optimizer.PlannedBaselineSHA256 = plan.BaselinePTXSHA256
+				old.Optimizer.PlannedBaselineLimiter = plan.Action.Relieves
+				oldPath := filepath.Join(t.TempDir(), "old.jsonl")
+				oldJSON, err := json.Marshal(old)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(oldPath, append(oldJSON, '\n'), 0600); err != nil {
+					t.Fatal(err)
+				}
+				oldEntries, err := ReadLedger(oldPath)
+				if err != nil || len(oldEntries) != 1 {
+					t.Fatalf("old planned entry no longer readable: %v", err)
+				}
+				if _, ok := BestAccepted(oldEntries); ok {
+					t.Fatal("selected pre-window planned acceptance")
+				}
+				if err := AppendLedger(oldPath, old); err == nil {
+					t.Fatal("appended a new planned acceptance without verified window")
+				}
 				stage1 := *e.Stage1
 				stage1.CubinSHA256 = contract.SHA256Hex([]byte("candidate cubin fixture"))
 				for _, sample := range run.Samples {
@@ -210,11 +243,13 @@ func TestEvaluateOptimizer(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					evidence := *e.Optimizer
+					evidence := *legacy.Optimizer
+					evidence.PlannedBaselinePTX = plan.BaselinePTXSHA256
+					evidence.PlannedBaselineLimiter = plan.Action.Relieves
 					evidence.BenchSHA256 = contract.SHA256Hex(buf)
 					evidence.BaselineArtifactSHA256 = ""
 					evidence.PlannedBaselineSHA256 = plan.BaselineCubinSHA256
-					err = compareOptimizerReports(&evidence, &stage1, e.Stage2, buf, baseline, candidate)
+					err = compareOptimizerReports(&evidence, &stage1, legacy.Stage2, run, baseline, candidate)
 					if wantErr == "" && err != nil || wantErr != "" && (err == nil || !strings.Contains(err.Error(), wantErr)) {
 						t.Fatalf("cubin feedback: %v, want %q", err, wantErr)
 					}

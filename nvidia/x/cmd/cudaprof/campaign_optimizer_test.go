@@ -16,7 +16,6 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
-	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix/benchfmt"
@@ -262,38 +261,10 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 
 	request := kernelfuzz.GateRequest{KernelName: "k", TargetArch: "sm_103a", PTX: targetPTX, Threads: 32, CTAsPerSM: 1}
 	entry, err := proposal.Evaluate(t.Context(), request, data, nil, baseline, candidate)
-	if err != nil || entry.Verdict != kernelfuzz.RejectedLimiter ||
-		!strings.Contains(entry.Reason, "host gate did not check a candidate cubin") {
-		t.Fatalf("promotion with unchecked image = %+v, %v", entry, err)
+	if err != nil || entry.Verdict != kernelfuzz.PendingGPU ||
+		!strings.Contains(entry.Reason, "independent site window verification required") {
+		t.Fatalf("promotion without independent verification = %+v, %v", entry, err)
 	}
-	t.Run("checked cubin promotion", func(t *testing.T) {
-		if _, err := sass.DecodeCUBIN(targetImage); errors.Is(err, sass.ErrNoISATables) {
-			t.Skip("generate SM100 SASS decoder tables to run the cubin host gate")
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		baseGate, err := kernelfuzz.RunHostGate(t.Context(), kernelfuzz.GateRequest{
-			KernelName: "k", TargetArch: "sm_103a", PTX: basePTX, Cubin: baseImage, Threads: 32, CTAsPerSM: 1,
-		})
-		if err != nil || !baseGate.Pass {
-			t.Fatalf("baseline cubin gate = %+v, %v", baseGate, err)
-		}
-
-		request.Cubin = targetImage
-		entry, err := proposal.Evaluate(t.Context(), request, data, nil, baseline, candidate)
-		if err != nil || entry.Verdict != kernelfuzz.Accepted || entry.ParentID != proposal.Candidate.ParentID ||
-			entry.Optimizer.ArtifactKey != "cubin_sha256" ||
-			entry.Optimizer.BaselineArtifactSHA256 != campaignDigest(baseImage) ||
-			entry.Optimizer.CandidateArtifactSHA256 != campaignDigest(targetImage) {
-			t.Fatalf("promotion = %+v, %v", entry, err)
-		}
-		request.Cubin = baseImage
-		entry, err = proposal.Evaluate(t.Context(), request, data, nil, baseline, candidate)
-		if err != nil || entry.Verdict != kernelfuzz.RejectedLimiter ||
-			!strings.Contains(entry.Reason, "checked candidate artifact digest") {
-			t.Fatalf("promotion with swapped image = %+v, %v", entry, err)
-		}
-	})
 
 	for _, path := range []string{firstCapture, filepath.Join(root, reports.Trials[0].Report),
 		base, target, baseModule, targetModule} {
