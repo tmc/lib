@@ -39,6 +39,10 @@ type batchArgmaxStageBuildReceipt struct {
 func runPrepareBatchArgmaxStage(ctx context.Context, args []string, out, stderr io.Writer) error {
 	fs := flag.NewFlagSet("prepare-batch-argmax-stage", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Use the approved immutable serving toolchain. Direct input hashes cover the compiler, CUDA header and link stub.")
+		fs.PrintDefaults()
+	}
 	kernelPath := fs.String("kernel-receipt", "", "reviewed BatchArgmax kernelreceipt/v0 path")
 	kernelPin := fs.String("kernel-receipt-sha256", "", "independently reviewed canonical kernel receipt SHA-256")
 	compiler := fs.String("compiler", "", "absolute reviewed stage C compiler path")

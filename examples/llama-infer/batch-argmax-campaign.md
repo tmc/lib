@@ -126,7 +126,11 @@ cudavet evaluate deployment-authorization "${ledger_seal[@]}" \
 
 Use the deployment reviewer’s canonical kernel receipt and compiler pins
 on the same Linux architecture and with the compiler and CUDA toolkit
-intended for serving. This step compiles the production stage wrapper
+intended for serving. Use an approved toolchain and toolkit kept immutable
+through preparation and serving rebuild. The direct input hashes cover the
+compiler executable, primary CUDA header and link stub. The site reviewer
+must also account for the compiler's helper programs, linker, and transitive
+headers. This step compiles the production stage wrapper
 twice, keeps both generations and compiler logs, and emits the digest only
 when the shared-object bytes agree. It does not load either library.
 
