@@ -63,29 +63,36 @@ func (c *Checkpoint) Upload(ctx context.Context, dst cuda.Slice[byte], stream *c
 	}
 	dev := stream.Device()
 	return c.upload(ctx, int64(dst.Len()), w, stream.Synchronize, func(capacity int) ([]byte, uploadEnqueue, func() error, error) {
-		var host cuda.HostAllocation[byte]
-		err := dev.WithContext(func() (err error) {
-			host, err = cuda.AllocHost[byte](capacity)
-			return err
-		})
-		free := func() error { return dev.WithContext(host.Close) }
+		host, free, err := allocUploadHost(dev, capacity)
 		if err != nil {
-			// An operation can allocate successfully before the enclosing
-			// context restore reports an error. Retain its cleanup too.
-			if host.Ptr() != 0 {
-				return nil, nil, free, err
-			}
-			return nil, nil, nil, err
+			return nil, nil, free, err
 		}
-		enqueue := func(offset int, count int) (uploadCompletion, error) {
-			completion, err := dst.Slice(offset, offset+count).CopyPrefixFromPinnedAsync(host, count, stream)
-			if completion == nil {
-				return nil, err
-			}
-			return completion, err
-		}
-		return host.Slice(), enqueue, free, nil
+		return host.Slice(), enqueueUpload(dst, host, stream), free, nil
 	})
+}
+
+func allocUploadHost(dev *cuda.Device, capacity int) (cuda.HostAllocation[byte], func() error, error) {
+	var host cuda.HostAllocation[byte]
+	err := dev.WithContext(func() (err error) {
+		host, err = cuda.AllocHost[byte](capacity)
+		return err
+	})
+	if host.Ptr() == 0 {
+		return host, nil, err
+	}
+	// The allocation may succeed before restoring the previous context
+	// fails. Return cleanup ownership even in that case.
+	return host, func() error { return dev.WithContext(host.Close) }, err
+}
+
+func enqueueUpload(dst cuda.Slice[byte], host cuda.HostAllocation[byte], stream *cuda.Stream) uploadEnqueue {
+	return func(offset, count int) (uploadCompletion, error) {
+		completion, err := dst.Slice(offset, offset+count).CopyPrefixFromPinnedAsync(host, count, stream)
+		if completion == nil {
+			return nil, err
+		}
+		return completion, err
+	}
 }
 
 type uploadEnqueue func(offset, count int) (uploadCompletion, error)
@@ -138,11 +145,17 @@ type uploadWriter struct {
 }
 
 func (u *uploadWriter) Write(p []byte) (int, error) {
+	n, err := u.writeAt(p, u.offset, u.enqueue)
+	u.offset += n
+	return n, err
+}
+
+func (u *uploadWriter) writeAt(p []byte, offset int, enqueue uploadEnqueue) (int, error) {
 	if len(p) > len(u.staging) || u.owner.completion != nil {
 		return 0, fmt.Errorf("weighttransfer: staging unavailable for %d bytes", len(p))
 	}
 	copy(u.staging, p)
-	completion, err := u.enqueue(u.offset, len(p))
+	completion, err := enqueue(offset, len(p))
 	u.owner.completion = completion
 	if completion != nil {
 		u.owner.drain = u.drain
@@ -157,7 +170,6 @@ func (u *uploadWriter) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	u.owner.completion = nil
-	u.offset += len(p)
 	u.queued++
 	if u.queued == uploadDrainChunks {
 		if err := u.drain(u.ctx); err != nil {
