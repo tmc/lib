@@ -128,7 +128,8 @@ inline void eg_emu_flush_hazards() {
 // accessing thread's clock. Agents are the cluster's threads, numbered
 // rank*blockDim+tid, and asynchronous copy agents: one per issuing thread
 // for cp.async, and one per issuing thread and mbarrier for bulk copies,
-// kept sparsely by key.
+// kept sparsely by key. A tcgen05.mma's operand reads belong to a reader
+// agent of the issuing thread (eg_emu_agent_umma), which only reads.
 
 // EG_EMU_HB_MUTATE breaks one ordering rule, for the detector's own tests:
 // 1 makes .relaxed arrives release, 2 drops the scope rule.
@@ -138,6 +139,7 @@ inline void eg_emu_flush_hazards() {
 
 constexpr uint64_t eg_emu_agent_async = 1ull << 63;
 constexpr uint64_t eg_emu_agent_cp_async = 1ull << 62;
+constexpr uint64_t eg_emu_agent_umma = 1ull << 61;
 constexpr int eg_emu_hb_max_threads = 8192;
 
 struct eg_emu_vc {
@@ -454,7 +456,10 @@ inline const char* eg_emu_hb_kind(bool earlier_write, bool write) {
 inline std::string eg_emu_hb_who(const eg_emu_epoch& e) {
     std::ostringstream oss;
     if (e.agent & eg_emu_agent_async) {
-        oss << ((e.agent & eg_emu_agent_cp_async) ? "cp.async copy" : "bulk copy") << " issued by thread " << e.tid;
+        oss << ((e.agent & eg_emu_agent_umma)       ? "tcgen05.mma operand read"
+                : (e.agent & eg_emu_agent_cp_async) ? "cp.async copy"
+                                                    : "bulk copy")
+            << " issued by thread " << e.tid;
     } else {
         oss << "thread " << e.tid << " (warp " << e.tid / 32 << ")";
     }
@@ -481,9 +486,9 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
     const bool atomic = me.atomic;
     eg_emu_hazard_block* hb = eg_emu_owner_hb(ptr);
     if (!hb) return;
-    eg_emu_count((me.agent & eg_emu_agent_async) ? eg_emu_cov_copy_bytes
-                 : write                         ? eg_emu_cov_write_bytes
-                                                 : eg_emu_cov_read_bytes,
+    eg_emu_count(write && (me.agent & eg_emu_agent_async) ? eg_emu_cov_copy_bytes
+                 : write                                  ? eg_emu_cov_write_bytes
+                                                          : eg_emu_cov_read_bytes,
                  static_cast<long long>(bytes));
     std::lock_guard<std::mutex> lock(hb->smem_mu);
     const int base_off = hb->offset_of(ptr);
@@ -510,7 +515,8 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
                     break;
                 }
         std::string tags = eg_emu_hb_kind(earlier_write, write);
-        if ((me.agent | e.agent) & eg_emu_agent_async) tags += ",copy";
+        auto copy = [](uint64_t agent) { return (agent & eg_emu_agent_async) && !(agent & eg_emu_agent_umma); };
+        if (copy(me.agent) || copy(e.agent)) tags += ",copy";
         eg_emu_record_hazard("shared_memory_race", hb->cta_id, me.tid, e.tid, off, oss.str(), tags);
     };
     bool reported = false;
@@ -1110,31 +1116,6 @@ inline void eg_emu_hazard_mbar_arrive_expect_tx_cluster(uint64_t* bar, uint32_t 
 inline void eg_emu_hazard_mbar_arrive_drop_cluster(uint64_t* bar, uint32_t count = 1) {
     eg_emu_hb_arrive_at(bar, count, 0, true, false, true, "eg_emu_mbar_arrive_drop_cluster", EG_EMU_SCOPE_CLUSTER);
 }
-// eg_emu_hazard_umma_read and eg_emu_hazard_umma_commit are the race
-// checker's view of tcgen05.mma and tcgen05.commit, for umma.h to call
-// under EG_EMU_HAZARD_CHECK. An MMA's operand read of n bytes at p counts
-// as a read by the issuing thread when it issues, as umma.h computes the
-// product then; a commit releases the issuing thread's clock on the
-// phase of bar it arrives on, as an arrive does, so a thread whose wait
-// observes that phase is ordered after the MMAs it covers.
-//
-// The hardware reads the operands asynchronously, until the commit's
-// phase completes. A stage the producer refills after the issuer's MMA
-// but before the commit is a race the issue-time read cannot show; a
-// reader agent ordered by the commit would.
-inline void eg_emu_hazard_umma_read(const void* p, size_t n) { eg_emu_smem_read(p, n); }
-
-// eg_emu_hazard_umma_commit must precede the commit's arrival on bar.
-inline void eg_emu_hazard_umma_commit(uint64_t* bar) {
-    const char* op = "tcgen05.commit";
-    eg_emu_vc* c = eg_emu_cur_vc();
-    if (!c) return;
-    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
-    std::lock_guard<std::mutex> lock(b->bar_mu);
-    eg_emu_mbar_check_live(b, bar, op);
-    eg_emu_hb_arrive_release(b, bar, 0, 0, op);
-}
-
 // eg_emu_hazard_mbar_arrive_multicast_sem arrives on the mbarrier at bar's
 // offset in each CTA of cta_mask, a release at sem's scope in each.
 inline void eg_emu_hazard_mbar_arrive_multicast_sem(uint64_t* bar, uint32_t count, uint32_t cta_mask, unsigned sem) {
@@ -1534,6 +1515,68 @@ inline void eg_emu_hazard_cp_async_bulk_tensor_2d(void* smem_dst, const eg_emu_t
 inline void eg_emu_hazard_ldmatrix_x4(uint32_t r[4], const void* row, bool trans) {
     eg_emu_smem_read(row, 16);
     eg_emu_ldmatrix_x4(r, row, trans);
+}
+
+// eg_emu_hazard_umma_read and eg_emu_hazard_umma_commit are the race
+// checker's view of tcgen05.mma and tcgen05.commit, for umma.h to call
+// under EG_EMU_HAZARD_CHECK. The tensor core reads an MMA's shared-memory
+// operands asynchronously, at any time until the mbarrier arrival of the
+// tcgen05.commit that covers it, so the read of n bytes at p belongs to a
+// reader agent of the issuing thread, not to the thread. It is checked at
+// the issue with the issuer's clock, so it races with a write the issuer
+// is not ordered after, and stamped with the agent's epoch, so a later
+// write races with it unless the writer observed the completion of a
+// commit's phase. The issuer's own later write races with it too: program
+// order does not order the issuer after its MMA. MMAs between two commits
+// share an agent; as with bulk copies, an agent is reused once the issuer
+// has observed its last read.
+inline thread_local std::vector<uint64_t> eg_emu_hb_umma_agents;
+inline thread_local uint64_t eg_emu_hb_umma_open = 0;  // agent of the uncommitted MMAs, or 0
+
+inline void eg_emu_hazard_umma_read(const void* p, size_t n) {
+    eg_emu_vc* c = eg_emu_cur_vc();
+    if (!c || !p || n == 0) return;
+    if (!eg_emu_hb_umma_open) {
+        for (uint64_t a : eg_emu_hb_umma_agents)
+            if (eg_emu_agent_ticks[a] <= c->get(a)) {
+                eg_emu_hb_umma_open = a;
+                break;
+            }
+        if (!eg_emu_hb_umma_open) {
+            eg_emu_hb_umma_open = eg_emu_agent_async | eg_emu_agent_umma | ((uint64_t)eg_emu_gid << 32) |
+                                  eg_emu_hb_umma_agents.size();
+            eg_emu_hb_umma_agents.push_back(eg_emu_hb_umma_open);
+        }
+        ++eg_emu_agent_ticks[eg_emu_hb_umma_open];
+    }
+    const uint64_t agent = eg_emu_hb_umma_open;
+    eg_emu_vc order = *c;
+    order.set(agent, eg_emu_agent_ticks[agent]);
+    eg_emu_epoch me;
+    me.agent = agent;
+    me.clk = eg_emu_agent_ticks[agent];
+    me.tid = eg_emu_tid;
+    me.rank = eg_emu_rank;
+    eg_emu_hb_access(p, n, false, order, me);
+}
+
+// eg_emu_hazard_umma_commit must precede the commit's arrival on bar. It
+// releases, on the phase of bar the arrival completes, the issuer's clock
+// and the reads of every MMA the issuer has issued: a commit tracks all of
+// the thread's earlier tcgen05 operations, including those an earlier
+// commit covered.
+inline void eg_emu_hazard_umma_commit(uint64_t* bar) {
+    const char* op = "tcgen05.commit";
+    eg_emu_vc* c = eg_emu_cur_vc();
+    if (!c) return;
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::lock_guard<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar_check_live(b, bar, op);
+    eg_emu_vc rel = *c;
+    for (uint64_t a : eg_emu_hb_umma_agents) rel.set(a, eg_emu_agent_ticks[a]);
+    eg_emu_hb_umma_open = 0;
+    eg_emu_hb_mbar_release(b, bar, eg_emu_mbar_get(b, bar, op).phase, rel);
+    eg_emu_hb_tick();
 }
 
 // --- 5. WGMMA warpgroup divergence tracking (C7519 detector) ---------------

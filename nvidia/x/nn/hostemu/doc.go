@@ -200,7 +200,12 @@
 // template argument, as in atomicAdd<float>(...), or goes through a
 // pointer such as &atomicAdd<float>, is not checked. Global memory and
 // fences other than eg_emu_fence_acq_rel are not tracked, nor are
-// tensor-core operand reads. One consequence is a known false positive:
+// tensor-core operand reads, except through eg_emu_hazard_umma_read and
+// eg_emu_hazard_umma_commit, which no header calls yet: there a
+// tcgen05.mma reads its shared-memory operands until the arrival of the
+// tcgen05.commit that covers it, so a write to an operand races with the
+// MMA unless the writer observed that commit's phase complete, the
+// issuer's own write included. One consequence is a known false positive:
 // a handoff through an atomic flag with __threadfence on each side,
 // which the PTX memory model orders, is reported as a race.
 // [HazardReport.Coverage] counts what was and says which mode ran.
