@@ -42,8 +42,10 @@ type DecoderVisit struct {
 }
 
 // DecoderPlanFromFacts plans individual layers without requiring them to
-// share one configuration. A nil visitLayers uses physical layer order.
-// Explicit visits index m.Layers and may refer to the same layer repeatedly.
+// share one configuration. A nil visitLayers uses Model.Visits when present
+// and otherwise visits each physical layer once in order. An explicit
+// visitLayers sequence is accepted only when Model.Visits is empty and may
+// refer to the same physical layer repeatedly.
 func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan, error) {
 	if m == nil {
 		return nil, fmt.Errorf("decoder plan: no model facts")
@@ -51,29 +53,36 @@ func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan,
 	if err := m.Validate(); err != nil {
 		return nil, fmt.Errorf("decoder plan: %w", err)
 	}
-	if len(m.Visits) != 0 {
-		return nil, fmt.Errorf("decoder plan: explicit model visits and KV slots are not lowered")
+	if len(m.Visits) != 0 && visitLayers != nil {
+		return nil, fmt.Errorf("decoder plan: visitLayers conflicts with explicit model visits")
 	}
-	if visitLayers == nil {
-		visitLayers = make([]int, len(m.Layers))
-		for i := range visitLayers {
-			visitLayers[i] = i
+	visits := m.Visits
+	if len(visits) == 0 {
+		if visitLayers == nil {
+			visitLayers = make([]int, len(m.Layers))
+			for i := range visitLayers {
+				visitLayers[i] = i
+			}
+		}
+		visits = make([]modelfacts.Visit, len(visitLayers))
+		for i, layer := range visitLayers {
+			visits[i] = modelfacts.Visit{Ordinal: i, Layer: layer, KVSlot: i}
 		}
 	}
-	if len(visitLayers) == 0 {
+	if len(visits) == 0 {
 		return nil, fmt.Errorf("decoder plan: no visits")
 	}
 	p := &DecoderPlan{
 		Layers: make([]DecoderLayerPlan, len(m.Layers)),
-		Visits: make([]DecoderVisit, len(visitLayers)),
+		Visits: make([]DecoderVisit, len(visits)),
 	}
 	counts := make([]int, len(m.Layers))
-	for i, layer := range visitLayers {
-		if layer < 0 || layer >= len(m.Layers) {
-			return nil, fmt.Errorf("decoder plan: visit %d selects layer %d outside [0, %d)", i, layer, len(m.Layers))
+	for i, v := range visits {
+		if v.Layer < 0 || v.Layer >= len(m.Layers) {
+			return nil, fmt.Errorf("decoder plan: visit %d selects layer %d outside [0, %d)", i, v.Layer, len(m.Layers))
 		}
-		p.Visits[i] = DecoderVisit{Index: i, Layer: layer, Occurrence: counts[layer], StateSlot: i}
-		counts[layer]++
+		p.Visits[i] = DecoderVisit{Index: v.Ordinal, Layer: v.Layer, Occurrence: counts[v.Layer], StateSlot: v.KVSlot}
+		counts[v.Layer]++
 	}
 	for i, l := range m.Layers {
 		p.Layers[i].Layer = i
@@ -93,6 +102,7 @@ func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan,
 		p.Layers[i].ABI = DecoderLayerABI{Weights: m.Weights, KVCache: m.KVCache, RoPE: rope, State: state}
 		layer := *m
 		layer.Layers = []modelfacts.Layer{l}
+		layer.Visits = nil
 		cfg, err := ArchConfigFromFacts(&layer)
 		if err != nil {
 			p.Layers[i].Unsupported = err.Error()
@@ -107,17 +117,12 @@ func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan,
 // current complete decoder semantics. The layer-only compiler does not apply
 // RoPE and is therefore insufficient for any supported attention facts today.
 func CheckDecoderPlan(p *DecoderPlan) error {
-	if p == nil || len(p.Visits) == 0 {
-		return fmt.Errorf("check decoder plan: no visits")
+	if err := checkDecoderVisits(p); err != nil {
+		return fmt.Errorf("check decoder plan: %w", err)
 	}
-	counts := make([]int, len(p.Layers))
 	for i, v := range p.Visits {
-		if v.Index != i || v.StateSlot != i || v.Layer < 0 || v.Layer >= len(p.Layers) || v.Occurrence != counts[v.Layer] {
-			return fmt.Errorf("check decoder plan: invalid visit %+v", v)
-		}
-		counts[v.Layer]++
 		l := p.Layers[v.Layer]
-		if l.Layer != v.Layer || l.Config == nil || l.Unsupported != "" {
+		if l.Config == nil || l.Unsupported != "" {
 			return fmt.Errorf("check decoder plan: visit %d layer %d unsupported: %s", i, v.Layer, l.Unsupported)
 		}
 	}
@@ -131,4 +136,23 @@ func CheckDecoderPlan(p *DecoderPlan) error {
 		return fmt.Errorf("check decoder plan: visit %d layer %d: cache format %q unsupported; attention requires e4m3", i, v.Layer, abi.KVCache)
 	}
 	return fmt.Errorf("check decoder plan: visit %d layer %d: RoPE lowering unavailable", i, v.Layer)
+}
+
+// checkDecoderVisits rejects forged ordinals, occurrences and shared slots
+// independently of the physical layer capability checks.
+func checkDecoderVisits(p *DecoderPlan) error {
+	if p == nil || len(p.Visits) == 0 {
+		return fmt.Errorf("no visits")
+	}
+	counts := make([]int, len(p.Layers))
+	slots := make(map[int]bool, len(p.Visits))
+	for i, v := range p.Visits {
+		if v.Index != i || v.StateSlot < 0 || slots[v.StateSlot] || v.Layer < 0 || v.Layer >= len(p.Layers) ||
+			v.Occurrence != counts[v.Layer] || p.Layers[v.Layer].Layer != v.Layer {
+			return fmt.Errorf("invalid visit %+v", v)
+		}
+		counts[v.Layer]++
+		slots[v.StateSlot] = true
+	}
+	return nil
 }

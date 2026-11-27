@@ -8,7 +8,8 @@ import (
 )
 
 // DecoderState contains zero-initialized mutable state for logical visits.
-// Visits are indexed by DecoderVisit.StateSlot.
+// Visits are indexed by DecoderVisit.StateSlot. Host allocation requires
+// dense slot IDs from zero through the number of visits minus one.
 type DecoderState struct {
 	Visits []DecoderVisitState
 }
@@ -60,8 +61,8 @@ func stateABI(m *graph.Model, l graph.Layer) (DecoderStateABI, error) {
 
 // AllocateDecoderState reserves host reference state for batch sequences.
 // Each attention cache uses [batch, tokenCapacity, KVHeads, HeadDim] in
-// model KVCache format, without paging or GPU-specific padding. Recurrent
-// buffers use the typed layer's per-sequence layout with batch prepended.
+// model KVCache format, without paging, window compaction or GPU padding.
+// Recurrent buffers use the typed layer's per-sequence layout with batch prepended.
 // The history axis is chronological, oldest first. Each visited layer's
 // state ABI must agree with the model facts. maxBytes bounds the sum of buffer
 // bytes and should be set to the caller's available memory budget.
@@ -75,20 +76,31 @@ func AllocateDecoderState(m *graph.Model, p *DecoderPlan, batch, tokenCapacity, 
 	if batch <= 0 || tokenCapacity <= 0 || maxBytes <= 0 {
 		return nil, fmt.Errorf("allocate decoder state: batch, token capacity and byte limit must be positive")
 	}
-	if p == nil || len(p.Visits) == 0 || len(p.Layers) != len(m.Layers) {
+	if p == nil || len(p.Layers) != len(m.Layers) {
 		return nil, fmt.Errorf("allocate decoder state: plan does not match model layers")
+	}
+	if err := checkDecoderVisits(p); err != nil {
+		return nil, fmt.Errorf("allocate decoder state: %w", err)
+	}
+	if len(m.Visits) != 0 && len(p.Visits) != len(m.Visits) {
+		return nil, fmt.Errorf("allocate decoder state: plan does not match model visits")
 	}
 	state := &DecoderState{Visits: make([]DecoderVisitState, len(p.Visits))}
 	sizes := make([][2]int, len(p.Visits))
-	counts := make([]int, len(m.Layers))
 	total := 0
 	for i, visit := range p.Visits {
-		if visit.Index != i || visit.StateSlot != i || visit.Layer < 0 || visit.Layer >= len(m.Layers) ||
-			visit.Occurrence != counts[visit.Layer] || p.Layers[visit.Layer].Layer != visit.Layer {
+		if len(m.Visits) != 0 {
+			fact := m.Visits[i]
+			if visit.Layer != fact.Layer || visit.StateSlot != fact.KVSlot {
+				return nil, fmt.Errorf("allocate decoder state: visit %d differs from model facts", i)
+			}
+		} else if visit.StateSlot != i {
 			return nil, fmt.Errorf("allocate decoder state: invalid visit %+v", visit)
 		}
-		counts[visit.Layer]++
-		v := &state.Visits[i]
+		if visit.StateSlot >= len(state.Visits) {
+			return nil, fmt.Errorf("allocate decoder state: sparse state slot %d is unsupported", visit.StateSlot)
+		}
+		v := &state.Visits[visit.StateSlot]
 		v.Visit = visit
 		abi, err := stateABI(m, m.Layers[visit.Layer])
 		if err != nil {
@@ -114,7 +126,7 @@ func AllocateDecoderState(m *graph.Model, p *DecoderPlan, batch, tokenCapacity, 
 				return nil, fmt.Errorf("allocate decoder state: visit %d exceeds %d byte limit", i, maxBytes)
 			}
 			total += n
-			sizes[i][j] = n
+			sizes[visit.StateSlot][j] = n
 		}
 	}
 	data, err := makeStateArena(total)

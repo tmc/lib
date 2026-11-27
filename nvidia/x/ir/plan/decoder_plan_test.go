@@ -116,13 +116,93 @@ func ExampleCheckDecoderPlan() {
 	// Output: check decoder plan: visit 0 layer 0: cache format "bf16" unsupported; attention requires e4m3
 }
 
-func TestDecoderPlanRejectsUnsupportedExplicitVisitSlots(t *testing.T) {
-	m := testFacts(256, 512, 2, 4, 2, 64)
-	m.Visits = []graph.Visit{{Ordinal: 0, Layer: 1, KVSlot: 3}}
-	if err := m.Validate(); err != nil {
+// TestPL20VisitPlanning exercises the handoff schedule and KV geometry
+// with synthetic names and permuted slot IDs. It does not bind weights.
+func TestPL20VisitPlanning(t *testing.T) {
+	m := testFacts(960, 3840, 20, 16, 2, 128)
+	for i := range m.Layers {
+		l := &m.Layers[i]
+		if i == 7 || i == 15 || i == 19 {
+			l.RoPE = nil
+			l.Attention.ScaleExpr = &graph.QScaleExpr{Kind: graph.QScaleLog1pPos, DType: "f32", ScaleParam: "fixture_ml4"}
+		} else {
+			l.RoPE = &graph.RoPE{Theta: 10000, RotaryDim: 128}
+			l.Attention.SlidingWindow = 512
+		}
+	}
+	for _, r := range [][2]int{{0, 5}, {5, 15}, {5, 15}, {5, 15}, {15, 20}} {
+		for i := r[0]; i < r[1]; i++ {
+			n := len(m.Visits)
+			m.Visits = append(m.Visits, graph.Visit{Ordinal: n, Layer: i, KVSlot: (7*n + 3) % 40})
+		}
+	}
+	p, err := DecoderPlanFromFacts(m, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecoderPlanFromFacts(m, nil); err == nil || !strings.Contains(err.Error(), "explicit model visits and KV slots are not lowered") {
-		t.Fatalf("explicit slots not refused: %v", err)
+	if len(p.Layers) != 20 || len(p.Visits) != 40 {
+		t.Fatalf("got %d physical layers and %d visits", len(p.Layers), len(p.Visits))
+	}
+	var full []int
+	for i, v := range p.Visits {
+		fact := m.Visits[i]
+		if v.Index != fact.Ordinal || v.Layer != fact.Layer || v.StateSlot != fact.KVSlot {
+			t.Fatalf("visit %d = %+v, want exact binding %+v", i, v, fact)
+		}
+		if p.Layers[v.Layer].ABI.RoPE == nil {
+			full = append(full, v.Index)
+		}
+	}
+	if !reflect.DeepEqual(full, []int{7, 17, 27, 35, 39}) ||
+		p.Visits[7].Occurrence != 0 || p.Visits[17].Occurrence != 1 || p.Visits[27].Occurrence != 2 {
+		t.Fatalf("unexpected full attention visits %v, repeated visits %+v %+v %+v", full, p.Visits[7], p.Visits[17], p.Visits[27])
+	}
+	if err := CheckDecoderPlan(p); err == nil || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("unlowered PL20 operations not refused: %v", err)
+	}
+	if _, err := DecoderPlanFromFacts(m, []int{0, 1}); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("conflicting schedule not refused: %v", err)
+	}
+
+	const capTokens, bytesPerKV = 3, 3 * 2 * 128 * 2 // BF16 K or V.
+	s, err := AllocateDecoderState(m, p, 1, capTokens, 40*2*bytesPerKV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range p.Visits {
+		state := &s.Visits[v.StateSlot]
+		if state.Visit != v || len(state.K.Data) != bytesPerKV || len(state.V.Data) != bytesPerKV {
+			t.Fatalf("visit %d state slot %d has wrong identity or geometry", i, v.StateSlot)
+		}
+		state.K.Data[0] = byte(i + 1)
+	}
+	for i, v := range p.Visits {
+		state := &s.Visits[v.StateSlot]
+		if state.K.Data[0] != byte(i+1) || state.V.Data[0] != 0 {
+			t.Fatalf("visit %d aliases another state buffer", i)
+		}
+	}
+	p.Visits[7].StateSlot, p.Visits[17].StateSlot = p.Visits[17].StateSlot, p.Visits[7].StateSlot
+	if _, err := AllocateDecoderState(m, p, 1, capTokens, 40*2*bytesPerKV); err == nil || !strings.Contains(err.Error(), "differs from model facts") {
+		t.Fatalf("changed slot binding not refused: %v", err)
+	}
+	p.Visits[17].StateSlot = p.Visits[7].StateSlot
+	if err := CheckDecoderPlan(p); err == nil || !strings.Contains(err.Error(), "invalid visit") {
+		t.Fatalf("duplicate slot not refused: %v", err)
+	}
+}
+
+func TestDecoderPlanPreservesSparseSlots(t *testing.T) {
+	m := testFacts(256, 512, 2, 4, 2, 64)
+	m.Visits = []graph.Visit{{Ordinal: 0, Layer: 1, KVSlot: 3000}}
+	p, err := DecoderPlanFromFacts(m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Visits[0].StateSlot; got != 3000 {
+		t.Fatalf("sparse slot was renumbered to %d", got)
+	}
+	if _, err := AllocateDecoderState(m, p, 1, 1, 1024); err == nil || !strings.Contains(err.Error(), "sparse state slot") {
+		t.Fatalf("sparse slot allocation not refused: %v", err)
 	}
 }
