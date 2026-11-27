@@ -84,6 +84,16 @@ func qwen35Units() []unit {
 		kernel{entry: "qwen35_m7_dual_fp8_probe", block: 64, launcher: qwen35Dir + "/m7_target_cuda.go launchPackedPair"},
 		kernel{entry: "qwen35_m7_dual_bf16_head_probe", block: 64, launcher: qwen35Dir + "/m7_target_cuda.go launchPackedPair"},
 	)
+	pairLaunch := qwen35Dir + "/mtp_pair_cuda.go project"
+	mtp := append(append([]kernel(nil), kernels...),
+		kernel{entry: "qwen35_mtp_pair_bf16", block: 128, launcher: pairLaunch},
+		kernel{entry: "qwen35_mtp_pair_fp8_block", block: 128, launcher: pairLaunch},
+	)
+	mtpNVFP4 := append(append([]kernel(nil), mtp...),
+		kernel{entry: "qwen35_mtp_pair_fp8_tensor", block: 128, launcher: pairLaunch},
+		kernel{entry: "qwen35_mtp_pair_nvfp4", block: 128, launcher: pairLaunch},
+	)
+	mtpPrefill := append(append([]kernel(nil), prefill...), mtp[len(kernels):]...)
 	var out []unit
 	for _, variant := range []struct {
 		name    string
@@ -94,6 +104,9 @@ func qwen35Units() []unit {
 		{"dense", dense, kernels, false},
 		{"dense-bf16-state", dense, kernels, true},
 		{"packed-m7", withSource("m7DualFP8ProbeCUDA", "m7DualBF16HeadProbeCUDA"), m7, true},
+		{"mtp-fp8", withSource("mtpPairKernelSourceCUDA"), mtp, true},
+		{"mtp-fp8-prefill-mma", withSource("prefillFP8KernelSourceCUDA", "mtpPairKernelSourceCUDA"), mtpPrefill, true},
+		{"mtp-nvfp4", withSource("mtpPairKernelSourceCUDA", "mtpNVPairKernelSourceCUDA"), mtpNVFP4, false},
 		{"moe", withSource("MoEKernelSourceCUDA"), routed, false},
 		{"invariant", withSource("InvariantKernelSourceCUDA"), invariant, true},
 		{"prefill-fp8-mma", withSource("prefillFP8KernelSourceCUDA"), prefill, true},
@@ -127,9 +140,11 @@ var qwen35Sites = map[string]site{
 	qwen35Dir + "/m7_dual_fp8_source.go":       {n: 1, units: []string{"qwen35/packed-m7"}},
 	qwen35Dir + "/m7_dual_bf16_head_source.go": {n: 1, units: []string{"qwen35/packed-m7"}},
 
-	qwen35Dir + "/prefill_fp8_source.go":     {n: 4, units: []string{"qwen35/prefill-fp8-mma"}},
+	qwen35Dir + "/prefill_fp8_source.go":     {n: 4, units: []string{"qwen35/prefill-fp8-mma", "qwen35/mtp-fp8-prefill-mma"}},
 	qwen35Dir + "/invariant_source.go":       {n: 3, units: []string{"qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
 	qwen35Dir + "/invariant_nvfp4_source.go": {n: 1, units: []string{"qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
-	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/prefill-fp8-mma", "qwen35/packed-m7"}},
+	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/prefill-fp8-mma", "qwen35/packed-m7", "qwen35/mtp-fp8", "qwen35/mtp-nvfp4", "qwen35/mtp-fp8-prefill-mma"}},
 	qwen35Dir + "/moe_source.go":             {n: 3, units: []string{"qwen35/moe", "qwen35/invariant-nvfp4-moe"}},
+	qwen35Dir + "/mtp_pair_source.go":        {n: 2, units: []string{"qwen35/mtp-fp8", "qwen35/mtp-nvfp4", "qwen35/mtp-fp8-prefill-mma"}},
+	qwen35Dir + "/mtp_nvpair_source.go":      {n: 2, units: []string{"qwen35/mtp-nvfp4"}},
 }
