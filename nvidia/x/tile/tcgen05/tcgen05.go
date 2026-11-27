@@ -530,9 +530,13 @@ EG_DEV void eg_tcgen05_wait() {
 #endif
 }
 
+// eg_tcgen05_ld_f32 loads count float32 columns of TMEM lane row into
+// reg_out and waits for them (tcgen05.wait::ld), so reg_out is ready on
+// return.
 EG_DEV void eg_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, int col_offset, int count) {
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     eg_emu_tcgen05_ld_f32(reg_out, tmem_addr, row, col_offset, count);
+    eg_emu_tcgen05_wait_ld();
 #elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
     for (int c = 0; c < count; c += 4) {
         const uint32_t addr = ((uint32_t)(row & 0x7f) << 16) | ((tmem_addr + (uint32_t)col_offset + (uint32_t)c) & 0xffffu);
@@ -541,6 +545,7 @@ EG_DEV void eg_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, int c
             : "=f"(reg_out[c]), "=f"(reg_out[c + 1]), "=f"(reg_out[c + 2]), "=f"(reg_out[c + 3])
             : "r"(addr) : "memory");
     }
+    asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
 #endif
 }
 

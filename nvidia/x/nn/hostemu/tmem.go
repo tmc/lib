@@ -29,6 +29,14 @@ func TMEMHeader() string {
 // error if any TMEM synchronization hazard (such as tcgen05.ld before
 // tcgen05.wait) or TMEM lifecycle error (such as leaked columns on CTA exit)
 // occurred.
+//
+// A tcgen05.ld (eg_emu_tcgen05_ld_f32) completes only at the thread's next
+// tcgen05.wait::ld (eg_emu_tcgen05_wait_ld): its registers hold NaN until
+// then, and an eg_emu_tmem_dealloc or tcgen05.mma that reaches its columns
+// first is an error. Under clang, unless launch.NoRawPointers is set, the
+// kernel source is compiled with the instrumentation CheckHazards uses for
+// raw pointers, and a read of the registers before the wait is an error
+// too; with another compiler such a read only sees NaN.
 func RunWithTMEM(ctx context.Context, src string, launch Launch, args ...Arg) error {
 	dir, err := os.MkdirTemp("", "cudahostemu-tmem-*")
 	if err != nil {
@@ -55,6 +63,17 @@ func RunWithTMEM(ctx context.Context, src string, launch Launch, args ...Arg) er
 	fullSrc.WriteString(src)
 
 	flags := append([]string{"-DEG_EMU=1"}, launch.Flags...)
+	raw, rawFlags, err := rawPointerTracking(dir, launch)
+	if err != nil {
+		return err
+	}
+	if raw {
+		// The registers a load fills are locals, which the address
+		// sanitizer leaves alone where its stack-safety analysis proves an
+		// access in bounds.
+		flags = append(flags, rawFlags...)
+		flags = append(flags, "-mllvm", "-asan-use-stack-safety=0")
+	}
 	res, err := Run(ctx, dir, Program{
 		Source:  fullSrc.String(),
 		Launch:  launchStmt,

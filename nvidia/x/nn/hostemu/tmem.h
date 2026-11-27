@@ -42,6 +42,17 @@ struct eg_emu_tmem_alloc_range {
     bool active = false;
 };
 
+// An eg_emu_tmem_ld is a tcgen05.ld in flight: thread tid's load of count
+// columns from col of lane row into dst, which lands at the thread's next
+// eg_emu_tcgen05_wait_ld.
+struct eg_emu_tmem_ld {
+    int tid = 0;
+    float* dst = nullptr;
+    int row = 0;
+    uint32_t col = 0;
+    int count = 0;
+};
+
 struct eg_emu_tmem_cta {
     std::mutex mu;
     int cta_id = 0;
@@ -56,6 +67,7 @@ struct eg_emu_tmem_cta {
 
     std::vector<eg_emu_tmem_alloc_range> alloc_history;
     std::vector<eg_emu_tmem_alloc_range> dealloc_history;
+    std::vector<eg_emu_tmem_ld> loads;  // in flight, by every thread of the CTA
     int mma_executed_seq = 0;
     int commit_executed_seq = 0;
     int wait_executed_seq = 0;
@@ -102,6 +114,35 @@ inline eg_emu_tmem_cta* eg_emu_get_tmem_cta() {
     }
     eg_emu_cur_tmem_cta = ptr.get();
     return eg_emu_cur_tmem_cta;
+}
+
+// eg_emu_tmem_ld_regs are the destinations of the current thread's loads
+// in flight, for the register-read check.
+struct eg_emu_tmem_ld_regs {
+    uintptr_t lo = 0, hi = 0;
+    int cta = 0, row = 0;
+    uint32_t col = 0;
+    bool reported = false;
+};
+inline thread_local std::vector<eg_emu_tmem_ld_regs> eg_emu_tmem_cur_loads;
+
+// eg_emu_tmem_inflight_locked returns a load in flight in cta that reads a
+// column in [col, col + n), or nil. The caller holds cta->mu.
+inline const eg_emu_tmem_ld* eg_emu_tmem_inflight_locked(const eg_emu_tmem_cta* cta, uint32_t col, uint32_t n) {
+    for (const eg_emu_tmem_ld& l : cta->loads) {
+        if (l.col < col + n && col < l.col + static_cast<uint32_t>(l.count)) return &l;
+    }
+    return nullptr;
+}
+
+// eg_emu_tmem_inflight_msg describes the load l in flight in cta, which
+// what (a dealloc or an MMA) cuts short.
+inline std::string eg_emu_tmem_inflight_msg(const eg_emu_tmem_cta* cta, const eg_emu_tmem_ld& l, const char* what) {
+    std::ostringstream oss;
+    oss << "CTA " << cta->cta_id << " " << what << " TMEM columns [" << l.col << ", " << (l.col + l.count)
+        << ") while thread " << l.tid << "'s eg_emu_tcgen05_ld_f32 of lane " << l.row
+        << " is in flight (no eg_emu_tcgen05_wait_ld() since)";
+    return oss.str();
 }
 
 inline int eg_emu_tmem_cur_tid() {
@@ -268,6 +309,10 @@ inline void eg_emu_tmem_dealloc(uint32_t tmem_addr, uint32_t num_cols) {
         eg_emu_tmem_record_error(oss.str());
         return;
     }
+    std::string inflight;
+    if (const eg_emu_tmem_ld* l = eg_emu_tmem_inflight_locked(cta, tmem_addr, num_cols)) {
+        inflight = eg_emu_tmem_inflight_msg(cta, *l, "eg_emu_tmem_dealloc frees");
+    }
     cta->alloc_history[match_idx].active = false;
     cta->dealloc_history.push_back({tmem_addr, num_cols, false});
     for (uint32_t r = 0; r < eg_emu_tmem_max_rows; ++r) {
@@ -284,6 +329,8 @@ inline void eg_emu_tmem_dealloc(uint32_t tmem_addr, uint32_t num_cols) {
     } else {
         cta->leaked_cols = 0;
     }
+    lock.unlock();
+    if (!inflight.empty()) eg_emu_tmem_record_error(inflight);
 }
 
 inline void eg_emu_tmem_relinquish_alloc_permit() {
@@ -292,8 +339,11 @@ inline void eg_emu_tmem_relinquish_alloc_permit() {
     cta->relinquished = true;
 }
 
+// eg_emu_tmem_validate_mma_locked reports in err_out, returning false, an
+// MMA that cannot run, and in hazard_out an MMA that runs but overwrites
+// the source of a tcgen05.ld still in flight.
 inline bool eg_emu_tmem_validate_mma_locked(eg_emu_tmem_cta* cta, uint32_t tmem_d, int M, int N, int K,
-                                            const char* op, std::string* err_out) {
+                                            const char* op, std::string* err_out, std::string* hazard_out) {
     if (M <= 0 || M > static_cast<int>(eg_emu_tmem_max_rows) ||
         N <= 0 || N > static_cast<int>(eg_emu_tmem_max_cols) || K <= 0 ||
         tmem_d + static_cast<uint32_t>(N) > eg_emu_tmem_max_cols) {
@@ -311,6 +361,9 @@ inline bool eg_emu_tmem_validate_mma_locked(eg_emu_tmem_cta* cta, uint32_t tmem_
             *err_out = oss.str();
             return false;
         }
+    }
+    if (const eg_emu_tmem_ld* l = eg_emu_tmem_inflight_locked(cta, tmem_d, static_cast<uint32_t>(N))) {
+        *hazard_out = eg_emu_tmem_inflight_msg(cta, *l, (std::string(op) + " overwrites").c_str());
     }
     return true;
 }
@@ -333,8 +386,8 @@ inline void eg_emu_tcgen05_mma_bf16(uint32_t tmem_d, const void* smem_a, const v
         eg_emu_tmem_record_error("eg_emu_tcgen05_mma_bf16: null shared-memory operand pointer");
         return;
     }
-    std::string err;
-    if (!eg_emu_tmem_validate_mma_locked(cta, tmem_d, M, N, K, "eg_emu_tcgen05_mma_bf16", &err)) {
+    std::string err, hazard;
+    if (!eg_emu_tmem_validate_mma_locked(cta, tmem_d, M, N, K, "eg_emu_tcgen05_mma_bf16", &err, &hazard)) {
         lock.unlock();
         eg_emu_tmem_record_error(err);
         return;
@@ -362,6 +415,8 @@ inline void eg_emu_tcgen05_mma_bf16(uint32_t tmem_d, const void* smem_a, const v
     for (int n = 0; n < N; ++n) {
         cta->col_state[tmem_d + static_cast<uint32_t>(n)] = eg_emu_tmem_col_uncommitted;
     }
+    lock.unlock();
+    if (!hazard.empty()) eg_emu_tmem_record_error(hazard);
 }
 
 // eg_emu_tcgen05_mma_e4m3 computes D[M, N] = (accum_enable ? D : 0) + A[M, K] * B[N, K]^T
@@ -382,8 +437,8 @@ inline void eg_emu_tcgen05_mma_e4m3(uint32_t tmem_d, const void* smem_a, const v
         eg_emu_tmem_record_error("eg_emu_tcgen05_mma_e4m3: null shared-memory operand pointer");
         return;
     }
-    std::string err;
-    if (!eg_emu_tmem_validate_mma_locked(cta, tmem_d, M, N, K, "eg_emu_tcgen05_mma_e4m3", &err)) {
+    std::string err, hazard;
+    if (!eg_emu_tmem_validate_mma_locked(cta, tmem_d, M, N, K, "eg_emu_tcgen05_mma_e4m3", &err, &hazard)) {
         lock.unlock();
         eg_emu_tmem_record_error(err);
         return;
@@ -411,6 +466,8 @@ inline void eg_emu_tcgen05_mma_e4m3(uint32_t tmem_d, const void* smem_a, const v
     for (int n = 0; n < N; ++n) {
         cta->col_state[tmem_d + static_cast<uint32_t>(n)] = eg_emu_tmem_col_uncommitted;
     }
+    lock.unlock();
+    if (!hazard.empty()) eg_emu_tmem_record_error(hazard);
 }
 
 // eg_emu_tcgen05_mma_nvfp4 computes block-scaled NVFP4 (E2M1 with E4M3 block-16 scales)
@@ -433,8 +490,8 @@ inline void eg_emu_tcgen05_mma_nvfp4(uint32_t tmem_d,
         eg_emu_tmem_record_error("eg_emu_tcgen05_mma_nvfp4: null fp4 pointer or K not a multiple of 16");
         return;
     }
-    std::string err;
-    if (!eg_emu_tmem_validate_mma_locked(cta, tmem_d, M, N, K, "eg_emu_tcgen05_mma_nvfp4", &err)) {
+    std::string err, hazard;
+    if (!eg_emu_tmem_validate_mma_locked(cta, tmem_d, M, N, K, "eg_emu_tcgen05_mma_nvfp4", &err, &hazard)) {
         lock.unlock();
         eg_emu_tmem_record_error(err);
         return;
@@ -468,6 +525,8 @@ inline void eg_emu_tcgen05_mma_nvfp4(uint32_t tmem_d,
     for (int n = 0; n < N; ++n) {
         cta->col_state[tmem_d + static_cast<uint32_t>(n)] = eg_emu_tmem_col_uncommitted;
     }
+    lock.unlock();
+    if (!hazard.empty()) eg_emu_tmem_record_error(hazard);
 }
 
 inline void eg_emu_tcgen05_mma_nvfp4(uint32_t tmem_d,
@@ -521,9 +580,15 @@ inline void eg_emu_tcgen05_wait() {
     }
 }
 
-// eg_emu_tcgen05_ld_f32 loads count float32 accumulators for lane row from
-// TMEM columns [tmem_addr + col_offset, tmem_addr + col_offset + count).
-// If called before eg_emu_tcgen05_wait(), it reads the poisoned NaN and
+// eg_emu_tcgen05_ld_f32 is tcgen05.ld: it loads count float32 accumulators
+// for lane row from TMEM columns [tmem_addr + col_offset, tmem_addr +
+// col_offset + count) into reg_out, asynchronously. The registers hold NaN
+// until the thread's next eg_emu_tcgen05_wait_ld (tcgen05.wait::ld), and
+// the load reads TMEM then, as late as the PTX ISA allows. An
+// eg_emu_tmem_dealloc of the columns, or a tcgen05.mma that writes them,
+// before that wait is an error, and so is a read of reg_out when the
+// kernel is compiled with raw-pointer tracking (see RunWithTMEM). If
+// called before eg_emu_tcgen05_wait(), it reads the poisoned NaN and
 // increments eg_emu_tmem_error_count().
 inline void eg_emu_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, int col_offset, int count) {
     if (!reg_out || count <= 0) return;
@@ -554,8 +619,17 @@ inline void eg_emu_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, i
             bad_col = c;
             bad_state = st;
         }
-        reg_out[i] = __uint_as_float(cta->live_bits[row][c]);
+        reg_out[i] = __uint_as_float(eg_emu_tmem_nan_bits);
     }
+    const int tid = eg_emu_tmem_cur_tid();
+    cta->loads.push_back({tid, reg_out, row, start_col, count});
+    eg_emu_tmem_ld_regs r;
+    r.lo = reinterpret_cast<uintptr_t>(reg_out);
+    r.hi = r.lo + sizeof(float) * static_cast<size_t>(count);
+    r.cta = cta->cta_id;
+    r.row = row;
+    r.col = start_col;
+    eg_emu_tmem_cur_loads.push_back(r);
     lock.unlock();
     if (hazard) {
         std::ostringstream oss;
@@ -565,6 +639,78 @@ inline void eg_emu_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, i
         eg_emu_tmem_record_error(oss.str());
     }
 }
+
+// eg_emu_tcgen05_wait_ld is tcgen05.wait::ld: the calling thread's loads in
+// flight read TMEM and land in their registers.
+inline void eg_emu_tcgen05_wait_ld() {
+    eg_emu_tmem_cta* cta = eg_emu_get_tmem_cta();
+    const int tid = eg_emu_tmem_cur_tid();
+    std::lock_guard<std::mutex> lock(cta->mu);
+    auto& ls = cta->loads;
+    for (auto it = ls.begin(); it != ls.end();) {
+        if (it->tid != tid) {
+            ++it;
+            continue;
+        }
+        for (int i = 0; i < it->count; ++i) {
+            it->dst[i] = __uint_as_float(cta->live_bits[it->row][it->col + static_cast<uint32_t>(i)]);
+        }
+        it = ls.erase(it);
+    }
+    eg_emu_tmem_cur_loads.clear();
+}
+
+#ifdef EG_EMU_TRACK_RAW
+// When RunWithTMEM tracks raw pointers, the kernel source is compiled with
+// the address sanitizer's instrumentation and no runtime, as CheckHazards
+// does: each load in it calls eg_emu_tmem_raw_read, which reports a read
+// of a register that a tcgen05.ld still in flight is to fill. The
+// emulator's headers are not instrumented, so eg_emu_tcgen05_wait_ld
+// landing the registers is not a read.
+inline void eg_emu_tmem_raw_read(uintptr_t a, size_t n) {
+    for (eg_emu_tmem_ld_regs& r : eg_emu_tmem_cur_loads) {
+        if (r.reported || a >= r.hi || a + n <= r.lo) continue;
+        r.reported = true;
+        std::ostringstream oss;
+        oss << "CTA " << r.cta << " thread " << eg_emu_tmem_cur_tid()
+            << " read the result of eg_emu_tcgen05_ld_f32 (lane " << r.row << ", TMEM column "
+            << (r.col + (std::max(a, r.lo) - r.lo) / sizeof(float))
+            << ") before eg_emu_tcgen05_wait_ld()";
+        eg_emu_tmem_record_error(oss.str());
+    }
+}
+
+extern "C" {
+#define EG_EMU_TMEM_RAW_HOOKS(n)                                                          \
+    void __asan_load##n(uintptr_t a) {                                                  \
+        if (!eg_emu_tmem_cur_loads.empty()) eg_emu_tmem_raw_read(a, n);                 \
+    }                                                                                   \
+    void __asan_store##n(uintptr_t) {}
+EG_EMU_TMEM_RAW_HOOKS(1)
+EG_EMU_TMEM_RAW_HOOKS(2)
+EG_EMU_TMEM_RAW_HOOKS(4)
+EG_EMU_TMEM_RAW_HOOKS(8)
+EG_EMU_TMEM_RAW_HOOKS(16)
+#undef EG_EMU_TMEM_RAW_HOOKS
+void __asan_loadN(uintptr_t a, size_t n) {
+    if (!eg_emu_tmem_cur_loads.empty()) eg_emu_tmem_raw_read(a, n);
+}
+void __asan_storeN(uintptr_t, size_t) {}
+void* __asan_memcpy(void* d, const void* s, size_t n) {
+    if (!eg_emu_tmem_cur_loads.empty()) eg_emu_tmem_raw_read(reinterpret_cast<uintptr_t>(s), n);
+    return std::memcpy(d, s, n);
+}
+void* __asan_memmove(void* d, const void* s, size_t n) {
+    if (!eg_emu_tmem_cur_loads.empty()) eg_emu_tmem_raw_read(reinterpret_cast<uintptr_t>(s), n);
+    return std::memmove(d, s, n);
+}
+void* __asan_memset(void* d, int c, size_t n) { return std::memset(d, c, n); }
+void __asan_handle_no_return() {}
+void __sanitizer_annotate_contiguous_container(const void*, const void*, const void*, const void*) {}
+void __sanitizer_annotate_double_ended_contiguous_container(const void*, const void*, const void*, const void*,
+                                                            const void*, const void*) {}
+}
+#endif
 
 // --- TMEM-aware kernel runner ----------------------------------------------
 
@@ -618,6 +764,7 @@ void eg_emu_tmem_run(dim3 grid, dim3 block, size_t smem, int cluster, F body) {
                     eg_emu_rank = r;
                     eg_emu_tmem_tid = i;
                     eg_emu_cur_tmem_cta = tctas[r].get();
+                    eg_emu_tmem_cur_loads.clear();
                     eg_emu_cp_pending.clear();
                     eg_emu_cp_committed = 0;
                     eg_emu_wg_async = false;

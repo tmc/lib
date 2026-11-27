@@ -2,6 +2,8 @@ package train
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 func TestStochasticRoundE2M1Unbiased(t *testing.T) {
@@ -397,4 +400,100 @@ func TestStochasticRoundE2M1SaturationEmulated(t *testing.T) {
 			i++
 		}
 	}
+}
+
+// TestTCGen05LinearBackwardTMEM runs TCGen05LinearBackward on the emulated
+// tcgen05 path (EG_EMU, through hostemu.RunWithTMEM), where tcgen05.ld
+// completes only at tcgen05.wait::ld and TMEM lifecycle errors are
+// reported, and checks dX and dW against Reference. The other tests here
+// use the EG_HOST_EMU path, whose TMEM loads are synchronous.
+func TestTCGen05LinearBackwardTMEM(t *testing.T) {
+	for _, quantized := range []bool{false, true} {
+		t.Run(fmt.Sprintf("quantized=%v", quantized), func(t *testing.T) {
+			g := TCGen05LinearBackward{Name: "tcgen05_lin_bwd_tmem", M: 32, N: 16, K: 32, QuantizedBlockScaled: quantized, Seed: 0x24681357}
+			src, err := g.Source()
+			if err != nil {
+				t.Fatal(err)
+			}
+			rng := rand.New(rand.NewPCG(803, 804))
+			x := randF32(rng, g.M*g.K)
+			w := randF32(rng, g.N*g.K)
+			dY := randF32(rng, g.M*g.N)
+			wantDX, wantDW, err := g.Reference(x, w, dY)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dX, dW := poison(4*g.M*g.K), poison(4*g.N*g.K)
+			grid, block := g.Grid()
+			err = hostemu.RunWithTMEM(context.Background(), src, hostemu.Launch{
+				Kernel: g.Name,
+				Grid:   hostemu.Dim3{X: grid[0], Y: grid[1], Z: grid[2]},
+				Block:  hostemu.Dim3{X: block[0], Y: block[1], Z: block[2]},
+			},
+				hostemu.BufferArg("dX", "float", dX),
+				hostemu.BufferArg("dW", "float", dW),
+				hostemu.BufferArg("X", "float", f32Bytes(x)),
+				hostemu.BufferArg("W", "float", f32Bytes(w)),
+				hostemu.BufferArg("dY", "float", f32Bytes(dY)),
+			)
+			if errors.Is(err, hostemu.ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatalf("RunWithTMEM: %v", err)
+			}
+			tol := Tolerance{Atol: 1e-5, Rtol: 1e-5}
+			for _, c := range []struct {
+				name string
+				got  []byte
+				want []float32
+			}{{"dX", dX, wantDX}, {"dW", dW, wantDW}} {
+				want := make([]float64, len(c.want))
+				for i, v := range c.want {
+					want[i] = float64(v)
+				}
+				if rep, err := Compare(bytesF32(c.got), want, tol); err != nil {
+					t.Errorf("%s vs Reference: %v (report: %v)", c.name, err, rep)
+				}
+			}
+		})
+	}
+}
+
+// TestTCGen05LinearBackwardLoadWaits checks that eg_bwd_tcgen05_ld_f32
+// waits for its tcgen05.ld on the EG_EMU and sm_100 paths, so the
+// epilogue never reads registers a load is still filling.
+// TestTCGen05LinearBackwardTMEM runs the EG_EMU path; no test here runs
+// the sm_100 path.
+func TestTCGen05LinearBackwardLoadWaits(t *testing.T) {
+	const sig = "EG_DEV void eg_bwd_tcgen05_ld_f32("
+	i := strings.Index(blackwellBwdPrelude, sig)
+	if i < 0 {
+		t.Fatalf("prelude has no %q", sig)
+	}
+	body, _, ok := strings.Cut(blackwellBwdPrelude[i:], "\n}\n")
+	if !ok {
+		t.Fatalf("eg_bwd_tcgen05_ld_f32 has no closing brace")
+	}
+	paths := strings.Split(body, "#elif")
+	if len(paths) != 3 {
+		t.Fatalf("eg_bwd_tcgen05_ld_f32 has %d paths, want 3 (EG_EMU, EG_HOST_EMU, sm_100):\n%s", len(paths), body)
+	}
+	for _, tt := range []struct{ path, body, ld, wait string }{
+		{"EG_EMU", paths[0], "eg_emu_tcgen05_ld_f32(", "eg_emu_tcgen05_wait_ld();"},
+		{"sm_100", paths[2], "tcgen05.ld.sync.aligned", "tcgen05.wait::ld.sync.aligned"},
+	} {
+		ld, wait := strings.LastIndex(tt.body, tt.ld), strings.LastIndex(tt.body, tt.wait)
+		if ld < 0 || wait < ld {
+			t.Errorf("%s eg_bwd_tcgen05_ld_f32: %q at %d, %q at %d, want the wait after the load:\n%s", tt.path, tt.ld, ld, tt.wait, wait, tt.body)
+		}
+	}
+}
+
+func randF32(r *rand.Rand, n int) []float32 {
+	v := make([]float32, n)
+	for i, f := range randVals(r, n, 0.5) {
+		v[i] = float32(f)
+	}
+	return v
 }

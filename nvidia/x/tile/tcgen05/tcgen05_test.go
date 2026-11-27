@@ -578,3 +578,36 @@ func TestTCGen05GEMMAdversarialMutations(t *testing.T) {
 		})
 	}
 }
+
+// TestTCGen05GEMMLoadWaits checks that eg_tcgen05_ld_f32 waits for its
+// tcgen05.ld on both the emulated and the sm_100 paths, so the epilogue
+// never reads registers a load is still filling. TestTCGen05GEMMEmulated
+// runs the emulated path; no test here runs the sm_100 path.
+func TestTCGen05GEMMLoadWaits(t *testing.T) {
+	src, err := TCGen05GEMM{Name: "tcgen05_ldwait", N: 128, K: 64, Weight: WeightBF16}.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sig = "EG_DEV void eg_tcgen05_ld_f32("
+	i := strings.Index(src, sig)
+	if i < 0 {
+		t.Fatalf("source has no %q", sig)
+	}
+	body, _, ok := strings.Cut(src[i:], "\n}\n")
+	if !ok {
+		t.Fatalf("eg_tcgen05_ld_f32 has no closing brace")
+	}
+	emu, native, ok := strings.Cut(body, "#elif")
+	if !ok {
+		t.Fatalf("eg_tcgen05_ld_f32 has no #elif:\n%s", body)
+	}
+	for _, tt := range []struct{ path, body, ld, wait string }{
+		{"emulated", emu, "eg_emu_tcgen05_ld_f32(", "eg_emu_tcgen05_wait_ld();"},
+		{"sm_100", native, "tcgen05.ld.sync.aligned", "tcgen05.wait::ld.sync.aligned"},
+	} {
+		ld, wait := strings.LastIndex(tt.body, tt.ld), strings.LastIndex(tt.body, tt.wait)
+		if ld < 0 || wait < ld {
+			t.Errorf("%s eg_tcgen05_ld_f32: %q at %d, %q at %d, want the wait after the load:\n%s", tt.path, tt.ld, ld, tt.wait, wait, tt.body)
+		}
+	}
+}

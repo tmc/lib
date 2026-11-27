@@ -107,6 +107,7 @@ func TestTMEMHeaderNonEmpty(t *testing.T) {
 		"eg_emu_tcgen05_commit",
 		"eg_emu_tcgen05_wait",
 		"eg_emu_tcgen05_ld_f32",
+		"eg_emu_tcgen05_wait_ld",
 		"eg_emu_tmem_error_count",
 	} {
 		if !strings.Contains(hdr, sym) {
@@ -173,6 +174,7 @@ __global__ void k_tmem_bf16(const uint16_t* a, const uint16_t* b, float* out) {
     for (int c = 0; c < 64; c += 4) {
         float regs[4];
         eg_emu_tcgen05_ld_f32(regs, tmem_d, tid, c, 4);
+        eg_emu_tcgen05_wait_ld();
         for (int j = 0; j < 4; ++j) {
             out[tid * 64 + c + j] = regs[j];
         }
@@ -248,6 +250,7 @@ __global__ void k_tmem_e4m3(const uint8_t* a, const uint8_t* b, float* out) {
     __syncthreads();
     float row_vals[64];
     eg_emu_tcgen05_ld_f32(row_vals, tmem_d, tid, 0, 64);
+    eg_emu_tcgen05_wait_ld();
     for (int c = 0; c < 64; ++c) {
         out[tid * 64 + c] = row_vals[c];
     }
@@ -351,6 +354,7 @@ __global__ void k_tmem_nvfp4(
     for (int c = 0; c < 64; c += 4) {
         float regs[4];
         eg_emu_tcgen05_ld_f32(regs, tmem_d, tid, c, 4);
+        eg_emu_tcgen05_wait_ld();
         for (int j = 0; j < 4; ++j) {
             out[tid * 64 + c + j] = regs[j];
         }
@@ -411,6 +415,7 @@ __global__ void k_missing_wait(float* out) {
     __syncthreads();
     float vals[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     eg_emu_tcgen05_ld_f32(vals, tmem_d, tid, 0, 4);
+    eg_emu_tcgen05_wait_ld();
     for (int j = 0; j < 4; ++j) {
         out[tid * 4 + j] = vals[j];
     }
@@ -464,6 +469,7 @@ __global__ void k_leak_tmem(float* out) {
     __syncthreads();
     float v = 0.0f;
     eg_emu_tcgen05_ld_f32(&v, tmem_d, tid, 0, 1);
+    eg_emu_tcgen05_wait_ld();
     out[tid] = v;
     // Deliberately omit eg_emu_tmem_dealloc(tmem_d, 64)!
 }

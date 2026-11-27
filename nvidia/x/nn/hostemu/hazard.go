@@ -192,6 +192,32 @@ func rawPointerIgnore(dir string) string {
 	return "src:" + filepath.Join(dir, "*.h") + "\nsrc:*/include/*\n"
 }
 
+// rawPointerTracking reports whether a launch into dir checks raw
+// pointers, as Launch.NoRawPointers describes, and returns the compiler
+// flags that do it.
+func rawPointerTracking(dir string, launch Launch) (bool, []string, error) {
+	if launch.NoRawPointers {
+		return false, nil, nil
+	}
+	cxx, err := Compiler()
+	if err != nil {
+		return false, nil, err
+	}
+	fam, err := CompilerFamily(cxx)
+	if err != nil {
+		return false, nil, err
+	}
+	if fam != "clang" {
+		return false, nil, nil
+	}
+	ignore := filepath.Join(dir, "rawignore.txt")
+	if err := os.WriteFile(ignore, []byte(rawPointerIgnore(dir)), 0o644); err != nil {
+		return false, nil, fmt.Errorf("write raw pointer ignore list: %w", err)
+	}
+	flags := append([]string{}, rawPointerFlags...)
+	return true, append(flags, "-fsanitize-ignorelist="+ignore), nil
+}
+
 // Arg describes a kernel argument passed to CheckHazards.
 // A buffer argument sets CType (and optionally Name, Data, or Size); a scalar
 // argument sets Expr to a C++ literal expression.
@@ -259,26 +285,11 @@ func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (
 	if launch.PermissiveScopes {
 		flags = append(flags, "-DEG_EMU_PERMISSIVE_SCOPES")
 	}
-	raw := false
-	if !launch.NoRawPointers {
-		cxx, err := Compiler()
-		if err != nil {
-			return nil, err
-		}
-		fam, err := CompilerFamily(cxx)
-		if err != nil {
-			return nil, err
-		}
-		raw = fam == "clang"
+	raw, rawFlags, err := rawPointerTracking(dir, launch)
+	if err != nil {
+		return nil, err
 	}
-	if raw {
-		ignore := filepath.Join(dir, "rawignore.txt")
-		if err := os.WriteFile(ignore, []byte(rawPointerIgnore(dir)), 0o644); err != nil {
-			return nil, fmt.Errorf("write raw pointer ignore list: %w", err)
-		}
-		flags = append(flags, rawPointerFlags...)
-		flags = append(flags, "-fsanitize-ignorelist="+ignore)
-	}
+	flags = append(flags, rawFlags...)
 	_, runErr := Run(ctx, dir, Program{
 		Source:  fullSrc.String(),
 		Launch:  launchStmt,
