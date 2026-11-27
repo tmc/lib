@@ -533,10 +533,15 @@ func (s *TelemetryServer) Close() error {
 			err = fmt.Errorf("close continuous scheduler: %w", cerr)
 		}
 	}
+	var backendErr error
 	if backend, ok := s.continuousEngine.(interface{ close() error }); ok {
-		err = errors.Join(err, backend.close())
+		backendErr = backend.close()
 	} else if s.continuousEngine != nil {
 		s.continuousEngine.Close()
+	}
+	err = errors.Join(err, backendErr)
+	if backendErr == nil && s.cfg.batchArgmaxControl != nil {
+		err = errors.Join(err, s.cfg.batchArgmaxControl.close())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -547,7 +552,7 @@ func (s *TelemetryServer) Close() error {
 // closes srv so its scheduler and serving backend release device state.
 func serveTelemetry(ctx context.Context, addr string, srv *TelemetryServer) error {
 	if err := srv.continuousInitErr; err != nil {
-		if srv.cfg.tpGPUVisWindow != 0 || !errors.Is(err, errServingBackendUnavailable) {
+		if srv.cfg.tpGPUVisWindow != 0 || srv.cfg.batchArgmaxControl != nil || !errors.Is(err, errServingBackendUnavailable) {
 			return errors.Join(err, srv.Close())
 		}
 		fmt.Fprintf(os.Stderr, "continuous serving unavailable; using serial serving: %v\n", err)
@@ -766,9 +771,13 @@ func (s *TelemetryServer) routes() {
 	s.mux.HandleFunc("/v1/models", s.handleV1Models)
 	s.mux.HandleFunc("/v1/chat/completions", s.handleV1ChatCompletions)
 	s.mux.HandleFunc("/v1/completions", s.handleV1ChatCompletions)
-	s.mux.HandleFunc("/v1/candidate/control", s.handleCandidateControl)
-	s.mux.HandleFunc("/api/candidate/control", s.handleCandidateControl)
-	s.mux.HandleFunc("/v1/candidate/status", s.handleCandidateStatus)
+	if s.cfg.batchArgmaxControl == nil {
+		s.mux.HandleFunc("/v1/candidate/control", s.handleCandidateControl)
+		s.mux.HandleFunc("/api/candidate/control", s.handleCandidateControl)
+		s.mux.HandleFunc("/v1/candidate/status", s.handleCandidateStatus)
+	} else {
+		s.mux.Handle("/debug/batch-argmax", s.cfg.batchArgmaxControl)
+	}
 
 	// Standard Go runtime pprof endpoints
 	s.mux.HandleFunc("/debug/pprof/", pprof.Index)

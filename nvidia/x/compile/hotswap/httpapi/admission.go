@@ -50,6 +50,15 @@ func (h *Handler) QualifiedStagesOnly() bool { return h != nil && h.resources.Qu
 
 func admissionRefusal(err error) error { return fmt.Errorf("%w: %w", hotswap.ErrAdmission, err) }
 
+// Candidate checks reviewed evidence and returns the admission function for a
+// trusted embedding application to pass to Service.PushWithAdmission.
+func (g AdmissionGate) Candidate(ctx context.Context, entry string, evidence []byte) (hotswap.CandidateAdmission, error) {
+	if ctx == nil || g.Authorize == nil || g.LaunchContract == nil {
+		return nil, admissionRefusal(errors.New("context, receipt authority and launch contract are required"))
+	}
+	return g.prepare(ctx, Request{Source: hotswap.Source{Entry: entry}, Receipt: evidence})
+}
+
 func (g AdmissionGate) prepare(ctx context.Context, q Request) (hotswap.CandidateAdmission, error) {
 	if len(q.Receipt) == 0 {
 		return nil, admissionRefusal(errors.New("kernelreceipt/v0 is required"))

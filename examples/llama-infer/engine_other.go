@@ -971,6 +971,15 @@ func runPlatform(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("cuda initialization: %w", err)
 	}
 
+	if cfg.batchArgmaxManifest != "" {
+		control, err := startBatchArgmax(ctx, eng, cfg)
+		if err != nil {
+			return err
+		}
+		cfg.BatchArgmaxStage = control.binding
+		cfg.batchArgmaxControl = control
+	}
+
 	defer func() {
 		if err := eng.closeTracer(); err != nil {
 			fmt.Printf("[cuda trace] close: %v\n", err)

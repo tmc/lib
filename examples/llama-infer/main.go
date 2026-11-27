@@ -72,7 +72,10 @@ type Config struct {
 	// BatchArgmaxStage is an app-owned opt-in for width-one eager CUDA serving
 	// decode. The binding must select only qualified BatchArgmax stages for
 	// this model and device. The app retains the service until serving closes.
-	BatchArgmaxStage *BatchArgmaxStageBinding
+	BatchArgmaxStage       *BatchArgmaxStageBinding
+	batchArgmaxManifest    string
+	batchArgmaxManifestSHA string
+	batchArgmaxControl     *batchArgmaxControl
 	// deviceMemory is the memory serving slots can use on each device,
 	// or nil if unknown. The default slot count, and with it the default
 	// serve.max_active, shrinks to fit it.
@@ -392,6 +395,8 @@ func main() {
 	traceDir := flag.String("trace-requests-dir", "llama-traces", "with -trace-requests, directory for <trace-id>.jsonl traces")
 	traceMax := flag.Int("trace-requests-max", 1, "with -trace-requests, most requests traced at once")
 	traceStepRate := flag.Int("trace-requests-steps-per-sec", 20, "with -trace-requests, most traced steps per second")
+	batchArgmaxManifest := flag.String("serve-batch-argmax-manifest", "", "local reviewed width-one CUDA BatchArgmax deployment manifest")
+	batchArgmaxManifestSHA := flag.String("serve-batch-argmax-manifest-sha256", "", "trusted SHA-256 pin for the complete BatchArgmax manifest")
 	serveCert := flag.String("serve-cert", "", "load only modules this serving certificate (cudaprof certify) covers, and refuse a model or precision it does not")
 	serveCertID := flag.String("serve-cert-id", "", "with -serve-cert, the certificate's pinned ID")
 	mmapPack := flag.String("mmap-pack", "", "rewrite the -path checkpoint into this directory with its tensors aligned for -mmap-weights, then exit")
@@ -409,6 +414,13 @@ func main() {
 		}
 		return
 	}
+	if (*batchArgmaxManifest == "") != (*batchArgmaxManifestSHA == "") ||
+		*batchArgmaxManifest != "" && (!*serve || !batchArgmaxCUDAAvailable) {
+		log.Fatal("BatchArgmax deployment requires both manifest flags and Linux CUDA serving")
+	}
+	if *batchArgmaxManifest != "" && *serveCert != "" {
+		log.Fatal("BatchArgmax deployment cannot add a kernel to a certificate-only serving configuration")
+	}
 	maxSeqLenSet := false
 	flag.Visit(func(f *flag.Flag) { maxSeqLenSet = maxSeqLenSet || f.Name == "max-seq-len" })
 	family, err := checkpointFamily(*modelPath)
@@ -417,6 +429,9 @@ func main() {
 	}
 	switch family {
 	case modelQwen35, modelQwen35MoE, modelQwen3Next, modelAFMoE:
+		if *batchArgmaxManifest != "" {
+			log.Fatal("BatchArgmax deployment requires generic LLaMA serving")
+		}
 		if !*serve {
 			log.Fatalf("llama-infer: %s checkpoints require -serve", family)
 		}
@@ -553,6 +568,7 @@ func main() {
 	cfg.NodeKeyPath = *nodeKeyPath
 	cfg.PeerStatePath = *peerStatePath
 	cfg.ServeMode = *serve
+	cfg.batchArgmaxManifest, cfg.batchArgmaxManifestSHA = *batchArgmaxManifest, *batchArgmaxManifestSHA
 	cfg.ServeSlots = *serveSlots
 	cfg.ServeStepLogPath = *serveStepLog
 	cfg.FlightRecorder = serveFlightOptions{Dir: *flightDir, Ring: *flightRing, TestDelayStep: *flightDelayStep, TestDelay: *flightDelay, Reproducers: *flightRepro, ReproducerKV: *flightReproKV}
@@ -640,6 +656,9 @@ func main() {
 		settings, err := newRuntimeSettings(cfg)
 		if err != nil {
 			log.Fatalf("serving settings: %v", err)
+		}
+		if cfg.batchArgmaxManifest != "" {
+			cfg.Settings = settings
 		}
 		if cfg.tpGPUVisWindow != 0 && settings.Snapshot().Model.TensorParallel != 2 {
 			log.Fatal("llama-infer: -tp-gpuvis-window requires tensor_parallel=2")
