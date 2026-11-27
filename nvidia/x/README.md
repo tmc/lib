@@ -72,6 +72,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [isa/ptx/ptxbuild](isa/ptx/ptxbuild/) | Package ptxbuild builds PTX modules in Go. |
 | [isa/ptx/ptxequiv](isa/ptx/ptxequiv/) | Package ptxequiv gives PTX kernels a bit-precise semantics for package equiv: Kernel.Effect translates a kernel into the guarded loads and stores of one symbolic thread, and Kernel.Run executes one thread on concrete values to replay counterexamples. |
 | [isa/ptx/ptxpass](isa/ptx/ptxpass/) | Package ptxpass analyses and rewrites PTX syntax trees from package ptxast. |
+| [isa/ptxsync](isa/ptxsync/) | Package ptxsync checks conservative subsets of PTX synchronization. |
 | [isa/sass](isa/sass/) | Package sass parses and analyzes NVIDIA SASS disassemblies, models SM occupancy and memory-hierarchy residency, extracts kernel parameter memory effects, wait bounds, and cubin contracts, audits PTX/LLVM-to-SASS lowering, and checks trace-free bounded SASS equivalence. |
 | [isa/tileir](isa/tileir/) | Package tileir builds, parses, validates, assembles, and disassembles CUDA Tile IR modules and bytecode. |
 | [isa/tileir/refmath](isa/tileir/refmath/) | Package refmath has the float64 mathematical functions that the Tile IR interpreter and CPU implementations of Tile IR operations compute with as the reference for what a device computes. |
