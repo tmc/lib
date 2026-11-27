@@ -13,7 +13,9 @@ import (
 // UploadConverted copies converted weights into exact-length disjoint CUDA
 // byte slices using one bounded pinned staging allocation. convert receives
 // equally ordered writers. It may interleave writes serially, and must not
-// use the writers after returning. Each successful destination must have
+// use the writers after returning. It must return errors normally so this
+// call can drain pending copies and report any cleanup owner. It must not
+// panic or terminate the goroutine. Each successful destination must have
 // exactly its declared length written.
 //
 // The caller owns dst and stream. The stream must be live, outside graph
