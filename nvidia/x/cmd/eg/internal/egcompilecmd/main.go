@@ -41,6 +41,10 @@ import (
 type compileOptions struct {
 	cfgFile     string
 	device      string
+	deployFile  string
+	emitSpec    string
+	outDir      string
+	check       bool
 	mSpec       string
 	seqLen      int
 	format      string
@@ -104,7 +108,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("egcompile", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	factsPath := fs.String("facts", "", "path to a model facts JSON record")
-	device := fs.String("device", "", "target GPU product name, as nvidia-smi reports it (required)")
+	device := fs.String("device", "", "target GPU product name, as nvidia-smi reports it (required unless -deploy is set)")
+	deployFile := fs.String("deploy", "", "path to deploy.yaml (or JSON) for deterministic AOT output")
+	emitSpec := fs.String("emit", "", "comma-separated AOT artifact kinds to emit: cuda,tileir (default cuda,tileir)")
+	outDir := fs.String("o", "", "output directory for staged deterministic AOT artifacts")
+	check := fs.Bool("check", false, "CI drift gate: regenerate and fail if -o differs or contains extra files")
 	mBuckets := fs.String("m", "1,16,128", "comma-separated M batch/token buckets")
 	seqLen := fs.Int("seq", 1024, "maximum sequence length")
 	format := fs.String("format", "cuda", "output format: cuda, tvmffi, json, or instances")
@@ -114,7 +122,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	crossLayer := fs.Bool("cross-layer", false, "build cross-layer persistent megakernel fusing post-attention with next-layer QKV")
 	pgoCacheDir := fs.String("pgo-cache-dir", "", "path to verified PGO cache directory to inspect/report")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json -device name [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
+		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json (-device name | -deploy deploy.yaml -o dir [-emit cuda,tileir] [-check]) [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -131,6 +139,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	opts := compileOptions{
 		cfgFile:     cfgFile,
 		device:      *device,
+		deployFile:  strings.TrimSpace(*deployFile),
+		emitSpec:    strings.TrimSpace(*emitSpec),
+		outDir:      strings.TrimSpace(*outDir),
+		check:       *check,
 		mSpec:       *mBuckets,
 		seqLen:      *seqLen,
 		format:      *format,
@@ -158,6 +170,9 @@ func compileAndWrite(cfgFile, device, mSpec string, seqLen int, format string, s
 }
 
 func compileWithOptions(opts compileOptions, stdout io.Writer) error {
+	if opts.deployFile != "" || opts.outDir != "" || opts.check || opts.emitSpec != "" {
+		return compileAOT(opts, stdout)
+	}
 	if opts.beam < 0 {
 		return fmt.Errorf("invalid -beam %d (must be >= 0)", opts.beam)
 	}
