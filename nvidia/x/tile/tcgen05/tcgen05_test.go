@@ -24,6 +24,12 @@ type emuBuf struct {
 
 func runEmu(t *testing.T, src, launch string, bufs ...emuBuf) map[string][]byte {
 	t.Helper()
+	return runEmuFlags(t, nil, src, launch, bufs...)
+}
+
+// runEmuFlags is runEmu with flags added to the emulator's compiler flags.
+func runEmuFlags(t *testing.T, flags []string, src, launch string, bufs ...emuBuf) map[string][]byte {
+	t.Helper()
 	cbufs := make([]hostemu.Buffer, len(bufs))
 	for i, b := range bufs {
 		cbufs[i] = hostemu.Buffer{Name: b.name, CType: b.ctype, Data: b.data}
@@ -32,7 +38,7 @@ func runEmu(t *testing.T, src, launch string, bufs ...emuBuf) map[string][]byte 
 		Source:  Prelude + src,
 		Launch:  launch,
 		Buffers: cbufs,
-		Flags:   strings.Fields(os.Getenv("EG_EMU_FLAGS")),
+		Flags:   append(strings.Fields(os.Getenv("EG_EMU_FLAGS")), flags...),
 	})
 	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; emulated kernel not run")

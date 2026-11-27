@@ -412,6 +412,12 @@ func TestUMMAMXF8SplitKExactHostEmu(t *testing.T) {
 // through hostemu and asserts 100% bit-exact uint32 equality (0 ULP, zero
 // tolerance) against mmaarith.BF16GEMMSchedule.
 func TestUMMABF16ExactHostEmu(t *testing.T) {
+	testUMMABF16Exact(t, nil)
+}
+
+// testUMMABF16Exact is TestUMMABF16ExactHostEmu with flags added to the
+// emulator's compiler flags.
+func testUMMABF16Exact(t *testing.T, flags []string) {
 	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip(err)
 	}
@@ -490,7 +496,7 @@ func TestUMMABF16ExactHostEmu(t *testing.T) {
 					tc.opts.Name, k, n, m, tc.opts.BN, smem)
 			}
 
-			res := runEmu(t, src, launch,
+			res := runEmuFlags(t, flags, src, launch,
 				emuBuf{"x", "uint16_t", u16Bytes(x)},
 				emuBuf{"w", "uint16_t", u16Bytes(w)},
 				emuBuf{"out", "float", poison(4 * m * n)},
