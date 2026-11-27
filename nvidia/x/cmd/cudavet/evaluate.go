@@ -49,6 +49,10 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	})
 	parent := fs.String("parent", "", "parent candidate ID")
 	best := fs.Bool("best", false, "print the lowest accepted median")
+	var seal kernelfuzz.LedgerSeal
+	fs.StringVar(&seal.Signature, "ledger-signature", "", "detached SSH signature over the exact ledger")
+	fs.StringVar(&seal.AllowedSigners, "ledger-allowed-signers", "", "independently provisioned SSH allowed-signers file")
+	fs.StringVar(&seal.Principal, "ledger-signer", "", "trusted promotion authority principal")
 	asJSON := fs.Bool("json", false, "print a JSON entry")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -79,8 +83,23 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 		return fail(errors.New("-optimizer requires ordered benchfmt JSON via -cudaprof-compare"))
 	}
 
+	sealed := seal != (kernelfuzz.LedgerSeal{})
+	if sealed && (!*best || !*optimizer || seal.Signature == "" || seal.AllowedSigners == "" || seal.Principal == "") {
+		return fail(errors.New("sealed planned selection requires -best -optimizer and all three ledger signature flags"))
+	}
+
 	var e kernelfuzz.HillClimbEntry
-	if *best {
+	if sealed {
+		var ok bool
+		var err error
+		e, ok, err = kernelfuzz.BestAcceptedSealed(context.Background(), *path, seal)
+		if err != nil {
+			return fail(err)
+		}
+		if !ok {
+			return 1
+		}
+	} else if *best {
 		es, err := kernelfuzz.ReadLedger(*path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fail(err)

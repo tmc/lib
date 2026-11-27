@@ -261,6 +261,33 @@ the original limiter score beyond the profiler repeats' noise. The ledger
 records consumed report digests, the comparison, and baseline actions. Use
 `-best -optimizer` to select only entries that passed this promotion check.
 
+### Planned selection across processes
+
+A planned acceptance requires independent site window verification during
+evaluation. A later process can select planned acceptances from a ledger
+that an independent promotion reviewer has checked and sealed. The reviewer
+signs the entire finalized ledger, including its site evidence and attempt
+order, using the namespace `cudavet-planned-optimizer-ledger-v1`:
+
+```sh
+ssh-keygen -Y sign -f reviewer-key -n cudavet-planned-optimizer-ledger-v1 candidates.jsonl
+```
+
+The operator provisions an allowed-signers file and principal from a trusted
+source independent of the ledger's producer. Pass both alongside the detached
+signature:
+
+```sh
+cudavet evaluate -best -optimizer -ledger candidates.jsonl \
+  -ledger-signature candidates.jsonl.sig \
+  -ledger-allowed-signers /path/to/trusted-promotion-signers \
+  -ledger-signer promotion-reviewer -json
+```
+
+This selects only planned acceptances with recorded site evidence. An append
+changes the signed bytes and requires a new seal. Keep the detached signature
+with the exact reviewed snapshot.
+
 ### Source-bound register steering
 
 `cudavet evaluate propose` can select a register budget for the uniquely hot

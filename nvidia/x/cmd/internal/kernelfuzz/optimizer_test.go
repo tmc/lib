@@ -265,6 +265,7 @@ func TestEvaluateOptimizer(t *testing.T) {
 				if err := AppendLedger(oldPath, oldEntries[1]); err == nil {
 					t.Fatal("reappended planned acceptance from JSON provenance")
 				}
+				t.Run("sealed ledger", func(t *testing.T) { testLedgerSeal(t, oldPath, saved) })
 				copy := saved
 				copy.ParentID = contract.SHA256Hex([]byte("different parent"))
 				if _, ok := BestAccepted([]HillClimbEntry{copy}); ok {

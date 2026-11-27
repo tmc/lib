@@ -300,7 +300,7 @@ func optimizerQualified(e *OptimizerEvidence, stage1 *GateReceipt) bool {
 		!isSHA256(e.BaselineArtifactSHA256) || !isSHA256(e.CandidateArtifactSHA256) {
 		return false
 	}
-	if e.PlannedBaselinePTX != "" || e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != "" {
+	if e.planned() {
 		if !isSHA256(e.PlannedBaselinePTX) || e.PlannedBaselineLimiter != e.Comparison.Base || e.PlannedBaselineSHA256 != e.BaselineArtifactSHA256 {
 			return false
 		}
@@ -315,13 +315,16 @@ func optimizerQualified(e *OptimizerEvidence, stage1 *GateReceipt) bool {
 	return true
 }
 
+func (e *OptimizerEvidence) planned() bool {
+	return e.PlannedBaselinePTX != "" || e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != ""
+}
+
 func (entry HillClimbEntry) siteWindowQualified() bool {
 	e := entry.Optimizer
 	if e == nil {
 		return entry.siteWindowDigest == ""
 	}
-	planned := e.PlannedBaselinePTX != "" || e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != ""
-	if planned {
+	if e.planned() {
 		return e.SiteWindow != nil && e.SiteWindow.Valid() &&
 			entry.siteWindowDigest != "" && entry.siteWindowDigest == entry.siteAcceptanceDigest()
 	}

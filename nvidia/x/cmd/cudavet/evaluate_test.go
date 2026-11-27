@@ -48,6 +48,11 @@ func TestEvaluateCommand(t *testing.T) {
 		return e
 	}
 	run(1, "-best")
+	run(2, "-best", "-optimizer", "-ledger-signature", "candidate.sig")
+	run(2, "-best", "-ledger-signature", "candidate.sig",
+		"-ledger-allowed-signers", "trusted-signers", "-ledger-signer", "reviewer")
+	run(2, "-request", req, "-optimizer", "-ledger-signature", "candidate.sig",
+		"-ledger-allowed-signers", "trusted-signers", "-ledger-signer", "reviewer")
 	pending := run(0, "-request", req)
 	if pending.Verdict != kernelfuzz.PendingGPU || pending.Attempt != 1 {
 		t.Fatalf("pending: %+v", pending)
