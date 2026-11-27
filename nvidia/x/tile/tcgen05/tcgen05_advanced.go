@@ -175,7 +175,8 @@ EG_DEV void eg_tcgen05_dealloc_cta2(uint32_t taddr, uint32_t cols) {
 }
 
 // eg_tcgen05_ld_row loads one 32-bit float cell for each of the 32 lanes in the
-// calling warp from TMEM column col, enforcing the 4-warp 32-row partition.
+// calling warp from TMEM column col, enforcing the 4-warp 32-row partition,
+// and waits for the load (tcgen05.wait::ld), so the value is ready on return.
 EG_DEV float eg_tcgen05_ld_row(const float* tmem, int warp, int lane, uint32_t col) {
     const uint32_t row = (uint32_t)(32 * (warp & 3) + lane);
     eg_tcgen05_check_warp_row(warp, row);
@@ -183,8 +184,9 @@ EG_DEV float eg_tcgen05_ld_row(const float* tmem, int warp, int lane, uint32_t c
     (void)tmem;
     uint32_t bits;
     const uint32_t taddr = (row << 16) | (col & 0xffffu);
-    asm volatile("tcgen05.ld.sync.aligned.32x32b.x1.b32 {%0}, [%1];"
-                 : "=r"(bits) : "r"(taddr));
+    asm volatile("tcgen05.ld.sync.aligned.32x32b.x1.b32 {%0}, [%1];\n"
+                 "tcgen05.wait::ld.sync.aligned;"
+                 : "=r"(bits) : "r"(taddr) : "memory");
     return __uint_as_float(bits);
 #else
     return tmem[row * 512u + col];

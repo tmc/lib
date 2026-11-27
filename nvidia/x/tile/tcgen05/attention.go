@@ -91,7 +91,9 @@ EG_DEV void eg_tmem_commit_group(uint64_t* mbar) {
 #endif
 }
 
-// eg_tmem_ld_cell loads one 32-bit float cell per lane in the 4-warp 32-row partition.
+// eg_tmem_ld_cell loads one 32-bit float cell per lane in the 4-warp 32-row
+// partition and waits for the load (tcgen05.wait::ld), so the value is ready
+// on return.
 EG_DEV float eg_tmem_ld_cell(const float* tmem, int warp, int lane, uint32_t col) {
     const uint32_t row = (uint32_t)(32 * (warp & 3) + lane);
     eg_tcgen05_check_warp_row(warp, row);
@@ -99,8 +101,9 @@ EG_DEV float eg_tmem_ld_cell(const float* tmem, int warp, int lane, uint32_t col
     (void)tmem;
     uint32_t bits;
     const uint32_t taddr = (row << 16) | (col & 0xffffu);
-    asm volatile("tcgen05.ld.sync.aligned.32x32b.x1.b32 {%0}, [%1];"
-                 : "=r"(bits) : "r"(taddr));
+    asm volatile("tcgen05.ld.sync.aligned.32x32b.x1.b32 {%0}, [%1];\n"
+                 "tcgen05.wait::ld.sync.aligned;"
+                 : "=r"(bits) : "r"(taddr) : "memory");
     return __uint_as_float(bits);
 #else
     return eg_tcgen05_ld_row(tmem, warp, lane, col);
