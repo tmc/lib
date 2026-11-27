@@ -13,6 +13,7 @@ import (
 // or destination. Its methods must be called serially.
 type UploadCleanup struct {
 	completion uploadCompletion
+	drain      func(context.Context) error
 	free       func() error
 }
 
@@ -33,6 +34,12 @@ func (u *UploadCleanup) Close() error {
 		}
 		u.completion = nil
 	}
+	if u.drain != nil {
+		if err := u.drain(nil); err != nil {
+			return fmt.Errorf("weighttransfer: drain upload stream: %w", err)
+		}
+		u.drain = nil
+	}
 	if u.free != nil {
 		if err := u.free(); err != nil {
 			return fmt.Errorf("weighttransfer: free upload staging: %w", err)
@@ -47,13 +54,15 @@ func (u *UploadCleanup) Close() error {
 // The stream must be live and outside graph capture. The caller owns dst
 // and stream and must serialize their use and destruction with the upload.
 // On error discard the destination; n counts only chunks confirmed by
-// the transfer wait. Retain any returned cleanup handle and retry Close.
+// the transfer wait. Cancellation stops copying new chunks, then cleanup
+// deliberately waits without cancellation to drain submitted work. Retain
+// any returned cleanup handle and retry Close.
 func (c *Checkpoint) Upload(ctx context.Context, dst cuda.Slice[byte], stream *cuda.Stream, w Weight) (n int64, cleanup *UploadCleanup, err error) {
 	if stream == nil || stream.Device() == nil || dst.Ptr() == 0 {
 		return 0, nil, fmt.Errorf("weighttransfer: missing CUDA stream or destination")
 	}
 	dev := stream.Device()
-	return c.upload(ctx, int64(dst.Len()), w, func(capacity int) ([]byte, uploadEnqueue, func() error, error) {
+	return c.upload(ctx, int64(dst.Len()), w, stream.Synchronize, func(capacity int) ([]byte, uploadEnqueue, func() error, error) {
 		var host cuda.HostAllocation[byte]
 		err := dev.WithContext(func() (err error) {
 			host, err = cuda.AllocHost[byte](capacity)
@@ -81,7 +90,7 @@ func (c *Checkpoint) Upload(ctx context.Context, dst cuda.Slice[byte], stream *c
 
 type uploadEnqueue func(offset, count int) (uploadCompletion, error)
 
-func (c *Checkpoint) upload(ctx context.Context, capacity int64, w Weight,
+func (c *Checkpoint) upload(ctx context.Context, capacity int64, w Weight, drain func(context.Context) error,
 	stage func(int) ([]byte, uploadEnqueue, func() error, error)) (n int64, cleanup *UploadCleanup, err error) {
 	if c == nil || c.shards == nil {
 		return 0, nil, fmt.Errorf("weighttransfer: missing checkpoint")
@@ -103,7 +112,7 @@ func (c *Checkpoint) upload(ctx context.Context, capacity int64, w Weight,
 	staging, enqueue, free, err := stage(int(min(chunk, size)))
 	owner := &UploadCleanup{free: free}
 	if err == nil {
-		writer := &uploadWriter{ctx: ctx, staging: staging, enqueue: enqueue, owner: owner}
+		writer := &uploadWriter{ctx: ctx, staging: staging, enqueue: enqueue, drain: drain, owner: owner}
 		n, err = c.transfer(ctx, writer, w, src)
 	} else {
 		err = fmt.Errorf("weighttransfer: allocate upload staging: %w", err)
@@ -114,12 +123,18 @@ func (c *Checkpoint) upload(ctx context.Context, capacity int64, w Weight,
 	return n, nil, err
 }
 
+// CopyPrefixFromPinnedAsync registers stream cleanup until synchronization,
+// even after the completion event is closed. Bound those registrations.
+const uploadDrainChunks = 16
+
 type uploadWriter struct {
 	ctx     context.Context
 	staging []byte
 	enqueue uploadEnqueue
+	drain   func(context.Context) error
 	owner   *UploadCleanup
 	offset  int
+	queued  int
 }
 
 func (u *uploadWriter) Write(p []byte) (int, error) {
@@ -129,6 +144,9 @@ func (u *uploadWriter) Write(p []byte) (int, error) {
 	copy(u.staging, p)
 	completion, err := u.enqueue(u.offset, len(p))
 	u.owner.completion = completion
+	if completion != nil {
+		u.owner.drain = u.drain
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -140,5 +158,13 @@ func (u *uploadWriter) Write(p []byte) (int, error) {
 	}
 	u.owner.completion = nil
 	u.offset += len(p)
+	u.queued++
+	if u.queued == uploadDrainChunks {
+		if err := u.drain(u.ctx); err != nil {
+			return len(p), fmt.Errorf("weighttransfer: drain upload stream: %w", err)
+		}
+		u.queued = 0
+		u.owner.drain = nil
+	}
 	return len(p), nil
 }

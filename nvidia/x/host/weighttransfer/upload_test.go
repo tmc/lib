@@ -69,10 +69,16 @@ func TestUploadOrderedStaging(t *testing.T) {
 			return nil
 		}, nil
 	}
-	if n, owner, err := c.upload(t.Context(), size-1, w, stage); n != 0 || owner != nil || err == nil || allocations != 0 {
+	drain := func(ctx context.Context) error {
+		if ctx != nil || pending || count != int(size) {
+			t.Fatalf("unexpected final drain: context=%v pending=%v count=%d", ctx, pending, count)
+		}
+		return nil
+	}
+	if n, owner, err := c.upload(t.Context(), size-1, w, drain, stage); n != 0 || owner != nil || err == nil || allocations != 0 {
 		t.Fatalf("wrong extent: n=%d owner=%v err=%v allocations=%d", n, owner, err, allocations)
 	}
-	if n, owner, err := c.upload(t.Context(), size, w, stage); n != size || owner != nil || err != nil {
+	if n, owner, err := c.upload(t.Context(), size, w, drain, stage); n != size || owner != nil || err != nil {
 		t.Fatalf("upload n=%d owner=%v err=%v", n, owner, err)
 	}
 	if allocations != 1 || frees != 1 || count != int(size) || !bytes.Equal(dst, want.Bytes()) {
@@ -132,7 +138,13 @@ func TestUploadRetainsOnUnconfirmedDrain(t *testing.T) {
 					return nil
 				}, nil
 			}
-			n, owner, err := c.upload(ctx, 4*65538, w, stage)
+			drain := func(ctx context.Context) error {
+				if ctx != nil || drains != 2 {
+					t.Fatalf("cleanup synchronization used context %v before pending copy was drained", ctx)
+				}
+				return nil
+			}
+			n, owner, err := c.upload(ctx, 4*65538, w, drain, stage)
 			cause := enqueueErr
 			if failWait {
 				cause = context.Canceled
@@ -166,4 +178,57 @@ func ExampleUploadCleanup_Close() {
 	var owner *UploadCleanup
 	fmt.Println(owner.Close())
 	// Output: <nil>
+}
+
+func TestUploadBoundsStreamCleanups(t *testing.T) {
+	ctx := t.Context()
+	queued, maxQueued := 0, 0
+	regularDrains, finalDrains := 0, 0
+	finalErr := errors.New("stream completion unconfirmed")
+	owner := &UploadCleanup{free: func() error {
+		if queued != 0 || finalDrains != 2 {
+			t.Fatal("freed staging before the stream drained")
+		}
+		return nil
+	}}
+	w := uploadWriter{
+		ctx: ctx, staging: make([]byte, 1), owner: owner,
+		enqueue: func(_, _ int) (uploadCompletion, error) {
+			queued++
+			maxQueued = max(maxQueued, queued)
+			return uploadTestCompletion{wait: func(context.Context) error { return nil }}, nil
+		},
+		drain: func(wait context.Context) error {
+			if wait != nil {
+				regularDrains++
+				if wait != ctx || queued != uploadDrainChunks {
+					t.Fatalf("unexpected periodic drain: context=%v queued=%d", wait, queued)
+				}
+			} else {
+				finalDrains++
+				if queued != 1 {
+					t.Fatalf("unexpected final queue length: %d", queued)
+				}
+				if finalDrains == 1 {
+					return finalErr
+				}
+			}
+			queued = 0
+			return nil
+		},
+	}
+	for range 3*uploadDrainChunks + 1 {
+		if n, err := w.Write([]byte{1}); n != 1 || err != nil {
+			t.Fatalf("write %d bytes: %v", n, err)
+		}
+	}
+	if maxQueued != uploadDrainChunks || regularDrains != 3 {
+		t.Fatalf("unexpected cleanup bound: max=%d periodic=%d", maxQueued, regularDrains)
+	}
+	if err := owner.Close(); !errors.Is(err, finalErr) {
+		t.Fatalf("first close returned %v", err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatalf("retry close returned %v", err)
+	}
 }
