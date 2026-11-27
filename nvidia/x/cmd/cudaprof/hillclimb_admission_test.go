@@ -1,0 +1,271 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
+)
+
+func TestHillclimbPromotionAuthorizesHTTPAdmission(t *testing.T) {
+	dir := t.TempDir()
+	// This loader never opens CUDA. Keep the service's coordination files in
+	// a private test namespace and do not use an inherited device lease.
+	t.Setenv("GPU_LOCKDIR", filepath.Join(dir, "coordination", "lock"))
+	t.Setenv("GPU_LOCK_HELD", "")
+
+	const entry = "addk"
+	const name = "vector-add"
+	fixture := filepath.Join("..", "..", "isa", "sass", "testdata", "roundtrip", "sm121a-roundtrip")
+	candidate, err := kernelcheck.ReadCubin(fixture + ".cubin.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing, err := os.ReadFile(fixture + ".sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The extra trailing byte gives the baseline a distinct image identity
+	// without changing the checked ELF sections. The timing and profile
+	// observations below are planted and make no device performance claim.
+	baseline := append(bytes.Clone(candidate), 0)
+	writeImage := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name+".cubin")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	o := hillclimbOptions{
+		cohort: "sm_121a", kernel: entry, ledger: filepath.Join(dir, "cohort.jsonl"),
+		base: writeImage("baseline", baseline), candidate: writeImage("candidate", candidate),
+	}
+	badImage := writeImage("malformed", []byte("not an ELF image"))
+	launch := kernelcheck.DefaultLaunchParams().LaunchContract()
+	evidence := hillclimbFixture(t, launch)
+	r, err := receipt.Parse(evidence.Receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Baseline.SHA256, r.Baseline.Kernel = receipt.DigestBytes(baseline), entry
+	r.Candidate.SHA256, r.Candidate.Kernel = receipt.DigestBytes(candidate), entry
+	for _, pair := range []struct {
+		profile *hillclimbProfile
+		digest  string
+	}{{&evidence.Base, r.Baseline.SHA256}, {&evidence.Target, r.Candidate.SHA256}} {
+		pair.profile.CubinSHA256 = pair.digest
+		pair.profile.Stallmap.CubinSHA256 = strings.TrimPrefix(pair.digest, "sha256:")
+		pair.profile.Stallmap.Kernel = entry
+		for _, verdict := range pair.profile.Verdicts {
+			verdict.Kernel = entry
+		}
+	}
+	canonical, err := r.MarshalIndent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence.Receipt = canonical
+	receiptID := receipt.DigestBytes(canonical)
+
+	// Use the CLI's actual evaluator and ledger. The host test supplies the
+	// repository's byte-checked disassembly so it can run without nvdisasm
+	// or generated native SASS tables.
+	check := func(path, _ string, kernel string, contract receipt.LaunchContract) ([]byte, *kernelcheck.StaticResult, error) {
+		image, err := kernelcheck.ReadCubin(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		result, err := kernelcheck.CheckStatic(image, string(listing), kernel, contract)
+		return image, result, err
+	}
+
+	loader := &hillclimbAdmissionLoader{images: map[string][]byte{"baseline": baseline, "candidate": candidate}}
+	s, err := hotswap.NewService(loader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeService := s.Close
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := closeService(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := s.Register(ctx, name, hotswap.Source{Entry: entry, Code: "baseline"}, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCheck(name, hotswap.CheckConfig{Checker: func(context.Context, hotswap.State) error { return nil }}, "test owner"); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := s.Status(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only this trusted application-side policy populates the approvals.
+	// Uploading a PASS receipt or even naming its canonical digest confers
+	// no authority. The caller never supplies the evaluator's decision.
+	approved := make(map[string]bool)
+	handler, err := httpapi.New(s, httpapi.Resources{AdmissionGate: &httpapi.AdmissionGate{
+		Authorize: func(_ context.Context, digest string) error {
+			if !approved[digest] {
+				return errors.New("no trusted promotion for this receipt")
+			}
+			return nil
+		},
+		LaunchContract: func(_ context.Context, active hotswap.State) (receipt.LaunchContract, error) {
+			if active.CUBINSHA256 != r.Baseline.SHA256 {
+				return receipt.LaunchContract{}, errors.New("unexpected active image")
+			}
+			return launch, nil
+		},
+		SASS: func(digest string) string {
+			if digest == r.Candidate.SHA256 {
+				return string(listing)
+			}
+			return ""
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closeService = handler.Close
+
+	for _, tc := range []struct {
+		name, image, reason string
+		stage               int
+		equalWall           bool
+	}{
+		{"static refusal", badImage, "candidate_static_rejected", 1, false},
+		{"equal wall", o.candidate, "wall_time_not_improved", 2, true},
+		{"promotion", o.candidate, "", 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := o
+			opts.candidate = tc.image
+			e := evidence
+			if tc.equalWall {
+				e.AB = append([]timing.Block(nil), e.AA...)
+			}
+			decision := evaluateHillclimb(opts, launch, check, func() (hillclimbEvidence, []byte, error) {
+				data, err := json.Marshal(e)
+				return e, data, err
+			})
+			if decision.Stage != tc.stage || decision.DeadEnd != tc.reason || decision.Promoted != (tc.reason == "") {
+				t.Fatalf("decision = %+v, want stage %d and reason %q", decision, tc.stage, tc.reason)
+			}
+			if tc.stage == 2 && decision.ReceiptSHA256 != receiptID {
+				t.Fatalf("decision receipt = %q, want %q", decision.ReceiptSHA256, receiptID)
+			}
+			if err := appendHillclimb(opts, decision); err != nil {
+				t.Fatal(err)
+			}
+			if decision.Promoted {
+				approved[decision.ReceiptSHA256] = true
+			}
+
+			// The identical valid receipt accompanies all three attempts.
+			// Only the authorizer's trusted decision changes the outcome.
+			req := httpapi.Request{Name: name, Label: tc.name, Source: hotswap.Source{Entry: entry, Code: "candidate"}, Receipt: canonical}
+			body, err := json.Marshal(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/push", bytes.NewReader(body)).WithContext(ctx))
+			var response httpapi.Response
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatalf("decode status %d: %v", w.Code, err)
+			}
+			active, err := s.Status(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !decision.Promoted {
+				if w.Code != http.StatusUnprocessableEntity || response.Failure == nil ||
+					response.Failure.Code != "admission_rejected" || !strings.Contains(response.Failure.Message, "no trusted promotion") ||
+					active != prior || loader.compiles != 1 || len(loader.loaded) != 1 {
+					t.Fatalf("unpromoted push changed state: status=%d body=%s active=%+v loads=%v", w.Code, w.Body, active, loader.loaded)
+				}
+				return
+			}
+			if w.Code != http.StatusOK || response.Failure != nil || response.Push == nil || !response.Push.Published ||
+				response.Push.Selected != active || active.Generation <= prior.Generation || active.ReceiptSHA256 != receiptID ||
+				active.CUBINSHA256 != r.Candidate.SHA256 || loader.compiles != 2 ||
+				len(loader.loaded) != 2 || loader.loaded[1] != r.Candidate.SHA256 {
+				t.Fatalf("promoted push = status %d body %s active %+v loads %v", w.Code, w.Body, active, loader.loaded)
+			}
+		})
+	}
+	journal, err := os.ReadFile(o.ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := bytes.Split(bytes.TrimSuffix(journal, []byte("\n")), []byte("\n"))
+	if len(rows) != 3 || len(approved) != 1 {
+		t.Fatalf("ledger has %d decisions and owner holds %d approvals", len(rows), len(approved))
+	}
+	var promoted struct {
+		Promoted      bool   `json:"promoted"`
+		ReceiptSHA256 string `json:"receipt_sha256"`
+	}
+	if err := json.Unmarshal(rows[2], &promoted); err != nil || !promoted.Promoted || promoted.ReceiptSHA256 != receiptID {
+		t.Fatalf("last ledger entry = %+v, err=%v", promoted, err)
+	}
+}
+
+type hillclimbAdmissionLoader struct {
+	images   map[string][]byte
+	compiles int
+	loaded   []string
+}
+
+func (l *hillclimbAdmissionLoader) Compile(_ context.Context, src hotswap.Source) (*hotswap.Compilation, error) {
+	l.compiles++
+	image := l.images[src.Code]
+	if len(image) == 0 {
+		return nil, errors.New("unknown fixture source")
+	}
+	const ptx = ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry addk(.param .u64 a, .param .u64 b, .param .u64 c, .param .u32 n) { ret; }"
+	return hotswap.NewCompilationWithCUBIN(ptx, src.Code, src.Entry, image), nil
+}
+
+func (l *hillclimbAdmissionLoader) Load(_ context.Context, c *hotswap.Compilation) (hotswap.Kernel, error) {
+	image, err := c.CUBIN()
+	if err != nil {
+		return nil, err
+	}
+	l.loaded = append(l.loaded, receipt.DigestBytes(image))
+	return hillclimbAdmissionKernel(len(l.loaded)), nil
+}
+
+type hillclimbAdmissionKernel driver.Function
+
+func (k hillclimbAdmissionKernel) Raw() driver.Function { return driver.Function(k) }
+func (hillclimbAdmissionKernel) Close() error           { return nil }
+func (hillclimbAdmissionKernel) Launch(cuda.Config, ...any) error {
+	return errors.New("host fixture cannot launch")
+}
+func (hillclimbAdmissionKernel) Wait(context.Context, *cuda.Stream) error {
+	return errors.New("host fixture cannot wait for a device")
+}
