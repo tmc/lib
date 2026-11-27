@@ -27541,6 +27541,33 @@
 	},
 	{
 		"unit": "qwen35/prefill-fp8-mma",
+		"entry": "qwen35_prefill_norm_quantize_fp8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillNormProjection",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/prefill-fp8-mma",
+		"entry": "qwen35_prefill_norm_quantize_fp8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillNormProjection",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/prefill-fp8-mma",
+		"entry": "qwen35_prefill_norm_quantize_fp8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillNormProjection",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/prefill-fp8-mma",
 		"entry": "qwen35_prefill_block_fp8_mma",
 		"arch": "sm_90a",
 		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillFP8MMA",
