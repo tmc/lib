@@ -35,6 +35,8 @@ type EngineOptions struct {
 	// PrefillFP8MMA uses dynamically scaled FP8 activations on large packed
 	// block-FP8 projections. Exact modes retain their established arithmetic.
 	PrefillFP8MMA bool
+	// PrefillFP8Fuse fuses activation preparation for dense M277 prefill.
+	PrefillFP8Fuse bool
 
 	// PrefillTileFP8 opts into Tile IR for packed block-FP8 projections.
 	// Missing prepared kernels use groupwise CUDA prefill.
@@ -68,42 +70,42 @@ type EngineOptions struct {
 }
 
 type kernels struct {
-	prefillQuantFP8, prefillMMAFP8 *cuda.Kernel
-	invPack, invPrefill, invSmall  *cuda.Kernel
-	invPrefillNVFP4                *cuda.Kernel
-	moeRoute, moeNVFP4, moeCombine *cuda.Kernel
-	f32ToF16Pad8                   *cuda.Kernel
-	f32ToBF16                      *cuda.Kernel
-	prefillFP8Block                *cuda.Kernel
-	dequantFP8BlockToBF16          *cuda.Kernel
-	dequantFP8BlockVector          *cuda.Kernel
-	dequantFP8BlockTable           *cuda.Kernel
-	dequantFP8TensorToBF16         *cuda.Kernel
-	dequantNVFP4ToBF16             *cuda.Kernel
-	embedGather                    *cuda.Kernel
-	rmsnormGemma                   *cuda.Kernel
-	residualAdd                    *cuda.Kernel
-	swigluMul                      *cuda.Kernel
-	gemvFP8BlockB1                 *cuda.Kernel
-	gemvFP8BlockB8                 *cuda.Kernel
-	gemvFP8TensorB1                *cuda.Kernel
-	gemvFP8TensorB8                *cuda.Kernel
-	gemvNVFP4B1                    *cuda.Kernel
-	gemvNVFP4B8                    *cuda.Kernel
-	gemvBF16B1                     *cuda.Kernel
-	gemvBF16B8                     *cuda.Kernel
-	gemvBF16F16B8                  *cuda.Kernel
-	gemvBF16F16Small               *cuda.Kernel
-	gemvBF16F16SmallPair           *cuda.Kernel
-	gdnConv1DSiLU                  *cuda.Kernel
-	gdnConv1DSiLUPrefill           *cuda.Kernel
-	gdnRecurrenceNorm              *cuda.Kernel
-	gdnRecurrencePrefill           *cuda.Kernel
-	attnQKNormRoPEKV               *cuda.Kernel
-	attnQKNormRoPEKVPref           *cuda.Kernel
-	attnDecodeGated                *cuda.Kernel
-	attnCausalPrefillGated         *cuda.Kernel
-	argmax                         *cuda.Kernel
+	prefillQuantFP8, prefillMMAFP8, prefillSwiGLUQuantFP8 *cuda.Kernel
+	invPack, invPrefill, invSmall                         *cuda.Kernel
+	invPrefillNVFP4                                       *cuda.Kernel
+	moeRoute, moeNVFP4, moeCombine                        *cuda.Kernel
+	f32ToF16Pad8                                          *cuda.Kernel
+	f32ToBF16                                             *cuda.Kernel
+	prefillFP8Block                                       *cuda.Kernel
+	dequantFP8BlockToBF16                                 *cuda.Kernel
+	dequantFP8BlockVector                                 *cuda.Kernel
+	dequantFP8BlockTable                                  *cuda.Kernel
+	dequantFP8TensorToBF16                                *cuda.Kernel
+	dequantNVFP4ToBF16                                    *cuda.Kernel
+	embedGather                                           *cuda.Kernel
+	rmsnormGemma                                          *cuda.Kernel
+	residualAdd                                           *cuda.Kernel
+	swigluMul                                             *cuda.Kernel
+	gemvFP8BlockB1                                        *cuda.Kernel
+	gemvFP8BlockB8                                        *cuda.Kernel
+	gemvFP8TensorB1                                       *cuda.Kernel
+	gemvFP8TensorB8                                       *cuda.Kernel
+	gemvNVFP4B1                                           *cuda.Kernel
+	gemvNVFP4B8                                           *cuda.Kernel
+	gemvBF16B1                                            *cuda.Kernel
+	gemvBF16B8                                            *cuda.Kernel
+	gemvBF16F16B8                                         *cuda.Kernel
+	gemvBF16F16Small                                      *cuda.Kernel
+	gemvBF16F16SmallPair                                  *cuda.Kernel
+	gdnConv1DSiLU                                         *cuda.Kernel
+	gdnConv1DSiLUPrefill                                  *cuda.Kernel
+	gdnRecurrenceNorm                                     *cuda.Kernel
+	gdnRecurrencePrefill                                  *cuda.Kernel
+	attnQKNormRoPEKV                                      *cuda.Kernel
+	attnQKNormRoPEKVPref                                  *cuda.Kernel
+	attnDecodeGated                                       *cuda.Kernel
+	attnCausalPrefillGated                                *cuda.Kernel
+	argmax                                                *cuda.Kernel
 }
 
 // Engine executes Qwen3.5 / Qwen3.8 forward passes on a CUDA GPU with native
@@ -213,6 +215,9 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		opts = selectTilePrefill(opts, blockFP8, cfg.IsMoE(), 0)
 	}
 	requestedTile := opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide || opts.PrefillFP8CooperativeCubin != "" || opts.PrefillFP8CooperativeFencedGateCubin != "" || opts.PrefillFP8CooperativeDownCubin != "" || opts.PrefillFP8CooperativeFencedDownCubin != "" || opts.PrefillFP8CooperativeQKVCubin != "" || opts.PrefillFP8CooperativeFencedQKVCubin != "" || opts.PrefillFP8CooperativeFencedOutputCubin != ""
+	if opts.PrefillFP8Fuse && (!opts.PrefillFP8MMA || opts.BatchInvariant || opts.ExactReplay) {
+		return nil, fmt.Errorf("qwen35: fused FP8 prefill requires FP8 MMA and both exact modes off")
+	}
 	if opts.PrefillFP8MMA && (cfg.IsMoE() || !blockFP8) {
 		return nil, fmt.Errorf("qwen35: FP8 MMA prefill requires a dense block-FP8 checkpoint")
 	}
@@ -433,6 +438,7 @@ func (e *Engine) resolveKernels() error {
 	if e.opts.PrefillFP8MMA {
 		entries = append(entries,
 			entry{"qwen35_prefill_quantize_fp8", &e.k.prefillQuantFP8},
+			entry{"qwen35_prefill_swiglu_quantize_fp8", &e.k.prefillSwiGLUQuantFP8},
 			entry{"qwen35_prefill_block_fp8_mma", &e.k.prefillMMAFP8},
 		)
 	}
@@ -1161,7 +1167,17 @@ func (e *Engine) forwardBatchLocked(tokens, slots, positions []int32, wantLogits
 
 // ---------- Batched cublasLt Tensor-Core Prefill (chunked at M <= 128) ----------
 
+func (e *Engine) usesPrefillFP8(w *GPUWeight, tokens int) bool {
+	return e.opts.PrefillFP8MMA && w.Format == QuantFP8Block && w.Cols > 0 &&
+		w.Cols%128 == 0 && w.ScaleCols == w.Cols/128 && !e.tilePrefill.useLegacy(w, tokens)
+}
+
 func (e *Engine) prefillLinear(w *GPUWeight, xF32, yF32 cuda.Slice[float32], M int, reuseXBF16 bool) error {
+	return e.prefillLinearInput(w, xF32, yF32, M, reuseXBF16, nil)
+}
+
+// previous shares xF32 and freshly prepared FP8 activation scratch with w.
+func (e *Engine) prefillLinearInput(w *GPUWeight, xF32, yF32 cuda.Slice[float32], M int, reuseXBF16 bool, previous *GPUWeight) error {
 	if e.opts.BatchInvariant {
 		return e.prefillInvariantLinear(w, xF32, yF32, M, reuseXBF16)
 	}
@@ -1187,7 +1203,11 @@ func (e *Engine) prefillLinear(w *GPUWeight, xF32, yF32 cuda.Slice[float32], M i
 				int32(w.Rows), int32(w.Cols), int32(w.ScaleCols), int32(M),
 			)
 		}
-		if e.opts.PrefillFP8MMA && w.Cols%128 == 0 && w.ScaleCols == w.Cols/128 {
+		if e.usesPrefillFP8(w, M) {
+			if e.opts.PrefillFP8Fuse && M == panelPrefillTokens && previous != nil &&
+				previous.Cols == w.Cols && e.usesPrefillFP8(previous, M) {
+				return e.prefillFP8MMAPrepared(w, yF32, M)
+			}
 			return e.prefillFP8MMA(w, xF32, yF32, M)
 		}
 		if w.Cols%128 == 0 && w.Rows >= 128 && (w.Rows+127)/128 <= 65535 {
@@ -1296,7 +1316,7 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 			if err := e.prefillLinear(&lw.InProjQKV, e.dPrefillNormed, e.dPrefillQKV, M, false); err != nil {
 				return err
 			}
-			if err := e.prefillLinear(&lw.InProjZ, e.dPrefillNormed, e.dPrefillZ, M, true); err != nil {
+			if err := e.prefillLinearInput(&lw.InProjZ, e.dPrefillNormed, e.dPrefillZ, M, true, &lw.InProjQKV); err != nil {
 				return err
 			}
 			if err := e.prefillLinear(&lw.InProjA, e.dPrefillNormed, e.dPrefillA, M, true); err != nil {
@@ -1336,10 +1356,10 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 			if err := e.prefillLinear(&lw.QProj, e.dPrefillNormed, e.dPrefillQKV, M, false); err != nil {
 				return err
 			}
-			if err := e.prefillLinear(&lw.KProj, e.dPrefillNormed, e.dPrefillK, M, true); err != nil {
+			if err := e.prefillLinearInput(&lw.KProj, e.dPrefillNormed, e.dPrefillK, M, true, &lw.QProj); err != nil {
 				return err
 			}
-			if err := e.prefillLinear(&lw.VProj, e.dPrefillNormed, e.dPrefillV, M, true); err != nil {
+			if err := e.prefillLinearInput(&lw.VProj, e.dPrefillNormed, e.dPrefillV, M, true, &lw.KProj); err != nil {
 				return err
 			}
 			for _, seg := range segs {
@@ -1394,15 +1414,20 @@ func (e *Engine) runPrefillSegmentsLocked(allTokens []int32, segs []prefillSeg) 
 		if err := e.prefillLinear(&lw.GateProj, e.dPrefillNormed, e.dPrefillGateM, M, false); err != nil {
 			return err
 		}
-		if err := e.prefillLinear(&lw.UpProj, e.dPrefillNormed, e.dPrefillUpM, M, true); err != nil {
+		if err := e.prefillLinearInput(&lw.UpProj, e.dPrefillNormed, e.dPrefillUpM, M, true, &lw.GateProj); err != nil {
 			return err
 		}
-		totalInter := M * c.IntermediateSize
-		if err := e.launchSwiGLU(e.dPrefillGateM, e.dPrefillUpM, totalInter); err != nil {
-			return err
-		}
-		if err := e.prefillLinear(&lw.DownProj, e.dPrefillGateM, e.dPrefillMixOut, M, false); err != nil {
-			return err
+		if e.opts.PrefillFP8Fuse && M == panelPrefillTokens && e.usesPrefillFP8(&lw.DownProj, M) {
+			if err := e.prefillSwiGLUFP8(&lw.DownProj, e.dPrefillGateM, e.dPrefillUpM, e.dPrefillMixOut, M); err != nil {
+				return err
+			}
+		} else {
+			if err := e.launchSwiGLU(e.dPrefillGateM, e.dPrefillUpM, M*c.IntermediateSize); err != nil {
+				return err
+			}
+			if err := e.prefillLinear(&lw.DownProj, e.dPrefillGateM, e.dPrefillMixOut, M, false); err != nil {
+				return err
+			}
 		}
 		if lw.MoE != nil {
 			if err := e.combineMoE(lw.MoE, e.dPrefillNormed, e.dPrefillMixOut, M, true); err != nil {

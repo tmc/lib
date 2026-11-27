@@ -8,16 +8,10 @@ __device__ __forceinline__ uint16_t qwen35_pack_e4m3(float lo, float hi) {
     return packed;
 }
 
-extern "C" __global__ void qwen35_prefill_quantize_fp8(
-    const float* __restrict__ input, uint8_t* __restrict__ output,
-    float* __restrict__ scales, int cols, int tokens)
+__device__ __forceinline__ void qwen35_quantize_prefill_fp8(
+    float4 v, uint8_t* output, float* scales,
+    size_t offset, int group, int token, int tokens, int lane)
 {
-    int group = blockIdx.x;
-    int token = blockIdx.y * 4 + (threadIdx.x >> 5);
-    if (token >= tokens) return;
-    int lane = threadIdx.x & 31;
-    size_t offset = (size_t)token * cols + group * 128 + lane * 4;
-    float4 v = *reinterpret_cast<const float4*>(input + offset);
     float maxval = fmaxf(fmaxf(fabsf(v.x), fabsf(v.y)),
                          fmaxf(fabsf(v.z), fabsf(v.w)));
     for (int step = 16; step > 0; step >>= 1)
@@ -28,6 +22,34 @@ extern "C" __global__ void qwen35_prefill_quantize_fp8(
     uint16_t hi = qwen35_pack_e4m3(v.z * inv, v.w * inv);
     *reinterpret_cast<uint32_t*>(output + offset) = uint32_t(lo) | (uint32_t(hi) << 16);
     if (lane == 0) scales[(size_t)group * tokens + token] = scale;
+}
+extern "C" __global__ void qwen35_prefill_quantize_fp8(
+    const float* __restrict__ input, uint8_t* __restrict__ output,
+    float* __restrict__ scales, int cols, int tokens)
+{
+    int group = blockIdx.x;
+    int token = blockIdx.y * 4 + (threadIdx.x >> 5);
+    if (token >= tokens) return;
+    int lane = threadIdx.x & 31;
+    size_t offset = (size_t)token * cols + group * 128 + lane * 4;
+    float4 v = *reinterpret_cast<const float4*>(input + offset);
+    qwen35_quantize_prefill_fp8(v, output, scales, offset, group, token, tokens, lane);
+}
+
+extern "C" __global__ void qwen35_prefill_swiglu_quantize_fp8(
+    const float* __restrict__ gate, const float* __restrict__ up,
+    uint8_t* __restrict__ output, float* __restrict__ scales, int cols, int tokens)
+{
+    int group = blockIdx.x;
+    int token = blockIdx.y * 4 + (threadIdx.x >> 5);
+    if (token >= tokens) return;
+    int lane = threadIdx.x & 31;
+    size_t offset = (size_t)token * cols + group * 128 + lane * 4;
+    float4 g = *reinterpret_cast<const float4*>(gate + offset);
+    float4 u = *reinterpret_cast<const float4*>(up + offset);
+    float4 v = make_float4(silu_f32(g.x) * u.x, silu_f32(g.y) * u.y,
+                          silu_f32(g.z) * u.z, silu_f32(g.w) * u.w);
+    qwen35_quantize_prefill_fp8(v, output, scales, offset, group, token, tokens, lane);
 }
 
 struct Qwen35FP8Tile {

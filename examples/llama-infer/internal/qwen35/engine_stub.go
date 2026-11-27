@@ -13,6 +13,7 @@ type EngineOptions struct {
 	ExactReplay                            bool
 	BatchInvariant                         bool
 	PrefillFP8MMA                          bool
+	PrefillFP8Fuse                         bool
 	PrefillTileFP8                         bool
 	PrefillTileFP8Panel                    bool
 	PrefillTileFP8Overlap                  bool
