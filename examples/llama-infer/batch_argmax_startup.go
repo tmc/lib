@@ -26,14 +26,15 @@ const argmaxEntry = "BatchArgmax"
 var batchArgmaxCUDAAvailable bool
 
 type batchArgmaxDeployment struct {
-	Format          string          `json:"format"`
-	VocabSize       int             `json:"vocab_size"`
-	CandidateSource string          `json:"candidate_source"`
-	KernelReceipt   json.RawMessage `json:"kernel_receipt"`
-	StageSHA256     string          `json:"stage_sha256"`
-	Compiler        string          `json:"stage_compiler"`
-	BuildDir        string          `json:"stage_build_directory"`
-	Toolkit         string          `json:"cuda_toolkit"`
+	Format          string                        `json:"format"`
+	VocabSize       int                           `json:"vocab_size"`
+	CandidateSource string                        `json:"candidate_source"`
+	KernelReceipt   json.RawMessage               `json:"kernel_receipt"`
+	StageSHA256     string                        `json:"stage_sha256"`
+	Compiler        string                        `json:"stage_compiler"`
+	BuildDir        string                        `json:"stage_build_directory"`
+	Toolkit         string                        `json:"cuda_toolkit"`
+	Optimizer       *batchArgmaxOptimizerIdentity `json:"optimizer,omitempty"`
 }
 
 func readBatchArgmaxDeployment(path, pin string) (batchArgmaxDeployment, error) {
@@ -62,10 +63,13 @@ func readBatchArgmaxDeployment(path, pin string) (batchArgmaxDeployment, error) 
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return d, errors.New("BatchArgmax deployment contains trailing data")
 	}
-	if d.Format != "llama-batch-argmax/v1" || d.VocabSize <= 0 || d.VocabSize > math.MaxInt32 ||
+	if d.VocabSize <= 0 || d.VocabSize > math.MaxInt32 ||
 		d.CandidateSource == "" || len(d.KernelReceipt) == 0 || !receipt.ValidDigest(d.StageSHA256) ||
 		!filepath.IsAbs(d.Compiler) || !filepath.IsAbs(d.BuildDir) || !filepath.IsAbs(d.Toolkit) {
 		return d, errors.New("BatchArgmax deployment requires reviewed stage and kernel assets and absolute tool paths")
+	}
+	if err := d.checkOptimizerFormat(); err != nil {
+		return d, err
 	}
 	return d, nil
 }

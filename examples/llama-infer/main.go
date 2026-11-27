@@ -75,6 +75,7 @@ type Config struct {
 	BatchArgmaxStage       *BatchArgmaxStageBinding
 	batchArgmaxManifest    string
 	batchArgmaxManifestSHA string
+	batchArgmaxOptimizer   batchArgmaxOptimizerOptions
 	batchArgmaxControl     *batchArgmaxControl
 	// deviceMemory is the memory serving slots can use on each device,
 	// or nil if unknown. The default slot count, and with it the default
@@ -404,6 +405,11 @@ func main() {
 	traceStepRate := flag.Int("trace-requests-steps-per-sec", 20, "with -trace-requests, most traced steps per second")
 	batchArgmaxManifest := flag.String("serve-batch-argmax-manifest", "", "local reviewed width-one CUDA BatchArgmax deployment manifest")
 	batchArgmaxManifestSHA := flag.String("serve-batch-argmax-manifest-sha256", "", "trusted SHA-256 pin for the complete BatchArgmax manifest")
+	var batchArgmaxOptimizer batchArgmaxOptimizerOptions
+	flag.StringVar(&batchArgmaxOptimizer.authorization, "serve-batch-argmax-optimizer-authorization", "", "signed optimizer deployment authorization JSON")
+	flag.StringVar(&batchArgmaxOptimizer.signature, "serve-batch-argmax-optimizer-signature", "", "detached SSH signature for the optimizer deployment authorization")
+	flag.StringVar(&batchArgmaxOptimizer.allowedSigners, "serve-batch-argmax-optimizer-allowed-signers", "", "administrator-owned SSH allowed signers for optimizer deployment")
+	flag.StringVar(&batchArgmaxOptimizer.principal, "serve-batch-argmax-optimizer-principal", "", "administrator-selected SSH principal for optimizer deployment")
 	serveCert := flag.String("serve-cert", "", "load only modules this serving certificate (cudaprof certify) covers, and refuse a model or precision it does not")
 	serveCertID := flag.String("serve-cert-id", "", "with -serve-cert, the certificate's pinned ID")
 	mmapPack := flag.String("mmap-pack", "", "rewrite the -path checkpoint into this directory with its tensors aligned for -mmap-weights, then exit")
@@ -424,6 +430,9 @@ func main() {
 	if (*batchArgmaxManifest == "") != (*batchArgmaxManifestSHA == "") ||
 		*batchArgmaxManifest != "" && (!*serve || !batchArgmaxCUDAAvailable) {
 		log.Fatal("BatchArgmax deployment requires both manifest flags and Linux CUDA serving")
+	}
+	if err := batchArgmaxOptimizer.validate(*batchArgmaxManifest != ""); err != nil {
+		log.Fatal(err)
 	}
 	if *batchArgmaxManifest != "" && *serveCert != "" {
 		log.Fatal("BatchArgmax deployment cannot add a kernel to a certificate-only serving configuration")
@@ -576,6 +585,7 @@ func main() {
 	cfg.PeerStatePath = *peerStatePath
 	cfg.ServeMode = *serve
 	cfg.batchArgmaxManifest, cfg.batchArgmaxManifestSHA = *batchArgmaxManifest, *batchArgmaxManifestSHA
+	cfg.batchArgmaxOptimizer = batchArgmaxOptimizer
 	cfg.ServeSlots = *serveSlots
 	cfg.ServeStepLogPath = *serveStepLog
 	cfg.FlightRecorder = serveFlightOptions{Dir: *flightDir, Ring: *flightRing, TestDelayStep: *flightDelayStep, TestDelay: *flightDelay, Reproducers: *flightRepro, ReproducerKV: *flightReproKV}

@@ -1,0 +1,150 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/host/receipt"
+)
+
+func TestBatchArgmaxOptimizerAuthorization(t *testing.T) {
+	sshKeygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen unavailable")
+	}
+	dir := t.TempDir()
+	key := filepath.Join(dir, "review")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.CommandContext(t.Context(), sshKeygen, args...).CombinedOutput(); err != nil {
+			t.Fatalf("ssh-keygen %v: %v: %s", args, err, out)
+		}
+	}
+	run("-q", "-t", "ed25519", "-N", "", "-f", key)
+	pub, err := os.ReadFile(key + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, raw []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evidence := filepath.Join(dir, "authorization.json")
+	allowed := filepath.Join(dir, "allowed_signers")
+	const principal = "kernel-review"
+	write(allowed, append([]byte(principal+" "), pub...))
+
+	digest := func(s string) string { return receipt.DigestBytes([]byte(s)) }
+	launch := batchArgmaxLaunchContract()
+	correctness := &receipt.Correctness{
+		Workload: "batch_argmax", Reference: "stock",
+		Input:     receipt.InputSpec{Generator: "fixed-seed", Seed: 1, N: 32, DType: "f32"},
+		Tolerance: receipt.Tolerance{Mode: receipt.ToleranceBitExact}, Verdict: receipt.Pass,
+	}
+	timing := &receipt.Timing{
+		N: 32, Warmup: 2, Rounds: 16, OrderRandomization: receipt.OrderInterleavedPCG64, BootstrapResamples: 100,
+		BaselineMedianUs: 100, CandidateMedianUs: 70, MedianSpeedup: 1.42, CI95: [2]float64{1.39, 1.45},
+		Threshold: 1.02, DeviceName: "fixture device", DriverVersion: "fixture driver", Verdict: receipt.Pass,
+	}
+	r := &receipt.Receipt{
+		Format: receipt.FormatVersion, CreatedAt: "2026-11-18T22:00:00Z", Verdict: receipt.Pass, Scope: receipt.ScopeIsolatedKernel,
+		Baseline:    receipt.KernelArtifact{Kernel: argmaxEntry, SHA256: digest("base"), Launch: launch},
+		Candidate:   receipt.KernelArtifact{Kernel: argmaxEntry, SHA256: digest("candidate"), Launch: launch},
+		Correctness: correctness, Timing: timing,
+		Checks: []receipt.Check{
+			{Name: receipt.CheckStaticContract, DefinitionDigest: receipt.StaticContractGateDigest(), Tool: "test", ToolSHA256: digest("tool"), Verdict: receipt.Pass},
+			{Name: receipt.CheckDeviceParity, DefinitionDigest: receipt.DeviceParityGateDigest(*correctness), Tool: "test", ToolSHA256: digest("tool"), Verdict: receipt.Pass},
+			{Name: receipt.CheckPairedTiming, DefinitionDigest: receipt.PairedTimingGateDigest(*timing), Tool: "test", ToolSHA256: digest("tool"), Verdict: receipt.Pass},
+		},
+	}
+	canonical, err := r.MarshalIndent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const gpu = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+	id := batchArgmaxOptimizerIdentity{digest("ledger"), digest("plan"), strings.Repeat("a", 64), 3, gpu}
+	a := receipt.DeploymentAuthorization{
+		Format: receipt.DeploymentNamespace, LedgerSHA256: id.LedgerSHA256, PlanSHA256: id.PlanSHA256,
+		CandidateID: id.CandidateID, Attempt: id.Attempt, GPU: id.GPU, Entry: argmaxEntry,
+		BaselineCUBINSHA256: r.Baseline.SHA256, CandidateCUBINSHA256: r.Candidate.SHA256,
+		KernelReceiptSHA256: receipt.DigestBytes(canonical),
+	}
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(evidence, raw)
+	run("-Y", "sign", "-f", key, "-n", receipt.DeploymentNamespace, evidence)
+	o := batchArgmaxOptimizerOptions{evidence, evidence + ".sig", allowed, principal}
+	d := batchArgmaxDeployment{Format: batchArgmaxOptimizer, Optimizer: &id, KernelReceipt: canonical}
+	for _, tc := range []struct {
+		name string
+		edit func(*batchArgmaxDeployment, *batchArgmaxOptimizerOptions, *receipt.Receipt, *string)
+		want string
+	}{
+		{name: "trusted"},
+		{"attempt substitution", func(d *batchArgmaxDeployment, _ *batchArgmaxOptimizerOptions, _ *receipt.Receipt, _ *string) {
+			d.Optimizer.Attempt++
+		}, "pinned BatchArgmax attempt"},
+		{"different site", func(_ *batchArgmaxDeployment, _ *batchArgmaxOptimizerOptions, _ *receipt.Receipt, gpu *string) {
+			*gpu = "GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+		}, "serving GPU"},
+		{"different candidate", func(_ *batchArgmaxDeployment, _ *batchArgmaxOptimizerOptions, r *receipt.Receipt, _ *string) {
+			r.Candidate.SHA256 = digest("other")
+		}, "CUBIN identities"},
+		{"receipt substitution", func(_ *batchArgmaxDeployment, _ *batchArgmaxOptimizerOptions, r *receipt.Receipt, _ *string) {
+			r.CreatedAt = "2026-11-19T22:00:00Z"
+		}, "reviewed kernel receipt"},
+		{"untrusted signer", func(_ *batchArgmaxDeployment, o *batchArgmaxOptimizerOptions, _ *receipt.Receipt, _ *string) {
+			o.principal = "untrusted"
+		}, "verify deployment authorization"},
+		{"missing auth", func(_ *batchArgmaxDeployment, o *batchArgmaxOptimizerOptions, _ *receipt.Receipt, _ *string) {
+			*o = batchArgmaxOptimizerOptions{}
+		}, "requires independent authorization"},
+		{"legacy downgrade", func(d *batchArgmaxDeployment, _ *batchArgmaxOptimizerOptions, _ *receipt.Receipt, _ *string) {
+			d.Format = batchArgmaxLegacy
+		}, "cannot contain optimizer identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, opt, r, gotGPU := d, o, *r, gpu
+			idCopy := *d.Optimizer
+			d.Optimizer = &idCopy
+			if tc.edit != nil {
+				tc.edit(&d, &opt, &r, &gotGPU)
+			}
+			err := checkBatchArgmaxOptimizer(t.Context(), d, opt, &r, func() (string, error) { return gotGPU, nil })
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+	write(evidence, append(raw, '\n'))
+	if err := checkBatchArgmaxOptimizer(t.Context(), d, o, r, func() (string, error) { return gpu, nil }); err == nil {
+		t.Fatal("modified authorization bytes passed")
+	}
+}
+
+func TestBatchArgmaxOptimizerKeepsLegacyExplicit(t *testing.T) {
+	legacy := batchArgmaxDeployment{Format: batchArgmaxLegacy}
+	noGPU := func() (string, error) { return "", errors.New("unexpected GPU probe") }
+	if err := checkBatchArgmaxOptimizer(t.Context(), legacy, batchArgmaxOptimizerOptions{}, nil, noGPU); err != nil {
+		t.Fatal(err)
+	}
+	opt := batchArgmaxOptimizerOptions{"evidence", "signature", "signers", "principal"}
+	if err := checkBatchArgmaxOptimizer(t.Context(), legacy, opt, nil, noGPU); err == nil {
+		t.Fatal("legacy manifest accepted optimizer options")
+	}
+	if err := opt.validate(false); err == nil {
+		t.Fatal("optimizer flags accepted without pinned manifest")
+	}
+	if got := formatBatchArgmaxGPUUUID([16]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}); got != "GPU-01234567-89ab-cdef-0123-456789abcdef" {
+		t.Fatalf("formatted UUID %q", got)
+	}
+}

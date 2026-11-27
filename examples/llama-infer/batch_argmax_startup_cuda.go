@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 
@@ -59,6 +60,15 @@ func startBatchArgmax(ctx context.Context, eng *ModelEngine, cfg Config) (_ *bat
 	}
 	r, err := receipt.Parse(d.KernelReceipt)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkBatchArgmaxOptimizer(ctx, d, cfg.batchArgmaxOptimizer, r, func() (string, error) {
+		id, err := eng.dev.Raw().Uuid()
+		if err != nil {
+			return "", fmt.Errorf("get serving GPU UUID: %w", err)
+		}
+		return formatBatchArgmaxGPUUUID(id.Bytes), nil
+	}); err != nil {
 		return nil, err
 	}
 	deviceName, err := eng.dev.Name()
