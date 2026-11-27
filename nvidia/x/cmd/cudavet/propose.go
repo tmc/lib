@@ -18,7 +18,8 @@ func runPropose(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: cudavet evaluate propose -request FILE -kernel-report FILE (-max-registers N | -steering FILE) [options] [-- campaign flags]")
-		fmt.Fprintln(stderr, "Writes a JSON plan with candidate PTX. Compile the PTX, collect ABBA evidence, and pass the plan to evaluate -optimizer -plan.")
+		fmt.Fprintln(stderr, "Writes a JSON plan with candidate PTX and the campaign flags after --.")
+		fmt.Fprintln(stderr, "Compile the PTX, collect with cudaprof optimizer-campaign, and export with cudaprof campaign-evidence.")
 		fs.PrintDefaults()
 	}
 	request := fs.String("request", "", "baseline host gate JSON request")

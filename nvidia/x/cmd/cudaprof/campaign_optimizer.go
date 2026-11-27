@@ -63,6 +63,17 @@ func (o *optimizerCampaign) checkArtifacts(actual map[string]string) error {
 	return nil
 }
 
+const optimizerCampaignUsage = `usage: cudaprof optimizer-campaign -native -plan FILE
+
+Run the campaign arguments from a host-audited cudavet evaluate propose plan.
+Requires an inherited GPU lock, an NVTX shape gate, and at least six ABBA blocks.`
+
+const campaignEvidenceUsage = `usage: cudaprof campaign-evidence -plan FILE -campaign FILE -reports FILE
+
+Export ordered benchfmt JSON for cudavet evaluate -optimizer -plan FILE
+-cudaprof-compare FILE. Supply the original plan, campaign.json, and the
+ordered diagnostic capture and kernel report attachments in reports.json.`
+
 func runOptimizerCampaign(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("optimizer-campaign", flag.ContinueOnError)
 	fs.SetOutput(stderr)

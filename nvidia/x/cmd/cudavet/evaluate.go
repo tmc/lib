@@ -21,10 +21,15 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("cudavet evaluate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: cudavet evaluate -ledger FILE (-request FILE [options] | -best)")
+		fmt.Fprintln(stderr, "       cudavet evaluate propose -h")
+		fs.PrintDefaults()
+	}
 	path := fs.String("ledger", "", "append-only JSONL ledger")
 	request := fs.String("request", "", "host gate JSON request")
 	gpuPath := fs.String("gpu-receipt", "", "optional GPU A/B/B/A receipt JSON")
-	comparePath := fs.String("cudaprof-compare", "", "cudaprof compare or ordered benchfmt JSON")
+	comparePath := fs.String("cudaprof-compare", "", "cudaprof compare or ordered benchfmt JSON from cudaprof campaign-evidence")
 	advisePath := fs.String("cudaprof-advise", "", "optional cudaprof advise JSON")
 
 	plan := fs.String("plan", "", "optimizer proposal JSON (binds feedback and parent)")
