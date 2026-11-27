@@ -104,7 +104,27 @@ func TestQualifiedStageRetainsKernelGenerations(t *testing.T) {
 		if err != nil || len(pins) != 1 || pins[0].gen != want {
 			t.Fatalf("pin selection: %v, %v; want kernel version %d", pins, err, want.version)
 		}
-		err = c.Launch(cuda.Config{}, driver.DevicePtr(want.function))
+		selected, err := s.Status("qualified")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var identity StageLaunchIdentity
+		err = c.launch(cuda.Config{}, &identity, selected, driver.DevicePtr(want.function))
+		kernelOwner := want.owner.(*nativeKernel)
+		wantFunction := StageLaunchFunction{
+			Name: "compute", Kernel: "kernel", Version: want.version,
+			Entry: kernelOwner.entry, CUBINSHA256: kernelOwner.cubinSHA256,
+		}
+		pending := &PendingStage{identity: identity}
+		got, ok := pending.Identity()
+		if !ok || got.Stage != selected || len(got.Functions) != 1 || got.Functions[0] != wantFunction {
+			t.Fatalf("stage identity = %+v, %v; want function %+v", got, ok, wantFunction)
+		}
+		got.Functions[0].CUBINSHA256 = "changed"
+		got, _ = pending.Identity()
+		if got.Functions[0] != wantFunction {
+			t.Fatal("identity shares mutable result slice")
+		}
 		if waitErr := c.Wait(ctx, nil); err != nil || waitErr != nil {
 			t.Fatalf("stage context with kernel version %d: launch %v, wait %v", want.version, err, waitErr)
 		}

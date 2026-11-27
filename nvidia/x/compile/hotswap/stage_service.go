@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -276,6 +277,25 @@ type StageLaunch struct {
 	Stream  *cuda.Stream
 }
 
+// StageLaunchIdentity describes the selected stage and the loaded functions
+// supplied to its invocation. Stage.Generation identifies the selection;
+// Stage.Version identifies the retained library version.
+type StageLaunchIdentity struct {
+	Stage          State
+	ArtifactSHA256 string // Digest of the loaded library, including unqualified stages.
+	Functions      []StageLaunchFunction
+}
+
+// StageLaunchFunction identifies a pinned CUDA kernel supplied under Name
+// to the stage. Version identifies the retained kernel generation.
+type StageLaunchFunction struct {
+	Name        string
+	Kernel      string
+	Version     uint64
+	Entry       string
+	CUBINSHA256 string
+}
+
 // PendingStage retains its host library, named kernel generations and request
 // lease. Wait establishes actual stream completion before releasing any owner.
 // Cancellation retains the result for retry; Service.Close also drains it.
@@ -287,6 +307,7 @@ type PendingStage struct {
 	cleanup  *requestCleanup
 	stream   *cuda.Stream
 	complete bool
+	identity StageLaunchIdentity
 }
 
 // RunStage invokes the current host glue. A nonnil result with an error still
@@ -324,6 +345,7 @@ func (s *Service) RunStage(ctx context.Context, name string, launch StageLaunch)
 	}
 	s.mu.Lock()
 	geometry := s.settings[name].geometry
+	selected := s.states[name]
 	s.mu.Unlock()
 	if geometry != nil {
 		return nil, errors.New("run stage: kernel geometry settings do not describe stage-owned launches")
@@ -354,9 +376,21 @@ func (s *Service) RunStage(ctx context.Context, name string, launch StageLaunch)
 	}
 	s.stages.pending[p] = struct{}{}
 	s.mu.Unlock()
-	err = call.Launch(cuda.Config{Stream: launch.Stream}, args...)
+	err = call.launch(cuda.Config{Stream: launch.Stream}, &p.identity, selected, args...)
 	s.observeError(err)
 	return p, err
+}
+
+// Identity returns the selection and actual function pins for this invocation.
+// It is available after Wait and when the entry returned an error. The second
+// result is false if the owner is nil or the entry was never invoked.
+func (p *PendingStage) Identity() (StageLaunchIdentity, bool) {
+	if p == nil || p.identity.Stage.Version == 0 {
+		return StageLaunchIdentity{}, false
+	}
+	id := p.identity
+	id.Functions = slices.Clone(id.Functions)
+	return id, true
 }
 
 type stageBufferBorrow struct{ release func() }
@@ -421,6 +455,10 @@ func (k *nativeKernel) replayDevice() *cuda.Device {
 func (c *stageCallable) replayDevice() *cuda.Device { return c.dev }
 
 func (c *stageCallable) Launch(cfg cuda.Config, args ...any) error {
+	return c.launch(cfg, nil, State{}, args...)
+}
+
+func (c *stageCallable) launch(cfg cuda.Config, identity *StageLaunchIdentity, selected State, args ...any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.pin == nil || c.pending || len(args) != len(c.version.spec.Buffers) {
@@ -456,6 +494,18 @@ func (c *stageCallable) Launch(cfg cuda.Config, args ...any) error {
 		context, err := stage.NewContext(buffers, uintptr(stream), functions)
 		if err != nil {
 			return err
+		}
+		if identity != nil {
+			identity.Stage = selected
+			identity.ArtifactSHA256 = c.version.artifact.SHA256()
+			for i, p := range pins {
+				binding := c.version.spec.Functions[i]
+				owner := p.gen.owner.(*nativeKernel)
+				identity.Functions = append(identity.Functions, StageLaunchFunction{
+					Name: binding.Name, Kernel: binding.Kernel, Version: p.gen.version,
+					Entry: owner.entry, CUBINSHA256: owner.cubinSHA256,
+				})
+			}
 		}
 		c.pending, c.completed, c.stream = true, false, cfg.Stream
 		return c.pin.Call(context)

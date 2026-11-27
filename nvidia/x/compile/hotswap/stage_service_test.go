@@ -20,6 +20,11 @@ const hostStageWrong = `int stage(struct stage_ctx *ctx) { return 17; }`
 
 func TestPendingStageZeroValueRefuses(t *testing.T) {
 	var owner PendingStage
+	for _, p := range []*PendingStage{&owner, nil} {
+		if id, ok := p.Identity(); ok || id.Stage != (State{}) || len(id.Functions) != 0 {
+			t.Fatalf("uninvoked pending stage has identity: %+v", id)
+		}
+	}
 	if err := owner.Wait(t.Context()); err == nil {
 		t.Fatal("zero-value owner was admitted")
 	}
@@ -223,6 +228,116 @@ func TestStageConcurrentHookProtectsRollbackTarget(t *testing.T) {
 	a := <-done
 	if a.err == nil || a.r == nil || !a.r.RolledBack || a.r.Selected.Version != original.Version {
 		t.Fatalf("hook rollback=%+v err=%v", a.r, a.err)
+	}
+}
+
+func TestPendingStageIdentityAcrossPushAndRevert(t *testing.T) {
+	s, _, original := newHostStageService(t)
+	ctx := t.Context()
+	started := make(chan State, 1)
+	release := make(chan struct{})
+	if _, err := s.SetCheck("stage", CheckConfig{Checker: func(ctx context.Context, selected State) error {
+		started <- selected
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}, "checker"); err != nil {
+		t.Fatal(err)
+	}
+	run := func() *PendingStage {
+		t.Helper()
+		p, err := s.RunStage(ctx, "stage", StageLaunch{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	check := func(p *PendingStage, want State, artifact string) {
+		t.Helper()
+		id, ok := p.Identity()
+		if !ok || id.Stage.Version != want.Version || id.Stage.Generation != want.Generation ||
+			id.ArtifactSHA256 != artifact || len(id.Functions) != 0 {
+			t.Fatalf("identity = %+v, %v; want %+v", id, ok, want)
+		}
+	}
+	old := run()
+	oldSHA := s.stages.entries["stage"].original.artifact.SHA256()
+	done := make(chan error, 1)
+	finished := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		<-finished
+	}()
+	go func() {
+		defer close(finished)
+		_, err := s.PushStage(ctx, "stage", stage.Source{Code: `int stage(struct stage_ctx *ctx) {
+	return ctx && ctx->size ? 0 : 74;
+}`}, StageSpec{HostOnly: true}, "candidate")
+		done <- err
+	}()
+	var selected State
+	select {
+	case selected = <-started:
+	case err := <-done:
+		t.Fatalf("candidate never reached the selection hook: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	candidate := run()
+	candidateSHA := s.stages.entries["stage"].current.artifact.SHA256()
+	if selected.Version == original.Version || candidateSHA == oldSHA {
+		t.Fatalf("candidate reused original: %+v", selected)
+	}
+	check(old, original, oldSHA)
+	check(candidate, selected, candidateSHA)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	reverted, err := s.RevertStage(ctx, "stage", "restored")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reverted.Generation <= selected.Generation || reverted.Version != original.Version {
+		t.Fatalf("revert = %+v", reverted)
+	}
+	restored := run()
+	for _, tt := range []struct {
+		p        *PendingStage
+		want     State
+		artifact string
+	}{{old, original, oldSHA}, {candidate, selected, candidateSHA}, {restored, reverted, oldSHA}} {
+		if err := tt.p.Wait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check(tt.p, tt.want, tt.artifact)
+	}
+}
+
+func TestPendingStageIdentityAfterEntryError(t *testing.T) {
+	s, builder, _ := newHostStageService(t)
+	ctx := t.Context()
+	want, err := s.RegisterStage(ctx, "error", builder, stage.Source{Code: hostStageWrong}, StageSpec{HostOnly: true}, "error")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.RunStage(ctx, "error", StageLaunch{})
+	if p == nil || err == nil || !strings.Contains(err.Error(), "17") {
+		t.Fatalf("pending = %v, err = %v; want C entry error 17", p, err)
+	}
+	if err := p.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := p.Identity()
+	if !ok || got.Stage != want {
+		t.Fatalf("identity = %+v, %v; want %+v", got, ok, want)
 	}
 }
 
