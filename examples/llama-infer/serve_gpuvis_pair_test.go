@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
@@ -51,12 +52,37 @@ func TestPairTPGPUVis(t *testing.T) {
 		got.PC.TimelineSHA256 != pc.sha256 || got.Counters.TimelineSHA256 != counters.sha256 {
 		t.Fatalf("paired run or artifact identities changed: %+v", got)
 	}
+	t.Run("reports producer coverage separately", func(t *testing.T) {
+		pc := writePairTPGPUVisFixture(t, false, "pc-peer", device, 3, cubin)
+		counters := writePairTPGPUVisFixture(t, true, "counter-nccl", device, 4, cubin)
+		pc = addPairProducerTimeline(t, pc, "pc-peer", device, ncclx.TransportCUDAPeer)
+		counters = addPairProducerTimeline(t, counters, "counter-nccl", device, ncclx.TransportLibNCCL)
+		report, err := run(pc, counters)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, arm := range []pairedTPGPUVisRun{report.PC, report.Counters} {
+			if got := arm.Coverage.IKETTPstep; got.Status != "measured" || got.Measured != 1 || got.Lost == nil || *got.Lost != 0 {
+				t.Fatalf("%s IKET coverage = %+v", arm.Launch.CaptureID, got)
+			}
+		}
+		if got := report.PC.Coverage.LibNCCLHostSubmission; got.Status != "missing" || got.Measured != 0 {
+			t.Fatalf("peer-only capture borrowed counter-run NCCL coverage: %+v", got)
+		}
+		if got := report.Counters.Coverage.LibNCCLHostSubmission; got.Status != "measured" || got.Measured != 1 {
+			t.Fatalf("counter-run NCCL coverage = %+v", got)
+		}
+	})
+
 	unpinned := pc
 	unpinned.sha256 = ""
 	if _, err := run(unpinned, counters); err == nil || !strings.Contains(err.Error(), "independent SHA-256 pins") {
 		t.Fatalf("missing timeline pin error = %v", err)
 	}
 	for _, retained := range []pairedTPGPUVisRun{got.PC, got.Counters} {
+		if retained.Coverage.IKETTPstep.Status != "missing" || retained.Coverage.LibNCCLHostSubmission.Status != "missing" {
+			t.Fatalf("legacy timeline gained unsupported producer coverage: %+v", retained.Coverage)
+		}
 		if fmt.Sprintf("%x", sha256.Sum256(retained.Timeline)) == retained.TimelineSHA256 {
 			t.Fatal("embedded compact JSON mistaken for the exact retained bytes")
 		}

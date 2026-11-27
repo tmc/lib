@@ -22,8 +22,9 @@ import (
 )
 
 type pairedTPGPUVisRun struct {
-	Launch         serveTPGPUVisLaunch `json:"launch"`
-	TimelineSHA256 string              `json:"timeline_sha256"`
+	Launch         serveTPGPUVisLaunch    `json:"launch"`
+	TimelineSHA256 string                 `json:"timeline_sha256"`
+	Coverage       pairedTPGPUVisCoverage `json:"coverage"`
 	// Timeline is JSON-equivalent to the source and may be compacted. The
 	// digest pins the exact original bytes read from the retained file.
 	Timeline     json.RawMessage `json:"timeline"`
@@ -49,6 +50,7 @@ func pairTPGPUVis(args []string, out io.Writer, identify func([]byte, int) (cupt
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Pair retained GPUVis runs; pin the exact original timeline bytes when saving each run.")
 		fmt.Fprintln(fs.Output(), "The report embeds JSON-equivalent timelines which may be compacted.")
+		fmt.Fprintln(fs.Output(), "Coverage reports calibrated TP steps and libNCCL host submissions separately for each capture.")
 		fmt.Fprintln(fs.Output(), "PC verification requires the collecting CUPTI version for the CUBIN CRC query.")
 		fs.PrintDefaults()
 	}
@@ -100,16 +102,7 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 	if fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
 		return pairedTPGPUVisRun{}, errors.New("original GPUVis timeline differs from its SHA-256 pin")
 	}
-	var t struct {
-		Format      string            `json:"format"`
-		OtherData   map[string]string `json:"otherData"`
-		TraceEvents []struct {
-			Name     string          `json:"name"`
-			Category string          `json:"cat"`
-			Phase    string          `json:"ph"`
-			Args     json.RawMessage `json:"args"`
-		} `json:"traceEvents"`
-	}
+	var t pairedTPGPUVisTimeline
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return pairedTPGPUVisRun{}, err
 	}
@@ -209,7 +202,11 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 	if err != nil {
 		return pairedTPGPUVisRun{}, err
 	}
-	return pairedTPGPUVisRun{Launch: id, TimelineSHA256: digest, Timeline: bytes.TrimSpace(raw), moduleFile: module.File, counterImage: r.CounterImage}, nil
+	coverage, err := t.coverage(rank)
+	if err != nil {
+		return pairedTPGPUVisRun{}, err
+	}
+	return pairedTPGPUVisRun{Launch: id, TimelineSHA256: digest, Coverage: coverage, Timeline: bytes.TrimSpace(raw), moduleFile: module.File, counterImage: r.CounterImage}, nil
 }
 
 func (s *serveTPGPUVisSource) verifyPairedTPGPUVisPC(key serveTPGPUVisAcquisition, r serveTPGPUVisLaunchReceipt, cubin []byte, published *stallmap.Map) error {
