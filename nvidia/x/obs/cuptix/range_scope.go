@@ -64,6 +64,9 @@ type Replay struct {
 // IDs contain occurrence numbers. Kernel names come from observed launches or
 // retained native graph proofs.
 type RangeInfo struct {
+	// LaunchIdentity is set for a single observed direct launch in a
+	// completed single-pass user replay. It is nil when unavailable.
+	LaunchIdentity *RangeLaunchIdentity
 	// GeometryAvailable reports native cuLaunchKernel callback geometry.
 	// Other launch APIs remain unavailable, including graph expansion.
 	Grid, Block              [3]uint32
@@ -73,6 +76,13 @@ type RangeInfo struct {
 	ID, ParentID, Name, Kind string
 	NativeName               string // Native AutoRange launch ordinal; empty for user ranges.
 	Inclusive                bool
+}
+
+// RangeLaunchIdentity identifies a CUPTI driver launch callback within the
+// collecting process. Join it only to activity from the same process and
+// profiling session. It does not by itself prove that the launch executed.
+type RangeLaunchIdentity struct {
+	ContextID, CorrelationID uint32
 }
 
 // Scope records nested regions during a replay callback. It is valid only on

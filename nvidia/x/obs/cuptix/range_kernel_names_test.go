@@ -167,3 +167,55 @@ func TestLegacyCaptureChecksIndependentLaunchCount(t *testing.T) {
 		})
 	}
 }
+
+func TestKernelNamesSingleLaunchActivityIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		passes       int
+		launches     int
+		kernelReplay bool
+		correlation  uint32
+		wantIdentity bool
+	}{
+		{"single user pass", 1, 1, false, 31, true},
+		{"multiple user passes", 2, 1, false, 31, false},
+		{"multiple launches", 1, 2, false, 31, false},
+		{"native kernel replay", 1, 1, true, 31, false},
+		{"missing correlation", 1, 1, false, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := &kernelNames{context: 7, limit: 4, nativeKernelReplay: tc.kernelReplay}
+			for pass := range tc.passes {
+				if err := k.begin(); err != nil {
+					t.Fatal(err)
+				}
+				for launch := range tc.launches {
+					e := launchEvent("project")
+					e.Api.ContextUid = 12
+					e.Api.CorrelationId = tc.correlation + uint32(pass+launch)
+					k.callback(e)
+				}
+				if err := k.end(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			records := make([]RangeInfo, tc.launches)
+			for i := range records {
+				records[i].Name = strconv.Itoa(i)
+			}
+			if err := k.resolve(records); err != nil {
+				t.Fatal(err)
+			}
+			for _, record := range records {
+				id := record.LaunchIdentity
+				if tc.wantIdentity {
+					if id == nil || *id != (RangeLaunchIdentity{ContextID: 12, CorrelationID: 31}) {
+						t.Fatalf("launch identity = %+v", id)
+					}
+				} else if id != nil {
+					t.Fatalf("unexpected launch identity %+v", id)
+				}
+			}
+		})
+	}
+}

@@ -3,7 +3,7 @@ package cuptix
 import (
 	"errors"
 	"fmt"
-	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +39,7 @@ type kernelLaunch struct {
 	SharedMemory      uint32
 	GeometryAvailable bool
 	Graph             driver.GraphExec
+	Identity          RangeLaunchIdentity
 }
 
 func newKernelNames(context driver.Context, limit uint) (*kernelNames, error) {
@@ -92,7 +93,11 @@ func (k *kernelNames) end() error {
 	}
 	if k.passes == 0 {
 		k.expected = append([]kernelLaunch(nil), k.current...)
-	} else if !reflect.DeepEqual(k.expected, k.current) {
+	} else if !slices.EqualFunc(k.expected, k.current, func(a, b kernelLaunch) bool {
+		// Replayed executions have different correlation IDs.
+		a.Identity, b.Identity = RangeLaunchIdentity{}, RangeLaunchIdentity{}
+		return a == b
+	}) {
 		return errors.New("cuptirange: kernel launch replay trace changed")
 	}
 	k.passes++
@@ -139,7 +144,10 @@ func (k *kernelNames) callback(evt *Event) {
 		k.failure = errors.New("cuptirange: kernel launch identity capacity exceeded")
 		return
 	}
-	launch := kernelLaunch{API: a.FunctionName, Symbol: a.SymbolName}
+	launch := kernelLaunch{
+		API: a.FunctionName, Symbol: a.SymbolName,
+		Identity: RangeLaunchIdentity{ContextID: a.ContextUid, CorrelationID: a.CorrelationId},
+	}
 	if cupti.DriverTraceCBID(evt.ID) == cupti.DriverCBIDCuLaunchKernel || cupti.DriverTraceCBID(evt.ID) == cupti.DriverCBIDCuLaunchKernelPtsz {
 		launch.Grid, launch.Block, launch.SharedMemory, launch.GeometryAvailable = directLaunchGeometry(a.FunctionParams)
 	}
@@ -185,6 +193,11 @@ func (k *kernelNames) resolve(records []RangeInfo) error {
 		records[i].Block = k.expected[ordinal].Block
 		records[i].SharedMemory = k.expected[ordinal].SharedMemory
 		records[i].GeometryAvailable = k.expected[ordinal].GeometryAvailable
+		launch := k.expected[ordinal]
+		if k.passes == 1 && !k.nativeKernelReplay && len(records) == 1 && launch.Graph == 0 &&
+			launch.Identity.ContextID != 0 && launch.Identity.CorrelationID != 0 {
+			records[i].LaunchIdentity = &launch.Identity
+		}
 	}
 	return nil
 }
