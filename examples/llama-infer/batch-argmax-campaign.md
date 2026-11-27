@@ -95,3 +95,29 @@ cudavet evaluate propose -request "$BASE_REQUEST" -kernel-report "$BASE_REPORT" 
 The campaign still verifies the exact loaded CUBIN and separately retained
 diagnostic capture for each arm. Keep the reviewed production kernel receipt
 for admission and qualify request continuity separately.
+
+## Create the separate serving kernel receipt
+
+With the same production-width vocabulary and verified artifacts, run
+the receipt command under the externally inherited GPU lease on the
+assigned device. Use an unprofiled process. Keep both output files.
+
+```sh
+llama-infer batch-argmax-receipt -vocab "$VOCAB" \
+  -base "$WORK/argmax/base.cubin" -candidate "$WORK/argmax/target.cubin" \
+  -artifact-sha256s "$BASE_SHA,$TARGET_SHA" -out-dir "$WORK/kernel-review"
+```
+
+The command checks both loaded artifacts against the exact serving launch
+contract, verifies unique and tied maxima against the CPU oracle, and times
+each arm on the same CUDA stream using randomized paired event intervals.
+It returns nonzero on a refused prerequisite, mismatch, or failed timing
+gate. The raw trials retain arm order, fixture index and observed intervals.
+The kernel receipt binds those results to the CUBINs and ABI. Independent
+review must check the raw trials and kernel receipt alongside the sealed
+optimizer attempt before signing deployment authorization.
+
+```sh
+cudavet evaluate deployment-authorization "${ledger_seal[@]}" \
+  -kernel-receipt "$WORK/kernel-review/kernelreceipt.json"
+```
