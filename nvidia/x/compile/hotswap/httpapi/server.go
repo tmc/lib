@@ -254,7 +254,7 @@ type requestError struct{ error }
 func bad(s string) error { return &requestError{errors.New(s)} }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, request *Request) error {
-	r.Body = http.MaxBytesReader(w, r.Body, (8<<20)+(64<<10))
+	r.Body = http.MaxBytesReader(w, r.Body, (16<<20)+(64<<10))
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return fmt.Errorf("read request: %w", err)
@@ -281,7 +281,7 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, request *Request) err
 // whole body allowance.
 func withinFieldLimits(q *Request) bool {
 	if len(q.Args) > 256 || len(q.Buffers) > 256 || len(q.Outputs) > 256 || len(q.Flags) > 64 ||
-		len(q.Label) > 256 || len(q.Source.Code) > 8<<20 || len(q.StageCode) > 1<<20 ||
+		len(q.Label) > 256 || len(q.Source.Code) > 8<<20 || len(q.PTX) > 8<<20 || len(q.StageCode) > 1<<20 ||
 		len(q.Name) > 256 || len(q.Stream) > 256 || len(q.Graph) > 256 ||
 		len(q.Checker) > 256 || len(q.Fixture) > 256 || len(q.Handle) > 256 ||
 		len(q.Receipt) > 64<<10 || len(q.Source.Flags) > 64 || len(q.Source.Entry) > 256 || len(q.Source.Filename) > 4096 {

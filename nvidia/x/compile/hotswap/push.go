@@ -178,7 +178,7 @@ func (s *Service) push(ctx context.Context, name string, source Source, label st
 		image, err := p.compilation.CUBIN()
 		if err == nil {
 			p.cubinSHA256 = receipt.DigestBytes(image)
-			p.receiptSHA256, err = admit(ctx, AdmissionCandidate{Baseline: p.state, Geometry: p.geometry, Entry: p.compilation.Entry, CUBIN: image})
+			p.receiptSHA256, err = admit(ctx, AdmissionCandidate{Baseline: p.state, Geometry: p.geometry, Entry: p.compilation.Entry, PTX: p.compilation.PTX, CUBIN: image})
 			if err == nil && !receipt.ValidDigest(p.receiptSHA256) {
 				err = errors.New("invalid admitted receipt identity")
 			}

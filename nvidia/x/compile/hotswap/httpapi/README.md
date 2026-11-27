@@ -153,11 +153,13 @@ through `LaunchContract`.
 
 A receipt must pass parity and paired timing, and its speedup confidence
 interval must lie above 1×. The handler checks it against the active kernel
-and the exact newly compiled CUBIN. The service reruns host ABI and static
-checks before taking a GPU lease, then uses its configured replay or checker
-during the existing push lifecycle. A stale baseline or admission refusal
-returns HTTP 422 with `failure.code` set to `admission_rejected`. A selected
-version retains the accepted `receipt_sha256` in its state.
+and the exact newly compiled CUBIN. The service reruns host ABI, `kernelcheck`,
+and `layout.CheckSync` (when candidate PTX is supplied by the compilation,
+request `ptx` field, or `AdmissionGate.PTX`) before taking a GPU lease, then
+uses its configured replay or checker during the existing push lifecycle. A
+stale baseline or admission refusal returns HTTP 422 with `failure.code` set to
+`admission_rejected`. A selected version retains the accepted `receipt_sha256`
+in its state.
 
 While the gate is enabled, HTTP paths that can bypass admission or change
 launch or check policy are unavailable. Register the original kernel,

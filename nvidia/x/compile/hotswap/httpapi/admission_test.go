@@ -14,18 +14,20 @@ import (
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
+	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 type admissionService struct {
 	fakeService
 	active   hotswap.State
 	image    []byte
+	ptx      string
 	geometry *hotswap.LaunchGeometry
 	loads    int
 }
 
 func (s *admissionService) PushWithAdmission(ctx context.Context, name string, src hotswap.Source, label string, admit hotswap.CandidateAdmission) (*hotswap.PushResult, error) {
-	digest, err := admit(ctx, hotswap.AdmissionCandidate{Baseline: s.active, Geometry: s.geometry, Entry: src.Entry, CUBIN: s.image})
+	digest, err := admit(ctx, hotswap.AdmissionCandidate{Baseline: s.active, Geometry: s.geometry, Entry: src.Entry, PTX: s.ptx, CUBIN: s.image})
 	if err != nil {
 		return nil, admissionRefusal(err)
 	}
@@ -171,6 +173,153 @@ func TestGuardedEndpointsRefuseActivationWithoutReceipt(t *testing.T) {
 			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/"+endpoint, strings.NewReader(`{"name":"vecadd","label":"test"}`)))
 			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "admission_rejected") || len(s.calls) != 1 || s.calls[0] != "Err" {
 				t.Fatalf("status=%d body=%s calls=%v", w.Code, w.Body, s.calls)
+			}
+		})
+	}
+}
+
+const wellSynchronizedAddkPTX = `
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry addk()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<4>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	bar.sync 0;
+	setp.lt.u32 %p1, %r1, 32;
+	@%p1 bra $L_done;
+	setp.eq.u32 %p2, %r1, 32;
+	setp.eq.u32 %p3, %r1, 64;
+	@!%p2 bra $L_sync;
+	mbarrier.arrive.shared::cta.b64 %rd1, [bar];
+$L_wait:
+	mbarrier.try_wait.shared::cta.b64 %p4, [bar], %rd1;
+	@!%p4 bra $L_wait;
+$L_sync:
+	bar.sync 1, 64;
+	@!%p3 bra $L_done;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+$L_done:
+	ret;
+}
+`
+
+const unsynchronizedAddkPTX = `
+.version 8.8
+.target sm_90a
+.address_size 64
+
+.visible .entry addk()
+.reqntid 96, 1, 1
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.shared .align 8 .b64 bar;
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@%p1 bra $L_init_done;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+$L_init_done:
+	setp.ne.u32 %p2, %r1, 32;
+	@%p2 bra $L_done;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+$L_done:
+	ret;
+}
+`
+
+func TestReceiptAdmissionCheckSync(t *testing.T) {
+	const fixture = "../../../isa/sass/testdata/roundtrip/sm121a-roundtrip"
+	image, err := kernelcheck.ReadCubin(fixture + ".cubin.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing, err := os.ReadFile(fixture + ".sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := []byte("original image")
+	timing := receipt.Timing{
+		N: 512, Warmup: 2, Rounds: 16, OrderRandomization: receipt.OrderInterleavedPCG64, BootstrapResamples: 100,
+		BaselineMedianUs: 100, CandidateMedianUs: 70, MedianSpeedup: 1.42, CI95: [2]float64{1.39, 1.45},
+		Threshold: 1.02, DeviceName: "fixture device", DriverVersion: "fixture driver", Verdict: receipt.Pass,
+	}
+	for _, tt := range []struct {
+		name       string
+		servicePTX string
+		reqPTX     string
+		want       string
+	}{
+		{name: "well synchronized request PTX", reqPTX: wellSynchronizedAddkPTX},
+		{name: "well synchronized compiled PTX", servicePTX: wellSynchronizedAddkPTX},
+		{name: "planted checksync bug in request PTX", reqPTX: unsynchronizedAddkPTX, want: "checksync refused candidate"},
+		{name: "planted checksync bug in compiled PTX", servicePTX: unsynchronizedAddkPTX, want: "checksync refused candidate"},
+		{name: "mismatched request and compiled PTX", servicePTX: wellSynchronizedAddkPTX, reqPTX: unsynchronizedAddkPTX, want: "supplied PTX differs"},
+		{name: "unparseable PTX", reqPTX: "not valid ptx {{{", want: "not found in candidate PTX"},
+		{name: "missing kernel entry in PTX", reqPTX: ".version 8.8\n.target sm_90a\n.address_size 64\n.visible .entry other() { ret; }", want: `kernel "addk" not found`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &admissionService{
+				image:  image,
+				ptx:    tt.servicePTX,
+				active: hotswap.State{Entry: "addk", CUBINSHA256: receipt.DigestBytes(base), Generation: 1},
+			}
+			r := gateReceipt(base, image, timing)
+			data, err := r.MarshalIndent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := receipt.DigestBytes(data)
+			gate := &AdmissionGate{
+				Authorize: func(_ context.Context, d string) error {
+					if d != digest {
+						return errors.New("unknown trusted receipt")
+					}
+					return nil
+				},
+				LaunchContract: func(context.Context, hotswap.State) (receipt.LaunchContract, error) {
+					return kernelcheck.DefaultLaunchParams().LaunchContract(), nil
+				},
+				SyncLaunch: func(context.Context, hotswap.State, receipt.LaunchContract) (layout.SyncLaunch, error) {
+					return layout.SyncLaunch{Block: [3]int{96, 1, 1}}, nil
+				},
+				SASS: func(string) string { return string(listing) },
+			}
+			handler, err := New(s, Resources{AdmissionGate: gate})
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := Request{Name: "vecadd", Label: "candidate", Source: hotswap.Source{Entry: "addk"}, PTX: tt.reqPTX, Receipt: data}
+			body, err := json.Marshal(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/push", bytes.NewReader(body)))
+			if tt.want != "" {
+				var resp Response
+				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("decode response %d %s: %v", w.Code, w.Body, err)
+				}
+				if w.Code != http.StatusUnprocessableEntity || resp.Failure == nil || resp.Failure.Code != "admission_rejected" || !strings.Contains(resp.Failure.Message, tt.want) || s.loads != 0 {
+					t.Fatalf("status=%d, body=%s, loads=%d, want 422 containing %q", w.Code, w.Body, s.loads, tt.want)
+				}
+				return
+			}
+			if w.Code != http.StatusOK || s.loads != 1 || s.active.ReceiptSHA256 != digest {
+				t.Fatalf("status=%d, body=%s, active=%+v, loads=%d", w.Code, w.Body, s.active, s.loads)
 			}
 		})
 	}

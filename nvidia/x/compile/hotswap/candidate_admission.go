@@ -17,6 +17,7 @@ type AdmissionCandidate struct {
 	// Geometry is a detached copy of an active fixed launch override.
 	Geometry *LaunchGeometry
 	Entry    string
+	PTX      string
 	CUBIN    []byte
 }
 

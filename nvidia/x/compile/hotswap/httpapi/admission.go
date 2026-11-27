@@ -10,7 +10,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
+	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 // AdmissionGate checks uploaded receipt evidence and host static safety before
@@ -26,6 +28,13 @@ type AdmissionGate struct {
 	// SASS can supply a trusted disassembly by CUBIN digest on hosts without
 	// a native decoder or nvdisasm. The checker rechecks its instruction bytes.
 	SASS func(cubinSHA256 string) string
+	// PTX can supply candidate PTX by CUBIN digest when neither the compiled
+	// candidate nor the request carries PTX inline.
+	PTX func(cubinSHA256 string) string
+	// SyncLaunch optionally customizes the layout.SyncLaunch passed to
+	// layout.CheckSync when candidate PTX is verified. When nil, Block and
+	// fixed Grid dimensions are derived from the receipt launch contract.
+	SyncLaunch func(context.Context, hotswap.State, receipt.LaunchContract) (layout.SyncLaunch, error)
 }
 
 type admittingService interface {
@@ -117,8 +126,82 @@ func (g AdmissionGate) prepare(ctx context.Context, q Request) (hotswap.Candidat
 		if n := r.Extensions.NVIDIA; n != nil && check.Target != n.SMTarget {
 			return "", fmt.Errorf("kernelcheck target %q differs from receipt %q", check.Target, n.SMTarget)
 		}
+		if err := g.checkSync(ctx, q.PTX, c, r.Candidate.Launch); err != nil {
+			return "", err
+		}
 		return digest, nil
 	}, nil
+}
+
+func (g AdmissionGate) checkSync(ctx context.Context, reqPTX string, c hotswap.AdmissionCandidate, launch receipt.LaunchContract) error {
+	if c.PTX != "" && reqPTX != "" && c.PTX != reqPTX {
+		return errors.New("checksync: supplied PTX differs from compiled candidate PTX")
+	}
+	candPTX := c.PTX
+	if candPTX == "" {
+		candPTX = reqPTX
+	}
+	if candPTX == "" && g.PTX != nil {
+		candPTX = g.PTX(receipt.DigestBytes(c.CUBIN))
+	}
+	if candPTX == "" {
+		return nil
+	}
+	mod, err := ptx.ParseBytes([]byte(candPTX))
+	if err != nil {
+		return fmt.Errorf("checksync: parse candidate PTX: %w", err)
+	}
+	var kernel *ptx.Kernel
+	for _, k := range mod.Kernels {
+		if k.Name == c.Entry {
+			kernel = k
+			break
+		}
+	}
+	if kernel == nil {
+		return fmt.Errorf("checksync: kernel %q not found in candidate PTX", c.Entry)
+	}
+	var syncLaunch layout.SyncLaunch
+	if g.SyncLaunch != nil {
+		syncLaunch, err = g.SyncLaunch(ctx, c.Baseline, launch)
+		if err != nil {
+			return fmt.Errorf("checksync: sync launch: %w", err)
+		}
+	} else {
+		syncLaunch = layout.SyncLaunch{
+			Block: [3]int{int(launch.Block[0]), int(launch.Block[1]), int(launch.Block[2])},
+		}
+		if launch.Grid.Mode == receipt.GridFixed {
+			syncLaunch.Grid = [3]int{int(launch.Grid.Dims[0]), int(launch.Grid.Dims[1]), int(launch.Grid.Dims[2])}
+		}
+	}
+	res, err := layout.CheckSync(kernel, syncLaunch)
+	if err != nil {
+		return fmt.Errorf("checksync: %w", err)
+	}
+	switch res.Verdict {
+	case layout.SyncAccepted, layout.SyncNoBarriers:
+		return nil
+	case layout.SyncRejected:
+		return fmt.Errorf("checksync refused candidate: %s", formatSyncWitness(res.Witness))
+	case layout.SyncUnsupported:
+		if strings.Contains(candPTX, "mbarrier") {
+			return fmt.Errorf("checksync unsupported for mbarrier candidate: %s", formatSyncWitness(res.Witness))
+		}
+		return nil
+	default:
+		return fmt.Errorf("checksync: unexpected verdict %q", res.Verdict)
+	}
+}
+
+func formatSyncWitness(w *layout.SyncWitness) string {
+	if w == nil {
+		return "no witness"
+	}
+	if len(w.Lines) > 0 {
+		return fmt.Sprintf("%s (lines %v): %s", w.Check, w.Lines, w.Message)
+	}
+	return fmt.Sprintf("%s: %s", w.Check, w.Message)
 }
 
 // Closed-over transport mutation paths that cannot attach a receipt must not

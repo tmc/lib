@@ -100,6 +100,7 @@ type Request struct {
 	Name          string                  `json:"name,omitempty"`
 	Label         string                  `json:"label,omitempty"`
 	Source        hotswap.Source          `json:"source,omitempty"`
+	PTX           string                  `json:"ptx,omitempty"`
 	Receipt       json.RawMessage         `json:"receipt,omitempty"`
 	StageCode     string                  `json:"stage_code,omitempty"`
 	Version       uint64                  `json:"version,omitempty"`
