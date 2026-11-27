@@ -108,6 +108,9 @@ func TestWindowVerifyCLIAlwaysRequiresIndependentApproval(t *testing.T) {
 
 func TestSampleOptimizerWindowRefusesForeignAndMissingDevice(t *testing.T) {
 	query := func(arg string) ([][]string, error) {
+		// The real query starts a process. Keep this stub wider than the
+		// kernel clock's tick so the sample retains a measurable interval.
+		time.Sleep(time.Millisecond)
 		if arg == "--query-gpu=uuid" {
 			return [][]string{{windowTestGPU}}, nil
 		}
