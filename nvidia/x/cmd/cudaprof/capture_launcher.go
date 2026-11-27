@@ -642,16 +642,9 @@ func isSGLangTargetCommand(cmd []string) bool {
 func resolveAnnotateGraphs(o captureOptions) captureAnnotateGraphs {
 	mode := o.AnnotateGraphs
 	if mode == "" {
-		mode = annotateGraphsAuto
+		mode = annotateGraphsOff
 	}
-	switch mode {
-	case annotateGraphsOn:
-		return captureAnnotateGraphs{Mode: annotateGraphsOn, Active: true}
-	case annotateGraphsOff:
-		return captureAnnotateGraphs{Mode: annotateGraphsOff, Active: false}
-	default:
-		return captureAnnotateGraphs{Mode: annotateGraphsAuto, Active: isSGLangTargetCommand(o.command)}
-	}
+	return captureAnnotateGraphs{Mode: mode, Active: mode == annotateGraphsOn}
 }
 
 // captureResult records target termination beside capture status. A capture
@@ -1330,11 +1323,13 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			}
 			o.GraphTrace = m
 		case "--annotate-graphs", "-annotate-graphs":
-			v, next, err := captureValue(args, i, value, hasValue)
-			if err != nil {
-				return o, err
+			v := annotateGraphsOn
+			if hasValue {
+				v = value
+			} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				v = args[i]
 			}
-			i = next
 			m, err := parseAnnotateGraphsMode(v)
 			if err != nil {
 				return o, err
@@ -1932,6 +1927,9 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	}
 	if o.GraphTrace != "" {
 		env = setCaptureEnv(env, "CUDAPROF_GRAPH_TRACE", string(o.GraphTrace))
+	}
+	if !ag.Active && isSGLangTargetCommand(o.command) && !hasCaptureEnv(env, "CUDAPROF_MARKERS") {
+		env = setCaptureEnv(env, "CUDAPROF_MARKERS", "0")
 	}
 	for k, v := range map[string]string{"CUDAPROF_MARKERS": o.Markers, "CUDAPROF_DRIVER_ACTIVITY": o.DriverActivity} {
 		if v != "" {

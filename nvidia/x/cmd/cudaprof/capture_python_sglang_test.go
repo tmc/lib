@@ -563,25 +563,25 @@ func TestCaptureAnnotateGraphsFlagAndEnv(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		args       []string
-		wantMode   string
-		wantActive bool
-		wantEnv    string
-		wantPyPath bool
+		name        string
+		args        []string
+		wantMode    string
+		wantActive  bool
+		wantEnv     string
+		wantMarkers string
+		wantPyPath  bool
 	}{
 		{
-			name:       "auto_sglang_command",
-			args:       []string{"--", "python3", "-m", "sglang.launch_server"},
-			wantMode:   "auto",
-			wantActive: true,
-			wantEnv:    "1",
-			wantPyPath: true,
+			name:        "default_sglang_command",
+			args:        []string{"--", "python3", "-m", "sglang.launch_server"},
+			wantMode:    "off",
+			wantEnv:     "0",
+			wantMarkers: "0",
 		},
 		{
-			name:       "auto_non_sglang_command",
+			name:       "default_non_sglang_command",
 			args:       []string{"--", "python3", "train.py"},
-			wantMode:   "auto",
+			wantMode:   "off",
 			wantActive: false,
 			wantEnv:    "0",
 			wantPyPath: false,
@@ -595,12 +595,28 @@ func TestCaptureAnnotateGraphsFlagAndEnv(t *testing.T) {
 			wantPyPath: true,
 		},
 		{
-			name:       "off_sglang_command",
-			args:       []string{"--annotate-graphs=off", "--", "python3", "-m", "sglang.launch_server"},
-			wantMode:   "off",
-			wantActive: false,
-			wantEnv:    "0",
-			wantPyPath: false,
+			name:       "opt_in_sglang_command",
+			args:       []string{"--annotate-graphs", "--", "python3", "-m", "sglang.launch_server"},
+			wantMode:   "on",
+			wantActive: true,
+			wantEnv:    "1",
+			wantPyPath: true,
+		},
+		{
+			name:        "explicit_markers_without_annotations",
+			args:        []string{"--markers=true", "--", "python3", "-m", "sglang.launch_server"},
+			wantMode:    "off",
+			wantEnv:     "0",
+			wantMarkers: "1",
+		},
+		{
+			name:        "off_sglang_command",
+			wantMarkers: "0",
+			args:        []string{"--annotate-graphs=off", "--", "python3", "-m", "sglang.launch_server"},
+			wantMode:    "off",
+			wantActive:  false,
+			wantEnv:     "0",
+			wantPyPath:  false,
 		},
 	}
 
@@ -619,6 +635,9 @@ func TestCaptureAnnotateGraphsFlagAndEnv(t *testing.T) {
 			env := captureEnvironment(opts, "sess", dir)
 			if got := lookupEnv(env, "CUDAPROF_ANNOTATE_GRAPHS"); got != tc.wantEnv {
 				t.Fatalf("CUDAPROF_ANNOTATE_GRAPHS = %q, want %q", got, tc.wantEnv)
+			}
+			if got := lookupEnv(env, "CUDAPROF_MARKERS"); got != tc.wantMarkers {
+				t.Fatalf("CUDAPROF_MARKERS = %q, want %q", got, tc.wantMarkers)
 			}
 			pyPath := lookupEnv(env, "PYTHONPATH")
 			hasPyPath := strings.Contains(pyPath, filepath.Join(dir, "python"))

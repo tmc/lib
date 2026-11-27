@@ -176,7 +176,7 @@ func parseSGLangFlags(args []string) (sglangConfig, bool, error) {
 	fs.Int64Var(&cfg.Seed, "seed", 42, "deterministic sampling seed")
 	fs.StringVar(&cfg.Prompt, "prompt", defaultSGLangPrompt, "prompt text")
 	fs.BoolVar(&cfg.ProfileEndpoints, "profile-endpoints", true, "call /start_profile and /stop_profile")
-	fs.StringVar(&cfg.AnnotateGraphs, "annotate-graphs", annotateGraphsAuto, "capture-only CUDA graph module NVTX annotation mode (auto, on, or off)")
+	fs.StringVar(&cfg.AnnotateGraphs, "annotate-graphs", annotateGraphsOff, "report CUDA graph annotations as enabled only with mode on")
 	fs.StringVar(&cfg.RunIdentity.RunID, "run-id", "", "run identifier for joining captures, summaries, fleet, and OTLP (fallback: CUDAPROF_RUN_ID)")
 	fs.StringVar(&cfg.RunIdentity.HarnessCommit, "harness-commit", "", "load-test harness commit SHA (fallback: CUDAPROF_HARNESS_COMMIT)")
 	fs.StringVar(&cfg.RunIdentity.PodUID, "pod-uid", "", "Kubernetes Pod UID (fallback: CUDAPROF_POD_UID, POD_UID)")
@@ -246,7 +246,7 @@ func validateSGLangConfig(cfg *sglangConfig) error {
 		return errors.New("sglang: -base-pprof requires -pprof")
 	}
 	if cfg.AnnotateGraphs == "" {
-		cfg.AnnotateGraphs = annotateGraphsAuto
+		cfg.AnnotateGraphs = annotateGraphsOff
 	}
 	mode, err := parseAnnotateGraphsMode(cfg.AnnotateGraphs)
 	if err != nil {
@@ -277,14 +277,7 @@ func executeSGLangDriver(ctx context.Context, cfg sglangConfig, client *http.Cli
 		defer client.CloseIdleConnections()
 	}
 
-	ag := captureAnnotateGraphs{
-		Mode:   cfg.AnnotateGraphs,
-		Active: cfg.AnnotateGraphs != annotateGraphsOff,
-	}
-	if ag.Mode == "" {
-		ag.Mode = annotateGraphsAuto
-		ag.Active = true
-	}
+	ag := resolveAnnotateGraphs(captureOptions{AnnotateGraphs: cfg.AnnotateGraphs})
 	runID := resolveRunIdentity(cfg.RunIdentity, os.Getenv, deriveSGLangProfilerMode(cfg, os.Getenv))
 	summary := sglangRunSummary{
 		Schema:           sglangSummarySchema,

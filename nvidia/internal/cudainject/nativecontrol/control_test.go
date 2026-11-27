@@ -1993,7 +1993,7 @@ func TestMajorVersionMismatchIsRejected(t *testing.T) {
 				"-DCUDAPROF_TEST_OVERRIDE_RUNTIME_VERSION=" + tc.runtimeVer,
 			}
 			bin := controlBinary(t, defines...)
-			_, status, captures := runBuilt(t, bin, nil, "sustained", "1", "1", "10", "0")
+			_, status, captures := runBuilt(t, bin, nil, "init-probe")
 			c := only(t, captures)
 
 			var found bool
@@ -2023,7 +2023,7 @@ func TestMajorVersionMismatchIsRejected(t *testing.T) {
 // writing a failure record naming the kernel layout incompatibility and refusing activity collection.
 func TestShortKernelActivityLayoutIsRejected(t *testing.T) {
 	bin := controlBinary(t, "-DCUDAPROF_TEST_STRUCT_SIZE_FN=cudaprof_test_mock_short_kernel_struct_size")
-	_, status, captures := runBuilt(t, bin, nil, "sustained", "1", "1", "10", "0")
+	_, status, captures := runBuilt(t, bin, nil, "init-probe")
 	c := only(t, captures)
 
 	var found bool
@@ -2051,7 +2051,7 @@ func TestShortKernelActivityLayoutIsRejected(t *testing.T) {
 // writing a failure record naming the memcpy layout incompatibility and refusing activity collection.
 func TestShortMemcpyActivityLayoutIsRejected(t *testing.T) {
 	bin := controlBinary(t, "-DCUDAPROF_TEST_STRUCT_SIZE_FN=cudaprof_test_mock_short_memcpy_struct_size")
-	_, status, captures := runBuilt(t, bin, nil, "sustained", "1", "1", "10", "0")
+	_, status, captures := runBuilt(t, bin, nil, "init-probe")
 	c := only(t, captures)
 
 	var found bool

@@ -73,29 +73,35 @@ type PMSamplingSummary struct {
 // PMSamplingSummary computes the timeline-aligned PM sampling summary for r, or
 // nil when r carries neither PM samples nor PM sampling overhead records.
 func (r Records) PMSamplingSummary() *PMSamplingSummary {
-	return SummarizePMSampling(r.PMSamples, r.Activities, r.PMSampling)
+	return summarizePMSampling(r.PMSamples, r.PMSampling, r.Activities, r.Graphs)
 }
 
 // SummarizePMSampling aligns samples to the device activity span in activities
 // (when present) and aggregates SM active, tensor pipe active, NVLink
 // throughput, and per-metric statistics.
 func SummarizePMSampling(samples []PMSample, activities []Activity, overhead *PMSamplingOverhead) *PMSamplingSummary {
+	return summarizePMSampling(samples, overhead, activities)
+}
+
+func summarizePMSampling(samples []PMSample, overhead *PMSamplingOverhead, activitySlices ...[]Activity) *PMSamplingSummary {
 	var winStart, winEnd int64
 	hasWindow := false
-	for _, a := range activities {
-		if a.Start <= 0 || a.End < a.Start {
-			continue
-		}
-		if !hasWindow {
-			winStart, winEnd = a.Start, a.End
-			hasWindow = true
-			continue
-		}
-		if a.Start < winStart {
-			winStart = a.Start
-		}
-		if a.End > winEnd {
-			winEnd = a.End
+	for _, activities := range activitySlices {
+		for _, a := range activities {
+			if a.Start <= 0 || a.End < a.Start {
+				continue
+			}
+			if !hasWindow {
+				winStart, winEnd = a.Start, a.End
+				hasWindow = true
+				continue
+			}
+			if a.Start < winStart {
+				winStart = a.Start
+			}
+			if a.End > winEnd {
+				winEnd = a.End
+			}
 		}
 	}
 	return SummarizePMSamplingWindow(samples, winStart, winEnd, hasWindow, overhead)

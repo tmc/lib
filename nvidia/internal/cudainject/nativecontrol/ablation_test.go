@@ -3,6 +3,7 @@ package nativecontrol_test
 import (
 	"encoding/json"
 	"maps"
+	"strconv"
 	"testing"
 )
 
@@ -133,14 +134,15 @@ func TestGraphModeDefaults(t *testing.T) {
 				t.Fatalf("range evidence lost: edges=%v finalized=%v", c.ranges, c.finalized)
 			}
 			var cap struct {
-				Markers bool `json:"nvtx_markers"`
-				Driver  bool `json:"driver_api"`
-				Runtime bool `json:"runtime_api"`
+				Deferred bool `json:"activity_init_deferred"`
+				Markers  bool `json:"nvtx_markers"`
+				Driver   bool `json:"driver_api"`
+				Runtime  bool `json:"runtime_api"`
 			}
 			if err := json.Unmarshal(c.capabilityJSON, &cap); err != nil {
 				t.Fatal(err)
 			}
-			if cap.Markers != tt.wantMarkers || cap.Driver != tt.wantDriver || !cap.Runtime ||
+			if !cap.Deferred || cap.Markers || cap.Driver || cap.Runtime || r.Calls[10] != 2 ||
 				(r.Calls[8] > 0) != tt.wantMarkers || (r.Calls[9] > 0) != tt.wantDriver {
 				t.Fatalf("capability %+v, activity calls %v", cap, r.Calls)
 			}
@@ -153,9 +155,9 @@ func TestCUPTIAblationInitProbes(t *testing.T) {
 		key   string
 		calls []bool
 	}{
-		{"", []bool{true, true, true, true, true}},
+		{"", []bool{true, true, false, true, true}},
 		{"INIT", []bool{false, false, false, false, false}},
-		{"CLOCK_UNIFY", []bool{true, false, true, true, true}},
+		{"CLOCK_UNIFY", []bool{true, false, false, true, true}},
 		{"INIT_ATTRIBUTES", []bool{true, true, false, true, true}},
 	} {
 		t.Run(tt.key, func(t *testing.T) {
@@ -195,5 +197,30 @@ func TestCUPTIAblationInitProbes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDormantActivityInitialization(t *testing.T) {
+	for _, mode := range []string{"node", "graph"} {
+		for _, cycles := range []int{0, 2} {
+			t.Run(mode+"-"+strconv.Itoa(cycles), func(t *testing.T) {
+				graph := "0"
+				if mode == "graph" {
+					graph = "1"
+				}
+				r, status, captures := runEnv(t, []string{
+					"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi", "CUDAPROF_DORMANT=1",
+					"CUDAPROF_GRAPH_TRACE=" + mode, "CUDAPROF_MARKERS=0",
+				}, "dormant-activity", strconv.Itoa(cycles), graph)
+				if status.ExitStatus() != 0 || r.Cycles != cycles {
+					t.Fatalf("native harness exited %v (%d), cycles %d, want %d", status, status.ExitStatus(), r.Cycles, cycles)
+				}
+				c := only(t, captures)
+				if len(c.ranges) != 2*cycles || c.finalized == nil || c.finalized.Dropped != 0 ||
+					c.finalized.ByKind["activity"].Retained != uint64(cycles) {
+					t.Fatalf("range edges=%v, finalized=%+v, want %d edges and %d retained kernels without drops", c.ranges, c.finalized, 2*cycles, cycles)
+				}
+			})
+		}
 	}
 }

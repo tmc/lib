@@ -428,8 +428,8 @@ def uninstall_torch_sync_hook():
 
 
 def _annotate_graphs_enabled():
-    val = os.environ.get("CUDAPROF_ANNOTATE_GRAPHS", "auto").strip().lower()
-    return val not in ("0", "off", "false", "no")
+    val = os.environ.get("CUDAPROF_ANNOTATE_GRAPHS", "0").strip().lower()
+    return val in ("1", "on", "true")
 
 
 def _get_graph_state():

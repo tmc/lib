@@ -51,6 +51,8 @@ int cudaprof_test_args_idle(unsigned timeout_ms);
 size_t cudaprof_test_pending(size_t *capacity);
 int cudaprof_test_pending_ring_allocated(void);
 unsigned cudaprof_test_attribute_calls(void);
+unsigned cudaprof_test_registration_calls(void);
+unsigned cudaprof_test_total_activity_enable_calls(void);
 unsigned cudaprof_test_activity_enable_calls(CUpti_ActivityKind kind);
 unsigned cudaprof_test_callback_enable_calls(CUpti_CallbackDomain domain);
 unsigned cudaprof_test_subscribe_calls(void);
@@ -409,7 +411,27 @@ int main(int argc, char **argv) {
 			cudaprof_test_first_enable_at(), cudaprof_test_subscribe_calls(), finalize, cudaprof_test_pending_ring_allocated());
 		return 0;
 	}
-	if (!cudaprof_test_callbacks_registered()) {
+	if (argc > 1 && strcmp(argv[1], "dormant-activity") == 0) {
+		unsigned cycles = arg_uint(argc, argv, 2, 0);
+		unsigned graph = arg_uint(argc, argv, 3, 0);
+		if (cudaprof_test_registration_calls() != graph || cudaprof_test_attribute_calls() != 0 ||
+		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_GRAPH_TRACE) != graph ||
+		    cudaprof_test_total_activity_enable_calls() != graph || cudaprof_test_pending_ring_allocated()) return 20;
+		for (unsigned i = 0; i < cycles; i++) {
+			if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) return 21;
+			if (cudaprof_test_registration_calls() != 1 || cudaprof_test_attribute_calls() != 2 - graph ||
+			    cudaprof_test_offer_kernels(1 + i, 1) != 1) return 22;
+			if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 23;
+			if (cudaprof_test_offer_kernels(100, 1) != 0) return 24;
+		}
+		if (cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_GRAPH_TRACE) != graph ||
+		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL) != cycles ||
+		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_MEMCPY) != cycles) return 25;
+		if (cudaprof_finalize() != 0 || cudaprof_test_pending_ring_allocated() != (cycles != 0)) return 26;
+		printf("{\"cycles\":%u,\"offered\":%u}\n", cycles, cycles);
+		return 0;
+	}
+	if (!cudaprof_test_callbacks_registered() && !cudaprof_test_subscribed()) {
 		fprintf(stderr, "producer did not register CUPTI callbacks; CUDAPROF_TRANSPORT/CUDAPROF_SESSION unset?\n");
 		return 2;
 	}

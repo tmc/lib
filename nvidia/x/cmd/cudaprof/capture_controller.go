@@ -980,6 +980,11 @@ func summarizeCapturePMSamplingSlices(samples []timeline.PMSample, overhead *tim
 	for _, activities := range activitySlices {
 		for i := range activities {
 			a := &activities[i]
+			switch a.Subtype {
+			case "kernel", "memcpy", "memset", "graph_trace":
+			default:
+				continue
+			}
 			if a.Start == 0 || a.End < a.Start || a.End > math.MaxInt64 {
 				continue
 			}

@@ -39,6 +39,9 @@ int cudaprof_test_poll(struct pollfd *fds, nfds_t n, int timeout) {
 #endif
 
 static CUpti_BuffersCallbackRequestFunc request_cb;
+static unsigned registration_calls;
+
+unsigned cudaprof_test_registration_calls(void) { return registration_calls; }
 static CUpti_BuffersCallbackCompleteFunc complete_cb;
 static _Atomic size_t native_dropped;
 static _Atomic uint32_t next_correlation;
@@ -70,6 +73,7 @@ static size_t record_size(CUpti_ActivityKind kind) {
 
 CUptiResult cuptiActivityRegisterCallbacks(CUpti_BuffersCallbackRequestFunc request, CUpti_BuffersCallbackCompleteFunc complete) {
 	if (request == NULL || complete == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	registration_calls++;
 	request_cb = request;
 	complete_cb = complete;
 	return CUPTI_SUCCESS;
@@ -116,6 +120,12 @@ static _Atomic int enabled_kinds[TEST_MAX_ACTIVITY_KINDS];
 static _Atomic unsigned activity_enable_calls[TEST_MAX_ACTIVITY_KINDS];
 unsigned cudaprof_test_activity_enable_calls(CUpti_ActivityKind kind) {
 	return atomic_load(&activity_enable_calls[kind]);
+}
+
+unsigned cudaprof_test_total_activity_enable_calls(void) {
+	unsigned total = 0;
+	for (unsigned i = 0; i < TEST_MAX_ACTIVITY_KINDS; i++) total += atomic_load(&activity_enable_calls[i]);
+	return total;
 }
 
 static int kind_enabled(CUpti_ActivityKind kind) {

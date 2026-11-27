@@ -30,8 +30,6 @@ static const CUpti_ActivityUnifiedMemoryCounterKind um_kinds[4] = {
 typedef CUptiResult (*memory_size_query)(CUpti_ActivityKind, uint32_t, size_t *);
 
 static void configure_memory_activity(uint32_t runtime_version, memory_size_query query) {
- const char *policy = getenv("CUDAPROF_MEMORY_POLICY");
- memory_policy_requested = policy != NULL && strcmp(policy,"1")==0;
  const char *setting = getenv("CUDAPROF_UNIFIED_MEMORY");
  um_requested = setting != NULL && strcmp(setting, "1") == 0;
  if (!um_requested) return;

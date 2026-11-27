@@ -140,3 +140,15 @@ func TestMergePMSamplingOverhead(t *testing.T) {
 		t.Fatalf("merged timings = %+v", merged)
 	}
 }
+
+func TestPMSamplingSummaryIncludesGraphEnvelope(t *testing.T) {
+	r := timeline.Records{
+		Activities: []timeline.Activity{{Subtype: "kernel", Start: 10, End: 20}},
+		Graphs:     []timeline.Activity{{Subtype: "graph_trace", Start: 30, End: 40}},
+		PMSamples:  []timeline.PMSample{{Start: 12, End: 13}, {Start: 35, End: 36}, {Start: 50, End: 51}},
+	}
+	s := r.PMSamplingSummary()
+	if s.WindowStart != 10 || s.WindowEnd != 40 || s.AlignedSamples != 2 || s.Samples != 3 {
+		t.Fatalf("PM summary = %+v, want 2 of 3 overlapping [10,40]", s)
+	}
+}

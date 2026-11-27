@@ -222,3 +222,15 @@ func TestObserveCaptureSessionPMSamplingPartialFallbackAndDegraded(t *testing.T)
 		t.Fatalf("degraded Samples = %d, want 0", sum2.Samples)
 	}
 }
+
+func TestCapturePMSamplingWindowIgnoresHostSpans(t *testing.T) {
+	samples := []timeline.PMSample{{Start: 10, End: 11}, {Start: 30, End: 31}, {Start: 50, End: 51}}
+	device := []captureActivity{{Subtype: "graph_trace", Start: 20, End: 40}}
+	host := []captureActivity{{Subtype: "marker", Start: 5, End: 5}, {Subtype: "sync", Start: 45, End: 60}}
+	for _, spans := range [][]captureActivity{device, append(append([]captureActivity(nil), device...), host...)} {
+		s := summarizeCapturePMSampling(samples, spans, nil)
+		if s.WindowStart != 20 || s.WindowEnd != 40 || s.AlignedSamples != 1 || s.Samples != 3 {
+			t.Fatalf("PM summary = %+v, want 1 of 3 overlapping [20,40]", s)
+		}
+	}
+}
