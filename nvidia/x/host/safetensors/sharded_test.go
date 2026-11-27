@@ -2,6 +2,7 @@ package safetensors
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"io"
 	"os"
 	"path/filepath"
@@ -115,6 +116,54 @@ func TestOpenShardedRejects(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("OpenSharded error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenVerifiedShardedIndex(t *testing.T) {
+	const a = "shard.safetensors"
+	good := file(`{"a":{"dtype":"U8","shape":[3],"data_offsets":[0,3]}}`, 3)
+	index := []byte(`{"weight_map":{"a":"shard.safetensors"}}`)
+	checksums := map[string][sha256.Size]byte{a: sha256.Sum256(good)}
+	tampered := slices.Clone(good)
+	tampered[len(tampered)-1] ^= 1
+	blobs := writeDir(t, map[string][]byte{"good": good, "tampered": tampered})
+	dir := t.TempDir()
+	link := filepath.Join(dir, a)
+	symlink := func(target string) {
+		t.Helper()
+		if err := os.Symlink(filepath.Join(blobs, target), link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink("good")
+	s, err := OpenVerifiedShardedIndex(dir, index, checksums)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	symlink("tampered")
+	// Both header access and later data reads use the verified descriptor.
+	tensor, err := s.Tensor("a")
+	if err != nil || !bytes.Equal(tensor.Data, good[len(good)-3:]) {
+		t.Fatalf("retargeted symlink changed verified tensor: %v, %v", tensor.Data, err)
+	}
+	for _, tc := range []struct {
+		name, want string
+		checksums  map[string][sha256.Size]byte
+	}{
+		{"payload mismatch", "SHA-256 mismatch", checksums},
+		{"empty digests", "no expected shard digests", nil},
+		{"missing digest", "missing digest", map[string][sha256.Size]byte{"other": {}}},
+		{"extra digest", "unindexed shard", map[string][sha256.Size]byte{a: checksums[a], "other": {}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := OpenVerifiedShardedIndex(dir, index, tc.checksums); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
 			}
 		})
 	}

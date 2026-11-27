@@ -2,6 +2,7 @@ package safetensors_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log"
@@ -173,6 +174,34 @@ func ExampleOpenShardedIndex() {
 	}
 	index := []byte(`{"weight_map":{"gain":"weights.safetensors"}}`)
 	checkpoint, err := safetensors.OpenShardedIndex(dir, index)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer checkpoint.Close()
+	info, _ := checkpoint.Info("gain")
+	fmt.Println(info.Dtype, info.Shape)
+	// Output: F32 [2]
+}
+
+func ExampleOpenVerifiedShardedIndex() {
+	dir, err := os.MkdirTemp("", "safetensors-verified-")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	var shard bytes.Buffer
+	err = safetensors.Write(&shard, []safetensors.Tensor{
+		{Name: "gain", Dtype: safetensors.F32, Shape: []int{2}, Data: make([]byte, 8)},
+	}, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	digests := map[string][sha256.Size]byte{"weights.safetensors": sha256.Sum256(shard.Bytes())}
+	if err := os.WriteFile(filepath.Join(dir, "weights.safetensors"), shard.Bytes(), 0o644); err != nil {
+		log.Fatal(err)
+	}
+	index := []byte(`{"weight_map":{"gain":"weights.safetensors"}}`)
+	checkpoint, err := safetensors.OpenVerifiedShardedIndex(dir, index, digests)
 	if err != nil {
 		log.Fatal(err)
 	}
