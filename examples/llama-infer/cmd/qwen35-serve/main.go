@@ -70,6 +70,7 @@ func main() {
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
 	cooperativeFencedOutputCubin := flag.String("prefill-fp8-cooperative-fenced-output-cubin", "", "Path to the GB10 cooperative DeltaNet and attention output projection cubin")
+	cooperativeFencedInputCubin := flag.String("prefill-fp8-cooperative-fenced-input-cubin", "", "Path to the GB10 cooperative Q/K/V and DeltaNet Z cubin")
 	cooperativeFencedQKVCubin := flag.String("prefill-fp8-cooperative-fenced-deltanet-qkv-cubin", "", "Path to the GB10 cooperative DeltaNet QKV cubin with explicit shared-slot proxy fences")
 	cooperativeQKVCubin := flag.String("prefill-fp8-cooperative-deltanet-qkv-cubin", "", "Path to the qualified GB10 cooperative DeltaNet QKV cubin")
 	cooperativeFencedDownCubin := flag.String("prefill-fp8-cooperative-fenced-down-cubin", "", "Path to the GB10 cooperative Down cubin with explicit shared-slot proxy fences")
@@ -121,6 +122,7 @@ func main() {
 		PrefillFP8CooperativeQKVCubin:          *cooperativeQKVCubin,
 		PrefillFP8CooperativeFencedQKVCubin:    *cooperativeFencedQKVCubin,
 		PrefillFP8CooperativeFencedOutputCubin: *cooperativeFencedOutputCubin,
+		PrefillFP8CooperativeFencedInputCubin:  *cooperativeFencedInputCubin,
 	})
 	if err != nil {
 		log.Fatalf("init engine: %v", err)

@@ -27,6 +27,12 @@ func (e *Engine) prefillSwiGLUFP8(w *GPUWeight, gate, up, y cuda.Slice[float32],
 }
 
 func (e *Engine) prefillFP8MMAPrepared(w *GPUWeight, y cuda.Slice[float32], tokens int) error {
+	p := &e.cooperativeInputPrefill
+	if wm := p.weightMap(w, tokens); wm != nil {
+		return p.kernel.Grid(5, uint32(w.Rows/64), 1).Block(256, 1, 1).On(e.stream).Launch(
+			wm, p.x, w.BlockScales, e.dPrefillXFP8Scale, y, int32(w.Rows),
+		)
+	}
 	for _, p := range []*cooperativePrefill{&e.cooperativePrefill, &e.cooperativeDownPrefill, &e.cooperativeQKVPrefill, &e.cooperativeOutputPrefill} {
 		if wm := p.weightMap(w, tokens); wm != nil {
 			return p.kernel.Grid(5, uint32(p.shape.rows/64), 1).Block(256, 1, 1).On(e.stream).Launch(

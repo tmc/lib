@@ -25,6 +25,7 @@ type EngineOptions struct {
 	PrefillFP8CooperativeQKVCubin          string
 	PrefillFP8CooperativeFencedQKVCubin    string
 	PrefillFP8CooperativeFencedOutputCubin string
+	PrefillFP8CooperativeFencedInputCubin  string
 }
 
 // Engine is a stub on platforms without CUDA driver support.

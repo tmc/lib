@@ -37,6 +37,7 @@ func selectTilePrefill(opts EngineOptions, blockFP8, moe bool, sm int) EngineOpt
 		opts.PrefillFP8CooperativeQKVCubin = ""
 		opts.PrefillFP8CooperativeFencedQKVCubin = ""
 		opts.PrefillFP8CooperativeFencedOutputCubin = ""
+		opts.PrefillFP8CooperativeFencedInputCubin = ""
 		return opts
 	}
 	available := blockFP8 && !moe && sm == 121
@@ -51,9 +52,10 @@ func selectTilePrefill(opts EngineOptions, blockFP8, moe bool, sm int) EngineOpt
 		opts.PrefillFP8CooperativeQKVCubin = ""
 		opts.PrefillFP8CooperativeFencedQKVCubin = ""
 		opts.PrefillFP8CooperativeFencedOutputCubin = ""
+		opts.PrefillFP8CooperativeFencedInputCubin = ""
 	}
 	opts.PrefillTileFP8Wide = available && (opts.PrefillTileFP8Wide || opts.PrefillFP8CooperativeCubin != "")
-	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillFP8CooperativeFencedGateCubin != "" || opts.PrefillFP8CooperativeDownCubin != "" || opts.PrefillFP8CooperativeFencedDownCubin != "" || opts.PrefillFP8CooperativeQKVCubin != "" || opts.PrefillFP8CooperativeFencedQKVCubin != "" || opts.PrefillFP8CooperativeFencedOutputCubin != "" || opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide
+	opts.PrefillFP8MMA = opts.PrefillFP8MMA || opts.PrefillFP8CooperativeFencedGateCubin != "" || opts.PrefillFP8CooperativeDownCubin != "" || opts.PrefillFP8CooperativeFencedDownCubin != "" || opts.PrefillFP8CooperativeQKVCubin != "" || opts.PrefillFP8CooperativeFencedQKVCubin != "" || opts.PrefillFP8CooperativeFencedOutputCubin != "" || opts.PrefillFP8CooperativeFencedInputCubin != "" || opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide
 	return opts
 }
 

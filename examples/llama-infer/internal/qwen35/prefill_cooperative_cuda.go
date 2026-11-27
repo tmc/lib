@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	cooperativeFencedInputDigest  = "05c2463829b00051a72960feabed64b70f5f4b5cf480bdfb615792bf19f59843"
 	cooperativeFencedOutputDigest = "63f00259e5f3d12be4dd226f30b6817201f3d98c324c3fe054ee66328b85d8da"
 	cooperativeFencedQKVDigest    = "8d08c3a1756e155a2b033dd29125abc9f04fc40d135f9346fd01a380d1c7e64b"
 	cooperativeFencedDownDigest   = "d0b2c8f24b14e1c1f2454c3e25917592e0933f784c058e188a07d84384d6b16d"
@@ -23,6 +24,7 @@ const (
 )
 
 var (
+	cooperativeInputShape  = tileProjection{0, 5120}
 	cooperativeOutputShape = tileProjection{5120, 6144}
 	cooperativeQKVShape    = tileProjection{10240, 5120}
 	cooperativeGateShape   = tileProjection{17408, 5120}
@@ -47,7 +49,13 @@ func verifyCooperativePrefill(image []byte, digest string) error {
 
 func cooperativeWeight(w *GPUWeight, shape tileProjection) bool {
 	key, ok := tileShape(w)
-	return ok && key == shape
+	if !ok {
+		return false
+	}
+	if shape == cooperativeInputShape {
+		return key.cols == shape.cols && (key.rows == 6144 || key.rows == 12288 || key.rows == 1024)
+	}
+	return key == shape
 }
 
 func cooperativeTensorMap(ptr driver.DevicePtr, rows, depth uint64) (*driver.TensorMap, error) {
@@ -103,6 +111,12 @@ func (e *Engine) prepareCooperativePrefill(p *cooperativePrefill, path, digest s
 			l := &e.weights.Layers[i]
 			layers := []*GPUWeight{&l.GateProj, &l.UpProj}
 			switch shape {
+			case cooperativeInputShape:
+				if l.IsLinear {
+					layers = []*GPUWeight{&l.InProjZ}
+				} else {
+					layers = []*GPUWeight{&l.QProj, &l.KProj, &l.VProj}
+				}
 			case cooperativeDownShape:
 				layers = []*GPUWeight{&l.DownProj}
 			case cooperativeQKVShape:
