@@ -3,16 +3,10 @@
 package main
 
 import (
-	_ "embed"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
-
-// ForwardKernelsCUDA is the embedded CUDA C++ source defining all transformer layer primitives.
-//
-//go:embed forward.cu
-var ForwardKernelsCUDA string
 
 // Kernels names the transformer primitives defined by ForwardKernelsCUDA.
 type Kernels struct {

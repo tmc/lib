@@ -63,10 +63,10 @@ func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (er
 		}
 	}
 	var image, candidate []byte
-	if o.prepare != "" {
+	if o.prepare == "" {
+		image, err = readBatchArgmaxCampaignImage(o.cubin, o.digests, o.pilotSHA)
+	} else if !o.baselineOnly {
 		candidate, err = readBatchArgmaxCampaignFile(o.source, 2<<20)
-	} else {
-		image, err = readBatchArgmaxCampaignImage(o.cubin, o.digests)
 	}
 	if err != nil {
 		return err
@@ -320,7 +320,11 @@ func compileBatchArgmaxCampaign(dev *cuda.Device, uuid string, o batchArgmaxCamp
 	if err := os.Mkdir(o.prepare, 0700); err != nil {
 		return err
 	}
-	for i, source := range []string{ForwardKernelsCUDA, string(candidate)} {
+	sources := []string{ForwardKernelsCUDA}
+	if candidate != nil {
+		sources = append(sources, string(candidate))
+	}
+	for i, source := range sources {
 		if err := checkLease(); err != nil {
 			return err
 		}
@@ -346,7 +350,7 @@ func compileBatchArgmaxCampaign(dev *cuda.Device, uuid string, o batchArgmaxCamp
 			}
 		}
 	}
-	if r.Artifacts[0].CUBIN == r.Artifacts[1].CUBIN || r.Artifacts[0].Target != r.Artifacts[1].Target {
+	if len(r.Artifacts) == 2 && (r.Artifacts[0].CUBIN == r.Artifacts[1].CUBIN || r.Artifacts[0].Target != r.Artifacts[1].Target) {
 		return errors.New("BatchArgmax campaign compilation requires distinct CUBINs for one exact target")
 	}
 	if err := checkLease(); err != nil {

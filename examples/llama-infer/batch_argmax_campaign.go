@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"debug/elf"
+	_ "embed"
 	"encoding/binary"
 	"errors"
 	"flag"
@@ -11,15 +12,23 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
+// ForwardKernelsCUDA is the embedded CUDA C++ source defining all transformer layer primitives.
+//
+//go:embed forward.cu
+var ForwardKernelsCUDA string
+
 type batchArgmaxCampaignOptions struct {
 	vocab                  int
 	cubin, digests, output string
 	prepare, source        string
+	baselineOnly           bool
+	pilotSHA               string
 }
 
 var batchArgmaxCampaignNative func(batchArgmaxCampaignOptions, io.Writer) error
@@ -32,7 +41,11 @@ func runBatchArgmaxCampaign(args []string, out io.Writer) error {
 	fs.StringVar(&o.digests, "artifact-sha256s", "", "both audited arm CUBIN SHA-256 digests, comma separated")
 	fs.StringVar(&o.output, "output-digest-file", "", "write exact canonical stdout SHA-256")
 	fs.StringVar(&o.prepare, "prepare-dir", "", "compile and retain full serving modules in a new directory")
+	fs.BoolVar(&o.baselineOnly, "prepare-baseline-only", false, "retain the stock module for the baseline pilot")
+	fs.StringVar(&o.pilotSHA, "pilot-baseline-sha256", "", "single audited baseline CUBIN SHA-256 for a diagnostic pilot")
 	fs.StringVar(&o.source, "candidate-source", "", "reviewed full replacement CUDA source for preparation")
+	candidateSource := fs.Bool("emit-candidate-source", false, "emit the production CUDA source with one kernel-local register cap")
+	registers := fs.Int("max-registers", 0, "register cap for -emit-candidate-source")
 	oracle := fs.Bool("oracle", false, "emit the exact expected tokens without CUDA")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -44,23 +57,49 @@ func runBatchArgmaxCampaign(args []string, out io.Writer) error {
 		return errors.New("BatchArgmax campaign requires vocabulary in [2,4194304]")
 	}
 	switch {
+	case *candidateSource:
+		if *oracle || o.cubin != "" || o.digests != "" || o.output != "" || o.prepare != "" || o.source != "" || o.baselineOnly || o.pilotSHA != "" {
+			return errors.New("BatchArgmax source emission accepts only the register budget")
+		}
+		source, err := batchArgmaxCandidateSource(ForwardKernelsCUDA, *registers)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(out, source)
+		return err
+	case *registers != 0:
+		return errors.New("BatchArgmax register budget requires -emit-candidate-source")
 	case *oracle:
-		if o.cubin != "" || o.digests != "" || o.output != "" || o.prepare != "" || o.source != "" {
+		if o.cubin != "" || o.digests != "" || o.output != "" || o.prepare != "" || o.source != "" || o.baselineOnly || o.pilotSHA != "" {
 			return errors.New("BatchArgmax oracle accepts only vocabulary")
 		}
 		_, err := io.WriteString(out, batchArgmaxCampaignLine(o.vocab, batchArgmaxCampaignExpected(o.vocab)))
 		return err
 	case o.prepare != "":
-		if o.source == "" || o.cubin != "" || o.digests != "" || o.output != "" {
-			return errors.New("BatchArgmax preparation requires candidate source without run flags")
+		if o.baselineOnly == (o.source != "") || o.cubin != "" || o.digests != "" || o.pilotSHA != "" || o.output != "" {
+			return errors.New("BatchArgmax preparation requires exactly one of baseline-only mode or candidate source")
 		}
-	case o.cubin == "" || o.digests == "" || o.output == "" || o.source != "":
-		return errors.New("BatchArgmax execution requires CUBIN, pinned artifacts and output digest path")
+	case o.cubin == "" || (o.digests == "") == (o.pilotSHA == "") || o.output == "" || o.source != "" || o.baselineOnly:
+		return errors.New("BatchArgmax execution requires CUBIN, exactly one artifact pin mode and output digest path")
 	}
 	if batchArgmaxCampaignNative == nil {
 		return errors.New("BatchArgmax campaign CUDA execution requires Linux")
 	}
 	return batchArgmaxCampaignNative(o, out)
+}
+
+// This exact anchor limits the edit to the embedded production entry and
+// refuses a changed declaration until its register-only edit is reviewed.
+func batchArgmaxCandidateSource(source string, registers int) (string, error) {
+	if registers < 1 || registers > 255 {
+		return "", errors.New("BatchArgmax register budget must be in [1,255]")
+	}
+	const prefix = `extern "C" __global__ void `
+	const entry = "BatchArgmax("
+	if strings.Count(source, prefix+entry) != 1 || strings.Count(source, entry) != 1 {
+		return "", errors.New("expected one unqualified production BatchArgmax declaration")
+	}
+	return strings.Replace(source, prefix+entry, fmt.Sprintf("%s__maxnreg__(%d) %s", prefix, registers, entry), 1), nil
 }
 
 func batchArgmaxCampaignExpected(vocab int) [2]int32 {
@@ -97,18 +136,26 @@ func readBatchArgmaxCampaignFile(path string, limit int64) ([]byte, error) {
 	return data, err
 }
 
-func readBatchArgmaxCampaignImage(path, pins string) ([]byte, error) {
-	digests := strings.Split(pins, ",")
-	if len(digests) != 2 || digests[0] == digests[1] ||
-		!receipt.ValidDigest("sha256:"+digests[0]) || !receipt.ValidDigest("sha256:"+digests[1]) {
-		return nil, errors.New("BatchArgmax campaign requires two distinct audited CUBIN digests")
+func readBatchArgmaxCampaignImage(path, pins, pilotSHA string) ([]byte, error) {
+	var digests []string
+	if pilotSHA != "" {
+		if pins != "" || !receipt.ValidDigest("sha256:"+pilotSHA) {
+			return nil, errors.New("BatchArgmax pilot requires one audited baseline CUBIN digest")
+		}
+		digests = []string{pilotSHA}
+	} else {
+		digests = strings.Split(pins, ",")
+		if len(digests) != 2 || digests[0] == digests[1] ||
+			!receipt.ValidDigest("sha256:"+digests[0]) || !receipt.ValidDigest("sha256:"+digests[1]) {
+			return nil, errors.New("BatchArgmax campaign requires two distinct audited CUBIN digests")
+		}
 	}
 	data, err := readBatchArgmaxCampaignFile(path, 64<<20)
 	if err != nil {
 		return nil, err
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	if hash != digests[0] && hash != digests[1] {
+	if !slices.Contains(digests, hash) {
 		return nil, errors.New("BatchArgmax CUBIN differs from the audited arms")
 	}
 	e, err := elf.NewFile(bytes.NewReader(data))
