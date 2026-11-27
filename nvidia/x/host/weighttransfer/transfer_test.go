@@ -175,3 +175,28 @@ func TestTransferBoundedAndCancelable(t *testing.T) {
 		t.Fatalf("short transfer: %d bytes, %v", n, err)
 	}
 }
+
+func TestValidateWeight(t *testing.T) {
+	dir, index, shards, tensors := fixture(t)
+	c, err := Open(dir, index, sha256.Sum256(index), shards)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	w := Weight{"widen_bf16", safetensors.F32, []int{2, 32769}, []Tensor{tensors["bf"]}}
+	if n, err := c.ValidateWeight(w); err != nil || n != 4*65538 {
+		t.Fatalf("decoded weight size %d, error %v", n, err)
+	}
+	w.Tensors[0].Offset++
+	if _, err := c.ValidateWeight(w); err == nil {
+		t.Fatal("accepted offset drift")
+	}
+}
+
+func ExampleCheckpoint_ValidateWeight() {
+	var verified *Checkpoint
+	// An unopened checkpoint cannot validate a weight description.
+	_, err := verified.ValidateWeight(Weight{})
+	fmt.Println(err)
+	// Output: weighttransfer: missing checkpoint
+}

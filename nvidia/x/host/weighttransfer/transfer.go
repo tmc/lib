@@ -128,6 +128,17 @@ func (c *Checkpoint) transfer(ctx context.Context, dst io.Writer, w Weight, sour
 	return n, nil
 }
 
+// ValidateWeight checks a weight's exact metadata against the open
+// verified shards and returns its decoded byte length. It does not
+// read tensor payloads, decode values or allocate a destination.
+func (c *Checkpoint) ValidateWeight(w Weight) (int64, error) {
+	if c == nil || c.shards == nil {
+		return 0, fmt.Errorf("weighttransfer: missing checkpoint")
+	}
+	_, size, err := c.checkWeight(w)
+	return size, err
+}
+
 func (c *Checkpoint) checkWeight(w Weight) (source safetensors.Dtype, size int64, err error) {
 	var src, dst safetensors.Dtype
 	switch w.Encoding {
