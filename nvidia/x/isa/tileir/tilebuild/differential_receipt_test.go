@@ -25,6 +25,7 @@ type generatedNativeControl struct {
 }
 
 type generatedNativeReceipt struct {
+	DeviceUUID     string                        `json:"device_uuid,omitempty"`
 	ArtifactDir    string                        `json:"artifact_dir,omitempty"`
 	Artifacts      map[string]replayartifact.Ref `json:"artifacts,omitempty"`
 	Tape           string                        `json:"tape_hex"`
@@ -65,7 +66,10 @@ func TestVerifyGeneratedNativeReceipts(t *testing.T) {
 	if !filepath.IsAbs(dir) || (target != "sm_103" && target != "sm_121") {
 		t.Fatal("set absolute TILEIR_VERIFY_RECEIPTS and TILEIR_NATIVE_ARCH=sm_103 or sm_121")
 	}
-	lease := ""
+	custody, err := replayartifact.ReadCustody(dir, target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, stem := range []string{"sanpatch-positive", "case-0", "case-1"} {
 		tape := generatedPositiveTape
 		if i > 0 {
@@ -79,11 +83,8 @@ func TestVerifyGeneratedNativeReceipts(t *testing.T) {
 		if err := json.Unmarshal(body, &r); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 {
-			lease = r.Lease
-		}
-		if r.Lease != lease {
-			t.Fatalf("%s: receipt lease disagreement", stem)
+		if err := custody.Check(r.Lease, r.DeviceUUID, true); err != nil {
+			t.Fatalf("%s: %v", stem, err)
 		}
 		if err := checkGeneratedNativeReceipt(dir, stem, tape, target, i == 0, r); err != nil {
 			t.Fatal(err)

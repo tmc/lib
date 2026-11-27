@@ -265,6 +265,11 @@ func runGeneratedNative(ctx context.Context, dir, path string, r *generatedNativ
 	if err != nil {
 		return err
 	}
+	uuid, err := dev.Raw().Uuid()
+	if err != nil {
+		return err
+	}
+	r.DeviceUUID = replayartifact.DeviceUUID(uuid.Bytes)
 	r.Driver, err = driver.DriverGetVersion()
 	if err != nil {
 		return err

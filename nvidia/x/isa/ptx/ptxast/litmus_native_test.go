@@ -203,6 +203,10 @@ func TestLitmusNativeChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	uuid, err := dev.Raw().Uuid()
+	if err != nil {
+		t.Fatal(err)
+	}
 	version, err := driver.DriverGetVersion()
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +219,7 @@ func TestLitmusNativeChild(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(litmusObservation{Device: name, Driver: version, Observed: got})
+	body, err := json.Marshal(litmusObservation{Device: name, DeviceUUID: replayartifact.DeviceUUID(uuid.Bytes), Driver: version, Observed: got})
 	if err != nil {
 		t.Fatal(err)
 	}

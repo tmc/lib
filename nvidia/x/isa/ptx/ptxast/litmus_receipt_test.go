@@ -27,9 +27,10 @@ type litmusNativeReceipt struct {
 }
 
 type litmusObservation struct {
-	Device   string   `json:"device,omitempty"`
-	Driver   int      `json:"driver_version,omitempty"`
-	Observed []uint32 `json:"observed,omitempty"`
+	DeviceUUID string   `json:"device_uuid,omitempty"`
+	Device     string   `json:"device,omitempty"`
+	Driver     int      `json:"driver_version,omitempty"`
+	Observed   []uint32 `json:"observed,omitempty"`
 }
 
 var nativeLitmusSeeds = [...]uint64{0, 1 << 16, 1, 2, 3}
@@ -54,8 +55,11 @@ func TestVerifyLitmusNativeReceipts(t *testing.T) {
 	if !filepath.IsAbs(dir) || (target != "sm_103a" && target != "sm_121a") {
 		t.Fatal("set absolute PTX_LITMUS_VERIFY_RECEIPTS and PTX_LITMUS_ARCH=sm_103a or sm_121a")
 	}
-	lease := ""
-	for i, seed := range nativeLitmusSeeds {
+	custody, err := replayartifact.ReadCustody(dir, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seed := range nativeLitmusSeeds {
 		base, err := ptxast.BuildLitmusReplay(seed, "")
 		if err != nil {
 			t.Fatal(err)
@@ -65,11 +69,8 @@ func TestVerifyLitmusNativeReceipts(t *testing.T) {
 		if err := readLitmusJSON(filepath.Join(dir, stem+".json"), &r); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 {
-			lease = r.Lease
-		}
-		if r.Lease != lease {
-			t.Fatalf("%s: receipt lease disagreement", stem)
+		if err := custody.Check(r.Lease, r.DeviceUUID, r.Status != "unsupported"); err != nil {
+			t.Fatalf("%s: %v", stem, err)
 		}
 		if err := checkLitmusNativeReceipt(dir, stem, target, seed, r); err != nil {
 			t.Fatal(err)
