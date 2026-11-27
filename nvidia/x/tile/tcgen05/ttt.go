@@ -442,14 +442,14 @@ __global__ void __launch_bounds__(128) %[1]s(
                 eg_tm_commit(&mbar[0]);
             }
             eg_tm_wait(&mbar[0], &phase);
-            if (TITANS) {
-                if (tid < D) {
-                    for (int i = 0; i < D; ++i) {
-                        eg_tm_st(tm, tid, base + C_W + i, KEEP * eg_tm_ld(tm, tid, base + C_W + i) + eg_tm_ld(tm, tid, base + C_M + i));
-                    }
+            if (TITANS && tid < D) {
+                for (int i = 0; i < D; ++i) {
+                    eg_tm_st(tm, tid, base + C_W + i, KEEP * eg_tm_ld(tm, tid, base + C_W + i) + eg_tm_ld(tm, tid, base + C_M + i));
                 }
-                eg_tm_sync();
             }
+            // Every thread's wait above precedes the next commit, which
+            // completes the following phase of mbar.
+            eg_tm_sync();
             // 5. oᵀ = W Qᵀ with the updated weights.
             if (tid == 0) {
                 eg_tm_mma_ts(tm, base + C_O, base + C_W, qs, L, D, 0);

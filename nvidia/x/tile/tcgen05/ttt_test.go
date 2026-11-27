@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
@@ -292,5 +295,94 @@ func TestTTTEmulatedMutants(t *testing.T) {
 				t.Errorf("mutant passed the oracle: rel L2 = %g", e)
 			}
 		})
+	}
+}
+
+// TestTTTWellSynchronized runs layout.CheckSync on the TTT-Linear kernel
+// (HeadDim 32, ChunkLen 32, 3 chunks, 2 heads in one CTA). The PTX in
+// testdata/wellsync is nvcc 13.0.88 -std=c++17 -O3 -arch=sm_100a -ptx
+// -lineinfo output, frozen. ttt_linear.ptx is the kernel as CUDA used to
+// emit it: only the Titans variant synchronized the CTA between the wait
+// for the update MMA and the commit of the output MMA, so with TITANS = 0
+// thread 0 can complete the next phase of mbar before a lagging thread's
+// wait issues, and that wait then names a later phase.
+// ttt_linear_emitted.ptx is the fixed generator's output.
+func TestTTTWellSynchronized(t *testing.T) {
+	const p = "_Z10ttt_nativeiPKfS0_S0_S0_PfS1_S1__param_"
+	launch := layout.SyncLaunch{Block: [3]int{128, 1, 1}, Args: map[string]int64{p + "0": 2}}
+	tests := []struct {
+		file  string
+		want  layout.SyncVerdict
+		lines []int
+	}{
+		// The wait for the update MMA (phase 2) and the output MMA's commit.
+		{"ttt_linear.ptx", layout.SyncRejected, []int{2316, 2365}},
+		{"ttt_linear_emitted.ptx", layout.SyncAccepted, nil},
+	}
+	for _, tt := range tests {
+		src, err := os.ReadFile("testdata/wellsync/" + tt.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := ptx.ParseString(string(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := layout.CheckSync(m.Kernels[0], launch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Verdict != tt.want {
+			t.Errorf("%s: %s %+v, want %s", tt.file, r.Verdict, r.Witness, tt.want)
+			continue
+		}
+		if tt.want == layout.SyncRejected {
+			if r.Witness.Check != layout.SyncCheckWait || !slices.Equal(r.Witness.Lines, tt.lines) {
+				t.Errorf("%s: %s %v %s, want %s %v", tt.file, r.Witness.Check, r.Witness.Lines, r.Witness.Message, layout.SyncCheckWait, tt.lines)
+			}
+			continue
+		}
+		if len(r.Assumptions) != 0 {
+			t.Errorf("%s: assumptions %v", tt.file, r.Assumptions)
+		}
+	}
+}
+
+// TestTTTWaitThenSync checks that the CTA synchronizes between each
+// eg_tm_wait and the next eg_tm_commit, in the same block as the wait, so
+// the barrier is not conditional on the variant. TestTTTWellSynchronized
+// checks the PTX of one configuration.
+func TestTTTWaitThenSync(t *testing.T) {
+	for _, v := range []TTTVariant{TTTLinearSGD, TTTTitansMomentum} {
+		src, err := TTTSchedule{Name: "ttt_sync", Target: "sm_100a", Variant: v, HeadDim: 32, ChunkLen: 32, NumChunks: 3, LR: 0.003, WeightDecay: 0.01, Momentum: 0.5}.CUDA()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, body, _ := strings.Cut(src, "__global__")
+		lines := strings.Split(body, "\n")
+		waits := 0
+		for i, l := range lines {
+			if strings.TrimSpace(l) != "eg_tm_wait(&mbar[0], &phase);" {
+				continue
+			}
+			waits++
+			indent := l[:len(l)-len(strings.TrimLeft(l, " "))]
+			synced := false
+			for _, n := range lines[i+1:] {
+				if strings.Contains(n, "eg_tm_commit(") {
+					break
+				}
+				if n == indent+"eg_tm_sync();" || n == indent+"__syncthreads();" {
+					synced = true
+					break
+				}
+			}
+			if !synced {
+				t.Errorf("%v: wait at kernel line %d reaches a commit or the end with no barrier at its block level", v, i+1)
+			}
+		}
+		if waits != 4 {
+			t.Errorf("%v: %d waits, want 4", v, waits)
+		}
 	}
 }
