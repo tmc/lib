@@ -24732,6 +24732,2922 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_argmax",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_argmax",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_argmax",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_argmax",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_argmax",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_argmax",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_quantize_fp8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillFP8MMA",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_quantize_fp8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillFP8MMA",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_quantize_fp8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillFP8MMA",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_swiglu_quantize_fp8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillSwiGLUFP8",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_swiglu_quantize_fp8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillSwiGLUFP8",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_swiglu_quantize_fp8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillSwiGLUFP8",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_norm_quantize_fp8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillNormProjection",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_norm_quantize_fp8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillNormProjection",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_norm_quantize_fp8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillNormProjection",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_block_fp8_mma",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillFP8MMA",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_block_fp8_mma",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillFP8MMA",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_prefill_block_fp8_mma",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/prefill_fp8_cuda.go prefillFP8MMA",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-fp8-prefill-mma",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_f32_to_f16_pad8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_f32_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_prefill_fp8_block",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_vector",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_block_to_bf16_table",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_fp8_tensor_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_dequant_nvfp4_to_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_embed_gather",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_rmsnorm_gemma",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_residual_add",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_swiglu_mul",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_block_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_tensor_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_fp8_tensor_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_nvfp4_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_nvfp4_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_b8",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_small",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gemv_bf16_f16_small_pair",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_conv1d_silu",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_conv1d_silu_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_recurrence_norm",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_gdn_recurrence_norm_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_qk_norm_rope_kv",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_qk_norm_rope_kv_prefill",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_decode_gated",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_attn_causal_prefill_gated",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_argmax",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_argmax",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_argmax",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/engine_cuda.go",
+		"block": 256,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_bf16",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_fp8_block",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_fp8_tensor",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_fp8_tensor",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_fp8_tensor",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_nvfp4",
+		"arch": "sm_90a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_nvfp4",
+		"arch": "sm_100a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/mtp-nvfp4",
+		"entry": "qwen35_mtp_pair_nvfp4",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/mtp_pair_cuda.go project",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "qwen35/moe",
 		"entry": "qwen35_f32_to_f16_pad8",
 		"arch": "sm_90a",
