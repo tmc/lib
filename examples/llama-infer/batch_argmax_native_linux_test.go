@@ -161,13 +161,21 @@ func runNativeBatchArgmaxServingContinuity(t *testing.T, optimizer bool) {
 	if err != nil || checkpoint != modelPin {
 		t.Fatalf("checkpoint digest differs from reviewed pin: got %s, want %s (%v)", checkpoint, modelPin, err)
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	executableSHA, err := inferbench.HashFile(executable)
-	if err != nil {
-		t.Fatal(err)
+	var executableSHA string
+	if optimizer {
+		executableSHA, err = checkNativeBatchArgmaxExecutable(os.Getenv("LLAMA_BATCH_ARGMAX_OPTIMIZER_EXECUTABLE_SHA256"), batchArgmaxExecutableDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		executableSHA, err = inferbench.HashFile(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	owner := cudatest.RequireInheritedLock(t)
@@ -454,9 +462,11 @@ func runNativeBatchArgmaxServingContinuity(t *testing.T, optimizer bool) {
 	ensureLease()
 	filename := "native-batch-argmax-continuity.json"
 	schema := "llama-batch-argmax-continuity/v1"
+	scope := "greedy width-one eager serving continuity and exact token parity with a pinned launch owner across selection. Timing, device overlap, and executable build provenance require separate evidence"
 	if authorization != nil {
 		filename = "native-batch-argmax-optimizer-continuity.json"
 		schema = "llama-batch-argmax-continuity/v2"
+		scope += ". Independent process closure and lease release require external evidence"
 	}
 	f, err := os.OpenFile(filepath.Join(dir, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -489,7 +499,7 @@ func runNativeBatchArgmaxServingContinuity(t *testing.T, optimizer bool) {
 		ProcessPID:             os.Getpid(),
 		Owner:                  owner,
 		Steps:                  steps,
-		Scope:                  "greedy width-one eager serving continuity and exact token parity with a pinned launch owner across selection. Timing, device overlap, and executable build provenance require separate evidence",
+		Scope:                  scope,
 	}
 	if err := errors.Join(json.NewEncoder(f).Encode(evidence), f.Close()); err != nil {
 		t.Fatal(err)

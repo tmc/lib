@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,5 +147,40 @@ func TestBatchArgmaxOptimizerKeepsLegacyExplicit(t *testing.T) {
 	}
 	if got := formatBatchArgmaxGPUUUID([16]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}); got != "GPU-01234567-89ab-cdef-0123-456789abcdef" {
 		t.Fatalf("formatted UUID %q", got)
+	}
+}
+
+// want is the lowercase hex SHA-256 of the externally approved native test
+// binary. observe opens the actual executing image through /proc/self/exe.
+func checkNativeBatchArgmaxExecutable(want string, observe func() (string, error)) (string, error) {
+	if !receipt.ValidDigest("sha256:" + want) {
+		return "", fmt.Errorf("LLAMA_BATCH_ARGMAX_OPTIMIZER_EXECUTABLE_SHA256 requires an independently pinned lowercase hex SHA-256")
+	}
+	got, err := observe()
+	if err != nil {
+		return "", fmt.Errorf("hash running BatchArgmax test executable: %w", err)
+	}
+	if got != want {
+		return "", fmt.Errorf("running BatchArgmax test executable digest %s differs from approved %s", got, want)
+	}
+	return got, nil
+}
+
+func TestBatchArgmaxOptimizerExecutablePin(t *testing.T) {
+	want := strings.Repeat("a", 64)
+	if _, err := checkNativeBatchArgmaxExecutable("", func() (string, error) {
+		t.Fatal("missing pin reached executable observation")
+		return "", nil
+	}); err == nil {
+		t.Fatal("missing pin accepted")
+	}
+	if _, err := checkNativeBatchArgmaxExecutable(want, func() (string, error) {
+		return strings.Repeat("b", 64), nil
+	}); err == nil {
+		t.Fatal("wrong executable accepted")
+	}
+	got, err := checkNativeBatchArgmaxExecutable(want, func() (string, error) { return want, nil })
+	if err != nil || got != want {
+		t.Fatalf("matching executable digest %q: %v", got, err)
 	}
 }
