@@ -475,6 +475,10 @@ func (b *cudaServingBackend) prefill(ctx context.Context, state *continuousbatch
 		b.engine.generateMu.Unlock()
 		return continuousbatch.Result{Err: fmt.Errorf("cuda prefill: %w", err)}
 	}
+	if err := b.engine.drainBatchArgmaxStage(); err != nil {
+		b.engine.generateMu.Unlock()
+		return continuousbatch.Result{Err: err}
+	}
 	cache, hold, start, err := b.joinSequence(tokens)
 	if err != nil {
 		b.engine.generateMu.Unlock()
@@ -698,6 +702,21 @@ func (b *cudaServingBackend) Release(state *continuousbatch.State) {
 		b.engine.generateMu.Lock()
 		defer b.engine.generateMu.Unlock()
 	}
+	if b.engine != nil && b.engine.batchArgmaxPending != nil {
+		// Earlier work on the same stream may still touch this sequence's
+		// KV state. The scheduler will not call Release again.
+		retained := *state
+		b.engine.batchArgmaxReleases = append(b.engine.batchArgmaxReleases, func() {
+			b.releaseSequence(&retained, sequence)
+		})
+		state.KV = nil
+		return
+	}
+	b.releaseSequence(state, sequence)
+}
+
+// releaseSequence is called with the engine's generation lock held.
+func (b *cudaServingBackend) releaseSequence(state *continuousbatch.State, sequence cudaSequenceState) {
 	b.mu.Lock()
 	if b.live[sequence.cache] != sequence.generation {
 		b.mu.Unlock()

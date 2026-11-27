@@ -13,7 +13,14 @@ import (
 // unsuccessful launch or wait. The caller must drain it before engine close
 // or reuse of the bound batch scratch.
 func (eng *ModelEngine) drainBatchArgmaxStage() error {
-	return drainBatchArgmaxStage(&eng.batchArgmaxPending)
+	if err := drainBatchArgmaxStage(&eng.batchArgmaxPending); err != nil {
+		return err
+	}
+	for _, release := range eng.batchArgmaxReleases {
+		release()
+	}
+	eng.batchArgmaxReleases = nil
+	return nil
 }
 
 func (eng *ModelEngine) runBatchArgmaxStage(ctx context.Context, binding *BatchArgmaxStageBinding, logits cuda.Slice[float32], token cuda.Slice[int32]) error {

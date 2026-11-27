@@ -161,8 +161,10 @@ type ModelEngine struct {
 	tracer          *cudaTracer
 	closed          bool
 
-	// Protected by generateMu. Keep the stage borrow on wait failure.
-	batchArgmaxPending pendingBatchArgmaxStage
+	// Protected by generateMu. Retain stage scratch and sequence owners
+	// until a failed wait can be completed.
+	batchArgmaxPending  pendingBatchArgmaxStage
+	batchArgmaxReleases []func()
 }
 
 var errCUDAEngineClosed = errors.New("cuda engine is closed")
