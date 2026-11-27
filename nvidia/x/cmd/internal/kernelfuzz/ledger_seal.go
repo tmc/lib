@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
 // LedgerSealNamespace separates promotion seals from other SSH signatures.
@@ -26,22 +28,28 @@ type LedgerSeal struct {
 // recorded planned acceptances in that snapshot, including their site evidence.
 // The resulting entry does not carry authority to append another attempt.
 func BestAcceptedSealed(ctx context.Context, path string, seal LedgerSeal) (HillClimbEntry, bool, error) {
+	e, _, ok, err := BestAcceptedSealedSnapshot(ctx, path, seal)
+	return e, ok, err
+}
+
+// BestAcceptedSealedSnapshot also returns the digest of the exact verified ledger bytes.
+func BestAcceptedSealedSnapshot(ctx context.Context, path string, seal LedgerSeal) (HillClimbEntry, string, bool, error) {
 	if seal.Signature == "" || seal.AllowedSigners == "" || seal.Principal == "" {
-		return HillClimbEntry{}, false, errors.New("ledger seal requires a signature, trusted allowed-signers file and principal")
+		return HillClimbEntry{}, "", false, errors.New("ledger seal requires a signature, trusted allowed-signers file and principal")
 	}
 	data, err := readLedgerSnapshot(path)
 	if err != nil {
-		return HillClimbEntry{}, false, err
+		return HillClimbEntry{}, "", false, err
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/ssh-keygen", "-Y", "verify", "-f", seal.AllowedSigners,
 		"-I", seal.Principal, "-n", LedgerSealNamespace, "-s", seal.Signature)
 	cmd.Stdin = bytes.NewReader(data)
 	if err := cmd.Run(); err != nil {
-		return HillClimbEntry{}, false, fmt.Errorf("verify planned optimizer ledger seal: %w", err)
+		return HillClimbEntry{}, "", false, fmt.Errorf("verify planned optimizer ledger seal: %w", err)
 	}
 	all, err := readLedger(bytes.NewReader(data))
 	if err != nil {
-		return HillClimbEntry{}, false, err
+		return HillClimbEntry{}, "", false, err
 	}
 	var eligible []HillClimbEntry
 	for _, e := range all {
@@ -54,7 +62,7 @@ func BestAcceptedSealed(ctx context.Context, path string, seal LedgerSeal) (Hill
 	}
 	e, ok := BestAccepted(eligible)
 	e.siteWindowDigest = ""
-	return e, ok, nil
+	return e, receipt.DigestBytes(data), ok, nil
 }
 
 func readLedgerSnapshot(path string) ([]byte, error) {

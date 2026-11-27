@@ -17,14 +17,20 @@ import (
 )
 
 func runEvaluate(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "propose" {
-		return runPropose(args[1:], stdout, stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "propose":
+			return runPropose(args[1:], stdout, stderr)
+		case "deployment-authorization":
+			return runDeploymentAuthorization(args[1:], stdout, stderr)
+		}
 	}
 	fs := flag.NewFlagSet("cudavet evaluate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: cudavet evaluate -ledger FILE (-request FILE [options] | -best)")
 		fmt.Fprintln(stderr, "       cudavet evaluate propose -h")
+		fmt.Fprintln(stderr, "       cudavet evaluate deployment-authorization -h")
 		fs.PrintDefaults()
 	}
 	path := fs.String("ledger", "", "append-only JSONL ledger")
