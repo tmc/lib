@@ -39,6 +39,9 @@ func TestTPGPUVisCounterRequestJoin(t *testing.T) {
 		{name: "foreign request marker", change: func(_ *serveTPGPUVisCounterRequest, _ *cudaprof.NativeCounterReport, r []cudaprof.InjectRecord) {
 			r[2].Payload = []byte(`{"external_kind":5,"external_id":2,"correlation":10}`)
 		}},
+		{name: "device launch with no graph identity", change: func(_ *serveTPGPUVisCounterRequest, _ *cudaprof.NativeCounterReport, r []cudaprof.InjectRecord) {
+			r[3].Payload = append(bytes.TrimSuffix(r[3].Payload, []byte("}")), []byte(`,"device_launched":true}`)...)
+		}},
 		{name: "unexpected correlated kernel", change: func(_ *serveTPGPUVisCounterRequest, _ *cudaprof.NativeCounterReport, r []cudaprof.InjectRecord) {
 			r[4].Payload = r[3].Payload
 			r[4].Timestamp = r[3].Timestamp

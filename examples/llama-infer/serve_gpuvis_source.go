@@ -295,7 +295,8 @@ func (s *serveTPGPUVisSource) joinJournal(records []cudaprof.InjectRecord, in se
 				}
 			}
 			if launch.Activity.Correlation != 0 || !a.Valid || int64(a.Device) != int64(in.Ordinal) || a.Context == 0 ||
-				a.GraphID != 0 || a.GraphNodeID != 0 || a.ModuleID == 0 || a.Name == "" ||
+				a.GraphID != 0 || a.GraphNodeID != 0 || (a.DeviceLaunched != nil && *a.DeviceLaunched) ||
+				a.ModuleID == 0 || a.Name == "" ||
 				a.Start != r.Timestamp || a.Start < uint64(in.StartNS) || a.End > uint64(in.EndNS) || a.End <= a.Start ||
 				(a.Process != 0 && a.Process != s.pid) {
 				return launch, module, errors.New("ambiguous or invalid eager TP GPUVis launch")
