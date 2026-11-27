@@ -33,6 +33,8 @@ func TestCLCPersistentTileGEMMSource(t *testing.T) {
 		"clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 p, clc_resp;",
 		"clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %0, clc_resp;",
 		"eg_emu_clc_try_cancel_async",
+		"grid((1u + ((unsigned)m - 1u) / 32) * 4, 1, 1)",
+		"sm_100a CLC persistent GEMM",
 		"eg_emu_clc_query_is_canceled",
 		"eg_emu_clc_query_first_ctaid_x",
 	} {
@@ -216,5 +218,26 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 				t.Fatalf("output mismatch against float64 reference at %s", firstDiff(tt.g.Out, outBytes, wantBytes))
 			}
 		})
+	}
+}
+
+func TestCLCFullGridIndependentOfResidency(t *testing.T) {
+	for _, target := range []string{"sm_100a", "sm_103a", "sm_103f", "sm_120a"} {
+		g := CLCPersistentTileGEMM{Target: target, N: 128, K: 64, ActiveCTAs: 1}
+		a, err := g.Source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.ActiveCTAs = 4
+		b, err := g.Source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a != b || !strings.Contains(a, target+" CLC") || !strings.Contains(a, "grid((1u + ((unsigned)m - 1u) / 64) * 2, 1, 1)") {
+			t.Fatalf("%s: launch geometry drifted with ActiveCTAs or omitted full grid", target)
+		}
+	}
+	if _, err := (CLCPersistentTileGEMM{Target: "sm_90a", N: 128, K: 64}).Source(); err == nil {
+		t.Fatal("sm_90a: accepted non-Blackwell CLC target")
 	}
 }

@@ -351,9 +351,10 @@ func CLCHelpers() string {
 // instead of global atomicAdd counters.
 type CLCPersistentTileGEMM struct {
 	Name       string
+	Target     string
 	N, K       int
 	BM, BN, BK int
-	ActiveCTAs int
+	ActiveCTAs int          // host-emulation residency hint
 	Weight     WeightFormat // WeightBF16, WeightE4M3, WeightNVFP4
 	Out        cuda.DType
 	Epilogue   Lambda
@@ -365,6 +366,14 @@ func (g CLCPersistentTileGEMM) norm() (CLCPersistentTileGEMM, error) {
 	}
 	if !cIdent(g.Name) {
 		return g, fmt.Errorf("clc tile gemm: bad name %q", g.Name)
+	}
+	if g.Target == "" {
+		g.Target = "sm_100a"
+	}
+	switch g.Target {
+	case "sm_100a", "sm_100f", "sm_103a", "sm_103f", "sm_120a":
+	default:
+		return g, fmt.Errorf("clc tile gemm: unsupported target %q", g.Target)
 	}
 	if g.BM == 0 {
 		g.BM = 64
@@ -463,8 +472,8 @@ func (g CLCPersistentTileGEMM) CUDA() (string, error) {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "// %s: Blackwell sm_100a CLC persistent GEMM out = %s over x[M, %d] * W[%d, %d]^T (%v), %dx%dx%d tiles, %d active CTAs.\n",
-		g.Name, g.Epilogue, g.K, g.N, g.K, g.Weight, g.BM, g.BN, g.BK, g.ActiveCTAs)
+	fmt.Fprintf(&b, "// %s: %s CLC persistent GEMM out = %s over x[M, %d] * W[%d, %d]^T (%v), %dx%dx%d tiles, full tile grid.\n",
+		g.Name, g.Target, g.Epilogue, g.K, g.N, g.K, g.Weight, g.BM, g.BN, g.BK)
 	fmt.Fprintf(&b, "__global__ void %s(\n    %s) {\n", g.Name, strings.Join(g.params(), ",\n    "))
 	fmt.Fprintf(&b, "    constexpr int N = %d, K = %d, BM = %d, BN = %d, BK = %d, KT = K / BK;\n",
 		g.N, g.K, g.BM, g.BN, g.BK)
@@ -597,8 +606,8 @@ func (g CLCPersistentTileGEMM) Launcher() (string, error) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "inline void %s_launch(int m, %s, cudaStream_t stream) {\n", g.Name, strings.Join(params, ", "))
-	fmt.Fprintf(&b, "    const dim3 grid(%d, 1, 1), block(128);\n", g.ActiveCTAs)
-	fmt.Fprintf(&b, "    if (m > 0) EG_LAUNCH(%s, grid, block, 0, stream, %s);\n}\n", g.Name, strings.Join(names, ", "))
+	fmt.Fprintf(&b, "    if (m <= 0) return;\n    const dim3 grid((1u + ((unsigned)m - 1u) / %d) * %d, 1, 1), block(128);\n", g.BM, g.N/g.BN)
+	fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, 0, stream, %s);\n}\n", g.Name, strings.Join(names, ", "))
 	return b.String(), nil
 }
 
