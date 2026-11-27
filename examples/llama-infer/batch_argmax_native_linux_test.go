@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,9 +22,11 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/inferbench"
 	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
 type nativeArgmaxStep struct {
@@ -126,6 +129,33 @@ func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
 		}
 	}
 
+	modelPin := os.Getenv("LLAMA_BATCH_ARGMAX_CHECKPOINT_SHA256")
+	sourcePin := os.Getenv("LLAMA_BATCH_ARGMAX_SOURCE_REVISION")
+	devicePin := os.Getenv("LLAMA_BATCH_ARGMAX_DEVICE_UUID")
+	if modelPin == "" || sourcePin == "" || devicePin == "" {
+		t.Skip("native qualification not run: external checkpoint, source revision and assigned CUDA UUID pins are required")
+	}
+	source, err := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD").Output()
+	if err != nil || strings.TrimSpace(string(source)) != sourcePin {
+		t.Fatalf("source checkout does not match reviewed revision %s: %q (%v)", sourcePin, source, err)
+	}
+	dirty, err := exec.CommandContext(t.Context(), "git", "status", "--porcelain", "--untracked-files=no").Output()
+	if err != nil || len(dirty) != 0 {
+		t.Fatalf("source checkout must have clean tracked files: %q (%v)", dirty, err)
+	}
+	checkpoint, err := inferbench.HashPath(model)
+	if err != nil || checkpoint != modelPin {
+		t.Fatalf("checkpoint digest differs from reviewed pin: got %s, want %s (%v)", checkpoint, modelPin, err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executableSHA, err := inferbench.HashFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	owner := cudatest.RequireInheritedLock(t)
 	ensureLease := func() {
 		t.Helper()
@@ -165,6 +195,15 @@ func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
 			}
 		}
 	})
+	uuid, err := eng.dev.Raw().Uuid()
+	if err != nil {
+		t.Fatalf("read active CUDA device UUID: %v", err)
+	}
+	b := uuid.Bytes
+	deviceUUID := fmt.Sprintf("GPU-%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+	if !strings.EqualFold(deviceUUID, devicePin) {
+		t.Fatalf("active CUDA device UUID %s differs from assigned UUID %s", deviceUUID, devicePin)
+	}
 	control, err := startBatchArgmax(ctx, eng, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -376,22 +415,44 @@ func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	engineClosed = true
-	ensureLease()
 
+	checkpointAfter, err := inferbench.HashPath(model)
+	if err != nil || checkpointAfter != checkpoint {
+		t.Fatalf("checkpoint changed during qualification: got %s, want %s (%v)", checkpointAfter, checkpoint, err)
+	}
+
+	ensureLease()
 	f, err := os.OpenFile(filepath.Join(dir, "native-batch-argmax-continuity.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	evidence := struct {
-		Schema         string             `json:"schema"`
-		ManifestSHA256 string             `json:"manifest_sha256"`
-		ReceiptSHA256  string             `json:"kernel_receipt_sha256"`
-		ProcessPID     int                `json:"process_pid"`
-		Owner          lock.Owner         `json:"inherited_lease_owner"`
-		Steps          []nativeArgmaxStep `json:"steps"`
-		Scope          string             `json:"scope"`
-	}{"llama-batch-argmax-continuity/v1", pin, control.kernels[1].ReceiptSHA256, os.Getpid(), owner, steps,
-		"greedy width-one eager serving continuity and token parity, with an actual owner retained across selection; timing and device overlap unmeasured"}
+		Schema                 string             `json:"schema"`
+		CheckpointSHA256       string             `json:"checkpoint_sha256"`
+		SourceCheckoutRevision string             `json:"source_checkout_revision"`
+		CandidateSourceSHA256  string             `json:"candidate_source_sha256"`
+		ExecutableSHA256       string             `json:"executable_sha256"`
+		DeviceUUID             string             `json:"device_uuid"`
+		ManifestSHA256         string             `json:"manifest_sha256"`
+		ReceiptSHA256          string             `json:"kernel_receipt_sha256"`
+		ProcessPID             int                `json:"process_pid"`
+		Owner                  lock.Owner         `json:"inherited_lease_owner"`
+		Steps                  []nativeArgmaxStep `json:"steps"`
+		Scope                  string             `json:"scope"`
+	}{
+		Schema:                 "llama-batch-argmax-continuity/v1",
+		CheckpointSHA256:       checkpoint,
+		SourceCheckoutRevision: sourcePin,
+		CandidateSourceSHA256:  receipt.DigestBytes([]byte(deployment.CandidateSource)),
+		ExecutableSHA256:       executableSHA,
+		DeviceUUID:             deviceUUID,
+		ManifestSHA256:         pin,
+		ReceiptSHA256:          control.kernels[1].ReceiptSHA256,
+		ProcessPID:             os.Getpid(),
+		Owner:                  owner,
+		Steps:                  steps,
+		Scope:                  "greedy width-one eager serving continuity and exact token parity with a pinned launch owner across selection. Timing, device overlap, and executable build provenance require separate evidence",
+	}
 	if err := errors.Join(json.NewEncoder(f).Encode(evidence), f.Close()); err != nil {
 		t.Fatal(err)
 	}
