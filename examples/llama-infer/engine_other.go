@@ -164,6 +164,7 @@ type ModelEngine struct {
 	// Protected by generateMu. Retain stage scratch and sequence owners
 	// until a failed wait can be completed.
 	batchArgmaxPending  pendingBatchArgmaxStage
+	batchArgmaxControl  *batchArgmaxControl
 	batchArgmaxReleases []func()
 }
 
@@ -472,6 +473,9 @@ func (eng *ModelEngine) close() error {
 	if err := eng.drainBatchArgmaxStage(); err != nil {
 		return err
 	}
+	if err := releaseBatchArgmaxControl(&eng.batchArgmaxControl); err != nil {
+		return err
+	}
 	eng.closed = true
 	var errs []error
 	errs = append(errs, eng.closeTracer())
@@ -533,16 +537,19 @@ func (eng *ModelEngine) close() error {
 
 func closeCUDAEngine(cfg Config) error {
 	cudaEngineMu.Lock()
+	defer cudaEngineMu.Unlock()
 	key := cudaEngineCacheKey(cfg)
 	eng, ok := cudaEngineCache[key]
-	if ok {
-		delete(cudaEngineCache, key)
-	}
-	cudaEngineMu.Unlock()
 	if !ok {
 		return nil
 	}
-	return eng.close()
+	if err := eng.close(); err != nil {
+		// The engine may still own a service or pending stage. Keep it in
+		// the cache so callers can retry cleanup before closing the device.
+		return err
+	}
+	delete(cudaEngineCache, key)
+	return nil
 }
 
 // GetOrCompileEngine is the universal entrypoint for obtaining the GPU engine.

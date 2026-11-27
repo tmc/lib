@@ -119,8 +119,13 @@ func checkBatchArgmaxReceipt(r *receipt.Receipt, vocab int, baseline, device, dr
 	return nil
 }
 
+type batchArgmaxRuntime interface {
+	RunStage(context.Context, string, hotswap.StageLaunch) (*hotswap.PendingStage, error)
+	Close(context.Context) error
+}
+
 type batchArgmaxControl struct {
-	service *hotswap.Service
+	service batchArgmaxRuntime
 	binding *BatchArgmaxStageBinding
 	token   string
 
@@ -138,9 +143,10 @@ func (c *batchArgmaxControl) run(ctx context.Context, launch hotswap.StageLaunch
 		c.mu.Unlock()
 		return nil, errors.New("BatchArgmax control is closed")
 	}
+	service := c.service
 	selected, kernel := c.stages[c.active], c.kernels[c.active]
 	c.mu.Unlock()
-	p, err := c.service.RunStage(ctx, selected.Name, launch)
+	p, err := service.RunStage(ctx, selected.Name, launch)
 	if p == nil {
 		return nil, err
 	}
@@ -195,10 +201,33 @@ func (c *batchArgmaxControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (c *batchArgmaxControl) close() error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.closed = true
-	c.mu.Unlock()
+	if c.service == nil {
+		return nil
+	}
 	if err := c.service.Close(context.Background()); err != nil {
 		return fmt.Errorf("close BatchArgmax service: %w", err)
 	}
+	c.service = nil
+	return nil
+}
+
+func (c *batchArgmaxControl) released() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed && c.service == nil
+}
+
+// releaseBatchArgmaxControl drops the engine's owner only after successful
+// service cleanup. Callers serialize access through the engine lock.
+func releaseBatchArgmaxControl(owner **batchArgmaxControl) error {
+	if *owner == nil {
+		return nil
+	}
+	if err := (*owner).close(); err != nil {
+		return err
+	}
+	*owner = nil
 	return nil
 }

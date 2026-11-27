@@ -22,10 +22,23 @@ const batchArgmaxSlot = "llama-batch-argmax"
 func init() { batchArgmaxCUDAAvailable = runtime.GOOS == "linux" }
 
 func startBatchArgmax(ctx context.Context, eng *ModelEngine, cfg Config) (_ *batchArgmaxControl, retErr error) {
-	if !batchArgmaxCUDAAvailable || cfg.BatchArgmaxStage != nil || !cfg.ServeMode || eng == nil || eng.dev == nil || eng.stream == nil || eng.scratch == nil || eng.scratch.graph != nil ||
+	if eng == nil {
+		return nil, errors.New("BatchArgmax deployment requires a CUDA engine")
+	}
+	eng.generateMu.Lock()
+	defer eng.generateMu.Unlock()
+	if err := eng.checkOpen(); err != nil {
+		return nil, err
+	}
+	if !batchArgmaxCUDAAvailable || cfg.BatchArgmaxStage != nil || !cfg.ServeMode || eng.dev == nil ||
+		eng.stream == nil || eng.scratch == nil || eng.scratch.graph != nil ||
 		eng.weights == nil || eng.weights.DType() == WeightBF16 || eng.modules == nil || len(eng.modules.CUBIN()) == 0 {
 		return nil, errors.New("BatchArgmax deployment requires generic eager CUDA serving with retained baseline CUBIN")
 	}
+	if eng.batchArgmaxControl != nil && !eng.batchArgmaxControl.released() {
+		return nil, errors.New("BatchArgmax engine already owns a stage service")
+	}
+
 	token := cfg.AdminToken
 	if cfg.Settings != nil {
 		settings := cfg.Settings.Snapshot()
@@ -96,12 +109,16 @@ func startBatchArgmax(ctx context.Context, eng *ModelEngine, cfg Config) (_ *bat
 	if err != nil {
 		return nil, err
 	}
+	control := &batchArgmaxControl{service: service, token: token}
+	// The HTTP server is a borrower. Leave the owner on the engine even
+	// when server shutdown or partial startup could not close the service.
+	eng.batchArgmaxControl = control
 	defer func() {
 		if retErr != nil {
-			retErr = finishCUDAInit(retErr, func() error { return service.Close(context.Background()) })
+			retErr = errors.Join(retErr, releaseBatchArgmaxControl(&eng.batchArgmaxControl))
 		}
 	}()
-	control := &batchArgmaxControl{service: service, token: token}
+
 	stock := hotswap.Source{Code: ForwardKernelsCUDA, Filename: "llama_forward.cu", Entry: argmaxEntry}
 	control.kernels[0], err = service.Register(ctx, batchArgmaxSlot, stock, "baseline")
 	if err != nil {

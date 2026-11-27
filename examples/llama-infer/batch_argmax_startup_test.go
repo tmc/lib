@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -176,5 +178,52 @@ static inline int cuLaunchKernel(CUfunction fn, unsigned gx, unsigned gy, unsign
 	}
 	if err := pin.Call(c); err == nil {
 		t.Fatal("stage accepted wrong input extent")
+	}
+}
+
+type batchArgmaxCloseRuntime struct {
+	batchArgmaxRuntime
+	err   error
+	calls int
+}
+
+func (s *batchArgmaxCloseRuntime) Close(context.Context) error {
+	s.calls++
+	return s.err
+}
+
+type batchArgmaxCloseBackend struct {
+	servingBackend
+	err error
+}
+
+func (b *batchArgmaxCloseBackend) close() error { return b.err }
+
+func TestBatchArgmaxServerCloseRetainsOwner(t *testing.T) {
+	drainErr := errors.New("batch scratch drain failed")
+	serviceErr := errors.New("stage owner still live")
+	service := &batchArgmaxCloseRuntime{err: serviceErr}
+	control := &batchArgmaxControl{service: service}
+	owner := control
+	backend := &batchArgmaxCloseBackend{err: drainErr}
+	server := NewTelemetryServer(nil, Config{batchArgmaxControl: control})
+	server.continuousEngine = backend
+
+	if err := server.Close(); !errors.Is(err, drainErr) || service.calls != 0 || owner != control {
+		t.Fatalf("failed backend drain: error %v, service close calls %d", err, service.calls)
+	}
+	backend.err = nil
+	if err := server.Close(); !errors.Is(err, serviceErr) || service.calls != 1 || control.released() {
+		t.Fatalf("failed service drain: error %v, service close calls %d", err, service.calls)
+	}
+	if err := releaseBatchArgmaxControl(&owner); !errors.Is(err, serviceErr) || owner != control {
+		t.Fatalf("failed owner cleanup: retained %t, error %v", owner == control, err)
+	}
+	service.err = nil
+	if err := releaseBatchArgmaxControl(&owner); err != nil || owner != nil || !control.released() || service.calls != 3 {
+		t.Fatalf("final owner cleanup: owner %v, service close calls %d, error %v", owner, service.calls, err)
+	}
+	if err := server.Close(); err != nil || service.calls != 3 {
+		t.Fatalf("repeated shutdown: service close calls %d, error %v", service.calls, err)
 	}
 }
