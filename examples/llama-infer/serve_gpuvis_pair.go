@@ -159,7 +159,7 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 		return pairedTPGPUVisRun{}, errors.New("GPUVis provenance does not match its rank timeline or artifact")
 	}
 	if metricsDir == "" {
-		if r.CounterImage != nil || r.CounterImageSHA256 != "" || event.Limiter != nil || event.StallMap == nil || event.StallMap.Schema != stallmap.Schema ||
+		if r.CounterImage != nil || r.CounterImageSHA256 != "" || r.RangePlanSHA256 != "" || event.Limiter != nil || event.StallMap == nil || event.StallMap.Schema != stallmap.Schema ||
 			event.StallMap.Kernel != id.Entry || event.StallMap.CubinSHA256 != id.CubinSHA256 ||
 			event.StallMap.TotalSamples == 0 || event.StallMap.UnknownSamples != 0 ||
 			(event.StallMap.Device != "" && event.StallMap.Device != id.Device) {
@@ -255,12 +255,8 @@ func verifyPairedTPGPUVisCounter(dir string, r serveTPGPUVisLaunchReceipt) error
 	if err != nil {
 		return err
 	}
-	plan, err := readTPGPUVisRangePlan(dir, id.Session)
-	if err != nil {
+	if _, err := verifyTPGPUVisRangePlan(dir, id.Session, r.RangePlanSHA256, report); err != nil {
 		return err
-	}
-	if plan != nil && (report.Chip != plan.Chip || report.CUPTI != plan.CUPTIVersion) {
-		return errors.New("counter report differs from the prepared chip or CUPTI version")
 	}
 	if report.PID != id.Process || report.Generation != id.ProcessGeneration {
 		return errors.New("counter report is from another GPUVis generation")

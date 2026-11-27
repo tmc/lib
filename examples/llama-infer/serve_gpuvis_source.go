@@ -52,7 +52,7 @@ type serveTPGPUVisSource struct {
 	pid              uint64
 	external         uint64
 	identify         func([]byte, int) (cuptix.CubinIdentity, error)
-	evaluateCounters func(string, string, cudaprof.NativeCounterReport, cudaprof.NativeCounterSet) (map[string]float64, string, error)
+	evaluateCounters func(string, string, cudaprof.NativeCounterReport, cudaprof.NativeCounterSet, *serveTPGPUVisRangePlan) (map[string]float64, string, error)
 
 	mu           sync.Mutex
 	launch       *serveTPGPUVisObservedLaunch

@@ -116,7 +116,7 @@ func TestTPGPUVisCounterRequestJoin(t *testing.T) {
 				t.Fatal(err)
 			}
 			var evaluated int
-			s.evaluateCounters = func(_, _ string, _ cudaprof.NativeCounterReport, got cudaprof.NativeCounterSet) (map[string]float64, string, error) {
+			s.evaluateCounters = func(_, _ string, _ cudaprof.NativeCounterReport, got cudaprof.NativeCounterSet, _ *serveTPGPUVisRangePlan) (map[string]float64, string, error) {
 				evaluated++
 				if got.Image != set.Image || got.ContextID != set.ContextID || got.CorrelationID != set.CorrelationID {
 					t.Fatalf("unexpected set evaluated %+v", got)
@@ -160,34 +160,57 @@ func TestReadTPGPUVisRangePlan(t *testing.T) {
 	if plan, err := readTPGPUVisRangePlan(dir, session); err != nil || plan != nil {
 		t.Fatalf("legacy request = %+v, %v", plan, err)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "GB203"), 0700); err != nil {
+	want := writeTPGPUVisTestRangePlan(t, dir, session, "GB203", 130202)
+	report := cudaprof.NativeCounterReport{Chip: "GB203", CUPTI: 130202}
+	got, err := verifyTPGPUVisRangePlan(dir, session, want, report)
+	if err != nil || got == nil || got.sha256() != want {
+		t.Fatalf("prepared request = %+v, %v", got, err)
+	}
+	if _, err := readTPGPUVisRangePlan(dir, "abcdef1234567890abcdef1234567890"); err == nil {
+		t.Fatal("accepted wrong session")
+	}
+	path := filepath.Join(dir, "plan.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(bytes.Clone(data), '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyTPGPUVisRangePlan(dir, session, want, report); err == nil {
+		t.Fatal("accepted a substituted but valid plan")
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "GB203", "config.bin"), []byte("different config"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyTPGPUVisRangePlan(dir, session, want, report); err == nil {
+		t.Fatal("accepted changed config")
+	}
+}
+
+func writeTPGPUVisTestRangePlan(t *testing.T, dir, session, chip string, version uint32) string {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(dir, chip), 0700); err != nil {
 		t.Fatal(err)
 	}
 	plan := serveTPGPUVisRangePlan{
-		Schema: "cudaprof-serve-range-plan/v1", Session: session, Entry: tpPublisherEntry, Chip: "GB203",
-		CUPTIVersion: 130202, Passes: 1, Files: make(map[string]string),
+		Schema: "cudaprof-serve-range-plan/v1", Session: session, Entry: tpPublisherEntry, Chip: chip,
+		CUPTIVersion: version, Passes: 1, Files: make(map[string]string),
 	}
-	for _, path := range []string{"request.txt", "GB203/request.txt", "GB203/names.txt", "GB203/config.bin"} {
+	for _, path := range []string{"request.txt", filepath.Join(chip, "request.txt"),
+		filepath.Join(chip, "names.txt"), filepath.Join(chip, "config.bin")} {
 		raw := []byte(path)
 		if err := os.WriteFile(filepath.Join(dir, path), raw, 0600); err != nil {
 			t.Fatal(err)
 		}
 		plan.Files[path] = fmt.Sprintf("%x", sha256.Sum256(raw))
 	}
-	if err := os.WriteFile(filepath.Join(dir, "plan.json"), tpProfileJSON(t, plan), 0600); err != nil {
+	data := tpProfileJSON(t, plan)
+	if err := os.WriteFile(filepath.Join(dir, "plan.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readTPGPUVisRangePlan(dir, session)
-	if err != nil || got == nil || got.Chip != plan.Chip || got.CUPTIVersion != plan.CUPTIVersion {
-		t.Fatalf("prepared request = %+v, %v", got, err)
-	}
-	if _, err := readTPGPUVisRangePlan(dir, "abcdef1234567890abcdef1234567890"); err == nil {
-		t.Fatal("accepted wrong session")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "GB203", "config.bin"), []byte("different config"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readTPGPUVisRangePlan(dir, session); err == nil {
-		t.Fatal("accepted changed config")
-	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }

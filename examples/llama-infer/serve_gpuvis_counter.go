@@ -24,6 +24,7 @@ type serveTPGPUVisCounterRequest struct {
 }
 
 type serveTPGPUVisRangePlan struct {
+	digest       string
 	Schema       string            `json:"schema"`
 	Session      string            `json:"session"`
 	Entry        string            `json:"entry"`
@@ -60,7 +61,29 @@ func readTPGPUVisRangePlan(dir, session string) (*serveTPGPUVisRangePlan, error)
 			return nil, fmt.Errorf("prepared counter file %q differs from its receipt", name)
 		}
 	}
+	plan.digest = fmt.Sprintf("%x", sha256.Sum256(data))
 	return &plan, nil
+}
+
+func (p *serveTPGPUVisRangePlan) sha256() string {
+	if p == nil {
+		return ""
+	}
+	return p.digest
+}
+
+func verifyTPGPUVisRangePlan(dir, session, digest string, report cudaprof.NativeCounterReport) (*serveTPGPUVisRangePlan, error) {
+	plan, err := readTPGPUVisRangePlan(dir, session)
+	if err != nil {
+		return nil, err
+	}
+	if plan.sha256() != digest {
+		return nil, errors.New("prepared counter plan differs from the startup plan digest")
+	}
+	if plan != nil && (report.Chip != plan.Chip || report.CUPTI != plan.CUPTIVersion) {
+		return nil, errors.New("counter report differs from the prepared chip or CUPTI version")
+	}
+	return plan, nil
 }
 
 func tpGPUVisChipName(chip string) bool {
@@ -103,7 +126,11 @@ func (s *serveTPGPUVisSource) publishCounter(req serveTPGPUVisCounterRequest) er
 	if _, err := cudaprof.VerifyModule(code, launch.Identity.Module, launch.Identity.CubinSHA256, []string{req.config.Entry}); err != nil {
 		return err
 	}
-	metrics, imageSHA, err := s.evaluateCounters(req.dir, base, report, set)
+	rangePlan, err := verifyTPGPUVisRangePlan(req.dir, req.config.Session, req.config.rangePlan.sha256(), report)
+	if err != nil {
+		return err
+	}
+	metrics, imageSHA, err := s.evaluateCounters(req.dir, base, report, set, rangePlan)
 	if err != nil {
 		return err
 	}
@@ -113,7 +140,7 @@ func (s *serveTPGPUVisSource) publishCounter(req serveTPGPUVisCounterRequest) er
 	}
 	profile := serveTPGPUVisProfile{
 		Launch: launch.Identity, Code: code, Limiter: v,
-		ReceiptSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), CounterImage: &set.Image, CounterImageSHA256: imageSHA,
+		ReceiptSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), CounterImage: &set.Image, CounterImageSHA256: imageSHA, RangePlanSHA256: rangePlan.sha256(),
 	}
 	if _, err := s.rank.bindProfiles([]serveTPGPUVisObservedLaunch{launch}, []serveTPGPUVisProfile{profile}); err != nil {
 		return err
@@ -181,7 +208,7 @@ func (s *serveTPGPUVisSource) joinCounterReport(records []cudaprof.InjectRecord,
 
 // evaluateTPGPUMetrics regenerates the injector's exact single-pass
 // configuration before loading its trusted native image into CUPTI.
-func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet) (metrics map[string]float64, imageSHA string, err error) {
+func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet, prepared *serveTPGPUVisRangePlan) (metrics map[string]float64, imageSHA string, err error) {
 	chip := report.Chip
 	if !tpGPUVisChipName(chip) {
 		return nil, "", errors.New("invalid counter chip name")
@@ -195,6 +222,9 @@ func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cuda
 	if err != nil {
 		return nil, "", err
 	}
+	if prepared != nil && fmt.Sprintf("%x", sha256.Sum256(b)) != prepared.Files[filepath.Join(chip, "names.txt")] {
+		return nil, "", errors.New("counter inventory differs from the startup plan")
+	}
 	names := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	if len(names) == 0 || len(names) > 128 {
 		return nil, "", errors.New("invalid counter metric inventory")
@@ -202,6 +232,9 @@ func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cuda
 	config, err := readTPProfileFile(filepath.Join(path, "config.bin"))
 	if err != nil {
 		return nil, "", err
+	}
+	if prepared != nil && fmt.Sprintf("%x", sha256.Sum256(config)) != prepared.Files[filepath.Join(chip, "config.bin")] {
+		return nil, "", errors.New("counter configuration differs from the startup plan")
 	}
 	data, err := readTPProfileFile(fmt.Sprintf("%s-%d.cdi", base, set.Image))
 	if err != nil {

@@ -105,6 +105,16 @@ func TestPairTPGPUVis(t *testing.T) {
 		t.Fatalf("missing provenance error = %v", err)
 	}
 	replacePairTPGPUVisFile(t, counters.timeline, saved)
+	planPath := filepath.Join(counters.dir, "plan.json")
+	plan, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacePairTPGPUVisFile(t, planPath, append(bytes.Clone(plan), '\n'))
+	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "startup plan digest") {
+		t.Fatalf("substituted prepared plan error = %v", err)
+	}
+	replacePairTPGPUVisFile(t, planPath, plan)
 	imagePath := filepath.Join(counters.dir, "metrics-7-2-2.cdi")
 	image, err := os.ReadFile(imagePath)
 	if err != nil {
@@ -224,6 +234,7 @@ func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device strin
 		binary.LittleEndian.PutUint64(image[48:], 1)
 		replacePairTPGPUVisFile(t, base+"-2.cdi", image)
 		idx := uint32(2)
+		proof.RangePlanSHA256 = writeTPGPUVisTestRangePlan(t, dir, hex.EncodeToString(sid[:]), "STUB", version)
 		proof.CounterImage = &idx
 		proof.CounterImageSHA256 = fmt.Sprintf("%x", sha256.Sum256(image))
 		proof.ReceiptSHA256 = fmt.Sprintf("%x", sha256.Sum256(native))

@@ -48,11 +48,13 @@ type serveTPGPUVisProfile struct {
 	ReceiptSHA256      string
 	CounterImage       *uint32
 	CounterImageSHA256 string
+	RangePlanSHA256    string
 }
 
 const tpGPUVisLaunchReceiptSchema = "llama-infer-tp-gpuvis-launch/v1"
 
 type serveTPGPUVisLaunchReceipt struct {
+	RangePlanSHA256    string              `json:"range_plan_sha256,omitempty"`
 	CounterImageSHA256 string              `json:"counter_image_sha256,omitempty"`
 	Schema             string              `json:"schema"`
 	Launch             serveTPGPUVisLaunch `json:"launch"`
@@ -114,7 +116,7 @@ func (rank serveTPGPUVisRank) bindProfiles(launches []serveTPGPUVisObservedLaunc
 			}
 			receipt, err := json.Marshal(serveTPGPUVisLaunchReceipt{
 				Schema: tpGPUVisLaunchReceiptSchema, Launch: id,
-				ReceiptSHA256: profile.ReceiptSHA256, CounterImage: profile.CounterImage, CounterImageSHA256: profile.CounterImageSHA256,
+				ReceiptSHA256: profile.ReceiptSHA256, CounterImage: profile.CounterImage, CounterImageSHA256: profile.CounterImageSHA256, RangePlanSHA256: profile.RangePlanSHA256,
 			})
 			if err != nil {
 				return nil, err
