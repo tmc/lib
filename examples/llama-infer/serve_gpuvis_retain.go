@@ -155,7 +155,19 @@ func retainTPGPUVis(ctx context.Context, opts retainTPGPUVisOptions, token strin
 			return receipt, err
 		}
 		base := fmt.Sprintf("metrics-%d-%d", id.Process, id.ProcessGeneration)
-		for _, name := range []string{base + ".json", fmt.Sprintf("%s-%d.cdi", base, *verified.counterImage)} {
+		names := []string{base + ".json", fmt.Sprintf("%s-%d.cdi", base, *verified.counterImage)}
+		plan, err := readTPGPUVisRangePlan(opts.metrics, id.Session)
+		if err != nil {
+			return receipt, err
+		}
+		if plan != nil {
+			if err := os.Mkdir(filepath.Join(metrics, plan.Chip), 0700); err != nil {
+				return receipt, err
+			}
+			names = append(names, "plan.json", "request.txt", filepath.Join(plan.Chip, "request.txt"),
+				filepath.Join(plan.Chip, "config.bin"), filepath.Join(plan.Chip, "names.txt"))
+		}
+		for _, name := range names {
 			if err := copyFile(opts.metrics, name, filepath.Join(receipt.MetricsDir, name)); err != nil {
 				return receipt, err
 			}

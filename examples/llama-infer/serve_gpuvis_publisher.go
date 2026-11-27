@@ -23,6 +23,8 @@ type serveTPGPUVisPublisherConfig struct {
 	Source, PTX, SASS       []byte
 	CodeSHA256              [3]string
 	CounterOnly             bool `json:",omitempty"`
+	metricsDir              string
+	rangePlan               *serveTPGPUVisRangePlan
 	Period                  uint32
 	ReasonIDs               []uint32
 	Inventory               cuptix.ReasonInventory

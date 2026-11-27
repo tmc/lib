@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"os"
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
@@ -24,6 +23,13 @@ func (r *serveTPGPUVisRuntime) markCounterLaunch(stream *cuda.Stream, launch fun
 	contextID, ctxErr := cupti.GetContextId(devCtx)
 	streamID, streamErr := cupti.GetStreamIdEx(devCtx, stream.Raw(), 0)
 	chip, chipErr := cuptix.DeviceChipName(uint32(r.devices[0].Ordinal()))
+	if plan := r.publisher.rangePlan; plan != nil {
+		version, err := cupti.GetVersion()
+		if err != nil || version != plan.CUPTIVersion || chip != plan.Chip {
+			r.profile.fail(errors.Join(errors.New("TP GPUVis rank-0 device or CUPTI does not match the prepared counter plan"), err, chipErr))
+			return launch()
+		}
+	}
 	start, timeErr := iket.MonotonicNanos()
 	if err := errors.Join(ctxErr, streamErr, chipErr, timeErr); err != nil || contextID == 0 {
 		r.profile.fail(errors.Join(errors.New("counter launch identity unavailable"), err))
@@ -41,7 +47,7 @@ func (r *serveTPGPUVisRuntime) markCounterLaunch(stream *cuda.Stream, launch fun
 	}
 	r.profile.mu.Lock()
 	r.profile.counter = &serveTPGPUVisCounterRequest{
-		config: *r.publisher, dir: os.Getenv("CUDAPROF_METRICS"), chip: chip,
+		config: *r.publisher, dir: r.publisher.metricsDir, chip: chip,
 		contextID: contextID, streamID: streamID, start: start, end: end,
 	}
 	r.profile.mu.Unlock()

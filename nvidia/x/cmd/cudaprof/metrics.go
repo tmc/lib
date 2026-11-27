@@ -401,10 +401,12 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 	}
 	m.Request = &request
 	out := filepath.Join(dir, "metrics")
-	err = os.Mkdir(out, 0o700)
-	if err == nil {
-		err = os.WriteFile(filepath.Join(out, "request.txt"), []byte(request.text()), 0o600)
+	if err := os.Mkdir(out, 0o700); err != nil {
+		m.Reason = "write counter request: " + err.Error()
+		m.closePlans()
+		return m, ""
 	}
+	err = os.WriteFile(filepath.Join(out, "request.txt"), []byte(request.text()), 0o600)
 	for chip, c := range m.chips {
 		if err != nil {
 			break
@@ -412,18 +414,8 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 		if c.plan == nil {
 			continue
 		}
-		sub := filepath.Join(out, chip)
 		config, _ := c.plan.Configuration()
-		if err = os.Mkdir(sub, 0o700); err != nil {
-			break
-		}
-		if err = os.WriteFile(filepath.Join(sub, "config.bin"), config, 0o600); err != nil {
-			break
-		}
-		if err = os.WriteFile(filepath.Join(sub, "names.txt"), []byte(strings.Join(c.names, "\n")+"\n"), 0o600); err != nil {
-			break
-		}
-		err = os.WriteFile(filepath.Join(sub, "request.txt"), []byte(fmt.Sprintf("passes %d\n", c.passes)), 0o600)
+		err = writeMetricsChipPlan(out, chip, c.names, config, c.passes)
 	}
 	if err != nil {
 		m.Reason = "write counter request: " + err.Error()
@@ -433,6 +425,26 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 	}
 	m.dir = out
 	return m, out
+}
+
+func writeMetricsChipPlan(dir, chip string, names []string, config []byte, passes uint) error {
+	sub := filepath.Join(dir, chip)
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{"config.bin", config},
+		{"names.txt", []byte(strings.Join(names, "\n") + "\n")},
+		{"request.txt", []byte(fmt.Sprintf("passes %d\n", passes))},
+	} {
+		if err := os.WriteFile(filepath.Join(sub, f.name), f.data, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // chipDirName reports whether chip can name a directory the agent will

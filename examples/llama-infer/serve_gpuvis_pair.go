@@ -255,6 +255,13 @@ func verifyPairedTPGPUVisCounter(dir string, r serveTPGPUVisLaunchReceipt) error
 	if err != nil {
 		return err
 	}
+	plan, err := readTPGPUVisRangePlan(dir, id.Session)
+	if err != nil {
+		return err
+	}
+	if plan != nil && (report.Chip != plan.Chip || report.CUPTI != plan.CUPTIVersion) {
+		return errors.New("counter report differs from the prepared chip or CUPTI version")
+	}
 	if report.PID != id.Process || report.Generation != id.ProcessGeneration {
 		return errors.New("counter report is from another GPUVis generation")
 	}

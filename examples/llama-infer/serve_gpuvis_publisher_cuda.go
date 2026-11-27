@@ -52,6 +52,14 @@ func openTPGPUVisPublisher(dir, configPath string, source *serveTPGPUVisSource) 
 	if !cfg.CounterOnly && metricsOn {
 		return nil, errors.New("PC sampling publisher requires native injected metrics disabled")
 	}
+	if cfg.CounterOnly {
+		var err error
+		cfg.metricsDir = metrics
+		cfg.rangePlan, err = readTPGPUVisRangePlan(metrics, cfg.Session)
+		if err != nil {
+			return nil, fmt.Errorf("verify TP GPUVis prepared counter plan: %w", err)
+		}
+	}
 	return &cfg, nil
 }
 

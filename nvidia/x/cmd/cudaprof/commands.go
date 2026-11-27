@@ -213,6 +213,9 @@ To inspect available dependency evidence:
 To run a controlled native capability probe inside a GPU lock:
   cudaprof probe [-um | -metrics names] [-managed]
 
+To prepare one-pass ServeEmbed counters for an explicit injection session without launching CUDA:
+  cudaprof prepare-range-metrics -session HEX -chip CHIP -cupti-version N -metrics NAMES -out-dir NEW_DIR
+
 To validate historical counter selections or compare collected receipts:
   cudaprof counter-receipt select -shape FILE -identity FILE
   cudaprof counter-receipt compare BASE.json TARGET.json
@@ -400,6 +403,9 @@ func commands() []command {
 		{name: "graphs", run: func(args []string) error { return runGraphsCommand(args[1:], os.Stdout) }},
 		{name: "graph-lint", run: func(args []string) error { return runGraphLintCommand(args[1:], os.Stdout) }},
 		{name: "overhead", usage: overheadUsage, run: func(args []string) error { return runOverheadCommand(args[1:], os.Stdout) }},
+		{name: "prepare-range-metrics", usage: prepareRangeMetricsUsage, run: func(args []string) error {
+			return runPrepareRangeMetrics(args[1:], os.Stdout, cuptiMetrics{})
+		}},
 		{name: "icache", run: func(args []string) error { return runIcacheCommand(args[1:], os.Stdout) }},
 		{name: "slice", usage: sliceUsage, run: func(args []string) error { return runSliceCommand(args[1:], os.Stdout) }},
 		{name: "window-mark", run: func(args []string) error { return runWindowMarkCommand(args[1:], os.Stdout, monotonicNanos) }},

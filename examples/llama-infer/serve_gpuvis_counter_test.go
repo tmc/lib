@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -150,5 +151,43 @@ func TestTPGPUVisCounterRequestJoin(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+func TestReadTPGPUVisRangePlan(t *testing.T) {
+	dir := t.TempDir()
+	const session = "1234567890abcdef1234567890abcdef"
+	if plan, err := readTPGPUVisRangePlan(dir, session); err != nil || plan != nil {
+		t.Fatalf("legacy request = %+v, %v", plan, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "GB203"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan := serveTPGPUVisRangePlan{
+		Schema: "cudaprof-serve-range-plan/v1", Session: session, Entry: tpPublisherEntry, Chip: "GB203",
+		CUPTIVersion: 130202, Passes: 1, Files: make(map[string]string),
+	}
+	for _, path := range []string{"request.txt", "GB203/request.txt", "GB203/names.txt", "GB203/config.bin"} {
+		raw := []byte(path)
+		if err := os.WriteFile(filepath.Join(dir, path), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		plan.Files[path] = fmt.Sprintf("%x", sha256.Sum256(raw))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plan.json"), tpProfileJSON(t, plan), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readTPGPUVisRangePlan(dir, session)
+	if err != nil || got == nil || got.Chip != plan.Chip || got.CUPTIVersion != plan.CUPTIVersion {
+		t.Fatalf("prepared request = %+v, %v", got, err)
+	}
+	if _, err := readTPGPUVisRangePlan(dir, "abcdef1234567890abcdef1234567890"); err == nil {
+		t.Fatal("accepted wrong session")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "GB203", "config.bin"), []byte("different config"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readTPGPUVisRangePlan(dir, session); err == nil {
+		t.Fatal("accepted changed config")
 	}
 }

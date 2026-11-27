@@ -23,6 +23,50 @@ type serveTPGPUVisCounterRequest struct {
 	start, end          uint64
 }
 
+type serveTPGPUVisRangePlan struct {
+	Schema       string            `json:"schema"`
+	Session      string            `json:"session"`
+	Entry        string            `json:"entry"`
+	Chip         string            `json:"chip"`
+	CUPTIVersion uint32            `json:"cupti_version"`
+	Passes       uint              `json:"passes"`
+	Files        map[string]string `json:"files"`
+}
+
+func readTPGPUVisRangePlan(dir, session string) (*serveTPGPUVisRangePlan, error) {
+	data, err := readTPProfileFile(filepath.Join(dir, "plan.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		// Older producer-owned metric requests have no preparation receipt.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var plan serveTPGPUVisRangePlan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		return nil, err
+	}
+	if plan.Schema != "cudaprof-serve-range-plan/v1" || plan.Session != session || !tpPublisherHex(plan.Session, 16) ||
+		plan.Entry != tpPublisherEntry || plan.Passes != 1 || plan.CUPTIVersion == 0 || !tpGPUVisChipName(plan.Chip) {
+		return nil, errors.New("incompatible prepared ServeEmbed counter plan")
+	}
+	for _, name := range []string{"request.txt", filepath.Join(plan.Chip, "request.txt"),
+		filepath.Join(plan.Chip, "names.txt"), filepath.Join(plan.Chip, "config.bin")} {
+		raw, err := readTPProfileFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(raw)) != plan.Files[name] {
+			return nil, fmt.Errorf("prepared counter file %q differs from its receipt", name)
+		}
+	}
+	return &plan, nil
+}
+
+func tpGPUVisChipName(chip string) bool {
+	return chip != "" && len(chip) <= 31 && strings.Trim(chip, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
+}
+
 func (s *serveTPGPUVisSource) publishCounter(req serveTPGPUVisCounterRequest) error {
 	if s.counterPlan != nil {
 		return errors.New("counter evaluator still owns native state")
@@ -139,7 +183,7 @@ func (s *serveTPGPUVisSource) joinCounterReport(records []cudaprof.InjectRecord,
 // configuration before loading its trusted native image into CUPTI.
 func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet) (metrics map[string]float64, imageSHA string, err error) {
 	chip := report.Chip
-	if chip == "" || len(chip) > 31 || strings.Trim(chip, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
+	if !tpGPUVisChipName(chip) {
 		return nil, "", errors.New("invalid counter chip name")
 	}
 	version, err := cupti.GetVersion()
