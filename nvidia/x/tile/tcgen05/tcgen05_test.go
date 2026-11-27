@@ -9,11 +9,14 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 type emuBuf struct {
@@ -554,7 +557,7 @@ func TestTCGen05GEMMAdversarialMutations(t *testing.T) {
 		wantErr string // "" wants a clean run
 	}{
 		{"unmutated", "", ""},
-		{"strip_wait", "    eg_tcgen05_wait();\n", "before eg_emu_tcgen05_wait()"},
+		{"strip_wait", "        eg_tcgen05_mbar_wait(&s_tmem_mbar, (uint32_t)kt & 1u);\n", "before eg_emu_tcgen05_wait()"},
 		{"strip_dealloc", "    eg_tmem_dealloc(tmem_d, BN);\n", "leaked"},
 	}
 	for _, tt := range tests {
@@ -614,6 +617,101 @@ func TestTCGen05GEMMLoadWaits(t *testing.T) {
 		ld, wait := strings.LastIndex(tt.body, tt.ld), strings.LastIndex(tt.body, tt.wait)
 		if ld < 0 || wait < ld {
 			t.Errorf("%s eg_tcgen05_ld_f32: %q at %d, %q at %d, want the wait after the load:\n%s", tt.path, tt.ld, ld, tt.wait, wait, tt.body)
+		}
+	}
+}
+
+// TestTCGen05GEMMWellSynchronized runs layout.CheckSync on TCGen05GEMM
+// (NVFP4, N 128, K 128, so 2 K tiles; m 130, so the second CTA row is a
+// tail). The PTX in testdata/wellsync is nvcc 13.0.88 -std=c++17 -O3
+// -arch=sm_100a -ptx -lineinfo output, frozen. tcgen05_gemm_nvfp4.ptx is the
+// kernel as Source used to emit it: it commits to s_tmem_mbar, which it
+// never initializes, and nothing waits on it. tcgen05_gemm_nvfp4_emitted.ptx
+// is the fixed generator's output.
+func TestTCGen05GEMMWellSynchronized(t *testing.T) {
+	const p = "_Z18llama_tcgen05_gemmiPKhS0_S0_S0_Pt_param_"
+	tests := []struct {
+		file  string
+		want  layout.SyncVerdict
+		check layout.SyncCheck
+		lines []int
+	}{
+		{"tcgen05_gemm_nvfp4.ptx", layout.SyncRejected, layout.SyncCheckSimulate, []int{469}},
+		{"tcgen05_gemm_nvfp4_emitted.ptx", layout.SyncAccepted, "", nil},
+	}
+	for _, tt := range tests {
+		src, err := os.ReadFile("testdata/wellsync/" + tt.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := ptx.ParseString(string(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cta := range []int{0, 1} {
+			launch := layout.SyncLaunch{
+				Block: [3]int{128, 1, 1},
+				Grid:  [3]int{1, 2, 1},
+				CTA:   [3]int{0, cta, 0},
+				Args:  map[string]int64{p + "0": 130},
+			}
+			r, err := layout.CheckSync(m.Kernels[0], launch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Verdict != tt.want {
+				t.Errorf("%s CTA %d: %s %+v, want %s", tt.file, cta, r.Verdict, r.Witness, tt.want)
+				continue
+			}
+			if tt.want == layout.SyncRejected {
+				if r.Witness.Check != tt.check || !slices.Equal(r.Witness.Lines, tt.lines) {
+					t.Errorf("%s CTA %d: %s %v %s, want %s %v", tt.file, cta, r.Witness.Check, r.Witness.Lines, r.Witness.Message, tt.check, tt.lines)
+				}
+				continue
+			}
+			if len(r.Assumptions) != 0 {
+				t.Errorf("%s CTA %d: assumptions %v", tt.file, cta, r.Assumptions)
+			}
+		}
+	}
+}
+
+// TestTCGen05GEMMSync checks the synchronization TCGen05GEMM emits, for
+// every weight format and epilogue: s_tmem_mbar is initialized before its
+// first commit, every commit is followed by a wait on it, and the epilogue's
+// tcgen05.ld and tcgen05.wait::ld (.sync.aligned, so every thread of the
+// warp must execute them) are not under the per-thread m_total test.
+// TestTCGen05GEMMWellSynchronized checks the PTX of one configuration.
+func TestTCGen05GEMMSync(t *testing.T) {
+	for _, w := range []WeightFormat{WeightBF16, WeightE4M3, WeightNVFP4} {
+		for _, e := range []TileEpilogue{TileLinear, TileSiLU, TileGLU} {
+			src, err := TCGen05GEMM{Name: "tcgen05_sync", N: 128, K: 128, Weight: w, Epilogue: e}.CUDA()
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := fmt.Sprintf("%v %v", w, e)
+			_, body, ok := strings.Cut(src, "__global__")
+			if !ok {
+				t.Fatalf("%s: no kernel", name)
+			}
+			init := strings.Index(body, "eg_tcgen05_mbar_init(&s_tmem_mbar);")
+			commit := strings.Index(body, "eg_tcgen05_commit(&s_tmem_mbar);")
+			if init < 0 || commit < 0 || init > commit {
+				t.Errorf("%s: mbar init at %d, first commit at %d, want init first", name, init, commit)
+			}
+			commits := strings.Count(body, "eg_tcgen05_commit(&s_tmem_mbar);\n        eg_tcgen05_mbar_wait(&s_tmem_mbar, ")
+			if n := strings.Count(body, "eg_tcgen05_commit("); n == 0 || commits != n {
+				t.Errorf("%s: %d of %d commits followed by a wait on s_tmem_mbar", name, commits, n)
+			}
+			ld := strings.Index(body, "eg_tcgen05_ld_f32(")
+			if ld < 0 {
+				t.Fatalf("%s: no eg_tcgen05_ld_f32", name)
+			}
+			cond := body[strings.LastIndex(body[:ld], "if ("):]
+			cond, _, _ = strings.Cut(cond, "{")
+			if strings.Contains(cond, "m_total") {
+				t.Errorf("%s: epilogue loads under %q, which depends on the thread", name, strings.TrimSpace(cond))
+			}
 		}
 	}
 }

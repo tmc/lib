@@ -522,11 +522,38 @@ EG_DEV void eg_tcgen05_commit(uint64_t* mbar) {
 #endif
 }
 
-EG_DEV void eg_tcgen05_wait() {
+// eg_tcgen05_mbar_init initializes mbar for one arrival, the
+// tcgen05.commit of eg_tcgen05_commit. Thread 0 initializes it; the caller
+// synchronizes the CTA before any thread uses it.
+EG_DEV void eg_tcgen05_mbar_init(uint64_t* mbar) {
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
+    (void)mbar;
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+    if (threadIdx.x == 0) {
+        const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;\n"
+                     "fence.mbarrier_init.release.cluster;" :: "r"(s) : "memory");
+    }
+#endif
+}
+
+// eg_tcgen05_mbar_wait waits until mbar completes the phase of the given
+// parity, which the tcgen05.commit of eg_tcgen05_commit completes when the
+// MMAs before it retire. All threads call it.
+EG_DEV void eg_tcgen05_mbar_wait(uint64_t* mbar, uint32_t parity) {
+#if defined(EG_EMU) || defined(EG_HOST_EMU)
+    (void)mbar;
+    (void)parity;
+    __syncthreads();
     eg_emu_tcgen05_wait();
 #elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
-    asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
+    const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
+    uint32_t done = 0;
+    while (!done) {
+        asm volatile("{\n.reg .pred p;\nmbarrier.try_wait.parity.shared::cta.b64 p, [%1], %2;\nselp.u32 %0, 1, 0, p;\n}"
+                     : "=r"(done) : "r"(s), "r"(parity) : "memory");
+    }
+    asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
 #endif
 }
 
@@ -699,6 +726,7 @@ func (g TCGen05GEMM) CUDA() (string, error) {
     if (bm0 >= m_total) return;
     __shared__ uint32_t s_tmem_addr;
     __shared__ uint64_t s_tmem_mbar;
+    eg_tcgen05_mbar_init(&s_tmem_mbar);
     eg_tmem_alloc(&s_tmem_addr, BN);
     __syncthreads();
     const uint32_t tmem_d = s_tmem_addr;
@@ -732,7 +760,8 @@ func (g TCGen05GEMM) CUDA() (string, error) {
         eg_fence_proxy_async();
         __syncthreads();
         eg_tcgen05_mma_bf16(tmem_d, sa, sb, BM, BN, BK, IDESC, kt > 0 ? 1 : 0);
-        __syncthreads();
+        eg_tcgen05_commit(&s_tmem_mbar);
+        eg_tcgen05_mbar_wait(&s_tmem_mbar, (uint32_t)kt & 1u);
     }
 `)
 	case WeightE4M3:
@@ -752,7 +781,8 @@ func (g TCGen05GEMM) CUDA() (string, error) {
         eg_fence_proxy_async();
         __syncthreads();
         eg_tcgen05_mma_e4m3(tmem_d, sa, sb, BM, BN, BK, IDESC, kt > 0 ? 1 : 0);
-        __syncthreads();
+        eg_tcgen05_commit(&s_tmem_mbar);
+        eg_tcgen05_mbar_wait(&s_tmem_mbar, (uint32_t)kt & 1u);
     }
 `)
 	case WeightNVFP4:
@@ -786,17 +816,17 @@ func (g TCGen05GEMM) CUDA() (string, error) {
         eg_fence_proxy_async();
         __syncthreads();
         eg_tcgen05_mma_nvfp4(tmem_d, sa_fp4, sa_sf, sb_fp4, sb_sf, BM, BN, BK, IDESC, kt > 0 ? 1 : 0);
-        __syncthreads();
+        eg_tcgen05_commit(&s_tmem_mbar);
+        eg_tcgen05_mbar_wait(&s_tmem_mbar, (uint32_t)kt & 1u);
     }
 `)
 	}
 
-	b.WriteString(`    eg_tcgen05_commit(&s_tmem_mbar);
-    __syncthreads();
-    eg_tcgen05_wait();
-    __syncthreads();
-    if (tid < BM && bm0 + tid < m_total) {
+	// BM is 64 or 128, so tid < BM holds for whole warps: each warp runs the
+	// .sync.aligned tcgen05.ld of its rows, and only the stores test m_total.
+	b.WriteString(`    if (tid < BM) {
         const int gm = bm0 + tid;
+        const bool live = gm < m_total;
 `)
 	switch g.Epilogue {
 	case TileGLU:
@@ -808,7 +838,7 @@ func (g TCGen05GEMM) CUDA() (string, error) {
             for (int j = 0; j < 4; ++j) {
                 yv[j] = eg_silu(gate[j]) * up[j];
             }
-            eg_store<4>(out + (size_t)gm * NOUT + bn_out + c, yv);
+            if (live) eg_store<4>(out + (size_t)gm * NOUT + bn_out + c, yv);
         }
 `)
 	case TileSiLU:
@@ -818,14 +848,14 @@ func (g TCGen05GEMM) CUDA() (string, error) {
             for (int j = 0; j < 4; ++j) {
                 yv[j] = eg_silu(acc[j]);
             }
-            eg_store<4>(out + (size_t)gm * NOUT + bn0 + c, yv);
+            if (live) eg_store<4>(out + (size_t)gm * NOUT + bn0 + c, yv);
         }
 `)
 	default: // TileLinear
 		b.WriteString(`        for (int c = 0; c < BN; c += 4) {
             float acc[4];
             eg_tcgen05_ld_f32(acc, tmem_d, tid, c, 4);
-            eg_store<4>(out + (size_t)gm * NOUT + bn0 + c, acc);
+            if (live) eg_store<4>(out + (size_t)gm * NOUT + bn0 + c, acc);
         }
 `)
 	}
