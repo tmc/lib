@@ -90,6 +90,20 @@ func (b *nativeArgmaxTrace) Release(s *continuousbatch.State) {
 // reviewed receipt, checkpoint and independently supplied pin are operator
 // inputs. The emitted evidence records observations from this invocation.
 func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
+	runNativeBatchArgmaxServingContinuity(t, false)
+}
+
+// TestNativeBatchArgmaxOptimizerServingContinuity exercises the actual v2
+// startup admission with independently pinned, signed deployment authority.
+func TestNativeBatchArgmaxOptimizerServingContinuity(t *testing.T) {
+	if os.Getenv("LLAMA_BATCH_ARGMAX_OPTIMIZER_NATIVE") != "1" {
+		t.Skip("native optimizer qualification requires LLAMA_BATCH_ARGMAX_OPTIMIZER_NATIVE=1")
+	}
+	runNativeBatchArgmaxServingContinuity(t, true)
+}
+
+func runNativeBatchArgmaxServingContinuity(t *testing.T, optimizer bool) {
+	t.Helper()
 	if os.Getenv("HOTSWAP_PUBLIC_NATIVE") != "1" || os.Getenv("LLAMA_BATCH_ARGMAX_NATIVE") != "1" {
 		t.Skip("native qualification not run: reviewed HOTSWAP_PUBLIC_NATIVE=1 and LLAMA_BATCH_ARGMAX_NATIVE=1 dispatch required")
 	}
@@ -174,11 +188,18 @@ func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 
+	var authorization *nativeBatchArgmaxAuthorization
+	var optimizerOptions batchArgmaxOptimizerOptions
+	if optimizer {
+		authorization, optimizerOptions = prepareNativeBatchArgmaxAuthorization(t, dir, deployment, devicePin)
+		ensureLease()
+	}
 	cfg := Llama3_2_1BConfig(model)
 	cfg.ServeMode, cfg.ServeSlots, cfg.HTTPAddr = true, 1, "127.0.0.1:0"
 	cfg.Precision, cfg.MaxSeqLen = "f32", 256
 	cfg.AdminToken = "batch-argmax-loopback-native-test"
 	cfg.batchArgmaxManifest, cfg.batchArgmaxManifestSHA = manifest, pin
+	cfg.batchArgmaxOptimizer = optimizerOptions
 	cfg.Settings, err = newRuntimeSettings(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +228,9 @@ func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
 	control, err := startBatchArgmax(ctx, eng, cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if authorization != nil && control.kernels[1].ReceiptSHA256 != authorization.ReceiptSHA256 {
+		t.Fatal("prepared kernel differs from the independently pinned receipt")
 	}
 	cfg.BatchArgmaxStage, cfg.batchArgmaxControl = control.binding, control
 	trace := &nativeArgmaxTrace{released: make(chan string, 2)}
@@ -389,6 +413,12 @@ func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
 	if len(steps) != 6 || base.ID == swapped.ID || base.Choices[0].Message.Content != swapped.Choices[0].Message.Content {
 		t.Fatalf("expected two distinct four-token requests with identical output and six decode steps, got %d steps", len(steps))
 	}
+	if authorization != nil {
+		if !reflect.DeepEqual(oldID, steps[3].Identity) {
+			t.Fatal("completed request did not report the launch identity held during selection")
+		}
+		authorization.HeldIdentity = oldID
+	}
 	for arm, want := range []response{base, swapped} {
 		run := steps[arm*3 : arm*3+3]
 		for i, s := range run {
@@ -422,25 +452,33 @@ func TestNativeBatchArgmaxServingContinuity(t *testing.T) {
 	}
 
 	ensureLease()
-	f, err := os.OpenFile(filepath.Join(dir, "native-batch-argmax-continuity.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	filename := "native-batch-argmax-continuity.json"
+	schema := "llama-batch-argmax-continuity/v1"
+	if authorization != nil {
+		filename = "native-batch-argmax-optimizer-continuity.json"
+		schema = "llama-batch-argmax-continuity/v2"
+	}
+	f, err := os.OpenFile(filepath.Join(dir, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	evidence := struct {
-		Schema                 string             `json:"schema"`
-		CheckpointSHA256       string             `json:"checkpoint_sha256"`
-		SourceCheckoutRevision string             `json:"source_checkout_revision"`
-		CandidateSourceSHA256  string             `json:"candidate_source_sha256"`
-		ExecutableSHA256       string             `json:"executable_sha256"`
-		DeviceUUID             string             `json:"device_uuid"`
-		ManifestSHA256         string             `json:"manifest_sha256"`
-		ReceiptSHA256          string             `json:"kernel_receipt_sha256"`
-		ProcessPID             int                `json:"process_pid"`
-		Owner                  lock.Owner         `json:"inherited_lease_owner"`
-		Steps                  []nativeArgmaxStep `json:"steps"`
-		Scope                  string             `json:"scope"`
+		Schema                 string                          `json:"schema"`
+		CheckpointSHA256       string                          `json:"checkpoint_sha256"`
+		SourceCheckoutRevision string                          `json:"source_checkout_revision"`
+		CandidateSourceSHA256  string                          `json:"candidate_source_sha256"`
+		ExecutableSHA256       string                          `json:"executable_sha256"`
+		DeviceUUID             string                          `json:"device_uuid"`
+		ManifestSHA256         string                          `json:"manifest_sha256"`
+		ReceiptSHA256          string                          `json:"kernel_receipt_sha256"`
+		ProcessPID             int                             `json:"process_pid"`
+		Owner                  lock.Owner                      `json:"inherited_lease_owner"`
+		Steps                  []nativeArgmaxStep              `json:"steps"`
+		Scope                  string                          `json:"scope"`
+		Authorization          *nativeBatchArgmaxAuthorization `json:"optimizer_authorization,omitempty"`
 	}{
-		Schema:                 "llama-batch-argmax-continuity/v1",
+		Schema:                 schema,
+		Authorization:          authorization,
 		CheckpointSHA256:       checkpoint,
 		SourceCheckoutRevision: sourcePin,
 		CandidateSourceSHA256:  receipt.DigestBytes([]byte(deployment.CandidateSource)),
