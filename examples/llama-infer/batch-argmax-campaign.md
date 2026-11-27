@@ -150,3 +150,25 @@ an independently signed optimizer deployment authorization for that receipt.
 The preparation JSON records direct compiler, CUDA header and link stub
 inputs and exact stage bytes. Serving rebuilds the wrapper and rechecks the
 digest and the ABI witness during admission.
+
+## Compose the reviewed optimizer manifest
+
+Use the independent deployment reviewer’s signature and trusted allowed
+signers, along with independent pins for the exact stage build JSON and
+reviewed full candidate CUDA source. The composer verifies their linkage
+to the kernel receipt and writes the unsigned v2 manifest to stdout.
+
+```sh
+llama-infer prepare-batch-argmax-manifest \
+  -stage-receipt "$WORK/stage-build.json" -stage-receipt-sha256 "$REVIEWED_STAGE_BUILD_SHA" \
+  -candidate-source "$WORK/candidate.cu" -candidate-source-sha256 "$REVIEWED_SOURCE_SHA" \
+  -kernel-receipt "$WORK/kernel-review/kernelreceipt.json" \
+  -optimizer-authorization "$DEPLOYMENT_AUTHORIZATION" -optimizer-signature "$DEPLOYMENT_AUTHORIZATION.sig" \
+  -optimizer-allowed-signers "$DEPLOYMENT_ALLOWED_SIGNERS" -optimizer-principal "$DEPLOYMENT_PRINCIPAL" \
+  > "$WORK/manifest-v2.json"
+```
+
+Obtain the operator’s reviewed pin for those exact manifest bytes before
+using them with `-serve-batch-argmax-manifest-sha256`. Serving independently
+verifies the deployment signature and actual GPU, recompiles both pinned
+artifacts, and applies its normal admission checks.

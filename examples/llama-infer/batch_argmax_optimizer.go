@@ -100,13 +100,7 @@ func checkBatchArgmaxOptimizer(ctx context.Context, d batchArgmaxDeployment, o b
 	if o == (batchArgmaxOptimizerOptions{}) {
 		return errors.New("optimizer BatchArgmax deployment requires independent authorization")
 	}
-	raw, err := readBatchArgmaxAuthorization(o.authorization)
-	if err != nil {
-		return err
-	}
-	a, err := receipt.VerifyDeploymentAuthorization(ctx, raw, receipt.DeploymentTrust{
-		Signature: o.signature, AllowedSigners: o.allowedSigners, Principal: o.principal,
-	})
+	a, err := verifyBatchArgmaxAuthorization(ctx, o)
 	if err != nil {
 		return err
 	}
@@ -122,4 +116,14 @@ func checkBatchArgmaxOptimizer(ctx context.Context, d batchArgmaxDeployment, o b
 		return err
 	}
 	return a.Check(r, gpu)
+}
+
+func verifyBatchArgmaxAuthorization(ctx context.Context, o batchArgmaxOptimizerOptions) (receipt.DeploymentAuthorization, error) {
+	raw, err := readBatchArgmaxAuthorization(o.authorization)
+	if err != nil {
+		return receipt.DeploymentAuthorization{}, err
+	}
+	return receipt.VerifyDeploymentAuthorization(ctx, raw, receipt.DeploymentTrust{
+		Signature: o.signature, AllowedSigners: o.allowedSigners, Principal: o.principal,
+	})
 }

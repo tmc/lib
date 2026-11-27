@@ -37,6 +37,8 @@ type batchArgmaxDeployment struct {
 	Optimizer       *batchArgmaxOptimizerIdentity `json:"optimizer,omitempty"`
 }
 
+const maxBatchArgmaxManifest = 2 << 20
+
 func readBatchArgmaxDeployment(path, pin string) (batchArgmaxDeployment, error) {
 	var d batchArgmaxDeployment
 	if !receipt.ValidDigest(pin) {
@@ -47,14 +49,18 @@ func readBatchArgmaxDeployment(path, pin string) (batchArgmaxDeployment, error) 
 		return d, err
 	}
 	defer f.Close()
-	const maxBytes = 2 << 20
-	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(f, maxBatchArgmaxManifest+1))
 	if err != nil {
 		return d, err
 	}
-	if len(raw) > maxBytes || receipt.DigestBytes(raw) != pin {
+	if len(raw) > maxBatchArgmaxManifest || receipt.DigestBytes(raw) != pin {
 		return d, errors.New("BatchArgmax deployment manifest differs from the trusted pin or exceeds the size limit")
 	}
+	return decodeBatchArgmaxDeployment(raw)
+}
+
+func decodeBatchArgmaxDeployment(raw []byte) (batchArgmaxDeployment, error) {
+	var d batchArgmaxDeployment
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&d); err != nil {

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,6 +87,88 @@ func TestBatchArgmaxOptimizerAuthorization(t *testing.T) {
 	run("-Y", "sign", "-f", key, "-n", receipt.DeploymentNamespace, evidence)
 	o := batchArgmaxOptimizerOptions{evidence, evidence + ".sig", allowed, principal}
 	d := batchArgmaxDeployment{Format: batchArgmaxOptimizer, Optimizer: &id, KernelReceipt: canonical}
+	t.Run("compose pinned manifest", func(t *testing.T) {
+		kernelPath, stagePath, sourcePath := filepath.Join(dir, "kernel.json"), filepath.Join(dir, "stage.json"), filepath.Join(dir, "target.cu")
+		candidate, err := batchArgmaxCandidateSource(ForwardKernelsCUDA, 48)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(kernelPath, canonical)
+		write(sourcePath, []byte(candidate))
+		wrapper := batchArgmaxStageSource(32, "/opt/cuda")
+		built := batchArgmaxStageBuildReceipt{
+			Format: "llama-batch-argmax-stage-build/v1", KernelReceiptSHA256: a.KernelReceiptSHA256,
+			BaselineSHA256: a.BaselineCUBINSHA256, CandidateSHA256: a.CandidateCUBINSHA256,
+			VocabSize: 32, StageSHA256: digest("stage"), Compiler: "/usr/bin/cc", BuildDirectory: "/private/stage",
+			Toolkit: "/opt/cuda", SourceSHA256: digest(wrapper.Code), Flags: wrapper.Flags,
+			Inputs:    map[string]string{"compiler": digest("cc"), "cuda_header": digest("cuda.h"), "cuda_stub": digest("stubs/libcuda.so")},
+			Libraries: [2]string{"/private/stage/generation-1/stage.so", "/private/stage/generation-2/stage.so"},
+		}
+		stage, err := json.Marshal(built)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(stagePath, stage)
+		args := []string{
+			"-stage-receipt", stagePath, "-stage-receipt-sha256", receipt.DigestBytes(stage),
+			"-candidate-source", sourcePath, "-candidate-source-sha256", digest(candidate),
+			"-kernel-receipt", kernelPath, "-optimizer-authorization", o.authorization,
+			"-optimizer-signature", o.signature, "-optimizer-allowed-signers", o.allowedSigners,
+			"-optimizer-principal", o.principal,
+		}
+		var out bytes.Buffer
+		if err := runPrepareBatchArgmaxManifest(t.Context(), args, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		manifestPath := filepath.Join(dir, "manifest.json")
+		write(manifestPath, out.Bytes())
+		got, err := readBatchArgmaxDeployment(manifestPath, receipt.DigestBytes(out.Bytes()))
+		if err != nil || got.Optimizer == nil || *got.Optimizer != id || got.CandidateSource != candidate ||
+			got.StageSHA256 != built.StageSHA256 || got.VocabSize != 32 {
+			t.Fatalf("manifest identity differs: optimizer=%+v stage=%q vocab=%d error=%v", got.Optimizer, got.StageSHA256, got.VocabSize, err)
+		}
+		if err := checkBatchArgmaxOptimizer(t.Context(), got, o, r, func() (string, error) { return gpu, nil }); err != nil {
+			t.Fatal(err)
+		}
+		var again bytes.Buffer
+		if err := runPrepareBatchArgmaxManifest(t.Context(), args, &again, io.Discard); err != nil || !bytes.Equal(again.Bytes(), out.Bytes()) {
+			t.Fatalf("manifest bytes are not deterministic: %v", err)
+		}
+
+		for _, tc := range []struct {
+			path     string
+			original []byte
+			message  string
+		}{
+			{sourcePath, []byte(candidate), "source differs"},
+			{stagePath, stage, "stage build receipt differs"},
+			{evidence, raw, "verify deployment authorization"},
+		} {
+			write(tc.path, append(bytes.Clone(tc.original), '\n'))
+			out.Reset()
+			err := runPrepareBatchArgmaxManifest(t.Context(), args, &out, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tc.message) || out.Len() != 0 {
+				t.Fatalf("substituted %s wrote %d bytes and returned %v", filepath.Base(tc.path), out.Len(), err)
+			}
+			write(tc.path, tc.original)
+		}
+
+		for _, edit := range []func(*batchArgmaxStageBuildReceipt){
+			func(s *batchArgmaxStageBuildReceipt) { s.SourceSHA256 = digest("other wrapper") },
+			func(s *batchArgmaxStageBuildReceipt) { s.CandidateSHA256 = digest("other CUBIN") },
+			func(s *batchArgmaxStageBuildReceipt) { s.Flags = nil },
+		} {
+			s := built
+			edit(&s)
+			data, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := composeBatchArgmaxManifest(data, []byte(candidate), canonical, a); err == nil {
+				t.Fatal("composed incompatible stage evidence")
+			}
+		}
+	})
 	for _, tc := range []struct {
 		name string
 		edit func(*batchArgmaxDeployment, *batchArgmaxOptimizerOptions, *receipt.Receipt, *string)
