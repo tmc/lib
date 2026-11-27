@@ -22,26 +22,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
-type litmusNativeReceipt struct {
-	ArtifactDir string                        `json:"artifact_dir,omitempty"`
-	Artifacts   map[string]replayartifact.Ref `json:"artifacts,omitempty"`
-	Replay      ptxast.LitmusReplay           `json:"replay"`
-	Target      string                        `json:"requested_target"`
-	Lease       string                        `json:"lease"`
-	Assembler   string                        `json:"ptxas,omitempty"`
-	CubinDigest string                        `json:"cubin_sha256,omitempty"`
-	CLC         *ptxast.CLCObservation        `json:"clc,omitempty"`
-	litmusObservation
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
-}
-
-type litmusObservation struct {
-	Device   string   `json:"device,omitempty"`
-	Driver   int      `json:"driver_version,omitempty"`
-	Observed []uint32 `json:"observed,omitempty"`
-}
-
 // TestLitmusNative requires the repository GPU lease, CUDA ptxas, exactly the
 // requested capability at ordinal zero, and a fresh directory for receipts.
 //
@@ -58,7 +38,7 @@ func TestLitmusNative(t *testing.T) {
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, seed := range []uint64{0, 1 << 16, 1, 2, 3} {
+	for _, seed := range nativeLitmusSeeds {
 		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
 			base, err := ptxast.BuildLitmusReplay(seed, "")
 			if err != nil || !base.ProtocolValid {
@@ -178,13 +158,6 @@ func TestLitmusNative(t *testing.T) {
 			break
 		}
 	}
-}
-
-func nativeLitmusReplay(seed uint64, target string) (ptxast.LitmusReplay, error) {
-	if seed == 2 {
-		return ptxast.BuildCLCWitnessReplay(seed, target)
-	}
-	return ptxast.BuildLitmusReplay(seed, target)
 }
 
 func TestLitmusNativeChild(t *testing.T) {

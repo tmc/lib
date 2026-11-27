@@ -29,44 +29,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
 )
 
-type generatedNativeControl struct {
-	Output      string             `json:"output"`
-	Guard       sanpatch.Range     `json:"allocated_guard"`
-	Accesses    uint64             `json:"accesses"`
-	ArmedRanges uint32             `json:"armed_ranges"`
-	Violations  uint64             `json:"violations"`
-	First       sanpatch.Violation `json:"first_violation"`
-	Unchanged   bool               `json:"guard_unchanged"`
-}
-
-type generatedNativeReceipt struct {
-	ArtifactDir    string                        `json:"artifact_dir,omitempty"`
-	Artifacts      map[string]replayartifact.Ref `json:"artifacts,omitempty"`
-	Tape           string                        `json:"tape_hex"`
-	Target         string                        `json:"target"`
-	Lease          string                        `json:"lease"`
-	Assembler      string                        `json:"tileiras,omitempty"`
-	Compiler       string                        `json:"nvcc,omitempty"`
-	Bytecode       string                        `json:"bytecode_version,omitempty"`
-	BytecodeHash   string                        `json:"bytecode_sha256,omitempty"`
-	CubinHash      string                        `json:"cubin_sha256,omitempty"`
-	PatchHash      string                        `json:"patch_cubin_sha256,omitempty"`
-	Device         string                        `json:"device,omitempty"`
-	Driver         int                           `json:"driver_version,omitempty"`
-	Grid           [3]int                        `json:"grid"`
-	Block          [3]int                        `json:"block"`
-	Expected       map[string][]uint32           `json:"expected,omitempty"`
-	Observed       map[string][]uint32           `json:"observed,omitempty"`
-	ModulesPatched int                           `json:"modules_patched"`
-	PatchErrors    int                           `json:"patch_errors"`
-	ArmedRanges    uint32                        `json:"armed_ranges"`
-	Accesses       uint64                        `json:"accesses"`
-	Violations     uint64                        `json:"violations"`
-	Control        *generatedNativeControl       `json:"positive_control,omitempty"`
-	Detail         string                        `json:"detail,omitempty"`
-	Status         string                        `json:"status"`
-}
-
 // TestGeneratedNativeDifferential assembles the exact Tile IR bytecode scored by
 // EvalBuffers. Each tape runs in a separate bounded process under gpu-lock.
 //
@@ -136,26 +98,11 @@ func TestGeneratedNativeDifferential(t *testing.T) {
 		if err := json.Unmarshal(body, &r); err != nil {
 			t.Fatal(err)
 		}
-		if r.Status != "passed" || r.Tape != hexTape || r.Target != target || r.Lease != lease.String() || r.ArmedRanges == 0 ||
-			r.Accesses == 0 || r.Violations != 0 || (r.Control != nil) != run.positive {
-			t.Fatalf("%s tape %s: unexpected receipt %s", run.name, hexTape, body)
+		if r.Lease != lease.String() {
+			t.Fatalf("%s: receipt lease differs from inherited lease", run.name)
 		}
-		if r.ArtifactDir != run.name+".artifacts" || len(r.Artifacts) != 3 {
-			t.Fatalf("%s: incomplete artifact receipt", run.name)
-		}
-		for role, hash := range map[string]string{"tileir": r.BytecodeHash, "cubin": r.CubinHash, "sanpatch_cubin": r.PatchHash} {
-			ref := r.Artifacts[role]
-			if ref.SHA256 != hash {
-				t.Fatalf("%s: %s receipt digest mismatch", run.name, role)
-			}
-			if _, err := replayartifact.Read(filepath.Join(dest, r.ArtifactDir), ref); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if r.Control != nil && (r.Control.Accesses == 0 || r.Control.ArmedRanges == 0 || r.Control.ArmedRanges+1 != r.ArmedRanges ||
-			r.Control.Violations == 0 || !r.Control.Unchanged ||
-			r.Control.First.Size == 0 || !r.Control.Guard.Contains(r.Control.First.Addr, r.Control.First.Size)) {
-			t.Fatalf("%s: invalid sanpatch detection receipt %s", run.name, body)
+		if err := checkGeneratedNativeReceipt(dest, run.name, hexTape, target, run.positive, r); err != nil {
+			t.Fatal(err)
 		}
 		t.Logf("%s tape %s passed: %s", run.name, hexTape, path)
 	}
