@@ -31,7 +31,7 @@ type qkRoPEReceipt struct {
 	Layer       int               `json:"layer"`
 	PositionMax int               `json:"position_max"`
 	Positions   []int             `json:"positions"`
-	RoPE        graph.RoPE        `json:"rope"`
+	RoPE        *graph.RoPE       `json:"rope"`
 	Layout      string            `json:"output_layout"`
 	Stages      []qkRoPEStage     `json:"stages"`
 	SHA256      map[string]string `json:"artifact_sha256"`

@@ -30,7 +30,7 @@ func qwenMoETestModel() *graph.Model {
 			Heads: 1, KVHeads: 1, HeadDim: 64,
 			AttnNorm: norm, MLPNorm: norm, Residual: 1,
 			Q: p("q"), K: p("k"), V: p("v"), O: p("o"),
-			RoPE:      graph.RoPE{Theta: 10000, RotaryDim: 64},
+			RoPE:      &graph.RoPE{Theta: 10000, RotaryDim: 64},
 			Attention: graph.Attention{Scale: 0.125},
 			MLP: graph.MLP{
 				Activation: graph.ActivationSiLU, Intermediate: 1,

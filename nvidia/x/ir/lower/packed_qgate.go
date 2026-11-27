@@ -55,8 +55,8 @@ func LowerPackedQGate(m *modelfacts.Model, layer, tokens int) (*PackedQGatePlan,
 	if f.GatedDeltaNet != nil || !f.Attention.PackedQGate || !f.Attention.OutputGate {
 		return nil, fmt.Errorf("packed query gate: layer %d has no packed attention gate", layer)
 	}
-	if m.Weights != "bf16" || f.Q.Bias != "" || f.QKNorm == nil {
-		return nil, fmt.Errorf("packed query gate: requires an unbiased BF16 packed projection and query RMSNorm")
+	if m.Weights != "bf16" || m.WeightFormat != nil || f.Q.Bias != "" || f.QKNorm == nil || f.RoPE == nil {
+		return nil, fmt.Errorf("packed query gate: requires an unbiased BF16 packed projection, query RMSNorm and RoPE")
 	}
 	h, d := f.Heads, f.HeadDim
 	if d < 2 || d > maxLanes || d&(d-1) != 0 || d%64 != 0 ||
@@ -102,6 +102,9 @@ func LowerPackedQGate(m *modelfacts.Model, layer, tokens int) (*PackedQGatePlan,
 		return nil, err
 	}
 
+	if f.QKNorm.Q.DType != "" && f.QKNorm.Q.DType != "bf16" {
+		return nil, fmt.Errorf("packed query gate: requires BF16 query norm weights")
+	}
 	eps := float32(f.QKNorm.Q.Eps)
 	offset := float32(f.QKNorm.Q.Offset)
 	if eps <= 0 || math.IsInf(float64(eps), 0) || math.IsInf(float64(offset), 0) || math.IsNaN(float64(offset)) {

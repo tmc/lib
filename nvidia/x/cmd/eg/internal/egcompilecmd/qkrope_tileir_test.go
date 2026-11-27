@@ -70,7 +70,7 @@ func TestQKRoPETileIRComposition(t *testing.T) {
 	}
 	xAt := func(row, col int) float32 { return float32(1+row*3+col%5) / 8 }
 	wAt := func(col int) float32 { return float32(col%7 + 1) }
-	inv := lower.InverseFrequencies(facts.Layers[0].RoPE)
+	inv := lower.InverseFrequencies(*facts.Layers[0].RoPE)
 	for _, stage := range receipt.Stages {
 		t.Run(stage.Name, func(t *testing.T) {
 			if len(stage.TileIR) < 2 || len(stage.Weights) != 1 {

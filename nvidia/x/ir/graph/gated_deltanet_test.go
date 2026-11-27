@@ -44,7 +44,7 @@ func TestQwen35HybridFacts(t *testing.T) {
 				Q: Norm{Weight: prefix + "self_attn.q_norm.weight", Eps: 1e-6, Offset: 1},
 				K: Norm{Weight: prefix + "self_attn.k_norm.weight", Eps: 1e-6, Offset: 1},
 			}
-			layer.RoPE = RoPE{Theta: 1e7, RotaryDim: 64}
+			layer.RoPE = &RoPE{Theta: 1e7, RotaryDim: 64}
 			layer.Attention = Attention{Scale: 1.0 / 16, OutputGate: true, PackedQGate: true}
 		} else {
 			layer.Kind = LayerGatedDeltaNet

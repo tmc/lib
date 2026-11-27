@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/ir/graph"
 )
 
 func TestDecoderPlanVisits(t *testing.T) {
@@ -112,4 +114,15 @@ func ExampleCheckDecoderPlan() {
 	err = CheckDecoderPlan(p)
 	fmt.Println(err)
 	// Output: check decoder plan: visit 0 layer 0: cache format "bf16" unsupported; attention requires e4m3
+}
+
+func TestDecoderPlanRejectsUnsupportedExplicitVisitSlots(t *testing.T) {
+	m := testFacts(256, 512, 2, 4, 2, 64)
+	m.Visits = []graph.Visit{{Ordinal: 0, Layer: 1, KVSlot: 3}}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecoderPlanFromFacts(m, nil); err == nil || !strings.Contains(err.Error(), "explicit model visits and KV slots are not lowered") {
+		t.Fatalf("explicit slots not refused: %v", err)
+	}
 }

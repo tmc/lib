@@ -55,17 +55,19 @@ func LowerQwenFullAttention(m *modelfacts.Model, layer, tokens int) (*QwenFullAt
 		return nil, err
 	}
 	f := m.Layers[layer]
-	if m.KVCache != "e4m3" || f.Attention.SlidingWindow != 0 || f.Attention.Softcap != 0 ||
+	if m.KVCache != "e4m3" || f.Attention.ScaleExpr != nil || f.Attention.SlidingWindow != 0 || f.Attention.Softcap != 0 ||
 		f.Attention.Sinks != "" || f.K.Bias != "" || f.V.Bias != "" || f.O.Bias != "" ||
 		!(f.Attention.Scale > 0) || math.IsInf(f.Attention.Scale, 0) {
-		return nil, fmt.Errorf("qwen attention: requires causal full attention, E4M3 KV and unbiased projections")
+		return nil, fmt.Errorf("full attention: requires causal full attention, E4M3 KV and unbiased projections")
 	}
-	if f.QKNorm.K.Weight == "" || !qwenFinite(float32(f.QKNorm.K.Offset)) ||
+	if f.QKNorm.K.Weight == "" || f.QKNorm.K.DType != "" && f.QKNorm.K.DType != "bf16" || !qwenFinite(float32(f.QKNorm.K.Offset)) ||
 		!qwenFinite(float32(f.QKNorm.K.Eps)) || float32(f.QKNorm.K.Eps) <= 0 {
-		return nil, fmt.Errorf("qwen attention: invalid F32 key RMSNorm")
+		return nil, fmt.Errorf("full attention: invalid F32 key RMSNorm")
 	}
 	norm := *f.QKNorm
 	f.QKNorm = &norm
+	rope := *f.RoPE
+	f.RoPE = &rope
 	if f.RoPE.Scaling != nil {
 		scaling := *f.RoPE.Scaling
 		f.RoPE.Scaling = &scaling
@@ -107,46 +109,46 @@ func LowerQwenFullAttention(m *modelfacts.Model, layer, tokens int) (*QwenFullAt
 // and the resulting branch are valid. The caller serializes cache access.
 func (p *QwenFullAttention) Finish(cache *QwenAttentionCache, in QwenAttentionInputs) ([]float32, error) {
 	if p == nil || p.tokens <= 0 || cache == nil {
-		return nil, fmt.Errorf("qwen attention: missing plan or cache")
+		return nil, fmt.Errorf("full attention: missing plan or cache")
 	}
 	f := &p.layer
 	d, h, kv := f.HeadDim, f.Heads, f.KVHeads
 	qWidth := h * d
 	if len(cache.Key) != len(cache.Value) || len(cache.Key)%p.kvWidth != 0 ||
 		cache.Length < 0 || cache.Length != in.StartPosition || p.tokens > len(cache.Key)/p.kvWidth-cache.Length || cache.Length > math.MaxInt32-p.tokens+1 {
-		return nil, fmt.Errorf("qwen attention: cache capacity or position out of range")
+		return nil, fmt.Errorf("full attention: cache capacity or position out of range")
 	}
 	if !qwenFinite(cache.KeyScale) || !qwenFinite(cache.ValueScale) || cache.KeyScale <= 0 || cache.ValueScale <= 0 ||
 		!qwenFinite(448*cache.KeyScale) || !qwenFinite(448*cache.ValueScale) {
-		return nil, fmt.Errorf("qwen attention: invalid static E4M3 scales")
+		return nil, fmt.Errorf("full attention: invalid static E4M3 scales")
 	}
 	if !qwenCount(len(in.Query), p.tokens, qWidth) || len(in.Gate) != len(in.Query) ||
 		!qwenCount(len(in.Key), p.tokens, p.kvWidth) || len(in.Value) != len(in.Key) ||
 		len(in.KeyGain) != d || !qwenCount(len(in.OutWeight), p.hidden, qWidth) {
-		return nil, fmt.Errorf("qwen attention: invalid projection buffer extents")
+		return nil, fmt.Errorf("full attention: invalid projection buffer extents")
 	}
 	for _, values := range [][]float32{in.Query, in.Gate, in.Key, in.Value} {
 		for _, x := range values {
 			if !qwenFinite(x) {
-				return nil, fmt.Errorf("qwen attention: nonfinite projection")
+				return nil, fmt.Errorf("full attention: nonfinite projection")
 			}
 		}
 	}
 	for _, weights := range [][]uint16{in.KeyGain, in.OutWeight} {
 		for _, x := range weights {
 			if x&0x7f80 == 0x7f80 {
-				return nil, fmt.Errorf("qwen attention: nonfinite weight")
+				return nil, fmt.Errorf("full attention: nonfinite weight")
 			}
 		}
 	}
 	offset := cache.Length * p.kvWidth
 	if cuda.IndexE4M3NaN(cache.Key[:offset]) >= 0 || cuda.IndexE4M3NaN(cache.Value[:offset]) >= 0 {
-		return nil, fmt.Errorf("qwen attention: nonfinite cached KV")
+		return nil, fmt.Errorf("full attention: nonfinite cached KV")
 	}
 
 	kData, vData := make([]byte, len(in.Key)), make([]byte, len(in.Value))
 	norm := make([]float32, d)
-	inv := InverseFrequencies(f.RoPE)
+	inv := InverseFrequencies(*f.RoPE)
 	order := Interleave{}
 	if !f.RoPE.Interleaved {
 		order = Interleave{HeadDim: d, RotaryDim: f.RoPE.RotaryDim}
@@ -172,7 +174,7 @@ func (p *QwenFullAttention) Finish(cache *QwenAttentionCache, in QwenAttentionIn
 			}
 			for i, x := range norm {
 				if !qwenFinite(x) {
-					return nil, fmt.Errorf("qwen attention: nonfinite normalized key")
+					return nil, fmt.Errorf("full attention: nonfinite normalized key")
 				}
 				kData[base+i] = cuda.E4M3bits(x / cache.KeyScale)
 				vData[base+i] = cuda.E4M3bits(in.Value[base+i] / cache.ValueScale)
@@ -213,7 +215,7 @@ func (p *QwenFullAttention) Finish(cache *QwenAttentionCache, in QwenAttentionIn
 				}
 				row[j] = dot * f.Attention.Scale
 				if math.IsInf(row[j], 0) {
-					return nil, fmt.Errorf("qwen attention: nonfinite attention score")
+					return nil, fmt.Errorf("full attention: nonfinite attention score")
 				}
 				maxScore = max(maxScore, row[j])
 			}
@@ -241,7 +243,7 @@ func (p *QwenFullAttention) Finish(cache *QwenAttentionCache, in QwenAttentionIn
 			}
 			x := float32(dot)
 			if !qwenFinite(x) {
-				return nil, fmt.Errorf("qwen attention: nonfinite output projection")
+				return nil, fmt.Errorf("full attention: nonfinite output projection")
 			}
 			result[t*p.hidden+row] = x
 		}

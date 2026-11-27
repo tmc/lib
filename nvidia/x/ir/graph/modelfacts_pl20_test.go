@@ -10,7 +10,8 @@ import (
 	"testing"
 )
 
-// pl20Model constructs the confirmed PL20 architecture record:
+// pl20Model models the PL20 handoff geometry. Tensor names, MXFP8
+// layout and KV dtype are fixture inputs without checkpoint provenance:
 //   - 20 physical layers, 40 visits, 40 unique KV slots: [0,5)x1 + [5,15)x3 + [15,20)x1
 //   - Full-attention visits at ordinals [7, 17, 27, 35, 39] (physical layers 7, 15, 19):
 //     NoPE (RoPE == nil) + FP32 pre-attention Q-scale bias + scale * log1p(max(pos, 0))
@@ -22,7 +23,7 @@ func pl20Model() *Model {
 	fullPhysical := map[int]bool{7: true, 15: true, 19: true}
 	layers := make([]Layer, 20)
 	for i := range layers {
-		p := fmt.Sprintf("model.layers.%d.", i)
+		p := fmt.Sprintf("fixture.layers.%d.", i)
 		l := Layer{
 			Heads:    16,
 			KVHeads:  2,
@@ -33,20 +34,20 @@ func pl20Model() *Model {
 				Q: Norm{Weight: p + "self_attn.q_norm.weight", Eps: 1e-5, DType: "f32"},
 				K: Norm{Weight: p + "self_attn.k_norm.weight", Eps: 1e-5, DType: "f32"},
 			},
-			Q:         Projection{Weight: p + "self_attn.q_proj.weight"},
-			K:         Projection{Weight: p + "self_attn.k_proj.weight"},
-			V:         Projection{Weight: p + "self_attn.v_proj.weight"},
-			O:         Projection{Weight: p + "self_attn.o_proj.weight"},
-			Attention: Attention{Scale: 1 / math.Sqrt(128)},
-			Residual:  1,
+			Q:            Projection{Weight: p + "self_attn.q_proj.weight"},
+			K:            Projection{Weight: p + "self_attn.k_proj.weight"},
+			V:            Projection{Weight: p + "self_attn.v_proj.weight"},
+			O:            Projection{Weight: p + "self_attn.o_proj.weight"},
+			Attention:    Attention{Scale: 1 / math.Sqrt(128), OutputGate: true},
+			PostAttnNorm: &Norm{Weight: p + "post_attn_norm", Eps: 1e-5, DType: "f32"},
+			PostMLPNorm:  &Norm{Weight: p + "post_mlp_norm", Eps: 1e-5, DType: "f32"},
+			Residual:     1,
 		}
 		if fullPhysical[i] {
 			l.RoPE = nil // NoPE
 			l.Attention.ScaleExpr = &QScaleExpr{
 				Kind:       QScaleLog1pPos,
 				DType:      "f32",
-				Bias:       1.0,
-				Scale:      0.1,
 				BiasParam:  p + "self_attn.q_scale_bias",
 				ScaleParam: p + "self_attn.q_scale_slope",
 			}
@@ -57,7 +58,7 @@ func pl20Model() *Model {
 		if i == 0 {
 			l.MLP = MLP{
 				Activation:   ActivationSiLU,
-				Intermediate: 3072,
+				Intermediate: 3840,
 				Gate:         Projection{Weight: p + "mlp.gate_proj.weight"},
 				Up:           Projection{Weight: p + "mlp.up_proj.weight"},
 				Down:         Projection{Weight: p + "mlp.down_proj.weight"},
@@ -65,14 +66,14 @@ func pl20Model() *Model {
 		} else {
 			l.MLP = MLP{
 				Activation:   ActivationSiLU,
-				Intermediate: 1024,
+				Intermediate: 960,
 				Gate:         Projection{Weight: p + "mlp.shared_expert.gate_proj.weight"},
 				Up:           Projection{Weight: p + "mlp.shared_expert.up_proj.weight"},
 				Down:         Projection{Weight: p + "mlp.shared_expert.down_proj.weight"},
 				Experts: &Experts{
 					Count:           576,
 					TopK:            4,
-					Intermediate:    512,
+					Intermediate:    960,
 					Router:          p + "mlp.gate.weight",
 					Score:           ScoreSigmoid,
 					SelectionBias:   p + "mlp.gate.e_score_correction_bias",
@@ -103,7 +104,7 @@ func pl20Model() *Model {
 
 	return &Model{
 		Hidden:  960,
-		Vocab:   131072,
+		Vocab:   200192,
 		Weights: "mxfp8",
 		WeightFormat: &FormatSpec{
 			Format:      "mxfp8",

@@ -17,8 +17,9 @@ type Model struct {
 	// Vocab is the vocabulary size, or 0 when the record covers layers only.
 	Vocab int `json:"vocab,omitempty"`
 	// Weights and KVCache name the storage formats of the checkpoint's
-	// projection weights and of the KV cache: "bf16", "e4m3", "nvfp4" or
-	// "mxfp8" (KV cache supports "bf16" and "e4m3").
+	// projection weights (unless overridden by Experts.WeightFormat) and the
+	// KV cache. Weights may be "bf16", "e4m3", "nvfp4" or "mxfp8". The cache
+	// supports "bf16" and "e4m3".
 	Weights string `json:"weights"`
 	// WeightFormat holds optional storage/layout metadata for quantized
 	// weight formats. Required when Weights is "mxfp8".
@@ -487,7 +488,7 @@ func (l *Layer) validate() error {
 		}
 		if l.Heads != 0 || l.KVHeads != 0 || l.HeadDim != 0 || l.QKNorm != nil ||
 			l.Q != (Projection{}) || l.K != (Projection{}) || l.V != (Projection{}) || l.O != (Projection{}) ||
-			l.RoPE != (RoPE{}) || l.Attention != (Attention{}) {
+			(l.RoPE != nil && *l.RoPE != (RoPE{})) || l.Attention != (Attention{}) {
 			return errors.New("gated delta net layer has full attention facts")
 		}
 	default:
@@ -534,6 +535,8 @@ func (l *Layer) validate() error {
 		switch {
 		case e.Count <= 0 || e.TopK <= 0 || e.TopK > e.Count || e.Intermediate <= 0 || e.Router == "":
 			return fmt.Errorf("experts %d top %d intermediate %d router %q are inconsistent", e.Count, e.TopK, e.Intermediate, e.Router)
+		case e.WeightFormat == "mxfp8":
+			return errors.New("mxfp8 expert overrides require a storage/layout binding; use model weight_format")
 		case e.WeightFormat != "" && !slices.Contains(Formats, e.WeightFormat):
 			return fmt.Errorf("unsupported expert weight format %q", e.WeightFormat)
 		case e.Score != ScoreSoftmax && e.Score != ScoreSigmoid:
@@ -605,6 +608,18 @@ func (l *Layer) validateAttention() error {
 	}
 	if l.Attention.PackedQGate && !l.Attention.OutputGate {
 		return errors.New("packed query gate requires an attention output gate")
+	}
+	if se := l.Attention.ScaleExpr; se != nil {
+		switch {
+		case se.Kind != QScaleLog1pPos:
+			return fmt.Errorf("attention scale_expr kind %q is not %q", se.Kind, QScaleLog1pPos)
+		case !slices.Contains(ComputeDTypes, se.DType):
+			return fmt.Errorf("attention scale_expr dtype %q is not one of %q", se.DType, ComputeDTypes)
+		case math.IsNaN(se.Bias) || math.IsInf(se.Bias, 0) || math.IsNaN(se.Scale) || math.IsInf(se.Scale, 0):
+			return errors.New("attention scale_expr bias and scale must be finite")
+		case se.Scale == 0 && se.ScaleParam == "":
+			return errors.New("attention scale_expr requires non-zero scale or scale_param")
+		}
 	}
 	if c := l.Attention.Softcap; !(c >= 0) || math.IsInf(c, 0) {
 		return fmt.Errorf("attention softcap %v must be finite and not negative", c)

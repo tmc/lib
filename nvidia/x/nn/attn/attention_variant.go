@@ -43,6 +43,9 @@ type AttentionVariant struct {
 // describes. A layer's facts come from a model's resolved configuration;
 // modelfacts has no softcap or sinks yet, so the result has neither.
 func AttentionVariantFor(l modelfacts.Layer) (AttentionVariant, error) {
+	if l.Attention.ScaleExpr != nil {
+		return AttentionVariant{}, fmt.Errorf("attention variant: position-dependent query scale is not lowered")
+	}
 	v := AttentionVariant{
 		Window: l.Attention.SlidingWindow,
 	}

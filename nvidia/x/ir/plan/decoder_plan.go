@@ -26,10 +26,10 @@ type DecoderLayerPlan struct {
 // of the legacy architecture serialization. The strings use graph.Model's
 // storage format names.
 type DecoderLayerABI struct {
-	Weights string          `json:"weights"`
-	KVCache string          `json:"kv_cache"`
-	RoPE    modelfacts.RoPE `json:"rope"`
-	State   DecoderStateABI `json:"state"`
+	Weights string           `json:"weights"`
+	KVCache string           `json:"kv_cache"`
+	RoPE    *modelfacts.RoPE `json:"rope"`
+	State   DecoderStateABI  `json:"state"`
 }
 
 // DecoderVisit identifies a physical layer's execution in the schedule.
@@ -50,6 +50,9 @@ func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan,
 	}
 	if err := m.Validate(); err != nil {
 		return nil, fmt.Errorf("decoder plan: %w", err)
+	}
+	if len(m.Visits) != 0 {
+		return nil, fmt.Errorf("decoder plan: explicit model visits and KV slots are not lowered")
 	}
 	if visitLayers == nil {
 		visitLayers = make([]int, len(m.Layers))
@@ -74,10 +77,14 @@ func DecoderPlanFromFacts(m *modelfacts.Model, visitLayers []int) (*DecoderPlan,
 	}
 	for i, l := range m.Layers {
 		p.Layers[i].Layer = i
-		rope := l.RoPE
-		if rope.Scaling != nil {
-			scaling := *rope.Scaling
-			rope.Scaling = &scaling
+		var rope *modelfacts.RoPE
+		if l.RoPE != nil {
+			r := *l.RoPE
+			if r.Scaling != nil {
+				scaling := *r.Scaling
+				r.Scaling = &scaling
+			}
+			rope = &r
 		}
 		state, err := stateABI(m, l)
 		if err != nil {

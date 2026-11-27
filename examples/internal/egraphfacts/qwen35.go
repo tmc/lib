@@ -152,6 +152,8 @@ func qwen35FromConfig(data []byte) (*modelfacts.Model, error) {
 		}
 		switch kind {
 		case Qwen35GDN:
+			// Retain the original zero RoPE record in pinned facts.
+			l.RoPE = &modelfacts.RoPE{}
 			l.Kind = modelfacts.LayerGatedDeltaNet
 			l.GatedDeltaNet = &modelfacts.GatedDeltaNet{
 				KeyHeads:         c.KeyHeads,
@@ -182,7 +184,7 @@ func qwen35FromConfig(data []byte) (*modelfacts.Model, error) {
 				Q: norm("self_attn.q_norm", 1),
 				K: norm("self_attn.k_norm", 1),
 			}
-			l.RoPE = modelfacts.RoPE{
+			l.RoPE = &modelfacts.RoPE{
 				Theta:     c.RoPE.Theta,
 				RotaryDim: int(float64(c.HeadDim) * c.PartialRotaryFactor),
 			}

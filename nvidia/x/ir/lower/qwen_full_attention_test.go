@@ -25,7 +25,7 @@ func TestQwenFullAttentionCacheAndGate(t *testing.T) {
 	m.Hidden, m.KVCache, m.Layers = hidden, "e4m3", m.Layers[:1]
 	layer := &m.Layers[0]
 	layer.Heads, layer.KVHeads, layer.HeadDim = h, kv, d
-	layer.RoPE = modelfacts.RoPE{Theta: 100, RotaryDim: 4}
+	layer.RoPE = &modelfacts.RoPE{Theta: 100, RotaryDim: 4}
 	layer.Attention.PackedQGate, layer.Attention.OutputGate = true, true
 	layer.Attention.Scale = 1
 	layer.QKNorm.K.Offset = 1
@@ -144,4 +144,55 @@ func TestQwenFullAttentionCacheAndGate(t *testing.T) {
 	if _, err := two.Finish(decode, in); err == nil || decode.Length != 2 || !bytes.Equal(cache.Key, decode.Key) {
 		t.Fatal("invalid position modified the cache")
 	}
+}
+
+func TestQwenFullAttentionRejectsUnloweredPL20Facts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*modelfacts.Layer)
+	}{
+		{"NoPE", func(l *modelfacts.Layer) { l.RoPE = nil }},
+		{"ML4", func(l *modelfacts.Layer) {
+			l.Attention.ScaleExpr = &modelfacts.QScaleExpr{
+				Kind: modelfacts.QScaleLog1pPos, DType: "f32", ScaleParam: "position_scale",
+			}
+		}},
+		{"FP32 key gain", func(l *modelfacts.Layer) { l.QKNorm.K.DType = "f32" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := qwenCUDAFixture(t)
+			m := &modelfacts.Model{Hidden: p.hidden, Weights: "bf16", KVCache: "e4m3", Layers: []modelfacts.Layer{p.layer}}
+			tc.edit(&m.Layers[0])
+			if err := m.Validate(); err != nil {
+				t.Fatalf("valid facts rejected by schema: %v", err)
+			}
+			if _, err := LowerQwenFullAttention(m, 0, 1); err == nil {
+				t.Fatal("attention lowerer accepted unsupported facts")
+			}
+		})
+	}
+}
+
+func qwenCUDAFixture(t *testing.T) *QwenFullAttention {
+	t.Helper()
+	f, err := os.Open("testdata/facts/Qwen3-0.6B.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	m, err := modelfacts.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Hidden, m.KVCache, m.Layers = 64, "e4m3", m.Layers[:1]
+	l := &m.Layers[0]
+	l.Heads, l.KVHeads, l.HeadDim = 4, 2, 64
+	l.RoPE = &modelfacts.RoPE{Theta: 100, RotaryDim: 4}
+	l.Attention.PackedQGate, l.Attention.OutputGate, l.Attention.Scale = true, true, 0.125
+	l.QKNorm.K.Offset = 1
+	p, err := LowerQwenFullAttention(m, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

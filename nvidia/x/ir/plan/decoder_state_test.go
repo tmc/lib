@@ -17,7 +17,7 @@ func TestAllocateDecoderState(t *testing.T) {
 	l.Kind = graph.LayerGatedDeltaNet
 	l.Heads, l.KVHeads, l.HeadDim = 0, 0, 0
 	l.Q, l.K, l.V, l.O = graph.Projection{}, graph.Projection{}, graph.Projection{}, graph.Projection{}
-	l.RoPE, l.Attention = graph.RoPE{}, graph.Attention{}
+	l.RoPE, l.Attention = nil, graph.Attention{}
 	w := graph.Projection{Weight: "weight"}
 	l.GatedDeltaNet = &graph.GatedDeltaNet{
 		KeyHeads: 1, ValueHeads: 2, KeyHeadDim: 2, ValueHeadDim: 3, ConvKernel: 2,

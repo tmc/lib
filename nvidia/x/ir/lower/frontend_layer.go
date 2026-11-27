@@ -198,10 +198,10 @@ var layerCaps = &modelfacts.Caps{
 		"layers.attention.sliding_window": modelfacts.Lower(),
 		// No stage computes the gate, and the hole's output is the
 		// attention core alone.
-		"layers.attention.packed_q_gate":  modelfacts.Only(false),
-		"layers.attention.output_gate": modelfacts.Only(false),
-		"layers.attention.softcap":     modelfacts.Lower(),
-		"layers.attention.sinks":       modelfacts.Lower(),
+		"layers.attention.packed_q_gate": modelfacts.Only(false),
+		"layers.attention.output_gate":   modelfacts.Only(false),
+		"layers.attention.softcap":       modelfacts.Lower(),
+		"layers.attention.sinks":         modelfacts.Lower(),
 
 		"layers.residual":                      modelfacts.Lower(),
 		"layers.mlp.activation":                modelfacts.Lower(),

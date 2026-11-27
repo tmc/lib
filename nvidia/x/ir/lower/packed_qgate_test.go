@@ -28,7 +28,7 @@ func TestPackedQGateComposition(t *testing.T) {
 			model.Hidden, model.Layers = hidden, model.Layers[:1]
 			layer := &model.Layers[0]
 			layer.Heads, layer.KVHeads, layer.HeadDim = heads, 1, width
-			layer.RoPE = modelfacts.RoPE{Theta: 1e7, RotaryDim: rotary}
+			layer.RoPE = &modelfacts.RoPE{Theta: 1e7, RotaryDim: rotary}
 			layer.Attention.PackedQGate, layer.Attention.OutputGate = true, true
 			layer.QKNorm.Q.Offset = 1
 			p, err := LowerPackedQGate(model, 0, tokens)
