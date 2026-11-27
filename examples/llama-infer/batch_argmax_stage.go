@@ -59,17 +59,25 @@ func drainBatchArgmaxStage(p *pendingBatchArgmaxStage) error {
 // finishBatchArgmaxStage retains pending work even when the launch reports
 // failure. Serving must drain it before reusing or freeing its buffers.
 func finishBatchArgmaxStage(held *pendingBatchArgmaxStage, pending pendingBatchArgmaxStage, launchErr error, observe func(hotswap.StageLaunchIdentity)) error {
-	if pending == nil {
-		if launchErr != nil {
-			return launchErr
-		}
-		return errors.New("cuda batch argmax stage: binding returned no invocation owner")
+	id, invoked, err := waitBatchArgmaxStage(held, pending, launchErr)
+	if pending != nil {
+		err = errors.Join(err, checkBatchArgmaxStageIdentity(id, invoked))
 	}
-	*held = pending
-	id, invoked := pending.Identity()
-	err := errors.Join(launchErr, checkBatchArgmaxStageIdentity(id, invoked), drainBatchArgmaxStage(held))
 	if err == nil && observe != nil {
 		observe(id)
 	}
 	return err
+}
+
+// waitBatchArgmaxStage transfers ownership and returns the invocation snapshot.
+func waitBatchArgmaxStage(held *pendingBatchArgmaxStage, pending pendingBatchArgmaxStage, launchErr error) (hotswap.StageLaunchIdentity, bool, error) {
+	if pending == nil {
+		if launchErr == nil {
+			launchErr = errors.New("cuda batch argmax stage: binding returned no invocation owner")
+		}
+		return hotswap.StageLaunchIdentity{}, false, launchErr
+	}
+	*held = pending
+	id, invoked := pending.Identity()
+	return id, invoked, errors.Join(launchErr, drainBatchArgmaxStage(held))
 }
