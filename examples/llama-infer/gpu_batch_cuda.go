@@ -175,13 +175,13 @@ func (sp *GPUBatchScratchpad) Free() {
 // launches remain per row.
 func GPUForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratchpad,
 	caches []*SequenceKVCache, tokens []int32, positions []int) (result []int32, stats cudaBatchLaunches, err error) {
-	return gpuForwardBatchKV(ctx, eng, sp, caches, tokens, positions, false)
+	return gpuForwardBatchKV(ctx, eng, sp, caches, tokens, positions, false, nil)
 }
 
 // prefill selects matrix projections and returns only the last row. Rows must
 // refer to consecutive positions in the same cache, in increasing order.
 func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratchpad,
-	caches []*SequenceKVCache, tokens []int32, positions []int, prefill bool) (result []int32, stats cudaBatchLaunches, err error) {
+	caches []*SequenceKVCache, tokens []int32, positions []int, prefill bool, stage *BatchArgmaxStageBinding) (result []int32, stats cudaBatchLaunches, err error) {
 	stats.Rows = len(tokens)
 	submitted := false
 	defer func() {
@@ -202,6 +202,9 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 		return nil, stats, err
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, stats, err
+	}
+	if err := eng.drainBatchArgmaxStage(); err != nil {
 		return nil, stats, err
 	}
 	cfg := &eng.mCfg
@@ -399,7 +402,13 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 	if err := sp.lmHead.run(eng.stream, finalInput, eng.weights.LMHead, sp.Logits, outputRows); err != nil {
 		return nil, stats, err
 	}
-	if err := launcher(eng.modules.BatchArgmax).Grid(uint32(outputRows), 1, 1).Block(256, 1, 1).
+	var stageDispatches uint64
+	if stage != nil && !prefill && outputRows == 1 && eng.scratch.graph == nil {
+		if err := eng.runBatchArgmaxStage(ctx, stage, sp.Logits.Slice(0, cfg.VocabSize), sp.TokenOut.Slice(0, 1)); err != nil {
+			return nil, stats, err
+		}
+		stageDispatches = 1
+	} else if err := launcher(eng.modules.BatchArgmax).Grid(uint32(outputRows), 1, 1).Block(256, 1, 1).
 		Launch(sp.Logits, sp.TokenOut, int32(cfg.VocabSize), int32(outputRows)); err != nil {
 		return nil, stats, err
 	}
@@ -429,6 +438,6 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 	result = append([]int32(nil), sp.hostTokenOut[:outputRows]...)
 	stats.WeightLaunches = weightLaunches
 	stats.IndependentWeightLaunches = weightLaunches * batch
-	stats.Dispatches = launches.Value() + uint64(stats.MatrixLaunches)
+	stats.Dispatches = launches.Value() + stageDispatches + uint64(stats.MatrixLaunches)
 	return result, stats, nil
 }

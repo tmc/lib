@@ -160,6 +160,9 @@ type ModelEngine struct {
 	benchmarkSerial bool
 	tracer          *cudaTracer
 	closed          bool
+
+	// Protected by generateMu. Keep the stage borrow on wait failure.
+	batchArgmaxPending pendingBatchArgmaxStage
 }
 
 var errCUDAEngineClosed = errors.New("cuda engine is closed")
@@ -463,6 +466,9 @@ func (eng *ModelEngine) close() error {
 	defer eng.generateMu.Unlock()
 	if eng.closed {
 		return nil
+	}
+	if err := eng.drainBatchArgmaxStage(); err != nil {
+		return err
 	}
 	eng.closed = true
 	var errs []error

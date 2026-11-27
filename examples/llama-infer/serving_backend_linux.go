@@ -27,6 +27,7 @@ type cudaServingBackend struct {
 	engine          *ModelEngine
 	cfg             Config
 	batch           *GPUBatchScratchpad
+	argmaxStage     *BatchArgmaxStageBinding
 	mu              sync.Mutex
 	last            cudaBatchLaunches
 	live            map[*SequenceKVCache]uint64
@@ -336,11 +337,19 @@ func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (s
 			return nil, fmt.Errorf("cuda serving backend: %w", err)
 		}
 	}
+	argmaxStage := cfg.BatchArgmaxStage
+	if argmaxStage != nil {
+		if err := argmaxStage.validate(engine.mCfg.VocabSize); err != nil {
+			return nil, err
+		}
+		copy := *argmaxStage
+		argmaxStage = &copy
+	}
 	batch, err := newGPUBatchScratchpad(engine.dev, engine.memory, &engine.mCfg, capacity)
 	if err != nil {
 		return nil, fmt.Errorf("cuda serving backend: allocate batch scratch: %w", err)
 	}
-	return &cudaServingBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), batch: batch, live: make(map[*SequenceKVCache]uint64), prefixes: prefixes}, nil
+	return &cudaServingBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), batch: batch, argmaxStage: argmaxStage, live: make(map[*SequenceKVCache]uint64), prefixes: prefixes}, nil
 }
 
 // joinSequence allocates the cache a prompt is prefilled into and reports the
@@ -602,12 +611,19 @@ func (b *cudaServingBackend) DecodeBatch(ctx context.Context, states []*continuo
 }
 
 func (b *cudaServingBackend) decodeCUDA(ctx context.Context, states []*continuousbatch.State, valid []int, sequences []cudaSequenceState, caches []*SequenceKVCache, tokens []int32, positions []int) ([]int32, cudaBatchLaunches, error) {
+	if err := b.engine.drainBatchArgmaxStage(); err != nil {
+		return nil, cudaBatchLaunches{}, err
+	}
 	widths := cudaBatchWidths(len(valid), b.engine.benchmarkSerial)
 	if len(widths) == 1 {
 		if err := b.engine.bindKVBatch(b.batch, caches, positions); err != nil {
 			return nil, cudaBatchLaunches{}, err
 		}
-		next, stats, err := GPUForwardBatchKV(ctx, b.engine, b.batch, caches, tokens, positions)
+		var stage *BatchArgmaxStageBinding
+		if !b.engine.benchmarkSerial {
+			stage = b.argmaxStage
+		}
+		next, stats, err := gpuForwardBatchKV(ctx, b.engine, b.batch, caches, tokens, positions, false, stage)
 		if err != nil {
 			return nil, stats, err
 		}
@@ -702,22 +718,30 @@ func (b *cudaServingBackend) Release(state *continuousbatch.State) {
 	state.KV = nil
 }
 
-func (b *cudaServingBackend) Close() {
+func (b *cudaServingBackend) Close() { _ = b.close() }
+
+func (b *cudaServingBackend) close() error {
 	if b == nil || b.engine == nil {
-		return
+		return nil
 	}
 	b.engine.generateMu.Lock()
 	defer b.engine.generateMu.Unlock()
 	b.mu.Lock()
-	if b.closed {
+	if b.closed && b.batch == nil {
 		b.mu.Unlock()
-		return
+		return nil
 	}
 	b.closed = true
+	b.mu.Unlock()
+	if err := b.engine.drainBatchArgmaxStage(); err != nil {
+		return err
+	}
+	b.mu.Lock()
 	batch := b.batch
 	b.batch = nil
 	b.mu.Unlock()
 	batch.Free()
+	return nil
 }
 
 func validateCUDASampler(sampler any) error {

@@ -533,7 +533,7 @@ func (s *TelemetryServer) Close() error {
 			err = fmt.Errorf("close continuous scheduler: %w", cerr)
 		}
 	}
-	if backend, ok := s.continuousEngine.(*modelFamilyBackend); ok {
+	if backend, ok := s.continuousEngine.(interface{ close() error }); ok {
 		err = errors.Join(err, backend.close())
 	} else if s.continuousEngine != nil {
 		s.continuousEngine.Close()

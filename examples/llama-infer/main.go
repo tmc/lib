@@ -69,6 +69,10 @@ type Config struct {
 	ServeMode bool
 	// ServeSlots overrides the continuous serving slot count when nonzero.
 	ServeSlots int
+	// BatchArgmaxStage is an app-owned opt-in for width-one eager CUDA serving
+	// decode. The binding must select only qualified BatchArgmax stages for
+	// this model and device. The app retains the service until serving closes.
+	BatchArgmaxStage *BatchArgmaxStageBinding
 	// deviceMemory is the memory serving slots can use on each device,
 	// or nil if unknown. The default slot count, and with it the default
 	// serve.max_active, shrinks to fit it.

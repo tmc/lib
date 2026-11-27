@@ -110,7 +110,7 @@ func gpuBatchedPrefillPassKVMeasured(eng *ModelEngine, skv *SequenceKVCache, tok
 		if err := eng.bindKVBatch(sp, caches[:n], positions[:n]); err != nil {
 			return 0, dispatches, fmt.Errorf("cuda prefill rows %d:%d: %w", base, base+n, err)
 		}
-		result, stats, err := gpuForwardBatchKV(context.Background(), eng, sp, caches[:n], tokens[base:base+n], positions[:n], true)
+		result, stats, err := gpuForwardBatchKV(context.Background(), eng, sp, caches[:n], tokens[base:base+n], positions[:n], true, nil)
 		dispatches += stats.Dispatches
 		if err != nil {
 			return 0, dispatches, fmt.Errorf("cuda prefill rows %d:%d: %w", base, base+n, err)
