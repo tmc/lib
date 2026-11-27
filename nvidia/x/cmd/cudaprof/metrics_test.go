@@ -752,7 +752,7 @@ func stubImage(values ...float64) []byte {
 // counterImageFile heads image with what produced it.
 func counterImageFile(chip string, cupti uint32, image []byte) []byte {
 	file := make([]byte, 56, 56+len(image))
-	copy(file, counterImageMagic)
+	copy(file, "CUDAPCDI")
 	binary.LittleEndian.PutUint32(file[8:], 1)
 	binary.LittleEndian.PutUint32(file[12:], cupti)
 	copy(file[16:48], chip)
@@ -792,7 +792,7 @@ func TestParseCounterImage(t *testing.T) {
 		{name: "no version", data: edit(func(b []byte) []byte { clear(b[12:16]); return b }), err: "names no chip or no CUPTI version"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			chip, version, image, err := parseCounterImage(tt.data)
+			chip, version, image, err := cudaprof.ParseNativeCounterImage(tt.data)
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) || image != nil {
 					t.Fatalf("image %x, err %v; want no image and an error containing %q", image, err, tt.err)

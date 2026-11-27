@@ -178,6 +178,9 @@ func (r *serveTPGPUVisRuntime) finish(tp *serveTPStep, stepErr error) {
 }
 
 func (r *serveTPGPUVisRuntime) close() error {
+	if err := r.profile.closeCounterPlan(); err != nil {
+		return err
+	}
 	err := r.sampler.retry()
 	if r.sampler.close != nil {
 		return err
@@ -220,6 +223,9 @@ func (r *serveTPGPUVisRuntime) profileLaunch(ctx context.Context, stream *cuda.S
 			return launch()
 		}
 		r.profileAttempted = true
+		if r.publisher.CounterOnly {
+			return r.markCounterLaunch(stream, launch)
+		}
 		return r.captureProfile(ctx, stream, launch)
 	}
 	return r.markProfileLaunch(launch)

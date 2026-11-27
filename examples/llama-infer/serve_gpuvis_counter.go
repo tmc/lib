@@ -1,0 +1,209 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+)
+
+type serveTPGPUVisCounterRequest struct {
+	config              serveTPGPUVisPublisherConfig
+	dir, chip           string
+	contextID, streamID uint32
+	start, end          uint64
+}
+
+func (s *serveTPGPUVisSource) publishCounter(req serveTPGPUVisCounterRequest) error {
+	if s.counterPlan != nil {
+		return errors.New("counter evaluator still owns native state")
+	}
+	journal, err := s.readJournal()
+	if errors.Is(err, errTPJournalNotFinalized) || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	id := journal.Records[0].Identity
+	if id.Session != s.session || id.Process != s.pid || id.Generation == 0 {
+		return errors.New("counter journal belongs to another process or session")
+	}
+	base := filepath.Join(req.dir, fmt.Sprintf("metrics-%d-%d", id.Process, id.Generation))
+	data, err := readTPProfileFile(base + ".json")
+	if err != nil {
+		return err
+	}
+	report, err := cudaprof.ParseNativeCounterReport(data)
+	if err != nil {
+		return err
+	}
+	in, set, launch, module, err := s.joinCounterReport(journal.Records, report, req)
+	if err != nil {
+		return err
+	}
+	cubin, err := s.readModule(module)
+	if err != nil {
+		return err
+	}
+	code := tpGPUVisCode(in, launch.Identity, cubin)
+	if _, err := cudaprof.VerifyModule(code, launch.Identity.Module, launch.Identity.CubinSHA256, []string{req.config.Entry}); err != nil {
+		return err
+	}
+	metrics, err := s.evaluateCounters(req.dir, base, report, set)
+	if err != nil {
+		return err
+	}
+	v, err := limiter.Diagnose(limiter.Input{Kernel: launch.Identity.Entry, Metrics: metrics})
+	if err != nil {
+		return err
+	}
+	profile := serveTPGPUVisProfile{Launch: launch.Identity, Code: code, Limiter: v}
+	if _, err := s.rank.bindProfiles([]serveTPGPUVisObservedLaunch{launch}, []serveTPGPUVisProfile{profile}); err != nil {
+		return err
+	}
+	s.launch, s.profile = &launch, &profile
+	return nil
+}
+
+func (s *serveTPGPUVisSource) joinCounterReport(records []cudaprof.InjectRecord, report cudaprof.NativeCounterReport, req serveTPGPUVisCounterRequest) (in serveTPGPUVisAcquisition, set cudaprof.NativeCounterSet, launch serveTPGPUVisObservedLaunch, module serveTPGPUVisJournalModule, err error) {
+	if len(records) == 0 || req.contextID == 0 || req.start == 0 || req.end <= req.start {
+		err = errors.New("counter set has no bounded serving request")
+		return
+	}
+	id := records[0].Identity
+	if id.Session != s.session || id.Process != s.pid || id.Generation == 0 ||
+		id.Process != report.PID || id.Generation != report.Generation || report.Chip != req.chip {
+		err = errors.New("counter set is from another serving generation or chip")
+		return
+	}
+	marked := make(map[uint32]int)
+	for _, r := range records {
+		if r.Kind != cudaprof.KindExternal {
+			continue
+		}
+		var x struct {
+			Kind        uint32 `json:"external_kind"`
+			ID          uint64 `json:"external_id"`
+			Correlation uint32 `json:"correlation"`
+		}
+		if err = json.Unmarshal(r.Payload, &x); err != nil {
+			return
+		}
+		if x.Kind == uint32(tpProfileExternalKind) && x.ID == s.external {
+			marked[x.Correlation]++
+		}
+	}
+	found := false
+	for _, candidate := range report.Sets {
+		if candidate.Symbol != req.config.Entry || candidate.ContextID != req.contextID || candidate.CorrelationID == 0 ||
+			marked[candidate.CorrelationID] == 0 {
+			continue
+		}
+		if found || marked[candidate.CorrelationID] != 1 {
+			err = errors.New("counter report has ambiguous request markers")
+			return
+		}
+		set, found = candidate, true
+	}
+	if !found {
+		err = errors.New("no complete counter set matches the marked ServeEmbed launch")
+		return
+	}
+	rank := s.rank
+	in = serveTPGPUVisAcquisition{
+		Identity: id, CaptureID: rank.CaptureID, Rank: rank.Rank, Ordinal: rank.Ordinal, Device: rank.Device,
+		StartNS: rank.StartNS, EndNS: rank.EndNS, Correlation: set.CorrelationID,
+		Source: req.config.Source, PTX: req.config.PTX, SASS: req.config.SASS,
+	}
+	launch, module, err = s.joinJournal(records, in, &req)
+	if err == nil && module.SHA256 != req.config.CubinSHA256 {
+		err = errors.New("counter launch loaded a different CUBIN")
+	}
+	return
+}
+
+// evaluateTPGPUMetrics regenerates the injector's exact single-pass
+// configuration before loading its trusted native image into CUPTI.
+func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet) (metrics map[string]float64, err error) {
+	chip := report.Chip
+	if chip == "" || len(chip) > 31 || strings.Trim(chip, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
+		return nil, errors.New("invalid counter chip name")
+	}
+	version, err := cupti.GetVersion()
+	if err != nil || version != report.CUPTI {
+		return nil, errors.Join(errors.New("counter evaluator requires the collecting CUPTI version"), err)
+	}
+	path := filepath.Join(dir, chip)
+	b, err := readTPProfileFile(filepath.Join(path, "names.txt"))
+	if err != nil {
+		return nil, err
+	}
+	names := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(names) == 0 || len(names) > 128 {
+		return nil, errors.New("invalid counter metric inventory")
+	}
+	config, err := readTPProfileFile(filepath.Join(path, "config.bin"))
+	if err != nil {
+		return nil, err
+	}
+	data, err := readTPProfileFile(fmt.Sprintf("%s-%d.cdi", base, set.Image))
+	if err != nil {
+		return nil, err
+	}
+	imageChip, imageVersion, image, err := cudaprof.ParseNativeCounterImage(data)
+	if err != nil || imageChip != chip || imageVersion != version {
+		return nil, errors.Join(errors.New("counter image does not match the native report"), err)
+	}
+	plan, err := cuptix.NewPlan(chip, nil, names, 16<<20)
+	defer func() {
+		if closeErr := plan.Close(); closeErr != nil {
+			s.counterPlan = plan
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	if err != nil {
+		return nil, err
+	}
+	actual, passes := plan.Configuration()
+	if passes != 1 || !bytes.Equal(actual, config) {
+		return nil, errors.New("counter configuration does not match the collecting one-pass plan")
+	}
+	values, err := plan.Evaluate(image, 0)
+	if err != nil {
+		return nil, err
+	}
+	metrics = make(map[string]float64, len(values))
+	for i, value := range values {
+		if value < 0 || names[i] == "" {
+			return nil, errors.New("counter values or names are invalid")
+		}
+		if _, duplicate := metrics[names[i]]; duplicate {
+			return nil, errors.New("duplicate counter name")
+		}
+		metrics[names[i]] = value
+	}
+	return metrics, nil
+}
+
+// closeCounterPlan retries cleanup of host profiler state before server exit.
+func (s *serveTPGPUVisSource) closeCounterPlan() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.counterPlan.Close(); err != nil {
+		return err
+	}
+	s.counterPlan = nil
+	return nil
+}

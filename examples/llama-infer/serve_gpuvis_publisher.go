@@ -22,6 +22,7 @@ type serveTPGPUVisPublisherConfig struct {
 	CubinSHA256             string
 	Source, PTX, SASS       []byte
 	CodeSHA256              [3]string
+	CounterOnly             bool `json:",omitempty"`
 	Period                  uint32
 	ReasonIDs               []uint32
 	Inventory               cuptix.ReasonInventory

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Hardware counters in a capture.
@@ -520,8 +519,6 @@ func (m *captureMetrics) closePlans() {
 // agentMetrics is the agent's metrics-PID-GENERATION.json.
 type agentMetrics struct {
 	Version      int    `json:"version"`
-	Passes       uint32 `json:"passes"`
-	CUPTI        uint32 `json:"cupti_version"`
 	PID          uint64 `json:"pid"`
 	Generation   uint64 `json:"generation"`
 	Reason       string `json:"reason"`
@@ -559,100 +556,6 @@ type agentMetrics struct {
 	} `json:"sets"`
 	Sampled   []uint64 `json:"sampled_correlation_ids"`
 	Truncated bool     `json:"sampled_ids_truncated"`
-}
-
-type agentSetEvidence struct {
-	Passes uint32 `json:"passes"`
-	Launch *struct {
-		ContextID     uint32 `json:"context_id"`
-		CorrelationID uint32 `json:"correlation_id"`
-	} `json:"launch"`
-}
-
-// metricEvidenceKeys checks that the identity fields of an object are
-// explicit, canonical, and unique. The legacy report decoder separately
-// retains counters for display when identity cannot be established.
-func metricEvidenceKeys(data []byte, required []string, optional ...string) map[string]json.RawMessage {
-	d := json.NewDecoder(bytes.NewReader(data))
-	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
-		return nil
-	}
-	fields := make(map[string]json.RawMessage)
-	for d.More() {
-		tok, err := d.Token()
-		key, ok := tok.(string)
-		if err != nil || !ok {
-			return nil
-		}
-		var value json.RawMessage
-		if err := d.Decode(&value); err != nil {
-			return nil
-		}
-		for _, keys := range [][]string{required, optional} {
-			for _, name := range keys {
-				if !strings.EqualFold(key, name) {
-					continue
-				}
-				if key != name || fields[name] != nil || bytes.Equal(value, []byte("null")) {
-					return nil
-				}
-				fields[name] = value
-			}
-		}
-	}
-	if _, err := d.Token(); err != nil {
-		return nil
-	}
-	for _, name := range required {
-		if fields[name] == nil {
-			return nil
-		}
-	}
-	return fields
-}
-
-// agentSetEvidenceFor verifies selectors before interpreting the optional
-// launch details. An ambiguous selector can misidentify a sibling set, so
-// the report cannot provide identity evidence when any selector is malformed.
-func agentSetEvidenceFor(data []byte, a agentMetrics) []agentSetEvidence {
-	run := metricEvidenceKeys(data, []string{
-		"version", "passes", "pid", "generation", "chip", "cupti_version", "reason",
-		"profiler_poisoned", "starts", "sampled_ids_truncated", "sampled_correlation_ids", "kernels", "sets",
-	})
-	if run == nil {
-		return nil
-	}
-	var kernels, sets []json.RawMessage
-	if err := json.Unmarshal(run["kernels"], &kernels); err != nil || len(kernels) != len(a.Kernels) {
-		return nil
-	}
-	if err := json.Unmarshal(run["sets"], &sets); err != nil || len(sets) != len(a.Sets) {
-		return nil
-	}
-	index := make(map[uint32]bool, len(kernels))
-	for i, raw := range kernels {
-		k := a.Kernels[i]
-		if metricEvidenceKeys(raw, []string{"index", "name"}) == nil || k.Name == "" || index[k.Index] {
-			return nil
-		}
-		index[k.Index] = true
-	}
-	evidence := make([]agentSetEvidence, len(sets))
-	for i, raw := range sets {
-		fields := metricEvidenceKeys(raw, []string{"image", "kernel", "ranges"}, "passes", "launch")
-		if fields == nil || !index[a.Sets[i].Kernel] {
-			return nil
-		}
-		if launch := fields["launch"]; launch != nil {
-			if fields["passes"] == nil || metricEvidenceKeys(launch, []string{"context_id", "correlation_id"}) == nil {
-				return nil
-			}
-			if err := json.Unmarshal(raw, &evidence[i]); err != nil {
-				return nil
-			}
-		}
-	}
-	return evidence
 }
 
 // A metricsSetAside is what a capture left out of its projection because
@@ -856,24 +759,12 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 				}
 			}
 		}
-		var evidence []agentSetEvidence
-		if a.Version == 1 && a.Passes == 1 && a.PID != 0 && a.Generation != 0 && a.Reason == "" && a.Poisoned == "" &&
-			a.Chip != "" && a.Chip == m.Chip && a.CUPTI == m.cupti && !a.Truncated && a.Starts == uint64(len(a.Sampled)) &&
-			filepath.Base(path) == fmt.Sprintf("metrics-%d-%d.json", a.PID, a.Generation) {
-			evidence = agentSetEvidenceFor(data, a)
-		}
-		samples := make(map[uint64]int)
-		images := make(map[uint32]int)
-		claims := make(map[uint32]int)
-		if evidence != nil {
-			for _, id := range a.Sampled {
-				samples[id]++
-			}
-			for i, e := range evidence {
-				images[a.Sets[i].Image]++
-				if e.Launch != nil {
-					claims[e.Launch.CorrelationID]++
-				}
+		launches := make(map[int]cudaprof.NativeCounterSet)
+		if receipt, err := cudaprof.ParseNativeCounterReport(data); err == nil &&
+			receipt.Chip == m.Chip && receipt.CUPTI == m.cupti &&
+			filepath.Base(path) == fmt.Sprintf("metrics-%d-%d.json", receipt.PID, receipt.Generation) {
+			for _, set := range receipt.Sets {
+				launches[set.Index] = set
 			}
 		}
 		for i, s := range a.Sets {
@@ -888,12 +779,8 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			if v, ok := advise.L2FabricRatio(m.Names, set.Values); ok && set.Error == "" {
 				set.FabricRatio = &v
 			}
-			if evidence != nil && set.Error == "" && s.Ranges == 1 && images[s.Image] == 1 {
-				e := evidence[i]
-				if launch := e.Launch; e.Passes == 1 && launch != nil && launch.ContextID != 0 && launch.CorrelationID != 0 &&
-					samples[uint64(launch.CorrelationID)] == 1 && claims[launch.CorrelationID] == 1 {
-					set.Launch = &metricLaunch{Generation: a.Generation, ContextID: launch.ContextID, CorrelationID: launch.CorrelationID}
-				}
+			if launch, ok := launches[i]; ok && set.Error == "" {
+				set.Launch = &metricLaunch{Generation: a.Generation, ContextID: launch.ContextID, CorrelationID: launch.CorrelationID}
 			}
 			km.Sets = append(km.Sets, set)
 			p.Sets++
@@ -985,7 +872,7 @@ func (m *captureMetrics) evaluate(path string, ranges uint64) ([]float64, string
 	if m.plan == nil {
 		return nil, "no agent named the chip the image was collected on"
 	}
-	chip, version, image, err := parseCounterImage(image)
+	chip, version, image, err := cudaprof.ParseNativeCounterImage(image)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -1008,38 +895,6 @@ func (m *captureMetrics) evaluate(path string, ranges uint64) ([]float64, string
 		}
 	}
 	return v, ""
-}
-
-// counterImageMagic starts a counter image file, before the header's
-// version (1), the CUPTI version, the chip name in 32 bytes and the image
-// length; integers are little-endian. The agent writes it
-// (metrics_image_header in cupti_metrics.h).
-const counterImageMagic = "CUDAPCDI"
-
-// parseCounterImage splits a counter image file into what produced the
-// image and the image. It checks the file only against itself.
-func parseCounterImage(data []byte) (chip string, cupti uint32, image []byte, err error) {
-	const header = 8 + 4 + 4 + 32 + 8
-	if len(data) < header || string(data[:8]) != counterImageMagic {
-		return "", 0, nil, errors.New("not a counter image file: it does not start with the header that says what produced it")
-	}
-	if v := binary.LittleEndian.Uint32(data[8:]); v != 1 {
-		return "", 0, nil, fmt.Errorf("counter image header version %d, want 1", v)
-	}
-	cupti = binary.LittleEndian.Uint32(data[12:])
-	name := data[16:48]
-	if i := bytes.IndexByte(name, 0); i >= 0 {
-		name = name[:i]
-	}
-	chip = string(name)
-	image = data[header:]
-	if n := binary.LittleEndian.Uint64(data[48:]); n == 0 || n != uint64(len(image)) {
-		return "", 0, nil, fmt.Errorf("counter image file holds %d image bytes, its header says %d", len(image), n)
-	}
-	if chip == "" || cupti == 0 {
-		return "", 0, nil, errors.New("counter image header names no chip or no CUPTI version")
-	}
-	return chip, cupti, image, nil
 }
 
 // abandon releases the plans of a request no agent will answer.

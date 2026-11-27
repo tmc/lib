@@ -46,12 +46,13 @@ type serveTPGPUVisAcquisition struct {
 var errTPJournalNotFinalized = errors.New("TP GPUVis journal has not finalized")
 
 type serveTPGPUVisSource struct {
-	dir      string
-	rank     serveTPGPUVisRank
-	session  [16]byte
-	pid      uint64
-	external uint64
-	identify func([]byte, int) (cuptix.CubinIdentity, error)
+	dir              string
+	rank             serveTPGPUVisRank
+	session          [16]byte
+	pid              uint64
+	external         uint64
+	identify         func([]byte, int) (cuptix.CubinIdentity, error)
+	evaluateCounters func(string, string, cudaprof.NativeCounterReport, cudaprof.NativeCounterSet) (map[string]float64, error)
 
 	mu           sync.Mutex
 	launch       *serveTPGPUVisObservedLaunch
@@ -59,6 +60,8 @@ type serveTPGPUVisSource struct {
 	failure      error
 	pending      *serveTPGPUVisPending
 	publishOwned bool
+	counter      *serveTPGPUVisCounterRequest
+	counterPlan  *cuptix.RangePlan
 }
 
 func newServeTPGPUVisSource(dir, session string, pid, external uint64, rank serveTPGPUVisRank) (*serveTPGPUVisSource, error) {
@@ -73,6 +76,7 @@ func newServeTPGPUVisSource(dir, session string, pid, external uint64, rank serv
 	if s.session == [16]byte{} {
 		return nil, errors.New("TP GPUVis source requires a nonzero session")
 	}
+	s.evaluateCounters = s.evaluateTPGPUMetrics
 	return s, nil
 }
 
@@ -118,6 +122,9 @@ func (s *serveTPGPUVisSource) profiles(context.Context) ([]serveTPGPUVisProfile,
 func (s *serveTPGPUVisSource) load(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if s.counter != nil {
+		return s.publishCounter(*s.counter)
 	}
 	if s.publishOwned {
 		if s.pending != nil {
@@ -231,6 +238,10 @@ type serveTPGPUVisJournalModule struct {
 }
 
 func (s *serveTPGPUVisSource) launchInJournal(records []cudaprof.InjectRecord, in serveTPGPUVisAcquisition) (serveTPGPUVisObservedLaunch, serveTPGPUVisJournalModule, error) {
+	return s.joinJournal(records, in, nil)
+}
+
+func (s *serveTPGPUVisSource) joinJournal(records []cudaprof.InjectRecord, in serveTPGPUVisAcquisition, counter *serveTPGPUVisCounterRequest) (serveTPGPUVisObservedLaunch, serveTPGPUVisJournalModule, error) {
 	var launch serveTPGPUVisObservedLaunch
 	var module serveTPGPUVisJournalModule
 	var capability, link bool
@@ -272,6 +283,16 @@ func (s *serveTPGPUVisSource) launchInJournal(records []cudaprof.InjectRecord, i
 			}
 			if a.Subtype != "kernel" || a.Correlation != in.Correlation {
 				continue
+			}
+			if counter != nil {
+				// The profiler can emit WaitNs under the workload correlation.
+				if a.Name == "WaitNs" && a.ModuleID == 0 {
+					continue
+				}
+				if a.Name != counter.config.Entry || a.Context != counter.contextID || a.Stream != counter.streamID ||
+					a.Start < counter.start || a.End > counter.end {
+					return launch, module, errors.New("counter set does not identify the marked eager ServeEmbed launch")
+				}
 			}
 			if launch.Activity.Correlation != 0 || !a.Valid || int64(a.Device) != int64(in.Ordinal) || a.Context == 0 ||
 				a.GraphID != 0 || a.GraphNodeID != 0 || a.ModuleID == 0 || a.Name == "" ||
@@ -361,12 +382,15 @@ func (s *serveTPGPUVisSource) buildProfile(in serveTPGPUVisAcquisition, launch s
 	if err != nil || m.TotalSamples != phase.Named || m.UnknownSamples != 0 {
 		return serveTPGPUVisProfile{}, errors.New("TP GPUVis PC rows did not resolve against the retained disassembly")
 	}
+	return serveTPGPUVisProfile{Launch: launch, Code: tpGPUVisCode(in, launch, cubin), StallMap: m}, nil
+}
+
+func tpGPUVisCode(in serveTPGPUVisAcquisition, launch serveTPGPUVisLaunch, cubin []byte) *cudaprof.Capture {
 	f := cudaprof.CodeFiles{Source: "kernel.cu", PTX: "kernel.ptx", SASS: "kernel.sass", CUBIN: "kernel.cubin"}
-	code := &cudaprof.Capture{
+	return &cudaprof.Capture{
 		Files:   map[string][]byte{f.Source: in.Source, f.PTX: in.PTX, f.SASS: in.SASS, f.CUBIN: cubin},
 		Modules: []cudaprof.Module{{ID: launch.Module, DriverID: launch.DriverModule, ImageSHA256: launch.CubinSHA256, Generation: launch.Generation, Code: f}},
 	}
-	return serveTPGPUVisProfile{Launch: launch, Code: code, StallMap: m}, nil
 }
 
 func readTPProfileFile(path string) ([]byte, error) {

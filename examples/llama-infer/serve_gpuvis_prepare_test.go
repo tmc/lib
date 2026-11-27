@@ -93,6 +93,24 @@ func TestPrepareTPGPUVisPublisher(t *testing.T) {
 	if err := wrong.validate(); err == nil {
 		t.Fatal("accepted duplicated native reason identity")
 	}
+	counterDir := t.TempDir()
+	counterArgs := []string{"-capture", filepath.Join(dir, "capture.pprof"), "-module", p.Launch.Module,
+		"-counter-only", "-session", session, "-device", device, "-ordinal", "3", "-out-dir", counterDir, "-entry", "fill"}
+	if err := runPrepareTPGPUVisPublisher(append(counterArgs, "-inventory", inventory)); err == nil {
+		t.Fatal("accepted PC inventory in counter-only mode")
+	}
+	if err := runPrepareTPGPUVisPublisher(counterArgs); err != nil {
+		t.Fatal(err)
+	}
+	counterConfig, err := os.ReadFile(filepath.Join(counterDir, "publisher.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counter serveTPGPUVisPublisherConfig
+	if err := json.Unmarshal(counterConfig, &counter); err != nil || !counter.CounterOnly || counter.Period != 0 ||
+		len(counter.ReasonIDs) != 0 || counter.CubinSHA256 != p.Launch.CubinSHA256 {
+		t.Fatalf("counter publisher config = %+v, %v", counter, err)
+	}
 	c.Files[c.Modules[0].Code.CUBIN][0] ^= 1
 	if _, err := prepareTPGPUVisPublisher(c, p.Launch.Module, "fill", session, device, 3, 15, inv); err == nil {
 		t.Fatal("accepted altered retained CUBIN bytes")

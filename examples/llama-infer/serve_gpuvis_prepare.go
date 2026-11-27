@@ -31,6 +31,7 @@ func runPrepareTPGPUVisPublisher(args []string) error {
 	ordinal := fs.Int("ordinal", -1, "rank-0 device ordinal inside the serving process")
 	entry := fs.String("entry", tpPublisherEntry, "exact CUBIN entry, use ServeEmbed for serving")
 	period := fs.Uint("period", 15, "native CUPTI sampling period exponent, 5 to 31")
+	counterOnly := fs.Bool("counter-only", false, "join finalized injected single-pass counter sets instead of taking PC samples")
 	out := fs.String("out-dir", "", "existing directory for publisher.json")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -38,8 +39,18 @@ func runPrepareTPGPUVisPublisher(args []string) error {
 		}
 		return err
 	}
-	if fs.NArg() != 0 || *capturePath == "" || *module == "" || *inventoryPath == "" || *out == "" || *period < 5 || *period > 31 {
-		return errors.New("prepare-tp-gpuvis-publisher requires -capture, -module, -inventory, -out-dir and a valid -period")
+	if fs.NArg() != 0 || *capturePath == "" || *module == "" || *out == "" || (*inventoryPath == "") != *counterOnly {
+		return errors.New("prepare-tp-gpuvis-publisher requires -capture, -module, -out-dir and exactly one of -inventory or -counter-only")
+	}
+	if *counterOnly {
+		var periodSet bool
+		fs.Visit(func(f *flag.Flag) { periodSet = periodSet || f.Name == "period" })
+		if periodSet {
+			return errors.New("counter-only publisher cannot use a PC sampling period")
+		}
+		*period = 0
+	} else if *period < 5 || *period > 31 {
+		return errors.New("publisher requires a valid PC sampling period")
 	}
 	f, err := os.Open(*capturePath)
 	if err != nil {
@@ -50,13 +61,15 @@ func runPrepareTPGPUVisPublisher(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read retained publisher capture: %w", err)
 	}
-	b, err := readTPProfileFile(*inventoryPath)
-	if err != nil {
-		return err
-	}
 	var inventory cuptix.ReasonInventory
-	if err := json.Unmarshal(b, &inventory); err != nil {
-		return fmt.Errorf("read publisher CUPTI inventory: %w", err)
+	if !*counterOnly {
+		b, err := readTPProfileFile(*inventoryPath)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &inventory); err != nil {
+			return fmt.Errorf("read publisher CUPTI inventory: %w", err)
+		}
 	}
 	cfg, err := prepareTPGPUVisPublisher(capture, *module, *entry, *session, *device, *ordinal, uint32(*period), inventory)
 	if err != nil {
@@ -84,7 +97,7 @@ func prepareTPGPUVisPublisher(c *cudaprof.Capture, module, entry, session, devic
 			Schema: tpPublisherSchema, Session: session, Device: device, Ordinal: ordinal,
 			Entry: entry, Module: module, Generation: m.Generation, DriverModule: m.DriverID, CubinSHA256: m.ImageSHA256,
 			Source: c.Files[m.Code.Source], PTX: c.Files[m.Code.PTX], SASS: c.Files[m.Code.SASS],
-			Period: period, Inventory: inventory,
+			Period: period, Inventory: inventory, CounterOnly: period == 0,
 		}
 		cfg.CodeSHA256 = cfg.codeDigests()
 		for _, r := range inventory.Reasons {
@@ -115,6 +128,12 @@ func (cfg serveTPGPUVisPublisherConfig) validate() error {
 	dis, err := sass.ParseString(string(cfg.SASS))
 	if err != nil || dis.Function(cfg.Entry) == nil {
 		return errors.New("publisher retained SASS does not define the configured entry")
+	}
+	if cfg.CounterOnly {
+		if cfg.Period != 0 || len(cfg.ReasonIDs) != 0 || cfg.Inventory.CUPTIVersion != 0 || len(cfg.Inventory.Reasons) != 0 {
+			return errors.New("counter-only publisher cannot use PC sampling settings")
+		}
+		return nil
 	}
 	version := cfg.Inventory.CUPTIVersion
 	if _, ok := cupti.PCSamplingReasonLayoutFor(version); !ok || version < 130000 || version >= 140000 {

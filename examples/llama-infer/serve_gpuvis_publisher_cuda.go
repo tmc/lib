@@ -44,6 +44,14 @@ func openTPGPUVisPublisher(dir, configPath string, source *serveTPGPUVisSource) 
 	if err := cfg.validateBinding(source); err != nil {
 		return nil, err
 	}
+	metrics := os.Getenv("CUDAPROF_METRICS")
+	metricsOn := metrics != "" && metrics != "0" && metrics != "off"
+	if cfg.CounterOnly && !metricsOn {
+		return nil, errors.New("counter-only TP GPUVis requires native injected metrics")
+	}
+	if !cfg.CounterOnly && metricsOn {
+		return nil, errors.New("PC sampling publisher requires native injected metrics disabled")
+	}
 	return &cfg, nil
 }
 
