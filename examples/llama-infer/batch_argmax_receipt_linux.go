@@ -95,7 +95,7 @@ func buildBatchArgmaxCUDAReceipt(ctx context.Context, o batchArgmaxReceiptOption
 	}
 	closed := false
 	defer func() {
-		if !closed {
+		if !closed && !errors.Is(retErr, errBatchArgmaxReceiptOwnersRetained) {
 			retErr = errors.Join(retErr, dev.Close())
 		}
 	}()
@@ -179,11 +179,13 @@ func buildBatchArgmaxCUDAReceipt(ctx context.Context, o batchArgmaxReceiptOption
 }
 
 func runBatchArgmaxPairsCUDA(ctx context.Context, dev *cuda.Device, o batchArgmaxReceiptOptions, images [2][]byte, trials *batchArgmaxReceiptTrials, checkLease func() error) (_ *receipt.Timing, retErr error) {
+	var owners batchArgmaxReceiptOwners
+	defer func() { retErr = errors.Join(retErr, owners.close()) }()
 	var fns [2]driver.Function
 	for i, image := range images {
 		module, err := driver.ModuleLoadData(image)
 		if module != 0 {
-			defer func() { retErr = errors.Join(retErr, module.Close()) }()
+			owners.release = append(owners.release, module.Close)
 		}
 		if err != nil {
 			return nil, err
@@ -195,42 +197,39 @@ func runBatchArgmaxPairsCUDA(ctx context.Context, dev *cuda.Device, o batchArgma
 	}
 	input, err := cuda.Alloc[float32](dev, o.vocab)
 	if input.Ptr() != 0 {
-		defer func() { retErr = errors.Join(retErr, input.Close()) }()
+		owners.release = append(owners.release, input.Close)
 	}
 	if err != nil {
 		return nil, err
 	}
 	result, err := cuda.Alloc[int32](dev, 1)
 	if result.Ptr() != 0 {
-		defer func() { retErr = errors.Join(retErr, result.Close()) }()
+		owners.release = append(owners.release, result.Close)
 	}
 	if err != nil {
 		return nil, err
 	}
 	stream, err := dev.NewStream()
 	if stream != nil {
-		defer func() { retErr = errors.Join(retErr, stream.Close()) }()
+		owners.streamClose = stream.Close
 	}
 	if err != nil {
 		return nil, err
 	}
 	start, err := dev.NewEvent()
 	if start != nil {
-		defer func() { retErr = errors.Join(retErr, start.Close()) }()
+		owners.release = append(owners.release, start.Close)
 	}
 	if err != nil {
 		return nil, err
 	}
 	end, err := dev.NewEvent()
 	if end != nil {
-		defer func() { retErr = errors.Join(retErr, end.Close()) }()
+		owners.release = append(owners.release, end.Close)
 	}
 	if err != nil {
 		return nil, err
 	}
-	// Attempt to drain while all owners are still alive on every exit.
-	defer func() { retErr = errors.Join(retErr, stream.Synchronize(context.Background())) }()
-
 	logits := make([]float32, o.vocab)
 	fixture := 0
 	prepare := func(test int) error {

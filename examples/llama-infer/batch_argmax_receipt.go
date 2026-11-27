@@ -144,3 +144,25 @@ func measureBatchArgmaxPairs(o batchArgmaxReceiptOptions, prepare func(int) erro
 	}
 	return pairs, timing, nil
 }
+
+var errBatchArgmaxReceiptOwnersRetained = errors.New("BatchArgmax CUDA owners retained until process exit")
+
+// A failed stream close leaves quiescence unknown. Do not destroy objects
+// that might still be used by the stream.
+type batchArgmaxReceiptOwners struct {
+	streamClose func() error
+	release     []func() error
+}
+
+func (o *batchArgmaxReceiptOwners) close() error {
+	if o.streamClose != nil {
+		if err := o.streamClose(); err != nil {
+			return errors.Join(errBatchArgmaxReceiptOwnersRetained, err)
+		}
+	}
+	var err error
+	for i := len(o.release) - 1; i >= 0; i-- {
+		err = errors.Join(err, o.release[i]())
+	}
+	return err
+}

@@ -66,3 +66,31 @@ func TestBatchArgmaxReceiptPairedRounds(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchArgmaxReceiptCleanupRequiresDrain(t *testing.T) {
+	for _, drainFailed := range []bool{false, true} {
+		var calls []string
+		owner := func(name string) func() error {
+			return func() error { calls = append(calls, name); return nil }
+		}
+		o := batchArgmaxReceiptOwners{
+			release: []func() error{owner("module"), owner("buffer"), owner("event")},
+			streamClose: func() error {
+				calls = append(calls, "drain-and-close")
+				if drainFailed {
+					return errors.New("CUDA synchronization failed")
+				}
+				return nil
+			},
+		}
+		err := o.close()
+		want := []string{"drain-and-close", "event", "buffer", "module"}
+		if drainFailed {
+			want = want[:1]
+		}
+		if !reflect.DeepEqual(calls, want) || (err != nil) != drainFailed ||
+			errors.Is(err, errBatchArgmaxReceiptOwnersRetained) != drainFailed {
+			t.Fatalf("drain failed=%t calls=%v err=%v, want %v", drainFailed, calls, err, want)
+		}
+	}
+}
