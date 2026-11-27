@@ -161,7 +161,7 @@ func TestInterleaveSource(t *testing.T) {
 // transformers 5.2.0 _compute_llama3_parameters for Llama-3.2-1B
 // (theta 500000, head_dim 64, factor 32, low 1, high 4, original 8192).
 func TestInverseFrequencies(t *testing.T) {
-	r := readFacts(t, "Llama-3.2-1B-Instruct").Layers[0].RoPE
+	r := *readFacts(t, "Llama-3.2-1B-Instruct").Layers[0].RoPE
 	got := InverseFrequencies(r)
 	for _, c := range []struct {
 		i    int
@@ -191,7 +191,7 @@ func ExampleImportLayer() {
 		K:         modelfacts.Projection{Weight: "k.w"},
 		V:         modelfacts.Projection{Weight: "v.w"},
 		O:         modelfacts.Projection{Weight: "o.w"},
-		RoPE:      modelfacts.RoPE{Theta: 10000, RotaryDim: 64},
+		RoPE:      &modelfacts.RoPE{Theta: 10000, RotaryDim: 64},
 		Attention: modelfacts.Attention{Scale: 0.125},
 		Residual:  1,
 		MLP: modelfacts.MLP{Activation: "silu", Intermediate: 512,

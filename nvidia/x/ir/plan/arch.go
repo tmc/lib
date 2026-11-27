@@ -142,8 +142,13 @@ var archCaps = &modelfacts.Caps{
 		"hidden": modelfacts.Lower(),
 		"vocab":  modelfacts.Ignore("the compiled layer has no embedding or output head"),
 		// E4M3 weights compile as BF16, and with an E4M3 cache fail to.
-		"weights":  modelfacts.Only("bf16", "nvfp4"),
-		"kv_cache": modelfacts.Ignore("owed: the compiled attention reads an E4M3 cache whatever the record says"),
+		"weights":        modelfacts.Only("bf16", "nvfp4"),
+		"weight_format":  modelfacts.Only(),
+		"kv_cache":       modelfacts.Ignore("owed: the compiled attention reads an E4M3 cache whatever the record says"),
+		"embed_scale":    modelfacts.Ignore("the compiled layer has no embedding or output head"),
+		"visits.ordinal": modelfacts.Only(),
+		"visits.layer":   modelfacts.Only(),
+		"visits.kv_slot": modelfacts.Only(),
 
 		"layers.heads":    modelfacts.Lower(),
 		"layers.kv_heads": modelfacts.Lower(),
@@ -154,11 +159,13 @@ var archCaps = &modelfacts.Caps{
 		"layers.attn_norm.weight": modelfacts.Ignore("bound to slot attn_norm_w"),
 		"layers.attn_norm.eps":    modelfacts.Lower(),
 		"layers.attn_norm.offset": modelfacts.Only(0.0),
+		"layers.attn_norm.dtype":  modelfacts.Only(""),
 		"layers.post_attn_norm":   modelfacts.Only(),
 		"layers.mlp_norm.weight":  modelfacts.Ignore("bound to slot ffn_norm_w"),
 		// archLayerFits requires it to equal attn_norm.eps.
 		"layers.mlp_norm.eps":    modelfacts.Lower(),
 		"layers.mlp_norm.offset": modelfacts.Only(0.0),
+		"layers.mlp_norm.dtype":  modelfacts.Only(""),
 		"layers.post_mlp_norm":   modelfacts.Only(),
 		// The compiled layer normalizes all of q as one row with the
 		// attention norm's eps and computes no k; the facts' norms are
@@ -174,13 +181,11 @@ var archCaps = &modelfacts.Caps{
 		"layers.o.weight": modelfacts.Ignore("bound to slot wo"),
 		"layers.o.bias":   modelfacts.Only(""),
 
-		"layers.rope.theta":       modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
-		"layers.rope.rotary_dim":  modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
-		"layers.rope.interleaved": modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
-		"layers.rope.scaling":     modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
+		"layers.rope": modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
 
 		// cudalower.PagedAttention scales scores by 1/sqrt(cudalower.HeadDim).
 		"layers.attention.scale":          modelfacts.Only(0.125),
+		"layers.attention.scale_expr":     modelfacts.Only(),
 		"layers.attention.sliding_window": modelfacts.Only(0),
 		"layers.attention.output_gate":    modelfacts.Lower(),
 		"layers.attention.softcap":        modelfacts.Only(0.0),
@@ -202,10 +207,14 @@ var archCaps = &modelfacts.Caps{
 		"layers.mlp.experts.router":       modelfacts.Ignore("bound to slot router_logits"),
 		// BuildLayerProgram routes with a fixed cudalower.RowTopK:
 		// sigmoid scores, normalized and unscaled.
-		"layers.mlp.experts.score":          modelfacts.Only(modelfacts.ScoreSigmoid),
-		"layers.mlp.experts.selection_bias": modelfacts.Ignore("bound to slot router_bias"),
-		"layers.mlp.experts.normalize":      modelfacts.Only(true),
-		"layers.mlp.experts.scale":          modelfacts.Only(1.0),
+		"layers.mlp.experts.score":             modelfacts.Only(modelfacts.ScoreSigmoid),
+		"layers.mlp.experts.selection_bias":    modelfacts.Ignore("bound to slot router_bias"),
+		"layers.mlp.experts.selection_bias_on": modelfacts.Only(""),
+		"layers.mlp.experts.normalize":         modelfacts.Only(true),
+		"layers.mlp.experts.normalize_eps":     modelfacts.Only(0.0),
+		"layers.mlp.experts.scale":             modelfacts.Only(1.0),
+		"layers.mlp.experts.router_dtype":      modelfacts.Only(""),
+		"layers.mlp.experts.combine_dtype":     modelfacts.Only(""),
 	},
 }
 

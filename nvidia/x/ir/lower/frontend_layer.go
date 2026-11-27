@@ -135,8 +135,13 @@ var layerCaps = &modelfacts.Caps{
 		"vocab":  modelfacts.Ignore("a layer has no embedding or output head"),
 		// The stages declare BF16 weights, and the attention hole does
 		// not say how its cache is stored.
-		"weights":  modelfacts.Only("bf16"),
-		"kv_cache": modelfacts.Only("bf16"),
+		"weights":        modelfacts.Only("bf16"),
+		"weight_format":  modelfacts.Only(),
+		"kv_cache":       modelfacts.Only("bf16"),
+		"embed_scale":    modelfacts.Ignore("a layer has no embedding or output head"),
+		"visits.ordinal": modelfacts.Only(),
+		"visits.layer":   modelfacts.Only(),
+		"visits.kv_slot": modelfacts.Only(),
 
 		"layers.heads":    modelfacts.Lower(),
 		"layers.kv_heads": modelfacts.Lower(),
@@ -145,24 +150,30 @@ var layerCaps = &modelfacts.Caps{
 		"layers.attn_norm.weight":      modelfacts.Lower(),
 		"layers.attn_norm.eps":         modelfacts.Lower(),
 		"layers.attn_norm.offset":      modelfacts.Lower(),
+		"layers.attn_norm.dtype":       modelfacts.Only(""),
 		"layers.post_attn_norm":        modelfacts.Lower(),
 		"layers.post_attn_norm.weight": modelfacts.Lower(),
 		"layers.post_attn_norm.eps":    modelfacts.Lower(),
 		"layers.post_attn_norm.offset": modelfacts.Lower(),
+		"layers.post_attn_norm.dtype":  modelfacts.Only(""),
 		"layers.mlp_norm.weight":       modelfacts.Lower(),
 		"layers.mlp_norm.eps":          modelfacts.Lower(),
 		"layers.mlp_norm.offset":       modelfacts.Lower(),
+		"layers.mlp_norm.dtype":        modelfacts.Only(""),
 		"layers.post_mlp_norm":         modelfacts.Lower(),
 		"layers.post_mlp_norm.weight":  modelfacts.Lower(),
 		"layers.post_mlp_norm.eps":     modelfacts.Lower(),
 		"layers.post_mlp_norm.offset":  modelfacts.Lower(),
+		"layers.post_mlp_norm.dtype":   modelfacts.Only(""),
 		"layers.qk_norm":               modelfacts.Lower(),
 		"layers.qk_norm.q.weight":      modelfacts.Lower(),
 		"layers.qk_norm.q.eps":         modelfacts.Lower(),
 		"layers.qk_norm.q.offset":      modelfacts.Lower(),
+		"layers.qk_norm.q.dtype":       modelfacts.Only(""),
 		"layers.qk_norm.k.weight":      modelfacts.Lower(),
 		"layers.qk_norm.k.eps":         modelfacts.Lower(),
 		"layers.qk_norm.k.offset":      modelfacts.Lower(),
+		"layers.qk_norm.k.dtype":       modelfacts.Only(""),
 
 		"layers.q.weight": modelfacts.Lower(),
 		"layers.q.bias":   modelfacts.Lower(),
@@ -173,12 +184,14 @@ var layerCaps = &modelfacts.Caps{
 		"layers.o.weight": modelfacts.Lower(),
 		"layers.o.bias":   modelfacts.Lower(),
 
+		"layers.rope":             modelfacts.Lower(),
 		"layers.rope.theta":       modelfacts.Ignore("RoPETables reads it; the stages take the tables as inputs"),
 		"layers.rope.rotary_dim":  modelfacts.Lower(),
 		"layers.rope.interleaved": modelfacts.Lower(),
 		"layers.rope.scaling":     modelfacts.Ignore("RoPETables reads it; the stages take the tables as inputs"),
 
 		"layers.attention.scale":          modelfacts.Lower(),
+		"layers.attention.scale_expr":     modelfacts.Only(),
 		"layers.attention.sliding_window": modelfacts.Lower(),
 		// No stage computes the gate, and the hole's output is the
 		// attention core alone.
@@ -186,24 +199,28 @@ var layerCaps = &modelfacts.Caps{
 		"layers.attention.softcap":     modelfacts.Lower(),
 		"layers.attention.sinks":       modelfacts.Lower(),
 
-		"layers.residual":                   modelfacts.Lower(),
-		"layers.mlp.activation":             modelfacts.Lower(),
-		"layers.mlp.intermediate":           modelfacts.Lower(),
-		"layers.mlp.gate.weight":            modelfacts.Lower(),
-		"layers.mlp.gate.bias":              modelfacts.Lower(),
-		"layers.mlp.up.weight":              modelfacts.Lower(),
-		"layers.mlp.up.bias":                modelfacts.Lower(),
-		"layers.mlp.down.weight":            modelfacts.Lower(),
-		"layers.mlp.down.bias":              modelfacts.Lower(),
-		"layers.mlp.experts":                modelfacts.Lower(),
-		"layers.mlp.experts.count":          modelfacts.Lower(),
-		"layers.mlp.experts.top_k":          modelfacts.Lower(),
-		"layers.mlp.experts.intermediate":   modelfacts.Lower(),
-		"layers.mlp.experts.router":         modelfacts.Lower(),
-		"layers.mlp.experts.score":          modelfacts.Lower(),
-		"layers.mlp.experts.selection_bias": modelfacts.Lower(),
-		"layers.mlp.experts.normalize":      modelfacts.Lower(),
-		"layers.mlp.experts.scale":          modelfacts.Lower(),
+		"layers.residual":                      modelfacts.Lower(),
+		"layers.mlp.activation":                modelfacts.Lower(),
+		"layers.mlp.intermediate":              modelfacts.Lower(),
+		"layers.mlp.gate.weight":               modelfacts.Lower(),
+		"layers.mlp.gate.bias":                 modelfacts.Lower(),
+		"layers.mlp.up.weight":                 modelfacts.Lower(),
+		"layers.mlp.up.bias":                   modelfacts.Lower(),
+		"layers.mlp.down.weight":               modelfacts.Lower(),
+		"layers.mlp.down.bias":                 modelfacts.Lower(),
+		"layers.mlp.experts":                   modelfacts.Lower(),
+		"layers.mlp.experts.count":             modelfacts.Lower(),
+		"layers.mlp.experts.top_k":             modelfacts.Lower(),
+		"layers.mlp.experts.intermediate":      modelfacts.Lower(),
+		"layers.mlp.experts.router":            modelfacts.Lower(),
+		"layers.mlp.experts.score":             modelfacts.Lower(),
+		"layers.mlp.experts.selection_bias":    modelfacts.Lower(),
+		"layers.mlp.experts.selection_bias_on": modelfacts.Only(""),
+		"layers.mlp.experts.normalize":         modelfacts.Lower(),
+		"layers.mlp.experts.normalize_eps":     modelfacts.Only(0.0),
+		"layers.mlp.experts.scale":             modelfacts.Lower(),
+		"layers.mlp.experts.router_dtype":      modelfacts.Only(""),
+		"layers.mlp.experts.combine_dtype":     modelfacts.Only(""),
 	},
 }
 
@@ -224,7 +241,7 @@ func (b *layerBuilder) weight(name string, shape ...int) value {
 // interleaved layout when the checkpoint stores rotate-half pairs.
 func (b *layerBuilder) rotatedWeight(name string, shape ...int) value {
 	w := b.weight(name, shape...)
-	if r := b.facts.RoPE; !r.Interleaved {
+	if r := b.facts.RoPE; r != nil && !r.Interleaved {
 		w.leaf.interleave = Interleave{HeadDim: b.facts.HeadDim, RotaryDim: r.RotaryDim}
 	}
 	return w
@@ -550,11 +567,17 @@ func (b *layerBuilder) activation(g value, act string) (value, error) {
 // HeadDim] in the interleaved column order, with cos 1 and sin 0 past the
 // rotary columns.
 func RoPETables(f *modelfacts.Layer, heads int, positions []int) (cos, sin Value) {
-	inv := InverseFrequencies(f.RoPE)
 	d := f.HeadDim
 	shape := []int{len(positions) * heads, d}
 	cos = Value{Shape: shape, Data: make([]float64, shape[0]*d)}
 	sin = Value{Shape: shape, Data: make([]float64, shape[0]*d)}
+	if f.RoPE == nil {
+		for i := range cos.Data {
+			cos.Data[i] = 1
+		}
+		return cos, sin
+	}
+	inv := InverseFrequencies(*f.RoPE)
 	for t, pos := range positions {
 		for h := range heads {
 			row := (t*heads + h) * d

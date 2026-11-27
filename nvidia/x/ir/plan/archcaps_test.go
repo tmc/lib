@@ -74,17 +74,33 @@ func TestArchCapsHold(t *testing.T) {
 		{path: "hidden", base: dense, val: 512},
 		{path: "vocab", base: dense, val: 32000},
 		{path: "weights", base: dense, val: "e4m3"},
+		{path: "weight_format", base: dense, val: &modelfacts.FormatSpec{Format: "bf16"}},
 		{path: "kv_cache", base: dense, val: "e4m3"},
+		{path: "embed_scale", base: dense, val: &modelfacts.EmbedScale{Kind: modelfacts.EmbedScaleSqrtHidden}},
+		{path: "visits.ordinal", base: dense, edit: func(m *modelfacts.Model) error {
+			m.Visits = []modelfacts.Visit{{Ordinal: 0, Layer: 0, KVSlot: 0}}
+			return nil
+		}},
+		{path: "visits.layer", base: dense, edit: func(m *modelfacts.Model) error {
+			m.Visits = []modelfacts.Visit{{Ordinal: 0, Layer: 0, KVSlot: 0}}
+			return nil
+		}},
+		{path: "visits.kv_slot", base: dense, edit: func(m *modelfacts.Model) error {
+			m.Visits = []modelfacts.Visit{{Ordinal: 0, Layer: 0, KVSlot: 0}}
+			return nil
+		}},
 		{path: "layers.heads", base: dense, val: 8},
 		{path: "layers.kv_heads", base: dense, val: 4},
 		{path: "layers.head_dim", base: dense, val: 128},
 		{path: "layers.attn_norm.weight", base: dense, val: "renamed"},
 		{path: "layers.attn_norm.eps", base: dense, edit: sets("layers.attn_norm.eps", 1e-6, "layers.mlp_norm.eps", 1e-6)},
 		{path: "layers.attn_norm.offset", base: dense, val: 1.0},
+		{path: "layers.attn_norm.dtype", base: dense, val: "f32"},
 		{path: "layers.post_attn_norm", base: dense, val: &modelfacts.Norm{Weight: "post", Eps: 1e-5}},
 		{path: "layers.mlp_norm.weight", base: dense, val: "renamed"},
 		{path: "layers.mlp_norm.eps", base: dense, edit: sets("layers.mlp_norm.eps", 1e-6, "layers.attn_norm.eps", 1e-6)},
 		{path: "layers.mlp_norm.offset", base: dense, val: 1.0},
+		{path: "layers.mlp_norm.dtype", base: dense, val: "f32"},
 		{path: "layers.post_mlp_norm", base: dense, val: &modelfacts.Norm{Weight: "post", Eps: 1e-5}},
 		{path: "layers.qk_norm", base: dense, val: &modelfacts.QKNorm{Q: modelfacts.Norm{Weight: "q_norm", Eps: 1e-5}, K: modelfacts.Norm{Weight: "k_norm", Eps: 1e-5}}},
 		{path: "layers.q.weight", base: dense, val: "renamed"},
@@ -95,11 +111,9 @@ func TestArchCapsHold(t *testing.T) {
 		{path: "layers.v.bias", base: dense, val: "bias"},
 		{path: "layers.o.weight", base: dense, val: "renamed"},
 		{path: "layers.o.bias", base: dense, val: "bias"},
-		{path: "layers.rope.theta", base: dense, val: 1e6},
-		{path: "layers.rope.rotary_dim", base: dense, val: 32},
-		{path: "layers.rope.interleaved", base: dense, val: true},
-		{path: "layers.rope.scaling", base: dense, val: &modelfacts.RoPEScaling{Type: "linear", Factor: 4}},
+		{path: "layers.rope", base: dense, val: (*modelfacts.RoPE)(nil)},
 		{path: "layers.attention.scale", base: dense, val: 0.1},
+		{path: "layers.attention.scale_expr", base: dense, val: &modelfacts.QScaleExpr{Kind: modelfacts.QScaleLog1pPos, DType: "f32", Bias: 1, Scale: 0.1}},
 		{path: "layers.attention.sliding_window", base: dense, val: 128},
 		{path: "layers.attention.output_gate", base: dense, val: true},
 		{path: "layers.attention.softcap", base: dense, val: 30.0},
@@ -125,8 +139,12 @@ func TestArchCapsHold(t *testing.T) {
 		{path: "layers.mlp.experts.router", base: smallMoE, val: "renamed"},
 		{path: "layers.mlp.experts.score", base: smallMoE, val: modelfacts.ScoreSoftmax},
 		{path: "layers.mlp.experts.selection_bias", base: smallMoE, val: "bias"},
+		{path: "layers.mlp.experts.selection_bias_on", base: smallMoE, val: modelfacts.SelectionBiasLogits},
 		{path: "layers.mlp.experts.normalize", base: smallMoE, val: false},
+		{path: "layers.mlp.experts.normalize_eps", base: smallMoE, val: 1e-20},
 		{path: "layers.mlp.experts.scale", base: smallMoE, val: 2.0},
+		{path: "layers.mlp.experts.router_dtype", base: smallMoE, val: "f32"},
+		{path: "layers.mlp.experts.combine_dtype", base: smallMoE, val: "f32"},
 	}
 	tested := make(map[string]bool)
 	for _, tt := range tests {

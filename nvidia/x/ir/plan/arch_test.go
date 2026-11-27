@@ -24,7 +24,7 @@ func testFacts(hidden, inter, layers, heads, kv, headDim int) *modelfacts.Model 
 			K:         modelfacts.Projection{Weight: p + "self_attn.k_proj.weight"},
 			V:         modelfacts.Projection{Weight: p + "self_attn.v_proj.weight"},
 			O:         modelfacts.Projection{Weight: p + "self_attn.o_proj.weight"},
-			RoPE:      modelfacts.RoPE{Theta: 500000, RotaryDim: headDim},
+			RoPE:      &modelfacts.RoPE{Theta: 500000, RotaryDim: headDim},
 			Attention: modelfacts.Attention{Scale: 1 / math.Sqrt(float64(headDim))},
 			Residual:  1,
 			MLP: modelfacts.MLP{Activation: "silu", Intermediate: inter,

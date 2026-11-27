@@ -17,12 +17,62 @@ type Model struct {
 	// Vocab is the vocabulary size, or 0 when the record covers layers only.
 	Vocab int `json:"vocab,omitempty"`
 	// Weights and KVCache name the storage formats of the checkpoint's
-	// projection weights and of the KV cache: "bf16", "e4m3" or "nvfp4".
+	// projection weights and of the KV cache: "bf16", "e4m3", "nvfp4" or
+	// "mxfp8" (KV cache supports "bf16" and "e4m3").
 	Weights string `json:"weights"`
-	KVCache string `json:"kv_cache"`
-	// Layers holds one record per decoder layer, in order.
+	// WeightFormat holds optional storage/layout metadata for quantized
+	// weight formats. Required when Weights is "mxfp8".
+	WeightFormat *FormatSpec `json:"weight_format,omitempty"`
+	KVCache      string      `json:"kv_cache"`
+	// EmbedScale is an optional multiplier applied to token embeddings
+	// before layer 0 (for example sqrt(hidden)).
+	EmbedScale *EmbedScale `json:"embed_scale,omitempty"`
+	// Layers holds one record per physical decoder layer, in physical order.
 	Layers []Layer `json:"layers"`
+	// Visits holds an optional explicit execution schedule over Layers,
+	// binding each execution ordinal to a physical layer and a unique KV
+	// cache slot. When empty, Layers run once in order with KV slot == layer.
+	Visits []Visit `json:"visits,omitempty"`
 }
+
+// A Visit binds one step of a model's execution schedule to a physical layer
+// in Model.Layers and an explicit KV cache slot. Repeated visits to the same
+// physical layer share its weights and use distinct KV slots.
+type Visit struct {
+	Ordinal int `json:"ordinal"`
+	Layer   int `json:"layer"`
+	KVSlot  int `json:"kv_slot"`
+}
+
+// FormatSpec carries storage and scale-layout metadata for quantized weight
+// formats such as mxfp8 so scale tensors and layouts survive lowering.
+type FormatSpec struct {
+	Format      string `json:"format"`
+	ScaleDType  string `json:"scale_dtype,omitempty"`
+	BlockSize   int    `json:"block_size,omitempty"`
+	ScaleLayout string `json:"scale_layout,omitempty"`
+}
+
+// EmbedScale describes a typed embedding multiplier applied after token lookup.
+type EmbedScale struct {
+	// Kind is EmbedScaleConstant or EmbedScaleSqrtHidden.
+	Kind  string  `json:"kind"`
+	Value float64 `json:"value,omitempty"`
+	DType string  `json:"dtype,omitempty"`
+}
+
+// The embedding scale kinds.
+const (
+	EmbedScaleConstant   = "constant"
+	EmbedScaleSqrtHidden = "sqrt_hidden"
+)
+
+// The scale dtypes and layouts recognized in FormatSpec.
+var (
+	ScaleDTypes  = []string{"ue8m0", "e4m3", "f32"}
+	ScaleLayouts = []string{"row_major", "tcgen05_128x4", "blocked_32x4"}
+	ComputeDTypes = []string{"f32", "bf16", "f16"}
+)
 
 // A Layer is one decoder layer:
 //
@@ -51,7 +101,8 @@ type Layer struct {
 	V Projection `json:"v"`
 	O Projection `json:"o"`
 
-	RoPE      RoPE      `json:"rope"`
+	// RoPE is optional; nil represents NoPE (no rotary position embedding).
+	RoPE      *RoPE     `json:"rope,omitempty"`
 	Attention Attention `json:"attention"`
 
 	// Residual multiplies each branch before it is added to the residual
@@ -66,10 +117,12 @@ type Layer struct {
 //	y = x·rsqrt(mean(x²) + Eps)·(Offset + w)
 //
 // Offset is 0 for most models and 1 for those that store w - 1.
+// DType optionally records the storage dtype of Weight ("f32", "bf16", "f16").
 type Norm struct {
 	Weight string  `json:"weight"`
 	Eps    float64 `json:"eps"`
 	Offset float64 `json:"offset,omitempty"`
+	DType  string  `json:"dtype,omitempty"`
 }
 
 // A QKNorm normalizes each query and key head over HeadDim, after the
@@ -123,6 +176,10 @@ const (
 type Attention struct {
 	// Scale multiplies q·k before the softmax, usually HeadDim^-0.5.
 	Scale float64 `json:"scale"`
+	// ScaleExpr is an optional typed position-dependent pre-attention
+	// multiplier applied to Q (for example bias + scale * log1p(max(pos, 0))).
+	// Scale still holds the QK score multiplier.
+	ScaleExpr *QScaleExpr `json:"scale_expr,omitempty"`
 	// SlidingWindow limits each query to that many most recent keys; 0
 	// means unlimited.
 	SlidingWindow int `json:"sliding_window,omitempty"`
@@ -136,6 +193,25 @@ type Attention struct {
 	// softmax denominator without contributing a value; empty for none.
 	Sinks string `json:"sinks,omitempty"`
 }
+
+// QScaleExpr describes a typed position-dependent pre-attention Q multiplier.
+// For Kind == QScaleLog1pPos, the multiplier is:
+//
+//	Bias + Scale * log1p(max(pos, 0))
+//
+// evaluated in DType, where pos is the absolute token position. BiasParam and
+// ScaleParam optionally name learned checkpoint parameter tensors.
+type QScaleExpr struct {
+	Kind       string  `json:"kind"`
+	DType      string  `json:"dtype"`
+	Bias       float64 `json:"bias,omitempty"`
+	Scale      float64 `json:"scale,omitempty"`
+	BiasParam  string  `json:"bias_param,omitempty"`
+	ScaleParam string  `json:"scale_param,omitempty"`
+}
+
+// The pre-attention Q scale expression kinds.
+const QScaleLog1pPos = "log1p_pos"
 
 // MLP is a gated feed-forward block,
 //
@@ -171,10 +247,27 @@ type Experts struct {
 	Score string `json:"score"`
 	// SelectionBias names a [Count] tensor that moves expert selection but
 	// not the weights; empty for none.
-	SelectionBias string  `json:"selection_bias,omitempty"`
-	Normalize     bool    `json:"normalize,omitempty"`
-	Scale         float64 `json:"scale"`
+	SelectionBias string `json:"selection_bias,omitempty"`
+	// SelectionBiasOn records where SelectionBias is added:
+	// SelectionBiasScores ("scores") or SelectionBiasLogits ("logits").
+	// Empty defaults to scores for backward compatibility.
+	SelectionBiasOn string `json:"selection_bias_on,omitempty"`
+	Normalize       bool   `json:"normalize,omitempty"`
+	// NormalizeEps is the epsilon added to the renormalization denominator
+	// (sum(w) + NormalizeEps) when Normalize is true.
+	NormalizeEps float64 `json:"normalize_eps,omitempty"`
+	Scale        float64 `json:"scale"`
+	// RouterDType and CombineDType record the compute dtypes of router
+	// scoring and expert output combination ("f32", "bf16", "f16").
+	RouterDType  string `json:"router_dtype,omitempty"`
+	CombineDType string `json:"combine_dtype,omitempty"`
 }
+
+// The selection bias placement modes for Experts.SelectionBiasOn.
+const (
+	SelectionBiasScores = "scores"
+	SelectionBiasLogits = "logits"
+)
 
 // The router score functions.
 const (
@@ -193,7 +286,7 @@ const (
 var Activations = []string{ActivationSiLU, ActivationGELUTanh}
 
 // Formats lists the storage formats Model.Weights and Model.KVCache may name.
-var Formats = []string{"bf16", "e4m3", "nvfp4"}
+var Formats = []string{"bf16", "e4m3", "nvfp4", "mxfp8"}
 
 // Decode reads a Model encoded as JSON and validates it. Unknown fields are
 // an error.
@@ -237,8 +330,14 @@ func (m *Model) Validate() error {
 	if !slices.Contains(Formats, m.Weights) {
 		return fmt.Errorf("modelfacts: weights format %q is not one of %q", m.Weights, Formats)
 	}
+	if err := validateWeightFormat(m.Weights, m.WeightFormat); err != nil {
+		return fmt.Errorf("modelfacts: %w", err)
+	}
 	if !slices.Contains(Formats[:2], m.KVCache) {
 		return fmt.Errorf("modelfacts: kv cache format %q is not one of %q", m.KVCache, Formats[:2])
+	}
+	if err := validateEmbedScale(m.Hidden, m.EmbedScale); err != nil {
+		return fmt.Errorf("modelfacts: %w", err)
 	}
 	if len(m.Layers) == 0 {
 		return errors.New("modelfacts: no layers")
@@ -247,6 +346,94 @@ func (m *Model) Validate() error {
 		if err := m.Layers[i].validate(); err != nil {
 			return fmt.Errorf("modelfacts: layer %d: %w", i, err)
 		}
+	}
+	if err := validateVisits(len(m.Layers), m.Visits); err != nil {
+		return fmt.Errorf("modelfacts: %w", err)
+	}
+	return nil
+}
+
+func validateWeightFormat(weights string, spec *FormatSpec) error {
+	if weights == "mxfp8" && spec == nil {
+		return errors.New("mxfp8 weights require weight_format storage/layout metadata")
+	}
+	if spec == nil {
+		return nil
+	}
+	if !slices.Contains(Formats, spec.Format) {
+		return fmt.Errorf("weight_format format %q is not one of %q", spec.Format, Formats)
+	}
+	if spec.Format != weights {
+		return fmt.Errorf("weight_format format %q does not match weights %q", spec.Format, weights)
+	}
+	if spec.Format == "mxfp8" {
+		if !slices.Contains(ScaleDTypes, spec.ScaleDType) {
+			return fmt.Errorf("mxfp8 scale_dtype %q is not one of %q", spec.ScaleDType, ScaleDTypes)
+		}
+		if spec.BlockSize <= 0 {
+			return fmt.Errorf("mxfp8 block_size %d must be positive", spec.BlockSize)
+		}
+		if !slices.Contains(ScaleLayouts, spec.ScaleLayout) {
+			return fmt.Errorf("mxfp8 scale_layout %q is not one of %q", spec.ScaleLayout, ScaleLayouts)
+		}
+		return nil
+	}
+	if spec.ScaleDType != "" && !slices.Contains(ScaleDTypes, spec.ScaleDType) {
+		return fmt.Errorf("weight_format scale_dtype %q is not one of %q", spec.ScaleDType, ScaleDTypes)
+	}
+	if spec.BlockSize < 0 {
+		return fmt.Errorf("weight_format block_size %d is negative", spec.BlockSize)
+	}
+	if spec.ScaleLayout != "" && !slices.Contains(ScaleLayouts, spec.ScaleLayout) {
+		return fmt.Errorf("weight_format scale_layout %q is not one of %q", spec.ScaleLayout, ScaleLayouts)
+	}
+	return nil
+}
+
+func validateEmbedScale(hidden int, es *EmbedScale) error {
+	if es == nil {
+		return nil
+	}
+	if es.DType != "" && !slices.Contains(ComputeDTypes, es.DType) {
+		return fmt.Errorf("embed_scale dtype %q is not one of %q", es.DType, ComputeDTypes)
+	}
+	switch es.Kind {
+	case EmbedScaleConstant:
+		if !(es.Value > 0) || math.IsInf(es.Value, 0) {
+			return fmt.Errorf("embed_scale value %v must be positive and finite", es.Value)
+		}
+	case EmbedScaleSqrtHidden:
+		if es.Value != 0 {
+			want := math.Sqrt(float64(hidden))
+			if math.IsNaN(es.Value) || math.IsInf(es.Value, 0) || math.Abs(es.Value-want) > 1e-6*want {
+				return fmt.Errorf("embed_scale value %v does not match sqrt(%d) = %v", es.Value, hidden, want)
+			}
+		}
+	default:
+		return fmt.Errorf("embed_scale kind %q is not %q or %q", es.Kind, EmbedScaleConstant, EmbedScaleSqrtHidden)
+	}
+	return nil
+}
+
+func validateVisits(numLayers int, visits []Visit) error {
+	if len(visits) == 0 {
+		return nil
+	}
+	seenSlots := make(map[int]int, len(visits))
+	for i, v := range visits {
+		if v.Ordinal != i {
+			return fmt.Errorf("visit %d has ordinal %d, want %d", i, v.Ordinal, i)
+		}
+		if v.Layer < 0 || v.Layer >= numLayers {
+			return fmt.Errorf("visit %d physical layer %d out of range [0, %d)", i, v.Layer, numLayers)
+		}
+		if v.KVSlot < 0 {
+			return fmt.Errorf("visit %d kv_slot %d is negative", i, v.KVSlot)
+		}
+		if prev, dup := seenSlots[v.KVSlot]; dup {
+			return fmt.Errorf("visit %d reuses kv_slot %d already bound to visit %d", i, v.KVSlot, prev)
+		}
+		seenSlots[v.KVSlot] = i
 	}
 	return nil
 }
@@ -264,8 +451,14 @@ func (l *Layer) validate() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(norms)) {
 		n := norms[name]
-		if n != nil && (n.Weight == "" || !(n.Eps > 0) || math.IsInf(n.Eps, 0)) {
+		if n == nil {
+			continue
+		}
+		if n.Weight == "" || !(n.Eps > 0) || math.IsInf(n.Eps, 0) {
 			return fmt.Errorf("%s needs a weight and a positive eps", name)
+		}
+		if n.DType != "" && !slices.Contains(ComputeDTypes, n.DType) {
+			return fmt.Errorf("%s dtype %q is not one of %q", name, n.DType, ComputeDTypes)
 		}
 	}
 	for _, p := range []struct {
@@ -276,25 +469,38 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("%s projection has no weight", p.name)
 		}
 	}
-	r := l.RoPE
-	switch {
-	case !(r.Theta > 0) || math.IsInf(r.Theta, 0):
-		return fmt.Errorf("rope theta %v must be positive", r.Theta)
-	case r.RotaryDim <= 0 || r.RotaryDim > l.HeadDim || r.RotaryDim%2 != 0:
-		return fmt.Errorf("rotary dim %d must be even and in (0, %d]", r.RotaryDim, l.HeadDim)
-	}
-	if s := r.Scaling; s != nil {
+	if r := l.RoPE; r != nil {
 		switch {
-		case s.Type != ScalingLinear && s.Type != ScalingLlama3:
-			return fmt.Errorf("rope scaling type %q is not linear or llama3", s.Type)
-		case !(s.Factor > 0):
-			return fmt.Errorf("rope scaling factor %v must be positive", s.Factor)
-		case s.Type == ScalingLlama3 && !(s.LowFreqFactor > 0 && s.HighFreqFactor > s.LowFreqFactor && s.OriginalMaxPos > 0):
-			return errors.New("llama3 rope scaling needs 0 < low_freq_factor < high_freq_factor and original_max_position")
+		case !(r.Theta > 0) || math.IsInf(r.Theta, 0):
+			return fmt.Errorf("rope theta %v must be positive", r.Theta)
+		case r.RotaryDim <= 0 || r.RotaryDim > l.HeadDim || r.RotaryDim%2 != 0:
+			return fmt.Errorf("rotary dim %d must be even and in (0, %d]", r.RotaryDim, l.HeadDim)
+		}
+		if s := r.Scaling; s != nil {
+			switch {
+			case s.Type != ScalingLinear && s.Type != ScalingLlama3:
+				return fmt.Errorf("rope scaling type %q is not linear or llama3", s.Type)
+			case !(s.Factor > 0):
+				return fmt.Errorf("rope scaling factor %v must be positive", s.Factor)
+			case s.Type == ScalingLlama3 && !(s.LowFreqFactor > 0 && s.HighFreqFactor > s.LowFreqFactor && s.OriginalMaxPos > 0):
+				return errors.New("llama3 rope scaling needs 0 < low_freq_factor < high_freq_factor and original_max_position")
+			}
 		}
 	}
 	if !(l.Attention.Scale > 0) || l.Attention.SlidingWindow < 0 {
 		return fmt.Errorf("attention scale %v must be positive and sliding window %d not negative", l.Attention.Scale, l.Attention.SlidingWindow)
+	}
+	if se := l.Attention.ScaleExpr; se != nil {
+		switch {
+		case se.Kind != QScaleLog1pPos:
+			return fmt.Errorf("attention scale_expr kind %q is not %q", se.Kind, QScaleLog1pPos)
+		case !slices.Contains(ComputeDTypes, se.DType):
+			return fmt.Errorf("attention scale_expr dtype %q is not one of %q", se.DType, ComputeDTypes)
+		case math.IsNaN(se.Bias) || math.IsInf(se.Bias, 0) || math.IsNaN(se.Scale) || math.IsInf(se.Scale, 0):
+			return errors.New("attention scale_expr bias and scale must be finite")
+		case se.Scale == 0 && se.ScaleParam == "":
+			return errors.New("attention scale_expr requires non-zero scale or scale_param")
+		}
 	}
 	if c := l.Attention.Softcap; !(c >= 0) || math.IsInf(c, 0) {
 		return fmt.Errorf("attention softcap %v must be finite and not negative", c)
@@ -318,6 +524,14 @@ func (l *Layer) validate() error {
 			return fmt.Errorf("expert score %q is not softmax or sigmoid", e.Score)
 		case !(e.Scale > 0) || math.IsInf(e.Scale, 0):
 			return fmt.Errorf("expert scale %v must be positive", e.Scale)
+		case !(e.NormalizeEps >= 0) || math.IsInf(e.NormalizeEps, 0):
+			return fmt.Errorf("expert normalize_eps %v must be finite and not negative", e.NormalizeEps)
+		case e.RouterDType != "" && !slices.Contains(ComputeDTypes, e.RouterDType):
+			return fmt.Errorf("expert router_dtype %q is not one of %q", e.RouterDType, ComputeDTypes)
+		case e.CombineDType != "" && !slices.Contains(ComputeDTypes, e.CombineDType):
+			return fmt.Errorf("expert combine_dtype %q is not one of %q", e.CombineDType, ComputeDTypes)
+		case e.SelectionBiasOn != "" && e.SelectionBiasOn != SelectionBiasScores && e.SelectionBiasOn != SelectionBiasLogits:
+			return fmt.Errorf("expert selection_bias_on %q is not %q or %q", e.SelectionBiasOn, SelectionBiasScores, SelectionBiasLogits)
 		}
 	} else if !dense {
 		return errors.New("mlp has neither dense weights nor experts")

@@ -44,9 +44,11 @@ type AttentionVariant struct {
 // modelfacts has no softcap or sinks yet, so the result has neither.
 func AttentionVariantFor(l modelfacts.Layer) (AttentionVariant, error) {
 	v := AttentionVariant{
-		Window:    l.Attention.SlidingWindow,
-		Theta:     l.RoPE.Theta,
-		RotaryDim: l.RoPE.RotaryDim,
+		Window: l.Attention.SlidingWindow,
+	}
+	if l.RoPE != nil {
+		v.Theta = l.RoPE.Theta
+		v.RotaryDim = l.RoPE.RotaryDim
 	}
 	if err := v.Validate(l.HeadDim); err != nil {
 		return AttentionVariant{}, err

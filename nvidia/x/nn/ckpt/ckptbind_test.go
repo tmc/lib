@@ -295,7 +295,7 @@ func TestModelSlotsShapes(t *testing.T) {
 		PostAttnNorm: &irgraph.Norm{Weight: "pan", Eps: 1e-6}, PostMLPNorm: &irgraph.Norm{Weight: "pmn", Eps: 1e-6},
 		QKNorm: &irgraph.QKNorm{Q: norm("qn"), K: norm("kn")},
 		Q:      proj("q", "qb"), K: proj("k", "kb"), V: proj("v", "vb"), O: proj("o", ""),
-		RoPE:      irgraph.RoPE{Theta: 1e4, RotaryDim: 8},
+		RoPE:      &irgraph.RoPE{Theta: 1e4, RotaryDim: 8},
 		Attention: irgraph.Attention{Scale: 0.35},
 		Residual:  1,
 		MLP: irgraph.MLP{

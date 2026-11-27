@@ -37,18 +37,25 @@ func TestPaths(t *testing.T) {
 		"layers.post_attn_norm",
 		"layers.post_attn_norm.eps",
 		"layers.qk_norm.k.eps",
+		"layers.rope",
 		"layers.rope.scaling.type",
 		"layers.attention.sliding_window",
+		"layers.attention.scale_expr",
 		"layers.attention.softcap",
 		"layers.attention.sinks",
 		"layers.mlp.experts",
 		"layers.mlp.experts.score",
+		"visits.ordinal",
+		"visits.layer",
+		"visits.kv_slot",
+		"embed_scale",
+		"weight_format",
 	} {
 		if !seen[p] {
 			t.Errorf("Paths lacks %s", p)
 		}
 	}
-	for _, p := range []string{"layers", "layers.attention", "layers.rope"} {
+	for _, p := range []string{"layers", "layers.attention", "visits"} {
 		if seen[p] {
 			t.Errorf("Paths has container %s", p)
 		}

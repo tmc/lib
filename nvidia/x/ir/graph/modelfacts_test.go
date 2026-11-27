@@ -18,7 +18,7 @@ func llama() *Model {
 		K:        Projection{Weight: "model.layers.0.self_attn.k_proj.weight"},
 		V:        Projection{Weight: "model.layers.0.self_attn.v_proj.weight"},
 		O:        Projection{Weight: "model.layers.0.self_attn.o_proj.weight"},
-		RoPE: RoPE{Theta: 500000, RotaryDim: 64, Scaling: &RoPEScaling{
+		RoPE: &RoPE{Theta: 500000, RotaryDim: 64, Scaling: &RoPEScaling{
 			Type: "llama3", Factor: 32, LowFreqFactor: 1, HighFreqFactor: 4, OriginalMaxPos: 8192}},
 		Attention: Attention{Scale: 0.125},
 		Residual:  1,

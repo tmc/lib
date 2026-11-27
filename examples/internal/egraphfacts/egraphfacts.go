@@ -280,7 +280,7 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 			K:         modelfacts.Projection{Weight: n.k},
 			V:         modelfacts.Projection{Weight: n.v},
 			O:         modelfacts.Projection{Weight: n.o},
-			RoPE:      modelfacts.RoPE{Theta: r.RoPE.Theta, RotaryDim: l.HeadDim, Scaling: scaling},
+			RoPE:      &modelfacts.RoPE{Theta: r.RoPE.Theta, RotaryDim: l.HeadDim, Scaling: scaling},
 			Attention: modelfacts.Attention{Scale: 1 / math.Sqrt(float64(l.HeadDim))},
 			Residual:  1,
 			MLP:       mlp,
