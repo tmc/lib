@@ -1144,6 +1144,7 @@ __global__ void __launch_bounds__(128) llama_decode_gate_up_llama_decode_gate_up
             const int s = kt % S;
             unsigned char* const st = tiles + s * STAGE;
             eg_umma_bar_wait(&full[s], (kt / S) & 1);
+            __syncwarp();
             eg_umma_fence_after();
             if (lane == 0) {
                 for (int kk = 0; kk < 4; ++kk) {

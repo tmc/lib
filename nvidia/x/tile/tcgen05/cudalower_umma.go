@@ -395,10 +395,13 @@ func (g CUDALowerUMMAGEMMOpts) CUDA() (string, error) {
                 ch[2048 + o] = r < NQ ? sfb[i] : (unsigned char)0;
             }
             eg_fence_proxy_async();
-            __syncwarp();
 `)
 	}
-	b.WriteString(`            eg_umma_fence_after();
+	// Every lane must leave the full[s] wait before lane 0 releases the
+	// stage: once KT > S, a lane still polling would see full[s] back at
+	// the same parity two phases later and spin forever.
+	b.WriteString(`            __syncwarp();
+            eg_umma_fence_after();
             if (lane == 0) {
 `)
 	if fp4 {
