@@ -13,6 +13,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
+const transferChunk = 64 << 10
+
 // Checkpoint holds verified checkpoint shards open. Construct it with Open.
 type Checkpoint struct {
 	shards *safetensors.Sharded
@@ -69,13 +71,16 @@ func (c *Checkpoint) Transfer(ctx context.Context, dst io.Writer, w Weight) (n i
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	source, err := c.checkWeight(w)
+	source, _, err := c.checkWeight(w)
 	if err != nil {
 		return 0, err
 	}
 
-	const chunk = 64 << 10
-	buffer := make([]byte, chunk)
+	return c.transfer(ctx, dst, w, source)
+}
+
+func (c *Checkpoint) transfer(ctx context.Context, dst io.Writer, w Weight, source safetensors.Dtype) (n int64, err error) {
+	buffer := make([]byte, transferChunk)
 	widen := source != w.DestinationDType
 	decode := safetensors.BFloat16ToFloat32
 	if source == safetensors.F16 {
@@ -83,7 +88,7 @@ func (c *Checkpoint) Transfer(ctx context.Context, dst io.Writer, w Weight) (n i
 	}
 	var output []byte
 	if widen {
-		output = make([]byte, 2*chunk)
+		output = make([]byte, 2*transferChunk)
 	}
 	for _, t := range w.Tensors {
 		reader, err := c.shards.TensorReader(t.Name)
@@ -123,7 +128,7 @@ func (c *Checkpoint) Transfer(ctx context.Context, dst io.Writer, w Weight) (n i
 	return n, nil
 }
 
-func (c *Checkpoint) checkWeight(w Weight) (safetensors.Dtype, error) {
+func (c *Checkpoint) checkWeight(w Weight) (source safetensors.Dtype, size int64, err error) {
 	var src, dst safetensors.Dtype
 	switch w.Encoding {
 	case "bf16":
@@ -135,37 +140,37 @@ func (c *Checkpoint) checkWeight(w Weight) (safetensors.Dtype, error) {
 	case "widen_f16":
 		src, dst = safetensors.F16, safetensors.F32
 	default:
-		return "", fmt.Errorf("weighttransfer: unsupported weight encoding %q", w.Encoding)
+		return "", 0, fmt.Errorf("weighttransfer: unsupported weight encoding %q", w.Encoding)
 	}
 	if w.DestinationDType != dst || len(w.DestinationShape) == 0 || len(w.Tensors) == 0 {
-		return "", fmt.Errorf("weighttransfer: incompatible destination dtype or shape")
+		return "", 0, fmt.Errorf("weighttransfer: incompatible destination dtype or shape")
 	}
 	bytes := int64(dst.Size())
 	for _, extent := range w.DestinationShape {
 		if extent <= 0 || bytes > math.MaxInt64/int64(extent) {
-			return "", fmt.Errorf("weighttransfer: invalid destination extent")
+			return "", 0, fmt.Errorf("weighttransfer: invalid destination extent")
 		}
 		bytes *= int64(extent)
 	}
 	shape := w.DestinationShape
 	if len(w.Tensors) > 1 {
 		if len(shape) < 2 || len(w.Tensors) != shape[0] {
-			return "", fmt.Errorf("weighttransfer: expected one tensor or all first-axis slices")
+			return "", 0, fmt.Errorf("weighttransfer: expected one tensor or all first-axis slices")
 		}
 		shape = shape[1:]
 	}
 	seen := make(map[string]bool, len(w.Tensors))
 	for _, t := range w.Tensors {
 		if seen[t.Name] {
-			return "", fmt.Errorf("weighttransfer: repeated tensor %q", t.Name)
+			return "", 0, fmt.Errorf("weighttransfer: repeated tensor %q", t.Name)
 		}
 		seen[t.Name] = true
 		info, ok := c.shards.Info(t.Name)
 		if !ok || c.shards.Shard[t.Name] != t.Shard || src != t.DType || src != info.Dtype ||
 			!slices.Equal(shape, t.Shape) || !slices.Equal(shape, info.Shape) ||
 			t.Offset != info.Offset || t.Size != info.Size {
-			return "", fmt.Errorf("weighttransfer: tensor %q does not match declared binding", t.Name)
+			return "", 0, fmt.Errorf("weighttransfer: tensor %q does not match declared binding", t.Name)
 		}
 	}
-	return src, nil
+	return src, bytes, nil
 }
