@@ -8,6 +8,7 @@ launch facts and their own SASS.
 	cudavet -checks cargalign,leak ./...   # only these
 	cudavet cubin k.cubin                  # every cubin check
 	cudavet cubin -checks asyncwait -json k.cubin
+	cudavet gate -json -block 128 -arg iters=4 k.ptx  # CheckSync PTX gate
 
 ## Checks and findings
 
