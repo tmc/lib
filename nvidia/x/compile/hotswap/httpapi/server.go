@@ -65,6 +65,9 @@ func New(service Service, resources Resources) (*Handler, error) {
 		return nil, errors.New("httpapi: nil service")
 	}
 	if resources.AdmissionGate != nil {
+		if resources.QualifiedStagesOnly {
+			return nil, errors.New("httpapi: use separate handlers for kernel admission and qualified stages")
+		}
 		if resources.AdmissionGate.Authorize == nil || resources.AdmissionGate.LaunchContract == nil {
 			return nil, errors.New("httpapi: admission requires a receipt authorizer and application launch contract")
 		}

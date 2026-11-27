@@ -44,6 +44,10 @@ type admittingService interface {
 // HasAdmissionGate reports whether this handler requires admission receipts.
 func (h *Handler) HasAdmissionGate() bool { return h != nil && h.resources.AdmissionGate != nil }
 
+// QualifiedStagesOnly reports whether the handler restricts mutations to
+// registration and push of application-qualified stages.
+func (h *Handler) QualifiedStagesOnly() bool { return h != nil && h.resources.QualifiedStagesOnly }
+
 func admissionRefusal(err error) error { return fmt.Errorf("%w: %w", hotswap.ErrAdmission, err) }
 
 func (g AdmissionGate) prepare(ctx context.Context, q Request) (hotswap.CandidateAdmission, error) {

@@ -35,7 +35,8 @@ type SGLangConfig struct {
 	ProfileDir string
 
 	// Debug enables optional diagnostic and hot-swap HTTP routes.
-	Debug DebugHandlers
+	Debug       DebugHandlers
+	DebugRoutes DebugRoutes
 
 	// Tracer records a span per generation request. It may be nil.
 	Tracer *otlp.Tracer
@@ -59,6 +60,12 @@ type SGLangServer struct {
 
 // New returns a server for eng.
 func NewSGLangServer(eng SGLangEngine, cfg SGLangConfig) (*SGLangServer, error) {
+	if (cfg.Debug.GPUVis != nil || cfg.Debug.HotSwap != nil) && (cfg.DebugRoutes.GPUVis != nil || cfg.DebugRoutes.Snapshot != nil || cfg.DebugRoutes.Telemetry != nil || cfg.DebugRoutes.Admission != nil || cfg.DebugRoutes.Hotswap != nil) {
+		return nil, errors.New("serve: configure one set of debug routes")
+	}
+	if err := cfg.DebugRoutes.validate(); err != nil {
+		return nil, err
+	}
 	if eng == nil {
 		return nil, errors.New("sglangserver: nil engine")
 	}

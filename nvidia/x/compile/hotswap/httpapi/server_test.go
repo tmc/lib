@@ -108,7 +108,7 @@ func TestExportedServiceEndpoints(t *testing.T) {
 		if name == "PushWithAdmission" || name == "RegisterQualifiedStage" || name == "PushQualifiedStage" {
 			// The regular stage routes resolve application-owned qualifications.
 			if endpoints[name] != "" {
-				t.Errorf("qualified method has a separate endpoint: %s", name)
+				t.Errorf("policy method has a separate endpoint: %s", name)
 			}
 			continue
 		}

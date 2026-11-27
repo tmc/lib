@@ -30,6 +30,7 @@ import (
 func (s *SGLangServer) HTTP() http.Handler {
 	mux := http.NewServeMux()
 	s.cfg.Debug.mount(mux)
+	s.cfg.DebugRoutes.mount(mux)
 	mux.HandleFunc("POST /generate", s.httpGenerate)
 	mux.HandleFunc("GET /health", s.httpHealth)
 	mux.HandleFunc("GET /health_generate", s.httpHealthGenerate)
