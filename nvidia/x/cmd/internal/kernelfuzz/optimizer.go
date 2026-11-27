@@ -59,15 +59,8 @@ func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, adv
 		if err := proof.CheckBench(run); err != nil {
 			return HillClimbEntry{}, err
 		}
-	} else {
-		for _, sample := range run.Samples {
-			if sample.Source == "cudaprof campaign" || sample.Provenance["optimizer_plan_sha256"] != "" || sample.Provenance["site_window_receipt_sha256"] != "" ||
-				sample.Provenance["site_window_verifier_sha256"] != "" {
-				return HillClimbEntry{}, fmt.Errorf("campaign benchmark requires the planned optimizer and site window path")
-			}
-		}
 	}
-	stage2, err := ImportCudaprofReceipt(bench, advice, req.KernelName)
+	stage2, err := importCudaprofReceipt(bench, advice, req.KernelName, plan != nil)
 	if err != nil {
 		return HillClimbEntry{}, err
 	}
@@ -322,15 +315,28 @@ func optimizerQualified(e *OptimizerEvidence, stage1 *GateReceipt) bool {
 	return true
 }
 
-func optimizerSiteQualified(e *OptimizerEvidence) bool {
+func (entry HillClimbEntry) siteWindowQualified() bool {
+	e := entry.Optimizer
 	if e == nil {
-		return true
+		return entry.siteWindowDigest == ""
 	}
 	planned := e.PlannedBaselinePTX != "" || e.PlannedBaselineLimiter != "" || e.PlannedBaselineSHA256 != ""
 	if planned {
-		return e.SiteWindow != nil && e.SiteWindow.Valid()
+		return e.SiteWindow != nil && e.SiteWindow.Valid() &&
+			entry.siteWindowDigest != "" && entry.siteWindowDigest == entry.siteAcceptanceDigest()
 	}
-	return e.SiteWindow == nil
+	return e.SiteWindow == nil && entry.siteWindowDigest == ""
+}
+
+// siteAcceptanceDigest binds the in-process authority to the evaluated
+// result. The caller and the ledger assign timestamp and attempt separately.
+func (entry HillClimbEntry) siteAcceptanceDigest() string {
+	entry.Attempt, entry.Timestamp = 0, nil
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return ""
+	}
+	return contract.SHA256Hex(data)
 }
 
 func isSHA256(s string) bool {

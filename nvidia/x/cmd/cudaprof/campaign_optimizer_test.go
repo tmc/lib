@@ -254,9 +254,9 @@ func TestOptimizerCampaignEvidence(t *testing.T) {
 			t.Errorf("trial %d wrong provenance: %v", i, p)
 		}
 	}
-	got, err := kernelfuzz.ImportCudaprofReceipt(data, nil, "k")
-	if err != nil || !got.ABBAConsistent || got.BaselineMedianNs != 100 || got.CandidateMedianNs != 90 {
-		t.Fatalf("import = %+v, %v", got, err)
+	if got, err := kernelfuzz.ImportCudaprofReceipt(data, nil, "k"); got != nil || err == nil ||
+		!strings.Contains(err.Error(), "requires the planned optimizer") {
+		t.Fatalf("generic import of planned campaign = %+v, %v", got, err)
 	}
 
 	request := kernelfuzz.GateRequest{KernelName: "k", TargetArch: "sm_103a", PTX: targetPTX, Threads: 32, CTAsPerSM: 1}

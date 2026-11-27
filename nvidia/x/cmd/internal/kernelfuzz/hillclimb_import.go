@@ -16,6 +16,10 @@ import (
 // and optionally attaches findings from an advise JSON report. A compare
 // report provides paired operation medians but cannot establish ABBA order.
 func ImportCudaprofReceipt(compare, advice []byte, operation string) (*GPUReceipt, error) {
+	return importCudaprofReceipt(compare, advice, operation, false)
+}
+
+func importCudaprofReceipt(compare, advice []byte, operation string, allowPlanned bool) (*GPUReceipt, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(compare, &fields); err != nil {
 		return nil, fmt.Errorf("decode cudaprof comparison: %w", err)
@@ -24,7 +28,7 @@ func ImportCudaprofReceipt(compare, advice []byte, operation string) (*GPUReceip
 	var err error
 	switch {
 	case fields["version"] != nil && fields["samples"] != nil:
-		g, err = importBenchRun(compare)
+		g, err = importBenchRun(compare, allowPlanned)
 	case fields["base"] != nil && fields["target"] != nil:
 		g, err = importCompareReport(compare, operation)
 	default:
@@ -89,7 +93,7 @@ func importCompareReport(src []byte, operation string) (*GPUReceipt, error) {
 	return g, nil
 }
 
-func importBenchRun(src []byte) (*GPUReceipt, error) {
+func importBenchRun(src []byte, allowPlanned bool) (*GPUReceipt, error) {
 	run, err := benchfmt.Decode(bytes.NewReader(src))
 	if err != nil {
 		return nil, err
@@ -109,6 +113,10 @@ func importBenchRun(src []byte) (*GPUReceipt, error) {
 	// Benchfmt preserves the input sample order. An ABBA producer records
 	// A for baseline and B for candidate in each sample's provenance.
 	for i, sample := range run.Samples {
+		if !allowPlanned && (sample.Source == "cudaprof campaign" || sample.Provenance["optimizer_plan_sha256"] != "" ||
+			sample.Provenance["site_window_receipt_sha256"] != "" || sample.Provenance["site_window_verifier_sha256"] != "") {
+			return nil, errors.New("campaign benchmark requires the planned optimizer and site window path")
+		}
 		sameWork = sameWork && sample.Name == first.Name && sample.Scope == first.Scope
 		for _, key := range keys {
 			if strings.TrimSpace(sample.Provenance[key]) != device[key] {

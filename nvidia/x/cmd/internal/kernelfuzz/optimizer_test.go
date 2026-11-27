@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/windowattest"
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
@@ -228,6 +229,50 @@ func TestEvaluateOptimizer(t *testing.T) {
 				}
 				if err := AppendLedger(oldPath, old); err == nil {
 					t.Fatal("appended a new planned acceptance without verified window")
+				}
+				old.Optimizer.SiteWindow = &windowattest.Binding{
+					VerifierSHA256: contract.SHA256Hex([]byte("verifier")),
+					ReceiptSHA256:  contract.SHA256Hex([]byte("substituted receipt")),
+					CampaignSHA256: contract.SHA256Hex([]byte("campaign")),
+					PlanSHA256:     contract.SHA256Hex([]byte("plan")),
+					GPU:            "GPU-01000000-0000-0000-0000-000000000001",
+				}
+				if !old.Optimizer.SiteWindow.Valid() {
+					t.Fatal("bad substitution fixture")
+				}
+				if err := AppendLedger(oldPath, old); err == nil {
+					t.Fatal("appended planned acceptance with substituted provenance")
+				}
+				// Simulate the authority assigned by the successful evaluator.
+				old.siteWindowDigest = old.siteAcceptanceDigest()
+				if _, ok := BestAccepted([]HillClimbEntry{old}); !ok {
+					t.Fatal("rejected in-process verified acceptance")
+				}
+				saved, err := AppendLedgerEntry(oldPath, old)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := BestAccepted([]HillClimbEntry{saved}); !ok {
+					t.Fatal("ledger attempt number invalidated in-process acceptance")
+				}
+				oldEntries, err = ReadLedger(oldPath)
+				if err != nil || len(oldEntries) != 2 || oldEntries[1].Optimizer.SiteWindow == nil {
+					t.Fatalf("lost persisted site provenance: %v", err)
+				}
+				if _, ok := BestAccepted(oldEntries); ok {
+					t.Fatal("selected planned acceptance from JSON provenance")
+				}
+				if err := AppendLedger(oldPath, oldEntries[1]); err == nil {
+					t.Fatal("reappended planned acceptance from JSON provenance")
+				}
+				copy := saved
+				copy.ParentID = contract.SHA256Hex([]byte("different parent"))
+				if _, ok := BestAccepted([]HillClimbEntry{copy}); ok {
+					t.Fatal("selected a modified live entry")
+				}
+				saved.Optimizer.SiteWindow.ReceiptSHA256 = contract.SHA256Hex([]byte("another receipt"))
+				if err := AppendLedger(oldPath, saved); err == nil {
+					t.Fatal("appended a live entry with replaced receipt")
 				}
 				stage1 := *e.Stage1
 				stage1.CubinSHA256 = contract.SHA256Hex([]byte("candidate cubin fixture"))

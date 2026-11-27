@@ -220,5 +220,8 @@ func (p *OptimizerPlan) evaluate(ctx context.Context, req GateRequest, bench, ad
 		return e, err
 	}
 	e.ParentID = parent
+	if e.Verdict == Accepted {
+		e.siteWindowDigest = e.siteAcceptanceDigest()
+	}
 	return e, nil
 }

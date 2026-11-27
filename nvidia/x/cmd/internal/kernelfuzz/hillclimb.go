@@ -42,6 +42,9 @@ type HillClimbEntry struct {
 	Optimizer   *OptimizerEvidence `json:"optimizer,omitempty"`
 	Verdict     string             `json:"verdict"`
 	Reason      string             `json:"reason"`
+
+	// Set only after the planned evaluation verifies the site window.
+	siteWindowDigest string
 }
 
 const (
@@ -188,7 +191,7 @@ func AppendLedgerEntry(path string, entry HillClimbEntry) (HillClimbEntry, error
 			entry.Attempt = old.Attempt + 1
 		}
 	}
-	if entry.Verdict == Accepted && !optimizerSiteQualified(entry.Optimizer) {
+	if entry.Verdict == Accepted && !entry.siteWindowQualified() {
 		return HillClimbEntry{}, errors.New("planned optimizer acceptance requires verified site window evidence")
 	}
 	if err := validateLedgerEntry(entry); err != nil {
@@ -288,11 +291,13 @@ func validGPU(g *GPUReceipt) bool {
 func faster(g *GPUReceipt) bool { return validGPU(g) && g.CandidateMedianNs < g.BaselineMedianNs }
 
 // BestAccepted selects the lowest accepted median, breaking ties by ID.
+// Planned entries require live verification in this process. Reading the ledger
+// retains their site provenance for audit without restoring that authority.
 func BestAccepted(entries []HillClimbEntry) (HillClimbEntry, bool) {
 	var best HillClimbEntry
 	for _, e := range entries {
 		if e.Verdict != Accepted || e.Stage1 == nil || !e.Stage1.Pass || !faster(e.Stage2) ||
-			(e.Optimizer != nil && (!optimizerQualified(e.Optimizer, e.Stage1) || !optimizerSiteQualified(e.Optimizer))) {
+			!e.siteWindowQualified() || (e.Optimizer != nil && !optimizerQualified(e.Optimizer, e.Stage1)) {
 			continue
 		}
 		if best.Stage2 == nil || e.Stage2.CandidateMedianNs < best.Stage2.CandidateMedianNs ||
