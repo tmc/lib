@@ -304,6 +304,26 @@ type Server struct {
 	BenchCount     int    `json:"bench_count"`
 	InferbenchSpec string `json:"inferbench_spec"`
 	HomeDir        string `json:"home_dir"`
+
+	GPUVisRetainedBundle                    string `json:"gpuvis_retained_bundle"`
+	ServeBatchArgmaxManifest                string `json:"serve_batch_argmax_manifest"`
+	ServeBatchArgmaxManifestSHA256          string `json:"serve_batch_argmax_manifest_sha256"`
+	ServeBatchArgmaxOptimizerAllowedSigners string `json:"serve_batch_argmax_optimizer_allowed_signers"`
+	ServeBatchArgmaxOptimizerAuthorization  string `json:"serve_batch_argmax_optimizer_authorization"`
+	ServeBatchArgmaxOptimizerPrincipal      string `json:"serve_batch_argmax_optimizer_principal"`
+	ServeBatchArgmaxOptimizerSignature      string `json:"serve_batch_argmax_optimizer_signature"`
+	TPGPUVisProfileDir                      string `json:"tp_gpuvis_profile_dir"`
+	TPGPUVisPublish                         bool   `json:"tp_gpuvis_publish"`
+	TPGPUVisPublisherConfig                 string `json:"tp_gpuvis_publisher_config"`
+	TPGPUVisWindow                          int64  `json:"tp_gpuvis_window"`
+	CUDAProfFinalize                        string `json:"cudaprof_finalize"`
+	CUDAProfGraphLifecycle                  string `json:"cudaprof_graph_lifecycle"`
+	CUDAProfMetrics                         string `json:"cudaprof_metrics"`
+	CUDAProfPcsampling                      string `json:"cudaprof_pcsampling"`
+	CUDAProfPmSampling                      string `json:"cudaprof_pm_sampling"`
+	CUDAProfSession                         string `json:"cudaprof_session"`
+	CUDAVisibleDevices                      string `json:"cuda_visible_devices"`
+	LlamaGPUVisToken                        string `json:"llama_gpuvis_token"`
 	// MMapPack is llama-infer's -mmap-pack output directory.
 	MMapPack string `json:"mmap_pack"`
 	// ServeCert and ServeCertID are llama-infer's -serve-cert serving

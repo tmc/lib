@@ -958,6 +958,7 @@ const genDocSkip = "not a kernel: in doc comments of the cudabind-generated bind
 
 var miscSites = map[string]site{
 	"examples/llama-infer/batch_argmax_campaign.go": {n: 1, skip: "not a kernel: matches a CUDA declaration in input source"},
+	"nvidia/x/compile/batchargmax/source.go":        {n: 1, skip: "not a kernel: matches a CUDA declaration in input source"},
 	qwen35Dir + "/kv_quant_source.go":               {n: 1, units: []string{"qwen35/kv-quant"}},
 	fp4PagedDir + "/fp4_paged.cu":                   {n: 9, units: []string{"kv/fp4-paged"}},
 	"nvidia/x/nn/shortconv/device.cu":               {n: 1, skip: "not built by any non-test code path: shortconv exposes DeviceSource for external CUDA callers and has no in-tree compiler or launcher"},

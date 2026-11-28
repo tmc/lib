@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/compile/batchargmax"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
@@ -44,7 +45,8 @@ func runBatchArgmaxCampaign(args []string, out io.Writer) error {
 	fs.BoolVar(&o.baselineOnly, "prepare-baseline-only", false, "retain the stock module for the baseline pilot")
 	fs.StringVar(&o.pilotSHA, "pilot-baseline-sha256", "", "single audited baseline CUBIN SHA-256 for a diagnostic pilot")
 	fs.StringVar(&o.source, "candidate-source", "", "reviewed full replacement CUDA source for preparation")
-	candidateSource := fs.Bool("emit-candidate-source", false, "emit the production CUDA source with one kernel-local register cap")
+	candidateSource := fs.Bool("emit-candidate-source", false, "emit the production CUDA source with one reviewed recipe or register cap")
+	sourceRecipe := fs.String("source-recipe", "", "source recipe for -emit-candidate-source")
 	registers := fs.Int("max-registers", 0, "register cap for -emit-candidate-source")
 	oracle := fs.Bool("oracle", false, "emit the exact expected tokens without CUDA")
 	if err := fs.Parse(args); err != nil {
@@ -59,7 +61,18 @@ func runBatchArgmaxCampaign(args []string, out io.Writer) error {
 	switch {
 	case *candidateSource:
 		if *oracle || o.cubin != "" || o.digests != "" || o.output != "" || o.prepare != "" || o.source != "" || o.baselineOnly || o.pilotSHA != "" {
-			return errors.New("BatchArgmax source emission accepts only the register budget")
+			return errors.New("BatchArgmax source emission accepts only a source recipe or register budget")
+		}
+		if *sourceRecipe != "" {
+			if *registers != 0 || *sourceRecipe != batchargmax.PairedLoad {
+				return errors.New("unsupported or conflicting BatchArgmax source recipe")
+			}
+			source, err := batchargmax.RewritePairedLoad([]byte(ForwardKernelsCUDA))
+			if err != nil {
+				return err
+			}
+			_, err = out.Write(source)
+			return err
 		}
 		source, err := batchArgmaxCandidateSource(ForwardKernelsCUDA, *registers)
 		if err != nil {
@@ -67,6 +80,8 @@ func runBatchArgmaxCampaign(args []string, out io.Writer) error {
 		}
 		_, err = io.WriteString(out, source)
 		return err
+	case *sourceRecipe != "":
+		return errors.New("BatchArgmax source recipe requires -emit-candidate-source")
 	case *registers != 0:
 		return errors.New("BatchArgmax register budget requires -emit-candidate-source")
 	case *oracle:

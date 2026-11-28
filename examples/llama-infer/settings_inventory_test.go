@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type settingsInput struct {
@@ -238,8 +239,96 @@ func unregisteredSettingsInputs(inputs []settingsInput) []string {
 		"model-name": true, "parity": true, "addr": true, "max-tokens": true,
 		"max-batch": true, "max-seq": true, "device": true, "graph": true, "exact-replay": true, "batch-invariant": true,
 	}
+	// Each offline command parses its own FlagSet before serving bootstrap.
+	commandFlags := map[string]map[string]bool{
+		"batch_argmax_campaign.go": {
+			"artifact-sha256s":      true,
+			"candidate-source":      true,
+			"cubin":                 true,
+			"emit-candidate-source": true,
+			"max-registers":         true,
+			"oracle":                true,
+			"output-digest-file":    true,
+			"pilot-baseline-sha256": true,
+			"prepare-baseline-only": true,
+			"prepare-dir":           true,
+			"source-recipe":         true,
+			"vocab":                 true,
+		},
+		"batch_argmax_manifest.go": {
+			"candidate-source":          true,
+			"candidate-source-sha256":   true,
+			"kernel-receipt":            true,
+			"optimizer-allowed-signers": true,
+			"optimizer-authorization":   true,
+			"optimizer-principal":       true,
+			"optimizer-signature":       true,
+			"stage-receipt":             true,
+			"stage-receipt-sha256":      true,
+		},
+		"batch_argmax_receipt.go": {
+			"artifact-sha256s": true,
+			"base":             true,
+			"candidate":        true,
+			"min-speedup":      true,
+			"out-dir":          true,
+			"rounds":           true,
+			"seed":             true,
+			"vocab":            true,
+			"warmup":           true,
+		},
+		"batch_argmax_stage_prepare.go": {
+			"build-dir":             true,
+			"compiler":              true,
+			"compiler-sha256":       true,
+			"cuda-toolkit":          true,
+			"kernel-receipt":        true,
+			"kernel-receipt-sha256": true,
+		},
+		"serve_gpuvis_pair.go": {
+			"counter-journal-dir":     true,
+			"counter-metrics-dir":     true,
+			"counter-timeline":        true,
+			"counter-timeline-sha256": true,
+			"pc-journal-dir":          true,
+			"pc-timeline":             true,
+			"pc-timeline-sha256":      true,
+		},
+		"serve_gpuvis_prepare.go": {
+			"capture":      true,
+			"counter-only": true,
+			"device":       true,
+			"entry":        true,
+			"inventory":    true,
+			"module":       true,
+			"ordinal":      true,
+			"out-dir":      true,
+			"period":       true,
+			"session":      true,
+		},
+		"serve_gpuvis_retain.go": {
+			"cubin-sha256": true,
+			"device":       true,
+			"generation":   true,
+			"metrics-dir":  true,
+			"mode":         true,
+			"out-dir":      true,
+			"pid":          true,
+			"producer-dir": true,
+			"server":       true,
+			"session":      true,
+			"timeout":      true,
+		},
+	}
 	var missing []string
 	for _, in := range inputs {
+		path := filepath.ToSlash(in.pos.Filename)
+		if in.kind == "env" && in.name == cudaprof.CompletionMarkerEnv && (path == "batch_argmax_campaign_linux.go" || path == "batch_argmax_receipt_linux.go") {
+			continue
+		}
+		if in.kind == "flag" && commandFlags[path][in.name] {
+			continue
+		}
 		if in.kind == "flag" && filepath.ToSlash(in.pos.Filename) == "cmd/qwen35-serve/main.go" && qwenFlags[in.name] {
 			continue
 		}

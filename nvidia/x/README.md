@@ -12,6 +12,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | Package | Package documentation |
 | --- | --- |
 | [compile/artifact](compile/artifact/) | Package artifact provides deterministic manifests, multi-root tar bundling, settle-gated publication, pod-local install coordination, and bounded chunk lease management for compiled GPU caches (such as CUDA graphs, Triton, DeepGEMM, FlashInfer, CuTe DSL, and torch.compile caches). |
+| [compile/batchargmax](compile/batchargmax/) | Package batchargmax defines the deterministic BatchArgmax source recipe. |
 | [compile/budget](compile/budget/) | Package budget checks CUDA compilation resource budgets (registers, stack frames, spill loads/stores, and shared memory) across target SM architectures and enforces the repository-wide kernel census. |
 | [compile/cudakorrect](compile/cudakorrect/) | Package cudakorrect implements a staged kernel correctness harness and deterministic txtar iteration bundle emitter for CUDA C, PTX, Tile IR, and SASS candidates. |
 | [compile/cudalsp](compile/cudalsp/) | Package cudalsp implements a pure-Go Language Server Protocol (LSP 3.17) server and multi-language analysis engine for GPU kernel development. |
@@ -64,6 +65,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [host/timing](host/timing/) | Package timing provides paired ABBA timing, trial receipts, statistical estimators, co-run and goodput harnesses, load and judge profiles, and host quietness checks. |
 | [host/traysup](host/traysup/) | Package traysup implements a hardened local process supervisor for GPU development pods. |
 | [host/txtar](host/txtar/) | Package txtar implements a pure-stdlib reader, formatter, manifest builder, and versioned in-memory virtual workspace ([VFS]) for txtar archives. |
+| [host/weighttransfer](host/weighttransfer/) | Package weighttransfer transfers independently pinned safetensors weights. |
 | [ir/contract](ir/contract/) | Package contract defines declarative kernel launch contracts, host-side preflight validation, and digest-bound proof certificates for Tile IR kernels. |
 | [ir/egraph](ir/egraph/) | Package egraph implements a lightweight, pure-Go E-Graph (equivalence graph) and equality saturation engine for term rewriting, program optimization, kernel fusion, declarative CUDA Tile C++ generation, and sub-byte quantized inference. |
 | [ir/graph](ir/graph/) | Package graph provides the core tensor computation DAG IR, fluent tensor construction, einsum rank canonicalization, speed-of-light bounds, device function emission, and model architecture fact extraction. |
