@@ -34,6 +34,7 @@ type nativeArgmaxStep struct {
 	Position   int                         `json:"position"`
 	Prior      int32                       `json:"prior"`
 	Token      int32                       `json:"token"`
+	CacheOwner uint64                      `json:"kv_owner,omitempty"`
 	Generation uint64                      `json:"kv_generation"`
 	Identity   hotswap.StageLaunchIdentity `json:"identity"`
 	cache      *SequenceKVCache
@@ -43,8 +44,25 @@ type nativeArgmaxTrace struct {
 	*cudaServingBackend
 	mu        sync.Mutex
 	completed []hotswap.StageLaunchIdentity
+	owners    nativeArgmaxOwners
 	steps     []nativeArgmaxStep
 	released  chan string
+}
+
+// nativeArgmaxOwners retains pointer keys for the life of one trace. The
+// packet exposes only observations' ordinal identities.
+type nativeArgmaxOwners map[*SequenceKVCache]uint64
+
+func (owners *nativeArgmaxOwners) observe(cache *SequenceKVCache) uint64 {
+	if *owners == nil {
+		*owners = make(nativeArgmaxOwners)
+	}
+	id := (*owners)[cache]
+	if id == 0 {
+		id = uint64(len(*owners)) + 1
+		(*owners)[cache] = id
+	}
+	return id
 }
 
 func (b *nativeArgmaxTrace) observe(id hotswap.StageLaunchIdentity) {
@@ -74,7 +92,11 @@ func (b *nativeArgmaxTrace) DecodeBatch(ctx context.Context, states []*continuou
 	if len(b.completed) != before+1 {
 		return []continuousbatch.Result{{Err: errors.New("decode did not complete exactly one qualified stage invocation")}}
 	}
-	b.steps = append(b.steps, nativeArgmaxStep{RequestID: s.ID, Position: s.Position, Prior: s.Current,
+	var owner uint64
+	if b.owners != nil {
+		owner = b.owners.observe(row.cache)
+	}
+	b.steps = append(b.steps, nativeArgmaxStep{CacheOwner: owner, RequestID: s.ID, Position: s.Position, Prior: s.Current,
 		Token: result[0].Token.ID, Generation: row.generation, Identity: b.completed[before], cache: row.cache})
 	return result
 }
@@ -242,6 +264,9 @@ func runNativeBatchArgmaxServingContinuity(t *testing.T, optimizer bool) {
 	}
 	cfg.BatchArgmaxStage, cfg.batchArgmaxControl = control.binding, control
 	trace := &nativeArgmaxTrace{released: make(chan string, 2)}
+	if optimizer {
+		trace.owners = make(nativeArgmaxOwners)
+	}
 	record := control.binding.Observe
 	control.binding.Observe = func(id hotswap.StageLaunchIdentity) {
 		record(id)
@@ -425,6 +450,9 @@ func runNativeBatchArgmaxServingContinuity(t *testing.T, optimizer bool) {
 		if !reflect.DeepEqual(oldID, steps[3].Identity) {
 			t.Fatal("completed request did not report the launch identity held during selection")
 		}
+		if !validNativeArgmaxOwners(steps) {
+			t.Fatal("request KV owners changed or overlapped")
+		}
 		authorization.HeldIdentity = oldID
 	}
 	for arm, want := range []response{base, swapped} {
@@ -465,7 +493,7 @@ func runNativeBatchArgmaxServingContinuity(t *testing.T, optimizer bool) {
 	scope := "greedy width-one eager serving continuity and exact token parity with a pinned launch owner across selection. Timing, device overlap, and executable build provenance require separate evidence"
 	if authorization != nil {
 		filename = "native-batch-argmax-optimizer-continuity.json"
-		schema = "llama-batch-argmax-continuity/v2"
+		schema = "llama-batch-argmax-continuity/v3"
 		scope += ". Independent process closure and lease release require external evidence"
 	}
 	f, err := os.OpenFile(filepath.Join(dir, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -516,4 +544,17 @@ func assertNativeArgmaxIdentity(t *testing.T, got hotswap.StageLaunchIdentity, s
 		fn.CUBINSHA256 != strings.TrimPrefix(kernel.CUBINSHA256, "sha256:") {
 		t.Fatalf("loaded kernel pin differs from reviewed pair: %+v, expected %+v", fn, kernel)
 	}
+}
+
+func validNativeArgmaxOwners(steps []nativeArgmaxStep) bool {
+	if len(steps) != 6 || steps[0].CacheOwner == 0 || steps[3].CacheOwner == 0 ||
+		steps[0].CacheOwner == steps[3].CacheOwner {
+		return false
+	}
+	for i, step := range steps {
+		if step.CacheOwner != steps[i/3*3].CacheOwner {
+			return false
+		}
+	}
+	return true
 }
