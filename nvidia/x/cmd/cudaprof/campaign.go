@@ -223,6 +223,10 @@ func (o *campaignOptions) measureCapture(path string, arm int) (campaignMeasurem
 	if err != nil {
 		return campaignMeasurement{}, err
 	}
+	return o.measureRetainedCapture(cap, arm)
+}
+
+func (o *campaignOptions) measureRetainedCapture(cap *cudaprof.Capture, arm int) (campaignMeasurement, error) {
 	if err := cudaprof.Require(captureIsolation(cap), o.requireIsolation[arm]); err != nil {
 		return campaignMeasurement{}, err
 	}

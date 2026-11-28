@@ -24,9 +24,12 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
+const optimizerPairedLoadRecipe = "batch-argmax-paired-load-v1"
+
 // Read only the public receipt fields consumed by this command. The command
 // also runs against plans produced by a separately built cudavet.
 type optimizerCampaignPlan struct {
+	SourceRecipe    string   `json:"source_recipe,omitempty"`
 	BaselinePTX     string   `json:"baseline_ptx_sha256"`
 	BaselineCubin   string   `json:"baseline_cubin_sha256"`
 	CompilerReceipt string   `json:"compiler_receipt_sha256"`
@@ -134,6 +137,11 @@ func parseOptimizerCampaign(data []byte, stdout io.Writer) (*campaignOptions, er
 	if plan.Candidate.Verdict != "pending_gpu" || !stage.Pass || stage.KernelName == "" || stage.TargetArch == "" ||
 		stage.PTX != campaignDigest([]byte(plan.CandidatePTX)) || plan.CandidatePTX == "" || len(plan.CampaignArgs) == 0 {
 		return nil, errors.New("optimizer campaign: need a pending host-audited plan with bound candidate PTX and campaign arguments")
+	}
+	if plan.SourceRecipe != "" && (plan.SourceRecipe != optimizerPairedLoadRecipe ||
+		stage.KernelName != "BatchArgmax" || !trialDigest(plan.BaselineCubin) ||
+		!trialDigest(stage.Cubin) || !trialDigest(plan.CompilerReceipt)) {
+		return nil, errors.New("optimizer campaign: paired-load recipe requires a compiler-bound BatchArgmax CUBIN in both arms")
 	}
 	o, err := parseCampaignArgs(plan.CampaignArgs, stdout)
 	if err != nil {
@@ -285,6 +293,8 @@ type optimizerReportSet struct {
 }
 
 type optimizerTrialReport struct {
+	PCCapture         string `json:"pc_capture,omitempty"`
+	PCCaptureSHA256   string `json:"pc_capture_sha256,omitempty"`
 	DiagnosticCapture string `json:"diagnostic_capture"`
 	CaptureSHA256     string `json:"capture_sha256"`
 	Report            string `json:"report"`
@@ -363,6 +373,7 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 			return err
 		}
 	}
+	requiresPC := plan.SourceRecipe != ""
 	o, err := parseOptimizerCampaign(planBytes, io.Discard)
 	if err != nil {
 		return err
@@ -388,6 +399,8 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 	usedReports := make(map[string]bool)
 	usedCaptures := make(map[string]bool)
 	usedDiagnostics := make(map[string]bool)
+	usedRaw, usedSessions := make(map[string]bool), make(map[string]bool)
+	var sharedPC optimizerPCConfiguration
 	var hardware optimizerHardware
 	for i, block := range campaign.Blocks {
 		if block.Number != i+1 || len(block.Runs) != 8 || len(block.Excluded) != 0 || len(block.ShapeUnevaluable) != 0 || block.DeviceWindowEffectPct == nil {
@@ -422,10 +435,21 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 				return fmt.Errorf("campaign evidence: block %d run %d repeats a retained capture", i+1, j+1)
 			}
 			usedCaptures[trial.CaptureSHA256] = true
-			if err := checkCampaignFile(run.Capture, trial.CaptureSHA256); err != nil {
-				return err
+			var m campaignMeasurement
+			var timingCap *cudaprof.Capture
+			if requiresPC {
+				var digest string
+				timingCap, digest, err = readAlignmentCapture(run.Capture, cudaprof.Limits{})
+				if err != nil || digest != trial.CaptureSHA256 {
+					return errors.Join(errors.New("campaign evidence: timing capture differs from original SHA-256"), err)
+				}
+				m, err = o.measureRetainedCapture(timingCap, armIndex)
+			} else {
+				if err := checkCampaignFile(run.Capture, trial.CaptureSHA256); err != nil {
+					return err
+				}
+				m, err = measure(o, run.Capture, armIndex)
 			}
-			m, err := measure(o, run.Capture, armIndex)
 			if err != nil {
 				return fmt.Errorf("campaign evidence: decode trial capture: %w", err)
 			}
@@ -439,8 +463,10 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 			if m.WindowNanos != run.WindowNanos {
 				return fmt.Errorf("campaign evidence: block %d run %d timing differs from retained capture", i+1, j+1)
 			}
-			if err := checkCampaignFile(run.Capture, trial.CaptureSHA256); err != nil {
-				return err
+			if !requiresPC {
+				if err := checkCampaignFile(run.Capture, trial.CaptureSHA256); err != nil {
+					return err
+				}
 			}
 			id, arm := "A", "base"
 			if position == 1 || position == 2 {
@@ -506,6 +532,61 @@ func exportCampaignEvidence(campaignPath, planPath, reportPath string, stdout io
 				"report_set_sha256": digests[reportPath],
 				"binary_sha256":     campaign.ArtifactSHA256[arm+"_binary"],
 				"ptx_sha256":        campaign.ArtifactSHA256[arm+"_ptx"],
+			}
+			if requiresPC {
+				pc, err := optimizerPCTrial(filepath.Dir(reportPath), trial, stage.KernelName, stage.TargetArch,
+					campaign.ArtifactSHA256[arm+"_cubin"], m, run, recomputed.TrialEvidence)
+				if err != nil {
+					return fmt.Errorf("campaign evidence: block %d run %d PC capture: %w", i+1, j+1, err)
+				}
+
+				timingStatus := captureExportStatus(timingCap)
+				diagnosticStatus := captureExportStatus(diagnostic)
+				if timingStatus.PCSampling != nil || diagnosticStatus.PCSampling != nil {
+					return errors.New("campaign evidence: latency timing and counter diagnostics cannot collect PC samples")
+				}
+				timingJournal, err := optimizerCUDAJournal(m.Records.Journals, timingStatus.TargetPID)
+				if err != nil {
+					return err
+				}
+				if err := checkOptimizerScopeSession(timingCap, timingJournal, timingStatus.Session); err != nil {
+					return fmt.Errorf("campaign evidence: timing scope: %w", err)
+				}
+				d := recomputed.TrialEvidence
+				if diagnosticStatus.TargetPID <= 0 || d.PID != uint64(diagnosticStatus.TargetPID) {
+					return errors.New("campaign evidence: diagnostic evidence is not from the exact target process")
+				}
+				diagnosticJournal := timeline.Journal{Name: d.Journal, Process: d.PID, Generation: d.Generation}
+				if err := checkOptimizerScopeSession(diagnostic, diagnosticJournal, d.Session); err != nil {
+					return fmt.Errorf("campaign evidence: diagnostic scope: %w", err)
+				}
+				provenance["timing_session"] = timingStatus.Session
+				provenance["diagnostic_session"] = recomputed.TrialEvidence.Session
+				provenance["pc_grid"] = optimizerPCShape(recomputed.TrialEvidence.Grid)
+				provenance["pc_block"] = optimizerPCShape(recomputed.TrialEvidence.Block)
+				for _, id := range []struct{ sha, session string }{
+					{trial.CaptureSHA256, timingStatus.Session},
+					{diagnosticSHA, recomputed.TrialEvidence.Session},
+					{trial.PCCaptureSHA256, pc.session},
+				} {
+					if usedRaw[id.sha] || usedSessions[id.session] || !validPCSession(id.session) {
+						return errors.New("campaign evidence: PC, diagnostic and timing captures must have distinct raw digests and injector sessions")
+					}
+					usedRaw[id.sha], usedSessions[id.session] = true, true
+				}
+				config := optimizerPCConfiguration{
+					period: pc.period, runtimeCUPTI: pc.runtimeCUPTI, hardwareBytes: pc.hardwareBytes, launches: pc.launches,
+					grid: recomputed.TrialEvidence.Grid, block: recomputed.TrialEvidence.Block,
+				}
+				if len(result.Samples) == 0 {
+					sharedPC = config
+				}
+				if config != sharedPC {
+					return errors.New("campaign evidence: PC sampling period, buffer size, CUPTI version, launch count or geometry differ across trials")
+				}
+				if err := pc.addProvenance(provenance, trial.PCCaptureSHA256); err != nil {
+					return err
+				}
 			}
 			if b := independent.Binding(); b.Valid() {
 				provenance["site_window_receipt_sha256"] = b.ReceiptSHA256

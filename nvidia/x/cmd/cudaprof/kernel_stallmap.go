@@ -218,6 +218,25 @@ func pcReplaySummary(data []byte) error {
 // replayPCJournal uses the retained wire records. The pprof projection uses
 // broad stall groups and cannot recover the original per-PC reason counts.
 func replayPCJournal(data []byte, maxRecords, maxBytes int64, id wire.Identity, kernel string, module uint32, digest string, cubinSize int) ([]limiter.PCSample, uint64, error) {
+	return replayPCJournalWithSummary(data, maxRecords, maxBytes, id, kernel, module, digest, cubinSize, nil)
+}
+
+type pcReplayDetails struct {
+	counts     capturePCSampling
+	capability pcReplayCapability
+}
+
+type pcReplayCapability struct {
+	PCSampling   string `json:"pc_sampling"`
+	Period       uint32 `json:"pc_sampling_period"`
+	RuntimeCUPTI uint32 `json:"runtime_cupti"`
+}
+
+func (c pcReplayCapability) valid() bool {
+	return c.PCSampling == "requested" && c.Period >= 5 && c.Period <= 31 && c.RuntimeCUPTI != 0
+}
+
+func replayPCJournalWithSummary(data []byte, maxRecords, maxBytes int64, id wire.Identity, kernel string, module uint32, digest string, cubinSize int, details *pcReplayDetails) ([]limiter.PCSample, uint64, error) {
 	r, err := timeline.OpenJournal(data, maxBytes)
 	if err != nil {
 		return nil, 0, err
@@ -256,6 +275,11 @@ func replayPCJournal(data []byte, maxRecords, maxBytes int64, id wire.Identity, 
 			case !bootstrap && record.Kind == wire.KindBootstrap && p.Kind == "bootstrap":
 				bootstrap = true
 			case !capability && record.Kind == wire.KindCapability && p.Kind == "capability":
+				if details != nil {
+					if err := json.Unmarshal(record.Payload, &details.capability); err != nil || !details.capability.valid() {
+						return nil, 0, errors.New("PC journal lacks a valid runtime and sampling period")
+					}
+				}
 				capability = true
 			default:
 				return nil, 0, errors.New("invalid or repeated PC journal bootstrap or capability")
@@ -274,6 +298,10 @@ func replayPCJournal(data []byte, maxRecords, maxBytes int64, id wire.Identity, 
 				return nil, 0, errors.New("PC journal did not finalize without loss")
 			}
 			finalized = true
+		case wire.KindPMSample:
+			if details != nil {
+				return nil, 0, errors.New("raw PC capture also contains PM sampling")
+			}
 		case wire.KindModule, wire.KindPCSample:
 			var p captureRecordPayload
 			if err := json.Unmarshal(record.Payload, &p); err != nil {
@@ -333,6 +361,9 @@ func replayPCJournal(data []byte, maxRecords, maxBytes int64, id wire.Identity, 
 		summary.Total != folded || summary.Folded != folded || uint64(summary.Distinct) != rows ||
 		uint64(summary.Written) != rows || total == 0 {
 		return nil, 0, errors.New("PC journal lacks a complete loss-free sampling summary or requested samples")
+	}
+	if details != nil {
+		details.counts = *summary
 	}
 	return points, total, nil
 }
