@@ -198,11 +198,19 @@ type Journal struct {
 	Generation uint64 `json:"generation,omitempty"`
 }
 
+// ModuleImage identifies the code image reported for a driver module in a journal.
+type ModuleImage struct {
+	Journal string
+	ID      uint32
+	SHA256  string
+}
+
 // Records is everything [Decode] reads out of the journals.
 type Records struct {
 	UnifiedMemory  []UnifiedMemory
 	MemoryPolicies []MemoryPolicy
 	Activities     []Activity
+	ModuleImages   []ModuleImage
 	// APIs holds the host API calls by correlation id. Their Device is zero
 	// and their Thread is the host thread that made the call.
 	APIs     map[uint32]Span
@@ -544,6 +552,7 @@ type recordPayload struct {
 	GraphNodeID        uint64  `json:"graph_node_id"`
 	RuntimeCorrelation uint32  `json:"runtime_correlation"`
 	ModuleID           uint32  `json:"module_id"`
+	ModuleSHA256       string  `json:"module_sha256"`
 	OverheadKind       uint32  `json:"overhead_kind"`
 	SyncType           uint32  `json:"sync_type"`
 	Dropped            uint64  `json:"dropped"`
@@ -848,6 +857,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 	// a kernel is made before the kernel's record is drained, and ids are
 	// unique only within a process.
 	var gemms []GEMM
+	var moduleImages []ModuleImage
 	gemmIndex := make(map[uint64]int)
 	gemmLaunch := make(map[uint32]int)
 	firstActivity := len(out.Activities)
@@ -888,6 +898,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 					}
 				}
 				out.GEMMs = append(out.GEMMs, gemms...)
+				out.ModuleImages = append(out.ModuleImages, moduleImages...)
 				return seenActivities, nil
 			case errors.Is(err, io.ErrUnexpectedEOF):
 				return 0, fmt.Errorf("journal %s is truncated after %d record(s): its final frame is incomplete, so the timeline ends at an unknown point", name, summary.Records)
@@ -910,6 +921,11 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 		}
 		noCUDA.Observe(r.Kind, payload.Subtype, r.Payload)
 		switch r.Kind {
+		case wire.KindModule:
+			if payload.Kind != "module" {
+				return 0, fmt.Errorf("journal %s record %d is not a module record", name, r.Sequence)
+			}
+			moduleImages = append(moduleImages, ModuleImage{Journal: name, ID: payload.ModuleID, SHA256: payload.ModuleSHA256})
 		case wire.KindActivity:
 			if payload.Dropped > 0 {
 				return 0, fmt.Errorf("journal %s reports %d dropped record(s), so the timeline is missing activities", name, payload.Dropped)

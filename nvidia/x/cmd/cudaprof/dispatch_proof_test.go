@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
@@ -152,5 +153,31 @@ func writeDispatchProofJSON(t *testing.T, path string, v any) {
 	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestDispatchProofJournalModule(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	b := newProcessJournalBuilder(1, 1)
+	b.append(wire.KindModule, map[string]any{
+		"kind": "module", "module_id": 22, "module_sha256": digest,
+	})
+	b.append(wire.KindActivity, map[string]any{
+		"kind": "activity", "subtype": "kernel", "valid": true, "start": 1, "end": 2,
+		"name": "required", "module_id": 22,
+	})
+	b.append(wire.KindFinalized, map[string]any{"kind": "finalized"})
+	dir := t.TempDir()
+	trace := filepath.Join(dir, "trace.journal")
+	if err := os.WriteFile(trace, b.buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect := filepath.Join(dir, "expect.json")
+	writeDispatchProofJSON(t, expect, cudaprof.DispatchExpectation{
+		Required: []cudaprof.KernelExpectation{{Name: "required", ExpectedCubinSHA256: []string{digest}}},
+	})
+	var out bytes.Buffer
+	if err := runDispatchProofCLI([]string{"dispatch-proof", "-trace", trace, "-expect", expect}, &out); err != nil {
+		t.Fatalf("dispatch proof: %v: %s", err, &out)
 	}
 }

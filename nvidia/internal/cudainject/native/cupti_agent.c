@@ -614,6 +614,8 @@ static atomic_uint range_opens;
 static int dormant_requested;
 static int dormant_active;
 static int dormant_api_callbacks_armed;
+static int dormant_range_callbacks_wanted;
+static pthread_mutex_t dormant_callback_mu = PTHREAD_MUTEX_INITIALIZER;
 static int dormant_metrics_callbacks;
 static int dormant_domains_armed;
 /* range_kinds_enabled is set once a range's start edge has enabled the
@@ -1160,15 +1162,9 @@ static int ensure_pending_ring_locked(void) {
 	return -1;
 }
 
-static int ensure_pending_ring(void) {
-	overhead_mutex_lock(&pending_mu, OH_PENDING);
-	int result = ensure_pending_ring_locked();
-	pthread_mutex_unlock(&pending_mu);
-	return result;
-}
+static int pending_init_failed;
 
-/* Before the first range, preserve metadata and diagnostics that are still
-   emitted while dormant without reserving a ring for them. */
+/* Preserve dormant metadata and diagnostics if the ring could not be allocated. */
 static int write_pending_direct(const struct pending_record *records, size_t count) {
 	for (size_t off = 0; off < count;) {
 		size_t n = count - off;
@@ -5508,7 +5504,7 @@ static void buffer_completed_impl(CUcontext context, uint32_t stream_id, uint8_t
 	   counters, scratch allocation, and CUPTI dropped-record queries for
 	   sticky GRAPH_TRACE buffers while dormant. Finalize quiescence still
 	   waits on buffers_in_use() until release_buffer_slot clears buffer_busy. */
-	if (buffer_slot >= 0 && valid_size <= size && size <= BUFFER_BYTES && begin <= UINTPTR_MAX - valid_size &&
+	if (buffer_slot >= 0 && buffer != NULL && valid_size <= size && size <= BUFFER_BYTES && begin <= UINTPTR_MAX - valid_size &&
 	    is_range_gated() &&
 	    !diag_enabled &&
 	    !atomic_load_explicit(&collecting, memory_order_relaxed) &&
@@ -6335,7 +6331,7 @@ static int activity_init_failed;
 
 static int set_activity_collection_mode(int on, int teardown) {
 	int first_open = on && dormant_active && !activity_init_attempted;
-	int failures = on && ensure_pending_ring() != 0;
+	int failures = on && pending_init_failed;
 	if (first_open) {
 		activity_init_failed = initialize_activity() != 0;
 		if (activity_init_failed) atomic_store(&producer_failed, 1);
@@ -6470,7 +6466,8 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 		if (data->callbackSite == CUPTI_API_ENTER) {
 			loading_module_id = 0;
 			active_captured_node = 0;
-			if (is_range_gated() && !atomic_load_explicit(&collecting, memory_order_relaxed)) {
+			if (is_range_gated() && !atomic_load_explicit(&collecting, memory_order_relaxed) &&
+			    atomic_load_explicit(&in_graph_capture, memory_order_relaxed) == 0) {
 				active_launch_module = 0;
 				return 1;
 			}
@@ -6625,7 +6622,8 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 		if (data->callbackSite == CUPTI_API_ENTER) {
 			loading_module_id = 0;
 			active_captured_node = 0;
-			if (is_range_gated() && !atomic_load_explicit(&collecting, memory_order_relaxed)) {
+			if (is_range_gated() && !atomic_load_explicit(&collecting, memory_order_relaxed) &&
+			    atomic_load_explicit(&in_graph_capture, memory_order_relaxed) == 0) {
 				active_launch_module = 0;
 				return 1;
 			}
@@ -9404,6 +9402,10 @@ static void track_graph_capture_callback(CUpti_CallbackDomain domain, CUpti_Call
 	if (begin && data->callbackSite == CUPTI_API_EXIT &&
 	    data->functionReturnValue != NULL && *(const int *)data->functionReturnValue == 0) {
 		int prev = atomic_fetch_add_explicit(&in_graph_capture, 1, memory_order_relaxed);
+		if (prev == 0 && dormant_active && modules_enabled) {
+			/* Launch callbacks resolve the function before its node is bound. */
+			if (set_dormant_api_callbacks(-1) != 0) atomic_store(&producer_failed, 1);
+		}
 		if (prev == 0 && dormant_active && callback_registered &&
 		    activity_markers_requested() && !atomic_load_explicit(&collecting, memory_order_relaxed)) {
 			if (cuptiActivityEnable(CUPTI_ACTIVITY_KIND_MARKER) == CUPTI_SUCCESS) marker_enabled = 1;
@@ -9411,6 +9413,9 @@ static void track_graph_capture_callback(CUpti_CallbackDomain domain, CUpti_Call
 	} else if (end && data->callbackSite == CUPTI_API_EXIT) {
 		int cur = atomic_load_explicit(&in_graph_capture, memory_order_relaxed);
 		while (cur > 0 && !atomic_compare_exchange_weak_explicit(&in_graph_capture, &cur, cur - 1, memory_order_relaxed, memory_order_relaxed)) { }
+		if (cur == 1 && dormant_active && modules_enabled) {
+			if (set_dormant_api_callbacks(-1) != 0) atomic_store(&producer_failed, 1);
+		}
 		if (cur == 1 && dormant_active && marker_enabled && !atomic_load_explicit(&collecting, memory_order_relaxed)) {
 			(void)cuptiActivityDisable(CUPTI_ACTIVITY_KIND_MARKER);
 		}
@@ -9435,16 +9440,14 @@ static CUptiResult enable_graph_lifecycle_resource_callbacks(CUpti_SubscriberHan
 /* set_dormant_api_callbacks enables or disables high-rate driver and runtime
    API callbacks in --dormant (armed) mode while keeping the 4 profiler-API
    range triggers and all CUPTI_CB_DOMAIN_RESOURCE callbacks active. */
-static int set_dormant_api_callbacks(int on) {
-	if (!range_subscribed || !dormant_active) return 0;
-	int want = on ? 1 : 0;
+static int set_dormant_api_callbacks_locked(int want) {
 	if (dormant_api_callbacks_armed == want) return 0;
 	int failures = 0;
 	if (!want) {
 		if (set_cupti_domain(0, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API) != CUPTI_SUCCESS) failures++;
 		if (set_cupti_domain(0, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API) != CUPTI_SUCCESS) failures++;
 		failures += enable_profiler_range_triggers(NULL, NULL);
-		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested) {
+		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled) {
 			enable_stream_capture_callbacks(range_subscriber);
 		}
 		dormant_api_callbacks_armed = 0;
@@ -9665,6 +9668,20 @@ static int set_dormant_api_callbacks(int on) {
 	return failures;
 }
 
+/* A range or a module-attributed graph capture needs launch callbacks.
+   A negative on refreshes capture demand without changing range demand. */
+static int set_dormant_api_callbacks(int on) {
+	if (!range_subscribed || !dormant_active) return 0;
+	pthread_mutex_lock(&dormant_callback_mu);
+	if (on >= 0) dormant_range_callbacks_wanted = on;
+	int want = dormant_range_callbacks_wanted ||
+		(modules_enabled && atomic_load_explicit(&in_graph_capture, memory_order_relaxed) > 0);
+	int failures = set_dormant_api_callbacks_locked(want);
+	pthread_mutex_unlock(&dormant_callback_mu);
+	return failures;
+}
+
+
 /* format_api_callbacks is the finalized record's api_callbacks: null when
    the mode was off. app and agent count the calls whose exits were
    recorded; by_kind.api_callback says how many of them the ring kept. */
@@ -9832,157 +9849,115 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 	overhead_add(&overhead_callbacks[active][kind], began);
 }
 
+/* Count each callback before it touches state finalize may tear down.
+   The shutdown recheck closes the race with its quiescence wait. */
+static int enter_range_callback(int *guarded) {
+	if (*guarded) return 1;
+	atomic_fetch_add(&callback_active, 1);
+	*guarded = 1;
+	return !atomic_load(&shutdown_started);
+}
+
 static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
 	(void)userdata;
 	if (atomic_load_explicit(&shutdown_started, memory_order_relaxed)) return;
-	if (domain == CUPTI_CB_DOMAIN_STATE) {
-		if (cbdata == NULL) return;
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) hw_trace_state_callback(cbid, cbdata);
-		atomic_fetch_sub(&callback_active, 1);
-		return;
-	}
-	if (domain == CUPTI_CB_DOMAIN_RESOURCE && cbid == CUPTI_CBID_RESOURCE_CU_INIT_FINISHED) {
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) {
+	int guarded = 0;
+	int dormant = dormant_active && !atomic_load_explicit(&collecting, memory_order_relaxed);
+	int capturing = modules_enabled && atomic_load_explicit(&in_graph_capture, memory_order_relaxed) > 0;
+	if (domain == CUPTI_CB_DOMAIN_STATE ||
+	    (domain == CUPTI_CB_DOMAIN_RESOURCE && cbid == CUPTI_CBID_RESOURCE_CU_INIT_FINISHED)) {
+		if (domain == CUPTI_CB_DOMAIN_STATE && cbdata == NULL) return;
+		if (!enter_range_callback(&guarded)) goto done;
+		if (domain == CUPTI_CB_DOMAIN_STATE) {
+			hw_trace_state_callback(cbid, cbdata);
+		} else {
 			if (dormant_active && !callback_registered) note_device_active();
 			if (hw_trace_requested) hw_trace_try_enable(1);
 		}
-		atomic_fetch_sub(&callback_active, 1);
-		return;
+		goto done;
 	}
 	if (cbdata == NULL) return;
-	/* The resource domain passes a different structure than the API domains do,
-	   so the domain is tested before the pointer is interpreted. Reading a
-	   CUpti_ResourceData as a CUpti_CallbackData is not an error the compiler
-	   can see and not one the fields would announce: they are live memory
-	   either way. Measured on CUPTI 13.0, the module payload arrives through
-	   resourceDescriptor -- reading cbdata itself as the module data yields a
-	   plausible-looking module id and a zero size. */
+	/* Resource and API callbacks have different payload types. Handle the
+	   resource domain before interpreting any API fields. */
 	if (domain == CUPTI_CB_DOMAIN_RESOURCE) {
-		if (graph_lifecycle_enabled) {
-			atomic_fetch_add(&callback_active,1);
-			if (!atomic_load(&shutdown_started)) graph_lifecycle_resource(cbid,cbdata);
-			atomic_fetch_sub(&callback_active,1);
-		}
+		int lifecycle = graph_lifecycle_enabled && !dormant;
+		int node_created = cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED &&
+			modules_enabled && (!dormant || capturing);
+		int node_cloned = cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED &&
+			((modules_enabled && atomic_load_explicit(&graph_module_entries, memory_order_relaxed) != 0) ||
+			 graph_args_enabled);
+		int module_loaded = cbid == CUPTI_CBID_RESOURCE_MODULE_LOADED && modules_enabled;
+		int probe_gemm = gemms_requested && !atomic_load_explicit(&gemm_hooked, memory_order_relaxed);
+		if (!lifecycle && !node_created && !node_cloned && !module_loaded && !probe_gemm &&
+		    cbid != CUPTI_CBID_RESOURCE_CONTEXT_CREATED) return;
+		if (!enter_range_callback(&guarded)) goto done;
+		if (lifecycle) graph_lifecycle_resource(cbid, cbdata);
 		if (cbid == CUPTI_CBID_RESOURCE_CONTEXT_CREATED) {
 			if (sigterm_rechain) rechain_sigterm();
-			/* The first point at which there is a context to configure. PC
-			   sampling is per context and the target's first kernel may
-			   follow immediately, so it is set up here rather than on a
-			   later launch. */
-			const CUpti_ResourceData *res = (const CUpti_ResourceData *)cbdata;
-			atomic_fetch_add(&callback_active, 1);
-			if (!atomic_load(&shutdown_started)) {
-				pcsampling_begin(res->context);
-				pmsampling_try_begin(res->context, 1, NULL, 0);
-			}
-			atomic_fetch_sub(&callback_active, 1);
-			return;
-		}
-		/* A module load is often the first callback after the target
-		   loads libcublasLt, and so the first chance to find it. */
-		if (gemms_requested && !atomic_load(&gemm_hooked)) gemm_probe();
-		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED && modules_enabled) {
-			if (dormant_active && !atomic_load_explicit(&collecting, memory_order_relaxed)) return;
 			const CUpti_ResourceData *res = cbdata;
+			pcsampling_begin(res->context);
+			pmsampling_try_begin(res->context, 1, NULL, 0);
+			goto done;
+		}
+		if (probe_gemm) gemm_probe();
+		const CUpti_ResourceData *res = cbdata;
+		if (node_created) {
 			const CUpti_GraphData *g = res->resourceDescriptor;
-			if (g == NULL || g->node == NULL) return;
+			if (g == NULL || g->node == NULL) goto done;
 			active_captured_node = g->node;
 			if (active_launch_module != 0) bind_graph_module_origin(g->node, 0, active_launch_module);
-			return;
 		}
-		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED && graph_args_enabled) {
-			const CUpti_ResourceData *res = cbdata;
-			atomic_fetch_add(&callback_active, 1);
-			if (!atomic_load(&shutdown_started)) graph_cloned(res->resourceDescriptor);
-			atomic_fetch_sub(&callback_active, 1);
-		}
-		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED && modules_enabled) {
-			if (atomic_load_explicit(&graph_module_entries, memory_order_relaxed) == 0) return;
-			const CUpti_ResourceData *res = cbdata;
-			const CUpti_GraphData *g = res->resourceDescriptor;
-			if (g == NULL || g->node == NULL || g->originalNode == NULL) return;
-			uint64_t original = 0;
-			if (cuptiGetGraphNodeId(g->originalNode, &original) == CUPTI_SUCCESS) {
-				bind_graph_module_origin(g->node, original, graph_module(original, 0));
+		if (node_cloned) {
+			if (graph_args_enabled) graph_cloned(res->resourceDescriptor);
+			if (modules_enabled) {
+				const CUpti_GraphData *g = res->resourceDescriptor;
+				uint64_t original = 0;
+				if (g != NULL && g->node != NULL && g->originalNode != NULL &&
+				    cuptiGetGraphNodeId(g->originalNode, &original) == CUPTI_SUCCESS) {
+					bind_graph_module_origin(g->node, original, graph_module(original, 0));
+				}
 			}
-			return;
 		}
-		if (cbid != CUPTI_CBID_RESOURCE_MODULE_LOADED || !modules_enabled) return;
-		const CUpti_ResourceData *res = (const CUpti_ResourceData *)cbdata;
-		const CUpti_ModuleResourceData *mod = (const CUpti_ModuleResourceData *)res->resourceDescriptor;
-		if (mod == NULL) return;
-		/* Counted like the range edges below so finalize can wait for it: this
-		   writes the journal, and teardown closes that descriptor. */
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) {
+		if (module_loaded) {
+			const CUpti_ModuleResourceData *mod = res->resourceDescriptor;
+			if (mod == NULL) goto done;
 			write_module(mod->moduleId, mod->pCubin, mod->cubinSize);
-			/* While the image is still mapped: the CRC is what a PC sample
-			   carries in place of a module id. */
 			bind_module_crc(mod->pCubin, mod->cubinSize, mod->moduleId);
+			/* The initiating load's exit turns this id into a handle. */
+			loading_module_id = mod->moduleId;
 		}
-		atomic_fetch_sub(&callback_active, 1);
-		/* The load that caused this callback is still on the stack; its exit
-		   callback below is what turns the id into a handle. */
-		loading_module_id = mod->moduleId;
-		return;
+		goto done;
 	}
-	/* Minimal dormant fast path for driver/runtime API callbacks: while the
-	   capture range is closed and not draining, only stream-capture tracking
-	   and the 4 profiler-API range triggers are armed. Skip the active-range
-	   feature checks and their callback_active atomic RMWs. */
-	if (dormant_active && !atomic_load_explicit(&collecting, memory_order_relaxed) &&
-	    !atomic_load_explicit(&range_draining, memory_order_relaxed)) {
+	const CUpti_CallbackData *data = cbdata;
+	if (dormant && !atomic_load_explicit(&range_draining, memory_order_relaxed)) {
 		if (resolving) return;
-		const CUpti_CallbackData *data = (const CUpti_CallbackData *)cbdata;
-		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested) {
+		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled) {
+			if (!enter_range_callback(&guarded)) goto done;
 			track_graph_capture_callback(domain, cbid, data);
+			if (capturing && modules_enabled && track_module_callback(domain, cbid, data)) goto done;
 		}
 		goto check_range_trigger;
 	}
-	/* Before the agent's own calls are dropped below: this records them,
-	   marked as the agent's. */
+	if (!enter_range_callback(&guarded)) goto done;
+	/* Record the agent's own calls before dropping them for attribution. */
 	if (api_callbacks_enabled && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API))
-		api_callback(domain, cbid, (const CUpti_CallbackData *)cbdata);
-	/* The agent's own calls, made while resolving a launch's module. */
-	if (resolving) return;
+		api_callback(domain, cbid, data);
+	if (resolving) goto done;
 	if (metrics_requested && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API))
-		metrics_capture_callback(domain, cbid, (const CUpti_CallbackData *)cbdata);
-	if (metrics_requested && domain == CUPTI_CB_DOMAIN_DRIVER_API && gemm_launch_cbid(cbid)) {
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) metrics_launch(cbid, (const CUpti_CallbackData *)cbdata);
-		atomic_fetch_sub(&callback_active, 1);
-	}
-	if (dependency_enabled && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API)) {
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) dependency_callback(domain, cbid, cbdata);
-		atomic_fetch_sub(&callback_active, 1);
-	}
-	/* Before module tracking, which ends a runtime graph update's
-	   callback here. */
-	if (graph_args_enabled) {
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) graph_args_callback(domain, cbid, cbdata);
-		atomic_fetch_sub(&callback_active, 1);
-	}
-	const CUpti_CallbackData *data = (const CUpti_CallbackData *)cbdata;
-	if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested) {
+		metrics_capture_callback(domain, cbid, data);
+	if (metrics_requested && domain == CUPTI_CB_DOMAIN_DRIVER_API && gemm_launch_cbid(cbid))
+		metrics_launch(cbid, data);
+	if (dependency_enabled && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API))
+		dependency_callback(domain, cbid, data);
+	/* Module tracking may consume a runtime graph-update callback. */
+	if (graph_args_enabled) graph_args_callback(domain, cbid, cbdata);
+	if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled)
 		track_graph_capture_callback(domain, cbid, data);
-	}
-	if (modules_enabled && invalidate_runtime_graph(domain, cbid, data)) return;
-	if (memory_policy_enabled) {
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) memory_policy_callback(domain, cbid, data);
-		atomic_fetch_sub(&callback_active, 1);
-	}
+	if (modules_enabled && invalidate_runtime_graph(domain, cbid, data)) goto done;
+	if (memory_policy_enabled) memory_policy_callback(domain, cbid, data);
 	if (graph_lifecycle_enabled) {
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) {
-			graph_lifecycle_callback(domain, cbid, data);
-			if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) graph_lifecycle_runtime_replay(cbid,data);
-		}
-		atomic_fetch_sub(&callback_active, 1);
+		graph_lifecycle_callback(domain, cbid, data);
+		if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) graph_lifecycle_runtime_replay(cbid, data);
 	}
 	if (crash_depth > 0) crash_note(domain, cbid, data);
 	if (gemms_requested && domain == CUPTI_CB_DOMAIN_DRIVER_API) {
@@ -9991,54 +9966,31 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 	}
 	if (pcsampling_requested) pcsampling_callback(domain, cbid, data);
 	if (pmsampling_requested) pmsampling_callback(domain, cbid, data);
-	/* After module tracking: a launch's entry clears the module a load on
-	   this thread published, and resolving the launch's argument layout can
-	   load that very module, which the launch's exit then has to see. */
+	/* Resolving arguments can load a module whose id the launch exit needs. */
 	int tracked = modules_enabled && track_module_callback(domain, cbid, data);
-	if (args_enabled) {
-		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) {
-			args_callback(domain, cbid, data);
-		}
-		atomic_fetch_sub(&callback_active, 1);
-	}
-	if (tracked) return;
+	if (args_enabled) args_callback(domain, cbid, data);
+	if (tracked) goto done;
 check_range_trigger:;
-	const CUpti_CallbackData *range_data = (const CUpti_CallbackData *)cbdata;
 	int start;
 	const char *api;
 	if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) {
 		if (cbid == CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000) { start = 1; api = "cudaProfilerStart"; }
 		else if (cbid == CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000) { start = 0; api = "cudaProfilerStop"; }
-		else return;
+		else goto done;
 	} else if (domain == CUPTI_CB_DOMAIN_DRIVER_API) {
 		if (cbid == CUPTI_DRIVER_TRACE_CBID_cuProfilerStart) { start = 1; api = "cuProfilerStart"; }
 		else if (cbid == CUPTI_DRIVER_TRACE_CBID_cuProfilerStop) { start = 0; api = "cuProfilerStop"; }
-		else return;
+		else goto done;
 	} else {
-		return;
+		goto done;
 	}
 	/* Open on the way out of Start and close on the way in to Stop, so the
 	   range covers the work between the two calls and not the calls
 	   themselves. Taking both edges at the same site would put one of the two
 	   profiler API calls inside every range. */
-	if (range_data->callbackSite != (start ? CUPTI_API_EXIT : CUPTI_API_ENTER) || !atomic_load(&journal_ready)) return;
+	if (data->callbackSite != (start ? CUPTI_API_EXIT : CUPTI_API_ENTER) || !atomic_load(&journal_ready)) goto done;
+	if (!enter_range_callback(&guarded)) goto done;
 	if (sigterm_rechain) rechain_sigterm();
-	/* Past this point the callback mutates agent state and writes the journal,
-	   so finalize has to be able to wait for it. buffer_completed carries the
-	   same accounting; range_callback did not, which left finalize's two
-	   quiescence loops structurally blind to it -- a range edge descheduled
-	   after the shutdown check above could resume once teardown had flushed,
-	   disabled and unsubscribed, re-enable every activity kind, and write into
-	   a journal_fd that close(2) had already released to another thread's
-	   open(2). Re-reading the flag after the increment is what closes that
-	   window: finalize stores shutdown_started before it waits, so a callback
-	   that gets counted either sees the flag or is seen by the loop. */
-	atomic_fetch_add(&callback_active, 1);
-	if (atomic_load(&shutdown_started)) {
-		atomic_fetch_sub(&callback_active, 1);
-		return;
-	}
 	/* Gating and finalize-on-stop subscribe to the same four callbacks for
 	   different reasons, so an ungated run that only wants the stop trigger
 	   toggles nothing and writes no edges: there is no range for an edge to
@@ -10056,8 +10008,7 @@ check_range_trigger:;
 		pthread_mutex_lock(&local_range_mu);
 		if (atomic_load(&finalize_started)) {
 			pthread_mutex_unlock(&local_range_mu);
-			atomic_fetch_sub(&callback_active, 1);
-			return;
+			goto done;
 		}
 		int expected = start ? 0 : 1;
 		if (atomic_compare_exchange_strong(&collecting, &expected, start)) {
@@ -10124,7 +10075,8 @@ check_range_trigger:;
 		cudaprof_cupti_finalize("profiler-stop", 1);
 		return;
 	}
-	atomic_fetch_sub(&callback_active, 1);
+done:
+	if (guarded) atomic_fetch_sub(&callback_active, 1);
 }
 
 static struct activity_layout {
@@ -10439,6 +10391,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			(void)write_record(KIND_FAILURE, now_ns(), failure, strlen(failure));
 		}
 	}
+	/* No queue producers or drain worker are running yet. */
+	pending_init_failed = ensure_pending_ring_locked() != 0;
 	if (pthread_create(&worker, NULL, drain_worker, NULL) != 0) { close(journal_fd); journal_fd = -1; return; }
 	install_sigterm();
 	/* Unify the clocks before the first cuptiActivityEnable below. NVIDIA's
@@ -10847,7 +10801,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 						record_cupti_failure("cuptiEnableCallback(graph resource)", gr);
 					}
 				}
-				if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested) {
+				if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested || modules_enabled) {
 					enable_stream_capture_callbacks(range_subscriber);
 				}
 				if (crash_depth > 0) {

@@ -91,8 +91,8 @@ func TestCUPTIAblation(t *testing.T) {
 			t.Errorf("active ring = %d at capacity %d (capability %d), want allocated at 16384",
 				result.RingAfter, result.Capacity, c.capability.QueueCapacity)
 		}
-		if result.RingBefore != 0 {
-			t.Error("ring allocated before the first range or activity")
+		if result.RingBefore != 1 {
+			t.Error("ring must be allocated before the first range or activity")
 		}
 	}
 	t.Run("defaults", func(t *testing.T) { run(t, nil) })

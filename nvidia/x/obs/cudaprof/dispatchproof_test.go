@@ -230,3 +230,38 @@ func TestDispatchProofExtractFromTimeline(t *testing.T) {
 		t.Fatalf("expected GraphTraceOnly=true for opaque graph-only records")
 	}
 }
+
+func TestDispatchProofSASSFallback(t *testing.T) {
+	cubin := strings.Repeat("a", 64)
+	repacked := strings.Repeat("b", 64)
+	sass := strings.Repeat("c", 64)
+	expect := DispatchExpectation{
+		Required: []KernelExpectation{{
+			Pattern: ".*", ExpectedCubinSHA256: []string{cubin},
+			ExpectedSassSHA256: []string{" SHA256:" + strings.ToUpper(sass) + " "},
+		}},
+	}
+	for _, tt := range []struct {
+		name, binary, section string
+		want                  DispatchVerdictStatus
+	}{
+		{"same cubin", cubin, "", DispatchVerdictPass},
+		{"repacked", repacked, sass, DispatchVerdictPass},
+		{"wrong section", repacked, strings.Repeat("d", 64), DispatchVerdictFail},
+		{"unattributable real launch", "", "", DispatchVerdictUnproven},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			trace := DispatchTrace{Launches: []DispatchLaunch{
+				{Name: "kernel", CubinSHA256: tt.binary, SassSHA256: tt.section, ModuleID: 22},
+				{Name: "<false>"},
+			}}
+			got, err := VerifyDispatchProof(trace, expect)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != tt.want || got.TotalLaunches != 1 {
+				t.Fatalf("status = %s, launches = %d, want %s and 1: %s", got.Status, got.TotalLaunches, tt.want, got.Summary)
+			}
+		})
+	}
+}

@@ -149,5 +149,5 @@ func extractDispatchTraceFromCapture(cap *cudaprof.Capture) (cudaprof.DispatchTr
 	if err != nil {
 		return cudaprof.DispatchTrace{}, err
 	}
-	return cudaprof.ExtractDispatchTrace(records, cap.Modules), nil
+	return cudaprof.ExtractCaptureDispatchTrace(records, cap), nil
 }

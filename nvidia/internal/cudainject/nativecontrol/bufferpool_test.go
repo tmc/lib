@@ -134,17 +134,17 @@ func TestPendingRecordsSetting(t *testing.T) {
 	}
 }
 
-func TestLazyPendingRing(t *testing.T) {
+func TestPreallocatedPendingRing(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
 		override     string
-		openCapacity int
+		openRange    int
 		wantCapacity int
 		wantRecords  uint64
 	}{
 		{"dormant", "", 0, 16384, 0},
-		{"default", "", 16384, 16384, 32},
-		{"override", "4096", 4096, 4096, 32},
+		{"default", "", 1, 16384, 32},
+		{"override", "4096", 1, 4096, 32},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			env := []string{
@@ -153,7 +153,7 @@ func TestLazyPendingRing(t *testing.T) {
 				"CUDAPROF_WINDOW_MS=5",
 				"CUDAPROF_PENDING_RECORDS=" + tt.override,
 			}
-			result, status, captures := runEnv(t, env, "lazy-pending-ring", strconv.Itoa(tt.openCapacity))
+			result, status, captures := runEnv(t, env, "preallocated-pending-ring", strconv.Itoa(tt.wantCapacity), strconv.Itoa(tt.openRange))
 			if status.ExitStatus() != 0 || result.Offered != tt.wantRecords {
 				t.Fatalf("harness exited %v with %d records offered, want exit 0 and %d records", status, result.Offered, tt.wantRecords)
 			}

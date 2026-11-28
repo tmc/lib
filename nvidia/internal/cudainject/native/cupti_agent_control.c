@@ -420,7 +420,7 @@ int main(int argc, char **argv) {
 		unsigned graph = arg_uint(argc, argv, 3, 0);
 		if (cudaprof_test_registration_calls() != graph || cudaprof_test_attribute_calls() != (graph ? 2u : 0u) ||
 		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_GRAPH_TRACE) != graph ||
-		    cudaprof_test_total_activity_enable_calls() != graph || cudaprof_test_pending_ring_allocated()) return 20;
+		    cudaprof_test_total_activity_enable_calls() != graph || !cudaprof_test_pending_ring_allocated()) return 20;
 		for (unsigned i = 0; i < cycles; i++) {
 			if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) return 21;
 			if (cudaprof_test_registration_calls() != 1 || cudaprof_test_attribute_calls() != 2 ||
@@ -435,7 +435,7 @@ int main(int argc, char **argv) {
 		if (cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_GRAPH_TRACE) != graph ||
 		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL) != cycles ||
 		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_MEMCPY) != cycles) return 25;
-		if (cudaprof_finalize() != 0 || cudaprof_test_pending_ring_allocated() != (cycles != 0)) return 26;
+		if (cudaprof_finalize() != 0 || !cudaprof_test_pending_ring_allocated()) return 26;
 		printf("{\"cycles\":%u,\"offered\":%u}\n", cycles, cycles);
 		return 0;
 	}
@@ -1016,7 +1016,7 @@ int main(int argc, char **argv) {
 			}
 			cycles++;
 		}
-		/* Activity-only captures allocate on their first queued record. */
+		/* Activity-only captures offer a record without opening a range. */
 		if (!cudaprof_test_subscribed() && cudaprof_test_offer_kernels(1, 1) != 1) return 4;
 		size_t capacity;
 		(void)cudaprof_test_pending(&capacity);
@@ -1033,28 +1033,30 @@ int main(int argc, char **argv) {
 			cudaprof_test_subscribe_calls());
 		return 0;
 	}
-	if (strcmp(scenario, "lazy-pending-ring") == 0) {
+	if (strcmp(scenario, "preallocated-pending-ring") == 0) {
 		unsigned want_capacity = arg_uint(argc, argv, 2, 0);
-		if (cudaprof_test_pending_ring_allocated()) return 2;
+		unsigned open_range = arg_uint(argc, argv, 3, 0);
+		size_t capacity;
+		(void)cudaprof_test_pending(&capacity);
+		if (!cudaprof_test_pending_ring_allocated() || capacity != want_capacity) return 2;
 		if (cudaprof_test_hold_buffers(1) != 1) return 3;
 		cudaprof_test_release_held();
 		for (int i = 0; i < 1000 && cudaprof_test_dormant_flush_ticks() < 2; i++) {
 			struct timespec ts = {0, 1000000};
 			nanosleep(&ts, NULL);
 		}
-		if (cudaprof_test_dormant_flush_ticks() < 2 || cudaprof_test_pending_ring_allocated()) return 4;
+		if (cudaprof_test_dormant_flush_ticks() < 2 || !cudaprof_test_pending_ring_allocated()) return 4;
 
 		int offered = 0;
-		if (want_capacity != 0) {
+		if (open_range) {
 			if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) return 5;
-			size_t capacity;
 			(void)cudaprof_test_pending(&capacity);
 			if (!cudaprof_test_pending_ring_allocated() || capacity != want_capacity) return 6;
 			offered = cudaprof_test_offer_kernels(1, 32);
 			if (offered != 32) return 7;
 		}
-		if (cudaprof_finalize() != 0 || cudaprof_test_pending_ring_allocated() != (want_capacity != 0)) return 8;
-		printf("{\"scenario\":\"lazy-pending-ring\",\"offered\":%d}\n", offered);
+		if (cudaprof_finalize() != 0 || !cudaprof_test_pending_ring_allocated()) return 8;
+		printf("{\"scenario\":\"preallocated-pending-ring\",\"offered\":%d}\n", offered);
 		return 0;
 	}
 	/* buffer-pool H K: hold H buffers, as CUPTI does while its contexts fill

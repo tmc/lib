@@ -1,6 +1,10 @@
 package cudaprof
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"debug/elf"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -53,18 +57,21 @@ type DispatchTrace struct {
 // group of identical dispatches when Count > 1).
 type DispatchLaunch struct {
 	Name        string `json:"name"`
+	Journal     string `json:"journal,omitempty"`
 	Stream      uint32 `json:"stream,omitempty"`
 	Device      uint32 `json:"device,omitempty"`
 	GraphID     uint32 `json:"graph_id,omitempty"`
 	GraphNodeID uint64 `json:"graph_node_id,omitempty"`
 	ModuleID    uint32 `json:"module_id,omitempty"`
 	CubinSHA256 string `json:"cubin_sha256,omitempty"`
+	SassSHA256  string `json:"sass_sha256,omitempty"`
 	Count       int    `json:"count,omitempty"`
 }
 
 // DispatchModule maps a driver module ID to its loaded CUBIN SHA-256 digest.
 type DispatchModule struct {
 	ID          string `json:"id,omitempty"`
+	Journal     string `json:"journal,omitempty"`
 	DriverID    uint32 `json:"driver_id,omitempty"`
 	Name        string `json:"name,omitempty"`
 	CubinSHA256 string `json:"cubin_sha256,omitempty"`
@@ -90,8 +97,11 @@ type DispatchExpectation struct {
 
 // KernelExpectation defines one required kernel rule.
 type KernelExpectation struct {
-	Name                   string   `json:"name,omitempty"`
-	Pattern                string   `json:"pattern,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Pattern string `json:"pattern,omitempty"`
+	// ExpectedSassSHA256 additionally accepts the SHA-256 of the exact
+	// executable .text.<symbol> section bytes in the driver-loaded image.
+	ExpectedSassSHA256     []string `json:"expected_sass_sha256,omitempty"`
 	ExpectedCubinSHA256    []string `json:"expected_cubin_sha256,omitempty"`
 	ExpectedModuleIDs      []uint32 `json:"expected_module_ids,omitempty"`
 	MinLaunches            int      `json:"min_launches,omitempty"`
@@ -132,6 +142,8 @@ type RequiredKernelResult struct {
 	ObservedSymbols        []string              `json:"observed_symbols,omitempty"`
 	ExpectedCubinSHA256    []string              `json:"expected_cubin_sha256,omitempty"`
 	ObservedCubinSHA256    []string              `json:"observed_cubin_sha256,omitempty"`
+	ExpectedSassSHA256     []string              `json:"expected_sass_sha256,omitempty"`
+	ObservedSassSHA256     []string              `json:"observed_sass_sha256,omitempty"`
 	MismatchedCubinSHA256  []string              `json:"mismatched_cubin_sha256,omitempty"`
 	ExpectedModuleIDs      []uint32              `json:"expected_module_ids,omitempty"`
 	ObservedModuleIDs      []uint32              `json:"observed_module_ids,omitempty"`
@@ -159,12 +171,42 @@ type ObservedKernel struct {
 	CubinSHA256         []string `json:"cubin_sha256,omitempty"`
 }
 
+type journalModule struct {
+	journal string
+	id      uint32
+}
+
 // ExtractDispatchTrace builds a [DispatchTrace] from decoded CUPTI timeline
 // records and optional capture module metadata.
 func ExtractDispatchTrace(records timeline.Records, modules []Module) DispatchTrace {
+	return extractDispatchTrace(records, modules, nil)
+}
+
+// ExtractCaptureDispatchTrace also hashes the executable sections of retained
+// CUBINs whose image digest agrees with the load evidence.
+func ExtractCaptureDispatchTrace(records timeline.Records, capture *Capture) DispatchTrace {
+	return extractDispatchTrace(records, capture.Modules, capture.Files)
+}
+
+func extractDispatchTrace(records timeline.Records, modules []Module, files map[string][]byte) DispatchTrace {
 	var trace DispatchTrace
 
 	modDigests := make(map[uint32]string, len(modules))
+	sassByImage := make(map[string]map[string]string)
+	journalDigests := make(map[journalModule]string, len(records.ModuleImages))
+	for _, m := range records.ModuleImages {
+		digest := normalizeDigest(m.SHA256)
+		if m.ID == 0 || digest == "" {
+			continue
+		}
+		key := journalModule{m.Journal, m.ID}
+		if old, ok := journalDigests[key]; ok && old != digest {
+			journalDigests[key] = ""
+			continue
+		}
+		journalDigests[key] = digest
+		trace.Modules = append(trace.Modules, DispatchModule{Journal: m.Journal, DriverID: m.ID, CubinSHA256: digest})
+	}
 	for _, m := range modules {
 		digest := normalizeDigest(m.ImageSHA256)
 		trace.Modules = append(trace.Modules, DispatchModule{
@@ -174,7 +216,17 @@ func ExtractDispatchTrace(records timeline.Records, modules []Module) DispatchTr
 			CubinSHA256: digest,
 		})
 		if m.DriverID != 0 && digest != "" {
-			modDigests[m.DriverID] = digest
+			if old, ok := modDigests[m.DriverID]; ok && old != digest {
+				modDigests[m.DriverID] = ""
+			} else {
+				modDigests[m.DriverID] = digest
+			}
+			if blob := files[m.Code.CUBIN]; len(blob) != 0 && sassByImage[digest] == nil {
+				sum := sha256.Sum256(blob)
+				if hex.EncodeToString(sum[:]) == digest {
+					sassByImage[digest] = dispatchSectionDigests(blob)
+				}
+			}
 		}
 	}
 
@@ -183,17 +235,26 @@ func ExtractDispatchTrace(records timeline.Records, modules []Module) DispatchTr
 		if a.Subtype != "" && a.Subtype != "kernel" {
 			continue
 		}
+		if syntheticCLCLaunch(a.Name, a.Module) {
+			continue
+		}
+		digest, resolved := journalDigests[journalModule{a.Journal, a.Module}]
+		if !resolved && len(records.Journals) <= 1 {
+			digest = modDigests[a.Module]
+		}
 		if a.GraphID != 0 {
 			resolvedGraphs[a.GraphID] = true
 		}
 		trace.Launches = append(trace.Launches, DispatchLaunch{
 			Name:        a.Name,
+			Journal:     a.Journal,
 			Stream:      a.Stream,
 			Device:      a.Device,
 			GraphID:     a.GraphID,
 			GraphNodeID: a.GraphNodeID,
 			ModuleID:    a.Module,
-			CubinSHA256: modDigests[a.Module],
+			CubinSHA256: digest,
+			SassSHA256:  sassByImage[digest][a.Name],
 			Count:       1,
 		})
 	}
@@ -216,6 +277,39 @@ func ExtractDispatchTrace(records timeline.Records, modules []Module) DispatchTr
 	}
 
 	return trace
+}
+
+func syntheticCLCLaunch(name string, module uint32) bool {
+	return name == "<false>" && module == 0
+}
+
+func dispatchSectionDigests(blob []byte) map[string]string {
+	f, err := elf.NewFile(bytes.NewReader(blob))
+	if err != nil || f.Machine != elf.EM_CUDA {
+		return nil
+	}
+	digests := make(map[string]string)
+	remaining := uint64(len(blob))
+	for _, sec := range f.Sections {
+		name, ok := strings.CutPrefix(sec.Name, ".text.")
+		if !ok || name == "" || sec.Type != elf.SHT_PROGBITS ||
+			sec.Flags&elf.SHF_EXECINSTR == 0 || sec.Flags&elf.SHF_COMPRESSED != 0 ||
+			sec.Size == 0 || sec.Size > remaining {
+			continue
+		}
+		remaining -= sec.Size
+		code, err := sec.Data()
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(code)
+		if _, exists := digests[name]; exists {
+			digests[name] = ""
+		} else {
+			digests[name] = hex.EncodeToString(sum[:])
+		}
+	}
+	return digests
 }
 
 // VerifyDispatchProof checks whether trace proves expectation.
@@ -247,11 +341,16 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 		forbMatchers[i] = m
 	}
 
-	modDigests := make(map[uint32]string, len(trace.Modules))
+	modDigests := make(map[journalModule]string, len(trace.Modules))
 	for _, m := range trace.Modules {
 		if m.DriverID != 0 {
 			if d := normalizeDigest(m.CubinSHA256); d != "" {
-				modDigests[m.DriverID] = d
+				key := journalModule{m.Journal, m.DriverID}
+				if old, ok := modDigests[key]; ok && old != d {
+					modDigests[key] = ""
+				} else {
+					modDigests[key] = d
+				}
 			}
 		}
 	}
@@ -260,6 +359,9 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 	filtered := make([]DispatchLaunch, 0, len(trace.Launches))
 	totalLaunches := 0
 	for _, l := range trace.Launches {
+		if syntheticCLCLaunch(l.Name, l.ModuleID) {
+			continue
+		}
 		if expectation.TargetStream != nil && l.Stream != *expectation.TargetStream {
 			continue
 		}
@@ -267,8 +369,9 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 			continue
 		}
 		l.CubinSHA256 = normalizeDigest(l.CubinSHA256)
+		l.SassSHA256 = normalizeDigest(l.SassSHA256)
 		if l.CubinSHA256 == "" && l.ModuleID != 0 {
-			l.CubinSHA256 = modDigests[l.ModuleID]
+			l.CubinSHA256 = modDigests[journalModule{l.Journal, l.ModuleID}]
 		}
 		if l.Count <= 0 {
 			l.Count = 1
@@ -351,15 +454,18 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 		for _, d := range expectedDigests {
 			expectedDigestSet[d] = struct{}{}
 		}
+		expectedSassDigests := normalizeDigestList(req.ExpectedSassSHA256)
 		expectedModIDs := append([]uint32(nil), req.ExpectedModuleIDs...)
 		slices.Sort(expectedModIDs)
 		expectedModIDs = slices.Compact(expectedModIDs)
 
-		requireCubin := len(expectedDigests) > 0 || expectation.RequireCubinProof
+		requireCubin := len(expectedDigests) > 0 || len(expectedSassDigests) > 0 || expectation.RequireCubinProof
 
 		symSet := make(map[string]struct{})
 		obsDigestSet := make(map[string]struct{})
 		mismatchDigestSet := make(map[string]struct{})
+		obsSassSet := make(map[string]struct{})
+		sassMismatch := false
 		obsModSet := make(map[uint32]struct{})
 		mismatchModSet := make(map[uint32]struct{})
 		matchedLaunches := 0
@@ -378,13 +484,23 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 			symSet[l.Name] = struct{}{}
 			if l.CubinSHA256 != "" {
 				obsDigestSet[l.CubinSHA256] = struct{}{}
-				if len(expectedDigestSet) > 0 {
-					if _, ok := expectedDigestSet[l.CubinSHA256]; !ok {
-						mismatchDigestSet[l.CubinSHA256] = struct{}{}
-					}
+			}
+			if l.SassSHA256 != "" {
+				obsSassSet[l.SassSHA256] = struct{}{}
+			}
+			_, cubinMatch := expectedDigestSet[l.CubinSHA256]
+			sassMatch := slices.Contains(expectedSassDigests, l.SassSHA256)
+			switch {
+			case cubinMatch || sassMatch:
+			case len(expectedSassDigests) > 0 && l.SassSHA256 != "":
+				sassMismatch = true
+				if l.CubinSHA256 != "" {
+					mismatchDigestSet[l.CubinSHA256] = struct{}{}
 				}
-			} else {
+			case len(expectedSassDigests) > 0 || l.CubinSHA256 == "":
 				missingCubinLaunches += l.Count
+			case len(expectedDigestSet) > 0:
+				mismatchDigestSet[l.CubinSHA256] = struct{}{}
 			}
 			if l.ModuleID != 0 {
 				obsModSet[l.ModuleID] = struct{}{}
@@ -408,6 +524,8 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 			ObservedSymbols:        sortedKeys(symSet),
 			ExpectedCubinSHA256:    expectedDigests,
 			ObservedCubinSHA256:    sortedKeys(obsDigestSet),
+			ExpectedSassSHA256:     expectedSassDigests,
+			ObservedSassSHA256:     sortedKeys(obsSassSet),
 			MismatchedCubinSHA256:  sortedKeys(mismatchDigestSet),
 			ExpectedModuleIDs:      expectedModIDs,
 			ObservedModuleIDs:      sortedUint32Keys(obsModSet),
@@ -440,11 +558,14 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 			hasFail = true
 			verdict.Reasons = append(verdict.Reasons, res.Reason)
 
-		case len(mismatchDigestSet) > 0:
+		case len(mismatchDigestSet) > 0 || sassMismatch:
 			res.Status = DispatchVerdictFail
 			res.CubinStatus = CubinStatusMismatch
 			res.Reason = fmt.Sprintf("required kernel %s ran with wrong/stale CUBIN digest: expected %s, observed %s",
 				m.label(), strings.Join(expectedDigests, "|"), strings.Join(res.ObservedCubinSHA256, ", "))
+			if len(expectedSassDigests) > 0 {
+				res.Reason += fmt.Sprintf("; expected SASS %v, observed %v", expectedSassDigests, res.ObservedSassSHA256)
+			}
 			hasFail = true
 			verdict.Reasons = append(verdict.Reasons, res.Reason)
 
@@ -468,6 +589,9 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 				res.CubinStatus = CubinStatusUnprovenMissingCubin
 				res.Reason = fmt.Sprintf("required kernel %s matched %d launch(es) but %d launch(es) lack CUBIN SHA-256 metadata",
 					m.label(), matchedLaunches, missingCubinLaunches)
+				if len(expectedSassDigests) > 0 {
+					res.Reason += " sufficient to prove an accepted image or SASS section"
+				}
 			}
 			hasUnproven = true
 			verdict.Reasons = append(verdict.Reasons, res.Reason)
