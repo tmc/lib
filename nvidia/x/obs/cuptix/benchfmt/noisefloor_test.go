@@ -2,6 +2,7 @@ package benchfmt
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -430,4 +431,41 @@ func TestNoiseFloorCalibratorConcurrent(t *testing.T) {
 	for err := range errs {
 		t.Fatal(err)
 	}
+}
+
+func TestNoiseFloorRegimeSplit(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		repeats []float64
+		split   bool
+	}{
+		{"distinct", []float64{184, 215, 185, 212, 217}, true},
+		{"one outlier", []float64{183, 184, 184.5, 185, 217}, false},
+		{"continuous", []float64{184, 190, 197, 201, 213}, false},
+		{"small jitter", []float64{184, 184, 184.1, 184.1}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			samples := make([]NullSample, len(tt.repeats))
+			for i, v := range tt.repeats {
+				samples[i] = NullSample{Metric: "latency", Regime: RegimeStockRepeat, Value: v}
+			}
+			floor, err := CalibrateNoiseFloor(samples, NoiseFloorConfig{})
+			if errors.Is(err, ErrNoiseFloorRegimeSplit) != tt.split || (!tt.split && err != nil) {
+				t.Fatalf("CalibrateNoiseFloor = %+v, %v; want split=%t", floor, err, tt.split)
+			}
+			got, err := QualifyAgainstBaseline("latency", tt.repeats, 186, NoiseFloorConfig{})
+			if tt.split && (got.Status != VerdictUnproven || got.Floor != 0 || !errors.Is(err, ErrNoiseFloorRegimeSplit)) {
+				t.Fatalf("QualifyAgainstBaseline = %+v, %v; want UNPROVEN with no floor", got, err)
+			}
+			if !tt.split && (got.Status == VerdictUnproven || err != nil) {
+				t.Fatalf("QualifyAgainstBaseline = %+v, %v; want calibrated verdict", got, err)
+			}
+		})
+	}
+}
+
+func ExampleQualifyAgainstBaseline() {
+	verdict, _ := QualifyAgainstBaseline("latency", []float64{99, 100, 101}, 104, NoiseFloorConfig{})
+	fmt.Println(verdict.Status)
+	// Output: ABOVE_FLOOR
 }

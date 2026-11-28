@@ -3,6 +3,7 @@ package benchfmt
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -110,6 +111,58 @@ func (NoiseFloorCalibrator) Evaluate(observed float64, floor NoiseFloor) FloorVe
 	return EvaluateAgainstFloor(observed, floor)
 }
 
+// ErrNoiseFloorRegimeSplit reports that baseline observations separated into
+// two supported groups. Qualification must treat the result as unproven.
+var ErrNoiseFloorRegimeSplit = errors.New("baseline has separate measurement regimes")
+
+// QualifyAgainstBaseline calibrates repeated positive timings and classifies
+// the signed fractional change of observed from their median. On any
+// calibration error the verdict is UNPROVEN and the floor is empty.
+func QualifyAgainstBaseline(metric string, repeats []float64, observed float64, cfg NoiseFloorConfig) (FloorVerdict, error) {
+	refuse := func(err error) (FloorVerdict, error) {
+		return FloorVerdict{Status: VerdictUnproven, Metric: metric, Regime: RegimeStockRepeat, Reason: err.Error()}, err
+	}
+	if len(repeats) == 0 || !(observed > 0) || math.IsInf(observed, 0) {
+		return refuse(errors.New("qualification requires baseline repeats and a positive finite observation"))
+	}
+	vals := slices.Clone(repeats)
+	for _, v := range vals {
+		if !(v > 0) || math.IsInf(v, 0) {
+			return refuse(errors.New("qualification requires positive finite baseline timings"))
+		}
+	}
+	slices.Sort(vals)
+	if err := checkRegimeSplit(vals); err != nil {
+		return refuse(err)
+	}
+	median := linearQuantile(vals, 0.5)
+	samples := make([]NullSample, len(vals))
+	for i, v := range vals {
+		samples[i] = NullSample{Metric: metric, Regime: RegimeStockRepeat, Value: (v - median) / median}
+	}
+	floor, err := calibrateNoiseFloor(samples, cfg, false)
+	if err != nil {
+		return refuse(err)
+	}
+	return EvaluateAgainstFloor((observed-median)/median, floor), nil
+}
+
+// checkRegimeSplit rejects a gap with at least two observations on each
+// side, exceeding twice either group's span and 2% of the upper group edge.
+// Requiring two observations on each side distinguishes a split from a
+// single outlier.
+func checkRegimeSplit(sorted []float64) error {
+	for i := 2; i <= len(sorted)-2; i++ {
+		lo, hi := sorted[i-1], sorted[i]
+		gap := hi - lo
+		span := max(lo-sorted[0], sorted[len(sorted)-1]-hi)
+		if gap > 2*span && gap > 0.02*hi {
+			return fmt.Errorf("%w: gap %g to %g (%d and %d samples)", ErrNoiseFloorRegimeSplit, lo, hi, i, len(sorted)-i)
+		}
+	}
+	return nil
+}
+
 // CalibrateNoiseFloor computes a robust empirical null distribution from
 // baseline repeats for a single metric and regime:
 //
@@ -118,6 +171,10 @@ func (NoiseFloorCalibrator) Evaluate(observed float64, floor NoiseFloor) FloorVe
 // It fails closed on empty, under-sampled, non-finite (NaN/Inf), mixed-metric,
 // mixed-regime, or invalid configuration inputs.
 func CalibrateNoiseFloor(samples []NullSample, cfg NoiseFloorConfig) (NoiseFloor, error) {
+	return calibrateNoiseFloor(samples, cfg, true)
+}
+
+func calibrateNoiseFloor(samples []NullSample, cfg NoiseFloorConfig, checkSplit bool) (NoiseFloor, error) {
 	if math.IsNaN(cfg.Margin) || math.IsInf(cfg.Margin, 0) {
 		return NoiseFloor{}, fmt.Errorf("benchfmt: calibrate noise floor: margin must be finite")
 	}
@@ -168,6 +225,11 @@ func CalibrateNoiseFloor(samples []NullSample, cfg NoiseFloorConfig) (NoiseFloor
 		vals[i] = math.Abs(s.Value)
 	}
 	slices.Sort(vals)
+	if checkSplit {
+		if err := checkRegimeSplit(vals); err != nil {
+			return NoiseFloor{}, err
+		}
+	}
 
 	median := linearQuantile(vals, 0.5)
 	devs := make([]float64, len(vals))
