@@ -503,26 +503,29 @@ EG_DEV void eg_bwd_tcgen05_wait() {
 #endif
 }
 
-// eg_bwd_tcgen05_ld_f32 loads count float32 columns of TMEM lane row into
-// reg_out and waits for them (tcgen05.wait::ld), so reg_out is ready on
-// return.
-EG_DEV void eg_bwd_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, int col_offset, int count) {
+// eg_bwd_tcgen05_ld_f32 loads count float32 columns of TMEM, from column
+// tmem_addr + col_offset, into reg_out of each lane l of the calling warp,
+// from TMEM lane 32 * (warp % 4) + l, and waits for them (tcgen05.wait::ld),
+// so reg_out is ready on return. Every lane of the warp calls it with the
+// same arguments.
+EG_DEV void eg_bwd_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int warp, int col_offset, int count) {
+    const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | ((tmem_addr + (uint32_t)col_offset) & 0xffffu);
 #if defined(EG_EMU)
-    eg_emu_tcgen05_ld_f32(reg_out, tmem_addr, row, col_offset, count);
+    eg_emu_tcgen05_ld_32x32b(reg_out, taddr, count);
     eg_emu_tcgen05_wait_ld();
 #elif defined(EG_HOST_EMU)
+    eg_emu_tcgen05_check_taddr("tcgen05.ld.32x32b", taddr);
     const float* tmem = eg_bwd_host_tmem();
-    const uint32_t start_col = tmem_addr + (uint32_t)col_offset;
+    const uint32_t lane = (taddr >> 16) + (threadIdx.x & 31u);
     for (int i = 0; i < count; ++i) {
-        reg_out[i] = tmem[row * 512 + start_col + (uint32_t)i];
+        reg_out[i] = tmem[lane * 512u + (taddr & 0xffffu) + (uint32_t)i];
     }
 #elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
     for (int c = 0; c < count; c += 4) {
-        const uint32_t addr = ((uint32_t)(row & 0x7f) << 16) | ((tmem_addr + (uint32_t)col_offset + (uint32_t)c) & 0xffffu);
         asm volatile(
             "tcgen05.ld.sync.aligned.32x32b.x4.b32 {%0, %1, %2, %3}, [%4];"
             : "=f"(reg_out[c]), "=f"(reg_out[c + 1]), "=f"(reg_out[c + 2]), "=f"(reg_out[c + 3])
-            : "r"(addr) : "memory");
+            : "r"(taddr + (uint32_t)c) : "memory");
     }
     asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
 #endif
@@ -820,7 +823,7 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         if (tid < 16) {
             float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, tid, 0, 16);
+            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dX + (size_t)(mb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }
@@ -845,7 +848,7 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         if (tid < 16) {
             float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, tid, 0, 16);
+            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dW + (size_t)(nb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }
@@ -909,7 +912,7 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         if (tid < 16) {
             float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, tid, 0, 16);
+            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dX + (size_t)(mb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }
@@ -963,7 +966,7 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         if (tid < 16) {
             float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, tid, 0, 16);
+            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dW + (size_t)(nb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }

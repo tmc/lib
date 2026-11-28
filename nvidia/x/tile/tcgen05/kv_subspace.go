@@ -795,7 +795,7 @@ __global__ void __launch_bounds__(128) %[1]s(
     }
 
     for (int n = 0; n < R; ++n) {
-        out[row * R + n] = eg_tcgen05_ld_row(tmem, warp, lane, d_taddr + (uint32_t)n);
+        out[row * R + n] = eg_tcgen05_ld_row(tmem, warp, d_taddr + (uint32_t)n);
     }
     eg_tcgen05_wait_ld();
     __syncthreads();

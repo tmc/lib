@@ -16,6 +16,7 @@ type ptxSim struct {
 	params map[string]uint64
 	mem    map[uint64]uint32 // global memory, by byte address of each word
 	tmem   map[uint32]uint32 // Tensor Memory, by (lane<<16 | column)
+	lane   uint32            // the thread's lane id in its warp (%laneid)
 	out    map[uint64]uint16
 	rbits  []uint32
 
@@ -168,7 +169,8 @@ func (s *ptxSim) run(t *testing.T, ptx string) {
 			s.setBool(ops[0], s.tryWait())
 		case "tcgen05.wait::ld.sync.aligned":
 		case "tcgen05.ld.sync.aligned.32x32b.x16.b32", "tcgen05.ld.sync.aligned.32x32b.x1.b32":
-			ta := uint32(s.val(addr(ops[1])))
+			// .32x32b: thread l of the warp reads TMEM lane (taddr>>16) + l.
+			ta := uint32(s.val(addr(ops[1]))) + s.lane<<16
 			for i, r := range strings.Split(strings.Trim(ops[0], "{}"), ",") {
 				s.regs[strings.TrimSpace(r)] = uint64(s.tmem[ta+uint32(i)])
 			}

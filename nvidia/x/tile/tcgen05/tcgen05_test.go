@@ -189,7 +189,7 @@ func TestTCGen05GEMMSourcePTXInstructions(t *testing.T) {
 			"eg_emu_tmem_dealloc",
 			"eg_emu_tcgen05_commit",
 			"eg_emu_tcgen05_wait",
-			"eg_emu_tcgen05_ld_f32",
+			"eg_emu_tcgen05_ld_32x32b",
 		} {
 			if !strings.Contains(src, want) {
 				t.Errorf("%v Source() missing %q", wf, want)
@@ -611,7 +611,7 @@ func TestTCGen05GEMMLoadWaits(t *testing.T) {
 		t.Fatalf("eg_tcgen05_ld_f32 has no #elif:\n%s", body)
 	}
 	for _, tt := range []struct{ path, body, ld, wait string }{
-		{"emulated", emu, "eg_emu_tcgen05_ld_f32(", "eg_emu_tcgen05_wait_ld();"},
+		{"emulated", emu, "eg_emu_tcgen05_ld_32x32b(", "eg_emu_tcgen05_wait_ld();"},
 		{"sm_100", native, "tcgen05.ld.sync.aligned", "tcgen05.wait::ld.sync.aligned"},
 	} {
 		ld, wait := strings.LastIndex(tt.body, tt.ld), strings.LastIndex(tt.body, tt.wait)
@@ -627,7 +627,9 @@ func TestTCGen05GEMMLoadWaits(t *testing.T) {
 // -arch=sm_100a -ptx -lineinfo output, frozen. tcgen05_gemm_nvfp4.ptx is the
 // kernel as Source used to emit it: it commits to s_tmem_mbar, which it
 // never initializes, and nothing waits on it. tcgen05_gemm_nvfp4_emitted.ptx
-// is the fixed generator's output.
+// is the fixed generator's output, re-recorded with the same command once
+// eg_tcgen05_ld_f32 passed the warp's base address instead of the thread's
+// row.
 func TestTCGen05GEMMWellSynchronized(t *testing.T) {
 	const p = "_Z18llama_tcgen05_gemmiPKhS0_S0_S0_Pt_param_"
 	tests := []struct {

@@ -324,13 +324,15 @@ func abftTau(cfg ABFTConfig) float32 {
 //
 //   - prefix_abft_row(taddr, mma_ok) -> code checks one accumulator row of
 //     a TileM×TileN FP32 tile in Tensor Memory, read with
-//     tcgen05.ld.sync.aligned.32x32b.x16.b32: it sums the row and its
-//     absolute values in registers and compares the sum with the checksum
-//     the MMA wrote in column TileN (from a B operand extended with its row
-//     sums; the MMA N grows by its 16-column granularity, so the extra MMA
-//     work is 16/TileN). It returns 0 when |Σ_j D_ij − ref| ≤ τ·Σ_j|D_ij|,
-//     with τ = 2·γ_{K+N} + RelTolerance, 1 for a checksum fault and 2 for a
-//     non-finite sum.
+//     tcgen05.ld.sync.aligned.32x32b.x16.b32. The whole warp calls it with
+//     the same taddr, the base of the warp's 32-lane quadrant, and each
+//     thread checks the row of its own lane, (taddr>>16) + %laneid: it
+//     sums the row and its absolute values in registers and compares the
+//     sum with the checksum the MMA wrote in column TileN (from a B operand
+//     extended with its row sums; the MMA N grows by its 16-column
+//     granularity, so the extra MMA work is 16/TileN). It returns 0 when
+//     |Σ_j D_ij − ref| ≤ τ·Σ_j|D_ij|, with τ = 2·γ_{K+N} + RelTolerance, 1
+//     for a checksum fault and 2 for a non-finite sum.
 //   - prefix_wait(bar, parity, timeout_ns) -> elapsed polls
 //     mbarrier.try_wait.parity and gives up once %globaltimer has advanced
 //     by more than timeout_ns, returning the elapsed time (0 on success).

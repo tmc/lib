@@ -91,37 +91,36 @@ EG_DEV void eg_tmem_commit_group(uint64_t* mbar) {
 #endif
 }
 
-// eg_tmem_ld_cell loads one 32-bit float cell per lane in the 4-warp 32-row
-// partition and waits for the load (tcgen05.wait::ld), so the value is ready
-// on return.
-EG_DEV float eg_tmem_ld_cell(const float* tmem, int warp, int lane, uint32_t col) {
-    const uint32_t row = (uint32_t)(32 * (warp & 3) + lane);
-    eg_tcgen05_check_warp_row(warp, row);
+// eg_tmem_ld_cell is eg_tcgen05_ld_row: it loads TMEM column col for each
+// lane of the calling warp from the warp's row in the 4-warp 32-row
+// partition and waits for the load (tcgen05.wait::ld), so the value is
+// ready on return.
+EG_DEV float eg_tmem_ld_cell(const float* tmem, int warp, uint32_t col) {
 #ifdef __CUDA_ARCH__
     (void)tmem;
+    const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | (col & 0xffffu);
     uint32_t bits;
-    const uint32_t taddr = (row << 16) | (col & 0xffffu);
     asm volatile("tcgen05.ld.sync.aligned.32x32b.x1.b32 {%0}, [%1];\n"
                  "tcgen05.wait::ld.sync.aligned;"
                  : "=r"(bits) : "r"(taddr) : "memory");
     return __uint_as_float(bits);
 #else
-    return eg_tcgen05_ld_row(tmem, warp, lane, col);
+    return eg_tcgen05_ld_row(tmem, warp, col);
 #endif
 }
 
-// eg_tmem_st_cell stores one 32-bit float cell per lane in the 4-warp 32-row partition.
-EG_DEV void eg_tmem_st_cell(float* tmem, int warp, int lane, uint32_t col, float val) {
-    const uint32_t row = (uint32_t)(32 * (warp & 3) + lane);
-    eg_tcgen05_check_warp_row(warp, row);
+// eg_tmem_st_cell is eg_tcgen05_st_row: it stores val of each lane of the
+// calling warp into TMEM column col of the warp's row in the 4-warp 32-row
+// partition.
+EG_DEV void eg_tmem_st_cell(float* tmem, int warp, uint32_t col, float val) {
 #ifdef __CUDA_ARCH__
     (void)tmem;
+    const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | (col & 0xffffu);
     const uint32_t bits = __float_as_uint(val);
-    const uint32_t taddr = (row << 16) | (col & 0xffffu);
     asm volatile("tcgen05.st.sync.aligned.32x32b.x1.b32 [%0], {%1};"
                  :: "r"(taddr), "r"(bits) : "memory");
 #else
-    eg_tcgen05_st_row(tmem, warp, lane, col, val);
+    eg_tcgen05_st_row(tmem, warp, col, val);
 #endif
 }
 
@@ -1058,7 +1057,7 @@ func (k TCGen05PagedAttention) CUDA() string {
             float s_row[PAGE_SIZE];
             float m_page = NEG_INF;
             for (int j = 0; j < PAGE_SIZE; ++j) {
-                const float raw_s = eg_tmem_ld_cell(tmem, warp, lane, tmem_s + (uint32_t)j);
+                const float raw_s = eg_tmem_ld_cell(tmem, warp, tmem_s + (uint32_t)j);
                 const float scaled_s = (j < valid_tokens) ? (raw_s * SCALE_LOG2E) : NEG_INF;
                 s_row[j] = scaled_s;
                 m_page = fmaxf(m_page, scaled_s);
@@ -1072,8 +1071,8 @@ func (k TCGen05PagedAttention) CUDA() string {
 
             if (page > 0) {
                 for (int d = 0; d < HEAD_DIM; ++d) {
-                    const float o_prev = eg_tmem_ld_cell(tmem, warp, lane, tmem_o + (uint32_t)d);
-                    eg_tmem_st_cell(tmem, warp, lane, tmem_o + (uint32_t)d, o_prev * alpha);
+                    const float o_prev = eg_tmem_ld_cell(tmem, warp, tmem_o + (uint32_t)d);
+                    eg_tmem_st_cell(tmem, warp, tmem_o + (uint32_t)d, o_prev * alpha);
                 }
             }
 
@@ -1088,20 +1087,20 @@ func (k TCGen05PagedAttention) CUDA() string {
                 if (j >= valid_tokens) p0 = 0.0f;
                 if (j + 1 >= valid_tokens) p1 = 0.0f;
                 l_page += p0 + p1;
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)j, p0);
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)(j + 1), p1);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)j, p0);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)(j + 1), p1);
             }
             for (; j < PAGE_SIZE; ++j) {
                 const float p = (j < valid_tokens) ? eg_fa4_exp2(s_row[j] - base) : 0.0f;
                 l_page += p;
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)j, p);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)j, p);
             }
 `)
 	} else {
 		b.WriteString(`            for (int j = 0; j < PAGE_SIZE; ++j) {
                 const float p = (j < valid_tokens) ? eg_fa4_exp2(s_row[j] - base) : 0.0f;
                 l_page += p;
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)j, p);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)j, p);
             }
 `)
 	}
@@ -1129,7 +1128,7 @@ func (k TCGen05PagedAttention) CUDA() string {
         const float l_val = s_l[row];
         const float inv_l = (l_val > 0.0f) ? (1.0f / l_val) : 0.0f;
         for (int d = 0; d < HEAD_DIM; ++d) {
-            const float o_val = eg_tmem_ld_cell(tmem, warp, lane, tmem_o + (uint32_t)d);
+            const float o_val = eg_tmem_ld_cell(tmem, warp, tmem_o + (uint32_t)d);
             if (row < Q_ROWS_PER_CTA && qh < NUM_Q_HEADS) {
                 out[qh * HEAD_DIM + d] = o_val * inv_l;
             }
@@ -1638,7 +1637,7 @@ func (k TCGen05MLAPagedAttention) CUDA() string {
             float s_row[PAGE_SIZE];
             float m_page = NEG_INF;
             for (int j = 0; j < PAGE_SIZE; ++j) {
-                const float raw_s = eg_tmem_ld_cell(tmem, warp, lane, tmem_s + (uint32_t)j);
+                const float raw_s = eg_tmem_ld_cell(tmem, warp, tmem_s + (uint32_t)j);
                 const float scaled_s = (j < valid_tokens) ? (raw_s * SCALE_LOG2E) : NEG_INF;
                 s_row[j] = scaled_s;
                 m_page = fmaxf(m_page, scaled_s);
@@ -1652,8 +1651,8 @@ func (k TCGen05MLAPagedAttention) CUDA() string {
 
             if (page > 0) {
                 for (int d = 0; d < KV_LORA_RANK; ++d) {
-                    const float o_prev = eg_tmem_ld_cell(tmem, warp, lane, tmem_o + (uint32_t)d);
-                    eg_tmem_st_cell(tmem, warp, lane, tmem_o + (uint32_t)d, o_prev * alpha);
+                    const float o_prev = eg_tmem_ld_cell(tmem, warp, tmem_o + (uint32_t)d);
+                    eg_tmem_st_cell(tmem, warp, tmem_o + (uint32_t)d, o_prev * alpha);
                 }
             }
 
@@ -1668,20 +1667,20 @@ func (k TCGen05MLAPagedAttention) CUDA() string {
                 if (j >= valid_tokens) p0 = 0.0f;
                 if (j + 1 >= valid_tokens) p1 = 0.0f;
                 l_page += p0 + p1;
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)j, p0);
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)(j + 1), p1);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)j, p0);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)(j + 1), p1);
             }
             for (; j < PAGE_SIZE; ++j) {
                 const float p = (j < valid_tokens) ? eg_fa4_exp2(s_row[j] - base) : 0.0f;
                 l_page += p;
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)j, p);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)j, p);
             }
 `)
 	} else {
 		b.WriteString(`            for (int j = 0; j < PAGE_SIZE; ++j) {
                 const float p = (j < valid_tokens) ? eg_fa4_exp2(s_row[j] - base) : 0.0f;
                 l_page += p;
-                eg_tmem_st_cell(tmem, warp, lane, tmem_s + (uint32_t)j, p);
+                eg_tmem_st_cell(tmem, warp, tmem_s + (uint32_t)j, p);
             }
 `)
 	}
@@ -1707,7 +1706,7 @@ func (k TCGen05MLAPagedAttention) CUDA() string {
         const float l_val = s_l[row];
         const float inv_l = (l_val > 0.0f) ? (1.0f / l_val) : 0.0f;
         for (int d = 0; d < KV_LORA_RANK; ++d) {
-            const float o_val = eg_tmem_ld_cell(tmem, warp, lane, tmem_o + (uint32_t)d);
+            const float o_val = eg_tmem_ld_cell(tmem, warp, tmem_o + (uint32_t)d);
             if (row < HEADS_PER_CTA && h < NUM_HEADS) {
                 out[h * KV_LORA_RANK + d] = o_val * inv_l;
             }

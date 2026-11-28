@@ -343,12 +343,12 @@ __global__ void __launch_bounds__(128) %[1]s(
         const int nv = (V - v0) < TV ? (V - v0) : TV;
         float mt = -INFINITY;
         for (int c = 0; c < nv; ++c) {
-            mt = fmaxf(mt, eg_tcgen05_ld_row(tmem, warp, lane, buf + (uint32_t)c) / TEMP);
+            mt = fmaxf(mt, eg_tcgen05_ld_row(tmem, warp, buf + (uint32_t)c) / TEMP);
         }
         const float m_new = fmaxf(m, mt);
         l *= expf(m - m_new);
         for (int c = 0; c < nv; ++c) {
-            const float sc = eg_tcgen05_ld_row(tmem, warp, lane, buf + (uint32_t)c) / TEMP;
+            const float sc = eg_tcgen05_ld_row(tmem, warp, buf + (uint32_t)c) / TEMP;
             const int v = v0 + c;
             l += expf(sc - m_new);
             const double key = (double)sc + eg_flash_gumbel(SEED, (uint32_t)row, (uint32_t)v);

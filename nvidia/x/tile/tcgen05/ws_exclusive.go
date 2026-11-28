@@ -375,7 +375,7 @@ EG_DEV void eg_tcgen05_dealloc_exclusive(uint32_t taddr) {
 
     const int row = 32 * warp + lane;
     for (int col = 0; col < N; ++col) {
-        out[row * N + col] = eg_tcgen05_ld_row(tmem, warp, lane, d_taddr + (uint32_t)col);
+        out[row * N + col] = eg_tcgen05_ld_row(tmem, warp, d_taddr + (uint32_t)col);
     }
     eg_tcgen05_wait_ld();
     __syncthreads();

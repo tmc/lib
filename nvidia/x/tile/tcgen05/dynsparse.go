@@ -392,18 +392,18 @@ __global__ void __launch_bounds__(128) %[1]s(
 
     // 2. Stage the gate_proj and up_proj results into TMEM.
     for (int c = 0; c < I; ++c) {
-        eg_tcgen05_st_row(tmem, warp, lane, gu_taddr + (uint32_t)c, gate[row * I + c]);
-        eg_tcgen05_st_row(tmem, warp, lane, gu_taddr + (uint32_t)(I + c), up[row * I + c]);
+        eg_tcgen05_st_row(tmem, warp, gu_taddr + (uint32_t)c, gate[row * I + c]);
+        eg_tcgen05_st_row(tmem, warp, gu_taddr + (uint32_t)(I + c), up[row * I + c]);
     }
     eg_tcgen05_wait_st();
     __syncwarp();
 
     // 3. h = SiLU(gate) * up in registers, written back over the gate columns.
     for (int c = 0; c < I; ++c) {
-        const float g = eg_tcgen05_ld_row(tmem, warp, lane, gu_taddr + (uint32_t)c);
-        const float u = eg_tcgen05_ld_row(tmem, warp, lane, gu_taddr + (uint32_t)(I + c));
+        const float g = eg_tcgen05_ld_row(tmem, warp, gu_taddr + (uint32_t)c);
+        const float u = eg_tcgen05_ld_row(tmem, warp, gu_taddr + (uint32_t)(I + c));
         eg_tcgen05_wait_ld();
-        eg_tcgen05_st_row(tmem, warp, lane, gu_taddr + (uint32_t)c, g / (1.0f + expf(-g)) * u);
+        eg_tcgen05_st_row(tmem, warp, gu_taddr + (uint32_t)c, g / (1.0f + expf(-g)) * u);
     }
     eg_tcgen05_wait_st();
     __syncwarp();
@@ -432,7 +432,7 @@ __global__ void __launch_bounds__(128) %[1]s(
         {
             float v[4];
             for (int i = 0; i < 4; ++i) {
-                v[i] = eg_tcgen05_ld_row(tmem, warp, lane, gu_taddr + (uint32_t)(4 * g + i));
+                v[i] = eg_tcgen05_ld_row(tmem, warp, gu_taddr + (uint32_t)(4 * g + i));
                 absmax = fmaxf(absmax, fabsf(v[i]));
             }
             int order[4] = {0, 1, 2, 3};
@@ -508,7 +508,7 @@ __global__ void __launch_bounds__(128) %[1]s(
 
     // 7. 4-warp 32-row partitioned epilogue.
     for (int n = 0; n < N; ++n) {
-        out[row * N + n] = eg_tcgen05_ld_row(tmem, warp, lane, d_taddr + (uint32_t)n);
+        out[row * N + n] = eg_tcgen05_ld_row(tmem, warp, d_taddr + (uint32_t)n);
     }
     eg_tcgen05_wait_ld();
     __syncthreads();

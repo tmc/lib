@@ -84,7 +84,10 @@ $L_next:
 	add.u32 %r4, %r4, 1;
 	bra.uni $L_loop;
 $L_epilogue:
-	shl.b32 %r11, %r3, 16;
+	// tcgen05.ld takes the warp's base lane, the same in every lane;
+	// thread t of the warp reads lane base + t.
+	and.b32 %r11, %r3, -32;
+	shl.b32 %r11, %r11, 16;
 	add.u32 %r12, %r20, %r11;
 	tcgen05.ld.sync.aligned.32x32b.x1.b32 {%r13}, [%r12];
 	tcgen05.wait::ld.sync.aligned;

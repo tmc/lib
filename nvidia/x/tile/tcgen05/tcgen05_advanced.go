@@ -93,23 +93,34 @@ EG_DEV bool eg_elect_one_sync() {
 #endif
 }
 
-// eg_tcgen05_check_warp_row enforces the sm_100a/sm_103a 4-warp 32-row TMEM
-// datapath partitioning rule: warp w in an epilogue warpgroup may only access
-// rows [32*(w%4) .. 32*(w%4)+31].
-EG_DEV void eg_tcgen05_check_warp_row(int warp, uint32_t row) {
+// eg_tcgen05_check_taddr checks, under cudahostemu, the tensor memory
+// address of a tcgen05.ld or tcgen05.st (op) of shape .32x32b by the calling
+// warp. taddr must be the same in every lane of the warp: it is the base
+// address of the collective operation, and lane l of the warp accesses TMEM
+// lane (taddr >> 16) + l. Its lane field must be the first lane of the
+// warp's 32-lane quadrant, 32 * (warp % 4), the sm_100a/sm_103a 4-warp
+// 32-row TMEM datapath partition.
+EG_DEV void eg_tcgen05_check_taddr(const char* op, uint32_t taddr) {
 #if defined(EG_HOST_EMU)
-    const uint32_t lo = (uint32_t)(32 * (warp & 3));
-    const uint32_t hi = lo + 32u;
-    if (row < lo || row >= hi) {
-        std::fprintf(stderr, "tcgen05: warp %d accessed row %u outside partition [%u, %u)\n",
-                     warp, row, lo, hi);
+    eg_emu_tcgen05_check_taddr(op, taddr);
+    const uint32_t warp = (threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z)) / 32u;
+    const uint32_t lo = 32u * (warp & 3u);
+    if ((taddr >> 16) != lo) {
+        std::fprintf(stderr, "tcgen05: %s by warp %u addresses lanes from %u, not its partition [%u, %u)\n",
+                     op, warp, taddr >> 16, lo, lo + 32u);
         std::fflush(stderr);
         std::_Exit(4);
     }
 #else
-    (void)warp;
-    (void)row;
+    (void)op;
+    (void)taddr;
 #endif
+}
+
+// eg_tcgen05_lane returns the TMEM lane that the calling thread accesses
+// with a .32x32b tcgen05.ld or tcgen05.st of address taddr.
+EG_DEV uint32_t eg_tcgen05_lane(uint32_t taddr) {
+    return (taddr >> 16) + (threadIdx.x & 31u);
 }
 
 EG_DEV void eg_tcgen05_alloc_cta1(float* tmem, uint32_t* slot, uint32_t offset, uint32_t cols) {
@@ -174,38 +185,38 @@ EG_DEV void eg_tcgen05_dealloc_cta2(uint32_t taddr, uint32_t cols) {
 #endif
 }
 
-// eg_tcgen05_ld_row loads one 32-bit float cell for each of the 32 lanes in the
-// calling warp from TMEM column col, enforcing the 4-warp 32-row partition,
-// and waits for the load (tcgen05.wait::ld), so the value is ready on return.
-EG_DEV float eg_tcgen05_ld_row(const float* tmem, int warp, int lane, uint32_t col) {
-    const uint32_t row = (uint32_t)(32 * (warp & 3) + lane);
-    eg_tcgen05_check_warp_row(warp, row);
+// eg_tcgen05_ld_row loads TMEM column col for each of the 32 lanes of the
+// calling warp: lane l gets TMEM lane 32 * (warp % 4) + l, its row in the
+// 4-warp 32-row partition. It waits for the load (tcgen05.wait::ld), so the
+// value is ready on return.
+EG_DEV float eg_tcgen05_ld_row(const float* tmem, int warp, uint32_t col) {
+    const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | (col & 0xffffu);
+    eg_tcgen05_check_taddr("tcgen05.ld.32x32b", taddr);
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
     (void)tmem;
     uint32_t bits;
-    const uint32_t taddr = (row << 16) | (col & 0xffffu);
     asm volatile("tcgen05.ld.sync.aligned.32x32b.x1.b32 {%0}, [%1];\n"
                  "tcgen05.wait::ld.sync.aligned;"
                  : "=r"(bits) : "r"(taddr) : "memory");
     return __uint_as_float(bits);
 #else
-    return tmem[row * 512u + col];
+    return tmem[eg_tcgen05_lane(taddr) * 512u + (taddr & 0xffffu)];
 #endif
 }
 
-// eg_tcgen05_st_row stores one 32-bit float cell for each of the 32 lanes in
-// the calling warp into TMEM column col, enforcing the 4-warp 32-row partition.
-EG_DEV void eg_tcgen05_st_row(float* tmem, int warp, int lane, uint32_t col, float val) {
-    const uint32_t row = (uint32_t)(32 * (warp & 3) + lane);
-    eg_tcgen05_check_warp_row(warp, row);
+// eg_tcgen05_st_row stores val of each of the 32 lanes of the calling warp
+// into TMEM column col: lane l writes TMEM lane 32 * (warp % 4) + l, its row
+// in the 4-warp 32-row partition.
+EG_DEV void eg_tcgen05_st_row(float* tmem, int warp, uint32_t col, float val) {
+    const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | (col & 0xffffu);
+    eg_tcgen05_check_taddr("tcgen05.st.32x32b", taddr);
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
     (void)tmem;
     const uint32_t bits = __float_as_uint(val);
-    const uint32_t taddr = (row << 16) | (col & 0xffffu);
     asm volatile("tcgen05.st.sync.aligned.32x32b.x1.b32 [%0], {%1};"
                  :: "r"(taddr), "r"(bits) : "memory");
 #else
-    tmem[row * 512u + col] = val;
+    tmem[eg_tcgen05_lane(taddr) * 512u + (taddr & 0xffffu)] = val;
 #endif
 }
 
@@ -624,7 +635,7 @@ func (k TCGen05Cluster2GEMM) CUDA() (string, error) {
     // 4. 4-warp 32-row-per-warp partitioned tcgen05.ld epilogue (warp w loads rows 32*w..32*w+31).
     const int global_row = rank * 128 + 32 * warp + lane;
     for (int col = 0; col < 128; ++col) {
-        const float v = eg_tcgen05_ld_row(tmem, warp, lane, taddr + (uint32_t)col);
+        const float v = eg_tcgen05_ld_row(tmem, warp, taddr + (uint32_t)col);
         out[global_row * 128 + col] = v;
     }
     eg_tcgen05_wait_ld();
@@ -832,7 +843,7 @@ func (k TCGen05BlockScaledGEMM) CUDA() (string, error) {
     // 4. 4-warp 32-row partitioned tcgen05.ld epilogue.
     const int row = 32 * warp + lane;
     for (int col = 0; col < N; ++col) {
-        out[row * N + col] = eg_tcgen05_ld_row(tmem, warp, lane, d_taddr + (uint32_t)col);
+        out[row * N + col] = eg_tcgen05_ld_row(tmem, warp, d_taddr + (uint32_t)col);
     }
     eg_tcgen05_wait_ld();
     __syncthreads();
@@ -990,7 +1001,7 @@ func (k TCGen05TMEMFlashAttention) CUDA() (string, error) {
     float s_row[KV];
     float row_max = -__uint_as_float(0x7f800000u);
     for (int j = 0; j < KV; ++j) {
-        const float val = eg_tcgen05_ld_row(tmem, warp, lane, tmem_s + (uint32_t)j) * SCALE;
+        const float val = eg_tcgen05_ld_row(tmem, warp, tmem_s + (uint32_t)j) * SCALE;
         s_row[j] = val;
         row_max = fmaxf(row_max, val);
     }
@@ -1003,7 +1014,7 @@ func (k TCGen05TMEMFlashAttention) CUDA() (string, error) {
     }
     const float inv_sum = 1.0f / row_sum;
     for (int j = 0; j < KV; ++j) {
-        eg_tcgen05_st_row(tmem, warp, lane, tmem_s + (uint32_t)j, s_row[j] * inv_sum);
+        eg_tcgen05_st_row(tmem, warp, tmem_s + (uint32_t)j, s_row[j] * inv_sum);
     }
     eg_tcgen05_wait_st();
     __syncthreads();
@@ -1018,7 +1029,7 @@ func (k TCGen05TMEMFlashAttention) CUDA() (string, error) {
     // 6. 4-warp 32-row partitioned tcgen05.ld epilogue from [tmem_o] to global out.
     const int row = 32 * warp + lane;
     for (int d = 0; d < D; ++d) {
-        out[row * D + d] = eg_tcgen05_ld_row(tmem, warp, lane, tmem_o + (uint32_t)d);
+        out[row * D + d] = eg_tcgen05_ld_row(tmem, warp, tmem_o + (uint32_t)d);
     }
     eg_tcgen05_wait_ld();
     __syncthreads();

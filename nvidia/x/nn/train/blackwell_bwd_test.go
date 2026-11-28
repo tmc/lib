@@ -480,7 +480,7 @@ func TestTCGen05LinearBackwardLoadWaits(t *testing.T) {
 		t.Fatalf("eg_bwd_tcgen05_ld_f32 has %d paths, want 3 (EG_EMU, EG_HOST_EMU, sm_100):\n%s", len(paths), body)
 	}
 	for _, tt := range []struct{ path, body, ld, wait string }{
-		{"EG_EMU", paths[0], "eg_emu_tcgen05_ld_f32(", "eg_emu_tcgen05_wait_ld();"},
+		{"EG_EMU", paths[0], "eg_emu_tcgen05_ld_32x32b(", "eg_emu_tcgen05_wait_ld();"},
 		{"sm_100", paths[2], "tcgen05.ld.sync.aligned", "tcgen05.wait::ld.sync.aligned"},
 	} {
 		ld, wait := strings.LastIndex(tt.body, tt.ld), strings.LastIndex(tt.body, tt.wait)

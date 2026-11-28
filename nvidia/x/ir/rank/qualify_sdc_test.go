@@ -375,7 +375,7 @@ func TestEmitABFTAndWatchdogPTX(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := &ptxSim{params: map[string]uint64{"p_taddr": uint64(tt.row) << 16}, tmem: tt.tmem}
+			s := &ptxSim{params: map[string]uint64{"p_taddr": uint64(tt.row&^31) << 16}, tmem: tt.tmem, lane: uint32(tt.row & 31)}
 			s.run(t, tt.body)
 			if got := s.params["r_out"]; got != tt.want {
 				t.Errorf("qs_abft_row(row %d) = %d, want %d", tt.row, got, tt.want)

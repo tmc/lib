@@ -359,7 +359,7 @@ func (k TCGen05TMAMulticastGatherGEMM) CUDA() (string, error) {
             if (local_row >= r_lo && local_row < r_lo + 4) {
                 for (int col = 0; col < N; ++col) {
                     smem_epilogue[(local_row - r_lo) * N + col] =
-                        eg_tcgen05_ld_row(tmem, warp, lane, taddr + (uint32_t)col);
+                        eg_tcgen05_ld_row(tmem, warp, taddr + (uint32_t)col);
                 }
             }
             __syncthreads();
@@ -373,7 +373,7 @@ func (k TCGen05TMAMulticastGatherGEMM) CUDA() (string, error) {
         eg_tcgen05_wait_ld();
     } else {
         for (int col = 0; col < N; ++col) {
-            const float v = eg_tcgen05_ld_row(tmem, warp, lane, taddr + (uint32_t)col);
+            const float v = eg_tcgen05_ld_row(tmem, warp, taddr + (uint32_t)col);
             out[global_out_row * N + col] = v;
         }
         eg_tcgen05_wait_ld();

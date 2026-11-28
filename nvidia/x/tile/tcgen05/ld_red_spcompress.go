@@ -148,7 +148,7 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_red_f32(
     // 2. Stage in_tmem [M, N] into TMEM via 4-warp 32-row partitioned tcgen05.st.
     if (row < M) {
         for (int col = 0; col < N; ++col) {
-            eg_tcgen05_st_row(tmem, warp, lane, base_taddr + (uint32_t)col, in_tmem[row * N + col]);
+            eg_tcgen05_st_row(tmem, warp, base_taddr + (uint32_t)col, in_tmem[row * N + col]);
         }
     }
     eg_tcgen05_wait_st();
@@ -159,7 +159,7 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_red_f32(
     if (row < M) {
         for (int col = 0; col < N; col += 4) {
             float r0, r1, r2, r3, redval;
-            const uint32_t taddr = ((uint32_t)row << 16) | ((base_taddr + (uint32_t)col) & 0xffffu);
+            const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | ((base_taddr + (uint32_t)col) & 0xffffu);
             asm volatile(
                 "%s {%%0, %%1, %%2, %%3}, %%4, [%%5];\n"
                 "tcgen05.wait::ld.sync.aligned;"
@@ -180,7 +180,7 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_red_f32(
         bool has_acc = false;
         bool seen_nan = false;
         for (int col = 0; col < N; ++col) {
-            const float raw = eg_tcgen05_ld_row(tmem, warp, lane, base_taddr + (uint32_t)col);
+            const float raw = eg_tcgen05_ld_row(tmem, warp, base_taddr + (uint32_t)col);
             out_data[row * N + col] = raw;
             float v = raw;
             if constexpr (USE_ABS != 0) {
@@ -399,7 +399,7 @@ func (k TCGen05LdSpCompress) CUDA() (string, error) {
 	if k.WithReduction {
 		ptxAsmBlock = fmt.Sprintf(`            uint32_t mdata_word = 0u;
             float c0 = 0.0f, c1 = 0.0f, redval = 0.0f;
-            const uint32_t taddr = ((uint32_t)row << 16) | ((base_taddr + (uint32_t)(4 * g)) & 0xffffu);
+            const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | ((base_taddr + (uint32_t)(4 * g)) & 0xffffu);
             asm volatile(
                 "%s {%%0}, {%%1, %%2}, %%3, [%%4];\n"
                 "tcgen05.wait::ld.sync.aligned;"
@@ -409,7 +409,7 @@ func (k TCGen05LdSpCompress) CUDA() (string, error) {
 	} else {
 		ptxAsmBlock = fmt.Sprintf(`            uint32_t mdata_word = 0u;
             float c0 = 0.0f, c1 = 0.0f;
-            const uint32_t taddr = ((uint32_t)row << 16) | ((base_taddr + (uint32_t)(4 * g)) & 0xffffu);
+            const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | ((base_taddr + (uint32_t)(4 * g)) & 0xffffu);
             asm volatile(
                 "%s {%%0}, {%%1, %%2}, [%%3];\n"
                 "tcgen05.wait::ld.sync.aligned;"
@@ -449,7 +449,7 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_spcompress_f32(
     // 2. Stage in_tmem [M, N] into TMEM.
     if (row < M) {
         for (int col = 0; col < N; ++col) {
-            eg_tcgen05_st_row(tmem, warp, lane, base_taddr + (uint32_t)col, in_tmem[row * N + col]);
+            eg_tcgen05_st_row(tmem, warp, base_taddr + (uint32_t)col, in_tmem[row * N + col]);
         }
     }
     eg_tcgen05_wait_st();
@@ -481,7 +481,7 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_spcompress_f32(
             float vals[4];
             float scores[4];
             for (int i = 0; i < 4; ++i) {
-                const float raw = eg_tcgen05_ld_row(tmem, warp, lane, base_taddr + (uint32_t)(4 * g + i));
+                const float raw = eg_tcgen05_ld_row(tmem, warp, base_taddr + (uint32_t)(4 * g + i));
                 vals[i] = raw;
                 const float s = (USE_ABS != 0) ? fabsf(raw) : raw;
                 scores[i] = s;

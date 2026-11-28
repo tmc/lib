@@ -557,20 +557,22 @@ EG_DEV void eg_tcgen05_mbar_wait(uint64_t* mbar, uint32_t parity) {
 #endif
 }
 
-// eg_tcgen05_ld_f32 loads count float32 columns of TMEM lane row into
-// reg_out and waits for them (tcgen05.wait::ld), so reg_out is ready on
-// return.
-EG_DEV void eg_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, int col_offset, int count) {
+// eg_tcgen05_ld_f32 loads count float32 columns of TMEM, from column
+// tmem_addr + col_offset, into reg_out of each lane l of the calling warp,
+// from TMEM lane 32 * (warp % 4) + l, and waits for them (tcgen05.wait::ld),
+// so reg_out is ready on return. Every lane of the warp calls it with the
+// same arguments.
+EG_DEV void eg_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int warp, int col_offset, int count) {
+    const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | ((tmem_addr + (uint32_t)col_offset) & 0xffffu);
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
-    eg_emu_tcgen05_ld_f32(reg_out, tmem_addr, row, col_offset, count);
+    eg_emu_tcgen05_ld_32x32b(reg_out, taddr, count);
     eg_emu_tcgen05_wait_ld();
 #elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
     for (int c = 0; c < count; c += 4) {
-        const uint32_t addr = ((uint32_t)(row & 0x7f) << 16) | ((tmem_addr + (uint32_t)col_offset + (uint32_t)c) & 0xffffu);
         asm volatile(
             "tcgen05.ld.sync.aligned.32x32b.x4.b32 {%0, %1, %2, %3}, [%4];"
             : "=f"(reg_out[c]), "=f"(reg_out[c + 1]), "=f"(reg_out[c + 2]), "=f"(reg_out[c + 3])
-            : "r"(addr) : "memory");
+            : "r"(taddr + (uint32_t)c) : "memory");
     }
     asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
 #endif
@@ -833,8 +835,8 @@ func (g TCGen05GEMM) CUDA() (string, error) {
 		b.WriteString(`        const int bn_out = blockIdx.x * (BN / 2);
         for (int c = 0; c < BN / 2; c += 4) {
             float gate[4], up[4], yv[4];
-            eg_tcgen05_ld_f32(gate, tmem_d, tid, c, 4);
-            eg_tcgen05_ld_f32(up, tmem_d, tid, (BN / 2) + c, 4);
+            eg_tcgen05_ld_f32(gate, tmem_d, tid >> 5, c, 4);
+            eg_tcgen05_ld_f32(up, tmem_d, tid >> 5, (BN / 2) + c, 4);
             for (int j = 0; j < 4; ++j) {
                 yv[j] = eg_silu(gate[j]) * up[j];
             }
@@ -844,7 +846,7 @@ func (g TCGen05GEMM) CUDA() (string, error) {
 	case TileSiLU:
 		b.WriteString(`        for (int c = 0; c < BN; c += 4) {
             float acc[4], yv[4];
-            eg_tcgen05_ld_f32(acc, tmem_d, tid, c, 4);
+            eg_tcgen05_ld_f32(acc, tmem_d, tid >> 5, c, 4);
             for (int j = 0; j < 4; ++j) {
                 yv[j] = eg_silu(acc[j]);
             }
@@ -854,7 +856,7 @@ func (g TCGen05GEMM) CUDA() (string, error) {
 	default: // TileLinear
 		b.WriteString(`        for (int c = 0; c < BN; c += 4) {
             float acc[4];
-            eg_tcgen05_ld_f32(acc, tmem_d, tid, c, 4);
+            eg_tcgen05_ld_f32(acc, tmem_d, tid >> 5, c, 4);
             if (live) eg_store<4>(out + (size_t)gm * NOUT + bn0 + c, acc);
         }
 `)
