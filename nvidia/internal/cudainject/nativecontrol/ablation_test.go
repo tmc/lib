@@ -155,9 +155,9 @@ func TestCUPTIAblationInitProbes(t *testing.T) {
 		key   string
 		calls []bool
 	}{
-		{"", []bool{true, true, false, true, true}},
+		{"", []bool{true, true, true, true, true}},
 		{"INIT", []bool{false, false, false, false, false}},
-		{"CLOCK_UNIFY", []bool{true, false, false, true, true}},
+		{"CLOCK_UNIFY", []bool{true, false, true, true, true}},
 		{"INIT_ATTRIBUTES", []bool{true, true, false, true, true}},
 	} {
 		t.Run(tt.key, func(t *testing.T) {

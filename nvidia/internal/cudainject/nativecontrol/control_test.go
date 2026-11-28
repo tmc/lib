@@ -218,14 +218,18 @@ type harnessResult struct {
 	StartCalls        uint   `json:"start_calls"`
 	StopCalls         uint   `json:"stop_calls"`
 	DisableCalls      uint   `json:"disable_calls"`
-	EnabledBefore     int    `json:"enabled_before"`
-	EnabledAfterStart int    `json:"enabled_after_start"`
-	StartedBefore     int    `json:"started_before"`
-	StartedInBurst1   int    `json:"started_in_burst1"`
-	StartedBetween    int    `json:"started_between"`
-	StartedInBurst2   int    `json:"started_in_burst2"`
-	StartedAfter      int    `json:"started_after"`
-	EnabledAfter      int    `json:"enabled_after"`
+	EnabledBefore           int    `json:"enabled_before"`
+	EnabledAfterStart       int    `json:"enabled_after_start"`
+	StartedBefore           int    `json:"started_before"`
+	StartedInBurst1         int    `json:"started_in_burst1"`
+	StartedBetween          int    `json:"started_between"`
+	StartedInBurst2         int    `json:"started_in_burst2"`
+	StartedAfter            int    `json:"started_after"`
+	EnabledAfter            int    `json:"enabled_after"`
+	HostPreparedBefore      int    `json:"host_prepared_before"`
+	ClockCalibratedBefore   int    `json:"clock_calibrated_before"`
+	ClockCalibrationsBefore uint   `json:"clock_calibrations_before"`
+	ClockCalibrationsAfter  uint   `json:"clock_calibrations_after"`
 	ConfiguredReasons uint64 `json:"configured_reasons"`
 
 	// pcsampling-before-module only: whether the producer folded the
@@ -4484,6 +4488,11 @@ func TestPMSamplingGatedBursts(t *testing.T) {
 		if res.EnableCalls != 1 || res.StartCalls != 2 || res.StopCalls != 2 || res.DisableCalls != 0 {
 			t.Fatalf("PM calls before exit = enable:%d start:%d stop:%d disable:%d, want 1,2,2,0",
 				res.EnableCalls, res.StartCalls, res.StopCalls, res.DisableCalls)
+		}
+		if res.HostPreparedBefore != 1 || res.ClockCalibratedBefore != 1 ||
+			res.ClockCalibrationsBefore != 1 || res.ClockCalibrationsAfter != 1 {
+			t.Fatalf("PM calibration ran on first burst: hostPreparedBefore=%d clockCalibratedBefore=%d calibrations=%d->%d, want 1,1,1->1",
+				res.HostPreparedBefore, res.ClockCalibratedBefore, res.ClockCalibrationsBefore, res.ClockCalibrationsAfter)
 		}
 		var samples int
 		var windows []pmSampleRecord

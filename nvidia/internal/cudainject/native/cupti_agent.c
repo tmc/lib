@@ -2772,6 +2772,7 @@ static struct graph_module_binding graph_modules[GRAPH_MODULE_SLOTS];
 #define GRAPH_MODULE_INDEX_SLOTS (2u * GRAPH_MODULE_SLOTS)
 static unsigned graph_module_index[GRAPH_MODULE_INDEX_SLOTS];
 static unsigned graph_module_count;
+static _Atomic unsigned graph_module_entries;
 static _Thread_local uint32_t active_launch_module;
 static _Thread_local CUgraphNode active_captured_node;
 
@@ -2788,6 +2789,7 @@ static unsigned *graph_module_slot_locked(uint64_t node) {
 
 static void clear_graph_modules_locked(void) {
 	graph_module_count = 0;
+	atomic_store_explicit(&graph_module_entries, 0, memory_order_relaxed);
 	memset(graph_module_index, 0, sizeof graph_module_index);
 }
 
@@ -2798,6 +2800,7 @@ static void append_graph_module_locked(unsigned *slot, uint64_t node, uint64_t o
 	}
 	graph_modules[graph_module_count] = (struct graph_module_binding){node, original, module};
 	*slot = ++graph_module_count;
+	atomic_store_explicit(&graph_module_entries, graph_module_count, memory_order_relaxed);
 }
 
 static uint32_t graph_module(uint64_t node, int activity) {
@@ -5314,9 +5317,10 @@ static void publish_device_active(void) {
 }
 
 static void note_device_active(void) {
+	if (atomic_load_explicit(&device_active, memory_order_relaxed)) return;
 	if (sigterm_rechain) rechain_sigterm();
-	if (atomic_exchange(&device_active, 1)) return;
-	if (atomic_load(&journal_ready)) publish_device_active();
+	if (atomic_exchange_explicit(&device_active, 1, memory_order_relaxed)) return;
+	if (atomic_load_explicit(&journal_ready, memory_order_acquire)) publish_device_active();
 }
 
 static void buffer_requested_impl(uint8_t **buffer, size_t *size, size_t *max_records);
@@ -5334,22 +5338,26 @@ static void CUPTIAPI buffer_requested(uint8_t **buffer, size_t *size, size_t *ma
 
 static void buffer_requested_impl(uint8_t **buffer, size_t *size, size_t *max_records) {
 	*buffer = NULL; *size = 0;
-	if (atomic_load(&shutdown_started)) { *max_records = 0; return; }
+	if (atomic_load_explicit(&shutdown_started, memory_order_relaxed)) { *max_records = 0; return; }
 	note_device_active();
 	for (int i = 0; i < buffer_count; i++) {
+		if (atomic_load_explicit(&buffer_busy[i], memory_order_relaxed) != 0) continue;
 		int expected = 0;
-		if (atomic_compare_exchange_strong(&buffer_busy[i], &expected, 1)) {
+		if (atomic_compare_exchange_strong_explicit(&buffer_busy[i], &expected, 1, memory_order_acquire, memory_order_relaxed)) {
 			*buffer = buffer_pool[i];
 			*size = BUFFER_BYTES;
-			atomic_fetch_add(&buffers_granted, 1);
-			if (!atomic_exchange(&buffer_touched[i], 1)) atomic_fetch_add(&buffers_touched, 1);
-			uint64_t held = atomic_fetch_add(&buffers_held, 1) + 1;
-			uint64_t high = atomic_load(&buffers_high_water);
-			while (held > high && !atomic_compare_exchange_weak(&buffers_high_water, &high, held)) { }
+			atomic_fetch_add_explicit(&buffers_granted, 1, memory_order_relaxed);
+			if (!atomic_load_explicit(&buffer_touched[i], memory_order_relaxed) &&
+			    !atomic_exchange_explicit(&buffer_touched[i], 1, memory_order_relaxed)) {
+				atomic_fetch_add_explicit(&buffers_touched, 1, memory_order_relaxed);
+			}
+			uint64_t held = atomic_fetch_add_explicit(&buffers_held, 1, memory_order_relaxed) + 1;
+			uint64_t high = atomic_load_explicit(&buffers_high_water, memory_order_relaxed);
+			while (held > high && !atomic_compare_exchange_weak_explicit(&buffers_high_water, &high, held, memory_order_relaxed, memory_order_relaxed)) { }
 			break;
 		}
 	}
-	if (*buffer == NULL) atomic_fetch_add(&buffers_exhausted, 1);
+	if (*buffer == NULL) atomic_fetch_add_explicit(&buffers_exhausted, 1, memory_order_relaxed);
 	*max_records = 0;
 }
 
@@ -5406,13 +5414,19 @@ static void format_buffer_pool(char *buf, size_t size) {
 }
 
 static int buffer_pool_index(const uint8_t *buffer) {
-	for (int i = 0; i < buffer_count; i++) if (buffer == buffer_pool[i]) return i;
-	return -1;
+	if (buffer == NULL) return -1;
+	uintptr_t base = (uintptr_t)buffer_pool[0];
+	uintptr_t ptr = (uintptr_t)buffer;
+	if (ptr < base) return -1;
+	uintptr_t off = ptr - base;
+	if (off >= (uintptr_t)buffer_count * (uintptr_t)BUFFER_BYTES) return -1;
+	if ((off % BUFFER_BYTES) != 0) return -1;
+	return (int)(off / BUFFER_BYTES);
 }
 
 static void release_buffer_slot(int slot) {
-	atomic_store(&buffer_busy[slot], 0);
-	atomic_fetch_sub(&buffers_held, 1);
+	atomic_fetch_sub_explicit(&buffers_held, 1, memory_order_relaxed);
+	atomic_store_explicit(&buffer_busy[slot], 0, memory_order_release);
 }
 
 static void release_buffer(uint8_t *buffer) {
@@ -5477,17 +5491,43 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 	overhead_add(&overhead_callbacks[active][OH_COMPLETE], began);
 }
 
+#ifdef CUDAPROF_TEST_HARNESS
+static _Atomic unsigned test_dormant_buffer_fast_discards;
+unsigned cudaprof_test_dormant_buffer_fast_discards(void);
+unsigned cudaprof_test_dormant_buffer_fast_discards(void) {
+	return atomic_load_explicit(&test_dormant_buffer_fast_discards, memory_order_relaxed);
+}
+#endif
+
 static void buffer_completed_impl(CUcontext context, uint32_t stream_id, uint8_t *buffer, size_t size, size_t valid_size) {
+	uintptr_t begin = (uintptr_t)buffer, end, rp;
+	int buffer_slot = buffer_pool_index(buffer);
+	/* Minimal fast-path discard when dormant (outside an open capture range,
+	   not draining a closing range, not capturing a CUDA graph, and timing
+	   diagnostics off): avoids clock_gettime, callback_active RMWs, latency
+	   counters, scratch allocation, and CUPTI dropped-record queries for
+	   sticky GRAPH_TRACE buffers while dormant. Finalize quiescence still
+	   waits on buffers_in_use() until release_buffer_slot clears buffer_busy. */
+	if (buffer_slot >= 0 && valid_size <= size && size <= BUFFER_BYTES && begin <= UINTPTR_MAX - valid_size &&
+	    is_range_gated() &&
+	    !diag_enabled &&
+	    !atomic_load_explicit(&collecting, memory_order_relaxed) &&
+	    !atomic_load_explicit(&range_draining, memory_order_relaxed) &&
+	    atomic_load_explicit(&in_graph_capture, memory_order_relaxed) == 0) {
+#ifdef CUDAPROF_TEST_HARNESS
+		atomic_fetch_add_explicit(&test_dormant_buffer_fast_discards, 1, memory_order_relaxed);
+#endif
+		release_buffer_slot(buffer_slot);
+		return;
+	}
 	uint64_t callback_began = now_ns();
 	atomic_fetch_add(&callback_active, 1);
 	if (atomic_load(&callbacks_closed)) {
-		release_buffer(buffer);
+		if (buffer_slot >= 0) release_buffer_slot(buffer_slot);
 		atomic_fetch_sub(&callback_active, 1);
 		note_callback_latency(callback_began, 0, 0);
 		return;
 	}
-	uintptr_t begin = (uintptr_t)buffer, end, rp;
-	int buffer_slot = buffer_pool_index(buffer);
 	if (buffer_slot < 0 || buffer == NULL || valid_size > size || size > BUFFER_BYTES || begin > UINTPTR_MAX - valid_size) {
 		const char *failure = "{\"state\":\"producer_failure\",\"error\":\"invalid CUPTI callback buffer span\"}";
 		(void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure));
@@ -5496,16 +5536,6 @@ static void buffer_completed_impl(CUcontext context, uint32_t stream_id, uint8_t
 		note_callback_latency(callback_began, 0, 0);
 		return;
 	}
-	if (atomic_load(&callbacks_closed)) {
-		release_buffer_slot(buffer_slot);
-		atomic_fetch_sub(&callback_active, 1);
-		note_callback_latency(callback_began, 0, 0);
-		return;
-	}
-	/* Fast-path discard when dormant (outside an open capture range, not
-	   draining a closing range, and not capturing a CUDA graph): avoids
-	   per-buffer scratch allocation, record iteration, and CUPTI dropped-
-	   record queries for sticky GRAPH_TRACE buffers while dormant. */
 	if (is_range_gated() &&
 	     !atomic_load_explicit(&collecting, memory_order_relaxed) &&
 	     !atomic_load_explicit(&range_draining, memory_order_relaxed) &&
@@ -7699,7 +7729,8 @@ static struct {
 } pm_api;
 
 static int pmsampling_requested;
-static int pmsampling_attempted;
+static _Atomic int pmsampling_attempted;
+static int pmsampling_host_prepared;
 static int pmsampling_configured;
 static int pmsampling_running;
 static int pmsampling_was_active;
@@ -7726,6 +7757,7 @@ static size_t pmsampling_counter_data_size;
 static uint32_t pmsampling_device_index;
 static int64_t pmsampling_clock_offset_ns;
 static int pmsampling_clock_calibrated;
+static _Atomic unsigned pmsampling_clock_calibrations;
 static uint64_t pmsampling_start_ns;
 static uint64_t pmsampling_collection_nanos;
 static char pmsampling_error[256];
@@ -8046,6 +8078,7 @@ static CUptiResult pmsampling_host_init_locked(const char *chip_name) {
 
 static void pmsampling_cleanup_locked(void) {
 	pmsampling_configured = 0;
+	pmsampling_host_prepared = 0;
 	if (pmsampling_obj != NULL && pm_api.disable != NULL) {
 		pm_disable_params dis;
 		memset(&dis, 0, sizeof(dis));
@@ -8070,7 +8103,7 @@ static void pmsampling_fail_or_defer_locked(const char *op, CUptiResult r, int d
 		pmsampling_deferred_op = op;
 		pmsampling_deferred_result = r;
 		pmsampling_cleanup_locked();
-		pmsampling_attempted = 0;
+		atomic_store_explicit(&pmsampling_attempted, 0, memory_order_release);
 	} else {
 		pmsampling_set_error(op, r);
 		pmsampling_cleanup_locked();
@@ -8200,43 +8233,52 @@ static CUptiResult pmsampling_build_config_locked(const char *chip_name,
 
 static void pmsampling_atexit(void);
 
-static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream stream, int ptsz) {
-	if (!pmsampling_requested) return;
-	/* Configuration can synchronize the context, which invalidates CUDA graph capture. */
-	if (atomic_load_explicit(&in_graph_capture, memory_order_relaxed) > 0) return;
-	if (is_range_gated() && (!atomic_load(&range_kinds_enabled) || !atomic_load(&collecting))) {
-		/* Under a capture range, defer PM sampling configuration until a kernel
-		   or graph launch runs inside an open range (after activity kinds are
-		   enabled): calling cuptiPmSamplingSetConfig inside CONTEXT_CREATED or
-		   cudaProfilerStart returns CUPTI_ERROR_UNKNOWN (999) on GB10. */
-		return;
+/* Calibrates the monotonic-vs-CUPTI timestamp offset once per process, off the
+   first burst hot path. Safe to call at init or CONTEXT_CREATED without any
+   hardware PM object or context synchronization. */
+static void pmsampling_calibrate_clock_locked(void) {
+	if (pmsampling_clock_calibrated) return;
+	pmsampling_clock_offset_ns = 0;
+	if (clock_state != AGENT_CLOCK_UNIFIED) return;
+	if (pm_api.get_timestamp == NULL) {
+		*(void **)(&pm_api.get_timestamp) = dlsym(RTLD_DEFAULT, "cuptiGetTimestamp");
 	}
-	/* The subscriber may have missed the stream's BeginCapture callback. */
-	if (stream != NULL || ptsz) {
-		struct arg_capture capture = arg_capture_of(stream, ptsz);
-		if (capture.state == ARG_CAPTURE_ACTIVE || capture.state == ARG_CAPTURE_INVALIDATED) return;
+	if (pm_api.get_timestamp == NULL) return;
+	uint64_t cupti_ts = 0;
+	uint64_t mono_before = now_ns();
+	if (pm_api.get_timestamp(&cupti_ts) == CUPTI_SUCCESS && cupti_ts != 0) {
+		uint64_t mono_after = now_ns();
+		if (mono_before != 0 && mono_after >= mono_before &&
+		    mono_after <= INT64_MAX && cupti_ts <= INT64_MAX) {
+			uint64_t mono_mid = mono_before + (mono_after - mono_before) / 2;
+			pmsampling_clock_offset_ns = (int64_t)mono_mid - (int64_t)cupti_ts;
+			pmsampling_clock_calibrated = 1;
+			atomic_fetch_add_explicit(&pmsampling_clock_calibrations, 1, memory_order_relaxed);
+		}
 	}
-	pthread_mutex_lock(&pmsampling_mu);
-	if (pmsampling_attempted) {
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
-	}
-	pmsampling_attempted = 1;
+}
+
+/* Runs host-only PM sampling preparation (library preload, symbol resolution,
+   chip/availability lookup, single-pass metric config image build, and clock
+   calibration) before any capture burst so the first burst hot path only
+   enables and starts the hardware sampler. Returns 0 on success. */
+static int pmsampling_prepare_host_locked(CUcontext ctx, int defer_on_error) {
+	if (pmsampling_host_prepared) return 0;
 	pmsampling_device_index = pmsampling_resolve_device(ctx);
 	pcsampling_preload_nvperf();
 	if (!pmsampling_resolve_symbols()) {
-		pmsampling_set_error("CUPTI PM sampling symbols unavailable in libcupti.so", CUPTI_SUCCESS);
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
+		if (!defer_on_error) {
+			pmsampling_set_error("CUPTI PM sampling symbols unavailable in libcupti.so", CUPTI_SUCCESS);
+		}
+		return -1;
 	}
 	pm_profiler_init_params pinit;
 	memset(&pinit, 0, sizeof(pinit));
 	pinit.structSize = offsetof(pm_profiler_init_params, pPriv) + sizeof(pinit.pPriv);
 	CUptiResult r = pm_api.profiler_init(&pinit);
 	if (r != CUPTI_SUCCESS) {
-		pmsampling_set_error("cuptiProfilerInitialize", r);
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
+		if (!defer_on_error) pmsampling_set_error("cuptiProfilerInitialize", r);
+		return -1;
 	}
 	pm_device_chip_name_params chip;
 	memset(&chip, 0, sizeof(chip));
@@ -8244,9 +8286,8 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	chip.deviceIndex = pmsampling_device_index;
 	r = pm_api.device_chip_name(&chip);
 	if (r != CUPTI_SUCCESS || chip.pChipName == NULL || chip.pChipName[0] == '\0') {
-		pmsampling_set_error("cuptiDeviceGetChipName", r);
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
+		if (!defer_on_error) pmsampling_set_error("cuptiDeviceGetChipName", r);
+		return -1;
 	}
 	uint8_t *avail_img = NULL;
 	if (pm_api.counter_avail != NULL) {
@@ -8276,9 +8317,8 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	if (r != CUPTI_SUCCESS) {
 		free(pmsampling_avail_img);
 		pmsampling_avail_img = NULL;
-		pmsampling_set_error("cuptiProfilerHostInitialize", r);
-		pthread_mutex_unlock(&pmsampling_mu);
-		return;
+		if (!defer_on_error) pmsampling_set_error("cuptiProfilerHostInitialize", r);
+		return -1;
 	}
 
 	/* Try adding all requested metrics as a single-pass config first. If any
@@ -8340,52 +8380,113 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 			}
 		}
 		if (pmsampling_active_count == 0) {
-			if (saw_multipass) {
-				pmsampling_set_error("PM sampling metrics require single pass", CUPTI_SUCCESS);
-			} else {
-				pmsampling_set_error(fail_op, r);
+			if (!defer_on_error) {
+				if (saw_multipass) {
+					pmsampling_set_error("PM sampling metrics require single pass", CUPTI_SUCCESS);
+				} else {
+					pmsampling_set_error(fail_op, r);
+				}
 			}
 			pmsampling_cleanup_locked();
-			pthread_mutex_unlock(&pmsampling_mu);
-			return;
+			return -1;
 		}
 		/* Rebuild the final config image for the exact accepted subset. */
 		num_passes = 0;
 		r = pmsampling_build_config_locked(chip.pChipName, pmsampling_active_ptrs, pmsampling_active_count, &num_passes, &fail_op);
 		if (r != CUPTI_SUCCESS || num_passes != 1) {
-			if (r == CUPTI_SUCCESS) {
-				pmsampling_set_error("PM sampling metrics require single pass", CUPTI_SUCCESS);
-			} else {
-				pmsampling_set_error(fail_op, r);
+			if (!defer_on_error) {
+				if (r == CUPTI_SUCCESS) {
+					pmsampling_set_error("PM sampling metrics require single pass", CUPTI_SUCCESS);
+				} else {
+					pmsampling_set_error(fail_op, r);
+				}
 			}
 			pmsampling_cleanup_locked();
-			pthread_mutex_unlock(&pmsampling_mu);
-			return;
+			return -1;
 		}
 	}
 
-	/* Quiesce any in-flight GPU work before enabling and configuring PM
-	   sampling: on GB10 (sm_121a, CUDA 13.5), calling cuptiPmSamplingSetConfig
-	   while prior warmup kernels or graph replays are still in flight returns
-	   CUPTI_ERROR_UNKNOWN (999). Skip during CONTEXT_CREATED (defer_on_error). */
-	if (!defer_on_error) {
-		typedef int (*pfn_cu_ctx_get_current)(void **);
-		typedef int (*pfn_cu_ctx_sync)(void);
-		pfn_cu_ctx_get_current fn_ctx_get = NULL;
-		pfn_cu_ctx_sync fn_ctx_sync = NULL;
-		*(void **)(&fn_ctx_get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
-		*(void **)(&fn_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
-		void *cur_ctx = NULL;
-		if (fn_ctx_get != NULL && fn_ctx_get(&cur_ctx) == 0 && cur_ctx != NULL && fn_ctx_sync != NULL) {
-			(void)fn_ctx_sync();
+	pmsampling_calibrate_clock_locked();
+	pmsampling_host_prepared = 1;
+	return 0;
+}
+
+static void pmsampling_quiesce_context(void) {
+	typedef int (*pfn_cu_ctx_get_current)(void **);
+	typedef int (*pfn_cu_ctx_sync)(void);
+	pfn_cu_ctx_get_current fn_ctx_get = NULL;
+	pfn_cu_ctx_sync fn_ctx_sync = NULL;
+	*(void **)(&fn_ctx_get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
+	*(void **)(&fn_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
+	void *cur_ctx = NULL;
+	if (fn_ctx_get != NULL && fn_ctx_get(&cur_ctx) == 0 && cur_ctx != NULL && fn_ctx_sync != NULL) {
+		(void)fn_ctx_sync();
+	}
+}
+
+#ifdef CUDAPROF_TEST_HARNESS
+unsigned cudaprof_test_pmsampling_clock_calibrations(void);
+unsigned cudaprof_test_pmsampling_clock_calibrations(void) {
+	return atomic_load_explicit(&pmsampling_clock_calibrations, memory_order_relaxed);
+}
+int cudaprof_test_pmsampling_clock_calibrated(void);
+int cudaprof_test_pmsampling_clock_calibrated(void) {
+	pthread_mutex_lock(&pmsampling_mu);
+	int v = pmsampling_clock_calibrated;
+	pthread_mutex_unlock(&pmsampling_mu);
+	return v;
+}
+int cudaprof_test_pmsampling_host_prepared(void);
+int cudaprof_test_pmsampling_host_prepared(void) {
+	pthread_mutex_lock(&pmsampling_mu);
+	int v = pmsampling_host_prepared;
+	pthread_mutex_unlock(&pmsampling_mu);
+	return v;
+}
+#endif
+
+static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream stream, int ptsz) {
+	if (!pmsampling_requested) return;
+	/* Configuration can synchronize the context, which invalidates CUDA graph capture. */
+	if (atomic_load_explicit(&in_graph_capture, memory_order_relaxed) > 0) return;
+	if (is_range_gated() && (!atomic_load(&range_kinds_enabled) || !atomic_load(&collecting))) {
+		/* Under a capture range, pre-build the host metric config and calibrate
+		   the PM clock during CONTEXT_CREATED so neither runs on the first burst
+		   hot path, while deferring cuptiPmSamplingEnable/SetConfig until a
+		   launch runs inside an open range (calling SetConfig inside
+		   CONTEXT_CREATED or cudaProfilerStart returns CUPTI_ERROR_UNKNOWN (999)
+		   on GB10). */
+		if (defer_on_error && !atomic_load_explicit(&pmsampling_attempted, memory_order_acquire)) {
+			pthread_mutex_lock(&pmsampling_mu);
+			if (!pmsampling_host_prepared && !atomic_load_explicit(&pmsampling_attempted, memory_order_relaxed)) {
+				(void)pmsampling_prepare_host_locked(ctx, 1);
+			}
+			pthread_mutex_unlock(&pmsampling_mu);
 		}
+		return;
+	}
+	/* The subscriber may have missed the stream's BeginCapture callback. */
+	if (stream != NULL || ptsz) {
+		struct arg_capture capture = arg_capture_of(stream, ptsz);
+		if (capture.state == ARG_CAPTURE_ACTIVE || capture.state == ARG_CAPTURE_INVALIDATED) return;
+	}
+	pthread_mutex_lock(&pmsampling_mu);
+	if (atomic_load_explicit(&pmsampling_attempted, memory_order_relaxed)) {
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
+	}
+	atomic_store_explicit(&pmsampling_attempted, 1, memory_order_release);
+	if (pmsampling_prepare_host_locked(ctx, defer_on_error) != 0) {
+		if (defer_on_error) atomic_store_explicit(&pmsampling_attempted, 0, memory_order_release);
+		pthread_mutex_unlock(&pmsampling_mu);
+		return;
 	}
 
 	pm_enable_params en;
 	memset(&en, 0, sizeof(en));
 	en.structSize = offsetof(pm_enable_params, pPmSamplingObject) + sizeof(en.pPmSamplingObject);
 	en.deviceIndex = pmsampling_device_index;
-	r = pm_api.enable(&en);
+	CUptiResult r = pm_api.enable(&en);
 	if (r != CUPTI_SUCCESS || en.pPmSamplingObject == NULL) {
 		pmsampling_fail_or_defer_locked("cuptiPmSamplingEnable", r, defer_on_error);
 		pthread_mutex_unlock(&pmsampling_mu);
@@ -8409,6 +8510,13 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	cfg.triggerMode = 1; /* CUPTI_PM_SAMPLING_TRIGGER_MODE_GPU_TIME_INTERVAL */
 	cfg.hwBufferAppendMode = 0; /* CUPTI_PM_SAMPLING_HARDWARE_BUFFER_APPEND_MODE_KEEP_OLDEST */
 	r = pm_api.set_config(&cfg);
+	/* Only quiesce in-flight GPU work when cuptiPmSamplingSetConfig reports
+	   CUPTI_ERROR_UNKNOWN (GB10 with warmup kernels in flight), avoiding an
+	   unconditional cuCtxSynchronize() stall on the first burst hot path. */
+	if (r == CUPTI_ERROR_UNKNOWN && !defer_on_error) {
+		pmsampling_quiesce_context();
+		r = pm_api.set_config(&cfg);
+	}
 	if (r != CUPTI_SUCCESS) {
 		pmsampling_fail_or_defer_locked("cuptiPmSamplingSetConfig", r, defer_on_error);
 		pthread_mutex_unlock(&pmsampling_mu);
@@ -8482,20 +8590,8 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 		return;
 	}
 
-	pmsampling_clock_offset_ns = 0;
-	pmsampling_clock_calibrated = 0;
-	if (clock_state == AGENT_CLOCK_UNIFIED && pm_api.get_timestamp != NULL) {
-		uint64_t cupti_ts = 0;
-		uint64_t mono_before = now_ns();
-		if (pm_api.get_timestamp(&cupti_ts) == CUPTI_SUCCESS && cupti_ts != 0) {
-			uint64_t mono_after = now_ns();
-			if (mono_before != 0 && mono_after >= mono_before &&
-			    mono_after <= INT64_MAX && cupti_ts <= INT64_MAX) {
-				uint64_t mono_mid = mono_before + (mono_after - mono_before) / 2;
-				pmsampling_clock_offset_ns = (int64_t)mono_mid - (int64_t)cupti_ts;
-				pmsampling_clock_calibrated = 1;
-			}
-		}
+	if (!pmsampling_clock_calibrated) {
+		pmsampling_calibrate_clock_locked();
 	}
 
 	pmsampling_configured = 1;
@@ -8512,7 +8608,7 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	if (!is_range_gated() || atomic_load(&collecting)) {
 		if (pmsampling_start_locked(defer_on_error) != 0) {
 			pmsampling_cleanup_locked();
-			if (defer_on_error) pmsampling_attempted = 0;
+			if (defer_on_error) atomic_store_explicit(&pmsampling_attempted, 0, memory_order_release);
 			pthread_mutex_unlock(&pmsampling_mu);
 			return;
 		}
@@ -8523,7 +8619,7 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 }
 
 static void pmsampling_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
-	if (!pmsampling_requested || pmsampling_attempted || data == NULL || data->callbackSite != CUPTI_API_ENTER) return;
+	if (!pmsampling_requested || atomic_load_explicit(&pmsampling_attempted, memory_order_acquire) || data == NULL || data->callbackSite != CUPTI_API_ENTER) return;
 	const void *params = data->functionParams;
 	CUstream stream = NULL;
 	int ptsz = 0;
@@ -9441,7 +9537,7 @@ static int set_dormant_api_callbacks(int on) {
 			if (set_cupti_callback(1, range_subscriber, pcsampling_trace[i].domain, pcsampling_trace[i].cbid) != CUPTI_SUCCESS) failures++;
 		}
 	}
-	if (pmsampling_requested) {
+	if (pmsampling_requested && !atomic_load_explicit(&pmsampling_attempted, memory_order_acquire)) {
 		static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } pmsampling_trace[] = {
 			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
 			{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
@@ -9738,7 +9834,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 
 static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
 	(void)userdata;
-	if (atomic_load(&shutdown_started)) return;
+	if (atomic_load_explicit(&shutdown_started, memory_order_relaxed)) return;
 	if (domain == CUPTI_CB_DOMAIN_STATE) {
 		if (cbdata == NULL) return;
 		atomic_fetch_add(&callback_active, 1);
@@ -9788,6 +9884,7 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 		   loads libcublasLt, and so the first chance to find it. */
 		if (gemms_requested && !atomic_load(&gemm_hooked)) gemm_probe();
 		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED && modules_enabled) {
+			if (dormant_active && !atomic_load_explicit(&collecting, memory_order_relaxed)) return;
 			const CUpti_ResourceData *res = cbdata;
 			const CUpti_GraphData *g = res->resourceDescriptor;
 			if (g == NULL || g->node == NULL) return;
@@ -9802,6 +9899,7 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 			atomic_fetch_sub(&callback_active, 1);
 		}
 		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED && modules_enabled) {
+			if (atomic_load_explicit(&graph_module_entries, memory_order_relaxed) == 0) return;
 			const CUpti_ResourceData *res = cbdata;
 			const CUpti_GraphData *g = res->resourceDescriptor;
 			if (g == NULL || g->node == NULL || g->originalNode == NULL) return;
@@ -9829,6 +9927,19 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 		   callback below is what turns the id into a handle. */
 		loading_module_id = mod->moduleId;
 		return;
+	}
+	/* Minimal dormant fast path for driver/runtime API callbacks: while the
+	   capture range is closed and not draining, only stream-capture tracking
+	   and the 4 profiler-API range triggers are armed. Skip the active-range
+	   feature checks and their callback_active atomic RMWs. */
+	if (dormant_active && !atomic_load_explicit(&collecting, memory_order_relaxed) &&
+	    !atomic_load_explicit(&range_draining, memory_order_relaxed)) {
+		if (resolving) return;
+		const CUpti_CallbackData *data = (const CUpti_CallbackData *)cbdata;
+		if (graph_lifecycle_enabled || annotate_graphs_requested || pmsampling_requested) {
+			track_graph_capture_callback(domain, cbid, data);
+		}
+		goto check_range_trigger;
 	}
 	/* Before the agent's own calls are dropped below: this records them,
 	   marked as the agent's. */
@@ -9892,6 +10003,8 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 		atomic_fetch_sub(&callback_active, 1);
 	}
 	if (tracked) return;
+check_range_trigger:;
+	const CUpti_CallbackData *range_data = (const CUpti_CallbackData *)cbdata;
 	int start;
 	const char *api;
 	if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) {
@@ -9909,7 +10022,7 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 	   range covers the work between the two calls and not the calls
 	   themselves. Taking both edges at the same site would put one of the two
 	   profiler API calls inside every range. */
-	if (data->callbackSite != (start ? CUPTI_API_EXIT : CUPTI_API_ENTER) || !atomic_load(&journal_ready)) return;
+	if (range_data->callbackSite != (start ? CUPTI_API_EXIT : CUPTI_API_ENTER) || !atomic_load(&journal_ready)) return;
 	if (sigterm_rechain) rechain_sigterm();
 	/* Past this point the callback mutates agent state and writes the journal,
 	   so finalize has to be able to wait for it. buffer_completed carries the
@@ -10176,10 +10289,10 @@ static int initialize_activity(void) {
 }
 
 /* GRAPH_TRACE must be enabled before graph instantiation and stays enabled
-   across range edges. Its buffer callbacks must be registered here too.
-   In a dormant graph session leave PER_THREAD_ACTIVITY_BUFFER at CUPTI's
-   default: changing it after registration or any enable is undefined.
-   At first open the device buffer size applies to subsequent allocations. */
+   across range edges. Its buffer callbacks must be registered here too, and
+   activity attributes (PER_THREAD_ACTIVITY_BUFFER, DEVICE_BUFFER_SIZE) must
+   precede registration so concurrent dormant graph replays avoid CUPTI's
+   global activity buffer lock and small default device buffer. */
 static int prepare_activity(int graph_trace_layout_ok) {
 	CUptiResult result;
 	/* Graph replays are traced one of two ways, and the reader chooses. In
@@ -10193,7 +10306,7 @@ static int prepare_activity(int graph_trace_layout_ok) {
 	if (!ablated[ABLATE_GRAPH_TRACE] && graph_trace_requested()) {
 		graph_trace_mode = "requested_unavailable";
 		if (graph_trace_layout_ok) {
-			if (!dormant_active && !ablated[ABLATE_INIT_ATTRIBUTES])
+			if (!ablated[ABLATE_INIT_ATTRIBUTES])
 				configure_activity_attributes(1);
 			if (register_activity_callbacks() != 0) return -1;
 			result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_GRAPH_TRACE);
@@ -10635,6 +10748,9 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	const char *pm_metrics_env = getenv("CUDAPROF_PM_METRICS");
 	if (pmsampling_requested) {
 		pmsampling_parse_metrics(pm_metrics_env);
+		pthread_mutex_lock(&pmsampling_mu);
+		pmsampling_calibrate_clock_locked();
+		pthread_mutex_unlock(&pmsampling_mu);
 	}
 	/* cuBLASLt calls: gated for the same reason as modules, and not free --
 	   the library formats a line per call. */

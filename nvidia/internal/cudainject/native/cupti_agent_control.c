@@ -57,6 +57,10 @@ unsigned cudaprof_test_activity_enable_calls(CUpti_ActivityKind kind);
 unsigned cudaprof_test_callback_enable_calls(CUpti_CallbackDomain domain);
 unsigned cudaprof_test_subscribe_calls(void);
 unsigned cudaprof_test_dormant_flush_ticks(void);
+unsigned cudaprof_test_dormant_buffer_fast_discards(void);
+unsigned cudaprof_test_pmsampling_clock_calibrations(void);
+int cudaprof_test_pmsampling_clock_calibrated(void);
+int cudaprof_test_pmsampling_host_prepared(void);
 int cudaprof_test_offer_kernel(uint32_t correlation);
 
 /* release_drain_after lets the drain go *(unsigned *)arg milliseconds
@@ -414,15 +418,19 @@ int main(int argc, char **argv) {
 	if (argc > 1 && strcmp(argv[1], "dormant-activity") == 0) {
 		unsigned cycles = arg_uint(argc, argv, 2, 0);
 		unsigned graph = arg_uint(argc, argv, 3, 0);
-		if (cudaprof_test_registration_calls() != graph || cudaprof_test_attribute_calls() != 0 ||
+		if (cudaprof_test_registration_calls() != graph || cudaprof_test_attribute_calls() != (graph ? 2u : 0u) ||
 		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_GRAPH_TRACE) != graph ||
 		    cudaprof_test_total_activity_enable_calls() != graph || cudaprof_test_pending_ring_allocated()) return 20;
 		for (unsigned i = 0; i < cycles; i++) {
 			if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, CUPTI_API_EXIT)) return 21;
-			if (cudaprof_test_registration_calls() != 1 || cudaprof_test_attribute_calls() != 2 - graph ||
+			if (cudaprof_test_registration_calls() != 1 || cudaprof_test_attribute_calls() != 2 ||
 			    cudaprof_test_offer_kernels(1 + i, 1) != 1) return 22;
 			if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 23;
 			if (cudaprof_test_offer_kernels(100, 1) != 0) return 24;
+			if (graph) {
+				if (cudaprof_test_offer_tiers(0, 0, 0, 0, 0, 0, 0, 0, 1, 0) != 1) return 27;
+				if (cudaprof_test_dormant_buffer_fast_discards() <= i) return 28;
+			}
 		}
 		if (cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_GRAPH_TRACE) != graph ||
 		    cudaprof_test_activity_enable_calls(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL) != cycles ||
@@ -2226,6 +2234,9 @@ int main(int argc, char **argv) {
 
 		cudaprof_test_configure_pmsampling(1);
 		fired += cudaprof_test_create_context(ctx);
+		int host_prepared_before = cudaprof_test_pmsampling_host_prepared();
+		int clock_calibrated_before = cudaprof_test_pmsampling_clock_calibrated();
+		unsigned clock_calibrations_before = cudaprof_test_pmsampling_clock_calibrations();
 		int enabled_before = cudaprof_test_pmsampling_enabled();
 		int enabled_after_start = enabled_before;
 		int started_before = cudaprof_test_pmsampling_started();
@@ -2253,13 +2264,15 @@ int main(int argc, char **argv) {
 			started_after = cudaprof_test_pmsampling_started();
 		}
 		int enabled_after = cudaprof_test_pmsampling_enabled();
-		printf("{\"scenario\":\"pmsampling-range-bursts\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"start_calls\":%u,\"stop_calls\":%u,\"disable_calls\":%u,\"enabled_before\":%d,\"enabled_after_start\":%d,\"started_before\":%d,\"started_in_burst1\":%d,\"started_between\":%d,\"started_in_burst2\":%d,\"started_after\":%d,\"enabled_after\":%d}\n",
+		unsigned clock_calibrations_after = cudaprof_test_pmsampling_clock_calibrations();
+		printf("{\"scenario\":\"pmsampling-range-bursts\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"start_calls\":%u,\"stop_calls\":%u,\"disable_calls\":%u,\"enabled_before\":%d,\"enabled_after_start\":%d,\"started_before\":%d,\"started_in_burst1\":%d,\"started_between\":%d,\"started_in_burst2\":%d,\"started_after\":%d,\"enabled_after\":%d,\"host_prepared_before\":%d,\"clock_calibrated_before\":%d,\"clock_calibrations_before\":%u,\"clock_calibrations_after\":%u}\n",
 			offered, fired,
 			cudaprof_test_pmsampling_enable_calls(),
 			cudaprof_test_pmsampling_start_calls(),
 			cudaprof_test_pmsampling_stop_calls(),
 			cudaprof_test_pmsampling_disable_calls(),
-			enabled_before, enabled_after_start, started_before, started_in_burst1, started_between, started_in_burst2, started_after, enabled_after);
+			enabled_before, enabled_after_start, started_before, started_in_burst1, started_between, started_in_burst2, started_after, enabled_after,
+			host_prepared_before, clock_calibrated_before, clock_calibrations_before, clock_calibrations_after);
 		fflush(stdout);
 		return 0;
 	}
