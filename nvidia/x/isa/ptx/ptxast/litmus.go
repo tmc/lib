@@ -159,14 +159,14 @@ func replayLitmus(seed uint64, clcWitness bool) (LitmusCase, error) {
 const litmusPoll = `
 .visible .entry litmus(.param .u64 flag, .param .u64 out) {
 	.reg .b64 %flag, %out;
-	.reg .b32 %tid, %value, %left, %exhausted;
+	.reg .b32 %thread, %value, %left, %exhausted;
 	.reg .pred %p;
 	ld.param.u64 %flag, [flag];
 	ld.param.u64 %out, [out];
-	mov.u32 %tid, %tid.x;
-	setp.eq.u32 %p, %tid, 0;
+	mov.u32 %thread, %tid.x;
+	setp.eq.u32 %p, %thread, 0;
 	@%p bra WRITER;
-	setp.ne.u32 %p, %tid, 32;
+	setp.ne.u32 %p, %thread, 32;
 	@%p bra DONE;
 	mov.u32 %left, LIMIT;
 POLL:
