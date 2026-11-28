@@ -50,6 +50,22 @@ func auditPMSampling(cap *obsprofcore.Capture, report *Report) {
 		}
 		return
 	}
+	if summary.SMActivePct != nil && summary.TensorPipePct != nil &&
+		summary.SMActivePct.Mean >= 50.0 && summary.TensorPipePct.Mean <= 5.0 {
+		report.Items = append(report.Items, Item{
+			Rule:           "tensor-pipe-starved",
+			Severity:       SeverityReadFirst,
+			severityByKind: true,
+			Category:       CategoryCompute,
+			EvidenceLevel:  EvidenceObserved,
+			Finding: fmt.Sprintf("Tensor pipe idle while SMs are busy: SM active mean %.1f%% (p95 %.1f%%, max %.1f%%) vs tensor pipe active mean %.1f%% (p95 %.1f%%, max %.1f%%) across %d/%d PM samples",
+				summary.SMActivePct.Mean, summary.SMActivePct.P95, summary.SMActivePct.Max,
+				summary.TensorPipePct.Mean, summary.TensorPipePct.P95, summary.TensorPipePct.Max,
+				summary.AlignedSamples, summary.Samples),
+			ActionableRecommendation: "SMs are heavily active while Tensor Cores are nearly idle. Inspect hot kernels for SIMT/scalar fallbacks, narrow LDG loads, missing TMA (UTMALDG), or register-bound decode loops before tuning occupancy.",
+			NextMeasurement:          "inspect hot-kernel SASS for HMMA/HGMMA/UTC*MMA and UTMALDG instructions and correlate with PC sampling stalls",
+		})
+	}
 	var parts []string
 	if summary.SMActivePct != nil {
 		parts = append(parts, fmt.Sprintf("SM active mean %.1f%% (p95 %.1f%%, max %.1f%%)",
@@ -59,6 +75,7 @@ func auditPMSampling(cap *obsprofcore.Capture, report *Report) {
 		parts = append(parts, fmt.Sprintf("tensor pipe active mean %.1f%% (p95 %.1f%%, max %.1f%%)",
 			summary.TensorPipePct.Mean, summary.TensorPipePct.P95, summary.TensorPipePct.Max))
 	}
+	parts = append(parts, pmL2SummaryParts(summary.Metrics)...)
 	if summary.NVLinkThroughputGBps != nil {
 		parts = append(parts, fmt.Sprintf("NVLink throughput mean %.2f GB/s", *summary.NVLinkThroughputGBps))
 	}
@@ -104,4 +121,26 @@ func auditPMSampling(cap *obsprofcore.Capture, report *Report) {
 		ActionableRecommendation: rec,
 		NextMeasurement:          "inspect per-sample PM timeline alignment in cudaprof overview or capture-status.json",
 	})
+}
+
+// pmL2SummaryParts formats the L2 (LTS) PM sampling metrics it recognizes:
+// lts__throughput*, lts__t_sectors* and lts__t_sector_hit_rate*.
+func pmL2SummaryParts(metrics []timeline.PMMetricStat) []string {
+	var parts []string
+	for _, m := range metrics {
+		lower := strings.ToLower(m.Name)
+		switch {
+		case strings.HasPrefix(lower, "lts__throughput"):
+			parts = append(parts, fmt.Sprintf("L2 throughput mean %.1f%% (p95 %.1f%%, max %.1f%%)", m.Mean, m.P95, m.Max))
+		case strings.HasPrefix(lower, "lts__t_sector_hit_rate"):
+			parts = append(parts, fmt.Sprintf("L2 hit rate mean %.1f%% (p95 %.1f%%, max %.1f%%)", m.Mean, m.P95, m.Max))
+		case strings.HasPrefix(lower, "lts__t_sectors"):
+			if strings.Contains(lower, "pct") {
+				parts = append(parts, fmt.Sprintf("L2 sector throughput mean %.1f%% (p95 %.1f%%, max %.1f%%)", m.Mean, m.P95, m.Max))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s mean %.3g (max %.3g)", m.Name, m.Mean, m.Max))
+			}
+		}
+	}
+	return parts
 }

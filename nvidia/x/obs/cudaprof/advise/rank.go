@@ -99,12 +99,46 @@ func finalizeAndRankFindingsWithTiming(report *Report, kernelTimes map[string]in
 	rankItems(report.Items)
 }
 
-// rankItems sorts items by severity, then size.
+// rulePriority ranks specific observed hardware/SASS findings above generic
+// capacity or heuristic causes (register occupancy cliff, generic tensor path)
+// within the same severity tier.
+func rulePriority(rule string) int {
+	switch rule {
+	case "tensor-pipe-starved", "narrow-ldg-loads", "no-tma-utmaldg", "spill", "gpr-limit":
+		return 0
+	case "gpr-cliff", "occupancy", "tensor-path", "warp-mma-tcgen05", "warp-mma-wgmma":
+		return 2
+	default:
+		return 1
+	}
+}
+
+func itemPriority(item Item) int {
+	p := rulePriority(item.Rule)
+	if len(item.Patterns) == 0 {
+		return p
+	}
+	best := rulePriority(item.Patterns[0].Rule)
+	for _, pat := range item.Patterns[1:] {
+		if q := rulePriority(pat.Rule); q < best {
+			best = q
+		}
+	}
+	if item.Rule == "kernel-patterns" {
+		return best
+	}
+	return min(p, best)
+}
+
+// rankItems sorts items by severity, specificity priority, then size.
 func rankItems(items []Item) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if a.Severity != b.Severity {
 			return severityRank(a.Severity) < severityRank(b.Severity)
+		}
+		if pa, pb := itemPriority(a), itemPriority(b); pa != pb {
+			return pa < pb
 		}
 		if ra, rb := max(a.DeviceTimeNanos, a.HostTimeNanos), max(b.DeviceTimeNanos, b.HostTimeNanos); ra != rb {
 			return ra > rb
@@ -146,6 +180,8 @@ var ruleNames = map[string]string{
 	"warp-mma-tcgen05":    "warp-level MMA where tcgen05 applies",
 	"warp-mma-wgmma":      "warp-level MMA where wgmma applies",
 	"fp4-dequant":         "FP4 decoded in registers",
+	"no-tma-utmaldg":      "raw LDG without TMA (UTMALDG)",
+	"narrow-ldg-loads":    "narrow 8/16-bit global loads (LDG)",
 }
 
 // groupRules replaces the findings of each rule that fired more than once
@@ -279,6 +315,13 @@ func foldKernelPatterns(items []Item) []Item {
 			continue
 		}
 		folded[k] = true
+		sort.SliceStable(patterns, func(i, j int) bool {
+			a, b := patterns[i], patterns[j]
+			if a.Severity != b.Severity {
+				return severityRank(a.Severity) < severityRank(b.Severity)
+			}
+			return rulePriority(a.Rule) < rulePriority(b.Rule)
+		})
 		kernel := Item{
 			Severity: SeverityContext,
 			Category: CategoryKernel,

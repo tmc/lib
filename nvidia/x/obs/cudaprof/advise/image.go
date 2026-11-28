@@ -263,7 +263,39 @@ func adviseDisassembly(cap *obsprofcore.Capture, images []kernelImage) (*sass.Di
 				d, err := sass.DisassembleWithPressure(img.cubin)
 				if err == nil {
 					disasms[i] = d
-				} else {
+					return
+				}
+				// Whole-cubin nvdisasm can abort on one bad kernel (for example
+				// "nvdisasm fatal : Invalid register count : 255" on a 255-reg
+				// MoE kernel). Fall back to per-kernel disassembly so every
+				// other kernel in the cubin still disassembles and reports.
+				infos, infoErr := sass.ReadKernelInfoBytes(img.cubin)
+				if infoErr != nil || len(infos) == 0 {
+					errs[i] = append(errs[i], fmt.Sprintf("%s: %v", img.file, err))
+					return
+				}
+				result := new(sass.Disassembly)
+				for _, k := range infos {
+					if !img.answers(k.Name) {
+						continue
+					}
+					fd, ferr := (sass.Disassembler{}).DisassembleFunctionWithPressure(context.Background(), img.cubin, k.Name)
+					if ferr != nil {
+						errs[i] = append(errs[i], fmt.Sprintf("%s: %s: %v", img.file, k.Name, ferr))
+						continue
+					}
+					if fd.PressureErr != nil {
+						errs[i] = append(errs[i], fmt.Sprintf("%s: %s: %v", img.file, k.Name, fd.PressureErr))
+					}
+					if fn := fd.Function(k.Name); fn != nil {
+						result.Functions = append(result.Functions, fn)
+					} else {
+						errs[i] = append(errs[i], fmt.Sprintf("%s: disassembly did not return %s", img.file, k.Name))
+					}
+				}
+				if len(result.Functions) > 0 {
+					disasms[i] = result
+				} else if len(errs[i]) == 0 {
 					errs[i] = append(errs[i], fmt.Sprintf("%s: %v", img.file, err))
 				}
 				return

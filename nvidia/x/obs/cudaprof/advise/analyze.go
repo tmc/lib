@@ -327,7 +327,9 @@ func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceS
 		}
 	}
 
-	auditTensorPath(archFromParsedPTX(cap, ptx), disasm, modules, report)
+	arch := archFromParsedPTX(cap, ptx)
+	auditLDGAndTMA(arch, disasm, modules, report)
+	auditTensorPath(arch, disasm, modules, report)
 
 	// 3. PTX Architecture Audits (via x/cudaptx)
 	if mod := ptxMod; mod != nil {

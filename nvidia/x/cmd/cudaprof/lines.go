@@ -300,13 +300,49 @@ func captureDisassembly(cap *cudaprof.Capture) (*isasass.Disassembly, error) {
 		return nil, errors.New("capture has neither SASS disassembly nor a CUBIN")
 	}
 	var text []byte
+	var firstErr error
 	for _, cubin := range cubins {
 		out, err := isasass.Disassembler{}.Disassemble(context.Background(), cubin, isasass.Options{PrintCode: true, SourceLines: true})
-		if err != nil {
-			return nil, fmt.Errorf("disassemble CUBIN: %w", err)
+		if err == nil {
+			text = append(text, out.Stdout...)
+			text = append(text, '\n')
+			continue
 		}
-		text = append(text, out.Stdout...)
-		text = append(text, '\n')
+		// Whole-cubin nvdisasm can fail on a single kernel (for example
+		// "Invalid register count : 255"). Retry per function so other kernels
+		// in the cubin still disassemble.
+		recovered := false
+		if im, oerr := isasass.OpenCubin(cubin); oerr == nil {
+			if infos, ierr := isasass.ReadKernelInfoBytes(cubin); ierr == nil {
+				for _, k := range infos {
+					idx, ferr := im.FunctionIndex(k.Name)
+					if ferr != nil {
+						continue
+					}
+					fout, ferr := isasass.Disassembler{}.Disassemble(context.Background(), cubin, isasass.Options{
+						Functions:   []int{idx},
+						PrintCode:   true,
+						SourceLines: true,
+					})
+					if ferr == nil {
+						text = append(text, fout.Stdout...)
+						text = append(text, '\n')
+						recovered = true
+					}
+				}
+			}
+		}
+		if !recovered && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if len(text) == 0 {
+		if len(tabled) > 0 {
+			return &isasass.Disassembly{Functions: tabled}, nil
+		}
+		if firstErr != nil {
+			return nil, fmt.Errorf("disassemble CUBIN: %w", firstErr)
+		}
 	}
 	dis, err := isasass.ParseString(string(text))
 	if err != nil {
