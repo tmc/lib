@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
@@ -207,5 +208,26 @@ func TestPlanGB300ResidencyVsGB200(t *testing.T) {
 	rackPlan := PlanGB300Residency(2_000_000_000_000, 4, kvBytesPerToken, 64, 131072, 72)
 	if !rackPlan.FitsInHBM || rackPlan.C2CColdFraction != 0.0 {
 		t.Fatalf("expected 2T model on 72-GPU GB300 rack to fit in 20.7 TiB HBM3e, got %+v", rackPlan)
+	}
+}
+
+func TestGB300HBMRate(t *testing.T) {
+	s := DefaultGB300Spec()
+	first := 0
+	s.LocalityDomains = nil
+	if got := s.HBMRate(&first, 0); got != s.HBMBandwidthGBps {
+		t.Fatalf("unmeasured rate = %g", got)
+	}
+	s.LocalityDomains = &devicetable.LocalityProfileSet{Domains: []devicetable.LocalityProfile{
+		{Domain: 0, HBMReadGBps: 100, HBMWriteGBps: 50},
+		{Domain: 1, HBMReadGBps: 150, HBMWriteGBps: 75},
+	}}
+	for _, tt := range []struct {
+		domain       *int
+		writes, want float64
+	}{{&first, 0, 100}, {&first, 1, 50}, {nil, 0, 250}, {nil, 1, 125}} {
+		if got := s.HBMRate(tt.domain, tt.writes); got != tt.want {
+			t.Errorf("rate = %g, want %g", got, tt.want)
+		}
 	}
 }

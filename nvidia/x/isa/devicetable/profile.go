@@ -23,6 +23,9 @@ import (
 // Note cites the report. It is used like a datasheet figure; a result
 // priced from it should carry its Source and Note.
 type Profile struct {
+	// LocalityDomains holds product-specific probe measurements; nil means unmeasured.
+	LocalityDomains *LocalityProfileSet `json:"locality_domains,omitempty"`
+
 	Target  string // PTX target the generator emits for, such as "sm_103a"
 	Product string // product the per-product values describe, such as "GB300"
 
@@ -197,6 +200,7 @@ func commonProfile(ps []Profile) Profile {
 		products = append(products, q.Product)
 	}
 	p.Product = ""
+	p.LocalityDomains = nil
 	vs := p.values()
 	for _, q := range ps[1:] {
 		for name, v := range q.values() {

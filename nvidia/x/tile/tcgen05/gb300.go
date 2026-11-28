@@ -3,6 +3,7 @@ package tcgen05
 import (
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
@@ -10,6 +11,9 @@ import (
 // B300 / GB300 GPU (compute capability 10.3, PTX target sm_103a, family target
 // sm_100f) in the Cordelia socketed SXM Puck + ConnectX-8 SuperNIC platform.
 type GB300Spec struct {
+	// LocalityDomains is the measured per-domain geometry of this product.
+	LocalityDomains *devicetable.LocalityProfileSet
+
 	Target                 string  // PTX architecture-accelerated target ("sm_103a")
 	FamilyTarget           string  // PTX family-conditional target ("sm_100f")
 	HBMBytes               int64   // 12-Hi HBM3e capacity per GPU in bytes (288 GiB)
@@ -26,18 +30,32 @@ type GB300Spec struct {
 // Blackwell Ultra GB300 (sm_103a) GPU.
 func DefaultGB300Spec() GB300Spec {
 	const gib = 1024 * 1024 * 1024
+	profile := mustProfile("GB300")
 	return GB300Spec{
 		Target:                 "sm_103a",
+		LocalityDomains:        profile.LocalityDomains,
 		FamilyTarget:           "sm_100f",
 		HBMBytes:               288 * gib,
 		RackHBMBytes:           72 * 288 * gib,
-		HBMBandwidthGBps:       float64(mustProfile("GB300").MemoryGBps.Value),
+		HBMBandwidthGBps:       float64(profile.MemoryGBps.Value),
 		DenseFP4TFLOPS:         15000,
 		DenseFP8TFLOPS:         5000,
 		AttentionSFUMultiplier: 2.0,
 		ScaleOutBandwidthGBps:  100,
 		GraceLPDDR5XBytes:      512 * gib,
 	}
+}
+
+// HBMRate returns the streaming bandwidth in GB/s for a working set in
+// memoryDomain, or for an interleaved working set if memoryDomain is nil.
+// Without the required measurements it uses the device-wide bandwidth.
+func (s GB300Spec) HBMRate(memoryDomain *int, writeFraction float64) float64 {
+	if s.LocalityDomains != nil {
+		if bw := devicetable.LocalityHBMBandwidth(s.LocalityDomains.Domains, memoryDomain, writeFraction); bw > 0 {
+			return min(s.HBMBandwidthGBps, bw)
+		}
+	}
+	return s.HBMBandwidthGBps
 }
 
 // TCGen05ScaleVec4XGEMM emits a Blackwell Ultra sm_103a NVFP4 block-scaled GEMM

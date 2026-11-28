@@ -3,6 +3,7 @@ package devicetable
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
 )
@@ -97,3 +98,67 @@ func (f Facts) LocalityDomains() LocalityDomains {
 		SMsPerDomain: int(f.Attributes[AttrLocalityDomainSMs].Value),
 	}
 }
+
+// LocalityLatency records dependent access latency in nanoseconds.
+// A zero field means the corresponding access was not measured.
+type LocalityLatency struct {
+	NearReadNs  float64 `json:"near_read_ns,omitempty"`
+	FarReadNs   float64 `json:"far_read_ns,omitempty"`
+	NearWriteNs float64 `json:"near_write_ns,omitempty"`
+	FarWriteNs  float64 `json:"far_write_ns,omitempty"`
+}
+
+// LocalityProfile holds measurements for a single allocation domain.
+// Empty and zero measurement fields are unmeasured. Domain is an ordinal;
+// zero is the first domain.
+type LocalityProfile struct {
+	Domain       int             `json:"domain"`
+	SMs          int             `json:"sms,omitempty"`
+	SMIDs        []uint32        `json:"sm_ids,omitempty"`
+	L2Bytes      uint64          `json:"l2_bytes,omitempty"`
+	HBMReadGBps  float64         `json:"hbm_read_gbps,omitempty"`
+	HBMWriteGBps float64         `json:"hbm_write_gbps,omitempty"`
+	L2           LocalityLatency `json:"l2"`
+	HBM          LocalityLatency `json:"hbm"`
+}
+
+// LocalityProfileSet contains the domain measurements taken in one probe run.
+type LocalityProfileSet struct {
+	Conditions Conditions        `json:"conditions"`
+	Domains    []LocalityProfile `json:"domains"`
+}
+
+// LocalityHBMBandwidth returns a measured bandwidth in GB/s. A nil domain
+// sums the separate domain rates for an evenly serviced streaming workload.
+// Zero means the requested rate is unmeasured.
+func LocalityHBMBandwidth(domains []LocalityProfile, domain *int, writeFraction float64) float64 {
+	if len(domains) < 2 || writeFraction < 0 || writeFraction > 1 || math.IsNaN(writeFraction) {
+		return 0
+	}
+	var total float64
+	for _, d := range domains {
+		if domain != nil && d.Domain != *domain {
+			continue
+		}
+		var time float64
+		if writeFraction < 1 {
+			if !measuredRate(d.HBMReadGBps) {
+				return 0
+			}
+			time += (1 - writeFraction) / d.HBMReadGBps
+		}
+		if writeFraction > 0 {
+			if !measuredRate(d.HBMWriteGBps) {
+				return 0
+			}
+			time += writeFraction / d.HBMWriteGBps
+		}
+		if domain != nil {
+			return 1 / time
+		}
+		total += 1 / time
+	}
+	return total
+}
+
+func measuredRate(v float64) bool { return v > 0 && !math.IsInf(v, 0) }

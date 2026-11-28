@@ -3,6 +3,7 @@ package lower
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
@@ -19,6 +20,14 @@ import (
 // taken from another device: one the tables lack stays zero, and
 // [Plan.EstimateNs] refuses to price a kernel that needs it.
 type CostConfig struct {
+	// Locality describes an explicitly selected placement. Nil preserves the
+	// ordinary device-wide estimate.
+	Locality *LocalityPlacement
+	// LocalityDomains overrides the product's measured locality data.
+	LocalityDomains []devicetable.LocalityProfile
+	// LocalityWriteFraction is the fraction of traffic attributable to writes.
+	LocalityWriteFraction float64
+
 	// Device is the target GPU product or architecture name (e.g. "NVIDIA H200"
 	// or "sm_90").
 	Device string
@@ -159,9 +168,17 @@ func (c CostConfig) norm() (CostConfig, error) {
 			c.TensorTFLOPS = peak
 		}
 	}
-	if c.SMs <= 0 {
+	if c.LocalityWriteFraction < 0 || c.LocalityWriteFraction > 1 || math.IsNaN(c.LocalityWriteFraction) {
+		return c, errors.New("cudalower: locality write fraction is outside [0, 1]")
+	}
+	if c.SMs <= 0 || c.Locality != nil && c.LocalityDomains == nil {
 		if p, ok := c.profile(); ok {
-			c.SMs = int(p.SMs.Value)
+			if c.SMs <= 0 {
+				c.SMs = int(p.SMs.Value)
+			}
+			if c.LocalityDomains == nil && p.LocalityDomains != nil {
+				c.LocalityDomains = p.LocalityDomains.Domains
+			}
 		}
 	}
 	if c.LaunchNs <= 0 {
@@ -421,15 +438,24 @@ func (p *Plan) EstimateKernels(cfg CostConfig) ([]KernelEstimate, error) {
 		bytes, _ := k.Workload(normed)
 		pass += bytes
 	}
+	capacity := normed.L2Bytes
+	if p := normed.Locality; p != nil && (p.Mode == DieLocal || p.Mode == CrossDie) && len(normed.LocalityDomains) >= 2 {
+		for _, d := range normed.LocalityDomains {
+			if d.Domain == p.MemoryDomain && d.L2Bytes > 0 {
+				capacity = min(capacity, d.L2Bytes)
+				break
+			}
+		}
+	}
 	level, reason := LevelDRAM, "not priced as a replayed plan"
 	switch {
 	case !normed.Replay && normed.L2Bytes == 0 && normed.L2GBps == 0:
 		reason = "no L2 capacity and rate configured"
 	case !normed.Replay:
-	case pass > normed.L2Bytes:
-		reason = fmt.Sprintf("a pass touches %d bytes, over the L2 capacity of %d", pass, normed.L2Bytes)
+	case pass > capacity:
+		reason = fmt.Sprintf("a pass touches %d bytes, over the L2 capacity of %d", pass, capacity)
 	default:
-		level, reason = LevelL2, fmt.Sprintf("a pass touches %d bytes, within the L2 capacity of %d", pass, normed.L2Bytes)
+		level, reason = LevelL2, fmt.Sprintf("a pass touches %d bytes, within the L2 capacity of %d", pass, capacity)
 	}
 	out := make([]KernelEstimate, 0, len(p.Kernels))
 	for _, k := range p.Kernels {
@@ -506,6 +532,7 @@ func (k PlanKernel) estimate(cfg CostConfig, level string) (float64, []CostConst
 		// the memory bandwidth; none was fitted to bytes served by L2.
 		bw, bwUsed = cfg.L2GBps, nil
 	}
+	bw, tflops = localityRates(cfg, level, bw, tflops)
 	used = append(bwUsed, used...)
 	if cfg.launchAssumed {
 		used = append(used, launchNsDefault)
@@ -729,4 +756,112 @@ func weightFormatBytes(f WeightFormat, n, k int) uint64 {
 		return uint64(n * k)
 	}
 	return uint64(n * k * 2)
+}
+
+// LocalityMode describes where computation and its working set reside.
+type LocalityMode string
+
+const (
+	Interleaved      LocalityMode = ""
+	DieLocal         LocalityMode = "die-local"
+	CrossDie         LocalityMode = "cross-die"
+	SingleDieCompute LocalityMode = "single-die-compute"
+)
+
+// LocalityPlacement names the execution and allocation domains when bound.
+type LocalityPlacement struct {
+	Mode          LocalityMode
+	ComputeDomain int
+	MemoryDomain  int
+}
+
+// LocalityWorkload describes the working set and whether it is reused.
+// MaxLocalBytes can lower the measured per-domain L2 capacity to enforce
+// a workload's independently measured crossover. Zero uses the domain's L2 capacity.
+type LocalityWorkload struct {
+	WorkingSetBytes uint64
+	MaxLocalBytes   uint64
+	Reused          bool
+	SMCollective    bool
+}
+
+// PlanLocalityPlacement selects a placement using measured domain capacity.
+// DieLocal means that callers bind compute and use a warmed allocation pool.
+func PlanLocalityPlacement(domains []devicetable.LocalityProfile, work LocalityWorkload) LocalityPlacement {
+	if len(domains) < 2 {
+		return LocalityPlacement{}
+	}
+	var chosen *devicetable.LocalityProfile
+	for i := range domains {
+		d := &domains[i]
+		limit := d.L2Bytes
+		if work.MaxLocalBytes > 0 {
+			limit = min(limit, work.MaxLocalBytes)
+		}
+		if d.SMs <= 0 || (!work.SMCollective && (!work.Reused || work.WorkingSetBytes == 0 || work.WorkingSetBytes > limit)) {
+			continue
+		}
+		if chosen == nil || d.SMs > chosen.SMs || d.SMs == chosen.SMs && d.Domain < chosen.Domain {
+			chosen = d
+		}
+	}
+	if chosen == nil {
+		return LocalityPlacement{}
+	}
+	if work.SMCollective {
+		return LocalityPlacement{Mode: SingleDieCompute, ComputeDomain: chosen.Domain}
+	}
+	return LocalityPlacement{Mode: DieLocal, ComputeDomain: chosen.Domain, MemoryDomain: chosen.Domain}
+}
+
+func localityRates(cfg CostConfig, level string, bw, compute float64) (float64, float64) {
+	p := cfg.Locality
+	domains := cfg.LocalityDomains
+	if len(domains) < 2 || p == nil {
+		return bw, compute
+	}
+	var smTotal, smBound int
+	var near, far float64
+	var measured int
+	w := cfg.LocalityWriteFraction
+	interleaved := p.Mode == Interleaved || p.Mode == SingleDieCompute
+	for _, d := range domains {
+		smTotal += d.SMs
+		if d.Domain == p.ComputeDomain {
+			smBound = d.SMs
+		}
+		if !interleaved && d.Domain != p.MemoryDomain {
+			continue
+		}
+		l := d.HBM
+		if level == LevelL2 {
+			l = d.L2
+		}
+		if (w == 1 || l.NearReadNs > 0 && l.FarReadNs > 0) && (w == 0 || l.NearWriteNs > 0 && l.FarWriteNs > 0) {
+			near += (1-w)*l.NearReadNs + w*l.NearWriteNs
+			far += (1-w)*l.FarReadNs + w*l.FarWriteNs
+			measured++
+		}
+	}
+	if level != LevelL2 {
+		var domain *int
+		if !interleaved {
+			domain = &p.MemoryDomain
+		}
+		if rate := devicetable.LocalityHBMBandwidth(domains, domain, w); rate > 0 {
+			bw = min(bw, rate)
+		}
+	}
+	if near > 0 && far > near {
+		if interleaved && level == LevelL2 && measured == len(domains) {
+			// Evenly distributed data has one local share among the domains.
+			bw *= near / (near + (far-near)*float64(len(domains)-1)/float64(len(domains)))
+		} else if !interleaved && p.ComputeDomain != p.MemoryDomain {
+			bw *= near / far
+		}
+	}
+	if p.Mode != Interleaved && smBound > 0 && smTotal > smBound && (cfg.SMs == 0 || cfg.SMs == smTotal) {
+		compute *= float64(smBound) / float64(smTotal)
+	}
+	return bw, compute
 }
