@@ -242,7 +242,7 @@ func TestObserveCapturePMCollectionWindow(t *testing.T) {
 		{Kind: wire.KindBootstrap, Timestamp: 1, Payload: []byte(`{"kind":"bootstrap","state":"bootstrapped"}`)},
 		{Kind: wire.KindCapability, Timestamp: 2, Payload: []byte(`{"kind":"capability","activity":true,"clocks_unified":true,"pm_sampling":"requested"}`)},
 		{Kind: wire.KindActivity, Timestamp: 20, Payload: []byte(`{"kind":"activity","subtype":"graph_trace","valid":true,"start":40,"end":50,"device":0}`)},
-		{Kind: wire.KindPMSample, Timestamp: 60, Payload: []byte(`{"kind":"pmsample","device":0,"start":8,"end":12,"metrics":{"metric":1}}`)},
+		{Kind: wire.KindPMSample, Timestamp: 60, Payload: []byte(`{"kind":"pmsample","device":0,"start":8,"end":12,"collection_window_required":true,"metrics":{"metric":1}}`)},
 		{Kind: wire.KindPMSample, Timestamp: 80, Payload: []byte(`{"kind":"pmsample_window","device":0,"start":10,"end":70}`)},
 		{Kind: wire.KindFinalized, Timestamp: 90, Payload: []byte(`{"state":"collected","trigger":"exit","activity":1,"dropped":0}`)},
 	})
@@ -251,7 +251,7 @@ func TestObserveCapturePMCollectionWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := m.pmSummary(activities)
-	if len(m.pmWindows) != 1 || m.pmWindows[0].Journal != path || s.AlignmentBasis != "pm_collection" ||
+	if !m.pmSamples[0].CollectionWindowRequired || len(m.pmWindows) != 1 || m.pmWindows[0].Journal != path || s.AlignmentBasis != "pm_collection" ||
 		s.AlignedSamples != 1 || (s.DeviceOverlapSamples == nil || *s.DeviceOverlapSamples != 0) || s.WindowStart != 10 || s.WindowEnd != 70 {
 		t.Fatalf("window=%+v summary=%+v", m.pmWindows, s)
 	}

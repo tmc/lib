@@ -20,12 +20,13 @@ var DefaultPMMetrics = []string{
 // PMSample is one periodic hardware performance monitor sample decoded from a
 // capture journal (wire.KindPMSample, kind="pmsample").
 type PMSample struct {
-	Sequence uint64             `json:"sequence,omitempty"`
-	Journal  string             `json:"journal,omitempty"`
-	Device   uint32             `json:"device"`
-	Start    int64              `json:"start_ns"`
-	End      int64              `json:"end_ns"`
-	Metrics  map[string]float64 `json:"metrics"`
+	CollectionWindowRequired bool               `json:"collection_window_required,omitempty"`
+	Sequence                 uint64             `json:"sequence,omitempty"`
+	Journal                  string             `json:"journal,omitempty"`
+	Device                   uint32             `json:"device"`
+	Start                    int64              `json:"start_ns"`
+	End                      int64              `json:"end_ns"`
+	Metrics                  map[string]float64 `json:"metrics"`
 }
 
 // PMWindow is one bounded collection or device interval from a journal.
@@ -153,13 +154,31 @@ func summarizePMSampling(samples []PMSample, overhead *PMSamplingOverhead, activ
 // per-metric statistics.
 func SummarizePMSamplingWindow(samples []PMSample, winStart, winEnd int64, hasWindow bool, overhead *PMSamplingOverhead) *PMSamplingSummary {
 	basis := "none"
-	var match func(PMSample) bool
-	if hasWindow {
-		basis = "device_span"
-		match = func(s PMSample) bool { return s.End >= winStart && s.Start <= winEnd }
+	var missing, legacy bool
+	for _, s := range samples {
+		if s.CollectionWindowRequired {
+			missing = true
+		} else {
+			legacy = true
+		}
 	}
-	summary := summarizePMMetrics(samples, overhead, basis, match)
-	if summary != nil && hasWindow {
+	var match func(int) bool
+	if hasWindow && legacy {
+		basis = "device_span"
+		match = func(i int) bool {
+			s := samples[i]
+			return !s.CollectionWindowRequired && s.End >= winStart && s.Start <= winEnd
+		}
+	}
+	if missing {
+		if basis == "none" {
+			basis = "unavailable"
+		} else {
+			basis = "mixed"
+		}
+	}
+	summary := summarizePMMetrics(samples, overhead, basis, match, missing)
+	if summary != nil && hasWindow && legacy {
 		summary.WindowStart, summary.WindowEnd = winStart, winEnd
 		overlap := summary.AlignedSamples
 		summary.DeviceOverlapSamples = &overlap
@@ -208,41 +227,61 @@ func pmOverlaps(spans []PMWindow, sample PMSample) bool {
 // intervals as their alignment basis. Device overlap is reported separately.
 func SummarizePMSamplingWindows(samples []PMSample, collection, device []PMWindow, overhead *PMSamplingOverhead) *PMSamplingSummary {
 	deviceIndex := pmWindowIndex(device)
-	windows, basis := deviceIndex, "device_intervals"
-	if index := pmWindowIndex(collection); len(index) > 0 {
-		windows, basis = index, "pm_collection"
-	}
-	if len(windows) == 0 {
-		basis = "none"
-	}
-	summary := summarizePMMetrics(samples, overhead, basis, func(s PMSample) bool {
-		return pmOverlaps(windows[pmWindowKey{s.Journal, s.Device}], s)
-	})
-	if summary == nil {
-		return nil
-	}
-	for _, spans := range windows {
-		for _, w := range spans {
-			if summary.WindowStart == 0 || w.Start < summary.WindowStart {
-				summary.WindowStart = w.Start
+	collectionIndex := pmWindowIndex(collection)
+	var collectionUsed, legacyUsed, unavailable bool
+	var start, end int64
+	var deviceObserved bool
+	var deviceOverlap int
+	selected := make([]bool, len(samples))
+	for i, s := range samples {
+		key := pmWindowKey{s.Journal, s.Device}
+		deviceSpans := deviceIndex[key]
+		if len(deviceSpans) > 0 {
+			deviceObserved = true
+			if pmOverlaps(deviceSpans, s) {
+				deviceOverlap++
 			}
-			summary.WindowEnd = max(summary.WindowEnd, w.End)
+		}
+		spans := collectionIndex[key]
+		switch {
+		case len(spans) > 0:
+			collectionUsed = true
+		case s.CollectionWindowRequired:
+			unavailable = true
+		case len(deviceSpans) > 0:
+			legacyUsed = true
+			spans = deviceSpans
+		}
+		selected[i] = pmOverlaps(spans, s)
+		if len(spans) > 0 {
+			if start == 0 || spans[0].Start < start {
+				start = spans[0].Start
+			}
+			end = max(end, spans[len(spans)-1].End)
 		}
 	}
-	var overlap int
-	for _, s := range samples {
-		spans := deviceIndex[pmWindowKey{s.Journal, s.Device}]
-		if len(spans) > 0 {
-			summary.DeviceOverlapSamples = &overlap
-			if pmOverlaps(spans, s) {
-				overlap++
-			}
+	basis := "none"
+	switch {
+	case collectionUsed && legacyUsed, unavailable && (collectionUsed || legacyUsed):
+		basis = "mixed"
+	case unavailable:
+		basis = "unavailable"
+	case collectionUsed:
+		basis = "pm_collection"
+	case legacyUsed:
+		basis = "device_intervals"
+	}
+	summary := summarizePMMetrics(samples, overhead, basis, func(i int) bool { return selected[i] }, collectionUsed || unavailable)
+	if summary != nil {
+		summary.WindowStart, summary.WindowEnd = start, end
+		if deviceObserved {
+			summary.DeviceOverlapSamples = &deviceOverlap
 		}
 	}
 	return summary
 }
 
-func summarizePMMetrics(samples []PMSample, overhead *PMSamplingOverhead, basis string, match func(PMSample) bool) *PMSamplingSummary {
+func summarizePMMetrics(samples []PMSample, overhead *PMSamplingOverhead, basis string, match func(int) bool, requireMatch bool) *PMSamplingSummary {
 	if len(samples) == 0 && overhead == nil {
 		return nil
 	}
@@ -254,14 +293,14 @@ func summarizePMMetrics(samples []PMSample, overhead *PMSamplingOverhead, basis 
 	}
 	aligned := make([]bool, len(samples))
 	if match != nil {
-		for i, s := range samples {
-			if match(s) {
+		for i := range samples {
+			if match(i) {
 				aligned[i] = true
 				summary.AlignedSamples++
 			}
 		}
 	}
-	useWindow := basis == "pm_collection" || summary.AlignedSamples > 0
+	useWindow := requireMatch || summary.AlignedSamples > 0
 	sampleCap := len(samples)
 	if useWindow {
 		sampleCap = summary.AlignedSamples

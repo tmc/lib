@@ -31,7 +31,7 @@ func TestDecodePMSamplingTimelineAlignment(t *testing.T) {
 		},
 	})
 	b.Append(wire.KindPMSample, map[string]any{
-		"kind": "pmsample", "device": 0, "start": 1000, "end": 2000,
+		"kind": "pmsample", "device": 0, "start": 1000, "end": 2000, "collection_window_required": true,
 		"metrics": map[string]float64{
 			"sm__cycles_active.avg.pct_of_peak_sustained_elapsed":             80.0,
 			"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed": 60.0,
@@ -89,7 +89,7 @@ func TestDecodePMSamplingTimelineAlignment(t *testing.T) {
 	if sum == nil {
 		t.Fatal("PMSamplingSummary = nil, want non-nil")
 	}
-	if len(rec.PMWindows) != 1 || sum.AlignmentBasis != "pm_collection" || sum.Samples != 4 || sum.AlignedSamples != 2 {
+	if !rec.PMSamples[1].CollectionWindowRequired || len(rec.PMWindows) != 1 || sum.AlignmentBasis != "pm_collection" || sum.Samples != 4 || sum.AlignedSamples != 2 {
 		t.Fatalf("Samples/AlignedSamples = %d/%d, want 4/2", sum.Samples, sum.AlignedSamples)
 	}
 	if sum.WindowStart != 1000 || sum.WindowEnd != 3000 {
@@ -202,5 +202,36 @@ func TestPMAlignmentNeedsSameJournalAndDevice(t *testing.T) {
 		if s.AlignedSamples != 0 || s.DeviceOverlapSamples != nil || s.AlignmentBasis == "pm_collection" {
 			t.Fatalf("unproven alignment = %+v", s)
 		}
+	}
+}
+
+func TestPMCollectionRequiredBySample(t *testing.T) {
+	samples := []timeline.PMSample{
+		{Journal: "modern", Start: 10, End: 20, CollectionWindowRequired: true, Metrics: map[string]float64{"metric": 1}},
+		{Journal: "modern", Device: 1, Start: 10, End: 20, CollectionWindowRequired: true, Metrics: map[string]float64{"metric": 99}},
+		{Journal: "legacy", Start: 10, End: 20, Metrics: map[string]float64{"metric": 3}},
+	}
+	device := []timeline.PMWindow{
+		{Journal: "modern", Device: 1, Start: 10, End: 20},
+		{Journal: "legacy", Start: 10, End: 20},
+	}
+	collection := []timeline.PMWindow{{Journal: "modern", Start: 10, End: 20}}
+	s := timeline.SummarizePMSamplingWindows(samples, collection, device, nil)
+	if s.AlignmentBasis != "mixed" || s.AlignedSamples != 2 || len(s.Metrics) != 1 || s.Metrics[0].Mean != 2 ||
+		s.DeviceOverlapSamples == nil || *s.DeviceOverlapSamples != 2 {
+		t.Fatalf("mixed PM alignment = %+v", s)
+	}
+	s = timeline.SummarizePMSamplingWindows(samples[:2], nil, device, nil)
+	if s.AlignmentBasis != "unavailable" || s.AlignedSamples != 0 || len(s.Metrics) != 0 ||
+		s.DeviceOverlapSamples == nil || *s.DeviceOverlapSamples != 1 {
+		t.Fatalf("missing modern alignment = %+v", s)
+	}
+	s = timeline.SummarizePMSamplingWindow(samples[:2], 10, 20, true, nil)
+	if s.AlignmentBasis != "unavailable" || s.AlignedSamples != 0 || len(s.Metrics) != 0 {
+		t.Fatalf("explicit device envelope qualified modern samples: %+v", s)
+	}
+	s = timeline.SummarizePMSamplingWindows(samples[2:], nil, nil, nil)
+	if s.AlignmentBasis != "none" || s.AlignedSamples != 0 || len(s.Metrics) != 1 || s.Metrics[0].Mean != 3 {
+		t.Fatalf("legacy raw PM summary = %+v", s)
 	}
 }

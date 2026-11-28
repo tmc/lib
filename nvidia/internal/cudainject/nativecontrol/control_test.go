@@ -291,6 +291,7 @@ type pcSampleRecord struct {
 }
 
 type pmSampleRecord struct {
+	WindowRequired  bool               `json:"collection_window_required"`
 	Start           uint64             `json:"start"`
 	End             uint64             `json:"end"`
 	Kind            string             `json:"kind"`
@@ -4490,6 +4491,9 @@ func TestPMSamplingGatedBursts(t *testing.T) {
 		for i := range c.pmSamples {
 			switch c.pmSamples[i].Kind {
 			case "pmsample":
+				if !c.pmSamples[i].WindowRequired {
+					t.Fatal("PM sample did not require collection-window evidence")
+				}
 				samples++
 			case "pmsample_window":
 				windows = append(windows, c.pmSamples[i])
@@ -4509,6 +4513,32 @@ func TestPMSamplingGatedBursts(t *testing.T) {
 		}
 		if !summary.Active || summary.Error != "" || summary.Samples != 2 || summary.Written != 2 || summary.StartCalls != 2 || summary.StopCalls != 2 {
 			t.Fatalf("summary = %+v, want active=true error='' samples=2 written=2 start_calls=2 stop_calls=2", *summary)
+		}
+	})
+
+	t.Run("unknown clock does not assert a collection window", func(t *testing.T) {
+		_, status, captures := runBuilt(t, bin, []string{
+			"CUDAPROF_PM_SAMPLING=1",
+			"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi",
+			"CUDAPROF_ABLATE_CLOCK_UNIFY=0",
+		}, "pmsampling-range-bursts")
+		if status.ExitStatus() != 0 {
+			t.Fatalf("status = %v", status)
+		}
+		var samples int
+		for _, pm := range only(t, captures).pmSamples {
+			switch pm.Kind {
+			case "pmsample_window":
+				t.Fatalf("uncalibrated PM collection window: %+v", pm)
+			case "pmsample":
+				if !pm.WindowRequired {
+					t.Fatal("uncalibrated sample omitted its window requirement")
+				}
+				samples++
+			}
+		}
+		if samples != 2 {
+			t.Fatalf("samples = %d, want 2", samples)
 		}
 	})
 

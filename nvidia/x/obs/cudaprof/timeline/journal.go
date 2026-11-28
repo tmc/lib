@@ -1120,10 +1120,11 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 			switch payload.Kind {
 			case "pmsample":
 				var sample struct {
-					Device  uint32             `json:"device"`
-					Start   uint64             `json:"start"`
-					End     uint64             `json:"end"`
-					Metrics map[string]float64 `json:"metrics"`
+					Device                   uint32             `json:"device"`
+					Start                    uint64             `json:"start"`
+					End                      uint64             `json:"end"`
+					CollectionWindowRequired bool               `json:"collection_window_required"`
+					Metrics                  map[string]float64 `json:"metrics"`
 				}
 				if err := json.Unmarshal(r.Payload, &sample); err != nil {
 					return 0, fmt.Errorf("decode pm sample record: %w", err)
@@ -1132,12 +1133,13 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 					continue
 				}
 				out.PMSamples = append(out.PMSamples, PMSample{
-					Sequence: r.Sequence,
-					Journal:  name,
-					Device:   sample.Device,
-					Start:    int64(sample.Start),
-					End:      int64(sample.End),
-					Metrics:  sample.Metrics,
+					CollectionWindowRequired: sample.CollectionWindowRequired,
+					Sequence:                 r.Sequence,
+					Journal:                  name,
+					Device:                   sample.Device,
+					Start:                    int64(sample.Start),
+					End:                      int64(sample.End),
+					Metrics:                  sample.Metrics,
 				})
 			case "pmsample_window":
 				window, err := DecodePMWindow(r.Payload, name)

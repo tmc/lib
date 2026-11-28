@@ -7875,7 +7875,8 @@ static uint64_t pmsampling_align_ts(uint64_t raw_ts) {
 		uint64_t mag = (uint64_t)(-(pmsampling_clock_offset_ns + 1)) + 1u;
 		return raw_ts > mag ? raw_ts - mag : 0;
 	}
-	return raw_ts + (uint64_t)pmsampling_clock_offset_ns;
+	uint64_t offset = (uint64_t)pmsampling_clock_offset_ns;
+	return raw_ts <= UINT64_MAX - offset ? raw_ts + offset : 0;
 }
 
 static void pmsampling_drain_locked(int reinit_after) {
@@ -7957,7 +7958,7 @@ static void pmsampling_drain_locked(int reinit_after) {
 			if (end_ts < start_ts) end_ts = start_ts;
 			char payload[MAX_PAYLOAD];
 			int pos = snprintf(payload, sizeof(payload),
-				"{\"kind\":\"pmsample\",\"device\":%u,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"metrics\":{",
+				"{\"kind\":\"pmsample\",\"device\":%u,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"collection_window_required\":true,\"metrics\":{",
 				pmsampling_device_index, start_ts, end_ts);
 			if (pos <= 0 || (size_t)pos >= sizeof(payload)) {
 				atomic_fetch_add(&pmsampling_dropped_samples, 1);
@@ -8488,9 +8489,12 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 		uint64_t mono_before = now_ns();
 		if (pm_api.get_timestamp(&cupti_ts) == CUPTI_SUCCESS && cupti_ts != 0) {
 			uint64_t mono_after = now_ns();
-			uint64_t mono_mid = mono_before + (mono_after - mono_before) / 2;
-			pmsampling_clock_offset_ns = (int64_t)mono_mid - (int64_t)cupti_ts;
-			pmsampling_clock_calibrated = 1;
+			if (mono_before != 0 && mono_after >= mono_before &&
+			    mono_after <= INT64_MAX && cupti_ts <= INT64_MAX) {
+				uint64_t mono_mid = mono_before + (mono_after - mono_before) / 2;
+				pmsampling_clock_offset_ns = (int64_t)mono_mid - (int64_t)cupti_ts;
+				pmsampling_clock_calibrated = 1;
+			}
 		}
 	}
 
