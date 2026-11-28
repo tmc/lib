@@ -119,14 +119,7 @@ func openShardedIndex(dir string, index []byte, digests map[string][sha256.Size]
 }
 
 func openVerifiedShard(path string, want [sha256.Size]byte) (*File, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("safetensors: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("safetensors: shard %s is not a regular file", path)
-	}
-	f, err := os.Open(path)
+	f, err := OpenRegular(path)
 	if err != nil {
 		return nil, fmt.Errorf("safetensors: %w", err)
 	}
