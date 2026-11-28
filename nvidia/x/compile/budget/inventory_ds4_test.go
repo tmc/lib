@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 // ds4 is the ds4-min example, package main of the examples module. Its
@@ -515,9 +516,50 @@ func ds4MathExceptions() map[string]exception {
 	)
 }
 
+func ds4EGraphRoutedSource() (string, error) {
+	var source strings.Builder
+	for _, entry := range []struct{ op, name string }{
+		{"iq2_xxs_selected_matvec_q8_1", "ds4_egraph_iq2_q81"},
+		{"fused_swiglu_q8_1", "ds4_egraph_swiglu_q81"},
+		{"q2_k_selected_matvec_q8_1_raw_simd", "ds4_egraph_q2_q81"},
+	} {
+		code, err := egraph.GenerateCUDA(&egraph.Expr{Op: entry.op}, egraph.CodegenOptions{
+			KernelName: entry.name, Precision: "q8_1",
+		})
+		if err != nil {
+			return "", err
+		}
+		source.WriteString(code)
+		source.WriteByte('\n')
+	}
+	return source.String(), nil
+}
+
 func ds4Units() []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; WithDeviceArch adds only the target
 	return append([]unit{
+		{
+			name:   "ds4-min/egraph-routed-ffn",
+			archs:  []string{"sm_121"},
+			source: ds4EGraphRoutedSource,
+			nvrtc: &nvrtcProgram{
+				name:    "ds4_egraph_routed_ffn.cu",
+				headers: ds4MathHeaders,
+				options: func(arch string) ([]nvrtc.Option, error) {
+					opts, err := shippedOptions(ds4Package, "cuda_runtime_linux.go", "cudaMathCompileOptions", ds4Package.str("cudaSourceRoot")+"ds4_math.cu")(arch)
+					if err != nil {
+						return nil, err
+					}
+					// Record with the GB10 host's pinned CUDA 13.5 toolkit.
+					return append(opts, nvrtc.WithIncludePaths("/usr/local/cuda-13.5/targets/sbsa-linux/include")), nil
+				},
+			},
+			kernels: []kernel{
+				{entry: "ds4_egraph_iq2_q81", block: 64, launcher: ds4Launch("cuda_egraph_dispatch_linux.go", "cudaRuntime.encodeEGraphRoutedFFN")},
+				{entry: "ds4_egraph_swiglu_q81", block: 32, launcher: ds4Launch("cuda_egraph_dispatch_linux.go", "cudaRuntime.encodeEGraphRoutedFFN")},
+				{entry: "ds4_egraph_q2_q81", block: 64, launcher: ds4Launch("cuda_egraph_dispatch_linux.go", "cudaRuntime.encodeEGraphRoutedFFN")},
+			},
+		},
 		{
 			// loadMathKernels, cuda_runtime_linux.go:1442: nvrtcx.Compile
 			// of cudaMathCompilationSource with cudaMathCompileOptions

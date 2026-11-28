@@ -206,16 +206,15 @@ var egraphSites = map[string]site{
 		"egraph/tuner-fused_rope_store_kv",
 		"egraph/tuner-fused_gemv_pipeline",
 	}},
-	"nvidia/x/nn/quant/egraph_codegen.go": {n: 10, units: []string{
+	"nvidia/x/nn/quant/egraph_codegen.go": {n: 11, units: []string{
 		"egraph/tuner-fused_swiglu_q8_0",
 		"egraph/tuner-q8_0_matvec",
 		"egraph/tuner-u2_simd",
 		"egraph/tuner-u2_scalar",
 		"egraph/tuner-q2_k_matvec",
 		"egraph/tuner-iq2_xxs_matvec",
-	}}, // The tuner still lacks a Q8_1 plan. The DS4 opt-in routed FFN
-	// compiles three Q8_1 terminals with its own ABI and launch dimensions.
-	// Its sm_121 register and resource census is pending native qualification.
+		"ds4-min/egraph-routed-ffn",
+	}},
 	"nvidia/x/tile/mega/egraph_pdl_codegen.go": {n: 5, units: []string{
 		"egraph/tuner-pdl_gemv_pipeline",
 		"egraph/tuner-pdl_split",

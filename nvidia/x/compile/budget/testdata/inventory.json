@@ -10836,6 +10836,33 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "ds4-min/egraph-routed-ffn",
+		"entry": "ds4_egraph_iq2_q81",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_egraph_dispatch_linux.go cudaRuntime.encodeEGraphRoutedFFN",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/egraph-routed-ffn",
+		"entry": "ds4_egraph_swiglu_q81",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_egraph_dispatch_linux.go cudaRuntime.encodeEGraphRoutedFFN",
+		"block": 32,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "ds4-min/egraph-routed-ffn",
+		"entry": "ds4_egraph_q2_q81",
+		"arch": "sm_121",
+		"launcher": "examples/ds4-min/cuda_egraph_dispatch_linux.go cudaRuntime.encodeEGraphRoutedFFN",
+		"block": 64,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "ds4-min/math",
 		"entry": "ds4_probe",
 		"arch": "sm_90",
