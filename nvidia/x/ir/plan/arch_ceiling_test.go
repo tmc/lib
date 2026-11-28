@@ -27,8 +27,8 @@ func TestEstimateLayerCostDeviceCeiling(t *testing.T) {
 		{device: "", wantErr: true},
 		{device: "NVIDIA B200", wantErr: true},
 		{device: "NVIDIA GB10", wantBW: 239.6, wantTFLOPS: 88.46, wantLabel: "bf16_tensor 88.46 TFLOPS (measured)"},
-		{device: "NVIDIA GB300", wantBW: 7545.0, wantTFLOPS: 2416.14, wantLabel: "bf16_tensor 2416.14 TFLOPS (measured)"},
-		{device: "NVIDIA GB300 Max-Q", wantBW: 7545.0, wantTFLOPS: 2416.14, wantLabel: "bf16_tensor 2416.14 TFLOPS (measured)"},
+		{device: "NVIDIA GB300", wantBW: 7545.0, wantTFLOPS: 2409.04, wantLabel: "bf16_tensor 2409.04 TFLOPS (measured)"},
+		{device: "NVIDIA GB300 Max-Q", wantBW: 7545.0, wantTFLOPS: 2409.04, wantLabel: "bf16_tensor 2409.04 TFLOPS (measured)"},
 		{device: "NVIDIA L4", wantBW: 261.6, wantTFLOPS: 80.08, wantLabel: "bf16_tensor 80.08 TFLOPS (measured)"},
 		{device: "NVIDIA H200", wantBW: 2740.48, wantTFLOPS: 778, wantLabel: "bf16_tensor 778.00 TFLOPS (unverified)"},
 	}

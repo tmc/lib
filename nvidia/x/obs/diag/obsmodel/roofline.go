@@ -373,14 +373,15 @@ func residenciesFor(arch string) []string {
 //   - PeakMemoryGBps: 7545.0 GB/s (DeviceResident) from the measured streaming
 //     device-memory read rate (7.545e12 bytes/s, commit 55b551450a,
 //     2026-11-12; not the 8,000 GB/s datasheet figure).
-//   - PeakTFLOPS (FP32): 73.32 TFLOPS (Measured) from
+//   - PeakTFLOPS (FP32): 73.16 TFLOPS (Measured) from 3 runs of
 //     TestMeasurePeakFLOPSNative (devicetable-peak-flops/v1, commit 187a7301b7)
-//     on NVIDIA GB300 Max-Q (sm_103a, 152 SMs, 2070 MHz, no throttle), driver
+//     on NVIDIA GB300 Max-Q (sm_103a, 152 SMs, 2070 MHz, 0 throttles), driver
 //     580.178.04, CUDA 13.0 / nvcc 13.0.88, dense FP32 FMA (fp32_fma_tflops,
-//     0 spills).
-//   - PrecisionPeaks[BF16Tensor]: 2416.14 TFLOPS (Measured) from the same
-//     TestMeasurePeakFLOPSNative run, dense BF16 tcgen05.mma 128x128x16
-//     (bf16_tcgen05_mma_tflops, 0 spills).
+//     0 spills), 3-run median 73.16 TFLOPS (spread 0.08).
+//   - PrecisionPeaks[BF16Tensor]: 2409.04 TFLOPS (Measured) from the same
+//     3 runs of TestMeasurePeakFLOPSNative, dense BF16 tcgen05.mma 128x128x16
+//     (bf16_tcgen05_mma_tflops, 0 spills), 3-run median 2409.04 TFLOPS
+//     (spread 0.69).
 //   - Other precisions (FP16Tensor, FP8Tensor, FP64, etc.): deliberately left
 //     unset because they were not measured.
 //
@@ -394,26 +395,26 @@ var knownDeviceCeilings = map[deviceKey]Ceiling{
 	{"nvidia gb300", DeviceResident}: {
 		Architecture: "sm_103a", Residency: DeviceResident, Device: "NVIDIA GB300",
 		DeviceName: "NVIDIA GB300", MaxSMClockMHz: 2070,
-		PeakTFLOPS: 73.32, PeakMemoryGBps: 7545.0,
+		PeakTFLOPS: 73.16, PeakMemoryGBps: 7545.0,
 		ComputeProvenance: Measured, MemoryProvenance: Measured,
 		PrecisionPeaks: map[Precision]PrecisionPeak{
 			BF16Tensor: {
-				PeakTFLOPS: 2416.14,
+				PeakTFLOPS: 2409.04,
 				Provenance: Measured,
-				Citation:   "TestMeasurePeakFLOPSNative (devicetable-peak-flops/v1, commit 187a7301b7) on NVIDIA GB300 Max-Q (sm_103a, 152 SMs, 2070 MHz, no throttle), driver 580.178.04, CUDA 13.0 / nvcc 13.0.88: dense BF16 tcgen05.mma 128x128x16 (bf16_tcgen05_mma_tflops, 0 spills) median 2416.14 TFLOPS",
+				Citation:   "3 runs of TestMeasurePeakFLOPSNative (devicetable-peak-flops/v1, commit 187a7301b7) on NVIDIA GB300 Max-Q (sm_103a, 152 SMs, 2070 MHz, 0 throttles), driver 580.178.04, CUDA 13.0 / nvcc 13.0.88: dense BF16 tcgen05.mma 128x128x16 (bf16_tcgen05_mma_tflops, 0 spills) 3-run median 2409.04 TFLOPS (spread 0.69)",
 			},
 		},
 	},
 	{"nvidia gb300 max-q", DeviceResident}: {
 		Architecture: "sm_103a", Residency: DeviceResident, Device: "NVIDIA GB300 Max-Q",
 		DeviceName: "NVIDIA GB300 Max-Q", MaxSMClockMHz: 2070,
-		PeakTFLOPS: 73.32, PeakMemoryGBps: 7545.0,
+		PeakTFLOPS: 73.16, PeakMemoryGBps: 7545.0,
 		ComputeProvenance: Measured, MemoryProvenance: Measured,
 		PrecisionPeaks: map[Precision]PrecisionPeak{
 			BF16Tensor: {
-				PeakTFLOPS: 2416.14,
+				PeakTFLOPS: 2409.04,
 				Provenance: Measured,
-				Citation:   "TestMeasurePeakFLOPSNative (devicetable-peak-flops/v1, commit 187a7301b7) on NVIDIA GB300 Max-Q (sm_103a, 152 SMs, 2070 MHz, no throttle), driver 580.178.04, CUDA 13.0 / nvcc 13.0.88: dense BF16 tcgen05.mma 128x128x16 (bf16_tcgen05_mma_tflops, 0 spills) median 2416.14 TFLOPS",
+				Citation:   "3 runs of TestMeasurePeakFLOPSNative (devicetable-peak-flops/v1, commit 187a7301b7) on NVIDIA GB300 Max-Q (sm_103a, 152 SMs, 2070 MHz, 0 throttles), driver 580.178.04, CUDA 13.0 / nvcc 13.0.88: dense BF16 tcgen05.mma 128x128x16 (bf16_tcgen05_mma_tflops, 0 spills) 3-run median 2409.04 TFLOPS (spread 0.69)",
 			},
 		},
 	},
