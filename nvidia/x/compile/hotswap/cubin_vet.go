@@ -3,6 +3,7 @@ package hotswap
 import (
 	"bytes"
 	"context"
+	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+
+	hostelf "github.com/tmc/lib/nvidia/x/host/elf"
 )
 
 // DefaultCubinVetChecks are the cudavet cubin checks run automatically when a
@@ -237,8 +240,8 @@ func ConfigureCubinVet(s *Service, cfg CubinVetConfig) {
 }
 
 // vetCompilation runs the staging cubin vet hook on c before any GPU lease or
-// tray is booked. When no custom vetter is installed and c has no native CUBIN
-// (e.g. a PTX-only test loader), it returns (nil, nil).
+// tray is booked. Without a custom vetter, explicit PTX compilations do not
+// require CUBIN vetting.
 func (s *Service) vetCompilation(ctx context.Context, c *Compilation) (*CubinVetReceipt, error) {
 	s.mu.Lock()
 	skip := s.skipCubinVet
@@ -247,16 +250,28 @@ func (s *Service) vetCompilation(ctx context.Context, c *Compilation) (*CubinVet
 	if skip {
 		return nil, nil
 	}
-	cubin, err := c.CUBIN()
-	if err != nil || len(cubin) == 0 {
-		if vetter == nil {
-			return nil, nil
-		}
+	cubin, err := c.nativeImage()
+	checks := slices.Clone(DefaultCubinVetChecks)
+	if err != nil {
+		rec := &CubinVetReceipt{Status: "failed", Checks: checks}
+		return rec, &CubinVetError{Receipt: rec, Err: err}
 	}
 	if vetter == nil {
+		if c.ptxOnly {
+			return nil, nil
+		}
+		f, err := hostelf.OpenCubin(bytes.NewReader(cubin))
+		if err != nil {
+			rec := &CubinVetReceipt{Status: "failed", Checks: checks}
+			return rec, &CubinVetError{Receipt: rec, Err: fmt.Errorf("read cubin: %w", err)}
+		}
+		f.Close()
+		if f.Machine != elf.EM_CUDA {
+			rec := &CubinVetReceipt{Status: "failed", Checks: checks}
+			return rec, &CubinVetError{Receipt: rec, Err: fmt.Errorf("cubin has ELF machine %v, want %v", f.Machine, elf.EM_CUDA)}
+		}
 		vetter = ExecCubinVetter{}
 	}
-	checks := slices.Clone(DefaultCubinVetChecks)
 	rec, vetErr := vetter.VetCubin(ctx, cubin, checks)
 	if rec != nil && len(rec.Checks) == 0 {
 		rec.Checks = checks

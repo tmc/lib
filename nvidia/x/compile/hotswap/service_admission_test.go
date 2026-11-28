@@ -78,7 +78,7 @@ func TestServiceRegisterCancellationAdmission(t *testing.T) {
 				if when == "during-compile" {
 					cancel()
 				}
-				return &Compilation{PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", Entry: "entry"}, nil
+				return NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", "", "entry"), nil
 			}
 			loader.load = func() (Kernel, error) {
 				if when == "during-load" {

@@ -27,7 +27,7 @@ type watchTestLoader struct {
 
 func (l *watchTestLoader) Compile(_ context.Context, source Source) (*Compilation, error) {
 	l.compiles.Add(1)
-	c := &Compilation{Entry: "entry", PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }"}
+	c := NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", "", "entry")
 	if l.signature != nil {
 		c.PTX = l.signature(source)
 	}

@@ -40,7 +40,7 @@ func fixtureExampleService() (*Service, FixtureConfig) {
 	// Fake loader, request lease and replay clock keep this example host-only.
 	k := &serviceFixtureKernel{fixtureTestKernel: fixtureKernel("baseline", false)}
 	l := &serviceLoader{kernel: k, compile: func(context.Context, Source) (*Compilation, error) {
-		return &Compilation{Entry: "entry", PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry(.param .b64 x, .param .b64 y, .param .b64 w, .param .u32 n) { ret; }"}, nil
+		return NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry(.param .b64 x, .param .b64 y, .param .b64 w, .param .u32 n) { ret; }", "", "entry"), nil
 	}}
 	s, err := NewService(l)
 	if err != nil {

@@ -46,7 +46,7 @@ type ownerValueLoader struct {
 }
 
 func (l ownerValueLoader) Compile(context.Context, hotswap.Source) (*hotswap.Compilation, error) {
-	return &hotswap.Compilation{PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", Entry: "entry"}, nil
+	return hotswap.NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", "", "entry"), nil
 }
 func (l ownerValueLoader) Load(context.Context, *hotswap.Compilation) (hotswap.Kernel, error) {
 	return l.kernel, l.err

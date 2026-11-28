@@ -22,7 +22,7 @@ import (
 type cliLoader struct{}
 
 func (cliLoader) Compile(_ context.Context, source hotswap.Source) (*hotswap.Compilation, error) {
-	return &hotswap.Compilation{Entry: source.Entry, PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry replay() { ret; }"}, nil
+	return hotswap.NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry replay() { ret; }", "", source.Entry), nil
 }
 func (cliLoader) Load(context.Context, *hotswap.Compilation) (hotswap.Kernel, error) {
 	return cliKernel{}, nil

@@ -132,7 +132,7 @@ func TestWorkerEnvIsolationAndGenerationStamping(t *testing.T) {
 		t.Fatalf("start generation stamp mismatch: err=%v body=%s", err, stamp1)
 	}
 
-	if _, _, err := sup.ApplyPatch(context.Background(), PatchRequest{OverlayDir: "/tmp/overlay"}); err != nil {
+	if _, _, err := sup.ApplyPatch(context.Background(), PatchRequest{Kind: "generation"}); err != nil {
 		t.Fatalf("ApplyPatch: %v", err)
 	}
 	stamp2, err := os.ReadFile(filepath.Join(stateDir, "generation.json"))

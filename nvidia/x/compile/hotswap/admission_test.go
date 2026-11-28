@@ -73,7 +73,7 @@ func TestRegisteredClauseRunsAtEveryPoint(t *testing.T) {
 			ptx := scalarPTX
 			l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
 			l.compile = func(context.Context, Source) (*Compilation, error) {
-				return &Compilation{Entry: "entry", PTX: ptx}, nil
+				return NewPTXCompilation(ptx, "", "entry"), nil
 			}
 			s, _ := testService(t, l)
 			defer func() {

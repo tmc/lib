@@ -126,7 +126,7 @@ func TestPushRefusesUnboundedYield(t *testing.T) {
 			entry := "tile_counted"
 			l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
 			l.compile = func(context.Context, Source) (*Compilation, error) {
-				return &Compilation{Entry: entry, PTX: ptx}, nil
+				return NewPTXCompilation(ptx, "", entry), nil
 			}
 			s, leases := testService(t, l)
 			if _, err := s.Register(context.Background(), "tile", Source{Code: "original", Entry: entry, Contract: declared}, "original"); err != nil {
@@ -209,7 +209,7 @@ func TestRegisterRefusesUnboundedYield(t *testing.T) {
 	ptx := yieldPTX(t)
 	l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
 	l.compile = func(context.Context, Source) (*Compilation, error) {
-		return &Compilation{Entry: "tile_no_flag", PTX: ptx}, nil
+		return NewPTXCompilation(ptx, "", "tile_no_flag"), nil
 	}
 	s, _ := testService(t, l)
 	declared := Contract{Yield: &YieldClause{Param: 3}}

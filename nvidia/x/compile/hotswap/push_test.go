@@ -325,7 +325,7 @@ func TestPushRefusesBeforeLease(t *testing.T) {
 				if mode == "abi" {
 					params = ".param .u32 n"
 				}
-				return &Compilation{Entry: "entry", PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry(" + params + ") { ret; }"}, nil
+				return NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry("+params+") { ret; }", "", "entry"), nil
 			}
 			ctx := context.Background()
 			if mode == "nil-context" {

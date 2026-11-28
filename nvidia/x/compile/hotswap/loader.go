@@ -33,6 +33,7 @@ type Compilation struct {
 	native       *nvrtc.CompiledModule
 	entry        string
 	image        []byte
+	ptxOnly      bool
 	loader       *NVRTCLoader
 }
 

@@ -18,7 +18,7 @@ import (
 type hostLoader struct{}
 
 func (hostLoader) Compile(_ context.Context, s hotswap.Source) (*hotswap.Compilation, error) {
-	return &hotswap.Compilation{PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", Entry: "entry", Key: s.Code}, nil
+	return hotswap.NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", s.Code, "entry"), nil
 }
 func (hostLoader) Load(context.Context, *hotswap.Compilation) (hotswap.Kernel, error) {
 	return hostKernel{}, nil

@@ -12,6 +12,20 @@ func NewCompilationWithCUBIN(ptx, key, entry string, image []byte) *Compilation 
 	return &Compilation{PTX: ptx, Key: key, Entry: entry, entry: entry, image: bytes.Clone(image)}
 }
 
+// NewPTXCompilation returns a compilation for a Loader whose Load method
+// consumes PTX directly. The loader must load the PTX in the compilation.
+func NewPTXCompilation(ptx, key, entry string) *Compilation {
+	return &Compilation{PTX: ptx, Key: key, Entry: entry, ptxOnly: true}
+}
+
+// nativeImage returns nil for an explicitly PTX-only compilation.
+func (c *Compilation) nativeImage() ([]byte, error) {
+	if c != nil && c.ptxOnly {
+		return nil, nil
+	}
+	return c.CUBIN()
+}
+
 // CUBIN returns a copy of the native image compiled by this compilation's
 // loader. It rejects a changed or non-native compilation and an absent image.
 // The image does not establish that Load succeeded or that a kernel executed.

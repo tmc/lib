@@ -1,6 +1,10 @@
 package hotswap
 
-import "github.com/tmc/lib/nvidia/x/cuda/kernel"
+import (
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+)
 
 // Every admission point goes through these two functions, so a clause
 // registered with kernel.Default runs at load, bind and swap alike.
@@ -9,9 +13,9 @@ import "github.com/tmc/lib/nvidia/x/cuda/kernel"
 // [kernel.Default], with c's PTX as the image and, when c was compiled
 // to native code, its CUBIN as the native image.
 func admitLoad(c *Compilation) error {
-	native, err := c.CUBIN()
+	native, err := c.nativeImage()
 	if err != nil {
-		native = nil // a loader that does not compile to native code
+		return fmt.Errorf("admit load: %w", err)
 	}
 	return kernel.Admit(kernel.Subject{Point: kernel.Load, Kernel: c.Entry, Image: []byte(c.PTX), Native: native})
 }

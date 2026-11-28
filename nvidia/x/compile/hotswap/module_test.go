@@ -59,7 +59,7 @@ func (m *moduleTestImage) Close() error                                   { m.cl
 
 func (l *moduleTestLoader) Compile(_ context.Context, source Source) (*Compilation, error) {
 	l.compiles.Add(1)
-	c := &Compilation{Entry: source.Entry}
+	c := NewPTXCompilation("", "", source.Entry)
 	var ptx strings.Builder
 	ptx.WriteString(".version 7.0\n.target sm_70\n.address_size 64\n")
 	var expand func(code string) error

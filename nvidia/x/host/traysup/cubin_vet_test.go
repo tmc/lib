@@ -147,3 +147,26 @@ exit 1
 		t.Fatalf("receipt = %+v", rec)
 	}
 }
+
+func TestApplyPatchRejectsMissingKernelBeforeMutation(t *testing.T) {
+	sup := newTestSupervisor(t, Config{
+		Tier: TierCode,
+		PatchHook: func(context.Context, int64, PatchRequest) error {
+			t.Fatal("rejected patch reached the mutating hook")
+			return nil
+		},
+	})
+	for _, req := range []PatchRequest{
+		{},
+		{Kind: "kernel", KernelPath: "  "},
+		{Kind: "generation", OverlayDir: "/overlay"},
+	} {
+		_, code, err := sup.ApplyPatch(context.Background(), req)
+		if err == nil || code != http.StatusBadRequest {
+			t.Fatalf("ApplyPatch(%+v) = %d, %v; want bad request", req, code, err)
+		}
+	}
+	if gen := sup.Status().GenerationID; gen != 0 {
+		t.Fatalf("generation = %d, want 0", gen)
+	}
+}

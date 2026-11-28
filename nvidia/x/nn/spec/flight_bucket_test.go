@@ -47,11 +47,7 @@ func (l *bucketTestLoader) Compile(_ context.Context, src hotswap.Source) (*hots
 	if entry == "" {
 		entry = "specdecode_bucket_kernel"
 	}
-	return &hotswap.Compilation{
-		Entry: entry,
-		Key:   entry,
-		PTX:   ".version 8.5\n.target sm_90a\n.address_size 64\n.visible .entry " + entry + "(.param .u64 p0)\n{\n\tret;\n}\n",
-	}, nil
+	return hotswap.NewPTXCompilation(".version 8.5\n.target sm_90a\n.address_size 64\n.visible .entry "+entry+"(.param .u64 p0)\n{\n\tret;\n}\n", entry, entry), nil
 }
 
 func (l *bucketTestLoader) Load(_ context.Context, _ *hotswap.Compilation) (hotswap.Kernel, error) {

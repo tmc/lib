@@ -113,6 +113,7 @@ type WorkerRequest struct {
 
 // PatchRequest is the JSON payload for POST /patch.
 type PatchRequest struct {
+	Kind       string            `json:"kind,omitempty"` // Empty and "kernel" require KernelPath. "generation" only advances the generation.
 	Who        string            `json:"who,omitempty"`
 	Tier       string            `json:"tier,omitempty"` // Always rejected with 403 if non-empty.
 	Argv       []string          `json:"argv,omitempty"` // Rejected below TierCode.
@@ -732,18 +733,33 @@ func (s *Supervisor) ApplyPatch(ctx context.Context, req PatchRequest) (Receipt,
 		return Receipt{}, http.StatusForbidden, err
 	}
 
+	kernelPath := strings.TrimSpace(req.KernelPath)
+	switch req.Kind {
+	case "", "kernel":
+		if kernelPath == "" {
+			return Receipt{}, http.StatusBadRequest, errors.New("kernel patch requires kernel_path")
+		}
+		req.KernelPath = kernelPath
+	case "generation":
+		if kernelPath != "" || req.OverlayDir != "" || len(req.Env) != 0 || len(req.Argv) != 0 {
+			return Receipt{}, http.StatusBadRequest, errors.New("generation patch cannot include kernel_path, overlay_dir, env, or argv")
+		}
+	default:
+		return Receipt{}, http.StatusBadRequest, fmt.Errorf("unknown patch kind %q", req.Kind)
+	}
+
 	timings := NewStageTimings()
 	t0 := time.Now()
 
 	var vetReceipt *CubinVetReceipt
-	if !s.cfg.SkipCubinVet && strings.TrimSpace(req.KernelPath) != "" {
+	if !s.cfg.SkipCubinVet && kernelPath != "" {
 		vetter := s.cfg.CubinVetter
 		if vetter == nil {
 			vetter = ExecCubinVetter{}
 		}
 		checks := append([]string(nil), DefaultCubinVetChecks...)
 		var vetErr error
-		vetReceipt, vetErr = vetter.VetCubin(ctx, req.KernelPath, checks)
+		vetReceipt, vetErr = vetter.VetCubin(ctx, kernelPath, checks)
 		if vetReceipt != nil && len(vetReceipt.Checks) == 0 {
 			vetReceipt.Checks = checks
 		}
@@ -796,7 +812,7 @@ func (s *Supervisor) ApplyPatch(ctx context.Context, req PatchRequest) (Receipt,
 	}
 
 	tPatch := time.Now()
-	if s.cfg.PatchHook != nil {
+	if req.Kind != "generation" && s.cfg.PatchHook != nil {
 		if err := s.cfg.PatchHook(ctx, gen, req); err != nil {
 			timings.PatchMS = DurationMS(time.Since(tPatch))
 			timings.TotalMS = DurationMS(time.Since(t0))

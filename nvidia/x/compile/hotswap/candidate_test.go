@@ -45,7 +45,7 @@ func TestPrepareCandidateFlagsAndNoLease(t *testing.T) {
 				if len(*leases) != 1 || (*leases)[0].calls != 1 {
 					t.Fatal("compilation acquired or retained a GPU lease")
 				}
-				return &Compilation{Entry: "entry", PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }"}, nil
+				return NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", "", "entry"), nil
 			}
 			p, err := s.prepareCandidate(context.Background(), "kernel", Source{Code: "candidate", Entry: "entry", Flags: tc.source})
 			if err != nil || p == nil {
@@ -73,7 +73,7 @@ func TestPrepareCandidateRefusesStaleAndABI(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			loader.compile = func(context.Context, Source) (*Compilation, error) {
-				c := &Compilation{Entry: "entry", PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }"}
+				c := NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", "", "entry")
 				switch change {
 				case "settings":
 					if _, err := s.SetCompileFlags("kernel", nil, "changed"); err != nil {

@@ -246,7 +246,7 @@ func TestPushRefusesContractBeforeLoad(t *testing.T) {
 			ptx := scalarPTX
 			l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
 			l.compile = func(context.Context, Source) (*Compilation, error) {
-				return &Compilation{Entry: "entry", PTX: ptx}, nil
+				return NewPTXCompilation(ptx, "", "entry"), nil
 			}
 			s, leases := testService(t, l)
 			registerService(t, s)
@@ -305,7 +305,7 @@ func TestRetainedContractRefusals(t *testing.T) {
 	ptx := scalarPTX
 	l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
 	l.compile = func(context.Context, Source) (*Compilation, error) {
-		return &Compilation{Entry: "entry", PTX: ptx}, nil
+		return NewPTXCompilation(ptx, "", "entry"), nil
 	}
 	s, _ := testService(t, l)
 	registerService(t, s)
@@ -348,7 +348,7 @@ func TestRetainedContractRefusals(t *testing.T) {
 func TestRegisterGraphRefusesRegisteredContract(t *testing.T) {
 	l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
 	l.compile = func(context.Context, Source) (*Compilation, error) {
-		return &Compilation{Entry: "entry", PTX: vectorPTX}, nil
+		return NewPTXCompilation(vectorPTX, "", "entry"), nil
 	}
 	s, _ := testService(t, l)
 	registerService(t, s)
@@ -595,7 +595,7 @@ func TestPushRefusesDeclaredClauses(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
 			l.compile = func(context.Context, Source) (*Compilation, error) {
-				return &Compilation{Entry: "entry", PTX: vectorPTX}, nil
+				return NewPTXCompilation(vectorPTX, "", "entry"), nil
 			}
 			s, leases := testService(t, l)
 			original := Contract{Identity: id}

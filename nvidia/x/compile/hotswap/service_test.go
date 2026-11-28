@@ -57,7 +57,7 @@ func (l *serviceLoader) Compile(ctx context.Context, src Source) (*Compilation, 
 	if l.compile != nil {
 		return l.compile(ctx, src)
 	}
-	return &Compilation{PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", Entry: "entry", Key: "compiler"}, nil
+	return NewPTXCompilation(".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry entry() { ret; }", "compiler", "entry"), nil
 }
 func (l *serviceLoader) Load(context.Context, *Compilation) (Kernel, error) {
 	l.loads++

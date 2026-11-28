@@ -303,10 +303,7 @@ type flightTestLoader struct {
 }
 
 func (l *flightTestLoader) Compile(_ context.Context, src hotswap.Source) (*hotswap.Compilation, error) {
-	return &hotswap.Compilation{
-		Entry: src.Entry,
-		PTX:   (".version 8.5\n.target sm_90a\n.address_size 64\n" + nvrtc.PTXEntryDirective + " ") + src.Entry + "(.param .u64 p0)\n{\n\tret;\n}\n",
-	}, nil
+	return hotswap.NewPTXCompilation((".version 8.5\n.target sm_90a\n.address_size 64\n"+nvrtc.PTXEntryDirective+" ")+src.Entry+"(.param .u64 p0)\n{\n\tret;\n}\n", "", src.Entry), nil
 }
 
 func (l *flightTestLoader) Load(_ context.Context, _ *hotswap.Compilation) (hotswap.Kernel, error) {

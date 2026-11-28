@@ -3,6 +3,7 @@ package hotswap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -275,4 +276,29 @@ exit 2
 	if rec == nil || rec.Status != "failed" {
 		t.Fatalf("crashBin receipt = %+v, want failed", rec)
 	}
+}
+
+func TestDefaultCubinVetRejectsInvalidImage(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		image []byte
+	}{
+		{"empty", nil},
+		{"corrupt", []byte("invalid ELF")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewCompilationWithCUBIN("PTX", "key", "entry", tt.image)
+			rec, err := new(Service).vetCompilation(context.Background(), c)
+			var vetErr *CubinVetError
+			if !errors.As(err, &vetErr) || rec == nil || rec.Status != "failed" {
+				t.Fatalf("vetCompilation = %+v, %v, want a failed receipt", rec, err)
+			}
+		})
+	}
+}
+
+func ExampleNewPTXCompilation() {
+	c := NewPTXCompilation("PTX", "key", "entry")
+	fmt.Println(c.Entry)
+	// Output: entry
 }

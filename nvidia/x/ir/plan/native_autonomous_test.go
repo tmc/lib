@@ -857,11 +857,7 @@ func (l *nvccNativeHotSwapLoader) Compile(ctx context.Context, source hotswap.So
 	}
 	l.cubins[key] = cubinBytes
 	l.mu.Unlock()
-	return &hotswap.Compilation{
-		PTX:   string(ptxBytes),
-		Key:   key,
-		Entry: source.Entry,
-	}, nil
+	return hotswap.NewCompilationWithCUBIN(string(ptxBytes), key, source.Entry, cubinBytes), nil
 }
 
 func (l *nvccNativeHotSwapLoader) Load(ctx context.Context, c *hotswap.Compilation) (hotswap.Kernel, error) {

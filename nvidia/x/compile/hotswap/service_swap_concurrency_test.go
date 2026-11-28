@@ -67,7 +67,7 @@ func (l *serviceSwapLoader) Compile(_ context.Context, src Source) (*Compilation
 		key = "candidate"
 		close(l.candidateCompiled)
 	}
-	return &Compilation{PTX: serviceSwapTestPTX, Entry: "entry", Key: key}, nil
+	return NewPTXCompilation(serviceSwapTestPTX, key, "entry"), nil
 }
 
 func (l *serviceSwapLoader) Load(_ context.Context, c *Compilation) (Kernel, error) {

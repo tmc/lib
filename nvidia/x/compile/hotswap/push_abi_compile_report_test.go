@@ -30,7 +30,7 @@ func TestPushABIRefusalCompileReport(t *testing.T) {
 	compiled := 0
 	l.compile = func(context.Context, Source) (*Compilation, error) {
 		compiled++
-		return &Compilation{Entry: "entry", PTX: ptx}, nil
+		return NewPTXCompilation(ptx, "", "entry"), nil
 	}
 	source := Source{Code: "actual CPU compiler fixture input", Entry: "entry"}
 	result, err := s.Push(context.Background(), "kernel", source, "ABI candidate")
