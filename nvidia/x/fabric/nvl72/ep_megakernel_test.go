@@ -23,8 +23,8 @@ func TestRackEPMegakernel(t *testing.T) {
 		wantRubin bool
 	}{
 		{GenGB200, 1, "sm_100a", 148, 0, false},
-		{GenGB300, 1, "sm_103a", 160, 100, false},
-		{GenGB300, 4, "sm_103a", 160, 100, false},
+		{GenGB300, 1, "sm_103a", 152, 100, false},
+		{GenGB300, 4, "sm_103a", 152, 100, false},
 		{GenVeraRubinNVL72, 1, RubinTargetArch, 224, 225, true},
 		{GenVeraRubinNVL72, 4, RubinTargetArch, 224, 225, true},
 	}

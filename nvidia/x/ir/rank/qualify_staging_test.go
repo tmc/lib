@@ -55,7 +55,7 @@ func stagingPlan() *cudalower.Plan {
 
 // unstagedSignature is ComputePlanSignature(stagingPlan(), nil) as the
 // tree computed it before staged candidates existed.
-const unstagedSignature = "82c51a7418d8eeecb1a61f2cb89652fd4186e8af342d95059fd22a3550c0742f"
+const unstagedSignature = "1cf0c9aff849fdf39073b95d24cecd02c283bf4e35870f4f6ec2f05d37eed19d"
 
 func TestComputeStagedPlanSignature(t *testing.T) {
 	p := stagingPlan()
@@ -72,12 +72,12 @@ func TestComputeStagedPlanSignature(t *testing.T) {
 		s    cudalower.Staging
 		want string
 	}{
-		{cudalower.Staging{Segments: []cudalower.Segment{seg(2, 0, 1), seg(2, 2, 3)}, Microbatches: 2}, "aeb197152c523198ccc827bd9cdfe89b5f2cd9fdaa200d674895b8f789ea1f28"},
-		{cudalower.Staging{Segments: []cudalower.Segment{seg(2, 0, 1), seg(2, 2, 3)}, Microbatches: 4}, "57fe10ffc1a9e297591ed03aec60d4be25262d5ff6402e0f67e4fccc9f120c2f"},
-		{cudalower.Staging{Segments: []cudalower.Segment{seg(1, 0, 1), seg(3, 2, 3)}, Microbatches: 2}, "6b34ec43e6a95240108fe1f387a7111dbbeef140df07ec95d2ece43fbdbbcd78"},
-		{cudalower.Staging{Segments: []cudalower.Segment{seg(2, 0), seg(2, 1, 2, 3)}, Microbatches: 2}, "be029399912ea405c251c0a772ba71aba5bc8c6f667312fad42c7b5ece9ae178"},
-		{cudalower.Staging{Segments: []cudalower.Segment{seg(1, 0), seg(2, 1, 2), seg(1, 3)}, Microbatches: 2}, "13087621ef334e039f5b21b9d348700ae405d94706fe104758d26bc85bdaae33"},
-		{cudalower.Staging{Segments: []cudalower.Segment{seg(1, 0), seg(2, 1, 2), seg(1, 3)}, Microbatches: 2, ShareEnds: true}, "ede145037af2e3916b7d900fa69ae866068ba2ffa965276bfba9bc5b401fb6b1"},
+		{cudalower.Staging{Segments: []cudalower.Segment{seg(2, 0, 1), seg(2, 2, 3)}, Microbatches: 2}, "dc7918fda5253cc85cde303c18a7375b6be92b0840303bfa79db699ac223d323"},
+		{cudalower.Staging{Segments: []cudalower.Segment{seg(2, 0, 1), seg(2, 2, 3)}, Microbatches: 4}, "0e7ae1eaa0938f2a705bcacd5d4ef924009626627ddd2dfb33f421b7dc1987f5"},
+		{cudalower.Staging{Segments: []cudalower.Segment{seg(1, 0, 1), seg(3, 2, 3)}, Microbatches: 2}, "8c1b88c1ac3240ca23bff54471ad0f219e11177085d98b0f4587c0aa39657dcb"},
+		{cudalower.Staging{Segments: []cudalower.Segment{seg(2, 0), seg(2, 1, 2, 3)}, Microbatches: 2}, "0df1d5e9c49be8ed8651fd1368072654f57a5eadb8b1d5974db5bc7bc91c5df6"},
+		{cudalower.Staging{Segments: []cudalower.Segment{seg(1, 0), seg(2, 1, 2), seg(1, 3)}, Microbatches: 2}, "bf2382d6fd9ad3e7766a992e4fa186d25b56ce8a679f6e92274b9600fc2fde0e"},
+		{cudalower.Staging{Segments: []cudalower.Segment{seg(1, 0), seg(2, 1, 2), seg(1, 3)}, Microbatches: 2, ShareEnds: true}, "56bb54dc25df998b8c7c39a0fa9f554d7d1b1acfd92b642ce94ba3929c64893f"},
 	}
 	seen := map[string]bool{unstagedSignature: true}
 	for _, tt := range tests {

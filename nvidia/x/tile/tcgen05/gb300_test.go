@@ -26,8 +26,8 @@ func TestDefaultGB300Spec(t *testing.T) {
 	if spec.RackHBMBytes != 72*288*gib {
 		t.Fatalf("RackHBMBytes = %d, want %d (72 * 288 GiB)", spec.RackHBMBytes, 72*288*gib)
 	}
-	if spec.HBMBandwidthGBps != 8000 {
-		t.Fatalf("HBMBandwidthGBps = %v, want 8000", spec.HBMBandwidthGBps)
+	if spec.HBMBandwidthGBps != 7545 {
+		t.Fatalf("HBMBandwidthGBps = %v, want 7545", spec.HBMBandwidthGBps)
 	}
 	if spec.DenseFP4TFLOPS != 15000 {
 		t.Fatalf("DenseFP4TFLOPS = %v, want 15000", spec.DenseFP4TFLOPS)

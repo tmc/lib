@@ -328,8 +328,8 @@ func (toy *earlyExitToy) runEmulated(t *testing.T, src string, activeCTAs int) (
 		Args: []string{"active_idx", "ctrl", "tiles_run", "nullptr"}}
 	if c.CLC {
 		tiles = nnhostemu.CondGraphStep{Kernel: fmt.Sprintf(
-			"eg_emu_clc_init(%d, %d); eg_emu_launch(dim3(%d), dim3(128), 0, %s_tiles, active_idx, ctrl, tiles_run, (void*)nullptr); eg_emu_clc_check()",
-			activeCTAs, c.StaticTiles(), activeCTAs, c.Name)}
+			"eg_emu_clc_launch(dim3(%d, 1, 1), dim3(128, 1, 1), 0, %d, %d, 1, false, %s_tiles, active_idx, ctrl, tiles_run, (void*)nullptr)",
+			c.StaticTiles(), activeCTAs, c.StaticTiles(), c.Name)}
 	}
 	body := []nnhostemu.CondGraphStep{
 		{Kernel: c.Name + "_bind", Grid: nnhostemu.Dim3{X: 1}, Block: nnhostemu.Dim3{X: 1}, Args: []string{"h", "hprev", "kv", "rate"}},

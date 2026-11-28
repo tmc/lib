@@ -8,26 +8,29 @@ import (
 
 func TestLookupPodSpec(t *testing.T) {
 	cases := []struct {
-		gen        string
-		wantCapGB  int
-		wantNIC    string
-		wantRDMA   float64
-		wantTFLOPS float64
-		wantErr    bool
+		gen         string
+		wantCapGB   int
+		wantHBMGBps float64
+		wantNIC     string
+		wantRDMA    float64
+		wantTFLOPS  float64
+		wantErr     bool
 	}{
 		{
-			gen:        "GB200",
-			wantCapGB:  186,
-			wantNIC:    "ConnectX-7",
-			wantRDMA:   0, // no source gives GB200's scale-out bandwidth
-			wantTFLOPS: 2500.0,
+			gen:         "GB200",
+			wantCapGB:   186,
+			wantHBMGBps: 8000.0,
+			wantNIC:     "ConnectX-7",
+			wantRDMA:    0, // no source gives GB200's scale-out bandwidth
+			wantTFLOPS:  2500.0,
 		},
 		{
-			gen:        "gb300",
-			wantCapGB:  277,
-			wantNIC:    "ConnectX-8",
-			wantRDMA:   100.0,
-			wantTFLOPS: 2500.0,
+			gen:         "gb300",
+			wantCapGB:   277,
+			wantHBMGBps: 7545.0,
+			wantNIC:     "ConnectX-8",
+			wantRDMA:    100.0,
+			wantTFLOPS:  2500.0,
 		},
 		{
 			gen:     "B100",
@@ -53,7 +56,7 @@ func TestLookupPodSpec(t *testing.T) {
 			if spec.HBMCapacityGB != tc.wantCapGB {
 				t.Fatalf("HBMCapacityGB = %d, want %d", spec.HBMCapacityGB, tc.wantCapGB)
 			}
-			if spec.Tier1HBMGBps != 8000.0 || spec.Tier2NVLinkGBps != 1800.0 || spec.Tier3C2CGBps != 900.0 {
+			if spec.Tier1HBMGBps != tc.wantHBMGBps || spec.Tier2NVLinkGBps != 1800.0 || spec.Tier3C2CGBps != 900.0 {
 				t.Fatalf("unexpected 4-tier bandwidths: %+v", spec)
 			}
 			if spec.Tier4ScaleOutNIC != tc.wantNIC || spec.Tier4ScaleOutGBps != tc.wantRDMA {

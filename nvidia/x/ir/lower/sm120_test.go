@@ -194,8 +194,12 @@ func TestSM120BlockScaledGEMM(t *testing.T) {
 			runAndVerify := func(t *testing.T, kernelSrc string) {
 				t.Helper()
 				outBytes := poison(tt.g.M * nout * tt.g.Out.Bits() / 8)
-				launch := fmt.Sprintf("eg_emu_clc_init(%d, %d); eg_emu_launch(dim3(%d, 1, 1), dim3(%d, %d, %d), %d, %s, a_packed, a_scales, b_packed, b_scales, out, %d); eg_emu_clc_check()",
-					tt.activeCTAs, totalTiles, tt.activeCTAs, block[0], block[1], block[2], tt.g.SharedBytes(), tt.g.Name, tt.g.M)
+				gridCTAs := tt.activeCTAs
+				if tt.g.UseCLC {
+					gridCTAs = totalTiles
+				}
+				launch := fmt.Sprintf("eg_emu_clc_launch(dim3(%d, 1, 1), dim3(%d, %d, %d), %d, %d, %d, 1, false, %s, a_packed, a_scales, b_packed, b_scales, out, %d)",
+					gridCTAs, block[0], block[1], block[2], tt.g.SharedBytes(), tt.activeCTAs, totalTiles, tt.g.Name, tt.g.M)
 				res, err := runProgram(t, cudahostemu.Program{
 					Source: cudahostemu.CLCHeader() + "\n#line 1 \"source\"\n" + kernelSrc,
 					Launch: launch,
@@ -269,8 +273,9 @@ func TestSM120BlockScaledGEMM(t *testing.T) {
 		badSrc := strings.Replace(src, "eg_sm120_clc_wait(&clc_mbar, clc_phase);", "", 1)
 		kFP4, kSF := g.K/2, g.K/16
 		block := g.Block()
-		launch := fmt.Sprintf("eg_emu_clc_init(2, %d); eg_emu_launch(dim3(2, 1, 1), dim3(%d, %d, %d), %d, %s, a_packed, a_scales, b_packed, b_scales, out, %d); eg_emu_clc_check()",
-			g.TotalTiles(g.M), block[0], block[1], block[2], g.SharedBytes(), g.Name, g.M)
+		totalTiles := g.TotalTiles(g.M)
+		launch := fmt.Sprintf("eg_emu_clc_launch(dim3(%d, 1, 1), dim3(%d, %d, %d), %d, 2, %d, 1, false, %s, a_packed, a_scales, b_packed, b_scales, out, %d)",
+			totalTiles, block[0], block[1], block[2], g.SharedBytes(), totalTiles, g.Name, g.M)
 		_, err = runProgram(t, cudahostemu.Program{
 			Source: cudahostemu.CLCHeader() + "\n#line 1 \"source\"\n" + badSrc,
 			Launch: launch,

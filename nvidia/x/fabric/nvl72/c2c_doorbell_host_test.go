@@ -124,7 +124,7 @@ func TestC2CDoorbellInputsDiscriminate(t *testing.T) {
 }
 
 func TestC2CSpanAt(t *testing.T) {
-	buf := make([]byte, 64)
+	buf := make([]byte, 65) // extra byte so one-past-end offset 64 passes -race checkptr
 	s := c2cSpan{host: unsafe.Pointer(&buf[0]), dev: 0x1000, n: 64}
 	tests := []struct {
 		addr uint64

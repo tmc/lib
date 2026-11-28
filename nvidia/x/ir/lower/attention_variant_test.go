@@ -196,7 +196,7 @@ func TestAttentionVariantFor(t *testing.T) {
 		var l modelfacts.Layer
 		l.HeadDim = headDim
 		l.Attention.SlidingWindow = window
-		l.RoPE.Theta, l.RoPE.RotaryDim = theta, rotary
+		l.RoPE = &modelfacts.RoPE{Theta: theta, RotaryDim: rotary}
 		return l
 	}
 	tests := []struct {

@@ -60,9 +60,9 @@ func TestTargetMemoryGBpsProduct(t *testing.T) {
 		{9, 0, "H100", 0}, // SXM, PCIe and NVL differ
 		{9, 0, "", 0},     // H100 and H200 differ
 		{10, 0, "", 8000},
-		{10, 3, "GB300", 8000},
+		{10, 3, "GB300", 7545},              // measured HBM3e streaming read ceiling
 		{10, 3, "NVIDIA GB300 Max-Q", 7545}, // reported; see TestTargetMemoryReported
-		{10, 3, "", 0},                      // GB300 and GB300 Max-Q differ
+		{10, 3, "", 0},                      // B300 (8000) and GB300/Max-Q (7545) differ
 		{7, 0, "", 0},
 	}
 	for _, tt := range tests {
