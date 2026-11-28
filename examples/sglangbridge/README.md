@@ -1,8 +1,8 @@
 # examples/sglangbridge
 
 `sglangbridge` provides a typed Go manifest generator/validator, parity receipt
-verifier, and embedded Python shim (`sglang_override.py`) for overriding a
-single SGLang CUDA operator via `torch.library.impl` and live CUBIN reloading.
+verifier, and embedded Python shim (`sglang_override.py`) for testing a
+single SGLang operator override on the host.
 
 ## Overview
 
@@ -12,12 +12,12 @@ single SGLang CUDA operator via `torch.library.impl` and live CUBIN reloading.
   - `ParityReport`, `CheckParity`, `CheckParityFloat32`, `VerifyParityReceipt`
   - `WriteShim(dir string) error` and `ShimSource() []byte` backed by `//go:embed sglang_override.py`
 - `sglang_override.py`:
-  - Registers `torch.library.impl("<namespace>::<op_name>", "CUDA", ...)` when PyTorch is installed, or an in-process mock registry when running host-only tests without PyTorch.
-  - Reloads the target `.cubin` on file mtime/SHA-256 change without restarting the SGLang worker.
+  - Registers an in-process host mock.
+  - Refreshes the mock image and bisect control file at `begin_request()`.
   - `--parity-check`: runs stock and override on identical inputs, checking `max_abs`, `rmse`, and finiteness, emitting a `ParityReport` JSON receipt.
-  - `--self-test`: runs host-side unit tests covering manifest load, mock registration, parity pass/fail/NaN rejection, and live CUBIN hot-reload.
+  - `--self-test`: runs host-side unit tests covering manifest load, mock registration, parity pass/fail/NaN rejection, and mock image reload.
 
-## Manifest Example
+## Illustrative manifest
 
 ```json
 {
@@ -39,8 +39,8 @@ single SGLang CUDA operator via `torch.library.impl` and live CUBIN reloading.
 }
 ```
 
-## Status
+## Live SGLang integration
 
-Host manifest, parity verification, and mock-mode Python shim tests are
-verified on the host. Native CUDA execution via `libcuda` and
-`torch.library.impl` on a GPU device is hardware-pending.
+Use [Exact4BisectOverlay](../bisect/py/sglang_exact4_overlay.py) to choose
+between existing fast and stock kernels. Call `begin_request()` outside
+CUDA graph replay and use the actual layer, op, and variant at each site.
