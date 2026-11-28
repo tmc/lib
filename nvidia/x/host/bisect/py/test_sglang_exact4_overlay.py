@@ -278,6 +278,24 @@ class TestExact4BisectOverlay(unittest.TestCase):
             self.assertFalse(overlay.allow_moe_swiglu(3))
             self.assertFalse(overlay.allow_fa4_decode(4))
 
+    def test_atomic_replacement_and_missing_control(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ctrl = Path(td) / "control"
+            with self.assertRaises(FileNotFoundError):
+                ov.Exact4BisectOverlay(control_file=ctrl)
+            ov.write_pattern_atomic(ctrl, "y")
+            overlay = ov.Exact4BisectOverlay(control_file=ctrl)
+            self.assertTrue(overlay.allow_rmsnorm(1))
+            old = ctrl.stat()
+            ov.write_pattern_atomic(ctrl, "n")
+            os.utime(ctrl, ns=(old.st_atime_ns, old.st_mtime_ns))
+            self.assertNotEqual(ctrl.stat().st_ino, old.st_ino)
+            self.assertTrue(overlay.begin_request())
+            self.assertFalse(overlay.allow_rmsnorm(1))
+            ctrl.unlink()
+            with self.assertRaises(FileNotFoundError):
+                overlay.begin_request()
+
     def test_single_layer_flip_isolated_for_all_four_exact4_ops(self) -> None:
         planted_cases = [
             (3, "rmsnorm", "exact4"),
@@ -289,6 +307,7 @@ class TestExact4BisectOverlay(unittest.TestCase):
             for layer, op, variant in planted_cases:
                 with self.subTest(layer=layer, op=op):
                     ctrl = Path(td) / f"ctrl_{op}.pat"
+                    ov.write_pattern_atomic(ctrl, "y")
                     server = MockExact4Server(ctrl, {(layer, op, variant)})
                     start_pid = server.pid
 
@@ -308,6 +327,7 @@ class TestExact4BisectOverlay(unittest.TestCase):
             for idx, pair in enumerate(planted_pairs):
                 with self.subTest(pair=sorted(pair)):
                     ctrl = Path(td) / f"ctrl_pair_{idx}.pat"
+                    ov.write_pattern_atomic(ctrl, "y")
                     server = MockExact4Server(ctrl, pair)
                     start_pid = server.pid
 
@@ -362,7 +382,11 @@ class TestExact4BisectOverlay(unittest.TestCase):
 
             # Switch pattern to 'n' without restart -> falls back to stock (identity).
             ov.write_pattern_atomic(ctrl, "n")
+            self.assertEqual(bridge.invoke([1.0, 2.0]), [2.0, 4.0])
+            bridge.begin_request()
             self.assertEqual(bridge.invoke([1.0, 2.0]), [1.0, 2.0])
+            with self.assertRaisesRegex(ValueError, "host-mock"):
+                so.OpOverrideBridge(spec, use_cuda=True)
 
 
 if __name__ == "__main__":

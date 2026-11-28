@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
-"""Single-op SGLang CUDA kernel override and hot-swap shim.
+"""Host-mock SGLang override and parity shim.
 
-Registers a custom CUBIN-backed operator via torch.library.impl("sgl_kernel::<op>",
-"CUDA", ...) when PyTorch is available, or against an in-process mock registry
-when PyTorch is absent (for host-side unit tests).
-
-Supports:
-  - Live CUBIN reload on file mtime/sha256 change without restarting SGLang.
-  - Built-in --parity-check mode that runs stock and override on identical
-    inputs and checks max_abs, rmse, and finiteness.
-  - Built-in --self-test mode that exercises manifest validation, mock-mode
-    registration, parity pass/fail/NaN rejection, and live CUBIN hot-reload.
+The mock registry exercises manifest validation, output parity, and image
+reloads. Live SGLang integrations use Exact4BisectOverlay.begin_request()
+outside graph replay and pass actual layer and variant keys at operator sites.
 """
 
 from __future__ import annotations
@@ -485,7 +478,7 @@ def _default_stock_mock(inputs: Sequence[float]) -> List[float]:
 
 
 class OpOverrideBridge:
-    """Binds a single OpSpec to torch.library.impl (or the mock registry)."""
+    """Binds a single OpSpec to the host mock registry."""
 
     def __init__(
         self,
@@ -503,19 +496,18 @@ class OpOverrideBridge:
         self.stock_fn = stock_fn or _default_stock_mock
         self.parity_check = parity_check
         self.reload_on_mtime = reload_on_mtime
-        self.loader = CubinLoader(spec, use_cuda=use_cuda)
+        if use_cuda:
+            raise ValueError("OpOverrideBridge supports host-mock execution only")
+        self.loader = CubinLoader(spec, use_cuda=False)
         self.layer = layer
         self.variant = variant
         self.bisect_gate = bisect_gate if bisect_gate is not None else load_bisect_gate()
         self.last_report: Optional[ParityReport] = None
-        self._library_handle: Any = None
 
     def _bisect_allows(self, layer: Optional[int], variant: Optional[str]) -> bool:
         gate = self.bisect_gate
         if gate is None:
             return True
-        if self.reload_on_mtime and getattr(gate, "control_file", None) is not None:
-            gate.reload()
         return bool(
             gate.allow(
                 self.layer if layer is None else layer,
@@ -523,6 +515,15 @@ class OpOverrideBridge:
                 self.variant if variant is None else variant,
             )
         )
+
+    def begin_request(self) -> None:
+        """Refresh configured inputs once at the host request boundary."""
+        if not self.reload_on_mtime:
+            return
+        gate = self.bisect_gate
+        if gate is not None and getattr(gate, "control_file", None) is not None:
+            gate.reload_if_changed()
+        self.loader.ensure_loaded()
 
     def invoke(
         self,
@@ -533,7 +534,7 @@ class OpOverrideBridge:
     ) -> Any:
         if not self._bisect_allows(layer, variant):
             return self.stock_fn(inputs)
-        if self.reload_on_mtime or self.loader.current is None:
+        if self.loader.current is None:
             self.loader.ensure_loaded()
         override_out = self.loader.run_mock(inputs)
         if self.parity_check:
@@ -547,25 +548,8 @@ class OpOverrideBridge:
         return override_out
 
     def register(self) -> str:
-        """Register the override via torch.library.impl when torch is present."""
+        """Register the override in the host mock registry."""
         qname = self.spec.qualified_name
-        torch_mod = _get_torch() if self.loader._use_cuda else None
-        if torch_mod is not None and hasattr(torch_mod, "library"):
-            lib = torch_mod.library.Library(self.spec.namespace, "IMPL")
-            self._library_handle = lib
-
-            @torch_mod.library.impl(qname, "CUDA")
-            def _cuda_override(*args: Any, **kwargs: Any) -> Any:
-                if self.reload_on_mtime or self.loader.current is None:
-                    self.loader.ensure_loaded()
-                if args and not kwargs:
-                    return self.invoke(args[0])
-                raise NotImplementedError(
-                    f"CUDA launch binding for {qname} ({self.spec.symbol}) requires tensor args"
-                )
-
-            return f"torch.library.impl:{qname}"
-
         _MOCK_REGISTRY[qname] = self.invoke
         return f"mock:{qname}"
 
@@ -627,7 +611,7 @@ def run_self_test() -> Dict[str, Any]:
         # 1. Mock registration + parity pass.
         bridge = OpOverrideBridge(spec, parity_check=True, reload_on_mtime=True, use_cuda=False)
         mode = bridge.register()
-        assert mode.startswith(("mock:", "torch.library.impl:")), mode
+        assert mode.startswith("mock:"), mode
         out1 = bridge.invoke([1.0, 2.0, 3.0, 4.0])
         assert out1 == [1.0, 2.0, 3.0, 4.0], out1
         assert bridge.last_report is not None and bridge.last_report.passed
@@ -639,6 +623,7 @@ def run_self_test() -> Dict[str, Any]:
             json.dump({"scale": 1.0, "bias": 1e-5}, fh)
         st = os.stat(cubin_path)
         os.utime(cubin_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+        bridge.begin_request()
         out2 = bridge.invoke([1.0, 2.0, 3.0, 4.0])
         assert bridge.loader.current.generation == 2, bridge.loader.current.generation
         assert abs(out2[0] - 1.00001) < 1e-9, out2
@@ -652,6 +637,7 @@ def run_self_test() -> Dict[str, Any]:
         os.utime(cubin_path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000))
         failed_tol = False
         try:
+            bridge.begin_request()
             bridge.invoke([1.0, 2.0, 3.0, 4.0])
         except RuntimeError:
             failed_tol = True
@@ -666,6 +652,7 @@ def run_self_test() -> Dict[str, Any]:
         os.utime(cubin_path, ns=(st.st_atime_ns, st.st_mtime_ns + 3_000_000))
         failed_nan = False
         try:
+            bridge.begin_request()
             bridge.invoke([1.0, 2.0, 3.0, 4.0])
         except RuntimeError:
             failed_nan = True

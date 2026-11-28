@@ -12,6 +12,7 @@ Wires bisect_matcher.OpGate into the four exact4 op families
 from __future__ import annotations
 
 from contextlib import contextmanager
+import fcntl
 import os
 from pathlib import Path
 import sys
@@ -61,7 +62,6 @@ class Exact4BisectOverlay:
         self._control_file: Optional[Path] = Path(control_file) if control_file else None
         self._log_path: Optional[Path] = Path(log_path) if log_path else None
         self._stream: Optional[TextIO] = stream
-        self._file_sig: Optional[tuple[int, int]] = None
         self._active = False
         self._gate: Optional[bm.OpGate] = None
 
@@ -69,7 +69,6 @@ class Exact4BisectOverlay:
         if self._control_file is not None:
             self._active = True
             self._gate = bm.OpGate.from_file(self._control_file, stream=out)
-            self._file_sig = self._stat_sig()
         elif pattern:
             self._active = True
             self._gate = bm.OpGate(matcher=bm.Matcher(pattern), stream=out)
@@ -110,29 +109,14 @@ class Exact4BisectOverlay:
             return self._stream
         return sys.stderr
 
-    def _stat_sig(self) -> Optional[tuple[int, int]]:
-        if self._control_file is None:
-            return None
-        try:
-            st = self._control_file.stat()
-            return (st.st_mtime_ns, st.st_size)
-        except FileNotFoundError:
-            return None
-
     def reload(self, *, force: bool = False) -> bool:
         """Reload NN_BISECT_FILE if changed on disk without restarting the server.
 
         Returns True when the matcher was reloaded.
         """
-        if not self._active or self._control_file is None or self._gate is None:
+        if self._gate is None:
             return False
-        with self._lock:
-            sig = self._stat_sig()
-            if not force and sig == self._file_sig:
-                return False
-            self._gate.reload()
-            self._file_sig = sig
-            return True
+        return self._gate.reload_if_changed(force=force)
 
     def begin_request(self) -> bool:
         """Hook called once per request/batch boundary outside CUDA graph replay."""
@@ -146,15 +130,11 @@ class Exact4BisectOverlay:
         with self._lock:
             prev_stream = self._stream
             self._stream = stream
-            if self._gate is not None:
-                self._gate.stream = stream
         try:
             yield stream
         finally:
             with self._lock:
                 self._stream = prev_stream
-                if self._gate is not None:
-                    self._gate.stream = self._resolve_stream()
 
     def allow(
         self,
@@ -172,12 +152,14 @@ class Exact4BisectOverlay:
             return True
         if stream is not None:
             return self._gate.allow(layer, op, variant, stream=stream)
-        if self._log_path is not None and self._stream is None:
-            with self._lock:
-                self._log_path.parent.mkdir(parents=True, exist_ok=True)
-                with self._log_path.open("a", encoding="utf-8") as fh:
-                    return self._gate.allow(layer, op, variant, stream=fh)
-        return self._gate.allow(layer, op, variant)
+        with self._lock:
+            capture = self._stream
+        if self._log_path is not None and capture is None:
+            self._log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self._log_path.open("a", encoding="utf-8") as fh:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                return self._gate.allow(layer, op, variant, stream=fh)
+        return self._gate.allow(layer, op, variant, stream=capture or sys.stderr)
 
     def allow_rmsnorm(
         self, layer: int, variant: str = DEFAULT_VARIANT, *, stream: Optional[TextIO] = None

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import threading
 from typing import Any, Callable, Optional, TextIO
 
 OFFSET64 = 14695981039346656037
@@ -215,6 +216,8 @@ class OpGate:
         self.matcher = matcher
         self.stream = stream
         self.control_file = control_file
+        self._lock = threading.Lock()
+        self._file_sig: Optional[tuple[int, int, int, int, int]] = None
 
     @classmethod
     def from_env(cls, env_var: str, stream: Optional[TextIO] = sys.stderr) -> OpGate:
@@ -224,13 +227,38 @@ class OpGate:
     def from_file(
         cls, path: str | os.PathLike[str], stream: Optional[TextIO] = sys.stderr
     ) -> OpGate:
-        return cls(matcher=from_file(path), stream=stream, control_file=path)
+        gate = cls(stream=stream, control_file=path)
+        gate.reload()
+        return gate
+
+    @staticmethod
+    def _stat_sig(st: os.stat_result) -> tuple[int, int, int, int, int]:
+        return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+    def reload_if_changed(self, *, force: bool = False) -> bool:
+        """Read and identify the same control file opened at this boundary."""
+        if self.control_file is None:
+            return False
+        with self._lock:
+            fd = os.open(self.control_file, os.O_RDONLY)
+            with os.fdopen(fd, encoding="utf-8") as fh:
+                sig = self._stat_sig(os.fstat(fh.fileno()))
+                if not force and sig == self._file_sig:
+                    return False
+                pattern = fh.read().strip()
+                if sig != self._stat_sig(os.fstat(fh.fileno())):
+                    raise ValueError(f"bisect control file changed while reading: {self.control_file}")
+                if not pattern:
+                    raise ValueError(f"empty bisect control file: {self.control_file}")
+                self.matcher = Matcher(pattern)
+                self._file_sig = sig
+                return True
 
     def reload(self) -> Optional[Matcher]:
         """Reload pattern from control_file without restarting the process."""
-        if self.control_file is not None:
-            self.matcher = from_file(self.control_file)
-        return self.matcher
+        self.reload_if_changed(force=True)
+        with self._lock:
+            return self.matcher
 
     def allow(
         self,
@@ -240,11 +268,13 @@ class OpGate:
         *,
         stream: Optional[TextIO] = None,
     ) -> bool:
-        if self.matcher is None:
-            return True
-        out = self.stream if stream is None else stream
+        with self._lock:
+            matcher = self.matcher
+            out = self.stream if stream is None else stream
+        if matcher is None and self.control_file is not None:
+            raise RuntimeError(f"unloaded bisect control file: {self.control_file}")
         return gate(
-            self.matcher,
+            matcher,
             out,
             lambda: f"nn.layer layer={layer} op={op} variant={variant}",
             "nn.layer",
