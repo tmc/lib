@@ -29,6 +29,9 @@ func TestRetainTPGPUVis(t *testing.T) {
 	}{
 		{name: "retains PC", mode: "pc"},
 		{name: "retains counters", mode: "counters"},
+		{name: "forged limiter from authenticated endpoint", mode: "counters", alter: func(_ *retainTPGPUVisOptions, raw *[]byte) {
+			*raw = bytes.Replace(*raw, []byte(`"id":"fewer-instructions"`), []byte(`"id":"forged-action"`), 1)
+		}, want: "limiter verdict differs"},
 		{name: "foreign serving PID", mode: "counters", alter: func(o *retainTPGPUVisOptions, _ *[]byte) {
 			o.pid++
 		}, want: "pinned serving worker"},
@@ -74,7 +77,7 @@ func TestRetainTPGPUVis(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			opts.endpoint = server.URL
-			result, err := retainTPGPUVis(t.Context(), opts, token, pairTestCubinIdentity)
+			result, err := retainTPGPUVis(t.Context(), opts, token, pairTestCubinIdentity, pairTestCounterEvaluator)
 			if tt.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("retention error = %v, want %s", err, tt.want)
@@ -110,7 +113,7 @@ func TestRetainTPGPUVis(t *testing.T) {
 			if err != nil || !bytes.Equal(exact, raw) {
 				t.Fatalf("retained timeline lost exact bytes: %v", err)
 			}
-			if _, err := retainTPGPUVis(t.Context(), opts, token, pairTestCubinIdentity); err == nil || calls.Load() != 1 {
+			if _, err := retainTPGPUVis(t.Context(), opts, token, pairTestCubinIdentity, pairTestCounterEvaluator); err == nil || calls.Load() != 1 {
 				t.Fatalf("archive path reused: %v, requests %d", err, calls.Load())
 			}
 		})

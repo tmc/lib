@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,16 +43,16 @@ type pairedTPGPUVisReport struct {
 }
 
 func runPairTPGPUVis(args []string, out io.Writer) error {
-	return pairTPGPUVis(args, out, cuptix.IdentifyCubin)
+	return pairTPGPUVis(args, out, cuptix.IdentifyCubin, (&serveTPGPUVisSource{}).evaluateTPGPUVisCounterImage)
 }
 
-func pairTPGPUVis(args []string, out io.Writer, identify func([]byte, int) (cuptix.CubinIdentity, error)) error {
+func pairTPGPUVis(args []string, out io.Writer, identify func([]byte, int) (cuptix.CubinIdentity, error), evaluate tpGPUVisCounterEvaluator) error {
 	fs := flag.NewFlagSet("pair-tp-gpuvis", flag.ContinueOnError)
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Pair retained GPUVis runs; pin the exact original timeline bytes when saving each run.")
 		fmt.Fprintln(fs.Output(), "The report embeds JSON-equivalent timelines which may be compacted.")
 		fmt.Fprintln(fs.Output(), "Coverage reports calibrated TP steps and libNCCL host submissions separately for each capture.")
-		fmt.Fprintln(fs.Output(), "PC verification requires the collecting CUPTI version for the CUBIN CRC query.")
+		fmt.Fprintln(fs.Output(), "PC and limiter verification require the respective collecting CUPTI versions. Limiter verification requires a prepared collection plan.")
 		fs.PrintDefaults()
 	}
 	pcTimeline := fs.String("pc-timeline", "", "original rank-0 PC GPUVis timeline JSON")
@@ -73,11 +74,11 @@ func pairTPGPUVis(args []string, out io.Writer, identify func([]byte, int) (cupt
 	if !tpPublisherHex(*pcSHA, 32) || !tpPublisherHex(*counterSHA, 32) {
 		return errors.New("pair-tp-gpuvis requires independent SHA-256 pins for both retained timelines")
 	}
-	pc, err := readPairedTPGPUVisRun(*pcTimeline, *pcSHA, *pcJournal, "", identify)
+	pc, err := readPairedTPGPUVisRun(*pcTimeline, *pcSHA, *pcJournal, "", identify, nil)
 	if err != nil {
 		return fmt.Errorf("PC run: %w", err)
 	}
-	counter, err := readPairedTPGPUVisRun(*counterTimeline, *counterSHA, *counterJournal, *counterMetrics, identify)
+	counter, err := readPairedTPGPUVisRun(*counterTimeline, *counterSHA, *counterJournal, *counterMetrics, identify, evaluate)
 	if err != nil {
 		return fmt.Errorf("counter run: %w", err)
 	}
@@ -94,7 +95,7 @@ func pairTPGPUVis(args []string, out io.Writer, identify func([]byte, int) (cupt
 	})
 }
 
-func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify func([]byte, int) (cuptix.CubinIdentity, error)) (pairedTPGPUVisRun, error) {
+func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify func([]byte, int) (cuptix.CubinIdentity, error), evaluate tpGPUVisCounterEvaluator) (pairedTPGPUVisRun, error) {
 	raw, err := readTPProfileFile(timeline)
 	if err != nil {
 		return pairedTPGPUVisRun{}, err
@@ -103,7 +104,7 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 		return pairedTPGPUVisRun{}, errors.New("original GPUVis timeline differs from its SHA-256 pin")
 	}
 	var t pairedTPGPUVisTimeline
-	if err := json.Unmarshal(raw, &t); err != nil {
+	if err := jsonv2.Unmarshal(raw, &t); err != nil {
 		return pairedTPGPUVisRun{}, err
 	}
 	if t.Format != iket.GPUVisTimelineFormat {
@@ -114,7 +115,7 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 		Cubin    string                      `json:"cubin_sha256"`
 		Receipt  *serveTPGPUVisLaunchReceipt `json:"launch_evidence"`
 		StallMap *stallmap.Map               `json:"stallmap"`
-		Limiter  *limiter.Verdict            `json:"limiter"`
+		Limiter  json.RawMessage             `json:"limiter"`
 	}
 	found := false
 	for _, e := range t.TraceEvents {
@@ -124,9 +125,19 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 		if found {
 			return pairedTPGPUVisRun{}, errors.New("ambiguous GPUVis kernel profile")
 		}
-		if err := json.Unmarshal(e.Args, &event); err != nil {
+		if err := jsonv2.Unmarshal(e.Args, &event); err != nil {
 			return pairedTPGPUVisRun{}, err
 		}
+		var args map[string]json.RawMessage
+		if err := jsonv2.Unmarshal(e.Args, &args); err != nil {
+			return pairedTPGPUVisRun{}, err
+		}
+		for name := range args {
+			if name != "limiter" && strings.EqualFold(name, "limiter") {
+				return pairedTPGPUVisRun{}, errors.New("GPUVis limiter entry uses a noncanonical name")
+			}
+		}
+		event.Limiter = args["limiter"]
 		found = true
 	}
 	if !found || event.Receipt == nil || event.Receipt.Schema != tpGPUVisLaunchReceiptSchema {
@@ -158,7 +169,7 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 			(event.StallMap.Device != "" && event.StallMap.Device != id.Device) {
 			return pairedTPGPUVisRun{}, errors.New("GPUVis PC run lacks a verified stall map")
 		}
-	} else if r.CounterImage == nil || !tpPublisherHex(r.CounterImageSHA256, 32) || event.StallMap != nil || event.Limiter == nil || event.Limiter.Kernel != id.Entry {
+	} else if r.CounterImage == nil || !tpPublisherHex(r.CounterImageSHA256, 32) || event.StallMap != nil || event.Limiter == nil {
 		return pairedTPGPUVisRun{}, errors.New("GPUVis counter run lacks a single limiter measurement")
 	}
 	key := sha256.Sum256([]byte(rank.CaptureID))
@@ -197,7 +208,7 @@ func readPairedTPGPUVisRun(timeline, digest, dir, metricsDir string, identify fu
 		source.identify = identify
 		err = source.verifyPairedTPGPUVisPC(in, r, cubin, event.StallMap)
 	} else {
-		err = verifyPairedTPGPUVisCounter(metricsDir, r)
+		err = verifyPairedTPGPUVisCounter(metricsDir, r, event.Limiter, evaluate)
 	}
 	if err != nil {
 		return pairedTPGPUVisRun{}, err
@@ -238,7 +249,7 @@ func (s *serveTPGPUVisSource) verifyPairedTPGPUVisPC(key serveTPGPUVisAcquisitio
 	return nil
 }
 
-func verifyPairedTPGPUVisCounter(dir string, r serveTPGPUVisLaunchReceipt) error {
+func verifyPairedTPGPUVisCounter(dir string, r serveTPGPUVisLaunchReceipt, published json.RawMessage, evaluate tpGPUVisCounterEvaluator) error {
 	id := r.Launch
 	base := filepath.Join(dir, fmt.Sprintf("metrics-%d-%d", id.Process, id.ProcessGeneration))
 	data, err := readTPProfileFile(base + ".json")
@@ -252,8 +263,12 @@ func verifyPairedTPGPUVisCounter(dir string, r serveTPGPUVisLaunchReceipt) error
 	if err != nil {
 		return err
 	}
-	if _, err := verifyTPGPUVisRangePlan(dir, id.Session, r.RangePlanSHA256, report); err != nil {
+	plan, err := verifyTPGPUVisRangePlan(dir, id.Session, r.RangePlanSHA256, report)
+	if err != nil {
 		return err
+	}
+	if plan == nil {
+		return errors.New("GPUVis limiter verification requires the prepared counter plan")
 	}
 	if report.PID != id.Process || report.Generation != id.ProcessGeneration {
 		return errors.New("counter report is from another GPUVis generation")
@@ -269,12 +284,44 @@ func verifyPairedTPGPUVisCounter(dir string, r serveTPGPUVisLaunchReceipt) error
 		if fmt.Sprintf("%x", sha256.Sum256(raw)) != r.CounterImageSHA256 {
 			return errors.New("counter image bytes differ from the measured GPUVis receipt")
 		}
-		chip, version, _, err := cudaprof.ParseNativeCounterImage(raw)
+		chip, version, image, err := cudaprof.ParseNativeCounterImage(raw)
 		if err != nil {
 			return err
 		}
 		if chip != report.Chip || version != report.CUPTI {
 			return errors.New("counter image is from another native capture configuration")
+		}
+		if evaluate == nil {
+			return errors.New("GPUVis limiter verification requires a counter evaluator")
+		}
+		metrics, err := evaluate(dir, report, image, plan)
+		if err != nil {
+			return fmt.Errorf("re-evaluate retained counter image: %w", err)
+		}
+		verdict, err := limiter.Diagnose(limiter.Input{Kernel: id.Entry, Metrics: metrics})
+		if err != nil {
+			return err
+		}
+		expected, err := json.Marshal(verdict)
+		if err != nil {
+			return err
+		}
+		// Compare the JSON fields case-sensitively, as GPUVis consumers do.
+		// Decoding into Verdict would silently accept case-aliases and unknown
+		// fields even though the report carries the original event.
+		var got, want any
+		for _, input := range []struct {
+			raw json.RawMessage
+			dst *any
+		}{{published, &got}, {expected, &want}} {
+			dec := json.NewDecoder(bytes.NewReader(input.raw))
+			dec.UseNumber()
+			if err := dec.Decode(input.dst); err != nil {
+				return err
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			return errors.New("GPUVis limiter verdict differs from the retained counter image")
 		}
 		return nil
 	}

@@ -43,7 +43,7 @@ func runRetainTPGPUVis(ctx context.Context, args []string, out io.Writer) error 
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Retain one finalized rank-0 GPUVis acquisition after the serving request and CUPTI finalization.")
 		fmt.Fprintln(fs.Output(), "Supply LLAMA_GPUVIS_TOKEN in the environment. Use each receipt's exact timeline SHA-256 with pair-tp-gpuvis.")
-		fmt.Fprintln(fs.Output(), "An incomplete directory has no receipt. Preserve it for review and use a new destination for a retry.")
+		fmt.Fprintln(fs.Output(), "Counters require a prepared collection plan and the collecting CUPTI version. An incomplete directory has no receipt. Preserve it for review and use a new destination for a retry.")
 		fs.PrintDefaults()
 	}
 	var opts retainTPGPUVisOptions
@@ -67,14 +67,14 @@ func runRetainTPGPUVis(ctx context.Context, args []string, out io.Writer) error 
 	if fs.NArg() != 0 {
 		return errors.New("retain-tp-gpuvis accepts flags only")
 	}
-	receipt, err := retainTPGPUVis(ctx, opts, os.Getenv("LLAMA_GPUVIS_TOKEN"), cuptix.IdentifyCubin)
+	receipt, err := retainTPGPUVis(ctx, opts, os.Getenv("LLAMA_GPUVIS_TOKEN"), cuptix.IdentifyCubin, (&serveTPGPUVisSource{}).evaluateTPGPUVisCounterImage)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(receipt)
 }
 
-func retainTPGPUVis(ctx context.Context, opts retainTPGPUVisOptions, token string, identify func([]byte, int) (cuptix.CubinIdentity, error)) (retainedTPGPUVisReceipt, error) {
+func retainTPGPUVis(ctx context.Context, opts retainTPGPUVisOptions, token string, identify func([]byte, int) (cuptix.CubinIdentity, error), evaluate tpGPUVisCounterEvaluator) (retainedTPGPUVisReceipt, error) {
 	var receipt retainedTPGPUVisReceipt
 	if opts.producer == "" || opts.out == "" || opts.pid == 0 || opts.generation == 0 || opts.timeout <= 0 ||
 		!tpPublisherHex(opts.session, 16) || !strings.HasPrefix(opts.device, "cuda:") ||
@@ -117,7 +117,7 @@ func retainTPGPUVis(ctx context.Context, opts retainTPGPUVisOptions, token strin
 	}
 	receipt.TimelineSHA256 = receipt.Files[receipt.Timeline]
 	timelinePath := filepath.Join(opts.out, receipt.Timeline)
-	verified, err := readPairedTPGPUVisRun(timelinePath, receipt.TimelineSHA256, opts.producer, opts.metrics, identify)
+	verified, err := readPairedTPGPUVisRun(timelinePath, receipt.TimelineSHA256, opts.producer, opts.metrics, identify, evaluate)
 	if err != nil {
 		return receipt, fmt.Errorf("verify live rank-0 GPUVis: %w", err)
 	}
@@ -173,7 +173,7 @@ func retainTPGPUVis(ctx context.Context, opts retainTPGPUVisOptions, token strin
 			}
 		}
 	}
-	archived, err := readPairedTPGPUVisRun(timelinePath, receipt.TimelineSHA256, producer, metrics, identify)
+	archived, err := readPairedTPGPUVisRun(timelinePath, receipt.TimelineSHA256, producer, metrics, identify, evaluate)
 	if err != nil {
 		return receipt, fmt.Errorf("verify archived rank-0 GPUVis: %w", err)
 	}

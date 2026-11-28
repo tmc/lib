@@ -219,43 +219,51 @@ func (s *serveTPGPUVisSource) joinCounterReport(records []cudaprof.InjectRecord,
 	return
 }
 
-// evaluateTPGPUMetrics regenerates the injector's exact single-pass
-// configuration before loading its trusted native image into CUPTI.
-func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet, prepared *serveTPGPUVisRangePlan) (metrics map[string]float64, imageSHA string, err error) {
-	chip := report.Chip
-	if !tpGPUVisChipName(chip) {
-		return nil, "", errors.New("invalid counter chip name")
-	}
-	version, err := cupti.GetVersion()
-	if err != nil || version != report.CUPTI {
-		return nil, "", errors.Join(errors.New("counter evaluator requires the collecting CUPTI version"), err)
-	}
-	path := filepath.Join(dir, chip)
-	b, err := readTPProfileFile(filepath.Join(path, "names.txt"))
-	if err != nil {
-		return nil, "", err
-	}
-	if prepared != nil && fmt.Sprintf("%x", sha256.Sum256(b)) != prepared.Files[filepath.Join(chip, "names.txt")] {
-		return nil, "", errors.New("counter inventory differs from the startup plan")
-	}
-	names := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	if len(names) == 0 || len(names) > 128 {
-		return nil, "", errors.New("invalid counter metric inventory")
-	}
-	config, err := readTPProfileFile(filepath.Join(path, "config.bin"))
-	if err != nil {
-		return nil, "", err
-	}
-	if prepared != nil && fmt.Sprintf("%x", sha256.Sum256(config)) != prepared.Files[filepath.Join(chip, "config.bin")] {
-		return nil, "", errors.New("counter configuration differs from the startup plan")
-	}
+type tpGPUVisCounterEvaluator func(dir string, report cudaprof.NativeCounterReport, image []byte, prepared *serveTPGPUVisRangePlan) (map[string]float64, error)
+
+// evaluateTPGPUMetrics reopens the publisher's selected counter image.
+func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cudaprof.NativeCounterReport, set cudaprof.NativeCounterSet, prepared *serveTPGPUVisRangePlan) (map[string]float64, string, error) {
 	data, err := readTPProfileFile(fmt.Sprintf("%s-%d.cdi", base, set.Image))
 	if err != nil {
 		return nil, "", err
 	}
-	imageChip, imageVersion, image, err := cudaprof.ParseNativeCounterImage(data)
-	if err != nil || imageChip != chip || imageVersion != version {
+	chip, version, image, err := cudaprof.ParseNativeCounterImage(data)
+	if err != nil || chip != report.Chip || version != report.CUPTI {
 		return nil, "", errors.Join(errors.New("counter image does not match the native report"), err)
+	}
+	metrics, err := s.evaluateTPGPUVisCounterImage(dir, report, image, prepared)
+	return metrics, fmt.Sprintf("%x", sha256.Sum256(data)), err
+}
+
+// evaluateTPGPUVisCounterImage regenerates the collecting one-pass
+// configuration before evaluating the given payload with CUPTI.
+func (s *serveTPGPUVisSource) evaluateTPGPUVisCounterImage(dir string, report cudaprof.NativeCounterReport, image []byte, prepared *serveTPGPUVisRangePlan) (metrics map[string]float64, err error) {
+	chip := report.Chip
+	if !tpGPUVisChipName(chip) {
+		return nil, errors.New("invalid counter chip name")
+	}
+	version, err := cupti.GetVersion()
+	if err != nil || version != report.CUPTI {
+		return nil, errors.Join(errors.New("counter evaluator requires the collecting CUPTI version"), err)
+	}
+	path := filepath.Join(dir, chip)
+	b, err := readTPProfileFile(filepath.Join(path, "names.txt"))
+	if err != nil {
+		return nil, err
+	}
+	if prepared != nil && fmt.Sprintf("%x", sha256.Sum256(b)) != prepared.Files[filepath.Join(chip, "names.txt")] {
+		return nil, errors.New("counter inventory differs from the startup plan")
+	}
+	names := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(names) == 0 || len(names) > 128 {
+		return nil, errors.New("invalid counter metric inventory")
+	}
+	config, err := readTPProfileFile(filepath.Join(path, "config.bin"))
+	if err != nil {
+		return nil, err
+	}
+	if prepared != nil && fmt.Sprintf("%x", sha256.Sum256(config)) != prepared.Files[filepath.Join(chip, "config.bin")] {
+		return nil, errors.New("counter configuration differs from the startup plan")
 	}
 	plan, err := cuptix.NewPlan(chip, nil, names, 16<<20)
 	defer func() {
@@ -265,27 +273,27 @@ func (s *serveTPGPUVisSource) evaluateTPGPUMetrics(dir, base string, report cuda
 		}
 	}()
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	actual, passes := plan.Configuration()
 	if passes != 1 || !bytes.Equal(actual, config) {
-		return nil, "", errors.New("counter configuration does not match the collecting one-pass plan")
+		return nil, errors.New("counter configuration does not match the collecting one-pass plan")
 	}
 	values, err := plan.Evaluate(image, 0)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	metrics = make(map[string]float64, len(values))
 	for i, value := range values {
 		if value < 0 || names[i] == "" {
-			return nil, "", errors.New("counter values or names are invalid")
+			return nil, errors.New("counter values or names are invalid")
 		}
 		if _, duplicate := metrics[names[i]]; duplicate {
-			return nil, "", errors.New("duplicate counter name")
+			return nil, errors.New("duplicate counter name")
 		}
 		metrics[names[i]] = value
 	}
-	return metrics, fmt.Sprintf("%x", sha256.Sum256(data)), nil
+	return metrics, nil
 }
 
 // closeCounterPlan retries cleanup of host profiler state before server exit.

@@ -34,7 +34,7 @@ func TestPairTPGPUVis(t *testing.T) {
 			"-pc-timeline", pc.timeline, "-pc-timeline-sha256", pc.sha256, "-pc-journal-dir", pc.dir,
 			"-counter-timeline", counters.timeline, "-counter-timeline-sha256", counters.sha256,
 			"-counter-journal-dir", counters.dir, "-counter-metrics-dir", counters.dir,
-		}, &out, pairTestCubinIdentity)
+		}, &out, pairTestCubinIdentity, pairTestCounterEvaluator)
 		var report pairedTPGPUVisReport
 		if err == nil {
 			err = json.Unmarshal(out.Bytes(), &report)
@@ -115,14 +115,74 @@ func TestPairTPGPUVis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edited := bytes.Replace(saved, []byte(`"confidence":0`), []byte(`"confidence":0.9`), 1)
-	if bytes.Equal(saved, edited) {
-		t.Fatal("limiter edit did not affect the fixture")
+	for _, mutation := range []struct {
+		name, old, replacement, want string
+	}{
+		{"category", `"limiter":"issue"`, `"limiter":"l2"`, "limiter verdict differs"},
+		{"action", `"id":"fewer-instructions"`, `"id":"forged-action"`, "limiter verdict differs"},
+		{"case alias", `"limiter":"issue"`, `"limiter":"l2","Limiter":"issue"`, "limiter verdict differs"},
+		{"event case alias", `"limiter":{"kernel"`, `"limiter":{"kernel":"forged"},"Limiter":{"kernel"`, "uses a noncanonical name"},
+	} {
+		t.Run("rejects repinned limiter "+mutation.name, func(t *testing.T) {
+			edited := bytes.Replace(saved, []byte(mutation.old), []byte(mutation.replacement), 1)
+			if bytes.Equal(saved, edited) {
+				t.Fatal("limiter edit did not affect the fixture")
+			}
+			replacePairTPGPUVisFile(t, counters.timeline, edited)
+			if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "differs from its SHA-256 pin") {
+				t.Fatalf("edited limiter error = %v", err)
+			}
+			repinned := counters
+			repinned.sha256 = fmt.Sprintf("%x", sha256.Sum256(edited))
+			if _, err := run(pc, repinned); err == nil || !strings.Contains(err.Error(), mutation.want) {
+				t.Fatalf("repinned limiter error = %v", err)
+			}
+		})
 	}
-	replacePairTPGPUVisFile(t, counters.timeline, edited)
-	if _, err := run(pc, counters); err == nil || !strings.Contains(err.Error(), "differs from its SHA-256 pin") {
-		t.Fatalf("edited limiter error = %v", err)
+	replacePairTPGPUVisFile(t, counters.timeline, saved)
+	if _, err := readPairedTPGPUVisRun(counters.timeline, counters.sha256, counters.dir, counters.dir, pairTestCubinIdentity, nil); err == nil || !strings.Contains(err.Error(), "requires a counter evaluator") {
+		t.Fatalf("missing evaluator error = %v", err)
 	}
+	failedEvaluation := errors.New("fixture evaluator unavailable")
+	if _, err := readPairedTPGPUVisRun(counters.timeline, counters.sha256, counters.dir, counters.dir, pairTestCubinIdentity,
+		func(string, cudaprof.NativeCounterReport, []byte, *serveTPGPUVisRangePlan) (map[string]float64, error) {
+			return nil, failedEvaluation
+		}); !errors.Is(err, failedEvaluation) {
+		t.Fatalf("unavailable evaluator error = %v", err)
+	}
+	t.Run("rejects repinned shadow timeline", func(t *testing.T) {
+		var original struct {
+			TraceEvents json.RawMessage `json:"traceEvents"`
+		}
+		if err := json.Unmarshal(saved, &original); err != nil {
+			t.Fatal(err)
+		}
+		edited := bytes.Replace(saved, []byte(`"limiter":"issue"`), []byte(`"limiter":"l2"`), 1)
+		edited = append(bytes.TrimSuffix(bytes.TrimSpace(edited), []byte("}")), []byte(`,"TraceEvents":`)...)
+		edited = append(append(edited, original.TraceEvents...), '}')
+		replacePairTPGPUVisFile(t, counters.timeline, edited)
+		repinned := counters
+		repinned.sha256 = fmt.Sprintf("%x", sha256.Sum256(edited))
+		if _, err := run(pc, repinned); err == nil || !strings.Contains(err.Error(), "limiter verdict differs") {
+			t.Fatalf("shadow timeline error = %v", err)
+		}
+	})
+	t.Run("rejects unprepared counter archive", func(t *testing.T) {
+		legacy := writePairTPGPUVisFixture(t, true, "counter-no-plan", device, 5, cubin)
+		timeline, err := os.ReadFile(legacy.timeline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(legacy.dir, "plan.json")); err != nil {
+			t.Fatal(err)
+		}
+		timeline = bytes.Replace(timeline, []byte(`"range_plan_sha256":`), []byte(`"omitted_plan_sha256":`), 1)
+		replacePairTPGPUVisFile(t, legacy.timeline, timeline)
+		legacy.sha256 = fmt.Sprintf("%x", sha256.Sum256(timeline))
+		if _, err := run(pc, legacy); err == nil || !strings.Contains(err.Error(), "requires the prepared counter plan") {
+			t.Fatalf("unprepared archive error = %v", err)
+		}
+	})
 	missing := bytes.Replace(saved, []byte(`"launch_evidence":{`), []byte(`"stripped":{`), 1)
 	replacePairTPGPUVisFile(t, counters.timeline, missing)
 	stripped := counters
@@ -166,10 +226,10 @@ func TestPairTPGPUVis(t *testing.T) {
 		t.Fatal("PC edit did not affect the fixture")
 	}
 	replacePairTPGPUVisFile(t, pc.timeline, badPC)
-	if _, err := readPairedTPGPUVisRun(pc.timeline, pc.sha256, pc.dir, "", pairTestCubinIdentity); err == nil || !strings.Contains(err.Error(), "differs from its SHA-256 pin") {
+	if _, err := readPairedTPGPUVisRun(pc.timeline, pc.sha256, pc.dir, "", pairTestCubinIdentity, nil); err == nil || !strings.Contains(err.Error(), "differs from its SHA-256 pin") {
 		t.Fatalf("edited PC timeline error = %v", err)
 	}
-	if _, err := readPairedTPGPUVisRun(pc.timeline, fmt.Sprintf("%x", sha256.Sum256(badPC)), pc.dir, "", pairTestCubinIdentity); err == nil || !strings.Contains(err.Error(), "stall map differs") {
+	if _, err := readPairedTPGPUVisRun(pc.timeline, fmt.Sprintf("%x", sha256.Sum256(badPC)), pc.dir, "", pairTestCubinIdentity, nil); err == nil || !strings.Contains(err.Error(), "stall map differs") {
 		t.Fatalf("re-pinned edited PC weights error = %v", err)
 	}
 	replacePairTPGPUVisFile(t, pc.timeline, pcSaved)
@@ -178,9 +238,18 @@ func TestPairTPGPUVis(t *testing.T) {
 		id.CRC++
 		return id, err
 	}
-	if _, err := readPairedTPGPUVisRun(pc.timeline, pc.sha256, pc.dir, "", wrongCRC); err == nil || !strings.Contains(err.Error(), "PC row belongs to another launch or CUBIN") {
+	if _, err := readPairedTPGPUVisRun(pc.timeline, pc.sha256, pc.dir, "", wrongCRC, nil); err == nil || !strings.Contains(err.Error(), "PC row belongs to another launch or CUBIN") {
 		t.Fatalf("reopened CUDA ELF CRC mismatch error = %v", err)
 	}
+}
+
+func pairTestCounterEvaluator(_ string, report cudaprof.NativeCounterReport, image []byte, plan *serveTPGPUVisRangePlan) (map[string]float64, error) {
+	if report.Chip != "STUB" || !bytes.Equal(image, []byte{0}) || plan == nil || plan.Chip != report.Chip || plan.CUPTIVersion != report.CUPTI {
+		return nil, errors.New("unexpected replay counter evidence")
+	}
+	return map[string]float64{
+		"smsp__issue_active.avg.pct_of_peak_sustained_active": 92,
+	}, nil
 }
 
 type pairTPGPUVisFixture struct{ timeline, dir, sha256 string }
@@ -266,7 +335,15 @@ func writePairTPGPUVisFixture(t *testing.T, counters bool, capture, device strin
 		proof.CounterImage = &idx
 		proof.CounterImageSHA256 = fmt.Sprintf("%x", sha256.Sum256(image))
 		proof.ReceiptSHA256 = fmt.Sprintf("%x", sha256.Sum256(native))
-		args["limiter"] = &limiter.Verdict{Kernel: tpPublisherEntry}
+		metrics, err := pairTestCounterEvaluator(dir, cudaprof.NativeCounterReport{Chip: "STUB", CUPTI: version}, []byte{0}, &serveTPGPUVisRangePlan{Chip: "STUB", CUPTIVersion: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := limiter.Diagnose(limiter.Input{Kernel: tpPublisherEntry, Metrics: metrics})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args["limiter"] = verdict
 	} else {
 		_, fixture := serveTPGPUVisProfileFixture(t, rank)
 		in.SASS = bytes.ReplaceAll(fixture.Code.Files[fixture.Code.Modules[0].Code.SASS], []byte("fill"), []byte(tpPublisherEntry))
