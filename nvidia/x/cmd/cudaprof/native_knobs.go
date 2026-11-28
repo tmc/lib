@@ -223,8 +223,6 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_MODULES", Kind: "switch", Policy: "pin", Default: "0", Capability: "modules", Off: "off", on: onUnless("CUDAPROF_MODULES", "0", "off")},
 	{Name: "CUDAPROF_PCSAMPLING", Kind: "switch", Policy: "refuse", Default: "0", Capability: "pc_sampling", Off: "off", on: onUnless("CUDAPROF_PCSAMPLING", "", "0", "off")},
 	{Name: "CUDAPROF_PCSAMPLING_NO_FLUSH", Kind: "switch", Policy: "refuse", Default: "0"},
-	{Name: "CUDAPROF_PC_BURST_DISABLE", Kind: "switch", Policy: "refuse", Default: "0"},
-	{Name: "CUDAPROF_PM_BURST_DISABLE", Kind: "switch", Policy: "refuse", Default: "0"},
 	{Name: "CUDAPROF_PM_METRICS", Kind: "switch", Policy: "refuse", Default: "default"},
 	{Name: "CUDAPROF_PM_SAMPLING", Kind: "switch", Policy: "refuse", Default: "0", Capability: "pm_sampling", Off: "off", on: onUnless("CUDAPROF_PM_SAMPLING", "", "0", "off", "false")},
 	{Name: "CUDAPROF_SIGTERM_RECHAIN", Kind: "switch", Policy: "pin", Default: "0"},
@@ -371,7 +369,8 @@ func parseNativeBudget(flags map[string]string, flag, value string) error {
 //
 // A field the capability record lacks is not compared: an agent writes
 // arg_queue only when argument capture was asked for, and an older one
-// none of them.
+// none of them. Likewise, a budget absent from an older receipt is not
+// compared.
 func checkNativeKnobs(receipt map[string]nativeKnobValue, capability json.RawMessage) []string {
 	if len(receipt) == 0 || len(capability) == 0 {
 		return nil
@@ -393,12 +392,15 @@ func checkNativeKnobs(receipt map[string]nativeKnobValue, capability json.RawMes
 		if !ok {
 			continue
 		}
-		v := receipt[k.Name]
+		v, recorded := receipt[k.Name]
 		exported := "unset"
 		if v.Set {
 			exported = strconv.Quote(v.Value)
 		}
 		if k.Kind == "budget" {
+			if !recorded {
+				continue
+			}
 			var got uint64
 			if json.Unmarshal(raw, &got) != nil {
 				bad = append(bad, fmt.Sprintf("%s: capability %s is %s", k.Name, k.Capability, raw))

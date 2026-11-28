@@ -6650,29 +6650,6 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 static int pcsampling_requested;
 static int pcsampling_configured;
 static int pcsampling_running;
-static int pcsampling_burst_disable;
-static int pcsampling_paused;
-static int pcsampling_disabled_for_burst;
-static _Atomic int pcsampling_paused_flag;
-static _Atomic uint64_t pcsampling_start_calls;
-static _Atomic uint64_t pcsampling_stop_calls;
-static _Atomic uint64_t pcsampling_start_nanos;
-static _Atomic uint64_t pcsampling_stop_nanos;
-static _Atomic uint64_t pcsampling_enable_calls;
-static _Atomic uint64_t pcsampling_disable_calls;
-static _Atomic uint64_t pcsampling_enable_nanos;
-static _Atomic uint64_t pcsampling_disable_nanos;
-
-static void cupti_agent_ctx_sync(void) {
-	typedef int (*cu_ctx_sync_fn)(void);
-	static cu_ctx_sync_fn fn;
-	static int resolved;
-	if (!resolved) {
-		*(void **)(&fn) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
-		resolved = 1;
-	}
-	if (fn != NULL) (void)fn();
-}
 static uint32_t pcsampling_period = 14;
 static uint32_t pcsampling_sleep_ms = 5;
 static uint64_t pcsampling_scratch_bytes = 128ull << 20;
@@ -6960,14 +6937,9 @@ static void *pcsampling_worker_main(void *arg) {
 	while (!atomic_load(&pcsampling_stop)) {
 		struct timespec ts = {pcsampling_sleep_ms / 1000, (long)(pcsampling_sleep_ms % 1000) * 1000000L};
 		nanosleep(&ts, NULL);
-		if (atomic_load(&pcsampling_stop) || atomic_load(&pcsampling_paused_flag)) continue;
-		pthread_mutex_lock(&pcsampling_init_mu);
-		if (pcsampling_running && !pcsampling_paused && !pcsampling_disabled_for_burst) {
-			for (int i = 0; i < 256 && !atomic_load(&pcsampling_stop) && !atomic_load(&pcsampling_paused_flag); i++) {
-				if (!pcsampling_drain_once()) break;
-			}
+		for (int i = 0; i < 256 && !atomic_load(&pcsampling_stop); i++) {
+			if (!pcsampling_drain_once()) break;
 		}
-		pthread_mutex_unlock(&pcsampling_init_mu);
 	}
 	return NULL;
 }
@@ -7073,26 +7045,6 @@ static void stop_pcsampling_worker(void) {
 
 static int pcsampling_start_locked(void) {
 	if (!pcsampling_configured || pcsampling_running || pcsampling_context == NULL) return 0;
-	if (pcsampling_disabled_for_burst) {
-		cupti_agent_ctx_sync();
-		CUpti_PCSamplingEnableParams enable;
-		memset(&enable, 0, sizeof(enable));
-		enable.size = CUpti_PCSamplingEnableParamsSize;
-		enable.ctx = pcsampling_context;
-		uint64_t e0 = now_ns();
-		CUptiResult er = cuptiPCSamplingEnable(&enable);
-		if (er == CUPTI_SUCCESS) {
-			er = pcsampling_apply(pcsampling_context, pcsampling_hardware_used);
-		}
-		uint64_t e1 = now_ns();
-		atomic_fetch_add(&pcsampling_enable_calls, 1);
-		if (e1 > e0) atomic_fetch_add(&pcsampling_enable_nanos, e1 - e0);
-		if (er != CUPTI_SUCCESS) {
-			record_cupti_failure("cuptiPCSamplingEnable(burst-resume)", er);
-			return 1;
-		}
-		pcsampling_disabled_for_burst = 0;
-	}
 	CUpti_PCSamplingStartParams start;
 	memset(&start, 0, sizeof(start));
 	start.size = CUpti_PCSamplingStartParamsSize;
@@ -7107,8 +7059,6 @@ static int pcsampling_start_locked(void) {
 	}
 	atomic_fetch_add(&pcsampling_start_calls, 1);
 	pcsampling_running = 1;
-	pcsampling_paused = 0;
-	atomic_store(&pcsampling_paused_flag, 0);
 	atomic_store(&pcsampling_stop, 0);
 	if (!pcsampling_thread_started) {
 		if (pthread_create(&pcsampling_thread, NULL, pcsampling_worker_main, NULL) == 0) {
@@ -7120,8 +7070,6 @@ static int pcsampling_start_locked(void) {
 
 static int pcsampling_stop_locked(void) {
 	if (!pcsampling_running || pcsampling_context == NULL) return 0;
-	pcsampling_paused = 1;
-	atomic_store(&pcsampling_paused_flag, 1);
 	stop_pcsampling_worker();
 	if (pcsampling_output != NULL && (pcsampling_output->totalNumPcs > 0 || pcsampling_output->totalSamples > 0 || pcsampling_output->droppedSamples > 0 || pcsampling_output->hardwareBufferFull)) {
 		pcsampling_collect(pcsampling_output);
@@ -7146,26 +7094,6 @@ static int pcsampling_stop_locked(void) {
 	}
 	for (int i = 0; i < 4096; i++) {
 		if (!pcsampling_drain_once()) break;
-	}
-	if (pcsampling_burst_disable) {
-		CUpti_PCSamplingDisableParams disable;
-		memset(&disable, 0, sizeof(disable));
-		disable.size = CUpti_PCSamplingDisableParamsSize;
-		disable.ctx = pcsampling_context;
-		uint64_t d0 = now_ns();
-		r = cuptiPCSamplingDisable(&disable);
-		uint64_t d1 = now_ns();
-		atomic_fetch_add(&pcsampling_disable_calls, 1);
-		if (d1 > d0) atomic_fetch_add(&pcsampling_disable_nanos, d1 - d0);
-		if (r != CUPTI_SUCCESS) {
-			record_cupti_failure("cuptiPCSamplingDisable", r);
-			failed = 1;
-		} else {
-			pcsampling_disabled_for_burst = 1;
-		}
-		if (pcsampling_output != NULL && (pcsampling_output->totalNumPcs > 0 || pcsampling_output->totalSamples > 0 || pcsampling_output->droppedSamples > 0 || pcsampling_output->hardwareBufferFull)) {
-			pcsampling_collect(pcsampling_output);
-		}
 	}
 	pcsampling_running = 0;
 	return failed;
@@ -7228,16 +7156,11 @@ static void pcsampling_try_begin(CUcontext ctx, int defer_on_zero) {
 		return;
 	}
 	pcsampling_preload_nvperf();
-	cupti_agent_ctx_sync();
 	CUpti_PCSamplingEnableParams enable;
 	memset(&enable, 0, sizeof(enable));
 	enable.size = CUpti_PCSamplingEnableParamsSize;
 	enable.ctx = ctx;
-	uint64_t en0 = now_ns();
 	CUptiResult r = cuptiPCSamplingEnable(&enable);
-	uint64_t en1 = now_ns();
-	atomic_fetch_add(&pcsampling_enable_calls, 1);
-	if (en1 > en0) atomic_fetch_add(&pcsampling_enable_nanos, en1 - en0);
 	if (r != CUPTI_SUCCESS) {
 		if (defer_on_zero) {
 			pcsampling_pending_ctx = ctx;
@@ -7494,23 +7417,14 @@ static void flush_pcsampling(void) {
 	if (pcsampling_running) {
 		(void)pcsampling_stop_locked();
 	}
-	if (!pcsampling_disabled_for_burst) {
-		CUpti_PCSamplingDisableParams disable;
-		memset(&disable, 0, sizeof(disable));
-		disable.size = CUpti_PCSamplingDisableParamsSize;
-		disable.ctx = pcsampling_context;
-		uint64_t d0 = now_ns();
-		CUptiResult r = cuptiPCSamplingDisable(&disable);
-		uint64_t d1 = now_ns();
-		atomic_fetch_add(&pcsampling_disable_calls, 1);
-		if (d1 > d0) atomic_fetch_add(&pcsampling_disable_nanos, d1 - d0);
-		if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiPCSamplingDisable", r);
-	}
+	CUpti_PCSamplingDisableParams disable;
+	memset(&disable, 0, sizeof(disable));
+	disable.size = CUpti_PCSamplingDisableParamsSize;
+	disable.ctx = pcsampling_context;
+	CUptiResult r = cuptiPCSamplingDisable(&disable);
+	if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiPCSamplingDisable", r);
 	pcsampling_configured = 0;
 	pcsampling_running = 0;
-	pcsampling_paused = 0;
-	pcsampling_disabled_for_burst = 0;
-	atomic_store(&pcsampling_paused_flag, 0);
 	if (pcsampling_output != NULL && pcsampling_output->remainingNumPcs > 0) {
 		atomic_fetch_add(&pcsampling_overflows, 1);
 	}
@@ -7536,13 +7450,10 @@ static void flush_pcsampling(void) {
 	uint64_t dropped = total > folded ? total - folded : 0;
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload),
-		"{\"kind\":\"pcsampling\",\"pc_period\":%" PRIu32 ",\"pc_hardware_bytes\":%" PRIu64 ",\"pc_distinct\":%u,\"pc_written\":%u,\"pc_folded\":%" PRIu64 ",\"pc_total\":%" PRIu64 ",\"pc_non_user\":%" PRIu64 ",\"pc_dropped\":%" PRIu64 ",\"pc_hw_dropped\":%" PRIu64 ",\"pc_unkeyed\":%" PRIu64 ",\"pc_overflows\":%" PRIu64 ",\"pc_start_calls\":%" PRIu64 ",\"pc_stop_calls\":%" PRIu64 ",\"pc_start_nanos\":%" PRIu64 ",\"pc_stop_nanos\":%" PRIu64 ",\"pc_enable_calls\":%" PRIu64 ",\"pc_disable_calls\":%" PRIu64 ",\"pc_enable_nanos\":%" PRIu64 ",\"pc_disable_nanos\":%" PRIu64 ",\"pc_burst_disable\":%s}",
+		"{\"kind\":\"pcsampling\",\"pc_period\":%" PRIu32 ",\"pc_hardware_bytes\":%" PRIu64 ",\"pc_distinct\":%u,\"pc_written\":%u,\"pc_folded\":%" PRIu64 ",\"pc_total\":%" PRIu64 ",\"pc_non_user\":%" PRIu64 ",\"pc_dropped\":%" PRIu64 ",\"pc_hw_dropped\":%" PRIu64 ",\"pc_unkeyed\":%" PRIu64 ",\"pc_overflows\":%" PRIu64 ",\"pc_start_calls\":%" PRIu64 ",\"pc_stop_calls\":%" PRIu64 ",\"pc_start_nanos\":%" PRIu64 ",\"pc_stop_nanos\":%" PRIu64 "}",
 		pcsampling_period, pcsampling_hardware_used, emitted, written,
 		folded, total, non_user, dropped, hw_dropped, unkeyed, overflows,
-		start_calls, stop_calls, start_nanos, stop_nanos,
-		atomic_load(&pcsampling_enable_calls), atomic_load(&pcsampling_disable_calls),
-		atomic_load(&pcsampling_enable_nanos), atomic_load(&pcsampling_disable_nanos),
-		pcsampling_burst_disable ? "true" : "false");
+		start_calls, stop_calls, start_nanos, stop_nanos);
 	if (n > 0 && (size_t)n < sizeof(payload)) (void)queue_pending(KIND_PCSAMPLE, now_ns(), payload, (size_t)n);
 }
 
@@ -7817,19 +7728,10 @@ static _Atomic uint64_t pmsampling_overflows;
 static _Atomic uint64_t pmsampling_decode_errors;
 static _Atomic uint64_t pmsampling_decode_calls;
 static _Atomic uint64_t pmsampling_decode_nanos;
-static int pmsampling_burst_disable;
-static int pmsampling_paused;
-static int pmsampling_disabled_for_burst;
-static _Atomic int pmsampling_paused_flag;
-static size_t pmsampling_hw_buf_bytes;
 static _Atomic uint64_t pmsampling_start_calls;
 static _Atomic uint64_t pmsampling_stop_calls;
 static _Atomic uint64_t pmsampling_start_nanos;
 static _Atomic uint64_t pmsampling_stop_nanos;
-static _Atomic uint64_t pmsampling_enable_calls;
-static _Atomic uint64_t pmsampling_disable_calls;
-static _Atomic uint64_t pmsampling_enable_nanos;
-static _Atomic uint64_t pmsampling_disable_nanos;
 
 static void pmsampling_set_error(const char *op, CUptiResult r) {
 	if (pmsampling_error[0] != '\0') return;
@@ -8094,11 +7996,8 @@ static void *pmsampling_worker_main(void *arg) {
 		struct timespec ts = {0, sleep_ns};
 		nanosleep(&ts, NULL);
 		if (atomic_load(&pmsampling_stop) || atomic_load(&shutdown_started)) break;
-		if (atomic_load(&pmsampling_paused_flag)) continue;
 		pthread_mutex_lock(&pmsampling_mu);
-		if (pmsampling_running && !pmsampling_paused && pmsampling_obj != NULL) {
-			pmsampling_drain_locked(1);
-		}
+		pmsampling_drain_locked(1);
 		pthread_mutex_unlock(&pmsampling_mu);
 	}
 	return NULL;
@@ -8167,61 +8066,7 @@ static void pmsampling_fail_or_defer_locked(const char *op, CUptiResult r, int d
 }
 
 static int pmsampling_start_locked(int defer_on_error) {
-	if (!pmsampling_configured || pmsampling_running || (pmsampling_obj == NULL && !pmsampling_disabled_for_burst) || pm_api.start == NULL) return 0;
-	if (pmsampling_disabled_for_burst) {
-		cupti_agent_ctx_sync();
-		uint64_t en0 = now_ns();
-		pm_enable_params en;
-		memset(&en, 0, sizeof(en));
-		en.structSize = offsetof(pm_enable_params, pPmSamplingObject) + sizeof(en.pPmSamplingObject);
-		en.deviceIndex = pmsampling_device_index;
-		CUptiResult er = pm_api.enable(&en);
-		if (er != CUPTI_SUCCESS || en.pPmSamplingObject == NULL) {
-			uint64_t en1 = now_ns();
-			atomic_fetch_add(&pmsampling_enable_calls, 1);
-			if (en1 > en0) atomic_fetch_add(&pmsampling_enable_nanos, en1 - en0);
-			pmsampling_set_error("cuptiPmSamplingEnable(burst-resume)", er);
-			return 1;
-		}
-		pmsampling_obj = en.pPmSamplingObject;
-		pm_set_config_params cfg;
-		memset(&cfg, 0, sizeof(cfg));
-		cfg.structSize = offsetof(pm_set_config_params, hwBufferAppendMode) + sizeof(cfg.hwBufferAppendMode);
-		cfg.pPmSamplingObject = pmsampling_obj;
-		cfg.configSize = pmsampling_config_size;
-		cfg.pConfig = pmsampling_config_img;
-		cfg.hardwareBufferSize = pmsampling_hw_buf_bytes;
-		cfg.samplingInterval = pmsampling_interval_us * 1000ull;
-		cfg.triggerMode = 1;
-		cfg.hwBufferAppendMode = 0;
-		er = pm_api.set_config(&cfg);
-		if (er == CUPTI_SUCCESS && pmsampling_counter_data != NULL && pmsampling_counter_data_size > 0) {
-			pm_counter_data_init_params cdinit;
-			memset(&cdinit, 0, sizeof(cdinit));
-			cdinit.structSize = offsetof(pm_counter_data_init_params, pCounterData) + sizeof(cdinit.pCounterData);
-			cdinit.pPmSamplingObject = pmsampling_obj;
-			cdinit.counterDataSize = pmsampling_counter_data_size;
-			cdinit.pCounterData = pmsampling_counter_data;
-			er = pm_api.counter_data_init(&cdinit);
-		}
-		uint64_t en1 = now_ns();
-		atomic_fetch_add(&pmsampling_enable_calls, 1);
-		if (en1 > en0) atomic_fetch_add(&pmsampling_enable_nanos, en1 - en0);
-		if (er != CUPTI_SUCCESS) {
-			pmsampling_set_error("cuptiPmSamplingSetConfig(burst-resume)", er);
-			if (pm_api.disable != NULL && pmsampling_obj != NULL) {
-				pm_disable_params dis;
-				memset(&dis, 0, sizeof(dis));
-				dis.structSize = offsetof(pm_disable_params, pPmSamplingObject) + sizeof(dis.pPmSamplingObject);
-				dis.pPmSamplingObject = pmsampling_obj;
-				(void)pm_api.disable(&dis);
-				pmsampling_obj = NULL;
-			}
-			return 1;
-		}
-		pmsampling_disabled_for_burst = 0;
-	}
-	if (pmsampling_obj == NULL) return 0;
+	if (!pmsampling_configured || pmsampling_running || pmsampling_obj == NULL || pm_api.start == NULL) return 0;
 	pm_start_params st;
 	memset(&st, 0, sizeof(st));
 	st.structSize = offsetof(pm_start_params, pPmSamplingObject) + sizeof(st.pPmSamplingObject);
@@ -8242,8 +8087,6 @@ static int pmsampling_start_locked(int defer_on_error) {
 	atomic_fetch_add(&pmsampling_start_calls, 1);
 	pmsampling_start_ns = now_ns();
 	pmsampling_running = 1;
-	pmsampling_paused = 0;
-	atomic_store(&pmsampling_paused_flag, 0);
 	pmsampling_was_active = 1;
 	atomic_store(&pmsampling_stop, 0);
 	if (!atomic_load(&pmsampling_thread_started)) {
@@ -8526,16 +8369,12 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 		}
 	}
 
-	uint64_t en0 = now_ns();
 	pm_enable_params en;
 	memset(&en, 0, sizeof(en));
 	en.structSize = offsetof(pm_enable_params, pPmSamplingObject) + sizeof(en.pPmSamplingObject);
 	en.deviceIndex = pmsampling_device_index;
 	r = pm_api.enable(&en);
 	if (r != CUPTI_SUCCESS || en.pPmSamplingObject == NULL) {
-		uint64_t en1 = now_ns();
-		atomic_fetch_add(&pmsampling_enable_calls, 1);
-		if (en1 > en0) atomic_fetch_add(&pmsampling_enable_nanos, en1 - en0);
 		pmsampling_fail_or_defer_locked("cuptiPmSamplingEnable", r, defer_on_error);
 		pthread_mutex_unlock(&pmsampling_mu);
 		return;
@@ -8547,7 +8386,6 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	if (hw_buf_bytes > pm_buf_cap) {
 		hw_buf_bytes = pm_buf_cap;
 	}
-	pmsampling_hw_buf_bytes = hw_buf_bytes;
 	pm_set_config_params cfg;
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.structSize = offsetof(pm_set_config_params, hwBufferAppendMode) + sizeof(cfg.hwBufferAppendMode);
@@ -8559,9 +8397,6 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	cfg.triggerMode = 1; /* CUPTI_PM_SAMPLING_TRIGGER_MODE_GPU_TIME_INTERVAL */
 	cfg.hwBufferAppendMode = 0; /* CUPTI_PM_SAMPLING_HARDWARE_BUFFER_APPEND_MODE_KEEP_OLDEST */
 	r = pm_api.set_config(&cfg);
-	uint64_t en1 = now_ns();
-	atomic_fetch_add(&pmsampling_enable_calls, 1);
-	if (en1 > en0) atomic_fetch_add(&pmsampling_enable_nanos, en1 - en0);
 	if (r != CUPTI_SUCCESS) {
 		pmsampling_fail_or_defer_locked("cuptiPmSamplingSetConfig", r, defer_on_error);
 		pthread_mutex_unlock(&pmsampling_mu);
@@ -8647,9 +8482,6 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	}
 
 	pmsampling_configured = 1;
-	pmsampling_paused = 0;
-	pmsampling_disabled_for_burst = 0;
-	atomic_store(&pmsampling_paused_flag, 0);
 	/* Register an atexit handler AFTER libnvperf_host.so, libnvperf_target.so,
 	   libcupti.so, and libcudart.so have all been initialized. Because atexit
 	   is LIFO, pmsampling_atexit runs BEFORE those libraries' static
@@ -8773,26 +8605,6 @@ static int pmsampling_set_range(int on) {
 			if (end_ns > pmsampling_start_ns) pmsampling_collection_nanos += end_ns - pmsampling_start_ns;
 			pmsampling_drain_locked(1);
 			pmsampling_running = 0;
-			pmsampling_paused = 1;
-			atomic_store(&pmsampling_paused_flag, 1);
-			if (pmsampling_burst_disable && pm_api.disable != NULL) {
-				pm_disable_params dis;
-				memset(&dis, 0, sizeof(dis));
-				dis.structSize = offsetof(pm_disable_params, pPmSamplingObject) + sizeof(dis.pPmSamplingObject);
-				dis.pPmSamplingObject = pmsampling_obj;
-				uint64_t d0 = now_ns();
-				CUptiResult dr = pm_api.disable(&dis);
-				uint64_t d1 = now_ns();
-				atomic_fetch_add(&pmsampling_disable_calls, 1);
-				if (d1 > d0) atomic_fetch_add(&pmsampling_disable_nanos, d1 - d0);
-				if (dr != CUPTI_SUCCESS) {
-					pmsampling_set_error("cuptiPmSamplingDisable(burst-pause)", dr);
-					failed = 1;
-				} else {
-					pmsampling_obj = NULL;
-					pmsampling_disabled_for_burst = 1;
-				}
-			}
 		}
 		pthread_mutex_unlock(&pmsampling_mu);
 		return failed;
@@ -8833,21 +8645,6 @@ static void pmsampling_stop_and_drain_once(void) {
 		pmsampling_drain_locked(0);
 		pmsampling_running = 0;
 	}
-	pmsampling_paused = 0;
-	pmsampling_disabled_for_burst = 0;
-	atomic_store(&pmsampling_paused_flag, 0);
-	if (pmsampling_obj != NULL && pm_api.disable != NULL) {
-		uint64_t d0 = now_ns();
-		pm_disable_params dis;
-		memset(&dis, 0, sizeof(dis));
-		dis.structSize = offsetof(pm_disable_params, pPmSamplingObject) + sizeof(dis.pPmSamplingObject);
-		dis.pPmSamplingObject = pmsampling_obj;
-		(void)pm_api.disable(&dis);
-		uint64_t d1 = now_ns();
-		atomic_fetch_add(&pmsampling_disable_calls, 1);
-		if (d1 > d0) atomic_fetch_add(&pmsampling_disable_nanos, d1 - d0);
-		pmsampling_obj = NULL;
-	}
 	if (pmsampling_configured || pmsampling_obj != NULL || pmsampling_host_obj != NULL ||
 	    pmsampling_avail_img != NULL || pmsampling_counter_data != NULL || pmsampling_config_img != NULL) {
 		pmsampling_cleanup_locked();
@@ -8884,7 +8681,7 @@ static void flush_pmsampling(void) {
 	}
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload),
-		"{\"kind\":\"pmsampling\",\"requested\":true,\"active\":%s,\"device\":%u,\"interval_us\":%" PRIu64 ",\"samples\":%" PRIu64 ",\"written\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"overflows\":%" PRIu64 ",\"decode_errors\":%" PRIu64 ",\"decode_calls\":%" PRIu64 ",\"decode_nanos\":%" PRIu64 ",\"collection_nanos\":%" PRIu64 ",\"start_calls\":%" PRIu64 ",\"stop_calls\":%" PRIu64 ",\"start_nanos\":%" PRIu64 ",\"stop_nanos\":%" PRIu64 ",\"enable_calls\":%" PRIu64 ",\"disable_calls\":%" PRIu64 ",\"enable_nanos\":%" PRIu64 ",\"disable_nanos\":%" PRIu64 ",\"burst_disable\":%s,\"metrics\":%s,\"error\":\"%s\"}",
+		"{\"kind\":\"pmsampling\",\"requested\":true,\"active\":%s,\"device\":%u,\"interval_us\":%" PRIu64 ",\"samples\":%" PRIu64 ",\"written\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"overflows\":%" PRIu64 ",\"decode_errors\":%" PRIu64 ",\"decode_calls\":%" PRIu64 ",\"decode_nanos\":%" PRIu64 ",\"collection_nanos\":%" PRIu64 ",\"start_calls\":%" PRIu64 ",\"stop_calls\":%" PRIu64 ",\"start_nanos\":%" PRIu64 ",\"stop_nanos\":%" PRIu64 ",\"metrics\":%s,\"error\":\"%s\"}",
 		was_active ? "true" : "false",
 		pmsampling_device_index,
 		pmsampling_interval_us,
@@ -8900,11 +8697,6 @@ static void flush_pmsampling(void) {
 		atomic_load(&pmsampling_stop_calls),
 		atomic_load(&pmsampling_start_nanos),
 		atomic_load(&pmsampling_stop_nanos),
-		atomic_load(&pmsampling_enable_calls),
-		atomic_load(&pmsampling_disable_calls),
-		atomic_load(&pmsampling_enable_nanos),
-		atomic_load(&pmsampling_disable_nanos),
-		pmsampling_burst_disable ? "true" : "false",
 		metrics_json,
 		pmsampling_error);
 	pthread_mutex_unlock(&pmsampling_mu);
@@ -9856,9 +9648,7 @@ static int poll_global_range_control(void) {
 				}
 			}
 			int failures = set_activity_collection(open_state);
-			if (open_state) {
-				atomic_store(&range_kinds_enabled, 1);
-			}
+			if (open_state) atomic_store(&range_kinds_enabled, 1);
 			if (!open_state) {
 				uint64_t t0 = now_ns();
 				(void)flush_all(0);
@@ -10144,9 +9934,7 @@ static void range_callback_impl(void *userdata, CUpti_CallbackDomain domain, CUp
 				}
 			}
 			int failures = set_activity_collection(start);
-			if (start) {
-				atomic_store(&range_kinds_enabled, 1);
-			}
+			if (start) atomic_store(&range_kinds_enabled, 1);
 			if (!start) {
 				uint64_t t0 = now_ns();
 				(void)flush_all(0);
@@ -10803,12 +10591,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	if (table_slots >= 1 && table_slots <= PCSAMPLE_SLOTS) pc_table_limit = (unsigned)table_slots;
 	const char *no_flush_env = getenv("CUDAPROF_PCSAMPLING_NO_FLUSH");
 	pcsampling_no_flush = no_flush_env != NULL && strcmp(no_flush_env, "1") == 0;
-	const char *pc_burst_disable_env = getenv("CUDAPROF_PC_BURST_DISABLE");
-	pcsampling_burst_disable = pc_burst_disable_env != NULL && *pc_burst_disable_env != '\0' && strcmp(pc_burst_disable_env, "0") != 0 && strcmp(pc_burst_disable_env, "off") != 0 && strcmp(pc_burst_disable_env, "false") != 0;
 	const char *pmsampling_env = getenv("CUDAPROF_PM_SAMPLING");
 	pmsampling_requested = pmsampling_env != NULL && *pmsampling_env != '\0' && strcmp(pmsampling_env, "0") != 0 && strcmp(pmsampling_env, "off") != 0 && strcmp(pmsampling_env, "false") != 0;
-	const char *pm_burst_disable_env = getenv("CUDAPROF_PM_BURST_DISABLE");
-	pmsampling_burst_disable = pm_burst_disable_env != NULL && *pm_burst_disable_env != '\0' && strcmp(pm_burst_disable_env, "0") != 0 && strcmp(pm_burst_disable_env, "off") != 0 && strcmp(pm_burst_disable_env, "false") != 0;
 	int pmsampling_requested_at_start = pmsampling_requested;
 	pmsampling_cupti_version = runtime_version;
 	uint64_t pm_interval = env_bytes("CUDAPROF_PM_SAMPLING_INTERVAL_US", PMSAMPLE_DEFAULT_INTERVAL_US);
