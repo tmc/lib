@@ -44,6 +44,19 @@ func (l lane) launch(name string, grid, block uint32, args ...unsafe.Pointer) er
 	return f.LaunchKernel(driver.Dim3{X: grid, Y: 1, Z: 1}, driver.Dim3{X: block, Y: 1, Z: 1}, 0, l.stream, args)
 }
 
+func readDomainCount(dev devicetable.AttributeReader) (count int, reported bool, err error) {
+	n, err := dev.Attribute(driver.DevAttrLocalityDomainCount)
+	switch {
+	case errors.Is(err, driver.ErrInvalidValue), errors.Is(err, driver.ErrNotSupported):
+		return 0, false, nil
+	case err != nil:
+		return 0, false, fmt.Errorf("read CUDA locality domain count: %w", err)
+	case n < 0 || n > 2:
+		return 0, false, fmt.Errorf("unsupported CUDA locality domain count %d", n)
+	}
+	return int(n), true, nil
+}
+
 func (l lane) topology(allowed int, shared uint32) ([]map[uint32]bool, error) {
 	found := make([]map[uint32]bool, allowed)
 	for d := range found {
@@ -145,20 +158,14 @@ func runNative(commit string, process int) (_ receipt, err error) {
 	if err != nil {
 		return receipt{}, err
 	}
-	domains, err := devicetable.ReadLocalityDomains(dev.Raw())
+	domainCount, reported, err := readDomainCount(dev.Raw())
 	if err != nil {
 		return receipt{}, err
 	}
-	if !domains.Reported {
-		return receipt{}, fmt.Errorf("CUDA locality domain count unreported")
-	}
-	if domains.Count > 2 {
-		return receipt{}, fmt.Errorf("unsupported %d-domain device", domains.Count)
-	}
-	count = max(domains.Count, 1)
+	count = max(domainCount, 1)
 	arch := fmt.Sprintf("sm_%d%d", major, minor)
 	r := receipt{Version: 1, DeviceUUID: fmt.Sprintf("%x", uuid.Bytes), Device: devicetable.Identity{Name: name, Architecture: arch, ComputeCapability: fmt.Sprintf("%d.%d", major, minor)},
-		Conditions: devicetable.Conditions{Date: time.Now().UTC(), Commit: commit, Tool: "dieprobe", CUDADriver: version, Compiler: fmt.Sprintf("NVRTC %d.%d", a, b), Platform: runtime.GOOS + "/" + runtime.GOARCH}, DomainCount: count}
+		Conditions: devicetable.Conditions{Date: time.Now().UTC(), Commit: commit, Tool: "dieprobe", CUDADriver: version, Compiler: fmt.Sprintf("NVRTC %d.%d", a, b), Platform: runtime.GOOS + "/" + runtime.GOARCH}, DomainCount: domainCount, DomainCountReported: reported}
 	src := kernels
 	opt := compile.WithPhysicalArch(major, minor)
 	if count == 2 {
@@ -199,8 +206,8 @@ func runNative(commit string, process int) (_ receipt, err error) {
 	}
 	r.SMs = sortedIDs(full)
 	if count == 1 {
-		r.FabricStatus = "unavailable: single locality domain"
-		return r, nil
+		r.FabricStatus = fabricStatus(r)
+		return smokeReceipt(r)
 	}
 	specs := []graph.DomainSpec{{Domain: 0, Supplemental: true}, {Domain: 1, Supplemental: true}}
 	part, err := graph.OpenDomains(dev.Raw(), specs)

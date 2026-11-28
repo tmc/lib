@@ -1,7 +1,7 @@
 # Die locality probe
 
 Use one GPU selected by UUID and a clean checkout. The run needs the repository
-Go workspace, CUDA locality-domain support, and NVRTC 13.5 or later for the
+Go workspace. CUDA locality-domain support and NVRTC 13.5 or later are required for the
 two-domain path. Run from the worktree root with the assigned
 `CUDA_VISIBLE_DEVICES` already set.
 
@@ -25,5 +25,7 @@ are required to qualify the physical traffic and the cache-hit interpretation.
 The timing and instrumented launches run separately within each process. The
 JSON retains each process’s raw matched and mismatched fabric sectors, or an
 unavailable reason. Use the raw latency sweep to locate a capacity crossover
-before populating a locality profile. A driver
-reporting a single domain returns the observed SM map without two-domain rows.
+before populating a locality profile. A driver reporting a single domain or no
+domain count runs only the topology smoke. Its JSON contains the observed SM
+count, with `domain_count_reported: false` when the driver did not provide a
+count. The smoke JSON omits SM-to-domain mappings, timings, and fabric counters.

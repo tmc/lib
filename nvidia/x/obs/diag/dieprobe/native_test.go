@@ -72,9 +72,11 @@ func TestNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.DomainCount < 2 {
-		t.Logf("%s: single-domain verification observed %d SMs; no per-domain record", r.Device.Name, len(r.SMs[0]))
-		r.SMs = nil
+	if !r.DomainCountReported || r.DomainCount < 2 {
+		if r.SmokeSMCount <= 0 || len(r.SMs) != 0 || len(r.GreenSMs) != 0 || len(r.Measurements) != 0 || len(r.Fabric) != 0 {
+			t.Fatal("invalid topology smoke receipt")
+		}
+		t.Logf("%s: topology smoke observed %d SMs (domain count reported: %t)", r.Device.Name, r.SmokeSMCount, r.DomainCountReported)
 	} else if err := nullDrift(r, 0.05); err != nil {
 		if writeErr := os.WriteFile(out+".md", []byte(markdown(r)+"\nRecord withheld: "+err.Error()+".\n"), 0o600); writeErr != nil {
 			t.Fatal(writeErr)
@@ -87,7 +89,9 @@ func TestNative(t *testing.T) {
 	if err := os.WriteFile(out+".md", []byte(markdown(r)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%s, %d domains, SMs %v, %d timed rows", r.Device.Name, r.DomainCount, r.SMs, len(r.Measurements))
+	if r.SmokeSMCount == 0 {
+		t.Logf("%s, %d domains, SMs %v, %d timed rows", r.Device.Name, r.DomainCount, r.SMs, len(r.Measurements))
+	}
 }
 
 func writeJSON(file string, r receipt) error {
@@ -100,8 +104,16 @@ func writeJSON(file string, r receipt) error {
 
 func markdown(r receipt) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Die locality measurements\n\n%s (%s), %d domains, CUDA driver %d, %s.\n\nSource revision `%s`.\n\n",
-		r.Device.Name, r.Device.Architecture, r.DomainCount, r.Conditions.CUDADriver, r.Conditions.Compiler, r.Conditions.Commit)
+	fmt.Fprintf(&b, "# Die locality measurements\n\n%s (%s), CUDA driver %d, %s.\n\nSource revision `%s`.\n\n",
+		r.Device.Name, r.Device.Architecture, r.Conditions.CUDADriver, r.Conditions.Compiler, r.Conditions.Commit)
+	if r.DomainCountReported {
+		fmt.Fprintf(&b, "Reported locality domain count: %d.\n\n", r.DomainCount)
+	} else {
+		b.WriteString("CUDA locality domain count unreported.\n\n")
+	}
+	if r.SmokeSMCount > 0 {
+		fmt.Fprintf(&b, "Topology smoke observed %d SMs.\n\n", r.SmokeSMCount)
+	}
 	for d, ids := range r.SMs {
 		fmt.Fprintf(&b, "- Domain %d, %d SMs: %v\n", d, len(ids), ids)
 	}
