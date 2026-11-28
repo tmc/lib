@@ -236,6 +236,21 @@ struct eg_emu_warp {
     dim3 lane_tidx[32];
     dim3 lane_bidx[32];
 
+    // The warp's tcgen05.ld and tcgen05.st in issue order, which
+    // eg_emu_tcgen05_check_taddr compares lane by lane: tc_seq[l] counts
+    // those lane l has issued, and tc_ops[k - tc_base] is the k-th, as the
+    // first lane to reach it issued it.
+    struct tc_op {
+        const char* op;
+        uint32_t taddr;
+        int lane;
+        uint32_t seen;  // lanes that have issued it
+    };
+    std::mutex tc_mu;
+    uint32_t tc_seq[32] = {};
+    uint32_t tc_base = 0;
+    std::vector<tc_op> tc_ops;
+
     explicit eg_emu_warp(int n)
         : active_mask(n >= 32 ? 0xffffffffu : ((1u << n) - 1u)),
           runnable_mask(active_mask) {}
@@ -1411,6 +1426,41 @@ template <typename T> T eg_emu_exchange(unsigned mask, T v, int src) {
     std::memcpy(&r, &got, sizeof(T));
     return r;
 }
+// eg_emu_tcgen05_check_taddr records a warp-collective tcgen05.ld or
+// tcgen05.st (op, such as "tcgen05.ld.32x32b") of tensor memory address
+// taddr by the calling lane. PTX requires every thread of the warp to
+// execute the same instruction with the same taddr, the base address of
+// the collective operation; the lane each thread accesses is implied by its
+// lane id. The k-th such operation of every active lane must therefore
+// match the k-th of the first lane to issue it, and a mismatch prints both
+// and exits with status 3. The check only records, so it does not change
+// how the lanes are scheduled.
+inline void eg_emu_tcgen05_check_taddr(const char* op, uint32_t taddr) {
+    eg_emu_warp* w = eg_emu_cur_warp;
+    if (!w) return;
+    const int lane = eg_emu_lane;
+    std::lock_guard<std::mutex> lock(w->tc_mu);
+    const uint32_t k = w->tc_seq[lane]++;
+    if (k - w->tc_base == w->tc_ops.size()) {
+        w->tc_ops.push_back({op, taddr, lane, 0});
+    }
+    eg_emu_warp::tc_op& o = w->tc_ops[k - w->tc_base];
+    if (std::strcmp(o.op, op) != 0 || o.taddr != taddr) {
+        std::fprintf(stderr,
+                     "cudahostemu: %s by lane %d of warp %u has taddr 0x%08x, but lane %d issued %s with taddr 0x%08x "
+                     "(operation %u of the warp): all lanes must issue the same instruction with the same taddr\n",
+                     op, lane, (unsigned)((threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z)) / 32),
+                     (unsigned)taddr, o.lane, o.op, (unsigned)o.taddr, (unsigned)k);
+        std::fflush(stderr);
+        std::_Exit(3);
+    }
+    o.seen |= 1u << lane;
+    while (!w->tc_ops.empty() && (w->tc_ops.front().seen & w->active_mask) == w->active_mask) {
+        w->tc_ops.erase(w->tc_ops.begin());
+        w->tc_base++;
+    }
+}
+
 // eg_emu_warp_butterfly reduces v by op over a full warp as a butterfly of
 // __shfl_xor_sync with masks 16, 8, 4, 2 and 1 does, and returns the result
 // in every lane. Under fibers it does so in one warp exchange, not five.

@@ -640,6 +640,26 @@ inline void eg_emu_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, i
     }
 }
 
+// eg_emu_tcgen05_ld_32x32b is tcgen05.ld.sync.aligned.32x32b.xN for the
+// calling thread: it loads count float32 columns from TMEM address taddr of
+// lane (taddr >> 16) + the thread's lane id, as eg_emu_tcgen05_ld_f32 does.
+// taddr is the warp's collective base address: every lane of the warp must
+// pass the same one (eg_emu_tcgen05_check_taddr), and its lane field must
+// be the first lane of the warp's 32-lane quadrant, 32 * (warp % 4).
+inline void eg_emu_tcgen05_ld_32x32b(float* reg_out, uint32_t taddr, int count) {
+    const char* op = "tcgen05.ld.32x32b";
+    eg_emu_tcgen05_check_taddr(op, taddr);
+    const uint32_t lane0 = taddr >> 16;
+    const uint32_t warp = (threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z)) / 32;
+    if (lane0 != 32 * (warp % 4)) {
+        std::ostringstream oss;
+        oss << op << ": warp " << warp << " addresses lanes from " << lane0 << ", not its quadrant ["
+            << 32 * (warp % 4) << ", " << 32 * (warp % 4) + 32 << ")";
+        eg_emu_tmem_record_error(oss.str());
+    }
+    eg_emu_tcgen05_ld_f32(reg_out, taddr & 0xffffu, static_cast<int>(lane0) + eg_emu_lane, 0, count);
+}
+
 // eg_emu_tcgen05_wait_ld is tcgen05.wait::ld: the calling thread's loads in
 // flight read TMEM and land in their registers.
 inline void eg_emu_tcgen05_wait_ld() {

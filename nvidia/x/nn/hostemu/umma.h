@@ -20,7 +20,8 @@
 //     MMA has arrived on an mbarrier and a thread's wait has observed that
 //     phase complete.
 //   - tcgen05.ld from a warp outside the 32-lane quadrant it addresses is an
-//     error (warp w may access lanes [32*(w%4), 32*(w%4)+32)).
+//     error (warp w may access lanes [32*(w%4), 32*(w%4)+32)), and so is a
+//     tcgen05.ld whose taddr differs between the lanes of the warp.
 //   - Descriptor fields the emulation does not model (MN-major A, MN-major B
 //     for block-scaled kinds, swizzles other than none and 128B, M other than
 //     128 (or 64 for kind::f16), sparse or sub-byte scale ids) are errors, not
@@ -489,9 +490,11 @@ inline void eg_emu_umma_commit(uint64_t* bar) {
 }
 
 // eg_emu_umma_ld is tcgen05.ld.sync.aligned.32x32b.xN for the calling
-// thread: n consecutive 32-bit columns of lane (taddr>>16) + lane.
+// thread: n consecutive 32-bit columns of lane (taddr>>16) + lane. Every
+// lane of the warp must pass the same taddr (eg_emu_tcgen05_check_taddr).
 inline void eg_emu_umma_ld(uint32_t* r, uint32_t taddr, int n) {
     const char* op = "tcgen05.ld.32x32b";
+    eg_emu_tcgen05_check_taddr(op, taddr);
     const uint32_t lane0 = taddr >> 16, col = taddr & 0xffffu;
     const uint32_t warp = (threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z)) / 32;
     if (lane0 != 32 * (warp % 4)) {
