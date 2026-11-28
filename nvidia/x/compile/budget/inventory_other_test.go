@@ -1021,6 +1021,7 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/internal/emuconf/family3_kernels.go":             {n: 16, skip: "test-only: Family 3 whole-kernel emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
 
 	"nvidia/x/cmd/cudabin/internal/devicetablecmd/cluster_launch.go": {n: 1, units: []string{"cudadevicetable/clusterlaunch"}},
+	"nvidia/x/isa/devicetable/instrument/peaks.go":                   {n: 2, skip: "test-only: unexported peakFMA and peakMMA kernels compiled only by peaks_native_test.go"},
 
 	"nvidia/x/cuda/cudatest/litmus.cu":           {n: 2, units: []string{"cudalitmus/litmus"}},
 	"nvidia/x/obs/cuptix/dutycycle/dutycycle.go": {n: 1, units: []string{"dutycycle/duty_mma"}},
