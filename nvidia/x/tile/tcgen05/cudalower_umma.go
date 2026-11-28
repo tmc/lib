@@ -301,14 +301,20 @@ static inline cudaError_t eg_umma_tmap_2d(eg_tmap* map, const void* base, int el
 
 // CUDA returns the kernel source without [Prelude].
 func (g CUDALowerUMMAGEMMOpts) CUDA() (string, error) {
-	return g.cuda(false)
+	return g.cuda(false, false)
 }
 
-func (g CUDALowerUMMAGEMMOpts) cuda(ue8m0 bool) (string, error) {
+func (g CUDALowerUMMAGEMMOpts) cuda(ue8m0, multimem bool) (string, error) {
+	if multimem && g.Out != clF32 {
+		return "", fmt.Errorf("umma gemm %q: multimem reduction requires FP32 output", g.Name)
+	}
 	fp4 := g.Weight == clWeightNVFP4
 	nq := g.nq()
 	var b strings.Builder
 	b.WriteString(ummaHelpers)
+	if multimem {
+		b.WriteString(multimemRedHelper)
+	}
 	form := "prefill"
 	if g.MaxM > 0 {
 		form = "decode"
@@ -472,6 +478,8 @@ func (g CUDALowerUMMAGEMMOpts) cuda(ue8m0 bool) (string, error) {
 	}
 	if g.Out == clBF16 {
 		fmt.Fprintf(&b, "            out[(size_t)m * N + n] = eg_f32_to_bf16(%s);\n", expr)
+	} else if multimem {
+		fmt.Fprintf(&b, "            eg_multimem_red_add_f32(&out[(size_t)m * N + n], %s);\n", expr)
 	} else {
 		fmt.Fprintf(&b, "            out[(size_t)m * N + n] = %s;\n", expr)
 	}

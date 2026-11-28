@@ -9,6 +9,12 @@ import "fmt"
 type BlockFP8GEMM struct {
 	Name string
 	N, K int
+
+	// Multimem reduces each partial output element atomically into a
+	// multicast address with multimem.red.relaxed.sys.global.add.f32
+	// instead of writing a unicast store. Under host emulation it
+	// accumulates into out for multi-rank TP/EP equivalence checks.
+	Multimem bool
 }
 
 // SharedBytes returns the dynamic shared memory required by CUDA.
@@ -21,8 +27,29 @@ func (g BlockFP8GEMM) CUDA() (string, error) {
 	if !cIdent(g.Name) || g.N <= 0 || g.N%64 != 0 || g.K <= 0 || g.K%128 != 0 {
 		return "", fmt.Errorf("block FP8 gemm: invalid kernel name %q or shape N=%d K=%d", g.Name, g.N, g.K)
 	}
-	return ummaHelpers + blockFP8MMA + fmt.Sprintf(blockFP8Kernel, g.Name, g.N, g.K), nil
+	helpers := ""
+	store := "out[(size_t)row * N + col + c] = sum[c];"
+	if g.Multimem {
+		helpers = multimemRedHelper
+		store = "eg_multimem_red_add_f32(&out[(size_t)row * N + col + c], sum[c]);"
+	}
+	return ummaHelpers + helpers + blockFP8MMA + fmt.Sprintf(blockFP8Kernel, g.Name, g.N, g.K, store), nil
 }
+
+const multimemRedHelper = `#ifndef EG_MULTIMEM_HELPERS
+#define EG_MULTIMEM_HELPERS
+// eg_multimem_red_add_f32 atomically adds v into the NVSwitch multicast address
+// mc_addr across participating ranks. Under EG_HOST_EMU it accumulates into the
+// shared host buffer representing the multicast reduction target.
+EG_DEV void eg_multimem_red_add_f32(float* mc_addr, float v) {
+#if defined(EG_HOST_EMU)
+    *mc_addr += v;
+#else
+    asm volatile("multimem.red.relaxed.sys.global.add.f32 [%0], %1;" :: "l"(mc_addr), "f"(v) : "memory");
+#endif
+}
+#endif
+`
 
 const blockFP8MMA = `
 EG_DEV void eg_block_fp8_mma(uint32_t d, uint64_t a, uint64_t b, uint32_t accumulate, uint32_t sfa, uint32_t sfb) {
@@ -96,7 +123,7 @@ extern "C" __global__ void __launch_bounds__(128) %s(
         __syncthreads();
     }
     if (row < m) {
-        for (int c = 0; c < 64; ++c) out[(size_t)row * N + col + c] = sum[c];
+        for (int c = 0; c < 64; ++c) %s
     }
     if (warp == 0) {
         eg_umma_fence_after();

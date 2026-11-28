@@ -7101,6 +7101,15 @@
 		"declared_shared_mem": 26624
 	},
 	{
+		"unit": "tcgen05/umma-block-fp8-multimem",
+		"entry": "w22_block_fp8_multimem",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/tile/tcgen05/tp_ep_multimem_test.go TestBlockFP8MultimemMultiRankLagLane",
+		"block": 128,
+		"shared_mem": 26624,
+		"declared_shared_mem": 26624
+	},
+	{
 		"unit": "tcgen05/umma-block-nvfp4",
 		"entry": "_Z24umma_nvfp4_exact_prefilli14CUtensorMap_stS_S_S_PKfPf",
 		"arch": "sm_100a",
@@ -7110,10 +7119,28 @@
 		"declared_shared_mem": 83968
 	},
 	{
+		"unit": "tcgen05/umma-block-nvfp4-multimem",
+		"entry": "_Z24w22_nvfp4_ue4m3_multimemi14CUtensorMap_stS_S_S_PKfPf",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/tile/tcgen05/tp_ep_multimem_test.go TestBlockNVFP4MultimemMultiRankLagLane",
+		"block": 128,
+		"shared_mem": 83968,
+		"declared_shared_mem": 83968
+	},
+	{
 		"unit": "tcgen05/umma-block-nvfp4-ue8m0",
 		"entry": "_Z23umma_nvfp4_e8m0_prefilli14CUtensorMap_stS_S_S_PKfPf",
 		"arch": "sm_100a",
 		"launcher": "nvidia/x/tile/tcgen05/umma_nvfp4_test.go TestUMMANVFP4LagLane",
+		"block": 128,
+		"shared_mem": 83968,
+		"declared_shared_mem": 83968
+	},
+	{
+		"unit": "tcgen05/umma-block-nvfp4-ue8m0-multimem",
+		"entry": "_Z24w22_nvfp4_ue8m0_multimemi14CUtensorMap_stS_S_S_PKfPf",
+		"arch": "sm_100a",
+		"launcher": "nvidia/x/tile/tcgen05/tp_ep_multimem_test.go TestBlockNVFP4MultimemMultiRankLagLane",
 		"block": 128,
 		"shared_mem": 83968,
 		"declared_shared_mem": 83968

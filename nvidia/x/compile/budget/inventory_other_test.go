@@ -36,8 +36,11 @@ var otherSites = func() map[string]site {
 
 func blockScaledUMMAUnits() []unit {
 	f8 := tile_tcgen05.BlockFP8GEMM{Name: "w20_block_fp8", N: 192, K: 384}
+	f8mm := tile_tcgen05.BlockFP8GEMM{Name: "w22_block_fp8_multimem", N: 192, K: 384, Multimem: true}
 	f4 := tile_tcgen05.BlockNVFP4GEMM{Name: "umma_nvfp4_exact_prefill", N: 128, K: 768}
+	f4mm := tile_tcgen05.BlockNVFP4GEMM{Name: "w22_nvfp4_ue4m3_multimem", N: 128, K: 768, Multimem: true}
 	f4e8 := tile_tcgen05.BlockNVFP4GEMM{Name: "umma_nvfp4_e8m0_prefill", N: 128, K: 768, UE8M0: true}
+	f4e8mm := tile_tcgen05.BlockNVFP4GEMM{Name: "w22_nvfp4_ue8m0_multimem", N: 128, K: 768, UE8M0: true, Multimem: true}
 	source := func(cuda func() (string, error)) func() (string, error) {
 		return func() (string, error) {
 			s, err := cuda()
@@ -55,16 +58,34 @@ func blockScaledUMMAUnits() []unit {
 				launcher: "nvidia/x/tile/tcgen05/blockfp8_test.go TestBlockFP8LagLane"}},
 		},
 		{
+			name: "tcgen05/umma-block-fp8-multimem", archs: []string{sm100a}, flags: tcgen05Flags,
+			source: source(f8mm.CUDA),
+			kernels: []kernel{{entry: f8mm.Name, block: 128, smem: f8mm.SharedBytes(), declared: f8mm.SharedBytes(),
+				launcher: "nvidia/x/tile/tcgen05/tp_ep_multimem_test.go TestBlockFP8MultimemMultiRankLagLane"}},
+		},
+		{
 			name: "tcgen05/umma-block-nvfp4", archs: []string{sm100a}, flags: tcgen05Flags,
 			source: source(f4.CUDA),
 			kernels: []kernel{{entry: "_Z24umma_nvfp4_exact_prefilli14CUtensorMap_stS_S_S_PKfPf", block: 128, smem: f4.SharedBytes(), declared: f4.SharedBytes(),
 				launcher: "nvidia/x/tile/tcgen05/umma_nvfp4_test.go TestUMMANVFP4LagLane"}},
 		},
 		{
+			name: "tcgen05/umma-block-nvfp4-multimem", archs: []string{sm100a}, flags: tcgen05Flags,
+			source: source(f4mm.CUDA),
+			kernels: []kernel{{entry: "_Z24w22_nvfp4_ue4m3_multimemi14CUtensorMap_stS_S_S_PKfPf", block: 128, smem: f4mm.SharedBytes(), declared: f4mm.SharedBytes(),
+				launcher: "nvidia/x/tile/tcgen05/tp_ep_multimem_test.go TestBlockNVFP4MultimemMultiRankLagLane"}},
+		},
+		{
 			name: "tcgen05/umma-block-nvfp4-ue8m0", archs: []string{sm100a}, flags: tcgen05Flags,
 			source: source(f4e8.CUDA),
 			kernels: []kernel{{entry: "_Z23umma_nvfp4_e8m0_prefilli14CUtensorMap_stS_S_S_PKfPf", block: 128, smem: f4e8.SharedBytes(), declared: f4e8.SharedBytes(),
 				launcher: "nvidia/x/tile/tcgen05/umma_nvfp4_test.go TestUMMANVFP4LagLane"}},
+		},
+		{
+			name: "tcgen05/umma-block-nvfp4-ue8m0-multimem", archs: []string{sm100a}, flags: tcgen05Flags,
+			source: source(f4e8mm.CUDA),
+			kernels: []kernel{{entry: "_Z24w22_nvfp4_ue8m0_multimemi14CUtensorMap_stS_S_S_PKfPf", block: 128, smem: f4e8mm.SharedBytes(), declared: f4e8mm.SharedBytes(),
+				launcher: "nvidia/x/tile/tcgen05/tp_ep_multimem_test.go TestBlockNVFP4MultimemMultiRankLagLane"}},
 		},
 	}
 }
@@ -424,7 +445,7 @@ func tcgen05Units() []unit {
 }
 
 var tcgen05Sites = map[string]site{
-	"nvidia/x/tile/tcgen05/blockfp8.go":          {n: 1, units: []string{"tcgen05/umma-block-fp8"}},
+	"nvidia/x/tile/tcgen05/blockfp8.go":          {n: 1, units: []string{"tcgen05/umma-block-fp8", "tcgen05/umma-block-fp8-multimem"}},
 	"nvidia/x/tile/tcgen05/attention.go":         {n: 2, units: []string{"tcgen05/paged_attention_sm100", "tcgen05/paged_attention_sm103", "tcgen05/mla_paged_attention_sm100", "tcgen05/mla_paged_attention_sm103"}},
 	"nvidia/x/tile/tcgen05/clc.go":               {n: 1, units: []string{"tcgen05/clc_tile_gemm"}},
 	"nvidia/x/tile/tcgen05/dynsparse.go":         {n: 1, units: []string{"tcgen05/dynsparse_swiglu"}},

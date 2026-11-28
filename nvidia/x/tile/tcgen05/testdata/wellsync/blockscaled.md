@@ -24,3 +24,10 @@ CheckSync checks mbarrier phase assignment and synchronization within
 a CTA. The assumptions-free result applies to these compiled launch
 fixtures. The host emulator checks execution and lagged wait behavior
 on those inputs. Neither is a device execution measurement.
+
+The `*_multimem.ptx` fixtures (`blockfp8_multimem.ptx`, `nvfp4_multimem.ptx`,
+`nvfp4e8_multimem.ptx`) add the `Multimem: true` epilogue
+(`multimem.red.relaxed.sys.global.add.f32`) for multi-GPU TP/EP reduction on
+SM100a NVSwitch fabrics. Regenerate their CUDA sources with
+`go test -run '^TestBlockScaledMultimemCheckSync$' -args -emit-multimem-umma DIR`
+and compile with the same CUDA 13.5.37 `nvcc`/`ptxas -v -arch=sm_100a` commands.

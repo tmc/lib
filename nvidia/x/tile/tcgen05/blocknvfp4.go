@@ -11,6 +11,12 @@ type BlockNVFP4GEMM struct {
 
 	// UE8M0 selects unsigned exponent-only scales. The default is UE4M3.
 	UE8M0 bool
+
+	// Multimem reduces each partial output element atomically into a
+	// multicast address with multimem.red.relaxed.sys.global.add.f32
+	// instead of writing a unicast store. Under host emulation it
+	// accumulates into out for multi-rank TP/EP equivalence checks.
+	Multimem bool
 }
 
 func (g BlockNVFP4GEMM) opts() CUDALowerUMMAGEMMOpts {
@@ -38,5 +44,5 @@ func (g BlockNVFP4GEMM) CUDA() (string, error) {
 	if !cIdent(g.Name) || g.N <= 0 || g.N%128 != 0 || g.K <= 0 || g.K%256 != 0 {
 		return "", fmt.Errorf("block NVFP4 gemm: invalid kernel name %q or shape N=%d K=%d", g.Name, g.N, g.K)
 	}
-	return g.opts().cuda(g.UE8M0)
+	return g.opts().cuda(g.UE8M0, g.Multimem)
 }

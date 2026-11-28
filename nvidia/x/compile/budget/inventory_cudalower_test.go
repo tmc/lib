@@ -816,7 +816,7 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/tile/tcgen05/cudalower_sm120.go":             {n: 3, units: []string{"cudalower/llama1b-sdpa-gb10"}},
 	"nvidia/x/tile/tcgen05/cudalower_tile.go":              {n: 2, units: []string{"cudalower/llama1b-prefill-post", "cudalower/qwen3moe-layer-h200-m8"}},
 	"nvidia/x/nn/moe/cudalower_topk.go":                    {n: 2, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
-	"nvidia/x/tile/tcgen05/cudalower_umma.go":              {n: 2, units: []string{"cudalower/llama1b-post-m1-sm100a", "tcgen05/umma-block-nvfp4", "tcgen05/umma-block-nvfp4-ue8m0"}},
+	"nvidia/x/tile/tcgen05/cudalower_umma.go":              {n: 2, units: []string{"cudalower/llama1b-post-m1-sm100a", "tcgen05/umma-block-nvfp4", "tcgen05/umma-block-nvfp4-multimem", "tcgen05/umma-block-nvfp4-ue8m0", "tcgen05/umma-block-nvfp4-ue8m0-multimem"}},
 	"nvidia/x/tile/tcgen05/cudalower_warpspec.go":          {n: 1, units: []string{"cudalower/llama8b-layer-h200-m128"}},
 	"nvidia/x/tile/tcgen05/cudalower_wgmma.go":             {n: 1, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
 
