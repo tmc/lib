@@ -83,8 +83,8 @@ type ScorerConfig struct {
 	// across the evaluated shapes. Zero defaults to 4.
 	MinValidBlocks int `json:"min_valid_blocks,omitempty"`
 
-	// NoiseFloorPct is the minimum absolute mean speedup percentage required
-	// to declare a win or regression. Zero defaults to 1.0 (1%).
+	// NoiseFloorPct is the minimum absolute mean and median speedup percentage
+	// required to declare a win or regression. Zero defaults to 1.0 (1%).
 	NoiseFloorPct float64 `json:"noise_floor_pct,omitempty"`
 
 	// MinZScore is the two-sided significance threshold on the paired t/z
@@ -289,11 +289,11 @@ func ScoreABBA(cfg ScorerConfig, req ScoreRequest) ScoreResult {
 	// was scored, and held-out timing did not regress past the noise floor.
 	res.HeldOutPassed = meanFloat64(heldOutSpeedups) >= -noiseFloor
 
-	if math.Abs(res.MeanSpeedupPct) < noiseFloor || math.Abs(res.TStat) < minZ {
+	if math.Abs(res.MeanSpeedupPct) < noiseFloor || math.Abs(res.MedianSpeedupPct) < noiseFloor || math.Abs(res.TStat) < minZ {
 		res.Verdict = VerdictWithinNoise
 		res.Outcome = OutcomeNoEffect
-		res.Reason = fmt.Sprintf("mean speedup %.2f%% (t=%.2f) within noise floor %.2f%% / z=%.2f",
-			res.MeanSpeedupPct, res.TStat, noiseFloor, minZ)
+		res.Reason = fmt.Sprintf("speedup mean=%.2f%% median=%.2f%% (t=%.2f) within noise floor %.2f%% / z=%.2f",
+			res.MeanSpeedupPct, res.MedianSpeedupPct, res.TStat, noiseFloor, minZ)
 		return res
 	}
 
