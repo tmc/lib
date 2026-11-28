@@ -75,7 +75,7 @@ func newSymFlow(g *CFG) (*symFlow, error) {
 		}
 		for _, p := range preds[b] {
 			if done[p] {
-				from = append(from, outs[p])
+				from = append(from, refine(g, outs[p], p, b))
 			}
 		}
 		if sticky[b].regs == nil {

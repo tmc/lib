@@ -160,7 +160,10 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 //
 // An access is in bounds if every thread's address, over every
 // threadIdx.x below blockDim.x, stays in [0, lim.Bytes). Threads that
-// definitely exit at a dominating EXIT are excluded. It is out of
+// definitely exit at a dominating EXIT are excluded, and so are threads
+// that a comparison of threadIdx.x with a constant keeps off every path
+// to the access, such as a branch around it taken when threadIdx.x > 31,
+// or that fail its guard. It is out of
 // bounds only if a thread that exists in every launch the limit allows
 // runs it and touches a byte at or past the maximum window size: its block is on every
 // path from the entry to an exit, nothing earlier in the block can leave,
@@ -265,7 +268,15 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 				l, h, _, ok := span(addr, t, t)
 				return l, h, ok
 			}
-			lo, hi, why, ok := span(addr, 0, maxX-1)
+			// run is the range of threadIdx.x that can reach the access
+			// and pass its guard, from the comparisons of tid on the paths
+			// to it.
+			run := c.st.guardTid(inst.Predicate).meet(tidRange{0, maxX - 1})
+			if run.empty() {
+				a.Verdict = SharedInBounds
+				return
+			}
+			lo, hi, why, ok := span(addr, run.lo, run.hi)
 			if !ok {
 				if hi, bounded := f.countedSharedUpper(b, i, tok); bounded &&
 					hi+int64(w) <= lim.Bytes && hi+int64(w) <= top {
@@ -281,7 +292,7 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 				cond, known := c.guardCond(inst.Predicate)
 				lo, hi = 1<<62, -1<<62
 			threads:
-				for t := range maxX {
+				for t := run.lo; t <= run.hi; t++ {
 					for _, exit := range precedingExits {
 						if taken, ok := exit.eval(t); ok && taken {
 							continue threads
@@ -318,7 +329,7 @@ func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
 				a.Reason += ", but its guard is not known"
 				return
 			}
-			for t := exist; t >= 0; t-- {
+			for t := min(exist, run.hi); t >= run.lo; t-- {
 				l, h, ok := bounds(t)
 				if !ok || l+int64(w) <= maxBytes || h >= top {
 					continue

@@ -176,6 +176,83 @@ func TestCheckSharedBounds(t *testing.T) {
 			want: []sass.SharedVerdict{sass.SharedOutOfBounds, sass.SharedUnknown},
 		},
 		{
+			// Only threads 0-31 reach the store; their 16-byte rows fit the 512 bytes.
+			name: "branch around for threadIdx.x > 31",
+			body: `
+        /*0000*/                   S2R R17, SR_TID.X ;
+        /*0010*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR4, 0x400 ;
+        /*0030*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0040*/                   ISETP.GT.U32.AND P0, PT, R17, 0x1f, PT ;
+        /*0050*/                   IMAD.SHL.U32 R0, R17, 0x10, RZ ;
+        /*0060*/                   IADD R11, R0, UR4 ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_1) ;
+        /*0080*/                   STS.128 [R11], R4 ;
+.L_x_1:
+        /*0090*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: 0x400 + 0x200, BlockX: 128},
+			want: []sass.SharedVerdict{sass.SharedInBounds},
+		},
+		{
+			// Thread 32 also reaches the store and writes past the 512 bytes; the store
+			// is not on every path, so it is not shown out of bounds.
+			name: "branch around for threadIdx.x > 32",
+			body: `
+        /*0000*/                   S2R R17, SR_TID.X ;
+        /*0010*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR4, 0x400 ;
+        /*0030*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0040*/                   ISETP.GT.U32.AND P0, PT, R17, 0x20, PT ;
+        /*0050*/                   IMAD.SHL.U32 R0, R17, 0x10, RZ ;
+        /*0060*/                   IADD R11, R0, UR4 ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_1) ;
+        /*0080*/                   STS.128 [R11], R4 ;
+.L_x_1:
+        /*0090*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: 0x400 + 0x200, BlockX: 128},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
+			// P0 also holds where P1 does, which is unknown; threads above 31 still skip.
+			name: "branch around for threadIdx.x > 31 or a loaded predicate",
+			body: `
+        /*0000*/                   S2R R17, SR_TID.X ;
+        /*0010*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR4, 0x400 ;
+        /*0030*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0040*/                   ISETP.GT.U32.OR P0, PT, R17, 0x1f, P1 ;
+        /*0050*/                   IMAD.SHL.U32 R0, R17, 0x10, RZ ;
+        /*0060*/                   IADD R11, R0, UR4 ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_1) ;
+        /*0080*/                   STS.128 [R11], R4 ;
+.L_x_1:
+        /*0090*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: 0x400 + 0x200, BlockX: 128},
+			want: []sass.SharedVerdict{sass.SharedInBounds},
+		},
+		{
+			// P0 holds above 31 only where P1 does: a thread above 31 may reach the store.
+			name: "branch around for threadIdx.x > 31 and a loaded predicate",
+			body: `
+        /*0000*/                   S2R R17, SR_TID.X ;
+        /*0010*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR4, 0x400 ;
+        /*0030*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0040*/                   ISETP.GT.U32.AND P0, PT, R17, 0x1f, P1 ;
+        /*0050*/                   IMAD.SHL.U32 R0, R17, 0x10, RZ ;
+        /*0060*/                   IADD R11, R0, UR4 ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_1) ;
+        /*0080*/                   STS.128 [R11], R4 ;
+.L_x_1:
+        /*0090*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: 0x400 + 0x200, BlockX: 128},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
 			// The guard comes from a loaded value: no thread is known to run it.
 			name: "guard of a loaded value",
 			body: `
@@ -205,6 +282,7 @@ func TestCheckSharedBounds(t *testing.T) {
 			want: []sass.SharedVerdict{sass.SharedUnknown},
 		},
 		{
+			// Threads 1000 and up branch around the store.
 			name: "branch around",
 			body: `
         /*0000*/                   S2R R0, SR_TID.X ;
@@ -216,7 +294,7 @@ func TestCheckSharedBounds(t *testing.T) {
         /*0050*/                   EXIT ;
 `,
 			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
-			want: []sass.SharedVerdict{sass.SharedUnknown},
+			want: []sass.SharedVerdict{sass.SharedInBounds},
 		},
 		{
 			name: "early exit",
