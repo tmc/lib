@@ -55,7 +55,7 @@ func L2FabricRatio(names []string, values []float64) (float64, bool) {
 	return (read + write) / total, true
 }
 
-// minFabricShare is the screening threshold for a placement experiment.
+// minFabricShare is an uncalibrated initial screening threshold pending GB300 dieprobe calibration.
 const minFabricShare = 0.20
 
 func auditFabric(status []byte, report *Report) {

@@ -14,6 +14,8 @@ func TestAuditFabric(t *testing.T) {
 	}{
 		{"unavailable", []string{L2FabricRead, L2TotalSectors}, []float64{60, 100}, false},
 		{"same-die", []string{L2FabricRead, L2FabricWrite, L2TotalSectors}, []float64{0, 0, 100}, false},
+		{"below threshold", []string{L2FabricRead, L2FabricWrite, L2TotalSectors}, []float64{1000, 999, 10000}, false},
+		{"above threshold", []string{L2FabricRead, L2FabricWrite, L2TotalSectors}, []float64{1000, 1001, 10000}, true},
 		{"cross-die", []string{L2FabricRead, L2FabricWrite, L2TotalSectors}, []float64{30, 40, 100}, true},
 		{"invalid denominator", []string{L2FabricRead, L2FabricWrite, L2TotalSectors}, []float64{30, 40, 50}, false},
 	} {
