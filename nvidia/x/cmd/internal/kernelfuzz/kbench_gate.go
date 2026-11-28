@@ -27,6 +27,7 @@ type GateRequest struct {
 	Contract               *contract.LaunchContract
 	Launch                 *contract.HostLaunch
 	Cubin                  []byte
+	NVRTCBaseline          *NVRTCBaselineEvidence
 	PTX                    []byte
 	ExpectCLC              bool
 	DeviceSMCount          int
@@ -44,19 +45,21 @@ type GateRequest struct {
 // GateReceipt records the result of the supplied host checks. A pass covers
 // only the supplied evidence, as recorded by Checks.
 type GateReceipt struct {
-	Pass             bool                       `json:"pass"`
-	KernelName       string                     `json:"kernel_name"`
-	TargetArch       string                     `json:"target_arch"`
-	Checks           []string                   `json:"checks"`
-	IRSHA256         string                     `json:"ir_sha256,omitempty"`
-	PTXSHA256        string                     `json:"ptx_sha256,omitempty"`
-	CubinSHA256      string                     `json:"cubin_sha256,omitempty"`
-	ContractDigest   string                     `json:"contract_digest,omitempty"`
-	AssumptionIDs    []string                   `json:"assumption_ids,omitempty"`
-	SpillDelta       *GateSpillDelta            `json:"spill_delta,omitempty"`
-	ProofCertificate *contract.ProofCertificate `json:"proof_certificate,omitempty"`
-	RejectDetails    []string                   `json:"reject_details,omitempty"`
-	RejectReasons    []string                   `json:"reject_reasons"`
+	Pass               bool                       `json:"pass"`
+	KernelName         string                     `json:"kernel_name"`
+	TargetArch         string                     `json:"target_arch"`
+	Checks             []string                   `json:"checks"`
+	IRSHA256           string                     `json:"ir_sha256,omitempty"`
+	PTXSHA256          string                     `json:"ptx_sha256,omitempty"`
+	CubinSHA256        string                     `json:"cubin_sha256,omitempty"`
+	NVRTCReceiptSHA256 string                     `json:"nvrtc_receipt_sha256,omitempty"`
+	NVDisasmSHA256     string                     `json:"nvdisasm_sha256,omitempty"`
+	ContractDigest     string                     `json:"contract_digest,omitempty"`
+	AssumptionIDs      []string                   `json:"assumption_ids,omitempty"`
+	SpillDelta         *GateSpillDelta            `json:"spill_delta,omitempty"`
+	ProofCertificate   *contract.ProofCertificate `json:"proof_certificate,omitempty"`
+	RejectDetails      []string                   `json:"reject_details,omitempty"`
+	RejectReasons      []string                   `json:"reject_reasons"`
 }
 
 // GateSpillDelta counts local-memory instructions changed in the named entry.
@@ -171,10 +174,18 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 			reject("clc_grid_too_small")
 		}
 	}
+	if req.NVRTCBaseline != nil && req.Cubin == nil {
+		reject("nvrtc_baseline_requires_cubin")
+	}
 	if req.Cubin != nil {
+		if req.NVRTCBaseline != nil {
+			r.Checks = append(r.Checks, "nvrtc_batchargmax_baseline")
+			r.NVRTCReceiptSHA256 = req.NVRTCBaseline.ReceiptSHA256
+			r.NVDisasmSHA256 = req.NVRTCBaseline.NVDisasmSHA256
+		}
 		r.Checks = append(r.Checks, "cubin")
 		r.CubinSHA256 = contract.SHA256Hex(req.Cubin)
-		r.RejectReasons = append(r.RejectReasons, checkGateCubin(req, clc)...)
+		r.RejectReasons = append(r.RejectReasons, checkGateCubin(ctx, req, clc)...)
 	}
 	if req.BaselineSASS != nil || req.CandidateSASS != nil {
 		r.Checks = append(r.Checks, "spill_regression")
@@ -277,7 +288,7 @@ func gateClause(err error, fallback string) string {
 	return fallback
 }
 
-func checkGateCubin(req GateRequest, clc bool) []string {
+func checkGateCubin(ctx context.Context, req GateRequest, clc bool) []string {
 	arch, err := sass.ReadTarget(bytes.NewReader(req.Cubin))
 	if err != nil {
 		return []string{"malformed_cubin"}
@@ -291,7 +302,11 @@ func checkGateCubin(req GateRequest, clc bool) []string {
 	}
 	defer f.Close()
 	var reasons []string
-	if f.Section(".nv.host") == nil {
+	if req.NVRTCBaseline != nil {
+		if reason := checkNVRTCBaseline(req, clc, f); reason != "" {
+			return []string{reason}
+		}
+	} else if f.Section(".nv.host") == nil {
 		reasons = append(reasons, "missing_nv_host")
 	}
 	resources, err := sass.InspectCubin(req.Cubin)
@@ -320,7 +335,12 @@ func checkGateCubin(req GateRequest, clc bool) []string {
 	if !found {
 		return append(reasons, "missing_cubin_kernel")
 	}
-	dis, err := sass.DecodeCUBIN(req.Cubin)
+	var dis *sass.Disassembly
+	if req.NVRTCBaseline != nil {
+		dis, err = decodeNVRTCBaseline(ctx, req, f)
+	} else {
+		dis, err = sass.DecodeCUBIN(req.Cubin)
+	}
 	if err != nil || dis.Function(req.KernelName) == nil {
 		return append(reasons, "cubin_instructions_unavailable")
 	}

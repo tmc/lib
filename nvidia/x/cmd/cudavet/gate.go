@@ -18,23 +18,31 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
+type gateNVRTCBaseline struct {
+	Receipt        string `json:"receipt"`
+	ReceiptSHA256  string `json:"receipt_sha256"`
+	NVDisasm       string `json:"nvdisasm"`
+	NVDisasmSHA256 string `json:"nvdisasm_sha256"`
+}
+
 type gateInput struct {
-	Kernel        string `json:"kernel"`
-	Arch          string `json:"arch"`
-	IR            string `json:"ir"`
-	Contract      string `json:"contract"`
-	Launch        string `json:"launch"`
-	PTX           string `json:"ptx"`
-	SASS          string `json:"sass"`
-	BaselineSASS  string `json:"baseline_sass"`
-	Cubin         string `json:"cubin"`
-	Lean          bool   `json:"lean"`
-	WaiveSpills   bool   `json:"waive_spills"`
-	ExpectCLC     bool   `json:"expect_clc"`
-	CheatControls bool   `json:"cheat_controls"`
-	DeviceSMs     int    `json:"device_sms"`
-	Threads       int    `json:"threads"`
-	CTAsPerSM     int    `json:"ctas_per_sm"`
+	NVRTCBaseline *gateNVRTCBaseline `json:"nvrtc_baseline,omitempty"`
+	Kernel        string             `json:"kernel"`
+	Arch          string             `json:"arch"`
+	IR            string             `json:"ir"`
+	Contract      string             `json:"contract"`
+	Launch        string             `json:"launch"`
+	PTX           string             `json:"ptx"`
+	SASS          string             `json:"sass"`
+	BaselineSASS  string             `json:"baseline_sass"`
+	Cubin         string             `json:"cubin"`
+	Lean          bool               `json:"lean"`
+	WaiveSpills   bool               `json:"waive_spills"`
+	ExpectCLC     bool               `json:"expect_clc"`
+	CheatControls bool               `json:"cheat_controls"`
+	DeviceSMs     int                `json:"device_sms"`
+	Threads       int                `json:"threads"`
+	CTAsPerSM     int                `json:"ctas_per_sm"`
 }
 
 func runGate(args []string, stdout, stderr io.Writer) int {
@@ -155,6 +163,14 @@ func (in gateInput) load(dir string) (kernelfuzz.GateRequest, error) {
 			return req, err
 		}
 		*file.dst = b
+	}
+	if n := in.NVRTCBaseline; n != nil {
+		if n.Receipt == "" || !filepath.IsAbs(n.NVDisasm) {
+			return req, errors.New("nvrtc_baseline requires a compiler receipt and absolute reviewed nvdisasm path")
+		}
+		req.NVRTCBaseline = &kernelfuzz.NVRTCBaselineEvidence{
+			ReceiptPath: path(n.Receipt), ReceiptSHA256: n.ReceiptSHA256, NVDisasmPath: n.NVDisasm, NVDisasmSHA256: n.NVDisasmSHA256,
+		}
 	}
 	if in.IR != "" {
 		b, err := os.ReadFile(path(in.IR))
