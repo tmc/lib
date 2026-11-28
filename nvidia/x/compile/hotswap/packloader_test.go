@@ -24,6 +24,14 @@ func TestLoadAOTPack(t *testing.T) {
 		want   string
 	}{
 		{name: "valid"},
+		{"bare plan receipt digest", func(t *testing.T, d string) {
+			const name = "receipts/example.kernelreceipt.json"
+			raw, err := os.ReadFile(filepath.Join(d, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			packTestWrite(t, d, name, []byte(strings.Replace(string(raw), `"plan_sha256":"sha256:`, `"plan_sha256":"`, 1)))
+		}, "source receipt disagrees"},
 		{"unknown plan schema", func(t *testing.T, d string) {
 			p := filepath.Join(d, "plan.json")
 			raw, err := os.ReadFile(p)
@@ -139,7 +147,7 @@ func packFixture(t *testing.T) string {
 	d := t.TempDir()
 	source := []byte("extern \"C\" __global__ void example() {}\n")
 	cubin := packTestCubin()
-	sum := strings.TrimPrefix(receipt.DigestBytes(source), "sha256:")
+	sum := receipt.DigestBytes(source)
 	a := packArtifact{"tileir/example.tileir", "tileir", "example", sum, len(source)}
 	l := packLaunch{Entry: "example", Grid: &[3]int{1, 1, 1}, Block: &[3]int{32, 1, 1}}
 	v := packVariant{Name: "example", Receipt: "receipts/example.kernelreceipt.json", Launch: l, TileIR: a.Path, TileIRSHA: sum}
@@ -152,7 +160,7 @@ func packFixture(t *testing.T) string {
 		return data
 	}
 	p := marshal(map[string]any{"schema_version": 2, "device": map[string]string{"target": "sm_90"}, "variants": []packVariant{v}, "artifacts": []packArtifact{a}})
-	sr := marshal(packSourceReceipt{"kernelreceipt/aot-source/v1", "sm_90", strings.TrimPrefix(receipt.DigestBytes(p), "sha256:"), "example", []packArtifact{a}, l, nil})
+	sr := marshal(packSourceReceipt{"kernelreceipt/aot-source/v1", "sm_90", receipt.DigestBytes(p), "example", []packArtifact{a}, l, nil})
 	kernel := receipt.KernelArtifact{Kernel: l.Entry, SourceHint: "example.tileir", SHA256: receipt.DigestBytes(cubin),
 		Launch: receipt.LaunchContract{Grid: receipt.GridRule{Mode: receipt.GridFixed, Dims: [3]uint32{1, 1, 1}}, Block: [3]uint32{32, 1, 1}}}
 	r := receipt.Receipt{Format: receipt.FormatVersion, CreatedAt: "2026-11-27T00:00:00Z", Scope: receipt.ScopeIsolatedKernel, Verdict: receipt.Fail,

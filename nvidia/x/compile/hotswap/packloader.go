@@ -223,7 +223,7 @@ func (r *packReader) load(inputs []AOTSyncInput, check AOTSyncCheck) (*AOTPack, 
 		if err := json.Unmarshal(raw, &sr, json.RejectUnknownMembers(true)); err != nil {
 			return nil, fmt.Errorf("decode AOT source receipt %s: %w", v.Name, err)
 		}
-		if sr.Format != "kernelreceipt/aot-source/v1" || sr.Target != p.Target || "sha256:"+sr.PlanSHA256 != p.PlanSHA256 ||
+		if sr.Format != "kernelreceipt/aot-source/v1" || sr.Target != p.Target || sr.PlanSHA256 != p.PlanSHA256 ||
 			sr.Variant != v.Name || !reflect.DeepEqual(sr.Launch, v.Launch) || !reflect.DeepEqual(sr.CUDALaunch, v.CUDALaunch) {
 			return nil, fmt.Errorf("AOT source receipt disagrees with plan for %s", v.Name)
 		}
@@ -243,7 +243,7 @@ func (r *packReader) load(inputs []AOTSyncInput, check AOTSyncCheck) (*AOTPack, 
 			count++
 			a := index[spec.file]
 			if spec.file != spec.kind+"/"+v.Name+spec.ext || a.Kind != spec.kind || a.Variant != v.Name ||
-				a.SHA256 != spec.sha || !receipt.ValidDigest("sha256:"+spec.sha) || !slices.Contains(sr.Sources, a) {
+				a.SHA256 != spec.sha || !receipt.ValidDigest(spec.sha) || !slices.Contains(sr.Sources, a) {
 				return nil, fmt.Errorf("AOT source artifact disagrees with plan for %s %s", v.Name, spec.kind)
 			}
 			delete(index, spec.file)
@@ -276,7 +276,7 @@ func (r *packReader) entry(target, variant, kind string, dual bool, launch packL
 	if err != nil {
 		return e, err
 	}
-	if len(src) != a.Bytes || receipt.DigestBytes(src) != "sha256:"+a.SHA256 {
+	if len(src) != a.Bytes || receipt.DigestBytes(src) != a.SHA256 {
 		return e, fmt.Errorf("AOT source digest or size mismatch for %s", a.Path)
 	}
 	stem := variant
