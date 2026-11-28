@@ -18,6 +18,9 @@ import (
 // cudaprof campaign arguments for the materialized candidate, retained as data.
 type OptimizerPlan struct {
 	Action                limiter.Action `json:"action"`
+	SourceRecipe          string         `json:"source_recipe,omitempty"`
+	BaselineSourceSHA256  string         `json:"baseline_source_sha256,omitempty"`
+	CandidateSourceSHA256 string         `json:"candidate_source_sha256,omitempty"`
 	MaxRegisters          int            `json:"max_registers"`
 	BaselineCubinSHA256   string         `json:"baseline_cubin_sha256,omitempty"`
 	BaselinePTXSHA256     string         `json:"baseline_ptx_sha256"`

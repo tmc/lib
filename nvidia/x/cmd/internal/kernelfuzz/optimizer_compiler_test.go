@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/compile/batchargmax"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
@@ -76,4 +77,16 @@ func TestOptimizerCompilerCandidate(t *testing.T) {
 			t.Fatalf("changed PTX %q: %v", changed, err)
 		}
 	}
+	p.SourceRecipe = batchargmax.PairedLoad
+	p.BaselineSourceSHA256 = contract.SHA256Hex([]byte("base"))
+	p.CandidateSourceSHA256 = contract.SHA256Hex([]byte("target"))
+	if err := p.checkBatchArgmaxCompilerReceipt(baseline, candidate, targetCubin, raw); err != nil {
+		t.Fatal(err)
+	}
+	p.CandidateSourceSHA256 = contract.SHA256Hex([]byte("substituted source"))
+	if err := p.checkBatchArgmaxCompilerReceipt(baseline, candidate, targetCubin, raw); err == nil ||
+		!strings.Contains(err.Error(), "exact source recipe") {
+		t.Fatalf("substituted source: %v", err)
+	}
+
 }

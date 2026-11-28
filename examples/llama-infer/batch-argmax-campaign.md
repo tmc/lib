@@ -172,3 +172,46 @@ Obtain the operator’s reviewed pin for those exact manifest bytes before
 using them with `-serve-batch-argmax-manifest-sha256`. Serving independently
 verifies the deployment signature and actual GPU, recompiles both pinned
 artifacts, and applies its normal admission checks.
+
+## Paired-load recipe
+
+For a reviewed one-CTA BatchArgmax latency hotspot, emit the exact source
+recipe with the regular CPU-only source emitter:
+
+```sh
+llama-infer batch-argmax-campaign -emit-candidate-source \
+  -source-recipe batch-argmax-paired-load-v1 > candidate.cu
+```
+
+Compile the full source with the standard campaign preparation and supply
+its paired compiler receipt. The recipe retains the 256-thread block,
+four arguments and original block reduction. Its second load is guarded
+by the vocabulary length. Host C++ tests exercise the exact scan bodies
+and tie behavior. CPU disassembly establishes instruction shape.
+Actual load overlap, token parity and performance require native evidence.
+
+Before authorizing a source policy, independently replay the original raw
+limiter and PC captures and verify both separately closed scopes. Set
+the policy's `recipe` to `batch-argmax-paired-load-v1` and `site` to the
+reviewed source file basename and line. Include bare SHA-256 fields
+`baseline_source_sha256`, `baseline_ptx_sha256`,
+`baseline_cubin_sha256`, `kernel_report_sha256`, `stall_map_sha256`
+and `compiler_receipt_sha256`. The gate request must include the stock
+PTX, CUBIN and the independently pinned stock NVRTC and disassembler
+evidence.
+
+```sh
+cudavet evaluate propose -request stock-gate.json \
+  -kernel-report baseline.report.json -stall-map baseline.stallmap.json \
+  -baseline-source base.cu -source-policy paired-load-policy.json \
+  -compiled-candidate-ptx target.ptx -compiled-candidate-cubin target.cubin \
+  -compiler-receipt receipt.json -- [reviewed campaign arguments]
+```
+
+For evaluation, use the candidate PTX/CUBIN and independently pinned
+paired compiler receipt and disassembler in the request. The signed
+plan binds the source recipe and exact compiler output. Promotion also
+requires independent site-window verification, exact output parity,
+clean ABBA timing and separately replayed matched PC captures showing
+consistently lower long-scoreboard share. The PC captures for different
+variants, timing and range-counter captures have separate identities.

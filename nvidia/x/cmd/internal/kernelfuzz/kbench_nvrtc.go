@@ -61,13 +61,17 @@ func checkNVRTCBaseline(req GateRequest, clc bool, f *elf.File) string {
 			Key    string `json:"nvrtc_cache_key"`
 		} `json:"artifacts"`
 	}
+	count, role := 1, "base"
+	if req.nvrtcRecipeCandidate {
+		count, role = 2, "target"
+	}
 	if err := json.Unmarshal(witness, &record, json.RejectUnknownMembers(true)); err != nil ||
 		record.Schema != "llama-batch-argmax-campaign/v1" || record.Entry != entry || record.Filename != "llama_forward.cu" ||
-		record.GPU == "" || record.NVRTC == "" || record.Driver <= 0 || record.Vocab < 2 || len(record.Artifacts) != 1 {
+		record.GPU == "" || record.NVRTC == "" || record.Driver <= 0 || record.Vocab < 2 || len(record.Artifacts) != count {
 		return "nvrtc_baseline_receipt"
 	}
-	a := record.Artifacts[0]
-	if a.Role != "base" || a.Target != req.TargetArch || !receipt.ValidDigest(a.Source) || !isSHA256(a.Key) ||
+	a := record.Artifacts[count-1]
+	if a.Role != role || a.Target != req.TargetArch || !receipt.ValidDigest(a.Source) || !isSHA256(a.Key) ||
 		len(req.PTX) == 0 || a.PTX != receipt.DigestBytes(req.PTX) || a.CUBIN != receipt.DigestBytes(req.Cubin) {
 		return "nvrtc_baseline_artifact_mismatch"
 	}

@@ -61,6 +61,10 @@ func (p *OptimizerPlan) checkCompilerCandidate(baseline GateRequest, ptx, cubin,
 		return errors.New("compiler PTX differs from the normalized register-only proposal")
 	}
 
+	return p.checkBatchArgmaxCompilerReceipt(baseline, ptx, cubin, witness)
+}
+
+func (p *OptimizerPlan) checkBatchArgmaxCompilerReceipt(baseline GateRequest, ptx, cubin, witness []byte) error {
 	type artifact struct {
 		Role   string `json:"role"`
 		Source string `json:"source_sha256"`
@@ -87,6 +91,10 @@ func (p *OptimizerPlan) checkCompilerCandidate(baseline GateRequest, ptx, cubin,
 		return errors.New("unsupported or incomplete BatchArgmax compiler receipt")
 	}
 	a, b := r.Artifacts[0], r.Artifacts[1]
+	if p.SourceRecipe != "" && (a.Source != "sha256:"+p.BaselineSourceSHA256 ||
+		b.Source != "sha256:"+p.CandidateSourceSHA256 || r.Vocab != 128256) {
+		return errors.New("compiler receipt differs from the exact source recipe or workload")
+	}
 	if a.Role != "base" || b.Role != "target" || a.Target != baseline.TargetArch || b.Target != baseline.TargetArch ||
 		!receipt.ValidDigest(a.Source) || !receipt.ValidDigest(b.Source) || a.Source == b.Source || a.Key == "" || b.Key == "" ||
 		a.PTX != "sha256:"+p.BaselinePTXSHA256 || a.CUBIN != "sha256:"+p.BaselineCubinSHA256 ||

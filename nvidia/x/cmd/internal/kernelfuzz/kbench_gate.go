@@ -28,6 +28,7 @@ type GateRequest struct {
 	Launch                 *contract.HostLaunch
 	Cubin                  []byte
 	NVRTCBaseline          *NVRTCBaselineEvidence
+	nvrtcRecipeCandidate   bool
 	PTX                    []byte
 	ExpectCLC              bool
 	DeviceSMCount          int
@@ -179,7 +180,11 @@ func RunHostGate(ctx context.Context, req GateRequest) (*GateReceipt, error) {
 	}
 	if req.Cubin != nil {
 		if req.NVRTCBaseline != nil {
-			r.Checks = append(r.Checks, "nvrtc_batchargmax_baseline")
+			check := "nvrtc_batchargmax_baseline"
+			if req.nvrtcRecipeCandidate {
+				check = "nvrtc_batchargmax_source_recipe"
+			}
+			r.Checks = append(r.Checks, check)
 			r.NVRTCReceiptSHA256 = req.NVRTCBaseline.ReceiptSHA256
 			r.NVDisasmSHA256 = req.NVRTCBaseline.NVDisasmSHA256
 		}
@@ -343,6 +348,9 @@ func checkGateCubin(ctx context.Context, req GateRequest, clc bool) []string {
 	}
 	if err != nil || dis.Function(req.KernelName) == nil {
 		return append(reasons, "cubin_instructions_unavailable")
+	}
+	if req.nvrtcRecipeCandidate {
+		reasons = append(reasons, checkPairedLoadInstructions(dis.Function(req.KernelName))...)
 	}
 	return append(reasons, checkGateEntryOpcodes(dis, req.KernelName, req.TargetArch, clc)...)
 }
