@@ -137,8 +137,8 @@ func TestCLCLagLaneHostEmu(t *testing.T) {
 		}
 		totalTiles := g.TotalTiles(m)
 		fullSrc := "#include \"" + hostemu.CLCHeaderFile + "\"\n" + src
-		launch := fmt.Sprintf("eg_emu_clc_init(%d, %d); eg_emu_launch(dim3(%d, 1, 1), dim3(64), %d, %s, %s); eg_emu_clc_check()",
-			g.ActiveCTAs, totalTiles, g.ActiveCTAs, g.SharedBytes(), g.Name, callArgs)
+		launch := fmt.Sprintf("eg_emu_clc_launch(dim3(%d, 1, 1), dim3(64), %d, %d, %d, 1, true, %s, %s)",
+			totalTiles, g.SharedBytes(), min(g.ActiveCTAs, totalTiles), totalTiles, g.Name, callArgs)
 		return hostemu.Run(t.Context(), dir, hostemu.Program{
 			Source:  fullSrc,
 			Launch:  launch,
