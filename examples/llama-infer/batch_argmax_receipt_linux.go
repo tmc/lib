@@ -14,15 +14,15 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
-	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
 func init() { measureBatchArgmaxReceiptCUDA = buildBatchArgmaxCUDAReceipt }
 
 func buildBatchArgmaxCUDAReceipt(ctx context.Context, o batchArgmaxReceiptOptions) (_ *receipt.Receipt, trials batchArgmaxReceiptTrials, retErr error) {
-	owner, err := batchArgmaxCampaignLease()
+	confirm, err := batchArgmaxCampaignLease(lock.ObserveInheritedJob)
 	if err != nil {
 		return nil, trials, err
 	}
@@ -30,20 +30,13 @@ func buildBatchArgmaxCUDAReceipt(ctx context.Context, o batchArgmaxReceiptOption
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		current, err := batchArgmaxCampaignLease()
-		if err != nil {
-			return err
-		}
-		if current.String() != owner.String() {
-			return errors.New("BatchArgmax kernel receipt GPU lease changed")
-		}
-		return nil
+		return confirm()
 	}
 	visible := os.Getenv("CUDA_VISIBLE_DEVICES")
 	if !batchArgmaxGPUUUID.MatchString(visible) || visible == formatBatchArgmaxGPUUUID([16]byte{}) {
 		return nil, trials, errors.New("BatchArgmax kernel receipt requires one visible physical CUDA UUID")
 	}
-	if os.Getenv(cudaprof.CompletionMarkerEnv) != "" || os.Getenv("CUDAPROF_SESSION") != "" {
+	if os.Getenv("CUDAPROF_COMPLETION_MARKER") != "" || os.Getenv("CUDAPROF_SESSION") != "" {
 		return nil, trials, errors.New("BatchArgmax receipt timing requires an unprofiled process")
 	}
 

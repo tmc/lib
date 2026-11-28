@@ -1,4 +1,6 @@
-package gpulease
+//go:build darwin || linux
+
+package lock
 
 import (
 	"errors"
@@ -11,8 +13,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 func TestProcessGroup(t *testing.T) {
@@ -49,7 +49,7 @@ func TestProcessGroup(t *testing.T) {
 				}
 				return process{}, errors.New("process not found")
 			}
-			_, got := checkProcessGroup(lock.Owner{PID: 6, PGID: tc.pgid}, 18, 12, read)
+			_, got := checkProcessGroup(Owner{PID: 6, PGID: tc.pgid}, 18, 12, read)
 			if (got == nil) != tc.want {
 				t.Fatalf("checkProcessGroup = %v, want success %v", got, tc.want)
 			}
@@ -62,7 +62,7 @@ func TestProcessStat(t *testing.T) {
 	if err != nil || p != (process{parent: 12, group: 12, session: 3, started: 123}) {
 		t.Fatalf("parseProcess = %+v, %v", p, err)
 	}
-	if _, err := lock.ParseOwner([]byte("pid=6 pgid=0")); err == nil {
+	if _, err := ParseOwner([]byte("pid=6 pgid=0")); err == nil {
 		t.Fatal("explicit zero group treated as missing")
 	}
 }
@@ -80,7 +80,7 @@ func TestBashJobControlLayout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := checkProcessGroup(lock.Owner{PID: holder}, os.Getpid(), group, readProcess); err != nil {
+		if _, err := checkProcessGroup(Owner{PID: holder}, os.Getpid(), group, readProcess); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -102,7 +102,7 @@ wait "$child"
 
 func TestOwnerDigest(t *testing.T) {
 	const legacy = "pid=6 host=test label=one token=credential epoch=10 at=2026-11-27T17:00:00Z"
-	owner, err := lock.ParseOwner([]byte(legacy))
+	owner, err := ParseOwner([]byte(legacy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestOwnerDigestFile(t *testing.T) {
 	dir := t.TempDir()
 	target, path := filepath.Join(dir, "record"), filepath.Join(dir, "owner")
 	body := []byte("pid=6 host=test label=one epoch=10 at=2026-11-27T17:00:00Z")
-	owner, err := lock.ParseOwner(body)
+	owner, err := ParseOwner(body)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,9 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
-	"syscall"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
@@ -31,25 +28,15 @@ import (
 func init() { batchArgmaxCampaignNative = runBatchArgmaxCampaignCUDA }
 
 func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (err error) {
-	owner, err := batchArgmaxCampaignLease()
+	checkLease, err := batchArgmaxCampaignLease(lock.ObserveInheritedJob)
 	if err != nil {
 		return fmt.Errorf("BatchArgmax campaign: %w", err)
-	}
-	checkLease := func() error {
-		current, err := batchArgmaxCampaignLease()
-		if err != nil {
-			return err
-		}
-		if current.String() != owner.String() {
-			return errors.New("BatchArgmax campaign GPU lock owner changed")
-		}
-		return nil
 	}
 	visible := os.Getenv("CUDA_VISIBLE_DEVICES")
 	if !batchArgmaxGPUUUID.MatchString(visible) || visible == formatBatchArgmaxGPUUUID([16]byte{}) {
 		return errors.New("BatchArgmax campaign requires one visible physical CUDA UUID")
 	}
-	marker, finalize := os.Getenv(cudaprof.CompletionMarkerEnv), os.Getenv("CUDAPROF_FINALIZE")
+	marker, finalize := os.Getenv("CUDAPROF_COMPLETION_MARKER"), os.Getenv("CUDAPROF_FINALIZE")
 	if marker != "" {
 		if o.prepare != "" || (finalize != "exit-group" && finalize != "profiler-stop") || !nvtx.Enabled() {
 			return errors.New("BatchArgmax completion requires captured execution with NVTX and compatible finalization")
@@ -161,46 +148,21 @@ func runBatchArgmaxCampaignCUDA(o batchArgmaxCampaignOptions, out io.Writer) (er
 	return err
 }
 
-func batchArgmaxCampaignLease() (lock.Owner, error) {
-	owner, err := lock.Inherited(os.Getenv)
+func batchArgmaxCampaignLease(observe func() (lock.Owner, lock.JobIdentity, error)) (func() error, error) {
+	owner, initial, err := observe()
 	if err != nil {
-		return lock.Owner{}, err
+		return nil, err
 	}
-	pgid, err := syscall.Getpgid(0)
-	if err != nil || pgid <= 0 || owner.PGID != pgid {
-		return lock.Owner{}, errors.New("GPU lease group differs from the BatchArgmax campaign")
-	}
-	if !batchArgmaxLeaseAncestor(os.Getppid(), owner.PID, batchArgmaxParentPID) {
-		return lock.Owner{}, errors.New("GPU lease holder is not an ancestor of the BatchArgmax campaign")
-	}
-	return owner, nil
-}
-
-func batchArgmaxLeaseAncestor(parent, holder int, next func(int) int) bool {
-	for range 128 {
-		if parent <= 1 {
-			return false
+	return func() error {
+		currentOwner, current, err := observe()
+		if err != nil {
+			return err
 		}
-		if parent == holder {
-			return true
+		if currentOwner.String() != owner.String() || current != initial {
+			return errors.New("BatchArgmax GPU lease changed")
 		}
-		parent = next(parent)
-	}
-	return false
-}
-
-func batchArgmaxParentPID(pid int) int {
-	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "status"))
-	if err != nil {
-		return 0
-	}
-	for line := range strings.Lines(string(data)) {
-		if field, ok := strings.CutPrefix(line, "PPid:"); ok {
-			parent, _ := strconv.Atoi(strings.TrimSpace(field))
-			return parent
-		}
-	}
-	return 0
+		return nil
+	}, nil
 }
 
 func batchArgmaxExecutableDigest() (string, error) {
