@@ -36,7 +36,7 @@ func foldedCommands() []command {
 		{name: "recorded", usage: "Usage: cudaprof recorded [flags]", run: wrapExitCode(recordedcmd.Run)},
 		{name: "repro", usage: "Usage: cudaprof repro [-record replay.json | -attribute sanitizer.log] capture.json", run: wrapExitCode(reprocmd.Run)},
 		{name: "tracehost", usage: "Usage: cudaprof tracehost -pid P -library PATH -version V [flags]", run: wrapExitCode(tracehostcmd.Run)},
-		{name: "cuptimetrics", usage: "Usage: cudaprof cuptimetrics [-device N] [-additive] [-match SUBSTR] [-sets]", run: wrapExitCode(cuptimetricscmd.Run)},
+		{name: "cuptimetrics", usage: "Usage: cudaprof cuptimetrics [-device N] [-additive] [-match SUBSTR | -names NAME,... | -sets]", run: wrapExitCode(cuptimetricscmd.Run)},
 		{name: "cuptibench-import", aliases: []string{"bench-export"}, usage: "Usage: cudaprof cuptibench-import [flags] [file...]", run: wrapExitCode(cuptibenchimportcmd.Run)},
 		{name: "nsysgaps", usage: "Usage: cudaprof nsysgaps [flags] capture.sqlite", run: wrapExitCode(nsysgapscmd.Run)},
 		{name: "otlpsend", usage: "Usage: cudaprof otlpsend [flags] [spans.jsonl]", run: wrapExitCode(otlpsendcmd.Run)},
