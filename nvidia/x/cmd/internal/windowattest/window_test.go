@@ -152,3 +152,116 @@ func testCampaign(t *testing.T, plan []byte) []byte {
 	}
 	return raw
 }
+
+func TestPairedLoadReviewBindsPCAndDiagnosticEvidence(t *testing.T) {
+	plan := []byte(`{"source_recipe":"batch-argmax-paired-load-v1"}`)
+	campaign := testCampaign(t, plan)
+	b := Binding{
+		CampaignSHA256: hash(campaign), PlanSHA256: hash(plan), GPU: testGPU,
+		ReceiptSHA256: hash([]byte("receipt")), VerifierSHA256: hash([]byte("verifier")),
+	}
+	trials, err := validateCampaign(campaign, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Evidence{binding: b, trials: trials}
+	var run benchfmt.Run
+	for _, trial := range trials {
+		p := make(map[string]string)
+		for _, key := range pairedLoadKeys {
+			p[key] = "fixture " + key
+		}
+		for k, v := range map[string]string{
+			"arm": trial.arm, "capture_sha256": trial.capture, "output_sha256": trial.output,
+			"binary_sha256": trial.binary, "ptx_sha256": trial.ptx, "cubin_sha256": trial.cubin,
+			"campaign_sha256": b.CampaignSHA256, "optimizer_plan_sha256": b.PlanSHA256,
+			"site_window_receipt_sha256": b.ReceiptSHA256, "site_window_verifier_sha256": b.VerifierSHA256,
+			"device_uuid": b.GPU,
+		} {
+			p[k] = v
+		}
+		ns := float64(trial.ns)
+		run.Samples = append(run.Samples, benchfmt.Sample{
+			ID: trial.id, Operations: 1, Provenance: p,
+			Measurements: []benchfmt.Measurement{{Unit: "gpu-ns/op", Kind: "device-elapsed", Basis: "total", Value: &ns}},
+		})
+	}
+	digest, err := PairedLoadEvidenceSHA256(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"", `{"schema":"cudaprof-site-paired-load/v1"}`} {
+		if err := bindPairedLoadReview(&e, []byte(raw)); err == nil {
+			t.Fatal("accepted unauthenticated site reply")
+		}
+	}
+	reply, err := json.Marshal(pairedLoadReview{
+		Schema: "cudaprof-site-paired-load/v1", Campaign: b.CampaignSHA256, Plan: b.PlanSHA256,
+		GPU: b.GPU, Evidence: digest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindPairedLoadReview(&e, reply); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CheckBench(run); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"pc_long_scoreboard_samples", "pc_journal_sha256", "pc_session",
+		"diagnostic_capture_sha256", "limiter_report_sha256", "timing_session"} {
+		p := run.Samples[0].Provenance
+		old := p[key]
+		p[key] = "substituted"
+		if err := e.CheckBench(run); err == nil {
+			t.Fatalf("accepted substituted %s with unchanged timing proof", key)
+		}
+		p[key] = old
+	}
+	run.Samples[0].Provenance["site_window_receipt_sha256"] = "preliminary"
+	if got, err := PairedLoadEvidenceSHA256(run); err != nil || got != digest {
+		t.Fatalf("projection depends on site receipt tag: %s, %v", got, err)
+	}
+}
+
+func TestVerifyPairedLoadRequiresExplicitAdapterResult(t *testing.T) {
+	plan := []byte(`{"source_recipe":"batch-argmax-paired-load-v1"}`)
+	campaign := testCampaign(t, plan)
+	dir := t.TempDir()
+	receipt := filepath.Join(dir, "receipt")
+	if err := os.WriteFile(receipt, []byte(`{"schema":"independent-fixture"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := json.Marshal(pairedLoadReview{
+		Schema: "cudaprof-site-paired-load/v1", Campaign: hash(campaign), Plan: hash(plan),
+		GPU: testGPU, Evidence: hash([]byte("reviewed campaign evidence")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, script string
+		ok           bool
+	}{
+		{"old silent adapter", "exit 0\n", false},
+		{"explicit authenticated response", "printf '%s\\n' '" + string(reply) + "'\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			exe := filepath.Join(t.TempDir(), "adapter")
+			content := []byte("#!/bin/sh\n" + tt.script)
+			if err := os.WriteFile(exe, content, 0700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Verify(t.Context(), Options{
+				Executable: exe, ExecutableSHA256: hash(content), Receipt: receipt, GPU: testGPU,
+			}, campaign, plan)
+			if tt.ok {
+				if err != nil || got.Binding().PairedLoadEvidenceSHA256 != hash([]byte("reviewed campaign evidence")) {
+					t.Fatalf("independent response rejected: %+v %v", got.Binding(), err)
+				}
+			} else if err == nil || got.Binding().Valid() {
+				t.Fatal("exit-only adapter supplied PC authority")
+			}
+		})
+	}
+}

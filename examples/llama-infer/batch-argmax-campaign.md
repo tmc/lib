@@ -215,3 +215,15 @@ requires independent site-window verification, exact output parity,
 clean ABBA timing and separately replayed matched PC captures showing
 consistently lower long-scoreboard share. The PC captures for different
 variants, timing and range-counter captures have separate identities.
+
+An independent reviewer can replay `cudaprof campaign-evidence` without
+site flags to obtain a review-only bench. Run
+`cudavet evaluate paired-evidence-digest BENCH` on those reviewed bytes.
+The approved site verifier must authenticate the reviewed evidence and
+emit a JSON object on stdout with schema `cudaprof-site-paired-load/v1`
+and fields `campaign_sha256`, `plan_sha256`, `gpu_uuid` and
+`paired_load_evidence_sha256`. It must source the last field from the
+independently reviewed site receipt. Its exit status alone cannot
+authorize this recipe. Use the approved verifier during final bench
+export and evaluation. The projection excludes verifier and receipt
+tags, so both exports must have the same review digest.

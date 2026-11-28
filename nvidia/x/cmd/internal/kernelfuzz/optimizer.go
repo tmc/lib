@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/windowattest"
+	"github.com/tmc/lib/nvidia/x/compile/batchargmax"
 	"github.com/tmc/lib/nvidia/x/ir/contract"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
@@ -21,18 +22,20 @@ import (
 // check. Digests bind the consumed bytes, while provenance comes from the
 // producer of the benchmark samples.
 type OptimizerEvidence struct {
-	BenchSHA256             string                `json:"bench_sha256"`
-	ArtifactKey             string                `json:"artifact_key,omitempty"`
-	BaselineArtifactSHA256  string                `json:"baseline_artifact_sha256,omitempty"`
-	CandidateArtifactSHA256 string                `json:"candidate_artifact_sha256,omitempty"`
-	BaselineReports         []string              `json:"baseline_reports,omitempty"`
-	CandidateReports        []string              `json:"candidate_reports,omitempty"`
-	Comparison              *limiter.Comparison   `json:"comparison,omitempty"`
-	BaselineActions         []limiter.Action      `json:"baseline_actions,omitempty"`
-	PlannedBaselinePTX      string                `json:"planned_baseline_ptx_sha256,omitempty"`
-	PlannedBaselineSHA256   string                `json:"planned_baseline_sha256,omitempty"`
-	PlannedBaselineLimiter  limiter.Limiter       `json:"planned_baseline_limiter,omitempty"`
-	SiteWindow              *windowattest.Binding `json:"site_window,omitempty"`
+	SourceRecipe            string                  `json:"source_recipe,omitempty"`
+	PCComparison            *pairedLoadPCComparison `json:"pc_comparison,omitempty"`
+	BenchSHA256             string                  `json:"bench_sha256"`
+	ArtifactKey             string                  `json:"artifact_key,omitempty"`
+	BaselineArtifactSHA256  string                  `json:"baseline_artifact_sha256,omitempty"`
+	CandidateArtifactSHA256 string                  `json:"candidate_artifact_sha256,omitempty"`
+	BaselineReports         []string                `json:"baseline_reports,omitempty"`
+	CandidateReports        []string                `json:"candidate_reports,omitempty"`
+	Comparison              *limiter.Comparison     `json:"comparison,omitempty"`
+	BaselineActions         []limiter.Action        `json:"baseline_actions,omitempty"`
+	PlannedBaselinePTX      string                  `json:"planned_baseline_ptx_sha256,omitempty"`
+	PlannedBaselineSHA256   string                  `json:"planned_baseline_sha256,omitempty"`
+	PlannedBaselineLimiter  limiter.Limiter         `json:"planned_baseline_limiter,omitempty"`
+	SiteWindow              *windowattest.Binding   `json:"site_window,omitempty"`
 }
 
 // EvaluateOptimizerCandidate adds a limiter promotion check to the ordinary
@@ -56,6 +59,9 @@ func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, adv
 			entry.Reason = "independent site window verification required for planned optimizer promotion"
 			return entry, nil
 		}
+		if plan.SourceRecipe != "" && proof.Binding().PairedLoadEvidenceSHA256 == "" {
+			return HillClimbEntry{}, fmt.Errorf("paired-load promotion requires independent PC evidence authentication")
+		}
 		if err := proof.CheckBench(run); err != nil {
 			return HillClimbEntry{}, err
 		}
@@ -72,6 +78,7 @@ func evaluateOptimizerCandidate(ctx context.Context, req GateRequest, bench, adv
 	if plan != nil {
 		b := proof.Binding()
 		entry.Optimizer.SiteWindow = &b
+		entry.Optimizer.SourceRecipe = plan.SourceRecipe
 		want := plan.BaselinePTXSHA256
 		if entry.Stage1.CubinSHA256 != "" {
 			want = plan.BaselineCubinSHA256
@@ -171,6 +178,23 @@ func compareOptimizerReports(e *OptimizerEvidence, stage1 *GateReceipt, stage2 *
 		return fmt.Errorf("need one limiter report per trial and at least two per arm")
 	}
 	baseMode := arms[0][0].Limiter
+	if e.SourceRecipe == batchargmax.PairedLoad {
+		for _, verdict := range arms[0] {
+			if verdict.Limiter != limiter.Latency {
+				return fmt.Errorf("paired-load baseline reports do not consistently diagnose latency")
+			}
+		}
+		pc, err := comparePairedLoadPC(run)
+		if err != nil {
+			return err
+		}
+		e.PCComparison = pc
+		e.BaselineActions = arms[0][0].Actions
+		if !optimizerQualified(e, stage1) {
+			return fmt.Errorf("paired-load PC evidence differs from the checked campaign")
+		}
+		return nil
+	}
 	for _, arm := range arms {
 		for _, verdict := range arm {
 			if !comparableLimiterSignal(baseMode, arms[0][0], verdict) {
@@ -294,14 +318,30 @@ func checkedArtifact(stage1 *GateReceipt) (key, digest string) {
 
 func optimizerQualified(e *OptimizerEvidence, stage1 *GateReceipt) bool {
 	key, digest := checkedArtifact(stage1)
-	if e == nil || !limiterMoved(e.Comparison) || len(e.BaselineReports) < 2 ||
+	if e == nil || len(e.BaselineReports) < 2 ||
 		len(e.BaselineReports) != len(e.CandidateReports) || !isSHA256(e.BenchSHA256) ||
 		e.ArtifactKey != key || e.CandidateArtifactSHA256 != digest ||
 		!isSHA256(e.BaselineArtifactSHA256) || !isSHA256(e.CandidateArtifactSHA256) {
 		return false
 	}
+	baseLimiter := e.PlannedBaselineLimiter
+	switch e.SourceRecipe {
+	case "":
+		if e.PCComparison != nil || !limiterMoved(e.Comparison) {
+			return false
+		}
+		baseLimiter = e.Comparison.Base
+	case batchargmax.PairedLoad:
+		if e.Comparison != nil || e.SiteWindow == nil || !e.SiteWindow.Valid() ||
+			e.SiteWindow.PairedLoadEvidenceSHA256 == "" || baseLimiter != limiter.Latency || !pairedLoadPCQualified(e.PCComparison) ||
+			len(e.PCComparison.Baseline) != len(e.BaselineReports) || len(e.PCComparison.Target) != len(e.CandidateReports) {
+			return false
+		}
+	default:
+		return false
+	}
 	if e.planned() {
-		if !isSHA256(e.PlannedBaselinePTX) || e.PlannedBaselineLimiter != e.Comparison.Base || e.PlannedBaselineSHA256 != e.BaselineArtifactSHA256 {
+		if !isSHA256(e.PlannedBaselinePTX) || e.PlannedBaselineLimiter != baseLimiter || e.PlannedBaselineSHA256 != e.BaselineArtifactSHA256 {
 			return false
 		}
 	}

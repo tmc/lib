@@ -19,6 +19,8 @@ import (
 func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "paired-evidence-digest":
+			return runPairedEvidenceDigest(args[1:], stdout, stderr)
 		case "propose":
 			return runPropose(args[1:], stdout, stderr)
 		case "deployment-authorization":
@@ -30,6 +32,7 @@ func runEvaluate(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: cudavet evaluate -ledger FILE (-request FILE [options] | -best)")
 		fmt.Fprintln(stderr, "       cudavet evaluate propose -h")
+		fmt.Fprintln(stderr, "       cudavet evaluate paired-evidence-digest BENCH")
 		fmt.Fprintln(stderr, "       cudavet evaluate deployment-authorization -h")
 		fs.PrintDefaults()
 	}

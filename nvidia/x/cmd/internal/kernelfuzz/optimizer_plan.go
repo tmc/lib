@@ -201,7 +201,11 @@ func EvaluateOptimizerPlanWithSiteWindow(ctx context.Context, data []byte, req G
 func (p *OptimizerPlan) evaluate(ctx context.Context, req GateRequest, bench, advice []byte, baseline, candidate [][]byte, proof windowattest.Evidence) (HillClimbEntry, error) {
 	proposed := req
 	proposed.Cubin, proposed.CandidateSASS = nil, nil
-	id, err := candidateID(proposed)
+	identity := proposed
+	if p.SourceRecipe != "" {
+		identity.Cubin = req.Cubin
+	}
+	id, err := candidateID(identity)
 	if err != nil {
 		return HillClimbEntry{}, err
 	}
@@ -213,7 +217,7 @@ func (p *OptimizerPlan) evaluate(ctx context.Context, req GateRequest, bench, ad
 		return HillClimbEntry{}, fmt.Errorf("optimizer proposal parent does not match the baseline identity")
 	}
 	if p.Candidate.CandidateID != id || p.Candidate.Stage1 == nil || p.Candidate.Verdict != PendingGPU ||
-		p.Action.ID != "raise-occupancy" || !knownLimiter(p.Action.Relieves) ||
+		!validOptimizerPlanAction(p) ||
 		!isSHA256(p.BaselinePTXSHA256) || p.CandidatePTX == "" || contract.SHA256Hex([]byte(p.CandidatePTX)) != p.Candidate.Stage1.PTXSHA256 ||
 		contract.SHA256Hex(req.PTX) != p.Candidate.Stage1.PTXSHA256 ||
 		p.Candidate.Stage1.KernelName != req.KernelName || p.Candidate.Stage1.TargetArch != req.TargetArch {
@@ -223,6 +227,22 @@ func (p *OptimizerPlan) evaluate(ctx context.Context, req GateRequest, bench, ad
 		(!isSHA256(p.CompilerReceiptSHA256) || !isSHA256(p.Candidate.Stage1.CubinSHA256) ||
 			len(req.Cubin) == 0 || p.Candidate.Stage1.CubinSHA256 != contract.SHA256Hex(req.Cubin)) {
 		return HillClimbEntry{}, fmt.Errorf("evaluation CUBIN differs from the compiler-bound proposal")
+	}
+	if p.SourceRecipe != "" {
+		n := req.NVRTCBaseline
+		if n == nil || n.ReceiptSHA256 != p.CompilerReceiptSHA256 ||
+			n.NVDisasmSHA256 != p.Candidate.Stage1.NVDisasmSHA256 ||
+			n.ReceiptSHA256 != p.Candidate.Stage1.NVRTCReceiptSHA256 {
+			return HillClimbEntry{}, fmt.Errorf("paired-load evaluation requires the independently pinned candidate compiler receipt and disassembler")
+		}
+		witness, err := readNVRTCReceipt(n.ReceiptPath)
+		if err != nil || contract.SHA256Hex(witness) != n.ReceiptSHA256 {
+			return HillClimbEntry{}, fmt.Errorf("paired-load candidate compiler receipt differs from its pin")
+		}
+		if err := p.checkBatchArgmaxCompilerReceipt(req, req.PTX, req.Cubin, witness); err != nil {
+			return HillClimbEntry{}, err
+		}
+		req.nvrtcRecipeCandidate = true
 	}
 	e, err := evaluateOptimizerCandidate(ctx, req, bench, advice, baseline, candidate, p, proof)
 	if err != nil {

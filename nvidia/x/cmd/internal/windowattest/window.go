@@ -3,10 +3,12 @@
 package windowattest
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -46,11 +48,12 @@ func (o Options) Requested() bool { return o != (Options{}) }
 // Binding records the exact verified inputs. A Binding from JSON is only
 // retained provenance. Evidence must come from Verify for a new promotion.
 type Binding struct {
-	VerifierSHA256 string `json:"verifier_sha256"`
-	ReceiptSHA256  string `json:"receipt_sha256"`
-	CampaignSHA256 string `json:"campaign_sha256"`
-	PlanSHA256     string `json:"plan_sha256"`
-	GPU            string `json:"gpu_uuid"`
+	VerifierSHA256           string `json:"verifier_sha256"`
+	ReceiptSHA256            string `json:"receipt_sha256"`
+	CampaignSHA256           string `json:"campaign_sha256"`
+	PlanSHA256               string `json:"plan_sha256"`
+	GPU                      string `json:"gpu_uuid"`
+	PairedLoadEvidenceSHA256 string `json:"paired_load_evidence_sha256,omitempty"`
 }
 
 // Evidence represents a successful invocation of an explicitly pinned
@@ -72,7 +75,8 @@ func (e Evidence) Binding() Binding { return e.binding }
 // present. It does not rerun the verifier.
 func (b Binding) Valid() bool {
 	return validSHA(b.VerifierSHA256) && validSHA(b.ReceiptSHA256) &&
-		validSHA(b.CampaignSHA256) && validSHA(b.PlanSHA256) && physicalUUID(b.GPU)
+		validSHA(b.CampaignSHA256) && validSHA(b.PlanSHA256) && physicalUUID(b.GPU) &&
+		(b.PairedLoadEvidenceSHA256 == "" || validSHA(b.PairedLoadEvidenceSHA256))
 }
 
 // Matches checks provenance emitted by campaign-evidence against the binding.
@@ -87,6 +91,12 @@ func (b Binding) Matches(p map[string]string) bool {
 func (e Evidence) CheckBench(run benchfmt.Run) error {
 	if !e.binding.Valid() || len(e.trials) != 24 || len(run.Samples) != len(e.trials) {
 		return errors.New("optimizer benchmark lacks the verified six-block window")
+	}
+	if e.binding.PairedLoadEvidenceSHA256 != "" {
+		digest, err := PairedLoadEvidenceSHA256(run)
+		if err != nil || digest != e.binding.PairedLoadEvidenceSHA256 {
+			return errors.New("paired-load PC and diagnostic evidence differs from independent review")
+		}
 	}
 	for i, s := range run.Samples {
 		want := e.trials[i]
@@ -110,11 +120,29 @@ func (e Evidence) CheckBench(run benchfmt.Run) error {
 // of both inputs. A conforming verifier is self-contained or has separately
 // approved dependencies. The local sampled observer is not such an adapter.
 func Verify(ctx context.Context, opts Options, campaign, plan []byte) (Evidence, error) {
-	return verify(ctx, opts, campaign, plan, func(ctx context.Context, path string, args []string) error {
+	var proposal struct {
+		Recipe string `json:"source_recipe"`
+	}
+	if err := jsonv2.Unmarshal(plan, &proposal); err != nil {
+		return Evidence{}, fmt.Errorf("decode independently reviewed plan: %w", err)
+	}
+	var reply bytes.Buffer
+	e, err := verify(ctx, opts, campaign, plan, func(ctx context.Context, path string, args []string) error {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		return exec.CommandContext(ctx, path, args...).Run()
+		cmd := exec.CommandContext(ctx, path, args...)
+		if proposal.Recipe != "" {
+			cmd.Stdout = &boundedReply{buf: &reply}
+		}
+		return cmd.Run()
 	})
+	if err != nil || proposal.Recipe == "" {
+		return e, err
+	}
+	if err := bindPairedLoadReview(&e, reply.Bytes()); err != nil {
+		return Evidence{}, err
+	}
+	return e, nil
 }
 
 func verify(ctx context.Context, opts Options, campaign, plan []byte, run func(context.Context, string, []string) error) (Evidence, error) {
