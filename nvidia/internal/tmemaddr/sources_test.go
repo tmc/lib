@@ -120,6 +120,13 @@ func TestSources(t *testing.T) {
 			for _, s := range bad {
 				t.Errorf("%s: lane-dependent tensor memory address: %v", rel, s)
 			}
+			_, div, err := CheckCUDAConvergence(src)
+			if err != nil {
+				t.Errorf("%s: %v", rel, err)
+			}
+			for _, s := range div {
+				t.Errorf("%s: lane-dependent condition: %v", rel, s)
+			}
 		}
 		return nil
 	})

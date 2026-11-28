@@ -8,7 +8,7 @@ import (
 
 // TestTMEMAddressUniform checks that the tcgen05.ld and tcgen05.st of the
 // TMEM fixture pass the same taddr in every lane of the warp, as PTX ISA
-// 9.5 requires.
+// 9.5 requires, and that whole warps execute them.
 func TestTMEMAddressUniform(t *testing.T) {
 	f, err := GenerateFixture(SM100A)
 	if err != nil {
@@ -24,5 +24,12 @@ func TestTMEMAddressUniform(t *testing.T) {
 	}
 	for _, s := range append(bad, badPTX...) {
 		t.Errorf("lane-dependent tensor memory address: %v", s)
+	}
+	_, div, err := tmemaddr.CheckCUDAConvergence(f.CUDA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range div {
+		t.Errorf("lane-dependent condition: %v", s)
 	}
 }

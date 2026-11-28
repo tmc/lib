@@ -100,3 +100,31 @@ func tmemSources() []tmemSource {
 		{"umma nvfp4", CUDALowerUMMAGEMMOpts{Name: "k", N: 128, K: 768, Weight: clWeightNVFP4, Out: clF32, EpilogueCUDA: ep, BN: 128, Stages: 2, Params: params}.CUDA},
 	}
 }
+
+// TestTMEMConvergence checks that every warp-collective tcgen05
+// instruction the generators here emit, and every call of a helper issuing
+// one, runs under conditions that hold for whole warps: .sync.aligned
+// requires every thread of the warp to execute it. TCGen05LdRed's,
+// TCGen05LdSpCompress's and SSMChunkSchedule's loads and stores used to
+// run under per-thread conditions such as row < M and tid < L, and fail
+// this test.
+func TestTMEMConvergence(t *testing.T) {
+	for _, tt := range tmemSources() {
+		t.Run(tt.name, func(t *testing.T) {
+			src, err := tt.src()
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, bad, err := tmemaddr.CheckCUDAConvergence(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n == 0 {
+				t.Fatal("source has no warp-collective tcgen05 instruction")
+			}
+			for _, s := range bad {
+				t.Errorf("lane-dependent condition: %v", s)
+			}
+		})
+	}
+}

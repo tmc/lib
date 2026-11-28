@@ -824,9 +824,10 @@ func (g TCGen05GEMM) CUDA() (string, error) {
 `)
 	}
 
-	// BM is 64 or 128, so tid < BM holds for whole warps: each warp runs the
-	// .sync.aligned tcgen05.ld of its rows, and only the stores test m_total.
-	b.WriteString(`    if (tid < BM) {
+	// BM is 64 or 128, so warp < BM / 32 selects whole warps: each warp runs
+	// the .sync.aligned tcgen05.ld of its rows, and only the stores test
+	// m_total.
+	b.WriteString(`    if ((tid >> 5) < BM / 32) {
         const int gm = bm0 + tid;
         const bool live = gm < m_total;
 `)

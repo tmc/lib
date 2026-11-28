@@ -356,10 +356,13 @@ func (k TCGen05TMAMulticastGatherGEMM) CUDA() (string, error) {
     if constexpr (SCATTER_OUT != 0) {
         for (int batch = 0; batch < 32; ++batch) {
             const int r_lo = batch * 4;
-            if (local_row >= r_lo && local_row < r_lo + 4) {
+            // Rows r_lo..r_lo+3 are in warp r_lo / 32. tcgen05.ld is
+            // .sync.aligned, so that whole warp loads and its 4 lanes
+            // holding those rows store.
+            if (warp == r_lo / 32) {
                 for (int col = 0; col < N; ++col) {
-                    smem_epilogue[(local_row - r_lo) * N + col] =
-                        eg_tcgen05_ld_row(tmem, warp, taddr + (uint32_t)col);
+                    const float v = eg_tcgen05_ld_row(tmem, warp, taddr + (uint32_t)col);
+                    if (local_row >= r_lo && local_row < r_lo + 4) smem_epilogue[(local_row - r_lo) * N + col] = v;
                 }
             }
             __syncthreads();

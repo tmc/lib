@@ -341,6 +341,8 @@ __global__ void __launch_bounds__(128) %[1]s(
     constexpr int T = L * NC;
     constexpr uint32_t COLS = %[8]d, C_W = 0, C_Z = D, C_O = D + L, C_M = D + 2 * L;
     constexpr float ETA = %[9]s, KEEP = %[10]s, MU = %[11]s, EPS = %[12]s;
+    // D is a multiple of 32, so warp < D / 32 selects whole warps, as the
+    // .sync.aligned tcgen05.ld and tcgen05.st require.
     const int tid = threadIdx.x, warp = tid >> 5;
     EG_TM_BUF(tm);
     EG_TM_SHARED(uint32_t, slot, [1]);
@@ -394,7 +396,7 @@ __global__ void __launch_bounds__(128) %[1]s(
                 eg_tm_commit(&mbar[0]);
             }
             eg_tm_wait(&mbar[0], &phase);
-            if (tid < D) {
+            if (warp < D / 32) {
                 for (int t = 0; t < L; ++t) gt[eg_cm_idx(tid, t, L)] = eg_tm_ld(tm, tid, base + C_Z + t);
             }
             __syncthreads();
@@ -427,7 +429,7 @@ __global__ void __launch_bounds__(128) %[1]s(
                 }
             }
             // 3. Decay the resident state in TMEM.
-            if (tid < D) {
+            if (warp < D / 32) {
                 if (TITANS) {
                     if (c > 0) for (int i = 0; i < D; ++i) eg_tm_st(tm, tid, base + C_M + i, MU * eg_tm_ld(tm, tid, base + C_M + i));
                 } else {
@@ -442,7 +444,7 @@ __global__ void __launch_bounds__(128) %[1]s(
                 eg_tm_commit(&mbar[0]);
             }
             eg_tm_wait(&mbar[0], &phase);
-            if (TITANS && tid < D) {
+            if (TITANS && warp < D / 32) {
                 for (int i = 0; i < D; ++i) {
                     eg_tm_st(tm, tid, base + C_W + i, KEEP * eg_tm_ld(tm, tid, base + C_W + i) + eg_tm_ld(tm, tid, base + C_M + i));
                 }
@@ -456,12 +458,12 @@ __global__ void __launch_bounds__(128) %[1]s(
                 eg_tm_commit(&mbar[0]);
             }
             eg_tm_wait(&mbar[0], &phase);
-            if (tid < D) {
+            if (warp < D / 32) {
                 for (int t = 0; t < L; ++t) out[(r0 + t) * D + tid] = eg_tm_ld(tm, tid, base + C_O + t);
             }
             __syncthreads();
         }
-        if (tid < D) {
+        if (warp < D / 32) {
             for (int i = 0; i < D; ++i) w[((size_t)h * D + tid) * D + i] = eg_tm_ld(tm, tid, base + C_W + i);
         }
         eg_tm_sync();

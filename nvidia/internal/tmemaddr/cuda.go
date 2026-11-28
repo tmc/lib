@@ -8,15 +8,21 @@ import (
 	"strings"
 )
 
-// A Site is a tcgen05.ld or tcgen05.st whose address depends on the lane id.
+// A Site is a tcgen05.ld or tcgen05.st whose address depends on the lane
+// id, or a warp-collective tcgen05 instruction or call under a condition
+// that does.
 type Site struct {
 	Line int    // 1-based line of the instruction in the source
 	Func string // enclosing function, or "" for PTX outside one
 	Op   string // the instruction's opcode, such as tcgen05.ld.sync.aligned.32x32b.x1.b32
 	Addr string // the address operand
+	Cond string // for CheckCUDAConvergence, the lane-dependent condition
 }
 
 func (s Site) String() string {
+	if s.Cond != "" {
+		return fmt.Sprintf("line %d: %s: %s under (%s)", s.Line, s.Func, s.Op, s.Cond)
+	}
 	if s.Func == "" {
 		return fmt.Sprintf("line %d: %s [%s]", s.Line, s.Op, s.Addr)
 	}
@@ -306,6 +312,7 @@ func (f *function) tainted(p *program, expr []token) bool {
 }
 
 type asmStmt struct {
+	pos      int // index of the asm keyword in the body
 	line     int
 	template string
 	outputs  int
@@ -388,7 +395,7 @@ func asmStmts(body []token) []asmStmt {
 		}
 		end := match(body, j)
 		inner := body[j+1 : min(end, len(body))]
-		a := asmStmt{line: body[i].line}
+		a := asmStmt{pos: i, line: body[i].line}
 		k := 0
 		for ; k < len(inner) && inner[k].kind == 's'; k++ {
 			a.template += unquote(inner[k].s)
@@ -568,6 +575,14 @@ func (f *function) sources(p *program, expr []token) sources {
 			}
 			for k := i; k <= end && k < len(expr); k++ {
 				clean[k] = true
+			}
+		case (t.s == "<" || t.s == ">=") && i >= 3 && text(expr[i-3:i]) == "threadIdx.x":
+			// threadIdx.x < 32k holds for whole warps of a block whose
+			// warps are runs of 32 consecutive threadIdx.x.
+			if v, ok := literal(expr[i+1:]); ok && v > 0 && v%32 == 0 {
+				for k := i - 3; k < i; k++ {
+					clean[k] = true
+				}
 			}
 		case t.s == ">>" || t.s == "/" || t.s == "&":
 			if i == 0 || !(expr[i-1].kind == 'i' || expr[i-1].kind == 'n' || expr[i-1].s == ")" || expr[i-1].s == "]") {

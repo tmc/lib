@@ -146,7 +146,9 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_red_f32(
     const uint32_t base_taddr = slot_tmem[0];
 
     // 2. Stage in_tmem [M, N] into TMEM via 4-warp 32-row partitioned tcgen05.st.
-    if (row < M) {
+    // M is a multiple of 32, so warp < M / 32 selects whole warps, as the
+    // .sync.aligned tcgen05.st and tcgen05.ld require.
+    if (warp < M / 32) {
         for (int col = 0; col < N; ++col) {
             eg_tcgen05_st_row(tmem, warp, base_taddr + (uint32_t)col, in_tmem[row * N + col]);
         }
@@ -156,7 +158,7 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_red_f32(
 
     // 3. Load 4-column chunks from TMEM with inline tcgen05.ld.red reduction.
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1030 || __CUDA_ARCH__ == 1070) && !defined(EG_EMU)
-    if (row < M) {
+    if (warp < M / 32) {
         for (int col = 0; col < N; col += 4) {
             float r0, r1, r2, r3, redval;
             const uint32_t taddr = ((uint32_t)(32 * (warp & 3)) << 16) | ((base_taddr + (uint32_t)col) & 0xffffu);
@@ -175,7 +177,7 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_red_f32(
 #endif
 
     // 4. Exact host-emulation and device fallback for out_data [M, N] and out_row_red [M].
-    if (row < M) {
+    if (warp < M / 32) {
         float row_acc = 0.0f;
         bool has_acc = false;
         bool seen_nan = false;
@@ -446,10 +448,14 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_spcompress_f32(
     __syncthreads();
     const uint32_t base_taddr = slot_tmem[0];
 
-    // 2. Stage in_tmem [M, N] into TMEM.
-    if (row < M) {
+    // 2. Stage in_tmem [M, N] into TMEM. M need not be a multiple of 32,
+    // so a warp holding row M - 1 has lanes past it: tcgen05.st and
+    // tcgen05.ld are .sync.aligned, so the whole warp issues them, and only
+    // live lanes read and write global memory.
+    const bool live = row < M;
+    if (warp * 32 < M) {
         for (int col = 0; col < N; ++col) {
-            eg_tcgen05_st_row(tmem, warp, base_taddr + (uint32_t)col, in_tmem[row * N + col]);
+            eg_tcgen05_st_row(tmem, warp, base_taddr + (uint32_t)col, live ? in_tmem[row * N + col] : 0.0f);
         }
     }
     eg_tcgen05_wait_st();
@@ -460,19 +466,21 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_spcompress_f32(
 
     // 3. Issue Rubin sm_107a PTX tcgen05.ld{.red}.spcompress instruction on device.
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 1070 && !defined(EG_EMU)
-    if (row < M) {
+    if (warp * 32 < M) {
         for (int g = 0; g < num_groups; ++g) {
 %s
-            out_cdata[row * (N / 2) + 2 * g + 0] = c0;
-            out_cdata[row * (N / 2) + 2 * g + 1] = c1;
-            out_mdata[row * mdata_words + (g >> 3)] = mdata_word;
+            if (live) {
+                out_cdata[row * (N / 2) + 2 * g + 0] = c0;
+                out_cdata[row * (N / 2) + 2 * g + 1] = c1;
+                out_mdata[row * mdata_words + (g >> 3)] = mdata_word;
+            }
         }
     }
 #endif
 
     // 4. Exact 2:4 structured pruning, 2-bit metadata packing, and row reduction.
-    if (row < M) {
-        for (int w = 0; w < mdata_words; ++w) {
+    if (warp * 32 < M) {
+        for (int w = 0; live && w < mdata_words; ++w) {
             out_mdata[row * mdata_words + w] = 0u;
         }
         float row_acc = 0.0f;
@@ -524,12 +532,14 @@ __global__ void __launch_bounds__(128) eg_tcgen05_ld_spcompress_f32(
                 idx0 = idx1;
                 idx1 = tmp;
             }
-            out_cdata[row * (N / 2) + 2 * g + 0] = vals[idx0];
-            out_cdata[row * (N / 2) + 2 * g + 1] = vals[idx1];
-            const uint32_t nibble = (uint32_t)(idx0 & 0x3) | ((uint32_t)(idx1 & 0x3) << 2);
-            out_mdata[row * mdata_words + (g >> 3)] |= (nibble << (4 * (g & 7)));
+            if (live) {
+                out_cdata[row * (N / 2) + 2 * g + 0] = vals[idx0];
+                out_cdata[row * (N / 2) + 2 * g + 1] = vals[idx1];
+                const uint32_t nibble = (uint32_t)(idx0 & 0x3) | ((uint32_t)(idx1 & 0x3) << 2);
+                out_mdata[row * mdata_words + (g >> 3)] |= (nibble << (4 * (g & 7)));
+            }
         }
-        if (out_row_red != nullptr) {
+        if (live && out_row_red != nullptr) {
             out_row_red[row] = has_acc ? row_acc : __uint_as_float(0x7fc00000u);
         }
     }

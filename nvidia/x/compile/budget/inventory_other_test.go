@@ -379,12 +379,11 @@ func tcgen05Units() []unit {
 			kernels: []kernel{{entry: "_Z11lora_nativeiiPKiS0_S0_S0_S0_S0_PKfS2_S2_S2_S2_Pf", block: tcgen05GridThreads(lora.Grid(64)), smem: lora.SharedBytes(), declared: lora.SharedBytes(), launcher: recurrent}},
 		},
 		{
-			name:       "tcgen05/ssm",
-			archs:      []string{sm100a},
-			flags:      tcgen05Flags,
-			source:     ssm.CUDAFile,
-			kernels:    []kernel{{entry: "_Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_", block: tcgen05GridThreads(ssm.Grid(2, 1)), smem: ssm.SharedBytes(), declared: ssm.SharedBytes(), launcher: recurrent}},
-			exceptions: map[string]exception{"sm_100a _Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_": {frame: 8, stores: 4, loads: 8, why: "known, not fixed in this lane"}},
+			name:    "tcgen05/ssm",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  ssm.CUDAFile,
+			kernels: []kernel{{entry: "_Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_", block: tcgen05GridThreads(ssm.Grid(2, 1)), smem: ssm.SharedBytes(), declared: ssm.SharedBytes(), launcher: recurrent}},
 		},
 		{
 			name:    "tcgen05/ttt",

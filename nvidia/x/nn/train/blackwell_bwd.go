@@ -821,9 +821,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         eg_bwd_tcgen05_wait();
         __syncthreads();
+        // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
+        // loads, and lanes 0..15 hold the 16 rows of the tile.
+        float acc[16];
+        eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
         if (tid < 16) {
-            float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dX + (size_t)(mb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }
@@ -846,9 +848,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         eg_bwd_tcgen05_wait();
         __syncthreads();
+        // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
+        // loads, and lanes 0..15 hold the 16 rows of the tile.
+        float acc[16];
+        eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
         if (tid < 16) {
-            float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dW + (size_t)(nb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }
@@ -910,9 +914,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         eg_bwd_tcgen05_wait();
         __syncthreads();
+        // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
+        // loads, and lanes 0..15 hold the 16 rows of the tile.
+        float acc[16];
+        eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
         if (tid < 16) {
-            float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dX + (size_t)(mb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }
@@ -964,9 +970,11 @@ func (g TCGen05LinearBackward) CUDA() (string, error) {
         __syncthreads();
         eg_bwd_tcgen05_wait();
         __syncthreads();
+        // tcgen05.ld is warp-collective (.sync.aligned): the whole warp
+        // loads, and lanes 0..15 hold the 16 rows of the tile.
+        float acc[16];
+        eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
         if (tid < 16) {
-            float acc[16];
-            eg_bwd_tcgen05_ld_f32(acc, tmem_d, 0, 0, 16);
             float* const dst = dW + (size_t)(nb * 16 + tid) * K + kb * 16;
             for (int c = 0; c < 16; ++c) dst[c] = acc[c];
         }

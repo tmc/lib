@@ -469,6 +469,9 @@ __global__ void __launch_bounds__(128) %[1]s(
     constexpr int DK = %[3]d, DV = %[4]d, L = %[5]d, NC = %[6]d, CW = %[7]d, DELTA = %[9]d;
     constexpr int T = L * NC;
     constexpr uint32_t COLS = %[10]d, C_S = 0, C_A = DK, C_Y = DK + L, C_O = DK + 2 * L;
+    // L and DV are multiples of 32, so warp < L / 32 and warp < DV / 32
+    // select whole warps, as the .sync.aligned tcgen05.ld and tcgen05.st
+    // require.
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
     EG_TM_BUF(tm);
     EG_TM_SHARED(uint32_t, slot, [1]);
@@ -495,7 +498,7 @@ __global__ void __launch_bounds__(128) %[1]s(
             if (tid < L) for (int ch = 0; ch < D; ++ch) put(tid, ch, x[(t0 + tid) * D + ch], 0);
             return;
         }
-        if (tid < L) for (int ch = 0; ch < D; ++ch) eg_tm_st(tm, tid, base + C_A + ch, x[(t0 + tid) * D + ch]);
+        if (warp < L / 32) for (int ch = 0; ch < D; ++ch) eg_tm_st(tm, tid, base + C_A + ch, x[(t0 + tid) * D + ch]);
         for (int j = 0; j < CW; ++j) {
             if (j > 0) {
                 eg_tm_sync();
@@ -505,7 +508,7 @@ __global__ void __launch_bounds__(128) %[1]s(
                 }
                 eg_tm_wait(&mbar[0], &phase);
             }
-            if (tid < L) {
+            if (warp < L / 32) {
                 for (int ch = 0; ch < D; ++ch) {
                     float xv = eg_tm_ld(tm, tid, base + C_A + ch);
                     if (j > 0 && warp == 0) {
@@ -561,7 +564,7 @@ __global__ void __launch_bounds__(128) %[1]s(
             if (DELTA) {
                 // 3. Solve (I + A) U = diag(β)(V - diag(g) K Sᵀ) with
                 // A[t][s] = β_t g_t/g_s k_t·k_s for s < t, one state row per thread.
-                if (tid < L) {
+                if (warp < L / 32) {
                     for (int s = 0; s < L; ++s) {
                         const float kk = eg_tm_ld(tm, tid, base + C_A + s);
                         ws[tid * L + s] = s < tid ? bt[tid] * expf(lg[tid] - lg[s]) * kk : 0.0f;
@@ -572,7 +575,7 @@ __global__ void __launch_bounds__(128) %[1]s(
                     eg_tm_mma_ss(tm, base + C_A, kp, qs, L, DK, 0);
                     eg_tm_commit(&mbar[0]);
                 }
-                if (tid < DV) {
+                if (warp < DV / 32) {
                     for (int t = 0; t < L; ++t) {
                         float r = ut[eg_cm_idx(tid, t, L)];
                         if (c > 0) r -= expf(lg[t]) * eg_tm_ld(tm, tid, base + C_Y + t);
@@ -587,7 +590,7 @@ __global__ void __launch_bounds__(128) %[1]s(
 
             // 4. W[t][s] = g_t/g_s q_t·k_s (s <= t) from P[s][t] = k_s·q_t, and
             // K~[i][s] = g_L/g_s k_s[i]; decay O and S in TMEM.
-            if (tid < L) {
+            if (warp < L / 32) {
                 for (int t = 0; t < L; ++t) {
                     const float p = eg_tm_ld(tm, tid, base + C_A + t);
                     ws[eg_cm_idx(t, tid, L)] = t >= tid ? expf(lg[t] - lg[tid]) * p : 0.0f;
@@ -598,7 +601,7 @@ __global__ void __launch_bounds__(128) %[1]s(
                 const float gk = expf(lg[L - 1] - lg[tid]);
                 for (int i = 0; i < DK; ++i) qs[eg_cm_idx(i, tid, L)] = gk * kp[eg_cm_idx(tid, i, DK)];
             }
-            if (c > 0 && tid < DV) {
+            if (c > 0 && warp < DV / 32) {
                 for (int t = 0; t < L; ++t) eg_tm_st(tm, tid, base + C_O + t, expf(lg[t]) * eg_tm_ld(tm, tid, base + C_O + t));
                 const float gl = expf(lg[L - 1]);
                 for (int i = 0; i < DK; ++i) eg_tm_st(tm, tid, base + C_S + i, gl * eg_tm_ld(tm, tid, base + C_S + i));
@@ -612,12 +615,12 @@ __global__ void __launch_bounds__(128) %[1]s(
                 eg_tm_commit(&mbar[0]);
             }
             eg_tm_wait(&mbar[0], &phase);
-            if (tid < DV) {
+            if (warp < DV / 32) {
                 for (int t = 0; t < L; ++t) out[((size_t)h * T + t0 + t) * DV + tid] = eg_tm_ld(tm, tid, base + C_O + t);
             }
             __syncthreads();
         }
-        if (tid < DV) {
+        if (warp < DV / 32) {
             for (int i = 0; i < DK; ++i) state[((size_t)h * DV + tid) * DK + i] = eg_tm_ld(tm, tid, base + C_S + i);
         }
         eg_tm_sync();
