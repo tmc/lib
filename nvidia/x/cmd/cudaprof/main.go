@@ -76,6 +76,9 @@ func run() error {
 	if isKernelInvocation(os.Args[1:]) {
 		return runKernelCLI(os.Args[1:], os.Stdout)
 	}
+	if isDispatchProofInvocation(os.Args[1:]) {
+		return runDispatchProofCLI(os.Args[1:], os.Stdout)
+	}
 	if cmd, ok := lookupCommand(os.Args[1]); ok {
 		return cmd.invoke(os.Args[1:])
 	}
