@@ -277,6 +277,9 @@ func (w *walker) run() error {
 		}
 		guard, err := w.guard(inst)
 		if err != nil {
+			if w.pending < 0 && w.skipSyncFreeHammock(inst) {
+				continue
+			}
 			return err
 		}
 		if guard.allFalse && !guard.flag {
@@ -777,12 +780,136 @@ func (w *walker) protocol(inst ptx.Instruction) (done, handled bool, err error) 
 		return false, true, nil
 	case strings.HasPrefix(op, "bar.warp.sync"):
 		return w.warpSync(inst, ops)
+	case strings.HasPrefix(op, "shfl.sync"):
+		return w.shflSync(inst, ops)
 	case strings.HasPrefix(op, "bar.") || strings.HasPrefix(op, "barrier."):
 		return true, true, w.fail(inst, "barrier form is outside the model")
 	case strings.HasPrefix(op, "elect.sync"):
 		return false, true, w.electSync(inst, ops)
 	}
 	return false, false, nil
+}
+
+// skipSyncFreeHammock conservatively skips a data-dependent forward branch
+// whose skipped region [w.pc+1, target) contains only allowlisted pure local
+// non-sync, non-shared instructions and forward branches strictly inside
+// [w.pc+1, target]. All registers written inside the region are marked unknown.
+func (w *walker) skipSyncFreeHammock(inst ptx.Instruction) bool {
+	if inst.Opcode != "bra" && inst.Opcode != "bra.uni" {
+		return false
+	}
+	target, ok := w.s.labels[strings.TrimSpace(inst.Operands)]
+	if !ok || target <= w.pc || target > len(w.s.k.Instructions) {
+		return false
+	}
+	insts := w.s.k.Instructions
+	for i := w.pc + 1; i < target; i++ {
+		sub := insts[i]
+		op := sub.Opcode
+		if op == "bra" || op == "bra.uni" {
+			t, ok := w.s.labels[strings.TrimSpace(sub.Operands)]
+			if !ok || t <= i || t > target {
+				return false
+			}
+			continue
+		}
+		if !isSyncFreeLocalOp(op) {
+			return false
+		}
+	}
+	for i := w.pc + 1; i < target; i++ {
+		for _, d := range destinations(insts[i]) {
+			w.regs[d] = unknown
+		}
+	}
+	w.pc = target
+	return true
+}
+
+// syncFreeLocalMnemonics is the strict allowlist of pure local, non-sync,
+// non-shared PTX mnemonics permitted inside a skipped data-dependent hammock.
+var syncFreeLocalMnemonics = map[string]bool{
+	"mov": true, "cvt": true, "cvta": true, "selp": true, "setp": true, "set": true,
+	"slct": true, "prmt": true, "bfe": true, "bfi": true, "bfind": true, "brev": true,
+	"clz": true, "popc": true, "copysign": true, "testp": true,
+	"add": true, "sub": true, "mul": true, "mad": true, "fma": true, "div": true,
+	"rem": true, "abs": true, "neg": true, "min": true, "max": true, "sad": true,
+	"dp4a": true, "dp2a": true, "rcp": true, "sqrt": true, "rsqrt": true,
+	"sin": true, "cos": true, "lg2": true, "ex2": true, "tanh": true,
+	"and": true, "or": true, "xor": true, "not": true, "cnot": true,
+	"shl": true, "shr": true, "shf": true, "lop3": true, "nop": true,
+}
+
+func isSyncFreeLocalOp(op string) bool {
+	if op == "" {
+		return false
+	}
+	// Defense-in-depth: reject any synchronization, shared-memory, collective,
+	// async, atomic, warp/warpgroup, or cluster-scoped op regardless of prefix.
+	for _, sub := range []string{
+		".sync", ".aligned", "shared", "wgmma", "multimem",
+		"setmaxnreg", "griddepcontrol", "tcgen05", "mbarrier", "cp.async",
+	} {
+		if strings.Contains(op, sub) {
+			return false
+		}
+	}
+	parts := strings.Split(op, ".")
+	mn := parts[0]
+	for _, part := range parts {
+		for _, tok := range strings.Split(part, "::") {
+			switch tok {
+			case "bar", "barrier", "atom", "red", "volatile", "async",
+				"acquire", "release", "acq_rel", "relaxed", "proxy",
+				"mmio", "cluster", "sync", "aligned", "shared":
+				return false
+			}
+		}
+	}
+	if syncFreeLocalMnemonics[mn] {
+		return true
+	}
+	// Allow only ordinary non-shared, non-volatile, non-ordering loads/stores
+	// with an explicit non-shared address space (global, local, const, param).
+	if mn == "ld" || mn == "st" {
+		hasSpace := false
+		for _, mod := range parts[1:] {
+			switch mod {
+			case "global", "local", "const", "param":
+				hasSpace = true
+			}
+		}
+		return hasSpace
+	}
+	return false
+}
+
+// shflSync models shfl.sync.* as a warp collective of the lanes in its member
+// mask, one instance per warp, matched by occurrence like bar.warp.sync.
+func (w *walker) shflSync(inst ptx.Instruction, ops []string) (done, handled bool, err error) {
+	if len(ops) < 5 {
+		return true, true, w.fail(inst, "missing operands")
+	}
+	mask, err := w.count(inst, ops[len(ops)-1], "member mask")
+	if err != nil {
+		return true, true, err
+	}
+	mask &= 1<<32 - 1
+	warp := w.members[0] / 32
+	for _, t := range w.members {
+		if t/32 != warp {
+			w.split(w.partition(func(i int) string { return strconv.Itoa(w.members[i] / 32) }))
+			return true, true, nil
+		}
+		if mask&(1<<(t%32)) == 0 {
+			return true, true, w.fail(inst, "thread %d executes shfl.sync outside its member mask", t)
+		}
+	}
+	id := -1024 - int64(warp)
+	w.emit(specOp{kind: opBarSync, line: inst.Line, opcode: inst.Opcode, barID: id, barN: int64(bits.OnesCount64(uint64(mask))), occ: w.occ[id]})
+	w.occ[id]++
+	w.kill(inst)
+	return false, true, nil
 }
 
 // warpSync models bar.warp.sync as a collective of the lanes in its member

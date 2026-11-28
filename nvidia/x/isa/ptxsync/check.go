@@ -185,6 +185,12 @@ func fullBarrier(in *ptxast.Instr) (uint8, bool) {
 }
 
 func localInstruction(in *ptxast.Instr) bool {
+	if in.Guard != nil {
+		return false
+	}
+	if in.Mnemonic == "ld" {
+		return localParamLoad(in)
+	}
 	if !slices.Contains([]string{"mov", "add", "sub", "and", "or", "xor"}, in.Mnemonic) {
 		return false
 	}
@@ -209,6 +215,30 @@ func localInstruction(in *ptxast.Instr) bool {
 		}
 	}
 	return true
+}
+
+func localParamLoad(in *ptxast.Instr) bool {
+	if len(in.Mods) < 2 || in.Mods[0] != "param" || len(in.Args) != 2 {
+		return false
+	}
+	typ := in.Mods[len(in.Mods)-1]
+	if !slices.Contains([]string{"b8", "b16", "b32", "b64", "u8", "u16", "u32", "u64", "s8", "s16", "s32", "s64", "f16", "f32", "f64"}, typ) {
+		return false
+	}
+	for _, m := range in.Mods[1 : len(in.Mods)-1] {
+		if m != "v2" && m != "v4" {
+			return false
+		}
+	}
+	if _, ok := in.Args[0].(*ptxast.Reg); !ok {
+		return false
+	}
+	addr, ok := in.Args[1].(*ptxast.Addr)
+	if !ok {
+		return false
+	}
+	_, ok = addr.Base.(*ptxast.Sym)
+	return ok
 }
 
 func orderingGap(in *ptxast.Instr) string {

@@ -39,7 +39,7 @@ const (
 	SyncAccepted    SyncVerdict = "accepted"    // well-synchronized for the launch
 	SyncRejected    SyncVerdict = "rejected"    // a check failed; see Witness
 	SyncUnsupported SyncVerdict = "unsupported" // outside the model; see Witness
-	SyncNoBarriers  SyncVerdict = "no barriers" // no mbarrier events to check
+	SyncNoBarriers  SyncVerdict = "no barriers" // no mbarrier or collective sync events to check
 )
 
 // SyncCheck names the step of CheckSync that produced a witness.
@@ -199,6 +199,10 @@ func CheckSync(k *ptx.Kernel, l SyncLaunch) (*SyncResult, error) {
 		return r, nil
 	}
 	if !g.hasBarriers() {
+		if len(g.bsync) > 0 {
+			r.Verdict = SyncAccepted
+			return r, nil
+		}
 		r.Verdict = SyncNoBarriers
 		return r, nil
 	}
@@ -404,7 +408,9 @@ func (g *syncGraph) matchBarSync(l SyncLaunch) *SyncWitness {
 		n, have := g.bsyncN[k], int64(g.bsyncT[k])
 		if n < 0 || have != n {
 			what := fmt.Sprintf("bar.sync %d", k[0])
-			if k[0] < 0 {
+			if k[0] <= -1024 {
+				what = fmt.Sprintf("shfl.sync of warp %d", -1024-k[0])
+			} else if k[0] < 0 {
 				what = fmt.Sprintf("bar.warp.sync of warp %d", -1-k[0])
 			}
 			return &SyncWitness{
