@@ -118,7 +118,7 @@ func rulePriority(rule string) int {
 		return 1
 	case "narrow-ldg-loads":
 		return 2
-	case "tensor-pipe-starved", "arch-features-unused", "no-tcgen05-mma", "warp-mma-tcgen05":
+	case "tensor-pipe-starved", "no-tcgen05-mma", "warp-mma-tcgen05":
 		return 3
 	case "spill", "gpr-limit":
 		return 4

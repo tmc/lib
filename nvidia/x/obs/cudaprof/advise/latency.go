@@ -141,7 +141,7 @@ func auditLatencyBoundKernelsWithOccupancy(cap *obsprofcore.Capture, report *Rep
 					Location:        Location{Kernel: g.name},
 					Finding: fmt.Sprintf("Wave quantization tail inefficiency: kernel %q holds %.1f%% of kernel time (%.3f ms over %d launches) and launches %d CTAs across %d waves on %s (%d CTA/SM, wave capacity %d CTAs, tail wave %d/%d CTAs, %.1f%% wave efficiency)",
 						g.name, share, float64(g.totalNs)/1e6, g.launches, ctas, waves, sms.describe(), activeBlocks, waveCap, tailCTAs, waveCap, tailEff*100),
-					ActionableRecommendation: "Adjust tile M/N sizes or use split-K / persistent CTA scheduling so total CTAs fill complete waves across all SMs (for example multiples of 152 CTAs on GB300) instead of stranding SMs during a sparse tail wave.",
+					ActionableRecommendation: waveQuantRecommendation(g.name, waveCap),
 					NextMeasurement:          "compare device time with split-K or adjusted tile geometry that raises wave efficiency above 75% and verify sm__cycles_active.avg",
 				})
 			}

@@ -111,7 +111,17 @@ func auditWaveQuantization(cap *obsprofcore.Capture, report *Report, resources [
 		return ranked[i].name < ranked[j].name
 	})
 
+	alreadyFlagged := make(map[string]bool)
+	for _, it := range report.Items {
+		if it.Rule == "wave-quantization" && it.Location.Kernel != "" {
+			alreadyFlagged[it.Location.Kernel] = true
+		}
+	}
+
 	for _, g := range ranked {
+		if alreadyFlagged[g.name] {
+			continue
+		}
 		share := float64(g.totalNs) * 100.0 / float64(total)
 		if share < waveQuantMinSharePct {
 			break
