@@ -172,6 +172,9 @@ func TestCmdBisectEndToEndControlFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			ctrlFile := filepath.Join(dir, "nn_bisect.pat")
+			if err := os.WriteFile(ctrlFile, []byte("y\n"), 0600); err != nil {
+				t.Fatalf("initialize control file: %v", err)
+			}
 			readyFile := filepath.Join(dir, "server.addr")
 
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

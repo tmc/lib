@@ -47,9 +47,10 @@ if _bisect.allow_fa4_decode(layer_idx): ...
 
 ## Running `cmd/bisect` Against a Long-Lived Server
 
-1. Start the SGLang server once with `NN_BISECT_FILE` (and optionally
-   `NN_BISECT_LOG` if the probe reads matched lines from a shared log file
-   rather than server stderr):
+1. Write an initial pattern to the file before starting the SGLang server.
+   Use `n` to start on stock kernels or `y` to start with the overlay enabled.
+   The worker requires a nonempty, valid pattern when `NN_BISECT_FILE` is set.
+   Set `NN_BISECT_LOG` if the probe reads matches from a shared log file:
 
    ```sh
    NN_BISECT_FILE=/tmp/nn_bisect.pat \
