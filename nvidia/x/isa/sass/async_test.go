@@ -422,6 +422,321 @@ func TestAsyncSpills(t *testing.T) {
 	}
 }
 
+// TestAsyncThreads checks the range of threadIdx.x on each path, from
+// the comparisons of tid with a constant that guard branches, exits and
+// instructions. Threads copy 16-byte rows at R5 = 16*tid into a tile; a
+// read of the word at 0x208, in row 32, is apart from the copies only if
+// thread 32 does not copy.
+func TestAsyncThreads(t *testing.T) {
+	l := sass.ParamLayout{Base: 0x210, Size: 8, Params: ptrs(1)}
+	const head = `
+        /*0000*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*0010*/                   S2R R0, SR_TID.X ;
+        /*0020*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0030*/                   UMOV UR4, 0x400 ;
+        /*0040*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0050*/                   LEA R5, R0, UR4, 0x4 ;
+`
+	tests := []struct {
+		name, body string
+		want       string
+	}{
+		// A branch past the copy for tid > 31.
+		{"copy by the first warp", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, ""},
+		{"copy by the first 33 threads", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x20, PT ;
+        /*0070*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, "unproved"},
+		// The fall-through of @!P1 BRA is P1.
+		{"copy by the other warps", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/              @!P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, "unproved"},
+		{"copy on the taken side", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/              @!P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   BRA ` + "`" + `(.L_x_1) ;
+.L_x_0:
+        /*0090*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00a0*/                   LDGDEPBAR ;
+.L_x_1:
+        /*00b0*/                   LDS R8, [UR4+0x208] ;
+        /*00c0*/                   EXIT ;
+`, ""},
+		{"other warps exit", head + `
+        /*0060*/                   ISETP.GT.U32.AND P0, PT, R0, 0x1f, PT ;
+        /*0070*/               @P0 EXIT ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, ""},
+		{"first warp exits", head + `
+        /*0060*/                   ISETP.LT.U32.AND P0, PT, R0, 0x20, PT ;
+        /*0070*/               @P0 EXIT ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, "unproved"},
+		{"guarded copy", head + `
+        /*0060*/                   ISETP.LT.U32.AND P0, PT, R0, 0x20, PT ;
+        /*0070*/               @P0 LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0080*/                   LDGDEPBAR ;
+        /*0090*/                   LDS R8, [UR4+0x208] ;
+        /*00a0*/                   EXIT ;
+`, ""},
+		// Only threads 34 and up read, from row 2 on.
+		{"guarded read", head + `
+        /*0060*/                   ISETP.GT.U32.AND P0, PT, R0, 0x21, PT ;
+        /*0070*/                   LDGSTS.E.BYPASS.128 [UR4+0x10], desc[UR6][R2.64] ;
+        /*0080*/                   LDGDEPBAR ;
+        /*0090*/               @P0 LDS R8, [R5+-0x200] ;
+        /*00a0*/                   EXIT ;
+`, ""},
+		// P2 = c || tid > 31: P2 false means tid <= 31.
+		{"or chain", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0080*/                   ISETP.GE.OR P2, PT, R7, 0x5, P1 ;
+        /*0090*/               @P2 BRA ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00b0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00c0*/                   LDS R8, [UR4+0x208] ;
+        /*00d0*/                   EXIT ;
+`, ""},
+		// P2 true says nothing of tid.
+		{"or chain taken", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0080*/                   ISETP.GE.OR P2, PT, R7, 0x5, !P1 ;
+        /*0090*/              @!P2 BRA ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00b0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00c0*/                   LDS R8, [UR4+0x208] ;
+        /*00d0*/                   EXIT ;
+`, "unproved"},
+		// The OR reads P1 before it writes it: P1 false means tid <= 31.
+		{"or chain in place", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0080*/                   ISETP.GE.OR P1, PT, R7, 0x5, P1 ;
+        /*0090*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00b0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00c0*/                   LDS R8, [UR4+0x208] ;
+        /*00d0*/                   EXIT ;
+`, ""},
+		// P2 = c && tid < 32.
+		{"and chain", head + `
+        /*0060*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0070*/                   ISETP.GE.AND P3, PT, R7, 0x5, PT ;
+        /*0080*/                   ISETP.LT.U32.AND P2, PT, R0, 0x20, P3 ;
+        /*0090*/              @!P2 BRA ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00b0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00c0*/                   LDS R8, [UR4+0x208] ;
+        /*00d0*/                   EXIT ;
+`, ""},
+		// P2 false says nothing of tid.
+		{"and chain false", head + `
+        /*0060*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0070*/                   ISETP.GE.AND P3, PT, R7, 0x5, PT ;
+        /*0080*/                   ISETP.GE.U32.AND P2, PT, R0, 0x20, P3 ;
+        /*0090*/               @P2 BRA ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00b0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00c0*/                   LDS R8, [UR4+0x208] ;
+        /*00d0*/                   EXIT ;
+`, "unproved"},
+		// P1 = !(tid > 31), but a second destination is not followed.
+		{"second destination", head + `
+        /*0060*/                   ISETP.GT.U32.AND P0, P1, R0, 0x1f, PT ;
+        /*0070*/              @!P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, "unproved"},
+		// P1 = 31 < tid.
+		{"tid second", head + `
+        /*0060*/                   MOV R9, 0x1f ;
+        /*0070*/                   ISETP.LT.U32.AND P1, PT, R9, R0, PT ;
+        /*0080*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0090*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00a0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00b0*/                   LDS R8, [UR4+0x208] ;
+        /*00c0*/                   EXIT ;
+`, ""},
+		// No tid is above 0xffffffff.
+		{"unsigned compare", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, -0x1, PT ;
+        /*0070*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, "unproved"},
+		{"predicate rewritten", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0080*/                   LOP3.LUT P1, RZ, R7, 0x1, RZ, 0xc0, !PT ;
+        /*0090*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00b0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00c0*/                   LDS R8, [UR4+0x208] ;
+        /*00d0*/                   EXIT ;
+`, "unproved"},
+		// A thread that skips it keeps the old P1.
+		{"guarded compare", head + `
+        /*0060*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0070*/                   ISETP.GE.AND P3, PT, R7, 0x5, PT ;
+        /*0080*/                   ISETP.GE.AND P1, PT, R7, 0x9, PT ;
+        /*0090*/               @P3 ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*00a0*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*00b0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00c0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00d0*/                   LDS R8, [UR4+0x208] ;
+        /*00e0*/                   EXIT ;
+`, "unproved"},
+		{"call between", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/                   CALL.REL.NOINC ` + "`" + `(.L_x_9) ;
+        /*0080*/                   S2R R0, SR_TID.X ;
+        /*0090*/                   S2UR UR5, SR_CgaCtaId ;
+        /*00a0*/                   UMOV UR4, 0x400 ;
+        /*00b0*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*00c0*/                   LEA R5, R0, UR4, 0x4 ;
+        /*00d0*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*00e0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00f0*/                   LDGDEPBAR ;
+.L_x_0:
+        /*0100*/                   LDS R8, [UR4+0x208] ;
+        /*0110*/                   EXIT ;
+`, "unproved"},
+		// A branch to the next instruction sends every thread there.
+		{"branch to the next instruction", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+.L_x_0:
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+        /*00a0*/                   LDS R8, [UR4+0x208] ;
+        /*00b0*/                   EXIT ;
+`, "unproved"},
+		// One way P1 says tid > 31, the other it holds a loaded bit.
+		{"predicate known one way", head + `
+        /*0060*/                   ULDC UR7, c[0x0][0x218] ;
+        /*0070*/                   UISETP.GE.AND UP0, UPT, UR7, 0x1, UPT ;
+        /*0080*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0090*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*00a0*/                   BRA.U UP0, ` + "`" + `(.L_x_0) ;
+        /*00b0*/                   LOP3.LUT P1, RZ, R7, 0x1, RZ, 0xc0, !PT ;
+.L_x_0:
+        /*00c0*/               @P1 BRA ` + "`" + `(.L_x_1) ;
+        /*00d0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00e0*/                   LDGDEPBAR ;
+.L_x_1:
+        /*00f0*/                   LDS R8, [UR4+0x208] ;
+        /*0100*/                   EXIT ;
+`, "unproved"},
+		// Thread 0 alone copies, row 0; the read is of row 1.
+		{"copy by thread 0", head + `
+        /*0060*/                   ISETP.EQ.U32.AND P0, PT, R0, RZ, PT ;
+        /*0070*/              @!P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00a0*/                   LDS R8, [UR4+0x18] ;
+        /*00b0*/                   EXIT ;
+`, ""},
+		{"copy by thread 0, not equal", head + `
+        /*0060*/                   ISETP.NE.U32.AND P0, PT, R0, RZ, PT ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+.L_x_0:
+        /*00a0*/                   LDS R8, [UR4+0x18] ;
+        /*00b0*/                   EXIT ;
+`, ""},
+		// Both ways meet before the copy.
+		{"copy after the join", head + `
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0070*/               @P1 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   NOP ;
+.L_x_0:
+        /*0090*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00a0*/                   LDGDEPBAR ;
+        /*00b0*/                   LDS R8, [UR4+0x208] ;
+        /*00c0*/                   EXIT ;
+`, "unproved"},
+		// P1 false means tid <= 31 one way, tid <= 15 the other.
+		{"predicate set two ways", head + `
+        /*0060*/                   ULDC UR7, c[0x0][0x218] ;
+        /*0070*/                   UISETP.GE.AND UP0, UPT, UR7, 0x1, UPT ;
+        /*0080*/                   ISETP.GT.U32.AND P1, PT, R0, 0x1f, PT ;
+        /*0090*/                   BRA.U UP0, ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   ISETP.GT.U32.AND P1, PT, R0, 0xf, PT ;
+.L_x_0:
+        /*00b0*/               @P1 BRA ` + "`" + `(.L_x_1) ;
+        /*00c0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00d0*/                   LDGDEPBAR ;
+.L_x_1:
+        /*00e0*/                   LDS R8, [UR4+0x108] ;
+        /*00f0*/                   EXIT ;
+`, "unproved"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := sass.ExtractEffects(parseListing(t, "k", tt.body), l)
+			var mw *sass.MissingWaitError
+			var uw *sass.UnprovedWaitError
+			switch tt.want {
+			case "":
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "missing":
+				if !errors.As(err, &mw) {
+					t.Fatalf("err = %v, want a missing wait", err)
+				}
+			case "unproved":
+				if !errors.As(err, &uw) {
+					t.Fatalf("err = %v, want an unproved wait", err)
+				}
+			}
+		})
+	}
+}
+
 // TestAsyncWidths checks a copy and a read of different widths at a range
 // of offsets from one uniform base, in both orders: a read narrower than
 // the copy and one wider. They race exactly when their bytes meet.

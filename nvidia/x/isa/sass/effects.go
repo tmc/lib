@@ -138,7 +138,12 @@ func smNumber(target string) (int, error) {
 // loaded back (LDL) keeps its value, unless a store that may touch the
 // word comes between: an STL that overlaps it or whose address is not a
 // known offset from the same base, a generic store or atomic (ST, ATOM,
-// RED), or a CALL. A read that provably touches the bytes its own
+// RED), or a CALL. The threads a copy or read may run in are those of its
+// path: a comparison of threadIdx.x with a constant (ISETP, alone or
+// combined by AND or OR with another predicate) that guards a branch, an
+// exit or the instruction itself narrows the range of threadIdx.x past
+// it, until the predicate is written again or a CALL. Only the first
+// destination of an ISETP is followed. A read that provably touches the bytes its own
 // thread's copy writes is a [*MissingWaitError]; one the analysis can
 // decide neither way is an [*UnprovedWaitError].
 //

@@ -1,6 +1,7 @@
 package sass
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -33,6 +34,11 @@ import (
 // touch it. Local memory is private to the thread, so only the thread's own
 // stores count: STL, and the generic stores, atomics and calls, which may
 // reach it through a generic pointer and so forget every word.
+//
+// The range of tid is narrowed along each path by the comparisons of tid
+// with a constant (ISETP) that guard the branches, exits and instructions
+// on it. A thread's tid never changes, so what a predicate says about it
+// holds until the predicate is written again.
 //
 // A phi atom names a different value each time its block runs, so a copy
 // still outstanding when control reaches the block again forgets an
@@ -239,15 +245,48 @@ const selfWaited = barriered << 1
 type flight struct {
 	addr    sym // shared address of the copy, per thread
 	width   int
-	guarded bool // a predicate decides whether a thread issues it
-	bits    int  // uncommitted, committed, barriered, selfWaited
+	guarded bool     // a predicate decides whether a thread issues it
+	tid     tidRange // the threads that may issue it
+	bits    int      // uncommitted, committed, barriered, selfWaited
 }
+
+// A tidRange is the closed range [lo, hi] of threadIdx.x values. It is
+// empty if lo > hi.
+type tidRange struct{ lo, hi int64 }
+
+var (
+	anyTid  = tidRange{math.MinInt32, math.MaxUint32}
+	noTid   = tidRange{1, 0}
+	tidAtom = symAtom("tid", false)
+)
+
+func (a tidRange) empty() bool { return a.lo > a.hi }
+
+func (a tidRange) meet(b tidRange) tidRange {
+	return tidRange{max(a.lo, b.lo), min(a.hi, b.hi)}
+}
+
+func (a tidRange) join(b tidRange) tidRange {
+	switch {
+	case a.empty():
+		return b
+	case b.empty():
+		return a
+	}
+	return tidRange{min(a.lo, b.lo), max(a.hi, b.hi)}
+}
+
+// A tidFact gives the range of tid in the threads where a predicate is
+// true and in those where it is false.
+type tidFact struct{ t, f tidRange }
 
 // An asyncState is the dataflow fact at one program point.
 type asyncState struct {
 	regs    map[Register]sym // absent: in:R, or unknown once clobbered
 	flights map[uint64]flight
 	local   map[slot]sym // absent: unknown
+	tid     tidRange     // the threads that may be on this path
+	facts   map[Register]tidFact
 
 	// uniform holds the predicates known to have one value across the
 	// CTA. An absent predicate may differ between threads.
@@ -268,7 +307,7 @@ type slot struct {
 func (k slot) String() string { return fmt.Sprintf("L[%s%+#x]", k.base, k.off) }
 
 func (s asyncState) clone() asyncState {
-	out := asyncState{regs: make(map[Register]sym, len(s.regs)), flights: make(map[uint64]flight, len(s.flights)), local: maps.Clone(s.local), uniform: make(map[Register]bool, len(s.uniform)), clobbered: s.clobbered}
+	out := asyncState{regs: make(map[Register]sym, len(s.regs)), flights: make(map[uint64]flight, len(s.flights)), local: maps.Clone(s.local), tid: s.tid, facts: maps.Clone(s.facts), uniform: make(map[Register]bool, len(s.uniform)), clobbered: s.clobbered}
 	for r := range s.uniform {
 		out.uniform[r] = true
 	}
@@ -317,6 +356,21 @@ type phis struct {
 func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 	phi := fmt.Sprintf("phi@%d:", b)
 	res := newAsyncState()
+	res.tid = noTid
+	for _, o := range outs {
+		res.tid = res.tid.join(o.tid)
+	}
+	for r, first := range outs[0].facts {
+		all := true
+		for _, o := range outs[1:] {
+			f, ok := o.facts[r]
+			all = all && ok
+			first = tidFact{first.t.join(f.t), first.f.join(f.f)}
+		}
+		if all {
+			res.facts[r] = first
+		}
+	}
 	keys := make(map[Register]bool)
 	for r := range sticky.regs {
 		keys[r] = true
@@ -386,6 +440,7 @@ func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 			}
 			g.bits |= f.bits
 			g.guarded = g.guarded || f.guarded
+			g.tid = g.tid.join(f.tid)
 			if !g.addr.equal(f.addr) {
 				g.addr = symUnknown
 			}
@@ -396,12 +451,17 @@ func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 }
 
 func newAsyncState() asyncState {
-	return asyncState{regs: map[Register]sym{}, flights: map[uint64]flight{}, local: map[slot]sym{}, uniform: map[Register]bool{}}
+	return asyncState{regs: map[Register]sym{}, flights: map[uint64]flight{}, local: map[slot]sym{}, tid: anyTid, facts: map[Register]tidFact{}, uniform: map[Register]bool{}}
 }
 
 func (s asyncState) equal(t asyncState) bool {
-	if s.clobbered != t.clobbered || len(s.regs) != len(t.regs) || len(s.flights) != len(t.flights) || len(s.local) != len(t.local) || len(s.uniform) != len(t.uniform) {
+	if s.clobbered != t.clobbered || s.tid != t.tid || len(s.regs) != len(t.regs) || len(s.flights) != len(t.flights) || len(s.local) != len(t.local) || len(s.facts) != len(t.facts) || len(s.uniform) != len(t.uniform) {
 		return false
+	}
+	for r, f := range s.facts {
+		if g, ok := t.facts[r]; !ok || f != g {
+			return false
+		}
 	}
 	for k, v := range s.local {
 		if w, ok := t.local[k]; !ok || !v.equal(w) {
@@ -420,7 +480,7 @@ func (s asyncState) equal(t asyncState) bool {
 	}
 	for a, f := range s.flights {
 		g, ok := t.flights[a]
-		if !ok || f.bits != g.bits || f.guarded != g.guarded || f.width != g.width || !f.addr.equal(g.addr) {
+		if !ok || f.bits != g.bits || f.guarded != g.guarded || f.tid != g.tid || f.width != g.width || !f.addr.equal(g.addr) {
 			return false
 		}
 	}
@@ -624,6 +684,7 @@ func (s *asyncState) step(inst Instruction) {
 		// The callee may write any register, and local memory.
 		clear(s.regs)
 		clear(s.local)
+		clear(s.facts)
 		clear(s.uniform)
 		s.clobbered = true
 		return
@@ -632,6 +693,7 @@ func (s *asyncState) step(inst Instruction) {
 	if !ok {
 		clear(s.uniform)
 		clear(s.local)
+		clear(s.facts)
 		// An opcode the operand tables do not know writes its first
 		// operand, if that is a register, as the other analyses here
 		// assume; the registers of a wide result go with it.
@@ -668,6 +730,16 @@ func (s *asyncState) step(inst Instruction) {
 			uniform = uniform && s.get(r).uniform()
 		}
 	}
+	var pc tidFact // what an ISETP's predicate operand says, before it is written
+	if ops := splitOperands(inst.Operands); base == "ISETP" && len(ops) == 5 {
+		pc = s.fact(ops[4])
+	}
+	for _, r := range defs {
+		delete(s.facts, r)
+	}
+	if base == "ISETP" && always {
+		s.compareTid(inst, pc)
+	}
 	var out []Register
 	for _, r := range defs {
 		switch {
@@ -695,6 +767,100 @@ func (s *asyncState) step(inst Instruction) {
 			s.regs[r] = symUnknown
 		}
 	}
+}
+
+// compareTid records what an ISETP Pd, Pq, a, b, Pc says about tid in
+// Pd = (a cmp b) op Pc, from a comparison of tid with a constant and from
+// c, what Pc said. Pq, a second destination other than PT, is not
+// followed.
+func (s asyncState) compareTid(inst Instruction, c tidFact) {
+	_, mods, _ := strings.Cut(inst.Opcode, ".")
+	ops := splitOperands(inst.Operands)
+	if len(ops) != 5 {
+		return
+	}
+	var cmp, op string
+	unsigned := false
+	for _, m := range strings.Split(mods, ".") {
+		switch m {
+		case "LT", "LE", "GT", "GE", "EQ", "NE":
+			cmp = m
+		case "AND", "OR":
+			op = m
+		case "U32":
+			unsigned = true
+		default:
+			return // XOR, or an extended compare (EX)
+		}
+	}
+	a, b := s.operand(ops[2]), s.operand(ops[3])
+	if b.equal(tidAtom) {
+		a, b = b, a
+		cmp = map[string]string{"LT": "GT", "LE": "GE", "GT": "LT", "GE": "LE", "EQ": "EQ", "NE": "NE"}[cmp]
+	}
+	if cmp == "" || op == "" {
+		return
+	}
+	k := b.c
+	if unsigned {
+		k = int64(uint32(k))
+	}
+	t, f := anyTid, anyTid // a comparison of anything else
+	switch {
+	case !a.equal(tidAtom) || !b.isConst():
+	case cmp == "LT":
+		t, f = tidRange{anyTid.lo, k - 1}, tidRange{k, anyTid.hi}
+	case cmp == "LE":
+		t, f = tidRange{anyTid.lo, k}, tidRange{k + 1, anyTid.hi}
+	case cmp == "GT":
+		t, f = tidRange{k + 1, anyTid.hi}, tidRange{anyTid.lo, k}
+	case cmp == "GE":
+		t, f = tidRange{k, anyTid.hi}, tidRange{anyTid.lo, k - 1}
+	case cmp == "EQ":
+		t, f = tidRange{k, k}, anyTid
+	case cmp == "NE":
+		t, f = anyTid, tidRange{k, k}
+	}
+	r, ok := parseRegister(ops[0])
+	if !ok || r.Class != Pred || r.Sink() {
+		return
+	}
+	if op == "AND" {
+		s.facts[r] = tidFact{t.meet(c.t), f.join(c.f)}
+	} else {
+		s.facts[r] = tidFact{t.join(c.t), f.meet(c.f)}
+	}
+}
+
+// fact returns what the predicate operand tok, such as P0, !P0 or PT,
+// says about tid.
+func (s asyncState) fact(tok string) tidFact {
+	tok = strings.TrimSpace(tok)
+	neg := strings.HasPrefix(tok, "!")
+	f := tidFact{anyTid, anyTid}
+	if r, ok := parseRegister(strings.TrimPrefix(tok, "!")); ok {
+		if g, ok := s.facts[r]; ok {
+			f = g
+		} else if r.Sink() {
+			f = tidFact{anyTid, noTid}
+		}
+	}
+	if neg {
+		f.t, f.f = f.f, f.t
+	}
+	return f
+}
+
+// guardTid returns the range of tid in the threads on this path that
+// pass the guard pred.
+func (s asyncState) guardTid(pred string) tidRange {
+	if always, never := guard(pred); always || never {
+		if never {
+			return noTid
+		}
+		return s.tid
+	}
+	return s.tid.meet(s.fact(strings.TrimPrefix(strings.TrimSpace(pred), "@")).t)
 }
 
 // localAddress returns the slot of a local memory operand such as
@@ -821,8 +987,8 @@ const (
 	overlap                 // some thread reads bytes its own copy writes
 )
 
-// compare decides whether a read of width wr at r can touch a copy of
-// width wq at q, for threadIdx.x below threads.
+// compare decides whether a read of width wr at r, by threads whose tid
+// is in rt, can touch a copy of width wq at q, by threads in qt.
 //
 // The read touches [r, r+wr) and the copy [q, q+wq), so they share a
 // byte exactly when -wr < r - q < wq. The ranges are disjoint if, for
@@ -833,32 +999,43 @@ const (
 // open.
 //
 // They overlap if r and q differ by a constant inside the window in a
-// thread that issues both unconditionally: every atom then cancels.
+// thread that issues both unconditionally, one in both rt and qt: every
+// atom then cancels.
 //
 // With others set, the reading thread's own copy is known complete, and
 // only pairs of different threads count: no overlap is reported, and r
 // and q that differ only by the same multiple of tid are apart when
 // that multiple is at least the window.
-func compare(r, q sym, wr, wq int, guarded bool, threads int, others bool) verdict {
+func compare(r, q sym, wr, wq int, guarded bool, rt, qt tidRange, others bool) verdict {
+	if rt.empty() || qt.empty() {
+		return apart
+	}
 	if r.unknown || q.unknown {
 		return unproved
 	}
 	d := symAdd(r, symScale(q, -1))
 	if others {
-		if len(d.terms) == 0 && sameTid(r, q) {
+		// The differences t-u of two different threads.
+		lo, hi := rt.lo-qt.hi, rt.hi-qt.lo
+		pos, neg := tidRange{max(lo, 1), hi}, tidRange{lo, min(hi, -1)}
+		if pos.empty() && neg.empty() {
+			return apart
+		}
+		if a := tidCoef(r); a != 0 && len(d.terms) == 0 && sameTid(r, q) {
 			// d(t, u) = d.c + a(t-u) with t != u.
-			a := tidCoef(r)
-			if a < 0 {
-				a = -a
+			ok := true
+			for _, x := range []tidRange{pos, neg} {
+				if !x.empty() {
+					ok = ok && apartAll(d.c, nil, min(a*x.lo, a*x.hi), max(a*x.lo, a*x.hi), wr, wq)
+				}
 			}
-			n := int64(threads - 2)
-			if threads < 2 || a > 0 && apartAll(d.c+a, nil, 0, a*n, wr, wq) && apartAll(d.c-a, nil, -a*n, 0, wr, wq) {
+			if ok {
 				return apart
 			}
 		}
 		guarded = true
 	}
-	if len(d.terms) == 0 && !guarded {
+	if len(d.terms) == 0 && !guarded && !rt.meet(qt).empty() {
 		if -int64(wr) < d.c && d.c < int64(wq) {
 			return overlap
 		}
@@ -867,18 +1044,16 @@ func compare(r, q sym, wr, wq int, guarded bool, threads int, others bool) verdi
 	// 2^32, so each product fits; the sums are checked against limit.
 	const limit = 1 << 40
 	lo, hi := int64(0), int64(0)
-	span := func(k, n int64) {
-		if k < 0 {
-			lo = max(lo+k*n, -limit)
-		} else {
-			hi = min(hi+k*n, limit)
-		}
+	span := func(k int64, x tidRange) {
+		lo = max(lo+min(k*x.lo, k*x.hi), -limit)
+		hi = min(hi+max(k*x.lo, k*x.hi), limit)
 	}
 	// Per-thread terms, from each side separately.
 	for _, side := range []struct {
 		s    sym
 		sign int64
-	}{{r, 1}, {q, -1}} {
+		tid  tidRange
+	}{{r, 1, rt}, {q, -1, qt}} {
 		for _, t := range side.s.terms {
 			if t.uniform {
 				continue
@@ -886,9 +1061,9 @@ func compare(r, q sym, wr, wq int, guarded bool, threads int, others bool) verdi
 			k := t.coef * side.sign
 			switch {
 			case t.key == "tid":
-				span(k, int64(threads-1))
+				span(k, side.tid)
 			case t.deps != nil:
-				span(k, t.mask)
+				span(k, tidRange{0, t.mask})
 			default:
 				return unproved
 			}
@@ -906,7 +1081,7 @@ func compare(r, q sym, wr, wq int, guarded bool, threads int, others bool) verdi
 		case t.mask&(t.mask-1) == 0 && len(bits) < 8:
 			bits = append(bits, t.coef*t.mask)
 		default:
-			span(t.coef, t.mask)
+			span(t.coef, tidRange{0, t.mask})
 		}
 	}
 	if !apartAll(d.c, bits, lo, hi, wr, wq) {
@@ -990,7 +1165,11 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 			succ[ed.From] = append(succ[ed.From], ed.To)
 		}
 	}
-	newState := newAsyncState
+	newState := func() asyncState {
+		s := newAsyncState()
+		s.tid = tidRange{0, int64(threads - 1)}
+		return s
+	}
 	ipdom := postDominators(succ)
 	div := make([]bool, len(g.Blocks)) // a divergent branch reaches the block before its post-dominator
 	var divergent []int                // blocks ending in a divergent branch
@@ -1012,7 +1191,7 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 			switch {
 			case op == "LDGSTS":
 				ops := splitOperands(inst.Operands)
-				f := flight{addr: symUnknown, width: accessWidth(op, mods), guarded: !always, bits: uncommitted}
+				f := flight{addr: symUnknown, width: accessWidth(op, mods), guarded: !always, tid: st.guardTid(inst.Predicate), bits: uncommitted}
 				if len(ops) > 0 {
 					f.addr = st.sharedAddress(ops[0])
 				}
@@ -1021,7 +1200,7 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 					e.AsyncCopies++
 				}
 			case op == "UBLKCP" || op == "UTMALDG":
-				st.flights[inst.Address] = flight{addr: symUnknown, guarded: true, bits: barriered}
+				st.flights[inst.Address] = flight{addr: symUnknown, guarded: true, tid: st.guardTid(inst.Predicate), bits: barriered}
 				if final {
 					e.AsyncCopies++
 				}
@@ -1072,10 +1251,11 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 					r = st.sharedAddress(ops[1])
 				}
 				w := accessWidth(op, mods)
+				rt := st.guardTid(inst.Predicate)
 				for _, a := range slices.Sorted(maps.Keys(st.flights)) {
 					f := st.flights[a]
 					others := f.bits&^selfWaited == 0
-					switch compare(r, f.addr, w, f.width, f.guarded || !always, threads, others) {
+					switch compare(r, f.addr, w, f.width, f.guarded || !always, rt, f.tid, others) {
 					case overlap:
 						if missing == nil {
 							missing = &MissingWaitError{Function: g.Function, Copy: a, Use: inst.Address}
@@ -1127,7 +1307,7 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 		}
 		for _, p := range preds[b] {
 			if done[p] {
-				from = append(from, outs[p])
+				from = append(from, refine(g, outs[p], p, b))
 			}
 		}
 		if sticky[b].regs == nil {
@@ -1157,6 +1337,41 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 		return open
 	}
 	return nil
+}
+
+// refine returns the state o at the end of block p as it reaches block b:
+// along the edge of a guarded branch or exit, only the threads whose guard
+// sends them that way.
+func refine(g *CFG, o asyncState, p, b int) asyncState {
+	var kinds []FlowKind
+	i, _ := slices.BinarySearchFunc(g.Edges, [2]int{p, b}, func(e FlowEdge, t [2]int) int {
+		return cmp.Or(cmp.Compare(e.From, t[0]), cmp.Compare(e.To, t[1]))
+	})
+	for ; i < len(g.Edges) && g.Edges[i].From == p && g.Edges[i].To == b; i++ {
+		kinds = append(kinds, g.Edges[i].Kind)
+	}
+	blk := g.Blocks[p].Instructions
+	if len(kinds) != 1 || len(blk) == 0 {
+		return o
+	}
+	last := blk[len(blk)-1]
+	if always, never := guard(last.Predicate); always || never {
+		return o
+	}
+	op, _, _ := strings.Cut(last.Opcode, ".")
+	fact := o.fact(strings.TrimPrefix(strings.TrimSpace(last.Predicate), "@"))
+	var tid tidRange
+	switch {
+	case op == "BRA" && !slices.ContainsFunc(splitOperands(last.Operands), isPredicateOperand) && kinds[0] == Taken:
+		tid = fact.t
+	case (op == "BRA" && !slices.ContainsFunc(splitOperands(last.Operands), isPredicateOperand) || op == "EXIT") && kinds[0] == FallThrough:
+		tid = fact.f
+	default:
+		return o
+	}
+	o = o.clone()
+	o.tid = o.tid.meet(tid)
+	return o
 }
 
 // clear drops every flight whose only outstanding bits are in mask, and

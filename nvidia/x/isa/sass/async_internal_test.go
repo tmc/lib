@@ -1,6 +1,9 @@
 package sass
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // share reports whether a read of wr bytes at r and a copy of wq bytes at
 // q have a byte in common, by listing the bytes.
@@ -29,7 +32,7 @@ func TestCompareConstantOffsets(t *testing.T) {
 				if share(c, 0, wr, wq) {
 					want = overlap
 				}
-				if got := compare(r, base, wr, wq, false, 128, false); got != want {
+				if got := compare(r, base, wr, wq, false, tidRange{0, 127}, tidRange{0, 127}, false); got != want {
 					t.Errorf("read %d bytes at +%d, copy %d bytes at 0: %v, want %v", wr, c, wq, got, want)
 				}
 				// A guarded copy may not run in the reading thread, so
@@ -37,7 +40,7 @@ func TestCompareConstantOffsets(t *testing.T) {
 				if want == overlap {
 					want = unproved
 				}
-				if got := compare(r, base, wr, wq, true, 128, false); got != want {
+				if got := compare(r, base, wr, wq, true, tidRange{0, 127}, tidRange{0, 127}, false); got != want {
 					t.Errorf("guarded: read %d bytes at +%d, copy %d bytes at 0: %v, want %v", wr, c, wq, got, want)
 				}
 			}
@@ -47,11 +50,21 @@ func TestCompareConstantOffsets(t *testing.T) {
 
 // TestCompareThreads checks compare's verdicts against every pair of
 // threads, for addresses with a multiple of threadIdx.x on each side and
-// a tile chosen by one bit of a uniform value. Apart must mean no pair of
-// threads shares a byte (or no pair of different threads, with others);
-// overlap must mean some thread shares a byte with its own copy.
+// a tile chosen by one bit of a uniform value, with the reading and the
+// copying threads drawn from ranges of tid that may differ. Apart must
+// mean no pair of threads shares a byte (or no pair of different threads,
+// with others); overlap must mean some thread shares a byte with its own
+// copy.
 func TestCompareThreads(t *testing.T) {
-	const threads = 4
+	ranges := []tidRange{{0, 3}, {0, 0}, {1, 1}, {2, 3}, {0, 1}, {3, 3}}
+	for _, rt := range ranges {
+		for _, qt := range ranges {
+			compareThreads(t, rt, qt)
+		}
+	}
+}
+
+func compareThreads(t *testing.T, rt, qt tidRange) {
 	base := symAtom("c[0x0][0x210]", true)
 	tid := symAtom("tid", false)
 	stage := symAtom("phi@1:UR4", true)
@@ -72,13 +85,13 @@ func TestCompareThreads(t *testing.T) {
 							}
 							var any, self, others bool
 							for v := int64(0); v <= m; v += m {
-								rt, qt := int64(0), int64(0)
+								rv, qv := int64(0), int64(0)
 								if tile {
-									rt, qt = v, m-v
+									rv, qv = v, m-v
 								}
-								for ti := int64(0); ti < threads; ti++ {
-									for u := int64(0); u < threads; u++ {
-										if share(a*ti+c+rt, b*u+qt, wr, wq) {
+								for ti := rt.lo; ti <= rt.hi; ti++ {
+									for u := qt.lo; u <= qt.hi; u++ {
+										if share(a*ti+c+rv, b*u+qv, wr, wq) {
 											any = true
 											self = self || ti == u
 											others = others || ti != u
@@ -87,9 +100,9 @@ func TestCompareThreads(t *testing.T) {
 								}
 							}
 							name := func() string {
-								return "r=" + r.String() + " q=" + q.String()
+								return fmt.Sprintf("r=%v in %v q=%v in %v", r, rt, q, qt)
 							}
-							switch compare(r, q, wr, wq, false, threads, false) {
+							switch compare(r, q, wr, wq, false, rt, qt, false) {
 							case apart:
 								if any {
 									t.Errorf("%s widths %d,%d: apart, but threads share a byte", name(), wr, wq)
@@ -99,7 +112,7 @@ func TestCompareThreads(t *testing.T) {
 									t.Errorf("%s widths %d,%d: overlap, but no thread shares a byte with itself", name(), wr, wq)
 								}
 							}
-							switch compare(r, q, wr, wq, false, threads, true) {
+							switch compare(r, q, wr, wq, false, rt, qt, true) {
 							case apart:
 								if others {
 									t.Errorf("%s widths %d,%d: apart from other threads, but two threads share a byte", name(), wr, wq)
