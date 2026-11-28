@@ -45,7 +45,8 @@ func TestPowerRuntimeHooks(t *testing.T) {
 	}{
 		{"cuda_session_linux.go", "evalPosition", []string{"evalPositionMode"}},
 		{"cuda_session_linux.go", "evalPositionMode", []string{"start", "finishLayer", "finishToken"}},
-		{"cuda_session_linux.go", "evalBatchReadout", []string{"start", "finishLayer"}},
+		{"cuda_session_linux.go", "evalBatchReadout", []string{"evalBatchReadoutMode"}},
+		{"cuda_session_linux.go", "evalBatchReadoutMode", []string{"start", "finishLayer"}},
 		{"cuda_state_adapter_linux.go", "newIndependentState", []string{"newRequest"}},
 		{"metal_runtime_darwin.go", "evalPosition", []string{"start", "finishLayer", "finishToken"}},
 		{"metal_streaming_prefill_darwin.go", "evalStreamingPrefill", []string{"start", "finishLayer"}},
