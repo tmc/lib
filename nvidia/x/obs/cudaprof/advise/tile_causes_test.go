@@ -281,15 +281,20 @@ func TestA3_MXFP8_SANarrowLoadsVsUTMALDG(t *testing.T) {
 	}
 }
 
-func TestA3_WaveQuantizationGB300_152SMs(t *testing.T) {
-	// 128x3840 GEMM on GB300 (152 SMs from devicetable via DeviceOverride):
-	// 320 CTAs across 152 SMs = 3 waves, tail wave 16/152 CTAs, efficiency 70.2% < 75%.
+func TestA3_WaveQuantizationGB300(t *testing.T) {
+	count, ok := profileSMCount(mustLookup(t, "GB300"))
+	if !ok {
+		t.Fatal("GB300 has no configured SM count")
+	}
+	// A third wave with one CTA has efficiency just above two thirds.
+	badCTAs := 2*count.n + 1
+	goodCTAs := 2 * count.n
 	var badKernels []timedKernel
 	for range 10 {
 		badKernels = append(badKernels, timedKernel{
 			name:  "gemm_128x3840_bf16",
 			durNs: 180_000,
-			grid:  "320,1,1",
+			grid:  fmt.Sprintf("%d,1,1", badCTAs),
 		})
 	}
 	badCap := streamCapture(badKernels, 500, 0)
@@ -299,21 +304,21 @@ func TestA3_WaveQuantizationGB300_152SMs(t *testing.T) {
 	}
 	wq := firstFindingByRule(badRep, "wave-quantization")
 	if wq == nil {
-		t.Fatalf("expected wave-quantization on 320 CTAs / 152-SM GB300, got rules: %v", allRuleIDs(badRep))
+		t.Fatalf("expected wave-quantization on %d CTAs / %d SMs, got rules: %v", badCTAs, count.n, allRuleIDs(badRep))
 	}
-	for _, want := range []string{"320 CTAs", "3 waves", "152 SMs", "70.2%"} {
+	for _, want := range []string{fmt.Sprintf("%d CTAs", badCTAs), "3 waves", fmt.Sprintf("%d SMs", count.n)} {
 		if !strings.Contains(wq.Finding, want) {
 			t.Errorf("wave-quantization finding missing %q: %s", want, wq.Finding)
 		}
 	}
 
-	// Split-K / full-wave fix: 304 CTAs = 2 full waves on 152 SMs (100% eff).
+	// Two full waves should produce no finding.
 	var goodKernels []timedKernel
 	for range 10 {
 		goodKernels = append(goodKernels, timedKernel{
 			name:  "gemm_128x3840_bf16_splitk",
 			durNs: 40_000,
-			grid:  "304,1,1",
+			grid:  fmt.Sprintf("%d,1,1", goodCTAs),
 		})
 	}
 	goodCap := streamCapture(goodKernels, 500, 0)
@@ -322,7 +327,7 @@ func TestA3_WaveQuantizationGB300_152SMs(t *testing.T) {
 		t.Fatalf("AnalyzeWithOptions(good): %v", err)
 	}
 	if it := firstFindingByRule(goodRep, "wave-quantization"); it != nil {
-		t.Errorf("unexpected wave-quantization on full 2-wave grid (304 CTAs / 152 SMs): %+v", it)
+		t.Errorf("unexpected wave-quantization on full 2-wave grid: %+v", it)
 	}
 }
 

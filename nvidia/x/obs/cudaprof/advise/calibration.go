@@ -183,9 +183,7 @@ func CheckCalibrationGuards(e CalibrationEntry) []CalibrationGuard {
 	}
 
 	// Guard (c): Kernel win does not predict serving throughput.
-	if e.ServingGainPct != nil &&
-		e.MeasuredGainPct >= CalibrationServingGapMinKernelPct &&
-		*e.ServingGainPct < CalibrationServingGapMaxRatio*e.MeasuredGainPct {
+	if e.scoredGainPct() < e.MeasuredGainPct {
 		guards = append(guards, CalibrationGuard{
 			Code:    "kernel-serving-gap",
 			Void:    false,
@@ -229,7 +227,18 @@ func (e CalibrationEntry) IsJoint() bool {
 // at least 2% wall-time reduction and at least 25% of the predicted gain.
 func (e CalibrationEntry) IsHit() bool {
 	threshold := max(CalibrationMinHitGainPct, CalibrationMinHitRatio*e.PredictedGainPct)
-	return e.MeasuredGainPct >= threshold
+	return e.scoredGainPct() >= threshold
+}
+
+// A large kernel gain with a small measured serving gain supports only
+// the serving gain when scoring the rule.
+func (e CalibrationEntry) scoredGainPct() float64 {
+	if e.ServingGainPct != nil &&
+		e.MeasuredGainPct >= CalibrationServingGapMinKernelPct &&
+		*e.ServingGainPct < CalibrationServingGapMaxRatio*e.MeasuredGainPct {
+		return *e.ServingGainPct
+	}
+	return e.MeasuredGainPct
 }
 
 // normalizeCalibrationEntry validates and canonicalizes e before recording or
@@ -607,7 +616,11 @@ func (l *CalibrationLedger) Summary(ruleID, targetArch string) (RuleCalibration,
 		if k := strings.TrimSpace(e.Kernel); k != "" {
 			kernels[k] = true
 		}
-		ratios = append(ratios, e.Ratio)
+		ratio := e.Ratio
+		if gain := e.scoredGainPct(); gain < e.MeasuredGainPct {
+			ratio = gain / e.PredictedGainPct
+		}
+		ratios = append(ratios, ratio)
 	}
 	summary.DistinctKernels = len(kernels)
 	summary.Hits = hits

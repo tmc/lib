@@ -66,13 +66,13 @@ func TestCalibration_EmbeddedSeedAndJointAttribution(t *testing.T) {
 	}
 
 	// Verify backfilled campaign rules and voided-verdict exclusion.
-	// mma-remark-tile-shape has 4 dead-end/loss single-cause verdicts + 1 voided (MXFP8 vs BF16).
+	// mma-remark-tile-shape has 3 dead-end/loss verdicts and 2 voided MXFP8 comparisons.
 	sTile, ok := l.Summary("mma-remark-tile-shape", "sm_103a")
 	if !ok {
 		t.Fatal("Summary(mma-remark-tile-shape) not found")
 	}
-	if sTile.Samples != 4 || sTile.Hits != 0 || sTile.VoidedSamples != 1 {
-		t.Errorf("mma-remark-tile-shape: Samples=%d Hits=%d VoidedSamples=%d, want 4/0/1", sTile.Samples, sTile.Hits, sTile.VoidedSamples)
+	if sTile.Samples != 3 || sTile.Hits != 0 || sTile.VoidedSamples != 2 {
+		t.Errorf("mma-remark-tile-shape: Samples=%d Hits=%d VoidedSamples=%d, want 3/0/2", sTile.Samples, sTile.Hits, sTile.VoidedSamples)
 	}
 	if sTile.DampingFactor != CalibrationDampingFloor {
 		t.Errorf("mma-remark-tile-shape: DampingFactor=%v, want floor %v", sTile.DampingFactor, CalibrationDampingFloor)
@@ -107,14 +107,20 @@ func TestCalibration_EmbeddedSeedAndJointAttribution(t *testing.T) {
 			sWave.Samples, sWave.DistinctKernels, sWave.JointSamples)
 	}
 
-	// New campaign rules have 2 single-cause samples each.
-	for _, rule := range []string{"cpasync-decode-no-tma", "moe-1cta-gather"} {
-		got, ok := l.Summary(rule, "sm_103a")
+	for _, tt := range []struct {
+		rule            string
+		samples, voided int
+	}{
+		{"cpasync-decode-no-tma", 0, 2},
+		{"moe-1cta-gather", 2, 0},
+	} {
+		got, ok := l.Summary(tt.rule, "sm_103a")
 		if !ok {
-			t.Fatalf("Summary(%q) not found", rule)
+			t.Fatalf("Summary(%q) not found", tt.rule)
 		}
-		if got.Samples != 2 || got.DistinctKernels != 2 {
-			t.Errorf("%s: Samples=%d DistinctKernels=%d, want 2/2", rule, got.Samples, got.DistinctKernels)
+		if got.Samples != tt.samples || got.DistinctKernels != tt.samples || got.VoidedSamples != tt.voided {
+			t.Errorf("%s: samples/kernels/voided = %d/%d/%d, want %d/%d/%d",
+				tt.rule, got.Samples, got.DistinctKernels, got.VoidedSamples, tt.samples, tt.samples, tt.voided)
 		}
 	}
 }
@@ -618,5 +624,20 @@ func TestCalibrationSeedMatchesPriorTable(t *testing.T) {
 		if math.Abs(e.Ratio-wantRatio) > 0.01 {
 			t.Errorf("seed[%d] (%s): ratio=%.4f disagrees with measured/predicted=%.4f", i, e.VerdictID, e.Ratio, wantRatio)
 		}
+	}
+}
+
+func TestCalibrationKernelServingGapScoring(t *testing.T) {
+	const rule = "chain-fusion"
+	l := NewCalibrationLedger()
+	serving := 0.07
+	e := CalibrationEntry{RuleID: rule, Kernel: "kernel", PredictedGainPct: 15,
+		MeasuredGainPct: 74, Ratio: 4.93, ServingGainPct: &serving}
+	if err := l.Record(e); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := l.Summary(rule, "")
+	if !ok || s.Hits != 0 || s.MedianRatio != serving/e.PredictedGainPct {
+		t.Fatalf("summary = %+v, %v, want serving gain to determine hits and ratio", s, ok)
 	}
 }

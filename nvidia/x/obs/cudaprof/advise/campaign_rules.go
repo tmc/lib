@@ -209,14 +209,11 @@ func auditMoE1CTAGather(cap *obsprofcore.Capture, launches []launchRecord, repor
 		if tokens == 0 {
 			tokens = parseTokenMatch(reTokensToken, l.Kernel)
 		}
-		if tokens > moeGatherMaxTokens {
+		if tokens <= 0 || tokens > moeGatherMaxTokens {
 			continue
 		}
 		seen[l.Kernel] = true
-		tokNote := "small token batch (T<=64)"
-		if tokens > 0 {
-			tokNote = fmt.Sprintf("T=%d (<= %d)", tokens, moeGatherMaxTokens)
-		}
+		tokNote := fmt.Sprintf("T=%d (<= %d)", tokens, moeGatherMaxTokens)
 		report.Items = append(report.Items, Item{
 			Rule:          "moe-1cta-gather",
 			Severity:      SeverityCost,

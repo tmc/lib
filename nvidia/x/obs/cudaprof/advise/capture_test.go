@@ -81,7 +81,7 @@ func TestCaptureSMCount(t *testing.T) {
 		{"H200", `{"device":"NVIDIA H200"}`, 132, true},
 		{"GB200 not B200", `{"device":"NVIDIA GB200"}`, 148, true},
 		{"B200", `{"device":"NVIDIA B200"}`, 148, true},
-		{"GB300", `{"device":"NVIDIA GB300"}`, 152, true},
+		{"GB300", `{"device":"NVIDIA GB300"}`, 160, true},
 		{"RTX 5090", `{"device":"NVIDIA GeForce RTX 5090"}`, 170, true},
 		{"RTX PRO 6000", `{"device":"NVIDIA RTX PRO 6000 Blackwell Server Edition"}`, 188, true},
 		{"sm_70 alone", `{"arch":"sm_70"}`, 0, false},
