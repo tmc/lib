@@ -30,7 +30,7 @@ func ExampleCubinImage_FunctionIndex() {
 	_, err = im.FunctionIndex("missing")
 	fmt.Println(err)
 	// Output:
-	// double_buffer 34 <nil>
-	// triple_buffer 32 <nil>
+	// double_buffer 37 <nil>
+	// triple_buffer 35 <nil>
 	// function missing: no function symbol for .text.missing
 }

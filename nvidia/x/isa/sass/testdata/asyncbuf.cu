@@ -23,6 +23,9 @@
 //			follows before another thread reads it: not decidable
 //	own_column	each thread reads only what it copied, after its own
 //			wait and with no barrier: disjoint from other threads
+//	first_warp	only the first warp fills the 32-row tiles, which
+//			every thread reads: disjoint only because the copies
+//			run under threadIdx.x < 32
 //
 // __launch_bounds__(128) bounds threadIdx.x, which the disjointness proof needs.
 // The loops are not unrolled, so the tile offsets are computed from k, as in
@@ -195,4 +198,28 @@ own_column(float4 *out, const float4 *in, int n) {
     wait_all();
     float4 v = buf[t];
     out[blockIdx.x * T + t] = v;
+}
+
+extern "C" __global__ void __launch_bounds__(T)
+first_warp(float4 *out, const float4 *in, int n) {
+    __shared__ float4 buf[2][32];
+    int t = threadIdx.x;
+    float4 acc = make_float4(0, 0, 0, 0);
+    if (t < 32) {
+        copy16(&buf[0][t], &in[t]);
+        commit();
+    }
+#pragma unroll 1
+    for (int k = 0; k < n; k++) {
+        wait_all();
+        __syncthreads();
+        if (t < 32 && k + 1 < n) {
+            copy16(&buf[(k + 1) & 1][t], &in[(k + 1) * 32 + t]);
+            commit();
+        }
+        float4 v = buf[k & 1][t & 31];
+        acc.x += v.x; acc.y += v.y; acc.z += v.z; acc.w += v.w;
+        __syncthreads();
+    }
+    out[blockIdx.x * T + t] = acc;
 }

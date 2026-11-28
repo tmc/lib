@@ -3,12 +3,120 @@
 	.elftype	@"ET_EXEC"
 
 
+//--------------------- .text.first_warp          --------------------------
+	.section	.text.first_warp,"ax",@progbits
+	.align	128
+        .global         first_warp
+        .type           first_warp,@function
+        .size           first_warp,(.L_x_48 - first_warp)
+        .other          first_warp,@"STO_CUDA_ENTRY STV_DEFAULT"
+first_warp:
+.text.first_warp:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   S2R R17, SR_TID.X ;
+        /*0020*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0030*/                   UMOV UR4, 0x400 ;
+        /*0040*/                   LDCU.64 UR10, c[0x0][0x358] ;
+        /*0050*/                   BSSY.RECONVERGENT B0, `(.L_x_0) ;
+        /*0060*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0070*/                   ISETP.GT.U32.AND P0, PT, R17.reuse, 0x1f, PT ;
+        /*0080*/                   IMAD.SHL.U32 R0, R17, 0x10, RZ ;
+        /*0090*/                   IADD R11, R0, UR4 ;
+        /*00a0*/               @P0 BRA `(.L_x_1) ;
+        /*00b0*/                   LDC.64 R2, c[0x0][0x388] ;
+        /*00c0*/                   IMAD.WIDE.U32 R2, R17, 0x10, R2 ;
+        /*00d0*/              @!PT LDS RZ, [RZ] ;
+        /*00e0*/              @!PT LDS RZ, [RZ] ;
+        /*00f0*/              @!PT LDS RZ, [RZ] ;
+        /*0100*/                   LDGSTS.E.BYPASS.128 [R11], desc[UR10][R2.64] ;
+        /*0110*/                   LDGDEPBAR ;
+.L_x_1:
+        /*0120*/                   NOP ;
+        /*0130*/                   BSYNC.RECONVERGENT B0 ;
+.L_x_0:
+        /*0140*/                   LDCU UR5, c[0x0][0x390] ;
+        /*0150*/                   CS2R R4, SRZ ;
+        /*0160*/                   CS2R R6, SRZ ;
+        /*0170*/                   UISETP.GE.AND UP0, UPT, UR5, 0x1, UPT ;
+        /*0180*/                   BRA.U !UP0, `(.L_x_2) ;
+        /*0190*/                   LDC R16, c[0x0][0x390] ;
+        /*01a0*/                   LOP3.LUT R0, R0, 0x1f0, RZ, 0xc0, !PT ;
+        /*01b0*/                   CS2R R6, SRZ ;
+        /*01c0*/                   MOV R10, R17 ;
+        /*01d0*/                   CS2R R4, SRZ ;
+        /*01e0*/                   UIADD3 UR5, UPT, UPT, -UR5, URZ, URZ ;
+        /*01f0*/                   IADD R0, R0, UR4 ;
+        /*0200*/                   UMOV UR8, 0x1 ;
+        /*0210*/                   LDC.64 R8, c[0x0][0x388] ;
+.L_x_5:
+        /*0220*/                   ISETP.LE.AND P0, PT, R16, UR8, PT ;
+        /*0230*/                   DEPBAR.LE SB0, 0x0 ;
+        /*0240*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0250*/                   ISETP.GT.U32.OR P0, PT, R17, 0x1f, P0 ;
+        /*0260*/                   UIADD3 UR7, UPT, UPT, UR8, -0x1, URZ ;
+        /*0270*/                   BSSY.RECONVERGENT B0, `(.L_x_3) ;
+        /*0280*/               @P0 BRA `(.L_x_4) ;
+        /*0290*/                   USHF.L.U32 UR6, UR7, 0x9, URZ ;
+        /*02a0*/                   IADD R3, R10, 0x20 ;
+        /*02b0*/                   ULOP3.LUT UR6, UR6, 0x200, URZ, 0xc, !UPT ;
+        /*02c0*/                   IMAD.WIDE.U32 R2, R3, 0x10, R8 ;
+        /*02d0*/                   IADD R13, R11, UR6 ;
+        /*02e0*/              @!PT LDS RZ, [RZ] ;
+        /*02f0*/              @!PT LDS RZ, [RZ] ;
+        /*0300*/              @!PT LDS RZ, [RZ] ;
+        /*0310*/                   LDGSTS.E.BYPASS.128 [R13], desc[UR10][R2.64] ;
+        /*0320*/                   LDGDEPBAR ;
+.L_x_4:
+        /*0330*/                   NOP ;
+        /*0340*/                   BSYNC.RECONVERGENT B0 ;
+.L_x_3:
+        /*0350*/                   USHF.L.U32 UR6, UR7, 0x9, URZ ;
+        /*0360*/                   UIADD3 UR5, UPT, UPT, UR5, 0x1, URZ ;
+        /*0370*/                   IADD R10, R10, 0x20 ;
+        /*0380*/                   UIADD3 UR8, UPT, UPT, UR8, 0x1, URZ ;
+        /*0390*/                   ULOP3.LUT UR6, UR6, 0x200, URZ, 0xc0, !UPT ;
+        /*03a0*/                   UISETP.NE.U32.AND UP0, UPT, UR5, URZ, UPT ;
+        /*03b0*/                   LDS.128 R12, [R0+UR6] ;
+        /*03c0*/                   FADD R4, R12, R4 ;
+        /*03d0*/                   FADD R5, R13, R5 ;
+        /*03e0*/                   FADD R6, R14, R6 ;
+        /*03f0*/                   FADD R7, R15, R7 ;
+        /*0400*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0410*/                   BRA.U UP0, `(.L_x_5) ;
+.L_x_2:
+        /*0420*/                   S2UR UR6, SR_CTAID.X ;
+        /*0430*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0440*/                   USHF.L.U32 UR6, UR6, 0x7, URZ ;
+        /*0450*/                   LOP3.LUT R9, R17, UR6, RZ, 0xfc, !PT ;
+        /*0460*/                   IMAD.WIDE.U32 R2, R9, 0x10, R2 ;
+        /*0470*/                   STG.E.128 desc[UR10][R2.64], R4 ;
+.L_x_38:
+        /*0480*/                   EXIT ;
+.L_x_6:
+        /*0490*/                   BRA `(.L_x_6);
+        /*04a0*/                   NOP;
+        /*04b0*/                   NOP;
+        /*04c0*/                   NOP;
+        /*04d0*/                   NOP;
+        /*04e0*/                   NOP;
+        /*04f0*/                   NOP;
+        /*0500*/                   NOP;
+        /*0510*/                   NOP;
+        /*0520*/                   NOP;
+        /*0530*/                   NOP;
+        /*0540*/                   NOP;
+        /*0550*/                   NOP;
+        /*0560*/                   NOP;
+        /*0570*/                   NOP;
+.L_x_48:
+
+
 //--------------------- .text.own_column          --------------------------
 	.section	.text.own_column,"ax",@progbits
 	.align	128
         .global         own_column
         .type           own_column,@function
-        .size           own_column,(.L_x_40 - own_column)
+        .size           own_column,(.L_x_49 - own_column)
         .other          own_column,@"STO_CUDA_ENTRY STV_DEFAULT"
 own_column:
 .text.own_column:
@@ -34,10 +142,10 @@ own_column:
         /*0130*/                   DEPBAR.LE SB0, 0x0 ;
         /*0140*/                   LDS.128 R4, [R13] ;
         /*0150*/                   STG.E.128 desc[UR8][R8.64], R4 ;
-.L_x_31:
+.L_x_39:
         /*0160*/                   EXIT ;
-.L_x_0:
-        /*0170*/                   BRA `(.L_x_0);
+.L_x_7:
+        /*0170*/                   BRA `(.L_x_7);
         /*0180*/                   NOP;
         /*0190*/                   NOP;
         /*01a0*/                   NOP;
@@ -46,7 +154,7 @@ own_column:
         /*01d0*/                   NOP;
         /*01e0*/                   NOP;
         /*01f0*/                   NOP;
-.L_x_40:
+.L_x_49:
 
 
 //--------------------- .text.no_barrier          --------------------------
@@ -54,7 +162,7 @@ own_column:
 	.align	128
         .global         no_barrier
         .type           no_barrier,@function
-        .size           no_barrier,(.L_x_41 - no_barrier)
+        .size           no_barrier,(.L_x_50 - no_barrier)
         .other          no_barrier,@"STO_CUDA_ENTRY STV_DEFAULT"
 no_barrier:
 .text.no_barrier:
@@ -76,7 +184,7 @@ no_barrier:
         /*00f0*/                   LDGSTS.E.BYPASS.128 [R11], desc[UR8][R2.64] ;
         /*0100*/                   LDGDEPBAR ;
         /*0110*/                   UISETP.GE.AND UP0, UPT, UR5, 0x1, UPT ;
-        /*0120*/                   BRA.U !UP0, `(.L_x_1) ;
+        /*0120*/                   BRA.U !UP0, `(.L_x_8) ;
         /*0130*/                   LEA R0, R17, 0x200, 0x4 ;
         /*0140*/                   HFMA2 R10, -RZ, RZ, 0, 0 ;
         /*0150*/                   CS2R R6, SRZ ;
@@ -86,13 +194,13 @@ no_barrier:
         /*0190*/                   IADD R0, R0, UR4 ;
         /*01a0*/                   UIADD3 UR5, UPT, UPT, -UR5, URZ, URZ ;
         /*01b0*/                   UMOV UR7, 0x1 ;
-.L_x_3:
+.L_x_10:
         /*01c0*/                   UISETP.GE.AND UP0, UPT, UR7, UR10, UPT ;
         /*01d0*/                   UIADD3 UR4, UPT, UPT, UR7, -0x1, URZ ;
         /*01e0*/                   DEPBAR.LE SB0, 0x0 ;
         /*01f0*/                   USHF.L.U32 UR6, UR4, 0xb, URZ ;
         /*0200*/                   ULOP3.LUT UR6, UR6, 0x800, URZ, 0xc0, !UPT ;
-        /*0210*/                   BRA.U UP0, `(.L_x_2) ;
+        /*0210*/                   BRA.U UP0, `(.L_x_9) ;
         /*0220*/                   USHF.L.U32 UR4, UR4, 0xb, URZ ;
         /*0230*/                   IADD R9, R10, 0x80 ;
         /*0240*/                   ULOP3.LUT UR4, UR4, 0x800, URZ, 0xc, !UPT ;
@@ -103,7 +211,7 @@ no_barrier:
         /*0290*/              @!PT LDS RZ, [RZ] ;
         /*02a0*/                   LDGSTS.E.BYPASS.128 [R13], desc[UR8][R8.64] ;
         /*02b0*/                   LDGDEPBAR ;
-.L_x_2:
+.L_x_9:
         /*02c0*/                   LDS.128 R12, [R0+UR6] ;
         /*02d0*/                   UIADD3 UR5, UPT, UPT, UR5, 0x1, URZ ;
         /*02e0*/                   IADD R10, R10, 0x80 ;
@@ -114,18 +222,18 @@ no_barrier:
         /*0330*/                   FADD R6, R14, R6 ;
         /*0340*/                   FADD R7, R15, R7 ;
         /*0350*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*0360*/                   BRA.U UP0, `(.L_x_3) ;
-.L_x_1:
+        /*0360*/                   BRA.U UP0, `(.L_x_10) ;
+.L_x_8:
         /*0370*/                   S2UR UR4, SR_CTAID.X ;
         /*0380*/                   LDC.64 R2, c[0x0][0x380] ;
         /*0390*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*03a0*/                   LOP3.LUT R9, R17, UR4, RZ, 0xfc, !PT ;
         /*03b0*/                   IMAD.WIDE.U32 R2, R9, 0x10, R2 ;
         /*03c0*/                   STG.E.128 desc[UR8][R2.64], R4 ;
-.L_x_32:
+.L_x_40:
         /*03d0*/                   EXIT ;
-.L_x_4:
-        /*03e0*/                   BRA `(.L_x_4);
+.L_x_11:
+        /*03e0*/                   BRA `(.L_x_11);
         /*03f0*/                   NOP;
         /*0400*/                   NOP;
         /*0410*/                   NOP;
@@ -135,7 +243,7 @@ no_barrier:
         /*0450*/                   NOP;
         /*0460*/                   NOP;
         /*0470*/                   NOP;
-.L_x_41:
+.L_x_50:
 
 
 //--------------------- .text.warp_stage          --------------------------
@@ -143,7 +251,7 @@ no_barrier:
 	.align	128
         .global         warp_stage
         .type           warp_stage,@function
-        .size           warp_stage,(.L_x_42 - warp_stage)
+        .size           warp_stage,(.L_x_51 - warp_stage)
         .other          warp_stage,@"STO_CUDA_ENTRY STV_DEFAULT"
 warp_stage:
 .text.warp_stage:
@@ -165,7 +273,7 @@ warp_stage:
         /*00f0*/                   LDGSTS.E.BYPASS.128 [R17], desc[UR6][R2.64] ;
         /*0100*/                   LDGDEPBAR ;
         /*0110*/                   UISETP.GE.AND UP0, UPT, UR5, 0x1, UPT ;
-        /*0120*/                   BRA.U !UP0, `(.L_x_5) ;
+        /*0120*/                   BRA.U !UP0, `(.L_x_12) ;
         /*0130*/                   LDCU.64 UR8, c[0x0][0x390] ;
         /*0140*/                   LEA R0, R21, 0x200, 0x4 ;
         /*0150*/                   HFMA2 R16, -RZ, RZ, 0, 0 ;
@@ -178,7 +286,7 @@ warp_stage:
         /*01c0*/                   UIADD3 UR5, UPT, UPT, -UR5, URZ, URZ ;
         /*01d0*/                   UMOV UR4, URZ ;
         /*01e0*/                   MOV.64 R8, UR8 ;
-.L_x_7:
+.L_x_14:
         /*01f0*/                   DEPBAR.LE SB0, 0x0 ;
         /*0200*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
         /*0210*/                   LOP3.LUT P0, RZ, R21, 0x20, RZ, 0xc0, !PT ;
@@ -187,7 +295,7 @@ warp_stage:
         /*0240*/                   UISETP.GE.AND UP0, UPT, UR4, UR10, UPT ;
         /*0250*/               @P0 LOP3.LUT R19, R10, R19, RZ, 0x3c, !PT ;
         /*0260*/                   IMAD R14, R19, 0x800, R0 ;
-        /*0270*/                   BRA.U UP0, `(.L_x_6) ;
+        /*0270*/                   BRA.U UP0, `(.L_x_13) ;
         /*0280*/                   IMAD.SHL.U32 R10, R19, 0x800, RZ ;
         /*0290*/                   IADD R11, R16, 0x80 ;
         /*02a0*/                   LOP3.LUT R12, R10, 0x800, RZ, 0x3c, !PT ;
@@ -198,7 +306,7 @@ warp_stage:
         /*02f0*/              @!PT LDS RZ, [RZ] ;
         /*0300*/                   LDGSTS.E.BYPASS.128 [R13], desc[UR6][R10.64] ;
         /*0310*/                   LDGDEPBAR ;
-.L_x_6:
+.L_x_13:
         /*0320*/                   LDS.128 R12, [R14] ;
         /*0330*/                   UIADD3 UR5, UPT, UPT, UR5, 0x1, URZ ;
         /*0340*/                   IADD.64 R8, R8, 0x4 ;
@@ -209,18 +317,18 @@ warp_stage:
         /*0390*/                   FADD R6, R14, R6 ;
         /*03a0*/                   FADD R7, R15, R7 ;
         /*03b0*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*03c0*/                   BRA.U UP0, `(.L_x_7) ;
-.L_x_5:
+        /*03c0*/                   BRA.U UP0, `(.L_x_14) ;
+.L_x_12:
         /*03d0*/                   S2UR UR4, SR_CTAID.X ;
         /*03e0*/                   LDC.64 R2, c[0x0][0x380] ;
         /*03f0*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*0400*/                   LOP3.LUT R9, R21, UR4, RZ, 0xfc, !PT ;
         /*0410*/                   IMAD.WIDE.U32 R2, R9, 0x10, R2 ;
         /*0420*/                   STG.E.128 desc[UR6][R2.64], R4 ;
-.L_x_33:
+.L_x_41:
         /*0430*/                   EXIT ;
-.L_x_8:
-        /*0440*/                   BRA `(.L_x_8);
+.L_x_15:
+        /*0440*/                   BRA `(.L_x_15);
         /*0450*/                   NOP;
         /*0460*/                   NOP;
         /*0470*/                   NOP;
@@ -232,7 +340,7 @@ warp_stage:
         /*04d0*/                   NOP;
         /*04e0*/                   NOP;
         /*04f0*/                   NOP;
-.L_x_42:
+.L_x_51:
 
 
 //--------------------- .text.neighbor_buffer     --------------------------
@@ -240,7 +348,7 @@ warp_stage:
 	.align	128
         .global         neighbor_buffer
         .type           neighbor_buffer,@function
-        .size           neighbor_buffer,(.L_x_43 - neighbor_buffer)
+        .size           neighbor_buffer,(.L_x_52 - neighbor_buffer)
         .other          neighbor_buffer,@"STO_CUDA_ENTRY STV_DEFAULT"
 neighbor_buffer:
 .text.neighbor_buffer:
@@ -262,7 +370,7 @@ neighbor_buffer:
         /*00f0*/                   LDGSTS.E.BYPASS.128 [R11], desc[UR8][R2.64] ;
         /*0100*/                   LDGDEPBAR ;
         /*0110*/                   UISETP.GE.AND UP0, UPT, UR5, 0x1, UPT ;
-        /*0120*/                   BRA.U !UP0, `(.L_x_9) ;
+        /*0120*/                   BRA.U !UP0, `(.L_x_16) ;
         /*0130*/                   LEA R0, R17, 0x200, 0x4 ;
         /*0140*/                   HFMA2 R10, -RZ, RZ, 0, 0 ;
         /*0150*/                   CS2R R6, SRZ ;
@@ -272,14 +380,14 @@ neighbor_buffer:
         /*0190*/                   IADD R0, R0, UR4 ;
         /*01a0*/                   UIADD3 UR5, UPT, UPT, -UR5, URZ, URZ ;
         /*01b0*/                   UMOV UR7, 0x1 ;
-.L_x_11:
+.L_x_18:
         /*01c0*/                   DEPBAR.LE SB0, 0x0 ;
         /*01d0*/                   UISETP.GE.AND UP0, UPT, UR7, UR10, UPT ;
         /*01e0*/                   UIADD3 UR4, UPT, UPT, UR7, -0x1, URZ ;
         /*01f0*/                   USHF.L.U32 UR6, UR4, 0xb, URZ ;
         /*0200*/                   ULOP3.LUT UR6, UR6, 0x800, URZ, 0xc0, !UPT ;
         /*0210*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*0220*/                   BRA.U UP0, `(.L_x_10) ;
+        /*0220*/                   BRA.U UP0, `(.L_x_17) ;
         /*0230*/                   USHF.L.U32 UR4, UR4, 0xb, URZ ;
         /*0240*/                   IADD R9, R10, 0x80 ;
         /*0250*/                   ULOP3.LUT UR4, UR4, 0x800, URZ, 0xc, !UPT ;
@@ -290,7 +398,7 @@ neighbor_buffer:
         /*02a0*/              @!PT LDS RZ, [RZ] ;
         /*02b0*/                   LDGSTS.E.BYPASS.128 [R13], desc[UR8][R8.64] ;
         /*02c0*/                   LDGDEPBAR ;
-.L_x_10:
+.L_x_17:
         /*02d0*/                   LDS.128 R12, [R0+UR6] ;
         /*02e0*/                   UIADD3 UR5, UPT, UPT, UR5, 0x1, URZ ;
         /*02f0*/                   IADD R10, R10, 0x80 ;
@@ -301,18 +409,18 @@ neighbor_buffer:
         /*0340*/                   FADD R6, R14, R6 ;
         /*0350*/                   FADD R7, R15, R7 ;
         /*0360*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*0370*/                   BRA.U UP0, `(.L_x_11) ;
-.L_x_9:
+        /*0370*/                   BRA.U UP0, `(.L_x_18) ;
+.L_x_16:
         /*0380*/                   S2UR UR4, SR_CTAID.X ;
         /*0390*/                   LDC.64 R2, c[0x0][0x380] ;
         /*03a0*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*03b0*/                   LOP3.LUT R9, R17, UR4, RZ, 0xfc, !PT ;
         /*03c0*/                   IMAD.WIDE.U32 R2, R9, 0x10, R2 ;
         /*03d0*/                   STG.E.128 desc[UR8][R2.64], R4 ;
-.L_x_34:
+.L_x_42:
         /*03e0*/                   EXIT ;
-.L_x_12:
-        /*03f0*/                   BRA `(.L_x_12);
+.L_x_19:
+        /*03f0*/                   BRA `(.L_x_19);
         /*0400*/                   NOP;
         /*0410*/                   NOP;
         /*0420*/                   NOP;
@@ -321,7 +429,7 @@ neighbor_buffer:
         /*0450*/                   NOP;
         /*0460*/                   NOP;
         /*0470*/                   NOP;
-.L_x_43:
+.L_x_52:
 
 
 //--------------------- .text.indirect_buffer     --------------------------
@@ -329,7 +437,7 @@ neighbor_buffer:
 	.align	128
         .global         indirect_buffer
         .type           indirect_buffer,@function
-        .size           indirect_buffer,(.L_x_44 - indirect_buffer)
+        .size           indirect_buffer,(.L_x_53 - indirect_buffer)
         .other          indirect_buffer,@"STO_CUDA_ENTRY STV_DEFAULT"
 indirect_buffer:
 .text.indirect_buffer:
@@ -351,7 +459,7 @@ indirect_buffer:
         /*00f0*/                   LDGSTS.E.BYPASS.128 [R13], desc[UR8][R2.64] ;
         /*0100*/                   LDGDEPBAR ;
         /*0110*/                   UISETP.GE.AND UP0, UPT, UR4, 0x1, UPT ;
-        /*0120*/                   BRA.U !UP0, `(.L_x_13) ;
+        /*0120*/                   BRA.U !UP0, `(.L_x_20) ;
         /*0130*/                   LDCU.64 UR6, c[0x0][0x390] ;
         /*0140*/                   HFMA2 R0, -RZ, RZ, 0, 0 ;
         /*0150*/                   CS2R R6, SRZ ;
@@ -360,7 +468,7 @@ indirect_buffer:
         /*0180*/                   UIADD3 UR4, UPT, UPT, -UR4, URZ, URZ ;
         /*0190*/                   MOV.64 R8, UR6 ;
         /*01a0*/                   UMOV UR6, 0x1 ;
-.L_x_15:
+.L_x_22:
         /*01b0*/                   DEPBAR.LE SB0, 0x0 ;
         /*01c0*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
         /*01d0*/                   LDG.E R10, desc[UR8][R8.64] ;
@@ -368,7 +476,7 @@ indirect_buffer:
         /*01f0*/                   IMAD.SHL.U32 R10, R10, 0x800, RZ ;
         /*0200*/                   LOP3.LUT R10, R10, 0x800, RZ, 0xc0, !PT ;
         /*0210*/                   IADD R12, R13, R10 ;
-        /*0220*/                   BRA.U UP0, `(.L_x_14) ;
+        /*0220*/                   BRA.U UP0, `(.L_x_21) ;
         /*0230*/                   ULEA UR5, UR6, 0xfffff800, 0xb ;
         /*0240*/                   IADD R11, R0, 0x80 ;
         /*0250*/                   ULOP3.LUT UR5, UR5, 0x800, URZ, 0xc, !UPT ;
@@ -379,7 +487,7 @@ indirect_buffer:
         /*02a0*/              @!PT LDS RZ, [RZ] ;
         /*02b0*/                   LDGSTS.E.BYPASS.128 [R15], desc[UR8][R10.64] ;
         /*02c0*/                   LDGDEPBAR ;
-.L_x_14:
+.L_x_21:
         /*02d0*/                   LDS.128 R16, [R12] ;
         /*02e0*/                   UIADD3 UR4, UPT, UPT, UR4, 0x1, URZ ;
         /*02f0*/                   IADD.64 R8, R8, 0x4 ;
@@ -391,18 +499,18 @@ indirect_buffer:
         /*0350*/                   FADD R6, R18, R6 ;
         /*0360*/                   FADD R7, R19, R7 ;
         /*0370*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*0380*/                   BRA.U UP0, `(.L_x_15) ;
-.L_x_13:
+        /*0380*/                   BRA.U UP0, `(.L_x_22) ;
+.L_x_20:
         /*0390*/                   S2UR UR4, SR_CTAID.X ;
         /*03a0*/                   LDC.64 R2, c[0x0][0x380] ;
         /*03b0*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*03c0*/                   LOP3.LUT R9, R21, UR4, RZ, 0xfc, !PT ;
         /*03d0*/                   IMAD.WIDE.U32 R2, R9, 0x10, R2 ;
         /*03e0*/                   STG.E.128 desc[UR8][R2.64], R4 ;
-.L_x_35:
+.L_x_43:
         /*03f0*/                   EXIT ;
-.L_x_16:
-        /*0400*/                   BRA `(.L_x_16);
+.L_x_23:
+        /*0400*/                   BRA `(.L_x_23);
         /*0410*/                   NOP;
         /*0420*/                   NOP;
         /*0430*/                   NOP;
@@ -418,7 +526,7 @@ indirect_buffer:
         /*04d0*/                   NOP;
         /*04e0*/                   NOP;
         /*04f0*/                   NOP;
-.L_x_44:
+.L_x_53:
 
 
 //--------------------- .text.triple_buffer_late  --------------------------
@@ -426,7 +534,7 @@ indirect_buffer:
 	.align	128
         .global         triple_buffer_late
         .type           triple_buffer_late,@function
-        .size           triple_buffer_late,(.L_x_45 - triple_buffer_late)
+        .size           triple_buffer_late,(.L_x_54 - triple_buffer_late)
         .other          triple_buffer_late,@"STO_CUDA_ENTRY STV_DEFAULT"
 triple_buffer_late:
 .text.triple_buffer_late:
@@ -450,13 +558,13 @@ triple_buffer_late:
         /*0110*/                   LDGSTS.E.BYPASS.128 [R25], desc[UR6][R20.64] ;
         /*0120*/                   LDGSTS.E.BYPASS.128 [R25+0x800], desc[UR6][R8.64+-0x800] ;
         /*0130*/                   LDGDEPBAR ;
-        /*0140*/                   BRA.U !UP0, `(.L_x_17) ;
+        /*0140*/                   BRA.U !UP0, `(.L_x_24) ;
         /*0150*/                   HFMA2 R22, -RZ, RZ, 0, 3.0517578125e-05 ;
         /*0160*/                   MOV R0, R23 ;
         /*0170*/                   CS2R R6, SRZ ;
         /*0180*/                   CS2R R4, SRZ ;
         /*0190*/                   UMOV UR4, URZ ;
-.L_x_18:
+.L_x_25:
         /*01a0*/                   DEPBAR.LE SB0, 0x0 ;
         /*01b0*/                   IADD R13, R22, -0x100 ;
         /*01c0*/                   IADD R27, R0.reuse, 0x180 ;
@@ -504,18 +612,18 @@ triple_buffer_late:
         /*0460*/                   FADD R4, R33, R16 ;
         /*0470*/                   FADD R7, R8, R19 ;
         /*0480*/                   MOV R0, R27 ;
-        /*0490*/                   BRA.U !UP0, `(.L_x_18) ;
-.L_x_17:
+        /*0490*/                   BRA.U !UP0, `(.L_x_25) ;
+.L_x_24:
         /*04a0*/                   S2UR UR4, SR_CTAID.X ;
         /*04b0*/                   LDC.64 R2, c[0x0][0x380] ;
         /*04c0*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*04d0*/                   LOP3.LUT R23, R23, UR4, RZ, 0xfc, !PT ;
         /*04e0*/                   IMAD.WIDE.U32 R2, R23, 0x10, R2 ;
         /*04f0*/                   STG.E.128 desc[UR6][R2.64], R4 ;
-.L_x_36:
+.L_x_44:
         /*0500*/                   EXIT ;
-.L_x_19:
-        /*0510*/                   BRA `(.L_x_19);
+.L_x_26:
+        /*0510*/                   BRA `(.L_x_26);
         /*0520*/                   NOP;
         /*0530*/                   NOP;
         /*0540*/                   NOP;
@@ -530,7 +638,7 @@ triple_buffer_late:
         /*05d0*/                   NOP;
         /*05e0*/                   NOP;
         /*05f0*/                   NOP;
-.L_x_45:
+.L_x_54:
 
 
 //--------------------- .text.triple_buffer       --------------------------
@@ -538,7 +646,7 @@ triple_buffer_late:
 	.align	128
         .global         triple_buffer
         .type           triple_buffer,@function
-        .size           triple_buffer,(.L_x_46 - triple_buffer)
+        .size           triple_buffer,(.L_x_55 - triple_buffer)
         .other          triple_buffer,@"STO_CUDA_ENTRY STV_DEFAULT"
 triple_buffer:
 .text.triple_buffer:
@@ -562,13 +670,13 @@ triple_buffer:
         /*0110*/                   LDGSTS.E.BYPASS.128 [R25], desc[UR6][R20.64] ;
         /*0120*/                   LDGSTS.E.BYPASS.128 [R25+0x800], desc[UR6][R8.64+-0x800] ;
         /*0130*/                   LDGDEPBAR ;
-        /*0140*/                   BRA.U !UP0, `(.L_x_20) ;
+        /*0140*/                   BRA.U !UP0, `(.L_x_27) ;
         /*0150*/                   HFMA2 R22, -RZ, RZ, 0, 3.0517578125e-05 ;
         /*0160*/                   MOV R0, R23 ;
         /*0170*/                   CS2R R6, SRZ ;
         /*0180*/                   CS2R R4, SRZ ;
         /*0190*/                   UMOV UR4, URZ ;
-.L_x_21:
+.L_x_28:
         /*01a0*/                   DEPBAR.LE SB0, 0x0 ;
         /*01b0*/                   IADD R13, R22, -0x100 ;
         /*01c0*/                   IADD R27, R0.reuse, 0x180 ;
@@ -616,18 +724,18 @@ triple_buffer:
         /*0460*/                   FADD R4, R33, R16 ;
         /*0470*/                   FADD R7, R8, R19 ;
         /*0480*/                   MOV R0, R27 ;
-        /*0490*/                   BRA.U !UP0, `(.L_x_21) ;
-.L_x_20:
+        /*0490*/                   BRA.U !UP0, `(.L_x_28) ;
+.L_x_27:
         /*04a0*/                   S2UR UR4, SR_CTAID.X ;
         /*04b0*/                   LDC.64 R2, c[0x0][0x380] ;
         /*04c0*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*04d0*/                   LOP3.LUT R23, R23, UR4, RZ, 0xfc, !PT ;
         /*04e0*/                   IMAD.WIDE.U32 R2, R23, 0x10, R2 ;
         /*04f0*/                   STG.E.128 desc[UR6][R2.64], R4 ;
-.L_x_37:
+.L_x_45:
         /*0500*/                   EXIT ;
-.L_x_22:
-        /*0510*/                   BRA `(.L_x_22);
+.L_x_29:
+        /*0510*/                   BRA `(.L_x_29);
         /*0520*/                   NOP;
         /*0530*/                   NOP;
         /*0540*/                   NOP;
@@ -642,7 +750,7 @@ triple_buffer:
         /*05d0*/                   NOP;
         /*05e0*/                   NOP;
         /*05f0*/                   NOP;
-.L_x_46:
+.L_x_55:
 
 
 //--------------------- .text.double_buffer_same  --------------------------
@@ -650,7 +758,7 @@ triple_buffer:
 	.align	128
         .global         double_buffer_same
         .type           double_buffer_same,@function
-        .size           double_buffer_same,(.L_x_47 - double_buffer_same)
+        .size           double_buffer_same,(.L_x_56 - double_buffer_same)
         .other          double_buffer_same,@"STO_CUDA_ENTRY STV_DEFAULT"
 double_buffer_same:
 .text.double_buffer_same:
@@ -672,21 +780,21 @@ double_buffer_same:
         /*00f0*/                   LDGSTS.E.BYPASS.128 [R11], desc[UR8][R2.64] ;
         /*0100*/                   LDGDEPBAR ;
         /*0110*/                   UISETP.GE.AND UP0, UPT, UR4, 0x1, UPT ;
-        /*0120*/                   BRA.U !UP0, `(.L_x_23) ;
+        /*0120*/                   BRA.U !UP0, `(.L_x_30) ;
         /*0130*/                   HFMA2 R0, -RZ, RZ, 0, 0 ;
         /*0140*/                   CS2R R6, SRZ ;
         /*0150*/                   CS2R R4, SRZ ;
         /*0160*/                   LDCU UR7, c[0x0][0x390] ;
         /*0170*/                   UIADD3 UR4, UPT, UPT, -UR4, URZ, URZ ;
         /*0180*/                   UMOV UR6, 0x1 ;
-.L_x_25:
+.L_x_32:
         /*0190*/                   DEPBAR.LE SB0, 0x0 ;
         /*01a0*/                   UISETP.GE.AND UP0, UPT, UR6, UR7, UPT ;
         /*01b0*/                   ULEA UR5, UR6, 0xfffff800, 0xb ;
         /*01c0*/                   ULOP3.LUT UR5, UR5, 0x800, URZ, 0xc0, !UPT ;
         /*01d0*/                   IADD R13, R11, UR5 ;
         /*01e0*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*01f0*/                   BRA.U UP0, `(.L_x_24) ;
+        /*01f0*/                   BRA.U UP0, `(.L_x_31) ;
         /*0200*/                   IADD R9, R0, 0x80 ;
         /*0210*/                   IMAD.WIDE R8, R9, 0x10, R2 ;
         /*0220*/              @!PT LDS RZ, [RZ] ;
@@ -694,7 +802,7 @@ double_buffer_same:
         /*0240*/              @!PT LDS RZ, [RZ] ;
         /*0250*/                   LDGSTS.E.BYPASS.128 [R13], desc[UR8][R8.64] ;
         /*0260*/                   LDGDEPBAR ;
-.L_x_24:
+.L_x_31:
         /*0270*/                   LDS.128 R12, [R11+UR5] ;
         /*0280*/                   UIADD3 UR4, UPT, UPT, UR4, 0x1, URZ ;
         /*0290*/                   IADD R0, R0, 0x80 ;
@@ -705,18 +813,18 @@ double_buffer_same:
         /*02e0*/                   FADD R6, R14, R6 ;
         /*02f0*/                   FADD R7, R15, R7 ;
         /*0300*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*0310*/                   BRA.U UP0, `(.L_x_25) ;
-.L_x_23:
+        /*0310*/                   BRA.U UP0, `(.L_x_32) ;
+.L_x_30:
         /*0320*/                   S2UR UR4, SR_CTAID.X ;
         /*0330*/                   LDC.64 R2, c[0x0][0x380] ;
         /*0340*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*0350*/                   LOP3.LUT R9, R17, UR4, RZ, 0xfc, !PT ;
         /*0360*/                   IMAD.WIDE.U32 R2, R9, 0x10, R2 ;
         /*0370*/                   STG.E.128 desc[UR8][R2.64], R4 ;
-.L_x_38:
+.L_x_46:
         /*0380*/                   EXIT ;
-.L_x_26:
-        /*0390*/                   BRA `(.L_x_26);
+.L_x_33:
+        /*0390*/                   BRA `(.L_x_33);
         /*03a0*/                   NOP;
         /*03b0*/                   NOP;
         /*03c0*/                   NOP;
@@ -731,7 +839,7 @@ double_buffer_same:
         /*0450*/                   NOP;
         /*0460*/                   NOP;
         /*0470*/                   NOP;
-.L_x_47:
+.L_x_56:
 
 
 //--------------------- .text.double_buffer       --------------------------
@@ -739,7 +847,7 @@ double_buffer_same:
 	.align	128
         .global         double_buffer
         .type           double_buffer,@function
-        .size           double_buffer,(.L_x_48 - double_buffer)
+        .size           double_buffer,(.L_x_57 - double_buffer)
         .other          double_buffer,@"STO_CUDA_ENTRY STV_DEFAULT"
 double_buffer:
 .text.double_buffer:
@@ -761,21 +869,21 @@ double_buffer:
         /*00f0*/                   LDGSTS.E.BYPASS.128 [R11], desc[UR8][R2.64] ;
         /*0100*/                   LDGDEPBAR ;
         /*0110*/                   UISETP.GE.AND UP0, UPT, UR4, 0x1, UPT ;
-        /*0120*/                   BRA.U !UP0, `(.L_x_27) ;
+        /*0120*/                   BRA.U !UP0, `(.L_x_34) ;
         /*0130*/                   HFMA2 R0, -RZ, RZ, 0, 0 ;
         /*0140*/                   CS2R R6, SRZ ;
         /*0150*/                   CS2R R4, SRZ ;
         /*0160*/                   LDCU UR10, c[0x0][0x390] ;
         /*0170*/                   UIADD3 UR4, UPT, UPT, -UR4, URZ, URZ ;
         /*0180*/                   UMOV UR7, 0x1 ;
-.L_x_29:
+.L_x_36:
         /*0190*/                   DEPBAR.LE SB0, 0x0 ;
         /*01a0*/                   UISETP.GE.AND UP0, UPT, UR7, UR10, UPT ;
         /*01b0*/                   UIADD3 UR5, UPT, UPT, UR7, -0x1, URZ ;
         /*01c0*/                   USHF.L.U32 UR6, UR5, 0xb, URZ ;
         /*01d0*/                   ULOP3.LUT UR6, UR6, 0x800, URZ, 0xc0, !UPT ;
         /*01e0*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*01f0*/                   BRA.U UP0, `(.L_x_28) ;
+        /*01f0*/                   BRA.U UP0, `(.L_x_35) ;
         /*0200*/                   USHF.L.U32 UR5, UR5, 0xb, URZ ;
         /*0210*/                   IADD R9, R0, 0x80 ;
         /*0220*/                   ULOP3.LUT UR5, UR5, 0x800, URZ, 0xc, !UPT ;
@@ -786,7 +894,7 @@ double_buffer:
         /*0270*/              @!PT LDS RZ, [RZ] ;
         /*0280*/                   LDGSTS.E.BYPASS.128 [R13], desc[UR8][R8.64] ;
         /*0290*/                   LDGDEPBAR ;
-.L_x_28:
+.L_x_35:
         /*02a0*/                   LDS.128 R12, [R11+UR6] ;
         /*02b0*/                   UIADD3 UR4, UPT, UPT, UR4, 0x1, URZ ;
         /*02c0*/                   IADD R0, R0, 0x80 ;
@@ -797,18 +905,18 @@ double_buffer:
         /*0310*/                   FADD R6, R14, R6 ;
         /*0320*/                   FADD R7, R15, R7 ;
         /*0330*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
-        /*0340*/                   BRA.U UP0, `(.L_x_29) ;
-.L_x_27:
+        /*0340*/                   BRA.U UP0, `(.L_x_36) ;
+.L_x_34:
         /*0350*/                   S2UR UR4, SR_CTAID.X ;
         /*0360*/                   LDC.64 R2, c[0x0][0x380] ;
         /*0370*/                   USHF.L.U32 UR4, UR4, 0x7, URZ ;
         /*0380*/                   LOP3.LUT R9, R17, UR4, RZ, 0xfc, !PT ;
         /*0390*/                   IMAD.WIDE.U32 R2, R9, 0x10, R2 ;
         /*03a0*/                   STG.E.128 desc[UR8][R2.64], R4 ;
-.L_x_39:
+.L_x_47:
         /*03b0*/                   EXIT ;
-.L_x_30:
-        /*03c0*/                   BRA `(.L_x_30);
+.L_x_37:
+        /*03c0*/                   BRA `(.L_x_37);
         /*03d0*/                   NOP;
         /*03e0*/                   NOP;
         /*03f0*/                   NOP;
@@ -820,7 +928,7 @@ double_buffer:
         /*0450*/                   NOP;
         /*0460*/                   NOP;
         /*0470*/                   NOP;
-.L_x_48:
+.L_x_57:
 
 
 //--------------------- SYMBOLS --------------------------

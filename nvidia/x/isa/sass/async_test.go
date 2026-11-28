@@ -29,6 +29,7 @@ func TestAsyncBuffers(t *testing.T) {
 		{"warp_stage", "unproved"},
 		{"no_barrier", "unproved"},
 		{"own_column", ""},
+		{"first_warp", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.kernel, func(t *testing.T) {
