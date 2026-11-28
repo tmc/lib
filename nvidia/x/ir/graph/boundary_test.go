@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -22,7 +21,7 @@ func TestNvidiaDoesNotRequireModelir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(data, []byte("module github.com/tmc/lib/nvidia\n")) {
+	if goModPath(data) != "github.com/tmc/lib/nvidia" {
 		t.Fatalf("%s is not the nvidia module's go.mod", gomod)
 	}
 	if bad := modelirRequirements(t, gomod); len(bad) > 0 {
@@ -79,4 +78,17 @@ func modelirRequirements(t *testing.T, path string) []string {
 		}
 	}
 	return bad
+}
+
+// goModPath returns the module path declared in the go.mod file data,
+// or "" if it declares none. Comments may precede the module directive.
+func goModPath(data []byte) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			if f := strings.Fields(rest); len(f) > 0 {
+				return f[0]
+			}
+		}
+	}
+	return ""
 }

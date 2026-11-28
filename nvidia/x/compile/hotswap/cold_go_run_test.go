@@ -111,7 +111,7 @@ func (binding publicGoRunBinding) check() error {
 		}
 	}
 	module, err := os.ReadFile(filepath.Join(binding.Workdir, "go.mod"))
-	if err != nil || !strings.HasPrefix(string(module), "module github.com/tmc/lib/nvidia\n") {
+	if err != nil || goModPath(module) != "github.com/tmc/lib/nvidia" {
 		return errors.New("go run binding: wrong module")
 	}
 	return nil
@@ -249,4 +249,17 @@ func publicColdPushCheck(prior, current State, result *PushResult, pushErr error
 		return errors.New("cold comparison: correct push publication differs")
 	}
 	return nil
+}
+
+// goModPath returns the module path declared in the go.mod file data,
+// or "" if it declares none. Comments may precede the module directive.
+func goModPath(data []byte) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			if f := strings.Fields(rest); len(f) > 0 {
+				return f[0]
+			}
+		}
+	}
+	return ""
 }

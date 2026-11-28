@@ -27,7 +27,7 @@ func TestBuildScriptModuleRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolved root %q: %v", root, err)
 	}
-	if !strings.Contains(string(mod), "\nmodule github.com/tmc/lib/nvidia\n") && !strings.HasPrefix(string(mod), "module github.com/tmc/lib/nvidia\n") {
+	if goModPath(mod) != "github.com/tmc/lib/nvidia" {
 		t.Errorf("root %q go.mod is not the nvidia module", root)
 	}
 	// build.sh builds ./x/obs/diag/... and x/cmd from the root.

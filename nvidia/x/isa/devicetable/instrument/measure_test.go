@@ -1,7 +1,6 @@
 package instrument
 
 import (
-	"bytes"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -212,7 +211,7 @@ func moduleRoot(t *testing.T) string {
 	}
 	for {
 		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-		if err == nil && bytes.HasPrefix(data, []byte("module github.com/tmc/lib/nvidia\n")) {
+		if err == nil && goModPath(data) == "github.com/tmc/lib/nvidia" {
 			return dir
 		}
 		parent := filepath.Dir(dir)
@@ -221,6 +220,19 @@ func moduleRoot(t *testing.T) string {
 		}
 		dir = parent
 	}
+}
+
+// goModPath returns the module path declared in the go.mod file data,
+// or "" if it declares none. Comments may precede the module directive.
+func goModPath(data []byte) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			if f := strings.Fields(rest); len(f) > 0 {
+				return f[0]
+			}
+		}
+	}
+	return ""
 }
 
 // hardwareValues returns the names of the fields of the described types
