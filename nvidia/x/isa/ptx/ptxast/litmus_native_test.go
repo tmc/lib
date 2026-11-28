@@ -238,6 +238,10 @@ func launchLitmus(image []byte, replay ptxast.LitmusReplay) ([]uint32, error) {
 	if err != nil {
 		return nil, err
 	}
+	return launchLitmusFunction(fn, replay)
+}
+
+func launchLitmusFunction(fn driver.Function, replay ptxast.LitmusReplay) ([]uint32, error) {
 	names := []string{"out"}
 	switch replay.Family {
 	case "relaxed_flag_poll":

@@ -1,0 +1,43 @@
+.version 9.4
+.target sm_121a
+.address_size 64
+
+.visible .entry litmus(.param .u64 out) {
+	.shared .align 8 .b64 bar;
+	.shared .align 16 .b8 response[16];
+	.reg .b64 %state, %out, %off;
+	.reg .b128 %response;
+	.reg .b32 %id, %grid, %slot;
+	.reg .pred %done;
+	ld.param.u64 %out, [out];
+	mov.u32 %id, %ctaid.x;
+	mov.u32 %grid, %nctaid.x;
+	mul.wide.u32 %off, %id, 4;
+	add.u64 %off, %out, %off;
+	red.relaxed.gpu.global.add.u32 [%off], 1;
+	mbarrier.init.shared::cta.b64 [bar], 1;
+	mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 %state, [bar], 16;
+	clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [response], [bar];
+WAIT:
+	mbarrier.try_wait.parity.acquire.cta.shared::cta.b64 %done, [bar], 0;
+	@!%done bra WAIT;
+	ld.shared.b128 %response, [response];
+	clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 %done, %response;
+	@!%done bra DONE;
+	// Count the successful response even if its CTA ID is out of bounds.
+	// An invalid ID then fails the host's retirement/count reconciliation.
+	shl.b32 %slot, %grid, 1;
+	mul.wide.u32 %off, %slot, 4;
+	add.u64 %off, %out, %off;
+	red.relaxed.gpu.global.add.u32 [%off], 1;
+	clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %id, %response;
+	setp.ge.u32 %done, %id, %grid;
+	@%done bra DONE;
+	add.u32 %slot, %grid, %id;
+	mul.wide.u32 %off, %slot, 4;
+	add.u64 %off, %out, %off;
+	red.relaxed.gpu.global.add.u32 [%off], 1;
+DONE:
+	mbarrier.inval.shared::cta.b64 [bar];
+	ret;
+}
