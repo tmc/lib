@@ -350,6 +350,10 @@ MXG_DEV void mxg_grouped_gemm(const mxg_tmap* tm_w, const mxg_tmap* tm_x, const 
         for (int kt = 0; kt < KT; ++kt) {
             const int s = kt % S;
             mxg_bar_wait(&full[s], (kt / S) & 1);
+            // Every lane must leave the full[s] wait before lane 0 releases the
+            // stage: once KT > S, a lagging lane could see full[s] advance past
+            // the waited phase and deadlock.
+            __syncwarp();
             mxg_fence_after();
             if (lane == 0) {
                 unsigned char* const st = tiles + s * STAGE;

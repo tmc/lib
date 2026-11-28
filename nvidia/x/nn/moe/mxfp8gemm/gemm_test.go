@@ -31,6 +31,10 @@ func newProblem(seed uint64, g GroupedGEMM, xRows int, offsets []int32, lo, hi b
 // emulate runs src, a mutation of p's kernel and launcher or the kernel
 // itself if empty, under cudahostemu and returns out's bytes.
 func (p problem) emulate(t *testing.T, src string) ([]byte, error) {
+	return p.emulateFlags(t, src, nil)
+}
+
+func (p problem) emulateFlags(t *testing.T, src string, flags []string) ([]byte, error) {
 	t.Helper()
 	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip(err)
@@ -53,6 +57,7 @@ func (p problem) emulate(t *testing.T, src string) ([]byte, error) {
 	res, err := hostemu.Run(context.Background(), t.TempDir(), hostemu.Program{
 		Source: src,
 		Launch: launch,
+		Flags:  flags,
 		Buffers: []hostemu.Buffer{
 			{Name: "w", CType: "uint8_t", Data: p.w.Data},
 			{Name: "w_sf", CType: "uint8_t", Data: p.w.Scales},
