@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,7 +36,7 @@ func Observe() (lock.Owner, Identity, error) {
 	if err != nil {
 		return lock.Owner{}, Identity{}, fmt.Errorf("read GPU lease process group: %w", err)
 	}
-	ownerDigest, err := readOwnerDigest(owner)
+	ownerDigest, err := readOwnerDigest(filepath.Join(lock.DefaultDir(), "owner"), owner)
 	if err != nil {
 		return lock.Owner{}, Identity{}, err
 	}
@@ -43,17 +44,30 @@ func Observe() (lock.Owner, Identity, error) {
 	if err != nil {
 		return lock.Owner{}, Identity{}, err
 	}
-	if again, err := readOwnerDigest(owner); err != nil || again != ownerDigest {
+	if again, err := readOwnerDigest(filepath.Join(lock.DefaultDir(), "owner"), owner); err != nil || again != ownerDigest {
 		return lock.Owner{}, Identity{}, errors.New("GPU lease owner record changed while checking ancestry")
 	}
 	current.ownerDigest = ownerDigest
 	return owner, current, nil
 }
 
-func readOwnerDigest(expected lock.Owner) ([sha256.Size]byte, error) {
-	body, err := os.ReadFile(filepath.Join(lock.DefaultDir(), "owner"))
+func readOwnerDigest(path string, expected lock.Owner) ([sha256.Size]byte, error) {
+	var zero [sha256.Size]byte
+	// Owner paths can change after lock.Inherited. Do not wait for a
+	// replacement FIFO, but preserve symlinks to regular owner records.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return [sha256.Size]byte{}, errors.New("cannot reread GPU lease owner")
+		return zero, errors.New("cannot reread GPU lease owner")
+	}
+	defer f.Close()
+	const maxOwner = 64 << 10
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() < 1 || fi.Size() > maxOwner {
+		return zero, errors.New("GPU lease owner is not a bounded regular file")
+	}
+	body, err := io.ReadAll(io.LimitReader(f, maxOwner+1))
+	if err != nil || int64(len(body)) != fi.Size() || len(body) > maxOwner {
+		return zero, errors.New("cannot reread GPU lease owner")
 	}
 	return ownerDigest(body, expected)
 }

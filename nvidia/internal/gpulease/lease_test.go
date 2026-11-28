@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
@@ -116,5 +118,54 @@ func TestOwnerDigest(t *testing.T) {
 		if _, err := ownerDigest([]byte(legacy+extra), owner); err == nil || strings.Contains(err.Error(), "credential") {
 			t.Fatalf("invalid owner accepted or exposed: %v", err)
 		}
+	}
+}
+
+func TestOwnerDigestFile(t *testing.T) {
+	dir := t.TempDir()
+	target, path := filepath.Join(dir, "record"), filepath.Join(dir, "owner")
+	body := []byte("pid=6 host=test label=one epoch=10 at=2026-11-27T17:00:00Z")
+	owner, err := lock.ParseOwner(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	want, err := ownerDigest(body, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readOwnerDigest(path, owner); err != nil || got != want {
+		t.Fatalf("regular owner target: %x, %v", got, err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(target, 0600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := readOwnerDigest(path, owner)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "bounded regular file") {
+			t.Fatalf("replaced owner: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		if fd, err := syscall.Open(target, syscall.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+			defer syscall.Close(fd)
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+			}
+		}
+		t.Fatal("reread waited for a writer on the replacement owner FIFO")
 	}
 }
