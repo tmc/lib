@@ -130,6 +130,9 @@ func parseEmitKinds(spec string) (emitKinds, error) {
 }
 
 func compileAOT(opts compileOptions, stdout io.Writer) error {
+	if opts.binaryPack && opts.check {
+		return errors.New("-compile and -check are mutually exclusive")
+	}
 	if opts.deployFile == "" {
 		return errors.New("AOT output (-o / -check) requires -deploy")
 	}
@@ -163,9 +166,15 @@ func compileAOT(opts compileOptions, stdout io.Writer) error {
 		return err
 	}
 
-	files, _, err := buildAOTArtifacts(factsBytes, facts, deployBytes, deployCfg, resolvedDev, kvRepl, ek)
+	files, plan, err := buildAOTArtifacts(factsBytes, facts, deployBytes, deployCfg, resolvedDev, kvRepl, ek)
 	if err != nil {
 		return err
+	}
+
+	if opts.binaryPack {
+		if err := compileBinaryPack(files, plan, opts); err != nil {
+			return err
+		}
 	}
 
 	if opts.check {

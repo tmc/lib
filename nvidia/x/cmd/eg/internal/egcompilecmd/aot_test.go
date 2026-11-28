@@ -215,6 +215,7 @@ func TestParseDeployRejects(t *testing.T) {
 }
 
 func TestAOTDeterministicAndDriftGate(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	dir := t.TempDir()
 	factsPath := filepath.Join(dir, "pl20.facts.json")
 	writeFacts(t, factsPath, pl20Facts())

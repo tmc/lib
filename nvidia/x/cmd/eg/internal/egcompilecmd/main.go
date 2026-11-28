@@ -45,6 +45,9 @@ type compileOptions struct {
 	emitSpec    string
 	outDir      string
 	check       bool
+	binaryPack  bool
+	tileiras    string
+	nvcc        string
 	mSpec       string
 	seqLen      int
 	format      string
@@ -112,6 +115,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	deployFile := fs.String("deploy", "", "path to deploy.yaml (or JSON) for deterministic AOT output")
 	emitSpec := fs.String("emit", "", "comma-separated AOT artifact kinds to emit: cuda,tileir (default cuda,tileir)")
 	outDir := fs.String("o", "", "output directory for staged deterministic AOT artifacts")
+	binaryPack := fs.Bool("compile", false, "compile emitted sources to unqualified CUBIN artifacts")
+	tileiras := fs.String("tileiras", "", "tileiras path for -compile")
+	nvcc := fs.String("nvcc", "", "nvcc path for -compile")
 	check := fs.Bool("check", false, "CI drift gate: regenerate and fail if -o differs or contains extra files")
 	mBuckets := fs.String("m", "1,16,128", "comma-separated M batch/token buckets")
 	seqLen := fs.Int("seq", 1024, "maximum sequence length")
@@ -143,6 +149,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		emitSpec:    strings.TrimSpace(*emitSpec),
 		outDir:      strings.TrimSpace(*outDir),
 		check:       *check,
+		binaryPack:  *binaryPack,
+		tileiras:    *tileiras,
+		nvcc:        *nvcc,
 		mSpec:       *mBuckets,
 		seqLen:      *seqLen,
 		format:      *format,
@@ -170,7 +179,10 @@ func compileAndWrite(cfgFile, device, mSpec string, seqLen int, format string, s
 }
 
 func compileWithOptions(opts compileOptions, stdout io.Writer) error {
-	if opts.deployFile != "" || opts.outDir != "" || opts.check || opts.emitSpec != "" {
+	if !opts.binaryPack && (opts.tileiras != "" || opts.nvcc != "") {
+		return fmt.Errorf("-tileiras and -nvcc require -compile")
+	}
+	if opts.binaryPack || opts.deployFile != "" || opts.outDir != "" || opts.check || opts.emitSpec != "" {
 		return compileAOT(opts, stdout)
 	}
 	if opts.beam < 0 {
