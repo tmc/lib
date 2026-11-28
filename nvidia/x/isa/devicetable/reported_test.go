@@ -54,8 +54,8 @@ func TestGB300MaxQIsItsOwnProduct(t *testing.T) {
 			if p.Product != tt.want || p.Target != "sm_103a" {
 				t.Errorf("%s(%q) = %s/%s, want sm_103a/%s", l.name, tt.name, p.Target, p.Product, tt.want)
 			}
-			if tt.want == "GB300" && p.SMs.Value != 160 && l.name != "Facts.Profile" {
-				t.Errorf("%s(%q) SMs = %+v, want the GB300's 160", l.name, tt.name, p.SMs)
+			if tt.want == "GB300" && p.SMs.Value != 152 && l.name != "Facts.Profile" {
+				t.Errorf("%s(%q) SMs = %+v, want the GB300's 152", l.name, tt.name, p.SMs)
 			}
 			if tt.want != "GB300" && l.name != "Facts.Profile" && p.SMs.Value != 152 {
 				t.Errorf("%s(%q) SMs = %+v, want the GB300 Max-Q's 152", l.name, tt.name, p.SMs)
@@ -155,13 +155,35 @@ func TestReportedTarget(t *testing.T) {
 		t.Errorf("sm_103a per-SM limits = %+v", p)
 	}
 	// Whatever product comes first, a reported value it does not share
-	// is not the target's.
+	// is not the target's (GB300 and GB300 Max-Q agree on 152 SMs and
+	// 7545 GB/s HBM, while their NVLink bandwidths differ).
 	maxQ, _ := LookupProfile("GB300 Max-Q")
 	gb300, _ := LookupProfile("GB300")
 	for _, ps := range [][]Profile{{maxQ, gb300}, {gb300, maxQ}} {
-		if c := commonProfile(ps); c.SMs.Source != Unknown || c.MemoryGBps.Source != Unknown {
-			t.Errorf("common profile of %s, %s: SMs %+v, bandwidth %+v", ps[0].Product, ps[1].Product, c.SMs, c.MemoryGBps)
+		if c := commonProfile(ps); c.SMs.Value != 152 || c.MemoryGBps.Value != 7545 || c.NVLinkGBps.Source != Unknown {
+			t.Errorf("common profile of %s, %s: SMs %+v, bandwidth %+v, nvlink %+v", ps[0].Product, ps[1].Product, c.SMs, c.MemoryGBps, c.NVLinkGBps)
 		}
+	}
+}
+
+// TestGB300MeasuredCeilings checks that GB300 (sm_103a) carries the receipt-backed
+// 152 live SMs and 7,545 GB/s HBM bandwidth with Reported provenance.
+func TestGB300MeasuredCeilings(t *testing.T) {
+	p, err := LookupProfile("GB300")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Target != "sm_103a" || p.Product != "GB300" {
+		t.Fatalf("LookupProfile(GB300) = %s/%s, want sm_103a/GB300", p.Target, p.Product)
+	}
+	if p.SMs.Value != 152 || p.SMs.Source != Reported || !strings.Contains(p.SMs.Note, "55b551450a") {
+		t.Errorf("GB300 SMs = %+v, want 152 reported citing receipt 55b551450a", p.SMs)
+	}
+	if p.MemoryGBps.Value != 7545 || p.MemoryGBps.Source != Reported || !strings.Contains(p.MemoryGBps.Note, "55b551450a") {
+		t.Errorf("GB300 MemoryGBps = %+v, want 7545 reported citing receipt 55b551450a", p.MemoryGBps)
+	}
+	if err := p.Validate(); err != nil {
+		t.Errorf("GB300 Validate() = %v", err)
 	}
 }
 

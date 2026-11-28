@@ -181,6 +181,7 @@ const NoLimit
 const NominalCeiling
 const RecordVersion
 const TF32Tensor
+const Unmeasured
 const Unverified
 const VerdictAccepted
 const VerdictRejected

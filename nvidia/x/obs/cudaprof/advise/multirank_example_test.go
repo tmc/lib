@@ -70,5 +70,5 @@ func ExampleReport_ProjectTo() {
 	p := report.Target
 	fmt.Printf("%s: floor %d us, gaps %d us, remedy %s\n", p.Product, p.FloorNanos/1000, p.IdleNanos/1000, p.Remedy)
 	// Output:
-	// GB300: floor 68 us, gaps 495 us, remedy persistent
+	// GB300: floor 72 us, gaps 495 us, remedy persistent
 }

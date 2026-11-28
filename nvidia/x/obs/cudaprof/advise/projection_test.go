@@ -27,18 +27,19 @@ func decodeCapture(n int, d, g uint64) *obsprofcore.Capture {
 
 func TestProjectTo(t *testing.T) {
 	tests := []struct {
-		name   string
-		cap    *obsprofcore.Capture
-		target string
-		remedy string
+		name     string
+		cap      *obsprofcore.Capture
+		target   string
+		targetBW float64
+		remedy   string
 	}{
 		// 300 kernels of 200 us with 4 us gaps: on GB300 each kernel is
 		// about 7 us, longer than the gap.
-		{"long kernels hide gaps", decodeCapture(300, 200_000, 4_000), "gb300", "pdl"},
+		{"long kernels hide gaps", decodeCapture(300, 200_000, 4_000), "gb300", 7545, "pdl"},
 		// 300 kernels of 20 us with 4 us gaps: about 0.7 us on GB300.
-		{"short kernels need a persistent kernel", decodeCapture(300, 20_000, 4_000), "NVIDIA GB300", "persistent"},
+		{"short kernels need a persistent kernel", decodeCapture(300, 20_000, 4_000), "NVIDIA GB300", 7545, "persistent"},
 		// Gaps of 10 ns stay negligible anywhere.
-		{"no gaps", decodeCapture(300, 200_000, 10), "B200", "none"},
+		{"no gaps", decodeCapture(300, 200_000, 10), "B200", 8000, "none"},
 	}
 	// sm_103a's GB300 and GB300 Max-Q differ in bandwidth, so the target
 	// has none.
@@ -73,7 +74,7 @@ func TestProjectTo(t *testing.T) {
 			if p.SourceProduct != "GB10" || p.Launches != 300 {
 				t.Errorf("source %s launches %d, want GB10, 300", p.SourceProduct, p.Launches)
 			}
-			if want := int64(float64(p.ComputeNanos) * 273 / 8000); p.FloorNanos != want {
+			if want := int64(float64(p.ComputeNanos) * 273 / tt.targetBW); p.FloorNanos != want {
 				t.Errorf("floor = %d, want %d", p.FloorNanos, want)
 			}
 			if len(r.Items) != 1 || r.Items[0].EvidenceLevel != EvidenceModeled || !strings.Contains(r.Items[0].ActionableRecommendation, "This is a model") {
@@ -131,7 +132,7 @@ func TestProjectToShortKernels(t *testing.T) {
 	if p.ShortKernels != 240 || p.SingleCTA != 240 || p.ShortNanos != 720_000 {
 		t.Errorf("short %d (single CTA %d) %d ns, want 240 (240) 720000 ns", p.ShortKernels, p.SingleCTA, p.ShortNanos)
 	}
-	if want := int64(40 * 200_000 * 273 / 8000); p.FloorNanos != want {
+	if want := int64(40 * 200_000 * 273 / 7545); p.FloorNanos != want {
 		t.Errorf("floor = %d, want %d: short kernels must not scale", p.FloorNanos, want)
 	}
 	if want := p.FloorNanos + p.ShortNanos + p.IdleNanos; p.ProjectedNanos != want {

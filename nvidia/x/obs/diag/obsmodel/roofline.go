@@ -56,6 +56,10 @@ const (
 	// from prior code and has not been measured in this repository. Treat a
 	// ratio computed against it as a hypothesis.
 	Unverified Provenance = "unverified"
+
+	// Unmeasured means no measurement receipt exists for this limit, so the
+	// peak is deliberately left zero rather than carrying a spec-sheet guess.
+	Unmeasured Provenance = "unmeasured"
 )
 
 // LimitingAxis names which of a ceiling's two limits bound a launch, and so
@@ -359,6 +363,20 @@ func residenciesFor(arch string) []string {
 //     57.85 TFLOPS (300x2048x2048, 65792 iters / 2.86 s, 2528 MHz, 62.83->62.50 W,
 //     0x0).
 //
+// NVIDIA GB300 / NVIDIA GB300 Max-Q (sm_103a, 152 live SMs, 129 MiB L2,
+// 284,208 MiB HBM3e, driver 580.178.04, CUDA 13.0):
+//
+//   - SMs and MaxSMClockMHz: 152 live SMs and 2070 MHz max SM clock read from
+//     the driver (commit 55b551450a, 2026-11-12; commit 643e80bd65, 2026-11-25;
+//     and nvidia/x/tile/tcgen05/mmaarith/testdata/sm103a_observed.json,
+//     2026-11-25).
+//   - PeakMemoryGBps: 7545.0 GB/s (DeviceResident) from the measured streaming
+//     device-memory read rate (7.545e12 bytes/s, commit 55b551450a,
+//     2026-11-12; not the 8,000 GB/s datasheet figure).
+//   - PeakTFLOPS (FP32) and PrecisionPeaks (BF16Tensor, etc.): deliberately
+//     left unset (0 / Unmeasured and nil PrecisionPeaks) because no measured
+//     compute peak receipt exists in this repository.
+//
 // deviceKey identifies a knownDeviceCeilings entry by normalized product name.
 type deviceKey struct {
 	name      string
@@ -366,6 +384,18 @@ type deviceKey struct {
 }
 
 var knownDeviceCeilings = map[deviceKey]Ceiling{
+	{"nvidia gb300", DeviceResident}: {
+		Architecture: "sm_103a", Residency: DeviceResident, Device: "NVIDIA GB300",
+		DeviceName: "NVIDIA GB300", MaxSMClockMHz: 2070,
+		PeakTFLOPS: 0, PeakMemoryGBps: 7545.0,
+		ComputeProvenance: Unmeasured, MemoryProvenance: Measured,
+	},
+	{"nvidia gb300 max-q", DeviceResident}: {
+		Architecture: "sm_103a", Residency: DeviceResident, Device: "NVIDIA GB300 Max-Q",
+		DeviceName: "NVIDIA GB300 Max-Q", MaxSMClockMHz: 2070,
+		PeakTFLOPS: 0, PeakMemoryGBps: 7545.0,
+		ComputeProvenance: Unmeasured, MemoryProvenance: Measured,
+	},
 	{"nvidia h200", DeviceResident}: {
 		Architecture: "sm_90", Residency: DeviceResident, Device: "NVIDIA H200",
 		DeviceName: "NVIDIA H200", MaxSMClockMHz: 1980,
@@ -534,6 +564,9 @@ func (m *Model) PeakTFLOPSFor(p Precision) (float64, Provenance, error) {
 		return 0, "", fmt.Errorf("cudaroofline: no %s peak: %s measures integer TOPS, not floating-point TFLOPS (the model holds an FP32 non-tensor peak only)", p, p)
 	}
 	if p == FP32 {
+		if m.Ceiling.ComputeProvenance == Unmeasured {
+			return 0, "", errors.New("cudaroofline: FP32 peak is unmeasured")
+		}
 		if m.Ceiling.PeakTFLOPS <= 0 || math.IsNaN(m.Ceiling.PeakTFLOPS) || math.IsInf(m.Ceiling.PeakTFLOPS, 0) {
 			return 0, "", errors.New("cudaroofline: no finite positive FP32 peak in the model")
 		}
@@ -653,7 +686,11 @@ func (m *Model) ceilingAt(intensity float64) (float64, LimitingAxis) {
 	if intensity <= 0 {
 		return 0, NoLimit
 	}
-	if memCeiling := intensity * (m.Ceiling.PeakMemoryGBps / 1000.0); memCeiling < m.Ceiling.PeakTFLOPS {
+	memCeiling := intensity * (m.Ceiling.PeakMemoryGBps / 1000.0)
+	if m.Ceiling.PeakTFLOPS <= 0 || memCeiling < m.Ceiling.PeakTFLOPS {
+		if memCeiling <= 0 {
+			return 0, NoLimit
+		}
 		return memCeiling, MemoryLimited
 	}
 	return m.Ceiling.PeakTFLOPS, ComputeLimited
@@ -712,7 +749,8 @@ func (m *Model) evaluateWithPeak(kernelName string, flops uint64, bytesTransferr
 		ceilingTFLOPS := peakTFLOPS
 		axis := ComputeLimited
 		prov := computeProv
-		if memCeiling := pt.Intensity * (m.Ceiling.PeakMemoryGBps / 1000.0); memCeiling < peakTFLOPS {
+		memCeiling := pt.Intensity * (m.Ceiling.PeakMemoryGBps / 1000.0)
+		if peakTFLOPS <= 0 || memCeiling < peakTFLOPS {
 			ceilingTFLOPS = memCeiling
 			axis = MemoryLimited
 			prov = m.Ceiling.MemoryProvenance
@@ -762,8 +800,14 @@ const unconstrainedEfficiency = 0.35
 // DeviceName, and MaxSMClockMHz are stated and that every entry is a dense
 // floating-point TFLOPS peak with recognized provenance and non-empty citation.
 func ValidateCeiling(c Ceiling) error {
-	if c.PeakTFLOPS <= 0 || math.IsNaN(c.PeakTFLOPS) || math.IsInf(c.PeakTFLOPS, 0) {
-		return errors.New("cudaroofline: PeakTFLOPS must be finite and positive")
+	if c.ComputeProvenance == Unmeasured {
+		if c.PeakTFLOPS != 0 {
+			return errors.New("cudaroofline: unmeasured PeakTFLOPS must be zero")
+		}
+	} else {
+		if c.PeakTFLOPS <= 0 || math.IsNaN(c.PeakTFLOPS) || math.IsInf(c.PeakTFLOPS, 0) {
+			return errors.New("cudaroofline: PeakTFLOPS must be finite and positive")
+		}
 	}
 	if c.PeakMemoryGBps <= 0 || math.IsNaN(c.PeakMemoryGBps) || math.IsInf(c.PeakMemoryGBps, 0) {
 		return errors.New("cudaroofline: PeakMemoryGBps must be finite and positive")
@@ -778,6 +822,9 @@ func ValidateCeiling(c Ceiling) error {
 	}
 	if err := validProvenance(c.MemoryProvenance); err != nil {
 		return fmt.Errorf("cudaroofline: MemoryProvenance: %w", err)
+	}
+	if c.MemoryProvenance == Unmeasured {
+		return errors.New("cudaroofline: MemoryProvenance: positive PeakMemoryGBps cannot be unmeasured")
 	}
 	if r := c.MemoryRecord; r != nil {
 		if err := r.Validate(); err != nil {
@@ -829,6 +876,9 @@ func validatePrecisionPeaks(c Ceiling) error {
 		if err := validProvenance(pk.Provenance); err != nil {
 			return fmt.Errorf("cudaroofline: PrecisionPeaks[%q]: Provenance: %w", p, err)
 		}
+		if pk.Provenance == Unmeasured {
+			return fmt.Errorf("cudaroofline: PrecisionPeaks[%q]: unmeasured peak must be omitted", p)
+		}
 		if strings.TrimSpace(pk.Citation) == "" {
 			return fmt.Errorf("cudaroofline: PrecisionPeaks[%q]: Citation is required", p)
 		}
@@ -863,7 +913,7 @@ func isCanonicalSMArch(arch string) bool {
 
 func validProvenance(p Provenance) error {
 	switch p {
-	case Measured, Unverified:
+	case Measured, Unverified, Unmeasured:
 		return nil
 	}
 	return fmt.Errorf("unknown provenance %q", p)

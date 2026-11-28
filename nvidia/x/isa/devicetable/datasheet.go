@@ -189,8 +189,8 @@ var datasheet = []Profile{
 	product("sm_103a", "GB300", hopperBlackwellDC, func(p *Profile) {
 		p.TMEMPerSM = sheet(256<<10, "[ultra] 256 KB of TMEM per SM")
 		p.ClusterSizeOptin = sheet(16, "uncertain: [bw] documents 16 for B200; assumed unchanged at 10.3")
-		p.SMs = sheet(160, "uncertain: NVIDIA's published upper bound; [ultra] gives up to 160 SMs for the Blackwell Ultra GPU, not the count enabled on GB300")
-		p.MemoryGBps = sheet(8000, "[ultra] 8 TB/s HBM3e per GPU; "+measureMemory)
+		p.SMs = reported(152, `152 live SMs read from the driver on GB300 (sm_103a, driver 580.178.04, CUDA 13.0; commits 55b551450a, 643e80bd65, and nvidia/x/tile/tcgen05/mmaarith/testdata/sm103a_observed.json); [ultra] gives up to 160 SMs for the full Blackwell Ultra die`)
+		p.MemoryGBps = reported(7545, "measured streaming HBM3e read rate, 7.545e12 bytes/s (commit 55b551450a); [ultra] datasheet peak is 8 TB/s; "+measureMemory)
 		p.NVLinkGBps = sheet(1800, "[ultra] NVLink 5, 1.8 TB/s per GPU (18 links × 100 GB/s); "+measureNVLink)
 		p.NVLinkGen = sheet(5, "[ultra] NVLink 5; "+measureNVLinkGen)
 	}),

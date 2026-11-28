@@ -20,9 +20,12 @@ func TestLookupDeviceCeiling(t *testing.T) {
 		{"nvidia l4", DeviceResident, "sm_89", 261.6, ""},
 		{"NVIDIA GB10", DeviceResident, "sm_121", 239.6, ""},
 		{"NVIDIA GB10", HostPageTableResident, "sm_121", 162.4, ""},
+		{"NVIDIA GB300", DeviceResident, "sm_103a", 7545.0, ""},
+		{"NVIDIA GB300 Max-Q", DeviceResident, "sm_103a", 7545.0, ""},
+		{"NVIDIA GB300", HostPageTableResident, "", 0, `no ceiling for "NVIDIA GB300" at "host_page_table" residency (have: device)`},
 		{"NVIDIA H200", HostPageTableResident, "", 0, `no ceiling for "NVIDIA H200" at "host_page_table" residency (have: device)`},
 		{"NVIDIA L4", HostPageTableResident, "", 0, `no ceiling for "NVIDIA L4" at "host_page_table" residency (have: device)`},
-		{"NVIDIA H200 NVL", DeviceResident, "", 0, `no measured ceiling for device "NVIDIA H200 NVL" (have: NVIDIA GB10, NVIDIA H200, NVIDIA L4)`},
+		{"NVIDIA H200 NVL", DeviceResident, "", 0, `no measured ceiling for device "NVIDIA H200 NVL" (have: NVIDIA GB10, NVIDIA GB300, NVIDIA GB300 Max-Q, NVIDIA H200, NVIDIA L4)`},
 		{"NVIDIA H100 80GB HBM3", DeviceResident, "", 0, "no measured ceiling"},
 	}
 	for _, tt := range tests {
@@ -144,5 +147,72 @@ func TestDevices(t *testing.T) {
 	_, err := LookupDeviceCeiling("no such gpu", DeviceResident)
 	if err == nil || !strings.Contains(err.Error(), strings.Join(names, ", ")) {
 		t.Errorf("unknown device error %v does not list %q", err, names)
+	}
+}
+
+// TestGB300MeasuredDeviceCeiling verifies that GB300 (sm_103a) carries the
+// receipt-backed 7,545 GB/s HBM bandwidth (Measured) and leaves unreceipted
+// FP32 and BF16 compute peaks explicitly Unmeasured / absent.
+func TestGB300MeasuredDeviceCeiling(t *testing.T) {
+	for _, dev := range []string{"NVIDIA GB300", "NVIDIA GB300 Max-Q"} {
+		t.Run(dev, func(t *testing.T) {
+			c, err := LookupDeviceCeiling(dev, DeviceResident)
+			if err != nil {
+				t.Fatalf("LookupDeviceCeiling(%q): %v", dev, err)
+			}
+			if c.Architecture != "sm_103a" {
+				t.Errorf("Architecture = %q, want sm_103a", c.Architecture)
+			}
+			if c.MaxSMClockMHz != 2070 {
+				t.Errorf("MaxSMClockMHz = %d, want 2070", c.MaxSMClockMHz)
+			}
+			if c.PeakMemoryGBps != 7545.0 || c.MemoryProvenance != Measured {
+				t.Errorf("Memory = (%v, %q), want (7545, measured)", c.PeakMemoryGBps, c.MemoryProvenance)
+			}
+			if c.PeakTFLOPS != 0 || c.ComputeProvenance != Unmeasured {
+				t.Errorf("Compute = (%v, %q), want (0, unmeasured)", c.PeakTFLOPS, c.ComputeProvenance)
+			}
+			if len(c.PrecisionPeaks) != 0 {
+				t.Errorf("PrecisionPeaks = %v, want empty (no receipted compute peaks)", c.PrecisionPeaks)
+			}
+			if err := ValidateCeiling(c); err != nil {
+				t.Errorf("ValidateCeiling = %v, want nil", err)
+			}
+
+			m := NewModelWithCeiling(c)
+			for _, p := range []Precision{FP32, BF16Tensor, FP8Tensor, FP16Tensor} {
+				if peak, _, err := m.PeakTFLOPSFor(p); err == nil || peak != 0 {
+					t.Errorf("PeakTFLOPSFor(%s) = (%v, %v), want error and 0 (unmeasured)", p, peak, err)
+				}
+			}
+
+			// Memory-only floor works against the measured 7,545 GB/s ceiling.
+			j := m.Floor(Operation{Name: "stream_read", Bytes: 7545000, FLOPs: 7545000, Precision: FP32})
+			if j.Basis != FloorFromMemoryOnly || j.Axis != MemoryLimited || j.CeilingProvenance != Measured {
+				t.Errorf("Floor = %+v, want memory_only/memory/measured", j)
+			}
+			if j.ComputeFloorNs != FloorUnavailable {
+				t.Errorf("ComputeFloorNs = %v, want FloorUnavailable", j.ComputeFloorNs)
+			}
+			if j.MemoryFloorNs != 1000.0 {
+				t.Errorf("MemoryFloorNs = %v, want 1000.0", j.MemoryFloorNs)
+			}
+
+			// Evaluate scores memory-bound work against 7,545 GB/s rather than returning 0 efficiency.
+			pt := m.Evaluate("stream_read", 7545000, 7545000, 1100)
+			if pt.LimitingAxis != MemoryLimited || pt.CeilingProvenance != Measured || pt.Classification != ClassMemoryBound {
+				t.Errorf("Evaluate = %+v, want memory_bound/memory/measured", pt)
+			}
+		})
+	}
+
+	// Reject a non-zero peak marked Unmeasured.
+	bad := Ceiling{
+		Architecture: "sm_103a", Residency: DeviceResident,
+		PeakTFLOPS: 100.0, PeakMemoryGBps: 7545.0,
+		ComputeProvenance: Unmeasured, MemoryProvenance: Measured,
+	}
+	if err := ValidateCeiling(bad); err == nil {
+		t.Error("ValidateCeiling accepted non-zero PeakTFLOPS with Unmeasured provenance")
 	}
 }

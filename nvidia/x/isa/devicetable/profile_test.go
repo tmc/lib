@@ -23,7 +23,7 @@ func TestLookupProfile(t *testing.T) {
 		{"sm_90a", "sm_90a", "", 0, 227 << 10, false, true, false},
 		{"H100 SXM", "sm_90a", "H100 SXM", 132, 227 << 10, false, true, false},
 		{"sm_100a", "sm_100a", "", 148, 227 << 10, true, false, false},
-		{"sm_103a", "sm_103a", "", 0, 227 << 10, true, false, false}, // GB300 and B300 160, GB300 Max-Q 152
+		{"sm_103a", "sm_103a", "", 0, 227 << 10, true, false, false}, // GB300 152, B300 160, GB300 Max-Q 152
 		{"NVIDIA B300", "sm_103a", "B300", 160, 227 << 10, true, false, false},
 		{"sm_120a", "sm_120a", "", 0, 99 << 10, false, false, false},
 		{"NVIDIA GeForce RTX 5090", "sm_120a", "RTX 5090", 170, 99 << 10, false, false, false},
