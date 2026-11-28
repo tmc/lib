@@ -865,7 +865,7 @@ func WithLock(ctx context.Context, fn func() error, opts ...Option) error {
 // ownerHeldBy reports whether dir is a lock directory whose owner file names
 // pid and belongs to the current host.
 func ownerHeldBy(dir string, pid int) (Owner, string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "owner"))
+	data, err := readHeldOwner(filepath.Join(dir, "owner"))
 	if err != nil {
 		return Owner{}, "", fmt.Errorf("reading owner in %s: %w", dir, err)
 	}
