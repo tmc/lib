@@ -76,6 +76,7 @@
 //	cudavet [-checks list] [flags] package...
 //	cudavet cubin [-checks list] [flags] file.cubin
 //	cudavet gate [-json] [flags] [-ptx] file.ptx
+//	cudavet oracle [-format=text|json] [-self-check] [-ref=REF -cand=CAND]
 //
 // The package checks take the flags of golang.org/x/tools/go/analysis/multichecker,
 // including -json and -fix. -checks names the checks to run, comma-separated:
@@ -191,6 +192,8 @@ func main() {
 			os.Exit(runCubinVet(os.Args[2:], os.Stdout, os.Stderr))
 		case "gate":
 			os.Exit(runGateVet(os.Args[2:], os.Stdout, os.Stderr))
+		case "oracle", "reduction-oracle":
+			os.Exit(runReductionOracle(os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 	as, args, err := selectChecks(analyzers, os.Args[1:])
