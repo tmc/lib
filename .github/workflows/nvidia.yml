@@ -35,6 +35,8 @@ jobs:
             -replace=github.com/tmc/lib/nvidia@v0.1.0=./nvidia
       - name: Run host CI gate
         working-directory: nvidia
+        env:
+          EGCOMPILE_CHECK_KNOWN_DRIFT: "1"
         run: go run ./internal/cmd/hostgate
       - name: Check deterministic e-graph AOT artifacts
         working-directory: nvidia/x/cmd

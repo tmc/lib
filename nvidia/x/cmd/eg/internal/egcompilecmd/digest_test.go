@@ -91,8 +91,25 @@ func readDigestCases(t *testing.T, path string) (header []string, cases []digest
 func TestOutputDigests(t *testing.T) {
 	path := filepath.Join("testdata", "digests.txt")
 	header, cases := readDigestCases(t, path)
+	var seen map[string]bool
+	if !*update && os.Getenv("EGCOMPILE_CHECK_KNOWN_DRIFT") == "1" {
+		seen = make(map[string]bool)
+	}
 	for i, c := range cases {
 		got, err := digestOutput(c)
+		if seen != nil {
+			name := strings.Join(append([]string{c.facts}, c.flags...), " ")
+			if seen[name] {
+				t.Errorf("duplicate digest case %q", name)
+				continue
+			}
+			seen[name] = true
+			known, listed := knownLegacyDigestDrift[name]
+			if err := checkLegacyDigest(got, c.result, err, known, listed); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Errorf("%s: %v", c, err)
 			continue
@@ -109,6 +126,13 @@ func TestOutputDigests(t *testing.T) {
 		}
 		if !resultMatches(c.result, got) {
 			t.Errorf("%s:\nhave %s\nwant %s", strings.Join(append([]string{c.facts}, c.flags...), " "), got, c.result)
+		}
+	}
+	if seen != nil {
+		for name := range knownLegacyDigestDrift {
+			if !seen[name] {
+				t.Errorf("missing known digest case %q", name)
+			}
 		}
 	}
 	if *update {
