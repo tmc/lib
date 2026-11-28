@@ -1,15 +1,20 @@
 package ptxast_test
 
 import (
+	"bytes"
+	"debug/elf"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/replayartifact"
+	cudaelf "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 type litmusNativeReceipt struct {
@@ -135,8 +140,12 @@ func checkLitmusNativeReceipt(dir, stem, target string, seed uint64, r litmusNat
 		if err != nil {
 			return err
 		}
-		if a.role == "ptx" && string(body) != r.Replay.PTX {
-			return fmt.Errorf("%s: retained PTX differs from replay", stem)
+		if a.role == "ptx" {
+			if string(body) != r.Replay.PTX {
+				return fmt.Errorf("%s: retained PTX differs from replay", stem)
+			}
+		} else if err := checkLitmusCUBIN(body, target); err != nil {
+			return fmt.Errorf("%s: retained CUBIN: %w", stem, err)
 		}
 	}
 	var observed litmusObservation
@@ -145,6 +154,43 @@ func checkLitmusNativeReceipt(dir, stem, target string, seed uint64, r litmusNat
 	}
 	if !reflect.DeepEqual(observed, r.litmusObservation) {
 		return fmt.Errorf("%s: child observations differ from receipt", stem)
+	}
+	return nil
+}
+
+func checkLitmusCUBIN(image []byte, target string) error {
+	r := bytes.NewReader(image)
+	got, err := sass.ReadTarget(r)
+	if err != nil {
+		return err
+	}
+	if got.String() != target {
+		return fmt.Errorf("target %s differs from replay target %s", got, target)
+	}
+	f, err := cudaelf.OpenCubin(r)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	entryName := "litmus"
+	entry := f.Section(".text." + entryName)
+	if entry == nil || entry.Type != elf.SHT_PROGBITS || entry.Flags&elf.SHF_EXECINSTR == 0 ||
+		entry.Size == 0 || entry.FileSize == 0 || entry.Offset > uint64(len(image)) || entry.FileSize > uint64(len(image))-entry.Offset {
+		return fmt.Errorf("missing executable %s entry", entryName)
+	}
+	symbols, err := f.Symbols()
+	if err != nil {
+		return fmt.Errorf("read function symbols: %w", err)
+	}
+	count := 0
+	for _, symbol := range symbols {
+		if symbol.Name == entryName && elf.ST_TYPE(symbol.Info) == elf.STT_FUNC &&
+			symbol.Section != elf.SHN_UNDEF && int(symbol.Section) < len(f.Sections) && f.Sections[symbol.Section] == entry {
+			count++
+		}
+	}
+	if count != 1 {
+		return fmt.Errorf("expected one defined function symbol for %s, got %d", entryName, count)
 	}
 	return nil
 }
@@ -166,7 +212,7 @@ func TestLitmusNativeReceiptOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image, err := replayartifact.Write(folder, "case.cubin", []byte("synthetic image"))
+	image, err := replayartifact.Write(folder, "case.cubin", litmusCUBINFixture(t, "sm_103a", "litmus"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +232,44 @@ func TestLitmusNativeReceiptOracle(t *testing.T) {
 	if err := checkLitmusNativeReceipt(dir, stem, target, seed, r); err != nil {
 		t.Fatal(err)
 	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want string
+	}{
+		{"wrong SM", litmusCUBINFixture(t, "sm_121a", "litmus"), "target sm_121a"},
+		{"wrong suffix", litmusCUBINFixture(t, "sm_103f", "litmus"), "target sm_103f"},
+		{"wrong entry", litmusCUBINFixture(t, "sm_103a", "other"), "missing executable litmus"},
+		{"unbacked entry", brokenLitmusCUBIN(t, "section"), "missing executable litmus"},
+		{"undefined symbol", brokenLitmusCUBIN(t, "symbol"), "expected one defined function symbol"},
+		{"host ELF", litmusCUBINFixture(t, "sm_103a", "litmus"), "not a little-endian CUDA ELF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "host ELF" {
+				tc.body[18], tc.body[19] = byte(elf.EM_AARCH64), 0
+			}
+			if err := os.Remove(filepath.Join(folder, "case.cubin")); err != nil {
+				t.Fatal(err)
+			}
+			ref, err := replayartifact.Write(folder, "case.cubin", tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bad := r
+			bad.Artifacts = map[string]replayartifact.Ref{"ptx": source, "cubin": ref}
+			bad.CubinDigest = ref.SHA256
+			if err := checkLitmusNativeReceipt(dir, stem, target, seed, bad); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("replay error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	if err := os.Remove(filepath.Join(folder, image.File)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replayartifact.Write(folder, image.File, litmusCUBINFixture(t, target, "litmus")); err != nil {
+		t.Fatal(err)
+	}
+
 	r.Observed = []uint32{0x4321}
 	writeObservation()
 	if err := checkLitmusNativeReceipt(dir, stem, target, seed, r); err == nil {

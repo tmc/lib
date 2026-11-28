@@ -2,14 +2,18 @@ package tilebuild_test
 
 import (
 	"bytes"
+	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/replayartifact"
+	cudaelf "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
 )
@@ -150,9 +154,70 @@ func checkGeneratedNativeReceipt(dir, stem, tape, target string, positive bool, 
 		if err != nil {
 			return err
 		}
-		if a.role == "tileir" && !bytes.Equal(body, replay.bytecode) {
-			return fmt.Errorf("%s: retained Tile IR differs from tape replay", stem)
+		switch a.role {
+		case "tileir":
+			if !bytes.Equal(body, replay.bytecode) {
+				return fmt.Errorf("%s: retained Tile IR differs from tape replay", stem)
+			}
+		case "cubin":
+			if err := checkGeneratedCUBIN(body, target, replay.program.Module.Functions[0].Name); err != nil {
+				return fmt.Errorf("%s: retained CUBIN: %w", stem, err)
+			}
+		case "sanpatch_cubin":
+			info, err := sanpatch.VerifyPatchCubin(body, sanpatch.DefaultSymbol)
+			if err != nil {
+				return fmt.Errorf("%s: retained sanpatch CUBIN: %w", stem, err)
+			}
+			if fmt.Sprintf("sm_%d", info.Arch) != target {
+				return fmt.Errorf("%s: sanpatch CUBIN target sm_%d differs from replay target %s", stem, info.Arch, target)
+			}
+			if err := checkCUBINFunction(body, sanpatch.DefaultSymbol, false); err != nil {
+				return fmt.Errorf("%s: retained sanpatch CUBIN: %w", stem, err)
+			}
 		}
+	}
+	return nil
+}
+
+func checkGeneratedCUBIN(image []byte, target, name string) error {
+	sm, err := cudaelf.Arch(bytes.NewReader(image))
+	if err != nil {
+		return err
+	}
+	if fmt.Sprintf("sm_%d", sm) != target {
+		return fmt.Errorf("target sm_%d differs from replay target %s", sm, target)
+	}
+	return checkCUBINFunction(image, name, true)
+}
+
+func checkCUBINFunction(image []byte, name string, kernelEntry bool) error {
+	f, err := cudaelf.OpenCubin(bytes.NewReader(image))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	symbols, err := f.Symbols()
+	if err != nil {
+		return fmt.Errorf("read function symbols: %w", err)
+	}
+	count := 0
+	for _, symbol := range symbols {
+		if symbol.Name != name || elf.ST_TYPE(symbol.Info) != elf.STT_FUNC ||
+			symbol.Section == elf.SHN_UNDEF || int(symbol.Section) >= len(f.Sections) {
+			continue
+		}
+		entry := f.Sections[symbol.Section]
+		if kernelEntry && entry.Name != ".text."+name {
+			continue
+		}
+		if entry.Type == elf.SHT_PROGBITS && entry.Flags&elf.SHF_EXECINSTR != 0 &&
+			entry.Size != 0 && entry.FileSize != 0 && entry.Offset <= uint64(len(image)) &&
+			entry.FileSize <= uint64(len(image))-entry.Offset {
+			count++
+		}
+	}
+	if count != 1 {
+		return fmt.Errorf("expected one defined executable function symbol for %s, got %d", name, count)
 	}
 	return nil
 }
@@ -191,8 +256,8 @@ func TestGeneratedNativeReceiptOracle(t *testing.T) {
 		digest     *string
 	}{
 		{"tileir", "case.tilebc", replay.bytecode, &r.BytecodeHash},
-		{"cubin", "case.cubin", []byte("synthetic image"), &r.CubinHash},
-		{"sanpatch_cubin", "sanpatch.cubin", []byte("synthetic patch"), &r.PatchHash},
+		{"cubin", "case.cubin", generatedCUBINFixture(elf.EM_CUDA, 103, replay.program.Module.Functions[0].Name), &r.CubinHash},
+		{"sanpatch_cubin", "sanpatch.cubin", generatedCUBINFixture(elf.EM_CUDA, 103, sanpatch.DefaultSymbol), &r.PatchHash},
 	} {
 		ref, err := replayartifact.Write(folder, a.name, a.data)
 		if err != nil {
@@ -206,6 +271,58 @@ func TestGeneratedNativeReceiptOracle(t *testing.T) {
 	if err := check(r); err != nil {
 		t.Fatal(err)
 	}
+	for _, role := range []string{"cubin", "sanpatch_cubin"} {
+		t.Run(role, func(t *testing.T) {
+			entry := replay.program.Module.Functions[0].Name
+			if role == "sanpatch_cubin" {
+				entry = sanpatch.DefaultSymbol
+			}
+			ref := r.Artifacts[role]
+			path := filepath.Join(folder, ref.File)
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := os.WriteFile(path, original, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			for _, tc := range []struct {
+				name string
+				body []byte
+				want string
+			}{
+				{"host ELF", generatedCUBINFixture(elf.EM_AARCH64, 103, entry), "not a little-endian CUDA ELF"},
+				{"wrong target", generatedCUBINFixture(elf.EM_CUDA, 121, entry), "target sm_121"},
+				{"wrong entry", generatedCUBINFixture(elf.EM_CUDA, 103, "other"), entry},
+				{"unbacked entry", brokenGeneratedCUBIN(entry, "section"), entry},
+				{"undefined symbol", brokenGeneratedCUBIN(entry, "symbol"), entry},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					badRef, err := replayartifact.Write(folder, ref.File, tc.body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					bad := r
+					bad.Artifacts = maps.Clone(r.Artifacts)
+					bad.Artifacts[role] = badRef
+					if role == "cubin" {
+						bad.CubinHash = badRef.SHA256
+					} else {
+						bad.PatchHash = badRef.SHA256
+					}
+					if err := check(bad); err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("replay error = %v, want %q", err, tc.want)
+					}
+				})
+			}
+		})
+	}
+
 	for _, tc := range []struct {
 		name   string
 		mutate func(*generatedNativeReceipt)
