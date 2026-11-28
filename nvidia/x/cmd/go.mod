@@ -24,3 +24,4 @@ require (
 )
 
 tool golang.org/x/perf/cmd/benchstat
+tool golang.org/x/tools/cmd/bisect

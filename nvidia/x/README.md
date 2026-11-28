@@ -38,6 +38,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [fabric/nvl72](fabric/nvl72/) | Package nvl72 emits multi-GPU NVLink 5 and NVLink 6 symmetric-memory collective kernels, 72-rank Wide Expert Parallelism (Wide-EP) pipelines, O(1) NVSwitch multicast barriers, and 4-tier GB200 NVL72, GB300 NVL72 and Vera Rubin NVL72 rack and pod planners. |
 | [fabric/nvlshm](fabric/nvlshm/) | Package nvlshm provides cross-process NVLink shared GPU buffers built on the CUDA virtual memory management (VMM) API, with optional NVSwitch multicast mappings. |
 | [fabric/nvlshm/tcpboot](fabric/nvlshm/tcpboot/) | Package tcpboot provides a minimal TCP implementation of nvlshm.Bootstrap for single-host multi-process jobs and tests. |
+| [host/bisect](host/bisect/) | Package bisect implements the target side of golang.org/x/tools/cmd/bisect for deterministic change bisection. |
 | [host/cubin](host/cubin/) | Package cubin reads, edits and writes CUDA ELF images (cubins). |
 | [host/devloop](host/devloop/) | Package devloop implements a model-agnostic GPU kernel hot-reload dev-loop engine with layered security controls, compare-and-swap (CAS) generation management, redacted audit receipts, a live SSE event bus, append-only txtar session notebooks, and a canonical kernel slot registry. |
 | [host/elf](host/elf/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
