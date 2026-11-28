@@ -164,3 +164,31 @@ func TestCompileLaunchFromTileELF(t *testing.T) {
 		t.Fatal("invented a Tile IR block")
 	}
 }
+
+func TestCompileDefaultNeedsNoCompiler(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	called := filepath.Join(dir, "compiler-called")
+	t.Setenv("AOT_COMPILER_CALLED", called)
+	for _, name := range []string{"nvcc", "tileiras"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n: > \"$AOT_COMPILER_CALLED\"\nexit 1\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	facts, deploy, out := filepath.Join(dir, "facts.json"), filepath.Join(dir, "deploy.yaml"), filepath.Join(dir, "pack")
+	writeFacts(t, facts, pl20Facts())
+	if err := os.WriteFile(deploy, []byte(pl20DeployYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-facts", facts, "-deploy", deploy, "-o", out}
+	var stderr bytes.Buffer
+	if code := run(args, &bytes.Buffer{}, &stderr); code != 0 {
+		t.Fatalf("source-only compile exited %d: %s", code, &stderr)
+	}
+	if _, err := os.Stat(called); !os.IsNotExist(err) {
+		t.Fatalf("source-only compile invoked an external compiler: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "cubin")); !os.IsNotExist(err) {
+		t.Fatalf("source-only compile wrote compiled artifacts: %v", err)
+	}
+}
