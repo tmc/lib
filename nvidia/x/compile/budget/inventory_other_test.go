@@ -989,12 +989,16 @@ var miscSites = map[string]site{
 
 	"nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredwire/fixture.go": {n: 1, skip: "test-only: Gate 7 native timing tests compile and launch the scored arithmetic fixture"},
 
-	"nvidia/x/cmd/cudabind/doc.go":                         {n: 3, skip: "not a kernel: in doc comments, not compiled"},
+	"nvidia/x/cmd/cudabind/doc.go":                         {n: 5, skip: "not a kernel: in doc comments, not compiled"},
 	"nvidia/x/cmd/cudabind/gen.go":                         {n: 1, skip: "test-only: the cudabind_layout kernel is emitted into generated *_test.go files (vec.cu.gen_test.go) and compiled only by them"},
-	"nvidia/x/cmd/cudabind/gen_witness.go":                 {n: 1, skip: "test-only: the cudabind_parameter_N kernels are emitted into generated witness tests (witness_native_test.go) and compiled only by them"},
+	"nvidia/x/cmd/cudabind/gen_witness.go":                 {n: 2, skip: "test-only: the cudabind_parameter_N kernels are emitted into generated witness tests (witness_native_test.go) and compiled only by them"},
 	"nvidia/x/cmd/cudabind/internal/testvec/vec.cu":        {n: 8, skip: "test-only: fixture: internal/testvec is imported only by cudabind_test.go and its own tests"},
 	"nvidia/x/cmd/cudabind/internal/testvec/vec.cu.gen.go": {n: 8, skip: genDocSkip},
-	"nvidia/x/cmd/cudabind/parse.go":                       {n: 1, skip: "not a kernel: in a string: the parser formats a kernel declaration for messages, not compiled"},
+	"nvidia/x/cmd/cudabind/main.go":                        {n: 3, skip: "not a kernel: in comments and error messages describing SIMT __global__ vs Tile IR kernels, not compiled"},
+	"nvidia/x/cmd/cudabind/parse.go":                       {n: 3, skip: "not a kernel: in comments and strings formatting kernel declarations for messages, not compiled"},
+	"nvidia/x/cmd/eg/internal/egcompilecmd/aot.go":         {n: 2, skip: "not a kernel: string replacement adding extern \"C\" to lowered kernel source, not compiled directly"},
+	"nvidia/x/cmd/eg/internal/egcompilecmd/aot_pack.go":    {n: 1, skip: "user-supplied: AOT pack stub template formatted per model kernel at eg compile time"},
+	"nvidia/x/host/devloop/security.go":                    {n: 9, skip: "not a kernel: in comments and parser token checks for CUDA signature extraction, not compiled"},
 	// One __global__ is a string libclang.Parse only parses, to check the
 	// headers (probeMain "libclang"); nothing compiles it.
 	"nvidia/x/cmd/cudabin/internal/devicetablecmd/measure_cuda.go": {n: 2, units: []string{"cudadevicetable/measure", "cudadevicetable/clusterprobe"}},
