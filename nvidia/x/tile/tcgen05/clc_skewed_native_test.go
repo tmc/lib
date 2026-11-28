@@ -482,6 +482,9 @@ func TestCLCSkewedMoEHostEmu(t *testing.T) {
 			"clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128",
 			"fence.proxy.async.shared::cta;",
 			"prop.major != 10 || prop.minor != 3",
+			"clc_skewed_moe_tile<Static><<<static_ctas",
+			"tile += gridDim.x",
+			"{Static, CLC, Plain, Plain, CLC, Static}",
 			"CLC skewed MoE ABBA exact-once and output parity PASS",
 		} {
 			if !strings.Contains(cu, want) {
@@ -543,7 +546,7 @@ func TestCLCSkewedMoEABNative(t *testing.T) {
 		NumTiles:   1024,
 		NumExperts: 64,
 		ZipfS:      1.25,
-		BaseIters:  256,
+		BaseIters:  4096,
 		MaxRatio:   16,
 	}
 	tab := buildSkewedMoETable(nativeCfg)
@@ -551,19 +554,7 @@ func TestCLCSkewedMoEABNative(t *testing.T) {
 	t.Logf("workload: skewed grouped-MoE tiles=%d experts=%d zipf_s=%.2f tile_work(min=%d med=%d p99=%d max=%d) max/med=%.1fx top4_share=%.1f%%",
 		nativeCfg.NumTiles, nativeCfg.NumExperts, nativeCfg.ZipfS, minW, medW, p99W, maxW, float64(maxW)/float64(medW), top4Share*100)
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("UserHomeDir: %v", err)
-	}
-	tmpRoot := filepath.Join(home, "tmp")
-	if err := os.MkdirAll(tmpRoot, 0o755); err != nil {
-		t.Fatalf("MkdirAll(%s): %v", tmpRoot, err)
-	}
-	dir, err := os.MkdirTemp(tmpRoot, "clc-skewed-moe-native-")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := t.TempDir()
 
 	srcPath := filepath.Join(dir, "clc_skewed_moe_ab.cu")
 	cubinPath := filepath.Join(dir, "clc_skewed_moe_ab.cubin")
@@ -572,7 +563,7 @@ func TestCLCSkewedMoEABNative(t *testing.T) {
 		t.Fatalf("write %s: %v", srcPath, err)
 	}
 
-	clcSkewedRun(t, "nvcc", "-arch=sm_103a", "-O3", "--cubin", srcPath, "-o", cubinPath)
+	clcSkewedRun(t, "nvcc", "-std=c++17", "-arch=sm_103a", "-O3", "--cubin", srcPath, "-o", cubinPath)
 	sass := clcSkewedRun(t, "nvdisasm", cubinPath)
 	selfcast := strings.Count(sass, "UGETNEXTWORKID.SELFCAST")
 	if selfcast == 0 {
@@ -580,7 +571,7 @@ func TestCLCSkewedMoEABNative(t *testing.T) {
 	}
 	t.Logf("SASS UGETNEXTWORKID.SELFCAST count=%d", selfcast)
 
-	clcSkewedRun(t, "nvcc", "-arch=sm_103a", "-O3", srcPath, "-o", binPath)
+	clcSkewedRun(t, "nvcc", "-std=c++17", "-arch=sm_103a", "-O3", srcPath, "-o", binPath)
 	out := clcSkewedRun(t, binPath)
 	t.Logf("ABBA skewed grouped-MoE A/B results:\n%s", out)
 	if !strings.Contains(out, "CLC skewed MoE ABBA exact-once and output parity PASS") {
@@ -615,7 +606,7 @@ constexpr double kZipfS = %.2f;
 constexpr int kThreads = 128;
 constexpr int kSharedBytes = 96 * 1024;
 constexpr int kWarmupBlocks = 1;
-constexpr int kTimedBlocks = 5; // 5 ABBA blocks = 10 plain + 10 CLC timed runs
+constexpr int kTimedBlocks = 5; // 5 blocks with two timed runs per arm
 
 static const uint32_t kHostTileExpert[kTiles] = {
     %s
@@ -682,7 +673,9 @@ __device__ int canceled_tile(const uint4* result, unsigned long long* bar, unsig
     return tile;
 }
 
-template <bool Steal>
+enum Arm { Plain, Static, CLC, NumArms };
+
+template <Arm Schedule>
 __global__ __launch_bounds__(kThreads, 1) void clc_skewed_moe_tile(
     const uint32_t* __restrict__ tile_expert,
     const uint32_t* __restrict__ tile_work,
@@ -694,6 +687,7 @@ __global__ __launch_bounds__(kThreads, 1) void clc_skewed_moe_tile(
     __shared__ int next;
     __shared__ uint32_t sum[kThreads];
 
+    extern __shared__ uint32_t staged[];
     const int lane = threadIdx.x;
     int tile = blockIdx.x;
     unsigned phase = 0, sm = 0, done = 0, total_iters = 0;
@@ -701,15 +695,24 @@ __global__ __launch_bounds__(kThreads, 1) void clc_skewed_moe_tile(
     if (lane == 0) {
         start = global_time();
         asm volatile("mov.u32 %%0, %%%%smid;" : "=r"(sm));
-        if (Steal) {
+        if constexpr (Schedule == CLC) {
             unsigned ptr = (unsigned)__cvta_generic_to_shared(&bar);
             asm volatile("mbarrier.init.shared::cta.b64 [%%0], 1;" :: "r"(ptr) : "memory");
             asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
         }
     }
 
+    // Charge every physical CTA for staging a panel once. Volatile shared
+    // accesses retain the setup in all three arms, including the reference.
+    volatile uint32_t* panel = staged;
+    for (int i = lane; i < 1024; i += kThreads) {
+        panel[i] = (uint32_t)i * 13u;
+    }
+    __syncthreads();
+    const uint32_t lane_seed = panel[lane];
+
     for (;;) {
-        if (Steal && lane == 0) {
+        if (Schedule == CLC && lane == 0) {
             cancel_next(&response, &bar);
         }
 
@@ -717,7 +720,7 @@ __global__ __launch_bounds__(kThreads, 1) void clc_skewed_moe_tile(
         const uint32_t iters = tile_work[tile];
         uint32_t value = 0;
         for (uint32_t k = 0; k < iters; ++k) {
-            uint32_t a = (k ^ ((uint32_t)lane * 13u + (uint32_t)tile + expert * 7u)) & 255u;
+            uint32_t a = (k ^ (lane_seed + (uint32_t)tile + expert * 7u)) & 255u;
             uint32_t b = ((k >> 3) + (uint32_t)tile * 17u + expert * 31u + (uint32_t)lane) & 255u;
             value += a * b;
         }
@@ -734,23 +737,24 @@ __global__ __launch_bounds__(kThreads, 1) void clc_skewed_moe_tile(
             out[tile] = sum[0];
             ++done;
             total_iters += iters;
-            if (Steal) {
+            if constexpr (Schedule == CLC) {
                 next = canceled_tile(&response, &bar, phase);
             }
         }
-        if (!Steal) {
+        if constexpr (Schedule == Plain) {
             break;
+        } else if constexpr (Schedule == Static) {
+            tile += gridDim.x;
+            if (tile >= kTiles) break;
+            __syncthreads();
+        } else {
+            __syncthreads();
+            tile = next;
+            __syncthreads();
+            if (tile < 0) break;
+            if (tile >= kTiles) asm volatile("trap;");
+            phase ^= 1u;
         }
-        __syncthreads();
-        tile = next;
-        __syncthreads();
-        if (tile < 0) {
-            break;
-        }
-        if (tile >= kTiles) {
-            asm volatile("trap;");
-        }
-        phase ^= 1u;
     }
 
     if (lane == 0) {
@@ -784,7 +788,7 @@ struct RunResult {
     DistStats cta_tiles, cta_us, cta_work;
 };
 
-static RunResult run_arm(bool clc, const uint32_t* d_expert, const uint32_t* d_work,
+static RunResult run_arm(Arm arm, int static_ctas, const uint32_t* d_expert, const uint32_t* d_work,
                          uint32_t* d_out, uint32_t* d_visits, CTAStats* d_stats,
                          cudaEvent_t begin, cudaEvent_t end) {
     CUDA(cudaMemset(d_out, 0, kTiles * sizeof(*d_out)));
@@ -792,10 +796,18 @@ static RunResult run_arm(bool clc, const uint32_t* d_expert, const uint32_t* d_w
     CUDA(cudaMemset(d_stats, 0, kTiles * sizeof(*d_stats)));
 
     CUDA(cudaEventRecord(begin));
-    if (clc) {
-        clc_skewed_moe_tile<true><<<kTiles, kThreads, kSharedBytes>>>(d_expert, d_work, d_out, d_visits, d_stats);
-    } else {
-        clc_skewed_moe_tile<false><<<kTiles, kThreads, kSharedBytes>>>(d_expert, d_work, d_out, d_visits, d_stats);
+    switch (arm) {
+    case CLC:
+        clc_skewed_moe_tile<CLC><<<kTiles, kThreads, kSharedBytes>>>(d_expert, d_work, d_out, d_visits, d_stats);
+        break;
+    case Static:
+        clc_skewed_moe_tile<Static><<<static_ctas, kThreads, kSharedBytes>>>(d_expert, d_work, d_out, d_visits, d_stats);
+        break;
+    case Plain:
+        clc_skewed_moe_tile<Plain><<<kTiles, kThreads, kSharedBytes>>>(d_expert, d_work, d_out, d_visits, d_stats);
+        break;
+    default:
+        std::abort();
     }
     CUDA(cudaGetLastError());
     CUDA(cudaEventRecord(end));
@@ -829,7 +841,7 @@ static RunResult run_arm(bool clc, const uint32_t* d_expert, const uint32_t* d_w
             std::exit(1);
         }
         ++r.active;
-        r.stolen += (int)c.done - 1;
+        if (arm == CLC) r.stolen += (int)c.done - 1;
         sms.insert(c.sm);
         first_finish = std::min(first_finish, c.finish);
         last_finish = std::max(last_finish, c.finish);
@@ -871,8 +883,18 @@ int main() {
         return 1;
     }
 
-    CUDA(cudaFuncSetAttribute(clc_skewed_moe_tile<true>, cudaFuncAttributeMaxDynamicSharedMemorySize, kSharedBytes));
-    CUDA(cudaFuncSetAttribute(clc_skewed_moe_tile<false>, cudaFuncAttributeMaxDynamicSharedMemorySize, kSharedBytes));
+    CUDA(cudaFuncSetAttribute(clc_skewed_moe_tile<CLC>, cudaFuncAttributeMaxDynamicSharedMemorySize, kSharedBytes));
+    CUDA(cudaFuncSetAttribute(clc_skewed_moe_tile<Static>, cudaFuncAttributeMaxDynamicSharedMemorySize, kSharedBytes));
+    CUDA(cudaFuncSetAttribute(clc_skewed_moe_tile<Plain>, cudaFuncAttributeMaxDynamicSharedMemorySize, kSharedBytes));
+    int clc_resident = 0, static_resident = 0;
+    CUDA(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&clc_resident, clc_skewed_moe_tile<CLC>, kThreads, kSharedBytes));
+    CUDA(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&static_resident, clc_skewed_moe_tile<Static>, kThreads, kSharedBytes));
+    const int static_ctas = prop.multiProcessorCount * clc_resident;
+    if (clc_resident == 0 || static_resident < clc_resident || static_ctas >= kTiles) {
+        std::fprintf(stderr, "invalid persistent launch: clc=%%d static=%%d ctas=%%d tiles=%%d\n",
+                     clc_resident, static_resident, static_ctas, kTiles);
+        return 1;
+    }
 
     uint32_t *d_expert = nullptr, *d_work = nullptr, *d_out = nullptr, *d_visits = nullptr;
     CTAStats* d_stats = nullptr;
@@ -889,93 +911,80 @@ int main() {
     CUDA(cudaEventCreate(&end));
 
     std::vector<uint32_t> ref_output;
-    std::vector<double> plain_us, clc_us, plain_tail, clc_tail, plain_ratio, clc_ratio, block_speedups;
-    RunResult last_plain{}, last_clc{};
+    std::vector<double> kernel_us[NumArms], tail_us[NumArms], tail_ratio[NumArms];
+    std::vector<double> block_speedups[NumArms];
+    RunResult last[NumArms];
+    constexpr const char* kNames[NumArms] = {"plain", "static", "clc"};
 
-    // Paired ABBA schedule: [Plain, CLC, CLC, Plain] per block.
-    constexpr bool kOrder[4] = {false, true, true, false};
+    // Palindromic schedule pairs both baselines with CLC within each block.
+    constexpr Arm kOrder[] = {Static, CLC, Plain, Plain, CLC, Static};
     for (int blk = 0; blk < kWarmupBlocks + kTimedBlocks; ++blk) {
         const bool warmup = (blk < kWarmupBlocks);
-        double blk_plain = 0.0, blk_clc = 0.0;
-        for (int slot = 0; slot < 4; ++slot) {
-            const bool is_clc = kOrder[slot];
-            RunResult r = run_arm(is_clc, d_expert, d_work, d_out, d_visits, d_stats, begin, end);
+        double block_us[NumArms] = {};
+        for (int slot = 0; slot < 6; ++slot) {
+            const Arm arm = kOrder[slot];
+            RunResult r = run_arm(arm, static_ctas, d_expert, d_work, d_out, d_visits, d_stats, begin, end);
             if (r.missing != 0 || r.duplicate != 0) {
                 std::fprintf(stderr, "coverage failure arm=%%s missing=%%d duplicate=%%d\n",
-                             is_clc ? "clc" : "plain", r.missing, r.duplicate);
+                             kNames[arm], r.missing, r.duplicate);
                 return 1;
             }
-            if (is_clc && (r.stolen <= 0 || r.active + r.stolen != kTiles)) {
-                std::fprintf(stderr, "CLC scheduling failure active=%%d stolen=%%d tiles=%%d\n",
-                             r.active, r.stolen, kTiles);
-                return 1;
-            }
-            if (!is_clc && (r.stolen != 0 || r.active != kTiles)) {
-                std::fprintf(stderr, "plain scheduling failure active=%%d stolen=%%d tiles=%%d\n",
-                             r.active, r.stolen, kTiles);
+            if ((arm == CLC && (r.stolen <= 0 || r.active + r.stolen != kTiles)) ||
+                (arm == Static && r.active != static_ctas) ||
+                (arm == Plain && r.active != kTiles)) {
+                std::fprintf(stderr, "scheduling failure arm=%%s active=%%d stolen=%%d tiles=%%d\n",
+                             kNames[arm], r.active, r.stolen, kTiles);
                 return 1;
             }
             if (ref_output.empty()) {
                 ref_output = r.output;
             } else if (r.output != ref_output) {
                 std::fprintf(stderr, "output parity mismatch arm=%%s block=%%d slot=%%d\n",
-                             is_clc ? "clc" : "plain", blk, slot);
+                             kNames[arm], blk, slot);
                 return 1;
             }
             std::printf("abba_block=%%d slot=%%d arm=%%s warmup=%%d kernel_us=%%.3f tail_us=%%.3f tail_ratio=%%.3f "
                         "active_ctas=%%d peak_ctas=%%d sms=%%d stolen=%%d "
                         "cta_tiles(min=%%.0f med=%%.0f p99=%%.0f max=%%.0f) "
                         "cta_us(min=%%.2f med=%%.2f p99=%%.2f max=%%.2f)\n",
-                        blk, slot, is_clc ? "clc" : "plain", warmup ? 1 : 0,
+                        blk, slot, kNames[arm], warmup ? 1 : 0,
                         r.kernel_us, r.tail_us, r.tail_ratio, r.active, r.peak, r.sm_count, r.stolen,
                         r.cta_tiles.min_v, r.cta_tiles.med_v, r.cta_tiles.p99_v, r.cta_tiles.max_v,
                         r.cta_us.min_v, r.cta_us.med_v, r.cta_us.p99_v, r.cta_us.max_v);
             if (!warmup) {
-                if (is_clc) {
-                    clc_us.push_back(r.kernel_us);
-                    clc_tail.push_back(r.tail_us);
-                    clc_ratio.push_back(r.tail_ratio);
-                    blk_clc += r.kernel_us;
-                    last_clc = r;
-                } else {
-                    plain_us.push_back(r.kernel_us);
-                    plain_tail.push_back(r.tail_us);
-                    plain_ratio.push_back(r.tail_ratio);
-                    blk_plain += r.kernel_us;
-                    last_plain = r;
-                }
+                kernel_us[arm].push_back(r.kernel_us);
+                tail_us[arm].push_back(r.tail_us);
+                tail_ratio[arm].push_back(r.tail_ratio);
+                block_us[arm] += r.kernel_us;
+                last[arm] = std::move(r);
             }
         }
-        if (!warmup && blk_clc > 0.0) {
-            block_speedups.push_back(blk_plain / blk_clc);
+        if (!warmup && block_us[CLC] > 0.0) {
+            for (Arm arm : {Plain, Static}) {
+                block_speedups[arm].push_back(block_us[arm] / block_us[CLC]);
+            }
         }
     }
 
-    const double plain_med = median_val(plain_us);
-    const double clc_med = median_val(clc_us);
-    const double plain_tail_med = median_val(plain_tail);
-    const double clc_tail_med = median_val(clc_tail);
-    const double plain_ratio_med = median_val(plain_ratio);
-    const double clc_ratio_med = median_val(clc_ratio);
-    const double abba_speedup = median_val(block_speedups);
-
-    std::printf("summary arm=plain n=%%zu median_us=%%.3f median_tail_us=%%.3f median_tail_ratio=%%.3f "
-                "cta_tiles(min=%%.0f med=%%.0f p99=%%.0f max=%%.0f) "
-                "cta_work(min=%%.0f med=%%.0f p99=%%.0f max=%%.0f)\n",
-                plain_us.size(), plain_med, plain_tail_med, plain_ratio_med,
-                last_plain.cta_tiles.min_v, last_plain.cta_tiles.med_v, last_plain.cta_tiles.p99_v, last_plain.cta_tiles.max_v,
-                last_plain.cta_work.min_v, last_plain.cta_work.med_v, last_plain.cta_work.p99_v, last_plain.cta_work.max_v);
-    std::printf("summary arm=clc n=%%zu median_us=%%.3f median_tail_us=%%.3f median_tail_ratio=%%.3f "
-                "cta_tiles(min=%%.0f med=%%.0f p99=%%.0f max=%%.0f) "
-                "cta_work(min=%%.0f med=%%.0f p99=%%.0f max=%%.0f)\n",
-                clc_us.size(), clc_med, clc_tail_med, clc_ratio_med,
-                last_clc.cta_tiles.min_v, last_clc.cta_tiles.med_v, last_clc.cta_tiles.p99_v, last_clc.cta_tiles.max_v,
-                last_clc.cta_work.min_v, last_clc.cta_work.med_v, last_clc.cta_work.p99_v, last_clc.cta_work.max_v);
-    std::printf("abba_summary blocks=%%d plain_median_us=%%.3f clc_median_us=%%.3f "
-                "abba_median_speedup=%%.4fx median_ratio=%%.4fx tail_ratio_plain_over_clc=%%.4fx\n",
-                kTimedBlocks, plain_med, clc_med, abba_speedup,
-                (clc_med > 0.0) ? (plain_med / clc_med) : 0.0,
-                (clc_tail_med > 0.0) ? (plain_tail_med / clc_tail_med) : 0.0);
+    double med[NumArms], tail_med[NumArms];
+    for (Arm arm : {Plain, Static, CLC}) {
+        med[arm] = median_val(kernel_us[arm]);
+        tail_med[arm] = median_val(tail_us[arm]);
+        const RunResult& r = last[arm];
+        std::printf("summary arm=%%s n=%%zu median_us=%%.3f median_tail_us=%%.3f median_tail_ratio=%%.3f "
+                    "cta_tiles(min=%%.0f med=%%.0f p99=%%.0f max=%%.0f) "
+                    "cta_work(min=%%.0f med=%%.0f p99=%%.0f max=%%.0f)\n",
+                    kNames[arm], kernel_us[arm].size(), med[arm], tail_med[arm], median_val(tail_ratio[arm]),
+                    r.cta_tiles.min_v, r.cta_tiles.med_v, r.cta_tiles.p99_v, r.cta_tiles.max_v,
+                    r.cta_work.min_v, r.cta_work.med_v, r.cta_work.p99_v, r.cta_work.max_v);
+    }
+    for (Arm arm : {Static, Plain}) {
+        std::printf("abba_summary baseline=%%s blocks=%%d baseline_median_us=%%.3f clc_median_us=%%.3f "
+                    "abba_median_speedup=%%.4fx median_ratio=%%.4fx tail_ratio_baseline_over_clc=%%.4fx\n",
+                    kNames[arm], kTimedBlocks, med[arm], med[CLC], median_val(block_speedups[arm]),
+                    (med[CLC] > 0.0) ? (med[arm] / med[CLC]) : 0.0,
+                    (tail_med[CLC] > 0.0) ? (tail_med[arm] / tail_med[CLC]) : 0.0);
+    }
 
     CUDA(cudaEventDestroy(begin));
     CUDA(cudaEventDestroy(end));
