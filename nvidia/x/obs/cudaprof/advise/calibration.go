@@ -59,7 +59,26 @@ const (
 	// chronically over-promising rules (samples >= 3, hit_rate < 0.25, and
 	// median_ratio < 0.25), demoting them below generic tier-20 findings.
 	CalibrationOverpromisePriorityShift = 25
+
+	// CalibrationServingGapMinKernelPct is the minimum kernel microbench gain
+	// percentage at which a severe gap against end-to-end serving gain triggers
+	// a calibration guard warning.
+	CalibrationServingGapMinKernelPct = 20.0
+
+	// CalibrationServingGapMaxRatio is the maximum serving-to-kernel gain ratio
+	// below which a microbench verdict warns that kernel wins do not predict
+	// serving throughput.
+	CalibrationServingGapMaxRatio = 0.25
 )
+
+// CalibrationGuard describes one calibration hygiene guard triggered by a
+// CalibrationEntry. Guards with Void=true exclude the entry from per-rule
+// scoring and damping while retaining it in the ledger audit trail.
+type CalibrationGuard struct {
+	Code    string `json:"code"`
+	Void    bool   `json:"void,omitempty"`
+	Message string `json:"message"`
+}
 
 // CalibrationEntry records one before/after optimization verdict against
 // one advice rule (single-cause) or several rules fixed together (joint).
@@ -70,19 +89,134 @@ const (
 //
 // Joint entries (len(RuleIDs) > 1) are tracked separately from single-cause
 // entries and never credit individual rules or drive down-ranking.
+// Voided entries (Voided == true, either explicitly or via calibration guards)
+// are preserved in the ledger audit trail but never enter single-cause or
+// joint scoring.
 type CalibrationEntry struct {
-	RuleID           string    `json:"rule_id,omitempty"`
-	RuleIDs          []string  `json:"rule_ids,omitempty"`
-	VerdictID        string    `json:"verdict_id"`
-	Kernel           string    `json:"kernel"`
-	TargetArch       string    `json:"target_arch"`
-	PredictedGainPct float64   `json:"predicted_gain_pct"`
-	MeasuredGainPct  float64   `json:"measured_gain_pct"`
-	MeasuredSpeedup  float64   `json:"measured_speedup,omitempty"`
-	Ratio            float64   `json:"ratio"`
-	Timestamp        time.Time `json:"timestamp"`
-	Source           string    `json:"source,omitempty"`
-	Note             string    `json:"note,omitempty"`
+	RuleID           string             `json:"rule_id,omitempty"`
+	RuleIDs          []string           `json:"rule_ids,omitempty"`
+	VerdictID        string             `json:"verdict_id"`
+	Kernel           string             `json:"kernel"`
+	TargetArch       string             `json:"target_arch"`
+	PredictedGainPct float64            `json:"predicted_gain_pct"`
+	MeasuredGainPct  float64            `json:"measured_gain_pct"`
+	MeasuredSpeedup  float64            `json:"measured_speedup,omitempty"`
+	Ratio            float64            `json:"ratio"`
+	Timestamp        time.Time          `json:"timestamp"`
+	Source           string             `json:"source,omitempty"`
+	Note             string             `json:"note,omitempty"`
+	Voided           bool               `json:"voided,omitempty"`
+	VoidReason       string             `json:"void_reason,omitempty"`
+	Routing          string             `json:"routing,omitempty"`
+	BaselineImpl     string             `json:"baseline_impl,omitempty"`
+	ProductionImpl   string             `json:"production_impl,omitempty"`
+	BaselineDtype    string             `json:"baseline_dtype,omitempty"`
+	ProductionDtype  string             `json:"production_dtype,omitempty"`
+	BaselineShape    string             `json:"baseline_shape,omitempty"`
+	ProductionShape  string             `json:"production_shape,omitempty"`
+	ServingGainPct   *float64           `json:"serving_gain_pct,omitempty"`
+	FastMath1ULP     bool               `json:"fast_math_1ulp,omitempty"`
+	Lossy            bool               `json:"lossy,omitempty"`
+	Guards           []CalibrationGuard `json:"guards,omitempty"`
+}
+
+// CheckCalibrationGuards evaluates the four campaign calibration guards against e:
+//
+//  1. moe-uniform-routing (void): MoE microbench verdicts scored on uniform
+//     routing overstate latency (~2.9x; real C32 decode activates ~37 experts vs
+//     ~115 under uniform routing) and must be scored on real routing only.
+//  2. baseline-mismatch (void): baseline implementation (e.g. PyTorch SDPA vs
+//     FlashInfer), dtype (e.g. MXFP8 vs BF16), or shape (e.g. D=1920 vs D=960)
+//     must match production.
+//  3. kernel-serving-gap (warn): large microbench kernel wins (>=20%) with
+//     small end-to-end serving gains (<25% of kernel gain) do not predict
+//     serving throughput.
+//  4. fastmath-1ulp-drift (warn): 1-ULP rsqrtf/div fast-math choices or lossy
+//     precision can flip greedy decoding tokens and require parity checks.
+func CheckCalibrationGuards(e CalibrationEntry) []CalibrationGuard {
+	var guards []CalibrationGuard
+
+	// Guard (a): MoE uniform routing overstates latency ~2.9x.
+	if isMoEVerdictKernel(e.Kernel) && strings.EqualFold(strings.TrimSpace(e.Routing), "uniform") {
+		guards = append(guards, CalibrationGuard{
+			Code:    "moe-uniform-routing",
+			Void:    true,
+			Message: "MoE verdict scored on uniform routing (overstates latency ~2.9x; real C32 decode activates ~37 experts vs ~115); score MoE on real routing only",
+		})
+	}
+
+	// Guard (b): Baseline implementation, dtype, and shape must match production.
+	baseImpl := strings.TrimSpace(e.BaselineImpl)
+	prodImpl := strings.TrimSpace(e.ProductionImpl)
+	if baseImpl != "" && prodImpl != "" && !strings.EqualFold(baseImpl, prodImpl) {
+		guards = append(guards, CalibrationGuard{
+			Code:    "baseline-mismatch",
+			Void:    true,
+			Message: fmt.Sprintf("baseline implementation %q does not match production %q", baseImpl, prodImpl),
+		})
+	} else if baseImpl != "" && prodImpl == "" && isWeakSDPABaseline(baseImpl) {
+		guards = append(guards, CalibrationGuard{
+			Code:    "baseline-mismatch",
+			Void:    true,
+			Message: fmt.Sprintf("baseline implementation %q is a weak SDPA baseline; compare against production FlashInfer", baseImpl),
+		})
+	}
+
+	baseDtype := strings.TrimSpace(e.BaselineDtype)
+	prodDtype := strings.TrimSpace(e.ProductionDtype)
+	if baseDtype != "" && prodDtype != "" && !strings.EqualFold(baseDtype, prodDtype) {
+		guards = append(guards, CalibrationGuard{
+			Code:    "baseline-mismatch",
+			Void:    true,
+			Message: fmt.Sprintf("baseline dtype %q does not match production %q", baseDtype, prodDtype),
+		})
+	}
+
+	baseShape := strings.TrimSpace(e.BaselineShape)
+	prodShape := strings.TrimSpace(e.ProductionShape)
+	if baseShape != "" && prodShape != "" && !strings.EqualFold(baseShape, prodShape) {
+		guards = append(guards, CalibrationGuard{
+			Code:    "baseline-mismatch",
+			Void:    true,
+			Message: fmt.Sprintf("baseline shape %q does not match production %q", baseShape, prodShape),
+		})
+	}
+
+	// Guard (c): Kernel win does not predict serving throughput.
+	if e.ServingGainPct != nil &&
+		e.MeasuredGainPct >= CalibrationServingGapMinKernelPct &&
+		*e.ServingGainPct < CalibrationServingGapMaxRatio*e.MeasuredGainPct {
+		guards = append(guards, CalibrationGuard{
+			Code:    "kernel-serving-gap",
+			Void:    false,
+			Message: fmt.Sprintf("kernel gain +%.2f%% does not predict serving gain (%+.2f%%); validate end-to-end serving before promoting", e.MeasuredGainPct, *e.ServingGainPct),
+		})
+	}
+
+	// Guard (d): 1-ULP fast-math or lossy precision can flip greedy tokens.
+	if e.FastMath1ULP || e.Lossy {
+		reason := "1-ULP rsqrtf/div fast-math choices can flip greedy tokens"
+		if e.Lossy && !e.FastMath1ULP {
+			reason = "lossy precision change is not bit-exact and can flip greedy tokens"
+		}
+		guards = append(guards, CalibrationGuard{
+			Code:    "fastmath-1ulp-drift",
+			Void:    false,
+			Message: reason + "; verify greedy token parity / dNLL",
+		})
+	}
+
+	return guards
+}
+
+func isMoEVerdictKernel(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return strings.Contains(lower, "moe") || strings.Contains(lower, "expert")
+}
+
+func isWeakSDPABaseline(impl string) bool {
+	lower := strings.ToLower(strings.TrimSpace(impl))
+	return lower == "sdpa" || lower == "pytorch_sdpa" || strings.Contains(lower, "pytorch sdpa")
 }
 
 // IsJoint reports whether e attributes a measured result to multiple rules
@@ -155,15 +289,33 @@ func normalizeCalibrationEntry(e CalibrationEntry) (CalibrationEntry, error) {
 	if math.IsNaN(e.Ratio) || math.IsInf(e.Ratio, 0) || e.Ratio == 0 {
 		e.Ratio = e.MeasuredGainPct / e.PredictedGainPct
 	}
+
+	e.Guards = CheckCalibrationGuards(e)
+	var voidReasons []string
+	if r := strings.TrimSpace(e.VoidReason); r != "" {
+		voidReasons = append(voidReasons, r)
+	}
+	for _, g := range e.Guards {
+		if g.Void {
+			e.Voided = true
+			if !strings.Contains(e.VoidReason, g.Message) {
+				voidReasons = append(voidReasons, g.Message)
+			}
+		}
+	}
+	if len(voidReasons) > 0 {
+		e.VoidReason = strings.Join(voidReasons, "; ")
+	}
 	return e, nil
 }
 
 // RuleCalibration summarizes historical verdict accuracy for one rule_id.
 //
 // Samples, DistinctKernels, Hits, HitRate, MedianRatio, and DampingFactor
-// reflect only single-cause verdicts. Joint verdicts involving this rule are
-// reported separately in JointSamples and JointVerdicts and never credit or
-// damp individual rules.
+// reflect only non-voided single-cause verdicts. Joint verdicts involving this
+// rule are reported separately in JointSamples and JointVerdicts, and voided
+// verdicts are reported separately in VoidedSamples and VoidedVerdicts; neither
+// ever credits or damps individual rules.
 type RuleCalibration struct {
 	RuleID          string   `json:"rule_id"`
 	Samples         int      `json:"samples"`
@@ -175,14 +327,17 @@ type RuleCalibration struct {
 	ArchUsed        string   `json:"arch_used,omitempty"`
 	JointSamples    int      `json:"joint_samples,omitempty"`
 	JointVerdicts   []string `json:"joint_verdicts,omitempty"`
+	VoidedSamples   int      `json:"voided_samples,omitempty"`
+	VoidedVerdicts  []string `json:"voided_verdicts,omitempty"`
 }
 
-// CalibrationLedger holds single-cause and joint calibration entries indexed
-// by rule_id.
+// CalibrationLedger holds single-cause, joint, and voided calibration entries
+// indexed by rule_id.
 type CalibrationLedger struct {
 	entries  []CalibrationEntry
 	byRule   map[string][]CalibrationEntry
 	jointBy  map[string][]CalibrationEntry
+	voidedBy map[string][]CalibrationEntry
 	allRules map[string]bool
 }
 
@@ -191,6 +346,7 @@ func NewCalibrationLedger() *CalibrationLedger {
 	return &CalibrationLedger{
 		byRule:   make(map[string][]CalibrationEntry),
 		jointBy:  make(map[string][]CalibrationEntry),
+		voidedBy: make(map[string][]CalibrationEntry),
 		allRules: make(map[string]bool),
 	}
 }
@@ -309,6 +465,18 @@ func (l *CalibrationLedger) Record(e CalibrationEntry) error {
 		return err
 	}
 	l.entries = append(l.entries, norm)
+	if norm.Voided {
+		if norm.IsJoint() {
+			for _, r := range norm.RuleIDs {
+				l.voidedBy[r] = append(l.voidedBy[r], norm)
+				l.allRules[r] = true
+			}
+		} else {
+			l.voidedBy[norm.RuleID] = append(l.voidedBy[norm.RuleID], norm)
+			l.allRules[norm.RuleID] = true
+		}
+		return nil
+	}
 	if norm.IsJoint() {
 		for _, r := range norm.RuleIDs {
 			l.jointBy[r] = append(l.jointBy[r], norm)
@@ -380,6 +548,7 @@ func (l *CalibrationLedger) Summary(ruleID, targetArch string) (RuleCalibration,
 	}
 	single := l.byRule[ruleID]
 	joint := l.jointBy[ruleID]
+	voided := l.voidedBy[ruleID]
 
 	normArch := devicetable.Normalize(targetArch)
 	selected := single
@@ -406,12 +575,21 @@ func (l *CalibrationLedger) Summary(ruleID, targetArch string) (RuleCalibration,
 		DampingFactor: 1.0,
 		ArchUsed:      archUsed,
 		JointSamples:  len(joint),
+		VoidedSamples: len(voided),
 	}
 	if len(joint) > 0 {
 		summary.JointVerdicts = make([]string, 0, len(joint))
 		for _, j := range joint {
 			if j.VerdictID != "" {
 				summary.JointVerdicts = append(summary.JointVerdicts, j.VerdictID)
+			}
+		}
+	}
+	if len(voided) > 0 {
+		summary.VoidedVerdicts = make([]string, 0, len(voided))
+		for _, v := range voided {
+			if v.VerdictID != "" {
+				summary.VoidedVerdicts = append(summary.VoidedVerdicts, v.VerdictID)
 			}
 		}
 	}
@@ -552,6 +730,9 @@ var defaultRuleExpectedGainPct = map[string]float64{
 	"iket-sm-wave-imbalance":      25.0,
 	"iket-warp-skew":              15.0,
 	"iket-collective-spin":        15.0,
+	"cpasync-decode-no-tma":       30.0,
+	"moe-1cta-gather":             15.0,
+	"short-context-splitkv":       10.0,
 }
 
 const (

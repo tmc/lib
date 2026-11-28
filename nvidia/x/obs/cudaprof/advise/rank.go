@@ -114,7 +114,7 @@ func rulePriority(rule string) int {
 	switch rule {
 	case "missing-work":
 		return 0
-	case "no-tma-utmaldg":
+	case "no-tma-utmaldg", "cpasync-decode-no-tma":
 		return 1
 	case "narrow-ldg-loads":
 		return 2
@@ -122,7 +122,7 @@ func rulePriority(rule string) int {
 		return 3
 	case "spill", "gpr-limit":
 		return 4
-	case "wave-quantization", "latency-bound":
+	case "wave-quantization", "latency-bound", "moe-1cta-gather", "short-context-splitkv":
 		return 5
 	case "tileir-occupancy-overcommit":
 		return 6

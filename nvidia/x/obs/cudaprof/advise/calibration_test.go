@@ -13,8 +13,8 @@ import (
 func TestCalibration_EmbeddedSeedAndJointAttribution(t *testing.T) {
 	l := DefaultCalibrationLedger()
 	entries := l.Entries()
-	if len(entries) != 4 {
-		t.Fatalf("DefaultCalibrationLedger entries = %d, want 4", len(entries))
+	if len(entries) != 25 {
+		t.Fatalf("DefaultCalibrationLedger entries = %d, want 25 (4 initial + 20 campaign verdicts + exact4 PL20 e2e)", len(entries))
 	}
 	if !entries[0].IsJoint() {
 		t.Fatalf("seed entry 0 (%s) IsJoint() = false, want true", entries[0].VerdictID)
@@ -65,26 +65,56 @@ func TestCalibration_EmbeddedSeedAndJointAttribution(t *testing.T) {
 		t.Errorf("warp-mma-tcgen05: DampingFactor = %v, want 1.0", s.DampingFactor)
 	}
 
-	// Split-K (wave-quantization) and Fast top-k (latency-bound) are single-cause.
-	for _, tc := range []struct {
-		rule string
-		want float64
-	}{
-		{"wave-quantization", 2.02},
-		{"latency-bound", 0.61},
-	} {
-		got, ok := l.Summary(tc.rule, "sm_103a")
+	// Verify backfilled campaign rules and voided-verdict exclusion.
+	// mma-remark-tile-shape has 4 dead-end/loss single-cause verdicts + 1 voided (MXFP8 vs BF16).
+	sTile, ok := l.Summary("mma-remark-tile-shape", "sm_103a")
+	if !ok {
+		t.Fatal("Summary(mma-remark-tile-shape) not found")
+	}
+	if sTile.Samples != 4 || sTile.Hits != 0 || sTile.VoidedSamples != 1 {
+		t.Errorf("mma-remark-tile-shape: Samples=%d Hits=%d VoidedSamples=%d, want 4/0/1", sTile.Samples, sTile.Hits, sTile.VoidedSamples)
+	}
+	if sTile.DampingFactor != CalibrationDampingFloor {
+		t.Errorf("mma-remark-tile-shape: DampingFactor=%v, want floor %v", sTile.DampingFactor, CalibrationDampingFloor)
+	}
+
+	// tma-remark has 0 single-cause samples and 1 voided verdict (SDPA vs FlashInfer).
+	sTMA, ok := l.Summary("tma-remark", "sm_103a")
+	if !ok {
+		t.Fatal("Summary(tma-remark) not found")
+	}
+	if sTMA.Samples != 0 || sTMA.VoidedSamples != 1 {
+		t.Errorf("tma-remark: Samples=%d VoidedSamples=%d, want 0/1", sTMA.Samples, sTMA.VoidedSamples)
+	}
+
+	// chain-fusion has 4 valid single-cause verdicts, 1 joint (exact4 PL20), and 1 voided (D=1920 vs D=960).
+	sChain, ok := l.Summary("chain-fusion", "sm_103a")
+	if !ok {
+		t.Fatal("Summary(chain-fusion) not found")
+	}
+	if sChain.Samples != 4 || sChain.DistinctKernels != 4 || sChain.JointSamples != 1 || sChain.VoidedSamples != 1 {
+		t.Errorf("chain-fusion: Samples=%d DistinctKernels=%d Joint=%d Voided=%d, want 4/4/1/1",
+			sChain.Samples, sChain.DistinctKernels, sChain.JointSamples, sChain.VoidedSamples)
+	}
+
+	// wave-quantization has 3 single-cause verdicts (splitk, fa4_tma_splitkv, fa4_exact_n128) + 1 joint.
+	sWave, ok := l.Summary("wave-quantization", "sm_103a")
+	if !ok {
+		t.Fatal("Summary(wave-quantization) not found")
+	}
+	if sWave.Samples != 3 || sWave.DistinctKernels != 3 || sWave.JointSamples != 1 {
+		t.Errorf("wave-quantization: Samples=%d DistinctKernels=%d Joint=%d, want 3/3/1",
+			sWave.Samples, sWave.DistinctKernels, sWave.JointSamples)
+	}
+
+	// New campaign rules have 2 single-cause samples each.
+	for _, rule := range []string{"cpasync-decode-no-tma", "moe-1cta-gather"} {
+		got, ok := l.Summary(rule, "sm_103a")
 		if !ok {
-			t.Fatalf("Summary(%q) not found", tc.rule)
+			t.Fatalf("Summary(%q) not found", rule)
 		}
-		if got.Samples != 1 || got.DistinctKernels != 1 || got.JointSamples != 0 {
-			t.Errorf("%s: Samples=%d DistinctKernels=%d JointSamples=%d, want 1/1/0", tc.rule, got.Samples, got.DistinctKernels, got.JointSamples)
-		}
-		if math.Abs(got.MedianRatio-tc.want) > 0.02 {
-			t.Errorf("%s: MedianRatio=%.3f, want ~%.2f", tc.rule, got.MedianRatio, tc.want)
-		}
-		if got.DampingFactor != 1.0 {
-			t.Errorf("%s: DampingFactor=%v, want 1.0 (samples < 3)", tc.rule, got.DampingFactor)
+		if got.Samples != 2 || got.DistinctKernels != 2 {
+			t.Errorf("%s: Samples=%d DistinctKernels=%d, want 2/2", rule, got.Samples, got.DistinctKernels)
 		}
 	}
 }
@@ -356,17 +386,17 @@ func TestCalibration_AppendLoadAndAnalyzeOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCalibrationLedger: %v", err)
 	}
-	// 4 seed entries + 3 user entries = 7 entries.
-	if got := len(merged.Entries()); got != 7 {
-		t.Fatalf("merged entries = %d, want 7", got)
+	// 25 seed entries + 3 user entries = 28 entries.
+	if got := len(merged.Entries()); got != 28 {
+		t.Fatalf("merged entries = %d, want 28", got)
 	}
-	// latency-bound has 1 seed (0.91) + 3 user (0.50) = 4 sm_103 samples -> median 0.50.
+	// latency-bound has 2 seed (0.61, 5.83) + 3 user (0.50, 0.50, 0.50) = 5 sm_103 samples -> median 0.50.
 	s, ok := merged.Summary("latency-bound", "sm_103a")
 	if !ok {
 		t.Fatal("Summary(latency-bound) missing")
 	}
-	if s.Samples != 4 || s.ArchUsed != "sm_103" {
-		t.Errorf("latency-bound Samples=%d ArchUsed=%q, want 4/sm_103", s.Samples, s.ArchUsed)
+	if s.Samples != 5 || s.ArchUsed != "sm_103" {
+		t.Errorf("latency-bound Samples=%d ArchUsed=%q, want 5/sm_103", s.Samples, s.ArchUsed)
 	}
 	if math.Abs(s.DampingFactor-0.50) > 1e-6 {
 		t.Errorf("latency-bound DampingFactor = %.3f, want 0.50", s.DampingFactor)

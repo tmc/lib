@@ -380,6 +380,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	auditTensorPath(arch, disasm, modules, smemByKernel, ptx.familyMap, report)
 	auditArchFeatures(cap, arch, disasm, modules, resources, report)
 	auditTileIROccupancyOvercommit(cap, arch, resources, launchesByKernel, remarks, report)
+	auditCampaignRules(cap, arch, disasm, modules, ptx, launches, executed, report)
 
 	// 3. PTX Architecture Audits (via x/cudaptx)
 	if mod := ptxMod; mod != nil {
