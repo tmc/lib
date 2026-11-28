@@ -427,6 +427,58 @@ class CubinLoader:
 # In-process mock registry used when torch is not installed.
 _MOCK_REGISTRY: Dict[str, Callable[..., Any]] = {}
 
+_BISECT_LOADED = False
+_BISECT_MOD: Any = None
+
+
+def _get_bisect_matcher() -> Any:
+    """Lazily import bisect_matcher when NN_BISECT or NN_BISECT_FILE is set."""
+    global _BISECT_LOADED, _BISECT_MOD
+    if not _BISECT_LOADED:
+        _BISECT_LOADED = True
+        try:
+            import bisect_matcher as _bm  # type: ignore
+
+            _BISECT_MOD = _bm
+        except ImportError:
+            candidate = os.path.normpath(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bisect", "py")
+            )
+            if os.path.isdir(candidate) and candidate not in sys.path:
+                sys.path.insert(0, candidate)
+                try:
+                    import bisect_matcher as _bm  # type: ignore
+
+                    _BISECT_MOD = _bm
+                except ImportError:
+                    _BISECT_MOD = None
+                finally:
+                    if candidate in sys.path:
+                        sys.path.remove(candidate)
+    return _BISECT_MOD
+
+
+def load_bisect_gate(
+    *,
+    control_file: Optional[str] = None,
+    env_var: str = "NN_BISECT",
+    file_env_var: str = "NN_BISECT_FILE",
+    stream: Any = sys.stderr,
+) -> Any:
+    """Return an OpGate when NN_BISECT_FILE or NN_BISECT is set, else None."""
+    ctrl = control_file or os.environ.get(file_env_var, "").strip()
+    pat = os.environ.get(env_var, "").strip()
+    if not ctrl and not pat:
+        return None
+    bm = _get_bisect_matcher()
+    if bm is None:
+        raise RuntimeError(
+            "NN_BISECT/NN_BISECT_FILE is set but bisect_matcher.py is not on PYTHONPATH"
+        )
+    if ctrl:
+        return bm.OpGate.from_file(ctrl, stream=stream)
+    return bm.OpGate.from_env(env_var, stream=stream)
+
 
 def _default_stock_mock(inputs: Sequence[float]) -> List[float]:
     return [float(x) for x in inputs]
@@ -442,6 +494,9 @@ class OpOverrideBridge:
         parity_check: bool = False,
         reload_on_mtime: bool = True,
         use_cuda: Optional[bool] = None,
+        layer: int = 0,
+        variant: str = "override",
+        bisect_gate: Any = None,
     ) -> None:
         spec.validate()
         self.spec = spec
@@ -449,10 +504,35 @@ class OpOverrideBridge:
         self.parity_check = parity_check
         self.reload_on_mtime = reload_on_mtime
         self.loader = CubinLoader(spec, use_cuda=use_cuda)
+        self.layer = layer
+        self.variant = variant
+        self.bisect_gate = bisect_gate if bisect_gate is not None else load_bisect_gate()
         self.last_report: Optional[ParityReport] = None
         self._library_handle: Any = None
 
-    def invoke(self, inputs: Any) -> Any:
+    def _bisect_allows(self, layer: Optional[int], variant: Optional[str]) -> bool:
+        gate = self.bisect_gate
+        if gate is None:
+            return True
+        if self.reload_on_mtime and getattr(gate, "control_file", None) is not None:
+            gate.reload()
+        return bool(
+            gate.allow(
+                self.layer if layer is None else layer,
+                self.spec.op_name,
+                self.variant if variant is None else variant,
+            )
+        )
+
+    def invoke(
+        self,
+        inputs: Any,
+        *,
+        layer: Optional[int] = None,
+        variant: Optional[str] = None,
+    ) -> Any:
+        if not self._bisect_allows(layer, variant):
+            return self.stock_fn(inputs)
         if self.reload_on_mtime or self.loader.current is None:
             self.loader.ensure_loaded()
         override_out = self.loader.run_mock(inputs)
