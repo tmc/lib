@@ -74,7 +74,11 @@ func compileBinaryPack(files map[string][]byte, plan *aotPlan, opts compileOptio
 			if len(payload) != src.Bytes || sha256Hex(payload) != src.SHA256 {
 				return fmt.Errorf("source bytes differ from receipt for %s", stem)
 			}
-			image, err := tool.compile(scratch, sources.Target, filepath.Base(src.Path), payload)
+			version := tileir.DefaultBytecodeVersion
+			if v.Collective != nil && v.Collective.TileIRVersion != (tileir.BytecodeVersion{}) {
+				version = v.Collective.TileIRVersion
+			}
+			image, err := tool.compile(scratch, sources.Target, filepath.Base(src.Path), payload, version)
 			if err != nil {
 				return fmt.Errorf("compile %s: %w", stem, err)
 			}
@@ -133,7 +137,7 @@ func resolveAOTCompiler(name, configured string) (aotCompiler, error) {
 	return aotCompiler{name, path, receipt.DigestBytes(b), version}, nil
 }
 
-func (t aotCompiler) compile(dir, target, name string, src []byte) ([]byte, error) {
+func (t aotCompiler) compile(dir, target, name string, src []byte, version tileir.BytecodeVersion) ([]byte, error) {
 	if len(src) == 0 {
 		return nil, errors.New("source is empty")
 	}
@@ -142,7 +146,7 @@ func (t aotCompiler) compile(dir, target, name string, src []byte) ([]byte, erro
 		if err != nil {
 			return nil, fmt.Errorf("parse emitted Tile IR: %w", err)
 		}
-		src, err = mod.EncodeBytecode()
+		src, err = mod.EncodeBytecodeVersion(version)
 		if err != nil {
 			return nil, fmt.Errorf("encode emitted Tile IR: %w", err)
 		}

@@ -9,8 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
 	cudaelf "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/lower"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
@@ -190,5 +193,43 @@ func TestCompileDefaultNeedsNoCompiler(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(out, "cubin")); !os.IsNotExist(err) {
 		t.Fatalf("source-only compile wrote compiled artifacts: %v", err)
+	}
+}
+
+func TestCompileTileIRUsesCollectiveBytecodeVersion(t *testing.T) {
+	comm := egraph.CommAttr{
+		Group:    egraph.RankGroup{Comm: "tp", Gen: 1, Axis: "tp", WorldSize: 4, Rank: 0},
+		Topology: ncclx.TopologyNVSwitchMulticast, EffectToken: 1, Reduction: "sum",
+		DType: "f32", Count: 16 * 64, Target: "sm_103a", HasMultimem: true, HasGIN: true,
+	}
+	k, err := lower.LowerMultimemAllReduce("tp_m16_multimem_allreduce", 16, 64, 16, 64, lower.F32, comm, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "tileiras")
+	body := []byte(`#!/bin/sh
+if [ "$1" = --version ]; then echo 'fixture 13.5'; exit 0; fi
+test "$1" = "--gpu-name=sm_103" || exit 3
+while [ "$1" != -o ]; do shift; done
+/bin/cp "$3" "$2"
+`)
+	if err := os.WriteFile(bin, body, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tool, err := resolveAOTCompiler("tileiras", bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := tool.compile(dir, "sm_103a", "multimem.tileir", []byte(k.Module.String()), k.Descriptor.TileIRVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := tileir.DecodeBytecodeBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Version != lower.TileIRMultimemVersion {
+		t.Fatalf("compiler received %v, want %v", m.Version, lower.TileIRMultimemVersion)
 	}
 }
