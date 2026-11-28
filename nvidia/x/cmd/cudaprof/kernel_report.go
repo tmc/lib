@@ -30,6 +30,11 @@ var ErrIncompleteKernelReport = errors.New("cudaprof: incomplete kernel report")
 
 const kernelUsage = `usage: cudaprof kernel [-json] [-diff <base.json> | -hierarchy] <input.json>
        cudaprof kernel trial -kernel NAME -arch ARCH -module-sha256 DIGEST DIAGNOSTIC_CAPTURE
+       cudaprof kernel stallmap -kernel NAME -arch ARCH -module-sha256 DIGEST [-expect MAP] PC_CAPTURE
+
+Use kernel stallmap to rebuild a map from complete retained PC samples. It
+uses the exact archived CUBIN and fresh nvdisasm line info. These are run-wide
+PC counts and cannot identify a particular launch.
 
 Use kernel trial to produce a JSON limiter report from a separate, isolated
 capture with exactly one eager single-pass range-counter sample. Its device
@@ -1933,8 +1938,11 @@ func runKernelCLI(args []string, stdout io.Writer) error {
 		return err
 	}
 
-	if args[0] == "trial" {
+	switch args[0] {
+	case "trial":
 		return runTrialLimiter(args[1:], stdout)
+	case "stallmap":
+		return runKernelStallmap(args[1:], stdout)
 	}
 
 	fs := flag.NewFlagSet("cudaprof kernel", flag.ContinueOnError)

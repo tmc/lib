@@ -1247,6 +1247,38 @@ type capturePCSample struct {
 	Reasons  map[string]uint64 `json:"reasons,omitempty"`
 }
 
+func (p captureRecordPayload) pcSample() (capturePCSample, error) {
+	if p.PCSamples == 0 || len(p.PCReasons) == 0 {
+		return capturePCSample{}, errors.New("PC sample record missing stall reasons")
+	}
+	var sum uint64
+	for _, n := range p.PCReasons {
+		if n == 0 {
+			return capturePCSample{}, errors.New("PC sample record carries zero stall reason count")
+		}
+		if math.MaxUint64-sum < n {
+			return capturePCSample{}, errors.New("PC sample stall reason count overflows")
+		}
+		sum += n
+	}
+	if sum != p.PCSamples {
+		return capturePCSample{}, fmt.Errorf("PC sample stall reasons sum to %d, want %d", sum, p.PCSamples)
+	}
+	return capturePCSample{
+		ModuleID: p.ModuleID, Function: p.PCFunction, Offset: p.PCOffset,
+		Samples: p.PCSamples, Reasons: p.PCReasons,
+	}, nil
+}
+
+func (p captureRecordPayload) pcSamplingSummary() capturePCSampling {
+	return capturePCSampling{
+		Period: p.PCPeriod, HardwareBytes: p.PCHardwareBytes,
+		Distinct: p.PCDistinct, Written: p.PCWritten, Folded: p.PCFolded,
+		Total: p.PCTotal, NonUser: p.PCNonUser, Dropped: p.PCDropped,
+		HardwareLost: p.PCHardwareLost, Unkeyed: p.PCUnkeyed, Overflows: p.PCOverflows,
+	}
+}
+
 // capturePCSampling is what the sampler itself did. Folded against Total says
 // how many samples reached the table, and the rest name the ways a sample does
 // not: the hardware buffer filled, the fold table dropped without flushing, or
@@ -1927,44 +1959,15 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			}
 			switch payload.Kind {
 			case "pcsample":
-				if payload.PCSamples == 0 || len(payload.PCReasons) == 0 {
-					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("PC sample record missing stall reasons")
+				pc, err := payload.pcSample()
+				if err != nil {
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, err
 				}
-				var reasonSum uint64
-				for _, n := range payload.PCReasons {
-					if n == 0 {
-						return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("PC sample record carries zero stall reason count")
-					}
-					if math.MaxUint64-reasonSum < n {
-						return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("PC sample stall reason count overflows")
-					}
-					reasonSum += n
-				}
-				if reasonSum != payload.PCSamples {
-					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, fmt.Errorf("PC sample stall reasons sum to %d, want %d", reasonSum, payload.PCSamples)
-				}
-				metrics.pcSamples = append(metrics.pcSamples, capturePCSample{
-					ModuleID: payload.ModuleID,
-					Function: payload.PCFunction,
-					Offset:   payload.PCOffset,
-					Samples:  payload.PCSamples,
-					Reasons:  payload.PCReasons,
-				})
+				metrics.pcSamples = append(metrics.pcSamples, pc)
 			case "pcsampling":
-				metrics.pcSampling = &capturePCSampling{
-					Period:        payload.PCPeriod,
-					HardwareBytes: payload.PCHardwareBytes,
-					Distinct:      payload.PCDistinct,
-					Written:       payload.PCWritten,
-					Folded:        payload.PCFolded,
-					Total:         payload.PCTotal,
-					NonUser:       payload.PCNonUser,
-					Dropped:       payload.PCDropped,
-					HardwareLost:  payload.PCHardwareLost,
-					Unkeyed:       payload.PCUnkeyed,
-					Overflows:     payload.PCOverflows,
-				}
-				metrics.pcSampling.normalize()
+				summary := payload.pcSamplingSummary()
+				summary.normalize()
+				metrics.pcSampling = &summary
 			default:
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped PC sample record")
 			}
