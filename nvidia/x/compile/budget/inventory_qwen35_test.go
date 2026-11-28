@@ -96,8 +96,11 @@ func qwen35Units() []unit {
 	mtpPrefill := append(append([]kernel(nil), prefill...), mtp[len(kernels):]...)
 	next := append(append([]kernel(nil), routed...),
 		kernel{entry: "qwen35_next_route", block: 512, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
-		kernel{entry: "qwen35_next_moe_fp8", block: 128, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
+		kernel{entry: "qwen35_next_moe_group", block: 512, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
+		kernel{entry: "qwen35_next_moe_gate_up_fp8", block: 128, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
+		kernel{entry: "qwen35_next_moe_down_fp8", block: 128, launcher: qwen35Dir + "/moe_engine_cuda.go combineMoE"},
 	)
+	invNext := append(append([]kernel(nil), invariant...), next[len(kernels):]...)
 	var out []unit
 	for _, variant := range []struct {
 		name    string
@@ -113,6 +116,7 @@ func qwen35Units() []unit {
 		{"mtp-nvfp4", withSource("mtpPairKernelSourceCUDA", "mtpNVPairKernelSourceCUDA"), mtpNVFP4, false},
 		{"moe", withSource("MoEKernelSourceCUDA"), routed, false},
 		{"next-fp8", withSource("MoEKernelSourceCUDA", "NextMoEKernelSourceCUDA"), next, false},
+		{"invariant-next-fp8", withSource("InvariantKernelSourceCUDA", "MoEKernelSourceCUDA", "NextMoEKernelSourceCUDA"), invNext, false},
 		{"invariant", withSource("InvariantKernelSourceCUDA"), invariant, true},
 		{"prefill-fp8-mma", withSource("prefillFP8KernelSourceCUDA"), prefill, true},
 		{"invariant-nvfp4", withSource("InvariantKernelSourceCUDA", "InvariantNVFP4KernelSourceCUDA"), nvfp4, false},
@@ -142,15 +146,15 @@ func qwen35Units() []unit {
 }
 
 var qwen35Sites = map[string]site{
-	qwen35Dir + "/next_moe_source.go":          {n: 2, units: []string{"qwen35/next-fp8"}},
+	qwen35Dir + "/next_moe_source.go":          {n: 4, units: []string{"qwen35/next-fp8", "qwen35/invariant-next-fp8"}},
 	qwen35Dir + "/m7_dual_fp8_source.go":       {n: 1, units: []string{"qwen35/packed-m7"}},
 	qwen35Dir + "/m7_dual_bf16_head_source.go": {n: 1, units: []string{"qwen35/packed-m7"}},
 
 	qwen35Dir + "/prefill_fp8_source.go":     {n: 4, units: []string{"qwen35/prefill-fp8-mma", "qwen35/mtp-fp8-prefill-mma"}},
-	qwen35Dir + "/invariant_source.go":       {n: 3, units: []string{"qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
+	qwen35Dir + "/invariant_source.go":       {n: 3, units: []string{"qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/invariant-next-fp8"}},
 	qwen35Dir + "/invariant_nvfp4_source.go": {n: 1, units: []string{"qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe"}},
-	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/prefill-fp8-mma", "qwen35/packed-m7", "qwen35/mtp-fp8", "qwen35/mtp-nvfp4", "qwen35/mtp-fp8-prefill-mma", "qwen35/next-fp8"}},
-	qwen35Dir + "/moe_source.go":             {n: 3, units: []string{"qwen35/moe", "qwen35/invariant-nvfp4-moe", "qwen35/next-fp8"}},
+	qwen35Dir + "/kernel_source.go":          {n: 32, units: []string{"qwen35/dense", "qwen35/dense-bf16-state", "qwen35/moe", "qwen35/invariant", "qwen35/invariant-nvfp4", "qwen35/invariant-nvfp4-moe", "qwen35/prefill-fp8-mma", "qwen35/packed-m7", "qwen35/mtp-fp8", "qwen35/mtp-nvfp4", "qwen35/mtp-fp8-prefill-mma", "qwen35/next-fp8", "qwen35/invariant-next-fp8"}},
+	qwen35Dir + "/moe_source.go":             {n: 3, units: []string{"qwen35/moe", "qwen35/invariant-nvfp4-moe", "qwen35/next-fp8", "qwen35/invariant-next-fp8"}},
 	qwen35Dir + "/mtp_pair_source.go":        {n: 2, units: []string{"qwen35/mtp-fp8", "qwen35/mtp-nvfp4", "qwen35/mtp-fp8-prefill-mma"}},
 	qwen35Dir + "/mtp_nvpair_source.go":      {n: 2, units: []string{"qwen35/mtp-nvfp4"}},
 }

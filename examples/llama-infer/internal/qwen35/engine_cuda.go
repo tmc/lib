@@ -83,7 +83,8 @@ type kernels struct {
 	prefillQuantFP8, prefillMMAFP8, prefillSwiGLUQuantFP8, prefillNormQuantFP8 *cuda.Kernel
 	invPack, invPrefill, invSmall                                              *cuda.Kernel
 	invPrefillNVFP4                                                            *cuda.Kernel
-	moeRoute, moeNVFP4, moeCombine, nextRoute, nextMoEFP8                      *cuda.Kernel
+	moeRoute, moeNVFP4, moeCombine                                             *cuda.Kernel
+	nextRoute, nextMoEGroup, nextMoEGateUpFP8, nextMoEDownFP8                  *cuda.Kernel
 	f32ToF16Pad8                                                               *cuda.Kernel
 	f32ToBF16                                                                  *cuda.Kernel
 	prefillFP8Block                                                            *cuda.Kernel
@@ -220,7 +221,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	blockFP8 := cfg.Quant.Method == "fp8" && cfg.Quant.WeightBlockSize == [2]int{128, 128}
 	nvfp4 := cfg.Quant.Method == "modelopt" &&
 		(cfg.Quant.Algo == "NVFP4" || cfg.Quant.Algo == "MIXED_PRECISION")
-	if opts.BatchInvariant && (cfg.isQwen3Next() || opts.ExactReplay || (!blockFP8 && !nvfp4) ||
+	if opts.BatchInvariant && (opts.ExactReplay || (!blockFP8 && !nvfp4) ||
 		!cfg.AttnOutputGate || cfg.HeadDim != 256 ||
 		cfg.LinearKeyHeadDim != 128 || cfg.LinearValueHeadDim != 128 || cfg.LinearConvKernelDim != 4) {
 		return nil, fmt.Errorf("qwen35: batch-invariant mode requires a supported block-FP8 or NVFP4 checkpoint and exact replay off")
@@ -502,7 +503,9 @@ func (e *Engine) resolveKernels() error {
 	if e.cfg.isQwen3Next() {
 		entries = append(entries,
 			entry{"qwen35_next_route", &e.k.nextRoute},
-			entry{"qwen35_next_moe_fp8", &e.k.nextMoEFP8},
+			entry{"qwen35_next_moe_group", &e.k.nextMoEGroup},
+			entry{"qwen35_next_moe_gate_up_fp8", &e.k.nextMoEGateUpFP8},
+			entry{"qwen35_next_moe_down_fp8", &e.k.nextMoEDownFP8},
 		)
 	}
 	if e.opts.BatchInvariant {

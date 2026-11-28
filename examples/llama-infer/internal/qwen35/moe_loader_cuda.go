@@ -45,6 +45,25 @@ func (w *gpuMoEWeights) close() {
 // Selected tensor bytes plus a conservative margin for CUDA scratch, caches,
 // and metadata must fit physical memory even when the expert bank uses CUDA
 // managed allocations. CUDA allocations still enforce the device's limits.
+func hostAvailableBytes() (int64, error) {
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, fmt.Errorf("qwen35: query available host memory: %w", err)
+	}
+	for line := range strings.Lines(string(data)) {
+		f := strings.Fields(line)
+		if len(f) != 3 || f[0] != "MemAvailable:" || f[2] != "kB" {
+			continue
+		}
+		available, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil || available <= 0 || available > math.MaxInt64/1024 {
+			return 0, fmt.Errorf("qwen35: invalid MemAvailable %q", f[1])
+		}
+		return available * 1024, nil
+	}
+	return 0, fmt.Errorf("qwen35: MemAvailable missing from /proc/meminfo")
+}
+
 func checkMoEHostMemory(idx *SafetensorsIndex, prefix string) error {
 	var selected int64
 	for name, tensor := range idx.Tensors {
@@ -60,26 +79,15 @@ func checkMoEHostMemory(idx *SafetensorsIndex, prefix string) error {
 		}
 		selected += length
 	}
-	data, err := os.ReadFile("/proc/meminfo")
+	available, err := hostAvailableBytes()
 	if err != nil {
-		return fmt.Errorf("qwen35: query available host memory: %w", err)
+		return err
 	}
-	for line := range strings.Lines(string(data)) {
-		f := strings.Fields(line)
-		if len(f) != 3 || f[0] != "MemAvailable:" || f[2] != "kB" {
-			continue
-		}
-		available, err := strconv.ParseInt(f[1], 10, 64)
-		if err != nil || available <= 0 || available > math.MaxInt64/1024 {
-			return fmt.Errorf("qwen35: invalid MemAvailable %q", f[1])
-		}
-		const reserve = 8 << 30
-		if available*1024-reserve < selected {
-			return fmt.Errorf("qwen35: %d available host bytes below %d selected tensor bytes plus %d reserve", available*1024, selected, reserve)
-		}
-		return nil
+	const reserve = 8 << 30
+	if available-reserve < selected {
+		return fmt.Errorf("qwen35: %d available host bytes below %d selected tensor bytes plus %d reserve", available, selected, reserve)
 	}
-	return fmt.Errorf("qwen35: MemAvailable missing from /proc/meminfo")
+	return nil
 }
 
 func copyTensorBytes(f *os.File, loc LocatedTensor, dst cuda.Slice[byte], scratch []byte) error {
@@ -99,6 +107,21 @@ func copyTensorBytes(f *os.File, loc LocatedTensor, dst cuda.Slice[byte], scratc
 		start = end
 	}
 	return nil
+}
+
+func allocExpertSlice(dev *cuda.Device, n int) (cuda.Slice[byte], error) {
+	// Prefer ordinary device allocations when ample host/unified memory remains;
+	// on GB10 unified memory they sustain ~1.6x higher streaming bandwidth than
+	// managed allocations while keeping a 12 GiB reserve for scratch/KV.
+	// Use MemAvailable rather than cuMemGetInfo so reclaimable safetensors page
+	// cache does not prematurely force managed fallback.
+	const deviceReserve = 12 << 30
+	if avail, err := hostAvailableBytes(); err == nil && avail >= int64(n)+deviceReserve {
+		if sl, err := cuda.Alloc[byte](dev, n); err == nil {
+			return sl, nil
+		}
+	}
+	return cuda.AllocManaged[byte](dev, n)
 }
 
 func planMoEWeights(dev *cuda.Device, cfg *Config, idx *SafetensorsIndex, mlp string, w *gpuMoEWeights,
@@ -148,7 +171,7 @@ func planMoEWeights(dev *cuda.Device, cfg *Config, idx *SafetensorsIndex, mlp st
 				}
 				if err := add(name, func(f *os.File, scratch []byte) error {
 					if part.dst.Len() == 0 {
-						sl, err := cuda.AllocManaged[byte](dev, cfg.NumExperts*part.bytes)
+						sl, err := allocExpertSlice(dev, cfg.NumExperts*part.bytes)
 						if err != nil {
 							return err
 						}
