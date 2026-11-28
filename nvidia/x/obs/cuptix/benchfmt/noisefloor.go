@@ -148,7 +148,7 @@ func QualifyAgainstBaseline(metric string, repeats []float64, observed float64, 
 }
 
 // checkRegimeSplit rejects a gap with at least two observations on each
-// side, exceeding twice either group's span and 2% of the upper group edge.
+// side, exceeding twice either group's span and 2% of the larger edge magnitude.
 // Requiring two observations on each side distinguishes a split from a
 // single outlier.
 func checkRegimeSplit(sorted []float64) error {
@@ -156,7 +156,7 @@ func checkRegimeSplit(sorted []float64) error {
 		lo, hi := sorted[i-1], sorted[i]
 		gap := hi - lo
 		span := max(lo-sorted[0], sorted[len(sorted)-1]-hi)
-		if gap > 2*span && gap > 0.02*hi {
+		if gap > 2*span && gap > 0.02*max(math.Abs(lo), math.Abs(hi)) {
 			return fmt.Errorf("%w: gap %g to %g (%d and %d samples)", ErrNoiseFloorRegimeSplit, lo, hi, i, len(sorted)-i)
 		}
 	}
@@ -169,7 +169,7 @@ func checkRegimeSplit(sorted []float64) error {
 //	floor = max(p95 * margin, min_floor)
 //
 // It fails closed on empty, under-sampled, non-finite (NaN/Inf), mixed-metric,
-// mixed-regime, or invalid configuration inputs.
+// mixed-regime, regime splits, or invalid configuration inputs.
 func CalibrateNoiseFloor(samples []NullSample, cfg NoiseFloorConfig) (NoiseFloor, error) {
 	return calibrateNoiseFloor(samples, cfg, true)
 }
@@ -222,14 +222,18 @@ func calibrateNoiseFloor(samples []NullSample, cfg NoiseFloorConfig, checkSplit 
 		if math.IsNaN(s.Value) || math.IsInf(s.Value, 0) {
 			return NoiseFloor{}, fmt.Errorf("benchfmt: calibrate noise floor: sample %d has non-finite value", i)
 		}
-		vals[i] = math.Abs(s.Value)
+		vals[i] = s.Value
 	}
-	slices.Sort(vals)
 	if checkSplit {
+		slices.Sort(vals)
 		if err := checkRegimeSplit(vals); err != nil {
 			return NoiseFloor{}, err
 		}
 	}
+	for i, v := range vals {
+		vals[i] = math.Abs(v)
+	}
+	slices.Sort(vals)
 
 	median := linearQuantile(vals, 0.5)
 	devs := make([]float64, len(vals))

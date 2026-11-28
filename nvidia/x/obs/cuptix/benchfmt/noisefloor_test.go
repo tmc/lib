@@ -464,6 +464,19 @@ func TestNoiseFloorRegimeSplit(t *testing.T) {
 	}
 }
 
+func TestNoiseFloorOpposedSignedRegimes(t *testing.T) {
+	samples := []NullSample{
+		{Metric: "latency_delta", Regime: RegimeStockRepeat, Value: -0.08},
+		{Metric: "latency_delta", Regime: RegimeStockRepeat, Value: 0.08},
+		{Metric: "latency_delta", Regime: RegimeStockRepeat, Value: -0.08},
+		{Metric: "latency_delta", Regime: RegimeStockRepeat, Value: 0.08},
+	}
+	floor, err := CalibrateNoiseFloor(samples, NoiseFloorConfig{})
+	if !errors.Is(err, ErrNoiseFloorRegimeSplit) || floor != (NoiseFloor{}) {
+		t.Fatalf("CalibrateNoiseFloor = %+v, %v; want a regime split and no floor", floor, err)
+	}
+}
+
 func ExampleQualifyAgainstBaseline() {
 	verdict, _ := QualifyAgainstBaseline("latency", []float64{99, 100, 101}, 104, NoiseFloorConfig{})
 	fmt.Println(verdict.Status)
