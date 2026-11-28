@@ -20,6 +20,7 @@ func TestPushWithAdmissionPublishesExactReceiptIdentity(t *testing.T) {
 		return NewCompilationWithCUBIN(ptx, "key", s.Entry, image), nil
 	}}
 	s, leases := testService(t, loader)
+	ConfigureCubinVet(s, CubinVetConfig{Skip: true})
 	ctx := context.Background()
 	registerService(t, s)
 	defer func() {
