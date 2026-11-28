@@ -32,9 +32,11 @@ func (f localModFile) Lstat() (os.FileInfo, error)  { return f.info, nil }
 func (f localModFile) Open() (io.ReadCloser, error) { return os.Open(f.diskPath) }
 
 // TestReleaseReadinessAndProxyConsumer verifies release-prep invariants
-// (generated SASS ISA decoder tables removed from git and CuTeDSL cubins
-// omitted) and external GOWORK=off module consumer builds from a local file://
-// GOPROXY.
+// and that an external GOWORK=off consumer builds from release-shaped module
+// archives served by a local file:// GOPROXY. The archives omit the
+// generated SASS ISA decoder tables (isa_sm*.gen.go, tracked on the private
+// trunk only) and CuTeDSL compiled outputs; the consumer must see
+// sass.ErrNoISATables.
 func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping release archive and proxy consumer test in -short mode")
@@ -80,8 +82,7 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 		}
 	}
 
-	// 3. Verify CuTeDSL compiled cubins/sass are absent from the tree and git
-	// tracks zero isa_sm*.gen.go files.
+	// 3. Verify CuTeDSL compiled cubins/sass are absent from the tree.
 	nvidiaRoot := filepath.Join(repoRoot, "nvidia")
 	secretRE := regexp.MustCompile(`(AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA|OPENSSH|EC) PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{34})`)
 	err = filepath.WalkDir(nvidiaRoot, func(p string, d fs.DirEntry, err error) error {
@@ -113,18 +114,6 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, gErr := exec.LookPath("git"); gErr == nil {
-		if revErr := exec.Command("git", "-C", repoRoot, "rev-parse", "--is-inside-work-tree").Run(); revErr == nil {
-			lsOut, lErr := exec.Command("git", "-C", repoRoot, "ls-files", "--", "*isa_sm*.gen.go").CombinedOutput()
-			if lErr != nil {
-				t.Fatalf("git ls-files *isa_sm*.gen.go: %v\n%s", lErr, lsOut)
-			}
-			if tracked := strings.TrimSpace(string(lsOut)); tracked != "" {
-				t.Fatalf("git ls-files still tracks isa_sm*.gen.go:\n%s", tracked)
-			}
-		}
-	}
-
 	localGenFiles, _ := filepath.Glob(filepath.Join(nvidiaRoot, "x", "isa", "sass", "isa_sm*.gen.go"))
 	if len(localGenFiles) == 0 {
 		listCmd := exec.Command("go", "list", "-C", nvidiaRoot, "-f", "{{.GoFiles}}", "./x/isa/sass")
@@ -140,7 +129,9 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 
 	// 4. Assemble release-shaped v0.1.0 module archives (excluding isa_sm*.gen.go and
 	// cutedsl_* compiled outputs) in a local file:// GOPROXY and verify a fresh external
-	// consumer module builds cleanly with GOWORK=off.
+	// consumer module builds cleanly with GOWORK=off. When the tables are on
+	// disk, as on the private trunk, the zip audit below checks that the
+	// archive drops them.
 	proxyDir := filepath.Join(t.TempDir(), "proxy")
 	modulesToPack := []struct {
 		modPath string
