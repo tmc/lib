@@ -138,18 +138,23 @@ func TestCUDAIndexerRouteWiring(t *testing.T) {
 		}
 		return ""
 	}
-	for _, name := range []string{"Eval", "EvalGreedy", "compress"} {
+	for _, name := range []string{"Eval", "EvalGreedy", "evalPosition", "compress"} {
 		if funcs[name] == nil {
 			t.Fatalf("cudaRuntime.%s not found", name)
 		}
 	}
-	for _, tt := range []struct{ method, greedy string }{
-		{"Eval", "false"},
-		{"EvalGreedy", "true"},
+	eval := calls(funcs["Eval"], "evalPosition")
+	if len(eval) != 1 || len(eval[0]) != 4 || ident(eval[0][2]) != "true" || ident(eval[0][3]) != "indexerRouteDecode" {
+		t.Error("Eval does not request logits through evalPosition on indexerRouteDecode")
+	}
+	for _, tt := range []struct{ method, logits, greedy, route, phase string }{
+		{"evalPosition", "logits", "false", "route", "cudaScalarUnqualified"},
+		{"EvalGreedy", "true", "true", "indexerRouteDecode", "cudaScalarDecode"},
 	} {
 		eval := calls(funcs[tt.method], "evalPositionMode")
-		if len(eval) != 1 || len(eval[0]) != 5 || ident(eval[0][3]) != tt.greedy || ident(eval[0][4]) != "indexerRouteDecode" {
-			t.Errorf("%s does not evaluate on indexerRouteDecode with greedy=%s", tt.method, tt.greedy)
+		if len(eval) != 1 || len(eval[0]) != 6 || ident(eval[0][2]) != tt.logits ||
+			ident(eval[0][3]) != tt.greedy || ident(eval[0][4]) != tt.route || ident(eval[0][5]) != tt.phase {
+			t.Errorf("%s did not forward logits=%s, greedy=%s, route=%s, phase=%s", tt.method, tt.logits, tt.greedy, tt.route, tt.phase)
 		}
 	}
 	sparse := calls(funcs["compress"], "indexerSparse")

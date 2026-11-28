@@ -432,6 +432,12 @@ func (s *cudaRequestState) advanceSpeculativeEpoch() error {
 	return nil
 }
 
+type cudaScalarPhase int
+const cudaScalarUnqualified cudaScalarPhase = 0
+func (s *cudaRequestState) evalWithLogits(token, position int, logits bool, phase cudaScalarPhase) error {
+	if !logits || phase != cudaScalarUnqualified { return errors.New("wrong prefill phase") }
+	return s.eval(token, position)
+}
 func (s *cudaRequestState) eval(token, position int) error {
 	s.runtime.scalarCalls = append(s.runtime.scalarCalls, position)
 	if s.runtime.evalErrAt == position+1 {

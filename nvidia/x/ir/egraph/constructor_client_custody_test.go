@@ -558,8 +558,8 @@ func TestNativeOwnerCallSites(t *testing.T) {
 		})
 	}
 	want := map[string]int{
-		"NewStream": 10, "Alloc": 1, "Compile": 10, "Load": 10,
-		"requireNativeDevice": 10, "fixture": 1, "owned": 1, "lease": 1,
+		"NewStream": 12, "Alloc": 1, "Compile": 12, "Load": 12,
+		"requireNativeDevice": 12, "fixture": 1, "owned": 1, "lease": 1,
 	}
 	if !reflect.DeepEqual(counts, want) {
 		t.Errorf("acquisitions = %v, want %v", counts, want)

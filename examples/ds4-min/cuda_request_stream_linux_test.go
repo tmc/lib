@@ -156,7 +156,7 @@ func TestCUDARequestStreamCloseRetry(t *testing.T) {
 			if err := state.Reset(); !errors.Is(err, dsv4.ErrClosed) {
 				t.Fatalf("closing reset=%v", err)
 			}
-			if err := state.eval(0, 0); !errors.Is(err, dsv4.ErrClosed) {
+			if err := state.evalWithLogits(0, 0, true, cudaScalarUnqualified); !errors.Is(err, dsv4.ErrClosed) {
 				t.Fatalf("closing eval=%v", err)
 			}
 			f.syncErr, f.destroyErr = nil, nil

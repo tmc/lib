@@ -227,6 +227,8 @@ __device__ __forceinline__ void egraph_trigger_programmatic_launch_completion(vo
 		sb.WriteString(generateQ2KMatvecKernel(opts))
 	case "q2_k_selected_matvec_q8_1":
 		sb.WriteString(generateSelectedQ2KQ81Kernel(opts))
+	case "q2_k_selected_matvec_q8_1_raw_simd":
+		sb.WriteString(quant.EmitEGraphSelectedQ2KQ81RawSIMD(opts.KernelName))
 	case "iq2_xxs_matvec":
 		sb.WriteString(generateIQ2XXSMatvecKernel(opts))
 	case "iq2_xxs_matvec_q8_1":
@@ -380,6 +382,7 @@ func IsLowerableCUDAOp(op string) bool {
 		"u2_simd",
 		"u2_scalar",
 		"q2_k_matvec", "q2_k_matvec_q8_1", "q2_k_selected_matvec_q8_1",
+		"q2_k_selected_matvec_q8_1_raw_simd",
 		"iq2_xxs_matvec", "iq2_xxs_matvec_q8_1", "iq2_xxs_selected_matvec_q8_1",
 		"fused_rope_store_kv",
 		"add":

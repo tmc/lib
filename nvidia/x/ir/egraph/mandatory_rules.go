@@ -7,7 +7,8 @@ var mandatoryRewriteDefinitions = [...]struct{ name, lhs, rhs string }{
 	{"hoist_iq2xxs_scales_weights", "(iq2_xxs_matvec (load_unhoisted_iq2xxs ?w ?scales ?grid) ?x)", "(iq2_xxs_matvec (hoist_block_iq2xxs ?w ?scales ?grid) ?x)"},
 	{"fuse_rmsnorm_quant_q8", "(quantize_q8 (rmsnorm ?x ?w_norm ?eps))", "(rms_quant_q8_1 ?x ?w_norm ?eps)"},
 	{"fuse_rmsnorm_quant_q8_default_eps", "(quantize_q8 (rmsnorm ?x ?w_norm))", "(rms_quant_q8_1 ?x ?w_norm)"},
-	{"fuse_swiglu_quant_q8_1", "(quantize_q8_1 (mul (silu (gemv ?x ?w_g)) (gemv ?x ?w_u)))", "(fused_swiglu_q8_1 ?x ?w_g ?w_u)"},
+	// The fused terminal reads projected values and per-slot routing weights.
+	{"fuse_swiglu_quant_q8_1", "(quantize_q8_1 (weighted_swiglu_clamp10 ?gate ?up ?weights))", "(fused_swiglu_q8_1 ?gate ?up ?weights)"},
 	{"vectorize_moe_gather_w16", "(moe_gather ?tokens ?indices 8)", "(moe_gather_vec128 ?tokens ?indices 16)"},
 	{"vectorize_moe_gather_w32", "(moe_gather ?tokens ?indices 16)", "(moe_gather_vec128 ?tokens ?indices 32)"},
 	{"prefill_group_expand_w256", "(prefill_group_gemm ?x ?w ?width)", "(prefill_group_gemm ?x ?w 256)"},

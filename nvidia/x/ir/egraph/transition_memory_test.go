@@ -278,13 +278,13 @@ func TestTransitionMemoryRuleEncoding(t *testing.T) {
 }
 
 func TestTransitionMemoryMandatoryDefinitions(t *testing.T) {
-	// SHA256 of each predecessor name|lhs=>rhs literal, in public order.
+	// SHA256 of each registered name|lhs=>rhs literal, in public order.
 	goldens := []string{
 		"def4d24f7ea3e5a8677d4cacc4df0b3d850665a455e70a52c797bbb6d8a2c689",
 		"d693794e2f77f81408aef6e7dadb374a1cd0eca908bb60c1982cc4e0fe90fc37",
 		"1c9ed4a4c8ef9d0481fc93310071197fde1b5e39d69089dc2774010550935d24",
 		"e6ecb4edd93a917b413f7f2c4e194a55bb4b1f3684fe82d853266ce3fe86f41b",
-		"cafceef572f35e586fec57da8c89ab9bb731e56bcab1bdd0c43acb2a57661930",
+		"7acb0d2dbcd8af7789fb450d967790ffff0a1772961257b39c9d5fb7a04825b9",
 		"11189df0c95a1a2f957bf3a7c44dcd5da9683bebad7d9ea073c02d84fd961d48",
 		"fde7ed55a6c3323099dc2ee4f420b2dd746a071c2f9bb3fad017e3e6b7dda74f",
 		"fdb3da304d6a844064276800fa71895c7c82b17e12552f8e3a2f868fe6bdf75a",
@@ -295,7 +295,7 @@ func TestTransitionMemoryMandatoryDefinitions(t *testing.T) {
 	}
 	for i, d := range mandatoryRewriteDefinitions {
 		if fmt.Sprintf("%x", sha256.Sum256([]byte(a[i].Identity()))) != goldens[i] {
-			t.Fatal("predecessor definition changed", i)
+			t.Fatal("registered definition changed", i)
 		}
 		if a[i].Name != d.name || a[i].LHS.String() != d.lhs || a[i].RHS.String() != d.rhs || a[i] == b[i] || a[i].LHS == b[i].LHS || a[i].RHS == b[i].RHS {
 			t.Fatal("definition or owner changed", i)

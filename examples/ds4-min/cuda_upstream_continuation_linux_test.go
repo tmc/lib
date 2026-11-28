@@ -176,7 +176,7 @@ func TestCUDAUpstreamContinuation(t *testing.T) {
 			t.Fatal("failed load changed logits")
 		}
 	}
-	if err := s.eval(token, int(layout.Metadata.Tokens)); err != nil {
+	if err := s.evalWithLogits(token, int(layout.Metadata.Tokens), true, cudaScalarUnqualified); err != nil {
 		t.Fatal(err)
 	}
 	start := 52 + int(nextLayout.Metadata.Tokens)*4

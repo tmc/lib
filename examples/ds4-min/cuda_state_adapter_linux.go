@@ -28,6 +28,7 @@ type cudaStateAdapter struct {
 }
 
 var _ dsv4.Backend = (*cudaStateAdapter)(nil)
+var _ dsv4.BatchEvaluator = (*cudaStateAdapter)(nil)
 var _ dsv4.IndependentStates = (*cudaStateAdapter)(nil)
 var _ dsv4.SpeculativeBackend = (*cudaStateAdapter)(nil)
 
@@ -70,7 +71,7 @@ func (a *cudaStateAdapter) Eval(state dsv4.State, token, position int) error {
 	if !ok || s == nil || s.owner != a {
 		return fmt.Errorf("cuda state: %w", dsv4.ErrUnimplemented)
 	}
-	return s.eval(token, position)
+	return s.evalWithLogits(token, position, true, cudaScalarDecode)
 }
 
 func (a *cudaStateAdapter) EvalBatch(state dsv4.State, tokens []int, position int) error {
@@ -110,7 +111,7 @@ func (a *cudaStateAdapter) EvalBatch(state dsv4.State, tokens []int, position in
 		noHeadObserver
 	start := s.runtime.pos
 	for i, token := range tokens {
-		if err := s.evalWithLogits(token, position+i, !terminalHeadOnly || i == len(tokens)-1); err != nil {
+		if err := s.evalWithLogits(token, position+i, !terminalHeadOnly || i == len(tokens)-1, cudaScalarUnqualified); err != nil {
 			if terminalHeadOnly && s.runtime.pos != start && !errors.Is(err, dsv4.ErrDesynchronized) {
 				err = errors.Join(dsv4.ErrDesynchronized, err, s.runtime.failed)
 				s.invalidateDSpark()
@@ -278,11 +279,9 @@ func (s *cudaRequestState) SetPrefillChunk(chunk int) error {
 	return s.runtime.SetPrefillChunk(chunk)
 }
 
-func (s *cudaRequestState) eval(token, position int) error {
-	return s.evalWithLogits(token, position, true)
-}
-
-func (s *cudaRequestState) evalWithLogits(token, position int, logits bool) (err error) {
+// evalWithLogits evaluates one token. phase is the request phase the token
+// belongs to; only cudaScalarDecode may opt into generated dispatch.
+func (s *cudaRequestState) evalWithLogits(token, position int, logits bool, phase cudaScalarPhase) (err error) {
 	if s == nil || s.closed || s.runtime == nil {
 		return dsv4.ErrClosed
 	}
@@ -301,12 +300,7 @@ func (s *cudaRequestState) evalWithLogits(token, position int, logits bool) (err
 			}
 		}()
 	}
-	if logits {
-		err = s.runtime.Eval(token, position)
-	} else {
-		err = s.runtime.evalPosition(token, position, false, indexerRouteDecode)
-	}
-	if err != nil {
+	if _, err = s.runtime.evalPositionMode(token, position, logits, false, indexerRouteDecode, phase); err != nil {
 		_ = s.advanceSpeculativeEpoch()
 		return err
 	}

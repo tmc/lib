@@ -51,7 +51,7 @@ func (s *cudaRequestState) evalDSparkPrefillBatch(tokens []int, position int) er
 	}
 	if r.streamingExperts != nil {
 		for i, token := range tokens {
-			if err := s.eval(token, position+i); err != nil {
+			if err := s.evalWithLogits(token, position+i, true, cudaScalarUnqualified); err != nil {
 				return fmt.Errorf("cuda state batch token %d: %w", i, err)
 			}
 		}
@@ -71,7 +71,7 @@ func (s *cudaRequestState) evalDSparkPrefillBatch(tokens []int, position int) er
 		slice := tokens[chunk.offset : chunk.offset+chunk.count]
 		if !chunk.batched {
 			for j, token := range slice {
-				if err := s.eval(token, chunk.position+j); err != nil {
+				if err := s.evalWithLogits(token, chunk.position+j, true, cudaScalarUnqualified); err != nil {
 					if chunk.offset+j > 0 {
 						return poison(fmt.Errorf("cuda dspark prefill tail token %d: %w", chunk.offset+j, err))
 					}

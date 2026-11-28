@@ -51,6 +51,8 @@ type cudaRuntime struct {
 	ballastSet              bool
 	hcMath                  *cudaHC
 	headObserver            outputHeadHistory
+	egraphRoutedFFN         cudaEGraphRoutedFFN
+	egraphRoutedDecode      bool
 	ctx, pos                int
 	prefillChunk            int
 	logits                  []float32
@@ -557,6 +559,18 @@ func (r *cudaRuntime) Close() error {
 		// Completion permits retries after a terminal stream release.
 		r.requestClosing = true
 	}
+	if r.egraphRoutedFFN.loadCleanup != nil {
+		if err := r.egraphRoutedFFN.loadCleanup.Close(); err != nil {
+			return fmt.Errorf("cuda runtime: close failed e-graph load: %w", err)
+		}
+		r.egraphRoutedFFN.loadCleanup = nil
+	}
+	if r.egraphRoutedFFN.module != nil {
+		if err := r.egraphRoutedFFN.module.Close(); err != nil {
+			return fmt.Errorf("cuda runtime: close e-graph routed FFN: %w", err)
+		}
+		r.egraphRoutedFFN = cudaEGraphRoutedFFN{}
+	}
 	if r.steering != nil {
 		if err := r.closeSteering(func(g *cudaSteering) error { return g.close() }); err != nil {
 			return err
@@ -733,12 +747,11 @@ func (r *cudaRuntime) Logits() []float32 {
 }
 
 func (r *cudaRuntime) Eval(token, position int) error {
-	_, err := r.evalPositionMode(token, position, true, false, indexerRouteDecode)
-	return err
+	return r.evalPosition(token, position, true, indexerRouteDecode)
 }
 
 func (r *cudaRuntime) EvalGreedy(token, position int) (int, error) {
-	return r.evalPositionMode(token, position, true, true, indexerRouteDecode)
+	return r.evalPositionMode(token, position, true, true, indexerRouteDecode, cudaScalarDecode)
 }
 
 // SetPrefillChunk sets the most tokens one prefill batch evaluates. The batch
@@ -2491,14 +2504,21 @@ func (r *cudaRuntime) evalBatchSharedDown(rows []cudaTokenState, index, position
 	})
 }
 
-// evalPosition evaluates one token. route is the indexer rule of the
+type cudaScalarPhase uint8
+
+const (
+	cudaScalarUnqualified cudaScalarPhase = iota
+	cudaScalarDecode
+)
+
+// evalPosition evaluates one token without opting into generated dispatch. route is the indexer rule of the
 // operation the token belongs to.
 func (r *cudaRuntime) evalPosition(token, position int, logits bool, route indexerRoute) error {
-	_, err := r.evalPositionMode(token, position, logits, false, route)
+	_, err := r.evalPositionMode(token, position, logits, false, route, cudaScalarUnqualified)
 	return err
 }
 
-func (r *cudaRuntime) evalPositionMode(token, position int, logits, greedy bool, route indexerRoute) (argmaxID int, err error) {
+func (r *cudaRuntime) evalPositionMode(token, position int, logits, greedy bool, route indexerRoute, phase cudaScalarPhase) (argmaxID int, err error) {
 	defer beginTraced(levelToken, "token", nil).end()
 	// The last phase in the group has no following mark to close it.
 	defer closePhaseSpan()
@@ -2513,6 +2533,10 @@ func (r *cudaRuntime) evalPositionMode(token, position int, logits, greedy bool,
 	}
 	if token < 0 || uint64(token) >= r.model.output.embedding.dimensions[1] {
 		return 0, fmt.Errorf("cuda runtime: token %d out of range", token)
+	}
+	if phase == cudaScalarDecode && r.disableGraphs && os.Getenv("DS4_EGRAPH_ROUTED_FFN") == "1" {
+		r.egraphRoutedDecode = true
+		defer func() { r.egraphRoutedDecode = false }()
 	}
 	started := r.power.start()
 	if os.Getenv("DS4_HEAD_OBSERVER_PREFIX") != "" {
@@ -2863,6 +2887,27 @@ func (r *cudaRuntime) evalLayerFFNPost(hc *cudaHC, s *cudaTokenState, index, pos
 		return r.evalLayerFFNResidual(hc, s, index, position)
 	}
 	moe := &r.moeArtifacts[index]
+	if r.admitEGraphRoutedFFN(s, l, moe.built(), projected, [7]int{
+		s.q81Input.Len(), s.expertIDs.Len(), s.expertW.Len(),
+		s.expertGate.Len(), s.expertUp.Len(), s.q81Experts.Len(), s.expertDown.Len(),
+	}) {
+		if err := r.encodeEGraphRoutedFFN(s, l); err != nil {
+			return err
+		}
+	} else if err := r.encodeProductionRoutedFFN(s, l, moe); err != nil {
+		return err
+	}
+	if fuseSharedDownExpand {
+		split, err := hc.consumeSplit(s.hc[1])
+		if err != nil {
+			return err
+		}
+		return r.encodeQ80MatvecQuantizedAlignedRoutedHCExpand(a.down, l.sharedDown.dimensions[0], l.sharedDown.dimensions[1], sharedQ, s.expertDown, s.hc[1], split, s.hc[0])
+	}
+	return r.evalLayerFFNResidual(hc, s, index, position)
+}
+
+func (r *cudaRuntime) encodeProductionRoutedFFN(s *cudaTokenState, l *cudaLayer, moe *cudaMoEArtifact) error {
 	needExpertMid := r.collectors != nil && r.collectors.imatrix != nil
 	switch {
 	case moe.built() && !r.disableSIMDExperts && !needExpertMid:
@@ -2910,14 +2955,7 @@ func (r *cudaRuntime) evalLayerFFNPost(hc *cudaHC, s *cudaTokenState, index, pos
 			return err
 		}
 	}
-	if fuseSharedDownExpand {
-		split, err := hc.consumeSplit(s.hc[1])
-		if err != nil {
-			return err
-		}
-		return r.encodeQ80MatvecQuantizedAlignedRoutedHCExpand(a.down, l.sharedDown.dimensions[0], l.sharedDown.dimensions[1], sharedQ, s.expertDown, s.hc[1], split, s.hc[0])
-	}
-	return r.evalLayerFFNResidual(hc, s, index, position)
+	return nil
 }
 
 // evalLayerFFNResidual consumes the completed shared and routed projections.

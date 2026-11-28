@@ -34,17 +34,21 @@ func TestDSparkStateTransitionSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	var source string
-	for _, name := range []string{"func (s *cudaRequestState) eval(", "func (s *cudaRequestState) evalWithLogits(", "func (s *cudaRequestState) Reset(", "func (s *cudaRequestState) Load("} {
+	for _, name := range []string{"func (s *cudaRequestState) evalWithLogits(", "func (s *cudaRequestState) Reset(", "func (s *cudaRequestState) Load("} {
 		source += dsparkSourceFunction(t, string(adapter), name) + "\n"
 	}
 	for _, name := range []string{"func (s *cudaRequestState) invalidateDSpark(", "func (s *cudaRequestState) finishDSparkEval("} {
 		source += dsparkSourceFunction(t, string(features), name) + "\n"
 	}
-	for _, mutation := range []string{"baseline", "post-seal", "reset", "load", "load-epoch", "support-dispatch"} {
+	for _, mutation := range []string{"baseline", "post-seal", "phase", "logits", "reset", "load", "load-epoch", "support-dispatch"} {
 		body := source
 		switch mutation {
 		case "post-seal":
 			body = strings.Replace(body, "return s.finishDSparkEval()", "return nil", 1)
+		case "phase":
+			body = strings.Replace(body, "indexerRouteDecode, phase)", "indexerRouteDecode, cudaScalarUnqualified)", 1)
+		case "logits":
+			body = strings.Replace(body, "position, logits, false,", "position, true, false,", 1)
 		case "reset":
 			body = strings.Replace(body, "s.invalidateDSpark()\n\treturn s.advanceSpeculativeEpoch()", "return s.advanceSpeculativeEpoch()", 1)
 		case "load":
@@ -68,12 +72,13 @@ type cudaDSparkFeatures struct{history *fakeHistory;published bool;beginError,se
 func(f *cudaDSparkFeatures)begin(int,int)error{return f.beginError}
 func(f *cudaDSparkFeatures)seal()error{f.sealed++;return f.sealError}
 func(f *cudaDSparkFeatures)invalidate(){f.published=false}
-type cudaRuntime struct{pos int;failed error;dspark *cudaDSparkFeatures;resetError error}
-func(r *cudaRuntime)Eval(int,int)error{if r.failed!=nil{return r.failed};r.pos++;return nil}
+type cudaScalarPhase uint8
+const(cudaScalarUnqualified cudaScalarPhase=iota;cudaScalarDecode)
 const indexerRouteDecode=1
-func(r *cudaRuntime)evalPosition(token,position int,logits bool,route int)error{
- if logits||route!=indexerRouteDecode{return errors.New("unexpected no-logits dispatch")}
- return r.Eval(token,position)
+type cudaRuntime struct{pos int;failed error;dspark *cudaDSparkFeatures;resetError error;logits bool;phase cudaScalarPhase}
+func(r *cudaRuntime)evalPositionMode(token,position int,logits,greedy bool,route int,phase cudaScalarPhase)(int,error){
+ if greedy||route!=indexerRouteDecode{return 0,errors.New("unexpected request dispatch")}
+ if r.failed!=nil{return 0,r.failed};r.logits,r.phase=logits,phase;r.pos++;return 0,nil
 }
 func(r *cudaRuntime)Reset()error{if r.resetError!=nil{return r.resetError};r.pos=0;return nil}
 type cudaRequestState struct{runtime *cudaRuntime;closed bool;dspark *cudaDSparkFeatures;generation,lifecycleEpoch uint64;supportLoads int}
@@ -87,12 +92,14 @@ func loadCUDAState(s *cudaRequestState,r io.Reader)error{b,_:=io.ReadAll(r);if s
 func fixture()*cudaRequestState{f:=&cudaDSparkFeatures{history:&fakeHistory{},published:true};return &cudaRequestState{runtime:&cudaRuntime{},dspark:f,generation:2,lifecycleEpoch:5}}
 func TestHooks(t *testing.T){
  s:=fixture();s.dspark.sealError=operationError
- if err:=s.eval(1,0);!errors.Is(err,dsv4.ErrDesynchronized)||!errors.Is(err,operationError){t.Fatal("seal failure not poisoned",err)}
+ if err:=s.evalWithLogits(1,0,true,cudaScalarDecode);!errors.Is(err,dsv4.ErrDesynchronized)||!errors.Is(err,operationError){t.Fatal("seal failure not poisoned",err)}
  if s.runtime.pos!=1||s.runtime.failed==nil||s.runtime.dspark!=nil||s.dspark.published{t.Fatal("advanced target remains reusable")}
- s=fixture();if err:=s.eval(1,0);err!=nil||s.generation!=3||s.lifecycleEpoch!=6||s.dspark.sealed!=1||s.runtime.dspark!=nil{t.Fatal("successful seal not called",err)}
- s=fixture();if err:=s.evalWithLogits(1,0,false);err!=nil||s.generation!=3||s.lifecycleEpoch!=6||s.dspark.sealed!=1||s.runtime.dspark!=nil{t.Fatal("no-logits eval lost feature transition",err)}
+ s=fixture();if err:=s.evalWithLogits(1,0,true,cudaScalarDecode);err!=nil||s.generation!=3||s.lifecycleEpoch!=6||s.dspark.sealed!=1||s.runtime.dspark!=nil{t.Fatal("successful seal not called",err)}
+ if !s.runtime.logits||s.runtime.phase!=cudaScalarDecode{t.Fatal("decode eval lost its phase")}
+ s=fixture();if err:=s.evalWithLogits(1,0,false,cudaScalarUnqualified);err!=nil||s.generation!=3||s.lifecycleEpoch!=6||s.dspark.sealed!=1||s.runtime.dspark!=nil{t.Fatal("no-logits eval lost feature transition",err)}
+ if s.runtime.logits||s.runtime.phase!=cudaScalarUnqualified{t.Fatal("no-logits eval evaluated the head")}
  s=fixture();s.dspark.beginError=operationError
- if err:=s.eval(1,0);!errors.Is(err,operationError)||s.runtime.pos!=0||s.generation!=2||s.lifecycleEpoch!=5{t.Fatal("rejected begin advanced target",err)}
+ if err:=s.evalWithLogits(1,0,true,cudaScalarDecode);!errors.Is(err,operationError)||s.runtime.pos!=0||s.generation!=2||s.lifecycleEpoch!=5{t.Fatal("rejected begin advanced target",err)}
  s=fixture();s.runtime.resetError=operationError
  if err:=s.Reset();!errors.Is(err,operationError)||!s.dspark.published||s.generation!=2||s.lifecycleEpoch!=5{t.Fatal("rejected reset mutated history",err)}
  s.runtime.resetError=nil
@@ -117,7 +124,7 @@ func TestHooks(t *testing.T){
 		if mutation == "baseline" && err != nil {
 			t.Fatalf("baseline: %v\n%s", err, out)
 		}
-		want := map[string]string{"post-seal": "seal failure not poisoned", "reset": "reset did not invalidate", "load": "load did not invalidate", "load-epoch": "load did not advance epoch", "support-dispatch": "support load dispatch lost"}[mutation]
+		want := map[string]string{"post-seal": "seal failure not poisoned", "phase": "decode eval lost its phase", "logits": "no-logits eval evaluated the head", "reset": "reset did not invalidate", "load": "load did not invalidate", "load-epoch": "load did not advance epoch", "support-dispatch": "support load dispatch lost"}[mutation]
 		if mutation != "baseline" && (err == nil || !strings.Contains(string(out), want)) {
 			t.Fatalf("%s mutant not caught: %v\n%s", mutation, err, out)
 		}

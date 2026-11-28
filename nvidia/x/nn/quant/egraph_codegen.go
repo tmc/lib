@@ -307,35 +307,31 @@ func EmitEGraphSwiGLUQ81(kernelName string) string {
     const float* __restrict__ weights, block_q8_1* __restrict__ out,
     int width, int slots
 ) {
+    if (blockDim.x != 32 || blockDim.y != 1 || blockDim.z != 1 || width <= 0 || slots <= 0) return;
     int tid = threadIdx.x;
-    int i = blockIdx.x * 32 + tid;
-    int total = width * slots;
+    size_t begin = (size_t)blockIdx.x * 32;
+    size_t total = (size_t)width * slots;
+    if (begin >= total) return;
+    size_t i = begin + tid;
     bool active = i < total;
-    int slot = i / width;
     float v = 0.0f;
     if (active) {
         float g = fminf(gate[i], 10.0f);
         float u = fminf(fmaxf(up[i], -10.0f), 10.0f);
-        v = (g / (1.0f + expf(-g))) * u * weights[slot];
+        v = (g / (1.0f + expf(-g))) * u * weights[i / width];
     }
-    __shared__ float vals[32];
-    vals[tid] = v;
-    __syncthreads();
-    if (tid == 0) {
-        float m = 0.0f, s = 0.0f;
-        int begin = blockIdx.x * 32;
-        int end = begin + 32 < total ? begin + 32 : total;
-        for (int j = 0; begin + j < end; j++) {
-            m = fmaxf(m, fabsf(vals[j]));
-            s += vals[j];
-        }
-        out[blockIdx.x].d = float_to_half(m / 127.0f);
-        out[blockIdx.x].sum = float_to_half(s);
+    float magnitude = fabsf(v), sum = v;
+    for (unsigned stride = 16; stride; stride >>= 1) {
+        magnitude = fmaxf(magnitude, __shfl_xor_sync(0xffffffff, magnitude, stride));
+        sum += __shfl_xor_sync(0xffffffff, sum, stride);
     }
-    __syncthreads();
+    float d = magnitude / 127.0f;
     if (active) {
-        float d = half_to_float(out[blockIdx.x].d);
-        out[blockIdx.x].qs[tid] = d == 0.0f ? 0 : (int8_t)roundf(v / d);
+        out[blockIdx.x].qs[tid] = magnitude == 0.0f ? 0 : (int8_t)roundf(__fdiv_rn(v, d));
+    }
+    if (tid == 0) {
+        out[blockIdx.x].d = float_to_half(d);
+        out[blockIdx.x].sum = float_to_half(sum);
     }
 }`, "KERNEL_NAME", kernelName)
 }
@@ -344,14 +340,18 @@ func EmitEGraphSelectedQ2KQ81(kernelName string) string {
 	return strings.ReplaceAll(`extern "C" __global__ void KERNEL_NAME(
     const block_q2_k* __restrict__ W, const int* __restrict__ ids,
     const block_q8_1* __restrict__ x, float* __restrict__ y,
-    int rows, int cols
+    int rows, int cols, int experts
 ) {
     int warp = (blockIdx.x * blockDim.x + threadIdx.x) / WARP_SIZE;
     int lane = threadIdx.x % WARP_SIZE;
     if (warp >= rows || cols <= 0 || cols % 256 != 0) return;
     int blocks = cols / 256;
     int slot = blockIdx.y, expert = ids[slot];
-    if (expert < 0) { if (lane == 0) y[warp] = __int_as_float(0x7fffffff); return; }
+    if (expert < 0 || expert >= experts) {
+        if (lane == 0) y[(size_t)slot * rows + warp] = __int_as_float(0x7fffffff);
+        return;
+    }
+    const block_q8_1* slot_x = x + (size_t)slot * (cols / 32);
     float sum = 0.0f;
     for (int b = 0; b < blocks; b++) {
         const block_q2_k* blk = W + ((size_t)expert * rows + warp) * blocks + b;
@@ -362,12 +362,64 @@ func EmitEGraphSelectedQ2KQ81(kernelName string) string {
             int base = 32 * (group / 8) + 16 * (group & 1);
             int q = (blk->qs[base + l] >> (((group / 2) & 3) * 2)) & 3;
             uint8_t sc = blk->scales[group];
-            acc += (d * (float)(sc & 15) * q - dm * (float)(sc >> 4)) * q8_1_at(x, b * 256 + elem);
+            acc += (d * (float)(sc & 15) * q - dm * (float)(sc >> 4)) * q8_1_at(slot_x, b * 256 + elem);
         }
         for (int off = 16; off; off /= 2) acc += __shfl_down_sync(FULL_WARP_MASK, acc, off);
         if (lane == 0) sum += acc;
     }
-    if (lane == 0) y[slot * rows + warp] = sum;
+    if (lane == 0) y[(size_t)slot * rows + warp] = sum;
+}`, "KERNEL_NAME", kernelName)
+}
+
+// EmitEGraphSelectedQ2KQ81RawSIMD emits the raw DS4 SIMD down projection.
+// Its lane windows and fused operations are part of the numeric contract.
+func EmitEGraphSelectedQ2KQ81RawSIMD(kernelName string) string {
+	return strings.ReplaceAll(`extern "C" __global__ void KERNEL_NAME(
+    const block_q2_k* __restrict__ W, const int* __restrict__ ids,
+    const block_q8_1* __restrict__ x, float* __restrict__ y,
+    int rows, int cols, int experts
+) {
+    static_assert(sizeof(block_q2_k) == 84, "raw Q2_K weight layout");
+    int row = (blockIdx.x * blockDim.x + threadIdx.x) / WARP_SIZE;
+    unsigned lane = threadIdx.x % WARP_SIZE;
+    if (row >= rows || cols <= 0 || cols % 256 != 0) return;
+    int slot = blockIdx.y, expert = ids[slot];
+    size_t output = (size_t)slot * rows + row;
+    if (expert < 0 || expert >= experts) {
+        if (lane == 0) y[output] = __int_as_float(0x7fffffff);
+        return;
+    }
+    int blocks = cols / 256;
+    const block_q2_k* weights = W + ((size_t)expert * rows + row) * blocks;
+    const block_q8_1* input = x + (size_t)slot * (cols / 32);
+    unsigned iqs = lane % 16;
+    unsigned scale_offset = iqs - iqs % 8 + (iqs % 8) / 4;
+    float sum = 0.0f;
+    for (int b = lane / 16; b < blocks; b += 2) {
+        const block_q2_k* blk = weights + b;
+        const uint8_t* codes = blk->qs + iqs * 4;
+        unsigned v = unsigned(codes[0]) | unsigned(codes[1]) << 8 |
+                     unsigned(codes[2]) << 16 | unsigned(codes[3]) << 24;
+        float sum_d = 0.0f, sum_m = 0.0f;
+        for (unsigned i = 0; i < 4; i++) {
+            const block_q8_1* q = input + b * 8 + 4 * (iqs / 8) + i;
+            unsigned scale = blk->scales[scale_offset + 2 * i];
+            const int8_t* act = q->qs + (iqs % 8) * 4;
+            unsigned packed = unsigned(uint8_t(act[0])) | unsigned(uint8_t(act[1])) << 8 |
+                              unsigned(uint8_t(act[2])) << 16 | unsigned(uint8_t(act[3])) << 24;
+            int vi = (v >> (2 * i)) & 0x03030303;
+            int dot = dp4a_simd(vi, int(packed), 0);
+            int minimum = int(scale >> 4) * dp4a_simd(0x01010101, int(packed), 0);
+            float d8 = half_to_float(q->d);
+            sum_d = __fmaf_rn(d8, float(dot * int(scale & 15)), sum_d);
+            sum_m = __fmaf_rn(d8, float(minimum), sum_m);
+        }
+        float d = half_to_float(blk->d), dm = half_to_float(blk->dmin);
+        sum += __fmaf_rn(d, sum_d, -__fmul_rn(dm, sum_m));
+    }
+    for (unsigned stride = 16; stride; stride >>= 1)
+        sum += __shfl_xor_sync(FULL_WARP_MASK, sum, stride);
+    if (lane == 0) y[output] = sum;
 }`, "KERNEL_NAME", kernelName)
 }
 
@@ -375,32 +427,39 @@ func EmitEGraphSelectedIQ2XXSQ81(kernelName string) string {
 	return strings.ReplaceAll(`extern "C" __global__ void KERNEL_NAME(
     const block_iq2_xxs* __restrict__ W, const int* __restrict__ ids,
     const block_q8_1* __restrict__ x, float* __restrict__ y,
-    int rows, int cols
+    int rows, int cols, int experts
 ) {
     int warp = (blockIdx.x * blockDim.x + threadIdx.x) / WARP_SIZE;
     int lane = threadIdx.x % WARP_SIZE;
     if (warp >= rows || cols <= 0 || cols % 256 != 0) return;
     int slot = blockIdx.y, blocks = cols / 256, expert = ids[slot];
-    if (expert < 0) { if (lane == 0) y[warp] = __int_as_float(0x7fffffff); return; }
-    float sum = 0.0f;
-    for (int b = 0; b < blocks; b++) {
-        const block_iq2_xxs* blk = W + ((size_t)expert * rows + warp) * blocks + b;
-        float d = half_to_float(blk->d), acc = 0.0f;
-        int ib32 = lane >> 2, l = lane & 3;
-        const uint16_t* qs = blk->qs + 4 * ib32;
-        uint32_t a0 = (uint32_t)qs[0] | ((uint32_t)qs[1] << 16);
-        uint32_t a1 = (uint32_t)qs[2] | ((uint32_t)qs[3] << 16);
-        float db = d * (0.5f + (float)(a1 >> 28)) * 0.25f;
-        uint8_t gi = (a0 >> (8 * l)) & 255, si = (a1 >> (7 * l)) & 127;
-        unsigned long long ge = iq2xxs_grid[gi]; uint8_t signs = ksigns_iq2xs[si];
-        for (int i = 0; i < 8; i++) {
-            float w = db * (float)((uint8_t)(ge >> (8 * i))) * ((signs & kmask_iq2xs[i]) ? -1.0f : 1.0f);
-            acc += w * q8_1_at(x, b * 256 + lane * 8 + i);
-        }
-        for (int off = 16; off; off /= 2) acc += __shfl_down_sync(FULL_WARP_MASK, acc, off);
-        if (lane == 0) sum += acc;
+    size_t output = (size_t)slot * rows + warp;
+    if (expert < 0 || expert >= experts) {
+        if (lane == 0) y[output] = __int_as_float(0x7fffffff);
+        return;
     }
-    if (lane == 0) y[slot * rows + warp] = sum;
+    float sum = 0.0f;
+    for (int part = lane; part < cols / 32; part += WARP_SIZE) {
+        const block_iq2_xxs* blk = W + ((size_t)expert * rows + warp) * blocks + part / 8;
+        const uint16_t* qs = blk->qs + 4 * (part % 8);
+        uint32_t grids = (uint32_t)qs[0] | ((uint32_t)qs[1] << 16);
+        uint32_t aux = (uint32_t)qs[2] | ((uint32_t)qs[3] << 16);
+        int dot = 0;
+        for (int group = 0; group < 4; group++) {
+            unsigned long long grid = iq2xxs_grid[(grids >> (8 * group)) & 255];
+            uint8_t signs = ksigns_iq2xs[(aux >> (7 * group)) & 127];
+            for (int i = 0; i < 8; i++) {
+                int code = (uint8_t)(grid >> (8 * i));
+                if (signs & kmask_iq2xs[i]) code = -code;
+                dot += code * (int)x[part].qs[group * 8 + i];
+            }
+        }
+        // DS4 truncates the scaled dot toward zero once per 32 values.
+        int scale = (int)(aux >> 27) | 1;
+        sum += half_to_float(blk->d) * half_to_float(x[part].d) * (float)(dot * scale / 8);
+    }
+    for (int off = 16; off; off /= 2) sum += __shfl_down_sync(FULL_WARP_MASK, sum, off);
+    if (lane == 0) y[output] = sum;
 }`, "KERNEL_NAME", kernelName)
 }
 

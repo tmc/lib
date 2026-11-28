@@ -732,7 +732,35 @@ func checkMandatoryTransitionWithBudget(s *SearchState, rule *Rewrite, target Id
 		if !meta.LoopInvariant || meta.NumericalPolicy != "swiglu-q8_1" {
 			return ErrInvalidRewriteProof
 		}
-		return requireFloatReadonlyOperands(s, subst, budget, "?x", "?w_g", "?w_u")
+		gate, err := operandMetadata(s, subst, budget, "?gate")
+		if err != nil {
+			return err
+		}
+		up, err := operandMetadata(s, subst, budget, "?up")
+		if err != nil {
+			return err
+		}
+		weights, err := operandMetadata(s, subst, budget, "?weights")
+		if err != nil {
+			return err
+		}
+		if gate.Effect != cudair.EffectReadOnly || up.Effect != cudair.EffectReadOnly || weights.Effect != cudair.EffectReadOnly {
+			return ErrEffectBoundaryViolation
+		}
+		if gate.DType != cudair.Float32 || up.DType != cudair.Float32 || weights.DType != cudair.Float32 {
+			return ErrIncompatibleDType
+		}
+		if gate.Layout != cudashape.LayoutRowMajor || up.Layout != cudashape.LayoutRowMajor ||
+			weights.Layout != cudashape.LayoutRowMajor || meta.Layout != cudashape.LayoutRowMajor ||
+			gate.Shape.Rank() != 2 || up.Shape.Rank() != 2 || meta.Shape.Rank() != 2 || weights.Shape.Rank() != 1 {
+			return ErrInvalidRewriteProof
+		}
+		slots, width := gate.Shape.Dim(0), gate.Shape.Dim(1)
+		if slots <= 0 || width <= 0 || width%32 != 0 || up.Shape.Dim(0) != slots || up.Shape.Dim(1) != width ||
+			meta.Shape.Dim(0) != slots || meta.Shape.Dim(1) != width || weights.Shape.Dim(0) != slots {
+			return ErrInvalidRewriteProof
+		}
+		return nil
 	}
 	return ErrInvalidRewriteProof
 }

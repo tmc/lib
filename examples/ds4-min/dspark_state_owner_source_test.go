@@ -48,8 +48,11 @@ type cudaRequestState struct{owner *cudaStateAdapter;closed bool;runtime *cudaRu
 func(s *cudaRequestState)advanceSpeculativeEpoch()error{s.epochs++;return nil}
 func(s *cudaRequestState)invalidateDSpark(){s.invalidations++;if s.cleanupErr!=nil{s.runtime.failed=errors.Join(dsv4.ErrDesynchronized,s.cleanupErr)}}
 var rejected=errors.New("rejected row")
-func(s *cudaRequestState)evalWithLogits(token,position int,logits bool)error{
+type cudaScalarPhase uint8
+const(cudaScalarUnqualified cudaScalarPhase=iota;cudaScalarDecode)
+func(s *cudaRequestState)evalWithLogits(token,position int,logits bool,phase cudaScalarPhase)error{
  s.evals++
+ if phase!=cudaScalarUnqualified{return errors.New("batch row admitted to decode")}
  if s.runtime.power!=nil&&!s.runtime.power.prefill{return errors.New("batch eval missing prefill power")}
  if position!=s.runtime.pos||token<0{return rejected}
  if s.evalErr!=nil{return s.evalErr}
@@ -135,6 +138,7 @@ func TestTerminalPrefillHead(t *testing.T){
 		{"batch-start", "start := s.runtime.pos", "start := position", "rejected first row poisoned intact request"},
 		{"batch-progress", "s.runtime.pos != start", "s.runtime.pos > start+1", "partial terminal prefill did not fail closed"},
 		{"head-observer", `os.Getenv("DS4_HEAD_OBSERVER_PREFIX") == ""`, "true", "wrong prefill head sequence"},
+		{"batch-phase", "i == len(tokens)-1, cudaScalarUnqualified)", "i == len(tokens)-1, cudaScalarDecode)", "batch row admitted to decode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if strings.Count(actual, tc.old) != 1 {

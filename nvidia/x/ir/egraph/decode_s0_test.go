@@ -1,6 +1,7 @@
 package egraph_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -110,6 +111,21 @@ func TestDecodeFFNGraphIsCUDAAddressable(t *testing.T) {
 					}
 				}
 			}
+			if op == "fused_swiglu_q8_1" {
+				for _, marker := range []string{
+					"__shfl_xor_sync(0xffffffff, magnitude, stride)",
+					"__shfl_xor_sync(0xffffffff, sum, stride)",
+					"roundf(__fdiv_rn(v, d))",
+					".d = float_to_half(d)",
+				} {
+					if !strings.Contains(src, marker) {
+						t.Fatalf("SwiGLU Q8_1 does not emit DS4 packing operation %q", marker)
+					}
+				}
+				if strings.Contains(src, "half_to_float(out[") {
+					t.Fatal("SwiGLU Q8_1 reloads the rounded storage scale")
+				}
+			}
 			if strings.Contains(op, "selected") {
 				for _, marker := range []string{"const int* __restrict__ ids", "blockIdx.y", "ids[slot]", "W +"} {
 					if !strings.Contains(src, marker) {
@@ -117,7 +133,34 @@ func TestDecodeFFNGraphIsCUDAAddressable(t *testing.T) {
 					}
 				}
 			}
-			if strings.HasPrefix(op, "q8_0") || strings.Contains(op, "selected_matvec") {
+			if op == "iq2_xxs_selected_matvec_q8_1" {
+				for _, marker := range []string{
+					"int rows, int cols, int experts",
+					"expert < 0 || expert >= experts",
+					"output = (size_t)slot * rows + warp",
+					"y[output] = __int_as_float",
+					"dot += code * (int)x[part].qs[group * 8 + i]",
+					"(float)(dot * scale / 8)",
+				} {
+					if !strings.Contains(src, marker) {
+						t.Fatalf("routed gate/up does not emit selected IQ2 operation %q", marker)
+					}
+				}
+			}
+			if op == "q2_k_selected_matvec_q8_1" {
+				for _, marker := range []string{
+					"int rows, int cols, int experts",
+					"expert < 0 || expert >= experts",
+					"slot_x = x + (size_t)slot * (cols / 32)",
+					"q8_1_at(slot_x, b * 256 + elem)",
+					"y[(size_t)slot * rows + warp] = __int_as_float",
+				} {
+					if !strings.Contains(src, marker) {
+						t.Fatalf("routed down does not emit slot-local access %q", marker)
+					}
+				}
+			}
+			if strings.HasPrefix(op, "q8_0") || op == "q2_k_selected_matvec_q8_1" {
 				if !strings.Contains(src, "q8_1_at") {
 					t.Fatalf("%s does not load Q8_1 activations", op)
 				}
@@ -142,6 +185,7 @@ func TestDecodeQ8_1GeneratedKernelsCompile(t *testing.T) {
 	major, minor := cudatest.RequireNVRTC(t)
 	for _, op := range []string{
 		"q8_0_matvec_q8_1", "iq2_xxs_matvec_q8_1", "q2_k_matvec_q8_1",
+		"iq2_xxs_selected_matvec_q8_1", "q2_k_selected_matvec_q8_1", "fused_swiglu_q8_1",
 	} {
 		t.Run(op, func(t *testing.T) {
 			src, err := egraph.GenerateCUDA(&egraph.Expr{Op: op}, egraph.CodegenOptions{
@@ -170,26 +214,81 @@ func TestDecodeFFNFullDAGSaturatesAndExtracts(t *testing.T) {
 	quant := g.Add(egraph.NewNode("quantize_q8", norm))
 	gate := g.Add(egraph.NewNode("gemv", norm, gateWeight))
 	up := g.Add(egraph.NewNode("gemv", norm, upWeight))
-	swiglu := g.Add(egraph.NewNode("mul", g.Add(egraph.NewNode("silu", gate)), up))
-	shared := g.Add(egraph.NewNode("quantize_q8_1", swiglu))
-	routedPair := g.Add(egraph.NewNode("iq2_xxs_selected_matvec_q8_1", ids, quant))
-	routedDown := g.Add(egraph.NewNode("q2_k_selected_matvec_q8_1", routedPair, ids, quant))
-	sharedDown := g.Add(egraph.NewNode("q8_0_matvec_q8_1", downWeight, shared))
+	unweighted := g.Add(egraph.NewNode("quantize_q8_1", g.Add(egraph.NewNode("mul", g.Add(egraph.NewNode("silu", gate)), up))))
+	routingWeights := g.Add(egraph.NewLeaf("routing_weights"))
+	routedGate := g.Add(egraph.NewNode("iq2_xxs_selected_matvec_q8_1", gateWeight, quant, ids))
+	routedUp := g.Add(egraph.NewNode("iq2_xxs_selected_matvec_q8_1", upWeight, quant, ids))
+	weighted := g.Add(egraph.NewNode("weighted_swiglu_clamp10", routedGate, routedUp, routingWeights))
+	routedQuant := g.Add(egraph.NewNode("quantize_q8_1", weighted))
+	routedDown := g.Add(egraph.NewNode("q2_k_selected_matvec_q8_1", downWeight, routedQuant, ids))
 
-	rules := []*egraph.Rewrite{
-		egraph.MustRewrite("s0_rms_quant", "(quantize_q8 (rmsnorm ?x ?w))", "(rms_quant_q8_1 ?x ?w)"),
-		egraph.MustRewrite("s0_swiglu_quant", "(quantize_q8_1 (mul (silu (gemv ?x ?wg)) (gemv ?x ?wu)))", "(fused_swiglu_q8_1 ?x ?wg ?wu)"),
+	state := egraph.NewSearchState(g, map[string]egraph.Id{
+		"routed_quant": routedQuant, "unweighted": unweighted,
+	})
+	shape, err := cudashape.New(6, 2048)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if iterations, merges := egraph.Saturate(g, rules, 8); iterations == 0 || merges == 0 {
-		t.Fatalf("decode FFN did not saturate: iterations=%d merges=%d", iterations, merges)
+	slotShape, err := cudashape.New(6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := egraph.TypedMetadata{Shape: shape, DType: cudair.Float32, Layout: cudashape.LayoutRowMajor,
+		Effect: cudair.EffectReadOnly, Alignment: 16, LoopInvariant: true, NumericalPolicy: "swiglu-q8_1"}
+	for _, id := range []egraph.Id{routedGate, routedUp, routedQuant} {
+		state.SetMetadata(id, meta)
+	}
+	slotMeta := meta
+	slotMeta.Shape = slotShape
+	slotMeta.DType = cudair.Float16
+	state.SetMetadata(routingWeights, slotMeta)
+	var action egraph.ActionCandidate
+	for _, candidate := range egraph.EnumerateActions(g, egraph.MandatoryRewriteRules()) {
+		if candidate.Rule.Name == "fuse_swiglu_quant_q8_1" {
+			action = candidate
+			break
+		}
+	}
+	if action.Rule == nil {
+		t.Fatal("weighted routed quantizer did not match")
+	}
+	if _, err := state.ApplyAction(action); !errors.Is(err, egraph.ErrIncompatibleDType) {
+		t.Fatalf("Float16 routing weights: got %v, want incompatible dtype", err)
+	}
+	slotMeta.DType = cudair.Float32
+	state.SetMetadata(routingWeights, slotMeta)
+	transition, err := state.ApplyAction(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g = transition.State.Graph
+	routedQuant, _ = transition.State.CanonicalRoot("routed_quant")
+	unweighted, _ = transition.State.CanonicalRoot("unweighted")
+	// Exercise the existing RMS source-lowering gate independently.
+	rms := egraph.MustRewrite("s0_rms_quant", "(quantize_q8 (rmsnorm ?x ?w))", "(rms_quant_q8_1 ?x ?w)")
+	egraph.Saturate(g, []*egraph.Rewrite{rms}, 8)
+
+	fused, _, err := egraph.ExtractBest(g, routedQuant, egraph.AstSizeCost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fused.Op != "fused_swiglu_q8_1" || len(fused.Children) != 3 || fused.Children[2].Op != "routing_weights" {
+		t.Fatalf("routed quantizer lost its projected inputs or routing weights: %s", fused)
+	}
+	plain, _, err := egraph.ExtractBest(g, unweighted, egraph.AstSizeCost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Op != "quantize_q8_1" {
+		t.Fatalf("unweighted SwiGLU was rewritten to the weighted terminal: %s", plain)
 	}
 
 	roots := []struct {
 		name string
 		id   egraph.Id
 	}{
-		{"rms", quant}, {"shared", shared}, {"routed_pair", routedPair},
-		{"routed_down", routedDown}, {"shared_down", sharedDown},
+		{"rms", quant}, {"routed_gate", routedGate}, {"routed_up", routedUp}, {"routed_quant", routedQuant},
+		{"routed_down", routedDown},
 	}
 	for _, root := range roots {
 		t.Run(root.name, func(t *testing.T) {

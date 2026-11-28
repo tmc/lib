@@ -213,7 +213,9 @@ var egraphSites = map[string]site{
 		"egraph/tuner-u2_scalar",
 		"egraph/tuner-q2_k_matvec",
 		"egraph/tuner-iq2_xxs_matvec",
-	}}, // the q8_1 arms have no benchmarkPlan, so the tuner never compiles them
+	}}, // The tuner still lacks a Q8_1 plan. The DS4 opt-in routed FFN
+	// compiles three Q8_1 terminals with its own ABI and launch dimensions.
+	// Its sm_121 register and resource census is pending native qualification.
 	"nvidia/x/tile/mega/egraph_pdl_codegen.go": {n: 5, units: []string{
 		"egraph/tuner-pdl_gemv_pipeline",
 		"egraph/tuner-pdl_split",
