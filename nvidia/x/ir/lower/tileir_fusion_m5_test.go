@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,8 +133,12 @@ func TestM5FusedAddRMSNormProjParity(t *testing.T) {
 				tc.m, tc.n, tc.k, spec.Eps, tc.sumPrec, tc.transposeW,
 			)
 
+			normSpec, err := spec.norm()
+			if err != nil {
+				t.Fatalf("norm: %v", err)
+			}
 			// Verify ResOut for rows covered by bx=0.
-			resRows := min(tc.m, 64)
+			resRows := min(tc.m, normSpec.BM)
 			for r := range resRows {
 				for l := range tc.k {
 					got := resOutBits[r*tc.k+l]
@@ -146,9 +151,9 @@ func TestM5FusedAddRMSNormProjParity(t *testing.T) {
 
 			// Verify Out for evaluated tiles.
 			checkTile := func(bx, by int) {
-				r0, c0 := bx*64, by*64
-				r1 := min(r0+64, tc.m)
-				c1 := min(c0+64, tc.n)
+				r0, c0 := bx*normSpec.BM, by*normSpec.BN
+				r1 := min(r0+normSpec.BM, tc.m)
+				c1 := min(c0+normSpec.BN, tc.n)
 				for r := r0; r < r1; r++ {
 					for c := c0; c < c1; c++ {
 						got := float64(cuda.BF16frombits(outBits[r*tc.n+c]))
@@ -343,11 +348,15 @@ func TestM5FusedGateUpSwiGLUParity(t *testing.T) {
 					}
 				}
 
+				normSpec, err := spec.norm()
+				if err != nil {
+					t.Fatalf("norm: %v", err)
+				}
 				ref := RefGateUpSwiGLUBF16(xBits, wgBits, wuBits, tc.m, tc.n, tc.k, tc.transposeW)
 				checkTile := func(bx, by int) {
-					r0, c0 := bx*64, by*64
-					r1 := min(r0+64, tc.m)
-					c1 := min(c0+64, tc.n)
+					r0, c0 := bx*normSpec.BM, by*normSpec.BN
+					r1 := min(r0+normSpec.BM, tc.m)
+					c1 := min(c0+normSpec.BN, tc.n)
 					for r := r0; r < r1; r++ {
 						for c := c0; c < c1; c++ {
 							got := float64(cuda.BF16frombits(outBits[r*tc.n+c]))
@@ -627,6 +636,248 @@ func TestM5GroupedMatmulParity(t *testing.T) {
 	})
 }
 
+type m5SASSStats struct {
+	UTMALDG int
+	UTCMMA  int
+	STL     int
+	LDL     int
+	Spills  int
+	Narrow  int
+	Total   int
+}
+
+func countM5SASS(dis *sass.Disassembly) m5SASSStats {
+	var c m5SASSStats
+	if dis == nil {
+		return c
+	}
+	for _, fn := range dis.Functions {
+		for _, inst := range fn.Instructions {
+			op := strings.ToUpper(strings.TrimSpace(inst.Opcode))
+			if op == "" {
+				continue
+			}
+			c.Total++
+			parts := strings.Split(op, ".")
+			base := parts[0]
+			switch {
+			case base == "UTMALDG":
+				c.UTMALDG++
+			case strings.HasPrefix(base, "UTC") && strings.Contains(base, "MMA"):
+				c.UTCMMA++
+			case base == "STL":
+				c.STL++
+				c.Spills++
+			case base == "LDL":
+				c.LDL++
+				c.Spills++
+			case base == "LDG":
+				for _, mod := range parts[1:] {
+					if mod == "U8" || mod == "U16" || mod == "S8" || mod == "S16" {
+						c.Narrow++
+						break
+					}
+				}
+			}
+		}
+	}
+	return c
+}
+
+// TestM5TileIRTMAStructureAndAccumulatorBudget verifies on host that all M5
+// fused lowerings emit TMA-eligible tensor_view + partition_view +
+// load_view_tko IR (with 16B div_by assumptions, allow_tma hints, and
+// join_tokens), keep tile accumulator footprints bounded below the sm_103a
+// register-spill cliff, and correctly classify STL/LDL/UTMALDG SASS ops.
+func TestM5TileIRTMAStructureAndAccumulatorBudget(t *testing.T) {
+	bf16Spec := egraph.ScaleSpecBF16()
+	mxfp8Spec := egraph.ScaleSpecMXFP8(egraph.ScaleStorageFlat, egraph.ScaleVec1X)
+
+	cases := []struct {
+		name      string
+		build     func() (*tileir.Module, int, int, int, int, error) // mod, bm, bn, bk, numAcc
+		minBM     int
+		minBK     int
+		maxAccElm int
+	}{
+		{
+			name:      "add_rmsnorm_qkv_bf16_m1_k960_n960",
+			minBM:     64,
+			minBK:     64,
+			maxAccElm: 4096,
+			build: func() (*tileir.Module, int, int, int, int, error) {
+				s := FusedAddRMSNormProj{
+					Name:         "pl20_m5_add_rmsnorm_qkv",
+					M:            1,
+					N:            960,
+					K:            960,
+					InputDType:   BF16,
+					OutputDType:  BF16,
+					TransposeW:   true,
+					SumPrecision: egraph.SumPrecisionBF16,
+				}
+				ns, err := s.norm()
+				if err != nil {
+					return nil, 0, 0, 0, 0, err
+				}
+				mod, err := LowerFusedAddRMSNormProj(s)
+				return mod, ns.BM, ns.BN, ns.BK, 1, err
+			},
+		},
+		{
+			name:      "gate_up_swiglu_bf16_m8_k960_n1920",
+			minBM:     64,
+			minBK:     64,
+			maxAccElm: 4096,
+			build: func() (*tileir.Module, int, int, int, int, error) {
+				s := FusedGateUpSwiGLU{
+					Name:         "pl20_m5_gate_up_swiglu",
+					M:            8,
+					N:            1920,
+					K:            960,
+					Scale:        &bf16Spec,
+					OutputDType:  BF16,
+					TransposeW:   true,
+					PairedWeight: true,
+				}
+				ns, err := s.norm()
+				if err != nil {
+					return nil, 0, 0, 0, 0, err
+				}
+				mod, err := LowerFusedGateUpSwiGLU(s)
+				return mod, ns.BM, ns.BN, ns.BK, 2, err
+			},
+		},
+		{
+			name:      "gate_up_swiglu_mxfp8_m8_k960_n1920",
+			minBM:     128,
+			minBK:     128,
+			maxAccElm: 8192,
+			build: func() (*tileir.Module, int, int, int, int, error) {
+				s := FusedGateUpSwiGLU{
+					Name:         "pl20_m5_gate_up_swiglu_mxfp8",
+					M:            8,
+					N:            1920,
+					K:            960,
+					Scale:        &mxfp8Spec,
+					OutputDType:  F32,
+					TransposeW:   true,
+					PairedWeight: true,
+				}
+				ns, err := s.norm()
+				if err != nil {
+					return nil, 0, 0, 0, 0, err
+				}
+				mod, err := LowerFusedGateUpSwiGLU(s)
+				return mod, ns.BM, ns.BN, ns.BK, 2, err
+			},
+		},
+		{
+			name:      "grouped_matmul_bf16_e4_k960_n960",
+			minBM:     64,
+			minBK:     64,
+			maxAccElm: 4096,
+			build: func() (*tileir.Module, int, int, int, int, error) {
+				g := GroupedMatmul{
+					Name:          "pl20_m5_gmm_bf16",
+					ActiveExperts: 4,
+					N:             960,
+					K:             960,
+					Scale:         &bf16Spec,
+					OutputDType:   BF16,
+					TransposeW:    true,
+				}
+				ng, err := g.norm()
+				if err != nil {
+					return nil, 0, 0, 0, 0, err
+				}
+				mod, err := LowerGroupedMatmul(g)
+				return mod, ng.BM, ng.BN, ng.BK, 1, err
+			},
+		},
+		{
+			name:      "grouped_matmul_mxfp8_e4_k960_n960",
+			minBM:     128,
+			minBK:     128,
+			maxAccElm: 4096,
+			build: func() (*tileir.Module, int, int, int, int, error) {
+				g := GroupedMatmul{
+					Name:          "pl20_m5_gmm_mxfp8",
+					ActiveExperts: 4,
+					N:             960,
+					K:             960,
+					Scale:         &mxfp8Spec,
+					OutputDType:   F32,
+					TransposeW:    true,
+				}
+				ng, err := g.norm()
+				if err != nil {
+					return nil, 0, 0, 0, 0, err
+				}
+				mod, err := LowerGroupedMatmul(g)
+				return mod, ng.BM, ng.BN, ng.BK, 1, err
+			},
+		},
+	}
+
+	requiredOps := []string{
+		"make_tensor_view",
+		"make_partition_view",
+		"load_view_tko",
+		"predicate = div_by<16>",
+		"allow_tma = true",
+		"join_tokens",
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mod, bm, bn, bk, numAcc, err := tc.build()
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			m5VerifyTileIRRoundTrip(t, mod)
+
+			if bm < tc.minBM || bk < tc.minBK {
+				t.Fatalf("tile %dx%dx%d below sm_103 floor (minBM=%d, minBK=%d)", bm, bn, bk, tc.minBM, tc.minBK)
+			}
+			accElems := numAcc * bm * bn
+			if accElems > tc.maxAccElm {
+				t.Fatalf("accumulator footprint %d*%d*%d = %d > budget %d", numAcc, bm, bn, accElems, tc.maxAccElm)
+			}
+
+			ir := mod.String()
+			for _, tok := range requiredOps {
+				if !strings.Contains(ir, tok) {
+					t.Errorf("missing %q in Tile IR for %s", tok, tc.name)
+				}
+			}
+		})
+	}
+
+	t.Run("sass_classifier", func(t *testing.T) {
+		dis := &sass.Disassembly{
+			Functions: []*sass.Function{{
+				Name: "m5_synth",
+				Instructions: []sass.Instruction{
+					{Opcode: "UTMALDG.2D.CTA_GROUP::1"},
+					{Opcode: "UTMALDG.2D.CTA_GROUP::1"},
+					{Opcode: "UTCHMMA.16832.BF16"},
+					{Opcode: "STL.64"},
+					{Opcode: "LDL.LU"},
+					{Opcode: "LDL.64"},
+					{Opcode: "LDG.E.U8"},
+					{Opcode: "FFMA"},
+				},
+			}},
+		}
+		got := countM5SASS(dis)
+		want := m5SASSStats{UTMALDG: 2, UTCMMA: 1, STL: 1, LDL: 2, Spills: 3, Narrow: 1, Total: 8}
+		if got != want {
+			t.Fatalf("countM5SASS = %+v, want %+v", got, want)
+		}
+	})
+}
+
 // TestM5PL20GPUGate is the env-gated GB300 (sm_103a) gate for M5 fused decode
 // kernels (add_rmsnorm -> QKV, gate_up -> SwiGLU, grouped_matmul BF16/MXFP8):
 //
@@ -634,7 +885,9 @@ func TestM5GroupedMatmulParity(t *testing.T) {
 //
 // Skipped cleanly on host when CUDATEST_RUN_M5_GATE is unset. When enabled on
 // GB300 (sm_103a), it compiles each M5 kernel to sm_103a CUBIN via tileiras,
-// verifies .nv.host retention, and disassembles via nvdisasm + isa/sass.
+// verifies .nv.host retention, disassembles via nvdisasm + isa/sass, reports
+// exact STL/LDL spill counts and UTMALDG TMA load counts, and enforces a tight
+// spill ceiling and UTMALDG > 0.
 func TestM5PL20GPUGate(t *testing.T) {
 	switch v := os.Getenv(m5GPUGateEnv); v {
 	case "":
@@ -648,11 +901,13 @@ func TestM5PL20GPUGate(t *testing.T) {
 	mxfp8Spec := egraph.ScaleSpecMXFP8(egraph.ScaleStorageFlat, egraph.ScaleVec1X)
 
 	kernels := []struct {
-		name  string
-		build func() (*tileir.Module, error)
+		name      string
+		maxSpills int
+		build     func() (*tileir.Module, error)
 	}{
 		{
-			name: "add_rmsnorm_qkv_bf16_m1_k960_n960",
+			name:      "add_rmsnorm_qkv_bf16_m1_k960_n960",
+			maxSpills: 16,
 			build: func() (*tileir.Module, error) {
 				return LowerFusedAddRMSNormProj(FusedAddRMSNormProj{
 					Name:         "pl20_m5_add_rmsnorm_qkv",
@@ -667,7 +922,8 @@ func TestM5PL20GPUGate(t *testing.T) {
 			},
 		},
 		{
-			name: "gate_up_swiglu_bf16_m8_k960_n1920",
+			name:      "gate_up_swiglu_bf16_m8_k960_n1920",
+			maxSpills: 16,
 			build: func() (*tileir.Module, error) {
 				return LowerFusedGateUpSwiGLU(FusedGateUpSwiGLU{
 					Name:         "pl20_m5_gate_up_swiglu",
@@ -682,7 +938,8 @@ func TestM5PL20GPUGate(t *testing.T) {
 			},
 		},
 		{
-			name: "grouped_matmul_bf16_e4_k960_n960",
+			name:      "grouped_matmul_bf16_e4_k960_n960",
+			maxSpills: 16,
 			build: func() (*tileir.Module, error) {
 				return LowerGroupedMatmul(GroupedMatmul{
 					Name:          "pl20_m5_gmm_bf16",
@@ -696,7 +953,8 @@ func TestM5PL20GPUGate(t *testing.T) {
 			},
 		},
 		{
-			name: "grouped_matmul_mxfp8_e4_k960_n960",
+			name:      "grouped_matmul_mxfp8_e4_k960_n960",
+			maxSpills: 16,
 			build: func() (*tileir.Module, error) {
 				return LowerGroupedMatmul(GroupedMatmul{
 					Name:          "pl20_m5_gmm_mxfp8",
@@ -740,8 +998,15 @@ func TestM5PL20GPUGate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("nvdisasm.DisassembleCUBIN: %v", err)
 			}
-			counts := countM3SASS(dis)
-			t.Logf("%s: cubin=%dB SASS=%+v", k.name, len(res.CUBIN), counts)
+			st := countM5SASS(dis)
+			t.Logf("%s: cubin=%dB total=%d UTMALDG=%d UTCMMA=%d STL=%d LDL=%d spills=%d narrow=%d",
+				k.name, len(res.CUBIN), st.Total, st.UTMALDG, st.UTCMMA, st.STL, st.LDL, st.Spills, st.Narrow)
+			if st.UTMALDG == 0 {
+				t.Errorf("%s: UTMALDG = 0, want > 0", k.name)
+			}
+			if st.Spills > k.maxSpills {
+				t.Errorf("%s: spills = %d (STL=%d, LDL=%d), want <= %d", k.name, st.Spills, st.STL, st.LDL, k.maxSpills)
+			}
 		})
 	}
 }

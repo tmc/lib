@@ -10,6 +10,43 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
 )
 
+func m5TMALoadAttrs() string {
+	return fmt.Sprintf("{memory_ordering_semantics = weak, optimization_hints = %s}", tileir.OptHints{
+		"sm_103": {
+			"allow_tma": {Kind: tileir.OptHintBool, Bool: true},
+			"latency":   {Kind: tileir.OptHintInt, Int: 4},
+		},
+	}.String())
+}
+
+func m5LoadView(b *tilebuild.Builder, view string, ty tilebuild.TileView, index []string, tokIn, attrs string) (string, string) {
+	if attrs == "" {
+		return b.LoadView(view, ty, index, tokIn)
+	}
+	val := b.Name("ld")
+	tokOut := b.Name("tok")
+	operands := append(append([]string{view}, index...), tokIn)
+	b.Emit([]string{val, tokOut}, "load_view_tko", operands, attrs, tileir.NewFunction(nil, []tileir.Type{ty.TileType(), tileir.Token}))
+	return val, tokOut
+}
+
+func m5ViewTMAEligible(dt egraph.DType, shape, strides, tileShape []int64) bool {
+	return egraph.CheckViewTMALegality(dt, shape, strides, tileShape, 16) == nil
+}
+
+func m5ElemBits(dt egraph.DType) int64 {
+	switch dt {
+	case egraph.DTypeBF16, egraph.DTypeF16:
+		return 16
+	case egraph.DTypeE4M3, egraph.DTypeE5M2, egraph.DTypeUE8M0, egraph.DTypeUE4M3:
+		return 8
+	case egraph.DTypeE2M1:
+		return 4
+	default:
+		return 32
+	}
+}
+
 // FusedAddRMSNormProj describes a fused residual-add + RMSNorm + linear/QKV
 // projection kernel:
 //
@@ -24,7 +61,7 @@ type FusedAddRMSNormProj struct {
 	Name    string
 	M, N, K int
 
-	// Tile dimensions; zero defaults to 64x64x64 for BF16 and 16x64x32 for F32.
+	// Tile dimensions; zero defaults to 64x32x64 for BF16 and 16x64x32 for F32.
 	BM, BN, BK int
 
 	// Eps is added to mean(x^2) before rsqrt. Zero defaults to 1e-6.
@@ -85,7 +122,7 @@ func (s FusedAddRMSNormProj) norm() (FusedAddRMSNormProj, error) {
 
 	defM, defN, defK := 16, 64, 32
 	if s.InputDType == BF16 {
-		defM, defN, defK = 64, 64, 64
+		defM, defN, defK = 64, 32, 64
 	}
 	if s.BM == 0 {
 		s.BM = defM
@@ -166,30 +203,60 @@ func LowerFusedAddRMSNormProj(s FusedAddRMSNormProj) (*tileir.Module, error) {
 	projWPtr := "%ProjW"
 	outPtr := "%Out"
 
-	tvX := &tileir.TensorViewType{Shape: []int64{int64(s.M), int64(s.K)}, Strides: []int64{int64(s.K), 1}, ElementType: inElem}
-	pvX := &tileir.PartitionViewType{TileShape: []int64{bm, bk}, View: tvX, Padding: tileir.PadZero}
+	inEGDT := s.InputDType.ToEGraphDType()
+	outEGDT := s.OutputDType.ToEGraphDType()
+	xShape, xStrides, xTile := []int64{int64(s.M), int64(s.K)}, []int64{int64(s.K), 1}, []int64{bm, bk}
+	nwShape, nwStrides, nwTile := []int64{int64(s.K)}, []int64{1}, []int64{bk}
+	var pwShape, pwStrides, pwTileShape []int64
+	if s.TransposeW {
+		pwShape, pwStrides, pwTileShape = []int64{int64(s.N), int64(s.K)}, []int64{int64(s.K), 1}, []int64{bn, bk}
+	} else {
+		pwShape, pwStrides, pwTileShape = []int64{int64(s.K), int64(s.N)}, []int64{int64(s.N), 1}, []int64{bk, bn}
+	}
+	outShape, outStrides, outTile := []int64{int64(s.M), int64(s.N)}, []int64{int64(s.N), 1}, []int64{bm, bn}
+
+	xTMA := m5ViewTMAEligible(inEGDT, xShape, xStrides, xTile)
+	nwTMA := m5ViewTMAEligible(inEGDT, nwShape, nwStrides, nwTile)
+	pwTMA := m5ViewTMAEligible(inEGDT, pwShape, pwStrides, pwTileShape)
+	outTMA := m5ViewTMAEligible(outEGDT, outShape, outStrides, outTile)
+
+	tmaAttrs := m5TMALoadAttrs()
+	var xLoadAttrs, nwLoadAttrs, pwLoadAttrs string
+	if xTMA {
+		xPtr = b.AssumeDivBy(xPtr, 16, ptrOf(inElem))
+		resPtr = b.AssumeDivBy(resPtr, 16, ptrOf(inElem))
+		resOutPtr = b.AssumeDivBy(resOutPtr, 16, ptrOf(inElem))
+		xLoadAttrs = tmaAttrs
+	}
+	if nwTMA {
+		normWPtr = b.AssumeDivBy(normWPtr, 16, ptrOf(inElem))
+		nwLoadAttrs = tmaAttrs
+	}
+	if pwTMA {
+		projWPtr = b.AssumeDivBy(projWPtr, 16, ptrOf(inElem))
+		pwLoadAttrs = tmaAttrs
+	}
+	if outTMA {
+		outPtr = b.AssumeDivBy(outPtr, 16, ptrOf(outElem))
+	}
+
+	tvX := &tileir.TensorViewType{Shape: xShape, Strides: xStrides, ElementType: inElem}
+	pvX := &tileir.PartitionViewType{TileShape: xTile, View: tvX, Padding: tileir.PadZero}
 	pviewX := b.MakePartitionView(b.MakeTensorView(xPtr, tvX, nil), pvX)
 
 	pviewRes := b.MakePartitionView(b.MakeTensorView(resPtr, tvX, nil), pvX)
 	pviewResOut := b.MakePartitionView(b.MakeTensorView(resOutPtr, tvX, nil), pvX)
 
-	tvNW := &tileir.TensorViewType{Shape: []int64{int64(s.K)}, Strides: []int64{1}, ElementType: inElem}
-	pvNW := &tileir.PartitionViewType{TileShape: []int64{bk}, View: tvNW, Padding: tileir.PadZero}
+	tvNW := &tileir.TensorViewType{Shape: nwShape, Strides: nwStrides, ElementType: inElem}
+	pvNW := &tileir.PartitionViewType{TileShape: nwTile, View: tvNW, Padding: tileir.PadZero}
 	pviewNW := b.MakePartitionView(b.MakeTensorView(normWPtr, tvNW, nil), pvNW)
 
-	var tvPW *tileir.TensorViewType
-	var pvPW *tileir.PartitionViewType
-	if s.TransposeW {
-		tvPW = &tileir.TensorViewType{Shape: []int64{int64(s.N), int64(s.K)}, Strides: []int64{int64(s.K), 1}, ElementType: inElem}
-		pvPW = &tileir.PartitionViewType{TileShape: []int64{bn, bk}, View: tvPW, Padding: tileir.PadZero}
-	} else {
-		tvPW = &tileir.TensorViewType{Shape: []int64{int64(s.K), int64(s.N)}, Strides: []int64{int64(s.N), 1}, ElementType: inElem}
-		pvPW = &tileir.PartitionViewType{TileShape: []int64{bk, bn}, View: tvPW, Padding: tileir.PadZero}
-	}
+	tvPW := &tileir.TensorViewType{Shape: pwShape, Strides: pwStrides, ElementType: inElem}
+	pvPW := &tileir.PartitionViewType{TileShape: pwTileShape, View: tvPW, Padding: tileir.PadZero}
 	pviewPW := b.MakePartitionView(b.MakeTensorView(projWPtr, tvPW, nil), pvPW)
 
-	tvOut := &tileir.TensorViewType{Shape: []int64{int64(s.M), int64(s.N)}, Strides: []int64{int64(s.N), 1}, ElementType: outElem}
-	pvOut := &tileir.PartitionViewType{TileShape: []int64{bm, bn}, View: tvOut, Padding: tileir.PadZero}
+	tvOut := &tileir.TensorViewType{Shape: outShape, Strides: outStrides, ElementType: outElem}
+	pvOut := &tileir.PartitionViewType{TileShape: outTile, View: tvOut, Padding: tileir.PadZero}
 	pviewOut := b.MakePartitionView(b.MakeTensorView(outPtr, tvOut, nil), pvOut)
 
 	lo := b.ConstI32("lo", 0, nil)
@@ -198,14 +265,15 @@ func LowerFusedAddRMSNormProj(s FusedAddRMSNormProj) (*tileir.Module, error) {
 	zero32 := b.ConstI32("zero", 0, nil)
 	isBy0 := b.CmpI("equal", by, zero32, false, nil)
 
-	// computeResSum loads x and res tiles and computes residual sum respecting SumPrecision.
-	computeResSum := func(kTile32, tokIn string) (sumF32, sumStored, tokOut string) {
-		xTile, tok := b.LoadView(pviewX, pvX, []string{bx, kTile32}, tokIn)
-		rTile, tok := b.LoadView(pviewRes, pvX, []string{bx, kTile32}, tok)
-		xF32, rF32 := xTile, rTile
+	// computeResSum loads x and res tiles in parallel and computes residual sum respecting SumPrecision.
+	computeResSum := func(kTile32, tokIn string) (sumF32, sumStored, tX, tR string) {
+		var xTileVal, rTileVal string
+		xTileVal, tX = m5LoadView(&b, pviewX, pvX, []string{bx, kTile32}, tokIn, xLoadAttrs)
+		rTileVal, tR = m5LoadView(&b, pviewRes, pvX, []string{bx, kTile32}, tokIn, xLoadAttrs)
+		xF32, rF32 := xTileVal, rTileVal
 		if inElem.Kind() != tileir.KindFloat32 {
-			xF32 = b.FToF(xTile, f32MK)
-			rF32 = b.FToF(rTile, f32MK)
+			xF32 = b.FToF(xTileVal, f32MK)
+			rF32 = b.FToF(rTileVal, f32MK)
 		}
 		rawSum := b.BinaryF("addf", xF32, rF32, f32MK)
 		if s.SumPrecision == egraph.SumPrecisionBF16 {
@@ -217,7 +285,7 @@ func LowerFusedAddRMSNormProj(s FusedAddRMSNormProj) (*tileir.Module, error) {
 			} else {
 				sumStored = sumF32
 			}
-			return sumF32, sumStored, tok
+			return sumF32, sumStored, tX, tR
 		}
 		// FP32 sum precision: keep FP32 sum for RMSNorm, store rounded sum to ResOut.
 		sumF32 = rawSum
@@ -226,14 +294,15 @@ func LowerFusedAddRMSNormProj(s FusedAddRMSNormProj) (*tileir.Module, error) {
 		} else {
 			sumStored = rawSum
 		}
-		return sumF32, sumStored, tok
+		return sumF32, sumStored, tX, tR
 	}
 
 	// Pass 1: accumulate per-row sum of squares across K and write %ResOut once (by == 0).
 	sumSq0 := b.ConstF32("sumsq0", 0, []int64{bm})
 	p1Out := b.ForRange(lo, hi, bkScalar, i32Scalar, false, []string{sumSq0, tok}, []tileir.Type{f32M, tileir.Token}, func(k0 string, carried []string) {
 		kTile32 := b.DivI(k0, bkScalar, false, i32Scalar)
-		sF32, sStored, t := computeResSum(kTile32, carried[1])
+		sF32, sStored, tX, tR := computeResSum(kTile32, carried[1])
+		t := b.JoinTokens(tX, tR)
 		// Only column block 0 writes %ResOut to avoid redundant global stores.
 		tBranch := b.If(isBy0, []tileir.Type{tileir.Token}, func() {
 			tW := b.StoreView(pviewResOut, sStored, []string{bx, kTile32}, t)
@@ -261,8 +330,8 @@ func LowerFusedAddRMSNormProj(s FusedAddRMSNormProj) (*tileir.Module, error) {
 	acc0 := b.ConstF32("acc0", 0, []int64{bm, bn})
 	p2Out := b.ForRange(lo, hi, bkScalar, i32Scalar, false, []string{acc0, tok}, []tileir.Type{f32MN, tileir.Token}, func(k0 string, carried []string) {
 		kTile32 := b.DivI(k0, bkScalar, false, i32Scalar)
-		sF32, _, t := computeResSum(kTile32, carried[1])
-		wRaw, t := b.LoadView(pviewNW, pvNW, []string{kTile32}, t)
+		sF32, _, tX, tR := computeResSum(kTile32, carried[1])
+		wRaw, tNW := m5LoadView(&b, pviewNW, pvNW, []string{kTile32}, carried[1], nwLoadAttrs)
 		wF32 := wRaw
 		if inElem.Kind() != tileir.KindFloat32 {
 			wF32 = b.FToF(wRaw, f32K)
@@ -274,14 +343,15 @@ func LowerFusedAddRMSNormProj(s FusedAddRMSNormProj) (*tileir.Module, error) {
 			normTile = b.FToF(normF32, inMK)
 		}
 
-		var pwTile string
+		var pwTile, tPW string
 		if s.TransposeW {
 			var pwRaw string
-			pwRaw, t = b.LoadView(pviewPW, pvPW, []string{by, kTile32}, t)
+			pwRaw, tPW = m5LoadView(&b, pviewPW, pvPW, []string{by, kTile32}, carried[1], pwLoadAttrs)
 			pwTile = b.Permute(pwRaw, []int{1, 0}, tileir.NewTile([]int64{bk, bn}, inElem))
 		} else {
-			pwTile, t = b.LoadView(pviewPW, pvPW, []string{kTile32, by}, t)
+			pwTile, tPW = m5LoadView(&b, pviewPW, pvPW, []string{kTile32, by}, carried[1], pwLoadAttrs)
 		}
+		t := b.JoinTokens(tX, tR, tNW, tPW)
 		nextAcc := b.MmaF(normTile, pwTile, carried[0], f32MN)
 		b.Continue(nextAcc, t)
 	})
@@ -319,8 +389,9 @@ type FusedGateUpSwiGLU struct {
 	Name    string
 	M, N, K int
 
-	// Tile dimensions; zero defaults to 64x64x64 for BF16, 128x64x128 for MXFP8,
-	// and 16x64x32 for F32.
+	// Tile dimensions; zero defaults to 64x32x64 for BF16, 128x32x128 for MXFP8,
+	// and 16x64x32 for F32 so dual gate+up FP32 accumulators stay within the
+	// sm_103a single-matmul register budget without spilling.
 	BM, BN, BK int
 
 	// Scale optionally selects BF16 or MXFP8 inputs. Nil means FP32.
@@ -355,9 +426,9 @@ func (s FusedGateUpSwiGLU) norm() (FusedGateUpSwiGLU, error) {
 			return s, unsupported(s.Name, "Scale", "%v", err)
 		}
 		if s.Scale.IsScaled() {
-			defM, defN, defK = 128, 64, 128
+			defM, defN, defK = 128, 32, 128
 		} else {
-			defM, defN, defK = 64, 64, 64
+			defM, defN, defK = 64, 32, 64
 		}
 	}
 	if s.BM == 0 {
@@ -478,8 +549,11 @@ func LowerFusedGateUpSwiGLU(s FusedGateUpSwiGLU) (*tileir.Module, error) {
 	f32MN := tileir.NewTile([]int64{bm, bn}, tileir.Float32)
 	outMN := tileir.NewTile([]int64{bm, bn}, outElem)
 
+	xPtr := "%X"
+	outPtr := "%Out"
 	wgPtr := "%WGate"
 	wuPtr := "%WUp"
+	sxPtr := "%SX"
 	swgPtr := "%SWGate"
 	swuPtr := "%SWUp"
 	if s.PairedWeight {
@@ -492,28 +566,56 @@ func LowerFusedGateUpSwiGLU(s FusedGateUpSwiGLU) (*tileir.Module, error) {
 		}
 	}
 
-	tvX := &tileir.TensorViewType{Shape: []int64{int64(s.M), int64(s.K)}, Strides: []int64{int64(s.K), 1}, ElementType: inElem}
-	pvX := &tileir.PartitionViewType{TileShape: []int64{bm, bk}, View: tvX, Padding: tileir.PadZero}
-	pviewX := b.MakePartitionView(b.MakeTensorView("%X", tvX, nil), pvX)
-
-	var tvW *tileir.TensorViewType
-	var pvW *tileir.PartitionViewType
+	inEGDT := inDType.ToEGraphDType()
+	outEGDT := s.OutputDType.ToEGraphDType()
+	xShape, xStrides, xTile := []int64{int64(s.M), int64(s.K)}, []int64{int64(s.K), 1}, []int64{bm, bk}
+	var wShape, wStrides, wTile []int64
 	if s.TransposeW {
-		tvW = &tileir.TensorViewType{Shape: []int64{int64(s.N), int64(s.K)}, Strides: []int64{int64(s.K), 1}, ElementType: inElem}
-		pvW = &tileir.PartitionViewType{TileShape: []int64{bn, bk}, View: tvW, Padding: tileir.PadZero}
+		wShape, wStrides, wTile = []int64{int64(s.N), int64(s.K)}, []int64{int64(s.K), 1}, []int64{bn, bk}
 	} else {
-		tvW = &tileir.TensorViewType{Shape: []int64{int64(s.K), int64(s.N)}, Strides: []int64{int64(s.N), 1}, ElementType: inElem}
-		pvW = &tileir.PartitionViewType{TileShape: []int64{bk, bn}, View: tvW, Padding: tileir.PadZero}
+		wShape, wStrides, wTile = []int64{int64(s.K), int64(s.N)}, []int64{int64(s.N), 1}, []int64{bk, bn}
 	}
+	outShape, outStrides, outTile := []int64{int64(s.M), int64(s.N)}, []int64{int64(s.N), 1}, []int64{bm, bn}
+
+	xTMA := m5ViewTMAEligible(inEGDT, xShape, xStrides, xTile)
+	wgTMA := m5ViewTMAEligible(inEGDT, wShape, wStrides, wTile)
+	wuTMA := wgTMA && (!s.PairedWeight || (int64(s.N)*int64(s.K)*m5ElemBits(inEGDT))%128 == 0)
+	outTMA := m5ViewTMAEligible(outEGDT, outShape, outStrides, outTile)
+
+	tmaAttrs := m5TMALoadAttrs()
+	var xLoadAttrs, wgLoadAttrs, wuLoadAttrs string
+	if xTMA {
+		xPtr = b.AssumeDivBy(xPtr, 16, ptrOf(inElem))
+		xLoadAttrs = tmaAttrs
+	}
+	if wgTMA {
+		wgPtr = b.AssumeDivBy(wgPtr, 16, ptrOf(inElem))
+		wgLoadAttrs = tmaAttrs
+	}
+	if wuTMA {
+		wuPtr = b.AssumeDivBy(wuPtr, 16, ptrOf(inElem))
+		wuLoadAttrs = tmaAttrs
+	}
+	if outTMA {
+		outPtr = b.AssumeDivBy(outPtr, 16, ptrOf(outElem))
+	}
+
+	tvX := &tileir.TensorViewType{Shape: xShape, Strides: xStrides, ElementType: inElem}
+	pvX := &tileir.PartitionViewType{TileShape: xTile, View: tvX, Padding: tileir.PadZero}
+	pviewX := b.MakePartitionView(b.MakeTensorView(xPtr, tvX, nil), pvX)
+
+	tvW := &tileir.TensorViewType{Shape: wShape, Strides: wStrides, ElementType: inElem}
+	pvW := &tileir.PartitionViewType{TileShape: wTile, View: tvW, Padding: tileir.PadZero}
 	pviewWG := b.MakePartitionView(b.MakeTensorView(wgPtr, tvW, nil), pvW)
 	pviewWU := b.MakePartitionView(b.MakeTensorView(wuPtr, tvW, nil), pvW)
 
-	tvOut := &tileir.TensorViewType{Shape: []int64{int64(s.M), int64(s.N)}, Strides: []int64{int64(s.N), 1}, ElementType: outElem}
-	pvOut := &tileir.PartitionViewType{TileShape: []int64{bm, bn}, View: tvOut, Padding: tileir.PadZero}
-	pviewOut := b.MakePartitionView(b.MakeTensorView("%Out", tvOut, nil), pvOut)
+	tvOut := &tileir.TensorViewType{Shape: outShape, Strides: outStrides, ElementType: outElem}
+	pvOut := &tileir.PartitionViewType{TileShape: outTile, View: tvOut, Padding: tileir.PadZero}
+	pviewOut := b.MakePartitionView(b.MakeTensorView(outPtr, tvOut, nil), pvOut)
 
 	var pviewSX, pviewSWG, pviewSWU string
 	var pvSX, pvSW *tileir.PartitionViewType
+	var sxLoadAttrs, swgLoadAttrs, swuLoadAttrs string
 	var bks int64
 	if isScaled {
 		bks = bk / int64(blockSize)
@@ -521,22 +623,34 @@ func LowerFusedGateUpSwiGLU(s FusedGateUpSwiGLU) (*tileir.Module, error) {
 		mStride := int64(AlignScaleStride(s.M))
 		ksStride := int64(AlignScaleStride(int(ks)))
 		nStride := int64(AlignScaleStride(s.N))
+		scaleEGDT := scaleDType.ToEGraphDType()
 
 		// SX is stored transposed as [K/BlockSize, AlignScaleStride(M)]
 		// (matching LowerMatmul's SA layout) so TMA loads [bks, bm] with a
 		// 16-byte-aligned leading dimension and permutes to [bm, bks].
-		tvSX := &tileir.TensorViewType{Shape: []int64{ks, int64(s.M)}, Strides: []int64{mStride, 1}, ElementType: scaleElem}
-		pvSX = &tileir.PartitionViewType{TileShape: []int64{bks, bm}, View: tvSX, Padding: tileir.PadZero}
-		pviewSX = b.MakePartitionView(b.MakeTensorView("%SX", tvSX, nil), pvSX)
-
-		var tvSW *tileir.TensorViewType
-		if s.TransposeW {
-			tvSW = &tileir.TensorViewType{Shape: []int64{int64(s.N), ks}, Strides: []int64{ksStride, 1}, ElementType: scaleElem}
-			pvSW = &tileir.PartitionViewType{TileShape: []int64{bn, bks}, View: tvSW, Padding: tileir.PadZero}
-		} else {
-			tvSW = &tileir.TensorViewType{Shape: []int64{ks, int64(s.N)}, Strides: []int64{nStride, 1}, ElementType: scaleElem}
-			pvSW = &tileir.PartitionViewType{TileShape: []int64{bks, bn}, View: tvSW, Padding: tileir.PadZero}
+		sxShape, sxStrides, sxTile := []int64{ks, int64(s.M)}, []int64{mStride, 1}, []int64{bks, bm}
+		if m5ViewTMAEligible(scaleEGDT, sxShape, sxStrides, sxTile) {
+			sxPtr = b.AssumeDivBy(sxPtr, 16, ptrOf(scaleElem))
+			sxLoadAttrs = tmaAttrs
 		}
+		tvSX := &tileir.TensorViewType{Shape: sxShape, Strides: sxStrides, ElementType: scaleElem}
+		pvSX = &tileir.PartitionViewType{TileShape: sxTile, View: tvSX, Padding: tileir.PadZero}
+		pviewSX = b.MakePartitionView(b.MakeTensorView(sxPtr, tvSX, nil), pvSX)
+
+		var swShape, swStrides, swTile []int64
+		if s.TransposeW {
+			swShape, swStrides, swTile = []int64{int64(s.N), ks}, []int64{ksStride, 1}, []int64{bn, bks}
+		} else {
+			swShape, swStrides, swTile = []int64{ks, int64(s.N)}, []int64{nStride, 1}, []int64{bks, bn}
+		}
+		if m5ViewTMAEligible(scaleEGDT, swShape, swStrides, swTile) {
+			swgPtr = b.AssumeDivBy(swgPtr, 16, ptrOf(scaleElem))
+			swuPtr = b.AssumeDivBy(swuPtr, 16, ptrOf(scaleElem))
+			swgLoadAttrs = tmaAttrs
+			swuLoadAttrs = tmaAttrs
+		}
+		tvSW := &tileir.TensorViewType{Shape: swShape, Strides: swStrides, ElementType: scaleElem}
+		pvSW = &tileir.PartitionViewType{TileShape: swTile, View: tvSW, Padding: tileir.PadZero}
 		pviewSWG = b.MakePartitionView(b.MakeTensorView(swgPtr, tvSW, nil), pvSW)
 		pviewSWU = b.MakePartitionView(b.MakeTensorView(swuPtr, tvSW, nil), pvSW)
 	}
@@ -547,45 +661,66 @@ func LowerFusedGateUpSwiGLU(s FusedGateUpSwiGLU) (*tileir.Module, error) {
 	hi := b.ConstI32("hi", s.K, nil)
 	bkScalar := b.ConstI32("bk", s.BK, nil)
 
+	// Sequence gate MMA before loading/permuting up weights so only one weight
+	// tile is live at a time while still reading X once per K-tile.
 	out := b.ForRange(lo, hi, bkScalar, i32Scalar, false, []string{gateAcc0, upAcc0, tok}, []tileir.Type{f32MN, f32MN, tileir.Token}, func(k0 string, carried []string) {
 		kTile32 := b.DivI(k0, bkScalar, false, i32Scalar)
-		x2d, t := b.LoadView(pviewX, pvX, []string{bx, kTile32}, carried[2])
+		tokIn := carried[2]
+		x2d, tX := m5LoadView(&b, pviewX, pvX, []string{bx, kTile32}, tokIn, xLoadAttrs)
 
-		var wg2d, wu2d string
+		var wg2d, tWG string
 		if s.TransposeW {
-			var wgRaw, wuRaw string
-			wgRaw, t = b.LoadView(pviewWG, pvW, []string{by, kTile32}, t)
+			var wgRaw string
+			wgRaw, tWG = m5LoadView(&b, pviewWG, pvW, []string{by, kTile32}, tokIn, wgLoadAttrs)
 			wg2d = b.Permute(wgRaw, []int{1, 0}, tileir.NewTile([]int64{bk, bn}, inElem))
-			wuRaw, t = b.LoadView(pviewWU, pvW, []string{by, kTile32}, t)
-			wu2d = b.Permute(wuRaw, []int{1, 0}, tileir.NewTile([]int64{bk, bn}, inElem))
 		} else {
-			wg2d, t = b.LoadView(pviewWG, pvW, []string{kTile32, by}, t)
-			wu2d, t = b.LoadView(pviewWU, pvW, []string{kTile32, by}, t)
+			wg2d, tWG = m5LoadView(&b, pviewWG, pvW, []string{kTile32, by}, tokIn, wgLoadAttrs)
 		}
 
 		if isScaled {
-			var sxRaw, sx2d, swg2d, swu2d string
-			sxRaw, t = b.LoadView(pviewSX, pvSX, []string{kTile32, bx}, t)
-			sx2d = b.Permute(sxRaw, []int{1, 0}, tileir.NewTile([]int64{bm, bks}, scaleElem))
+			sxRaw, tSX := m5LoadView(&b, pviewSX, pvSX, []string{kTile32, bx}, tokIn, sxLoadAttrs)
+			sx2d := b.Permute(sxRaw, []int{1, 0}, tileir.NewTile([]int64{bm, bks}, scaleElem))
+			var swg2d, tSWG string
 			if s.TransposeW {
-				var swgRaw, swuRaw string
-				swgRaw, t = b.LoadView(pviewSWG, pvSW, []string{by, kTile32}, t)
+				var swgRaw string
+				swgRaw, tSWG = m5LoadView(&b, pviewSWG, pvSW, []string{by, kTile32}, tokIn, swgLoadAttrs)
 				swg2d = b.Permute(swgRaw, []int{1, 0}, tileir.NewTile([]int64{bks, bn}, scaleElem))
-				swuRaw, t = b.LoadView(pviewSWU, pvSW, []string{by, kTile32}, t)
+			} else {
+				swg2d, tSWG = m5LoadView(&b, pviewSWG, pvSW, []string{kTile32, by}, tokIn, swgLoadAttrs)
+			}
+			tGate := b.JoinTokens(tX, tWG, tSX, tSWG)
+			nextGate := b.MmaFScaled(x2d, wg2d, carried[0], sx2d, swg2d, f32MN)
+
+			var wu2d, tWU, swu2d, tSWU string
+			if s.TransposeW {
+				var wuRaw, swuRaw string
+				wuRaw, tWU = m5LoadView(&b, pviewWU, pvW, []string{by, kTile32}, tGate, wuLoadAttrs)
+				wu2d = b.Permute(wuRaw, []int{1, 0}, tileir.NewTile([]int64{bk, bn}, inElem))
+				swuRaw, tSWU = m5LoadView(&b, pviewSWU, pvSW, []string{by, kTile32}, tGate, swuLoadAttrs)
 				swu2d = b.Permute(swuRaw, []int{1, 0}, tileir.NewTile([]int64{bks, bn}, scaleElem))
 			} else {
-				swg2d, t = b.LoadView(pviewSWG, pvSW, []string{kTile32, by}, t)
-				swu2d, t = b.LoadView(pviewSWU, pvSW, []string{kTile32, by}, t)
+				wu2d, tWU = m5LoadView(&b, pviewWU, pvW, []string{kTile32, by}, tGate, wuLoadAttrs)
+				swu2d, tSWU = m5LoadView(&b, pviewSWU, pvSW, []string{kTile32, by}, tGate, swuLoadAttrs)
 			}
-			nextGate := b.MmaFScaled(x2d, wg2d, carried[0], sx2d, swg2d, f32MN)
+			tUp := b.JoinTokens(tWU, tSWU)
 			nextUp := b.MmaFScaled(x2d, wu2d, carried[1], sx2d, swu2d, f32MN)
-			b.Continue(nextGate, nextUp, t)
+			b.Continue(nextGate, nextUp, tUp)
 			return
 		}
 
+		tGate := b.JoinTokens(tX, tWG)
 		nextGate := b.MmaF(x2d, wg2d, carried[0], f32MN)
+
+		var wu2d, tUp string
+		if s.TransposeW {
+			var wuRaw string
+			wuRaw, tUp = m5LoadView(&b, pviewWU, pvW, []string{by, kTile32}, tGate, wuLoadAttrs)
+			wu2d = b.Permute(wuRaw, []int{1, 0}, tileir.NewTile([]int64{bk, bn}, inElem))
+		} else {
+			wu2d, tUp = m5LoadView(&b, pviewWU, pvW, []string{kTile32, by}, tGate, wuLoadAttrs)
+		}
 		nextUp := b.MmaF(x2d, wu2d, carried[1], f32MN)
-		b.Continue(nextGate, nextUp, t)
+		b.Continue(nextGate, nextUp, tUp)
 	})
 	gateAcc, upAcc, tok := out[0], out[1], out[2]
 
@@ -628,7 +763,7 @@ type GroupedMatmul struct {
 	ActiveExperts int
 	N, K          int
 
-	// Tile dimensions; zero defaults to 64x64x64 for BF16 and 128x64x128 for MXFP8.
+	// Tile dimensions; zero defaults to 64x32x64 for BF16 and 128x32x128 for MXFP8.
 	BM, BN, BK int
 
 	// Scale specifies BF16 or MXFP8. Nil defaults to ScaleSpecBF16.
@@ -656,12 +791,12 @@ func (g GroupedMatmul) norm() (GroupedMatmul, error) {
 	if err := g.Scale.Validate(); err != nil {
 		return g, unsupported(g.Name, "Scale", "%v", err)
 	}
-	defM, defN, defK := 64, 64, 64
+	defM, defN, defK := 64, 32, 64
 	if g.Scale.IsScaled() {
 		if g.Scale.ScaleDType != egraph.DTypeUE8M0 || g.Scale.BlockSize != 32 {
 			return g, unsupported(g.Name, "Scale", "grouped_matmul scaled mode requires MXFP8 (UE8M0, block 32)")
 		}
-		defM, defN, defK = 128, 64, 128
+		defM, defN, defK = 128, 32, 128
 	} else if g.Scale.DataDType != egraph.DTypeBF16 && g.Scale.DataDType != egraph.DTypeF32 {
 		return g, unsupported(g.Name, "Scale", "grouped_matmul unscaled mode requires BF16 or F32")
 	}
@@ -779,16 +914,69 @@ func LowerGroupedMatmul(g GroupedMatmul) (*tileir.Module, error) {
 
 	var bks, ks, ksStride, nStride int64
 	var ksStride64, swExpertElems64 string
+	var scaleEGDT egraph.DType
 	if isScaled {
 		bks = bk / int64(blockSize)
 		ks = int64(g.K / blockSize)
 		ksStride = int64(AlignScaleStride(int(ks)))
 		nStride = int64(AlignScaleStride(g.N))
+		scaleEGDT = g.Scale.ScaleDType
 		ksStride64 = b.ConstI64("ks_stride64", ksStride, nil)
 		if g.TransposeW {
 			swExpertElems64 = b.ConstI64("sw_expert_elems", int64(g.N)*ksStride, nil)
 		} else {
 			swExpertElems64 = b.ConstI64("sw_expert_elems", ks*nStride, nil)
+		}
+	}
+
+	inEGDT := g.Scale.DataDType
+	outEGDT := g.OutputDType.ToEGraphDType()
+	xShape, xStrides, xTile := []int64{tileir.DynamicDim, int64(g.K)}, []int64{int64(g.K), 1}, []int64{bm, bk}
+	var wShape, wStrides, wTile []int64
+	if g.TransposeW {
+		wShape, wStrides, wTile = []int64{int64(g.N), int64(g.K)}, []int64{int64(g.K), 1}, []int64{bn, bk}
+	} else {
+		wShape, wStrides, wTile = []int64{int64(g.K), int64(g.N)}, []int64{int64(g.N), 1}, []int64{bk, bn}
+	}
+	outShape, outStrides, outTile := []int64{tileir.DynamicDim, int64(g.N)}, []int64{int64(g.N), 1}, []int64{bm, bn}
+
+	xTMA := m5ViewTMAEligible(inEGDT, xShape, xStrides, xTile) && (int64(g.K)*m5ElemBits(inEGDT))%128 == 0
+	wTMA := m5ViewTMAEligible(inEGDT, wShape, wStrides, wTile) && (int64(g.N)*int64(g.K)*m5ElemBits(inEGDT))%128 == 0
+	outTMA := m5ViewTMAEligible(outEGDT, outShape, outStrides, outTile) && (int64(g.N)*m5ElemBits(outEGDT))%128 == 0
+
+	tmaAttrs := m5TMALoadAttrs()
+	var xLoadAttrs, wLoadAttrs, sxLoadAttrs, swLoadAttrs string
+	xRootPtr, wRootPtr, outRootPtr := "%X", "%W", "%Out"
+	sxRootPtr, swRootPtr := "%SX", "%SW"
+	if xTMA {
+		xRootPtr = b.AssumeDivBy(xRootPtr, 16, ptrOf(inElem))
+		xLoadAttrs = tmaAttrs
+	}
+	if wTMA {
+		wRootPtr = b.AssumeDivBy(wRootPtr, 16, ptrOf(inElem))
+		wLoadAttrs = tmaAttrs
+	}
+	if outTMA {
+		outRootPtr = b.AssumeDivBy(outRootPtr, 16, ptrOf(outElem))
+	}
+	var sxShape, sxStrides, sxTile, swShape, swStrides, swTile []int64
+	var sxTMA, swTMA bool
+	if isScaled {
+		sxShape, sxStrides, sxTile = []int64{tileir.DynamicDim, ks}, []int64{ksStride, 1}, []int64{bm, bks}
+		if g.TransposeW {
+			swShape, swStrides, swTile = []int64{int64(g.N), ks}, []int64{ksStride, 1}, []int64{bn, bks}
+		} else {
+			swShape, swStrides, swTile = []int64{ks, int64(g.N)}, []int64{nStride, 1}, []int64{bks, bn}
+		}
+		sxTMA = m5ViewTMAEligible(scaleEGDT, sxShape, sxStrides, sxTile)
+		swTMA = m5ViewTMAEligible(scaleEGDT, swShape, swStrides, swTile)
+		if sxTMA {
+			sxRootPtr = b.AssumeDivBy(sxRootPtr, 16, ptrOf(scaleElem))
+			sxLoadAttrs = tmaAttrs
+		}
+		if swTMA {
+			swRootPtr = b.AssumeDivBy(swRootPtr, 16, ptrOf(scaleElem))
+			swLoadAttrs = tmaAttrs
 		}
 	}
 
@@ -802,90 +990,99 @@ func LowerGroupedMatmul(g GroupedMatmul) (*tileir.Module, error) {
 		endPtr := b.OffsetPtrOf(tileir.Int32, "%ExpertOffsets", eNext64, nil)
 		idPtr := b.OffsetPtrOf(tileir.Int32, "%ExpertIDs", e64, nil)
 
-		start32, t := b.LoadOf(tileir.Int32, startPtr, t, nil)
-		end32, t := b.LoadOf(tileir.Int32, endPtr, t, nil)
-		eid32, t := b.LoadOf(tileir.Int32, idPtr, t, nil)
+		start32, tStart := b.LoadOf(tileir.Int32, startPtr, t, nil)
+		end32, tEnd := b.LoadOf(tileir.Int32, endPtr, t, nil)
+		eid32, tID := b.LoadOf(tileir.Int32, idPtr, t, nil)
+		t = b.JoinTokens(tStart, tEnd, tID)
 
 		mExpert := b.BinaryI("subi", end32, start32, i32Scalar)
 		hasTokens := b.CmpI("greater_than", mExpert, zero32, true, nil)
 
 		branch := b.If(hasTokens, []tileir.Type{tileir.Token}, func() {
+			lb := int64(0)
+			ub := int64(math.MaxInt32)
+			mBound := b.AssumeBounded(mExpert, &lb, &ub, i32Scalar)
 			start64 := b.ExtI(start32, true, i64Scalar)
 			eid64 := b.ExtI(eid32, true, i64Scalar)
 
-			xBase := b.OffsetPtrOf(inElem, "%X", b.BinaryI("muli", start64, kI64, i64Scalar), nil)
-			outBase := b.OffsetPtrOf(outElem, "%Out", b.BinaryI("muli", start64, nI64, i64Scalar), nil)
-			wBase := b.OffsetPtrOf(inElem, "%W", b.BinaryI("muli", eid64, wExpertElems, i64Scalar), nil)
-
-			tvX := &tileir.TensorViewType{Shape: []int64{tileir.DynamicDim, int64(g.K)}, Strides: []int64{int64(g.K), 1}, ElementType: inElem}
-			pvX := &tileir.PartitionViewType{TileShape: []int64{bm, bk}, View: tvX, Padding: tileir.PadZero}
-			pviewX := b.MakePartitionView(b.MakeTensorView(xBase, tvX, []string{mExpert}), pvX)
-
-			var tvW *tileir.TensorViewType
-			var pvW *tileir.PartitionViewType
-			if g.TransposeW {
-				tvW = &tileir.TensorViewType{Shape: []int64{int64(g.N), int64(g.K)}, Strides: []int64{int64(g.K), 1}, ElementType: inElem}
-				pvW = &tileir.PartitionViewType{TileShape: []int64{bn, bk}, View: tvW, Padding: tileir.PadZero}
-			} else {
-				tvW = &tileir.TensorViewType{Shape: []int64{int64(g.K), int64(g.N)}, Strides: []int64{int64(g.N), 1}, ElementType: inElem}
-				pvW = &tileir.PartitionViewType{TileShape: []int64{bk, bn}, View: tvW, Padding: tileir.PadZero}
+			xBase := b.OffsetPtrOf(inElem, xRootPtr, b.BinaryI("muli", start64, kI64, i64Scalar), nil)
+			outBase := b.OffsetPtrOf(outElem, outRootPtr, b.BinaryI("muli", start64, nI64, i64Scalar), nil)
+			wBase := b.OffsetPtrOf(inElem, wRootPtr, b.BinaryI("muli", eid64, wExpertElems, i64Scalar), nil)
+			if xTMA {
+				xBase = b.AssumeDivBy(xBase, 16, ptrOf(inElem))
 			}
+			if outTMA {
+				outBase = b.AssumeDivBy(outBase, 16, ptrOf(outElem))
+			}
+			if wTMA {
+				wBase = b.AssumeDivBy(wBase, 16, ptrOf(inElem))
+			}
+
+			tvX := &tileir.TensorViewType{Shape: xShape, Strides: xStrides, ElementType: inElem}
+			pvX := &tileir.PartitionViewType{TileShape: xTile, View: tvX, Padding: tileir.PadZero}
+			pviewX := b.MakePartitionView(b.MakeTensorView(xBase, tvX, []string{mBound}), pvX)
+
+			tvW := &tileir.TensorViewType{Shape: wShape, Strides: wStrides, ElementType: inElem}
+			pvW := &tileir.PartitionViewType{TileShape: wTile, View: tvW, Padding: tileir.PadZero}
 			pviewW := b.MakePartitionView(b.MakeTensorView(wBase, tvW, nil), pvW)
 
-			tvOut := &tileir.TensorViewType{Shape: []int64{tileir.DynamicDim, int64(g.N)}, Strides: []int64{int64(g.N), 1}, ElementType: outElem}
-			pvOut := &tileir.PartitionViewType{TileShape: []int64{bm, bn}, View: tvOut, Padding: tileir.PadZero}
-			pviewOut := b.MakePartitionView(b.MakeTensorView(outBase, tvOut, []string{mExpert}), pvOut)
+			tvOut := &tileir.TensorViewType{Shape: outShape, Strides: outStrides, ElementType: outElem}
+			pvOut := &tileir.PartitionViewType{TileShape: outTile, View: tvOut, Padding: tileir.PadZero}
+			pviewOut := b.MakePartitionView(b.MakeTensorView(outBase, tvOut, []string{mBound}), pvOut)
 
 			var pviewSX, pviewSW string
 			var pvSX, pvSW *tileir.PartitionViewType
 			if isScaled {
-				sxBase := b.OffsetPtrOf(scaleElem, "%SX", b.BinaryI("muli", start64, ksStride64, i64Scalar), nil)
-				swBase := b.OffsetPtrOf(scaleElem, "%SW", b.BinaryI("muli", eid64, swExpertElems64, i64Scalar), nil)
-
-				tvSX := &tileir.TensorViewType{Shape: []int64{tileir.DynamicDim, ks}, Strides: []int64{ksStride, 1}, ElementType: scaleElem}
-				pvSX = &tileir.PartitionViewType{TileShape: []int64{bm, bks}, View: tvSX, Padding: tileir.PadZero}
-				pviewSX = b.MakePartitionView(b.MakeTensorView(sxBase, tvSX, []string{mExpert}), pvSX)
-
-				var tvSW *tileir.TensorViewType
-				if g.TransposeW {
-					tvSW = &tileir.TensorViewType{Shape: []int64{int64(g.N), ks}, Strides: []int64{ksStride, 1}, ElementType: scaleElem}
-					pvSW = &tileir.PartitionViewType{TileShape: []int64{bn, bks}, View: tvSW, Padding: tileir.PadZero}
-				} else {
-					tvSW = &tileir.TensorViewType{Shape: []int64{ks, int64(g.N)}, Strides: []int64{nStride, 1}, ElementType: scaleElem}
-					pvSW = &tileir.PartitionViewType{TileShape: []int64{bks, bn}, View: tvSW, Padding: tileir.PadZero}
+				sxBase := b.OffsetPtrOf(scaleElem, sxRootPtr, b.BinaryI("muli", start64, ksStride64, i64Scalar), nil)
+				swBase := b.OffsetPtrOf(scaleElem, swRootPtr, b.BinaryI("muli", eid64, swExpertElems64, i64Scalar), nil)
+				if sxTMA {
+					sxBase = b.AssumeDivBy(sxBase, 16, ptrOf(scaleElem))
 				}
+				if swTMA {
+					swBase = b.AssumeDivBy(swBase, 16, ptrOf(scaleElem))
+				}
+
+				tvSX := &tileir.TensorViewType{Shape: sxShape, Strides: sxStrides, ElementType: scaleElem}
+				pvSX = &tileir.PartitionViewType{TileShape: sxTile, View: tvSX, Padding: tileir.PadZero}
+				pviewSX = b.MakePartitionView(b.MakeTensorView(sxBase, tvSX, []string{mBound}), pvSX)
+
+				tvSW := &tileir.TensorViewType{Shape: swShape, Strides: swStrides, ElementType: scaleElem}
+				pvSW = &tileir.PartitionViewType{TileShape: swTile, View: tvSW, Padding: tileir.PadZero}
 				pviewSW = b.MakePartitionView(b.MakeTensorView(swBase, tvSW, nil), pvSW)
 			}
 
 			// Loop over M-tiles of this expert's assigned tokens.
-			mOut := b.ForRange(zero32, mExpert, bmScalar, i32Scalar, false, []string{t}, []tileir.Type{tileir.Token}, func(m0 string, mCarried []string) {
+			mOut := b.ForRange(zero32, mBound, bmScalar, i32Scalar, false, []string{t}, []tileir.Type{tileir.Token}, func(m0 string, mCarried []string) {
 				mTile := b.DivI(m0, bmScalar, false, i32Scalar)
 				acc0 := b.ConstF32("acc0", 0, []int64{bm, bn})
 				kOut := b.ForRange(zero32, kHi, bkScalar, i32Scalar, false, []string{acc0, mCarried[0]}, []tileir.Type{f32MN, tileir.Token}, func(k0 string, kCarried []string) {
 					kTile := b.DivI(k0, bkScalar, false, i32Scalar)
-					x2d, kt := b.LoadView(pviewX, pvX, []string{mTile, kTile}, kCarried[1])
-					var w2d string
+					ktIn := kCarried[1]
+					x2d, tX := m5LoadView(&b, pviewX, pvX, []string{mTile, kTile}, ktIn, xLoadAttrs)
+					var w2d, tW string
 					if g.TransposeW {
 						var wRaw string
-						wRaw, kt = b.LoadView(pviewW, pvW, []string{by, kTile}, kt)
+						wRaw, tW = m5LoadView(&b, pviewW, pvW, []string{by, kTile}, ktIn, wLoadAttrs)
 						w2d = b.Permute(wRaw, []int{1, 0}, tileir.NewTile([]int64{bk, bn}, inElem))
 					} else {
-						w2d, kt = b.LoadView(pviewW, pvW, []string{kTile, by}, kt)
+						w2d, tW = m5LoadView(&b, pviewW, pvW, []string{kTile, by}, ktIn, wLoadAttrs)
 					}
 					if isScaled {
-						var sx2d, sw2d string
-						sx2d, kt = b.LoadView(pviewSX, pvSX, []string{mTile, kTile}, kt)
+						sx2d, tSX := m5LoadView(&b, pviewSX, pvSX, []string{mTile, kTile}, ktIn, sxLoadAttrs)
+						var sw2d, tSW string
 						if g.TransposeW {
 							var swRaw string
-							swRaw, kt = b.LoadView(pviewSW, pvSW, []string{by, kTile}, kt)
+							swRaw, tSW = m5LoadView(&b, pviewSW, pvSW, []string{by, kTile}, ktIn, swLoadAttrs)
 							sw2d = b.Permute(swRaw, []int{1, 0}, tileir.NewTile([]int64{bks, bn}, scaleElem))
 						} else {
-							sw2d, kt = b.LoadView(pviewSW, pvSW, []string{kTile, by}, kt)
+							sw2d, tSW = m5LoadView(&b, pviewSW, pvSW, []string{kTile, by}, ktIn, swLoadAttrs)
 						}
+						kt := b.JoinTokens(tX, tW, tSX, tSW)
 						nextAcc := b.MmaFScaled(x2d, w2d, kCarried[0], sx2d, sw2d, f32MN)
 						b.Continue(nextAcc, kt)
 						return
 					}
+					kt := b.JoinTokens(tX, tW)
 					nextAcc := b.MmaF(x2d, w2d, kCarried[0], f32MN)
 					b.Continue(nextAcc, kt)
 				})
