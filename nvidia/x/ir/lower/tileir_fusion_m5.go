@@ -11,10 +11,22 @@ import (
 )
 
 func m5TMALoadAttrs() string {
+	return m5TMALoadAttrsLatency(4)
+}
+
+func m5TMALoadAttrsLatency(latency int64) string {
 	return fmt.Sprintf("{memory_ordering_semantics = weak, optimization_hints = %s}", tileir.OptHints{
 		"sm_103": {
 			"allow_tma": {Kind: tileir.OptHintBool, Bool: true},
-			"latency":   {Kind: tileir.OptHintInt, Int: 4},
+			"latency":   {Kind: tileir.OptHintInt, Int: latency},
+		},
+	}.String())
+}
+
+func m5NoTMALoadAttrs() string {
+	return fmt.Sprintf("{memory_ordering_semantics = weak, optimization_hints = %s}", tileir.OptHints{
+		"sm_103": {
+			"allow_tma": {Kind: tileir.OptHintBool, Bool: false},
 		},
 	}.String())
 }
@@ -945,6 +957,13 @@ func LowerGroupedMatmul(g GroupedMatmul) (*tileir.Module, error) {
 	outTMA := m5ViewTMAEligible(outEGDT, outShape, outStrides, outTile) && (int64(g.N)*m5ElemBits(outEGDT))%128 == 0
 
 	tmaAttrs := m5TMALoadAttrs()
+	if isScaled {
+		// Use 2-stage TMA double buffering for MXFP8 grouped matmul so
+		// register-resident scale tiles (SX/SW) and permute temporaries stay
+		// within the sm_103a register budget alongside the FP32 accumulator.
+		tmaAttrs = m5TMALoadAttrsLatency(2)
+	}
+	noTMAAttrs := m5NoTMALoadAttrs()
 	var xLoadAttrs, wLoadAttrs, sxLoadAttrs, swLoadAttrs string
 	xRootPtr, wRootPtr, outRootPtr := "%X", "%W", "%Out"
 	sxRootPtr, swRootPtr := "%SX", "%SW"
@@ -973,15 +992,27 @@ func LowerGroupedMatmul(g GroupedMatmul) (*tileir.Module, error) {
 		if sxTMA {
 			sxRootPtr = b.AssumeDivBy(sxRootPtr, 16, ptrOf(scaleElem))
 			sxLoadAttrs = tmaAttrs
+		} else {
+			sxLoadAttrs = noTMAAttrs
 		}
 		if swTMA {
 			swRootPtr = b.AssumeDivBy(swRootPtr, 16, ptrOf(scaleElem))
 			swLoadAttrs = tmaAttrs
+		} else {
+			swLoadAttrs = noTMAAttrs
 		}
 	}
 
+	// Derive runtime-opaque upper bounds for the expert and K loops from
+	// %ExpertOffsets (whose entries are non-negative token indices, so
+	// min(offset, 0) == 0). Static bounds (e.g. ActiveExperts=4, K=960/BK=128
+	// -> 8 K-iterations) cause tileiras to fully unroll both loops (4*8*2 = 64
+	// UTMALDG) and spill hundreds of registers on sm_103a.
+	eOff0, tok := b.LoadOf(tileir.Int32, "%ExpertOffsets", tok, nil)
+	eHiDyn := b.BinaryI("addi", eHi, b.MinI(eOff0, zero32, true, i32Scalar), i32Scalar)
+
 	// Outer loop over active experts e in [0, ActiveExperts).
-	eOut := b.ForRange(zero32, eHi, one32, i32Scalar, false, []string{tok}, []tileir.Type{tileir.Token}, func(e string, eCarried []string) {
+	eOut := b.ForRange(zero32, eHiDyn, one32, i32Scalar, false, []string{tok}, []tileir.Type{tileir.Token}, func(e string, eCarried []string) {
 		t := eCarried[0]
 		e64 := b.ExtI(e, true, i64Scalar)
 		eNext64 := b.ExtI(b.BinaryI("addi", e, one32, i32Scalar), true, i64Scalar)
@@ -1051,11 +1082,15 @@ func LowerGroupedMatmul(g GroupedMatmul) (*tileir.Module, error) {
 				pviewSW = b.MakePartitionView(b.MakeTensorView(swBase, tvSW, nil), pvSW)
 			}
 
+			// Runtime-opaque K upper bound (start32 >= 0 => min(start32, 0) == 0)
+			// prevents tileiras from statically unrolling the K-loop into register spills.
+			kHiDyn := b.BinaryI("addi", kHi, b.MinI(start32, zero32, true, i32Scalar), i32Scalar)
+
 			// Loop over M-tiles of this expert's assigned tokens.
 			mOut := b.ForRange(zero32, mBound, bmScalar, i32Scalar, false, []string{t}, []tileir.Type{tileir.Token}, func(m0 string, mCarried []string) {
 				mTile := b.DivI(m0, bmScalar, false, i32Scalar)
 				acc0 := b.ConstF32("acc0", 0, []int64{bm, bn})
-				kOut := b.ForRange(zero32, kHi, bkScalar, i32Scalar, false, []string{acc0, mCarried[0]}, []tileir.Type{f32MN, tileir.Token}, func(k0 string, kCarried []string) {
+				kOut := b.ForRange(zero32, kHiDyn, bkScalar, i32Scalar, false, []string{acc0, mCarried[0]}, []tileir.Type{f32MN, tileir.Token}, func(k0 string, kCarried []string) {
 					kTile := b.DivI(k0, bkScalar, false, i32Scalar)
 					ktIn := kCarried[1]
 					x2d, tX := m5LoadView(&b, pviewX, pvX, []string{mTile, kTile}, ktIn, xLoadAttrs)

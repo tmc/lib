@@ -854,6 +854,104 @@ func TestM5TileIRTMAStructureAndAccumulatorBudget(t *testing.T) {
 		})
 	}
 
+	t.Run("grouped_matmul_staging_and_unroll_guard", func(t *testing.T) {
+		for _, tc := range []struct {
+			name            string
+			spec            *egraph.ScaleSpec
+			outDType        DType
+			wantTMALoads    int
+			wantNoTMALoads  int
+			wantTMALatency  string
+		}{
+			{
+				name:           "bf16",
+				spec:           &bf16Spec,
+				outDType:       BF16,
+				wantTMALoads:   2,
+				wantNoTMALoads: 0,
+				wantTMALatency: "latency = 4",
+			},
+			{
+				name:           "mxfp8",
+				spec:           &mxfp8Spec,
+				outDType:       F32,
+				wantTMALoads:   2,
+				wantNoTMALoads: 2,
+				wantTMALatency: "latency = 2",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				mod, err := LowerGroupedMatmul(GroupedMatmul{
+					Name:          "pl20_m5_gmm_" + tc.name,
+					ActiveExperts: 4,
+					N:             960,
+					K:             960,
+					Scale:         tc.spec,
+					OutputDType:   tc.outDType,
+					TransposeW:    true,
+				})
+				if err != nil {
+					t.Fatalf("LowerGroupedMatmul(%s): %v", tc.name, err)
+				}
+				m5VerifyTileIRRoundTrip(t, mod)
+				if errs := mod.VerifyShapes(); len(errs) > 0 {
+					t.Fatalf("VerifyShapes(%s): %v", tc.name, errs)
+				}
+
+				constDefs := make(map[string]bool)
+				var forLoops, tmaLoads, noTMALoads int
+				var walk func([]*tileir.Operation)
+				walk = func(ops []*tileir.Operation) {
+					for _, op := range ops {
+						if op.OpCode == "cuda_tile.constant" {
+							for _, r := range op.Results {
+								constDefs[r] = true
+							}
+						}
+						if op.OpCode == "cuda_tile.for" {
+							forLoops++
+							if len(op.Operands) < 2 {
+								t.Fatalf("cuda_tile.for missing upper bound operand")
+							}
+							if constDefs[op.Operands[1]] {
+								t.Errorf("%s: cuda_tile.for upper bound %s is a compile-time constant (triggers tileiras unroll spills)", tc.name, op.Operands[1])
+							}
+						}
+						if op.OpCode == "cuda_tile.load_view_tko" {
+							switch {
+							case strings.Contains(op.Attributes, "allow_tma = true"):
+								tmaLoads++
+								if !strings.Contains(op.Attributes, tc.wantTMALatency) {
+									t.Errorf("%s: TMA load_view_tko attrs %q missing %q", tc.name, op.Attributes, tc.wantTMALatency)
+								}
+							case strings.Contains(op.Attributes, "allow_tma = false"):
+								noTMALoads++
+							default:
+								t.Errorf("%s: load_view_tko missing explicit allow_tma hint: %q", tc.name, op.Attributes)
+							}
+						}
+						for _, reg := range op.Regions {
+							for _, blk := range reg.Blocks {
+								walk(blk.Operations)
+							}
+						}
+					}
+				}
+				walk(mod.Functions[0].Operations)
+
+				if forLoops != 3 {
+					t.Errorf("%s: cuda_tile.for count = %d, want 3 (expert, M, K)", tc.name, forLoops)
+				}
+				if tmaLoads != tc.wantTMALoads {
+					t.Errorf("%s: TMA load_view_tko count = %d, want %d", tc.name, tmaLoads, tc.wantTMALoads)
+				}
+				if noTMALoads != tc.wantNoTMALoads {
+					t.Errorf("%s: non-TMA load_view_tko count = %d, want %d", tc.name, noTMALoads, tc.wantNoTMALoads)
+				}
+			})
+		}
+	})
+
 	t.Run("sass_classifier", func(t *testing.T) {
 		dis := &sass.Disassembly{
 			Functions: []*sass.Function{{
