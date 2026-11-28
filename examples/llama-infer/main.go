@@ -385,7 +385,7 @@ func main() {
 		log.Fatalf("llama-infer: %v", err)
 	}
 	switch family {
-	case modelQwen35, modelQwen35MoE, modelAFMoE:
+	case modelQwen35, modelQwen35MoE, modelQwen3Next, modelAFMoE:
 		if !*serve {
 			log.Fatalf("llama-infer: %s checkpoints require -serve", family)
 		}

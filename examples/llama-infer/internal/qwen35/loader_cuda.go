@@ -405,17 +405,23 @@ func LoadGPUWeights(dev *cuda.Device, cfg *Config, modelDir string) (*GPUModelWe
 
 		if lw.IsLinear {
 			la := lp + "linear_attn."
-			if err := uploadLinear(la+"in_proj_qkv", &lw.InProjQKV); err != nil {
-				return nil, err
-			}
-			if err := uploadLinear(la+"in_proj_z", &lw.InProjZ); err != nil {
-				return nil, err
-			}
-			if err := uploadLinear(la+"in_proj_a", &lw.InProjA); err != nil {
-				return nil, err
-			}
-			if err := uploadLinear(la+"in_proj_b", &lw.InProjB); err != nil {
-				return nil, err
+			if cfg.isQwen3Next() {
+				if err := planNextLinear(dev, cfg, idx, la, lw, addTask, &w.TotalBytes); err != nil {
+					return nil, err
+				}
+			} else {
+				if err := uploadLinear(la+"in_proj_qkv", &lw.InProjQKV); err != nil {
+					return nil, err
+				}
+				if err := uploadLinear(la+"in_proj_z", &lw.InProjZ); err != nil {
+					return nil, err
+				}
+				if err := uploadLinear(la+"in_proj_a", &lw.InProjA); err != nil {
+					return nil, err
+				}
+				if err := uploadLinear(la+"in_proj_b", &lw.InProjB); err != nil {
+					return nil, err
+				}
 			}
 			if err := uploadF32(la+"conv1d.weight", &lw.Conv1DW); err != nil {
 				return nil, err

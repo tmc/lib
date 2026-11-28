@@ -13,6 +13,7 @@ const (
 	modelLlama     modelFamily = "llama"
 	modelQwen2     modelFamily = "qwen2"
 	modelQwen3     modelFamily = "qwen3"
+	modelQwen3Next modelFamily = "qwen3_next"
 	modelQwen35    modelFamily = "qwen3_5"
 	modelQwen35MoE modelFamily = "qwen3_5_moe"
 	modelAFMoE     modelFamily = "afmoe"
@@ -38,7 +39,7 @@ func checkpointFamily(dir string) (modelFamily, error) {
 		return "", fmt.Errorf("decode checkpoint configuration: %w", err)
 	}
 	switch cfg.TextConfig.ModelType {
-	case modelQwen35, modelQwen35MoE:
+	case modelQwen35, modelQwen35MoE, modelQwen3Next:
 		return cfg.TextConfig.ModelType, nil
 	}
 	return cfg.ModelType, nil

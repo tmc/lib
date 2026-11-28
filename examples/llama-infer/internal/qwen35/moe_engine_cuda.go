@@ -66,13 +66,23 @@ func (e *Engine) combineMoE(w *gpuMoEWeights, normed, sharedOut cuda.Slice[float
 		}
 	}
 	top := c.ExpertsPerToken
-	if err := e.k.moeRoute.Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(e.stream).Launch(
+	router, threads := e.k.moeRoute, uint32(256)
+	if c.isQwen3Next() {
+		router, threads = e.k.nextRoute, 512
+	}
+	if err := router.Grid(uint32(rows), 1, 1).Block(threads, 1, 1).On(e.stream).Launch(
 		s.router.Ptr(), s.experts.Ptr(), s.weights.Ptr(), int32(c.NumExperts), int32(top),
 	); err != nil {
 		return err
 	}
 	routes := rows * top
 	project := func(p *gpuExpertProjection, in, out cuda.Slice[float32], r, col int, routed int32) error {
+		if c.isQwen3Next() {
+			return e.k.nextMoEFP8.Grid(uint32((r+3)/4), uint32(routes), 1).Block(128, 1, 1).On(e.stream).Launch(
+				p.data.Ptr(), p.scales.Ptr(), s.experts.Ptr(),
+				in.Ptr(), out.Ptr(), int32(r), int32(col), int32(top), routed,
+			)
+		}
 		return e.k.moeNVFP4.Grid(uint32((r+3)/4), uint32(routes), 1).Block(128, 1, 1).On(e.stream).Launch(
 			p.data.Ptr(), p.scales.Ptr(), p.global.Ptr(), s.experts.Ptr(),
 			in.Ptr(), out.Ptr(), int32(r), int32(col), int32(top), routed,

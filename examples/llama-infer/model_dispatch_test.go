@@ -16,6 +16,7 @@ func TestCheckpointFamily(t *testing.T) {
 		{"qwen3", `{"model_type":"qwen3"}`, modelQwen3},
 		{"qwen35", `{"model_type":"qwen3_5","text_config":{"model_type":"qwen3_5_text"}}`, modelQwen35},
 		{"hybrid", `{"model_type":"qwen3_5_moe","text_config":{"model_type":"qwen3_5_moe_text"}}`, modelQwen35MoE},
+		{"coder-next", `{"model_type":"qwen3_next"}`, modelQwen3Next},
 		{"nested", `{"text_config":{"model_type":"qwen3_5_moe"}}`, modelQwen35MoE},
 		{"afmoe", `{"model_type":"afmoe"}`, modelAFMoE},
 	} {

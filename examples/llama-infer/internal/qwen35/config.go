@@ -72,6 +72,9 @@ type rawTextConfig struct {
 	HiddenSize             int      `json:"hidden_size"`
 	IntermediateSize       int      `json:"intermediate_size"`
 	NumExperts             int      `json:"num_experts"`
+	NormTopKProb           bool     `json:"norm_topk_prob"`
+	DecoderSparseStep      int      `json:"decoder_sparse_step"`
+	MLPOnlyLayers          []int    `json:"mlp_only_layers"`
 	ExpertsPerToken        int      `json:"num_experts_per_tok"`
 	ExpertIntermediateSize int      `json:"moe_intermediate_size"`
 	SharedIntermediateSize int      `json:"shared_expert_intermediate_size"`
@@ -229,6 +232,9 @@ func ParseConfig(data []byte) (*Config, error) {
 		}
 	}
 
+	if cfg.isQwen3Next() && (!tc.NormTopKProb || tc.DecoderSparseStep != 1 || len(tc.MLPOnlyLayers) != 0) {
+		return nil, fmt.Errorf("qwen35: unsupported qwen3_next router configuration")
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -237,8 +243,10 @@ func ParseConfig(data []byte) (*Config, error) {
 
 // IsMoE reports whether the model uses routed and shared experts.
 func (c *Config) IsMoE() bool {
-	return c.ModelType == "qwen3_5_moe" || c.ModelType == "qwen3_5_moe_text"
+	return c.ModelType == "qwen3_5_moe" || c.ModelType == "qwen3_5_moe_text" || c.isQwen3Next()
 }
+
+func (c *Config) isQwen3Next() bool { return c.ModelType == "qwen3_next" }
 
 // Validate checks that required architecture dimensions are consistent.
 func (c *Config) Validate() error {
@@ -247,15 +255,22 @@ func (c *Config) Validate() error {
 			c.HiddenSize, c.NumHiddenLayers, c.VocabSize)
 	}
 	if c.IsMoE() {
-		if c.Quant.Method != "modelopt" || c.Quant.Algo != "NVFP4" {
+		maxExperts, maxTop := 256, 8
+		if c.isQwen3Next() {
+			if c.Quant.Method != "fp8" || c.Quant.WeightBlockSize != [2]int{128, 128} ||
+				c.HiddenSize%128 != 0 || c.ExpertIntermediateSize%128 != 0 {
+				return fmt.Errorf("qwen35: qwen3_next needs aligned block-FP8 weights")
+			}
+			maxExperts, maxTop = 512, 16
+		} else if c.Quant.Method != "modelopt" || c.Quant.Algo != "NVFP4" {
 			return fmt.Errorf("qwen35: MoE needs a ModelOpt NVFP4 checkpoint")
 		}
 		if c.HeadDim != 256 || c.LinearKeyHeadDim != 128 || c.LinearValueHeadDim != 128 ||
 			c.LinearConvKernelDim != 4 || !c.AttnOutputGate {
 			return fmt.Errorf("qwen35: unsupported MoE attention dimensions")
 		}
-		if c.NumExperts < 1 || c.NumExperts > 256 || c.ExpertsPerToken < 1 ||
-			c.ExpertsPerToken > 8 || c.ExpertsPerToken > c.NumExperts ||
+		if c.NumExperts < 1 || c.NumExperts > maxExperts || c.ExpertsPerToken < 1 ||
+			c.ExpertsPerToken > maxTop || c.ExpertsPerToken > c.NumExperts ||
 			c.ExpertIntermediateSize <= 0 || c.ExpertIntermediateSize%32 != 0 ||
 			c.HiddenSize%32 != 0 || c.IntermediateSize <= 0 {
 			return fmt.Errorf("qwen35: unsupported MoE dimensions: experts=%d per token=%d hidden=%d expert=%d shared=%d",

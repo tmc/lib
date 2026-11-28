@@ -119,31 +119,37 @@ func planMoEWeights(dev *cuda.Device, cfg *Config, idx *SafetensorsIndex, mlp st
 		{"up_proj", cfg.ExpertIntermediateSize, cfg.HiddenSize, &w.up},
 		{"down_proj", cfg.HiddenSize, cfg.ExpertIntermediateSize, &w.down},
 	} {
-		weightBytes := proj.rows * (proj.cols / 2)
-		scaleBytes := proj.rows * (proj.cols / 16)
+		type tensorPart struct {
+			suffix string
+			dtype  string
+			rows   int
+			cols   int
+			bytes  int
+			dst    *cuda.Slice[byte]
+		}
+		parts := []tensorPart{
+			{".weight", "U8", proj.rows, proj.cols / 2, proj.rows * (proj.cols / 2), &proj.dst.data},
+			{".weight_scale", "F8_E4M3", proj.rows, proj.cols / 16, proj.rows * (proj.cols / 16), &proj.dst.scales},
+		}
+		if cfg.isQwen3Next() {
+			scaleRows, scaleCols := proj.rows/128, proj.cols/128
+			parts = []tensorPart{
+				{".weight", "F8_E4M3", proj.rows, proj.cols, proj.rows * proj.cols, &proj.dst.data},
+				{".weight_scale_inv", "BF16", scaleRows, scaleCols, scaleRows * scaleCols * 2, &proj.dst.scales},
+			}
+		}
 		for expert := range cfg.NumExperts {
 			base := fmt.Sprintf("%sexperts.%d.%s", mlp, expert, proj.name)
-			for _, part := range []struct {
-				suffix string
-				dtype  string
-				bytes  int
-				stride int
-				dst    *cuda.Slice[byte]
-			}{
-				{".weight", "U8", weightBytes, proj.cols / 2, &proj.dst.data},
-				{".weight_scale", "F8_E4M3", scaleBytes, proj.cols / 16, &proj.dst.scales},
-			} {
+			for _, part := range parts {
 				name := base + part.suffix
 				loc, ok := idx.Tensors[name]
-				if !ok || loc.Entry.DType != part.dtype || loc.Entry.ByteLen() != int64(part.bytes) ||
-					len(loc.Entry.Shape) != 2 || loc.Entry.Shape[0] != proj.rows || loc.Entry.Shape[1] != part.stride {
-					return fmt.Errorf("qwen35: missing or incompatible NVFP4 tensor %s", name)
+				if !ok || !hasShape(loc.Entry, part.dtype, part.rows, part.cols) || loc.Entry.ByteLen() != int64(part.bytes) {
+					return fmt.Errorf("qwen35: missing or incompatible expert tensor %s", name)
 				}
 				if err := add(name, func(f *os.File, scratch []byte) error {
 					if part.dst.Len() == 0 {
 						sl, err := cuda.AllocManaged[byte](dev, cfg.NumExperts*part.bytes)
 						if err != nil {
-							_ = sl.Close()
 							return err
 						}
 						*part.dst = sl
@@ -154,6 +160,9 @@ func planMoEWeights(dev *cuda.Device, cfg *Config, idx *SafetensorsIndex, mlp st
 				}); err != nil {
 					return err
 				}
+			}
+			if cfg.isQwen3Next() {
+				continue
 			}
 			name := base + ".weight_scale_2"
 			loc, ok := idx.Tensors[name]
