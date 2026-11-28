@@ -456,8 +456,8 @@ func TestNativeSwitchDefaultsMatchAgent(t *testing.T) {
 			defaults = append(defaults, k.Name+"="+k.Default)
 		}
 	}
-	if len(defaults) != 32 {
-		t.Fatalf("%d switch defaults, want 32", len(defaults))
+	if len(defaults) != 34 {
+		t.Fatalf("%d switch defaults, want 34", len(defaults))
 	}
 	capability := func(extra []string) map[string]any {
 		dir := t.TempDir()

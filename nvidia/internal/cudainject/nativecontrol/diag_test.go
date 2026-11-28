@@ -90,6 +90,9 @@ var diagEnv = []string{
 	"CUDAPROF_DIAG_TIMING=1",
 	"CUDAPROF_ARGS=1",
 	"CUDAPROF_FLUSH_INTERVAL_MS=20",
+	// Pin the ring to 2048 slots so 6x3000 records reliably fill it and trigger
+	// admission waits even under host load (default ring is 16384 slots).
+	"CUDAPROF_PENDING_RECORDS=2048",
 	// Holding each batch back fills the ring, so admission waits.
 	"CUDAPROF_TEST_DRAIN_DELAY_US=2000",
 }
