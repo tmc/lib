@@ -265,3 +265,61 @@ func TestVerifyPairedLoadRequiresExplicitAdapterResult(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyAdapterEnvironment(t *testing.T) {
+	t.Setenv("PATH", "/caller-controlled")
+	t.Setenv("LC_ALL", "caller-locale")
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("PYTHONPATH", "/caller-python")
+	t.Setenv("LD_LIBRARY_PATH", "/caller-loader")
+	t.Setenv("HOME", "/caller-home")
+
+	t.Run("paired", func(t *testing.T) {
+		plan := []byte(`{"source_recipe":"batch-argmax-paired-load-v1"}`)
+		campaign := testCampaign(t, plan)
+		reply, err := json.Marshal(pairedLoadReview{
+			Schema: "cudaprof-site-paired-load/v1", Campaign: hash(campaign), Plan: hash(plan),
+			GPU: testGPU, Evidence: hash([]byte("reviewed campaign evidence")),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyAdapterScript(t, campaign, plan, `
+test "$PATH" = /usr/bin:/bin &&
+test "$LC_ALL" = C &&
+test "${TMPDIR+x}${PYTHONPATH+x}${LD_LIBRARY_PATH+x}${HOME+x}" = "" ||
+exit 41
+printf '%s\n' '`+string(reply)+`'
+`)
+	})
+	t.Run("legacy", func(t *testing.T) {
+		plan := []byte(`{}`)
+		verifyAdapterScript(t, testCampaign(t, plan), plan, `
+test "$PATH" = /caller-controlled &&
+test "$LC_ALL" = caller-locale &&
+test -n "$TMPDIR" &&
+test "$PYTHONPATH" = /caller-python &&
+test "$LD_LIBRARY_PATH" = /caller-loader &&
+test "$HOME" = /caller-home
+`)
+	})
+}
+
+func verifyAdapterScript(t *testing.T, campaign, plan []byte, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	receipt, exe := filepath.Join(dir, "receipt"), filepath.Join(dir, "adapter")
+	if err := os.WriteFile(receipt, []byte(`{"schema":"independent-fixture"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("#!/bin/sh\n" + script)
+	if err := os.WriteFile(exe, content, 0700); err != nil {
+		t.Fatal(err)
+	}
+	e, err := Verify(t.Context(), Options{
+		Executable: exe, ExecutableSHA256: hash(content), Receipt: receipt, GPU: testGPU,
+	}, campaign, plan)
+	if err != nil || !e.Binding().Valid() {
+		t.Fatalf("adapter rejected: %+v, %v", e.Binding(), err)
+	}
+}

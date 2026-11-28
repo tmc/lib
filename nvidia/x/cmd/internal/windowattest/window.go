@@ -132,6 +132,9 @@ func Verify(ctx context.Context, opts Options, campaign, plan []byte) (Evidence,
 		defer cancel()
 		cmd := exec.CommandContext(ctx, path, args...)
 		if proposal.Recipe != "" {
+			// Execute the reviewed paired adapter without caller-controlled
+			// loader, interpreter or temporary-directory settings.
+			cmd.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin"}
 			cmd.Stdout = &boundedReply{buf: &reply}
 		}
 		return cmd.Run()
