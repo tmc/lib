@@ -216,7 +216,7 @@ func captureToAdviseFindings(cap *cudaprof.Capture, captureDigest, device string
 	if err != nil || rep == nil || len(rep.Items) == 0 {
 		return nil
 	}
-	nowNs := time.Now().UTC().UnixNano()
+	now := time.Now().UTC()
 	rows := make([]tracedb.AdviseFindingRow, 0, len(rep.Items))
 	for _, item := range rep.Items {
 		srcLoc := item.SourceLocation()
@@ -227,6 +227,7 @@ func captureToAdviseFindings(cap *cudaprof.Capture, captureDigest, device string
 		evMap := map[string]any{
 			"severity":          string(item.Severity),
 			"evidence_level":    string(item.EvidenceLevel),
+			"bound_class":       string(advise.InferBoundClass(item)),
 			"finding":           item.Finding,
 			"device_time_nanos": item.DeviceTimeNanos,
 			"share_of_profile":  item.ShareOfProfile,
@@ -240,14 +241,15 @@ func captureToAdviseFindings(cap *cudaprof.Capture, captureDigest, device string
 			FindingID:     fid,
 			RuleID:        item.Rule,
 			RuleVersion:   ruleVer,
+			Device:        device,
 			Kernel:        item.Location.Kernel,
+			KernelClass:   strings.ToLower(string(item.Category)),
 			SourceLoc:     srcLoc,
 			CaptureDigest: captureDigest,
-			Device:        device,
-			KernelClass:   strings.ToLower(string(item.Category)),
-			BoundClass:    string(advise.InferBoundClass(item)),
-			EvidenceJSON:  string(evBytes),
-			SurfacedAtNs:  nowNs,
+			Severity:      string(item.Severity),
+			Summary:       item.Finding,
+			MetricsJSON:   string(evBytes),
+			SurfacedAt:    now,
 		})
 	}
 	return rows
@@ -320,7 +322,11 @@ func writeTraceDBNDJSON(w io.Writer, spans []tracedb.TraceSpan, findings []trace
 		rec := make(map[string]any, len(findingCols)+1)
 		rec["table"] = "advise_findings"
 		for i, col := range findingCols {
-			rec[col] = vals[i]
+			if ts, ok := vals[i].(time.Time); ok {
+				rec[col] = ts.UTC().Format("2006-01-02 15:04:05.999999999")
+			} else {
+				rec[col] = vals[i]
+			}
 		}
 		if err := enc.Encode(rec); err != nil {
 			return err
