@@ -12,12 +12,13 @@ var tcgen05Aligned = regexp.MustCompile(`tcgen05\.[\w.:]*\.sync\.aligned`)
 // source src, and every call of a function issuing one, is reached by all
 // lanes of a warp or none. It returns the number of such sites and those
 // governed by a condition that may depend on the lane id: the condition of
-// an enclosing if, for or while statement, or of an earlier if statement
-// that returns. Each Site's Cond is that condition. A condition such as
-// tid < L is reported even when L is a multiple of 32; write it in warps,
-// warp < L / 32, so the source says it holds for whole warps. Only
-// threadIdx.x compared with a literal multiple of 32 is taken to hold for
-// whole warps.
+// an enclosing if, for, while or switch statement; of an earlier if that
+// returns; of an earlier if in the same loop body that continues; or of an
+// if anywhere in the loop body that breaks. Each Site's Cond is that
+// condition. A condition such as tid < L is reported even when L is a
+// multiple of 32; write it in warps, warp < L / 32, so the source says it
+// holds for whole warps. Only threadIdx.x compared with a literal multiple
+// of 32 is taken to hold for whole warps.
 func CheckCUDAConvergence(src string) (n int, bad []Site, err error) {
 	toks := tokenize(src)
 	p := &program{funcs: map[string][]*function{}}
@@ -94,15 +95,18 @@ type guard struct {
 	from, to int
 }
 
-// guards returns the lane-dependent conditions of f's if, for and while
-// statements, each with the tokens it governs: the statement's body and
-// else branch, and, for an if whose body returns, the rest of f.
+// guards returns the lane-dependent conditions of f's if, for, while and
+// switch statements, each with the tokens it governs: the statement's body
+// and else branch; for an if whose body returns, the rest of f (or of the
+// enclosing lambda); for one that continues, the rest of its loop body; and
+// for one that breaks, all of its loop body.
 func (f *function) guards(p *program) []guard {
 	b := f.body
+	loops := loopBodies(b)
 	var gs []guard
 	for i := 0; i < len(b); i++ {
 		kw := b[i].s
-		if kw != "if" && kw != "for" && kw != "while" || i+1 >= len(b) || b[i+1].s != "(" {
+		if kw != "if" && kw != "for" && kw != "while" && kw != "switch" || i+1 >= len(b) || b[i+1].s != "(" {
 			continue
 		}
 		if kw == "while" && i > 0 && b[i-1].s == "}" && isDoWhile(b, i) {
@@ -125,11 +129,68 @@ func (f *function) guards(p *program) []guard {
 			end = stmtEnd(b, end+2)
 		}
 		gs = append(gs, guard{cond: cond, from: close + 1, to: end + 1})
-		if kw == "if" && hasReturn(b[close+1:end+1]) {
+		if kw != "if" {
+			continue
+		}
+		if hasReturn(b[close+1 : end+1]) {
 			gs = append(gs, guard{cond: cond, from: end + 1, to: lambdaEnd(b, i)})
+		}
+		// A continue skips the rest of its loop's body; a break skips the
+		// rest of the body and every later iteration, so all of it.
+		loop := innermost(loops, i)
+		if loop.to == 0 {
+			continue
+		}
+		for j := close + 1; j <= end; j++ {
+			if (b[j].s == "continue" || b[j].s == "break") && innermost(loops, j) == loop && !inLambda(b[close+1:j+1], j-close-1) {
+				if b[j].s == "break" && loop.kw == "switch" {
+					continue
+				}
+				from := end + 1
+				if b[j].s == "break" {
+					from = loop.from
+				}
+				gs = append(gs, guard{cond: cond, from: from, to: loop.to})
+			}
 		}
 	}
 	return gs
+}
+
+// A loopBody is the body tokens [from, to) of a for, while, do or switch
+// statement.
+type loopBody struct {
+	kw       string
+	from, to int
+}
+
+func loopBodies(b []token) []loopBody {
+	var ls []loopBody
+	for i := 0; i < len(b); i++ {
+		switch kw := b[i].s; kw {
+		case "for", "while", "switch":
+			if i+1 >= len(b) || b[i+1].s != "(" || kw == "while" && i > 0 && b[i-1].s == "}" && isDoWhile(b, i) {
+				continue
+			}
+			close := match(b, i+1)
+			ls = append(ls, loopBody{kw, close + 1, stmtEnd(b, close+1) + 1})
+		case "do":
+			ls = append(ls, loopBody{kw, i + 1, stmtEnd(b, i+1) + 1})
+		}
+	}
+	return ls
+}
+
+// innermost returns the smallest of ls whose body contains b[i], or the
+// zero loopBody.
+func innermost(ls []loopBody, i int) loopBody {
+	var in loopBody
+	for _, l := range ls {
+		if l.from <= i && i < l.to && (in.to == 0 || l.to-l.from < in.to-in.from) {
+			in = l
+		}
+	}
+	return in
 }
 
 // isDoWhile reports whether the while at b[i], after a closing brace, ends

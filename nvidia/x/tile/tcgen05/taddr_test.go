@@ -1,6 +1,7 @@
 package tcgen05
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/tmemaddr"
@@ -124,6 +125,41 @@ func TestTMEMConvergence(t *testing.T) {
 			}
 			for _, s := range bad {
 				t.Errorf("lane-dependent condition: %v", s)
+			}
+		})
+	}
+}
+
+// TestTMEMConvergenceMutation checks that TestTMEMConvergence would see a
+// lane-dependent continue that skips a load: TCGen05LdRed's NaN path
+// continues after the iteration's eg_tcgen05_ld_row, which every lane
+// reaches, and is not reported; moving a NaN test before the load is.
+func TestTMEMConvergenceMutation(t *testing.T) {
+	src, err := TCGen05LdRed{M: 128, N: 128, RedOp: LdRedMax, Abs: true, NaN: true, Target: "sm_103a"}.CUDAFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const load = "            const float raw = eg_tcgen05_ld_row(tmem, warp, base_taddr + (uint32_t)col);\n"
+	if strings.Count(src, load) != 1 {
+		t.Fatalf("source has %d copies of the load %q, want 1", strings.Count(src, load), load)
+	}
+	tests := []struct {
+		name string
+		src  string
+		bad  bool
+	}{
+		{"as emitted", src, false},
+		{"continue before the load", strings.Replace(src, load, "            if (isnan(in_tmem[row * N + col])) continue;\n"+load, 1), true},
+		{"break after the load", strings.Replace(src, load, load+"            if (isnan(raw)) break;\n", 1), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, bad, err := tmemaddr.CheckCUDAConvergence(tt.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(bad) > 0; got != tt.bad {
+				t.Errorf("lane-dependent condition reported = %v, want %v (%v)", got, tt.bad, bad)
 			}
 		})
 	}

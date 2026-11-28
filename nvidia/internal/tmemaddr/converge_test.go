@@ -37,6 +37,13 @@ __global__ void k(int M, const float* in) {
 		{"lane loop", "for (int i = lane; i < 4; i += 32) st_row(warp, i, 0);", true},
 		{"uniform loop", "for (int i = 0; i < M; ++i) st_row(warp, i, 0);", false},
 		{"while", "int i = tid; while (i < M) { st_row(warp, 0, 0); i += 128; }", true},
+		{"continue before", "for (int c = 0; c < M; ++c) { if (in[row] != in[row]) continue; st_row(warp, c, 0); }", true},
+		{"continue after", "for (int c = 0; c < M; ++c) { st_row(warp, c, 0); if (in[row] != in[row]) continue; M--; }", false},
+		{"break after", "for (int c = 0; c < M; ++c) { st_row(warp, c, 0); if (in[row + c] < 0) break; }", true},
+		{"break in inner loop", "for (int c = 0; c < M; ++c) { for (int j = 0; j < 4; ++j) if (lane == j) break; st_row(warp, c, 0); }", false},
+		{"lane switch", "switch (lane) { case 0: st_row(warp, 0, 0); break; }", true},
+		{"break in switch", "for (int c = 0; c < M; ++c) { switch (lane) { case 0: break; } st_row(warp, c, 0); }", false},
+		{"uniform continue", "for (int c = 0; c < M; ++c) { if (warp == 1) continue; st_row(warp, c, 0); }", false},
 		{"lambda return", "auto f = [&]() { if (lane) return; };\n f();\n st_row(warp, 0, 0);", false},
 	}
 	for _, tt := range tests {
