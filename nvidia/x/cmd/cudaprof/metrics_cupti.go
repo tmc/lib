@@ -22,7 +22,8 @@ func (cuptiMetrics) Chips() ([]string, error) {
 	return cuptix.SupportedChips()
 }
 
-// Plan configures names for chip. It needs no device.
+// Plan configures the requested metric names for a chip without creating
+// a device context. A rejected name is resolved per chip by planChip.
 func (cuptiMetrics) Plan(chip string, names []string) (metricsPlan, error) {
 	p, err := cuptix.NewPlan(chip, nil, names, 16<<20)
 	if err != nil {

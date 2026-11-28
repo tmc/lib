@@ -523,6 +523,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	// that an idle-dominated capture says so above every kernel-time finding.
 	auditDeviceDutyCycle(cap, report)
 	auditCommunication(cap, report)
+	auditFabric(cap.Files["capture-status.json"], report)
 	auditKVCache(cap, report)
 	auditRetainedDependencies(cap, report)
 	auditPMSampling(cap, report)

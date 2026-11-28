@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // Hardware counters in a capture.
@@ -58,7 +60,7 @@ const (
 // costs a second pass.
 var metricSets = map[string][]string{
 	"icache":    {metricNoInstruction, metricWarpsActive, metricIDCRequests, metricIDCMisses, metricGCCRequests, metricGCCMisses, metricInstructions},
-	"icache-l2": {metricNoInstruction, metricWarpsActive, metricIDCRequests, metricIDCMisses, metricGCCRequests, metricGCCMisses, metricInstructions, metricL2Sectors, metricL2Misses},
+	"icache-l2": {metricNoInstruction, metricWarpsActive, metricIDCRequests, metricIDCMisses, metricGCCRequests, metricGCCMisses, metricInstructions, metricL2Sectors, metricL2Misses, advise.L2FabricRead, advise.L2FabricWrite, advise.L2TotalSectors},
 }
 
 // metricSetNames lists the named sets in a fixed order.
@@ -301,6 +303,9 @@ type kernelMetrics struct {
 
 // metricSet is one complete set of counter values for one kernel.
 type metricSet struct {
+	// FabricRatio is absent unless all three sector counters were evaluated.
+	FabricRatio *float64 `json:"l2_fabric_ratio,omitempty"`
+
 	PID    uint64    `json:"pid"`
 	Values []float64 `json:"values,omitempty"`
 	Nanos  uint64    `json:"ns"`
@@ -748,6 +753,9 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			set := metricSet{PID: a.PID, Nanos: s.Nanos}
 			if set.Error = foreign; foreign == "" {
 				set.Values, set.Error = m.evaluate(fmt.Sprintf("%s-%d.cdi", strings.TrimSuffix(path, ".json"), s.Image), s.Ranges)
+			}
+			if v, ok := advise.L2FabricRatio(m.Names, set.Values); ok && set.Error == "" {
+				set.FabricRatio = &v
 			}
 			km.Sets = append(km.Sets, set)
 			p.Sets++

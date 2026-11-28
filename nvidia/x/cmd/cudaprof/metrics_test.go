@@ -1520,3 +1520,21 @@ func TestCollectMetricsGraphReplay(t *testing.T) {
 		t.Errorf("without a graph: reason %q, %d graph records, note %q", m.Reason, m.GraphRecords, m.GraphNote)
 	}
 }
+
+func TestFabricCounterAvailability(t *testing.T) {
+	names, err := parseMetricsSpec("icache-l2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, missing := range names[len(names)-3 : len(names)-1] {
+		t.Run(missing, func(t *testing.T) {
+			c := planChip(stubMetrics{lacks: map[string]bool{missing: true}}, "GB10", names)
+			if len(c.unavailable) != 1 || c.unavailable[0].Name != missing {
+				t.Fatalf("unavailable = %+v, want %s", c.unavailable, missing)
+			}
+			if c.plan != nil {
+				defer c.plan.Close()
+			}
+		})
+	}
+}
