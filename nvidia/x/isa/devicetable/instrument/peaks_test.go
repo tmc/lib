@@ -88,3 +88,25 @@ func TestPeakReceipt(t *testing.T) {
 		})
 	}
 }
+
+func TestGB300FoldedMeasuredPeaks(t *testing.T) {
+	for _, dev := range []string{"NVIDIA GB300", "NVIDIA GB300 Max-Q"} {
+		c, err := obsmodel.LookupDeviceCeiling(dev, obsmodel.DeviceResident)
+		if err != nil {
+			t.Fatalf("LookupDeviceCeiling(%q): %v", dev, err)
+		}
+		if c.PeakTFLOPS != 73.32 || c.ComputeProvenance != obsmodel.Measured {
+			t.Errorf("%s FP32 = (%v, %q), want (73.32, measured)", dev, c.PeakTFLOPS, c.ComputeProvenance)
+		}
+		if c.PeakMemoryGBps != 7545.0 || c.MemoryProvenance != obsmodel.Measured {
+			t.Errorf("%s HBM = (%v, %q), want (7545, measured)", dev, c.PeakMemoryGBps, c.MemoryProvenance)
+		}
+		bf16, ok := c.PrecisionPeaks[obsmodel.BF16Tensor]
+		if !ok || bf16.PeakTFLOPS != 2416.14 || bf16.Provenance != obsmodel.Measured {
+			t.Errorf("%s BF16 = %+v, want (2416.14, measured)", dev, bf16)
+		}
+		if len(c.PrecisionPeaks) != 1 {
+			t.Errorf("%s PrecisionPeaks = %v, want only BF16Tensor", dev, c.PrecisionPeaks)
+		}
+	}
+}

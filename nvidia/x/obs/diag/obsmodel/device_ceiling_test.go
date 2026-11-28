@@ -55,6 +55,8 @@ func TestLookupDeviceCeilingPrecisionPeaksAndDefensiveClone(t *testing.T) {
 		{"NVIDIA L4", DeviceResident, "sm_89", 2040, 30.29, 80.08, 261.6},
 		{"NVIDIA GB10", DeviceResident, "sm_121", 3003, 40.0, 88.46, 239.6},
 		{"NVIDIA GB10", HostPageTableResident, "sm_121", 3003, 40.0, 88.46, 162.4},
+		{"NVIDIA GB300", DeviceResident, "sm_103a", 2070, 73.32, 2416.14, 7545.0},
+		{"NVIDIA GB300 Max-Q", DeviceResident, "sm_103a", 2070, 73.32, 2416.14, 7545.0},
 	} {
 		c, err := LookupDeviceCeiling(tc.device, tc.res)
 		if err != nil {
@@ -151,8 +153,9 @@ func TestDevices(t *testing.T) {
 }
 
 // TestGB300MeasuredDeviceCeiling verifies that GB300 (sm_103a) carries the
-// receipt-backed 7,545 GB/s HBM bandwidth (Measured) and leaves unreceipted
-// FP32 and BF16 compute peaks explicitly Unmeasured / absent.
+// receipt-backed 7,545 GB/s HBM bandwidth, 73.32 TFLOPS dense FP32 FMA peak,
+// and 2416.14 TFLOPS dense BF16 tcgen05.mma peak (all Measured), while leaving
+// unmeasured precisions (FP16, FP8, FP64) absent.
 func TestGB300MeasuredDeviceCeiling(t *testing.T) {
 	for _, dev := range []string{"NVIDIA GB300", "NVIDIA GB300 Max-Q"} {
 		t.Run(dev, func(t *testing.T) {
@@ -169,36 +172,51 @@ func TestGB300MeasuredDeviceCeiling(t *testing.T) {
 			if c.PeakMemoryGBps != 7545.0 || c.MemoryProvenance != Measured {
 				t.Errorf("Memory = (%v, %q), want (7545, measured)", c.PeakMemoryGBps, c.MemoryProvenance)
 			}
-			if c.PeakTFLOPS != 0 || c.ComputeProvenance != Unmeasured {
-				t.Errorf("Compute = (%v, %q), want (0, unmeasured)", c.PeakTFLOPS, c.ComputeProvenance)
+			if c.PeakTFLOPS != 73.32 || c.ComputeProvenance != Measured {
+				t.Errorf("Compute = (%v, %q), want (73.32, measured)", c.PeakTFLOPS, c.ComputeProvenance)
 			}
-			if len(c.PrecisionPeaks) != 0 {
-				t.Errorf("PrecisionPeaks = %v, want empty (no receipted compute peaks)", c.PrecisionPeaks)
+			if len(c.PrecisionPeaks) != 1 {
+				t.Fatalf("PrecisionPeaks = %v, want only BF16Tensor", c.PrecisionPeaks)
+			}
+			bf16, ok := c.PrecisionPeaks[BF16Tensor]
+			if !ok || bf16.PeakTFLOPS != 2416.14 || bf16.Provenance != Measured {
+				t.Errorf("PrecisionPeaks[BF16Tensor] = %+v, want (2416.14, measured)", bf16)
+			}
+			for _, tok := range []string{"sm_103a", "580.178.04", "13.0", "13.0.88", "TestMeasurePeakFLOPSNative", "2416.14"} {
+				if !strings.Contains(bf16.Citation, tok) {
+					t.Errorf("BF16Tensor citation %q missing %q", bf16.Citation, tok)
+				}
 			}
 			if err := ValidateCeiling(c); err != nil {
 				t.Errorf("ValidateCeiling = %v, want nil", err)
 			}
 
 			m := NewModelWithCeiling(c)
-			for _, p := range []Precision{FP32, BF16Tensor, FP8Tensor, FP16Tensor} {
+			if peak, prov, err := m.PeakTFLOPSFor(FP32); err != nil || peak != 73.32 || prov != Measured {
+				t.Errorf("PeakTFLOPSFor(FP32) = (%v, %q, %v), want (73.32, measured, nil)", peak, prov, err)
+			}
+			if peak, prov, err := m.PeakTFLOPSFor(BF16Tensor); err != nil || peak != 2416.14 || prov != Measured {
+				t.Errorf("PeakTFLOPSFor(BF16Tensor) = (%v, %q, %v), want (2416.14, measured, nil)", peak, prov, err)
+			}
+			for _, p := range []Precision{FP64, FP16, FP8Tensor, FP16Tensor, TF32Tensor} {
 				if peak, _, err := m.PeakTFLOPSFor(p); err == nil || peak != 0 {
 					t.Errorf("PeakTFLOPSFor(%s) = (%v, %v), want error and 0 (unmeasured)", p, peak, err)
 				}
 			}
 
-			// Memory-only floor works against the measured 7,545 GB/s ceiling.
+			// Memory-bound FP32 floor uses both measured ceilings (7,545 GB/s and 73.32 TFLOPS).
 			j := m.Floor(Operation{Name: "stream_read", Bytes: 7545000, FLOPs: 7545000, Precision: FP32})
-			if j.Basis != FloorFromMemoryOnly || j.Axis != MemoryLimited || j.CeilingProvenance != Measured {
-				t.Errorf("Floor = %+v, want memory_only/memory/measured", j)
+			if j.Basis != FloorFromBothAxes || j.Axis != MemoryLimited || j.CeilingProvenance != Measured {
+				t.Errorf("Floor = %+v, want memory_and_compute/memory/measured", j)
 			}
-			if j.ComputeFloorNs != FloorUnavailable {
-				t.Errorf("ComputeFloorNs = %v, want FloorUnavailable", j.ComputeFloorNs)
+			if j.ComputeFloorNs <= 0 {
+				t.Errorf("ComputeFloorNs = %v, want > 0 from measured 73.32 TFLOPS FP32 peak", j.ComputeFloorNs)
 			}
 			if j.MemoryFloorNs != 1000.0 {
 				t.Errorf("MemoryFloorNs = %v, want 1000.0", j.MemoryFloorNs)
 			}
 
-			// Evaluate scores memory-bound work against 7,545 GB/s rather than returning 0 efficiency.
+			// Evaluate scores memory-bound work against 7,545 GB/s.
 			pt := m.Evaluate("stream_read", 7545000, 7545000, 1100)
 			if pt.LimitingAxis != MemoryLimited || pt.CeilingProvenance != Measured || pt.Classification != ClassMemoryBound {
 				t.Errorf("Evaluate = %+v, want memory_bound/memory/measured", pt)
