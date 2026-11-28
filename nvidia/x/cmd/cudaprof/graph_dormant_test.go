@@ -261,7 +261,7 @@ func TestStubAgentGraphTraceStickyAcrossRange(t *testing.T) {
 	// cupti_agent_control.c parses: argv[1]=scenario, argv[2]=threads, argv[3]=buffers,
 	// argv[4]=per_buffer, argv[5]=pause_us, argv[6]=cycles/domain,
 	// argv[7]=markers, argv[8]=memsets, argv[9]=undecoded, argv[10]=overheads, argv[11]=graph_traces.
-	cmd := exec.Command(target, "dormant", "1", "1", "4", "0", "1", "0", "0", "0", "0", "3")
+	cmd := exec.Command(target, "dormant", "1", "1", "4", "0", "2", "0", "0", "0", "0", "3")
 	cmd.Env = append(slices.Clone(base),
 		"CUDAPROF_TRANSPORT="+dir,
 		"CUDAPROF_SESSION="+session,
@@ -277,6 +277,9 @@ func TestStubAgentGraphTraceStickyAcrossRange(t *testing.T) {
 	if err := json.Unmarshal(out, &rep); err != nil {
 		t.Fatalf("decode report %q: %v", out, err)
 	}
+	if rep.Cycles != 2 || rep.BeforeRuntimeGraphLaunch != 0 || rep.AfterRuntimeGraphLaunch != 0 {
+		t.Fatalf("two-cycle dormant graph hooks: %+v", rep)
+	}
 	// GRAPH_TRACE must stay enabled before and after the range (1 kind enabled
 	// while closed, since neither graph_lifecycle nor annotate_graphs is set).
 	if rep.BeforeKinds != 1 {
@@ -285,8 +288,8 @@ func TestStubAgentGraphTraceStickyAcrossRange(t *testing.T) {
 	if rep.AfterKinds != 1 {
 		t.Errorf("after_kinds = %d, want 1 (sticky GRAPH_TRACE)", rep.AfterKinds)
 	}
-	// Stub delivered 3 graph_trace records before, 3 inside, 3 after; only the
-	// 3 in-range graph_trace records must be retained in the journal.
+	// Stub delivered 3 graph_trace records per offer across two ranges; only the
+	// 6 in-range graph_trace records must be retained in the journal.
 	journals, _ := filepath.Glob(filepath.Join(dir, "*", "*.journal"))
 	if len(journals) != 1 {
 		t.Fatalf("journals = %q, want 1", journals)
@@ -304,8 +307,8 @@ func TestStubAgentGraphTraceStickyAcrossRange(t *testing.T) {
 			graphTraces++
 		}
 	}
-	if graphTraces != 3 {
-		t.Errorf("retained graph_trace records = %d, want 3 (out-of-range records must be dropped)", graphTraces)
+	if graphTraces != 6 {
+		t.Errorf("retained graph_trace records = %d, want 6 (out-of-range records must be dropped)", graphTraces)
 	}
 }
 

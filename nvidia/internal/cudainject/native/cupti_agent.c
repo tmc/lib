@@ -5405,8 +5405,19 @@ static void format_buffer_pool(char *buf, size_t size) {
 	if (n < 0 || (size_t)n >= size) snprintf(buf, size, "null");
 }
 
+static int buffer_pool_index(const uint8_t *buffer) {
+	for (int i = 0; i < buffer_count; i++) if (buffer == buffer_pool[i]) return i;
+	return -1;
+}
+
+static void release_buffer_slot(int slot) {
+	atomic_store(&buffer_busy[slot], 0);
+	atomic_fetch_sub(&buffers_held, 1);
+}
+
 static void release_buffer(uint8_t *buffer) {
-	for (int i = 0; i < buffer_count; i++) if (buffer == buffer_pool[i]) { atomic_store(&buffer_busy[i], 0); atomic_fetch_sub(&buffers_held, 1); return; }
+	int slot = buffer_pool_index(buffer);
+	if (slot >= 0) release_buffer_slot(slot);
 }
 
 static int buffers_in_use(void) {
@@ -5476,18 +5487,17 @@ static void buffer_completed_impl(CUcontext context, uint32_t stream_id, uint8_t
 		return;
 	}
 	uintptr_t begin = (uintptr_t)buffer, end, rp;
-	int owned = 0;
-	for (int i = 0; i < buffer_count; i++) if (buffer == buffer_pool[i]) { owned = 1; break; }
-	if (!owned || buffer == NULL || valid_size > size || size > BUFFER_BYTES || begin > UINTPTR_MAX - valid_size) {
+	int buffer_slot = buffer_pool_index(buffer);
+	if (buffer_slot < 0 || buffer == NULL || valid_size > size || size > BUFFER_BYTES || begin > UINTPTR_MAX - valid_size) {
 		const char *failure = "{\"state\":\"producer_failure\",\"error\":\"invalid CUPTI callback buffer span\"}";
 		(void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure));
-		if (owned) release_buffer(buffer);
+		if (buffer_slot >= 0) release_buffer_slot(buffer_slot);
 		atomic_fetch_sub(&callback_active, 1);
 		note_callback_latency(callback_began, 0, 0);
 		return;
 	}
 	if (atomic_load(&callbacks_closed)) {
-		release_buffer(buffer);
+		release_buffer_slot(buffer_slot);
 		atomic_fetch_sub(&callback_active, 1);
 		note_callback_latency(callback_began, 0, 0);
 		return;
@@ -5500,7 +5510,7 @@ static void buffer_completed_impl(CUcontext context, uint32_t stream_id, uint8_t
 	     !atomic_load_explicit(&collecting, memory_order_relaxed) &&
 	     !atomic_load_explicit(&range_draining, memory_order_relaxed) &&
 	     atomic_load_explicit(&in_graph_capture, memory_order_relaxed) == 0) {
-		release_buffer(buffer);
+		release_buffer_slot(buffer_slot);
 		atomic_fetch_sub(&callback_active, 1);
 		note_callback_latency(callback_began, valid_size, 0);
 		return;
@@ -7715,6 +7725,7 @@ static uint8_t *pmsampling_counter_data;
 static size_t pmsampling_counter_data_size;
 static uint32_t pmsampling_device_index;
 static int64_t pmsampling_clock_offset_ns;
+static int pmsampling_clock_calibrated;
 static uint64_t pmsampling_start_ns;
 static uint64_t pmsampling_collection_nanos;
 static char pmsampling_error[256];
@@ -8085,7 +8096,7 @@ static int pmsampling_start_locked(int defer_on_error) {
 		return 1;
 	}
 	atomic_fetch_add(&pmsampling_start_calls, 1);
-	pmsampling_start_ns = now_ns();
+	pmsampling_start_ns = t0;
 	pmsampling_running = 1;
 	pmsampling_was_active = 1;
 	atomic_store(&pmsampling_stop, 0);
@@ -8471,6 +8482,7 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 	}
 
 	pmsampling_clock_offset_ns = 0;
+	pmsampling_clock_calibrated = 0;
 	if (clock_state == AGENT_CLOCK_UNIFIED && pm_api.get_timestamp != NULL) {
 		uint64_t cupti_ts = 0;
 		uint64_t mono_before = now_ns();
@@ -8478,6 +8490,7 @@ static void pmsampling_try_begin(CUcontext ctx, int defer_on_error, CUstream str
 			uint64_t mono_after = now_ns();
 			uint64_t mono_mid = mono_before + (mono_after - mono_before) / 2;
 			pmsampling_clock_offset_ns = (int64_t)mono_mid - (int64_t)cupti_ts;
+			pmsampling_clock_calibrated = 1;
 		}
 	}
 
@@ -8578,6 +8591,18 @@ static void stop_pmsampling_worker(void) {
 	if (pthread_join(pmsampling_thread, NULL) != 0) atomic_store(&producer_failed, 1);
 }
 
+/* A PM window brackets the successful hardware sampler start and stop.
+   Activity envelopes describe device work, which may occupy only part of it. */
+static void pmsampling_write_window(uint64_t end_ns) {
+	if (!pmsampling_clock_calibrated || pmsampling_start_ns == 0 || end_ns <= pmsampling_start_ns) return;
+	char payload[192];
+	int n = snprintf(payload, sizeof(payload),
+		"{\"kind\":\"pmsample_window\",\"device\":%u,\"start\":%" PRIu64 ",\"end\":%" PRIu64 "}",
+		pmsampling_device_index, pmsampling_start_ns, end_ns);
+	if (n > 0 && (size_t)n < sizeof(payload))
+		(void)queue_pending(KIND_PMSAMPLE, end_ns, payload, (size_t)n);
+}
+
 static int pmsampling_set_range(int on) {
 	if (!pmsampling_requested) return 0;
 	if (!on) {
@@ -8599,6 +8624,7 @@ static int pmsampling_set_range(int on) {
 					failed = 1;
 				} else {
 					atomic_fetch_add(&pmsampling_stop_calls, 1);
+					pmsampling_write_window(t1);
 				}
 			}
 			uint64_t end_ns = now_ns();
@@ -8638,7 +8664,10 @@ static void pmsampling_stop_and_drain_once(void) {
 			uint64_t t1 = now_ns();
 			if (t1 > t0) atomic_fetch_add(&pmsampling_stop_nanos, t1 - t0);
 			if (r != CUPTI_SUCCESS) pmsampling_set_error("cuptiPmSamplingStop", r);
-			else atomic_fetch_add(&pmsampling_stop_calls, 1);
+			else {
+				atomic_fetch_add(&pmsampling_stop_calls, 1);
+				pmsampling_write_window(t1);
+			}
 		}
 		uint64_t end_ns = now_ns();
 		if (end_ns > pmsampling_start_ns) pmsampling_collection_nanos += end_ns - pmsampling_start_ns;

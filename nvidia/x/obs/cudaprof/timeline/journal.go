@@ -233,6 +233,7 @@ type Records struct {
 	// PMSamples and PMSampling hold periodic hardware PM sampling records and
 	// collector overhead totals when the capture ran with --pm-sampling.
 	PMSamples  []PMSample
+	PMWindows  []PMWindow
 	PMSampling *PMSamplingOverhead
 
 	// Spans that explain idle rather than occupy the device. None of the
@@ -1138,6 +1139,12 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 					End:      int64(sample.End),
 					Metrics:  sample.Metrics,
 				})
+			case "pmsample_window":
+				window, err := DecodePMWindow(r.Payload, name)
+				if err != nil {
+					return 0, fmt.Errorf("decode PM collection window: %w", err)
+				}
+				out.PMWindows = append(out.PMWindows, window)
 			case "pmsampling":
 				var ov PMSamplingOverhead
 				if err := json.Unmarshal(r.Payload, &ov); err != nil {

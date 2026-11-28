@@ -421,6 +421,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	var workerPCSamples []capturePCSample
 	var workerPCSampling *capturePCSampling
 	var workerPMSamples []timeline.PMSample
+	var workerPMWindows, workerPMDeviceWindows []timeline.PMWindow
 	var workerPMSampling *timeline.PMSamplingOverhead
 	var workerHWTrace *HWTraceSummary
 	workers := make([]captureWorker, 0)
@@ -525,6 +526,8 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 						workerPCSamples = append(workerPCSamples, metrics.pcSamples...)
 						workerPCSampling = mergePCSampling(workerPCSampling, metrics.pcSampling)
 						workerPMSamples = append(workerPMSamples, metrics.pmSamples...)
+						workerPMWindows = append(workerPMWindows, metrics.pmWindows...)
+						workerPMDeviceWindows = append(workerPMDeviceWindows, metrics.pmDeviceWindows(activities)...)
 						workerPMSampling = timeline.MergePMSamplingOverhead(workerPMSampling, metrics.pmSampling)
 						workerHWTrace = mergeHWTrace(workerHWTrace, metrics.hwTrace)
 						workerDropped += records.Dropped
@@ -699,7 +702,9 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 				allPMSamples = append(selectedMetrics.pmSamples, workerPMSamples...)
 			}
 			mergedOverhead := timeline.MergePMSamplingOverhead(selectedMetrics.pmSampling, workerPMSampling)
-			result.PMSampling = summarizeCapturePMSamplingSlices(allPMSamples, mergedOverhead, result.Activities, workerActivities)
+			windows := append(selectedMetrics.pmWindows, workerPMWindows...)
+			device := append(selectedMetrics.pmDeviceWindows(result.Activities), workerPMDeviceWindows...)
+			result.PMSampling = timeline.SummarizePMSamplingWindows(allPMSamples, windows, device, mergedOverhead)
 		}
 		if dedup := uint32(rawPCSamples - len(result.PCSamples)); dedup > 0 && result.PCSampling != nil && result.PCSampling.Written == result.PCSampling.Distinct {
 			if result.PCSampling.Distinct >= dedup {
@@ -852,7 +857,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	result.Args = selectedMetrics.args
 	result.APICallbacks = selectedMetrics.apiCallbacks
 	result.PCSamples, result.PCSampling = selectedMetrics.pcSamples, selectedMetrics.pcSampling
-	result.PMSampling = summarizeCapturePMSampling(selectedMetrics.pmSamples, selectedActivities, selectedMetrics.pmSampling)
+	result.PMSampling = selectedMetrics.pmSummary(selectedActivities)
 	result.HWTrace = selectedMetrics.hwTrace
 	result.RecordLoss = selectedMetrics.loss.orNil()
 	result.ActivityNanos, result.CopyBytes, result.Activities = selectedMetrics.duration, selectedMetrics.copyBytes, selectedActivities
@@ -967,42 +972,30 @@ func isNoCUDAHWTraceFallback(reason string) bool {
 	return strings.Contains(reason, "CU_INIT_FINISHED callback never fired")
 }
 
-func summarizeCapturePMSampling(samples []timeline.PMSample, activities []captureActivity, overhead *timeline.PMSamplingOverhead) *timeline.PMSamplingSummary {
-	return summarizeCapturePMSamplingSlices(samples, overhead, activities)
-}
-
-func summarizeCapturePMSamplingSlices(samples []timeline.PMSample, overhead *timeline.PMSamplingOverhead, activitySlices ...[]captureActivity) *timeline.PMSamplingSummary {
-	if len(samples) == 0 && overhead == nil {
+func (m journalMetrics) pmDeviceWindows(activities []captureActivity) []timeline.PMWindow {
+	if len(m.pmSamples) == 0 {
 		return nil
 	}
-	var winStart, winEnd int64
-	hasWindow := false
-	for _, activities := range activitySlices {
-		for i := range activities {
-			a := &activities[i]
-			switch a.Subtype {
-			case "kernel", "memcpy", "memset", "graph_trace":
-			default:
-				continue
-			}
-			if a.Start == 0 || a.End < a.Start || a.End > math.MaxInt64 {
-				continue
-			}
-			s, e := int64(a.Start), int64(a.End)
-			if !hasWindow {
-				winStart, winEnd = s, e
-				hasWindow = true
-				continue
-			}
-			if s < winStart {
-				winStart = s
-			}
-			if e > winEnd {
-				winEnd = e
-			}
+	var windows []timeline.PMWindow
+	for i := range activities {
+		a := &activities[i]
+		switch a.Subtype {
+		case "kernel", "memcpy", "memset", "graph_trace":
+		default:
+			continue
 		}
+		if !a.Valid || a.Start == 0 || a.End <= a.Start || a.End > math.MaxInt64 {
+			continue
+		}
+		windows = append(windows, timeline.PMWindow{
+			Journal: m.pmSamples[0].Journal, Device: a.Device, Start: int64(a.Start), End: int64(a.End),
+		})
 	}
-	return timeline.SummarizePMSamplingWindow(samples, winStart, winEnd, hasWindow, overhead)
+	return windows
+}
+
+func (m journalMetrics) pmSummary(activities []captureActivity) *timeline.PMSamplingSummary {
+	return timeline.SummarizePMSamplingWindows(m.pmSamples, m.pmWindows, m.pmDeviceWindows(activities), m.pmSampling)
 }
 
 func mergeHWTrace(dst, src *HWTraceSummary) *HWTraceSummary {
@@ -1226,6 +1219,7 @@ type journalMetrics struct {
 	pcSamples                                  []capturePCSample
 	pcSampling                                 *capturePCSampling
 	pmSamples                                  []timeline.PMSample
+	pmWindows                                  []timeline.PMWindow
 	pmSampling                                 *timeline.PMSamplingOverhead
 	hwTrace                                    *HWTraceSummary
 	apiCallSets                                apiCallSets
@@ -1988,11 +1982,18 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				}
 				metrics.pmSamples = append(metrics.pmSamples, timeline.PMSample{
 					Sequence: record.Sequence,
+					Journal:  path,
 					Device:   sample.Device,
 					Start:    int64(sample.Start),
 					End:      int64(sample.End),
 					Metrics:  sample.Metrics,
 				})
+			case "pmsample_window":
+				window, err := timeline.DecodePMWindow(record.Payload, path)
+				if err != nil {
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, fmt.Errorf("decode PM collection window: %w", err)
+				}
+				metrics.pmWindows = append(metrics.pmWindows, window)
 			case "pmsampling":
 				var ov timeline.PMSamplingOverhead
 				if err := json.Unmarshal(record.Payload, &ov); err != nil {

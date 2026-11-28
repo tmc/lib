@@ -291,6 +291,8 @@ type pcSampleRecord struct {
 }
 
 type pmSampleRecord struct {
+	Start           uint64             `json:"start"`
+	End             uint64             `json:"end"`
 	Kind            string             `json:"kind"`
 	Requested       bool               `json:"requested"`
 	Active          bool               `json:"active"`
@@ -644,6 +646,24 @@ func controlBinary(t *testing.T, defines ...string) string {
 		args = append(args, "-Wno-error=format-truncation")
 	}
 	args = append(args, defines...)
+	if slices.Contains(defines, "-DCUDAPROF_TEST_PM_CLOCK=1") {
+		clockStub := filepath.Join(dir, "pm-clock.c")
+		const body = `#define _POSIX_C_SOURCE 200809L
+#include <time.h>
+#include "cupti.h"
+
+CUptiResult cuptiGetTimestamp(uint64_t *value) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return CUPTI_ERROR_NOT_SUPPORTED;
+	*value = (uint64_t)ts.tv_sec * 1000000000 + (uint64_t)ts.tv_nsec;
+	return CUPTI_SUCCESS;
+}
+`
+		if err := os.WriteFile(clockStub, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, clockStub)
+	}
 	args = append(args,
 		filepath.Join(src, "cupti_agent.c"),
 		filepath.Join(src, "testcupti", "stubcupti.c"),
@@ -4439,7 +4459,7 @@ func TestPCSamplingGatedBursts(t *testing.T) {
 // first kernel launch if SetConfig fails on the initial deferred attempt, and
 // still starts immediately on context creation when ungated.
 func TestPMSamplingGatedBursts(t *testing.T) {
-	bin := controlBinary(t, cuda13Build...)
+	bin := controlBinary(t, append(slices.Clone(cuda13Build), "-DCUDAPROF_TEST_PM_CLOCK=1")...)
 	t.Run("gated two bursts", func(t *testing.T) {
 		env := []string{
 			"CUDAPROF_PM_SAMPLING=1",
@@ -4465,14 +4485,21 @@ func TestPMSamplingGatedBursts(t *testing.T) {
 				res.EnableCalls, res.StartCalls, res.StopCalls, res.DisableCalls)
 		}
 		var samples int
+		var windows []pmSampleRecord
 		var summary *pmSampleRecord
 		for i := range c.pmSamples {
 			switch c.pmSamples[i].Kind {
 			case "pmsample":
 				samples++
+			case "pmsample_window":
+				windows = append(windows, c.pmSamples[i])
 			case "pmsampling":
 				summary = &c.pmSamples[i]
 			}
+		}
+		if len(windows) != 2 || windows[0].Start == 0 || windows[0].End <= windows[0].Start ||
+			windows[1].Start <= windows[0].End || windows[1].End <= windows[1].Start {
+			t.Fatalf("PM collection windows = %+v, want two positive ordered spans", windows)
 		}
 		if samples != 2 {
 			t.Fatalf("pmsample records = %d, want 2 (1 per burst)", samples)

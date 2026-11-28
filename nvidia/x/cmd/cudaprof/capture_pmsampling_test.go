@@ -100,9 +100,9 @@ func TestObserveCaptureSessionPMSamplingAndOverview(t *testing.T) {
 	if len(activities) != 1 {
 		t.Fatalf("len(activities) = %d, want 1", len(activities))
 	}
-	sum := summarizeCapturePMSampling(metrics.pmSamples, activities, metrics.pmSampling)
+	sum := metrics.pmSummary(activities)
 	if sum == nil {
-		t.Fatal("summarizeCapturePMSampling = nil, want non-nil")
+		t.Fatal("PM summary = nil, want non-nil")
 	}
 	if sum.Samples != 2 || sum.AlignedSamples != 2 {
 		t.Fatalf("Samples/AlignedSamples = %d/%d, want 2/2", sum.Samples, sum.AlignedSamples)
@@ -175,9 +175,9 @@ func TestObserveCaptureSessionPMSamplingPartialFallbackAndDegraded(t *testing.T)
 	if err != nil {
 		t.Fatalf("observeJournal (partial fallback): %v", err)
 	}
-	sum := summarizeCapturePMSampling(metrics.pmSamples, activities, metrics.pmSampling)
+	sum := metrics.pmSummary(activities)
 	if sum == nil {
-		t.Fatal("summarizeCapturePMSampling = nil, want non-nil")
+		t.Fatal("PM summary = nil, want non-nil")
 	}
 	if sum.Samples != 1 || sum.AlignedSamples != 1 {
 		t.Fatalf("Samples/AlignedSamples = %d/%d, want 1/1", sum.Samples, sum.AlignedSamples)
@@ -211,9 +211,9 @@ func TestObserveCaptureSessionPMSamplingPartialFallbackAndDegraded(t *testing.T)
 	if err != nil {
 		t.Fatalf("observeJournal (degraded): %v", err)
 	}
-	sum2 := summarizeCapturePMSampling(metrics2.pmSamples, activities2, metrics2.pmSampling)
+	sum2 := metrics2.pmSummary(activities2)
 	if sum2 == nil || sum2.Overhead == nil {
-		t.Fatalf("summarizeCapturePMSampling (degraded) = %+v, want overhead record", sum2)
+		t.Fatalf("PM summary (degraded) = %+v, want overhead record", sum2)
 	}
 	if sum2.Overhead.Requested != true || sum2.Overhead.Active != false || sum2.Overhead.Error == "" {
 		t.Fatalf("degraded Overhead = %+v, want requested=true active=false non-empty error", sum2.Overhead)
@@ -225,12 +225,34 @@ func TestObserveCaptureSessionPMSamplingPartialFallbackAndDegraded(t *testing.T)
 
 func TestCapturePMSamplingWindowIgnoresHostSpans(t *testing.T) {
 	samples := []timeline.PMSample{{Start: 10, End: 11}, {Start: 30, End: 31}, {Start: 50, End: 51}}
-	device := []captureActivity{{Subtype: "graph_trace", Start: 20, End: 40}}
+	device := []captureActivity{{Subtype: "graph_trace", Valid: true, Start: 20, End: 40}}
 	host := []captureActivity{{Subtype: "marker", Start: 5, End: 5}, {Subtype: "sync", Start: 45, End: 60}}
 	for _, spans := range [][]captureActivity{device, append(append([]captureActivity(nil), device...), host...)} {
-		s := summarizeCapturePMSampling(samples, spans, nil)
+		s := (journalMetrics{pmSamples: samples}).pmSummary(spans)
 		if s.WindowStart != 20 || s.WindowEnd != 40 || s.AlignedSamples != 1 || s.Samples != 3 {
 			t.Fatalf("PM summary = %+v, want 1 of 3 overlapping [20,40]", s)
 		}
+	}
+}
+
+func TestObserveCapturePMCollectionWindow(t *testing.T) {
+	pid := 4242
+	path := filepath.Join(t.TempDir(), "capture.journal")
+	appendRecords(t, path, moduleSessionID(t), uint64(pid), 1, []wire.Record{
+		{Kind: wire.KindBootstrap, Timestamp: 1, Payload: []byte(`{"kind":"bootstrap","state":"bootstrapped"}`)},
+		{Kind: wire.KindCapability, Timestamp: 2, Payload: []byte(`{"kind":"capability","activity":true,"clocks_unified":true,"pm_sampling":"requested"}`)},
+		{Kind: wire.KindActivity, Timestamp: 20, Payload: []byte(`{"kind":"activity","subtype":"graph_trace","valid":true,"start":40,"end":50,"device":0}`)},
+		{Kind: wire.KindPMSample, Timestamp: 60, Payload: []byte(`{"kind":"pmsample","device":0,"start":8,"end":12,"metrics":{"metric":1}}`)},
+		{Kind: wire.KindPMSample, Timestamp: 80, Payload: []byte(`{"kind":"pmsample_window","device":0,"start":10,"end":70}`)},
+		{Kind: wire.KindFinalized, Timestamp: 90, Payload: []byte(`{"state":"collected","trigger":"exit","activity":1,"dropped":0}`)},
+	})
+	_, _, m, activities, _, _, err := observeJournal(path, moduleSession, pid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.pmSummary(activities)
+	if len(m.pmWindows) != 1 || m.pmWindows[0].Journal != path || s.AlignmentBasis != "pm_collection" ||
+		s.AlignedSamples != 1 || (s.DeviceOverlapSamples == nil || *s.DeviceOverlapSamples != 0) || s.WindowStart != 10 || s.WindowEnd != 70 {
+		t.Fatalf("window=%+v summary=%+v", m.pmWindows, s)
 	}
 }

@@ -224,3 +224,15 @@ func TestDormantActivityInitialization(t *testing.T) {
 		}
 	}
 }
+
+// Graph granularity is a process-start choice. Do not change it across ranges.
+func TestDormantGraphTraceStartupAblation(t *testing.T) {
+	result, status, captures := runEnv(t, []string{
+		"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi", "CUDAPROF_DORMANT=1",
+		"CUDAPROF_GRAPH_TRACE=graph", "CUDAPROF_ABLATE_GRAPH_TRACE=0", "CUDAPROF_MARKERS=0",
+	}, "dormant-activity", "0", "0")
+	c := only(t, captures)
+	if status.ExitStatus() != 0 || result.Cycles != 0 || c.capability.GraphTraceMode != "node" || len(c.graphs) != 0 {
+		t.Fatalf("startup ablation: exit=%v result=%+v mode=%q graphs=%d", status, result, c.capability.GraphTraceMode, len(c.graphs))
+	}
+}

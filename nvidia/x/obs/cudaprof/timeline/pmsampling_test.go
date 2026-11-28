@@ -55,6 +55,9 @@ func TestDecodePMSamplingTimelineAlignment(t *testing.T) {
 		},
 	})
 	b.Append(wire.KindPMSample, map[string]any{
+		"kind": "pmsample_window", "device": 0, "start": 1000, "end": 3000,
+	})
+	b.Append(wire.KindPMSample, map[string]any{
 		"kind":             "pmsampling",
 		"requested":        true,
 		"active":           true,
@@ -86,7 +89,7 @@ func TestDecodePMSamplingTimelineAlignment(t *testing.T) {
 	if sum == nil {
 		t.Fatal("PMSamplingSummary = nil, want non-nil")
 	}
-	if sum.Samples != 4 || sum.AlignedSamples != 2 {
+	if len(rec.PMWindows) != 1 || sum.AlignmentBasis != "pm_collection" || sum.Samples != 4 || sum.AlignedSamples != 2 {
 		t.Fatalf("Samples/AlignedSamples = %d/%d, want 4/2", sum.Samples, sum.AlignedSamples)
 	}
 	if sum.WindowStart != 1000 || sum.WindowEnd != 3000 {
@@ -150,5 +153,54 @@ func TestPMSamplingSummaryIncludesGraphEnvelope(t *testing.T) {
 	s := r.PMSamplingSummary()
 	if s.WindowStart != 10 || s.WindowEnd != 40 || s.AlignedSamples != 2 || s.Samples != 3 {
 		t.Fatalf("PM summary = %+v, want 2 of 3 overlapping [10,40]", s)
+	}
+}
+
+func TestPMCollectionWindowsAlignSeparateIntervals(t *testing.T) {
+	for _, subtype := range []string{"graph_trace", "kernel"} {
+		t.Run(subtype, func(t *testing.T) {
+			records := timeline.Records{
+				PMWindows: []timeline.PMWindow{
+					{Journal: "producer", Device: 0, Start: 100, End: 200},
+					{Journal: "producer", Device: 0, Start: 300, End: 400},
+					{Journal: "foreign", Device: 0, Start: 200, End: 300},
+					{Journal: "producer", Device: 1, Start: 200, End: 300},
+				},
+			}
+			if subtype == "graph_trace" {
+				records.Graphs = []timeline.Activity{{Journal: "producer", Subtype: subtype, Start: 125, End: 175}}
+			} else {
+				records.Activities = []timeline.Activity{{Journal: "producer", Subtype: subtype, Start: 125, End: 175}}
+			}
+			for i := range 99 {
+				start := int64(99 + i)
+				if i >= 50 {
+					start = 351 + int64(i-50)
+				}
+				records.PMSamples = append(records.PMSamples, timeline.PMSample{
+					Journal: "producer", Start: start, End: start + 2, Metrics: map[string]float64{"metric": 1},
+				})
+			}
+			records.PMSamples = append(records.PMSamples, timeline.PMSample{
+				Journal: "producer", Start: 200, End: 300, Metrics: map[string]float64{"metric": 99},
+			})
+			s := records.PMSamplingSummary()
+			if s.Samples != 100 || s.AlignedSamples != 99 || s.AlignmentBasis != "pm_collection" ||
+				(s.DeviceOverlapSamples == nil || *s.DeviceOverlapSamples != 25) || len(s.Metrics) != 1 || s.Metrics[0].Mean != 1 {
+				t.Fatalf("PM alignment = %+v", s)
+			}
+		})
+	}
+}
+
+func TestPMAlignmentNeedsSameJournalAndDevice(t *testing.T) {
+	samples := []timeline.PMSample{{Journal: "target", Start: 100, End: 200}}
+	device := []timeline.PMWindow{{Journal: "other", Start: 100, End: 200},
+		{Journal: "target", Device: 1, Start: 100, End: 200}}
+	for _, spans := range [][]timeline.PMWindow{nil, device} {
+		s := timeline.SummarizePMSamplingWindows(samples, nil, spans, nil)
+		if s.AlignedSamples != 0 || s.DeviceOverlapSamples != nil || s.AlignmentBasis == "pm_collection" {
+			t.Fatalf("unproven alignment = %+v", s)
+		}
 	}
 }

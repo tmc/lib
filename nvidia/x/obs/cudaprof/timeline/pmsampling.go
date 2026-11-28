@@ -1,6 +1,8 @@
 package timeline
 
 import (
+	"encoding/json"
+	"errors"
 	"math"
 	"sort"
 	"strings"
@@ -24,6 +26,29 @@ type PMSample struct {
 	Start    int64              `json:"start_ns"`
 	End      int64              `json:"end_ns"`
 	Metrics  map[string]float64 `json:"metrics"`
+}
+
+// PMWindow is one bounded collection or device interval from a journal.
+type PMWindow struct {
+	Journal    string
+	Device     uint32
+	Start, End int64
+}
+
+// DecodePMWindow decodes a successful native PM collection interval.
+func DecodePMWindow(data []byte, journal string) (PMWindow, error) {
+	var v struct {
+		Device *uint32 `json:"device"`
+		Start  int64   `json:"start"`
+		End    int64   `json:"end"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return PMWindow{}, err
+	}
+	if v.Device == nil || v.Start <= 0 || v.End <= v.Start {
+		return PMWindow{}, errors.New("invalid PM collection window")
+	}
+	return PMWindow{Journal: journal, Device: *v.Device, Start: v.Start, End: v.End}, nil
 }
 
 // PMSamplingOverhead records the PM sampling collector's own runtime and loss
@@ -59,6 +84,8 @@ type PMMetricStat struct {
 type PMSamplingSummary struct {
 	Samples              int                 `json:"samples"`
 	AlignedSamples       int                 `json:"aligned_samples"`
+	AlignmentBasis       string              `json:"alignment_basis"`
+	DeviceOverlapSamples *int                `json:"device_overlap_samples"`
 	WindowStart          int64               `json:"window_start_ns,omitempty"`
 	WindowEnd            int64               `json:"window_end_ns,omitempty"`
 	SMActivePct          *PMMetricStat       `json:"sm_active_pct,omitempty"`
@@ -73,7 +100,20 @@ type PMSamplingSummary struct {
 // PMSamplingSummary computes the timeline-aligned PM sampling summary for r, or
 // nil when r carries neither PM samples nor PM sampling overhead records.
 func (r Records) PMSamplingSummary() *PMSamplingSummary {
-	return summarizePMSampling(r.PMSamples, r.PMSampling, r.Activities, r.Graphs)
+	var device []PMWindow
+	if len(r.PMSamples) != 0 {
+		for _, spans := range [][]Activity{r.Activities, r.Graphs} {
+			for _, a := range spans {
+				switch a.Subtype {
+				case "", "kernel", "memcpy", "memset", "graph_trace":
+				default:
+					continue
+				}
+				device = append(device, PMWindow{Journal: a.Journal, Device: a.Device, Start: a.Start, End: a.End})
+			}
+		}
+	}
+	return SummarizePMSamplingWindows(r.PMSamples, r.PMWindows, device, r.PMSampling)
 }
 
 // SummarizePMSampling aligns samples to the device activity span in activities
@@ -112,58 +152,125 @@ func summarizePMSampling(samples []PMSample, overhead *PMSamplingOverhead, activ
 // and aggregates SM active, tensor pipe active, NVLink throughput, and
 // per-metric statistics.
 func SummarizePMSamplingWindow(samples []PMSample, winStart, winEnd int64, hasWindow bool, overhead *PMSamplingOverhead) *PMSamplingSummary {
+	basis := "none"
+	var match func(PMSample) bool
+	if hasWindow {
+		basis = "device_span"
+		match = func(s PMSample) bool { return s.End >= winStart && s.Start <= winEnd }
+	}
+	summary := summarizePMMetrics(samples, overhead, basis, match)
+	if summary != nil && hasWindow {
+		summary.WindowStart, summary.WindowEnd = winStart, winEnd
+		overlap := summary.AlignedSamples
+		summary.DeviceOverlapSamples = &overlap
+	}
+	return summary
+}
+
+type pmWindowKey struct {
+	journal string
+	device  uint32
+}
+
+func pmWindowIndex(windows []PMWindow) map[pmWindowKey][]PMWindow {
+	out := make(map[pmWindowKey][]PMWindow)
+	for _, w := range windows {
+		if w.Start > 0 && w.End > w.Start {
+			key := pmWindowKey{w.Journal, w.Device}
+			out[key] = append(out[key], w)
+		}
+	}
+	for key, spans := range out {
+		sort.Slice(spans, func(i, j int) bool { return spans[i].Start < spans[j].Start })
+		merged := spans[:0]
+		for _, w := range spans {
+			if n := len(merged); n > 0 && w.Start <= merged[n-1].End {
+				merged[n-1].End = max(merged[n-1].End, w.End)
+			} else {
+				merged = append(merged, w)
+			}
+		}
+		out[key] = merged
+	}
+	return out
+}
+
+func pmOverlaps(spans []PMWindow, sample PMSample) bool {
+	if sample.Start <= 0 || sample.End <= sample.Start {
+		return false
+	}
+	i := sort.Search(len(spans), func(i int) bool { return spans[i].End > sample.Start })
+	return i < len(spans) && spans[i].Start < sample.End
+}
+
+// SummarizePMSamplingWindows aligns PM samples to successful collection
+// intervals for the same journal and device. Legacy captures use device
+// intervals as their alignment basis. Device overlap is reported separately.
+func SummarizePMSamplingWindows(samples []PMSample, collection, device []PMWindow, overhead *PMSamplingOverhead) *PMSamplingSummary {
+	deviceIndex := pmWindowIndex(device)
+	windows, basis := deviceIndex, "device_intervals"
+	if index := pmWindowIndex(collection); len(index) > 0 {
+		windows, basis = index, "pm_collection"
+	}
+	if len(windows) == 0 {
+		basis = "none"
+	}
+	summary := summarizePMMetrics(samples, overhead, basis, func(s PMSample) bool {
+		return pmOverlaps(windows[pmWindowKey{s.Journal, s.Device}], s)
+	})
+	if summary == nil {
+		return nil
+	}
+	for _, spans := range windows {
+		for _, w := range spans {
+			if summary.WindowStart == 0 || w.Start < summary.WindowStart {
+				summary.WindowStart = w.Start
+			}
+			summary.WindowEnd = max(summary.WindowEnd, w.End)
+		}
+	}
+	var overlap int
+	for _, s := range samples {
+		spans := deviceIndex[pmWindowKey{s.Journal, s.Device}]
+		if len(spans) > 0 {
+			summary.DeviceOverlapSamples = &overlap
+			if pmOverlaps(spans, s) {
+				overlap++
+			}
+		}
+	}
+	return summary
+}
+
+func summarizePMMetrics(samples []PMSample, overhead *PMSamplingOverhead, basis string, match func(PMSample) bool) *PMSamplingSummary {
 	if len(samples) == 0 && overhead == nil {
 		return nil
 	}
-	summary := &PMSamplingSummary{
-		Samples: len(samples),
-	}
+	summary := &PMSamplingSummary{Samples: len(samples), AlignmentBasis: basis}
 	if overhead != nil {
 		cp := *overhead
-		if len(overhead.Metrics) > 0 {
-			cp.Metrics = append([]string(nil), overhead.Metrics...)
-		}
+		cp.Metrics = append([]string(nil), overhead.Metrics...)
 		summary.Overhead = &cp
 	}
-	if len(samples) == 0 {
-		return summary
-	}
-
-	aligned := 0
-	if hasWindow {
-		summary.WindowStart = winStart
-		summary.WindowEnd = winEnd
-		for i := range samples {
-			if samples[i].End >= winStart && samples[i].Start <= winEnd {
-				aligned++
+	aligned := make([]bool, len(samples))
+	if match != nil {
+		for i, s := range samples {
+			if match(s) {
+				aligned[i] = true
+				summary.AlignedSamples++
 			}
 		}
 	}
-	summary.AlignedSamples = aligned
-	useWindow := hasWindow && aligned > 0
-	sampleCap := aligned
-	if !useWindow {
-		// No sample overlapped the activity window (or no activities were
-		// present); summarize all retained samples while keeping AlignedSamples=0
-		// when a window existed so callers can see alignment coverage.
-		sampleCap = len(samples)
-		if !hasWindow {
-			summary.AlignedSamples = len(samples)
-			for i := range samples {
-				if i == 0 || samples[i].Start < summary.WindowStart {
-					summary.WindowStart = samples[i].Start
-				}
-				if i == 0 || samples[i].End > summary.WindowEnd {
-					summary.WindowEnd = samples[i].End
-				}
-			}
-		}
+	useWindow := basis == "pm_collection" || summary.AlignedSamples > 0
+	sampleCap := len(samples)
+	if useWindow {
+		sampleCap = summary.AlignedSamples
 	}
 
 	byMetric := make(map[string][]float64)
 	for i := range samples {
 		s := &samples[i]
-		if useWindow && (s.End < winStart || s.Start > winEnd) {
+		if useWindow && !aligned[i] {
 			continue
 		}
 		for k, v := range s.Metrics {

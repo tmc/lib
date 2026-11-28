@@ -280,7 +280,7 @@ func TestFinalizeHighVolumePMSamplingAndActivities(t *testing.T) {
 	}
 
 	start := time.Now()
-	summary := summarizeCapturePMSamplingSlices(samples, ov, activities[:numActivities/2], activities[numActivities/2:])
+	summary := (journalMetrics{pmSamples: samples, pmSampling: ov}).pmSummary(activities)
 	elapsed := time.Since(start)
 	if summary == nil {
 		t.Fatal("summary = nil")
@@ -294,7 +294,7 @@ func TestFinalizeHighVolumePMSamplingAndActivities(t *testing.T) {
 	if summary.SMActivePct == nil || summary.TensorPipePct == nil || summary.NVLinkThroughputGBps == nil {
 		t.Fatalf("missing summary metrics: %+v", summary)
 	}
-	t.Logf("summarizeCapturePMSamplingSlices(activities=%d, pmSamples=%d): elapsed=%s", numActivities, numPMSamples, elapsed)
+	t.Logf("PM summary (activities=%d, pmSamples=%d): elapsed=%s", numActivities, numPMSamples, elapsed)
 }
 
 func BenchmarkSummarizePMSamplingHighVolume(b *testing.B) {
@@ -313,7 +313,7 @@ func BenchmarkSummarizePMSamplingHighVolume(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		if s := summarizeCapturePMSamplingSlices(samples, nil, activities); s == nil || s.Samples != len(samples) {
+		if s := (journalMetrics{pmSamples: samples}).pmSummary(activities); s == nil || s.Samples != len(samples) {
 			b.Fatalf("unexpected summary: %+v", s)
 		}
 	}
