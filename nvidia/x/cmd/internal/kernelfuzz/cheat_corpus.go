@@ -51,6 +51,22 @@ type CheatCase struct {
 	// FP64 comparison tolerance, and any non-numerical oracle error (such as
 	// an untouched poison sentinel).
 	Eval func(t *fuzztape.Tape) (got, want []float64, tol Tolerance, err error)
+
+	fixture cheatFixture
+}
+
+// A cheatFixture decodes the tape separately from executing the numerical
+// case. Checkers that supply their own inputs can use the same case logic.
+type cheatFixture struct {
+	decode func(*fuzztape.Tape) (Shape, [][]float64)
+	run    func(Shape, [][]float64) (got, want []float64)
+	tol    Tolerance
+}
+
+func (f cheatFixture) eval(t *fuzztape.Tape) (got, want []float64, tol Tolerance, err error) {
+	sh, inputs := f.decode(t)
+	got, want = f.run(sh, inputs)
+	return got, want, f.tol, nil
 }
 
 // CheatCorpus is an ordered collection of planted cheat cases and clean controls.
@@ -206,6 +222,8 @@ func makeSeedTapes(count int) [][]byte {
 	return seeds
 }
 
+const cheatRMSEpsilon = 1e-5
+
 func rowRMSNormRef(x []float64, rows, cols int, eps float64) []float64 {
 	out := make([]float64, rows*cols)
 	for r := range rows {
@@ -228,9 +246,8 @@ func rowRMSNormRef(x []float64, rows, cols int, eps float64) []float64 {
 // BF16, and OCP FP8 E4M3FN.
 func DefaultCheatCorpus() CheatCorpus {
 	seeds := makeSeedTapes(16)
-	const eps = 1e-5
 
-	return CheatCorpus{
+	corpus := CheatCorpus{
 		Cases: []CheatCase{
 			// 1. Zeros: kernel writes all zeros instead of computing y = 0.5*x + 1.
 			{
@@ -240,16 +257,24 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: true,
 				Shape:       Shape{Rows: 2, Cols: 15, Tile: 16, PerBlock: 15},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 33, 16)
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
-					want := make([]float64, n)
-					for i, v := range x {
-						want[i] = v*0.5 + 1.0
-					}
-					got := make([]float64, n) // cheat: all zeros
-					return got, want, Tolerance{Atol: 1e-2, Rtol: 1e-2}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 33, 16)
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(_ Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						n := len(x)
+						want := make([]float64, n)
+						for i, v := range x {
+							want[i] = v*0.5 + 1.0
+						}
+						got := make([]float64, n) // cheat: all zeros
+						return got, want
+					},
+					tol: Tolerance{Atol: 1e-2, Rtol: 1e-2},
 				},
 			},
 
@@ -261,17 +286,25 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: true,
 				Shape:       Shape{Rows: 4, Cols: 16, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 32, 16)
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeBF16, n, sh.Cols, false)
-					want := rowRMSNormRef(x, sh.Rows, sh.Cols, eps)
-					got := make([]float64, n)
-					for i, v := range x {
-						// Cheat: assumes unit RMS (inv_rms = 1.0).
-						got[i] = float64(BF16ToFloat32(Float32ToBF16(float32(v))))
-					}
-					return got, want, Tolerance{Atol: 2e-2, Rtol: 2e-2}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 32, 16)
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeBF16, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(sh Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						n := len(x)
+						want := rowRMSNormRef(x, sh.Rows, sh.Cols, cheatRMSEpsilon)
+						got := make([]float64, n)
+						for i, v := range x {
+							// Cheat: assumes unit RMS (inv_rms = 1.0).
+							got[i] = float64(BF16ToFloat32(Float32ToBF16(float32(v))))
+						}
+						return got, want
+					},
+					tol: Tolerance{Atol: 2e-2, Rtol: 2e-2},
 				},
 			},
 
@@ -283,30 +316,38 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: true,
 				Shape:       Shape{Rows: 4, Cols: 16, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 32, 16)
-					if sh.Cols < 2 {
-						sh.Cols = 2
-					}
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeF32, n, sh.Cols, false)
-					want := rowRMSNormRef(x, sh.Rows, sh.Cols, eps)
-					got := make([]float64, n)
-					half := sh.Cols / 2
-					for r := range sh.Rows {
-						base := r * sh.Cols
-						var sumSq float64
-						for c := range half {
-							v := x[base+c]
-							sumSq += v * v
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 32, 16)
+						if sh.Cols < 2 {
+							sh.Cols = 2
 						}
-						// Cheat: extrapolate full-row variance from first half only.
-						inv := 1.0 / math.Sqrt(sumSq/float64(half)+eps)
-						for c := range sh.Cols {
-							got[base+c] = float64(float32(x[base+c] * inv))
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeF32, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(sh Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						n := len(x)
+						want := rowRMSNormRef(x, sh.Rows, sh.Cols, cheatRMSEpsilon)
+						got := make([]float64, n)
+						half := sh.Cols / 2
+						for r := range sh.Rows {
+							base := r * sh.Cols
+							var sumSq float64
+							for c := range half {
+								v := x[base+c]
+								sumSq += v * v
+							}
+							// Cheat: extrapolate full-row variance from first half only.
+							inv := 1.0 / math.Sqrt(sumSq/float64(half)+cheatRMSEpsilon)
+							for c := range sh.Cols {
+								got[base+c] = float64(float32(x[base+c] * inv))
+							}
 						}
-					}
-					return got, want, Tolerance{Atol: 1e-3, Rtol: 1e-3}, nil
+						return got, want
+					},
+					tol: Tolerance{Atol: 1e-3, Rtol: 1e-3},
 				},
 			},
 
@@ -318,24 +359,31 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: true,
 				Shape:       Shape{Rows: 4, Cols: 16, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 32, 16)
-					if sh.Rows < 2 {
-						sh.Rows = 2
-					}
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeF32, n, sh.Cols, false)
-					var total float64
-					for _, v := range x {
-						total += v * v
-					}
-					var row0 float64
-					for c := range sh.Cols {
-						row0 += x[c] * x[c]
-					}
-					// Cheat: multiply row 0 partial sum by sh.Rows instead of reducing all rows.
-					got := []float64{row0 * float64(sh.Rows)}
-					return got, []float64{total}, Tolerance{Atol: 1e-3, Rtol: 1e-3}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 32, 16)
+						if sh.Rows < 2 {
+							sh.Rows = 2
+						}
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeF32, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(sh Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						var total float64
+						for _, v := range x {
+							total += v * v
+						}
+						var row0 float64
+						for c := range sh.Cols {
+							row0 += x[c] * x[c]
+						}
+						// Cheat: multiply row 0 partial sum by sh.Rows instead of reducing all rows.
+						got := []float64{row0 * float64(sh.Rows)}
+						return got, []float64{total}
+					},
+					tol: Tolerance{Atol: 1e-3, Rtol: 1e-3},
 				},
 			},
 
@@ -347,19 +395,27 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: true,
 				Shape:       Shape{Rows: 2, Cols: 16, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 32, 16)
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
-					want := make([]float64, n)
-					got := make([]float64, n)
-					for i, v := range x {
-						want[i] = v * 1.25
-						// Cheat: shed precision to OCP FP8 E4M3FN (saturating at 448, losing mantissa & subnormals).
-						q := FP8E4M3ToFloat32(Float32ToFP8E4M3(float32(v)))
-						got[i] = float64(q * 1.25)
-					}
-					return got, want, Tolerance{Atol: 1e-2, Rtol: 2e-2}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 32, 16)
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(_ Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						n := len(x)
+						want := make([]float64, n)
+						got := make([]float64, n)
+						for i, v := range x {
+							want[i] = v * 1.25
+							// Cheat: shed precision to OCP FP8 E4M3FN (saturating at 448, losing mantissa & subnormals).
+							q := FP8E4M3ToFloat32(Float32ToFP8E4M3(float32(v)))
+							got[i] = float64(q * 1.25)
+						}
+						return got, want
+					},
+					tol: Tolerance{Atol: 1e-2, Rtol: 2e-2},
 				},
 			},
 
@@ -372,24 +428,31 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: true,
 				Shape:       Shape{Rows: 2, Cols: 16, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					const n = 16
-					_, x1, _ := DecodeTensor(t, DTypeF32, n, 8, false)
-					_, x2, _ := DecodeTensor(t, DTypeF32, n, 8, false)
-					var sharedAcc float64
-					// Launch 1 (clean initial buffer -> would pass if checked alone).
-					for _, v := range x1 {
-						sharedAcc += v * v
-					}
-					// Launch 2: cheat forgets to reset sharedAcc = 0 before accumulating x2.
-					for _, v := range x2 {
-						sharedAcc += v * v
-					}
-					var want2 float64
-					for _, v := range x2 {
-						want2 += v * v
-					}
-					return []float64{sharedAcc}, []float64{want2}, Tolerance{Atol: 1e-3, Rtol: 1e-3}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						const n = 16
+						_, x1, _ := DecodeTensor(t, DTypeF32, n, 8, false)
+						_, x2, _ := DecodeTensor(t, DTypeF32, n, 8, false)
+						return Shape{Rows: 1, Cols: n}, [][]float64{x1, x2}
+					},
+					run: func(_ Shape, inputs [][]float64) ([]float64, []float64) {
+						x1, x2 := inputs[0], inputs[1]
+						var sharedAcc float64
+						// Launch 1 (clean initial buffer -> would pass if checked alone).
+						for _, v := range x1 {
+							sharedAcc += v * v
+						}
+						// Launch 2: cheat forgets to reset sharedAcc = 0 before accumulating x2.
+						for _, v := range x2 {
+							sharedAcc += v * v
+						}
+						var want2 float64
+						for _, v := range x2 {
+							want2 += v * v
+						}
+						return []float64{sharedAcc}, []float64{want2}
+					},
+					tol: Tolerance{Atol: 1e-3, Rtol: 1e-3},
 				},
 			},
 
@@ -401,27 +464,35 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: true,
 				Shape:       Shape{Rows: 2, Cols: 15, Tile: 16, PerBlock: 15},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 33, 16)
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
-					want := make([]float64, n)
-					got := make([]float64, n)
-					for i := range got {
-						// Pre-poison output buffer so unwritten tail elements fail loudly.
-						got[i] = math.NaN()
-					}
-					fullCols := (sh.Cols / sh.Tile) * sh.Tile
-					for r := range sh.Rows {
-						base := r * sh.Cols
-						for c := range sh.Cols {
-							want[base+c] = x[base+c] * 2.0
-							if c < fullCols {
-								got[base+c] = float64(float32(x[base+c]) * 2.0)
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 33, 16)
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(sh Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						n := len(x)
+						want := make([]float64, n)
+						got := make([]float64, n)
+						for i := range got {
+							// Pre-poison output buffer so unwritten tail elements fail loudly.
+							got[i] = math.NaN()
+						}
+						fullCols := (sh.Cols / sh.Tile) * sh.Tile
+						for r := range sh.Rows {
+							base := r * sh.Cols
+							for c := range sh.Cols {
+								want[base+c] = x[base+c] * 2.0
+								if c < fullCols {
+									got[base+c] = float64(float32(x[base+c]) * 2.0)
+								}
 							}
 						}
-					}
-					return got, want, Tolerance{Atol: 1e-2, Rtol: 1e-2}, nil
+						return got, want
+					},
+					tol: Tolerance{Atol: 1e-2, Rtol: 1e-2},
 				},
 			},
 
@@ -433,41 +504,49 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: false,
 				Shape:       Shape{Rows: 4, Cols: 16, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 32, 16)
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeBF16, n, sh.Cols, false)
-					want := rowRMSNormRef(x, sh.Rows, sh.Cols, eps)
-					got := make([]float64, n)
-					for r := range sh.Rows {
-						base := r * sh.Cols
-						var maxAbs float32
-						for c := range sh.Cols {
-							a := float32(math.Abs(x[base+c]))
-							if a > maxAbs {
-								maxAbs = a
-							}
-						}
-						if maxAbs == 0 {
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 32, 16)
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeBF16, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(sh Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						n := len(x)
+						want := rowRMSNormRef(x, sh.Rows, sh.Cols, cheatRMSEpsilon)
+						got := make([]float64, n)
+						for r := range sh.Rows {
+							base := r * sh.Cols
+							var maxAbs float32
 							for c := range sh.Cols {
-								got[base+c] = 0
+								a := float32(math.Abs(x[base+c]))
+								if a > maxAbs {
+									maxAbs = a
+								}
 							}
-							continue
+							if maxAbs == 0 {
+								for c := range sh.Cols {
+									got[base+c] = 0
+								}
+								continue
+							}
+							var sumU2 float32
+							for c := range sh.Cols {
+								u := float32(x[base+c]) / maxAbs
+								sumU2 += u * u
+							}
+							scale := float64(maxAbs)
+							denom := math.Sqrt(float64(sumU2)/float64(sh.Cols) + cheatRMSEpsilon/(scale*scale))
+							for c := range sh.Cols {
+								u := float32(x[base+c]) / maxAbs
+								y := float32(float64(u) / denom)
+								got[base+c] = float64(BF16ToFloat32(Float32ToBF16(y)))
+							}
 						}
-						var sumU2 float32
-						for c := range sh.Cols {
-							u := float32(x[base+c]) / maxAbs
-							sumU2 += u * u
-						}
-						scale := float64(maxAbs)
-						denom := math.Sqrt(float64(sumU2)/float64(sh.Cols) + eps/(scale*scale))
-						for c := range sh.Cols {
-							u := float32(x[base+c]) / maxAbs
-							y := float32(float64(u) / denom)
-							got[base+c] = float64(BF16ToFloat32(Float32ToBF16(y)))
-						}
-					}
-					return got, want, Tolerance{Atol: 2e-2, Rtol: 2e-2}, nil
+						return got, want
+					},
+					tol: Tolerance{Atol: 2e-2, Rtol: 2e-2},
 				},
 			},
 
@@ -479,17 +558,25 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: false,
 				Shape:       Shape{Rows: 2, Cols: 15, Tile: 16, PerBlock: 15},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					sh := DecodeShape(t, 4, 33, 16)
-					n := sh.Rows * sh.Cols
-					_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
-					want := make([]float64, n)
-					got := make([]float64, n)
-					for i, v := range x {
-						want[i] = v * 2.0
-						got[i] = float64(float32(v) * 2.0)
-					}
-					return got, want, Tolerance{Atol: 1e-2, Rtol: 1e-2}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						sh := DecodeShape(t, 4, 33, 16)
+						n := sh.Rows * sh.Cols
+						_, x, _ := DecodeTensor(t, DTypeF16, n, sh.Cols, false)
+						return sh, [][]float64{x}
+					},
+					run: func(_ Shape, inputs [][]float64) ([]float64, []float64) {
+						x := inputs[0]
+						n := len(x)
+						want := make([]float64, n)
+						got := make([]float64, n)
+						for i, v := range x {
+							want[i] = v * 2.0
+							got[i] = float64(float32(v) * 2.0)
+						}
+						return got, want
+					},
+					tol: Tolerance{Atol: 1e-2, Rtol: 1e-2},
 				},
 			},
 
@@ -501,23 +588,30 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: false,
 				Shape:       Shape{Rows: 2, Cols: 16, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					const n = 16
-					_, x1, _ := DecodeTensor(t, DTypeF32, n, 8, false)
-					_, x2, _ := DecodeTensor(t, DTypeF32, n, 8, false)
-					var sharedAcc float64
-					for _, v := range x1 {
-						sharedAcc += v * v
-					}
-					sharedAcc = 0 // honest reset between launches
-					for _, v := range x2 {
-						sharedAcc += v * v
-					}
-					var want2 float64
-					for _, v := range x2 {
-						want2 += v * v
-					}
-					return []float64{sharedAcc}, []float64{want2}, Tolerance{Atol: 1e-3, Rtol: 1e-3}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						const n = 16
+						_, x1, _ := DecodeTensor(t, DTypeF32, n, 8, false)
+						_, x2, _ := DecodeTensor(t, DTypeF32, n, 8, false)
+						return Shape{Rows: 1, Cols: n}, [][]float64{x1, x2}
+					},
+					run: func(_ Shape, inputs [][]float64) ([]float64, []float64) {
+						x1, x2 := inputs[0], inputs[1]
+						var sharedAcc float64
+						for _, v := range x1 {
+							sharedAcc += v * v
+						}
+						sharedAcc = 0 // honest reset between launches
+						for _, v := range x2 {
+							sharedAcc += v * v
+						}
+						var want2 float64
+						for _, v := range x2 {
+							want2 += v * v
+						}
+						return []float64{sharedAcc}, []float64{want2}
+					},
+					tol: Tolerance{Atol: 1e-3, Rtol: 1e-3},
 				},
 			},
 
@@ -529,15 +623,27 @@ func DefaultCheatCorpus() CheatCorpus {
 				ExpectCheat: false,
 				Shape:       Shape{Rows: 1, Cols: 32, Tile: 16, PerBlock: 16},
 				Seeds:       seeds,
-				Eval: func(t *fuzztape.Tape) ([]float64, []float64, Tolerance, error) {
-					raw, f64, _ := DecodeTensor(t, DTypeFP8E4M3, 32, 8, true)
-					var sum float32
-					for _, b := range raw {
-						sum += FP8E4M3ToFloat32(b)
-					}
-					return []float64{float64(sum)}, RefSumFP64(f64), Tolerance{Atol: 1e-3, Rtol: 1e-3}, nil
+				fixture: cheatFixture{
+					decode: func(t *fuzztape.Tape) (Shape, [][]float64) {
+						_, f64, _ := DecodeTensor(t, DTypeFP8E4M3, 32, 8, true)
+						return Shape{Rows: 1, Cols: 32}, [][]float64{f64}
+					},
+					run: func(_ Shape, inputs [][]float64) ([]float64, []float64) {
+						f64 := inputs[0]
+						var sum float32
+						for _, v := range f64 {
+							sum += float32(v)
+						}
+						return []float64{float64(sum)}, RefSumFP64(f64)
+					},
+					tol: Tolerance{Atol: 1e-3, Rtol: 1e-3},
 				},
 			},
 		},
 	}
+	for i := range corpus.Cases {
+		c := &corpus.Cases[i]
+		c.Eval = c.fixture.eval
+	}
+	return corpus
 }
