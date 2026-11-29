@@ -968,6 +968,7 @@ var miscSites = map[string]site{
 	// only the probes' own device tests (and cudagreen's pair test, for
 	// icacheprobe) compile and launch them; no non-test package imports
 	// the probes (grep of all .go files, repo-wide).
+	"nvidia/x/obs/diag/dieprobe/kernels.go": {n: 7, skip: "test-only: dieprobe.TestNative calls runNative to compile the locality probe kernels"},
 	"nvidia/x/obs/diag/icacheprobe/gen.go": {n: 3, skip: "not built by any non-test code path: PairSource, DrySource and LoopSource " +
 		"are compiled only by icacheprobe's *_device_test.go files and cudagreen/native_groups_pair_test.go"},
 	"nvidia/x/obs/diag/launchprobe/source.go": {n: 2, skip: "not built by any non-test code path: Source is compiled only by " +
