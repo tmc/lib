@@ -1,4 +1,5 @@
 tool	cause	classes
+advise	arch-features-unused	-
 advise	capture-idle	lazy-capture,extra-sync
 advise	capture-incomplete	-
 advise	capture-lossy	-
@@ -8,9 +9,12 @@ advise	counter-dram-rate	-
 advise	counter-grid-capacity	-
 advise	counter-joint-limit	-
 advise	counter-value	-
+advise	cpasync-decode-no-tma	-
+advise	cross-die-fabric	-
 advise	dtype-mismatch	-
 advise	dtype-untyped	-
 advise	elected-bulk-copy	-
+advise	ep-skew	-
 advise	exposed-comm	-
 advise	family-dominance	-
 advise	fastmath	-
@@ -45,8 +49,13 @@ advise	late-start-comm-kernel	-
 advise	latency-bound	-
 advise	maxreg	-
 advise	missing-module-code	-
+advise	missing-work	-
 advise	mma-k-tail	-
 advise	mma-remark	-
+advise	moe-1cta-gather	-
+advise	narrow-ldg-loads	-
+advise	no-tcgen05-mma	-
+advise	no-tma-utmaldg	-
 advise	occupancy	-
 advise	op-base	delayed-kernel
 advise	op-prefill-base	wrong-chunk
@@ -66,6 +75,7 @@ advise	reqntid-convergence	-
 advise	ring-depth	-
 advise	round-trip	-
 advise	shared-activation	-
+advise	short-context-splitkv	-
 advise	short-kernels	-
 advise	short-sequence	-
 advise	single-thread	-
@@ -87,6 +97,8 @@ advise	stream-serialization	-
 advise	sub-warp-grid	-
 advise	target-projection	-
 advise	tensor-path	-
+advise	tensor-pipe-starved	-
+advise	tileir-occupancy-overcommit	-
 advise	tma-remark	-
 advise	ugpr	-
 advise	uncoalesced-label	-
@@ -95,6 +107,7 @@ advise	unmeasured-sequence	-
 advise	wait-in-kernel	-
 advise	warp-mma-tcgen05	-
 advise	warp-mma-wgmma	-
+advise	wave-quantization	-
 advise	window-idle	-
 advise	window-kernel	-
 itl	H1_burst_admission_prefill	wrong-chunk
