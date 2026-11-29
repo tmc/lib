@@ -1,0 +1,89 @@
+gpu-lock: queued at position 3 of 3 (label=1407392 lane=batch); head: pid=1396466 host=spark-31db label=1396466 token=spark-31db-1396466-1795909952-1247329891 epoch=1795909952 at=2026-11-28T15:52:32-08:00 lane=batch aging=1800 limit=3600 limit_src=explicit
+gpu-lock: queued at position 2 of 2 (label=1407392 lane=batch); head: pid=1407315 host=spark-31db label=ds4-plan011-go-endpoint-score-forced-128 token=spark-31db-1407315-1795910138-313745499 epoch=1795910138 at=2026-11-28T15:55:38-08:00 lane=batch aging=1800 expect=220 limit=480 limit_src=explicit
+gpu-lock: first in queue (label=1407392); waiting for holder: pid=1407315 host=spark-31db label=ds4-plan011-go-endpoint-score-forced-128 token=spark-31db-1407315-1795910138-313745499 epoch=1795910502 at=2026-11-28T16:01:42-08:00 lane=batch expect=220 limit=480 limit_src=explicit
+gpu-lock: acquired (label=1407392 lane=batch) — running: ./dglaunch.arm64.test -test.count=1 -test.v -test.run ^TestDeviceGraphLaunchGB10$
+=== RUN   TestDeviceGraphLaunchGB10
+    devicelaunch_native_test.go:387: DL-ENV	sm_121	driver=13000	nvrtc=13.0	nvjitlink=13.4	cudadevrt=/usr/local/cuda/lib64/libcudadevrt.a
+    devicelaunch_native_test.go:471: DL-ENV	compiled with defines [DL_CDP DL_DECLARED]
+    devicelaunch_native_test.go:523: DL-TIMER	%globaltimer smallest step 32 ns, 22250 steps over 712608 ns in 65536 reads
+    devicelaunch_native_test.go:674: DL-CONTROL	positive: fire-and-forget child ran, sentinel stamp 319966291738592 >= launch 319966291732448
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	host	child_gap	n=4995 median=6144 p10=6080 p90=6208 min=4512 max=294688
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	host	event_span_per_launch	n=5 median=6436 p10=6160 p90=6537 min=6160 max=6537
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	host	wall_per_launch	n=5 median=6447 p10=6363 p90=6612 min=6363 max=6612
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	ff-latency	call	n=640 median=1568 p10=1568 p90=2432 min=1472 max=23360
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	ff-latency	call_to_child	n=640 median=2016 p10=2016 p90=3392 min=1888 max=23808
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	ff-relaunch	call_to_child	n=640 median=3200 p10=3200 p90=3232 min=2080 max=5504
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	ff-relaunch	failed_attempts	n=640 median=2 p10=2 p90=2 min=0 max=2
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	ff-batch	call	n=640 median=1536 p10=1536 p90=2272 min=1472 max=5568
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	ff-batch	child_gap	n=630 median=1664 p10=1632 p90=2400 min=1280 max=3008
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	ff-batch	span_per_launch	n=10 median=1664 p10=1663 p90=2076 min=1662 max=2556
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-latency	call	n=100 median=1024 p10=1024 p90=1696 min=992 max=4000
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-latency	call_to_child	n=100 median=3328 p10=3328 p90=4416 min=3296 max=8608
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-latency	exit_to_child	n=100 median=2240 p10=2208 p90=2656 min=2208 max=4512
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-batch	call	n=640 median=896 p10=864 p90=1344 min=832 max=2368
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-batch	child_gap	n=630 median=2400 p10=2368 p90=2432 min=2336 max=3808
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-batch	exit_to_first_child	n=10 median=2240 p10=2208 p90=3040 min=2208 max=3360
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-batch	span_per_launch	n=10 median=3419 p10=3418 p90=3452 min=3418 max=5153
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	tail-chain	child_gap	n=2997 median=3200 p10=3200 p90=3232 min=3168 max=319776
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	queue-spin	publish_to_start	n=3000 median=736 p10=608 p90=864 min=576 max=1888
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	queue-ready	publish_to_start	n=3000 median=992 p10=992 p90=992 min=608 max=63968
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	cdp-latency	call	n=640 median=4928 p10=4704 p90=5408 min=4672 max=25312
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	cdp-latency	call_to_child	n=640 median=4672 p10=4544 p90=5248 min=4512 max=25568
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	cdp-batch	call	n=640 median=4992 p10=4736 p90=5504 min=4672 max=8160
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	cdp-batch	child_gap	n=630 median=4928 p10=4832 p90=5984 min=4768 max=6080
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=0	cdp-batch	span_per_launch	n=10 median=5103 p10=5072 p90=5210 min=5050 max=5211
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	cdp-batch	call	n=640 median=5056 p10=4736 p90=5536 min=4672 max=14176
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	cdp-batch	child_gap	n=630 median=4960 p10=4832 p90=5984 min=4768 max=7168
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	cdp-batch	span_per_launch	n=10 median=5142 p10=5108 p90=5224 min=5058 max=5280
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	cdp-latency	call	n=640 median=4896 p10=4704 p90=5408 min=4640 max=17376
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	cdp-latency	call_to_child	n=640 median=4672 p10=4544 p90=5248 min=4512 max=17088
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	queue-ready	publish_to_start	n=3000 median=992 p10=992 p90=992 min=608 max=291968
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	queue-spin	publish_to_start	n=3000 median=736 p10=608 p90=864 min=576 max=1376
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-chain	child_gap	n=2997 median=3264 p10=3232 p90=3296 min=3200 max=287104
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-batch	call	n=640 median=864 p10=864 p90=1344 min=832 max=1792
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-batch	child_gap	n=630 median=2400 p10=2368 p90=2464 min=2336 max=3872
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-batch	exit_to_first_child	n=10 median=2624 p10=2208 p90=2624 min=2208 max=3616
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-batch	span_per_launch	n=10 median=3412 p10=3395 p90=3412 min=3395 max=5138
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-latency	call	n=100 median=1664 p10=1024 p90=2272 min=1024 max=4672
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-latency	call_to_child	n=100 median=4384 p10=3296 p90=4992 min=3296 max=9344
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	tail-latency	exit_to_child	n=100 median=2592 p10=2208 p90=2656 min=2176 max=4608
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	ff-batch	call	n=640 median=1568 p10=1536 p90=1696 min=1504 max=4448
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	ff-batch	child_gap	n=630 median=1664 p10=1664 p90=1728 min=1600 max=2784
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	ff-batch	span_per_launch	n=10 median=1684 p10=1684 p90=1685 min=1683 max=2485
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	ff-relaunch	call_to_child	n=640 median=3232 p10=3200 p90=3232 min=2080 max=9568
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	ff-relaunch	failed_attempts	n=640 median=2 p10=2 p90=2 min=0 max=3
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	ff-latency	call	n=640 median=1568 p10=1536 p90=2272 min=1504 max=4512
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	ff-latency	call_to_child	n=640 median=2016 p10=1984 p90=3296 min=1952 max=5376
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	host	child_gap	n=4995 median=6144 p10=6112 p90=6208 min=5280 max=477632
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	host	event_span_per_launch	n=5 median=6493 p10=6307 p90=7308 min=6307 max=7308
+    devicelaunch_native_test.go:336: DL	pid=2630548	pass=1	host	wall_per_launch	n=5 median=6502 p10=6413 p90=7315 min=6413 max=7315
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	cdp-batch/call	ok forward=4992 reverse=5056
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	cdp-batch/child_gap	ok forward=4928 reverse=4960
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	cdp-batch/span_per_launch	ok forward=5103 reverse=5142
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	cdp-latency/call	ok forward=4928 reverse=4896
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	cdp-latency/call_to_child	ok forward=4672 reverse=4672
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	ff-batch/call	ok forward=1536 reverse=1568
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	ff-batch/child_gap	ok forward=1664 reverse=1664
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	ff-batch/span_per_launch	ok forward=1664 reverse=1684
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	ff-latency/call	ok forward=1568 reverse=1568
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	ff-latency/call_to_child	ok forward=2016 reverse=2016
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	ff-relaunch/call_to_child	ok forward=3200 reverse=3232
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	ff-relaunch/failed_attempts	ok forward=2 reverse=2
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	host/child_gap	ok forward=6144 reverse=6144
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	host/event_span_per_launch	ok forward=6436 reverse=6493
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	host/wall_per_launch	ok forward=6447 reverse=6502
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	queue-ready/publish_to_start	ok forward=992 reverse=992
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	queue-spin/publish_to_start	ok forward=736 reverse=736
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	tail-batch/call	ok forward=896 reverse=864
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	tail-batch/child_gap	ok forward=2400 reverse=2400
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	tail-batch/exit_to_first_child	ok forward=2240 reverse=2624
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	tail-batch/span_per_launch	ok forward=3419 reverse=3412
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	tail-chain/child_gap	ok forward=3200 reverse=3264
+    devicelaunch_native_test.go:349: DL-NULL	pid=2630548	tail-latency/call	DRIFT null arm drifted 48% (forward 1024, reverse 1664), band 25%
+    devicelaunch_native_test.go:349: DL-NULL	pid=2630548	tail-latency/call_to_child	DRIFT null arm drifted 27% (forward 3328, reverse 4384), band 25%
+    devicelaunch_native_test.go:351: DL-NULL	pid=2630548	tail-latency/exit_to_child	ok forward=2240 reverse=2592
+    devicelaunch_native_test.go:656: DL-CONTROL	negative: device launch of a host-only graph: calls launch 0 returned device error 1; record 0 children ran, want 1
+    devicelaunch_native_test.go:360: raw samples: /home/tmc/tmp/lib/20261128-dglaunch/devicelaunch-2630548.tsv
+--- PASS: TestDeviceGraphLaunchGB10 (1.24s)
+PASS
+gpu-lock: released (label=1407392, rc=0)
