@@ -1,0 +1,215 @@
+package gate7_test
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
+)
+
+// TestNativeCalibration runs a bounded numerical fixture under both NVBit and
+// Route A. Enable only on GB10 under an allocated gpu-lock lease.
+func TestNativeCalibration(t *testing.T) {
+	if os.Getenv("GATE7_NATIVE") != "1" {
+		t.Skip("set GATE7_NATIVE=1 inside a GB10 calibration lease")
+	}
+	lease, err := lock.Inherited(os.Getenv)
+	if err != nil {
+		t.Fatalf("check inherited gpu-lock: %v", err)
+	}
+	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
+		t.Fatal("Gate 7 native calibration requires linux/arm64 GB10")
+	}
+	receiptDir := os.Getenv("GATE7_RECEIPTS")
+	if !filepath.IsAbs(receiptDir) {
+		t.Fatal("GATE7_RECEIPTS must name an unused absolute path")
+	}
+	if err := os.Mkdir(receiptDir, 0o700); err != nil {
+		t.Fatalf("create calibration receipt directory: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	launchCommand := func(name string, cmd *exec.Cmd) []byte {
+		t.Helper()
+		log := filepath.Join(receiptDir, name+".log")
+		out, err := cmd.CombinedOutput()
+		if saveErr := os.WriteFile(log, out, 0o600); saveErr != nil {
+			t.Fatalf("%s: retain output: %v (command error: %v)", name, saveErr, err)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v; output in %s\n%s", name, err, log, out)
+		}
+		return out
+	}
+
+	dir := t.TempDir()
+	nvcc, _ := cudatest.NVCC(t)
+	const arch = "sm_121a"
+	launchCommand("nvcc-version", exec.CommandContext(ctx, nvcc, "--version"))
+	device := launchCommand("gpu", exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=name,driver_version,compute_cap", "--format=csv,noheader"))
+	if !strings.Contains(string(device), "GB10") {
+		t.Fatalf("expected GB10, got %s", device)
+	}
+	head := launchCommand("head", exec.CommandContext(ctx, "git", "rev-parse", "HEAD"))
+	status := launchCommand("status", exec.CommandContext(ctx, "git", "status", "--porcelain"))
+	if len(status) != 0 {
+		t.Fatalf("calibration requires a clean checkout, got:\n%s", status)
+	}
+	t.Logf("Gate 7 calibration %s on %s under %s", strings.TrimSpace(string(head)), strings.TrimSpace(string(device)), lease)
+
+	tool, err := nvbitcov.BuildTool(ctx, nvbitcov.BuildConfig{OutDir: dir, Arch: arch, NVCC: nvcc})
+	if err != nil {
+		t.Fatalf("build NVBit coverage tool: %v", err)
+	}
+	patch, info, err := sanpatch.CompilePatchCubin(ctx, nvcc, arch, dir)
+	if err != nil {
+		t.Fatalf("build Route A patch: %v", err)
+	}
+	patchPath := filepath.Join(dir, "route-a.cubin")
+	if err := os.WriteFile(patchPath, patch, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(dir, "fixture.cu")
+	if err := os.WriteFile(source, []byte(calibrationFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(dir, "fixture.cubin")
+	launchCommand("fixture-build", exec.CommandContext(ctx, nvcc, "-arch="+arch, "--cubin", "-o", fixture, source))
+	archive := filepath.Join(dir, "harness.a")
+	launchCommand("archive-build", exec.CommandContext(ctx, "go", "build", "-buildmode=c-archive", "-o", archive, "./calibrate"))
+	pkgDir, err := nvbitcov.PackageDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := filepath.Join(dir, "calibrate")
+	launchCommand("harness-link", exec.CommandContext(ctx, "c++", "-O2", filepath.Join(pkgDir, "tool", "carchive_main.cpp"), archive, "-lpthread", "-ldl", "-o", harness))
+
+	manifest := struct {
+		Head      string            `json:"head"`
+		Arch      string            `json:"arch"`
+		Device    string            `json:"device"`
+		Lease     string            `json:"lease"`
+		Patch     string            `json:"patch_symbol"`
+		SHA256    map[string]string `json:"sha256"`
+		Completed map[string]int    `json:"completed,omitempty"`
+		Status    map[string]string `json:"status,omitempty"`
+	}{
+		Head: strings.TrimSpace(string(head)), Arch: arch, Device: strings.TrimSpace(string(device)),
+		Lease: lease.String(), Patch: info.SymbolName, SHA256: make(map[string]string),
+		Completed: make(map[string]int), Status: make(map[string]string),
+	}
+	for _, path := range []string{tool, patchPath, fixture, harness} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest.SHA256[filepath.Base(path)] = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	writeManifest := func() {
+		t.Helper()
+		data, err := json.MarshalIndent(manifest, "", "  ")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.WriteFile(filepath.Join(receiptDir, "manifest.json"), append(data, '\n'), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	writeManifest()
+	defer writeManifest()
+	for _, sequence := range []struct {
+		name string
+		want int
+	}{{"A", 1}, {"B", 1}, {"ABA", 67}} {
+		runDir := filepath.Join(receiptDir, sequence.name)
+		cmd := exec.CommandContext(ctx, harness, fixture, patchPath, sequence.name, runDir)
+		cmd.Env = nvbitcov.HarnessEnv(os.Environ(), tool, filepath.Join(runDir, "live.cov"), false)
+		cmd.Env = append(cmd.Env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
+		out, runErr := cmd.CombinedOutput()
+		manifest.Status[sequence.name] = "pass"
+		if runErr != nil {
+			manifest.Status[sequence.name] = runErr.Error()
+		}
+		if err := os.WriteFile(filepath.Join(receiptDir, sequence.name+".log"), out, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		samples := filepath.Join(runDir, "samples.jsonl")
+		if _, err := os.Stat(samples); err == nil {
+			manifest.Completed[sequence.name] = receiptSamples(t, samples)
+		} else if runErr == nil {
+			t.Fatalf("sequence %s: %v", sequence.name, err)
+		}
+		if runErr != nil {
+			t.Fatalf("sequence %s: %v after %d samples\n%s", sequence.name, runErr, manifest.Completed[sequence.name], out)
+		}
+		n := manifest.Completed[sequence.name]
+		if n != sequence.want {
+			t.Fatalf("sequence %s completed %d launches, want %d", sequence.name, n, sequence.want)
+		}
+	}
+}
+
+func receiptSamples(t *testing.T, path string) int {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	var n int
+	for sc.Scan() {
+		var record struct {
+			Launch    int  `json:"launch"`
+			FP64Match bool `json:"fp64_match"`
+		}
+		if err := json.Unmarshal(sc.Bytes(), &record); err != nil {
+			t.Fatalf("decode receipt %s: %v", path, err)
+		}
+		n++
+		if record.Launch != n || !record.FP64Match {
+			t.Fatalf("invalid record %d in %s: %+v", n, path, record)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+const calibrationFixture = `// Project-owned numerical fixture. Modes choose different SASS paths.
+extern "C" __global__ void gate7_calibration_probe(float* out, int n, int mode) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) {
+        return;
+    }
+    float v = static_cast<float>(i + 1);
+    if (mode == 0) {
+        out[i] = v * 2.0f + 1.0f;
+    } else if (mode == 1) {
+        float t = v * v;
+        out[i] = t - 3.0f;
+    } else {
+        float acc = v;
+        for (int k = 0; k < 4; ++k) {
+            acc = acc * 0.5f + 1.0f;
+        }
+        out[i] = acc;
+    }
+}
+`
