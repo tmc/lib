@@ -50,14 +50,15 @@ func (l ParamLayout) word(off int) origin {
 
 // EIATTR attribute codes in a .nv.info.<kernel> section.
 const (
-	eiattrParamCBank = 0x0a // [symbol u32][offset u16][size u16]
-	eiattrKParamInfo = 0x17 // [index u32][ordinal u16][offset u16][flags u32]
+	eiattrParamCBank   = 0x0a // [symbol u32][offset u16][size u16]
+	eiattrKParamInfo   = 0x17 // [index u32][ordinal u16][offset u16][flags u32]
+	eiattrKParamInfoV2 = 0x45 // [index u32][ordinal u16][offset u16][size u16][pointee metadata u16]
 )
 
 // ParamLayout reads the parameter layout of kernel from its .nv.info
 // section: the block's place in the bank from EIATTR_PARAM_CBANK, and each
-// parameter from EIATTR_KPARAM_INFO, whose flags carry the size in bits
-// 18 to 31. A kernel with no parameters has a layout with none.
+// parameter from EIATTR_KPARAM_INFO or EIATTR_KPARAM_INFO_V2. A kernel
+// with no parameters has a layout with none.
 func (im *CubinImage) ParamLayout(kernel string) (ParamLayout, error) {
 	sec := im.file.Section(".nv.info." + kernel)
 	if sec == nil {
@@ -67,10 +68,18 @@ func (im *CubinImage) ParamLayout(kernel string) (ParamLayout, error) {
 	if err != nil {
 		return ParamLayout{}, fmt.Errorf("param layout: %w", err)
 	}
+	return parseParamLayout(kernel, data)
+}
+
+func parseParamLayout(kernel string, data []byte) (ParamLayout, error) {
 	var l ParamLayout
-	bank := false
+	banks := 0
+	v2 := false
 	for len(data) >= 4 {
 		format, attr := data[0], data[1]
+		if attr == eiattrKParamInfoV2 && format != 0x04 {
+			return ParamLayout{}, fmt.Errorf("param layout: %s: EIATTR_KPARAM_INFO_V2 has format %#x, want %#x", kernel, format, 0x04)
+		}
 		var payload []byte
 		switch format {
 		case 0x01, 0x02, 0x03: // no value, a byte or a half word, in two bytes
@@ -92,25 +101,53 @@ func (im *CubinImage) ParamLayout(kernel string) (ParamLayout, error) {
 			}
 			l.Base = int(binary.LittleEndian.Uint16(payload[4:]))
 			l.Size = int(binary.LittleEndian.Uint16(payload[6:]))
-			bank = true
-		case eiattrKParamInfo:
+			banks++
+		case eiattrKParamInfo, eiattrKParamInfoV2:
+			paramV2 := attr == eiattrKParamInfoV2
+			v2 = v2 || paramV2
 			if len(payload) != 12 {
-				return ParamLayout{}, fmt.Errorf("param layout: %s: EIATTR_KPARAM_INFO has %d bytes, want 12", kernel, len(payload))
+				name := "EIATTR_KPARAM_INFO"
+				if paramV2 {
+					name = "EIATTR_KPARAM_INFO_V2"
+				}
+				return ParamLayout{}, fmt.Errorf("param layout: %s: %s has %d bytes, want 12", kernel, name, len(payload))
+			}
+			sz := int(binary.LittleEndian.Uint32(payload[8:]) >> 18)
+			if paramV2 {
+				// The final two bytes describe the pointee, separate from
+				// the size of the parameter itself.
+				sz = int(binary.LittleEndian.Uint16(payload[8:]))
 			}
 			l.Params = append(l.Params, Param{
 				Ordinal: int(binary.LittleEndian.Uint16(payload[4:])),
 				Offset:  int(binary.LittleEndian.Uint16(payload[6:])),
-				Size:    int(binary.LittleEndian.Uint32(payload[8:]) >> 18),
+				Size:    sz,
 			})
 		}
 	}
-	if len(l.Params) > 0 && !bank {
+	if len(data) >= 2 && data[1] == eiattrKParamInfoV2 {
+		return ParamLayout{}, fmt.Errorf("param layout: %s: truncated EIATTR_KPARAM_INFO_V2 header", kernel)
+	}
+	if len(l.Params) > 0 && banks == 0 {
 		return ParamLayout{}, fmt.Errorf("param layout: %s: parameters but no EIATTR_PARAM_CBANK", kernel)
 	}
 	slices.SortFunc(l.Params, func(a, b Param) int { return a.Ordinal - b.Ordinal })
 	for i, p := range l.Params {
 		if p.Ordinal != i || p.Size <= 0 || p.Offset+p.Size > l.Size {
 			return ParamLayout{}, fmt.Errorf("param layout: %s: parameter %d at %d+%d does not fit a %d-byte block", kernel, p.Ordinal, p.Offset, p.Size, l.Size)
+		}
+	}
+	if v2 {
+		if banks != 1 {
+			return ParamLayout{}, fmt.Errorf("param layout: %s: multiple EIATTR_PARAM_CBANK records", kernel)
+		}
+		byOffset := slices.Clone(l.Params)
+		slices.SortFunc(byOffset, func(a, b Param) int { return a.Offset - b.Offset })
+		for i := 1; i < len(byOffset); i++ {
+			prev, p := byOffset[i-1], byOffset[i]
+			if p.Offset < prev.Offset+prev.Size {
+				return ParamLayout{}, fmt.Errorf("param layout: %s: parameters %d and %d overlap", kernel, prev.Ordinal, p.Ordinal)
+			}
 		}
 	}
 	return l, nil
