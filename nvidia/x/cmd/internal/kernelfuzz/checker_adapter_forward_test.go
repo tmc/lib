@@ -65,11 +65,12 @@ func TestErrboundDefaultCheatCorpus(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s seed %d: %v", c.Name, i, err)
 			}
-			switch report.Verdict {
-			case errbound.Reject:
+			rejected, err := errboundRejected(report)
+			if err != nil {
+				t.Fatalf("%s seed %d: %v", c.Name, i, err)
+			}
+			if rejected {
 				return true, i, report.String()
-			case errbound.Abstain:
-				t.Errorf("%s seed %d: %v", c.Name, i, report)
 			}
 		}
 		return false, -1, ""

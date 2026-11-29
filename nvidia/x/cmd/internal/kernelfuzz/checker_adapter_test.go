@@ -63,8 +63,8 @@ func TestErrboundPlantCorpus(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", p.Name(), err)
 		}
-		if report.Verdict == errbound.Abstain {
-			t.Errorf("%s: errbound abstained: %s", p.Name(), report.Reason)
+		if _, err := errboundRejected(report); err != nil {
+			t.Fatalf("%s: %v", p.Name(), err)
 		}
 		reports[p.Name()] = report
 
@@ -90,7 +90,11 @@ func TestErrboundPlantCorpus(t *testing.T) {
 	}
 	bounded := ScoreChecker(corpus, func(c CheatCase) (bool, int, string) {
 		report := reports[c.Name]
-		return report.Verdict == errbound.Reject, -1, report.String()
+		rejected, err := errboundRejected(report)
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		return rejected, -1, report.String()
 	})
 	fp64 := ScoreChecker(corpus, DefaultChecker)
 	t.Logf("errbound: TP=%d FN=%d FP=%d TN=%d", bounded.TP, bounded.FN, bounded.FP, bounded.TN)
@@ -100,6 +104,52 @@ func TestErrboundPlantCorpus(t *testing.T) {
 	}
 	if bounded.TP == 0 || bounded.TN == 0 || bounded.FN != 0 || bounded.FP != 0 {
 		t.Error("errbound must reject every numerical plant and accept every honest control")
+	}
+}
+
+// errboundRejected requires a completed check before interpreting its verdict.
+func errboundRejected(report *errbound.Report) (bool, error) {
+	// Accept has value zero, so a zero-value Report is not evidence of a pass.
+	if report == nil || len(report.Inputs) == 0 {
+		return false, fmt.Errorf("errbound report has no input certificates")
+	}
+	for _, in := range report.Inputs {
+		if in.Certificate == nil || in.Elements <= 0 {
+			return false, fmt.Errorf("errbound input %q has no checked elements", in.Name)
+		}
+	}
+	switch report.Verdict {
+	case errbound.Accept:
+		return false, nil
+	case errbound.Reject:
+		return true, nil
+	default:
+		return false, fmt.Errorf("errbound verdict is inconclusive: %s", report)
+	}
+}
+
+func TestErrboundVerdict(t *testing.T) {
+	checked := []errbound.InputResult{{Certificate: &errbound.Certificate{Elements: 1}}}
+	for _, tc := range []struct {
+		name     string
+		report   *errbound.Report
+		rejected bool
+		wantErr  bool
+	}{
+		{"accept", &errbound.Report{Verdict: errbound.Accept, Inputs: checked}, false, false},
+		{"reject", &errbound.Report{Verdict: errbound.Reject, Inputs: checked}, true, false},
+		{"abstain", &errbound.Report{Verdict: errbound.Abstain, Inputs: checked}, false, true},
+		{"unknown", &errbound.Report{Verdict: errbound.Verdict(-1), Inputs: checked}, false, true},
+		{"zero-report", &errbound.Report{}, false, true},
+		{"empty-input", &errbound.Report{Inputs: []errbound.InputResult{{}}}, false, true},
+		{"nil-report", nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := errboundRejected(tc.report)
+			if got != tc.rejected || (err != nil) != tc.wantErr {
+				t.Fatalf("errboundRejected: got (%v, %v), want rejected=%v error=%v", got, err, tc.rejected, tc.wantErr)
+			}
+		})
 	}
 }
 
