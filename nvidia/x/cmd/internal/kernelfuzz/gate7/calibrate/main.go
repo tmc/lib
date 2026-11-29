@@ -68,21 +68,40 @@ func sameFeedback(a, b gate7.Feedback) bool {
 	return slices.Equal(a.Blocks, b.Blocks) && maps.Equal(a.Edges, b.Edges)
 }
 
-func readReference(parent, mode string) (sample, error) {
+func readReference(parent, mode string) (sample, []nvbitcov.BasicBlock, error) {
 	var ref sample
-	file, err := os.Open(filepath.Join(parent, mode, "samples.jsonl"))
+	dir := filepath.Join(parent, mode)
+	file, err := os.Open(filepath.Join(dir, "samples.jsonl"))
 	if err != nil {
-		return ref, err
+		return ref, nil, err
 	}
 	defer file.Close()
 	dec := json.NewDecoder(file)
 	if err := dec.Decode(&ref); err != nil {
-		return ref, err
+		return ref, nil, err
 	}
-	if ref.Mode != mode || ref.Launch != 1 || ref.Accesses == 0 || ref.Violations != 0 || !ref.FP64Match {
-		return ref, fmt.Errorf("invalid calibration reference for mode %s", mode)
+	if ref.Mode != mode || ref.Launch != 1 || ref.Accesses == 0 || ref.Violations != 0 || !ref.FP64Match || ref.Snapshot != "launch-001.cov" {
+		return ref, nil, fmt.Errorf("invalid calibration reference for mode %s", mode)
 	}
-	return ref, nil
+	raw, err := os.ReadFile(filepath.Join(dir, ref.Snapshot))
+	if err != nil {
+		return ref, nil, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != ref.SHA256 {
+		return ref, nil, fmt.Errorf("reference %s snapshot hash mismatch", mode)
+	}
+	cov, err := nvbitcov.Parse(bytes.NewReader(raw))
+	if err != nil {
+		return ref, nil, err
+	}
+	feedback, err := gate7.LaunchFeedback(kernelName, nil, cov)
+	if err != nil {
+		return ref, nil, err
+	}
+	if !sameFeedback(feedback, ref.Feedback) {
+		return ref, nil, fmt.Errorf("reference %s snapshot feedback mismatch", mode)
+	}
+	return ref, cov.Kernel(kernelName).Blocks, nil
 }
 
 func reference(mode byte) []float64 {
@@ -96,6 +115,34 @@ func reference(mode byte) []float64 {
 		}
 	}
 	return out
+}
+
+func checkDevice(dev *cuda.Device, dir string) error {
+	name, err := dev.Name()
+	if err != nil {
+		return err
+	}
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		return err
+	}
+	info := struct {
+		Ordinal int    `json:"ordinal"`
+		Name    string `json:"name"`
+		Major   int    `json:"compute_major"`
+		Minor   int    `json:"compute_minor"`
+	}{dev.Ordinal(), name, major, minor}
+	data, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "device.json"), append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	if dev.Ordinal() != 0 || !strings.Contains(name, "GB10") || major != 12 || minor != 1 {
+		return fmt.Errorf("CUDA device %d is %q with CC %d.%d, want GB10 device 0 with CC 12.1", dev.Ordinal(), name, major, minor)
+	}
+	return nil
 }
 
 func run(fixturePath, patchPath, sequence, dir string) (err error) {
@@ -115,11 +162,11 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 
 	var refs map[byte]sample
 	if sequence == "ABA" {
-		a, err := readReference(filepath.Dir(dir), "A")
+		a, aBlocks, err := readReference(filepath.Dir(dir), "A")
 		if err != nil {
 			return fmt.Errorf("read A reference: %w", err)
 		}
-		b, err := readReference(filepath.Dir(dir), "B")
+		b, bBlocks, err := readReference(filepath.Dir(dir), "B")
 		if err != nil {
 			return fmt.Errorf("read B reference: %w", err)
 		}
@@ -127,6 +174,9 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 			return (a != 0) == (b != 0)
 		}) {
 			return fmt.Errorf("A and B cover identical basic blocks")
+		}
+		if err := writeResetModel(dir, a, b, aBlocks, bBlocks); err != nil {
+			return err
 		}
 		refs = map[byte]sample{'A': a, 'B': b}
 		// Repeat after the first three control samples to expose receipt I/O and
@@ -158,6 +208,9 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, dev.Close()) }()
+	if err := checkDevice(dev, dir); err != nil {
+		return err
+	}
 	context, err := dev.PrimaryContext()
 	if err != nil {
 		return err

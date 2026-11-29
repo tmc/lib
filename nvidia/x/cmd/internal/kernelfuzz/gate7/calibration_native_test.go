@@ -60,16 +60,13 @@ func TestNativeCalibration(t *testing.T) {
 	nvcc, _ := cudatest.NVCC(t)
 	const arch = "sm_121a"
 	launchCommand("nvcc-version", exec.CommandContext(ctx, nvcc, "--version"))
-	device := launchCommand("gpu", exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=name,driver_version,compute_cap", "--format=csv,noheader"))
-	if !strings.Contains(string(device), "GB10") {
-		t.Fatalf("expected GB10, got %s", device)
-	}
+	inventory := launchCommand("gpu-inventory", exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=name,driver_version,compute_cap", "--format=csv,noheader"))
 	head := launchCommand("head", exec.CommandContext(ctx, "git", "rev-parse", "HEAD"))
 	status := launchCommand("status", exec.CommandContext(ctx, "git", "status", "--porcelain"))
 	if len(status) != 0 {
 		t.Fatalf("calibration requires a clean checkout, got:\n%s", status)
 	}
-	t.Logf("Gate 7 calibration %s on %s under %s", strings.TrimSpace(string(head)), strings.TrimSpace(string(device)), lease)
+	t.Logf("Gate 7 calibration %s on %s under %s", strings.TrimSpace(string(head)), strings.TrimSpace(string(inventory)), lease)
 
 	tool, err := nvbitcov.BuildTool(ctx, nvbitcov.BuildConfig{OutDir: dir, Arch: arch, NVCC: nvcc})
 	if err != nil {
@@ -101,14 +98,14 @@ func TestNativeCalibration(t *testing.T) {
 	manifest := struct {
 		Head      string            `json:"head"`
 		Arch      string            `json:"arch"`
-		Device    string            `json:"device"`
+		Inventory string            `json:"physical_gpu_inventory"`
 		Lease     string            `json:"lease"`
 		Patch     string            `json:"patch_symbol"`
 		SHA256    map[string]string `json:"sha256"`
 		Completed map[string]int    `json:"completed,omitempty"`
 		Status    map[string]string `json:"status,omitempty"`
 	}{
-		Head: strings.TrimSpace(string(head)), Arch: arch, Device: strings.TrimSpace(string(device)),
+		Head: strings.TrimSpace(string(head)), Arch: arch, Inventory: strings.TrimSpace(string(inventory)),
 		Lease: lease.String(), Patch: info.SymbolName, SHA256: make(map[string]string),
 		Completed: make(map[string]int), Status: make(map[string]string),
 	}
@@ -141,55 +138,67 @@ func TestNativeCalibration(t *testing.T) {
 		cmd.Env = nvbitcov.HarnessEnv(os.Environ(), tool, filepath.Join(runDir, "live.cov"), false)
 		cmd.Env = append(cmd.Env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
 		out, runErr := cmd.CombinedOutput()
-		manifest.Status[sequence.name] = "pass"
+		manifest.Status[sequence.name] = "receipt unverified"
 		if runErr != nil {
 			manifest.Status[sequence.name] = runErr.Error()
 		}
 		if err := os.WriteFile(filepath.Join(receiptDir, sequence.name+".log"), out, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		samples := filepath.Join(runDir, "samples.jsonl")
-		if _, err := os.Stat(samples); err == nil {
-			manifest.Completed[sequence.name] = receiptSamples(t, samples)
-		} else if runErr == nil {
-			t.Fatalf("sequence %s: %v", sequence.name, err)
-		}
+		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), sequence.name == "ABA")
+		manifest.Completed[sequence.name] = n
 		if runErr != nil {
-			t.Fatalf("sequence %s: %v after %d samples\n%s", sequence.name, runErr, manifest.Completed[sequence.name], out)
+			t.Fatalf("sequence %s: %v after %d valid samples (receipt: %v)\n%s", sequence.name, runErr, n, receiptErr, out)
 		}
-		n := manifest.Completed[sequence.name]
+		if receiptErr != nil {
+			t.Fatalf("sequence %s: %v", sequence.name, receiptErr)
+		}
 		if n != sequence.want {
 			t.Fatalf("sequence %s completed %d launches, want %d", sequence.name, n, sequence.want)
 		}
+		manifest.Status[sequence.name] = "pass"
 	}
 }
 
-func receiptSamples(t *testing.T, path string) int {
-	t.Helper()
+func receiptSamples(path string, replay bool) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		t.Fatal(err)
+		return 0, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	var n int
 	for sc.Scan() {
 		var record struct {
-			Launch    int  `json:"launch"`
-			FP64Match bool `json:"fp64_match"`
+			Launch         int    `json:"launch"`
+			Accesses       uint64 `json:"sanpatch_accesses"`
+			Violations     uint64 `json:"sanpatch_violations"`
+			FP64Match      bool   `json:"fp64_match"`
+			ReferenceMatch *bool  `json:"reference_match"`
 		}
 		if err := json.Unmarshal(sc.Bytes(), &record); err != nil {
-			t.Fatalf("decode receipt %s: %v", path, err)
+			return n, fmt.Errorf("decode receipt %s: %w", path, err)
+		}
+		if record.Launch != n+1 || record.Accesses == 0 || record.Violations != 0 || !record.FP64Match ||
+			replay && (record.ReferenceMatch == nil || !*record.ReferenceMatch) {
+			return n, fmt.Errorf("invalid record %d in %s", n+1, path)
 		}
 		n++
-		if record.Launch != n || !record.FP64Match {
-			t.Fatalf("invalid record %d in %s: %+v", n, path, record)
-		}
 	}
-	if err := sc.Err(); err != nil {
+	return n, sc.Err()
+}
+
+func TestReceiptSamplesRejectsUnverifiedReplay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "samples.jsonl")
+	valid := `{"launch":1,"sanpatch_accesses":64,"fp64_match":true,"reference_match":true}`
+	unverified := `{"launch":2,"sanpatch_accesses":64,"fp64_match":true}`
+	if err := os.WriteFile(path, []byte(valid+"\n"+unverified+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return n
+	n, err := receiptSamples(path, true)
+	if n != 1 || err == nil || !strings.Contains(err.Error(), "invalid record 2") {
+		t.Fatalf("receipt samples = %d, %v; want one validated record and a rejection", n, err)
+	}
 }
 
 const calibrationFixture = `// Project-owned numerical fixture. Modes choose different SASS paths.

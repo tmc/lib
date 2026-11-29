@@ -63,6 +63,8 @@ func LaunchFeedback(kernel string, previous, current *nvbitcov.CoverageMap) (Fee
 	if !live {
 		return Feedback{}, fmt.Errorf("kernel %q launch has no new basic-block hits", kernel)
 	}
+	// Parse leaves omitted EDGE records at zero. Scan every slot so a
+	// missing prior counter is checked for regression as well.
 	for i, hits := range current.Edges {
 		var prior uint32
 		if previous != nil {

@@ -88,6 +88,26 @@ func TestLaunchFeedbackFromReceipts(t *testing.T) {
 	}
 }
 
+func TestLaunchFeedbackRejectsOmittedEdge(t *testing.T) {
+	previous := snapshot(1, 1, 0)
+	current := snapshot(2, 1, 1)
+	current.Edges[2] = 0
+	var wire bytes.Buffer
+	if _, err := current.WriteTo(&wire); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(wire.String(), "EDGE 2 ") {
+		t.Fatal("fixture has an explicit edge 2 record")
+	}
+	parsed, err := nvbitcov.Parse(&wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gate7.LaunchFeedback("fixture", previous, parsed); err == nil || !strings.Contains(err.Error(), "edge slot 2 counter decreased") {
+		t.Fatalf("launch feedback error = %v, want omitted edge 2 rejected", err)
+	}
+}
+
 func TestLaunchFeedbackRejectsAmbiguity(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
