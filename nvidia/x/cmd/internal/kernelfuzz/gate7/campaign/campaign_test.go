@@ -24,7 +24,7 @@ func synthetic(tally int, constant, shuffled func(int) int64) (Protocol, []Recei
 		for orderIndex, arm := range order {
 			value := values[arm]
 			rows = append(rows, Receipt{
-				Pins: p.Pins, Replicate: id, Seed: pair.Seed, Arm: arm, Order: orderIndex + 1,
+				Pins: p.Pins, Replicate: id, Seed: pair.Seed, Arm: arm, Status: ValidatedSuccess, Order: orderIndex + 1,
 				Requested: p.Evaluations, Completed: p.Evaluations, Value: &value,
 				LeaseID: "lease-" + id, LeaseClosed: true, LeaseEvidence: digest("closed-" + id),
 			})
@@ -55,6 +55,12 @@ func TestAnalyze(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, rows := synthetic(10, tc.constant, tc.shuffled)
 			p.Direction = tc.direction
+			// More than one completed triple may share a lease and its
+			// closure evidence.
+			for i := range rows[3:6] {
+				rows[3+i].LeaseID = rows[0].LeaseID
+				rows[3+i].LeaseEvidence = rows[0].LeaseEvidence
+			}
 			slices.Reverse(rows)
 			result, err := Analyze(p, rows)
 			if err != nil || len(result.Issues) != 0 || len(result.Comparisons) != 2 {
@@ -83,9 +89,17 @@ func TestAnalyzeInvalidReceipts(t *testing.T) {
 		{"seed", func(r []Receipt) []Receipt { r[0].Seed = r[3].Seed; return r }, []int{0}},
 		{"order", func(r []Receipt) []Receipt { r[0].Order = 2; return r }, []int{0}},
 		{"budget", func(r []Receipt) []Receipt { r[0].Completed--; return r }, []int{0}},
+		{"unvalidated", func(r []Receipt) []Receipt { r[0].Status = ""; return r }, []int{0}},
+		{"errored", func(r []Receipt) []Receipt { r[0].Status = "error"; return r }, []int{0}},
 		{"unmeasured", func(r []Receipt) []Receipt { r[0].Value = nil; return r }, []int{0}},
 		{"open lease", func(r []Receipt) []Receipt { r[0].LeaseClosed = false; return r }, []int{0}},
-		{"unpaired lease", func(r []Receipt) []Receipt { r[1].LeaseID = r[3].LeaseID; return r }, []int{1}},
+		{"unpaired lease", func(r []Receipt) []Receipt { r[1].LeaseID = "different-lease"; return r }, []int{1}},
+		{"conflicting lease digest across pairs", func(r []Receipt) []Receipt {
+			for i := range r[3:6] {
+				r[3+i].LeaseID = r[0].LeaseID
+			}
+			return r
+		}, []int{0, 1, 2, 3, 4, 5}},
 		{"missing", func(r []Receipt) []Receipt { return r[1:] }, []int{-1}},
 		{"duplicate", func(r []Receipt) []Receipt { return append(r, r[0]) }, []int{0, 30}},
 		{"undeclared", func(r []Receipt) []Receipt { r[0].Replicate = "undeclared"; return r }, []int{0, -1}},

@@ -54,6 +54,13 @@ type Protocol struct {
 	Pairs       []Pair
 }
 
+// ReceiptStatus records the outcome of validating an arm execution.
+type ReceiptStatus string
+
+// ValidatedSuccess indicates that the arm succeeded and its evidence passed
+// the upstream receipt validator.
+const ValidatedSuccess ReceiptStatus = "validated-success"
+
 // Receipt describes one arm of one replicate. Order is one-based. A nil
 // Value means the endpoint was not measured. LeaseEvidence identifies the
 // retained closure evidence, which this offline package does not fetch.
@@ -62,6 +69,7 @@ type Receipt struct {
 	Replicate     string
 	Seed          string
 	Arm           Arm
+	Status        ReceiptStatus
 	Order         int
 	Requested     uint64
 	Completed     uint64
@@ -119,6 +127,8 @@ func Analyze(protocol Protocol, receipts []Receipt) (Result, error) {
 	issue := func(i int, id string, arm Arm, reason string) {
 		result.Issues = append(result.Issues, Issue{i, id, arm, reason})
 	}
+	leaseEvidence := make(map[string]string)
+	conflictingLeases := make(map[string]bool)
 	for i, r := range receipts {
 		p, ok := pairs[r.Replicate]
 		if !ok {
@@ -139,17 +149,28 @@ func Analyze(protocol Protocol, receipts []Receipt) (Result, error) {
 			issue(i, r.Replicate, r.Arm, "mismatched arm order")
 		case r.Requested != protocol.Evaluations || r.Completed != r.Requested:
 			issue(i, r.Replicate, r.Arm, "incomplete or mismatched evaluation budget")
+		case r.Status != ValidatedSuccess:
+			issue(i, r.Replicate, r.Arm, fmt.Sprintf("arm status %q is not validated-success", r.Status))
 		case r.Value == nil:
 			issue(i, r.Replicate, r.Arm, "endpoint unmeasured")
 		case !validName(r.LeaseID) || !r.LeaseClosed || !validDigest(r.LeaseEvidence):
 			issue(i, r.Replicate, r.Arm, "missing closed-lease evidence")
 		default:
+			if prior, ok := leaseEvidence[r.LeaseID]; ok && prior != r.LeaseEvidence {
+				conflictingLeases[r.LeaseID] = true
+			}
+			leaseEvidence[r.LeaseID] = r.LeaseEvidence
 			for name := range r.Counters {
 				if !validName(name) {
 					issue(i, r.Replicate, r.Arm, "invalid counter name")
 					break
 				}
 			}
+		}
+	}
+	for i, r := range receipts {
+		if conflictingLeases[r.LeaseID] {
+			issue(i, r.Replicate, r.Arm, "lease ID has conflicting closure digests")
 		}
 	}
 	for _, p := range protocol.Pairs {
