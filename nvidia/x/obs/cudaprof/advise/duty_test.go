@@ -755,9 +755,9 @@ func TestAdvice_DominanceDoesNotBlameLaunchOverheadOnLongDispatches(t *testing.T
 }
 
 // concentratedIdleJournal builds n kernels of kernelNs each separated by
-// smallGapNs, with one stallNs gap after the first. Every gap is host behind,
+// smallGapNs, with the given longer gaps after the initial kernels. Every gap is host behind,
 // so the arm is constant and only the concentration and the duty cycle move.
-func concentratedIdleJournal(n int, kernelNs, smallGapNs, stallNs uint64) []byte {
+func concentratedIdleJournal(n int, kernelNs, smallGapNs uint64, stalls ...uint64) []byte {
 	b := obsjournaltest.New()
 	t := uint64(10_000)
 	for i := 1; i <= n; i++ {
@@ -765,8 +765,8 @@ func concentratedIdleJournal(n int, kernelNs, smallGapNs, stallNs uint64) []byte
 		end := start + kernelNs
 		b.Kernel(start, end, uint32(i))
 		b.API(start-400, start-100, uint32(i))
-		if i == 1 {
-			t = end + stallNs
+		if i <= len(stalls) {
+			t = end + stalls[i-1]
 		} else {
 			t = end + smallGapNs
 		}
@@ -855,6 +855,49 @@ func TestAdvice_UniformGapsAreNotASingleStall(t *testing.T) {
 		if strings.Contains(it.Finding, "A single ") {
 			t.Errorf("stall finding fired on uniform gaps:\n%s", it.Finding)
 		}
+	}
+}
+
+func TestAdvice_ConcentratedIdlePair(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		kernels  int
+		kernelNS uint64
+		smallGap uint64
+		stalls   []uint64
+		wantPair bool
+	}{
+		{"idle", 103, 200_000, 600_000, []uint64{23_000_000, 18_000_000}, true},
+		{"busy", 103, 2_000_000, 600_000, []uint64{23_000_000, 18_000_000}, true},
+		{"broad", 103, 2_000_000, 1_200_000, []uint64{23_000_000, 18_000_000}, false},
+		{"one dominant", 103, 2_000_000, 600_000, []uint64{130_000_000, 18_000_000}, false},
+		{"uniform", 103, 2_000_000, 600_000, nil, false},
+		{"share alone", 6, 2_000_000, 600_000, []uint64{650_000, 640_000}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := concentratedIdleJournal(tc.kernels, tc.kernelNS, tc.smallGap, tc.stalls...)
+			cap := testCapture(map[string][]byte{"capture.journal": j}, obsjournaltest.CompleteStatus())
+			report := &Report{}
+			idle := captureIdleGaps(cap)
+			streams, opaque := timeline.Events(cap)
+			auditDeviceDutyCycle(cap, report, idle, streams, opaque)
+			auditHostDispatchOverhead(streams, timeline.APIRecords(cap), report, idle)
+
+			var pair, dispatch bool
+			for _, item := range report.Items {
+				if strings.Contains(item.Finding, "The two longest gaps") {
+					pair = true
+					if item.DeviceTimeNanos != 41_000_000 ||
+						!strings.Contains(item.NextMeasurement, "full CUDA API records") {
+						t.Fatalf("pair evidence = %+v", item)
+					}
+				}
+				dispatch = dispatch || item.Rule == "host-dispatch"
+			}
+			if pair != tc.wantPair || pair && dispatch {
+				t.Errorf("pair = %t, host-dispatch = %t, want pair = %t", pair, dispatch, tc.wantPair)
+			}
+		})
 	}
 }
 

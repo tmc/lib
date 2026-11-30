@@ -71,13 +71,10 @@ func auditHostDispatchOverhead(events map[uint32][]timeline.Event, apis map[uint
 	// anything. The gaps analysis parses the capture journals, so it is consulted
 	// only here, once the share is already large enough to report.
 	attr, ok := idle.attribution(nil)
-	if ok {
-		if _, dominant := attr.dominantGap(); dominant {
-			// A single gap holds this idle. reportDominantIdleGap already says so,
-			// and says what to do about it; repeating it here as dispatch overhead
-			// would name a per-launch cause for a cost that was not paid per launch.
-			return
-		}
+	if ok && attr.hasDominantGaps() {
+		// The idle finding already separates the unusually long gaps from
+		// recurring dispatch costs.
+		return
 	}
 	// Batching and CUDA graphs divide a submission cost, so recommend them only
 	// where the capture measured one. Absent that measurement the span is still

@@ -81,7 +81,7 @@ func TestMergeIntervals(t *testing.T) {
 func TestDescribeGaps(t *testing.T) {
 	got := describeGaps([]int64{100, 1, 2, 3, 4})
 	// Nearest rank: P90 of five gaps is rank ⌈4.5⌉ = 5, the outlier.
-	want := GapDistribution{Min: 1, P25: 2, Median: 3, P75: 4, P90: 100, P99: 100, Max: 100, Mean: 22}
+	want := GapDistribution{Min: 1, P25: 2, Median: 3, P75: 4, P90: 100, P99: 100, Max: 100, SecondMax: 4, Mean: 22}
 	if got != want {
 		t.Errorf("describeGaps = %+v, want %+v", got, want)
 	}

@@ -521,6 +521,10 @@ func describeGaps(gaps []int64) GapDistribution {
 	for _, g := range sorted {
 		sum += g
 	}
+	var secondMax int64
+	if len(sorted) > 1 {
+		secondMax = sorted[len(sorted)-2]
+	}
 	return GapDistribution{
 		Min:    sorted[0],
 		P25:    NearestRank(sorted, 25),
@@ -530,6 +534,8 @@ func describeGaps(gaps []int64) GapDistribution {
 		P99:    NearestRank(sorted, 99),
 		Max:    sorted[len(sorted)-1],
 		Mean:   float64(sum) / float64(len(sorted)),
+
+		SecondMax: secondMax,
 	}
 }
 

@@ -158,6 +158,9 @@ type GapDistribution struct {
 	P99    int64   `json:"p99"`
 	Max    int64   `json:"max"`
 	Mean   float64 `json:"mean"`
+
+	// SecondMax is zero when fewer than two gaps were observed.
+	SecondMax int64 `json:"second_max,omitempty"`
 }
 
 // Class is one host concurrency class with its count and its own idle time

@@ -484,8 +484,9 @@ type idleAttribution struct {
 	// cannot distinguish a per-launch tax spread over every gap from one
 	// stall that happened once, and those have opposite remedies: see
 	// reportDominantIdleGap.
-	span   int64
-	maxGap int64
+	span         int64
+	maxGap       int64
+	secondMaxGap int64
 
 	// classes is the host concurrency split, carried for its gap counts.
 	// The arms above hold only nanoseconds, so a class that is rare and
@@ -579,6 +580,7 @@ func (read idleGaps) attribution(advice *Report) (idleAttribution, bool) {
 			median:       s.Distribution.Median,
 			span:         s.SpanNanos,
 			maxGap:       s.Distribution.Max,
+			secondMaxGap: s.Distribution.SecondMax,
 			classes:      s.Concurrency,
 			arms:         idleArms(s.Attribution),
 			opaqueGraphs: report.OpaqueGraphReplays,
@@ -639,6 +641,30 @@ func (a idleAttribution) dominantGap() (float64, bool) {
 	return share, true
 }
 
+// A pair must hold over a third of idle, and both gaps must stand apart
+// from the mean of the remaining gaps. This avoids reporting the largest two
+// gaps of a roughly uniform distribution as stalls.
+const dominantIdlePairShare = 35.0
+
+func (a idleAttribution) dominantGapPair() bool {
+	if a.gaps < 3 || a.idle <= 0 || a.span <= 0 || a.secondMaxGap <= 0 ||
+		a.maxGap < a.secondMaxGap || a.maxGap > a.idle-a.secondMaxGap {
+		return false
+	}
+	if float64(a.idle)/float64(a.span)*100.0 < minIdleShareOfSpan {
+		return false
+	}
+	total := a.maxGap + a.secondMaxGap
+	restMean := float64(a.idle-total) / float64(a.gaps-2)
+	return 100.0*float64(total)/float64(a.idle) >= dominantIdlePairShare &&
+		float64(a.secondMaxGap) >= dominantGapConcentration*restMean
+}
+
+func (a idleAttribution) hasDominantGaps() bool {
+	_, single := a.dominantGap()
+	return single || a.dominantGapPair()
+}
+
 // gapClassSplit renders the host concurrency classes with their gap counts.
 //
 // The idle attribution arms carry nanoseconds alone, so a class that is rare
@@ -678,7 +704,11 @@ func gapClassSplit(classes []cudaprof.Class) string {
 func reportDominantIdleGap(attr idleAttribution, report *Report) bool {
 	share, ok := attr.dominantGap()
 	if !ok {
-		return false
+		if !attr.dominantGapPair() {
+			return false
+		}
+		reportDominantIdlePair(attr, report)
+		return true
 	}
 	spanShare := float64(attr.maxGap) / float64(attr.span) * 100.0
 	// A stall that holds a quarter of the whole timeline is the largest
@@ -717,7 +747,31 @@ func reportDominantIdleGap(attr idleAttribution, report *Report) bool {
 	return true
 }
 
-// auditDominantIdleGap emits the single-stall finding for a capture the idle
+func reportDominantIdlePair(attr idleAttribution, report *Report) {
+	total := attr.maxGap + attr.secondMaxGap
+	share := 100.0 * float64(total) / float64(attr.idle)
+	spanShare := 100.0 * float64(total) / float64(attr.span)
+	severity := SeverityCost
+	if spanShare >= dominantIdleGapShare {
+		severity = SeverityReadFirst
+	}
+	report.Items = append(report.Items, Item{
+		Rule:            "capture-idle",
+		Severity:        severity,
+		Category:        CategoryArchitectureDispatch,
+		EvidenceLevel:   EvidenceObserved,
+		severityByKind:  true,
+		DeviceTimeNanos: total,
+		ShareOfProfile:  spanShare,
+		magnitude:       fmt.Sprintf("two longest gaps %.3f ms, %.1f%% of idle", float64(total)/1e6, share),
+		Finding: fmt.Sprintf("The two longest gaps (%.3f and %.3f ms) hold %.1f%% of device %d's idle time. The other %d gaps hold %.3f ms in total.",
+			float64(attr.maxGap)/1e6, float64(attr.secondMaxGap)/1e6, share, attr.device, attr.gaps-2, float64(attr.idle-total)/1e6),
+		ActionableRecommendation: "Investigate both long intervals before estimating a recurring dispatch cost. Compare a warm repeat and inspect host activity in each interval. This capture measures both durations. The causes may differ.",
+		NextMeasurement:          "repeat the same workload with full CUDA API records and host scheduling or CPU evidence, then compare the longest gaps",
+	})
+}
+
+// auditDominantIdleGap emits the concentrated-idle finding for a capture the idle
 // attribution finding does not reach, which is any capture busy enough to be
 // above deviceIdleCriticalPct. A busy capture can still lose a quarter of its
 // span to one stall.
@@ -802,7 +856,9 @@ func auditIdleAttribution(streams map[uint32][]timeline.Event, idle idleGaps, re
 	// once; the arm it is attached to is real, but it is the mechanism of a
 	// stall, not of a dispatch pattern.
 	remedy := top.remedy
-	if dominant {
+	if _, single := attr.dominantGap(); dominant && !single {
+		remedy = "Resolve the two long gaps before treating this split as a recurring dispatch cost. " + top.remedy
+	} else if dominant {
 		remedy = "Most of this idle is one gap -- see the single-stall finding, which holds the majority of it. Settle that first: until the stall is excluded or explained, this split describes the remainder and its share of the total is not the quantity to act on. Once it is excluded, the remaining idle admits this arm's remedy: " + top.remedy
 	}
 	report.Items = append(report.Items, Item{
