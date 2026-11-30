@@ -15,15 +15,16 @@ import (
 
 // Ready binds one child to the expected role, run and artifacts.
 type Ready struct {
-	Role          launchjoin.Role
-	Nonce         string
-	FixtureSHA256 string
-	ToolsSHA256   string
-	ToolSHA256    string
-	DeviceOrdinal int
-	DeviceName    string
-	ComputeMajor  int
-	ComputeMinor  int
+	Role           launchjoin.Role
+	Nonce          string
+	FixtureSHA256  string
+	ToolsSHA256    string
+	ToolSHA256     string
+	ProtocolSHA256 string
+	DeviceOrdinal  int
+	DeviceName     string
+	ComputeMajor   int
+	ComputeMinor   int
 }
 
 // Reply is the role-specific evidence for one launch.
@@ -50,15 +51,16 @@ type Worker interface {
 
 // Config pins launch identity and the host-only selector settings.
 type Config struct {
-	Experiment    experiment.Config
-	Nonce         string
-	FixtureSHA256 string
-	ToolsSHA256   string
-	PatchSHA256   string
-	NVBitSHA256   string
-	Kernel        string
-	Grid          [3]uint32
-	Block         [3]uint32
+	Experiment     experiment.Config
+	Nonce          string
+	FixtureSHA256  string
+	ToolsSHA256    string
+	PatchSHA256    string
+	NVBitSHA256    string
+	ProtocolSHA256 string
+	Kernel         string
+	Grid           [3]uint32
+	Block          [3]uint32
 }
 
 // Record is the immutable evidence for one joined input. Child run identities
@@ -72,13 +74,17 @@ type Record struct {
 }
 
 type RouteARecord struct {
-	Output   int64  `json:"output"`
-	Accesses uint64 `json:"accesses"`
+	Key        launchjoin.Key `json:"observed_key"`
+	Output     int64          `json:"output"`
+	Accesses   uint64         `json:"accesses"`
+	Violations uint64         `json:"violations"`
 }
 
 type CoverageRecord struct {
-	Blocks         []uint16 `json:"blocks"`
-	SnapshotSHA256 string   `json:"snapshot_sha256"`
+	Key            launchjoin.Key `json:"observed_key"`
+	Output         int64          `json:"output"`
+	Blocks         []uint16       `json:"blocks"`
+	SnapshotSHA256 string         `json:"snapshot_sha256"`
 }
 
 // Run verifies child identity, joins each input and records it before returning
@@ -119,7 +125,7 @@ func Run(ctx context.Context, cfg Config, routeA, nvbit Worker, key func(uint64,
 			return result, fmt.Errorf("%s startup: %w", roles[i], err)
 		}
 		if ready.Role != roles[i] || ready.Nonce != cfg.Nonce || ready.FixtureSHA256 != cfg.FixtureSHA256 ||
-			ready.ToolsSHA256 != cfg.ToolsSHA256 || ready.ToolSHA256 != tools[i] || ready.DeviceOrdinal != 0 || ready.DeviceName != "NVIDIA GB10" ||
+			ready.ToolsSHA256 != cfg.ToolsSHA256 || ready.ToolSHA256 != tools[i] || ready.ProtocolSHA256 != cfg.ProtocolSHA256 || ready.DeviceOrdinal != 0 || ready.DeviceName != "NVIDIA GB10" ||
 			ready.ComputeMajor != 12 || ready.ComputeMinor != 1 {
 			return result, fmt.Errorf("%s startup identity differs from plan", roles[i])
 		}
@@ -157,8 +163,8 @@ func Run(ctx context.Context, cfg Config, routeA, nvbit Worker, key func(uint64,
 		}
 		record := Record{
 			Key: expected, Input: in,
-			RouteA:   RouteARecord{Output: a.Output, Accesses: a.Accesses},
-			Coverage: CoverageRecord{Blocks: b.Blocks, SnapshotSHA256: b.SnapshotSHA256},
+			RouteA:   RouteARecord{Key: a.Key, Output: a.Output, Accesses: a.Accesses, Violations: a.Violations},
+			Coverage: CoverageRecord{Key: b.Key, Output: b.Output, Blocks: b.Blocks, SnapshotSHA256: b.SnapshotSHA256},
 		}
 		if err := keep(record); err != nil {
 			return experiment.Observation{}, fmt.Errorf("retain joined receipt: %w", err)

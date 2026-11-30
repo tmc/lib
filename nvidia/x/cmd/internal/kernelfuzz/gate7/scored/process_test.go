@@ -137,7 +137,7 @@ func TestPipeWorkersJoinOrRejectMutant(t *testing.T) {
 					defer f.Close()
 					cmd.ExtraFiles = []*os.File{f}
 				}
-				w, err := startPipeWorker(cmd, log, role, nonce)
+				w, err := startPipeWorker(cmd, log, role, nonce, scoredwire.Smoke)
 				if err != nil {
 					t.Fatal(err)
 				}

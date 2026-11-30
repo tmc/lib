@@ -56,11 +56,11 @@ func RunProcessSmoke(ctx context.Context, dir string, cfg Config, files Artifact
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return Receipt{}, err
 	}
-	a, err := startChild(ctx, cfg, files, dir, launchjoin.RouteA)
+	a, err := startChild(ctx, cfg, files, dir, launchjoin.RouteA, processProfile{})
 	if err != nil {
 		return Receipt{}, err
 	}
-	b, err := startChild(ctx, cfg, files, dir, launchjoin.NVBit)
+	b, err := startChild(ctx, cfg, files, dir, launchjoin.NVBit, processProfile{})
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -71,14 +71,18 @@ func RunProcessSmoke(ctx context.Context, dir string, cfg Config, files Artifact
 	})
 }
 
-func startChild(ctx context.Context, cfg Config, files Artifacts, dir string, role launchjoin.Role) (*pipeWorker, error) {
+func startChild(ctx context.Context, cfg Config, files Artifacts, dir string, role launchjoin.Role, profile processProfile) (*pipeWorker, error) {
 	childDir := filepath.Join(dir, string(role))
-	cmd := exec.CommandContext(ctx, files.Harness, files.Fixture, files.Patch, "scored-"+string(role), childDir)
+	prefix := "scored-"
+	if profile.mode == scoredwire.Timing {
+		prefix = "timing-"
+	}
+	cmd := exec.CommandContext(ctx, files.Harness, files.Fixture, files.Patch, prefix+string(role), childDir)
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		switch key {
 		case "LD_PRELOAD", "CUDA_INJECTION64_PATH", "GATE7_ATTACH_DIAGNOSTIC", "GATE7_ORDER_DIAGNOSTIC", attachenv.StagedInjection,
-			scoredwire.NonceEnv, scoredwire.ToolsSHA256Env, scoredwire.ToolSHA256Env, scoredwire.FixtureSHA256Env, scoredwire.NVBitToolPathEnv,
+			scoredwire.ProtocolPathEnv, scoredwire.ProtocolSHA256Env, scoredwire.NonceEnv, scoredwire.ToolsSHA256Env, scoredwire.ToolSHA256Env, scoredwire.FixtureSHA256Env, scoredwire.NVBitToolPathEnv,
 			"NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER", "NVBITCOV_OUT":
 			continue
 		}
@@ -98,24 +102,38 @@ func startChild(ctx context.Context, cfg Config, files Artifacts, dir string, ro
 	cmd.Env = append(cmd.Env, scoredwire.NonceEnv+"="+cfg.Nonce,
 		scoredwire.ToolsSHA256Env+"="+cfg.ToolsSHA256, scoredwire.ToolSHA256Env+"="+tool,
 		scoredwire.FixtureSHA256Env+"="+cfg.FixtureSHA256)
+	if profile.mode == scoredwire.Timing {
+		cmd.Env = append(cmd.Env, scoredwire.ProtocolPathEnv+"="+profile.protocolPath,
+			scoredwire.ProtocolSHA256Env+"="+cfg.ProtocolSHA256)
+	}
 	log, err := os.OpenFile(filepath.Join(dir, string(role)+".log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	return startPipeWorker(cmd, log, role, cfg.Nonce)
+	return startPipeWorker(cmd, log, role, cfg.Nonce, profile.mode)
+}
+
+type processProfile struct {
+	mode         scoredwire.Mode
+	protocolPath string
 }
 
 type pipeWorker struct {
-	role   launchjoin.Role
-	nonce  string
-	cmd    *exec.Cmd
-	input  *os.File
-	output *os.File
-	exit   chan struct{}
-	err    error // immutable after exit is closed
+	mode     scoredwire.Mode
+	ready    Ready
+	seen     uint64
+	done     uint64
+	finished bool
+	role     launchjoin.Role
+	nonce    string
+	cmd      *exec.Cmd
+	input    *os.File
+	output   *os.File
+	exit     chan struct{}
+	err      error // immutable after exit is closed
 }
 
-func startPipeWorker(cmd *exec.Cmd, log *os.File, role launchjoin.Role, nonce string) (*pipeWorker, error) {
+func startPipeWorker(cmd *exec.Cmd, log *os.File, role launchjoin.Role, nonce string, mode scoredwire.Mode) (*pipeWorker, error) {
 	started := false
 	defer func() {
 		if !started {
@@ -140,7 +158,7 @@ func startPipeWorker(cmd *exec.Cmd, log *os.File, role launchjoin.Role, nonce st
 		parentOutput.Close()
 		return nil, err
 	}
-	w := &pipeWorker{role: role, nonce: nonce, cmd: cmd, input: parentInput, output: parentOutput, exit: make(chan struct{})}
+	w := &pipeWorker{mode: mode, role: role, nonce: nonce, cmd: cmd, input: parentInput, output: parentOutput, exit: make(chan struct{})}
 	started = true
 	go func() {
 		w.err = errors.Join(cmd.Wait(), log.Sync(), log.Close())
@@ -161,10 +179,11 @@ func (w *pipeWorker) Ready(ctx context.Context) (Ready, error) {
 	if err := w.output.SetReadDeadline(deadline(ctx)); err != nil {
 		return Ready{}, err
 	}
-	v, err := scoredwire.ReadReady(w.output)
-	return Ready{Role: v.Role, Nonce: v.Nonce, FixtureSHA256: v.FixtureSHA256, ToolsSHA256: v.ToolsSHA256,
+	v, err := w.mode.ReadReady(w.output)
+	w.ready = Ready{Role: v.Role, Nonce: v.Nonce, FixtureSHA256: v.FixtureSHA256, ToolsSHA256: v.ToolsSHA256,
 		ToolSHA256: v.ToolSHA256, DeviceOrdinal: v.DeviceOrdinal, DeviceName: v.DeviceName,
-		ComputeMajor: v.Major, ComputeMinor: v.Minor}, err
+		ComputeMajor: v.Major, ComputeMinor: v.Minor, ProtocolSHA256: v.ProtocolSHA256}
+	return w.ready, err
 }
 
 func (w *pipeWorker) Launch(ctx context.Context, ordinal uint64, in experiment.Input) (Reply, error) {
@@ -172,13 +191,16 @@ func (w *pipeWorker) Launch(ctx context.Context, ordinal uint64, in experiment.I
 	if err := w.input.SetWriteDeadline(stop); err != nil {
 		return Reply{}, err
 	}
-	if err := scoredwire.WriteRequest(w.input, scoredwire.Request{Ordinal: ordinal, Input: in}); err != nil {
+	if err := w.mode.WriteRequest(w.input, scoredwire.Request{Ordinal: ordinal, Input: in}); err != nil {
 		return Reply{}, err
 	}
 	if err := w.output.SetReadDeadline(stop); err != nil {
 		return Reply{}, err
 	}
-	v, err := scoredwire.ReadReply(w.output)
+	v, err := w.mode.ReadReply(w.output)
+	if err == nil {
+		w.seen++
+	}
 	return Reply(v), err
 }
 
@@ -189,13 +211,14 @@ func (w *pipeWorker) Finish(ctx context.Context, ordinal uint64) error {
 	if err := w.output.SetReadDeadline(deadline(ctx)); err != nil {
 		return err
 	}
-	done, err := scoredwire.ReadDone(w.output)
+	done, err := w.mode.ReadDone(w.output)
 	if err != nil {
 		return err
 	}
 	if done.Role != w.role || done.Nonce != w.nonce || done.Completed != ordinal {
 		return fmt.Errorf("fixture worker closure differs from plan")
 	}
+	w.done = done.Completed
 	var extra [1]byte
 	if n, err := w.output.Read(extra[:]); n != 0 || err != io.EOF {
 		return fmt.Errorf("expected fixture stream EOF, got %d bytes and %v", n, err)
@@ -207,6 +230,7 @@ func (w *pipeWorker) Finish(ctx context.Context, ordinal uint64) error {
 	defer cancel()
 	select {
 	case <-w.exit:
+		w.finished = w.err == nil
 		return w.err
 	case <-closeCtx.Done():
 		return closeCtx.Err()

@@ -32,7 +32,11 @@ type Receipt struct {
 // RunSmoke writes a bounded evidence stream into a fresh directory. Header
 // publication precedes launch. Finalization follows synced records and worker
 // closure. An absent receipt.json indicates an interrupted or failed write.
-func RunSmoke(ctx context.Context, dir string, cfg Config, routeA, nvbit Worker, key func(uint64, experiment.Input) launchjoin.Key) (_ Receipt, retErr error) {
+func RunSmoke(ctx context.Context, dir string, cfg Config, routeA, nvbit Worker, key func(uint64, experiment.Input) launchjoin.Key) (Receipt, error) {
+	return runAndRecord(ctx, dir, cfg, routeA, nvbit, key, MaxSmoke)
+}
+
+func runAndRecord(ctx context.Context, dir string, cfg Config, routeA, nvbit Worker, key func(uint64, experiment.Input) launchjoin.Key, limit int) (_ Receipt, retErr error) {
 	started := false
 	defer func() {
 		if !started {
@@ -49,8 +53,8 @@ func RunSmoke(ctx context.Context, dir string, cfg Config, routeA, nvbit Worker,
 	if routeA == nil || nvbit == nil {
 		return Receipt{}, fmt.Errorf("missing separate fixture worker")
 	}
-	if cfg.Experiment.Count < 1 || cfg.Experiment.Count > MaxSmoke {
-		return Receipt{}, fmt.Errorf("wire smoke requires 1 to %d inputs", MaxSmoke)
+	if cfg.Experiment.Count < 1 || cfg.Experiment.Count > limit {
+		return Receipt{}, fmt.Errorf("fixture run requires 1 to %d inputs", limit)
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return Receipt{}, err
