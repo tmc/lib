@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package template_test
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/host/template"
+	"github.com/tmc/lib/lm/template"
 )
 
 func TestRenderLlama3(t *testing.T) {

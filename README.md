@@ -21,6 +21,7 @@ the others are unreleased.
 | `tpu` | `github.com/tmc/lib/tpu` | PJRT TPU plugin discovery and loading |
 | `lm` | `github.com/tmc/lib/lm` | Language model loading and sampling helpers |
 | `hf/hfsync` | `github.com/tmc/lib/hf/hfsync` | HuggingFace repository mirroring |
+| `hf/hfcache` | `github.com/tmc/lib/hf/hfcache` | Model file lookup in the local HuggingFace hub cache |
 | `lldb` | `github.com/tmc/lib/lldb` | Purego LLDB C API bindings |
 | `treesitter` | `github.com/tmc/lib/treesitter` | Purego tree-sitter parsing bindings |
 | `gguf` | `github.com/tmc/lib/gguf` | GGUF model container reading |

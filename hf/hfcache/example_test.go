@@ -1,4 +1,4 @@
-package hf_test
+package hfcache_test
 
 import (
 	"fmt"
@@ -6,8 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tmc/lib/nvidia/x/host/hf"
-	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	"github.com/tmc/lib/hf/hfcache"
 )
 
 func Example() {
@@ -28,21 +27,14 @@ func Example() {
 	if err := os.WriteFile(filepath.Join(repo, "refs", "main"), []byte("0123abcd"), 0o644); err != nil {
 		log.Fatal(err)
 	}
-	w := safetensors.Tensor{Name: "lm_head.weight", Dtype: safetensors.BF16, Shape: []int{2}, Data: make([]byte, 4)}
-	if err := safetensors.WriteFile(filepath.Join(snapshot, "model.safetensors"), []safetensors.Tensor{w}, nil); err != nil {
+	if err := os.WriteFile(filepath.Join(snapshot, "model.safetensors"), nil, 0o644); err != nil {
 		log.Fatal(err)
 	}
 
-	mf, err := hf.ResolveIn(cache, "org/tiny")
+	mf, err := hfcache.ResolveIn(cache, "org/tiny")
 	if err != nil {
 		log.Fatal(err)
 	}
-	ckpt, err := safetensors.OpenSharded(mf.SnapshotDir)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer ckpt.Close()
-	info, _ := ckpt.Info("lm_head.weight")
-	fmt.Println(filepath.Base(mf.SnapshotDir), info.Dtype, info.Shape)
-	// Output: 0123abcd BF16 [2]
+	fmt.Println(filepath.Base(mf.SnapshotDir), filepath.Base(mf.WeightsPaths[0]))
+	// Output: 0123abcd model.safetensors
 }

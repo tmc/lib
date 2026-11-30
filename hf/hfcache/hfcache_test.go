@@ -1,4 +1,4 @@
-package hf_test
+package hfcache_test
 
 import (
 	"os"
@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/host/hf"
+	"github.com/tmc/lib/hf/hfcache"
 )
 
 const repoID = "meta-llama/Llama-3.2-1B-Instruct"
@@ -59,7 +59,7 @@ func TestResolveIn(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mf, err := hf.ResolveIn(writeCache(t, tt.files), repoID)
+			mf, err := hfcache.ResolveIn(writeCache(t, tt.files), repoID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,13 +94,13 @@ func TestResolveInRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := hf.ResolveIn(writeCache(t, tt.files), repoID)
+			_, err := hfcache.ResolveIn(writeCache(t, tt.files), repoID)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("ResolveIn error = %v, want %q", err, tt.want)
 			}
 		})
 	}
-	if _, err := hf.ResolveIn("", repoID); err == nil {
+	if _, err := hfcache.ResolveIn("", repoID); err == nil {
 		t.Error("ResolveIn accepted an empty cache directory")
 	}
 }
@@ -109,15 +109,15 @@ func TestDefaultCacheDir(t *testing.T) {
 	t.Setenv("HF_HUB_CACHE", "/hub")
 	t.Setenv("HF_HOME", "/hf")
 	t.Setenv("XDG_CACHE_HOME", "/xdg")
-	if got := hf.DefaultCacheDir(); got != "/hub" {
+	if got := hfcache.DefaultCacheDir(); got != "/hub" {
 		t.Errorf("with HF_HUB_CACHE: %s", got)
 	}
 	t.Setenv("HF_HUB_CACHE", "")
-	if got := hf.DefaultCacheDir(); got != filepath.Join("/hf", "hub") {
+	if got := hfcache.DefaultCacheDir(); got != filepath.Join("/hf", "hub") {
 		t.Errorf("with HF_HOME: %s", got)
 	}
 	t.Setenv("HF_HOME", "")
-	if got := hf.DefaultCacheDir(); got != filepath.Join("/xdg", "huggingface", "hub") {
+	if got := hfcache.DefaultCacheDir(); got != filepath.Join("/xdg", "huggingface", "hub") {
 		t.Errorf("with XDG_CACHE_HOME: %s", got)
 	}
 }

@@ -1,4 +1,4 @@
-package hf
+package hfcache
 
 import (
 	"errors"
@@ -51,17 +51,17 @@ func Resolve(repoID string) (*ModelFiles, error) {
 // repository must have exactly one snapshot.
 func ResolveIn(cacheDir, repoID string) (*ModelFiles, error) {
 	if cacheDir == "" {
-		return nil, errors.New("cudahf: no hub cache directory")
+		return nil, errors.New("hfcache: no hub cache directory")
 	}
 	repo := filepath.Join(cacheDir, "models--"+strings.ReplaceAll(repoID, "/", "--"))
 	snapshot, err := snapshotName(repo)
 	if err != nil {
-		return nil, fmt.Errorf("cudahf: resolve %s: %w", repoID, err)
+		return nil, fmt.Errorf("hfcache: resolve %s: %w", repoID, err)
 	}
 	dir := filepath.Join(repo, "snapshots", snapshot)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("cudahf: resolve %s: %w", repoID, err)
+		return nil, fmt.Errorf("hfcache: resolve %s: %w", repoID, err)
 	}
 
 	mf := &ModelFiles{RepoID: repoID, SnapshotDir: dir}

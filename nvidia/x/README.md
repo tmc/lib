@@ -44,7 +44,6 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [host/eval](host/eval/) | Package eval provides numerical parity verdicts, floating-point bit sweeps, blind permutation evaluation gates, and multi-gate change admission receipts. |
 | [host/eval/agenttrace](host/eval/agenttrace/) | Package agenttrace reads, replays and scores agent workload traces in the replay format of the Evolving Infra benchmarks (the Trie client's schema-v2 traces and schema-v3 tasks, one JSON object per line). |
 | [host/grammar](host/grammar/) | Package cudagrammar constrains language model generation to JSON that conforms to a schema. |
-| [host/hf](host/hf/) | Package cudahf finds model files in the local Hugging Face hub cache. |
 | [host/otlp](host/otlp/) | Package otlp provides hardware-neutral OpenTelemetry trace wire encoding, schema validation, span tracing, claim checking, and collector test sinks. |
 | [host/perfetto](host/perfetto/) | Package perfetto implements a streaming wire-format encoder for Perfetto trace files (.pftrace) compatible with the Chrome / Perfetto UI trace viewer. |
 | [host/receipt](host/receipt/) | Package receipt defines the vendor-neutral kernelreceipt/v0 wire format, structural and statistical validation rules, gate definition digests, and re-execution verification engine for checked GPU kernels. |
@@ -53,7 +52,6 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [host/shape/rope](host/shape/rope/) | Package rope computes rotary position embedding inverse frequencies the way Hugging Face transformers does. |
 | [host/sys](host/sys/) | Package sys provides read-only file mapping, CLI flag hygiene checks, keyed text redaction, run identifiers, and deterministic virtual and test clocks. |
 | [host/taskgraph](host/taskgraph/) | Package cudataskgraph validates finite task DAGs and tracks epoch-scoped publication and abort state. |
-| [host/template](host/template/) | Package cudatemplate formats multi-turn chat messages into model-specific prompt strings. |
 | [host/timing](host/timing/) | Package timing provides paired ABBA timing, trial receipts, statistical estimators, co-run and goodput harnesses, load and judge profiles, and host quietness checks. |
 | [host/traysup](host/traysup/) | Package traysup implements a hardened local process supervisor for GPU development pods. |
 | [ir/contract](ir/contract/) | Package contract defines declarative kernel launch contracts, host-side preflight validation, and digest-bound proof certificates for Tile IR kernels. |
