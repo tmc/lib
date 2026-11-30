@@ -952,6 +952,11 @@ func (p *Prepared) compile() (*CompiledModule, error) {
 		if err := p.Revalidate(); err != nil {
 			return nil, err
 		}
+	} else if cfg.ctx != nil {
+		// Cancellation can arrive during the final identity check.
+		if err := cfg.ctx.Err(); err != nil {
+			return nil, fmt.Errorf("nvrtcx: compile: %w", err)
+		}
 	}
 	return result, nil
 }

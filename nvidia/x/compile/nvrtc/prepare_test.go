@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
@@ -273,5 +274,34 @@ func TestPrepareToolkitCCCL(t *testing.T) {
 		if got := hasFlag(p.cfg.flags, "--include-path="+filepath.Join(inc, "cccl")); got != cccl {
 			t.Errorf("cccl=%v: cccl include path present = %v; flags %q", cccl, got, p.cfg.flags)
 		}
+	}
+}
+
+func TestPreparedUncachedOwnerLateCancellation(t *testing.T) {
+	if err := rawnvrtc.Load(""); err != nil {
+		t.Skipf("no NVRTC: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	compiler := func() (CompilerIdentity, error) {
+		id, err := currentCompilerIdentity()
+		calls++
+		if calls == 2 {
+			// The uncached owner began its final verification before
+			// cancellation, and is about to return a valid identity.
+			cancel()
+		}
+		return id, err
+	}
+	p, err := prepare(`extern "C" __global__ void k(float* p) { p[0] = 1; }`,
+		compiler, WithFlag("--gpu-architecture=compute_80"), WithNoCache(), WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := p.compile()
+	if calls != 2 || result != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("compiler checks=%d returned module=%t err=%v, want two checks and cancellation",
+			calls, result != nil, err)
 	}
 }
