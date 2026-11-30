@@ -6,6 +6,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
+
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -131,6 +133,14 @@ func (f *cudaDSparkFeatures) bound() bool {
 	return f != nil && !f.closed && f.request != nil && !f.request.closed && f.request.runtime == f.r && f.request.dspark == f && f.r != nil
 }
 
+// The status producers and their final readback use the request stream.
+func resetDSparkStatus(r *cudaRuntime, status cuda.Slice[uint32]) error {
+	if os.Getenv("DS4_CUDA_DSPARK_STREAM_STATUS") == "1" {
+		return status.MemsetAsync(0, r.stream())
+	}
+	return status.CopyFromHost([]uint32{0})
+}
+
 func (f *cudaDSparkFeatures) begin(position, token int) error {
 	if !f.bound() || position < 0 || position >= f.r.ctx || position != f.r.pos || token < 0 || token >= Flash.Vocab || f.r.failed != nil {
 		return fmt.Errorf("cuda dspark features: invalid request position")
@@ -142,7 +152,7 @@ func (f *cudaDSparkFeatures) begin(position, token int) error {
 	f.token = token
 	f.generation = f.request.generation
 	clear(f.captured)
-	if err := f.status.CopyFromHost([]uint32{0}); err != nil {
+	if err := resetDSparkStatus(f.r, f.status); err != nil {
 		f.invalidate()
 		return err
 	}

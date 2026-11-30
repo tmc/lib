@@ -49,7 +49,7 @@ func (w *cudaDSparkWeights) encodeHeadPrepared(r *cudaRuntime, hc cuda.Slice[flo
 	if len(w1.dimensions) != 2 || w1.dimensions[0] != uint64(w.model.rank) || w1.dimensions[1] != uint64(Flash.Vocab) || (w1.typeID != 0 && w1.typeID != 1 && w1.typeID != 8) || w1.typeID == 8 && w.model.rank%32 != 0 {
 		return fmt.Errorf("cuda dspark head: invalid Markov row layout")
 	}
-	if err := a.status.CopyFromHost([]uint32{0}); err != nil {
+	if err := resetDSparkStatus(r, a.status); err != nil {
 		return err
 	}
 	out := cudaOutput{hcFn: values[0], hcScale: values[1], hcBase: values[2], norm: values[3], weight: r.model.output.weight}

@@ -195,8 +195,8 @@ func TestDSparkGroupedContextPreservesFrontier(t *testing.T) {
 	fixture := `package main
 import("fmt";"testing")
 var Flash=struct{Vocab int}{128}
-type fakeStatus struct{writes int}
-func(s *fakeStatus)CopyFromHost([]uint32)error{s.writes++;return nil}
+type fakeStatus struct{writes *int}
+func resetDSparkStatus(_ *cudaRuntime,s fakeStatus)error{*s.writes++;return nil}
 type fakeJournal struct{rows []int;frontier int}
 type fakeHistory struct{journal *fakeJournal}
 type cudaRuntime struct{pos,ctx int;failed error;dspark *cudaDSparkFeatures}
@@ -208,12 +208,14 @@ func(f *cudaDSparkFeatures)invalidate(){f.published=false}
 func dsparkRequestOpen(*cudaRuntime)error{return nil}
 func TestBounds(t *testing.T){
  for _,position:=range []int{-1,5,4,3}{
-  f:=&cudaDSparkFeatures{r:&cudaRuntime{pos:position,ctx:4},request:&cudaRequestState{generation:7},position:position-1,token:11,published:true,generation:6,captured:[]bool{true,true},history:&fakeHistory{journal:&fakeJournal{rows:make([]int,8),frontier:position}},targets:[]int{1,2}}
+  writes:=0
+  f:=&cudaDSparkFeatures{r:&cudaRuntime{pos:position,ctx:4},request:&cudaRequestState{generation:7},position:position-1,token:11,published:true,generation:6,captured:[]bool{true,true},history:&fakeHistory{journal:&fakeJournal{rows:make([]int,8),frontier:position}},targets:[]int{1,2},status:fakeStatus{&writes}}
   if err:=f.beginGrouped([]int{12,13},position);err==nil{t.Fatalf("out-of-context grouped begin admitted: position=%d",position)}
-  if !f.published||f.position!=position-1||f.token!=11||f.generation!=6||!f.captured[0]||!f.captured[1]||f.status.writes!=0||f.grouped!=nil{t.Fatal("grouped preflight changed frontier")}
+  if !f.published||f.position!=position-1||f.token!=11||f.generation!=6||!f.captured[0]||!f.captured[1]||writes!=0||f.grouped!=nil{t.Fatal("grouped preflight changed frontier")}
  }
- f:=&cudaDSparkFeatures{r:&cudaRuntime{pos:2,ctx:4},request:&cudaRequestState{generation:7},published:true,history:&fakeHistory{journal:&fakeJournal{rows:make([]int,8),frontier:2}},targets:[]int{1,2}}
- if err:=f.beginGrouped([]int{12,13},2);err!=nil||f.published||f.grouped==nil||f.grouped.start!=2||f.status.writes!=1{t.Fatal("valid final grouped admission refused",err)}
+ writes:=0
+ f:=&cudaDSparkFeatures{r:&cudaRuntime{pos:2,ctx:4},request:&cudaRequestState{generation:7},published:true,history:&fakeHistory{journal:&fakeJournal{rows:make([]int,8),frontier:2}},targets:[]int{1,2},status:fakeStatus{&writes}}
+ if err:=f.beginGrouped([]int{12,13},2);err!=nil||f.published||f.grouped==nil||f.grouped.start!=2||writes!=1{t.Fatal("valid final grouped admission refused",err)}
 }
 `
 	for _, mutation := range []string{"baseline", "context-count"} {

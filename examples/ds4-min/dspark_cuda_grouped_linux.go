@@ -29,7 +29,7 @@ func (f *cudaDSparkFeatures) beginGrouped(tokens []int, position int) error {
 	}
 	f.grouped = &cudaDSparkGroupedCapture{start: position, tokens: append([]int(nil), tokens...), captured: make([]bool, len(tokens)*len(f.targets)), generation: f.request.generation}
 	f.published = false
-	if err := f.status.CopyFromHost([]uint32{0}); err != nil {
+	if err := resetDSparkStatus(f.r, f.status); err != nil {
 		f.invalidate()
 		return err
 	}
