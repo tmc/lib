@@ -2,6 +2,7 @@ package advise
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -12,7 +13,7 @@ import (
 
 const (
 	// waveQuantMinSharePct is the minimum share of total device kernel time
-	// before a kernel's launch grid is audited for wave quantization.
+	// before a launch configuration is audited for wave quantization.
 	waveQuantMinSharePct = 5.0
 
 	// waveQuantMaxTailUtil flags a multi-wave grid whose final partial wave
@@ -24,25 +25,18 @@ const (
 	waveQuantMinWastedSlots = 0.25
 )
 
+type waveConfig struct {
+	name        string
+	grid, block [3]int
+}
+
 type waveKernelStats struct {
-	name     string
+	waveConfig
 	launches int
 	totalNs  uint64
-	ctaNs    map[int]uint64
-	blockNs  map[int]uint64
 }
 
-func dominantCount(m map[int]uint64) int {
-	best, bestNs := 0, uint64(0)
-	for v, ns := range m {
-		if ns > bestNs || (ns == bestNs && v < best) {
-			best, bestNs = v, ns
-		}
-	}
-	return best
-}
-
-// auditWaveQuantization flags hot kernels whose launch grid either launches
+// auditWaveQuantization flags hot launch configurations whose grid either launches
 // fewer CTAs than one full wave (SMs * resident_blocks_per_sm) or leaves a
 // large partial tail wave (waves > 1 with tail utilization < 50% or wasted
 // wave slots >= 25%). SM counts come from capture metadata / devicetable via
@@ -56,7 +50,7 @@ func auditWaveQuantization(cap *obsprofcore.Capture, report *Report, resources [
 		return
 	}
 	streamEvents, _ := timeline.Events(cap)
-	byName := make(map[string]*waveKernelStats)
+	byConfig := make(map[waveConfig]*waveKernelStats)
 	var total uint64
 	for _, events := range streamEvents {
 		for _, ev := range events {
@@ -69,23 +63,17 @@ func auditWaveQuantization(cap *obsprofcore.Capture, report *Report, resources [
 				d = ev.End - ev.Start
 			}
 			total += d
-			g := byName[ev.Name]
+			if dim3Threads(ev.Grid) <= 0 {
+				continue
+			}
+			config := waveConfig{name: ev.Name, grid: ev.Grid, block: ev.Block}
+			g := byConfig[config]
 			if g == nil {
-				g = &waveKernelStats{
-					name:    ev.Name,
-					ctaNs:   make(map[int]uint64),
-					blockNs: make(map[int]uint64),
-				}
-				byName[ev.Name] = g
+				g = &waveKernelStats{waveConfig: config}
+				byConfig[config] = g
 			}
 			g.launches++
 			g.totalNs += d
-			if ctas := dim3Threads(ev.Grid); ctas > 0 {
-				g.ctaNs[ctas] += d
-			}
-			if threads := dim3Threads(ev.Block); threads > 0 {
-				g.blockNs[threads] += d
-			}
 		}
 	}
 	if total == 0 {
@@ -100,15 +88,21 @@ func auditWaveQuantization(cap *obsprofcore.Capture, report *Report, resources [
 	}
 	dynByName := dynamicSharedByKernel(cap.Profile)
 
-	ranked := make([]*waveKernelStats, 0, len(byName))
-	for _, g := range byName {
+	ranked := make([]*waveKernelStats, 0, len(byConfig))
+	for _, g := range byConfig {
 		ranked = append(ranked, g)
 	}
 	sort.Slice(ranked, func(i, j int) bool {
 		if ranked[i].totalNs != ranked[j].totalNs {
 			return ranked[i].totalNs > ranked[j].totalNs
 		}
-		return ranked[i].name < ranked[j].name
+		if ranked[i].name != ranked[j].name {
+			return ranked[i].name < ranked[j].name
+		}
+		if c := slices.Compare(ranked[i].grid[:], ranked[j].grid[:]); c != 0 {
+			return c < 0
+		}
+		return slices.Compare(ranked[i].block[:], ranked[j].block[:]) < 0
 	})
 
 	alreadyFlagged := make(map[string]bool)
@@ -126,15 +120,16 @@ func auditWaveQuantization(cap *obsprofcore.Capture, report *Report, resources [
 		if share < waveQuantMinSharePct {
 			break
 		}
-		ctas := dominantCount(g.ctaNs)
-		if ctas <= 0 {
-			continue
+		ctas := dim3Threads(g.grid)
+		threads := dim3Threads(g.block)
+		geometry := fmt.Sprintf("grid %v", g.grid)
+		if threads > 0 {
+			geometry += fmt.Sprintf(", block %v", g.block)
 		}
 
 		residentPerSM := 1
 		if devErr == nil {
 			if kr, hasRes := resByName[g.name]; hasRes {
-				threads := dominantCount(g.blockNs)
 				if threads <= 0 && kr.ReqNTID[0] > 0 {
 					threads = kr.ReqNTID[0] * max(1, kr.ReqNTID[1]) * max(1, kr.ReqNTID[2])
 				}
@@ -159,8 +154,8 @@ func auditWaveQuantization(cap *obsprofcore.Capture, report *Report, resources [
 		switch {
 		case ctas < waveCapacity:
 			fillPct := float64(ctas) * 100.0 / float64(waveCapacity)
-			finding = fmt.Sprintf("Wave quantization underfill: kernel %q holds %.1f%% of kernel time (%.3f ms over %d launches) and launches %d CTAs against a single-wave capacity of %d (%s x %d resident block(s)/SM, %.1f%% of one wave)",
-				g.name, share, float64(g.totalNs)/1e6, g.launches, ctas, waveCapacity, sms.describe(), residentPerSM, fillPct)
+			finding = fmt.Sprintf("Wave quantization underfill: kernel %q (%s) holds %.1f%% of kernel time (%.3f ms over %d launches) and launches %d CTAs against a single-wave capacity of %d (%s x %d resident block(s)/SM, %.1f%% of one wave)",
+				g.name, geometry, share, float64(g.totalNs)/1e6, g.launches, ctas, waveCapacity, sms.describe(), residentPerSM, fillPct)
 		case ctas%waveCapacity != 0:
 			totalWaves := (ctas + waveCapacity - 1) / waveCapacity
 			tail := ctas % waveCapacity
@@ -169,8 +164,8 @@ func auditWaveQuantization(cap *obsprofcore.Capture, report *Report, resources [
 			if tailUtil >= waveQuantMaxTailUtil && wasted < waveQuantMinWastedSlots {
 				continue
 			}
-			finding = fmt.Sprintf("Wave quantization tail loss: kernel %q holds %.1f%% of kernel time (%.3f ms over %d launches) and launches %d CTAs across %d waves of %d (%s x %d resident block(s)/SM): last wave uses %d/%d slots (%.1f%% tail utilization, %.1f%% wasted wave slots)",
-				g.name, share, float64(g.totalNs)/1e6, g.launches, ctas, totalWaves, waveCapacity, sms.describe(), residentPerSM, tail, waveCapacity, tailUtil*100.0, wasted*100.0)
+			finding = fmt.Sprintf("Wave quantization tail loss: kernel %q (%s) holds %.1f%% of kernel time (%.3f ms over %d launches) and launches %d CTAs across %d waves of %d (%s x %d resident block(s)/SM): last wave uses %d/%d slots (%.1f%% tail utilization, %.1f%% wasted wave slots)",
+				g.name, geometry, share, float64(g.totalNs)/1e6, g.launches, ctas, totalWaves, waveCapacity, sms.describe(), residentPerSM, tail, waveCapacity, tailUtil*100.0, wasted*100.0)
 		default:
 			continue
 		}

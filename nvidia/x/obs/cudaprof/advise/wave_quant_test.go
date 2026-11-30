@@ -87,3 +87,74 @@ func TestAuditWaveQuantization(t *testing.T) {
 		}
 	})
 }
+
+func TestWaveQuantizationConfigurationTiming(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		kernels []timedKernel
+		wantNs  int64
+		wantPct float64
+	}{
+		{
+			name: "full waves excluded",
+			kernels: []timedKernel{
+				{name: "matvec", durNs: 6_000_000, grid: "128,1,1"},
+				{name: "matvec", durNs: 3_000_000, grid: "320,1,1"},
+				{name: "matvec", durNs: 1_000_000},
+			},
+			wantNs: 6_000_000, wantPct: 60,
+		},
+		{
+			name: "known cold grid",
+			kernels: []timedKernel{
+				{name: "matvec", durNs: 1_000_000, grid: "128,1,1"},
+				{name: "matvec", durNs: 24_000_000},
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var report Report
+			auditWaveQuantization(streamCapture(tt.kernels, 500, 160), &report, nil, parsedPTX{})
+			if tt.wantNs == 0 {
+				if len(report.Items) != 0 {
+					t.Fatalf("cold configuration generated advice: %+v", report.Items)
+				}
+				return
+			}
+			if len(report.Items) != 1 {
+				t.Fatalf("got %d wave findings, want 1", len(report.Items))
+			}
+			item := report.Items[0]
+			if item.DeviceTimeNanos != tt.wantNs || item.ShareOfProfile != tt.wantPct {
+				t.Errorf("time = %d ns, share = %.1f%%; want %d ns, %.1f%%", item.DeviceTimeNanos, item.ShareOfProfile, tt.wantNs, tt.wantPct)
+			}
+			for _, want := range []string{"grid [128 1 1]", "block [256 1 1]", "over 1 launches"} {
+				if !strings.Contains(item.Finding, want) {
+					t.Errorf("finding lacks %q: %s", want, item.Finding)
+				}
+			}
+		})
+	}
+}
+
+func TestWaveQuantizationSameGridDifferentBlocks(t *testing.T) {
+	cap := streamCapture([]timedKernel{
+		{name: "matvec", durNs: 6_000_000, grid: "128,1,1"},
+		{name: "matvec", durNs: 4_000_000, grid: "128,1,1"},
+	}, 500, 160)
+	cap.Profile.Sample[1].Label["block"] = []string{"128,1,1"}
+	var report Report
+	auditWaveQuantization(cap, &report, nil, parsedPTX{})
+	if len(report.Items) != 2 {
+		t.Fatalf("got %d wave findings, want 2", len(report.Items))
+	}
+	for i, want := range []struct {
+		block string
+		ns    int64
+	}{{"block [256 1 1]", 6_000_000}, {"block [128 1 1]", 4_000_000}} {
+		item := report.Items[i]
+		if item.DeviceTimeNanos != want.ns || !strings.Contains(item.Finding, want.block) {
+			t.Errorf("finding %d has %d ns and %q; want %d ns with %q", i, item.DeviceTimeNanos, item.Finding, want.ns, want.block)
+		}
+	}
+}
