@@ -151,7 +151,16 @@ func TestPagedFP4Native(t *testing.T) {
 				pageIDs := append([]int32{2, 0, 1}[:pagesPerQuery:pagesPerQuery], []int32{0, 1, 2}[:pagesPerQuery]...)
 				pagesGPU := fp4Buffer[int32](t, dev, len(pageIDs))
 				fp4Check(t, pagesGPU.CopyFromHost(pageIDs))
-				fp4Check(t, k.Decode(s, packed, scales, pagesGPU, queryGPU, outputGPU, length))
+				scratchSize, err := FP4DecodeScratch(queries, pagesPerQuery)
+				fp4Check(t, err)
+				launch := func() error { return k.Decode(s, packed, scales, pagesGPU, queryGPU, outputGPU, length) }
+				if scratchSize > 0 {
+					scratch := fp4Buffer[float32](t, dev, scratchSize)
+					launch = func() error {
+						return k.DecodeSplit(s, packed, scales, pagesGPU, queryGPU, outputGPU, scratch, length, pagesPerQuery)
+					}
+				}
+				fp4Check(t, launch())
 				fp4Check(t, s.Synchronize(t.Context()))
 				output := make([]float32, len(query))
 				fp4Check(t, outputGPU.CopyToHost(output))
@@ -169,7 +178,7 @@ func TestPagedFP4Native(t *testing.T) {
 					for i, v := range want {
 						got := output[q*dim+i]
 						diff := math.Abs(v - float64(got))
-						if math.IsNaN(diff) || diff > 2e-5 {
+						if math.IsNaN(diff) || diff > 1.2e-7 {
 							t.Fatalf("length %d query %d output[%d] = %g, want %g, abs error %g", length, q, i, got, v, diff)
 						}
 						maxError = max(maxError, diff)
@@ -179,7 +188,7 @@ func TestPagedFP4Native(t *testing.T) {
 				if length == tokens {
 					pageIDs[1] = -1
 					fp4Check(t, pagesGPU.CopyFromHost(pageIDs))
-					fp4Check(t, k.Decode(s, packed, scales, pagesGPU, queryGPU, outputGPU, length))
+					fp4Check(t, launch())
 					fp4Check(t, s.Synchronize(t.Context()))
 					corrupt := make([]float32, len(query))
 					fp4Check(t, outputGPU.CopyToHost(corrupt))
@@ -282,11 +291,47 @@ func measureFP4ABBA(t *testing.T, dev *cuda.Device, bf16Kernel *cuda.Kernel, for
 			Launch(q, bf16, scales, pages, out, int32(tokens), int32(pageSize), int32(pagesPerQuery), int32(l.PageCount))
 	}
 	fused := func() error { return k.Decode(s, packed, scales, pages, q, out, tokens) }
+	scratchBytes := 0
+	if c > 1 {
+		const parts = 8
+		workspace, err := FP4DecodeScratch(queries, parts)
+		fp4Check(t, err)
+		scratch := fp4Buffer[float32](t, dev, workspace)
+		scratchBytes = workspace * 4
+		fused = func() error {
+			return k.DecodeSplit(s, packed, scales, pages, q, out, scratch, tokens, parts)
+		}
+	}
 	for range 3 {
 		fp4Check(t, baseline())
 		fp4Check(t, fused())
 	}
 	fp4Check(t, s.Synchronize(t.Context()))
+	// Check the actual timed algorithm for one full-length query.
+	keys, values := make([]float32, 0, tokens*dim), make([]float32, 0, tokens*dim)
+	var decoded [len(compressed)][]float32
+	for i, block := range compressed {
+		decoded[i], err = block.Dequantize()
+		fp4Check(t, err)
+	}
+	for i := range tokens {
+		row := int(pageIDs[i/pageSize])*pageSize + i%pageSize
+		data := decoded[row%len(decoded)]
+		keys, values = append(keys, data[:dim]...), append(values, data[dim:]...)
+	}
+	want, err := kvquant.AttentionFP64(query[:dim], keys, values, tokens, dim)
+	fp4Check(t, err)
+	got := make([]float32, dim)
+	fp4Check(t, out.Slice(0, dim).CopyToHost(got))
+	maxError := 0.0
+	for i, v := range want {
+		diff := math.Abs(v - float64(got[i]))
+		if math.IsNaN(diff) || diff > 1.2e-7 {
+			t.Fatalf("long-context column %d: got %g want %g, abs error %g", i, got[i], v, diff)
+		}
+		maxError = max(maxError, diff)
+	}
+	t.Logf("long_context_max_abs_error=%g", maxError)
 	baselineTimes, fusedTimes := make([]time.Duration, 0, 12), make([]time.Duration, 0, 12)
 	for cycle := range 6 {
 		a1 := fp4Measure(t, dev, s, baseline)
@@ -302,8 +347,8 @@ func measureFP4ABBA(t *testing.T, dev *cuda.Device, bf16Kernel *cuda.Kernel, for
 	median := func(x []time.Duration) time.Duration { return (x[len(x)/2-1] + x[len(x)/2]) / 2 }
 	bf16Bytes := bf16.Len()*2 + pages.Len()*4
 	fp4Bytes := packed.Len() + scales.Len() + pages.Len()*4
-	t.Logf("C=%d context=%d heads=%d format=%s bf16_median=%v fp4_median=%v bf16_cache_bytes=%d fp4_cache_bytes=%d",
-		c, tokens, heads, format, median(baselineTimes), median(fusedTimes), bf16Bytes, fp4Bytes)
+	t.Logf("C=%d context=%d heads=%d format=%s bf16_median=%v fp4_median=%v bf16_cache_bytes=%d fp4_cache_bytes=%d fp4_scratch_bytes=%d",
+		c, tokens, heads, format, median(baselineTimes), median(fusedTimes), bf16Bytes, fp4Bytes, scratchBytes)
 }
 
 func fp4Measure(t *testing.T, dev *cuda.Device, stream *cuda.Stream, launch func() error) time.Duration {
@@ -324,4 +369,104 @@ func fp4Measure(t *testing.T, dev *cuda.Device, stream *cuda.Stream, launch func
 	elapsed, err := end.ElapsedSince(start)
 	fp4Check(t, err)
 	return elapsed / iterations
+}
+
+// TestGatedFP4Native covers reversed serving slots, distinct prefix lengths,
+// GQA fanout, and a nonzero layer using the independent CPU attention oracle.
+func TestGatedFP4Native(t *testing.T) {
+	dev := pagedFP4Device(t)
+	for _, format := range []kvquant.Format{kvquant.NVFP4, kvquant.MXFP4} {
+		t.Run(format.String(), func(t *testing.T) {
+			const dim, batch, qHeads, layer = 256, 2, 4, 1
+			view := FP4GatedView{Slots: batch, Layers: 2, KVHeads: 2, MaxSequence: 19}
+			layout, err := view.Layout(format)
+			fp4Check(t, err)
+			k := fp4Kernels(t, dev, layout)
+			stream := fp4Stream(t, dev)
+			packedBytes, scaleBytes, err := layout.Bytes()
+			fp4Check(t, err)
+			pack := make([]byte, packedBytes)
+			scale := make([]byte, scaleBytes)
+			decoded := make([][]float32, layout.PageCount*2)
+			scalesPerRow := fp4HeadDim * 2 / format.BlockSize()
+			for row := range decoded {
+				source := make([]float32, dim)
+				for i := range source {
+					source[i] = float32((row*11+i*3)%97-48) / 32
+				}
+				block := fp4Quantize(t, format, source)
+				copy(pack[row*fp4HeadDim:], block.Packed)
+				copy(scale[row*scalesPerRow:], block.Scales)
+				decoded[row], err = block.Dequantize()
+				fp4Check(t, err)
+			}
+			slots, positions := []int32{1, 0}, []int32{18, 2}
+			dSlots := fp4Buffer[int32](t, dev, batch)
+			dPositions := fp4Buffer[int32](t, dev, batch)
+			dPack := fp4Buffer[byte](t, dev, len(pack))
+			dScale := fp4Buffer[byte](t, dev, len(scale))
+			fp4Check(t, dSlots.CopyFromHost(slots))
+			fp4Check(t, dPositions.CopyFromHost(positions))
+			fp4Check(t, dPack.CopyFromHost(pack))
+			n := batch * qHeads * dim
+			query, gate := make([]float32, n), make([]float32, n)
+			for i := range query {
+				query[i] = float32((i*13+i/dim*3)%19-9) / 11
+				gate[i] = float32((i*11)%29-14) / 17
+			}
+			dQuery := fp4Buffer[float32](t, dev, n)
+			dGate := fp4Buffer[float32](t, dev, n)
+			dOut := fp4Buffer[float32](t, dev, n)
+			fp4Check(t, dQuery.CopyFromHost(query))
+			fp4Check(t, dGate.CopyFromHost(gate))
+			launch := func() {
+				fp4Check(t, k.DecodeGated(stream, dPack, dScale, dSlots, dPositions, dQuery, dGate, dOut, view, layer, qHeads))
+				fp4Check(t, stream.Synchronize(t.Context()))
+			}
+			launch()
+			got := make([]float32, n)
+			fp4Check(t, dOut.CopyToHost(got))
+			maxError := 0.0
+			for b, slot := range slots {
+				tokens := int(positions[b]) + 1
+				for h := range qHeads {
+					kvHead := h / (qHeads / view.KVHeads)
+					first := ((int(slot)*view.Layers+layer)*view.KVHeads + kvHead) * view.MaxSequence * 2
+					keys, values := make([]float32, 0, tokens*dim), make([]float32, 0, tokens*dim)
+					for i := range tokens {
+						for half := range 2 {
+							row := decoded[first+i*2+half]
+							keys = append(keys, row[:fp4HeadDim]...)
+							values = append(values, row[fp4HeadDim:]...)
+						}
+					}
+					start := (b*qHeads + h) * dim
+					want, err := kvquant.AttentionFP64(query[start:start+dim], keys, values, tokens, dim)
+					fp4Check(t, err)
+					for i := range want {
+						want[i] /= 1 + math.Exp(-float64(gate[start+i]))
+						diff := math.Abs(want[i] - float64(got[start+i]))
+						if math.IsNaN(diff) || diff > 1e-6 {
+							t.Fatalf("slot %d head %d column %d: got %g want %g", slot, h, i, got[start+i], want[i])
+						}
+						maxError = max(maxError, diff)
+					}
+				}
+			}
+			t.Logf("gated ragged GQA max_abs_error=%g", maxError)
+			positions[0] = -1
+			fp4Check(t, dPositions.CopyFromHost(positions))
+			launch()
+			bad := make([]float32, n)
+			fp4Check(t, dOut.CopyToHost(bad))
+			for _, v := range bad[:qHeads*dim] {
+				if !math.IsNaN(float64(v)) {
+					t.Fatal("invalid position did not produce NaNs")
+				}
+			}
+			if !slices.Equal(bad[qHeads*dim:], got[qHeads*dim:]) {
+				t.Fatal("invalid position affected another slot")
+			}
+		})
+	}
 }

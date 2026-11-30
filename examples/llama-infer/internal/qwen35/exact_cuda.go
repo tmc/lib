@@ -20,12 +20,12 @@ func (e *Engine) validateExactPrompt(slot int32, prompt []int32) error {
 }
 
 func (e *Engine) validateBatchPrompts(slots []int32, prompts [][]int32) error {
-	var seen uint8
+	var seen uint16
 	for i, slot := range slots {
 		if err := e.validateExactPrompt(slot, prompts[i]); err != nil {
 			return err
 		}
-		bit := uint8(1) << slot
+		bit := uint16(1) << slot
 		if seen&bit != 0 {
 			return fmt.Errorf("qwen35: duplicate slot %d", slot)
 		}

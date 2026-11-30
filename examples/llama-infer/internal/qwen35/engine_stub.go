@@ -9,6 +9,7 @@ type EngineOptions struct {
 	DeviceOrdinal                          int
 	MaxBatch                               int
 	MaxSeqLen                              int
+	KVQuant                                string
 	UseCUDAGraph                           bool
 	ExactReplay                            bool
 	BatchInvariant                         bool
@@ -40,6 +41,7 @@ func NewEngine(_ string, _ EngineOptions) (*Engine, error) {
 }
 
 func (e *Engine) Config() *Config       { return nil }
+func (e *Engine) GPUKVBytes() uint64    { return 0 }
 func (e *Engine) GPUWeightBytes() int64 { return 0 }
 func (e *Engine) ResetSlot(int32) error { return errors.New("qwen35: unsupported platform") }
 func (e *Engine) Close()                {}

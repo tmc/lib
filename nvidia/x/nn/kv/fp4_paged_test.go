@@ -44,3 +44,47 @@ func TestFP4PagedLayout(t *testing.T) {
 		})
 	}
 }
+
+func ExampleFP4DecodeScratch() {
+	// Split the page table for 64 queries eight ways.
+	n, _ := kv.FP4DecodeScratch(64, 8)
+	fmt.Println(n)
+	// Output: 66560
+}
+
+func TestFP4DecodeScratch(t *testing.T) {
+	for _, test := range []struct {
+		queries, parts, want int
+	}{
+		{2, 1, 0},
+		{2, 3, 780},
+		{0, 2, -1},
+		{2, 0, -1},
+		{2, 17, -1},
+		{math.MaxInt, 2, -1},
+	} {
+		got, err := kv.FP4DecodeScratch(test.queries, test.parts)
+		if (test.want < 0 && err == nil) || (test.want >= 0 && (err != nil || got != test.want)) {
+			t.Errorf("FP4DecodeScratch(%d, %d) = %d, %v, want %d (-1 means error)", test.queries, test.parts, got, err, test.want)
+		}
+	}
+}
+
+func ExampleFP4GatedView_Layout() {
+	view := kv.FP4GatedView{Slots: 2, Layers: 3, KVHeads: 4, MaxSequence: 16}
+	layout, _ := view.Layout(kvquant.MXFP4)
+	fmt.Println(layout.PageSize, layout.PageCount)
+	// Output: 2 384
+}
+
+func TestFP4GatedView(t *testing.T) {
+	for _, view := range []kv.FP4GatedView{
+		{},
+		{Slots: 16, Layers: 16, KVHeads: 8, MaxSequence: math.MaxInt32},
+		{Slots: 1, Layers: -1, KVHeads: 4, MaxSequence: 8},
+	} {
+		if _, err := view.Layout(kvquant.NVFP4); err == nil {
+			t.Errorf("Layout(%+v) unexpectedly succeeded", view)
+		}
+	}
+}

@@ -36,6 +36,9 @@ type packedSeedPrompt struct {
 // NewPackedM7 opens the experimental dense block-FP8 packed M7 runtime.
 // It leaves the ordinary model routes available for unsupported widths.
 func NewPackedM7(base *Engine, model string, isStop func(int32) bool) (owner PackedM7, err error) {
+	if base != nil && base.quantKV != nil {
+		return nil, fmt.Errorf("qwen35: packed M7 requires a BF16 KV cache")
+	}
 	c := base.cfg
 	if base.opts.MaxBatch != 8 || base.opts.ExactReplay || base.opts.BatchInvariant || isStop == nil ||
 		c.IsMoE() || c.Quant.Method != "fp8" || c.Quant.WeightBlockSize != [2]int{128, 128} ||

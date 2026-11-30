@@ -63,7 +63,8 @@ func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address for -serve")
 	prompt := flag.String("prompt", "The capital of France is", "Prompt for -parity mode")
 	maxTokens := flag.Int("max-tokens", 32, "Max tokens to generate in -parity mode")
-	maxBatch := flag.Int("max-batch", 8, "Max concurrent slots (1..8)")
+	kvQuant := flag.String("kv-quant", "bf16", "KV cache format: bf16, nvfp4, or mxfp4 (FP4 prefill advances one token per slot at a time)")
+	maxBatch := flag.Int("max-batch", 8, "Max concurrent slots (1..8, or 1..16 with FP4 KV; groups of at most 8)")
 	maxSeq := flag.Int("max-seq", 4096, "Max sequence length per slot")
 	device := flag.Int("device", 0, "CUDA device ordinal")
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
@@ -97,9 +98,22 @@ func main() {
 		os.Exit(2)
 	}
 
+	maxSlots := 8
+	switch *kvQuant {
+	case "nvfp4", "mxfp4":
+		maxSlots = 16
+	}
+	if *maxBatch < 1 || *maxBatch > maxSlots {
+		fmt.Fprintf(os.Stderr, "qwen35-serve: -max-batch must be in [1, %d] for -kv-quant=%s\n", maxSlots, *kvQuant)
+		os.Exit(2)
+	}
+
 	if *modelDir == "" || (!*parity && !*serve) {
 		fmt.Fprintln(os.Stderr, "usage: qwen35-serve -model <dir> (-parity [-prompt ...] [-max-tokens 32] | -serve [-addr :8080])")
 		os.Exit(2)
+	}
+	if *packedPair && *kvQuant != "" && *kvQuant != "bf16" {
+		log.Fatal("-experimental-m7-pair requires -kv-quant=bf16")
 	}
 	if *packedPair && (!*serve || *parity || *maxBatch != 8 || *exactReplay || *batchInvariant) {
 		log.Fatal("-experimental-m7-pair requires -serve -max-batch=8 with exact modes off")
@@ -115,6 +129,7 @@ func main() {
 	}
 	eng, err := qwen35.NewEngine(*modelDir, qwen35.EngineOptions{
 		DeviceOrdinal:                          *device,
+		KVQuant:                                *kvQuant,
 		MaxBatch:                               *maxBatch,
 		MaxSeqLen:                              *maxSeq,
 		UseCUDAGraph:                           *useGraph,
@@ -161,9 +176,9 @@ func main() {
 		}
 	}()
 
-	log.Printf("loaded %s in %s (gpu_weights=%.2f GiB, graph=%v)",
+	log.Printf("loaded %s in %s (gpu_weights=%.2f GiB, gpu_kv_bytes=%d, kv_format=%s, graph=%v)",
 		*modelName, time.Since(tLoad).Round(time.Millisecond),
-		float64(eng.GPUWeightBytes())/(1024*1024*1024), *useGraph)
+		float64(eng.GPUWeightBytes())/(1024*1024*1024), eng.GPUKVBytes(), *kvQuant, *useGraph)
 
 	if *parity {
 		if err := runParity(eng, tok, *modelName, *prompt, *maxTokens, *useGraph); err != nil {

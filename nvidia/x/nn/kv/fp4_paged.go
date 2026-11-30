@@ -45,10 +45,13 @@ func (l FP4PagedLayout) Bytes() (packed, scales int, err error) {
 // FP4PagedKernels binds append and decode kernels to an sm_121a device and
 // layout. A caller owns the cache and sequencing of reads and writes.
 type FP4PagedKernels struct {
-	layout FP4PagedLayout
-	module *cuda.Module
-	append *cuda.Kernel
-	decode *cuda.Kernel
+	layout  FP4PagedLayout
+	module  *cuda.Module
+	append  *cuda.Kernel
+	decode  *cuda.Kernel
+	partial *cuda.Kernel
+	merge   *cuda.Kernel
+	gated   *cuda.Kernel
 }
 
 // NewFP4PagedKernels compiles the native kernel pair using NVRTC.
@@ -82,6 +85,15 @@ func NewFP4PagedKernels(dev *cuda.Device, l FP4PagedLayout) (*FP4PagedKernels, e
 	k.append, err = module.Function("AppendPaged" + suffix)
 	if err == nil {
 		k.decode, err = module.Function("DecodePaged" + suffix)
+	}
+	if err == nil {
+		k.partial, err = module.Function("DecodePartialPaged" + suffix)
+	}
+	if err == nil {
+		k.merge, err = module.Function("MergePagedFP4")
+	}
+	if err == nil {
+		k.gated, err = module.Function("DecodeGated" + suffix)
 	}
 	if err != nil {
 		if closeErr := module.Close(); closeErr != nil {
@@ -140,6 +152,28 @@ func (k *FP4PagedKernels) Append(stream *cuda.Stream, packed, scales cuda.Slice[
 // FP4 blocks, and output must not overlap the inputs. The launch is
 // asynchronous.
 func (k *FP4PagedKernels) Decode(stream *cuda.Stream, packed, scales cuda.Slice[byte], pages cuda.Slice[int32], queries, output cuda.Slice[float32], tokens int) error {
+	return k.decodeWithParts(stream, packed, scales, pages, queries, output, cuda.Slice[float32]{}, tokens, 1)
+}
+
+// DecodeSplit partitions each query across independent CUDA blocks and merges
+// their softmax states. scratch must be disjoint from all inputs and output.
+// See FP4DecodeScratch for the workspace size.
+func (k *FP4PagedKernels) DecodeSplit(stream *cuda.Stream, packed, scales cuda.Slice[byte], pages cuda.Slice[int32], queries, output, scratch cuda.Slice[float32], tokens, parts int) error {
+	return k.decodeWithParts(stream, packed, scales, pages, queries, output, scratch, tokens, parts)
+}
+
+// FP4DecodeScratch returns the required float32 workspace for split decode.
+func FP4DecodeScratch(queries, parts int) (int, error) {
+	if queries <= 0 || parts < 1 || parts > 16 || queries > math.MaxInt/(parts*(fp4HeadDim+2)) {
+		return 0, fmt.Errorf("kv: invalid FP4 split shape %d × %d", queries, parts)
+	}
+	if parts == 1 {
+		return 0, nil
+	}
+	return queries * parts * (fp4HeadDim + 2), nil
+}
+
+func (k *FP4PagedKernels) decodeWithParts(stream *cuda.Stream, packed, scales cuda.Slice[byte], pages cuda.Slice[int32], queries, output, scratch cuda.Slice[float32], tokens, parts int) error {
 	if k == nil || k.decode == nil {
 		return errors.New("kv: missing paged FP4 decode kernel")
 	}
@@ -156,6 +190,70 @@ func (k *FP4PagedKernels) Decode(stream *cuda.Stream, packed, scales cuda.Slice[
 		queries.Len()%fp4HeadDim != 0 || output.Len() != queries.Len() || pages.Len() != n*pagesPerQuery {
 		return fmt.Errorf("kv: invalid FP4 decode shape for %d queries and %d tokens", n, tokens)
 	}
-	return k.decode.Grid(uint32(n), 1, 1).Block(128, 1, 1).On(stream).
-		Launch(queries, packed, scales, pages, output, int32(tokens), int32(pageSize), int32(pagesPerQuery), int32(k.layout.PageCount))
+	workspace, err := FP4DecodeScratch(n, parts)
+	if err != nil {
+		return err
+	}
+	if parts > pagesPerQuery || scratch.Len() != workspace {
+		return fmt.Errorf("kv: FP4 split requires at least %d pages and %d scratch elements", parts, workspace)
+	}
+	if parts == 1 {
+		return k.decode.Grid(uint32(n), 1, 1).Block(128, 1, 1).On(stream).
+			Launch(queries, packed, scales, pages, output, int32(tokens), int32(pageSize), int32(pagesPerQuery), int32(k.layout.PageCount))
+	}
+	if err := k.partial.Grid(uint32(n), uint32(parts), 1).Block(128, 1, 1).On(stream).
+		Launch(queries, packed, scales, pages, scratch, int32(tokens), int32(pageSize), int32(pagesPerQuery), int32(k.layout.PageCount)); err != nil {
+		return err
+	}
+	return k.merge.Grid(uint32(n), 1, 1).Block(128, 1, 1).On(stream).Launch(scratch, output, int32(parts))
+}
+
+// FP4GatedView describes the contiguous 256-wide KV serving view. A page
+// consists of two 128-wide rows for one token and KV head. Pages are ordered
+// by slot, attention layer, KV head, then token.
+type FP4GatedView struct {
+	Slots, Layers, KVHeads, MaxSequence int
+}
+
+// Layout returns the two-row physical page layout for the serving view.
+func (v FP4GatedView) Layout(format kvquant.Format) (FP4PagedLayout, error) {
+	pages := 1
+	for _, n := range []int{v.Slots, v.Layers, v.KVHeads, v.MaxSequence} {
+		if n <= 0 || n > math.MaxInt32/pages/2 {
+			return FP4PagedLayout{}, errors.New("kv: invalid FP4 serving cache shape")
+		}
+		pages *= n
+	}
+	layout := FP4PagedLayout{Format: format, PageSize: 2, PageCount: pages}
+	_, _, err := layout.Bytes()
+	return layout, err
+}
+
+// DecodeGated runs one 256-wide query per attention head and applies sigmoid
+// gating. The caller supplies nonaliasing contiguous inputs and output.
+// Slots and positions must identify populated prefixes within the view.
+// Out-of-range entries write NaNs for the affected queries.
+func (k *FP4PagedKernels) DecodeGated(stream *cuda.Stream, packed, scales cuda.Slice[byte],
+	slots, positions cuda.Slice[int32], query, gate, output cuda.Slice[float32],
+	v FP4GatedView, layer, queryHeads int) error {
+	if k == nil || k.gated == nil {
+		return errors.New("kv: missing gated FP4 kernel")
+	}
+	layout, err := v.Layout(k.layout.Format)
+	if err != nil || layout != k.layout {
+		return errors.New("kv: FP4 kernel does not match serving cache layout")
+	}
+	if err := k.layout.checkCache(packed, scales); err != nil {
+		return err
+	}
+	batch := slots.Len()
+	if batch == 0 || batch > min(v.Slots, 65535) || positions.Len() != batch ||
+		layer < 0 || layer >= v.Layers || queryHeads <= 0 || queryHeads%v.KVHeads != 0 ||
+		queryHeads > min(math.MaxInt32, math.MaxInt/batch/256) ||
+		query.Len() != batch*queryHeads*256 || gate.Len() != query.Len() || output.Len() != query.Len() {
+		return errors.New("kv: invalid gated FP4 decode shape")
+	}
+	return k.gated.Grid(uint32(queryHeads), uint32(batch), 1).Block(128, 1, 1).On(stream).
+		Launch(query, gate, packed, scales, slots, positions, output,
+			int32(queryHeads), int32(v.KVHeads), int32(v.Layers), int32(layer), int32(v.MaxSequence), int32(v.Slots))
 }

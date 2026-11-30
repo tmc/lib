@@ -134,7 +134,7 @@ __device__ __forceinline__ float4 loadRow(
                        decodeNibble(bits >> 8, scale), decodeNibble(bits >> 12, scale));
 }
 
-template <int group>
+template <int group, bool partial = false>
 __device__ __forceinline__ void decodePaged(
     const float* queries, const void* packed, const unsigned char* scales,
     const int* pages, float* outputs, int tokens, int pageSize,
@@ -153,7 +153,14 @@ __device__ __forceinline__ void decodePaged(
     float4 accum = make_float4(0, 0, 0, 0);
     float highest = neginf;
     float sum = 0;
-    for (int p = 0; p < pagesPerQuery; p++) {
+    int start = 0, end = pagesPerQuery;
+    if (partial) {
+        // Split into contiguous, nonempty page ranges. Use wide products
+        // because pagesPerQuery is a checked, but otherwise arbitrary, int32.
+        start = (unsigned long long)blockIdx.y * pagesPerQuery / gridDim.y;
+        end = (unsigned long long)(blockIdx.y + 1) * pagesPerQuery / gridDim.y;
+    }
+    for (int p = start; p < end; p++) {
         int page = pages[query * pagesPerQuery + p];
         // Reject invalid pages without dereferencing. Propagate a non-finite
         // denominator to the output when the page table is corrupt.
@@ -201,7 +208,16 @@ __device__ __forceinline__ void decodePaged(
         numerator = fmaf(numerators[w][column], weight, numerator);
         denominator = fmaf(denominators[w], weight, denominator);
     }
-    outputs[query * headSize + column] = numerator / denominator;
+    if (partial) {
+        float* state = outputs + (query * gridDim.y + blockIdx.y) * (headSize + 2);
+        state[column] = numerator;
+        if (column == 0) {
+            state[headSize] = maxLogit;
+            state[headSize + 1] = denominator;
+        }
+    } else {
+        outputs[query * headSize + column] = numerator / denominator;
+    }
 }
 
 extern "C" __global__ void DecodePagedNVFP4(
@@ -216,4 +232,126 @@ extern "C" __global__ void DecodePagedMXFP4(
     float* out, int tokens, int pageSize, int pagesPerQuery, int pageCount
 ) {
     decodePaged<32>(q, packed, scales, pages, out, tokens, pageSize, pagesPerQuery, pageCount);
+}
+
+extern "C" __global__ void DecodePartialPagedNVFP4(
+    const float* q, const void* packed, const unsigned char* scales, const int* pages,
+    float* out, int tokens, int pageSize, int pagesPerQuery, int pageCount
+) {
+    decodePaged<16, true>(q, packed, scales, pages, out, tokens, pageSize, pagesPerQuery, pageCount);
+}
+
+extern "C" __global__ void DecodePartialPagedMXFP4(
+    const float* q, const void* packed, const unsigned char* scales, const int* pages,
+    float* out, int tokens, int pageSize, int pagesPerQuery, int pageCount
+) {
+    decodePaged<32, true>(q, packed, scales, pages, out, tokens, pageSize, pagesPerQuery, pageCount);
+}
+
+extern "C" __global__ void MergePagedFP4(const float* states, float* out, int parts) {
+    unsigned long long query = blockIdx.x;
+    const float* row = states + query * parts * (headSize + 2);
+    float high = __uint_as_float(0xff800000u);
+    for (int p = 0; p < parts; ++p)
+        high = fmaxf(high, row[p * (headSize + 2) + headSize]);
+    float numerator = 0.0f, denominator = 0.0f;
+    int column = threadIdx.x;
+    for (int p = 0; p < parts; ++p) {
+        const float* state = row + p * (headSize + 2);
+        float weight = exp2f(state[headSize] - high);
+        numerator = fmaf(weight, state[column], numerator);
+        denominator = fmaf(weight, state[headSize + 1], denominator);
+    }
+    out[query * headSize + column] = numerator / denominator;
+}
+
+// The serving view treats each 256-wide KV head/token as two consecutive
+// physical rows. Consecutive tokens for one head are contiguous.
+template <int group>
+__device__ __forceinline__ void decodeGatedFP4(
+    const float* queries, const float* gates, const unsigned char* packed,
+    const unsigned char* scales, const int* slots, const int* positions,
+    float* output, int qHeads, int kvHeads, int layers, int layer, int maxSeq, int slotCount
+) {
+    __shared__ float sums[warps][256];
+    __shared__ float highs[warps], norms[warps];
+    int h = blockIdx.x, b = blockIdx.y;
+    int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    unsigned long long base = ((unsigned long long)b * qHeads + h) * 256;
+    int slot = slots[b], position = positions[b];
+    if ((unsigned)slot >= (unsigned)slotCount || (unsigned)position >= (unsigned)maxSeq) {
+        float invalid = __uint_as_float(0x7fc00000u);
+        output[base + threadIdx.x] = invalid;
+        output[base + threadIdx.x + 128] = invalid;
+        return;
+    }
+    int kvHead = h / (qHeads / kvHeads);
+    unsigned long long head = ((unsigned long long)slot * layers + layer) * kvHeads + kvHead;
+    unsigned long long first = head * maxSeq * 2;
+    constexpr float factor = 0.09016844f; // log2(e)/sqrt(256)
+    float query[8], accum[8] = {};
+#pragma unroll
+    for (int i = 0; i < 8; ++i)
+        query[i] = queries[base + lane * 4 + (i / 4) * 128 + i % 4];
+    float high = __uint_as_float(0xff800000u), norm = 0.0f;
+    int length = position + 1;
+    for (int t = warp; t < length; t += warps) {
+        unsigned long long row = first + 2ull * t;
+        float4 k0 = loadRow<group>(packed, scales, row, lane, 0);
+        float4 k1 = loadRow<group>(packed, scales, row + 1, lane, 0);
+        float score = fmaf(query[0], k0.x, fmaf(query[1], k0.y,
+                      fmaf(query[2], k0.z, fmaf(query[3], k0.w,
+                      fmaf(query[4], k1.x, fmaf(query[5], k1.y,
+                      fmaf(query[6], k1.z, query[7] * k1.w)))))));
+        for (int delta = 16; delta > 0; delta /= 2)
+            score += __shfl_xor_sync(fullWarp, score, delta);
+        score = __shfl_sync(fullWarp, score, 0) * factor;
+        float next = fmaxf(high, score);
+        float carry = exp2f(high - next), weight = exp2f(score - next);
+        float4 v0 = loadRow<group>(packed, scales, row, lane, 1);
+        float4 v1 = loadRow<group>(packed, scales, row + 1, lane, 1);
+        float v[] = {v0.x, v0.y, v0.z, v0.w, v1.x, v1.y, v1.z, v1.w};
+#pragma unroll
+        for (int i = 0; i < 8; ++i)
+            accum[i] = fmaf(weight, v[i], carry * accum[i]);
+        norm = fmaf(carry, norm, weight);
+        high = next;
+    }
+#pragma unroll
+    for (int i = 0; i < 8; ++i)
+        sums[warp][lane * 4 + (i / 4) * 128 + i % 4] = accum[i];
+    if (lane == 0) {
+        highs[warp] = high;
+        norms[warp] = norm;
+    }
+    __syncthreads();
+    float maxLogit = fmaxf(fmaxf(highs[0], highs[1]), fmaxf(highs[2], highs[3]));
+#pragma unroll
+    for (int half = 0; half < 2; ++half) {
+        int x = threadIdx.x + half * 128;
+        float numerator = 0.0f, denominator = 0.0f;
+#pragma unroll
+        for (int w = 0; w < warps; ++w) {
+            float weight = exp2f(highs[w] - maxLogit);
+            numerator = fmaf(sums[w][x], weight, numerator);
+            denominator = fmaf(norms[w], weight, denominator);
+        }
+        output[base + x] = (numerator / denominator) / (1.0f + expf(-gates[base + x]));
+    }
+}
+
+extern "C" __global__ void DecodeGatedNVFP4(
+    const float* q, const float* gate, const unsigned char* packed,
+    const unsigned char* scales, const int* slots, const int* positions,
+    float* output, int qHeads, int kvHeads, int layers, int layer, int maxSeq, int slotCount
+) {
+    decodeGatedFP4<16>(q, gate, packed, scales, slots, positions, output, qHeads, kvHeads, layers, layer, maxSeq, slotCount);
+}
+
+extern "C" __global__ void DecodeGatedMXFP4(
+    const float* q, const float* gate, const unsigned char* packed,
+    const unsigned char* scales, const int* slots, const int* positions,
+    float* output, int qHeads, int kvHeads, int layers, int layer, int maxSeq, int slotCount
+) {
+    decodeGatedFP4<32>(q, gate, packed, scales, slots, positions, output, qHeads, kvHeads, layers, layer, maxSeq, slotCount);
 }

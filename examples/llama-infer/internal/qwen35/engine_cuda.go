@@ -21,9 +21,12 @@ const maxPrefillChunk = 512
 // EngineOptions configures a CUDA Qwen3.5 inference engine.
 type EngineOptions struct {
 	DeviceOrdinal int
-	MaxBatch      int  // max concurrent slots (1..8)
+	MaxBatch      int  // max concurrent slots (1..8, or 1..16 with FP4 KV)
 	MaxSeqLen     int  // max sequence length per slot for full-attention KV cache
 	UseCUDAGraph  bool // capture & replay decode graphs
+
+	// KVQuant selects bf16 (default), nvfp4, or mxfp4 attention cache.
+	KVQuant string
 
 	// ExactReplay runs prefill and decode through the same one-token kernels.
 	ExactReplay bool
@@ -193,8 +196,9 @@ type Engine struct {
 	// Per-slot persistent caches.
 	dConvState cuda.Slice[float32] // [MaxBatch, NumLin, ConvDim, 3]
 	dSSMState  cuda.Slice[byte]    // [MaxBatch, NumLin, NumVHeads, 128, 128], FP32 or BF16
-	dKCache    cuda.Slice[uint16]  // [MaxBatch, NumFull, MaxSeqLen, NumKV, 256]
-	dVCache    cuda.Slice[uint16]  // [MaxBatch, NumFull, MaxSeqLen, NumKV, 256]
+	quantKV    *quantizedKV
+	dKCache    cuda.Slice[uint16] // [MaxBatch, NumFull, MaxSeqLen, NumKV, 256]
+	dVCache    cuda.Slice[uint16] // [MaxBatch, NumFull, MaxSeqLen, NumKV, 256]
 
 	convSlotStride int
 	ssmSlotBytes   int
@@ -207,9 +211,15 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if opts.MaxBatch <= 0 {
 		opts.MaxBatch = 8
 	}
-	if opts.MaxBatch > 8 {
-		opts.MaxBatch = 8
+	kvFormat, err := kvCacheFormat(opts.KVQuant)
+	if err != nil {
+		return nil, err
 	}
+	limit := maxDecodeBatch
+	if kvFormat != 0 {
+		limit = maxQuantizedKVSlots
+	}
+	opts.MaxBatch = min(opts.MaxBatch, limit)
 	if opts.MaxSeqLen <= 0 {
 		opts.MaxSeqLen = 4096
 	}
@@ -217,6 +227,11 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	cfg, err := LoadConfig(modelDir)
 	if err != nil {
 		return nil, err
+	}
+	if kvFormat != 0 {
+		if err := validateKVQuant(cfg, opts); err != nil {
+			return nil, err
+		}
 	}
 	blockFP8 := cfg.Quant.Method == "fp8" && cfg.Quant.WeightBlockSize == [2]int{128, 128}
 	nvfp4 := cfg.Quant.Method == "modelopt" &&
@@ -257,6 +272,17 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	dev, err := cuda.NewDevice(opts.DeviceOrdinal)
 	if err != nil {
 		return nil, fmt.Errorf("qwen35: cuda device %d: %w", opts.DeviceOrdinal, err)
+	}
+	if kvFormat != 0 {
+		major, minor, err := dev.ComputeCapability()
+		if err != nil {
+			_ = dev.Close()
+			return nil, fmt.Errorf("qwen35: FP4 KV cache compute capability: %w", err)
+		}
+		if major != 12 || minor != 1 {
+			_ = dev.Close()
+			return nil, fmt.Errorf("qwen35: FP4 KV cache requires sm_121a, got %d.%d", major, minor)
+		}
 	}
 	if opts.PrefillFP8MMA || requestedTile {
 		major, minor, err := dev.ComputeCapability()
@@ -377,6 +403,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if err := e.allocScratchAndCaches(ssmElemBytes); err != nil {
 		e.Close()
 		return nil, err
+	}
+	if kvFormat != 0 {
+		if err := e.allocQuantizedKV(kvFormat); err != nil {
+			e.Close()
+			return nil, err
+		}
 	}
 	if opts.PrefillTileFP8 || opts.PrefillTileFP8Panel || opts.PrefillTileFP8Overlap || opts.PrefillTileFP8Wide {
 		e.prepareTilePrefill()
@@ -721,6 +753,9 @@ func (e *Engine) allocScratchAndCaches(ssmElemBytes int) error {
 	}
 
 	numFull := c.NumFullAttnLayers()
+	if e.opts.KVQuant != "" && e.opts.KVQuant != "bf16" {
+		return e.stream.Synchronize(context.Background())
+	}
 	kvElems := mb * numFull * e.opts.MaxSeqLen * c.NumKeyValueHeads * c.HeadDim
 	if e.dKCache, err = cuda.Alloc[uint16](e.dev, kvElems); err != nil {
 		return err
@@ -770,6 +805,9 @@ func (e *Engine) resetSlotLocked(slot int32) error {
 func (e *Engine) Close() {
 	if e == nil {
 		return
+	}
+	if e.quantKV != nil {
+		_ = e.stream.Synchronize(context.Background())
 	}
 	for _, g := range e.graphs {
 		_ = g.Close()
@@ -838,6 +876,7 @@ func (e *Engine) Close() {
 	_ = e.dPrefillUpM.Close()
 	_ = e.dConvState.Close()
 	_ = e.dSSMState.Close()
+	e.quantKV.close()
 	_ = e.dKCache.Close()
 	_ = e.dVCache.Close()
 	if e.mod != nil {
@@ -1074,6 +1113,9 @@ func (e *Engine) launchDecodeQKV(lw *GPULayerWeights, batch, numFull, fullIdx in
 	if err := e.launchLinear(&lw.VProj, e.dNormed, e.dV, batch, true); err != nil {
 		return err
 	}
+	if e.quantKV != nil {
+		return e.launchQuantizedKVStore(lw, batch, fullIdx)
+	}
 	return e.launchDecodeQKStore(lw, batch, numFull, fullIdx, kcache, vcache)
 }
 
@@ -1105,6 +1147,9 @@ func (e *Engine) launchDecodeAttention(lw *GPULayerWeights, batch, numFull, full
 }
 
 func (e *Engine) launchDecodeAttentionMix(batch, numFull, fullIdx int, kcache, vcache cuda.Slice[uint16]) error {
+	if e.quantKV != nil {
+		return e.launchQuantizedKVAttention(batch, fullIdx)
+	}
 	c := e.cfg
 	if err := e.k.attnDecodeGated.Grid(uint32(c.NumAttentionHeads), uint32(batch), 1).Block(256, 1, 1).On(e.stream).Launch(
 		e.dQ.Ptr(), e.dGate.Ptr(),
@@ -1226,12 +1271,12 @@ func (e *Engine) ForwardBatch(tokens, slots, positions []int32, wantLogits bool)
 		return nil, nil, fmt.Errorf("qwen35: mismatched batch lengths tokens=%d slots=%d pos=%d",
 			len(tokens), len(slots), len(positions))
 	}
-	var seen uint8
+	var seen uint16
 	for b := 0; b < batch; b++ {
 		if slots[b] < 0 || int(slots[b]) >= e.opts.MaxBatch {
 			return nil, nil, fmt.Errorf("qwen35: slot[%d]=%d out of range [0, %d)", b, slots[b], e.opts.MaxBatch)
 		}
-		bit := uint8(1) << slots[b]
+		bit := uint16(1) << slots[b]
 		if seen&bit != 0 {
 			return nil, nil, fmt.Errorf("qwen35: duplicate slot %d", slots[b])
 		}
@@ -1266,6 +1311,9 @@ func (e *Engine) ForwardBatch(tokens, slots, positions []int32, wantLogits bool)
 }
 
 func (e *Engine) forwardBatchLocked(tokens, slots, positions []int32, wantLogits bool) ([]int32, [][]float32, error) {
+	if e.quantKV != nil && len(tokens) > maxDecodeBatch {
+		return e.forwardQuantizedGroups(tokens, slots, positions, wantLogits)
+	}
 	return e.forwardBatchRememberLocked(tokens, slots, positions, wantLogits, cuda.Slice[float32]{})
 }
 
@@ -1597,6 +1645,9 @@ func (e *Engine) PrefillBatch(slots []int32, prompts [][]int32) ([]int32, error)
 	if len(slots) != len(prompts) || len(slots) == 0 || len(slots) > e.opts.MaxBatch {
 		return nil, fmt.Errorf("qwen35: invalid PrefillBatch len slots=%d prompts=%d", len(slots), len(prompts))
 	}
+	if e.quantKV != nil {
+		return e.prefillQuantizedBatch(slots, prompts)
+	}
 	if e.opts.ExactReplay {
 		return e.prefillExactBatch(slots, prompts)
 	}
@@ -1710,7 +1761,7 @@ func (e *Engine) Prefill(slot int32, promptTokens []int32, wantLogits bool) (int
 			return 0, nil, err
 		}
 	}
-	if e.opts.ExactReplay {
+	if e.opts.ExactReplay || e.quantKV != nil {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if err := e.validateExactPrompt(slot, promptTokens); err != nil {

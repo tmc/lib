@@ -8742,7 +8742,7 @@
 		"unit": "kv/fp4-paged",
 		"entry": "DecodePagedNVFP4",
 		"arch": "sm_121a",
-		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).Decode",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).decodeWithParts",
 		"block": 128,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
@@ -8751,8 +8751,62 @@
 		"unit": "kv/fp4-paged",
 		"entry": "DecodePagedMXFP4",
 		"arch": "sm_121a",
-		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).Decode",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).decodeWithParts",
 		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "DecodePartialPagedNVFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).decodeWithParts",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "DecodePartialPagedMXFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).decodeWithParts",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "MergePagedFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).decodeWithParts",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "DecodeGatedNVFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).DecodeGated",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "DecodeGatedMXFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).DecodeGated",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/kv-quant",
+		"entry": "qwen35_kv_quant_project",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/kv_quant_cuda.go launchQuantizedKVStore",
+		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
 	},
