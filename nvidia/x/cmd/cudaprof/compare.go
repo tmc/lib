@@ -626,6 +626,10 @@ type Comparison struct {
 	UnmatchedShare float64  `json:"unmatched_share"`
 	Notes          []string `json:"notes,omitempty"`
 
+	// UnmatchedKernelTime is exclusive kernel time left unmapped on each
+	// side. It is present only with an ops file and a complete census.
+	UnmatchedKernelTime *CompareUnmatchedKernelTime `json:"unmatched_kernel_time,omitempty"`
+
 	// ClockRatios compares the SM clocks at each window edge both sides
 	// read; the Notes flag the ones that differ. The ratios describe edge
 	// samples, not sustained clocks or proportional changes in device time.
@@ -1170,10 +1174,18 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 		return nil, err
 	}
 	var gross, unmatched int64
+	if rules != nil && len(b.Partial) == 0 && len(t.Partial) == 0 &&
+		b.UnresolvedNanos == 0 && t.UnresolvedNanos == 0 {
+		c.UnmatchedKernelTime = &CompareUnmatchedKernelTime{}
+	}
 	for _, o := range c.Ops {
 		gross += abs64(o.DeltaExclusiveNanos)
 		if o.Op == unmatchedOp {
 			unmatched = abs64(o.DeltaExclusiveNanos)
+			if coverage := c.UnmatchedKernelTime; coverage != nil {
+				coverage.BaseNanos = o.BaseExclusiveNanos
+				coverage.TargetNanos = o.TargetExclusiveNanos
+			}
 		}
 	}
 	for _, name := range []string{"memcpy", "memset", "idle", "unresolved"} {
@@ -1204,6 +1216,11 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 		c.Notes = append(c.Notes, "graph replay hides the kernel census and missing-work counts; capture with --graph-trace=node to compare kernel launches")
 	}
 	return c, nil
+}
+
+type CompareUnmatchedKernelTime struct {
+	BaseNanos   int64 `json:"base_ns"`
+	TargetNanos int64 `json:"target_ns"`
 }
 
 func (c *Comparison) term(name string) GapIntDelta {
@@ -2101,7 +2118,12 @@ func (c *Comparison) writeBody(w io.Writer) error {
 		fmt.Fprintln(w, "per-op: UNREAD (graph replay hides the per-op census)")
 		return nil
 	}
-	fmt.Fprintf(w, "coverage: (unmatched) is %.1f%% of Σ|Δ| over the identity's terms\n\n", 100*c.UnmatchedShare)
+	if coverage := c.UnmatchedKernelTime; coverage != nil {
+		fmt.Fprintf(w, "op mapping: unmatched exclusive kernel time, base %d of %d ns, target %d of %d ns\n",
+			coverage.BaseNanos, b.KernelNanos, coverage.TargetNanos, t.KernelNanos)
+		fmt.Fprintf(w, "unmatched delta: %.1f%% of Σ|Δ| over the identity's terms\n", 100*c.UnmatchedShare)
+	}
+	fmt.Fprintln(w)
 
 	fmt.Fprintln(w, "per op, ns. exclusive: each busy instant charged once (kernel > memcpy > memset, then earliest start); it sums to busy.")
 	fmt.Fprintln(w, "Δ split: Δ exclusive = count (launches gained or lost at the base's exclusive per launch) + per-launch (the rest).")

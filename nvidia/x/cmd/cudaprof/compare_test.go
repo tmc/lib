@@ -295,7 +295,7 @@ func TestCompareAllowUnresolved(t *testing.T) {
 		{subtype: "graph_trace", start: 1000, end: 1800, graphID: 1},
 		{subtype: "kernel", name: "k", start: 1100, end: 1300, graphID: 1},
 	}, phaseStatus(1000, 2000))
-	c, err := compareCaptures(base, target, nil, nil, compareOptions{phase: -1, allowUnresolved: true})
+	c, err := compareCaptures(base, target, mustRules(t, "^k$ k\n"), nil, compareOptions{phase: -1, allowUnresolved: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,6 +306,9 @@ func TestCompareAllowUnresolved(t *testing.T) {
 		t.Fatalf("opaque graph replay produced kernel census or missing-work findings")
 	}
 
+	if c.UnmatchedKernelTime != nil {
+		t.Errorf("unmatched kernel time = %+v, want absent for unread census", c.UnmatchedKernelTime)
+	}
 	if u := c.term("unresolved"); u.Base != 0 || u.Target != 600 {
 		t.Errorf("unresolved = %+v, want 0 -> 600", u)
 	}
@@ -317,6 +320,35 @@ func TestCompareAllowUnresolved(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestCompareUnmatchedKernelTimeWithZeroDelta(t *testing.T) {
+	base := compareCapture([]rec{
+		{subtype: "kernel", name: "c_unmapped", start: 1100, end: 1300},
+		{subtype: "kernel", name: "mapped", start: 1300, end: 1500},
+	}, phaseStatus(1000, 2000))
+	target := compareCapture([]rec{
+		{subtype: "kernel", name: "go_unmapped", start: 1100, end: 1300},
+		{subtype: "kernel", name: "mapped", start: 1300, end: 1700},
+	}, phaseStatus(1000, 2000))
+	c, err := compareCaptures(base, target, mustRules(t, "^mapped$ shared\n"), nil, compareOptions{phase: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.UnmatchedShare != 0 {
+		t.Errorf("unmatched delta share = %v, want zero", c.UnmatchedShare)
+	}
+	want := CompareUnmatchedKernelTime{BaseNanos: 200, TargetNanos: 200}
+	if got := c.UnmatchedKernelTime; got == nil || *got != want {
+		t.Fatalf("unmatched kernel time = %+v, want %+v", got, want)
+	}
+	var out bytes.Buffer
+	if err := c.write(&out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "op mapping: unmatched exclusive kernel time, base 200 of 400 ns, target 200 of 600 ns"; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, out.String())
 	}
 }
 
@@ -1577,6 +1609,9 @@ func TestComparePartialHTMLAndOpsCheck(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "-ops-check") || !strings.Contains(err.Error(), "PARTIAL") {
 			t.Errorf("err = %v, want -ops-check and PARTIAL named", err)
+		}
+		if strings.Contains(stdout.String(), "op mapping: unmatched exclusive kernel time") {
+			t.Error("partial comparison displayed operation mapping coverage")
 		}
 	})
 	t.Run("timeline journal error", func(t *testing.T) {

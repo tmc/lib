@@ -211,6 +211,10 @@
 		"base: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared",
 		"target: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared"
 	],
+	"unmatched_kernel_time": {
+		"base_ns": 0,
+		"target_ns": 0
+	},
 	"registers": {
 		"ops": [],
 		"unchanged": 0,

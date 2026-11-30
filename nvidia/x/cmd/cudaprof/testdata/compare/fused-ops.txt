@@ -30,7 +30,8 @@ memset: count 0 -> 0
 
 identity: Δwindow = ΣΔop + Δunmatched + Δmemcpy + Δmemset + Δidle + Δunresolved
           +0 = -106 +0 +0 +0 +106 +0 (exact)
-coverage: (unmatched) is 0.0% of Σ|Δ| over the identity's terms
+op mapping: unmatched exclusive kernel time, base 0 of 402 ns, target 0 of 296 ns
+unmatched delta: 0.0% of Σ|Δ| over the identity's terms
 
 per op, ns. exclusive: each busy instant charged once (kernel > memcpy > memset, then earliest start); it sums to busy.
 Δ split: Δ exclusive = count (launches gained or lost at the base's exclusive per launch) + per-launch (the rest).
