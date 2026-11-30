@@ -260,8 +260,12 @@ func CheckSHA256(r io.ReaderAt, size int64, want string) error {
 		return fmt.Errorf("%w: negative file size", ErrInvalid)
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, io.NewSectionReader(r, 0, size)); err != nil {
+	n, err := io.Copy(h, io.NewSectionReader(r, 0, size))
+	if err != nil {
 		return fmt.Errorf("hash model: %w", err)
+	}
+	if n != size {
+		return fmt.Errorf("hash model: read %d of %d bytes: %w", n, size, io.ErrUnexpectedEOF)
 	}
 	got := hex.EncodeToString(h.Sum(nil))
 	if got != want {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 )
 
@@ -110,6 +111,15 @@ func TestCheckSHA256RejectsPayloadCorruption(t *testing.T) {
 	b[len(b)-1] ^= 1
 	if err := CheckSHA256(bytes.NewReader(b), int64(len(b)), want); err == nil {
 		t.Fatal("corrupt payload passed validation")
+	}
+}
+
+func TestCheckSHA256RequiresFullSize(t *testing.T) {
+	b := fixture()
+	sum := sha256.Sum256(b)
+	err := CheckSHA256(bytes.NewReader(b), int64(len(b))+1, hex.EncodeToString(sum[:]))
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("truncated input error = %v, want unexpected EOF", err)
 	}
 }
 
