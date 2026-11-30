@@ -172,6 +172,7 @@ To tabulate the cuBLASLt calls of a capture made with --gemms, or join two by sh
   cudaprof compare -gemms [-phase i] [-warmup-until=RE | -warmup-ms=N] [-json] base.pprof target.pprof
 
 To score an ABBA timing campaign (blocks of C1,G1,G2,C2 captures) against its noise and sign gates:
+  cudaprof qualify-sampled -manifest FILE -markdown FILE
   cudaprof qualify (-warmup-until=RE | -warmup-ms=N) [-noise-multiplier=3] [-noise-floor-ms=1] [-violations=FILE [-violation-margin=2s] [-min-blocks=N]] [-ops ops.txt] [-stages stages.txt] [-max-records=N] [-json] manifest.txt
 
 To measure tray-to-tray replica noise floors or A/B compare single-process or multi-tray TP fleets:
@@ -397,6 +398,7 @@ func commands() []command {
 		{name: "slice", usage: sliceUsage, run: func(args []string) error { return runSliceCommand(args[1:], os.Stdout) }},
 		{name: "window-mark", run: func(args []string) error { return runWindowMarkCommand(args[1:], os.Stdout, monotonicNanos) }},
 		{name: "qualify", run: func(args []string) error { return runQualifyCommand(args[1:], os.Stdout) }},
+		{name: "qualify-sampled", usage: sampledQualUsage, run: func(args []string) error { return runSampledQual(args[1:], os.Stdout) }},
 		{name: "fleet", usage: fleetUsage, run: func(args []string) error { return runFleetCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "gate", usage: gateUsage, run: func(args []string) error { return runGateCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "whatif", usage: whatifUsage, run: func(args []string) error { return runWhatIfCommand(args[1:], os.Stdout, os.Stderr) }},
