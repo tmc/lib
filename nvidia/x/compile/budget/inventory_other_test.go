@@ -14,7 +14,6 @@ import (
 	fabric_nvl72 "github.com/tmc/lib/nvidia/x/fabric/nvl72"
 	model "github.com/tmc/lib/nvidia/x/ir/plan"
 	mxfp4 "github.com/tmc/lib/nvidia/x/nn/quant"
-	puffernet "github.com/tmc/lib/nvidia/x/nn/serve"
 	cuptix_dutycycle "github.com/tmc/lib/nvidia/x/obs/cuptix/dutycycle"
 	tile_tcgen05 "github.com/tmc/lib/nvidia/x/tile/tcgen05"
 )
@@ -725,11 +724,6 @@ func moonepDedup(i int) func() (string, error) {
 	}
 }
 
-// puffernetBreakout is the breakout policy of the puffernet package doc
-// (nvidia/x/puffernet/doc.go); nothing outside the package's tests calls
-// puffernet.New.
-var puffernetBreakout = puffernet.PufferConfig{InputSize: 118, HiddenSize: 32, NumLayers: 4, ActionSizes: []int{3}}
-
 // rankgroupExceptions are the all-reduce kernels' stack frames: each
 // indexes its by-value rankgroup_ptrs parameter with the loop's rank, so
 // ptxas copies the 64-byte array to local memory.
@@ -739,15 +733,6 @@ func rankgroupExceptions() map[string]exception {
 }
 
 func miscUnits() []unit {
-	// nvidia/x/puffernet/net.go New sizes the launch; the kernel's
-	// comment (net.go:37) declares its shared memory: a
-	// (max(in_dim, hidden)), b (hidden) and fused (3*hidden) floats.
-	pc := puffernetBreakout
-	h := pc.HiddenSize
-	pThreads := min(256, (max(3*h, pc.OutputSize())+31)&^31)
-	pLaunch := (max(pc.InputSize, h) + 4*h) * 4
-	pDeclared := (max(pc.InputSize, h) + h + 3*h) * 4
-
 	dedup := func(i int, name string) unit {
 		return unit{
 			name:   "moonep/" + name,
@@ -826,18 +811,6 @@ func miscUnits() []unit {
 				{entry: "rankgroup_allreduce_bf16_residual", block: 256, launcher: "nvidia/x/fabric/ncclx/allreduce.go DeviceAllReduce.AllReduceBF16Residual"},
 			},
 			exceptions: rankgroupExceptions(),
-		},
-		{
-			name:   "puffernet/step",
-			archs:  allArchs,
-			flags:  std17,
-			source: text(puffernet.KernelSource),
-			kernels: []kernel{
-				// Step requests n.shared, which New sets to
-				// uint32(shared), the pLaunch of the config.
-				{entry: "puffernet_step", block: pThreads, declared: pDeclared, launcher: "nvidia/x/puffernet/net.go Net.Step",
-					smem: (&goPackage{dir: "nvidia/x/nn/serve", goos: "linux"}).callRequest("net.go", "Net.Step", "n.step.LaunchRaw", -1, "", 2, "n.shared", pLaunch)},
-			},
 		},
 		{
 			// A known-duty-cycle control compiled only by
@@ -1060,7 +1033,6 @@ var miscSites = map[string]site{
 
 	"nvidia/x/nn/serve/breakout/breakout.cu.gen.go":     {n: 5, skip: genDocSkip},
 	"nvidia/x/nn/serve/breakout/breakout_opt.cu.gen.go": {n: 5, skip: genDocSkip},
-	"nvidia/x/nn/serve/net.go":                          {n: 1, units: []string{"puffernet/step"}},
 	"nvidia/x/fabric/nvl72/fanout.cu":                   {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
 	"nvidia/x/fabric/ncclx/allreduce.go":                {n: 4, units: []string{"rankgroup/allreduce"}},
 }

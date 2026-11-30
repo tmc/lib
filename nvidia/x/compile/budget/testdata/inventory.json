@@ -7776,33 +7776,6 @@
 		"declared_shared_mem": 0
 	},
 	{
-		"unit": "puffernet/step",
-		"entry": "puffernet_step",
-		"arch": "sm_90a",
-		"launcher": "nvidia/x/puffernet/net.go Net.Step",
-		"block": 96,
-		"shared_mem": 984,
-		"declared_shared_mem": 984
-	},
-	{
-		"unit": "puffernet/step",
-		"entry": "puffernet_step",
-		"arch": "sm_100a",
-		"launcher": "nvidia/x/puffernet/net.go Net.Step",
-		"block": 96,
-		"shared_mem": 984,
-		"declared_shared_mem": 984
-	},
-	{
-		"unit": "puffernet/step",
-		"entry": "puffernet_step",
-		"arch": "sm_121a",
-		"launcher": "nvidia/x/puffernet/net.go Net.Step",
-		"block": 96,
-		"shared_mem": 984,
-		"declared_shared_mem": 984
-	},
-	{
 		"unit": "dutycycle/duty_mma",
 		"entry": "duty_mma",
 		"arch": "sm_90a",

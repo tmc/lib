@@ -1,3 +1,5 @@
-// Package serve provides OpenAI-compatible HTTP inference serving, SGLang gRPC
-// worker endpoints, and PufferLib vectorized GPU policy inference.
+// Package serve provides OpenAI-compatible HTTP inference serving and SGLang
+// gRPC worker endpoints.
+//
+// The PufferLib policy network is in github.com/tmc/pufferlib-go/nvidia.
 package serve

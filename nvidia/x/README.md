@@ -88,7 +88,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/quant](nn/quant/) | Package quant provides block-scaled quantization formats, weight prepacking, and fused normalization/activation quantization CUDA kernels (Q4_0, Q8_0, Q8_1, OCP FP8 E4M3FN, MXFP8, MXFP4, NVFP4 E2M1, UE8M0, Q2_K, IQ2_XXS, U2). |
 | [nn/ref](nn/ref/) | Package ref provides CPU float64 reference oracles, graph interpreters, differential trace accumulators, and numerical parity verifiers for neural network and tensor kernels under nvidia/x/nn and nvidia/x/ir. |
 | [nn/sample](nn/sample/) | Package sample provides GPU token-sampling kernels including argmax, temperature scaling, top-k, top-p (nucleus), min-p, and Philox Gumbel-max. |
-| [nn/serve](nn/serve/) | Package serve provides OpenAI-compatible HTTP inference serving, SGLang gRPC worker endpoints, and PufferLib vectorized GPU policy inference. |
+| [nn/serve](nn/serve/) | Package serve provides OpenAI-compatible HTTP inference serving and SGLang gRPC worker endpoints. |
 | [nn/serve/breakout](nn/serve/breakout/) | Package breakout runs PufferLib 5.0's CUDA Breakout environment. |
 | [nn/serve/cert](nn/serve/cert/) | Package cert records what has been checked about a serving image and checks the record against what is loaded. |
 | [nn/shortconv](nn/shortconv/) | Package shortconv implements static causal depthwise convolution over BF16 input rows on the host. |
