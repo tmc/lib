@@ -153,6 +153,10 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_SESSION", Kind: "launcher"},
 	{Name: "CUDAPROF_TRANSPORT", Kind: "launcher"},
 	{Name: "CUDAPROF_STREAM", Kind: "launcher"},
+	// The launcher forwards explicit sampling overrides without pinning an
+	// inherited value or replacing the mode-dependent native defaults.
+	{Name: "CUDAPROF_GRAPH_NODE_SAMPLE_EVERY", Kind: "launcher"},
+	{Name: "CUDAPROF_GRAPH_NODE_SAMPLE_WINDOW", Kind: "launcher"},
 
 	{Name: "CUDAPROF_BUFFER_POOL", Kind: "budget", Default: "64", Capability: "buffer_count"},
 	{Name: "CUDAPROF_PENDING_RECORDS", Kind: "budget", Default: "16384", Capability: "queue_capacity"},
