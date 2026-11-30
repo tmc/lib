@@ -56,3 +56,53 @@ func TestAttachDiagnosticReceiptModes(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachChildEnvironmentUsesPreload(t *testing.T) {
+	base := []string{"PATH=/fixture", "CUDA_INJECTION64_PATH=old.so", "LD_PRELOAD=other.so"}
+	want := []string{
+		"PATH=/fixture",
+		"LD_PRELOAD=fixture.so",
+		"NVBITCOV_OUT=fixture.cov",
+		"NOBANNER=1",
+		"NVBITCOV_FLUSH_PER_LAUNCH=1",
+		"NVBITCOV_KERNEL_FILTER=gate7_calibration_probe",
+		"NVBITCOV_TRACE_CONTEXT=1",
+	}
+	for _, name := range []string{"attach-nvbit", "attach-both"} {
+		t.Run(name, func(t *testing.T) {
+			got := calibrationChildEnv(base, "fixture.so", "fixture.cov", name, true)
+			if !slices.Equal(got, want) {
+				t.Fatalf("child environment = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestAttachTelemetry(t *testing.T) {
+	const (
+		primary  = "cuda stage=primary context=0x123\n"
+		sanpatch = "sanpatch callback=launch-begin context=0x123\n"
+		nvbit    = "nvbit callback=fixture-launch-enter context=0x123\n"
+	)
+	for _, tt := range []struct {
+		name   string
+		arm    string
+		out    string
+		wantOK bool
+	}{
+		{"route-a", "attach-route-a", primary + sanpatch, true},
+		{"nvbit", "attach-nvbit", primary + nvbit, true},
+		{"both", "attach-both", primary + sanpatch + nvbit, true},
+		{"missing-launch", "attach-both", primary + sanpatch + "nvbit callback=context-init context=0x123\n", false},
+		{"zero-handle", "attach-nvbit", primary + "nvbit callback=fixture-launch-enter context=0x0\n", false},
+		{"route-a-unexpected-nvbit", "attach-route-a", primary + sanpatch + nvbit, false},
+		{"nvbit-unexpected-sanpatch", "attach-nvbit", primary + sanpatch + nvbit, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkAttachTelemetry(tt.arm, tt.out)
+			if got := err == nil; got != tt.wantOK {
+				t.Fatalf("checkAttachTelemetry = %v, want ok = %t", err, tt.wantOK)
+			}
+		})
+	}
+}

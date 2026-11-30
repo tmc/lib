@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -150,15 +151,7 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		t.Helper()
 		runDir := filepath.Join(receiptDir, name)
 		cmd := exec.CommandContext(ctx, harness, fixture, patchPath, name, runDir)
-		env := calibrationEnv(os.Environ())
-		if name != "attach-route-a" {
-			env = nvbitcov.HarnessEnv(env, tool, filepath.Join(runDir, "live.cov"), false)
-			env = append(env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
-			if diagnostic {
-				env = append(env, "NVBITCOV_TRACE_CONTEXT=1")
-			}
-		}
-		cmd.Env = env
+		cmd.Env = calibrationChildEnv(os.Environ(), tool, filepath.Join(runDir, "live.cov"), name, diagnostic)
 		out, runErr := cmd.CombinedOutput()
 		manifest.Status[name] = "receipt unverified"
 		if runErr != nil {
@@ -177,6 +170,11 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		}
 		if n != want {
 			t.Fatalf("sequence %s completed %d launches, want %d", name, n, want)
+		}
+		if diagnostic {
+			if err := checkAttachTelemetry(name, string(out)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		manifest.Status[name] = "pass"
 	}
@@ -202,6 +200,45 @@ func calibrationEnv(base []string) []string {
 		return false
 	})
 	return append(env, "NOBANNER=1")
+}
+
+func calibrationChildEnv(base []string, tool, outPath, name string, diagnostic bool) []string {
+	env := calibrationEnv(base)
+	if name == "attach-route-a" {
+		return env
+	}
+	env = nvbitcov.HarnessEnv(env, tool, outPath, false)
+	env = append(env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
+	if diagnostic {
+		env = append(env, "NVBITCOV_TRACE_CONTEXT=1")
+	}
+	return env
+}
+
+func checkAttachTelemetry(name, output string) error {
+	for _, check := range []struct {
+		prefix string
+		want   bool
+	}{
+		{"cuda stage=primary context=", true},
+		{"sanpatch callback=launch-begin context=", name != "attach-nvbit"},
+		{"nvbit callback=fixture-launch-enter context=", name != "attach-route-a"},
+	} {
+		var observed bool
+		for line := range strings.SplitSeq(output, "\n") {
+			if value, ok := strings.CutPrefix(line, check.prefix); ok {
+				handle, err := strconv.ParseUint(value, 0, 64)
+				if err != nil || handle == 0 {
+					return fmt.Errorf("sequence %s: invalid context telemetry %q", name, line)
+				}
+				observed = true
+			}
+		}
+		if observed != check.want {
+			return fmt.Errorf("sequence %s: context telemetry %q present=%t, want %t", name, check.prefix, observed, check.want)
+		}
+	}
+	return nil
 }
 
 func receiptSamples(path string, replay, withoutSanpatch bool) (int, error) {
