@@ -2,10 +2,12 @@ package advise
 
 import (
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
 const (
@@ -43,37 +45,38 @@ type kernelChain struct {
 // The adjacent-pair rules match kernel names, and the short-sequence rule
 // needs an idle device, which a CUDA graph rules out. Neither sees a chain
 // of norm, cast, GEMV and split that recurs 86 times a token under graph
-// replay. This counts every chain of short kernels that recurs, and charges
-// it what fusing it would save: the gaps measured between its kernels, plus
-// one per-launch floor for each launch removed, the floor being the shortest
-// kernel the stream ran.
+// replay. Only adjacent, nonoverlapping kernels separated by less than the
+// micro-kernel bound can form a chain. Its hypothetical saving includes the
+// measured gaps and a per-launch floor based on the shortest kernel.
 func auditKernelChains(cap *obsprofcore.Capture, report *Report) {
-	streamEvents, _ := timeline.Events(cap)
-	streams := make([]uint32, 0, len(streamEvents))
+	streamEvents, _ := timeline.EventsByStream(cap)
+	streams := make([]timeline.StreamKey, 0, len(streamEvents))
 	for s := range streamEvents {
 		streams = append(streams, s)
 	}
-	sort.Slice(streams, func(i, j int) bool { return streams[i] < streams[j] })
+	slices.SortFunc(streams, timeline.CompareStreamKey)
 	for _, stream := range streams {
-		report.Items = append(report.Items, streamChains(stream, streamEvents[stream])...)
+		report.Items = append(report.Items, streamChains(stream.Stream, streamEvents[stream])...)
 	}
 }
 
 func streamChains(stream uint32, events []timeline.Event) []Item {
 	var evs []timeline.Event
+	var kernels int
 	for _, ev := range events {
-		sub := strings.ToLower(ev.Subtype)
-		if (sub != "kernel" && sub != "") || ev.Name == "" {
+		kernel := chainKernel(ev)
+		if ev.Start == 0 || ev.End < ev.Start {
+			if kernel {
+				return nil // Cannot establish adjacency to an untimed kernel.
+			}
 			continue
 		}
-		if ev.Start == 0 || ev.End < ev.Start {
-			// A chain is a claim about adjacency in time; without
-			// timestamps there is none to make.
-			return nil
-		}
 		evs = append(evs, ev)
+		if kernel {
+			kernels++
+		}
 	}
-	if len(evs) < minChainLen*minChainRepeats {
+	if kernels < minChainLen*minChainRepeats {
 		return nil
 	}
 	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Start < evs[j].Start })
@@ -87,26 +90,25 @@ func streamChains(stream uint32, events []timeline.Event) []Item {
 	}
 	var floor uint64
 	ids := make([]int, len(evs))
+	short := make([]bool, len(evs))
 	names := make(map[string]int)
 	var nameList []string
 	for i, ev := range evs {
+		if !chainKernel(ev) {
+			continue
+		}
 		d := ev.End - ev.Start
 		if d > 0 && (floor == 0 || d < floor) {
 			floor = d
 		}
-		n := ev.Name
-		id, ok := names[n]
+		short[i] = d > 0 && d < chainKernelNs
+		id, ok := names[ev.Name]
 		if !ok {
 			id = len(nameList)
-			names[n] = id
-			nameList = append(nameList, n)
+			names[ev.Name] = id
+			nameList = append(nameList, ev.Name)
 		}
 		ids[i] = id
-	}
-	short := make([]bool, len(evs))
-	for i, ev := range evs {
-		d := ev.End - ev.Start
-		short[i] = d > 0 && d < chainKernelNs
 	}
 
 	var chains []*kernelChain
@@ -124,7 +126,8 @@ func streamChains(stream uint32, events []timeline.Event) []Item {
 			// cannot establish that it shares a replay with its neighbor.
 			if i > 0 {
 				prev, cur := evs[i-1], evs[i]
-				if prev.GraphID != cur.GraphID || cur.GraphID != 0 &&
+				if prev.End > cur.Start || cur.Start-prev.End >= chainKernelNs ||
+					prev.GraphID != cur.GraphID || cur.GraphID != 0 &&
 					(cur.Correlation == 0 || prev.Correlation != cur.Correlation) {
 					run = 0
 				}
@@ -204,6 +207,10 @@ func streamChains(stream uint32, events []timeline.Event) []Item {
 		items = append(items, chainItem(stream, c, nameList, save, pct, floor))
 	}
 	return items
+}
+
+func chainKernel(ev timeline.Event) bool {
+	return ev.Name != "" && (ev.Subtype == "" || strings.EqualFold(ev.Subtype, "kernel"))
 }
 
 func chainKey(ids []int) string {

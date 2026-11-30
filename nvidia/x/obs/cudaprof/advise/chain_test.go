@@ -202,3 +202,61 @@ func TestKernelChainGraphReplayBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestKernelChainAdjacency(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		gap         uint64
+		interrupt   string
+		otherDevice bool
+		want        int
+	}{
+		{name: "short gap", gap: chainKernelNs - 1, want: 1},
+		{name: "long gap", gap: chainKernelNs},
+		{name: "million nanoseconds", gap: 1_000_000},
+		{name: "copy", gap: 1_000, interrupt: "memcpy"},
+		{name: "overlap", gap: 1_000, interrupt: "overlap"},
+		{name: "other journal", gap: 1_000, interrupt: "journal"},
+		{name: "other device", gap: 1_000, otherDevice: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var launches []timedKernel
+			for range minChainRepeats {
+				launches = append(launches,
+					timedKernel{name: "prepare", durNs: 2_000},
+					timedKernel{name: "compute", durNs: 3_000},
+					timedKernel{name: "finish", durNs: 4_000},
+					timedKernel{name: "long", durNs: 30_000},
+				)
+			}
+			cap := streamCapture(launches, tc.gap, 0)
+			var samples []*profile.Sample
+			for i, sample := range cap.Profile.Sample {
+				if i%4 == 1 {
+					start := sample.NumLabel["start"][0]
+					switch tc.interrupt {
+					case "memcpy":
+						copy := microKernelSample("copy", 1, uint64(start-500), uint64(start-1), i+1)
+						copy.Label["subtype"] = []string{"memcpy"}
+						samples = append(samples, copy)
+					case "overlap":
+						sample.NumLabel["start"][0] -= 1_001
+					case "journal":
+						sample.Label["journal"] = []string{"another process"}
+					}
+					if tc.otherDevice {
+						sample.NumLabel["device"] = []int64{1}
+					}
+				}
+				samples = append(samples, sample)
+			}
+			cap.Profile.Sample = samples
+			var report Report
+			auditKernelChains(cap, &report)
+			items := chainItems(&report)
+			if len(items) != tc.want {
+				t.Fatalf("chain findings = %+v, want %d", items, tc.want)
+			}
+		})
+	}
+}
