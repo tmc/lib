@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/internal/launchcheck"
 )
 
 // Clause identifies a formal verification obligation for a kernel launch.
@@ -234,6 +236,13 @@ func (c LaunchContract) Validate() error {
 	if err := c.Grid.Validate("grid"); err != nil {
 		return fmt.Errorf("contract: %w", err)
 	}
+	for _, d := range [...]Dim3{c.Grid.Min, c.Grid.Max} {
+		// A zero bound leaves this axis unconstrained, so it cannot
+		// itself contradict the hardware limit.
+		if err := launchcheck.Grid(uint64(max(d.X, 1)), uint64(max(d.Y, 1)), uint64(max(d.Z, 1))); err != nil {
+			return fmt.Errorf("contract: %w", err)
+		}
+	}
 	if err := c.Block.Validate("block"); err != nil {
 		return fmt.Errorf("contract: %w", err)
 	}
@@ -295,6 +304,11 @@ func CheckHostLaunch(c LaunchContract, launch HostLaunch) error {
 	}
 	if launch.TargetArch != "" && launch.TargetArch != c.TargetArch {
 		return fmt.Errorf("host launch: target arch %q does not match contract %q", launch.TargetArch, c.TargetArch)
+	}
+	if d := launch.Grid; d.IsPositive() {
+		if err := launchcheck.Grid(uint64(d.X), uint64(d.Y), uint64(d.Z)); err != nil {
+			return fmt.Errorf("contract: %w", err)
+		}
 	}
 	if err := c.Grid.Contains("grid", launch.Grid); err != nil {
 		return fmt.Errorf("host launch: %w", err)

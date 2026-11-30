@@ -125,8 +125,18 @@ func (r *Report) check(f *ptxast.Func) {
 			return
 		}
 		seen[b.Index] = true
-		for _, in := range b.Instrs {
+		for idx, in := range b.Instrs {
 			switch in.Opcode() {
+			case "st.bulk.weak.shared::cta", "st.bulk.shared::cta":
+				// PTX ISA st.bulk is a weak shared store. It does not
+				// create a cp.async group or mbarrier transaction. For this schedule
+				// recognize only immediate CTA synchronization, with no
+				// intervening operation or control-flow edge.
+				if len(in.Args) != 3 || !literal(in.Args[2], 0) ||
+					idx+1 == len(b.Instrs) || !isFullBarrierOpcode(b.Instrs[idx+1]) {
+					r.note(in.Line, "shared bulk store requires a following full-CTA barrier")
+					return
+				}
 			case "bar.sync", "bar.cta.sync", "barrier.sync", "barrier.cta.sync",
 				"barrier.sync.aligned", "barrier.cta.sync.aligned":
 				id, ok := fullBarrier(in)
@@ -170,6 +180,16 @@ func (r *Report) check(f *ptxast.Func) {
 			}
 		}
 	}
+}
+
+func isFullBarrierOpcode(in *ptxast.Instr) bool {
+	switch in.Opcode() {
+	case "bar.sync", "bar.cta.sync", "barrier.sync", "barrier.cta.sync",
+		"barrier.sync.aligned", "barrier.cta.sync.aligned":
+		_, ok := fullBarrier(in)
+		return ok
+	}
+	return false
 }
 
 func fullBarrier(in *ptxast.Instr) (uint8, bool) {
