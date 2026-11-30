@@ -71,7 +71,7 @@ type kernelUnit struct {
 	findings []Finding
 }
 
-func (u *kernelUnit) report(check, sev string, pc int64, format string, args ...any) {
+func (u *kernelUnit) report(check, sev string, pc int64, format string, args ...any) *Finding {
 	f := Finding{
 		Posn:     u.file + ":" + u.k.Name,
 		Check:    check,
@@ -84,6 +84,7 @@ func (u *kernelUnit) report(check, sev string, pc int64, format string, args ...
 		f.Posn += "+" + f.PC
 	}
 	u.findings = append(u.findings, f)
+	return &u.findings[len(u.findings)-1]
 }
 
 func (u *kernelUnit) errorf(check string, pc int64, format string, args ...any) {
@@ -94,8 +95,8 @@ func (u *kernelUnit) warnf(check string, pc int64, format string, args ...any) {
 	u.report(check, SeverityWarning, pc, format, args...)
 }
 
-func (u *kernelUnit) unknownf(check string, pc int64, format string, args ...any) {
-	u.report(check, SeverityUnknown, pc, format, args...)
+func (u *kernelUnit) unknownf(check string, pc int64, format string, args ...any) *Finding {
+	return u.report(check, SeverityUnknown, pc, format, args...)
 }
 
 // getContract returns the kernel's effect contract, computed once.
@@ -362,7 +363,12 @@ func checkSharedBounds(u *kernelUnit) {
 	}
 	if len(undecided) > 0 {
 		a := undecided[0]
-		u.unknownf("smembounds", int64(a.Address), "%d of %d shared accesses not decided; the first, %s: %s", len(undecided), len(acc), a.Opcode, a.Reason)
+		f := u.unknownf("smembounds", int64(a.Address), "%d of %d shared accesses not decided; the first, %s: %s", len(undecided), len(acc), a.Opcode, a.Reason)
+		for _, a := range undecided {
+			f.UndecidedShared = append(f.UndecidedShared, SharedAccessWitness{
+				PC: fmt.Sprintf("%#x", a.Address), Opcode: a.Opcode, Bytes: a.Width, Reason: a.Reason,
+			})
+		}
 	}
 }
 

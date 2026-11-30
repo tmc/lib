@@ -412,3 +412,47 @@ func TestSharedWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedBoundsUndecidedWitnesses(t *testing.T) {
+	u := kernelUnit{
+		file: "kernel.cubin",
+		k:    elfinspect.Kernel{Name: "kernel", SharedBytes: 256},
+		sm:   80,
+		opts: &cubinOptions{DynSmem: 0, Spec: HostLaunchSpec{BlockDim: [3]int{32, 1, 1}}},
+		fn: &cudasass.Function{Name: "kernel", Instructions: []cudasass.Instruction{
+			{Address: 0x00, Opcode: "LDC", Operands: "R0, c[0x0][0x160]"},
+			{Address: 0x10, Opcode: "LDS", Operands: "R4, [R0]"},
+			{Address: 0x20, Opcode: "MOV", Operands: "R0, RZ"},
+			{Address: 0x30, Opcode: "LDS", Operands: "R4, [R0]"},
+			{Address: 0x40, Opcode: "LDC", Operands: "R0, c[0x0][0x164]"},
+			{Address: 0x50, Opcode: "STS.64", Operands: "[R0], R4"},
+			{Address: 0x60, Opcode: "EXIT"},
+		}},
+	}
+	checkSharedBounds(&u)
+	if len(u.findings) != 1 {
+		t.Fatalf("findings = %v, want one unknown", u.findings)
+	}
+	f := u.findings[0]
+	if f.Severity != SeverityUnknown || f.Check != "smembounds" || f.PC != "0x10" ||
+		!strings.HasPrefix(f.Message, "2 of 3 shared accesses not decided;") {
+		t.Fatalf("unexpected summary: %v", f)
+	}
+	data, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Witnesses []SharedAccessWitness `json:"undecided_shared"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []SharedAccessWitness{
+		{PC: "0x10", Opcode: "LDS", Bytes: 4, Reason: "address depends on c[0x0][0x160]"},
+		{PC: "0x50", Opcode: "STS.64", Bytes: 8, Reason: "address depends on c[0x0][0x164]"},
+	}
+	if !slices.Equal(got.Witnesses, want) {
+		t.Fatalf("undecided_shared = %+v, want %+v", got.Witnesses, want)
+	}
+}

@@ -30,6 +30,18 @@ type Finding struct {
 	Kernel   string `json:"kernel,omitempty"`
 	PC       string `json:"pc,omitempty"`
 	Message  string `json:"message"`
+
+	// UndecidedShared lists the accesses represented by a shared-bounds
+	// unknown summary. The text report still prints one summary.
+	UndecidedShared []SharedAccessWitness `json:"undecided_shared,omitempty"`
+}
+
+// SharedAccessWitness describes an access whose shared bound is unknown.
+type SharedAccessWitness struct {
+	PC     string `json:"pc"`
+	Opcode string `json:"opcode"`
+	Bytes  int    `json:"bytes"`
+	Reason string `json:"reason"`
 }
 
 func (f Finding) String() string {
