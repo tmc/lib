@@ -1,6 +1,8 @@
 package advise
 
 import (
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -65,8 +67,8 @@ func auditCampaignRules(cap *obsprofcore.Capture, arch string, disasm *sass.Disa
 }
 
 func isDecodeAttentionKernel(name string, fm *FamilyMap) bool {
-	n := strings.ToLower(stripTemplateArgs(name))
-	if !strings.Contains(n, "decode") {
+	n := strings.ToLower(sass.MatchKey(name))
+	if !decodeSymbol.MatchString(n) || prefillSymbol.MatchString(n) || gemmSymbol.MatchString(n) {
 		return false
 	}
 	if fm != nil {
@@ -90,16 +92,17 @@ func auditCPAsyncDecodeNoTMA(arch string, disasm *sass.Disassembly, modules map[
 		return
 	}
 	seen := make(map[string]bool)
-	emit := func(kernel, mod string, pc uint64, file string, line int, cpAsyncCount int, kind string) {
+	emit := func(kernel, mod string, pc uint64, file string, line int, cpAsyncCount int, kind string, level EvidenceLevel) {
 		if seen[kernel] {
 			return
 		}
 		seen[kernel] = true
 		report.Items = append(report.Items, Item{
-			Rule:          "cpasync-decode-no-tma",
-			Severity:      SeverityCost,
-			Category:      CategoryMemory,
-			EvidenceLevel: EvidenceObserved,
+			Rule:                 "cpasync-decode-no-tma",
+			Severity:             SeverityCost,
+			Category:             CategoryMemory,
+			EvidenceLevel:        level,
+			NoRuntimeAttribution: level == EvidenceSuspected,
 			Location: Location{
 				Kernel: kernel,
 				Module: mod,
@@ -137,14 +140,14 @@ func auditCPAsyncDecodeNoTMA(arch string, disasm *sass.Disassembly, modules map[
 				}
 			}
 			if ldgsts >= minCPAsyncDecodeLoads && tmaLoads == 0 {
-				emit(fn.Name, modules[fn], first.Address, first.SourceFile, first.SourceLine, ldgsts, "LDGSTS (cp.async)")
+				emit(fn.Name, modules[fn], first.Address, first.SourceFile, first.SourceLine, ldgsts, "LDGSTS (cp.async)", EvidenceObserved)
 			}
 		}
 	}
 
 	if ptx.module != nil {
 		for _, k := range ptx.module.Kernels {
-			if seen[k.Name] {
+			if !k.Entry || seen[k.Name] {
 				continue
 			}
 			if len(executed) > 0 && !executed[k.Name] {
@@ -162,7 +165,7 @@ func auditCPAsyncDecodeNoTMA(arch string, disasm *sass.Disassembly, modules map[
 				op := strings.ToLower(inst.Opcode)
 				if strings.HasPrefix(op, "cp.async.bulk") {
 					tmaBulk++
-				} else if strings.HasPrefix(op, "cp.async") {
+				} else if strings.HasPrefix(op, "cp.async.ca.shared.global") || strings.HasPrefix(op, "cp.async.cg.shared.global") {
 					if cpAsync == 0 {
 						first = inst
 					}
@@ -176,7 +179,7 @@ func auditCPAsyncDecodeNoTMA(arch string, disasm *sass.Disassembly, modules map[
 					file = ptx.file
 					line = first.Line
 				}
-				emit(k.Name, "", 0, file, line, cpAsync, "cp.async")
+				emit(k.Name, "", 0, file, line, cpAsync, "cp.async", EvidenceSuspected)
 			}
 		}
 	}
@@ -243,33 +246,22 @@ func isSplitKVKernel(name string) bool {
 }
 
 func auditShortContextSplitKV(cap *obsprofcore.Capture, launches []launchRecord, report *Report) {
-	splitsByKernel := extractKernelIntLabels(cap, []string{"splits", "num_splits", "kv_splits", "split_kv"})
-	tilesByKernel := extractKernelIntLabels(cap, []string{"kv_tiles", "num_kv_tiles", "tiles"})
-	seqByKernel := extractKernelIntLabels(cap, []string{"seq_len", "kv_len", "context_len"})
-
+	metadata := readRuleMetadata(cap)
 	seen := make(map[string]bool)
-	check := func(kernel string, loc Location) {
-		if seen[kernel] || !isSplitKVKernel(kernel) {
+	sampled := make(map[string]bool)
+	check := func(kernel string, loc Location, sample *profile.Sample) {
+		if seen[kernel] {
 			return
 		}
-		splits := splitsByKernel[kernel]
-		if splits == 0 {
-			splits = parseTokenMatch(reSplitsToken, kernel)
+		meta := metadata.Kernels[kernel]
+		n := strings.ToLower(sass.MatchKey(kernel))
+		if prefillSymbol.MatchString(n) || gemmSymbol.MatchString(n) ||
+			(!isSplitKVKernel(kernel) && !(isDecodeAttentionKernel(kernel, nil) &&
+				(meta.Splits != nil || meta.Arguments["splits"].Offset != nil))) {
+			return
 		}
-		kvTiles := tilesByKernel[kernel]
-		if kvTiles == 0 {
-			kvTiles = parseTokenMatch(reTilesToken, kernel)
-		}
-		if kvTiles == 0 {
-			seqLen := seqByKernel[kernel]
-			if seqLen == 0 {
-				seqLen = parseTokenMatch(reSeqLenToken, kernel)
-			}
-			if seqLen > 0 {
-				kvTiles = (seqLen + defaultKVTileTokens - 1) / defaultKVTileTokens
-			}
-		}
-		if splits < shortContextMinSplits || kvTiles <= 0 || kvTiles > shortContextMaxKVTiles || splits <= kvTiles {
+		splits, kvTiles, basis := shortContextGeometry(sample, meta, n)
+		if splits < shortContextMinSplits || kvTiles == 0 || kvTiles > shortContextMaxKVTiles || splits <= kvTiles {
 			return
 		}
 		seen[kernel] = true
@@ -279,21 +271,34 @@ func auditShortContextSplitKV(cap *obsprofcore.Capture, launches []launchRecord,
 			Category:      CategoryCompute,
 			EvidenceLevel: EvidenceObserved,
 			Location:      loc,
-			Finding: fmt.Sprintf("Short-context split-KV decode in kernel %q uses SPLITS=%d across only %d KV tile(s) (SPLITS > kv_tiles); excess splits waste reduction work and flipped greedy tokens in v4 at SPLITS=16 on 2 tiles",
-				kernel, splits, kvTiles),
+			Finding: fmt.Sprintf("Short-context split-KV decode in kernel %q uses SPLITS=%d across only %d KV tile(s) (%s). Empty splits can add reduction work and change rounding.",
+				kernel, splits, kvTiles, basis),
 			ActionableRecommendation: "Clamp split-KV count to at most the active KV tile count (SPLITS <= kv_tiles) or disable split-KV on short contexts (<= 4 KV tiles) to avoid empty partial reductions and reduction-order drift.",
 			NextMeasurement:          "verify greedy token parity and max-ULP error vs FP64 reference across short contexts (1-4 KV tiles) with clamped SPLITS",
 		})
 	}
 
+	locs := make(map[string]Location)
 	for _, l := range launches {
-		check(l.Kernel, l.Location)
+		locs[l.Kernel] = l.Location
 	}
 	if cap != nil && cap.Profile != nil {
-		for _, s := range cap.Profile.Sample {
-			if k := extractKernelNameFromSample(s); k != "" {
-				check(k, Location{Kernel: k})
+		for _, sample := range cap.Profile.Sample {
+			kernel := extractKernelNameFromSample(sample)
+			if kernel == "" {
+				continue
 			}
+			sampled[kernel] = true
+			loc := locs[kernel]
+			loc.Kernel = kernel
+			check(kernel, loc, sample)
+		}
+	}
+	for _, l := range launches {
+		if !sampled[l.Kernel] {
+			loc := l.Location
+			loc.Kernel = l.Kernel
+			check(l.Kernel, loc, &profile.Sample{})
 		}
 	}
 }
@@ -339,6 +344,121 @@ func parseTokenMatch(re *regexp.Regexp, name string) int {
 	}
 	n, err := strconv.Atoi(m[1])
 	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+func shortContextGeometry(sample *profile.Sample, meta ruleKernelMetadata, name string) (splits, tiles uint64, basis string) {
+	var from []string
+	aliases := map[string][]string{
+		"splits":   {"num_splits", "kv_splits", "split_kv"},
+		"kv_tiles": {"num_kv_tiles", "tiles"},
+		"seq_len":  {"kv_len", "context_len"},
+	}
+	value := func(key string, explicit *uint64) (uint64, bool) {
+		if arg, ok := meta.Arguments[key]; ok && len(sample.Label["args_hex"]) != 0 {
+			from = append(from, "captured "+key)
+			return capturedRuleArgument(sample, arg), true
+		}
+		if values := sample.NumLabel[key]; len(values) > 0 {
+			from = append(from, "launch "+key)
+			if len(values) == 1 && values[0] > 0 {
+				return uint64(values[0]), true
+			}
+			return 0, true
+		}
+		if values := sample.Label[key]; len(values) > 0 {
+			from = append(from, "launch "+key)
+			if len(values) == 1 {
+				n, err := strconv.ParseUint(values[0], 10, 64)
+				if err == nil {
+					return n, true
+				}
+			}
+			return 0, true
+		}
+		if n := sampleIntLabel(sample, aliases[key]); n > 0 {
+			from = append(from, "launch "+key)
+			return uint64(n), true
+		}
+		if explicit != nil {
+			from = append(from, "metadata "+key)
+			return *explicit, true
+		}
+		return 0, false
+	}
+	fromSymbol := func(key string, re *regexp.Regexp) uint64 {
+		if match := re.FindStringSubmatch(name); match != nil {
+			if n, err := strconv.ParseUint(match[1], 10, 64); err == nil {
+				from = append(from, "symbol "+key)
+				return n
+			}
+		}
+		return 0
+	}
+	if n, ok := value("splits", meta.Splits); ok {
+		splits = n
+	} else {
+		splits = fromSymbol("splits", reSplitsToken)
+	}
+	if n, ok := value("kv_tiles", meta.KVTiles); ok {
+		tiles = n
+	} else {
+		seq, haveSeq := value("seq_len", meta.SeqLen)
+		if !haveSeq {
+			tiles = fromSymbol("kv_tiles", reTilesToken)
+			if tiles == 0 {
+				seq = fromSymbol("seq_len", reSeqLenToken)
+			}
+		}
+		if seq > 0 {
+			tileSize := uint64(defaultKVTileTokens)
+			if meta.KVTileTokens != nil {
+				tileSize = *meta.KVTileTokens
+			} else {
+				from = append(from, "assumed 128 tokens/tile")
+			}
+			if tileSize > 0 {
+				tiles = (seq-1)/tileSize + 1
+			}
+		}
+	}
+	return splits, tiles, strings.Join(from, ", ")
+}
+
+func capturedRuleArgument(sample *profile.Sample, arg ruleArgument) uint64 {
+	values := sample.Label["args_hex"]
+	if arg.Offset == nil || len(values) != 1 || len(sample.Label["args_absent"]) != 0 {
+		return 0
+	}
+	var width uint64
+	switch arg.Type {
+	case "u32", "s32":
+		width = 4
+	case "u64", "s64":
+		width = 8
+	default:
+		return 0
+	}
+	off := *arg.Offset
+	size := uint64(len(values[0]) / 2)
+	if len(values[0])%2 != 0 || off > size || width > size-off {
+		return 0
+	}
+	var data [8]byte
+	if _, err := hex.Decode(data[:], []byte(values[0][2*off:2*(off+width)])); err != nil {
+		return 0
+	}
+	if width == 4 {
+		n := binary.LittleEndian.Uint32(data[:])
+		if arg.Type == "s32" && int32(n) < 0 {
+			return 0
+		}
+		return uint64(n)
+	}
+	n := binary.LittleEndian.Uint64(data[:])
+	if arg.Type == "s64" && int64(n) < 0 {
 		return 0
 	}
 	return n

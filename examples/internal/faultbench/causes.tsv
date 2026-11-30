@@ -1,5 +1,6 @@
 tool	cause	classes
 advise	arch-features-unused	-
+advise	blackwell-tma-no-multicast	-
 advise	capture-idle	lazy-capture,extra-sync
 advise	capture-incomplete	-
 advise	capture-lossy	-
@@ -20,6 +21,7 @@ advise	elected-bulk-copy	-
 advise	ep-skew	-
 advise	exposed-comm	-
 advise	family-dominance	-
+advise	fast-math-approx-drift	-
 advise	fastmath	-
 advise	fp4-dequant	-
 advise	frame-size	-

@@ -572,6 +572,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 		return nil, err
 	}
 
+	auditBlackwellRules(cap, arch, disasm, modules, ptxMod, report)
 	markUnreadSources(report, unread)
 
 	// Finalize device times and rank findings by device time

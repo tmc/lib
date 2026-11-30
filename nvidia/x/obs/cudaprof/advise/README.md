@@ -63,3 +63,38 @@ Tests use CPU mock artifacts, explicitly marked as such. Their positive runtime
 branch checks DTO join mechanics only; it is not a hardware capture. Neither
 `Consume` nor the CLI revalidates upstream numerical/timing stages. Original
 corpus schemas, records, kernel sources and existing advice rules stay unchanged.
+
+### Decode and Blackwell workload metadata
+
+The advisor reads these optional fields from the capture metadata JSON.
+Kernel keys are exact entry names.
+
+```json
+{
+  "exact_parity": true,
+  "kernels": {
+    "flash_fwd_splitkv": {
+      "kv_tile_tokens": 128,
+      "arguments": {
+        "splits": {"offset": 8, "type": "u32"},
+        "seq_len": {"offset": 12, "type": "u32"}
+      }
+    },
+    "gemm": {"weight_reuse_ctas": 4}
+  }
+}
+```
+
+`exact_parity` and `accuracy_sensitive` can be set globally or per kernel.
+`splits`, `kv_tiles`, and `seq_len` can be supplied as named launch labels
+or per-kernel metadata. A matching argument descriptor takes precedence when
+the launch carries `args_hex` from `--args`. Use a reviewed byte offset
+and scalar type (`u32`, `s32`, `u64`, or `s64`); the advisor does not infer
+the layout or follow pointers. In the absence of structured values, symbol
+suffixes such as `_splits8_kv_tiles4` provide a fallback. A sequence length
+uses `kv_tile_tokens` when supplied and otherwise assumes 128 tokens per tile.
+
+`weight_reuse_ctas` is a workload-supplied count of CTAs reusing the same
+operand tile. The multicast opportunity threshold is uncalibrated.
+The approximation rule warns about parity risk from an operation, without
+claiming a measured ULP difference.
