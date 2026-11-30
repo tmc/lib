@@ -588,6 +588,18 @@ string (`"a b"` or `` `a\s+b` ``), and `#` starts a comment. Kernels no rule mat
 	mul_mat_q|gemm      matmul
 	flash_attn|fattn    attention
 
+To split launches of a reused kernel, prefix a line with
+`@launch grid block`. Both shapes are comma-separated triples.
+
+	@launch 8,1,6 256,1,1 ^quantize_q8_1$ routed_mid_pack
+	^quantize_q8_1$                      other_quantize
+
+The first matching line still wins. A shape rule requires both recorded
+triples. A record with missing geometry can match a later name-only rule.
+`compare`, the comparison in `ab`, and `advise -base` accept shape
+rules. Advice uses the comparison window with shape rules. Kernel
+findings that span multiple mapped operations get no operation gap bound.
+
 `-ops=default` uses the built-in groups in [defaultops.txt](defaultops.txt):
 optimizer, attention, softmax, gemm, rope, layernorm, loss, mask,
 activation, copy, reduce, gather, elementwise and other, for the kernel

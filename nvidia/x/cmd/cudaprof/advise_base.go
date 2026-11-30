@@ -113,7 +113,7 @@ func adviseAgainstBase(report *advise.Report, target *cudaprof.Capture, path str
 		if err != nil {
 			return err
 		}
-		rules, err = parseOpRules(f)
+		rules, err = parseUncombinedOpRules(f)
 		f.Close()
 		if err != nil {
 			return fmt.Errorf("%s: %w", opts.ops, err)
@@ -1114,9 +1114,10 @@ func (b *deltaAdviseBaseline) OpDelta(kernel string) (string, int64, bool) {
 // adviseBaseline is a Comparison as an [advise.Baseline]. It marshals as the
 // Comparison.
 type adviseBaseline struct {
-	c     *Comparison
-	rules opRules
-	ops   map[string]int64 // each op's exclusive delta
+	c         *Comparison
+	rules     opRules
+	ops       map[string]int64  // each op's exclusive delta
+	targetOps map[string]string // kernel match key to measured op, empty when ambiguous
 }
 
 func newAdviseBaseline(c *Comparison, rules opRules) *adviseBaseline {
@@ -1124,7 +1125,20 @@ func newAdviseBaseline(c *Comparison, rules opRules) *adviseBaseline {
 	for _, o := range c.Ops {
 		ops[o.Op] = o.DeltaExclusiveNanos
 	}
-	return &adviseBaseline{c: c, rules: rules, ops: ops}
+	b := &adviseBaseline{c: c, rules: rules, ops: ops}
+	if rules.hasShapes() {
+		b.targetOps = make(map[string]string)
+		for op, kernels := range c.Target.kernels {
+			for key := range kernels {
+				if prev, exists := b.targetOps[key]; exists && prev != op {
+					b.targetOps[key] = ""
+				} else {
+					b.targetOps[key] = op
+				}
+			}
+		}
+	}
+	return b
 }
 
 func (b *adviseBaseline) String() string {
@@ -1143,13 +1157,21 @@ func (b *adviseBaseline) String() string {
 
 func (b *adviseBaseline) TermDelta(term string) int64 { return b.c.term(term).Delta }
 
-// OpDelta reports ok false unless the comparison measured ops. A kernel no
-// rule names is counted under the unmatched op.
+// OpDelta reports ok false unless the comparison measured ops. With shape
+// rules, a name-only finding needs a unique assignment in the target window.
 func (b *adviseBaseline) OpDelta(kernel string) (string, int64, bool) {
 	if b.c.OpStatus != "MEASURED" {
 		return "", 0, false
 	}
-	op, _ := b.rules.kernelOp(opKey(kernel, false))
+	key := opKey(kernel, false)
+	if b.targetOps != nil {
+		op := b.targetOps[key]
+		if op == "" {
+			return "", 0, false
+		}
+		return op, b.ops[op], true
+	}
+	op, _ := b.rules.kernelOp(key)
 	return op, b.ops[op], true
 }
 

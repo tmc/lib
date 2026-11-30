@@ -395,6 +395,9 @@ func readOpRules(path string) (opRules, error) {
 	if len(combines) > 0 {
 		return nil, fmt.Errorf("%s: line %d: combine lines are read by compare only", path, combines[0].Line)
 	}
+	if err := rules.requireNames(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return rules, nil
 }
 
@@ -414,13 +417,14 @@ func readStageBoundaries(path string) (stageBoundaries, error) {
 }
 
 // opRules maps kernel names to ops. The first rule whose pattern matches the
-// kernel's demangled name wins.
+// kernel's demangled name and any required launch shape wins.
 type opRules []opRule
 
 type opRule struct {
-	Line    int    `json:"line"`
-	Pattern string `json:"pattern"`
-	Op      string `json:"op"`
+	Line    int          `json:"line"`
+	Pattern string       `json:"pattern"`
+	Op      string       `json:"op"`
+	Shape   *launchShape `json:"launch_shape,omitempty"`
 	re      *regexp.Regexp
 }
 
@@ -429,6 +433,17 @@ type opRule struct {
 // `...`), which may hold spaces. Blank lines and lines starting with # are
 // ignored. See parseOpsFile for the combine lines compare also takes.
 func parseOpRules(r io.Reader) (opRules, error) {
+	rules, err := parseUncombinedOpRules(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := rules.requireNames(); err != nil {
+		return nil, err
+	}
+	return rules, nil
+}
+
+func parseUncombinedOpRules(r io.Reader) (opRules, error) {
 	rules, combines, err := parseOpsFile(r)
 	if err != nil {
 		return nil, err
@@ -480,6 +495,10 @@ func opKey(name string, templates bool) string {
 // kernelOp returns the op of a kernel, given its opKey, and the index of the
 // rule that named it, or -1. Without rules every kernel is its own op.
 func (rules opRules) kernelOp(key string) (string, int) {
+	return rules.kernelOpShape(key, launchShape{})
+}
+
+func (rules opRules) kernelOpShape(key string, shape launchShape) (string, int) {
 	if key == "" {
 		key = "(unnamed)"
 	}
@@ -487,7 +506,7 @@ func (rules opRules) kernelOp(key string) (string, int) {
 		return key, -1
 	}
 	for i, r := range rules {
-		if r.re.MatchString(key) {
+		if r.matches(key, shape) {
 			return r.Op, i
 		}
 	}
@@ -773,6 +792,7 @@ type CompareSide struct {
 	combines        []*combineTotals // by index of compareOptions.combines
 	autoScopes      []autoScopeSide
 	families        map[string]*familyTotals
+	ruleLaunches    map[opLaunchKey]int
 }
 
 // compareClocks is the GPU state read at a window's capture-range edges.
@@ -1830,6 +1850,7 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 		s.combines[i] = &combineTotals{members: make(map[combineMember]*opTotals), termHits: make([]int, len(c.Terms))}
 	}
 	var recs []compareRecord
+	hasShapes := rules.hasShapes()
 	for _, a := range records.Activities {
 		class := activityClass(a.Subtype)
 		if class < 0 || a.End < a.Start {
@@ -1846,7 +1867,17 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 		switch class {
 		case classKernel:
 			key := opKey(a.Name, opts.templates)
-			op, rule := rules.kernelOp(key)
+			var shape launchShape
+			if hasShapes {
+				shape = shapeOf(a)
+			}
+			op, rule := rules.kernelOpShape(key, shape)
+			if opts.opsCheck {
+				if s.ruleLaunches == nil {
+					s.ruleLaunches = make(map[opLaunchKey]int)
+				}
+				s.ruleLaunches[opLaunchKey{key, shape}]++
+			}
 			if rule >= 0 {
 				used[rule] = true
 			}

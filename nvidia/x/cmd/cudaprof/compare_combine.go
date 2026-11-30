@@ -99,6 +99,24 @@ func parseOpsFile(r io.Reader) (opRules, []opCombine, error) {
 			combines = append(combines, c)
 			continue
 		}
+		var shape *launchShape
+		if f := strings.Fields(line); f[0] == "@launch" {
+			if len(f) < 5 {
+				return nil, nil, fmt.Errorf("line %d: want @launch grid block regex op", n)
+			}
+			grid, err := parseLaunchDims(f[1])
+			if err != nil {
+				return nil, nil, fmt.Errorf("line %d: grid: %w", n, err)
+			}
+			block, err := parseLaunchDims(f[2])
+			if err != nil {
+				return nil, nil, fmt.Errorf("line %d: block: %w", n, err)
+			}
+			shape = &launchShape{Grid: grid, Block: block}
+			for _, prefix := range f[:3] {
+				line = strings.TrimSpace(line[len(prefix):])
+			}
+		}
 		pattern, op, err := splitOpRule(line)
 		if err != nil {
 			return nil, nil, fmt.Errorf("line %d: %w", n, err)
@@ -110,7 +128,7 @@ func parseOpsFile(r io.Reader) (opRules, []opCombine, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("line %d: %w", n, err)
 		}
-		rules = append(rules, opRule{Line: n, Pattern: pattern, Op: op, re: re})
+		rules = append(rules, opRule{Line: n, Pattern: pattern, Op: op, Shape: shape, re: re})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, nil, err

@@ -19,16 +19,17 @@ type OpsCheck struct {
 // match; the kernels it matches that an earlier line won are shadowed, and
 // ShadowedBy lists the lines that won them. Kernels are distinct match keys.
 type OpsRuleCheck struct {
-	Line                  int    `json:"line"`
-	Pattern               string `json:"pattern"`
-	Op                    string `json:"op"`
-	BaseKernels           int    `json:"base_kernels"`
-	TargetKernels         int    `json:"target_kernels"`
-	BaseLaunches          int    `json:"base_launches"`
-	TargetLaunches        int    `json:"target_launches"`
-	BaseShadowedKernels   int    `json:"base_shadowed_kernels"`
-	TargetShadowedKernels int    `json:"target_shadowed_kernels"`
-	ShadowedBy            []int  `json:"shadowed_by,omitempty"`
+	Line                  int          `json:"line"`
+	Pattern               string       `json:"pattern"`
+	Op                    string       `json:"op"`
+	Shape                 *launchShape `json:"launch_shape,omitempty"`
+	BaseKernels           int          `json:"base_kernels"`
+	TargetKernels         int          `json:"target_kernels"`
+	BaseLaunches          int          `json:"base_launches"`
+	TargetLaunches        int          `json:"target_launches"`
+	BaseShadowedKernels   int          `json:"base_shadowed_kernels"`
+	TargetShadowedKernels int          `json:"target_shadowed_kernels"`
+	ShadowedBy            []int        `json:"shadowed_by,omitempty"`
 }
 
 // OpsTermCheck is one term of a combine line: the launches it took.
@@ -45,40 +46,46 @@ func checkOps(rules opRules, combines []opCombine, b, t *CompareSide) *OpsCheck 
 	c := &OpsCheck{Rules: make([]OpsRuleCheck, len(rules))}
 	shadowedBy := make([]map[int]bool, len(rules))
 	for i, r := range rules {
-		c.Rules[i] = OpsRuleCheck{Line: r.Line, Pattern: r.Pattern, Op: r.Op}
+		c.Rules[i] = OpsRuleCheck{Line: r.Line, Pattern: r.Pattern, Op: r.Op, Shape: r.Shape}
 		shadowedBy[i] = make(map[int]bool)
 	}
 	for _, side := range []*CompareSide{b, t} {
-		for _, keys := range side.kernels {
-			for key, k := range keys {
-				if key == "" {
-					key = "(unnamed)"
-				}
-				winner := -1
-				for i, r := range rules {
-					if !r.re.MatchString(key) {
-						continue
-					}
-					rc := &c.Rules[i]
-					if winner < 0 {
-						winner = i
-						if side == b {
-							rc.BaseKernels++
-							rc.BaseLaunches += k.launches
-						} else {
-							rc.TargetKernels++
-							rc.TargetLaunches += k.launches
-						}
-						continue
-					}
-					if side == b {
-						rc.BaseShadowedKernels++
-					} else {
-						rc.TargetShadowedKernels++
-					}
-					shadowedBy[i][rules[winner].Line] = true
-				}
+		won := make([]map[string]bool, len(rules))
+		shadowed := make([]map[string]bool, len(rules))
+		for i := range rules {
+			won[i], shadowed[i] = make(map[string]bool), make(map[string]bool)
+		}
+		for key, launches := range side.ruleLaunches {
+			name := key.name
+			if name == "" {
+				name = "(unnamed)"
 			}
+			winner := -1
+			for i, r := range rules {
+				if !r.matches(name, key.shape) {
+					continue
+				}
+				if winner < 0 {
+					winner = i
+					won[i][name] = true
+					if side == b {
+						c.Rules[i].BaseLaunches += launches
+					} else {
+						c.Rules[i].TargetLaunches += launches
+					}
+					continue
+				}
+				shadowed[i][name] = true
+				shadowedBy[i][rules[winner].Line] = true
+			}
+		}
+		for i, r := range c.Rules {
+			if side == b {
+				r.BaseKernels, r.BaseShadowedKernels = len(won[i]), len(shadowed[i])
+			} else {
+				r.TargetKernels, r.TargetShadowedKernels = len(won[i]), len(shadowed[i])
+			}
+			c.Rules[i] = r
 		}
 	}
 	for i := range c.Rules {
@@ -147,8 +154,11 @@ func (c *Comparison) writeOpsCheck(w io.Writer) error {
 			by[i] = fmt.Sprint(l)
 		}
 		mark := ""
+		if r.Shape != nil {
+			mark = " [" + r.Shape.String() + "]"
+		}
 		if len(by) > 0 {
-			mark = " [" + strings.Join(by, ",") + "]"
+			mark += " [" + strings.Join(by, ",") + "]"
 		}
 		if r.BaseKernels == 0 && r.TargetKernels == 0 {
 			mark += " NOTHING"

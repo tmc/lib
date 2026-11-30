@@ -618,3 +618,35 @@ func TestAdviseBasePrefillWindowTerm(t *testing.T) {
 		t.Fatal("no prefill findings without step records")
 	}
 }
+
+func TestAdviseBaselineLaunchShape(t *testing.T) {
+	pack := &LaunchConfig{Grid: [3]uint32{8, 1, 6}, Block: [3]uint32{256, 1, 1}}
+	other := &LaunchConfig{Grid: [3]uint32{16, 1, 1}, Block: [3]uint32{256, 1, 1}}
+	base := compareCapture([]rec{
+		{subtype: "kernel", name: "quantize_q8_1", start: 1100, end: 1200, config: pack},
+	}, phaseStatus(1000, 2000))
+	target := compareCapture([]rec{
+		{subtype: "kernel", name: "quantize_q8_1", start: 1100, end: 1300, config: pack},
+		{subtype: "kernel", name: "quantize_q8_1", start: 1300, end: 1400, config: other},
+		{subtype: "kernel", name: "fused", start: 1400, end: 1500, config: pack},
+	}, phaseStatus(1000, 2000))
+	rules, _, err := parseOpsFile(strings.NewReader(
+		"@launch 8,1,6 256,1,1 ^quantize_q8_1$ mid\n^quantize_q8_1$ other\n^fused$ mid\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := compareCaptures(base, target, rules, nil, compareOptions{phase: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newAdviseBaseline(c, rules)
+	if op, delta, ok := b.OpDelta("fused"); op != "mid" || delta != 200 || !ok {
+		t.Fatalf("fused gap = %q, %d, %t, want mid, 200, true", op, delta, ok)
+	}
+	if _, _, ok := b.OpDelta("quantize_q8_1"); ok {
+		t.Fatal("name-only finding received a gap bound across two measured ops")
+	}
+	if _, _, ok := b.OpDelta("absent"); ok {
+		t.Fatal("kernel absent from the comparison window received a gap bound")
+	}
+}

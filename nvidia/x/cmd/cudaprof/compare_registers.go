@@ -91,18 +91,38 @@ func (s *CompareSide) measureResources(cap *cudaprof.Capture, inside []timeline.
 	if err != nil {
 		return err
 	}
+	s.arch, s.archBasis = arch, basis
+	resolver := newResourceResolver(cap, arch, nil)
+	s.resources = make(map[string]KernelResources)
+	if rules.hasShapes() {
+		byOp := make(map[string][]timeline.Activity)
+		for _, a := range inside {
+			if activityClass(a.Subtype) != classKernel {
+				continue
+			}
+			op, _ := rules.kernelOpShape(opKey(a.Name, opts.templates), shapeOf(a))
+			byOp[op] = append(byOp[op], a)
+		}
+		for op, launches := range byOp {
+			if err := s.resolveResources(launches, func(string) string { return op }, resolver); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	key := func(name string) string {
 		op, _ := rules.kernelOp(opKey(name, opts.templates))
 		return op
 	}
+	return s.resolveResources(inside, key, resolver)
+}
+
+func (s *CompareSide) resolveResources(inside []timeline.Activity, key func(string) string, resolver *resourceResolver) error {
 	stats, err := cudaprof.Kernels(inside, key)
 	if err != nil {
 		return err
 	}
 	ids := identify(inside, key)
-	resolver := newResourceResolver(cap, arch, nil)
-	s.arch, s.archBasis = arch, basis
-	s.resources = make(map[string]KernelResources, len(stats))
 	for _, st := range stats {
 		s.resources[st.Kernel] = resolver.resolve(st.Resources, ids[st.Kernel])
 	}

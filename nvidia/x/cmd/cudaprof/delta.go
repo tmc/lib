@@ -690,6 +690,9 @@ func loadDeltaOpRules(path string) (opRules, error) {
 		return rules, err
 	}
 	rules, _, err := readOpsFile(path)
+	if err == nil {
+		err = rules.requireNames()
+	}
 	return rules, err
 }
 
