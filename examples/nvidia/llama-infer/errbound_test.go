@@ -212,14 +212,22 @@ func TestErrboundForwardDevice(t *testing.T) {
 	if err != nil {
 		t.Skipf("no CUDA device: %v", err)
 	}
-	defer dev.Close()
+	defer func() {
+		if err := dev.Close(); err != nil {
+			t.Errorf("close device: %v", err)
+		}
+	}()
 	for _, c := range errboundCases() {
 		t.Run(c.name, func(t *testing.T) {
 			k, free, err := c.launch.Device(dev, c.task.Graph)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer free()
+			defer func() {
+				if err := free(); err != nil {
+					t.Errorf("free %s: %v", c.name, err)
+				}
+			}()
 			checkErrboundCase(t, c, k)
 		})
 	}
