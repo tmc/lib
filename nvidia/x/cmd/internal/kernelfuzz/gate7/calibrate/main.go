@@ -7,7 +7,6 @@ package main
 import "C"
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -25,7 +24,9 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/calibrationplan"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/coveragefile"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/launchjoin"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -33,11 +34,13 @@ import (
 )
 
 const (
-	kernelName   = "gate7_calibration_probe"
-	elementCount = 64
+	kernelName   = calibrationplan.Kernel
+	elementCount = calibrationplan.ElementCount
 )
 
 type sample struct {
+	FixtureSHA256   string         `json:"fixture_sha256"`
+	Key             launchjoin.Key `json:"key"`
 	Launch          int            `json:"launch"`
 	Mode            string         `json:"mode"`
 	WithoutSanpatch bool           `json:"without_sanpatch,omitempty"`
@@ -55,7 +58,7 @@ type sample struct {
 func GoNVBitMain(argc C.int, argv **C.char) C.int {
 	args := unsafe.Slice(argv, int(argc))
 	if len(args) != 5 {
-		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {A|B|ABA|attach-route-a|attach-nvbit|attach-both} receipt-dir")
+		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {route-a|nvbit} receipt-dir")
 		return 2
 	}
 	if err := run(C.GoString(args[1]), C.GoString(args[2]), C.GoString(args[3]), C.GoString(args[4])); err != nil {
@@ -69,42 +72,6 @@ func main() {}
 
 func sameFeedback(a, b gate7.Feedback) bool {
 	return slices.Equal(a.Blocks, b.Blocks) && maps.Equal(a.Edges, b.Edges)
-}
-
-func readReference(parent, mode string) (sample, []nvbitcov.BasicBlock, error) {
-	var ref sample
-	dir := filepath.Join(parent, mode)
-	file, err := os.Open(filepath.Join(dir, "samples.jsonl"))
-	if err != nil {
-		return ref, nil, err
-	}
-	defer file.Close()
-	dec := json.NewDecoder(file)
-	if err := dec.Decode(&ref); err != nil {
-		return ref, nil, err
-	}
-	if ref.Mode != mode || ref.Launch != 1 || ref.Accesses == 0 || ref.Violations != 0 || !ref.FP64Match || ref.Snapshot != "launch-001.cov" {
-		return ref, nil, fmt.Errorf("invalid calibration reference for mode %s", mode)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, ref.Snapshot))
-	if err != nil {
-		return ref, nil, err
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(raw)) != ref.SHA256 {
-		return ref, nil, fmt.Errorf("reference %s snapshot hash mismatch", mode)
-	}
-	cov, err := nvbitcov.Parse(bytes.NewReader(raw))
-	if err != nil {
-		return ref, nil, err
-	}
-	feedback, err := gate7.LaunchFeedback(kernelName, nil, cov)
-	if err != nil {
-		return ref, nil, err
-	}
-	if !sameFeedback(feedback, ref.Feedback) {
-		return ref, nil, fmt.Errorf("reference %s snapshot feedback mismatch", mode)
-	}
-	return ref, cov.Kernel(kernelName).Blocks, nil
 }
 
 func reference(mode byte) []float64 {
@@ -154,29 +121,22 @@ func logAttachStats(stage string, oracle *sanpatch.Oracle) {
 		stage, st.ModulesPatched, st.PatchErrors, st.Accesses, st.Violations, fmt.Sprint(st.LastPatchErr))
 }
 
-func run(fixturePath, patchPath, sequence, dir string) (err error) {
+func run(fixturePath, patchPath, pass, dir string) (err error) {
+	role, sequence, err := calibrationplan.Pass(pass)
+	if err != nil {
+		return err
+	}
 	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return fmt.Errorf("check inherited gpu-lock: %w", err)
 	}
-	withoutNVBit := sequence == "attach-route-a"
-	withoutSanpatch := sequence == "attach-nvbit"
-	lateInjection := sequence == "attach-order-injection"
-	orderDiagnostic := lateInjection || sequence == "attach-order-preload"
-	diagnostic := withoutNVBit || withoutSanpatch || sequence == "attach-both" || orderDiagnostic
-	if diagnostic {
-		fmt.Fprintln(os.Stderr, attachenv.Describe("child", os.Getenv))
-		if err := attachenv.Check(os.Getenv, withoutNVBit); err != nil {
-			return fmt.Errorf("sequence %s: %w", sequence, err)
-		}
-		if lateInjection {
-			if err := attachenv.CheckInjection(os.Getenv); err != nil {
-				return err
-			}
-		}
-		sequence = "A"
+	withoutNVBit := role == launchjoin.RouteA
+	withoutSanpatch := role == launchjoin.NVBit
+	fmt.Fprintln(os.Stderr, attachenv.Describe("child", os.Getenv))
+	if err := attachenv.Check(os.Getenv, withoutNVBit); err != nil {
+		return fmt.Errorf("pass %s: %w", pass, err)
 	}
-	if sequence != "A" && sequence != "B" && sequence != "ABA" {
-		return fmt.Errorf("unknown calibration sequence %q", sequence)
+	if os.Getenv(attachenv.StagedInjection) != "" {
+		return fmt.Errorf("unexpected staged injection")
 	}
 	outPath := filepath.Join(dir, "live.cov")
 	if !withoutNVBit && (os.Getenv("NVBITCOV_FLUSH_PER_LAUNCH") != "1" || os.Getenv("NVBITCOV_KERNEL_FILTER") != kernelName || os.Getenv(nvbitcov.EnvOutPath) != outPath) {
@@ -186,70 +146,26 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		return fmt.Errorf("create fresh receipt directory: %w", err)
 	}
 
-	var refs map[byte]sample
-	if sequence == "ABA" {
-		a, aBlocks, err := readReference(filepath.Dir(dir), "A")
-		if err != nil {
-			return fmt.Errorf("read A reference: %w", err)
-		}
-		b, bBlocks, err := readReference(filepath.Dir(dir), "B")
-		if err != nil {
-			return fmt.Errorf("read B reference: %w", err)
-		}
-		if slices.EqualFunc(a.Feedback.Blocks, b.Feedback.Blocks, func(a, b uint64) bool {
-			return (a != 0) == (b != 0)
-		}) {
-			return fmt.Errorf("A and B cover identical basic blocks")
-		}
-		if err := writeResetModel(dir, a, b, aBlocks, bBlocks); err != nil {
-			return err
-		}
-		refs = map[byte]sample{'A': a, 'B': b}
-		// Repeat after the first three control samples to expose receipt I/O and
-		// feedback consumption costs without starting the scored campaign.
-		sequence += strings.Repeat("AB", 32)
-	}
-
 	image, err := os.ReadFile(fixturePath)
 	if err != nil {
 		return err
 	}
+	fixtureSHA256 := fmt.Sprintf("%x", sha256.Sum256(image))
 	var oracle *sanpatch.Oracle
-	var attachErr error
 	if !withoutSanpatch {
 		patch, err := os.ReadFile(patchPath)
 		if err != nil {
 			return err
 		}
-		cfg := sanpatch.Config{PatchCubin: patch}
-		if diagnostic {
-			cfg.ContextLog = os.Stderr
-		}
-		oracle, err = sanpatch.Install(cfg)
+		oracle, err = sanpatch.Install(sanpatch.Config{PatchCubin: patch, ContextLog: os.Stderr})
 		if err != nil {
-			attachErr = fmt.Errorf("install sanpatch: %w", err)
-			if !orderDiagnostic || lateInjection {
-				return attachErr
-			}
-			fmt.Fprintln(os.Stderr, attachErr)
-		} else {
-			defer func() { err = errors.Join(err, oracle.Close()) }()
-			if diagnostic {
-				logAttachStats("installed", oracle)
-			}
+			return fmt.Errorf("install sanpatch: %w", err)
 		}
-	}
-	if lateInjection {
-		if err := os.Setenv("CUDA_INJECTION64_PATH", os.Getenv(attachenv.StagedInjection)); err != nil {
-			return fmt.Errorf("enable delayed CUDA injection: %w", err)
-		}
-		fmt.Fprintln(os.Stderr, "cuda stage=injection-armed")
+		defer func() { err = errors.Join(err, oracle.Close()) }()
+		logAttachStats("installed", oracle)
 	}
 	if err := driver.Load(""); err != nil {
 		return err
-	}
-	if orderDiagnostic {
-		fmt.Fprintln(os.Stderr, "cuda stage=init-enter")
 	}
 	if err := cuda.Init(); err != nil {
 		return err
@@ -266,16 +182,14 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	if diagnostic {
-		fmt.Fprintf(os.Stderr, "cuda stage=primary context=%#x\n", uintptr(context.Raw()))
-	}
+	fmt.Fprintf(os.Stderr, "cuda stage=primary context=%#x\n", uintptr(context.Raw()))
 	stream := dev.DefaultStream()
 	mod, err := cuda.LoadModule(dev, image)
 	if err != nil {
-		return fmt.Errorf("load co-instrumented fixture: %w", err)
+		return fmt.Errorf("load calibration fixture: %w", err)
 	}
 	defer func() { err = errors.Join(err, mod.Close()) }()
-	if diagnostic && oracle != nil {
+	if oracle != nil {
 		logAttachStats("module-loaded", oracle)
 	}
 	fn, err := mod.Function(kernelName)
@@ -303,29 +217,29 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	host := make([]float32, elementCount)
 	poison := make([]float32, elementCount)
 	for i := range poison {
-		poison[i] = float32(math.NaN())
+		poison[i] = math.Float32frombits(calibrationplan.PoisonBits)
 	}
 	var previous *nvbitcov.CoverageMap
+	var a, b sample
+	var aBlocks, bBlocks []nvbitcov.BasicBlock
+	grid := [3]uint32{2, 1, 1}
+	block := [3]uint32{32, 1, 1}
 	for i := range len(sequence) {
 		mode := sequence[i]
 		start := time.Now()
 		if err := out.CopyFromHost(poison); err != nil {
 			return err
 		}
-		if err := fn.Grid(2, 1, 1).Block(32, 1, 1).On(stream).Launch(out, int32(elementCount), int32(mode-'A')); err != nil {
+		inputMode := int32(mode - 'A')
+		key := calibrationplan.Key(grid, block, uint64(i+1), int32(elementCount), inputMode, poison)
+		if err := fn.Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(stream).Launch(out, int32(elementCount), inputMode); err != nil {
 			return fmt.Errorf("launch %d mode %c: %w", i+1, mode, err)
 		}
 		var mem sanpatch.Tracker
-		checkerErr := attachErr
 		if oracle != nil {
-			mem, checkerErr = snapshot(context.Raw(), stream.Raw(), oracle, diagnostic, i+1)
-			if checkerErr != nil {
-				if !orderDiagnostic {
-					return checkerErr
-				}
-				fmt.Fprintln(os.Stderr, checkerErr)
-			} else if orderDiagnostic {
-				fmt.Fprintf(os.Stderr, "sanpatch stage=verified accesses=%d violations=%d\n", mem.Accesses, mem.Violations)
+			mem, err = snapshot(context.Raw(), stream.Raw(), oracle, i+1)
+			if err != nil {
+				return err
 			}
 		}
 		if err := out.CopyToHost(host); err != nil {
@@ -334,15 +248,16 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if err := kernelfuzz.CompareFP64(host, reference(mode), kernelfuzz.Tolerance{}); err != nil {
 			return fmt.Errorf("launch %d: %w", i+1, err)
 		}
-		if orderDiagnostic {
-			fmt.Fprintln(os.Stderr, "fixture stage=fp64-match")
-		}
 		record := sample{
-			Launch: i + 1, Mode: string(mode), WithoutSanpatch: withoutSanpatch,
+			FixtureSHA256: fixtureSHA256, Key: key, Launch: i + 1, Mode: string(mode), WithoutSanpatch: withoutSanpatch,
 			Accesses: mem.Accesses, Violations: mem.Violations, FP64Match: true,
 		}
 		if withoutNVBit {
-			return enc.Encode(record)
+			record.ElapsedNS = time.Since(start).Nanoseconds()
+			if err := enc.Encode(record); err != nil {
+				return err
+			}
+			continue
 		}
 		raw, current, err := coveragefile.Read(outPath)
 		if err != nil {
@@ -356,37 +271,54 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if err != nil {
 			return fmt.Errorf("launch %d NVBit feedback: %w", i+1, err)
 		}
-		if orderDiagnostic {
-			fmt.Fprintf(os.Stderr, "nvbit stage=verified snapshot=%s blocks=%d\n", snapshot, len(feedback.Blocks))
-		}
-		ref, isReplay := refs[mode]
-		match := isReplay && sameFeedback(feedback, ref.Feedback) && mem.Accesses == ref.Accesses
 		record.Snapshot = snapshot
 		record.SHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
 		record.ElapsedNS = time.Since(start).Nanoseconds()
 		record.Feedback = feedback
-		if isReplay {
+		switch i {
+		case 0:
+			a = record
+			aBlocks = current.Kernel(kernelName).Blocks
+		case 1:
+			b = record
+			bBlocks = feedbackBlocks(current.Kernel(kernelName).Blocks, aBlocks)
+			if slices.EqualFunc(a.Feedback.Blocks, b.Feedback.Blocks, func(a, b uint64) bool {
+				return (a != 0) == (b != 0)
+			}) {
+				return fmt.Errorf("A and B cover identical basic blocks")
+			}
+			if err := writeResetModel(dir, a, b, aBlocks, bBlocks); err != nil {
+				return err
+			}
+		case 2:
+			match := sameFeedback(feedback, a.Feedback)
 			record.ModeMatch = &match
+			if !match {
+				return fmt.Errorf("replayed A feedback differs from first A")
+			}
 		}
-		if err := writeJointSample(enc, record, checkerErr); err != nil {
+		if err := enc.Encode(record); err != nil {
 			return err
-		}
-		if isReplay && !match {
-			return fmt.Errorf("launch %d mode %c feedback differs from isolated reference", i+1, mode)
 		}
 		previous = current
 	}
 	return nil
 }
 
-func snapshot(ctx driver.Context, stream driver.Stream, oracle *sanpatch.Oracle, diagnostic bool, launch int) (sanpatch.Tracker, error) {
-	if diagnostic {
-		logAttachStats("before-snapshot", oracle)
+// feedbackBlocks computes launch-local block hit counts from cumulative snapshots.
+// LaunchFeedback has already checked compatible metadata and monotonic counters.
+func feedbackBlocks(current, previous []nvbitcov.BasicBlock) []nvbitcov.BasicBlock {
+	blocks := slices.Clone(current)
+	for i := range blocks {
+		blocks[i].Hits -= previous[i].Hits
 	}
+	return blocks
+}
+
+func snapshot(ctx driver.Context, stream driver.Stream, oracle *sanpatch.Oracle, launch int) (sanpatch.Tracker, error) {
+	logAttachStats("before-snapshot", oracle)
 	mem, err := oracle.Snapshot(ctx, stream)
-	if diagnostic {
-		logAttachStats("after-snapshot", oracle)
-	}
+	logAttachStats("after-snapshot", oracle)
 	if err != nil {
 		return mem, fmt.Errorf("launch %d sanpatch snapshot: %w", launch, err)
 	}
@@ -397,13 +329,4 @@ func snapshot(ctx driver.Context, stream driver.Stream, oracle *sanpatch.Oracle,
 		return mem, fmt.Errorf("launch %d sanpatch: %d violations", launch, mem.Violations)
 	}
 	return mem, nil
-}
-
-// writeJointSample commits a sample only after both tool checks have passed.
-// The caller retains the independent coverage evidence before this point.
-func writeJointSample(enc *json.Encoder, record sample, checkerErr error) error {
-	if checkerErr != nil {
-		return checkerErr
-	}
-	return enc.Encode(record)
 }

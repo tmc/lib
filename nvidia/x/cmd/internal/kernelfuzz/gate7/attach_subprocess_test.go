@@ -15,7 +15,7 @@ import (
 )
 
 func TestAttachNVBitSubprocess(t *testing.T) {
-	for _, arm := range []string{"attach-nvbit", "attach-both"} {
+	for _, arm := range []string{"nvbit", "attach-nvbit"} {
 		t.Run(arm, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAttachLoaderSubprocess$", "--", "strip")
 			cmd.Env = calibrationChildEnv(os.Environ(), "fixture.so", "fixture.cov", arm, true)
@@ -41,7 +41,7 @@ func TestAttachNVBitSubprocess(t *testing.T) {
 }
 
 func TestAttachNVBitAbsentSubprocess(t *testing.T) {
-	for _, arm := range []string{"attach-nvbit", "attach-both"} {
+	for _, arm := range []string{"nvbit", "attach-nvbit"} {
 		t.Run(arm, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "live.cov")
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAttachLoaderSubprocess$", "--", "no-nvbit")
@@ -54,7 +54,7 @@ func TestAttachNVBitAbsentSubprocess(t *testing.T) {
 			}
 			t.Logf("no-tool child exited %d; production coverage reader rejected the missing snapshot", exit.ExitCode())
 			err = checkAttachTelemetry(arm, string(out))
-			if err == nil || !strings.Contains(err.Error(), `"nvbit callback=fixture-launch-enter context=" present=false, want true`) {
+			if err == nil || !strings.Contains(err.Error(), `"nvbit callback=fixture-launch-enter context=" count=0, want `) {
 				t.Fatalf("no-NVBit telemetry: %v", err)
 			}
 			t.Logf("production telemetry validator also refused: %v", err)
@@ -91,6 +91,7 @@ func TestAttachLoaderSubprocess(t *testing.T) {
 		if err := attachenv.Check(os.Getenv, false); err != nil {
 			t.Fatal(err)
 		}
+		fmt.Println("cuda stage=primary context=0x123")
 		_, _, err := coveragefile.Read(os.Getenv(nvbitcov.EnvOutPath))
 		if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("want missing NVBit snapshot, got %v", err)

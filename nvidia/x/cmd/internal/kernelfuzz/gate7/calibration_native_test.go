@@ -2,10 +2,13 @@ package gate7_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,40 +19,54 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/calibrationplan"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/launchjoin"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
 )
 
-// TestNativeCalibration runs a bounded numerical fixture under both NVBit and
-// Route A. Enable only on GB10 under an allocated gpu-lock lease.
+// TestNativeCalibration observes the same fixed fixture in two fresh
+// processes, one per tool, on GB10 under an allocated gpu-lock lease.
 func TestNativeCalibration(t *testing.T) {
+	refuseCoattach(t)
 	if os.Getenv("GATE7_NATIVE") != "1" {
 		t.Skip("set GATE7_NATIVE=1 inside a GB10 calibration lease")
 	}
-	testNativeCalibration(t, false, false)
+	testNativeCalibration(t)
 }
 
-// TestNativeAttachDiagnostic compares one launch of the same fixture in fresh
-// sanpatch-only, NVBit-only, and co-attached processes.
+func refuseCoattach(t *testing.T) {
+	t.Helper()
+	if err := coattachEnv(os.Getenv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func coattachEnv(getenv func(string) string) error {
+	for _, key := range []string{"GATE7_ATTACH_DIAGNOSTIC", "GATE7_ORDER_DIAGNOSTIC"} {
+		if getenv(key) == "1" {
+			return fmt.Errorf("%s requests co-attachment; refused before CUDA initialization; see %s", key, calibrationplan.HistoricalReport)
+		}
+	}
+	return nil
+}
+
+// Retain the old test names so a targeted legacy invocation refuses explicitly.
 func TestNativeAttachDiagnostic(t *testing.T) {
-	if os.Getenv("GATE7_ATTACH_DIAGNOSTIC") != "1" {
-		t.Skip("set GATE7_ATTACH_DIAGNOSTIC=1 inside an allocated GB10 lease")
-	}
-	testNativeCalibration(t, true, false)
+	refuseCoattach(t)
+	t.Skip("legacy diagnostic disabled")
 }
 
-// TestNativeAttachOrder attempts the reverse order with delayed driver injection.
 func TestNativeAttachOrder(t *testing.T) {
-	if os.Getenv("GATE7_ORDER_DIAGNOSTIC") != "1" {
-		t.Skip("set GATE7_ORDER_DIAGNOSTIC=1 inside an allocated GB10 lease")
-	}
-	testNativeCalibration(t, true, true)
+	refuseCoattach(t)
+	t.Skip("legacy diagnostic disabled")
 }
 
-func testNativeCalibration(t *testing.T, diagnostic, orderDiagnostic bool) {
+func testNativeCalibration(t *testing.T) {
 	t.Helper()
 	lease, err := lock.Inherited(os.Getenv)
 	if err != nil {
@@ -121,19 +138,16 @@ func testNativeCalibration(t *testing.T, diagnostic, orderDiagnostic bool) {
 	launchCommand("harness-link", exec.CommandContext(ctx, "c++", "-O2", filepath.Join(pkgDir, "tool", "carchive_main.cpp"), archive, "-lpthread", "-ldl", "-o", harness))
 
 	manifest := struct {
-		Diagnostic bool              `json:"attach_diagnostic,omitempty"`
-		Head       string            `json:"head"`
-		Arch       string            `json:"arch"`
-		Inventory  string            `json:"physical_gpu_inventory"`
-		Lease      string            `json:"lease"`
-		Patch      string            `json:"patch_symbol"`
-		SHA256     map[string]string `json:"sha256"`
-		Completed  map[string]int    `json:"completed,omitempty"`
-		Status     map[string]string `json:"status,omitempty"`
-		Order      map[string]string `json:"observed_order,omitempty"`
+		Head      string            `json:"head"`
+		Arch      string            `json:"arch"`
+		Inventory string            `json:"physical_gpu_inventory"`
+		Lease     string            `json:"lease"`
+		Patch     string            `json:"patch_symbol"`
+		SHA256    map[string]string `json:"sha256"`
+		Completed map[string]int    `json:"completed,omitempty"`
+		Status    map[string]string `json:"status,omitempty"`
 	}{
-		Diagnostic: diagnostic,
-		Head:       strings.TrimSpace(string(head)), Arch: arch, Inventory: strings.TrimSpace(string(inventory)),
+		Head: strings.TrimSpace(string(head)), Arch: arch, Inventory: strings.TrimSpace(string(inventory)),
 		Lease: lease.String(), Patch: info.SymbolName, SHA256: make(map[string]string),
 		Completed: make(map[string]int), Status: make(map[string]string),
 	}
@@ -155,77 +169,176 @@ func testNativeCalibration(t *testing.T, diagnostic, orderDiagnostic bool) {
 			t.Error(err)
 		}
 	}
-	if orderDiagnostic {
-		manifest.Order = make(map[string]string)
-	}
 	writeManifest()
 	defer writeManifest()
-	run := func(t *testing.T, name string, want int) {
-		t.Helper()
-		runDir := filepath.Join(receiptDir, name)
-		cmd := exec.CommandContext(ctx, harness, fixture, patchPath, name, runDir)
-		cmd.Env = calibrationChildEnv(os.Environ(), tool, filepath.Join(runDir, "live.cov"), name, diagnostic)
-		out, runErr := cmd.CombinedOutput()
-		manifest.Status[name] = "receipt unverified"
-		if runErr != nil {
-			manifest.Status[name] = runErr.Error()
-		}
-		log := out
-		if diagnostic {
-			log = fmt.Appendf(nil, "%s\n%s\n%s", attachenv.Describe("parent", os.Getenv), attachenv.Describe("exec", envLookup(cmd.Env)), out)
-		}
-		if err := os.WriteFile(filepath.Join(receiptDir, name+".log"), log, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		var orderErr error
-		if orderDiagnostic {
-			orderErr = checkObservedAttachOrder(name, string(out))
-			manifest.Order[name] = "observed"
-			if orderErr != nil {
-				manifest.Order[name] = orderErr.Error()
-				t.Error(orderErr)
+
+	plan := pinnedPlan(manifest.SHA256[filepath.Base(fixture)])
+	writeCalibrationJSON(t, receiptDir, "plan.json", plan)
+	for _, role := range []launchjoin.Role{launchjoin.RouteA, launchjoin.NVBit} {
+		name := string(role)
+		t.Run(name, func(t *testing.T) {
+			manifest.Status[name] = "receipt unverified"
+			runDir := filepath.Join(receiptDir, name)
+			cmd := exec.CommandContext(ctx, harness, fixture, patchPath, name, runDir)
+			cmd.Env = calibrationChildEnv(os.Environ(), tool, filepath.Join(runDir, "live.cov"), name, true)
+			out, runErr := cmd.CombinedOutput()
+			log := fmt.Appendf(nil, "%s\n%s\n%s",
+				attachenv.Describe("parent", os.Getenv), attachenv.Describe("exec", envLookup(cmd.Env)), out)
+			if err := os.WriteFile(filepath.Join(receiptDir, name+".log"), log, 0o600); err != nil {
+				t.Fatal(err)
 			}
-		}
-		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), name == "ABA", name == "attach-nvbit")
-		if orderDiagnostic {
-			manifest.Completed[name] = 0
-		} else {
-			manifest.Completed[name] = n
-		}
-		if runErr != nil {
-			t.Fatalf("sequence %s: %v after %d valid samples (receipt: %v)\n%s", name, runErr, n, receiptErr, out)
-		}
-		if receiptErr != nil {
-			t.Fatalf("sequence %s: %v", name, receiptErr)
-		}
-		if n != want {
-			t.Fatalf("sequence %s completed %d launches, want %d", name, n, want)
-		}
-		if diagnostic {
+			if runErr != nil {
+				manifest.Status[name] = runErr.Error()
+				t.Fatalf("sequence %s: %v\n%s", name, runErr, out)
+			}
 			if err := checkAttachTelemetry(name, string(out)); err != nil {
 				t.Fatal(err)
 			}
-		}
-		if orderErr == nil {
-			manifest.Completed[name] = n
+			receipt, err := readPassSamples(filepath.Join(runDir, "samples.jsonl"), role, plan.FixtureSHA256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeCalibrationJSON(t, receiptDir, name+".json", receipt)
+			manifest.Completed[name] = len(receipt.Launches)
 			manifest.Status[name] = "pass"
+		})
+	}
+	joined, err := joinCalibrationReceipts(receiptDir)
+	if err != nil {
+		manifest.Status["join"] = err.Error()
+		t.Fatal(err)
+	}
+	writeCalibrationJSON(t, receiptDir, "joined.json", joined)
+	manifest.Status["join"] = "pass"
+}
+
+func pinnedPlan(fixtureSHA256 string) launchjoin.Plan {
+	plan := launchjoin.Plan{FixtureSHA256: fixtureSHA256}
+	const schedule = calibrationplan.Schedule
+	initial := make([]float32, calibrationplan.ElementCount)
+	for i := range initial {
+		initial[i] = math.Float32frombits(calibrationplan.PoisonBits)
+	}
+	for i := range len(schedule) {
+		plan.Keys = append(plan.Keys, calibrationplan.Key([3]uint32{2, 1, 1}, [3]uint32{32, 1, 1},
+			uint64(i+1), calibrationplan.ElementCount, int32(schedule[i]-'A'), initial))
+	}
+	return plan
+}
+
+func writeCalibrationJSON(t *testing.T, dir, name string, value any) {
+	t.Helper()
+	raw, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func joinCalibrationReceipts(dir string) ([]launchjoin.Key, error) {
+	var plan launchjoin.Plan
+	var routeA, nvbit launchjoin.Receipt
+	for _, item := range []struct {
+		name   string
+		target any
+	}{{"plan.json", &plan}, {"route-a.json", &routeA}, {"nvbit.json", &nvbit}} {
+		raw, err := os.ReadFile(filepath.Join(dir, item.name))
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, item.target); err != nil {
+			return nil, fmt.Errorf("read %s: %w", item.name, err)
 		}
 	}
-	if orderDiagnostic {
-		for _, name := range []string{"attach-order-preload", "attach-order-injection"} {
-			t.Run(name, func(t *testing.T) { run(t, name, 1) })
-		}
-		return
+	return launchjoin.Join(plan, routeA, nvbit)
+}
+
+func readPassSamples(path string, role launchjoin.Role, fixtureSHA256 string) (launchjoin.Receipt, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return launchjoin.Receipt{}, err
 	}
-	if diagnostic {
-		for _, name := range []string{"attach-route-a", "attach-nvbit", "attach-both"} {
-			t.Run(name, func(t *testing.T) { run(t, name, 1) })
+	defer f.Close()
+	receipt := launchjoin.Receipt{Role: role, FixtureSHA256: fixtureSHA256, ExpectedLaunches: uint64(len(calibrationplan.Schedule))}
+	sc := bufio.NewScanner(f)
+	var previous *nvbitcov.CoverageMap
+	var first gate7.Feedback
+	for sc.Scan() {
+		var row struct {
+			Key             launchjoin.Key `json:"key"`
+			FixtureSHA256   string         `json:"fixture_sha256"`
+			Launch          uint64         `json:"launch"`
+			Mode            string         `json:"mode"`
+			WithoutSanpatch bool           `json:"without_sanpatch"`
+			Snapshot        string         `json:"snapshot"`
+			SHA256          string         `json:"snapshot_sha256"`
+			Accesses        uint64         `json:"sanpatch_accesses"`
+			Violations      uint64         `json:"sanpatch_violations"`
+			FP64Match       bool           `json:"fp64_match"`
+			ReferenceMatch  *bool          `json:"reference_match"`
 		}
-		return
+		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
+			return receipt, fmt.Errorf("decode %s: %w", path, err)
+		}
+		i := len(receipt.Launches)
+		if i >= len(calibrationplan.Schedule) || row.FixtureSHA256 != fixtureSHA256 ||
+			row.Launch != uint64(i+1) || row.Key.Ordinal != row.Launch ||
+			row.Mode != string(calibrationplan.Schedule[i]) || !row.FP64Match ||
+			row.Violations != 0 || row.WithoutSanpatch != (role == launchjoin.NVBit) {
+			return receipt, fmt.Errorf("invalid record %d in %s", i+1, path)
+		}
+		if role == launchjoin.RouteA {
+			if row.Accesses == 0 || row.Snapshot != "" || row.SHA256 != "" {
+				return receipt, fmt.Errorf("invalid Route A witness for launch %d", i+1)
+			}
+		} else {
+			if row.Accesses != 0 || row.Snapshot != fmt.Sprintf("launch-%03d.cov", i+1) ||
+				(i == 2 && (row.ReferenceMatch == nil || !*row.ReferenceMatch)) {
+				return receipt, fmt.Errorf("invalid NVBit witness for launch %d", i+1)
+			}
+			raw, err := os.ReadFile(filepath.Join(filepath.Dir(path), row.Snapshot))
+			if err != nil {
+				return receipt, err
+			}
+			if fmt.Sprintf("%x", sha256.Sum256(raw)) != row.SHA256 {
+				return receipt, fmt.Errorf("launch %d snapshot hash mismatch", i+1)
+			}
+			current, err := nvbitcov.Parse(bytes.NewReader(raw))
+			if err != nil {
+				return receipt, err
+			}
+			delta, err := gate7.LaunchFeedback(calibrationplan.Kernel, previous, current)
+			if err != nil {
+				return receipt, err
+			}
+			switch i {
+			case 0:
+				first = delta
+			case 1:
+				if slices.EqualFunc(first.Blocks, delta.Blocks, func(a, b uint64) bool {
+					return (a != 0) == (b != 0)
+				}) {
+					return receipt, fmt.Errorf("A and B cover identical basic blocks")
+				}
+			case 2:
+				if !slices.Equal(first.Blocks, delta.Blocks) || !maps.Equal(first.Edges, delta.Edges) {
+					return receipt, fmt.Errorf("stored NVBit A replay differs from first A")
+				}
+			}
+			previous = current
+		}
+		receipt.Launches = append(receipt.Launches, launchjoin.Launch{Key: row.Key, Validated: true})
 	}
-	run(t, "A", 1)
-	run(t, "B", 1)
-	run(t, "ABA", 67)
+	if err := sc.Err(); err != nil {
+		return receipt, err
+	}
+	if uint64(len(receipt.Launches)) != receipt.ExpectedLaunches {
+		return receipt, fmt.Errorf("%s completed %d launches, want %d", path, len(receipt.Launches), receipt.ExpectedLaunches)
+	}
+	receipt.Complete = true
+	return receipt, nil
 }
 
 func calibrationEnv(base []string) []string {
@@ -254,14 +367,13 @@ func envLookup(env []string) func(string) string {
 
 func calibrationChildEnv(base []string, tool, outPath, name string, diagnostic bool) []string {
 	env := calibrationEnv(base)
-	if name == "attach-route-a" {
+	if name == "attach-route-a" || name == "route-a" {
 		return env
 	}
-	if name == "attach-order-injection" {
-		env = append(env, attachenv.StagedInjection+"="+tool, nvbitcov.EnvOutPath+"="+outPath)
-	} else {
-		env = nvbitcov.HarnessEnv(env, tool, outPath, false)
+	if name != "nvbit" && name != "attach-nvbit" {
+		return env
 	}
+	env = nvbitcov.HarnessEnv(env, tool, outPath, false)
 	env = append(env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
 	if diagnostic {
 		env = append(env, "NVBITCOV_TRACE_CONTEXT=1")
@@ -270,74 +382,79 @@ func calibrationChildEnv(base []string, tool, outPath, name string, diagnostic b
 }
 
 func checkAttachTelemetry(name, output string) error {
-	for _, check := range []struct {
+	launches := 1
+	if name == "route-a" || name == "nvbit" {
+		launches = len(calibrationplan.Schedule)
+	}
+	type witness struct {
 		prefix string
-		want   bool
-	}{
-		{"nvbit callback=fixture-launch-enter context=", name != "attach-route-a"},
-		{"cuda stage=primary context=", true},
-		{"sanpatch callback=launch-begin context=", name != "attach-nvbit"},
-	} {
-		var observed bool
+		want   int
+	}
+	checks := []witness{{"cuda stage=primary context=", 1}, {"nvbit callback=fixture-launch-enter context=", 0}, {"sanpatch callback=launch-begin context=", 0}}
+	switch name {
+	case "nvbit", "attach-nvbit":
+		checks[1].want = launches
+	case "route-a", "attach-route-a":
+		checks[2].want = launches
+	default:
+		return fmt.Errorf("unknown telemetry pass %q", name)
+	}
+	var primary uint64
+	for i, check := range checks {
+		var observed int
 		for line := range strings.SplitSeq(output, "\n") {
 			if value, ok := strings.CutPrefix(line, check.prefix); ok {
 				handle, err := strconv.ParseUint(value, 0, 64)
-				if err != nil || handle == 0 {
+				if err != nil || handle == 0 || (i != 0 && handle != primary) {
 					return fmt.Errorf("sequence %s: invalid context telemetry %q", name, line)
 				}
-				observed = true
+				if i == 0 {
+					primary = handle
+				}
+				observed++
 			}
 		}
 		if observed != check.want {
-			return fmt.Errorf("sequence %s: context telemetry %q present=%t, want %t", name, check.prefix, observed, check.want)
+			return fmt.Errorf("sequence %s: context telemetry %q count=%d, want %d", name, check.prefix, observed, check.want)
 		}
 	}
 	return nil
 }
 
-func receiptSamples(path string, replay, withoutSanpatch bool) (int, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, err
+func TestSerializedCalibrationJoin(t *testing.T) {
+	dir := t.TempDir()
+	fixtureSHA256 := strings.Repeat("e", 64)
+	plan := pinnedPlan(fixtureSHA256)
+	writeCalibrationJSON(t, dir, "plan.json", plan)
+	routeA := launchjoin.Receipt{Role: launchjoin.RouteA, FixtureSHA256: fixtureSHA256, ExpectedLaunches: uint64(len(plan.Keys)), Complete: true}
+	nvbit := routeA
+	nvbit.Role = launchjoin.NVBit
+	for _, key := range plan.Keys {
+		routeA.Launches = append(routeA.Launches, launchjoin.Launch{Key: key, Validated: true})
+		nvbit.Launches = append(nvbit.Launches, launchjoin.Launch{Key: key, Validated: true})
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	var n int
-	for sc.Scan() {
-		var record struct {
-			Launch          int    `json:"launch"`
-			WithoutSanpatch bool   `json:"without_sanpatch"`
-			Snapshot        string `json:"snapshot"`
-			Accesses        uint64 `json:"sanpatch_accesses"`
-			Violations      uint64 `json:"sanpatch_violations"`
-			FP64Match       bool   `json:"fp64_match"`
-			ReferenceMatch  *bool  `json:"reference_match"`
-		}
-		if err := json.Unmarshal(sc.Bytes(), &record); err != nil {
-			return n, fmt.Errorf("decode receipt %s: %w", path, err)
-		}
-		if record.Launch != n+1 || record.WithoutSanpatch != withoutSanpatch ||
-			record.Violations != 0 || !record.FP64Match ||
-			(!withoutSanpatch && record.Accesses == 0) ||
-			(withoutSanpatch && (record.Accesses != 0 || record.Snapshot == "")) ||
-			(replay && (record.ReferenceMatch == nil || !*record.ReferenceMatch)) {
-			return n, fmt.Errorf("invalid record %d in %s", n+1, path)
-		}
-		n++
+	writeCalibrationJSON(t, dir, "route-a.json", routeA)
+	writeCalibrationJSON(t, dir, "nvbit.json", nvbit)
+	joined, err := joinCalibrationReceipts(dir)
+	if err != nil || !slices.Equal(joined, plan.Keys) {
+		t.Fatalf("joined = %v, %v; want pinned plan", joined, err)
 	}
-	return n, sc.Err()
+	nvbit.Launches[1].Key.InputSHA256 = plan.Keys[0].InputSHA256
+	writeCalibrationJSON(t, dir, "nvbit.json", nvbit)
+	if joined, err := joinCalibrationReceipts(dir); err == nil || len(joined) != 0 {
+		t.Fatalf("join with changed B input = %v, %v; want rejection", joined, err)
+	}
 }
 
-func TestReceiptSamplesRejectsUnverifiedReplay(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "samples.jsonl")
-	valid := `{"launch":1,"sanpatch_accesses":64,"fp64_match":true,"reference_match":true}`
-	unverified := `{"launch":2,"sanpatch_accesses":64,"fp64_match":true}`
-	if err := os.WriteFile(path, []byte(valid+"\n"+unverified+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	n, err := receiptSamples(path, true, false)
-	if n != 1 || err == nil || !strings.Contains(err.Error(), "invalid record 2") {
-		t.Fatalf("receipt samples = %d, %v; want one validated record and a rejection", n, err)
+func TestLegacyCoattachEnv(t *testing.T) {
+	for _, key := range []string{"GATE7_ATTACH_DIAGNOSTIC", "GATE7_ORDER_DIAGNOSTIC"} {
+		t.Run(key, func(t *testing.T) {
+			err := coattachEnv(envLookup([]string{key + "=1", "GATE7_NATIVE=1"}))
+			if err == nil || !strings.Contains(err.Error(), "refused before CUDA initialization") ||
+				!strings.Contains(err.Error(), calibrationplan.HistoricalReport) {
+				t.Fatalf("coattachEnv = %v; want legacy refusal with report", err)
+			}
+		})
 	}
 }
 
@@ -362,70 +479,3 @@ extern "C" __global__ void gate7_calibration_probe(float* out, int n, int mode) 
     }
 }
 `
-
-func checkObservedAttachOrder(arm, output string) error {
-	const (
-		nvbit        = "nvbit stage=initialized"
-		subscribe    = "sanpatch operation=subscribe "
-		enableLaunch = "sanpatch operation=enable-CbDomainLaunch result=0"
-		armed        = "cuda stage=injection-armed"
-		primary      = "cuda stage=primary context="
-	)
-	if strings.Count(output, nvbit+"\n") != 1 {
-		return fmt.Errorf("%s: expected exactly one NVBit initialization marker", arm)
-	}
-	markers := []string{nvbit, subscribe, primary}
-	if arm == "attach-order-injection" {
-		markers = []string{enableLaunch, armed, nvbit, primary}
-	}
-	for _, marker := range markers {
-		i := strings.Index(output, marker)
-		if i < 0 {
-			return fmt.Errorf("%s: initialization order not observed at %q", arm, marker)
-		}
-		output = output[i+len(marker):]
-	}
-	return nil
-}
-
-func TestAttachOrderEvidence(t *testing.T) {
-	const (
-		nvbit     = "nvbit stage=initialized\n"
-		subscribe = "sanpatch operation=subscribe result=10\n"
-		domain    = "sanpatch operation=enable-CbDomainLaunch result=0\n"
-		armed     = "cuda stage=injection-armed\n"
-		primary   = "cuda stage=primary context=0x7\n"
-	)
-	for _, tt := range []struct {
-		name, arm, output string
-		ok                bool
-	}{
-		{"forward", "attach-order-preload", nvbit + subscribe + primary, true},
-		{"reversed", "attach-order-injection", domain + armed + nvbit + primary, true},
-		{"preloaded-by-mistake", "attach-order-injection", nvbit + domain + armed + primary, false},
-		{"duplicate-init", "attach-order-injection", nvbit + domain + armed + nvbit + primary, false},
-		{"injection-not-observed", "attach-order-injection", domain + armed + primary, false},
-		{"initialized-after-primary", "attach-order-injection", domain + armed + primary + nvbit, false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := checkObservedAttachOrder(tt.arm, tt.output); (err == nil) != tt.ok {
-				t.Fatalf("checkObservedAttachOrder: %v, want success=%v", err, tt.ok)
-			}
-		})
-	}
-}
-
-func TestAttachOrderEnv(t *testing.T) {
-	env := envLookup(calibrationChildEnv([]string{"LD_PRELOAD=/stale", "CUDA_INJECTION64_PATH=/stale", attachenv.StagedInjection + "=/stale"}, "/fixture/tool.so", "/fixture/live.cov", "attach-order-injection", true))
-	if err := attachenv.CheckInjection(env); err != nil {
-		t.Fatal(err)
-	}
-	if got := env(attachenv.StagedInjection); got != "/fixture/tool.so" {
-		t.Fatalf("staged tool = %q", got)
-	}
-	for _, key := range []string{"LD_PRELOAD", "CUDA_INJECTION64_PATH"} {
-		if got := env(key); got != "" {
-			t.Errorf("%s = %q, want empty", key, got)
-		}
-	}
-}
