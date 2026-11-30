@@ -26,7 +26,7 @@ func TestAdvice_HostDispatchOverhead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range report.Items {
-		if strings.Contains(item.Finding, "Host dispatch overhead accounts for") {
+		if item.Rule == "host-dispatch" {
 			if item.EvidenceLevel != EvidenceObserved || item.Severity != SeverityCost {
 				t.Fatalf("dispatch finding = %+v", item)
 			}
@@ -102,7 +102,6 @@ func dispatchSpanCapture(t *testing.T, n int, kernelNs, smallGapNs, stallNs uint
 // so the suppression in the first arm is the gap data doing work rather than
 // the fixture failing to reach the finding at all.
 func TestAdvice_DispatchOverheadIsNotASingleStall(t *testing.T) {
-	const finding = "Host dispatch overhead accounts for"
 	tests := []struct {
 		name         string
 		smallGapNs   uint64
@@ -131,7 +130,7 @@ func TestAdvice_DispatchOverheadIsNotASingleStall(t *testing.T) {
 			}
 			var got *Item
 			for i, item := range report.Items {
-				if strings.Contains(item.Finding, finding) {
+				if item.Rule == "host-dispatch" {
 					got = &report.Items[i]
 					break
 				}
@@ -151,6 +150,35 @@ func TestAdvice_DispatchOverheadIsNotASingleStall(t *testing.T) {
 	}
 }
 
+func TestAdviceHostDispatchClipsMatchedKernels(t *testing.T) {
+	cap := &obsprofcore.Capture{
+		Files: map[string][]byte{"capture-status.json": apiRecordsFile(t, map[int]uint64{1: 1000, 2: 9000})},
+		Profile: &profile.Profile{
+			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+			Sample: []*profile.Sample{
+				microKernelSample("crossing start", 1, 500, 1500, 1),
+				microKernelSample("crossing stop", 1, 9000, 11000, 2),
+				microKernelSample("deferred node", 1, 11000, 50000, 2),
+				microKernelSample("unmatched", 1, 2000, 8000, 3),
+			},
+		},
+	}
+	report, err := Analyze(cap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range report.Items {
+		if item.Rule == "host-dispatch" {
+			if !strings.Contains(item.Finding, "88.2%") ||
+				!strings.Contains(item.Finding, "0.001 ms matched kernel activity inside span") {
+				t.Errorf("dispatch finding = %q", item.Finding)
+			}
+			return
+		}
+	}
+	t.Fatal("missing dispatch finding: deferred work lies outside the host span")
+}
+
 func TestAdviceHostDispatchSharedCorrelation(t *testing.T) {
 	for _, stream := range []int{1, 2} {
 		cap := &obsprofcore.Capture{
@@ -160,7 +188,7 @@ func TestAdviceHostDispatchSharedCorrelation(t *testing.T) {
 				Sample: []*profile.Sample{
 					microKernelSample("first node", 1, 100, 2100, 1),
 					microKernelSample("second node", stream, 1000, 4000, 1),
-					microKernelSample("ordinary", 1, 101000, 103100, 2),
+					microKernelSample("ordinary", 1, 100100, 100500, 2),
 					microKernelSample("unmatched", 1, 10000, 90000, 3),
 				},
 			},
@@ -172,9 +200,9 @@ func TestAdviceHostDispatchSharedCorrelation(t *testing.T) {
 		}
 		finding := report.Items[0].Finding
 		// The first API covers two overlapping node intervals. The union of
-		// both nodes and the ordinary launch is 6000 ns, across two launches.
-		if !strings.Contains(finding, "(2 launches, ") || !strings.HasSuffix(finding, ", 0.006 ms GPU execution)") {
-			t.Errorf("stream %d: %s, want two launches and 0.006 ms GPU execution", stream, finding)
+		// both nodes and the ordinary launch is 4300 ns, across two launches.
+		if !strings.Contains(finding, "(2 launches, ") || !strings.HasSuffix(finding, ", 0.004 ms matched kernel activity inside span)") {
+			t.Errorf("stream %d: %s, want two launches and 0.004 ms matched kernel activity inside span", stream, finding)
 		}
 	}
 }

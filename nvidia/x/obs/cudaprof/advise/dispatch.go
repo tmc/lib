@@ -52,18 +52,22 @@ func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report, idle id
 			}
 		}
 	}
-	// The device time here is the union of the kernel intervals, not their sum.
-	// Summing counts concurrent kernels twice, and the excess is indistinguishable
-	// from host overhead in the subtraction below: two streams each busy for the
-	// whole span would report the span's worth of overhead on a device that was
-	// never idle.
-	deviceNanos := timeline.Union(busy)
-	if measured == 0 || hostEnd <= hostStart || hostEnd-hostStart <= deviceNanos {
+	if measured == 0 || hostEnd <= hostStart {
 		return
 	}
+	// Count matched kernels only while the host span is open. A launch can
+	// complete on the device after the last matched host submission returns.
+	clipped := busy[:0]
+	for _, iv := range busy {
+		start, end := max(iv.Start, hostStart), min(iv.End, hostEnd)
+		if start < end {
+			clipped = append(clipped, timeline.Interval{Start: start, End: end})
+		}
+	}
+	deviceNanos := timeline.Union(clipped)
 	span := hostEnd - hostStart
-	overhead := span - deviceNanos
-	if float64(overhead)/float64(span) <= 0.15 {
+	uncovered := span - deviceNanos
+	if float64(uncovered)/float64(span) <= 0.15 {
 		return
 	}
 	// span - deviceNanos is a quantity, not a cause: it counts every nanosecond
@@ -95,8 +99,8 @@ func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report, idle id
 		Severity:      SeverityReadFirst,
 		Category:      CategoryArchitectureDispatch,
 		EvidenceLevel: EvidenceObserved,
-		Finding: fmt.Sprintf("Host dispatch overhead accounts for %.1f%% of the correlation-matched dispatch span (%d launches, %.3f ms host span, %.3f ms GPU execution)",
-			100*float64(overhead)/float64(span), measured, float64(span)/1e6, float64(deviceNanos)/1e6),
+		Finding: fmt.Sprintf("%.1f%% of the correlation-matched host dispatch span had no matched kernel activity (%d launches, %.3f ms host span, %.3f ms matched kernel activity inside span)",
+			100*float64(uncovered)/float64(span), measured, float64(span)/1e6, float64(deviceNanos)/1e6),
 		ActionableRecommendation: rec,
 		NextMeasurement:          "repeat with CUDA Graph capture or batched launches and retain correlation-matched host/API and device timestamps",
 	})
