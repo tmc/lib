@@ -88,6 +88,9 @@ func deriveCaptureProfilerMode(o captureOptions) string {
 	if o.PMSampling {
 		return profilerModePMSampling
 	}
+	if o.GraphTrace == graphTraceNodeSampled {
+		return string(graphTraceNodeSampled)
+	}
 	if o.GraphTrace == graphTraceNode {
 		return profilerModeNode
 	}

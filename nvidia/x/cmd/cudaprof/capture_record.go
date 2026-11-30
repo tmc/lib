@@ -1549,7 +1549,10 @@ Options:
                                 kernel record per graph node carrying its graph and node ids
                                 (opt-in per-node attribution). The capture states the mode in
                                 effect as the agent capability's graph_trace_mode; sets
-                                CUDAPROF_GRAPH_TRACE
+                                CUDAPROF_GRAPH_TRACE. Use node-sampled for approximate
+                                node windows (default one in 32 windows of four launches).
+  --graph-node-sample-every N   Capture one node window out of N. Zero or one disables sampling.
+  --graph-node-sample-window W  Set launches per sampled node window (default four).
   --flush-interval <duration>   have the agent flush CUPTI's activity buffers this often, so a
                                 target that never finalizes still publishes records (sets
                                 CUDAPROF_FLUSH_INTERVAL_MS, whole milliseconds). Such a run

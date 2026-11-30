@@ -69,6 +69,8 @@ type LaunchBreakdown struct {
 	EagerKernels        KernelGroupSummary `json:"eager_kernels"`
 	TopEagerKernels     []EagerKernelStat  `json:"top_eager_kernels"`
 	Phases              []PhaseLaunchStats `json:"phases,omitempty"`
+
+	GraphNodeSampling []GraphNodeSampling `json:"graph_node_sampling,omitempty"`
 }
 
 func isLaunchAPIName(name string) bool {
@@ -189,7 +191,7 @@ func AnalyzeLaunches(records Records, opts LaunchOptions) LaunchBreakdown {
 	}
 	eagerByName := make(map[string]*eagerAgg)
 
-	var out LaunchBreakdown
+	out := LaunchBreakdown{GraphNodeSampling: records.GraphNodeSamples()}
 	for _, a := range records.Activities {
 		if a.End <= a.Start {
 			continue

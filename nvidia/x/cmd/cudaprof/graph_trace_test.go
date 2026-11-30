@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestGraphNodeSamplingCaptureOptions(t *testing.T) {
+	o, err := parseCaptureArgs([]string{"--graph-trace=node-sampled", "--graph-node-sample-every=3",
+		"--graph-node-sample-window", "7", "--", "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := captureEnvironment(o, "test", t.TempDir())
+	for key, want := range map[string]string{
+		"CUDAPROF_GRAPH_TRACE":              "node-sampled",
+		"CUDAPROF_GRAPH_NODE_SAMPLE_EVERY":  "3",
+		"CUDAPROF_GRAPH_NODE_SAMPLE_WINDOW": "7",
+	} {
+		if got := lookupEnv(env, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
 func TestParseCaptureArgsGraphTrace(t *testing.T) {
 	tests := []struct {
 		name    string

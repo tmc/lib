@@ -57,6 +57,8 @@ const sessionHex = "00112233445566778899aabbccddeeff"
 
 // finalizedRecord is the producer's terminal accounting record.
 type finalizedRecord struct {
+	GraphNodeSampling *timeline.GraphNodeSamplingConfig `json:"graph_node_sampling"`
+
 	State                string `json:"state"`
 	Trigger              string `json:"trigger"`
 	Activity             uint64 `json:"activity"`
@@ -3617,6 +3619,33 @@ const (
 	graphNodes   = 3
 	graphReplays = 5
 )
+
+func TestGraphNodeSamplingWindows(t *testing.T) {
+	bin := controlBinary(t, cuda13Build...)
+	_, status, captures := runBuilt(t, bin, []string{
+		"CUDAPROF_GRAPH_TRACE=node-sampled",
+		"CUDAPROF_GRAPH_NODE_SAMPLE_EVERY=3",
+		"CUDAPROF_GRAPH_NODE_SAMPLE_WINDOW=2",
+	}, "graph-replay", "2", "14")
+	c := only(t, captures)
+	if status.ExitStatus() != 0 || c.finalized == nil || c.capability.GraphTraces ||
+		c.capability.GraphTraceMode != "node-sampled" || len(c.graphs) != 0 {
+		t.Fatalf("bad sampled capture: exit %d, capability %+v, envelopes %d", status.ExitStatus(), c.capability, len(c.graphs))
+	}
+	want := timeline.GraphNodeSamplingConfig{SampleEvery: 3, SampleWindow: 2, TotalLaunches: 14}
+	if got := c.finalized.GraphNodeSampling; got == nil || *got != want {
+		t.Fatalf("sampling configuration = %+v, want %+v", got, want)
+	}
+	offsets := []uint32{0, 1, 6, 7, 12, 13}
+	if len(c.graphNodes) != 2*len(offsets) {
+		t.Fatalf("got %d graph nodes, want %d", len(c.graphNodes), 2*len(offsets))
+	}
+	for i, n := range c.graphNodes {
+		if offset := n.Correlation - c.graphNodes[0].Correlation; offset != offsets[i/2] {
+			t.Errorf("node %d: replay offset %d, want %d", i, offset, offsets[i/2])
+		}
+	}
+}
 
 // TestGraphTraceModeNodeResolvesNodes covers node mode, the default: with
 // CUPTI_ACTIVITY_KIND_GRAPH_TRACE left off, every node of every replay reaches

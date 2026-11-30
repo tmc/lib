@@ -1,6 +1,7 @@
 package advise
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -69,6 +70,17 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	report := &Report{
 		Items:    make([]Item, 0),
 		Validity: BuildValidity(cap),
+	}
+
+	var captureStatus struct {
+		GraphTraceMode string `json:"graph_trace_mode"`
+		Capability     struct {
+			GraphTraceMode string `json:"graph_trace_mode"`
+		} `json:"capability"`
+	}
+	if json.Unmarshal(cap.Files["capture-status.json"], &captureStatus) == nil {
+		report.SampledGraphNodes = captureStatus.GraphTraceMode == "node-sampled" ||
+			captureStatus.Capability.GraphTraceMode == "node-sampled"
 	}
 
 	// 1. Compiler Remarks (via x/tileiras)

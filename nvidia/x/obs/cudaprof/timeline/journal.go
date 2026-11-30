@@ -197,6 +197,8 @@ type Journal struct {
 	// journal whose records do not all carry one identity.
 	Process    uint64 `json:"process,omitempty"`
 	Generation uint64 `json:"generation,omitempty"`
+
+	GraphNodeSampling *GraphNodeSamplingConfig `json:"graph_node_sampling,omitempty"`
 }
 
 // ModuleImage identifies the code image reported for a driver module in a journal.
@@ -512,6 +514,9 @@ type rawSync struct {
 type recordPayload struct {
 	GraphTraceMode string `json:"graph_trace_mode"`
 	memoryPayload
+
+	GraphNodeSampling *GraphNodeSamplingConfig `json:"graph_node_sampling"`
+
 	Kind               string  `json:"kind"`
 	Subtype            string  `json:"subtype"`
 	Name               string  `json:"name"`
@@ -1205,6 +1210,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, keep func(st
 			}
 		case wire.KindFinalized:
 			finalized = true
+			summary.GraphNodeSampling = payload.GraphNodeSampling
 			if payload.Dropped > 0 {
 				return 0, fmt.Errorf("journal %s finalized with %d dropped record(s), so the timeline is missing activities", name, payload.Dropped)
 			}

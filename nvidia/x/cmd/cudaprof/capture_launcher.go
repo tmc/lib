@@ -508,7 +508,9 @@ type captureOptions struct {
 	termCh <-chan struct{}
 	// GraphTrace is how the agent traces CUDA graph replays, exported as
 	// CUDAPROF_GRAPH_TRACE. Empty leaves the agent's default, graph mode.
-	GraphTrace graphTraceMode
+	GraphTrace            graphTraceMode
+	GraphNodeSampleEvery  string
+	GraphNodeSampleWindow string
 	// AnnotateGraphs controls capture-only Python module NVTX annotation during
 	// CUDA graph capture: "auto" (default: active for SGLang targets, off
 	// otherwise), "on", or "off".
@@ -1348,6 +1350,22 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.GraphTrace = m
+		case "--graph-node-sample-every", "-graph-node-sample-every", "--graph-node-sample-window", "-graph-node-sample-window":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			n, err := strconv.ParseUint(v, 10, 64)
+			window := strings.HasSuffix(name, "-window")
+			if err != nil || (window && n == 0) {
+				return o, fmt.Errorf("invalid %s value %q", name, v)
+			}
+			if window {
+				o.GraphNodeSampleWindow = strconv.FormatUint(n, 10)
+			} else {
+				o.GraphNodeSampleEvery = strconv.FormatUint(n, 10)
+			}
 		case "--annotate-graphs", "-annotate-graphs":
 			v := annotateGraphsOn
 			if hasValue {
@@ -1971,6 +1989,12 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	}
 	if o.GraphTrace != "" {
 		env = setCaptureEnv(env, "CUDAPROF_GRAPH_TRACE", string(o.GraphTrace))
+	}
+	if o.GraphNodeSampleEvery != "" {
+		env = setCaptureEnv(env, "CUDAPROF_GRAPH_NODE_SAMPLE_EVERY", o.GraphNodeSampleEvery)
+	}
+	if o.GraphNodeSampleWindow != "" {
+		env = setCaptureEnv(env, "CUDAPROF_GRAPH_NODE_SAMPLE_WINDOW", o.GraphNodeSampleWindow)
 	}
 	if !ag.Active && isSGLangTargetCommand(o.command) && !hasCaptureEnv(env, "CUDAPROF_MARKERS") {
 		env = setCaptureEnv(env, "CUDAPROF_MARKERS", "0")

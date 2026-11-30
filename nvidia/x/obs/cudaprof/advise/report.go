@@ -233,6 +233,9 @@ type Item struct {
 
 // Report contains all recommendations resulting from analyzing a capture.
 type Report struct {
+	// SampledGraphNodes indicates that activity-derived counts omit unsampled replays.
+	SampledGraphNodes bool `json:"sampled_graph_nodes,omitempty"`
+
 	// APITimingCoverage states the timing join used for idle attribution.
 	APITimingCoverage string `json:"api_timing_coverage,omitempty"`
 
@@ -367,6 +370,9 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 
 	var sb strings.Builder
 	sb.WriteString("# CUDA Kernel Advice Report\n\n")
+	if r.SampledGraphNodes {
+		sb.WriteString("Graph node activity is sampled. Activity counts and time totals describe observed records. Use cudaprof launches -json for full-capture estimates and replay coverage.\n\n")
+	}
 	if r.NoProfileSamples {
 		sb.WriteString(noProfileSamplesCaveat)
 	} else if r.SampleOnly {

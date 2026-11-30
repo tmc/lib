@@ -206,7 +206,9 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_GRAPH_TRACE", Kind: "switch", Policy: "refuse", Default: "graph", Capability: "graph_trace_mode", Off: "graph", on: func(env envLookup) bool {
 		requested, _ := env("CUDAPROF_GRAPH_TRACE")
 		ablation, _ := env("CUDAPROF_ABLATE_GRAPH_TRACE")
-		return requested == "node" || ablation == "0"
+		every, _ := env("CUDAPROF_GRAPH_NODE_SAMPLE_EVERY")
+		n, _ := strconv.ParseUint(every, 10, 64)
+		return requested == "node" || requested == "node-sampled" || n > 1 || ablation == "0"
 	}},
 	{Name: "CUDAPROF_HOST_SAMPLE", Kind: "switch", Policy: "refuse", Default: "0", Capability: "host_sample", Off: "off", on: onIfPositive("CUDAPROF_HOST_SAMPLE")},
 	// The agent reads the root only while it samples, and the refusal is

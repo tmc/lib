@@ -400,6 +400,13 @@ func writeLaunchReport(w io.Writer, r LaunchReport) error {
 			_ = tw.Flush()
 		}
 		fmt.Fprintf(w, "  graph replays: %d (%.1f%% of launch calls)\n", rk.GraphReplays, rk.GraphReplayFraction*100)
+		for _, sample := range rk.GraphNodeSampling {
+			fmt.Fprintf(w, "  graph node sampling (full capture): %s, every %d, window %d, observed %d/%d replay correlations\n",
+				sample.Mode, sample.SampleEvery, sample.SampleWindow, sample.ObservedSampledLaunches, sample.TotalLaunches)
+			if sample.ScaleFactor != nil {
+				fmt.Fprintf(w, "    estimated kernel work scale: %.4g\n", *sample.ScaleFactor)
+			}
+		}
 		fmt.Fprintf(w, "  GPU kernels:\n")
 		fmt.Fprintf(w, "    graphed: %d kernels, %s (%d ns)\n", rk.GraphKernels.Count, formatNanosDuration(rk.GraphKernels.TotalNanos), rk.GraphKernels.TotalNanos)
 		fmt.Fprintf(w, "    eager:   %d kernels, %s (%d ns)\n", rk.EagerKernels.Count, formatNanosDuration(rk.EagerKernels.TotalNanos), rk.EagerKernels.TotalNanos)

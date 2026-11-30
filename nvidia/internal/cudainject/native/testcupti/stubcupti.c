@@ -749,11 +749,16 @@ int cudaprof_test_offer_graph_replays(unsigned nodes, unsigned replays) {
 	request_cb(&buffer, &size, &max_records);
 	if (buffer == NULL || size == 0) return 0;
 	int envelopes = kind_enabled(CUPTI_ACTIVITY_KIND_GRAPH_TRACE);
-	int kernels = kind_enabled(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
 	size_t offset = 0;
 	int placed = 0;
 	for (unsigned r = 0; r < replays; r++) {
 		uint32_t correlation = atomic_fetch_add(&next_correlation, 1) + 1;
+		if (cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch)) {
+			CUpti_CallbackData data = {0};
+			data.callbackSite = CUPTI_API_ENTER;
+			data.correlationId = correlation;
+			subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch, &data);
+		}
 		uint64_t start = 20000 + (uint64_t)r * 1000;
 		if (envelopes) {
 			size_t n = record_size(CUPTI_ACTIVITY_KIND_GRAPH_TRACE);
@@ -771,7 +776,7 @@ int cudaprof_test_offer_graph_replays(unsigned nodes, unsigned replays) {
 			placed++;
 			continue;
 		}
-		if (!kernels) continue;
+		if (!kind_enabled(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) continue;
 		for (unsigned i = 0; i < nodes; i++) {
 			size_t n = record_size(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
 			if (offset + n > size) break;
