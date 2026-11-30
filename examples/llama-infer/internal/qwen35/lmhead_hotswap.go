@@ -51,6 +51,10 @@ type LMHeadSwapResult struct {
 // compiled PTX for kernelName. Neither checker converts UNKNOWN or unsupported
 // outcomes to a pass.
 func VerifyLMHeadPTX(ptxSource []byte, kernelName string, rows, cols, gridX, blockX int) (LMHeadPTXProof, error) {
+	return verifyProjectionPTX(ptxSource, kernelName, gridX, blockX, 3, []int{rows, cols})
+}
+
+func verifyProjectionPTX(ptxSource []byte, kernelName string, gridX, blockX, firstScalar int, scalars []int) (LMHeadPTXProof, error) {
 	if len(ptxSource) == 0 {
 		return LMHeadPTXProof{}, fmt.Errorf("qwen35: empty PTX for %s", kernelName)
 	}
@@ -94,12 +98,14 @@ func VerifyLMHeadPTX(ptxSource []byte, kernelName string, rows, cols, gridX, blo
 		return LMHeadPTXProof{}, fmt.Errorf("qwen35: ptx kernel %q not found", kernelName)
 	}
 
-	args := make(map[string]int64, len(kern.Params))
-	// Supply scalar rows/cols arguments for the standard 5-param BF16 LM-head
-	// signature (W, X, Y, rows, cols) by matching parameter positions 3 and 4.
-	if len(kern.Params) >= 5 {
-		args[kern.Params[3].Name] = int64(rows)
-		args[kern.Params[4].Name] = int64(cols)
+	if firstScalar != 3 && len(kern.Params) != firstScalar+len(scalars) {
+		return LMHeadPTXProof{}, fmt.Errorf("qwen35: PTX entry %s has only %d parameters", kernelName, len(kern.Params))
+	}
+	args := make(map[string]int64, len(scalars))
+	for i, value := range scalars {
+		if firstScalar+i < len(kern.Params) {
+			args[kern.Params[firstScalar+i].Name] = int64(value)
+		}
 	}
 
 	ctas := []int{0, gridX - 1}

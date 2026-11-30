@@ -68,6 +68,7 @@ func main() {
 	maxSeq := flag.Int("max-seq", 4096, "Max sequence length per slot")
 	device := flag.Int("device", 0, "CUDA device ordinal")
 	useGraph := flag.Bool("graph", true, "Enable CUDA Graph capture/replay for decode")
+	selfOptAdvice := flag.String("self-opt-advice", "", "Timed cudaprof advise JSON for experimental GB10 B=1 block-FP8 graph tuning")
 	exactReplay := exactReplayFlag(flag.CommandLine)
 	batchInvariant := flag.Bool("batch-invariant", false, "Use batch-invariant tensor-core reductions for block-FP8 and NVFP4")
 	cooperativeFencedOutputCubin := flag.String("prefill-fp8-cooperative-fenced-output-cubin", "", "Path to the GB10 cooperative DeltaNet and attention output projection cubin")
@@ -133,6 +134,7 @@ func main() {
 		MaxBatch:                               *maxBatch,
 		MaxSeqLen:                              *maxSeq,
 		UseCUDAGraph:                           *useGraph,
+		SelfOptAdvice:                          *selfOptAdvice,
 		ExactReplay:                            *exactReplay,
 		BatchInvariant:                         *batchInvariant,
 		PrefillFP8MMA:                          *prefillFP8MMA,

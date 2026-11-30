@@ -28,6 +28,9 @@ type EngineOptions struct {
 	// KVQuant selects bf16 (default), nvfp4, or mxfp4 attention cache.
 	KVQuant string
 
+	// SelfOptAdvice names a timed cudaprof advice JSON report for optional B=1 tuning.
+	SelfOptAdvice string
+
 	// ExactReplay runs prefill and decode through the same one-token kernels.
 	ExactReplay bool
 
@@ -140,6 +143,7 @@ type Engine struct {
 	mu       sync.Mutex
 	useGraph bool
 	graphs   map[int]*cudagraph.Exec
+	selfOpt  *selfOptProjection
 
 	// Device-resident control inputs for CUDA Graph replay.
 	dTokenIDs  cuda.Slice[int32]
@@ -406,6 +410,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	}
 	if quantizedKV {
 		if err := e.allocQuantizedKV(kvFormat); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
+	if opts.SelfOptAdvice != "" {
+		if err := e.prepareSelfOpt(opts.SelfOptAdvice); err != nil {
 			e.Close()
 			return nil, err
 		}
@@ -806,12 +816,13 @@ func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
-	if e.quantKV != nil {
+	if e.quantKV != nil || e.selfOpt != nil {
 		_ = e.stream.Synchronize(context.Background())
 	}
 	for _, g := range e.graphs {
 		_ = g.Close()
 	}
+	e.selfOpt.close()
 	if e.cooperativePrefill.module != nil || e.cooperativeDownPrefill.module != nil || e.cooperativeQKVPrefill.module != nil || e.cooperativeOutputPrefill.module != nil || e.cooperativeInputPrefill.module != nil {
 		_ = e.stream.Synchronize(context.Background())
 		for _, p := range []*cooperativePrefill{&e.cooperativePrefill, &e.cooperativeDownPrefill, &e.cooperativeQKVPrefill, &e.cooperativeOutputPrefill, &e.cooperativeInputPrefill} {
@@ -987,6 +998,9 @@ func (e *Engine) launchDeltaProjections(lw *GPULayerWeights, batch int) error {
 
 func (e *Engine) launchLinear(w *GPUWeight, x, y cuda.Slice[float32], batch int, reuseXF16 bool) error {
 	if batch == 1 && !e.opts.BatchInvariant {
+		if p := e.selfOpt; p != nil && p.capture != nil && p.weight == w {
+			return e.captureSelfOpt(x, y)
+		}
 		return e.launchLinearB1(w, x, y)
 	}
 	if !reuseXF16 {
@@ -1230,6 +1244,9 @@ func (e *Engine) getOrCaptureGraph(batch int) (*cudagraph.Exec, error) {
 	if exec, ok := e.graphs[batch]; ok {
 		return exec, nil
 	}
+	if batch == 1 && e.selfOpt != nil {
+		return e.captureSelfOptGraph()
+	}
 	var launchErr error
 	g, capErr := cudagraph.CaptureWithMode(e.stream, driver.StreamCaptureModeThreadLocal, func() {
 		launchErr = e.launchForwardGraphBody(batch)
@@ -1321,6 +1338,9 @@ func (e *Engine) forwardBatchLocked(tokens, slots, positions []int32, wantLogits
 // draft on the same stream as the ordinary decode and output copy.
 func (e *Engine) forwardBatchRememberLocked(tokens, slots, positions []int32, wantLogits bool, hidden cuda.Slice[float32]) ([]int32, [][]float32, error) {
 	batch := len(tokens)
+	if p := e.selfOpt; batch == 1 && p != nil && p.fatal != nil {
+		return nil, nil, p.fatal
+	}
 	if err := e.dTokenIDs.Slice(0, batch).CopyFromHostAsync(tokens, e.stream); err != nil {
 		return nil, nil, err
 	}
@@ -1369,6 +1389,11 @@ func (e *Engine) forwardBatchRememberLocked(tokens, slots, positions []int32, wa
 
 	if err := e.stream.Synchronize(context.Background()); err != nil {
 		return nil, nil, err
+	}
+	if batch == 1 {
+		if err := e.observeSelfOpt(); err != nil {
+			return nil, nil, err
+		}
 	}
 	return outTokens, logits, nil
 }

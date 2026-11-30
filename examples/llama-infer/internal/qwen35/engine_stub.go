@@ -11,6 +11,7 @@ type EngineOptions struct {
 	MaxSeqLen                              int
 	KVQuant                                string
 	UseCUDAGraph                           bool
+	SelfOptAdvice                          string
 	ExactReplay                            bool
 	BatchInvariant                         bool
 	PrefillFP8MMA                          bool
