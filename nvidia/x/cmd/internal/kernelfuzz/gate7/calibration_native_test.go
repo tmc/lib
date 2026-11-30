@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,20 @@ func TestNativeCalibration(t *testing.T) {
 	if os.Getenv("GATE7_NATIVE") != "1" {
 		t.Skip("set GATE7_NATIVE=1 inside a GB10 calibration lease")
 	}
+	testNativeCalibration(t, false)
+}
+
+// TestNativeAttachDiagnostic compares one launch of the same fixture in fresh
+// sanpatch-only and NVBit-preloaded processes.
+func TestNativeAttachDiagnostic(t *testing.T) {
+	if os.Getenv("GATE7_ATTACH_DIAGNOSTIC") != "1" {
+		t.Skip("set GATE7_ATTACH_DIAGNOSTIC=1 inside an allocated GB10 lease")
+	}
+	testNativeCalibration(t, true)
+}
+
+func testNativeCalibration(t *testing.T, diagnostic bool) {
+	t.Helper()
 	lease, err := lock.Inherited(os.Getenv)
 	if err != nil {
 		t.Fatalf("check inherited gpu-lock: %v", err)
@@ -96,16 +111,18 @@ func TestNativeCalibration(t *testing.T) {
 	launchCommand("harness-link", exec.CommandContext(ctx, "c++", "-O2", filepath.Join(pkgDir, "tool", "carchive_main.cpp"), archive, "-lpthread", "-ldl", "-o", harness))
 
 	manifest := struct {
-		Head      string            `json:"head"`
-		Arch      string            `json:"arch"`
-		Inventory string            `json:"physical_gpu_inventory"`
-		Lease     string            `json:"lease"`
-		Patch     string            `json:"patch_symbol"`
-		SHA256    map[string]string `json:"sha256"`
-		Completed map[string]int    `json:"completed,omitempty"`
-		Status    map[string]string `json:"status,omitempty"`
+		Diagnostic bool              `json:"attach_diagnostic,omitempty"`
+		Head       string            `json:"head"`
+		Arch       string            `json:"arch"`
+		Inventory  string            `json:"physical_gpu_inventory"`
+		Lease      string            `json:"lease"`
+		Patch      string            `json:"patch_symbol"`
+		SHA256     map[string]string `json:"sha256"`
+		Completed  map[string]int    `json:"completed,omitempty"`
+		Status     map[string]string `json:"status,omitempty"`
 	}{
-		Head: strings.TrimSpace(string(head)), Arch: arch, Inventory: strings.TrimSpace(string(inventory)),
+		Diagnostic: diagnostic,
+		Head:       strings.TrimSpace(string(head)), Arch: arch, Inventory: strings.TrimSpace(string(inventory)),
 		Lease: lease.String(), Patch: info.SymbolName, SHA256: make(map[string]string),
 		Completed: make(map[string]int), Status: make(map[string]string),
 	}
@@ -129,35 +146,59 @@ func TestNativeCalibration(t *testing.T) {
 	}
 	writeManifest()
 	defer writeManifest()
-	for _, sequence := range []struct {
-		name string
-		want int
-	}{{"A", 1}, {"B", 1}, {"ABA", 67}} {
-		runDir := filepath.Join(receiptDir, sequence.name)
-		cmd := exec.CommandContext(ctx, harness, fixture, patchPath, sequence.name, runDir)
-		cmd.Env = nvbitcov.HarnessEnv(os.Environ(), tool, filepath.Join(runDir, "live.cov"), false)
-		cmd.Env = append(cmd.Env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
-		out, runErr := cmd.CombinedOutput()
-		manifest.Status[sequence.name] = "receipt unverified"
-		if runErr != nil {
-			manifest.Status[sequence.name] = runErr.Error()
+	run := func(t *testing.T, name string, want int) {
+		t.Helper()
+		runDir := filepath.Join(receiptDir, name)
+		cmd := exec.CommandContext(ctx, harness, fixture, patchPath, name, runDir)
+		env := calibrationEnv(os.Environ())
+		if name != "attach-bare" {
+			env = nvbitcov.HarnessEnv(env, tool, filepath.Join(runDir, "live.cov"), false)
+			env = append(env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
 		}
-		if err := os.WriteFile(filepath.Join(receiptDir, sequence.name+".log"), out, 0o600); err != nil {
+		cmd.Env = env
+		out, runErr := cmd.CombinedOutput()
+		manifest.Status[name] = "receipt unverified"
+		if runErr != nil {
+			manifest.Status[name] = runErr.Error()
+		}
+		if err := os.WriteFile(filepath.Join(receiptDir, name+".log"), out, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), sequence.name == "ABA")
-		manifest.Completed[sequence.name] = n
+		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), name == "ABA")
+		manifest.Completed[name] = n
 		if runErr != nil {
-			t.Fatalf("sequence %s: %v after %d valid samples (receipt: %v)\n%s", sequence.name, runErr, n, receiptErr, out)
+			t.Fatalf("sequence %s: %v after %d valid samples (receipt: %v)\n%s", name, runErr, n, receiptErr, out)
 		}
 		if receiptErr != nil {
-			t.Fatalf("sequence %s: %v", sequence.name, receiptErr)
+			t.Fatalf("sequence %s: %v", name, receiptErr)
 		}
-		if n != sequence.want {
-			t.Fatalf("sequence %s completed %d launches, want %d", sequence.name, n, sequence.want)
+		if n != want {
+			t.Fatalf("sequence %s completed %d launches, want %d", name, n, want)
 		}
-		manifest.Status[sequence.name] = "pass"
+		manifest.Status[name] = "pass"
 	}
+	if diagnostic {
+		for _, name := range []string{"attach-bare", "attach-preload"} {
+			t.Run(name, func(t *testing.T) { run(t, name, 1) })
+		}
+		return
+	}
+	run(t, "A", 1)
+	run(t, "B", 1)
+	run(t, "ABA", 67)
+}
+
+func calibrationEnv(base []string) []string {
+	env := slices.Clone(base)
+	env = slices.DeleteFunc(env, func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		switch key {
+		case "LD_PRELOAD", "CUDA_INJECTION64_PATH", nvbitcov.EnvOutPath, "NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER", "NOBANNER":
+			return true
+		}
+		return false
+	})
+	return append(env, "NOBANNER=1")
 }
 
 func receiptSamples(path string, replay bool) (int, error) {

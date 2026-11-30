@@ -52,7 +52,7 @@ type sample struct {
 func GoNVBitMain(argc C.int, argv **C.char) C.int {
 	args := unsafe.Slice(argv, int(argc))
 	if len(args) != 5 {
-		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {A|B|ABA} receipt-dir")
+		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {A|B|ABA|attach-bare|attach-preload} receipt-dir")
 		return 2
 	}
 	if err := run(C.GoString(args[1]), C.GoString(args[2]), C.GoString(args[3]), C.GoString(args[4])); err != nil {
@@ -145,15 +145,29 @@ func checkDevice(dev *cuda.Device, dir string) error {
 	return nil
 }
 
+func logAttachStats(stage string, oracle *sanpatch.Oracle) {
+	st := oracle.Stats()
+	fmt.Fprintf(os.Stderr, "sanpatch stage=%s modules_patched=%d patch_errors=%d accesses=%d violations=%d last_patch_error=%q\n",
+		stage, st.ModulesPatched, st.PatchErrors, st.Accesses, st.Violations, fmt.Sprint(st.LastPatchErr))
+}
+
 func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return fmt.Errorf("check inherited gpu-lock: %w", err)
+	}
+	bare := sequence == "attach-bare"
+	diagnostic := bare || sequence == "attach-preload"
+	if diagnostic {
+		if preloaded := os.Getenv("LD_PRELOAD") != ""; preloaded == bare || os.Getenv("CUDA_INJECTION64_PATH") != "" {
+			return fmt.Errorf("unexpected NVBit load mode for %s", sequence)
+		}
+		sequence = "A"
 	}
 	if sequence != "A" && sequence != "B" && sequence != "ABA" {
 		return fmt.Errorf("unknown calibration sequence %q", sequence)
 	}
 	outPath := filepath.Join(dir, "live.cov")
-	if os.Getenv("NVBITCOV_FLUSH_PER_LAUNCH") != "1" || os.Getenv("NVBITCOV_KERNEL_FILTER") != kernelName || os.Getenv(nvbitcov.EnvOutPath) != outPath {
+	if !bare && (os.Getenv("NVBITCOV_FLUSH_PER_LAUNCH") != "1" || os.Getenv("NVBITCOV_KERNEL_FILTER") != kernelName || os.Getenv(nvbitcov.EnvOutPath) != outPath) {
 		return fmt.Errorf("missing per-launch flush, kernel filter, or output path")
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -194,9 +208,12 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	}
 	oracle, err := sanpatch.Install(sanpatch.Config{PatchCubin: patch})
 	if err != nil {
-		return fmt.Errorf("attach sanpatch with NVBit loaded: %w", err)
+		return fmt.Errorf("install sanpatch: %w", err)
 	}
 	defer func() { err = errors.Join(err, oracle.Close()) }()
+	if diagnostic {
+		logAttachStats("installed", oracle)
+	}
 	if err := driver.Load(""); err != nil {
 		return err
 	}
@@ -221,6 +238,9 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		return fmt.Errorf("load co-instrumented fixture: %w", err)
 	}
 	defer func() { err = errors.Join(err, mod.Close()) }()
+	if diagnostic {
+		logAttachStats("module-loaded", oracle)
+	}
 	fn, err := mod.Function(kernelName)
 	if err != nil {
 		return err
@@ -256,7 +276,13 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if err := fn.Grid(2, 1, 1).Block(32, 1, 1).On(stream).Launch(out, int32(elementCount), int32(mode-'A')); err != nil {
 			return fmt.Errorf("launch %d mode %c: %w", i+1, mode, err)
 		}
+		if diagnostic {
+			logAttachStats("before-snapshot", oracle)
+		}
 		mem, err := oracle.Snapshot(context.Raw(), stream.Raw())
+		if diagnostic {
+			logAttachStats("after-snapshot", oracle)
+		}
 		if err != nil {
 			return fmt.Errorf("launch %d sanpatch snapshot: %w", i+1, err)
 		}
@@ -271,6 +297,10 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		}
 		if err := kernelfuzz.CompareFP64(host, reference(mode), kernelfuzz.Tolerance{}); err != nil {
 			return fmt.Errorf("launch %d: %w", i+1, err)
+		}
+		record := sample{Launch: i + 1, Mode: string(mode), Accesses: mem.Accesses, Violations: mem.Violations, FP64Match: true}
+		if bare {
+			return enc.Encode(record)
 		}
 		raw, err := os.ReadFile(outPath)
 		if err != nil {
@@ -290,12 +320,10 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		}
 		ref, isReplay := refs[mode]
 		match := isReplay && sameFeedback(feedback, ref.Feedback) && mem.Accesses == ref.Accesses
-		record := sample{
-			Launch: i + 1, Mode: string(mode), Accesses: mem.Accesses,
-			Violations: mem.Violations, FP64Match: true,
-			Snapshot: snapshot, SHA256: fmt.Sprintf("%x", sha256.Sum256(raw)),
-			ElapsedNS: time.Since(start).Nanoseconds(), Feedback: feedback,
-		}
+		record.Snapshot = snapshot
+		record.SHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+		record.ElapsedNS = time.Since(start).Nanoseconds()
+		record.Feedback = feedback
 		if isReplay {
 			record.ModeMatch = &match
 		}
