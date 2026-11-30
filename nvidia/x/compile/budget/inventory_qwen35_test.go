@@ -142,10 +142,11 @@ func qwen35Units() []unit {
 			},
 		})
 	}
-	return out
+	return append(out, qwen35SelfOptUnits()...)
 }
 
 var qwen35Sites = map[string]site{
+	qwen35Dir + "/selfopt_fp8.go":              {n: 2, units: []string{"qwen35/self-opt-k-lookahead-2", "qwen35/self-opt-k-lookahead-4", "qwen35/self-opt-paired-rows"}},
 	qwen35Dir + "/next_moe_source.go":          {n: 4, units: []string{"qwen35/next-fp8", "qwen35/invariant-next-fp8"}},
 	qwen35Dir + "/m7_dual_fp8_source.go":       {n: 1, units: []string{"qwen35/packed-m7"}},
 	qwen35Dir + "/m7_dual_bf16_head_source.go": {n: 1, units: []string{"qwen35/packed-m7"}},

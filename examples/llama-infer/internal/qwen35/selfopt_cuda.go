@@ -3,6 +3,7 @@
 package qwen35
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -43,6 +44,7 @@ type selfOptImage struct {
 	name   string
 	module *cuda.Module
 	fn     driver.Function
+	grid   driver.Dim3
 }
 
 func (e *Engine) prepareSelfOpt(path string) error {
@@ -117,31 +119,49 @@ func (e *Engine) prepareSelfOpt(path string) error {
 	return nil
 }
 
-func (e *Engine) buildSelfOpt(ctx context.Context, c selfOptCandidate) (selfOptImage, error) {
-	p := e.selfOpt
-	code, err := nvrtc.Compile(c.source, nvrtc.WithName("qwen35_selfopt.cu"), nvrtc.WithPhysicalArchTarget("sm_121a"), nvrtc.WithContext(ctx))
+func compileSelfOptPTX(ctx context.Context, source string) ([]byte, error) {
+	code, err := nvrtc.Compile(source, nvrtc.WithName("qwen35_selfopt.cu"), nvrtc.WithPhysicalArchTarget("sm_121a"), nvrtc.WithContext(ctx))
 	if err != nil {
-		return selfOptImage{}, err
+		return nil, err
 	}
-	source := []byte(code.PTX())
-	proof, err := verifyProjectionPTX(source, selfOptKernel, int(p.grid.X), 128, 4, []int{p.weight.Rows, p.weight.Cols, p.weight.ScaleCols})
-	if err != nil {
-		return selfOptImage{}, err
-	}
+	return []byte(code.PTX()), nil
+}
+
+func assembleSelfOptPTX(ctx context.Context, source []byte) (cubin, report []byte, err error) {
 	dir, err := os.MkdirTemp("", "qwen35-selfopt-*")
 	if err != nil {
-		return selfOptImage{}, err
+		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
 	in, out := filepath.Join(dir, "candidate.ptx"), filepath.Join(dir, "candidate.cubin")
 	if err := os.WriteFile(in, source, 0600); err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, "ptxas", "-arch=sm_121a", "-v", "-o", out, in)
+	report, err = cmd.CombinedOutput()
+	if err != nil {
+		return nil, report, fmt.Errorf("assemble proven PTX: %w: %s", err, report)
+	}
+	if !bytes.Contains(report, []byte("0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads")) {
+		return nil, report, fmt.Errorf("qwen35: candidate lacks a zero-spill assembly receipt: %s", report)
+	}
+	cubin, err = os.ReadFile(out)
+	return cubin, report, err
+}
+
+func (e *Engine) buildSelfOpt(ctx context.Context, c selfOptCandidate) (selfOptImage, error) {
+	p := e.selfOpt
+	source, err := compileSelfOptPTX(ctx, c.source)
+	if err != nil {
 		return selfOptImage{}, err
 	}
-	cmd := exec.CommandContext(ctx, "ptxas", "-arch=sm_121a", "-o", out, in)
-	if b, err := cmd.CombinedOutput(); err != nil {
-		return selfOptImage{}, fmt.Errorf("assemble proven PTX: %w: %s", err, b)
+	grid := p.grid
+	grid.X = uint32((p.weight.Rows-1)/c.rowsPerBlock + 1)
+	proof, err := verifyProjectionPTX(source, selfOptKernel, int(grid.X), 128, 4, []int{p.weight.Rows, p.weight.Cols, p.weight.ScaleCols})
+	if err != nil {
+		return selfOptImage{}, err
 	}
-	cubin, err := os.ReadFile(out)
+	cubin, _, err := assembleSelfOptPTX(ctx, source)
 	if err != nil {
 		return selfOptImage{}, err
 	}
@@ -162,7 +182,7 @@ func (e *Engine) buildSelfOpt(ctx context.Context, c selfOptCandidate) (selfOptI
 		return selfOptImage{}, err
 	}
 	log.Printf("qwen35 self-opt: staged %s proof=%+v cubin=%s", c.name, proof, receipt.SHA256)
-	return selfOptImage{name: c.name, module: mod, fn: k.Raw()}, nil
+	return selfOptImage{name: c.name, module: mod, fn: k.Raw(), grid: grid}, nil
 }
 
 func (p *selfOptProjection) args(input, output cuda.Slice[float32]) []any {
@@ -248,7 +268,7 @@ func (e *Engine) captureSelfOptGraph() (*cudagraph.Exec, error) {
 	return executable, nil
 }
 
-func (p *selfOptProjection) measure(ctx context.Context, e *Engine, fn driver.Function, dst cuda.Slice[float32]) (float64, error) {
+func (p *selfOptProjection) measure(ctx context.Context, e *Engine, fn driver.Function, grid driver.Dim3, dst cuda.Slice[float32]) (float64, error) {
 	start, err := e.dev.NewEvent()
 	if err != nil {
 		return 0, err
@@ -259,7 +279,7 @@ func (p *selfOptProjection) measure(ctx context.Context, e *Engine, fn driver.Fu
 		return 0, err
 	}
 	defer end.Close()
-	launch := cuda.RawKernel(fn).Grid(p.grid.X, 1, 1).Block(128, 1, 1).On(p.stream)
+	launch := cuda.RawKernel(fn).Grid(grid.X, grid.Y, grid.Z).Block(128, 1, 1).On(p.stream)
 	args := p.args(p.input, dst)
 	if err := dst.MemsetAsync(0xff, p.stream); err != nil {
 		return 0, err
@@ -284,22 +304,23 @@ func (p *selfOptProjection) measure(ctx context.Context, e *Engine, fn driver.Fu
 	return float64(d), err
 }
 
-func (p *selfOptProjection) check(ctx context.Context, e *Engine, candidate driver.Function) (float64, error) {
+func (p *selfOptProjection) check(ctx context.Context, e *Engine, candidate *selfOptImage) (float64, error) {
 	incumbent := e.k.gemvFP8BlockB1.Raw()
 	var blocks []timing.Block
 	for i := 0; i < 5; i++ {
 		var b timing.Block
 		for _, arm := range []struct {
-			fn  driver.Function
-			dst cuda.Slice[float32]
-			out *float64
+			fn   driver.Function
+			grid driver.Dim3
+			dst  cuda.Slice[float32]
+			out  *float64
 		}{
-			{incumbent, p.ref, &b.A1},
-			{candidate, p.got, &b.B1},
-			{candidate, p.got, &b.B2},
-			{incumbent, p.ref, &b.A2},
+			{incumbent, p.grid, p.ref, &b.A1},
+			{candidate.fn, candidate.grid, p.got, &b.B1},
+			{candidate.fn, candidate.grid, p.got, &b.B2},
+			{incumbent, p.grid, p.ref, &b.A2},
 		} {
-			d, err := p.measure(ctx, e, arm.fn, arm.dst)
+			d, err := p.measure(ctx, e, arm.fn, arm.grid, arm.dst)
 			if err != nil {
 				return 0, err
 			}
@@ -359,7 +380,7 @@ func (e *Engine) observeSelfOpt() error {
 	if p.active != nil {
 		var score float64
 		if err == nil {
-			score, err = p.check(ctx, e, p.active.fn)
+			score, err = p.check(ctx, e, p.active)
 		}
 		if err == nil && score >= 1.02 {
 			p.stepsToCheck = 255
@@ -384,14 +405,14 @@ func (e *Engine) observeSelfOpt() error {
 	bestScore := 1.02
 	for i := range p.candidates {
 		c := &p.candidates[i]
-		score, err := p.check(ctx, e, c.fn)
+		score, err := p.check(ctx, e, c)
 		log.Printf("qwen35 self-opt: detached candidate=%s speedup=%.4f error=%v", c.name, score, err)
 		if err == nil && score > bestScore {
 			best, bestScore = c, score
 		}
 	}
 	if best != nil {
-		if err := e.graphs[1].HotSwapNode(p.node, best.fn, p.grid); err != nil {
+		if err := e.graphs[1].HotSwapNode(p.node, best.fn, best.grid); err != nil {
 			// An error restoring CUDA context can follow a committed update.
 			// Refuse further serving until the incumbent is restored.
 			if restoreErr := e.graphs[1].HotSwapNode(p.node, e.k.gemvFP8BlockB1.Raw(), p.grid); restoreErr != nil {

@@ -35,28 +35,35 @@ func TestSelfOptHotspot(t *testing.T) {
 }
 
 func TestSelfOptCandidates(t *testing.T) {
+	preamble, incumbent, err := selfOptIncumbentSource()
+	if err != nil {
+		t.Fatal(err)
+	}
 	candidates, err := selfOptCandidates()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(candidates) != 2 {
-		t.Fatalf("got %d candidates, want 2", len(candidates))
+	if len(candidates) != 3 {
+		t.Fatalf("got %d candidates, want 3", len(candidates))
 	}
-	const target = "void " + selfOptKernel + "("
-	var normalized []string
-	for i, blocks := range []int{2, 4} {
-		candidate := candidates[i]
-		declaration := fmt.Sprintf("void __launch_bounds__(128, %d) %s(", blocks, selfOptKernel)
-		if strings.Count(candidate.source, declaration) != 1 || strings.Count(candidate.source, "__global__") != 1 {
-			t.Errorf("%s must contain exactly one launch-bounded kernel", candidate.name)
-		}
-		normalized = append(normalized, strings.Replace(candidate.source, declaration, target, 1))
-	}
-	if normalized[0] != normalized[1] {
-		t.Fatal("candidate bodies differ beyond launch bounds")
-	}
-	_, body, _ := strings.Cut(normalized[0], target)
-	if body == "" || !strings.Contains(KernelSourceCUDA, target+body) {
-		t.Fatal("candidate body does not match the serving kernel")
+	seen := map[string]bool{preamble + incumbent: true}
+	for i, c := range candidates {
+		t.Run(c.name, func(t *testing.T) {
+			if strings.Count(c.source, "void "+selfOptKernel+"(") != 1 ||
+				strings.Count(c.source, "__global__") != 1 {
+				t.Fatal("candidate must contain exactly the selected kernel")
+			}
+			if seen[c.source] || (i < 2 && !strings.Contains(c.source, fmt.Sprintf("int tiles = %d;", 2*(i+1)))) {
+				t.Fatal("candidate is not a distinct schedule")
+			}
+			seen[c.source] = true
+			wantRows := 4
+			if c.name == "paired-rows" {
+				wantRows = 8
+			}
+			if c.rowsPerBlock != wantRows {
+				t.Fatalf("got %d rows per block, want %d", c.rowsPerBlock, wantRows)
+			}
+		})
 	}
 }

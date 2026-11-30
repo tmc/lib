@@ -36808,5 +36808,32 @@
 		"block": 256,
 		"shared_mem": 0,
 		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/self-opt-k-lookahead-2",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/selfopt_cuda.go (*selfOptProjection).measure",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/self-opt-k-lookahead-4",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/selfopt_cuda.go (*selfOptProjection).measure",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "qwen35/self-opt-paired-rows",
+		"entry": "qwen35_gemv_fp8_block_b1",
+		"arch": "sm_121a",
+		"launcher": "examples/llama-infer/internal/qwen35/selfopt_cuda.go (*selfOptProjection).measure",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
 	}
 ]
