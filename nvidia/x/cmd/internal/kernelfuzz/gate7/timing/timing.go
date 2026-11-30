@@ -3,9 +3,13 @@
 package timing
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -77,7 +81,7 @@ type Process struct {
 // ArmReceipt records one arm. Witness is the ordered timing-independent
 // witness, excluding process and run labels. Artifacts binds the raw evidence.
 type ArmReceipt struct {
-	Arm
+	Arm          `json:"Arm"`
 	RouteA       Process
 	NVBit        Process
 	Joined       int
@@ -113,8 +117,6 @@ type Result struct {
 	NVBit     int
 	Attempts  []Attempt
 	Failure   string
-
-	verifiedLease string
 }
 
 // Closure describes authenticated evidence supplied by the outer lease
@@ -122,22 +124,56 @@ type Result struct {
 type Closure struct {
 	LeaseID           string
 	Evidence          Digest
+	ArmManifest       Digest
 	Released          bool
 	ExitCode          int
 	InventoryVerified bool
 }
 
-// VerifyClosure checks that the validated sequence and the authenticated
-// successful release evidence belong to the same lease. The caller verifies
-// the artifact and process inventories referenced by Evidence.
-func (r Result) VerifyClosure(c Closure) error {
-	if r.verifiedLease == "" || r.LeaseID != r.verifiedLease || r.Failure != "" {
-		return errors.New("qualification arm sequence did not pass")
-	}
-	if c.LeaseID != r.verifiedLease || c.Evidence == (Digest{}) || !c.Released || c.ExitCode != 0 || !c.InventoryVerified {
+// VerifyClosure validates the retained arm manifest after release. The caller
+// authenticates closure.Evidence and obtains cfg from the signed protocol. The
+// closure artifact must bind ArmManifest to the exact retained JSON bytes.
+func VerifyClosure(cfg Config, manifest []byte, closure Closure) error {
+	return verifyClosure(cfg, manifest, closure, InputsPerArm)
+}
+
+func verifyClosure(cfg Config, manifest []byte, closure Closure, count int) error {
+	if cfg.LeaseID == "" || closure.LeaseID != cfg.LeaseID ||
+		closure.Evidence == (Digest{}) || !closure.Released ||
+		closure.ExitCode != 0 || !closure.InventoryVerified ||
+		closure.ArmManifest != sha256.Sum256(manifest) {
 		return errors.New("missing successful timing lease closure evidence")
 	}
-	return nil
+	var r Result
+	dec := json.NewDecoder(bytes.NewReader(manifest))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return fmt.Errorf("decode timing arm manifest: %w", err)
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return errors.New("trailing timing arm manifest data")
+	}
+	arms := schedule(cfg, count)
+	if !cfg.Pins.complete() || cfg.Batch < 2 || cfg.Batch > count || cfg.Batch > 4096 ||
+		r.LeaseID != cfg.LeaseID || r.Failure != "" ||
+		r.Planned != len(arms) || r.Validated != len(arms) || len(r.Attempts) != len(arms) ||
+		r.Joined != count*len(arms) || r.RouteA != r.Joined || r.NVBit != r.Joined {
+		return errors.New("qualification arm sequence did not pass")
+	}
+	seen := make(map[string]bool)
+	var priorEnd time.Duration
+	for i, a := range r.Attempts {
+		if a.Failure != "" || a.Spec != arms[i] || a.Elapsed <= 0 ||
+			a.EndSinceLease < priorEnd || a.EndSinceLease >= stopAt ||
+			a.Elapsed > a.EndSinceLease-priorEnd {
+			return fmt.Errorf("%s: invalid timing attempt", arms[i].Instance)
+		}
+		if err := checkAttempt(a, seen); err != nil {
+			return fmt.Errorf("%s: %w", arms[i].Instance, err)
+		}
+		priorEnd = a.EndSinceLease
+	}
+	return checkNull(r.Attempts[8], r.Attempts[9])
 }
 
 // Run executes the two ABBA blocks and identical-binary null pair. The
@@ -225,16 +261,21 @@ func run(ctx context.Context, cfg Config, runArm RunArm, now func() time.Time, c
 		result.RouteA += receipt.RouteA.Completed
 		result.NVBit += receipt.NVBit.Completed
 	}
-	first, second := result.Attempts[8], result.Attempts[9]
+	if err := checkNull(result.Attempts[8], result.Attempts[9]); err != nil {
+		return fail(err)
+	}
+	return result, nil
+}
+
+func checkNull(first, second Attempt) error {
 	if first.Receipt.Witness != second.Receipt.Witness {
-		return fail(errors.New("identical-binary null witnesses differ"))
+		return errors.New("identical-binary null witnesses differ")
 	}
 	faster, slower := min(first.Elapsed, second.Elapsed), max(first.Elapsed, second.Elapsed)
 	if 10*slower > 11*faster {
-		return fail(errors.New("identical-binary null timings exceed 1.10 ratio"))
+		return errors.New("identical-binary null timings exceed 1.10 ratio")
 	}
-	result.verifiedLease = cfg.LeaseID
-	return result, nil
+	return nil
 }
 
 func checkAttempt(a Attempt, seen map[string]bool) error {

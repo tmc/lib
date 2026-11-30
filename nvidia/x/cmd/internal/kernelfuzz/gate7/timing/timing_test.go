@@ -2,6 +2,8 @@ package timing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -68,19 +70,57 @@ func TestRunQualificationSchedule(t *testing.T) {
 	if !slices.Equal(gotSeeds, wantSeeds) {
 		t.Fatalf("seeds = %v, want %v", gotSeeds, wantSeeds)
 	}
-	closure := Closure{LeaseID: cfg.LeaseID, Evidence: Digest{9}, Released: true, InventoryVerified: true}
-	for _, c := range []Closure{
-		{}, {LeaseID: "different", Evidence: Digest{9}, Released: true, InventoryVerified: true},
-		{LeaseID: cfg.LeaseID, Evidence: Digest{9}, Released: true, ExitCode: 1, InventoryVerified: true},
-		{LeaseID: cfg.LeaseID, Evidence: Digest{9}, Released: true},
+	manifest := encodeResult(t, r)
+	closure := Closure{LeaseID: cfg.LeaseID, Evidence: Digest{9}, ArmManifest: sha256.Sum256(manifest), Released: true, InventoryVerified: true}
+	for _, mutate := range []func(*Closure){
+		func(c *Closure) { *c = Closure{} },
+		func(c *Closure) { c.LeaseID = "different" },
+		func(c *Closure) { c.ExitCode = 1 },
+		func(c *Closure) { c.InventoryVerified = false },
+		func(c *Closure) { c.ArmManifest = Digest{1} },
 	} {
-		if err := r.VerifyClosure(c); err == nil {
-			t.Fatalf("accepted incomplete lease closure %+v", c)
+		bad := closure
+		mutate(&bad)
+		if err := verifyClosure(cfg, manifest, bad, 4); err == nil {
+			t.Fatalf("accepted incomplete lease closure %+v", bad)
 		}
 	}
-	if err := r.VerifyClosure(closure); err != nil {
+	if err := verifyClosure(cfg, manifest, closure, 4); err != nil {
 		t.Fatal(err)
 	}
+	for _, tt := range []struct {
+		name   string
+		mutate func(*Result)
+	}{
+		{"changed_null_timing", func(r *Result) {
+			r.Attempts[9].Elapsed += time.Second
+			r.Attempts[9].EndSinceLease += time.Second
+		}},
+		{"reordered_arms", func(r *Result) { r.Attempts[1], r.Attempts[2] = r.Attempts[2], r.Attempts[1] }},
+		{"wrong_aggregate", func(r *Result) { r.Joined-- }},
+		{"reused_process", func(r *Result) { r.Attempts[8].Receipt.RouteA.Identity = r.Attempts[0].Receipt.RouteA.Identity }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bad := r
+			bad.Attempts = slices.Clone(r.Attempts)
+			tt.mutate(&bad)
+			manifest := encodeResult(t, bad)
+			closure.ArmManifest = sha256.Sum256(manifest)
+			if err := verifyClosure(cfg, manifest, closure, 4); err == nil {
+				t.Fatal("altered manifest passed verification")
+			}
+		})
+	}
+
+}
+
+func encodeResult(t *testing.T, r Result) []byte {
+	t.Helper()
+	manifest, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manifest
 }
 
 func TestRunRejectsInvalidReceipt(t *testing.T) {
@@ -119,7 +159,9 @@ func TestRunRejectsInvalidReceipt(t *testing.T) {
 				calls != tt.at || len(r.Attempts) != tt.at || r.Planned != 10 {
 				t.Fatalf("calls = %d, result = %+v, err = %v", calls, r, err)
 			}
-			if r.VerifyClosure(Closure{LeaseID: cfg.LeaseID, Evidence: Digest{9}, Released: true, InventoryVerified: true}) == nil {
+			manifest := encodeResult(t, r)
+			closure := Closure{LeaseID: cfg.LeaseID, Evidence: Digest{9}, ArmManifest: sha256.Sum256(manifest), Released: true, InventoryVerified: true}
+			if verifyClosure(cfg, manifest, closure, 4) == nil {
 				t.Fatal("invalid sequence accepted closure")
 			}
 		})
