@@ -24,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -152,19 +153,6 @@ func logAttachStats(stage string, oracle *sanpatch.Oracle) {
 		stage, st.ModulesPatched, st.PatchErrors, st.Accesses, st.Violations, fmt.Sprint(st.LastPatchErr))
 }
 
-// The parent selects the load mode before exec. A loader or tool can clear
-// LD_PRELOAD after loading the tool, so require observed coverage in the
-// preloaded arms instead of requiring that the variable survive startup.
-func checkAttachLoaderEnv(withoutNVBit bool) error {
-	if os.Getenv("CUDA_INJECTION64_PATH") != "" {
-		return fmt.Errorf("unexpected CUDA_INJECTION64_PATH")
-	}
-	if withoutNVBit && os.Getenv("LD_PRELOAD") != "" {
-		return fmt.Errorf("unexpected LD_PRELOAD in Route A-only diagnostic")
-	}
-	return nil
-}
-
 func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return fmt.Errorf("check inherited gpu-lock: %w", err)
@@ -173,7 +161,8 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	withoutSanpatch := sequence == "attach-nvbit"
 	diagnostic := withoutNVBit || withoutSanpatch || sequence == "attach-both"
 	if diagnostic {
-		if err := checkAttachLoaderEnv(withoutNVBit); err != nil {
+		fmt.Fprintln(os.Stderr, attachenv.Describe("child", os.Getenv))
+		if err := attachenv.Check(os.Getenv, withoutNVBit); err != nil {
 			return fmt.Errorf("sequence %s: %w", sequence, err)
 		}
 		sequence = "A"

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -157,7 +158,11 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		if runErr != nil {
 			manifest.Status[name] = runErr.Error()
 		}
-		if err := os.WriteFile(filepath.Join(receiptDir, name+".log"), out, 0o600); err != nil {
+		log := out
+		if diagnostic {
+			log = fmt.Appendf(nil, "%s\n%s\n%s", attachenv.Describe("parent", os.Getenv), attachenv.Describe("exec", envLookup(cmd.Env)), out)
+		}
+		if err := os.WriteFile(filepath.Join(receiptDir, name+".log"), log, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), name == "ABA", name == "attach-nvbit")
@@ -200,6 +205,17 @@ func calibrationEnv(base []string) []string {
 		return false
 	})
 	return append(env, "NOBANNER=1")
+}
+
+func envLookup(env []string) func(string) string {
+	return func(name string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			if key, value, ok := strings.Cut(env[i], "="); ok && key == name {
+				return value
+			}
+		}
+		return ""
+	}
 }
 
 func calibrationChildEnv(base []string, tool, outPath, name string, diagnostic bool) []string {

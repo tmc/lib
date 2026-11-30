@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
+)
 
 func TestAttachLoaderEnv(t *testing.T) {
 	for _, tt := range []struct {
@@ -20,9 +25,9 @@ func TestAttachLoaderEnv(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("LD_PRELOAD", tt.preload)
 			t.Setenv("CUDA_INJECTION64_PATH", tt.injection)
-			err := checkAttachLoaderEnv(tt.withoutNVBit)
+			err := attachenv.Check(os.Getenv, tt.withoutNVBit)
 			if got := err == nil; got != tt.wantOK {
-				t.Fatalf("checkAttachLoaderEnv = %v, want ok = %t", err, tt.wantOK)
+				t.Fatalf("attachenv.Check = %v, want ok = %t", err, tt.wantOK)
 			}
 		})
 	}
