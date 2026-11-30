@@ -31,7 +31,16 @@ func TestProcessWorkerHelper(t *testing.T) {
 }
 
 func runWireFixture(mode string) error {
-	role := launchjoin.Role(strings.TrimSuffix(mode, "-bad"))
+	roleName, variant, _ := strings.Cut(mode, ":")
+	role := launchjoin.Role(roleName)
+	if variant == "extra" {
+		f := os.NewFile(uintptr(scoredwire.ReplyFD+1), "artifact")
+		defer f.Close()
+		data, err := io.ReadAll(f)
+		if err != nil || string(data) != "owned artifact" {
+			return fmt.Errorf("extra descriptor: %q, %v", data, err)
+		}
+	}
 	in := os.NewFile(uintptr(scoredwire.RequestFD), "requests")
 	out := os.NewFile(uintptr(scoredwire.ReplyFD), "replies")
 	defer in.Close()
@@ -48,14 +57,31 @@ func runWireFixture(mode string) error {
 	for {
 		req, err := scoredwire.ReadRequest(in)
 		if errors.Is(err, io.EOF) {
-			return scoredwire.WriteDone(out, scoredwire.Done{Role: role, Nonce: nonce, Completed: n})
+			done := scoredwire.Done{Role: role, Nonce: nonce, Completed: n}
+			switch variant {
+			case "bad_count":
+				done.Completed--
+			case "bad_identity":
+				done.Nonce = strings.Repeat("c", 32)
+			}
+			if err := scoredwire.WriteDone(out, done); err != nil {
+				return err
+			}
+			switch variant {
+			case "trailing":
+				_, err := out.Write([]byte{1})
+				return err
+			case "nonzero_exit":
+				return errors.New("fixture failure after Done")
+			}
+			return nil
 		}
 		if err != nil {
 			return err
 		}
 		n++
 		key := scoredwire.Key(req)
-		if mode == "nvbit-bad" {
+		if variant == "bad_key" {
 			key.InputSHA256 = testDigest
 		}
 		reply := scoredwire.Reply{Key: key, Role: role, Nonce: nonce, Output: req.Input.Reference()}
@@ -73,11 +99,17 @@ func runWireFixture(mode string) error {
 
 func TestPipeWorkersJoinOrRejectMutant(t *testing.T) {
 	for _, tt := range []struct {
-		name string
-		peer string
+		name       string
+		peer       string
+		wantError  string
+		wantJoined int
 	}{
-		{"valid", "nvbit"},
-		{"bad_key", "nvbit-bad"},
+		{"valid", "nvbit", "", 14},
+		{"bad_key", "nvbit:bad_key", "launch identity differs", 0},
+		{"bad_count", "nvbit:bad_count", "closure differs from plan", 14},
+		{"bad_identity", "nvbit:bad_identity", "closure differs from plan", 14},
+		{"trailing", "nvbit:trailing", "expected fixture stream EOF", 14},
+		{"nonzero_exit", "nvbit:nonzero_exit", "exit status 1", 14},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			nonce := strings.Repeat("a", 32)
@@ -93,6 +125,18 @@ func TestPipeWorkersJoinOrRejectMutant(t *testing.T) {
 				}
 				cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestProcessWorkerHelper$")
 				cmd.Env = append(os.Environ(), childModeEnv+"="+mode)
+				if mode == "route-a:extra" {
+					path := filepath.Join(dir, "artifact")
+					if err := os.WriteFile(path, []byte("owned artifact"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					f, err := os.Open(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer f.Close()
+					cmd.ExtraFiles = []*os.File{f}
+				}
 				w, err := startPipeWorker(cmd, log, role, nonce)
 				if err != nil {
 					t.Fatal(err)
@@ -108,13 +152,13 @@ func TestPipeWorkersJoinOrRejectMutant(t *testing.T) {
 				})
 				return w
 			}
-			a, b := start(launchjoin.RouteA, "route-a"), start(launchjoin.NVBit, tt.peer)
+			a, b := start(launchjoin.RouteA, "route-a:extra"), start(launchjoin.NVBit, tt.peer)
 			receipt, err := RunSmoke(t.Context(), filepath.Join(dir, "arm"), cfg, a, b,
 				func(n uint64, in experiment.Input) launchjoin.Key {
 					return scoredwire.Key(scoredwire.Request{Ordinal: n, Input: in})
 				})
-			if tt.name == "bad_key" {
-				if err == nil || !strings.Contains(err.Error(), "launch identity differs") || receipt.Joined != 0 || receipt.Result.Complete {
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) || receipt.Joined != tt.wantJoined || receipt.Result.Complete {
 					t.Fatalf("receipt=%+v err=%v", receipt, err)
 				}
 			} else if err != nil || receipt.Joined != cfg.Experiment.Count || !receipt.Result.Complete {

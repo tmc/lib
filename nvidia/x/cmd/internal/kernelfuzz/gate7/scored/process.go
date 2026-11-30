@@ -133,7 +133,7 @@ func startPipeWorker(cmd *exec.Cmd, log *os.File, role launchjoin.Role, nonce st
 		return nil, err
 	}
 	defer childOutput.Close()
-	cmd.ExtraFiles = []*os.File{childInput, childOutput}
+	cmd.ExtraFiles = append([]*os.File{childInput, childOutput}, cmd.ExtraFiles...)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		parentInput.Close()
