@@ -1,13 +1,17 @@
 package gate7_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/coveragefile"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
 )
 
 func TestAttachNVBitSubprocess(t *testing.T) {
@@ -36,6 +40,31 @@ func TestAttachNVBitSubprocess(t *testing.T) {
 	}
 }
 
+func TestAttachNVBitAbsentSubprocess(t *testing.T) {
+	for _, arm := range []string{"attach-nvbit", "attach-both"} {
+		t.Run(arm, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "live.cov")
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAttachLoaderSubprocess$", "--", "no-nvbit")
+			// Request the NVBit evidence settings without loading a tool.
+			cmd.Env = calibrationChildEnv(os.Environ(), "", path, arm, true)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "NVBit coverage refused: read snapshot:") {
+				t.Fatalf("no-NVBit subprocess: %v\n%s", err, out)
+			}
+			t.Logf("no-tool child exited %d; production coverage reader rejected the missing snapshot", exit.ExitCode())
+			err = checkAttachTelemetry(arm, string(out))
+			if err == nil || !strings.Contains(err.Error(), `"nvbit callback=fixture-launch-enter context=" present=false, want true`) {
+				t.Fatalf("no-NVBit telemetry: %v", err)
+			}
+			t.Logf("production telemetry validator also refused: %v", err)
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected coverage artifact: %v", err)
+			}
+		})
+	}
+}
+
 func TestAttachLoaderSubprocess(t *testing.T) {
 	if len(os.Args) != 4 || os.Args[2] != "--" {
 		t.Skip("subprocess fixture")
@@ -58,6 +87,15 @@ func TestAttachLoaderSubprocess(t *testing.T) {
 			fmt.Printf("attach-env check=%q\n", err)
 			t.Fatal(err)
 		}
+	case "no-nvbit":
+		if err := attachenv.Check(os.Getenv, false); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := coveragefile.Read(os.Getenv(nvbitcov.EnvOutPath))
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("want missing NVBit snapshot, got %v", err)
+		}
+		t.Fatalf("NVBit coverage refused: %v", err)
 	default:
 		t.Fatal("unknown subprocess fixture phase")
 	}

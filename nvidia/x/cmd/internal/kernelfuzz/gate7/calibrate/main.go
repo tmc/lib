@@ -25,6 +25,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/coveragefile"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -325,13 +326,9 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if withoutNVBit {
 			return enc.Encode(record)
 		}
-		raw, err := os.ReadFile(outPath)
+		raw, current, err := coveragefile.Read(outPath)
 		if err != nil {
-			return fmt.Errorf("launch %d NVBit snapshot: %w", i+1, err)
-		}
-		current, err := nvbitcov.Parse(bytes.NewReader(raw))
-		if err != nil {
-			return fmt.Errorf("launch %d decode NVBit snapshot: %w", i+1, err)
+			return fmt.Errorf("launch %d NVBit: %w", i+1, err)
 		}
 		snapshot := fmt.Sprintf("launch-%03d.cov", i+1)
 		if err := os.WriteFile(filepath.Join(dir, snapshot), raw, 0o600); err != nil {

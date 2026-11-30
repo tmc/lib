@@ -236,9 +236,9 @@ func checkAttachTelemetry(name, output string) error {
 		prefix string
 		want   bool
 	}{
+		{"nvbit callback=fixture-launch-enter context=", name != "attach-route-a"},
 		{"cuda stage=primary context=", true},
 		{"sanpatch callback=launch-begin context=", name != "attach-nvbit"},
-		{"nvbit callback=fixture-launch-enter context=", name != "attach-route-a"},
 	} {
 		var observed bool
 		for line := range strings.SplitSeq(output, "\n") {
