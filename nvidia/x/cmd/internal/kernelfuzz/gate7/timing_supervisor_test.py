@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import timing_supervisor as runner
 
@@ -21,7 +22,7 @@ class ClosureTest(unittest.TestCase):
         }
         self.start = 100 * runner.SECOND
         self.holder = {
-            "lease_id": self.lease, "owner_pid": 100, "epoch": 100,
+            "lease_id": self.lease, "owner_pid": 100, "epoch": 100, "owner_pgid": 500,
             "entry_monotonic_ns": self.start + runner.SECOND,
             "entry_wall_ns": self.start + runner.SECOND,
             "lease_start_monotonic_ns": self.start,
@@ -42,7 +43,9 @@ class ClosureTest(unittest.TestCase):
             "LeaseID": self.lease,
             "Attempts": [{"Spec": {"Instance": str(i)}, "Receipt": {"Artifacts": [i] * 32}} for i in range(10)],
         })
-        (self.output / "owner.txt").write_text(f"pid=100 host=gb10 label={self.label} epoch=100 at=2000-01-01\n")
+        raw_owner = f"pid=100 host=gb10 label={self.label} epoch=100 at=2000-01-01"
+        (self.output / "owner-initial.txt").write_text(raw_owner + "\n")
+        (self.output / "owner.txt").write_text(raw_owner + " pgid=500\n")
         (self.output / "protocol.json").write_bytes(b"frozen")
         (self.output / "launcher.log").write_text(
             f"gpu-lock: acquired (label={self.label} lane=batch limit=1200s) — running: holder\n"
@@ -88,6 +91,46 @@ class ClosureTest(unittest.TestCase):
         (self.output / "after-apps.csv").write_text("GPU-a1b2, 123, stale, 33 MiB\n")
         with self.assertRaisesRegex(RuntimeError, "inventory is not empty"):
             runner.authenticate(self.output)
+
+
+class OwnerPublicationTest(unittest.TestCase):
+    def test_waits_for_bound_process_group(self):
+        initial = b"pid=100 host=gb10 label=gate7-timing-test epoch=10 at=t"
+        final = initial + b" pgid=500"
+        with (
+            mock.patch.object(Path, "read_bytes", side_effect=[initial, final]),
+            mock.patch.dict(runner.os.environ, {"GPU_LOCK_HELD": "100"}),
+            mock.patch.object(runner.os, "kill"),
+            mock.patch.object(runner.os, "getpgrp", return_value=500),
+            mock.patch.object(runner.time, "sleep"),
+        ):
+            self.assertEqual(runner.open_holder(Path("/unused"), "gate7-timing-test",
+                                              100 * runner.SECOND, 11 * runner.SECOND),
+                             (initial, final, 100, 10, 500, 99 * runner.SECOND))
+
+    def test_refuses_different_owner_while_waiting(self):
+        initial = b"pid=100 host=gb10 label=gate7-timing-test epoch=10 at=t"
+        final = b"pid=101 host=gb10 label=gate7-timing-test epoch=10 at=t pgid=500"
+        with (
+            mock.patch.object(Path, "read_bytes", side_effect=[initial, final]),
+            mock.patch.dict(runner.os.environ, {"GPU_LOCK_HELD": "100"}),
+            mock.patch.object(runner.os, "kill"),
+            mock.patch.object(runner.os, "getpgrp", return_value=500),
+            mock.patch.object(runner.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "owner changed"):
+                runner.open_holder(Path("/unused"), "gate7-timing-test", 100 * runner.SECOND, 11 * runner.SECOND)
+
+    def test_refuses_different_process_group(self):
+        raw = b"pid=100 host=gb10 label=gate7-timing-test epoch=10 at=t pgid=501"
+        with (
+            mock.patch.object(Path, "read_bytes", return_value=raw),
+            mock.patch.dict(runner.os.environ, {"GPU_LOCK_HELD": "100"}),
+            mock.patch.object(runner.os, "kill"),
+            mock.patch.object(runner.os, "getpgrp", return_value=500),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "published gpu-lock process group"):
+                runner.open_holder(Path("/unused"), "gate7-timing-test", 100 * runner.SECOND, 11 * runner.SECOND)
 
 
 if __name__ == "__main__":

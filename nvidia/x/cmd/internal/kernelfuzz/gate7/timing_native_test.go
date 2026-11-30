@@ -58,8 +58,9 @@ func runTimingHolder(t *testing.T, dir string, protocol gate7timing.Protocol) {
 		t.Fatal(err)
 	}
 	leaseID := fmt.Sprintf("%s:%d:%d", owner.Label, owner.PID, owner.Epoch)
-	if leaseID != os.Getenv("GATE7_TIMING_LEASE_ID") {
-		t.Fatal("timing holder identity differs from supervisor")
+	pgid, err := unix.Getpgid(0)
+	if err != nil || owner.PGID <= 1 || owner.PGID != pgid || leaseID != os.Getenv("GATE7_TIMING_LEASE_ID") {
+		t.Fatal("timing holder identity or process group differs from supervisor")
 	}
 	// On Linux Python and Go both sample CLOCK_MONOTONIC. Bridge
 	// the holder's conservative acquisition point into Go's local time.
@@ -144,7 +145,7 @@ func verifyTimingRelease(t *testing.T, dir string, protocol gate7timing.Protocol
 		t.Fatal(err)
 	}
 	for _, name := range []string{"prelease.json", "protocol.json", "holder.json", "launcher.log",
-		"launcher.json", "owner.txt", "before-device.csv", "before-apps.csv", "after-device.csv",
+		"launcher.json", "owner-initial.txt", "owner.txt", "before-device.csv", "before-apps.csv", "after-device.csv",
 		"after-apps.csv", "build-artifacts.json", "timing-config.json", "timing-manifest.json", "holder.log"} {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != evidence.Files[name] {

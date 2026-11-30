@@ -23,10 +23,11 @@ TEARDOWN = 1050 * SECOND
 WATCHDOG = TEARDOWN - 5 * SECOND
 LIMIT = 1200 * SECOND
 DISK_MIN = 10 * 1024**3
+OWNER_PUBLICATION = 2 * SECOND
 PACKAGE = Path("nvidia/x/cmd/internal/kernelfuzz/gate7")
 ARTIFACTS = (
     "prelease.json", "protocol.json", "holder.json", "launcher.log",
-    "launcher.json", "owner.txt", "before-device.csv", "before-apps.csv",
+    "launcher.json", "owner-initial.txt", "owner.txt", "before-device.csv", "before-apps.csv",
     "after-device.csv", "after-apps.csv", "build-artifacts.json",
     "timing-config.json", "timing-manifest.json", "holder.log",
 )
@@ -122,20 +123,37 @@ def verify_tools(plan, output):
     require(digest(output / "go.work") == plan["go_work_sha256"], "prelease workspace changed")
 
 
-def open_holder(owner_dir, label, entry_ns, wall_ns):
-    owner = (owner_dir / "owner").read_bytes()
-    pairs = [field.split("=", 1) for field in owner.decode().split()]
+def owner_fields(raw):
+    pairs = [field.split("=", 1) for field in raw.decode().split()]
     fields = dict(pairs)
     require(len(fields) == len(pairs), "duplicate lease owner field")
+    return fields
+
+
+def open_holder(owner_dir, label, entry_ns, wall_ns):
+    path = owner_dir / "owner"
+    initial = final = path.read_bytes()
+    fields = owner_fields(initial)
     pid, epoch = int(fields["pid"]), int(fields["epoch"])
     require(pid > 1 and str(pid) == os.environ.get("GPU_LOCK_HELD"), "missing inherited owner PID")
     require(fields["label"] == label, "inherited owner label mismatch")
     os.kill(pid, 0)
-    # gpu-lock's epoch has whole-second resolution. Use the start of that
-    # second so startup preceding the holder sample is charged to the lease.
+    publication_deadline = time.monotonic_ns() + OWNER_PUBLICATION
+    published = fields
+    while "pgid" not in published:
+        delay = (publication_deadline - time.monotonic_ns()) / SECOND
+        require(delay > 0, "gpu-lock did not publish its holder process group")
+        time.sleep(min(0.02, delay))
+        final = path.read_bytes()
+        published = owner_fields(final)
+        require(all(published.get(k) == v for k, v in fields.items()),
+                "inherited lease owner changed during process-group publication")
+    pgid = int(published["pgid"])
+    require(pgid > 1 and pgid == os.getpgrp(), "holder not in the published gpu-lock process group")
+    # Charge the whole acquisition second, including work before publication.
     age = wall_ns - epoch * SECOND
     require(0 <= age < CANCEL, "inherited owner epoch outside lease budget")
-    return owner, pid, epoch, entry_ns - age
+    return initial, final, pid, epoch, pgid, entry_ns - age
 
 
 def query_inventory(plan, output, phase, start):
@@ -203,11 +221,12 @@ def stop_holder(signum, _frame):
 def run_holder(output, label):
     entry_ns, wall_ns = time.monotonic_ns(), time.time_ns()
     plan = load(output / "prelease.json")
-    owner, pid, epoch, start = open_holder(Path(plan["lock_dir"]), label, entry_ns, wall_ns)
+    initial, owner, pid, epoch, pgid, start = open_holder(Path(plan["lock_dir"]), label, entry_ns, wall_ns)
+    save(output / "owner-initial.txt", initial)
     save(output / "owner.txt", owner)
     lease = f"{label}:{pid}:{epoch}"
     status = {
-        "lease_id": lease, "owner_pid": pid, "epoch": epoch,
+        "lease_id": lease, "owner_pid": pid, "epoch": epoch, "owner_pgid": pgid,
         "entry_monotonic_ns": entry_ns, "entry_wall_ns": wall_ns,
         "lease_start_monotonic_ns": start, "runner_exit": None,
     }
@@ -271,8 +290,11 @@ def authenticate(output):
                             ("prelease.json", "launcher.json", "holder.json"))
     label, pid, epoch = plan["label"], holder["owner_pid"], holder["epoch"]
     lease = f"{label}:{pid}:{epoch}"
-    owner = (output / "owner.txt").read_text().split()
-    require(f"pid={pid}" in owner and f"label={label}" in owner and f"epoch={epoch}" in owner
+    initial = owner_fields((output / "owner-initial.txt").read_bytes())
+    owner = owner_fields((output / "owner.txt").read_bytes())
+    require(owner.get("pid") == str(pid) and owner.get("label") == label and owner.get("epoch") == str(epoch)
+            and owner.get("pgid") == str(holder["owner_pgid"]) and holder["owner_pgid"] > 1
+            and all(owner.get(k) == v for k, v in initial.items())
             and pid == launch["pid"] and holder["lease_id"] == lease,
             "launcher, owner, and holder identities disagree")
     require(launch["exit"] == holder["runner_exit"] == 0 and not holder["runner_group_killed"],
