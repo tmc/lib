@@ -1,4 +1,4 @@
-package timing
+package gate7timing
 
 import (
 	"context"

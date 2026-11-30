@@ -1,6 +1,6 @@
-// Package timing validates an unscored Gate 7 qualification schedule. It has
+// Package gate7timing validates an unscored Gate 7 qualification schedule. It has
 // no native entry point and acquires no GPU resources.
-package timing
+package gate7timing
 
 import (
 	"bytes"

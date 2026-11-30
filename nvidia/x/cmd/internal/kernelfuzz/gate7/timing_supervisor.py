@@ -337,7 +337,7 @@ def supervise(args):
     require(Path(__file__).resolve() == source / PACKAGE / "timing_supervisor.py",
             "run the exact supervisor from its signed source")
     clean_source(source, args.head)
-    protocol = source / PACKAGE / "timing/protocol.json"
+    protocol = source / PACKAGE / "gate7timing/protocol.json"
     require(digest(protocol) == args.protocol_sha256, "frozen protocol does not match signed preregistration")
     tools = {}
     for name in ("go", "cc", "cxx", "nvcc", "gpu_lock", "nvidia_smi"):

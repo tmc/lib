@@ -14,31 +14,31 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/experiment"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/gate7timing"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredartifact"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredwire"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/launchjoin"
-	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/timing"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // TimingRunner adapts the sealed fixed-fixture artifact set to the frozen
 // unscored arm schedule. The caller verifies the outer lease closure.
-func TimingRunner(files *scoredartifact.Set) timing.RunArm {
-	return func(ctx context.Context, arm timing.Arm, dir string) (timing.ArmReceipt, error) {
+func TimingRunner(files *scoredartifact.Set) gate7timing.RunArm {
+	return func(ctx context.Context, arm gate7timing.Arm, dir string) (gate7timing.ArmReceipt, error) {
 		return runTimingArm(ctx, arm, dir, files)
 	}
 }
 
-func runTimingArm(ctx context.Context, arm timing.Arm, dir string, files *scoredartifact.Set) (timing.ArmReceipt, error) {
-	out := timing.ArmReceipt{Arm: arm}
+func runTimingArm(ctx context.Context, arm gate7timing.Arm, dir string, files *scoredartifact.Set) (gate7timing.ArmReceipt, error) {
+	out := gate7timing.ArmReceipt{Arm: arm}
 	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return out, err
 	}
 	if files == nil || !filepath.IsAbs(dir) || arm.Inputs != scoredwire.TimingLaunches {
 		return out, fmt.Errorf("invalid timing arm fixture, path or input count")
 	}
-	protocol := timing.FrozenProtocol()
-	checked, err := timing.CheckProtocol(protocol)
+	protocol := gate7timing.FrozenProtocol()
+	checked, err := gate7timing.CheckProtocol(protocol)
 	if err != nil {
 		return out, err
 	}
@@ -104,7 +104,7 @@ func runTimingArm(ctx context.Context, arm timing.Arm, dir string, files *scored
 	if err != nil {
 		return out, err
 	}
-	out.Witness = timing.Digest(w.Hash)
+	out.Witness = gate7timing.Digest(w.Hash)
 	counts := struct {
 		RawSnapshotBytes int64
 		WitnessReadNS    int64
@@ -121,7 +121,7 @@ func runTimingArm(ctx context.Context, arm timing.Arm, dir string, files *scored
 }
 
 type childCustody struct {
-	Process timing.Process
+	Process gate7timing.Process
 	Ready   Ready
 	PID     int
 	Started time.Time
@@ -149,8 +149,8 @@ func (w *pipeWorker) custody() childCustody {
 
 // digestInventory binds every retained regular file, including the raw
 // snapshots and child logs. WalkDir traverses names in lexical order.
-func digestInventory(ctx context.Context, dir string, durable bool) (timing.Digest, error) {
-	var result timing.Digest
+func digestInventory(ctx context.Context, dir string, durable bool) (gate7timing.Digest, error) {
+	var result gate7timing.Digest
 	sum := sha256.New()
 	enc := json.NewEncoder(sum)
 	if err := enc.Encode("gate7-timing-artifacts-v1"); err != nil {
@@ -207,7 +207,7 @@ func digestInventory(ctx context.Context, dir string, durable bool) (timing.Dige
 
 // VerifyTimingEvidence reconstructs an arm witness from the raw, retained
 // evidence after the children exit. It does not verify the outer lease.
-func VerifyTimingEvidence(ctx context.Context, armDir string, r timing.ArmReceipt) error {
+func VerifyTimingEvidence(ctx context.Context, armDir string, r gate7timing.ArmReceipt) error {
 	if !r.Finalized || r.Inputs != scoredwire.TimingLaunches || r.Joined != r.Inputs ||
 		r.FirstOrdinal != 1 || r.LastOrdinal != r.Inputs {
 		return fmt.Errorf("invalid completed timing arm receipt")
@@ -229,7 +229,7 @@ func VerifyTimingEvidence(ctx context.Context, armDir string, r timing.ArmReceip
 	if err != nil {
 		return err
 	}
-	checked, err := timing.CheckProtocol(protocol)
+	checked, err := gate7timing.CheckProtocol(protocol)
 	if err != nil || checked.Digest() != r.Protocol {
 		return fmt.Errorf("retained protocol differs from timing arm")
 	}
@@ -242,7 +242,7 @@ func VerifyTimingEvidence(ctx context.Context, armDir string, r timing.ArmReceip
 	}
 	roles := [...]launchjoin.Role{launchjoin.RouteA, launchjoin.NVBit}
 	pins := [...]string{cfg.PatchSHA256, cfg.NVBitSHA256}
-	processes := [...]timing.Process{r.RouteA, r.NVBit}
+	processes := [...]gate7timing.Process{r.RouteA, r.NVBit}
 	for i, child := range children {
 		ready, proc := child.Ready, child.Process
 		if ready.Role != roles[i] || ready.Nonce != cfg.Nonce || ready.ProtocolSHA256 != cfg.ProtocolSHA256 ||
@@ -265,7 +265,7 @@ func VerifyTimingEvidence(ctx context.Context, armDir string, r timing.ArmReceip
 	if err != nil {
 		return err
 	}
-	if timing.Digest(w.Hash) != r.Witness {
+	if gate7timing.Digest(w.Hash) != r.Witness {
 		return fmt.Errorf("reconstructed timing witness differs from receipt")
 	}
 	raw, err := digestInventory(ctx, dir, false)

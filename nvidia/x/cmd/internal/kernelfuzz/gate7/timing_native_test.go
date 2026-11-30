@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/gate7timing"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredartifact"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/scored"
-	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/timing"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"golang.org/x/sys/unix"
 )
@@ -34,7 +34,7 @@ func TestGate7TimingSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	protocol, err := timing.CheckProtocol(data)
+	protocol, err := gate7timing.CheckProtocol(data)
 	if err != nil || fmt.Sprintf("%x", protocol.Digest()) != os.Getenv("GATE7_TIMING_PROTOCOL_SHA256") {
 		t.Fatalf("signed protocol pin refused: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestGate7TimingSupervisor(t *testing.T) {
 	}
 }
 
-func runTimingHolder(t *testing.T, dir string, protocol timing.Protocol) {
+func runTimingHolder(t *testing.T, dir string, protocol gate7timing.Protocol) {
 	now := time.Now()
 	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
 		t.Fatal("Gate 7 timing requires linux/arm64 GB10")
@@ -99,7 +99,7 @@ func runTimingHolder(t *testing.T, dir string, protocol timing.Protocol) {
 	sealed := artifacts.Pins()
 	build.Pins = &sealed
 	writeTimingEvidence(t, dir, "build-artifacts.json", build)
-	pins := timing.Pins{
+	pins := gate7timing.Pins{
 		Protocol: protocol.Digest(), Runner: timingDigest(t, sealed.HarnessSHA256),
 		RouteA: timingDigest(t, sealed.PatchSHA256), NVBit: timingDigest(t, sealed.NVBitSHA256),
 		Fixture: timingDigest(t, sealed.FixtureSHA256), Tools: timingDigest(t, sealed.ToolsSHA256),
@@ -109,15 +109,15 @@ func runTimingHolder(t *testing.T, dir string, protocol timing.Protocol) {
 		t.Fatal(err)
 	}
 	writeTimingEvidence(t, dir, "timing-config.json", cfg)
-	result, err := timing.Run(t.Context(), cfg, scored.TimingRunner(artifacts))
+	result, err := gate7timing.Run(t.Context(), cfg, scored.TimingRunner(artifacts))
 	writeTimingEvidence(t, dir, "timing-manifest.json", result)
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func verifyTimingRelease(t *testing.T, dir string, protocol timing.Protocol) {
-	var saved timing.Config
+func verifyTimingRelease(t *testing.T, dir string, protocol gate7timing.Protocol) {
+	var saved gate7timing.Config
 	readTimingEvidence(t, dir, "timing-config.json", &saved)
 	arms := filepath.Join(dir, "arms")
 	cfg, err := protocol.Config(saved.Pins, saved.LeaseID, saved.LeaseStart, arms)
@@ -151,14 +151,14 @@ func verifyTimingRelease(t *testing.T, dir string, protocol timing.Protocol) {
 			t.Fatalf("closure digest mismatch for %s: %v", name, err)
 		}
 	}
-	closure := timing.Closure{
+	closure := gate7timing.Closure{
 		LeaseID: evidence.LeaseID, Evidence: sha256.Sum256(raw), ArmManifest: sha256.Sum256(manifest),
 		Released: evidence.Released, ExitCode: evidence.LauncherExit, InventoryVerified: evidence.InventoryVerified,
 	}
-	if err := timing.VerifyClosure(cfg, manifest, closure); err != nil {
+	if err := gate7timing.VerifyClosure(cfg, manifest, closure); err != nil {
 		t.Fatal(err)
 	}
-	var result timing.Result
+	var result gate7timing.Result
 	if err := json.Unmarshal(manifest, &result); err != nil {
 		t.Fatal(err)
 	}
@@ -175,9 +175,9 @@ func verifyTimingRelease(t *testing.T, dir string, protocol timing.Protocol) {
 	}
 }
 
-func timingDigest(t *testing.T, s string) timing.Digest {
+func timingDigest(t *testing.T, s string) gate7timing.Digest {
 	t.Helper()
-	var out timing.Digest
+	var out gate7timing.Digest
 	n, err := hex.Decode(out[:], []byte(s))
 	if err != nil || n != len(out) || len(s) != hex.EncodedLen(len(out)) {
 		t.Fatalf("invalid sealed artifact digest %q", s)
