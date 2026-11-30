@@ -463,6 +463,9 @@ void nvbit_at_init() {
     if (const char* t = std::getenv("NVBITCOV_TRACE_CONTEXT")) {
         g_trace_context = (std::strcmp(t, "1") == 0);
     }
+    if (g_trace_context) {
+        std::fprintf(stderr, "nvbit stage=initialized\n");
+    }
     if (const char* q = std::getenv("NVBITCOV_QUIET")) {
         g_quiet = (std::strcmp(q, "1") == 0);
     }

@@ -160,11 +160,18 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	}
 	withoutNVBit := sequence == "attach-route-a"
 	withoutSanpatch := sequence == "attach-nvbit"
-	diagnostic := withoutNVBit || withoutSanpatch || sequence == "attach-both"
+	lateInjection := sequence == "attach-order-injection"
+	orderDiagnostic := lateInjection || sequence == "attach-order-preload"
+	diagnostic := withoutNVBit || withoutSanpatch || sequence == "attach-both" || orderDiagnostic
 	if diagnostic {
 		fmt.Fprintln(os.Stderr, attachenv.Describe("child", os.Getenv))
 		if err := attachenv.Check(os.Getenv, withoutNVBit); err != nil {
 			return fmt.Errorf("sequence %s: %w", sequence, err)
+		}
+		if lateInjection {
+			if err := attachenv.CheckInjection(os.Getenv); err != nil {
+				return err
+			}
 		}
 		sequence = "A"
 	}
@@ -208,6 +215,7 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		return err
 	}
 	var oracle *sanpatch.Oracle
+	var attachErr error
 	if !withoutSanpatch {
 		patch, err := os.ReadFile(patchPath)
 		if err != nil {
@@ -219,15 +227,30 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		}
 		oracle, err = sanpatch.Install(cfg)
 		if err != nil {
-			return fmt.Errorf("install sanpatch: %w", err)
+			attachErr = fmt.Errorf("install sanpatch: %w", err)
+			if !orderDiagnostic || lateInjection {
+				return attachErr
+			}
+			fmt.Fprintln(os.Stderr, attachErr)
+			defer func() { err = errors.Join(err, attachErr) }()
+		} else {
+			defer func() { err = errors.Join(err, oracle.Close()) }()
+			if diagnostic {
+				logAttachStats("installed", oracle)
+			}
 		}
-		defer func() { err = errors.Join(err, oracle.Close()) }()
-		if diagnostic {
-			logAttachStats("installed", oracle)
+	}
+	if lateInjection {
+		if err := os.Setenv("CUDA_INJECTION64_PATH", os.Getenv(attachenv.StagedInjection)); err != nil {
+			return fmt.Errorf("enable delayed CUDA injection: %w", err)
 		}
+		fmt.Fprintln(os.Stderr, "cuda stage=injection-armed")
 	}
 	if err := driver.Load(""); err != nil {
 		return err
+	}
+	if orderDiagnostic {
+		fmt.Fprintln(os.Stderr, "cuda stage=init-enter")
 	}
 	if err := cuda.Init(); err != nil {
 		return err
@@ -295,22 +318,16 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		}
 		var mem sanpatch.Tracker
 		if oracle != nil {
-			if diagnostic {
-				logAttachStats("before-snapshot", oracle)
-			}
-			var err error
-			mem, err = oracle.Snapshot(context.Raw(), stream.Raw())
-			if diagnostic {
-				logAttachStats("after-snapshot", oracle)
-			}
+			mem, err = snapshot(context.Raw(), stream.Raw(), oracle, diagnostic, i+1)
 			if err != nil {
-				return fmt.Errorf("launch %d sanpatch snapshot: %w", i+1, err)
-			}
-			if err := sanpatch.CheckLiveness(oracle.Stats()); err != nil {
-				return fmt.Errorf("launch %d sanpatch: %w", i+1, err)
-			}
-			if mem.Violations != 0 {
-				return fmt.Errorf("launch %d sanpatch: %d violations", i+1, mem.Violations)
+				if !orderDiagnostic {
+					return err
+				}
+				snapshotErr := err
+				defer func() { err = errors.Join(err, snapshotErr) }()
+				fmt.Fprintln(os.Stderr, snapshotErr)
+			} else if orderDiagnostic {
+				fmt.Fprintf(os.Stderr, "sanpatch stage=verified accesses=%d violations=%d\n", mem.Accesses, mem.Violations)
 			}
 		}
 		if err := out.CopyToHost(host); err != nil {
@@ -318,6 +335,9 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		}
 		if err := kernelfuzz.CompareFP64(host, reference(mode), kernelfuzz.Tolerance{}); err != nil {
 			return fmt.Errorf("launch %d: %w", i+1, err)
+		}
+		if orderDiagnostic {
+			fmt.Fprintln(os.Stderr, "fixture stage=fp64-match")
 		}
 		record := sample{
 			Launch: i + 1, Mode: string(mode), WithoutSanpatch: withoutSanpatch,
@@ -338,6 +358,9 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if err != nil {
 			return fmt.Errorf("launch %d NVBit feedback: %w", i+1, err)
 		}
+		if orderDiagnostic {
+			fmt.Fprintf(os.Stderr, "nvbit stage=verified snapshot=%s blocks=%d\n", snapshot, len(feedback.Blocks))
+		}
 		ref, isReplay := refs[mode]
 		match := isReplay && sameFeedback(feedback, ref.Feedback) && mem.Accesses == ref.Accesses
 		record.Snapshot = snapshot
@@ -356,4 +379,24 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		previous = current
 	}
 	return nil
+}
+
+func snapshot(ctx driver.Context, stream driver.Stream, oracle *sanpatch.Oracle, diagnostic bool, launch int) (sanpatch.Tracker, error) {
+	if diagnostic {
+		logAttachStats("before-snapshot", oracle)
+	}
+	mem, err := oracle.Snapshot(ctx, stream)
+	if diagnostic {
+		logAttachStats("after-snapshot", oracle)
+	}
+	if err != nil {
+		return mem, fmt.Errorf("launch %d sanpatch snapshot: %w", launch, err)
+	}
+	if err := sanpatch.CheckLiveness(oracle.Stats()); err != nil {
+		return mem, fmt.Errorf("launch %d sanpatch: %w", launch, err)
+	}
+	if mem.Violations != 0 {
+		return mem, fmt.Errorf("launch %d sanpatch: %d violations", launch, mem.Violations)
+	}
+	return mem, nil
 }

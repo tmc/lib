@@ -202,8 +202,8 @@ type Config struct {
 	// [sanitizer.InstructionGlobalMemoryAccess].
 	Instruction sanitizer.InstructionId
 
-	// ContextLog receives process-local context handles from the existing
-	// module and launch callbacks for diagnostics. Its Write must not call
+	// ContextLog receives subscription results and process-local context
+	// handles from module and launch callbacks. Its Write must not call
 	// CUDA. A nil writer disables logging.
 	ContextLog io.Writer
 }
@@ -263,7 +263,7 @@ func defaultSanOps() sanOps {
 // context must be serialized with [Oracle.Snapshot] (at most one in-flight
 // launch per context).
 type Oracle struct {
-	sub         *sanitizer.Subscription
+	sub         subscription
 	cubin       []byte
 	info        PatchCubinInfo
 	symbol      string
@@ -330,18 +330,54 @@ func Install(cfg Config) (*Oracle, error) {
 		contexts:    make(map[driver.Context]*ctxState),
 	}
 
-	sub, err := sanitizer.SubscribeFunc(o.onCallback, 0)
+	if err := o.installSubscription(func() (subscription, error) {
+		return sanitizer.SubscribeFunc(o.onCallback, 0)
+	}); err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+type subscription interface {
+	EnableDomain(bool, sanitizer.CallbackDomain) error
+	Unsubscribe() error
+}
+
+func (o *Oracle) installSubscription(subscribe func() (subscription, error)) error {
+	sub, err := subscribe()
+	o.logSubscriptionResult("subscribe", err)
 	if err != nil {
-		return nil, fmt.Errorf("sanpatch: install: subscribe: %w", err)
+		return fmt.Errorf("sanpatch: install: subscribe: %w", err)
 	}
 	for _, dom := range []sanitizer.CallbackDomain{sanitizer.CbDomainResource, sanitizer.CbDomainLaunch} {
-		if err := sub.EnableDomain(true, dom); err != nil {
+		err := sub.EnableDomain(true, dom)
+		o.logSubscriptionResult("enable-"+dom.String(), err)
+		if err != nil {
 			_ = sub.Unsubscribe()
-			return nil, fmt.Errorf("sanpatch: install: enable domain %v: %w", dom, err)
+			return fmt.Errorf("sanpatch: install: enable domain %v: %w", dom, err)
 		}
 	}
 	o.sub = sub
-	return o, nil
+	return nil
+}
+
+func (o *Oracle) logSubscriptionResult(operation string, err error) {
+	if o.contextLog == nil {
+		return
+	}
+	o.contextLogMu.Lock()
+	defer o.contextLogMu.Unlock()
+	switch {
+	case err == nil:
+		fmt.Fprintf(o.contextLog, "sanpatch operation=%s result=0\n", operation)
+	default:
+		var result sanitizer.Result
+		if errors.As(err, &result) {
+			fmt.Fprintf(o.contextLog, "sanpatch operation=%s result=%d error=%q\n", operation, result.Code(), err)
+		} else {
+			fmt.Fprintf(o.contextLog, "sanpatch operation=%s result=unavailable error=%q\n", operation, err)
+		}
+	}
 }
 
 // Info returns the validated ELF metadata of the installed patch cubin.

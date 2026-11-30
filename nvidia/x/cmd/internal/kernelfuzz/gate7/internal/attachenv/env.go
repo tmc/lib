@@ -4,8 +4,23 @@ package attachenv
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
+
+// StagedInjection is transferred to the driver environment only after sanpatch installation.
+const StagedInjection = "GATE7_NVBIT_INJECTION_PATH"
+
+// CheckInjection verifies the child starts without either CUDA load route armed.
+func CheckInjection(getenv func(string) string) error {
+	if err := Check(getenv, false); err != nil {
+		return err
+	}
+	if getenv("LD_PRELOAD") != "" || !filepath.IsAbs(getenv(StagedInjection)) {
+		return fmt.Errorf("delayed injection requires no preload and an absolute staged path")
+	}
+	return nil
+}
 
 // Check rejects alternate injection and visible preload in the Route A-only
 // child. In preloaded children, require observed coverage elsewhere because
@@ -27,7 +42,7 @@ func Describe(stage string, getenv func(string) string) string {
 	for _, key := range []string{
 		"LD_PRELOAD", "CUDA_INJECTION64_PATH",
 		"NVBITCOV_OUT", "NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER",
-		"NVBITCOV_TRACE_CONTEXT", "NOBANNER",
+		"NVBITCOV_TRACE_CONTEXT", "NOBANNER", StagedInjection,
 	} {
 		fmt.Fprintf(&out, " %s=%q", key, getenv(key))
 	}

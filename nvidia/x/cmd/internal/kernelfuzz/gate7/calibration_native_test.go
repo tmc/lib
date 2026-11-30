@@ -29,7 +29,7 @@ func TestNativeCalibration(t *testing.T) {
 	if os.Getenv("GATE7_NATIVE") != "1" {
 		t.Skip("set GATE7_NATIVE=1 inside a GB10 calibration lease")
 	}
-	testNativeCalibration(t, false)
+	testNativeCalibration(t, false, false)
 }
 
 // TestNativeAttachDiagnostic compares one launch of the same fixture in fresh
@@ -38,10 +38,18 @@ func TestNativeAttachDiagnostic(t *testing.T) {
 	if os.Getenv("GATE7_ATTACH_DIAGNOSTIC") != "1" {
 		t.Skip("set GATE7_ATTACH_DIAGNOSTIC=1 inside an allocated GB10 lease")
 	}
-	testNativeCalibration(t, true)
+	testNativeCalibration(t, true, false)
 }
 
-func testNativeCalibration(t *testing.T, diagnostic bool) {
+// TestNativeAttachOrder attempts the reverse order with delayed driver injection.
+func TestNativeAttachOrder(t *testing.T) {
+	if os.Getenv("GATE7_ORDER_DIAGNOSTIC") != "1" {
+		t.Skip("set GATE7_ORDER_DIAGNOSTIC=1 inside an allocated GB10 lease")
+	}
+	testNativeCalibration(t, true, true)
+}
+
+func testNativeCalibration(t *testing.T, diagnostic, orderDiagnostic bool) {
 	t.Helper()
 	lease, err := lock.Inherited(os.Getenv)
 	if err != nil {
@@ -122,6 +130,7 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		SHA256     map[string]string `json:"sha256"`
 		Completed  map[string]int    `json:"completed,omitempty"`
 		Status     map[string]string `json:"status,omitempty"`
+		Order      map[string]string `json:"observed_order,omitempty"`
 	}{
 		Diagnostic: diagnostic,
 		Head:       strings.TrimSpace(string(head)), Arch: arch, Inventory: strings.TrimSpace(string(inventory)),
@@ -146,6 +155,9 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 			t.Error(err)
 		}
 	}
+	if orderDiagnostic {
+		manifest.Order = make(map[string]string)
+	}
 	writeManifest()
 	defer writeManifest()
 	run := func(t *testing.T, name string, want int) {
@@ -165,6 +177,15 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		if err := os.WriteFile(filepath.Join(receiptDir, name+".log"), log, 0o600); err != nil {
 			t.Fatal(err)
 		}
+		var orderErr error
+		if orderDiagnostic {
+			orderErr = checkObservedAttachOrder(name, string(out))
+			manifest.Order[name] = "observed"
+			if orderErr != nil {
+				manifest.Order[name] = orderErr.Error()
+				t.Error(orderErr)
+			}
+		}
 		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), name == "ABA", name == "attach-nvbit")
 		manifest.Completed[name] = n
 		if runErr != nil {
@@ -181,7 +202,15 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 				t.Fatal(err)
 			}
 		}
-		manifest.Status[name] = "pass"
+		if orderErr == nil {
+			manifest.Status[name] = "pass"
+		}
+	}
+	if orderDiagnostic {
+		for _, name := range []string{"attach-order-preload", "attach-order-injection"} {
+			t.Run(name, func(t *testing.T) { run(t, name, 1) })
+		}
+		return
 	}
 	if diagnostic {
 		for _, name := range []string{"attach-route-a", "attach-nvbit", "attach-both"} {
@@ -199,7 +228,7 @@ func calibrationEnv(base []string) []string {
 	env = slices.DeleteFunc(env, func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
 		switch key {
-		case "LD_PRELOAD", "CUDA_INJECTION64_PATH", nvbitcov.EnvOutPath, "NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER", "NVBITCOV_TRACE_CONTEXT", "NOBANNER":
+		case "LD_PRELOAD", "CUDA_INJECTION64_PATH", attachenv.StagedInjection, nvbitcov.EnvOutPath, "NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER", "NVBITCOV_TRACE_CONTEXT", "NOBANNER":
 			return true
 		}
 		return false
@@ -223,7 +252,11 @@ func calibrationChildEnv(base []string, tool, outPath, name string, diagnostic b
 	if name == "attach-route-a" {
 		return env
 	}
-	env = nvbitcov.HarnessEnv(env, tool, outPath, false)
+	if name == "attach-order-injection" {
+		env = append(env, attachenv.StagedInjection+"="+tool, nvbitcov.EnvOutPath+"="+outPath)
+	} else {
+		env = nvbitcov.HarnessEnv(env, tool, outPath, false)
+	}
 	env = append(env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
 	if diagnostic {
 		env = append(env, "NVBITCOV_TRACE_CONTEXT=1")
@@ -324,3 +357,70 @@ extern "C" __global__ void gate7_calibration_probe(float* out, int n, int mode) 
     }
 }
 `
+
+func checkObservedAttachOrder(arm, output string) error {
+	const (
+		nvbit        = "nvbit stage=initialized"
+		subscribe    = "sanpatch operation=subscribe "
+		enableLaunch = "sanpatch operation=enable-CbDomainLaunch result=0"
+		armed        = "cuda stage=injection-armed"
+		primary      = "cuda stage=primary context="
+	)
+	if strings.Count(output, nvbit+"\n") != 1 {
+		return fmt.Errorf("%s: expected exactly one NVBit initialization marker", arm)
+	}
+	markers := []string{nvbit, subscribe, primary}
+	if arm == "attach-order-injection" {
+		markers = []string{enableLaunch, armed, nvbit, primary}
+	}
+	for _, marker := range markers {
+		i := strings.Index(output, marker)
+		if i < 0 {
+			return fmt.Errorf("%s: initialization order not observed at %q", arm, marker)
+		}
+		output = output[i+len(marker):]
+	}
+	return nil
+}
+
+func TestAttachOrderEvidence(t *testing.T) {
+	const (
+		nvbit     = "nvbit stage=initialized\n"
+		subscribe = "sanpatch operation=subscribe result=10\n"
+		domain    = "sanpatch operation=enable-CbDomainLaunch result=0\n"
+		armed     = "cuda stage=injection-armed\n"
+		primary   = "cuda stage=primary context=0x7\n"
+	)
+	for _, tt := range []struct {
+		name, arm, output string
+		ok                bool
+	}{
+		{"forward", "attach-order-preload", nvbit + subscribe + primary, true},
+		{"reversed", "attach-order-injection", domain + armed + nvbit + primary, true},
+		{"preloaded-by-mistake", "attach-order-injection", nvbit + domain + armed + primary, false},
+		{"duplicate-init", "attach-order-injection", nvbit + domain + armed + nvbit + primary, false},
+		{"injection-not-observed", "attach-order-injection", domain + armed + primary, false},
+		{"initialized-after-primary", "attach-order-injection", domain + armed + primary + nvbit, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := checkObservedAttachOrder(tt.arm, tt.output); (err == nil) != tt.ok {
+				t.Fatalf("checkObservedAttachOrder: %v, want success=%v", err, tt.ok)
+			}
+		})
+	}
+}
+
+func TestAttachOrderEnv(t *testing.T) {
+	env := envLookup(calibrationChildEnv([]string{"LD_PRELOAD=/stale", "CUDA_INJECTION64_PATH=/stale", attachenv.StagedInjection + "=/stale"}, "/fixture/tool.so", "/fixture/live.cov", "attach-order-injection", true))
+	if err := attachenv.CheckInjection(env); err != nil {
+		t.Fatal(err)
+	}
+	if got := env(attachenv.StagedInjection); got != "/fixture/tool.so" {
+		t.Fatalf("staged tool = %q", got)
+	}
+	for _, key := range []string{"LD_PRELOAD", "CUDA_INJECTION64_PATH"} {
+		if got := env(key); got != "" {
+			t.Errorf("%s = %q, want empty", key, got)
+		}
+	}
+}

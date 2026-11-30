@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -659,4 +660,63 @@ func TestOracleSnapshotConcurrentDestroyNoUAF(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInstallSubscriptionResults(t *testing.T) {
+	multiple := &sanitizer.CallError{Func: "sanitizerSubscribe", Result: sanitizer.ErrMaxLimitReached}
+	enable := &sanitizer.CallError{Func: "sanitizerEnableDomain", Result: sanitizer.ErrInvalidOperation}
+	for _, tt := range []struct {
+		name                    string
+		subscribeErr, enableErr error
+		wantErr                 sanitizer.Result
+		wantCalls               []string
+		wantLog                 string
+	}{
+		{"subscriber-limit", multiple, nil, sanitizer.ErrMaxLimitReached, nil, "operation=subscribe result=10"},
+		{"enable-failure", nil, enable, sanitizer.ErrInvalidOperation, []string{"CbDomainResource", "unsubscribe"}, "operation=enable-CbDomainResource result=6"},
+		{"success", nil, nil, sanitizer.Success, []string{"CbDomainResource", "CbDomainLaunch"}, "operation=enable-CbDomainLaunch result=0"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var log bytes.Buffer
+			o := &Oracle{contextLog: &log}
+			sub := &testSubscription{enableErr: tt.enableErr}
+			err := o.installSubscription(func() (subscription, error) {
+				if tt.subscribeErr != nil {
+					return nil, tt.subscribeErr
+				}
+				return sub, nil
+			})
+			if tt.wantErr == sanitizer.Success {
+				if err != nil || o.sub != sub {
+					t.Fatalf("install: (%v, %v), want registered subscription", o.sub, err)
+				}
+			} else if !errors.Is(err, tt.wantErr) || o.sub != nil {
+				t.Fatalf("install: (%v, %v), want unregistered subscription and %v", o.sub, err, tt.wantErr)
+			}
+			if !slices.Equal(sub.calls, tt.wantCalls) {
+				t.Errorf("calls %v, want %v", sub.calls, tt.wantCalls)
+			}
+			if !strings.Contains(log.String(), tt.wantLog) {
+				t.Errorf("log %q, want %q", log.String(), tt.wantLog)
+			}
+		})
+	}
+}
+
+type testSubscription struct {
+	calls     []string
+	enableErr error
+}
+
+func (s *testSubscription) EnableDomain(enable bool, domain sanitizer.CallbackDomain) error {
+	if !enable {
+		return errors.New("unexpected disable")
+	}
+	s.calls = append(s.calls, domain.String())
+	return s.enableErr
+}
+
+func (s *testSubscription) Unsubscribe() error {
+	s.calls = append(s.calls, "unsubscribe")
+	return nil
 }
