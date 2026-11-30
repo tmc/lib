@@ -600,6 +600,8 @@ var opcodeClasses = map[string]OpcodeClass{
 	"IABS":          {Defs: 1},                                          // IABS Rd, Ra
 	"FLO":           {Defs: 1},                                          // FLO.U32.SH Rd, Ra
 	"BREV":          {Defs: 1},                                          // BREV Rd, Ra
+	"UFLO":          {Defs: 1},                                          // UFLO.U32.SH URd, URa
+	"UBREV":         {Defs: 1},                                          // UBREV URd, URa
 	"IDP4A":         {Defs: 1},                                          // IDP.4A.S8.S8 Rd, Ra, Rb, Rc
 	"VOTE":          {Defs: 1},                                          // VOTE.ANY R6, PT, P2 writes R6, and PT is a sink; VOTE.ALL P1, P1 writes P1
 	"VOTEU":         {Defs: 1},                                          // VOTEU.ANY UR14, UPT, PT writes UR14, the active mask of a warp-aggregated atomic
@@ -664,6 +666,8 @@ var opcodeModifiers = map[string]string{
 	"IABS":          "",
 	"FLO":           "U32 SH",
 	"BREV":          "",
+	"UFLO":          "U32 SH",
+	"UBREV":         "",
 	"IDP4A":         "4A S8",
 	"VOTE":          "ANY ALL",
 	"VOTEU":         "ANY",

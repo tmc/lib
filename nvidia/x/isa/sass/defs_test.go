@@ -79,6 +79,8 @@ func TestDefsUses(t *testing.T) {
 		{"SHF.L.U32.HI R11, R20, 0x2, R15", "R11", "R15 R20"},
 		{"USHF.L.U64.HI UR22, UR6, 0x3, UR7", "UR22", "UR6 UR7"},
 		{"PRMT R0, R0, 0x7362, R81", "R0", "R0 R81"},
+		{"UBREV UR8, UR8", "UR8", "UR8"},
+		{"UFLO.U32.SH UR9, UR8", "UR9", "UR8"},
 
 		// Matrix multiplies: m16n8k16 takes A in 4 registers, B in 2
 		// and C in 4; a 64x128 HGMMA has 64 accumulators and two

@@ -1,6 +1,7 @@
 package sass_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/isa/sass"
@@ -445,5 +446,44 @@ k:
 	}
 	if _, err := sass.CheckSharedBounds(fn, sass.SharedLimit{Bytes: 0x900, MaxBytes: 0x800}); err == nil {
 		t.Error("inverted window range accepted")
+	}
+}
+
+func TestCheckSharedBoundsAcrossUniformBitOps(t *testing.T) {
+	const body = `
+Function : k
+/*0000*/ S2R R12, SR_TID.X ;
+/*0010*/ LOP3.LUT R14, R12, 0x1f, RZ, 0xc0, !PT ;
+/*0020*/ S2UR UR11, SR_CgaCtaId ;
+/*0030*/ UMOV UR10, 0x400 ;
+/*0040*/ ULEA UR10, UR11, UR10, 0x18 ;
+/*0050*/ UBREV UR8, UR8 ;
+/*0060*/ UFLO.U32.SH UR9, UR8 ;
+/*0070*/ LEA R13, R14, UR10, 0x2 ;
+/*0080*/ STS [R13], R0 ;
+/*0090*/ EXIT ;
+`
+	for _, tc := range []struct {
+		name, body string
+		bytes      int64
+		want       sass.SharedVerdict
+	}{
+		{"exact extent", body, 0x480, sass.SharedInBounds},
+		{"one lane over", body, 0x47c, sass.SharedOutOfBounds},
+		{"address overwritten", strings.Replace(body, "UFLO.U32.SH UR9", "UFLO.U32.SH UR10", 1), 0x480, sass.SharedUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := sass.Parse(strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := sass.CheckSharedBounds(parsed.Function("k"), sass.SharedLimit{Bytes: tc.bytes, BlockX: 256})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Verdict != tc.want {
+				t.Fatalf("accesses = %v, want one %s", got, tc.want)
+			}
+		})
 	}
 }
