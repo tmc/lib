@@ -22,7 +22,7 @@ import (
 // llama-infer, cudalower, egraph and cuda lanes.
 
 func otherUnits() []unit {
-	return slices.Concat(tcgen05Units(), blockScaledUMMAUnits(), []unit{mmaarithProbeUnit()}, nvl72Units(), miscUnits())
+	return slices.Concat(tcgen05Units(), blockScaledUMMAUnits(), []unit{mmaarithProbeUnit()}, nvl72Units(), miscUnits(), []unit{fp4PagedUnit()})
 }
 
 var otherSites = func() map[string]site {
@@ -957,6 +957,7 @@ func litmusUnit() unit {
 const genDocSkip = "not a kernel: in doc comments of the cudabind-generated bindings, not compiled"
 
 var miscSites = map[string]site{
+	fp4PagedDir + "/fp4_paged.cu":     {n: 4, units: []string{"kv/fp4-paged"}},
 	"nvidia/x/nn/shortconv/device.cu": {n: 1, skip: "not built by any non-test code path: shortconv exposes DeviceSource for external CUDA callers and has no in-tree compiler or launcher"},
 	// The cudaprobe measurement probes export their kernel sources, and
 	// only the probes' own device tests (and cudagreen's pair test, for

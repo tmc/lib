@@ -8721,6 +8721,42 @@
 		"declared_shared_mem": 0
 	},
 	{
+		"unit": "kv/fp4-paged",
+		"entry": "AppendPagedNVFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).Append",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "AppendPagedMXFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).Append",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "DecodePagedNVFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).Decode",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
+		"unit": "kv/fp4-paged",
+		"entry": "DecodePagedMXFP4",
+		"arch": "sm_121a",
+		"launcher": "nvidia/x/nn/kv/fp4_paged.go (*FP4PagedKernels).Decode",
+		"block": 128,
+		"shared_mem": 0,
+		"declared_shared_mem": 0
+	},
+	{
 		"unit": "ds4-min/math",
 		"entry": "ds4_probe",
 		"arch": "sm_90",
