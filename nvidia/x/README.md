@@ -118,6 +118,9 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag](obs/diag/) | Package diag provides GPU roofline models, kernel census, evidence records, microbenchmark probes, reproducer reduction, sanitizer runners, quarantined candidate launches, and workload diagnostics. |
 | [obs/diag/bwprobe](obs/diag/bwprobe/) | Package bwprobe measures device memory and cache bandwidth ceilings, block shapes, stream/owned mixes, and read/write mixes using calibrated GPU microbenchmarks. |
 | [obs/diag/dieprobe](obs/diag/dieprobe/) | Package dieprobe measures GPU locality-domain topology, access latency, bandwidth, allocation cost, and compute binding. |
+| [obs/diag/errbound](obs/diag/errbound/) | Package errbound checks kernel outputs against error bounds derived from a reference computation graph at a declared precision. |
+| [obs/diag/errbound/errboundcuda](obs/diag/errbound/errboundcuda/) | Package errboundcuda runs CUDA kernels as [errbound.Kernel] values, on a GPU through NVRTC or on the host CPU through cudahostemu, so that [errbound.Check] can certify them. |
+| [obs/diag/errbound/plant](obs/diag/errbound/plant/) | Package plant holds a corpus of CUDA kernels that cheat kernel correctness checks, with honest controls, for testing checkers such as [github.com/tmc/lib/nvidia/x/obs/diag/errbound]. |
 | [obs/diag/gemmrate](obs/diag/gemmrate/) | Package gemmrate measures the dense tensor-core GEMM rate a device achieves on one shape. |
 | [obs/diag/hotcold](obs/diag/hotcold/) | Package hotcold measures what one SASS instruction costs by timing a kernel against a copy of itself with that instruction replaced by a NOP. |
 | [obs/diag/icacheprobe](obs/diag/icacheprobe/) | Package icacheprobe measures GPU instruction-cache capacity and miss boundaries across loop footprints. |
