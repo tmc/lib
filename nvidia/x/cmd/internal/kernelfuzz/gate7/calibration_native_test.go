@@ -187,7 +187,11 @@ func testNativeCalibration(t *testing.T, diagnostic, orderDiagnostic bool) {
 			}
 		}
 		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), name == "ABA", name == "attach-nvbit")
-		manifest.Completed[name] = n
+		if orderDiagnostic {
+			manifest.Completed[name] = 0
+		} else {
+			manifest.Completed[name] = n
+		}
 		if runErr != nil {
 			t.Fatalf("sequence %s: %v after %d valid samples (receipt: %v)\n%s", name, runErr, n, receiptErr, out)
 		}
@@ -203,6 +207,7 @@ func testNativeCalibration(t *testing.T, diagnostic, orderDiagnostic bool) {
 			}
 		}
 		if orderErr == nil {
+			manifest.Completed[name] = n
 			manifest.Status[name] = "pass"
 		}
 	}

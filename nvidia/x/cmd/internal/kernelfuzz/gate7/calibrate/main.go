@@ -232,7 +232,6 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 				return attachErr
 			}
 			fmt.Fprintln(os.Stderr, attachErr)
-			defer func() { err = errors.Join(err, attachErr) }()
 		} else {
 			defer func() { err = errors.Join(err, oracle.Close()) }()
 			if diagnostic {
@@ -317,15 +316,14 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 			return fmt.Errorf("launch %d mode %c: %w", i+1, mode, err)
 		}
 		var mem sanpatch.Tracker
+		checkerErr := attachErr
 		if oracle != nil {
-			mem, err = snapshot(context.Raw(), stream.Raw(), oracle, diagnostic, i+1)
-			if err != nil {
+			mem, checkerErr = snapshot(context.Raw(), stream.Raw(), oracle, diagnostic, i+1)
+			if checkerErr != nil {
 				if !orderDiagnostic {
-					return err
+					return checkerErr
 				}
-				snapshotErr := err
-				defer func() { err = errors.Join(err, snapshotErr) }()
-				fmt.Fprintln(os.Stderr, snapshotErr)
+				fmt.Fprintln(os.Stderr, checkerErr)
 			} else if orderDiagnostic {
 				fmt.Fprintf(os.Stderr, "sanpatch stage=verified accesses=%d violations=%d\n", mem.Accesses, mem.Violations)
 			}
@@ -370,7 +368,7 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if isReplay {
 			record.ModeMatch = &match
 		}
-		if err := enc.Encode(record); err != nil {
+		if err := writeJointSample(enc, record, checkerErr); err != nil {
 			return err
 		}
 		if isReplay && !match {
@@ -399,4 +397,13 @@ func snapshot(ctx driver.Context, stream driver.Stream, oracle *sanpatch.Oracle,
 		return mem, fmt.Errorf("launch %d sanpatch: %d violations", launch, mem.Violations)
 	}
 	return mem, nil
+}
+
+// writeJointSample commits a sample only after both tool checks have passed.
+// The caller retains the independent coverage evidence before this point.
+func writeJointSample(enc *json.Encoder, record sample, checkerErr error) error {
+	if checkerErr != nil {
+		return checkerErr
+	}
+	return enc.Encode(record)
 }
