@@ -155,6 +155,7 @@ var oracleGates = []oracleGate{
 	{"DS4_STATE_CONCURRENT_GATE", "CUDA concurrent request graph isolation against serial references"},
 	{"DS4_CUDA_SPECULATIVE_GROUPED", "opt-in grouped speculative transformer readout, unqualified until its device gate passes"},
 	{"DS4_CUDA_DSPARK_EXACT_GROUPED", "GB10 resident ordered DSpark verifier with exact grouped output and Q-B projections; requires grouped opt-in"},
+	{"DS4_CUDA_DSPARK_EXACT_GROUPED_ATTN_OUT_A", "batch Q8_0 attention output A inside the exact ordered verifier; requires shared batching"},
 	{"DS4_CUDA_DSPARK_EXACT_GROUPED_SHARED", "batch shared expert gate/up inside the exact ordered DSpark verifier; requires exact grouped opt-in"},
 	{"DS4_CUDA_DSPARK_EXACT_GROUPED_QAKV", "batch aligned Q-A and KV projections inside the exact ordered DSpark verifier; keep scalar paired RMS and attention order"},
 	{"DS4_CUDA_DSPARK_EXACT_GROUPED_COMPRESSOR", "batch ordered F16 compressor projections inside the exact verifier while appending caches in scalar token order"},

@@ -12,7 +12,7 @@ import (
 const exactGroupedMaxRows = 5
 
 type exactGroupedOptions struct {
-	queryViews, projectQAKV, projectCompressor bool
+	queryViews, projectQAKV, projectCompressor, projectAttnOutA bool
 }
 
 func (r *cudaRuntime) checkExactGroupedRoute() error {
@@ -146,6 +146,13 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 				return err
 			}
 		}
+		if opts.projectAttnOutA {
+			if err := r.collectExactGroupedAttnHeads(&row, state, index, pos+i, i, n, compressorProjected); err != nil {
+				return err
+			}
+			sharedRows[i], sharedHC[i] = row, local
+			continue
+		}
 		if batchShared {
 			if err := r.prepareExactGroupedShared(&local, &row, state, index, token, pos+i, i, n, compressorProjected); err != nil {
 				return err
@@ -155,6 +162,16 @@ func (r *cudaRuntime) evalExactGroupedLayer(base []*cudaTokenState, index int, t
 		}
 		if err := r.evalLayerProjected(&local, &row, state, index, token, pos+i, compressorProjected, indexerRouteDecode); err != nil {
 			return err
+		}
+	}
+	if opts.projectAttnOutA {
+		if err := r.projectExactGroupedAttnOutA(sharedRows[:n], index); err != nil {
+			return err
+		}
+		for i, token := range tokens {
+			if err := r.prepareExactGroupedSharedFFN(&sharedHC[i], &sharedRows[i], index, token, pos+i, i, n, cuda.Slice[float32]{}, true); err != nil {
+				return err
+			}
 		}
 	}
 	if batchShared {

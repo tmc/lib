@@ -2,10 +2,13 @@
 
 package main
 
-import "fmt"
+import (
+	"fmt"
 
-// The grouped shared path keeps the exact route's original per-row attention. Only
-// the gate/up matrix products consume adjacent rows together.
+	"github.com/tmc/lib/nvidia/x/cuda"
+)
+
+// The shared gate and up projections consume adjacent rows together.
 const exactSharedPack = cudaWidth / 32 * 36
 
 func (r *cudaRuntime) admitExactGroupedShared(n int) error {
@@ -32,6 +35,10 @@ func (r *cudaRuntime) prepareExactGroupedShared(h *cudaHC, row *cudaTokenState, 
 	if err != nil {
 		return err
 	}
+	return r.prepareExactGroupedSharedFFN(h, row, index, token, position, i, n, heads, false)
+}
+
+func (r *cudaRuntime) prepareExactGroupedSharedFFN(h *cudaHC, row *cudaTokenState, index, token, position, i, n int, heads cuda.Slice[float32], outAReady bool) error {
 	d := &r.batch.dense
 	packed := d.q81FFN.Slice(i*exactSharedPack, (i+1)*exactSharedPack)
 	if i != n-1 {
@@ -39,7 +46,7 @@ func (r *cudaRuntime) prepareExactGroupedShared(h *cudaHC, row *cudaTokenState, 
 		row.ffnNorm = row.ffnPre.Slice(cudaWidth, 2*cudaWidth)
 		row.q81Input = packed
 	}
-	if err := r.evalLayerFFNPre(h, row, index, token, position, heads, false, row.q81Input); err != nil {
+	if err := r.evalLayerFFNPreWithAttnA(h, row, index, token, position, heads, false, outAReady, row.q81Input); err != nil {
 		return err
 	}
 	if i == n-1 {
@@ -83,4 +90,69 @@ func (r *cudaRuntime) finishExactGroupedShared(rows []cudaTokenState, hc []cudaH
 		}
 	}
 	return nil
+}
+
+// Grouped OutA retains token-ordered causal attention and OutB/HC.
+// The final row keeps its scalar scratch addresses.
+const (
+	exactAttnOutALow  = 8192
+	exactAttnOutAPack = cudaAttentionHeads / 32 * 36
+	exactAttnOutADiag = 8
+)
+
+func (r *cudaRuntime) admitExactGroupedAttnOutA(n int, batchShared bool) error {
+	d, s := &r.batch.dense, &r.state.cudaTokenState
+	if !batchShared || r.disableBlockDiagAttnOut ||
+		d.attention.Len() < n*cudaAttentionStride || d.q80Heads.Len() < n*exactAttnOutAPack ||
+		d.attnLow.Len() < n*exactAttnOutALow || s.attnLow.Len() != exactAttnOutALow ||
+		s.q80Input.Len() < exactAttnOutAPack {
+		return fmt.Errorf("cuda exact grouped OutA: requires shared batching and compatible attention scratch")
+	}
+	for i, layer := range r.model.layers {
+		if !exactGroupedQ8Shape(layer.attnOutA, cudaAttentionHeads/exactAttnOutADiag, exactAttnOutALow) ||
+			!exactGroupedQ8Shape(layer.attnOutB, exactAttnOutALow, cudaWidth) ||
+			r.denseArtifacts[i].attnOutB.Len() != denseQ8AlignedBytes(cudaWidth, exactAttnOutALow) {
+			return fmt.Errorf("cuda exact grouped OutA: unsupported projections at layer %d", i)
+		}
+	}
+	return nil
+}
+
+func (r *cudaRuntime) collectExactGroupedAttnHeads(row *cudaTokenState, state *cudaSessionLayer, index, pos, i, n int, compressorProjected bool) error {
+	d := &r.batch.dense
+	slot := d.attention.Slice(i*cudaAttentionStride, (i+1)*cudaAttentionStride)
+	if i != n-1 {
+		row.rawOutput, row.mixedOutput = slot, slot
+	}
+	heads, err := r.evalLayerAttention(row, state, index, pos, compressorProjected, indexerRouteDecode)
+	if err != nil {
+		return err
+	}
+	if i == n-1 {
+		return slot.Slice(cudaAttentionScratch, cudaAttentionStride).CopyDeviceToDeviceAsync(heads, r.stream())
+	}
+	return nil
+}
+
+func (r *cudaRuntime) projectExactGroupedAttnOutA(rows []cudaTokenState, index int) error {
+	d, n := &r.batch.dense, len(rows)
+	heads := d.attention.Slice(cudaAttentionScratch, n*cudaAttentionStride)
+	packed := d.q80Heads.Slice(0, n*exactAttnOutAPack)
+	low := d.attnLow.Slice(0, n*exactAttnOutALow)
+	if err := r.encodeQuantQ80Strided(heads, packed, cudaAttentionHeads, cudaAttentionStride, n); err != nil {
+		return err
+	}
+	if err := r.encodeQ80MatvecQuantizedBlockDiagBatch(r.model.layers[index].attnOutA, packed, low, exactAttnOutADiag, n); err != nil {
+		return err
+	}
+	for i := 0; i < n-1; i++ {
+		rows[i].attnLow = low.Slice(i*exactAttnOutALow, (i+1)*exactAttnOutALow)
+	}
+	last := n - 1
+	if err := rows[last].attnLow.CopyDeviceToDeviceAsync(low.Slice(last*exactAttnOutALow, n*exactAttnOutALow), r.stream()); err != nil {
+		return err
+	}
+	// Scalar OutB overwrites only the low prefix of its quantized scratch.
+	return r.state.q80Input.Slice(0, exactAttnOutAPack).CopyDeviceToDeviceAsync(
+		packed.Slice(last*exactAttnOutAPack, n*exactAttnOutAPack), r.stream())
 }

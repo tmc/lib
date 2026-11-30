@@ -1012,9 +1012,15 @@ func (r *cudaRuntime) evalBatchReadoutMode(tokens []int, position int, logits bo
 			queryViews:        os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_QUERY_VIEWS") == "1",
 			projectQAKV:       os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_QAKV") == "1",
 			projectCompressor: os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_COMPRESSOR") == "1",
+			projectAttnOutA:   os.Getenv("DS4_CUDA_DSPARK_EXACT_GROUPED_ATTN_OUT_A") == "1",
 		}
 		if err := r.admitExactGrouped(len(tokens), position, batchShared, opts.projectQAKV); err != nil {
 			return err
+		}
+		if opts.projectAttnOutA {
+			if err := r.admitExactGroupedAttnOutA(len(tokens), batchShared); err != nil {
+				return err
+			}
 		}
 	}
 	if len(tokens) > len(r.batch.rows)+1 {
@@ -2723,24 +2729,30 @@ func (r *cudaRuntime) evalLayerFFNRouter(s *cudaTokenState, index, token int) er
 // evalLayerFFNPre encodes the attention output projection, the residual add and
 // the FFN RMSNorm expand.
 func (r *cudaRuntime) evalLayerFFNPre(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cuda.Slice[float32], projected bool, q81Out cuda.Slice[byte]) error {
+	return r.evalLayerFFNPreWithAttnA(hc, s, index, token, position, heads, projected, false, q81Out)
+}
+
+func (r *cudaRuntime) evalLayerFFNPreWithAttnA(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cuda.Slice[float32], projected, outAReady bool, q81Out cuda.Slice[byte]) error {
 	l, a := &r.model.layers[index], &r.denseArtifacts[index]
 	expanded := false
 	if !projected {
 		if err := r.markCUDAPhase("attention-output", position, index); err != nil {
 			return err
 		}
-		if !r.disableBlockDiagAttnOut {
-			if err := r.encodeQ80NativeBlockDiag(l.attnOutA, a.attnOutA, heads, s.attnLow, 8); err != nil {
-				return err
-			}
-		} else {
-			for group := range 8 {
-				rows, err := cudaTensorRows(l.attnOutA, group*1024, 1024)
-				if err != nil {
+		if !outAReady {
+			if !r.disableBlockDiagAttnOut {
+				if err := r.encodeQ80NativeBlockDiag(l.attnOutA, a.attnOutA, heads, s.attnLow, 8); err != nil {
 					return err
 				}
-				if err := r.encodeQ80Native(rows, cuda.Slice[byte]{}, heads.Slice(group*4096, (group+1)*4096), s.attnLow.Slice(group*1024, (group+1)*1024)); err != nil {
-					return err
+			} else {
+				for group := range 8 {
+					rows, err := cudaTensorRows(l.attnOutA, group*1024, 1024)
+					if err != nil {
+						return err
+					}
+					if err := r.encodeQ80Native(rows, cuda.Slice[byte]{}, heads.Slice(group*4096, (group+1)*4096), s.attnLow.Slice(group*1024, (group+1)*1024)); err != nil {
+						return err
+					}
 				}
 			}
 		}
