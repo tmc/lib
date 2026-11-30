@@ -138,16 +138,10 @@ func shortSequenceFinding(seq []timeline.Event, detail string, duty float64, api
 	return item
 }
 
-func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report) {
-	if cap == nil {
-		return
-	}
-
-	streamEvents, _ := timeline.Events(cap)
+func auditStreamKernelSequences(cap *obsprofcore.Capture, report *Report, streamEvents map[uint32][]timeline.Event, apis map[uint32]timeline.APICall) {
 	if len(streamEvents) == 0 {
 		return
 	}
-	apis := timeline.APIRecords(cap)
 	seenDutyUnmeasured := make(map[uint32]bool)
 
 	streams := make([]uint32, 0, len(streamEvents))

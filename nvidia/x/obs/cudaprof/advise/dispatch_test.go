@@ -2,6 +2,7 @@ package advise
 
 import (
 	"encoding/json"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"strings"
 	"testing"
 
@@ -194,7 +195,8 @@ func TestAdviceHostDispatchSharedCorrelation(t *testing.T) {
 			},
 		}
 		var report Report
-		auditHostDispatchOverhead(cap, &report, captureIdleGaps(cap))
+		streams, _ := timeline.Events(cap)
+		auditHostDispatchOverhead(streams, timeline.APIRecords(cap), &report, captureIdleGaps(cap))
 		if len(report.Items) != 1 {
 			t.Fatalf("stream %d: got %d findings, want one", stream, len(report.Items))
 		}

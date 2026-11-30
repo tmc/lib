@@ -5,21 +5,15 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
 // auditHostDispatchOverhead compares a complete host API dispatch span with
 // the corresponding device kernel work. It requires correlation-matched
 // API and device timestamps.
-func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report, idle idleGaps) {
-	if cap == nil {
-		return
-	}
-	apis := timeline.APIRecords(cap)
+func auditHostDispatchOverhead(events map[uint32][]timeline.Event, apis map[uint32]timeline.APICall, report *Report, idle idleGaps) {
 	if len(apis) == 0 {
 		return
 	}
-	events, _ := timeline.Events(cap)
 	var hostStart, hostEnd uint64
 	var busy []timeline.Interval
 	seen := make(map[uint32]bool)

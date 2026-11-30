@@ -7,7 +7,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 	// CategoryCommunication holds findings about collective and peer-to-peer
 	// communication between devices.
 )
@@ -378,8 +377,7 @@ func (s commSummary) peerWaitNote() string {
 // however long it runs; one that runs alone costs all of it. Which part of an
 // exposed collective was transfer and which was waiting for a peer cannot be
 // read off one rank, and the finding says so rather than guessing.
-func auditCommunication(cap *obsprofcore.Capture, report *Report) {
-	streams, _ := timeline.Events(cap)
+func auditCommunication(streams map[uint32][]timeline.Event, report *Report) {
 	s, ok := summarizeCommunication(streams)
 	if !ok || s.span == 0 {
 		return

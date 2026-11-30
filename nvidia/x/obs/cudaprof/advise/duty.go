@@ -387,8 +387,7 @@ func auditOpaqueDutyCeiling(streams map[uint32][]timeline.Event, pct float64, sp
 	})
 }
 
-func auditDeviceDutyCycle(cap *obsprofcore.Capture, report *Report, idle idleGaps) {
-	streams, graphsOpaque := timeline.Events(cap)
+func auditDeviceDutyCycle(cap *obsprofcore.Capture, report *Report, idle idleGaps, streams map[uint32][]timeline.Event, graphsOpaque bool) {
 	pct, spanNs, busyNs, ok := profileDutyCycle(streams)
 	// Several capture ranges leave uncaptured time between them. The gaps
 	// analysis reads the whole capture and would name that time as the
@@ -433,7 +432,7 @@ func auditDeviceDutyCycle(cap *obsprofcore.Capture, report *Report, idle idleGap
 	if windowed {
 		scope = fmt.Sprintf("the %d capture windows", len(windows))
 		rec = "Attribute the idle time before acting on any kernel finding below. cudaprof gaps reads the whole capture and counts the time between capture windows as idle, so read its gap distribution rather than its duty cycle. A kernel-time ranking cannot distinguish a per-launch tax from a tail, and the two have opposite remedies."
-	} else if auditIdleAttribution(cap, idle, report) {
+	} else if auditIdleAttribution(streams, idle, report) {
 		rec = "Act on the idle attribution in this report -- the finding naming where this idle went -- before any kernel finding below it. A kernel-time ranking cannot distinguish a per-launch tax from a tail, and the two have opposite remedies."
 	}
 	// Communication is device work, but its duration includes waiting on
@@ -740,7 +739,7 @@ func auditDominantIdleGap(idle idleGaps, report *Report) bool {
 // said not to act on first. This finding closes that: it ranks by the idle
 // time it accounts for, so a device idling in the hardware queue outranks the
 // kernel holding the largest share of a much smaller busy total.
-func auditIdleAttribution(cap *obsprofcore.Capture, idle idleGaps, report *Report) bool {
+func auditIdleAttribution(streams map[uint32][]timeline.Event, idle idleGaps, report *Report) bool {
 	attr, ok := idle.attribution(report)
 	if !ok {
 		return false
@@ -792,7 +791,6 @@ func auditIdleAttribution(cap *obsprofcore.Capture, idle idleGaps, report *Repor
 	// cannot see the mechanism": the unattributed time is real either way,
 	// and only the second is fixed by re-capturing rather than by changing
 	// the program.
-	streams, _ := timeline.Events(cap)
 	if comm, ok := summarizeCommunication(streams); ok && comm.idleBeforeComm > 0 {
 		finding += fmt.Sprintf(" %.3f ms of this idle ended at a communication op, which is this rank waiting to enter a collective: in whichever arm it falls, its cause is on another rank or in the communication library's proxy, not in this rank's launches.", float64(comm.idleBeforeComm)/1e6)
 	}

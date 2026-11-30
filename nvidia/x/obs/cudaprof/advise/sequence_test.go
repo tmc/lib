@@ -3,6 +3,7 @@ package advise
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"strings"
 	"testing"
 	"time"
@@ -747,7 +748,8 @@ func TestAdvice_ShortKernelSequenceWithoutTimestamps(t *testing.T) {
 	}
 
 	report := &Report{}
-	auditStreamKernelSequences(cap, report)
+	streams, _ := timeline.Events(cap)
+	auditStreamKernelSequences(cap, report, streams, timeline.APIRecords(cap))
 
 	var found bool
 	for _, item := range report.Items {
@@ -1019,7 +1021,8 @@ func TestAdviceGraphReplayIsNotHostLoop(t *testing.T) {
 				Files:   map[string][]byte{"capture-status.json": apiRecordsFile(t, apiStarts)},
 			}
 			var report Report
-			auditStreamKernelSequences(cap, &report)
+			streams, _ := timeline.Events(cap)
+			auditStreamKernelSequences(cap, &report, streams, timeline.APIRecords(cap))
 			for _, item := range report.Items {
 				switch item.Rule {
 				case "host-loop", "short-sequence", "unmeasured-sequence":
@@ -1046,7 +1049,8 @@ func TestAdviceMixedCaptureKeepsDirectGraphCandidate(t *testing.T) {
 		Files:   map[string][]byte{"capture-status.json": apiRecordsFile(t, apiStarts)},
 	}
 	var report Report
-	auditStreamKernelSequences(cap, &report)
+	streams, _ := timeline.Events(cap)
+	auditStreamKernelSequences(cap, &report, streams, timeline.APIRecords(cap))
 	for _, item := range report.Items {
 		if item.Rule != "short-sequence" {
 			continue
@@ -1111,7 +1115,8 @@ func TestAdviceShortSequenceLaunchEvidence(t *testing.T) {
 				Files:   map[string][]byte{"capture-status.json": status},
 			}
 			var r Report
-			auditStreamKernelSequences(cap, &r)
+			streams, _ := timeline.Events(cap)
+			auditStreamKernelSequences(cap, &r, streams, timeline.APIRecords(cap))
 			for _, it := range r.Items {
 				if it.Rule != "short-sequence" {
 					continue

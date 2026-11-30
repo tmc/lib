@@ -499,7 +499,7 @@ func (s KVCacheSummary) empty() bool {
 
 // auditKVCache populates report.KVCache and emits advisory items for exposed
 // HiCache transfers and overlapped plan-stream prep.
-func auditKVCache(cap *obsprofcore.Capture, report *Report) {
+func auditKVCache(cap *obsprofcore.Capture, report *Report, streams map[uint32][]timeline.Event) {
 	if cap == nil || report == nil {
 		return
 	}
@@ -510,7 +510,6 @@ func auditKVCache(cap *obsprofcore.Capture, report *Report) {
 		}
 	}
 	if summary.empty() {
-		streams, _ := timeline.Events(cap)
 		var flat []timeline.Event
 		for _, evs := range streams {
 			flat = append(flat, evs...)

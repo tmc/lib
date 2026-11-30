@@ -240,7 +240,7 @@ func TestOpaqueGraphCaveatReachesTheDutyCycleFinding(t *testing.T) {
 	}
 
 	report := &Report{}
-	auditDeviceDutyCycle(cap, report, captureIdleGaps(cap))
+	testDeviceDutyCycle(cap, report)
 	if !strings.Contains(dutyCycleFinding(t, report), "lower bound") {
 		t.Errorf("finding does not carry the opacity caveat: %q", dutyCycleFinding(t, report))
 	}
@@ -254,7 +254,7 @@ func TestOpaqueGraphCaveatReachesTheDutyCycleFinding(t *testing.T) {
 	c.KernelOn(0, 1, 90_000, 91_000, 2)
 	plain := &Report{}
 	resolved := testCapture(map[string][]byte{"capture.journal": c.Finalize()}, obsjournaltest.CompleteStatus())
-	auditDeviceDutyCycle(resolved, plain, captureIdleGaps(resolved))
+	testDeviceDutyCycle(resolved, plain)
 	if strings.Contains(dutyCycleFinding(t, plain), "lower bound") {
 		t.Errorf("opacity caveat on a capture whose nodes name their graph: %q", dutyCycleFinding(t, plain))
 	}
@@ -349,7 +349,7 @@ func TestIdleAttributionNamesTheMechanismItMeasured(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cap := testCapture(map[string][]byte{"capture.journal": tt.journal}, obsjournaltest.CompleteStatus())
 			report := &Report{}
-			if !auditIdleAttribution(cap, captureIdleGaps(cap), report) {
+			if !testIdleAttribution(cap, report) {
 				t.Fatal("auditIdleAttribution reported no finding on a 12% duty cycle capture")
 			}
 			if len(report.Items) != 1 {
@@ -421,7 +421,7 @@ func mixedIdleJournal() []byte {
 func TestNoIdleAttributionOnABusyCapture(t *testing.T) {
 	cap := testCapture(map[string][]byte{"capture.journal": uniformJournal()}, obsjournaltest.CompleteStatus())
 	report := &Report{}
-	if auditIdleAttribution(cap, captureIdleGaps(cap), report) || len(report.Items) != 0 {
+	if testIdleAttribution(cap, report) || len(report.Items) != 0 {
 		t.Errorf("attribution finding on an 83%% duty cycle capture: %+v", report.Items)
 	}
 }
@@ -444,7 +444,7 @@ func TestIdleAttributionOutranksAKernelTimeFinding(t *testing.T) {
 		Finding:         "kernel foo holds all of the device time",
 		Location:        Location{Kernel: "foo"},
 	})
-	auditDeviceDutyCycle(cap, report, captureIdleGaps(cap))
+	testDeviceDutyCycle(cap, report)
 	if len(report.Items) != 3 {
 		t.Fatalf("items = %d, want the kernel finding plus a duty cycle and an attribution finding", len(report.Items))
 	}
@@ -481,7 +481,7 @@ func TestIdleMagnitudeIsNotLabelledGPUTime(t *testing.T) {
 	journal := idleJournal(func(k uint64) (uint64, uint64) { return k - 10_000, k - 9_500 })
 	cap := testCapture(map[string][]byte{"capture.journal": journal}, obsjournaltest.CompleteStatus())
 	report := &Report{}
-	if !auditIdleAttribution(cap, captureIdleGaps(cap), report) {
+	if !testIdleAttribution(cap, report) {
 		t.Fatal("no attribution finding")
 	}
 	var line string
@@ -516,7 +516,7 @@ func TestIdleAttributionSeparatesUnseenFromAbsent(t *testing.T) {
 	plain := idleJournal(func(k uint64) (uint64, uint64) { return k - 5_000, k - 100 })
 	report := &Report{}
 	cap := testCapture(map[string][]byte{"capture.journal": plain}, obsjournaltest.CompleteStatus())
-	auditDeviceDutyCycle(cap, report, captureIdleGaps(cap))
+	testDeviceDutyCycle(cap, report)
 	if got := idleFinding(t, report); strings.Contains(got, opaque) {
 		t.Errorf("a capture with no graph replays claims replay opacity:\n%s", got)
 	}
@@ -533,7 +533,7 @@ func TestIdleAttributionSeparatesUnseenFromAbsent(t *testing.T) {
 
 	report = &Report{}
 	replays := testCapture(map[string][]byte{"capture.journal": withReplays}, obsjournaltest.CompleteStatus())
-	auditDeviceDutyCycle(replays, report, captureIdleGaps(replays))
+	testDeviceDutyCycle(replays, report)
 	idle := idleFinding(t, report)
 	if !strings.Contains(idle, opaque) {
 		t.Errorf("idle finding does not name replay opacity:\n%s", idle)
@@ -565,7 +565,7 @@ func TestOpaqueDutyCycleIsReportedAsACeiling(t *testing.T) {
 
 	report := &Report{}
 	cap := testCapture(map[string][]byte{"capture.journal": opaqueJournal()}, obsjournaltest.CompleteStatus())
-	auditDeviceDutyCycle(cap, report, captureIdleGaps(cap))
+	testDeviceDutyCycle(cap, report)
 	ceiling := ceilingFinding(t, report)
 	if !strings.Contains(ceiling, "ceiling, not a measurement") {
 		t.Errorf("finding does not call the duty cycle a ceiling:\n%s", ceiling)
@@ -587,7 +587,7 @@ func TestOpaqueDutyCycleIsReportedAsACeiling(t *testing.T) {
 	b.API(98_500, 98_900, 3)
 	report = &Report{}
 	control := testCapture(map[string][]byte{"capture.journal": b.Finalize()}, obsjournaltest.CompleteStatus())
-	auditDeviceDutyCycle(control, report, captureIdleGaps(control))
+	testDeviceDutyCycle(control, report)
 	if got := findingContaining(report, "ceiling, not a measurement"); got != "" {
 		t.Errorf("ceiling warning on a capture whose nodes are resolved:\n%s", got)
 	}
@@ -603,7 +603,7 @@ func TestOpaqueDutyCycleIsReportedAsACeiling(t *testing.T) {
 	b.API(70_500, 70_900, 3)
 	report = &Report{}
 	busy := testCapture(map[string][]byte{"capture.journal": b.Finalize()}, obsjournaltest.CompleteStatus())
-	auditDeviceDutyCycle(busy, report, captureIdleGaps(busy))
+	testDeviceDutyCycle(busy, report)
 	if got := findingContaining(report, "ceiling, not a measurement"); got != "" {
 		t.Errorf("ceiling warning where the resolved records are already busy:\n%s", got)
 	}
@@ -807,7 +807,7 @@ func TestAdvice_DominantIdleGapReportedAtAnyDutyCycle(t *testing.T) {
 			// The whole report path, so the routing through the duty-cycle
 			// branches is what is under test rather than the emitter alone.
 			report := &Report{}
-			auditDeviceDutyCycle(cap, report, captureIdleGaps(cap))
+			testDeviceDutyCycle(cap, report)
 			var found bool
 			for _, it := range report.Items {
 				if strings.Contains(it.Finding, "of idle time, and") && strings.Contains(it.Finding, "A single ") {
@@ -848,7 +848,7 @@ func TestAdvice_UniformGapsAreNotASingleStall(t *testing.T) {
 	// The attribution finding still fires: the idle is real, it is just not
 	// one stall.
 	report := &Report{}
-	if !auditIdleAttribution(cap, captureIdleGaps(cap), report) {
+	if !testIdleAttribution(cap, report) {
 		t.Fatal("no idle attribution finding on a uniform-gap capture")
 	}
 	for _, it := range report.Items {
@@ -914,4 +914,14 @@ func TestDominanceCountsLaunchesNotPCSamples(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testDeviceDutyCycle(cap *obsprofcore.Capture, report *Report) {
+	streams, graphsOpaque := timeline.Events(cap)
+	auditDeviceDutyCycle(cap, report, captureIdleGaps(cap), streams, graphsOpaque)
+}
+
+func testIdleAttribution(cap *obsprofcore.Capture, report *Report) bool {
+	streams, _ := timeline.Events(cap)
+	return auditIdleAttribution(streams, captureIdleGaps(cap), report)
 }

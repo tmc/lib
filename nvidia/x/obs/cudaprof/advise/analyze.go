@@ -9,6 +9,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/capturefiles"
 	isa_ptx "github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/diag/obsevidence"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
@@ -537,19 +538,21 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	auditUncoalescedMemory(cap, report, disasm)
 
 	// 7. Stream Kernel Sequences (CUDA Graph Candidates & Pointwise Fusion)
-	auditStreamKernelSequences(cap, report)
+	streams, graphsOpaque := timeline.Events(cap)
+	apis := timeline.APIRecords(cap)
+	auditStreamKernelSequences(cap, report, streams, apis)
 	auditKernelChains(cap, report)
 	idle := captureIdleGaps(cap)
-	auditHostDispatchOverhead(cap, report, idle)
+	auditHostDispatchOverhead(streams, apis, report, idle)
 	auditHostAPICost(cap, report)
 
 	// 7a. Whole-capture duty cycle. This runs before the dominance audit so
 	// that an idle-dominated capture says so above every kernel-time finding.
-	auditDeviceDutyCycle(cap, report, idle)
+	auditDeviceDutyCycle(cap, report, idle, streams, graphsOpaque)
 	auditInGraphIdle(cap, report)
-	auditCommunication(cap, report)
+	auditCommunication(streams, report)
 	auditFabric(cap.Files["capture-status.json"], report)
-	auditKVCache(cap, report)
+	auditKVCache(cap, report, streams)
 	auditMemoryTimeline(cap, report)
 	auditInterGraphGap(cap, report)
 	auditRetainedTimeline(cap, report)
