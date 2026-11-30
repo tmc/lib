@@ -11,7 +11,7 @@ import (
 // auditHostDispatchOverhead compares a complete host API dispatch span with
 // the corresponding device kernel work. It requires correlation-matched
 // API and device timestamps.
-func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report) {
+func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report, idle idleGaps) {
 	if cap == nil {
 		return
 	}
@@ -72,7 +72,7 @@ func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report) {
 	// gap distribution has to decide which this is before the finding recommends
 	// anything. The gaps analysis parses the capture journals, so it is consulted
 	// only here, once the share is already large enough to report.
-	attr, ok := captureIdleAttribution(cap)
+	attr, ok := idle.attribution(nil)
 	if ok {
 		if _, dominant := attr.dominantGap(); dominant {
 			// A single gap holds this idle. reportDominantIdleGap already says so,
@@ -87,7 +87,7 @@ func auditHostDispatchOverhead(cap *obsprofcore.Capture, report *Report) {
 	// number is produced by a device that waits on the host every launch and by
 	// one that waited once.
 	rec := "Establish where this span went before restructuring dispatch: compare it against cudaprof gaps to find which gaps hold the time, then batch launches or capture the loop in a CUDA graph only if the idle is spread across them."
-	if share, measured := dispatchSubmissionIdleShare(cap); measured && share >= dominanceSubmissionMinIdleShare {
+	if share, measured := dispatchSubmissionIdleShare(attr, ok); measured && share >= dominanceSubmissionMinIdleShare {
 		rec = fmt.Sprintf("Batch fine-grained launches or capture the dispatch loop in a CUDA Graph and compare end-to-end wall-clock time: the capture attributes %.1f%% of its idle to driver submission, which is the part batching divides. The measured gap is host/driver span, not device kernel time.", share)
 	}
 	report.Items = append(report.Items, Item{

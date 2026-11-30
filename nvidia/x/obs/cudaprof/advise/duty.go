@@ -2,11 +2,13 @@ package advise
 
 import (
 	"fmt"
+	"sort"
+	"strings"
+	"sync"
+
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
-	"sort"
-	"strings"
 	// dominanceRecommendation words the dominance advisory for what the capture
 	// shows. Recommending a CUDA Graph to a workload already running as one is
 	// advice its author cannot act on, so that clause is dropped whenever the
@@ -45,8 +47,7 @@ const dominanceSubmissionMinIdleShare = 5.0
 // answer: an unmeasured submission cost is not a measured absence of one. The
 // caller treats an unknown share as insufficient support for blaming
 // submission, so the claim is made only where it was measured.
-func dispatchSubmissionIdleShare(cap *obsprofcore.Capture) (float64, bool) {
-	attr, ok := captureIdleAttribution(cap)
+func dispatchSubmissionIdleShare(attr idleAttribution, ok bool) (float64, bool) {
 	if !ok || attr.idle <= 0 {
 		return 0, false
 	}
@@ -66,14 +67,15 @@ func dispatchSubmissionIdleShare(cap *obsprofcore.Capture) (float64, bool) {
 // The duration test runs first so that the gaps analysis, which parses the
 // capture journals, is only paid for on a capture where the answer could be
 // yes.
-func dominanceIsFineGrained(cap *obsprofcore.Capture, familyNanos int64, dispatches int, hasTiming bool) bool {
+func dominanceIsFineGrained(idle idleGaps, familyNanos int64, dispatches int, hasTiming bool) bool {
 	if !hasTiming || dispatches <= 0 {
 		return false
 	}
 	if familyNanos/int64(dispatches) >= dominanceFineGrainedMaxMeanNanos {
 		return false
 	}
-	share, ok := dispatchSubmissionIdleShare(cap)
+	attr, ok := idle.attribution(nil)
+	share, ok := dispatchSubmissionIdleShare(attr, ok)
 	return ok && share >= dominanceSubmissionMinIdleShare
 }
 
@@ -107,7 +109,7 @@ func kernelDispatches(cap *obsprofcore.Capture) map[string]int {
 	return counts
 }
 
-func auditKernelFamilyDominance(cap *obsprofcore.Capture, report *Report, kernelTimes map[string]int64, totalTime int64, hasTiming bool) {
+func auditKernelFamilyDominance(cap *obsprofcore.Capture, report *Report, kernelTimes map[string]int64, totalTime int64, hasTiming bool, idle idleGaps) {
 	if totalTime <= 0 || len(kernelTimes) == 0 {
 		return
 	}
@@ -142,7 +144,7 @@ func auditKernelFamilyDominance(cap *obsprofcore.Capture, report *Report, kernel
 		// The share is measured. The cause is not, and the two were
 		// previously published in one sentence under "Evidence: observed":
 		// the reader could not tell which half the capture supported.
-		fineGrained := dominanceIsFineGrained(cap, fTime, cnt, hasTiming)
+		fineGrained := dominanceIsFineGrained(idle, fTime, cnt, hasTiming)
 		var finding string
 		if hasTiming {
 			finding = fmt.Sprintf("Kernel family %q dominates GPU execution, consuming %.1f%% of total device time (%.2f ms across %d dispatches, %.1f us per dispatch).",
@@ -385,7 +387,7 @@ func auditOpaqueDutyCeiling(streams map[uint32][]timeline.Event, pct float64, sp
 	})
 }
 
-func auditDeviceDutyCycle(cap *obsprofcore.Capture, report *Report) {
+func auditDeviceDutyCycle(cap *obsprofcore.Capture, report *Report, idle idleGaps) {
 	streams, graphsOpaque := timeline.Events(cap)
 	pct, spanNs, busyNs, ok := profileDutyCycle(streams)
 	// Several capture ranges leave uncaptured time between them. The gaps
@@ -407,7 +409,7 @@ func auditDeviceDutyCycle(cap *obsprofcore.Capture, report *Report) {
 		// beside longer kernels is a smaller share of a longer span. The
 		// concentration is the trigger, not the share.
 		if !windowed {
-			auditDominantIdleGap(cap, report)
+			auditDominantIdleGap(idle, report)
 		}
 		// A high duty cycle is why no idle finding follows. On a capture
 		// whose replays are opaque that reading is not available: see
@@ -431,7 +433,7 @@ func auditDeviceDutyCycle(cap *obsprofcore.Capture, report *Report) {
 	if windowed {
 		scope = fmt.Sprintf("the %d capture windows", len(windows))
 		rec = "Attribute the idle time before acting on any kernel finding below. cudaprof gaps reads the whole capture and counts the time between capture windows as idle, so read its gap distribution rather than its duty cycle. A kernel-time ranking cannot distinguish a per-launch tax from a tail, and the two have opposite remedies."
-	} else if auditIdleAttribution(cap, report) {
+	} else if auditIdleAttribution(cap, idle, report) {
 		rec = "Act on the idle attribution in this report -- the finding naming where this idle went -- before any kernel finding below it. A kernel-time ranking cannot distinguish a per-launch tax from a tail, and the two have opposite remedies."
 	}
 	// Communication is device work, but its duration includes waiting on
@@ -528,7 +530,7 @@ func idleArms(a cudaprof.Attribution) []idleArm {
 	return arms
 }
 
-// captureIdleAttribution attributes the idle time of the device that spent the
+// idleGaps attributes the idle time of the device that spent the
 // most of it, using the same analysis the gaps command reports.
 //
 // advise otherwise reads the pprof projection, which is an aggregate: it sums
@@ -536,12 +538,20 @@ func idleArms(a cudaprof.Attribution) []idleArm {
 // recoverable from it. These numbers exist only in the capture journals. A
 // capture without them, or whose journals are truncated, yields nothing here
 // rather than an attribution computed from a surviving prefix.
-func captureIdleAttribution(cap *obsprofcore.Capture) (idleAttribution, bool) {
-	return captureIdleAttributionFor(cap, nil)
+type idleGaps func() (*cudaprof.GapReport, error)
+
+// captureIdleGaps shares the journal analysis among the checks on one capture.
+// Compute it only if a check needs an attribution.
+func captureIdleGaps(cap *obsprofcore.Capture) idleGaps {
+	return sync.OnceValues(func() (*cudaprof.GapReport, error) {
+		return cudaprof.AnalyzeGaps(cap, cudaprof.GapOptions{
+			APIDomain: "auto", MaxRecords: timeline.MaxRecords, JournalBytes: obsprofcore.MaxCaptureInputBytes,
+		})
+	})
 }
 
-func captureIdleAttributionFor(cap *obsprofcore.Capture, advice *Report) (idleAttribution, bool) {
-	report, err := cudaprof.AnalyzeGaps(cap, cudaprof.GapOptions{APIDomain: "auto", MaxRecords: timeline.MaxRecords, JournalBytes: obsprofcore.MaxCaptureInputBytes})
+func (read idleGaps) attribution(advice *Report) (idleAttribution, bool) {
+	report, err := read()
 	if err != nil {
 		return idleAttribution{}, false
 	}
@@ -712,8 +722,8 @@ func reportDominantIdleGap(attr idleAttribution, report *Report) bool {
 // attribution finding does not reach, which is any capture busy enough to be
 // above deviceIdleCriticalPct. A busy capture can still lose a quarter of its
 // span to one stall.
-func auditDominantIdleGap(cap *obsprofcore.Capture, report *Report) bool {
-	attr, ok := captureIdleAttributionFor(cap, report)
+func auditDominantIdleGap(idle idleGaps, report *Report) bool {
+	attr, ok := idle.attribution(report)
 	if !ok {
 		return false
 	}
@@ -730,8 +740,8 @@ func auditDominantIdleGap(cap *obsprofcore.Capture, report *Report) bool {
 // said not to act on first. This finding closes that: it ranks by the idle
 // time it accounts for, so a device idling in the hardware queue outranks the
 // kernel holding the largest share of a much smaller busy total.
-func auditIdleAttribution(cap *obsprofcore.Capture, report *Report) bool {
-	attr, ok := captureIdleAttributionFor(cap, report)
+func auditIdleAttribution(cap *obsprofcore.Capture, idle idleGaps, report *Report) bool {
+	attr, ok := idle.attribution(report)
 	if !ok {
 		return false
 	}

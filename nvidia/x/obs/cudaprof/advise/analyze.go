@@ -539,12 +539,13 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 	// 7. Stream Kernel Sequences (CUDA Graph Candidates & Pointwise Fusion)
 	auditStreamKernelSequences(cap, report)
 	auditKernelChains(cap, report)
-	auditHostDispatchOverhead(cap, report)
+	idle := captureIdleGaps(cap)
+	auditHostDispatchOverhead(cap, report, idle)
 	auditHostAPICost(cap, report)
 
 	// 7a. Whole-capture duty cycle. This runs before the dominance audit so
 	// that an idle-dominated capture says so above every kernel-time finding.
-	auditDeviceDutyCycle(cap, report)
+	auditDeviceDutyCycle(cap, report, idle)
 	auditInGraphIdle(cap, report)
 	auditCommunication(cap, report)
 	auditFabric(cap.Files["capture-status.json"], report)
@@ -562,7 +563,7 @@ func analyzeWithCodeSizeAndFilter(cap *obsprofcore.Capture, source *obsevidence.
 		auditNondeterministicAtomics(report, disasm, modules, ptxMod, kernelTimes, totalTime)
 		auditCodeSize(report, images, kernelTimes, unread, maxTextBytes)
 	}
-	auditKernelFamilyDominance(cap, report, kernelTimes, totalTime, hasTiming)
+	auditKernelFamilyDominance(cap, report, kernelTimes, totalTime, hasTiming, idle)
 	auditMissingModuleCode(cap, report, kernelTimes, totalTime, hasTiming)
 	if err := analyzeIKET(cap, report); err != nil {
 		return nil, err
