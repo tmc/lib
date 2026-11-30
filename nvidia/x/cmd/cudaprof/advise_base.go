@@ -128,6 +128,12 @@ func adviseAgainstBase(report *advise.Report, target *cudaprof.Capture, path str
 		return fmt.Errorf("read base capture %s: %w", opts.base, err)
 	}
 	report.Validity = advise.BuildValidity(base, target)
+	if note := adviseEnvironmentNote(base, target); note != "" {
+		if report.EvidenceGuidance != "" {
+			report.EvidenceGuidance += " "
+		}
+		report.EvidenceGuidance += note
+	}
 
 	deltaRules, dErr := loadDeltaOpRules(opts.ops)
 	if dErr == nil {
