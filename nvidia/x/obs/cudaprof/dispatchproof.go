@@ -535,7 +535,7 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 		case matchedLaunches == 0 && graphTraceOnly:
 			res.Status = DispatchVerdictUnproven
 			res.CubinStatus = CubinStatusUnprovenGraphTrace
-			res.Reason = fmt.Sprintf("required kernel %s cannot be proven: graph-trace-only capture (%d opaque graph replay(s)) lacks per-node kernel and CUBIN identity",
+			res.Reason = fmt.Sprintf("required kernel %s cannot be proven: graph-trace-only capture (%d opaque graph replay(s)) lacks per-node name, graph_node_id, module_id, and CUBIN SHA-256 (cubin_sha256) evidence; --graph-trace=graph records replay timing only for these graphs; recapture with --graph-trace=node",
 				m.label(), opaqueReplays)
 			hasUnproven = true
 			verdict.Reasons = append(verdict.Reasons, res.Reason)

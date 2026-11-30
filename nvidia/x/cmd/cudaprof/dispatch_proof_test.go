@@ -145,6 +145,32 @@ func TestDispatchProofCLI(t *testing.T) {
 	}
 }
 
+func TestDispatchProofGraphTraceOnlyDiagnostic(t *testing.T) {
+	dir := t.TempDir()
+	tracePath := filepath.Join(dir, "trace.json")
+	expectPath := filepath.Join(dir, "expect.json")
+	writeDispatchProofJSON(t, tracePath, cudaprof.DispatchTrace{
+		GraphTraceOnly: true,
+		GraphReplays:   []cudaprof.DispatchGraphReplay{{GraphID: 42, Opaque: true}},
+	})
+	writeDispatchProofJSON(t, expectPath, cudaprof.DispatchExpectation{
+		Required: []cudaprof.KernelExpectation{{Name: "target_kernel"}},
+	})
+	var out bytes.Buffer
+	err := runDispatchProofCLI([]string{"dispatch-proof", "-trace", tracePath, "-expect", expectPath}, &out)
+	var exitErr *exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.Code != 3 {
+		t.Fatalf("runDispatchProofCLI = %v, want exit 3; output: %s", err, &out)
+	}
+	want := "reason: required kernel \"target_kernel\" cannot be proven: graph-trace-only capture (1 opaque graph replay(s)) lacks per-node name, graph_node_id, module_id, and CUBIN SHA-256 (cubin_sha256) evidence; --graph-trace=graph records replay timing only for these graphs; recapture with --graph-trace=node"
+	for _, line := range strings.Split(out.String(), "\n") {
+		if line == want {
+			return
+		}
+	}
+	t.Fatalf("output missing exact reason %q; got:\n%s", want, &out)
+}
+
 func writeDispatchProofJSON(t *testing.T, path string, v any) {
 	t.Helper()
 	data, err := json.MarshalIndent(v, "", "  ")
