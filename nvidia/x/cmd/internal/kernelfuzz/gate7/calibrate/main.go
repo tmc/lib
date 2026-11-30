@@ -26,6 +26,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/calibrationplan"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/coveragefile"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredwire"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/launchjoin"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/nvbitcov"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -58,7 +59,7 @@ type sample struct {
 func GoNVBitMain(argc C.int, argv **C.char) C.int {
 	args := unsafe.Slice(argv, int(argc))
 	if len(args) != 5 {
-		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {route-a|nvbit|scored-route-a|scored-nvbit} receipt-dir")
+		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {route-a|nvbit|scored-route-a|scored-nvbit|timing-route-a|timing-nvbit} receipt-dir")
 		return 2
 	}
 	if err := run(C.GoString(args[1]), C.GoString(args[2]), C.GoString(args[3]), C.GoString(args[4])); err != nil {
@@ -124,9 +125,13 @@ func logAttachStats(stage string, oracle *sanpatch.Oracle) {
 func run(fixturePath, patchPath, pass, dir string) (err error) {
 	switch pass {
 	case "scored-route-a":
-		return runArithmetic(fixturePath, patchPath, dir, launchjoin.RouteA)
+		return runArithmetic(fixturePath, patchPath, dir, launchjoin.RouteA, scoredwire.Smoke)
 	case "scored-nvbit":
-		return runArithmetic(fixturePath, patchPath, dir, launchjoin.NVBit)
+		return runArithmetic(fixturePath, patchPath, dir, launchjoin.NVBit, scoredwire.Smoke)
+	case "timing-route-a":
+		return runArithmetic(fixturePath, patchPath, dir, launchjoin.RouteA, scoredwire.Timing)
+	case "timing-nvbit":
+		return runArithmetic(fixturePath, patchPath, dir, launchjoin.NVBit, scoredwire.Timing)
 	}
 	role, sequence, err := calibrationplan.Pass(pass)
 	if err != nil {

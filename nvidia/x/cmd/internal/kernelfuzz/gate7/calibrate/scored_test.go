@@ -156,3 +156,60 @@ func TestArithmeticSessionChild(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTimingProtocolDigest(t *testing.T) {
+	protocolPath := filepath.Join(t.TempDir(), "protocol.json")
+	pinned := []byte(`{"launches_per_arm":100000}`)
+	if err := os.WriteFile(protocolPath, pinned, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := digest(pinned)
+	t.Setenv(scoredwire.ProtocolPathEnv, protocolPath)
+	t.Setenv(scoredwire.ProtocolSHA256Env, want)
+	if got, err := timingProtocolDigest(); err != nil || got != want {
+		t.Fatalf("timing protocol pin = %q, %v; want %q", got, err, want)
+	}
+	if err := os.WriteFile(protocolPath, []byte(`{"launches_per_arm":100001}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := timingProtocolDigest(); err == nil || got != "" {
+		t.Fatalf("mutated timing protocol pin = %q, %v; want rejection", got, err)
+	}
+}
+
+func TestTimingRefusesEarlyEOF(t *testing.T) {
+	requests, send, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer requests.Close()
+	if err := send.Close(); err != nil {
+		t.Fatal(err)
+	}
+	receive, replies, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receive.Close()
+	defer replies.Close()
+
+	ready := fakeReady()
+	ready.Mode = scoredwire.Timing
+	ready.ProtocolSHA256 = strings.Repeat("e", 64)
+	err = serveArithmetic(requests, replies, ready, func(request scoredwire.Request) (scoredwire.Reply, error) {
+		t.Fatal("early EOF resulted in unexpected launch")
+		return scoredwire.Reply{}, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "completed 0 launches, want 100000") {
+		t.Fatalf("serve early timing EOF = %v; want exact-count refusal", err)
+	}
+	if err := replies.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ready.Mode.ReadReady(receive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ready.Mode.ReadDone(receive); err != io.EOF {
+		t.Fatalf("unexpected done frame after early EOF: %v", err)
+	}
+}

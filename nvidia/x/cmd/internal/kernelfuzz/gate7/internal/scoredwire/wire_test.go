@@ -101,3 +101,57 @@ func TestDoneRejectsNoncanonicalFields(t *testing.T) {
 		t.Fatal("accepted duplicate Completed field")
 	}
 }
+
+func TestTimingKeepsDistinctArmLimit(t *testing.T) {
+	request := Request{Ordinal: TimingLaunches, Input: experiment.Input{Variant: 3, Value: 31}}
+	var frame bytes.Buffer
+	if err := WriteRequest(&frame, request); err == nil {
+		t.Fatal("smoke accepted a timing ordinal")
+	}
+	if err := Timing.WriteRequest(&frame, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRequest(bytes.NewReader(frame.Bytes())); err == nil {
+		t.Fatal("smoke decoder accepted a timing ordinal")
+	}
+	if got, err := Timing.ReadRequest(&frame); err != nil || got != request {
+		t.Fatalf("timing request = %+v, %v", got, err)
+	}
+	request.Ordinal++
+	if err := Timing.WriteRequest(&frame, request); err == nil {
+		t.Fatal("timing accepted a request beyond the exact arm size")
+	}
+}
+
+func TestTimingReadyAndClosure(t *testing.T) {
+	ready := Ready{
+		Mode: Timing, Role: launchjoin.RouteA, Nonce: strings.Repeat("a", 32),
+		FixtureSHA256: strings.Repeat("b", 64), ToolSHA256: strings.Repeat("c", 64),
+		ToolsSHA256: strings.Repeat("d", 64), DeviceName: "GB10", Major: 12, Minor: 1,
+	}
+	var frame bytes.Buffer
+	if err := Timing.WriteReady(&frame, ready); err == nil {
+		t.Fatal("timing ready accepted without a protocol pin")
+	}
+	ready.ProtocolSHA256 = strings.Repeat("e", 64)
+	if err := Timing.WriteReady(&frame, ready); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadReady(bytes.NewReader(frame.Bytes())); err == nil {
+		t.Fatal("smoke decoder accepted timing ready")
+	}
+	if got, err := Timing.ReadReady(&frame); err != nil || got != ready {
+		t.Fatalf("timing ready = %+v, %v", got, err)
+	}
+	done := Done{Role: ready.Role, Nonce: ready.Nonce, Completed: 1}
+	if err := Timing.WriteDone(&frame, done); err == nil {
+		t.Fatal("timing closure accepted a partial arm")
+	}
+	done.Completed = TimingLaunches
+	if err := Timing.WriteDone(&frame, done); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Timing.ReadDone(&frame); err != nil || got != done {
+		t.Fatalf("timing done = %+v, %v", got, err)
+	}
+}

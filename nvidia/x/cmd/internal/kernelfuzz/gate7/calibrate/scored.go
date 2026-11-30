@@ -24,12 +24,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func runArithmetic(fixturePath, patchPath, dir string, role launchjoin.Role) (err error) {
+func runArithmetic(fixturePath, patchPath, dir string, role launchjoin.Role, mode scoredwire.Mode) (err error) {
 	if err := checkArithmeticEnv(role, dir); err != nil {
 		return err
 	}
 	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return fmt.Errorf("check inherited gpu-lock: %w", err)
+	}
+	var protocolSHA256 string
+	if mode == scoredwire.Timing {
+		protocolSHA256, err = timingProtocolDigest()
+		if err != nil {
+			return err
+		}
 	}
 	requests, err := openPipe(scoredwire.RequestFD, "arithmetic-requests")
 	if err != nil {
@@ -118,7 +125,7 @@ func runArithmetic(fixturePath, patchPath, dir string, role launchjoin.Role) (er
 		return err
 	}
 	ready := scoredwire.Ready{
-		Role: role, Nonce: os.Getenv(scoredwire.NonceEnv),
+		Role: role, Nonce: os.Getenv(scoredwire.NonceEnv), Mode: mode, ProtocolSHA256: protocolSHA256,
 		FixtureSHA256: digest(image), ToolSHA256: digest(tool), ToolsSHA256: os.Getenv(scoredwire.ToolsSHA256Env),
 		DeviceName: name, DeviceOrdinal: dev.Ordinal(), Major: major, Minor: minor,
 	}
@@ -238,6 +245,39 @@ func pinnedArtifact(path, key string) ([]byte, error) {
 	return raw, nil
 }
 
+func timingProtocolDigest() (string, error) {
+	path := os.Getenv(scoredwire.ProtocolPathEnv)
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("timing mode requires an absolute protocol path")
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", fmt.Errorf("open timing protocol: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	const maxProtocolSize = 256 << 10
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxProtocolSize {
+		return "", fmt.Errorf("timing protocol must be a regular file of at most %d bytes", maxProtocolSize)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxProtocolSize+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) != int(info.Size()) {
+		return "", fmt.Errorf("timing protocol size changed while reading")
+	}
+	hash := digest(data)
+	if hash != os.Getenv(scoredwire.ProtocolSHA256Env) {
+		return "", fmt.Errorf("timing protocol hash mismatch")
+	}
+	return hash, nil
+}
+
 func digest(raw []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
@@ -246,19 +286,19 @@ func serveArithmetic(requests, replies *os.File, ready scoredwire.Ready, evaluat
 	if err := replies.SetWriteDeadline(time.Now().Add(scoredwire.Deadline)); err != nil {
 		return err
 	}
-	if err := scoredwire.WriteReady(replies, ready); err != nil {
+	if err := ready.Mode.WriteReady(replies, ready); err != nil {
 		return err
 	}
 	for completed := uint64(0); ; completed++ {
 		if err := requests.SetReadDeadline(time.Now().Add(scoredwire.Deadline)); err != nil {
 			return err
 		}
-		request, err := scoredwire.ReadRequest(requests)
+		request, err := ready.Mode.ReadRequest(requests)
 		if err == io.EOF {
 			if err := replies.SetWriteDeadline(time.Now().Add(scoredwire.Deadline)); err != nil {
 				return err
 			}
-			return scoredwire.WriteDone(replies, scoredwire.Done{Role: ready.Role, Nonce: ready.Nonce, Completed: completed})
+			return ready.Mode.WriteDone(replies, scoredwire.Done{Role: ready.Role, Nonce: ready.Nonce, Completed: completed})
 		}
 		if err != nil {
 			return fmt.Errorf("read arithmetic launch %d: %w", completed+1, err)
@@ -276,7 +316,7 @@ func serveArithmetic(requests, replies *os.File, ready scoredwire.Ready, evaluat
 		if err := replies.SetWriteDeadline(time.Now().Add(scoredwire.Deadline)); err != nil {
 			return err
 		}
-		if err := scoredwire.WriteReply(replies, reply); err != nil {
+		if err := ready.Mode.WriteReply(replies, reply); err != nil {
 			return err
 		}
 	}
