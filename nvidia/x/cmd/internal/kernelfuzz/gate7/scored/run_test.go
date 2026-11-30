@@ -29,6 +29,7 @@ func testKey(ordinal uint64, in experiment.Input) launchjoin.Key {
 
 type fakeWorker struct {
 	ready     Ready
+	readied   bool
 	launches  uint64
 	wrongKey  bool
 	finishErr error
@@ -36,7 +37,7 @@ type fakeWorker struct {
 	done      bool
 }
 
-func (f *fakeWorker) Ready(context.Context) (Ready, error) { return f.ready, nil }
+func (f *fakeWorker) Ready(context.Context) (Ready, error) { f.readied = true; return f.ready, nil }
 
 func (f *fakeWorker) Launch(_ context.Context, ordinal uint64, in experiment.Input) (Reply, error) {
 	f.launches++
@@ -121,5 +122,45 @@ func TestRunSmokeRejectsFailedClose(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unexpected extra reply") ||
 		r.Result.Complete || r.Joined != 14 || !a.done || !b.aborted {
 		t.Fatalf("receipt %+v error = %v, states %t %t", r, err, a.done, b.aborted)
+	}
+}
+
+func TestMissingWorkerAbortsSibling(t *testing.T) {
+	for _, wrapper := range []bool{false, true} {
+		for _, missingRouteA := range []bool{false, true} {
+			cfg, a, b := fixture("partial")
+			var routeA, nvbit Worker = a, b
+			want := a
+			if missingRouteA {
+				routeA, want = nil, b
+			} else {
+				nvbit = nil
+			}
+			var err error
+			if wrapper {
+				_, err = RunSmoke(t.Context(), filepath.Join(t.TempDir(), "arm"), cfg, routeA, nvbit, testKey)
+			} else {
+				_, err = Run(t.Context(), cfg, routeA, nvbit, testKey, func(Record) error { return nil })
+			}
+			if err == nil || !want.aborted || want.readied {
+				t.Fatalf("wrapper=%t missingRouteA=%t: error=%v worker=%+v", wrapper, missingRouteA, err, want)
+			}
+		}
+	}
+}
+
+func TestRunRefusesZeroGeometryBeforeReady(t *testing.T) {
+	for _, grid := range []bool{false, true} {
+		cfg, a, b := fixture("geometry")
+		if grid {
+			cfg.Grid[0] = 0
+		} else {
+			cfg.Block[2] = 0
+		}
+		_, err := Run(t.Context(), cfg, a, b, testKey, func(Record) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "zero fixture launch dimension") ||
+			a.readied || b.readied || !a.aborted || !b.aborted {
+			t.Fatalf("grid=%t error=%v, workers %+v %+v", grid, err, a, b)
+		}
 	}
 }

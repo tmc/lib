@@ -87,20 +87,25 @@ type CoverageRecord struct {
 // It reports only child-level completion. The caller must separately validate
 // lease closure before promoting the result into a campaign receipt.
 func Run(ctx context.Context, cfg Config, routeA, nvbit Worker, key func(uint64, experiment.Input) launchjoin.Key, keep func(Record) error) (result experiment.Result, err error) {
-	if routeA == nil || nvbit == nil {
-		return result, fmt.Errorf("missing separate fixture worker")
-	}
 	workers := [...]Worker{routeA, nvbit}
 	closed := [2]bool{}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		for i, worker := range workers {
-			if !closed[i] {
+			if worker != nil && !closed[i] {
 				err = errors.Join(err, worker.Abort(cleanup))
 			}
 		}
 	}()
+	if routeA == nil || nvbit == nil {
+		return result, fmt.Errorf("missing separate fixture worker")
+	}
+	for i := range cfg.Grid {
+		if cfg.Grid[i] == 0 || cfg.Block[i] == 0 {
+			return result, fmt.Errorf("zero fixture launch dimension")
+		}
+	}
 	if cfg.Nonce == "" || !validSHA256(cfg.FixtureSHA256) || !validSHA256(cfg.ToolsSHA256) ||
 		!validSHA256(cfg.PatchSHA256) || !validSHA256(cfg.NVBitSHA256) || cfg.Kernel == "" || key == nil || keep == nil {
 		return result, fmt.Errorf("invalid fixture runner configuration")

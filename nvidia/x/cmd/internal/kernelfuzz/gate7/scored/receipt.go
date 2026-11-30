@@ -33,18 +33,22 @@ type Receipt struct {
 // publication precedes launch. Finalization follows synced records and worker
 // closure. An absent receipt.json indicates an interrupted or failed write.
 func RunSmoke(ctx context.Context, dir string, cfg Config, routeA, nvbit Worker, key func(uint64, experiment.Input) launchjoin.Key) (_ Receipt, retErr error) {
-	if routeA == nil || nvbit == nil {
-		return Receipt{}, fmt.Errorf("missing separate fixture worker")
-	}
 	started := false
 	defer func() {
 		if !started {
 			// Run owns cleanup only after both workers have been passed to it.
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			retErr = errors.Join(retErr, routeA.Abort(cleanup), nvbit.Abort(cleanup))
+			for _, worker := range [...]Worker{routeA, nvbit} {
+				if worker != nil {
+					retErr = errors.Join(retErr, worker.Abort(cleanup))
+				}
+			}
 		}
 	}()
+	if routeA == nil || nvbit == nil {
+		return Receipt{}, fmt.Errorf("missing separate fixture worker")
+	}
 	if cfg.Experiment.Count < 1 || cfg.Experiment.Count > MaxSmoke {
 		return Receipt{}, fmt.Errorf("wire smoke requires 1 to %d inputs", MaxSmoke)
 	}
