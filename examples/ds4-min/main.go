@@ -38,6 +38,8 @@ with explicit -backend cpu; GPU execution is not implemented for that family.
         path to the pinned GGUF model (required)
   -dspark-model string
         path to the DSpark speculative decoding support GGUF (CUDA backend)
+  -dspark-sha256 string
+        expected full SHA-256 of the DSpark support GGUF
   -dspark-draft-tokens int
         maximum DSpark draft tokens per verification cycle, 1..8 (default 5)
   -inspect
@@ -169,6 +171,7 @@ type config struct {
 	evalOutput        *os.File
 	model             string
 	dsparkModel       string
+	dsparkSHA256      string
 	dsparkDraftTokens int
 	inspect           bool
 	interactive       bool
@@ -675,6 +678,7 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 	fs.IntVar(&cfg.power, "power", 100, "GPU duty cycle percentage, 1..100")
 	fs.StringVar(&cfg.model, "model", "", "path to model")
 	fs.StringVar(&cfg.dsparkModel, "dspark-model", "", "path to DSpark speculative decoding support GGUF")
+	fs.StringVar(&cfg.dsparkSHA256, "dspark-sha256", "", "expected full SHA-256 of the DSpark support GGUF")
 	fs.IntVar(&cfg.dsparkDraftTokens, "dspark-draft-tokens", defaultDSparkDraftTokens, "maximum DSpark draft tokens per verification cycle")
 	fs.BoolVar(&cfg.inspect, "inspect", false, "print a backend-free GGUF summary and exit")
 	fs.BoolVar(&cfg.interactive, "interactive", false, "read one chat message per line")

@@ -285,6 +285,13 @@ func TestDSparkCLIConfigValidation(t *testing.T) {
 		wantErr        string
 	}{
 		{name: "valid-greedy", edit: func(*config) {}},
+		{name: "valid-support-pin", edit: func(c *config) { c.dsparkSHA256 = strings.Repeat("a", 64) }},
+		{name: "bad-support-pin", edit: func(c *config) { c.dsparkSHA256 = strings.Repeat("x", 64) }, wantErr: "lowercase full"},
+		{name: "uppercase-support-pin", edit: func(c *config) { c.dsparkSHA256 = strings.Repeat("A", 64) }, wantErr: "lowercase full"},
+		{name: "short-support-pin", edit: func(c *config) { c.dsparkSHA256 = "ab" }, wantErr: "lowercase full"},
+		{name: "support-pin-without-model", edit: func(c *config) {
+			c.dsparkModel, c.dsparkSHA256 = "", strings.Repeat("a", 64)
+		}, wantErr: "requires dspark-model"},
 		{name: "valid-sampled", edit: func(c *config) { c.sampling.Temperature = 0.8 }},
 		{name: "valid-max-8", edit: func(c *config) { c.dsparkDraftTokens = 8 }, draftTokensSet: true},
 		{name: "draft-tokens-without-model", edit: func(c *config) { c.dsparkModel = "" }, draftTokensSet: true, wantErr: "requires dspark-model"},

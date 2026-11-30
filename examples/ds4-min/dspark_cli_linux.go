@@ -90,11 +90,7 @@ func openDSparkCLIController(b sessionBackend, cfg config, log io.Writer) (_ *ds
 	if err != nil {
 		return nil, fmt.Errorf("stat dspark model: %w", err)
 	}
-	sum, err := sha256File(f)
-	if err != nil {
-		return nil, fmt.Errorf("hash dspark model: %w", err)
-	}
-	model, err := readDSparkModel(f, info.Size(), sum)
+	model, err := readDSparkCLIModel(f, info.Size(), cfg.dsparkSHA256)
 	if err != nil {
 		return nil, err
 	}

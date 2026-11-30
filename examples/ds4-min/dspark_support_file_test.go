@@ -1,7 +1,9 @@
 package main
 
 import (
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,4 +47,24 @@ func TestDSparkPublishedSupportAdmission(t *testing.T) {
 		}
 	}
 	t.Logf("sha=%s bytes=%d stages=%d block=%d rank=%d noise=%d targets=%v tensors=%d tensor_bytes=%d types=%v", m.sha256, info.Size(), m.stages, m.block, m.rank, m.noise, m.targets, len(m.tensors), bytes, types)
+}
+
+func TestDSparkCLIModelRejectsWrongPin(t *testing.T) {
+	const blob = "support file"
+	path := filepath.Join(t.TempDir(), "support.gguf")
+	if err := os.WriteFile(path, []byte(blob), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	want := strings.Repeat("0", 64)
+	if _, err := readDSparkCLIModel(f, int64(len(blob)), want); err == nil || !strings.Contains(err.Error(), "want "+want) {
+		t.Fatalf("read support with wrong pin: %v", err)
+	}
+	if n, err := f.Seek(0, io.SeekCurrent); err != nil || n != 0 {
+		t.Fatalf("file offset = %d, %v, want zero", n, err)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/sampler"
@@ -533,10 +534,19 @@ func runSampledDSparkCycle(
 
 func validateDSparkCLIConfig(cfg config, draftTokensSet bool) error {
 	if cfg.dsparkModel == "" {
+		if cfg.dsparkSHA256 != "" {
+			return errors.New("dspark-sha256 requires dspark-model")
+		}
 		if draftTokensSet {
 			return errors.New("dspark-draft-tokens requires dspark-model")
 		}
 		return nil
+	}
+	if cfg.dsparkSHA256 != "" {
+		digest, err := hex.DecodeString(cfg.dsparkSHA256)
+		if err != nil || len(digest) != sha256.Size || hex.EncodeToString(digest) != cfg.dsparkSHA256 {
+			return errors.New("dspark-sha256 must be a lowercase full SHA-256 digest")
+		}
 	}
 	if cfg.dsparkDraftTokens < 1 || cfg.dsparkDraftTokens > dsv4.DefaultSpeculativeLimits.MaxDrafts {
 		return fmt.Errorf("dspark-draft-tokens must be in [1,%d]", dsv4.DefaultSpeculativeLimits.MaxDrafts)
@@ -554,6 +564,17 @@ func validateDSparkCLIConfig(cfg config, draftTokensSet bool) error {
 		return errors.New("dspark-model does not support the selected persistence, evaluation or per-token observation mode")
 	}
 	return nil
+}
+
+func readDSparkCLIModel(f *os.File, size int64, expectedSHA string) (*dsparkModel, error) {
+	if expectedSHA == "" {
+		var err error
+		expectedSHA, err = sha256File(f)
+		if err != nil {
+			return nil, fmt.Errorf("hash dspark model: %w", err)
+		}
+	}
+	return readDSparkModel(f, size, expectedSHA)
 }
 
 func sha256File(r io.Reader) (string, error) {
