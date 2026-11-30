@@ -993,6 +993,8 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/internal/kernelfuzz/tensorlean_corpus.go": {n: 9, skip: "host-only: emulator: clean-room TensorLean corpus kernels compiled only by hostemu/detsched on CPU, never for a device"},
 	"examples/nvidia/kernelharness/tasks.go":                {n: 4, units: []string{"kernelharness/axpby", "kernelharness/relu_axpby", "kernelharness/rsqrt_scale"}}, // the fourth, KernelABI, is a signature printed for users, never compiled
 
+	"nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredwire/fixture.go": {n: 1, skip: "test-only: Gate 7 native timing tests compile and launch the scored arithmetic fixture"},
+
 	"nvidia/x/cmd/cudabind/doc.go":                         {n: 3, skip: "not a kernel: in doc comments, not compiled"},
 	"nvidia/x/cmd/cudabind/gen.go":                         {n: 1, skip: "test-only: the cudabind_layout kernel is emitted into generated *_test.go files (vec.cu.gen_test.go) and compiled only by them"},
 	"nvidia/x/cmd/cudabind/gen_witness.go":                 {n: 1, skip: "test-only: the cudabind_parameter_N kernels are emitted into generated witness tests (witness_native_test.go) and compiled only by them"},
