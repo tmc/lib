@@ -345,6 +345,39 @@ func (k *Kernel) Count(c *Counter) *Launcher {
 
 // Launch dispatches k with a default 1x1x1 grid and 1x1x1 block, marshaling Go
 // values and typed Slice[T] arguments while holding the parent module open.
+// args are kernel arguments only: Launch refuses LaunchRaw's positional
+// grid, block, shared bytes and stream. Configure those with Grid, Block,
+// SharedMem and On, or call LaunchRaw.
 func (k *Kernel) Launch(args ...any) error {
+	if err := checkKernelArgs(args); err != nil {
+		return err
+	}
 	return OwnedKernel(k).Launch(args...)
+}
+
+// checkKernelArgs reports launch configuration passed to Launch as kernel
+// arguments: a grid and block in front, as LaunchRaw takes them, or a
+// stream anywhere. Kernel.Launch took LaunchRaw's arguments before it took
+// kernel arguments, and that call still compiles. A Dim3 and a *Stream pack
+// without error, so without this check it launches with the shape as the
+// kernel's parameters.
+func checkKernelArgs(args []any) error {
+	if len(args) >= 2 && isLaunchDims(args[0]) && isLaunchDims(args[1]) {
+		return fmt.Errorf("cuda: launch: arguments 0 and 1 are a grid and block (%T, %T); Launch takes kernel arguments only: use Grid and Block, or LaunchRaw", args[0], args[1])
+	}
+	for i, a := range args {
+		switch a.(type) {
+		case *Stream, driver.Stream:
+			return fmt.Errorf("cuda: launch: argument %d is a stream (%T); Launch takes kernel arguments only: use On, or LaunchRaw", i, a)
+		}
+	}
+	return nil
+}
+
+func isLaunchDims(a any) bool {
+	switch a.(type) {
+	case [3]uint32, *[3]uint32, driver.Dim3, *driver.Dim3:
+		return true
+	}
+	return false
 }
