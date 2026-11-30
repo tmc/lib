@@ -11,7 +11,7 @@ import (
 // opts and the line of its --version output that names the toolkit
 // release, such as "Cuda compilation tools, release 13.5, V13.5.37", or
 // the first line if no line does, so that a record of an assembly can say
-// which assembler made it. Only WithPath among the options matters.
+// which assembler made it. It honors WithPath and WithAssemblerEnv.
 // It returns ErrNotFound if there is no tileiras.
 func Version(ctx context.Context, opts ...Option) (path, version string, err error) {
 	var cfg config
@@ -22,7 +22,9 @@ func Version(ctx context.Context, opts ...Option) (path, version string, err err
 	if path == "" {
 		return "", "", ErrNotFound
 	}
-	out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Env = cfg.assemblerEnv
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return path, "", fmt.Errorf("tileiras: reading version: %w", err)
 	}

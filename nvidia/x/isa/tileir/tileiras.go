@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,7 @@ type config struct {
 	remarksAnalysis string
 	tileFatbin      bool
 	tileirasPath    string
+	assemblerEnv    []string
 	disasmPath      string
 	fatbinaryPath   string
 	extraFlags      []string
@@ -162,6 +164,14 @@ func WithPath(path string) Option {
 	}
 }
 
+// WithAssemblerEnv sets the environment of tileiras subprocesses.
+// A nil environment inherits the current process environment.
+func WithAssemblerEnv(env []string) Option {
+	return func(c *config) {
+		c.assemblerEnv = slices.Clone(env)
+	}
+}
+
 // WithFatbinaryPath specifies an explicit path to the fatbinary packaging executable.
 func WithFatbinaryPath(path string) Option {
 	return func(c *config) {
@@ -214,7 +224,7 @@ func (r *Result) TensorCoreFailures() []Remark {
 
 // BytecodeVersions returns the Tile IR bytecode versions read by the tileiras
 // that Assemble would run with opts, as tileiras --list-versions lists them
-// ("13.4"). Only WithPath among the options matters.
+// ("13.4"). It honors WithPath and WithAssemblerEnv.
 func BytecodeVersions(ctx context.Context, opts ...Option) ([]string, error) {
 	var cfg config
 	for _, opt := range opts {
@@ -224,7 +234,9 @@ func BytecodeVersions(ctx context.Context, opts ...Option) ([]string, error) {
 	if bin == "" {
 		return nil, ErrNotFound
 	}
-	out, err := exec.CommandContext(ctx, bin, "--list-versions").Output()
+	cmd := exec.CommandContext(ctx, bin, "--list-versions")
+	cmd.Env = cfg.assemblerEnv
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("tileiras: listing versions: %w", err)
 	}
@@ -331,6 +343,7 @@ func Assemble(ctx context.Context, input []byte, opts ...Option) (*Result, error
 	args = append(args, inputPath)
 
 	cmd := exec.CommandContext(ctx, tileirasBin, args...)
+	cmd.Env = cfg.assemblerEnv
 	// Stop waiting for a child that holds the output open soon after a
 	// killed tileiras exits.
 	cmd.WaitDelay = time.Second

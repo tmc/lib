@@ -3,6 +3,8 @@ package tileir_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,4 +43,24 @@ func TestVersion(t *testing.T) {
 	if _, _, err := tileir.Version(context.Background(), tileir.WithPath("/nonexistent/path/to/tileiras")); !errors.Is(err, tileir.ErrNotFound) {
 		t.Fatalf("missing tool: %v, want ErrNotFound", err)
 	}
+}
+
+func ExampleWithAssemblerEnv() {
+	dir, err := os.MkdirTemp("", "tileiras-example-")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	bin := filepath.Join(dir, "tileiras")
+	script := []byte("#!/bin/sh\n[ \"$CUDA_HOME\" = /toolkit ] || exit 1\necho 'tileiras 13.5'\n")
+	if err := os.WriteFile(bin, script, 0o700); err != nil {
+		log.Fatal(err)
+	}
+	_, version, err := tileir.Version(context.Background(), tileir.WithPath(bin),
+		tileir.WithAssemblerEnv([]string{"CUDA_HOME=/toolkit"}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(version)
+	// Output: tileiras 13.5
 }
