@@ -13,32 +13,26 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/experiment"
-	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/attachenv"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredartifact"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/internal/scoredwire"
 	"github.com/tmc/lib/nvidia/x/cmd/internal/kernelfuzz/gate7/launchjoin"
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
-// Artifacts refers to the approved c-archive runner and its locally built
-// fixture and tools. No path is selected by experiment feedback.
-type Artifacts struct {
-	Harness string
-	Fixture string
-	Patch   string
-	NVBit   string
-}
-
 // RunProcessSmoke starts two fresh fixture-only children and records their
 // joined evidence. The caller supplies already-built approved artifacts and
 // verifies outer lease closure separately.
-func RunProcessSmoke(ctx context.Context, dir string, cfg Config, files Artifacts) (Receipt, error) {
+func RunProcessSmoke(ctx context.Context, dir string, cfg Config, files *scoredartifact.Set) (Receipt, error) {
 	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return Receipt{}, fmt.Errorf("fixture wire smoke: %w", err)
 	}
-	for _, path := range []string{dir, files.Harness, files.Fixture, files.Patch, files.NVBit} {
-		if !filepath.IsAbs(path) {
-			return Receipt{}, fmt.Errorf("fixture wire smoke requires absolute artifact and receipt paths")
-		}
+	if !filepath.IsAbs(dir) || files == nil {
+		return Receipt{}, fmt.Errorf("fixture wire smoke requires a sealed set and absolute receipt path")
+	}
+	pins := files.Pins()
+	if cfg.FixtureSHA256 != pins.FixtureSHA256 || cfg.ToolsSHA256 != pins.ToolsSHA256 ||
+		cfg.PatchSHA256 != pins.PatchSHA256 || cfg.NVBitSHA256 != pins.NVBitSHA256 {
+		return Receipt{}, fmt.Errorf("fixture wire smoke pins differ from sealed artifacts")
 	}
 	if cfg.Experiment.Count < 2 || cfg.Experiment.Count > scoredwire.MaxLaunches {
 		return Receipt{}, fmt.Errorf("invalid fixture wire smoke count")
@@ -71,29 +65,30 @@ func RunProcessSmoke(ctx context.Context, dir string, cfg Config, files Artifact
 	})
 }
 
-func startChild(ctx context.Context, cfg Config, files Artifacts, dir string, role launchjoin.Role, profile processProfile) (*pipeWorker, error) {
+func startChild(ctx context.Context, cfg Config, files *scoredartifact.Set, dir string, role launchjoin.Role, profile processProfile) (*pipeWorker, error) {
 	childDir := filepath.Join(dir, string(role))
+	paths, descriptors, err := files.Open(scoredwire.ReplyFD + 1)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		for _, f := range descriptors {
+			_ = f.Close()
+		}
+	}()
 	prefix := "scored-"
 	if profile.mode == scoredwire.Timing {
 		prefix = "timing-"
 	}
-	cmd := exec.CommandContext(ctx, files.Harness, files.Fixture, files.Patch, prefix+string(role), childDir)
-	for _, kv := range os.Environ() {
-		key, _, _ := strings.Cut(kv, "=")
-		switch key {
-		case "LD_PRELOAD", "CUDA_INJECTION64_PATH", "GATE7_ATTACH_DIAGNOSTIC", "GATE7_ORDER_DIAGNOSTIC", attachenv.StagedInjection,
-			scoredwire.ProtocolPathEnv, scoredwire.ProtocolSHA256Env, scoredwire.NonceEnv, scoredwire.ToolsSHA256Env, scoredwire.ToolSHA256Env, scoredwire.FixtureSHA256Env, scoredwire.NVBitToolPathEnv,
-			"NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER", "NVBITCOV_OUT":
-			continue
-		}
-		cmd.Env = append(cmd.Env, kv)
-	}
+	cmd := exec.CommandContext(ctx, paths.Harness, paths.Fixture, paths.Patch, prefix+string(role), childDir)
+	cmd.ExtraFiles = descriptors
+	cmd.Env = runtimeEnv(os.Getenv)
 	tool := cfg.PatchSHA256
 	if role == launchjoin.NVBit {
 		tool = cfg.NVBitSHA256
 		cmd.Env = append(cmd.Env,
-			"LD_PRELOAD="+files.NVBit,
-			scoredwire.NVBitToolPathEnv+"="+files.NVBit,
+			"LD_PRELOAD="+paths.NVBit,
+			scoredwire.NVBitToolPathEnv+"="+paths.NVBit,
 			"NVBITCOV_FLUSH_PER_LAUNCH=1",
 			"NVBITCOV_KERNEL_FILTER="+scoredwire.Kernel,
 			"NVBITCOV_OUT="+filepath.Join(childDir, "live.cov"),
@@ -113,24 +108,35 @@ func startChild(ctx context.Context, cfg Config, files Artifacts, dir string, ro
 	return startPipeWorker(cmd, log, role, cfg.Nonce, profile.mode)
 }
 
+func runtimeEnv(getenv func(string) string) []string {
+	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "TZ=UTC"}
+	for _, key := range []string{"HOME", "TMPDIR", "GPU_LOCK_HELD", "GPU_LOCKDIR", "CUDA_VISIBLE_DEVICES"} {
+		if value := getenv(key); value != "" {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
 type processProfile struct {
 	mode         scoredwire.Mode
 	protocolPath string
 }
 
 type pipeWorker struct {
-	mode     scoredwire.Mode
-	ready    Ready
-	seen     uint64
-	done     uint64
-	finished bool
-	role     launchjoin.Role
-	nonce    string
-	cmd      *exec.Cmd
-	input    *os.File
-	output   *os.File
-	exit     chan struct{}
-	err      error // immutable after exit is closed
+	startedAt time.Time
+	mode      scoredwire.Mode
+	ready     Ready
+	seen      uint64
+	done      uint64
+	finished  bool
+	role      launchjoin.Role
+	nonce     string
+	cmd       *exec.Cmd
+	input     *os.File
+	output    *os.File
+	exit      chan struct{}
+	err       error // immutable after exit is closed
 }
 
 func startPipeWorker(cmd *exec.Cmd, log *os.File, role launchjoin.Role, nonce string, mode scoredwire.Mode) (*pipeWorker, error) {
@@ -158,7 +164,7 @@ func startPipeWorker(cmd *exec.Cmd, log *os.File, role launchjoin.Role, nonce st
 		parentOutput.Close()
 		return nil, err
 	}
-	w := &pipeWorker{mode: mode, role: role, nonce: nonce, cmd: cmd, input: parentInput, output: parentOutput, exit: make(chan struct{})}
+	w := &pipeWorker{mode: mode, startedAt: time.Now().UTC(), role: role, nonce: nonce, cmd: cmd, input: parentInput, output: parentOutput, exit: make(chan struct{})}
 	started = true
 	go func() {
 		w.err = errors.Join(cmd.Wait(), log.Sync(), log.Close())

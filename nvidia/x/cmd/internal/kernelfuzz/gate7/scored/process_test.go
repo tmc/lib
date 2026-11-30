@@ -172,10 +172,23 @@ func TestRunProcessSmokeRequiresInheritedLease(t *testing.T) {
 	t.Setenv("GPU_LOCK_HELD", "")
 	cfg, _, _ := fixture(strings.Repeat("a", 32))
 	dir := filepath.Join(t.TempDir(), "unopened")
-	if _, err := RunProcessSmoke(t.Context(), dir, cfg, Artifacts{}); err == nil || !strings.Contains(err.Error(), "lock not inherited") {
+	if _, err := RunProcessSmoke(t.Context(), dir, cfg, nil); err == nil || !strings.Contains(err.Error(), "lock not inherited") {
 		t.Fatalf("missing lease error = %v", err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("receipt directory changed before verifying lease: %v", err)
+	}
+}
+
+func TestRuntimeEnvAllowsOnlyFixtureRuntime(t *testing.T) {
+	values := map[string]string{
+		"HOME": "/owned/home", "GPU_LOCK_HELD": "100", "GPU_LOCKDIR": "/owned/lock",
+		"CUDA_VISIBLE_DEVICES": "0", "LD_AUDIT": "/unwanted", "LD_LIBRARY_PATH": "/unwanted",
+		"LD_PRELOAD": "/unwanted", "SANITIZER_LIB_PATH": "/unwanted", "CODEGEN_SKIP_BINDINGS": "1",
+	}
+	got := strings.Join(runtimeEnv(func(key string) string { return values[key] }), " ")
+	if strings.Contains(got, "unwanted") || strings.Contains(got, "CODEGEN") ||
+		!strings.Contains(got, "GPU_LOCK_HELD=100") || !strings.Contains(got, "CUDA_VISIBLE_DEVICES=0") {
+		t.Fatalf("runtime environment = %s", got)
 	}
 }

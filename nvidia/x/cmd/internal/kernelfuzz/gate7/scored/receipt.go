@@ -71,6 +71,10 @@ func runAndRecord(ctx context.Context, dir string, cfg Config, routeA, nvbit Wor
 	records := newRecordWriter(out, h)
 	started = true
 	result, runErr := Run(ctx, cfg, routeA, nvbit, key, records.keep)
+	if cfg.ProtocolSHA256 != "" {
+		// Timing retains raw numerical evidence but exposes no campaign endpoint.
+		result.Findings = nil
+	}
 	flushErr := out.Flush()
 	syncErr := f.Sync()
 	closeErr := f.Close()
