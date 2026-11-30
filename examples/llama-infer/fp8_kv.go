@@ -15,6 +15,11 @@ import (
 	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
+const (
+	fp8DequantThreads = 256
+	fp8DequantBlocks  = 1024
+)
+
 // fp8KVEnabled reports whether the FP8 KV path was explicitly requested. Like
 // the paged switch it is opt-in through the environment, never a Config field.
 func fp8KVEnabled() bool { return os.Getenv("LLAMA_INFER_FP8_KV") == "1" }
@@ -189,6 +194,12 @@ func fp8KVSource(l cudakv.Layout) (string, error) {
 	h, err := l.CUDA("kv")
 	if err != nil {
 		return "", fmt.Errorf("fp8 kv: %w", err)
+	}
+	// FP8DequantKV uses signed 32-bit total and i. Its final
+	// grid-stride increment must also fit after the last element.
+	const maxElements = math.MaxInt32 - (fp8DequantThreads*fp8DequantBlocks - 1)
+	if l.Elements() > maxElements {
+		return "", fmt.Errorf("fp8 kv: %d elements exceed 32-bit dequantization limit %d", l.Elements(), maxElements)
 	}
 	return h + fp8KVKernelsCUDA, nil
 }

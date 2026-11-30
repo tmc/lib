@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/host/receipt"
@@ -34,6 +35,11 @@ type Checker struct {
 	// decode decodes one kernel natively; nil means
 	// [sass.DecodeCUBINFunction]. Tests set it to reach the nvdisasm path.
 	decode func(cubin []byte, name string) (*sass.Disassembly, error)
+
+	// Compilations enables the PTX gate for compiler-owned artifacts. A
+	// non-nil slice refuses any CUBIN that has no byte-identical compiler
+	// output in the slice. Nil selects legacy ELF/SASS inspection.
+	Compilations []*nvrtc.CompiledModule
 }
 
 // CheckStaticFiles runs [Checker.CheckStaticFiles] with the zero [Checker].
@@ -82,10 +88,17 @@ const NoSASSReference = "no reference"
 //
 // Only the checked kernel is disassembled: natively from its .text section,
 // or else by nvdisasm restricted to its function symbol, so the cost does not
-// grow with the other kernels in cubin.
+// grow with the other kernels in cubin. This SASS inspection establishes
+// no PTX-source property. For compiler-owned source and native artifacts,
+// use [Checker.CheckCompiled].
 func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launch receipt.LaunchContract) (*StaticResult, error) {
 	if err := launch.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid launch contract: %w", err)
+	}
+	if launch.Grid.Mode == receipt.GridFixed {
+		if err := checkGrid(launch.Grid.Dims); err != nil {
+			return nil, fmt.Errorf("invalid launch contract: %w", err)
+		}
 	}
 	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
@@ -117,6 +130,12 @@ func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launc
 	}
 	if !found {
 		return nil, fmt.Errorf("kernel %q not found in cubin", kernel)
+	}
+
+	if c.Compilations != nil {
+		if err := c.checkCompiledPTX(cubin, k.Name); err != nil {
+			return nil, err
+		}
 	}
 
 	im, err := sass.OpenCubin(cubin)

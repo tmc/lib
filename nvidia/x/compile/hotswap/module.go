@@ -298,7 +298,7 @@ func RegisterModule(ctx context.Context, s *Service, name string, source ModuleS
 	if err != nil {
 		return nil, err
 	}
-	if err := admitLoad(c); err != nil {
+	if err := admitLoadEntries(c, source.Entries); err != nil {
 		return nil, err
 	}
 	s.mutations.Lock()

@@ -125,6 +125,9 @@ func (l *NVRTCLoader) Load(ctx context.Context, c *Compilation) (Kernel, error) 
 	if err := l.validateCompilation(c); err != nil {
 		return nil, fmt.Errorf("load kernel: %w", err)
 	}
+	if _, err := checkNativeEntries(c, []string{c.Entry}); err != nil {
+		return nil, fmt.Errorf("load kernel: %w", err)
+	}
 	sig, err := cuda.SignatureFromPTX(c.PTX, c.Entry)
 	if err != nil {
 		return nil, fmt.Errorf("load kernel signature: %w", err)

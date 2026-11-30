@@ -421,8 +421,8 @@ func (g GridRule) GridDims(n int64) ([3]uint32, error) {
 			return [3]uint32{}, fmt.Errorf("grid dims: n=%d must be positive", n)
 		}
 		epp := int64(g.ElemsPerProgram)
-		blocks := (n + epp - 1) / epp
-		if blocks <= 0 || blocks > math.MaxUint32 {
+		blocks := 1 + (n-1)/epp
+		if blocks > math.MaxUint32 {
 			return [3]uint32{}, fmt.Errorf("grid dims: block count %d overflows uint32", blocks)
 		}
 		return [3]uint32{uint32(blocks), 1, 1}, nil
@@ -448,8 +448,8 @@ func (g GridRule) GridDims2D(m, n int64) ([3]uint32, error) {
 		return [3]uint32{}, fmt.Errorf("grid dims 2d: dimensions (%d, %d) must be positive", m, n)
 	}
 	tm, tn := int64(g.TileM), int64(g.TileN)
-	gx := (n + tn - 1) / tn
-	gy := (m + tm - 1) / tm
+	gx := 1 + (n-1)/tn
+	gy := 1 + (m-1)/tm
 	if gx > math.MaxUint32 || gy > math.MaxUint32 {
 		return [3]uint32{}, fmt.Errorf("grid dims 2d: grid (%d, %d) overflows uint32", gx, gy)
 	}

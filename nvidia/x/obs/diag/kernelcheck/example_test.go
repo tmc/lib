@@ -107,3 +107,9 @@ func ExampleRunChild() {
 	// Output:
 	// not a child
 }
+
+func ExampleCheckPTX() {
+	const ptx = ".entry init() { .shared .align 16 .b8 data[16]; st.bulk.weak.shared::cta [data], 16, 0; bar.sync 0; ret; }"
+	fmt.Println(kernelcheck.CheckPTX([]byte(ptx), "init"))
+	// Output: <nil>
+}

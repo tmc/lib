@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
@@ -107,5 +108,21 @@ func TestFP8KVSourceRefusesLayouts(t *testing.T) {
 		if _, err := fp8KVSource(l); err == nil {
 			t.Errorf("fp8KVSource(%+v): no error", l)
 		}
+	}
+}
+
+func TestFP8KVSourceChecksDequantIndexWidth(t *testing.T) {
+	const maxElements = math.MaxInt32 - (256*1024 - 1)
+	l := cudakv.Layout{Codec: cudakv.FP8E4M3, Scale: cudakv.ScalePerLayerHead, Slots: 1, Layers: 1, Tokens: maxElements, Heads: 1, HeadDim: 1}
+	if _, err := fp8KVSource(l); err != nil {
+		t.Fatalf("last safe grid-stride index: %v", err)
+	}
+	l.Tokens++
+	if _, err := fp8KVSource(l); err == nil || !strings.Contains(err.Error(), "32-bit dequantization limit") {
+		t.Fatalf("overflowing final increment: %v", err)
+	}
+	l.Tokens, l.Heads, l.HeadDim = 1<<20, 16, 128
+	if _, err := fp8KVSource(l); err == nil {
+		t.Fatal("32-bit sequence-size multiplication overflow accepted")
 	}
 }

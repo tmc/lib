@@ -24,6 +24,9 @@ func (l *NVRTCLoader) LoadModule(ctx context.Context, c *Compilation, entries []
 	if err := l.validateCompilation(c); err != nil {
 		return nil, fmt.Errorf("load module: %w", err)
 	}
+	if _, err := checkNativeEntries(c, entries); err != nil {
+		return nil, fmt.Errorf("load module: %w", err)
+	}
 	signatures := make([]cuda.Signature, len(entries))
 	for i, entry := range entries {
 		sig, err := cuda.SignatureFromPTX(c.PTX, entry)

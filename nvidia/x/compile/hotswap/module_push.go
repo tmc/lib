@@ -177,7 +177,7 @@ func (m *Module) prepare(ctx context.Context, source ModuleSource, result *PushR
 			return nil, fmt.Errorf("push module entry %q: %w", m.entries[i], err)
 		}
 	}
-	if err := admitLoad(c); err != nil {
+	if err := admitLoadEntries(c, m.entries); err != nil {
 		return nil, err
 	}
 	return &preparedModule{sel: sel, config: config, source: source, compiled: compiled, digest: digest, signatures: signatures, compilation: c}, nil

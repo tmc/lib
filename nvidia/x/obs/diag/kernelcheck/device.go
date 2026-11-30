@@ -214,7 +214,7 @@ func CheckDeviceParity(ctx context.Context, cubin []byte, kernel string, launch 
 	if err := launch.Validate(); err != nil {
 		return nil, DeviceInfo{}, fmt.Errorf("launch contract: %w", err)
 	}
-	grid, err := launch.Grid.GridDims(input.N)
+	grid, err := resolveGrid(launch.Grid, input.N)
 	if err != nil {
 		return nil, DeviceInfo{}, err
 	}
@@ -420,11 +420,11 @@ func MeasurePaired(ctx context.Context, baseCubin, candCubin []byte, cfg PairedT
 	if err := cfg.CandLaunch.Validate(); err != nil {
 		return nil, fmt.Errorf("candidate launch: %w", err)
 	}
-	baseGrid, err := cfg.BaseLaunch.Grid.GridDims(cfg.N)
+	baseGrid, err := resolveGrid(cfg.BaseLaunch.Grid, cfg.N)
 	if err != nil {
 		return nil, fmt.Errorf("baseline grid: %w", err)
 	}
-	candGrid, err := cfg.CandLaunch.Grid.GridDims(cfg.N)
+	candGrid, err := resolveGrid(cfg.CandLaunch.Grid, cfg.N)
 	if err != nil {
 		return nil, fmt.Errorf("candidate grid: %w", err)
 	}
@@ -1050,7 +1050,7 @@ func BuildReceipt(ctx context.Context, cfg ReceiptConfig) (*receipt.Receipt, err
 	// Gate 1: static-contract. If the candidate violates its static launch ABI,
 	// return a valid FAIL receipt immediately without launching broken code on the GPU.
 	staticVerdict := receipt.Pass
-	staticDetail := ""
+	staticDetail := cfg.Static.staticScope()
 	if !candStatic.Facts.LaunchOK {
 		staticVerdict = receipt.Fail
 		staticDetail = joinDiagnostics(candStatic.Diagnostics)
@@ -1283,7 +1283,7 @@ func (vr VerifierRunner) RunStatic(_ context.Context, r *receipt.Receipt, baseCu
 	}
 
 	verdict := receipt.Pass
-	var diags []string
+	diags := []string{vr.Static.staticScope()}
 	if !baseRes.Facts.LaunchOK {
 		verdict = receipt.Fail
 		diags = append(diags, baseRes.Diagnostics...)

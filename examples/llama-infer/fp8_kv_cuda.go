@@ -50,11 +50,7 @@ import (
 	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
-const (
-	fp8StoreThreads   = 128
-	fp8DequantThreads = 256
-	fp8DequantBlocks  = 1024
-)
+const fp8StoreThreads = 128
 
 // fp8KVRuntime owns the FP8 kernels and the one-layer float32 scratch the
 // attention kernel reads. It borrows the engine's RoPE and attention kernels
