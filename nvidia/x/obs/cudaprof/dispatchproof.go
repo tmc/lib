@@ -47,10 +47,11 @@ const (
 // It can be populated from a CUPTI capture/journal via [ExtractDispatchTrace]
 // or decoded directly from a JSON trace artifact.
 type DispatchTrace struct {
-	Launches       []DispatchLaunch      `json:"launches,omitempty"`
-	Modules        []DispatchModule      `json:"modules,omitempty"`
-	GraphReplays   []DispatchGraphReplay `json:"graph_replays,omitempty"`
-	GraphTraceOnly bool                  `json:"graph_trace_only,omitempty"`
+	Launches          []DispatchLaunch      `json:"launches,omitempty"`
+	Modules           []DispatchModule      `json:"modules,omitempty"`
+	GraphReplays      []DispatchGraphReplay `json:"graph_replays,omitempty"`
+	GraphTraceOnly    bool                  `json:"graph_trace_only,omitempty"`
+	SampledGraphNodes bool                  `json:"sampled_graph_nodes,omitempty"`
 }
 
 // DispatchLaunch describes one observed kernel dispatch (or an aggregated
@@ -276,6 +277,12 @@ func extractDispatchTrace(records timeline.Records, modules []Module, files map[
 		trace.GraphTraceOnly = true
 	}
 
+	for _, j := range records.Journals {
+		if j.GraphNodeSampling != nil && j.GraphNodeSampling.SampleEvery > 1 {
+			trace.SampledGraphNodes = true
+			break
+		}
+	}
 	return trace
 }
 
@@ -540,6 +547,12 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 			hasUnproven = true
 			verdict.Reasons = append(verdict.Reasons, res.Reason)
 
+		case trace.SampledGraphNodes && (matchedLaunches < minLaunches || graphNodeExecs < req.MinGraphNodeExecutions):
+			res.Status = DispatchVerdictUnproven
+			res.Reason = fmt.Sprintf("required kernel %s has too few observed launches in sampled node activity", m.label())
+			hasUnproven = true
+			verdict.Reasons = append(verdict.Reasons, res.Reason)
+
 		case matchedLaunches < minLaunches:
 			res.Status = DispatchVerdictFail
 			if requireCubin {
@@ -615,6 +628,10 @@ func VerifyDispatchProof(trace DispatchTrace, expectation DispatchExpectation) (
 		verdict.RequiredResults = append(verdict.RequiredResults, res)
 	}
 
+	if trace.SampledGraphNodes && !hasFail {
+		hasUnproven = true
+		verdict.Reasons = append(verdict.Reasons, "sampled node activity leaves dispatches unobserved; recapture with --graph-trace=node and sampling disabled")
+	}
 	switch {
 	case hasFail:
 		verdict.Status = DispatchVerdictFail

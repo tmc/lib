@@ -265,3 +265,16 @@ func TestDispatchProofSASSFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchProofSampledNodesUnproven(t *testing.T) {
+	trace := DispatchTrace{
+		SampledGraphNodes: true,
+		Launches:          []DispatchLaunch{{Name: "kernel", Count: 1, GraphNodeID: 1}},
+	}
+	verdict, err := VerifyDispatchProof(trace, DispatchExpectation{
+		Required: []KernelExpectation{{Name: "kernel"}},
+	})
+	if err != nil || verdict.Status != DispatchVerdictUnproven {
+		t.Fatalf("observed sampled launch: got %+v, %v, want UNPROVEN", verdict, err)
+	}
+}
