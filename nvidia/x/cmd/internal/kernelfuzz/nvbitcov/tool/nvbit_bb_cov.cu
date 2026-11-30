@@ -146,6 +146,13 @@ std::string g_out_path;
 std::string g_kernel_filter;
 bool g_flush_per_launch = false;
 bool g_quiet = false;
+bool g_trace_context = false;
+
+void trace_context(const char* event, CUcontext ctx) {
+    if (g_trace_context) {
+        std::fprintf(stderr, "nvbit callback=%s context=%p\n", event, static_cast<void*>(ctx));
+    }
+}
 
 // Deterministic positive int32 block ID matching Go nvbitcov.BlockID.
 int32_t compute_block_id(const std::string& name, uint32_t bb_index) {
@@ -453,6 +460,9 @@ void nvbit_at_init() {
     if (const char* fl = std::getenv("NVBITCOV_FLUSH_PER_LAUNCH")) {
         g_flush_per_launch = (std::strcmp(fl, "1") == 0);
     }
+    if (const char* t = std::getenv("NVBITCOV_TRACE_CONTEXT")) {
+        g_trace_context = (std::strcmp(t, "1") == 0);
+    }
     if (const char* q = std::getenv("NVBITCOV_QUIET")) {
         g_quiet = (std::strcmp(q, "1") == 0);
     }
@@ -461,6 +471,7 @@ void nvbit_at_init() {
 void nvbit_at_ctx_init(CUcontext ctx) {
     // Never allocate CUDA memory here (deadlocks in NVBit 1.8).
     std::lock_guard<std::mutex> lk(g_mu);
+    trace_context("context-init", ctx);
     if (!g_ctxs.count(ctx)) {
         g_ctxs[ctx] = new CtxState();
     }
@@ -477,7 +488,9 @@ void nvbit_tool_init(CUcontext ctx) {
         g_ctxs[ctx] = new CtxState();
         it = g_ctxs.find(ctx);
     }
+    trace_context("tool-init", ctx);
     ensure_device_buffers(it->second);
+    trace_context("tool-init-return", ctx);
 }
 
 void nvbit_at_cuda_event(CUcontext ctx, int is_exit, nvbit_api_cuda_t cbid,
@@ -514,6 +527,7 @@ void nvbit_at_cuda_event(CUcontext ctx, int is_exit, nvbit_api_cuda_t cbid,
         }
         auto kit = cs->func_to_kernel.find(func);
         if (kit != cs->func_to_kernel.end()) {
+            trace_context("fixture-launch-enter", ctx);
             cs->kernels[kit->second].launches++;
         }
     } else if (cs->dev_ready) {

@@ -31,7 +31,7 @@ func TestNativeCalibration(t *testing.T) {
 }
 
 // TestNativeAttachDiagnostic compares one launch of the same fixture in fresh
-// sanpatch-only and NVBit-preloaded processes.
+// sanpatch-only, NVBit-only, and co-attached processes.
 func TestNativeAttachDiagnostic(t *testing.T) {
 	if os.Getenv("GATE7_ATTACH_DIAGNOSTIC") != "1" {
 		t.Skip("set GATE7_ATTACH_DIAGNOSTIC=1 inside an allocated GB10 lease")
@@ -151,9 +151,12 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		runDir := filepath.Join(receiptDir, name)
 		cmd := exec.CommandContext(ctx, harness, fixture, patchPath, name, runDir)
 		env := calibrationEnv(os.Environ())
-		if name != "attach-bare" {
+		if name != "attach-route-a" {
 			env = nvbitcov.HarnessEnv(env, tool, filepath.Join(runDir, "live.cov"), false)
 			env = append(env, "NVBITCOV_FLUSH_PER_LAUNCH=1", "NVBITCOV_KERNEL_FILTER=gate7_calibration_probe")
+			if diagnostic {
+				env = append(env, "NVBITCOV_TRACE_CONTEXT=1")
+			}
 		}
 		cmd.Env = env
 		out, runErr := cmd.CombinedOutput()
@@ -164,7 +167,7 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		if err := os.WriteFile(filepath.Join(receiptDir, name+".log"), out, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), name == "ABA")
+		n, receiptErr := receiptSamples(filepath.Join(runDir, "samples.jsonl"), name == "ABA", name == "attach-nvbit")
 		manifest.Completed[name] = n
 		if runErr != nil {
 			t.Fatalf("sequence %s: %v after %d valid samples (receipt: %v)\n%s", name, runErr, n, receiptErr, out)
@@ -178,7 +181,7 @@ func testNativeCalibration(t *testing.T, diagnostic bool) {
 		manifest.Status[name] = "pass"
 	}
 	if diagnostic {
-		for _, name := range []string{"attach-bare", "attach-preload"} {
+		for _, name := range []string{"attach-route-a", "attach-nvbit", "attach-both"} {
 			t.Run(name, func(t *testing.T) { run(t, name, 1) })
 		}
 		return
@@ -193,7 +196,7 @@ func calibrationEnv(base []string) []string {
 	env = slices.DeleteFunc(env, func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
 		switch key {
-		case "LD_PRELOAD", "CUDA_INJECTION64_PATH", nvbitcov.EnvOutPath, "NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER", "NOBANNER":
+		case "LD_PRELOAD", "CUDA_INJECTION64_PATH", nvbitcov.EnvOutPath, "NVBITCOV_FLUSH_PER_LAUNCH", "NVBITCOV_KERNEL_FILTER", "NVBITCOV_TRACE_CONTEXT", "NOBANNER":
 			return true
 		}
 		return false
@@ -201,7 +204,7 @@ func calibrationEnv(base []string) []string {
 	return append(env, "NOBANNER=1")
 }
 
-func receiptSamples(path string, replay bool) (int, error) {
+func receiptSamples(path string, replay, withoutSanpatch bool) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -211,17 +214,22 @@ func receiptSamples(path string, replay bool) (int, error) {
 	var n int
 	for sc.Scan() {
 		var record struct {
-			Launch         int    `json:"launch"`
-			Accesses       uint64 `json:"sanpatch_accesses"`
-			Violations     uint64 `json:"sanpatch_violations"`
-			FP64Match      bool   `json:"fp64_match"`
-			ReferenceMatch *bool  `json:"reference_match"`
+			Launch          int    `json:"launch"`
+			WithoutSanpatch bool   `json:"without_sanpatch"`
+			Snapshot        string `json:"snapshot"`
+			Accesses        uint64 `json:"sanpatch_accesses"`
+			Violations      uint64 `json:"sanpatch_violations"`
+			FP64Match       bool   `json:"fp64_match"`
+			ReferenceMatch  *bool  `json:"reference_match"`
 		}
 		if err := json.Unmarshal(sc.Bytes(), &record); err != nil {
 			return n, fmt.Errorf("decode receipt %s: %w", path, err)
 		}
-		if record.Launch != n+1 || record.Accesses == 0 || record.Violations != 0 || !record.FP64Match ||
-			replay && (record.ReferenceMatch == nil || !*record.ReferenceMatch) {
+		if record.Launch != n+1 || record.WithoutSanpatch != withoutSanpatch ||
+			record.Violations != 0 || !record.FP64Match ||
+			(!withoutSanpatch && record.Accesses == 0) ||
+			(withoutSanpatch && (record.Accesses != 0 || record.Snapshot == "")) ||
+			(replay && (record.ReferenceMatch == nil || !*record.ReferenceMatch)) {
 			return n, fmt.Errorf("invalid record %d in %s", n+1, path)
 		}
 		n++
@@ -236,7 +244,7 @@ func TestReceiptSamplesRejectsUnverifiedReplay(t *testing.T) {
 	if err := os.WriteFile(path, []byte(valid+"\n"+unverified+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n, err := receiptSamples(path, true)
+	n, err := receiptSamples(path, true, false)
 	if n != 1 || err == nil || !strings.Contains(err.Error(), "invalid record 2") {
 		t.Fatalf("receipt samples = %d, %v; want one validated record and a rejection", n, err)
 	}

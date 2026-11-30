@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -200,6 +201,11 @@ type Config struct {
 	// Instruction is the sanitizer instruction class to patch. Zero defaults to
 	// [sanitizer.InstructionGlobalMemoryAccess].
 	Instruction sanitizer.InstructionId
+
+	// ContextLog receives process-local context handles from the existing
+	// module and launch callbacks for diagnostics. Its Write must not call
+	// CUDA. A nil writer disables logging.
+	ContextLog io.Writer
 }
 
 type ctxState struct {
@@ -264,6 +270,8 @@ type Oracle struct {
 	instruction sanitizer.InstructionId
 	ops         sanOps
 
+	contextLog     io.Writer
+	contextLogMu   sync.Mutex
 	mu             sync.Mutex
 	closed         bool
 	staged         Tracker
@@ -318,6 +326,7 @@ func Install(cfg Config) (*Oracle, error) {
 		symbol:      symbol,
 		instruction: instr,
 		ops:         defaultSanOps(),
+		contextLog:  cfg.ContextLog,
 		contexts:    make(map[driver.Context]*ctxState),
 	}
 
@@ -478,10 +487,20 @@ func (o *Oracle) onCallback(_ uintptr, domain sanitizer.CallbackDomain, cbid uin
 	}
 }
 
+func (o *Oracle) logContext(event string, ctx driver.Context) {
+	if o.contextLog == nil {
+		return
+	}
+	o.contextLogMu.Lock()
+	defer o.contextLogMu.Unlock()
+	_, _ = fmt.Fprintf(o.contextLog, "sanpatch callback=%s context=%#x\n", event, uintptr(ctx))
+}
+
 func (o *Oracle) onResource(cbid sanitizer.CallbackIdResource, cbdata unsafe.Pointer) {
 	switch cbid {
 	case sanitizer.CbidResourceContextDestroyStarting:
 		cd := (*sanitizer.ResourceContextData)(cbdata)
+		o.logContext("context-destroy-starting", cd.Context)
 		o.mu.Lock()
 		cs := o.contexts[cd.Context]
 		delete(o.contexts, cd.Context)
@@ -495,6 +514,7 @@ func (o *Oracle) onResource(cbid sanitizer.CallbackIdResource, cbdata unsafe.Poi
 		return
 	}
 	md := (*sanitizer.ResourceModuleData)(cbdata)
+	o.logContext("module-loaded", md.Context)
 
 	o.mu.Lock()
 	if o.closed {
@@ -515,13 +535,16 @@ func (o *Oracle) onResource(cbid sanitizer.CallbackIdResource, cbdata unsafe.Poi
 	}
 
 	if cs.devTracker == 0 {
+		o.logContext("tracker-alloc-begin", md.Context)
 		devPtr, err := o.ops.alloc(md.Context, uint(unsafe.Sizeof(Tracker{})))
 		if err != nil {
+			o.logContext("tracker-alloc-error", md.Context)
 			cs.mu.Unlock()
 			o.recordPatchErr(fmt.Errorf("alloc tracker: %w", err))
 			return
 		}
 		cs.devTracker = devPtr
+		o.logContext("tracker-alloc-return", md.Context)
 	}
 
 	if !cs.patchesAdd {
@@ -557,6 +580,8 @@ func (o *Oracle) onLaunch(cbid sanitizer.CallbackIdLaunch, cbdata unsafe.Pointer
 		return
 	}
 	ld := (*sanitizer.LaunchData)(cbdata)
+	o.logContext("launch-begin", ld.Context)
+	o.logContext("launch-api", ld.ApiContext)
 
 	o.mu.Lock()
 	if o.closed {

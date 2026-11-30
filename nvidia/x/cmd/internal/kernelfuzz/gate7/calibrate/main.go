@@ -36,23 +36,24 @@ const (
 )
 
 type sample struct {
-	Launch     int            `json:"launch"`
-	Mode       string         `json:"mode"`
-	Accesses   uint64         `json:"sanpatch_accesses"`
-	Violations uint64         `json:"sanpatch_violations"`
-	FP64Match  bool           `json:"fp64_match"`
-	ModeMatch  *bool          `json:"reference_match,omitempty"`
-	Snapshot   string         `json:"snapshot"`
-	SHA256     string         `json:"snapshot_sha256"`
-	ElapsedNS  int64          `json:"elapsed_ns"`
-	Feedback   gate7.Feedback `json:"feedback"`
+	Launch          int            `json:"launch"`
+	Mode            string         `json:"mode"`
+	WithoutSanpatch bool           `json:"without_sanpatch,omitempty"`
+	Accesses        uint64         `json:"sanpatch_accesses"`
+	Violations      uint64         `json:"sanpatch_violations"`
+	FP64Match       bool           `json:"fp64_match"`
+	ModeMatch       *bool          `json:"reference_match,omitempty"`
+	Snapshot        string         `json:"snapshot"`
+	SHA256          string         `json:"snapshot_sha256"`
+	ElapsedNS       int64          `json:"elapsed_ns"`
+	Feedback        gate7.Feedback `json:"feedback"`
 }
 
 //export GoNVBitMain
 func GoNVBitMain(argc C.int, argv **C.char) C.int {
 	args := unsafe.Slice(argv, int(argc))
 	if len(args) != 5 {
-		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {A|B|ABA|attach-bare|attach-preload} receipt-dir")
+		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {A|B|ABA|attach-route-a|attach-nvbit|attach-both} receipt-dir")
 		return 2
 	}
 	if err := run(C.GoString(args[1]), C.GoString(args[2]), C.GoString(args[3]), C.GoString(args[4])); err != nil {
@@ -155,10 +156,11 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return fmt.Errorf("check inherited gpu-lock: %w", err)
 	}
-	bare := sequence == "attach-bare"
-	diagnostic := bare || sequence == "attach-preload"
+	withoutNVBit := sequence == "attach-route-a"
+	withoutSanpatch := sequence == "attach-nvbit"
+	diagnostic := withoutNVBit || withoutSanpatch || sequence == "attach-both"
 	if diagnostic {
-		if preloaded := os.Getenv("LD_PRELOAD") != ""; preloaded == bare || os.Getenv("CUDA_INJECTION64_PATH") != "" {
+		if preloaded := os.Getenv("LD_PRELOAD") != ""; preloaded == withoutNVBit || os.Getenv("CUDA_INJECTION64_PATH") != "" {
 			return fmt.Errorf("unexpected NVBit load mode for %s", sequence)
 		}
 		sequence = "A"
@@ -167,7 +169,7 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		return fmt.Errorf("unknown calibration sequence %q", sequence)
 	}
 	outPath := filepath.Join(dir, "live.cov")
-	if !bare && (os.Getenv("NVBITCOV_FLUSH_PER_LAUNCH") != "1" || os.Getenv("NVBITCOV_KERNEL_FILTER") != kernelName || os.Getenv(nvbitcov.EnvOutPath) != outPath) {
+	if !withoutNVBit && (os.Getenv("NVBITCOV_FLUSH_PER_LAUNCH") != "1" || os.Getenv("NVBITCOV_KERNEL_FILTER") != kernelName || os.Getenv(nvbitcov.EnvOutPath) != outPath) {
 		return fmt.Errorf("missing per-launch flush, kernel filter, or output path")
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -202,17 +204,24 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	patch, err := os.ReadFile(patchPath)
-	if err != nil {
-		return err
-	}
-	oracle, err := sanpatch.Install(sanpatch.Config{PatchCubin: patch})
-	if err != nil {
-		return fmt.Errorf("install sanpatch: %w", err)
-	}
-	defer func() { err = errors.Join(err, oracle.Close()) }()
-	if diagnostic {
-		logAttachStats("installed", oracle)
+	var oracle *sanpatch.Oracle
+	if !withoutSanpatch {
+		patch, err := os.ReadFile(patchPath)
+		if err != nil {
+			return err
+		}
+		cfg := sanpatch.Config{PatchCubin: patch}
+		if diagnostic {
+			cfg.ContextLog = os.Stderr
+		}
+		oracle, err = sanpatch.Install(cfg)
+		if err != nil {
+			return fmt.Errorf("install sanpatch: %w", err)
+		}
+		defer func() { err = errors.Join(err, oracle.Close()) }()
+		if diagnostic {
+			logAttachStats("installed", oracle)
+		}
 	}
 	if err := driver.Load(""); err != nil {
 		return err
@@ -232,13 +241,16 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 	if err != nil {
 		return err
 	}
+	if diagnostic {
+		fmt.Fprintf(os.Stderr, "cuda stage=primary context=%#x\n", uintptr(context.Raw()))
+	}
 	stream := dev.DefaultStream()
 	mod, err := cuda.LoadModule(dev, image)
 	if err != nil {
 		return fmt.Errorf("load co-instrumented fixture: %w", err)
 	}
 	defer func() { err = errors.Join(err, mod.Close()) }()
-	if diagnostic {
+	if diagnostic && oracle != nil {
 		logAttachStats("module-loaded", oracle)
 	}
 	fn, err := mod.Function(kernelName)
@@ -250,9 +262,11 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
-	base, size := out.Allocation()
-	if err := oracle.SetRanges(sanpatch.Range{Lo: uint64(base), Hi: uint64(base) + size}); err != nil {
-		return err
+	if oracle != nil {
+		base, size := out.Allocation()
+		if err := oracle.SetRanges(sanpatch.Range{Lo: uint64(base), Hi: uint64(base) + size}); err != nil {
+			return err
+		}
 	}
 
 	file, err := os.OpenFile(filepath.Join(dir, "samples.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -276,21 +290,25 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if err := fn.Grid(2, 1, 1).Block(32, 1, 1).On(stream).Launch(out, int32(elementCount), int32(mode-'A')); err != nil {
 			return fmt.Errorf("launch %d mode %c: %w", i+1, mode, err)
 		}
-		if diagnostic {
-			logAttachStats("before-snapshot", oracle)
-		}
-		mem, err := oracle.Snapshot(context.Raw(), stream.Raw())
-		if diagnostic {
-			logAttachStats("after-snapshot", oracle)
-		}
-		if err != nil {
-			return fmt.Errorf("launch %d sanpatch snapshot: %w", i+1, err)
-		}
-		if err := sanpatch.CheckLiveness(oracle.Stats()); err != nil {
-			return fmt.Errorf("launch %d sanpatch: %w", i+1, err)
-		}
-		if mem.Violations != 0 {
-			return fmt.Errorf("launch %d sanpatch: %d violations", i+1, mem.Violations)
+		var mem sanpatch.Tracker
+		if oracle != nil {
+			if diagnostic {
+				logAttachStats("before-snapshot", oracle)
+			}
+			var err error
+			mem, err = oracle.Snapshot(context.Raw(), stream.Raw())
+			if diagnostic {
+				logAttachStats("after-snapshot", oracle)
+			}
+			if err != nil {
+				return fmt.Errorf("launch %d sanpatch snapshot: %w", i+1, err)
+			}
+			if err := sanpatch.CheckLiveness(oracle.Stats()); err != nil {
+				return fmt.Errorf("launch %d sanpatch: %w", i+1, err)
+			}
+			if mem.Violations != 0 {
+				return fmt.Errorf("launch %d sanpatch: %d violations", i+1, mem.Violations)
+			}
 		}
 		if err := out.CopyToHost(host); err != nil {
 			return err
@@ -298,8 +316,11 @@ func run(fixturePath, patchPath, sequence, dir string) (err error) {
 		if err := kernelfuzz.CompareFP64(host, reference(mode), kernelfuzz.Tolerance{}); err != nil {
 			return fmt.Errorf("launch %d: %w", i+1, err)
 		}
-		record := sample{Launch: i + 1, Mode: string(mode), Accesses: mem.Accesses, Violations: mem.Violations, FP64Match: true}
-		if bare {
+		record := sample{
+			Launch: i + 1, Mode: string(mode), WithoutSanpatch: withoutSanpatch,
+			Accesses: mem.Accesses, Violations: mem.Violations, FP64Match: true,
+		}
+		if withoutNVBit {
 			return enc.Encode(record)
 		}
 		raw, err := os.ReadFile(outPath)
