@@ -748,6 +748,39 @@ func TestOverlayDoesNotDoubleCountOverlappingSpans(t *testing.T) {
 	}
 }
 
+func TestOverlayIdleAcrossGaps(t *testing.T) {
+	gaps := []timeline.Span{
+		{Start: 10, End: 20},
+		{Start: 30, End: 40},
+		{Start: 50, End: 60},
+		{Start: 70, End: 80},
+		{Start: 90, End: 100},
+	}
+	spans := []timeline.Span{
+		{Start: 53, End: 55},
+		{Start: 15, End: 43},
+		{Start: 56, End: 58},
+		{Start: 10, End: 10},
+		{Start: 80, End: 90},
+		{Start: 18, End: 34},
+		{Start: 79, End: 71},
+		{Start: 51, End: 53},
+		{Start: 4, End: 10},
+	}
+	original := append([]timeline.Span(nil), spans...)
+	nanos, touched := overlayIdle(gaps, spans)
+	// The long span contributes 5+10 across two gaps. The third gap
+	// contains two disjoint pieces of length 4 and 2.
+	if nanos != 21 || touched != 3 {
+		t.Errorf("overlayIdle = %d ns in %d gaps, want 21 ns in 3 gaps", nanos, touched)
+	}
+	for i, span := range spans {
+		if span != original[i] {
+			t.Errorf("span %d changed from %v to %v", i, original[i], span)
+		}
+	}
+}
+
 // TestUnattributedIdleNamesNoMechanism pins the split that a whole campaign
 // was misread through.
 //

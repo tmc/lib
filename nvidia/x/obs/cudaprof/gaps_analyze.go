@@ -2,11 +2,13 @@ package cudaprof
 
 import (
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
 // Options control an analysis.
@@ -371,43 +373,48 @@ func spansForDevice(spans []timeline.Span, device uint32) []timeline.Span {
 }
 
 // overlayIdle reports how much of the idle in gaps is covered by spans, and
-// how many gaps at least one span touched.
-//
-// Overlapping spans are counted once: the answer is the measure of the union
-// of the intersections, not the sum of them. A CUPTI buffer flush nested
-// inside a graph replay would otherwise be charged twice to one gap, and a
-// figure derived that way can exceed the idle it is a part of.
+// how many gaps at least one span touched. Gaps are sorted and disjoint.
 func overlayIdle(gaps, spans []timeline.Span) (int64, int) {
 	if len(gaps) == 0 || len(spans) == 0 {
 		return 0, 0
 	}
-	var total int64
-	var touched int
-	for _, g := range gaps {
-		var pieces []timeline.Span
-		for _, s := range spans {
-			start, end := max64(g.Start, s.Start), min64(g.End, s.End)
-			if end > start {
-				pieces = append(pieces, timeline.Span{Start: start, End: end})
-			}
-		}
-		if len(pieces) == 0 {
+
+	// Merge spans first so overlapping time is counted once, then walk the
+	// union and the gaps in order. Keep the caller's spans unchanged.
+	spans = slices.Clone(spans)
+	sort.Slice(spans, func(i, j int) bool { return spans[i].Start < spans[j].Start })
+	union := spans[:0]
+	for _, span := range spans {
+		if span.End <= span.Start {
 			continue
 		}
-		touched++
-		sort.Slice(pieces, func(i, j int) bool { return pieces[i].Start < pieces[j].Start })
-		cur := pieces[0]
-		for _, p := range pieces[1:] {
-			if p.Start <= cur.End {
-				if p.End > cur.End {
-					cur.End = p.End
-				}
-				continue
-			}
-			total += cur.End - cur.Start
-			cur = p
+		if n := len(union); n > 0 && span.Start <= union[n-1].End {
+			union[n-1].End = max64(union[n-1].End, span.End)
+			continue
 		}
-		total += cur.End - cur.Start
+		union = append(union, span)
+	}
+
+	var total int64
+	var touched int
+	for _, gap := range gaps {
+		for len(union) > 0 && union[0].End <= gap.Start {
+			union = union[1:]
+		}
+		if len(union) == 0 {
+			break
+		}
+		if union[0].Start < gap.End {
+			touched++
+		}
+		for len(union) > 0 && union[0].Start < gap.End {
+			span := union[0]
+			total += min64(gap.End, span.End) - max64(gap.Start, span.Start)
+			if span.End > gap.End {
+				break
+			}
+			union = union[1:]
+		}
 	}
 	return total, touched
 }
