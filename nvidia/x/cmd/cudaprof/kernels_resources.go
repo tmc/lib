@@ -46,6 +46,10 @@ type KernelResources struct {
 	ModuleSHA256 string `json:"module_sha256,omitempty"`
 	SourceSHA256 string `json:"source_sha256,omitempty"`
 	SourceBasis  string `json:"source_basis,omitempty"`
+
+	// imageStaticShared is the raw .nv.shared size, which can include
+	// a reservation not present in the launch record's declared size.
+	imageStaticShared *int
 }
 
 // blocksCell renders BlocksPerSM for a table.
@@ -291,6 +295,9 @@ func (r *resourceResolver) resolve(res cudaprof.Resources, id *kernelIdentity) K
 		}
 		if oneName {
 			elf = r.image(code.CUBIN)[name]
+			if elf != nil {
+				out.imageStaticShared = &elf.StaticSharedMem
+			}
 		}
 	}
 	if oneName && len(id.modules) == 1 {

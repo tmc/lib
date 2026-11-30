@@ -324,3 +324,28 @@ func TestCompareStaticSharedChange(t *testing.T) {
 		t.Fatalf("static shared change missing from text:\n%s", &out)
 	}
 }
+
+func TestCompareImageStaticSharedChange(t *testing.T) {
+	resources := cudaprof.Resources{RegistersPerThread: known(40), StaticSharedBytes: known(0)}
+	baseBytes, targetBytes := 1024, 0
+	base := &CompareSide{resources: map[string]KernelResources{
+		"outb":     {Resources: resources, imageStaticShared: &baseBytes},
+		"no image": {Resources: resources, imageStaticShared: &baseBytes},
+	}}
+	target := &CompareSide{resources: map[string]KernelResources{
+		"outb":     {Resources: resources, imageStaticShared: &targetBytes},
+		"no image": {Resources: resources},
+	}}
+	report := joinRegisters(base, target)
+	want := StaticSharedChange{Op: "outb", BaseBytes: 1024, TargetBytes: 0}
+	if changes := report.ImageStaticSharedChanges; len(changes) != 1 || changes[0] != want || len(report.StaticSharedChanges) != 0 {
+		t.Fatalf("image bytes: %v, launch bytes: %v, want [%+v] and none", changes, report.StaticSharedChanges, want)
+	}
+	var out bytes.Buffer
+	if err := report.write(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "module image shared memory bytes, base -> target:\n  outb: 1024 -> 0\n") {
+		t.Fatalf("image shared change missing from text:\n%s", &out)
+	}
+}

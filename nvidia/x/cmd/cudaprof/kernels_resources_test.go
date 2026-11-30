@@ -169,6 +169,13 @@ func TestResolveModule(t *testing.T) {
 	if got.BlocksPerSM != nil || got.BlocksPerSMUnknown == "" {
 		t.Errorf("image without a register count: blocks = %v, reason %q", got.BlocksPerSM, got.BlocksPerSMUnknown)
 	}
+	if got.imageStaticShared == nil || *got.imageStaticShared != 0 {
+		t.Errorf("image static shared = %v, want known zero", got.imageStaticShared)
+	}
+	got = newResourceResolver(&cudaprof.Capture{Files: files, Code: code}, "", nil).resolve(launches, id("missing kernel", 0))
+	if got.imageStaticShared != nil {
+		t.Errorf("missing kernel image static shared = %v, want unknown", got.imageStaticShared)
+	}
 }
 
 func TestCensus(t *testing.T) {

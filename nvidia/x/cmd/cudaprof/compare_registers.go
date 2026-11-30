@@ -56,8 +56,8 @@ type CompareRegisters struct {
 // shared-memory allocations for one op.
 type StaticSharedChange struct {
 	Op          string `json:"op"`
-	BaseBytes   uint32 `json:"base_bytes"`
-	TargetBytes uint32 `json:"target_bytes"`
+	BaseBytes   uint64 `json:"base_bytes"`
+	TargetBytes uint64 `json:"target_bytes"`
 }
 
 // RegisterComparison is the resource section of a comparison.
@@ -79,6 +79,9 @@ type RegisterComparison struct {
 	// StaticSharedChanges includes changes that leave resident blocks
 	// unchanged or whose resident blocks cannot be computed.
 	StaticSharedChanges []StaticSharedChange `json:"static_shared_changes,omitempty"`
+	// ImageStaticSharedChanges compares raw .nv.shared bytes, including
+	// any system reservation, when each op has a resolved module image.
+	ImageStaticSharedChanges []StaticSharedChange `json:"image_static_shared_changes,omitempty"`
 }
 
 // measureResources records what each op of the side occupies, by the op key
@@ -156,7 +159,13 @@ func joinRegisters(b, t *CompareSide) *RegisterComparison {
 		bs, ts := br.StaticSharedBytes, tr.StaticSharedBytes
 		if bs.Known && ts.Known && !bs.Varies && !ts.Varies && bs.Value != ts.Value {
 			c.StaticSharedChanges = append(c.StaticSharedChanges, StaticSharedChange{
-				Op: op, BaseBytes: bs.Value, TargetBytes: ts.Value,
+				Op: op, BaseBytes: uint64(bs.Value), TargetBytes: uint64(ts.Value),
+			})
+		}
+		bImage, tImage := br.imageStaticShared, tr.imageStaticShared
+		if bImage != nil && tImage != nil && *bImage != *tImage {
+			c.ImageStaticSharedChanges = append(c.ImageStaticSharedChanges, StaticSharedChange{
+				Op: op, BaseBytes: uint64(*bImage), TargetBytes: uint64(*tImage),
 			})
 		}
 		row := CompareRegisters{Op: op, Base: registerSide(br, c.RegistersPerSM), Target: registerSide(tr, c.RegistersPerSM)}
@@ -192,9 +201,9 @@ func joinRegisters(b, t *CompareSide) *RegisterComparison {
 		}
 		return 0
 	})
-	slices.SortFunc(c.StaticSharedChanges, func(a, b StaticSharedChange) int {
-		return cmp.Compare(a.Op, b.Op)
-	})
+	orderChanges := func(a, b StaticSharedChange) int { return cmp.Compare(a.Op, b.Op) }
+	slices.SortFunc(c.StaticSharedChanges, orderChanges)
+	slices.SortFunc(c.ImageStaticSharedChanges, orderChanges)
 	return c
 }
 
@@ -212,12 +221,17 @@ func (c *RegisterComparison) write(w io.Writer) error {
 		limit = fmt.Sprintf("no probed device table holds %s, so blk/SM is unknown and no op is checked against an SM", c.Arch)
 	}
 	fmt.Fprintf(w, "\nregisters, base -> target: %d ops changed, %d unchanged, %d with registers not recorded. %s.\n", len(c.Ops), c.Unchanged, c.Unrecorded, limit)
-	if len(c.StaticSharedChanges) != 0 {
-		fmt.Fprintln(w, "static shared memory bytes, base -> target:")
-		for _, change := range c.StaticSharedChanges {
+	writeChanges := func(title string, changes []StaticSharedChange) {
+		if len(changes) == 0 {
+			return
+		}
+		fmt.Fprintln(w, title)
+		for _, change := range changes {
 			fmt.Fprintf(w, "  %s: %d -> %d\n", change.Op, change.BaseBytes, change.TargetBytes)
 		}
 	}
+	writeChanges("static shared memory bytes, base -> target:", c.StaticSharedChanges)
+	writeChanges("module image shared memory bytes, base -> target:", c.ImageStaticSharedChanges)
 	if len(c.Ops) == 0 {
 		return nil
 	}
