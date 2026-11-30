@@ -38,10 +38,17 @@ type protocolFile struct {
 	PrimaryTimer string      `json:"primary_timer"`
 	Includes     []string    `json:"timer_includes"`
 	Separately   []string    `json:"timer_retained_separately"`
+	RuntimeBuild buildPolicy `json:"runtime_build"`
 	Null         nullPolicy  `json:"null"`
 	Lease        leasePolicy `json:"lease"`
 	Retry        bool        `json:"allow_retry"`
 	Scoring      bool        `json:"allow_scoring"`
+}
+
+type buildPolicy struct {
+	Phase                 string `json:"phase"`
+	CountsTowardDeadlines bool   `json:"counts_toward_lease_deadlines"`
+	IncludedInArmWall     bool   `json:"included_in_arm_wall"`
 }
 
 type nullPolicy struct {
@@ -98,7 +105,9 @@ func (p Protocol) Digest() Digest {
 }
 
 // Config binds separately verified build artifacts and a lease to the frozen
-// plan. The prelease build manifest must supply the matching protocol digest.
+// plan. The source preparation manifest pins the protocol before acquisition.
+// The sealed runtime build runs inside the lease and supplies its verified
+// artifact pins before the first arm starts.
 func (p Protocol) Config(pins Pins, leaseID string, leaseStart time.Time, outputDir string) (Config, error) {
 	if p.digest == (Digest{}) || !pins.complete() || pins.Protocol != p.digest {
 		return Config{}, errors.New("timing artifact pins do not match frozen protocol")
@@ -118,7 +127,7 @@ func (p Protocol) planConfig() Config {
 }
 
 func validateProtocol(p protocolFile) error {
-	if p.Version != 1 || p.Purpose != "unscored-timing-qualification" ||
+	if p.Version != 2 || p.Purpose != "unscored-timing-qualification" ||
 		p.Inputs != InputsPerArm || p.Batch < 2 || p.Batch > 4096 || p.Batch > p.Inputs ||
 		p.GCSeed == p.GSSeed || p.GCSeed == p.NullSeed || p.GSSeed == p.NullSeed ||
 		p.Retry || p.Scoring {
@@ -139,8 +148,14 @@ func validateProtocol(p protocolFile) error {
 	if p.PrimaryTimer != "monotonic-arm-wall" || !slices.Equal(p.Includes, []string{
 		"fresh-child-start", "proposal-selection", "route-a-and-nvbit-launches",
 		"ipc-join-and-validation", "durable-receipt-flush-and-finalization", "child-reap",
-	}) || !slices.Equal(p.Separately, []string{"outside-lease-build", "lease-setup-and-release"}) {
+	}) || !slices.Equal(p.Separately, []string{
+		"outside-lease-toolchain-and-test-binary-prep", "lease-setup-and-release",
+		"in-lease-sealed-runtime-artifact-build",
+	}) {
 		return errors.New("wrong frozen timing boundaries")
+	}
+	if p.RuntimeBuild != (buildPolicy{"inside-lease-before-first-arm", true, false}) {
+		return errors.New("wrong frozen timing runtime build policy")
 	}
 	if p.Null != (nullPolicy{true, true, nullNumerator, nullDenominator, false}) {
 		return errors.New("wrong frozen timing null policy")

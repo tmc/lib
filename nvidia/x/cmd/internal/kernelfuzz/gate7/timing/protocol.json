@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "purpose": "unscored-timing-qualification",
   "inputs_per_arm": 100000,
   "batch": 64,
@@ -58,9 +58,15 @@
     "child-reap"
   ],
   "timer_retained_separately": [
-    "outside-lease-build",
-    "lease-setup-and-release"
+    "outside-lease-toolchain-and-test-binary-prep",
+    "lease-setup-and-release",
+    "in-lease-sealed-runtime-artifact-build"
   ],
+  "runtime_build": {
+    "phase": "inside-lease-before-first-arm",
+    "counts_toward_lease_deadlines": true,
+    "included_in_arm_wall": false
+  },
   "null": {
     "identical_binary": true,
     "identical_ordered_witness": true,

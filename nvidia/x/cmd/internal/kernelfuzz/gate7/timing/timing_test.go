@@ -268,3 +268,16 @@ func TestRunUsesFrozenBudgetAndRefusesOutputReuse(t *testing.T) {
 		t.Fatalf("reused output: calls = %d, result = %+v, err = %v", calls, r, err)
 	}
 }
+
+func TestRunCountsSetupAgainstLeaseWindow(t *testing.T) {
+	now := time.Now()
+	cfg := config(t, now.Add(-stopAt))
+	r, err := run(t.Context(), cfg, func(context.Context, Arm, string) (ArmReceipt, error) {
+		t.Fatal("expired setup started an arm")
+		return ArmReceipt{}, nil
+	}, func() time.Time { return now }, 4)
+	if err == nil || !strings.Contains(err.Error(), "start window") ||
+		r.Planned != 10 || r.Validated != 0 || len(r.Attempts) != 0 {
+		t.Fatalf("result = %+v, err = %v", r, err)
+	}
+}

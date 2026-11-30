@@ -42,7 +42,7 @@ func TestCheckProtocol(t *testing.T) {
 	}
 	for _, altered := range [][]byte{
 		append(bytes.Clone(data), ' '),
-		bytes.Replace(data, []byte(`"version": 1,`), []byte(`"version": 1, "version": 1,`), 1),
+		bytes.Replace(data, []byte(`"version": 2,`), []byte(`"version": 2, "version": 2,`), 1),
 		bytes.Replace(data, []byte(`"batch": 64,`), []byte(`"batch": 32,`), 1),
 	} {
 		if _, err := CheckProtocol(altered); err == nil {
@@ -65,6 +65,10 @@ func TestValidateProtocolSemantics(t *testing.T) {
 		{"missing_null", func(p *protocolFile) { p.Arms = p.Arms[:9] }},
 		{"reused_seed", func(p *protocolFile) { p.NullSeed = p.GCSeed }},
 		{"omitted_flush", func(p *protocolFile) { p.Includes = p.Includes[:4] }},
+		{"unreported_runtime_build", func(p *protocolFile) { p.Separately = p.Separately[:2] }},
+		{"outside_lease_runtime_build", func(p *protocolFile) { p.RuntimeBuild.Phase = "outside-lease" }},
+		{"runtime_build_excluded_from_deadline", func(p *protocolFile) { p.RuntimeBuild.CountsTowardDeadlines = false }},
+		{"runtime_build_in_arm_wall", func(p *protocolFile) { p.RuntimeBuild.IncludedInArmWall = true }},
 		{"changed_null_band", func(p *protocolFile) { p.Null.Numerator++ }},
 		{"calibrated_claim", func(p *protocolFile) { p.Null.BandCalibrated = true }},
 		{"longer_lease", func(p *protocolFile) { p.Lease.MaxSeconds++ }},

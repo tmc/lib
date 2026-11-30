@@ -44,9 +44,10 @@ func (p Pins) complete() bool {
 		p.NVBit != zero && p.Fixture != zero && p.Tools != zero
 }
 
-// Config specifies timing inputs frozen before lease acquisition.
-// LeaseStart is the outer supervisor's monotonic acquisition time, measured
-// in this process. Setup after acquisition counts against the deadlines.
+// Config binds timing inputs frozen before acquisition to verified runtime
+// artifact pins. LeaseStart is the outer supervisor's monotonic anchor for
+// acquisition, represented in this process. Setup and sealed runtime artifact
+// building after acquisition count against the deadlines.
 type Config struct {
 	Pins
 	LeaseID      string
