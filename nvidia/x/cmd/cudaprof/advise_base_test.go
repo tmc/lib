@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
@@ -408,6 +409,30 @@ func analyzeFixturePair(t *testing.T, baseTag, targetTag string) (baseRun, targe
 		t.Fatal(err)
 	}
 	return baseRun, targetRun, rules
+}
+
+func TestAdviseBaseExplicitPhase(t *testing.T) {
+	dir := t.TempDir()
+	base := writeSyntheticEngineCapture(t, dir, "base", "vllm", 1, 258, 81, 48, 0)
+	target := writeSyntheticEngineCapture(t, dir, "target", "ours", 1, 594, 172, 287, 0)
+	limits := cudaprof.Limits{}
+	cap, err := readCapturePathLimits(target, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var implicit advise.Report
+	if err := adviseAgainstBase(&implicit, cap, target, adviseOptions{base: base, phase: -1}, limits); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := implicit.Base.(*deltaAdviseBaseline); !ok {
+		t.Fatalf("implicit comparison used %T, want steady step comparison", implicit.Base)
+	}
+
+	var explicit advise.Report
+	err = adviseAgainstBase(&explicit, cap, target, adviseOptions{base: base, phase: 99}, limits)
+	if err == nil || !strings.Contains(err.Error(), "-phase 99 out of range") {
+		t.Fatalf("explicit comparison used %T, err = %v, want phase selection error", explicit.Base, err)
+	}
 }
 
 func TestDeltaAdviseBaselineTermsPartitionWindow(t *testing.T) {
