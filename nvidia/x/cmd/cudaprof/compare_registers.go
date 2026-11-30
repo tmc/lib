@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -51,7 +52,15 @@ type CompareRegisters struct {
 	Status string `json:"status"`
 }
 
-// RegisterComparison is the register section of a comparison.
+// StaticSharedChange is a difference between two known, uniform static
+// shared-memory allocations for one op.
+type StaticSharedChange struct {
+	Op          string `json:"op"`
+	BaseBytes   uint32 `json:"base_bytes"`
+	TargetBytes uint32 `json:"target_bytes"`
+}
+
+// RegisterComparison is the resource section of a comparison.
 type RegisterComparison struct {
 	// Arch is the architecture resident blocks are computed for, and
 	// RegistersPerSM its register file, or zero when no probed device
@@ -67,6 +76,9 @@ type RegisterComparison struct {
 	Ops        []CompareRegisters `json:"ops"`
 	Unchanged  int                `json:"unchanged"`
 	Unrecorded int                `json:"unrecorded"`
+	// StaticSharedChanges includes changes that leave resident blocks
+	// unchanged or whose resident blocks cannot be computed.
+	StaticSharedChanges []StaticSharedChange `json:"static_shared_changes,omitempty"`
 }
 
 // measureResources records what each op of the side occupies, by the op key
@@ -141,6 +153,12 @@ func joinRegisters(b, t *CompareSide) *RegisterComparison {
 		if !ok {
 			continue
 		}
+		bs, ts := br.StaticSharedBytes, tr.StaticSharedBytes
+		if bs.Known && ts.Known && !bs.Varies && !ts.Varies && bs.Value != ts.Value {
+			c.StaticSharedChanges = append(c.StaticSharedChanges, StaticSharedChange{
+				Op: op, BaseBytes: bs.Value, TargetBytes: ts.Value,
+			})
+		}
 		row := CompareRegisters{Op: op, Base: registerSide(br, c.RegistersPerSM), Target: registerSide(tr, c.RegistersPerSM)}
 		bb, tb := row.Base.BlocksPerSM, row.Target.BlocksPerSM
 		switch {
@@ -174,6 +192,9 @@ func joinRegisters(b, t *CompareSide) *RegisterComparison {
 		}
 		return 0
 	})
+	slices.SortFunc(c.StaticSharedChanges, func(a, b StaticSharedChange) int {
+		return cmp.Compare(a.Op, b.Op)
+	})
 	return c
 }
 
@@ -191,6 +212,12 @@ func (c *RegisterComparison) write(w io.Writer) error {
 		limit = fmt.Sprintf("no probed device table holds %s, so blk/SM is unknown and no op is checked against an SM", c.Arch)
 	}
 	fmt.Fprintf(w, "\nregisters, base -> target: %d ops changed, %d unchanged, %d with registers not recorded. %s.\n", len(c.Ops), c.Unchanged, c.Unrecorded, limit)
+	if len(c.StaticSharedChanges) != 0 {
+		fmt.Fprintln(w, "static shared memory bytes, base -> target:")
+		for _, change := range c.StaticSharedChanges {
+			fmt.Fprintf(w, "  %s: %d -> %d\n", change.Op, change.BaseBytes, change.TargetBytes)
+		}
+	}
 	if len(c.Ops) == 0 {
 		return nil
 	}

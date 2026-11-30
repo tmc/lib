@@ -269,3 +269,58 @@ func TestJoinRegistersArch(t *testing.T) {
 		t.Errorf("different devices: arch %q, %d registers per SM; want none", c.Arch, c.RegistersPerSM)
 	}
 }
+
+func TestCompareStaticSharedChange(t *testing.T) {
+	dir := t.TempDir()
+	type launch struct {
+		kernel string
+		shared int // negative when unrecorded
+	}
+	capture := func(name string, launches ...launch) string {
+		j := newCaseJournal()
+		at := int64(1000 * us)
+		for i, l := range launches {
+			rec := map[string]any{
+				"kind": "activity", "subtype": "kernel", "valid": true, "name": l.kernel,
+				"start": at, "end": at + 10*us, "correlation": i + 1,
+				"grid_x": 512, "grid_y": 1, "grid_z": 1,
+				"block_x": 256, "block_y": 1, "block_z": 1,
+				"registers_per_thread": 40, "dynamic_shared_memory": 0,
+			}
+			if l.shared >= 0 {
+				rec["static_shared_bytes"] = l.shared
+			}
+			j.b.append(wire.KindActivity, rec)
+			at += 11 * us
+		}
+		return writeCaseCapture(t, dir, name, j.capture(phaseStatus(999*us, uint64(at))))
+	}
+
+	base := capture("base.pprof", launch{"outb", 1024}, launch{"unknown", -1},
+		launch{"varies", 128}, launch{"varies", 256}, launch{"equal", 0})
+	target := capture("target.pprof", launch{"outb", 0}, launch{"unknown", 0}, launch{"varies", 0}, launch{"equal", 0})
+	var out bytes.Buffer
+	if err := runCompareCommand([]string{"-json", "-arch", "sm_121", base, target}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got Comparison
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Registers == nil {
+		t.Fatal("no resource comparison")
+	}
+	changes := got.Registers.StaticSharedChanges
+	want := StaticSharedChange{Op: "outb", BaseBytes: 1024, TargetBytes: 0}
+	if len(changes) != 1 || changes[0] != want || len(got.Registers.Ops) != 0 {
+		t.Fatalf("static shared changes %v, register rows %v; want [%+v] and no register rows", changes, got.Registers.Ops, want)
+	}
+
+	out.Reset()
+	if err := runCompareCommand([]string{"-arch", "sm_121", base, target}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "static shared memory bytes, base -> target:\n  outb: 1024 -> 0\n") {
+		t.Fatalf("static shared change missing from text:\n%s", &out)
+	}
+}
