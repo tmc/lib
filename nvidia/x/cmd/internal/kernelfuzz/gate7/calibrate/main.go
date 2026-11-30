@@ -58,7 +58,7 @@ type sample struct {
 func GoNVBitMain(argc C.int, argv **C.char) C.int {
 	args := unsafe.Slice(argv, int(argc))
 	if len(args) != 5 {
-		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {route-a|nvbit} receipt-dir")
+		fmt.Fprintln(os.Stderr, "usage: calibrate fixture.cubin patch.cubin {route-a|nvbit|scored-route-a|scored-nvbit} receipt-dir")
 		return 2
 	}
 	if err := run(C.GoString(args[1]), C.GoString(args[2]), C.GoString(args[3]), C.GoString(args[4])); err != nil {
@@ -122,6 +122,12 @@ func logAttachStats(stage string, oracle *sanpatch.Oracle) {
 }
 
 func run(fixturePath, patchPath, pass, dir string) (err error) {
+	switch pass {
+	case "scored-route-a":
+		return runArithmetic(fixturePath, patchPath, dir, launchjoin.RouteA)
+	case "scored-nvbit":
+		return runArithmetic(fixturePath, patchPath, dir, launchjoin.NVBit)
+	}
 	role, sequence, err := calibrationplan.Pass(pass)
 	if err != nil {
 		return err
