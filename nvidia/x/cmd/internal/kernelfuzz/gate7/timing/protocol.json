@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "purpose": "unscored-timing-qualification",
+  "inputs_per_arm": 100000,
+  "batch": 64,
+  "guided_constant_seed": 19,
+  "guided_shuffled_seed": 42,
+  "null_seed": 99,
+  "arms": [
+    {
+      "id": "gc-a1",
+      "selector": "guided"
+    },
+    {
+      "id": "gc-b1",
+      "selector": "constant"
+    },
+    {
+      "id": "gc-b2",
+      "selector": "constant"
+    },
+    {
+      "id": "gc-a2",
+      "selector": "guided"
+    },
+    {
+      "id": "gs-a1",
+      "selector": "guided"
+    },
+    {
+      "id": "gs-b1",
+      "selector": "shuffled"
+    },
+    {
+      "id": "gs-b2",
+      "selector": "shuffled"
+    },
+    {
+      "id": "gs-a2",
+      "selector": "guided"
+    },
+    {
+      "id": "null-1",
+      "selector": "constant"
+    },
+    {
+      "id": "null-2",
+      "selector": "constant"
+    }
+  ],
+  "primary_timer": "monotonic-arm-wall",
+  "timer_includes": [
+    "fresh-child-start",
+    "proposal-selection",
+    "route-a-and-nvbit-launches",
+    "ipc-join-and-validation",
+    "durable-receipt-flush-and-finalization",
+    "child-reap"
+  ],
+  "timer_retained_separately": [
+    "outside-lease-build",
+    "lease-setup-and-release"
+  ],
+  "null": {
+    "identical_binary": true,
+    "identical_ordered_witness": true,
+    "max_ratio_numerator": 11,
+    "max_ratio_denominator": 10,
+    "band_calibrated": false
+  },
+  "lease": {
+    "max_seconds": 1200,
+    "cancel_seconds": 1000,
+    "teardown_seconds": 1050,
+    "min_free_bytes": 10737418240
+  },
+  "allow_retry": false,
+  "allow_scoring": false
+}

@@ -240,7 +240,16 @@ func TestRunStopsAndPreservesAttempt(t *testing.T) {
 }
 
 func TestRunUsesFrozenBudgetAndRefusesOutputReuse(t *testing.T) {
-	cfg := config(t, time.Now())
+	base := config(t, time.Now())
+	protocol, err := CheckProtocol(FrozenProtocol())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Pins.Protocol = protocol.Digest()
+	cfg, err := protocol.Config(base.Pins, base.LeaseID, base.LeaseStart, base.OutputDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	probe := errors.New("host-only test stopped before launch")
 	calls := 0
 	runArm := func(_ context.Context, arm Arm, _ string) (ArmReceipt, error) {

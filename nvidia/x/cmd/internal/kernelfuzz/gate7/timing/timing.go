@@ -134,6 +134,9 @@ type Closure struct {
 // authenticates closure.Evidence and obtains cfg from the signed protocol. The
 // closure artifact must bind ArmManifest to the exact retained JSON bytes.
 func VerifyClosure(cfg Config, manifest []byte, closure Closure) error {
+	if err := checkFrozenConfig(cfg); err != nil {
+		return err
+	}
 	return verifyClosure(cfg, manifest, closure, InputsPerArm)
 }
 
@@ -179,6 +182,9 @@ func verifyClosure(cfg Config, manifest []byte, closure Closure, count int) erro
 // Run executes the two ABBA blocks and identical-binary null pair. The
 // supervisor must enforce the teardown cutoff if a child ignores cancellation.
 func Run(ctx context.Context, cfg Config, runArm RunArm) (Result, error) {
+	if err := checkFrozenConfig(cfg); err != nil {
+		return Result{LeaseID: cfg.LeaseID, Planned: len(schedule(cfg, InputsPerArm)), Failure: err.Error()}, err
+	}
 	return run(ctx, cfg, runArm, time.Now, InputsPerArm)
 }
 
@@ -272,7 +278,7 @@ func checkNull(first, second Attempt) error {
 		return errors.New("identical-binary null witnesses differ")
 	}
 	faster, slower := min(first.Elapsed, second.Elapsed), max(first.Elapsed, second.Elapsed)
-	if 10*slower > 11*faster {
+	if nullDenominator*slower > nullNumerator*faster {
 		return errors.New("identical-binary null timings exceed 1.10 ratio")
 	}
 	return nil
