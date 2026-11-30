@@ -793,7 +793,9 @@ func (p *Prepared) compile() (*CompiledModule, error) {
 		}
 	}
 
+	owner := false
 	result, err := singleFlightCompile(key, func() (result *CompiledModule, resultErr error) {
+		owner = true
 		// Recheck cache inside singleflight
 		if cfg.useCache {
 			if cached, ok := lookupCache(key); ok {
@@ -942,10 +944,14 @@ func (p *Prepared) compile() (*CompiledModule, error) {
 	if err != nil {
 		return result, err
 	}
-	// Followers must validate their own inputs and context after waiting for
-	// the owner; the owner validated only its own preparation.
-	if err := p.Revalidate(); err != nil {
-		return nil, err
+	// Followers validate their own inputs and context after waiting.
+	// A cacheable owner also revalidates after cache publication. An
+	// uncached owner already checked its inputs after destroying the
+	// program and did not wait or publish an artifact after that check.
+	if !owner || cfg.useCache {
+		if err := p.Revalidate(); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }
