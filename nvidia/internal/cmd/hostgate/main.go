@@ -198,7 +198,7 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	xCmdPkgs := []string{"./..."}
 	mcpPkgs := []string{"./..."}
 	examplesStandalone := hasMissingLocalReplace(examplesDir)
-	examplesPkgs := []string{"./mk/...", "./llama-infer/...", "./nvidia/...", "./x/...", "./internal/..."}
+	examplesPkgs := []string{"./mk/...", "./llama-infer/...", "./nvidia/...", "./x/...", "./internal/...", "./sglangbridge/..."}
 	examplesVetPkgs := []string{"./..."}
 	examplesScanDir := examplesDir
 	if examplesStandalone {

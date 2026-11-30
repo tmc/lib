@@ -1,4 +1,4 @@
-# nvidia/x/host/sglangbridge
+# examples/sglangbridge
 
 `sglangbridge` provides a typed Go manifest generator/validator, parity receipt
 verifier, and embedded Python shim (`sglang_override.py`) for overriding a
