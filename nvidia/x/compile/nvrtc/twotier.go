@@ -282,11 +282,20 @@ type dependencyInclude struct {
 
 // dependencyIncludes recognizes literal includes without evaluating macros or
 // conditional compilation. Unsupported preprocessing makes complete false, even
-// if some literal includes were found. In particular, comments and line splicing
-// can change directive boundaries, so their presence must not hide a dependency.
+// if some literal includes were found.
+//
+// Lines are spliced first, as the preprocessor does before it finds
+// directives, so a directive split by backslash-newline is read whole and a
+// line comment continued onto the next line hides that line from both. Block
+// comments, digraphs, trigraphs and __has_include can still change what the
+// preprocessor reads without a literal include, so they make the scan
+// incomplete, as does any pragma not known to leave the file set unchanged.
 func dependencyIncludes(src string) (includes []dependencyInclude, complete bool) {
-	complete = !strings.ContainsAny(src, "\\") && !strings.Contains(src, "/*") &&
-		!strings.Contains(src, "%:") && !strings.Contains(src, "??")
+	src, complete = spliceLines(src)
+	if strings.Contains(src, "/*") || strings.Contains(src, "%:") ||
+		strings.Contains(src, "??") || strings.Contains(src, "__has_include") {
+		complete = false
+	}
 	for line := range strings.Lines(src) {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "#") {
@@ -300,6 +309,15 @@ func dependencyIncludes(src string) (includes []dependencyInclude, complete bool
 		directive, rest := line[:end], strings.TrimSpace(line[end:])
 		switch directive {
 		case "define", "undef", "if", "ifdef", "ifndef", "elif", "else", "endif", "error", "warning":
+			continue
+		case "line":
+			// #line renames and renumbers lines for diagnostics. It
+			// names a file without reading it.
+			continue
+		case "pragma":
+			if !inertPragma(rest) {
+				complete = false
+			}
 			continue
 		case "":
 			if rest != "" && !strings.HasPrefix(rest, "//") {
@@ -335,6 +353,69 @@ func dependencyIncludes(src string) (includes []dependencyInclude, complete bool
 		}
 	}
 	return includes, complete
+}
+
+// spliceLines deletes each backslash-newline, joining physical lines into
+// the logical lines the preprocessor tokenizes. Compilers differ on a
+// backslash followed by spaces before the newline, and on one at the end of
+// the input, so either makes the result incomplete.
+func spliceLines(src string) (string, bool) {
+	if !strings.Contains(src, "\\") {
+		return src, true
+	}
+	var b strings.Builder
+	b.Grow(len(src))
+	complete := true
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		if c != '\\' {
+			b.WriteByte(c)
+			continue
+		}
+		j := i + 1
+		if strings.HasPrefix(src[j:], "\n") {
+			i = j
+			continue
+		}
+		if strings.HasPrefix(src[j:], "\r\n") {
+			i = j + 1
+			continue
+		}
+		for j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\f' || src[j] == '\v') {
+			j++
+		}
+		if j == len(src) || src[j] == '\n' || src[j] == '\r' {
+			complete = false
+		}
+		b.WriteByte(c)
+	}
+	return b.String(), complete
+}
+
+// inertPragmas lists pragmas that change neither the files the
+// preprocessor reads nor which of them it reads. #pragma once only skips a
+// file already read, and the scan visits each physical file once anyway.
+var inertPragmas = map[string]bool{
+	"unroll":                true,
+	"nounroll":              true,
+	"once":                  true,
+	"push_macro":            true,
+	"pop_macro":             true,
+	"pack":                  true,
+	"nv_exec_check_disable": true,
+}
+
+func inertPragma(rest string) bool {
+	end := 0
+	for end < len(rest) && (rest[end] >= 'a' && rest[end] <= 'z' || rest[end] >= 'A' && rest[end] <= 'Z' || rest[end] >= '0' && rest[end] <= '9' || rest[end] == '_') {
+		end++
+	}
+	name := rest[:end]
+	if inertPragmas[name] {
+		return true
+	}
+	// The diagnostic controls take a number or a name, not a file.
+	return strings.HasPrefix(name, "nv_diag_") || strings.HasPrefix(name, "diag_")
 }
 
 // scanIncludes returns recognized literal header names, including duplicates.
