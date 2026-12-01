@@ -5,7 +5,7 @@ package nvrtc
 import "testing"
 
 func TestLoadedCompilerIdentityUnavailable(t *testing.T) {
-	if id, supported, err := loadedCompilerIdentity("/unverified/compiler.so"); id != "" || supported || err != nil {
-		t.Fatalf("unavailable mapping invented: %q %t %v", id, supported, err)
+	if id, reason, err := loadedCompilerIdentity("/unverified/compiler.so"); id != "" || reason == "" || err != nil {
+		t.Fatalf("unavailable mapping invented: %q %q %v", id, reason, err)
 	}
 }

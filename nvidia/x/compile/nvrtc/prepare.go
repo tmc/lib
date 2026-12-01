@@ -9,11 +9,13 @@ import (
 )
 
 // CompilerIdentity identifies NVRTC's loaded image. Qualified reports whether
-// Image is bound to the loaded library rather than just its path.
+// Image is bound to the loaded library rather than just its path; when it is
+// not, Reason says why.
 type CompilerIdentity struct {
 	Major, Minor int32
 	Path, Image  string
 	Qualified    bool
+	Reason       string
 }
 
 // Identity describes resolved inputs. Key is opaque; only Reusable permits
@@ -54,8 +56,8 @@ func currentCompilerIdentity() (CompilerIdentity, error) {
 		return CompilerIdentity{}, fmt.Errorf("nvrtcx: compiler version: %w", err)
 	}
 	path := rawnvrtc.Path()
-	image, qualified, err := loadedCompilerIdentity(path)
-	return CompilerIdentity{major, minor, path, image, qualified}, err
+	image, reason, err := loadedCompilerIdentity(path)
+	return CompilerIdentity{Major: major, Minor: minor, Path: path, Image: image, Qualified: image != "", Reason: reason}, err
 }
 
 func copyOptions(o options) options {

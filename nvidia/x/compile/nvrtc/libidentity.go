@@ -3,66 +3,96 @@ package nvrtc
 import (
 	"crypto/sha256"
 	"fmt"
-	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 )
 
-var loadedCompilerIdentities sync.Map // opened name -> first verified mapped file
+var loadedCompilerIdentities sync.Map // opened name -> first identity seen
 
-// loadedCompilerIdentity is used only after NVRTC has actually loaded. Linux
-// can bind an on-disk descriptor to the process mapping. Other platforms do
-// not supply that proof here and must disable compiled-artifact caching.
-func loadedCompilerIdentity(name string) (string, bool, error) {
-	path, supported, err := checkedMappedCompilerPath(name)
-	if err != nil || !supported {
-		return "", supported, err
-	}
-	f, err := os.Open(path)
+var unprovenNotice sync.Once
+
+// loadedCompilerIdentity is used only after NVRTC has actually loaded. It
+// returns a digest of the loaded compiler file, or, when the file cannot be
+// tied to the process mapping, "" and the reason. Linux binds the file to the
+// mapping by device and inode, or on overlayfs by comparing it with the file
+// /proc/self/map_files opens. Without that proof compilation may proceed,
+// but compiled-artifact caching must be disabled; the first such result
+// in a process is logged.
+//
+// A deleted or replaced compiler, or one whose file changes after the first
+// call in a process, is an error.
+func loadedCompilerIdentity(name string) (id, reason string, err error) {
+	return compilerIdentity(name, mappedCompiler)
+}
+
+// compilerIdentity implements loadedCompilerIdentity with bind in place of
+// mappedCompiler.
+func compilerIdentity(name string, bind func(string) (boundMapping, error)) (id, reason string, err error) {
+	b, err := bind(name)
 	if err != nil {
-		return "", true, fmt.Errorf("nvrtcx: compiler identity: %w", err)
+		return "", "", err
 	}
-	defer f.Close()
-	before, err := f.Stat()
+	if b.proof == proofNone {
+		if b.path == "" {
+			return "", b.reason, nil
+		}
+		// The file cannot be tied to the mapping, but it can still be
+		// held to what it was the first time it was seen.
+		fi, err := os.Stat(b.path)
+		if err != nil {
+			return "", "", fmt.Errorf("nvrtcx: compiler identity: %w", err)
+		}
+		seen := fmt.Sprintf("unproven file=%q size=%d mtime=%d%s", b.path, fi.Size(), fi.ModTime().UnixNano(), fileSerial(fi))
+		if old, _ := loadedCompilerIdentities.LoadOrStore(name, seen); old.(string) != seen {
+			return "", "", fmt.Errorf("nvrtcx: loaded compiler file changed; restart process before compilation")
+		}
+		unprovenNotice.Do(func() {
+			log.Printf("nvrtcx: compiled-artifact cache disabled for this process: %s", b.reason)
+		})
+		return "", b.reason, nil
+	}
+	var sum [sha256.Size]byte
+	var before os.FileInfo
+	switch b.proof {
+	case proofInode:
+		sum, before, err = digestFile(b.path)
+	case proofContent:
+		sum, err = sameContents(b.mapped, b.path)
+		if err == nil {
+			before, err = os.Stat(b.path)
+		}
+	}
 	if err != nil {
-		return "", true, err
+		return "", "", fmt.Errorf("nvrtcx: compiler identity: %w", err)
 	}
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", true, err
-	}
-	after, err := f.Stat()
+	current, err := os.Stat(b.path)
 	if err != nil {
-		return "", true, err
+		return "", "", fmt.Errorf("nvrtcx: compiler identity: %w", err)
 	}
-	current, err := os.Stat(path)
-	if err != nil {
-		return "", true, err
-	}
-	if !os.SameFile(before, after) || !os.SameFile(before, current) || before.Size() != after.Size() || before.Size() != current.Size() || before.ModTime() != after.ModTime() || before.ModTime() != current.ModTime() {
-		return "", true, fmt.Errorf("nvrtcx: compiler file changed during identity check")
+	if !os.SameFile(before, current) || before.Size() != current.Size() || !before.ModTime().Equal(current.ModTime()) {
+		return "", "", fmt.Errorf("nvrtcx: compiler file changed during identity check")
 	}
 	// Check the mapping again after hashing; a rename in the interval must not
 	// attribute replacement bytes to the already-loaded compiler.
-	if _, _, err := checkedMappedCompilerPath(name); err != nil {
-		return "", true, err
+	if _, err := bind(name); err != nil {
+		return "", "", err
 	}
-	id := fmt.Sprintf("file=%q sha256=%x size=%d%s", path, h.Sum(nil), before.Size(), fileSerial(before))
-	old, _ := loadedCompilerIdentities.LoadOrStore(name, id)
-	if old.(string) != id {
-		return "", true, fmt.Errorf("nvrtcx: loaded compiler file changed; restart process before compilation")
+	id = fmt.Sprintf("file=%q sha256=%x size=%d%s", b.path, sum, before.Size(), fileSerial(before))
+	if old, _ := loadedCompilerIdentities.LoadOrStore(name, id); old.(string) != id {
+		return "", "", fmt.Errorf("nvrtcx: loaded compiler file changed; restart process before compilation")
 	}
-	return id, true, nil
+	return id, "", nil
 }
 
 func verifyLoadedCompilerIdentity(name, expected string) error {
-	id, supported, err := loadedCompilerIdentity(name)
+	id, _, err := loadedCompilerIdentity(name)
 	if err != nil {
 		return err
 	}
-	if supported && id != expected {
+	if expected != "" && id != expected {
 		return fmt.Errorf("nvrtcx: compiler identity changed during compilation")
 	}
 	return nil

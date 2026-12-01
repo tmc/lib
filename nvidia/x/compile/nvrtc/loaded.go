@@ -115,3 +115,15 @@ func uniqueMapping(name string, ms []mapping) (mapping, error) {
 	}
 	return mapping{}, fmt.Errorf("loaded library %s: ambiguous: %s", name, strings.Join(paths, ", "))
 }
+
+// mappingRange returns the address range of the first line in maps that
+// names m, in the form /proc/self/map_files uses ("7f00-7f80"), or "".
+func mappingRange(maps []byte, m mapping) string {
+	for _, line := range bytes.Split(maps, []byte("\n")) {
+		if got, ok := parseMapsLine(string(line)); ok && got == m {
+			addr, _, _ := strings.Cut(strings.TrimLeft(string(line), " "), " ")
+			return addr
+		}
+	}
+	return ""
+}

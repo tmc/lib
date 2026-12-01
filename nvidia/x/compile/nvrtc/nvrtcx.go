@@ -759,6 +759,9 @@ func prepare(src string, compiler func() (CompilerIdentity, error), opts ...Opti
 		reason = "dependency scan incomplete"
 	} else if !toolQualified {
 		reason = "loaded compiler identity unavailable"
+		if tool.Reason != "" {
+			reason += ": " + tool.Reason
+		}
 	}
 	id := Identity{Version: 1, Key: key, Reusable: allTracked && toolQualified, Reason: reason, Output: cfg.output, Options: append([]string(nil), sourceFlags...), JIT: cfg.jitOptions, Compiler: tool, Dependencies: append([]kernel.Dependency(nil), deps...)}
 	return &Prepared{src: src, raw: raw, cfg: copyOptions(cfg), sourceFlags: sourceFlags, identity: id, compiler: compiler, preflight: preflight}, nil

@@ -25,11 +25,11 @@ func TestLoadedCompilerMappingRejectsStaleFile(t *testing.T) {
 	}
 	st := fi.Sys().(*syscall.Stat_t)
 	line := fmt.Sprintf("1000-2000 r-xp 0000 %02x:%02x %d %s", unix.Major(uint64(st.Dev)), unix.Minor(uint64(st.Dev)), st.Ino, path)
-	if got, ok, err := checkedCompilerMapping(line, path); err != nil || !ok || got != path {
-		t.Fatalf("intact mapping: %q %t %v", got, ok, err)
+	if got, err := bindMapping([]byte(line), path); err != nil || got.proof != proofInode || got.path != path {
+		t.Fatalf("intact mapping: %+v %v", got, err)
 	}
 	for _, maps := range []string{"", line + " (deleted)", strings.Replace(line, fmt.Sprint(st.Ino), "0", 1)} {
-		if _, _, err := checkedCompilerMapping(maps, path); err == nil {
+		if _, err := bindMapping([]byte(maps), path); err == nil {
 			t.Fatal("unmapped/deleted/wrong inode accepted")
 		}
 	}
@@ -39,7 +39,7 @@ func TestLoadedCompilerMappingRejectsStaleFile(t *testing.T) {
 	if err := os.Rename(path+".new", path); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := checkedCompilerMapping(line, path); err == nil {
+	if _, err := bindMapping([]byte(line), path); err == nil {
 		t.Fatal("replacement bytes attributed to old mapping")
 	}
 }
@@ -63,9 +63,9 @@ func TestLoadedCompilerIdentityActualHostMapping(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer syscall.Munmap(mapped)
-			id, supported, err := loadedCompilerIdentity(path)
-			if err != nil || !supported {
-				t.Fatalf("actual host mapping: %q %t %v", id, supported, err)
+			id, reason, err := loadedCompilerIdentity(path)
+			if err != nil || id == "" {
+				t.Fatalf("actual host mapping: %q %q %v", id, reason, err)
 			}
 			h := sha256.Sum256(data)
 			if !strings.Contains(id, fmt.Sprintf("sha256=%x", h)) {
