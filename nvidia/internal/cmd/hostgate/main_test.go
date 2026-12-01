@@ -284,4 +284,7 @@ func TestGoBuildWithoutCgo(t *testing.T) {
 	if res := runGoBuild(dir, "linux", "arm64", "./..."); !res.OK {
 		t.Errorf("pure-Go package refused: %+v", res)
 	}
+	if _, err := os.Stat(filepath.Join(dir, "cgoonly")); err == nil {
+		t.Error("build check wrote a binary into the module")
+	}
 }

@@ -486,7 +486,9 @@ func runGoBuild(dir, goos, goarch string, pkgs ...string) checkResult {
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
-	cmd := exec.Command("go", append([]string{"build"}, pkgs...)...)
+	// -o discards the result: building one main package would otherwise
+	// write a binary into dir.
+	cmd := exec.Command("go", append([]string{"build", "-o", os.DevNull}, pkgs...)...)
 	cmd.Dir = dir
 	cmd.Env = withEnv(os.Environ(), "GOWORK="+goWorkForModule(dir), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
 	out, err := cmd.CombinedOutput()
