@@ -574,6 +574,7 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 	if err != nil {
 		return nil, finishCUDAInit(fmt.Errorf("cuda stream: %w", err), dev.Close)
 	}
+	startupMark("device")
 	var (
 		gpuWeights *GPUModelWeights
 		scratch    *GPUScratchpad
@@ -690,6 +691,7 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 			mCfg.MaxSeqLen = cfg.MaxSeqLen
 		}
 		retained = loadedW
+		startupMark("host_load")
 		tokenizer, err = LoadHFTokenizer(filepath.Join(cfg.ModelPath, "tokenizer.json"))
 		if err != nil {
 			return nil, fmt.Errorf("load tokenizer: %w", err)
@@ -749,11 +751,13 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 	}
 	gpuWeights.fp8 = fp8Serve
 
+	startupMark("h2d")
 	scratch, err = NewGPUScratchpad(dev, memory, &mCfg)
 	if err != nil {
 		return nil, fmt.Errorf("alloc gpu scratchpad: %w", err)
 	}
 
+	startupMark("scratch")
 	modules, err = CompileGPUModulesAs(dev, weightDType)
 	if err != nil {
 		return nil, fmt.Errorf("compile forward modules (%s weights): %w", weightDType, err)
@@ -774,6 +778,7 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		}
 	}
 
+	startupMark("forward_load")
 	major, minor, err := dev.ComputeCapability()
 	if err != nil {
 		return nil, fmt.Errorf("compute capability: %w", err)
@@ -783,6 +788,7 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 	if err != nil {
 		return nil, fmt.Errorf("compile attention: %w", err)
 	}
+	startupMark("attn_compile")
 	attnMod, err = loadCUDAProgram(dev, attnModCompiled)
 	if err != nil {
 		return nil, fmt.Errorf("load attention module: %w", err)
@@ -796,10 +802,12 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		return nil, fmt.Errorf("bound attention fn: %w", err)
 	}
 
+	startupMark("attn_load")
 	sampleModCompiled, err := cudasample.Compile(major, minor)
 	if err != nil {
 		return nil, fmt.Errorf("compile sampler: %w", err)
 	}
+	startupMark("sample_compile")
 	sampleMod, err = loadCUDAProgram(dev, sampleModCompiled)
 	if err != nil {
 		return nil, fmt.Errorf("load sample module: %w", err)
@@ -846,6 +854,7 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 	// A dense engine's single-stream cache is allocated by mainKV on first
 	// use: a serving step holds its own cache and never needs it.
 
+	startupMark("engine_ready")
 	metrics := NewRuntimeMetrics(256)
 	eng := &ModelEngine{
 		dev:         dev,
@@ -1010,7 +1019,12 @@ func runPlatform(ctx context.Context, cfg Config) error {
 		}
 		fmt.Printf("--- Autoregressive Token Generation (NVIDIA CUDA GPU Resident) ---\n")
 		fmt.Printf("Prompt: %q\n", prompt)
+		first := true
 		return eng.Generate(ctx, cfg, prompt, cfg.GenTokens, func(tokenID int32, tokenText string) bool {
+			if first {
+				startupMark("first_token")
+				first = false
+			}
 			fmt.Print(tokenText)
 			return true
 		})

@@ -596,6 +596,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"compiler.search_depths", ""},
 		{"compiler.kernel_report_path", ""},
 		{"trace.cuda_perfetto_path", ""},
+		{"compiler.startup_log_path", ""},
 		{"cli.cuda_graph", false},
 		{"cli.cudalayer", false},
 		{"compiler.modelir_check", false},

@@ -245,6 +245,7 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 		}
 		return fmt.Errorf("warm serving graphs: %w", err)
 	}
+	startupMark("graph_warmup")
 	stats := serveGraphWarmStats{GraphCount: len(s.graphs), DurationMS: float64(time.Since(started)) / float64(time.Millisecond)}
 	if measured {
 		delta := int64(before) - int64(after)

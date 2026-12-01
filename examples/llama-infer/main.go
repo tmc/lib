@@ -326,6 +326,7 @@ func findDefaultLlama2_13BPath() string {
 }
 
 func main() {
+	startupMark("main")
 	modelSize := flag.String("model", "llama3.2-1b", "model size (tiny, llama3.2-1b, 1b, 8b, 13b)")
 	modelPath := flag.String("path", "", "path to model directory containing model.safetensors")
 	precision := flag.String("precision", "", "numeric precision (f32, f16, bf16, fp8; default: model preset)")

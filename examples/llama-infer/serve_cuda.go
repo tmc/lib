@@ -655,6 +655,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 
 	R := s.maxRows
 	cacheLen := int(s.kvLayout.Elements())
+	startupMark("serve_bind_inspect")
 	a := cuda.NewTrackedArena(dev, tracker)
 	s.arena = a
 	s.invFreq = cuda.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
@@ -864,6 +865,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		}
 	}
 
+	startupMark("serve_pack")
 	if err := dev.WithContext(func() error { return s.buildPlans(snapshot.Compiler.CUBLASLtAutotune) }); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
@@ -876,6 +878,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 			return nil, fmt.Errorf("serve step: enable iket: %w", err)
 		}
 	}
+	startupMark("serve_plans_iket")
 	if snapshot.Compiler.Megakernel && snapshot.Model.TensorParallel <= 1 && s.tp == nil && !s.isPartialLayers() {
 		if s.mega, err = newServeMegakernel(s); err != nil {
 			return nil, fmt.Errorf("serve step: megakernel: %w", err)
@@ -915,6 +918,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 			return nil, fmt.Errorf("serve step: prepare ngram verification: %w", err)
 		}
 	}
+	startupMark("serve_step_tail")
 	return s, nil
 }
 
@@ -981,6 +985,7 @@ func (s *serveStep) buildPlans(autotune bool) error {
 	if s.lt, err = cublaslt.Create(); err != nil {
 		return fmt.Errorf("create cuBLASLt handle: %w", err)
 	}
+	startupMark("cublaslt_create")
 	s.qkvP, s.oP, s.guP, s.downP, s.headP = map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}
 	for _, m := range mega.PadWidths(R) {
 		for _, p := range []struct {

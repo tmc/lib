@@ -372,6 +372,7 @@ type Compiler struct {
 	SearchGraphs       int    `json:"search_graphs"`
 	SearchDepths       string `json:"search_depths"`
 	CUDATracePath      string `json:"cuda_trace_path"`
+	StartupLogPath     string `json:"startup_log_path"`
 	KernelReportPath   string `json:"kernel_report_path"`
 	CUDAGraph          bool   `json:"cuda_graph"`
 	CUDALayer          bool   `json:"cuda_layer"`

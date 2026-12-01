@@ -391,6 +391,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		}
 	} else if engine != nil && s.continuousInitErr == nil {
 		backend, err := newPlatformServingBackend(engine, cfg, slots)
+		startupMark("serve_backend")
 		if err != nil {
 			s.continuousInitErr = fmt.Errorf("initialize continuous serving backend: %w", err)
 		} else {
@@ -404,6 +405,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 					return s
 				}
 			}
+			startupMark("serve_settings")
 			scheduler, err := newServingScheduler(backend, schedulerConfig)
 			if err != nil {
 				s.continuousInitErr = fmt.Errorf("initialize continuous serving scheduler: %w", err)
@@ -529,6 +531,7 @@ func serveTelemetry(ctx context.Context, addr string, srv *TelemetryServer) erro
 	if err != nil {
 		return errors.Join(fmt.Errorf("listen: %w", err), srv.Close())
 	}
+	startupMark("listening")
 	fmt.Printf("\n[Telemetry Server] Live E-Graph dashboard active at http://localhost%s\n", addr)
 	err = serve(ctx, ln, srv)
 	fmt.Printf("[Telemetry Server] Stopped\n")

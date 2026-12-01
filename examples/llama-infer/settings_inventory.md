@@ -122,6 +122,7 @@ Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode 
 | `compiler.kernel_report_path` | `compiler.KernelReportPath` | `-kernel-report` | — | `string` | `""` | `path or -` | `restart_only` | `startup` | Kernel compilation report |
 | `trace.cuda_perfetto_path` | `compiler.CUDATracePath` | `-cuda-trace` | — | `string` | `""` | `path` | `restart_only` | `startup` | Engine-lifetime CUDA trace |
 | `cli.cuda_graph` | `compiler.CUDAGraph` | — | `LLAMA_INFER_CUDA_GRAPH` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI CUDA graph toggle |
+| `compiler.startup_log_path` | `compiler.StartupLogPath` | — | `LLAMA_INFER_STARTUP_LOG` | `string` | `""` | `path` | `restart_only` | `startup` | Startup phase marks, read before flags are parsed |
 | `cli.cudalayer` | `compiler.CUDALayer` | — | `LLAMA_INFER_CUDALAYER` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI cudalayer toggle |
 | `compiler.modelir_check` | `compiler.ModelIRCheck` | — | `LLAMA_INFER_MODELIR` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | ModelIR validation check |
 | `compiler.serve_physical_lines` | `compiler.ServePhysicalLines` | — | `LLAMA_INFER_SERVE_PHYSICAL_LINES` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | serve.cu without `#line`, for PC sample line attribution |

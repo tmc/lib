@@ -148,6 +148,7 @@ var settingSpecs = []Spec{
 	restart("compiler.search_depths", "compiler", "SearchDepths", "search-depths", "string", "", "CSV integers", "sets one-shot compiler sweep"),
 	restart("compiler.kernel_report_path", "compiler", "KernelReportPath", "kernel-report", "string", "", "path or -", "writes compilation report during startup"),
 	restart("trace.cuda_perfetto_path", "compiler", "CUDATracePath", "cuda-trace", "string", "", "path", "opens engine-lifetime CUDA trace writer"),
+	restart("compiler.startup_log_path", "compiler", "StartupLogPath", "", "string", "", "path", "appends startup phase marks from process start", "LLAMA_INFER_STARTUP_LOG"),
 	restart("cli.cuda_graph", "compiler", "CUDAGraph", "", "bool", false, "false|true", "selects CLI compiled execution engine", "LLAMA_INFER_CUDA_GRAPH"),
 	restart("cli.cudalayer", "compiler", "CUDALayer", "", "bool", false, "false|true", "selects CLI per-layer execution engine", "LLAMA_INFER_CUDALAYER"),
 	restart("compiler.modelir_check", "compiler", "ModelIRCheck", "", "bool", false, "false|true", "validates architecture during model load", "LLAMA_INFER_MODELIR"),
