@@ -290,17 +290,13 @@ func measureFP4ABBA(t *testing.T, dev *cuda.Device, bf16Kernel *cuda.Kernel, for
 		return bf16Kernel.Grid(uint32(queries), 1, 1).Block(128, 1, 1).On(s).
 			Launch(q, bf16, scales, pages, out, int32(tokens), int32(pageSize), int32(pagesPerQuery), int32(l.PageCount))
 	}
-	fused := func() error { return k.Decode(s, packed, scales, pages, q, out, tokens) }
-	scratchBytes := 0
-	if c > 1 {
-		const parts = 8
-		workspace, err := FP4DecodeScratch(queries, parts)
-		fp4Check(t, err)
-		scratch := fp4Buffer[float32](t, dev, workspace)
-		scratchBytes = workspace * 4
-		fused = func() error {
-			return k.DecodeSplit(s, packed, scales, pages, q, out, scratch, tokens, parts)
-		}
+	const parts = 8
+	workspace, err := FP4DecodeScratch(queries, parts)
+	fp4Check(t, err)
+	scratch := fp4Buffer[float32](t, dev, workspace)
+	scratchBytes := workspace * 4
+	fused := func() error {
+		return k.DecodeSplit(s, packed, scales, pages, q, out, scratch, tokens, parts)
 	}
 	for range 3 {
 		fp4Check(t, baseline())
@@ -408,6 +404,7 @@ func TestGatedFP4Native(t *testing.T) {
 			fp4Check(t, dSlots.CopyFromHost(slots))
 			fp4Check(t, dPositions.CopyFromHost(positions))
 			fp4Check(t, dPack.CopyFromHost(pack))
+			fp4Check(t, dScale.CopyFromHost(scale))
 			n := batch * qHeads * dim
 			query, gate := make([]float32, n), make([]float32, n)
 			for i := range query {

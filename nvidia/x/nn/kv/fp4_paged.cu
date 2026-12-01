@@ -134,6 +134,21 @@ __device__ __forceinline__ float4 loadRow(
                        decodeNibble(bits >> 8, scale), decodeNibble(bits >> 12, scale));
 }
 
+// Keep the low bits discarded by the online softmax update. A long prefix
+// may contain thousands of weighted rows, even within a single split.
+__device__ __forceinline__ void addWeighted(
+    float& sum, float& low, float carry, float weight, float value
+) {
+    float a = __fmul_rn(sum, carry);
+    float b = __fmul_rn(weight, value);
+    float next = __fadd_rn(a, b);
+    float fromB = __fsub_rn(next, a);
+    float lost = __fadd_rn(__fsub_rn(a, __fsub_rn(next, fromB)), __fsub_rn(b, fromB));
+    lost += fmaf(sum, carry, -a) + fmaf(weight, value, -b);
+    low = fmaf(carry, low, lost);
+    sum = next;
+}
+
 template <int group, bool partial = false>
 __device__ __forceinline__ void decodePaged(
     const float* queries, const void* packed, const unsigned char* scales,
@@ -151,8 +166,9 @@ __device__ __forceinline__ void decodePaged(
     const float* queryRow = queries + query * headSize + lane * 4;
     float4 q = make_float4(queryRow[0], queryRow[1], queryRow[2], queryRow[3]);
     float4 accum = make_float4(0, 0, 0, 0);
+    float4 low = make_float4(0, 0, 0, 0);
     float highest = neginf;
-    float sum = 0;
+    float sum = 0, sumLow = 0;
     int start = 0, end = pagesPerQuery;
     if (partial) {
         // Split into contiguous, nonempty page ranges. Use wide products
@@ -182,41 +198,57 @@ __device__ __forceinline__ void decodePaged(
             float carry = exp2f(highest - next);
             float weight = exp2f(dot - next);
             float4 v = loadRow<group>(packed, scales, row, lane, 1);
-            accum.x = fmaf(weight, v.x, carry * accum.x);
-            accum.y = fmaf(weight, v.y, carry * accum.y);
-            accum.z = fmaf(weight, v.z, carry * accum.z);
-            accum.w = fmaf(weight, v.w, carry * accum.w);
-            sum = fmaf(carry, sum, weight);
+            if (group == 0) {
+                accum.x = fmaf(weight, v.x, carry * accum.x);
+                accum.y = fmaf(weight, v.y, carry * accum.y);
+                accum.z = fmaf(weight, v.z, carry * accum.z);
+                accum.w = fmaf(weight, v.w, carry * accum.w);
+                sum = fmaf(carry, sum, weight);
+            } else {
+                addWeighted(accum.x, low.x, carry, weight, v.x);
+                addWeighted(accum.y, low.y, carry, weight, v.y);
+                addWeighted(accum.z, low.z, carry, weight, v.z);
+                addWeighted(accum.w, low.w, carry, weight, v.w);
+                addWeighted(sum, sumLow, carry, weight, 1.0f);
+            }
             highest = next;
         }
     }
-    numerators[warp][lane * 4 + 0] = accum.x;
-    numerators[warp][lane * 4 + 1] = accum.y;
-    numerators[warp][lane * 4 + 2] = accum.z;
-    numerators[warp][lane * 4 + 3] = accum.w;
+    numerators[warp][lane * 4 + 0] = group == 0 ? accum.x : accum.x + low.x;
+    numerators[warp][lane * 4 + 1] = group == 0 ? accum.y : accum.y + low.y;
+    numerators[warp][lane * 4 + 2] = group == 0 ? accum.z : accum.z + low.z;
+    numerators[warp][lane * 4 + 3] = group == 0 ? accum.w : accum.w + low.w;
     if (lane == 0) {
         maxima[warp] = highest;
-        denominators[warp] = sum;
+        denominators[warp] = group == 0 ? sum : sum + sumLow;
     }
     __syncthreads();
     int column = threadIdx.x;
     float maxLogit = fmaxf(fmaxf(maxima[0], maxima[1]), fmaxf(maxima[2], maxima[3]));
-    float numerator = 0;
-    float denominator = 0;
+    // Preserve the BF16 control's original arithmetic. For FP4 combine the
+    // four states without rounding at each addition.
+    float numerator = 0, denominator = 0;
+    double numerator64 = 0, denominator64 = 0;
     for (int w = 0; w < warps; w++) {
         float weight = exp2f(maxima[w] - maxLogit);
-        numerator = fmaf(numerators[w][column], weight, numerator);
-        denominator = fmaf(denominators[w], weight, denominator);
+        if (group == 0) {
+            numerator = fmaf(numerators[w][column], weight, numerator);
+            denominator = fmaf(denominators[w], weight, denominator);
+        } else {
+            numerator64 += (double)numerators[w][column] * weight;
+            denominator64 += (double)denominators[w] * weight;
+        }
     }
     if (partial) {
         float* state = outputs + (query * gridDim.y + blockIdx.y) * (headSize + 2);
-        state[column] = numerator;
+        state[column] = group == 0 ? numerator : (float)numerator64;
         if (column == 0) {
             state[headSize] = maxLogit;
-            state[headSize + 1] = denominator;
+            state[headSize + 1] = group == 0 ? denominator : (float)denominator64;
         }
     } else {
-        outputs[query * headSize + column] = numerator / denominator;
+        outputs[query * headSize + column] = group == 0
+            ? numerator / denominator : (float)(numerator64 / denominator64);
     }
 }
 
@@ -254,13 +286,13 @@ extern "C" __global__ void MergePagedFP4(const float* states, float* out, int pa
     float high = __uint_as_float(0xff800000u);
     for (int p = 0; p < parts; ++p)
         high = fmaxf(high, row[p * (headSize + 2) + headSize]);
-    float numerator = 0.0f, denominator = 0.0f;
+    double numerator = 0.0, denominator = 0.0;
     int column = threadIdx.x;
     for (int p = 0; p < parts; ++p) {
         const float* state = row + p * (headSize + 2);
         float weight = exp2f(state[headSize] - high);
-        numerator = fmaf(weight, state[column], numerator);
-        denominator = fmaf(weight, state[headSize + 1], denominator);
+        numerator += (double)weight * state[column];
+        denominator += (double)weight * state[headSize + 1];
     }
     out[query * headSize + column] = numerator / denominator;
 }

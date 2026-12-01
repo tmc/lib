@@ -11,16 +11,16 @@ const (
 	maxQuantizedKVSlots = 16
 )
 
-func kvCacheFormat(name string) (kvquant.Format, error) {
+func kvCacheFormat(name string) (format kvquant.Format, quantized bool, err error) {
 	switch name {
 	case "", "bf16":
-		return 0, nil
+		return 0, false, nil
 	case "nvfp4":
-		return kvquant.NVFP4, nil
+		return kvquant.NVFP4, true, nil
 	case "mxfp4":
-		return kvquant.MXFP4, nil
+		return kvquant.MXFP4, true, nil
 	default:
-		return 0, fmt.Errorf("qwen35: unsupported KV cache format %q", name)
+		return 0, false, fmt.Errorf("qwen35: unsupported KV cache format %q", name)
 	}
 }
 

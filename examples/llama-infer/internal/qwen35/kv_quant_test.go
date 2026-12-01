@@ -8,20 +8,21 @@ import (
 
 func TestKVCacheFormat(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		want kvquant.Format
+		name      string
+		want      kvquant.Format
+		quantized bool
 	}{
-		{"", 0},
-		{"bf16", 0},
-		{"nvfp4", kvquant.NVFP4},
-		{"mxfp4", kvquant.MXFP4},
+		{"", 0, false},
+		{"bf16", 0, false},
+		{"nvfp4", kvquant.NVFP4, true},
+		{"mxfp4", kvquant.MXFP4, true},
 	} {
-		got, err := kvCacheFormat(test.name)
-		if err != nil || got != test.want {
-			t.Errorf("kvCacheFormat(%q) = %v, %v, want %v", test.name, got, err, test.want)
+		got, quantized, err := kvCacheFormat(test.name)
+		if err != nil || got != test.want || quantized != test.quantized {
+			t.Errorf("kvCacheFormat(%q) = %v, %t, %v, want %v, %t, nil", test.name, got, quantized, err, test.want, test.quantized)
 		}
 	}
-	if _, err := kvCacheFormat("fp8"); err == nil {
+	if _, _, err := kvCacheFormat("fp8"); err == nil {
 		t.Error("unknown KV cache format accepted")
 	}
 }

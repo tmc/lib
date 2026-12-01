@@ -211,12 +211,12 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if opts.MaxBatch <= 0 {
 		opts.MaxBatch = 8
 	}
-	kvFormat, err := kvCacheFormat(opts.KVQuant)
+	kvFormat, quantizedKV, err := kvCacheFormat(opts.KVQuant)
 	if err != nil {
 		return nil, err
 	}
 	limit := maxDecodeBatch
-	if kvFormat != 0 {
+	if quantizedKV {
 		limit = maxQuantizedKVSlots
 	}
 	opts.MaxBatch = min(opts.MaxBatch, limit)
@@ -228,7 +228,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if kvFormat != 0 {
+	if quantizedKV {
 		if err := validateKVQuant(cfg, opts); err != nil {
 			return nil, err
 		}
@@ -273,7 +273,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("qwen35: cuda device %d: %w", opts.DeviceOrdinal, err)
 	}
-	if kvFormat != 0 {
+	if quantizedKV {
 		major, minor, err := dev.ComputeCapability()
 		if err != nil {
 			_ = dev.Close()
@@ -404,7 +404,7 @@ func NewEngine(modelDir string, opts EngineOptions) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
-	if kvFormat != 0 {
+	if quantizedKV {
 		if err := e.allocQuantizedKV(kvFormat); err != nil {
 			e.Close()
 			return nil, err
