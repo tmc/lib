@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"sync"
 	"time"
-
-	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 // DefaultHotReloadMaxFirstStepDuration is the M1 / Phase 6b budget (< 5.0 s)
@@ -107,14 +105,16 @@ const (
 	CandidateActionStatus    CandidateControlAction = "status"
 )
 
-// CandidateSpec describes a C1(a) kernel PTX/CUBIN candidate and/or a C1(b)
-// step-plan candidate to be hot-swapped into a live serving engine.
+// CandidateSpec describes a C1(a) kernel candidate and/or a C1(b) step-plan
+// candidate to be hot-swapped into a live serving engine. On a server whose
+// continuous backend serves bfloat16 steps, KernelSource is an edited
+// serve.cu, which a kernelSandbox installs, checks and promotes; otherwise
+// PTX, CUBIN or KernelSource replace the engine's forward.cu modules.
 type CandidateSpec struct {
 	Label             string             `json:"label"`
 	PTX               []byte             `json:"ptx,omitempty"`
 	CUBIN             []byte             `json:"cubin,omitempty"`
 	KernelSource      string             `json:"kernel_source,omitempty"`
-	KernelEntry       string             `json:"kernel_entry,omitempty"`
 	Plan              *StepPlanCandidate `json:"plan,omitempty"`
 	RecaptureGraphs   bool               `json:"recapture_graphs,omitempty"`
 	GraphWidthBuckets []int              `json:"graph_width_buckets,omitempty"`
@@ -143,19 +143,17 @@ type CandidateControlResponse struct {
 	RollbackDurationMs   float64                `json:"rollback_duration_ms,omitempty"`
 	RolledBack           bool                   `json:"rolled_back,omitempty"`
 	ActivePlan           *StepPlanCandidate     `json:"active_plan,omitempty"`
+	// KernelSwap reports the check and swap of a serve.cu candidate.
+	KernelSwap *kernelSwapResult `json:"kernel_swap,omitempty"`
 }
 
-// CandidateController coordinates C1(a) kernel PTX/CUBIN hot-swap via
-// nvidia/x/cudahotswap, C1(b) step-plan hot-reload, and Phase 6b CUDA graph
-// recapture on a live TelemetryServer without reloading model weights.
+// CandidateController coordinates C1(a) kernel hot-swap, C1(b) step-plan
+// hot-reload, and Phase 6b CUDA graph recapture on a live TelemetryServer
+// without reloading model weights.
 type CandidateController struct {
 	mu               sync.Mutex
 	srv              *TelemetryServer
-	hotswapSvc       *hotswap.Service
-	hotswapSlotName  string
-	slotRegistered   bool
-	activeHotswapSt  hotswap.State
-	champHotswapSt   hotswap.State
+	kernelSwap       *kernelSwapResult // set by the platform for a serve.cu candidate
 	activeDigest     string
 	champDigest      string
 	generation       uint64
@@ -183,7 +181,6 @@ func NewCandidateController(srv *TelemetryServer) *CandidateController {
 	}
 	return &CandidateController{
 		srv:              srv,
-		hotswapSlotName:  "llama_forward_primary",
 		generation:       1,
 		label:            "baseline",
 		champGeneration:  1,
@@ -194,16 +191,6 @@ func NewCandidateController(srv *TelemetryServer) *CandidateController {
 		champBuckets:     []int{1, 2, 4, 8},
 		weightsLoadCount: 1,
 		weightsDigest:    computePlatformWeightsDigest(eng, cfg),
-	}
-}
-
-// BindHotswapService attaches a live cudahotswap.Service for C1(a) kernel management.
-func (c *CandidateController) BindHotswapService(svc *hotswap.Service, slotName string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.hotswapSvc = svc
-	if slotName != "" {
-		c.hotswapSlotName = slotName
 	}
 }
 
@@ -279,48 +266,11 @@ func (c *CandidateController) LoadAndRecapture(ctx context.Context, spec Candida
 		moduleDigest = hex.EncodeToString(sum[:16])
 	}
 
-	if c.hotswapSvc != nil && (spec.KernelSource != "" || len(spec.PTX) > 0) {
-		entry := spec.KernelEntry
-		if entry == "" {
-			entry = "RMSNorm"
-		}
-		srcText := spec.KernelSource
-		if srcText == "" {
-			srcText = string(spec.PTX)
-		}
-		hsSource := hotswap.Source{
-			Code:     srcText,
-			Filename: "llama_forward_candidate.cu",
-			Entry:    entry,
-			Flags:    []string{"--std=c++17"},
-		}
-		if !c.slotRegistered {
-			st, err := c.hotswapSvc.Register(ctx, c.hotswapSlotName, hsSource, spec.Label)
-			if err != nil {
-				return CandidateControlResponse{}, fmt.Errorf("candidate controller: cudahotswap register: %w", err)
-			}
-			if _, err := c.hotswapSvc.SetCheck(c.hotswapSlotName, hotswap.CheckConfig{
-				Checker: func(_ context.Context, _ hotswap.State) error { return nil },
-			}, "candidate-control-check"); err != nil {
-				return CandidateControlResponse{}, fmt.Errorf("candidate controller: cudahotswap set check: %w", err)
-			}
-			c.slotRegistered = true
-			c.champHotswapSt = st
-			c.activeHotswapSt = st
-		} else {
-			res, err := c.hotswapSvc.Push(ctx, c.hotswapSlotName, hsSource, spec.Label)
-			if err != nil {
-				return CandidateControlResponse{}, fmt.Errorf("candidate controller: cudahotswap push: %w", err)
-			}
-			c.champHotswapSt = c.activeHotswapSt
-			c.activeHotswapSt = res.State
-		}
-	}
-
 	var eng *ModelEngine
 	if c.srv != nil {
 		eng = c.srv.engine
 	}
+	c.kernelSwap = nil
 	if err := platformApplyCandidate(ctx, c, eng, code, spec.KernelSource, spec.Plan); err != nil {
 		return CandidateControlResponse{}, err
 	}
@@ -383,6 +333,7 @@ func (c *CandidateController) LoadAndRecapture(ctx context.Context, spec Candida
 		SwapDurationMs:       swapMs,
 		RecaptureDurationMs:  recaptureMs,
 		ActivePlan:           c.activePlan.Clone(),
+		KernelSwap:           c.kernelSwap,
 	}, nil
 }
 
@@ -433,26 +384,11 @@ func (c *CandidateController) Rollback(ctx context.Context) (CandidateControlRes
 	prevGen := c.generation
 	rbStart := time.Now()
 
-	if c.hotswapSvc != nil && c.slotRegistered {
-		if c.champHotswapSt.Version > 0 {
-			st, err := c.hotswapSvc.Select(ctx, c.hotswapSlotName, c.champHotswapSt.Version, "rollback-champion")
-			if err != nil {
-				return CandidateControlResponse{}, fmt.Errorf("candidate controller: rollback hotswap slot: %w", err)
-			}
-			c.activeHotswapSt = st
-		} else {
-			st, err := c.hotswapSvc.Revert(ctx, c.hotswapSlotName, "rollback-champion")
-			if err != nil {
-				return CandidateControlResponse{}, fmt.Errorf("candidate controller: revert hotswap slot: %w", err)
-			}
-			c.activeHotswapSt = st
-		}
-	}
-
 	var eng *ModelEngine
 	if c.srv != nil {
 		eng = c.srv.engine
 	}
+	c.kernelSwap = nil
 	if err := platformRollbackToChampion(ctx, c, eng); err != nil {
 		return CandidateControlResponse{}, err
 	}
@@ -483,6 +419,7 @@ func (c *CandidateController) Rollback(ctx context.Context) (CandidateControlRes
 		GraphBucketsCaptured: append([]int(nil), c.graphBuckets...),
 		HotswapModuleDigest:  c.activeDigest,
 		RollbackDurationMs:   rbMs,
+		KernelSwap:           c.kernelSwap,
 		RolledBack:           true,
 		ActivePlan:           c.activePlan.Clone(),
 	}, nil

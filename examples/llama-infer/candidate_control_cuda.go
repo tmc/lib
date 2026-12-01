@@ -57,6 +57,10 @@ func platformApplyCandidate(ctx context.Context, ctrl *CandidateController, eng 
 			return err
 		}
 	}
+	if b := serveBackendOf(ctrl.srv); b != nil && kernelSource != "" {
+		label := fmt.Sprintf("candidate-gen-%d", ctrl.generation+1)
+		return applyServeKernelSource(ctx, ctrl, b, kernelSource, label)
+	}
 	if eng == nil || eng.dev == nil || eng.modules == nil || (len(code) == 0 && kernelSource == "") {
 		return nil
 	}
@@ -189,6 +193,18 @@ func platformRollbackToChampion(ctx context.Context, ctrl *CandidateController, 
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+	}
+	if b := serveBackendOf(ctrl.srv); b != nil {
+		b.sandboxMu.Lock()
+		sb := b.sandbox
+		b.sandboxMu.Unlock()
+		if sb != nil {
+			st, err := sb.Reset(ctx)
+			ctrl.kernelSwap = &kernelSwapResult{State: st}
+			if err != nil {
+				return fmt.Errorf("candidate controller: reset serve.cu: %w", err)
+			}
 		}
 	}
 	ps, _ := ctrl.platformState.(*cudaCandidatePlatformState)

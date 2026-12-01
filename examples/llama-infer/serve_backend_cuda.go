@@ -10,6 +10,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -43,6 +44,11 @@ type serveBackend struct {
 	drafter      serveDrafter
 	drafterClose func() error
 	speculating  bool
+
+	// sandbox, once built, swaps the serving step's serve.cu; see
+	// kernelSandbox.
+	sandboxMu sync.Mutex
+	sandbox   *kernelSandbox
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
@@ -231,6 +237,9 @@ func (b *serveBackend) Close() {
 		b.drafterClose = nil
 	}
 	_ = b.desc.close()
+	if err := b.closeKernelSandbox(); err != nil {
+		fmt.Fprintln(os.Stderr, "serve backend kernel sandbox close:", err)
+	}
 	if err := closeServeStep(b.green, b.step); err != nil {
 		fmt.Fprintln(os.Stderr, "serve backend close:", err)
 	}

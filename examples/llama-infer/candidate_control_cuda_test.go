@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
@@ -99,21 +98,6 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 			}
 		}()
 
-		loader, err := hotswap.NewNVRTCLoader(dev)
-		if err != nil {
-			t.Fatalf("cudahotswap.NewNVRTCLoader: %v", err)
-		}
-		hsSvc, err := hotswap.NewService(loader)
-		if err != nil {
-			t.Fatalf("cudahotswap.NewService: %v", err)
-		}
-		defer func() {
-			if cerr := hsSvc.Close(context.Background()); cerr != nil {
-				t.Errorf("hsSvc.Close: %v", cerr)
-			}
-		}()
-		ctrl.BindHotswapService(hsSvc, "BatchArgmax")
-
 		runGreedyStep := func(ctx context.Context) ([]int32, error) {
 			outHost := make([]int32, 8)
 			for i := range outHost {
@@ -148,7 +132,6 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 		_, err = ctrl.LoadAndRecapture(ctx, CandidateSpec{
 			Label:             "baseline-registered",
 			KernelSource:      ForwardKernelsCUDA,
-			KernelEntry:       "BatchArgmax",
 			RecaptureGraphs:   true,
 			GraphWidthBuckets: []int{1, 2},
 		})
@@ -169,7 +152,6 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 		reloadResp, err := ctrl.ReloadAndMeasureFirstStep(ctx, CandidateSpec{
 			Label:             planCand.Label,
 			KernelSource:      candCUDA,
-			KernelEntry:       "BatchArgmax",
 			Plan:              planCand,
 			RecaptureGraphs:   true,
 			GraphWidthBuckets: []int{1, 2, 4},

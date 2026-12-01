@@ -187,3 +187,11 @@ type sandboxState struct {
 	RolledBack  bool              `json:"rolled_back,omitempty"`
 	RollbackErr string            `json:"rollback_error,omitempty"`
 }
+
+// kernelSwapResult reports a serve.cu candidate the candidate controller
+// ran through a kernelSandbox: its check, absent for a rollback, and the
+// state after the swap.
+type kernelSwapResult struct {
+	Check *sandboxReport `json:"check,omitempty"`
+	State sandboxState   `json:"state"`
+}
