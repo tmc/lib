@@ -111,13 +111,15 @@ const (
 // serve.cu, which a kernelSandbox installs, checks and promotes; otherwise
 // PTX, CUBIN or KernelSource replace the engine's forward.cu modules.
 // Timing adds step timings of the shapes a serve.cu candidate changes to
-// its check.
+// its check. Deep checks a serve.cu candidate at long context; the default
+// check attends only the first 25 positions.
 type CandidateSpec struct {
 	Label             string             `json:"label"`
 	PTX               []byte             `json:"ptx,omitempty"`
 	CUBIN             []byte             `json:"cubin,omitempty"`
 	KernelSource      string             `json:"kernel_source,omitempty"`
 	Timing            bool               `json:"timing,omitempty"` // time a serve.cu candidate against the serving kernels after its check
+	Deep              bool               `json:"deep,omitempty"`   // check a serve.cu candidate past every attention split threshold
 	Plan              *StepPlanCandidate `json:"plan,omitempty"`
 	RecaptureGraphs   bool               `json:"recapture_graphs,omitempty"`
 	GraphWidthBuckets []int              `json:"graph_width_buckets,omitempty"`

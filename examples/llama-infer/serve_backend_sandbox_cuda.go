@@ -60,19 +60,24 @@ func serveBackendOf(srv *TelemetryServer) *serveBackend {
 	return b
 }
 
-// applyServeKernelSource installs src, an edited serve.cu, in b's sandbox,
-// checks it, times it if timing is set, and promotes it. A candidate that
-// fails the check is uninstalled and the serving kernels stay.
-func applyServeKernelSource(ctx context.Context, ctrl *CandidateController, b *serveBackend, src, label string, timing bool) error {
+// applyServeKernelSource installs spec.KernelSource, an edited serve.cu,
+// in b's sandbox, checks it, deeply if spec.Deep is set, times it if
+// spec.Timing is set, and promotes it. A candidate that fails the check is
+// uninstalled and the serving kernels stay.
+func applyServeKernelSource(ctx context.Context, ctrl *CandidateController, b *serveBackend, label string, spec CandidateSpec) error {
 	sb, err := b.kernelSandbox()
 	if err != nil {
 		return fmt.Errorf("candidate controller: %w", err)
 	}
-	c, err := sb.Install(ctx, []byte(src), label)
+	c, err := sb.Install(ctx, []byte(spec.KernelSource), label)
 	if err != nil {
 		return fmt.Errorf("candidate controller: %w", err)
 	}
-	r, err := sb.Check(ctx, c)
+	check := sb.Check
+	if spec.Deep {
+		check = sb.CheckDeep
+	}
+	r, err := check(ctx, c)
 	if err != nil {
 		return fmt.Errorf("candidate controller: %w", errors.Join(err, sb.Uninstall()))
 	}
@@ -80,7 +85,7 @@ func applyServeKernelSource(ctx context.Context, ctrl *CandidateController, b *s
 		ctrl.kernelSwap = &kernelSwapResult{Check: &r, State: sb.Status()}
 		return fmt.Errorf("candidate controller: serve.cu candidate failed check: %s%v", r.Reason, errPrefix(sb.Uninstall()))
 	}
-	if timing {
+	if spec.Timing {
 		if r, err = sb.Time(ctx, c); err != nil {
 			return fmt.Errorf("candidate controller: %w", errors.Join(err, sb.Uninstall()))
 		}

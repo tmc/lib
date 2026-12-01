@@ -164,6 +164,8 @@ type sandboxReport struct {
 	Reason    string               `json:"reason,omitempty"`  // first failed requirement
 	Changed   []string             `json:"changed,omitempty"` // entries whose PTX differs from the serving generation
 	Worst     float64              `json:"worst_logit_diff"`
+	Deep      bool                 `json:"deep,omitempty"` // CheckDeep, not Check
+	Positions int                  `json:"positions"`      // the longest context the probe attended
 	Shapes    []sandboxShapeTiming `json:"shapes,omitempty"` // set by Time
 	Compile   time.Duration        `json:"compile_ns"`
 	Probe     time.Duration        `json:"probe_ns"`

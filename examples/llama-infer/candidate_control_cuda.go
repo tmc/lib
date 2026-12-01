@@ -60,7 +60,7 @@ func platformApplyCandidate(ctx context.Context, ctrl *CandidateController, eng 
 	}
 	if b := serveBackendOf(ctrl.srv); b != nil && kernelSource != "" {
 		label := fmt.Sprintf("candidate-gen-%d", ctrl.generation+1)
-		return applyServeKernelSource(ctx, ctrl, b, kernelSource, label, spec.Timing)
+		return applyServeKernelSource(ctx, ctrl, b, label, spec)
 	}
 	if eng == nil || eng.dev == nil || eng.modules == nil || (len(code) == 0 && kernelSource == "") {
 		return nil

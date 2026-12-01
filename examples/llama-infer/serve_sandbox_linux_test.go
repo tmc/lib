@@ -374,6 +374,47 @@ func TestKernelSandboxGlobals(t *testing.T) {
 	}
 }
 
+// TestKernelSandboxDeep plants a candidate whose decode attention ignores
+// every position past 64 and checks that CheckDeep refuses it, and passes
+// a candidate that computes the same thing. Check attends 25 positions and
+// cannot see the difference; the test logs what it reports.
+func TestKernelSandboxDeep(t *testing.T) {
+	f := newSandboxFixture(t, 1, false)
+	ctx := context.Background()
+	const anchor = "        bool ok = p < n;\n"
+	if strings.Count(serveKernelsCUDA, anchor) != 1 {
+		t.Fatalf("serve.cu has %d decode attention position guards", strings.Count(serveKernelsCUDA, anchor))
+	}
+	short := strings.Replace(serveKernelsCUDA, anchor, "        bool ok = p < n && lo + p < 64;\n", 1)
+
+	c := f.install(t, short, "short-attention")
+	r, err := f.b.Check(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("check (%d positions, %v): passed %t %s", r.Positions, r.Probe, r.Passed, r.Reason)
+	r, err = f.b.CheckDeep(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatalf("deep check (%d positions) passed a candidate that ignores positions past 64", r.Positions)
+	}
+	t.Logf("deep check (%d positions, %v) refused: %s", r.Positions, r.Probe, r.Reason)
+
+	c = f.install(t, noopServeKernel(t, serveKernelsCUDA, "ServeRMSNorm"), "noop")
+	if r, err = f.b.CheckDeep(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Passed {
+		t.Fatalf("deep check refused a candidate that computes the same thing: %s", r.Reason)
+	}
+	if want := deepProbe(f.b.probe).positions(); r.Positions != want || !r.Deep {
+		t.Errorf("deep check report: deep %t, %d positions, want %d", r.Deep, r.Positions, want)
+	}
+	t.Logf("deep check (%d positions) passed no-op: %v", r.Positions, r.Probe)
+}
+
 // TestKernelSandboxTargetedProbe edits one entry that only one probe shape
 // launches and checks that Check reports that entry and Time times only
 // that shape.
@@ -387,7 +428,7 @@ func TestKernelSandboxTargetedProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := f.b.probe
-	n := sandboxProbe.promptLen
+	n := sandboxShortProbe.promptLen
 	decode, err := p.launchedKernels([]serveRow{{token: 1, slot: 0, pos: n}}, []int{0})
 	if err != nil {
 		t.Fatal(err)

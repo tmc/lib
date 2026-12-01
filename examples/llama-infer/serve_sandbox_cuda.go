@@ -26,13 +26,31 @@ import (
 // the bound between the bfloat16 serving step and float32 transformers.
 var sandboxLogitTolerance = hotswap.Tolerance{Abs: 0.14}
 
-// sandboxProbe is the fixed workload Check runs, prompts of synthetic
-// tokens each followed by greedy decode steps, and the step timings per
-// arm Time takes for each shape that launches a changed entry. One decode
-// step per prompt is the fewest that launches the decode-only entries.
-var sandboxProbe = struct {
-	prompts, promptLen, decode, timings int
-}{prompts: 2, promptLen: 24, decode: 1, timings: 22}
+// sandboxProbe is a probe workload: prompts of synthetic tokens, each
+// followed by greedy decode steps.
+type sandboxProbe struct {
+	prompts, promptLen, decode int
+}
+
+// positions is the longest context the probe attends.
+func (p sandboxProbe) positions() int { return p.promptLen + p.decode }
+
+// sandboxShortProbe is the workload Check runs. One decode step per prompt
+// is the fewest that launches the decode-only entries; it attends only the
+// first 25 positions.
+var sandboxShortProbe = sandboxProbe{prompts: 2, promptLen: 24, decode: 1}
+
+// sandboxTimings is the number of steps Time takes per arm and shape.
+const sandboxTimings = 22
+
+// deepProbe is the workload CheckDeep runs on s: prompts longer than
+// serveMaxSplits times the positions one decode attention pass covers,
+// so every split of every decode step loops more than once, then decode
+// steps past them.
+func deepProbe(s *serveStep) sandboxProbe {
+	pass := serveAttentionThreads / (s.cfg.HeadDim() / 8)
+	return sandboxProbe{prompts: 2, promptLen: serveMaxSplits*pass + 8, decode: 4}
+}
 
 // kernelSandbox installs, checks and promotes edited serve.cu sources in
 // the serve steps of a running server without reloading weights.
@@ -382,11 +400,25 @@ func (s *serveStep) swapGen(ctx context.Context, g *serveKernelGen) (old *serveK
 	return old, len(s.graphs), nil
 }
 
-// Check runs the probe on the serving generation and on c and records
-// the report Promote requires. It compares the greedy tokens of every
-// probe step and their logits within sandboxLogitTolerance. A nil error
-// with Passed false means c ran and disagreed.
+// Check runs sandboxShortProbe on the serving generation and on c and
+// records the report Promote requires. It compares the greedy tokens of
+// every probe step and their logits within sandboxLogitTolerance. A nil
+// error with Passed false means c ran and disagreed.
+//
+// Check attends only the first 25 positions: a candidate wrong only at
+// longer context, past a prefill tile or once decode attention loops
+// within a split, passes it. CheckDeep covers those.
 func (b *kernelSandbox) Check(ctx context.Context, c sandboxCandidate) (sandboxReport, error) {
+	return b.check(ctx, c, false)
+}
+
+// CheckDeep is Check with deepProbe's workload, which attends past every
+// split threshold of decode attention.
+func (b *kernelSandbox) CheckDeep(ctx context.Context, c sandboxCandidate) (sandboxReport, error) {
+	return b.check(ctx, c, true)
+}
+
+func (b *kernelSandbox) check(ctx context.Context, c sandboxCandidate, deep bool) (sandboxReport, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.poisoned != nil {
@@ -407,11 +439,19 @@ func (b *kernelSandbox) Check(ctx context.Context, c sandboxCandidate) (sandboxR
 		return sandboxReport{}, fmt.Errorf("check: %w", err)
 	}
 	r.Changed = changedServeEntries(serving, g.ptx, serveEntryNames())
-	want, err := b.probeRun(ctx, b.serving.probe)
+	probe := sandboxShortProbe
+	if deep {
+		probe = deepProbe(b.probe)
+	}
+	if n, held := probe.positions(), b.probe.cfg.MaxSeqLen; n > held {
+		return sandboxReport{}, fmt.Errorf("check: probe attends %d positions, the probe step holds %d", n, held)
+	}
+	r.Deep, r.Positions = deep, probe.positions()
+	want, err := b.probeRun(ctx, b.serving.probe, probe)
 	if err != nil {
 		return sandboxReport{}, b.poison(fmt.Errorf("check: serving probe: %w", err))
 	}
-	got, err := b.probeRun(ctx, g.probe)
+	got, err := b.probeRun(ctx, g.probe, probe)
 	if err != nil {
 		return sandboxReport{}, b.poison(fmt.Errorf("check: candidate probe: %w", err))
 	}
@@ -482,9 +522,9 @@ type probeResult struct {
 	logits [][]float32
 }
 
-// probeRun runs the probe workload on the probe step serving g. The probe
-// step serves the serving generation again when it returns.
-func (b *kernelSandbox) probeRun(ctx context.Context, g *serveKernelGen) (_ probeResult, err error) {
+// probeRun runs the probe workload w on the probe step serving g. The
+// probe step serves the serving generation again when it returns.
+func (b *kernelSandbox) probeRun(ctx context.Context, g *serveKernelGen, w sandboxProbe) (_ probeResult, err error) {
 	p := b.probe
 	if _, _, err := p.swapGen(ctx, g); err != nil {
 		return probeResult{}, err
@@ -510,8 +550,8 @@ func (b *kernelSandbox) probeRun(ctx context.Context, g *serveKernelGen) (_ prob
 		return nil
 	}
 	chunk := max(1, p.prefillRows)
-	for prompt := range sandboxProbe.prompts {
-		n := sandboxProbe.promptLen
+	for prompt := range w.prompts {
+		n := w.promptLen
 		for lo := 0; lo < n; lo += chunk {
 			hi := min(n, lo+chunk)
 			rows := make([]serveRow, hi-lo)
@@ -522,7 +562,7 @@ func (b *kernelSandbox) probeRun(ctx context.Context, g *serveKernelGen) (_ prob
 				return res, err
 			}
 		}
-		for i := range sandboxProbe.decode {
+		for i := range w.decode {
 			if err := step([]serveRow{{token: res.tokens[len(res.tokens)-1], slot: 0, pos: n + i}}); err != nil {
 				return res, err
 			}
@@ -567,7 +607,7 @@ func (b *kernelSandbox) probeTimings(ctx context.Context, g *sandboxGen, changed
 			err = errors.Join(err, serr)
 		}
 	}()
-	n := sandboxProbe.promptLen
+	n := sandboxShortProbe.promptLen
 	chunk := min(n, max(1, p.prefillRows))
 	shapes := [][]serveRow{{{token: sandboxProbeToken(0, 0), slot: 0, pos: n}}}
 	prompt := make([]serveRow, chunk)
@@ -597,7 +637,7 @@ func (b *kernelSandbox) probeTimings(ctx context.Context, g *sandboxGen, changed
 			if _, _, err := p.swapGen(ctx, [2]*serveKernelGen{b.serving.probe, g.probe}[arm]); err != nil {
 				return nil, err
 			}
-			for range sandboxProbe.timings / 2 {
+			for range sandboxTimings / 2 {
 				t0 := time.Now()
 				if _, err := p.run(ctx, rows, outputs); err != nil {
 					return nil, err
