@@ -126,6 +126,7 @@ Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode 
 | `cli.cudalayer` | `compiler.CUDALayer` | — | `LLAMA_INFER_CUDALAYER` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI cudalayer toggle |
 | `compiler.modelir_check` | `compiler.ModelIRCheck` | — | `LLAMA_INFER_MODELIR` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | ModelIR validation check |
 | `compiler.serve_physical_lines` | `compiler.ServePhysicalLines` | — | `LLAMA_INFER_SERVE_PHYSICAL_LINES` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | serve.cu without `#line`, for PC sample line attribution |
+| `compiler.serve_source_path` | `compiler.ServeSourcePath` | — | `LLAMA_INFER_SERVE_SOURCE` | `string` | `""` | `path` | `restart_only` | `startup` | serve.cu from a file, for cold-verifying a swapped kernel source |
 | `serve.weight_dtype` | `model.WeightDType` | `-serve-weight-dtype` | — | `string` | `"bf16"` | `bf16\|fp8` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_DTYPE` |
 | `trace.flight_dir` | `compiler.FlightDir` | `-flight-dir` | — | `string` | `""` | `path; empty disables` | `restart_only` | `startup` | Binds recorder workers and capture writer at startup |
 | `trace.flight_ring_slots` | `compiler.FlightRingSlots` | `-flight-ring` | — | `int` | `4` | `2..64` | `restart_only` | `startup` | Sizes device buffers and bounded export queues at startup |

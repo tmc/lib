@@ -59,6 +59,9 @@ func loadServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*cuda.
 	if servePhysicalLinesEnabled() {
 		skip = "LLAMA_INFER_SERVE_PHYSICAL_LINES needs serve.cu compiled without #line"
 	}
+	if serveSourcePath != "" {
+		skip = "compiler.serve_source_path replaces the embedded serve.cu"
+	}
 	mod, _, err := loadKernels(dev, what, serveImage(disableIKET), skip, func() (*nvrtc.CompiledModule, error) {
 		cm, err := compileServeKernels(dev, disableIKET, noSub...)
 		if err != nil {

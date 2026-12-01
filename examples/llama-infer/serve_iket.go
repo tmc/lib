@@ -309,6 +309,9 @@ func defaultServeIKETDeepConfig() iket.Config {
 }
 
 func compileServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*nvrtc.CompiledModule, error) {
+	if serveSourceErr != nil {
+		return nil, serveSourceErr
+	}
 	src, err := serveFaultSource(serveCompileSource())
 	if err != nil {
 		return nil, err

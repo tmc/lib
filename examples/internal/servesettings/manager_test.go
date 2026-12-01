@@ -601,6 +601,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"cli.cudalayer", false},
 		{"compiler.modelir_check", false},
 		{"compiler.serve_physical_lines", false},
+		{"compiler.serve_source_path", ""},
 		{"serve.weight_dtype", "bf16"},
 		{"trace.flight_dir", ""},
 		{"trace.flight_ring_slots", 4},

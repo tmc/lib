@@ -153,6 +153,7 @@ var settingSpecs = []Spec{
 	restart("cli.cudalayer", "compiler", "CUDALayer", "", "bool", false, "false|true", "selects CLI per-layer execution engine", "LLAMA_INFER_CUDALAYER"),
 	restart("compiler.modelir_check", "compiler", "ModelIRCheck", "", "bool", false, "false|true", "validates architecture during model load", "LLAMA_INFER_MODELIR"),
 	restart("compiler.serve_physical_lines", "compiler", "ServePhysicalLines", "", "bool", false, "false|true", "compiles serve.cu without #line so PC samples resolve to unambiguous lines", "LLAMA_INFER_SERVE_PHYSICAL_LINES"),
+	restart("compiler.serve_source_path", "compiler", "ServeSourcePath", "", "string", "", "path", "compiles serve.cu from this file instead of the embedded copy", "LLAMA_INFER_SERVE_SOURCE"),
 	restart("serve.weight_dtype", "model", "WeightDType", "serve-weight-dtype", "string", "bf16", "bf16|fp8", "selects device weight storage and kernel bindings").testEnv("LLAMA_SERVE_DTYPE", "LLAMA_SERVE_WEIGHTS"),
 	restart("trace.flight_dir", "compiler", "FlightDir", "flight-dir", "string", "", "path; empty disables", "binds the flight recorder and capture writer at startup"),
 	restart("trace.flight_ring_slots", "compiler", "FlightRingSlots", "flight-ring", "int", 4, "2..64", "sizes flight device buffers and bounded export queues at startup"),

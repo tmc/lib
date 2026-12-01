@@ -378,6 +378,7 @@ type Compiler struct {
 	CUDALayer          bool   `json:"cuda_layer"`
 	ModelIRCheck       bool   `json:"modelir_check"`
 	ServePhysicalLines bool   `json:"serve_physical_lines"`
+	ServeSourcePath    string `json:"serve_source_path"`
 	IKETRingSlots      int    `json:"iket_ring_slots"`
 	CUBLASLtAutotune   bool   `json:"cublaslt_autotune"`
 	// CUBLASLtAutotuneTolerance, with CUBLASLtAutotune, accepts candidate
