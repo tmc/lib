@@ -223,6 +223,10 @@ type serveStep struct {
 	pdlLaunches cuda.Counter
 	pdlEdges    map[serveShape]int
 	pdlChecked  map[serveShape]bool
+	// kgen is the serve.cu generation the step launches; mod, k,
+	// attention, kernelNames and pdlKernels are its values, set
+	// together by useGen.
+	kgen *serveKernelGen
 	// kernelNames names the bound serve.cu kernels. trace, while set,
 	// records launches instead of running them; see checkPDL.
 	kernelNames map[*cuda.Kernel]string
@@ -618,15 +622,11 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if err := cuda.Bind(s.mod, &s.k); err != nil {
+	gen, err := newServeKernelGen(s.mod, s.pdl, nil)
+	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	s.kernelNames = serveKernelNames(&s.k)
-	if s.pdl {
-		s.pdlKernels = servePDLSet(&s.k)
-		s.pdlEdges = map[serveShape]int{}
-		s.pdlChecked = map[serveShape]bool{}
-	}
+	s.useGen(gen)
 	if err := s.inspectKernelResources(); err != nil {
 		s.recordRooflineError(err)
 	}

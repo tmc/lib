@@ -175,15 +175,11 @@ func (s *serveStep) newLane(stream *cuda.Stream, tracker *cuda.Tracker) (*serveS
 			l.stream, l.mod, l.arena = nil, nil, nil
 			return l.close()
 		})
-		if err := cuda.Bind(l.mod, &l.k); err != nil {
+		gen, err := newServeKernelGen(l.mod, l.pdl, nil)
+		if err != nil {
 			return err
 		}
-		l.kernelNames = serveKernelNames(&l.k)
-		if l.pdl {
-			l.pdlKernels = servePDLSet(&l.k)
-			l.pdlEdges = map[serveShape]int{}
-			l.pdlChecked = map[serveShape]bool{}
-		}
+		l.useGen(gen)
 		l.attention = l.k.Attention8
 		if s.attention == s.k.Attention4 {
 			l.attention = l.k.Attention4
