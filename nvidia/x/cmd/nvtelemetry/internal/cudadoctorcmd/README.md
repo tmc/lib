@@ -11,6 +11,7 @@ go run ./x/cmd/cudadoctor -workflow=profile -json
 | --- | --- |
 | `bind` | Load libclang, locate CUDA resource headers, parse a CUDA kernel in device mode |
 | `jit` (default) | Load NVRTC and query its version |
+| `host` | Load driver and NVRTC (how each was found, mapped file, filesystem type, driver CUDA version), check whether the NVRTC file is bound to its mapping (compiled-artifact cache on or off), and compile, load and run one kernel; each failure prints a fix line |
 | `aot` | Run `nvcc --version` and `ptxas --version` |
 | `profile` | Load driver and CUPTI, query CUPTI version, run `nvdisasm --version` |
 | `sanitize` | Load driver, run `compute-sanitizer --version` |
