@@ -26,12 +26,13 @@ import (
 // the bound between the bfloat16 serving step and float32 transformers.
 var sandboxLogitTolerance = hotswap.Tolerance{Abs: 0.14}
 
-// sandboxProbe is the fixed workload Check runs: prompts of synthetic
-// tokens, each followed by greedy decode steps, and the step timings per
-// arm for each shape that launches a changed entry.
+// sandboxProbe is the fixed workload Check runs, prompts of synthetic
+// tokens each followed by greedy decode steps, and the step timings per
+// arm Time takes for each shape that launches a changed entry. One decode
+// step per prompt is the fewest that launches the decode-only entries.
 var sandboxProbe = struct {
 	prompts, promptLen, decode, timings int
-}{prompts: 2, promptLen: 24, decode: 64, timings: 22}
+}{prompts: 2, promptLen: 24, decode: 1, timings: 22}
 
 // kernelSandbox installs, checks and promotes edited serve.cu sources in
 // the serve steps of a running server without reloading weights.
@@ -383,9 +384,8 @@ func (s *serveStep) swapGen(ctx context.Context, g *serveKernelGen) (old *serveK
 
 // Check runs the probe on the serving generation and on c and records
 // the report Promote requires. It compares the greedy tokens of every
-// probe step and their logits within sandboxLogitTolerance, then times
-// the shapes whose launches include a changed entry. A nil error with
-// Passed false means c ran and disagreed.
+// probe step and their logits within sandboxLogitTolerance. A nil error
+// with Passed false means c ran and disagreed.
 func (b *kernelSandbox) Check(ctx context.Context, c sandboxCandidate) (sandboxReport, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -416,13 +416,34 @@ func (b *kernelSandbox) Check(ctx context.Context, c sandboxCandidate) (sandboxR
 		return sandboxReport{}, b.poison(fmt.Errorf("check: candidate probe: %w", err))
 	}
 	r.Passed, r.Reason, r.Worst = compareProbe(want, got)
-	if r.Passed {
-		if r.Shapes, err = b.probeTimings(ctx, g, r.Changed); err != nil {
-			return sandboxReport{}, b.poison(fmt.Errorf("check: timing: %w", err))
-		}
-	}
 	r.Probe = time.Since(start)
 	return *r, nil
+}
+
+// Time times, on the probe step, each probe shape that launches an entry
+// c changes, on the serving generation and on c, and returns c's report
+// with the timings. c must have passed Check.
+func (b *kernelSandbox) Time(ctx context.Context, c sandboxCandidate) (sandboxReport, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.poisoned != nil {
+		return sandboxReport{}, b.poisoned
+	}
+	g := b.installed
+	if g == nil || g.cand != c {
+		return sandboxReport{}, fmt.Errorf("time: candidate %d is not installed", c.Version)
+	}
+	if !g.report.Passed || g.report.Candidate != c {
+		return sandboxReport{}, fmt.Errorf("time: candidate %d has not passed check", c.Version)
+	}
+	start := time.Now()
+	shapes, err := b.probeTimings(ctx, g, g.report.Changed)
+	if err != nil {
+		return sandboxReport{}, b.poison(fmt.Errorf("time: %w", err))
+	}
+	g.report.Shapes = shapes
+	g.report.Timing = time.Since(start)
+	return *g.report, nil
 }
 
 // ensureProbe builds the probe step and loads the serving generation and

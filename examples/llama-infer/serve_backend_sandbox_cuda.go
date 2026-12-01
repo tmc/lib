@@ -61,9 +61,9 @@ func serveBackendOf(srv *TelemetryServer) *serveBackend {
 }
 
 // applyServeKernelSource installs src, an edited serve.cu, in b's sandbox,
-// checks it and promotes it. A candidate that fails the check is
-// uninstalled and the serving kernels stay.
-func applyServeKernelSource(ctx context.Context, ctrl *CandidateController, b *serveBackend, src, label string) error {
+// checks it, times it if timing is set, and promotes it. A candidate that
+// fails the check is uninstalled and the serving kernels stay.
+func applyServeKernelSource(ctx context.Context, ctrl *CandidateController, b *serveBackend, src, label string, timing bool) error {
 	sb, err := b.kernelSandbox()
 	if err != nil {
 		return fmt.Errorf("candidate controller: %w", err)
@@ -79,6 +79,11 @@ func applyServeKernelSource(ctx context.Context, ctrl *CandidateController, b *s
 	if !r.Passed {
 		ctrl.kernelSwap = &kernelSwapResult{Check: &r, State: sb.Status()}
 		return fmt.Errorf("candidate controller: serve.cu candidate failed check: %s%v", r.Reason, errPrefix(sb.Uninstall()))
+	}
+	if timing {
+		if r, err = sb.Time(ctx, c); err != nil {
+			return fmt.Errorf("candidate controller: %w", errors.Join(err, sb.Uninstall()))
+		}
 	}
 	st, err := sb.Promote(ctx, c)
 	ctrl.kernelSwap = &kernelSwapResult{Check: &r, State: st}

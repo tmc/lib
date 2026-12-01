@@ -375,8 +375,8 @@ func TestKernelSandboxGlobals(t *testing.T) {
 }
 
 // TestKernelSandboxTargetedProbe edits one entry that only one probe shape
-// launches and checks that Check reports that entry and times only that
-// shape.
+// launches and checks that Check reports that entry and Time times only
+// that shape.
 func TestKernelSandboxTargetedProbe(t *testing.T) {
 	f := newSandboxFixture(t, 1, false)
 	ctx := context.Background()
@@ -424,6 +424,12 @@ func TestKernelSandboxTargetedProbe(t *testing.T) {
 	}
 	if !r.Passed {
 		t.Fatalf("check: %s", r.Reason)
+	}
+	if len(r.Shapes) != 0 {
+		t.Errorf("check timed shapes %+v, want none until Time", r.Shapes)
+	}
+	if r, err = f.b.Time(ctx, c); err != nil {
+		t.Fatal(err)
 	}
 	if !slices.Equal(r.Changed, []string{only}) {
 		t.Errorf("changed = %v, want [%s]", r.Changed, only)

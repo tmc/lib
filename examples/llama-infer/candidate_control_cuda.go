@@ -51,7 +51,8 @@ func computePlatformWeightsDigest(eng *ModelEngine, cfg Config) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func platformApplyCandidate(ctx context.Context, ctrl *CandidateController, eng *ModelEngine, code []byte, kernelSource string, _ *StepPlanCandidate) error {
+func platformApplyCandidate(ctx context.Context, ctrl *CandidateController, eng *ModelEngine, code []byte, spec CandidateSpec) error {
+	kernelSource := spec.KernelSource
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -59,7 +60,7 @@ func platformApplyCandidate(ctx context.Context, ctrl *CandidateController, eng 
 	}
 	if b := serveBackendOf(ctrl.srv); b != nil && kernelSource != "" {
 		label := fmt.Sprintf("candidate-gen-%d", ctrl.generation+1)
-		return applyServeKernelSource(ctx, ctrl, b, kernelSource, label)
+		return applyServeKernelSource(ctx, ctrl, b, kernelSource, label, spec.Timing)
 	}
 	if eng == nil || eng.dev == nil || eng.modules == nil || (len(code) == 0 && kernelSource == "") {
 		return nil

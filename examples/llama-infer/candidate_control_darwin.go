@@ -17,7 +17,7 @@ func computePlatformWeightsDigest(_ *ModelEngine, cfg Config) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func platformApplyCandidate(ctx context.Context, _ *CandidateController, _ *ModelEngine, _ []byte, _ string, _ *StepPlanCandidate) error {
+func platformApplyCandidate(ctx context.Context, _ *CandidateController, _ *ModelEngine, _ []byte, _ CandidateSpec) error {
 	if ctx != nil {
 		return ctx.Err()
 	}

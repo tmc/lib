@@ -155,7 +155,7 @@ type sandboxCandidate struct {
 	Source  string `json:"source"` // hex sha256 of the source passed to Install
 }
 
-// sandboxReport is the result of Check. Durations are host wall clock;
+// sandboxReport is the result of Check, and of Time. Durations are host wall clock;
 // step timings are host wall clock of whole serve steps, which wait for
 // the device.
 type sandboxReport struct {
@@ -164,9 +164,10 @@ type sandboxReport struct {
 	Reason    string               `json:"reason,omitempty"`  // first failed requirement
 	Changed   []string             `json:"changed,omitempty"` // entries whose PTX differs from the serving generation
 	Worst     float64              `json:"worst_logit_diff"`
-	Shapes    []sandboxShapeTiming `json:"shapes,omitempty"`
+	Shapes    []sandboxShapeTiming `json:"shapes,omitempty"` // set by Time
 	Compile   time.Duration        `json:"compile_ns"`
 	Probe     time.Duration        `json:"probe_ns"`
+	Timing    time.Duration        `json:"timing_ns,omitempty"`
 }
 
 // sandboxShapeTiming compares one step shape on the two generations.

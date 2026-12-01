@@ -110,11 +110,14 @@ const (
 // continuous backend serves bfloat16 steps, KernelSource is an edited
 // serve.cu, which a kernelSandbox installs, checks and promotes; otherwise
 // PTX, CUBIN or KernelSource replace the engine's forward.cu modules.
+// Timing adds step timings of the shapes a serve.cu candidate changes to
+// its check.
 type CandidateSpec struct {
 	Label             string             `json:"label"`
 	PTX               []byte             `json:"ptx,omitempty"`
 	CUBIN             []byte             `json:"cubin,omitempty"`
 	KernelSource      string             `json:"kernel_source,omitempty"`
+	Timing            bool               `json:"timing,omitempty"` // time a serve.cu candidate against the serving kernels after its check
 	Plan              *StepPlanCandidate `json:"plan,omitempty"`
 	RecaptureGraphs   bool               `json:"recapture_graphs,omitempty"`
 	GraphWidthBuckets []int              `json:"graph_width_buckets,omitempty"`
@@ -271,7 +274,7 @@ func (c *CandidateController) LoadAndRecapture(ctx context.Context, spec Candida
 		eng = c.srv.engine
 	}
 	c.kernelSwap = nil
-	if err := platformApplyCandidate(ctx, c, eng, code, spec.KernelSource, spec.Plan); err != nil {
+	if err := platformApplyCandidate(ctx, c, eng, code, spec); err != nil {
 		return CandidateControlResponse{}, err
 	}
 
