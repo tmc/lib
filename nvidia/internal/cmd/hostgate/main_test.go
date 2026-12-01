@@ -235,16 +235,53 @@ func TestBuildChecksIncludesXCmd(t *testing.T) {
 		"vet/x/cmd/darwin-arm64",
 		"vet/x/cmd/linux-amd64",
 		"vet/x/cmd/linux-arm64",
+		"build/x/cmd/linux-amd64",
+		"build/x/cmd/linux-arm64",
 		"vet-tags/x/cmd",
 		"test/x/cmd",
 		"vet/x/cmd/cudahotswapmcp/darwin-arm64",
 		"vet/x/cmd/cudahotswapmcp/linux-amd64",
 		"vet/x/cmd/cudahotswapmcp/linux-arm64",
+		"build/x/cmd/cudahotswapmcp/linux-amd64",
+		"build/x/cmd/cudahotswapmcp/linux-arm64",
 		"vet-tags/x/cmd/cudahotswapmcp",
 		"test/x/cmd/cudahotswapmcp",
 	} {
 		if !seen[want] {
 			t.Errorf("missing check %q", want)
 		}
+	}
+	if seen["build/x/cmd/darwin-arm64"] {
+		t.Error("darwin build check registered; only linux targets are cross-built")
+	}
+}
+
+// TestGoBuildWithoutCgo checks that the linux build check refuses a package
+// that builds only because cgo is enabled.
+func TestGoBuildWithoutCgo(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":   "module example.com/cgoonly\n\ngo 1.27.0\n",
+		"main.go":  "package main\n\nfunc main() { f() }\n",
+		"f_cgo.go": "//go:build cgo\n\npackage main\n\nfunc f() {}\n",
+		"pure.go":  "package main\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOFLAGS", "")
+	for _, arch := range []string{"amd64", "arm64"} {
+		res := runGoBuild(dir, "linux", arch, "./...")
+		if res.OK || !strings.Contains(res.Detail, "CGO_ENABLED=0") || !strings.Contains(res.Output, "undefined: f") {
+			t.Errorf("linux/%s: cgo-only package accepted: %+v", arch, res)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f_nocgo.go"), []byte("//go:build !cgo\n\npackage main\n\nfunc f() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := runGoBuild(dir, "linux", "arm64", "./..."); !res.OK {
+		t.Errorf("pure-Go package refused: %+v", res)
 	}
 }

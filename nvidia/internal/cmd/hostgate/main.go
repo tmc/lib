@@ -1,7 +1,9 @@
 // Command hostgate runs the host CI gate for the nvidia and examples modules.
 //
 // It checks formatting (gofmt -l), cross-platform vet (darwin/arm64,
-// linux/amd64, linux/arm64) for both modules, vet of the files that build
+// linux/amd64, linux/arm64) for both modules, a CGO_ENABLED=0 build of
+// both modules for linux/amd64 and linux/arm64 (linux vet also runs
+// without cgo), vet of the files that build
 // only with a custom tag (each file's smallest tag set, read from the
 // //go:build lines, on every one of those targets a //hostgate:refuse file
 // does not rule out),
@@ -248,6 +250,12 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 				name: name,
 				fn:   func() checkResult { return runGoVet(mod.dir, target.goos, target.goarch, mod.vetPkgs...) },
 			})
+			if target.goos == "linux" {
+				checks = append(checks, namedCheck{
+					name: fmt.Sprintf("build/%s/%s-%s", mod.name, target.goos, target.goarch),
+					fn:   func() checkResult { return runGoBuild(mod.dir, target.goos, target.goarch, mod.vetPkgs...) },
+				})
+			}
 		}
 		mod := mod
 		checks = append(checks, namedCheck{
@@ -443,7 +451,7 @@ func runGoVet(dir, goos, goarch string, pkgs ...string) checkResult {
 	}
 	cmd := exec.Command("go", append([]string{"vet"}, pkgs...)...)
 	cmd.Dir = dir
-	cmd.Env = withEnv(os.Environ(), "GOWORK="+goWorkForModule(dir), "GOOS="+goos, "GOARCH="+goarch)
+	cmd.Env = withEnv(os.Environ(), "GOWORK="+goWorkForModule(dir), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED="+cgoFor(goos))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return checkResult{
@@ -459,6 +467,43 @@ func runGoVet(dir, goos, goarch string, pkgs ...string) checkResult {
 		Status: "PASS",
 		Passed: 1,
 		Detail: fmt.Sprintf("GOOS=%s GOARCH=%s go vet clean", goos, goarch),
+	}
+}
+
+// cgoFor returns the CGO_ENABLED setting the gate uses for goos. Linux
+// binaries are cross-built without cgo, so a native linux/amd64 runner must
+// not let cgo-only files satisfy the build.
+func cgoFor(goos string) string {
+	if goos == "linux" {
+		return "0"
+	}
+	return "1"
+}
+
+// runGoBuild builds pkgs in dir for goos/goarch without cgo, as a binary
+// cross-built for a Linux GPU host would be.
+func runGoBuild(dir, goos, goarch string, pkgs ...string) checkResult {
+	if len(pkgs) == 0 {
+		pkgs = []string{"./..."}
+	}
+	cmd := exec.Command("go", append([]string{"build"}, pkgs...)...)
+	cmd.Dir = dir
+	cmd.Env = withEnv(os.Environ(), "GOWORK="+goWorkForModule(dir), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return checkResult{
+			OK:     false,
+			Status: "FAIL",
+			Failed: 1,
+			Detail: fmt.Sprintf("CGO_ENABLED=0 GOOS=%s GOARCH=%s go build failed", goos, goarch),
+			Output: string(out),
+		}
+	}
+	return checkResult{
+		OK:     true,
+		Status: "PASS",
+		Passed: 1,
+		Detail: fmt.Sprintf("CGO_ENABLED=0 GOOS=%s GOARCH=%s go build clean", goos, goarch),
 	}
 }
 
