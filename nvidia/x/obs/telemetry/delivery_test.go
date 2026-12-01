@@ -2,11 +2,13 @@ package telemetry
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -771,5 +773,82 @@ func TestDeliveryEmptyPartialSuccessIsFullAcceptance(t *testing.T) {
 		if !valid || !partial || rejected != 0 {
 			t.Fatal("warning should remain explicit incomplete", logs)
 		}
+	}
+}
+
+func TestDeliveryProtobufGzipTLS(t *testing.T) {
+	payload, err := MarshalOTLPMetricsProto([]Reading{c2Gauge()}, ExportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != string(FormatProtobuf) || r.Header.Get("Content-Encoding") != "gzip" || r.Header.Get("Authorization") != "Bearer token" {
+			t.Errorf("unexpected headers: %v", r.Header)
+		}
+		z, err := gzip.NewReader(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		got, err := io.ReadAll(z)
+		z.Close()
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Errorf("payload=%x error=%v", got, err)
+		}
+		w.Header().Set("Content-Type", string(FormatProtobuf))
+		w.WriteHeader(200)
+	}))
+	defer server.Close()
+	c := deliveryTestConfig(server.URL, server.Client())
+	c.Format, c.Gzip = FormatProtobuf, true
+	c.Headers = http.Header{"Authorization": {"Bearer token"}}
+	d, err := NewDelivery(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Enqueue(t.Context(), []byte(deliveryFixture)); err == nil {
+		t.Error("JSON admitted to protobuf queue")
+	}
+	if err = d.Enqueue(t.Context(), payload); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.Stats(); s.SucceededBatches != 1 {
+		t.Fatalf("stats=%+v", s)
+	}
+}
+
+func TestDeliveryProtobufPartialLogs(t *testing.T) {
+	reading := Reading{Name: MetricXIDEvent, Unit: "code", DeviceUUID: "GPU-a", Evidence: EvidenceMeasured, IsInt: true, IntValue: 43, TimestampUnix: 1000}
+	payload, err := MarshalOTLPLogsProto([]Reading{reading}, ExportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/logs" || r.Header.Get("Content-Type") != string(FormatProtobuf) {
+			t.Errorf("unexpected log export %s", r.URL)
+		}
+		w.Header().Set("Content-Type", string(FormatProtobuf))
+		w.Write([]byte{0x0a, 0x02, 0x08, 0x01})
+	}))
+	defer server.Close()
+	c := deliveryTestConfig(server.URL, server.Client())
+	c.Endpoint = server.URL + "/v1/logs"
+	c.Format = FormatProtobuf
+	d, err := NewLogsDelivery(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Enqueue(t.Context(), payload); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Close(t.Context()); !errors.Is(err, ErrDeliveryIncomplete) {
+		t.Fatalf("close: %v", err)
+	}
+	if s := d.Stats(); s.PartialBatches != 1 || s.RejectedLogRecords != 1 || s.SucceededBatches != 0 {
+		t.Fatalf("stats=%+v", s)
 	}
 }

@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,10 @@ var ErrDeliveryIncomplete = errors.New("telemetry delivery incomplete")
 // limit. Delivery preserves item order but retry can duplicate a previously
 // accepted request.
 type DeliveryConfig struct {
+	// Format defaults to FormatJSON.
+	Format OTLPFormat
+	// Gzip compresses the HTTP request body. Queue budgets count uncompressed bytes.
+	Gzip               bool
 	Endpoint           string
 	Client             *http.Client
 	Headers            http.Header
@@ -76,7 +81,7 @@ type DeliveryStats struct {
 	PendingBytes       int
 }
 
-// Delivery sends bounded OTLP HTTP JSON batches on one worker. The zero value
+// Delivery sends bounded OTLP HTTP batches on one worker. The zero value
 // is not usable. Call Close to stop its worker and report incomplete delivery.
 // A failing exporter never logs request headers, payloads, response bodies or
 // transport error text. Statistics describe acceptance, not backend storage.
@@ -96,6 +101,9 @@ type Delivery struct {
 }
 
 func validateDeliveryConfig(c DeliveryConfig) error {
+	if c.Format != "" && c.Format != FormatJSON && c.Format != FormatProtobuf {
+		return fmt.Errorf("telemetry delivery: invalid OTLP format")
+	}
 	u, err := url.Parse(c.Endpoint)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("telemetry delivery: invalid endpoint")
@@ -128,7 +136,7 @@ func NewDelivery(c DeliveryConfig) (*Delivery, error) {
 	return d, nil
 }
 
-// NewLogsDelivery starts an OTLP HTTP JSON logs export worker for the caller-supplied endpoint.
+// NewLogsDelivery starts an OTLP HTTP logs export worker for the caller-supplied endpoint.
 // It shares bounded queueing, worker lifecycle, retry hysteresis, and shutdown semantics
 // with NewDelivery while validating ExportLogsServiceRequest batches and reporting rejected
 // log records separately.
@@ -165,7 +173,9 @@ func (d *Delivery) Enqueue(ctx context.Context, payload []byte) error {
 		return fmt.Errorf("telemetry delivery: invalid batch size")
 	}
 	var err error
-	if d.isLogs {
+	if d.config.Format == FormatProtobuf {
+		err = validateProtoDelivery(payload, d.config.MaxBatchDataPoints, d.isLogs)
+	} else if d.isLogs {
 		err = validateLogsDeliveryBatch(payload, d.config.MaxBatchDataPoints)
 	} else {
 		err = validateDeliveryBatch(payload, d.config.MaxBatchDataPoints)
@@ -332,6 +342,21 @@ func (d *Delivery) run(ctx context.Context) {
 func (d *Delivery) send(parent context.Context, payload []byte) bool {
 	ctx, cancel := context.WithTimeout(parent, d.config.BatchTimeout)
 	defer cancel()
+	if d.config.Gzip {
+		var b bytes.Buffer
+		z := gzip.NewWriter(&b)
+		if _, err := z.Write(payload); err != nil {
+			return false
+		}
+		if err := z.Close(); err != nil {
+			return false
+		}
+		payload = b.Bytes()
+	}
+	format := d.config.Format
+	if format == "" {
+		format = FormatJSON
+	}
 	backoff := d.config.InitialBackoff
 	for attempt := 0; attempt < d.config.MaxAttempts; attempt++ {
 		if ctx.Err() != nil {
@@ -349,7 +374,11 @@ func (d *Delivery) send(parent context.Context, payload []byte) bool {
 			return false
 		}
 		req.Header = d.config.Headers.Clone()
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", string(format))
+		req.Header.Del("Content-Encoding")
+		if d.config.Gzip {
+			req.Header.Set("Content-Encoding", "gzip")
+		}
 		response, err := d.config.Client.Do(req)
 		retry := false
 		retryAfter := time.Duration(0)
@@ -375,7 +404,13 @@ func (d *Delivery) send(parent context.Context, payload []byte) bool {
 					d.mu.Unlock()
 					return false
 				}
-				partial, rejected, valid := deliveryResponse(body, d.isLogs)
+				var partial, valid bool
+				var rejected uint64
+				if format == FormatProtobuf {
+					partial, rejected, valid = deliveryProtoResponse(body)
+				} else {
+					partial, rejected, valid = deliveryResponse(body, d.isLogs)
+				}
 				if !valid {
 					d.mu.Lock()
 					d.stats.InvalidResponses++
@@ -623,3 +658,11 @@ type deliveryPoints struct {
 	Temporality json.RawMessage   `json:"aggregationTemporality"`
 	Monotonic   json.RawMessage   `json:"isMonotonic"`
 }
+
+// OTLPFormat is an OTLP/HTTP request and response media type.
+type OTLPFormat string
+
+const (
+	FormatJSON     OTLPFormat = "application/json"
+	FormatProtobuf OTLPFormat = "application/x-protobuf"
+)
