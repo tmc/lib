@@ -1,0 +1,24 @@
+# -workflow=host checks the driver, NVRTC, the compiler identity and a
+# compile and launch, and gives a fix for each failure. Missing libraries
+# make every check fail on any host, with or without a GPU.
+env CUDA_LIB_PATH=$WORK/missing/libcuda.so.1
+env NVRTC_LIB_PATH=$WORK/missing/libnvrtc.so.13
+! exec cudadoctor -workflow=host -json
+stdout '"workflow": "host"'
+stdout '"name": "driver"'
+stdout '"name": "nvrtc"'
+stdout '"name": "identity"'
+stdout '"name": "smoke-run"'
+stdout 'missing/libcuda.so.1'
+stdout '"remedy": ".*CUDA_LIB_PATH'
+stdout '"remedy": ".*NVRTC_LIB_PATH'
+! stdout '"status": "pass"'
+
+# Text output prints the fix under each failure.
+! exec cudadoctor -workflow=host
+stdout '^fail driver'
+stdout 'CUDA_LIB_PATH='
+
+# -smoke=none skips the launch.
+! exec cudadoctor -workflow=host -smoke=none -json
+! stdout 'smoke-run'

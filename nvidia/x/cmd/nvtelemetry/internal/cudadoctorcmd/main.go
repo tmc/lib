@@ -27,6 +27,15 @@ type check struct {
 	Detail     string   `json:"detail,omitempty"`
 	Remedy     string   `json:"remedy,omitempty"`
 	Candidates []string `json:"candidates,omitempty"`
+
+	// For a loaded library: how it was found, the file the process mapped,
+	// and that file's filesystem type.
+	Found string `json:"found,omitempty"`
+	File  string `json:"file,omitempty"`
+	FS    string `json:"fs,omitempty"`
+
+	// Cache is "on" or "off": whether compiled artifacts may be cached.
+	Cache string `json:"cache,omitempty"`
 }
 
 type report struct {
@@ -49,9 +58,9 @@ func Run(args []string) int { return run(args, os.Stdout, os.Stderr) }
 func run(args []string, out, errout io.Writer) int {
 	fs := flag.NewFlagSet("cudadoctor", flag.ContinueOnError)
 	fs.SetOutput(errout)
-	workflow := fs.String("workflow", "jit", "jit, bind, aot, profile, sanitize, or tileir")
+	workflow := fs.String("workflow", "jit", "jit, host, bind, aot, profile, sanitize, or tileir")
 	jsonOutput := fs.Bool("json", false, "write a JSON report")
-	smoke := fs.String("smoke", "none", "JIT smoke test: none, compile, load, or run (load/run use GPU)")
+	smoke := fs.String("smoke", "none", "JIT smoke test: none, compile, load, or run (load/run use GPU); -workflow=host defaults to run")
 	arch := fs.String("arch", defaultSmokeArch, "virtual architecture for the JIT smoke test")
 	timeout := fs.Duration("timeout", 15*time.Second, "timeout for each probe")
 	probe := fs.String("probe", "", "internal subprocess probe")
@@ -82,14 +91,17 @@ func run(args []string, out, errout io.Writer) int {
 		fmt.Fprintln(errout, "cudadoctor: unknown workflow", *workflow)
 		return 2
 	}
+	if *workflow == "host" && !set["smoke"] {
+		*smoke = "run"
+	}
 	switch *smoke {
 	case "none", "compile", "load", "run":
 	default:
 		fmt.Fprintln(errout, "cudadoctor: unknown smoke test", *smoke)
 		return 2
 	}
-	if *smoke != "none" && *workflow != "jit" {
-		fmt.Fprintln(errout, "cudadoctor: smoke tests require -workflow=jit")
+	if *smoke != "none" && *workflow != "jit" && *workflow != "host" {
+		fmt.Fprintln(errout, "cudadoctor: smoke tests require -workflow=jit or host")
 		return 2
 	}
 	if healthOnly {
@@ -157,6 +169,7 @@ type workflowPlan struct{ tools, libraries []string }
 
 var workflows = map[string]workflowPlan{
 	"jit":      {libraries: []string{"nvrtc"}},
+	"host":     {libraries: []string{"driver", "nvrtc", "identity"}},
 	"bind":     {libraries: []string{"libclang"}},
 	"aot":      {tools: []string{"nvcc", "ptxas"}},
 	"profile":  {tools: []string{"nvdisasm"}, libraries: []string{"driver", "cupti"}},
@@ -277,6 +290,11 @@ func writeReport(w io.Writer, r report, jsonOutput bool) error {
 	for _, c := range r.Checks {
 		if _, err := fmt.Fprintf(w, "%s %s %s %s\n  %s\n", c.Status, c.Name, c.Version, c.Path, c.Detail); err != nil {
 			return err
+		}
+		if c.Found != "" || c.File != "" || c.Cache != "" {
+			if _, err := fmt.Fprintf(w, "  found=%q file=%q fs=%q cache=%q\n", c.Found, c.File, c.FS, c.Cache); err != nil {
+				return err
+			}
 		}
 		if c.Remedy != "" {
 			if _, err := fmt.Fprintln(w, "  "+c.Remedy); err != nil {

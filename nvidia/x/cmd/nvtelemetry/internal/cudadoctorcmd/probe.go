@@ -60,8 +60,11 @@ func probeMain(name, arch string, out, errout io.Writer) int {
 			major, minor, err = rawnvrtc.Version()
 			c.Version = fmt.Sprintf("%d.%d", major, minor)
 		}
+		if err == nil {
+			describeLibrary(&c, "NVRTC_LIB_PATH", c.Path)
+		}
 		c.Detail = "NVRTC loaded and version queried; no compilation performed"
-		c.Remedy = "Install NVRTC or set NVRTC_LIB_PATH to the intended library before starting the process."
+		c.Remedy = nvrtcRemedy()
 		if err == nil && name == "tileir" {
 			if !rawnvrtc.HasGetTileIR() || !rawnvrtc.HasGetTileIRSize() {
 				err = fmt.Errorf("loaded NVRTC lacks TileIR extraction entry points")
@@ -72,8 +75,17 @@ func probeMain(name, arch string, out, errout io.Writer) int {
 	case "driver":
 		err = driver.Load("")
 		c.Path = driver.Path()
-		c.Detail = "driver library loaded; no device/context initialization or execution probe"
-		c.Remedy = "Install the NVIDIA driver or correct CUDA_LIB_PATH; a toolkit stub is not a usable execution driver."
+		if err == nil {
+			describeLibrary(&c, "CUDA_LIB_PATH", c.Path)
+			var v int
+			if v, err = driver.DriverGetVersion(); err == nil {
+				c.Version = fmt.Sprintf("%d.%d", v/1000, v%1000/10)
+			}
+		}
+		c.Detail = "driver library loaded and its CUDA version queried; no device/context initialization or execution probe"
+		c.Remedy = driverRemedy()
+	case "identity":
+		err = identityProbe(&c, arch)
 	case "cupti":
 		err = cupti.Load("")
 		c.Path = cupti.Path()
@@ -95,7 +107,7 @@ func probeMain(name, arch string, out, errout io.Writer) int {
 	if err != nil {
 		c.Status = "fail"
 		c.Detail = err.Error()
-	} else {
+	} else if c.Status == "pass" {
 		c.Remedy = ""
 	}
 	if c.Path != "" && !strings.Contains(c.Path, "/") {
@@ -177,5 +189,33 @@ func smokeTest(stage, arch string) (err error) {
 	if out[0] != 42 {
 		return fmt.Errorf("output = %d, want 42", out[0])
 	}
+	return nil
+}
+
+// identityProbe reports whether compiled artifacts can be cached: whether
+// the loaded NVRTC file can be tied to the process mapping. A compiler whose
+// identity is unproven still compiles, so that is a warning.
+func identityProbe(c *check, arch string) error {
+	if err := rawnvrtc.Load(""); err != nil {
+		c.Remedy = nvrtcRemedy()
+		return err
+	}
+	c.Path = rawnvrtc.Path()
+	describeLibrary(c, "NVRTC_LIB_PATH", c.Path)
+	p, err := nvrtc.Prepare(smokeSource, nvrtc.WithFlag("--gpu-architecture="+arch), nvrtc.WithOutput(nvrtc.OutputPTX))
+	if err != nil {
+		c.Remedy = identityRemedy(c.File, c.FS)
+		return fmt.Errorf("prepare: %w", err)
+	}
+	id := p.Identity()
+	c.Version = fmt.Sprintf("%d.%d", id.Compiler.Major, id.Compiler.Minor)
+	if id.Compiler.Qualified {
+		c.Cache = "on"
+		c.Detail = "loaded NVRTC file is bound to its mapping; compiled-artifact cache on"
+		return nil
+	}
+	c.Status, c.Cache = "warn", "off"
+	c.Detail = "compiled-artifact cache off: " + id.Compiler.Reason + "; compilation still works"
+	c.Remedy = identityRemedy(c.File, c.FS)
 	return nil
 }
