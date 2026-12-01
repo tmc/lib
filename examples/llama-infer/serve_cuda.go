@@ -365,16 +365,15 @@ func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 b
 			err = errors.Join(err, p.close())
 		}
 	}()
-	if p.desc, err = cublaslt.NewMatmulDesc(cublaslt.Compute32F, cublaslt.R32F); err != nil {
+	dd := servePlanDescriptorsFor(fp8, m, n, k)
+	if p.desc, err = cublaslt.NewMatmulDesc(dd.compute, dd.scale); err != nil {
 		return nil, err
 	}
-	trans := cublaslt.CublasOpT
+	trans := dd.transA
 	if err := p.desc.SetAttribute(cublaslt.MatmulDescTransa, unsafe.Pointer(&trans), uint(unsafe.Sizeof(trans))); err != nil {
 		return nil, err
 	}
-	inType := cublaslt.R16BF
-	if fp8 {
-		inType = cublaslt.R8F_E4M3
+	if dd.scaled {
 		if err := p.desc.SetAttribute(cublaslt.MatmulDescAScalePointer, unsafe.Pointer(&scale), uint(unsafe.Sizeof(scale))); err != nil {
 			return nil, err
 		}
@@ -382,13 +381,13 @@ func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 b
 			return nil, err
 		}
 	}
-	if p.w, err = cublaslt.NewMatrixLayout(inType, uint64(k), uint64(n), int64(k)); err != nil {
+	if p.w, err = cublaslt.NewMatrixLayout(dd.in, uint64(dd.w[0]), uint64(dd.w[1]), dd.w[2]); err != nil {
 		return nil, err
 	}
-	if p.x, err = cublaslt.NewMatrixLayout(inType, uint64(k), uint64(m), int64(k)); err != nil {
+	if p.x, err = cublaslt.NewMatrixLayout(dd.in, uint64(dd.x[0]), uint64(dd.x[1]), dd.x[2]); err != nil {
 		return nil, err
 	}
-	if p.d, err = cublaslt.NewMatrixLayout(cublaslt.R32F, uint64(n), uint64(m), int64(n)); err != nil {
+	if p.d, err = cublaslt.NewMatrixLayout(dd.out, uint64(dd.d[0]), uint64(dd.d[1]), dd.d[2]); err != nil {
 		return nil, err
 	}
 	pref, err := cublaslt.NewMatmulPreference()
@@ -2232,14 +2231,43 @@ func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) 
 // cache keys.
 func (s *serveStep) tuneHost() serveTuneHost {
 	devName, _ := s.dev.Name()
-	drvVer, _ := driver.DriverGetVersion()
+	major, minor, _ := s.dev.ComputeCapability()
+	cudaVer, _ := driver.DriverGetVersion()
 	ltMaj, ltMin, ltPatch, _ := cublasltx.Version()
 	return serveTuneHost{
-		DeviceName:     devName,
-		DriverVersion:  drvVer,
-		CUDAVersion:    ltMaj*10000 + ltMin*100 + ltPatch,
-		WorkspaceBytes: serveWorkspaceBytes,
+		DeviceName:        devName,
+		ComputeCapability: fmt.Sprintf("%d.%d", major, minor),
+		DriverRelease:     nvidiaDriverRelease(),
+		CUDAVersion:       cudaVer,
+		CUBLASLtVersion:   ltMaj*10000 + ltMin*100 + ltPatch,
+		WorkspaceBytes:    serveWorkspaceBytes,
 	}
+}
+
+// cachedCandidate returns the algorithm entry names for p. If the
+// heuristic proposed it this time, that result is returned. The
+// heuristic's list is not stable across processes on every host, so
+// otherwise cuBLASLt checks the cached algorithm against p's descriptors,
+// and it is returned if it runs within p's workspace limit. The caller
+// still compares its output with the default's before using it.
+func (s *serveStep) cachedCandidate(p *servePlan, entry serveTuneCacheEntry) (cublaslt.MatmulHeuristicResult, bool, error) {
+	if i := slices.IndexFunc(p.candidates, func(c cublaslt.MatmulHeuristicResult) bool { return c.Algo.Data == entry.AlgoData }); i >= 0 {
+		return p.candidates[i], true, nil
+	}
+	algo := cublaslt.MatmulAlgo{Data: entry.AlgoData}
+	r, err := s.lt.MatmulAlgoCheck(p.desc, p.w, p.x, p.d, p.d, &algo)
+	if err != nil || r.WorkspaceSize > serveWorkspaceBytes {
+		// A cached algorithm this cuBLASLt rejects is tuned again.
+		return cublaslt.MatmulHeuristicResult{}, false, nil
+	}
+	if !p.splitK {
+		if c, err := cublasltx.AlgoConfigOf(&algo); err != nil || c.SplitK > 1 {
+			return cublaslt.MatmulHeuristicResult{}, false, nil
+		}
+	}
+	r.Algo = algo
+	r.State = cublaslt.Success
+	return r, true, nil
 }
 
 // tuneCacheDir returns the directory tunePlans reads and writes.
@@ -2363,15 +2391,19 @@ func (s *serveStep) tunePlans() error {
 
 		key := host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.splitK, exact)
 		if entry, ok := loadServeTuneCache(cacheDir, key); ok {
-			if i := slices.IndexFunc(p.candidates, func(c cublaslt.MatmulHeuristicResult) bool { return c.Algo.Data == entry.AlgoData }); i >= 0 {
-				ok := i == 0
+			c, found, err := s.cachedCandidate(p, entry)
+			if err != nil {
+				return err
+			}
+			if found {
+				ok := c.Algo.Data == p.candidates[0].Algo.Data
 				if !ok {
-					if ok, err = agrees(p.candidates[i]); err != nil {
+					if ok, err = agrees(c); err != nil {
 						return err
 					}
 				}
 				if ok {
-					use(p.candidates[i])
+					use(c)
 					return nil
 				}
 			}

@@ -62,15 +62,18 @@ func TestServeRowsBuckets(t *testing.T) {
 func TestServeTuneCacheRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	key := serveTuneCacheKey{
-		DeviceName:     "NVIDIA L4",
-		DriverVersion:  12080,
-		CUDAVersion:    12080,
-		Dtype:          "fp8",
-		M:              68,
-		N:              128256,
-		K:              2048,
-		SplitK:         true,
-		WorkspaceBytes: 32 << 20,
+		DeviceName:        "NVIDIA L4",
+		ComputeCapability: "8.9",
+		DriverRelease:     "580.173.02",
+		CUDAVersion:       12080,
+		CUBLASLtVersion:   120900,
+		Descriptors:       servePlanDescriptorsFor(true, 68, 128256, 2048).String(),
+		Dtype:             "fp8",
+		M:                 68,
+		N:                 128256,
+		K:                 2048,
+		SplitK:            true,
+		WorkspaceBytes:    32 << 20,
 	}
 	if _, ok := loadServeTuneCache(dir, key); ok {
 		t.Fatal("expected cache miss before save")
@@ -152,7 +155,7 @@ func TestServeTuneCacheRoundTrip(t *testing.T) {
 // list and of the choice among them reaches the cache key, so that no plan
 // reads a choice made for another.
 func TestServeTuneKeyComplete(t *testing.T) {
-	host := serveTuneHost{DeviceName: "NVIDIA L4", DriverVersion: 13000, CUDAVersion: 120900, WorkspaceBytes: 32 << 20}
+	host := serveTuneHost{DeviceName: "NVIDIA L4", ComputeCapability: "8.9", DriverRelease: "580.173.02", CUDAVersion: 13000, CUBLASLtVersion: 120900, WorkspaceBytes: 32 << 20}
 	type plan struct {
 		host                   serveTuneHost
 		m, n, k                int
@@ -165,8 +168,10 @@ func TestServeTuneKeyComplete(t *testing.T) {
 		change func(*plan)
 	}{
 		{"device", func(p *plan) { p.host.DeviceName = "NVIDIA GB10" }},
-		{"driver", func(p *plan) { p.host.DriverVersion++ }},
-		{"cuBLASLt", func(p *plan) { p.host.CUDAVersion++ }},
+		{"compute capability", func(p *plan) { p.host.ComputeCapability = "12.1" }},
+		{"driver release", func(p *plan) { p.host.DriverRelease = "580.95.05" }},
+		{"CUDA", func(p *plan) { p.host.CUDAVersion++ }},
+		{"cuBLASLt", func(p *plan) { p.host.CUBLASLtVersion++ }},
 		{"workspace", func(p *plan) { p.host.WorkspaceBytes /= 2 }},
 		{"rows", func(p *plan) { p.m = 512 }},
 		{"columns", func(p *plan) { p.n = 3072 }},
@@ -197,6 +202,11 @@ func TestServeTuneKeyComplete(t *testing.T) {
 			t.Errorf("changing %s keeps the cache path", tt.name)
 		}
 	}
+	// The key records what the plan's descriptors are built from, so a
+	// change to how plans are built changes every key.
+	if got, want := key(base).Descriptors, servePlanDescriptorsFor(base.fp8, base.m, base.n, base.k).String(); got != want || got == "" {
+		t.Errorf("key descriptors %q, want %q", got, want)
+	}
 	if key(base).Tolerance != serveTuneTolerance(true) {
 		t.Errorf("fp8 key tolerance %g, want %g", key(base).Tolerance, serveTuneTolerance(true))
 	}
@@ -207,7 +217,7 @@ func TestServeTuneKeyComplete(t *testing.T) {
 // widths, and a plan for one may differ numerically from a plan for another.
 func TestServeTuneCacheRowCounts(t *testing.T) {
 	dir := t.TempDir()
-	host := serveTuneHost{DeviceName: "NVIDIA L4", DriverVersion: 13000, CUDAVersion: 120900, WorkspaceBytes: 32 << 20}
+	host := serveTuneHost{DeviceName: "NVIDIA L4", ComputeCapability: "8.9", CUDAVersion: 13000, CUBLASLtVersion: 120900, WorkspaceBytes: 32 << 20}
 	widths := mega.PadWidths(512)
 	for i, m := range widths {
 		e := serveTuneCacheEntry{Key: host.key(m, 2048, 8192, true, false, true, false), AlgoData: [8]uint64{uint64(m)}}
@@ -342,5 +352,18 @@ func TestServePlanMonotonicViolations(t *testing.T) {
 	got := servePlanMonotonicViolations("qkv", widths, nonMonotonic)
 	if len(got) != 1 {
 		t.Fatalf("len(violations) = %d, want 1 (%v)", len(got), got)
+	}
+}
+
+func TestDriverReleaseOf(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{"NVRM version: NVIDIA UNIX Open Kernel Module for aarch64  580.173.02  Release Build  (dvs-builder@U22-A24-5-4)  Tue Jun 23 08:34:19 UTC 2026\nGCC version:\n", "580.173.02"},
+		{"NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.54.15  Tue Mar  5 22:23:56 UTC 2024\n", "550.54.15"},
+		{"NVRM version: unknown\n", ""},
+		{"", ""},
+	} {
+		if got := driverReleaseOf([]byte(tt.in)); got != tt.want {
+			t.Errorf("driverReleaseOf(%q) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }
