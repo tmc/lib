@@ -10,7 +10,8 @@ Choose one fixed reference workload before capture. For GB10, collect device
 event times in microseconds with the host quiet. Save the raw ABBA blocks as
 `abba_blocks` using the `A1`, `B1`, `B2`, and `A2` fields from
 `timing.Block`. For M4 Max, use IOReport energy deltas from the same rail in
-millijoules. Record the capture command, workload, device, clock or rail, and
+millijoules. An observed zero energy delta is valid. Device event times must
+be positive. Record the capture command, workload, device, clock or rail, and
 cadence with the raw trace. An integrated powersample total cannot reconstruct
 the time series. Keep any powermetrics fallback separate from IOReport data.
 

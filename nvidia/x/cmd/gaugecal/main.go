@@ -102,6 +102,15 @@ func analyze(t trace) (report, error) {
 	if len(t.Sessions) == 0 {
 		r.Missing = append(r.Missing, "cold_restart_sessions")
 	} else {
+		if t.Source == "gb10-abba" {
+			for i, pairs := range t.Sessions {
+				for j, p := range pairs {
+					if !positive(p.A1) || !positive(p.A2) {
+						return report{}, fmt.Errorf("restart %d pair %d: device times must be finite and positive", i+1, j+1)
+					}
+				}
+			}
+		}
 		gauge, err := timing.GaugeRR(t.Sessions)
 		if err != nil {
 			return report{}, fmt.Errorf("gauge r&r: %w", err)
@@ -147,8 +156,11 @@ func analyzeSeries(s series, r *report) error {
 		return errors.New("series interval must be finite and positive")
 	}
 	for i, x := range s.Values {
-		if !positive(x) {
-			return fmt.Errorf("series reading %d must be finite and positive", i+1)
+		if x < 0 || math.IsNaN(x) || math.IsInf(x, 0) {
+			return fmt.Errorf("series reading %d must be finite and nonnegative", i+1)
+		}
+		if x == 0 && r.Source == "gb10-abba" {
+			return fmt.Errorf("series reading %d must be a positive device time", i+1)
 		}
 	}
 	r.SeriesSeconds = s.Interval * float64(len(s.Values))

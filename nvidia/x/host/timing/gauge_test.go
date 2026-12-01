@@ -33,7 +33,7 @@ func TestGaugeRRRejectsInvalidRuns(t *testing.T) {
 	}{
 		{"single restart", [][]timing.GaugePair{session}},
 		{"unbalanced", [][]timing.GaugePair{session, {pair}}},
-		{"invalid reading", [][]timing.GaugePair{session, {pair, {A1: 0, A2: 1}}}},
+		{"invalid reading", [][]timing.GaugePair{session, {pair, {A1: -1, A2: 1}}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := timing.GaugeRR(tt.in); err == nil {

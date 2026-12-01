@@ -24,6 +24,7 @@ type GaugeEstimate struct {
 
 // GaugeRR estimates within-pair and between-restart variance. Each session
 // starts independently from cold and contains the same number of A-A pairs.
+// Readings are finite and nonnegative.
 // Between-restart variance subtracts the repeat variance of a session mean;
 // negative variance-component estimates are set to zero.
 func GaugeRR(sessions [][]GaugePair) (GaugeEstimate, error) {
@@ -38,8 +39,8 @@ func GaugeRR(sessions [][]GaugePair) (GaugeEstimate, error) {
 		}
 		var sessionMean float64
 		for j, p := range pairs {
-			if !finitePositive(p.A1) || !finitePositive(p.A2) {
-				return GaugeEstimate{}, fmt.Errorf("restart %d pair %d: readings must be finite and positive", i+1, j+1)
+			if !finite(p.A1) || p.A1 < 0 || !finite(p.A2) || p.A2 < 0 {
+				return GaugeEstimate{}, fmt.Errorf("restart %d pair %d: readings must be finite and nonnegative", i+1, j+1)
 			}
 			d := p.A1 - p.A2
 			within += d * d / 2
@@ -71,7 +72,7 @@ type AllanPoint struct {
 }
 
 // AllanVariance estimates half the mean squared difference between adjacent
-// block means of equally spaced readings. It discards a partial trailing block
+// block means of equally spaced, nonnegative readings. It discards a partial trailing block
 // and requires at least three complete blocks at the requested scale.
 func AllanVariance(values []float64, interval float64, block int) (AllanPoint, error) {
 	if !finitePositive(interval) || block < 1 || len(values)/block < 3 {
@@ -86,8 +87,8 @@ func AllanVariance(values []float64, interval float64, block int) (AllanPoint, e
 	for k := range count {
 		var mean float64
 		for j, value := range values[k*block : (k+1)*block] {
-			if !finitePositive(value) {
-				return AllanPoint{}, fmt.Errorf("reading %d must be finite and positive", k*block+j+1)
+			if !finite(value) || value < 0 {
+				return AllanPoint{}, fmt.Errorf("reading %d must be finite and nonnegative", k*block+j+1)
 			}
 			mean += (value - mean) / float64(j+1)
 		}

@@ -85,3 +85,26 @@ func TestAllanKnee(t *testing.T) {
 		t.Fatalf("got knee %v, sweep %+v", r.TauStar, r.Allan)
 	}
 }
+
+func TestZeroEnergyWindow(t *testing.T) {
+	input := trace{
+		Source: "m4max-ioreport",
+		Sessions: [][]timing.GaugePair{
+			{{A1: 1, A2: 0}, {A1: 2, A2: 1}},
+			{{A1: 2, A2: 1}, {A1: 0, A2: 1}},
+		},
+		Series: series{Interval: 0.1, Values: []float64{1, 0, 2}},
+	}
+	r, err := analyze(input)
+	if err != nil || r.Gauge == nil || len(r.Allan) != 1 {
+		t.Fatalf("energy trace: gauge=%+v Allan=%+v err=%v", r.Gauge, r.Allan, err)
+	}
+	input.Source = "gb10-abba"
+	if _, err := analyze(input); err == nil {
+		t.Fatal("accepted zero device time in a gauge pair")
+	}
+	input.Sessions = nil
+	if _, err := analyze(input); err == nil {
+		t.Fatal("accepted zero device time in an Allan series")
+	}
+}
