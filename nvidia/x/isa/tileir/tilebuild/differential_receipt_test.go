@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,8 +161,12 @@ func checkGeneratedNativeReceipt(dir, stem, tape, target string, positive bool, 
 				return fmt.Errorf("%s: retained Tile IR differs from tape replay", stem)
 			}
 		case "cubin":
-			if err := checkGeneratedCUBIN(body, target, replay.program.Module.Functions[0].Name); err != nil {
+			entry, err := checkGeneratedCUBIN(body, target, replay.program.Module.Functions[0].Name, len(replay.program.Params))
+			if err != nil {
 				return fmt.Errorf("%s: retained CUBIN: %w", stem, err)
+			}
+			if r.Block != entry.ReqNTID {
+				return fmt.Errorf("%s: receipt block %v differs from CUBIN REQNTID %v", stem, r.Block, entry.ReqNTID)
 			}
 		case "sanpatch_cubin":
 			info, err := sanpatch.VerifyPatchCubin(body, sanpatch.DefaultSymbol)
@@ -179,15 +184,72 @@ func checkGeneratedNativeReceipt(dir, stem, tape, target string, positive bool, 
 	return nil
 }
 
-func checkGeneratedCUBIN(image []byte, target, name string) error {
+// checkGeneratedCUBIN binds both the native launch and offline replay to
+// the executable entry and launch metadata of the same image.
+func checkGeneratedCUBIN(image []byte, target, name string, params int) (cudaelf.Kernel, error) {
 	sm, err := cudaelf.Arch(bytes.NewReader(image))
 	if err != nil {
-		return err
+		return cudaelf.Kernel{}, err
+	}
+	// Preserve the native loader's accepted CUDA ELF ABI versions.
+	if abi := image[elf.EI_ABIVERSION]; abi != 7 && abi != 8 {
+		return cudaelf.Kernel{}, fmt.Errorf("unsupported CUDA ELF ABI %d", abi)
 	}
 	if fmt.Sprintf("sm_%d", sm) != target {
-		return fmt.Errorf("target sm_%d differs from replay target %s", sm, target)
+		return cudaelf.Kernel{}, fmt.Errorf("target sm_%d differs from replay target %s", sm, target)
 	}
-	return checkCUBINFunction(image, name, true)
+	if err := checkCUBINFunction(image, name, true); err != nil {
+		return cudaelf.Kernel{}, err
+	}
+	f, err := cudaelf.OpenCubin(bytes.NewReader(image))
+	if err != nil {
+		return cudaelf.Kernel{}, err
+	}
+	defer f.Close()
+	var sections, requiredBlocks int
+	for _, section := range f.Sections {
+		if section.Name != ".nv.info."+name {
+			continue
+		}
+		sections++
+		data, err := section.Data()
+		if err != nil {
+			return cudaelf.Kernel{}, err
+		}
+		records, err := cudaelf.NVInfoRecords(data)
+		if err != nil {
+			return cudaelf.Kernel{}, fmt.Errorf("CUBIN metadata for %s: %w", name, err)
+		}
+		for _, record := range records {
+			if record.Attr == cudaelf.AttrReqNTID {
+				requiredBlocks++
+			}
+		}
+	}
+	if sections > 1 || requiredBlocks > 1 {
+		return cudaelf.Kernel{}, fmt.Errorf("CUBIN entry %s has duplicate launch metadata", name)
+	}
+	entries, err := cudaelf.Kernels(f)
+	if err != nil {
+		return cudaelf.Kernel{}, err
+	}
+	i := slices.IndexFunc(entries, func(e cudaelf.Kernel) bool { return e.Name == name })
+	if i < 0 {
+		return cudaelf.Kernel{}, fmt.Errorf("missing CUBIN launch metadata for %s", name)
+	}
+	entry := entries[i]
+	if len(entry.Params) != params {
+		return cudaelf.Kernel{}, fmt.Errorf("CUBIN ABI has %d parameters, replay has %d", len(entry.Params), params)
+	}
+	for i, p := range entry.Params {
+		if p.Ordinal != i || p.Size != 8 {
+			return cudaelf.Kernel{}, fmt.Errorf("CUBIN parameter %d: expected a device pointer, got %+v", i, p)
+		}
+	}
+	if b := entry.ReqNTID; b[0] <= 0 || b[1] <= 0 || b[2] <= 0 {
+		return cudaelf.Kernel{}, fmt.Errorf("CUBIN entry %s has no valid REQNTID", name)
+	}
+	return entry, nil
 }
 
 func checkCUBINFunction(image []byte, name string, kernelEntry bool) error {
@@ -235,10 +297,12 @@ func TestGeneratedNativeReceiptOracle(t *testing.T) {
 	}
 	param := replay.program.Params[i]
 	n := uint32(len(replay.program.Params))
+	block := [3]int{128, 1, 1}
+	metadata := generatedLaunchMetadata(block, int(n), 8)
 	r := generatedNativeReceipt{
 		Status: "passed", Target: target, Lease: "fixture", Device: "fixture", Driver: 13050,
 		Assembler: "fixture", Compiler: "fixture", Bytecode: tileir.DefaultBytecodeVersion.String(),
-		Grid: replay.program.Grid, Block: [3]int{32, 1, 1}, Expected: replay.want, Observed: replay.want,
+		Grid: replay.program.Grid, Block: block, Expected: replay.want, Observed: replay.want,
 		ModulesPatched: 1, ArmedRanges: n, Accesses: 20, ArtifactDir: stem + ".artifacts",
 		Control: &generatedNativeControl{
 			Output: param.Name, Guard: sanpatch.Range{Lo: 100, Hi: 100 + uint64(param.Elements)*4},
@@ -256,8 +320,8 @@ func TestGeneratedNativeReceiptOracle(t *testing.T) {
 		digest     *string
 	}{
 		{"tileir", "case.tilebc", replay.bytecode, &r.BytecodeHash},
-		{"cubin", "case.cubin", generatedCUBINFixture(elf.EM_CUDA, 103, replay.program.Module.Functions[0].Name), &r.CubinHash},
-		{"sanpatch_cubin", "sanpatch.cubin", generatedCUBINFixture(elf.EM_CUDA, 103, sanpatch.DefaultSymbol), &r.PatchHash},
+		{"cubin", "case.cubin", generatedCUBINFixture(elf.EM_CUDA, 103, replay.program.Module.Functions[0].Name, metadata), &r.CubinHash},
+		{"sanpatch_cubin", "sanpatch.cubin", generatedCUBINFixture(elf.EM_CUDA, 103, sanpatch.DefaultSymbol, nil), &r.PatchHash},
 	} {
 		ref, err := replayartifact.Write(folder, a.name, a.data)
 		if err != nil {
@@ -271,6 +335,13 @@ func TestGeneratedNativeReceiptOracle(t *testing.T) {
 	if err := check(r); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("wrong receipt block", func(t *testing.T) {
+		bad := r
+		bad.Block = [3]int{64, 2, 1}
+		if err := check(bad); err == nil || !strings.Contains(err.Error(), "differs from CUBIN REQNTID") {
+			t.Fatalf("replay error = %v, want block mismatch", err)
+		}
+	})
 	for _, role := range []string{"cubin", "sanpatch_cubin"} {
 		t.Run(role, func(t *testing.T) {
 			entry := replay.program.Module.Functions[0].Name
@@ -288,17 +359,38 @@ func TestGeneratedNativeReceiptOracle(t *testing.T) {
 					t.Fatal(err)
 				}
 			}()
-			for _, tc := range []struct {
+			type imageCase struct {
 				name string
 				body []byte
 				want string
-			}{
-				{"host ELF", generatedCUBINFixture(elf.EM_AARCH64, 103, entry), "not a little-endian CUDA ELF"},
-				{"wrong target", generatedCUBINFixture(elf.EM_CUDA, 121, entry), "target sm_121"},
-				{"wrong entry", generatedCUBINFixture(elf.EM_CUDA, 103, "other"), entry},
+			}
+			cases := []imageCase{
+				{"host ELF", generatedCUBINFixture(elf.EM_AARCH64, 103, entry, nil), "not a little-endian CUDA ELF"},
+				{"wrong target", generatedCUBINFixture(elf.EM_CUDA, 121, entry, nil), "target sm_121"},
+				{"wrong entry", generatedCUBINFixture(elf.EM_CUDA, 103, "other", nil), entry},
 				{"unbacked entry", brokenGeneratedCUBIN(entry, "section"), entry},
 				{"undefined symbol", brokenGeneratedCUBIN(entry, "symbol"), entry},
-			} {
+			}
+			if role == "cubin" {
+				futureABI := generatedCUBINFixture(elf.EM_CUDA, 103, entry, metadata)
+				futureABI[elf.EI_ABIVERSION] = 9
+				cases = append(cases, imageCase{"unknown CUDA ELF ABI", futureABI, "unsupported CUDA ELF ABI"})
+				for _, tc := range []struct {
+					name string
+					info []byte
+					want string
+				}{
+					{"wrong block", generatedLaunchMetadata([3]int{64, 2, 1}, int(n), 8), "differs from CUBIN REQNTID"},
+					{"missing block", generatedLaunchMetadata([3]int{}, int(n), 8), "no valid REQNTID"},
+					{"wrong parameter count", generatedLaunchMetadata(block, int(n)-1, 8), "CUBIN ABI has"},
+					{"wrong parameter size", generatedLaunchMetadata(block, int(n), 4), "expected a device pointer"},
+					{"duplicate block", append(slices.Clone(metadata), generatedLaunchMetadata([3]int{64, 2, 1}, 0, 0)...), "duplicate launch metadata"},
+					{"malformed metadata", metadata[:len(metadata)-1], "CUBIN metadata for"},
+				} {
+					cases = append(cases, imageCase{tc.name, generatedCUBINFixture(elf.EM_CUDA, 103, entry, tc.info), tc.want})
+				}
+			}
+			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					if err := os.Remove(path); err != nil {
 						t.Fatal(err)

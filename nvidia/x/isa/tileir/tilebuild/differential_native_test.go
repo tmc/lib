@@ -3,7 +3,6 @@
 package tilebuild_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -22,8 +21,6 @@ import (
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuda/kernel"
-	cudaelf "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/host/shape"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/obs/sanpatch"
@@ -196,34 +193,9 @@ func runGeneratedNative(ctx context.Context, dir, path string, r *generatedNativ
 		return err
 	}
 	fn := replay.program.Module.Functions[0].Name
-	info, err := kernel.ParseCUBIN(image)
+	entry, err := checkGeneratedCUBIN(image, r.Target, fn, len(replay.program.Params))
 	if err != nil {
 		return err
-	}
-	if info.Arch != r.Target || !slices.Contains(info.Symbols, fn) {
-		return fmt.Errorf("cubin target %q or entry %q differs from replay", info.Arch, fn)
-	}
-	f, err := cudaelf.OpenCubin(bytes.NewReader(image))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	entries, err := cudaelf.Kernels(f)
-	if err != nil {
-		return err
-	}
-	idx := slices.IndexFunc(entries, func(e cudaelf.Kernel) bool { return e.Name == fn })
-	if idx < 0 {
-		return fmt.Errorf("missing cubin launch metadata for %s", fn)
-	}
-	entry := entries[idx]
-	if len(entry.Params) != len(replay.program.Params) {
-		return fmt.Errorf("cubin ABI has %d parameters, replay has %d", len(entry.Params), len(replay.program.Params))
-	}
-	for i, p := range entry.Params {
-		if p.Ordinal != i || p.Size != 8 {
-			return fmt.Errorf("cubin parameter %d: expected a device pointer, got %+v", i, p)
-		}
 	}
 	r.Block = entry.ReqNTID
 	cfg, err := cuda.ConfigFor(entry, shape.Grid3D{X: uint32(r.Grid[0]), Y: uint32(r.Grid[1]), Z: uint32(r.Grid[2])})
