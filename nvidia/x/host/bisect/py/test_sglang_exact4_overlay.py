@@ -341,8 +341,8 @@ class TestExact4BisectOverlay(unittest.TestCase):
                     self.assertGreaterEqual(server.requests, 10)
 
     def test_sglang_override_bridge_bisect_integration(self) -> None:
-        # Verify nvidia/x/host/sglangbridge/sglang_override.py respects NN_BISECT_FILE.
-        bridge_dir = Path(__file__).resolve().parents[2] / "sglangbridge"
+        # Verify the example bridge respects NN_BISECT_FILE.
+        bridge_dir = Path(__file__).resolve().parents[5] / "examples" / "sglangbridge"
         sys.path.insert(0, str(bridge_dir))
         try:
             import sglang_override as so  # type: ignore

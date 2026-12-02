@@ -435,7 +435,8 @@ def _get_bisect_matcher() -> Any:
             _BISECT_MOD = _bm
         except ImportError:
             candidate = os.path.normpath(
-                os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bisect", "py")
+                os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "..", "..", "nvidia", "x", "host", "bisect", "py",)
             )
             if os.path.isdir(candidate) and candidate not in sys.path:
                 sys.path.insert(0, candidate)
