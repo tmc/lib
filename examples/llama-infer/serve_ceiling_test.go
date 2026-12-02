@@ -13,6 +13,10 @@ import (
 // has no cudaroofline ceiling gets no ceiling and a reason, and that its
 // kernel spans then say the ceiling is unknown instead of silently carrying
 // no roofline attributes.
+//
+// The span check uses unknownServingDevice, which no ceiling table can
+// list, so it does not start passing a real product through the
+// labelling path when that product's ceiling is recorded.
 func TestServingCeilingUnknownIsLabelled(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -25,8 +29,10 @@ func TestServingCeilingUnknownIsLabelled(t *testing.T) {
 		{"NVIDIA L4", 9, 0, false},   // the name and the capability disagree
 		{"NVIDIA L40S", 8, 9, false}, // no entry, and sm_89 is three products
 		{"NVIDIA B200", 10, 0, false},
-		{"NVIDIA GB300", 10, 3, false},
+		{"NVIDIA GB300", 10, 3, true}, // measured in obsmodel since 46fea4ae3a
+		{"NVIDIA GB300", 10, 0, false},
 		{"NVIDIA RTX PRO 6000 Blackwell", 12, 0, false},
+		{unknownServingDevice.name, unknownServingDevice.major, unknownServingDevice.minor, false},
 	}
 	for _, tt := range tests {
 		c, why := servingCeiling(tt.name, tt.major, tt.minor)
@@ -38,7 +44,11 @@ func TestServingCeilingUnknownIsLabelled(t *testing.T) {
 		}
 	}
 
-	_, why := servingCeiling("NVIDIA GB300", 10, 3)
+	d := unknownServingDevice
+	c, why := servingCeiling(d.name, d.major, d.minor)
+	if c != nil || why == "" {
+		t.Fatalf("servingCeiling(%q, %d, %d) = %+v, %q; want no ceiling and a reason", d.name, d.major, d.minor, c, why)
+	}
 	s := &serveStep{rooflineUnavailable: why}
 	spans := []cudaprof.Span{
 		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindStep}},
@@ -55,3 +65,10 @@ func TestServingCeilingUnknownIsLabelled(t *testing.T) {
 		t.Errorf("kernel span has a utilization with no ceiling: %v", k)
 	}
 }
+
+// unknownServingDevice is a device no product has: compute capability 9.9
+// is not an architecture, so it has no device or architecture ceiling.
+var unknownServingDevice = struct {
+	name         string
+	major, minor int
+}{"Example GPU without a ceiling", 9, 9}
