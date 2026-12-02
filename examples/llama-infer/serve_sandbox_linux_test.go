@@ -56,7 +56,7 @@ func newSandboxFixture(t *testing.T, steps int, iket bool) *sandboxFixture {
 		}
 		f.live = append(f.live, s)
 	}
-	f.b, err = newKernelSandbox(f.live, func() (*serveStep, error) { return newStep(1) })
+	f.b, err = newKernelSandbox(f.live, serveKernelsCUDA, servePhysicalLinesEnabled(), func() (*serveStep, error) { return newStep(1) })
 	if err != nil {
 		t.Fatal(err)
 	}

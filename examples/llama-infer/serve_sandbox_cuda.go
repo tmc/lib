@@ -73,6 +73,14 @@ type kernelSandbox struct {
 	newProbe func() (*serveStep, error)
 	probe    *serveStep
 
+	// source is the serve.cu the original generation was compiled from,
+	// and physicalLines reports whether its #line directives were
+	// blanked (servePhysicalLines). Both are read once, when the sandbox
+	// is built, so that no sandbox method reads the environment or
+	// serveKernelsCUDA.
+	source        string
+	physicalLines bool
+
 	original  *sandboxGen
 	serving   *sandboxGen
 	installed *sandboxGen
@@ -97,9 +105,11 @@ type sandboxGen struct {
 }
 
 // newKernelSandbox records the steps' loaded serve.cu modules as the
-// original generation. newProbe builds the probe step, on the first Check;
-// it must compile serve.cu as the steps do.
-func newKernelSandbox(steps []*serveStep, newProbe func() (*serveStep, error)) (*kernelSandbox, error) {
+// original generation. The steps were compiled from src, with its #line
+// directives blanked if physicalLines is set; the sandbox compiles every
+// candidate the same way. newProbe builds the probe step, on the first
+// Check; it must compile serve.cu as the steps do.
+func newKernelSandbox(steps []*serveStep, src string, physicalLines bool, newProbe func() (*serveStep, error)) (*kernelSandbox, error) {
 	if len(steps) == 0 {
 		return nil, errors.New("kernel sandbox: no steps")
 	}
@@ -113,7 +123,7 @@ func newKernelSandbox(steps []*serveStep, newProbe func() (*serveStep, error)) (
 		}
 		g.live = append(g.live, s.kgen)
 	}
-	return &kernelSandbox{live: steps, newProbe: newProbe, original: g, serving: g}, nil
+	return &kernelSandbox{live: steps, newProbe: newProbe, source: src, physicalLines: physicalLines, original: g, serving: g}, nil
 }
 
 // sandboxRefuses reports why s cannot swap its serve.cu module whole.
@@ -147,9 +157,9 @@ func (s *serveStep) serveRecipe() serveRecipe {
 }
 
 // compileServeSource compiles src, a serve.cu, as s's kernels were
-// compiled.
-func (s *serveStep) compileServeSource(src string) (*nvrtc.CompiledModule, error) {
-	if servePhysicalLinesEnabled() {
+// compiled, with its #line directives blanked if physicalLines is set.
+func (s *serveStep) compileServeSource(src string, physicalLines bool) (*nvrtc.CompiledModule, error) {
+	if physicalLines {
 		src = servePhysicalLines(src)
 	}
 	arch := nvrtc.WithDeviceArch(s.dev)
@@ -163,16 +173,15 @@ func (s *serveStep) compileServeSource(src string) (*nvrtc.CompiledModule, error
 	return nvrtc.Compile(src, serveKernelOptions(arch, !s.iketKernels, s.iketNoSubStages)...)
 }
 
-// servePTX returns the parsed PTX of g, compiling the embedded serve.cu
-// for the original generation, which may have come from a precompiled
-// image.
+// servePTX returns the parsed PTX of g, compiling b.source for the
+// original generation, which may have come from a precompiled image.
 func (b *kernelSandbox) servePTX(g *sandboxGen) (servePTXModule, error) {
 	if g.ptx.entries != nil {
 		return g.ptx, nil
 	}
 	ptx := g.ptxText
 	if ptx == "" {
-		cm, err := b.live[0].compileServeSource(serveKernelsCUDA)
+		cm, err := b.live[0].compileServeSource(b.source, b.physicalLines)
 		if err != nil {
 			return servePTXModule{}, fmt.Errorf("compile serving serve.cu: %w", err)
 		}
@@ -206,7 +215,7 @@ func (b *kernelSandbox) Install(ctx context.Context, src []byte, label string) (
 	if err != nil {
 		return sandboxCandidate{}, err
 	}
-	cm, err := b.live[0].compileServeSource(string(src))
+	cm, err := b.live[0].compileServeSource(string(src), b.physicalLines)
 	if err != nil {
 		return sandboxCandidate{}, fmt.Errorf("install: %w", err)
 	}

@@ -29,7 +29,7 @@ func (b *serveBackend) kernelSandbox() (*kernelSandbox, error) {
 	snap.Model.WeightDType = "bf16"
 	snap.Compiler.PDL = live.pdl
 	eng := b.engine
-	sb, err := newKernelSandbox([]*serveStep{live}, func() (*serveStep, error) {
+	sb, err := newKernelSandbox([]*serveStep{live}, serveKernelsCUDA, servePhysicalLinesEnabled(), func() (*serveStep, error) {
 		return newServeStepWithSettingsIKET(eng.dev, eng.memory, eng.weights, eng.mCfg, 1, &snap, live.iketKernels)
 	})
 	if err != nil {
