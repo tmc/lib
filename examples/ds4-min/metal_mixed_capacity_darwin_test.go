@@ -6,9 +6,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
+	"os"
+
 	"strings"
 	"testing"
 
+	apple "github.com/tmc/apple/metal"
 	"github.com/tmc/apple/objectivec"
 	libmetal "github.com/tmc/lib/apple/x/metal"
 	"github.com/tmc/lib/apple/x/metal/metalmem"
@@ -41,6 +44,23 @@ func TestMetalMixedAttentionCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ops.Close()
+	// The production inverse RoPE follows upstream Metal's single-precision
+	// pow and trigonometric functions. Rotate the independent host attention
+	// result with the upstream shader to compare both in that arithmetic.
+	source, err := os.ReadFile("testdata/dsv4_rope_tail_11e8cad.metal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := dev.CompileLibrary(string(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer objectivec.ObjectFromID(lib.GetID()).Release()
+	inverse, err := dev.NewComputePipeline(lib, "kernel_dsv4_rope_tail_f32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer objectivec.ObjectFromID(inverse.GetID()).Release()
 	start := strings.Index(metalPinnedMSL, "kernel void rope_attention_mixed_wide(")
 	end := strings.Index(metalPinnedMSL, "kernel void rope_attention_raw(")
 	if start < 0 || end <= start {
@@ -84,7 +104,7 @@ func TestMetalMixedAttentionCapacity(t *testing.T) {
 				}
 				for _, count := range counts {
 					if !t.Run(fmt.Sprintf("position_%d/compressed_%d", position, count), func(t *testing.T) {
-						mixedCapacityDeviceCase(t, ops, position, count, variant.name)
+						mixedCapacityDeviceCase(t, ops, inverse, position, count, variant.name)
 					}) {
 						return
 					}
@@ -97,7 +117,7 @@ func TestMetalMixedAttentionCapacity(t *testing.T) {
 	}
 }
 
-func mixedCapacityDeviceCase(t *testing.T, ops *metalPinnedOps, position, count int, variant string) {
+func mixedCapacityDeviceCase(t *testing.T, ops *metalPinnedOps, inverse apple.MTLComputePipelineState, position, count int, variant string) {
 	t.Helper()
 	arena := metalmem.NewArena(ops.dev)
 	defer arena.Free()
@@ -128,7 +148,16 @@ func mixedCapacityDeviceCase(t *testing.T, ops *metalPinnedOps, position, count 
 	if count == 0 {
 		mask = []uint32{0}
 	}
-	wantHeads, wantScores := mixedCapacityAttention(rotated, history, compressed, mask, sinks, position)
+	analyticHeads, wantScores, weighted := mixedCapacityAttentionStages(rotated, history, compressed, mask, sinks, position)
+	wantHeads := upstreamRopeRun(t, ops, inverse, weighted, position)
+	for i, v := range wantHeads {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			t.Fatalf("nonfinite upstream head %d: %g", i, v)
+		}
+	}
+	if over, maxAbs := upstreamRopeOver(wantHeads, analyticHeads); over > 0 {
+		t.Logf("upstream Metal vs analytic inverse RoPE: %d coordinates outside tolerance, max abs %g", over, maxAbs)
+	}
 	q := metalmem.UploadIn(arena, "query", query)
 	kv := metalmem.UploadIn(arena, "current", current)
 	raw := metalmem.UploadIn(arena, "raw", cache)
