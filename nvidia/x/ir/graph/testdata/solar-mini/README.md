@@ -8,7 +8,7 @@ contains deliberately small deterministic rates, not hardware measurements.
 From the lib checkout root, the exact regeneration command is:
 
 ```sh
-PYTHONPATH=/Volumes/tmc/go/src/github.com/NVlabs/SOLAR python3 nvidia/x/cudatensor/testdata/generate_solar_fixtures.py /Volumes/tmc/go/src/github.com/NVlabs/SOLAR nvidia/x/cudatensor/testdata/solar-mini nvidia/x/cudatensor/testdata/solar-shared-memory
+PYTHONPATH="$SOLAR_DIR" python3 nvidia/x/cudatensor/testdata/generate_solar_fixtures.py "$SOLAR_DIR" nvidia/x/cudatensor/testdata/solar-mini nvidia/x/cudatensor/testdata/solar-shared-memory
 ```
 
 The script installs a no-op `torchview` import stub in-process. SOLAR's

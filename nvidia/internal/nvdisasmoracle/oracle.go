@@ -76,7 +76,7 @@ func (w WordResult) String() string {
 
 // An Oracle runs nvdisasm through Command (a local binary, a Lima VM prefix
 // such as "limactl shell okcnvcc -- nvdisasm", or an SSH prefix such as
-// "ssh dgx /usr/local/cuda-13.5/bin/nvdisasm") with optional SHA-256 caching
+// "ssh gpu-host /usr/local/cuda/bin/nvdisasm") with optional SHA-256 caching
 // in CacheDir.
 //
 // When CacheDir is non-empty, cache keys include the full Command slice and

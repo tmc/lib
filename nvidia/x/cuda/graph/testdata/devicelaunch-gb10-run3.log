@@ -83,7 +83,7 @@ gpu-lock: acquired (label=1407392 lane=batch) — running: ./dglaunch.arm64.test
     devicelaunch_native_test.go:349: DL-NULL	pid=2630548	tail-latency/call_to_child	DRIFT null arm drifted 27% (forward 3328, reverse 4384), band 25%
     devicelaunch_native_test.go:351: DL-NULL	pid=2630548	tail-latency/exit_to_child	ok forward=2240 reverse=2592
     devicelaunch_native_test.go:656: DL-CONTROL	negative: device launch of a host-only graph: calls launch 0 returned device error 1; record 0 children ran, want 1
-    devicelaunch_native_test.go:360: raw samples: /home/tmc/tmp/lib/20261128-dglaunch/devicelaunch-2630548.tsv
+    devicelaunch_native_test.go:360: raw samples: /tmp/devicelaunch-gb10/devicelaunch-2630548.tsv
 --- PASS: TestDeviceGraphLaunchGB10 (1.24s)
 PASS
 gpu-lock: released (label=1407392, rc=0)

@@ -2907,7 +2907,7 @@ $L__BB0_48:
 	ret;
 
 }
-	.file	1 "/home/tmc/tmp/lib/wt-tcgen05-waits-ptx/base3/ttt_ttt_linear.cu"
+	.file	1 "ttt_ttt_linear.cu"
 	.section	.debug_str
 	{
 $L__info_string0:

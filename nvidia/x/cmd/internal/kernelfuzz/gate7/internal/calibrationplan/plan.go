@@ -14,7 +14,7 @@ const (
 	ElementCount     = 64
 	Schedule         = "ABA"
 	PoisonBits       = 0x7fc00000
-	HistoricalReport = "/Users/tmc/tmp/lib/20261130-kernelfuzz-order/REPORT.md"
+	HistoricalReport = "20261130-kernelfuzz-order/REPORT.md"
 )
 
 // Key hashes fixture scalar arguments and the exact initial output buffer bytes.

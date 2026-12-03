@@ -698,7 +698,7 @@ $L__BB0_32:
 	ret;
 
 }
-	.file	1 "/home/tmc/tmp/lib/20261127-wave20/umma/blockfp8.cu"
+	.file	1 "blockfp8.cu"
 	.section	.debug_str
 	{
 $L__info_string0:

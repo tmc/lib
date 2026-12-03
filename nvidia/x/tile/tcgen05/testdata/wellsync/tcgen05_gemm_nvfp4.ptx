@@ -1280,7 +1280,7 @@ $L__BB0_47:
 	ret;
 
 }
-	.file	1 "/home/tmc/tmp/lib/wt-tcgen05-waits-ptx/base2/gemm.cu"
+	.file	1 "gemm.cu"
 	.section	.debug_str
 	{
 $L__info_string0:

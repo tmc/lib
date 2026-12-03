@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-const defaultWrapper = "/Users/tmc/tmp/wt-inkling2-mini/20261120-mcp-only-harness/bin/claude-mcp-only"
-
 type task struct {
 	ID           string   `json:"id"`
 	Prompt       string   `json:"prompt"`
@@ -91,7 +89,7 @@ func command(ctx context.Context, args []string) error {
 		f.StringVar(&c.dir, "task", "", "task pack directory")
 		f.StringVar(&c.out, "out-dir", "", "new output directory")
 		f.StringVar(&c.server, "server", "cudalspmcp", "cudalspmcp executable")
-		f.StringVar(&c.wrapper, "wrapper", defaultWrapper, "claude-mcp-only executable")
+		f.StringVar(&c.wrapper, "wrapper", os.Getenv("CUDAEVAL_WRAPPER"), "claude-mcp-only executable (or CUDAEVAL_WRAPPER)")
 		f.StringVar(&c.provider, "provider", "openai", "openai, anthropic, or gemini")
 		f.StringVar(&c.model, "model", "", "provider model name")
 		f.StringVar(&c.replay, "replay", "", "offline provider reply array")
@@ -102,6 +100,9 @@ func command(ctx context.Context, args []string) error {
 		}
 		if f.NArg() != 0 || c.dir == "" || c.out == "" || c.turns < 1 || *timeout <= 0 {
 			return errors.New("run requires -task, -out-dir, and positive limits")
+		}
+		if c.mode == "claude-mcp-only" && c.wrapper == "" {
+			return errors.New("run mode claude-mcp-only requires -wrapper or CUDAEVAL_WRAPPER")
 		}
 		ctx, cancel := context.WithTimeout(ctx, *timeout)
 		defer cancel()

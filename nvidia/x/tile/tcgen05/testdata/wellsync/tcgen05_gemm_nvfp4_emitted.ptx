@@ -767,7 +767,7 @@ $L__BB0_64:
 	ret;
 
 }
-	.file	1 "/home/tmc/tmp/lib/20261127-tcgen05-taddr/gemm.cu"
+	.file	1 "gemm.cu"
 	.section	.debug_str
 	{
 $L__info_string0:

@@ -18,7 +18,7 @@ import (
 	"golang.org/x/tools/txtar"
 )
 
-//go:generate go run gen_multiarch.go -ssh dgx
+//go:generate go run gen_multiarch.go -ssh gpu-host
 
 // multiarchTxtar is the record gen_multiarch.go wrote: for each target,
 // ptxas -v output and the leading PTX and SASS instructions of each entry

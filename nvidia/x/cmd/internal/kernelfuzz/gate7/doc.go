@@ -9,8 +9,8 @@
 // CUDA_ERROR_ALREADY_ACQUIRED before a CUDA context was available. The first
 // outcome corrects the earlier expectation of a returned subscription error.
 // The specific pair's exclusivity is observed, not documented, and the
-// shared resource is unidentified. See the historical order report at
-// /Users/tmc/tmp/lib/20261130-kernelfuzz-order/REPORT.md and the broader
+// shared resource is unidentified. See the 2026-11-30 Gate 7 order report
+// (20261130-kernelfuzz-order/REPORT.md) and the broader
 // interoperability caveat in the [Compute Sanitizer release notes].
 //
 // With NVBITCOV_FLUSH_PER_LAUNCH=1, read the cumulative snapshot after each

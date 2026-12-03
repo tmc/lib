@@ -873,7 +873,7 @@ $L__BB0_24:
 	ret;
 
 }
-	.file	1 "/home/tmc/tmp/lib/20261127-wave20/umma/nvfp4.cu"
+	.file	1 "nvfp4.cu"
 	.file	2 "/usr/local/cuda-13.5/bin/../targets/sbsa-linux/include/sm_20_intrinsics.hpp"
 	.file	3 "/usr/local/cuda-13.5/bin/../targets/sbsa-linux/include/sm_30_intrinsics.hpp"
 	.section	.debug_str
