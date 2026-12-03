@@ -3,6 +3,7 @@ package lineinfo
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/isa/sass"
@@ -18,8 +19,11 @@ func TestPrecisionClassifiesRecordedControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 4 {
-		t.Fatalf("found %d recorded controls, want 4: %v", len(files), files)
+	for _, arch := range []string{"sm_90", "sm_100a", "sm_103a", "sm_120a", "sm_121a"} {
+		want := filepath.Join("../sass/testdata/mnemonics", arch+".sass")
+		if !slices.Contains(files, want) {
+			t.Errorf("missing recorded control %s", want)
+		}
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
