@@ -396,14 +396,17 @@ func TestWallTimeNotUsedForCandidateComparison(t *testing.T) {
 func TestGPULockRequiredForNativeMeasurement(t *testing.T) {
 	f, l := setup(t)
 	l.cfg.Identity.Mode = Native
-	// No environment/global hook is changed. If this process genuinely inherited
-	// a live lease, the test cannot test absence and must fail, not launch work.
-	if nativeLease() {
-		t.Fatal("native absence fixture requires an unleased host")
-	}
+	t.Setenv("GPU_LOCK_HELD", "")
 	_, err := l.RunEpoch(context.Background(), "native-refusal", f.state, nil, nil)
 	if !errors.Is(err, timing.ErrHardwareLockRequired) || len(f.events) != 0 {
 		t.Fatalf("native lock gate: %v %v", err, f.events)
+	}
+	records := f.archive.Records()
+	if len(records) != 2 {
+		t.Fatalf("native epoch wrote %d records, want epoch and admission", len(records))
+	}
+	if records[0].Kind != "epoch" || records[1].Kind != "admission" || records[1].Outcome != "rejected" {
+		t.Fatalf("native epoch records = %s, %s (%s), want epoch, admission (rejected)", records[0].Kind, records[1].Kind, records[1].Outcome)
 	}
 }
 
