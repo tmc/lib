@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
-func run() error {
+func run(stdout io.Writer) error {
 	root := flag.String("root", ".", "base directory for relative artifact paths")
 	linkName := flag.String("link", "", "existing corpus-advise-link/v1 JSON sidecar")
 	flag.Parse()
@@ -67,7 +68,7 @@ func run() error {
 	if link != nil && !matched {
 		return fmt.Errorf("advice link record %q not found", link.RecordID)
 	}
-	encoder := json.NewEncoder(os.Stdout)
+	encoder := json.NewEncoder(stdout)
 	for _, result := range results {
 		if err := encoder.Encode(result); err != nil {
 			return err
@@ -76,7 +77,7 @@ func run() error {
 	return nil
 }
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

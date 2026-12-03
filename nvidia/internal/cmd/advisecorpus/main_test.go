@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +29,8 @@ func TestSidecarCLI(t *testing.T) {
 	}
 	pair := map[string]advise.Artifact{"baseline": file("before.cu", "CPU_MOCK_BASELINE"), "candidate": file("after.cu", "CPU_MOCK_CANDIDATE")}
 	record := map[string]any{"id": "CPU_MOCK_ONLY", "kind": "STATIC_COMPILE_CLOSURE", "source": pair, "mechanism": "producer issue hypothesis", "comparison": map[string]string{"boundary": "STATIC_ONLY"}, "observation": "STATIC_STOP_NO_NATIVE", "advise": map[string]string{"status": "NOT_EVALUATED"}}
+	// Exercise output larger than an OS pipe buffer.
+	record["context"] = strings.Repeat("x", 1<<20)
 	file("record.ndjson", record)
 	index := 0
 	link := advise.Link{Schema: "corpus-advise-link/v1", RecordID: "CPU_MOCK_ONLY", SourcePair: map[string]string{"baseline": pair["baseline"].SHA256, "candidate": pair["candidate"].SHA256}, Mechanism: json.RawMessage(`"producer issue hypothesis"`), Origin: "NONBLIND_CALIBRATION", Scope: "STATIC_ONLY", Outcome: "LEAD", InputArm: "baseline", InputSourceSHA256: pair["baseline"].SHA256, ItemIndex: &index}
@@ -46,29 +47,20 @@ func TestSidecarCLI(t *testing.T) {
 				l.RecordID = "absent"
 			}
 			file("link.json", l)
-			args, flags, stdout := os.Args, flag.CommandLine, os.Stdout
-			defer func() { os.Args = args; flag.CommandLine = flags; os.Stdout = stdout }()
+			args, flags := os.Args, flag.CommandLine
+			defer func() { os.Args = args; flag.CommandLine = flags }()
 			flag.CommandLine = flag.NewFlagSet("advisecorpus", flag.ContinueOnError)
 			os.Args = []string{"advisecorpus", "-root", root, "-link", filepath.Join(root, "link.json"), filepath.Join(root, "record.ndjson")}
-			reader, writer, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			os.Stdout = writer
-			err = run()
-			writer.Close()
-			raw, readErr := io.ReadAll(reader)
-			reader.Close()
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
+			var stdout strings.Builder
+			err := run(&stdout)
+			raw := stdout.String()
 			if name == "unknown-id" {
 				if err == nil || len(raw) != 0 {
 					t.Fatalf("unknown id produced %s: %v", raw, err)
 				}
 				return
 			}
-			if err != nil || !strings.Contains(string(raw), "STATIC_LEAD_LOGGED_NOT_RUNTIME_WIN") {
+			if err != nil || !strings.Contains(raw, "STATIC_LEAD_LOGGED_NOT_RUNTIME_WIN") {
 				t.Fatalf("sidecar was not evaluated: %s %v", raw, err)
 			}
 		})
