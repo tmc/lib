@@ -1,17 +1,16 @@
 # Versioning the nvidia module against NVIDIA releases
 
-Status: proposal, rev 3 (2026-10-04). Companion to ../VERSIONING_PLAN.md,
-which covers the repo-wide per-directory module split. This document
-covers the one module that tracks a moving upstream: how we pin NVIDIA
-inputs, regenerate, decide a version, tag, and describe what changed,
-and which installed runtimes the result is allowed to bind.
+Status: active policy (rev 3, adopted for `nvidia/v0.1.0`). Companion to
+../VERSIONING_PLAN.md, which covers the repo-wide per-directory module
+split. This document covers the one module that tracks a moving upstream:
+how we pin NVIDIA inputs, regenerate, decide a version, tag, and describe
+what changed, and which installed runtimes the result is allowed to bind.
 
-This is a working proposal, not the consumer compatibility contract. The
-package documentation in `doc.go` remains authoritative: before v1, a new
-CUDA toolkit minor starts a new Go minor release, and patch releases preserve
-the binding API. The ceiling moves on `v0.1.x` proposed below differ from that
-contract and require a policy change before use. Historical decisions and
-receipts below describe their recorded revisions, not current qualification.
+The consumer compatibility contract is summarized in `doc.go` and matches
+the single-API multi-version span policy below: additive CUDA toolkit
+ceiling moves stay on `nvidia/v0.1.x`, while breaking changes wait for a
+new minor release (`v0.2.0` before v1). Historical decisions and receipts
+below describe their recorded revisions, not current qualification.
 
 Rev 3 replaces the release trains of rev 2. Rev 2 cut one Go minor per
 CUDA toolkit minor and generated from one header. Since 2026-09-29 the
@@ -604,7 +603,7 @@ its retained export bundle and a GOOS-GOARCH profile passed explicitly
 it refuses to guess them. Verdicts in this document taken before it
 existed should be read with the revision they were taken at.
 
-The proposed bump rules (subject to the public policy above):
+The bump rules:
 
 | Signal | Result |
 |---|---|

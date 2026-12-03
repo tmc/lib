@@ -38,6 +38,7 @@ cuFile, for example, is a Linux-only package.
 | [dcgm](dcgm/) | DCGM client library (libdcgm) | host-engine telemetry, entity and field discovery, health and diagnostics |
 | [nccl](nccl/) | NCCL | multi-GPU collectives |
 | [ncclep](ncclep/) | NCCL EP (`libnccl_ep`) | expert-parallel dispatch and combine |
+| [ncclll](ncclll/) | NCCL LL buffer (`ll_buffer.h`) | low-latency buffer sizing and poisoning host API (fork extension; gate on `Has` predicates) |
 | [ncclm2n](ncclm2n/) | NCCL M2N (`libnccl_m2n`) | mesh-to-mesh tensor resharding |
 | [nvshmem](nvshmem/) | NVSHMEM host API (`libnvshmem_host`) | symmetric heap allocation and PE-to-PE communication; host calls only |
 | [gdrcopy](gdrcopy/) | GDRCopy (`libgdrapi`) | mapping GPU memory into a process's address space |
@@ -99,6 +100,13 @@ do not assume every operation follows one error convention.
 
 `Close` is for controlled teardown. Release native resources first, and do not
 close a library while other goroutines or callbacks may still use it.
+
+Building and running host tests with `CGO_ENABLED=0` succeeds, but native
+library loading requires `CGO_ENABLED=1`. The module's inline FFI loader
+(`internal/ffi`) vendors purego's syscall trampoline and `dlfcn` loader without
+`fakecgo`, so under `CGO_ENABLED=0` its `Open`, `Sym`, `Close`, and
+`RegisterFunc` operations return `ErrCgoDisabled` instead of panicking at
+package init.
 
 ## Native resources and errors
 

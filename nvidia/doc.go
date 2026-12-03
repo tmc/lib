@@ -8,11 +8,16 @@
 //
 // # Compatibility
 //
-// All binding packages share one module version. Before v1, a new CUDA toolkit
-// minor starts a new Go minor release; patch releases preserve the binding API.
-// An incompatible update to a separately versioned library waits for the next
-// minor release. Generation inputs are recorded in upstream.json and do not
-// determine which installed runtimes are supported.
+// All binding packages share one module version on the nvidia/v0.1.x line.
+// Each generated package spans a floor and a ceiling NVIDIA release as one Go
+// API: moving the ceiling for an additive CUDA toolkit minor or separately
+// versioned library update stays on a patch release, enforced by apidiff and
+// per-package frozennames.txt. Plain Go names remain bound to their floor C
+// symbols, while newer suffixed C versions are added as explicit V2/V3 symbols
+// with Has predicates. Breaking API changes or floor removals wait for a new
+// minor release (v0.2.0 before v1). Generation inputs are recorded in
+// upstream.json and per-release symbol availability is tracked in CUDA-API.md;
+// neither determines which installed runtimes are supported.
 //
 // Packages under x/ are outside the compatibility promise. Their APIs may
 // change or be removed in patch releases.
