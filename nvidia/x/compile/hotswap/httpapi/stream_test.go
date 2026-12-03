@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ func (hostKernel) Wait(context.Context, *cuda.Stream) error { return nil }
 func (hostKernel) Close() error                             { return nil }
 
 func TestEventsOrderedAndDisconnect(t *testing.T) {
+	t.Setenv("GPU_LOCKDIR", filepath.Join(t.TempDir(), "lock"))
+	t.Setenv("GPU_LOCK_HELD", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	s, err := hotswap.NewService(hostLoader{})
