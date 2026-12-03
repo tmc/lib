@@ -450,11 +450,7 @@ func (l *flightTestLoader) Compile(_ context.Context, src hotswap.Source) (*hots
 	}
 	ptx := fmt.Sprintf(".version 8.0\n.target sm_90\n.address_size 64\n.visible .entry %s(\n\t.param .u64 p0\n)\n{\n\tret;\n}\n", src.Entry)
 	sum := sha256.Sum256([]byte(src.Code))
-	return &hotswap.Compilation{
-		PTX:   ptx,
-		Key:   fmt.Sprintf("key-%x", sum[:6]),
-		Entry: src.Entry,
-	}, nil
+	return hotswap.NewPTXCompilation(ptx, fmt.Sprintf("key-%x", sum[:6]), src.Entry), nil
 }
 
 func (l *flightTestLoader) Load(context.Context, *hotswap.Compilation) (hotswap.Kernel, error) {
