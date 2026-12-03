@@ -1,3 +1,8 @@
+// Derived from https://github.com/onnx/onnx/blob/main/onnx/onnx.proto
+// (ONNX, Copyright (c) ONNX Project Contributors, licensed under the
+// Apache License, Version 2.0).
+// SPDX-License-Identifier: Apache-2.0
+//
 // The subset of onnx/onnx.proto (field numbers unchanged) used to encode
 // the test fixtures with protoc:
 //
