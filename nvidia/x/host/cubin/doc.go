@@ -43,4 +43,7 @@
 // hold no file bytes and which attributes hold symbol indices or code
 // offsets, come from observing cubins that nvcc, ptxas and
 // nvJitLink write; they are not taken from NVIDIA documentation.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package cubin

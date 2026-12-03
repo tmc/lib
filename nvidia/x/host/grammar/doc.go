@@ -41,4 +41,7 @@
 // for fast pruned [CFGMatcher.FillBitmask] computation with EOS admission and
 // optional [MaskCache] state caching, and [DecodeLoop] drives end-to-end
 // grammar-constrained sampling over a [LogitSource].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package grammar

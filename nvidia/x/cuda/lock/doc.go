@@ -6,4 +6,7 @@
 // [Handle.Close]. Host-side allocation ledger tracking ([Tracker],
 // [NewTracker]) records device addresses and call stacks to report leaked
 // allocations during tests and diagnostics.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package lock

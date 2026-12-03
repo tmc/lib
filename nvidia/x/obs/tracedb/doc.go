@@ -41,4 +41,7 @@
 // IEEE 754 safe integer range (±(2^53-1)) and paginated table listing.
 // [TraceSpan], [ReceiptRow], [AttemptRow], [ProbeCellRow], [HypothesisRow],
 // [BuildInsertSQL], and [LoadTimeline] construct and load rows into an [Engine].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package tracedb

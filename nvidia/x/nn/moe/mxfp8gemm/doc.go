@@ -80,4 +80,7 @@
 // host with nvcc, TestGroupedGEMMNative checks the emulated cases, batch
 // invariance and 512-expert MoE shapes against the reference, and
 // BenchmarkGroupedGEMMNative reports their throughput.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package mxfp8gemm

@@ -12,4 +12,7 @@
 // Subscribe uses /v1/events with a since cursor, as SSE or JSON lines selected
 // by Accept: application/x-ndjson. Client.Events owns the response body and must
 // be closed on disconnect.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package httpapi

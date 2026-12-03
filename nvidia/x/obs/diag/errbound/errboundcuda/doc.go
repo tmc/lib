@@ -6,4 +6,7 @@
 // and binds each kernel argument to a graph input ([Input], [InputBF16]),
 // a graph output ([Output]), a scalar ([Int], [Float]) or a null pointer
 // ([Null]).
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package errboundcuda

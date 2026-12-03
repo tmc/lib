@@ -26,4 +26,7 @@
 // native GPU run, [UnmeasuredLatency] reports [EvidenceUnmeasured] and
 // [HardwareLatencyStatus] wraps [cuda.ErrHardwarePending]. Only an env-gated
 // GPU execution under gpu-lock produces [EvidenceMeasured] device timings.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package calibrate

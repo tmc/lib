@@ -13,4 +13,7 @@
 // enabled) machine-checked verification via the `lean` binary, stamping a
 // [contract.ProofCertificate] with either [contract.ProverLean4] (only when
 // Lean succeeds with zero `sorryAx`) or [contract.ProverStructural].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package lean

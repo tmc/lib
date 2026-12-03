@@ -5,4 +5,7 @@
 // Taps are channel-major, with the oldest input first and the current input
 // last. Inputs and history are row-major. State starts with zero padding
 // unless initialized with preceding inputs.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package shortconv

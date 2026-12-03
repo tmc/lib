@@ -6,4 +6,7 @@
 // JSON wire encoders and decoders ([Span], [MarshalTraces], [MarshalTracesJSON],
 // [ReadTracesJSON], [ReadSpansJSONL]), claim verification ([Claim], [Check]),
 // and in-process test collectors ([Sink], [NewSink], [ReadTraces], [CheckTraces]).
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package otlp

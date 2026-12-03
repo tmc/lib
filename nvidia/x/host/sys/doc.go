@@ -6,4 +6,7 @@
 // [NewRedactor]), run ID formatting ([ID]), step-driven virtual clocks
 // ([VirtualClock], [NewVirtualClock]), and synthetic monotonic clocks
 // ([TestClock]).
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package sys

@@ -7,4 +7,7 @@
 // expressions, [EmitTree] and [EmitBackwardTree] to emit composable CUDA C++
 // device functions, [CanonicalizeRanks] and [ComputeSOLBounds] to analyze
 // einsum workloads, and [ExtractFacts] to derive transformer model metadata.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package graph

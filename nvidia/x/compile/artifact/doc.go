@@ -18,4 +18,7 @@
 // RDMA or device-backed [Transport] implementations are outside this package
 // and should wrap [github.com/tmc/lib/nvidia/x/cuda.ErrHardwarePending] or
 // [github.com/tmc/lib/nvidia/x/cuda.ErrUnsupported] as appropriate.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package artifact

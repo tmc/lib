@@ -14,4 +14,7 @@
 // [Evaluate] compares
 // allclose at several tolerances with errbound's verdict, and
 // [WriteMarkdown] prints the comparison as a table.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package plant

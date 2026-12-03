@@ -31,4 +31,7 @@
 // Device faults and timeouts poison the service; the owning process decides
 // whether to restart. Host controls and compilation do not establish native
 // execution, and request wall latency is separate from native CUDA event time.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package hotswap

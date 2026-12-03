@@ -60,4 +60,7 @@
 // written separately from the translator; proofs are not.
 //
 // Package equiv imports only the standard library.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package equiv

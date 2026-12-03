@@ -21,4 +21,7 @@
 // The native test (CUDATIMER_NATIVE=1, under an inherited GPU lock) loads
 // the cubin it disassembles, checks the timer instructions in each loop, and
 // writes a JSON report and ledger rows.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package cudatimer

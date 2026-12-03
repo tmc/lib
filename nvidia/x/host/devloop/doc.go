@@ -20,4 +20,7 @@
 //     serving_generation_id, redacted JSONL receipts, and append-only txtar
 //     session notebooks with pre-edit acts_on locking, query provenance, and
 //     content-addressed profile references.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package devloop

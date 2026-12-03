@@ -47,4 +47,7 @@
 // env-gated on SANPATCH_NATIVE=1 under gpu-lock (inherited GPU_LOCK_HELD);
 // host tests verify ELF symbol checks, tracker layout parity, bounds
 // arithmetic, and fail-closed liveness without requiring a GPU.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package sanpatch

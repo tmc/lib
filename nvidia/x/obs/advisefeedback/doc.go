@@ -61,4 +61,7 @@
 // prior for under-sampled rules (Evaluated < [StoreConfig.ExplorationMinActed]).
 // [Store.TransferMatrix] compares verified effectiveness across models while
 // preserving rule_version and deterministic ordering.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package advisefeedback

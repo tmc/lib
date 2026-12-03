@@ -9,4 +9,7 @@
 // [DecodeFP8E4M3FN], and [RowTopKSoftmaxFloat64] as shared float64 kernel
 // oracles, and [Compare], [NewAccumulator], and [Triage] for differential
 // device-vs-host validation.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package ref

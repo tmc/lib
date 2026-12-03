@@ -49,4 +49,7 @@
 // significance testing. [Ratchet] drives a hypothesis queue with per-attempt
 // time boxes, refuted-key memory, CUDA context poison fault recovery, and
 // isolated per-attempt staging refs.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package hotreload

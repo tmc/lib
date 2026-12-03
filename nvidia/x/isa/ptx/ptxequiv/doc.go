@@ -38,4 +38,7 @@
 // Stores must be in the loop, and the kernel must not access memory after
 // it. With a fixed grid the queries are linear; with a symbolic grid size
 // the products are not and the solver usually times out.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package ptxequiv

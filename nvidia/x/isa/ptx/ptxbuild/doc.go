@@ -21,4 +21,7 @@
 // register widths. Errors name the function, instruction and operand.
 // It does not check qualifier combinations or the operands of other
 // instructions; ptxas remains the judge of what is valid PTX.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package ptxbuild

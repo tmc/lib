@@ -6,4 +6,7 @@
 // [CausalFlashAttentionTemplate] includes both CausalFlashAttentionDecode and
 // CausalFlashAttentionDecodeDevicePos, which reads the decode position from
 // device memory for launches captured in a CUDA graph.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package attn

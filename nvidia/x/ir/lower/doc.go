@@ -9,4 +9,7 @@
 // [CubinResources] reads registers, static shared memory, stack frame and text
 // size from a compiled cubin, which [github.com/tmc/lib/nvidia/x/ir/rank.DescribePlan]
 // combines into each step's launch description.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package lower

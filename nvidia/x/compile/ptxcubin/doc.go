@@ -16,4 +16,7 @@
 //
 // The target is [Options.Arch] or, when that is empty, the module's .target.
 // A virtual target such as compute_90 has no CUBIN, and Compile refuses it.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package ptxcubin

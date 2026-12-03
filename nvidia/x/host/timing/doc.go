@@ -9,4 +9,7 @@
 // goodput ladders ([Ladder]), foreground/background co-run evaluation
 // ([RunCorun]), step load profiles ([LoadProfile]), judge profiles
 // ([OKCProfile]), and host state inspection ([Probe], [RequireQuiet]).
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package timing

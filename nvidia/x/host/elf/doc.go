@@ -16,4 +16,7 @@
 // register ceiling and count, stack frame, static shared memory and
 // parameter layout.
 // Tests check both against cuobjdump -elf for cubins in testdata/cuobjdump.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package elf

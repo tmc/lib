@@ -13,4 +13,7 @@
 // comparison, mov, ld and atom. For any other instruction they assume
 // every register operand is read and the first may be written, which is
 // safe for deletion but imprecise.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package ptxpass

@@ -25,4 +25,7 @@
 // [github.com/tmc/lib/nvidia/x/cuda.ErrUnsupported]. When no driver or device
 // has been examined, [ProbeSupport] wraps
 // [github.com/tmc/lib/nvidia/x/cuda.ErrHardwarePending].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package checkpoint

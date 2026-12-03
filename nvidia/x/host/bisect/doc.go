@@ -41,4 +41,7 @@
 // omitting rank guarantees identical kernel selection across all TP ranks with
 // zero collective divergence. Hold gpu-lock once across the entire cmd/bisect
 // session rather than per trial.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package bisect

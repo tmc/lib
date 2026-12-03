@@ -33,4 +33,7 @@
 //
 // All [VFS] methods are safe for concurrent use by multiple goroutines.
 // The zero value of [VFS] is not usable; construct one with [NewVFS].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package txtar

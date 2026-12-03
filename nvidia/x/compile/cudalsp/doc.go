@@ -42,4 +42,7 @@
 // virtual documents under the cudalsp:// URI scheme (for example,
 // cudalsp://compile/<digest>/<entry>.ptx) and retrieved via the
 // cudalsp/virtualDocument request.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package cudalsp

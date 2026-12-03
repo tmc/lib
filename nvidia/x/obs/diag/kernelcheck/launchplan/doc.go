@@ -23,4 +23,7 @@
 // A plan that the capture cannot show to be replayable says so: Replayable is
 // false and Unreplayable names every reason. Such a plan can still be
 // compared, but it is never replayed as a strong subject.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package launchplan

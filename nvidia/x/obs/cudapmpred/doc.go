@@ -8,4 +8,7 @@
 //
 // Baseline counters are read using PTX %pm0..%pm7 and pmevent instructions,
 // which lower to CS2R.32 and PMTRIG in SASS.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package cudapmpred

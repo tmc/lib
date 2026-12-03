@@ -31,4 +31,7 @@
 // [WorkerManifestHandler] serves per-worker tensor manifests with bounded
 // [TensorReadLease] draining, and [ResolveK8sServiceEndpoint] resolves
 // decentralized Kubernetes Service rank patterns.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package weightdist

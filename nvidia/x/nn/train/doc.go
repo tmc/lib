@@ -8,4 +8,7 @@
 // (whose transpose is its backward), and causal grouped-query attention,
 // [CausalGQAAttention] and [CausalGQAAttentionBackward]. GEMMs are left to
 // the caller.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package train

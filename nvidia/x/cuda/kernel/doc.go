@@ -12,4 +12,7 @@
 // [PreparePlan] to check and configure per-block shared-memory ceilings, and
 // [ParseLayout] to generate matching Go and CUDA C++ struct definitions with
 // compile-time layout assertions.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package kernel

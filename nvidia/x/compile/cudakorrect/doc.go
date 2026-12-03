@@ -35,4 +35,7 @@
 //	})
 //	iter, err := sess.Submit(ctx, cudakorrect.Candidate{Source: candidateCU})
 //	archive, err := sess.FormatBundle(iter.Record.Iteration)
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package cudakorrect

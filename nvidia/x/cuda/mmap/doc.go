@@ -9,4 +9,7 @@
 // verification and strict direct enforcement, and [Compress] or
 // [Tensor.BatchParams] to stage chunked LZ4/Deflate payloads for
 // cuMemBatchDecompressAsync.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package mmap

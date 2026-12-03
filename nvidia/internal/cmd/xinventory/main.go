@@ -218,9 +218,16 @@ func defaultTopologyConfig() topologyConfig {
 	}
 }
 
+// compatibilityExemptionPhrase is the required substring in every importable
+// nvidia/x package doc comment.
+const compatibilityExemptionPhrase = "outside the compatibility promise"
+
 func checkTopology(repoRoot string, cfg topologyConfig) error {
 	nvidiaDir := filepath.Join(repoRoot, "nvidia")
 	if err := checkXTopDirs(filepath.Join(nvidiaDir, "x"), cfg.allowedTopDirs); err != nil {
+		return err
+	}
+	if err := checkXCompatibilityExemption(filepath.Join(nvidiaDir, "x")); err != nil {
 		return err
 	}
 	if err := checkDuplicateBasenames(nvidiaDir); err != nil {
@@ -234,6 +241,72 @@ func checkTopology(repoRoot string, cfg topologyConfig) error {
 	}
 	if err := checkNvidiaGoMod(filepath.Join(nvidiaDir, "go.mod"), cfg.allowedRequires, cfg.bannedRequires); err != nil {
 		return err
+	}
+	return nil
+}
+
+// checkXCompatibilityExemption enforces that every importable package under
+// nvidia/x/ carries the compatibility exemption notice in its package comment.
+func checkXCompatibilityExemption(xDir string) error {
+	var missing []string
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(xDir, func(dir string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if dir != xDir {
+			name := d.Name()
+			if strings.HasPrefix(name, ".") || name == "internal" || name == "testdata" || name == "cmd" {
+				return filepath.SkipDir
+			}
+			if hasFile(dir, "go.mod") {
+				return filepath.SkipDir
+			}
+		}
+		if dir == xDir {
+			return nil
+		}
+		goFiles, err := nonTestGoFiles(dir)
+		if err != nil {
+			return err
+		}
+		if len(goFiles) == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(xDir, dir)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		hasExemption := false
+		for _, name := range goFiles {
+			file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.PackageClauseOnly|parser.ParseComments)
+			if err != nil {
+				return fmt.Errorf("parse %s: %w", filepath.Join(dir, name), err)
+			}
+			if file.Doc == nil {
+				continue
+			}
+			text := strings.Join(strings.Fields(file.Doc.Text()), " ")
+			if strings.Contains(text, compatibilityExemptionPhrase) {
+				hasExemption = true
+				break
+			}
+		}
+		if !hasExemption {
+			missing = append(missing, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return fmt.Errorf("nvidia/x packages missing %q notice: %v", compatibilityExemptionPhrase, missing)
 	}
 	return nil
 }

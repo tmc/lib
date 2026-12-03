@@ -22,4 +22,7 @@
 //
 // This package is CPU-only; it does not load a CUDA driver or execute device
 // kernels.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package kvquant

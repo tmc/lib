@@ -42,4 +42,7 @@
 // block reach and others skip, and barriers that wait for more threads
 // than a block has. Both report only what they prove and say unknown
 // otherwise.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package sass

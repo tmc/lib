@@ -30,4 +30,7 @@
 // [Receipt.Validate] to check structural, digest, and statistical invariants.
 // Use [Verify] with a [Runner] implementation to re-run the checks named in a
 // receipt against candidate and baseline binaries on another machine.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package receipt

@@ -19,4 +19,7 @@
 // "smsp__pcsamp_warps_issue_stalled_" prefix dropped; the "_not_issued"
 // companion counts are dropped too, since each repeats part of another
 // reason, so a PC's samples are the sum of its stalls.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package stallmap

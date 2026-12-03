@@ -49,4 +49,7 @@
 // reduction, and it requires outputs that do not depend on the group, by
 // the graph's structure, to stay unchanged, which catches kernels that read
 // inputs they must not, such as future tokens.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package errbound

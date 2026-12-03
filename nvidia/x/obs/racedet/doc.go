@@ -50,4 +50,7 @@
 // The Race type lives here rather than in hostemu so that hostemu's
 // hazard.go and detsched.go stay unedited: the converters from their
 // reports live in this package too.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package racedet

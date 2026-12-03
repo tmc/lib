@@ -223,4 +223,7 @@
 //	ds, err := kernelrank.Read(f)
 //	m := kernelrank.Calibrate("NVIDIA L4", ds, true)
 //	tally, _ := kernelrank.Score(ds, m.Rank, kernelrank.HeldOutPairs)
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package rank

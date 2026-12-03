@@ -73,4 +73,7 @@
 // [SampleSeededCPU], [SampleBatchSeededCPU], and [VerifySpeculativeSeededCPU]
 // also provide CPU sampling with a grammar bitmask and speculative rejection
 // verification keyed by (SeqSeed, StepOffset) via [Philox4x32_10].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package sample

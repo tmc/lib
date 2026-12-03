@@ -19,4 +19,7 @@
 // verbatim as Raw; comments are dropped. Package ptx, the parent, holds
 // the ISA tables; ptxbuild builds modules, and ptxpass analyses and
 // rewrites them.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package ptxast

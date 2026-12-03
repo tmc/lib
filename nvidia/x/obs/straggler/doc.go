@@ -24,4 +24,7 @@
 // via [NewPuregoBackend] requires Linux with CUDA, cuBLASLt, NVRTC, and NVML
 // libraries; on other platforms it returns an error wrapping
 // [github.com/tmc/lib/nvidia/x/cuda.ErrUnsupported].
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package straggler

@@ -46,4 +46,7 @@
 // bring a lost kernel back, but it detaches every CUPTI client of the
 // process, and a range collection after it crashed in one sequence tried,
 // so this package does not call it.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package limiter

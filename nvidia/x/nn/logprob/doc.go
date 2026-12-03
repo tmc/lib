@@ -40,4 +40,7 @@
 //
 // Records name no host paths, users or hosts: [Record.Validate] and
 // [Record.CheckIdentity] run before a record is written.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package logprob

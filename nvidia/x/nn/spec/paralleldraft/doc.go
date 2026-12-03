@@ -75,4 +75,7 @@
 //
 // The released code mixes MoFA features in bfloat16; [MoFA] mixes in
 // float32.
+//
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package paralleldraft
