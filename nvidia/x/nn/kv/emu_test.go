@@ -16,11 +16,27 @@ import (
 // is an actor, __syncthreads separates a step's phases, and thread 0 ends
 // the step.
 const emuStress = `
-__global__ void kvd_stress(unsigned long long* w, unsigned long long* tags, unsigned long long* stale, int steps, unsigned long long seed) {
+__global__ void kvd_stress(unsigned long long* w, unsigned long long* tags, unsigned long long* stale, int* prefix_hits, int steps, unsigned long long seed) {
     const kvd_cfg c = KVD_CFG;
     const int a = threadIdx.x, actors = blockDim.x;
     unsigned long long rng = (seed + 1) * 0x9e3779b97f4a7c15ull + (unsigned long long)a * 0xbf58476d1ce4e5b9ull;
     auto next = [&] { rng = rng * 6364136223846793005ull + 1442695040888963407ull; return (int)(rng >> 33); };
+    // Publish a prefix outside the random token alphabet, then have another
+    // actor look it up before a competing allocation can evict it.
+    unsigned int prefix[64 + 1] = {2};
+    if (a == 0) {
+        unsigned long long e;
+        kvd_admit(c, w, 0);
+        for (int i = 0; i < c.page_tokens; ++i) kvd_append(c, w, 0, prefix[i], &e);
+        kvd_finish(c, w, 0);
+    }
+    __syncthreads();
+    if (a == 1) {
+        kvd_admit(c, w, 1);
+        *prefix_hits = kvd_lookup(c, w, 1, prefix, c.page_tokens + 1);
+        kvd_finish(c, w, 1);
+    }
+    __syncthreads();
     unsigned long long snap[32];
     for (int step = 0; step <= steps; ++step) {
         const bool last = step == steps;
@@ -112,11 +128,12 @@ func TestDeviceSourceOnHostEmu(t *testing.T) {
 				out, err := nnhostemu.Run(context.Background(), t.TempDir(), nnhostemu.Program{
 					Source: "#define KVD_CFG " + tt.c.CSource() + "\n" + Source() + emuStress,
 					Flags:  []string{fmt.Sprintf("-DKVD_YIELD=%d", seed+1)},
-					Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(%d), 0, kvd_stress, w, tags, stale, %d, %dull)", tt.threads, steps, seed),
+					Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(%d), 0, kvd_stress, w, tags, stale, prefix_hits, %d, %dull)", tt.threads, steps, seed),
 					Buffers: []nnhostemu.Buffer{
 						{Name: "w", CType: "unsigned long long", Data: u64bytes(w)},
 						{Name: "tags", CType: "unsigned long long", Data: make([]byte, 8*tt.c.Pages)},
 						{Name: "stale", CType: "unsigned long long", Data: make([]byte, 8)},
+						{Name: "prefix_hits", CType: "int", Data: make([]byte, 4)},
 					},
 				})
 				if errors.Is(err, nnhostemu.ErrNoCompiler) {
@@ -124,6 +141,9 @@ func TestDeviceSourceOnHostEmu(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				if got := int32(binary.LittleEndian.Uint32(out["prefix_hits"])); got != 1 {
+					t.Fatalf("published prefix lookup = %d pages, want 1", got)
 				}
 				s, err := Decode(tt.c, bytesU64(out["w"]))
 				if err != nil {
