@@ -356,14 +356,14 @@ type qualifyEntry struct {
 	Block              string          `json:"block"`
 	Arm                string          `json:"arm"`
 	Path               string          `json:"path"`
-	SteadyNanos        int64    `json:"steady_span_ns"`
-	WholeNanos         int64    `json:"whole_span_ns"`
-	DraftTokens        *int     `json:"draft_tokens,omitempty"`
-	AcceptedTokens     *int     `json:"accepted_tokens,omitempty"`
-	SpecAlgo           string   `json:"spec_algo,omitempty"`
-	SpecStage          string   `json:"spec_stage,omitempty"`
-	NSPerStep          *float64 `json:"ns_per_step,omitempty"`
-	NSPerAcceptedToken *float64 `json:"ns_per_accepted_token,omitempty"`
+	SteadyNanos        int64           `json:"steady_span_ns"`
+	WholeNanos         int64           `json:"whole_span_ns"`
+	DraftTokens        *int            `json:"draft_tokens,omitempty"`
+	AcceptedTokens     *int            `json:"accepted_tokens,omitempty"`
+	SpecAlgo           string          `json:"spec_algo,omitempty"`
+	SpecStage          string          `json:"spec_stage,omitempty"`
+	NSPerStep          *float64        `json:"ns_per_step,omitempty"`
+	NSPerAcceptedToken *float64        `json:"ns_per_accepted_token,omitempty"`
 
 	// side is the capture partitioned as compare partitions it, when the
 	// campaign is broken down by op or stage.

@@ -15,10 +15,10 @@ var (
 	funcHeaderHeadRe = regexp.MustCompile(`^(?:cuda_tile\.)?(entry|func)\s+@([a-zA-Z0-9_]+)\s*\(`)
 	funcStartRe      = regexp.MustCompile(`^(?:cuda_tile\.)?(?:entry|func)\b`)
 	locDefRe         = regexp.MustCompile(`^#([a-zA-Z0-9_]+)\s*=\s*(.*)`)
-	locRefRe     = regexp.MustCompile(`loc\(#([a-zA-Z0-9_]+)\)`)
-	inlineLocRe  = regexp.MustCompile(`loc\("([^"]+)"(?::(\d+)(?::(\d+))?)?\)`)
-	fusedLocRe   = regexp.MustCompile(`"([^"]+)"(?::(\d+)(?::(\d+))?)?`)
-	ssaAssignRe  = regexp.MustCompile(`^((?:%[a-zA-Z0-9_]+(?::\d+)?(?:\s*,\s*)?)+)\s*=\s*(.*)`)
+	locRefRe         = regexp.MustCompile(`loc\(#([a-zA-Z0-9_]+)\)`)
+	inlineLocRe      = regexp.MustCompile(`loc\("([^"]+)"(?::(\d+)(?::(\d+))?)?\)`)
+	fusedLocRe       = regexp.MustCompile(`"([^"]+)"(?::(\d+)(?::(\d+))?)?`)
+	ssaAssignRe      = regexp.MustCompile(`^((?:%[a-zA-Z0-9_]+(?::\d+)?(?:\s*,\s*)?)+)\s*=\s*(.*)`)
 )
 
 // Parse parses textual Tile IR from an io.Reader into an AST Module.

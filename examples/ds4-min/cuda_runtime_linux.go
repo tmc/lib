@@ -185,51 +185,51 @@ type cudaFoundation struct {
 	// runtime because cudaHCBatch reaches only as far as the foundation.
 	disableLibraryGEMM bool
 
-	probeTensor                    string
-	probeHost                      uint16
-	probeDevice                    uint16
-	probeCols                      uint32
-	probeRows                      uint32
-	probeBytes                     uint64
-	probeOffset                    uint64
-	probePtr                       driver.DevicePtr
-	matrixMod                      driver.Module
-	quantQ80Mod                    driver.Module
-	mathCompiled                   *nvrtc.CompiledModule
-	matrixOneBarrierFn             driver.Function
-	matrixFn                       driver.Function
-	quantQ80Fn                     driver.Function
-	quantQ80StridedFn              driver.Function
-	quantQ81Fn                     driver.Function
-	quantQ81BatchFn                driver.Function
-	q81MatvecFn                    driver.Function
-	q81MatvecAlignedFn             driver.Function
+	probeTensor                         string
+	probeHost                           uint16
+	probeDevice                         uint16
+	probeCols                           uint32
+	probeRows                           uint32
+	probeBytes                          uint64
+	probeOffset                         uint64
+	probePtr                            driver.DevicePtr
+	matrixMod                           driver.Module
+	quantQ80Mod                         driver.Module
+	mathCompiled                        *nvrtc.CompiledModule
+	matrixOneBarrierFn                  driver.Function
+	matrixFn                            driver.Function
+	quantQ80Fn                          driver.Function
+	quantQ80StridedFn                   driver.Function
+	quantQ81Fn                          driver.Function
+	quantQ81BatchFn                     driver.Function
+	q81MatvecFn                         driver.Function
+	q81MatvecAlignedFn                  driver.Function
 	q80QuantizedAlignedFn               driver.Function
 	q80QuantizedAlignedHCExpandFn       driver.Function
 	q80QuantizedAlignedRoutedHCExpandFn driver.Function
 	q80QuantizedBlockDiagAlignedFn      driver.Function
-	q81MatvecGroupFn               driver.Function
-	q81MatvecBatchFn               driver.Function
-	q80QuantizedFn                 driver.Function
-	q80QuantizedBatchFn            driver.Function
-	q80QuantizedSmallFn            driver.Function
-	q80QuantizedBlockDiagFn        driver.Function
-	q80BlockDiagBatchFn            driver.Function
-	rmsFn                          driver.Function
-	rmsPairFn                      driver.Function
-	kvRMSOrderedFn                 driver.Function
-	f16Fn                          driver.Function
-	f16DefaultFn                   driver.Function
-	f16DefaultBatchFn              driver.Function
-	f16PairOrderedFn               driver.Function
-	f16PairOrderedBatchFn          driver.Function
-	f32ToF16Fn                     driver.Function
-	hcPreFn                        driver.Function
-	hcHalfFn                       driver.Function
-	hcSplitFn               driver.Function
-	hcCollapseFn            driver.Function
-	hcExpandFn              driver.Function
-	hcSplitCollapseRMSQ81Fn driver.Function
+	q81MatvecGroupFn                    driver.Function
+	q81MatvecBatchFn                    driver.Function
+	q80QuantizedFn                      driver.Function
+	q80QuantizedBatchFn                 driver.Function
+	q80QuantizedSmallFn                 driver.Function
+	q80QuantizedBlockDiagFn             driver.Function
+	q80BlockDiagBatchFn                 driver.Function
+	rmsFn                               driver.Function
+	rmsPairFn                           driver.Function
+	kvRMSOrderedFn                      driver.Function
+	f16Fn                               driver.Function
+	f16DefaultFn                        driver.Function
+	f16DefaultBatchFn                   driver.Function
+	f16PairOrderedFn                    driver.Function
+	f16PairOrderedBatchFn               driver.Function
+	f32ToF16Fn                          driver.Function
+	hcPreFn                             driver.Function
+	hcHalfFn                            driver.Function
+	hcSplitFn                           driver.Function
+	hcCollapseFn                        driver.Function
+	hcExpandFn                          driver.Function
+	hcSplitCollapseRMSQ81Fn             driver.Function
 
 	hcPostFn                        driver.Function
 	rowFn                           driver.Function
@@ -247,10 +247,10 @@ type cudaFoundation struct {
 	swigluQuantQ81Fn                driver.Function
 	sumVectorsFn                    driver.Function
 	sumRoutedSharedFn               driver.Function
-	sumRoutedSharedBatchFn        driver.Function
-	argmaxStage1Fn                driver.Function
-	argmaxStage2Fn                driver.Function
-	iq2SelectedFn                 driver.Function
+	sumRoutedSharedBatchFn          driver.Function
+	argmaxStage1Fn                  driver.Function
+	argmaxStage2Fn                  driver.Function
+	iq2SelectedFn                   driver.Function
 	q2KSelectedFn                   driver.Function
 	quantQ8KFn                      driver.Function
 	iq2SelectedQ8KFn                driver.Function
@@ -258,9 +258,9 @@ type cudaFoundation struct {
 	q4KSelectedQ8KFn                driver.Function
 	iq2SelectedQ81Fn                driver.Function
 	iq2SelectedQ81ScalarFn          driver.Function
-	iq2SelectedQ81AlignedFn       driver.Function
-	iq2SelectedSwiGLUQ81AlignedFn driver.Function
-	q2KSelectedQ81Fn              driver.Function
+	iq2SelectedQ81AlignedFn         driver.Function
+	iq2SelectedSwiGLUQ81AlignedFn   driver.Function
+	q2KSelectedQ81Fn                driver.Function
 	q2KSelectedQ81ScalarFn          driver.Function
 	q2KSelectedQ81AlignedFn         driver.Function
 	moeGroupCountFn                 driver.Function
@@ -306,7 +306,7 @@ type cudaFoundation struct {
 	disableCompressorBatch          bool
 	disableAttnQKVD2R               bool
 	disableRawAttentionBatch        bool
-	orderedPrefillKVNorm           bool
+	orderedPrefillKVNorm            bool
 	disableChunkedArena             bool
 	indexerQueryFn                  driver.Function
 	indexerScoreFn                  driver.Function

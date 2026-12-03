@@ -30,14 +30,18 @@ func TestNormalizedProjectionAdmission(t *testing.T) {
 		change func(*egraph.Expr, *egraph.CodegenOptions)
 	}{
 		{"no shape", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = nil }},
-		{"zero K", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = egraph.TileNormalizedProjection{M: 1, N: 1, K: 0} }},
+		{"zero K", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
+			e.Data = egraph.TileNormalizedProjection{M: 1, N: 1, K: 0}
+		}},
 		{"excessive K", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
 			e.Data = egraph.TileNormalizedProjection{M: 1024, N: 1, K: 1 << 52}
 		}},
 		{"grid y limit", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
 			e.Data = egraph.TileNormalizedProjection{M: 65536, N: 1, K: 1}
 		}},
-		{"negative M", func(e *egraph.Expr, _ *egraph.CodegenOptions) { e.Data = egraph.TileNormalizedProjection{M: -1, N: 1, K: 1} }},
+		{"negative M", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
+			e.Data = egraph.TileNormalizedProjection{M: -1, N: 1, K: 1}
+		}},
 		{"excessive size", func(e *egraph.Expr, _ *egraph.CodegenOptions) {
 			e.Data = egraph.TileNormalizedProjection{M: 1 << 20, N: 2, K: 1}
 		}},

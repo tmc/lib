@@ -18,21 +18,21 @@ import (
 )
 
 type stepsModeOptions struct {
-	detail              string
-	outlierTop          int
-	loopRange           string
-	align               string
-	rankPattern         string
-	windowSpec          string
-	windowFile          string
-	autoWarmup          bool
-	journalBytes        int64
-	maxRecords          int64
-	outPath             string
-	traceSalt           string
-	deterministicTrace  bool
-	rebase              bool
-	rebaseNow           bool
+	detail             string
+	outlierTop         int
+	loopRange          string
+	align              string
+	rankPattern        string
+	windowSpec         string
+	windowFile         string
+	autoWarmup         bool
+	journalBytes       int64
+	maxRecords         int64
+	outPath            string
+	traceSalt          string
+	deterministicTrace bool
+	rebase             bool
+	rebaseNow          bool
 }
 
 const minWallClockNanos int64 = 1_577_836_800_000_000_000 // 2020-01-01T00:00:00Z

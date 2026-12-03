@@ -95,35 +95,35 @@ type sglangRequestMetric struct {
 }
 
 type sglangRunSummary struct {
-	Schema            int                   `json:"schema"`
-	URL               string                `json:"url"`
-	Endpoint          string                `json:"endpoint"`
-	Concurrency       int                   `json:"concurrency"`
-	Requests          int                   `json:"requests"`
-	WarmupRequests    int                   `json:"warmup_requests"`
-	MaxTokens         int                   `json:"max_tokens"`
-	Seed              int64                 `json:"seed"`
+	Schema            int                    `json:"schema"`
+	URL               string                 `json:"url"`
+	Endpoint          string                 `json:"endpoint"`
+	Concurrency       int                    `json:"concurrency"`
+	Requests          int                    `json:"requests"`
+	WarmupRequests    int                    `json:"warmup_requests"`
+	MaxTokens         int                    `json:"max_tokens"`
+	Seed              int64                  `json:"seed"`
 	ProfileEndpoints  bool                   `json:"profile_endpoints"`
 	AnnotateGraphs    *captureAnnotateGraphs `json:"annotate_graphs,omitempty"`
 	RunIdentity       *RunIdentity           `json:"run_identity,omitempty"`
 	ProfileStarted    bool                   `json:"profile_started"`
-	ProfileStopped    bool                  `json:"profile_stopped"`
-	FinalizePath      string                `json:"finalize_path,omitempty"`
-	FinalizeTriggered bool                  `json:"finalize_triggered,omitempty"`
-	FinalizeReceipt   *finalizeReceipt      `json:"finalize_receipt,omitempty"`
-	WallTimeNanos     int64                 `json:"wall_time_ns"`
-	PromptTokens      int                   `json:"prompt_tokens"`
-	CompletionTokens  int                   `json:"completion_tokens"`
-	ThroughputTPS     float64               `json:"throughput_tokens_per_sec"`
-	RequestsPerSec    float64               `json:"requests_per_sec"`
-	Latency           sglangLatencySummary  `json:"latency_ns"`
-	TTFT              sglangLatencySummary  `json:"ttft_ns"`
-	PerRequest        []sglangRequestMetric `json:"requests_detail"`
-	PProfPath         string                `json:"pprof_path,omitempty"`
-	BasePProfPath     string                `json:"base_pprof_path,omitempty"`
-	OverviewPath      string                `json:"overview_path,omitempty"`
-	ComparePath       string                `json:"compare_path,omitempty"`
-	SGLangMetrics     *advise.SGLangMetrics `json:"sglang_metrics,omitempty"`
+	ProfileStopped    bool                   `json:"profile_stopped"`
+	FinalizePath      string                 `json:"finalize_path,omitempty"`
+	FinalizeTriggered bool                   `json:"finalize_triggered,omitempty"`
+	FinalizeReceipt   *finalizeReceipt       `json:"finalize_receipt,omitempty"`
+	WallTimeNanos     int64                  `json:"wall_time_ns"`
+	PromptTokens      int                    `json:"prompt_tokens"`
+	CompletionTokens  int                    `json:"completion_tokens"`
+	ThroughputTPS     float64                `json:"throughput_tokens_per_sec"`
+	RequestsPerSec    float64                `json:"requests_per_sec"`
+	Latency           sglangLatencySummary   `json:"latency_ns"`
+	TTFT              sglangLatencySummary   `json:"ttft_ns"`
+	PerRequest        []sglangRequestMetric  `json:"requests_detail"`
+	PProfPath         string                 `json:"pprof_path,omitempty"`
+	BasePProfPath     string                 `json:"base_pprof_path,omitempty"`
+	OverviewPath      string                 `json:"overview_path,omitempty"`
+	ComparePath       string                 `json:"compare_path,omitempty"`
+	SGLangMetrics     *advise.SGLangMetrics  `json:"sglang_metrics,omitempty"`
 }
 
 func runSGLangCommand(args []string, stdout io.Writer) error {
@@ -688,21 +688,21 @@ func writeSGLangJSONFile(path string, v any) error {
 
 // sglangPrometheusSnapshot holds raw parsed values from one SGLang /metrics scrape.
 type sglangPrometheusSnapshot struct {
-	specAcceptLength      float64
-	hasSpecAcceptLength   bool
-	specAcceptSum         float64
-	specAcceptCount       float64
-	hasSpecAcceptHist     bool
-	specAcceptRate        float64
-	hasSpecAcceptRate     bool
-	cachedTokensTotal     float64
-	hasCachedTokens       bool
-	promptTokensTotal     float64
-	hasPromptTokens       bool
-	seqTokensTotal        float64
-	hasSeqTokens          bool
-	genTokensTotal        float64
-	hasGenTokens          bool
+	specAcceptLength    float64
+	hasSpecAcceptLength bool
+	specAcceptSum       float64
+	specAcceptCount     float64
+	hasSpecAcceptHist   bool
+	specAcceptRate      float64
+	hasSpecAcceptRate   bool
+	cachedTokensTotal   float64
+	hasCachedTokens     bool
+	promptTokensTotal   float64
+	hasPromptTokens     bool
+	seqTokensTotal      float64
+	hasSeqTokens        bool
+	genTokensTotal      float64
+	hasGenTokens        bool
 }
 
 func scrapeSGLangPrometheusMetrics(ctx context.Context, client *http.Client, metricsURL string) (sglangPrometheusSnapshot, bool) {

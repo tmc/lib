@@ -192,16 +192,16 @@ func captureToTraceSpans(cap *cudaprof.Capture, traceID, service, runID, genID s
 			dur = sample.Value[0]
 		}
 		spans = append(spans, tracedb.TraceSpan{
-			Timestamp:   baseTS,
-			TraceID:     traceID,
-			SpanID:      fmt.Sprintf("%016x", i+1),
-			SpanName:    name,
-			SpanKind:    "INTERNAL",
-			ServiceName: service,
-			ScopeName:   "cudaprof",
-			DurationNs:  dur,
-			StatusCode:  "OK",
-			RunID:       runID,
+			Timestamp:    baseTS,
+			TraceID:      traceID,
+			SpanID:       fmt.Sprintf("%016x", i+1),
+			SpanName:     name,
+			SpanKind:     "INTERNAL",
+			ServiceName:  service,
+			ScopeName:    "cudaprof",
+			DurationNs:   dur,
+			StatusCode:   "OK",
+			RunID:        runID,
 			GenerationID: genID,
 		})
 	}

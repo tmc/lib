@@ -21,9 +21,9 @@ const (
 )
 
 const (
-	memGiB              = float64(1 << 30)
-	memPersistentMinSz  = uint64(64 << 20) // 64 MiB heuristic threshold for untagged persistent slabs
-	memCurveMaxPoints   = 512
+	memGiB             = float64(1 << 30)
+	memPersistentMinSz = uint64(64 << 20) // 64 MiB heuristic threshold for untagged persistent slabs
+	memCurveMaxPoints  = 512
 )
 
 // MemoryCategorySummary reports live, peak, and allocation statistics for one

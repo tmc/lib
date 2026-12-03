@@ -35,8 +35,8 @@ type rawTokenizerJSON struct {
 		Special bool   `json:"special"`
 	} `json:"added_tokens"`
 	Model struct {
-		Type   string           `json:"type"`
-		Vocab  map[string]int32 `json:"vocab"`
+		Type   string            `json:"type"`
+		Vocab  map[string]int32  `json:"vocab"`
 		Merges []json.RawMessage `json:"merges"`
 	} `json:"model"`
 }

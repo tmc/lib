@@ -355,27 +355,27 @@ func decodeJournalOverhead(name string, data []byte, maxRecords, maxBytes int64,
 	dec := wire.NewDecoder(reader, wire.Limits{MaxRecords: limitsMax})
 
 	var (
-		rk               = OverheadRank{Journal: name}
-		capRec           overheadCapability
-		hasCap           bool
-		finRec           overheadFinalized
-		hasFin           bool
-		decodedRecords   uint64
-		activityCount    uint64
-		minActStart      uint64
-		maxActEnd        uint64
-		minRecTS         uint64
-		maxRecTS         uint64
-		diagFlushCount   uint64
-		diagFlushTotal   uint64
-		diagFlushMax     uint64
-		rangeFlushCount  uint64
-		rangeFlushTotal  uint64
-		rangeFlushMax    uint64
-		truncated        bool
-		noCUDA           timeline.NoCUDA
-		firstIdentity    = true
-		mixedIdentity    bool
+		rk              = OverheadRank{Journal: name}
+		capRec          overheadCapability
+		hasCap          bool
+		finRec          overheadFinalized
+		hasFin          bool
+		decodedRecords  uint64
+		activityCount   uint64
+		minActStart     uint64
+		maxActEnd       uint64
+		minRecTS        uint64
+		maxRecTS        uint64
+		diagFlushCount  uint64
+		diagFlushTotal  uint64
+		diagFlushMax    uint64
+		rangeFlushCount uint64
+		rangeFlushTotal uint64
+		rangeFlushMax   uint64
+		truncated       bool
+		noCUDA          timeline.NoCUDA
+		firstIdentity   = true
+		mixedIdentity   bool
 	)
 	var bootstrapTS, finalizedTS uint64
 

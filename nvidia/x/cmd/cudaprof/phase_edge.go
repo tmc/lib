@@ -55,15 +55,15 @@ type capturePhaseReceipt struct {
 	// DeviceIdleStatus is UNREAD and DeviceIdleNanos is only a floor.
 	// DeviceBusyNanos + DeviceIdleNanos + DeviceUnresolvedNanos ==
 	// DurationNanos exactly.
-	MemcpyCount           uint64             `json:"memcpy_count,omitempty"`
-	MemcpyNanos           uint64             `json:"memcpy_nanos,omitempty"`
-	MemcpyBytes           uint64             `json:"memcpy_bytes,omitempty"`
-	MemsetCount           uint64             `json:"memset_count,omitempty"`
-	MemsetNanos           uint64             `json:"memset_nanos,omitempty"`
-	DeviceBusyNanos       uint64             `json:"device_busy_nanos,omitempty"`
-	DeviceIdleNanos       uint64             `json:"device_idle_nanos,omitempty"`
-	DeviceUnresolvedNanos uint64             `json:"device_unresolved_nanos,omitempty"`
-	DeviceIdleStatus      string             `json:"device_idle_status,omitempty"`
+	MemcpyCount           uint64               `json:"memcpy_count,omitempty"`
+	MemcpyNanos           uint64               `json:"memcpy_nanos,omitempty"`
+	MemcpyBytes           uint64               `json:"memcpy_bytes,omitempty"`
+	MemsetCount           uint64               `json:"memset_count,omitempty"`
+	MemsetNanos           uint64               `json:"memset_nanos,omitempty"`
+	DeviceBusyNanos       uint64               `json:"device_busy_nanos,omitempty"`
+	DeviceIdleNanos       uint64               `json:"device_idle_nanos,omitempty"`
+	DeviceUnresolvedNanos uint64               `json:"device_unresolved_nanos,omitempty"`
+	DeviceIdleStatus      string               `json:"device_idle_status,omitempty"`
 	OmittedEdges          uint64               `json:"omitted_edges,omitempty"`
 	Edges                 []capturePhaseEdge   `json:"edges,omitempty"`
 	GPUTelemetry          *gpuTelemetrySummary `json:"gpu_telemetry,omitempty"`

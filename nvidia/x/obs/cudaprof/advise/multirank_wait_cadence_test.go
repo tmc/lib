@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	testCBIDCuLaunchKernel     = 307 // cuLaunchKernel
-	testCBIDCudaLaunchKernel   = 211 // cudaLaunchKernel
-	testCBIDCuGraphLaunch      = 514 // cuGraphLaunch
-	testCBIDCudaGraphLaunch    = 315 // cudaGraphLaunch
+	testCBIDCuLaunchKernel   = 307 // cuLaunchKernel
+	testCBIDCudaLaunchKernel = 211 // cudaLaunchKernel
+	testCBIDCuGraphLaunch    = 514 // cuGraphLaunch
+	testCBIDCudaGraphLaunch  = 315 // cudaGraphLaunch
 )
 
 func TestAnalyzeRanksWaitInKernel(t *testing.T) {

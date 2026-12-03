@@ -856,12 +856,12 @@ func TestM5TileIRTMAStructureAndAccumulatorBudget(t *testing.T) {
 
 	t.Run("grouped_matmul_staging_and_unroll_guard", func(t *testing.T) {
 		for _, tc := range []struct {
-			name            string
-			spec            *egraph.ScaleSpec
-			outDType        DType
-			wantTMALoads    int
-			wantNoTMALoads  int
-			wantTMALatency  string
+			name           string
+			spec           *egraph.ScaleSpec
+			outDType       DType
+			wantTMALoads   int
+			wantNoTMALoads int
+			wantTMALatency string
 		}{
 			{
 				name:           "bf16",

@@ -424,8 +424,8 @@ func (pp *servePPStep) begin(_ context.Context, _ int) *servesettings.Snapshot {
 	return pp.snapshot
 }
 
-func (pp *servePPStep) label(stepLabel)                             {}
-func (pp *servePPStep) promptRows(limit int) int                    { return limit }
+func (pp *servePPStep) label(stepLabel)          {}
+func (pp *servePPStep) promptRows(limit int) int { return limit }
 func (pp *servePPStep) prefixCache() bool {
 	pp.mu.Lock()
 	w := pp.wavepp
@@ -441,7 +441,7 @@ func (pp *servePPStep) queuePrefixStores(p *servePrompt, enabled bool) {
 func (pp *servePPStep) endPrompt(p *servePrompt) {
 	pp.waveppEndPrompt(p)
 }
-func (pp *servePPStep) timed() bool                                 { return false }
+func (pp *servePPStep) timed() bool { return false }
 func (pp *servePPStep) exec() (*serveStepExecStats, serveGraphWarmStats) {
 	return nil, serveGraphWarmStats{}
 }

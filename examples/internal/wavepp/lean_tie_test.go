@@ -109,20 +109,20 @@ func buildDiffVectors() []string {
 	//    materialization, mid-wave cancel, capacity shortfall rejection.
 	lines = append(lines,
 		"init 4 2 6 0 4 1",
-		"admit 1 13",          // needs 4 blocks -> stage 1 has 4-1=3 usable -> reject!
-		"admit 2 9",           // needs 3 blocks -> ok (stage 1: 3 freeEscrow, floor 1)
+		"admit 1 13", // needs 4 blocks -> stage 1 has 4-1=3 usable -> reject!
+		"admit 2 9",  // needs 3 blocks -> ok (stage 1: 3 freeEscrow, floor 1)
 		"materialize 2 0",
 		"materialize 2 1",
-		"finish 2 1 2",        // caches LIDs 1, 2 (stage 0: 4 free, 2 cached; stage 1: 2 free, 2 cached)
-		"admit 3 9 1 2",       // reuses LIDs 1,2 (e=2, suf=1 -> takes 1 free on stage 1, leaves floor=1)
-		"materialize 3 0",     // stage 0 materializes while stage 1 stays leased
-		"cancel 3",            // mid-wave cancel: frees stage 0 seq, releases stage 1 escrow+lease
-		"admit 4 9 1 2",       // reuses LIDs 1,2 again cleanly
+		"finish 2 1 2",    // caches LIDs 1, 2 (stage 0: 4 free, 2 cached; stage 1: 2 free, 2 cached)
+		"admit 3 9 1 2",   // reuses LIDs 1,2 (e=2, suf=1 -> takes 1 free on stage 1, leaves floor=1)
+		"materialize 3 0", // stage 0 materializes while stage 1 stays leased
+		"cancel 3",        // mid-wave cancel: frees stage 0 seq, releases stage 1 escrow+lease
+		"admit 4 9 1 2",   // reuses LIDs 1,2 again cleanly
 		"materialize 4 0",
 		"materialize 4 1",
-		"finish 4",            // no new whole blocks
-		"evict_tree 2",        // evicts leaf LID 2
-		"evict_tree 1",        // evicts root LID 1 -> fully drained!
+		"finish 4",     // no new whole blocks
+		"evict_tree 2", // evicts leaf LID 2
+		"evict_tree 1", // evicts root LID 1 -> fully drained!
 	)
 
 	// 6. Multi-stage admission trace 2: unequal stage capacities, local stage 1
@@ -133,11 +133,11 @@ func buildDiffVectors() []string {
 		"materialize 1 0",
 		"materialize 1 1",
 		"finish 1 1 2",
-		"evict_stage 1 2",     // stage 1 drops leaf LID 2; stage 0 keeps [1,2]
-		"admit 2 9 1 2",       // reconciles e_0=2, e_1=1 -> e'=1, suf=2!
+		"evict_stage 1 2", // stage 1 drops leaf LID 2; stage 0 keeps [1,2]
+		"admit 2 9 1 2",   // reconciles e_0=2, e_1=1 -> e'=1, suf=2!
 		"materialize 2 0",
 		"materialize 2 1",
-		"finish 2 1 2",        // whole blocks [1,2]: already cached on s0, re-caches LID 2 on s1
+		"finish 2 1 2", // whole blocks [1,2]: already cached on s0, re-caches LID 2 on s1
 		"evict_tree 2",
 		"evict_tree 1",
 	)
@@ -146,20 +146,20 @@ func buildDiffVectors() []string {
 	//    before release) + out-of-order cross-stage materialization!
 	lines = append(lines,
 		"init 4 2 8 0 5 0",
-		"admit 1 5",           // 2 blocks -> caches [1]
+		"admit 1 5", // 2 blocks -> caches [1]
 		"materialize 1 0",
 		"materialize 1 1",
 		"finish 1 1",
-		"admit 2 5",           // 2 blocks -> caches [2]
+		"admit 2 5", // 2 blocks -> caches [2]
 		"materialize 2 0",
 		"materialize 2 1",
 		"finish 2 2",
-		"admit 3 5",           // 2 blocks -> caches [3] (stage 1: 3 cached, 2 free)
+		"admit 3 5", // 2 blocks -> caches [3] (stage 1: 3 cached, 2 free)
 		"materialize 3 0",
 		"materialize 3 1",
 		"finish 3 3",
-		"admit 4 9",           // disjoint, suf=3 -> stage 1 takes 2 free + 1 victim (LID 1)
-		"admit 5 5 1",         // matches [1] -> substitutes LID 1 -> LID 2, escrows LID 3 on stage 1!
+		"admit 4 9",   // disjoint, suf=3 -> stage 1 takes 2 free + 1 victim (LID 1)
+		"admit 5 5 1", // matches [1] -> substitutes LID 1 -> LID 2, escrows LID 3 on stage 1!
 		"materialize 5 1",
 		"materialize 4 0",
 		"materialize 5 0",
@@ -178,13 +178,13 @@ func buildDiffVectors() []string {
 	//    converting an escrowed victim into freeEscrow!
 	lines = append(lines,
 		"init 4 3 8 0 6 0 3 0",
-		"admit 1 5",           // 2 blocks -> caches [1]
+		"admit 1 5", // 2 blocks -> caches [1]
 		"materialize 1 0",
 		"materialize 1 1",
 		"materialize 1 2",
 		"finish 1 1",
-		"admit 2 9",           // stage 2 (3 total, 1 cached [1], 2 free): takes 2 free + 1 victim (LID 1)!
-		"evict_tree 1",        // evicts LID 1 -> converts stage 2's victim escrow into freeEscrow!
+		"admit 2 9",    // stage 2 (3 total, 1 cached [1], 2 free): takes 2 free + 1 victim (LID 1)!
+		"evict_tree 1", // evicts LID 1 -> converts stage 2's victim escrow into freeEscrow!
 		"materialize 2 0",
 		"materialize 2 1",
 		"materialize 2 2",

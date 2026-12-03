@@ -130,12 +130,12 @@ func (r *RankStepReport) OTLPSummarySpans(opts *RankSummaryOTLPOptions) ([]otlp.
 
 	// Validate intervals and compute global window bounds and negative-timestamp rebase.
 	var (
-		minStart    int64
-		maxEnd      int64
-		minShifted  int64
-		haveBounds  bool
-		rankNames   []string
-		seenRanks   = make(map[string]bool)
+		minStart   int64
+		maxEnd     int64
+		minShifted int64
+		haveBounds bool
+		rankNames  []string
+		seenRanks  = make(map[string]bool)
 	)
 	for _, step := range r.Steps {
 		if len(step.Ranks) == 0 {
@@ -244,12 +244,12 @@ func (r *RankStepReport) OTLPSummarySpans(opts *RankSummaryOTLPOptions) ([]otlp.
 		}
 
 		var (
-			tokens           int64
-			hasExplicitToks  bool
-			totalBusy        int64
-			totalSpan        int64
-			allreduceWaits   []int64
-			burstSkews       []int64
+			tokens          int64
+			hasExplicitToks bool
+			totalBusy       int64
+			totalSpan       int64
+			allreduceWaits  []int64
+			burstSkews      []int64
 		)
 		for _, st := range b.steps {
 			if st.AcceptedTokens != nil && *st.AcceptedTokens > 0 {

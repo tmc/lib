@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/ir/contract"
-	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/ir/lean"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
 func buildBF16MatmulModule(t *testing.T) (*tileir.Module, contract.LaunchContract) {

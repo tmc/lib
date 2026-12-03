@@ -339,16 +339,16 @@ func ppBenchComparePaired(base, cand []ppBenchRoundMetrics, minSpeedup, tpotTol 
 	}
 
 	var (
-		baseP50, candP50, rP50         []float64
-		baseP99, candP99, rP99         []float64
-		baseWP50, candWP50, rWP50      []float64
-		baseWP99, candWP99, rWP99      []float64
-		baseE2E, candE2E, rE2E         []float64
-		baseTPOT, candTPOT, rTPOT      []float64
-		baseMaxITL, candMaxITL         []float64
-		baseGoodput, candGoodput       []float64
-		baseSLO, candSLO               []float64
-		candHitRate, idealHitRate      []float64
+		baseP50, candP50, rP50    []float64
+		baseP99, candP99, rP99    []float64
+		baseWP50, candWP50, rWP50 []float64
+		baseWP99, candWP99, rWP99 []float64
+		baseE2E, candE2E, rE2E    []float64
+		baseTPOT, candTPOT, rTPOT []float64
+		baseMaxITL, candMaxITL    []float64
+		baseGoodput, candGoodput  []float64
+		baseSLO, candSLO          []float64
+		candHitRate, idealHitRate []float64
 	)
 
 	safeRatio := func(a, b float64) float64 {

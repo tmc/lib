@@ -186,14 +186,14 @@ type dagNode struct {
 }
 
 type dagEdge struct {
-	from         int
-	to           int
-	delay        int64 // counterfactual delay (gap) on this edge
-	obsGapStart  int64 // aligned start of observed gap
-	obsGapEnd    int64 // aligned end of observed gap
-	isLaunchGap  bool  // true for intra-stream prev->curr gap
-	rank         int
-	stream       uint32
+	from        int
+	to          int
+	delay       int64 // counterfactual delay (gap) on this edge
+	obsGapStart int64 // aligned start of observed gap
+	obsGapEnd   int64 // aligned end of observed gap
+	isLaunchGap bool  // true for intra-stream prev->curr gap
+	rank        int
+	stream      uint32
 }
 
 // SimulateWhatIf builds a cross-rank happens-before DAG from multi-rank

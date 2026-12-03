@@ -11,15 +11,15 @@ import (
 )
 
 const (
-	ppWavePPFidelityEnv     = "CUDA_PP_WAVEPP_FIDELITY"
-	ppWavePPSeqOutEnv       = "CUDA_PP_WAVEPP_SEQ_OUT"
-	ppWavePPRef64InEnv      = "CUDA_PP_WAVEPP_REF64_IN"
-	ppFidelityPrefixLen     = 128 // 8 blocks of 16 tokens
-	ppFidelitySuffixLen     = 16  // 1 block of 16 tokens
-	ppFidelityPromptLen     = ppFidelityPrefixLen + ppFidelitySuffixLen
-	ppFidelityDecodeTokens  = 32
-	ppFidelityCalCount      = 8 // cal-0 (A/A) + 7 null replicates => FalseFailBound = 0.125
-	ppFidelityEvalCount     = 3 // eval-0..eval-2 (eval-0 is exact Phase B prompts[1])
+	ppWavePPFidelityEnv    = "CUDA_PP_WAVEPP_FIDELITY"
+	ppWavePPSeqOutEnv      = "CUDA_PP_WAVEPP_SEQ_OUT"
+	ppWavePPRef64InEnv     = "CUDA_PP_WAVEPP_REF64_IN"
+	ppFidelityPrefixLen    = 128 // 8 blocks of 16 tokens
+	ppFidelitySuffixLen    = 16  // 1 block of 16 tokens
+	ppFidelityPromptLen    = ppFidelityPrefixLen + ppFidelitySuffixLen
+	ppFidelityDecodeTokens = 32
+	ppFidelityCalCount     = 8 // cal-0 (A/A) + 7 null replicates => FalseFailBound = 0.125
+	ppFidelityEvalCount    = 3 // eval-0..eval-2 (eval-0 is exact Phase B prompts[1])
 )
 
 // ppWavePPFidelityPromptSpec names one deterministic prompt sequence used by

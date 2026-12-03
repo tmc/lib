@@ -9,11 +9,11 @@ import (
 )
 
 const (
-	testCBinSHA    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	testGoBinSHA   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testPromptSHA  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-	testModelSHA   = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-	testOtherSHA   = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	testCBinSHA   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	testGoBinSHA  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	testPromptSHA = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	testModelSHA  = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	testOtherSHA  = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 )
 
 func testParityReceipts() (ParityReceipt, ParityReceipt) {

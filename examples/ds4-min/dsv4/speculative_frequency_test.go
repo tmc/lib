@@ -390,7 +390,7 @@ func (s *markovSpecState) Restore(snap Snapshot) error {
 }
 func (s *markovSpecState) Save(w io.Writer) error { return nil }
 func (s *markovSpecState) Load(r io.Reader) error { return nil }
-func (s *markovSpecState) Close() error                                         { return nil }
+func (s *markovSpecState) Close() error           { return nil }
 
 func (b *markovSpecBackend) NewState(int) (State, error) {
 	b.state = &markovSpecState{}
@@ -441,11 +441,11 @@ type markovTop1Drafter struct {
 	seed, pos int
 }
 
-func (d *markovTop1Drafter) Observe(int, int) error         { return nil }
-func (d *markovTop1Drafter) Prepare(seed, pos int) error    { d.seed, d.pos = seed, pos; return nil }
+func (d *markovTop1Drafter) Observe(int, int) error          { return nil }
+func (d *markovTop1Drafter) Prepare(seed, pos int) error     { d.seed, d.pos = seed, pos; return nil }
 func (d *markovTop1Drafter) PreparedSeed() (int, int, error) { return d.seed, d.pos, nil }
-func (d *markovTop1Drafter) CommitDrafts(int) error         { return nil }
-func (d *markovTop1Drafter) DiscardDrafts() error           { return nil }
+func (d *markovTop1Drafter) CommitDrafts(int) error          { return nil }
+func (d *markovTop1Drafter) DiscardDrafts() error            { return nil }
 func (d *markovTop1Drafter) Draft(seed, pos, max int) ([]int, error) {
 	out := make([]int, max)
 	cur := seed

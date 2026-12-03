@@ -225,11 +225,11 @@ func TestGateHWReceiptCLI(t *testing.T) {
 	}
 
 	tests := []struct {
-		name          string
-		args          []string
-		wantCode      int
-		wantHWStatus  string
-		wantSubstr    []string
+		name         string
+		args         []string
+		wantCode     int
+		wantHWStatus string
+		wantSubstr   []string
 	}{
 		{
 			name:         "omitted hw-receipt -> SKIP",

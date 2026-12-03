@@ -38,28 +38,28 @@ type State struct {
 // the loader's device. Raw functions used without a Pin bypass its lifetime
 // protection. A Service must not be copied after use.
 type Service struct {
-	requests    sync.RWMutex
-	mutations   sync.RWMutex
-	mu          sync.Mutex
-	table       generationTable
-	loader      Loader
-	acquire     func(context.Context, string) (io.Closer, error)
-	rawAcquire  func(context.Context, string) (io.Closer, error)
-	waits       acquireWaits
-	states      map[string]State
-	settings    map[string]kernelSettings
-	reports     *reportEvents
-	graphs      *graphRegistry
-	versionKeys map[*generation]string
-	pending     map[*PendingLaunch]struct{}
-	graphWork   map[*GraphLaunch]struct{}
-	fixtures    map[*Fixture]struct{}
-	newReplay   func(string, replaySpec, replayPolicy, []replayDeviceBinding) (replayBackend, error)
-	cleanup     map[*requestCleanup]struct{}
-	closing     *requestCleanup
-	closed      bool
-	poison      error
-	checking    map[string]*pushCheck
+	requests     sync.RWMutex
+	mutations    sync.RWMutex
+	mu           sync.Mutex
+	table        generationTable
+	loader       Loader
+	acquire      func(context.Context, string) (io.Closer, error)
+	rawAcquire   func(context.Context, string) (io.Closer, error)
+	waits        acquireWaits
+	states       map[string]State
+	settings     map[string]kernelSettings
+	reports      *reportEvents
+	graphs       *graphRegistry
+	versionKeys  map[*generation]string
+	pending      map[*PendingLaunch]struct{}
+	graphWork    map[*GraphLaunch]struct{}
+	fixtures     map[*Fixture]struct{}
+	newReplay    func(string, replaySpec, replayPolicy, []replayDeviceBinding) (replayBackend, error)
+	cleanup      map[*requestCleanup]struct{}
+	closing      *requestCleanup
+	closed       bool
+	poison       error
+	checking     map[string]*pushCheck
 	watch        watchState
 	stages       stageRegistry
 	modules      moduleRegistry

@@ -252,7 +252,7 @@ func TestLMHeadHotSwapLive(t *testing.T) {
 	// Allocate deterministic BF16 weights and normalized hidden state.
 	hW := make([]uint16, rows*cols)
 	for r := 0; r < rows; r++ {
-		val := float32(((r%17)-8)) * 0.01
+		val := float32(((r % 17) - 8)) * 0.01
 		if r == 1337%rows {
 			val = 0.25 // clear argmax target
 		}

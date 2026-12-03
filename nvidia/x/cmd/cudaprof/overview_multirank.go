@@ -135,30 +135,30 @@ type timelineRankStat struct {
 // timelineSkewEvent represents one matched cross-rank collective barrier with
 // arrival skew (max(start_r) - min(start_r)) and straggler attribution.
 type timelineSkewEvent struct {
-	Op                  string `json:"op"`
-	Kernel              string `json:"kernel"`
-	Label               string `json:"label"`
-	Start               int64  `json:"start_ns"`     // earliest rank arrival (relative to origin)
-	MaxStart            int64  `json:"max_start_ns"` // straggler rank arrival (relative to origin)
-	End                 int64  `json:"end_ns"`       // latest rank completion (relative to origin)
-	SkewNanos           int64  `json:"skew_ns"`
-	SkewText            string `json:"skew_text"`
-	EarlyRank           int    `json:"early_rank"`
-	StragglerRank       int    `json:"straggler_rank"`
-	StragglerDevice     uint32 `json:"straggler_device"`
-	StragglerPID        uint32 `json:"straggler_pid,omitempty"`
-	StragglerLabel      string `json:"straggler_label"`
-	ParticipatingRanks  int    `json:"participating_ranks"`
-	WorldSize           int    `json:"world_size"`
-	NVTXScope           string `json:"nvtx_scope,omitempty"`
-	StragglerHostLabel  string `json:"straggler_host_label,omitempty"`
-	StragglerSiteID     string `json:"straggler_site_id,omitempty"`
-	StragglerHostStart  int64  `json:"straggler_host_start_ns,omitempty"`
-	StragglerHostEnd    int64  `json:"straggler_host_end_ns,omitempty"`
-	StragglerIdleNanos  int64  `json:"straggler_idle_ns,omitempty"`
-	StragglerGapStart   int64  `json:"straggler_gap_start_ns,omitempty"`
-	StragglerGapEnd     int64  `json:"straggler_gap_end_ns,omitempty"`
-	StragglerRefID      string `json:"straggler_ref_id,omitempty"`
+	Op                 string `json:"op"`
+	Kernel             string `json:"kernel"`
+	Label              string `json:"label"`
+	Start              int64  `json:"start_ns"`     // earliest rank arrival (relative to origin)
+	MaxStart           int64  `json:"max_start_ns"` // straggler rank arrival (relative to origin)
+	End                int64  `json:"end_ns"`       // latest rank completion (relative to origin)
+	SkewNanos          int64  `json:"skew_ns"`
+	SkewText           string `json:"skew_text"`
+	EarlyRank          int    `json:"early_rank"`
+	StragglerRank      int    `json:"straggler_rank"`
+	StragglerDevice    uint32 `json:"straggler_device"`
+	StragglerPID       uint32 `json:"straggler_pid,omitempty"`
+	StragglerLabel     string `json:"straggler_label"`
+	ParticipatingRanks int    `json:"participating_ranks"`
+	WorldSize          int    `json:"world_size"`
+	NVTXScope          string `json:"nvtx_scope,omitempty"`
+	StragglerHostLabel string `json:"straggler_host_label,omitempty"`
+	StragglerSiteID    string `json:"straggler_site_id,omitempty"`
+	StragglerHostStart int64  `json:"straggler_host_start_ns,omitempty"`
+	StragglerHostEnd   int64  `json:"straggler_host_end_ns,omitempty"`
+	StragglerIdleNanos int64  `json:"straggler_idle_ns,omitempty"`
+	StragglerGapStart  int64  `json:"straggler_gap_start_ns,omitempty"`
+	StragglerGapEnd    int64  `json:"straggler_gap_end_ns,omitempty"`
+	StragglerRefID     string `json:"straggler_ref_id,omitempty"`
 }
 
 // isCollectiveKernelName reports whether a lowercased CUDA kernel name is a

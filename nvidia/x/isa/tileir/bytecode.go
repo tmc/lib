@@ -741,7 +741,7 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 		bfn := &BytecodeFunction{
 			Name: strTable[nameIndex], SignatureIndex: int(signatureIndex), Signature: sig,
 			EntryFlag: flags, IsEntry: flags&FuncKindKernel != 0,
-			IsPrivate: flags&FuncVisibilityPrivate != 0,
+			IsPrivate:   flags&FuncVisibilityPrivate != 0,
 			HasOptHints: hasOptHints, OptHints: optHintsStr, OptHintsBytes: optHintsBytes,
 			LocIndex: int(location), BodyBytes: body,
 		}

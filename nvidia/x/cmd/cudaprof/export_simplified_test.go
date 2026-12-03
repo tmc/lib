@@ -497,7 +497,7 @@ func TestExportSimplifiedSGLangPythonAndMultiProcess(t *testing.T) {
 	b.traceActivity("kernel", "flashinfer::BatchDecodeWithPagedKVCacheKernel", 0, 7, 2*ms, 3*ms, 11)
 	b.append(wire.KindAPI, map[string]any{
 		"kind": "api", "domain": "driver",
-		"start": uint64(1*ms), "end": uint64(1_500_000),
+		"start": uint64(1 * ms), "end": uint64(1_500_000),
 		"process_id": uint32(1003), "thread_id": uint32(1003),
 		"correlation": uint32(11), "callback_id": uint32(cupti.DriverCBIDCuLaunchKernel),
 	})

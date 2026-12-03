@@ -150,17 +150,17 @@ func TestAnalyzeGraphLoopPassesLooped3x(t *testing.T) {
 	}
 
 	wantSecs := []struct {
-		name         string
-		kind         string
-		pass         int
-		layerStart   int
-		layerEnd     int
-		visitCount   int
-		launches     int
-		totalNanos   int64
-		meanNanos    int64
-		speedup      float64
-		deltaPct     float64
+		name       string
+		kind       string
+		pass       int
+		layerStart int
+		layerEnd   int
+		visitCount int
+		launches   int
+		totalNanos int64
+		meanNanos  int64
+		speedup    float64
+		deltaPct   float64
 	}{
 		{"Prefix", "prefix", 0, 0, 5, 5, 45, 1_500_000, 500_000, 0, 0},
 		{"Pass 1", "pass", 1, 5, 15, 10, 90, 3_600_000, 1_200_000, 1.0, 0},

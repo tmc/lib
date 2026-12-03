@@ -14,14 +14,14 @@ import (
 
 func TestParseEPDistribution(t *testing.T) {
 	tests := []struct {
-		name              string
-		input             string
-		wantSteps         int
-		wantFirst         []int64
-		wantNumRanks      int
-		wantExpertsPerRk  int
-		wantHiddenBytes   int64
-		wantErrSubstr     string
+		name             string
+		input            string
+		wantSteps        int
+		wantFirst        []int64
+		wantNumRanks     int
+		wantExpertsPerRk int
+		wantHiddenBytes  int64
+		wantErrSubstr    string
 	}{
 		{
 			name: "steps wrapper with metadata",
@@ -317,12 +317,12 @@ func TestAnalyzeRanksEPMeasuredP2PBytes(t *testing.T) {
 	makeP2PCapture := func(dev, peer uint32, bytes uint64) *obsprofcore.Capture {
 		acts := []map[string]any{
 			{
-				"device":    dev,
-				"stream":    7,
-				"subtype":   "kernel",
-				"name":      "_ZN7deep_ep9intranode8dispatchILi32ELb0EEEvPiiPKvS4_Pfi",
-				"start":     1_000_000,
-				"end":       1_200_000,
+				"device":  dev,
+				"stream":  7,
+				"subtype": "kernel",
+				"name":    "_ZN7deep_ep9intranode8dispatchILi32ELb0EEEvPiiPKvS4_Pfi",
+				"start":   1_000_000,
+				"end":     1_200_000,
 			},
 			{
 				"device":        dev,

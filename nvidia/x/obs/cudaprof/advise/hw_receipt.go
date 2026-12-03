@@ -432,9 +432,9 @@ func hwBaselineVerdict(sum *HWBaselineSummary) string {
 // hwSnapshotV1 mirrors gpustraggler's JSONSnapshot (version 1) without
 // importing nvidia/x/obs/straggler.
 type hwSnapshotV1 struct {
-	Version int           `json:"version"`
-	Runs    []hwGPURunV1  `json:"runs"`
-	Report  *hwReportV1   `json:"report,omitempty"`
+	Version int          `json:"version"`
+	Runs    []hwGPURunV1 `json:"runs"`
+	Report  *hwReportV1  `json:"report,omitempty"`
 }
 
 type hwDeviceV1 struct {

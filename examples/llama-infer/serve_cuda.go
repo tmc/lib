@@ -232,14 +232,14 @@ type serveStep struct {
 	// see attentionSplits and setAttentionVariant. combineMutant, set only
 	// by tests, makes ServeAttentionCombine join one split fewer than
 	// attention wrote.
-	splitsOverride      int
-	combineMutant       bool
+	splitsOverride int
+	combineMutant  bool
 	// verifyRows, if positive, makes steps of up to verifyRows rows
 	// compute each row as a 1-row step does; see setVerifyRows.
 	// verifyPartial holds the split results that needs, if the arena's
 	// partial is too small.
-	verifyRows    int
-	verifyPartial cuda.Slice[float32]
+	verifyRows          int
+	verifyPartial       cuda.Slice[float32]
 	skipFinalNormMutant bool
 	// tiled reports whether prefill rows are attended in tiles of up to
 	// prefillTile rows, as the model's shape allows unless the settings

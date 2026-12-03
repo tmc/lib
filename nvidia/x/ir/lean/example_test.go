@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/ir/contract"
-	"github.com/tmc/lib/nvidia/x/isa/tileir"
 	"github.com/tmc/lib/nvidia/x/ir/lean"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
 func ExampleVerify() {

@@ -360,14 +360,14 @@ func compareFloat32Outputs(a, b []float32) (NonDeterministicKernel, bool) {
 	n := min(len(a), len(b))
 	total := max(len(a), len(b))
 	var (
-		bitDiffs   int
-		maxULP     uint64
-		maxAbs     float64
-		hasNaN     bool
-		hasInf     bool
-		firstIdx   = -1
-		baseBits   uint32
-		pertBits   uint32
+		bitDiffs int
+		maxULP   uint64
+		maxAbs   float64
+		hasNaN   bool
+		hasInf   bool
+		firstIdx = -1
+		baseBits uint32
+		pertBits uint32
 	)
 	for i := range n {
 		ba := math.Float32bits(a[i])

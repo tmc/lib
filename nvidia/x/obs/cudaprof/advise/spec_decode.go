@@ -372,14 +372,14 @@ func AnalyzeSpecDecode(records timeline.Records, opts SpecDecodeOptions) SpecDec
 
 	var rep SpecDecodeReport
 	var (
-		totalDraftNs      int64
-		totalVerifyNs     int64
-		totalRollbackNs   int64
-		totalTpSyncNs     int64
-		draftTokSum       int
-		draftTokSteps     int
-		acceptedTokSum    int
-		acceptedTokSteps  int
+		totalDraftNs     int64
+		totalVerifyNs    int64
+		totalRollbackNs  int64
+		totalTpSyncNs    int64
+		draftTokSum      int
+		draftTokSteps    int
+		acceptedTokSum   int
+		acceptedTokSteps int
 	)
 
 	for i, sa := range stepActs {

@@ -588,7 +588,7 @@ func TestFleetComparabilityBuildWindowAnnotateGraphsAndTolerance(t *testing.T) {
 	t.Run("pair-relative tolerance allows <=5% step and collective jitter", func(t *testing.T) {
 		a := makeArm("a", 128, 6720, "rev-aaa", "steady", false)
 		b := makeArm("b", 126, 6650, "rev-aaa", "steady", false) // 1.6% step diff, 1.0% collective diff
-		a[0].Steps = 127                                          // 0.8% replica jitter
+		a[0].Steps = 127                                         // 0.8% replica jitter
 		a[0].Collectives = 6700
 		a[0].CollectiveByKernel["all_reduce_1shot_push_kernel"] = 6700
 

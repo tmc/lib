@@ -68,11 +68,11 @@ type draftSlotState struct {
 // P+K-1) and verifying with the target accepting a tokens (0 <= a <= K):
 //   - committed grows by pendingDraft[:a] (positions P+1 .. P+a).
 //   - draftKVPos rolls back to min(draftKVPos, P+1+a):
-//     * If a < K: draftKVPos = P+1+a, so stale draft KV entries at > P+a are
-//       discarded and overwritten on the next step starting at P+1+a.
-//     * If a == K: draftKVPos = P+K (since draft only ran up to P+K-1), so
-//       the next Draft at P+K+1 catches up by running [d_{K-1}, bonus] at
-//       positions [P+K, P+K+1] in a single 2-row step.
+//   - If a < K: draftKVPos = P+1+a, so stale draft KV entries at > P+a are
+//     discarded and overwritten on the next step starting at P+1+a.
+//   - If a == K: draftKVPos = P+K (since draft only ran up to P+K-1), so
+//     the next Draft at P+K+1 catches up by running [d_{K-1}, bonus] at
+//     positions [P+K, P+K+1] in a single 2-row step.
 type draftModelDrafter struct {
 	stepper      draftStepper
 	batchStepper batchDraftStepper

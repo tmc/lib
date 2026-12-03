@@ -14,8 +14,8 @@ import (
 type SubstitutionEvent struct {
 	Stage       int
 	OwnerReqID  int64
-	OldVictim   int // logical block ID being replaced
-	Replacement int // replacement logical block ID, or -1 if backed by a free block
+	OldVictim   int    // logical block ID being replaced
+	Replacement int    // replacement logical block ID, or -1 if backed by a free block
 	Kind        string // "acquire" or "release" or "rollback"
 	Coverage    int    // owner's total escrowed blocks immediately after this micro-step
 	Required    int    // owner's required N_suf(e)
@@ -36,11 +36,11 @@ func (e *stageEscrow) total() int {
 // victim-substitution transaction so a shortfall can release only the new
 // replacements and leave prior reservations intact.
 type pendingReplacement struct {
-	stage      int
-	ownerID    int64
-	oldVictim  int
-	useFree    bool
-	newVictim  int // valid when !useFree
+	stage     int
+	ownerID   int64
+	oldVictim int
+	useFree   bool
+	newVictim int // valid when !useFree
 }
 
 // unreservedFreeLocked returns free blocks in stage s above the capacity floor

@@ -60,10 +60,10 @@ func TestSelectCommonFP8SpecAlgo(t *testing.T) {
 	})
 
 	t.Run("skips SplitK>1 and falls back to common M=8 candidate", func(t *testing.T) {
-		p1Bad := mk(10, 128, 1, 0)       // fails M=8
-		splitK := mk(11, 128, 2, 0)      // nondeterministic SplitK
-		redNonZero := mk(12, 128, 1, 1)  // nondeterministic ReductionScheme
-		common := mk(30, 64, 1, 0)       // passes all widths
+		p1Bad := mk(10, 128, 1, 0)      // fails M=8
+		splitK := mk(11, 128, 2, 0)     // nondeterministic SplitK
+		redNonZero := mk(12, 128, 1, 1) // nondeterministic ReductionScheme
+		common := mk(30, 64, 1, 0)      // passes all widths
 		got, ws, preserved, ok := selectCommonFP8SpecAlgo(
 			widths, p1Bad, [][]fakeAlgo{{p1Bad, splitK, redNonZero}, {common}}, keyOf,
 			func(w int, a fakeAlgo) (uint, bool) {

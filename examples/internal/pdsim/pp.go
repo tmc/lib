@@ -172,18 +172,18 @@ func PPOpProfileFromPDCost(m *pdcost.Model, comp pdcost.Composition) (PPOpProfil
 // PPModelShape describes the Llama-family transformer geometry used to compute
 // activation hand-off bytes and per-stage KV and weight memory.
 type PPModelShape struct {
-	Layers            int `json:"layers"`
-	HiddenSize        int `json:"hidden_size"`
-	IntermediateSize  int `json:"intermediate_size"`
-	QHeads            int `json:"q_heads"`
-	KVHeads           int `json:"kv_heads"`
-	HeadDim           int `json:"head_dim"`
-	VocabSize         int `json:"vocab_size"`
-	WeightBytes       int `json:"weight_bytes"`                  // e.g. 2 for bf16, 1 for fp8
-	EmbedBytes        int `json:"embed_bytes,omitempty"`         // defaults to WeightBytes when 0
-	KVElementBytes    int `json:"kv_element_bytes"`              // e.g. 2 for bf16, 1 for fp8
-	ActivationBytes   int `json:"activation_bytes,omitempty"`    // defaults to DefaultPPActivationBytes (4) when 0
-	TiedEmbeddings    bool `json:"tied_embeddings,omitempty"`    // only saves memory when Stages == 1
+	Layers           int  `json:"layers"`
+	HiddenSize       int  `json:"hidden_size"`
+	IntermediateSize int  `json:"intermediate_size"`
+	QHeads           int  `json:"q_heads"`
+	KVHeads          int  `json:"kv_heads"`
+	HeadDim          int  `json:"head_dim"`
+	VocabSize        int  `json:"vocab_size"`
+	WeightBytes      int  `json:"weight_bytes"`               // e.g. 2 for bf16, 1 for fp8
+	EmbedBytes       int  `json:"embed_bytes,omitempty"`      // defaults to WeightBytes when 0
+	KVElementBytes   int  `json:"kv_element_bytes"`           // e.g. 2 for bf16, 1 for fp8
+	ActivationBytes  int  `json:"activation_bytes,omitempty"` // defaults to DefaultPPActivationBytes (4) when 0
+	TiedEmbeddings   bool `json:"tied_embeddings,omitempty"`  // only saves memory when Stages == 1
 }
 
 // Validate checks that all required geometry dimensions are positive.

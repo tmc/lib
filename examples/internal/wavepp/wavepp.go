@@ -116,19 +116,19 @@ type Admission struct {
 
 // Stats reports cumulative admission and eviction counts.
 type Stats struct {
-	Admissions         int
-	AdmissionRejects   int
-	Materializations   int
-	Finishes           int
-	Cancellations      int
-	Substitutions      int
-	ReconcileRounds    int
-	ReconcileTrims     int
-	StageEvictions     int
-	TreeEvictions      int
-	OversizedBypasses  int
-	HintBoundedAdmits  int
-	HintStaleOver      int
+	Admissions        int
+	AdmissionRejects  int
+	Materializations  int
+	Finishes          int
+	Cancellations     int
+	Substitutions     int
+	ReconcileRounds   int
+	ReconcileTrims    int
+	StageEvictions    int
+	TreeEvictions     int
+	OversizedBypasses int
+	HintBoundedAdmits int
+	HintStaleOver     int
 }
 
 // StageSnapshot summarizes one stage's observable pool state.
@@ -148,8 +148,8 @@ type StageSnapshot struct {
 type reqPhase int
 
 const (
-	phasePending   reqPhase = iota // in step-by-step admission before CommitAdmit
-	phaseAdmitted                  // committed across all stages; waiting/executing materialization
+	phasePending  reqPhase = iota // in step-by-step admission before CommitAdmit
+	phaseAdmitted                 // committed across all stages; waiting/executing materialization
 )
 
 type requestState struct {
@@ -225,8 +225,8 @@ type Coordinator struct {
 	reqs          map[int64]*requestState
 	stats         Stats
 
-	subLog           []SubstitutionEvent
-	subOrderViolated bool
+	subLog            []SubstitutionEvent
+	subOrderViolated  bool
 	observer          func(SubstitutionEvent)
 	ledger            Ledger
 	multiBlockNodes   bool

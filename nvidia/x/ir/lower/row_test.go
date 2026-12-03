@@ -1221,13 +1221,13 @@ func TestRowKernelPredicatedTailCanary(t *testing.T) {
 //     and NaN-poisoned OOB predicated-tail canaries.
 func TestCompileForResidualRMSNormFlashInfer0618BF16(t *testing.T) {
 	tests := []struct {
-		name      string
-		rows      int
-		dim       int
-		eps       float32
-		pdl       bool
+		name       string
+		rows       int
+		dim        int
+		eps        float32
+		pdl        bool
 		wantBlocks int
-		wantPow2  bool
+		wantPow2   bool
 	}{
 		{"pl20_d960_e1e5_pdl", 5, 960, 1e-5, true, 4, false},
 		{"pl20_d960_e1e5_nopdl", 5, 960, 1e-5, false, 4, false},

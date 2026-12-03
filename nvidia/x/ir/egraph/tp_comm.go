@@ -793,7 +793,7 @@ func (m TPCollectiveCostModel) payloadBytes(elemBytes int) float64 {
 	if cols <= 0 {
 		cols = 4096
 	}
-	return float64(rows*cols*elemBytes)
+	return float64(rows * cols * elemBytes)
 }
 
 func (m TPCollectiveCostModel) gemmComputeNs(tp, elemBytes int, tflops, hbmGBs float64) float64 {

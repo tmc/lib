@@ -875,13 +875,13 @@ func analyzeLaunchPhases(
 
 	// Detect staging memcpys immediately around 2-shot / custom all-reduce collectives.
 	type collectiveSpan struct {
-		journal     string
-		device      uint32
-		start, end  int64
-		hasCall     bool
-		callStart   int64
-		callEnd     int64
-		phase       Phase
+		journal    string
+		device     uint32
+		start, end int64
+		hasCall    bool
+		callStart  int64
+		callEnd    int64
+		phase      Phase
 	}
 	var collectives []collectiveSpan
 	for idx, phase := range activityPhase {

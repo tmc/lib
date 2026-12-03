@@ -467,8 +467,8 @@ type rollbackSampledDrafter struct {
 	lookahead []int
 }
 
-func (d *rollbackSampledDrafter) Observe(int, int) error         { return nil }
-func (d *rollbackSampledDrafter) Prepare(seed, pos int) error    { d.seed, d.pos = seed, pos; return nil }
+func (d *rollbackSampledDrafter) Observe(int, int) error          { return nil }
+func (d *rollbackSampledDrafter) Prepare(seed, pos int) error     { d.seed, d.pos = seed, pos; return nil }
 func (d *rollbackSampledDrafter) PreparedSeed() (int, int, error) { return d.seed, d.pos, nil }
 func (d *rollbackSampledDrafter) Draft(seed, pos, max int) ([]int, error) {
 	n := min(max, len(d.proposal))

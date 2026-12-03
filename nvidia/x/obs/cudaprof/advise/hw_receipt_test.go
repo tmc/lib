@@ -231,11 +231,11 @@ func TestHWReceiptCorrelationAndTable(t *testing.T) {
 	slowSum := SummarizeHWReceipts([]string{"slow.json"}, slowGPUs)
 
 	tests := []struct {
-		name        string
-		base        *HWBaselineSummary
-		stragglers  []StragglerCount
-		wantStatus  string
-		wantSubstr  string
+		name       string
+		base       *HWBaselineSummary
+		stragglers []StragglerCount
+		wantStatus string
+		wantSubstr string
 	}{
 		{
 			name:       "straggler on healthy hardware -> software/host-straggler",

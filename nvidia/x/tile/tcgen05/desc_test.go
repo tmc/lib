@@ -577,9 +577,9 @@ __global__ void sdesc_probe(uint64_t desc, int kbytes, uint32_t* out) {
 }
 `
 	cases := []struct {
-		name    string
-		desc    SharedDesc
-		wantSw  uint32
+		name   string
+		desc   SharedDesc
+		wantSw uint32
 	}{
 		{
 			name: "swizzle_none",

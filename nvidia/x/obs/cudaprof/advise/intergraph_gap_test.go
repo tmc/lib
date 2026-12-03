@@ -12,8 +12,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/internal/obsprofcore"
 )
 
-func intPtr(v int) *int          { return &v }
-func u64Ptr(v uint64) *uint64    { return &v }
+func intPtr(v int) *int       { return &v }
+func u64Ptr(v uint64) *uint64 { return &v }
 
 func TestAnalyzeInterGraphGapBreakdown(t *testing.T) {
 	// 5 graph replays, each 1.0 ms (1_000_000 ns), separated by 4 gaps:

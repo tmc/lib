@@ -167,7 +167,6 @@ type harnessResult struct {
 	RingAfter  int    `json:"ring_after"`
 	Cycles     int    `json:"cycles"`
 
-
 	Scenario      string `json:"scenario"`
 	Threads       int    `json:"threads"`
 	Buffers       int    `json:"buffers"`
@@ -215,11 +214,11 @@ type harnessResult struct {
 	// module-chains and pcsampling/pmsampling: how many API and resource
 	// callbacks the stub delivered to the producer, and how many PC/PM
 	// sampling enables, starts, stops, and stall reasons were observed.
-	Fired             int    `json:"fired"`
-	EnableCalls       uint   `json:"enable_calls"`
-	StartCalls        uint   `json:"start_calls"`
-	StopCalls         uint   `json:"stop_calls"`
-	DisableCalls      uint   `json:"disable_calls"`
+	Fired                   int    `json:"fired"`
+	EnableCalls             uint   `json:"enable_calls"`
+	StartCalls              uint   `json:"start_calls"`
+	StopCalls               uint   `json:"stop_calls"`
+	DisableCalls            uint   `json:"disable_calls"`
 	EnabledBefore           int    `json:"enabled_before"`
 	EnabledAfterStart       int    `json:"enabled_after_start"`
 	StartedBefore           int    `json:"started_before"`
@@ -232,7 +231,7 @@ type harnessResult struct {
 	ClockCalibratedBefore   int    `json:"clock_calibrated_before"`
 	ClockCalibrationsBefore uint   `json:"clock_calibrations_before"`
 	ClockCalibrationsAfter  uint   `json:"clock_calibrations_after"`
-	ConfiguredReasons uint64 `json:"configured_reasons"`
+	ConfiguredReasons       uint64 `json:"configured_reasons"`
 
 	// pcsampling-before-module only: whether the producer folded the
 	// stub's sample before the module loaded.
@@ -276,24 +275,24 @@ type harnessResult struct {
 }
 
 type pcSampleRecord struct {
-	Kind     string            `json:"kind"`
-	ModuleID uint32            `json:"module_id"`
-	Offset   uint64            `json:"pc_offset"`
-	Samples  uint64            `json:"pc_samples"`
-	Function string            `json:"pc_function"`
-	Reasons  map[string]uint64 `json:"pc_reasons"`
-	Period   uint32            `json:"pc_period"`
-	Distinct uint              `json:"pc_distinct"`
-	Written  uint              `json:"pc_written"`
-	Folded   uint64            `json:"pc_folded"`
-	Total    uint64            `json:"pc_total"`
-	NonUser    uint64 `json:"pc_non_user"`
-	Dropped    uint64 `json:"pc_dropped"`
-	Unkeyed    uint64 `json:"pc_unkeyed"`
-	StartCalls uint64 `json:"pc_start_calls"`
-	StopCalls  uint64 `json:"pc_stop_calls"`
-	StartNanos uint64 `json:"pc_start_nanos"`
-	StopNanos  uint64 `json:"pc_stop_nanos"`
+	Kind       string            `json:"kind"`
+	ModuleID   uint32            `json:"module_id"`
+	Offset     uint64            `json:"pc_offset"`
+	Samples    uint64            `json:"pc_samples"`
+	Function   string            `json:"pc_function"`
+	Reasons    map[string]uint64 `json:"pc_reasons"`
+	Period     uint32            `json:"pc_period"`
+	Distinct   uint              `json:"pc_distinct"`
+	Written    uint              `json:"pc_written"`
+	Folded     uint64            `json:"pc_folded"`
+	Total      uint64            `json:"pc_total"`
+	NonUser    uint64            `json:"pc_non_user"`
+	Dropped    uint64            `json:"pc_dropped"`
+	Unkeyed    uint64            `json:"pc_unkeyed"`
+	StartCalls uint64            `json:"pc_start_calls"`
+	StopCalls  uint64            `json:"pc_stop_calls"`
+	StartNanos uint64            `json:"pc_start_nanos"`
+	StopNanos  uint64            `json:"pc_stop_nanos"`
 }
 
 type pmSampleRecord struct {

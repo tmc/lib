@@ -131,7 +131,7 @@ func TestDSparkPrefillChunkPlan(t *testing.T) {
 		})
 	}
 	invalid := []struct {
-		name                                             string
+		name                                            string
 		position, total, context, runtimeWidth, capRows int
 	}{
 		{"negative-pos", -1, 2, 16, 4, 4},

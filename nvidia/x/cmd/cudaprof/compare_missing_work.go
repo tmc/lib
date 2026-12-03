@@ -372,14 +372,14 @@ func detectMissingWork(diff []FamilyCountDelta, base, target map[string]*familyT
 	}
 
 	item := advise.Item{
-		Rule:          "missing-work",
-		Severity:      advise.SeverityReadFirst,
-		Category:      cat,
-		EvidenceLevel: advise.EvidenceObserved,
-		Location:      advise.Location{Kernel: primaryKernel},
-		Finding:       b.String(),
+		Rule:                     "missing-work",
+		Severity:                 advise.SeverityReadFirst,
+		Category:                 cat,
+		EvidenceLevel:            advise.EvidenceObserved,
+		Location:                 advise.Location{Kernel: primaryKernel},
+		Finding:                  b.String(),
 		ActionableRecommendation: "Do not trust an apparent speedup until per-step collective and compute launch counts match the baseline. Verify numerical output parity (logits/tokens), check module wrappers/overlays for accidentally bypassed all_reduce or EP hooks, and confirm TP/EP world size and layer counts.",
-		NextMeasurement: "Run output-parity verification against the baseline and inspect per-layer kernel sequences with cudaprof compare -stages or cudaprof diff.",
+		NextMeasurement:          "Run output-parity verification against the baseline and inspect per-layer kernel sequences with cudaprof compare -stages or cudaprof diff.",
 	}
 	return []advise.Item{item}
 }

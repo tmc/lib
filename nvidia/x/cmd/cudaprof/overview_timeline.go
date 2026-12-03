@@ -24,25 +24,25 @@ const (
 )
 
 type overviewTimeline struct {
-	Empty          bool                    `json:"empty"`
-	OriginNanos    int64                   `json:"origin_ns"`
-	SpanNanos      int64                   `json:"span_ns"`
-	MultiDevice    bool                    `json:"multi_device,omitempty"`
-	WorldSize      int                     `json:"world_size,omitempty"`
-	Downsampled    bool                    `json:"downsampled,omitempty"`
-	Summary        timelineSummary         `json:"summary"`
-	Ranks          []timelineRankStat      `json:"ranks,omitempty"`
-	SkewEvents     []timelineSkewEvent     `json:"skew_events,omitempty"`
-	Scopes         []timelineScope         `json:"scopes"`
-	MaxDepth       int                     `json:"max_depth"`
-	GoBuild        *hostGoBuild            `json:"go_build,omitempty"`
-	HostLabel      string                  `json:"host_label,omitempty"`
-	HostLang       string                  `json:"host_lang,omitempty"`
-	HostLaneLabels []string                `json:"host_lane_labels,omitempty"`
-	HostProcesses  []hostProcessInfo       `json:"host_processes,omitempty"`
-	HostSpans      []hostTimelineSpan      `json:"host_spans,omitempty"`
-	HostMaxDepth   int                     `json:"host_max_depth,omitempty"`
-	Sources        map[string]hostCodeSite `json:"sources,omitempty"`
+	Empty          bool                        `json:"empty"`
+	OriginNanos    int64                       `json:"origin_ns"`
+	SpanNanos      int64                       `json:"span_ns"`
+	MultiDevice    bool                        `json:"multi_device,omitempty"`
+	WorldSize      int                         `json:"world_size,omitempty"`
+	Downsampled    bool                        `json:"downsampled,omitempty"`
+	Summary        timelineSummary             `json:"summary"`
+	Ranks          []timelineRankStat          `json:"ranks,omitempty"`
+	SkewEvents     []timelineSkewEvent         `json:"skew_events,omitempty"`
+	Scopes         []timelineScope             `json:"scopes"`
+	MaxDepth       int                         `json:"max_depth"`
+	GoBuild        *hostGoBuild                `json:"go_build,omitempty"`
+	HostLabel      string                      `json:"host_label,omitempty"`
+	HostLang       string                      `json:"host_lang,omitempty"`
+	HostLaneLabels []string                    `json:"host_lane_labels,omitempty"`
+	HostProcesses  []hostProcessInfo           `json:"host_processes,omitempty"`
+	HostSpans      []hostTimelineSpan          `json:"host_spans,omitempty"`
+	HostMaxDepth   int                         `json:"host_max_depth,omitempty"`
+	Sources        map[string]hostCodeSite     `json:"sources,omitempty"`
 	Streams        []timelineStream            `json:"streams"`
 	Gaps           []timelineGap               `json:"gaps"`
 	Tokens         []timelineTokenJump         `json:"tokens"`

@@ -345,27 +345,27 @@ type DeltaWindow struct {
 }
 
 type DeltaDecodeStep struct {
-	WallMS         float64            `json:"wall_ms"`
-	BusyMS         float64            `json:"busy_ms"`
-	IdleMS         float64            `json:"idle_ms"`
-	OverlapMS      float64            `json:"overlap_ms"`
-	GemmAllFiveMS  float64            `json:"gemm_all_five_ms"`
-	Kernels        float64            `json:"kernels"`
-	Ops            map[string]float64 `json:"ops"`
-	Steps          int                `json:"steps"`
-	Statistic      string             `json:"statistic"`
-	Median         DeltaDecodeMedian  `json:"median"`
-	OpsSumOverBusy float64            `json:"ops_sum_over_busy"`
-	StepBoundary   string             `json:"step_boundary,omitempty"`
-	Crosscheck         *DeltaCrosscheck `json:"crosscheck_cudaprof_iterations,omitempty"`
-	Servebench         *DeltaServebench `json:"servebench,omitempty"`
-	Uncaptured         *DeltaUncaptured `json:"uncaptured,omitempty"`
-	DraftTokens        *int             `json:"draft_tokens,omitempty"`
-	AcceptedTokens     *int             `json:"accepted_tokens,omitempty"`
-	SpecAlgo           string           `json:"spec_algo,omitempty"`
-	SpecStage          string           `json:"spec_stage,omitempty"`
-	NSPerStep          *float64         `json:"ns_per_step,omitempty"`
-	NSPerAcceptedToken *float64         `json:"ns_per_accepted_token,omitempty"`
+	WallMS             float64            `json:"wall_ms"`
+	BusyMS             float64            `json:"busy_ms"`
+	IdleMS             float64            `json:"idle_ms"`
+	OverlapMS          float64            `json:"overlap_ms"`
+	GemmAllFiveMS      float64            `json:"gemm_all_five_ms"`
+	Kernels            float64            `json:"kernels"`
+	Ops                map[string]float64 `json:"ops"`
+	Steps              int                `json:"steps"`
+	Statistic          string             `json:"statistic"`
+	Median             DeltaDecodeMedian  `json:"median"`
+	OpsSumOverBusy     float64            `json:"ops_sum_over_busy"`
+	StepBoundary       string             `json:"step_boundary,omitempty"`
+	Crosscheck         *DeltaCrosscheck   `json:"crosscheck_cudaprof_iterations,omitempty"`
+	Servebench         *DeltaServebench   `json:"servebench,omitempty"`
+	Uncaptured         *DeltaUncaptured   `json:"uncaptured,omitempty"`
+	DraftTokens        *int               `json:"draft_tokens,omitempty"`
+	AcceptedTokens     *int               `json:"accepted_tokens,omitempty"`
+	SpecAlgo           string             `json:"spec_algo,omitempty"`
+	SpecStage          string             `json:"spec_stage,omitempty"`
+	NSPerStep          *float64           `json:"ns_per_step,omitempty"`
+	NSPerAcceptedToken *float64           `json:"ns_per_accepted_token,omitempty"`
 }
 
 type DeltaDecodeMedian struct {

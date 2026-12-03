@@ -110,19 +110,19 @@ type attemptEditEvent struct {
 }
 
 type attemptCheckResult struct {
-	Timestamp    string              `json:"timestamp"`
-	Iteration    int                 `json:"iteration"`
-	Rev          uint64              `json:"rev"`
-	OverallPass  bool                `json:"overall_pass"`
+	Timestamp    string            `json:"timestamp"`
+	Iteration    int               `json:"iteration"`
+	Rev          uint64            `json:"rev"`
+	OverallPass  bool              `json:"overall_pass"`
 	Stage        cudakorrect.Stage `json:"stage,omitempty"`
 	Outcome      string            `json:"outcome,omitempty"`
-	Reason       string              `json:"reason,omitempty"`
-	Holdout      *holdoutResult      `json:"holdout,omitempty"`
-	ErrorCount   int                 `json:"error_count"`
-	WarningCount int                 `json:"warning_count"`
-	TxtarSHA256  string              `json:"txtar_sha256,omitempty"`
-	ReceiptID    string              `json:"receipt_id,omitempty"`
-	GenerationID string              `json:"generation_id,omitempty"`
+	Reason       string            `json:"reason,omitempty"`
+	Holdout      *holdoutResult    `json:"holdout,omitempty"`
+	ErrorCount   int               `json:"error_count"`
+	WarningCount int               `json:"warning_count"`
+	TxtarSHA256  string            `json:"txtar_sha256,omitempty"`
+	ReceiptID    string            `json:"receipt_id,omitempty"`
+	GenerationID string            `json:"generation_id,omitempty"`
 }
 
 func (ns *notebookStore) active() *notebookSession {

@@ -355,7 +355,7 @@ func TestFleetSampleRunIdentityPersistence(t *testing.T) {
 			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
 		},
 		Files: map[string][]byte{
-			"capture-status.json":                statusBytes,
+			"capture-status.json":                   statusBytes,
 			"worker-process-7001-1-capture.journal": buildJournal(7001),
 			"worker-process-7002-1-capture.journal": buildJournal(7002),
 		},

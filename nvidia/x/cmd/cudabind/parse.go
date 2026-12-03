@@ -874,7 +874,7 @@ struct __nv_fp4x2_e2m1 { unsigned char __x; };
 #endif
 `
 	files := map[string]string{
-		"cuda_tile.h": tileHeader,
+		"cuda_tile.h":                 tileHeader,
 		filepath.Join("cuda", "tile"): tileHeader,
 		"cuda_fp16.h": `#pragma once
 struct alignas(2) __half { unsigned short __x; };

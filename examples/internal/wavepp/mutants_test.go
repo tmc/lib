@@ -120,7 +120,7 @@ func TestMutantLeaseWithoutEscrow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p1 := []int32{1, 2, 3, 4, 5, 6, 7, 8, 9}     // 3 blocks
+	p1 := []int32{1, 2, 3, 4, 5, 6, 7, 8, 9}      // 3 blocks
 	p2 := []int32{10, 11, 12, 13, 14, 15, 16, 17} // 2 blocks
 
 	// Req 1 takes 3 of 4 blocks on stage 1.

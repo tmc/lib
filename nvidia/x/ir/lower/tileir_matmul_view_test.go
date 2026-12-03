@@ -523,10 +523,10 @@ func buildMinimalELF64(sectionNames ...string) []byte {
 	// ELF64 header
 	ehdr := make([]byte, ehdrSize)
 	copy(ehdr[0:4], "\x7fELF")
-	ehdr[4] = 2 // ELFCLASS64
-	ehdr[5] = 1 // ELFDATA2LSB
-	ehdr[6] = 1 // EV_CURRENT
-	binary.LittleEndian.PutUint16(ehdr[16:18], 2) // ET_EXEC
+	ehdr[4] = 2                                     // ELFCLASS64
+	ehdr[5] = 1                                     // ELFDATA2LSB
+	ehdr[6] = 1                                     // EV_CURRENT
+	binary.LittleEndian.PutUint16(ehdr[16:18], 2)   // ET_EXEC
 	binary.LittleEndian.PutUint16(ehdr[18:20], 190) // EM_CUDA
 	binary.LittleEndian.PutUint32(ehdr[20:24], 1)
 	binary.LittleEndian.PutUint64(ehdr[40:48], shoff)
@@ -610,7 +610,7 @@ func TestLowerMatmulMXFP8TransposeBSliceOffsetK2880(t *testing.T) {
 	// Up-half of paired w1 ([2*N, K]) must offset %SB by N*96 (not SliceOffset/32 = N*90).
 	const M, N, K = 16, 16, 2880
 	spec := egraph.ScaleSpecMXFP8(egraph.ScaleStorageFlat, egraph.ScaleVec1X)
-	ks := K / spec.BlockSize // 90
+	ks := K / spec.BlockSize         // 90
 	ksStride := AlignScaleStride(ks) // 96
 	if ks != 90 || ksStride != 96 {
 		t.Fatalf("unexpected ks=%d ksStride=%d", ks, ksStride)

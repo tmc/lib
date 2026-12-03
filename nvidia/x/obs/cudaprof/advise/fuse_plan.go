@@ -312,16 +312,16 @@ func analyzeFuseEvents(events []fuseEvent, top int) *FusePlanReport {
 	})
 
 	type chainAgg struct {
-		scope          string
-		scopeSource    string
-		kernels        []string
-		categories     []string
-		occurrences    int
-		totalKernelNs  int64
-		totalGapNs     int64
-		pointerAll     bool
-		streams        map[uint32]bool
-		graphIDs       map[uint32]bool
+		scope         string
+		scopeSource   string
+		kernels       []string
+		categories    []string
+		occurrences   int
+		totalKernelNs int64
+		totalGapNs    int64
+		pointerAll    bool
+		streams       map[uint32]bool
+		graphIDs      map[uint32]bool
 	}
 	aggs := make(map[string]*chainAgg)
 

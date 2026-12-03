@@ -23,28 +23,28 @@ const (
 )
 
 type compareHTMLPayload struct {
-	SharedSpanNs int64                  `json:"shared_span_ns"`
-	Base         compareHTMLTimeline    `json:"base"`
-	Target       compareHTMLTimeline    `json:"target"`
+	SharedSpanNs int64                   `json:"shared_span_ns"`
+	Base         compareHTMLTimeline     `json:"base"`
+	Target       compareHTMLTimeline     `json:"target"`
 	BarrierArcs  []compareHTMLBarrierArc `json:"barrier_arcs"`
 }
 
 type compareHTMLTimeline struct {
-	Label       string                 `json:"label"`
-	OriginNs    int64                  `json:"origin_ns"`
-	SpanNs      int64                  `json:"span_ns"`
-	KernelCount int                    `json:"kernel_count"`
-	Downsampled bool                   `json:"downsampled,omitempty"`
-	Lanes       []compareHTMLLane      `json:"lanes"`
-	Barriers    []compareHTMLBarrier   `json:"barriers"`
+	Label       string               `json:"label"`
+	OriginNs    int64                `json:"origin_ns"`
+	SpanNs      int64                `json:"span_ns"`
+	KernelCount int                  `json:"kernel_count"`
+	Downsampled bool                 `json:"downsampled,omitempty"`
+	Lanes       []compareHTMLLane    `json:"lanes"`
+	Barriers    []compareHTMLBarrier `json:"barriers"`
 }
 
 type compareHTMLLane struct {
-	Label  string               `json:"label"`
-	Device uint32               `json:"device"`
-	Stream uint32               `json:"stream"`
-	Rank   string               `json:"rank,omitempty"`
-	Events []compareHTMLEvent   `json:"events"`
+	Label  string             `json:"label"`
+	Device uint32             `json:"device"`
+	Stream uint32             `json:"stream"`
+	Rank   string             `json:"rank,omitempty"`
+	Events []compareHTMLEvent `json:"events"`
 }
 
 type compareHTMLEvent struct {
@@ -84,18 +84,18 @@ type compareHTMLBarrierArc struct {
 }
 
 type compareHTMLOpRow struct {
-	Op              string
-	Presence        string
-	BaseLaunches    int
-	TargetLaunches  int
-	DeltaLaunches   int
-	BaseExclMS      float64
-	TargetExclMS    float64
-	DeltaExclMS     float64
-	DeltaPctText    string
-	BaseP50US       string
-	TargetP50US     string
-	DeltaClass      string
+	Op             string
+	Presence       string
+	BaseLaunches   int
+	TargetLaunches int
+	DeltaLaunches  int
+	BaseExclMS     float64
+	TargetExclMS   float64
+	DeltaExclMS    float64
+	DeltaPctText   string
+	BaseP50US      string
+	TargetP50US    string
+	DeltaClass     string
 }
 
 type compareHTMLFusionRow struct {

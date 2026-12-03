@@ -45,28 +45,28 @@ type fleetHTMLData struct {
 }
 
 type fleetHTMLHWGPU struct {
-	Device         string
-	Model          string
-	MatmulText     string
-	CopyText       string
-	StreamText     string
-	PowerCapText   string
-	Verdict        string
-	VerdictCls     string
-	FlagsText      string
+	Device       string
+	Model        string
+	MatmulText   string
+	CopyText     string
+	StreamText   string
+	PowerCapText string
+	Verdict      string
+	VerdictCls   string
+	FlagsText    string
 }
 
 type fleetHTMLHWBaseline struct {
-	Verdict        string
-	VerdictCls     string
-	GPUCount       int
-	SlowCount      int
-	PowerCapCount  int
-	UnsteadyCount  int
-	CorrStatus     string
-	CorrDetail     string
-	CorrCls        string
-	GPUs           []fleetHTMLHWGPU
+	Verdict       string
+	VerdictCls    string
+	GPUCount      int
+	SlowCount     int
+	PowerCapCount int
+	UnsteadyCount int
+	CorrStatus    string
+	CorrDetail    string
+	CorrCls       string
+	GPUs          []fleetHTMLHWGPU
 }
 
 type fleetHTMLDot struct {

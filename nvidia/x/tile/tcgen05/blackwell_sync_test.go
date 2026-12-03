@@ -594,10 +594,10 @@ $L_acc_wait:
 	cta2Commit := "tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%r9], %rs1;"
 
 	cases := []struct {
-		name        string
-		ptx         string
-		wantAssump  bool
-		launch      layout.SyncLaunch
+		name       string
+		ptx        string
+		wantAssump bool
+		launch     layout.SyncLaunch
 	}{
 		{
 			name: "fp8_umma_cta1",

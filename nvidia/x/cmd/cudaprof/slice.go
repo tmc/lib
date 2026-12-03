@@ -33,15 +33,15 @@ type sliceOptions struct {
 
 // sliceStats summarizes what sliceCapture kept.
 type sliceStats struct {
-	Window          string
-	Output          string
-	Bytes           int64
-	KeptRecords     int
-	TotalRecords    int
-	KeptActivities  int
-	KeptJournals    int
-	TotalJournals   int
-	SelectedPIDs    []uint64
+	Window         string
+	Output         string
+	Bytes          int64
+	KeptRecords    int
+	TotalRecords   int
+	KeptActivities int
+	KeptJournals   int
+	TotalJournals  int
+	SelectedPIDs   []uint64
 }
 
 // runSliceCommand implements "cudaprof slice".
