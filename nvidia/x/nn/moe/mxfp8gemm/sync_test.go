@@ -230,14 +230,17 @@ func TestGroupedGEMMSyncProtocol(t *testing.T) {
 }
 
 // TestGroupedGEMMLagLane runs a ring-wrapping configuration (K=384, Stages=2,
-// so KT=3 > S=2) under cudahostemu with EG_EMU_LAG_LANE=1. The fixed kernel
-// must complete and match the reference; removing the __syncwarp() before
-// warp 1's lane-0 commit must deadlock in mbarrier wait.
+// so KT=3 > S=2) with warp 1's lane 1 held at the start of its parity wait.
+// The fixed kernel must match the reference. Removing the __syncwarp()
+// before warp 1's lane-0 commit must deadlock in mbarrier wait.
 func TestGroupedGEMMLagLane(t *testing.T) {
 	t.Parallel()
 	g := GroupedGEMM{Name: "mxg_lag", N: 128, K: 384, Tile: 16, Stages: 2, Out: BF16}
 	p := newProblem(17, g, 32, []int32{0, 20, 32}, 110, 140)
-	flags := []string{"-DEG_EMU_LAG_LANE=1"}
+	// Lag only the consumer. If warp 2's lane 1 also lags at empty[0],
+	// its warp cannot finish refilling full[0] until that lane runs.
+	// The consumer could then observe full[0] before the refill.
+	flags := []string{"-DEG_EMU_LAG_LANE=(threadIdx.x / 32 == 1 ? 1 : -1)"}
 
 	t.Run("fixed", func(t *testing.T) {
 		t.Parallel()
@@ -249,7 +252,7 @@ func TestGroupedGEMMLagLane(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("EG_EMU_LAG_LANE=1 fixed: worst %.3g of the bound", worst)
+		t.Logf("fixed kernel: worst %.3g of the bound", worst)
 	})
 
 	t.Run("missing syncwarp deadlocks", func(t *testing.T) {
@@ -269,7 +272,7 @@ func TestGroupedGEMMLagLane(t *testing.T) {
 		}
 		_, err := p.emulateFlags(t, mut, flags)
 		if err == nil {
-			t.Fatalf("missing-__syncwarp mutant unexpectedly succeeded under EG_EMU_LAG_LANE=1")
+			t.Fatal("missing-__syncwarp mutant unexpectedly succeeded with warp 1 lane 1 held")
 		}
 		if !strings.Contains(err.Error(), "deadlock in mbarrier wait") {
 			t.Fatalf("missing-__syncwarp mutant failed with %v, want deadlock in mbarrier wait", err)
