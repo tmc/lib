@@ -1,0 +1,15 @@
+# Frozen Go-to-C symbol bindings for nvidia/nscq (NSCQ 2.0.0 baseline).
+#
+# Each line gives a Go function or method and the C symbol it means in the
+# oldest supported release. A regeneration that removes or changes a line
+# is refused unless -allow-api-removal is given.
+NewSession nscq_session_create
+Observe nscq_session_path_observe
+Observer.Close nscq_observer_deregister
+Observer.Observe nscq_observer_observe
+RegisterObserver nscq_session_path_register_observer
+Session.Close nscq_session_destroy
+Session.Mount nscq_session_mount
+Session.Observe nscq_session_observe
+Session.Unmount nscq_session_unmount
+UUID.Label nscq_uuid_to_label

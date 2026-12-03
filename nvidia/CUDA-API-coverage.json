@@ -199,6 +199,20 @@
     ],
     "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
   },
+  "nscq": {
+    "baseline": "NSCQ 2.0.0 (NSCQ_API_VERSION_CODE in nscq.h; NVIDIA/DCGM v4.6.1 revision 64df9f894541e426e416131a9820cae97aa4dd81)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nscq/headers/include/nscq.h",
+        "sha256": "b6e58883999cae5e5f2887d1051eca3c81cff288b56833842527a993edcd9f55"
+      },
+      {
+        "path": "cmd/gen-nscq/headers/include/path.h",
+        "sha256": "49a4c2d187b02ad3ab08df019e14c2da31ccf7b16c9f4ff950e6dbccd69d93a2"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
   "nvcomp": {
     "baseline": "nvCOMP 5.3.0 build 16 (NVCOMP_VER_* in nvcomp/version.h; vendor archive 5.3.0.16)",
     "inputs": [

@@ -7798,6 +7798,7 @@ No recorded API changes.
 - ncclep: unavailable — approved v0.1.0 historical chronology deferral
 - ncclll: unavailable — approved v0.1.0 historical chronology deferral
 - ncclm2n: unavailable — approved v0.1.0 historical chronology deferral
+- nscq: unavailable — approved v0.1.0 historical chronology deferral
 - nvcomp: unavailable — approved v0.1.0 historical chronology deferral
 - nvdec: unavailable — approved v0.1.0 historical chronology deferral
 - nvenc: unavailable — approved v0.1.0 historical chronology deferral
@@ -8554,6 +8555,15 @@ Source baseline: NCCL M2N 0.2.0 (NCCL_M2N_* in nccl_m2n.h; NVIDIA/nccl-extension
 Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version.
 
 - `cmd/gen-nccl-extensions/headers/nccl_m2n/nccl_m2n.h`: SHA256 `2ea1e425de4a2a4698407341d476771c2049882a624d5ae567a36c119d8c6e58`.
+
+### nscq
+
+Source baseline: NSCQ 2.0.0 (NSCQ_API_VERSION_CODE in nscq.h; NVIDIA/DCGM v4.6.1 revision 64df9f894541e426e416131a9820cae97aa4dd81).
+
+Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version.
+
+- `cmd/gen-nscq/headers/include/nscq.h`: SHA256 `b6e58883999cae5e5f2887d1051eca3c81cff288b56833842527a993edcd9f55`.
+- `cmd/gen-nscq/headers/include/path.h`: SHA256 `49a4c2d187b02ad3ab08df019e14c2da31ccf7b16c9f4ff950e6dbccd69d93a2`.
 
 ### nvcomp
 

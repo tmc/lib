@@ -19,7 +19,7 @@ var deferredHistory = map[string]bool{
 	"cublasmp": true, "cudensitymat": true, "cudnn": true, "cudss": true,
 	"cusolvermp": true, "custatevec": true, "cutensor": true, "cutensornet": true,
 	"dcgm": true, "fabricmanager": true, "gdrcopy": true, "nccl": true,
-	"ncclep": true, "ncclll": true, "ncclm2n": true, "nvcomp": true,
+	"ncclep": true, "ncclll": true, "ncclm2n": true, "nscq": true, "nvcomp": true,
 	"nvdec": true, "nvenc": true, "nvjpeg2k": true, "nvshmem": true,
 }
 
