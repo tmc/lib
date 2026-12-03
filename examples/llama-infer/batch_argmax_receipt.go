@@ -102,7 +102,9 @@ type batchArgmaxPair struct {
 	ElapsedNS      [2]int64 `json:"baseline_candidate_elapsed_ns"`
 }
 
-func measureBatchArgmaxPairs(o batchArgmaxReceiptOptions, prepare func(int) error, measure func(int) (time.Duration, error)) ([]batchArgmaxPair, *receipt.Timing, error) {
+func measureBatchArgmaxPairs(o batchArgmaxReceiptOptions, prepare func(int) error, reset func() error, measure func(int) (int32, time.Duration, error)) ([]batchArgmaxPair, *receipt.Timing, error) {
+	want := batchArgmaxCampaignExpected(o.vocab)
+	var post receipt.PostParity
 	rng := receipt.NewPCG(o.seed)
 	pairs := make([]batchArgmaxPair, o.rounds)
 	base, candidate := make([]float64, o.rounds), make([]float64, o.rounds)
@@ -115,9 +117,19 @@ func measureBatchArgmaxPairs(o batchArgmaxReceiptOptions, prepare func(int) erro
 		first := rng.IntN(2)
 		p.CandidateFirst = first == 1
 		for _, arm := range [2]int{first, 1 - first} {
-			d, err := measure(arm)
+			if err := reset(); err != nil {
+				return nil, nil, fmt.Errorf("reset L2 persistence before timing round %d arm %d: %w", i+1, arm, err)
+			}
+			token, d, err := measure(arm)
 			if err != nil {
 				return nil, nil, fmt.Errorf("timing round %d arm %d: %w", i+1, arm, err)
+			}
+			if token != want[p.Fixture] {
+				return nil, nil, fmt.Errorf("timing round %d arm %d: BatchArgmax token %d, want %d", i+1, arm, token, want[p.Fixture])
+			}
+			if arm == 1 {
+				post.Checked++
+				post.Passed++
 			}
 			if d <= 0 {
 				return nil, nil, fmt.Errorf("timing round %d arm %d has a nonpositive CUDA event duration", i+1, arm)
@@ -140,7 +152,7 @@ func measureBatchArgmaxPairs(o batchArgmaxReceiptOptions, prepare func(int) erro
 		N: int64(o.vocab), Warmup: o.warmup, Rounds: o.rounds, Seed: o.seed,
 		OrderRandomization: receipt.OrderInterleavedPCG64, BootstrapResamples: receipt.DefaultBootstrapResamples,
 		BaselineMedianUs: b, CandidateMedianUs: c, MedianSpeedup: speedup, CI95: ci,
-		Threshold: o.threshold, Verdict: verdict,
+		Threshold: o.threshold, Verdict: verdict, PersistenceReset: true, PostParity: &post,
 	}
 	return pairs, timing, nil
 }

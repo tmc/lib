@@ -36,6 +36,7 @@ func stageTestReceipt(candidate []byte) *receipt.Receipt {
 	timing := &receipt.Timing{
 		N: 128, Warmup: 20, Rounds: 200, Seed: 1,
 		OrderRandomization: receipt.OrderInterleavedPCG64, BootstrapResamples: receipt.DefaultBootstrapResamples,
+		PersistenceReset: true, PostParity: &receipt.PostParity{Checked: 200, Passed: 200},
 		BaselineMedianUs: 4, CandidateMedianUs: 2, MedianSpeedup: 2,
 		CI95: [2]float64{1.9, 2.1}, Threshold: 1.02,
 		DeviceName: "fixture", DriverVersion: "580", Verdict: receipt.Pass,

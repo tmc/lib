@@ -53,6 +53,7 @@ func TestBatchArgmaxOptimizerAuthorization(t *testing.T) {
 	}
 	timing := &receipt.Timing{
 		N: 32, Warmup: 2, Rounds: 16, OrderRandomization: receipt.OrderInterleavedPCG64, BootstrapResamples: 100,
+		PersistenceReset: true, PostParity: &receipt.PostParity{Checked: 16, Passed: 16},
 		BaselineMedianUs: 100, CandidateMedianUs: 70, MedianSpeedup: 1.42, CI95: [2]float64{1.39, 1.45},
 		Threshold: 1.02, DeviceName: "fixture device", DriverVersion: "fixture driver", Verdict: receipt.Pass,
 	}

@@ -299,12 +299,20 @@ func runBatchArgmaxPairsCUDA(ctx context.Context, dev *cuda.Device, o batchArgma
 			}
 		}
 	}
-	pairs, timing, err := measureBatchArgmaxPairs(o, prepare, func(arm int) (time.Duration, error) {
-		got, d, err := run(arm, true)
-		if err == nil && got != trials.Expected[fixture] {
-			err = errors.New("BatchArgmax timed token differs from the fixture oracle")
+	// The enclosing WithContext owns the current CUDA context. Clear
+	// persisting lines and disable the set-aside before each timed arm.
+	reset := func() error {
+		if err := driver.CtxResetPersistingL2Cache(); err != nil {
+			return err
 		}
-		return d, err
+		limit, err := driver.CtxGetLimit(driver.LimitPersistingL2CacheSize)
+		if err != nil || limit == 0 {
+			return err
+		}
+		return driver.CtxSetLimit(driver.LimitPersistingL2CacheSize, 0)
+	}
+	pairs, timing, err := measureBatchArgmaxPairs(o, prepare, reset, func(arm int) (int32, time.Duration, error) {
+		return run(arm, true)
 	})
 	trials.Rounds = pairs
 	return timing, err
