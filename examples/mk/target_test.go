@@ -47,10 +47,11 @@ func TestScoreCandidatePeakPrecision(t *testing.T) {
 	if _, err := scoreCandidateAnalytically(bf16, "NVIDIA H200", "sm_90a"); err != nil {
 		t.Errorf("score BF16 on H200: %v", err)
 	}
-	// The table holds no BF16 tensor peak for sm_103a's products, so a
-	// BF16 candidate there has nothing to be priced against.
-	if _, err := scoreCandidateAnalytically(bf16, "NVIDIA GB300", "sm_103a"); err == nil || !strings.Contains(err.Error(), "no BF16 tensor peak") {
-		t.Errorf("score BF16 on sm_103a: err = %v, want no BF16 tensor peak", err)
+	if _, err := scoreCandidateAnalytically(bf16, "NVIDIA GB300", "sm_103a"); err != nil {
+		t.Errorf("score BF16 on GB300: %v", err)
+	}
+	if _, err := scoreCandidateAnalytically(bf16, "NVIDIA B300", "sm_103a"); err == nil || !strings.Contains(err.Error(), "no BF16 tensor peak") {
+		t.Errorf("score BF16 on B300: err = %v, want no BF16 tensor peak", err)
 	}
 	if _, err := scoreCandidateAnalytically(bf16, "", ""); err == nil {
 		t.Errorf("score with no target succeeded")

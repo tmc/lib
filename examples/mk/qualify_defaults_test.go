@@ -102,18 +102,16 @@ func TestSearchAndTraceNeedATarget(t *testing.T) {
 		t.Errorf("SearchCostModelConfigFor(H200) = %+v, %v; want 2740.48 GB/s", c, err)
 	}
 	c, err = SearchCostModelConfigFor("NVIDIA GB300", "sm_103a")
-	if err != nil || c.PeakHBMGBs != 8000 {
-		t.Errorf("SearchCostModelConfigFor(GB300) = %+v, %v; want the GB300's 8000 GB/s", c, err)
+	if err != nil || c.PeakHBMGBs != 7545 {
+		t.Errorf("SearchCostModelConfigFor(GB300) = %+v, %v; want the GB300's 7545 GB/s", c, err)
 	}
 	// sm_103a's products differ, so one must be named.
 	if c, err := SearchCostModelConfigFor("", "sm_103a"); err == nil || !strings.Contains(err.Error(), "name one of GB300, B300, GB300 Max-Q") {
 		t.Errorf("SearchCostModelConfigFor(\"\", sm_103a) = %+v, %v; want the products to choose from", c, err)
 	}
-	// The GB300 Max-Q's bandwidth is an outside report, and its ceilings
-	// say so.
 	d, err := lookupDeviceCeilings("NVIDIA GB300 Max-Q", "sm_103a")
-	if err != nil || d.MemBandwidthGBs != 7545 || !strings.Contains(d.Source, "cudadevicetable GB300 Max-Q (reported: ") || !strings.Contains(d.Source, "reported by an outside user") {
-		t.Errorf("lookupDeviceCeilings(GB300 Max-Q) = %v GB/s from %q, %v; want the reported 7545 cited", d.MemBandwidthGBs, d.Source, err)
+	if err != nil || d.MemBandwidthGBs != 7545 || d.Source != "cudaroofline NVIDIA GB300 Max-Q" || d.PeakBF16TFLOPS != 2409.04 {
+		t.Errorf("lookupDeviceCeilings(GB300 Max-Q) = %+v, %v; want measured bandwidth and BF16 ceiling", d, err)
 	}
 
 	topo, err := PresetTopology("small")

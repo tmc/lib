@@ -182,7 +182,7 @@ func TestNumericalQualificationAndRooflineCLI(t *testing.T) {
 		"nvlink_fabric_imex_multinode",
 		"uint4 GEMV BitExact: true",
 		"Gate Passed:         true",
-		"roofline unknown: no FP8 peak for GB300:",
+		"roofline unknown: no FP8 peak for NVIDIA GB300:",
 		"Search, Sandbox & Canary Rollback Gate",
 		"cand_12_fused_norm_gu_vec8_4row_t128",
 		"Canary Rollback:     true",
