@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"math"
 	"os"
 	"os/exec"
@@ -12,16 +13,30 @@ import (
 )
 
 func TestMetalMXFP4SourceCompile(t *testing.T) {
-	tool, err := exec.Command("xcrun", "--find", "metal").Output()
+	tool, err := exec.Command("xcrun", "--find", "metal").CombinedOutput()
 	if err != nil {
-		t.Skip("Metal source compiler unavailable")
+		if errors.Is(err, exec.ErrNotFound) {
+			t.Skip("xcrun is unavailable")
+		}
+		if strings.Contains(string(tool), `unable to find utility "metal"`) {
+			t.Skipf("selected Xcode lacks metal: %s", strings.TrimSpace(string(tool)))
+		}
+		t.Fatalf("xcrun --find metal: %v\n%s", err, tool)
+	}
+	compiler := strings.TrimSpace(string(tool))
+	// Xcode can install the metal launcher without its compiler component.
+	if output, err := exec.Command(compiler, "--version").CombinedOutput(); err != nil {
+		if strings.Contains(string(output), "cannot execute tool 'metal' due to missing Metal Toolchain") {
+			t.Skipf("selected Xcode lacks the Metal Toolchain component: %s", strings.TrimSpace(string(output)))
+		}
+		t.Fatalf("metal --version: %v\n%s", err, output)
 	}
 	dir := t.TempDir()
 	source := filepath.Join(dir, "selected.metal")
 	if err := os.WriteFile(source, []byte(metalMXFP4ExpertsMSL), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(strings.TrimSpace(string(tool)), "-c", source, "-o", filepath.Join(dir, "selected.air"))
+	cmd := exec.Command(compiler, "-c", source, "-o", filepath.Join(dir, "selected.air"))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v\n%s", err, output)
 	}
