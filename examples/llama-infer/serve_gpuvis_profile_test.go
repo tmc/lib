@@ -58,11 +58,11 @@ func serveTPGPUVisProfileFixture(t *testing.T, rank serveTPGPUVisRank) (serveTPG
 		t.Fatal(err)
 	}
 	return serveTPGPUVisObservedLaunch{Identity: id, Activity: cudaprof.ActivityRecord{
-			Valid: true, Subtype: "kernel", Name: id.Entry, Process: id.Process, Context: id.Context, Stream: id.Stream, Correlation: id.Correlation,
-			Start: id.NativeStart, End: id.NativeEnd, Device: uint32(id.Ordinal), ModuleID: id.DriverModule, ModuleSHA256: digest,
-		}}, serveTPGPUVisProfile{
-			Launch: id, Code: code, StallMap: m, Limiter: &limiter.Verdict{Kernel: id.Entry, Limiter: "memory"},
-		}
+		Valid: true, Subtype: "kernel", Name: id.Entry, Process: id.Process, Context: id.Context, Stream: id.Stream, Correlation: id.Correlation,
+		Start: id.NativeStart, End: id.NativeEnd, Device: uint32(id.Ordinal), ModuleID: id.DriverModule, ModuleSHA256: digest,
+	}}, serveTPGPUVisProfile{
+		Launch: id, Code: code, StallMap: m, Limiter: &limiter.Verdict{Kernel: id.Entry, Limiter: "memory"},
+	}
 }
 
 func TestServeTPGPUVisProfileRequiresExactLaunch(t *testing.T) {

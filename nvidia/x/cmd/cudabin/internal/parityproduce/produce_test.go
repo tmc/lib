@@ -50,11 +50,11 @@ const testSpec = `{
 // testFiles returns the files of the test spec, by path relative to it.
 func testFiles(spec string) map[string]string {
 	return map[string]string{
-		"spec.json":           spec,
-		"cand.py":             "A = 120\nclass Model: pass\n",
-		"ctl.py":              "class Model: pass\n",
-		"oracle.py":           "def f(x): return {'o': x}\n",
-		"ref.py":              "class Model: pass  # author\n",
+		"spec.json": spec,
+		"cand.py":   "A = 120\nclass Model: pass\n",
+		"ctl.py":    "class Model: pass\n",
+		"oracle.py": "def f(x): return {'o': x}\n",
+		"ref.py":    "class Model: pass  # author\n",
 		// bf16 1, 2, 3, 4 and, scaled by 2, 2, 4, 6, 8.
 		"cases/nominal/x.bin": "\x80\x3f\x00\x40\x40\x40\x80\x40",
 		"cases/big/x.bin":     "\x00\x40\x80\x40\xc0\x40\x00\x41",

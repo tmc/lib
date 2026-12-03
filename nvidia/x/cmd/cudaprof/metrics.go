@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // Hardware counters in a capture.
@@ -315,9 +315,9 @@ type metricSet struct {
 	// FabricRatio is absent unless all three sector counters were evaluated.
 	FabricRatio *float64 `json:"l2_fabric_ratio,omitempty"`
 
-	PID    uint64    `json:"pid"`
-	Values []float64 `json:"values,omitempty"`
-	Nanos  uint64    `json:"ns"`
+	PID    uint64        `json:"pid"`
+	Values []float64     `json:"values,omitempty"`
+	Nanos  uint64        `json:"ns"`
 	Launch *metricLaunch `json:"launch,omitempty"`
 	// Error says why Values is absent: the image did not evaluate.
 	Error string `json:"error,omitempty"`
