@@ -339,7 +339,7 @@ func TestValidateGoTraceIsolation(t *testing.T) {
 // unavailable, never rejected, and never panics.
 func TestValidateGoTraceBridge(t *testing.T) {
 	admitted := obsprofcore.GoProducer{GoVersion: "go1.27.2", GOOS: "darwin", GOARCH: "arm64"}
-	unadmitted := obsprofcore.GoProducer{GoVersion: "go1.27.1", GOOS: "darwin", GOARCH: "arm64"}
+	unadmitted := obsprofcore.GoProducer{GoVersion: "go1.28.0", GOOS: "darwin", GOARCH: "arm64"}
 	missing := &obsprofcore.GoTraceDecoder{Tool: "/nonexistent-c6d1/trace", Scratch: "/nonexistent-c6d1/scratch"}
 	n9 := []byte("go 1.27 trace\x00not trace records")
 	for _, tt := range []struct {
