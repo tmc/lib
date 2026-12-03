@@ -1527,6 +1527,9 @@ int main(int argc, char **argv) {
 		launch.kernelParams = args;
 		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 506);
 		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 506);
+		/* Drain each launch separately so both plan runs see the same
+		   args queue high-water mark and the args precede the final API counts. */
+		if (cudaprof_test_args_idle(5000) != 0) return 2;
 		CUlaunchAttribute attr = {0};
 		attr.id = (CUlaunchAttributeID)4;
 		unsigned dims[3] = {2, 1, 1};
@@ -1540,6 +1543,7 @@ int main(int argc, char **argv) {
 		cuLaunchKernelEx_params ex = {&config, f, args, NULL};
 		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, 507);
 		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, 507);
+		if (cudaprof_test_args_idle(5000) != 0) return 2;
 		cuKernelSetAttribute_params ka = {8, 65536, (CUkernel)(uintptr_t)0x4200, 0};
 		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuKernelSetAttribute, CUPTI_API_ENTER, &ka, 508);
 		cuStreamWaitEvent_params we = {(CUstream)(uintptr_t)0x5100, (CUevent)(uintptr_t)0x6100, 0};
