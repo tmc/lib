@@ -83,6 +83,7 @@ func CheckPTXContract(src []byte, contract func(entry string) *Contract) ([]PTXF
 		checkProxy(c)
 		checkCluster(c)
 		checkTMEM(c)
+		checkTMA(c)
 		checkIndex(c)
 		checkSmemRace(c)
 		checkGlobal(c)
@@ -208,7 +209,8 @@ func (c *ptxCheck) report(pc int, rule, message string) {
 		f.Scope = cudahazard.ScopeCluster
 	case ruleSmemRace:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
-	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleDiv, ruleZeroIndex, ruleBudget:
+	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleDiv, ruleZeroIndex, ruleBudget,
+		ruleTMA:
 		f.Severity = "warning"
 	}
 	c.findings[ptxSite{pc, f}] = true
