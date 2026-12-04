@@ -41,6 +41,8 @@ var classes = map[string]string{
 	"ptxhazard/div-zero":           "div-zero",
 	"ptxhazard/zero-extent-index":  "oob-read",
 	"ptxhazard/tma-range":          "tma-range",
+	"ptxhazard/shl-wrap":           "int-overflow",
+	"ptxhazard/add-wrap":           "int-overflow-add",
 	"ptxaddr/trunc32":              "int-overflow",
 	"ptxaddr/align16":              "align16",
 	"ptxsync/bulk-store-barrier":   "bulk-store-order",

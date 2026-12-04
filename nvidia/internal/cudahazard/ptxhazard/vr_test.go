@@ -13,7 +13,7 @@ import (
 // marks each expected finding with a trailing "// want: rule ..." comment
 // on its line. Every other finding of these rules is an error.
 func TestValueRange(t *testing.T) {
-	rules := []string{ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleDiv}
+	rules := []string{ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleDiv, ruleShl, ruleAdd}
 	files, err := filepath.Glob("testdata/vr/*.ptx")
 	if err != nil {
 		t.Fatal(err)

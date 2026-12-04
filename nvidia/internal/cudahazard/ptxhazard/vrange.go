@@ -286,8 +286,12 @@ type vrPass struct {
 	site     map[int]val  // each low product's joined value
 	reached  map[int]bool // low products that reach a 64-bit address
 	reported map[int]bool // those whose wrap reaches it
-	signed   map[int]bool // those carried by a signed widening
-	pcOf     map[int]int  // line to pc
+	// kind names the rule of a site that is not a low product: a shl
+	// of a parameter by an immediate, or an add of two parameters. Those sites also count as reached and
+	// reported when their wrap reaches a setp.
+	kind   map[int]string
+	signed map[int]bool // those carried by a signed widening
+	pcOf   map[int]int  // line to pc
 
 	// Widening applies at loop headers: stored states that a backward
 	// jump reached, once they have grown five times.
@@ -303,7 +307,7 @@ type vrPass struct {
 func runRanges(c *ptxCheck, k *Contract) *vrPass {
 	p := &vrPass{
 		c: c, k: k.forFunc(c.fn), width: map[string]int{}, params: map[string]int{}, index: map[string]int{},
-		site: map[int]val{}, reached: map[int]bool{}, reported: map[int]bool{},
+		site: map[int]val{}, reached: map[int]bool{}, reported: map[int]bool{}, kind: map[int]string{},
 		signed: map[int]bool{}, pcOf: map[int]int{},
 		backward: map[int]bool{}, loop: map[*vrState]bool{}, grown: map[*vrState]int{},
 		budget: vrWork * len(c.ins),
@@ -339,6 +343,9 @@ func runRanges(c *ptxCheck, k *Contract) *vrPass {
 func (p *vrPass) sites() []Site {
 	var out []Site
 	for pc := range p.reached {
+		if p.kind[pc] != "" {
+			continue
+		}
 		v := p.site[pc]
 		s := Site{Function: p.c.fn.Name, Line: p.c.ins[pc].Line, Bound: math.MaxUint32}
 		if p.signed[pc] {
@@ -681,6 +688,9 @@ func (p *vrPass) step(s *vrState, pc int, in *ptxast.Instr) {
 			delete(s.cmps, pred)
 		}
 	}
+	if in.Mnemonic == "setp" && len(in.Args) >= 3 {
+		p.compared(s, in)
+	}
 	if in.Mnemonic == "setp" && len(in.Args) == 3 && !in.HasMod("and") && !in.HasMod("or") && !in.HasMod("xor") {
 		s.writeCmps()
 		uses := p.uses[pc]
@@ -797,6 +807,9 @@ func (p *vrPass) transfer(s *vrState, pc int, in *ptxast.Instr) val {
 			v = p.sub(a, b)
 		}
 		v = v.withOrigins(a, b)
+		if in.Mnemonic == "add" && w == 32 && p.c.paramReg(in.Args[1]) && p.c.paramReg(in.Args[2]) {
+			p.wrapSite(pc, &v, ruleAdd)
+		}
 	case "mul", "mad":
 		a, b := arg(1), arg(2)
 		v = p.mul(a, b)
@@ -835,6 +848,9 @@ func (p *vrPass) transfer(s *vrState, pc int, in *ptxast.Instr) val {
 			v = typeVal(w)
 		}
 		v = v.withOrigins(a, b)
+		if w == 32 && isConst(b) && p.c.paramReg(in.Args[1]) {
+			p.wrapSite(pc, &v, ruleShl)
+		}
 	case "shr":
 		a, b := arg(1), arg(2)
 		v = typeVal(w)
@@ -997,6 +1013,40 @@ func (p *vrPass) product(pc int, v *val) {
 	}
 	if v.lo < 0 || v.hi > math.MaxUint32 {
 		v.wrapU = addOrigins(v.wrapU, []int{pc})
+	}
+}
+
+// wrapSite records a 32-bit shl or add of parameters as a site of rule
+// kind, as product does for a low product.
+func (p *vrPass) wrapSite(pc int, v *val, kind string) {
+	p.kind[pc] = kind
+	p.product(pc, v)
+}
+
+// compared marks the shl and add sites whose wrap reaches an integer
+// setp: a signed or 64-bit compare sees a value past 2^31-1 wrap, and an
+// unsigned 32-bit compare one past 2^32-1.
+func (p *vrPass) compared(s *vrState, in *ptxast.Instr) {
+	w, signed, ok := rangeIntType(in, 0)
+	if !ok || rangeFloat(in) {
+		return
+	}
+	for _, a := range in.Args[1:3] {
+		v := p.value(s, a)
+		wrap := v.wrapS
+		if w == 32 && !signed {
+			wrap = v.wrapU
+		}
+		for _, o := range v.reach {
+			if p.kind[o] != "" {
+				p.reached[o] = true
+			}
+		}
+		for _, o := range wrap {
+			if p.kind[o] != "" {
+				p.reported[o] = true
+			}
+		}
 	}
 }
 

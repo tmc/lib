@@ -1,0 +1,30 @@
+// Liger #1731: the router masks flat (token, k) slots with
+// slot < tokens * K, where K is a power-of-two constant, so the bound is
+// a 32-bit shift of the token count compared in 32 bits. Twice the
+// count fits in 32 bits unsigned, so its unsigned compare is exact.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry route(.param .u64 ids, .param .u32 tokens) {
+.reg .pred %p<3>;
+.reg .b32 %r<8>;
+.reg .b64 %rd<4>;
+ld.param.u64 %rd0, [ids];
+ld.param.u32 %r0, [tokens];
+mov.u32 %r1, %ctaid.x;
+mov.u32 %r2, %tid.x;
+shl.b32 %r3, %r0, 2; // want: shl-wrap
+shl.b32 %r4, %r2, 2;
+setp.lt.s32 %p1, %r4, 512;
+@!%p1 bra done;
+setp.lt.s32 %p2, %r2, %r3;
+@!%p2 bra done;
+shl.b32 %r5, %r0, 1;
+setp.lt.u32 %p2, %r2, %r5;
+@!%p2 bra done;
+mul.wide.u32 %rd1, %r2, 4;
+add.s64 %rd2, %rd0, %rd1;
+st.global.u32 [%rd2], 0;
+done:
+ret;
+}

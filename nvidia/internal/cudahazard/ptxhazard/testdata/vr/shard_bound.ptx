@@ -1,0 +1,40 @@
+// Liger #1661: a vocabulary shard owns [start, start+cols). The end is
+// computed as a 32-bit sum of two int parameters and widened only for
+// the 64-bit compare with the label, so start+cols past 2^31-1 wraps.
+// The add of a parameter and 1 below also wraps at start = 2^31-1, but
+// the rule leaves sums with a constant to ceil-div-wrap and stays silent.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry shard(.param .u64 labels, .param .u64 out, .param .u32 start, .param .u32 cols) {
+.reg .pred %p<4>;
+.reg .b32 %r<8>;
+.reg .b64 %rd<8>;
+ld.param.u64 %rd0, [labels];
+ld.param.u64 %rd1, [out];
+ld.param.u32 %r0, [start];
+ld.param.u32 %r1, [cols];
+cvta.to.global.u64 %rd2, %rd0;
+ld.global.s64 %rd3, [%rd2];
+cvt.s64.s32 %rd4, %r0;
+add.s32 %r2, %r0, %r1; // want: add-wrap
+cvt.s64.s32 %rd5, %r2;
+setp.lt.s64 %p1, %rd3, %rd4;
+setp.ge.s64 %p2, %rd3, %rd5;
+or.pred %p3, %p1, %p2;
+mov.u32 %r3, %tid.x;
+mov.u32 %r4, 0;
+loop:
+add.s32 %r5, %r3, %r4;
+cvt.s64.s32 %rd6, %r5;
+setp.ge.s64 %p1, %rd6, %rd5;
+add.s32 %r4, %r4, 128;
+@!%p1 bra loop;
+@%p3 bra done;
+add.s32 %r6, %r0, 1;
+setp.lt.s32 %p1, %r3, %r6;
+@%p1 bra done;
+st.global.u64 [%rd1], %rd3;
+done:
+ret;
+}

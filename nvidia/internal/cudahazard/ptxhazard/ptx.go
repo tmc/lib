@@ -210,7 +210,7 @@ func (c *ptxCheck) report(pc int, rule, message string) {
 	case ruleSmemRace:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
 	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleDiv, ruleZeroIndex, ruleBudget,
-		ruleTMA:
+		ruleTMA, ruleShl, ruleAdd:
 		f.Severity = "warning"
 	}
 	c.findings[ptxSite{pc, f}] = true
