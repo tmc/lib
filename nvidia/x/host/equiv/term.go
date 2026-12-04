@@ -403,7 +403,7 @@ func (b *Builder) AShr(x, y *Term) *Term  { return b.bv2(OpBVAShr, x, y) }
 
 // BVNot returns the bitwise complement of x.
 func (b *Builder) BVNot(x *Term) *Term {
-	if x.op == OpConst {
+	if x.op == OpConst && x.sort.Width <= 64 {
 		return b.BV(^x.val, x.sort.Width)
 	}
 	return b.intern(OpBVNot, x.sort, 0, [2]int{}, "", x)
@@ -411,7 +411,7 @@ func (b *Builder) BVNot(x *Term) *Term {
 
 // Neg returns the two's complement negation of x.
 func (b *Builder) Neg(x *Term) *Term {
-	if x.op == OpConst {
+	if x.op == OpConst && x.sort.Width <= 64 {
 		return b.BV(-x.val, x.sort.Width)
 	}
 	return b.intern(OpBVNeg, x.sort, 0, [2]int{}, "", x)

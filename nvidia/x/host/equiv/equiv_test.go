@@ -37,6 +37,13 @@ func TestFold(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", tt.name, expr2(tt.got), expr2(tt.want))
 		}
 	}
+	// A constant is held in 64 bits, so above 64 bits negation and
+	// complement are left to the solver.
+	for _, w := range []*Term{b.Neg(b.BV(1, 66)), b.BVNot(b.BV(0, 66))} {
+		if _, ok := w.Const(); ok {
+			t.Errorf("folded %s to a 66-bit constant", expr2(w))
+		}
+	}
 }
 
 func expr2(t *Term) string {
