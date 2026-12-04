@@ -1,0 +1,25 @@
+// Each block of an attention kernel takes one head from %ctaid.y and
+// scales it by the head stride, 512 elements, in 32 bits before
+// widening, then bounds the row with the 64-bit row count.
+// %nctaid.y is at most 65535, so the 32-bit product stays below 2^25.
+.version 8.3
+.target sm_90
+.address_size 64
+.visible .entry heads(.param .u64 q, .param .u64 rows) {
+.reg .pred %p<2>;
+.reg .b32 %r<4>;
+.reg .f32 %f<2>;
+.reg .b64 %rd<8>;
+ld.param.u64 %rd0, [q];
+ld.param.u64 %rd1, [rows];
+mov.u32 %r1, %ctaid.y;
+shl.b32 %r2, %r1, 9;
+cvt.u64.u32 %rd2, %r2;
+setp.ge.u64 %p1, %rd2, %rd1;
+@%p1 bra done;
+shl.b64 %rd3, %rd2, 2;
+add.s64 %rd4, %rd0, %rd3;
+ld.global.f32 %f1, [%rd4];
+done:
+ret;
+}

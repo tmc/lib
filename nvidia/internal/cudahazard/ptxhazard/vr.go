@@ -207,6 +207,7 @@ func checkScale(c *ptxCheck, v *values) {
 	}
 	var origins []*origin
 	coef := v.ctaidCoef()
+	grid := DefaultContract().Grid
 	for pc, in := range c.ins {
 		if !scaling(in) {
 			continue
@@ -216,7 +217,9 @@ func checkScale(c *ptxCheck, v *values) {
 			continue
 		}
 		for dim, m := range k {
-			if m > 1 {
+			// %ctaid.y and %ctaid.z are below 65535: a product that
+			// stays under 2^30 leaves room for the other terms.
+			if hi := uint64(grid[dim].Hi); m > 1 && (dim == 0 || m*hi >= 1<<30) {
 				origins = append(origins, &origin{pc: pc, dim: dim, mult: m})
 			}
 		}
