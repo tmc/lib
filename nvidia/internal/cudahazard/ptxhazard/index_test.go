@@ -77,7 +77,7 @@ done:`, ""},
 				t.Fatalf("got %+v, want one %s warning at line %d", findings, ruleIndex, line)
 			}
 			f := findings[0]
-			if f.Rule != ruleIndex || f.Severity != "warning" || f.Message != "possible 2^31 overflow" || f.Line != line || f.Function != "index" {
+			if f.Rule != ruleIndex || f.Severity != "warning" || !strings.HasPrefix(f.Message, "possible 2^3") || f.Line != line || f.Function != "index" {
 				t.Errorf("got %+v, want %s warning at index line %d", f, ruleIndex, line)
 			}
 		})

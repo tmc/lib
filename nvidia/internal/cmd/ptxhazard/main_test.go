@@ -20,7 +20,7 @@ func TestRun(t *testing.T) {
 			name:       "warning",
 			files:      []string{"warning.ptx"},
 			wantStatus: 0,
-			wantStdout: `warning.ptx:[0-9]+: warning: index-overflow: k: .*possible 2\^31 overflow`,
+			wantStdout: `warning.ptx:[0-9]+: warning: index-overflow: k: possible 2\^32 overflow; safe iff p0\*p0 <= 4294967295`,
 		},
 		{
 			name:       "error",
