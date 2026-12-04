@@ -1,0 +1,25 @@
+// FA2 #3245, item 2: the split-KV combine computes its row offset
+// bidx * kBlockM in int before widening it, then bounds the load with
+// the 64-bit lse_size. With kBlockM = 16, the bound admits rows past
+// 2^31 and the 32-bit offset wraps first.
+.version 8.3
+.target sm_80
+.address_size 64
+.visible .entry combine(.param .u64 lse_accum, .param .u64 lse_size) {
+.reg .pred %p<2>;
+.reg .b32 %r<4>;
+.reg .f32 %f<2>;
+.reg .b64 %rd<8>;
+ld.param.u64 %rd0, [lse_accum];
+ld.param.u64 %rd1, [lse_size];
+mov.u32 %r1, %ctaid.x;
+shl.b32 %r2, %r1, 4; // want: ctaid-scale
+cvt.s64.s32 %rd2, %r2;
+setp.ge.s64 %p1, %rd2, %rd1;
+@%p1 bra done;
+shl.b64 %rd3, %rd2, 2;
+add.s64 %rd4, %rd0, %rd3;
+ld.global.f32 %f1, [%rd4];
+done:
+ret;
+}
