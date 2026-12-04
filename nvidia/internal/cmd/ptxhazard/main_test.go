@@ -42,7 +42,10 @@ func TestRun(t *testing.T) {
 			stats:      true,
 			wantStatus: 0,
 			wantStdout: `index-overflow`,
-			wantStderr: []string{"warning.ptx: range pass: 1 index sites: 1 overflow-witness, 0 proved-safe, 0 unranged by analysis, 0 unranged by work budget"},
+			wantStderr: []string{
+				"warning.ptx: range pass: 1 index sites: 1 overflow-witness, 0 proved-safe, 0 unranged by analysis, 0 unranged by work budget",
+				"warning.ptx: cross-cta: ",
+			},
 		},
 		{
 			name:       "stats budget",

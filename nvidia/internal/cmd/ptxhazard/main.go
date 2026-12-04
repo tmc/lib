@@ -11,7 +11,8 @@
 // The -stats flag prints to standard error, for each file, how the range
 // pass classified its index sites. Sites the analysis cannot bound and
 // sites left unranged because a function used up the pass's work budget
-// are counted apart.
+// are counted apart. It also prints how the cross-cta check classified
+// the pairs of global accesses it considered.
 package main
 
 import (
@@ -89,5 +90,11 @@ func printStats(w io.Writer, path string, src []byte) error {
 	}
 	fmt.Fprintf(w, "%s: range pass: %d index sites: %d overflow-witness, %d proved-safe, %d unranged by analysis, %d unranged by work budget\n",
 		path, len(sites), witness, safe, unranged, budget)
+	p, err := ptxhazard.CheckPairs(src)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s: cross-cta: %d global accesses, %d pairs: %d overlap, %d disjoint, %d grid-synchronized, %d same value, %d different bases, %d not affine, %d undecided\n",
+		path, p.Accesses, p.Pairs, p.Overlap, p.Disjoint, p.Synced, p.Benign, p.Bases, p.Nonaffine, p.Undecided)
 	return nil
 }
