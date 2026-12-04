@@ -1,0 +1,31 @@
+// row_major_tiles with rows of 256 floats and the second store 128
+// columns on, where CTA x+2 stores its column 0 in the same row.
+// Reported.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry row_tiles(
+	.param .u64 out
+)
+.maxntid 128, 1, 1
+{
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [out];
+	cvta.to.global.u64 %rd2, %rd1;
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, %ctaid.y;
+	shl.b32 %r3, %r2, 7;
+	or.b32 %r4, %r3, %r1;
+	mov.u32 %r5, %ctaid.x;
+	shl.b32 %r6, %r5, 6;
+	mul.wide.s32 %rd3, %r6, 4;
+	mul.wide.u32 %rd4, %r4, 1024;
+	add.s64 %rd5, %rd4, %rd3;
+	add.s64 %rd6, %rd2, %rd5;
+	st.global.u32 [%rd6], %r1; // want cross-cta the store at line 29 by the CTA at %ctaid.x+2
+	st.global.u32 [%rd6+512], %r1;
+	ret;
+}

@@ -106,13 +106,14 @@ func (s *globalState) merge(src *globalState) bool {
 		case ok && boundFlag(f) && boundFlag(g):
 			// A flag set to true on some paths and false on others says
 			// which paths ran, so it carries their %tid.x bound.
-			h, keep := joinFlags(f, s.tidLt, g, src.tidLt)
-			if keep {
-				s.preds[p] = h
-			} else {
+			switch h, keep := joinFlags(f, s.tidLt, g, src.tidLt); {
+			case !keep:
 				delete(s.preds, p)
+				changed = true
+			case h != f:
+				s.preds[p] = h
+				changed = true
 			}
-			changed = true
 		default:
 			delete(s.preds, p)
 			changed = true
@@ -147,26 +148,21 @@ func (s *globalState) merge(src *globalState) bool {
 	return changed
 }
 
-// boundFlag reports whether g is a constant predicate or a joined flag
-// that says only that %tid.x is below a bound.
+// boundFlag reports whether g is a predicate set to a constant.
 func boundFlag(g guardFact) bool {
-	return g.konst != 0 || g.facts == 0 && g.pins == 0 && g.tidLt > 0
+	return g.konst != 0
 }
 
-// joinFlags merges two flag predicates, from paths whose %tid.x bounds
-// are tf and tg. Each side is read as two bounds: on %tid.x when the
-// flag is true and when it is false, where -1 means the flag never has
-// that value and 0 means no bound. A joined flag is read as its path's
-// bound only.
+// joinFlags merges two constant predicates, from paths whose %tid.x
+// bounds are tf and tg. Each side is read as two bounds: on %tid.x when
+// the flag is true and when it is false, where -1 means the flag never
+// has that value and 0 means no bound.
 func joinFlags(f guardFact, tf int64, g guardFact, tg int64) (guardFact, bool) {
 	bounds := func(h guardFact, path int64) (onTrue, onFalse int64) {
-		switch h.konst {
-		case 1:
+		if h.konst == 1 {
 			return path, -1
-		case 2:
-			return -1, path
 		}
-		return path, path
+		return -1, path
 	}
 	join := func(a, b int64) int64 {
 		switch {

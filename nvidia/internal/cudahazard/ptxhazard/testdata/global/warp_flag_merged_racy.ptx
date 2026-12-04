@@ -1,0 +1,41 @@
+// warp_flag_merged with a CTA stride of 16 elements: warp 0's 32 threads reach the
+// next CTA's tile. Reported.
+.version 8.0
+.target sm_100a
+.address_size 64
+
+.visible .entry roles(
+	.param .u64 out,
+	.param .u32 n
+)
+.maxntid 128
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [out];
+	ld.param.u32 %r6, [n];
+	cvta.to.global.u64 %rd2, %rd1;
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, %ctaid.x;
+	setp.gt.u32 %p4, %r1, 31;
+	mov.pred %p7, 0;
+	@%p4 bra $L_other;
+	mov.pred %p7, -1;
+	setp.ge.u32 %p4, %r2, %r6;
+	bra.uni $L_join;
+$L_other:
+	setp.ge.u32 %p4, %r2, %r6;
+$L_join:
+	@%p4 bra $L_done;
+	not.pred %p5, %p7;
+	@%p5 bra $L_done;
+	shl.b32 %r3, %r2, 4;
+	add.s32 %r4, %r3, %r1;
+	mul.wide.u32 %rd3, %r4, 4;
+	add.s64 %rd4, %rd2, %rd3;
+	st.global.u32 [%rd4], %r1; // want cross-cta its own writes by the CTA at %ctaid.x+1
+$L_done:
+	ret;
+}

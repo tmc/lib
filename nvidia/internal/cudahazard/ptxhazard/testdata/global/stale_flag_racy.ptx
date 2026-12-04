@@ -1,0 +1,33 @@
+// A flag set to false is redefined by a load the analysis does not
+// model; the store under it still runs, and every thread meets the next
+// CTA's. Reported.
+.version 8.0
+.target sm_80
+.address_size 64
+
+.visible .entry stale(
+	.param .u64 out,
+	.param .u32 n
+)
+.maxntid 128
+{
+	.reg .pred %p<8>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<8>;
+
+	ld.param.u64 %rd1, [out];
+	ld.param.u32 %r6, [n];
+	cvta.to.global.u64 %rd2, %rd1;
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, %ctaid.x;
+	mov.pred %p7, 0;
+	setp.lt.u32 %p7, %r1, %r6;
+	@!%p7 bra $L_done;
+	shl.b32 %r3, %r2, 5;
+	add.s32 %r4, %r3, %r1;
+	mul.wide.u32 %rd3, %r4, 4;
+	add.s64 %rd4, %rd2, %rd3;
+	st.global.u32 [%rd4], %r1; // want cross-cta its own writes by the CTA at %ctaid.x+1
+$L_done:
+	ret;
+}
