@@ -99,6 +99,9 @@ func TestPairsOutcome(t *testing.T) {
 		{"both", site, `re:^mul\.lo\.s32\s`, "one/bug.ptx", "one/bug.ptx", nil, firesBoth},
 		{"no-fix", site, "-", "one/bug.ptx", "-", nil, firesNoFix},
 		{"silent", fixSite, "-", "one/fix.ptx", "-", nil, silent},
+		// The site locator finds the parameter load; the rule reports at the
+		// product, which is in scope but not a located site.
+		{"bug-off-site", `re:^ld\.param\.u32\s`, "-", "one/bug.ptx", "-", nil, offSite},
 
 		// Unmeasured, never quiet or silent.
 		{"missing-fix", site, fixSite, "one/bug.ptx", "one/absent.ptx", nil, unmeasured},
@@ -148,6 +151,13 @@ func TestLocate(t *testing.T) {
 		{"bug.ptx", `self:^add\.s64\s`, nil},
 		{"bug.ptx", `re:^div\.s32\s || re:^cvt\.s64\.s32\s`, []int{13}},
 		{"fix.ptx", `re:^mul\.wide\.s32\s`, []int{12}},
+		// Source-line qualifiers pick one of two identical products.
+		{"loc.ptx", `re:^mul\.lo\.s32\s`, []int{14, 16}},
+		{"loc.ptx", `re:^mul\.lo\.s32\s @ kernel.py:8-12`, []int{14}},
+		{"loc.ptx", `re:^mul\.lo\.s32\s @ helper.py:40`, []int{16}},
+		{"loc.ptx", `re:^mul\.lo\.s32\s @ kernel.py:11-30,helper.py:1-39`, nil},
+		{"loc.ptx", `re:^mul\.lo\.s32\s @ a/kernel.py:10`, nil},
+		{"bug.ptx", `re:^mul\.lo\.s32\s @ kernel.py:1-99`, nil},
 	}
 	for _, tt := range tests {
 		row := pairRow{Rule: "ptxhazard/index-overflow", Kernel: "^rows$", Site: tt.loc, FixSite: "-"}
@@ -287,6 +297,85 @@ func TestReadManifest(t *testing.T) {
 			t.Errorf("%s: %v", tt.name, err)
 		case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
 			t.Errorf("%s: error %v, want %q", tt.name, err, tt.wantErr)
+		}
+	}
+}
+
+func TestNormalizePTX(t *testing.T) {
+	const base = `.global .align 1 .b8 _ZN69_INTERNAL_d833fc13_30_flash_fwd_cu_03a64549_29547674cuda3std3__45__cpo5beginE[1];
+.global .align 1 .b8 _ZN4cuda3std3__471_GLOBAL__N__d833fc13_30_flash_fwd_cu_03a64549_29547676ignoreE[1];
+	mul.lo.s32 %r3, %r1, %r2;
+	.file	2 "/build/tree-aaaa/hopper/utils.h"
+	.section	.debug_str
+	{
+.b8 95,73,78,84,69,82,78,65,76,95,100,56,51,51,102,99,49,51
+	}
+`
+	tests := []struct {
+		name string
+		b    string
+		same bool
+	}{
+		{"identical", base, true},
+		{"cu-id", strings.ReplaceAll(base, "_cu_03a64549_2954767", "_cu_7f00b2c1_1104223"), true},
+		{"tu-hash", strings.ReplaceAll(base, "d833fc13", "0badf00d"), true},
+		{"file-dir", strings.Replace(base, "/build/tree-aaaa/", "/other/tree-bbbb/", 1), true},
+		{"file-base", strings.Replace(base, "utils.h", "mask.h", 1), false},
+		{"instruction", strings.Replace(base, "mul.lo.s32", "mul.wide.s32", 1), false},
+		{"symbol-name", strings.Replace(base, "5beginE", "3endE", 1), false},
+		{"debug-bytes", strings.Replace(base, "100,56,51", "48,52,53", 1), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := bytes.Equal(normalizePTX([]byte(base)), normalizePTX([]byte(tt.b)))
+			if got != tt.same {
+				t.Errorf("same = %v, want %v\nA: %s\nB: %s", got, tt.same, normalizePTX([]byte(base)), normalizePTX([]byte(tt.b)))
+			}
+		})
+	}
+}
+
+// TestSamePTX checks that a row whose two sides differ only in nvcc's
+// per-build ids reads as the same PTX, and a real fix does not.
+func TestSamePTX(t *testing.T) {
+	dir := t.TempDir()
+	src, err := os.ReadFile("testdata/pairs/bug.ptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(id string) []byte {
+		return append(slices.Clone(src), "\n.global .align 1 .b8 _ZN69_INTERNAL_d833fc13_4rows_cu_"+id+"_1x[1];\n"...)
+	}
+	for name, b := range map[string][]byte{"a.ptx": ids("03a64549"), "b.ptx": ids("7f00b2c1")} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fix, err := os.ReadFile("testdata/pairs/fix.ptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fix.ptx"), fix, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	const site = `use:^mul\.lo\.s32 <- ^mov\.u32\s+%r\d+, %ctaid\.x; <- ^ld\.param\.u32`
+	tests := []struct {
+		fix     string
+		fixSite string
+		same    bool
+		outcome string
+	}{
+		{"b.ptx", `re:^mul\.lo\.s32\s`, true, firesBoth},
+		{"fix.ptx", `re:^mul\.wide\.s32\s`, false, firesQuiet},
+	}
+	for _, tt := range tests {
+		row := pairRow{Row: tt.fix, Rule: "ptxhazard/index-overflow", Kernel: "^rows$", Site: site, FixSite: tt.fixSite, Bug: "a.ptx", Fix: tt.fix}
+		r, err := measureRow(context.Background(), dir, row, inProcess, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Same != tt.same || r.Outcome != tt.outcome {
+			t.Errorf("fix %s: same %v, outcome %s (%s); want same %v, outcome %s", tt.fix, r.Same, r.Outcome, r.Reason, tt.same, tt.outcome)
 		}
 	}
 }

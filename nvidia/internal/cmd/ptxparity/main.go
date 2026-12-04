@@ -43,20 +43,25 @@
 //
 // The pairs subcommand measures bug and fix builds of the same kernels:
 //
-//	ptxparity pairs -manifest pairs.tsv [-o out.tsv] [-detail dir] [-timeout 300s] [-j 4] [-locate]
+//	ptxparity pairs -manifest pairs.tsv [-root dir] [-o out.tsv] [-detail dir] [-timeout 300s] [-j 4] [-locate]
 //
 // Each manifest row is tab-separated "row rule kernel site fixsite bug
 // fix". Rule is detector/rule, kernel a regexp on .entry names, and bug
-// and fix are globs of PTX files relative to the manifest; fix is "-" when
-// no fix exists. Site and fixsite are locators (see [locator]): the rule
-// must report at a site, and on the fix side the fixsite locator must
-// match before a silent fix counts as quiet.
+// and fix are globs of PTX files relative to -root, by default the
+// manifest's directory; fix is "-" when no fix exists. Site and fixsite
+// are locators (see [locator]): the rule must report at a site, and on
+// the fix side the fixsite locator must match before a silent fix counts
+// as quiet.
 //
 // Every file is measured in a child process under the -timeout limit.
 // Each row gets one outcome: fires-on-bug-quiet-on-fix, fires-on-both,
-// fires-on-bug-only-no-fix, silent, or unmeasured (no file, timeout,
-// crash, or a locator that matched nothing). With -locate no detector
-// runs; the output shows only where the locators match.
+// fires-on-bug-only-no-fix, fires-off-site (the rule reports in the
+// expected kernels but at no site), silent, or unmeasured (no file,
+// timeout, crash, or a locator that matched nothing). The same_ptx
+// column says whether the bug and fix files are identical once nvcc's
+// per-build symbol ids and .file directories are normalized. With
+// -locate no detector runs; the output shows only where the locators
+// match.
 package main
 
 import (

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,7 @@ const (
 	firesQuiet  = "fires-on-bug-quiet-on-fix"
 	firesBoth   = "fires-on-both"
 	firesNoFix  = "fires-on-bug-only-no-fix"
+	offSite     = "fires-off-site"
 	silent      = "silent"
 	unmeasured  = "unmeasured"
 	noFixColumn = "-"
@@ -60,6 +63,7 @@ type fileResult struct {
 	Seconds  float64   `json:"seconds"`           // wall time of the measurement
 	Located  bool      `json:"located_only"`      // detectors were not run
 	Missing  bool      `json:"missing,omitempty"` // the side named a file that is absent
+	Norm     string    `json:"norm,omitempty"`    // sha256 of the normalized text
 	Commit   string    `json:"commit,omitempty"`  // tool vcs revision
 }
 
@@ -105,9 +109,10 @@ func (s *side) count(n func(*fileResult) int) int {
 // outcome decides a row from its two sides.
 //
 // The bug side fires if any file fires; a timeout or crash elsewhere does
-// not cancel a hit. Otherwise the row is silent only if every bug file was
-// measured and the site locator matched at least once; anything else is
-// unmeasured. A quiet fix needs every fix file measured, no hit, and the
+// not cancel a hit. Otherwise, with every bug file measured and the site
+// locator matched at least once, the row fires off-site if the rule
+// reports anywhere else in the expected kernels and is silent if not;
+// anything else is unmeasured. A quiet fix needs every fix file measured, no hit, and the
 // fix-site locator matched, so that a fix whose instruction changed
 // shape is not counted quiet merely because the bug locator no longer
 // matches. When the bug locator matches nothing on the fix, the rule must
@@ -121,6 +126,8 @@ func outcome(bug, fix *side) (string, string) {
 			return unmeasured, "bug side not fully measured"
 		case bug.count(func(f *fileResult) int { return len(f.Sites) }) == 0:
 			return unmeasured, "site locator matched 0 instructions on the bug side"
+		case bug.count(func(f *fileResult) int { return f.Off }) > 0:
+			return offSite, "the rule reports in the expected kernels, at no located site"
 		}
 		return silent, ""
 	}
@@ -149,16 +156,87 @@ func outcome(bug, fix *side) (string, string) {
 //	self:T             the text matches T and the destination register is
 //	                   also a source, as in a loop counter increment
 //
+// Any locator may end with " @ F:A-B,...": the last .loc before the
+// instruction must name a source file whose base name is F, at a line in
+// one of the ranges. CuTe DSL and nvcc -lineinfo builds carry .loc
+// directives; this ties a site to the source lines an issue names when
+// several instructions share a shape.
+//
 // Several locators are joined with " || ".
 type locator struct {
 	Kind    string
 	Target  *regexp.Regexp
 	Anchors []*regexp.Regexp
+	Src     []srcRange // empty: any source line
+}
+
+// A srcRange is a range of lines in one source file, named by base name.
+type srcRange struct {
+	File     string
+	From, To int
+}
+
+// parseSrc parses "F:A-B,F:C,..." into ranges.
+func parseSrc(s string) ([]srcRange, error) {
+	var out []srcRange
+	for _, part := range strings.Split(s, ",") {
+		file, lines, ok := strings.Cut(strings.TrimSpace(part), ":")
+		if !ok || file == "" {
+			return nil, fmt.Errorf("bad source range %q", part)
+		}
+		a, b, ok := strings.Cut(lines, "-")
+		if !ok {
+			b = a
+		}
+		from, err1 := strconv.Atoi(a)
+		to, err2 := strconv.Atoi(b)
+		if err1 != nil || err2 != nil || from < 1 || to < from {
+			return nil, fmt.Errorf("bad source range %q", part)
+		}
+		out = append(out, srcRange{file, from, to})
+	}
+	return out, nil
+}
+
+var (
+	fileDirRE = regexp.MustCompile(`^\s*\.file\s+(\d+)\s+"([^"]*)"`)
+	locDirRE  = regexp.MustCompile(`^\s*\.loc\s+(\d+)\s+(\d+)\b`)
+)
+
+// srcLines maps each line of text to the source file base name and line
+// of the last .loc directive before it, or "" and 0 if there is none.
+func srcLines(text []string) ([]string, []int) {
+	files := make(map[string]string)
+	for _, t := range text {
+		if m := fileDirRE.FindStringSubmatch(t); m != nil {
+			files[m[1]] = filepath.Base(m[2])
+		}
+	}
+	file := make([]string, len(text))
+	line := make([]int, len(text))
+	var f string
+	var l int
+	for i, t := range text {
+		if m := locDirRE.FindStringSubmatch(t); m != nil {
+			f = files[m[1]]
+			l, _ = strconv.Atoi(m[2])
+		}
+		file[i], line[i] = f, l
+	}
+	return file, line
 }
 
 func parseLocators(s string) ([]locator, error) {
 	var out []locator
 	for _, part := range strings.Split(s, " || ") {
+		part, at, hasSrc := strings.Cut(part, " @ ")
+		var src []srcRange
+		if hasSrc {
+			var err error
+			if src, err = parseSrc(at); err != nil {
+				return nil, err
+			}
+		}
 		kind, arg, ok := strings.Cut(strings.TrimSpace(part), ":")
 		if !ok {
 			return nil, fmt.Errorf("bad locator %q", part)
@@ -183,7 +261,7 @@ func parseLocators(s string) ([]locator, error) {
 			}
 			res = append(res, re)
 		}
-		out = append(out, locator{Kind: kind, Target: res[0], Anchors: res[1:]})
+		out = append(out, locator{Kind: kind, Target: res[0], Anchors: res[1:], Src: src})
 	}
 	return out, nil
 }
@@ -192,6 +270,21 @@ func parseLocators(s string) ([]locator, error) {
 // matches.
 func locate(m *ptxast.Module, text []string, sc map[string]bool, locs []locator) []int {
 	lines := make(map[int]bool)
+	srcFile, srcLine := srcLines(text)
+	inSrc := func(l locator, line int) bool {
+		if len(l.Src) == 0 {
+			return true
+		}
+		if line < 1 || line > len(text) {
+			return false
+		}
+		for _, r := range l.Src {
+			if srcFile[line-1] == r.File && r.From <= srcLine[line-1] && srcLine[line-1] <= r.To {
+				return true
+			}
+		}
+		return false
+	}
 	for _, f := range m.Funcs() {
 		if !sc[f.Name] || f.Body == nil {
 			continue
@@ -212,7 +305,7 @@ func locate(m *ptxast.Module, text []string, sc map[string]bool, locs []locator)
 		for _, in := range ins {
 			t := src(in)
 			for _, l := range locs {
-				if l.Target.MatchString(t) && l.match(in, defs) {
+				if l.Target.MatchString(t) && inSrc(l, in.Line) && l.match(in, defs) {
 					lines[in.Line] = true
 				}
 			}
@@ -280,6 +373,7 @@ func measureFile(path string, row pairRow, locateOnly bool) (*fileResult, error)
 	if err != nil {
 		return nil, err
 	}
+	res.Norm = fmt.Sprintf("%x", sha256.Sum256(normalizePTX(src)))
 	kre, err := regexp.Compile(row.Kernel)
 	if err != nil {
 		return nil, fmt.Errorf("kernel: %w", err)
@@ -449,6 +543,7 @@ type rowResult struct {
 	Bug     side
 	Fix     side
 	Groups  [3]int // paired, bug-only, fix-only specializations
+	Same    bool   // bug and fix files are identical after normalizePTX
 }
 
 // measureRow measures both sides of row with up to jobs files at once.
@@ -488,6 +583,10 @@ func measureRow(ctx context.Context, dir string, row pairRow, m measurer, jobs i
 		wg.Wait()
 	}
 	r.Outcome, r.Reason = outcome(&r.Bug, &r.Fix)
+	r.Same = samePTX(&r.Bug, &r.Fix)
+	if r.Same && r.Reason == "" {
+		r.Reason = "bug and fix PTX are identical after normalization"
+	}
 	bg, fg := groups(&r.Bug), groups(&r.Fix)
 	for k := range bg {
 		if fg[k] > 0 {
@@ -502,6 +601,46 @@ func measureRow(ctx context.Context, dir string, row pairRow, m measurer, jobs i
 		}
 	}
 	return r, nil
+}
+
+// samePTX reports whether both sides have the same multiset of
+// normalized files. A side with a missing or unread file is never same.
+func samePTX(bug, fix *side) bool {
+	norms := func(s *side) []string {
+		var n []string
+		for _, f := range s.Files {
+			if f.Norm == "" {
+				return nil
+			}
+			n = append(n, f.Norm)
+		}
+		slices.Sort(n)
+		return n
+	}
+	b, f := norms(bug), norms(fix)
+	return len(b) > 0 && slices.Equal(b, f)
+}
+
+// Symbol ids that nvcc derives from the translation unit's path and
+// build, .file directives, which name the source tree, and .debug_*
+// sections, which spell the same symbols as byte lists.
+var (
+	cuIDRE   = regexp.MustCompile(`_cu_[0-9a-f]{8}_[0-9]+`)
+	tuHashRE = regexp.MustCompile(`(_INTERNAL_|_GLOBAL__N__)[0-9a-f]{8}_`)
+	fileRE   = regexp.MustCompile(`(?m)^(\s*\.file\s+\d+\s+")[^"]*/([^"/]*")`)
+	debugRE  = regexp.MustCompile(`(?ms)^\s*\.section\s+\.debug_\w+\s*\{.*?^\s*\}[ \t]*$`)
+)
+
+// normalizePTX rewrites the parts of a PTX file that differ between two
+// builds of the same code: nvcc's per-build _cu_<hash>_<n> symbol ids,
+// the translation-unit hashes in _INTERNAL_ and _GLOBAL__N__ names, the
+// directories in .file directives, and .debug_* sections, which it
+// drops.
+func normalizePTX(src []byte) []byte {
+	src = debugRE.ReplaceAll(src, nil)
+	src = cuIDRE.ReplaceAll(src, []byte("_cu_ID"))
+	src = tuHashRE.ReplaceAll(src, []byte("${1}TU_"))
+	return fileRE.ReplaceAll(src, []byte("$1$2"))
 }
 
 func groups(s *side) map[string]int {
@@ -549,11 +688,11 @@ func writePairs(w io.Writer, rs []*rowResult, rev, detail string) error {
 		counts[r.Outcome]++
 	}
 	fmt.Fprintf(w, "# ptxparity pairs: %d rows; denominator %d\n", len(rs), len(rs))
-	for _, o := range []string{firesQuiet, firesBoth, firesNoFix, silent, unmeasured} {
+	for _, o := range []string{firesQuiet, firesBoth, firesNoFix, offSite, silent, unmeasured} {
 		fmt.Fprintf(w, "# %s: %d/%d\n", o, counts[o], len(rs))
 	}
 	fmt.Fprintf(w, "# tool: %s\n", rev)
-	fmt.Fprintln(w, "# row\toutcome\trule\tbug_files\tfix_files\tbug_sites\tfix_sites\tfix_fixsites\tbug_hits\tfix_hits\tbug_off\tfix_off\tbug_unmeasured\tfix_unmeasured\tgroups(paired/bug-only/fix-only)\treason\tevidence")
+	fmt.Fprintln(w, "# row\toutcome\trule\tbug_files\tfix_files\tbug_sites\tfix_sites\tfix_fixsites\tbug_hits\tfix_hits\tbug_off\tfix_off\tbug_unmeasured\tfix_unmeasured\tgroups(paired/bug-only/fix-only)\tsame_ptx\treason\tevidence")
 	for _, r := range rs {
 		nf := func(s *side) string {
 			if s.None {
@@ -584,13 +723,20 @@ func writePairs(w io.Writer, rs []*rowResult, rev, detail string) error {
 		if reason == "" {
 			reason = noFixColumn
 		}
-		_, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d/%d/%d\t%s\t%s\n",
+		same := "no"
+		switch {
+		case r.Fix.None:
+			same = noFixColumn
+		case r.Same:
+			same = "yes"
+		}
+		_, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d/%d/%d\t%s\t%s\t%s\n",
 			r.Row.Row, r.Outcome, r.Row.Rule, nf(&r.Bug), nf(&r.Fix),
 			r.Bug.count(func(f *fileResult) int { return len(f.Sites) }),
 			r.Fix.count(func(f *fileResult) int { return len(f.Sites) }),
 			r.Fix.count(func(f *fileResult) int { return len(f.FixSites) }),
 			hits(&r.Bug), hits(&r.Fix), off(&r.Bug), off(&r.Fix), bad(&r.Bug), bad(&r.Fix),
-			r.Groups[0], r.Groups[1], r.Groups[2], reason, ev)
+			r.Groups[0], r.Groups[1], r.Groups[2], same, reason, ev)
 		if err != nil {
 			return err
 		}
@@ -625,11 +771,12 @@ func pairsMain(args []string) error {
 	timeout := fs.Duration("timeout", 300*time.Second, "per-file time limit")
 	jobs := fs.Int("j", 4, "files measured at once")
 	locateOnly := fs.Bool("locate", false, "locate sites only; run no detector")
+	root := fs.String("root", "", "resolve PTX globs against `dir` (default the manifest's directory)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *manifest == "" || fs.NArg() != 0 {
-		return errors.New("usage: ptxparity pairs -manifest file [-o out.tsv] [-detail dir] [-timeout d] [-j n] [-locate]")
+		return errors.New("usage: ptxparity pairs -manifest file [-root dir] [-o out.tsv] [-detail dir] [-timeout d] [-j n] [-locate]")
 	}
 	rows, err := readManifest(*manifest)
 	if err != nil {
@@ -645,7 +792,10 @@ func pairsMain(args []string) error {
 		}
 	}
 	m := childMeasurer(exe, *timeout, *locateOnly)
-	dir := filepath.Dir(*manifest)
+	dir := *root
+	if dir == "" {
+		dir = filepath.Dir(*manifest)
+	}
 	rev := revision()
 	var rs []*rowResult
 	for _, row := range rows {
