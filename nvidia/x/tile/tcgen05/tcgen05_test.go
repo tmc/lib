@@ -717,3 +717,28 @@ func TestTCGen05GEMMSync(t *testing.T) {
 		}
 	}
 }
+
+// TestTCGen05ArchGuard verifies that emitted tcgen05/TMEM device helpers
+// bound __CUDA_ARCH__ to < 1200 so sm_120/sm_121a (GB10/Thor) targets do not
+// attempt tcgen05 PTX instructions.
+func TestTCGen05ArchGuard(t *testing.T) {
+	src, err := TCGen05GEMM{Name: "tcgen05_arch_guard", N: 128, K: 64, Weight: WeightBF16}.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantGuard = "__CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200"
+	var guarded int
+	for i, line := range strings.Split(src, "\n") {
+		if !strings.Contains(line, "__CUDA_ARCH__ >= 1000") {
+			continue
+		}
+		if !strings.Contains(line, wantGuard) {
+			t.Errorf("line %d has bare __CUDA_ARCH__ >= 1000 without < 1200: %s", i+1, strings.TrimSpace(line))
+			continue
+		}
+		guarded++
+	}
+	if guarded == 0 {
+		t.Fatalf("emitted tcgen05 source contained no %q guards", wantGuard)
+	}
+}

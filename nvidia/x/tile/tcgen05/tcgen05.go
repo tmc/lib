@@ -419,6 +419,11 @@ func (e TileEpilogue) valid() bool {
 
 // TCGen05GEMM configures a Blackwell sm_100a/sm_103a Tensor Memory (TMEM) GEMM kernel
 // using tcgen05.alloc, tcgen05.mma.cta_group::1, tcgen05.ld, and tcgen05.dealloc.
+//
+// TCGen05GEMM is currently emulated-only: host-emulated execution is verified,
+// while real sm_100a (B200) silicon fixes are scheduled for v0.2.0. Emitted
+// tcgen05/TMEM PTX is guarded to 1000 <= __CUDA_ARCH__ < 1200 so sm_120/sm_121a
+// (GB10/Thor) targets do not attempt tcgen05 instructions.
 type TCGen05GEMM struct {
 	Name     string
 	N, K     int
@@ -433,7 +438,7 @@ const tcgen05DeviceHelpers = `// Blackwell sm_100a Tensor Memory (TMEM) and tcge
 EG_DEV void eg_tmem_alloc(uint32_t* smem_addr_out, uint32_t num_cols) {
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     if (threadIdx.x == 0) eg_emu_tmem_alloc(smem_addr_out, num_cols);
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if ((threadIdx.x >> 5) == 0) {
         const uint32_t s = (uint32_t)__cvta_generic_to_shared(smem_addr_out);
         asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], %1;" :: "r"(s), "r"(num_cols) : "memory");
@@ -444,7 +449,7 @@ EG_DEV void eg_tmem_alloc(uint32_t* smem_addr_out, uint32_t num_cols) {
 EG_DEV void eg_tmem_dealloc(uint32_t tmem_addr, uint32_t num_cols) {
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     if (threadIdx.x == 0) eg_emu_tmem_dealloc(tmem_addr, num_cols);
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if ((threadIdx.x >> 5) == 0) {
         asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, %1;" :: "r"(tmem_addr), "r"(num_cols) : "memory");
     }
@@ -458,7 +463,7 @@ EG_DEV void eg_tcgen05_mma_bf16(uint32_t tmem_d, const void* smem_a, const void*
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     (void)idesc;
     if (threadIdx.x == 0) eg_emu_tcgen05_mma_bf16(tmem_d, smem_a, smem_b, M, N, K, accum_enable);
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint64_t da = eg_wgmma_desc(smem_a, (uint32_t)(K * 2), (uint32_t)(8 * K * 2));
         const uint64_t db = eg_wgmma_desc(smem_b, (uint32_t)(K * 2), (uint32_t)(8 * K * 2));
@@ -474,7 +479,7 @@ EG_DEV void eg_tcgen05_mma_e4m3(uint32_t tmem_d, const void* smem_a, const void*
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     (void)idesc;
     if (threadIdx.x == 0) eg_emu_tcgen05_mma_e4m3(tmem_d, smem_a, smem_b, M, N, K, accum_enable);
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint64_t da = eg_wgmma_desc(smem_a, (uint32_t)K, (uint32_t)(8 * K));
         const uint64_t db = eg_wgmma_desc(smem_b, (uint32_t)K, (uint32_t)(8 * K));
@@ -496,7 +501,7 @@ EG_DEV void eg_tcgen05_mma_nvfp4(
     if (threadIdx.x == 0) {
         eg_emu_tcgen05_mma_nvfp4(tmem_d, smem_a_fp4, smem_a_scale, smem_b_fp4, smem_b_scale, M, N, K, accum_enable);
     }
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint64_t da = eg_wgmma_desc(smem_a_fp4, (uint32_t)(K / 2), (uint32_t)(8 * (K / 2)));
         const uint64_t db = eg_wgmma_desc(smem_b_fp4, (uint32_t)(K / 2), (uint32_t)(8 * (K / 2)));
@@ -514,7 +519,7 @@ EG_DEV void eg_tcgen05_commit(uint64_t* mbar) {
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     (void)mbar;
     if (threadIdx.x == 0) eg_emu_tcgen05_commit();
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
         asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];" :: "r"(s) : "memory");
@@ -528,7 +533,7 @@ EG_DEV void eg_tcgen05_commit(uint64_t* mbar) {
 EG_DEV void eg_tcgen05_mbar_init(uint64_t* mbar) {
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     (void)mbar;
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     if (threadIdx.x == 0) {
         const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
         asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;\n"
@@ -546,7 +551,7 @@ EG_DEV void eg_tcgen05_mbar_wait(uint64_t* mbar, uint32_t parity) {
     (void)parity;
     __syncthreads();
     eg_emu_tcgen05_wait();
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
     uint32_t done = 0;
     while (!done) {
@@ -567,7 +572,7 @@ EG_DEV void eg_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int warp, int 
 #if defined(EG_EMU) || defined(EG_HOST_EMU)
     eg_emu_tcgen05_ld_32x32b(reg_out, taddr, count);
     eg_emu_tcgen05_wait_ld();
-#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200
     for (int c = 0; c < count; c += 4) {
         asm volatile(
             "tcgen05.ld.sync.aligned.32x32b.x4.b32 {%0, %1, %2, %3}, [%4];"
