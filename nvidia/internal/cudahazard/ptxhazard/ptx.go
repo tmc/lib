@@ -10,14 +10,16 @@ import (
 )
 
 const (
-	ruleInit     = "mbarrier-init"
-	ruleExpect   = "dangling-expect-tx"
-	ruleProxy    = "async-proxy-fence"
-	ruleCluster  = "cluster-barrier"
-	ruleTMEM     = "tmem-wait"
-	ruleIndex    = "index-overflow"
-	ruleRMW      = "uniform-rmw"
-	ruleCrossCTA = "cross-cta"
+	ruleInit      = "mbarrier-init"
+	ruleExpect    = "dangling-expect-tx"
+	ruleProxy     = "async-proxy-fence"
+	ruleCluster   = "cluster-barrier"
+	ruleTMEM      = "tmem-wait"
+	ruleIndex     = "index-overflow"
+	ruleRMW       = "uniform-rmw"
+	ruleCrossCTA  = "cross-cta"
+	ruleZeroIndex = "zero-extent-index"
+	ruleZeroDiv   = "zero-divisor"
 )
 
 // PTXFinding describes a static hazard at a one-based PTX source line.
@@ -75,6 +77,7 @@ func CheckPTX(src []byte) ([]PTXFinding, error) {
 		checkCeilDiv(c, v)
 		checkLoop(c, v)
 		checkDiv(c, v)
+		checkZero(c)
 		for finding := range c.findings {
 			out = append(out, finding.PTXFinding)
 		}
@@ -181,7 +184,7 @@ func (c *ptxCheck) report(pc int, rule, message string) {
 		f.Scope = cudahazard.ScopeCluster
 	case ruleSmemRace:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
-	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop:
+	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleZeroIndex, ruleZeroDiv:
 		f.Severity = "warning"
 	}
 	c.findings[ptxSite{pc, f}] = true
