@@ -11,7 +11,7 @@ func discarded(f driver.Function, s driver.Stream, out driver.DevicePtr, host []
 }
 
 func graph(exec driver.GraphExec, s driver.Stream) {
-	exec.Launch(s) // want `Launch reports only that the launch was enqueued, and the error of CtxSynchronize, the first call to wait for it, is discarded`
+	exec.Launch(s) // want `Launch reports only that the launch was enqueued, and the error of CtxSynchronize, the first call to wait for it, is discarded` `the error of Launch is discarded`
 	_ = driver.CtxSynchronize()
 }
 
@@ -45,4 +45,17 @@ func helper(f driver.Function, s driver.Stream) error {
 	}
 	wait(s)
 	return nil
+}
+
+// combine drops the launch's own error, as a launcher with grid Z equal to
+// the batch size does: the launch fails for a batch over 65535, and the
+// synchronization that follows succeeds.
+func combine(f driver.Function, s driver.Stream, batch uint32) error {
+	f.LaunchKernel(driver.Dims(1, 1, batch), driver.Dims(256, 1, 1), 0, s, nil) // want `the error of LaunchKernel is discarded; a launch that is not enqueued, such as one with a zero grid dimension or a Y or Z dimension over 65535, leaves its outputs unwritten`
+	return s.Synchronize()
+}
+
+func blank(f driver.Function, s driver.Stream) error {
+	_ = f.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(256, 1, 1), 0, s, nil) // want `the error of LaunchKernel is discarded`
+	return s.Synchronize()
 }

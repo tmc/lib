@@ -323,7 +323,9 @@ A kernel launch returns only whether it was enqueued; a fault in the kernel is
 reported by a later call, usually the next one that synchronizes. launcherr
 reports a launch whose first synchronizing call afterwards discards its error,
 so that a nil error from the launch is all the program checks before reading
-results.`,
+results. It also reports a launch whose own error is discarded: a launch that
+fails to enqueue, for an invalid grid for example, runs nothing, and a later
+synchronization succeeds.`,
 	Run:      runLaunchErr,
 	Requires: []*analysis.Analyzer{syncsAnalyzer},
 }
@@ -347,6 +349,10 @@ func runLaunchErr(pass *analysis.Pass) (any, error) {
 			switch {
 			case isLaunch(fn):
 				launches = append(launches, call)
+				if resultDiscarded(stack, call) && fn.Type().(*types.Signature).Results().Len() > 0 {
+					pass.Reportf(call.Pos(), "the error of %s is discarded; a launch that is not enqueued, such as one with a zero grid dimension or a Y or Z dimension over 65535, leaves its outputs unwritten",
+						fn.Name())
+				}
 			case set.isSync(pass.TypesInfo, call) || (fn != nil && inNvidia(fn.Pkg()) && syncCopy[fn.Name()]):
 				if len(stack) > 0 {
 					if _, ok := stack[len(stack)-1].(*ast.DeferStmt); ok {
