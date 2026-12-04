@@ -37,10 +37,14 @@ type globalState struct {
 	// loaded holds the CTA-uniform global addresses this thread has
 	// loaded since its last full CTA barrier.
 	loaded map[string]bool
+	// zeroOnly maps a register holding an or of selectors and uniform
+	// values, as in %ctaid.x | %tid.x, to the facts that hold when it
+	// is zero.
+	zeroOnly map[string]threadFact
 }
 
 func (s *globalState) clone() *globalState {
-	return &globalState{maps.Clone(s.regs), maps.Clone(s.preds), s.facts, maps.Clone(s.loaded)}
+	return &globalState{maps.Clone(s.regs), maps.Clone(s.preds), s.facts, maps.Clone(s.loaded), maps.Clone(s.zeroOnly)}
 }
 
 // merge joins two paths. A register whose values differ becomes one
@@ -69,6 +73,12 @@ func (s *globalState) merge(src *globalState) bool {
 	for p, f := range s.preds {
 		if g, ok := src.preds[p]; !ok || g != f {
 			delete(s.preds, p)
+			changed = true
+		}
+	}
+	for r, f := range s.zeroOnly {
+		if g, ok := src.zeroOnly[r]; !ok || g != f {
+			delete(s.zeroOnly, r)
 			changed = true
 		}
 	}
@@ -224,6 +234,15 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 		for _, m := range []string{"eq", "ne", "lt", "le", "gt", "ge", "lo", "ls", "hi", "hs"} {
 			if in.HasMod(m) {
 				op = m
+			}
+		}
+		if op == "eq" || op == "ne" {
+			// (%ctaid.x | %tid.x) == 0 selects thread 0 of CTA 0.
+			for i := 1; i <= 2; i++ {
+				r, ok := in.Args[i].(*ptxast.Reg)
+				if k, isConst := value(s, in.Args[3-i]).constant(); ok && isConst && k == 0 && s.zeroOnly[r.Base()] != 0 {
+					return guardFact{s.zeroOnly[r.Base()], op == "eq"}, true
+				}
 			}
 		}
 		if selector(a) == 0 {
@@ -386,7 +405,15 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			}
 			v = atomPoly(prefix + strconv.Itoa(pc) + ":" + defs[0])
 		}
+		var zero threadFact
+		if in.Mnemonic == "or" && !in.HasMod("pred") && len(in.Args) == 3 && len(defs) == 1 {
+			zero = orSelectors(s, in.Args[1:], value, selector)
+		}
 		for _, r := range defs {
+			delete(s.zeroOnly, r)
+			if zero != 0 {
+				s.zeroOnly[r] = zero
+			}
 			delete(s.preds, r)
 			if len(defs) == 1 {
 				s.regs[r] = v
@@ -398,8 +425,30 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 			s.preds[p[0].(string)] = p[1].(guardFact)
 		}
 	}
-	initial := &globalState{regs: map[string]poly{}, preds: map[string]guardFact{}, loaded: map[string]bool{}}
+	initial := &globalState{regs: map[string]poly{}, preds: map[string]guardFact{}, loaded: map[string]bool{}, zeroOnly: map[string]threadFact{}}
 	flow(c, initial, (*globalState).clone, (*globalState).merge, assume, step, nil)
+}
+
+// orSelectors returns the facts that hold when the or of args is zero:
+// each selector operand is then zero. Every other operand must be
+// uniform, or an or of selectors itself.
+func orSelectors(s *globalState, args []ptxast.Operand, value func(*globalState, ptxast.Operand) poly, selector func(poly) threadFact) threadFact {
+	var f threadFact
+	for _, a := range args {
+		if r, ok := a.(*ptxast.Reg); ok && s.zeroOnly[r.Base()] != 0 {
+			f |= s.zeroOnly[r.Base()]
+			continue
+		}
+		v := value(s, a)
+		switch g := selector(v); {
+		case g != 0:
+			f |= g
+		case v.uniform():
+		default:
+			return 0
+		}
+	}
+	return f
 }
 
 // arith returns the value of an integer arithmetic instruction, or nil.
