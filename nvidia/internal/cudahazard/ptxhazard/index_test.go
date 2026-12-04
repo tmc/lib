@@ -83,3 +83,73 @@ done:`, ""},
 		})
 	}
 }
+
+// TestPTXIndexContract checks that CheckPTXContract holds each entry to
+// its own contract: a host bound on the product's terms proves the site
+// safe in the entry it names and in no other.
+func TestPTXIndexContract(t *testing.T) {
+	const src = `.version 8.3
+.target sm_80
+.address_size 64
+.visible .entry bounded(.param .align 8 .b8 params[16]) {
+.reg .b32 %r<4>;
+.reg .b64 %rd<4>;
+ld.param.u32 %r0, [params+8];
+ld.param.u32 %r1, [params+12];
+ld.param.u64 %rd0, [params];
+mul.lo.s32 %r2, %r0, %r1;
+cvt.s64.s32 %rd1, %r2;
+add.s64 %rd2, %rd0, %rd1;
+ld.global.u32 %r3, [%rd2];
+ret;
+}
+.visible .entry other(.param .align 8 .b8 params[16]) {
+.reg .b32 %r<4>;
+.reg .b64 %rd<4>;
+ld.param.u32 %r0, [params+8];
+ld.param.u32 %r1, [params+12];
+ld.param.u64 %rd0, [params];
+mul.lo.s32 %r2, %r0, %r1;
+cvt.s64.s32 %rd1, %r2;
+add.s64 %rd2, %rd0, %rd1;
+ld.global.u32 %r3, [%rd2];
+ret;
+}
+`
+	bounded := DefaultContract()
+	bounded.Params = map[string]Interval{"p0@8": {1, 256}, "p0@12": {0, 1 << 20}}
+	loose := DefaultContract()
+	loose.Params = map[string]Interval{"p0@8": {1, 256}}
+	for _, tt := range []struct {
+		name     string
+		contract func(string) *Contract
+		want     []string // functions with an index-overflow finding
+	}{
+		{"default", nil, []string{"bounded", "other"}},
+		{"nil-result", func(string) *Contract { return nil }, []string{"bounded", "other"}},
+		{"per-entry", func(e string) *Contract {
+			if e == "bounded" {
+				return bounded
+			}
+			return nil
+		}, []string{"other"}},
+		{"one-term", func(string) *Contract { return loose }, []string{"bounded", "other"}},
+		{"all", func(string) *Contract { return bounded }, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			findings, err := CheckPTXContract([]byte(src), tt.contract)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, f := range findings {
+				if f.Rule == ruleIndex {
+					got = append(got, f.Function)
+				}
+			}
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("index-overflow in %v, want %v (findings %+v)", got, tt.want, findings)
+			}
+		})
+	}
+}

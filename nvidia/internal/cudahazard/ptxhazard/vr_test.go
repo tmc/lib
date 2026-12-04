@@ -64,3 +64,40 @@ func TestValueRange(t *testing.T) {
 func key(line int, rule string) string {
 	return fmt.Sprintf("%s@%d", rule, line)
 }
+
+// TestScaleContract checks that ctaid-scale takes %nctaid.y from the
+// entry's contract: a host that launches at most 1024 blocks in y keeps
+// %ctaid.y << 15 below 2^25.
+func TestScaleContract(t *testing.T) {
+	src, err := os.ReadFile("testdata/vr/head_row.ptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = []byte(strings.Replace(string(src), "shl.b32 %r2, %r1, 9;", "shl.b32 %r2, %r1, 15;", 1))
+	small := DefaultContract()
+	small.Grid[1] = Interval{1, 1024}
+	for _, tt := range []struct {
+		name     string
+		contract *Contract
+		want     int
+	}{
+		{"default", nil, 1},
+		{"grid-y-1024", small, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			findings, err := CheckPTXContract(src, func(string) *Contract { return tt.contract })
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, f := range findings {
+				if f.Rule == ruleScale {
+					n++
+				}
+			}
+			if n != tt.want {
+				t.Errorf("%d ctaid-scale findings, want %d: %+v", n, tt.want, findings)
+			}
+		})
+	}
+}

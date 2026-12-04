@@ -15,13 +15,13 @@ import (
 // 2^32 if an unsigned one does. nvcc emits mul.lo.s32 for uint32_t
 // operands too, so the widening, not the modifier, sets the bound.
 // checkIndex reports index-overflow at each overflow witness under the
-// default contract. If the range pass runs out of work budget, it
+// entry's contract. If the range pass runs out of work budget, it
 // reports range-budget instead, once for the function.
 func checkIndex(c *ptxCheck) {
 	if !c.fn.Entry || !slices.ContainsFunc(c.ins, lowProduct) {
 		return
 	}
-	p := runRanges(c, DefaultContract())
+	p := runRanges(c, c.rangeContract())
 	if p.exhausted {
 		c.report(0, ruleBudget, fmt.Sprintf("range pass work budget exhausted; %d index sites unranged", len(p.reached)))
 		return

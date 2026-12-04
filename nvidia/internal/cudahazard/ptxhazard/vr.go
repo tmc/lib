@@ -207,7 +207,7 @@ func checkScale(c *ptxCheck, v *values) {
 	}
 	var origins []*origin
 	coef := v.ctaidCoef()
-	grid := DefaultContract().Grid
+	grid := c.rangeContract().Grid
 	for pc, in := range c.ins {
 		if !scaling(in) {
 			continue

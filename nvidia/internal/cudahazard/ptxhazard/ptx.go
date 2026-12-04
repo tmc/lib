@@ -53,7 +53,18 @@ type PTXFinding struct {
 // and only for a block whose size .reqntid or .maxntid gives. The checks
 // do not resolve arbitrary pointers, validate launch dimensions, or prove
 // absence of hazards.
+//
+// The range checks hold each entry to DefaultContract. CheckPTXContract
+// takes a contract per entry instead.
 func CheckPTX(src []byte) ([]PTXFinding, error) {
+	return CheckPTXContract(src, nil)
+}
+
+// CheckPTXContract is like CheckPTX, but the index-overflow and
+// ctaid-scale checks hold each kernel entry to contract(entry), the
+// bounds its host code establishes. A nil contract func, or a nil result,
+// means DefaultContract.
+func CheckPTXContract(src []byte, contract func(entry string) *Contract) ([]PTXFinding, error) {
 	m, err := ptxast.Parse(src)
 	if err != nil {
 		return nil, err
@@ -64,6 +75,9 @@ func CheckPTX(src []byte) ([]PTXFinding, error) {
 			continue
 		}
 		c := newPTXCheck(m, f)
+		if contract != nil && f.Entry {
+			c.contract = contract(f.Name)
+		}
 		checkInit(c)
 		checkExpect(c)
 		checkProxy(c)
@@ -114,6 +128,17 @@ type ptxCheck struct {
 	def map[string]*ptxast.Instr
 
 	reach map[int][2]map[int]bool // barrier-free successors, by checkSmemRace
+
+	// contract bounds the entry's inputs; nil means DefaultContract.
+	contract *Contract
+}
+
+// rangeContract returns the contract the range checks hold c's entry to.
+func (c *ptxCheck) rangeContract() *Contract {
+	if c.contract != nil {
+		return c.contract
+	}
+	return DefaultContract()
 }
 
 func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
