@@ -244,6 +244,9 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 		return
 	}
 	v, ok := s.value(pc, in)
+	if ok && s.nonzeroSelp(c, in) {
+		v.lo = max(v.lo, 1)
+	}
 	if in.Guard != nil {
 		// A guarded write may leave the old value.
 		old, had := s.vals[dst.Base()]
@@ -257,6 +260,67 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 	} else {
 		delete(s.vals, dst.Base())
 	}
+}
+
+// nonzeroSelp reports whether in is selp d, k, x, p (or selp d, x, k,
+// !p) where p is x == 0 and k is a non-zero immediate: x == 0 ? k : x,
+// the clamp that keeps a loaded divisor from being zero.
+func (s zeroState) nonzeroSelp(c *ptxCheck, in *ptxast.Instr) bool {
+	if in.Mnemonic != "selp" || len(in.Args) != 4 {
+		return false
+	}
+	neg := false
+	arg := in.Args[3]
+	if n, ok := arg.(*ptxast.Not); ok {
+		neg, arg = true, n.X
+	}
+	p, ok := arg.(*ptxast.Reg)
+	if !ok {
+		return false
+	}
+	pc, ok := s.preds[p.Base()]
+	if !ok || pc < 0 {
+		return false
+	}
+	setp := c.ins[pc]
+	if len(setp.Args) < 3 {
+		return false
+	}
+	var eq bool
+	switch {
+	case setp.HasMod("eq"):
+		eq = true
+	case setp.HasMod("ne"):
+	default:
+		return false
+	}
+	if neg {
+		eq = !eq
+	}
+	x, ok := setp.Args[1].(*ptxast.Reg)
+	if !ok {
+		return false
+	}
+	if z, ok := setp.Args[2].(*ptxast.Imm); !ok || !isZero(z) {
+		return false
+	}
+	// When p is x == 0, the first operand is chosen for x == 0.
+	k, other := in.Args[1], in.Args[2]
+	if !eq {
+		k, other = other, k
+	}
+	imm, ok := k.(*ptxast.Imm)
+	if !ok {
+		return false
+	}
+	n, ok := imm.Int()
+	r, isReg := other.(*ptxast.Reg)
+	return ok && n != 0 && isReg && r.Base() == x.Base()
+}
+
+func isZero(x *ptxast.Imm) bool {
+	n, ok := x.Int()
+	return ok && n == 0
 }
 
 // value computes the result of in, if it is tracked.
