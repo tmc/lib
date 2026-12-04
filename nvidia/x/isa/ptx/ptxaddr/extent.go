@@ -257,15 +257,9 @@ func varying(v string) bool {
 
 // compares returns the setp instructions whose predicates guard in.
 func (e *extent) compares(in *ptxast.Instr) []*ptxast.Instr {
-	var preds []string
+	preds := e.branchPreds(e.blockOf[in])
 	if in.Guard != nil {
 		preds = append(preds, in.Guard.Pred)
-	}
-	for _, g := range e.guardBlocks(e.blockOf[in]) {
-		instrs := e.cfg.Blocks[g].Instrs
-		if last := instrs[len(instrs)-1]; last.Guard != nil {
-			preds = append(preds, last.Guard.Pred)
-		}
 	}
 	var out []*ptxast.Instr
 	seen := make(map[string]bool)
@@ -276,7 +270,13 @@ func (e *extent) compares(in *ptxast.Instr) []*ptxast.Instr {
 			continue
 		}
 		seen[p] = true
-		for _, d := range e.du.Defs[p] {
+		defs := e.du.Defs[p]
+		for _, d := range defs {
+			if len(defs) > 1 {
+				// The branches that choose which write reaches the use
+				// are part of the predicate's value.
+				preds = append(preds, e.branchPreds(e.blockOf[d])...)
+			}
 			switch d.Mnemonic {
 			case "setp":
 				if len(d.Args) >= 3 && !slices.Contains(out, d) {
@@ -293,6 +293,19 @@ func (e *extent) compares(in *ptxast.Instr) []*ptxast.Instr {
 		}
 	}
 	return out
+}
+
+// branchPreds returns the predicates of the branches that block b is
+// control dependent on.
+func (e *extent) branchPreds(b int) []string {
+	var preds []string
+	for _, g := range e.guardBlocks(b) {
+		instrs := e.cfg.Blocks[g].Instrs
+		if last := instrs[len(instrs)-1]; last.Guard != nil {
+			preds = append(preds, last.Guard.Pred)
+		}
+	}
+	return preds
 }
 
 func appendRegs(list []string, x ptxast.Operand) []string {

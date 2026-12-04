@@ -78,7 +78,10 @@ ld.global.u32 %r5, [%rd7];
 		{"column from data", "div.u32 %r7, %r5, %r1;\n" + load, 1, 0},
 		{"column checked", "div.u32 %r7, %r5, %r1;\nsetp.ge.u32 %p0, %r7, %r0;\n@%p0 bra done;\n" + load, 0, 0},
 		{"width checked against a constant", "div.u32 %r7, %r5, %r1;\nsetp.lt.s32 %p0, %r0, 1;\n@%p0 bra done;\n" + load, 1, 0},
-		{"guarded load", "div.u32 %r7, %r5, %r1;\nsetp.lt.u32 %p0, %r7, %r0;\nmul.lo.s32 %r8, %r3, %r0;\nadd.s32 %r9, %r8, %r7;\nmul.wide.s32 %rd8, %r9, 4;\nadd.s64 %rd9, %rd3, %rd8;\n@%p0 ld.global.u32 %r10, [%rd9];\n", 0, 0},
+		// valid = j < cols && tid == 3, with && compiled as a branch
+		// that skips the second write of valid.
+		{"column check in a predicate phi", "div.u32 %r7, %r5, %r1;\nsetp.ge.u32 %p0, %r7, %r0;\nmov.pred %p1, 0;\n@%p0 bra join;\nsetp.eq.s32 %p1, %r4, 3;\njoin:\nnot.pred %p2, %p1;\n@%p2 bra done;\n" + load, 0, 0},
+		{"guarded load","div.u32 %r7, %r5, %r1;\nsetp.lt.u32 %p0, %r7, %r0;\nmul.lo.s32 %r8, %r3, %r0;\nadd.s32 %r9, %r8, %r7;\nmul.wide.s32 %rd8, %r9, 4;\nadd.s64 %rd9, %rd3, %rd8;\n@%p0 ld.global.u32 %r10, [%rd9];\n", 0, 0},
 		{"column is a remainder", "rem.u32 %r7, %r5, %r0;\n" + load, 0, 0},
 		{"column from launch geometry", "div.u32 %r7, %r4, %r1;\n" + load, 0, 0},
 		{"plain 1-D index", "add.s32 %r7, %r5, %r4;\nmul.wide.s32 %rd8, %r7, 4;\nadd.s64 %rd9, %rd3, %rd8;\nld.global.u32 %r10, [%rd9];\n", 0, 0},
