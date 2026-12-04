@@ -19,7 +19,8 @@ type contractFile struct {
 }
 
 // A contractRule bounds the inputs of every entry whose mangled name
-// contains Match.
+// contains each space-separated word of Match, such as a length-prefixed
+// kernel name and parameter type: "16flash_fwd_kernel 16Flash_fwd_paramsE".
 type contractRule struct {
 	Match string `json:"match"`
 	// Params bounds parameters by ptxhazard contract symbol, such as
@@ -57,7 +58,7 @@ func readContracts(paths []string) (*contracts, error) {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 		for _, r := range f.Rules {
-			if r.Match == "" {
+			if strings.TrimSpace(r.Match) == "" {
 				return nil, fmt.Errorf("%s: rule with empty match", p)
 			}
 			for sym, iv := range r.Params {
@@ -80,7 +81,7 @@ func (k *contracts) forEntry(entry string) *ptxhazard.Contract {
 	}
 	var r *contractRule
 	for i := range k.rules {
-		if strings.Contains(entry, k.rules[i].Match) {
+		if matches(entry, k.rules[i].Match) {
 			if r != nil {
 				return nil
 			}
@@ -107,4 +108,14 @@ func (k *contracts) forEntry(entry string) *ptxhazard.Contract {
 	}
 	k.used[entry] = true
 	return c
+}
+
+// matches reports whether entry contains every word of match.
+func matches(entry, match string) bool {
+	for _, w := range strings.Fields(match) {
+		if !strings.Contains(entry, w) {
+			return false
+		}
+	}
+	return true
 }

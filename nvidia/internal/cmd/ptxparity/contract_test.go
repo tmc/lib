@@ -16,7 +16,8 @@ func TestContracts(t *testing.T) {
   "products": [{"terms": ["p0@8", "p0@12"], "max": 1000}], "provenance": {"p0@8": "ignored"}},
  {"match": "Bwd", "params": {}},
  {"match": "Both", "params": {}},
- {"match": "BothAgain", "params": {}}
+ {"match": "BothAgain", "params": {}},
+ {"match": "4Kern 6Fwd_paramsE", "params": {"p0@8": [1, 16]}}
 ]}`
 	if err := os.WriteFile(file, []byte(src), 0o666); err != nil {
 		t.Fatal(err)
@@ -33,6 +34,8 @@ func TestContracts(t *testing.T) {
 		gridY   ptxhazard.Interval
 		product int
 	}{
+		{entry: "_Z4KernI6Bwd_paramsE", want: true, gridY: def.Grid[1]}, // only the Bwd rule: 4Kern lacks 6Fwd_paramsE
+		{entry: "_Z4KernI6Fwd_paramsE"},                                 // two rules match
 		{entry: "_Z3fooI6Fwd_paramsE", want: true, p8: ptxhazard.Interval{Lo: 1, Hi: 256}, gridY: ptxhazard.Interval{Lo: 1, Hi: 1024}, product: 1},
 		{entry: "_Z3barBwd", want: true, gridY: def.Grid[1]},
 		{entry: "_Z3bazBothAgain"}, // two rules match: no single host caller
@@ -54,8 +57,8 @@ func TestContracts(t *testing.T) {
 			}
 		})
 	}
-	if len(k.used) != 2 {
-		t.Errorf("used = %v, want the 2 matched entries", k.used)
+	if len(k.used) != 3 {
+		t.Errorf("used = %v, want the 3 matched entries", k.used)
 	}
 
 	var nilK *contracts
