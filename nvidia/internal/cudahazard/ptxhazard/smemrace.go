@@ -23,9 +23,9 @@ const ruleSmemRace = "smem-race"
 // The check runs only when .reqntid or .maxntid gives the block size, and
 // it takes .maxntid to be the launched size. It evaluates every address
 // and guard for each thread of the block. A register is evaluated through
-// its last definition earlier in the same basic block, or else through its
-// only definition in the function, and only if that definition is
-// unguarded. Values are per-thread integers plus a linear combination of
+// its last definition earlier in the same basic block, or else through the
+// only definition in the function that reaches it, and only if that
+// definition is unguarded. Values are per-thread integers plus a linear combination of
 // CTA-uniform unknowns: %ctaid, kernel parameters, and results computed
 // from uniform inputs alone. shfl.sync.idx with a constant source lane
 // reads that lane of the same warp. Other values, including loaded and
@@ -248,9 +248,11 @@ type smemEval struct {
 	c       *ptxCheck
 	n       int
 	dims    [3]int
-	def     map[string]int    // the defining pc of each single-definition register
-	defines []map[string]bool // the registers each instruction may write
-	use     int               // the instruction whose operands are evaluated
+	def     map[string]int           // the defining pc of each single-definition register
+	multi   map[string][]int         // the defining pcs of every other register
+	reaches map[smemDef]map[int]bool // by multiDef: pcs a definition reaches
+	defines []map[string]bool        // the registers each instruction may write
+	use     int                      // the instruction whose operands are evaluated
 	val     map[int]*smemValue
 	pred    map[string][]bool
 	busy    map[int]bool
@@ -260,6 +262,7 @@ type smemEval struct {
 func newSmemEval(c *ptxCheck, n int, dims [3]int) *smemEval {
 	e := &smemEval{
 		c: c, n: n, dims: dims, def: make(map[string]int),
+		multi: make(map[string][]int), reaches: make(map[smemDef]map[int]bool),
 		val: make(map[int]*smemValue), pred: make(map[string][]bool),
 		busy: make(map[int]bool), objects: make(map[string]string),
 		defines: make([]map[string]bool, len(c.ins)),
@@ -274,6 +277,13 @@ func newSmemEval(c *ptxCheck, n int, dims [3]int) *smemEval {
 				multi[r] = true
 			}
 			e.def[r] = pc
+		}
+	}
+	for pc := range c.ins {
+		for r := range e.defines[pc] {
+			if multi[r] {
+				e.multi[r] = append(e.multi[r], pc)
+			}
 		}
 	}
 	for r := range multi {
@@ -384,7 +394,8 @@ func (e *smemEval) reg(name string) *smemValue {
 
 // defAt returns the instruction that defines register name for its use
 // at e.use: the last earlier definition in the same basic block, or else
-// the only definition in the function. A guarded definition gives none.
+// the only definition in the function that reaches e.use. A guarded
+// definition gives none.
 func (e *smemEval) defAt(name string) (int, bool) {
 	for i := e.use - 1; i >= 0; i-- {
 		in := e.c.ins[i]
@@ -395,8 +406,68 @@ func (e *smemEval) defAt(name string) (int, bool) {
 			break
 		}
 	}
-	pc, ok := e.def[name]
-	return pc, ok
+	if pc, ok := e.def[name]; ok {
+		return pc, true
+	}
+	return e.multiDef(name)
+}
+
+// multiDef returns the definition of a register written more than once
+// when it is the only one that reaches e.use, as nvcc's reuse of a
+// register for a later loop counter leaves the earlier value intact. A
+// guarded definition gives none.
+func (e *smemEval) multiDef(name string) (int, bool) {
+	defs := e.multi[name]
+	found := -1
+	for _, q := range defs {
+		k := smemDef{q, name}
+		r, ok := e.reaches[k]
+		if !ok {
+			r = e.reachWithout(q, name)
+			e.reaches[k] = r
+		}
+		if !r[e.use] {
+			continue
+		}
+		if found >= 0 || e.c.ins[q].Guard != nil {
+			return 0, false
+		}
+		found = q
+	}
+	return found, found >= 0
+}
+
+// A smemDef is one register written by one instruction.
+type smemDef struct {
+	pc   int
+	name string
+}
+
+// reachWithout returns the pcs reachable from the instruction after q
+// without passing another definition of register name.
+func (e *smemEval) reachWithout(q int, name string) map[int]bool {
+	seen := make(map[int]bool)
+	stack := []int{q}
+	for len(stack) > 0 {
+		pc := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		var succ []int
+		targets, jumps := e.c.jumps[pc]
+		if !jumps || e.c.ins[pc].Guard != nil {
+			succ = append(succ, pc+1)
+		}
+		succ = append(succ, targets...)
+		for _, t := range succ {
+			if t < 0 || t >= len(e.c.ins) || seen[t] {
+				continue
+			}
+			seen[t] = true
+			if !e.defines[t][name] || e.c.ins[t].Guard != nil {
+				stack = append(stack, t)
+			}
+		}
+	}
+	return seen
 }
 
 // uniformInputs reports whether in computes its result from CTA-uniform

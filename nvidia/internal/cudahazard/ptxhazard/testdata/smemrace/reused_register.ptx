@@ -1,0 +1,37 @@
+// Lane 0 of each warp writes the warp's slot, warp*4. The guard reads
+// %r1 in a later block, and nvcc reuses %r1 afterwards as a loop
+// counter. Only the first definition of %r1 reaches the guard, so the
+// stores go to distinct words. The add after the label keeps the guard
+// from finding the first definition through its own block.
+.version 8.7
+.target sm_90
+.address_size 64
+
+.visible .entry reused(.param .u32 n)
+.maxntid 128
+{
+	.shared .align 4 .b8 red[16];
+	.reg .pred %p<4>;
+	.reg .b32 %r<12>;
+
+	mov.u32 %r1, %tid.x;
+	ld.param.u32 %r7, [n];
+reduce:
+	add.s32 %r10, %r7, 1;
+	and.b32 %r2, %r1, 31;
+	setp.ne.s32 %p1, %r2, 0;
+	@%p1 bra stored;
+	mov.u32 %r9, %tid.x;
+	shr.u32 %r3, %r9, 3;
+	and.b32 %r4, %r3, -4;
+	mov.u32 %r5, red;
+	add.s32 %r6, %r5, %r4;
+	st.shared.u32 [%r6], %r9;
+stored:
+	bar.sync 0;
+loop:
+	add.s32 %r1, %r1, 128;
+	setp.lt.s32 %p2, %r1, %r7;
+	@%p2 bra loop;
+	ret;
+}
