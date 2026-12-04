@@ -94,6 +94,56 @@ func TestCFG(t *testing.T) {
 	}
 }
 
+// Inline assembly repeats label names in each "{ }" scope. A branch
+// must go to the label in its own scope, or the code between the scopes
+// becomes unreachable.
+func TestCFGScopedLabels(t *testing.T) {
+	const body = `.reg .pred %p;
+.reg .u32 %r<3>;
+{
+again:
+setp.ne.u32 %p, %r1, 0;
+@%p bra done;
+bra again;
+done:
+}
+add.u32 %r1, %r1, 2;
+{
+again:
+setp.ne.u32 %p, %r1, 0;
+@%p bra done;
+bra again;
+done:
+}
+bra out;
+{
+out:
+add.u32 %r2, %r1, 2;
+bra done;
+}
+out:
+done:
+ret;`
+	_, f := parseFunc(t, body)
+	g := NewCFG(f)
+	var got [][]int
+	for _, b := range g.Blocks {
+		var succs []int
+		for _, s := range b.Succs {
+			succs = append(succs, s.Index)
+		}
+		got = append(got, succs)
+	}
+	// Blocks 0-2 are the first scope's again, bra again and done; 3-5
+	// the second's; 6 is the inner out, which "bra out" cannot see, and
+	// 7 the outer out and done, which the inner done labels hide and
+	// which block 6 reaches from its nested scope.
+	want := [][]int{{2, 1}, {0}, {3}, {5, 4}, {3}, {7}, {7}, nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("successors %v, want %v", got, want)
+	}
+}
+
 func keys(s Set) []string {
 	var ks []string
 	for k := range s {

@@ -5,9 +5,13 @@ import (
 )
 
 // A CFG is the control-flow graph of a function body. Nested blocks are
-// flattened: a "{ }" scope in PTX does not change control flow.
+// flattened: a "{ }" scope in PTX does not change control flow, but it
+// does scope the labels declared in it.
 type CFG struct {
 	Blocks []*Block // Blocks[0] is the entry
+
+	// Target maps each direct branch to the block its label names.
+	Target map[*ptxast.Instr]*Block
 
 	// Returns holds the function's .reg return parameters, which are
 	// read by every ret.
@@ -27,26 +31,29 @@ type Block struct {
 // NewCFG builds the control-flow graph of f's body.
 //
 // A bra or bra.uni goes to its label, and also falls through if it is
-// guarded; ret, exit and trap end the function unless guarded. brx.idx
+// guarded. A label is visible in the "{ }" scope that declares it and in
+// scopes nested there, and an inner label hides an outer one of the same
+// name: inline assembly repeats names such as "DONE" in each scope.
+// ret, exit and trap end the function unless guarded; ret, exit and trap end the function unless guarded. brx.idx
 // may go to any label in the function. Other instructions fall through.
 func NewCFG(f *ptxast.Func) *CFG {
 	type item struct {
-		labels []string
+		labels []*ptxast.Label
 		in     *ptxast.Instr
 	}
 	var items []item
-	var pending []string
+	var pending []*ptxast.Label
 	ptxast.Inspect(f.Body, func(s ptxast.Stmt) bool {
 		switch s := s.(type) {
 		case *ptxast.Label:
-			pending = append(pending, s.Name)
+			pending = append(pending, s)
 		case *ptxast.Instr:
 			items = append(items, item{pending, s})
 			pending = nil
 		}
 		return true
 	})
-	g := new(CFG)
+	g := &CFG{Target: make(map[*ptxast.Instr]*Block)}
 	for _, v := range f.Returns {
 		if v.Space == "reg" {
 			for _, d := range v.Declared {
@@ -59,17 +66,21 @@ func NewCFG(f *ptxast.Func) *CFG {
 		return g
 	}
 	var cur *Block
+	byLabel := make(map[*ptxast.Label]*Block)
 	for i, it := range items {
 		if cur == nil || len(it.labels) > 0 || i > 0 && endsBlock(items[i-1].in) {
-			cur = &Block{Index: len(g.Blocks), Labels: it.labels}
+			cur = &Block{Index: len(g.Blocks)}
 			g.Blocks = append(g.Blocks, cur)
+		}
+		for _, l := range it.labels {
+			cur.Labels = append(cur.Labels, l.Name)
+			byLabel[l] = cur
 		}
 		cur.Instrs = append(cur.Instrs, it.in)
 	}
-	byLabel := make(map[string]*Block)
-	for _, b := range g.Blocks {
-		for _, l := range b.Labels {
-			byLabel[l] = b
+	for in, l := range branchLabels(f.Body) {
+		if b := byLabel[l]; b != nil {
+			g.Target[in] = b
 		}
 	}
 	for i, b := range g.Blocks {
@@ -78,10 +89,8 @@ func NewCFG(f *ptxast.Func) *CFG {
 		fall := true
 		switch last.Mnemonic {
 		case "bra":
-			if len(last.Args) > 0 {
-				if s, ok := last.Args[0].(*ptxast.Sym); ok && byLabel[s.Name] != nil {
-					succ = append(succ, byLabel[s.Name])
-				}
+			if t := g.Target[last]; t != nil {
+				succ = append(succ, t)
 			}
 			fall = last.Guard != nil
 		case "brx":
@@ -105,6 +114,45 @@ func NewCFG(f *ptxast.Func) *CFG {
 		}
 	}
 	return g
+}
+
+// branchLabels resolves the label each direct branch in body names.
+func branchLabels(body *ptxast.Block) map[*ptxast.Instr]*ptxast.Label {
+	out := make(map[*ptxast.Instr]*ptxast.Label)
+	var walk func(b *ptxast.Block, outer func(string) *ptxast.Label)
+	walk = func(b *ptxast.Block, outer func(string) *ptxast.Label) {
+		local := make(map[string]*ptxast.Label)
+		for _, s := range b.Stmts {
+			if l, ok := s.(*ptxast.Label); ok {
+				local[l.Name] = l
+			}
+		}
+		lookup := func(name string) *ptxast.Label {
+			if l := local[name]; l != nil || outer == nil {
+				return l
+			}
+			return outer(name)
+		}
+		for _, s := range b.Stmts {
+			switch s := s.(type) {
+			case *ptxast.Instr:
+				if s.Mnemonic != "bra" || len(s.Args) == 0 {
+					continue
+				}
+				if sym, ok := s.Args[0].(*ptxast.Sym); ok {
+					if l := lookup(sym.Name); l != nil {
+						out[s] = l
+					}
+				}
+			case *ptxast.Block:
+				walk(s, lookup)
+			}
+		}
+	}
+	if body != nil {
+		walk(body, nil)
+	}
+	return out
 }
 
 func endsBlock(in *ptxast.Instr) bool {
