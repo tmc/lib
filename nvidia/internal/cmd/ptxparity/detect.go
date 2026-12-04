@@ -27,6 +27,7 @@ const ptxsyncBulk = "shared bulk store requires a following full-CTA barrier"
 var classes = map[string]string{
 	"ptxhazard/mbarrier-init":      "mbarrier-init",
 	"ptxhazard/dangling-expect-tx": "expect-tx",
+	"ptxhazard/mbarrier-lapping":   "mbarrier-lapping",
 	"ptxhazard/async-proxy-fence":  "proxy-fence",
 	"ptxhazard/cluster-barrier":    "cluster-barrier",
 	"ptxhazard/tmem-wait":          "tmem-ld-wait",

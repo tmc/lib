@@ -1,0 +1,76 @@
+// row19.ptx where every lane of warp 0 also arrives on O after its wait,
+// so O's next phase needs the lagging lane too.
+.version 8.7
+.target sm_90a
+.address_size 64
+
+.global .align 16 .b8 g[64];
+
+.visible .entry row19_lanes_arrive(.param .u32 n_tiles)
+.reqntid 64, 1, 1
+{
+	.shared .align 8 .b64 bar[5];
+	.shared .align 16 .b8 d[64];
+	.reg .pred %p<10>;
+	.reg .b32 %r<40>;
+
+	ld.param.u32 %r1, [n_tiles];
+	mov.u32 %r2, %tid.x;
+	shr.u32 %r3, %r2, 5;
+	shfl.sync.idx.b32 %r4, %r3, 0, 31, -1;
+	mov.u32 %r5, bar;
+	setp.ne.u32 %p1, %r4, 0;
+	@%p1 bra consumer;
+
+	// Warp 0 produces. cute::elect_one_sync sets a flag in the elected lane.
+	mov.u32 %r6, 0;
+producer_loop:
+	mov.u32 %r7, 0;
+	elect.sync %r8|%p2, -1;
+	@%p2 mov.s32 %r7, 1;
+	setp.eq.s32 %p3, %r7, 0;
+	@%p3 bra skip_q;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [%r5], 16;
+	cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [d], [g], 16, [%r5];
+skip_q:
+	add.u32 %r9, %r6, 1;
+	and.b32 %r10, %r9, 1;
+	add.s32 %r11, %r5, 16;
+wait_o:
+	mbarrier.try_wait.parity.shared::cta.b64 %p4, [%r11], %r10;
+	@!%p4 bra wait_o;
+	@%p3 bra skip_v;
+	add.s32 %r12, %r5, 8;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [%r12], 16;
+	cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [d+16], [g+16], 16, [%r12];
+skip_v:
+	mbarrier.arrive.shared::cta.b64 _, [%r11];
+	add.u32 %r6, %r6, 1;
+	setp.lt.u32 %p5, %r6, %r1;
+	@%p5 bra producer_loop;
+	ret;
+
+	// Warp 1 consumes; its lane 0 arrives on O through mapa, as CUTLASS's
+	// ClusterBarrier::arrive(cta_id) does.
+consumer:
+	mov.u32 %r20, 0;
+consumer_loop:
+	and.b32 %r21, %r20, 1;
+wait_q:
+	mbarrier.try_wait.parity.shared::cta.b64 %p6, [%r5], %r21;
+	@!%p6 bra wait_q;
+	add.s32 %r24, %r5, 8;
+wait_v:
+	mbarrier.try_wait.parity.shared::cta.b64 %p6, [%r24], %r21;
+	@!%p6 bra wait_v;
+	setp.ne.u32 %p7, %r2, 32;
+	@%p7 bra skip_o;
+	add.s32 %r22, %r5, 16;
+	mapa.shared::cluster.u32 %r23, %r22, 0;
+	mbarrier.arrive.shared::cluster.b64 _, [%r23];
+skip_o:
+	add.u32 %r20, %r20, 1;
+	setp.lt.u32 %p8, %r20, %r1;
+	@%p8 bra consumer_loop;
+	ret;
+}

@@ -46,6 +46,11 @@ type PTXFinding struct {
 // one launch that can touch the same bytes with no grid synchronization
 // between them.
 //
+// mbarrier-parity-order reports a parity wait that every lane of a warp runs
+// when the warp's elected lane can, before any warp collective, start
+// work that completes the barrier's next phase: a lane that has not yet
+// waited then waits for the phase after it, and can hang.
+//
 // The analysis follows direct branches and both outcomes of predicated
 // instructions. It remembers the most recent guard until a register write
 // or another guard supersedes it. Indirect branches may reach any label;
@@ -81,6 +86,7 @@ func CheckPTXContract(src []byte, contract func(entry string) *Contract) ([]PTXF
 		}
 		checkInit(c)
 		checkExpect(c)
+		checkParityOrder(c)
 		checkProxy(c)
 		checkCluster(c)
 		checkTMEM(c)
@@ -185,7 +191,7 @@ func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
 func (c *ptxCheck) report(pc int, rule, message string) {
 	f := PTXFinding{Function: c.fn.Name, Line: c.ins[pc].Line, Rule: rule, Severity: "error", Message: message}
 	switch rule {
-	case ruleInit, ruleExpect, ruleTMEM, ruleCommit:
+	case ruleInit, ruleExpect, ruleTMEM, ruleCommit, ruleParityOrder:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
 		in := c.ins[pc]
 		if in.HasMod("cluster") || in.HasMod("shared::cluster") {
