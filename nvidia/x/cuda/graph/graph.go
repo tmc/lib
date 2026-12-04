@@ -87,8 +87,23 @@ func CaptureWithMode(s *cuda.Stream, mode driver.StreamCaptureMode, fn func()) (
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	begin := func(m driver.StreamCaptureMode) error {
+		return s.WithHandle(func(raw driver.Stream) error {
+			return raw.BeginCapture(m)
+		})
+	}
+	end := func() (driver.Graph, error) {
+		var rawGraph driver.Graph
+		err := s.WithHandle(func(raw driver.Stream) error {
+			var err error
+			rawGraph, err = raw.EndCapture()
+			return err
+		})
+		return rawGraph, err
+	}
+
 	return captureGraphWithMode(s.Device(), s.Device().WithContext, mode,
-		s.Raw().BeginCapture, s.Raw().EndCapture, fn)
+		begin, end, fn)
 }
 
 func captureGraphWithMode(dev *cuda.Device, run func(func() error) error, mode driver.StreamCaptureMode, begin func(driver.StreamCaptureMode) error, end func() (driver.Graph, error), fn func()) (*Graph, error) {
@@ -97,16 +112,32 @@ func captureGraphWithMode(dev *cuda.Device, run func(func() error) error, mode d
 	default:
 		return nil, fmt.Errorf("cudagraph: invalid capture mode %d", mode)
 	}
-	return captureGraph(dev, run, func() error { return begin(mode) }, end, fn)
+	return captureGraphWithDestroy(dev, run, func() error { return begin(mode) }, end, driver.Graph.Destroy, fn)
 }
 
 func captureGraph(dev *cuda.Device, run func(func() error) error, begin func() error, end func() (driver.Graph, error), fn func()) (*Graph, error) {
+	return captureGraphWithDestroy(dev, run, begin, end, nil, fn)
+}
+
+func captureGraphWithDestroy(dev *cuda.Device, run func(func() error) error, begin func() error, end func() (driver.Graph, error), destroy func(driver.Graph) error, fn func()) (*Graph, error) {
 	var rawGraph driver.Graph
 	err := run(func() error {
 		if err := begin(); err != nil {
 			return fmt.Errorf("cudagraph: begin capture: %w", err)
 		}
+		capturing := true
+		defer func() {
+			if r := recover(); r != nil {
+				if capturing {
+					if g, err := end(); err == nil && g != 0 && destroy != nil {
+						_ = destroy(g)
+					}
+				}
+				panic(r)
+			}
+		}()
 		fn()
+		capturing = false
 		var err error
 		rawGraph, err = end()
 		if err != nil {

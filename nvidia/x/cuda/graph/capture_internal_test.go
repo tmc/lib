@@ -79,3 +79,54 @@ func TestCaptureContextOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestCapturePanicAbortsCaptureAndRepanics(t *testing.T) {
+	var calls []string
+	inside := false
+	dev := &cuda.Device{}
+
+	var recovered any
+	func() {
+		defer func() {
+			recovered = recover()
+		}()
+		_, _ = captureGraphWithDestroy(dev, func(fn func() error) error {
+			calls = append(calls, "entry")
+			inside = true
+			defer func() {
+				inside = false
+				calls = append(calls, "restore")
+			}()
+			return fn()
+		}, func() error {
+			if !inside {
+				t.Fatal("begin outside context")
+			}
+			calls = append(calls, "begin")
+			return nil
+		}, func() (driver.Graph, error) {
+			if !inside {
+				t.Fatal("end outside context")
+			}
+			calls = append(calls, "end")
+			return driver.Graph(9), nil
+		}, func(g driver.Graph) error {
+			if g != driver.Graph(9) {
+				t.Fatalf("destroy got graph %v, want 9", g)
+			}
+			calls = append(calls, "destroy")
+			return nil
+		}, func() {
+			calls = append(calls, "callback")
+			panic("boom")
+		})
+	}()
+
+	if recovered != "boom" {
+		t.Fatalf("recovered = %v, want %q", recovered, "boom")
+	}
+	want := []string{"entry", "begin", "callback", "end", "destroy", "restore"}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+}
