@@ -26,7 +26,8 @@ const (
 	// Unranged means the pass has no contract range for the product:
 	// an input, such as a value loaded from global memory, is outside
 	// the contract, or the bound comes from an operation the pass does
-	// not model or from widening a loop.
+	// not model or from widening a loop, or the function used up the
+	// pass's work budget.
 	Unranged
 )
 
@@ -59,14 +60,21 @@ type Site struct {
 	// The host must establish it for the site to be safe.
 	Pre string
 	// Reason says why a site is Unranged: "no contract range",
-	// "unmodeled operation" or "loop widening".
+	// "unmodeled operation", "loop widening" or "work budget exhausted".
 	Reason string
 }
 
 const (
-	lossOp   = "unmodeled operation"
-	lossLoop = "loop widening"
+	lossOp     = "unmodeled operation"
+	lossLoop   = "loop widening"
+	lossBudget = "work budget exhausted"
 )
+
+// vrWork is the range pass's work budget per instruction of a function,
+// counted in instructions run and register values joined. Widening
+// bounds the pass, but nested loops can still take time cubic in their
+// size. The kernels we have measured need at most about 150.
+const vrWork = 1024
 
 // CheckRanges bounds every 32-bit mul.lo and mad.lo in the kernel entries
 // of src whose result reaches a 64-bit address, under contract k. A nil k
@@ -75,7 +83,9 @@ const (
 // Each register holds the exact value its instructions compute, as if
 // no 32-bit operation wrapped. A setp that decides a branch narrows its
 // operands on each outcome. Loops that grow a value without such a guard
-// widen it to an unbounded value.
+// widen it to an unbounded value. A function that uses up the pass's work
+// budget, a fixed multiple of its length, has every site it reached
+// Unranged, and the sites it had not reached are missing.
 func CheckRanges(src []byte, k *Contract) ([]Site, error) {
 	m, err := ptxast.Parse(src)
 	if err != nil {
@@ -284,6 +294,10 @@ type vrPass struct {
 	backward map[int]bool // jumps with a target at or before them
 	loop     map[*vrState]bool
 	grown    map[*vrState]int
+
+	// work counts instructions run and values joined, up to budget.
+	work, budget int
+	exhausted    bool
 }
 
 func runRanges(c *ptxCheck, k *Contract) *vrPass {
@@ -292,6 +306,7 @@ func runRanges(c *ptxCheck, k *Contract) *vrPass {
 		site: map[int]val{}, reached: map[int]bool{}, reported: map[int]bool{},
 		signed: map[int]bool{}, pcOf: map[int]int{},
 		backward: map[int]bool{}, loop: map[*vrState]bool{}, grown: map[*vrState]int{},
+		budget: vrWork * len(c.ins),
 	}
 	i := 0
 	for _, v := range c.fn.Params {
@@ -330,6 +345,8 @@ func (p *vrPass) sites() []Site {
 			s.Bound = math.MaxInt32
 		}
 		switch {
+		case p.exhausted:
+			s.Verdict, s.Reason = Unranged, lossBudget
 		case !v.known:
 			s.Verdict, s.Reason = Unranged, "no contract range"
 		case v.loss != "":
@@ -376,7 +393,20 @@ func (p *vrPass) precondition(v val, bound int64) string {
 	return pre
 }
 
+// spend counts n units of work and reports whether the budget allows
+// more.
+func (p *vrPass) spend(n int) bool {
+	p.work += n
+	if p.work > p.budget {
+		p.exhausted = true
+	}
+	return !p.exhausted
+}
+
 func (p *vrPass) merge(dst, src *vrState) bool {
+	if p.exhausted {
+		return false // end the fixed point
+	}
 	changed := false
 	if p.backward[src.last] {
 		p.loop[dst] = true
@@ -390,6 +420,9 @@ func (p *vrPass) merge(dst, src *vrState) bool {
 			if p.mergeReg(dst, c*vrChunk+k, sv, widen) {
 				changed = true
 			}
+		}
+		if p.exhausted {
+			return false
 		}
 	}
 	var stale []string
@@ -421,6 +454,9 @@ func (p *vrPass) mergeReg(dst *vrState, i int, sv *val, widen bool) bool {
 		return true
 	}
 	dv := *dp
+	if !p.spend(1) {
+		return false
+	}
 	j := p.join(dv, *sv)
 	if j.equal(dv) {
 		return false
@@ -604,6 +640,9 @@ func rangeFloat(in *ptxast.Instr) bool {
 }
 
 func (p *vrPass) step(s *vrState, pc int, in *ptxast.Instr) {
+	if !p.spend(1) {
+		return
+	}
 	s.last = pc
 	for _, arg := range in.Args {
 		a, ok := arg.(*ptxast.Addr)

@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -276,6 +277,46 @@ ld.global.f32 %f0, [%rd2];`),
 			}
 			t.Fatalf("no site at line %d in %+v", line, sites)
 		})
+	}
+}
+
+// TestRangeBudget checks that a function whose range pass outgrows the
+// work budget gets Unranged sites and one range-budget finding, rather
+// than verdicts from a fixed point the pass did not reach.
+func TestRangeBudget(t *testing.T) {
+	src, err := os.ReadFile("testdata/range/budget_rotate.ptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites, err := CheckRanges(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sites) == 0 {
+		t.Fatal("no sites")
+	}
+	for _, s := range sites {
+		if s.Verdict != Unranged || s.Reason != lossBudget || s.Pre != "" {
+			t.Errorf("line %d: got %v %q %q, want unranged %q", s.Line, s.Verdict, s.Reason, s.Pre, lossBudget)
+		}
+	}
+	findings, err := CheckPTX(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []PTXFinding
+	for _, f := range findings {
+		switch f.Rule {
+		case ruleBudget:
+			got = append(got, f)
+		case ruleIndex:
+			t.Errorf("line %d: index-overflow after the budget ran out: %s", f.Line, f.Message)
+		}
+	}
+	want := PTXFinding{Function: "rotate", Line: 16, Rule: ruleBudget, Severity: "warning",
+		Message: "range pass work budget exhausted; " + strconv.Itoa(len(sites)) + " index sites unranged"}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 

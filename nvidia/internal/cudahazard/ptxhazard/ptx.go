@@ -20,6 +20,7 @@ const (
 	ruleCrossCTA  = "cross-cta"
 	ruleZeroIndex = "zero-extent-index"
 	ruleZeroDiv   = "zero-divisor"
+	ruleBudget    = "range-budget"
 )
 
 // PTXFinding describes a static hazard at a one-based PTX source line.
@@ -184,7 +185,7 @@ func (c *ptxCheck) report(pc int, rule, message string) {
 		f.Scope = cudahazard.ScopeCluster
 	case ruleSmemRace:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
-	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleZeroIndex, ruleZeroDiv:
+	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop, ruleZeroIndex, ruleZeroDiv, ruleBudget:
 		f.Severity = "warning"
 	}
 	c.findings[ptxSite{pc, f}] = true
