@@ -33,6 +33,10 @@ func blank(subs ...string) func(string) string {
 	}
 }
 
+func replace(old, new string) func(string) string {
+	return func(src string) string { return strings.Replace(src, old, new, 1) }
+}
+
 func solver(t *testing.T) equiv.Solver {
 	if _, err := exec.LookPath("z3"); err != nil {
 		return nil
@@ -48,6 +52,7 @@ func TestCheck(t *testing.T) {
 		unroll int
 		want   Verdict
 		race   [2]int // lines of the first and second access of a race
+		zero   bool   // the kernel has no conflicting pairs
 	}{
 		// Clean-room fixtures of FA4 issue 3195: warp 0 reads flags the
 		// next iteration overwrites.
@@ -65,6 +70,14 @@ func TestCheck(t *testing.T) {
 		// which the default unit does not reach.
 		{name: "ring_no_empty_wait", file: wellsync + "doublebuffer.ptx", edit: blank("%p4"), want: Proved},
 		{name: "ring_no_empty_wait_unroll3", file: wellsync + "doublebuffer.ptx", edit: blank("%p4"), unroll: 3, want: Racy, race: [2]int{60, 52}},
+
+		// A warp arrives on an mbarrier and waits for its own phase.
+		{name: "warp_arrive", file: "testdata/warparrive.ptx", want: Proved},
+		{name: "warp_arrive_wrong_parity", file: "testdata/warparrive.ptx", edit: replace("[bar], 0;", "[bar], 1;"), want: Racy, race: [2]int{24, 33}},
+		{name: "warp_arrive_no_wait", file: "testdata/warparrive.ptx", edit: blank("%p2"), want: Racy, race: [2]int{24, 33}},
+		// Misused mbarriers are unknown, never proved.
+		{name: "nosync", file: wellsync + "nosync.ptx", want: Unknown, zero: true},
+		{name: "unordered", file: wellsync + "unordered.ptx", want: Unknown, zero: true},
 
 		// Generic writes stored by a bulk copy, then reused.
 		{name: "store_tile", file: "testdata/storetile.ptx", want: Proved},
@@ -95,7 +108,7 @@ func TestCheck(t *testing.T) {
 			if r.Verdict != tt.want {
 				t.Fatalf("verdict %v, want %v; races %v; unknown %v", r.Verdict, tt.want, r.Races, r.Unknown)
 			}
-			if r.Pairs == 0 {
+			if r.Pairs == 0 && !tt.zero {
 				t.Errorf("checked 0 pairs")
 			}
 			if tt.want == Racy && !hasRace(r, tt.race) {
@@ -114,31 +127,34 @@ func hasRace(r Report, lines [2]int) bool {
 	return false
 }
 
-// TestCorpusFA4 checks the FA4 BlockSparsityKernel of issue 3195, its fix
-// from PR 3196 applied by hand to the PTX (a barrier after warp 0's reads,
-// where every thread runs it), and a barrier misplaced where only warp 0
-// runs it. Set PTXDRF_CORPUS to the TensorLean.proof directory.
+// TestCorpusFA4 checks an FA4 BlockSparsityKernel build with issue 3195,
+// its fix from PR 3196 applied by hand to the PTX (a barrier after warp
+// 0's reads, where every thread runs it), and the barrier misplaced where
+// only warp 0 runs it. The kernels are not in the repository: set
+// PTXDRF_FA4 to their kernel.ptx paths, separated by spaces, and
+// PTXDRF_FA4_RACE to the lines of warp 0's flag load and the flag store
+// it races with, as "load,store".
 func TestCorpusFA4(t *testing.T) {
-	dir := os.Getenv("PTXDRF_CORPUS")
-	if dir == "" {
-		t.Skip("PTXDRF_CORPUS not set")
+	files, want := strings.Fields(os.Getenv("PTXDRF_FA4")), os.Getenv("PTXDRF_FA4_RACE")
+	if len(files) == 0 || want == "" {
+		t.Skip("PTXDRF_FA4 or PTXDRF_FA4_RACE not set")
 	}
-	for _, inst := range []string{"b713d886ea", "sm100_7d3c6e5946"} {
-		src, err := os.ReadFile(filepath.Join(dir, "FA4/BlockSparsityKernel", inst, "kernel.ptx"))
+	var pair [2]int
+	if _, err := fmt.Sscanf(want, "%d,%d", &pair[0], &pair[1]); err != nil {
+		t.Fatalf("PTXDRF_FA4_RACE: %v", err)
+	}
+	for fi, file := range files {
+		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		insert := func(label string) string {
-			s := strings.Replace(string(src), "\n"+label+":\n", "\n"+label+":\n\tbar.sync \t0;\n", 1)
+		// The fix's barrier goes after the label where warp 0's reads
+		// rejoin the other warps; the misplaced one just before it.
+		const label = "$L__BB0_12"
+		insert := func(old, new string) string {
+			s := strings.Replace(string(src), old, new, 1)
 			if s == string(src) {
-				t.Fatalf("%s: label %s not found", inst, label)
-			}
-			return s
-		}
-		before := func(label string) string {
-			s := strings.Replace(string(src), "\n"+label+":\n", "\n\tbar.sync \t0;\n"+label+":\n", 1)
-			if s == string(src) {
-				t.Fatalf("%s: label %s not found", inst, label)
+				t.Fatalf("%s: label %s not found", file, label)
 			}
 			return s
 		}
@@ -148,11 +164,11 @@ func TestCorpusFA4(t *testing.T) {
 			want Verdict
 		}{
 			{"bug", string(src), Racy},
-			{"fix", insert("$L__BB0_12"), Proved},
-			{"warp0_barrier", before("$L__BB0_12"), Racy},
+			{"fix", insert("\n"+label+":\n", "\n"+label+":\n\tbar.sync \t0;\n"), Proved},
+			{"warp0_barrier", insert("\n"+label+":\n", "\n\tbar.sync \t0;\n"+label+":\n"), Racy},
 		}
 		for _, tt := range tests {
-			t.Run(inst+"/"+tt.name, func(t *testing.T) {
+			t.Run(fmt.Sprint(fi, "/", tt.name), func(t *testing.T) {
 				rs, err := Check([]byte(tt.src), Options{Solver: solver(t)})
 				if err != nil {
 					t.Fatal(err)
@@ -164,8 +180,8 @@ func TestCorpusFA4(t *testing.T) {
 				if r.Pairs == 0 {
 					t.Fatal("checked 0 pairs")
 				}
-				if tt.want == Racy && !hasRace(r, [2]int{1649, 1628}) {
-					t.Errorf("no race between the load at 1649 and the next iteration's store at 1628: %+v", r.Races)
+				if tt.want == Racy && !hasRace(r, pair) {
+					t.Errorf("no race %v: %+v", pair, r.Races)
 				}
 				for _, x := range r.Races {
 					if x.Feasible != "sat" && solver(t) != nil {

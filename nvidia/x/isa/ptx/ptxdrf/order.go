@@ -428,12 +428,25 @@ func (o *order) before(x, t int, y int, cy clock) bool {
 
 // resolve computes the phase each wait observes from the current clocks.
 // It reports whether any target changed.
-func (o *order) resolve() bool {
-	changed := false
+func (o *order) resolve() (changed bool) {
+	prev := o.unres
 	o.unres = make([]bool, len(o.ev))
+	defer func() {
+		// A wait that newly blocks drops its trace's tail.
+		if !slices.Equal(prev, o.unres) && (prev != nil || slices.Contains(o.unres, true)) {
+			changed = true
+		}
+	}()
 	for i := range o.ev {
 		e := &o.ev[i]
-		if e.kind != evWait || !o.alive[i] {
+		if e.kind != evWait {
+			continue
+		}
+		if !o.alive[i] {
+			// A wait already blocked stays blocked.
+			if prev != nil {
+				o.unres[i] = prev[i]
+			}
 			continue
 		}
 		ob := o.obj[e.key]
@@ -486,7 +499,12 @@ func (o *order) updateBefore(u update, w int, c clock) bool {
 		return c != nil && c[u.agent] >= 1
 	}
 	e := &o.ev[u.ev]
-	if slices.Contains(o.ev[w].owners, u.thread) && e.depth < o.ev[w].depth {
+	if w < 0 {
+		return c != nil && c[u.thread] >= int32(e.depth)
+	}
+	// Program order covers the update only for the thread that made it:
+	// the later event must be that thread's alone.
+	if m := o.ev[w].members; len(m) == 1 && m[0] == u.thread && slices.Contains(o.ev[w].owners, u.thread) && e.depth < o.ev[w].depth {
 		return true
 	}
 	return c != nil && c[u.thread] >= int32(e.depth)
@@ -551,7 +569,7 @@ func (o *order) checkObjects() {
 					continue
 				}
 				for _, v := range ob.phases[k-1] {
-					if !o.updateBefore(v, u.ev, o.clockBefore(u)) {
+					if !o.orderedUpdates(v, u) {
 						o.note(o.ev[u.ev].line, "mbarrier %s: phase %d update not ordered after phase %d update at line %d", ob.key, k, k-1, o.ev[v.ev].line)
 					}
 				}
@@ -575,6 +593,16 @@ func (o *order) checkObjects() {
 			}
 		}
 	}
+}
+
+// orderedUpdates reports whether update v happens before update u.
+func (o *order) orderedUpdates(v, u update) bool {
+	if u.agent < 0 && v.agent < 0 && u.thread == v.thread {
+		// The same thread's updates are in program order when one is
+		// an ancestor of the other in its trace.
+		return o.ev[v.ev].depth < o.ev[u.ev].depth && slices.Contains(o.ev[u.ev].owners, v.thread)
+	}
+	return o.updateBefore(v, -1, o.clockBefore(u))
 }
 
 // clockBefore returns the clock just before an update.

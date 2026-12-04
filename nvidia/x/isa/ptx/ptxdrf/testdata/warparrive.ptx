@@ -1,0 +1,35 @@
+// Each lane of warp 0 writes a word, arrives on bar, waits for the phase
+// to complete, and reads its neighbour's word. The wait's parity must be
+// 0, the first phase; parity 1 returns at once. The init is guarded,
+// not branched around, so the warp stays one group of threads.
+.version 8.0
+.target sm_90a
+.address_size 64
+
+.visible .entry warp_arrive()
+.reqntid 32, 1, 1
+{
+	.reg .pred %p<3>;
+	.reg .b32 %r<10>;
+	.shared .align 8 .b64 bar;
+	.shared .align 4 .b8 words[128];
+
+	mov.u32 %r1, %tid.x;
+	setp.ne.u32 %p1, %r1, 0;
+	@!%p1 mbarrier.init.shared::cta.b64 [bar], 32;
+	bar.sync 0;
+	shl.b32 %r2, %r1, 2;
+	mov.u32 %r3, words;
+	add.u32 %r4, %r3, %r2;
+	st.shared.u32 [%r4], %r1;
+	mbarrier.arrive.shared::cta.b64 _, [bar];
+$L_wait:
+	mbarrier.try_wait.parity.shared::cta.b64 %p2, [bar], 0;
+	@!%p2 bra $L_wait;
+	add.u32 %r5, %r1, 1;
+	and.b32 %r5, %r5, 31;
+	shl.b32 %r6, %r5, 2;
+	add.u32 %r7, %r3, %r6;
+	ld.shared.u32 %r8, [%r7];
+	ret;
+}

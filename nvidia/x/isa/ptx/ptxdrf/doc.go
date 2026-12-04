@@ -74,7 +74,9 @@
 // Further assumptions: arithmetic on the uniform unknowns in addresses
 // and branch conditions does not wrap (per-thread integers do wrap); accesses stay inside the shared variable
 // whose address they start from, so different variables do not overlap;
-// .reqntid or .maxntid (or Options.Block) is the launched CTA shape;
+// a generic access through an address computed from kernel parameters
+// is to global memory; .reqntid or .maxntid (or Options.Block) is the
+// launched CTA shape;
 // elect.sync elects the lowest lane when Options.ElectLowest is set. A
 // kernel that synchronizes through memory (atomics, acquire or release
 // accesses, fences other than proxy fences) reports unordered pairs as

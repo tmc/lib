@@ -3,6 +3,7 @@ package ptxdrf
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
@@ -424,11 +425,13 @@ func (p *prog) access(w *world, g *group, in *ptxast.Instr, run, maybe []int) er
 		return err
 	}
 	shared := in.HasMod("shared") || in.HasMod("shared::cta") || in.HasMod("shared::cluster")
-	if !shared {
-		// A generic access: shared only if its address is.
-		if !e.addr.unknown && !sharedBase(e.addr) {
+	if !shared && !e.addr.unknown && !sharedBase(e.addr) {
+		// A generic access through a pointer parameter is global; any
+		// other generic address may be shared.
+		if globalBase(e.addr) {
 			return nil
 		}
+		e.addr = unknownVal
 	}
 	e.size, e.sizeKnown = accessSize(in), true
 	if e.size == 0 {
@@ -453,6 +456,21 @@ func sharedBase(v *val) bool {
 		}
 	}
 	return false
+}
+
+// globalBase reports whether v is derived only from kernel parameters,
+// which the checker assumes point to global memory.
+func globalBase(v *val) bool {
+	param := false
+	for _, t := range v.sym {
+		if strings.Contains(t.name, "&") && !strings.Contains(t.name, "&param:") {
+			return false
+		}
+		if strings.Contains(t.name, "param:") {
+			param = true
+		}
+	}
+	return param
 }
 
 func hasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
