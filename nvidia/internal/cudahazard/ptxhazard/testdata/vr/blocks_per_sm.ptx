@@ -1,0 +1,30 @@
+// FA3 #3184: blocks_per_sm = int(ceilf(total_blocks * 1.1f * heads / sms)),
+// with total_blocks summed in shared memory, is 0 when no batch has a
+// key. The division by it is then undefined; the max(.., 1) that would
+// clamp it is commented out.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry prepare(.param .u64 out, .param .u32 heads, .param .u32 sms) {
+.reg .b32 %r<12>;
+.reg .f32 %f<8>;
+.reg .b64 %rd<2>;
+.shared .align 4 .u32 total;
+ld.param.u64 %rd0, [out];
+ld.param.u32 %r1, [heads];
+ld.param.u32 %r2, [sms];
+ld.shared.u32 %r3, [total];
+cvt.rn.f32.s32 %f1, %r3;
+mul.ftz.f32 %f2, %f1, 0f3F8CCCCD;
+cvt.rn.f32.s32 %f3, %r1;
+mul.ftz.f32 %f4, %f2, %f3;
+cvt.rn.f32.s32 %f5, %r2;
+div.approx.ftz.f32 %f6, %f4, %f5;
+cvt.rpi.ftz.f32.f32 %f7, %f6;
+cvt.rzi.ftz.s32.f32 %r4, %f7;
+add.s32 %r5, %r3, -1;
+add.s32 %r6, %r5, %r4;
+div.s32 %r7, %r6, %r4; // want: div-zero
+st.global.u32 [%rd0], %r7;
+ret;
+}

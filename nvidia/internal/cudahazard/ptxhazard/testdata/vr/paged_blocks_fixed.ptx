@@ -1,0 +1,24 @@
+// Paged KV fixed: the rounding add is done in 64 bits.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry fwd(.param .u64 table, .param .u32 pages, .param .u32 page_size) {
+.reg .pred %p<2>;
+.reg .b32 %r<12>;
+.reg .b64 %rd<8>;
+ld.param.u64 %rd0, [table];
+ld.param.u32 %r1, [pages];
+ld.param.u32 %r2, [page_size];
+mul.wide.s32 %rd3, %r1, %r2;
+add.s64 %rd4, %rd3, 175;
+div.s64 %rd5, %rd4, 176;
+cvt.u32.u64 %r8, %rd5;
+add.s32 %r9, %r8, -1;
+setp.lt.s32 %p1, %r9, 0;
+@%p1 bra done;
+mul.wide.s32 %rd1, %r9, 4;
+add.s64 %rd2, %rd0, %rd1;
+ld.global.u32 %r10, [%rd2];
+done:
+ret;
+}

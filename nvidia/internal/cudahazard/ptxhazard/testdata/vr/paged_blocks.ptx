@@ -1,0 +1,29 @@
+// FA3 #3269 (paged KV): seqlen_k = max_num_pages_per_seq * page_size in int,
+// then n_block_max = ceil_div(seqlen_k, kBlockN) with kBlockN = 176,
+// (seqlen_k + 175) / 176. nvcc divides by 176 with mul.hi and a shift.
+// seqlen_k may be below 2^31 while seqlen_k + 175 wraps.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry fwd(.param .u64 table, .param .u32 pages, .param .u32 page_size) {
+.reg .pred %p<2>;
+.reg .b32 %r<12>;
+.reg .b64 %rd<4>;
+ld.param.u64 %rd0, [table];
+ld.param.u32 %r1, [pages];
+ld.param.u32 %r2, [page_size];
+mul.lo.s32 %r3, %r1, %r2; // want: product-bound
+add.s32 %r4, %r3, 175; // want: ceil-div-wrap
+mul.hi.s32 %r5, %r4, 780903145;
+shr.u32 %r6, %r5, 31;
+shr.s32 %r7, %r5, 5;
+add.s32 %r8, %r7, %r6;
+add.s32 %r9, %r8, -1;
+setp.lt.s32 %p1, %r9, 0;
+@%p1 bra done;
+mul.wide.s32 %rd1, %r9, 4;
+add.s64 %rd2, %rd0, %rd1;
+ld.global.u32 %r10, [%rd2];
+done:
+ret;
+}

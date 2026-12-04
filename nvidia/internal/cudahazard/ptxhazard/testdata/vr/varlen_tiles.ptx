@@ -1,0 +1,20 @@
+// Varlen (design B4): the length is read from cu_seqlens in global
+// memory and multiplied by a compile-time head count of 8, then rounded
+// up to 64-row tiles in int. Only the load makes the product a host value.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry sched(.param .u64 cu, .param .u64 out) {
+.reg .b32 %r<12>;
+.reg .b64 %rd<4>;
+ld.param.u64 %rd0, [cu];
+ld.param.u64 %rd1, [out];
+ld.global.u32 %r2, [%rd0];
+ld.global.u32 %r3, [%rd0+4];
+sub.s32 %r4, %r3, %r2;
+shl.b32 %r5, %r4, 3;
+add.s32 %r6, %r5, 63; // want: ceil-div-wrap
+shr.s32 %r7, %r6, 6;
+st.global.u32 [%rd1], %r7;
+ret;
+}

@@ -406,7 +406,7 @@ func globalFlow(c *ptxCheck, visit func(s *globalState, pc int, in *ptxast.Instr
 // Integer widths are ignored: an index that wraps is index-overflow's
 // concern, not this one's.
 func arith(in *ptxast.Instr, value func(ptxast.Operand) poly) poly {
-	if len(in.Args) < 2 || !integerOp(in) {
+	if len(in.Args) < 2 || !hasIntType(in) {
 		return nil
 	}
 	arg := func(i int) poly {
@@ -452,7 +452,8 @@ func arith(in *ptxast.Instr, value func(ptxast.Operand) poly) poly {
 	return nil
 }
 
-func integerOp(in *ptxast.Instr) bool {
+// hasIntType reports whether in carries an integer type modifier.
+func hasIntType(in *ptxast.Instr) bool {
 	for _, m := range in.Mods {
 		if len(m) >= 2 && (m[0] == 's' || m[0] == 'u' || m[0] == 'b') && m[1] >= '0' && m[1] <= '9' {
 			return true

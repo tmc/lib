@@ -1,0 +1,18 @@
+// Control: the add of 175 is followed by a mul.hi whose constant is not
+// the reciprocal of 176, so the add is not a ceiling division by 176.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry fwd(.param .u64 out, .param .u32 pages, .param .u32 page_size) {
+.reg .b32 %r<12>;
+.reg .b64 %rd<4>;
+ld.param.u64 %rd0, [out];
+ld.param.u32 %r1, [pages];
+ld.param.u32 %r2, [page_size];
+mul.lo.s32 %r3, %r1, %r2;
+add.s32 %r4, %r3, 175;
+mul.hi.s32 %r5, %r4, 780903000;
+shr.s32 %r7, %r5, 5;
+st.global.u32 [%rd0], %r7;
+ret;
+}

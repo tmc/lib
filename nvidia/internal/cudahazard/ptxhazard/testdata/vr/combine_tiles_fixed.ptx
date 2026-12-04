@@ -1,0 +1,24 @@
+// FA3 #3192 fixed: the tile count is computed in 64 bits.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry combine(.param .u64 out, .param .u32 seqlen, .param .u32 heads) {
+.reg .pred %p<2>;
+.reg .b32 %r<12>;
+.reg .b64 %rd<8>;
+ld.param.u64 %rd0, [out];
+ld.param.u32 %r1, [seqlen];
+ld.param.u32 %r2, [heads];
+mov.u32 %r3, %ctaid.x;
+mul.wide.s32 %rd3, %r1, %r2;
+add.s64 %rd4, %rd3, 15;
+shr.s64 %rd5, %rd4, 4;
+cvt.u64.u32 %rd6, %r3;
+setp.ge.s64 %p1, %rd6, %rd5;
+@%p1 bra done;
+mul.wide.s32 %rd1, %r3, 4;
+add.s64 %rd2, %rd0, %rd1;
+st.global.f32 [%rd2], 0f00000000;
+done:
+ret;
+}

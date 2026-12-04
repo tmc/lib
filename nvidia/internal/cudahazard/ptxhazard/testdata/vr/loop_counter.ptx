@@ -1,0 +1,25 @@
+// Liger #1573: a row loop steps a 32-bit column offset by BLOCK_SIZE and
+// tests it against n_cols. Near 2^31 the offset wraps negative and the
+// loop does not end.
+.version 8.3
+.target sm_80
+.address_size 64
+.visible .entry rowloop(.param .u64 x, .param .u32 n_cols) {
+.reg .pred %p<3>;
+.reg .b32 %r<8>;
+.reg .f32 %f<2>;
+.reg .b64 %rd<8>;
+ld.param.u64 %rd1, [x];
+ld.param.u32 %r1, [n_cols];
+mov.u32 %r2, %tid.x;
+mov.u32 %r3, 0;
+loop:
+add.s32 %r4, %r3, %r2;
+mul.wide.s32 %rd2, %r4, 4;
+add.s64 %rd3, %rd1, %rd2;
+ld.global.f32 %f1, [%rd3];
+add.s32 %r3, %r3, 16384; // want: loop-counter-wrap
+setp.lt.s32 %p2, %r3, %r1;
+@%p2 bra loop;
+ret;
+}

@@ -70,6 +70,11 @@ func CheckPTX(src []byte) ([]PTXFinding, error) {
 		checkIndex(c)
 		checkSmemRace(c)
 		checkGlobal(c)
+		v := newValues(c)
+		checkScale(c, v)
+		checkCeilDiv(c, v)
+		checkLoop(c, v)
+		checkDiv(c, v)
 		for finding := range c.findings {
 			out = append(out, finding.PTXFinding)
 		}
@@ -176,7 +181,7 @@ func (c *ptxCheck) report(pc int, rule, message string) {
 		f.Scope = cudahazard.ScopeCluster
 	case ruleSmemRace:
 		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
-	case ruleIndex:
+	case ruleIndex, ruleScale, ruleCeilDiv, ruleBound, ruleLoop:
 		f.Severity = "warning"
 	}
 	c.findings[ptxSite{pc, f}] = true

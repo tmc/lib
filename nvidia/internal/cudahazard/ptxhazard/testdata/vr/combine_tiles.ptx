@@ -1,0 +1,29 @@
+// FA3 #3192: the combine kernel counts row tiles as
+// ceil_div(seqlen * num_heads, kBlockM) in int, (n + 15) / 16. With
+// n < 2^31 the add still wraps, the tile count turns negative and the
+// guard sends every block to the exit.
+.version 8.3
+.target sm_90a
+.address_size 64
+.visible .entry combine(.param .u64 out, .param .u32 seqlen, .param .u32 heads) {
+.reg .pred %p<2>;
+.reg .b32 %r<12>;
+.reg .b64 %rd<4>;
+ld.param.u64 %rd0, [out];
+ld.param.u32 %r1, [seqlen];
+ld.param.u32 %r2, [heads];
+mov.u32 %r3, %ctaid.x;
+mul.lo.s32 %r4, %r1, %r2; // want: product-bound
+add.s32 %r5, %r4, 15; // want: ceil-div-wrap
+shr.s32 %r6, %r5, 31;
+shr.u32 %r7, %r6, 28;
+add.s32 %r8, %r5, %r7;
+shr.s32 %r9, %r8, 4;
+setp.ge.s32 %p1, %r3, %r9;
+@%p1 bra done;
+mul.wide.s32 %rd1, %r3, 4;
+add.s64 %rd2, %rd0, %rd1;
+st.global.f32 [%rd2], 0f00000000;
+done:
+ret;
+}
