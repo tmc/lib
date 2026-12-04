@@ -1,0 +1,26 @@
+// row70_stride.ptx with the row stride of the fix, 64.
+.version 8.7
+.target sm_90
+.address_size 64
+
+.visible .entry stride()
+.reqntid 256, 1, 1
+{
+	.shared .align 4 .b8 out[1024];
+	.reg .b32 %r<16>;
+	.reg .f32 %f<4>;
+
+	mov.u32 %r1, %tid.x;
+	shr.u32 %r2, %r1, 6;
+	and.b32 %r3, %r1, 63;
+	shl.b32 %r4, %r2, 6; // row stride: 64
+	add.s32 %r5, %r4, %r3;
+	shl.b32 %r6, %r5, 2;
+	mov.u32 %r7, out;
+	add.s32 %r8, %r7, %r6;
+	cvt.rn.f32.u32 %f1, %r1;
+	st.shared.f32 [%r8], %f1;
+	bar.sync 0;
+	ld.shared.f32 %f2, [%r8];
+	ret;
+}

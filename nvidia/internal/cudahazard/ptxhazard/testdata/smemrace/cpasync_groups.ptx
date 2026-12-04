@@ -1,0 +1,29 @@
+// Two cp.async groups fill buffers A and B. cp.async.wait_group 1 leaves
+// the newer group, B, in flight, so after the barrier reading A is safe
+// and reading B is a race, even for the thread that issued the copy.
+.version 8.7
+.target sm_80
+.address_size 64
+
+.visible .entry groups(.param .u64 g)
+.reqntid 64, 1, 1
+{
+	.shared .align 4 .b8 buf[512];
+	.reg .b32 %r<16>;
+	.reg .b64 %rd<4>;
+
+	ld.param.u64 %rd1, [g];
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, buf;
+	shl.b32 %r3, %r1, 2;
+	add.s32 %r4, %r2, %r3;
+	cp.async.ca.shared.global [%r4], [%rd1], 4;
+	cp.async.commit_group;
+	cp.async.ca.shared.global [%r4+256], [%rd1], 4; // want smem-race "thread 0 copies to and thread 0 accesses byte 256 "
+	cp.async.commit_group;
+	cp.async.wait_group 1;
+	bar.sync 0;
+	ld.shared.b32 %r8, [%r4];
+	ld.shared.b32 %r9, [%r4+256];
+	ret;
+}

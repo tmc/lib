@@ -1,0 +1,30 @@
+// row53_stbulk_alias.ptx with its fix: the barrier (or wait) marked "fix" there is present.
+// TileLang #2699 shape, written from the issue: after a barrier every
+// thread reads its four bytes of one buffer, then thread 0 clears a second
+// buffer that the allocator placed at the same address, with st.bulk and
+// no barrier in between.
+.version 8.7
+.target sm_100a
+.address_size 64
+
+.extern .shared .align 16 .b8 smem[];
+
+.visible .entry alias()
+.reqntid 128, 1, 1
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<8>;
+
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, smem;
+	shl.b32 %r3, %r1, 2;
+	add.s32 %r4, %r2, %r3;
+	bar.sync 0;
+	ld.shared.b32 %r5, [%r4];
+	bar.sync 0;
+	setp.ne.s32 %p1, %r1, 0;
+	@%p1 bra done;
+	st.bulk.weak.shared::cta [%r2], 1024, 0;
+done:
+	ret;
+}

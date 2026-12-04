@@ -1,0 +1,29 @@
+// phi_guard.ptx with warps 0 and 1 setting the flag: lane 0 of each warp
+// stores word 0.
+.version 8.7
+.target sm_90
+.address_size 64
+
+.visible .entry phi()
+.maxntid 128
+{
+	.shared .align 4 .b8 buf[128];
+	.reg .pred %p<4>;
+	.reg .b32 %r<8>;
+
+	mov.u32 %r1, %tid.x;
+	and.b32 %r2, %r1, 31;
+	shl.b32 %r3, %r2, 2;
+	mov.u32 %r4, buf;
+	add.s32 %r5, %r4, %r3;
+	mov.pred %p1, 0;
+	setp.gt.u32 %p2, %r1, 63;
+	@%p2 bra joined;
+	mov.pred %p1, -1;
+joined:
+	not.pred %p3, %p1;
+	@%p3 bra done;
+	st.shared.u32 [%r5], %r1; // want smem-race "threads 0 and 32 store to byte 0 "
+done:
+	ret;
+}

@@ -1,0 +1,51 @@
+// row03_flags.ptx with the fix of FA4 PR 3196: a barrier after warp 0 reads.
+// FA4 #3195 shape, written from the issue: in each iteration lane 0 of
+// every warp stores the warp's two flags to reduction_buffer[warp][0] and
+// [warp][1], all threads meet at a barrier, and the first four lanes of
+// warp 0 read reduction_buffer[lane][0] and [lane][1]. Nothing orders
+// those reads before the next iteration's stores. The warp index reaches
+// the address through a warp-uniform broadcast (shfl.sync.idx from lane 0),
+// as CuTe's make_warp_uniform produces it.
+.version 8.7
+.target sm_90a
+.address_size 64
+
+.visible .entry block_flags(.param .u32 n_blocks)
+.reqntid 128, 1, 1
+{
+	.shared .align 4 .b8 reduction_buffer[8];
+	.reg .pred %p<8>;
+	.reg .b16 %h<4>;
+	.reg .b32 %r<16>;
+
+	ld.param.u32 %r1, [n_blocks];
+	mov.u32 %r2, %tid.x;
+	shr.u32 %r3, %r2, 5;
+	shfl.sync.idx.b32 %r4, %r3, 0, 31, -1;
+	and.b32 %r5, %r2, 31;
+	mov.u32 %r6, reduction_buffer;
+	shl.b32 %r7, %r4, 1;
+	add.s32 %r8, %r6, %r7;
+	shl.b32 %r9, %r5, 1;
+	add.s32 %r10, %r6, %r9;
+	mov.u32 %r11, 0;
+next_block:
+	setp.eq.s32 %p1, %r5, 0;
+	@!%p1 bra synced;
+	st.shared.u8 [%r8], %h1;
+	st.shared.u8 [%r8+1], %h2;
+synced:
+	bar.sync 0;
+	setp.eq.s32 %p2, %r4, 0;
+	setp.lt.u32 %p3, %r5, 4;
+	and.pred %p4, %p2, %p3;
+	@!%p4 bra combined;
+	ld.shared.u8 %h3, [%r10];
+	ld.shared.u8 %h3, [%r10+1];
+combined:
+	bar.sync 0;
+	add.s32 %r11, %r11, 1;
+	setp.lt.s32 %p5, %r11, %r1;
+	@%p5 bra next_block;
+	ret;
+}

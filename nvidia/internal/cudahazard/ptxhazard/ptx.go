@@ -40,8 +40,10 @@ type PTXFinding struct {
 // instructions. It remembers the most recent guard until a register write
 // or another guard supersedes it. Indirect branches may reach any label;
 // calls fall through. Registers of the same name in nested scopes can be
-// conflated. The checks do not simulate other threads, resolve arbitrary
-// pointers, validate launch dimensions, or prove absence of hazards.
+// conflated. Only the shared-memory race check evaluates other threads,
+// and only for a block whose size .reqntid or .maxntid gives. The checks
+// do not resolve arbitrary pointers, validate launch dimensions, or prove
+// absence of hazards.
 func CheckPTX(src []byte) ([]PTXFinding, error) {
 	m, err := ptxast.Parse(src)
 	if err != nil {
@@ -59,6 +61,7 @@ func CheckPTX(src []byte) ([]PTXFinding, error) {
 		checkCluster(c)
 		checkTMEM(c)
 		checkIndex(c)
+		checkSmemRace(c)
 		for finding := range c.findings {
 			out = append(out, finding.PTXFinding)
 		}
@@ -94,6 +97,8 @@ type ptxCheck struct {
 	// def maps each register written once to its definition. It is
 	// computed on first use.
 	def map[string]*ptxast.Instr
+
+	reach map[int][2]map[int]bool // barrier-free successors, by checkSmemRace
 }
 
 func newPTXCheck(m *ptxast.Module, f *ptxast.Func) *ptxCheck {
@@ -161,6 +166,8 @@ func (c *ptxCheck) report(pc int, rule, message string) {
 		}
 	case ruleCluster:
 		f.Scope = cudahazard.ScopeCluster
+	case ruleSmemRace:
+		f.Scope, f.Space = cudahazard.ScopeCTA, cudahazard.MemoryShared
 	case ruleIndex:
 		f.Severity = "warning"
 	}

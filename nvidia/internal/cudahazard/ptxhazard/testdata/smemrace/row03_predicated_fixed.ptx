@@ -1,0 +1,38 @@
+// row03_predicated.ptx with its fix: the barrier (or wait) marked "fix" there is present.
+// The same race with predicated accesses and no broadcast: lane 0 of each
+// warp stores flags[2*warp], warp 0 reads flags[2*lane] after a barrier,
+// and the loop stores again with no barrier after the read.
+.version 8.7
+.target sm_90
+.address_size 64
+
+.visible .entry flags(.param .u32 nblocks)
+.reqntid 128, 1, 1
+{
+	.shared .align 4 .b8 buf[64];
+	.reg .pred %p<8>;
+	.reg .b16 %h<4>;
+	.reg .b32 %r<16>;
+
+	ld.param.u32 %r1, [nblocks];
+	mov.u32 %r2, buf;
+	mov.u32 %r3, %tid.x;
+	shr.u32 %r4, %r3, 5;
+	and.b32 %r5, %r3, 31;
+	shl.b32 %r6, %r4, 1;
+	add.s32 %r7, %r2, %r6;
+	shl.b32 %r8, %r5, 1;
+	add.s32 %r9, %r2, %r8;
+	setp.eq.s32 %p1, %r5, 0;
+	setp.eq.s32 %p2, %r4, 0;
+	mov.u32 %r10, 0;
+loop:
+	@%p1 st.shared.b8 [%r7], %h1;
+	bar.sync 0;
+	@%p2 ld.shared.b8 %h2, [%r9];
+	bar.sync 0;
+	add.s32 %r10, %r10, 1;
+	setp.lt.s32 %p3, %r10, %r1;
+	@%p3 bra loop;
+	ret;
+}

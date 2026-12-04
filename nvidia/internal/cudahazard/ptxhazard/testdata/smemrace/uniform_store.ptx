@@ -1,0 +1,20 @@
+// Every thread stores the same parameter to the same word, then a barrier.
+// The stores conflict but write one value; the check does not report them.
+// Atomic adds to one word never race with each other.
+.version 8.7
+.target sm_90
+.address_size 64
+
+.visible .entry same(.param .u32 v)
+.reqntid 128, 1, 1
+{
+	.shared .align 4 .b8 w[8];
+	.reg .b32 %r<4>;
+
+	ld.param.u32 %r1, [v];
+	st.shared.u32 [w], %r1;
+	atom.shared.add.u32 %r2, [w+4], 1;
+	bar.sync 0;
+	ld.shared.u32 %r3, [w];
+	ret;
+}

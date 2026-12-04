@@ -1,0 +1,33 @@
+// TileLang #2703 shape, written from the issue: thread 0 clears a 2048-byte
+// tile with st.bulk, and with no barrier every thread fills its 16 bytes
+// of the same tile and later reads it back. Thread 0's own fill follows
+// its clear in program order and is not a race.
+.version 8.7
+.target sm_100a
+.address_size 64
+
+.extern .shared .align 16 .b8 smem[];
+
+.visible .entry fill(.param .u64 x)
+.reqntid 128, 1, 1
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<16>;
+	.reg .b64 %rd<4>;
+
+	ld.param.u64 %rd1, [x];
+	mov.u32 %r1, %tid.x;
+	mov.u32 %r2, smem;
+	setp.ne.s32 %p1, %r1, 0;
+	@%p1 bra fill;
+	st.bulk.weak.shared::cta [%r2], 2048, 0; // want smem-race "thread 0 stores and thread 1 accesses byte 16 "
+fill:
+	// fix: bar.sync 0;
+	shl.b32 %r3, %r1, 4;
+	add.s32 %r4, %r2, %r3;
+	ld.global.v4.b32 {%r5, %r6, %r7, %r8}, [%rd1];
+	st.shared.v4.b32 [%r4], {%r5, %r6, %r7, %r8};
+	bar.sync 0;
+	ld.shared.v4.b32 {%r9, %r10, %r11, %r12}, [%r2];
+	ret;
+}
