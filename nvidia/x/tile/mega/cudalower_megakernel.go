@@ -27,7 +27,7 @@ func CUDALowerStageDeviceParts(stageName, raw string, threads int, isNonWGMMAAtt
 			"#if defined(EG_HOST_EMU)\n    alignas(16) __shared__ unsigned char ring[RING_BYTES];\n#else\n    extern __shared__ __align__(16) unsigned char ring[];\n#endif")
 	}
 	if threads < 256 {
-		body = strings.ReplaceAll(body, "__syncthreads()", fmt.Sprintf("asm volatile(\"bar.sync 1, %d;\")", threads))
+		body = strings.ReplaceAll(body, "__syncthreads()", fmt.Sprintf("asm volatile(\"bar.sync 1, %d;\" ::: \"memory\")", threads))
 		openIdx := strings.Index(body, ") {")
 		if openIdx < 0 {
 			return "", "", fmt.Errorf("stage %s: missing parameter list close in generated CUDA", stageName)
