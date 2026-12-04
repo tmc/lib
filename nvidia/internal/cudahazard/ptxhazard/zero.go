@@ -3,6 +3,7 @@ package ptxhazard
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
@@ -28,58 +29,56 @@ func checkZero(c *ptxCheck) {
 	if !slices.ContainsFunc(c.ins, zeroCandidate) {
 		return
 	}
-	merge := func(dst, src zeroState) bool {
+	merge := func(dst, src *zeroState) bool {
 		changed := false
-		for _, r := range slices.Collect(maps.Keys(dst.vals)) {
-			old := dst.vals[r]
-			w, wok := src.vals[r]
-			m, ok := joinZero(old, true, w, wok)
-			switch {
-			case !ok:
-				delete(dst.vals, r)
-				changed = true
-			case !m.equal(old):
-				dst.vals[r] = m
-				changed = true
+		if !sameMap(dst.vals, src.vals) {
+			// A write may replace dst.vals with a copy; the range
+			// goes on over the original.
+			for r, old := range dst.vals {
+				w, wok := src.vals[r]
+				m, ok := joinZero(old, true, w, wok)
+				switch {
+				case !ok:
+					dst.delVal(r)
+					changed = true
+				case !m.equal(old):
+					dst.setVal(r, m)
+					changed = true
+				}
 			}
-		}
-		for r, w := range src.vals {
-			if _, ok := dst.vals[r]; ok {
-				continue
-			}
-			if m, ok := joinZero(zeroVal{}, false, w, true); ok {
-				// Absent in dst: either untracked there, or deleted above.
-				dst.vals[r] = m
-				changed = true
-			}
-		}
-		for p, pc := range src.preds {
-			if old, ok := dst.preds[p]; !ok || old != pc {
-				if !ok || old != -1 {
-					dst.preds[p] = -1
+			for r, w := range src.vals {
+				if _, ok := dst.vals[r]; ok {
+					continue
+				}
+				if m, ok := joinZero(zeroVal{}, false, w, true); ok {
+					// Absent in dst: either untracked there, or deleted above.
+					dst.setVal(r, m)
 					changed = true
 				}
 			}
 		}
-		for p := range dst.preds {
-			if _, ok := src.preds[p]; !ok && dst.preds[p] != -1 {
-				dst.preds[p] = -1
-				changed = true
+		if !sameMap(dst.preds, src.preds) {
+			// A predicate the paths disagree on is unknown.
+			for p, pc := range dst.preds {
+				if o, ok := src.preds[p]; !ok || o != pc {
+					dst.delPred(p)
+					changed = true
+				}
 			}
 		}
 		return changed
 	}
-	assume := func(s zeroState, g *ptxast.Guard, taken bool) {
+	assume := func(s *zeroState, g *ptxast.Guard, taken bool) {
 		pc, ok := s.preds[g.Pred]
-		if !ok || pc < 0 {
+		if !ok {
 			return
 		}
 		s.assumePred(c, pc, taken != g.Neg, 8)
 	}
-	step := func(s zeroState, pc int, in *ptxast.Instr) {
+	step := func(s *zeroState, pc int, in *ptxast.Instr) {
 		s.step(c, pc, in)
 	}
-	flow(c, newZeroState(), zeroState.clone, merge, assume, step, nil)
+	flow(c, newZeroState(), (*zeroState).clone, merge, assume, step, nil)
 }
 
 // zeroCandidate reports whether in can complete a finding of checkZero.
@@ -168,9 +167,13 @@ func union(a, b []string) []string {
 	return out
 }
 
+// A zeroState is checkZero's state on one path. States share vals and
+// preds until one of them writes to the map.
 type zeroState struct {
 	vals  map[string]zeroVal
-	preds map[string]int // predicate to the pc of the setp that wrote it, or -1
+	preds map[string]int // predicate to the pc of the setp that wrote it, if known
+
+	ownVals, ownPreds bool // the maps are this state's own
 
 	// joins maps the pc of an or.pred or and.pred to the predicates it
 	// combines, or to nil when paths reaching it disagree.
@@ -180,17 +183,58 @@ type zeroState struct {
 	minusOf map[int]string
 }
 
-func newZeroState() zeroState {
-	return zeroState{vals: map[string]zeroVal{}, preds: map[string]int{}, minusOf: map[int]string{}, joins: map[int][]predTerm{}}
+func newZeroState() *zeroState {
+	return &zeroState{vals: map[string]zeroVal{}, preds: map[string]int{}, ownVals: true, ownPreds: true,
+		minusOf: map[int]string{}, joins: map[int][]predTerm{}}
 }
 
-func (s zeroState) clone() zeroState {
-	return zeroState{vals: maps.Clone(s.vals), preds: maps.Clone(s.preds), minusOf: s.minusOf, joins: s.joins}
+func (s *zeroState) clone() *zeroState {
+	s.ownVals, s.ownPreds = false, false
+	return &zeroState{vals: s.vals, preds: s.preds, minusOf: s.minusOf, joins: s.joins}
+}
+
+func (s *zeroState) setVal(r string, v zeroVal) {
+	if !s.ownVals {
+		s.vals, s.ownVals = maps.Clone(s.vals), true
+	}
+	s.vals[r] = v
+}
+
+func (s *zeroState) delVal(r string) {
+	if _, ok := s.vals[r]; !ok {
+		return
+	}
+	if !s.ownVals {
+		s.vals, s.ownVals = maps.Clone(s.vals), true
+	}
+	delete(s.vals, r)
+}
+
+func (s *zeroState) setPred(p string, pc int) {
+	if !s.ownPreds {
+		s.preds, s.ownPreds = maps.Clone(s.preds), true
+	}
+	s.preds[p] = pc
+}
+
+func (s *zeroState) delPred(p string) {
+	if _, ok := s.preds[p]; !ok {
+		return
+	}
+	if !s.ownPreds {
+		s.preds, s.ownPreds = maps.Clone(s.preds), true
+	}
+	delete(s.preds, p)
+}
+
+// sameMap reports whether a and b are one map.
+func sameMap[M ~map[K]V, K comparable, V any](a, b M) bool {
+	return reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
 }
 
 // operand returns what is known about x. Immediates are tracked
 // constants, with neither origin set.
-func (s zeroState) operand(x ptxast.Operand) (v zeroVal, imm, ok bool) {
+func (s *zeroState) operand(x ptxast.Operand) (v zeroVal, imm, ok bool) {
 	switch x := x.(type) {
 	case *ptxast.Imm:
 		n, ok := x.Int()
@@ -202,7 +246,7 @@ func (s zeroState) operand(x ptxast.Operand) (v zeroVal, imm, ok bool) {
 	return zeroVal{}, false, false
 }
 
-func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
+func (s *zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 	// Sinks first: they read the values before this instruction's writes.
 	switch in.Mnemonic {
 	case "div", "rem":
@@ -232,12 +276,12 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 	}
 
 	if in.Mnemonic == "setp" && len(in.Args) >= 3 {
-		ptxast.Regs(in.Args[0], func(r *ptxast.Reg) { s.preds[r.Base()] = pc })
+		ptxast.Regs(in.Args[0], func(r *ptxast.Reg) { s.setPred(r.Base(), pc) })
 	}
 	if in.Mnemonic != "setp" && len(s.preds) != 0 {
 		defs, _, _ := ptxpass.Access(in)
 		for _, d := range defs {
-			delete(s.preds, d)
+			s.delPred(d)
 		}
 	}
 	s.join(pc, in)
@@ -262,7 +306,7 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 		// Every load of the parameter shares one root, so a guard on
 		// one load bounds the others.
 		if _, seen := s.vals[key]; !seen {
-			s.vals[key] = zeroVal{param: true, roots: []string{key}}
+			s.setVal(key, zeroVal{param: true, roots: []string{key}})
 		}
 		v.lo = max(v.lo, s.vals[key].lo)
 		v.roots = []string{dst.Base(), key}
@@ -271,9 +315,9 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 		if v.tracked() && len(v.roots) == 0 {
 			v.roots = []string{dst.Base()}
 		}
-		s.vals[dst.Base()] = v
+		s.setVal(dst.Base(), v)
 	} else {
-		delete(s.vals, dst.Base())
+		s.delVal(dst.Base())
 	}
 }
 
@@ -304,7 +348,7 @@ type predTerm struct {
 
 // join records the predicate that in, an or.pred or and.pred of two
 // known predicates, writes.
-func (s zeroState) join(pc int, in *ptxast.Instr) {
+func (s *zeroState) join(pc int, in *ptxast.Instr) {
 	if in.Mnemonic != "or" && in.Mnemonic != "and" || !in.HasMod("pred") || len(in.Args) != 3 || in.Guard != nil {
 		return
 	}
@@ -323,7 +367,7 @@ func (s zeroState) join(pc int, in *ptxast.Instr) {
 			return
 		}
 		at, ok := s.preds[r.Base()]
-		if !ok || at < 0 {
+		if !ok {
 			return
 		}
 		terms = append(terms, predTerm{at, neg})
@@ -332,13 +376,13 @@ func (s zeroState) join(pc int, in *ptxast.Instr) {
 		terms = nil
 	}
 	s.joins[pc] = terms
-	s.preds[dst.Base()] = pc
+	s.setPred(dst.Base(), pc)
 }
 
 // assumePred records what the predicate written at pc implies when it
 // is cond: a setp's comparison, or every operand of an or.pred that is
 // false or an and.pred that is true.
-func (s zeroState) assumePred(c *ptxCheck, pc int, cond bool, depth int) {
+func (s *zeroState) assumePred(c *ptxCheck, pc int, cond bool, depth int) {
 	in := c.ins[pc]
 	switch {
 	case in.Mnemonic == "setp":
@@ -353,7 +397,7 @@ func (s zeroState) assumePred(c *ptxCheck, pc int, cond bool, depth int) {
 // nonzeroSelp reports whether in is selp d, k, x, p (or selp d, x, k,
 // !p) where p is x == 0 and k is a non-zero immediate: x == 0 ? k : x,
 // the clamp that keeps a loaded divisor from being zero.
-func (s zeroState) nonzeroSelp(c *ptxCheck, in *ptxast.Instr) bool {
+func (s *zeroState) nonzeroSelp(c *ptxCheck, in *ptxast.Instr) bool {
 	if in.Mnemonic != "selp" || len(in.Args) != 4 {
 		return false
 	}
@@ -367,7 +411,7 @@ func (s zeroState) nonzeroSelp(c *ptxCheck, in *ptxast.Instr) bool {
 		return false
 	}
 	pc, ok := s.preds[p.Base()]
-	if !ok || pc < 0 {
+	if !ok {
 		return false
 	}
 	setp := c.ins[pc]
@@ -412,7 +456,7 @@ func isZero(x *ptxast.Imm) bool {
 }
 
 // value computes the result of in, if it is tracked.
-func (s zeroState) value(pc int, in *ptxast.Instr) (zeroVal, bool) {
+func (s *zeroState) value(pc int, in *ptxast.Instr) (zeroVal, bool) {
 	args := in.Args[1:]
 	switch in.Mnemonic {
 	case "ld":
@@ -593,7 +637,7 @@ func zeroRoots(in *ptxast.Instr, vals []zeroVal, imms []bool) []string {
 }
 
 // assume records what the comparison setp implies when it is cond.
-func (s zeroState) assume(setp *ptxast.Instr, cond bool) {
+func (s *zeroState) assume(setp *ptxast.Instr, cond bool) {
 	if len(setp.Args) < 3 {
 		return
 	}
@@ -614,9 +658,9 @@ func (s zeroState) assume(setp *ptxast.Instr, cond bool) {
 			if v, ok := s.vals[r.Base()]; ok && len(v.minus) != 0 {
 				v.minus = nil
 				if v.tracked() {
-					s.vals[r.Base()] = v
+					s.setVal(r.Base(), v)
 				} else {
-					delete(s.vals, r.Base())
+					s.delVal(r.Base())
 				}
 			}
 		}
@@ -629,7 +673,7 @@ func (s zeroState) assume(setp *ptxast.Instr, cond bool) {
 }
 
 // bound raises the lower bound of register a from a cmp b.
-func (s zeroState) bound(a ptxast.Operand, cmp string, b ptxast.Operand) {
+func (s *zeroState) bound(a ptxast.Operand, cmp string, b ptxast.Operand) {
 	ra, ok := a.(*ptxast.Reg)
 	if !ok {
 		return
@@ -659,13 +703,13 @@ func (s zeroState) bound(a ptxast.Operand, cmp string, b ptxast.Operand) {
 
 // raise records that r is at least lo, and drops n-1 sites of r when that
 // makes them non-negative.
-func (s zeroState) raise(r string, lo int64) {
+func (s *zeroState) raise(r string, lo int64) {
 	v, ok := s.vals[r]
 	if !ok || lo <= v.lo {
 		return
 	}
 	v.lo = lo
-	s.vals[r] = v
+	s.setVal(r, v)
 	if lo < 1 {
 		return
 	}
@@ -693,10 +737,10 @@ func (s zeroState) raise(r string, lo int64) {
 		}
 		v.minus = kept
 		if len(kept) == 0 && !v.tracked() {
-			delete(s.vals, name)
+			s.delVal(name)
 			continue
 		}
-		s.vals[name] = v
+		s.setVal(name, v)
 	}
 }
 

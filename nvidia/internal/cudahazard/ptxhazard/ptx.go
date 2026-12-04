@@ -217,7 +217,7 @@ func (c *ptxCheck) electPredicates() map[string]bool {
 		if v, ok := immValue(x); ok {
 			return v, true
 		}
-		v, ok := imm[ptxast.FormatOperand(x)]
+		v, ok := imm[operandText(x)]
 		return v, ok
 	}
 	for pc, in := range c.ins {
@@ -257,21 +257,21 @@ func (c *ptxCheck) electPredicates() map[string]bool {
 			switch {
 			case in.Mnemonic == "elect" && len(in.Args) == 2:
 				if pair, ok := in.Args[0].(*ptxast.Pair); ok && warp[pc] {
-					pols[ptxast.FormatOperand(pair.B)] = append(pols[ptxast.FormatOperand(pair.B)], true)
+					pols[operandText(pair.B)] = append(pols[operandText(pair.B)], true)
 				}
 			case in.Mnemonic == "not" && in.HasMod("pred") && len(in.Args) == 2:
-				if v, ok := polarity[ptxast.FormatOperand(in.Args[1])]; ok {
-					dst := ptxast.FormatOperand(in.Args[0])
+				if v, ok := polarity[operandText(in.Args[1])]; ok {
+					dst := operandText(in.Args[0])
 					pols[dst] = append(pols[dst], !v)
 				}
 			case in.Mnemonic == "setp" && len(in.Args) == 3 && (in.HasMod("eq") || in.HasMod("ne")):
-				f, ok := flags[ptxast.FormatOperand(in.Args[1])]
+				f, ok := flags[operandText(in.Args[1])]
 				k, isImm := immValue(in.Args[2])
 				if !ok || !isImm || k != f.leader && k != f.other {
 					break
 				}
 				// eq holds in the leader iff k is the leader's value.
-				dst := ptxast.FormatOperand(in.Args[0])
+				dst := operandText(in.Args[0])
 				pols[dst] = append(pols[dst], (k == f.leader) == in.HasMod("eq"))
 			case in.Mnemonic == "mov" && in.Guard != nil && len(in.Args) == 2:
 				old, ok := before[pc]
@@ -280,14 +280,14 @@ func (c *ptxCheck) electPredicates() map[string]bool {
 				if !ok || !isElect || !isImm || n == old {
 					break
 				}
-				dst := ptxast.FormatOperand(in.Args[0])
+				dst := operandText(in.Args[0])
 				if p != in.Guard.Neg {
 					vals[dst] = append(vals[dst], flag{n, old})
 				} else {
 					vals[dst] = append(vals[dst], flag{old, n})
 				}
 			case in.Mnemonic == "mov" && in.Guard == nil && len(in.Args) == 2:
-				inits[ptxast.FormatOperand(in.Args[0])]++
+				inits[operandText(in.Args[0])]++
 			}
 		}
 		for name, vs := range pols {
@@ -422,4 +422,13 @@ func writesPredicate(in *ptxast.Instr, name string) bool {
 	}
 	defs, _, _ := ptxpass.Access(in)
 	return slices.Contains(defs, name)
+}
+
+// operandText returns x as PTX source. A register, the common case, needs
+// no printer.
+func operandText(x ptxast.Operand) string {
+	if r, ok := x.(*ptxast.Reg); ok {
+		return r.Name
+	}
+	return ptxast.FormatOperand(x)
 }

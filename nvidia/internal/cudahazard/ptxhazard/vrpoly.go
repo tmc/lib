@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -177,23 +178,55 @@ func remove(syms, terms []string) ([]string, bool) {
 // difference has non-negative coefficients on every non-constant
 // monomial, so it is smallest at the lower bounds, where it is >= 0.
 func (p rangePoly) dominates(q rangePoly, c *Contract, width map[string]int) bool {
-	d := p.add(q.mul(rangeConst(-1)))
-	for m, k := range d {
-		if m != "" && k < 0 {
+	// The difference is summed term by term, as eval would sum it.
+	var pos, neg int64
+	term := func(m string, d int64) bool {
+		switch {
+		case d == 0:
+			return true
+		case m == "":
+		case d < 0:
+			return false
+		default:
+			v, ok := monomial(c, width, strings.Split(m, "*"), false)
+			if !ok {
+				return false
+			}
+			d = satMul(d, v)
+		}
+		if d >= 0 {
+			pos = satAdd(pos, d)
+		} else {
+			neg = satAdd(neg, d)
+		}
+		return true
+	}
+	for m, k := range p {
+		if !term(m, satAdd(k, -q[m])) {
 			return false
 		}
 	}
-	v, ok := d.eval(c, width, false)
-	return ok && v >= 0
+	for m, k := range q {
+		if _, ok := p[m]; !ok && !term(m, -k) {
+			return false
+		}
+	}
+	return satAdd(pos, neg) >= 0
 }
+
+// equal reports whether p and q have the same terms.
+func (p rangePoly) equal(q rangePoly) bool { return maps.Equal(p, q) }
 
 func (p rangePoly) key() string {
 	ms := slices.Sorted(maps.Keys(p))
-	var b strings.Builder
+	var b []byte
 	for _, m := range ms {
-		fmt.Fprintf(&b, "%d:%s;", p[m], m)
+		b = strconv.AppendInt(b, p[m], 10)
+		b = append(b, ':')
+		b = append(b, m...)
+		b = append(b, ';')
 	}
-	return b.String()
+	return string(b)
 }
 
 // String formats p with the highest-degree monomials first, as in

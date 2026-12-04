@@ -136,16 +136,32 @@ func typeVal(w int) val {
 // every poly, so that preconditions stay in contract symbols where they
 // can: the polys round x < y up to x <= y and %ctaid.x up to %nctaid.x.
 func (p *vrPass) bounds(v val) []rangePoly {
-	tight := true
-	for _, u := range v.ups {
-		if x, ok := u.eval(p.k, p.width, true); ok && x/2 <= v.hi {
-			tight = false
-		}
-	}
-	if !tight {
+	if !p.tight(v) {
 		return v.ups
 	}
 	return append(slices.Clip(v.ups), rangeConst(v.hi))
+}
+
+// tight reports whether v's numeric maximum is a bound of its own: less
+// than half of every poly.
+func (p *vrPass) tight(v val) bool {
+	for _, u := range v.ups {
+		if x, ok := u.eval(p.k, p.width, true); ok && x/2 <= v.hi {
+			return false
+		}
+	}
+	return true
+}
+
+// bounded reports whether u bounds v: whether it dominates one of v's
+// bounds.
+func (p *vrPass) bounded(u rangePoly, v val) bool {
+	for _, q := range v.ups {
+		if u.dominates(q, p.k, p.width) {
+			return true
+		}
+	}
+	return p.tight(v) && u.dominates(rangeConst(v.hi), p.k, p.width)
 }
 
 func (v val) equal(w val) bool {
@@ -155,8 +171,7 @@ func (v val) equal(w val) bool {
 		return false
 	}
 	for _, u := range v.ups {
-		k := u.key()
-		if !slices.ContainsFunc(w.ups, func(x rangePoly) bool { return x.key() == k }) {
+		if !slices.ContainsFunc(w.ups, u.equal) {
 			return false
 		}
 	}
@@ -182,16 +197,71 @@ type cmpRec struct {
 	neg  bool     // the predicate is the setp's second destination
 }
 
-// A vrState maps registers to values. Values are shared between states
-// and never modified, so a clone copies only pointers.
+// vrChunk is the number of registers in one chunk of a vrState.
+const vrChunk = 64
+
+// A vrState maps registers, by their index in vrPass.index, to values.
+// Values are never modified, so states share them. States also share
+// chunks of registers and the compare map until one of them writes to
+// it: a clone copies only the chunk table.
 type vrState struct {
-	regs map[string]*val
-	cmps map[string]cmpRec
-	last int // the instruction that last ran
+	regs    [][]*val // chunks of vrChunk registers
+	own     []bool   // chunks this state may write
+	cmps    map[string]cmpRec
+	ownCmps bool
+	last    int // the instruction that last ran
 }
 
 func (s *vrState) clone() *vrState {
-	return &vrState{regs: maps.Clone(s.regs), cmps: maps.Clone(s.cmps), last: s.last}
+	clear(s.own)
+	s.ownCmps = false
+	return &vrState{regs: slices.Clone(s.regs), own: make([]bool, len(s.regs)), cmps: s.cmps, last: s.last}
+}
+
+func (s *vrState) get(i int) *val {
+	if c := i / vrChunk; c < len(s.regs) && s.regs[c] != nil {
+		return s.regs[c][i%vrChunk]
+	}
+	return nil
+}
+
+func (s *vrState) set(i int, v *val) {
+	c := i / vrChunk
+	if n := c + 1 - len(s.regs); n > 0 {
+		s.regs = append(s.regs, make([][]*val, n)...)
+		s.own = append(s.own, make([]bool, n)...)
+	}
+	if !s.own[c] {
+		chunk := make([]*val, vrChunk)
+		copy(chunk, s.regs[c])
+		s.regs[c], s.own[c] = chunk, true
+	}
+	s.regs[c][i%vrChunk] = v
+}
+
+// writeCmps makes s.cmps safe to modify.
+func (s *vrState) writeCmps() {
+	if !s.ownCmps {
+		s.cmps, s.ownCmps = maps.Clone(s.cmps), true
+	}
+}
+
+// reg returns the value of register r in s, or nil.
+func (p *vrPass) reg(s *vrState, r string) *val {
+	if i, ok := p.index[r]; ok {
+		return s.get(i)
+	}
+	return nil
+}
+
+// setReg sets the value of register r in s; a nil v forgets it.
+func (p *vrPass) setReg(s *vrState, r string, v *val) {
+	i, ok := p.index[r]
+	if !ok {
+		i = len(p.index)
+		p.index[r] = i
+	}
+	s.set(i, v)
 }
 
 type vrPass struct {
@@ -199,6 +269,9 @@ type vrPass struct {
 	k      *Contract
 	width  map[string]int // contract symbol to parameter width in bits
 	params map[string]int // parameter name to index
+	index  map[string]int // register name to its slot in vrState.regs
+	defs   [][]string     // registers each instruction writes
+	uses   [][]string     // and reads
 
 	site     map[int]val  // each low product's joined value
 	reached  map[int]bool // low products that reach a 64-bit address
@@ -215,7 +288,7 @@ type vrPass struct {
 
 func runRanges(c *ptxCheck, k *Contract) *vrPass {
 	p := &vrPass{
-		c: c, k: k.forFunc(c.fn), width: map[string]int{}, params: map[string]int{},
+		c: c, k: k.forFunc(c.fn), width: map[string]int{}, params: map[string]int{}, index: map[string]int{},
 		site: map[int]val{}, reached: map[int]bool{}, reported: map[int]bool{},
 		signed: map[int]bool{}, pcOf: map[int]int{},
 		backward: map[int]bool{}, loop: map[*vrState]bool{}, grown: map[*vrState]int{},
@@ -229,13 +302,21 @@ func runRanges(c *ptxCheck, k *Contract) *vrPass {
 	}
 	for pc, in := range c.ins {
 		p.pcOf[in.Line] = pc
+		defs, uses, _ := ptxpass.Access(in)
+		p.defs = append(p.defs, defs)
+		p.uses = append(p.uses, uses)
+		for _, r := range defs {
+			if _, ok := p.index[r]; !ok {
+				p.index[r] = len(p.index)
+			}
+		}
 		for _, t := range c.jumps[pc] {
 			if t >= 0 && t <= pc {
 				p.backward[pc] = true
 			}
 		}
 	}
-	flow(c, &vrState{regs: map[string]*val{}, cmps: map[string]cmpRec{}},
+	flow(c, &vrState{cmps: map[string]cmpRec{}, ownCmps: true},
 		(*vrState).clone, p.merge, p.assume, p.step, nil)
 	return p
 }
@@ -295,44 +376,25 @@ func (p *vrPass) merge(dst, src *vrState) bool {
 		p.loop[dst] = true
 	}
 	widen := p.loop[dst] && p.grown[dst] > 4
-	for r, sv := range src.regs {
-		dp, ok := dst.regs[r]
-		if !ok {
-			dst.regs[r] = sv
-			changed = true
-			continue
+	for c, chunk := range src.regs {
+		if chunk == nil || c < len(dst.regs) && dst.regs[c] != nil && &dst.regs[c][0] == &chunk[0] {
+			continue // a shared chunk
 		}
-		if dp == sv {
-			continue
-		}
-		dv := *dp
-		j := p.join(dv, *sv)
-		if j.equal(dv) {
-			continue
-		}
-		if widen && j.known {
-			if j.hi > dv.hi {
-				j.hi = vrCap
-			}
-			if j.lo < dv.lo {
-				j.lo = -vrCap
-			}
-			if j.loss == "" && (j.lo == -vrCap || j.hi == vrCap) {
-				j.loss = lossLoop
-			}
-			// Past the widening point, bounds may only be lost.
-			j.ups = slices.DeleteFunc(slices.Clone(j.ups), func(u rangePoly) bool {
-				return !slices.ContainsFunc(dv.ups, func(d rangePoly) bool { return d.key() == u.key() })
-			})
-			if j.equal(dv) {
-				continue
+		for k, sv := range chunk {
+			if p.mergeReg(dst, c*vrChunk+k, sv, widen) {
+				changed = true
 			}
 		}
-		dst.regs[r] = &j
-		changed = true
 	}
+	var stale []string
 	for pred, rec := range dst.cmps {
 		if o, ok := src.cmps[pred]; !ok || o.in != rec.in || o.neg != rec.neg {
+			stale = append(stale, pred)
+		}
+	}
+	if len(stale) != 0 {
+		dst.writeCmps()
+		for _, pred := range stale {
 			delete(dst.cmps, pred)
 		}
 	}
@@ -340,6 +402,51 @@ func (p *vrPass) merge(dst, src *vrState) bool {
 		p.grown[dst]++
 	}
 	return changed
+}
+
+// mergeReg joins sv into register i of dst and reports whether dst grew.
+func (p *vrPass) mergeReg(dst *vrState, i int, sv *val, widen bool) bool {
+	dp := dst.get(i)
+	switch {
+	case sv == nil || dp == sv:
+		return false
+	case dp == nil:
+		dst.set(i, sv)
+		return true
+	}
+	dv := *dp
+	j := p.join(dv, *sv)
+	if j.equal(dv) {
+		return false
+	}
+	if widen && j.known {
+		if j.hi > dv.hi {
+			j.hi = vrCap
+		}
+		if j.lo < dv.lo {
+			j.lo = -vrCap
+		}
+		if j.loss == "" && (j.lo == -vrCap || j.hi == vrCap) {
+			j.loss = lossLoop
+		}
+		// Past the widening point, bounds may only be lost.
+		j.ups = slices.DeleteFunc(slices.Clone(j.ups), func(u rangePoly) bool {
+			return !slices.ContainsFunc(dv.ups, u.equal)
+		})
+		if j.equal(dv) {
+			return false
+		}
+	}
+	if j.equal(*sv) {
+		// Share src's value, so that later merges see one pointer.
+		dst.set(i, sv)
+		return true
+	}
+	// Copy j to the heap only when it is kept.
+	nj := new(val)
+	*nj = j
+	dst.set(i, nj)
+	return true
 }
 
 func (p *vrPass) join(a, b val) val {
@@ -364,8 +471,11 @@ func (p *vrPass) join(a, b val) val {
 	// An upper bound of one side survives if it also bounds the other.
 	var ups []rangePoly
 	for _, side := range [][2]val{{a, b}, {b, a}} {
+		if len(side[0].ups) == 0 {
+			continue
+		}
 		for _, u := range side[0].ups {
-			if slices.ContainsFunc(p.bounds(side[1]), func(q rangePoly) bool { return u.dominates(q, p.k, p.width) }) {
+			if p.bounded(u, side[1]) {
 				ups = append(ups, u)
 			}
 		}
@@ -390,9 +500,13 @@ func (p *vrPass) best(ups []rangePoly) []rangePoly {
 		if !ok {
 			continue
 		}
-		k := u.key()
-		if !slices.ContainsFunc(s, func(x scored) bool { return x.k == k }) {
-			s = append(s, scored{u, v, k})
+		if !slices.ContainsFunc(s, func(x scored) bool { return x.u.equal(u) }) {
+			s = append(s, scored{u: u, v: v})
+		}
+	}
+	if len(s) > 1 {
+		for i := range s {
+			s[i].k = s[i].u.key()
 		}
 	}
 	slices.SortFunc(s, func(a, b scored) int { return cmp.Or(cmp.Compare(a.v, b.v), cmp.Compare(a.k, b.k)) })
@@ -414,7 +528,7 @@ func (p *vrPass) value(s *vrState, a ptxast.Operand) val {
 		if v, ok := p.special(a.Name); ok {
 			return v
 		}
-		if v := s.regs[a.Base()]; v != nil {
+		if v := p.reg(s, a.Base()); v != nil {
 			return *v
 		}
 	case *ptxast.Sym:
@@ -506,17 +620,25 @@ func (p *vrPass) step(s *vrState, pc int, in *ptxast.Instr) {
 		}
 	}
 
-	defs, _, _ := ptxpass.Access(in)
+	defs := p.defs[pc]
 	if len(defs) == 0 {
 		return
 	}
+	var stale []string
 	for pred, rec := range s.cmps {
 		if slices.ContainsFunc(defs, func(d string) bool { return d == pred || slices.Contains(rec.uses, d) }) {
+			stale = append(stale, pred)
+		}
+	}
+	if len(stale) != 0 {
+		s.writeCmps()
+		for _, pred := range stale {
 			delete(s.cmps, pred)
 		}
 	}
 	if in.Mnemonic == "setp" && len(in.Args) == 3 && !in.HasMod("and") && !in.HasMod("or") && !in.HasMod("xor") {
-		_, uses, _ := ptxpass.Access(in)
+		s.writeCmps()
+		uses := p.uses[pc]
 		switch d := in.Args[0].(type) {
 		case *ptxast.Reg:
 			s.cmps[d.Name] = cmpRec{in: in, uses: uses}
@@ -539,9 +661,9 @@ func (p *vrPass) step(s *vrState, pc int, in *ptxast.Instr) {
 	for _, r := range defs {
 		switch p.c.regType[r] {
 		case "pred", "f16", "f16x2", "bf16", "bf16x2", "f32", "f64":
-			delete(s.regs, r)
+			p.setReg(s, r, nil)
 		default:
-			s.regs[r] = &v
+			p.setReg(s, r, &v)
 		}
 	}
 }
@@ -580,14 +702,14 @@ func (p *vrPass) loadParam(s *vrState, in *ptxast.Instr) bool {
 		p.width[sym] = w
 		iv, ok := p.k.bounds(sym, w)
 		if !ok {
-			s.regs[r.Base()] = &val{}
+			p.setReg(s, r.Base(), &val{})
 			continue
 		}
 		v := rangeVal(iv.Lo, iv.Hi)
 		if w >= 32 {
 			v.ups = []rangePoly{symPoly(sym)}
 		}
-		s.regs[r.Base()] = &v
+		p.setReg(s, r.Base(), &v)
 	}
 	return true
 }
@@ -1088,14 +1210,14 @@ func (p *vrPass) refine(s *vrState, x, y ptxast.Operand, d int64, w int, signed 
 			nx.hi = min(vx.hi, vy.hi+d)
 			// x <= y keeps preconditions free of the -1 of x < y.
 			nx.ups = p.best(append(slices.Clip(vx.ups), vy.ups...))
-			s.regs[r.Base()] = &nx
+			p.setReg(s, r.Base(), &nx)
 		}
 	}
 	if r, ok := y.(*ptxast.Reg); ok {
 		if _, special := p.special(r.Name); !special {
 			ny := vy
 			ny.lo = max(vy.lo, vx.lo-d)
-			s.regs[r.Base()] = &ny
+			p.setReg(s, r.Base(), &ny)
 		}
 	}
 }
