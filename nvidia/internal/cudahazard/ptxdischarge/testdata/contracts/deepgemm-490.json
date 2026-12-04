@@ -1,0 +1,28 @@
+{
+ "repo": "deepseek-ai/DeepGEMM",
+ "commit": "5081f8513af5",
+ "about": "pack_fp32_into_ue8m0<1, 512, 128, 16, true, false> as get_mn_major_tma_aligned_packed_ue8m0_tensor launches it (csrc/jit_kernels/impls/smxx_layout.hpp). Parameters: p3 mn, p4 sf_k, p5 packed_sf_k, p6 gran_k, p7 k_alignment.",
+ "rules": [
+  {
+   "match": "20pack_fp32_into_ue8m0ILj1ELj512ELj128ELj16ELb1ELb0E",
+   "params": {
+    "p3": [4, 16777216],
+    "p4": [1, 4096],
+    "p5": [1, 1024],
+    "p6": [128, 128],
+    "p7": [128, 128]
+   },
+   "grid": {"x": [1, 131072], "y": [1, 64], "z": [1, 1]},
+   "block": {"x": [512, 512], "y": [1, 1], "z": [1, 1]},
+   "provenance": {
+    "p3": "assumed: at most 2^24 rows (the issue's MN = 9523212 is within); the host only checks mn % 4 == 0",
+    "p4": "assumed: K at most 4096*128",
+    "p5": "host: ceil_div(sf_k, 4)",
+    "p6": "host: .gran_k = 128",
+    "p7": "host: .k_alignment = 128",
+    "grid": "host: dim3(ceil_div(mn, 128), ceil_div(packed_sf_k, 16), 1), under the p3 and p5 bounds",
+    "block": "host: dim3(512, 1, 1)"
+   }
+  }
+ ]
+}
