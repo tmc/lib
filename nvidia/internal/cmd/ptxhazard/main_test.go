@@ -31,10 +31,10 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:       "read and parse errors",
-			files:      []string{"absent.ptx", "malformed.ptx", "error.ptx"},
+			files:      []string{"absent.ptx", "malformed.txt", "error.ptx"},
 			wantStatus: 2,
 			wantStdout: `error.ptx:5: error: cluster-barrier: k:`,
-			wantStderr: []string{"absent.ptx", "malformed.ptx"},
+			wantStderr: []string{"absent.ptx", "malformed.txt"},
 		},
 		{
 			name:       "stats",
