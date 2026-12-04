@@ -16,7 +16,7 @@ import (
 //
 // Run with:
 //
-//	NVDISASM_CMD="ssh dgx /usr/local/cuda-13.5/bin/nvdisasm" \
+//	NVDISASM_CMD="ssh gpu-host /usr/local/cuda-13.5/bin/nvdisasm" \
 //	NVDISASM_CACHE=$HOME/tmp/lib/20261119-sass-foundation/oracle-cache \
 //	go test -count=1 -v -run TestCaveAsmNvdisasmGate ./x/isa/sass
 func TestCaveAsmNvdisasmGate(t *testing.T) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Controlled mock CLI acceptance against pinned real OTLP/Prometheus backends.
 
-Usage: python3 run.py --output ~/tmp/lib-bpf/<date>-endpoint-acceptance --seconds 60
+Usage: python3 run.py --output /tmp/endpoint-acceptance --seconds 60
 Requires Go, Docker and openssl. No credentials/hardware are discovered.
 Owned containers/network and private keys are removed even on failure.
 """

@@ -10,15 +10,15 @@
       "image_sha256": "8cfc5a72cb296771f5f8a4a4688cb6d05685610a830cbb616fa4ab0eb7bb2b0a",
       "device_uuid": "GPU-8585045d-7caa-798d-1176-b925bce17455",
       "raw_report": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-attention-b16-h/worker/capture.ncu-rep",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-attention-b16-h/worker/capture.ncu-rep",
         "sha256": "a87e36129cfed2f345436148e5d6132ffbdde9c0e9ac12d0ca08cc749858f128"
       },
       "typed_census": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-attention-b16-h/worker/report-census.json",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-attention-b16-h/worker/report-census.json",
         "sha256": "c45d27a2adb74650c381845c2916936fd38b70e923df2b3d8a4514bb50fe8d84"
       },
       "admission": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/top20-20261028/root-integration/D5-NATIVE-ADMISSION-2/ADMISSION.json",
+        "locator": "archive/methods/top20-20261028/root-integration/D5-NATIVE-ADMISSION-2/ADMISSION.json",
         "sha256": "17b54b208145bf7d7e2eaee34918af4e55ef4f2e504ac11c04dc098057b4f3be"
       }
     },
@@ -318,7 +318,7 @@
         16
       ],
       "source": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-attention-b16-h/worker/report-census.json",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-attention-b16-h/worker/report-census.json",
         "sha256": "c45d27a2adb74650c381845c2916936fd38b70e923df2b3d8a4514bb50fe8d84"
       }
     }
@@ -334,15 +334,15 @@
       "image_sha256": "8cfc5a72cb296771f5f8a4a4688cb6d05685610a830cbb616fa4ab0eb7bb2b0a",
       "device_uuid": "GPU-8585045d-7caa-798d-1176-b925bce17455",
       "raw_report": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-d/worker/capture.ncu-rep",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-d/worker/capture.ncu-rep",
         "sha256": "50a30f8486372fd3514e402d8cc7c0eea37ef0bd11cef19ef373204b35170023"
       },
       "typed_census": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-d/worker/report-census.json",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-d/worker/report-census.json",
         "sha256": "da0d3071bc4ad4803a85aa9785e3feb99eb15415003ae1cf4e15d8fd3ff2100f"
       },
       "admission": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/top20-20261028/root-integration/D5-NATIVE-ADMISSION-2/ADMISSION.json",
+        "locator": "archive/methods/top20-20261028/root-integration/D5-NATIVE-ADMISSION-2/ADMISSION.json",
         "sha256": "17b54b208145bf7d7e2eaee34918af4e55ef4f2e504ac11c04dc098057b4f3be"
       }
     },
@@ -528,7 +528,7 @@
         1
       ],
       "source": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-d/worker/report-census.json",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-d/worker/report-census.json",
         "sha256": "da0d3071bc4ad4803a85aa9785e3feb99eb15415003ae1cf4e15d8fd3ff2100f"
       }
     }
@@ -544,15 +544,15 @@
       "image_sha256": "8cfc5a72cb296771f5f8a4a4688cb6d05685610a830cbb616fa4ab0eb7bb2b0a",
       "device_uuid": "GPU-8585045d-7caa-798d-1176-b925bce17455",
       "raw_report": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-i/worker/capture.ncu-rep",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-i/worker/capture.ncu-rep",
         "sha256": "62846513a45b577ece59f52c417cd69d78f0660af48008e82de0c419dd7f1da7"
       },
       "typed_census": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-i/worker/report-census.json",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-i/worker/report-census.json",
         "sha256": "f3c3b798c74cb15402db87f12567e62b8d62c40bef4921a9b7b2bd8bb6e6bf2a"
       },
       "admission": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/top20-20261028/root-integration/D5-NATIVE-ADMISSION-2/ADMISSION.json",
+        "locator": "archive/methods/top20-20261028/root-integration/D5-NATIVE-ADMISSION-2/ADMISSION.json",
         "sha256": "17b54b208145bf7d7e2eaee34918af4e55ef4f2e504ac11c04dc098057b4f3be"
       }
     },
@@ -757,7 +757,7 @@
         1
       ],
       "source": {
-        "locator": "~/tmp/lib-wt-llama-megakernel/20261022-h200-challenge-groundwork/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-i/worker/report-census.json",
+        "locator": "archive/methods/receipts/20261029T135032Z-4b573fdb26cd-D5-run/required-received/files/receipts/hand-moe-bs128-i/worker/report-census.json",
         "sha256": "f3c3b798c74cb15402db87f12567e62b8d62c40bef4921a9b7b2bd8bb6e6bf2a"
       }
     }

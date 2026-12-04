@@ -12,7 +12,7 @@ import (
 
 // This fixture is the actual PyTorch 2.10 CPU profile of the finite task-owned
 // adaptation of karpathy/pytorch-made at 81886ccc8270cdf3, unchanged except
-// that the home directory in traceName reads /Users/user. Its model
+// that traceName has been scrubbed to a relative traces/ path. Its model
 // source is unchanged; the CPU dimensions, binary inputs and finite Adam loop
 // are declared adaptations, not a deployed application or native GPU capture.
 func trainingProfile(t *testing.T) []byte {
@@ -21,7 +21,7 @@ func trainingProfile(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(b)) != "d8f3cf0cc179547bfd9105dfc6893800c5bc40786b0b90b7b8317f8eb99e4923" {
+	if fmt.Sprintf("%x", sha256.Sum256(b)) != "48b4ecef5561452ceb3fd2f298b37bf3487846fc7780b17e574a8f29ce6ea339" {
 		t.Fatal("actual training profile changed")
 	}
 	return b

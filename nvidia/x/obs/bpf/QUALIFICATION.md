@@ -12,7 +12,7 @@ lease. Exact frozen candidate 577e21dd4 passed on GB10 sm_121a on 2026-10-10
 with CUDA13.0.88 and driver580.173.02. Original/candidate numerical comparison,
 partial/full warp counter and miss controls, and stub injection passed under
 canonical gpu-lock. See the coordinator receipt
-`~/tmp/lib-bpf/20261010-device/GB10-RECEIPT.md`.
+`<scratch-dir>/GB10-RECEIPT.md`.
 This receipt does not qualify H100 or performance: Ollama was present.
 
 After device ordinal, target, and workload authorization are granted, run only

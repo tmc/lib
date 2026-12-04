@@ -5697,5 +5697,5 @@
     "pid": "", "tid": "", "ts": 2276713444790.000
   }
   ],
-  "traceName": "/Users/user/tmp/lib-wt-next/20261027-original126-made-cpu-training/training/training.chrome.json"
+  "traceName": "traces/training.chrome.json"
 }

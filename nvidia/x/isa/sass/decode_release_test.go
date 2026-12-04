@@ -189,7 +189,7 @@ func TestPublicISATablesPlanted(t *testing.T) {
 	without := git("100644 blob "+blob+"\tdecode.go\n", "mktree")
 	git("", "remote", "add", "origin", "https://github.com/tmc/lib.git")
 	git("", "remote", "add", "private", "https://github.com/tmc/libprivate.git")
-	git("", "remote", "add", "mirror", "ssh://dgx/home/tmc/go/src/github.com/tmc/lib")
+	git("", "remote", "add", "mirror", "ssh://gpu-host/srv/src/github.com/tmc/lib")
 	git("", "update-ref", "refs/remotes/origin/clean", without)
 	git("", "update-ref", "refs/remotes/private/main", withTable)
 	git("", "update-ref", "refs/remotes/mirror/main", withTable)

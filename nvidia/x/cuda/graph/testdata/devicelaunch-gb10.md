@@ -3,7 +3,7 @@
 This compares device-side graph launch against a host graph launch and
 against the megakernel's queue handoff. The measurement is
 TestDeviceGraphLaunchGB10 in devicelaunch_native_test.go. It was run on
-2026-11-28 on dgx: GB10 (sm_121), driver 580.173.02 (CUDA 13.0),
+2026-11-28 on a GB10 host: GB10 (sm_121), driver 580.173.02 (CUDA 13.0),
 NVRTC 13.0, nvJitLink 13.4, and /usr/local/cuda/lib64/libcudadevrt.a
 (CUDA 13.4). Each of the 3 processes was run under gpu-lock. The logs
 are devicelaunch-gb10-run{1,2,3}.log, beside this file.
@@ -152,7 +152,7 @@ Notes on reading the table:
   The package needs a go.work (GOWORK=off is unsupported until the
   sibling v0.1.0 tags ship).
 - The raw per-launch samples are in 3 TSVs of 1.5 MB each, kept off the
-  repo in ~/tmp/lib/20261128-dglaunch/ on the Mac.
+  repo in <scratch-dir>.
 
 ## Recommendation
 

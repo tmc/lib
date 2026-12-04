@@ -97,9 +97,9 @@
 //     sm_90 and refuses sm_89 targets at nvJitLink time ("ERROR 90 in LTOIR
 //     arch newer than target arch"). Rebuilding libnccl_device.ltoir from a
 //     detached worktree of the NCCL repository at tag v2.31.2-1 (commit
-//     7b83616d, ~/tmp/lib-wt-llama-megakernel/20261106-p10/wt-nccl-v2.31.2)
+//     7b83616d, <scratch-dir>/wt-nccl-v2.31.2)
 //     with "make -C bindings/ir clean ltoir LTO_IR_ARCH=sm_89" and passing
-//     NCCLDEV_LTOIR=~/tmp/lib-wt-llama-megakernel/20261106-p10/nccl-ltoir-sm89-v2.31.2/libnccl_device.ltoir
+//     NCCLDEV_LTOIR=<scratch-dir>/nccl-ltoir-sm89-v2.31.2/libnccl_device.ltoir
 //     (847,784 bytes, sha256 8d5879490770194c...) to [FindToolchain] links and
 //     runs sm_89 device kernels cleanly without modifying the system package.
 //   - TestNativeDescriptorABI verified on-device sizeof and offsetof across

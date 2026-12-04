@@ -12740,5 +12740,5 @@
     "pid": "", "tid": "", "ts": 2230438251416.000
   }
   ],
-  "traceName": "/Users/user/tmp/lib-nvidia-implementation/20261027-122-framework-producer/runs/cpu-r1/torch_compile_inductor.chrome.json"
+  "traceName": "traces/torch_compile_inductor.chrome.json"
 }

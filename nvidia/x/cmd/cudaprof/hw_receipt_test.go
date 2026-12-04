@@ -17,7 +17,7 @@ const cliHealthyHWReceiptJSON = `{
   "timestamp": "2026-11-24T21:47:44Z",
   "runs": [
     {
-      "device": {"node": "spark-31db", "gpu": 0, "name": "NVIDIA GB10"},
+      "device": {"node": "gpu-host-01", "gpu": 0, "name": "NVIDIA GB10"},
       "workload": "matmul",
       "windows": [{"window_index": 0, "duration_ms": 11.0, "rate": 99.6}]
     }
@@ -26,7 +26,7 @@ const cliHealthyHWReceiptJSON = `{
     "node_count": 1,
     "gpus": [
       {
-        "device": {"node": "spark-31db", "gpu": 0, "name": "NVIDIA GB10"},
+        "device": {"node": "gpu-host-01", "gpu": 0, "name": "NVIDIA GB10"},
         "workloads": {
           "matmul": {"workload": "matmul", "window_count": 5, "median_rate": 99.6, "power_capped_pct": 0},
           "copy": {"workload": "copy", "window_count": 3, "median_rate": 223.4},
@@ -34,7 +34,7 @@ const cliHealthyHWReceiptJSON = `{
         }
       },
       {
-        "device": {"node": "spark-31db", "gpu": 2, "name": "NVIDIA GB10"},
+        "device": {"node": "gpu-host-01", "gpu": 2, "name": "NVIDIA GB10"},
         "workloads": {
           "matmul": {"workload": "matmul", "window_count": 5, "median_rate": 99.2, "power_capped_pct": 0},
           "copy": {"workload": "copy", "window_count": 3, "median_rate": 222.9},
@@ -50,7 +50,7 @@ const cliSlowHWReceiptJSON = `{
   "timestamp": "2026-11-24T21:50:00Z",
   "runs": [
     {
-      "device": {"node": "spark-31db", "gpu": 2, "name": "NVIDIA GB10"},
+      "device": {"node": "gpu-host-01", "gpu": 2, "name": "NVIDIA GB10"},
       "workload": "matmul",
       "windows": [{"window_index": 0, "duration_ms": 13.0, "rate": 84.0, "power_capped": true}]
     }
@@ -59,7 +59,7 @@ const cliSlowHWReceiptJSON = `{
     "node_count": 1,
     "gpus": [
       {
-        "device": {"node": "spark-31db", "gpu": 0, "name": "NVIDIA GB10"},
+        "device": {"node": "gpu-host-01", "gpu": 0, "name": "NVIDIA GB10"},
         "workloads": {
           "matmul": {"workload": "matmul", "window_count": 5, "median_rate": 99.6, "power_capped_pct": 0},
           "copy": {"workload": "copy", "window_count": 3, "median_rate": 223.4},
@@ -67,19 +67,19 @@ const cliSlowHWReceiptJSON = `{
         }
       },
       {
-        "device": {"node": "spark-31db", "gpu": 2, "name": "NVIDIA GB10"},
+        "device": {"node": "gpu-host-01", "gpu": 2, "name": "NVIDIA GB10"},
         "workloads": {
           "matmul": {"workload": "matmul", "window_count": 5, "median_rate": 84.0, "slow_pct": 15.6, "power_capped_pct": 50.0},
           "copy": {"workload": "copy", "window_count": 3, "median_rate": 222.0},
           "stream": {"workload": "stream", "window_count": 3, "median_rate": 213.0}
         },
         "flags": [
-          {"device": {"node": "spark-31db", "gpu": 2}, "workload": "matmul", "reason": "slow", "p90_pct": 15.6, "modified_z": 10.2}
+          {"device": {"node": "gpu-host-01", "gpu": 2}, "workload": "matmul", "reason": "slow", "p90_pct": 15.6, "modified_z": 10.2}
         ]
       }
     ],
     "flagged_gpus": [
-      {"device": {"node": "spark-31db", "gpu": 2}, "workload": "matmul", "reason": "slow", "p90_pct": 15.6, "modified_z": 10.2}
+      {"device": {"node": "gpu-host-01", "gpu": 2}, "workload": "matmul", "reason": "slow", "p90_pct": 15.6, "modified_z": 10.2}
     ]
   }
 }`
@@ -118,7 +118,7 @@ func TestFleetHWReceiptTextJSONAndHTML(t *testing.T) {
 			wantTextSubstr: []string{
 				"Hardware Baseline (gpustraggler): healthy",
 				"software/host-straggler (hardware healthy)",
-				"spark-31db:0",
+				"gpu-host-01:0",
 				"99.6",
 				"223.4",
 			},
@@ -126,7 +126,7 @@ func TestFleetHWReceiptTextJSONAndHTML(t *testing.T) {
 				`id="hw-baseline"`,
 				"Hardware Baseline (<code>gpustraggler</code>)",
 				"software/host-straggler (hardware healthy)",
-				"spark-31db:0",
+				"gpu-host-01:0",
 			},
 		},
 		{
@@ -136,7 +136,7 @@ func TestFleetHWReceiptTextJSONAndHTML(t *testing.T) {
 			wantTextSubstr: []string{
 				"Hardware Baseline (gpustraggler): slow+power_capped",
 				"hardware-correlated",
-				"TP2 -&gt; spark-31db:2", // checked separately in HTML; text uses ->
+				"TP2 -&gt; gpu-host-01:2", // checked separately in HTML; text uses ->
 			},
 			wantHTMLSubstr: []string{
 				`id="hw-baseline"`,

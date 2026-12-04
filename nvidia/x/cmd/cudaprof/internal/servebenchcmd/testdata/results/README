@@ -22,7 +22,7 @@ nvidia-smi listed no compute processes on either GPU before the engine
 started, and servebench printed no CONTENDED line for vllm-1.
 
 The record JSONs were written on the VM, in
-~/tmp/lib-wt-llama-megakernel/20261106-bench/results/, and a power loss
+<scratch-dir>/results/, and a power loss
 stopped the VM before they were copied here. The numbers below are
 servebench's own summary lines, read from the arm logs at the time.
 

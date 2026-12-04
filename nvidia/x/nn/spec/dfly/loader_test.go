@@ -14,10 +14,13 @@ import (
 	st "github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
-const oracleDir = "/Volumes/tmc/tmp/lib/20261126-dfly2"
+var oracleDir = os.Getenv("DFLY2_ORACLE_DIR")
 
 func external(t *testing.T, name string) []byte {
 	t.Helper()
+	if oracleDir == "" {
+		t.Skip("set DFLY2_ORACLE_DIR to run external dfly2 fixture tests")
+	}
 	data, err := os.ReadFile(filepath.Join(oracleDir, name))
 	if os.IsNotExist(err) {
 		t.Skipf("external fixture %s unavailable", name)

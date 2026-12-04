@@ -637,7 +637,7 @@ extern "C" __global__ void iket_baseline_kernel(unsigned char* prof, unsigned lo
 		devName, maj, minCC, rep.Pairs, rep.MedianUntracedNs, rep.MedianTracedNs, rep.OverheadPct, rep.NoiseFloorPct, rep.SignPValue)
 }
 
-// TestFlightRecorderGear0ModeABBAOverheadNative qualifies iket Gear-0 end-to-end on dgx
+// TestFlightRecorderGear0ModeABBAOverheadNative qualifies iket Gear-0 end-to-end on a GB10 host
 // (NVIDIA GB10 sm_121) under gpu-lock, measuring ABBA Mode=off (0) vs Mode=entry_exit (1)
 // latency and throughput overhead with explicit sample count, median/p95, and clock uncertainty.
 func TestFlightRecorderGear0ModeABBAOverheadNative(t *testing.T) {

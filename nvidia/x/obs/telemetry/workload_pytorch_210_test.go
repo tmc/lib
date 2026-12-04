@@ -34,10 +34,10 @@ func TestPyTorch210CapturedAnnotations(t *testing.T) {
 		names            []string
 		times, durations []string
 	}{
-		{"eager", "a1cb25063afd88fd84f34d966065d684f68e5cc108728b6ae9d691c65b9ee48a",
+		{"eager", "fb6a60fc83316a3055d13f46c4f49c962e4e4b11222b52d675eaa0b898cbb2cf",
 			[]string{"r122:r122-cpu-eager-inductor-20261027:eager:0", "r122:r122-cpu-eager-inductor-20261027:eager:1"},
 			[]string{"2230438240646.515", "2230438241176.140"}, []string{"118.958", "25.625"}},
-		{"inductor", "e4001507284cb97cfff9be1721c84994f1bc2b82babbcba81bc9ad0f3c613548",
+		{"inductor", "17415c62981c4e16ac491c7e062b0280bc752ab2c736c9cfbb770de9bfbf80b7",
 			[]string{"r122:r122-cpu-eager-inductor-20261027:torch_compile_inductor:0", "## Call CompiledFxGraph None ##", "r122:r122-cpu-eager-inductor-20261027:torch_compile_inductor:1", "## Call CompiledFxGraph None ##"},
 			[]string{"2230438249740.917", "2230438249868.095", "2230438250241.712", "2230438250267.122"}, []string{"162.710", "19.078", "45.696", "10.748"}},
 	} {

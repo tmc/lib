@@ -21,8 +21,8 @@ func ExampleReadPyTorchAnnotations_cpu210() {
 	}
 	// These are CPU annotation records, not exact CUDA operation identities.
 	fmt.Println(len(annotations), len(export.Raw))
-	fmt.Println(export.RawSHA256 == "a1cb25063afd88fd84f34d966065d684f68e5cc108728b6ae9d691c65b9ee48a")
+	fmt.Println(export.RawSHA256 == "fb6a60fc83316a3055d13f46c4f49c962e4e4b11222b52d675eaa0b898cbb2cf")
 	// Output:
-	// 2 680713
+	// 2 680634
 	// true
 }

@@ -63,7 +63,7 @@ var (
 //
 // To run this gate and populate or refresh the SHA-256 oracle cache:
 //
-//	NVDISASM_CMD="ssh dgx /usr/local/cuda-13.5/bin/nvdisasm" \
+//	NVDISASM_CMD="ssh gpu-host /usr/local/cuda-13.5/bin/nvdisasm" \
 //	NVDISASM_CACHE=$HOME/tmp/lib/20261119-sass-foundation/oracle-cache \
 //	go test -count=1 -v -run 'Gate|Nvdisasm' ./x/isa/sass
 //

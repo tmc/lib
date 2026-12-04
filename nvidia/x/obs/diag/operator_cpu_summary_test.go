@@ -131,8 +131,8 @@ func TestOperatorCPUSummaryRetainedExports(t *testing.T) {
 		file, hash string
 		count      int
 	}{
-		{"pytorch-2.10.0-cpu-eager.chrome.json", "a1cb25063afd88fd84f34d966065d684f68e5cc108728b6ae9d691c65b9ee48a", 2},
-		{"pytorch-2.10.0-cpu-inductor.chrome.json", "e4001507284cb97cfff9be1721c84994f1bc2b82babbcba81bc9ad0f3c613548", 4},
+		{"pytorch-2.10.0-cpu-eager.chrome.json", "fb6a60fc83316a3055d13f46c4f49c962e4e4b11222b52d675eaa0b898cbb2cf", 2},
+		{"pytorch-2.10.0-cpu-inductor.chrome.json", "17415c62981c4e16ac491c7e062b0280bc752ab2c736c9cfbb770de9bfbf80b7", 4},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			c := retainedCPUContext(t, filepath.Join("..", "telemetry", "testdata", tc.file), tc.hash)

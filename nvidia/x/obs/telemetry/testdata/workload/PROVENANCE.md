@@ -42,10 +42,10 @@ protocol control. The sibling
 and
 [`pytorch-2.10.0-cpu-inductor.chrome.json`](../pytorch-2.10.0-cpu-inductor.chrome.json)
 are exports from an actual local CPU experiment captured on 2026-10-27,
-unchanged except that the home directory in `traceName` reads `/Users/user`.
+unchanged except that `traceName` has been scrubbed to a relative `traces/` path.
 Their SHA-256 values are respectively
-`a1cb25063afd88fd84f34d966065d684f68e5cc108728b6ae9d691c65b9ee48a` and
-`e4001507284cb97cfff9be1721c84994f1bc2b82babbcba81bc9ad0f3c613548`;
+`fb6a60fc83316a3055d13f46c4f49c962e4e4b11222b52d675eaa0b898cbb2cf` and
+`17415c62981c4e16ac491c7e062b0280bc752ab2c736c9cfbb770de9bfbf80b7`;
 the original exports hashed
 `da43e72ecac5387566568d1f139af9b4aaefa3cb5861ce11ff5028e6e96cad47` and
 `39a23a35df382fc29e27e3781849810c74d66d294ed3eac4a9bed401486f01ad`.

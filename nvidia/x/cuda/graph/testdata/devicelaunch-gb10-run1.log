@@ -1,5 +1,3 @@
-gpu-lock: first in queue (label=1352752); waiting for holder: pid=1351590 host=spark-31db label=ds4-plan011-go-endpoint-score-forced-256 token=spark-31db-1351590-1795909541-10986464 epoch=1795909541 at=2026-11-28T15:45:41-08:00 lane=batch expect=220 limit=480 limit_src=explicit
-gpu-lock: acquired (label=1352752 lane=batch) — running: ./dglaunch.arm64.test -test.count=1 -test.v -test.run ^TestDeviceGraphLaunchGB10$
 === RUN   TestDeviceGraphLaunchGB10
     devicelaunch_native_test.go:387: DL-ENV	sm_121	driver=13000	nvrtc=13.0	nvjitlink=13.4	cudadevrt=/usr/local/cuda/lib64/libcudadevrt.a
     devicelaunch_native_test.go:471: DL-ENV	compiled with defines [DL_CDP DL_DECLARED]
@@ -84,4 +82,3 @@ gpu-lock: acquired (label=1352752 lane=batch) — running: ./dglaunch.arm64.test
     devicelaunch_native_test.go:360: raw samples: /tmp/devicelaunch-gb10/devicelaunch-1372324.tsv
 --- PASS: TestDeviceGraphLaunchGB10 (1.18s)
 PASS
-gpu-lock: released (label=1352752, rc=0)

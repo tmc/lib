@@ -363,7 +363,10 @@ func TestExtractShapesCLIOutputAndTable(t *testing.T) {
 }
 
 func TestExtractShapesRealCaptureSmoke(t *testing.T) {
-	const realCapture = "/Users/tmc/tmp/ds4-min/20261120-resume/dspark-grouped.pprof"
+	realCapture := os.Getenv("CUDAPROF_REAL_CAPTURE")
+	if realCapture == "" {
+		t.Skip("set CUDAPROF_REAL_CAPTURE to run real capture smoke test")
+	}
 	if _, err := os.Stat(realCapture); err != nil {
 		t.Skipf("real capture fixture not present: %v", err)
 	}
