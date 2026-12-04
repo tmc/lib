@@ -1,0 +1,45 @@
+# Where each side's PTX came from. gen-builds.sh expands the globs under
+# the PTX root into builds.tsv, one line per file with its sha256.
+#
+# Compilers:
+#	nvcc-13.2   /usr/local/cuda-13.2/bin/nvcc, release 13.2, V13.2.86
+#	cutedsl-4.9 nvidia-cutlass-dsl[cu13]==4.9.0, quack-kernels==0.6.5,
+#	            apache-tvm-ffi==0.1.16, torch==2.15.0+cu132 (build-fa4.sh)
+#	triton-3.9  triton==3.9.0 with torch==2.15.0+cu132 (Triton cache of
+#	            the kfz-liger runs on dgx; those runs launched kernels)
+#
+# FA3 and DeepGEMM: the tl-spike-upstream-ptx builds (build-fa3.sh,
+# build-dg.sh, drivers/), CUTLASS 71275920 (FA3) and f3fde583 (DeepGEMM).
+# Row 51 was rebuilt with the build-dg.sh here (DeepGEMM PR 532 head
+# 566bf29 fetched as pull/532/head); pairs reads both sides as same_ptx
+# yes against these files. Row 15 was not rebuilt.
+# FA2: the kfz FA2 wheel build, fp16 hdim 32/64/128 modules.
+# row	side	repo	commit	compiler	target	glob
+4	bug	Dao-AILab/flash-attention	485f6e1da91452dda7df76ad184e81ae31447e0d	cutedsl-4.9	sm_100a	fa4/485f6e1da9/*/*.ptx
+4	fix	Dao-AILab/flash-attention	cf09ad1380a31ae0a6d83291106bf48784cc2b4c	cutedsl-4.9	sm_100a	fa4/cf09ad1380/*/*.ptx
+5	bug	Dao-AILab/flash-attention	cc7b69d4b67145f3822bd75344e3877eccd3c34e	cutedsl-4.9	sm_100a	fa4/cc7b69d4b6/sparse/*.ptx
+5	fix	Dao-AILab/flash-attention	b038b4974f26ba3bc8ab3c8b840c60b0432ce39b	cutedsl-4.9	sm_100a	fa4/b038b4974f/sparse/*.ptx
+6	bug	Dao-AILab/flash-attention	f9de8358a233c384133aa46901bfbc6c3c7b90bb	cutedsl-4.9	sm_100a	fa4/f9de8358a2/fwdbwd/*.ptx
+6	fix	Dao-AILab/flash-attention	4d8b5b8c5751f89e2113f2e3b8b5c9c23a6b603e	cutedsl-4.9	sm_100a	fa4/4d8b5b8c57/fwdbwd/*.ptx
+7	bug	Dao-AILab/flash-attention	f9de8358a233c384133aa46901bfbc6c3c7b90bb	cutedsl-4.9	sm_100a	fa4/f9de8358a2/sparse/*.ptx
+8	bug	Dao-AILab/flash-attention	f9de8358a233c384133aa46901bfbc6c3c7b90bb	cutedsl-4.9	sm_100a	fa4/f9de8358a2/fwdbwd/*.ptx
+9	bug	Dao-AILab/flash-attention	f9de8358a233c384133aa46901bfbc6c3c7b90bb	cutedsl-4.9	sm_100a	fa4/f9de8358a2/mla/*.ptx
+10	bug	Dao-AILab/flash-attention	f9de8358a233c384133aa46901bfbc6c3c7b90bb	cutedsl-4.9	sm_100a	fa4/f9de8358a2/*/*.ptx
+15	bug	Dao-AILab/flash-attention	fc6bed97851823232b6f075242c302db52126849	nvcc-13.2	sm_90a	fa3/15/bug/sm90a.ptx
+15	fix	Dao-AILab/flash-attention	aae6770da7dfd2bafd57d2d0ee3d1428b62f4334	nvcc-13.2	sm_90a	fa3/15/fix/sm90a.ptx
+40	bug	Dao-AILab/flash-attention	f9de8358a233c384133aa46901bfbc6c3c7b90bb	nvcc-13.2	sm_121	fa2/f9de8358a2/flash_fwd_split_*.ptx
+51	bug	deepseek-ai/DeepGEMM	09e7d8e7edfb12b84042526bff814844b2c1dbbf	nvcc-13.2	sm_90a,sm_100a	deepgemm/51/bug/sm*.ptx
+51	fix	deepseek-ai/DeepGEMM	566bf2931fb65b7a2242acbd97b255764bb1c683	nvcc-13.2	sm_90a,sm_100a	deepgemm/51/fix/sm*.ptx
+56	bug	linkedin/Liger-Kernel	83746f4007d18a8ecc16786e9848cc1e5fc4eae0	triton-3.9	sm_121a	liger/r56/bug/*/*.ptx
+56	fix	linkedin/Liger-Kernel	4719b482a8f7e539bd051eabbb8dfb5cb3e56ec4	triton-3.9	sm_121a	liger/r56/fix/*/*.ptx
+57	bug	linkedin/Liger-Kernel	65b5a31345acdb174814131ba5821ebc6f14b2f6	triton-3.9	sm_121a	liger/r57/bug/*/*.ptx
+59	bug	linkedin/Liger-Kernel	33b66dca97c22f5f38edd7af98a500d44abef7ef	triton-3.9	sm_121a	liger/r59/bug/*/*.ptx
+59	fix	linkedin/Liger-Kernel	0b8af7a317f6ea045516421845c1220bafa61b21	triton-3.9	sm_121a	liger/r59/fix/*/*.ptx
+62	bug	linkedin/Liger-Kernel	cc29eda82744aece335c1ca4bd3ace5c9d768048	triton-3.9	sm_121a	liger/r62/bug/*/*.ptx
+62	fix	linkedin/Liger-Kernel	207b1fd3052775e0f827ef9063de9755d0209015	triton-3.9	sm_121a	liger/r62/fix/*/*.ptx
+64	bug	linkedin/Liger-Kernel	ef64c48f5b772c1fd560991d752b7880e0b06b66	triton-3.9	sm_121a	liger/r64/bug/*/*.ptx
+64	fix	linkedin/Liger-Kernel	55b0b658b8762b975676fa6caa428bdba4b9f285	triton-3.9	sm_121a	liger/r64/fix/*/*.ptx
+67	bug	linkedin/Liger-Kernel	1debe9d76138382a9e12d596533c038ce8ef0854	triton-3.9	sm_121a	liger/r67/bug/*/*.ptx
+67	fix	linkedin/Liger-Kernel	0003b47ff2721cf1e5760e5159b92948451d8367	triton-3.9	sm_121a	liger/r67/fix/*/*.ptx
+69	bug	linkedin/Liger-Kernel	1debe9d76138382a9e12d596533c038ce8ef0854	triton-3.9	sm_121a	liger/r69/bug/*/*.ptx
+69	fix	linkedin/Liger-Kernel	e8b5b35916087a071cfeaeff36d3c2e5b6429795	triton-3.9	sm_121a	liger/r69/fix/*/*.ptx

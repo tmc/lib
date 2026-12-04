@@ -1,0 +1,21 @@
+# Outcomes of `ptxparity pairs` on pairs.tsv at 47d6a5261d (dgx, 2026-12-04),
+# with the ptxhazard rules of tl-land 04bf1e0bfc. TestUpstreamPairs checks them.
+# row	outcome	same_ptx
+4	fires-on-bug-quiet-on-fix	no
+5	fires-on-bug-quiet-on-fix	no
+6	unmeasured	no
+7	silent	-
+8	fires-on-bug-only-no-fix	-
+9	fires-on-bug-only-no-fix	-
+10	fires-on-bug-only-no-fix	-
+15	fires-on-both	yes
+40	silent	-
+51	fires-on-bug-quiet-on-fix	no
+51c	unmeasured	no
+56	fires-on-bug-quiet-on-fix	no
+57	fires-on-bug-only-no-fix	-
+59	unmeasured	no
+62	unmeasured	no
+64	fires-on-both	no
+67	fires-on-bug-quiet-on-fix	no
+69	fires-on-bug-quiet-on-fix	no

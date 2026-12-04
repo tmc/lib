@@ -1,0 +1,31 @@
+# Upstream bug/fix pairs for ptxparity pairs, one row per ledger row in scope
+# (FA2, FA3, FA4, DeepGEMM, Liger). Paths are relative to the PTX root
+# (dgx ~/tmp/tl-upmatrix/ptx); builds.tsv records each file's commit,
+# compiler and sha256.
+#
+# FA4 rows (4-10) were written from each issue or PR and from the .loc
+# source lines of detector-free srcloc.py output, before any rule ran on
+# the FA4 builds. A " @ F:A-B" suffix ties a site to those source lines.
+# Rows 7-10 have no upstream fix (issues open on 2026-12-04): bug only.
+# Rows 15, 51 and 51c: locators from the spike's frozen manifest-v2.
+# Rows 40 and 56-69: locators from sota/upstream-expected.tsv (frozen
+# 2026-12-04, sha256 bab0b338...); detectors ran on these before.
+# row	rule	kernel	site	fixsite	bug	fix
+4	ptxhazard/mbarrier-init	(FlashAttentionBackwardSm100|FlashAttentionMLAForward1CtaSm100|FlashAttentionMLAForwardSm100)_object	re:^mbarrier\.init\. @ flash_bwd_sm100.py:1645-1658,flash_fwd_mla_1cta_sm100.py:1240-1245,flash_fwd_mla_sm100.py:980	re:^mbarrier\.init\. @ flash_bwd_sm100.py:1645-1661,flash_fwd_mla_1cta_sm100.py:1240-1247,flash_fwd_mla_sm100.py:980-981	fa4/485f6e1da9/*/*.ptx	fa4/cf09ad1380/*/*.ptx
+5	ptxhazard/tmem-wait	dKGemmKernel_object	re:^mbarrier\.arrive\. @ flash_bwd_mla_dk_sm100.py:1140-1141	re:^tcgen05\.wait::ld @ flash_bwd_mla_dk_sm100.py:1094	fa4/cc7b69d4b6/sparse/*.ptx	fa4/b038b4974f/sparse/*.ptx
+6	ptxhazard/dangling-expect-tx	FlashAttentionForwardSm100_object	re:^mbarrier\.arrive\.expect_tx\. @ flash_fwd_sm100.py:2120-2126	re:^mbarrier\.try_wait\. @ flash_fwd_sm100.py:2121-2126	fa4/f9de8358a2/fwdbwd/*.ptx	fa4/4d8b5b8c57/fwdbwd/*.ptx
+7	ptxhazard/async-proxy-fence	dQdQvGemmKernelH64_object	re:^tcgen05\.mma\. @ flash_bwd_mla_dq_dqv_sm100_h64.py:939-967	-	fa4/f9de8358a2/sparse/*.ptx	-
+8	ptxhazard/tmem-wait	FlashAttentionForwardSm100_object	re:^mbarrier\.arrive\. @ flash_fwd_sm100.py:3463-3467	-	fa4/f9de8358a2/fwdbwd/*.ptx	-
+9	ptxhazard/tmem-wait	FlashAttentionMLAForward1Cta(Kb64)?Sm100_object	re:^mbarrier\.arrive\. @ flash_fwd_mla_1cta_sm100.py:3243,flash_fwd_mla_1cta_kb64_sm100.py:2154	-	fa4/f9de8358a2/mla/*.ptx	-
+10	ptxhazard/cluster-barrier	(FlashAttentionMLAForwardSm100|FlashAttentionSparseMLABackwardSm100)_object	re:^barrier\.cluster\.arrive\b @ flash_fwd_mla_sm100.py:1072,flash_bwd_mla_sm100.py:1317	-	fa4/f9de8358a2/*/*.ptx	-
+15	ptxhazard/zero-extent-index	^_ZN7cutlass13device_kernelIN5flash11enable_sm90INS1_16FlashAttnFwdSm90INS1_25CollectiveMainloopFwdSm90ILi2EN4cute5tupleIJNS5_1CILi1EEES8_S8_EEENS6_IJNS7_ILi128EEENS7_ILi176EEESA_EEELi128ENS_10bfloat16_tEfNS_4arch4Sm90ELb0ELb0ELb0ELb0ELb0ELb0ELb0ELb1ELb1ELb0ELb0ELb0EEE	re:^add\.s32\s+%r\d+, %r\d+, -1;	re:^add\.s32\s+%r\d+, %r\d+, -1;	fa3/15/bug/sm90a.ptx	fa3/15/fix/sm90a.ptx
+40	ptxhazard/ceil-div-wrap	^_ZN5flash24flash_fwd_splitkv_kernelI	use:^add\.s32\s+%r\d+, %r\d+, (63|127|255); <- ^sub\.s32\s	-	fa2/f9de8358a2/flash_fwd_split_*.ptx	-
+51	ptxhazard/index-overflow	^_ZN9deep_gemm3\d+sm\d+_tf32_hc_prenorm_gemm_implILj24ELj4096ELj64ELj32ELj64ELj16E	use:^mul\.lo\.s32\s <- ^ld\.param\.[ub]32	use:^mul\.wide\.u32\s <- ^ld\.param\.[ub]32	deepgemm/51/bug/sm*.ptx	deepgemm/51/fix/sm*.ptx
+51c	ptxhazard/index-overflow	^_ZN9deep_gemm3\d+sm\d+_tf32_hc_prenorm_gemm_implILj24ELj4096ELj64ELj32ELj64ELj1E	use:^mul\.lo\.s32\s <- ^ld\.param\.[ub]32	use:^mul\.wide\.u32\s <- ^ld\.param\.[ub]32	deepgemm/51/bug/sm*.ptx	deepgemm/51/fix/sm*.ptx
+56	ptxhazard/ctaid-scale	^embedding_(forward|backward)_kernel$	use:^(shl\.b32|mul\.lo\.s32)\s <- ^mov\.u32\s+%r\d+, %ctaid\.x;	use:^(mul|mad)\.wide\.u32\s <- ^mov\.u32\s+%r\d+, %ctaid\.x;	liger/r56/bug/*/*.ptx	liger/r56/fix/*/*.ptx
+57	ptxhazard/loop-counter-wrap	^element_mul_kernel$	self:^add\.s32\s	-	liger/r57/bug/*/*.ptx	-
+59	ptxhazard/index-overflow	^_mask_(fwd|bwd)_kernel$	use:^mul\.lo\.s32\s <- ^mov\.u32\s+%r\d+, %ctaid\.z; <- ^ld\.param\.[bsu]32\s	use:^mul\.lo\.s64\s <- ^cvt\.u64\.u32\s	liger/r59/bug/*/*.ptx	liger/r59/fix/*/*.ptx
+62	ptxhazard/index-overflow	^_group_norm_forward_kernel$	use:^mul\.lo\.s32\s <- ^mov\.u32\s+%r\d+, %ctaid\.x; <- ^ld\.param\.[bsu]32\s	use:^mul\.lo\.s64\s <- ^cvt\.u64\.u32\s	liger/r62/bug/*/*.ptx	liger/r62/fix/*/*.ptx
+64	ptxhazard/index-overflow	^matmul_kernel$	use:^mul\.lo\.s32\s+%r\d+, %r\d+, %r\d+; <- ^ld\.param\.[bsu]32\s	use:^mul\.wide\.s32\s+%rd\d+, %r\d+, %r\d+; <- ^ld\.param\.[bsu]32\s	liger/r64/bug/*/*.ptx	liger/r64/fix/*/*.ptx
+67	ptxhazard/index-overflow	^_triton_rope$	use:^mul\.lo\.s32\s <- ^ld\.param\.[bsu]32\s <- ^ld\.param\.[bsu]32\s	use:^mul\.lo\.s64\s <- ^ld\.param\.s32\s+%rd	liger/r67/bug/*/*.ptx	liger/r67/fix/*/*.ptx
+69	ptxhazard/index-overflow	^_attn_res_fwd_kernel$	use:^(mul\.lo\.s32|shl\.b32)\s+%r\d+, %r\d+, \d+; <- ^ld\.param\.[bsu]32\s	use:^mad\.lo\.s64\s+%rd\d+, %rd\d+, \d+, %rd\d+; <- ^ld\.param\.s32\s+%rd	liger/r69/bug/*/*.ptx	liger/r69/fix/*/*.ptx
