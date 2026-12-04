@@ -1,6 +1,7 @@
 package ptxhazard
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 
@@ -73,7 +74,7 @@ func checkZero(c *ptxCheck) {
 		if !ok || pc < 0 {
 			return
 		}
-		s.assume(c.ins[pc], taken != g.Neg)
+		s.assumePred(c, pc, taken != g.Neg, 8)
 	}
 	step := func(s zeroState, pc int, in *ptxast.Instr) {
 		s.step(c, pc, in)
@@ -171,16 +172,20 @@ type zeroState struct {
 	vals  map[string]zeroVal
 	preds map[string]int // predicate to the pc of the setp that wrote it, or -1
 
+	// joins maps the pc of an or.pred or and.pred to the predicates it
+	// combines, or to nil when paths reaching it disagree.
+	joins map[int][]predTerm
+
 	// minusOf maps an n-1 site to the register holding n.
 	minusOf map[int]string
 }
 
 func newZeroState() zeroState {
-	return zeroState{vals: map[string]zeroVal{}, preds: map[string]int{}, minusOf: map[int]string{}}
+	return zeroState{vals: map[string]zeroVal{}, preds: map[string]int{}, minusOf: map[int]string{}, joins: map[int][]predTerm{}}
 }
 
 func (s zeroState) clone() zeroState {
-	return zeroState{vals: maps.Clone(s.vals), preds: maps.Clone(s.preds), minusOf: s.minusOf}
+	return zeroState{vals: maps.Clone(s.vals), preds: maps.Clone(s.preds), minusOf: s.minusOf, joins: s.joins}
 }
 
 // operand returns what is known about x. Immediates are tracked
@@ -235,6 +240,7 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 			delete(s.preds, d)
 		}
 	}
+	s.join(pc, in)
 
 	if len(in.Args) == 0 {
 		return
@@ -252,6 +258,15 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 		old, had := s.vals[dst.Base()]
 		v, ok = joinZero(old, had, v, ok)
 	}
+	if key, isParam := paramKey(in); isParam && ok && in.Guard == nil {
+		// Every load of the parameter shares one root, so a guard on
+		// one load bounds the others.
+		if _, seen := s.vals[key]; !seen {
+			s.vals[key] = zeroVal{param: true, roots: []string{key}}
+		}
+		v.lo = max(v.lo, s.vals[key].lo)
+		v.roots = []string{dst.Base(), key}
+	}
 	if ok {
 		if v.tracked() && len(v.roots) == 0 {
 			v.roots = []string{dst.Base()}
@@ -259,6 +274,79 @@ func (s zeroState) step(c *ptxCheck, pc int, in *ptxast.Instr) {
 		s.vals[dst.Base()] = v
 	} else {
 		delete(s.vals, dst.Base())
+	}
+}
+
+// paramKey returns the name under which checkZero tracks the kernel
+// parameter that in, an ld.param of a scalar, reads.
+func paramKey(in *ptxast.Instr) (string, bool) {
+	if in.Mnemonic != "ld" || len(in.Args) != 2 ||
+		!in.HasMod("param") && !in.HasMod("param::entry") {
+		return "", false
+	}
+	a, ok := in.Args[1].(*ptxast.Addr)
+	if !ok {
+		return "", false
+	}
+	sym, ok := a.Base.(*ptxast.Sym)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("[%s+%d]", sym.Name, a.Offset+sym.Offset), true
+}
+
+// A predTerm is one operand of an or.pred or and.pred: the predicate
+// written at pc, negated if neg.
+type predTerm struct {
+	pc  int
+	neg bool
+}
+
+// join records the predicate that in, an or.pred or and.pred of two
+// known predicates, writes.
+func (s zeroState) join(pc int, in *ptxast.Instr) {
+	if in.Mnemonic != "or" && in.Mnemonic != "and" || !in.HasMod("pred") || len(in.Args) != 3 || in.Guard != nil {
+		return
+	}
+	dst, ok := in.Args[0].(*ptxast.Reg)
+	if !ok {
+		return
+	}
+	var terms []predTerm
+	for _, a := range in.Args[1:] {
+		neg := false
+		if n, ok := a.(*ptxast.Not); ok {
+			neg, a = true, n.X
+		}
+		r, ok := a.(*ptxast.Reg)
+		if !ok {
+			return
+		}
+		at, ok := s.preds[r.Base()]
+		if !ok || at < 0 {
+			return
+		}
+		terms = append(terms, predTerm{at, neg})
+	}
+	if old, ok := s.joins[pc]; ok && !slices.Equal(old, terms) {
+		terms = nil
+	}
+	s.joins[pc] = terms
+	s.preds[dst.Base()] = pc
+}
+
+// assumePred records what the predicate written at pc implies when it
+// is cond: a setp's comparison, or every operand of an or.pred that is
+// false or an and.pred that is true.
+func (s zeroState) assumePred(c *ptxCheck, pc int, cond bool, depth int) {
+	in := c.ins[pc]
+	switch {
+	case in.Mnemonic == "setp":
+		s.assume(in, cond)
+	case depth > 0 && (in.Mnemonic == "or" && !cond || in.Mnemonic == "and" && cond):
+		for _, t := range s.joins[pc] {
+			s.assumePred(c, t.pc, cond != t.neg, depth-1)
+		}
 	}
 }
 
@@ -283,7 +371,7 @@ func (s zeroState) nonzeroSelp(c *ptxCheck, in *ptxast.Instr) bool {
 		return false
 	}
 	setp := c.ins[pc]
-	if len(setp.Args) < 3 {
+	if setp.Mnemonic != "setp" || len(setp.Args) < 3 {
 		return false
 	}
 	var eq bool
