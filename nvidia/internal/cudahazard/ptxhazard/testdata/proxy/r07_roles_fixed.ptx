@@ -1,0 +1,28 @@
+// r07_roles.ptx with the fence of the suggested fix after the wait.
+.version 8.7
+.target sm_100a
+.address_size 64
+
+.visible .entry roles(.param .u64 g)
+{
+	.shared .align 128 .b8 tile[256];
+	.shared .align 8 .b64 bar;
+	.reg .pred %p<4>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<4>;
+
+	ld.param.u64 %rd1, [g];
+	mov.u32 %r3, %tid.x;
+	shr.u32 %r4, %r3, 5;
+	setp.ne.u32 %p3, %r4, 0;
+	@%p3 bra mma;
+	cp.async.cg.shared.global [tile], [%rd1], 16;
+	cp.async.mbarrier.arrive.noinc.shared::cta.b64 [bar];
+	ret;
+mma:
+	mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+	@!%p1 bra mma;
+	fence.proxy.async.shared::cta;
+	tcgen05.mma.cta_group::1.kind::f16 [%r1], %rd2, %rd3, %r2, %p2;
+	ret;
+}

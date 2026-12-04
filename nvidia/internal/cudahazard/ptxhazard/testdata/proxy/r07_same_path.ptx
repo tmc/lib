@@ -1,0 +1,26 @@
+// FA4 #3260 shape on one path, written from the issue: cp.async fills a
+// tile, cp.async.mbarrier.arrive signals a barrier, and after waiting on
+// it the thread issues tcgen05.mma, which reads the tile through the async
+// proxy, with no fence.proxy.async in between.
+.version 8.7
+.target sm_100a
+.address_size 64
+
+.visible .entry gather(.param .u64 g)
+{
+	.shared .align 128 .b8 tile[256];
+	.shared .align 8 .b64 bar;
+	.reg .pred %p<4>;
+	.reg .b32 %r<4>;
+	.reg .b64 %rd<4>;
+
+	ld.param.u64 %rd1, [g];
+	cp.async.cg.shared.global [tile], [%rd1], 16;
+	cp.async.mbarrier.arrive.noinc.shared::cta.b64 [bar];
+wait:
+	mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+	@!%p1 bra wait;
+	// fix: fence.proxy.async.shared::cta;
+	tcgen05.mma.cta_group::1.kind::f16 [%r1], %rd2, %rd3, %r2, %p2; // want async-proxy-fence "unfenced generic store"
+	ret;
+}

@@ -1,0 +1,29 @@
+// The pipeline r07_roles.ptx would be with a TMA producer: the copy
+// writes through the async proxy and completes the barrier itself, so the
+// MMA warp needs no proxy fence after its wait.
+.version 8.7
+.target sm_100a
+.address_size 64
+
+.visible .entry tma(.param .u64 tmap)
+{
+	.shared .align 128 .b8 tile[256];
+	.shared .align 8 .b64 bar;
+	.reg .pred %p<4>;
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<4>;
+
+	ld.param.u64 %rd1, [tmap];
+	mov.u32 %r3, %tid.x;
+	shr.u32 %r4, %r3, 5;
+	setp.ne.u32 %p3, %r4, 0;
+	@%p3 bra mma;
+	mbarrier.arrive.expect_tx.shared::cta.b64 _, [bar], 256;
+	cp.async.bulk.tensor.1d.shared::cluster.global.mbarrier::complete_tx::bytes [tile], [%rd1, {0}], [bar];
+	ret;
+mma:
+	mbarrier.try_wait.parity.shared::cta.b64 %p1, [bar], 0;
+	@!%p1 bra mma;
+	tcgen05.mma.cta_group::1.kind::f16 [%r1], %rd2, %rd3, %r2, %p2;
+	ret;
+}

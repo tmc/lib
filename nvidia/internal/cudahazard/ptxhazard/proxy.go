@@ -69,6 +69,19 @@ func checkProxy(c *ptxCheck) {
 		if len(in.Args) == 0 {
 			return
 		}
+		if cpAsyncShared(in) {
+			// A non-bulk cp.async writes shared memory through the
+			// generic proxy (§9.7.9.25.3).
+			a, _ := s.address(in.Args[0], shared)
+			var size uint32
+			if n, ok := in.Args[2].(*ptxast.Imm); ok {
+				if v, ok := n.Uint(); ok && v <= 16 {
+					size = uint32(v)
+				}
+			}
+			s.writes[proxyWrite{a, size, cudahazard.MemoryShared}] = true
+			return
+		}
 		if in.Mnemonic == "st" {
 			a, known := s.address(in.Args[0], shared)
 			space := cudahazard.MemoryShared
@@ -148,6 +161,92 @@ func checkProxy(c *ptxCheck) {
 
 	start := proxyState{make(map[string]proxyAddress), make(map[proxyWrite]bool)}
 	flow(c, start, proxyState.clone, proxyState.merge, nil, step, nil)
+	checkProxyRoles(c)
+}
+
+// cpAsyncShared reports whether in is a non-bulk cp.async to shared memory.
+func cpAsyncShared(in *ptxast.Instr) bool {
+	return in.Mnemonic == "cp" && in.HasMod("async") && !in.HasMod("bulk") &&
+		(in.HasMod("ca") || in.HasMod("cg")) && in.HasMod("shared") && len(in.Args) >= 3
+}
+
+// checkProxyRoles connects warp roles that the path-based check cannot.
+// One role copies with cp.async and signals an mbarrier with
+// cp.async.mbarrier.arrive; another waits on that mbarrier and then reads
+// shared memory through the async proxy. The arrive orders the copies
+// before the wait in the generic proxy only, so the reader needs
+// fence.proxy.async between its wait and the read (PTX ISA 9.5 §8.6.2,
+// proxies). An mbarrier is identified by the text of its address operand,
+// so a role that computes the same address differently is not matched.
+func checkProxyRoles(c *ptxCheck) {
+	reported := make(map[int]bool)
+	for f := range c.findings {
+		if f.Rule == ruleProxy {
+			reported[f.pc] = true
+		}
+	}
+	var copies []int
+	for pc, in := range c.ins {
+		if cpAsyncShared(in) {
+			copies = append(copies, pc)
+		}
+	}
+	if len(copies) == 0 {
+		return
+	}
+	// Barriers that a thread arrives on after a cp.async.
+	signalled := make(map[string]bool)
+	for _, pc := range copies {
+		for i := range c.successors(pc, nil) {
+			in := c.ins[i]
+			if in.Mnemonic == "cp" && in.HasMod("async") && in.HasMod("mbarrier") && in.HasMod("arrive") && len(in.Args) == 1 {
+				signalled[ptxast.FormatOperand(in.Args[0])] = true
+			}
+		}
+	}
+	fenced := func(in *ptxast.Instr) bool {
+		return (in.Mnemonic == "fence" || in.Mnemonic == "membar") && in.HasMod("proxy") &&
+			in.HasMod("async") && !in.HasMod("global") && in.Guard == nil
+	}
+	for pc, in := range c.ins {
+		if in.Mnemonic != "mbarrier" || !(in.HasMod("try_wait") || in.HasMod("test_wait")) || len(in.Args) < 2 {
+			continue
+		}
+		if !signalled[ptxast.FormatOperand(in.Args[1])] {
+			continue
+		}
+		for i := range c.successors(pc, fenced) {
+			if proxyConsumer(c.ins[i]) && !reported[i] {
+				reported[i] = true
+				c.report(i, ruleProxy, "async-proxy read after a wait on an mbarrier that cp.async arrives on, with no fence.proxy.async after the wait")
+			}
+		}
+	}
+}
+
+// successors returns the instructions reachable from just after pc
+// without passing an instruction for which stop reports true.
+func (c *ptxCheck) successors(pc int, stop func(*ptxast.Instr) bool) map[int]bool {
+	seen := make(map[int]bool)
+	stack := []int{pc}
+	for len(stack) > 0 {
+		i := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		next := c.jumps[i]
+		if _, jumps := c.jumps[i]; !jumps || c.ins[i].Guard != nil {
+			next = append(slices.Clip(next), i+1)
+		}
+		for _, j := range next {
+			if j < 0 || j >= len(c.ins) || seen[j] {
+				continue
+			}
+			seen[j] = true
+			if stop == nil || !stop(c.ins[j]) {
+				stack = append(stack, j)
+			}
+		}
+	}
+	return seen
 }
 
 // proxyConsumer selects operations that read shared memory. The two

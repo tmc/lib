@@ -78,3 +78,7 @@ func TestAsyncProxyFence(t *testing.T) {
 		})
 	}
 }
+
+func TestProxyFixtures(t *testing.T) {
+	checkFixtures(t, "testdata/proxy", ruleProxy)
+}
