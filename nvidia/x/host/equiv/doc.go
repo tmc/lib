@@ -26,8 +26,19 @@
 // thread reads what any thread writes, these imply equal final memory.
 // Coverage names the writer of element i (block (i/E) mod grid, loop
 // iteration i/(E·grid), every thread of the block tried), so it needs no
-// quantifier; when the guess fails the claim is unknown unless a second
-// query shows no thread writes i.
+// quantifier. When the guess fails, a second query asks whether any
+// thread writes i, and a third, quantified over all threads, decides
+// coverage; z3 may answer unknown to it. For a launch of tiles larger
+// than the block (ElemsPerBlock), block i/T, iteration (i mod T)/E is
+// guessed too.
+//
+// # Write cover
+//
+// CheckWrites checks one kernel alone: its accesses are in bounds, every
+// output element is written, and, for a pair of symbolic writers, two
+// distinct writes to one element (by different threads, iterations,
+// store instructions or lanes) store the same bits. It also reports,
+// without failing on it, whether any element is written twice at all.
 //
 // # Verdicts
 //

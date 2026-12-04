@@ -330,8 +330,12 @@ type job struct {
 	// violation it shows, or returns "" if it shows none.
 	replay   func(vals []uint64) (string, error)
 	replayed bool
-	unsure   []string // reasons the effect is not exact
-	side     string   // side whose loop obligation this is, if any
+	// quantified, if set, decides the claim when confirm cannot: it
+	// asks for a counterexample against every thread at once. Its
+	// Values match q's.
+	quantified *Query
+	unsure     []string // reasons the effect is not exact
+	side       string   // side whose loop obligation this is, if any
 }
 
 func (ck *checker) run() []Finding {
@@ -342,6 +346,11 @@ func (ck *checker) run() []Finding {
 		jobs = append(jobs, ck.coverage(sd))
 	}
 	jobs = append(jobs, ck.values()...)
+	return ck.runJobs(jobs)
+}
+
+// runJobs runs jobs concurrently and returns their findings in order.
+func (ck *checker) runJobs(jobs []*job) []Finding {
 	out := make([]Finding, len(jobs))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, runtime.GOMAXPROCS(0))
@@ -409,6 +418,23 @@ func (ck *checker) do(j *job) Finding {
 			if err != nil || cr.Status != Unsat {
 				f.Verdict = VerdictUnknown
 				f.Detail += "; not confirmed: some thread may write it"
+			}
+			if f.Verdict == VerdictUnknown && j.quantified != nil {
+				// The guessed writer was wrong; ask with every thread.
+				qr, err := ck.s.Solve(ck.ctx, j.quantified)
+				switch {
+				case err != nil:
+					f.Detail += "; quantified: " + err.Error()
+				case qr.Status == Unsat:
+					f.Verdict = Proved
+					f.Detail = "by the quantified query; the guessed writer was wrong"
+				case qr.Status == Sat:
+					f.Verdict = Refuted
+					res = qr
+					f.Detail = formatModel(j.labels, res.Values, j.q.Values) + "; by the quantified query"
+				default:
+					f.Detail += "; quantified: solver: " + firstLine(qr.Detail)
+				}
 			}
 		}
 		if j.replay != nil && f.Verdict == Refuted {
@@ -617,6 +643,9 @@ func elems(sd *side, eff *Effect) uint64 {
 // by naming the thread that writes element i: block (i/E) mod grid,
 // loop iteration i/(E·grid), where E is the elements one block writes
 // per iteration, and some thread of that block (tried exhaustively).
+// A launch of T-element tiles also tries block i/T, iteration
+// (i mod T)/E. If no guess fits, a query quantified over all threads
+// decides.
 func (ck *checker) coverage(sd *side) *job {
 	b := ck.b
 	f := Finding{Kernel: sd.name, Name: "every output element is written"}
@@ -634,23 +663,33 @@ func (ck *checker) coverage(sd *side) *job {
 	n64 := b.ZeroExt(ck.n, 64)
 	g64 := b.ZeroExt(sd.grid, 64)
 	blk := b.UDiv(i, b.BV(e, 64))
-	ctaid := b.Extract(b.URem(blk, g64), 31, 0)
-	iter := b.UDiv(blk, g64)
+	type guess struct {
+		name        string
+		ctaid, iter *Term
+	}
+	guesses := []guess{{"c", b.Extract(b.URem(blk, g64), 31, 0), b.UDiv(blk, g64)}}
+	if t := uint64(sd.l.ElemsPerBlock); t > 0 && t != e && probe.eff.Loop {
+		// A block owns a tile of t elements and walks it in steps of e:
+		// block i/t, iteration (i mod t)/e.
+		guesses = append(guesses, guess{"t", b.Extract(b.UDiv(i, b.BV(t, 64)), 31, 0), b.UDiv(b.URem(i, b.BV(t, 64)), b.BV(e, 64))})
+	}
 	eb := uint64(ck.c.Args[ck.out].ElemBytes)
 	target := b.Add(sd.ptr[ck.out], b.Mul(i, b.BV(eb, 64)))
 	var wit []*Term
 	var ins []*instance
-	for t := 0; t < sd.l.Block; t++ {
-		in := ck.instance(sd, fmt.Sprintf("%s.c%d", sd.name, t), ctaid, b.BV(uint64(t), 32), iter)
-		if in.err != nil {
-			f.Detail = in.err.Error()
-			return &job{f: f}
-		}
-		ins = append(ins, in)
-		for _, a := range in.eff.Stores {
-			for l := 0; l < a.Lanes; l++ {
-				addr := b.Add(a.Addr, b.BV(uint64(l*a.ElemBytes), 64))
-				wit = append(wit, b.And(in.launch, a.Guard, b.Eq(addr, target)))
+	for _, g := range guesses {
+		for t := 0; t < sd.l.Block; t++ {
+			in := ck.instance(sd, fmt.Sprintf("%s.%s%d", sd.name, g.name, t), g.ctaid, b.BV(uint64(t), 32), g.iter)
+			if in.err != nil {
+				f.Detail = in.err.Error()
+				return &job{f: f}
+			}
+			ins = append(ins, in)
+			for _, a := range in.eff.Stores {
+				for l := 0; l < a.Lanes; l++ {
+					addr := b.Add(a.Addr, b.BV(uint64(l*a.ElemBytes), 64))
+					wit = append(wit, b.And(in.launch, a.Guard, b.Eq(addr, target)))
+				}
 			}
 		}
 	}
@@ -690,15 +729,31 @@ func (ck *checker) coverage(sd *side) *job {
 		as := append(ck.premises(), b.Eq(ck.n, b.BV(vals[0], 32)), b.Eq(sd.grid, b.BV(vals[1], 32)), in.launch, b.Or(any...))
 		return &Query{Assert: as}, nil
 	}
+	var fq *Query
+	if g := ck.generic(sd, sd.name+".cq"); g.err == nil {
+		var w []*Term
+		for _, a := range g.eff.Stores {
+			for l := 0; l < a.Lanes; l++ {
+				addr := b.Add(a.Addr, b.BV(uint64(l*a.ElemBytes), 64))
+				w = append(w, b.And(g.launch, a.Guard, b.Eq(addr, target)))
+			}
+		}
+		fq = &Query{
+			Assert: append(ck.premises(), b.Ult(i, n64)),
+			Values: q.Values,
+			Forall: &Forall{Vars: []*Term{g.th.CTAID, g.th.TID, g.th.Iter}, Body: b.Not(b.Or(w...))},
+		}
+	}
 	return &job{
-		f:       f,
-		q:       q,
-		labels:  []string{"n", sd.name + ".nctaid", "unwritten element"},
-		sat:     Refuted,
-		unsat:   Proved,
-		confirm: confirm,
-		replay:  replay,
-		unsure:  unsure(append(ins, probe)...),
+		f:          f,
+		q:          q,
+		quantified: fq,
+		labels:     []string{"n", sd.name + ".nctaid", "unwritten element"},
+		sat:        Refuted,
+		unsat:      Proved,
+		confirm:    confirm,
+		replay:     replay,
+		unsure:     unsure(append(ins, probe)...),
 	}
 }
 

@@ -21,6 +21,18 @@ const CanonicalNaN32 = 0x7fffffff
 type Query struct {
 	Assert []*Term
 	Values []*Term
+
+	// Forall, if set, is also asserted: its body holds for every value
+	// of its variables.
+	Forall *Forall
+}
+
+// A Forall is a universally quantified formula. Vars are variables
+// (made by Builder.Var) that the quantifier binds; elsewhere in the
+// query they must not appear.
+type Forall struct {
+	Vars []*Term
+	Body *Term
 }
 
 // script renders q as an SMT-LIB 2 script.
@@ -46,7 +58,52 @@ func (q *Query) script() string {
 	for _, t := range q.Values {
 		walk(t)
 	}
+	// Terms that mention a bound variable become macros taking the
+	// bound variables as parameters.
+	bound := make(map[*Term]bool)
+	dep := make(map[*Term]bool)
+	var params, args string
+	if q.Forall != nil {
+		walk(q.Forall.Body)
+		var ps, as []string
+		for _, v := range q.Forall.Vars {
+			bound[v] = true
+			ps = append(ps, fmt.Sprintf("(%s %s)", symbol(v.name), v.sort.smt()))
+			as = append(as, symbol(v.name))
+		}
+		params, args = strings.Join(ps, " "), strings.Join(as, " ")
+		for _, t := range order {
+			if bound[t] {
+				dep[t] = true
+				continue
+			}
+			for _, a := range t.args {
+				if dep[a] {
+					dep[t] = true
+					break
+				}
+			}
+		}
+	}
+	use := func(t *Term) string {
+		if dep[t] && !bound[t] {
+			return fmt.Sprintf("(t%d %s)", t.id, args)
+		}
+		return ref(t)
+	}
 	for _, t := range order {
+		if dep[t] {
+			if bound[t] {
+				continue
+			}
+			e := exprWith(t, use)
+			if t.op == OpToBits {
+				f := use(t.args[0])
+				e = fmt.Sprintf("(ite (fp.isNaN %s) %s (fp.to_ieee_bv %s))", f, bvLit(CanonicalNaN32, t.sort.Width), f)
+			}
+			fmt.Fprintf(&w, "(define-fun t%d (%s) %s %s)\n", t.id, params, t.sort.smt(), e)
+			continue
+		}
 		switch t.op {
 		case OpVar:
 			fmt.Fprintf(&w, "(declare-const %s %s)\n", symbol(t.name), t.sort.smt())
@@ -65,6 +122,9 @@ func (q *Query) script() string {
 	}
 	for _, t := range q.Assert {
 		fmt.Fprintf(&w, "(assert %s)\n", ref(t))
+	}
+	if q.Forall != nil {
+		fmt.Fprintf(&w, "(assert (forall (%s) %s))\n", params, use(q.Forall.Body))
 	}
 	w.WriteString("(check-sat)\n")
 	if len(q.Values) > 0 {
@@ -117,7 +177,10 @@ var opName = map[Op]string{
 	OpFPAdd: "fp.add", OpFPSub: "fp.sub", OpFPMul: "fp.mul", OpFPDiv: "fp.div", OpFPFma: "fp.fma", OpFPSqrt: "fp.sqrt",
 }
 
-func expr(t *Term) string {
+func expr(t *Term) string { return exprWith(t, ref) }
+
+// exprWith formats t's operation, writing each argument with ref.
+func exprWith(t *Term, ref func(*Term) string) string {
 	args := make([]string, len(t.args))
 	for i, a := range t.args {
 		args[i] = ref(a)
