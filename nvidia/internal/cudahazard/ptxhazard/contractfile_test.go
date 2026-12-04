@@ -1,14 +1,12 @@
-package main
+package ptxhazard
 
 import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/tmc/lib/nvidia/internal/cudahazard/ptxhazard"
 )
 
-func TestContracts(t *testing.T) {
+func TestContractFiles(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "k.json")
 	const src = `{"repo": "r", "commit": "c", "rules": [
@@ -22,27 +20,27 @@ func TestContracts(t *testing.T) {
 	if err := os.WriteFile(file, []byte(src), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	k, err := readContracts([]string{file})
+	k, err := ReadContractFiles([]string{file})
 	if err != nil {
 		t.Fatal(err)
 	}
-	def := ptxhazard.DefaultContract()
+	def := DefaultContract()
 	for _, tt := range []struct {
 		entry   string
 		want    bool // a contract applies
-		p8      ptxhazard.Interval
-		gridY   ptxhazard.Interval
+		p8      Interval
+		gridY   Interval
 		product int
 	}{
 		{entry: "_Z4KernI6Bwd_paramsE", want: true, gridY: def.Grid[1]}, // only the Bwd rule: 4Kern lacks 6Fwd_paramsE
 		{entry: "_Z4KernI6Fwd_paramsE"},                                 // two rules match
-		{entry: "_Z3fooI6Fwd_paramsE", want: true, p8: ptxhazard.Interval{Lo: 1, Hi: 256}, gridY: ptxhazard.Interval{Lo: 1, Hi: 1024}, product: 1},
+		{entry: "_Z3fooI6Fwd_paramsE", want: true, p8: Interval{Lo: 1, Hi: 256}, gridY: Interval{Lo: 1, Hi: 1024}, product: 1},
 		{entry: "_Z3barBwd", want: true, gridY: def.Grid[1]},
 		{entry: "_Z3bazBothAgain"}, // two rules match: no single host caller
 		{entry: "_Z3qux"},
 	} {
 		t.Run(tt.entry, func(t *testing.T) {
-			c := k.forEntry(tt.entry)
+			c := k.ForEntry(tt.entry)
 			if (c != nil) != tt.want {
 				t.Fatalf("forEntry(%q) = %+v, want contract %v", tt.entry, c, tt.want)
 			}
@@ -61,15 +59,15 @@ func TestContracts(t *testing.T) {
 		t.Errorf("used = %v, want the 3 matched entries", k.used)
 	}
 
-	var nilK *contracts
-	if c := nilK.forEntry("x"); c != nil {
+	var nilK *ContractSet
+	if c := nilK.ForEntry("x"); c != nil {
 		t.Errorf("nil contracts gave %+v", c)
 	}
 	bad := filepath.Join(dir, "bad.json")
 	if err := os.WriteFile(bad, []byte(`{"rules": [{"match": "x", "params": {"p1": [5, 1]}}]}`), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readContracts([]string{bad}); err == nil {
+	if _, err := ReadContractFiles([]string{bad}); err == nil {
 		t.Error("readContracts accepted an empty interval")
 	}
 }

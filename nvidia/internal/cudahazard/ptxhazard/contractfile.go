@@ -1,12 +1,10 @@
-package main
+package ptxhazard
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
-
-	"github.com/tmc/lib/nvidia/internal/cudahazard/ptxhazard"
 )
 
 // A contractFile holds launch bounds harvested from one upstream
@@ -23,8 +21,8 @@ type contractFile struct {
 // kernel name and parameter type: "16flash_fwd_kernel 16Flash_fwd_paramsE".
 type contractRule struct {
 	Match string `json:"match"`
-	// Params bounds parameters by ptxhazard contract symbol, such as
-	// "p0@180" for the 32-bit field at byte 180 of parameter 0.
+	// Params bounds parameters by contract symbol, such as "p0@180"
+	// for the 32-bit field at byte 180 of parameter 0.
 	Params map[string][2]int64 `json:"params"`
 	// Grid bounds %nctaid by dimension: "x", "y" or "z".
 	Grid map[string][2]int64 `json:"grid"`
@@ -35,19 +33,31 @@ type contractRule struct {
 	} `json:"products"`
 }
 
-// contracts maps kernel entries to the contracts their host code
-// establishes.
-type contracts struct {
+// A ContractSet maps kernel entries to the contracts their host code
+// establishes, as read from contract files by ReadContractFiles.
+//
+// A contract file is JSON:
+//
+//	{"repo": "...", "commit": "...", "rules": [
+//	  {"match": "16flash_fwd_kernel 16Flash_fwd_paramsE",
+//	   "params": {"p0@180": [1, 65536]},
+//	   "grid": {"y": [1, 1024]},
+//	   "products": [{"terms": ["p0@176", "p0@180"], "max": 2147483647}]}]}
+//
+// A rule applies to every entry whose mangled name contains each
+// space-separated word of its match. Other fields, such as provenance
+// notes, are ignored.
+type ContractSet struct {
 	rules []contractRule
 	used  map[string]bool // entries given a contract
 }
 
-// readContracts reads contract files. It returns nil for no files.
-func readContracts(paths []string) (*contracts, error) {
+// ReadContractFiles reads contract files. It returns nil for no files.
+func ReadContractFiles(paths []string) (*ContractSet, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	k := &contracts{used: make(map[string]bool)}
+	k := &ContractSet{used: make(map[string]bool)}
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -72,10 +82,10 @@ func readContracts(paths []string) (*contracts, error) {
 	return k, nil
 }
 
-// forEntry returns the contract for entry, or nil for the default
+// ForEntry returns the contract for entry, or nil for the default
 // contract. An entry that two rules match gets the default contract, as
-// no single host caller is known for it.
-func (k *contracts) forEntry(entry string) *ptxhazard.Contract {
+// no single host caller is known for it. A nil set gives nil.
+func (k *ContractSet) ForEntry(entry string) *Contract {
 	if k == nil {
 		return nil
 	}
@@ -91,23 +101,31 @@ func (k *contracts) forEntry(entry string) *ptxhazard.Contract {
 	if r == nil {
 		return nil
 	}
-	c := ptxhazard.DefaultContract()
-	c.Params = make(map[string]ptxhazard.Interval)
+	c := DefaultContract()
+	c.Params = make(map[string]Interval)
 	for sym, iv := range r.Params {
-		c.Params[sym] = ptxhazard.Interval{Lo: iv[0], Hi: iv[1]}
+		c.Params[sym] = Interval{Lo: iv[0], Hi: iv[1]}
 	}
 	for d, iv := range r.Grid {
 		i := strings.Index("xyz", d)
 		if len(d) != 1 || i < 0 {
 			continue
 		}
-		c.Grid[i] = ptxhazard.Interval{Lo: max(iv[0], c.Grid[i].Lo), Hi: min(iv[1], c.Grid[i].Hi)}
+		c.Grid[i] = Interval{Lo: max(iv[0], c.Grid[i].Lo), Hi: min(iv[1], c.Grid[i].Hi)}
 	}
 	for _, p := range r.Products {
-		c.Products = append(c.Products, ptxhazard.Product{Terms: p.Terms, Max: p.Max})
+		c.Products = append(c.Products, Product{Terms: p.Terms, Max: p.Max})
 	}
 	k.used[entry] = true
 	return c
+}
+
+// Used returns the number of entries ForEntry has given a contract.
+func (k *ContractSet) Used() int {
+	if k == nil {
+		return 0
+	}
+	return len(k.used)
 }
 
 // matches reports whether entry contains every word of match.

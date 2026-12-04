@@ -69,6 +69,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/tmc/lib/nvidia/internal/cudahazard/ptxhazard"
 )
 
 func main() {
@@ -113,7 +115,7 @@ func main() {
 		defer f.Close()
 		w = f
 	}
-	k, err := readContracts(contractFiles)
+	k, err := ptxhazard.ReadContractFiles(contractFiles)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ptxparity: %v\n", err)
 		os.Exit(2)

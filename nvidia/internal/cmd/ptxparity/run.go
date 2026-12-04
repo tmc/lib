@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudahazard/ptxhazard"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
 )
 
@@ -56,7 +57,7 @@ type file struct {
 
 // run measures the corpus and writes JSON lines to jw and the summary to
 // sw. The range checks hold each entry to its contract in k, if any.
-func run(corpus, labels, entries string, k *contracts, jw, sw io.Writer) error {
+func run(corpus, labels, entries string, k *ptxhazard.ContractSet, jw, sw io.Writer) error {
 	ent, err := readTSV(entries, 2)
 	if err != nil {
 		return err
@@ -146,13 +147,13 @@ func run(corpus, labels, entries string, k *contracts, jw, sw io.Writer) error {
 		}
 	}
 	if k != nil {
-		fmt.Fprintf(sw, "\nEntries held to a harvested contract: %d.\n", len(k.used))
+		fmt.Fprintf(sw, "\nEntries held to a harvested contract: %d.\n", k.Used())
 	}
 	return summarize(sw, insts, bugs, files)
 }
 
 // load parses src and runs the detectors over it.
-func load(src []byte, k *contracts) (*file, error) {
+func load(src []byte, k *ptxhazard.ContractSet) (*file, error) {
 	m, err := ptxast.Parse(src)
 	if err != nil {
 		return nil, err
