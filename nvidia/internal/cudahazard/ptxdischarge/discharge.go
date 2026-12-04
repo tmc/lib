@@ -191,7 +191,7 @@ func (c *Checker) site(ctx context.Context, src []byte, k *ptxhazard.Contract, s
 	// The range's top, a constant, bounds the product too.
 	uppers := append(slices.Clip(s.Uppers), ptxhazard.Poly{{Coef: s.Range.Hi}})
 	for _, u := range uppers {
-		q, vars := encode(u, s.Vars, k.Products, s.Bound)
+		q, vars := encode(u, s.Vars, k.Products, s.Bound, 0)
 		res, err := c.solve(ctx, &r, q)
 		if err != nil {
 			return r, err
@@ -239,6 +239,21 @@ func (c *Checker) site(ctx context.Context, src []byte, k *ptxhazard.Contract, s
 		if err != nil {
 			return r, err
 		}
+		if rr.Verdict != ptxhazard.Unranged && rr.Range.Hi >= vrCap {
+			// The model drove the range pass to saturation. Ask
+			// for one whose bound is past the limit but small.
+			q, vars := encode(x.u, s.Vars, k.Products, s.Bound, smallCex)
+			res, err := c.solve(ctx, &r, q)
+			if err != nil {
+				return r, err
+			}
+			if res.Status == equiv.Sat {
+				x.m = model(vars, res.Values)
+				if rr, err = replay(src, k, s, x.m); err != nil {
+					return r, err
+				}
+			}
+		}
 		r.Poly, r.Model, r.Value, r.Replay = x.u, x.m, eval(x.u, x.m), rr.Range
 		switch {
 		case rr.Verdict == ptxhazard.Unranged:
@@ -255,6 +270,10 @@ func (c *Checker) site(ctx context.Context, src []byte, k *ptxhazard.Contract, s
 
 // vrCap is the range pass's saturation value.
 const vrCap = 1 << 61
+
+// smallCex caps a counterexample's bound when the first model saturates
+// the range pass on replay.
+const smallCex = 1 << 48
 
 // symbolic reports whether u has a non-constant monomial.
 func symbolic(u ptxhazard.Poly) bool {
@@ -302,9 +321,10 @@ func width(u ptxhazard.Poly, vars map[string]ptxhazard.Interval, products []ptxh
 	return max(w+2, symWidth+2)
 }
 
-// encode returns the query "the contract holds and u > limit", and the
-// symbols whose values the query asks for, in order.
-func encode(u ptxhazard.Poly, vars map[string]ptxhazard.Interval, products []ptxhazard.Product, limit int64) (*equiv.Query, []string) {
+// encode returns the query "the contract holds and u > limit", with
+// u <= most too if most is not 0, and the symbols whose values the query
+// asks for, in order.
+func encode(u ptxhazard.Poly, vars map[string]ptxhazard.Interval, products []ptxhazard.Product, limit, most int64) (*equiv.Query, []string) {
 	ps := usable(products, vars)
 	w := width(u, vars, ps, limit)
 	b := equiv.NewBuilder()
@@ -323,6 +343,9 @@ func encode(u ptxhazard.Poly, vars map[string]ptxhazard.Interval, products []ptx
 		}
 	}
 	q.Assert = append(q.Assert, b.Ult(b.Add(b.BV(uint64(limit), w), neg), pos))
+	if most != 0 {
+		q.Assert = append(q.Assert, b.Ule(pos, b.Add(b.BV(uint64(most), w), neg)))
+	}
 	return q, names
 }
 

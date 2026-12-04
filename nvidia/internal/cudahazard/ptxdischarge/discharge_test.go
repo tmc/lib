@@ -223,3 +223,42 @@ func TestContractMutation(t *testing.T) {
 		}
 	}
 }
+
+// saturating answers the first satisfiable query with a model whose every
+// value is 2^31-1, which drives the range pass to saturation on replay,
+// and passes the rest to z3.
+type saturating struct {
+	equiv.Solver
+	done bool
+}
+
+func (s *saturating) Solve(ctx context.Context, q *equiv.Query) (*equiv.Result, error) {
+	res, err := s.Solver.Solve(ctx, q)
+	if err != nil || s.done || res.Status != equiv.Sat || len(q.Values) == 0 {
+		return res, err
+	}
+	s.done = true
+	vals := make([]uint64, len(q.Values))
+	for i := range vals {
+		vals[i] = math.MaxInt32
+	}
+	return &equiv.Result{Status: equiv.Sat, Values: vals}, nil
+}
+
+// TestSaturatedReplay checks that a model which saturates the range pass
+// on replay is replaced by one with a small bound, so the counterexample
+// still stands.
+func TestSaturatedReplay(t *testing.T) {
+	c := &Checker{Solver: &saturating{Solver: z3(t)}, Contract: func(string) *ptxhazard.Contract { return nil }}
+	krs, err := c.Check(context.Background(), []byte(header+pack), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := krs[0].Sites[0]
+	if r.Verdict != Counterexample {
+		t.Fatalf("verdict %v (%s), want COUNTEREXAMPLE", r.Verdict, r.Reason)
+	}
+	if r.Value > smallCex {
+		t.Errorf("bound %d at %v, want at most %d", r.Value, r.Model, smallCex)
+	}
+}
