@@ -174,6 +174,10 @@ extern "C" __global__ void afmoe_tcgen05_mxfp8_gemm(
             int gn = n_base + tid;
             smem_sb[tid] = (gn < n) ? b_scale_e8m0[(unsigned long long)gn * k_blocks + kb] : 127u;
         }
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && defined(AFMOE_ENABLE_TCGEN05_PTX)
+        // Each producer publishes its shared stores before the MMA thread proceeds.
+        asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+#endif
         __syncthreads();
 
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && defined(AFMOE_ENABLE_TCGEN05_PTX)
