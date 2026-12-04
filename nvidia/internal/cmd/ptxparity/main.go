@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	ptxparity -corpus dir -labels sites.tsv -entries entries.tsv [-jsonl out.jsonl]
+//	ptxparity -corpus dir -labels sites.tsv -entries entries.tsv [-jsonl out.jsonl] [-contracts file.json]
 //
 // The corpus holds one kernel.ptx per instance, at
 // dir/<library>/<kernel>/<instance>/kernel.ptx. The instance name is the
@@ -32,6 +32,12 @@
 // Ptxparity runs ptxhazard's rules, ptxaddr, and ptxsync's bulk-store
 // check. It writes one JSON object per scoped finding to the -jsonl file
 // and a Markdown summary to standard output.
+//
+// Each -contracts file holds launch bounds harvested from upstream host
+// code: rules that match a substring of the mangled entry name and bound
+// its parameters, grid and products in ptxhazard contract symbols. The
+// index-overflow and ctaid-scale checks hold a matched entry to those
+// bounds instead of ptxhazard.DefaultContract.
 package main
 
 import (
@@ -46,8 +52,13 @@ func main() {
 	labels := flag.String("labels", "", "labelled bug sites `file` (TSV)")
 	entries := flag.String("entries", "", "instance to entry `file` (TSV)")
 	jsonl := flag.String("jsonl", "", "write findings to `file` as JSON lines")
+	var contractFiles []string
+	flag.Func("contracts", "hold entries to the harvested launch bounds in `file` (JSON; repeatable)", func(s string) error {
+		contractFiles = append(contractFiles, s)
+		return nil
+	})
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ptxparity -corpus dir -labels sites.tsv -entries entries.tsv [-jsonl out.jsonl]")
+		fmt.Fprintln(os.Stderr, "usage: ptxparity -corpus dir -labels sites.tsv -entries entries.tsv [-jsonl out.jsonl] [-contracts file.json]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -65,7 +76,12 @@ func main() {
 		defer f.Close()
 		w = f
 	}
-	if err := run(*corpus, *labels, *entries, w, os.Stdout); err != nil {
+	k, err := readContracts(contractFiles)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ptxparity: %v\n", err)
+		os.Exit(2)
+	}
+	if err := run(*corpus, *labels, *entries, k, w, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "ptxparity: %v\n", err)
 		os.Exit(1)
 	}

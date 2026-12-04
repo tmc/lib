@@ -51,8 +51,9 @@ type syncStats struct {
 	Checked int // entries whose schedule was established
 }
 
-// detect runs every static detector over src. Findings have no Instance.
-func detect(src []byte) ([]Finding, syncStats, error) {
+// detect runs every static detector over src, holding each entry to its
+// contract in k. Findings have no Instance.
+func detect(src []byte, k *contracts) ([]Finding, syncStats, error) {
 	var out []Finding
 	add := func(det, rule string, line int, fn, msg string) {
 		out = append(out, Finding{
@@ -61,7 +62,7 @@ func detect(src []byte) ([]Finding, syncStats, error) {
 		})
 	}
 
-	hz, err := ptxhazard.CheckPTX(src)
+	hz, err := ptxhazard.CheckPTXContract(src, k.forEntry)
 	if err != nil {
 		return nil, syncStats{}, fmt.Errorf("ptxhazard: %w", err)
 	}

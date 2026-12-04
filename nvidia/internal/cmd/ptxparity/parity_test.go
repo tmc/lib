@@ -70,7 +70,7 @@ func TestRun(t *testing.T) {
 	}
 
 	var jw, sw bytes.Buffer
-	if err := run(corpus, lf, ef, &jw, &sw); err != nil {
+	if err := run(corpus, lf, ef, nil, &jw, &sw); err != nil {
 		t.Fatal(err)
 	}
 	summary := sw.String()
