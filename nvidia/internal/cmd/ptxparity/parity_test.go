@@ -98,6 +98,9 @@ func TestRun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"- negative instances: 2\n",
+		"| ptxhazard/index-overflow | 1 | 0 |",
+		"| ptxaddr/trunc32 | 0 | 2 |",
+		"| yes | 1 | 3 | 1 | ptxaddr/trunc32@27(flow) |",
 		"| ptxhazard/index-overflow | int-overflow | 5 | 5 | 1 | 1 | 1 |",
 		"- bugs: 2 yes, 3 no, 3 unlocated, 0 no-scope, 1 no-ptx; yes/(yes+no) = 2/5 = 40.0%; yes/all = 2/9 = 22.2%",
 	} {

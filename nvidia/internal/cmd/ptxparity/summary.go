@@ -106,7 +106,7 @@ func summarize(w io.Writer, insts []*instance, bugs []*bug, files map[string]*fi
 	count := make(map[string]int)
 	for _, b := range bugs {
 		count[b.Status]++
-		p("| %s | %s | %s | %s | %d | %d | %d | %s |\n", b.Instance, b.ID, b.Class, b.Status, b.Sites, b.Region, b.Off, detail(b))
+		p("| %s | %s | %s | %s | %d | %d | %d | %s |\n", b.Instance, b.ID, b.Class, b.Status, len(b.Sites), b.Region, b.Off, detail(b))
 	}
 	p("\n")
 
@@ -134,20 +134,33 @@ func summarize(w io.Writer, insts []*instance, bugs []*bug, files map[string]*fi
 	p("- bugs: %s\n", recall(count, len(bugs)))
 	p("- instances: %s\n\n", recall(icount, labelled))
 
-	by := make(map[string]int)
+	// A rule detects a bug at the site if one of its findings is on a
+	// located site, and downstream only if all of them are on the flow.
+	at, down := make(map[string]int), make(map[string]int)
 	for _, b := range bugs {
-		seen := make(map[string]bool)
+		site := make(map[string]bool)
 		for _, x := range b.Hits {
 			k := x.Detector + "/" + x.Rule
-			if !seen[k] {
-				seen[k] = true
-				by[k]++
+			site[k] = site[k] || b.Sites[x.Line]
+		}
+		for k, s := range site {
+			if s {
+				at[k]++
+			} else {
+				down[k]++
 			}
 		}
 	}
-	p("## Bugs detected by each rule\n\n| detector/rule | bugs |\n|---|---:|\n")
-	for _, k := range slices.Sorted(maps.Keys(by)) {
-		p("| %s | %d |\n", k, by[k])
+	p("## Bugs detected by each rule\n\n| detector/rule | at a site | downstream only |\n|---|---:|---:|\n")
+	ruleSet := make(map[string]bool)
+	for k := range at {
+		ruleSet[k] = true
+	}
+	for k := range down {
+		ruleSet[k] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(ruleSet)) {
+		p("| %s | %d | %d |\n", k, at[k], down[k])
 	}
 	p("\n")
 
@@ -171,7 +184,11 @@ func detail(b *bug) string {
 	}
 	var s []string
 	for _, x := range b.Hits {
-		s = append(s, fmt.Sprintf("%s/%s@%d", x.Detector, x.Rule, x.Line))
+		flow := ""
+		if !b.Sites[x.Line] {
+			flow = "(flow)"
+		}
+		s = append(s, fmt.Sprintf("%s/%s@%d%s", x.Detector, x.Rule, x.Line, flow))
 	}
 	return strings.Join(s, ", ")
 }

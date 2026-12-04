@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,8 +25,8 @@ type bug struct {
 	Locators []string // re:... or unlocated:...
 
 	// Results.
-	Status string // yes, no, unlocated, no-ptx, no-scope
-	Sites  int
+	Status string       // yes, no, unlocated, no-ptx, no-scope
+	Sites  map[int]bool // lines of located sites
 	Region int
 	Hits   []Finding // findings of the bug's class in the region
 	Off    int       // findings of the bug's class in scope but outside the region
@@ -173,6 +174,7 @@ func score(b *bug, f *file, sc map[string]bool, scoped []Finding) error {
 		return nil
 	}
 	reg := make(map[int]bool)
+	b.Sites = make(map[int]bool)
 	var reasons []string
 	for _, loc := range b.Locators {
 		kind, arg, ok := strings.Cut(loc, ":")
@@ -184,8 +186,8 @@ func score(b *bug, f *file, sc map[string]bool, scoped []Finding) error {
 			if err != nil {
 				return fmt.Errorf("bug %s: %w", b.ID, err)
 			}
-			n, lines := region(f.Module, f.Text, sc, re)
-			b.Sites += n
+			sites, lines := region(f.Module, f.Text, sc, re)
+			maps.Copy(b.Sites, sites)
 			for l := range lines {
 				reg[l] = true
 			}
@@ -194,7 +196,7 @@ func score(b *bug, f *file, sc map[string]bool, scoped []Finding) error {
 		}
 	}
 	b.Region = len(reg)
-	if b.Sites == 0 {
+	if len(b.Sites) == 0 {
 		b.Status = "unlocated"
 		if len(reasons) == 0 {
 			reasons = append(reasons, "locator matched 0 sites")

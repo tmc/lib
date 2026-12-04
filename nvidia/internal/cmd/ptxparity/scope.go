@@ -54,8 +54,9 @@ var propagates = map[string]bool{
 // data flow from each match that is an integer operation. The flow passes
 // through integer operations and stops at, but includes, the first
 // instruction of any other kind that reads a value from it. It returns the
-// number of matched sites separately from the region.
-func region(m *ptxast.Module, text []string, sc map[string]bool, re *regexp.Regexp) (sites int, lines map[int]bool) {
+// lines of the matched sites separately from the region.
+func region(m *ptxast.Module, text []string, sc map[string]bool, re *regexp.Regexp) (sites, lines map[int]bool) {
+	sites = make(map[int]bool)
 	lines = make(map[int]bool)
 	for _, f := range m.Funcs() {
 		if !sc[f.Name] || f.Body == nil {
@@ -67,7 +68,7 @@ func region(m *ptxast.Module, text []string, sc map[string]bool, re *regexp.Rege
 			if in.Line < 1 || in.Line > len(text) || !re.MatchString(strings.TrimSpace(text[in.Line-1])) {
 				continue
 			}
-			sites++
+			sites[in.Line] = true
 			lines[in.Line] = true
 			if propagates[in.Mnemonic] {
 				if d := dest(in); d != "" {
