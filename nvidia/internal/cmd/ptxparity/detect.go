@@ -30,6 +30,7 @@ var classes = map[string]string{
 	"ptxhazard/async-proxy-fence":  "proxy-fence",
 	"ptxhazard/cluster-barrier":    "cluster-barrier",
 	"ptxhazard/tmem-wait":          "tmem-ld-wait",
+	"ptxhazard/tcgen05-commit":     "tcgen05-commit",
 	"ptxhazard/index-overflow":     "int-overflow",
 	"ptxhazard/smem-race":          "smem-race",
 	"ptxhazard/uniform-rmw":        "global-rmw-race",
