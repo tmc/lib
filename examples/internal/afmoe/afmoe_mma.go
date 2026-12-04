@@ -122,13 +122,20 @@ func afmoeMMAFits(cols int, ptrs ...driver.DevicePtr) bool {
 	return true
 }
 
+// errAFMoEMMANoColumns reports a launch of afmoe_mma_tile with K <= 0.
+// The kernels require K > 0.
+var errAFMoEMMANoColumns = errors.New("no K columns")
+
 // emitLinearTokens is afmoeCoreModule.emitLinearTokens on tensor cores. The
 // caller checks afmoeMMAFits(cols, weights, in).
 func (m *afmoeMMAModule) emitLinearTokens(weights deviceWeight, in, out cuda.Slice[float32], rows, cols, tokens int, roundOutput bool, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || emit == nil {
 		return fmt.Errorf("afmoe mma linear: module or emitter unavailable")
 	}
-	if rows <= 0 || cols <= 0 || tokens <= 0 || rows > math.MaxInt32/cols || tokens > math.MaxInt32/cols || rows > math.MaxInt32/tokens ||
+	if cols <= 0 {
+		return fmt.Errorf("afmoe mma linear: %w", errAFMoEMMANoColumns)
+	}
+	if rows <= 0 || tokens <= 0 || rows > math.MaxInt32/cols || tokens > math.MaxInt32/cols || rows > math.MaxInt32/tokens ||
 		in.Len() != tokens*cols || out.Len() != tokens*rows || !afmoeMMAFits(cols, weights.Ptr(), in.Ptr()) || out.Ptr() == 0 {
 		return fmt.Errorf("afmoe mma linear: invalid dimensions or buffers")
 	}
@@ -154,10 +161,13 @@ func (m *afmoeMMAModule) emitLinear4Tokens(w [4]deviceWeight, in cuda.Slice[floa
 	if m == nil || m.mod == 0 || m.linear4 == 0 || emit == nil {
 		return fmt.Errorf("afmoe mma linear4: module or emitter unavailable")
 	}
+	if cols <= 0 {
+		return fmt.Errorf("afmoe mma linear4: %w", errAFMoEMMANoColumns)
+	}
 	tiles := 0
 	for i := range w {
 		r := rows[i]
-		if r <= 0 || cols <= 0 || tokens <= 0 || r > math.MaxInt32/cols || tokens > math.MaxInt32/cols || r > math.MaxInt32/tokens ||
+		if r <= 0 || tokens <= 0 || r > math.MaxInt32/cols || tokens > math.MaxInt32/cols || r > math.MaxInt32/tokens ||
 			in.Len() != tokens*cols || out[i].Len() != tokens*r || !afmoeMMAFits(cols, w[i].Ptr(), in.Ptr()) || out[i].Ptr() == 0 {
 			return fmt.Errorf("afmoe mma linear4: invalid dimensions or buffers")
 		}
@@ -187,6 +197,9 @@ func (m *afmoeMMAModule) emitGateUpTokens(gate, up cuda.Slice[uint16], input, ac
 	if m == nil || m.mod == 0 || emit == nil {
 		return fmt.Errorf("afmoe mma gate/up: module or emitter unavailable")
 	}
+	if hidden <= 0 {
+		return fmt.Errorf("afmoe mma gate/up: %w", errAFMoEMMANoColumns)
+	}
 	if !afmoeMMAFits(hidden, gate.Ptr(), up.Ptr(), input.Ptr()) {
 		return fmt.Errorf("afmoe mma gate/up: unaligned rows")
 	}
@@ -201,23 +214,29 @@ type afmoeMMALaunch = struct {
 }
 
 // sharedLaunches are the shared expert launches of emitMoETokens on tensor
-// cores.
-func (m *afmoeMMAModule) sharedLaunches(gate, up, down cuda.Slice[uint16], b *afmoeMoETokenBuffers, hidden, inter, tokens int) []afmoeMMALaunch {
+// cores. Gate/up reads hidden columns and down reads inter.
+func (m *afmoeMMAModule) sharedLaunches(gate, up, down cuda.Slice[uint16], b *afmoeMoETokenBuffers, hidden, inter, tokens int) ([]afmoeMMALaunch, error) {
+	if hidden <= 0 || inter <= 0 {
+		return nil, fmt.Errorf("afmoe mma shared: %w", errAFMoEMMANoColumns)
+	}
 	passes := afmoeTiles(tokens, afmoeMMATok)
 	return []afmoeMMALaunch{
 		{cuda.RawKernel(m.gateUp).Grid(passes, afmoeTiles(inter, 64), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 			[]any{b.Input, gate, up, b.SharedAct, int32(hidden), int32(inter), int32(tokens)}},
 		{cuda.RawKernel(m.linear128).Grid(passes, afmoeTiles(hidden, 128), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 			[]any{down, b.SharedAct, b.SharedOut, int32(hidden), int32(inter), int32(tokens), int32(1)}},
-	}
+	}, nil
 }
 
 // routedLaunches are the routed expert launches of emitMoETokens on tensor
 // cores for tokens tokens. A block reads rows of one expert's weights for
 // up to afmoeMMATok of its routes; the blocks of the same rows are adjacent,
 // so each weight is read from memory about once. Blocks without routes exit
-// at once.
-func (m *afmoeMMAModule) routedLaunches(t *afmoeExpertTables, b *afmoeMoETokenBuffers, hidden, inter, topK, tokens int) []afmoeMMALaunch {
+// at once. Gate/up reads hidden columns and down reads inter.
+func (m *afmoeMMAModule) routedLaunches(t *afmoeExpertTables, b *afmoeMoETokenBuffers, hidden, inter, topK, tokens int) ([]afmoeMMALaunch, error) {
+	if hidden <= 0 || inter <= 0 {
+		return nil, fmt.Errorf("afmoe mma routed: %w", errAFMoEMMANoColumns)
+	}
 	// An expert has at most one route per token.
 	passes := afmoeTiles(tokens, afmoeMMATok)
 	return []afmoeMMALaunch{
@@ -225,7 +244,7 @@ func (m *afmoeMMAModule) routedLaunches(t *afmoeExpertTables, b *afmoeMoETokenBu
 			[]any{b.Input, t.gate, t.up, b.Offsets, b.Pairs, b.RoutedAct, int32(hidden), int32(inter), int32(topK), int32(passes)}},
 		{cuda.RawKernel(m.routedDown).Grid(passes*afmoeTiles(hidden, 128), 128, 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 			[]any{b.RoutedAct, t.down, b.Offsets, b.Pairs, b.RoutedOut, int32(inter), int32(hidden), int32(passes)}},
-	}
+	}, nil
 }
 
 // afmoeMMATablesFit reports whether every expert matrix of t can be read

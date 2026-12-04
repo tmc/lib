@@ -584,8 +584,13 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 	}
 	if !t.fp8 && mma != nil && experts == 128 && afmoeMMATablesFit(t) && afmoeMMAFits(h, b.Input.Ptr(), matrices[1].Ptr(), matrices[2].Ptr()) &&
 		afmoeMMAFits(inter, b.SharedAct.Ptr(), b.RoutedAct.Ptr(), matrices[3].Ptr()) {
-		shared = mma.sharedLaunches(matrices[1], matrices[2], matrices[3], b, h, inter, tokens)
-		routed = mma.routedLaunches(t, b, h, inter, topK, tokens)
+		var err error
+		if shared, err = mma.sharedLaunches(matrices[1], matrices[2], matrices[3], b, h, inter, tokens); err != nil {
+			return fmt.Errorf("afmoe emit moe tokens: %w", err)
+		}
+		if routed, err = mma.routedLaunches(t, b, h, inter, topK, tokens); err != nil {
+			return fmt.Errorf("afmoe emit moe tokens: %w", err)
+		}
 	}
 	launches := []launch{
 		{cuda.RawKernel(m.clearFaultFn).Grid(1, 1, 1).Block(1, 1, 1), []any{b.Fault}},

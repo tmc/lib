@@ -222,7 +222,8 @@ __device__ __forceinline__ void afmoe_mma_tile(
             }
         }
         afmoe_mma_wait<0>();
-        // outRow is written before the first K-slice's barrier.
+        // With K = 0 the loop runs no barrier, so this one orders outRow.
+        __syncthreads();
 
         // acc[i][c][2*h + e] is shared row (tile i, g + 8h), token 8c + 2q + e.
 #pragma unroll

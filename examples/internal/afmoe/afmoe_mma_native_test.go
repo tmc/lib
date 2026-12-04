@@ -466,7 +466,10 @@ func afmoeNativeMMARouted(t *testing.T, dev *cuda.Device, moe *afmoeMoEKernels, 
 		emit(cuda.RawKernel(moe.selectedDownTokensFn).Grid(afmoeTiles(h, afmoeTileRows), 128, 1).Block(128, 1, 1),
 			want.RoutedAct, tables.down, b.Offsets, b.Pairs, want.RoutedOut, int32(inter), int32(h), int32(128))
 	}
-	tcLaunches := m.routedLaunches(tables, b, h, inter, topK, tokens)
+	tcLaunches, err := m.routedLaunches(tables, b, h, inter, topK, tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tcGateUp := func() { emit(tcLaunches[0].l, tcLaunches[0].args...) }
 	// The tensor-core down kernel reads the CUDA-core activation.
 	downArgs := tcLaunches[1].args
