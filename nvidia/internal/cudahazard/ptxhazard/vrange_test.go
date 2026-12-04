@@ -2,6 +2,8 @@ package ptxhazard
 
 import (
 	"math"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -273,6 +275,63 @@ ld.global.f32 %f0, [%rd2];`),
 				return
 			}
 			t.Fatalf("no site at line %d in %+v", line, sites)
+		})
+	}
+}
+
+// TestPreconditionDeterministic checks that the precondition text does
+// not depend on map order. Two bounds of the index tie at the pass's cap,
+// where a saturating sum's value depends on the order of its terms.
+func TestPreconditionDeterministic(t *testing.T) {
+	src, err := os.ReadFile("testdata/range/saturated_pre.ptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const site = 20 // mad.lo.s32 %r6
+	var want string
+	for run := range 50 {
+		findings, err := CheckPTX(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(findings, func(f PTXFinding) bool { return f.Rule == ruleIndex && f.Line == site })
+		if i < 0 {
+			t.Fatalf("no index-overflow at line %d: %+v", site, findings)
+		}
+		got := findings[i].Message
+		switch {
+		case want == "":
+			want = got
+		case got != want:
+			t.Fatalf("run %d: got %q, want %q", run, got, want)
+		}
+	}
+	// The bound with -1 is the tighter one once the sum is exact about
+	// saturation.
+	if !strings.Contains(want, "p1 - 1 <= 2147483647") {
+		t.Errorf("got %q, want the bound ending in p1 - 1", want)
+	}
+}
+
+// TestPreconditionTie checks that among equally tight bounds of the same
+// length the precondition names the same one whatever their order.
+func TestPreconditionTie(t *testing.T) {
+	p := &vrPass{k: DefaultContract(), width: map[string]int{}}
+	y, z := symPoly("nctaid.y"), symPoly("nctaid.z")
+	tests := []struct {
+		name string
+		ups  []rangePoly
+	}{
+		{"yz", []rangePoly{y, z}},
+		{"zy", []rangePoly{z, y}},
+	}
+	const want = "nctaid.y <= 2147483647"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := rangeVal(0, vrCap, tt.ups...)
+			if got := p.precondition(v, math.MaxInt32); got != want {
+				t.Errorf("precondition = %q, want %q", got, want)
+			}
 		})
 	}
 }

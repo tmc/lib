@@ -1,0 +1,25 @@
+// Two candidate bounds for the index at mad.lo %r6 tie on their value:
+// both saturate the pass's cap, through ctaid.y*p0*p1, and one subtracts
+// 1. The precondition must not depend on the order in which a saturating
+// sum visits its terms.
+.version 8.3
+.target sm_90
+.address_size 64
+
+.visible .entry saturated(.param .u32 a, .param .u32 b, .param .u64 out) {
+.reg .b32 %r<10>;
+.reg .b64 %rd<4>;
+ld.param.u32 %r1, [a];
+ld.param.u32 %r2, [b];
+ld.param.u64 %rd1, [out];
+mov.u32 %r3, %ctaid.y;
+mov.u32 %r4, %ctaid.z;
+mad.lo.s32 %r5, %r3, %r1, %r4;
+add.s32 %r7, %r2, -1;
+min.s32 %r8, %r4, %r7;
+mad.lo.s32 %r6, %r5, %r2, %r8;
+mul.wide.s32 %rd2, %r6, 4;
+add.s64 %rd3, %rd1, %rd2;
+ld.global.u32 %r9, [%rd3];
+ret;
+}

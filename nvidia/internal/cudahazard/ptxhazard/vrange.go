@@ -348,12 +348,18 @@ func (p *vrPass) sites() []Site {
 
 // precondition returns the condition, in contract symbols, that bounds v
 // by bound: its tightest symbolic upper bound, and its lower bound when
-// that can be negative.
+// that can be negative. Among equally tight bounds it takes the one with
+// the fewest terms, then the least key, so the text does not depend on
+// the order of v's bounds.
 func (p *vrPass) precondition(v val, bound int64) string {
 	var best rangePoly
 	bestV := int64(math.MaxInt64)
 	for _, u := range p.bounds(v) {
-		if x, ok := u.eval(p.k, p.width, true); ok && (x < bestV || x == bestV && len(u) < len(best)) {
+		x, ok := u.eval(p.k, p.width, true)
+		if !ok {
+			continue
+		}
+		if c := cmp.Or(cmp.Compare(x, bestV), cmp.Compare(len(u), len(best))); c < 0 || c == 0 && u.key() < best.key() {
 			best, bestV = u, x
 		}
 	}

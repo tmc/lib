@@ -112,8 +112,12 @@ func joinMonomial(a, b string) string {
 // inputs. Each term is bounded on its own: a term with a negative
 // coefficient takes its monomial's opposite bound. That stays sound when
 // c's product bounds tighten one monomial and not another.
+//
+// A saturating sum depends on the order of its terms, and map order is
+// random. The positive and negative terms are therefore summed apart:
+// each partial sum saturates the same way in any order.
 func (p rangePoly) eval(c *Contract, width map[string]int, hi bool) (int64, bool) {
-	var sum int64
+	var pos, neg int64
 	for m, k := range p {
 		v := int64(1)
 		if m != "" {
@@ -122,9 +126,13 @@ func (p rangePoly) eval(c *Contract, width map[string]int, hi bool) (int64, bool
 				return 0, false
 			}
 		}
-		sum = satAdd(sum, satMul(k, v))
+		if t := satMul(k, v); t >= 0 {
+			pos = satAdd(pos, t)
+		} else {
+			neg = satAdd(neg, t)
+		}
 	}
-	return sum, true
+	return satAdd(pos, neg), true
 }
 
 // monomial bounds a product of symbols. At the upper bound, a product
